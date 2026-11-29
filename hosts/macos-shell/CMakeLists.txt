@@ -45,8 +45,11 @@ add_library(nve_macos_shell_lib STATIC
   "${NVE_APPLE_COMMON_DIR}/NveAppleSvgView.mm"
   "${NVE_APPLE_COMMON_DIR}/NveAppleSceneNodes.mm"
   "${NVE_APPLE_COMMON_DIR}/NveAppleSceneReconciler.mm"
+  "${NVE_APPLE_COMMON_DIR}/NveAppleTopLayer.mm"
   "${NVE_APPLE_COMMON_DIR}/NveAppleComponentHost.mm"
+  "${NVE_APPLE_COMMON_DIR}/NveAppleComponentHost+MemoryPressure.mm"
   "${NVE_APPLE_COMMON_DIR}/NveAppleComponentHost+Session.mm"
+  "${NVE_APPLE_COMMON_DIR}/NveAppleComponentHost+TopLayer.mm"
   "${NVE_APPLE_COMMON_DIR}/NveAppleComponentViewBase.mm"
   NveMacWindowManager.mm
   RCTNveMacComponentView.mm
@@ -102,7 +105,7 @@ add_dependencies(nve_macos_shell_test
   nve_test_dylib_no_entry nve_test_dylib_no_surface nve_test_dylib_stateful nve_test_dylib_create_fail)
 add_test(NAME macos_shell_test COMMAND nve_macos_shell_test)
 
-foreach(_suite parity hit_test svg)
+foreach(_suite parity hit_test svg top_layer external_drag)
   add_executable(nve_macos_${_suite}_test tests/macos_${_suite}_test.mm)
   target_compile_options(nve_macos_${_suite}_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
   target_link_libraries(nve_macos_${_suite}_test PRIVATE nve_macos_shell_lib)
@@ -186,6 +189,8 @@ nve_host_sanitize(
   nve_macos_parity_test
   nve_macos_hit_test_test
   nve_macos_svg_test
+  nve_macos_top_layer_test
+  nve_macos_external_drag_test
   nve_macos_window_manager_test
   nve_macos_native_views_test
   nve_apple_mobile_hints_insets_test

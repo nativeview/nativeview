@@ -2,7 +2,13 @@
 
 #import "NveAppleTablePlugin.h"
 
+#ifdef __cplusplus
+#include <nve/host/top_layer_policy.hpp>
+#endif
+
 NS_ASSUME_NONNULL_BEGIN
+
+@class NveAppleOverlayContainerView;
 
 /// Thin UIKit / AppKit adapter consumed by `NveAppleSceneReconciler` and `NveAppleComponentHost`.
 @protocol NveAppleComponentViewAdapter <NSObject>
@@ -47,10 +53,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) uint32_t lastReconciledRemovedCount;
 @property (nonatomic, readonly) NSUInteger mountedViewCount;
 @property (nonatomic, readonly, nullable) NvePlatformView *contentContainerView;
-@property (nonatomic, readonly, nullable) NvePlatformView *overlayContainerView;
-@property (nonatomic, readonly) BOOL hasOpenModalOverlay;
-@property (nonatomic, readonly) uint32_t topmostDismissibleOverlayNodeId;
-@property (nonatomic, readonly) NSUInteger topLayerCount;
+@property (nonatomic, readonly, nullable) NveAppleOverlayContainerView *overlayContainerView;
 
 - (instancetype)initWithAdapter:(id<NveAppleComponentViewAdapter>)adapter
                       resources:(NveAppleResourceProvider)resources NS_DESIGNATED_INITIALIZER;
@@ -70,6 +73,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)registerTablePlugin:(std::shared_ptr<nve::apple::TablePlugin>)plugin;
 /// Reconciles the published scene held by `guard`.
 - (void)syncFromScene:(const nve::host::SceneReader &)scene;
+/// The shared top-layer policy over the open overlays of the last sync.
+- (nve::host::TopLayerPolicy)topLayer;
 #endif
 
 @end

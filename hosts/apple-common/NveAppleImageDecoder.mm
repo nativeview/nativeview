@@ -262,6 +262,17 @@ CGSize encoded_natural_size(NSData * _Nullable data) {
   return natural;
 }
 
+CGFloat backing_scale(NvePlatformView *_Nullable view) {
+#if TARGET_OS_OSX
+  const CGFloat window = view.window != nil ? view.window.backingScaleFactor : 0.0;
+  const CGFloat screen = NSScreen.mainScreen != nil ? NSScreen.mainScreen.backingScaleFactor : 0.0;
+  return window > 0.0 ? window : (screen > 0.0 ? screen : 2.0);
+#else
+  const CGFloat scale = view != nil ? view.traitCollection.displayScale : 0.0;
+  return scale > 0.0 ? scale : 2.0;
+#endif
+}
+
 bool is_tiny_encoded(NSData * _Nullable data) {
   if (data == nil || data.length > kSyncInlineDecodeMaxBytes) {
     return false;

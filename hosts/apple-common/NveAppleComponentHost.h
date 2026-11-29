@@ -56,12 +56,6 @@ extern NSErrorUserInfoKey const NveAppleRuntimeStatusErrorKey;
 - (void)dispatchCustomEvent:(NSString *)name onNodeId:(uint32_t)nodeId;
 /// Dispatches a custom event with explicit `NVE_EVENT_FLAG_*` flags.
 - (void)dispatchCustomEvent:(NSString *)name onNodeId:(uint32_t)nodeId flags:(uint32_t)flags;
-- (BOOL)hasOpenModalOverlay;
-- (uint32_t)topmostDismissibleOverlayNodeId;
-/// Dispatches non-bubbling `"close"` to the topmost dismissible open overlay, returning YES if handled.
-- (BOOL)handleEscapeKey;
-- (nullable NvePlatformView *)contentContainerView;
-- (nullable NvePlatformView *)overlayContainerView;
 - (void)dispatchScrollOnNodeId:(uint32_t)nodeId
                              x:(float)x
                              y:(float)y
@@ -114,6 +108,23 @@ extern NSErrorUserInfoKey const NveAppleRuntimeStatusErrorKey;
 @end
 
 /// Dev loop, pairing, Frame-0 replay, and controlled-text IME state (`NveAppleComponentHost+Session.mm`).
+/// The top layer on the shared `TopLayerPolicy` (`NveAppleComponentHost+TopLayer.mm`).
+@interface NveAppleComponentHost (TopLayer)
+/// A modal top-layer overlay is open (the content is inert).
+- (BOOL)hasOpenModalOverlay;
+/// The overlay the runtime closes for an unconsumed `Escape` / `GoBack` (0: none).
+- (uint32_t)closeRequestTargetNodeId;
+/// Forwards a close-request key (`Escape` / `GoBack`) as a `KeyDown` to the focused node, else the
+/// root, like any key: the runtime sends `close` ([INV:close-request-single-path]). Returns
+/// whether the key is consumed (an open overlay owns the close request).
+- (BOOL)forwardCloseRequestKey:(NSString *)key;
+/// Primary pointer DOWN at viewport `point` (root-view space) over `hitView`: light-dismisses per
+/// the shared top-layer policy; returns YES when a modal barrier swallows the press.
+- (BOOL)pressTopLayerAtPoint:(CGPoint)point hitView:(nullable NvePlatformView *)hitView;
+- (nullable NvePlatformView *)contentContainerView;
+- (nullable NvePlatformView *)overlayContainerView;
+@end
+
 @interface NveAppleComponentHost (Session)
 
 /// Controlled-text + IME helpers backed by `nve::host::ControlledText` (shared by AppKit & UIKit).

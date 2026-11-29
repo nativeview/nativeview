@@ -1,0 +1,250 @@
+#import "NveAppleComponentHostInternal.h"
+#import "NveAppleTopLayer.h"
+
+#include <nve/host/bound_table.hpp>
+#include <nve/host/owned_events.hpp>
+#include <nve/host/top_layer_scene.hpp>
+
+#if !TARGET_OS_OSX
+#import <UIKit/UIGestureRecognizerSubclass.h>
+#endif
+
+// Top-layer input of one host, on the shared `nve::host::TopLayerPolicy`:
+// - press: primary pointer DOWN (AppKit local event monitor, UIKit recognizer that never
+//   recognizes) through `top_layer_press`; a modal swallows it, a non-modal light dismiss lets it
+//   through. The scrim view only paints and absorbs.
+// - close request: `Escape` / `GoBack` are forwarded as a `KeyDown` like any key; the runtime sends
+//   `close` ([INV:close-request-single-path]).
+// - focus: Tab cycles inside the topmost modal and the overlays above it; focus moves into an
+//   opened modal and back to its opener when it closes (`ModalFocusRestore`).
+
+namespace {
+
+/// Visits `view` and its descendants in key order (document order), stopping when `f` returns true.
+template <class F>
+bool visit_key_views(NvePlatformView *view, F &&f) {
+#if TARGET_OS_OSX
+  if (!view.hidden && view.canBecomeKeyView && f(view)) return true;
+#else
+  if (!view.hidden && view.canBecomeFirstResponder && f(view)) return true;
+#endif
+  for (NvePlatformView *child in view.subviews) {
+    if (visit_key_views(child, f)) return true;
+  }
+  return false;
+}
+
+#if TARGET_OS_OSX
+NvePlatformView *first_key_view(NvePlatformView *view) {
+  NvePlatformView *found = nil;
+  visit_key_views(view, [&](NvePlatformView *v) {
+    found = v;
+    return true;
+  });
+  return found;
+}
+#endif
+
+}  // namespace
+
+#if !TARGET_OS_OSX
+/// Evaluates the top-layer press on touch DOWN, then fails so the touched view and every other
+/// recognizer proceed untouched.
+@interface NveAppleTopLayerPressRecognizer : UIGestureRecognizer
+@property (nonatomic, weak) NveAppleComponentHost *nveHost;
+@end
+
+@implementation NveAppleTopLayerPressRecognizer
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+  [super touchesBegan:touches withEvent:event];
+  UITouch *touch = touches.anyObject;
+  if (touch != nil && self.view != nil && touches.count == event.allTouches.count) {  // first finger only
+    [self.nveHost pressTopLayerAtPoint:[touch locationInView:self.view] hitView:touch.view];
+  }
+  self.state = UIGestureRecognizerStateFailed;
+}
+@end
+#endif
+
+@implementation NveAppleComponentHost (TopLayer)
+
+- (BOOL)hasOpenModalOverlay { return [_reconciler topLayer].topmost_modal() != 0u ? YES : NO; }
+- (uint32_t)closeRequestTargetNodeId { return [_reconciler topLayer].topmost_close_request_target(); }
+- (nullable NvePlatformView *)contentContainerView { return _reconciler.contentContainerView; }
+- (nullable NvePlatformView *)overlayContainerView { return _reconciler.overlayContainerView; }
+
+- (uint32_t)_nodeIdAtOrAbove:(nullable NvePlatformView *)view {
+  for (NvePlatformView *v = view; v != nil; v = v.superview) {
+    if (const uint32_t node = [_reconciler nodeIdForNativeView:v]; node != 0u) return node;
+  }
+  return 0u;
+}
+
+#if TARGET_OS_OSX
+/// The focused view: a text field edits through the window's field editor, whose delegate is it.
+- (nullable NSView *)_focusedView {
+  NSResponder *fr = [_adapter nveHostRootView].window.firstResponder;
+  if ([fr isKindOfClass:[NSText class]] && [((NSText *)fr).delegate isKindOfClass:[NSView class]]) {
+    fr = (NSView *)((NSText *)fr).delegate;
+  }
+  return [fr isKindOfClass:[NSView class]] ? (NSView *)fr : nil;
+}
+#endif
+
+- (uint32_t)_focusedNodeId {
+#if TARGET_OS_OSX
+  return [self _nodeIdAtOrAbove:[self _focusedView]];
+#else
+  for (const auto &[node, state] : _textInputs) {
+    if (state.focused) return node;
+  }
+  return 0u;
+#endif
+}
+
+- (void)_focusView:(nullable NvePlatformView *)view {
+#if TARGET_OS_OSX
+  NSWindow *window = [_adapter nveHostRootView].window;
+  if (window != nil) [window makeFirstResponder:view];  // nil: the window itself, off inert content
+#else
+  if (view != nil) {
+    [view becomeFirstResponder];
+    UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, view);
+  }
+#endif
+}
+
+- (void)_settleModalFocusFrom:(uint32_t)focusedBefore {
+  if (_settlingFocus) return;
+  _settlingFocus = YES;
+  // Values only: a focus callback may re-render and replace the policy's overlays.
+  const nve::host::TopLayerPolicy policy = [_reconciler topLayer];
+  const uint32_t restore = _modalFocus.update(policy, focusedBefore);
+  const uint32_t modal = policy.topmost_modal();
+  const bool modal_changed = modal != _focusModal;
+  _focusModal = modal;
+  NveAppleOverlayContainerView *overlay = _reconciler.overlayContainerView;
+  if (restore != 0u) {
+    [self _focusView:[_reconciler nativeViewForNodeId:restore]];
+  } else if (modal != 0u && modal_changed) {
+    // A modal opened: focus moves into it unless it already is in the active layer.
+    NvePlatformView *modalView = [_reconciler nativeViewForNodeId:modal];
+#if TARGET_OS_OSX
+    NSView *focused = [self _focusedView];
+    if (modalView != nil && (focused == nil || ![overlay nveIsInActiveLayer:focused])) {
+      [self _focusView:first_key_view(modalView)];
+    }
+#else
+    (void)overlay;
+    if (modalView != nil) UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, modalView);
+#endif
+  }
+  _settlingFocus = NO;
+}
+
+- (BOOL)forwardCloseRequestKey:(NSString *)key {
+  const BOOL consumed = [_reconciler topLayer].topmost_close_request_target() != 0u ? YES : NO;
+  const char *utf8 = key.UTF8String;
+  if (utf8 == nullptr || !nve::host::is_close_request_key(utf8)) return NO;
+  const uint32_t focused = [self _focusedNodeId];
+  const uint32_t target = focused != 0u ? focused : nve::host::kRootIndex;
+  nve::host::OwnedEvents evs;
+  if (evs.push_key(_surfaceId, target, nve::apple::current_timestamp_us(), NVE_INTERACTION_EVENT_KEY_DOWN, utf8)) {
+    [self _dispatchBatch:evs.batch()];
+  }
+  return consumed;
+}
+
+- (BOOL)pressTopLayerAtPoint:(CGPoint)point hitView:(nullable NvePlatformView *)hitView {
+  if (_reconciling || [_reconciler topLayer].empty()) return NO;
+  const nve::host::PressResult r = nve::host::top_layer_press(
+      _session, _topLayerTables, static_cast<float>(point.x), static_cast<float>(point.y), [self _nodeIdAtOrAbove:hitView]);
+  if (r.outcome == nve::host::PressOutcome::LightDismiss) [self dispatchCustomEvent:@"close" onNodeId:r.target];
+  return r.modal_barrier ? YES : NO;
+}
+
+#if TARGET_OS_OSX
+- (BOOL)_pressTopLayerForEvent:(NSEvent *)event {
+  NSView *root = [_adapter nveHostRootView];
+  NveAppleOverlayContainerView *overlay = _reconciler.overlayContainerView;
+  if (overlay == nil || event.window == nil || event.window != root.window) return NO;
+  const NSPoint p = [overlay convertPoint:event.locationInWindow fromView:nil];  // flipped: viewport space
+  if (!NSPointInRect(p, overlay.bounds)) return NO;
+  NSView *hit = root.superview != nil ? [root hitTest:[root.superview convertPoint:event.locationInWindow fromView:nil]] : nil;
+  return [self pressTopLayerAtPoint:p hitView:hit];
+}
+
+/// Tab / Shift-Tab while a modal is open: the next / previous key view inside the active layer,
+/// wrapping; never a view under the modal.
+- (BOOL)_trapTabForEvent:(NSEvent *)event {
+  constexpr unsigned short kTabKeyCode = 48u;  // kVK_Tab
+  NSView *root = [_adapter nveHostRootView];
+  NveAppleOverlayContainerView *overlay = _reconciler.overlayContainerView;
+  if (event.keyCode != kTabKeyCode || overlay == nil || event.window != root.window ||
+      [_reconciler topLayer].topmost_modal() == 0u) {
+    return NO;
+  }
+  NSView *start = [self _focusedView];
+  NSView *first = nil, *last = nil, *before = nil, *after = nil;
+  bool seen = false;
+  NSArray<NSView *> *layers = overlay.subviews;
+  for (NSUInteger i = overlay.nveActiveSubviewStart; i < layers.count; ++i) {
+    visit_key_views(layers[i], [&](NSView *v) {
+      if (v == start) {
+        seen = true;
+        before = last;
+      } else if (seen && after == nil) {
+        after = v;
+      }
+      if (first == nil) first = v;
+      last = v;
+      return false;
+    });
+  }
+  const bool back = (event.modifierFlags & NSEventModifierFlagShift) != 0u;
+  NSView *target = back ? (seen && before != nil ? before : last) : (seen && after != nil ? after : first);
+  if (target != nil && target != start) [self _focusView:target];
+  return YES;
+}
+#endif
+
+- (void)_installTopLayerInput {
+  __weak NveAppleComponentHost *weakSelf = self;
+#if TARGET_OS_OSX
+  _topLayerPressMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown
+                                                                handler:^NSEvent *(NSEvent *event) {
+                                                                  NveAppleComponentHost *host = weakSelf;
+                                                                  return host != nil && [host _pressTopLayerForEvent:event] ? nil : event;
+                                                                }];
+  _topLayerTabMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
+                                                              handler:^NSEvent *(NSEvent *event) {
+                                                                NveAppleComponentHost *host = weakSelf;
+                                                                return host != nil && [host _trapTabForEvent:event] ? nil : event;
+                                                              }];
+#else
+  NveAppleTopLayerPressRecognizer *recognizer = [[NveAppleTopLayerPressRecognizer alloc] initWithTarget:nil action:nil];
+  recognizer.nveHost = self;
+  recognizer.cancelsTouchesInView = NO;
+  recognizer.delaysTouchesBegan = NO;
+  recognizer.delaysTouchesEnded = NO;
+  [[_adapter nveHostRootView] addGestureRecognizer:recognizer];
+  _topLayerPressRecognizer = recognizer;
+  (void)weakSelf;
+#endif
+}
+
+- (void)_removeTopLayerInput {
+#if TARGET_OS_OSX
+  if (_topLayerPressMonitor != nil) [NSEvent removeMonitor:_topLayerPressMonitor];
+  if (_topLayerTabMonitor != nil) [NSEvent removeMonitor:_topLayerTabMonitor];
+  _topLayerPressMonitor = nil;
+  _topLayerTabMonitor = nil;
+#else
+  [_topLayerPressRecognizer.view removeGestureRecognizer:_topLayerPressRecognizer];
+  _topLayerPressRecognizer = nil;
+#endif
+  _modalFocus.clear();
+  _focusModal = 0u;
+}
+
+@end

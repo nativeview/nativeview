@@ -125,15 +125,19 @@ void update_image_view(NveAppleImageView *view, NvePlatformImage *image, ImageRe
   }
 }
 
+/// Escape: forwarded to the runtime as a `KeyDown` like any key (the runtime closes the topmost
+/// escapable overlay); consumed iff an open overlay owns the close request.
 - (void)keyDown:(NSEvent *)event {
-  if (event.keyCode == 53 && [_nveHost handleEscapeKey]) return;
+  constexpr unsigned short kEscapeKeyCode = 53u;  // kVK_Escape
+  if (event.keyCode == kEscapeKeyCode) {
+    [self cancelOperation:self];
+    return;
+  }
   [super keyDown:event];
 }
 
 - (void)cancelOperation:(id)sender {
-  if (![_nveHost handleEscapeKey]) {
-    [super cancelOperation:sender];
-  }
+  if (![_nveHost forwardCloseRequestKey:@"Escape"]) [super cancelOperation:sender];
 }
 #else
 - (void)_nveDisplayScaleDidChange {
@@ -171,7 +175,8 @@ void update_image_view(NveAppleImageView *view, NvePlatformImage *image, ImageRe
 - (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
   if (@available(iOS 13.4, *)) {
     for (UIPress *press in presses) {
-      if (press.key != nil && press.key.keyCode == UIKeyboardHIDUsageKeyboardEscape && [_nveHost handleEscapeKey]) {
+      if (press.key != nil && press.key.keyCode == UIKeyboardHIDUsageKeyboardEscape &&
+          [_nveHost forwardCloseRequestKey:@"Escape"]) {
         return;
       }
     }
