@@ -137,7 +137,18 @@ void on_activate(GtkApplication* app, gpointer data) {
 
 void on_open(GtkApplication* app, GFile** files, gint n_files, const gchar* /*hint*/, gpointer data) {
   auto* s = static_cast<LaunchState*>(data);
-  if (s->host == nullptr) on_activate(app, data);
+  if (s->host == nullptr) {
+    // Cold start via CLI / desktop-launch URI: seed `initial_url` + `PendingUrlQueue` exactly once
+    // BEFORE `on_activate` attaches the app so Frame 1 observes it via `take_pending_url()` with
+    // zero duplicate delivery from `GApplication::open`.
+    if (!s->initial_url.empty()) {
+      s->direct_modules.linking().set_initial_url(s->initial_url);
+    } else {
+      s->direct_modules.linking().handle_gapplication_open(files, n_files);
+    }
+    on_activate(app, data);
+    return;
+  }
   s->direct_modules.linking().handle_gapplication_open(files, n_files);
 }
 
@@ -157,9 +168,6 @@ int main(int argc, char* argv[]) {
       print_usage(argv[0]);
       return 2;
     case nve::host::LaunchParse::Run: break;
-  }
-  if (!s.initial_url.empty()) {
-    s.direct_modules.linking().set_initial_url(s.initial_url);
   }
   nve::host::resolve_launch_state(s, "nve-gtk-shell-builtin");
 

@@ -235,8 +235,15 @@ uint32_t dispatch_app(NveAppHandle h, NveEventBatch batch) {
             lnk->host_ctx, app->env.surface, reinterpret_cast<const uint8_t*>(bad_u.data()), bad_u.size(), &can_bad);
         BytesSinkCollector init_sink;
         int32_t s3 = lnk->initial_url(lnk->host_ctx, app->env.surface, &BytesSinkCollector::callback, &init_sink);
+        // `take_pending_url` pops exactly once through the Kotlin bridge, then reports `OK_NONE`.
+        BytesSinkCollector pending_sink;
+        int32_t s4 = lnk->take_pending_url(lnk->host_ctx, app->env.surface, &BytesSinkCollector::callback, &pending_sink);
+        const std::string pending_url = pending_sink.take_string();
+        BytesSinkCollector empty_sink;
+        int32_t s5 = lnk->take_pending_url(lnk->host_ctx, app->env.surface, &BytesSinkCollector::callback, &empty_sink);
         if (s1 != NVE_MOD_OK || can_ok != 1u || s2 != NVE_MOD_INVALID_ARG || s3 != NVE_MOD_OK ||
-            init_sink.take_string() != "nve://launch/home") {
+            init_sink.take_string() != "nve://launch/home" || s4 != NVE_MOD_OK ||
+            pending_url != "nve://pending/1" || s5 != NVE_MOD_OK_NONE) {
           all_ok = false;
           detail += "lnk_fail;";
         }

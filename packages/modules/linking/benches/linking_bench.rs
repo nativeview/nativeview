@@ -44,6 +44,11 @@ mod native {
         fn initial_url(&self) -> Result<Option<String>, ServiceError> {
             Ok(None)
         }
+
+        #[inline(never)]
+        fn take_pending_url(&self) -> Result<Option<String>, ServiceError> {
+            Ok(None)
+        }
     }
 
     struct GenAdapter(Arc<BenchLinking>);
@@ -62,6 +67,10 @@ mod native {
         #[inline]
         fn initial_url(&self) -> Result<Option<String>, NveModStatus> {
             self.0.initial_url().map_err(NveModStatus::from)
+        }
+        #[inline]
+        fn take_pending_url(&self) -> Result<Option<String>, NveModStatus> {
+            self.0.take_pending_url().map_err(NveModStatus::from)
         }
     }
 

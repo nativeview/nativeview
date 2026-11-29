@@ -2,6 +2,7 @@
 #pragma once
 
 #include <nve/linking/LinkingHybridSpec.generated.hpp>
+#include <nve/linking/linking_validate.hpp>
 
 #include <atomic>
 #include <mutex>
@@ -22,17 +23,20 @@ class WinLinkingHost final : public nve::hybrid::HybridLinkingHost {
   void set_event_sink(NveDirectEventSink sink, NveSurfaceToken target = NveSurfaceToken{0u, 0u}) noexcept;
   void set_initial_url(std::optional<std::string> url);
 
-  /// Validates and pushes an incoming deep-link URL via `LinkingHostRegistration::pushUrlReceived`.
-  int32_t deliver_incoming_url(std::string_view url);
+  /// Validates, enqueues onto the bounded FIFO queue, and pushes an incoming deep-link URL via
+  /// `LinkingHostRegistration::pushUrlReceived` (if an event sink is attached).
+  int32_t deliver_incoming_url(std::string_view url, NveSurfaceToken target = NveSurfaceToken{0u, 0u});
 
   void openUrl(NveSurfaceToken surface, std::string_view url) override;
   bool canOpenUrl(NveSurfaceToken surface, std::string_view url) override;
   std::optional<std::string> initialUrl(NveSurfaceToken surface) override;
+  std::optional<std::string> takePendingUrl(NveSurfaceToken surface) override;
 
  private:
   std::atomic<void*> owner_hwnd_{nullptr};
   mutable std::mutex mu_;
   std::optional<std::string> initial_url_;
+  nve::linking_cxx::PendingUrlQueue pending_urls_;
   NveDirectEventSink event_sink_{nullptr, nullptr};
   NveSurfaceToken event_target_{0u, 0u};
 };

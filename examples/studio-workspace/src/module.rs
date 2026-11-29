@@ -342,14 +342,14 @@ impl StudioWorkspaceModule {
         let services = Arc::clone(&self.host_services);
         let slots = Some(services.slots());
         let fetched_env = direct_host::fetch_system_env(Some(&direct), slots).ok();
-        let initial_url = direct_host::fetch_initial_url(Some(&direct), slots).ok().flatten();
+        let pending_urls = direct_host::drain_pending_urls(Some(&direct), slots).unwrap_or_default();
         let scale_changed = fetched_env
             .as_ref()
             .is_some_and(|e| self.surface.set_text_scale(e.theme.font_scale()));
         let (state_changed, active_view, panel_open) = self.update_state(|state| {
             let mut changed = fetched_env.is_some_and(|e| state.apply_system_env(e));
-            if let Some(url) = initial_url {
-                changed |= direct_host::apply_initial_url(state, &url);
+            for url in &pending_urls {
+                changed |= direct_host::apply_launch_url(state, url);
             }
             (changed, state.current.active_view, state.current.studio.panel_open)
         });
@@ -591,7 +591,14 @@ impl NveApp for StudioWorkspaceModule {
         if !self.mounted {
             let outcome = {
                 let mut guard = self.store.lock().unwrap_or_else(|e| e.into_inner());
-                direct_host::apply_direct_event_to_state(&mut guard, service_id, event_id, payload)
+                direct_host::apply_direct_event_to_state(
+                    &mut guard,
+                    Some(self.surface.direct_host()),
+                    Some(self.host_services.slots()),
+                    service_id,
+                    event_id,
+                    payload,
+                )
             };
             if let Some(theme) = outcome.updated_theme {
                 scale_changed = self.surface.set_text_scale(theme.font_scale());

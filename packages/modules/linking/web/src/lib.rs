@@ -6,6 +6,9 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
 use nve_host_services::{validate_url, ServiceError};
 pub use nve_linking::DirectLinkingClient;
 use nve_linking::LinkingBackend;
@@ -42,12 +45,19 @@ pub fn validate_web_url(url: &str) -> Result<(), ServiceError> {
 }
 
 /// Browser [`LinkingBackend`] for Direct-FFI and `ServiceSlots`.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct WebLinking;
+///
+/// Tracks per-instance one-shot consumption of the page launch URL so `take_pending_url()` yields
+/// `window.location.href` at most once per instance while keeping unit tests isolated.
+#[derive(Debug, Default, Clone)]
+pub struct WebLinking {
+    consumed: Arc<AtomicBool>,
+}
 
 impl WebLinking {
-    pub const fn new() -> Self {
-        Self
+    pub fn new() -> Self {
+        Self {
+            consumed: Arc::new(AtomicBool::new(false)),
+        }
     }
 }
 
@@ -82,6 +92,46 @@ impl LinkingBackend for WebLinking {
         {
             Ok(None)
         }
+    }
+
+    fn take_pending_url(&self) -> Result<Option<String>, ServiceError> {
+        if self.consumed.swap(true, Ordering::AcqRel) {
+            return Ok(None);
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            Ok(wasm_impl::initial_url())
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            Ok(None)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn web_linking_take_pending_url_consumes_once_per_instance() {
+        let a = WebLinking::new();
+        let a_clone = a.clone();
+        let b = WebLinking::new();
+
+        assert!(!a.consumed.load(Ordering::Acquire));
+        assert!(!b.consumed.load(Ordering::Acquire));
+
+        assert_eq!(a.take_pending_url().unwrap(), None);
+        assert!(a.consumed.load(Ordering::Acquire));
+        assert!(a_clone.consumed.load(Ordering::Acquire));
+        assert!(
+            !b.consumed.load(Ordering::Acquire),
+            "separate WebLinking instances must remain isolated"
+        );
+        assert_eq!(a_clone.take_pending_url().unwrap(), None);
+        assert_eq!(b.take_pending_url().unwrap(), None);
+        assert!(b.consumed.load(Ordering::Acquire));
     }
 }
 

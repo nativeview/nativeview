@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Color;
-import java.nio.charset.StandardCharsets;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -22,6 +21,7 @@ import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import dev.nve.host.AndroidKeys;
+import dev.nve.host.NativeRuntime;
 import dev.nve.host.RuntimeSurface;
 import dev.nve.host.generated.NveAbi;
 import dev.nve.host.generated.NveRuntimeAbi;
@@ -37,10 +37,7 @@ public final class NveMainActivity extends Activity {
     private static final String TAG = "NveMainActivity";
     static final String EXTRA_PAIR_CONNECT = "pair_connect";
     static final String EXTRA_PAIR_TOKEN = "pair_token";
-    /** Linking Direct-FFI service ID (`LinkingDirectConstants.SERVICE_ID`, pure Java without Kotlin stdlib). */
-    private static final int LINKING_SERVICE_ID = 0x0013;
-    /** Linking `url_received` event ID (`LinkingDirectConstants.EVENT_URL_RECEIVED`). */
-    private static final int LINKING_EVENT_URL_RECEIVED = 1;
+    static final String KEY_LAUNCH_URL_CONSUMED = "nve_launch_url_consumed";
 
     static {
         System.loadLibrary("nve_android_shell");
@@ -51,6 +48,7 @@ public final class NveMainActivity extends Activity {
     private RuntimeSurface surface;
     private NveSceneRenderer renderer;
     private NveWindowInsetsBridge insetsBridge;
+    private boolean linkingHostRegistered;
     private float density = 1f;
     private float lastDensity;
     private int lastWidthPx;
@@ -73,6 +71,8 @@ public final class NveMainActivity extends Activity {
         root.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
 
+        linkingHostRegistered = NativeRuntime.registerNativeLinkingHost() >= 0;
+
         surface = new RuntimeSurface(1, metrics.widthPixels / density, metrics.heightPixels / density, density, main::post);
         renderer = new NveSceneRenderer(this, root, density);
         surface.setFrameConsumer(renderer);
@@ -82,7 +82,11 @@ public final class NveMainActivity extends Activity {
         });
         insetsBridge.attach();
 
-        final String[] pair = pairTarget(getIntent());
+        final Intent launchIntent = getIntent();
+        final String[] pair = pairTarget(launchIntent);
+        if (pair == null) {
+            enqueueDeepLink(resolveLaunchIntent(launchIntent, savedInstanceState));
+        }
         final int status;
         final String what;
         if (pair != null) {
@@ -98,19 +102,29 @@ public final class NveMainActivity extends Activity {
             showError("Failed to start NVE:\n" + what + "\n" + err);
             return;
         }
-        if (pair == null) {
-            forwardDeepLink(getIntent());
-        }
         surface.render();
     }
 
-    private void forwardDeepLink(Intent intent) {
-        if (surface == null || intent == null) return;
+    static Intent resolveLaunchIntent(Intent intent, Bundle savedInstanceState) {
+        if (intent == null) return null;
+        final boolean consumed = savedInstanceState != null
+                && savedInstanceState.getBoolean(KEY_LAUNCH_URL_CONSUMED, false);
+        final boolean fromHistory = (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
+        return (!consumed && !fromHistory) ? intent : null;
+    }
+
+    private void enqueueDeepLink(Intent intent) {
+        if (intent == null) return;
         final String url = intent.getDataString();
         if (url != null && !url.isEmpty()) {
-            surface.directEventEmit(
-                    0, 0, LINKING_SERVICE_ID, LINKING_EVENT_URL_RECEIVED, 0, url.getBytes(StandardCharsets.UTF_8));
+            NativeRuntime.enqueueLinkingUrl(1, url);
         }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putBoolean(KEY_LAUNCH_URL_CONSUMED, true);
     }
 
     /** {@code [uri, token]} from {@code pair_connect} / {@code pair_token} extras or an {@code nve://pair} link. */
@@ -203,7 +217,7 @@ public final class NveMainActivity extends Activity {
             surface.render();
             return;
         }
-        forwardDeepLink(intent);
+        enqueueDeepLink(intent);
     }
 
     @Override
@@ -257,6 +271,10 @@ public final class NveMainActivity extends Activity {
         if (surface != null) {
             surface.close();
             surface = null;
+        }
+        if (linkingHostRegistered) {
+            NativeRuntime.unregisterNativeLinkingHost();
+            linkingHostRegistered = false;
         }
         main.removeCallbacksAndMessages(null);
         super.onDestroy();

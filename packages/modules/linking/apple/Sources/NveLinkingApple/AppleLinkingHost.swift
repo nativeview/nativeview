@@ -22,7 +22,7 @@ private func trimAsciiWhitespace(_ raw: String) -> String {
     return String(decoding: bytes[start..<end], as: UTF8.self)
 }
 
-private func validateLinkingUrl(_ raw: String) throws -> URL {
+private func validateLinkingUrlComponents(_ raw: String) throws -> (trimmed: String, url: URL) {
     let trimmed = trimAsciiWhitespace(raw)
     guard !trimmed.isEmpty else {
         throw DirectError.status(ModStatus.invalidArg.rawValue)
@@ -52,7 +52,11 @@ private func validateLinkingUrl(_ raw: String) throws -> URL {
     guard let url = URL(string: trimmed), let scheme = url.scheme, !scheme.isEmpty else {
         throw DirectError.status(ModStatus.invalidArg.rawValue)
     }
-    return url
+    return (trimmed, url)
+}
+
+private func validateLinkingUrl(_ raw: String) throws -> URL {
+    try validateLinkingUrlComponents(raw).url
 }
 
 #if canImport(UIKit) && !os(watchOS)
@@ -89,9 +93,17 @@ private final class AppleUrlEventTarget: NSObject, @unchecked Sendable {
 
 /// Native Apple Direct-FFI linking leaf (`NSWorkspace` / `UIApplication` + deep-link push).
 public final class AppleLinkingHost: HybridLinkingHost, @unchecked Sendable {
+    public static let maxPendingUrls = 16
+
+    private struct PendingEntry: Sendable {
+        let surfaceId: UInt32
+        let url: String
+    }
+
     private final class State: @unchecked Sendable {
         let lock = NSLock()
         var storedInitialUrl: String?
+        var pendingUrls: [PendingEntry] = []
         var eventSink = NveDirectEventSink(sink_ctx: nil, emit_fn: nil)
         #if os(macOS)
         var observerGen: UInt64 = 0
@@ -99,14 +111,27 @@ public final class AppleLinkingHost: HybridLinkingHost, @unchecked Sendable {
         #endif
 
         init(initialUrl: String?) {
-            self.storedInitialUrl = initialUrl
+            if let raw = initialUrl, !raw.isEmpty,
+               let validated = try? validateLinkingUrlComponents(raw).trimmed {
+                self.storedInitialUrl = validated
+                self.pendingUrls.append(PendingEntry(surfaceId: 0, url: validated))
+            } else {
+                self.storedInitialUrl = nil
+            }
+        }
+
+        func enqueueLocked(_ url: String, surfaceId: UInt32) {
+            if pendingUrls.count >= AppleLinkingHost.maxPendingUrls {
+                pendingUrls.removeFirst()
+            }
+            pendingUrls.append(PendingEntry(surfaceId: surfaceId, url: url))
         }
     }
 
     private let state: State
 
     public init(initialUrl: String? = nil) {
-        self.state = State(initialUrl: initialUrl?.isEmpty == false ? initialUrl : nil)
+        self.state = State(initialUrl: initialUrl)
     }
 
     deinit {
@@ -168,10 +193,22 @@ public final class AppleLinkingHost: HybridLinkingHost, @unchecked Sendable {
         return state.storedInitialUrl
     }
 
-    public func setInitialUrl(_ url: String) {
-        guard !url.isEmpty else { return }
+    public func takePendingUrl(surface: NveSurfaceToken) throws -> String? {
         state.lock.lock()
-        state.storedInitialUrl = url
+        defer { state.lock.unlock() }
+        guard let idx = state.pendingUrls.firstIndex(where: {
+            $0.surfaceId == 0 || $0.surfaceId == surface.surface_id
+        }) else {
+            return nil
+        }
+        return state.pendingUrls.remove(at: idx).url
+    }
+
+    public func setInitialUrl(_ url: String) {
+        guard let validated = try? validateLinkingUrlComponents(url).trimmed else { return }
+        state.lock.lock()
+        state.storedInitialUrl = validated
+        state.enqueueLocked(validated, surfaceId: 0)
         state.lock.unlock()
     }
 
@@ -180,15 +217,25 @@ public final class AppleLinkingHost: HybridLinkingHost, @unchecked Sendable {
         _ url: String,
         target: NveSurfaceToken = NveSurfaceToken(surface_id: 0, reload_gen: 0)
     ) -> Int32 {
-        guard !url.isEmpty else { return ModStatus.invalidArg.rawValue }
+        let validated: String
+        do {
+            validated = try validateLinkingUrlComponents(url).trimmed
+        } catch let err as DirectError {
+            if case .status(let code) = err { return code }
+            return ModStatus.invalidArg.rawValue
+        } catch {
+            return ModStatus.invalidArg.rawValue
+        }
+        let canon = target.surface_id == 0 ? NveSurfaceToken(surface_id: 0, reload_gen: 0) : target
         state.lock.lock()
         if state.storedInitialUrl == nil {
-            state.storedInitialUrl = url
+            state.storedInitialUrl = validated
         }
+        state.enqueueLocked(validated, surfaceId: canon.surface_id)
         let sink = state.eventSink
         state.lock.unlock()
         guard sink.emit_fn != nil else { return ModStatus.ok.rawValue }
-        return LinkingHostRegistration.emitUrlReceived(sink: sink, target: target, url: url)
+        return LinkingHostRegistration.emitUrlReceived(sink: sink, target: canon, url: validated)
     }
 
     public func startObserving(sink: NveDirectEventSink) {

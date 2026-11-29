@@ -157,6 +157,47 @@ final class NveDirectOsModulesTests: XCTestCase {
         #endif
     }
 
+    func testLinkingPendingUrlQueueIsLossFreeBoundedAndSurfaceScoped() throws {
+        let any = NveSurfaceToken(surface_id: 0, reload_gen: 0)
+        let s1 = NveSurfaceToken(surface_id: 1, reload_gen: 0)
+        let s2 = NveSurfaceToken(surface_id: 2, reload_gen: 3)
+
+        // Cold start: the launch URL is queued before any surface exists and delivered exactly once.
+        let linking = AppleLinkingHost(initialUrl: "  nve://launch/1 ")
+        XCTAssertEqual(try linking.takePendingUrl(surface: s1), "nve://launch/1")
+        XCTAssertNil(try linking.takePendingUrl(surface: s1))
+        XCTAssertEqual(try linking.initialUrl(surface: s1), "nve://launch/1")
+
+        // URLs received while unbound (no sink) are kept in FIFO order; targeted entries only
+        // reach their surface, broadcast (surface 0) entries reach any surface.
+        XCTAssertEqual(linking.handleIncomingUrl("nve://a", target: s2), ModStatus.ok.rawValue)
+        XCTAssertEqual(linking.handleIncomingUrl("nve://b"), ModStatus.ok.rawValue)
+        XCTAssertEqual(linking.handleIncomingUrl("nve://c", target: s1), ModStatus.ok.rawValue)
+        XCTAssertEqual(try linking.takePendingUrl(surface: s1), "nve://b")
+        XCTAssertEqual(try linking.takePendingUrl(surface: s1), "nve://c")
+        XCTAssertNil(try linking.takePendingUrl(surface: s1))
+        XCTAssertEqual(try linking.takePendingUrl(surface: s2), "nve://a")
+        XCTAssertNil(try linking.takePendingUrl(surface: any))
+
+        // Invalid URLs are rejected and never queued.
+        XCTAssertEqual(linking.handleIncomingUrl("not a url"), ModStatus.invalidArg.rawValue)
+        XCTAssertEqual(linking.handleIncomingUrl(""), ModStatus.invalidArg.rawValue)
+        linking.setInitialUrl("bad\nurl")
+        XCTAssertNil(try linking.takePendingUrl(surface: s1))
+
+        // Overflow evicts the oldest; a bounded drain returns exactly the newest `maxPendingUrls`.
+        let total = AppleLinkingHost.maxPendingUrls + 4
+        for i in 0 ..< total {
+            _ = linking.handleIncomingUrl("nve://burst/\(i)")
+        }
+        var drained: [String] = []
+        for _ in 0 ... AppleLinkingHost.maxPendingUrls {
+            guard let url = try linking.takePendingUrl(surface: s1) else { break }
+            drained.append(url)
+        }
+        XCTAssertEqual(drained, (total - AppleLinkingHost.maxPendingUrls ..< total).map { "nve://burst/\($0)" })
+    }
+
     func testLiveRuntimeRegistrationAndCAbiRoundTrip() throws {
         guard let path = ProcessInfo.processInfo.environment["NVE_RUNTIME_LIB"], !path.isEmpty else {
             throw XCTSkip("NVE_RUNTIME_LIB unset: `cargo build -p nve-runtime` and export it")

@@ -174,6 +174,7 @@ impl LinkingBackend for DynLinking {
     fn open_url(&self, url: &str) -> Result<(), ServiceError> { self.0.open_url(url) }
     fn can_open_url(&self, url: &str) -> Result<bool, ServiceError> { self.0.can_open_url(url) }
     fn initial_url(&self) -> Result<Option<String>, ServiceError> { self.0.initial_url() }
+    fn take_pending_url(&self) -> Result<Option<String>, ServiceError> { self.0.take_pending_url() }
 }
 
 struct DynSystemEnv(Arc<dyn SystemEnvBackend>);

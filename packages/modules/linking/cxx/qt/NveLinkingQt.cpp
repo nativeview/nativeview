@@ -68,11 +68,12 @@ void QtLinkingHost::set_event_sink(NveDirectEventSink sink, NveSurfaceToken targ
 }
 
 void QtLinkingHost::set_initial_url(std::optional<std::string> url) {
-  std::lock_guard<std::mutex> lock(mu_);
   if (url.has_value()) {
-    const std::string_view valid = nve::linking_cxx::validate_linking_url(*url);
-    initial_url_ = std::string(valid);
+    const std::string valid = pending_urls_.enqueue(*url, 0u);
+    std::lock_guard<std::mutex> lock(mu_);
+    initial_url_ = valid;
   } else {
+    std::lock_guard<std::mutex> lock(mu_);
     initial_url_.reset();
   }
 }
@@ -95,19 +96,23 @@ void QtLinkingHost::remove_app_event_filter() noexcept {
   }
 }
 
-int32_t QtLinkingHost::deliver_incoming_url(std::string_view url) {
+int32_t QtLinkingHost::deliver_incoming_url(std::string_view url, NveSurfaceToken target) {
   const std::string_view valid = nve::linking_cxx::validate_linking_url(url);
   NveDirectEventSink sink{nullptr, nullptr};
-  NveSurfaceToken target{0u, 0u};
+  NveSurfaceToken effective_target = nve::host::canonicalize_surface_token(target);
   {
     std::lock_guard<std::mutex> lock(mu_);
     if (!initial_url_.has_value()) {
       initial_url_ = std::string(valid);
     }
     sink = event_sink_;
-    target = event_target_;
+    if (effective_target.surface_id == 0u) {
+      effective_target = event_target_;
+    }
   }
-  return nve::hybrid::LinkingHostRegistration::pushUrlReceived(sink, target, valid);
+  (void)pending_urls_.enqueue(valid, effective_target.surface_id);
+  if (sink.emit_fn == nullptr) return NVE_MOD_OK;
+  return nve::hybrid::LinkingHostRegistration::pushUrlReceived(sink, effective_target, valid);
 }
 
 void QtLinkingHost::openUrl(NveSurfaceToken /*surface*/, std::string_view url) {
@@ -156,6 +161,10 @@ bool QtLinkingHost::canOpenUrl(NveSurfaceToken /*surface*/, std::string_view url
 std::optional<std::string> QtLinkingHost::initialUrl(NveSurfaceToken /*surface*/) {
   std::lock_guard<std::mutex> lock(mu_);
   return initial_url_;
+}
+
+std::optional<std::string> QtLinkingHost::takePendingUrl(NveSurfaceToken surface) {
+  return pending_urls_.take(surface);
 }
 
 }  // namespace nve::linking_qt

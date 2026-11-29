@@ -33,6 +33,45 @@ typedef _InitialUrlDart = int Function(
 );
 
 void main() {
+  test('DartLinkingHost pending URL queue is FIFO, loss-free, deduplicated, and bounded', () {
+    final emitted = <String>[];
+    final host = DartLinkingHost(initialUrl: 'nve://launch/1', eventEmitter: (_, url) {
+      emitted.add(url);
+      return ModStatus.ok.code;
+    });
+
+    // Cold start: the launch URL is queued before any surface binds and delivered exactly once.
+    expect(host.takePendingUrl(), 'nve://launch/1');
+    expect(host.takePendingUrl(), isNull);
+    expect(host.initialUrl(), 'nve://launch/1');
+
+    // Several URLs received while unbound keep FIFO order; each also emits one wake event.
+    expect(host.handleIncomingUrl('nve://a'), ModStatus.ok.code);
+    expect(host.onUrlOpened('nve://b'), ModStatus.ok.code);
+    expect(emitted, ['nve://a', 'nve://b']);
+    expect(host.takePendingUrl(), 'nve://a');
+    expect(host.takePendingUrl(), 'nve://b');
+    expect(host.takePendingUrl(), isNull);
+
+    // Invalid URLs are rejected and never queued.
+    expect(host.handleIncomingUrl('not a url'), ModStatus.invalidArg.code);
+    expect(() => host.setInitialUrl(''), throwsA(isA<DirectException>()));
+    expect(host.takePendingUrl(), isNull);
+
+    // Overflow evicts the oldest; a bounded drain returns exactly the newest entries.
+    const total = maxPendingLinkingUrls + 5;
+    for (var i = 0; i < total; i++) {
+      host.handleIncomingUrl('nve://burst/$i');
+    }
+    final drained = <String>[];
+    for (var i = 0; i <= maxPendingLinkingUrls; i++) {
+      final url = host.takePendingUrl();
+      if (url == null) break;
+      drained.add(url);
+    }
+    expect(drained, [for (var i = total - maxPendingLinkingUrls; i < total; i++) 'nve://burst/$i']);
+  });
+
   test('validateLinkingUrl enforces strict RFC 3986 scheme and dangerous-scheme blocking', () {
     expect(validateLinkingUrl('https://example.com/a?b=1').scheme, 'https');
     expect(validateLinkingUrl('nve://open/doc?id=42', denyDangerousSchemes: true).scheme, 'nve');

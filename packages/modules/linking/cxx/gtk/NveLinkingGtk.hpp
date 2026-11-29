@@ -3,6 +3,7 @@
 
 #include <gtk/gtk.h>
 #include <nve/linking/LinkingHybridSpec.generated.hpp>
+#include <nve/linking/linking_validate.hpp>
 #include <nve/os_modules/ui_dispatch_gate.hpp>
 
 #include <memory>
@@ -33,12 +34,14 @@ class GtkLinkingHost final : public nve::hybrid::HybridLinkingHost {
   /// Handles `GApplication::open` files, forwarding each valid URI via `url_received`.
   void handle_gapplication_open(GFile** files, gint n_files);
 
-  /// Validates and pushes an incoming deep-link URL to subscribed surfaces.
-  int32_t deliver_incoming_url(std::string_view url);
+  /// Validates, enqueues onto the bounded FIFO queue, and pushes an incoming deep-link URL to
+  /// subscribed surfaces (if an event sink is attached).
+  int32_t deliver_incoming_url(std::string_view url, NveSurfaceToken target = NveSurfaceToken{0u, 0u});
 
   void openUrl(NveSurfaceToken surface, std::string_view url) override;
   bool canOpenUrl(NveSurfaceToken surface, std::string_view url) override;
   std::optional<std::string> initialUrl(NveSurfaceToken surface) override;
+  std::optional<std::string> takePendingUrl(NveSurfaceToken surface) override;
 
  private:
   [[nodiscard]] GtkWindow* ref_parent_window() noexcept;
@@ -47,6 +50,7 @@ class GtkLinkingHost final : public nve::hybrid::HybridLinkingHost {
   std::shared_ptr<nve::os_modules::UiDispatchGate> gate_;
   mutable std::mutex mu_;
   std::optional<std::string> initial_url_;
+  nve::linking_cxx::PendingUrlQueue pending_urls_;
   NveDirectEventSink event_sink_{nullptr, nullptr};
   NveSurfaceToken event_target_{0u, 0u};
 };

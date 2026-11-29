@@ -147,7 +147,7 @@ impl StudioHostServices {
         }
     }
 
-    /// Records that `rev` has already had its launch `initial_url()` evaluated.
+    /// Records that `rev` has already drained its queued launch deep links (`take_pending_url()`).
     pub(crate) fn record_direct_rev_synced(&self, rev: u64) {
         self.synced_direct_rev.store(rev, Ordering::Release);
     }

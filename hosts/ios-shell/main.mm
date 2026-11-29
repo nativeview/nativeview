@@ -310,6 +310,33 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
 
 @implementation NveIosSceneDelegate
 
+- (void)_handleIncomingURL:(nullable NSURL *)url rootVC:(nullable NveIosRootViewController *)rootVC {
+  if (url == nil) {
+    return;
+  }
+#if defined(NVE_ENABLE_OS_MODULES) && NVE_ENABLE_OS_MODULES
+  const uint32_t targetSurfaceId =
+      (rootVC != nil && rootVC.surfaceId != 0u) ? rootVC.surfaceId : _surfaceId;
+  nve::ios::notify_incoming_url(url.absoluteString, NveSurfaceToken{targetSurfaceId, 0u});
+#endif
+  [rootVC applyPairURL:url];
+}
+
+- (void)_handleUserActivity:(nullable NSUserActivity *)activity
+                     rootVC:(nullable NveIosRootViewController *)rootVC {
+  if (activity == nil || ![activity.activityType isEqualToString:NSUserActivityTypeBrowsingWeb]) {
+    return;
+  }
+  [self _handleIncomingURL:activity.webpageURL rootVC:rootVC];
+}
+
+- (nullable NveIosRootViewController *)_currentRootViewController {
+  UIViewController *root = self.window.rootViewController;
+  return [root isKindOfClass:[NveIosRootViewController class]]
+             ? (NveIosRootViewController *)root
+             : nil;
+}
+
 - (void)scene:(UIScene *)scene
     willConnectToSession:(UISceneSession *)session
                  options:(UISceneConnectionOptions *)connectionOptions {
@@ -329,10 +356,10 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
   window.backgroundColor = NveDarkSlateColor();
   NveIosRootViewController *rootVC = [[NveIosRootViewController alloc] initWithSurfaceId:_surfaceId];
   for (UIOpenURLContext *ctx in connectionOptions.URLContexts) {
-#if defined(NVE_ENABLE_OS_MODULES) && NVE_ENABLE_OS_MODULES
-    nve::ios::notify_incoming_url(ctx.URL.absoluteString);
-#endif
-    [rootVC applyPairURL:ctx.URL];
+    [self _handleIncomingURL:ctx.URL rootVC:rootVC];
+  }
+  for (NSUserActivity *activity in connectionOptions.userActivities) {
+    [self _handleUserActivity:activity rootVC:rootVC];
   }
   window.rootViewController = rootVC;
   self.window = window;
@@ -361,17 +388,15 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
 
 - (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)URLContexts {
   (void)scene;
-  UIViewController *root = self.window.rootViewController;
-  if (![root isKindOfClass:[NveIosRootViewController class]]) {
-    return;
-  }
-  NveIosRootViewController *rootVC = (NveIosRootViewController *)root;
+  NveIosRootViewController *rootVC = [self _currentRootViewController];
   for (UIOpenURLContext *ctx in URLContexts) {
-#if defined(NVE_ENABLE_OS_MODULES) && NVE_ENABLE_OS_MODULES
-    nve::ios::notify_incoming_url(ctx.URL.absoluteString);
-#endif
-    [rootVC applyPairURL:ctx.URL];
+    [self _handleIncomingURL:ctx.URL rootVC:rootVC];
   }
+}
+
+- (void)scene:(UIScene *)scene continueUserActivity:(NSUserActivity *)userActivity {
+  (void)scene;
+  [self _handleUserActivity:userActivity rootVC:[self _currentRootViewController]];
 }
 
 @end

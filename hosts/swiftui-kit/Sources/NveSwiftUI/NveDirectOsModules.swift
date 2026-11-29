@@ -31,11 +31,11 @@ public final class NveDirectOsModules: @unchecked Sendable {
     private let hapticsReg: HapticsHostRegistration
     private let desktopMenuReg: DesktopMenuHostRegistration
 
-    public init(pasteboardName: String? = nil, applyMenuToNSApp: Bool = true) {
+    public init(pasteboardName: String? = nil, applyMenuToNSApp: Bool = true, initialUrl: String? = nil) {
         self.clipboard = AppleClipboardHost(pasteboardName: pasteboardName)
         self.filesystem = AppleFilesystemHost()
         self.secureStore = AppleSecureStoreHost()
-        self.linking = AppleLinkingHost()
+        self.linking = AppleLinkingHost(initialUrl: initialUrl)
         self.systemEnv = AppleSystemEnvHost()
         self.haptics = AppleHapticsHost()
         self.desktopMenu = NveDesktopMenuAppleHost(applyToNSApp: applyMenuToNSApp)
@@ -110,8 +110,11 @@ public final class NveDirectOsModules: @unchecked Sendable {
 
     /// Forwards an incoming SwiftUI `.onOpenURL` / `AppDelegate` deep-link URL into the runtime.
     @discardableResult
-    public func handleIncomingUrl(_ url: URL) -> Int32 {
-        linking.handleIncomingUrl(url.absoluteString)
+    public func handleIncomingUrl(
+        _ url: URL,
+        target: NveSurfaceToken = NveSurfaceToken(surface_id: 0, reload_gen: 0)
+    ) -> Int32 {
+        linking.handleIncomingUrl(url.absoluteString, target: target)
     }
 
     /// Re-snapshots and pushes the current appearance/accessibility theme into `DirectEventHub`.

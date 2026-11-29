@@ -2,12 +2,16 @@
 /// scheme validation, cold-start initial URL storage, and `DirectEventHub` `url_received` emission.
 library;
 
+import 'dart:collection';
 import 'dart:ffi' as ffi;
 
 import 'package:nve_host/nve_host.dart';
 import 'package:nve_host/nve_host_ffi.dart';
 
 import 'linking_hybrid.generated.dart';
+
+/// Maximum number of queued cold-start / incoming deep-link URLs retained before evicting oldest.
+const int maxPendingLinkingUrls = 16;
 
 /// Schemes refused by [validateLinkingUrl] when `denyDangerousSchemes` is enabled.
 const Set<String> deniedLinkingSchemes = <String>{
@@ -142,12 +146,21 @@ final class DartLinkingHost extends HybridLinkingHost {
     if (initialUrl != null && initialUrl.isNotEmpty) {
       validateLinkingUrl(initialUrl);
       _initialUrl = initialUrl;
+      _enqueuePending(initialUrl);
     }
   }
 
   LinkingPlatformAdapter _adapter;
   String? _initialUrl;
+  final Queue<String> _pendingUrls = Queue<String>();
   NveDirectEventSink? _eventSink;
+
+  void _enqueuePending(String url) {
+    if (_pendingUrls.length >= maxPendingLinkingUrls) {
+      _pendingUrls.removeFirst();
+    }
+    _pendingUrls.addLast(url);
+  }
 
   /// Optional test hook intercepting outgoing `url_received` events before native emission.
   int Function(NveSurfaceToken target, String url)? eventEmitter;
@@ -168,10 +181,11 @@ final class DartLinkingHost extends HybridLinkingHost {
     _eventSink = null;
   }
 
-  /// Records the cold-start launch deep-link URL after validating its scheme syntax.
+  /// Records the cold-start launch deep-link URL and enqueues it onto the bounded pending FIFO queue.
   void setInitialUrl(String url) {
     validateLinkingUrl(url);
     _initialUrl = url;
+    _enqueuePending(url);
   }
 
   @override
@@ -196,8 +210,11 @@ final class DartLinkingHost extends HybridLinkingHost {
   @override
   String? initialUrl() => _initialUrl;
 
-  /// Forwards an incoming deep-link URL from the host/OS into `DirectEventHub` (`url_received`)
-  /// and latches it as [initialUrl] if no cold-start URL was recorded yet.
+  @override
+  String? takePendingUrl() => _pendingUrls.isEmpty ? null : _pendingUrls.removeFirst();
+
+  /// Enqueues an incoming deep-link URL onto the bounded FIFO queue, latches it as [initialUrl]
+  /// if unset, and forwards `url_received` into `DirectEventHub` when a push sink is attached.
   int handleIncomingUrl(String url, {NveSurfaceToken? target}) {
     try {
       validateLinkingUrl(url);
@@ -205,6 +222,7 @@ final class DartLinkingHost extends HybridLinkingHost {
       return e.statusCode;
     }
     _initialUrl ??= url;
+    _enqueuePending(url);
     final dest = target ?? nveSurfaceToken();
     final hook = eventEmitter;
     if (hook != null) {

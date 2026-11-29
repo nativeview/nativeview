@@ -147,6 +147,12 @@ target_link_libraries(nve_macos_os_modules_test PRIVATE nve_macos_shell_lib ${NV
 add_dependencies(nve_macos_os_modules_test nve_test_dylib_direct_ffi)
 add_test(NAME macos_os_modules_test COMMAND nve_macos_os_modules_test)
 
+add_executable(nve_linking_pending_url_queue_test
+  "${NVE_MODULES_DIR}/linking/cxx/tests/pending_url_queue_test.cpp")
+target_compile_options(nve_linking_pending_url_queue_test PRIVATE -Wall -Wextra -Werror)
+target_link_libraries(nve_linking_pending_url_queue_test PRIVATE nve::linking_cxx)
+add_test(NAME linking_pending_url_queue_test COMMAND nve_linking_pending_url_queue_test)
+
 add_executable(nve_macos_desktop_menu_test tests/macos_desktop_menu_test.mm)
 target_compile_options(nve_macos_desktop_menu_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nve_macos_desktop_menu_test PRIVATE nve_macos_shell_lib nve::desktop_menu_apple)
@@ -178,6 +184,7 @@ nve_host_sanitize(
   nve_apple_mobile_hints_insets_test
   nve_test_dylib_direct_ffi
   nve_macos_os_modules_test
+  nve_linking_pending_url_queue_test
   nve_macos_desktop_menu_test
   nve_apple_image_cache_test
 )

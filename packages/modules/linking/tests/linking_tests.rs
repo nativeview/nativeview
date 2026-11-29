@@ -8,8 +8,8 @@ use nve_linking::generated::LinkingBackend as GeneratedLinkingBackend;
 use nve_linking::{
     box_linking_backend_host_ops, decode_linking_event, decode_url_received_payload,
     encode_url_received_payload, validate_url, DirectLinkingClient, LinkingBackend, LinkingEvent,
-    MemoryLinking, NativeLinking, EVENT_URL_RECEIVED, METHOD_CAN_OPEN_URL, METHOD_INITIAL_URL,
-    METHOD_OPEN_URL, NVE_MOD_LINKING_SERVICE_ID,
+    MemoryLinking, NativeLinking, EVENT_URL_RECEIVED, MAX_PENDING_URLS, METHOD_CAN_OPEN_URL,
+    METHOD_INITIAL_URL, METHOD_OPEN_URL, METHOD_TAKE_PENDING_URL, NVE_MOD_LINKING_SERVICE_ID,
 };
 
 struct GenAdapter(Arc<MemoryLinking>);
@@ -25,6 +25,9 @@ impl GeneratedLinkingBackend for GenAdapter {
     }
     fn initial_url(&self) -> Result<Option<String>, NveModStatus> {
         self.0.initial_url().map_err(NveModStatus::from)
+    }
+    fn take_pending_url(&self) -> Result<Option<String>, NveModStatus> {
+        self.0.take_pending_url().map_err(NveModStatus::from)
     }
 }
 
@@ -142,11 +145,69 @@ fn linking_roundtrip_push_events_direct_c_abi_and_wire_fuzz() {
             METHOD_OPEN_URL,
             METHOD_CAN_OPEN_URL,
             METHOD_INITIAL_URL,
+            METHOD_TAKE_PENDING_URL,
             99,
         ] {
             let _ = dispatch_linking_wire(&adapter, method, &buf, |_| {});
         }
     }
+}
+
+#[test]
+fn pending_url_queue_is_fifo_loss_free_deduplicated_and_bounded() {
+    let link_mem = Arc::new(MemoryLinking::new());
+    let owned_ops = box_linking_backend_host_ops(link_mem.clone());
+    let direct = DirectLinkingClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
+        .expect("valid host ops");
+    let wire = WireLinkingClient::new(DirectWireLoopback(GenAdapter(link_mem.clone())));
+    assert_eq!(direct.take_pending_url(), Ok(None), "empty queue");
+
+    // Cold start: launch URL recorded before any surface binds is delivered exactly once.
+    link_mem.set_initial_url(Some("  nve://launch/1 ".into()));
+    assert_eq!(direct.take_pending_url().unwrap().as_deref(), Some("nve://launch/1"));
+    assert_eq!(direct.take_pending_url(), Ok(None), "no duplicate launch delivery");
+    assert_eq!(
+        direct.initial_url().unwrap().as_deref(),
+        Some("nve://launch/1"),
+        "initial_url latch is not consumed by take_pending_url"
+    );
+
+    // Several URLs while unbound keep FIFO order across Direct C-ABI and wire transports.
+    for i in 0..3 {
+        link_mem.enqueue_pending_url(format!("nve://doc/{i}")).unwrap();
+    }
+    assert_eq!(direct.take_pending_url().unwrap().as_deref(), Some("nve://doc/0"));
+    assert_eq!(wire.take_pending_url().unwrap().as_deref(), Some("nve://doc/1"));
+    assert_eq!(link_mem.take_pending_url().unwrap().as_deref(), Some("nve://doc/2"));
+    assert_eq!(wire.take_pending_url(), Ok(None));
+
+    // Invalid URLs are rejected and never queued.
+    for invalid in ["", "   ", "no-scheme", "https://bad\nurl"] {
+        assert!(matches!(
+            link_mem.enqueue_pending_url(invalid),
+            Err(ServiceError::InvalidArg(_))
+        ));
+    }
+    link_mem.set_initial_url(Some("not a url".into()));
+    assert_eq!(direct.initial_url(), Ok(None), "invalid launch URL clears the latch");
+    assert_eq!(direct.take_pending_url(), Ok(None));
+
+    // Overflow evicts the oldest entries; a bounded drain empties the queue in one pass.
+    let total = MAX_PENDING_URLS + 3;
+    for i in 0..total {
+        link_mem.enqueue_pending_url(format!("nve://burst/{i}")).unwrap();
+    }
+    let drained: Vec<String> = std::iter::from_fn(|| direct.take_pending_url().unwrap())
+        .take(MAX_PENDING_URLS + 1)
+        .collect();
+    let expected: Vec<String> = (total - MAX_PENDING_URLS..total)
+        .map(|i| format!("nve://burst/{i}"))
+        .collect();
+    assert_eq!(drained, expected);
+
+    link_mem.enqueue_pending_url("nve://cleared").unwrap();
+    link_mem.clear_pending_urls();
+    assert_eq!(direct.take_pending_url(), Ok(None));
 }
 
 #[test]
@@ -193,4 +254,5 @@ fn native_linking_enforces_validate_url_on_service_slots_and_direct_c_abi() {
             "DirectLinkingClient::can_open_url must reject {invalid:?}"
         );
     }
+    assert_eq!(direct.take_pending_url(), Ok(None));
 }

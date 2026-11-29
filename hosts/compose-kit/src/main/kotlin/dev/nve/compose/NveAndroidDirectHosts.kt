@@ -134,8 +134,12 @@ class NveAndroidDirectHosts(
         /**
          * Acquires (or reuses across overlapping Activity recreation) the process-wide registered
          * [NveAndroidDirectHosts] and binds `activity`'s `ActivityResult` document picker.
+         *
+         * Pass `launchIntent = null` on Activity recreation (`savedInstanceState` consumed) or
+         * Recents relaunches (`FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY`) so cold-start deep links are
+         * never replayed, while genuine second-Activity launches forward via `onNewIntent`.
          */
-        fun acquireForActivity(activity: ComponentActivity, initialIntent: Intent?): ActivityLease {
+        fun acquireForActivity(activity: ComponentActivity, launchIntent: Intent?): ActivityLease {
             val picker = ActivityDocumentPickerDelegate(activity)
             val hosts: NveAndroidDirectHosts
             val newlyCreated: Boolean
@@ -146,7 +150,7 @@ class NveAndroidDirectHosts(
                     newlyCreated = false
                 } else {
                     val appCtx = activity.applicationContext ?: activity
-                    hosts = NveAndroidDirectHosts(appCtx, activity = null, initialIntent = initialIntent)
+                    hosts = NveAndroidDirectHosts(appCtx, activity = null, initialIntent = launchIntent)
                     sharedHosts = hosts
                     newlyCreated = true
                 }
@@ -164,8 +168,8 @@ class NveAndroidDirectHosts(
                     releaseActivity(activity)
                     throw t
                 }
-            } else if (initialIntent != null) {
-                hosts.onNewIntent(initialIntent)
+            } else if (launchIntent != null) {
+                hosts.onNewIntent(launchIntent)
             }
             return ActivityLease(hosts, activity)
         }

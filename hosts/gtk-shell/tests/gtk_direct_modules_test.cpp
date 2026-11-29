@@ -342,6 +342,9 @@ void test_gtk_direct_cdylib_e2e_and_teardown() {
   NveGtkDirectModules mods;
   mods.linking().set_initial_url(std::string("nve://gtk/startup"));
   NVE_CHECK(mods.register_all(api, &nve_runtime_register_wire_bridge));
+  // The launch URL is queued for `take_pending_url()` and delivered exactly once.
+  NVE_CHECK(mods.linking().takePendingUrl(NveSurfaceToken{1u, 0u}).value_or("") == "nve://gtk/startup");
+  NVE_CHECK(!mods.linking().takePendingUrl(NveSurfaceToken{1u, 0u}).has_value());
 
   // Verify registry lookup succeeds for all 6 modules via `api->get_host_ops`.
   NVE_CHECK(api->get_host_ops(NVE_MOD_CLIPBOARD_SERVICE_ID, NVE_MOD_CLIPBOARD_SCHEMA_HASH,

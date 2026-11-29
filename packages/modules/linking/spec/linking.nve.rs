@@ -14,6 +14,8 @@ pub trait LinkingSpec {
     fn can_open_url(&self, url: String) -> Result<bool, NveModStatus>;
     /// Returns the deep-link URL that launched the app, if any.
     fn initial_url(&self) -> Result<Option<String>, NveModStatus>;
+    /// Atomically pops the oldest queued cold-start or incoming deep-link URL for this surface.
+    fn take_pending_url(&self) -> Result<Option<String>, NveModStatus>;
     /// Emitted when the host delivers an incoming deep-link URL at runtime.
     #[event]
     fn url_received(&self, url: String);

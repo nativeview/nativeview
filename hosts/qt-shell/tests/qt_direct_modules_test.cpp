@@ -441,6 +441,9 @@ void test_qt_direct_cdylib_retained_events_and_teardown() {
   NveQtDirectModules mods;
   mods.linking().set_initial_url(std::string("nve://qt/startup"));
   NVE_CHECK(mods.register_all(api, &nve_runtime_register_wire_bridge));
+  // The launch URL is queued for `take_pending_url()` and delivered exactly once.
+  NVE_CHECK(mods.linking().takePendingUrl(NveSurfaceToken{1u, 0u}).value_or("") == "nve://qt/startup");
+  NVE_CHECK(!mods.linking().takePendingUrl(NveSurfaceToken{1u, 0u}).has_value());
 
   NVE_CHECK(api->get_host_ops(NVE_MOD_CLIPBOARD_SERVICE_ID, NVE_MOD_CLIPBOARD_SCHEMA_HASH,
                               sizeof(NveModClipboardHostOps)) != nullptr);

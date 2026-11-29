@@ -64,11 +64,28 @@ NSURL *nsurl_from_validated(std::string_view url) {
 struct AppleLinkingHost::State {
   std::mutex mu;
   std::optional<std::string> initial_url;
+  nve::linking_cxx::PendingUrlQueue pending_urls;
   NveDirectEventSink sink{nullptr, nullptr};
 #if !TARGET_OS_IPHONE
   uint64_t observer_gen = 0u;
   NveAppleGetUrlHandler *apple_event_handler = nil;
 #endif
+
+  int32_t enqueue_and_emit(std::string_view raw_url, NveSurfaceToken target) {
+    const NveSurfaceToken canon = nve::host::canonicalize_surface_token(target);
+    const auto validated = pending_urls.try_enqueue(raw_url, canon.surface_id);
+    if (!validated.has_value()) return NVE_MOD_INVALID_ARG;
+    NveDirectEventSink active_sink{nullptr, nullptr};
+    {
+      std::lock_guard<std::mutex> lock(mu);
+      if (!initial_url.has_value()) {
+        initial_url = *validated;
+      }
+      active_sink = sink;
+    }
+    if (active_sink.emit_fn == nullptr) return NVE_MOD_OK;
+    return nve::hybrid::LinkingHostRegistration::pushUrlReceived(active_sink, canon, *validated);
+  }
 };
 
 AppleLinkingHost::AppleLinkingHost() : state_(std::make_shared<State>()) {}
@@ -135,24 +152,19 @@ std::optional<std::string> AppleLinkingHost::initialUrl(NveSurfaceToken /*surfac
   return state_->initial_url;
 }
 
+std::optional<std::string> AppleLinkingHost::takePendingUrl(NveSurfaceToken surface) {
+  return state_->pending_urls.take(surface);
+}
+
 void AppleLinkingHost::setInitialUrl(std::string_view url) {
-  if (url.empty()) return;
+  const auto validated = state_->pending_urls.try_enqueue(url, 0u);
+  if (!validated.has_value()) return;
   std::lock_guard<std::mutex> lock(state_->mu);
-  state_->initial_url = std::string(url);
+  state_->initial_url = *validated;
 }
 
 int32_t AppleLinkingHost::handleIncomingUrl(std::string_view url, NveSurfaceToken target) {
-  if (url.empty()) return NVE_MOD_INVALID_ARG;
-  NveDirectEventSink sink{nullptr, nullptr};
-  {
-    std::lock_guard<std::mutex> lock(state_->mu);
-    if (!state_->initial_url.has_value()) {
-      state_->initial_url = std::string(url);
-    }
-    sink = state_->sink;
-  }
-  if (sink.emit_fn == nullptr) return NVE_MOD_OK;
-  return nve::hybrid::LinkingHostRegistration::pushUrlReceived(sink, target, url);
+  return state_->enqueue_and_emit(url, target);
 }
 
 void AppleLinkingHost::startObserving(NveDirectEventSink sink) {
@@ -170,18 +182,7 @@ void AppleLinkingHost::startObserving(NveDirectEventSink sink) {
       handler = [[NveAppleGetUrlHandler alloc] initWithCallback:[weak_state](std::string_view incoming) {
         auto st = weak_state.lock();
         if (!st || incoming.empty()) return;
-        NveDirectEventSink cur{nullptr, nullptr};
-        {
-          std::lock_guard<std::mutex> inner(st->mu);
-          if (!st->initial_url.has_value()) {
-            st->initial_url = std::string(incoming);
-          }
-          cur = st->sink;
-        }
-        if (cur.emit_fn != nullptr) {
-          (void)nve::hybrid::LinkingHostRegistration::pushUrlReceived(
-              cur, NveSurfaceToken{0u, 0u}, incoming);
-        }
+        (void)st->enqueue_and_emit(incoming, NveSurfaceToken{0u, 0u});
       }];
       state_->apple_event_handler = handler;
     } else {

@@ -13,6 +13,7 @@ pub mod generated {
 }
 pub mod native;
 
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 pub use generated::{
@@ -31,6 +32,10 @@ pub use native::NativeLinking;
 pub const METHOD_OPEN_URL: u32 = generated::NVE_MOD_LINKING_METHOD_OPEN_URL;
 pub const METHOD_CAN_OPEN_URL: u32 = generated::NVE_MOD_LINKING_METHOD_CAN_OPEN_URL;
 pub const METHOD_INITIAL_URL: u32 = generated::NVE_MOD_LINKING_METHOD_INITIAL_URL;
+pub const METHOD_TAKE_PENDING_URL: u32 = generated::NVE_MOD_LINKING_METHOD_TAKE_PENDING_URL;
+
+/// Maximum number of queued cold-start / incoming deep-link URLs retained before evicting oldest.
+pub const MAX_PENDING_URLS: usize = 16;
 
 /// Host push event ID emitted when the app receives a deep link URL at runtime.
 pub const EVENT_URL_RECEIVED: u32 = generated::NVE_MOD_LINKING_EVENT_URL_RECEIVED;
@@ -76,6 +81,8 @@ pub trait LinkingBackend: Send + Sync {
     fn open_url(&self, url: &str) -> Result<(), ServiceError>;
     fn can_open_url(&self, url: &str) -> Result<bool, ServiceError>;
     fn initial_url(&self) -> Result<Option<String>, ServiceError>;
+    /// Atomically pops the oldest queued cold-start or incoming deep-link URL.
+    fn take_pending_url(&self) -> Result<Option<String>, ServiceError>;
 }
 
 impl ServiceSlot for dyn LinkingBackend {
@@ -101,6 +108,11 @@ impl<B: LinkingBackend + ?Sized> generated::LinkingBackend for OwnedBackendAdapt
     fn initial_url(&self) -> Result<Option<String>, NveModStatus> {
         self.0.initial_url().map_err(NveModStatus::from)
     }
+
+    #[inline]
+    fn take_pending_url(&self) -> Result<Option<String>, NveModStatus> {
+        self.0.take_pending_url().map_err(NveModStatus::from)
+    }
 }
 
 /// Boxes any [`LinkingBackend`] into a Direct-First C-ABI [`NveModLinkingHostOps`] table.
@@ -113,6 +125,7 @@ pub fn box_linking_backend_host_ops<B: LinkingBackend + 'static>(
 struct MemoryLinkingState {
     supported_url_schemes: Vec<String>,
     initial_url: Option<String>,
+    pending_urls: VecDeque<String>,
     opened_urls: Vec<String>,
 }
 
@@ -138,16 +151,54 @@ impl MemoryLinking {
                     "nve".into(),
                 ],
                 initial_url: None,
+                pending_urls: VecDeque::new(),
                 opened_urls: Vec::new(),
             }),
         }
     }
 
+    fn push_pending_locked(st: &mut MemoryLinkingState, url: String) {
+        if st.pending_urls.len() >= MAX_PENDING_URLS {
+            let _ = st.pending_urls.pop_front();
+        }
+        st.pending_urls.push_back(url);
+    }
+
+    /// Records the launch URL: latches `initial_url` and seeds the pending queue. `None` or an
+    /// invalid URL clears the latch without touching already-queued URLs.
     pub fn set_initial_url(&self, url: Option<String>) {
+        let valid = url
+            .as_deref()
+            .map(str::trim)
+            .filter(|u| validate_url(u).is_ok())
+            .map(str::to_owned);
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.initial_url.clone_from(&valid);
+        if let Some(u) = valid {
+            Self::push_pending_locked(&mut st, u);
+        }
+    }
+
+    /// Validates and enqueues an incoming deep-link URL onto the bounded FIFO queue (cap 16),
+    /// latching `initial_url` if unset.
+    pub fn enqueue_pending_url(&self, url: impl AsRef<str>) -> Result<(), ServiceError> {
+        let raw = url.as_ref();
+        validate_url(raw)?;
+        let trimmed = raw.trim().to_owned();
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if st.initial_url.is_none() {
+            st.initial_url = Some(trimmed.clone());
+        }
+        Self::push_pending_locked(&mut st, trimmed);
+        Ok(())
+    }
+
+    pub fn clear_pending_urls(&self) {
         self.state
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .initial_url = url;
+            .pending_urls
+            .clear();
     }
 
     pub fn set_supported_url_schemes(&self, schemes: Vec<String>) {
@@ -195,6 +246,11 @@ impl LinkingBackend for MemoryLinking {
     fn initial_url(&self) -> Result<Option<String>, ServiceError> {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         Ok(st.initial_url.clone())
+    }
+
+    fn take_pending_url(&self) -> Result<Option<String>, ServiceError> {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(st.pending_urls.pop_front())
     }
 }
 

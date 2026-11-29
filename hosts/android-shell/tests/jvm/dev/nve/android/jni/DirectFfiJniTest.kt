@@ -110,6 +110,8 @@ fun main(args: Array<String>) {
             return url.startsWith("https://")
         }
         override fun initialUrl(surfaceToken: Long): String = "nve://launch/home"
+        private val pending = ArrayDeque(listOf("nve://pending/1"))
+        override fun takePendingUrl(surfaceToken: Long): String? = pending.removeFirstOrNull()
     }
 
     val sysImpl = object : HybridSystemEnvHost {

@@ -29,6 +29,10 @@ impl LinkingBackend for NativeLinking {
     fn initial_url(&self) -> Result<Option<String>, ServiceError> {
         Ok(None)
     }
+
+    fn take_pending_url(&self) -> Result<Option<String>, ServiceError> {
+        Ok(None)
+    }
 }
 
 #[cfg(target_os = "macos")]

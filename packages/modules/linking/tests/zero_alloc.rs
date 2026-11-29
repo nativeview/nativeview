@@ -66,6 +66,10 @@ impl LinkingBackend for NoAllocLinking {
     fn initial_url(&self) -> Result<Option<String>, ServiceError> {
         Ok(None)
     }
+
+    fn take_pending_url(&self) -> Result<Option<String>, ServiceError> {
+        Ok(None)
+    }
 }
 
 struct GenAdapter(Arc<NoAllocLinking>);
@@ -79,6 +83,9 @@ impl GeneratedLinkingBackend for GenAdapter {
     }
     fn initial_url(&self) -> Result<Option<String>, NveModStatus> {
         self.0.initial_url().map_err(NveModStatus::from)
+    }
+    fn take_pending_url(&self) -> Result<Option<String>, NveModStatus> {
+        self.0.take_pending_url().map_err(NveModStatus::from)
     }
 }
 

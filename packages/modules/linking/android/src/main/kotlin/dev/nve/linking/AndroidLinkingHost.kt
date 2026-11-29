@@ -19,9 +19,30 @@ class AndroidLinkingHost(
     initialIntent: Intent? = null,
     private val urlEmitter: ((Long, String) -> Int)? = null,
 ) : HybridLinkingHost {
+    private data class PendingEntry(val surfaceId: Int, val url: String)
+
     private val lock = Any()
-    private var storedInitialUrl: String? = initialIntent?.dataString?.takeIf { it.isNotEmpty() }
+    private var storedInitialUrl: String? = null
+    private val pendingUrls = ArrayDeque<PendingEntry>(MAX_PENDING_URLS)
     @Volatile private var eventSinkFnPtr: Long = 0L
+
+    init {
+        initialIntent?.dataString?.takeIf { it.isNotEmpty() }?.let { raw ->
+            try {
+                val (trimmed, _) = validateUrlAndTrim(raw)
+                storedInitialUrl = trimmed
+                enqueueLocked(trimmed, 0)
+            } catch (_: WireCodec.DirectException) {
+            }
+        }
+    }
+
+    private fun enqueueLocked(url: String, surfaceId: Int) {
+        if (pendingUrls.size >= MAX_PENDING_URLS) {
+            pendingUrls.removeFirst()
+        }
+        pendingUrls.addLast(PendingEntry(surfaceId, url))
+    }
 
     fun attachEventSink(sinkFnPtr: Long) {
         eventSinkFnPtr = sinkFnPtr
@@ -64,13 +85,28 @@ class AndroidLinkingHost(
 
     override fun initialUrl(surfaceToken: Long): String? = synchronized(lock) { storedInitialUrl }
 
+    override fun takePendingUrl(surfaceToken: Long): String? {
+        val sid = surfaceIdOf(surfaceToken)
+        return synchronized(lock) {
+            val idx = pendingUrls.indexOfFirst { it.surfaceId == 0 || it.surfaceId == sid }
+            if (idx >= 0) pendingUrls.removeAt(idx).url else null
+        }
+    }
+
     fun setInitialUrl(url: String) {
-        if (url.isEmpty()) return
-        synchronized(lock) { storedInitialUrl = url }
+        val trimmed = try {
+            validateUrlAndTrim(url).first
+        } catch (_: WireCodec.DirectException) {
+            return
+        }
+        synchronized(lock) {
+            storedInitialUrl = trimmed
+            enqueueLocked(trimmed, 0)
+        }
     }
 
     /**
-     * Forwards an incoming Android `onNewIntent` deep-link into `DirectEventHub`.
+     * Forwards an incoming Android `onNewIntent` deep-link into `DirectEventHub` and the pending FIFO queue.
      */
     fun onNewIntent(intent: Intent?, targetToken: Long = 0L): Int {
         val url = intent?.dataString?.takeIf { it.isNotEmpty() } ?: return WireCodec.ModStatus.OK.code
@@ -78,17 +114,27 @@ class AndroidLinkingHost(
     }
 
     fun handleIncomingUrl(url: String, targetToken: Long = 0L): Int {
-        if (url.isEmpty()) return WireCodec.ModStatus.INVALID_ARG.code
-        synchronized(lock) {
-            if (storedInitialUrl == null) storedInitialUrl = url
+        val trimmed = try {
+            validateUrlAndTrim(url).first
+        } catch (e: WireCodec.DirectException) {
+            return e.statusCode()
         }
-        urlEmitter?.let { return it(targetToken, url) }
+        val sid = surfaceIdOf(targetToken)
+        synchronized(lock) {
+            if (storedInitialUrl == null) storedInitialUrl = trimmed
+            enqueueLocked(trimmed, sid)
+        }
+        urlEmitter?.let { return it(targetToken, trimmed) }
         val fn = eventSinkFnPtr
         if (fn == 0L) return WireCodec.ModStatus.OK.code
-        return LinkingHostBridge.emitUrlReceived(fn, 0L, targetToken, url)
+        return LinkingHostBridge.emitUrlReceived(fn, 0L, targetToken, trimmed)
     }
 
     companion object {
+        const val MAX_PENDING_URLS = 16
+
+        private fun surfaceIdOf(surfaceToken: Long): Int = (surfaceToken and 0xFFFF_FFFFL).toInt()
+
         private fun trimAsciiWhitespace(raw: String): String {
             var start = 0
             var end = raw.length
@@ -101,7 +147,7 @@ class AndroidLinkingHost(
             return raw.substring(start, end)
         }
 
-        internal fun validateUrl(raw: String): Uri {
+        internal fun validateUrlAndTrim(raw: String): Pair<String, Uri> {
             val trimmed = trimAsciiWhitespace(raw)
             if (trimmed.isEmpty()) {
                 throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "empty URL")
@@ -130,7 +176,9 @@ class AndroidLinkingHost(
             if (uri == null || uri.scheme.isNullOrEmpty()) {
                 throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "unparseable URL")
             }
-            return uri
+            return trimmed to uri
         }
+
+        internal fun validateUrl(raw: String): Uri = validateUrlAndTrim(raw).second
     }
 }

@@ -24,8 +24,8 @@ use nve_haptics::{DirectHapticsClient, HapticsBackend, ImpactStyle, Notification
 use nve_host_services::{ServiceError, ServiceSlots};
 use nve_linking::generated::LinkingBackend as DirectLinkingOps;
 use nve_linking::{
-    DirectLinkingClient, EVENT_URL_RECEIVED, LinkingBackend, NVE_MOD_LINKING_SERVICE_ID,
-    decode_url_received_payload, validate_url,
+    DirectLinkingClient, EVENT_URL_RECEIVED, LinkingBackend, MAX_PENDING_URLS,
+    NVE_MOD_LINKING_SERVICE_ID, decode_url_received_payload, validate_url,
 };
 #[cfg(feature = "secure-store")]
 use nve_secure_store::generated::SecureStoreBackend as DirectSecureStoreOps;
@@ -244,17 +244,50 @@ pub fn open_external_url(
         .open_url(clean)
 }
 
-pub fn fetch_initial_url(
+/// Atomically pops the oldest queued deep-link URL from Direct-FFI or `ServiceSlots`.
+pub fn take_pending_url(
     host: Option<&DirectHostHandle>,
     slots: Option<&ServiceSlots>,
 ) -> Result<Option<String>, ServiceError> {
     if let Some(c) = direct_client!(host, DirectLinkingClient) {
-        return c.initial_url().map_err(ServiceError::from);
+        return c.take_pending_url().map_err(ServiceError::from);
     }
     slots
         .and_then(|s| s.get::<dyn LinkingBackend>())
         .ok_or(ServiceError::Unsupported)?
-        .initial_url()
+        .take_pending_url()
+}
+
+/// Drains up to [`MAX_PENDING_URLS`] queued deep-link URLs in FIFO order (one host queue's
+/// capacity, so a single drain empties it). `Err` only when the very first pop fails, i.e. the
+/// backend has no pending queue at all.
+pub fn drain_pending_urls(
+    host: Option<&DirectHostHandle>,
+    slots: Option<&ServiceSlots>,
+) -> Result<Vec<String>, ServiceError> {
+    let mut urls = Vec::new();
+    for _ in 0..MAX_PENDING_URLS {
+        match take_pending_url(host, slots) {
+            Ok(Some(url)) => urls.push(url),
+            Ok(None) => break,
+            Err(e) if urls.is_empty() => return Err(e),
+            Err(_) => break,
+        }
+    }
+    Ok(urls)
+}
+
+/// Resolves a `url_received` wake-up into the URLs to route. Hosts enqueue every incoming URL
+/// before emitting the event, so the queue is the single source of truth (loss-free across
+/// unbound/unmounted windows, no duplicates when several events coalesce into one drain); only a
+/// backend without a queue falls back to the event payload.
+fn received_urls(
+    host: Option<&DirectHostHandle>,
+    slots: Option<&ServiceSlots>,
+    payload: &[u8],
+) -> Vec<String> {
+    drain_pending_urls(host, slots)
+        .unwrap_or_else(|_| decode_url_received_payload(payload).ok().into_iter().collect())
 }
 
 #[inline]
@@ -392,13 +425,15 @@ pub(crate) const fn is_studio_builtin_direct_event(
         || (service_id.0 == NVE_MOD_LINKING_SERVICE_ID.0 && event_id == EVENT_URL_RECEIVED)
 }
 
-/// Applies launch `initial_url()` silently (Patch G): ignores unmatched URLs and no-op routes.
-pub(crate) fn apply_initial_url(state: &mut WorkspaceState, url: &str) -> bool {
+/// Applies a queued launch URL silently (Patch G): ignores unmatched URLs and no-op routes.
+pub(crate) fn apply_launch_url(state: &mut WorkspaceState, url: &str) -> bool {
     state.navigate_uri(url)
 }
 
 pub(crate) fn apply_direct_event_to_state(
     state: &mut WorkspaceState,
+    host: Option<&DirectHostHandle>,
+    slots: Option<&ServiceSlots>,
     service_id: HostServiceId,
     event_id: u32,
     payload: &[u8],
@@ -431,15 +466,15 @@ pub(crate) fn apply_direct_event_to_state(
             out.mutated = apply_studio_menu_action(state, item_id);
             out.haptic_select = out.mutated;
         }
-    } else if service_id == NVE_MOD_LINKING_SERVICE_ID
-        && event_id == EVENT_URL_RECEIVED
-        && let Ok(url) = decode_url_received_payload(payload)
-        && state.navigate_uri(&url)
-    {
-        let path = state.current_route_path();
-        state.set_status_notice(format!("Link -> {path}"));
-        out.mutated = true;
-        out.haptic_select = true;
+    } else if service_id == NVE_MOD_LINKING_SERVICE_ID && event_id == EVENT_URL_RECEIVED {
+        for url in received_urls(host, slots, payload) {
+            if state.navigate_uri(&url) {
+                let path = state.current_route_path();
+                state.set_status_notice(format!("Link -> {path}"));
+                out.mutated = true;
+                out.haptic_select = true;
+            }
+        }
     }
     out
 }
@@ -502,12 +537,15 @@ pub(crate) fn StudioDirectHostBridge() -> Element {
         }
         if host.peek_env().is_none() {
             services.record_direct_rev_synced(u64::MAX);
-        } else if services.mark_direct_rev_synced(current_rev)
-            && let Ok(Some(url)) = fetch_initial_url(Some(&host), Some(services.slots()))
-        {
-            store.update(|st| {
-                let _ = apply_initial_url(st, &url);
-            });
+        } else if services.mark_direct_rev_synced(current_rev) {
+            let pending = drain_pending_urls(Some(&host), Some(services.slots())).unwrap_or_default();
+            if !pending.is_empty() {
+                store.update(|st| {
+                    for url in &pending {
+                        let _ = apply_launch_url(st, url);
+                    }
+                });
+            }
         }
     }
 
@@ -519,7 +557,9 @@ pub(crate) fn StudioDirectHostBridge() -> Element {
 
     let dispatch = move |svc: HostServiceId, ev_id: u32, payload: &[u8]| {
         let services = store.services();
-        let outcome = store.update(|st| apply_direct_event_to_state(st, svc, ev_id, payload));
+        let outcome = store.update(|st| {
+            apply_direct_event_to_state(st, Some(&host), Some(services.slots()), svc, ev_id, payload)
+        });
         if let Some(effect) = outcome.host_effect {
             run_palette_host_effect(effect, &store, Some(&host), &services);
         } else if outcome.haptic_select {
