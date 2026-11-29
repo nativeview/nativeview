@@ -52,7 +52,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
   - `swift test` NveHost (`TopLayerPolicyTests`, `SceneReaderTests`) and NveSwiftUI (`NveTopLayerPortalTests`).
   - The macOS suites, including `macos_top_layer_test`.
   - Each host's new top-layer test covers keep-alive identity, item scrim color, inert-not-disabled, focus in / Tab trap / opener restore, Escape forwarded with no host close, backdrop dismiss without a press below, and anchor exclusion.
-- **Commits**: `18b16bf53` (host-cxx policy, keep-alive `RetainedTree`), `d88cc6a4c` (GTK), `b09ed8b1f` (Windows), `307057979` (Qt Widgets + Quick), `6ac533994` (`is_inert`), `ee9ce14b5` (AppKit / UIKit), `eecab7bf1` (host-swift + SwiftUI).
+- **Commits**: `18b16bf53` (host-cxx policy, keep-alive `RetainedTree`), `d88cc6a4c` (GTK), `b09ed8b1f` (Windows), `307057979` (Qt Widgets + Quick), `6ac533994` (`is_inert`), `66ad2dddb` (AppKit / UIKit), `d2a6924df` (host-swift + SwiftUI), `e8ddc858d` (ABI v11 anchor exclusion).
 
 ---
 
