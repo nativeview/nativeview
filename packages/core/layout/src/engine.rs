@@ -152,6 +152,13 @@ pub trait StoreLayoutEngine: Send {
     fn is_show_on_hidden(&self, _store: &NodeStore, _id: NodeId) -> bool {
         false
     }
+
+    /// Bumped whenever responsive styles may resolve differently without a store commit (the
+    /// media signature or a committed `@container` env changed). Caches of derived style (e.g.
+    /// stacking plans) key on it. Engines without responsive support stay at `0`.
+    fn responsive_epoch(&self) -> u64 {
+        0
+    }
 }
 
 /// Type alias for a runtime-switchable boxed `NodeStore` layout engine.
@@ -259,5 +266,9 @@ impl<L: StoreLayoutEngine + ?Sized> StoreLayoutEngine for Box<L> {
 
     fn is_show_on_hidden(&self, store: &NodeStore, id: NodeId) -> bool {
         (**self).is_show_on_hidden(store, id)
+    }
+
+    fn responsive_epoch(&self) -> u64 {
+        (**self).responsive_epoch()
     }
 }

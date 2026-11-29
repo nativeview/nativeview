@@ -190,20 +190,20 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.hit_test_where(store, x, y, |id| Self::is_scroll_container(store, id))
     }
 
-    /// Hit-tests `(x, y)` in reverse CSS 2.1 Appendix E paint order for the deepest node
-    /// `accepts` admits (O(1) cached `StackingPlan`, 0 steady-state heap allocations).
     /// The cache key of the stacking plan for `store`'s current commit, interaction state,
-    /// overlays, and layout pass.
+    /// overlays, and responsive (`@media` / `@container`) resolution.
     pub(crate) fn stacking_cache_key(&self, store: &NodeStore) -> super::StackingCacheKey {
         super::StackingCacheKey {
             store: store.instance_id(),
             commit_epoch: store.commit_epoch(),
             interaction_epoch: self.interaction_epoch,
             overlay_gen: self.overlays.generation(),
-            layout_epoch: self.layout_epoch,
+            responsive_epoch: self.layout.responsive_epoch(),
         }
     }
 
+    /// Hit-tests `(x, y)` in reverse CSS 2.1 Appendix E paint order for the deepest node
+    /// `accepts` admits (O(1) cached `StackingPlan`, 0 steady-state heap allocations).
     pub fn hit_test_where(
         &self,
         store: &NodeStore,
@@ -217,10 +217,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             || self.stacking_cache_key.get() != key
             || plan.is_empty()
         {
-            let style = SceneStackingStyleSource {
-                cascade: self.style_cascade(),
-                resolve_transform: |_, base| base,
-            };
+            let style = SceneStackingStyleSource::new(self.style_cascade(), |_, base| base);
             plan.build(store, self.overlays.open_overlays(), &style);
             self.stacking_cache_key.set(key);
             self.stacking_cache_has_tf_override.set(false);
@@ -293,10 +290,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         accepts: impl Fn(NodeId) -> bool,
     ) -> Option<NodeId> {
         let key = self.stacking_cache_key(store);
-        let style = SceneStackingStyleSource {
-            cascade: self.style_cascade(),
-            resolve_transform: &resolve_transform,
-        };
+        let style = SceneStackingStyleSource::new(self.style_cascade(), &resolve_transform);
         let mut plan = self.stacking_cache.take();
         let needs_rebuild = self.stacking_cache_key.get() != key
             || plan.is_empty()

@@ -56,6 +56,8 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
   - Named containers (`container-name`, `@container <name> (...)`) and container-relative units (`cqw`/`cqh`/`cqi`/`cqb`).
   - Native OS-widget hosts (UIKit/AppKit/Android Views/GTK/Qt/Compose) read `nve.visual` rows straight from the zero-copy published table slabs, so `@media` / `@container` / state visual overrides never reach them (layout rects already do). Publish resolved responsive overrides once per frame in the scene export (a sparse override table in `NveSceneView`, runtime ABI bump + all five `SceneReader`s), then guard host parity.
   - The opt-in Yoga engine evaluates neither `@media` nor `@container` (debug builds warn once per engine).
+  - Web store-side focus recovery uses `StaticSemanticOracle` (base rows): a node hidden only by a browser-evaluated `@media` / `@container` rule is still a recovery candidate (the browser then refuses `focus()`). Feed it a DOM `getComputedStyle`-backed oracle limited to the recovery walk.
+  - Taffy-internal base-`display` reads outside the responsive gate: `transform_cb.rs` containing-block walk and inline paragraph compile (`paragraph/compile.rs`, honors `show_on` but not an `@media` / `@container` `display` on an inline span).
   - Writing modes: `ContainerEnv` treats inline-size as width; it needs logical axes once NVE gains vertical writing modes.
 
 - [ ] **Real-Yoga CI Coverage for `nve-layout-yoga`**

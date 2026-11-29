@@ -109,6 +109,8 @@ pub struct TaffyStoreLayout {
     /// [`MediaBreakpoints::signature`] of `media_env`, recomputed when either changes.
     media_signature: u64,
     media_signature_dirty: bool,
+    /// See [`StoreLayoutEngine::responsive_epoch`].
+    responsive_epoch: u64,
     /// Per node: dense slot into `resp_memo` (`u32::MAX` = no `Responsive` row), rebuilt with
     /// the responsive tree.
     resp_memo_slot: Vec<responsive::RespMemoSlot>,
@@ -189,6 +191,7 @@ impl TaffyStoreLayout {
             media_breakpoints: MediaBreakpoints::default(),
             media_signature: 0,
             media_signature_dirty: true,
+            responsive_epoch: 0,
             resp_memo_slot: Vec::new(),
             resp_memo: Vec::new(),
             subtree_has_responsive: Vec::new(),
@@ -425,14 +428,7 @@ impl TaffyStoreLayout {
         self.propagate_inheritance(store, root, interaction);
         let responsive_tree_changed = self.responsive_tree_dirty;
         self.rebuild_responsive_tree_if_needed(store, root);
-        if self.responsive_node_count > 0 && (responsive_tree_changed || self.media_signature_dirty)
-        {
-            if responsive_tree_changed {
-                self.media_breakpoints.rebuild(store);
-            }
-            self.media_signature = self.media_breakpoints.signature(&self.media_env);
-            self.media_signature_dirty = false;
-        }
+        self.refresh_media_signature(store, responsive_tree_changed);
         if !self.layout_dirty {
             // Nothing was invalidated since the last pass: every box and rounded rect is current.
             return false;
@@ -492,6 +488,7 @@ impl TaffyStoreLayout {
         self.hoisted.compact_if_fragmented();
 
         let envs_changed = self.commit_round_pass(store, root, interaction);
+        self.responsive_epoch += u64::from(envs_changed);
         if envs_changed && self.refresh_top_layer_after_pass(store, root, interaction) {
             // New `@container` envs flipped a top-layer root's chain. Containment keeps each
             // container's own env independent of its contents, but a re-hoisted root can still

@@ -97,7 +97,7 @@ impl ContainerEnv {
 /// Compact 12-byte `#[repr(C)]` `Copy` CSS `@container` size query predicate.
 ///
 /// Width and height bounds use inclusive integer CSS-pixel endpoints (`min..=max`) mapped to
-/// half-open `< (max + 1.0)` native evaluation and `max-{width,height}: {max}.98px` CSS emission
+/// half-open `< (max + 1.0)` native evaluation and CSS range syntax `({feature} < {max + 1}px)`
 /// so adjacent breakpoints (`max_width(479)` / `min_width(480)`) never overlap or gap.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]

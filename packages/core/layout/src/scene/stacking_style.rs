@@ -1,19 +1,16 @@
 //! Style inputs and stacking-context classification shared by [`super::StackingPlan`] and
 //! backend `COMPOSITE` fast paths.
 
+use std::cell::Cell;
+
 use nve_store::{NodeId, NodeStore};
-use nve_tables::semantics::SemanticStyleOracle;
-use nve_tables::snapshots::transform_from_patch_view;
-use nve_tables::tables::{
-    Display, Isolation, Overflow, Position, Scroll, Transform as TransformTable, Visual,
-    is_translucent_opacity,
-};
+use nve_tables::tables::{Display, Isolation, Overflow, Position, Scroll, is_translucent_opacity};
 use nve_tables::transform::Transform2D;
 
 use crate::MAX_TREE_DEPTH;
 
 use super::stacking::StackingBucket;
-use super::style_cascade::StyleCascade;
+use super::style_cascade::{ResponsivePatches, StackingStyle, StyleCascade};
 
 /// Effective style inputs consulted by [`super::StackingPlan::build`] (allowing backends to layer
 /// `StateRules` and live animation overrides such as `MotionDriver` opacity/transform).
@@ -32,109 +29,85 @@ pub trait StackingStyleSource {
 }
 
 /// The scene's [`StyleCascade`] (base -> `@media` -> `@container` -> state rules) + optional
-/// animated transform source.
-pub struct SceneStackingStyleSource<'a, F> {
-    pub cascade: StyleCascade<'a>,
-    pub resolve_transform: F,
+/// animated transform source. Every accessor reads one [`StackingStyle`] per node: the builder
+/// asks a node for ~10 properties in a row, so the last node's style is kept.
+pub struct SceneStackingStyleSource<'a, F, R: ResponsivePatches + ?Sized = dyn ResponsivePatches> {
+    cascade: StyleCascade<'a, R>,
+    resolve_transform: F,
+    last: Cell<Option<(NodeId, StackingStyle)>>,
 }
 
-impl<F> SceneStackingStyleSource<'_, F> {
+impl<'a, F, R: ResponsivePatches + ?Sized> SceneStackingStyleSource<'a, F, R> {
     #[inline]
-    fn raw_transform(store: &NodeStore, id: NodeId) -> Option<Transform2D> {
-        let t = store.try_row::<TransformTable>(id)?;
-        let tf = Transform2D {
-            translate_x: t.translate_x(),
-            translate_y: t.translate_y(),
-            scale_x: t.scale_x(),
-            scale_y: t.scale_y(),
-            rotate_deg: t.rotate_deg(),
-            origin_x: t.origin_x(),
-            origin_y: t.origin_y(),
-        };
-        (!tf.is_identity()).then_some(tf)
+    pub fn new(cascade: StyleCascade<'a, R>, resolve_transform: F) -> Self {
+        Self {
+            cascade,
+            resolve_transform,
+            last: Cell::new(None),
+        }
     }
 
     #[inline]
-    fn overflow_axes(&self, store: &NodeStore, id: NodeId) -> (Option<Overflow>, Option<Overflow>) {
-        let v = store.try_row::<Visual>(id);
-        let mut ox = v.map(|v| v.overflow_x());
-        let mut oy = v.map(|v| v.overflow_y());
-        self.cascade.visit(store, id, |_, pv| {
-            if let Some(x) = pv.get_prop(Visual::OVERFLOW_X) {
-                ox = Some(x);
-            }
-            if let Some(y) = pv.get_prop(Visual::OVERFLOW_Y) {
-                oy = Some(y);
-            }
-        });
-        (ox, oy)
+    fn style(&self, store: &NodeStore, id: NodeId) -> StackingStyle {
+        if let Some((last_id, style)) = self.last.get()
+            && last_id == id
+        {
+            return style;
+        }
+        let style = self.cascade.stacking_style(store, id);
+        self.last.set(Some((id, style)));
+        style
     }
 }
 
-impl<F: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>> StackingStyleSource
-    for SceneStackingStyleSource<'_, F>
+impl<F: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>, R: ResponsivePatches + ?Sized>
+    StackingStyleSource for SceneStackingStyleSource<'_, F, R>
 {
     #[inline]
     fn is_display_none(&self, store: &NodeStore, id: NodeId) -> bool {
-        SemanticStyleOracle::is_display_none(&self.cascade, store, id)
+        !store.is_live(id) || self.display_of(store, id) == Display::None
     }
 
     #[inline]
     fn is_display_contents(&self, store: &NodeStore, id: NodeId) -> bool {
-        SemanticStyleOracle::is_display_contents(&self.cascade, store, id)
+        id != NodeId::ROOT && store.is_live(id) && self.display_of(store, id) == Display::Contents
     }
 
     #[inline]
     fn display_of(&self, store: &NodeStore, id: NodeId) -> Display {
-        self.cascade.display(store, id)
+        self.style(store, id).display
     }
 
     #[inline]
     fn position_of(&self, store: &NodeStore, id: NodeId) -> Position {
-        self.cascade.effective_box(store, id).position
+        self.style(store, id).position
     }
 
     #[inline]
     fn z_index_of(&self, store: &NodeStore, id: NodeId) -> Option<i32> {
-        self.cascade
-            .patched(store, id, Visual::Z_INDEX)
-            .unwrap_or_else(|| store.try_row::<Visual>(id).and_then(|v| v.z_index()))
+        self.style(store, id).z_index
     }
 
     #[inline]
     fn opacity_of(&self, store: &NodeStore, id: NodeId) -> f32 {
-        self.cascade
-            .patched(store, id, Visual::OPACITY)
-            .unwrap_or_else(|| store.try_row::<Visual>(id).map_or(1.0, |v| v.opacity()))
+        self.style(store, id).opacity
     }
 
     #[inline]
     fn isolation_of(&self, store: &NodeStore, id: NodeId) -> Isolation {
-        self.cascade
-            .patched(store, id, Visual::ISOLATION)
-            .unwrap_or_else(|| {
-                store
-                    .try_row::<Visual>(id)
-                    .map_or(Isolation::Auto, |v| v.isolation())
-            })
+        self.style(store, id).isolation
     }
 
     #[inline]
     fn has_transform(&self, store: &NodeStore, id: NodeId) -> bool {
-        let mut base = Self::raw_transform(store, id);
-        self.cascade.visit(store, id, |_, pv| {
-            if let Some(tf) = transform_from_patch_view(pv) {
-                base = (!tf.is_identity()).then_some(tf);
-            }
-        });
-        (self.resolve_transform)(id, base).is_some_and(|t| !t.is_identity())
+        (self.resolve_transform)(id, self.style(store, id).transform)
+            .is_some_and(|t| !t.is_identity())
     }
 
     #[inline]
     fn visibility_hidden(&self, store: &NodeStore, id: NodeId, inherited_hidden: bool) -> bool {
-        self.cascade
-            .patched(store, id, Visual::VISIBILITY)
-            .or_else(|| store.try_row::<Visual>(id).map(|v| v.visibility()))
+        self.style(store, id)
+            .visibility
             .map_or(inherited_hidden, |v| v.resolve(inherited_hidden))
     }
 
@@ -143,9 +116,9 @@ impl<F: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>> StackingStyleSou
         if store.has::<Scroll>(id) {
             return true;
         }
-        let (ox, oy) = self.overflow_axes(store, id);
+        let s = self.style(store, id);
         let clips = |o: Overflow| matches!(o, Overflow::Hidden | Overflow::Scroll | Overflow::Auto);
-        ox.is_some_and(clips) || oy.is_some_and(clips)
+        s.overflow_x.is_some_and(clips) || s.overflow_y.is_some_and(clips)
     }
 
     #[inline]
@@ -153,9 +126,9 @@ impl<F: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>> StackingStyleSou
         if store.has::<Scroll>(id) {
             return true;
         }
-        let (ox, oy) = self.overflow_axes(store, id);
+        let s = self.style(store, id);
         let scrollable = |o: Overflow| matches!(o, Overflow::Scroll | Overflow::Auto);
-        ox.is_some_and(scrollable) || oy.is_some_and(scrollable)
+        s.overflow_x.is_some_and(scrollable) || s.overflow_y.is_some_and(scrollable)
     }
 }
 

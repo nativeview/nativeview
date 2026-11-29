@@ -153,7 +153,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             .rev()
             .find(|ro| ro.is_modal)
             .map_or(NodeId::ROOT, |ro| ro.node);
-        let order = collect_tab_order(self.replica.store(), scope_root);
+        let order = collect_tab_order(self.replica.backend(), self.replica.store(), scope_root);
         if order.is_empty() {
             return Ok(false);
         }

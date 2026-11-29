@@ -260,7 +260,7 @@ fn hidden_input_and_display_none_nodes_have_zero_layout_paint_hit_and_reject_foc
         let r = session.layout_of(id).expect("layout entry");
         assert_eq!((r.width, r.height), (0.0, 0.0), "node {id} must be 0x0");
         assert!(
-            !is_focusable(session.replica.store(), id),
+            !is_focusable(session.replica.backend(), session.replica.store(), id),
             "node {id} must not be focusable"
         );
         assert!(

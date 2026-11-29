@@ -10,6 +10,21 @@ use super::responsive::{RespMemoSlot, media_rules_patch_display, node_may_be_con
 use super::responsive_text::{node_has_own_responsive_typo, paragraph_has_inline_responsive_typo};
 
 impl TaffyStoreLayout {
+    /// Recomputes the `@media` signature after a responsive-tree or env change (breakpoints
+    /// rebuilt only with the tree), bumping `responsive_epoch` when it changed.
+    pub(super) fn refresh_media_signature(&mut self, store: &NodeStore, tree_changed: bool) {
+        if self.responsive_node_count == 0 || !(tree_changed || self.media_signature_dirty) {
+            return;
+        }
+        if tree_changed {
+            self.media_breakpoints.rebuild(store);
+        }
+        let signature = self.media_breakpoints.signature(&self.media_env);
+        self.responsive_epoch += u64::from(signature != self.media_signature);
+        self.media_signature = signature;
+        self.media_signature_dirty = false;
+    }
+
     /// Recounts `Responsive` rows and query containers over every live slot (the same population
     /// the incremental [`Self::sync_node_responsive_counters`] tracks, attached or not).
     pub(super) fn rebuild_responsive_counters(&mut self, store: &NodeStore) {

@@ -60,7 +60,7 @@ impl Default for MediaEnv {
 /// memory across Rust, FFI, WASM, and native slabs with zero serialization or parsing.
 ///
 /// Width bounds use inclusive integer CSS-pixel endpoints (`min_width_px..=max_width_px`) mapped
-/// to half-open `< (max_width_px + 1.0)` native evaluation and `max-width:{max}.98px` CSS
+/// to half-open `< (max_width_px + 1.0)` native evaluation and CSS range syntax `(width < {max + 1}px)`
 /// emission so adjacent breakpoints (`max_width(959)` / `min_width(960)`) never overlap or gap.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -256,7 +256,7 @@ impl MediaQuery {
     }
 
     /// Evaluates this query natively against `env` using `< (max_width_px as f32 + 1.0)`
-    /// half-open semantics matching CSS `max-width: {max}.98px`.
+    /// half-open semantics matching CSS range syntax `(width < {max + 1}px)`.
     pub fn matches(&self, env: &MediaEnv) -> bool {
         if !self.is_valid() {
             return false;

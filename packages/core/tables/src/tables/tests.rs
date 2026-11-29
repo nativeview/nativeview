@@ -364,9 +364,11 @@ fn resource_validators_reject_truncated_and_corrupt_inputs() {
     sr_words.push(p2.len() as u32);
     sr_words.extend_from_slice(&p2);
     let sr_vw = ValidatedWords::<StateRules>::try_new(&sr_words).expect("valid 2x20 StateRules");
-    let merged = crate::interaction::resolve_patch_from_view(
+    let mut merged = RowPatch::new();
+    crate::interaction::visit_state_rules_in_cascade(
         StateRules::view(sr_vw),
         InteractionState::HOVER,
+        |patch| merged.merge_view(patch),
     );
     assert_eq!(merged.table_count(), 40);
     let _ = RowPatchView::from_words(&p1).unwrap();

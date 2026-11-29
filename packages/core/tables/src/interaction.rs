@@ -5,10 +5,7 @@
 use nve_abi::define_bitflags;
 use nve_store::{RowPatch, RowPatchView};
 
-use crate::snapshots::{
-    apply_patch_view_to_layout, apply_patch_view_to_visual, LayoutSnapshot, VisualSnapshot,
-};
-use crate::tables::{Interaction, StateRulesView};
+use crate::tables::StateRulesView;
 
 const STACK_RULE_CAP: usize = 16;
 
@@ -233,58 +230,4 @@ pub fn visit_state_rules_in_cascade<'a>(
             f(patch);
         }
     }
-}
-
-/// Merges all matching rules from a zero-copy [`StateRulesView`] in deterministic cascade order.
-pub fn resolve_patch_from_view(rules: StateRulesView<'_>, state: InteractionState) -> RowPatch {
-    let mut merged = RowPatch::new();
-    visit_state_rules_in_cascade(rules, state, |patch| merged.merge_view(patch));
-    merged
-}
-
-/// Resolves the effective [`VisualSnapshot`] for `base` after applying every rule matching `state`
-/// in deterministic cascade order (zero allocations).
-pub fn resolve_style_from_view(
-    base: &VisualSnapshot,
-    rules: StateRulesView<'_>,
-    state: InteractionState,
-) -> VisualSnapshot {
-    let mut resolved = *base;
-    visit_state_rules_in_cascade(rules, state, |patch| {
-        apply_patch_view_to_visual(patch, &mut resolved);
-    });
-    resolved
-}
-
-/// Resolves both [`LayoutSnapshot`] and [`VisualSnapshot`] after applying every rule matching
-/// `state` in deterministic cascade order (zero allocations).
-pub fn resolve_layout_and_style_from_view(
-    base_layout: &LayoutSnapshot,
-    base_style: &VisualSnapshot,
-    rules: StateRulesView<'_>,
-    state: InteractionState,
-) -> (LayoutSnapshot, VisualSnapshot) {
-    let mut layout = *base_layout;
-    let mut style = *base_style;
-    visit_state_rules_in_cascade(rules, state, |patch| {
-        apply_patch_view_to_layout(patch, &mut layout);
-        apply_patch_view_to_visual(patch, &mut style);
-    });
-    (layout, style)
-}
-
-/// Resolves the effective [`CursorKind`] for `base` after applying every rule matching `state` in
-/// deterministic cascade order (zero allocations).
-pub fn resolve_cursor_from_view(
-    base: CursorKind,
-    rules: StateRulesView<'_>,
-    state: InteractionState,
-) -> CursorKind {
-    let mut resolved = base;
-    visit_state_rules_in_cascade(rules, state, |patch| {
-        if let Some(c) = patch.get_prop(Interaction::CURSOR) {
-            resolved = c;
-        }
-    });
-    resolved
 }

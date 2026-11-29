@@ -138,7 +138,7 @@ fn container_type_and_container_rules_emit_layered_css() {
     let ssr = WebBackend::new().render_ssr(&store);
     let css = &ssr.style_css;
     assert!(css.contains("container-type:inline-size;"), "{css}");
-    let media = css.find("@layer nve-m{@media (min-width:900px)").expect("media layer");
+    let media = css.find("@layer nve-m{@media (900px <= width)").expect("media layer");
     let container = css
         .find("@layer nve-cq{@container (480px <= width){.nve-cq-")
         .expect("container layer");

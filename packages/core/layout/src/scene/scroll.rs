@@ -3,13 +3,12 @@
 
 use std::collections::HashMap;
 
-use nve_engine::LayoutRect;
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
-use nve_tables::tables::{
-    Overflow, Scroll, ScrollAxes, Visual, is_display_contents, is_node_display_none,
-};
+use nve_tables::tables::{Overflow, Scroll, ScrollAxes, Visual};
 
-use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
+use crate::StoreLayoutEngine;
+
+use super::scroll_extent::compute_scroll_content_size;
 
 use super::LaidOutScene;
 use super::scroll_anchor::CapturedScrollAnchor;
@@ -206,53 +205,6 @@ impl ScrollOffsets {
     }
 }
 
-/// Computes `(content_width, content_height)` for a scroll container node.
-pub fn compute_scroll_content_size(
-    store: &NodeStore,
-    layout_of: impl Fn(NodeId) -> Option<LayoutRect>,
-    node_id: NodeId,
-) -> Option<(f32, f32)> {
-    let rect = layout_of(node_id)?;
-    let mut max_w = rect.width;
-    let mut max_h = rect.height;
-
-    if let Some(scroll) = store.try_row::<Scroll>(node_id) {
-        if let Some(vw) = scroll.virtual_total_width().filter(|v| v.is_finite()) {
-            max_w = max_w.max(vw);
-        }
-        if let Some(vh) = scroll.virtual_total_height().filter(|v| v.is_finite()) {
-            max_h = max_h.max(vh);
-        }
-    }
-
-    fn visit_box_children(
-        store: &NodeStore,
-        layout_of: &impl Fn(NodeId) -> Option<LayoutRect>,
-        parent: NodeId,
-        rect: LayoutRect,
-        max_w: &mut f32,
-        max_h: &mut f32,
-        depth: usize,
-    ) {
-        if depth > MAX_TREE_DEPTH {
-            return;
-        }
-        for &cid in store.children(parent) {
-            if !store.is_live(cid) || is_node_display_none(store, cid) {
-                continue;
-            }
-            if is_display_contents(store, cid) {
-                visit_box_children(store, layout_of, cid, rect, max_w, max_h, depth + 1);
-            } else if let Some(cr) = layout_of(cid) {
-                *max_w = max_w.max((cr.x - rect.x) + cr.width);
-                *max_h = max_h.max((cr.y - rect.y) + cr.height);
-            }
-        }
-    }
-    visit_box_children(store, &layout_of, node_id, rect, &mut max_w, &mut max_h, 0);
-    Some((max_w.max(0.0), max_h.max(0.0)))
-}
-
 #[derive(Debug, Clone, Copy)]
 struct ScrollReconcileEntry {
     id: NodeId,
@@ -394,7 +346,13 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 
     pub fn scroll_content_size(&self, store: &NodeStore, node_id: NodeId) -> Option<(f32, f32)> {
-        compute_scroll_content_size(store, |id| self.layout.layout_of(id), node_id)
+        let cascade = self.style_cascade();
+        compute_scroll_content_size(
+            store,
+            |id| self.layout.layout_of(id),
+            |id| cascade.display(store, id),
+            node_id,
+        )
     }
 
     #[inline]

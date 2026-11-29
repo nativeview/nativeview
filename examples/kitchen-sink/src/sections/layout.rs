@@ -212,6 +212,35 @@ pub fn LayoutSection(handle: AppHandle) -> Element {
                                     text { test_id: "ks-cq-row-label", nve_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).color(text_primary), "Label" }
                                     text { test_id: "ks-cq-row-value", nve_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).color(text_muted), "Stacks below 300px" }
                                 }
+                                // `display: contents` never takes an `@container` display: the
+                                // rule is dropped on every backend, so the label stays visible.
+                                view {
+                                    test_id: "ks-cq-contents",
+                                    nve_style: TypedStyle::new()
+                                        .display(Display::Contents)
+                                        .at_container_with(ContainerQuery::min_width(1), |p| p.display(Display::None)),
+                                    text { test_id: "ks-cq-contents-label", nve_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).color(text_muted), "Contents wrapper keeps its children" }
+                                }
+                                // A height query skips the inner `inline-size` container and
+                                // answers from the outer `size` container (CSS Containment 3 §5.4).
+                                view {
+                                    test_id: "ks-cq-size",
+                                    nve_style: TypedStyle::new()
+                                        .width_px(160.0)
+                                        .height_px(64.0)
+                                        .container_size(),
+                                    view {
+                                        test_id: "ks-cq-size-inner",
+                                        nve_style: TypedStyle::new().width_pct(100.0).container_inline_size(),
+                                        view {
+                                            test_id: "ks-cq-size-probe",
+                                            nve_style: TypedStyle::new()
+                                                .height_px(8.0)
+                                                .border(1.0, border)
+                                                .at_container_with(ContainerQuery::min_height(48), |p| p.border(2.0, accent)),
+                                        }
+                                    }
+                                }
                             }
                         },
                         secondary: rsx! {

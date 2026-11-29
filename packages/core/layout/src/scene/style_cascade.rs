@@ -10,10 +10,13 @@ use nve_store::{NodeId, NodeStore, NveTable, Prop, RowPatchView, ScalarField};
 use nve_tables::interaction::visit_state_rules_in_cascade;
 use nve_tables::media::{ConditionalTier, cascade_display};
 use nve_tables::semantics::SemanticStyleOracle;
+use nve_tables::snapshots::transform_from_patch_view;
 use nve_tables::tables::{
-    ContainerType, Display, Interaction, Layout, LayoutRef, Position, StateRules,
-    is_closed_overlay, is_hidden_text_input,
+    ContainerType, Display, GridItem, GridLayout, Interaction, Isolation, Layout, LayoutRef, Overflow, Position,
+    StateRules, Transform as TransformTable, Visibility, Visual, is_closed_overlay,
+    is_hidden_text_input, Typography,
 };
+use nve_tables::transform::Transform2D;
 
 use crate::StoreLayoutEngine;
 
@@ -48,15 +51,88 @@ impl<L: StoreLayoutEngine + ?Sized> ResponsivePatches for L {
     }
 }
 
-/// `base -> @media -> @container -> state` for one scene. `Copy`, zero allocations.
-#[derive(Clone, Copy)]
-pub struct StyleCascade<'a> {
-    pub responsive: &'a dyn ResponsivePatches,
+/// `base -> @media -> @container -> state` for one scene. `Copy`, zero allocations; generic over
+/// the responsive source so scenes dispatch statically (`dyn` only where a source is erased).
+pub struct StyleCascade<'a, R: ResponsivePatches + ?Sized = dyn ResponsivePatches> {
+    pub responsive: &'a R,
     /// Live pseudo-state; `None` resolves without state rules.
     pub interaction: Option<&'a InteractionTracker>,
 }
 
-impl StyleCascade<'_> {
+impl<R: ResponsivePatches + ?Sized> Clone for StyleCascade<'_, R> {
+    #[inline]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<R: ResponsivePatches + ?Sized> Copy for StyleCascade<'_, R> {}
+
+/// Every style input of CSS 2.1 Appendix E stacking for one node, from one cascade visit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct StackingStyle {
+    pub(crate) display: Display,
+    pub(crate) position: Position,
+    pub(crate) z_index: Option<i32>,
+    pub(crate) opacity: f32,
+    pub(crate) isolation: Isolation,
+    /// Non-identity transform before backend animation overrides.
+    pub(crate) transform: Option<Transform2D>,
+    pub(crate) visibility: Option<Visibility>,
+    pub(crate) overflow_x: Option<Overflow>,
+    pub(crate) overflow_y: Option<Overflow>,
+}
+
+impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
+    /// [`StackingStyle`] of `id`: base rows, then one cascade visit for every property.
+    pub(crate) fn stacking_style(&self, store: &NodeStore, id: NodeId) -> StackingStyle {
+        let visual = store.try_row::<Visual>(id);
+        let mut effective = EffectiveBox::base(store, id);
+        let mut style = StackingStyle {
+            display: Display::None,
+            position: Position::Static,
+            z_index: visual.and_then(|v| v.z_index()),
+            opacity: visual.map_or(1.0, |v| v.opacity()),
+            isolation: visual.map_or(Isolation::Auto, |v| v.isolation()),
+            transform: transform_of_row(store, id),
+            visibility: visual.map(|v| v.visibility()),
+            overflow_x: visual.map(|v| v.overflow_x()),
+            overflow_y: visual.map(|v| v.overflow_y()),
+        };
+        let forced = effective.forced_hidden || self.responsive.is_show_on_hidden(store, id);
+        self.visit(store, id, |tier, pv| {
+            if !forced {
+                effective.apply(store, id, tier, pv);
+            }
+            if let Some(z) = pv.get_prop(Visual::Z_INDEX) {
+                style.z_index = z;
+            }
+            if let Some(o) = pv.get_prop(Visual::OPACITY) {
+                style.opacity = o;
+            }
+            if let Some(i) = pv.get_prop(Visual::ISOLATION) {
+                style.isolation = i;
+            }
+            if let Some(v) = pv.get_prop(Visual::VISIBILITY) {
+                style.visibility = Some(v);
+            }
+            if let Some(x) = pv.get_prop(Visual::OVERFLOW_X) {
+                style.overflow_x = Some(x);
+            }
+            if let Some(y) = pv.get_prop(Visual::OVERFLOW_Y) {
+                style.overflow_y = Some(y);
+            }
+            if let Some(tf) = transform_from_patch_view(pv) {
+                style.transform = (!tf.is_identity()).then_some(tf);
+            }
+        });
+        if !forced {
+            style.display = effective.display;
+            style.position = effective.position;
+        }
+        style
+    }
+
     /// Visits every patch overriding `id`'s base rows in cascade order; `tier` is `None` for
     /// state rules.
     #[inline]
@@ -158,7 +234,7 @@ impl StyleCascade<'_> {
 
 /// The cascade as the display half of a [`SemanticStyleOracle`]: focus management, semantic
 /// queries and the shared top-layer predicate resolve exactly what layout and paint resolve.
-impl SemanticStyleOracle for StyleCascade<'_> {
+impl<R: ResponsivePatches + ?Sized> SemanticStyleOracle for StyleCascade<'_, R> {
     #[inline]
     fn is_display_none(&self, store: &NodeStore, id: NodeId) -> bool {
         !store.is_live(id) || self.effective_box(store, id).is_none()
@@ -168,6 +244,37 @@ impl SemanticStyleOracle for StyleCascade<'_> {
     fn is_display_contents(&self, store: &NodeStore, id: NodeId) -> bool {
         id != NodeId::ROOT && store.is_live(id) && self.effective_box(store, id).is_contents()
     }
+
+    #[inline]
+    fn visibility(&self, store: &NodeStore, id: NodeId) -> Visibility {
+        self.patched(store, id, Visual::VISIBILITY).unwrap_or_else(|| {
+            store
+                .try_row::<Visual>(id)
+                .map_or(Visibility::Inherit, |v| v.visibility())
+        })
+    }
+
+    #[inline]
+    fn is_node_disabled(&self, store: &NodeStore, id: NodeId) -> bool {
+        self.interaction.is_some_and(|i| i.is_disabled(id))
+            || store.try_row::<Interaction>(id).is_some_and(|i| i.disabled())
+    }
+}
+
+/// `id`'s non-identity `Transform` row, if any.
+#[inline]
+pub(crate) fn transform_of_row(store: &NodeStore, id: NodeId) -> Option<Transform2D> {
+    let t = store.try_row::<TransformTable>(id)?;
+    let tf = Transform2D {
+        translate_x: t.translate_x(),
+        translate_y: t.translate_y(),
+        scale_x: t.scale_x(),
+        scale_y: t.scale_y(),
+        rotate_deg: t.rotate_deg(),
+        origin_x: t.origin_x(),
+        origin_y: t.origin_y(),
+    };
+    (!tf.is_identity()).then_some(tf)
 }
 
 /// A node's effective box-generating properties ([`StyleCascade::effective_box`]).
@@ -270,6 +377,23 @@ pub fn state_rules_patch_box(store: &NodeStore, id: NodeId) -> bool {
         .is_some_and(|rules| {
             rules.iter().any(|(_, pv)| {
                 pv.get_prop(Layout::DISPLAY).is_some() || pv.get_prop(Layout::POSITION).is_some()
+            })
+        })
+}
+
+/// Whether any of `id`'s `StateRules` (active or not) patches a layout-affecting table, so a
+/// state change on `id` needs a layout pass.
+pub(crate) fn state_rules_touch_layout(store: &NodeStore, id: NodeId) -> bool {
+    store
+        .try_row::<Interaction>(id)
+        .filter(|row| !row.state_rules().is_none())
+        .and_then(|row| store.resource::<StateRules>(row.state_rules()))
+        .is_some_and(|rules| {
+            rules.iter().any(|(_, pv)| {
+                pv.has_table::<Layout>()
+                    || pv.has_table::<GridLayout>()
+                    || pv.has_table::<GridItem>()
+                    || pv.has_table::<Typography>()
             })
         })
 }

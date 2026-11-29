@@ -49,6 +49,21 @@ pub const fn media_pointer_negated_css(ptr: MediaPointer) -> &'static str {
     }
 }
 
+/// Writes one half-open CSS range clause, `({lower}px <= {feature} < {upper}px)` with either side
+/// optional: the exact form of the native `min <= v < max + 1` evaluation shared by `@media` and
+/// `@container` (no `.98px` dead zone at fractional sizes).
+pub fn write_range_clause(out: &mut String, feature: &str, lower: Option<u32>, upper: Option<u32>) {
+    out.push('(');
+    if let Some(lower) = lower {
+        let _ = write!(out, "{lower}px <= ");
+    }
+    out.push_str(feature);
+    if let Some(upper) = upper {
+        let _ = write!(out, " < {upper}px");
+    }
+    out.push(')');
+}
+
 /// Writes a deterministic, injection-free CSS `@media` condition for `query` into `out`.
 pub fn write_media_css_condition(query: &MediaQuery, out: &mut String) -> bool {
     if !query.is_valid() || query.is_empty() {
@@ -62,13 +77,10 @@ pub fn write_media_css_condition(query: &MediaQuery, out: &mut String) -> bool {
         first = false;
     };
 
-    if let Some(min) = query.min_width_opt() {
+    let (min, max) = (query.min_width_opt(), query.max_width_opt());
+    if min.is_some() || max.is_some() {
         push_sep(out);
-        let _ = write!(out, "(min-width:{min}px)");
-    }
-    if let Some(max) = query.max_width_opt() {
-        push_sep(out);
-        let _ = write!(out, "(max-width:{max}.98px)");
+        write_range_clause(out, "width", min.map(u32::from), max.map(|m| u32::from(m) + 1));
     }
     if let Some(scheme) = query.color_scheme_opt() {
         push_sep(out);
@@ -93,13 +105,18 @@ pub fn write_negated_media_css_conditions(query: &MediaQuery, out: &mut Vec<Stri
         out.push("all".to_owned());
         return;
     }
+    let mut clause = |lower: Option<u32>, upper: Option<u32>| {
+        let mut c = String::new();
+        write_range_clause(&mut c, "width", lower, upper);
+        out.push(c);
+    };
     if let Some(min) = query.min_width_opt()
         && min > 0
     {
-        out.push(format!("(max-width:{}.98px)", min - 1));
+        clause(None, Some(u32::from(min)));
     }
     if let Some(max) = query.max_width_opt() {
-        out.push(format!("(min-width:{}px)", u32::from(max) + 1));
+        clause(Some(u32::from(max) + 1), None);
     }
     if let Some(scheme) = query.color_scheme_opt() {
         out.push(format!(
@@ -260,15 +277,7 @@ pub fn write_container_css_condition(query: &ContainerQuery, out: &mut String) -
             out.push_str(" and ");
         }
         first = false;
-        out.push('(');
-        if let Some(min) = min {
-            let _ = write!(out, "{min}px <= ");
-        }
-        out.push_str(feature);
-        if let Some(max) = max {
-            let _ = write!(out, " < {}px", u32::from(max) + 1);
-        }
-        out.push(')');
+        write_range_clause(out, feature, min.map(u32::from), max.map(|m| u32::from(m) + 1));
     }
     !first
 }

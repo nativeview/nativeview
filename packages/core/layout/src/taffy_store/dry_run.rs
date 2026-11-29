@@ -151,7 +151,6 @@ impl DryRunScratch {
     }
 
     fn populate_inheritance(&mut self, store: &NodeStore, root: NodeId, media_env: &MediaEnv) {
-        self.media_breakpoints.rebuild(store);
         let cap = store.capacity();
         if self.resolved_rtl.len() < cap {
             self.resolved_rtl.resize(cap, false);
@@ -292,6 +291,9 @@ impl DryRunScratch {
         if self.store_rev != Some(rev) {
             self.invalidate();
             self.store_rev = Some(rev);
+            // Once per store revision and before any signature reads it: rules only change with
+            // the store.
+            self.media_breakpoints.rebuild(store);
         }
         let signature = match committed_inherit {
             Some(c) => c.media_signature,

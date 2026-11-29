@@ -3,10 +3,12 @@
 
 use nve_abi::{InteractionEvent, NodeId};
 use nve_store::NodeStore;
-use nve_tables::tables::{is_node_display_none, Interaction};
+use nve_tables::semantics::SemanticStyleOracle;
+use nve_tables::tables::Interaction;
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
 use super::input::is_focusable;
+use super::session::ShellSkiaBackend;
 
 #[inline]
 pub(super) fn has_keydown_listener(store: &NodeStore, id: NodeId) -> bool {
@@ -33,17 +35,22 @@ pub(super) fn find_keydown_target_from(store: &NodeStore, start: NodeId) -> Node
     start
 }
 
-pub(super) fn collect_tab_order(store: &NodeStore, root: NodeId) -> Vec<NodeId> {
+pub(super) fn collect_tab_order(
+    backend: &ShellSkiaBackend,
+    store: &NodeStore,
+    root: NodeId,
+) -> Vec<NodeId> {
+    let cascade = backend.layout_tree().scene().style_cascade();
     let mut positive: Vec<(i16, usize, NodeId)> = Vec::new();
     let mut natural: Vec<NodeId> = Vec::new();
     let mut stack = vec![root];
     let mut seq = 0usize;
     while let Some(id) = stack.pop() {
-        // `is_node_display_none` covers closed overlays (`display: none` until opened).
-        if !store.is_live(id) || is_node_display_none(store, id) {
+        // The cascaded display covers closed overlays (`display: none` until opened).
+        if cascade.is_display_none(store, id) {
             continue;
         }
-        if is_focusable(store, id) {
+        if is_focusable(backend, store, id) {
             let ti = store.try_row::<Interaction>(id).and_then(|i| i.tab_index());
             match ti {
                 Some(n) if n < 0 => {}

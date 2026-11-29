@@ -5,7 +5,7 @@ use nve_abi::NodeId;
 use nve_store::NodeStore;
 use nve_tables::interaction::{resolve_focus_visible, FocusModality};
 use nve_tables::semantics::SemanticStyleOracle;
-use nve_tables::tables::{is_subtree_display_none, Interaction};
+use nve_tables::tables::Interaction;
 
 pub use crate::focus_query::{
     first_focusable_in_subtree, first_matching_in_subtree, is_composite_aria_group,
@@ -98,10 +98,11 @@ impl FocusAnchor {
     }
 
     #[inline]
-    fn unwind_modals_above(
+    fn unwind_modals_above<O: SemanticStyleOracle + ?Sized>(
         &mut self,
         target_modal: Option<NodeId>,
         store: &NodeStore,
+        oracle: &O,
         scope_root: NodeId,
     ) -> Option<NodeId> {
         let stop_len = target_modal
@@ -116,7 +117,7 @@ impl FocusAnchor {
             self.modal_stack[idx] = ModalStackEntry::default();
             if returned.is_none()
                 && !entry.return_focus.is_null()
-                && is_focusable_node(store, entry.return_focus)
+                && is_focusable_node(store, oracle, entry.return_focus)
                 && is_within_subtree(store, entry.return_focus, scope_root)
             {
                 returned = Some(entry.return_focus);
@@ -144,7 +145,7 @@ impl FocusAnchor {
             self.modal_stack[idx] = ModalStackEntry::default();
             if carried.is_none()
                 && !entry.return_focus.is_null()
-                && is_focusable_node(store, entry.return_focus)
+                && is_focusable_node(store, oracle, entry.return_focus)
                 && !is_within_subtree(store, entry.return_focus, exclude_subtree)
             {
                 carried = Some(entry.return_focus);
@@ -216,12 +217,12 @@ pub fn snapshot_focus_anchor<O: SemanticStyleOracle + ?Sized>(
             anchor.next_sibling = children[idx.saturating_add(1).min(children.len())..]
                 .iter()
                 .copied()
-                .find(|&c| is_focusable_node(store, c));
+                .find(|&c| is_focusable_node(store, oracle, c));
             anchor.prev_sibling = children[..idx]
                 .iter()
                 .rev()
                 .copied()
-                .find(|&c| is_focusable_node(store, c));
+                .find(|&c| is_focusable_node(store, oracle, c));
         }
         anchor.trail.push((parent, idx));
         if anchor.composite_group.is_none() && is_composite_aria_group(store, parent) {
@@ -236,27 +237,28 @@ pub fn snapshot_focus_anchor<O: SemanticStyleOracle + ?Sized>(
             == Some(0);
 }
 
-fn recover_from_trail(
+fn recover_from_trail<O: SemanticStyleOracle + ?Sized>(
     store: &NodeStore,
+    oracle: &O,
     anchor: &FocusAnchor,
     scope_root: NodeId,
     dfs_scratch: &mut Vec<NodeId>,
 ) -> Option<NodeId> {
     if let Some(next) = anchor.next_sibling
-        && is_focusable_node(store, next)
+        && is_focusable_node(store, oracle, next)
         && is_within_subtree(store, next, scope_root)
     {
         return Some(next);
     }
     if let Some(prev) = anchor.prev_sibling
-        && is_focusable_node(store, prev)
+        && is_focusable_node(store, oracle, prev)
         && is_within_subtree(store, prev, scope_root)
     {
         return Some(prev);
     }
     for &(anc, old_idx) in &anchor.trail {
         if !store.is_live(anc)
-            || is_subtree_display_none(store, anc)
+            || oracle.is_subtree_display_none(store, anc)
             || is_subtree_closed_overlay(store, anc)
             || is_subtree_disabled(store, anc)
             || !is_within_subtree(store, anc, scope_root)
@@ -266,21 +268,21 @@ fn recover_from_trail(
         let children = store.children(anc);
         let split = old_idx.min(children.len());
         for &child in &children[split..] {
-            if let Some(found) = first_focusable_in_subtree(store, child, dfs_scratch) {
+            if let Some(found) = first_focusable_in_subtree(store, oracle, child, dfs_scratch) {
                 return Some(found);
             }
         }
         for &child in children[..split].iter().rev() {
-            if let Some(found) = first_focusable_in_subtree(store, child, dfs_scratch) {
+            if let Some(found) = first_focusable_in_subtree(store, oracle, child, dfs_scratch) {
                 return Some(found);
             }
         }
-        if is_focusable_node(store, anc) {
+        if is_focusable_node(store, oracle, anc) {
             return Some(anc);
         }
     }
-    first_matching_in_subtree(store, scope_root, dfs_scratch, is_tabbable_node)
-        .or_else(|| first_focusable_in_subtree(store, scope_root, dfs_scratch))
+    first_matching_in_subtree(store, oracle, scope_root, dfs_scratch, |s, id| is_tabbable_node(s, oracle, id))
+        .or_else(|| first_focusable_in_subtree(store, oracle, scope_root, dfs_scratch))
 }
 
 /// Resolves deterministic focus recovery after a committed `NodeStore` mutation (zero allocs).
@@ -320,17 +322,17 @@ pub fn resolve_focus_recovery<O: SemanticStyleOracle + ?Sized>(
     {
         anchor.active_modal = new_modal;
         let scope_root = new_modal.unwrap_or(NodeId::ROOT);
-        let popped_return = anchor.unwind_modals_above(new_modal, store, scope_root);
+        let popped_return = anchor.unwind_modals_above(new_modal, store, oracle, scope_root);
         let needs_return = prev_focus.is_none_or(|p| {
-            !is_focusable_node(store, p)
+            !is_focusable_node(store, oracle, p)
                 || !is_within_subtree(store, p, scope_root)
                 || is_within_subtree(store, p, closed_modal)
         });
         if needs_return {
             let target = explicit_return_focus
-                .filter(|&id| is_focusable_node(store, id) && is_within_subtree(store, id, scope_root))
+                .filter(|&id| is_focusable_node(store, oracle, id) && is_within_subtree(store, id, scope_root))
                 .or(popped_return)
-                .or_else(|| recover_from_trail(store, anchor, scope_root, dfs_scratch));
+                .or_else(|| recover_from_trail(store, oracle, anchor, scope_root, dfs_scratch));
             if let Some(next) = target {
                 let fv = resolve_focus_visible(
                     FocusModality::Programmatic,
@@ -366,7 +368,7 @@ pub fn resolve_focus_recovery<O: SemanticStyleOracle + ?Sized>(
             // modal's return focus instead of pushing a dead/closed-modal button onto the stack.
             carried_return.or_else(|| {
                 prev_focus.filter(|&id| {
-                    is_focusable_node(store, id)
+                    is_focusable_node(store, oracle, id)
                         && !is_within_subtree(store, id, modal_id)
                         && prev_modal.is_none_or(|pm| !is_within_subtree(store, id, pm))
                 })
@@ -386,13 +388,13 @@ pub fn resolve_focus_recovery<O: SemanticStyleOracle + ?Sized>(
         anchor.push_modal(modal_id, saved_return);
         anchor.active_modal = Some(modal_id);
         if let Some(cur) = current_focused
-            && is_focusable_node(store, cur)
+            && is_focusable_node(store, oracle, cur)
             && is_within_subtree(store, cur, modal_id)
         {
             snapshot_focus_anchor(store, oracle, anchor, Some(cur), anchor.modality, dfs_scratch);
             return FocusRecoveryResult::Unchanged;
         }
-        if let Some(next) = pick_modal_initial_focus(store, modal_id, dfs_scratch) {
+        if let Some(next) = pick_modal_initial_focus(store, oracle, modal_id, dfs_scratch) {
             let fv = resolve_focus_visible(
                 FocusModality::Programmatic,
                 last_input,
@@ -426,7 +428,7 @@ pub fn resolve_focus_recovery<O: SemanticStyleOracle + ?Sized>(
     };
 
     // 3. Focused node still live & focusable inside active scope: check roving tabindex demotion.
-    if is_focusable_node(store, prev_id) && is_within_subtree(store, prev_id, scope_root) {
+    if is_focusable_node(store, oracle, prev_id) && is_within_subtree(store, prev_id, scope_root) {
         if anchor.was_roving_active
             && let Some(group) = anchor.composite_group
             && store.is_live(group)
@@ -435,9 +437,9 @@ pub fn resolve_focus_recovery<O: SemanticStyleOracle + ?Sized>(
                 .try_row::<Interaction>(prev_id)
                 .and_then(|i| i.tab_index())
                 == Some(-1)
-            && let Some(next) = first_matching_in_subtree(store, group, dfs_scratch, |s, id| {
+            && let Some(next) = first_matching_in_subtree(store, oracle, group, dfs_scratch, |s, id| {
                 id != prev_id
-                    && is_focusable_node(s, id)
+                    && is_focusable_node(s, oracle, id)
                     && s.try_row::<Interaction>(id).and_then(|i| i.tab_index()) == Some(0)
             })
         {
@@ -464,7 +466,7 @@ pub fn resolve_focus_recovery<O: SemanticStyleOracle + ?Sized>(
     }
 
     // 4. Focused node became invalid (unmounted / display:none / closed overlay / disabled / out of scope).
-    if let Some(next) = recover_from_trail(store, anchor, scope_root, dfs_scratch) {
+    if let Some(next) = recover_from_trail(store, oracle, anchor, scope_root, dfs_scratch) {
         let fv = resolve_focus_visible(
             FocusModality::Programmatic,
             last_input,

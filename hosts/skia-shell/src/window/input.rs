@@ -21,8 +21,8 @@ const MULTI_CLICK_MAX_INTERVAL: Duration = Duration::from_millis(400);
 const MULTI_CLICK_MAX_DIST_SQ: f32 = 36.0; // 6.0 logical px
 
 #[inline]
-pub(super) fn is_focusable(store: &NodeStore, id: NodeId) -> bool {
-    nve_engine::is_focusable_node(store, id)
+pub(super) fn is_focusable(backend: &ShellSkiaBackend, store: &NodeStore, id: NodeId) -> bool {
+    nve_engine::is_focusable_node(store, &backend.layout_tree().scene().style_cascade(), id)
 }
 
 pub(super) fn hit_test_focusable(
@@ -35,7 +35,7 @@ pub(super) fn hit_test_focusable(
         .hit_test_interaction(store, x, y)
         .or_else(|| backend.hit_test(store, x, y))?;
     for _ in 0..nve_layout::MAX_TREE_DEPTH {
-        if is_focusable(store, cur) {
+        if is_focusable(backend, store, cur) {
             return Some(cur);
         }
         let Some(parent) = store.parent(cur) else {
@@ -92,7 +92,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         let prev_focus = self.replica.backend().focused_node();
         let prev_modality = self.replica.backend().interaction_tracker().focus_modality();
         let had_preedit = self.replica.backend().focus_state().ime_preedit.is_some();
-        let next_valid = next_focus.filter(|&id| is_focusable(self.replica.store(), id));
+        let next_valid = next_focus.filter(|&id| is_focusable(self.replica.backend(), self.replica.store(), id));
         {
             let (store, backend) = self.replica.store_and_backend_mut();
             backend.set_focused_node_with_modality(store, next_valid, modality);

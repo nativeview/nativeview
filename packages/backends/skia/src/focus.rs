@@ -7,7 +7,8 @@ use nve_layout::StoreLayoutEngine;
 use nve_tables::semantics::is_subtree_closed_overlay;
 use nve_store::NodeStore;
 use nve_tables::interaction::FocusModality;
-use nve_tables::tables::{is_subtree_display_none, InputKind, TextInput, Typography};
+use nve_tables::semantics::SemanticStyleOracle;
+use nve_tables::tables::{InputKind, TextInput, Typography};
 
 /// Nodes whose focus state changed in [`SkiaBackend::apply_focus_recovery`] (commit scene sync).
 #[derive(Debug, Clone, Copy, Default)]
@@ -225,7 +226,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     ) {
         let node_id = node_id.filter(|&id| {
             store.is_live(id)
-                && !is_subtree_display_none(store, id)
+                && !self.layout_tree.scene().style_cascade().is_subtree_display_none(store, id)
                 && !is_subtree_closed_overlay(store, id)
                 && !nve_engine::is_subtree_disabled(store, id)
         });

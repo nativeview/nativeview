@@ -3,36 +3,10 @@
 use nve_engine::{FocusRecoveryResult, is_text_entry_node, resolve_focus_recovery};
 use nve_store::{NodeId, NodeStore};
 use nve_tables::interaction::FocusModality;
-use nve_tables::tables::{
-    GridItem, GridLayout, Interaction, Layout as LayoutTable, StateRules, Typography,
-};
-
 use crate::StoreLayoutEngine;
 
+use super::style_cascade::state_rules_touch_layout;
 use super::{LaidOutScene, cascade_of};
-
-#[inline]
-fn node_state_rules_touch_layout(store: &NodeStore, id: NodeId) -> bool {
-    if !store.is_live(id) {
-        return false;
-    }
-    let Some(res) = store
-        .try_row::<Interaction>(id)
-        .map(|i| i.state_rules())
-        .filter(|r| !r.is_none())
-    else {
-        return false;
-    };
-    let Some(rules) = store.resource::<StateRules>(res) else {
-        return false;
-    };
-    rules.iter().any(|(_, patch)| {
-        patch.has_table::<LayoutTable>()
-            || patch.has_table::<GridLayout>()
-            || patch.has_table::<GridItem>()
-            || patch.has_table::<Typography>()
-    })
-}
 
 impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Records the most recent user-initiated input modality (`Pointer` or `Keyboard`),
@@ -90,8 +64,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 self.bump_interaction_epoch();
                 let mut layout_rerun = self.sync_interaction_dirty(store);
                 if !layout_rerun
-                    && (previous.is_some_and(|p| node_state_rules_touch_layout(store, p))
-                        || node_state_rules_touch_layout(store, next))
+                    && (previous.is_some_and(|p| state_rules_touch_layout(store, p))
+                        || state_rules_touch_layout(store, next))
                 {
                     layout_rerun = true;
                 }
@@ -110,7 +84,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                     .set_focus_ex(None, FocusModality::Programmatic, false);
                 self.bump_interaction_epoch();
                 let mut layout_rerun = self.sync_interaction_dirty(store);
-                if !layout_rerun && node_state_rules_touch_layout(store, previous) {
+                if !layout_rerun && state_rules_touch_layout(store, previous) {
                     layout_rerun = true;
                 }
                 if layout_rerun {

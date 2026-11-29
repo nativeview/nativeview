@@ -5,9 +5,9 @@ use nve_store::NodeStore;
 pub use nve_tables::semantics::{
     is_open_modal, is_subtree_closed_overlay, is_within_subtree, topmost_open_modal,
 };
+use nve_tables::semantics::SemanticStyleOracle;
 use nve_tables::tables::{
-    is_node_display_none, is_subtree_display_none, Accessibility, AriaRole, InputKind, Interaction,
-    Link, Overlay, OverlayFlags, TextInput,
+    Accessibility, AriaRole, InputKind, Interaction, Link, Overlay, OverlayFlags, TextInput,
 };
 
 pub(crate) use nve_store::MAX_TREE_DEPTH;
@@ -40,11 +40,17 @@ pub fn is_subtree_disabled(store: &NodeStore, id: NodeId) -> bool {
     false
 }
 
-/// Returns `true` when `id` is live, visible, enabled, inside no closed overlay, and focusable.
+/// Returns `true` when `id` is live, displayed (per `oracle`: cascaded `@media` / `@container` /
+/// state `display` on native scenes, static rows where the platform applies CSS), enabled,
+/// inside no closed overlay, and focusable.
 #[inline]
-pub fn is_focusable_node(store: &NodeStore, id: NodeId) -> bool {
+pub fn is_focusable_node<O: SemanticStyleOracle + ?Sized>(
+    store: &NodeStore,
+    oracle: &O,
+    id: NodeId,
+) -> bool {
     if !store.is_live(id)
-        || is_subtree_display_none(store, id)
+        || oracle.is_subtree_display_none(store, id)
         || is_subtree_closed_overlay(store, id)
         || is_subtree_disabled(store, id)
     {
@@ -81,14 +87,15 @@ pub fn is_composite_aria_group(store: &NodeStore, id: NodeId) -> bool {
 }
 
 /// Finds the first focusable node inside `root`'s subtree matching `predicate` in document pre-order.
-pub fn first_matching_in_subtree(
+pub fn first_matching_in_subtree<O: SemanticStyleOracle + ?Sized>(
     store: &NodeStore,
+    oracle: &O,
     root: NodeId,
     dfs_scratch: &mut Vec<NodeId>,
     mut predicate: impl FnMut(&NodeStore, NodeId) -> bool,
 ) -> Option<NodeId> {
     if !store.is_live(root)
-        || is_subtree_display_none(store, root)
+        || oracle.is_subtree_display_none(store, root)
         || is_subtree_closed_overlay(store, root)
         || is_subtree_disabled(store, root)
     {
@@ -101,7 +108,7 @@ pub fn first_matching_in_subtree(
             continue;
         }
         if cur != root
-            && (is_node_display_none(store, cur)
+            && (oracle.is_display_none(store, cur)
                 || store
                     .try_row::<Overlay>(cur)
                     .is_some_and(|ov| !ov.options().contains(OverlayFlags::OPEN))
@@ -122,32 +129,40 @@ pub fn first_matching_in_subtree(
 }
 
 #[inline]
-pub fn first_focusable_in_subtree(
+pub fn first_focusable_in_subtree<O: SemanticStyleOracle + ?Sized>(
     store: &NodeStore,
+    oracle: &O,
     root: NodeId,
     dfs_scratch: &mut Vec<NodeId>,
 ) -> Option<NodeId> {
-    first_matching_in_subtree(store, root, dfs_scratch, is_focusable_node)
+    first_matching_in_subtree(store, oracle, root, dfs_scratch, |s, id| {
+        is_focusable_node(s, oracle, id)
+    })
 }
 
 #[inline]
-pub(crate) fn is_tabbable_node(store: &NodeStore, id: NodeId) -> bool {
-    is_focusable_node(store, id)
+pub(crate) fn is_tabbable_node<O: SemanticStyleOracle + ?Sized>(
+    store: &NodeStore,
+    oracle: &O,
+    id: NodeId,
+) -> bool {
+    is_focusable_node(store, oracle, id)
         && store
             .try_row::<Interaction>(id)
             .and_then(|i| i.tab_index())
             .is_none_or(|ti| ti >= 0)
 }
 
-pub(crate) fn pick_modal_initial_focus(
+pub(crate) fn pick_modal_initial_focus<O: SemanticStyleOracle + ?Sized>(
     store: &NodeStore,
+    oracle: &O,
     modal_root: NodeId,
     dfs_scratch: &mut Vec<NodeId>,
 ) -> Option<NodeId> {
-    first_matching_in_subtree(store, modal_root, dfs_scratch, |s, id| {
-        is_focusable_node(s, id)
+    first_matching_in_subtree(store, oracle, modal_root, dfs_scratch, |s, id| {
+        is_focusable_node(s, oracle, id)
             && s.try_row::<Interaction>(id).is_some_and(|i| i.autofocus())
     })
-    .or_else(|| first_matching_in_subtree(store, modal_root, dfs_scratch, is_tabbable_node))
-    .or_else(|| first_focusable_in_subtree(store, modal_root, dfs_scratch))
+    .or_else(|| first_matching_in_subtree(store, oracle, modal_root, dfs_scratch, |s, id| is_tabbable_node(s, oracle, id)))
+    .or_else(|| first_focusable_in_subtree(store, oracle, modal_root, dfs_scratch))
 }

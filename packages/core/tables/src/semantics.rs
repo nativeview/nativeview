@@ -249,6 +249,20 @@ pub trait SemanticStyleOracle {
             .try_row::<Interaction>(id)
             .is_some_and(|i| i.disabled())
     }
+
+    /// Whether `id` or any ancestor is [`Self::is_display_none`].
+    #[inline]
+    fn is_subtree_display_none(&self, store: &NodeStore, id: NodeId) -> bool {
+        let mut cur = Some(id);
+        for _ in 0..nve_store::MAX_TREE_DEPTH {
+            let Some(n) = cur else { break };
+            if self.is_display_none(store, n) {
+                return true;
+            }
+            cur = store.parent(n).filter(|&p| p != n);
+        }
+        false
+    }
 }
 
 /// Zero-sized static [`SemanticStyleOracle`] reading directly from `&NodeStore` core tables.

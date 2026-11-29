@@ -47,12 +47,12 @@ impl<'a, L: StoreLayoutEngine> SkiaStackingStyleSource<'a, L> {
         'a,
         impl Fn(NodeId, Option<nve_tables::transform::Transform2D>) -> Option<nve_tables::transform::Transform2D>
             + 'a,
+        L,
     > {
         let hooks = self.frame_hooks;
-        SceneStackingStyleSource {
-            cascade: self.layout_tree.scene().style_cascade(),
-            resolve_transform: move |id, base| hooks.resolve_transform(id, base),
-        }
+        SceneStackingStyleSource::new(self.layout_tree.scene().style_cascade(), move |id, base| {
+            hooks.resolve_transform(id, base)
+        })
     }
 }
 

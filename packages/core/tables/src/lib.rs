@@ -42,9 +42,8 @@ pub use container::{
 };
 pub use input_hints::{AutofillHint, InputMode};
 pub use interaction::{
-    resolve_cursor_from_view, resolve_focus_visible, resolve_layout_and_style_from_view,
-    resolve_patch_from_view, resolve_style_from_view, visit_state_rules_in_cascade, CursorKind,
-    FocusModality, InteractionState, StateStyleRule,
+    resolve_focus_visible, visit_state_rules_in_cascade, CursorKind, FocusModality,
+    InteractionState, StateStyleRule,
 };
 pub use keyboard::{
     effective_bottom_inset, keyboard_insets_from_visual_viewport, KeyboardInsetFlags,

@@ -7,6 +7,9 @@
  * - Zero JS re-render: a `MutationObserver` over the pane subtree records no attribute, class, or
  *   child mutations while the container crosses both breakpoints.
  * - Cascade: the container rules live in `@layer nve-cq` (declared after `nve-m`).
+ * - Nested containers: a height query inside an `inline-size` container (itself inside a `size`
+ *   container) answers from the outer `size` container, at its exact edge.
+ * - A `display: contents` node drops its `@container` `display` rule (it stays `contents`).
  */
 export async function runContainerQuerySuite({ cdp, evalJs, waitForCondition, capturePng, qaDir }) {
   console.log("  [Slice 3] CSS @container queries: container-driven reflow with zero JS re-render");
@@ -57,7 +60,35 @@ export async function runContainerQuerySuite({ cdp, evalJs, waitForCondition, ca
       mo.disconnect();
       pane.style.width = prevWidth;
       pane.style.flex = prevFlex;
-      return { ok: true, layered, samples, appMutations: mutations.length };
+      await frame();
+
+      const contents = document.querySelector('[data-testid="ks-cq-contents"]');
+      const contentsLabel = document.querySelector('[data-testid="ks-cq-contents-label"]');
+      const outer = document.querySelector('[data-testid="ks-cq-size"]');
+      const inner = document.querySelector('[data-testid="ks-cq-size-inner"]');
+      const probe = document.querySelector('[data-testid="ks-cq-size-probe"]');
+      if (!contents || !contentsLabel || !outer || !inner || !probe) {
+        return { ok: false, reason: 'missing nested/contents demo nodes' };
+      }
+      const contentsProbe = {
+        display: getComputedStyle(contents).display,
+        labelH: contentsLabel.getBoundingClientRect().height,
+      };
+      // min_height(48): the outer size container's 47.9px misses, 48px matches.
+      const prevHeight = outer.style.height;
+      const heightSamples = [];
+      for (const h of [64, 47.9, 48, 40]) {
+        outer.style.setProperty('height', h + 'px');
+        await frame();
+        heightSamples.push({
+          h,
+          border: parseFloat(getComputedStyle(probe).borderTopWidth) || 0,
+          outerType: getComputedStyle(outer).containerType,
+          innerType: getComputedStyle(inner).containerType,
+        });
+      }
+      outer.style.height = prevHeight;
+      return { ok: true, layered, samples, appMutations: mutations.length, contentsProbe, heightSamples };
     })()`
   );
   if (!result.ok) throw new Error(`@container E2E setup failed: ${JSON.stringify(result)}`);
@@ -78,9 +109,21 @@ export async function runContainerQuerySuite({ cdp, evalJs, waitForCondition, ca
     fail("(320px <= width) must not match at 319.9px and match at 320px");
   }
   if (result.appMutations > 0) fail("container reflow must not mutate the DOM (zero JS re-render)");
+  const c = result.contentsProbe;
+  if (c.display !== "contents" || !(c.labelH > 0)) {
+    fail("an @container display rule on a display:contents node must be dropped");
+  }
+  const hs = result.heightSamples;
+  if (hs[0].outerType !== "size" || hs[0].innerType !== "inline-size") fail("nested container types");
+  if (hs.map((x) => x.border).join() !== "2,1,2,1") {
+    fail("height query must answer from the outer size container: (48px <= height) at 64/47.9/48/40px");
+  }
   console.log(
     `    ✓ @container reflow: row ${s[0].rowDir}->${s[1].rowDir}->${s[2].rowDir}, ` +
       `border ${s[0].badgeBorder}->${s[1].badgeBorder}->${s[2].badgeBorder}px, ${result.appMutations} app DOM mutations`
+  );
+  console.log(
+    `    ✓ nested size/inline-size height query ${hs.map((x) => `${x.h}px:${x.border}`).join(" ")}; contents keeps display:${c.display}`
   );
   await capturePng(cdp, qaDir, "desktop-05b-container-queries");
 }

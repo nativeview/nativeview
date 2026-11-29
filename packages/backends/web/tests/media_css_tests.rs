@@ -132,38 +132,38 @@ fn css_conditions_and_complementary_negations() {
     let cases: &[(MediaQuery, &str, &[&str])] = &[
         (
             MediaQuery::min_width(960),
-            "(min-width:960px)",
-            &["(max-width:959.98px)"],
+            "(960px <= width)",
+            &["(width < 960px)"],
         ),
         (
             MediaQuery::max_width(959),
-            "(max-width:959.98px)",
-            &["(min-width:960px)"],
+            "(width < 960px)",
+            &["(960px <= width)"],
         ),
         (
             MediaQuery::width_range(600, 1023),
-            "(min-width:600px) and (max-width:1023.98px)",
-            &["(max-width:599.98px)", "(min-width:1024px)"],
+            "(600px <= width < 1024px)",
+            &["(width < 600px)", "(1024px <= width)"],
         ),
         (
             MediaQuery::compact(),
-            "(max-width:599.98px)",
-            &["(min-width:600px)"],
+            "(width < 600px)",
+            &["(600px <= width)"],
         ),
         (
             MediaQuery::medium(),
-            "(min-width:600px) and (max-width:1023.98px)",
-            &["(max-width:599.98px)", "(min-width:1024px)"],
+            "(600px <= width < 1024px)",
+            &["(width < 600px)", "(1024px <= width)"],
         ),
         (
             MediaQuery::expanded(),
-            "(min-width:1024px)",
-            &["(max-width:1023.98px)"],
+            "(1024px <= width)",
+            &["(width < 1024px)"],
         ),
         (
             MediaQuery::not_compact(),
-            "(min-width:600px)",
-            &["(max-width:599.98px)"],
+            "(600px <= width)",
+            &["(width < 600px)"],
         ),
         (
             MediaQuery::dark(),
@@ -190,9 +190,9 @@ fn css_conditions_and_complementary_negations() {
                 .and_color_scheme(ColorScheme::Dark)
                 .and_reduced_motion(false)
                 .and_pointer(MediaPointer::Fine),
-            "(min-width:1200px) and (prefers-color-scheme:dark) and (prefers-reduced-motion:no-preference) and (pointer:fine)",
+            "(1200px <= width) and (prefers-color-scheme:dark) and (prefers-reduced-motion:no-preference) and (pointer:fine)",
             &[
-                "(max-width:1199.98px)",
+                "(width < 1200px)",
                 "(prefers-color-scheme:light)",
                 "(prefers-reduced-motion:reduce)",
                 "(pointer:coarse)",
@@ -217,7 +217,7 @@ fn css_conditions_and_complementary_negations() {
 
     let mut neg_max = Vec::new();
     write_negated_media_css_conditions(&MediaQuery::max_width(u16::MAX), &mut neg_max);
-    assert_eq!(neg_max, vec!["(min-width:65536px)"]);
+    assert_eq!(neg_max, vec!["(65536px <= width)"]);
 
     let mut empty_css = String::new();
     assert!(!write_media_css_condition(&MediaQuery::EMPTY, &mut empty_css));
@@ -244,19 +244,16 @@ fn randomized_negated_css_conditions_match_exact_de_morgan_complement() {
         if clause == "all" {
             return true;
         }
-        if let Some(rest) = clause
-            .strip_prefix("(min-width:")
-            .and_then(|s| s.strip_suffix("px)"))
-        {
-            let min: f32 = rest.parse().unwrap();
-            return env.width_pt >= min;
-        }
-        if let Some(rest) = clause
-            .strip_prefix("(max-width:")
-            .and_then(|s| s.strip_suffix(".98px)"))
-        {
-            let max: f32 = rest.parse().unwrap();
-            return env.width_pt < max + 1.0;
+        if clause.contains("width") {
+            let inner = clause.trim_start_matches('(').trim_end_matches(')');
+            let px = |t: &str| t.trim().trim_end_matches("px").parse::<f32>().unwrap();
+            let (lower, rest) = match inner.split_once(" <= ") {
+                Some((l, r)) => (Some(px(l)), r),
+                None => (None, inner),
+            };
+            let upper = rest.split_once(" < ").map(|(_, u)| px(u));
+            return lower.is_none_or(|l| env.width_pt >= l)
+                && upper.is_none_or(|u| env.width_pt < u);
         }
         match clause {
             "(prefers-color-scheme:dark)" => env.dark_mode,
@@ -294,7 +291,8 @@ fn randomized_negated_css_conditions_match_exact_de_morgan_complement() {
         }
 
         let env = MediaEnv {
-            width_pt: (rng.next() % 2000) as f32 + ((rng.next() % 4) as f32) * 0.25,
+            // Continuous widths: range syntax has no fractional dead zone to dodge.
+            width_pt: (rng.next() % 2_000_000) as f32 / 1000.0,
             height_pt: 900.0,
             dark_mode: rng.next().is_multiple_of(2),
             reduced_motion: rng.next().is_multiple_of(2),

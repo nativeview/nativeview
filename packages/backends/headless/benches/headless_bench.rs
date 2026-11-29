@@ -137,13 +137,10 @@ mod native {
                 tx.commit_into(&mut changes);
             }
             let interaction = nve_engine::InteractionTracker::new();
-            let style = SceneStackingStyleSource {
-                cascade: nve_layout::StyleCascade {
+            let style = SceneStackingStyleSource::new(nve_layout::StyleCascade {
                     responsive: &nve_layout::NoResponsivePatches,
                     interaction: Some(&interaction),
-                },
-                resolve_transform: |_, base| base,
-            };
+                }, |_, base| base);
             let mut plan = StackingPlan::default();
             plan.build(&store, &[], &style);
             group.bench_function(label, |b| {

@@ -24,7 +24,6 @@ pub use nve_tables::interaction::{CursorKind, FocusModality, InteractionState, S
 pub use nve_tables::semantics::{NativeRole, ResolvedRole, SemanticScratch, SemanticStyleOracle};
 pub use nve_tables::semantics_query::{RoleQuery, SemanticQueryError, SemanticTree, TextMatch};
 pub use nve_tables::tables::{AriaRole, AriaTriState};
-pub use semantics::HeadlessSemanticOracle;
 pub use nve_tables::layout_ext::{
     GridItemPlacement, GridLayout, GridLine, GridSingleTrack, GridTrack, GridTrackPlacement,
     GridTrackUnit, LayoutDirection, LayoutExt, LogicalInlineEdges, PositionInsets, PositionMode,

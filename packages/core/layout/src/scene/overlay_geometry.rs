@@ -99,10 +99,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         if !rect_contains(r, x, y) {
             return false;
         }
-        let style_src = SceneStackingStyleSource {
-            cascade: self.style_cascade(),
-            resolve_transform: &resolve_transform,
-        };
+        let style_src = SceneStackingStyleSource::new(self.style_cascade(), &resolve_transform);
         let mut ancestor = store.parent(aid).filter(|&p| p != aid);
         for _ in 0..MAX_TREE_DEPTH {
             let Some(pid) = ancestor else {

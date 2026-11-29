@@ -4,14 +4,60 @@ use std::mem::{align_of, size_of};
 
 use nve_abi::ColorRgba;
 use nve_tables::interaction::{
-    resolve_cursor_from_view, resolve_layout_and_style_from_view, resolve_patch_from_view,
-    resolve_style_from_view, CursorKind, InteractionState,
-    StateStyleRule,
+    visit_state_rules_in_cascade, CursorKind, InteractionState, StateStyleRule,
 };
-use nve_tables::snapshots::{LayoutSnapshot, VisualSnapshot};
+use nve_tables::snapshots::{
+    apply_patch_view_to_layout, apply_patch_view_to_visual, LayoutSnapshot, VisualSnapshot,
+};
+use nve_tables::tables::Interaction;
 use nve_tables::tables::{Display, StateRules, StateRulesView, Visual};
 use nve_tables::{RowPatch, StylePatchExt};
 use nve_store::{FlatResource, Rgba, ValidatedWords};
+
+// Cascade-order fixtures: fold every rule `visit_state_rules_in_cascade` yields for `state`.
+fn resolve_style_from_view(
+    base: &VisualSnapshot,
+    rules: StateRulesView<'_>,
+    state: InteractionState,
+) -> VisualSnapshot {
+    let mut out = *base;
+    visit_state_rules_in_cascade(rules, state, |p| apply_patch_view_to_visual(p, &mut out));
+    out
+}
+
+fn resolve_layout_and_style_from_view(
+    layout: &LayoutSnapshot,
+    style: &VisualSnapshot,
+    rules: StateRulesView<'_>,
+    state: InteractionState,
+) -> (LayoutSnapshot, VisualSnapshot) {
+    let (mut l, mut v) = (*layout, *style);
+    visit_state_rules_in_cascade(rules, state, |p| {
+        apply_patch_view_to_layout(p, &mut l);
+        apply_patch_view_to_visual(p, &mut v);
+    });
+    (l, v)
+}
+
+fn resolve_cursor_from_view(
+    base: CursorKind,
+    rules: StateRulesView<'_>,
+    state: InteractionState,
+) -> CursorKind {
+    let mut out = base;
+    visit_state_rules_in_cascade(rules, state, |p| {
+        if let Some(c) = p.get_prop(Interaction::CURSOR) {
+            out = c;
+        }
+    });
+    out
+}
+
+fn resolve_patch_from_view(rules: StateRulesView<'_>, state: InteractionState) -> RowPatch {
+    let mut merged = RowPatch::new();
+    visit_state_rules_in_cascade(rules, state, |p| merged.merge_view(p));
+    merged
+}
 
 fn flat(rules: &[StateStyleRule]) -> Vec<u32> {
     let mut words = Vec::new();

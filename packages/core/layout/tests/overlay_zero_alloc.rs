@@ -106,10 +106,7 @@ fn top_layer_overlay_reconcile_stacking_and_hit_test_are_zero_alloc() {
             .translate_x((step as f32) * 4.0);
         tx.commit_into(&mut changes);
         scene.commit_frame(&store, &changes);
-        let style_src = SceneStackingStyleSource {
-            cascade: scene.style_cascade(),
-            resolve_transform: |_, tf| tf,
-        };
+        let style_src = SceneStackingStyleSource::new(scene.style_cascade(), |_, tf| tf);
         plan.build(&store, scene.open_overlays(), &style_src);
         let _ = scene.hit_test(&store, 400.0, 300.0);
     }
@@ -129,10 +126,7 @@ fn top_layer_overlay_reconcile_stacking_and_hit_test_are_zero_alloc() {
             scene.commit_frame(&store, &changes);
             assert!(scene.resolved_overlay(popover).is_some());
             assert!(scene.resolved_overlay(modal).is_some());
-            let style_src = SceneStackingStyleSource {
-                cascade: scene.style_cascade(),
-                resolve_transform: |_, tf| tf,
-            };
+            let style_src = SceneStackingStyleSource::new(scene.style_cascade(), |_, tf| tf);
             plan.build(&store, scene.open_overlays(), &style_src);
             if black_box(scene.hit_test(&store, 400.0, 300.0)).is_some() {
                 hit_count += 1;

@@ -120,32 +120,71 @@ fn container_query_layout_adds_zero_allocations() {
 }
 
 /// Enforces [INV:single-style-cascade]: every scene consumer (paint, stacking, hit-testing,
-/// semantics, cursor) reads one `base -> @media -> @container -> state` cascade through
-/// `StyleCascade`; nothing overlays state rules by hand, which is how responsive patches went
-/// missing from stacking and hit-testing.
+/// cursor, scroll extents, scroll anchoring, focus traversal, semantics) reads one
+/// `base -> @media -> @container -> state` cascade through `StyleCascade` (or a
+/// `SemanticStyleOracle`): nothing reads `StateRules` resources by hand, and no scene consumer
+/// reads the base-only `display` helpers, which is how responsive patches went missing from
+/// stacking, hit-testing, scrolling and focus.
 #[test]
-fn state_rules_are_overlaid_only_by_the_style_cascade() {
-    const ALLOWED: &[&str] = &[
+fn scene_consumers_read_style_only_through_the_cascade() {
+    /// Files that may read `StateRules` resources directly.
+    const STATE_RULES_READERS: &[&str] = &[
         // Definition and its state-only resolvers.
         "packages/core/tables/src/interaction.rs",
+        "packages/core/tables/src/lib.rs",
         // The one cascade.
         "packages/core/layout/src/scene/style_cascade.rs",
         // Inline paragraph runs compile responsive patches first, then state, per run.
         "packages/core/layout/src/paragraph/compile.rs",
+        // Emits state rules as CSS; the browser runs the cascade.
+        "packages/backends/web/src/stylesheet.rs",
     ];
+    /// Scene consumers: base-only `display` reads are forbidden here.
+    const SCENE_CONSUMERS: &[&str] = &[
+        "packages/core/layout/src/scene/",
+        "packages/core/engine/src/",
+        "packages/backends/headless/src/",
+        "packages/backends/skia/src/",
+        "hosts/skia-shell/src/",
+    ];
+    const BASE_DISPLAY_READS: &[&str] =
+        &["is_node_display_none(", "is_subtree_display_none(", "is_display_contents("];
+    let is_test = |rel: &str| rel.contains("/tests/") || rel.ends_with("tests.rs");
+    // A free-function call: not a method (`.name(` / `SemanticStyleOracle::name(`), definition
+    // (`fn name(`) or longer ident.
+    let calls_free_fn = |src: &str, name: &str| {
+        src.match_indices(name).any(|(at, _)| {
+            let head = &src[..at];
+            let prev = head.chars().next_back();
+            !prev.is_some_and(|c| c == '.' || c == '_' || c.is_alphanumeric())
+                && !head.ends_with("fn ")
+                && !head.ends_with("SemanticStyleOracle::")
+        })
+    };
     let idx = repo_index();
     let mut offenders = Vec::new();
-    for rel in idx.rs_files_under("packages") {
-        if ALLOWED.contains(&rel.as_str()) || rel.contains("/tests/") || rel.ends_with("_tests.rs") {
-            continue;
-        }
-        let Some(src) = idx.read_text(&rel) else { continue };
-        if src.contains("visit_state_rules_in_cascade(") {
-            offenders.push(rel);
+    for root in ["packages", "hosts"] {
+        for rel in idx.rs_files_under(root) {
+            if is_test(&rel) {
+                continue;
+            }
+            let Some(src) = idx.read_text(&rel) else { continue };
+            if !STATE_RULES_READERS.contains(&rel.as_str())
+                && (src.contains("resource::<StateRules>") || src.contains("visit_state_rules_in_cascade("))
+            {
+                offenders.push(format!("{rel}: reads StateRules by hand"));
+            }
+            if SCENE_CONSUMERS.iter().any(|dir| rel.starts_with(dir)) {
+                for name in BASE_DISPLAY_READS {
+                    if calls_free_fn(&src, name) {
+                        offenders.push(format!("{rel}: base-only `{name}..)`"));
+                    }
+                }
+            }
         }
     }
     assert!(
         offenders.is_empty(),
-        "[INV:single-style-cascade] overlay state rules through `StyleCascade` (LaidOutScene::style_cascade), not by hand: {offenders:?}"
+        "[INV:single-style-cascade] read style through `StyleCascade` (LaidOutScene::style_cascade) or a `SemanticStyleOracle`: {offenders:?}"
     );
 }

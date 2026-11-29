@@ -11,7 +11,7 @@ use nve_tables::snapshots::{
     LayoutSnapshot, VisualSnapshot, apply_patch_view_to_layout, apply_patch_view_to_visual,
 };
 use nve_tables::tables::{
-    DragDrop, InputKind, Interaction, Link, PointerCaptureMode, TextInput, is_node_display_none, paint_of_box,
+    DragDrop, InputKind, Interaction, Link, PointerCaptureMode, TextInput, paint_of_box,
 };
 
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
@@ -111,7 +111,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Returns `true` when `id` participates in pointer hover/active/cursor hit-testing.
     #[inline]
     pub fn is_interaction_target(&self, store: &NodeStore, id: NodeId) -> bool {
-        if !store.is_live(id) || is_node_display_none(store, id) {
+        if !self.is_displayed(store, id) {
             return false;
         }
         let has_inter = store.try_row::<Interaction>(id).is_some_and(|i| {
@@ -139,19 +139,17 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Returns `true` when `id` is an active drop target (`DragDrop::accept != EMPTY`).
     #[inline]
     pub fn is_drop_target(store: &NodeStore, id: NodeId) -> bool {
-        if !store.is_live(id) || is_node_display_none(store, id) {
-            return false;
-        }
-        store.try_row::<DragDrop>(id).is_some_and(|d| !d.accept().is_empty())
+        // Visibility is decided by the cascaded stacking plan the hit test walks.
+        store.is_live(id)
+            && store.try_row::<DragDrop>(id).is_some_and(|d| !d.accept().is_empty())
     }
 
     /// Returns `true` when `id` is a live visible draggable source (`DragDrop::draggable == true`).
     #[inline]
     pub fn is_draggable_target(store: &NodeStore, id: NodeId) -> bool {
-        if !store.is_live(id) || is_node_display_none(store, id) {
-            return false;
-        }
-        store.try_row::<DragDrop>(id).is_some_and(|d| d.draggable())
+        // Visibility is decided by the cascaded stacking plan the hit test walks.
+        store.is_live(id)
+            && store.try_row::<DragDrop>(id).is_some_and(|d| d.draggable())
     }
 
     /// Hit-tests `(x, y)` in reverse paint order for the deepest interaction-eligible node.
@@ -181,9 +179,15 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.style_cascade().visit(store, id, |_, pv| f(pv));
     }
 
+    /// Whether `id` is live and its cascaded `display` is not `none`.
+    #[inline]
+    pub fn is_displayed(&self, store: &NodeStore, id: NodeId) -> bool {
+        store.is_live(id) && !self.style_cascade().effective_box(store, id).is_none()
+    }
+
     /// The scene's single `base -> @media -> @container -> state` style cascade.
     #[inline]
-    pub fn style_cascade(&self) -> StyleCascade<'_> {
+    pub fn style_cascade(&self) -> StyleCascade<'_, L> {
         StyleCascade {
             responsive: &self.layout,
             interaction: Some(&self.interaction),
@@ -237,7 +241,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Resolves the effective [`CursorKind`] for `id` in a single `O(depth)` leaf-to-root walk,
     /// converting `Pointer` to `NotAllowed` whenever `id` or any ancestor is disabled.
     pub fn effective_cursor(&self, store: &NodeStore, id: NodeId) -> CursorKind {
-        if !store.is_live(id) || is_node_display_none(store, id) {
+        if !self.is_displayed(store, id) {
             return CursorKind::Auto;
         }
         let mut cur = Some(id);
@@ -287,7 +291,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             .interaction
             .hovered_chain()
             .iter()
-            .find(|&&id| store.is_live(id) && !is_node_display_none(store, id))
+            .find(|&&id| self.is_displayed(store, id))
         {
             let c = self.effective_cursor(store, leaf);
             if c != CursorKind::Auto {
@@ -298,7 +302,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             .interaction
             .active_chain()
             .iter()
-            .find(|&&id| store.is_live(id) && !is_node_display_none(store, id))
+            .find(|&&id| self.is_displayed(store, id))
         {
             let c = self.effective_cursor(store, leaf);
             if c != CursorKind::Auto {

@@ -284,17 +284,17 @@ fn desktop_1280x800_three_column_and_mobile_390x844_drawer_collapse() {
     ssr_surface.commit_to(nve_abi::FrameId(1), &mut ssr_web).expect("ssr commit_to");
     let ssr = ssr_web.render_ssr(ssr_surface.store());
     assert!(
-        ssr.style_css.contains("@media (max-width:959.98px){.nve-m-"),
+        ssr.style_css.contains("@media (width < 960px){.nve-m-"),
         "expected desktop-only @media hide rule in SSR CSS:\n{}",
         ssr.style_css
     );
     assert!(
-        ssr.style_css.contains("@media (max-width:1199.98px){.nve-m-"),
+        ssr.style_css.contains("@media (width < 1200px){.nve-m-"),
         "expected TOC-only @media hide rule in SSR CSS:\n{}",
         ssr.style_css
     );
     assert!(
-        ssr.style_css.contains("@media (min-width:960px){.nve-m-"),
+        ssr.style_css.contains("@media (960px <= width){.nve-m-"),
         "expected mobile-only @media hide rule in SSR CSS:\n{}",
         ssr.style_css
     );

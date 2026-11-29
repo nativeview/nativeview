@@ -197,6 +197,10 @@ impl StoreLayoutEngine for TaffyStoreLayout {
         TaffyStoreLayout::visit_responsive_patches(self, store, id, f);
     }
 
+    fn responsive_epoch(&self) -> u64 {
+        self.responsive_epoch
+    }
+
     fn is_show_on_hidden(&self, store: &NodeStore, id: NodeId) -> bool {
         self.responsive_node_count() > 0
             && super::responsive::is_node_show_on_hidden(store, id, &self.media_env())

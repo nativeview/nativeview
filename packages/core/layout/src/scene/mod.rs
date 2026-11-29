@@ -17,6 +17,7 @@ mod overlay_scene;
 mod scroll;
 mod scroll_anchor;
 mod scroll_chain;
+mod scroll_extent;
 mod scroll_physics;
 mod scroll_physics_pool;
 mod snapshot;
@@ -45,9 +46,8 @@ pub use commit::{CommitHooks, CommitOutcome, NoCommitHooks};
 pub use interaction::InteractionChange;
 pub use hit_test_helpers::paragraph_content_insets;
 pub use overlay_scene::{OverlayState, ResolvedOverlay};
-pub use scroll::{
-    ScrollChainOutcome, ScrollOffsets, compute_scroll_content_size, scroll_axes_allow,
-};
+pub use scroll::{ScrollChainOutcome, ScrollOffsets, scroll_axes_allow};
+pub use scroll_extent::compute_scroll_content_size;
 pub use scroll_physics::{
     ActiveScrollAxis, AxisPhase, ScrollInputKind, ScrollPhysicsProfile, ScrollTouchPhase,
     normalize_shift_wheel, rubber_band_forward, rubber_band_inverse,
@@ -80,9 +80,6 @@ pub struct LaidOutScene<L: StoreLayoutEngine = TaffyStoreLayout> {
     /// rebuilds for 0 steady-state heap allocations). Keyed by [`StackingCacheKey`].
     pub(crate) stacking_cache: Cell<StackingPlan>,
     pub(crate) stacking_cache_key: Cell<StackingCacheKey>,
-    /// Bumped by every layout pass: responsive (`@media` / `@container`) styles may change with
-    /// the viewport alone, so cached stacking plans key on it too.
-    pub(crate) layout_epoch: u64,
     pub(crate) stacking_cache_has_tf_override: Cell<bool>,
     pub(crate) last_layout_ran: bool,
     pub(crate) focus_dfs_scratch: Vec<NodeId>,
@@ -95,7 +92,7 @@ pub struct LaidOutScene<L: StoreLayoutEngine = TaffyStoreLayout> {
 pub(crate) fn cascade_of<'a, L: StoreLayoutEngine>(
     layout: &'a L,
     interaction: &'a InteractionTracker,
-) -> StyleCascade<'a> {
+) -> StyleCascade<'a, L> {
     StyleCascade {
         responsive: layout,
         interaction: Some(interaction),
@@ -109,7 +106,7 @@ pub(crate) struct StackingCacheKey {
     commit_epoch: u64,
     interaction_epoch: u64,
     overlay_gen: u64,
-    layout_epoch: u64,
+    responsive_epoch: u64,
 }
 
 impl Default for LaidOutScene<TaffyStoreLayout> {
@@ -137,7 +134,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             overlays: OverlayState::default(),
             stacking_cache: Cell::new(StackingPlan::default()),
             stacking_cache_key: Cell::new(StackingCacheKey::default()),
-            layout_epoch: 0,
             stacking_cache_has_tf_override: Cell::new(false),
             last_layout_ran: false,
             focus_dfs_scratch: Vec::new(),
@@ -205,7 +201,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             overlays: self.overlays,
             stacking_cache: self.stacking_cache,
             stacking_cache_key: self.stacking_cache_key,
-            layout_epoch: self.layout_epoch,
             stacking_cache_has_tf_override: self.stacking_cache_has_tf_override,
             last_layout_ran: self.last_layout_ran,
             focus_dfs_scratch: self.focus_dfs_scratch,
@@ -311,9 +306,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             self.viewport,
             Some(&self.interaction),
         );
-        if ran {
-            self.layout_epoch = self.layout_epoch.wrapping_add(1);
-        } else {
+        if !ran {
             self.scroll.captured_anchors.clear();
         }
         self.last_layout_ran = ran;

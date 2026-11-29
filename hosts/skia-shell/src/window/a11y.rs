@@ -361,7 +361,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
         let mut changed = false;
         if self.replica.backend().focused_node() != Some(target)
-            && is_focusable(self.replica.store(), target)
+            && is_focusable(self.replica.backend(), self.replica.store(), target)
         {
             changed |= self.focus_node(Some(target))?;
         }

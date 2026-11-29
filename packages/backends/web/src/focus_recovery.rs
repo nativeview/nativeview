@@ -11,8 +11,8 @@ use nve_engine::{
 };
 use nve_store::{NodeId, NodeStore};
 use nve_tables::interaction::FocusModality;
-use nve_tables::semantics::StaticSemanticOracle;
-use nve_tables::tables::{is_subtree_display_none, Interaction};
+use nve_tables::semantics::{SemanticStyleOracle, StaticSemanticOracle};
+use nve_tables::tables::Interaction;
 use wasm_bindgen::JsCast;
 
 use crate::key_events::parse_dom_node_id;
@@ -77,7 +77,7 @@ fn is_dom_focusable(el: &web_sys::Element) -> bool {
 #[inline]
 fn is_sibling_candidate_focusable(store: &NodeStore, sid: NodeId, el: &web_sys::Element) -> bool {
     if store.is_live(sid) {
-        is_focusable_node(store, sid)
+        is_focusable_node(store, &StaticSemanticOracle, sid)
     } else {
         is_dom_focusable(el)
     }
@@ -248,7 +248,7 @@ impl WebBackend {
                 prev_modal,
             };
         };
-        if is_focusable_node(store, active_id) {
+        if is_focusable_node(store, &StaticSemanticOracle, active_id) {
             return PreCommitFocusState {
                 deferred_target: None,
                 had_active,
@@ -267,7 +267,7 @@ impl WebBackend {
         ) {
             FocusRecoveryResult::Moved { next, .. } => {
                 let can_focus_now = store.is_live(next)
-                    && !is_subtree_display_none(store, next)
+                    && !StaticSemanticOracle.is_subtree_display_none(store, next)
                     && !store
                         .try_row::<Interaction>(next)
                         .is_some_and(|i| i.disabled())
@@ -320,13 +320,13 @@ impl WebBackend {
             let active = active_node_in_surface(doc, mount_root);
             let active_valid = active.as_ref().is_some_and(|&(id, ref el)| {
                 el.is_connected()
-                    && is_focusable_node(store, id)
+                    && is_focusable_node(store, &StaticSemanticOracle, id)
                     && is_within_subtree(store, id, scope_root)
             });
 
             if !active_valid {
                 if let Some(target) = pre.deferred_target
-                    && is_focusable_node(store, target)
+                    && is_focusable_node(store, &StaticSemanticOracle, target)
                     && is_within_subtree(store, target, scope_root)
                     && focus_dom_node(doc, &self.live_elements, target, true)
                 {
@@ -350,7 +350,7 @@ impl WebBackend {
                             // `<body>` even though `focus_anchor.focused` remained live & focusable.
                             if active.is_none()
                                 && let Some(expected) = self.focus_anchor.focused
-                                && is_focusable_node(store, expected)
+                                && is_focusable_node(store, &StaticSemanticOracle, expected)
                                 && is_within_subtree(store, expected, scope_root)
                             {
                                 let _ = focus_dom_node(doc, &self.live_elements, expected, true);

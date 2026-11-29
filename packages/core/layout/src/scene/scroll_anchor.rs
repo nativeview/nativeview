@@ -12,9 +12,9 @@
 use nve_engine::LayoutRect;
 use nve_store::{NodeId, NodeStore};
 use nve_tables::tables::{
-    Layout, Overflow, OverflowAnchor, Overlay, Position, Scroll, Visual, is_display_contents,
-    is_node_display_none, is_subtree_display_none,
+    Display, Layout, Overflow, OverflowAnchor, Overlay, Position, Scroll, Visual,
 };
+use nve_tables::semantics::SemanticStyleOracle;
 
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
@@ -104,16 +104,20 @@ fn find_first_visible_anchor<L: StoreLayoutEngine>(
     if depth > MAX_TREE_DEPTH {
         return None;
     }
+    let cascade = scene.style_cascade();
     for &cid in store.children(parent) {
         if !store.is_live(cid)
             || store.is_inline(cid)
-            || is_node_display_none(store, cid)
             || store.has::<Overlay>(cid)
             || is_out_of_flow_anchor(store, cid)
         {
             continue;
         }
-        if is_display_contents(store, cid) {
+        let display = cascade.display(store, cid);
+        if display == Display::None {
+            continue;
+        }
+        if display == Display::Contents {
             if let Some(found) = find_first_visible_anchor(scene, store, cid, vp, depth + 1) {
                 return Some(found);
             }
@@ -152,7 +156,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let mut captured = std::mem::take(&mut self.scroll.captured_anchors);
         for (container, (sx, sy)) in self.scroll.iter() {
             if !store.is_live(container)
-                || is_subtree_display_none(store, container)
+                || self.style_cascade().is_subtree_display_none(store, container)
                 || is_subtree_closed_overlay(store, container)
             {
                 continue;
@@ -218,7 +222,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             return (0.0, 0.0);
         };
         if !store.is_live(cap.anchor)
-            || is_subtree_display_none(store, cap.anchor)
+            || self.style_cascade().is_subtree_display_none(store, cap.anchor)
             || is_subtree_closed_overlay(store, cap.anchor)
             || !is_descendant_of(store, cap.anchor, container)
         {

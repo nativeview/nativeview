@@ -37,7 +37,7 @@ impl<'a> DisplayEnv<'a> {
     }
 
     #[inline]
-    fn cascade(&self) -> StyleCascade<'_> {
+    fn cascade(&self) -> StyleCascade<'_, Self> {
         StyleCascade {
             responsive: self,
             interaction: self.interaction,
