@@ -310,6 +310,54 @@ fn r9_enforces_unified_error_type_across_batchable_methods() {
     .expect("infallible + ErrA must normalize");
     let batch = DirectBatchSpec::from_module(&ok.modules[0], &ok).unwrap();
     assert_eq!(batch.err_kind, DirectErrKind::CustomEnum("ErrA".to_owned()));
+
+    // Custom #[repr(i32)] error enum colliding with NveModStatus protocol codes (-8..-11) -> rejected
+    for (code, expected_name) in [
+        (-8, "InternalError"),
+        (-9, "SchemaMismatch"),
+        (-10, "NullHandle"),
+        (-11, "Codec"),
+    ] {
+        let src = format!(
+            r#"
+            #[repr(i32)]
+            #[nve_hybrid_enum]
+            pub enum BadErr {{
+                DomainFail = -1,
+                BadCode = {code},
+            }}
+            #[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
+            #[batchable]
+            pub trait MSpec {{
+                fn a(&self) -> Result<(), BadErr>;
+            }}
+            "#
+        );
+        let err = parse_err(&src);
+        assert!(
+            err.contains("collides") && err.contains(expected_name),
+            "code={code} ({expected_name}) must be rejected, got: {err}"
+        );
+    }
+
+    // Non-colliding custom error codes (-1, -12, -100) remain valid
+    let ok_custom = parse_hybrid_spec(
+        r#"
+        #[repr(i32)]
+        #[nve_hybrid_enum]
+        pub enum GoodErr {
+            NotFound = -1,
+            Conflict = -12,
+            QuotaExceeded = -100,
+        }
+        #[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
+        #[batchable]
+        pub trait MSpec {
+            fn a(&self) -> Result<(), GoodErr>;
+        }
+        "#,
+    );
+    assert!(ok_custom.is_ok(), "non-colliding custom error enum must pass: {ok_custom:?}");
 }
 
 #[test]

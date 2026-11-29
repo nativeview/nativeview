@@ -335,23 +335,32 @@ pub(super) fn emit_cpp_host_submit_batch_thunk(
     for bm in &batch.methods {
         let mname = cpp_ident(&to_camel_case(&bm.method.name));
         writeln!(out, "        case {}u: {{", bm.opcode);
-        // Decode scope: any codec failure -> NVE_MOD_CODEC at op k
+        // Decode scope: heap OOM -> NVE_MOD_INTERNAL_ERROR; codec failure -> NVE_MOD_CODEC at op k
         let mut call_args = vec!["canon".to_owned()];
         for (pidx, p) in bm.method.params.iter().enumerate() {
             writeln!(out, "          {} _a{pidx}{{}};", cpp_owned_type(&p.ty));
-            emit_cpp_wire_read(out, "          ", "r", &format!("_a{pidx}"), &p.ty, spec);
             call_args.push(format!("_a{pidx}"));
         }
-        writeln!(out, "          if (!r.ok()) {{ abort_batch(); set_failed(k); return NVE_MOD_CODEC; }}");
+        if !bm.method.params.is_empty() {
+            writeln!(out, "          try {{");
+            for (pidx, p) in bm.method.params.iter().enumerate() {
+                emit_cpp_wire_read(out, "            ", "r", &format!("_a{pidx}"), &p.ty, spec);
+            }
+            writeln!(out, "          }} catch (...) {{");
+            writeln!(out, "            abort_batch();");
+            writeln!(out, "            set_failed(k);");
+            writeln!(out, "            return NVE_MOD_INTERNAL_ERROR;");
+            writeln!(out, "          }}");
+            writeln!(out, "          if (!r.ok()) {{ abort_batch(); set_failed(k); return NVE_MOD_CODEC; }}");
+        }
         // Execute scope
-        writeln!(out, "          try {{");
         let call = format!("host->{mname}({})", call_args.join(", "));
         if bm.has_reply {
-            writeln!(out, "            const auto _res = {call};");
-            writeln!(out, "            const bool _wok = rw.write_reply({}u, [&](WireWriter& _w) {{", bm.opcode);
-            emit_cpp_wire_write(out, "              ", "_w", "_res", bm.ok_ty, spec);
-            writeln!(out, "            }});");
-            writeln!(out, "            if (!_wok) {{ abort_batch(); set_failed(k); return NVE_MOD_CODEC; }}");
+            writeln!(out, "          {} _res{{}};", cpp_owned_type(bm.ok_ty));
+        }
+        writeln!(out, "          try {{");
+        if bm.has_reply {
+            writeln!(out, "            _res = {call};");
         } else {
             writeln!(out, "            {call};");
         }
@@ -378,6 +387,18 @@ pub(super) fn emit_cpp_host_submit_batch_thunk(
         writeln!(out, "            set_failed(k);");
         writeln!(out, "            return NVE_MOD_INTERNAL_ERROR;");
         writeln!(out, "          }}");
+        if bm.has_reply {
+            writeln!(out, "          try {{");
+            writeln!(out, "            const bool _wok = rw.write_reply({}u, [&](WireWriter& _w) {{", bm.opcode);
+            emit_cpp_wire_write(out, "              ", "_w", "_res", bm.ok_ty, spec);
+            writeln!(out, "            }});");
+            writeln!(out, "            if (!_wok) {{ abort_batch(); set_failed(k); return NVE_MOD_CODEC; }}");
+            writeln!(out, "          }} catch (...) {{");
+            writeln!(out, "            abort_batch();");
+            writeln!(out, "            set_failed(k);");
+            writeln!(out, "            return NVE_MOD_INTERNAL_ERROR;");
+            writeln!(out, "          }}");
+        }
         writeln!(out, "          break;");
         writeln!(out, "        }}");
     }
@@ -386,7 +407,13 @@ pub(super) fn emit_cpp_host_submit_batch_thunk(
     writeln!(out, "    }}");
     writeln!(out, "    if (!r.require_end()) {{ abort_batch(); set_failed(NVE_DIRECT_BATCH_NO_OP_INDEX); return NVE_MOD_CODEC; }}");
     if batch.has_replies {
-        writeln!(out, "    if (!rw.finish()) {{ abort_batch(); set_failed(NVE_DIRECT_BATCH_NO_OP_INDEX); return NVE_MOD_CODEC; }}");
+        writeln!(out, "    try {{");
+        writeln!(out, "      if (!rw.finish()) {{ abort_batch(); set_failed(NVE_DIRECT_BATCH_NO_OP_INDEX); return NVE_MOD_CODEC; }}");
+        writeln!(out, "    }} catch (...) {{");
+        writeln!(out, "      abort_batch();");
+        writeln!(out, "      set_failed(NVE_DIRECT_BATCH_NO_OP_INDEX);");
+        writeln!(out, "      return NVE_MOD_INTERNAL_ERROR;");
+        writeln!(out, "    }}");
     }
 
     // Step 4: endBatch(canon, true) strictly BEFORE on_ok.
@@ -464,6 +491,9 @@ pub(super) fn emit_cpp_wire_batch_case(out: &mut CodeWriter, batch: &DirectBatch
     writeln!(out, "            nve::host::invoke_async_done(on_done, done_ctx, req_id, NVE_MOD_OK, _ew.bytes());");
     writeln!(out, "            return NVE_MOD_OK;");
     writeln!(out, "          }}");
+    if batch.uses_err_sink() {
+        writeln!(out, "          if (_err_sink.called()) return NVE_MOD_CODEC;");
+    }
     writeln!(out, "          if (_st != NVE_MOD_OK) return NVE_MOD_CODEC;");
     if batch.has_replies {
         writeln!(out, "          if (!_ok_sink.called()) return NVE_MOD_CODEC;");

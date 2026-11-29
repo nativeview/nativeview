@@ -24,6 +24,7 @@ const RESERVED_BATCH_MEMBERS: &[&str] = &[
 
 pub(super) fn validate_batchable_module(
     m: &HybridModuleSpec,
+    enum_map: &BTreeMap<&str, &HybridEnumSpec>,
     struct_map: &BTreeMap<&str, &HybridStructSpec>,
 ) -> Result<(), CodegenError> {
     if !m.has_batchable() {
@@ -83,7 +84,24 @@ pub(super) fn validate_batchable_module(
             })?;
         }
         // R9 — Unified error type across all batchable methods (infallible normalizes cleanly)
+        //      and custom #[repr(i32)] error discriminants must not collide with NveModStatus
+        //      protocol codes (-8 InternalError, -9 SchemaMismatch, -10 NullHandle, -11 Codec).
         if let HybridType::Result { err, .. } = &method.return_type {
+            if let HybridType::Enum(ename) = err.as_ref()
+                && let Some(enum_spec) = enum_map.get(ename.as_str())
+            {
+                for v in &enum_spec.variants {
+                    if let Ok(code) = i32::try_from(v.value)
+                        && let Some(status) = nve_abi::NveModStatus::try_from_i32(code)
+                        && nve_abi::is_batch_protocol_status(status)
+                    {
+                        return Err(CodegenError::validation(format!(
+                            "module '{}': #[batchable] custom error enum '{}::{}' discriminant {} collides with reserved NveModStatus::{:?} protocol code",
+                            m.name, enum_spec.name, v.name, code, status
+                        )));
+                    }
+                }
+            }
             let err_sig = err.canonical_signature();
             match &unified_err {
                 None => unified_err = Some(err_sig),

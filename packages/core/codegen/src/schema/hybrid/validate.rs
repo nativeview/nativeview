@@ -264,7 +264,7 @@ impl HybridFileSpec {
                 &alias_names,
                 &format!("module '{}'", m.name),
             )?;
-            validate_batchable_module(m, &struct_map)?;
+            validate_batchable_module(m, &enum_map, &struct_map)?;
             for ev in &m.events {
                 validate_ident("event", &ev.name)?;
                 if !module_member_names.insert(ident_key(&ev.name)) {

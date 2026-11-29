@@ -220,12 +220,15 @@ pub(super) fn emit_direct_client_execute_batch_impl(
         );
         writeln!(out, "        let mut _nve_fop = nve_abi::NVE_DIRECT_BATCH_NO_OP_INDEX;");
         writeln!(out, "        let mut _nve_ok_called = false;");
+        writeln!(out, "        let mut _nve_ok_overflow = false;");
+        writeln!(out, "        let mut _nve_ok_stack = [0u8; 512];");
+        writeln!(out, "        let mut _nve_ok_buf = nve_abi::codec::StackWriter::new(&mut _nve_ok_stack);");
         if batch.uses_err_sink() {
             writeln!(
                 out,
                 "        let mut _nve_err_msg: ::core::option::Option<::std::string::String> = ::core::option::Option::None;"
             );
-            writeln!(out, "        let _nve_outer = nve_abi::with_bytes_sink_once(|_nve_b| {{ _nve_ok_called = true; on_replies(_nve_b); }}, |_nve_ok_cb, _nve_ok_ctx| {{");
+            writeln!(out, "        let _nve_outer = nve_abi::with_bytes_sink_once(|_nve_b| {{ _nve_ok_called = true; if _nve_b.len() > nve_abi::NVE_DIRECT_BATCH_MAX_BYTES || nve_abi::codec::ByteSink::put_raw(&mut _nve_ok_buf, _nve_b).is_err() {{ _nve_ok_overflow = true; }} }}, |_nve_ok_cb, _nve_ok_ctx| {{");
             writeln!(out, "            nve_abi::with_bytes_sink_once(|_nve_eb| {{ _nve_err_msg = ::core::option::Option::Some(::std::string::String::from_utf8_lossy(_nve_eb).into_owned()); }}, |_nve_err_cb, _nve_err_ctx| unsafe {{");
             writeln!(out, "                _nve_fn(_nve_ops.host_ctx, self.surface, nve_abi::slab_ptr(cmds), cmds.len(), &mut _nve_fop, ::core::option::Option::Some(_nve_ok_cb), _nve_ok_ctx, ::core::option::Option::Some(_nve_err_cb), _nve_err_ctx)");
             writeln!(out, "            }})");
@@ -237,18 +240,20 @@ pub(super) fn emit_direct_client_execute_batch_impl(
             writeln!(out, "            if let (::core::option::Option::Some(_i), ::core::option::Option::Some(_e)) = (_nve_oi, _nve_err_msg) {{ return {RESULT}::Err(nve_abi::BatchError::Op {{ index: _i, error: _e }}); }}");
             writeln!(out, "            return {RESULT}::Err(nve_abi::BatchError::Protocol {{ op_index: _nve_oi, status: nve_abi::NveModStatus::from_i32(_nve_st).or_codec_err() }});");
             writeln!(out, "        }}");
-            writeln!(out, "        if _nve_st != nve_abi::NveModStatus::Ok.as_i32() || !_nve_ok_called || _nve_err_msg.is_some() {{ return {RESULT}::Err(nve_abi::BatchError::protocol(nve_abi::NveModStatus::Codec)); }}");
+            writeln!(out, "        if _nve_st != nve_abi::NveModStatus::Ok.as_i32() || !_nve_ok_called || _nve_ok_overflow || _nve_err_msg.is_some() {{ return {RESULT}::Err(nve_abi::BatchError::protocol(nve_abi::NveModStatus::Codec)); }}");
+            writeln!(out, "        on_replies(_nve_ok_buf.as_slice());");
             writeln!(out, "        {RESULT}::Ok(())");
         } else {
             let map_op = rust_batch_map_op_err_closure(&batch.err_kind, "");
-            writeln!(out, "        let _nve_st = match nve_abi::with_bytes_sink_once(|_nve_b| {{ _nve_ok_called = true; on_replies(_nve_b); }}, |_nve_ok_cb, _nve_ok_ctx| unsafe {{ _nve_fn(_nve_ops.host_ctx, self.surface, nve_abi::slab_ptr(cmds), cmds.len(), &mut _nve_fop, ::core::option::Option::Some(_nve_ok_cb), _nve_ok_ctx) }}) {{ {RESULT}::Ok(_s) => _s, {RESULT}::Err(_) => return {RESULT}::Err(nve_abi::BatchError::protocol(nve_abi::NveModStatus::Codec)) }};");
+            writeln!(out, "        let _nve_st = match nve_abi::with_bytes_sink_once(|_nve_b| {{ _nve_ok_called = true; if _nve_b.len() > nve_abi::NVE_DIRECT_BATCH_MAX_BYTES || nve_abi::codec::ByteSink::put_raw(&mut _nve_ok_buf, _nve_b).is_err() {{ _nve_ok_overflow = true; }} }}, |_nve_ok_cb, _nve_ok_ctx| unsafe {{ _nve_fn(_nve_ops.host_ctx, self.surface, nve_abi::slab_ptr(cmds), cmds.len(), &mut _nve_fop, ::core::option::Option::Some(_nve_ok_cb), _nve_ok_ctx) }}) {{ {RESULT}::Ok(_s) => _s, {RESULT}::Err(_) => return {RESULT}::Err(nve_abi::BatchError::protocol(nve_abi::NveModStatus::Codec)) }};");
             writeln!(out, "        if _nve_st < 0 {{");
             writeln!(out, "            if _nve_ok_called {{ return {RESULT}::Err(nve_abi::BatchError::protocol(nve_abi::NveModStatus::Codec)); }}");
             writeln!(out, "            let _nve_oi = (_nve_fop != nve_abi::NVE_DIRECT_BATCH_NO_OP_INDEX).then_some(_nve_fop);");
             writeln!(out, "            if let ::core::option::Option::Some(_i) = _nve_oi && let ::core::option::Option::Some(_e) = ({map_op})(_nve_st) {{ return {RESULT}::Err(nve_abi::BatchError::Op {{ index: _i, error: _e }}); }}");
             writeln!(out, "            return {RESULT}::Err(nve_abi::BatchError::Protocol {{ op_index: _nve_oi, status: nve_abi::NveModStatus::from_i32(_nve_st).or_codec_err() }});");
             writeln!(out, "        }}");
-            writeln!(out, "        if _nve_st != nve_abi::NveModStatus::Ok.as_i32() || !_nve_ok_called {{ return {RESULT}::Err(nve_abi::BatchError::protocol(nve_abi::NveModStatus::Codec)); }}");
+            writeln!(out, "        if _nve_st != nve_abi::NveModStatus::Ok.as_i32() || !_nve_ok_called || _nve_ok_overflow {{ return {RESULT}::Err(nve_abi::BatchError::protocol(nve_abi::NveModStatus::Codec)); }}");
+            writeln!(out, "        on_replies(_nve_ok_buf.as_slice());");
             writeln!(out, "        {RESULT}::Ok(())");
         }
         writeln!(out, "    }}");

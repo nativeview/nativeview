@@ -1,6 +1,7 @@
 //! Direct-First `StorageHybrid` engine (`impl = "rust"`) with atomic WAL `commit_batch`
 //! coalescing and zero-copy `get_ref` reply streaming.
 
+use std::collections::HashMap;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
 
@@ -73,49 +74,75 @@ impl DirectStorageEngine {
     }
 }
 
+#[derive(Default)]
 struct PendingWriteRun<'a> {
-    namespace: &'a str,
-    first_op_idx: u32,
+    active: Option<(&'a str, u32)>,
     ops: Vec<StorageWriteOp>,
+    /// O(1) pending key visibility index borrowing keys directly from `cmds` (zero extra key
+    /// allocations); `true` = staged `Put`, `false` = staged `Delete`. Cleared on flush to reuse
+    /// capacity across multiple write runs in one batch.
+    key_state: HashMap<&'a [u8], bool>,
+}
+
+impl<'a> PendingWriteRun<'a> {
+    #[inline]
+    fn needs_flush(&self, namespace: &str) -> bool {
+        self.active
+            .is_some_and(|(ns, _)| ns != namespace || self.ops.len() >= MAX_BATCH_OPS)
+    }
+
+    #[inline]
+    fn stage_put(&mut self, namespace: &'a str, op_idx: u32, key: &'a [u8], value: &[u8]) {
+        self.active.get_or_insert((namespace, op_idx));
+        self.key_state.insert(key, true);
+        self.ops.push(StorageWriteOp::Put {
+            key: key.to_vec(),
+            value: value.to_vec(),
+        });
+    }
+
+    #[inline]
+    fn stage_delete(&mut self, namespace: &'a str, op_idx: u32, key: &'a [u8]) {
+        self.active.get_or_insert((namespace, op_idx));
+        self.key_state.insert(key, false);
+        self.ops.push(StorageWriteOp::Delete { key: key.to_vec() });
+    }
 }
 
 impl DirectStorageEngine {
     fn flush_write_run(
         &mut self,
-        run: &mut Option<PendingWriteRun<'_>>,
+        pending: &mut PendingWriteRun<'_>,
     ) -> Result<(), BatchError<NveModStatus>> {
-        let Some(pending) = run.take() else {
+        let Some((namespace, first_op_idx)) = pending.active.take() else {
             return Ok(());
         };
         if pending.ops.is_empty() {
+            pending.key_state.clear();
             return Ok(());
         }
-        let store = self
+        let res = self
             .manager
-            .get_or_open(pending.namespace)
-            .map_err(|e| BatchError::op(pending.first_op_idx, storage_error_to_status(&e)))?;
-        store
-            .commit_batch(&pending.ops)
-            .map_err(|e| BatchError::op(pending.first_op_idx, storage_error_to_status(&e)))
+            .get_or_open(namespace)
+            .and_then(|store| store.commit_batch(&pending.ops))
+            .map_err(|e| BatchError::op(first_op_idx, storage_error_to_status(&e)));
+        pending.ops.clear();
+        pending.key_state.clear();
+        res
     }
 
     fn key_exists_with_pending(
         &mut self,
         namespace: &str,
         key: &[u8],
-        pending: Option<&PendingWriteRun<'_>>,
+        pending: &PendingWriteRun<'_>,
         op_idx: u32,
     ) -> Result<bool, BatchError<NveModStatus>> {
-        if let Some(run) = pending
-            && run.namespace == namespace
+        if let Some((ns, _)) = pending.active
+            && ns == namespace
+            && let Some(&exists) = pending.key_state.get(key)
         {
-            for op in run.ops.iter().rev() {
-                match op {
-                    StorageWriteOp::Put { key: k, .. } if k.as_slice() == key => return Ok(true),
-                    StorageWriteOp::Delete { key: k } if k.as_slice() == key => return Ok(false),
-                    _ => {}
-                }
-            }
+            return Ok(exists);
         }
         let store = self
             .manager
@@ -169,7 +196,7 @@ impl StorageHybrid for DirectStorageEngine {
 
         let mut stack = [0u8; 512];
         let mut rw = BatchReplyWriter::new(&mut stack);
-        let mut pending: Option<PendingWriteRun<'_>> = None;
+        let mut pending = PendingWriteRun::default();
 
         for item in &mut iter {
             let (op_idx, op) = match item {
@@ -211,42 +238,23 @@ impl StorageHybrid for DirectStorageEngine {
                         .map_err(|e| BatchError::op(op_idx, storage_error_to_status(&e)))?;
                     validate_value(value)
                         .map_err(|e| BatchError::op(op_idx, storage_error_to_status(&e)))?;
-                    let must_flush = pending
-                        .as_ref()
-                        .is_some_and(|r| r.namespace != namespace || r.ops.len() >= MAX_BATCH_OPS);
-                    if must_flush {
+                    if pending.needs_flush(namespace) {
                         self.flush_write_run(&mut pending)?;
                     }
-                    let run = pending.get_or_insert_with(|| PendingWriteRun {
-                        namespace,
-                        first_op_idx: op_idx,
-                        ops: Vec::new(),
-                    });
-                    run.ops.push(StorageWriteOp::Put {
-                        key: key.to_vec(),
-                        value: value.to_vec(),
-                    });
+                    pending.stage_put(namespace, op_idx, key, value);
                 }
                 StorageBatchOpRef::Delete { namespace, key } => {
                     validate_namespace(namespace)
                         .map_err(|e| BatchError::op(op_idx, storage_error_to_status(&e)))?;
                     validate_key(key)
                         .map_err(|e| BatchError::op(op_idx, storage_error_to_status(&e)))?;
-                    let must_flush = pending
-                        .as_ref()
-                        .is_some_and(|r| r.namespace != namespace || r.ops.len() >= MAX_BATCH_OPS);
-                    if must_flush {
+                    if pending.needs_flush(namespace) {
                         self.flush_write_run(&mut pending)?;
                     }
                     let existed =
-                        self.key_exists_with_pending(namespace, key, pending.as_ref(), op_idx)?;
+                        self.key_exists_with_pending(namespace, key, &pending, op_idx)?;
                     if existed {
-                        let run = pending.get_or_insert_with(|| PendingWriteRun {
-                            namespace,
-                            first_op_idx: op_idx,
-                            ops: Vec::new(),
-                        });
-                        run.ops.push(StorageWriteOp::Delete { key: key.to_vec() });
+                        pending.stage_delete(namespace, op_idx, key);
                     }
                     rw.write_reply(NVE_MOD_STORAGE_METHOD_DELETE as u16, |w| {
                         ByteSink::put_bool(w, existed)

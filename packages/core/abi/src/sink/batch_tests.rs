@@ -70,21 +70,20 @@ fn header_roundtrip_and_rejection_cases() {
 }
 
 #[test]
-fn reply_writer_and_table_inline_spill_prefix_and_adversarial_rejection() {
-    // 1. Inline fast path + prefix byte (for wire = true zero-second-copy)
+fn reply_writer_and_table_inline_spill_and_adversarial_rejection() {
+    // 1. Inline fast path
     let mut stack = [0u8; 256];
-    let mut rw = BatchReplyWriter::with_prefix_byte(&mut stack, 0u8).unwrap();
+    let mut rw = BatchReplyWriter::new(&mut stack);
     rw.write_reply(1, |w| w.put_u32(42)).unwrap();
     rw.write_reply(2, |w| w.put_str("hello")).unwrap();
     let bytes = rw.finish().unwrap();
-    assert_eq!(bytes[0], 0u8);
 
     let batch_gen = next_batch_gen();
     let other_gen = next_batch_gen();
     assert_ne!(batch_gen, 0);
     assert_ne!(batch_gen, other_gen);
 
-    let table = BatchReplyTable::parse(&bytes[1..], batch_gen, 2).unwrap();
+    let table = BatchReplyTable::parse(bytes, batch_gen, 2).unwrap();
     let t0 = BatchReplyToken::new(0, batch_gen, 1, dec_u32);
     let t1 = BatchReplyToken::new(1, batch_gen, 2, dec_string);
     let t_stale = BatchReplyToken::new(0, other_gen, 1, dec_u32);
@@ -97,11 +96,11 @@ fn reply_writer_and_table_inline_spill_prefix_and_adversarial_rejection() {
 
     // Expected reply count mismatch rejected
     assert_eq!(
-        BatchReplyTable::parse(&bytes[1..], batch_gen, 1).unwrap_err(),
+        BatchReplyTable::parse(bytes, batch_gen, 1).unwrap_err(),
         NveModStatus::Codec
     );
     assert_eq!(
-        BatchReplyTable::parse(&bytes[1..], batch_gen, 3).unwrap_err(),
+        BatchReplyTable::parse(bytes, batch_gen, 3).unwrap_err(),
         NveModStatus::Codec
     );
 
@@ -124,7 +123,7 @@ fn reply_writer_and_table_inline_spill_prefix_and_adversarial_rejection() {
     }
 
     // 3. Adversarial trailer corruptions (bad off[0], non-monotonic, lying count, huge count)
-    let mut bad = bytes[1..].to_vec();
+    let mut bad = bytes.to_vec();
     let bad_len = bad.len();
     bad[bad_len - 4..].copy_from_slice(&u32::MAX.to_le_bytes());
     assert_eq!(
@@ -187,4 +186,31 @@ fn run_direct_batch_ffi_handles_unaligned_out_ptr_null_on_ok_and_mid_batch_panic
     };
     assert_eq!(rc, NveModStatus::InternalError.as_i32());
     assert_eq!(failed_op, 3);
+}
+
+#[test]
+fn reply_writer_latches_failed_on_write_and_finish_errors() {
+    // 1. Failure inside `write_reply` latches `failed`: subsequent `write_reply` and `finish` fail.
+    let mut stack = [0u8; 64];
+    let mut rw = BatchReplyWriter::new(&mut stack);
+    rw.write_reply(1, |w| w.put_u32(7)).unwrap();
+    assert!(rw
+        .write_reply(2, |w| {
+            w.put_u32(99)?;
+            Err(CodecError::BadBool(2))
+        })
+        .is_err());
+    assert!(rw.write_reply(3, |w| w.put_u32(1)).is_err());
+    assert!(rw.finish().is_err());
+    assert!(rw.finish().is_err());
+
+    // 2. Failure inside `finish` (payload fits <= 16 MiB, trailer pushes over 16 MiB) latches
+    //    `failed` BEFORE `finished` so a second `finish()` still returns `Err`.
+    let mut stack2 = [0u8; 64];
+    let mut rw2 = BatchReplyWriter::new(&mut stack2);
+    let near_cap = vec![0xAAu8; NVE_DIRECT_BATCH_MAX_BYTES - 2];
+    rw2.write_reply(1, |w| w.put_raw(&near_cap)).unwrap();
+    assert!(matches!(rw2.finish(), Err(CodecError::LenOverflow { .. })));
+    assert!(rw2.finish().is_err());
+    assert!(rw2.write_reply(2, |w| w.put_u32(1)).is_err());
 }

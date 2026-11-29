@@ -576,7 +576,6 @@ class BatchReplyWriter {
   [[nodiscard]] bool finish() {
     if (!ok()) return false;
     if (!finished_) {
-      finished_ = true;
       if (!offsets_.empty()) {
         const size_t trailer_start = writer_.size();
         const size_t trailer_bytes = (offsets_.size() + 2u) * 4u;
@@ -588,7 +587,12 @@ class BatchReplyWriter {
         for (const uint32_t off : offsets_) writer_.put_u32(off);
         writer_.put_u32(static_cast<uint32_t>(trailer_start));
         writer_.put_u32(static_cast<uint32_t>(offsets_.size()));
+        if (!writer_.ok()) {
+          overflow_ = true;
+          return false;
+        }
       }
+      finished_ = true;
     }
     return ok();
   }

@@ -412,6 +412,15 @@ fn main() {
             let hc = unsafe { DirectNoteVaultClient::from_static_ops(&ops, surface) }.unwrap();
             let err = hc.batch_with(|b| b.get_note("a"), |t, tok| Ok(t.read(tok)?)).unwrap_err();
             assert_eq!(err, BatchError::protocol(NveModStatus::Codec));
+            // Also prove `DirectNoteVaultClient::execute_batch` never delivers premature `on_replies`.
+            let mut hb = NoteVaultBatch::new();
+            let _ = hb.get_note("a");
+            let mut reply_calls = 0usize;
+            let exec_err = hc
+                .execute_batch(hb.batch_bytes().unwrap(), &mut |_| { reply_calls += 1; })
+                .unwrap_err();
+            assert_eq!(exec_err, BatchError::protocol(NveModStatus::Codec));
+            assert_eq!(reply_calls, 0, "hostile host must never trigger premature on_replies");
         }
     }
 
@@ -951,6 +960,23 @@ int main() {
       vault_reg.ops(), surf, kBatchWireReqId, NVE_DIRECT_METHOD_SUBMIT_BATCH,
       vb.batchBytes().data(), vb.batchBytes().size(), wdone, &wcap) == NVE_MOD_OK);
   assert(wcap.st == NVE_MOD_OK && wcap.req_id == kBatchWireReqId && !wcap.bytes.empty() && wcap.bytes[0] == 0u);
+
+  // Hostile C host calling on_err while returning NVE_MOD_OK must fail wire_to_direct with NVE_MOD_CODEC
+  {
+    NveModNoteVaultHostOps hostile_ops = *vault_reg.ops();
+    hostile_ops.submit_batch = +[](void*, NveSurfaceToken, const uint8_t*, size_t, uint32_t* fop,
+                                   NveBytesSink on_ok, void* ok_ctx, NveBytesSink on_err, void* err_ctx) noexcept -> int32_t {
+      if (fop) *fop = NVE_DIRECT_BATCH_NO_OP_INDEX;
+      nve::host::invoke_bytes_sink(on_ok, ok_ctx, {});
+      nve::host::invoke_str_sink(on_err, err_ctx, "bogus-err-on-ok");
+      return NVE_MOD_OK;
+    };
+    WireCap hostile_cap;
+    assert(NoteVaultHostRegistration::wire_to_direct_note_vault(
+        &hostile_ops, surf, kBatchWireReqId, NVE_DIRECT_METHOD_SUBMIT_BATCH,
+        vb.batchBytes().data(), vb.batchBytes().size(), wdone, &hostile_cap) == NVE_MOD_CODEC);
+    assert(hostile_cap.st == -999);
+  }
 
   return 0;
 }

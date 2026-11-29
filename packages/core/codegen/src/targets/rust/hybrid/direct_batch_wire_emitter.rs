@@ -225,7 +225,7 @@ pub(super) fn emit_wire_dispatch_batch_arm(out: &mut CodeWriter, batch: &DirectB
     let is_host = m.implementation == HybridImpl::Host;
 
     writeln!(out, "            nve_abi::NVE_DIRECT_METHOD_SUBMIT_BATCH => {{");
-    let reply_cb = "&mut |_nve_replies| { if !_nve_replied && let ::core::option::Option::Some(_nve_f) = _nve_on_reply.take() { _nve_replied = true; if _nve_replies.is_empty() { _nve_f(&[0u8]); } else { let _ = nve_abi::codec::with_stack_writer::<512, _>(|_nve_w| { nve_abi::codec::ByteSink::put_u8(_nve_w, 0u8)?; nve_abi::codec::ByteSink::put_raw(_nve_w, _nve_replies) }, _nve_f); } } }";
+    let reply_cb = "&mut |_nve_replies| { if !_nve_replied && let ::core::option::Option::Some(_nve_f) = _nve_on_reply.take() { _nve_replied = true; if _nve_replies.is_empty() { _nve_f(&[0u8]); } else if let ::core::result::Result::Err(_nve_ce) = nve_abi::codec::with_stack_writer::<512, _>(|_nve_w| { nve_abi::codec::ByteSink::put_u8(_nve_w, 0u8)?; nve_abi::codec::ByteSink::put_raw(_nve_w, _nve_replies) }, _nve_f) { _nve_wire_err = ::core::option::Option::Some(_nve_ce); } } }";
     let call_exec: String = if is_host {
         if batch.has_replies {
             format!("backend.execute_batch(req, {reply_cb})")
@@ -247,12 +247,15 @@ pub(super) fn emit_wire_dispatch_batch_arm(out: &mut CodeWriter, batch: &DirectB
     if batch.has_replies {
         writeln!(out, "                let mut _nve_on_reply = ::core::option::Option::Some(on_reply);");
         writeln!(out, "                let mut _nve_replied = false;");
+        writeln!(out, "                let mut _nve_wire_err: ::core::option::Option<nve_abi::codec::CodecError> = ::core::option::Option::None;");
         writeln!(out, "                match {call_exec} {{");
         writeln!(out, "                    {RESULT}::Ok(()) => {{");
+        writeln!(out, "                        if let ::core::option::Option::Some(_nve_ce) = _nve_wire_err {{ return {RESULT}::Err(nve_abi::codec::TransportError::Codec(_nve_ce)); }}");
         writeln!(out, "                        if !_nve_replied && let ::core::option::Option::Some(_nve_f) = _nve_on_reply.take() {{ _nve_f(&[0u8]); }}");
         writeln!(out, "                        {RESULT}::Ok(())");
         writeln!(out, "                    }}");
         writeln!(out, "                    {RESULT}::Err(_nve_be) => {{");
+        writeln!(out, "                        if let ::core::option::Option::Some(_nve_ce) = _nve_wire_err {{ return {RESULT}::Err(nve_abi::codec::TransportError::Codec(_nve_ce)); }}");
         writeln!(out, "                        let ::core::option::Option::Some(_nve_f) = _nve_on_reply.take() else {{ return {RESULT}::Err(nve_abi::codec::TransportError::Codec(nve_abi::codec::CodecError::BadVersion(0))); }};");
         emit_wire_batch_err_match(out, "                        ", &batch.err_kind, "_nve_be", "_nve_f");
         writeln!(out, "                    }}");

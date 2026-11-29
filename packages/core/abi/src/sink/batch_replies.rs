@@ -313,9 +313,9 @@ impl ReplyOffsetBuf {
 /// `[MaybeUninit<u32>; 64]` (zero stack zero-init, zero heap allocs on fast path).
 pub struct BatchReplyWriter<'a> {
     writer: StackWriter<'a>,
-    prefix_offset: usize,
     offsets: ReplyOffsetBuf,
     finished: bool,
+    failed: bool,
 }
 
 impl<'a> BatchReplyWriter<'a> {
@@ -324,20 +324,10 @@ impl<'a> BatchReplyWriter<'a> {
     pub fn new(stack_buf: &'a mut [u8]) -> Self {
         Self {
             writer: StackWriter::new(stack_buf),
-            prefix_offset: 0,
             offsets: ReplyOffsetBuf::new(),
             finished: false,
+            failed: false,
         }
-    }
-
-    /// Reserves byte `0` with `prefix` (e.g. `0u8` for `ByteTransport` success framing) and
-    /// records all reply offsets relative to byte `1` for zero-second-copy wire replies.
-    #[inline]
-    pub fn with_prefix_byte(stack_buf: &'a mut [u8], prefix: u8) -> Result<Self, CodecError> {
-        let mut this = Self::new(stack_buf);
-        this.writer.put_u8(prefix)?;
-        this.prefix_offset = 1;
-        Ok(this)
     }
 
     #[must_use]
@@ -359,64 +349,81 @@ impl<'a> BatchReplyWriter<'a> {
         Ok(())
     }
 
-    /// Appends one `[opcode: u16, ok_payload...]` reply and records its relative start offset.
+    /// Appends one `[opcode: u16, ok_payload...]` reply and records its start offset.
+    /// Latches `failed = true` on any error so subsequent calls never produce a corrupt slice.
     #[inline]
     pub fn write_reply(
         &mut self,
         opcode: u16,
         encode: impl FnOnce(&mut StackWriter<'a>) -> Result<(), CodecError>,
     ) -> Result<(), CodecError> {
-        if self.finished {
+        if self.finished || self.failed {
             return Err(CodecError::BadVersion(0));
         }
-        let rel_start = self.writer.len().saturating_sub(self.prefix_offset);
-        if rel_start > NVE_DIRECT_BATCH_MAX_BYTES {
-            return Err(CodecError::LenOverflow {
-                len: rel_start,
-                max: NVE_DIRECT_BATCH_MAX_BYTES,
-            });
+        let res = (|| -> Result<(), CodecError> {
+            let start = self.writer.len();
+            if start > NVE_DIRECT_BATCH_MAX_BYTES {
+                return Err(CodecError::LenOverflow {
+                    len: start,
+                    max: NVE_DIRECT_BATCH_MAX_BYTES,
+                });
+            }
+            self.push_offset(start as u32)?;
+            self.writer.put_u16(opcode)?;
+            encode(&mut self.writer)?;
+            let end = self.writer.len();
+            if end > NVE_DIRECT_BATCH_MAX_BYTES {
+                return Err(CodecError::LenOverflow {
+                    len: end,
+                    max: NVE_DIRECT_BATCH_MAX_BYTES,
+                });
+            }
+            Ok(())
+        })();
+        if res.is_err() {
+            self.failed = true;
         }
-        self.push_offset(rel_start as u32)?;
-        self.writer.put_u16(opcode)?;
-        encode(&mut self.writer)?;
-        let rel_end = self.writer.len().saturating_sub(self.prefix_offset);
-        if rel_end > NVE_DIRECT_BATCH_MAX_BYTES {
-            return Err(CodecError::LenOverflow {
-                len: rel_end,
-                max: NVE_DIRECT_BATCH_MAX_BYTES,
-            });
-        }
-        Ok(())
+        res
     }
 
     /// Appends the trailer (`[off_0..off_{R-1}, end_off, reply_count]`) if `reply_count > 0`
-    /// and returns the finalized slice (including any prefix byte).
+    /// and returns the finalized slice. Latches `failed = true` before `finished = true` on error.
     #[inline]
     pub fn finish(&mut self) -> Result<&[u8], CodecError> {
+        if self.failed {
+            return Err(CodecError::BadVersion(0));
+        }
         if !self.finished {
-            self.finished = true;
             let count = self.reply_count();
             if count > 0 {
-                let trailer_start = self.writer.len().saturating_sub(self.prefix_offset);
-                let trailer_bytes = (count + 2) * 4;
-                let total = trailer_start
-                    .checked_add(trailer_bytes)
-                    .ok_or(CodecError::LenOverflow {
-                        len: usize::MAX,
-                        max: NVE_DIRECT_BATCH_MAX_BYTES,
-                    })?;
-                if total > NVE_DIRECT_BATCH_MAX_BYTES {
-                    return Err(CodecError::LenOverflow {
-                        len: total,
-                        max: NVE_DIRECT_BATCH_MAX_BYTES,
-                    });
+                let res = (|| -> Result<(), CodecError> {
+                    let trailer_start = self.writer.len();
+                    let trailer_bytes = (count + 2) * 4;
+                    let total = trailer_start
+                        .checked_add(trailer_bytes)
+                        .ok_or(CodecError::LenOverflow {
+                            len: usize::MAX,
+                            max: NVE_DIRECT_BATCH_MAX_BYTES,
+                        })?;
+                    if total > NVE_DIRECT_BATCH_MAX_BYTES {
+                        return Err(CodecError::LenOverflow {
+                            len: total,
+                            max: NVE_DIRECT_BATCH_MAX_BYTES,
+                        });
+                    }
+                    for &off in self.offsets.as_slice() {
+                        self.writer.put_u32(off)?;
+                    }
+                    self.writer.put_u32(trailer_start as u32)?;
+                    self.writer.put_u32(count as u32)?;
+                    Ok(())
+                })();
+                if let Err(err) = res {
+                    self.failed = true;
+                    return Err(err);
                 }
-                for &off in self.offsets.as_slice() {
-                    self.writer.put_u32(off)?;
-                }
-                self.writer.put_u32(trailer_start as u32)?;
-                self.writer.put_u32(count as u32)?;
             }
+            self.finished = true;
         }
         Ok(self.writer.as_slice())
     }

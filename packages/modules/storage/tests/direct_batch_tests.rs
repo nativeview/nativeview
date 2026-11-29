@@ -160,3 +160,81 @@ fn storage_batch_interleaved_read_your_own_writes_delete_wire_and_fail_fast() {
         "failed contiguous write run must not half-commit"
     );
 }
+
+#[test]
+fn storage_batch_large_coalesced_put_and_delete_run_uses_o1_pending_index() {
+    let mut engine = DirectStorageEngine::in_memory();
+    // Seed 500 pre-existing keys before the coalesced batch
+    for i in 0..500u32 {
+        let key = format!("pre:{i:04}");
+        engine.put("bulk", key.as_bytes(), b"old").unwrap();
+    }
+    let frames_before = engine.manager_mut().get_or_open("bulk").unwrap().wal_frame_count();
+
+    // Build ONE large coalesced run:
+    // - 2,000 new puts (`k:0000..k:1999`)
+    // - 1,000 deletes of even keys (`k:0000, k:0002, ...`) -> must reply `true`
+    // - 500 duplicate deletes of already-deleted even keys -> must reply `false`
+    // - 250 re-puts of deleted keys (`k:0000..k:0498` even) + 250 deletes -> must reply `true`
+    // - 500 deletes of pre-existing keys (`pre:0000..pre:0499`) + 500 duplicate deletes (`false`)
+    let mut b = StorageBatch::with_capacity(128 * 1024);
+    for i in 0..2_000u32 {
+        let key = format!("k:{i:04}");
+        let val = format!("v:{i:04}");
+        b.put("bulk", key.as_bytes(), val.as_bytes());
+    }
+    let mut del_even = Vec::with_capacity(1_000);
+    for i in (0..2_000u32).step_by(2) {
+        let key = format!("k:{i:04}");
+        del_even.push(b.delete("bulk", key.as_bytes()));
+    }
+    let mut del_even_dup = Vec::with_capacity(500);
+    for i in (0..1_000u32).step_by(2) {
+        let key = format!("k:{i:04}");
+        del_even_dup.push(b.delete("bulk", key.as_bytes()));
+    }
+    let mut del_reput = Vec::with_capacity(250);
+    for i in (0..500u32).step_by(2) {
+        let key = format!("k:{i:04}");
+        b.put("bulk", key.as_bytes(), b"reborn");
+        del_reput.push(b.delete("bulk", key.as_bytes()));
+    }
+    let mut del_pre = Vec::with_capacity(500);
+    let mut del_pre_dup = Vec::with_capacity(500);
+    for i in 0..500u32 {
+        let key = format!("pre:{i:04}");
+        del_pre.push(b.delete("bulk", key.as_bytes()));
+        del_pre_dup.push(b.delete("bulk", key.as_bytes()));
+    }
+
+    let mut reply_bytes = Vec::new();
+    engine
+        .execute_batch(b.batch_bytes().unwrap(), &mut |r| reply_bytes.extend_from_slice(r))
+        .expect("large coalesced put+delete batch must succeed");
+
+    let tbl = BatchReplyTable::parse(&reply_bytes, b.batch_gen(), b.expected_replies()).unwrap();
+    for tok in del_even {
+        assert_eq!(tbl.read(tok), Ok(true));
+    }
+    for tok in del_even_dup {
+        assert_eq!(tbl.read(tok), Ok(false));
+    }
+    for tok in del_reput {
+        assert_eq!(tbl.read(tok), Ok(true));
+    }
+    for tok in del_pre {
+        assert_eq!(tbl.read(tok), Ok(true));
+    }
+    for tok in del_pre_dup {
+        assert_eq!(tbl.read(tok), Ok(false));
+    }
+
+    // All 4,000 live write ops (2000 puts + 1000 deletes + 250 re-puts + 250 deletes + 500 pre deletes)
+    // fit under MAX_BATCH_OPS (4096) and must coalesce into EXACTLY 1 additional WAL frame!
+    let store = engine.manager_mut().get_or_open("bulk").unwrap();
+    assert_eq!(store.wal_frame_count(), frames_before + 1);
+    assert_eq!(store.open_info().key_count, 1_000);
+    assert_eq!(store.get_ref(b"k:0001").unwrap(), Some(b"v:0001".as_slice()));
+    assert_eq!(store.get_ref(b"k:0000").unwrap(), None);
+    assert_eq!(store.get_ref(b"pre:0250").unwrap(), None);
+}
