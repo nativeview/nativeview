@@ -205,7 +205,10 @@ fn record_stress(rec: &mut DrawListRecorder, size: f32) {
     }
 }
 
-fn canvas_fixture(size: f32, content: fn(&mut DrawListRecorder, f32), direct: bool) -> Fixture {
+/// Records one canvas payload at a given logical size.
+type RecordContent = fn(&mut DrawListRecorder, f32);
+
+fn canvas_fixture(size: f32, content: RecordContent, direct: bool) -> Fixture {
     let registry = DirectCanvasRegistry::new();
     let system = CanvasSkiaSystem::with_direct(registry.clone());
     Fixture::new(system, (size, size), ZOOM_SCALES[4], |tx| {
@@ -227,7 +230,7 @@ fn canvas_fixture(size: f32, content: fn(&mut DrawListRecorder, f32), direct: bo
 }
 
 fn bench_canvas(c: &mut Criterion) {
-    let contents: [(&str, fn(&mut DrawListRecorder, f32)); 2] =
+    let contents: [(&str, RecordContent); 2] =
         [("chart", record_chart), ("stress5k", record_stress)];
     for (name, content) in contents {
         for size in [32.0f32, 256.0, 1024.0] {
