@@ -19,6 +19,12 @@ struct MacDropTargetInfo {
   uint8_t drop_effect{0u};
 };
 
+struct MacDropHitResult {
+  uint32_t target{0u};
+  uint8_t effect{NVE_DROP_EFFECT_NONE};
+  bool blocked{false};
+};
+
 NSDragOperation mac_drag_operation(uint8_t drop_effect) noexcept {
   switch (drop_effect) {
     case NVE_DROP_EFFECT_COPY: return NSDragOperationCopy;
@@ -134,14 +140,18 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
   return NO;
 }
 
-- (uint32_t)_dropTargetInView:(NSView *)container
-                   localPoint:(NSPoint)pt
-                     hasFiles:(BOOL)hasFiles
-                      hasText:(BOOL)hasText
-                    outEffect:(uint8_t *)outEffect {
+- (MacDropHitResult)_dropTargetInView:(NSView *)container
+                           localPoint:(NSPoint)pt
+                             hasFiles:(BOOL)hasFiles
+                              hasText:(BOOL)hasText {
   const uint32_t containerId = container != self ? [self.nveHost nodeIdForNativeView:container] : 0u;
-  if (containerId != 0u && _disabledNodes.contains(containerId)) return 0u;
+  const bool containerOpaqueBlocker =
+      containerId != 0u && _opaqueBlockers.contains(containerId) && ![container isKindOfClass:[NveLabelTextField class]];
+  if (containerId != 0u && _disabledNodes.contains(containerId)) {
+    return MacDropHitResult{0u, NVE_DROP_EFFECT_NONE, containerOpaqueBlocker};
+  }
 
+  bool blocked = false;
   NSView *childHolder = [self nveChildContainerForParentView:container];
   NSPoint childPt = pt;
   if (childHolder != container && [container isKindOfClass:[NSScrollView class]]) {
@@ -152,23 +162,16 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
   for (NSInteger i = static_cast<NSInteger>(subs.count) - 1; i >= 0; --i) {
     NSView *sub = subs[static_cast<NSUInteger>(i)];
     if (sub.hidden || sub.alphaValue <= 0.001 || !NSPointInRect(childPt, sub.frame)) continue;
-    const uint32_t subId = [self.nveHost nodeIdForNativeView:sub];
-    if (subId != 0u && _disabledNodes.contains(subId)) {
-      if (_opaqueBlockers.contains(subId)) break;
-      continue;
-    }
     const NSPoint subPt = NSMakePoint(childPt.x - sub.frame.origin.x, childPt.y - sub.frame.origin.y);
-    if (const uint32_t hit = [self _dropTargetInView:sub
-                                          localPoint:subPt
-                                            hasFiles:hasFiles
-                                             hasText:hasText
-                                           outEffect:outEffect];
-        hit != 0u) {
-      return hit;
-    }
-    // Covering opaque views (modals, cards, solid overlays) block drops from falling through to
-    // lower siblings underneath.
-    if (subId != 0u && _opaqueBlockers.contains(subId) && ![sub isKindOfClass:[NveLabelTextField class]]) {
+    const MacDropHitResult subHit = [self _dropTargetInView:sub
+                                                 localPoint:subPt
+                                                   hasFiles:hasFiles
+                                                    hasText:hasText];
+    if (subHit.target != 0u) return subHit;
+    // Propagate opaque-blocker hits upward through transparent wrappers to stop lower siblings
+    // underneath, while still letting an enclosing DropZone accept drops over its own children.
+    if (subHit.blocked) {
+      blocked = true;
       break;
     }
   }
@@ -177,12 +180,11 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
       const MacDropTargetInfo &info = it->second;
       if (nve::host::drag_accepts_external_drop(info.accept, info.events, hasFiles == YES, hasText == YES,
                                                 hasFiles == YES)) {
-        if (outEffect != nullptr) *outEffect = nve::host::effective_drop_effect(info.drop_effect);
-        return containerId;
+        return MacDropHitResult{containerId, nve::host::effective_drop_effect(info.drop_effect), true};
       }
     }
   }
-  return 0u;
+  return MacDropHitResult{0u, NVE_DROP_EFFECT_NONE, blocked || containerOpaqueBlocker};
 }
 
 - (BOOL)isFlipped {
@@ -489,12 +491,12 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
                                                text:(nullable NSString *)text {
   const BOOL hasFiles = filePaths.count > 0u;
   const BOOL hasText = text.length > 0u;
-  uint8_t effect = NVE_DROP_EFFECT_NONE;
-  const uint32_t target = [self _dropTargetInView:self
-                                       localPoint:point
-                                         hasFiles:hasFiles
-                                          hasText:hasText
-                                        outEffect:&effect];
+  const MacDropHitResult hit = [self _dropTargetInView:self
+                                            localPoint:point
+                                              hasFiles:hasFiles
+                                               hasText:hasText];
+  const uint32_t target = hit.target;
+  uint8_t effect = hit.effect;
   const float x = static_cast<float>(point.x);
   const float y = static_cast<float>(point.y);
   if (target != _activeDropNode) {
@@ -571,12 +573,12 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
   [self _clearCachedDragPayload];
   const BOOL hasFiles = filePaths.count > 0u;
   const BOOL hasText = text.length > 0u;
-  uint8_t effect = NVE_DROP_EFFECT_NONE;
-  uint32_t target = [self _dropTargetInView:self
-                                 localPoint:point
-                                   hasFiles:hasFiles
-                                    hasText:hasText
-                                  outEffect:&effect];
+  const MacDropHitResult hit = [self _dropTargetInView:self
+                                            localPoint:point
+                                              hasFiles:hasFiles
+                                               hasText:hasText];
+  uint32_t target = hit.target;
+  uint8_t effect = hit.effect;
   const uint32_t prev = _activeDropNode;
   const uint32_t sess = _activeDragSession != 0u ? _activeDragSession : ++_dragSessionSeq;
   _activeDropNode = 0u;

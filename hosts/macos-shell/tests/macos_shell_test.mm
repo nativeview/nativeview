@@ -646,13 +646,24 @@ int main() {
           auto slot = [](uint64_t key) { return Nve2FrameBuilder::core_slot(Key64{key}); };
           Nve2FrameBuilder b(frame_id == 0u ? 1u : frame_id);
           if (!self->built) {
-            b.declare_core_tables().create_nodes({1u, 2u, 3u, 4u, 5u});
+            b.declare_core_tables().create_nodes({1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u});
             std::array<uint32_t, NVE_TABLE_LAYOUT_WORDS> lay{};
             std::copy(std::begin(NVE_TABLE_LAYOUT_DEFAULTS), std::end(NVE_TABLE_LAYOUT_DEFAULTS), lay.begin());
             b.patch(slot(NVE_TABLE_LAYOUT_KEY), 2u,
                     set_field(lay, NVE_TABLE_LAYOUT_WIDTH, 0x43480000u) |   // 200pt
                         set_field(lay, NVE_TABLE_LAYOUT_HEIGHT, 0x42C80000u),  // 100pt
                     lay);
+            // Node 8: opaque non-drop-target child badge inside node 2 (x=0..50, y=0..50).
+            std::array<uint32_t, NVE_TABLE_LAYOUT_WORDS> lay8{};
+            std::copy(std::begin(NVE_TABLE_LAYOUT_DEFAULTS), std::end(NVE_TABLE_LAYOUT_DEFAULTS), lay8.begin());
+            b.patch(slot(NVE_TABLE_LAYOUT_KEY), 8u,
+                    set_field(lay8, NVE_TABLE_LAYOUT_WIDTH, 0x42480000u) |    // 50pt
+                        set_field(lay8, NVE_TABLE_LAYOUT_HEIGHT, 0x42480000u),  // 50pt
+                    lay8);
+            std::array<uint32_t, NVE_TABLE_VISUAL_WORDS> vis8{};
+            std::copy(std::begin(NVE_TABLE_VISUAL_DEFAULTS), std::end(NVE_TABLE_VISUAL_DEFAULTS), vis8.begin());
+            b.patch(slot(NVE_TABLE_VISUAL_KEY), 8u, set_field(vis8, NVE_TABLE_VISUAL_BACKGROUND, 0xFF334155u), vis8);
+            b.set_children(2u, {8u});
             // Node 3: disabled ancestor wrapping node 4 (drop zone at y=100..180).
             std::array<uint32_t, NVE_TABLE_LAYOUT_WORDS> lay3{};
             std::copy(std::begin(NVE_TABLE_LAYOUT_DEFAULTS), std::end(NVE_TABLE_LAYOUT_DEFAULTS), lay3.begin());
@@ -673,20 +684,41 @@ int main() {
             b.patch(slot(NVE_TABLE_DRAG_DROP_KEY), 4u,
                     set_field(dd4, NVE_TABLE_DRAG_DROP_ACCEPT, NVE_DRAG_ACCEPT_MASK_FILES), dd4);
             b.set_children(3u, {4u});
-            // Node 5: covering opaque overlay over right half of node 2 (x=100..200, y=0..100).
+            // Node 5: direct covering opaque sibling over x=100..150, y=0..100 of node 2.
             std::array<uint32_t, NVE_TABLE_LAYOUT_WORDS> lay5{};
             std::copy(std::begin(NVE_TABLE_LAYOUT_DEFAULTS), std::end(NVE_TABLE_LAYOUT_DEFAULTS), lay5.begin());
             b.patch(slot(NVE_TABLE_LAYOUT_KEY), 5u,
                     set_field(lay5, NVE_TABLE_LAYOUT_POSITION, NVE_POSITION_ABSOLUTE) |
                         set_field(lay5, NVE_TABLE_LAYOUT_INSET_LEFT, 0x42C80000u) |  // 100pt
                         set_field(lay5, NVE_TABLE_LAYOUT_INSET_TOP, 0x00000000u) |   // 0pt
-                        set_field(lay5, NVE_TABLE_LAYOUT_WIDTH, 0x42C80000u) |       // 100pt
+                        set_field(lay5, NVE_TABLE_LAYOUT_WIDTH, 0x42480000u) |       // 50pt
                         set_field(lay5, NVE_TABLE_LAYOUT_HEIGHT, 0x42C80000u),       // 100pt
                     lay5);
             std::array<uint32_t, NVE_TABLE_VISUAL_WORDS> vis5{};
             std::copy(std::begin(NVE_TABLE_VISUAL_DEFAULTS), std::end(NVE_TABLE_VISUAL_DEFAULTS), vis5.begin());
             b.patch(slot(NVE_TABLE_VISUAL_KEY), 5u, set_field(vis5, NVE_TABLE_VISUAL_BACKGROUND, 0xFF1E293Bu), vis5);
-            b.set_children(1u, {2u, 3u, 5u});
+            // Node 6: transparent positioning wrapper (x=150..200, y=0..100) containing opaque card
+            // node 7 (x=150..200, y=0..50) over node 2; top half blocks, bottom half passes through.
+            std::array<uint32_t, NVE_TABLE_LAYOUT_WORDS> lay6{};
+            std::copy(std::begin(NVE_TABLE_LAYOUT_DEFAULTS), std::end(NVE_TABLE_LAYOUT_DEFAULTS), lay6.begin());
+            b.patch(slot(NVE_TABLE_LAYOUT_KEY), 6u,
+                    set_field(lay6, NVE_TABLE_LAYOUT_POSITION, NVE_POSITION_ABSOLUTE) |
+                        set_field(lay6, NVE_TABLE_LAYOUT_INSET_LEFT, 0x43160000u) |  // 150pt
+                        set_field(lay6, NVE_TABLE_LAYOUT_INSET_TOP, 0x00000000u) |   // 0pt
+                        set_field(lay6, NVE_TABLE_LAYOUT_WIDTH, 0x42480000u) |       // 50pt
+                        set_field(lay6, NVE_TABLE_LAYOUT_HEIGHT, 0x42C80000u),       // 100pt
+                    lay6);
+            std::array<uint32_t, NVE_TABLE_LAYOUT_WORDS> lay7{};
+            std::copy(std::begin(NVE_TABLE_LAYOUT_DEFAULTS), std::end(NVE_TABLE_LAYOUT_DEFAULTS), lay7.begin());
+            b.patch(slot(NVE_TABLE_LAYOUT_KEY), 7u,
+                    set_field(lay7, NVE_TABLE_LAYOUT_WIDTH, 0x42480000u) |    // 50pt
+                        set_field(lay7, NVE_TABLE_LAYOUT_HEIGHT, 0x42480000u),  // 50pt
+                    lay7);
+            std::array<uint32_t, NVE_TABLE_VISUAL_WORDS> vis7{};
+            std::copy(std::begin(NVE_TABLE_VISUAL_DEFAULTS), std::end(NVE_TABLE_VISUAL_DEFAULTS), vis7.begin());
+            b.patch(slot(NVE_TABLE_VISUAL_KEY), 7u, set_field(vis7, NVE_TABLE_VISUAL_BACKGROUND, 0xFF1E293Bu), vis7);
+            b.set_children(6u, {7u});
+            b.set_children(1u, {2u, 3u, 5u, 6u});
             self->built = true;
           }
           if (self->drop_enabled) {
@@ -767,8 +799,14 @@ int main() {
         }
       }
 
-      // Covering opaque sibling (node 5 at x=100..200, y=0..100) blocks drops to node 2 underneath.
-      CHECK([dndView handleExternalDragUpdatedAtPoint:NSMakePoint(150, 40) filePaths:paths text:nil] == NSDragOperationNone);
+      // Enclosing DropZone (node 2) still accepts drops over its own opaque child (node 8 at 0..50, 0..50).
+      CHECK([dndView handleExternalDragUpdatedAtPoint:NSMakePoint(25, 25) filePaths:paths text:nil] == NSDragOperationCopy);
+      // Direct covering opaque sibling (node 5 at x=100..150, y=0..100) blocks drops to node 2 underneath.
+      CHECK([dndView handleExternalDragUpdatedAtPoint:NSMakePoint(125, 40) filePaths:paths text:nil] == NSDragOperationNone);
+      // Opaque card (node 7 at x=150..200, y=0..50) nested inside transparent wrapper (node 6)
+      // blocks drops to sibling node 2 underneath, while transparent area (y=50..100) passes through.
+      CHECK([dndView handleExternalDragUpdatedAtPoint:NSMakePoint(175, 25) filePaths:paths text:nil] == NSDragOperationNone);
+      CHECK([dndView handleExternalDragUpdatedAtPoint:NSMakePoint(175, 75) filePaths:paths text:nil] == NSDragOperationCopy);
       // Drop zone inside disabled ancestor (node 4 under disabled node 3 at y=100..180) is rejected.
       CHECK([dndView handleExternalDragUpdatedAtPoint:NSMakePoint(40, 140) filePaths:paths text:nil] == NSDragOperationNone);
       // Enter node 2 then drop outside -> emits DRAG_LEAVE to active drop node and returns NO.

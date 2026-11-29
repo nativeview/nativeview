@@ -776,13 +776,17 @@ export async function runKitchenSinkBehavioralSuite({
     cdp,
     `(() => {
       const src = document.querySelector('[data-testid="ks-drag-item-Beta"]');
+      const slot0 = document.querySelector('[data-testid="ks-drag-slot-0"]');
       const zone = document.querySelector('[data-testid="ks-file-drop-zone"]');
       const outside = document.querySelector('[data-testid="ks-drag-reset"]');
-      if (!src || !zone || !outside) return { ok: false };
+      if (!src || !slot0 || !zone || !outside) return { ok: false };
       const dt = new DataTransfer();
       src.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 20, clientY: 20 }));
-      const overZone = new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 100, clientY: 100 });
-      zone.dispatchEvent(overZone);
+      // Transition directly via dragenter from Move slot-0 -> Copy file drop zone.
+      slot0.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 40, clientY: 20 }));
+      const enteredSlot0 = slot0.hasAttribute('data-nve-drag-over');
+      zone.dispatchEvent(new DragEvent('dragenter', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 100, clientY: 100 }));
+      const slot0ClearedOnTransition = !slot0.hasAttribute('data-nve-drag-over');
       const attrOnZone = zone.hasAttribute('data-nve-drag-over');
       // Moving dragover onto a non-drop element must clear stale data-nve-drag-over.
       outside.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 10, clientY: 10 }));
@@ -792,11 +796,13 @@ export async function runKitchenSinkBehavioralSuite({
       const dropEv = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 100, clientY: 100 });
       zone.dispatchEvent(dropEv);
       src.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: 100, clientY: 100 }));
-      return { ok: true, attrOnZone, clearedOnMiss, dropPrevented: dropEv.defaultPrevented };
+      return { ok: true, enteredSlot0, slot0ClearedOnTransition, attrOnZone, clearedOnMiss, dropPrevented: dropEv.defaultPrevented };
     })()`
   );
   if (
     !crossEffectResult.ok ||
+    !crossEffectResult.enteredSlot0 ||
+    !crossEffectResult.slot0ClearedOnTransition ||
     !crossEffectResult.attrOnZone ||
     !crossEffectResult.clearedOnMiss ||
     !crossEffectResult.dropPrevented

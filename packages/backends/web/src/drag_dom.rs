@@ -14,8 +14,8 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
 use crate::drag_state::{
-    build_internal_drag_payload, data_transfer_matches_accept, diff_drag_enter_leave,
-    effect_allowed_web_str, DroppedFileLru, NVE_INTERNAL_DRAG_MIME,
+    build_internal_drag_payload, data_transfer_matches_accept, drag_enter_leave_metas,
+    effect_allowed_web_str, plan_drag_hover_transition, DroppedFileLru, NVE_INTERNAL_DRAG_MIME,
 };
 use crate::events::{collect_ancestors, target_to_element, DomListenerGuard, WebEventState};
 use crate::events_dom::EventSinks;
@@ -183,49 +183,64 @@ pub(crate) fn reconcile_drag_entered(
     drag: &DragDomState,
     de: &web_sys::DragEvent,
     matched: &[(NodeId, web_sys::Element, DropEffect)],
+    effect_allowed: Option<&str>,
+    is_trusted: bool,
     source_kind: DragSourceKind,
     source_node: NodeId,
     session_id: DragSessionId,
     item_count: u32,
     enter_payload_bytes: &[u8],
 ) {
-    let next_ids: Vec<NodeId> = matched.iter().map(|(id, _, _)| *id).collect();
-    let (exited_ids, entered_ids, effect_of_first) = {
+    let matched_ids: Vec<NodeId> = matched.iter().map(|(id, _, _)| *id).collect();
+    let first_req = matched.first().map(|&(_, _, eff)| eff);
+    let plan = {
         let mut prev_entries = drag.entered.borrow_mut();
         let prev_ids: Vec<NodeId> = prev_entries.iter().map(|(id, _)| *id).collect();
-        let (exited, entered) = diff_drag_enter_leave(&prev_ids, &next_ids);
-        if !exited.is_empty() || !entered.is_empty() {
+        let plan = plan_drag_hover_transition(
+            &prev_ids,
+            &matched_ids,
+            first_req,
+            effect_allowed,
+            is_trusted,
+            source_kind,
+        );
+        let effective_matched: &[(NodeId, web_sys::Element, DropEffect)] =
+            if plan.resolved_effect == DropEffect::None { &[] } else { matched };
+        if !plan.exited.is_empty() || !plan.entered.is_empty() {
             for (id, el) in prev_entries.iter() {
-                if exited.contains(id) {
+                if plan.exited.contains(id) {
                     let _ = el.remove_attribute(DRAG_OVER_ATTR);
                 }
             }
-            for (id, el, _) in matched {
-                if entered.contains(id) {
+            for (id, el, _) in effective_matched {
+                if plan.entered.contains(id) {
                     let _ = el.set_attribute(DRAG_OVER_ATTR, "");
                 }
             }
             prev_entries.clear();
-            for (id, el, _) in matched {
+            for (id, el, _) in effective_matched {
                 prev_entries.push((*id, el.clone()));
             }
         }
-        let eff = matched.first().map_or(DropEffect::None, |(_, _, e)| *e);
-        (exited, entered, eff)
+        plan
     };
 
-    if exited_ids.is_empty() && entered_ids.is_empty() {
+    if plan.clear_external_session {
+        drag.clear_external_session();
+    }
+
+    if plan.exited.is_empty() && plan.entered.is_empty() {
         return;
     }
 
     let (emit_leave, emit_enter): (Vec<NodeId>, Vec<NodeId>) = {
         let st = sinks.state.borrow();
         (
-            exited_ids
+            plan.exited
                 .into_iter()
                 .filter(|&id| st.listens::<DragDrop>(id, DragDropEvent::DragLeave))
                 .collect(),
-            entered_ids
+            plan.entered
                 .into_iter()
                 .filter(|&id| st.listens::<DragDrop>(id, DragDropEvent::DragEnter))
                 .collect(),
@@ -237,21 +252,19 @@ pub(crate) fn reconcile_drag_entered(
 
     let (x, y) = (de.client_x() as f32, de.client_y() as f32);
     let flags = drag_flags(de, EventFlags::NO_BUBBLE);
-    let meta = DragEventMeta {
+    let (leave_meta, enter_meta) = drag_enter_leave_metas(
         session_id,
         source_kind,
-        drop_effect: effect_of_first.as_u8(),
-        allowed_effects: 0x07,
-        outcome_flags: DragOutcomeFlags::EMPTY,
         source_node,
         item_count,
-    };
+        plan.resolved_effect,
+    );
     sinks.emit(|q, sid, ts| {
         for id in emit_leave {
-            q.push_drag_leave(sid, id, ts, x, y, meta, flags);
+            q.push_drag_leave(sid, id, ts, x, y, leave_meta, flags);
         }
         for id in emit_enter {
-            q.push_drag_enter(sid, id, ts, x, y, meta, flags, enter_payload_bytes);
+            q.push_drag_enter(sid, id, ts, x, y, enter_meta, flags, enter_payload_bytes);
         }
     });
 }
