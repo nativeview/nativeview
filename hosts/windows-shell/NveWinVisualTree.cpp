@@ -161,7 +161,7 @@ void NveWinVisualTree::clear() {
   tree_.clear(adapter_);
   root_children_.clear();
   root_paint_order_.clear();
-  top_layers_.clear();
+  open_top_layers_.clear();
   text_inputs_.clear();
   scrolled_.clear();
   touched_.clear();
@@ -177,11 +177,10 @@ const WinNodeVisual* NveWinVisualTree::find(uint32_t id) const noexcept {
   return const_cast<NveWinVisualTree*>(this)->find_mut(id);
 }
 
-const TopLayerItem* NveWinVisualTree::find_top_layer(uint32_t id) const noexcept {
-  for (const TopLayerItem& ov : top_layers_) {
-    if (ov.node_id == id) return &ov;
-  }
-  return nullptr;
+host::PressResult NveWinVisualTree::press_top_layer(const host::RuntimeSession& runtime, float x, float y) {
+  if (top_layer().empty()) return {};
+  const WinNodeVisual* hit = hit_test(x, y);
+  return host::top_layer_press(runtime, tables_, x, y, hit != nullptr ? hit->id : 0u);
 }
 
 WinNodeVisual* NveWinVisualTree::find_mut(uint32_t id) noexcept {
@@ -295,9 +294,9 @@ std::optional<PaintFrame> NveWinVisualTree::frame_of(uint32_t id) const {
   PaintFrame f{root_rect_, {}, false, true, 1.0f};
   float sx = 0.0f, sy = 0.0f;
   bool clips = false;
-  if (const TopLayerItem* ov = chain[depth - 1u]->is_top_layer ? find_top_layer(chain[depth - 1u]->id) : nullptr) {
+  if (const NveOverlayItem* ov = chain[depth - 1u]->is_top_layer ? top_layer().find(chain[depth - 1u]->id) : nullptr) {
     const WinNodeVisual& root_ov = *chain[--depth];
-    f.rect = ov->rect;
+    f.rect = Rect::of(*ov);
     f.clipped = false;
     f.visible = !root_ov.display_none && root_ov.visual.visibility != NVE_VISIBILITY_HIDDEN;
     f.opacity = root_ov.visual.opacity;
@@ -324,11 +323,12 @@ const WinNodeVisual* NveWinVisualTree::hit_test(float x, float y) const {
     }
     void leave(const WinNodeVisual&, const PaintFrame&, bool) {}
   };
-  for (auto it = top_layers_.rbegin(); it != top_layers_.rend(); ++it) {
+  const auto overlays = top_layer().overlays();
+  for (size_t i = overlays.size(); i-- > 0u;) {
     Hit ov_hit{x, y};
-    walk_overlay(*it, ov_hit);
+    walk_overlay(overlays[i], ov_hit);
     if (ov_hit.top != nullptr) return ov_hit.top;
-    if (it->rect.contains(x, y) || it->is_modal || it->has_backdrop_scrim) return nullptr;
+    if (host::TopLayerPolicy::contains(overlays[i], x, y) || host::overlay_blocks_input(overlays[i])) return nullptr;
   }
   Hit hit{x, y};
   walk(hit);
@@ -491,28 +491,18 @@ void NveWinVisualTree::Adapter::set_children(const host::NodeGeometry&, Handle* 
 }
 
 void NveWinVisualTree::Adapter::set_top_layers(std::span<const host::TopLayerEntry<Handle>> entries) {
-  for (const TopLayerItem& prev : tree->top_layers_) {
-    if (WinNodeVisual* v = tree->find_mut(prev.node_id)) v->is_top_layer = false;
+  // Overlay geometry and flags live in `top_layer()`; only the hoisted-root flag is per view.
+  for (const uint32_t id : tree->open_top_layers_) {
+    if (WinNodeVisual* v = tree->find_mut(id)) v->is_top_layer = false;
   }
-  std::vector<TopLayerItem> next;
-  next.reserve(entries.size());
+  tree->open_top_layers_.clear();
   for (const auto& e : entries) {
     if (e.handle == nullptr || !(*e.handle)) continue;
     (*e.handle)->is_top_layer = true;
-    next.push_back(TopLayerItem{
-        e.node_id,
-        Rect{e.x, e.y, e.width, e.height},
-        e.is_modal,
-        e.has_backdrop_scrim,
-        e.light_dismiss,
-        e.layer,
-    });
+    tree->open_top_layers_.push_back(e.item.node_id);
   }
-  if (next != tree->top_layers_) {
-    tree->top_layers_ = std::move(next);
-    tree->full_damage_ = true;
-    ++tree->revision_;
-  }
+  tree->full_damage_ = true;
+  ++tree->revision_;
 }
 
 }  // namespace nve::win

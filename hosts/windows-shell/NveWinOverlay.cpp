@@ -1,29 +1,11 @@
-// Top-layer overlay policy for `NveWinHost`: non-bubbling `"close"` dispatch, backdrop press
-// light-dismiss / modal blocking, Escape dismissal, and modal focus isolation.
+// Top layer of `NveWinHost` over the shared `host::TopLayerPolicy`: non-bubbling `"close"`
+// dispatch, primary pointer-down light dismiss (`host::top_layer_press`), and modal focus
+// (trap inside the topmost modal, restore to its opener on close via `host::ModalFocusRestore`).
+// `Escape` is never a host close: it is a plain `KeyDown` the runtime turns into its single close
+// request ([INV:close-request-single-path]).
 #include "NveWinHost.hpp"
 
-#include <utility>
-
 namespace nve::win {
-
-namespace {
-
-bool point_hits_overlay(const NveWinVisualTree& tree, const TopLayerItem& ov, float x, float y) {
-  if (ov.rect.contains(x, y)) return true;
-  struct Probe {
-    float x, y;
-    bool hit = false;
-    bool enter(const WinNodeVisual& n, const PaintFrame& f) {
-      if (f.hit(x, y)) hit = true;
-      return !hit && (!n.clips() || f.rect.contains(x, y));
-    }
-    void leave(const WinNodeVisual&, const PaintFrame&, bool) {}
-  } probe{x, y};
-  tree.walk_overlay(ov, probe);
-  return probe.hit;
-}
-
-}  // namespace
 
 bool NveWinHost::dispatch_custom(uint32_t node_id, std::string_view name, uint32_t flags) {
   if (syncing_ || node_id == 0u || name.empty()) return false;
@@ -33,62 +15,42 @@ bool NveWinHost::dispatch_custom(uint32_t node_id, std::string_view name, uint32
   return changed;
 }
 
-bool NveWinHost::has_open_modal_overlay() const noexcept { return topmost_modal_overlay() != 0u; }
+bool NveWinHost::has_open_modal_overlay() const noexcept { return tree_.top_layer().topmost_modal() != 0u; }
 
-uint32_t NveWinHost::topmost_modal_overlay() const noexcept {
-  const auto overlays = tree_.top_layers();
-  for (auto it = overlays.rbegin(); it != overlays.rend(); ++it) {
-    if (it->is_modal) return it->node_id;
-  }
-  return 0u;
+bool NveWinHost::press_top_layer(float x, float y) {
+  if (syncing_) return false;
+  const host::PressResult r = tree_.press_top_layer(session_->runtime(), x, y);
+  const auto alive = alive_;
+  if (r.outcome == host::PressOutcome::LightDismiss) (void)dispatch_custom(r.target, "close", NVE_EVENT_FLAG_NO_BUBBLE);
+  return !alive->load(std::memory_order_acquire) || r.modal_barrier;
 }
 
-uint32_t NveWinHost::topmost_dismissible_overlay() const noexcept {
-  const auto overlays = tree_.top_layers();
-  for (auto it = overlays.rbegin(); it != overlays.rend(); ++it) {
-    if (it->is_modal || it->light_dismiss) return it->node_id;
-  }
-  return 0u;
-}
-
-NveWinHost::TopLayerPressOutcome NveWinHost::evaluate_top_layer_press(float x, float y) {
-  const auto overlays = tree_.top_layers();
-  for (auto it = overlays.rbegin(); it != overlays.rend(); ++it) {
-    if (point_hits_overlay(tree_, *it, x, y)) {
-      return TopLayerPressOutcome::PassThrough;
-    }
-    if (it->is_modal) {
-      if (it->light_dismiss) {
-        (void)dispatch_custom(it->node_id, "close", NVE_EVENT_FLAG_NO_BUBBLE);
-        return TopLayerPressOutcome::Dismissed;
-      }
-      return TopLayerPressOutcome::BlockedByModal;
-    }
-    if (it->light_dismiss) {
-      (void)dispatch_custom(it->node_id, "close", NVE_EVENT_FLAG_NO_BUBBLE);
-      return TopLayerPressOutcome::Dismissed;
-    }
-  }
-  return TopLayerPressOutcome::PassThrough;
-}
-
-bool NveWinHost::is_modal_backdrop_at(float x, float y) const {
-  const auto overlays = tree_.top_layers();
-  for (auto it = overlays.rbegin(); it != overlays.rend(); ++it) {
-    if (point_hits_overlay(tree_, *it, x, y)) return false;
-    if (it->is_modal || it->has_backdrop_scrim) return true;
+bool NveWinHost::in_active_layer(uint32_t node_id) const noexcept {
+  const host::TopLayerPolicy policy = tree_.top_layer();
+  const size_t modal = policy.topmost_modal_index();
+  if (modal == policy.overlays().size()) return true;
+  const WinNodeVisual* root = nullptr;
+  for (const WinNodeVisual* v = tree_.find(node_id); v != nullptr; v = tree_.parent_in_layer(v)) root = v;
+  if (root == nullptr || !root->is_top_layer) return false;
+  for (size_t i = modal; i < policy.overlays().size(); ++i) {
+    if (policy.overlays()[i].node_id == root->id) return true;
   }
   return false;
 }
 
-void NveWinHost::enforce_modal_focus_isolation() {
-  if (focused_ == 0u || !has_open_modal_overlay()) return;
-  const WinNodeVisual* cur = tree_.find(focused_);
-  while (cur != nullptr) {
-    if (cur->is_top_layer) return;
-    cur = tree_.parent_in_layer(cur);
+void NveWinHost::settle_modal_focus(uint32_t restore) {
+  // Moving focus dispatches blur / focus and syncs again: settle once, at the outermost sync.
+  if (settling_focus_) return;
+  settling_focus_ = true;
+  const auto alive = alive_;
+  if (restore != 0u && tree_.find(restore) != nullptr) {
+    (void)set_focused_node(restore);
+  } else if (has_open_modal_overlay() && (focused_ == 0u || !in_active_layer(focused_))) {
+    if (step_tab_focus(false) == 0u && alive->load(std::memory_order_acquire) && focused_ != 0u) {
+      (void)set_focused_node(0u);  // a modal without focusable content still owns focus
+    }
   }
-  focused_ = 0u;
+  if (alive->load(std::memory_order_acquire)) settling_focus_ = false;
 }
 
 }  // namespace nve::win

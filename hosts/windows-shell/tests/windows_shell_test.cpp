@@ -350,6 +350,7 @@ void test_damage_follows_reparented_subtree() {
 void nve_test_win_media_and_input();
 void nve_test_win_canvas_scroll_and_windows();
 void nve_test_win_keyboard_ime_and_frame0();
+void nve_test_win_top_layer();
 void nve_test_win_direct_modules();
 void nve_test_win_desktop_menu();
 #if defined(_WIN32)
@@ -365,6 +366,7 @@ int main() {
   nve_test_win_media_and_input();
   nve_test_win_canvas_scroll_and_windows();
   nve_test_win_keyboard_ime_and_frame0();
+  nve_test_win_top_layer();
   nve_test_win_direct_modules();
   nve_test_win_desktop_menu();
 #if defined(_WIN32)

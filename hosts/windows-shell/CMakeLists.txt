@@ -25,6 +25,7 @@ add_library(nve_windows_shell_lib STATIC
   NveWinVisualTree.cpp
   NveWinHost.cpp
   NveWinOverlay.cpp
+  NveWinFocus.cpp
   NveWinWindowManager.cpp
 )
 if(WIN32)
@@ -182,6 +183,7 @@ add_executable(nve_windows_shell_test
   tests/windows_shell_media_test.cpp
   tests/windows_shell_canvas_scroll_test.cpp
   tests/windows_shell_parity_test.cpp
+  tests/windows_top_layer_test.cpp
   tests/windows_direct_modules_test.cpp
   tests/windows_desktop_menu_test.cpp
 )
