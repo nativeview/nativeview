@@ -156,7 +156,7 @@ void test_scene_tree_anchor_and_press() {
   const NveOverlayItem& ov = policy.overlays()[0];
   CHECK(ov.anchor_node_id == 3u);  // the runtime resolved `anchor_id = "trigger"`
   const float out_x = ov.x + ov.width + 20.0f;
-  CHECK(policy.press_outcome(out_x, ov.y, 3u, tree) == PressResult{});  // on the anchor
+  CHECK(policy.press_outcome(out_x, ov.y, 3u, tree) == (PressResult{PressOutcome::Inside, 0u, false}));  // anchor
   CHECK(policy.press_outcome(out_x, ov.y, 2u, tree) == (PressResult{PressOutcome::LightDismiss, 4u, false}));
   CHECK(policy.press_outcome(out_x, ov.y, 5u, tree).outcome == PressOutcome::Inside);
   CHECK(policy.press_outcome(ov.x + 1.0f, ov.y + 1.0f, 0u, tree).outcome == PressOutcome::Inside);

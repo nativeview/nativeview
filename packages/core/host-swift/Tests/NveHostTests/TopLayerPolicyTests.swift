@@ -80,40 +80,55 @@ final class TopLayerPolicyTests: XCTestCase {
         XCTAssertEqual(CloseRequestKey.all, [CloseRequestKey.escape, CloseRequestKey.goBack])
     }
 
-    func testPressOutcomeFollowsTheSkiaReference() {
-        // 20 popover (anchor 5) at 100,100; 21 modal at 0,0 40x40 below it in paint order.
-        let tree = MapTree(parent: [22: 20, 5: 1, 6: 5, 30: 1])
-        with([item(20, x: 100, y: 100, flags: light, anchor: 5)]) { p in
-            XCTAssertEqual(p.pressOutcome(x: 105, y: 105, hit: nil, tree: tree), .inside, "inside the rect")
-            XCTAssertEqual(p.pressOutcome(x: 0, y: 0, hit: id(22), tree: tree), .inside, "hit within the overlay")
-            XCTAssertEqual(p.pressOutcome(x: 0, y: 0, hit: id(6), tree: tree), .none, "inside the anchor")
-            XCTAssertEqual(p.pressOutcome(x: 0, y: 0, hit: id(30), tree: tree),
-                           TopLayerPress(outcome: .lightDismiss, target: id(20), modalBarrier: false))
-            XCTAssertEqual(p.pressOutcome(x: 0, y: 0, hit: nil, tree: tree).target, id(20))
-        }
-        with([item(20, x: 100, y: 100, flags: light)]) { p in
-            XCTAssertEqual(p.pressOutcome(x: 0, y: 0, hit: id(6), tree: tree).target, id(20), "unanchored: no exclusion")
-        }
-        with([item(21, x: 0, y: 0, w: 40, h: 40, flags: modal), item(20, x: 100, y: 100, flags: light)]) { p in
-            XCTAssertEqual(p.pressOutcome(x: 300, y: 300, hit: nil, tree: tree),
-                           TopLayerPress(outcome: .lightDismiss, target: id(20), modalBarrier: false),
-                           "the topmost light-dismiss overlay closes first")
-            XCTAssertEqual(p.pressOutcome(x: 10, y: 10, hit: nil, tree: tree).target, id(20),
-                           "inside the modal but outside the popover above it: the popover closes")
-            XCTAssertEqual(p.pressOutcome(x: 105, y: 105, hit: nil, tree: tree), .inside)
-        }
-        with([item(21, x: 0, y: 0, w: 40, h: 40, flags: modal)]) { p in
-            XCTAssertEqual(p.pressOutcome(x: 300, y: 300, hit: id(30), tree: tree),
-                           TopLayerPress(outcome: .blockedByModal, target: nil, modalBarrier: true))
-        }
-        with([item(21, x: 0, y: 0, w: 40, h: 40, flags: modal | light), item(23, x: 200, y: 0, flags: 0)]) { p in
-            XCTAssertEqual(p.pressOutcome(x: 300, y: 300, hit: nil, tree: tree),
-                           TopLayerPress(outcome: .lightDismiss, target: id(21), modalBarrier: true),
-                           "a plain overlay above is skipped; the light-dismiss modal closes and swallows")
-        }
-        with([item(24, x: 0, y: 0, w: 0, h: 0, flags: light)]) { p in
-            XCTAssertEqual(p.pressOutcome(x: 0, y: 0, hit: nil, tree: tree).outcome, .lightDismiss,
-                           "an empty box contains no point")
+    /// The rule table of the Rust reference (`nve-layout` `light_dismiss_tests.rs`, C++
+    /// `test_press_outcome_table`): the backmost light-dismiss overlay outside the press and every
+    /// light-dismiss overlay above it close, front to back.
+    func testPressOutcomeHidesPopoversUntilThePress() {
+        // ROOT(1) -> content(2) -> anchor(3) -> label(4); overlay 10 -> 11; menu 20 -> item 21.
+        let tree = MapTree(parent: [2: 1, 3: 2, 4: 3, 10: 1, 11: 10, 20: 1, 21: 20, 30: 1])
+        let menu = item(20, x: 0, y: 0, flags: light, anchor: 3)
+        let submenu = item(10, x: 100, y: 0, flags: light, anchor: 21)
+        typealias Row = (String, [NveTestOverlayItem], Float, UInt32, TopLayerPress.Outcome, UInt32?, Bool, [UInt32])
+        let rows: [Row] = [
+            ("no overlays", [], 50, 2, .none, nil, false, []),
+            ("inside by tree", [item(10, x: 0, y: 0, flags: light)], 50, 11, .inside, nil, false, []),
+            ("inside by rect", [item(10, x: 0, y: 0, flags: light)], 5, 0, .inside, nil, false, []),
+            ("modal blocks", [item(10, x: 0, y: 0, flags: modal)], 50, 2, .blockedByModal, nil, true, []),
+            ("light-dismiss modal closes and blocks", [item(10, x: 0, y: 0, flags: modal | light)], 50, 0,
+             .lightDismiss, 10, true, [10]),
+            ("press on the anchor keeps its overlay", [item(20, x: 100, y: 0, flags: light, anchor: 3)], 50, 4,
+             .inside, nil, false, []),
+            ("unanchored: no anchor exclusion", [item(10, x: 100, y: 0, flags: light)], 50, 4,
+             .lightDismiss, 10, false, [10]),
+            ("plain overlay is skipped and stays", [item(10, x: 0, y: 0, flags: light), item(20, x: 100, y: 0, flags: 0)],
+             50, 2, .lightDismiss, 10, false, [10]),
+            ("outside menu and submenu: both", [menu, submenu], 50, 2, .lightDismiss, 20, false, [10, 20]),
+            ("inside the menu: the submenu only", [menu, submenu], 5, 0, .lightDismiss, 10, false, [10]),
+            ("on the submenu's anchor item: nothing", [menu, submenu], 50, 21, .inside, nil, false, []),
+            ("on the menu's anchor: the submenu only", [menu, submenu], 50, 4, .lightDismiss, 10, false, [10]),
+            ("manual overlay containing the press stops", [menu, item(30, x: 40, y: 0, flags: 0), submenu], 45, 0,
+             .lightDismiss, 10, false, [10]),
+            ("modal barrier shields lower overlays", [item(10, x: 0, y: 0, flags: light), item(20, x: 100, y: 0, flags: modal)],
+             50, 2, .blockedByModal, nil, true, []),
+            ("popover above a modal closes, press blocked", [item(30, x: 200, y: 0, flags: modal), submenu], 50, 2,
+             .lightDismiss, 10, true, [10]),
+            ("backdrop closes a light-dismiss modal and its nested popover",
+             [item(30, x: 200, y: 0, flags: modal | light), submenu], 50, 0, .lightDismiss, 30, true, [10, 30]),
+            ("inert anchor under the modal is no anchor",
+             [item(30, x: 200, y: 0, flags: modal), item(20, x: 100, y: 0, flags: light, anchor: 3)], 50, 4,
+             .lightDismiss, 20, true, [20]),
+            ("active anchor inside the modal keeps its popover", [item(20, x: 200, y: 0, flags: modal), submenu], 50, 21,
+             .inside, nil, false, []),
+            ("empty box never contains", [item(10, x: 0, y: 0, w: 0, h: 0, flags: light)], 0, 0,
+             .lightDismiss, 10, false, [10]),
+        ]
+        for (name, items, x, hit, outcome, target, barrier, dismissed) in rows {
+            with(items) { p in
+                var got: [UInt32] = []
+                let r = p.pressOutcome(x: x, y: 5, hit: hit == 0 ? nil : id(hit), tree: tree) { got.append($0.raw) }
+                XCTAssertEqual(r, TopLayerPress(outcome: outcome, target: target.map(id), modalBarrier: barrier), name)
+                XCTAssertEqual(got, dismissed, name)
+            }
         }
     }
 

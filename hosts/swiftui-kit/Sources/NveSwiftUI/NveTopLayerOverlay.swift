@@ -77,13 +77,14 @@ struct NveLayeredSceneKey: Equatable {
 }
 
 public extension NveSceneStore {
-    /// Primary pointer-DOWN outcome at `point` against the open overlays (`TopLayerPolicy`): the
-    /// caller sends `"close"` to a light-dismiss target and swallows the press on a modal barrier.
-    func topLayerPress(at point: CGPoint) -> TopLayerPress {
+    /// Primary pointer-DOWN outcome at `point` against the open overlays (`TopLayerPolicy`):
+    /// `dismiss` receives every overlay to close (front to back; the caller sends them `"close"`
+    /// in one batch once this returns) and the caller swallows the press on a modal barrier.
+    func topLayerPress(at point: CGPoint, dismiss: (NodeId) -> Void = { _ in }) -> TopLayerPress {
         let hit = hitTest(at: point)
         return withTables { t in
             t.scene.topLayer.pressOutcome(
-                x: Float(point.x), y: Float(point.y), hit: hit, tree: SceneTopLayerTree(t.scene))
+                x: Float(point.x), y: Float(point.y), hit: hit, tree: SceneTopLayerTree(t.scene), dismiss: dismiss)
         } ?? .none
     }
 

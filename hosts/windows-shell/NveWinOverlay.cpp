@@ -18,11 +18,13 @@ bool NveWinHost::dispatch_custom(uint32_t node_id, std::string_view name, uint32
 bool NveWinHost::has_open_modal_overlay() const noexcept { return tree_.top_layer().topmost_modal() != 0u; }
 
 bool NveWinHost::press_top_layer(float x, float y) {
-  if (syncing_) return false;
-  const host::PressResult r = tree_.press_top_layer(session_->runtime(), x, y);
+  if (syncing_ || tree_.top_layer().empty()) return false;
+  const WinNodeVisual* hit = tree_.hit_test(x, y);
   const auto alive = alive_;
-  if (r.outcome == host::PressOutcome::LightDismiss) (void)dispatch_custom(r.target, "close", NVE_EVENT_FLAG_NO_BUBBLE);
-  return !alive->load(std::memory_order_acquire) || r.modal_barrier;
+  const host::PressResult r = session_->press_top_layer(x, y, hit != nullptr ? hit->id : 0u);
+  if (!alive->load(std::memory_order_acquire)) return true;
+  if (r.outcome == host::PressOutcome::LightDismiss) sync_views();
+  return r.modal_barrier;
 }
 
 void NveWinHost::settle_overlay_focus() {

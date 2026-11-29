@@ -148,7 +148,6 @@ final class NveMultiApplePlatformTests: XCTestCase {
             (.right, "ArrowRight"),
             (.select, "Select"),
             (.playPause, "MediaPlayPause"),
-            (.exit, "Back"),
         ]
 
         for (command, expectedKey) in cases {

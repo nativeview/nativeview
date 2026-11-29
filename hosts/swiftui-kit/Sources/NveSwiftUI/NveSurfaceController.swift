@@ -252,14 +252,18 @@ public final class NveSurfaceController: ObservableObject {
         dispatchCommand(name: name, value: .map(entries))
     }
 
-    /// Dispatches a non-bubbling (`EventFlags.noBubble`) `"close"` custom event to `nodeId`.
-    public func dispatchClose(nodeId: NodeId) {
-        guard !nodeId.isNull else { return }
+    /// Dispatches one non-bubbling (`EventFlags.noBubble`) `"close"` custom event per node, in
+    /// order, as one batch (a light dismiss closing nested overlays together). No-op when empty.
+    public func dispatchClose<Nodes: Sequence<NodeId>>(nodeIds: Nodes) {
         inboundBatch.clear()
-        inboundBatch.pushCustom(
-            surface: surfaceId, node: nodeId.raw, timestamp: NveEvent.nowUs(),
-            name: "close", data: EmptyCollection<UInt8>(), flags: .noBubble
-        )
+        let timestamp = NveEvent.nowUs()
+        for nodeId in nodeIds where !nodeId.isNull {
+            inboundBatch.pushCustom(
+                surface: surfaceId, node: nodeId.raw, timestamp: timestamp,
+                name: "close", data: EmptyCollection<UInt8>(), flags: .noBubble
+            )
+        }
+        guard !inboundBatch.isEmpty else { return }
         _ = try? inboundBatch.withRawBatch { try session.dispatch($0) }
         pump()
     }
@@ -267,10 +271,10 @@ public final class NveSurfaceController: ObservableObject {
     /// Forwards a close-request key (`Escape` / `GoBack`) to the root as a `KeyDown` like any key:
     /// the runtime closes the topmost escapable overlay when no node consumes it
     /// ([INV:close-request-single-path]); the host never sends `close` for it. Returns whether the
-    /// key is consumed (an open overlay owns the close request).
+    /// key is consumed: a close-request key while an open overlay owns the close request.
     @discardableResult
     public func forwardCloseRequestKey(_ key: String) -> Bool {
-        let consumed = store.closeRequestTarget != nil
+        let consumed = isCloseRequestKey(key) && store.closeRequestTarget != nil
         dispatchEvent(NveEvent(
             surfaceId: surfaceId, nodeId: NodeId.root.raw, timestampUs: NveEvent.nowUs(),
             kind: .keyDown, payload: .key(key: key)))

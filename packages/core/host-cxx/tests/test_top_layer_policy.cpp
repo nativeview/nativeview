@@ -284,6 +284,8 @@ struct FakeTree {
   }
 };
 
+/// The rule table of the Rust reference (`nve-layout` `light_dismiss_tests.rs`): the backmost
+/// light-dismiss overlay outside the press and every light-dismiss overlay above it close.
 void test_press_outcome_table() {
   using O = PressOutcome;
   struct Row {
@@ -292,32 +294,55 @@ void test_press_outcome_table() {
     float x;
     uint32_t hit;
     PressResult expect;
+    std::vector<uint32_t> dismissed;  // front to back
   };
+  const NveOverlayItem menu = item(20u, kLight, 0.0f, 3u);
+  const NveOverlayItem submenu = item(10u, kLight, 100.0f, 21u);
   const Row rows[] = {
-      {"no overlays", {}, 50.0f, 2u, {}},
-      {"inside by tree (overflowing child)", {item(10u, kLight)}, 50.0f, 11u, {O::Inside, 0u, false}},
-      {"inside by rect (no hit node)", {item(10u, kLight)}, 5.0f, 0u, {O::Inside, 0u, false}},
-      {"modal blocks", {item(10u, kModal)}, 50.0f, 2u, {O::BlockedByModal, 0u, true}},
-      {"modal light-dismiss closes and blocks", {item(10u, kModal | kLight)}, 50.0f, 0u, {O::LightDismiss, 10u, true}},
-      {"popover light-dismiss lets the press through", {item(10u, kLight)}, 50.0f, 2u, {O::LightDismiss, 10u, false}},
-      {"press on the anchor never dismisses", {item(20u, kLight, 100.0f, 3u)}, 50.0f, 4u, {}},
+      {"no overlays", {}, 50.0f, 2u, {}, {}},
+      {"inside by tree (overflowing child)", {item(10u, kLight)}, 50.0f, 11u, {O::Inside, 0u, false}, {}},
+      {"inside by rect (no hit node)", {item(10u, kLight)}, 5.0f, 0u, {O::Inside, 0u, false}, {}},
+      {"modal blocks", {item(10u, kModal)}, 50.0f, 2u, {O::BlockedByModal, 0u, true}, {}},
+      {"modal light-dismiss closes and blocks", {item(10u, kModal | kLight)}, 50.0f, 0u, {O::LightDismiss, 10u, true},
+       {10u}},
+      {"popover light-dismiss lets the press through", {item(10u, kLight)}, 50.0f, 2u, {O::LightDismiss, 10u, false},
+       {10u}},
+      {"press on the anchor keeps its overlay", {item(20u, kLight, 100.0f, 3u)}, 50.0f, 4u, {O::Inside, 0u, false}, {}},
       {"a press beside the anchor dismisses", {item(20u, kLight, 100.0f, 3u)}, 50.0f, 2u,
-       {O::LightDismiss, 20u, false}},
-      {"anchor exclusion is per overlay", {item(10u, kLight, 100.0f)}, 50.0f, 4u, {O::LightDismiss, 10u, false}},
-      {"plain overlay is skipped", {item(10u, kLight), item(20u, 0u, 100.0f)}, 50.0f, 2u, {O::LightDismiss, 10u, false}},
-      {"only the topmost light-dismiss closes", {item(10u, kLight), item(20u, kLight, 100.0f, 3u)}, 50.0f, 2u,
-       {O::LightDismiss, 20u, false}},
+       {O::LightDismiss, 20u, false}, {20u}},
+      {"unanchored: no anchor exclusion", {item(10u, kLight, 100.0f)}, 50.0f, 4u, {O::LightDismiss, 10u, false}, {10u}},
+      {"plain overlay is skipped and stays", {item(10u, kLight), item(20u, 0u, 100.0f)}, 50.0f, 2u,
+       {O::LightDismiss, 10u, false}, {10u}},
+      {"outside menu and submenu: both, front to back", {menu, submenu}, 50.0f, 2u, {O::LightDismiss, 20u, false},
+       {10u, 20u}},
+      {"inside the menu: the submenu only", {menu, submenu}, 5.0f, 0u, {O::LightDismiss, 10u, false}, {10u}},
+      {"on the submenu's anchor item: nothing", {menu, submenu}, 50.0f, 21u, {O::Inside, 0u, false}, {}},
+      {"on the menu's anchor: the submenu only", {menu, submenu}, 50.0f, 4u, {O::LightDismiss, 10u, false}, {10u}},
+      {"manual overlay containing the press stops the walk", {menu, item(30u, 0u, 40.0f), submenu}, 45.0f, 0u,
+       {O::LightDismiss, 10u, false}, {10u}},
       {"modal barrier shields lower overlays", {item(10u, kLight), item(20u, kModal, 100.0f)}, 50.0f, 2u,
-       {O::BlockedByModal, 0u, true}},
+       {O::BlockedByModal, 0u, true}, {}},
+      {"popover above a modal closes, the press stays blocked", {item(30u, kModal, 200.0f), submenu}, 50.0f, 2u,
+       {O::LightDismiss, 10u, true}, {10u}},
+      {"backdrop closes a light-dismiss modal and its nested popover", {item(30u, kModal | kLight, 200.0f), submenu},
+       50.0f, 0u, {O::LightDismiss, 30u, true}, {10u, 30u}},
+      {"inert anchor under the modal is no anchor", {item(30u, kModal, 200.0f), item(20u, kLight, 100.0f, 3u)}, 50.0f,
+       4u, {O::LightDismiss, 20u, true}, {20u}},
+      {"active anchor inside the modal keeps its popover", {item(20u, kModal, 200.0f), submenu}, 50.0f, 21u,
+       {O::Inside, 0u, false}, {}},
       {"inside an upper overlay stops", {item(10u, kModal), item(20u, kLight, 100.0f)}, 105.0f, 0u,
-       {O::Inside, 0u, false}},
+       {O::Inside, 0u, false}, {}},
       {"empty overlay box never contains", {NveOverlayItem{10u, 0, 0, 0, 0, kLight, 0u, 0u, 0u, 0u}}, 0.0f, 0u,
-       {O::LightDismiss, 10u, false}},
+       {O::LightDismiss, 10u, false}, {10u}},
   };
   for (const Row& r : rows) {
-    const PressResult got = TopLayerPolicy(r.overlays).press_outcome(r.x, 5.0f, r.hit, FakeTree{});
-    if (!(got == r.expect)) fprintf(stderr, "press_outcome row failed: %s\n", r.name);
-    CHECK(got == r.expect);
+    std::vector<uint32_t> dismissed;
+    const PressResult got = TopLayerPolicy(r.overlays).press_outcome(r.x, 5.0f, r.hit, FakeTree{},
+                                                                     [&](uint32_t id) { dismissed.push_back(id); });
+    const bool ok = got == r.expect && dismissed == r.dismissed &&
+                    TopLayerPolicy(r.overlays).press_outcome(r.x, 5.0f, r.hit, FakeTree{}) == r.expect;
+    if (!ok) fprintf(stderr, "press_outcome row failed: %s\n", r.name);
+    CHECK(ok);
   }
 }
 

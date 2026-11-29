@@ -3,14 +3,16 @@
 // allocation-free) instead of its own toolkit hierarchy. Anchors come from the published
 // `NveOverlayItem::anchor_node_id` (runtime ABI v11).
 //
-//   const PressResult r = top_layer_press(session.runtime(), x, y, hit_node);
-//   if (r.outcome == PressOutcome::LightDismiss) dispatch non-bubbling "close" to r.target;
+//   const PressResult r = top_layer_press(session.runtime(), x, y, hit_node, closes, surface, ts);
+//   if (!closes.empty()) dispatch `closes` (one batch: every light-dismissed overlay);
 //   if (r.modal_barrier) swallow the press;
+// (`HostSession::press_top_layer` does both for hosts on a `HostSession`.)
 #pragma once
 
 #include <cstdint>
 
 #include "bound_table.hpp"
+#include "owned_events.hpp"
 #include "runtime_session.hpp"
 #include "top_layer_policy.hpp"
 
@@ -43,11 +45,18 @@ struct SceneTopLayerTree {
 };
 
 /// Primary pointer-down outcome at viewport `(x, y)` over native hit node `hit` against the
-/// runtime's current scene. `None` without a scene or overlays.
-[[nodiscard]] inline PressResult top_layer_press(const RuntimeSession& runtime, float x, float y, uint32_t hit) {
+/// runtime's current scene. `closes` is cleared, then holds one non-bubbling `close` per
+/// light-dismissed overlay (front to back, stamped `surface` / `ts`): dispatch it as one batch
+/// once the scene is released. `None` without a scene or overlays. Allocation-free once `closes`
+/// has grown.
+[[nodiscard]] inline PressResult top_layer_press(const RuntimeSession& runtime, float x, float y, uint32_t hit,
+                                                 OwnedEvents& closes, uint32_t surface, uint64_t ts) {
+  closes.clear();
   const auto guard = runtime.acquire_scene();
   if (!guard || guard->reader().overlays().empty()) return {};
-  return guard->reader().top_layer().press_outcome(x, y, hit, SceneTopLayerTree{guard->reader()});
+  return guard->reader().top_layer().press_outcome(x, y, hit, SceneTopLayerTree{guard->reader()}, [&](uint32_t node) {
+    (void)closes.push_custom(surface, node, ts, "close", {}, NVE_EVENT_FLAG_NO_BUBBLE);
+  });
 }
 
 /// `TopLayerPolicy::in_active_layer` against the runtime's current scene (`false` without one).

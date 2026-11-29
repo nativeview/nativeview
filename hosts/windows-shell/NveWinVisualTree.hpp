@@ -233,8 +233,6 @@ class NveWinVisualTree {
   [[nodiscard]] std::span<const uint32_t> root_children() const noexcept { return root_children_; }
   /// The shared top-layer policy over the open overlays of the last sync (paint order, bottom -> top).
   [[nodiscard]] host::TopLayerPolicy top_layer() const noexcept { return tree_.top_layer(); }
-  /// Primary pointer DOWN at surface `(x, y)` against the runtime's scene (`host::top_layer_press`).
-  [[nodiscard]] host::PressResult press_top_layer(const host::RuntimeSession& runtime, float x, float y);
   /// Parent inside the same portal layer (`nullptr` at root or open top-layer overlay roots).
   [[nodiscard]] const WinNodeVisual* parent_in_layer(const WinNodeVisual* node) const noexcept {
     return (node == nullptr || node->is_top_layer) ? nullptr : find(node->parent);

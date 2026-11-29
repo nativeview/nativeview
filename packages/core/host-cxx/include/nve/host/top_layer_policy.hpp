@@ -11,11 +11,14 @@
 //   `GoBack` ([INV:close-request-single-path]). Hosts never send `close` for those keys; a host
 //   that must answer synchronously whether it consumed the key (AppKit `cancelOperation:`)
 //   consumes it iff this is non-zero and forwards the `KeyDown` like any other key.
-// - `press_outcome(x, y, hit, tree)`: primary pointer DOWN light-dismiss, exactly the skia-shell
-//   reference (`hosts/skia-shell/src/window/pointer.rs`): front to back, a press inside an overlay
-//   (hit node within it, or inside its rect) stops; a modal stops (closing itself when
-//   `LIGHT_DISMISS`, blocking the press either way); a non-modal `LIGHT_DISMISS` overlay closes
-//   unless the press is on its anchor and lets the press through; any other overlay is skipped.
+// - `press_outcome(x, y, hit, tree, dismiss)`: primary pointer DOWN light dismiss, the HTML "hide
+//   popovers until" rule of the Rust reference (`nve_layout::top_layer_press`, skia-shell): front
+//   to back the walk stops at the first overlay containing the press (hit node within it, or
+//   inside its rect), at the first `LIGHT_DISMISS` overlay whose active anchor holds the hit node
+//   (an anchor made inert by a modal is no anchor), and at the first modal (the barrier). The
+//   backmost `LIGHT_DISMISS` overlay it passed and every `LIGHT_DISMISS` overlay above it close
+//   in one batch (`dismiss`, front to back): outside a menu and its submenu closes both, inside
+//   the menu only the submenu. Any other overlay is skipped and stays.
 #pragma once
 
 #include <algorithm>
@@ -97,14 +100,14 @@ struct ScrimColor {
 
 enum class PressOutcome : uint8_t {
   None,            ///< no overlay claims the press: normal hit-testing
-  Inside,          ///< inside an open overlay: normal hit-testing
-  LightDismiss,    ///< dispatch a non-bubbling `close` to `target`
+  Inside,          ///< inside an open overlay (or on an active anchor): normal hit-testing
+  LightDismiss,    ///< dispatch a non-bubbling `close` to every dismissed overlay, one batch
   BlockedByModal,  ///< outside a modal without `LIGHT_DISMISS`: the press is swallowed
 };
 
 struct PressResult {
   PressOutcome outcome = PressOutcome::None;
-  uint32_t target = 0u;      ///< `LightDismiss`: the overlay to close
+  uint32_t target = 0u;      ///< `LightDismiss`: the backmost overlay to close
   bool modal_barrier = false;  ///< the press must not reach anything below (a modal stopped it)
   [[nodiscard]] constexpr bool operator==(const PressResult&) const noexcept = default;
 };
@@ -186,24 +189,45 @@ class TopLayerPolicy {
     return false;
   }
 
-  /// Primary pointer-down outcome at viewport `(x, y)` over native hit node `hit` (0: none).
-  template <TopLayerTree Tree>
-  [[nodiscard]] PressResult press_outcome(float x, float y, uint32_t hit, const Tree& tree) const {
+  /// Primary pointer-down outcome at viewport `(x, y)` over native hit node `hit` (0: none);
+  /// `dismiss(node_id)` receives every overlay to close, front to back (see the file docs).
+  template <TopLayerTree Tree, class Dismiss>
+  [[nodiscard]] PressResult press_outcome(float x, float y, uint32_t hit, const Tree& tree, Dismiss&& dismiss) const {
+    const auto within = [&](uint32_t node) { return hit != 0u && node != 0u && tree.is_within(hit, node); };
+    size_t from = overlays_.size();
+    bool barrier = false;
+    bool inside = false;
     for (size_t i = overlays_.size(); i-- > 0u;) {
       const NveOverlayItem& ov = overlays_[i];
-      if ((hit != 0u && tree.is_within(hit, ov.node_id)) || contains(ov, x, y)) {
-        return {PressOutcome::Inside, 0u, false};
+      if (within(ov.node_id) || contains(ov, x, y)) {
+        inside = true;
+        break;
       }
       if (overlay_is_modal(ov)) {
-        return overlay_light_dismiss(ov) ? PressResult{PressOutcome::LightDismiss, ov.node_id, true}
-                                         : PressResult{PressOutcome::BlockedByModal, 0u, true};
+        barrier = true;
+        if (overlay_light_dismiss(ov)) from = i;
+        break;
       }
       if (overlay_light_dismiss(ov)) {
-        if (hit != 0u && ov.anchor_node_id != 0u && tree.is_within(hit, ov.anchor_node_id)) return {};
-        return {PressOutcome::LightDismiss, ov.node_id, false};
+        if (within(ov.anchor_node_id) && in_active_layer(hit, tree)) {
+          inside = true;
+          break;
+        }
+        from = i;
       }
     }
-    return {};
+    if (from == overlays_.size()) {
+      return {barrier ? PressOutcome::BlockedByModal : inside ? PressOutcome::Inside : PressOutcome::None, 0u, barrier};
+    }
+    for (size_t i = overlays_.size(); i-- > from;) {
+      if (overlay_light_dismiss(overlays_[i])) dismiss(overlays_[i].node_id);
+    }
+    return {PressOutcome::LightDismiss, overlays_[from].node_id, barrier};
+  }
+  /// `press_outcome` for a caller that only needs the decision.
+  template <TopLayerTree Tree>
+  [[nodiscard]] PressResult press_outcome(float x, float y, uint32_t hit, const Tree& tree) const {
+    return press_outcome(x, y, hit, tree, [](uint32_t) {});
   }
 
   /// Inclusive viewport-rect containment of a non-empty overlay box.

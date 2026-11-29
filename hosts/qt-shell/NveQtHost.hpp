@@ -100,6 +100,9 @@ class QtHost {
   bool dispatch(NveEventBatch batch);
   bool simulate_press(uint32_t node_id, float x = 0.0f, float y = 0.0f);
   bool dispatch_custom(uint32_t node_id, std::string_view name, uint32_t flags = NVE_EVENT_FLAG_NO_BUBBLE);
+  /// Primary pointer DOWN against the top layer (`HostSession::press_top_layer`: every
+  /// light-dismissed overlay closes in one batch), resynced after a dismiss.
+  host::PressResult press_top_layer_at(float x, float y, uint32_t hit);
   bool dispatch_text_change(uint32_t node_id, std::string_view text);
   bool dispatch_composition(uint32_t node_id, NveTextInputEvent kind, std::string_view text);
   bool dispatch_submit(uint32_t node_id, std::string_view text);

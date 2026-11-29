@@ -25,6 +25,7 @@
 #include "../generated/nve_abi.generated.h"
 #include "owned_events.hpp"
 #include "runtime_session.hpp"
+#include "top_layer_scene.hpp"
 
 namespace nve::host {
 
@@ -315,6 +316,15 @@ class HostSession {
     return dispatch(tmp);
   }
 
+  /// Primary pointer DOWN against the top layer (`top_layer_press`): dispatches every
+  /// light-dismissed overlay's `close` as one batch and pumps. The caller resyncs after a
+  /// `LightDismiss` and swallows the press on `modal_barrier`. Allocation-free once warm.
+  PressResult press_top_layer(float x, float y, uint32_t hit) {
+    const PressResult r = top_layer_press(runtime_, x, y, hit, closes_, events_.surface_id, EventFactory::now_us());
+    if (!closes_.empty()) (void)dispatch(closes_);
+    return r;
+  }
+
   /// The app's `NveDevApi::snapshot_state` bytes (empty when unsupported).
   [[nodiscard]] std::vector<uint8_t> snapshot_state() {
     std::span<const uint8_t> state;
@@ -440,6 +450,7 @@ class HostSession {
   WakePoster wake_;
   std::shared_ptr<const EventSink> sink_;
   OwnedEvents drained_;
+  OwnedEvents closes_;  // `press_top_layer`'s reused light-dismiss batch
   EventFactory events_;
   /// `false` once the destructor ran; `pump` holds a copy across its sink call.
   std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);

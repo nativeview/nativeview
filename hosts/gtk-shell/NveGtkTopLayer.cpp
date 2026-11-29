@@ -71,10 +71,11 @@ bool NveGtkHost::press_top_layer(float x, float y) {
   if (syncing_ || tree_.top_layer().empty()) return false;
   const GtkNodeView* hit =
       gtk_internal::view_at_or_above(gtk_widget_pick(overlay_wrapper_, x, y, GTK_PICK_DEFAULT));
-  const host::PressResult r = host::top_layer_press(session_->runtime(), x, y, hit != nullptr ? hit->id : 0u);
   const auto alive = alive_;
-  if (r.outcome == host::PressOutcome::LightDismiss) (void)dispatch_custom(r.target, "close", NVE_EVENT_FLAG_NO_BUBBLE);
-  return alive->load(std::memory_order_acquire) && r.modal_barrier;
+  const host::PressResult r = session_->press_top_layer(x, y, hit != nullptr ? hit->id : 0u);
+  if (!alive->load(std::memory_order_acquire)) return false;
+  if (r.outcome == host::PressOutcome::LightDismiss) sync_views();
+  return r.modal_barrier;
 }
 
 GtkScrimSlot& NveGtkHost::scrim_slot(size_t index) {
