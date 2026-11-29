@@ -24,7 +24,9 @@ void main() {
     final openOv = b.node(const Rect.fromLTWH(0, 0, 30, 30), parent: clipCard);
     b.attach(overlayShape, openOv);
     b.bits(visualShape, openOv, VisualTable.background, packRgba(0, 200, 0));
-    b.overlay(openOv, const Rect.fromLTWH(40, 40, 30, 30), flags: nveOverlayFlagModal | nveOverlayFlagBackdropScrim);
+    // Scrim color comes from the item (RGBA8888 rgba(15, 23, 42, 0.55)); no host default exists.
+    b.overlay(openOv, const Rect.fromLTWH(40, 40, 30, 30),
+        flags: nveOverlayFlagModal | nveOverlayFlagBackdropScrim, backdropColor: packRgba(15, 23, 42, 140));
 
     final tree = b.tree();
     final painter = NveScenePainter();
@@ -40,6 +42,23 @@ void main() {
     // Inside the open overlay (50, 50) — well outside clipCard (0..20): solid green (0, 200, 0).
     final ovPx = pixelAt(rgba, 100, 50, 50);
     expect(ovPx, (0, 200, 0, 255));
+    // The closed overlay is HIDDEN: alive in the scene, omitted from hit-testing.
+    expect(tree.s.overlays.topLayerState(closedOv), nveTopLayerStateHidden);
+    expect(tree.deepestAt(const Offset(10, 10), (i) => i == closedOv), isNull);
+  });
+
+  test('scrim paints the published backdrop color of each item', () async {
+    final b = SceneBuilder();
+    final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
+    b.bits(visualShape, root, VisualTable.background, packRgba(255, 255, 255));
+    final ov = b.node(const Rect.fromLTWH(0, 0, 10, 10), parent: root);
+    b.attach(overlayShape, ov);
+    b.overlay(ov, const Rect.fromLTWH(90, 90, 10, 10),
+        flags: nveOverlayFlagModal | nveOverlayFlagBackdropScrim, backdropColor: packRgba(255, 0, 0, 255));
+    final painter = NveScenePainter();
+    final rgba = await rasterize(100, 100, (canvas) => painter.paint(canvas, b.tree(), Offset.zero));
+    painter.dispose();
+    expect(pixelAt(rgba, 100, 10, 10), (255, 0, 0, 255));
   });
 
   test('top-layer hit-testing, scroll isolation, light-dismiss, alert modal, manual toast, and semantics', () {
@@ -60,7 +79,7 @@ void main() {
     b.overlay(
       modal,
       const Rect.fromLTWH(60, 60, 80, 60),
-      flags: nveOverlayFlagModal | nveOverlayFlagBackdropScrim | nveOverlayFlagLightDismiss,
+      flags: nveOverlayFlagModal | nveOverlayFlagBackdropScrim | nveOverlayFlagLightDismiss | nveOverlayFlagCloseOnEscape,
     );
 
     // MANUAL toast above modal at (150, 150, 40, 30): flags == 0.
@@ -80,16 +99,14 @@ void main() {
     expect(tree.isBlockedByModalBackdrop(const Offset(80, 80)), isFalse);
 
     // Pressing on backdrop passes through MANUAL toast and light-dismisses the modal below it.
-    final outside = tree.evaluateTopLayerPress(const Offset(15, 15));
-    expect(outside.action, TopLayerPressAction.dismiss);
-    expect(outside.nodeId, modal);
+    expect(tree.topLayerPress(const Offset(15, 15)), (OverlayPress.lightDismiss, modal));
 
-    // Pressing inside the modal or toast passes through without dismissing.
-    expect(tree.evaluateTopLayerPress(const Offset(80, 75)).action, TopLayerPressAction.passThrough);
-    expect(tree.evaluateTopLayerPress(const Offset(160, 160)).action, TopLayerPressAction.passThrough);
+    // Pressing inside the modal or toast reaches them without dismissing.
+    expect(tree.topLayerPress(const Offset(80, 75)), (OverlayPress.inside, modal));
+    expect(tree.topLayerPress(const Offset(160, 160)), (OverlayPress.inside, toast));
 
-    // Escape targets modal (skips MANUAL toast on top).
-    expect(tree.topmostDismissibleOverlayId, modal);
+    // The close request (Escape / Back) belongs to the modal (skips the MANUAL toast on top).
+    expect(tree.s.overlays.topmostCloseRequestTarget(), modal);
 
     // Semantics omits background button behind modal, exposes modal + toast above it.
     final sem = NveCanvasSemanticsAssembler().build(tree, const Rect.fromLTWH(0, 0, 200, 200), (_, __) {});
@@ -106,8 +123,10 @@ void main() {
     b1.attach(overlayShape, alert);
     b1.overlay(alert, const Rect.fromLTWH(60, 60, 80, 40), flags: nveOverlayFlagModal | nveOverlayFlagBackdropScrim);
     final t1 = b1.tree();
-    expect(t1.evaluateTopLayerPress(const Offset(10, 10)).action, TopLayerPressAction.blockedByModal);
-    expect(t1.topmostDismissibleOverlayId, alert);
+    expect(t1.topLayerPress(const Offset(10, 10)), (OverlayPress.blockedByModal, alert));
+    // A modal without close-on-escape owns the close request and refuses it: nothing closes.
+    expect(t1.s.overlays.topmostCloseRequestTarget(), 0);
+    expect(t1.s.overlays.topmostModal(), 0);
 
     // MANUAL toast alone: non-blocking, not Escape-dismissible, background scroll still reachable.
     final b2 = SceneBuilder();
@@ -118,9 +137,9 @@ void main() {
     b2.attach(overlayShape, toast);
     b2.overlay(toast, const Rect.fromLTWH(150, 170, 40, 20), flags: 0, layer: 0);
     final t2 = b2.tree();
-    expect(t2.evaluateTopLayerPress(const Offset(10, 10)).action, TopLayerPressAction.passThrough);
+    expect(t2.topLayerPress(const Offset(10, 10)), (OverlayPress.none, 0));
     expect(t2.isBlockedByModalBackdrop(const Offset(10, 10)), isFalse);
     expect(t2.deepestAt(const Offset(10, 10), t2.isScrollContainer), scroller2);
-    expect(t2.topmostDismissibleOverlayId, isNull);
+    expect(t2.s.overlays.topmostCloseRequestTarget(), 0);
   });
 }

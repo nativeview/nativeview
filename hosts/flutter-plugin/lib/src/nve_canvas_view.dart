@@ -1,20 +1,21 @@
 /// Zero-PlatformView Flutter host widget: one [RenderBox] that lays the runtime surface out at its
 /// size, paints the published scene with [NveScenePainter], turns pointers into runtime input
-/// (press, pointer down/move/up, drag and wheel scrolling), and exposes live semantics.
+/// (press, pointer down/move/up, drag and wheel scrolling, top-layer light dismiss), forwards the
+/// close-request keys (`Escape`, system Back as `GoBack`), and exposes live semantics.
 library;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:nve_host/nve_host.dart';
 
 import 'canvas_semantics.dart';
 import 'nve_canvas_controller.dart';
 import 'scene_painter.dart';
-import 'scene_tree.dart';
 
-class NveCanvasView extends LeafRenderObjectWidget {
-  const NveCanvasView({super.key, required this.controller, this.backgroundColor, this.painter});
+class NveCanvasView extends StatefulWidget {
+  const NveCanvasView({super.key, required this.controller, this.backgroundColor, this.painter, this.autofocus = false});
 
   final NveCanvasController controller;
   final Color? backgroundColor;
@@ -22,12 +23,74 @@ class NveCanvasView extends LeafRenderObjectWidget {
   /// Custom painter (extra [NveTablePainter]s, shared image cache); one per view by default.
   final NveScenePainter? painter;
 
+  /// Takes keyboard focus on first build (a press on the canvas always takes it).
+  final bool autofocus;
+
+  @override
+  State<NveCanvasView> createState() => _NveCanvasViewState();
+}
+
+/// Close requests ([INV:close-request-single-path]): `Escape` and system Back are forwarded as a
+/// `KeyDown` and the runtime closes the overlay that owns them; the host only answers the
+/// platform's synchronous "consumed?" question with [NveCanvasController.closeRequestTarget]
+/// (Back pops the route iff no open overlay owns the request).
+class _NveCanvasViewState extends State<NveCanvasView> {
+  final FocusNode _focus = FocusNode(debugLabel: 'NveCanvasView');
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) =>
+      event is KeyDownEvent &&
+              event.logicalKey == LogicalKeyboardKey.escape &&
+              widget.controller.forwardCloseRequestKey('Escape', code: 'Escape')
+          ? KeyEventResult.handled
+          : KeyEventResult.ignored;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.controller;
+    return ValueListenableBuilder<int>(
+      valueListenable: c.closeRequestTarget,
+      builder: (context, target, child) => PopScope<Object?>(
+        canPop: target == 0,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) {
+            c.forwardCloseRequestKey('GoBack', code: 'BrowserBack');
+          }
+        },
+        child: child!,
+      ),
+      child: Focus(
+        focusNode: _focus,
+        autofocus: widget.autofocus,
+        includeSemantics: false,
+        onKeyEvent: _onKey,
+        child: _NveCanvasSurface(
+            controller: c, backgroundColor: widget.backgroundColor, painter: widget.painter, focusNode: _focus),
+      ),
+    );
+  }
+}
+
+class _NveCanvasSurface extends LeafRenderObjectWidget {
+  const _NveCanvasSurface({required this.controller, this.backgroundColor, this.painter, required this.focusNode});
+
+  final NveCanvasController controller;
+  final Color? backgroundColor;
+  final NveScenePainter? painter;
+  final FocusNode focusNode;
+
   @override
   RenderNveCanvas createRenderObject(BuildContext context) => RenderNveCanvas(
         controller: controller,
         devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1,
         backgroundColor: backgroundColor,
         painter: painter,
+        focusNode: focusNode,
       );
 
   @override
@@ -36,7 +99,8 @@ class NveCanvasView extends LeafRenderObjectWidget {
       ..controller = controller
       ..devicePixelRatio = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1
       ..backgroundColor = backgroundColor
-      ..painter = painter;
+      ..painter = painter
+      ..focusNode = focusNode;
   }
 }
 
@@ -55,6 +119,7 @@ class RenderNveCanvas extends RenderBox {
     double devicePixelRatio = 1,
     Color? backgroundColor,
     NveScenePainter? painter,
+    this.focusNode,
   })  : _controller = controller,
         _dpr = devicePixelRatio,
         _background = backgroundColor,
@@ -67,6 +132,12 @@ class RenderNveCanvas extends RenderBox {
   NveCanvasController _controller;
   double _dpr;
   Color? _background;
+
+  /// Takes keyboard focus on every pointer down so `Escape` reaches the canvas.
+  FocusNode? focusNode;
+
+  /// Reused background fill (no per-paint `Paint`).
+  final Paint _backgroundPaint = Paint();
   NveScenePainter _painter;
   bool _ownsPainter;
   final NveCanvasSemanticsAssembler _semantics = NveCanvasSemanticsAssembler();
@@ -193,13 +264,16 @@ class RenderNveCanvas extends RenderBox {
       case PointerPanZoomEndEvent(:final pointer):
         _gestures.remove(pointer);
       case PointerDownEvent(:final pointer, :final buttons):
-        final top = c.evaluateTopLayerPress(p);
-        if (top.action == TopLayerPressAction.dismiss && top.nodeId != null) {
-          c.dispatchClose(top.nodeId!);
-          return;
-        }
-        if (top.action == TopLayerPressAction.blockedByModal) {
-          return;
+        focusNode?.requestFocus();
+        // Light dismiss happens on the primary DOWN (Skia / Web parity); the dismissing press and
+        // a press blocked by a modal barrier reach nothing beneath.
+        switch (c.topLayerPress(p)) {
+          case (OverlayPress.lightDismiss, final target):
+            c.dispatchClose(target);
+            return;
+          case (OverlayPress.blockedByModal, _):
+            return;
+          default:
         }
         final g = _gestures[pointer] = _Gesture(c.hitTest(p), c.scrollableAt(p), p);
         if (g.target case final target?) {
@@ -251,7 +325,7 @@ class RenderNveCanvas extends RenderBox {
       ..clipRect(bounds);
     try {
       if (_background case final bg?) {
-        canvas.drawRect(bounds, Paint()..color = bg);
+        canvas.drawRect(bounds, _backgroundPaint..color = bg);
       }
       if (!_controller.isDisposed) {
         _controller.withTree((tree) => _painter.paint(canvas, tree, offset,

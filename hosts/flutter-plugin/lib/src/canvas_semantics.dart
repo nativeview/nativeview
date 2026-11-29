@@ -22,27 +22,16 @@ final class NveCanvasSemanticsAssembler {
     final collector = _Collector(tree, _nodes, live, out, onTap);
     final w = tree.walk(_walk);
     final s = tree.s;
-    final ovCount = s.overlayCount;
-    var lastModal = -1;
-    for (var k = 0; k < ovCount; k++) {
-      if (s.overlayAt(k).isModal) {
-        lastModal = k;
-      }
-    }
+    // Everything beneath the topmost modal is inert: hidden from accessibility (never disabled).
+    final ov = s.overlays;
+    final modal = ov.topmostModal();
     final root = tree.root;
-    if (root >= 0 && lastModal < 0) {
+    if (root >= 0 && modal < 0) {
       collector.visit(w, root, Offset.zero, surface);
     }
-    if (ovCount > 0) {
-      final start = lastModal >= 0 ? lastModal : 0;
-      for (var k = start; k < ovCount; k++) {
-        final ov = s.overlayAt(k);
-        final ovIdx = s.indexOf(ov.nodeId);
-        if (ovIdx > 0) {
-          final base = tree.rectOf(ovIdx);
-          collector.visit(w, ovIdx, Offset(base.left - ov.x, base.top - ov.y), surface);
-        }
-      }
+    for (var k = modal < 0 ? 0 : modal; k < ov.count; k++) {
+      final ovIdx = s.indexOf(ov.nodeId(k));
+      collector.visit(w, ovIdx, Offset(s.x(ovIdx) - ov.x(k), s.y(ovIdx) - ov.y(k)), surface);
     }
     _nodes.removeWhere((id, _) => !live.contains(id));
     return out;
