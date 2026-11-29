@@ -115,9 +115,9 @@ impl DesktopApp for HotAppSlot {
         }
     }
 
-    fn apply_hot_patch(&mut self, patch_nvp1: &[u8]) -> bool {
+    fn apply_hot_patch(&mut self, patch: &[u8]) -> bool {
         match self.instance.as_mut() {
-            Some(inst) => inst.apply_hot_patch(patch_nvp1),
+            Some(inst) => inst.apply_hot_patch(patch),
             None => false,
         }
     }

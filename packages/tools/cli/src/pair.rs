@@ -56,7 +56,7 @@ pub(crate) trait PairedApp {
     fn set_props(&mut self, _entries: &[NveMapEntry]) -> bool {
         false
     }
-    fn apply_hot_patch(&mut self, _patch_nvp1: &[u8]) -> bool {
+    fn apply_hot_patch(&mut self, _patch: &[u8]) -> bool {
         false
     }
     fn reload(&mut self, _dylib_path: &Path) -> Result<u64, String> {
@@ -106,8 +106,8 @@ impl PairedApp for PairedHotApp {
     fn set_props(&mut self, entries: &[NveMapEntry]) -> bool {
         self.instance.set_props(entries)
     }
-    fn apply_hot_patch(&mut self, patch_nvp1: &[u8]) -> bool {
-        self.instance.apply_hot_patch(patch_nvp1)
+    fn apply_hot_patch(&mut self, patch: &[u8]) -> bool {
+        self.instance.apply_hot_patch(patch)
     }
     fn reload(&mut self, dylib_path: &Path) -> Result<u64, String> {
         let prior = self.instance.snapshot_state().to_vec();

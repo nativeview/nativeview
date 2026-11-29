@@ -404,7 +404,7 @@ class NveSurfaceControllerTest {
         assertTrue(c.bootFrame0Bytes(byteArrayOf(4, 5, 6), 42L, 99L))
         assertArrayEquals(byteArrayOf(4, 5, 6), host.bootedFrame0Bytes)
 
-        assertTrue(c.applyHotPatch(byteArrayOf(0x4E, 0x56, 0x50, 0x31)))
+        assertTrue(c.applyHotPatch("NVE_HOT_PATCH\u0000\u0000\u0000".toByteArray(Charsets.US_ASCII)))
         assertEquals(1, host.hotPatches.size)
 
         val measured = c.measureSurface(0f, 0f, 320f, Float.POSITIVE_INFINITY, NveRuntimeAbi.MEASURE_FLAG_DRY_RUN)

@@ -85,7 +85,7 @@ class NveWinHost {
   bool boot_frame0_file(std::string_view path, uint64_t app_build_id = 0u, uint64_t env_hash = 0u);
   bool boot_frame0_bytes(std::span<const uint8_t> envelope, uint64_t app_build_id = 0u, uint64_t env_hash = 0u);
   bool apply_props(std::span<const NveMapEntry> props);
-  bool apply_hot_patch(std::span<const uint8_t> patch_nvp1);
+  bool apply_hot_patch(std::span<const uint8_t> patch);
   void set_event_callback(EventCallback callback);
   /// Runtime wakes (paired frames, timers, scroll) arrive on ANY thread: `poster` must hop to the
   /// UI thread and call `pump()` there. `{}` removes it.

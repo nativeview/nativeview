@@ -195,15 +195,15 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
   return YES;
 }
 
-- (BOOL)applyHotPatch:(NSData *)patchNvp1 {
+- (BOOL)applyHotPatch:(NSData *)patch {
   if (_reconciling) {
-    NSData *copy = [patchNvp1 copy];
+    NSData *copy = [patch copy];
     [self _deferToNextTurn:^(NveAppleComponentHost *host) { [host applyHotPatch:copy]; }];
     return YES;
   }
   bool changed = false;
   const auto st = _session.apply_hot_patch(
-      std::span<const uint8_t>(static_cast<const uint8_t *>(patchNvp1.bytes), patchNvp1.length), &changed);
+      std::span<const uint8_t>(static_cast<const uint8_t *>(patch.bytes), patch.length), &changed);
   [self renderFrame];
   return st == NVE_RUNTIME_OK && changed;
 }

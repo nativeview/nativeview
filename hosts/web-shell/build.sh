@@ -8,7 +8,7 @@
 #
 #   studio        `--no-default-features --features app-studio`        production Studio Workspace
 #   kitchen-sink  `--no-default-features --features app-kitchen-sink`  production Kitchen Sink
-#   dev           default features: both apps, NVP1 hot reload, pairing, popups, scene view, probes
+#   dev           default features: both apps, NVE_HOT_PATCH hot reload, pairing, popups, scene view, probes
 #
 # index.html loads pkg/<app> for `?app=<app>` and pkg/dev for `?dev`, `?ws=<url>`, `?pair=...`
 # (or an explicit `?bundle=<name>`). Usage: build.sh [--release | --dev] [studio|kitchen-sink|dev ...]

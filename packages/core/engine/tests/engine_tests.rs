@@ -16,7 +16,7 @@ use nve_abi::{
 use nve_engine::{
     hot_patch_template_key, BackendApplyStats, BackendError, FrameProfiler, FrameTiming,
     HotPatchMsg, LayoutRect, NveApp, StoreBackend, StoreWireReplica, SurfaceRunner, Viewport,
-    HOT_PATCH_VERSION,
+    HOT_PATCH_VERSION, HOT_PATCH_WIRE_MAGIC,
 };
 use nve_store::{ChangeSet, NodeStore, RealizationOrder};
 
@@ -70,9 +70,9 @@ fn hot_patch_msg_roundtrip_all_variants_and_wire_tags() {
 
     for (msg, expected_tag) in cases {
         let bytes = msg.to_bytes().unwrap();
-        assert_eq!(&bytes[..4], b"NVP1");
-        assert_eq!(bytes[4], HOT_PATCH_VERSION, "wire version");
-        assert_eq!(bytes[5], expected_tag, "variant tag");
+        assert_eq!(&bytes[..HOT_PATCH_WIRE_MAGIC.len()], &HOT_PATCH_WIRE_MAGIC);
+        assert_eq!(bytes[HOT_PATCH_WIRE_MAGIC.len()], HOT_PATCH_VERSION, "wire version");
+        assert_eq!(bytes[HOT_PATCH_WIRE_MAGIC.len() + 1], expected_tag, "variant tag");
         let decoded = HotPatchMsg::from_bytes(&bytes).expect("roundtrip decode");
         assert_eq!(decoded, msg);
     }
@@ -80,13 +80,15 @@ fn hot_patch_msg_roundtrip_all_variants_and_wire_tags() {
 
 #[test]
 fn hot_patch_msg_rejects_json_and_malformed_frames() {
+    let mut bad_body = Vec::from(HOT_PATCH_WIRE_MAGIC);
+    bad_body.extend_from_slice(&[HOT_PATCH_VERSION, 3, 5, 0, 0, 0, b'h', b'i']);
     let invalid_payloads: [&[u8]; 6] = [
         b"",
-        b"NVP",
-        b"NVP1",
+        b"NVE_HOT",
+        &HOT_PATCH_WIRE_MAGIC,
         b"null",
         br#"{"type":"dev_status","message":"x","latency_ms":5}"#,
-        b"NVP1\x03\x05\x00\x00\x00hi",
+        &bad_body,
     ];
     for raw in invalid_payloads {
         assert!(HotPatchMsg::from_bytes(raw).is_err(), "expected error for {raw:?}");
@@ -265,7 +267,7 @@ fn export_nve_app_routes_hot_patches_handles_nulls_and_defaults() {
             NveGestureDisposition::PassThrough
         );
 
-        // Valid TemplatePatch NVP1 v2 frame routes cleanly -> returns 1.
+        // Valid TemplatePatch NVE_HOT_PATCH v2 frame routes cleanly -> returns 1.
         let valid_patch = HotPatchMsg::TemplatePatch {
             generation: 1,
             template_key: hot_patch_template_key("root.rs", 0),

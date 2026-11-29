@@ -121,7 +121,7 @@ fn loader_handles_surface_only_module_with_optional_interfaces_absent() {
     assert_eq!(inst.hit_test(10.0, 20.0, 1), NveGestureDisposition::PassThrough);
     assert!(!inst.set_props(&[]));
     assert!(inst.drain_emitted_events().is_empty());
-    assert!(!inst.apply_hot_patch(b"NVP1"));
+    assert!(!inst.apply_hot_patch(b"NVE_HOT_PATCH\0\0\0"));
     assert!(inst.snapshot_state().is_empty());
 }
 

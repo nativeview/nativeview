@@ -218,14 +218,14 @@ pub(super) unsafe extern "C" fn rt_restore_state(
 
 pub(super) unsafe extern "C" fn rt_apply_hot_patch(
     handle: NveRuntimeHandle,
-    patch_nvp1: NveBufferSlice,
+    patch: NveBufferSlice,
     out_changed: *mut u32,
 ) -> i32 {
     with_runtime("nve_runtime::apply_hot_patch", handle, |rt| {
-        // SAFETY: Caller guarantees `patch_nvp1` is readable for `len` bytes when valid.
-        let bytes = unsafe { host_bytes(patch_nvp1, "invalid patch NveBufferSlice") }?;
+        // SAFETY: Caller guarantees `patch` is readable for `len` bytes when valid.
+        let bytes = unsafe { host_bytes(patch, "invalid patch NveBufferSlice") }?;
         let patch = HotPatchMsg::from_bytes(bytes)
-            .map_err(|_| RuntimeError::InvalidArg("malformed NVP1 hot patch frame"))?;
+            .map_err(|_| RuntimeError::InvalidArg("malformed NVE_HOT_PATCH frame"))?;
         let changed = rt.apply_hot_patch_shared(&patch)?;
         // SAFETY: `out_changed` is null or a valid caller out slot.
         unsafe { write_opt(out_changed, u32::from(changed)) };

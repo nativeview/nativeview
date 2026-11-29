@@ -44,7 +44,7 @@ NVE compiles native apps directly to platform machine code (`~15 MB` class binar
 | **Cold Start (Frame 0)** | **< 2 ms** (1k-node `frame0.nve2` + live Taffy layout) | ~150–400 ms (Hermes + JS bundle eval) | ~100–300 ms (Dart VM + engine init) | ~400–1,200 ms (multi-process) |
 | **Incremental 10-Node Patch** | **1.22 µs** (Web DOM, 10 nodes) | ~0.5–2.0 ms (JS reconciler + JSI) | ~0.2–1.0 ms (Dart widget rebuild) | ~0.5–3.0 ms (VDOM + Blink) |
 | **Web Bundle Size** | **285.8 KiB gzip** (`wasm-release` Studio) | Requires `react-native-web` + JS bundle | ~1.5–3.0 MB CanvasKit / skwasm | Not applicable |
-| **Hot Reload Latency** | **< 50 ms** (Tier-1 `NVP1`) / **150–400 ms** (Tier-2 `cdylib`) | ~200–600 ms (Metro Fast Refresh) | ~100–400 ms (Dart JIT) | ~200–800 ms (Vite/Webpack HMR) |
+| **Hot Reload Latency** | **< 50 ms** (Tier-1 `NVE_HOT_PATCH`) / **150–400 ms** (Tier-2 `cdylib`) | ~200–600 ms (Metro Fast Refresh) | ~100–400 ms (Dart JIT) | ~200–800 ms (Vite/Webpack HMR) |
 
 ## Design Invariants
 

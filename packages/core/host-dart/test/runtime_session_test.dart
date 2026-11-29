@@ -190,7 +190,7 @@ void _runtimeHooks(Check c, RuntimeSession session) {
   session.restoreState(snapshot);
   session.tick(0);
   c.that(_sameBytes(session.snapshotState(), snapshot), 'restore -> snapshot round-trips');
-  _expectStatus(c, NveRuntimeStatus.invalidArg, () => session.applyHotPatch(Uint8List(4)), 'malformed NVP1 patch');
+  _expectStatus(c, NveRuntimeStatus.invalidArg, () => session.applyHotPatch(Uint8List(4)), 'malformed NVE_HOT_PATCH patch');
 
   // ---- state files (crash-atomic StateFile round trip) --------------------------------------
   final dir = Directory.systemTemp.createTempSync('nve_state_');

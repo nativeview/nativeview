@@ -230,10 +230,10 @@ pub struct NveComponentApi {
 #[derive(Debug, Clone, Copy, NveAbi)]
 #[nve_abi(interface = NVE_IFACE_DEV)]
 pub struct NveDevApi {
-    /// Applies one binary `NVP1` `HotPatchMsg` frame exactly as broadcast by `nve dev`
+    /// Applies one binary `NVE_HOT_PATCH` `HotPatchMsg` frame exactly as broadcast by `nve dev`
     /// (returns 1 when the app changed; 0 for non-template or malformed frames).
     pub apply_hot_patch:
-        unsafe extern "C" fn(handle: NveAppHandle, patch_nvp1: NveBufferSlice) -> u32,
+        unsafe extern "C" fn(handle: NveAppHandle, patch: NveBufferSlice) -> u32,
     pub snapshot_state: unsafe extern "C" fn(handle: NveAppHandle) -> NveBufferSlice,
     pub restore_state: unsafe extern "C" fn(handle: NveAppHandle, state: NveBufferSlice),
 }

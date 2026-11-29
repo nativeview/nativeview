@@ -40,7 +40,7 @@ cargo nve bench --rows 1000 --frames 50 --trace /tmp/nve-bench.trace.json
 
 ## `cargo nve dev`
 
-Starts the 2-tier hot-reload daemon (`NVP1` Tier-1 RSX/style patching `< 50 ms` + Tier-2 incremental `cdylib` hot-swap `150–400 ms`), with optional Skia desktop preview, portable Rust Web WASM dev rebuilds (`cargo rustc --target wasm32-unknown-unknown` + `wasm-bindgen` into `hosts/web-shell/pkg/dev/`), and live `NveWireFrame` device pairing. Target directories and watch roots resolve dynamically via `cargo metadata` (honoring `CARGO_TARGET_DIR`).
+Starts the 2-tier hot-reload daemon (`NVE_HOT_PATCH` Tier-1 RSX/style patching `< 50 ms` + Tier-2 incremental `cdylib` hot-swap `150–400 ms`), with optional Skia desktop preview, portable Rust Web WASM dev rebuilds (`cargo rustc --target wasm32-unknown-unknown` + `wasm-bindgen` into `hosts/web-shell/pkg/dev/`), and live `NveWireFrame` device pairing. Target directories and watch roots resolve dynamically via `cargo metadata` (honoring `CARGO_TARGET_DIR`).
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |

@@ -126,8 +126,8 @@ impl DesktopApp for MockCounterApp {
         handled
     }
 
-    fn apply_hot_patch(&mut self, patch_nvp1: &[u8]) -> bool {
-        match HotPatchMsg::from_bytes(patch_nvp1) {
+    fn apply_hot_patch(&mut self, patch: &[u8]) -> bool {
+        match HotPatchMsg::from_bytes(patch) {
             Ok(HotPatchMsg::TemplatePatch {
                 text_updates,
                 row_patch_words,

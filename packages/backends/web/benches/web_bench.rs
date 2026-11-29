@@ -1,5 +1,5 @@
 //! Criterion benchmarks for `nve-backend-web`: SSR HTML5 + deduplicated CSS emission over
-//! `NodeStore` and `NVB1` base64 state envelope encode/decode.
+//! `NodeStore` and `NVE_WEB_STATE` base64 state envelope encode/decode.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}

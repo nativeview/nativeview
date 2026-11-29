@@ -300,12 +300,12 @@ NveEventBatch drain_emitted_events(NveAppHandle h) {
 }
 #endif
 
-uint32_t apply_hot_patch(NveAppHandle h, NveBufferSlice patch_nvp1) {
+uint32_t apply_hot_patch(NveAppHandle h, NveBufferSlice patch) {
   auto* app = static_cast<MockApp*>(h);
   nve::host::BinWriter w;
   const auto m = w.begin_map(1u);
   w.write_map_key("patchBytes");
-  w.write_i64(static_cast<int64_t>(patch_nvp1.len));
+  w.write_i64(static_cast<int64_t>(patch.len));
   w.end(m);
   (void)app->emitted.push_custom(app->surface_id, 0u, 100u, "onHotPatch", w.bytes());
   if (!app->next.empty()) app->pending = 2;

@@ -309,16 +309,16 @@ impl NvePluginSlot {
         }
     }
 
-    /// Forwards one binary `NVP1` Tier-1 hot-patch frame via `NVE_IFACE_DEV` if exported.
-    pub(super) fn apply_hot_patch(&mut self, patch_nvp1: &[u8]) -> bool {
+    /// Forwards one binary `NVE_HOT_PATCH` Tier-1 hot-patch frame via `NVE_IFACE_DEV` if exported.
+    pub(super) fn apply_hot_patch(&mut self, patch: &[u8]) -> bool {
         let Some(api) = self.dev else {
             return false;
         };
         nve_engine::clear_last_ffi_panic();
         let res = catch_unwind(AssertUnwindSafe(|| {
-            // SAFETY: `self.handle` is live and `patch_nvp1` stays valid for the synchronous FFI call.
+            // SAFETY: `self.handle` is live and `patch` stays valid for the synchronous FFI call.
             unsafe {
-                (api.apply_hot_patch)(self.handle, NveBufferSlice::from_slice(patch_nvp1)) != 0
+                (api.apply_hot_patch)(self.handle, NveBufferSlice::from_slice(patch)) != 0
             }
         }))
         .unwrap_or(false);
@@ -419,10 +419,10 @@ impl<'a> PluginSlotMut<'a> {
         self.0.drain_emitted_events()
     }
 
-    /// Forwards one binary `NVP1` Tier-1 hot-patch frame via `NVE_IFACE_DEV` if exported.
+    /// Forwards one binary `NVE_HOT_PATCH` Tier-1 hot-patch frame via `NVE_IFACE_DEV` if exported.
     #[inline]
-    pub fn apply_hot_patch(&mut self, patch_nvp1: &[u8]) -> bool {
-        self.0.apply_hot_patch(patch_nvp1)
+    pub fn apply_hot_patch(&mut self, patch: &[u8]) -> bool {
+        self.0.apply_hot_patch(patch)
     }
 
     /// Snapshots plugin state via `NVE_IFACE_DEV` if exported.

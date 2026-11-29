@@ -244,9 +244,9 @@ public final class NveRuntimeSession {
     }
 
     @discardableResult
-    public func applyHotPatch(_ patchNvp1: Data) throws -> Bool {
+    public func applyHotPatch(_ patch: Data) throws -> Bool {
         var changed: UInt32 = 0
-        try patchNvp1.withUnsafeBytes { raw in
+        try patch.withUnsafeBytes { raw in
             let bytes = raw.bindMemory(to: UInt8.self)
             try check(api.pointee.apply_hot_patch(handle, NveBufferSlice(ptr: bytes.baseAddress, len: bytes.count), &changed))
         }

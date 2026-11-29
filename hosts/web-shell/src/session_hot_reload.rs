@@ -26,7 +26,7 @@ pub enum HotReloadAction {
 impl WebAppSession {
     /// Decodes and applies one binary v2 hot-patch frame from `nve dev`.
     pub fn handle_hot_patch_frame(&mut self, raw: &[u8]) -> Result<HotReloadAction, String> {
-        let msg = HotPatchMsg::from_bytes(raw).map_err(|e| format!("invalid NVP1 frame: {e}"))?;
+        let msg = HotPatchMsg::from_bytes(raw).map_err(|e| format!("invalid NVE_HOT_PATCH frame: {e}"))?;
         self.handle_hot_patch(msg)
     }
 

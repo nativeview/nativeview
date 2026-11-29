@@ -337,13 +337,13 @@ class RuntimeSession {
     return static_cast<NveRuntimeStatus>(api_->clear_state_file(handle_, str_slice(utf8_path)));
   }
 
-  /// Validates and forwards one `NVP1` hot patch (`NVE_RUNTIME_UNSUPPORTED` without `NVE_IFACE_DEV`).
-  [[nodiscard]] NveRuntimeStatus apply_hot_patch(std::span<const uint8_t> patch_nvp1,
+  /// Validates and forwards one `NVE_HOT_PATCH` hot patch (`NVE_RUNTIME_UNSUPPORTED` without `NVE_IFACE_DEV`).
+  [[nodiscard]] NveRuntimeStatus apply_hot_patch(std::span<const uint8_t> patch,
                                                  bool* out_changed = nullptr) noexcept {
     if (!valid()) return NVE_RUNTIME_INVALID_ARG;
     uint32_t changed = 0u;
     const auto st = static_cast<NveRuntimeStatus>(
-        api_->apply_hot_patch(handle_, buffer_slice(patch_nvp1), &changed));
+        api_->apply_hot_patch(handle_, buffer_slice(patch), &changed));
     if (out_changed != nullptr) *out_changed = (changed != 0u);
     return st;
   }

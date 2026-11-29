@@ -206,12 +206,12 @@ impl HotAppInstance {
         }
     }
 
-    /// Forwards one binary `NVP1` hot-patch frame (as received from `nve dev`) to the module.
-    pub fn apply_hot_patch(&mut self, patch_nvp1: &[u8]) -> bool {
+    /// Forwards one binary `NVE_HOT_PATCH` frame (as received from `nve dev`) to the module.
+    pub fn apply_hot_patch(&mut self, patch: &[u8]) -> bool {
         match self.dev {
-            // SAFETY: `self.handle` is live and `patch_nvp1` stays valid for the synchronous FFI call.
+            // SAFETY: `self.handle` is live and `patch` stays valid for the synchronous FFI call.
             Some(api) => unsafe {
-                (api.apply_hot_patch)(self.handle, NveBufferSlice::from_slice(patch_nvp1)) != 0
+                (api.apply_hot_patch)(self.handle, NveBufferSlice::from_slice(patch)) != 0
             },
             None => false,
         }

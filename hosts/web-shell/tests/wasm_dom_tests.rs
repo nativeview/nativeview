@@ -276,7 +276,7 @@ fn hot_patch_empty_and_out_of_bounds_edge_cases() {
     assert!(session.handle_hot_patch_frame(b"").is_err());
     assert!(session.handle_hot_patch_frame(b"null").is_err());
     assert!(session.handle_hot_patch_frame(b"{\"type\":\"unknown\"}").is_err());
-    assert!(session.handle_hot_patch_frame(b"NVP1\x01").is_err());
+    assert!(session.handle_hot_patch_frame(b"NVE_HOT_PATCH\0\0\0\x01").is_err());
 }
 
 #[cfg(target_arch = "wasm32")]

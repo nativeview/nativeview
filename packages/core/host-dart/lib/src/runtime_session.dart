@@ -408,7 +408,7 @@ final class RuntimeSession {
     return true;
   }
 
-  /// Validates and forwards one `NVP1` hot patch (`apply_hot_patch`); `true` when it changed the app.
+  /// Validates and forwards one `NVE_HOT_PATCH` hot patch (`apply_hot_patch`); `true` when it changed the app.
   bool applyHotPatch(Uint8List patch) {
     api.check(api.applyHotPatch(_live, _borrow(patch), _outU32), 'apply_hot_patch');
     return _outU32.value != 0;

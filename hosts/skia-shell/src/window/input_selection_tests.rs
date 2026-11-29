@@ -225,7 +225,7 @@ fn hidden_input_and_display_none_nodes_have_zero_layout_paint_hit_and_reject_foc
             false
         }
 
-        fn apply_hot_patch(&mut self, _patch_nvp1: &[u8]) -> bool {
+        fn apply_hot_patch(&mut self, _patch: &[u8]) -> bool {
             false
         }
 

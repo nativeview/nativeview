@@ -2346,7 +2346,7 @@ async function main() {
         `    PASS Cold First-Visit SSG Hydration (Studio adopted=${coldStudioStats.adopted} mismatches=0 rootId=true; Kitchen Sink adopted=${coldKitchenSinkStats.adopted} mismatches=0 rootId=true)`
       );
 
-      // 8c. RETURNING USER VISIT: Mutate Studio on the SSG page, persist NVWS1 + WorkspaceState,
+      // 8c. RETURNING USER VISIT: Mutate Studio on the SSG page, persist NVE_WEB_SNAPSHOT + WorkspaceState,
       //     then block .wasm and assert <script data-nve-snapshot-boot> overrides default Board SSG with mutated Docs at 0ms!
       await typeIntoInput(
         cdp,
@@ -2374,14 +2374,14 @@ async function main() {
       );
       await waitForCondition(
         cdp,
-        "Studio NVWS1 frame snapshot and NVB1 WorkspaceState persisted automatically to localStorage",
+        "Studio NVE_WEB_SNAPSHOT frame snapshot and NVE_WEB_STATE WorkspaceState persisted automatically to localStorage",
         () => {
           const snap = localStorage.getItem("nve:snap:studio:v4") || "";
           const state = localStorage.getItem("nve:state:studio:v4") || "";
           return (
-            snap.startsWith("NVWS1|4|") &&
+            snap.startsWith("NVE_WEB_SNAPSHOT|4|") &&
             snap.includes("RFC-042: Zero-Copy NveSceneView") &&
-            state.startsWith("NVB1|4|")
+            state.startsWith("NVE_WEB_STATE|4|")
           );
         }
       );
@@ -2539,8 +2539,8 @@ async function main() {
         cdp,
         "Kitchen Sink snapshot + binary state persisted to localStorage",
         () =>
-          (localStorage.getItem("nve:snap:kitchen-sink:v2") || "").startsWith("NVWS1|2|") &&
-          (localStorage.getItem("nve:state:kitchen-sink:v2") || "").startsWith("NVB1|2|")
+          (localStorage.getItem("nve:snap:kitchen-sink:v2") || "").startsWith("NVE_WEB_SNAPSHOT|2|") &&
+          (localStorage.getItem("nve:state:kitchen-sink:v2") || "").startsWith("NVE_WEB_STATE|2|")
       );
 
       // Verify returning-user 0ms instant restore even with .wasm BLOCKED!
@@ -2610,8 +2610,8 @@ async function main() {
       await evalJs(
         cdp,
         `(() => {
-          localStorage.setItem('nve:snap:studio:v4', 'NVWS1|4|0000000000000000||0|0|0|15\\n<div data-nve-id="1">corrupt</div>');
-          localStorage.setItem('nve:state:studio:v4', 'NVB1|4|!!!CORRUPT!!!');
+          localStorage.setItem('nve:snap:studio:v4', 'NVE_WEB_SNAPSHOT|4|0000000000000000||0|0|0|15\\n<div data-nve-id="1">corrupt</div>');
+          localStorage.setItem('nve:state:studio:v4', 'NVE_WEB_STATE|4|!!!CORRUPT!!!');
           return true;
         })()`
       );

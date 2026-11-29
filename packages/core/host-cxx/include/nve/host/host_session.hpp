@@ -238,10 +238,10 @@ class HostSession {
     return true;
   }
 
-  /// One `NVP1` Tier-1 hot patch (`NveDevApi::apply_hot_patch`), then pump.
-  bool apply_hot_patch(std::span<const uint8_t> patch_nvp1) {
+  /// One `NVE_HOT_PATCH` Tier-1 hot patch (`NveDevApi::apply_hot_patch`), then pump.
+  bool apply_hot_patch(std::span<const uint8_t> patch) {
     bool changed = false;
-    if (runtime_.apply_hot_patch(patch_nvp1, &changed) != NVE_RUNTIME_OK) return false;
+    if (runtime_.apply_hot_patch(patch, &changed) != NVE_RUNTIME_OK) return false;
     (void)pump();
     return changed;
   }

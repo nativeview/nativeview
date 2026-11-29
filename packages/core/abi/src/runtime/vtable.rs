@@ -94,10 +94,10 @@ pub struct NveRuntimeApi {
     /// Owner thread; deletes a state file (cold start); OK when already absent.
     pub clear_state_file:
         unsafe extern "C" fn(handle: NveRuntimeHandle, utf8_path: NveStrSlice) -> i32,
-    /// Owner thread; validates and forwards one NVP1 hot patch (NVE_IFACE_DEV).
+    /// Owner thread; validates and forwards one `NVE_HOT_PATCH` hot patch (NVE_IFACE_DEV).
     pub apply_hot_patch: unsafe extern "C" fn(
         handle: NveRuntimeHandle,
-        patch_nvp1: NveBufferSlice,
+        patch: NveBufferSlice,
         out_changed: *mut u32,
     ) -> i32,
     /// Owner thread; applies an NVE2 frame (no app attached).

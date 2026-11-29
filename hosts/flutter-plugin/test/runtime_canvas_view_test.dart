@@ -244,7 +244,7 @@ void main() {
     c.restoreState(snapshot);
     await _settle(tester, c);
     expect(c.frameCount, greaterThan(frames), reason: 'restore schedules the re-render tick');
-    expect(() => c.applyHotPatch(Uint8List(4)), throwsA(isA<RuntimeException>()), reason: 'malformed NVP1');
+    expect(() => c.applyHotPatch(Uint8List(4)), throwsA(isA<RuntimeException>()), reason: 'malformed NVE_HOT_PATCH');
   });
 
   testWidgets('a painter swap disposes only an owned painter', (tester) async {

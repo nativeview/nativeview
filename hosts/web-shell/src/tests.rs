@@ -145,12 +145,12 @@ fn kitchen_sink_app_mounts_clicks_incrementally_and_resets() {
     feature = "dev"
 ))]
 #[test]
-fn handles_nvp1_hot_patch_frames_for_tier1_tier2_and_status() {
+fn handles_hot_patch_frames_for_tier1_tier2_and_status() {
     let mut session =
         WebAppSession::new_kitchen_sink(SurfaceId::ROOT, WebBackend::new(), Viewport::default());
     session.render_initial().unwrap();
 
-    // Tier-1 TemplatePatch over binary NVP1 v2 wire frame.
+    // Tier-1 TemplatePatch over binary NVE_HOT_PATCH v2 wire frame.
     let mut rp = nve_store::RowPatch::new();
     rp.set(
         nve_tables::tables::Visual::BORDER_COLOR,
@@ -192,7 +192,7 @@ fn handles_nvp1_hot_patch_frames_for_tier1_tier2_and_status() {
         .try_row::<nve_tables::tables::Visual>(id)
         .is_some_and(|v| v.border_color() == nve_store::Rgba::rgb(56, 189, 248))));
 
-    // Tier-2 DylibReload over a binary NVP1 frame.
+    // Tier-2 DylibReload over a binary NVE_HOT_PATCH frame.
     let reload = HotPatchMsg::DylibReload {
         generation: 4,
         dylib_path: "target/debug/libnve_example_kitchen_sink.dylib".into(),
@@ -210,7 +210,7 @@ fn handles_nvp1_hot_patch_frames_for_tier1_tier2_and_status() {
         }
     );
 
-    // DevStatus over binary NVP1 wire frame.
+    // DevStatus over binary NVE_HOT_PATCH wire frame.
     let status = HotPatchMsg::DevStatus {
         message: "watching examples/kitchen-sink/src".into(),
         latency_ms: 12,
@@ -230,7 +230,7 @@ fn handles_nvp1_hot_patch_frames_for_tier1_tier2_and_status() {
     assert!(session
         .handle_hot_patch_frame(br#"{"type":"dev_status"}"#)
         .is_err());
-    assert!(session.handle_hot_patch_frame(b"NVP1\xFF").is_err());
+    assert!(session.handle_hot_patch_frame(b"NVE_HOT_PATCH\0\0\0\x02\xFF").is_err());
     let frame = status.to_bytes().unwrap();
     assert!(session
         .handle_hot_patch_frame(&frame[..frame.len() - 1])

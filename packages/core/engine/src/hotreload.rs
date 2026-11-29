@@ -3,15 +3,15 @@ use std::fmt;
 use nve_abi::Xxh64Hasher;
 use nve_codec::{ByteReader, ByteWriter, CodecError, DEFAULT_MAX_BYTES};
 
-/// 4-byte wire magic identifying a binary `HotPatchMsg` frame (`NVP1`).
-pub const HOT_PATCH_WIRE_MAGIC: [u8; 4] = *b"NVP1";
+/// 16-byte wire magic identifying a binary `HotPatchMsg` frame (`NVE_HOT_PATCH\0\0\0`).
+pub const HOT_PATCH_WIRE_MAGIC: [u8; 16] = *b"NVE_HOT_PATCH\0\0\0";
 
 /// Wire protocol version immediately following [`HOT_PATCH_WIRE_MAGIC`].
 /// Version 2 replaces legacy CSS string `attr_updates` with binary `RowPatch` `u32` word payloads
 /// and 64-bit `xxh64` template identity keys.
 pub const HOT_PATCH_VERSION: u8 = 2;
 
-/// Maximum item count accepted per vector inside a binary `NVP1` frame to prevent OOM on corrupt input.
+/// Maximum item count accepted per vector inside a binary `NVE_HOT_PATCH` frame to prevent OOM on corrupt input.
 const MAX_WIRE_ITEMS: usize = 65_536;
 
 /// Computes the deterministic 64-bit `xxh64` template identity key for `(rel_file, ordinal)`.
@@ -45,7 +45,7 @@ pub fn hot_patch_template_key(rel_file: &str, ordinal: u32) -> u64 {
     if digest == 0 { 1 } else { digest }
 }
 
-/// Error returned when decoding a binary `NVP1` `HotPatchMsg` frame.
+/// Error returned when decoding a binary `NVE_HOT_PATCH` `HotPatchMsg` frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HotPatchDecodeError {
     Truncated,
@@ -79,17 +79,17 @@ impl From<CodecError> for HotPatchDecodeError {
 impl fmt::Display for HotPatchDecodeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Truncated => f.write_str("truncated NVP1 hot-patch buffer"),
-            Self::InvalidMagic => f.write_str("invalid NVP1 hot-patch magic"),
+            Self::Truncated => f.write_str("truncated NVE_HOT_PATCH buffer"),
+            Self::InvalidMagic => f.write_str("invalid NVE_HOT_PATCH magic"),
             Self::UnsupportedVersion(v) => write!(
                 f,
                 "unsupported hot-patch wire version {v} (expected {HOT_PATCH_VERSION})"
             ),
-            Self::UnknownVariant(v) => write!(f, "unknown NVP1 hot-patch variant tag {v}"),
-            Self::InvalidBool(v) => write!(f, "invalid NVP1 boolean tag {v}"),
-            Self::InvalidUtf8 => f.write_str("invalid UTF-8 in NVP1 hot-patch string"),
-            Self::LimitExceeded => f.write_str("NVP1 collection limit exceeded"),
-            Self::TrailingBytes(n) => write!(f, "trailing {n} byte(s) in NVP1 hot-patch buffer"),
+            Self::UnknownVariant(v) => write!(f, "unknown NVE_HOT_PATCH variant tag {v}"),
+            Self::InvalidBool(v) => write!(f, "invalid NVE_HOT_PATCH boolean tag {v}"),
+            Self::InvalidUtf8 => f.write_str("invalid UTF-8 in NVE_HOT_PATCH string"),
+            Self::LimitExceeded => f.write_str("NVE_HOT_PATCH collection limit exceeded"),
+            Self::TrailingBytes(n) => write!(f, "trailing {n} byte(s) in NVE_HOT_PATCH buffer"),
         }
     }
 }
@@ -278,7 +278,7 @@ mod tests {
     }
 
     #[test]
-    fn nvp1_v2_roundtrips_all_variants_and_rejects_corrupt_inputs() {
+    fn hot_patch_v2_roundtrips_all_variants_and_rejects_corrupt_inputs() {
         let key = hot_patch_template_key("examples/studio-workspace/src/ui.rs", 2);
         let cases = vec![
             HotPatchMsg::TemplatePatch {
@@ -313,7 +313,7 @@ mod tests {
         for msg in &cases {
             let bin = msg.to_bytes().unwrap();
             assert!(bin.starts_with(&HOT_PATCH_WIRE_MAGIC));
-            assert_eq!(bin[4], HOT_PATCH_VERSION);
+            assert_eq!(bin[HOT_PATCH_WIRE_MAGIC.len()], HOT_PATCH_VERSION);
             assert_eq!(HotPatchMsg::from_bytes(&bin).unwrap(), *msg);
             for cut in 0..bin.len() {
                 assert_eq!(
@@ -330,19 +330,23 @@ mod tests {
         }
 
         assert_eq!(
-            HotPatchMsg::from_bytes(b"NOPE\x02\x01"),
+            HotPatchMsg::from_bytes(b"WRONG_MAGIC_1234\x02\x01"),
             Err(HotPatchDecodeError::InvalidMagic)
         );
-        // Legacy v1 frames (version byte = 1) are rejected cleanly as UnsupportedVersion.
+        // Older v1 frames (version byte = 1) are rejected cleanly as UnsupportedVersion.
+        let mut bad_ver = Vec::from(HOT_PATCH_WIRE_MAGIC);
+        bad_ver.extend_from_slice(&[1, 1]);
         assert_eq!(
-            HotPatchMsg::from_bytes(b"NVP1\x01\x01"),
+            HotPatchMsg::from_bytes(&bad_ver),
             Err(HotPatchDecodeError::UnsupportedVersion(1))
         );
+        let mut bad_var = Vec::from(HOT_PATCH_WIRE_MAGIC);
+        bad_var.extend_from_slice(&[HOT_PATCH_VERSION, 0xFF]);
         assert_eq!(
-            HotPatchMsg::from_bytes(&[b'N', b'V', b'P', b'1', HOT_PATCH_VERSION, 0xFF]),
+            HotPatchMsg::from_bytes(&bad_var),
             Err(HotPatchDecodeError::UnknownVariant(0xFF))
         );
-        let mut bad_oom = Vec::from(*b"NVP1");
+        let mut bad_oom = Vec::from(HOT_PATCH_WIRE_MAGIC);
         bad_oom.push(HOT_PATCH_VERSION);
         bad_oom.push(1);
         bad_oom.extend_from_slice(&1u64.to_le_bytes()); // generation
@@ -356,7 +360,7 @@ mod tests {
             HotPatchMsg::from_bytes(br#"{"type":"dev_status","message":"x","latency_ms":0}"#),
             Err(HotPatchDecodeError::InvalidMagic)
         );
-        let mut bad_utf8 = Vec::from(*b"NVP1");
+        let mut bad_utf8 = Vec::from(HOT_PATCH_WIRE_MAGIC);
         bad_utf8.push(HOT_PATCH_VERSION);
         bad_utf8.push(3);
         bad_utf8.extend_from_slice(&2u32.to_le_bytes());
@@ -366,7 +370,7 @@ mod tests {
             HotPatchMsg::from_bytes(&bad_utf8),
             Err(HotPatchDecodeError::InvalidUtf8)
         );
-        let mut bad_bool = Vec::from(*b"NVP1");
+        let mut bad_bool = Vec::from(HOT_PATCH_WIRE_MAGIC);
         bad_bool.push(HOT_PATCH_VERSION);
         bad_bool.push(1);
         bad_bool.extend_from_slice(&1u64.to_le_bytes()); // generation

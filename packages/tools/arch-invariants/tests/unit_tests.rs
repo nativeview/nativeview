@@ -1783,3 +1783,25 @@ fn unit_examples_dag_covers_clean_vacuous_dev_transitive_target_gated_and_rename
     );
     assert_eq!(bad_v.len(), 5, "expected exactly 5 violations, got: {bad_v:?}");
 }
+
+#[test]
+fn unit_retired_acronyms_scanner_enforces_hard_zero_and_allows_self_documenting_names() {
+    let mut violations = Vec::new();
+    let sample = concat!(
+        "const A: &str = \"NVWS1\";\n",
+        "const B: &str = \"NVB1\";\n",
+        "const C: &[u8; 4] = b\"NVP1\";\n",
+        "const GOOD_1: &str = \"NVE_WEB_SNAPSHOT\";\n",
+        "const GOOD_2: &str = \"NVE_WEB_STATE\";\n",
+        "const GOOD_3: &[u8; 16] = b\"NVE_HOT_PATCH\\0\\0\\0\";\n",
+    );
+    purity::scan_retired_acronyms_str("sample.rs", sample, &mut violations);
+    assert_eq!(
+        violations.len(),
+        3,
+        "expected exactly 3 retired acronym violations (NVWS1, NVB1, NVP1): {violations:?}"
+    );
+    assert!(violations.iter().any(|v| v.reason.contains("NVWS1")));
+    assert!(violations.iter().any(|v| v.reason.contains("NVB1")));
+    assert!(violations.iter().any(|v| v.reason.contains("NVP1")));
+}

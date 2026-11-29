@@ -42,7 +42,7 @@ const WAVE_MILESTONES: [WaveMilestone; 8] = [
         commit: "cf1f3a7",
         hosts: "10 hosts",
         title: "Zero-Copy Scene View & Tier-1 RSX Hot-Patch",
-        summary: "O(changed) dirty-index scene reconciliation across all platforms, < 10 ms NVP1 RSX live hot-patcher, and catch_unwind panic boundaries.",
+        summary: "O(changed) dirty-index scene reconciliation across all platforms, < 10 ms NVE_HOT_PATCH RSX live hot-patcher, and catch_unwind panic boundaries.",
     },
     WaveMilestone {
         wave: "Waves 10–11",

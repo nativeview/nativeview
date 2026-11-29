@@ -148,16 +148,22 @@ fn snapshot_bootstrap_scripts_enforce_strict_900_byte_budget() {
 fn snapshot_payload_roundtrip_handles_unicode_emojis_scrolls_and_rejects_corruption() {
     let payload = WebSnapshotPayload::from_ssr(&sample_ssr(), 2, vec![(0, 240), (2, 1080)]);
     let encoded = payload.encode_envelope();
-    assert!(encoded.starts_with("NVWS1|2|"));
+    assert!(encoded.starts_with("NVE_WEB_SNAPSHOT|2|"));
     let decoded = WebSnapshotPayload::decode_envelope(&encoded, 2)
-        .expect("valid Unicode/emoji NVWS1 envelope must decode cleanly");
+        .expect("valid Unicode/emoji NVE_WEB_SNAPSHOT envelope must decode cleanly");
     assert_eq!(decoded, payload);
 
     assert!(WebSnapshotPayload::decode_envelope(&encoded, 3).is_none());
     assert!(WebSnapshotPayload::decode_envelope(&encoded, 1).is_none());
     assert!(WebSnapshotPayload::decode_envelope(&encoded[..encoded.len() - 5], 2).is_none());
     assert!(WebSnapshotPayload::decode_envelope(&format!("{encoded}EXTRA"), 2).is_none());
-    for bad in ["", "{}", "NVWS1|", "NVWS1|2|bad\n", "NVWS2|2|0|0|0|0|0\nx"] {
+    for bad in [
+        "",
+        "{}",
+        "NVE_WEB_SNAPSHOT|",
+        "NVE_WEB_SNAPSHOT|2|bad\n",
+        "NVE_WEB_SNAPSHOT_OLD|2|0|0|0|0|0\nx",
+    ] {
         assert!(
             WebSnapshotPayload::decode_envelope(bad, 2).is_none(),
             "{bad:?}"
@@ -169,15 +175,15 @@ fn snapshot_payload_roundtrip_handles_unicode_emojis_scrolls_and_rejects_corrupt
 fn binary_state_envelope_roundtrips_arbitrary_bytes_and_rejects_corrupt_or_wrong_version() {
     let sample: Vec<u8> = (0u8..=255).collect();
     let encoded = encode_state_envelope(2, &sample);
-    assert!(encoded.starts_with("NVB1|2|"));
+    assert!(encoded.starts_with("NVE_WEB_STATE|2|"));
     assert_eq!(decode_state_envelope(&encoded, 2), Some(sample));
     for bytes in [&b""[..], b"A", b"AB", b"ABC", b"NVE_STUDIO_STATE\x03\x00\xff\x00"] {
         let env = encode_state_envelope(1, bytes);
         assert_eq!(decode_state_envelope(&env, 1).as_deref(), Some(bytes));
     }
     assert!(decode_state_envelope(&encoded, 3).is_none());
-    assert!(decode_state_envelope("NVB1|2|!!!not-base64!!!", 2).is_none());
-    assert!(decode_state_envelope("NVB1|2|abc", 2).is_none());
+    assert!(decode_state_envelope("NVE_WEB_STATE|2|!!!not-base64!!!", 2).is_none());
+    assert!(decode_state_envelope("NVE_WEB_STATE|2|abc", 2).is_none());
     assert!(decode_state_envelope("bad-header", 2).is_none());
 }
 

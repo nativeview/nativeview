@@ -12,7 +12,7 @@ Apple platforms share a single DRY Objective-C++ core in **`hosts/apple-common/`
 
 To enforce strict DRY between UIKit and AppKit, all cross-Apple plumbing lives once in `hosts/apple-common/`:
 
-- **`NveAppleComponentHost+Session.mm`** — Drives the `libnve_runtime` session: app `dlopen` / `nve_get_interface`, Tier-1 `NVP1` hot-patch ingestion, and Tier-2 state-preserving `.dylib` reload (`snapshot_state` → `restore_state`).
+- **`NveAppleComponentHost+Session.mm`** — Drives the `libnve_runtime` session: app `dlopen` / `nve_get_interface`, Tier-1 `NVE_HOT_PATCH` hot-patch ingestion, and Tier-2 state-preserving `.dylib` reload (`snapshot_state` → `restore_state`).
 - **`NveAppleComponentHost.{h,mm}`** — Native view controller glue, geometry sanitization (guarding against AppKit's `_NSViewValidateGeometry` `SIGTRAP` on non-finite rects), and CoreText text measurement.
 - **`NveAppleSceneReconciler.{h,mm}`** — Incremental view reconciliation driven directly by `NveSceneView` dirty indices, mapping `View`, `Text`, `ScrollView`, `Image`, `TextInput`, `Pressable`, and `SkiaCanvas` to `NSView`/`UIView` subclasses with full VoiceOver accessibility attributes.
 - **`NveAppleCanvasView.{h,mm}` & `NveAppleImageCache.{h,mm}`** — CoreGraphics (`CGContext`) renderer for `NVE_DRAW1` binary draw lists plus decoded image caching with `ImageResizeMode` parity.

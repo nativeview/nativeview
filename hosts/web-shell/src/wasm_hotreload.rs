@@ -1,4 +1,4 @@
-//! Dev-only browser WebSocket client for binary `NVP1` hot-reload patches (`feature = "dev"`).
+//! Dev-only browser WebSocket client for binary `NVE_HOT_PATCH` hot-reload patches (`feature = "dev"`).
 
 use std::cell::RefCell;
 use std::rc::Weak;

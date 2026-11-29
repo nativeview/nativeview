@@ -32,7 +32,7 @@ Prerequisites:
 
 At runtime `main.mm` mounts `RCTNveComponentView` pinned inside the root view controller's `safeAreaLayoutGuide` (updating across rotation and resize) and loads `NveIosShell.app/libnve_app.dylib` (overridable via the `NVE_APP_DYLIB` environment variable).
 
-Dev loop: `nve dev` hot patches (`NVP1`) go to `-[NveAppleComponentHost applyHotPatch:]`
+Dev loop: `nve dev` hot patches (`NVE_HOT_PATCH`) go to `-[NveAppleComponentHost applyHotPatch:]`
 (`apply_hot_patch`); Tier-2 rebuilt dylibs go to `-reloadNveDylibAtPath:error:` (state kept via
 `snapshot_state` / `restore_state`); thin-client pairing uses `--pair-connect` / `NVE_PAIR_*`.
 

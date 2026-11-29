@@ -1,6 +1,6 @@
 //! End-to-end integration tests for live `NveWireFrame` v2 pairing in `nve-skia-shell`
 //! (raw QUIC `nve-wire-2`, HTTP/3 WebTransport `h3`, TLS `wss://`, and loopback `ws://`)
-//! plus `NVP1` binary hot-reload frames.
+//! plus `NVE_HOT_PATCH` binary hot-reload frames.
 
 use std::net::{SocketAddr, TcpListener};
 use std::path::Path;
@@ -212,7 +212,7 @@ fn wait_until_pixel(
 }
 
 #[test]
-fn hot_reload_client_decodes_nvp1_and_ignores_text_frames() {
+fn hot_reload_client_decodes_hot_patch_and_ignores_text_frames() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind ephemeral ws port");
     let addr = listener.local_addr().unwrap();
 
@@ -225,8 +225,8 @@ fn hot_reload_client_decodes_nvp1_and_ignores_text_frames() {
             node_path: vec![0, 1],
             target_test_id: Some("counter-title".into()),
             row_patch_words: vec![],
-            text_updates: vec![(0, "Live NVP1".into())],
-            text_replacements: vec![("Count: 0".into(), "Live NVP1".into())],
+            text_updates: vec![(0, "Live HotPatch".into())],
+            text_replacements: vec![("Count: 0".into(), "Live HotPatch".into())],
         };
         let status_msg = HotPatchMsg::DevStatus {
             message: "Synced".into(),
@@ -238,8 +238,10 @@ fn hot_reload_client_decodes_nvp1_and_ignores_text_frames() {
             r#"{"type":"dev_status","message":"x","latency_ms":0}"#.into(),
         ))
         .unwrap();
-        ws.send(Message::Binary(b"NVP1\x03garbage".to_vec().into()))
-            .unwrap();
+        ws.send(Message::Binary(
+            b"NVE_HOT_PATCH\0\0\0\x02\x03garbage".to_vec().into(),
+        ))
+        .unwrap();
         ws.send(Message::Binary(status_msg.to_bytes().unwrap().into()))
             .unwrap();
         let _ = ws.close(None);
@@ -254,11 +256,11 @@ fn hot_reload_client_decodes_nvp1_and_ignores_text_frames() {
     let first = client
         .receiver()
         .recv_timeout(Duration::from_secs(3))
-        .expect("binary NVP1 message");
+        .expect("binary NVE_HOT_PATCH message");
     let second = client
         .receiver()
         .recv_timeout(Duration::from_secs(3))
-        .expect("second NVP1 message");
+        .expect("second NVE_HOT_PATCH message");
 
     assert_eq!(
         first,
@@ -268,8 +270,8 @@ fn hot_reload_client_decodes_nvp1_and_ignores_text_frames() {
             node_path: vec![0, 1],
             target_test_id: Some("counter-title".into()),
             row_patch_words: vec![],
-            text_updates: vec![(0, "Live NVP1".into())],
-            text_replacements: vec![("Count: 0".into(), "Live NVP1".into())],
+            text_updates: vec![(0, "Live HotPatch".into())],
+            text_replacements: vec![("Count: 0".into(), "Live HotPatch".into())],
         }
     );
     assert_eq!(

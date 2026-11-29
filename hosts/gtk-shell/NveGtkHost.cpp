@@ -211,8 +211,8 @@ bool NveGtkHost::apply_props(std::span<const NveMapEntry> props) {
   return ok;
 }
 
-bool NveGtkHost::apply_hot_patch(std::span<const uint8_t> patch_nvp1) {
-  const bool changed = session_->apply_hot_patch(patch_nvp1);
+bool NveGtkHost::apply_hot_patch(std::span<const uint8_t> patch) {
+  const bool changed = session_->apply_hot_patch(patch);
   sync_views();
   return changed;
 }

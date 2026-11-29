@@ -56,7 +56,7 @@ so every lead below was confirmed by an experiment that removes it.
    the hot-reload socket, the NveWireFrame pairing client, popups/`BroadcastChannel` window sync and
    the per-frame `NveSceneTable` mirror, and `wizer.initialize` renders *both* apps, so nothing could
    be dead-stripped. Measured costs (br, after the other fixes): `dev` (hot reload + pairing)
-   +25.9 K on the counter build (+41.5 K before NVP1-only/anyhow fixes), `multi-window` +12.5 K,
+   +25.9 K on the counter build (+41.5 K before binary-hot-patch-only/anyhow fixes), `multi-window` +12.5 K,
    counter app alongside studio ≈ +3 K, `scene-view` +2.0–2.5 K, JS glue 8.6 K → 5.5 K br.
 2. **`rustc-demangle` (19 KB raw) and `std::backtrace` printing come from `anyhow`'s `std`
    feature**, enabled by `dioxus-core 0.7.10` (`anyhow = "1"` with default features). With `std`,
@@ -74,8 +74,8 @@ so every lead below was confirmed by an experiment that removes it.
    with std on every plain decimal tested) replaces both directions: **−12.7 K br**. With `dev` off
    no `flt2dec`/`dec2flt` symbol is left.
 4. **serde_json in the dev wasm is the JSON fallback of `HotPatchMsg::from_wire`**
-   (`HotPatchMsg::deserialize` alone is 11 KB) even though the binary NVP1 decoder exists; `nve dev`
-   still broadcast JSON text frames. NVP1-only on wasm32 + `nve dev` sending binary: **−16.7 K br**
+   (`HotPatchMsg::deserialize` alone is 11 KB) even though the binary `NVE_HOT_PATCH` decoder exists; `nve dev`
+   still broadcast JSON text frames. Binary-only on wasm32 + `nve dev` sending binary: **−16.7 K br**
    on the dev build. In production studio serde_json (≈ 17.5 KB + `BTreeMap<String, Value>` 3 KB +
    `zmij` 1 KB) remains, from `serde_json::json!` in `ui_islands`, `NveChannelBus` payloads
    (`nve-interop/src/channel.rs`), `IslandSpec::validate` and JSON `props_bytes` — JSON across an
@@ -126,7 +126,7 @@ measured in this branch; "est." = derived from symbol sizes (≈ 3:1 raw:br for 
 | 1 | Cargo features in `nve-web-shell`: ship production bundles with `--no-default-features --features app-studio` (drop `dev`, `multi-window`, the other app, `scene-view`) | **−41.6 K** (studio) … **−121 K** (counter) wasm vs default, −3.1 K JS | S | low | `index.html` must load the right bundle per mode; `nve dev` keeps default features | measured |
 | 2 | `nve_abi::num` fixed-point float codec instead of `core::fmt` floats and `str::parse::<f32>` | **−12.7 K** | S | low | CSS gets ≤ 3 decimals (`rgba(..,1)` instead of `1.000`); tests updated | measured |
 | 3 | dioxus-core: `anyhow` without `std` (vendored patch; upstream PR) | **−12.1 K** | S | low | anyhow errors carry no backtrace (none is printable on wasm anyway) | measured |
-| 4 | Hot reload NVP1-only on wasm, `nve dev` sends binary frames | **−16.7 K** (dev builds) | S | low | Apple host still applies JSON via `applyHotPatchJson` (boundary track) | measured |
+| 4 | Hot reload binary-only (`NVE_HOT_PATCH`) on wasm, `nve dev` sends binary frames | **−16.7 K** (dev builds) | S | low | Apple host still applies JSON via `applyHotPatchJson` (boundary track) | measured |
 | 5 | Remove JSON from production paths: binary channel-bus payloads, island props, `props_bytes` | est. −7 … −8 K | M | med | `NveChannelBus`/`IslandSpec` wire formats change on every host | estimated |
 | 6 | Dense-id slabs instead of `HashMap<NodeId,_>` / `HashMap<ElementId,_>` (writer, web backend, scene table) | est. −3 … −5 K (+ removes per-frame sorts) | M | med | `NodeId` must stay dense (it is allocated sequentially today); needs free-list reuse | estimated |
 | 7 | `BTreeMap` → shared sorted `VecMap<K,V>` for small `u32`-keyed maps (interop, web-shell, studio state); dioxus scheduler sets via patch | est. −3 … −5 K | M | low | O(n) insert for large maps (all are tiny) | estimated |
@@ -135,7 +135,7 @@ measured in this branch; "est." = derived from symbol sizes (≈ 3:1 raw:br for 
 | 10 | Gate `NveSceneTable` mirror (`scene-view`) | **−2.0 … −2.5 K** | S | low | `nve_web_scene_view_ptr` returns an empty view in production | measured |
 | 11 | One sort instantiation (`u32` everywhere), no stable sorts in hot code | est. −1 K | S | low | — | estimated |
 | 12 | FxHash for all maps (nve crates + dioxus patch) | −0.6 K | S | low | HashDoS resistance (irrelevant for internal ids) | measured |
-| 13 | Replace dioxus-core with an NVE-native fine-grained runtime (signals + compile-time templates emitting `CommandBuffer` ops) | est. **−35 … −45 K** (dioxus floor 46.5 K vs sycamore-reactive 6.5 K / reactive_graph 9.6 K), plus part of nve-dioxus' 25 KB writer | XL | high | new `rsx!`/`#[component]` macros, all examples, Tier-1 NVP1 patching re-targeted, Tier-2 state archive | feasibility below |
+| 13 | Replace dioxus-core with an NVE-native fine-grained runtime (signals + compile-time templates emitting `CommandBuffer` ops) | est. **−35 … −45 K** (dioxus floor 46.5 K vs sycamore-reactive 6.5 K / reactive_graph 9.6 K), plus part of nve-dioxus' 25 KB writer | XL | high | new `rsx!`/`#[component]` macros, all examples, Tier-1 `NVE_HOT_PATCH` patching re-targeted, Tier-2 state archive | feasibility below |
 | 14 | `no_std + alloc` for the wasm crates | est. ≤ −1 K after #2–#3 | L | med | `thread_local!`, `std::sync`, dioxus-core | not worth it (below) |
 
 Cumulative measured (items 1–4, 8, 10, 12): default 251.5 K → 216.1 K br; production studio
@@ -162,7 +162,7 @@ nightly immediate-abort panic strategy from the toolchain track).
   `"width: 12px"` at compile time, which deletes the runtime style parser entirely) and (b) a list
   of dynamic slots bound to signal getters that emit `SetProp/SetText` ops. Components become plain
   functions run once (no re-render, no diff); lists need a keyed reconciler (LIS) for `For`. Tier-1
-  NVP1 hot patching keeps working because it already targets static template literals by
+  `NVE_HOT_PATCH` patching keeps working because it already targets static template literals by
   `template_id`/`node_path`/`test_id` — the template table becomes the patch target directly
   (simpler than today's Dioxus template re-registration). Tier-2 state preservation maps to
   serializing signal slots (the existing `signal_archive` already does this keyed by slot id).
@@ -189,7 +189,7 @@ nightly immediate-abort panic strategy from the toolchain track).
   `[patch.crates-io]`: FxHash subscriber sets; `anyhow` without default features.
 - `hosts/web-shell`: features `app-studio`, `app-counter`, `dev`, `multi-window`, `scene-view`
   (default = all), `alloc-talc` / `alloc-lol` / `alloc-lol-leak`.
-- `nve-engine` `HotPatchMsg::from_wire`: NVP1-only on wasm32; `nve-cli dev` broadcasts NVP1 binary.
+- `nve-engine` `HotPatchMsg::from_wire`: binary-only (`NVE_HOT_PATCH`) on wasm32; `nve-cli dev` broadcasts `NVE_HOT_PATCH` binary.
 - Tools: `docs/research/wasm-size/runtime/measure.sh`, `why.py`, `probe/`.
 - Verified: `cargo test -p nve-abi -p nve-components -p nve-backend-web -p nve-web-shell`,
   `nve-engine` hotreload tests, `cargo check -p nve-cli`, wasm32 builds of every feature combo.
@@ -221,7 +221,7 @@ nightly immediate-abort panic strategy from the toolchain track).
 - Binding: closure descriptor strings in `.rodata`; one `Closure` per listener vs. one delegated
   listener; JS glue for dev/multi-window exports is now feature-gated (8.6 K → 5.5 K br).
 - Boundary: JSON in `NveApp::apply_hot_patch(&str)` / Apple `applyHotPatchJson`, `PairControlMsg::
-  Tier1Patch(String)`, `NveChannelBus` and island props → NVP1/binary everywhere; the web backend
+  Tier1Patch(String)`, `NveChannelBus` and island props → `NVE_HOT_PATCH`/binary everywhere; the web backend
   rebuilds and re-sends the full style string per element on every style change.
 
 ## Sources

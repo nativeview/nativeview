@@ -55,7 +55,7 @@ available in Rust.
 |---|---|---|
 | wasm-bindgen + web-sys | 120 imports, a closure per listener, 64 KB glue | none in production: 0 imports and 5 raw exports, plus a 3.5 KB br `nve_dom.js` (*m*, byte-identical DOM) |
 | dioxus-core / -signals | VDOM, `anyhow` std, SipHash sets | short term: patch (`anyhow` without std, `FxHashSet`, subsecond's wasm deps opt-in). Long term: replace it with a compiled fine-grained runtime |
-| serde_json | hot-reload fallback, island/channel payloads | removed from wasm; binary NVP1 only, which the binary-wire invariant already requires |
+| serde_json | hot-reload fallback, island/channel payloads | removed from wasm; binary `NVE_HOT_PATCH` only, which the binary-wire invariant already requires |
 | std | panic/fmt/backtrace | keep std, rebuilt with `-Zbuild-std` (`optimize_for_size`); immediate-abort was reverted, so panic messages and locations ship (~23 KB) |
 | dlmalloc | 7 KB | talc (−2.5 KB), later a per-frame arena |
 | HashMap / BTreeMap | 23 KB hashbrown + ~37 KB of BTree instantiations (studio) | dense `NodeId` slabs plus one shared sorted `VecMap` |
@@ -67,7 +67,7 @@ available in Rust.
 |---|---|---:|---:|---|---|
 | 0 | today | 260.1 *m* | 260.1 *m* | — | — |
 | 1 | **toolchain pipeline**: nightly `-Zbuild-std` + immediate-abort + `optimize_for_size`, fmt/location flags, compression-tuned wasm-opt list, size-sorted functions, terser, `strip="debuginfo"`, no Wizer | 218.9 *m* (one shared bundle) | 218.9 *m* | done | low |
-| 2 | **one app per production bundle**; `dev`/`multi-window`/`scene-view` features; `anyhow` without std; `nve_abi::num` fixed-point codec; NVP1-only hot reload; talc; FxHash | **105.1** *m* | **277.0** *m* (app grew ~105 KB on `main` meanwhile) | done | low |
+| 2 | **one app per production bundle**; `dev`/`multi-window`/`scene-view` features; `anyhow` without std; `nve_abi::num` fixed-point codec; binary hot reload only; talc; FxHash | **105.1** *m* | **277.0** *m* (app grew ~105 KB on `main` meanwhile) | done | low |
 | 3 | **raw boundary**: 0 imports, `nve_dom.js` interprets the CommandBuffer from linear memory, delegated events written into the EventRing; subsecond patch | ~66–70 *est.* (−19.1 *m* on a stable counter) | ~140 *est.* (−16.5 *m*) | L | medium |
 | 4 | no JSON in production (channel bus, island props); dense slabs; `VecMap`; one sort instantiation; compile-time typed styles and pre-encoded templates | ~55 *est.* | ~120–125 *est.* | M–L | low–medium |
 | 5 | per-panel lazy split of studio (needs a working split tool) | ~55 | ~85–95 initial *est.* | L | high |
@@ -83,7 +83,7 @@ How to read it:
 - **Stage 6 is the real decision.** It is the only step that gets within an order of magnitude of
   hand-written WAT for non-trivial apps. Native hosts benefit too, because they consume the same
   CommandBuffer. The cost is the Dioxus API: rsx, hooks, router, subsecond, and every example.
-  Tier-1 NVP1 patching maps directly onto a template table, and Tier-2 state onto the existing
+  Tier-1 `NVE_HOT_PATCH` patching maps directly onto a template table, and Tier-2 state onto the existing
   `signal_archive`.
 - **Hand-written-WAT size is reachable only for trivial apps.** For studio the floor is the app's
   own logic: workspace state, CRDT codec, virtual list and palette search.

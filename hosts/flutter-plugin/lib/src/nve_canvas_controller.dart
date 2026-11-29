@@ -152,7 +152,7 @@ class NveCanvasController extends ChangeNotifier {
     scheduleTick();
   }
 
-  /// Applies one `NVP1` hot patch; `true` (and a scheduled tick) when it changed the app.
+  /// Applies one `NVE_HOT_PATCH` hot patch; `true` (and a scheduled tick) when it changed the app.
   bool applyHotPatch(Uint8List patch) {
     if (!session.applyHotPatch(patch)) {
       return false;

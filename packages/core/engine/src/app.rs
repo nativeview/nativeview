@@ -127,7 +127,7 @@ pub trait NveApp: Sized + 'static {
         ValidatedEvents::EMPTY
     }
 
-    /// Applies a Tier-1 hot-reload patch, decoded from the `NVP1` bytes the host passed to
+    /// Applies a Tier-1 hot-reload patch, decoded from the `NVE_HOT_PATCH` bytes the host passed to
     /// `NveDevApi::apply_hot_patch`.
     fn apply_hot_patch(&mut self, _patch: &crate::HotPatchMsg) -> bool {
         false
@@ -335,7 +335,7 @@ macro_rules! export_nve_app {
 
             unsafe extern "C" fn __nve_apply_hot_patch(
                 handle: NveAppHandle,
-                patch_nvp1: NveBufferSlice,
+                patch: NveBufferSlice,
             ) -> u32 {
                 if handle.is_null() {
                     return 0;
@@ -343,8 +343,8 @@ macro_rules! export_nve_app {
                 $crate::app::ffi_catch_unwind("NveDevApi::apply_hot_patch", 0, || {
                     // SAFETY: Non-null `handle` is an exclusive live `$app_ty` created by `__nve_create`.
                     let app = unsafe { &mut *(handle as *mut $app_ty) };
-                    // SAFETY: Host guarantees `patch_nvp1` is readable for the duration of this call.
-                    let raw = unsafe { patch_nvp1.as_slice() };
+                    // SAFETY: Host guarantees `patch` is readable for the duration of this call.
+                    let raw = unsafe { patch.as_slice() };
                     let Ok(msg) = $crate::HotPatchMsg::from_bytes(raw)
                     else {
                         return 0;

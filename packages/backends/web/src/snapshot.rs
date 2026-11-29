@@ -1,7 +1,7 @@
 //! Reusable 0ms Web Instant Snapshot & State Restore primitive (`WebSnapshotPayload`,
-//! `WebSnapshotStore`, binary FFI length-prefixed `NVWS1` frame envelope, `NVB1` binary state
-//! envelope, `< 900` byte synchronous `<script data-nve-snapshot-boot>`, and build-time cold SSR
-//! shell HTML injection).
+//! `WebSnapshotStore`, UTF-16 length-prefixed `NVE_WEB_SNAPSHOT` frame envelope, `NVE_WEB_STATE`
+//! binary state envelope, `< 900` byte synchronous `<script data-nve-snapshot-boot>`, and
+//! build-time cold SSR shell HTML injection).
 //!
 //! Works identically in native unit tests ([`MemorySnapshotStorage`]) and browser `wasm32`
 //! ([`BrowserLocalStorage`] backed by `window.localStorage`).
@@ -17,10 +17,10 @@ use crate::event_replay::pre_hydration_replay_script_tag;
 use crate::ssr::SsrOutput;
 
 /// ASCII header magic for serialized 0ms frame snapshots in `localStorage`.
-pub const SNAPSHOT_ENVELOPE_MAGIC: &str = "NVWS1";
+pub const SNAPSHOT_ENVELOPE_MAGIC: &str = "NVE_WEB_SNAPSHOT";
 
 /// ASCII header magic for base64-framed binary app-state blobs.
-pub const STATE_ENVELOPE_MAGIC: &str = "NVB1";
+pub const STATE_ENVELOPE_MAGIC: &str = "NVE_WEB_STATE";
 
 /// Storage key prefix for cached frame snapshots (`nve:snap:<slug>:v<ver>`).
 pub const SNAPSHOT_KEY_PREFIX: &str = "nve:snap:";
@@ -50,17 +50,15 @@ pub const SNAPSHOT_BOOTSTRAP_MAX_BYTES: usize = 900;
 ///    pre-hydration clicks, shortcuts, and form inputs are preserved and replayed on WASM boot.
 pub const WEB_SHELL_SNAPSHOT_BOOT_SCRIPT_TAG: &str = concat!(
     "<script data-nve-snapshot-boot>",
-    "(()=>{try{let L=localStorage,D=document,a=D.getElementById('app'),",
+    "(()=>{try{let L=localStorage,D=document,Q=x=>D.querySelector(x),a=Q('#app'),",
     "q=new URL(location).searchParams,g=x=>q.get(x),",
     "p=(g('app')||'studio').toLowerCase(),v=p=='kitchen-sink'?2:4,",
-    "Z=`:${p}:v${v}`,k='nve:snap'+Z,s='nve:state'+Z,e,S;",
+    "Z=`:${p}:v`+v,k='nve:snap'+Z,s='nve:state'+Z,e,r,i,S;",
     "if(g('reset')==1)return delete L[k],delete L[s];",
-    "if(!a||['pair','ssr','sync','wt'].some(g))return;",
-    "let r=L[k],i=r?.indexOf('\\n');",
-    "if(!L[s]||i<6||!/^NVWS1\\|/.test(r))return;",
-    "let[u,,z,...n]=r.slice(6,i).split('|'),o=i+1,[H,B,C,M]=n.map(x=>r.slice(o,o+=+x));",
-    "if(u!=v||n.length-4||!M||o-r.length)return;",
-    "S=(t,c,h)=>{t='data-nve-'+t;e=D.querySelector(`[${t}]`)||D.head.appendChild(D.createElement('style'));",
+    "if(!a||!L[s]||['pair','ssr','sync','wt'].some(g)||!((i=(r=L[k])?.indexOf('\\n'))>0))return;",
+    "let[f,u,,z,...n]=r.slice(0,i).split('|'),o=i+1,[H,B,C,M]=n.map(x=>r.slice(o,o+=+x));",
+    "if(f!='NVE_WEB_SNAPSHOT'||u!=v||n.length-4||!M||o!=r.length)return;",
+    "S=(t,c,h)=>{t='data-nve-'+t;e=Q(`[${t}]`)||D.head.appendChild(D.createElement('style'));",
     "e.setAttribute(t,'');h&&(e.dataset.nveHashes=h);e.textContent=c};",
     "S('base',B);S('ssr',C,H);a.innerHTML=M;a.dataset.nveRestored=1;",
     "z&&(e=a.querySelectorAll('.nve-s'),z.replace(/(\\d+):(\\d+)/g,(_,j,y)=>e[j]&&(e[j].scrollTop=y)))",
@@ -86,23 +84,22 @@ pub fn snapshot_bootstrap_script_tag(
             "<script data-nve-snapshot-boot>",
             "(()=>{{try{{let L=localStorage,D=document,a=D.getElementById('{mount}'),",
             "q=new URL(location).searchParams,g=x=>q.get(x),",
-            "Z=':{slug}:v{ver}',k='nve:snap'+Z,s='nve:state'+Z;",
+            "Z=':{slug}:v{ver}',k='nve:snap'+Z,s='nve:state'+Z,e,r,i,S;",
             "if(g('reset')==1)return delete L[k],delete L[s];",
-            "if(!a||['pair','ssr','sync','wt'].some(g))return;",
-            "let r=L[k],i=r?.indexOf('\\n');",
-            "if(!L[s]||i<6||!/^NVWS1\\|/.test(r))return;",
-            "let[u,,z,...n]=r.slice(6,i).split('|'),o=i+1,[H,B,C,M]=n.map(x=>r.slice(o,o+=+x));",
-            "if(+u!={ver}||n.length-4||!M||o!=r.length)return;",
-            "let S=(t,c,h)=>{{t='data-nve-'+t;let e=D.querySelector('['+t+']')||D.head.appendChild(D.createElement('style'));",
+            "if(!a||!L[s]||['pair','ssr','sync','wt'].some(g)||!((i=(r=L[k])?.indexOf('\\n'))>0))return;",
+            "let[f,u,,z,...n]=r.slice(0,i).split('|'),o=i+1,[H,B,C,M]=n.map(x=>r.slice(o,o+=+x));",
+            "if(f!='{magic}'||u!='{ver}'||n.length-4||!M||o!=r.length)return;",
+            "S=(t,c,h)=>{{t='data-nve-'+t;e=D.querySelector(`[${{t}}]`)||D.head.appendChild(D.createElement('style'));",
             "e.setAttribute(t,'');h&&(e.dataset.nveHashes=h);e.textContent=c}};",
             "S('base',B);S('ssr',C,H);a.innerHTML=M;a.dataset.nveRestored=1;",
-            "if(z){{let V=a.querySelectorAll('.nve-s');z.replace(/(\\d+):(\\d+)/g,(_,j,y)=>V[j]&&(V[j].scrollTop=y))}}",
-            "}}catch{{}}}})();",
+            "z&&(e=a.querySelectorAll('.nve-s'),z.replace(/(\\d+):(\\d+)/g,(_,j,y)=>e[j]&&(e[j].scrollTop=y)))",
+            "}}catch{{}}}})()",
             "</script>"
         ),
         mount = mount,
         slug = slug,
         ver = schema_version,
+        magic = SNAPSHOT_ENVELOPE_MAGIC,
     )
 }
 
@@ -207,8 +204,8 @@ impl WebSnapshotPayload {
         }
     }
 
-    /// Encodes the payload into a compact, binary FFI UTF-16 length-prefixed `NVWS1` envelope:
-    /// `NVWS1|<ver>|<hash16>|<scrolls>|<hashes_u16>|<base_u16>|<style_u16>|<html_u16>\n<payload>`.
+    /// Encodes the payload into a compact, UTF-16 length-prefixed `NVE_WEB_SNAPSHOT` envelope:
+    /// `NVE_WEB_SNAPSHOT|<ver>|<hash16>|<scrolls>|<hashes_u16>|<base_u16>|<style_u16>|<html_u16>\n<payload>`.
     pub fn encode_envelope(&self) -> String {
         let hashes_csv = self.rule_hashes.join(",");
         let mut scrolls = String::new();
@@ -241,9 +238,9 @@ impl WebSnapshotPayload {
         out
     }
 
-    /// Strictly decodes an `NVWS1` envelope, rejecting schema mismatches, corruption, or truncation.
+    /// Strictly decodes an `NVE_WEB_SNAPSHOT` envelope, rejecting schema mismatches, corruption, or truncation.
     pub fn decode_envelope(raw: &str, expected_schema_version: u32) -> Option<Self> {
-        let rest = raw.strip_prefix("NVWS1|")?;
+        let rest = raw.strip_prefix(SNAPSHOT_ENVELOPE_MAGIC)?.strip_prefix('|')?;
         let nl = rest.find('\n')?;
         let header = &rest[..nl];
         let body = &rest[nl + 1..];
@@ -326,18 +323,18 @@ fn split_utf16_prefix(s: &str, count: usize) -> Option<(&str, &str)> {
     None
 }
 
-/// Encodes binary application state bytes into a versioned `NVB1`
+/// Encodes binary application state bytes into a versioned `NVE_WEB_STATE`
 /// base64 envelope suitable for UTF-16 `localStorage`.
 pub fn encode_state_envelope(schema_version: u32, bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(16 + (bytes.len().div_ceil(3) * 4));
+    let mut out = String::with_capacity(24 + (bytes.len().div_ceil(3) * 4));
     let _ = write!(&mut out, "{STATE_ENVELOPE_MAGIC}|{schema_version}|");
     BASE64_STANDARD.encode_string(bytes, &mut out);
     out
 }
 
-/// Decodes and validates a versioned `NVB1` binary state envelope.
+/// Decodes and validates a versioned `NVE_WEB_STATE` binary state envelope.
 pub fn decode_state_envelope(raw: &str, expected_schema_version: u32) -> Option<Vec<u8>> {
-    let rest = raw.strip_prefix("NVB1|")?;
+    let rest = raw.strip_prefix(STATE_ENVELOPE_MAGIC)?.strip_prefix('|')?;
     let (ver_s, b64) = rest.split_once('|')?;
     let ver: u32 = ver_s.parse().ok()?;
     if ver != expected_schema_version {
@@ -542,7 +539,7 @@ impl<S: SnapshotStorage> WebSnapshotStore<S> {
         WebSnapshotPayload::decode_envelope(&raw, self.schema_version)
     }
 
-    /// Persists binary application state bytes wrapped in a versioned `NVB1` base64 envelope.
+    /// Persists binary application state bytes wrapped in a versioned `NVE_WEB_STATE` base64 envelope.
     pub fn save_state(&mut self, state_bytes: &[u8]) -> Result<usize, SnapshotError> {
         let encoded = encode_state_envelope(self.schema_version, state_bytes);
         if encoded.len() > self.max_state_bytes {

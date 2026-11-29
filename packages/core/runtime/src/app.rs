@@ -249,7 +249,7 @@ impl RuntimeApp for CAbiAppAdapter {
 
     fn apply_hot_patch(&mut self, patch: &HotPatchMsg) -> Result<bool, CapabilityUnsupported> {
         let dev = self.dev_api.ok_or(CapabilityUnsupported)?;
-        // A patch over the `NVP1` wire limits cannot cross the C ABI at all.
+        // A patch over the `NVE_HOT_PATCH` wire limits cannot cross the C ABI at all.
         self.patch_scratch = patch.to_bytes().map_err(|_| CapabilityUnsupported)?;
         let slice = NveBufferSlice::from_slice(&self.patch_scratch);
         // SAFETY: `self.handle` is live and `slice` points into `self.patch_scratch`.

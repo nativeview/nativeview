@@ -252,7 +252,7 @@ void test_app_hooks_without_app() {
   CHECK(session.restore_state(kBlobBytes) == NVE_RUNTIME_UNSUPPORTED);
   CHECK(session.restore_state({}) == NVE_RUNTIME_UNSUPPORTED);
 
-  // NVP1 framing is validated before the app capability.
+  // NVE_HOT_PATCH framing is validated before the app capability.
   CHECK(session.apply_hot_patch(kBlobBytes, &changed) == NVE_RUNTIME_INVALID_ARG);
   CHECK(session.apply_hot_patch({}) == NVE_RUNTIME_INVALID_ARG);
   CHECK(!session.last_error().empty());

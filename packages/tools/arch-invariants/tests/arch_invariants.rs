@@ -488,19 +488,13 @@ fn table_hygiene_platform_purity_and_codegen_53bit() {
     );
 }
 
-/// Enforces [INV:no-legacy-acronyms] (zero-tolerance for retired acronyms; shrink-only ratchet for remaining).
+/// Enforces [INV:no-legacy-acronyms] at hard zero tolerance across all tracked files outside `DOC_EXCLUDES`.
 #[test]
-fn no_banned_legacy_4_letter_acronyms_ratchet() {
+fn no_banned_legacy_4_letter_acronyms() {
     let idx = repo_index();
     assert_no_violations(
-        "Zero retired legacy 4-letter format acronyms (NVT1/NVD1/NVC1/NVERELOC/NVE_MET1/NVH1/NVW1/NK1/NVE1/NWS1/NVN1/NVS2/NVNP/NVNC/NVK2/NKCM) outside DOC_EXCLUDES",
+        "Zero retired legacy 4-letter format acronyms (NVT1/NVD1/NVC1/NVERELOC/NVE_MET1/NVH1/NVW1/NK1/NVE1/NWS1/NVN1/NVS2/NVNP/NVNC/NVK2/NKCM/NVWS1/NVB1/NVP1) outside DOC_EXCLUDES",
         &purity::check_retired_zero_tolerance_acronyms(idx),
-    );
-    assert_staged_ratchet(
-        Stage::Post1B1D,
-        "Zero remaining banned legacy 4-letter format acronyms outside DOC_EXCLUDES",
-        116,
-        &purity::check_banned_4_letter_acronyms(idx),
     );
 }
 
@@ -567,7 +561,7 @@ fn spec_invariant_ids_have_mechanical_guards() {
     assert_staged_ratchet(
         Stage::Post1B1D,
         "Spec invariants backed by a staged ratchet instead of zero-tolerance Enforced",
-        3,
+        2,
         &ratcheted_violations,
     );
 }

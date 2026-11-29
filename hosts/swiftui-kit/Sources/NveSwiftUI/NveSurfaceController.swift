@@ -253,8 +253,8 @@ public final class NveSurfaceController: ObservableObject {
     }
 
     @discardableResult
-    public func applyHotPatch(_ patchNvp1: Data) -> Bool {
-        let changed = (try? session.applyHotPatch(patchNvp1)) ?? false
+    public func applyHotPatch(_ patch: Data) -> Bool {
+        let changed = (try? session.applyHotPatch(patch)) ?? false
         pump()
         return changed
     }

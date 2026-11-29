@@ -152,8 +152,8 @@ final class NveRuntimeHostTests: XCTestCase {
         XCTAssertEqual(try session.snapshotState(), Data([1, 2, 3]))
         try session.restoreState(Data([9, 8]))
         XCTAssertEqual(m.restored, [9, 8])
-        XCTAssertTrue(try session.applyHotPatch(Data([0x4E, 0x56, 0x50, 0x31])))
-        XCTAssertEqual(m.patches, [4])
+        XCTAssertTrue(try session.applyHotPatch(Data("NVE_HOT_PATCH\0\0\0".utf8)))
+        XCTAssertEqual(m.patches, [16])
         let flatUrl: [UInt8] = [0, 0, 0, 0, 3, 0, 0, 0, 0x61, 0x2E, 0x62, 0]
         m.resources[5] = flatUrl
         m.resourceKinds[5] = 0x1234
