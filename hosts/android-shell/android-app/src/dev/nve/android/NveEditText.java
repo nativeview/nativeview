@@ -5,6 +5,7 @@ import android.text.Editable;
 import android.text.SpanWatcher;
 import android.text.Spannable;
 import android.text.Spanned;
+import android.text.TextWatcher;
 import android.view.inputmethod.BaseInputConnection;
 import android.widget.EditText;
 
@@ -38,18 +39,26 @@ final class NveEditText extends EditText {
             composingWatcher.reset(current);
             current.setSpan(composingWatcher, 0, current.length(), Spanned.SPAN_INCLUSIVE_INCLUSIVE);
         }
+        addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+
+            @Override
+            public void afterTextChanged(Editable e) {
+                if (batchDepth > 0) {
+                    if (!NveViewStyle.hasActiveComposingSpan(e)) pendingCommit = true;
+                    return;
+                }
+                if (!NveViewStyle.hasActiveComposingSpan(e)) notifyCommitReady();
+            }
+        });
     }
 
     void setOnCommitReady(Runnable onCommitReady) {
         this.onCommitReady = onCommitReady;
-    }
-
-    boolean isInBatchEdit() {
-        return batchDepth > 0;
-    }
-
-    void markPendingCommit() {
-        pendingCommit = true;
     }
 
     void clearPendingCommit() {

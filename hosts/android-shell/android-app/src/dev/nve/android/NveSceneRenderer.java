@@ -2,7 +2,6 @@ package dev.nve.android;
 
 import android.content.Context;
 import android.text.Editable;
-import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -387,24 +386,6 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         edit.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         edit.setOnCommitReady(() -> {
             if (!reconciling) commitInputEdit(id, edit, surface, false);
-        });
-        edit.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-
-            @Override
-            public void onTextChanged(CharSequence s, int start, int before, int count) {}
-
-            @Override
-            public void afterTextChanged(Editable e) {
-                if (reconciling) return;
-                if (edit.isInBatchEdit()) {
-                    if (!NveViewStyle.hasActiveComposingSpan(e)) edit.markPendingCommit();
-                    return;
-                }
-                if (NveViewStyle.hasActiveComposingSpan(e)) return;
-                commitInputEdit(id, edit, surface, false);
-            }
         });
         edit.setOnEditorActionListener((v, actionId, event) -> {
             if (reconciling || !isSubmit(actionId, event)) return false;
