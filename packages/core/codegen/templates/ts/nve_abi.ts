@@ -2,7 +2,7 @@
 // NVE Core + runtime scene ABI constants; every 64-bit value is a `Key64` of exact `u32` halves.
 
 import { Key64 } from '../key64.ts';
-import type { SceneLayout } from '../scene_reader.ts';
+import type { SceneLayout } from '../scene_layout.ts';
 
 export const NVE_CORE_ABI_SCHEMA_HASH = new Key64({{ m.core_hash.lo_hex() }}, {{ m.core_hash.hi_hex() }});
 export const NVE_RUNTIME_SCHEMA_HASH = new Key64({{ rt.hash.lo_hex() }}, {{ rt.hash.hi_hex() }});

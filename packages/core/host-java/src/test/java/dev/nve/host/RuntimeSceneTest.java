@@ -57,15 +57,15 @@ final class RuntimeSceneTest {
                 .command(webKey, (3 << 24) | 2, 1, urlBytes)
                 .command(webKey, (3 << 24) | 2, 2, new byte[0]);
         final SceneReader s = b.attach(new SceneReader());
-        c.eq(s.commandCount(), 2, "command count");
-        c.eq(s.commandBytesLen(), urlBytes.length, "command bytes len");
-        c.that(s.commandTableKey(0).equals(webKey), "command 0 table key");
-        c.eq(s.commandNodeId(0), (3 << 24) | 2, "command 0 node");
-        c.eq(s.commandOp(0), 1, "command 0 op");
-        c.that("https://nve.dev".equals(new String(s.commandPayload(0), java.nio.charset.StandardCharsets.UTF_8)),
+        c.eq(s.commands().count(), 2, "command count");
+        c.eq(s.commands().bytesLen(), urlBytes.length, "command bytes len");
+        c.that(s.commands().tableKey(0).equals(webKey), "command 0 table key");
+        c.eq(s.commands().nodeId(0), (3 << 24) | 2, "command 0 node");
+        c.eq(s.commands().op(0), 1, "command 0 op");
+        c.that("https://nve.dev".equals(new String(s.commands().payload(0), java.nio.charset.StandardCharsets.UTF_8)),
                 "command 0 payload");
-        c.eq(s.commandPayload(1).length, 0, "command 1 empty payload");
-        c.throwsA(IndexOutOfBoundsException.class, () -> s.commandOp(2), "command oob");
+        c.eq(s.commands().payload(1).length, 0, "command 1 empty payload");
+        c.throwsA(IndexOutOfBoundsException.class, () -> s.commands().op(2), "command oob");
 
         // Malformed command slabs rejected at attach.
         c.that(reject(c, b, (h, sl) -> sl[S_COMMANDS] = null, "null commands slab")
@@ -86,32 +86,32 @@ final class RuntimeSceneTest {
                 | dev.nve.host.generated.NveRuntimeAbi.OVERLAY_FLAG_CLOSE_ON_ESCAPE;
         final PackedSceneBuilder b = builder().overlay(2, 40f, 50f, 200f, 120f, flags, 2, 0xC8030201, 1);
         final SceneReader s = b.attach(new SceneReader());
-        c.eq(s.overlayCount(), 1, "overlay count");
-        c.eq(s.overlayNodeId(0), child(b), "overlay node id");
-        c.that(s.overlayX(0) == 40f, "overlay x");
-        c.that(s.overlayY(0) == 50f, "overlay y");
-        c.that(s.overlayWidth(0) == 200f, "overlay width");
-        c.that(s.overlayHeight(0) == 120f, "overlay height");
-        c.eq(s.overlayFlags(0), flags, "overlay flags");
-        c.eq(s.overlayLayer(0), 2, "overlay layer");
-        c.that(s.overlayCloseOnEscape(0), "overlay close on escape");
-        c.eq(s.overlayBackdropColor(0), 0xC8030201, "overlay backdrop color roundtrip");
-        c.eq(s.overlayAnchorNodeId(0), s.nodeId(1), "overlay anchor node id");
+        c.eq(s.overlays().count(), 1, "overlay count");
+        c.eq(s.overlays().nodeId(0), child(b), "overlay node id");
+        c.that(s.overlays().x(0) == 40f, "overlay x");
+        c.that(s.overlays().y(0) == 50f, "overlay y");
+        c.that(s.overlays().width(0) == 200f, "overlay width");
+        c.that(s.overlays().height(0) == 120f, "overlay height");
+        c.eq(s.overlays().flags(0), flags, "overlay flags");
+        c.eq(s.overlays().layer(0), 2, "overlay layer");
+        c.that(s.overlays().closeOnEscape(0), "overlay close on escape");
+        c.eq(s.overlays().backdropColor(0), 0xC8030201, "overlay backdrop color roundtrip");
+        c.eq(s.overlays().anchorNodeId(0), s.nodeId(1), "overlay anchor node id");
         c.that(reject(c, b, (h, sl) -> sl[S_OVERLAYS].putInt(
                 dev.nve.host.generated.NveRuntimeAbi.OVERLAY_ITEM_OFFSET_ANCHOR_NODE_ID, (3 << 24) | 3), "dead anchor")
                 == SceneException.Kind.INVALID_OVERLAY, "dead anchor kind");
         c.that(reject(c, b, (h, sl) -> sl[S_OVERLAYS].putInt(
                 dev.nve.host.generated.NveRuntimeAbi.OVERLAY_ITEM_OFFSET_ANCHOR_NODE_ID, 0x7FFF), "anchor out of range")
                 == SceneException.Kind.INVALID_OVERLAY, "anchor out of range kind");
-        c.eq(s.topLayerState(child(b)), dev.nve.host.generated.NveRuntimeAbi.TOP_LAYER_STATE_HOISTED,
+        c.eq(s.overlays().topLayerState(child(b)), dev.nve.host.generated.NveRuntimeAbi.TOP_LAYER_STATE_HOISTED,
                 "hoisted overlay root");
-        c.eq(s.topLayerState(s.nodeId(1)), dev.nve.host.generated.NveRuntimeAbi.TOP_LAYER_STATE_NONE,
+        c.eq(s.overlays().topLayerState(s.nodeId(1)), dev.nve.host.generated.NveRuntimeAbi.TOP_LAYER_STATE_NONE,
                 "root not a top-layer root");
-        c.eq(s.topLayerState(child(b) + (1 << 24)), dev.nve.host.generated.NveRuntimeAbi.TOP_LAYER_STATE_NONE,
+        c.eq(s.overlays().topLayerState(child(b) + (1 << 24)), dev.nve.host.generated.NveRuntimeAbi.TOP_LAYER_STATE_NONE,
                 "stale generation reads NONE");
-        c.eq(s.topLayerState(0x7FFF), dev.nve.host.generated.NveRuntimeAbi.TOP_LAYER_STATE_NONE, "out of range");
+        c.eq(s.overlays().topLayerState(0x7FFF), dev.nve.host.generated.NveRuntimeAbi.TOP_LAYER_STATE_NONE, "out of range");
         final SceneReader hidden = builder().hiddenOverlay(2).attach(new SceneReader());
-        c.eq(hidden.topLayerState(child(b)), dev.nve.host.generated.NveRuntimeAbi.TOP_LAYER_STATE_HIDDEN,
+        c.eq(hidden.overlays().topLayerState(child(b)), dev.nve.host.generated.NveRuntimeAbi.TOP_LAYER_STATE_HIDDEN,
                 "hidden overlay root");
         c.that(reject(c, b, (h, sl) -> sl[S_TOP_LAYER_STATES] = null, "null top-layer states")
                 == SceneException.Kind.MISSING_SLAB, "null top-layer states kind");
@@ -125,9 +125,9 @@ final class RuntimeSceneTest {
                 dev.nve.host.generated.NveRuntimeAbi.OVERLAY_ITEM_OFFSET_FLAGS,
                 (short) (dev.nve.host.generated.NveRuntimeAbi.OVERLAY_FLAG_MASK + 1)), "unknown overlay flag")
                 == SceneException.Kind.INVALID_OVERLAY, "unknown overlay flag kind");
-        c.eq(s.findOverlayIndex(child(b)), 0, "findOverlayIndex hit");
-        c.eq(s.findOverlayIndex(0xDEAD), -1, "findOverlayIndex miss");
-        c.throwsA(IndexOutOfBoundsException.class, () -> s.overlayLayer(1), "overlay oob");
+        c.eq(s.overlays().find(child(b)), 0, "findOverlayIndex hit");
+        c.eq(s.overlays().find(0xDEAD), -1, "findOverlayIndex miss");
+        c.throwsA(IndexOutOfBoundsException.class, () -> s.overlays().layer(1), "overlay oob");
 
         c.that(reject(c, b, (h, sl) -> sl[S_OVERLAYS] = null, "null overlays slab")
                 == SceneException.Kind.MISSING_SLAB, "null overlays kind");
@@ -432,7 +432,9 @@ final class RuntimeSceneTest {
     static void steadyState(Check c) {
         if (!Alloc.supported()) return;
         final SceneReader s = new SceneReader();
-        final PackedSceneBuilder b = builder().moved(3).scroll(1, 0f, 2f);
+        final PackedSceneBuilder b = builder().moved(3).scroll(1, 0f, 2f).overlay(2, 0f, 0f, 10f, 10f,
+                dev.nve.host.generated.NveRuntimeAbi.OVERLAY_FLAG_LIGHT_DISMISS
+                        | dev.nve.host.generated.NveRuntimeAbi.OVERLAY_FLAG_CLOSE_ON_ESCAPE, 0, 0, 1);
         final long[] h = b.header();
         final ByteBuffer[] slabs = b.slabs();
         s.attach(h, slabs);
@@ -447,10 +449,13 @@ final class RuntimeSceneTest {
                             + Float.floatToRawIntBits(s.scrollY(s.nodeId(i)));
                 }
                 for (int m = 0; m < s.movedCount(); m++) sink[0] += s.movedIndex(m);
+                final OverlaySlab o = s.overlays();
+                sink[0] += o.topLayerState(child(b)) + o.topLayerRootOf(child(b));
                 s.detach();
+                sink[0] += o.pressOutcome(50f, 50f, 0) + o.pressTarget() + o.topmostCloseRequestTarget() + o.topmostModal();
             }
         });
-        c.eq(bytes, 0, "steady-state packed attach + O(1) reads + detach allocate nothing");
+        c.eq(bytes, 0, "steady-state packed attach + O(1) reads + overlay policy + detach allocate nothing");
     }
 }
 

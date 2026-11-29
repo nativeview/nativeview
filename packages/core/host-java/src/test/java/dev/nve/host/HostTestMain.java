@@ -10,6 +10,7 @@ public final class HostTestMain {
         BinCodecTest.run(c);
         TableSceneTest.run(c);
         RuntimeSceneTest.run(c);
+        OverlaySlabTest.run(c);
         EventRingTest.run(c);
         GeneratedTest.run(c);
         HostTextTest.run(c);

@@ -4,6 +4,7 @@
  * Node's type stripping and by any bundler.
  */
 export * from './bin_codec.ts';
+export * from './command_slab.ts';
 export * from './direct_hybrid.ts';
 export * from './event_batch.ts';
 export * from './generated/nve_abi.generated.ts';
@@ -11,6 +12,8 @@ export * from './generated/nve_tables.generated.ts';
 export * from './hybrid_runtime.ts';
 export * from './js_value.ts';
 export * from './key64.ts';
+export * from './overlay_slab.ts';
+export * from './scene_layout.ts';
 export * from './scene_reader.ts';
 export * from './table_reader.ts';
 export * from './utf8.ts';
