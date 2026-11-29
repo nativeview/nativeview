@@ -1,13 +1,16 @@
 //! Pure, zero-allocation focusability, modal-overlay, and subtree query helpers over `&NodeStore`.
 
 use nve_abi::NodeId;
-use nve_store::{NodeStore, NveTable, TableStorage};
+use nve_store::NodeStore;
+pub use nve_tables::semantics::{
+    is_open_modal, is_subtree_closed_overlay, is_within_subtree, topmost_open_modal,
+};
 use nve_tables::tables::{
     is_node_display_none, is_subtree_display_none, Accessibility, AriaRole, InputKind, Interaction,
-    Link, Overlay, OverlayFlags, OverlayLayer, TextInput,
+    Link, Overlay, OverlayFlags, TextInput,
 };
 
-pub(crate) const MAX_TREE_DEPTH: usize = 256;
+pub(crate) const MAX_TREE_DEPTH: usize = nve_tables::semantics::MAX_SEMANTIC_TREE_DEPTH;
 
 /// Returns `true` when `id` is a live editable text-entry control (`TextInput` with non-hidden kind).
 #[inline]
@@ -16,25 +19,6 @@ pub fn is_text_entry_node(store: &NodeStore, id: NodeId) -> bool {
         && store
             .try_row::<TextInput>(id)
             .is_some_and(|t| t.input_kind() != InputKind::Hidden)
-}
-
-/// Returns `true` when `id` or any ancestor owns a closed [`Overlay`] row.
-#[inline]
-pub fn is_subtree_closed_overlay(store: &NodeStore, id: NodeId) -> bool {
-    let mut cur = Some(id);
-    for _ in 0..MAX_TREE_DEPTH {
-        let Some(nid) = cur else {
-            break;
-        };
-        if store
-            .try_row::<Overlay>(nid)
-            .is_some_and(|ov| !ov.options().contains(OverlayFlags::OPEN))
-        {
-            return true;
-        }
-        cur = store.parent(nid).filter(|&p| p != nid);
-    }
-    false
 }
 
 /// Returns `true` when `id` or any ancestor has `Interaction::disabled == true`.
@@ -94,72 +78,6 @@ pub fn is_composite_aria_group(store: &NodeStore, id: NodeId) -> bool {
                     | AriaRole::Grid
             )
         })
-}
-
-/// Returns `true` when `node` equals `ancestor` or descends from `ancestor`.
-#[inline]
-pub fn is_within_subtree(store: &NodeStore, node: NodeId, ancestor: NodeId) -> bool {
-    let mut cur = Some(node);
-    for _ in 0..MAX_TREE_DEPTH {
-        let Some(nid) = cur else {
-            break;
-        };
-        if nid == ancestor {
-            return true;
-        }
-        cur = store.parent(nid).filter(|&p| p != nid);
-    }
-    false
-}
-
-/// Returns `true` when `id` is a live, visible, connected, currently-open modal [`Overlay`].
-#[inline]
-pub(crate) fn is_open_modal(store: &NodeStore, id: NodeId) -> bool {
-    !id.is_null()
-        && store.is_live(id)
-        && store
-            .try_row::<Overlay>(id)
-            .is_some_and(|ov| ov.layer() == OverlayLayer::Modal && ov.options().contains(OverlayFlags::OPEN))
-        && !is_subtree_display_none(store, id)
-        && is_within_subtree(store, id, NodeId::ROOT)
-}
-
-/// Finds the topmost open modal [`Overlay`] node in deterministic document order (zero allocs).
-pub fn topmost_open_modal(store: &NodeStore, dfs_scratch: &mut Vec<NodeId>) -> Option<NodeId> {
-    let TableStorage {
-        owners, row_count, ..
-    } = store.table_storage(Overlay::slot())?;
-    let mut first_modal: Option<NodeId> = None;
-    let mut open_modal_count = 0usize;
-    for &nid in owners.iter().take(row_count) {
-        if is_open_modal(store, nid) {
-            first_modal = Some(nid);
-            open_modal_count += 1;
-        }
-    }
-    if open_modal_count <= 1 {
-        return first_modal;
-    }
-    // Multiple open modals: pick the last one in document pre-order. Top-down DFS checks each
-    // node in O(1) via `is_node_display_none` (which also prunes closed non-modal overlays).
-    dfs_scratch.clear();
-    dfs_scratch.push(NodeId::ROOT);
-    let mut last_modal = first_modal;
-    while let Some(cur) = dfs_scratch.pop() {
-        if !store.is_live(cur) || is_node_display_none(store, cur) {
-            continue;
-        }
-        if store
-            .try_row::<Overlay>(cur)
-            .is_some_and(|ov| ov.layer() == OverlayLayer::Modal && ov.options().contains(OverlayFlags::OPEN))
-        {
-            last_modal = Some(cur);
-        }
-        for &child in store.children(cur).iter().rev() {
-            dfs_scratch.push(child);
-        }
-    }
-    last_modal
 }
 
 /// Finds the first focusable node inside `root`'s subtree matching `predicate` in document pre-order.

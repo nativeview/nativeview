@@ -28,7 +28,7 @@ pub use placement::{
     compute_decode_bucket, compute_image_placement, compute_image_placement_scaled,
     compute_scaled_dimensions, quantize_decode_bucket, ImageDrawPlacement,
 };
-pub use png::{decode_png, decode_png_scaled, encode_rgb_png, peek_png_dimensions};
+pub use png::{decode_png, decode_png_scaled, encode_rgb_png, encode_rgba_png, peek_png_dimensions};
 
 /// Default maximum number of decoded images retained in [`ImageCache`].
 pub const DEFAULT_MAX_CACHE_ENTRIES: usize = 256;

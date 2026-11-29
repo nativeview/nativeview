@@ -216,3 +216,88 @@ fn transforms_gradients_patch_views_and_row_patches_allocate_zero_bytes() {
         "steady-state nve-tables hot paths (transforms, gradients, patch views, flat resources, typed RowPatch tx) must allocate 0 bytes"
     );
 }
+
+#[test]
+fn visit_by_role_2000_nodes_with_aria_labelledby_allocates_zero_bytes() {
+    use core::ops::ControlFlow;
+    use nve_tables::semantics::SemanticScratch;
+    use nve_tables::semantics_query::{RoleQuery, SemanticTree, TextMatch};
+    use nve_tables::tables::{
+        Accessibility, AriaRelations, AriaRole, DebugId, Display, TextContent,
+    };
+
+    register_core_tables();
+
+    // Positive control probe: prove CountingAlloc catches real heap allocations.
+    let (probe_allocs, _) = measure_allocs(|| black_box(vec![42u8; 64]));
+    assert!(
+        probe_allocs >= 1,
+        "CountingAlloc positive control probe must record real allocations"
+    );
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let target_btn = {
+        let mut tx = store.tx();
+        let mut children = Vec::with_capacity(2_000);
+        let mut target = NodeId::NULL;
+        for i in 0..2_000usize {
+            let n = tx.create();
+            if i % 10 == 0 {
+                // Hidden label source node referenced by the following button's `aria-labelledby`.
+                tx.edit::<DebugId>(n).id(&format!("lbl-{i}"));
+                tx.edit::<LayoutTable>(n).display(Display::None);
+                tx.edit::<TextContent>(n).text(&format!("Action Label {i}"));
+            } else if i % 10 == 1 {
+                let lbl_ref = format!("lbl-{}", i - 1);
+                tx.edit::<Accessibility>(n)
+                    .role(Some(AriaRole::Button))
+                    .relations(Some(AriaRelations {
+                        labelled_by: lbl_ref,
+                        ..Default::default()
+                    }));
+                if i == 1_991 {
+                    target = n;
+                }
+            } else {
+                tx.edit::<TextContent>(n).text("Filler text");
+            }
+            children.push(n);
+        }
+        tx.set_children(NodeId::ROOT, &children);
+        tx.commit_into(&mut changes);
+        target
+    };
+    assert!(!target_btn.is_null());
+
+    // Warm SemanticScratch once (steady-state contract).
+    let mut scratch = SemanticScratch::new();
+    let query = RoleQuery::new(AriaRole::Button).name(TextMatch::Exact("Action Label 1990"));
+    let mut warmed = None;
+    SemanticTree::new(&store).visit_by_role(query, &mut scratch, |id| {
+        warmed = Some(id);
+        ControlFlow::Break(())
+    });
+    assert_eq!(warmed, Some(target_btn));
+
+    let (allocs, matched) = measure_allocs(|| {
+        let mut found = None;
+        for _ in 0..8 {
+            found = None;
+            SemanticTree::new(black_box(&store)).visit_by_role(
+                black_box(query),
+                &mut scratch,
+                |id| {
+                    found = Some(id);
+                    ControlFlow::Break(())
+                },
+            );
+        }
+        found
+    });
+    assert_eq!(matched, Some(target_btn));
+    assert_eq!(
+        allocs, 0,
+        "steady-state visit_by_role over 2,000 nodes with aria-labelledby must allocate 0 bytes"
+    );
+}

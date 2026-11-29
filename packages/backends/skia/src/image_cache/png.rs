@@ -13,7 +13,7 @@ use std::io::Read;
 use flate2::bufread::ZlibDecoder;
 
 use super::placement::compute_scaled_dimensions;
-pub use super::png_chunks::{encode_rgb_png, peek_png_dimensions};
+pub use super::png_chunks::{encode_rgb_png, encode_rgba_png, peek_png_dimensions};
 pub(crate) use super::png_chunks::PngHeader;
 use super::png_chunks::{parse_png_chunks, IdatChunkReader};
 use super::png_rows::{

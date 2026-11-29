@@ -1,5 +1,5 @@
 //! Zero-copy RFC 2083 PNG chunk parser, CRC32 validator, header peek, `IDAT` `BufRead` stream,
-//! and minimal 24-bit RGB PNG encoder.
+//! and minimal 8-bit RGB / RGBA PNG encoders.
 
 use std::io::{self, BufRead, Read, Write};
 
@@ -62,26 +62,42 @@ pub fn peek_png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
 
 /// Encodes a tight 24-bit RGB buffer (`width * height * 3` bytes) into a standard RFC 2083 PNG.
 pub fn encode_rgb_png(width: u32, height: u32, rgb: &[u8]) -> io::Result<Vec<u8>> {
+    encode_png(width, height, 3, 2, rgb)
+}
+
+/// Encodes a tight 32-bit straight-alpha RGBA buffer (`width * height * 4` bytes) into a standard
+/// RFC 2083 PNG (color type 6, 8-bit truecolor + alpha).
+pub fn encode_rgba_png(width: u32, height: u32, rgba: &[u8]) -> io::Result<Vec<u8>> {
+    encode_png(width, height, 4, 6, rgba)
+}
+
+fn encode_png(
+    width: u32,
+    height: u32,
+    channels: usize,
+    color_type: u8,
+    raw: &[u8],
+) -> io::Result<Vec<u8>> {
     let expected = (width as usize)
         .checked_mul(height as usize)
-        .and_then(|px| px.checked_mul(3))
+        .and_then(|px| px.checked_mul(channels))
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "PNG dimensions overflow"))?;
-    if width == 0 || height == 0 || rgb.len() != expected {
+    if width == 0 || height == 0 || raw.len() != expected {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             format!(
-                "invalid RGB buffer length {} for {}x{} PNG",
-                rgb.len(),
+                "invalid {channels}-channel buffer length {} for {}x{} PNG",
+                raw.len(),
                 width,
                 height
             ),
         ));
     }
-    let stride = (width as usize) * 3;
+    let stride = (width as usize) * channels;
     let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
     for y in 0..height as usize {
         encoder.write_all(&[0u8])?;
-        encoder.write_all(&rgb[y * stride..(y + 1) * stride])?;
+        encoder.write_all(&raw[y * stride..(y + 1) * stride])?;
     }
     let idat = encoder.finish()?;
 
@@ -100,7 +116,7 @@ pub fn encode_rgb_png(width: u32, height: u32, rgb: &[u8]) -> io::Result<Vec<u8>
     ihdr[0..4].copy_from_slice(&width.to_be_bytes());
     ihdr[4..8].copy_from_slice(&height.to_be_bytes());
     ihdr[8] = 8; // bit depth
-    ihdr[9] = 2; // truecolor RGB
+    ihdr[9] = color_type;
     push_chunk(&mut out, b"IHDR", &ihdr);
     push_chunk(&mut out, b"IDAT", &idat);
     push_chunk(&mut out, b"IEND", &[]);

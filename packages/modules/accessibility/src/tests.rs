@@ -142,6 +142,174 @@ fn all_48_aria_roles_map_exhaustively_and_deterministically() {
 }
 
 #[test]
+fn role_parity_matrix_matches_nve_tables_semantics_across_all_49_roles_and_implicit_tables() {
+    use nve_tables::semantics::{ResolvedRole, resolve_node_role as canonical_resolve_role};
+
+    let all_aria_roles = [
+        AriaRole::Button,
+        AriaRole::Link,
+        AriaRole::Heading,
+        AriaRole::Text,
+        AriaRole::Image,
+        AriaRole::TextBox,
+        AriaRole::SearchBox,
+        AriaRole::ScrollArea,
+        AriaRole::Checkbox,
+        AriaRole::Switch,
+        AriaRole::Radio,
+        AriaRole::Slider,
+        AriaRole::Tab,
+        AriaRole::TabList,
+        AriaRole::TabPanel,
+        AriaRole::Dialog,
+        AriaRole::AlertDialog,
+        AriaRole::Alert,
+        AriaRole::Status,
+        AriaRole::Tooltip,
+        AriaRole::Navigation,
+        AriaRole::Main,
+        AriaRole::Article,
+        AriaRole::Complementary,
+        AriaRole::Banner,
+        AriaRole::ContentInfo,
+        AriaRole::Form,
+        AriaRole::Region,
+        AriaRole::Group,
+        AriaRole::List,
+        AriaRole::ListItem,
+        AriaRole::ListBox,
+        AriaRole::Option,
+        AriaRole::Menu,
+        AriaRole::MenuItem,
+        AriaRole::Separator,
+        AriaRole::Presentation,
+        AriaRole::Table,
+        AriaRole::Row,
+        AriaRole::Cell,
+        AriaRole::ColumnHeader,
+        AriaRole::RowHeader,
+        AriaRole::Code,
+        AriaRole::CodeBlock,
+        AriaRole::ProgressBar,
+        AriaRole::ComboBox,
+        AriaRole::Grid,
+        AriaRole::GridCell,
+        AriaRole::RadioGroup,
+    ];
+    assert_eq!(all_aria_roles.len(), 49);
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut nodes: Vec<NodeId> = Vec::new();
+    {
+        let mut tx = store.tx();
+        for &role in &all_aria_roles {
+            let n = tx.create();
+            tx.edit::<Accessibility>(n).role(Some(role));
+            nodes.push(n);
+        }
+        // All 10 `TextInput` `InputKind`s + multiline + secure + secure-with-Presentation.
+        for kind in [
+            InputKind::Text,
+            InputKind::Hidden,
+            InputKind::Email,
+            InputKind::Password,
+            InputKind::Tel,
+            InputKind::Url,
+            InputKind::Number,
+            InputKind::Search,
+            InputKind::Date,
+            InputKind::Time,
+        ] {
+            let n = tx.create();
+            tx.edit::<TextInput>(n).input_kind(kind);
+            nodes.push(n);
+        }
+        let multi = tx.create();
+        tx.edit::<TextInput>(multi).multiline(true);
+        tx.edit::<Accessibility>(multi)
+            .role(Some(AriaRole::TextBox));
+        nodes.push(multi);
+
+        let sec_pres = tx.create();
+        tx.edit::<TextInput>(sec_pres).secure(true);
+        tx.edit::<Accessibility>(sec_pres)
+            .role(Some(AriaRole::Presentation));
+        nodes.push(sec_pres);
+
+        // Implicit tables: Link, Image, Scroll, TextContent, Paragraph (with inline Link), pressable Interaction, generic.
+        let link = tx.create();
+        tx.edit::<Link>(link).href("https://example.com");
+        nodes.push(link);
+
+        let img = tx.create();
+        tx.edit::<Image>(img).alt("alt");
+        nodes.push(img);
+
+        let scroll = tx.create();
+        tx.edit::<Scroll>(scroll);
+        nodes.push(scroll);
+
+        let txt = tx.create();
+        tx.edit::<TextContent>(txt).text("plain");
+        nodes.push(txt);
+
+        let para = tx.create();
+        tx.edit::<TextContent>(para).text("prefix ");
+        let inline_link = tx.create();
+        tx.edit::<Layout>(inline_link).display(Display::Inline);
+        tx.edit::<Link>(inline_link).href("https://example.com");
+        tx.edit::<TextContent>(inline_link).text("click");
+        tx.set_children(para, &[inline_link]);
+        nodes.push(para);
+
+        let press = tx.create();
+        tx.edit::<Interaction>(press)
+            .listen(InteractionEvent::Press);
+        nodes.push(press);
+
+        // Focusable `Presentation` conflict (WAI-ARIA 1.2 §5.2.8.1) vs non-focusable `Presentation`.
+        let focusable_pres = tx.create();
+        tx.edit::<Accessibility>(focusable_pres)
+            .role(Some(AriaRole::Presentation));
+        tx.edit::<Interaction>(focusable_pres)
+            .focusable(true)
+            .listen(InteractionEvent::Press);
+        nodes.push(focusable_pres);
+
+        let non_focusable_pres = tx.create();
+        tx.edit::<Accessibility>(non_focusable_pres)
+            .role(Some(AriaRole::Presentation));
+        tx.edit::<Interaction>(non_focusable_pres)
+            .listen(InteractionEvent::Press);
+        nodes.push(non_focusable_pres);
+
+        let generic = tx.create();
+        nodes.push(generic);
+
+        tx.set_children(NodeId::ROOT, &nodes);
+        tx.commit_into(&mut changes);
+    }
+
+    // Root + every constructed node MUST agree 1:1 between `nve-tables` and `nve-accessibility`.
+    assert_eq!(
+        canonical_resolve_role(&store, NodeId::ROOT),
+        ResolvedRole::WINDOW
+    );
+    assert_eq!(crate::resolve_node_role(&store, NodeId::ROOT), Role::Window);
+
+    for &nid in &nodes {
+        let canonical = canonical_resolve_role(&store, nid);
+        let projected = crate::resolved_role_to_accesskit(canonical);
+        assert_eq!(
+            crate::resolve_node_role(&store, nid),
+            projected,
+            "AccessKit role diverged from canonical nve_tables::semantics::resolve_node_role for {nid:?}"
+        );
+    }
+}
+
+#[test]
 fn full_tree_emits_aria_attrs_relations_password_masking_and_omits_hidden_subtrees() {
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();

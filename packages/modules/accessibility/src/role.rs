@@ -1,12 +1,13 @@
-//! Exhaustive WAI-ARIA [`AriaRole`] and implicit `NodeStore` table to [`accesskit::Role`] mapping.
+//! Exhaustive [`ResolvedRole`] / [`AriaRole`] projection to [`accesskit::Role`].
+//!
+//! Delegates all explicit and implicit node role resolution directly to
+//! [`nve_tables::semantics::resolve_node_role`] (`[INV:semantic-query-a11y-parity]`) so AccessKit
+//! and semantic UI testing queries share a single source of truth.
 
 use accesskit::Role;
-use nve_abi::InteractionEvent;
 use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::{
-    Accessibility, AriaRole, Image, InputKind, Interaction, Link, Scroll, TextContent, TextInput,
-    TextInputRef,
-};
+use nve_tables::semantics::{self, NativeRole, ResolvedRole};
+use nve_tables::tables::{AriaRole, TextInputRef};
 
 /// Exhaustive 49-variant mapping from [`AriaRole`] to [`accesskit::Role`].
 #[inline]
@@ -48,7 +49,6 @@ pub const fn aria_role_to_accesskit(role: AriaRole) -> Role {
         AriaRole::Menu => Role::Menu,
         AriaRole::MenuItem => Role::MenuItem,
         AriaRole::Separator => Role::Splitter,
-        AriaRole::Presentation => Role::GenericContainer,
         AriaRole::Table => Role::Table,
         AriaRole::Row => Role::Row,
         AriaRole::Cell => Role::Cell,
@@ -60,6 +60,29 @@ pub const fn aria_role_to_accesskit(role: AriaRole) -> Role {
         AriaRole::Grid => Role::Grid,
         AriaRole::GridCell => Role::GridCell,
         AriaRole::RadioGroup => Role::RadioGroup,
+        AriaRole::Presentation => Role::GenericContainer,
+    }
+}
+
+/// Exhaustive projection from canonical [`ResolvedRole`] to [`accesskit::Role`]: the
+/// [`NativeRole`] refinement wins, otherwise the ARIA role (or `GenericContainer`).
+#[inline]
+pub const fn resolved_role_to_accesskit(role: ResolvedRole) -> Role {
+    match role.native {
+        NativeRole::None => match role.aria {
+            Some(aria) => aria_role_to_accesskit(aria),
+            None => Role::GenericContainer,
+        },
+        NativeRole::Window => Role::Window,
+        NativeRole::Paragraph => Role::Paragraph,
+        NativeRole::PasswordInput => Role::PasswordInput,
+        NativeRole::MultilineTextInput => Role::MultilineTextInput,
+        NativeRole::EmailInput => Role::EmailInput,
+        NativeRole::PhoneNumberInput => Role::PhoneNumberInput,
+        NativeRole::UrlInput => Role::UrlInput,
+        NativeRole::NumberInput => Role::NumberInput,
+        NativeRole::DateInput => Role::DateInput,
+        NativeRole::TimeInput => Role::TimeInput,
     }
 }
 
@@ -67,77 +90,12 @@ pub const fn aria_role_to_accesskit(role: AriaRole) -> Role {
 /// [`accesskit::Role`].
 #[inline]
 pub fn text_input_role(ti: TextInputRef<'_>) -> Role {
-    if ti.secure() || ti.input_kind() == InputKind::Password {
-        return Role::PasswordInput;
-    }
-    if ti.multiline() {
-        return Role::MultilineTextInput;
-    }
-    match ti.input_kind() {
-        InputKind::Text | InputKind::Hidden => Role::TextInput,
-        InputKind::Email => Role::EmailInput,
-        InputKind::Password => Role::PasswordInput,
-        InputKind::Tel => Role::PhoneNumberInput,
-        InputKind::Url => Role::UrlInput,
-        InputKind::Number => Role::NumberInput,
-        InputKind::Search => Role::SearchInput,
-        InputKind::Date => Role::DateInput,
-        InputKind::Time => Role::TimeInput,
-    }
+    resolved_role_to_accesskit(semantics::text_input_resolved_role(ti))
 }
 
-/// Resolves the final [`accesskit::Role`] for `id` in `store`, ALWAYS preserving
-/// `Role::PasswordInput` for secure/password `TextInput`s (even when an explicit `Accessibility::role`
-/// is attached), otherwise preferring explicit `Accessibility::role` (preserving
-/// `MultilineTextInput` on explicit `AriaRole::TextBox`) and falling back to implicit component
-/// tables (`TextInput`, `Link`, `Image`, `Scroll`, `TextContent`, pressable `Interaction`, root
-/// `Window`, or `GenericContainer`).
+/// Resolves the final [`accesskit::Role`] for `id` in `store` via the canonical
+/// [`nve_tables::semantics::resolve_node_role`] engine.
+#[inline]
 pub fn resolve_node_role(store: &NodeStore, id: NodeId) -> Role {
-    let text_input = store.try_row::<TextInput>(id);
-    if let Some(ti) = text_input
-        && (ti.secure() || ti.input_kind() == InputKind::Password)
-    {
-        return Role::PasswordInput;
-    }
-    if let Some(a11y) = store.try_row::<Accessibility>(id)
-        && let Some(aria_role) = a11y.role()
-    {
-        let explicit = aria_role_to_accesskit(aria_role);
-        if explicit == Role::TextInput
-            && let Some(ti) = text_input
-        {
-            return text_input_role(ti);
-        }
-        return explicit;
-    }
-    if id == NodeId::ROOT {
-        return Role::Window;
-    }
-    if let Some(ti) = text_input {
-        return text_input_role(ti);
-    }
-    if store.has::<Link>(id) {
-        return Role::Link;
-    }
-    if store.has::<Image>(id) {
-        return Role::Image;
-    }
-    if store.has::<Scroll>(id) {
-        return Role::ScrollView;
-    }
-    if store.has::<TextContent>(id) {
-        if store.is_inline_context_root(id)
-            && crate::inline::has_semantic_inline_descendant(store, id)
-        {
-            return Role::Paragraph;
-        }
-        return Role::Label;
-    }
-    if store
-        .try_row::<Interaction>(id)
-        .is_some_and(|i| i.listeners().contains(InteractionEvent::Press))
-    {
-        return Role::Button;
-    }
-    Role::GenericContainer
+    resolved_role_to_accesskit(semantics::resolve_node_role(store, id))
 }

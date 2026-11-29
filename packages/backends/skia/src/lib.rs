@@ -13,11 +13,13 @@ mod display_list;
 mod focus;
 pub mod font;
 pub mod frame_hook;
+pub mod golden;
 pub mod gpu;
 mod hit_test;
 pub mod image_cache;
 pub mod inspector;
 mod interaction;
+mod paint_op;
 pub mod raster;
 pub mod retained;
 mod scroll;
@@ -44,8 +46,7 @@ use nve_abi::{ColorRgba, EventBatchBuf, NodeId, SurfaceId};
 use nve_backend_headless::HeadlessBackend;
 use nve_engine::{BackendApplyStats, BackendError, LayoutRect, StoreBackend, Viewport};
 use nve_layout::{StoreLayoutEngine, TaffyStoreLayout, TextMeasurer};
-use nve_store::{ChangeSet, NodeStore, Rgba};
-use nve_tables::tables::ImageFit;
+use nve_store::{ChangeSet, NodeStore};
 
 pub use nve_engine::InteractionTracker;
 
@@ -97,7 +98,8 @@ pub use gpu::{GaneshPresenter, NativeSwapchain};
 pub use image_cache::{
     compute_decode_bucket, compute_image_placement, compute_image_placement_scaled,
     compute_scaled_dimensions, decode_encoded_bytes_scaled, decode_image_uri,
-    decode_image_uri_scaled, decode_png, decode_png_scaled, encode_rgb_png, peek_image_dimensions,
+    decode_image_uri_scaled, decode_png, decode_png_scaled, encode_rgb_png, encode_rgba_png,
+    peek_image_dimensions,
     peek_png_dimensions, quantize_decode_bucket, DecodeGeneration, DecodeMode, DecodedImage,
     ImageCache, ImageDecodeError, ImageDrawPlacement, ImageKeyHash, ImageLookup, ImageSlot,
     ImageSlotHandle, IMAGE_DECODE_BUCKETS,
@@ -117,6 +119,7 @@ pub use nve_tables::tables::{BoxShadow, Display};
 pub use nve_tables::transform::Transform2D;
 pub use nve_tables::{RowPatch, StylePatchExt};
 pub use inspector::*;
+pub use paint_op::{DisplayList, PaintOp};
 pub use raster::{
     draw_hud_banner, draw_inspector_overlays, rasterize_display_list, rasterize_display_list_bitmap,
     rasterize_display_list_with_plugins, rasterize_display_list_with_text_engine, PixelBuffer,
@@ -139,77 +142,6 @@ pub const FOCUS_SELECTION_COLOR: ColorRgba = ColorRgba::rgba(56, 189, 248, 88);
 pub const IME_PREEDIT_UNDERLINE_COLOR: ColorRgba = ColorRgba::rgb(56, 189, 248);
 pub const SCROLLBAR_THUMB_COLOR: ColorRgba = ColorRgba::rgba(148, 163, 184, 150);
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum PaintOp {
-    SaveOpacity(f32),
-    Restore,
-    PushClip {
-        rect: LayoutRect,
-        radius: f32,
-    },
-    PopClip,
-    PushTransform {
-        matrix: [f32; 6],
-    },
-    PopTransform,
-    DrawShadow {
-        rect: LayoutRect,
-        radius: f32,
-        offset_x: f32,
-        offset_y: f32,
-        blur_radius: f32,
-        spread_radius: f32,
-        color: ColorRgba,
-        border_width: f32,
-        inset: bool,
-    },
-    FillRoundedRect {
-        rect: LayoutRect,
-        radius: f32,
-        color: ColorRgba,
-    },
-    FillRoundedRectGradient {
-        rect: LayoutRect,
-        radius: f32,
-        gradient: BackgroundFill,
-    },
-    StrokeRoundedRect {
-        rect: LayoutRect,
-        radius: f32,
-        width: f32,
-        color: ColorRgba,
-    },
-    DrawText {
-        rect: LayoutRect,
-        text: String,
-        font_size: f32,
-        font_weight: u16,
-        text_align: TextAlign,
-        color: ColorRgba,
-    },
-    DrawParagraph {
-        rect: LayoutRect,
-        paragraph: Arc<retained::SceneParagraph>,
-    },
-    DrawImage {
-        rect: LayoutRect,
-        radius: f32,
-        src: String,
-        fit: ImageFit,
-        resolved: Option<ImageSlotHandle>,
-    },
-    Plugin {
-        node_id: NodeId,
-        rect: LayoutRect,
-        inherited_text_color: Rgba,
-        plugin_epoch: u64,
-    },
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct DisplayList {
-    pub ops: Vec<PaintOp>,
-}
 
 pub struct SkiaBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) layout_tree: HeadlessBackend<L>,

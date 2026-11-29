@@ -115,6 +115,54 @@ impl PixelBuffer {
         &mut self.pixels
     }
 
+    /// Returns the per-pixel alpha plane when alpha tracking (`has_alpha()`) is enabled.
+    #[inline]
+    pub fn alpha(&self) -> Option<&[u8]> {
+        self.has_alpha.then_some(self.alpha.as_slice())
+    }
+
+    /// Returns a mutable view of the per-pixel alpha plane when alpha tracking is enabled.
+    #[inline]
+    pub fn alpha_mut(&mut self) -> Option<&mut [u8]> {
+        self.has_alpha.then_some(self.alpha.as_mut_slice())
+    }
+
+    /// Copies unpremultiplied `RGBA8888` bytes (`width * height * 4`) into this buffer, resizing
+    /// if needed and populating the alpha plane whenever [`Self::has_alpha`] is `true`.
+    pub fn write_unpremul_rgba8(&mut self, width: u32, height: u32, rgba: &[u8]) {
+        self.resize(width, height);
+        debug_assert_eq!(rgba.len(), self.pixels.len().saturating_mul(4));
+        let (rgba_chunks, _) = rgba.as_chunks::<4>();
+        if self.has_alpha {
+            for ((px, a), ch) in self
+                .pixels
+                .iter_mut()
+                .zip(self.alpha.iter_mut())
+                .zip(rgba_chunks)
+            {
+                *px = Self::pack_rgb(ch[0], ch[1], ch[2]);
+                *a = ch[3];
+            }
+        } else {
+            for (px, ch) in self.pixels.iter_mut().zip(rgba_chunks) {
+                *px = Self::pack_rgb(ch[0], ch[1], ch[2]);
+            }
+        }
+    }
+
+    /// Constructs an alpha-tracking `PixelBuffer` from tight unpremultiplied `RGBA8888` bytes.
+    pub fn from_rgba8(width: u32, height: u32, rgba: &[u8]) -> Option<Self> {
+        let expected = (width as usize)
+            .checked_mul(height as usize)?
+            .checked_mul(4)?;
+        if rgba.len() != expected {
+            return None;
+        }
+        let mut buf = Self::new_transparent_rgba(width, height);
+        buf.write_unpremul_rgba8(width, height, rgba);
+        Some(buf)
+    }
+
     /// Returns `true` when this buffer tracks per-pixel alpha (isolated offscreen RGBA surface).
     #[inline]
     pub const fn has_alpha(&self) -> bool {
@@ -192,6 +240,17 @@ impl PixelBuffer {
             self.pixels[idx] = Self::pack_rgb(r, g, b);
             if self.has_alpha {
                 self.alpha[idx] = 255;
+            }
+        }
+    }
+
+    #[inline]
+    pub fn set_rgba(&mut self, x: u32, y: u32, r: u8, g: u8, b: u8, a: u8) {
+        if x < self.width && y < self.height {
+            let idx = (y as usize) * (self.width as usize) + (x as usize);
+            self.pixels[idx] = Self::pack_rgb(r, g, b);
+            if self.has_alpha {
+                self.alpha[idx] = a;
             }
         }
     }

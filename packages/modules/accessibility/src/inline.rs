@@ -3,106 +3,14 @@
 
 use std::borrow::Cow;
 
-use nve_abi::InteractionEvent;
 use nve_engine::LayoutRect;
 use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::{is_node_display_none, Accessibility, Interaction, Link, TextContent};
+pub(crate) use nve_tables::semantics::{is_semantic_inline_node, walk_inline_descendants};
+use nve_tables::tables::{Accessibility, TextContent};
 
 use crate::geometry::{is_node_excluded, A11yGeometryProvider};
 
 const MAX_INLINE_WALK_DEPTH: usize = 512;
-
-/// Returns `true` when an inline descendant `id` carries semantic/interactive meaning (`Link`,
-/// explicit `Accessibility` role/label, or pressable/focusable `Interaction`) and therefore MUST
-/// appear as an AccessKit child inside its owning `Role::Paragraph` node.
-///
-/// Pure formatting inline nodes (`b`, `strong`, `i`, `em`, `u`, `s`, `span`, plain `TextContent`
-/// leaves, `br`) return `false` and fold into their parent paragraph's text instead of emitting
-/// zero-rect `GenericContainer` noise.
-#[inline]
-pub(crate) fn is_semantic_inline_node(store: &NodeStore, id: NodeId) -> bool {
-    if !store.is_inline(id) {
-        return false;
-    }
-    if store.has::<Link>(id) {
-        return true;
-    }
-    if store
-        .try_row::<Accessibility>(id)
-        .is_some_and(|a| a.role().is_some() || !a.label().is_empty())
-    {
-        return true;
-    }
-    store.try_row::<Interaction>(id).is_some_and(|i| {
-        i.listeners().contains(InteractionEvent::Press) || i.focusable() || i.tab_index().is_some()
-    })
-}
-
-/// Stack-buffered DFS over inline descendants of `id` (zero heap allocations for <= 64 frontier
-/// entries, automatically spilling to a `Vec` for deeper/wider subtrees up to depth 512).
-fn walk_inline_descendants(
-    store: &NodeStore,
-    id: NodeId,
-    skip_excluded: bool,
-    mut visit: impl FnMut(NodeId) -> bool,
-) -> bool {
-    const INLINE_STACK_CAP: usize = 64;
-    let children = store.children(id);
-    if children.is_empty() {
-        return false;
-    }
-    let mut fixed = [(NodeId::NULL, 0usize); INLINE_STACK_CAP];
-    let mut fixed_len = 0usize;
-    let mut spill: Vec<(NodeId, usize)> = Vec::new();
-    let push = |fixed: &mut [(NodeId, usize); INLINE_STACK_CAP],
-                fixed_len: &mut usize,
-                spill: &mut Vec<(NodeId, usize)>,
-                item: (NodeId, usize)| {
-        if spill.is_empty() && *fixed_len < INLINE_STACK_CAP {
-            fixed[*fixed_len] = item;
-            *fixed_len += 1;
-        } else {
-            spill.push(item);
-        }
-    };
-    for &c in children.iter().rev() {
-        push(&mut fixed, &mut fixed_len, &mut spill, (c, 1));
-    }
-    while let Some((cur, depth)) = if let Some(v) = spill.pop() {
-        Some(v)
-    } else if fixed_len > 0 {
-        fixed_len -= 1;
-        Some(fixed[fixed_len])
-    } else {
-        None
-    } {
-        if depth > MAX_INLINE_WALK_DEPTH || !store.is_live(cur) || is_node_display_none(store, cur)
-        {
-            continue;
-        }
-        if skip_excluded
-            && store
-                .try_row::<Accessibility>(cur)
-                .is_some_and(|a| a.hidden())
-        {
-            continue;
-        }
-        if visit(cur) {
-            return true;
-        }
-        for &c in store.children(cur).iter().rev() {
-            push(&mut fixed, &mut fixed_len, &mut spill, (c, depth + 1));
-        }
-    }
-    false
-}
-
-/// Returns `true` if paragraph root `id` contains at least one live, visible semantic inline
-/// descendant (e.g. an inline `a { href }`), distinguishing `Role::Paragraph` from plain
-/// `Role::Label`. Zero heap allocations for paragraphs with <= 64 frontier entries.
-pub(crate) fn has_semantic_inline_descendant(store: &NodeStore, id: NodeId) -> bool {
-    walk_inline_descendants(store, id, true, |cur| is_semantic_inline_node(store, cur))
-}
 
 /// Returns `true` if paragraph root `id` has any `Accessibility::hidden` (`aria-hidden="true"`)
 /// inline descendant whose text must be omitted from the paragraph's accessible name.

@@ -28,7 +28,6 @@ pub(crate) fn read_surface_to_pixel_buffer(
     if scratch_rgba.len() != needed {
         scratch_rgba.resize(needed, 0);
     }
-    target.resize(width, height);
     let info = ImageInfo::new(
         (width as i32, height as i32),
         ColorType::RGBA8888,
@@ -42,11 +41,7 @@ pub(crate) fn read_surface_to_pixel_buffer(
             "skia_safe::Surface::read_pixels returned false".to_string(),
         ));
     }
-    let dst = target.pixels_mut();
-    let (rgba_chunks, _) = scratch_rgba.as_chunks::<4>();
-    for (px, rgba) in dst.iter_mut().zip(rgba_chunks) {
-        *px = PixelBuffer::pack_rgb(rgba[0], rgba[1], rgba[2]);
-    }
+    target.write_unpremul_rgba8(width, height, scratch_rgba);
     Ok(())
 }
 
