@@ -106,6 +106,7 @@ void test_top_layer_contract() {
   S::set_popover(app.w, NVE_OVERLAY_FLAGS_OPEN | NVE_OVERLAY_FLAGS_LIGHT_DISMISS);
   flush(host);
   NVE_CHECK(host.top_layer_count() == 1u && !host.is_background_inert() && !host.scrim_color(0u).has_value());
+  NVE_CHECK(!inert(host.widget_for_node_id(S::kPopover)) && gtk_widget_get_can_target(host.widget_for_node_id(S::kPopover)));
   spin();
   app.events.clear();
   NVE_CHECK(!host.press_top_layer(10.0f, 10.0f));  // the trigger's box: its anchor

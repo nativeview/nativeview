@@ -120,6 +120,7 @@ void test_widget_top_layer_contract() {
   S::set_popover(app.w, NVE_OVERLAY_FLAGS_OPEN | NVE_OVERLAY_FLAGS_LIGHT_DISMISS);
   flush(widget.host());
   NVE_CHECK(widget.topLayerCount() == 1u && !widget.isBackgroundInert() && !widget.scrimColorAt(0u).has_value());
+  NVE_CHECK(!a11y_invisible(widget.nativeWidgetForNodeId(S::kPopover)));  // a non-modal popover is never inert
   app.events.clear();
   press_at(widget, QPointF(10.0, 10.0));  // the trigger: the popover's anchor
   NVE_CHECK(app.close_count() == 0u && app.count(NVE_INTERACTION_EVENT_PRESS, S::kTrigger) == 1u);

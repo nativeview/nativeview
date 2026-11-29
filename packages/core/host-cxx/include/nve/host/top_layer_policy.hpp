@@ -127,8 +127,11 @@ class TopLayerPolicy {
     const size_t i = topmost_modal_index();
     return i < overlays_.size() ? overlays_[i].node_id : 0u;
   }
-  /// Overlay `i` sits below the topmost modal (inert like the content).
-  [[nodiscard]] constexpr bool is_inert(size_t i) const noexcept { return i < topmost_modal_index(); }
+  /// Overlay `i` sits below the topmost modal (inert like the content); nothing is inert without one.
+  [[nodiscard]] constexpr bool is_inert(size_t i) const noexcept {
+    const size_t modal = topmost_modal_index();
+    return modal < overlays_.size() && i < modal;
+  }
 
   /// The overlay an unconsumed close request closes (front to back, the first modal or
   /// `CLOSE_ON_ESCAPE` overlay owns it; it closes only with `CLOSE_ON_ESCAPE`), 0 when none.

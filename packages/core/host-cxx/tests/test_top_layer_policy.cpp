@@ -181,6 +181,10 @@ void test_topmost_tables() {
   CHECK(p.topmost_modal_index() == 1u && p.is_inert(0u) && !p.is_inert(1u) && !p.is_inert(2u));
   CHECK(p.find(3u) == &three[2] && p.find(9u) == nullptr);
   CHECK(TopLayerPolicy().topmost_modal_index() == 0u && !TopLayerPolicy().is_inert(0u));
+  // Without a modal nothing is inert (the index is past the end then, never a barrier).
+  const NveOverlayItem plain[] = {item(1u, kLight), item(2u, kScrim), item(3u, 0u)};
+  const TopLayerPolicy np(plain);
+  CHECK(np.topmost_modal() == 0u && !np.is_inert(0u) && !np.is_inert(1u) && !np.is_inert(2u));
   CHECK(overlay_blocks_input(item(1u, kScrim)) && overlay_blocks_input(item(1u, kModal)) &&
         !overlay_blocks_input(item(1u, kLight | kEsc)));
   const ScrimColor c = ScrimColor::of(NveOverlayItem{1u, 0, 0, 0, 0, 0u, 0u, 0u, 0x8C2A170Fu});
