@@ -292,18 +292,23 @@ mod native_test_slab {
     }
 
     fn cancel_matching(mut pred: impl FnMut(u64, &PendingReadEntry) -> bool) {
-        let mut to_cancel: Vec<AsyncReadDone> = Vec::new();
+        let mut cancel_targets: Vec<Arc<Mutex<Option<AsyncReadDone>>>> = Vec::new();
         let (_keys, evicted) = SLAB
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove_where(
                 |tok, e| pred(tok, e),
                 |_, e| {
-                    if let Some(cb) = e.on_done.lock().unwrap_or_else(|er| er.into_inner()).take() {
-                        to_cancel.push(cb);
-                    }
+                    cancel_targets.push(Arc::clone(&e.on_done));
                 },
             );
+        let mut to_cancel: Vec<AsyncReadDone> = Vec::with_capacity(cancel_targets.len());
+        for on_done in cancel_targets {
+            let cb = on_done.lock().unwrap_or_else(|er| er.into_inner()).take();
+            if let Some(cb) = cb {
+                to_cancel.push(cb);
+            }
+        }
         drop(evicted);
         for cb in to_cancel {
             cb(Err(NveModStatus::Cancelled));

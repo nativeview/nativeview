@@ -197,18 +197,23 @@ pub(crate) fn reap_settled() {
 }
 
 fn cancel_matching(mut pred: impl FnMut(u64, &PendingReadSlot) -> bool) {
-    let mut to_cancel: Vec<AsyncReadDone> = Vec::new();
+    let mut cancel_targets: Vec<(u64, Arc<Mutex<Option<AsyncReadDone>>>)> = Vec::new();
     let (_keys, evicted) = PENDING_READS.with(|slab| {
         slab.borrow_mut().remove_where(
             |tok, slot| pred(tok, slot),
             |token, slot| {
-                nve_web_clip_cancel(token as f64);
-                if let Some(cb) = slot.on_done.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                    to_cancel.push(cb);
-                }
+                cancel_targets.push((token, Arc::clone(&slot.on_done)));
             },
         )
     });
+    let mut to_cancel: Vec<AsyncReadDone> = Vec::with_capacity(cancel_targets.len());
+    for (token, on_done) in cancel_targets {
+        nve_web_clip_cancel(token as f64);
+        let cb = on_done.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(cb) = cb {
+            to_cancel.push(cb);
+        }
+    }
     drop(evicted);
     for cb in to_cancel {
         cb(Err(NveModStatus::Cancelled));
@@ -237,7 +242,10 @@ pub(crate) fn start_async_read(
         PENDING_READS.with(|slab| slab.borrow_mut().enter(token));
         let _guard = ActiveReadGuard(token);
         *shadow_ok.lock().unwrap_or_else(|e| e.into_inner()) = Some(text.clone());
-        if let Some(cb) = done_ok.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        // Drop the `MutexGuard` before invoking `cb` so re-entrant teardown/cancel on `wasm32`
+        // (non-reentrant `std::sync::Mutex`) can inspect `slot.on_done` without panicking.
+        let cb = done_ok.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(cb) = cb {
             cb(Ok(Some(text)));
         }
     });
@@ -250,12 +258,15 @@ pub(crate) fn start_async_read(
             || name.eq_ignore_ascii_case("SecurityError")
         {
             Err(NveModStatus::PermissionDenied)
-        } else if let Some(cached) = shadow.lock().unwrap_or_else(|e| e.into_inner()).clone() {
-            Ok(Some(cached))
         } else {
-            Err(NveModStatus::Unsupported)
+            let cached = shadow.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            match cached {
+                Some(cached) => Ok(Some(cached)),
+                None => Err(NveModStatus::Unsupported),
+            }
         };
-        if let Some(cb) = done_err.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        let cb = done_err.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(cb) = cb {
             cb(outcome);
         }
     });

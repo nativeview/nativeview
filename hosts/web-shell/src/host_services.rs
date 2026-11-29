@@ -99,7 +99,7 @@ impl WebHostServices {
         &self.slots
     }
 
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn direct_state(&self) -> &Arc<WebDirectState> {
         &self.direct
     }
@@ -376,7 +376,8 @@ pub(crate) mod wasm_drain {
             let token = ClipboardAsyncBackend::read_text_async(
                 self.services.clipboard().as_ref(),
                 Box::new(move |res| {
-                    if let Some(tok) = *tok_cb.lock().unwrap_or_else(|e| e.into_inner()) {
+                    let tok = *tok_cb.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(tok) = tok {
                         results_cb
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
@@ -387,15 +388,18 @@ pub(crate) mod wasm_drain {
                 }),
             );
             match token {
-                None => match sync_res.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                    Some(Ok(Some(t))) => format!("sync:{t}"),
-                    Some(Ok(None)) | None => "sync-none".to_owned(),
-                    Some(Err(st)) => format!("err:{}", st.as_i32()),
-                },
+                None => {
+                    let res = sync_res.lock().unwrap_or_else(|e| e.into_inner()).take();
+                    match res {
+                        Some(Ok(Some(t))) => format!("sync:{t}"),
+                        Some(Ok(None)) | None => "sync-none".to_owned(),
+                        Some(Err(st)) => format!("err:{}", st.as_i32()),
+                    }
+                }
                 Some(tok) => {
                     *tok_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(tok);
-                    if let Some(already) = sync_res.lock().unwrap_or_else(|e| e.into_inner()).take()
-                    {
+                    let already = sync_res.lock().unwrap_or_else(|e| e.into_inner()).take();
+                    if let Some(already) = already {
                         self.probe_results
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())

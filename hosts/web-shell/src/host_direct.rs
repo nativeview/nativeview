@@ -222,19 +222,19 @@ impl WebDirectState {
         }
     }
 
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn set_on_ready(&self, cb: Option<Arc<dyn Fn() + Send + Sync>>) {
         let mut guard = self.queues.lock().unwrap_or_else(|e| e.into_inner());
         guard.on_ready = cb;
     }
 
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn has_queued(&self) -> bool {
         let guard = self.queues.lock().unwrap_or_else(|e| e.into_inner());
         !guard.completions.is_empty() || !guard.events.is_empty()
     }
 
-    #[cfg(all(target_arch = "wasm32", feature = "dev"))]
+    #[cfg(any(all(target_arch = "wasm32", feature = "dev"), test))]
     pub(crate) fn in_flight_count(&self) -> usize {
         let guard = async_slots_map().lock().unwrap_or_else(|e| e.into_inner());
         guard

@@ -491,4 +491,60 @@ mod suite {
         assert_eq!(rec.request_id.raw(), 1);
         assert_eq!(rec.payload, b"alive-b");
     }
+
+    #[test]
+    fn direct_async_completion_supports_synchronous_reentrant_teardown_without_deadlock() {
+        use std::sync::{Arc, Mutex};
+
+        use nve_abi::{LocalAsyncTable, NveModStatus};
+        use nve_clipboard::{ClipboardAsyncBackend, DirectClipboardClient};
+
+        let clip = Arc::new(WebClipboard::headless());
+        clip.set_shadow_text(Some("reentrant-payload".to_owned()));
+        let env = Arc::new(WebSystemEnv::with_initial(
+            ThemeSnapshot::default(),
+            LocaleSnapshot::default(),
+        ));
+        let web_host = WebHostServices::headless(clip, env);
+        let holder: Arc<Mutex<Option<Arc<WebHostServices>>>> =
+            Arc::new(Mutex::new(Some(Arc::clone(&web_host))));
+        let holder_for_wake = Arc::clone(&holder);
+        let teardown_ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let teardown_ran_wake = Arc::clone(&teardown_ran);
+
+        // Arm `on_ready` to cancel pending requests and drop the host synchronously while
+        // `web_direct_async_done` is still on the stack (mirrors Suite 8g re-entrant unmount).
+        web_host.direct_state().set_on_ready(Some(Arc::new(move || {
+            let owned = holder_for_wake.lock().unwrap().take();
+            if let Some(svc) = owned {
+                assert!(svc.direct_state().has_queued());
+                svc.direct_state().set_on_ready(None);
+                let _ = svc.cancel_pending();
+                assert_eq!(svc.direct_state().in_flight_count(), 0);
+                drop(svc);
+            }
+            teardown_ran_wake.store(true, std::sync::atomic::Ordering::Release);
+        })));
+
+        let async_table = Arc::new(LocalAsyncTable::new());
+        let direct_env = web_host.direct_env();
+        // Drop local `web_host` so `holder` owns the last external `Arc<WebHostServices>`.
+        drop(web_host);
+
+        type ReadRes = Result<Option<String>, NveModStatus>;
+        // SAFETY: `holder` keeps `WebHostServices` alive until `on_ready` drops it mid-completion.
+        let client = unsafe { DirectClipboardClient::from_env(direct_env, Arc::clone(&async_table)) }
+            .expect("clipboard direct client");
+        let got: Arc<Mutex<Option<ReadRes>>> = Arc::new(Mutex::new(None));
+        let got_cb = Arc::clone(&got);
+        let req_id = client
+            .read_text_async(Box::new(move |res| {
+                *got_cb.lock().unwrap() = Some(res);
+            }))
+            .expect("async request id");
+        assert!(req_id > 0);
+        assert!(teardown_ran.load(std::sync::atomic::Ordering::Acquire));
+        assert!(holder.lock().unwrap().is_none());
+        assert_eq!(async_table.len(), 1);
+    }
 }
