@@ -27,17 +27,17 @@ const Set<String> _rtlLanguages = <String>{
   'yi',
 };
 
-/// Clamps a logical text scale factor into `[250, 5000]` milli-units (`1000` when invalid).
+/// Clamps a logical text scale factor into `[500, 3500]` milli-units (`1000` when invalid).
 int clampFontScaleX1000(double scale) {
   if (!scale.isFinite || scale <= 0) {
     return 1000;
   }
   final scaled = (scale * 1000.0).round();
-  if (scaled < 250) {
-    return 250;
+  if (scaled < 500) {
+    return 500;
   }
-  if (scaled > 5000) {
-    return 5000;
+  if (scaled > 3500) {
+    return 3500;
   }
   return scaled;
 }

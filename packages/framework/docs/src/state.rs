@@ -236,14 +236,12 @@ impl DocsAppState {
         self.search_index_source
     }
 
-    /// Resolve the active Docs-brand [`Theme`] from the user mode, host appearance, and text scale.
+    /// Resolve the active unscaled Docs-brand [`Theme`] from the user mode and host appearance.
+    ///
+    /// Dynamic Type scaling is resolved from the single [`nve_dioxus::traits::TextScale`]
+    /// `ReactiveTraitStore` via [`nve_ui::use_theme`].
     pub fn theme(&self) -> Theme {
-        let base = docs_theme_config(self.theme_mode()).resolve(self.appearance);
-        if (self.text_scale - 1.0).abs() > f32::EPSILON {
-            base.with_text_scale(self.text_scale)
-        } else {
-            base
-        }
+        docs_theme_config(self.theme_mode()).resolve(self.appearance)
     }
 
     /// The user's color-scheme preference ([`ThemeMode::System`] follows the OS).

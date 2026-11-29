@@ -55,8 +55,14 @@ fn DocsGlobalShortcuts() -> Element {
 pub fn DocsShell() -> Element {
     let state = use_docs_state();
     let snap = state.read();
-    let theme = snap.theme();
-    let ui_theme = theme;
+    let ui_theme = snap.theme();
+    let (trait_scale, is_scoped) =
+        nve_dioxus::traits::use_trait_with_source::<nve_dioxus::traits::TextScale>();
+    let theme = if is_scoped {
+        ui_theme.apply_scoped_text_scale(trait_scale)
+    } else {
+        ui_theme.apply_trait_text_scale(trait_scale)
+    };
     let viewport = snap.viewport;
     let viewport_mode = viewport.mode_label();
     let site_title = snap.config.site_title.clone();
@@ -174,7 +180,7 @@ pub fn DocsShell() -> Element {
                                             .radius(10.0)
                                             .bg(theme.surface.base),
                                         text {
-                                            nve_style: TypedStyle::new().font_size(16.0).color(theme.text.secondary),
+                                            nve_style: TypedStyle::new().font_size(theme.typography.docs_body.size).color(theme.text.secondary),
                                             "No documentation pages found for this route."
                                         }
                                     }

@@ -318,13 +318,36 @@ pub fn resolve_store_node_style(
     // Scroll-container marker: snapshot restore, hydration DSD promotion, and `wasm_snapshot`
     // locate scroll offsets via `.nve-s` in DOM order. `nve-sy` / `nve-sx` name the scrolling
     // axes so the base layer can keep scroll content at its natural size on those axes.
+    let mut has_sy = false;
+    let mut has_sx = false;
     if let Some(scroll) = store.try_row::<Scroll>(id) {
-        out.classes.push_str(match scroll.axes() {
+        let axes = scroll.axes();
+        has_sy = matches!(axes, ScrollAxes::Vertical | ScrollAxes::Both);
+        has_sx = matches!(axes, ScrollAxes::Horizontal | ScrollAxes::Both);
+        out.classes.push_str(match axes {
             ScrollAxes::Vertical => " nve-s nve-sy",
             ScrollAxes::Horizontal => " nve-s nve-sx",
             ScrollAxes::Both => " nve-s nve-sy nve-sx",
             ScrollAxes::None => " nve-s",
         });
+    }
+    if let Some(vis) = store.try_row::<nve_tables::tables::Visual>(id) {
+        if !has_sy
+            && matches!(
+                vis.overflow_y(),
+                nve_tables::tables::Overflow::Auto | nve_tables::tables::Overflow::Scroll
+            )
+        {
+            out.classes.push_str(" nve-sy");
+        }
+        if !has_sx
+            && matches!(
+                vis.overflow_x(),
+                nve_tables::tables::Overflow::Auto | nve_tables::tables::Overflow::Scroll
+            )
+        {
+            out.classes.push_str(" nve-sx");
+        }
     }
 
     let mut decls = String::new();

@@ -416,26 +416,32 @@ pub fn use_trait_store() -> Option<ReactiveTraitStore> {
     try_consume_context::<TraitScopeContext>().and_then(|ctx| ctx.root_store)
 }
 
-/// Reads trait `K` from the nearest enclosing `<TraitScope>` or root [`ReactiveTraitStore`].
-///
-/// Subscribes strictly to `K`'s single per-trait revision counter when inherited from the root
-/// store, guaranteeing breakpoint-only reactivity and zero heap allocations per read.
-pub fn use_trait<K: TraitKey>() -> K::Value {
+/// Reads trait `K` together with whether it came from an enclosing `<TraitScope>` override
+/// (`true`) versus the root [`ReactiveTraitStore`] or default (`false`). Zero heap allocations.
+pub fn use_trait_with_source<K: TraitKey>() -> (K::Value, bool) {
     let Some(ctx) = try_consume_context::<TraitScopeContext>() else {
-        return K::default_value();
+        return (K::default_value(), false);
     };
     if let Some(ref layers) = ctx.layers {
         for layer_sig in layers.iter().rev() {
             let layer = layer_sig.read();
             if let Some(val) = layer.get::<K>() {
-                return val;
+                return (val, true);
             }
         }
     }
     if let Some(ref store) = ctx.root_store {
-        return store.read_reactive::<K>();
+        return (store.read_reactive::<K>(), false);
     }
-    K::default_value()
+    (K::default_value(), false)
+}
+
+/// Reads trait `K` from the nearest enclosing `<TraitScope>` or root [`ReactiveTraitStore`].
+///
+/// Subscribes strictly to `K`'s single per-trait revision counter when inherited from the root
+/// store, guaranteeing breakpoint-only reactivity and zero heap allocations per read.
+pub fn use_trait<K: TraitKey>() -> K::Value {
+    use_trait_with_source::<K>().0
 }
 
 /// Returns the full effective [`TraitEnvironment`] at the current point in the component tree.

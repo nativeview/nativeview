@@ -86,6 +86,9 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 }
             }
             WindowEvent::Focused(true) => {
+                if self.host_services.refresh_os_theme_on_focus().is_some() {
+                    self.host_services.request_frame_wake();
+                }
                 let Some(handle_id) = self.windows.get(&window_id).map(|w| w.handle_id) else {
                     return;
                 };

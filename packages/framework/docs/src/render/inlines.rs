@@ -42,8 +42,8 @@ pub fn InlinesView(
     #[props(default)] line_height: Option<f32>,
 ) -> Element {
     let state = use_docs_state();
+    let theme = nve_ui::use_theme();
     let snap = state.read();
-    let theme = snap.theme();
     let base_path = snap.config.base_path.clone();
     drop(snap);
 
@@ -92,7 +92,7 @@ fn InlineNodeView(
     base_path: String,
 ) -> Element {
     let state = use_docs_state();
-    let theme = state.read().theme();
+    let theme = nve_ui::use_theme();
     let fs = font_size as f32;
 
     match inline {

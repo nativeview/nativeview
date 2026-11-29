@@ -57,8 +57,8 @@ pub(crate) fn html_hard_nav_attr(hard_nav: bool) -> TableAttr {
 #[component]
 pub fn DocsArticle(page: CompiledPage) -> Element {
     let state = use_docs_state();
+    let theme = nve_ui::use_theme();
     let snap = state.read();
-    let theme = snap.theme();
     let public_route = snap.config.docs_route_for_content(&page.route);
     drop(snap);
 
@@ -116,7 +116,7 @@ pub fn DocsArticle(page: CompiledPage) -> Element {
                                 .bg(theme.status.accent.subtle)
                                 .border(1.0, theme.status.accent.border),
                             text {
-                                nve_style: TypedStyle::new().font_size(11.0).font_weight(600).color(theme.text.link),
+                                nve_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(theme.text.link),
                                 "{badge_txt}"
                             }
                         }
@@ -153,7 +153,7 @@ pub fn DocsArticle(page: CompiledPage) -> Element {
                                     .bg(theme.surface.subtle)
                                     .border(1.0, theme.border.default),
                                 text {
-                                    nve_style: TypedStyle::new().font_size(11.0).color(theme.text.secondary),
+                                    nve_style: TypedStyle::new().font_size(theme.typography.caption.size).color(theme.text.secondary),
                                     "#{tag}"
                                 }
                             }

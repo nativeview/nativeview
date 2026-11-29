@@ -263,6 +263,16 @@ fn font_scale_clamping_linux_parser_and_native_query_are_sanitized() {
     let ini = "[Settings]\n# comment\ngtk-xft-dpi = 147456\n";
     assert_eq!(parse_linux_text_scale(None, None, Some(ini)), 1500);
     assert_eq!(parse_linux_text_scale(None, None, Some("[Settings]\n")), 1000);
+    // Empty / malformed env vars fall back to settings.ini.
+    assert_eq!(parse_linux_text_scale(Some(""), Some("0"), Some(ini)), 1500);
+    assert_eq!(parse_linux_text_scale(Some("bad"), Some("-1"), Some(ini)), 1500);
+    // INI keys outside `[Settings]` are ignored, and trailing `#`/`;` inline comments are stripped.
+    let ini_other_section = "[Other]\ngtk-xft-dpi = 196608\n[Settings]\ngtk-xft-dpi = 147456 # 1.5x\n";
+    assert_eq!(parse_linux_text_scale(None, None, Some(ini_other_section)), 1500);
+    let ini_semi_comment = "[Settings]\ngtk-xft-dpi = 196608 ; 2.0x\n[Other]\ngtk-xft-dpi = 98304\n";
+    assert_eq!(parse_linux_text_scale(None, None, Some(ini_semi_comment)), 2000);
+    let ini_only_other = "[Other]\ngtk-xft-dpi = 196608\n";
+    assert_eq!(parse_linux_text_scale(None, None, Some(ini_only_other)), 1000);
 
     // Live native OS query always returns a finite sanitized scale in [0.5, 3.5].
     let live = NativeSystemEnv::new().get_theme().unwrap();

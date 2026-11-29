@@ -110,7 +110,10 @@ fn layout_actions_theme_switching_and_explicit_style_resets() {
     let icon = h.find("icon-btn");
     assert_eq!(h.raw_str(icon, "accessibilityRole"), Some("button"));
     assert_eq!(h.raw_str(icon, "accessibilityLabel"), Some("Close panel"));
-    assert_eq!(h.backend.layout_of(icon).unwrap().width, 36.0);
+    assert!(
+        h.backend.layout_of(icon).unwrap().width >= 36.0,
+        "IconButton preserves min_width_px(36.0) without fixed-width clamping"
+    );
     assert_eq!(h.backend.layout_of(icon).unwrap().height, 36.0);
 
     // Primary button starts disabled: blocked press/Enter/Space, opacity=0.5, tabIndex=-1.

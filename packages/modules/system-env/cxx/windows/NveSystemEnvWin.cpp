@@ -118,7 +118,7 @@ nve::hybrid::RawThemeSnapshot WinSystemEnvHost::sample_theme() const {
 
   if (const auto text_scale =
           read_hkcu_dword(L"Software\\Microsoft\\Accessibility", L"TextScaleFactor");
-      text_scale.has_value() && *text_scale >= 100u && *text_scale <= 225u) {
+      text_scale.has_value() && *text_scale > 0u) {
     snap.fontScaleX1000 =
         nve::system_env_cxx::clamp_font_scale_x1000(static_cast<double>(*text_scale) / 100.0);
   }

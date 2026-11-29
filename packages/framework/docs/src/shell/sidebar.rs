@@ -32,8 +32,8 @@ pub fn route_test_id_slug(route: &str) -> String {
 #[component]
 pub fn DocsSidebar(mobile_overlay: bool) -> Element {
     let mut state = use_docs_state();
+    let theme = nve_ui::use_theme();
     let snap = state.read();
-    let theme = snap.theme();
     let nav_items = snap.site.nav.items.clone();
     let sections = snap.config.sections.clone();
     let active_route = snap.active_route.as_str().to_string();
@@ -83,7 +83,7 @@ pub fn DocsSidebar(mobile_overlay: bool) -> Element {
                                     navigate_to(state, sec_route.clone());
                                 },
                                 text {
-                                    nve_style: TypedStyle::new().font_size(13.0).font_weight(600).color(fg),
+                                    nve_style: TypedStyle::new().font_size(theme.typography.ui.size).font_weight(600).color(fg),
                                     "{sec.label}"
                                 }
                             }
@@ -170,8 +170,8 @@ pub fn DocsSidebar(mobile_overlay: bool) -> Element {
 #[component]
 fn SidebarNodeView(node: NavNode, depth: usize) -> Element {
     let mut state = use_docs_state();
+    let theme = nve_ui::use_theme();
     let snap = state.read();
-    let theme = snap.theme();
     let active_route = snap.active_route.as_str().to_string();
     let config = snap.config.clone();
 
@@ -187,7 +187,7 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> Element {
                     if let Some(lbl) = title {
                         text {
                             nve_style: TypedStyle::new()
-                                .font_size(11.0)
+                                .font_size(theme.typography.caption.size)
                                 .font_weight(700)
                                 .color(theme.text.secondary)
                                 .padding_x(6.0),
@@ -258,7 +258,7 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> Element {
                             nve_style: TypedStyle::new().width_px(2.0).height_px(16.0).radius(2.0).bg(rail_color),
                         }
                         text {
-                            nve_style: TypedStyle::new().font_size(13.0).font_weight(weight).color(fg),
+                            nve_style: TypedStyle::new().font_size(theme.typography.ui.size).font_weight(weight).color(fg),
                             "{title}"
                         }
                     }
@@ -270,7 +270,7 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> Element {
                                 .bg(theme.surface.subtle)
                                 .border(1.0, theme.border.default),
                             text {
-                                nve_style: TypedStyle::new().font_size(10.0).font_weight(600).color(theme.status.info.text),
+                                nve_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(theme.status.info.text),
                                 "{badge_text}"
                             }
                         }
@@ -299,7 +299,7 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> Element {
                     "href": "{href}",
                     nve_style: ext_style,
                     text {
-                        nve_style: TypedStyle::new().font_size(13.0).color(theme.text.secondary),
+                        nve_style: TypedStyle::new().font_size(theme.typography.ui.size).color(theme.text.secondary),
                         "{title} ↗"
                     }
                     if let Some(badge_text) = badge {
@@ -310,7 +310,7 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> Element {
                                 .bg(theme.surface.subtle)
                                 .border(1.0, theme.border.default),
                             text {
-                                nve_style: TypedStyle::new().font_size(10.0).font_weight(600).color(theme.status.info.text),
+                                nve_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(theme.status.info.text),
                                 "{badge_text}"
                             }
                         }
@@ -402,7 +402,7 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> Element {
                                 state.write().toggle_folder(&slug_for_toggle);
                             },
                             text {
-                                nve_style: TypedStyle::new().font_size(11.0).color(theme.text.secondary),
+                                nve_style: TypedStyle::new().font_size(theme.typography.caption.size).color(theme.text.secondary),
                                 "{chevron}"
                             }
                         }
@@ -417,7 +417,7 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> Element {
                                     navigate_to(state, route.clone());
                                 },
                                 text {
-                                    nve_style: TypedStyle::new().font_size(12.0).font_weight(700).color(header_fg),
+                                    nve_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(700).color(header_fg),
                                     "{title}"
                                 }
                                 if let Some(badge_text) = badge {
@@ -428,7 +428,7 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> Element {
                                             .bg(theme.surface.subtle)
                                             .border(1.0, theme.border.default),
                                         text {
-                                            nve_style: TypedStyle::new().font_size(10.0).font_weight(600).color(theme.status.info.text),
+                                            nve_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(theme.status.info.text),
                                             "{badge_text}"
                                         }
                                     }
@@ -443,7 +443,7 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> Element {
                                     state.write().toggle_folder(&slug_for_title);
                                 },
                                 text {
-                                    nve_style: TypedStyle::new().font_size(12.0).font_weight(700).color(header_fg),
+                                    nve_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(700).color(header_fg),
                                     "{title}"
                                 }
                                 if let Some(badge_text) = badge {
@@ -454,7 +454,7 @@ fn SidebarNodeView(node: NavNode, depth: usize) -> Element {
                                             .bg(theme.surface.subtle)
                                             .border(1.0, theme.border.default),
                                         text {
-                                            nve_style: TypedStyle::new().font_size(10.0).font_weight(600).color(theme.status.info.text),
+                                            nve_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(theme.status.info.text),
                                             "{badge_text}"
                                         }
                                     }

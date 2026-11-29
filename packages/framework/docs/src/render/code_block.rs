@@ -41,8 +41,8 @@ pub fn HighlightedCodeView(
     block_key: String,
 ) -> Element {
     let mut state = use_docs_state();
+    let theme = nve_ui::use_theme();
     let snap = state.read();
-    let theme = snap.theme();
     let is_copied = snap.is_code_copied(&block_key);
     drop(snap);
 
@@ -114,7 +114,7 @@ pub fn HighlightedCodeView(
                     if let Some(ref fname) = title {
                         text {
                             nve_style: TypedStyle::new()
-                                .font_size(12.0)
+                                .font_size(theme.typography.label.size)
                                 .font_weight(600)
                                 .font_family(code_font)
                                 .color(theme.text.primary),
@@ -129,7 +129,7 @@ pub fn HighlightedCodeView(
                                 .bg(theme.surface.subtle)
                                 .border(1.0, theme.border.default),
                             text {
-                                nve_style: TypedStyle::new().font_size(11.0).font_weight(600).color(theme.status.info.text),
+                                nve_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(theme.status.info.text),
                                 "{lang_label}"
                             }
                         }
@@ -151,7 +151,7 @@ pub fn HighlightedCodeView(
                             let _ = state.write().copy_code(&key_for_copy, &code_for_copy);
                         },
                         text {
-                            nve_style: TypedStyle::new().font_size(11.0).font_weight(600).color(copy_fg),
+                            nve_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(copy_fg),
                             "{copy_label}"
                         }
                     }
@@ -166,7 +166,7 @@ pub fn HighlightedCodeView(
                             .overflow_mode(Overflow::Hidden),
                         if is_copied {
                             text {
-                                nve_style: TypedStyle::new().font_size(11.0).color(theme.text.primary),
+                                nve_style: TypedStyle::new().font_size(theme.typography.caption.size).color(theme.text.primary),
                                 "Copied to clipboard"
                             }
                         }
@@ -254,9 +254,9 @@ pub fn HighlightedCodeView(
                                     if display_line_numbers {
                                         text {
                                             nve_style: TypedStyle::new()
-                                                .min_width_px(26.0)
+                                                .min_width_px(theme.scaled_control_px(26.0))
                                                 .flex_shrink(0.0)
-                                                .font_size(12.0)
+                                                .font_size(theme.typography.label.size)
                                                 .font_family(code_font)
                                                 .color(theme.text.secondary)
                                                 .text_align(TextAlign::Right),

@@ -10,8 +10,8 @@ use crate::state::{navigate_to, use_docs_state};
 #[component]
 pub fn Breadcrumbs() -> Element {
     let state = use_docs_state();
+    let theme = nve_ui::use_theme();
     let snap = state.read();
-    let theme = snap.theme();
     let base_path = snap.config.base_path.clone();
     let trail = snap.breadcrumbs();
     drop(snap);
@@ -51,7 +51,7 @@ pub fn Breadcrumbs() -> Element {
                             nve_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(6.0),
                             if idx > 0 {
                                 text {
-                                    nve_style: TypedStyle::new().font_size(12.0).color(theme.text.secondary),
+                                    nve_style: TypedStyle::new().font_size(theme.typography.label.size).color(theme.text.secondary),
                                     "/"
                                 }
                             }
@@ -65,13 +65,13 @@ pub fn Breadcrumbs() -> Element {
                                         navigate_to(state, DocsRoute::new(&route));
                                     },
                                     text {
-                                        nve_style: TypedStyle::new().font_size(12.0).font_weight(weight).color(fg),
+                                        nve_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(weight).color(fg),
                                         "{label}"
                                     }
                                 }
                             } else {
                                 text {
-                                    nve_style: TypedStyle::new().font_size(12.0).font_weight(weight).color(fg),
+                                    nve_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(weight).color(fg),
                                     "{label}"
                                 }
                             }
@@ -87,8 +87,8 @@ pub fn Breadcrumbs() -> Element {
 #[component]
 pub fn PageFooter() -> Element {
     let state = use_docs_state();
+    let theme = nve_ui::use_theme();
     let snap = state.read();
-    let theme = snap.theme();
     let prev_next = snap.prev_next();
     let config = snap.config.clone();
     let edit_url = snap
@@ -166,7 +166,7 @@ pub fn PageFooter() -> Element {
                         "href": "{url}",
                         nve_style: edit_style,
                         text {
-                            nve_style: TypedStyle::new().font_size(12.0).font_weight(500).color(theme.text.link),
+                            nve_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(500).color(theme.text.link),
                             "Edit this page on GitHub ↗"
                         }
                     }
@@ -193,11 +193,11 @@ pub fn PageFooter() -> Element {
                                         navigate_to(state, prev_route.clone());
                                     },
                                     text {
-                                        nve_style: TypedStyle::new().font_size(11.0).font_weight(600).color(theme.text.secondary),
+                                        nve_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(theme.text.secondary),
                                         "← Previous"
                                     }
                                     text {
-                                        nve_style: TypedStyle::new().font_size(14.0).font_weight(600).color(theme.text.primary),
+                                        nve_style: TypedStyle::new().font_size(theme.typography.body.size).font_weight(600).color(theme.text.primary),
                                         "{prev.title}"
                                     }
                                 }
@@ -225,11 +225,11 @@ pub fn PageFooter() -> Element {
                                         navigate_to(state, next_route.clone());
                                     },
                                     text {
-                                        nve_style: TypedStyle::new().font_size(11.0).font_weight(600).color(theme.text.secondary),
+                                        nve_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(theme.text.secondary),
                                         "Next →"
                                     }
                                     text {
-                                        nve_style: TypedStyle::new().font_size(14.0).font_weight(600).color(theme.text.primary),
+                                        nve_style: TypedStyle::new().font_size(theme.typography.body.size).font_weight(600).color(theme.text.primary),
                                         "{next.title}"
                                     }
                                 }

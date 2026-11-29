@@ -67,8 +67,7 @@ pub fn DirectiveBlockView(directive: DirectiveBlock, scope_key: String) -> Eleme
             }
         },
         DirectiveBlock::Custom { name, blocks, .. } => {
-            let state = use_docs_state();
-            let theme = state.read().theme();
+            let theme = nve_ui::use_theme();
             rsx! {
                 view {
                     nve_style: TypedStyle::new()
@@ -80,7 +79,7 @@ pub fn DirectiveBlockView(directive: DirectiveBlock, scope_key: String) -> Eleme
                         .border(1.0, theme.border.default)
                         .bg(theme.surface.base),
                     text {
-                        nve_style: TypedStyle::new().font_size(12.0).font_weight(700).color(theme.text.secondary),
+                        nve_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(700).color(theme.text.secondary),
                         "{name}"
                     }
                     BlocksView {
@@ -101,8 +100,7 @@ pub fn CalloutView(
     blocks: Vec<Block>,
     scope_key: String,
 ) -> Element {
-    let state = use_docs_state();
-    let theme = state.read().theme();
+    let theme = nve_ui::use_theme();
     let tone = callout_tone(&theme, kind);
     let heading = title.unwrap_or_else(|| tone.label.to_string());
 
@@ -139,12 +137,12 @@ pub fn CalloutView(
                             .radius(4.0)
                             .border(1.0, tone.colors.border),
                         text {
-                            nve_style: TypedStyle::new().font_size(11.0).font_weight(700).color(tone.colors.text),
+                            nve_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(700).color(tone.colors.text),
                             "{tone.icon}"
                         }
                     }
                     text {
-                        nve_style: TypedStyle::new().font_size(13.0).font_weight(700).color(tone.colors.text),
+                        nve_style: TypedStyle::new().font_size(theme.typography.ui.size).font_weight(700).color(tone.colors.text),
                         "{heading}"
                     }
                 }
@@ -232,8 +230,7 @@ pub fn TabsDirectiveView(
 /// Numbered vertical steps shared by `:::steps` and `<Steps>`.
 #[component]
 pub fn StepsView(items: Vec<StepItem>, start: usize, scope_key: String) -> Element {
-    let state = use_docs_state();
-    let theme = state.read().theme();
+    let theme = nve_ui::use_theme();
 
     rsx! {
         view {
@@ -253,8 +250,9 @@ pub fn StepsView(items: Vec<StepItem>, start: usize, scope_key: String) -> Eleme
                                 .gap(12.0),
                             view {
                                 nve_style: TypedStyle::new()
-                                    .width_px(26.0)
-                                    .height_px(26.0)
+                                    .min_width_px(theme.scaled_control_px(26.0))
+                                    .min_height_px(theme.scaled_control_px(26.0))
+                                    .padding_xy(theme.spacing.xs, 2.0)
                                     .radius(999.0)
                                     .justify_content(FlexJustify::Center)
                                     .align_items(FlexAlign::Center)
@@ -262,7 +260,7 @@ pub fn StepsView(items: Vec<StepItem>, start: usize, scope_key: String) -> Eleme
                                     .border(1.0, theme.status.accent.border)
                                     .flex_shrink(0.0),
                                 text {
-                                    nve_style: TypedStyle::new().font_size(12.0).font_weight(700).color(theme.text.link),
+                                    nve_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(700).color(theme.text.link),
                                     "{step_no}"
                                 }
                             }
@@ -274,7 +272,7 @@ pub fn StepsView(items: Vec<StepItem>, start: usize, scope_key: String) -> Eleme
                                     .gap(8.0)
                                     .padding_y(2.0),
                                 text {
-                                    nve_style: TypedStyle::new().font_size(15.0).font_weight(700).color(theme.text.primary),
+                                    nve_style: TypedStyle::new().font_size(theme.typography.body.size).font_weight(700).color(theme.text.primary),
                                     "{step.title}"
                                 }
                                 BlocksView {
@@ -294,8 +292,8 @@ pub fn StepsView(items: Vec<StepItem>, start: usize, scope_key: String) -> Eleme
 #[component]
 pub fn CardsGridView(items: Vec<CardItem>, scope_key: String) -> Element {
     let state = use_docs_state();
+    let theme = nve_ui::use_theme();
     let snap = state.read();
-    let theme = snap.theme();
     let config = snap.config.clone();
     drop(snap);
 
@@ -359,18 +357,18 @@ pub fn CardsGridView(items: Vec<CardItem>, scope_key: String) -> Element {
                                 nve_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(8.0),
                                 if let Some(ref icon_txt) = card.icon {
                                     text {
-                                        nve_style: TypedStyle::new().font_size(14.0).color(theme.text.link),
+                                        nve_style: TypedStyle::new().font_size(theme.typography.body.size).color(theme.text.link),
                                         "{icon_txt}"
                                     }
                                 }
                                 text {
-                                    nve_style: TypedStyle::new().font_size(15.0).font_weight(700).color(theme.text.primary),
+                                    nve_style: TypedStyle::new().font_size(theme.typography.body.size).font_weight(700).color(theme.text.primary),
                                     "{card.title}"
                                 }
                             }
                             if let Some(ref desc) = card.description {
                                 text {
-                                    nve_style: TypedStyle::new().font_size(13.0).color(theme.text.secondary),
+                                    nve_style: TypedStyle::new().font_size(theme.typography.ui.size).color(theme.text.secondary),
                                     "{desc}"
                                 }
                             }

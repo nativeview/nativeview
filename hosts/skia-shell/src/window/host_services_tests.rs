@@ -736,3 +736,43 @@ fn native_skia_host_services_delivers_typed_system_env_without_wire_codecs() {
         "SkiaHostServices theme/scale updates must be notify-only with 0 pull-queue buildup"
     );
 }
+
+#[test]
+fn skia_host_services_refreshes_live_font_scale_on_theme_and_focus_regain() {
+    let mem_env = Arc::new(MemorySystemEnv::new());
+    mem_env.set_theme(ThemeSnapshot {
+        font_scale_x1000: 1000,
+        ..ThemeSnapshot::default()
+    });
+    let slots = ServiceSlots::builder()
+        .set::<dyn SystemEnvBackend>(Arc::clone(&mem_env) as _)
+        .build();
+    let services = SkiaHostServices::with_slots_and_provider(
+        slots,
+        Arc::new(nve_host_services::HostServiceRegistry::new()),
+    );
+    assert_eq!(services.current_theme().font_scale_x1000, 1000);
+
+    // Unchanged focus-regain is a no-op (zero extra repaints).
+    assert!(services.refresh_os_theme_on_focus().is_none());
+
+    // Live OS text-scale change picked up on focus-regain.
+    mem_env.set_theme(ThemeSnapshot {
+        font_scale_x1000: 2000,
+        ..ThemeSnapshot::default()
+    });
+    let refreshed = services
+        .refresh_os_theme_on_focus()
+        .expect("focus-regain must detect changed OS font_scale_x1000");
+    assert_eq!(refreshed.font_scale_x1000, 2000);
+    assert_eq!(services.current_theme().font_scale_x1000, 2000);
+
+    // Live OS text-scale change also picked up on winit ThemeChanged.
+    mem_env.set_theme(ThemeSnapshot {
+        font_scale_x1000: 2500,
+        ..ThemeSnapshot::default()
+    });
+    let after_winit = services.update_theme_from_winit(WinitTheme::Dark, 2.0);
+    assert_eq!(after_winit.font_scale_x1000, 2500);
+    assert_eq!(after_winit.color_scheme, Some(ColorScheme::Dark));
+}

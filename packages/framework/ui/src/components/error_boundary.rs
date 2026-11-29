@@ -76,21 +76,29 @@ fn DefaultErrorFallbackView(
     let msg_id = format!("{base_id}-message");
     let retry_id = format!("{base_id}-retry");
 
-    let title_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: error_text(&theme),
-        font_size: theme.typography.body.size,
-        font_weight: 600,
-        text_align: TextAlign::Left,
-        opacity: 1.0,
-    });
+    let title_style = TypedStyle::new()
+        .min_width_px(0.0)
+        .overflow_wrap(OverflowWrap::BreakWord)
+        .line_height_ratio(theme.typography.body.line_height)
+        .text_style(TypedTextStyle {
+            color: error_text(&theme),
+            font_size: theme.typography.body.size,
+            font_weight: 600,
+            text_align: TextAlign::Left,
+            opacity: 1.0,
+        });
 
-    let message_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: theme.text.secondary,
-        font_size: theme.typography.ui.size,
-        font_weight: 400,
-        text_align: TextAlign::Left,
-        opacity: 1.0,
-    });
+    let message_style = TypedStyle::new()
+        .min_width_px(0.0)
+        .overflow_wrap(OverflowWrap::BreakWord)
+        .line_height_ratio(theme.typography.ui.line_height)
+        .text_style(TypedTextStyle {
+            color: theme.text.secondary,
+            font_size: theme.typography.ui.size,
+            font_weight: 400,
+            text_align: TextAlign::Left,
+            opacity: 1.0,
+        });
 
     rsx! {
         view {

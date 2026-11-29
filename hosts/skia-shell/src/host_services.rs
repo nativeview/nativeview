@@ -85,6 +85,7 @@ fn scale_to_x100(scale_factor: f32) -> u16 {
 struct SkiaSystemEnvBackend {
     theme: Mutex<ThemeSnapshot>,
     locale: Mutex<LocaleSnapshot>,
+    live_source: Option<Arc<dyn SystemEnvBackend>>,
 }
 
 impl SystemEnvBackend for SkiaSystemEnvBackend {
@@ -188,12 +189,13 @@ impl SkiaHostServices {
     /// `DirectHostRegistry::global()` + [`ServiceSlots`], seeding retained theme & locale
     /// snapshots onto [`TypedEventBus`] and `DirectEventHub::global()`.
     pub fn new() -> Arc<Self> {
-        let native_env = NativeSystemEnv::new();
+        let native_env = Arc::new(NativeSystemEnv::new());
         let initial_theme = native_env.get_theme().unwrap_or_default();
         let initial_locale = native_env.get_locale().unwrap_or_default();
         let cached_env = Arc::new(SkiaSystemEnvBackend {
             theme: Mutex::new(initial_theme),
             locale: Mutex::new(initial_locale),
+            live_source: Some(native_env),
         });
         let slots = ServiceSlots::builder()
             .set::<dyn ClipboardBackend>(Arc::new(NativeClipboard::new()))
@@ -217,17 +219,19 @@ impl SkiaHostServices {
         slots: ServiceSlots,
         inner: Arc<dyn HostServiceProvider>,
     ) -> Arc<Self> {
-        let initial_theme = slots
-            .get::<dyn SystemEnvBackend>()
+        let live_source = slots.get_arc::<dyn SystemEnvBackend>();
+        let initial_theme = live_source
+            .as_ref()
             .and_then(|e| e.get_theme().ok())
             .unwrap_or_default();
-        let initial_locale = slots
-            .get::<dyn SystemEnvBackend>()
+        let initial_locale = live_source
+            .as_ref()
             .and_then(|e| e.get_locale().ok())
             .unwrap_or_default();
         let cached_env = Arc::new(SkiaSystemEnvBackend {
             theme: Mutex::new(initial_theme),
             locale: Mutex::new(initial_locale),
+            live_source,
         });
         let slots = slots.with_override::<dyn SystemEnvBackend>(Arc::clone(&cached_env) as _);
         Self::assemble(inner, slots, cached_env, true)
@@ -240,6 +244,7 @@ impl SkiaHostServices {
         let cached_env = Arc::new(SkiaSystemEnvBackend {
             theme: Mutex::new(ThemeSnapshot::default()),
             locale: Mutex::new(LocaleSnapshot::default()),
+            live_source: None,
         });
         let slots = ServiceSlots::builder()
             .set::<dyn SystemEnvBackend>(Arc::clone(&cached_env) as _)
@@ -497,27 +502,59 @@ impl SkiaHostServices {
         }
     }
 
-    /// Updates cached theme state from a live `winit` `ThemeChanged` event, publishes a retained
-    /// typed [`ThemeSnapshot`] onto [`TypedEventBus`] and `DirectEventHub::global()`, and returns
-    /// the updated snapshot.
-    pub fn update_theme_from_winit(&self, theme: WinitTheme, scale_factor: f32) -> ThemeSnapshot {
-        let updated = {
-            let mut guard = self
-                .cached_env
-                .theme
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            guard.color_scheme = Some(winit_theme_to_color_scheme(theme));
-            guard.scale_factor_x100 = scale_to_x100(scale_factor);
-            *guard
-        };
+    fn publish_theme(&self, updated: ThemeSnapshot) {
         SystemEnvBridge::publish_theme_snapshot(&self.typed_events, updated);
         let _ = emit_system_env_theme_changed(
             nve_runtime_direct_event_sink(),
             SurfaceToken::NULL,
             RawThemeSnapshot::from(updated),
         );
+    }
+
+    /// Updates cached theme state from a live `winit` `ThemeChanged` event, re-querying live OS
+    /// accessibility/font-scale fields, and publishes the retained [`ThemeSnapshot`].
+    pub fn update_theme_from_winit(&self, theme: WinitTheme, scale_factor: f32) -> ThemeSnapshot {
+        let live = self.cached_env.live_source.as_ref().and_then(|s| s.get_theme().ok());
+        let updated = {
+            let mut g = self.cached_env.theme.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(os) = live {
+                g.contrast = os.contrast;
+                g.reduced_motion = os.reduced_motion;
+                g.reduced_transparency = os.reduced_transparency;
+                g.accent_rgba = os.accent_rgba;
+                g.font_scale_x1000 = os.font_scale_x1000;
+            }
+            g.color_scheme = Some(winit_theme_to_color_scheme(theme));
+            g.scale_factor_x100 = scale_to_x100(scale_factor);
+            *g
+        };
+        self.publish_theme(updated);
         updated
+    }
+
+    /// Re-queries live OS accessibility & font-scale state on window focus-regain, publishing only
+    /// when a field actually changed so focus switches remain zero-repaint in the common case.
+    pub fn refresh_os_theme_on_focus(&self) -> Option<ThemeSnapshot> {
+        let os = self.cached_env.live_source.as_ref()?.get_theme().ok()?;
+        let updated = {
+            let mut g = self.cached_env.theme.lock().unwrap_or_else(|e| e.into_inner());
+            if g.font_scale_x1000 == os.font_scale_x1000
+                && g.contrast == os.contrast
+                && g.reduced_motion == os.reduced_motion
+                && g.reduced_transparency == os.reduced_transparency
+                && g.accent_rgba == os.accent_rgba
+            {
+                return None;
+            }
+            g.font_scale_x1000 = os.font_scale_x1000;
+            g.contrast = os.contrast;
+            g.reduced_motion = os.reduced_motion;
+            g.reduced_transparency = os.reduced_transparency;
+            g.accent_rgba = os.accent_rgba;
+            *g
+        };
+        self.publish_theme(updated);
+        Some(updated)
     }
 
     /// Updates `scale_factor_x100` on the cached theme snapshot if it changed, publishing the
@@ -525,23 +562,14 @@ impl SkiaHostServices {
     pub fn update_scale_factor(&self, scale_factor: f32) -> Option<ThemeSnapshot> {
         let next_x100 = scale_to_x100(scale_factor);
         let updated = {
-            let mut guard = self
-                .cached_env
-                .theme
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            if guard.scale_factor_x100 == next_x100 {
+            let mut g = self.cached_env.theme.lock().unwrap_or_else(|e| e.into_inner());
+            if g.scale_factor_x100 == next_x100 {
                 return None;
             }
-            guard.scale_factor_x100 = next_x100;
-            *guard
+            g.scale_factor_x100 = next_x100;
+            *g
         };
-        SystemEnvBridge::publish_theme_snapshot(&self.typed_events, updated);
-        let _ = emit_system_env_theme_changed(
-            nve_runtime_direct_event_sink(),
-            SurfaceToken::NULL,
-            RawThemeSnapshot::from(updated),
-        );
+        self.publish_theme(updated);
         Some(updated)
     }
 

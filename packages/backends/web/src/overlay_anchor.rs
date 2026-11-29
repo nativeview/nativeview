@@ -151,9 +151,11 @@ pub fn write_overlay_anchor_css(store: &NodeStore, id: NodeId, out: &mut String)
         if opts.contains(OverlayFlags::FLIP) {
             out.push_str("position-try-fallbacks:flip-block,flip-inline,flip-block flip-inline;");
         }
-        if opts.contains(OverlayFlags::AUTO_SIZE) {
+        let auto_size = opts.contains(OverlayFlags::AUTO_SIZE);
+        if auto_size {
             out.push_str("min-width:anchor-size(width);");
         }
+        write_viewport_clamped_overlay_bounds(store, id, 16, !auto_size, out);
     } else if ov.layer() == OverlayLayer::Modal {
         let layout = store.try_row::<Layout>(id);
         let has_explicit_inset = layout.as_ref().is_some_and(|l| {
@@ -170,7 +172,66 @@ pub fn write_overlay_anchor_css(store: &NodeStore, id: NodeId, out: &mut String)
             if layout.as_ref().is_none_or(|l| l.height().is_auto()) {
                 out.push_str("height:fit-content;");
             }
+            write_viewport_clamped_overlay_bounds(store, id, 32, true, out);
         }
+    }
+}
+
+fn write_viewport_clamped_overlay_bounds(
+    store: &NodeStore,
+    id: NodeId,
+    margin_px: u32,
+    clamp_min_width: bool,
+    out: &mut String,
+) {
+    use core::fmt::Write as _;
+    use nve_tables::tables::{Overflow, Visual};
+
+    let layout = store.try_row::<Layout>(id);
+    match layout.as_ref().map(|l| l.max_width()) {
+        Some(len) if len.is_points() => {
+            out.push_str("max-width:min(");
+            write_px(len.value(), out);
+            let _ = write!(out, ",calc(100vw - {margin_px}px));");
+        }
+        Some(len) if len.is_percent() => {
+            out.push_str("max-width:min(");
+            crate::css::write_compact_length(len, out);
+            let _ = write!(out, ",calc(100vw - {margin_px}px));");
+        }
+        _ => {
+            let _ = write!(out, "max-width:calc(100vw - {margin_px}px);");
+        }
+    }
+    match layout.as_ref().map(|l| l.max_height()) {
+        Some(len) if len.is_points() => {
+            out.push_str("max-height:min(");
+            write_px(len.value(), out);
+            let _ = write!(out, ",calc(100dvh - {margin_px}px));");
+        }
+        Some(len) if len.is_percent() => {
+            out.push_str("max-height:min(");
+            crate::css::write_compact_length(len, out);
+            let _ = write!(out, ",calc(100dvh - {margin_px}px));");
+        }
+        _ => {
+            let _ = write!(out, "max-height:calc(100dvh - {margin_px}px);");
+        }
+    }
+    if clamp_min_width
+        && let Some(len) = layout.as_ref().map(|l| l.min_width())
+        && len.is_points()
+        && len.value() > 0.0
+    {
+        out.push_str("min-width:min(");
+        write_px(len.value(), out);
+        let _ = write!(out, ",calc(100vw - {margin_px}px));");
+    }
+    let has_overflow_y = store
+        .try_row::<Visual>(id)
+        .is_some_and(|v| v.overflow_y() != Overflow::Visible);
+    if !has_overflow_y {
+        out.push_str("overflow-y:auto;");
     }
 }
 
@@ -544,6 +605,12 @@ mod tests {
         assert!(
             !css_plain.contains("min-width:anchor-size(width);"),
             "non-AUTO_SIZE overlay must not emit min-width:anchor-size(width), got: {css_plain}"
+        );
+        assert!(
+            css_plain.contains("max-width:calc(100vw - 16px);")
+                && css_plain.contains("max-height:calc(100dvh - 16px);")
+                && css_plain.contains("overflow-y:auto;"),
+            "anchored overlay must emit viewport max-width/max-height/overflow-y clamps, got: {css_plain}"
         );
     }
 }

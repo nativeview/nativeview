@@ -87,10 +87,12 @@ function computeFontScaleFromProbes(medProbe, appleProbe) {
     const applePx = measureProbeFontPx(appleProbe);
     if (applePx > 0) {
       const appleScale = applePx / appleBodyBasePx();
-      if (Math.abs(appleScale - 1.0) > 0.01 && Math.abs(scale - 1.0) <= 0.01) {
-        scale = appleScale;
-      } else if (appleScale > scale) {
-        scale = appleScale;
+      // Only let `-apple-system-body` override when it actively deviates from 1.0× so
+      // browser `< 100%` medium font scales (e.g. 12px/16px = 0.75) are preserved on Safari.
+      if (Math.abs(appleScale - 1.0) > 0.01) {
+        if (Math.abs(scale - 1.0) <= 0.01 || Math.abs(appleScale - 1.0) > Math.abs(scale - 1.0)) {
+          scale = appleScale;
+        }
       }
     }
   }
@@ -105,23 +107,27 @@ function clampFontScaleX1000(scale) {
 
 export function nve_web_sysenv_font_scale() {
   if (typeof window === 'undefined' || typeof document === 'undefined') return 1.0;
+  let medProbe = null;
+  let appleProbe = null;
   try {
     for (const entry of watchers.values()) {
       if (!entry.disposed && entry.fontProbe && entry.fontProbe.isConnected) {
         return computeFontScaleFromProbes(entry.fontProbe, entry.appleFontProbe);
       }
     }
-    const medProbe = createFontProbe('font-size:medium;');
+    medProbe = createFontProbe('font-size:medium;');
     if (!medProbe) return 1.0;
-    const appleProbe = supportsAppleBodyFont() ? createFontProbe('font:-apple-system-body;') : null;
     try {
-      return computeFontScaleFromProbes(medProbe, appleProbe);
-    } finally {
-      if (medProbe.parentNode) medProbe.parentNode.removeChild(medProbe);
-      if (appleProbe && appleProbe.parentNode) appleProbe.parentNode.removeChild(appleProbe);
+      appleProbe = supportsAppleBodyFont() ? createFontProbe('font:-apple-system-body;') : null;
+    } catch (_) {
+      appleProbe = null;
     }
+    return computeFontScaleFromProbes(medProbe, appleProbe);
   } catch (_) {
     return 1.0;
+  } finally {
+    if (medProbe && medProbe.parentNode) { try { medProbe.parentNode.removeChild(medProbe); } catch (_) {} }
+    if (appleProbe && appleProbe.parentNode) { try { appleProbe.parentNode.removeChild(appleProbe); } catch (_) {} }
   }
 }
 
@@ -156,6 +162,7 @@ export function nve_web_sysenv_hour24() {
 
 export function nve_web_sysenv_watch(id, onTheme, onLocale) {
   if (typeof window === 'undefined') return;
+  nve_web_sysenv_unwatch(id);
   const entry = {
     disposed: false,
     mqls: [],
@@ -214,11 +221,26 @@ export function nve_web_sysenv_watch(id, onTheme, onLocale) {
     }
     armDpr();
   }
+  const pollFontScale = () => {
+    if (entry.disposed || !entry.fontProbe) return;
+    const nextX1000 = clampFontScaleX1000(computeFontScaleFromProbes(entry.fontProbe, entry.appleFontProbe));
+    if (nextX1000 !== entry.lastFontScaleX1000) {
+      entry.lastFontScaleX1000 = nextX1000;
+      onThemeHandler();
+    }
+  };
   const onResize = () => {
     if (entry.disposed) return;
     const dpr = nve_web_sysenv_dpr();
     if (dpr !== entry.lastDpr) {
+      if (entry.fontProbe) {
+        entry.lastFontScaleX1000 = clampFontScaleX1000(computeFontScaleFromProbes(entry.fontProbe, entry.appleFontProbe));
+      }
       handleDprTransition();
+      return;
+    }
+    if (!entry.fontRo) {
+      pollFontScale();
     }
   };
   entry.onResize = onResize;
@@ -231,28 +253,39 @@ export function nve_web_sysenv_watch(id, onTheme, onLocale) {
     window.addEventListener('resize', onResize);
     window.addEventListener('languagechange', onLang);
   }
+  let medProbe = null;
+  let appleProbe = null;
   try {
-    const medProbe = createFontProbe('font-size:medium;');
-    const appleProbe = supportsAppleBodyFont() ? createFontProbe('font:-apple-system-body;') : null;
+    medProbe = createFontProbe('font-size:medium;');
     if (medProbe) {
+      try {
+        appleProbe = supportsAppleBodyFont() ? createFontProbe('font:-apple-system-body;') : null;
+      } catch (_) {
+        appleProbe = null;
+      }
       entry.fontProbe = medProbe;
       entry.appleFontProbe = appleProbe;
       entry.lastFontScaleX1000 = clampFontScaleX1000(computeFontScaleFromProbes(medProbe, appleProbe));
       if (typeof ResizeObserver === 'function') {
-        const ro = new ResizeObserver(() => {
-          if (entry.disposed) return;
-          const nextX1000 = clampFontScaleX1000(computeFontScaleFromProbes(entry.fontProbe, entry.appleFontProbe));
-          if (nextX1000 !== entry.lastFontScaleX1000) {
-            entry.lastFontScaleX1000 = nextX1000;
-            onThemeHandler();
-          }
-        });
-        ro.observe(medProbe);
-        if (appleProbe) ro.observe(appleProbe);
-        entry.fontRo = ro;
+        let ro = null;
+        try {
+          ro = new ResizeObserver(pollFontScale);
+          ro.observe(medProbe);
+          if (appleProbe) ro.observe(appleProbe);
+          entry.fontRo = ro;
+        } catch (_) {
+          if (ro) { try { ro.disconnect(); } catch (_) {} }
+          entry.fontRo = null;
+        }
       }
     }
-  } catch (_) {}
+  } catch (_) {
+    if (entry.fontRo) { try { entry.fontRo.disconnect(); } catch (_) {} entry.fontRo = null; }
+    if (medProbe && medProbe.parentNode) { try { medProbe.parentNode.removeChild(medProbe); } catch (_) {} }
+    if (appleProbe && appleProbe.parentNode) { try { appleProbe.parentNode.removeChild(appleProbe); } catch (_) {} }
+    entry.fontProbe = null;
+    entry.appleFontProbe = null;
+  }
   watchers.set(id, entry);
 }
 

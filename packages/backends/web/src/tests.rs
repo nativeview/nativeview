@@ -176,13 +176,46 @@ fn base_reset_css_keeps_element_defaults_zero_specificity() {
     assert!(css.contains(":where(.nve)"));
     assert!(css.contains(":where(span.nve){display:inline;"));
     assert!(css.contains("max-width:100%}"));
-    assert!(css.contains(":where(.nve-sx>span.nve){max-width:none}"));
+    assert!(css.contains(":where(.nve-sx span.nve){max-width:none}"));
     assert!(css.contains(":where(a.nve)"));
     assert!(css.contains(":where(button.nve)"));
     assert!(!css.contains("}span.nve{"));
     assert!(!css.contains("}a.nve{"));
     assert!(!css.contains("}button.nve{"));
     assert!(css.starts_with("@layer nve-base,nve-s,nve-m,nve-st0,nve-st1,nve-st2,nve-st3,nve-st4;"));
+
+    // A regular `view` with `overflow-x: auto` gets `.nve-sx` (without `.nve-s`) so nested
+    // `span.nve` text inside horizontal scrollers is never clamped to `max-width: 100%`.
+    let mut store = nve_store::NodeStore::new();
+    let mut changes = nve_store::ChangeSet::default();
+    let ox_view = {
+        let mut tx = store.tx();
+        let ox = tx.create();
+        tx.edit::<Visual>(ox)
+            .overflow_x(nve_tables::tables::Overflow::Auto)
+            .overflow_y(nve_tables::tables::Overflow::Auto);
+        tx.set_children(NodeId::ROOT, &[ox]);
+        tx.commit_into(&mut changes);
+        ox
+    };
+    let resolved = crate::stylesheet::resolve_store_node_style(
+        &store,
+        ox_view,
+        &crate::WebTableRegistry::new(),
+        true,
+        |_| false,
+    );
+    assert!(
+        resolved.classes.split_whitespace().any(|c| c == "nve-sx")
+            && resolved.classes.split_whitespace().any(|c| c == "nve-sy"),
+        "overflow_x/y(Auto) view must emit .nve-sx and .nve-sy classes, got: {}",
+        resolved.classes
+    );
+    assert!(
+        !resolved.classes.split_whitespace().any(|c| c == "nve-s"),
+        "overflow_x/y(Auto) non-Scroll view must not emit .nve-s, got: {}",
+        resolved.classes
+    );
 }
 
 #[test]

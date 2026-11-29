@@ -102,6 +102,7 @@ pub fn Row(
 pub fn ScaledRow(
     #[props(default = 1.5)] stack_threshold: f32,
     #[props(default)] stack_below_width: Option<u16>,
+    #[props(default)] stacked_align: Option<FlexAlign>,
     #[props(default)] gap: Option<f32>,
     #[props(default)] padding: Option<f32>,
     #[props(default)] align: Option<String>,
@@ -111,12 +112,16 @@ pub fn ScaledRow(
     children: Element,
 ) -> Element {
     let theme = use_theme();
-    let container_width = stack_below_width
-        .map(|_| nve_dioxus::traits::use_trait::<nve_dioxus::traits::ContainerSize>().width)
-        .unwrap_or(0.0);
-    let narrow_container = stack_below_width
-        .is_some_and(|bp| container_width > 0.0 && container_width <= f32::from(bp));
-    let stacked = theme.text_scale >= stack_threshold || narrow_container;
+    let size_class_stacked = stack_below_width.is_some_and(|bp| {
+        let sc = nve_dioxus::traits::use_trait::<nve_dioxus::traits::SizeClass>();
+        match sc {
+            nve_dioxus::traits::SizeClass::Compact => bp >= 600,
+            nve_dioxus::traits::SizeClass::Medium => bp >= 1024,
+            nve_dioxus::traits::SizeClass::Expanded => false,
+        }
+    });
+    let stacked = theme.text_scale >= stack_threshold || size_class_stacked;
+    let col_align = stacked_align.unwrap_or(FlexAlign::Stretch);
 
     let mut sb = TypedStyle::new()
         .width_pct(100.0)
@@ -124,7 +129,7 @@ pub fn ScaledRow(
         .gap(gap.unwrap_or(theme.spacing.sm));
 
     if stacked {
-        sb = sb.flex_col().align_items(FlexAlign::FlexStart);
+        sb = sb.flex_col().align_items(col_align);
     } else {
         sb = sb.flex_row().flex_wrap(FlexWrap::Wrap);
         sb = match align.as_deref() {
@@ -140,7 +145,7 @@ pub fn ScaledRow(
                 MediaQuery::max_width(bp),
                 RowPatch::new()
                     .flex_direction(FlexDirection::Column)
-                    .align_items(FlexAlign::FlexStart),
+                    .align_items(col_align),
             );
         }
     }

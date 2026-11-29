@@ -75,8 +75,13 @@ pub fn ThemeProvider(#[props(default)] theme: Theme, children: Element) -> Eleme
 /// Strictly zero heap allocations in steady state.
 pub fn use_theme() -> Theme {
     let base = try_consume_context::<Signal<Theme>>().map_or(Theme::LIGHT, |sig| *sig.read());
-    let scale = nve_dioxus::traits::use_trait::<nve_dioxus::traits::TextScale>();
-    base.apply_trait_text_scale(scale)
+    let (scale, is_scoped) =
+        nve_dioxus::traits::use_trait_with_source::<nve_dioxus::traits::TextScale>();
+    if is_scoped {
+        base.apply_scoped_text_scale(scale)
+    } else {
+        base.apply_trait_text_scale(scale)
+    }
 }
 
 /// The backing `Signal<Theme>` of the nearest [`ThemeProvider`], if mounted.

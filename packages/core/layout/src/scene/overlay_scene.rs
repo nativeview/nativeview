@@ -439,14 +439,21 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 auto_size,
                 fallback_placements: Vec::new(),
             };
-            let effective_base_w = if auto_size {
+            let vp_max_w = (vp_w - 2.0 * pad).max(0.0);
+            let vp_max_h = (vp_h - 2.0 * pad).max(0.0);
+            let mut effective_base_w = if auto_size {
                 base_rect.width.max(ar.width)
             } else {
                 base_rect.width
             };
+            let mut effective_base_h = base_rect.height;
+            if pos_opts.shift || auto_size {
+                effective_base_w = effective_base_w.min(vp_max_w);
+                effective_base_h = effective_base_h.min(vp_max_h);
+            }
             let computed = compute_overlay_position(
                 Rect::new(ar.x, ar.y, ar.width, ar.height),
-                Size::new(effective_base_w, base_rect.height),
+                Size::new(effective_base_w, effective_base_h),
                 OverlayViewport::new(vp_w, vp_h),
                 &pos_opts,
             );
@@ -455,7 +462,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 .map_or(effective_base_w, |mw| effective_base_w.min(mw));
             let height = computed
                 .max_height
-                .map_or(base_rect.height, |mh| base_rect.height.min(mh));
+                .map_or(effective_base_h, |mh| effective_base_h.min(mh));
             return (
                 ResolvedOverlay {
                     node: id,
@@ -524,7 +531,24 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 h = (vp_h - tv - bv).max(0.0);
             }
         }
-        if opts.contains(OverlayFlags::AUTO_SIZE) {
+        if let Some(ref l) = layout {
+            if let Some(min_w) = resolve_len(l.min_width(), vp_w) {
+                w = w.max(min_w.max(0.0));
+            }
+            if let Some(max_w) = resolve_len(l.max_width(), vp_w) {
+                w = w.min(max_w.max(0.0));
+            }
+            if let Some(min_h) = resolve_len(l.min_height(), vp_h) {
+                h = h.max(min_h.max(0.0));
+            }
+            if let Some(max_h) = resolve_len(l.max_height(), vp_h) {
+                h = h.min(max_h.max(0.0));
+            }
+        }
+        if opts.contains(OverlayFlags::AUTO_SIZE)
+            || opts.contains(OverlayFlags::SHIFT)
+            || (is_modal && !has_explicit_inset)
+        {
             w = w.min((vp_w - 2.0 * pad).max(0.0));
             h = h.min((vp_h - 2.0 * pad).max(0.0));
         }

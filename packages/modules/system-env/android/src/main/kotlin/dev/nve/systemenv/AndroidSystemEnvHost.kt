@@ -73,7 +73,7 @@ class AndroidSystemEnvHost(
             reducedMotion = reducedMotion,
             reducedTransparency = false,
             accentRgba = accentRgba,
-            fontScaleX1000 = (fontScale * 1000f).roundToInt().coerceIn(250, 5000),
+            fontScaleX1000 = (fontScale * 1000f).roundToInt().coerceIn(500, 3500),
             scaleFactorX100 = (density * 100f).roundToInt().coerceIn(50, 1000),
         )
     }

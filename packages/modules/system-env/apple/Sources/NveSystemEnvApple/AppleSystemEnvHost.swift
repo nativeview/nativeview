@@ -126,7 +126,7 @@ private func readUiKitThemeSnapshot() -> RawThemeSnapshot {
         reducedMotion: reducedMotion,
         reducedTransparency: reducedTransparency,
         accentRgba: accentRgba,
-        fontScaleX1000: clampU16(fontScale * 1000.0, min: 250, max: 5000),
+        fontScaleX1000: clampU16(fontScale * 1000.0, min: 500, max: 3500),
         scaleFactorX100: clampU16(scaleOut * 100.0, min: 50, max: 1000)
     )
 }

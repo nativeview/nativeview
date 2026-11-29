@@ -105,6 +105,9 @@ impl DocsWebSession {
     }
 
     pub(super) fn repaint_external(&mut self) {
+        if let Some(scale) = self.host.state_handle().read_with(|s| s.text_scale) {
+            let _ = self.surface.set_text_scale(scale);
+        }
         if let Err(err) = self.render_next_frame() {
             web_sys::console::error_1(&JsValue::from_str(&format!("[nve-docs-site repaint] {err}")));
         }

@@ -63,14 +63,27 @@ fn inv_dynamic_type_monotonic() {
         }
     }
 
-    // Idempotency (never double-scales) & explicit pin preservation.
+    // Idempotency (never double-scales), explicit pin preservation at 1.0× default, and clean
+    // TraitScope override precedence (including back to 1.0×).
     let once = Theme::DARK.with_text_scale(2.0);
     let twice = once.with_text_scale(2.0);
     assert_eq!(once, twice, "Theme::with_text_scale must be idempotent");
     assert_eq!(
         once.apply_trait_text_scale(1.0),
         once,
-        "explicit Theme::with_text_scale must not be overwritten by ambient trait scale"
+        "explicit Theme::with_text_scale must be preserved when ambient trait scale is default 1.0"
+    );
+    let overridden = once.apply_trait_text_scale(1.5);
+    assert!(
+        (overridden.text_scale - 1.5).abs() < 1e-4
+            && (overridden.typography.body.size - 22.5).abs() < 1e-3,
+        "non-default trait scale must cleanly rescale from Typography::DEFAULT (never double-scale)"
+    );
+    let scoped_reset = once.apply_scoped_text_scale(1.0);
+    assert!(
+        (scoped_reset.text_scale - 1.0).abs() < 1e-4
+            && (scoped_reset.typography.body.size - 15.0).abs() < 1e-3,
+        "explicit <TraitScope::<TextScale>(1.0)> must cleanly reset back to 1.0x"
     );
     let ambient = Theme::DARK.apply_trait_text_scale(1.5);
     assert!((ambient.text_scale - 1.5).abs() < 1e-4);

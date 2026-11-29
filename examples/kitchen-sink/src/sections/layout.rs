@@ -378,7 +378,7 @@ pub fn LayoutSection(handle: AppHandle) -> Element {
                                 gap: Some(8.0),
                                 align: Some("flex-end".to_owned()),
                                 view {
-                                    nve_style: TypedStyle::new().width_pct(100.0).flex_grow(1.0).min_width_px(0.0),
+                                    nve_style: TypedStyle::new().flex_basis_px(180.0).flex_grow(1.0).min_width_px(0.0),
                                     Input {
                                         test_id: Some("ks-chat-composer".to_owned()),
                                         placeholder: Some("Message composer above mobile keyboard...".to_owned()),

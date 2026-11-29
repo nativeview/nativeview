@@ -278,14 +278,28 @@ pub fn ToastViewport(#[props(default)] test_id: Option<String>) -> Element {
 
     let base_id = test_id.as_deref().unwrap_or("nve-toast-viewport");
 
-    let stack_style = TypedStyle::new()
+    let is_compact = matches!(
+        nve_dioxus::traits::use_trait::<nve_dioxus::traits::SizeClass>(),
+        nve_dioxus::traits::SizeClass::Compact
+    );
+    let base_stack = TypedStyle::new()
         .position_fixed()
         .inset_bottom_px(16.0)
         .inset_right_px(16.0)
-        .max_width_px(358.0)
         .flex_col()
         .gap(theme.spacing.sm)
+        .overflow_wrap(OverflowWrap::BreakWord)
         .z_index(Layer::Toast.z());
+    let stack_style = if is_compact {
+        base_stack.inset_left_px(16.0)
+    } else {
+        base_stack.max_width_px(358.0).at(
+            MediaQuery::max_width(390),
+            RowPatch::new()
+                .inset_left(nve_abi::Dimension::Points(16.0))
+                .max_width(nve_abi::Dimension::Auto),
+        )
+    };
 
     let body_col_style = TypedStyle::new()
         .flex_col()
@@ -295,6 +309,7 @@ pub fn ToastViewport(#[props(default)] test_id: Option<String>) -> Element {
         .gap(2.0);
     let title_style = TypedStyle::new()
         .min_width_px(0.0)
+        .overflow_wrap(OverflowWrap::BreakWord)
         .line_height_ratio(theme.typography.ui.line_height)
         .text_style(TypedTextStyle {
             color: theme.text.primary,
@@ -305,6 +320,7 @@ pub fn ToastViewport(#[props(default)] test_id: Option<String>) -> Element {
         });
     let desc_style = TypedStyle::new()
         .min_width_px(0.0)
+        .overflow_wrap(OverflowWrap::BreakWord)
         .line_height_ratio(theme.typography.caption.line_height)
         .text_style(TypedTextStyle {
             color: theme.text.secondary,

@@ -41,8 +41,8 @@ pub fn LiveDemoView(
 ) -> Element {
     let mut state = use_docs_state();
     let tab_group = format!("demo-mode-{id}-{scope_key}");
+    let theme = nve_ui::use_theme();
     let snap = state.read();
-    let theme = snap.theme();
     let mode = snap.active_tab(&tab_group, "preview");
     let entry = snap.playgrounds.get(&id).cloned();
     drop(snap);
@@ -122,7 +122,7 @@ pub fn LiveDemoView(
                             .align_items(FlexAlign::Center)
                             .gap(8.0),
                         text {
-                            nve_style: TypedStyle::new().font_size(13.0).font_weight(700).color(theme.text.primary),
+                            nve_style: TypedStyle::new().font_size(theme.typography.ui.size).font_weight(700).color(theme.text.primary),
                             "{display_title}"
                         }
                         view {
@@ -132,7 +132,7 @@ pub fn LiveDemoView(
                                 .bg(theme.surface.base)
                                 .border(1.0, theme.border.default),
                             text {
-                                nve_style: TypedStyle::new().font_size(10.0).font_weight(600).color(theme.status.info.text),
+                                nve_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(theme.status.info.text),
                                 "{hydrate_str}"
                             }
                         }
@@ -177,7 +177,7 @@ pub fn LiveDemoView(
                         }
                     } else {
                         text {
-                            nve_style: TypedStyle::new().font_size(13.0).color(theme.text.secondary),
+                            nve_style: TypedStyle::new().font_size(theme.typography.ui.size).color(theme.text.secondary),
                             "Interactive demo '{id}' is not registered in PlaygroundRegistry."
                         }
                     }

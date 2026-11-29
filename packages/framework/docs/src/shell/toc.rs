@@ -10,8 +10,8 @@ use crate::state::{navigate_to_target, use_docs_state};
 #[component]
 pub fn DocsToc() -> Element {
     let state = use_docs_state();
+    let theme = nve_ui::use_theme();
     let snap = state.read();
-    let theme = snap.theme();
     let active_anchor = snap.active_anchor.clone();
     let headings: Vec<_> = snap
         .current_page()
@@ -55,13 +55,13 @@ pub fn DocsToc() -> Element {
 
                 text {
                     test_id: "docs-toc-title",
-                    nve_style: TypedStyle::new().font_size(12.0).font_weight(700).color(theme.text.primary),
+                    nve_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(700).color(theme.text.primary),
                     "On This Page"
                 }
 
                 if headings.is_empty() {
                     text {
-                        nve_style: TypedStyle::new().font_size(12.0).color(theme.text.secondary),
+                        nve_style: TypedStyle::new().font_size(theme.typography.label.size).color(theme.text.secondary),
                         "No sections"
                     }
                 } else {
@@ -126,7 +126,7 @@ pub fn DocsToc() -> Element {
                                                 .radius(1.0),
                                         }
                                         text {
-                                            nve_style: TypedStyle::new().font_size(12.0).font_weight(weight).color(fg),
+                                            nve_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(weight).color(fg),
                                             "{heading.text}"
                                         }
                                     }
@@ -144,9 +144,9 @@ pub fn DocsToc() -> Element {
 #[component]
 pub fn DocsTocMobile() -> Element {
     let state = use_docs_state();
+    let theme = nve_ui::use_theme();
     let mut expanded = use_signal(|| false);
     let snap = state.read();
-    let theme = snap.theme();
     let active_anchor = snap.active_anchor.clone();
     let headings: Vec<_> = snap
         .current_page()
@@ -228,7 +228,7 @@ pub fn DocsTocMobile() -> Element {
                                             .radius(1.0),
                                     }
                                     text {
-                                        nve_style: TypedStyle::new().font_size(12.0).font_weight(weight).color(fg),
+                                        nve_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(weight).color(fg),
                                         "{heading.text}"
                                     }
                                 }

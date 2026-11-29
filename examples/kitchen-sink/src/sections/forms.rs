@@ -348,6 +348,7 @@ pub fn FormsSection(handle: AppHandle) -> Element {
                         ScaledRow {
                             justify: Some("space-between".to_owned()),
                             align: Some("center".to_owned()),
+                            stacked_align: Some(FlexAlign::FlexStart),
                             text {
                                 nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                                 "{copy(\"UndoRedoStack Editor\", pseudo)}"
@@ -437,7 +438,6 @@ pub fn FormsSection(handle: AppHandle) -> Element {
                         }
                         ScaledRow {
                             gap: Some(8.0),
-                            nve_style: Some(TypedStyle::new().align_items(FlexAlign::Stretch)),
                             view {
                                 nve_style: TypedStyle::new().flex_grow(1.0).min_width_px(0.0),
                                 Input {

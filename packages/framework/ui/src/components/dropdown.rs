@@ -126,12 +126,13 @@ pub fn DropdownMenu(
     });
     let est_height =
         (items.len().max(1) as f32 * theme.scaled_control_px(36.0)) + theme.spacing.xs * 2.0;
+    let est_width = 200.0 * theme.text_scale.clamp(1.0, 2.0);
     let computed = resolve_anchored_position(
         anchor_rect,
         overlay_size,
         viewport,
         Some(default_opts.clone()),
-        Size::new(200.0, est_height),
+        Size::new(est_width, est_height),
     );
 
     let wrap_style = TypedStyle::new()
@@ -174,6 +175,10 @@ pub fn DropdownMenu(
     let mut menu_style = TypedStyle::new()
         .flex_col()
         .min_width_px(180.0)
+        .max_width_pct(100.0)
+        .max_height_pct(85.0)
+        .overflow_y(Overflow::Auto)
+        .overflow_wrap(OverflowWrap::BreakWord)
         .padding(theme.spacing.xs)
         .gap(2.0)
         .z_index(Layer::Popover.z())
@@ -229,6 +234,7 @@ pub fn DropdownMenu(
 
         let item_style = with_pressable_states(
             TypedStyle::new()
+                .flex_shrink(0.0)
                 .min_width_px(0.0)
                 .min_height_px(theme.scaled_control_px(36.0))
                 .padding_xy(theme.spacing.md, theme.spacing.sm)
@@ -251,6 +257,7 @@ pub fn DropdownMenu(
         let item_text_style = TypedStyle::new()
             .flex_shrink(1.0)
             .min_width_px(0.0)
+            .overflow_wrap(OverflowWrap::BreakWord)
             .line_height_ratio(theme.typography.ui.line_height)
             .text_style(TypedTextStyle {
                 color: fg,

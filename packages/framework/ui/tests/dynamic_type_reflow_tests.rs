@@ -237,11 +237,16 @@ fn dynamic_type_reflow_desktop_and_mobile_from_100_to_300_percent() {
     let viewports = [
         ("desktop-1280x840", Viewport { width: 1280.0, height: 840.0, scale_factor: 1.0 }),
         ("mobile-390x844", Viewport { width: 390.0, height: 844.0, scale_factor: 1.0 }),
+        ("wcag-320x640", Viewport { width: 320.0, height: 640.0, scale_factor: 1.0 }),
     ];
     let scales = [1.0_f32, 1.5, 2.0, 3.0];
 
     for (vp_name, vp) in viewports {
         let mut h = UiHarness::new(AllControlsReflowApp);
+        let traits = h.surface.traits().clone();
+        h.surface.in_root_scope(|| {
+            let _ = traits.update_viewport(vp.width, vp.height);
+        });
         h.backend.set_viewport(SurfaceId::ROOT, vp);
         h.render();
 
@@ -312,15 +317,16 @@ fn dynamic_type_reflow_desktop_and_mobile_from_100_to_300_percent() {
                 );
             }
 
-            // 3. ScaledRow is horizontal at 1.0x and vertically stacked at >= 1.5x.
+            // 3. ScaledRow is horizontal at 1.0x when children fit (desktop/mobile >= 390px) and
+            // vertically stacked at >= 1.5x; at ultra-narrow 320px flex-wrap may wrap to avoid overflow.
             let lbl = h.backend.layout_of(h.find("dt-scaled-label")).expect("label rect");
             let bdg = h.backend.layout_of(h.find("dt-scaled-badge")).expect("badge rect");
-            if scale < 1.5 {
+            if scale < 1.5 && vp.width >= 390.0 {
                 assert!(
                     (lbl.y - bdg.y).abs() < lbl.height.max(bdg.height),
                     "{ctx}: ScaledRow should stay horizontal below 1.5x (lbl={lbl:?}, bdg={bdg:?})"
                 );
-            } else {
+            } else if scale >= 1.5 {
                 assert!(
                     bdg.y >= lbl.y + lbl.height - 0.5,
                     "{ctx}: ScaledRow must stack vertically at >= 1.5x (lbl={lbl:?}, bdg={bdg:?})"
@@ -419,4 +425,356 @@ fn trait_scope_text_scale_override_and_surface_inheritance() {
     assert!((inherited_fs - 37.5).abs() < 1e-3, "expected 15 * 2.5 = 37.5, got {inherited_fs}");
     // Ensure root node layout exists.
     assert!(store.try_row::<Layout>(NodeId::ROOT).is_none() || backend.layout_of(root_text_id.unwrap()).is_some());
+}
+
+#[test]
+fn trait_scope_overrides_explicit_theme_scale_and_scaled_row_skips_1px_resizes() {
+    use std::cell::Cell;
+
+    thread_local! {
+        static SCALED_ROW_RENDERS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[component]
+    fn ScopedOverrideChild(tid: String) -> Element {
+        let theme = use_theme();
+        rsx! {
+            text {
+                test_id: "{tid}",
+                nve_style: TypedStyle::new().font_size(theme.typography.body.size),
+                "Scaled"
+            }
+        }
+    }
+
+    #[component]
+    fn TrackedScaledRow() -> Element {
+        SCALED_ROW_RENDERS.with(|c| c.set(c.get() + 1));
+        rsx! {
+            ScaledRow {
+                test_id: Some("bp-scaled-row".to_owned()),
+                stack_below_width: Some(600),
+                text { test_id: "bp-lbl", "Label" }
+                text { test_id: "bp-val", "Value" }
+            }
+        }
+    }
+
+    #[component]
+    fn PrecedenceAndResizeApp() -> Element {
+        rsx! {
+            ThemeProvider {
+                theme: Theme::DARK.with_text_scale(2.0),
+                view {
+                    nve_style: TypedStyle::new().width_pct(100.0).flex_col(),
+                    ScopedOverrideChild { tid: "explicit-base".to_owned() }
+                    TraitScope {
+                        overrides: TraitOverrides::single::<TextScale>(1.5),
+                        ScopedOverrideChild { tid: "scoped-150".to_owned() }
+                    }
+                    TraitScope {
+                        overrides: TraitOverrides::single::<TextScale>(1.0),
+                        ScopedOverrideChild { tid: "scoped-100".to_owned() }
+                    }
+                    TrackedScaledRow {}
+                }
+            }
+        }
+    }
+
+    SCALED_ROW_RENDERS.with(|c| c.set(0));
+    let mut h = UiHarness::new(PrecedenceAndResizeApp);
+    let traits = h.surface.traits().clone();
+    h.surface.in_root_scope(|| {
+        let _ = traits.update_viewport(1280.0, 840.0);
+    });
+    h.backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport { width: 1280.0, height: 840.0, scale_factor: 1.0 },
+    );
+    h.render();
+
+    let fs_of = |h: &UiHarness, tid: &str| {
+        h.surface
+            .store()
+            .try_row::<TypographyTable>(h.find(tid))
+            .expect("text style")
+            .font_size()
+    };
+    assert!((fs_of(&h, "explicit-base") - 30.0).abs() < 1e-3, "explicit 2.0x preserved at default 1.0 trait");
+    assert!((fs_of(&h, "scoped-150") - 22.5).abs() < 1e-3, "TraitScope(1.5) overrides explicit 2.0x cleanly");
+    assert!((fs_of(&h, "scoped-100") - 15.0).abs() < 1e-3, "TraitScope(1.0) overrides explicit 2.0x back to 1.0x");
+
+    let renders_at_1280 = SCALED_ROW_RENDERS.with(Cell::get);
+    // 1px viewport resizes inside Expanded (>= 1024px) must NOT re-render ScaledRow.
+    h.surface.in_root_scope(|| {
+        let _ = traits.update_viewport(1279.0, 840.0);
+    });
+    h.render();
+    h.surface.in_root_scope(|| {
+        let _ = traits.update_viewport(1278.0, 840.0);
+    });
+    h.render();
+    assert_eq!(
+        SCALED_ROW_RENDERS.with(Cell::get),
+        renders_at_1280,
+        "ScaledRow must not subscribe to continuous 1px ContainerSize resizes"
+    );
+}
+
+#[test]
+fn open_overlays_and_error_boundary_reflow_desktop_mobile_and_320px() {
+    #[component]
+    fn OpenOverlaysApp() -> Element {
+        let theme = use_theme();
+        let options = vec![
+            ComboboxOption::new("rust", "Rust Rendering Engine"),
+            ComboboxOption::new("skia", "Skia GPU Pipeline"),
+            ComboboxOption::new("web", "Web DOM Stylesheet"),
+        ];
+        let menu_items = vec![
+            MenuItem::new("copy", "Copy Deep Link"),
+            MenuItem::new("share", "Share Snapshot"),
+            MenuItem::new("delete", "Delete Workspace").destructive(true),
+        ];
+        rsx! {
+            ThemeProvider {
+                theme: Theme::LIGHT,
+                ToastProvider {
+                    render_viewport: true,
+                    test_id: Some("ov-toast-viewport".to_owned()),
+                    OpenOverlaysInner {
+                        theme,
+                        options,
+                        menu_items,
+                    }
+                }
+            }
+        }
+    }
+
+    #[component]
+    fn ThrowingReflowProbe() -> Element {
+        Err(nve_ui::ui_error("synthetic error boundary reflow probe").into())
+    }
+
+    #[component]
+    fn OpenOverlaysInner(
+        theme: Theme,
+        options: Vec<ComboboxOption>,
+        menu_items: Vec<MenuItem>,
+    ) -> Element {
+        let mut toast = use_toast();
+        let mut seeded = use_signal(|| false);
+        if !*seeded.peek() {
+            seeded.set(true);
+            toast.push(
+                ToastOptions::new("Dynamic Type Reflow Active")
+                    .with_description("Toast viewport clamps cleanly inside 320px and 390px viewports.")
+                    .with_variant(ToastVariant::Info),
+            );
+        }
+
+        rsx! {
+            view {
+                test_id: "ov-root",
+                nve_style: TypedStyle::new()
+                    .width_pct(100.0)
+                    .flex_col()
+                    .padding(12.0)
+                    .gap(12.0),
+
+                // Open Dialog & Modal
+                Dialog {
+                    open: true,
+                    test_id: Some("ov-dialog".to_owned()),
+                    title: Some("Confirm Production Deployment".to_owned()),
+                    description: Some("All accessibility and reflow invariants are verified across 150%-300% Dynamic Type.".to_owned()),
+                    close_label: Some("Dismiss Dialog".to_owned()),
+                    text {
+                        nve_style: TypedStyle::new()
+                            .font_size(theme.typography.body.size)
+                            .line_height_ratio(theme.typography.body.line_height)
+                            .color(theme.text.primary),
+                        "Dialog body prose wraps inside the modal panel and scrolls cleanly when tall."
+                    }
+                }
+                Modal {
+                    open: true,
+                    test_id: Some("ov-modal".to_owned()),
+                    title: Some("Modal Confirmation".to_owned()),
+                    close_label: Some("Close Modal".to_owned()),
+                    text { "Modal content" }
+                }
+
+                // Open Left Sheet & Half BottomSheet
+                Sheet {
+                    open: true,
+                    side: SheetSide::Left,
+                    width_px: 300.0,
+                    test_id: Some("ov-sheet".to_owned()),
+                    title: Some("Workspace Navigation".to_owned()),
+                    close_label: Some("Close".to_owned()),
+                    text { "Sheet navigation body" }
+                }
+                BottomSheet {
+                    open: true,
+                    initial_detent: 1,
+                    viewport_height: 640.0,
+                    test_id: Some("ov-bottom-sheet".to_owned()),
+                    title: Some("Inspector Detent Sheet".to_owned()),
+                    text {
+                        nve_style: TypedStyle::new()
+                            .font_size(theme.typography.body.size)
+                            .line_height_ratio(theme.typography.body.line_height)
+                            .color(theme.text.primary),
+                        "Scrollable bottom-sheet body text."
+                    }
+                }
+
+                // Open Popover, DropdownMenu, Tooltip, Multi-select Combobox, DatePicker, DateRangePicker
+                Popover {
+                    open: true,
+                    test_id: Some("ov-popover".to_owned()),
+                    trigger_label: "Popover Trigger".to_owned(),
+                    text { "Popover panel content wraps without horizontal overflow." }
+                }
+                DropdownMenu {
+                    open: true,
+                    test_id: Some("ov-dropdown".to_owned()),
+                    trigger_label: "Menu Trigger".to_owned(),
+                    items: menu_items,
+                }
+                Tooltip {
+                    open: Some(true),
+                    test_id: Some("ov-tooltip".to_owned()),
+                    content: "Helpful tooltip copy explaining keyboard navigation and Dynamic Type scaling.".to_owned(),
+                    Button {
+                        test_id: Some("ov-tooltip-btn".to_owned()),
+                        "Hover target"
+                    }
+                }
+                Combobox {
+                    test_id: Some("ov-combobox".to_owned()),
+                    label: Some("Renderers".to_owned()),
+                    options: options,
+                    multi: true,
+                    selected: vec!["rust".to_owned(), "skia".to_owned()],
+                }
+                DatePicker {
+                    test_id: Some("ov-datepicker".to_owned()),
+                    label: Some("Ship Date".to_owned()),
+                    value: CalendarDate::new(2026, 11, 25).ok(),
+                    open: Some(true),
+                    locale: LocaleId::en_us(),
+                }
+                DateRangePicker {
+                    test_id: Some("ov-daterange".to_owned()),
+                    label: Some("Sprint Window".to_owned()),
+                    open: Some(true),
+                    locale: LocaleId::en_us(),
+                }
+
+                // Active ErrorBoundary fallback
+                nve_ui::ErrorBoundary {
+                    test_id: Some("ov-error-boundary".to_owned()),
+                    title: Some("Preview Error Recovery".to_owned()),
+                    ThrowingReflowProbe {}
+                }
+            }
+        }
+    }
+
+    let viewports = [
+        ("desktop-1280x840", Viewport { width: 1280.0, height: 840.0, scale_factor: 1.0 }),
+        ("mobile-390x844", Viewport { width: 390.0, height: 844.0, scale_factor: 1.0 }),
+        ("wcag-320x640", Viewport { width: 320.0, height: 640.0, scale_factor: 1.0 }),
+    ];
+    let scales = [1.0_f32, 1.5, 2.0, 3.0];
+
+    for (vp_name, vp) in viewports {
+        let mut h = UiHarness::new(OpenOverlaysApp);
+        let traits = h.surface.traits().clone();
+        h.surface.in_root_scope(|| {
+            let _ = traits.update_viewport(vp.width, vp.height);
+        });
+        h.backend.set_viewport(SurfaceId::ROOT, vp);
+        h.render();
+        // Open Combobox listbox explicitly so its popup & tags are both laid out.
+        h.focus("ov-combobox-input");
+
+        for scale in scales {
+            let ctx = format!("{vp_name}@{scale}x");
+            h.surface.set_text_scale(scale);
+            h.render();
+
+            // 1. Every open Overlay node reconciles inside viewport bounds.
+            for ov_tid in [
+                "ov-dialog",
+                "ov-modal",
+                "ov-sheet",
+                "ov-bottom-sheet",
+                "ov-popover-content",
+                "ov-dropdown-menu",
+                "ov-tooltip-bubble",
+                "ov-combobox-listbox",
+                "ov-datepicker-dialog",
+                "ov-daterange-dialog",
+            ] {
+                let id = h.find(ov_tid);
+                let ro = h
+                    .backend
+                    .scene()
+                    .resolved_overlay(id)
+                    .unwrap_or_else(|| panic!("{ctx}: expected open ResolvedOverlay for `{ov_tid}`"));
+                assert!(
+                    ro.width > 0.0 && ro.height > 0.0,
+                    "{ctx}: overlay `{ov_tid}` collapsed: {ro:?}"
+                );
+                assert!(
+                    ro.origin_x >= -1.0 && ro.origin_x + ro.width <= vp.width + 1.5,
+                    "{ctx}: overlay `{ov_tid}` overflowed viewport width ({}..{} vs {})",
+                    ro.origin_x,
+                    ro.origin_x + ro.width,
+                    vp.width
+                );
+                assert!(
+                    ro.origin_y + ro.height <= vp.height + 1.5,
+                    "{ctx}: overlay `{ov_tid}` overflowed viewport height ({}..{} vs {})",
+                    ro.origin_y,
+                    ro.origin_y + ro.height,
+                    vp.height
+                );
+            }
+
+            // 2. ToastViewport fits symmetrically inside viewport (including 320px).
+            let tv_id = h.find("ov-toast-viewport");
+            let tv_rect = h.backend.layout_of(tv_id).expect("toast viewport rect");
+            assert!(
+                tv_rect.width > 0.0 && tv_rect.x >= -1.0 && tv_rect.x + tv_rect.width <= vp.width + 1.5,
+                "{ctx}: ToastViewport overflowed viewport ({tv_rect:?} vs {})",
+                vp.width
+            );
+
+            // 3. Zero sibling overlaps inside open overlays & DatePicker weekday/week rows.
+            for container_tid in [
+                "ov-dialog",
+                "ov-dropdown-menu",
+                "ov-datepicker-weekdays",
+                "ov-datepicker-week-0",
+                "ov-daterange-weekdays",
+                "ov-toast-viewport",
+            ] {
+                assert_no_sibling_overlaps(&h, container_tid, &ctx);
+            }
+
+            // 4. ErrorBoundary fallback renders non-clipped retry button inside viewport.
+            let eb_retry = h.find("ov-error-boundary-retry");
+            let eb_rect = h.backend.layout_of(eb_retry).expect("error retry rect");
+            assert!(
+                eb_rect.width > 0.0 && eb_rect.x + eb_rect.width <= vp.width + 1.5,
+                "{ctx}: ErrorBoundary retry overflowed viewport ({eb_rect:?})"
+            );
+        }
+    }
 }

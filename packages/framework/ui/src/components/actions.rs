@@ -251,7 +251,6 @@ pub fn IconButton(
 
     let btn_style = with_pressable_states(
         TypedStyle::new()
-            .width_px(min_dim)
             .min_width_px(min_dim)
             .min_height_px(min_dim)
             .flex_shrink(0.0)

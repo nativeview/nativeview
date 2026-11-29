@@ -248,15 +248,15 @@ impl SolverCtx {
     }
 
     fn available_main_space(self, side: Side) -> f32 {
+        let usable_w = (self.vp_w - 2.0 * self.pad_x).max(0.0);
+        let usable_h = (self.vp_h - 2.0 * self.pad_y).max(0.0);
         match side {
-            Side::Top => (self.anchor.y - self.offset - self.pad_y).max(0.0),
-            Side::Bottom => {
-                ((self.vp_h - self.pad_y) - (self.anchor.bottom() + self.offset)).max(0.0)
-            }
-            Side::Left => (self.anchor.x - self.offset - self.pad_x).max(0.0),
-            Side::Right => {
-                ((self.vp_w - self.pad_x) - (self.anchor.right() + self.offset)).max(0.0)
-            }
+            Side::Top => (self.anchor.y - self.offset - self.pad_y).clamp(0.0, usable_h),
+            Side::Bottom => ((self.vp_h - self.pad_y) - (self.anchor.bottom() + self.offset))
+                .clamp(0.0, usable_h),
+            Side::Left => (self.anchor.x - self.offset - self.pad_x).clamp(0.0, usable_w),
+            Side::Right => ((self.vp_w - self.pad_x) - (self.anchor.right() + self.offset))
+                .clamp(0.0, usable_w),
         }
     }
 
@@ -266,11 +266,10 @@ impl SolverCtx {
         let right_ov = ((x + self.overlay.width) - (self.vp_w - self.pad_x)).max(0.0);
         let top_ov = (self.pad_y - y).max(0.0);
         let bottom_ov = ((y + self.overlay.height) - (self.vp_h - self.pad_y)).max(0.0);
-        let main_ov = match placement.side() {
-            Side::Top => top_ov,
-            Side::Bottom => bottom_ov,
-            Side::Left => left_ov,
-            Side::Right => right_ov,
+        let main_ov = if placement.side().is_vertical() {
+            top_ov + bottom_ov
+        } else {
+            left_ov + right_ov
         };
         let cross_ov = if placement.side().is_vertical() {
             left_ov + right_ov
@@ -430,20 +429,17 @@ pub fn compute_overlay_position(
     let mut shifted = false;
 
     if options.shift {
-        if chosen.side().is_vertical() {
-            let max_x = (ctx.vp_w - ctx.pad_x - eff_size.width).max(ctx.pad_x);
-            let clamped = x.clamp(ctx.pad_x, max_x);
-            if (clamped - x).abs() > EPS {
-                x = clamped;
-                shifted = true;
-            }
-        } else {
-            let max_y = (ctx.vp_h - ctx.pad_y - eff_size.height).max(ctx.pad_y);
-            let clamped = y.clamp(ctx.pad_y, max_y);
-            if (clamped - y).abs() > EPS {
-                y = clamped;
-                shifted = true;
-            }
+        let max_x = (ctx.vp_w - ctx.pad_x - eff_size.width).max(ctx.pad_x);
+        let clamped_x = x.clamp(ctx.pad_x, max_x);
+        if (clamped_x - x).abs() > EPS {
+            x = clamped_x;
+            shifted = true;
+        }
+        let max_y = (ctx.vp_h - ctx.pad_y - eff_size.height).max(ctx.pad_y);
+        let clamped_y = y.clamp(ctx.pad_y, max_y);
+        if (clamped_y - y).abs() > EPS {
+            y = clamped_y;
+            shifted = true;
         }
     }
 

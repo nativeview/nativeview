@@ -812,3 +812,90 @@ fn docs_prefix_and_custom_pages_coexist_cleanly() {
     assert!(docs_html.contains("docs-sidebar-desktop"));
     assert!(docs_html.contains("href=\"/repo/docs/guides/components\""));
 }
+
+#[test]
+fn docs_text_scale_returns_to_100_percent_without_split_brain() {
+    use nve_system_env::{MemorySystemEnv, SystemEnvBackend, SystemEnvBridge, ThemeSnapshot};
+    use nve_tables::tables::{DebugId, Typography as TypographyTable};
+
+    let mem_env = Arc::new(MemorySystemEnv::new());
+    mem_env.set_theme(ThemeSnapshot {
+        font_scale_x1000: 2000,
+        ..ThemeSnapshot::default()
+    });
+    let bus = Arc::new(nve_host_services::TypedEventBus::new());
+    let slots = nve_host_services::ServiceSlots::builder()
+        .set::<dyn SystemEnvBackend>(Arc::clone(&mem_env) as _)
+        .build();
+    let services = DocsHostServices::from_parts(slots, Arc::clone(&bus));
+    SystemEnvBridge::publish_theme(&bus, mem_env.get_theme().unwrap());
+
+    let mut surface = create_docs_surface(
+        nve_abi::SurfaceId::new(20, 0),
+        nve_docs::DocsSiteConfig::new("Scale Test"),
+        build_fixture_site(),
+        build_playgrounds(),
+        services,
+    );
+    let mut headless = nve_backend_headless::HeadlessBackend::new();
+    surface
+        .commit_to(nve_abi::FrameId(1), &mut headless)
+        .expect("commit 200%");
+
+    let font_size_of = |store: &nve_store::NodeStore, tid: &str| -> f32 {
+        let mut stack = vec![nve_abi::NodeId::ROOT];
+        while let Some(id) = stack.pop() {
+            if id != nve_abi::NodeId::ROOT
+                && store.try_row::<DebugId>(id).is_some_and(|d| d.test_id() == tid)
+            {
+                if let Some(t) = store.try_row::<TypographyTable>(id) {
+                    return t.font_size();
+                }
+                for &cid in store.children(id) {
+                    if let Some(t) = store.try_row::<TypographyTable>(cid) {
+                        return t.font_size();
+                    }
+                }
+            }
+            stack.extend_from_slice(store.children(id));
+        }
+        panic!("missing text node for test_id={tid}");
+    };
+
+    let desc_200 = font_size_of(surface.store(), "docs-page-description");
+    let toc_200 = font_size_of(surface.store(), "docs-toc-title");
+    assert!(
+        (desc_200 - 32.0).abs() < 0.1,
+        "expected docs-page-description at 200% (32px), got {desc_200}"
+    );
+    assert!(
+        (toc_200 - 24.0).abs() < 0.1,
+        "expected docs-toc-title (token typography) at 200% (24px), got {toc_200}"
+    );
+
+    // Browser / OS returns to 100% via TypedEventBus ONLY (simulating WebThemeWatcher):
+    // BOTH docs views AND nve-ui controls MUST drop cleanly back to 100% (zero split-brain).
+    let snap_100 = ThemeSnapshot {
+        font_scale_x1000: 1000,
+        ..ThemeSnapshot::default()
+    };
+    mem_env.set_theme(snap_100);
+    SystemEnvBridge::publish_theme(&bus, snap_100);
+    surface
+        .commit_to(nve_abi::FrameId(2), &mut headless)
+        .expect("commit 100%");
+    surface
+        .commit_to(nve_abi::FrameId(3), &mut headless)
+        .expect("commit 100% settled");
+
+    let desc_100 = font_size_of(surface.store(), "docs-page-description");
+    let toc_100 = font_size_of(surface.store(), "docs-toc-title");
+    assert!(
+        (desc_100 - 16.0).abs() < 0.1,
+        "expected docs-page-description back at 100% (16px), got {desc_100}"
+    );
+    assert!(
+        (toc_100 - 12.0).abs() < 0.1,
+        "expected docs-toc-title back at 100% (12px), got {toc_100}"
+    );
+}

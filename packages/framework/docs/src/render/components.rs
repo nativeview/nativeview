@@ -10,7 +10,6 @@ use nve_mdx::{
 use crate::render::blocks::BlocksView;
 use crate::render::directives::{CalloutView, CardsGridView, StepsView, TabsDirectiveView};
 use crate::render::live_demo::LiveDemoView;
-use crate::state::use_docs_state;
 
 /// Renders a block-level declarative `<Component ... />` MDX tag.
 #[component]
@@ -181,8 +180,7 @@ pub fn ComponentBlockView(comp: ComponentNode, scope_key: String) -> Element {
             }
         }
         "ApiTable" => {
-            let state = use_docs_state();
-            let theme = state.read().theme();
+            let theme = nve_ui::use_theme();
             let title = prop_str(&comp, "title").map(str::to_string);
             let caption = prop_str(&comp, "caption").map(str::to_string);
             rsx! {
@@ -199,13 +197,13 @@ pub fn ComponentBlockView(comp: ComponentNode, scope_key: String) -> Element {
                         .bg(theme.surface.base),
                     if let Some(t) = title {
                         text {
-                            nve_style: TypedStyle::new().font_size(14.0).font_weight(700).color(theme.text.primary),
+                            nve_style: TypedStyle::new().font_size(theme.typography.body.size).font_weight(700).color(theme.text.primary),
                             "{t}"
                         }
                     }
                     if let Some(c) = caption {
                         text {
-                            nve_style: TypedStyle::new().font_size(12.0).color(theme.text.secondary),
+                            nve_style: TypedStyle::new().font_size(theme.typography.label.size).color(theme.text.secondary),
                             "{c}"
                         }
                     }
@@ -220,8 +218,7 @@ pub fn ComponentBlockView(comp: ComponentNode, scope_key: String) -> Element {
             InlineComponentView { comp: comp }
         },
         _ => {
-            let state = use_docs_state();
-            let theme = state.read().theme();
+            let theme = nve_ui::use_theme();
             let tag_label = format!("<{}>", comp.name);
             rsx! {
                 view {
@@ -234,7 +231,7 @@ pub fn ComponentBlockView(comp: ComponentNode, scope_key: String) -> Element {
                         .border(1.0, theme.border.default)
                         .bg(theme.surface.base),
                     text {
-                        nve_style: TypedStyle::new().font_size(12.0).font_weight(600).color(theme.text.secondary),
+                        nve_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(600).color(theme.text.secondary),
                         "{tag_label}"
                     }
                     BlocksView {
@@ -250,8 +247,7 @@ pub fn ComponentBlockView(comp: ComponentNode, scope_key: String) -> Element {
 /// Renders inline MDX components (`<Badge />`, `<Kbd />`).
 #[component]
 pub fn InlineComponentView(comp: ComponentNode) -> Element {
-    let state = use_docs_state();
-    let theme = state.read().theme();
+    let theme = nve_ui::use_theme();
 
     match comp.name.as_str() {
         "Badge" => {
@@ -280,7 +276,7 @@ pub fn InlineComponentView(comp: ComponentNode) -> Element {
                     text {
                         nve_style: TypedStyle::new()
                             .display(Display::Inline)
-                            .font_size(11.0)
+                            .font_size(theme.typography.caption.size)
                             .font_weight(600)
                             .color(fg),
                         "{label}"
@@ -304,7 +300,7 @@ pub fn InlineComponentView(comp: ComponentNode) -> Element {
                     text {
                         nve_style: TypedStyle::new()
                             .display(Display::Inline)
-                            .font_size(11.0)
+                            .font_size(theme.typography.caption.size)
                             .font_weight(600)
                             .font_family(code_font)
                             .color(theme.text.primary),
@@ -319,7 +315,7 @@ pub fn InlineComponentView(comp: ComponentNode) -> Element {
                 text {
                     nve_style: TypedStyle::new()
                         .display(Display::Inline)
-                        .font_size(13.0)
+                        .font_size(theme.typography.ui.size)
                         .color(theme.text.secondary),
                     "{tag_label}"
                 }

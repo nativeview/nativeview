@@ -352,14 +352,31 @@ impl Theme {
         self.with_text_scale_inner(scale, true)
     }
 
-    /// Applies an ambient [`TextScale`] trait value unless this theme was pinned explicitly with
-    /// [`Self::with_text_scale`]. Zero heap allocations.
+    /// Applies an ambient [`TextScale`] trait value.
+    ///
+    /// Preserves an explicit [`Self::with_text_scale`] pin when `trait_scale` is at the default
+    /// `1.0×` baseline; any non-default `trait_scale` rescales cleanly from canonical base tokens
+    /// (`Typography::DEFAULT`) with zero double-scaling and zero heap allocations.
     #[inline]
     pub const fn apply_trait_text_scale(self, trait_scale: f32) -> Self {
-        if self.explicit_text_scale {
+        let s = TextScale::sanitize(trait_scale);
+        let default_diff = s - 1.0;
+        if self.explicit_text_scale && default_diff >= -f32::EPSILON && default_diff <= f32::EPSILON {
             return self;
         }
-        let s = TextScale::sanitize(trait_scale);
+        let diff = self.text_scale - s;
+        if diff >= -f32::EPSILON && diff <= f32::EPSILON {
+            return self;
+        }
+        self.with_text_scale_inner(s, false)
+    }
+
+    /// Applies an explicit `<TraitScope::<TextScale>>` override unconditionally (including back
+    /// to `1.0×` inside an explicitly scaled `ThemeProvider`), rescaling from canonical base
+    /// tokens with zero double-scaling and zero heap allocations.
+    #[inline]
+    pub const fn apply_scoped_text_scale(self, scoped_scale: f32) -> Self {
+        let s = TextScale::sanitize(scoped_scale);
         let diff = self.text_scale - s;
         if diff >= -f32::EPSILON && diff <= f32::EPSILON {
             return self;

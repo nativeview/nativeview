@@ -56,13 +56,22 @@ pub(crate) fn render_calendar_dialog(
     let month_label_id = format!("{base_id}-month-label");
     let grid_id = format!("{base_id}-grid");
     let month_title = grid.month_title(NameWidth::Wide);
-    let weekday_labels = grid.weekday_labels(weekday_width);
+    let effective_weekday_width = if theme.text_scale >= 2.0 {
+        NameWidth::Narrow
+    } else {
+        weekday_width
+    };
+    let weekday_labels = grid.weekday_labels(effective_weekday_width);
 
     let mut dialog_style = TypedStyle::new()
         .flex_col()
+        .min_width_px(0.0)
+        .max_width_pct(100.0)
+        .max_height_pct(85.0)
+        .overflow_y(Overflow::Auto)
+        .overflow_wrap(OverflowWrap::BreakWord)
         .padding(theme.spacing.md)
         .gap(theme.spacing.sm)
-        .min_width_px(260.0)
         .z_index(Layer::Popover.z())
         .surface(TypedSurfaceStyle {
             background: theme.surface.overlay,
@@ -82,14 +91,19 @@ pub(crate) fn render_calendar_dialog(
     }
 
     let header_style = TypedStyle::new()
+        .width_pct(100.0)
+        .min_width_px(0.0)
+        .flex_shrink(0.0)
         .flex_row()
         .justify_content(FlexJustify::SpaceBetween)
         .align_items(FlexAlign::Center)
-        .gap(theme.spacing.sm);
+        .gap(theme.spacing.xs);
     let nav_dim = theme
         .scaled_control_px(30.0)
         .max(theme.typography.ui.line_height_px().ceil());
-    let cell_min_w = 34.0 * theme.text_scale.clamp(0.85, 1.25);
+    let nav_min_w = nav_dim.min(52.0);
+    let cell_min_w = (theme.typography.ui.size * 1.55 + 10.0).max(34.0);
+    let grid_min_w = cell_min_w * 7.0 + 12.0;
     let weekday_min_h = theme
         .scaled_control_px(24.0)
         .max(theme.typography.caption.line_height_px().ceil());
@@ -99,7 +113,7 @@ pub(crate) fn render_calendar_dialog(
 
     let nav_btn_style = with_pressable_states(
         TypedStyle::new()
-            .min_width_px(nav_dim)
+            .min_width_px(nav_min_w)
             .min_height_px(nav_dim)
             .flex_shrink(0.0)
             .padding_xy(theme.spacing.xs, theme.spacing.xs)
@@ -127,8 +141,10 @@ pub(crate) fn render_calendar_dialog(
             opacity: 1.0,
         });
     let title_style = TypedStyle::new()
+        .flex_grow(1.0)
         .flex_shrink(1.0)
         .min_width_px(0.0)
+        .overflow_wrap(OverflowWrap::BreakWord)
         .line_height_ratio(theme.typography.body.line_height)
         .text_style(TypedTextStyle {
             color: theme.text.primary,
@@ -137,8 +153,17 @@ pub(crate) fn render_calendar_dialog(
             text_align: TextAlign::Center,
             opacity: 1.0,
         });
-    let grid_style = TypedStyle::new().flex_col().gap(theme.spacing.xs);
+    let grid_style = TypedStyle::new()
+        .width_pct(100.0)
+        .min_width_px(0.0)
+        .flex_shrink(0.0)
+        .overflow_x(Overflow::Auto)
+        .flex_col()
+        .gap(theme.spacing.xs);
     let row_style = TypedStyle::new()
+        .width_pct(100.0)
+        .min_width_px(grid_min_w)
+        .flex_shrink(0.0)
         .flex_row()
         .justify_content(FlexJustify::SpaceBetween)
         .gap(2.0);

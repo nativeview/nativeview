@@ -30,23 +30,53 @@ async function auditLayoutHealth(evalJs, cdp, sectionTid, label) {
       const mainCw = mainScroll ? mainScroll.clientWidth : 0;
 
       // Check every visible interactive control (button, input, tab, badge) inside the active section
-      // for zero vertical clipping and non-zero geometry.
+      // for zero vertical clipping regardless of overflowY, plus pairwise sibling overlaps.
       const clipped = [];
+      const overlaps = [];
       const controls = sec.querySelectorAll('button, [role="button"], [role="tab"], input, textarea, [data-testid^="ks-"]');
       for (const el of controls) {
         const r = el.getBoundingClientRect();
         if (r.width === 0 && r.height === 0) continue;
         const cs = getComputedStyle(el);
         if (cs.display === 'none' || cs.visibility === 'hidden') continue;
-        // Skip explicitly scrollable containers (textarea, virtual list, overflow:auto wrappers)
+        // Skip explicitly scrollable containers (textarea, virtual list, overflow:auto/scroll)
         if (el.tagName === 'TEXTAREA' || cs.overflowY === 'auto' || cs.overflowY === 'scroll') continue;
-        if (el.scrollHeight > el.clientHeight + 3 && cs.overflowY === 'hidden') {
+        if (el.getAttribute('data-testid') === 'ks-virtual-list' || el.closest('[data-testid="ks-virtual-list"]')) continue;
+        if (el.scrollHeight > el.clientHeight + 4 && (el.tagName === 'BUTTON' || el.getAttribute('role') === 'button' || el.getAttribute('role') === 'tab' || cs.overflowY === 'hidden' || cs.overflowY === 'clip')) {
           clipped.push({
             tid: el.getAttribute('data-testid') || el.tagName,
             text: (el.textContent || '').slice(0, 32),
             sh: el.scrollHeight,
             ch: el.clientHeight,
+            oy: cs.overflowY,
           });
+        }
+      }
+
+      // Check pairwise sibling overlaps on direct children of flex containers in the active section.
+      const flexContainers = sec.querySelectorAll('[data-testid]');
+      for (const container of flexContainers) {
+        const tid = container.getAttribute('data-testid') || '';
+        if (tid === 'ks-virtual-list' || container.closest('[data-testid="ks-virtual-list"]')) continue;
+        const cs = getComputedStyle(container);
+        if (cs.display !== 'flex' && cs.display !== 'inline-flex') continue;
+        const rects = [];
+        for (const ch of container.children) {
+          const ccs = getComputedStyle(ch);
+          if (ccs.display === 'none' || ccs.visibility === 'hidden' || ccs.position === 'fixed' || ccs.position === 'absolute') continue;
+          const cr = ch.getBoundingClientRect();
+          if (cr.width <= 1 || cr.height <= 1) continue;
+          rects.push({ tid: ch.getAttribute('data-testid') || ch.tagName, r: cr });
+        }
+        for (let i = 0; i < rects.length; i++) {
+          for (let j = i + 1; j < rects.length; j++) {
+            const a = rects[i].r;
+            const b = rects[j].r;
+            const eps = 1.5;
+            if (a.left + a.width > b.left + eps && b.left + b.width > a.left + eps && a.top + a.height > b.top + eps && b.top + b.height > a.top + eps) {
+              overlaps.push({ container: tid, a: rects[i].tid, b: rects[j].tid });
+            }
+          }
         }
       }
 
@@ -68,7 +98,13 @@ async function auditLayoutHealth(evalJs, cdp, sectionTid, label) {
 
       const offenders = [];
       for (const el of sec.querySelectorAll('*')) {
+        const cs = getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+        // Skip descendants clipped inside an explicit horizontal scroller (e.g. DatePicker 3x grid).
+        const sx = el.closest('.nve-sx');
+        if (sx && sx !== el) continue;
         const r = el.getBoundingClientRect();
+        if (r.width === 0 && r.height === 0) continue;
         if (r.right > iw + 2) {
           offenders.push({
             tag: el.tagName,
@@ -91,6 +127,7 @@ async function auditLayoutHealth(evalJs, cdp, sectionTid, label) {
         mainCw,
         offenders: offenders.slice(0, 8),
         clipped,
+        overlaps: overlaps.slice(0, 8),
         scaledRow,
         readout,
       };
@@ -112,7 +149,60 @@ async function auditLayoutHealth(evalJs, cdp, sectionTid, label) {
   if (health.clipped.length > 0) {
     throw new Error(`[DynamicType ${label}] clipped controls detected: ${JSON.stringify(health.clipped.slice(0, 6))}`);
   }
+  if (health.overlaps.length > 0) {
+    throw new Error(`[DynamicType ${label}] sibling overlaps detected: ${JSON.stringify(health.overlaps.slice(0, 6))}`);
+  }
   return health;
+}
+
+async function auditOpenOverlay(evalJs, cdp, overlayTid, label) {
+  const res = await evalJs(
+    cdp,
+    `(() => {
+      const el = document.querySelector('[data-testid="${overlayTid}"]');
+      if (!el) return { ok: false, reason: 'missing overlay ${overlayTid}' };
+      const r = el.getBoundingClientRect();
+      const iw = window.innerWidth;
+      const ih = window.innerHeight;
+      const cs = getComputedStyle(el);
+      const clipped = [];
+      for (const ctrl of el.querySelectorAll('button, [role="button"], [role="menuitem"], [role="option"], [role="gridcell"]')) {
+        const cr = ctrl.getBoundingClientRect();
+        if (cr.width <= 1 || cr.height <= 1) continue;
+        const ccs = getComputedStyle(ctrl);
+        if (ccs.overflowY === 'auto' || ccs.overflowY === 'scroll') continue;
+        if (ctrl.scrollHeight > ctrl.clientHeight + 4) {
+          clipped.push({ tid: ctrl.getAttribute('data-testid') || ctrl.tagName, sh: ctrl.scrollHeight, ch: ctrl.clientHeight });
+        }
+      }
+      return {
+        ok: r.width > 0 && r.height > 0,
+        left: Math.round(r.left),
+        top: Math.round(r.top),
+        right: Math.round(r.right),
+        bottom: Math.round(r.bottom),
+        width: Math.round(r.width),
+        height: Math.round(r.height),
+        iw,
+        ih,
+        overflowY: cs.overflowY,
+        clipped: clipped.slice(0, 6),
+      };
+    })()`
+  );
+  if (!res.ok) {
+    throw new Error(`[DynamicType Overlay ${label}] ${overlayTid} not visible: ${JSON.stringify(res)}`);
+  }
+  if (res.left < -2 || res.right > res.iw + 2) {
+    throw new Error(`[DynamicType Overlay ${label}] ${overlayTid} overflowed horizontal viewport: ${JSON.stringify(res)}`);
+  }
+  if (res.bottom > res.ih + 2) {
+    throw new Error(`[DynamicType Overlay ${label}] ${overlayTid} overflowed vertical viewport: ${JSON.stringify(res)}`);
+  }
+  if (res.clipped.length > 0) {
+    throw new Error(`[DynamicType Overlay ${label}] ${overlayTid} clipped child controls: ${JSON.stringify(res.clipped)}`);
+  }
+  return res;
 }
 
 export async function runDynamicTypeBehavioralSuite({
@@ -214,10 +304,122 @@ export async function runDynamicTypeBehavioralSuite({
   await evalJs(cdp, `(() => { const el = document.querySelector('[data-testid="kitchen-sink-root"]'); if (el) el.scrollTop = 0; })()`);
   await capturePng(cdp, qaDir, "desktop-dt-300-top");
 
-  // Audit Forms at Desktop 300% as well (Input, Checkbox, Switch, selectable token)
+  // Audit Desktop 100% Layout chat composer is single-line horizontal (not prematurely wrapped).
+  await clickElement(cdp, findByTestId("ks-text-scale-100"), "Switch to 100% for Layout composer check");
+  await waitForCondition(
+    cdp,
+    "Dynamic Type reset to 100% for Layout check",
+    () => (document.querySelector('[data-testid="ks-text-scale-readout"]')?.textContent || "").includes("100%")
+  );
+  await clickElement(cdp, findByTestId("ks-nav-layout"), "Navigate to Layout at Desktop 100%");
+  await waitForCondition(cdp, "Layout mounted at 100%", () => Boolean(document.querySelector('[data-testid="section-layout"]')));
+  await auditLayoutHealth(evalJs, cdp, "section-layout", "desktop-100-layout");
+  const composer100 = await evalJs(
+    cdp,
+    `(() => {
+      const inp = document.querySelector('[data-testid="ks-chat-composer"]')?.getBoundingClientRect();
+      const btn = document.querySelector('[data-testid="ks-chat-send"]')?.getBoundingClientRect();
+      if (!inp || !btn) return { ok: false };
+      return { ok: true, inpTop: inp.top, inpBottom: inp.bottom, inpRight: inp.right, btnLeft: btn.left, btnTop: btn.top, btnBottom: btn.bottom };
+    })()`
+  );
+  if (!composer100.ok || composer100.btnLeft < composer100.inpRight - 2 || Math.abs(composer100.btnBottom - composer100.inpBottom) > 8) {
+    throw new Error(`Expected Layout ScaledRow chat composer to stay 1-line at 100% Desktop, got ${JSON.stringify(composer100)}`);
+  }
+  await evalJs(cdp, `document.querySelector('[data-testid="ks-chat-composer"]')?.scrollIntoView({ block: 'center' })`);
+  await capturePng(cdp, qaDir, "desktop-dt-100-layout");
+
+  // Verify nested span.nve inside `.nve-sx` horizontal scroller resolves `max-width: none`.
+  const sxProbe = await evalJs(
+    cdp,
+    `(() => {
+      const wrap = document.createElement('div');
+      wrap.className = 'nve nve-sx';
+      wrap.style.cssText = 'position:fixed;left:-9999px;top:0;width:120px;overflow-x:auto;';
+      const inner = document.createElement('div');
+      inner.className = 'nve';
+      const span = document.createElement('span');
+      span.className = 'nve';
+      span.style.whiteSpace = 'pre';
+      span.textContent = 'a_very_long_unbroken_preformatted_code_token_exceeding_120px';
+      inner.appendChild(span);
+      wrap.appendChild(inner);
+      document.body.appendChild(wrap);
+      const maxW = getComputedStyle(span).maxWidth;
+      wrap.remove();
+      return maxW;
+    })()`
+  );
+  if (sxProbe !== 'none') {
+    throw new Error(`Expected nested span.nve inside .nve-sx to have maxWidth='none', got '${sxProbe}'`);
+  }
+
+  // Switch back to Desktop 300% and audit ALL 5 sections + open overlays!
+  await clickElement(cdp, findByTestId("ks-text-scale-300"), "Switch to 300% for full 5-section Desktop audit");
+  await waitForCondition(
+    cdp,
+    "Layout composer stacked vertically at 300%",
+    () => {
+      const inp = document.querySelector('[data-testid="ks-chat-composer"]')?.getBoundingClientRect();
+      const btn = document.querySelector('[data-testid="ks-chat-send"]')?.getBoundingClientRect();
+      return Boolean(inp && btn && btn.top >= inp.bottom - 2);
+    }
+  );
+  await auditLayoutHealth(evalJs, cdp, "section-layout", "desktop-300-layout");
+
   await clickElement(cdp, findByTestId("ks-nav-forms"), "Navigate to Forms at Desktop 300%");
   await waitForCondition(cdp, "Forms mounted at 300%", () => Boolean(document.querySelector('[data-testid="section-forms"]')));
   await auditLayoutHealth(evalJs, cdp, "section-forms", "desktop-300-forms");
+
+  await clickElement(cdp, findByTestId("ks-nav-selection"), "Navigate to Selection at Desktop 300%");
+  await waitForCondition(cdp, "Selection mounted at 300%", () => Boolean(document.querySelector('[data-testid="section-selection"]')));
+  await auditLayoutHealth(evalJs, cdp, "section-selection", "desktop-300-selection");
+  await evalJs(cdp, `document.querySelector('[data-testid="ks-combobox-multi-input"]')?.scrollIntoView({ block: 'center' })`);
+  await clickElement(cdp, findByTestId("ks-combobox-multi-input"), "Open Multi Combobox at Desktop 300%");
+  await waitForCondition(cdp, "Multi Combobox listbox open", () => Boolean(document.querySelector('[data-testid="ks-combobox-multi-listbox"]')));
+  await auditOpenOverlay(evalJs, cdp, "ks-combobox-multi-listbox", "desktop-300-combobox");
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
+  await evalJs(cdp, `document.querySelector('[data-testid="ks-date-picker-trigger"]')?.scrollIntoView({ block: 'center' })`);
+  await clickElement(cdp, findByTestId("ks-date-picker-trigger"), "Open DatePicker at Desktop 300%");
+  await waitForCondition(cdp, "DatePicker dialog open", () => Boolean(document.querySelector('[data-testid="ks-date-picker-dialog"]')));
+  await auditOpenOverlay(evalJs, cdp, "ks-date-picker-dialog", "desktop-300-datepicker");
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
+  await evalJs(cdp, `document.querySelector('[data-testid="ks-date-range-picker-trigger"]')?.scrollIntoView({ block: 'center' })`);
+  await clickElement(cdp, findByTestId("ks-date-range-picker-trigger"), "Open DateRangePicker at Desktop 300%");
+  await waitForCondition(cdp, "DateRangePicker dialog open", () => Boolean(document.querySelector('[data-testid="ks-date-range-picker-dialog"]')));
+  await auditOpenOverlay(evalJs, cdp, "ks-date-range-picker-dialog", "desktop-300-daterange");
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
+
+  await clickElement(cdp, findByTestId("ks-nav-overlays"), "Navigate to Overlays at Desktop 300%");
+  await waitForCondition(cdp, "Overlays mounted at 300%", () => Boolean(document.querySelector('[data-testid="section-overlays"]')));
+  await auditLayoutHealth(evalJs, cdp, "section-overlays", "desktop-300-overlays");
+  await clickElement(cdp, findByTestId("ks-open-dialog"), "Open Dialog at Desktop 300%");
+  await waitForCondition(cdp, "Dialog open at Desktop 300%", () => Boolean(document.querySelector('[data-testid="ks-dialog"][open]')));
+  await auditOpenOverlay(evalJs, cdp, "ks-dialog", "desktop-300-dialog");
+  await clickElement(cdp, findByTestId("ks-dialog-close"), "Close Dialog at Desktop 300%");
+  await clickElement(cdp, findByTestId("ks-open-modal"), "Open Modal at Desktop 300%");
+  await waitForCondition(cdp, "Modal open at Desktop 300%", () => Boolean(document.querySelector('[data-testid="ks-modal"][open]')));
+  await auditOpenOverlay(evalJs, cdp, "ks-modal", "desktop-300-modal");
+  await clickElement(cdp, findByTestId("ks-modal-close"), "Close Modal at Desktop 300%");
+  await evalJs(cdp, `document.querySelector('[data-testid="ks-sheet-half"]')?.scrollIntoView({ block: 'center' })`);
+  await clickElement(cdp, findByTestId("ks-sheet-half"), "Open BottomSheet at Desktop 300%");
+  await waitForCondition(cdp, "BottomSheet open at Desktop 300%", () => Boolean(document.querySelector('[data-testid="ks-bottom-sheet"]')));
+  await auditOpenOverlay(evalJs, cdp, "ks-bottom-sheet", "desktop-300-bottomsheet");
+  await clickElement(cdp, findByTestId("ks-sheet-close"), "Close BottomSheet at Desktop 300%");
+  await evalJs(cdp, `document.querySelector('[data-testid="ks-popover-trigger"]')?.scrollIntoView({ block: 'center' })`);
+  await clickElement(cdp, findByTestId("ks-popover-trigger"), "Open Popover at Desktop 300%");
+  await waitForCondition(cdp, "Popover open at Desktop 300%", () => Boolean(document.querySelector('[data-testid="ks-popover-content"]')));
+  await auditOpenOverlay(evalJs, cdp, "ks-popover-content", "desktop-300-popover");
+  await clickElement(cdp, findByTestId("ks-popover-trigger"), "Close Popover at Desktop 300%");
+  await clickElement(cdp, findByTestId("ks-dropdown-trigger"), "Open DropdownMenu at Desktop 300%");
+  await waitForCondition(cdp, "DropdownMenu open at Desktop 300%", () => Boolean(document.querySelector('[data-testid="ks-dropdown-menu"]')));
+  await auditOpenOverlay(evalJs, cdp, "ks-dropdown-menu", "desktop-300-dropdown");
+  await clickElement(cdp, findByTestId("ks-dropdown-trigger"), "Close DropdownMenu at Desktop 300%");
+  await evalJs(cdp, `document.querySelector('[data-testid="ks-tooltip-trigger"]')?.focus()`);
+  await waitForCondition(cdp, "Tooltip open at Desktop 300%", () => Boolean(document.querySelector('[data-testid="ks-tooltip-bubble"]')));
+  await auditOpenOverlay(evalJs, cdp, "ks-tooltip-bubble", "desktop-300-tooltip");
+  await evalJs(cdp, `document.querySelector('[data-testid="ks-tooltip-trigger"]')?.blur()`);
+
   await clickElement(cdp, findByTestId("ks-nav-overview"), "Return to Overview");
   await waitForCondition(cdp, "Overview remounted", () => Boolean(document.querySelector('[data-testid="section-overview"]')));
 
@@ -264,6 +466,83 @@ export async function runDynamicTypeBehavioralSuite({
   await evalJs(cdp, `document.querySelector('[data-testid="ks-mobile-autofill-selection-card"]')?.scrollIntoView({ block: 'center' })`);
   await auditLayoutHealth(evalJs, cdp, "section-forms", "mobile-300-forms");
   await capturePng(cdp, qaDir, "mobile-dt-300-forms");
+
+  // Mobile 390x844 @ 300%: Selection (DatePicker + Combobox) & Overlays (Dialog, BottomSheet, Popover, Dropdown, Toast) & Layout
+  await clickElement(cdp, findByTestId("ks-mobile-tab-selection"), "Mobile Selection at 300%");
+  await waitForCondition(cdp, "Mobile Selection mounted at 300%", () => Boolean(document.querySelector('[data-testid="section-selection"]')));
+  await auditLayoutHealth(evalJs, cdp, "section-selection", "mobile-300-selection");
+  await evalJs(cdp, `document.querySelector('[data-testid="ks-date-picker-trigger"]')?.scrollIntoView({ block: 'center' })`);
+  await clickElement(cdp, findByTestId("ks-date-picker-trigger"), "Open DatePicker on Mobile 300%");
+  await waitForCondition(cdp, "DatePicker dialog open on Mobile 300%", () => Boolean(document.querySelector('[data-testid="ks-date-picker-dialog"]')));
+  await auditOpenOverlay(evalJs, cdp, "ks-date-picker-dialog", "mobile-300-datepicker");
+  await capturePng(cdp, qaDir, "mobile-dt-300-datepicker");
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
+
+  await clickElement(cdp, findByTestId("ks-mobile-tab-overlays"), "Mobile Overlays at 300%");
+  await waitForCondition(cdp, "Mobile Overlays mounted at 300%", () => Boolean(document.querySelector('[data-testid="section-overlays"]')));
+  await auditLayoutHealth(evalJs, cdp, "section-overlays", "mobile-300-overlays");
+  await clickElement(cdp, findByTestId("ks-toast-info"), "Push Toast on Mobile 300%");
+  await waitForCondition(cdp, "Toast viewport visible on Mobile 300%", () => Boolean(document.querySelector('[data-testid="nve-toast-viewport"]')));
+  await auditOpenOverlay(evalJs, cdp, "nve-toast-viewport", "mobile-300-toast");
+  await clickElement(cdp, findByTestId("ks-open-dialog"), "Open Dialog on Mobile 300%");
+  await waitForCondition(cdp, "Dialog open on Mobile 300%", () => Boolean(document.querySelector('[data-testid="ks-dialog"][open]')));
+  await auditOpenOverlay(evalJs, cdp, "ks-dialog", "mobile-300-dialog");
+  await capturePng(cdp, qaDir, "mobile-dt-300-dialog");
+  await clickElement(cdp, findByTestId("ks-dialog-close"), "Close Dialog on Mobile 300%");
+  await clickElement(cdp, findByTestId("ks-toast-clear"), "Clear Toasts on Mobile 300%");
+  await evalJs(cdp, `document.querySelector('[data-testid="ks-sheet-half"]')?.scrollIntoView({ block: 'center' })`);
+  await clickElement(cdp, findByTestId("ks-sheet-half"), "Open BottomSheet on Mobile 300%");
+  await waitForCondition(cdp, "BottomSheet open on Mobile 300%", () => Boolean(document.querySelector('[data-testid="ks-bottom-sheet"]')));
+  await auditOpenOverlay(evalJs, cdp, "ks-bottom-sheet", "mobile-300-bottomsheet");
+  await capturePng(cdp, qaDir, "mobile-dt-300-bottomsheet");
+  await clickElement(cdp, findByTestId("ks-sheet-close"), "Close BottomSheet on Mobile 300%");
+  await evalJs(cdp, `document.querySelector('[data-testid="ks-popover-trigger"]')?.scrollIntoView({ block: 'center' })`);
+  await clickElement(cdp, findByTestId("ks-popover-trigger"), "Open Popover on Mobile 300%");
+  await waitForCondition(cdp, "Popover open on Mobile 300%", () => Boolean(document.querySelector('[data-testid="ks-popover-content"]')));
+  await auditOpenOverlay(evalJs, cdp, "ks-popover-content", "mobile-300-popover");
+  await clickElement(cdp, findByTestId("ks-popover-trigger"), "Close Popover on Mobile 300%");
+  await clickElement(cdp, findByTestId("ks-dropdown-trigger"), "Open DropdownMenu on Mobile 300%");
+  await waitForCondition(cdp, "DropdownMenu open on Mobile 300%", () => Boolean(document.querySelector('[data-testid="ks-dropdown-menu"]')));
+  await auditOpenOverlay(evalJs, cdp, "ks-dropdown-menu", "mobile-300-dropdown");
+  await clickElement(cdp, findByTestId("ks-dropdown-trigger"), "Close DropdownMenu on Mobile 300%");
+
+  await clickElement(cdp, findByTestId("ks-mobile-tab-layout"), "Mobile Layout at 300%");
+  await waitForCondition(cdp, "Mobile Layout mounted at 300%", () => Boolean(document.querySelector('[data-testid="section-layout"]')));
+  await auditLayoutHealth(evalJs, cdp, "section-layout", "mobile-300-layout");
+
+  // 5b. WCAG 1.4.10 320x640 @ 300%: ToastViewport + Dialog + BottomSheet + DatePicker must fit strictly inside 320px
+  await setViewport(cdp, 320, 640, true);
+  await clickElement(cdp, findByTestId("ks-mobile-tab-overlays"), "WCAG 320px Overlays at 300%");
+  await waitForCondition(cdp, "WCAG 320px Overlays mounted", () => Boolean(document.querySelector('[data-testid="section-overlays"]')));
+  await auditLayoutHealth(evalJs, cdp, "section-overlays", "wcag320-300-overlays");
+  await clickElement(cdp, findByTestId("ks-toast-info"), "Push Toast at WCAG 320px 300%");
+  await waitForCondition(cdp, "Toast viewport visible at 320px", () => Boolean(document.querySelector('[data-testid="nve-toast-viewport"]')));
+  await auditOpenOverlay(evalJs, cdp, "nve-toast-viewport", "wcag320-300-toast");
+  await capturePng(cdp, qaDir, "wcag320-dt-300-toast");
+  await clickElement(cdp, `document.querySelector('[data-testid="nve-toast-viewport"] button')`, "Dismiss Toast directly at WCAG 320px 300%");
+  await waitForCondition(cdp, "Toast dismissed at 320px", () => !document.querySelector('[data-testid="nve-toast-viewport"]'));
+  await evalJs(cdp, `document.querySelector('[data-testid="ks-open-dialog"]')?.scrollIntoView({ block: 'center' })`);
+  await clickElement(cdp, findByTestId("ks-open-dialog"), "Open Dialog at WCAG 320px 300%");
+  await waitForCondition(cdp, "Dialog open at 320px", () => Boolean(document.querySelector('[data-testid="ks-dialog"][open]')));
+  await auditOpenOverlay(evalJs, cdp, "ks-dialog", "wcag320-300-dialog");
+  await capturePng(cdp, qaDir, "wcag320-dt-300-dialog");
+  await clickElement(cdp, findByTestId("ks-dialog-close"), "Close Dialog at 320px");
+  await evalJs(cdp, `document.querySelector('[data-testid="ks-sheet-half"]')?.scrollIntoView({ block: 'center' })`);
+  await clickElement(cdp, findByTestId("ks-sheet-half"), "Open BottomSheet at WCAG 320px 300%");
+  await waitForCondition(cdp, "BottomSheet open at 320px", () => Boolean(document.querySelector('[data-testid="ks-bottom-sheet"]')));
+  await auditOpenOverlay(evalJs, cdp, "ks-bottom-sheet", "wcag320-300-bottomsheet");
+  await clickElement(cdp, findByTestId("ks-sheet-close"), "Close BottomSheet at 320px");
+
+  await clickElement(cdp, findByTestId("ks-mobile-tab-selection"), "WCAG 320px Selection at 300%");
+  await waitForCondition(cdp, "WCAG 320px Selection mounted", () => Boolean(document.querySelector('[data-testid="section-selection"]')));
+  await evalJs(cdp, `document.querySelector('[data-testid="ks-date-picker-trigger"]')?.scrollIntoView({ block: 'center' })`);
+  await clickElement(cdp, findByTestId("ks-date-picker-trigger"), "Open DatePicker at WCAG 320px 300%");
+  await waitForCondition(cdp, "DatePicker dialog open at 320px", () => Boolean(document.querySelector('[data-testid="ks-date-picker-dialog"]')));
+  await auditOpenOverlay(evalJs, cdp, "ks-date-picker-dialog", "wcag320-300-datepicker");
+  await capturePng(cdp, qaDir, "wcag320-dt-300-datepicker");
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
+
+  await setViewport(cdp, 390, 844, true);
 
   // Return to Overview + 100% (clears TraitScope override -> tracks live browser font size) + Desktop
   await clickElement(cdp, findByTestId("ks-mobile-tab-overview"), "Return to Overview from Mobile Forms");

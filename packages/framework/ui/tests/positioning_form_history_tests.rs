@@ -178,23 +178,23 @@ fn positioning_property_sweep_invariants() {
     let vp = Viewport::new(640.0, 480.0);
     let pad = 8.0;
     for &placement in Placement::ALL {
-        for ax in [0.0, 40.0, 300.0, 590.0] {
-            for ay in [0.0, 30.0, 220.0, 440.0] {
+        for ax in [-40.0, 0.0, 40.0, 300.0, 590.0, 680.0] {
+            for ay in [-40.0, 0.0, 30.0, 220.0, 440.0, 520.0] {
                 let anchor = Rect::new(ax, ay, 40.0, 28.0);
                 let overlay = Size::new(140.0, 90.0);
                 let opts = PositionOptions::new(placement)
                     .with_viewport_padding(pad)
                     .with_auto_size(true);
                 let pos = compute_overlay_position(anchor, overlay, vp, &opts);
+                let eff_w = overlay.width.min(pos.max_width.unwrap_or(f32::INFINITY));
+                let eff_h = overlay.height.min(pos.max_height.unwrap_or(f32::INFINITY));
                 assert!(pos.x.is_finite() && pos.y.is_finite());
-                assert!(pos.x >= pad - 1e-2);
-                assert!(pos.y >= pad - 1e-2);
+                assert!(pos.x >= pad - 1e-2 && pos.x + eff_w <= vp.width - pad + 1e-2);
+                assert!(pos.y >= pad - 1e-2 && pos.y + eff_h <= vp.height - pad + 1e-2);
                 if let Some(ax_off) = pos.arrow_x {
-                    let eff_w = overlay.width.min(pos.max_width.unwrap_or(f32::INFINITY));
                     assert!((-1e-3..=eff_w + 1e-3).contains(&ax_off));
                 }
                 if let Some(ay_off) = pos.arrow_y {
-                    let eff_h = overlay.height.min(pos.max_height.unwrap_or(f32::INFINITY));
                     assert!((-1e-3..=eff_h + 1e-3).contains(&ay_off));
                 }
             }

@@ -30,11 +30,11 @@ namespace nve::system_env_cxx {
   return pack_rgba8(r, g, b, a);
 }
 
-/// Clamps a font scale multiplier (`1.0` = 100%) to `[500, 4000]` in `x1000` units.
+/// Clamps a font scale multiplier (`1.0` = 100%) to `[500, 3500]` in `x1000` units.
 [[nodiscard]] inline uint16_t clamp_font_scale_x1000(double factor) noexcept {
   if (!std::isfinite(factor) || factor <= 0.0) return 1000u;
   const double scaled = std::round(factor * 1000.0);
-  return static_cast<uint16_t>(std::clamp(scaled, 500.0, 4000.0));
+  return static_cast<uint16_t>(std::clamp(scaled, 500.0, 3500.0));
 }
 
 /// Clamps a display scale factor (`1.0` = 96 DPI) to `[50, 800]` in `x100` units.

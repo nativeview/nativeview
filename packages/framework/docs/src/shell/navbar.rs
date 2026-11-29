@@ -16,7 +16,7 @@ use crate::state::{navigate_to, use_docs_state};
 #[component]
 fn ThemeModeOption(mode: ThemeMode, selected: bool) -> Element {
     let mut state = use_docs_state();
-    let theme = state.read().theme();
+    let theme = nve_ui::use_theme();
     let c = tab_colors(&theme, selected, false);
     let hint = match mode {
         ThemeMode::System => "Follow the system theme",
@@ -81,21 +81,21 @@ fn ThemeModeOption(mode: ThemeMode, selected: bool) -> Element {
             if mode == ThemeMode::System {
                 text {
                     nve_show_on: ShowOn(MediaQuery::min_width(640)),
-                    nve_style: TypedStyle::new().font_size(12.0).font_weight(600).color(c.fg),
+                    nve_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(600).color(c.fg),
                     "{mode.label()}"
                 }
                 text {
                     nve_show_on: ShowOn(MediaQuery::max_width(639)),
-                    nve_style: TypedStyle::new().font_size(11.0).font_weight(600).color(c.fg),
+                    nve_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(c.fg),
                     "{compact_label}"
                 }
             } else {
                 text {
                     nve_style: TypedStyle::new()
-                        .font_size(12.0)
+                        .font_size(theme.typography.label.size)
                         .font_weight(600)
                         .color(c.fg)
-                        .at(MediaQuery::max_width(639), RowPatch::new().font_size(11.0)),
+                        .at(MediaQuery::max_width(639), RowPatch::new().font_size(theme.typography.caption.size)),
                     "{compact_label}"
                 }
             }
@@ -107,8 +107,8 @@ fn ThemeModeOption(mode: ThemeMode, selected: bool) -> Element {
 #[component]
 pub fn DocsNavbar() -> Element {
     let mut state = use_docs_state();
+    let theme = nve_ui::use_theme();
     let snap = state.read();
-    let theme = snap.theme();
     let theme_mode = snap.theme_mode();
     let drawer_open = snap.mobile_drawer_open;
     let active_route = snap.active_route.as_str().to_string();
@@ -144,12 +144,13 @@ pub fn DocsNavbar() -> Element {
 
     let navbar_style = TypedStyle::new()
         .width_pct(100.0)
-        .height_px(56.0)
+        .min_height_px(theme.scaled_control_px(56.0))
         .flex_shrink(0.0)
         .flex_row()
+        .flex_wrap(FlexWrap::Wrap)
         .justify_content(FlexJustify::SpaceBetween)
         .align_items(FlexAlign::Center)
-        .padding_x(16.0)
+        .padding_xy(16.0, 6.0)
         .gap(12.0)
         .bg(theme.surface.base)
         .z_index(50)
@@ -255,10 +256,10 @@ pub fn DocsNavbar() -> Element {
                     },
                     text {
                         nve_style: TypedStyle::new()
-                            .font_size(13.0)
+                            .font_size(theme.typography.ui.size)
                             .font_weight(600)
                             .color(theme.text.primary)
-                            .at(MediaQuery::max_width(639), RowPatch::new().font_size(12.0)),
+                            .at(MediaQuery::max_width(639), RowPatch::new().font_size(theme.typography.label.size)),
                         "{menu_label}"
                     }
                 }
@@ -280,14 +281,14 @@ pub fn DocsNavbar() -> Element {
                             .bg(theme.status.accent.subtle)
                             .border(1.0, theme.status.accent.border),
                         text {
-                            nve_style: TypedStyle::new().font_size(11.0).font_weight(700).color(theme.text.link),
+                            nve_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(700).color(theme.text.link),
                             "{brand_mark}"
                         }
                     }
                     text {
                         test_id: "docs-brand-title",
                         nve_show_on: ShowOn(MediaQuery::min_width(960)),
-                        nve_style: TypedStyle::new().font_size(15.0).font_weight(700).color(theme.text.primary),
+                        nve_style: TypedStyle::new().font_size(theme.typography.body.size).font_weight(700).color(theme.text.primary),
                         "{site_title}"
                     }
                 }
@@ -331,7 +332,7 @@ pub fn DocsNavbar() -> Element {
                                             navigate_to(state, target_route.clone());
                                         },
                                         text {
-                                            nve_style: TypedStyle::new().font_size(13.0).font_weight(500).color(fg),
+                                            nve_style: TypedStyle::new().font_size(theme.typography.ui.size).font_weight(500).color(fg),
                                             "{sec_label}"
                                         }
                                         if let Some(badge_txt) = sec_badge {
@@ -342,7 +343,7 @@ pub fn DocsNavbar() -> Element {
                                                     .bg(theme.surface.subtle)
                                                     .border(1.0, theme.border.default),
                                                 text {
-                                                    nve_style: TypedStyle::new().font_size(10.0).font_weight(600).color(theme.status.info.text),
+                                                    nve_style: TypedStyle::new().font_size(theme.typography.caption.size).font_weight(600).color(theme.status.info.text),
                                                     "{badge_txt}"
                                                 }
                                             }
@@ -370,15 +371,15 @@ pub fn DocsNavbar() -> Element {
                     },
                     text {
                         nve_show_on: ShowOn(MediaQuery::min_width(960)),
-                        nve_style: TypedStyle::new().font_size(13.0).color(theme.text.secondary),
+                        nve_style: TypedStyle::new().font_size(theme.typography.ui.size).color(theme.text.secondary),
                         "Search docs..."
                     }
                     text {
                         nve_show_on: ShowOn(MediaQuery::max_width(959)),
                         nve_style: TypedStyle::new()
-                            .font_size(13.0)
+                            .font_size(theme.typography.ui.size)
                             .color(theme.text.secondary)
-                            .at(MediaQuery::max_width(639), RowPatch::new().font_size(12.0)),
+                            .at(MediaQuery::max_width(639), RowPatch::new().font_size(theme.typography.label.size)),
                         "Search"
                     }
                     view {
@@ -392,7 +393,7 @@ pub fn DocsNavbar() -> Element {
                                     .radius(4.0)
                                     .bg(theme.surface.base)
                                     .border(1.0, theme.border.default)
-                                    .font_size(11.0),
+                                    .font_size(theme.typography.caption.size),
                             ),
                         }
                     }
@@ -423,7 +424,7 @@ pub fn DocsNavbar() -> Element {
                         "href": "{repo_url}",
                         nve_style: github_style,
                         text {
-                            nve_style: TypedStyle::new().font_size(12.0).font_weight(600).color(theme.text.secondary),
+                            nve_style: TypedStyle::new().font_size(theme.typography.label.size).font_weight(600).color(theme.text.secondary),
                             "GitHub"
                         }
                     }

@@ -8,40 +8,51 @@ use crate::{
     FONT_SCALE_DEFAULT_X1000,
 };
 
+fn parse_positive_scale_env(raw: Option<&str>) -> Option<u16> {
+    let trimmed = raw?.trim();
+    let val = trimmed.parse::<f64>().ok()?;
+    (val.is_finite() && val > 0.0).then(|| clamp_font_scale_x1000(val))
+}
+
 /// Parses Linux desktop text scaling with zero subprocess spawning.
 ///
 /// Priority order:
 /// 1. `NVE_TEXT_SCALE` environment override (float multiplier, e.g. `"1.5"`).
 /// 2. `GTK_TEXT_SCALE` environment hint (float multiplier, e.g. `"1.25"`).
-/// 3. `gtk-xft-dpi` from GTK 3 `settings.ini` (`dpi / (1024 * 96)`, where `98304` = `1.0×`).
+/// 3. `gtk-xft-dpi` inside `[Settings]` of GTK 3 `settings.ini` (`dpi / (1024 * 96)`, where `98304` = `1.0×`).
 /// 4. Default `1000` (`1.0×`).
 pub fn parse_linux_text_scale(
     env_nve: Option<&str>,
     env_gtk: Option<&str>,
     settings_ini: Option<&str>,
 ) -> u16 {
-    for candidate in [env_nve, env_gtk].into_iter().flatten() {
-        let trimmed = candidate.trim();
-        if let Ok(val) = trimmed.parse::<f64>()
-            && val.is_finite()
-            && val > 0.0
-        {
-            return clamp_font_scale_x1000(val);
-        }
+    if let Some(scale) = parse_positive_scale_env(env_nve).or_else(|| parse_positive_scale_env(env_gtk)) {
+        return scale;
     }
     if let Some(ini) = settings_ini {
+        let mut in_settings = false;
         for raw_line in ini.lines() {
             let line = raw_line.trim();
             if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
                 continue;
             }
-            if let Some((key, val)) = line.split_once('=')
+            if line.starts_with('[') && line.ends_with(']') {
+                in_settings = line[1..line.len() - 1].trim().eq_ignore_ascii_case("Settings");
+                continue;
+            }
+            if !in_settings {
+                continue;
+            }
+            if let Some((key, raw_val)) = line.split_once('=')
                 && key.trim().eq_ignore_ascii_case("gtk-xft-dpi")
-                && let Ok(xft_dpi) = val.trim().parse::<f64>()
-                && xft_dpi.is_finite()
-                && xft_dpi > 0.0
             {
-                return clamp_font_scale_x1000(xft_dpi / (1024.0 * 96.0));
+                let val_str = raw_val.split(['#', ';']).next().unwrap_or(raw_val).trim();
+                if let Ok(xft_dpi) = val_str.parse::<f64>()
+                    && xft_dpi.is_finite()
+                    && xft_dpi > 0.0
+                {
+                    return clamp_font_scale_x1000(xft_dpi / (1024.0 * 96.0));
+                }
             }
         }
     }
@@ -227,10 +238,14 @@ mod platform {
                 let resp_fn: unsafe extern "C" fn(Id, Sel, Sel) -> i8 =
                     std::mem::transmute(objc_msgSend as *const ());
                 let pref_sel = sel(b"preferredFontForTextStyle:options:\0");
-                if resp_fn(font_cls, resp_sel, pref_sel) != 0 {
+                let dict_cls = cls(b"NSDictionary\0");
+                // Note: AppKit's `preferredFontForTextStyle:NSFontTextStyleBody` returns 13.0pt by default
+                // on macOS (it does not currently reflect Accessibility -> Display -> Text Size).
+                if resp_fn(font_cls, resp_sel, pref_sel) != 0 && !dict_cls.is_null() {
                     let style = NSFontTextStyleBody;
-                    if !style.is_null() {
-                        let body_font = msg_id2(font_cls, pref_sel, style, std::ptr::null_mut());
+                    let empty_opts = msg_id0(dict_cls, sel(b"dictionary\0"));
+                    if !style.is_null() && !empty_opts.is_null() {
+                        let body_font = msg_id2(font_cls, pref_sel, style, empty_opts);
                         if !body_font.is_null() {
                             let pt = msg_f64_0(body_font, sel(b"pointSize\0"));
                             if pt.is_finite() && pt > 0.0 {
@@ -401,7 +416,7 @@ mod platform {
 
     use crate::{ColorScheme, ContrastLevel, LocaleSnapshot, ThemeSnapshot};
 
-    use super::{parse_linux_text_scale, parse_locale_tag};
+    use super::{parse_linux_text_scale, parse_locale_tag, parse_positive_scale_env};
 
     fn read_gtk_settings_ini() -> Option<String> {
         if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME")
@@ -425,16 +440,12 @@ mod platform {
         });
         let env_nve = std::env::var("NVE_TEXT_SCALE").ok();
         let env_gtk = std::env::var("GTK_TEXT_SCALE").ok();
-        let settings_ini = if env_nve.is_none() && env_gtk.is_none() {
-            read_gtk_settings_ini()
-        } else {
-            None
-        };
-        let font_scale_x1000 = parse_linux_text_scale(
-            env_nve.as_deref(),
-            env_gtk.as_deref(),
-            settings_ini.as_deref(),
-        );
+        let font_scale_x1000 = parse_positive_scale_env(env_nve.as_deref())
+            .or_else(|| parse_positive_scale_env(env_gtk.as_deref()))
+            .unwrap_or_else(|| {
+                let settings_ini = read_gtk_settings_ini();
+                parse_linux_text_scale(None, None, settings_ini.as_deref())
+            });
         Ok(ThemeSnapshot {
             color_scheme: Some(if dark_hint {
                 ColorScheme::Dark

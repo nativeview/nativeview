@@ -166,7 +166,8 @@ impl TraitEnvironment {
     }
 
     #[inline]
-    pub fn from_builtins(builtins: BuiltinTraits) -> Self {
+    pub fn from_builtins(mut builtins: BuiltinTraits) -> Self {
+        builtins.text_scale = crate::traits::TextScale::sanitize(builtins.text_scale);
         Self {
             builtins,
             custom: None,

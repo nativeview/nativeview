@@ -188,6 +188,7 @@ pub fn Dialog(
 
     let trigger_style = with_pressable_states(
         TypedStyle::new()
+            .flex_shrink(0.0)
             .min_width_px(0.0)
             .min_height_px(theme.scaled_control_px(36.0))
             .padding_xy(theme.spacing.md, theme.spacing.sm)
@@ -217,10 +218,16 @@ pub fn Dialog(
             opacity: 1.0,
         });
 
-    let panel_style = TypedStyle::new()
+    let is_compact = matches!(
+        nve_dioxus::traits::use_trait::<nve_dioxus::traits::SizeClass>(),
+        nve_dioxus::traits::SizeClass::Compact
+    );
+    let mut panel_style = TypedStyle::new()
         .flex_col()
-        .min_width_px(260.0)
         .max_width_px(520.0)
+        .max_height_pct(90.0)
+        .overflow_y(Overflow::Auto)
+        .overflow_wrap(OverflowWrap::BreakWord)
         .padding(theme.spacing.xl)
         .gap(theme.spacing.md)
         .z_index(Layer::Modal.z() + 1)
@@ -231,11 +238,17 @@ pub fn Dialog(
             border_radius: theme.radius.lg,
             opacity: 1.0,
             box_shadow: theme.elevation.overlay,
-        })
-        .merge_opt(nve_style.as_ref());
+        });
+    panel_style = if is_compact {
+        panel_style.min_width_px(0.0).width_pct(92.0)
+    } else {
+        panel_style.min_width_px(260.0)
+    }
+    .merge_opt(nve_style.as_ref());
 
     let title_style = TypedStyle::new()
         .min_width_px(0.0)
+        .overflow_wrap(OverflowWrap::BreakWord)
         .line_height_ratio(theme.typography.title.line_height)
         .text_style(TypedTextStyle {
             color: theme.text.primary,
@@ -247,6 +260,7 @@ pub fn Dialog(
 
     let desc_style = TypedStyle::new()
         .min_width_px(0.0)
+        .overflow_wrap(OverflowWrap::BreakWord)
         .line_height_ratio(theme.typography.ui.line_height)
         .text_style(TypedTextStyle {
             color: theme.text.secondary,
@@ -449,12 +463,13 @@ pub fn Popover(
     let content_id = format!("{base_id}-content");
 
     let resolved_opts = position_options.unwrap_or_default();
+    let est_scale = theme.text_scale.clamp(1.0, 2.5);
     let computed = resolve_anchored_position(
         anchor_rect,
         overlay_size,
         viewport,
         Some(resolved_opts.clone()),
-        Size::new(240.0, 140.0),
+        Size::new(240.0 * est_scale, 140.0 * est_scale),
     );
 
     let wrap_style = TypedStyle::new()
@@ -496,7 +511,11 @@ pub fn Popover(
 
     let mut panel_style = TypedStyle::new()
         .flex_col()
-        .min_width_px(220.0)
+        .min_width_px(180.0)
+        .max_width_pct(100.0)
+        .max_height_pct(85.0)
+        .overflow_y(Overflow::Auto)
+        .overflow_wrap(OverflowWrap::BreakWord)
         .padding(theme.spacing.md)
         .gap(theme.spacing.sm)
         .z_index(Layer::Popover.z())

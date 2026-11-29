@@ -99,8 +99,13 @@ pub fn use_docs_state() -> DocsState {
 }
 
 /// Follows live OS appearance and Dynamic Type scale changes (`nve-system-env` theme events) into
-/// [`DocsAppState::appearance`] and [`DocsAppState::text_scale`].
+/// [`DocsAppState::appearance`] and the surface's single [`nve_dioxus::traits::TextScale`]
+/// `ReactiveTraitStore` so `nve-docs` views and `nve-ui` controls always share one text scale.
 pub fn use_follow_os_appearance(state: DocsState) {
+    let current_scale = state.read().text_scale;
+    if let Some(store) = nve_dioxus::traits::use_trait_store() {
+        let _ = store.set::<nve_dioxus::traits::TextScale>(current_scale);
+    }
     let host = use_hook(|| state.peek().host_services.clone());
     let subscription = use_hook(|| {
         let fallback_dark = state.peek().config.default_dark;

@@ -250,7 +250,8 @@ nve::hybrid::RawThemeSnapshot read_live_theme_on_main() {
     }
 
     const CGFloat scaled = [[UIFontMetrics defaultMetrics] scaledValueForValue:17.0 compatibleWithTraitCollection:traits];
-    snap.fontScaleX1000 = clamp_u16((scaled / 17.0) * 1000.0, 1000u);
+    const double ratio = std::clamp(static_cast<double>(scaled) / 17.0, 0.5, 3.5);
+    snap.fontScaleX1000 = clamp_u16(ratio * 1000.0, 1000u);
     snap.scaleFactorX100 = clamp_u16((display_scale > 0.0 ? display_scale : 2.0) * 100.0, 200u);
 #else
     if (NSApp != nil) {

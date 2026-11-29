@@ -224,6 +224,7 @@ pub fn Sheet(
     let title_style = TypedStyle::new()
         .flex_shrink(1.0)
         .min_width_px(0.0)
+        .overflow_wrap(OverflowWrap::BreakWord)
         .line_height_ratio(theme.typography.ui.line_height)
         .text_style(TypedTextStyle {
             color: theme.text.primary,

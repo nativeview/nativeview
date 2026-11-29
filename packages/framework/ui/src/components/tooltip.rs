@@ -54,12 +54,13 @@ pub fn Tooltip(
 
     let default_tip_opts = position_options
         .unwrap_or_else(|| PositionOptions::new(Placement::Top).with_offset(6.0));
+    let est_scale = theme.text_scale.clamp(1.0, 3.0);
     let computed = resolve_anchored_position(
         anchor_rect,
         overlay_size,
         viewport,
         Some(default_tip_opts.clone()),
-        Size::new(160.0, 32.0),
+        Size::new(160.0 * est_scale, 32.0 * est_scale),
     );
 
     let wrap_style = TypedStyle::new()
@@ -74,6 +75,8 @@ pub fn Tooltip(
         .on_focus_visible_with(|p| p.border(2.0, focus_border));
 
     let mut tip_style = TypedStyle::new()
+        .max_width_px(320.0)
+        .overflow_wrap(OverflowWrap::BreakWord)
         .padding_xy(theme.spacing.sm, theme.spacing.xs)
         .z_index(Layer::Tooltip.z())
         .surface(TypedSurfaceStyle {
@@ -109,6 +112,7 @@ pub fn Tooltip(
 
     let tip_text_style = TypedStyle::new()
         .min_width_px(0.0)
+        .overflow_wrap(OverflowWrap::BreakWord)
         .line_height_ratio(theme.typography.caption.line_height)
         .text_style(TypedTextStyle {
             color: theme.surface.base,

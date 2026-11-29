@@ -99,12 +99,13 @@ pub fn DatePicker(
 
     let default_opts =
         position_options.unwrap_or_else(|| PositionOptions::new(Placement::BottomStart).with_offset(6.0));
+    let est_scale = theme.text_scale.clamp(1.0, 2.5);
     let computed = resolve_anchored_position(
         anchor_rect,
         overlay_size,
         viewport,
         Some(default_opts.clone()),
-        Size::new(300.0, 320.0),
+        Size::new(300.0 * est_scale, 320.0 * est_scale),
     );
     let (wrap_style, label_style, trigger_style, trigger_text_style) =
         build_trigger_styles(&theme, disabled, has_value);
@@ -307,12 +308,13 @@ pub fn DateRangePicker(
 
     let default_opts =
         position_options.unwrap_or_else(|| PositionOptions::new(Placement::BottomStart).with_offset(6.0));
+    let est_scale = theme.text_scale.clamp(1.0, 2.5);
     let computed = resolve_anchored_position(
         anchor_rect,
         overlay_size,
         viewport,
         Some(default_opts.clone()),
-        Size::new(300.0, 320.0),
+        Size::new(300.0 * est_scale, 320.0 * est_scale),
     );
     let (wrap_style, label_style, trigger_style, trigger_text_style) =
         build_trigger_styles(&theme, disabled, has_value);

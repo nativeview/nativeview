@@ -34,7 +34,7 @@ pub fn BlocksView(blocks: Vec<Block>, scope_prefix: String) -> Element {
 #[component]
 fn BlockView(block: Block, scope_key: String) -> Element {
     let state = use_docs_state();
-    let theme = state.read().theme();
+    let theme = nve_ui::use_theme();
 
     match block {
         Block::Heading {
@@ -46,12 +46,12 @@ fn BlockView(block: Block, scope_key: String) -> Element {
         } => {
             let clamped = level.clamp(1, 6);
             let font_size: u32 = match clamped {
-                1 => theme.typography.display_sm.size as u32,
-                2 => theme.typography.heading.size as u32,
-                3 => theme.typography.title.size as u32,
-                4 => theme.typography.docs_body.size as u32,
-                5 => 14,
-                _ => 13,
+                1 => theme.typography.display_sm.size.round() as u32,
+                2 => theme.typography.heading.size.round() as u32,
+                3 => theme.typography.title.size.round() as u32,
+                4 => theme.typography.docs_body.size.round() as u32,
+                5 => theme.typography.body.size.round() as u32,
+                _ => theme.typography.ui.size.round() as u32,
             };
             let level_str = clamped.to_string();
             let tid = format!("docs-heading-{id}");
@@ -111,7 +111,7 @@ fn BlockView(block: Block, scope_key: String) -> Element {
                                     navigate_to_target(state, None, Some(anchor_id.clone()));
                                 },
                                 text {
-                                    nve_style: TypedStyle::new().font_size(14.0).font_weight(600).color(theme.text.secondary),
+                                    nve_style: TypedStyle::new().font_size(theme.typography.body.size).font_weight(600).color(theme.text.secondary),
                                     "#"
                                 }
                             }
@@ -213,8 +213,8 @@ fn BlockView(block: Block, scope_key: String) -> Element {
 
 #[component]
 fn ListView(ordered: bool, start: usize, items: Vec<ListItem>, scope_prefix: String) -> Element {
-    let state = use_docs_state();
-    let theme = state.read().theme();
+    let _state = use_docs_state();
+    let theme = nve_ui::use_theme();
 
     rsx! {
         view {
@@ -247,11 +247,11 @@ fn ListView(ordered: bool, start: usize, items: Vec<ListItem>, scope_prefix: Str
                                 .gap(10.0),
                             text {
                                 nve_style: TypedStyle::new()
-                                    .font_size(14.0)
+                                    .font_size(theme.typography.body.size)
                                     .font_weight(600)
-                                    .line_height_ratio(1.65)
+                                    .line_height_ratio(theme.typography.docs_body.line_height)
                                     .color(marker_color)
-                                    .min_width_px(18.0),
+                                    .min_width_px(theme.scaled_control_px(18.0)),
                                 "{marker}"
                             }
                             view {
@@ -293,8 +293,8 @@ fn TableView(
     rows: Vec<Vec<Vec<nve_mdx::Inline>>>,
     scope_key: String,
 ) -> Element {
-    let state = use_docs_state();
-    let theme = state.read().theme();
+    let _state = use_docs_state();
+    let theme = nve_ui::use_theme();
 
     let align_text = |col: usize| -> TextAlign {
         match alignments.get(col).copied().unwrap_or(TableAlign::None) {
@@ -363,7 +363,7 @@ fn TableView(
                                             nve_style: table_cell_style(af, ta, 9.0),
                                             InlinesView {
                                                 inlines: cell,
-                                                font_size: 13,
+                                                font_size: theme.typography.ui.size.round() as u32,
                                                 bold: true,
                                             }
                                         }
@@ -408,7 +408,7 @@ fn TableView(
                                                         nve_style: table_cell_style(af, ta, 8.0),
                                                         InlinesView {
                                                             inlines: cell,
-                                                            font_size: 13,
+                                                            font_size: theme.typography.ui.size.round() as u32,
                                                         }
                                                     }
                                                 }

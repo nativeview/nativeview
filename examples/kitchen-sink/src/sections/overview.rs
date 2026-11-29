@@ -94,6 +94,7 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
                         ScaledRow {
                             justify: Some("space-between".to_owned()),
                             align: Some("center".to_owned()),
+                            stacked_align: Some(FlexAlign::FlexStart),
                             text {
                                 nve_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).font_weight(700).color(accent_text),
                                 "{copy(\"INTERACTIVE COUNTER\", pseudo)}"
@@ -336,6 +337,7 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
                 ScaledRow {
                     justify: Some("space-between".to_owned()),
                     align: Some("center".to_owned()),
+                    stacked_align: Some(FlexAlign::FlexStart),
                     text {
                         nve_style: TypedStyle::new().font_size(title_sz).line_height_ratio(title_lh).font_weight(700).color(text_primary),
                         "{copy(\"Dynamic Type & Adaptive Reflow\", pseudo)}"
@@ -375,6 +377,7 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
                     Separator { margin: 0.0 }
                     ScaledRow {
                         test_id: Some("ks-scaled-row-action".to_owned()),
+                        stacked_align: Some(FlexAlign::FlexStart),
                         text {
                             nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
                             "{copy(\"ScaledRow switches horizontal pairs to vertical columns at ≥ 150% so labels never clip or collide.\", pseudo)}"

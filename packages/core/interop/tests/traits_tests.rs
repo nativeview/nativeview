@@ -626,3 +626,28 @@ fn builtin_traits_19_slots_host_defaults_and_resolver_form_factors() {
     assert_eq!(noop_mask, 0);
     assert_eq!(store.revision::<DeviceFormFactor>(), 2);
 }
+
+#[test]
+fn trait_environment_from_builtins_sanitizes_raw_text_scale() {
+    use nve_interop::traits::{BuiltinTraits, TextScale, TraitEnvironment};
+
+    for (raw, expected) in [
+        (f32::NAN, 1.0),
+        (f32::INFINITY, 1.0),
+        (0.0, 1.0),
+        (-2.5, 1.0),
+        (0.2, 0.5),
+        (2.25, 2.25),
+        (9.0, 3.5),
+    ] {
+        let env = TraitEnvironment::from_builtins(BuiltinTraits {
+            text_scale: raw,
+            ..BuiltinTraits::default()
+        });
+        let got = env.get::<TextScale>();
+        assert!(
+            (got - expected).abs() < 1e-4,
+            "from_builtins(text_scale={raw}) expected {expected}, got {got}"
+        );
+    }
+}

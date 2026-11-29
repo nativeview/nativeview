@@ -33,8 +33,7 @@ fn HighlightedSearchText(
     font_weight: u16,
     base_color: ColorRgba,
 ) -> Element {
-    let state = use_docs_state();
-    let theme = state.read().theme();
+    let theme = nve_ui::use_theme();
 
     let mut raw_segments = Vec::with_capacity(8);
     search_match_segments(&text_value, &query, &mut raw_segments);
@@ -85,9 +84,9 @@ fn HighlightedSearchText(
 #[component]
 pub fn SearchModal() -> Element {
     let mut state = use_docs_state();
+    let theme = nve_ui::use_theme();
     let snap = state.read();
     let is_open = snap.search_open;
-    let theme = snap.theme();
     let query = snap.search_query.clone();
     let selected_idx = snap.search_selected;
     let config = snap.config.clone();
@@ -123,7 +122,7 @@ pub fn SearchModal() -> Element {
             .border(1.0, accent_indicator(&theme))
             .bg(theme.surface.canvas)
             .color(theme.text.primary)
-            .font_size(14.0),
+            .font_size(theme.typography.body.size),
         &theme,
         theme.surface.canvas,
         false,
@@ -238,7 +237,7 @@ pub fn SearchModal() -> Element {
                             state.write().close_search();
                         },
                         text {
-                            nve_style: TypedStyle::new().font_size(12.0).color(theme.text.secondary),
+                            nve_style: TypedStyle::new().font_size(theme.typography.label.size).color(theme.text.secondary),
                             "Esc"
                         }
                     }
@@ -264,11 +263,11 @@ pub fn SearchModal() -> Element {
                                 .bg(theme.surface.subtle)
                                 .align_items(FlexAlign::Center),
                             text {
-                                nve_style: TypedStyle::new().font_size(13.0).font_weight(600).color(theme.text.primary),
+                                nve_style: TypedStyle::new().font_size(theme.typography.ui.size).font_weight(600).color(theme.text.primary),
                                 "No matching results for \"{query}\"."
                             }
                             text {
-                                nve_style: TypedStyle::new().font_size(12.0).color(theme.text.secondary),
+                                nve_style: TypedStyle::new().font_size(theme.typography.label.size).color(theme.text.secondary),
                                 "Try a shorter keyword like \"button\", \"layout\", or \"ABI\"."
                             }
                         }
@@ -326,7 +325,7 @@ pub fn SearchModal() -> Element {
                                                 HighlightedSearchText {
                                                     text_value: hit.title,
                                                     query: query.clone(),
-                                                    font_size: 14.0,
+                                                    font_size: theme.typography.body.size,
                                                     font_weight: 600,
                                                     base_color: title_c,
                                                 }
@@ -339,7 +338,7 @@ pub fn SearchModal() -> Element {
                                                     .bg(theme.surface.base)
                                                     .border(1.0, theme.border.default),
                                                 text {
-                                                    nve_style: TypedStyle::new().font_size(11.0).color(theme.status.info.text),
+                                                    nve_style: TypedStyle::new().font_size(theme.typography.caption.size).color(theme.status.info.text),
                                                     "{section_badge}"
                                                 }
                                             }
@@ -348,7 +347,7 @@ pub fn SearchModal() -> Element {
                                             HighlightedSearchText {
                                                 text_value: hit.excerpt,
                                                 query: query.clone(),
-                                                font_size: 12.0,
+                                                font_size: theme.typography.label.size,
                                                 font_weight: 400,
                                                 base_color: theme.text.secondary,
                                             }
@@ -372,11 +371,11 @@ pub fn SearchModal() -> Element {
                         .flex_wrap(FlexWrap::Wrap)
                         .gap(8.0),
                     text {
-                        nve_style: TypedStyle::new().font_size(11.0).color(theme.text.secondary),
+                        nve_style: TypedStyle::new().font_size(theme.typography.caption.size).color(theme.text.secondary),
                         "↑↓ Navigate · ↵ Open · Esc Close"
                     }
                     text {
-                        nve_style: TypedStyle::new().font_size(11.0).color(theme.text.secondary),
+                        nve_style: TypedStyle::new().font_size(theme.typography.caption.size).color(theme.text.secondary),
                         "{hit_count} result(s)"
                     }
                 }

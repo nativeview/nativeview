@@ -139,16 +139,22 @@ pub fn BottomSheet(
             box_shadow: None,
         });
 
-    let title_style = TypedStyle::new().text_style(TypedTextStyle {
-        color: theme.text.primary,
-        font_size: theme.typography.title.size,
-        font_weight: 700,
-        text_align: TextAlign::Left,
-        opacity: 1.0,
-    });
+    let title_style = TypedStyle::new()
+        .min_width_px(0.0)
+        .overflow_wrap(OverflowWrap::BreakWord)
+        .line_height_ratio(theme.typography.title.line_height)
+        .text_style(TypedTextStyle {
+            color: theme.text.primary,
+            font_size: theme.typography.title.size,
+            font_weight: 700,
+            text_align: TextAlign::Left,
+            opacity: 1.0,
+        });
 
     let scroll_style = TypedStyle::new()
         .flex_grow(1.0)
+        .flex_shrink(1.0)
+        .min_height_px(0.0)
         .width_pct(100.0)
         .overflow_mode(Overflow::Scroll);
 

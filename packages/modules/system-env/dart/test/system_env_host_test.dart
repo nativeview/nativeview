@@ -81,8 +81,8 @@ void main() {
     expect(dashOnly.region, 'US');
 
     expect(clampFontScaleX1000(double.nan), 1000);
-    expect(clampFontScaleX1000(0.1), 250);
-    expect(clampFontScaleX1000(9.0), 5000);
+    expect(clampFontScaleX1000(0.1), 500);
+    expect(clampFontScaleX1000(9.0), 3500);
     expect(clampScaleFactorX100(-1.0), 100);
     expect(clampScaleFactorX100(2.5), 250);
     expect(packAccentRgba(0x12, 0x34, 0x56, 0xFF), 0x123456FF);

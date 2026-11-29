@@ -100,9 +100,15 @@ fn theme_resolution_accent_override_and_hex_bridge_allocate_nothing() {
             for scale in [0.85_f32, 1.0, 1.5, 2.0, 3.0] {
                 let scaled = Theme::DARK.with_text_scale(black_box(scale));
                 let ambient = Theme::LIGHT.apply_trait_text_scale(black_box(scale));
+                let scoped = scaled.apply_scoped_text_scale(black_box(1.0));
                 let ctrl_h = scaled.scaled_control_px(black_box(38.0));
                 let typo = Typography::scaled(black_box(scale));
-                sum = sum.wrapping_add(ctrl_h.to_bits() ^ ambient.typography.body.size.to_bits() ^ typo.display_lg.size.to_bits());
+                sum = sum.wrapping_add(
+                    ctrl_h.to_bits()
+                        ^ ambient.typography.body.size.to_bits()
+                        ^ scoped.typography.body.size.to_bits()
+                        ^ typo.display_lg.size.to_bits(),
+                );
             }
         }
         sum

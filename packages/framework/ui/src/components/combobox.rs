@@ -133,7 +133,11 @@ pub fn Combobox(
 
     let listbox_style = TypedStyle::new()
         .flex_col()
-        .min_width_px(220.0)
+        .min_width_px(180.0)
+        .max_width_pct(100.0)
+        .max_height_pct(80.0)
+        .overflow_y(Overflow::Auto)
+        .overflow_wrap(OverflowWrap::BreakWord)
         .padding(theme.spacing.xs)
         .gap(2.0)
         .z_index(Layer::Popover.z())
@@ -170,6 +174,8 @@ pub fn Combobox(
         });
 
     let tags_row_style = TypedStyle::new()
+        .width_pct(100.0)
+        .min_width_px(0.0)
         .flex_row()
         .flex_wrap(FlexWrap::Wrap)
         .gap(theme.spacing.xs)
@@ -178,6 +184,8 @@ pub fn Combobox(
     let tag_style = with_pressable_states(
         TypedStyle::new()
             .flex_row()
+            .max_width_pct(100.0)
+            .min_width_px(0.0)
             .align_items(FlexAlign::Center)
             .padding_xy(theme.spacing.sm, theme.spacing.xs)
             .surface(TypedSurfaceStyle {
@@ -194,7 +202,9 @@ pub fn Combobox(
     );
 
     let tag_text_style = TypedStyle::new()
+        .flex_shrink(1.0)
         .min_width_px(0.0)
+        .overflow_wrap(OverflowWrap::BreakWord)
         .line_height_ratio(theme.typography.caption.line_height)
         .text_style(TypedTextStyle {
             color: theme.text.primary,
@@ -261,6 +271,7 @@ pub fn Combobox(
             let opt_style = with_pressable_states(
                 TypedStyle::new()
                     .flex_row()
+                    .flex_shrink(0.0)
                     .min_width_px(0.0)
                     .min_height_px(theme.scaled_control_px(34.0))
                     .justify_content(FlexJustify::SpaceBetween)
@@ -286,6 +297,7 @@ pub fn Combobox(
             let opt_text_style = TypedStyle::new()
                 .flex_shrink(1.0)
                 .min_width_px(0.0)
+                .overflow_wrap(OverflowWrap::BreakWord)
                 .line_height_ratio(theme.typography.ui.line_height)
                 .text_style(TypedTextStyle {
                     color: if is_sel {
