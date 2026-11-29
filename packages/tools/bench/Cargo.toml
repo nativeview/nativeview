@@ -23,8 +23,12 @@ dioxus-signals = { workspace = true }
 criterion = { workspace = true }
 nve-backend-headless = { workspace = true }
 nve-layout = { workspace = true }
-nve-backend-skia = { workspace = true }
+nve-backend-skia = { workspace = true, features = ["skia"] }
 nve-backend-web = { workspace = true }
+nve-canvas = { workspace = true }
+nve-canvas-skia = { workspace = true, features = ["skia"] }
+nve-svg = { workspace = true }
+nve-svg-skia = { workspace = true }
 nve-interop = { workspace = true }
 nve-layout-yoga = { workspace = true }
 nve-runtime = { workspace = true }
@@ -57,6 +61,10 @@ harness = false
 
 [[bench]]
 name = "shortcuts_and_focus"
+harness = false
+
+[[bench]]
+name = "skia_plugins"
 harness = false
 
 [lints]
