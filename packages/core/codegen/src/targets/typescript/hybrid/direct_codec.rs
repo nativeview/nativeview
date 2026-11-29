@@ -1,7 +1,7 @@
 //! Positional `nve-codec` wire encoder/decoder codegen for TypeScript (`@nve/host` `WireWriter` / `WireReader`).
 
 use crate::schema::hybrid::{HybridFileSpec, HybridParamSpec, HybridType};
-use crate::targets::direct_model::{WirePayloadShape, enum_repr};
+use crate::targets::direct_model::{WirePayloadShape, enum_repr, wire_min_bytes};
 use crate::writer::CodeWriter;
 
 use super::TsImports;
@@ -90,6 +90,7 @@ pub(super) fn emit_ts_wire_read(
     r: &str,
     dst: &str,
     ty: &HybridType,
+    spec: &HybridFileSpec,
 ) {
     let d = indent.len();
     match ty {
@@ -115,23 +116,35 @@ pub(super) fn emit_ts_wire_read(
             writeln!(out, "{indent}if (!{r}.readBool()) {{");
             writeln!(out, "{indent}  {dst} = null;");
             writeln!(out, "{indent}}} else {{");
-            writeln!(out, "{indent}  let _ov{d}!: {};", ts_type(inner, imports));
-            emit_ts_wire_read(out, imports, &format!("{indent}  "), r, &format!("_ov{d}"), inner);
-            writeln!(out, "{indent}  {dst} = _ov{d};");
+            writeln!(out, "{indent}  {r}.enterDepth();");
+            writeln!(out, "{indent}  try {{");
+            writeln!(out, "{indent}    let _ov{d}!: {};", ts_type(inner, imports));
+            emit_ts_wire_read(out, imports, &format!("{indent}    "), r, &format!("_ov{d}"), inner, spec);
+            writeln!(out, "{indent}    {dst} = _ov{d};");
+            writeln!(out, "{indent}  }} finally {{");
+            writeln!(out, "{indent}    {r}.leaveDepth();");
+            writeln!(out, "{indent}  }}");
             writeln!(out, "{indent}}}");
         }
         HybridType::Vec(inner) => {
             let elem_ty = ts_type(inner, imports);
+            let min_elem = wire_min_bytes(inner, spec).max(1);
             writeln!(out, "{indent}{{");
             writeln!(out, "{indent}  const _n{d} = {r}.readU32();");
             writeln!(out, "{indent}  if (_n{d} > _nve.MAX_WIRE_VEC_ITEMS) throw new _nve.WireCodecError('lenOverflow', String(_n{d}));");
-            writeln!(out, "{indent}  const _arr{d}: Array<{elem_ty}> = [];");
-            writeln!(out, "{indent}  for (let _i{d} = 0; _i{d} < _n{d}; _i{d} += 1) {{");
-            writeln!(out, "{indent}    let _el{d}!: {elem_ty};");
-            emit_ts_wire_read(out, imports, &format!("{indent}    "), r, &format!("_el{d}"), inner);
-            writeln!(out, "{indent}    _arr{d}.push(_el{d});");
+            writeln!(out, "{indent}  if (_n{d} > Math.floor({r}.remaining / {min_elem})) throw new _nve.WireCodecError('truncated', String(_n{d}));");
+            writeln!(out, "{indent}  {r}.enterDepth();");
+            writeln!(out, "{indent}  try {{");
+            writeln!(out, "{indent}    const _arr{d}: Array<{elem_ty}> = [];");
+            writeln!(out, "{indent}    for (let _i{d} = 0; _i{d} < _n{d}; _i{d} += 1) {{");
+            writeln!(out, "{indent}      let _el{d}!: {elem_ty};");
+            emit_ts_wire_read(out, imports, &format!("{indent}      "), r, &format!("_el{d}"), inner, spec);
+            writeln!(out, "{indent}      _arr{d}.push(_el{d});");
+            writeln!(out, "{indent}    }}");
+            writeln!(out, "{indent}    {dst} = _arr{d};");
+            writeln!(out, "{indent}  }} finally {{");
+            writeln!(out, "{indent}    {r}.leaveDepth();");
             writeln!(out, "{indent}  }}");
-            writeln!(out, "{indent}  {dst} = _arr{d};");
             writeln!(out, "{indent}}}");
         }
         HybridType::FixedArray { elem: inner, len } => {
@@ -140,7 +153,7 @@ pub(super) fn emit_ts_wire_read(
             writeln!(out, "{indent}  const _arr{d}: Array<{elem_ty}> = [];");
             writeln!(out, "{indent}  for (let _i{d} = 0; _i{d} < {len}; _i{d} += 1) {{");
             writeln!(out, "{indent}    let _el{d}!: {elem_ty};");
-            emit_ts_wire_read(out, imports, &format!("{indent}    "), r, &format!("_el{d}"), inner);
+            emit_ts_wire_read(out, imports, &format!("{indent}    "), r, &format!("_el{d}"), inner, spec);
             writeln!(out, "{indent}    _arr{d}.push(_el{d});");
             writeln!(out, "{indent}  }}");
             writeln!(out, "{indent}  {dst} = _arr{d};");
@@ -214,10 +227,10 @@ pub(super) fn emit_ts_decode_single_shape(
     indent: &str,
     src: &str,
     dst: &str,
-    shape: &WirePayloadShape,
     ty: &HybridType,
+    spec: &HybridFileSpec,
 ) {
-    match shape {
+    match crate::targets::direct_model::classify_wire_single(ty, spec) {
         WirePayloadShape::Empty => {
             writeln!(
                 out,
@@ -256,7 +269,7 @@ pub(super) fn emit_ts_decode_single_shape(
         | WirePayloadShape::FixedStruct { .. }
         | WirePayloadShape::Positional => {
             writeln!(out, "{indent}const _nveWr = new _nve.WireReader({src});");
-            emit_ts_wire_read(out, imports, indent, "_nveWr", dst, ty);
+            emit_ts_wire_read(out, imports, indent, "_nveWr", dst, ty, spec);
             writeln!(out, "{indent}_nveWr.requireEnd();");
         }
     }
@@ -271,7 +284,6 @@ pub(super) fn emit_ts_decode_params(
     params: &[HybridParamSpec],
     spec: &HybridFileSpec,
 ) -> Vec<String> {
-    let shape = crate::targets::direct_model::classify_wire_params(params, spec);
     match params {
         [] => {
             writeln!(
@@ -283,7 +295,7 @@ pub(super) fn emit_ts_decode_params(
         [only] => {
             let local = format!("_nveP_{}", ts_param_ident(&only.name));
             writeln!(out, "{indent}let {local}!: {};", ts_type(&only.ty, imports));
-            emit_ts_decode_single_shape(out, imports, indent, src, &local, &shape, &only.ty);
+            emit_ts_decode_single_shape(out, imports, indent, src, &local, &only.ty, spec);
             vec![local]
         }
         many => {
@@ -292,7 +304,7 @@ pub(super) fn emit_ts_decode_params(
             for (idx, p) in many.iter().enumerate() {
                 let local = format!("_nveP{idx}");
                 writeln!(out, "{indent}let {local}!: {};", ts_type(&p.ty, imports));
-                emit_ts_wire_read(out, imports, indent, "_nveWr", &local, &p.ty);
+                emit_ts_wire_read(out, imports, indent, "_nveWr", &local, &p.ty, spec);
                 locals.push(local);
             }
             writeln!(out, "{indent}_nveWr.requireEnd();");

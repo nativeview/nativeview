@@ -6,6 +6,7 @@
 
 use crate::naming::{c_field_ident, cpp_ident, to_camel_case, to_pascal_case, to_snake_case};
 use crate::schema::hybrid::{HybridFileSpec, HybridImpl, HybridMethodSpec, HybridModuleSpec, HybridType};
+use crate::targets::batch_model::DirectBatchSpec;
 use crate::targets::c_cpp::hybrid::{
     c11_pod_type, cpp_owned_type, cpp_to_c11_scalar, emit_cpp_wire_read, emit_cpp_wire_write,
     push_c11_direct_params,
@@ -17,6 +18,7 @@ use crate::targets::direct_model::{
 use crate::writer::CodeWriter;
 
 use super::JNI_PACKAGE_PREFIX;
+use super::direct_batch::{emit_jni_direct_rust_submit_batch, emit_jni_host_submit_batch_thunk};
 use super::direct_codec::{jni_sig_direct_host_param, kt_dispatch_method_name};
 use super::jni_emitter::{emit_jni_catch, emit_jni_return};
 use super::type_helpers::{jni_cpp_param_type, jni_cpp_return_type, jni_cpp_zero_return};
@@ -114,6 +116,9 @@ fn emit_jni_direct_rust_client(
         writeln!(out, "}}");
         writeln!(out);
     }
+    if let Some(ref b) = DirectBatchSpec::from_module(m, spec) {
+        emit_jni_direct_rust_submit_batch(out, &cls_jni, &client, b);
+    }
 
     writeln!(out, "}} // extern \"C\"");
     writeln!(out);
@@ -171,6 +176,7 @@ fn emit_jni_direct_host_bridge(
     let svc_const = mod_service_id_const(&m.name);
     let hash_const = mod_schema_hash_const(&m.name);
     let has_async = m.methods.iter().any(|mt| mt.is_async);
+    let batch = DirectBatchSpec::from_module(m, spec);
     let bridge = format!("{pascal}JniHostBridge");
     let cls_jni = format!("{JNI_PACKAGE_PREFIX}_{pascal}HostBridge");
 
@@ -186,6 +192,9 @@ fn emit_jni_direct_host_bridge(
         writeln!(out, "  jmethodID mid_cancel = nullptr;");
         writeln!(out, "  std::mutex async_mu;");
         writeln!(out, "  std::unordered_map<uint64_t, std::pair<NveAsyncBytesDone, void*>> pending;");
+    }
+    if batch.is_some() {
+        writeln!(out, "  jmethodID mid_submit_batch = nullptr;");
     }
     writeln!(out, "  {ops} ops{{}};");
     writeln!(out);
@@ -222,6 +231,9 @@ fn emit_jni_direct_host_bridge(
         writeln!(out, "    if (guard.env()->ExceptionCheck()) guard.env()->ExceptionClear();");
         writeln!(out, "  }}");
     }
+    if let Some(ref b) = batch {
+        emit_jni_host_submit_batch_thunk(out, &bridge, b);
+    }
     writeln!(out, "}};");
     writeln!(out);
 
@@ -256,6 +268,10 @@ fn emit_jni_direct_host_bridge(
         writeln!(out, "  b->mid_cancel = env->GetMethodID(cls.get(), \"_nveDispatchCancel\", \"(JJ)V\");");
         writeln!(out, "  if (!b->mid_cancel || env->ExceptionCheck()) {{ env->DeleteGlobalRef(b->reg_obj); return 0; }}");
     }
+    if batch.is_some() {
+        writeln!(out, "  b->mid_submit_batch = env->GetMethodID(cls.get(), \"_nveDispatchBatch\", \"(J[B)[B\");");
+        writeln!(out, "  if (!b->mid_submit_batch || env->ExceptionCheck()) {{ env->DeleteGlobalRef(b->reg_obj); return 0; }}");
+    }
     writeln!(out, "  b->ops.abi_version = NVE_DIRECT_ABI_VERSION;");
     writeln!(out, "  b->ops.struct_size = static_cast<uint32_t>(sizeof({ops}));");
     writeln!(out, "  b->ops.interface_id = {svc_const};");
@@ -268,6 +284,9 @@ fn emit_jni_direct_host_bridge(
     }
     if has_async {
         writeln!(out, "  b->ops.cancel = &{bridge}::thunk_cancel;");
+    }
+    if batch.is_some() {
+        writeln!(out, "  b->ops.submit_batch = &{bridge}::thunk_submit_batch;");
     }
     writeln!(out, "  const jlong handle_id = {bridge}::next_handle_id().fetch_add(1, std::memory_order_relaxed);");
     writeln!(out, "  {{ std::lock_guard<std::mutex> lk({bridge}::registry_mu()); {bridge}::registry_map().emplace(handle_id, std::move(b)); }}");

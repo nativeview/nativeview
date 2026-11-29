@@ -139,6 +139,7 @@ fn emit_cpp_direct_rust_client(
         emit_cpp_direct_client_submit_batch(out, b);
     }
     if !m.stateless {
+        writeln!(out, "  [[nodiscard]] NveAppHandle rawHandle() const noexcept {{ return handle_; }}");
         writeln!(out, " private:");
         writeln!(out, "  NveAppHandle handle_ = nullptr;");
     }

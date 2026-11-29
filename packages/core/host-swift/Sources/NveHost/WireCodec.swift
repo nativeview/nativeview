@@ -8,7 +8,13 @@ public enum WireCodecError: Error, Equatable, Sendable {
     case invalidUtf8
     case invalidEnum(String, Int64)
     case lenOverflow
+    case depthExceeded
 }
+
+/// Hard DoS caps matching Rust `nve-codec` (`DEFAULT_MAX_BYTES`, `DEFAULT_MAX_ITEMS`, `DEFAULT_MAX_DEPTH`).
+public let wireDefaultMaxBytes: Int = 16 * 1024 * 1024
+public let wireDefaultMaxItems: UInt32 = 65_536
+public let wireDefaultMaxDepth: UInt32 = 64
 
 @inline(__always)
 public func canonicalF32Bits(_ v: Float) -> UInt32 {
@@ -81,12 +87,23 @@ public struct WireWriter: Sendable {
         putU64(canonicalF64Bits(v))
     }
 
+    public mutating func patchU32(at offset: Int, _ v: UInt32) throws(WireCodecError) {
+        guard offset >= 0, offset <= bytes.count, bytes.count - offset >= 4 else {
+            throw .lenOverflow
+        }
+        bytes[offset] = UInt8(truncatingIfNeeded: v)
+        bytes[offset + 1] = UInt8(truncatingIfNeeded: v >> 8)
+        bytes[offset + 2] = UInt8(truncatingIfNeeded: v >> 16)
+        bytes[offset + 3] = UInt8(truncatingIfNeeded: v >> 24)
+    }
+
     public mutating func putLen(_ n: Int) throws(WireCodecError) {
         guard n >= 0, let raw = UInt32(exactly: n) else { throw .lenOverflow }
         putU32(raw)
     }
 
     public mutating func putBytes(_ data: [UInt8]) throws(WireCodecError) {
+        guard data.count <= wireDefaultMaxBytes else { throw .lenOverflow }
         try putLen(data.count)
         bytes.append(contentsOf: data)
     }
@@ -94,6 +111,7 @@ public struct WireWriter: Sendable {
     public mutating func putStr(_ s: String) throws(WireCodecError) {
         var text = s
         try text.withUTF8 { (utf8) throws(WireCodecError) in
+            guard utf8.count <= wireDefaultMaxBytes else { throw .lenOverflow }
             try putLen(utf8.count)
             bytes.append(contentsOf: utf8)
         }
@@ -103,12 +121,24 @@ public struct WireWriter: Sendable {
 public struct WireReader: Sendable {
     private let data: [UInt8]
     public private(set) var position: Int = 0
+    private var depth: UInt32 = 0
 
     public init(_ data: [UInt8]) {
         self.data = data
     }
 
     public var remaining: Int { data.count - position }
+
+    public mutating func enterDepth() throws(WireCodecError) {
+        guard depth < wireDefaultMaxDepth else { throw .depthExceeded }
+        depth += 1
+    }
+
+    public mutating func leaveDepth() {
+        if depth > 0 {
+            depth -= 1
+        }
+    }
 
     public func requireEnd() throws(WireCodecError) {
         if remaining != 0 { throw .trailingBytes(remaining) }
@@ -178,12 +208,14 @@ public struct WireReader: Sendable {
 
     public mutating func readBytes() throws(WireCodecError) -> [UInt8] {
         let rawLen = try readU32()
+        guard rawLen <= UInt32(wireDefaultMaxBytes) else { throw .lenOverflow }
         guard UInt64(rawLen) <= UInt64(remaining) else { throw .truncated }
         return Array(try readExact(Int(rawLen)))
     }
 
     public mutating func readStr() throws(WireCodecError) -> String {
         let rawLen = try readU32()
+        guard rawLen <= UInt32(wireDefaultMaxBytes) else { throw .lenOverflow }
         guard UInt64(rawLen) <= UInt64(remaining) else { throw .truncated }
         let slice = try readExact(Int(rawLen))
         guard Utf8.isValid(slice) else {

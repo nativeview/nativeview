@@ -7,12 +7,17 @@ use crate::naming::{kotlin_ident, to_camel_case, to_pascal_case, to_snake_case};
 use crate::schema::hybrid::{
     HybridEventSpec, HybridFileSpec, HybridImpl, HybridMethodSpec, HybridModuleSpec, HybridType,
 };
+use crate::targets::batch_model::DirectBatchSpec;
 use crate::targets::direct_model::{
     DirectErrKind, DirectOkKind, DirectParamKind, DirectReturnSpec, WirePayloadShape,
     classify_direct_param, classify_wire_params,
 };
 use crate::writer::CodeWriter;
 
+use super::direct_batch::{
+    emit_kotlin_batch_builder, emit_kotlin_direct_client_submit_batch,
+    emit_kotlin_host_batch_interface_methods, emit_kotlin_host_dispatch_batch,
+};
 use super::direct_codec::{
     emit_kotlin_wire_read, emit_kotlin_wire_write, kt_direct_host_param_type,
     kt_dispatch_method_name,
@@ -31,6 +36,9 @@ pub(super) fn emit_kotlin_direct_module(
     emit_kotlin_direct_constants(out, &pascal, m, spec);
     for ev in &m.events {
         emit_kotlin_module_event(out, &pascal, ev, spec);
+    }
+    if let Some(ref b) = DirectBatchSpec::from_module(m, spec) {
+        emit_kotlin_batch_builder(out, b, spec);
     }
     match m.implementation {
         HybridImpl::Rust => emit_kotlin_direct_rust_client(out, &pascal, m, spec),
@@ -159,6 +167,13 @@ fn emit_kotlin_direct_rust_client(
             params.join(", ")
         );
     }
+    let batch = DirectBatchSpec::from_module(m, spec);
+    if batch.is_some() {
+        writeln!(
+            out,
+            "        @JvmStatic private external fun nativeSubmitBatch(_nveHandle: Long, _nveCmds: ByteArray, _nveCmdsLen: Int): ByteArray"
+        );
+    }
     writeln!(out, "    }}");
     writeln!(out);
     writeln!(out, "    override fun close() {{");
@@ -228,6 +243,9 @@ fn emit_kotlin_direct_rust_client(
         writeln!(out, "    }}");
         writeln!(out);
     }
+    if let Some(ref b) = batch {
+        emit_kotlin_direct_client_submit_batch(out, b);
+    }
     writeln!(out, "}}");
     writeln!(out);
 }
@@ -239,6 +257,7 @@ fn emit_kotlin_direct_host(
     spec: &HybridFileSpec,
 ) {
     let has_async = m.methods.iter().any(|mt| mt.is_async);
+    let batch = DirectBatchSpec::from_module(m, spec);
 
     writeln!(out, "interface Hybrid{pascal}Host {{");
     for method in &m.methods {
@@ -272,6 +291,9 @@ fn emit_kotlin_direct_host(
     if has_async {
         writeln!(out, "    fun cancel(surfaceToken: Long, requestId: Long) {{}}");
     }
+    if let Some(ref b) = batch {
+        emit_kotlin_host_batch_interface_methods(out, b, spec);
+    }
     writeln!(out, "}}");
     writeln!(out);
 
@@ -299,6 +321,9 @@ fn emit_kotlin_direct_host(
         writeln!(out, "    internal fun _nveDispatchCancel(surfaceToken: Long, requestId: Long) {{");
         writeln!(out, "        try {{ impl.cancel(surfaceToken, requestId) }} catch (_: Throwable) {{}}");
         writeln!(out, "    }}");
+    }
+    if let Some(ref b) = batch {
+        emit_kotlin_host_dispatch_batch(out, b);
     }
     writeln!(out, "}}");
     writeln!(out);

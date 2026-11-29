@@ -451,6 +451,46 @@ pub fn check_direct_batch_zero_alloc_and_parity(idx: &RepoIndex) -> Vec<Violatio
             .map(|f| f.content.as_str())
             .unwrap_or("");
         violations.extend(verify_batch_spec_codegen_parity(rel, &spec, rust_src, c_hdr_src));
+        for target in [
+            nve_codegen::HybridTarget::Swift,
+            nve_codegen::HybridTarget::Kotlin,
+            nve_codegen::HybridTarget::TypeScript,
+            nve_codegen::HybridTarget::Dart,
+        ] {
+            let out = match nve_codegen::generate_hybrid_target(&spec, target) {
+                Ok(o) => o,
+                Err(e) => {
+                    violations.push(Violation::new(
+                        rel,
+                        1,
+                        rel,
+                        format!("{target:?} codegen failed: {e}"),
+                    ));
+                    continue;
+                }
+            };
+            let joined: String = out.files.iter().map(|f| f.content.as_str()).collect();
+            let has_tok = joined.contains("submitBatch") || joined.contains("submit_batch");
+            if !is_batch && has_tok {
+                violations.push(Violation::new(
+                    rel,
+                    1,
+                    "submitBatch",
+                    format!(
+                        "Non-batchable spec emitted batch tokens into {target:?} output ([INV:direct-batch-zero-alloc-and-parity])"
+                    ),
+                ));
+            } else if is_batch && !has_tok {
+                violations.push(Violation::new(
+                    rel,
+                    1,
+                    "submitBatch",
+                    format!(
+                        "Batchable spec missing batch dispatch/client in {target:?} output ([INV:direct-batch-zero-alloc-and-parity])"
+                    ),
+                ));
+            }
+        }
     }
     assert!(
         batchable_specs >= 2 && non_batchable_specs >= 5,

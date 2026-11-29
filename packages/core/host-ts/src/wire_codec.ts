@@ -6,13 +6,18 @@ import { UTF8_DECODER, requireWellFormed } from './utf8.ts';
 
 const UTF8_ENCODER = new TextEncoder();
 
+export const WIRE_DEFAULT_MAX_BYTES = 16 * 1024 * 1024;
+export const WIRE_DEFAULT_MAX_ITEMS = 65536;
+export const WIRE_DEFAULT_MAX_DEPTH = 64;
+
 export type WireCodecErrorKind =
   | 'truncated'
   | 'trailingBytes'
   | 'badBool'
   | 'invalidUtf8'
   | 'invalidEnum'
-  | 'lenOverflow';
+  | 'lenOverflow'
+  | 'depthExceeded';
 
 export class WireCodecError extends Error {
   readonly kind: WireCodecErrorKind;
@@ -63,6 +68,17 @@ export class WireWriter {
 
   toBytes(): Uint8Array {
     return this.buf.slice(0, this.len);
+  }
+
+  asView(): Uint8Array {
+    return this.buf.subarray(0, this.len);
+  }
+
+  patchU32(offset: number, v: number): void {
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > this.len - 4) {
+      throw new WireCodecError('lenOverflow', `patchU32 offset ${offset}`);
+    }
+    this.view.setUint32(offset, v >>> 0, true);
   }
 
   private ensure(extra: number): void {
@@ -138,6 +154,9 @@ export class WireWriter {
   }
 
   putBytes(bytes: Uint8Array): void {
+    if (bytes.byteLength > WIRE_DEFAULT_MAX_BYTES) {
+      throw new WireCodecError('lenOverflow', `${bytes.byteLength}`);
+    }
     this.putLen(bytes.length);
     this.putRaw(bytes);
   }
@@ -145,6 +164,9 @@ export class WireWriter {
   putStr(s: string): void {
     requireWellFormed(s);
     const encoded = UTF8_ENCODER.encode(s);
+    if (encoded.byteLength > WIRE_DEFAULT_MAX_BYTES) {
+      throw new WireCodecError('lenOverflow', `${encoded.byteLength}`);
+    }
     this.putLen(encoded.length);
     this.putRaw(encoded);
   }
@@ -154,6 +176,7 @@ export class WireReader {
   private readonly bytes: Uint8Array;
   private readonly view: DataView;
   private pos = 0;
+  private depth = 0;
 
   constructor(bytes: Uint8Array) {
     this.bytes = bytes;
@@ -162,6 +185,19 @@ export class WireReader {
 
   get remaining(): number {
     return this.bytes.byteLength - this.pos;
+  }
+
+  enterDepth(): void {
+    if (this.depth >= WIRE_DEFAULT_MAX_DEPTH) {
+      throw new WireCodecError('depthExceeded', `depth ${this.depth}`);
+    }
+    this.depth += 1;
+  }
+
+  leaveDepth(): void {
+    if (this.depth > 0) {
+      this.depth -= 1;
+    }
   }
 
   requireEnd(): void {
@@ -248,11 +284,17 @@ export class WireReader {
 
   readBytes(): Uint8Array {
     const len = this.readU32();
+    if (len > WIRE_DEFAULT_MAX_BYTES) {
+      throw new WireCodecError('lenOverflow', `${len}`);
+    }
     return this.readExact(len).slice();
   }
 
   readStr(): string {
     const len = this.readU32();
+    if (len > WIRE_DEFAULT_MAX_BYTES) {
+      throw new WireCodecError('lenOverflow', `${len}`);
+    }
     const slice = this.readExact(len);
     try {
       return UTF8_DECODER.decode(slice);

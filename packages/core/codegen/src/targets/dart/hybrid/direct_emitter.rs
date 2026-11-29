@@ -9,6 +9,7 @@ use crate::naming::{dart_ident, to_camel_case, to_pascal_case, to_snake_case};
 use crate::schema::hybrid::{
     HybridFileSpec, HybridImpl, HybridMethodSpec, HybridModuleSpec, HybridType,
 };
+use crate::targets::batch_model::DirectBatchSpec;
 use crate::targets::direct_model::{
     DirectErrKind, DirectOkKind, DirectParamKind, DirectReturnSpec, classify_direct_param,
     mod_c_fn_name,
@@ -16,9 +17,13 @@ use crate::targets::direct_model::{
 use crate::writer::CodeWriter;
 
 use super::client_emitter::dart_read_ptr_expr;
+use super::direct_batch::{
+    emit_dart_batch_builder, emit_dart_client_submit_batch_lookup,
+    emit_dart_client_submit_batch_method, emit_dart_client_submit_batch_typedefs,
+};
 use super::direct_codec::{
-    dart_direct_c_scalar_dart, dart_direct_c_scalar_native, emit_dart_module_event,
-    emit_dart_scalar_return, emit_dart_wire_read, emit_dart_wire_write,
+    dart_direct_c_scalar_dart, dart_direct_c_scalar_native, emit_dart_direct_call_params,
+    emit_dart_module_event, emit_dart_scalar_return, emit_dart_wire_read,
     push_dart_direct_param_types,
 };
 use super::direct_host::emit_dart_direct_host_module;
@@ -32,6 +37,9 @@ pub(super) fn emit_dart_direct_module(
     let pascal = to_pascal_case(&m.name);
     for (idx, ev) in m.events.iter().enumerate() {
         emit_dart_module_event(out, m, &pascal, idx + 1, ev, spec);
+    }
+    if let Some(ref batch) = DirectBatchSpec::from_module(m, spec) {
+        emit_dart_batch_builder(out, batch, spec);
     }
     if m.implementation == HybridImpl::Host {
         emit_dart_direct_host_module(out, m, &pascal, spec);
@@ -48,6 +56,7 @@ fn emit_dart_direct_rust_client(
 ) {
     let snake = to_snake_case(&m.name);
     let has_async = m.methods.iter().any(|mt| mt.is_async);
+    let batch = DirectBatchSpec::from_module(m, spec);
 
     writeln!(out, "typedef _{pascal}AbiVerNative = ffi.Uint32 Function();");
     writeln!(out, "typedef _{pascal}AbiVerDart = int Function();");
@@ -143,6 +152,9 @@ fn emit_dart_direct_rust_client(
             dart_params.join(", ")
         );
     }
+    if let Some(ref b) = batch {
+        emit_dart_client_submit_batch_typedefs(out, b);
+    }
     writeln!(out);
 
     writeln!(out, "abstract interface class Hybrid{pascal}Spec {{");
@@ -172,6 +184,9 @@ fn emit_dart_direct_rust_client(
             writeln!(out, "  final _{pascal}{mp}CancelDart _nveCancel{idx};");
         }
     }
+    if batch.is_some() {
+        writeln!(out, "  final _{pascal}SubmitBatchDart _nveSubmitBatch;");
+    }
     writeln!(out);
 
     let mut ctor_fields = Vec::new();
@@ -187,6 +202,9 @@ fn emit_dart_direct_rust_client(
         if method.is_async {
             ctor_fields.push(format!("this._nveCancel{idx}"));
         }
+    }
+    if batch.is_some() {
+        ctor_fields.push("this._nveSubmitBatch".to_owned());
     }
     writeln!(out, "  {pascal}DirectClient._({});", ctor_fields.join(", "));
     writeln!(out);
@@ -257,6 +275,10 @@ fn emit_dart_direct_rust_client(
             ctor_args.push(format!("_cancel{idx}"));
         }
     }
+    if let Some(ref b) = batch {
+        emit_dart_client_submit_batch_lookup(out, b);
+        ctor_args.push("_submitBatch".to_owned());
+    }
     if !m.stateless {
         writeln!(out, "    final _handle = _create();");
         writeln!(out, "    if (_handle == ffi.nullptr) {{");
@@ -287,88 +309,11 @@ fn emit_dart_direct_rust_client(
             emit_dart_direct_sync_method(out, m, idx, method, spec);
         }
     }
+    if let Some(ref b) = batch {
+        emit_dart_client_submit_batch_method(out, b);
+    }
     writeln!(out, "}}");
     writeln!(out);
-}
-
-fn emit_dart_direct_call_params(
-    out: &mut CodeWriter,
-    indent: &str,
-    method: &HybridMethodSpec,
-    spec: &HybridFileSpec,
-    args: &mut Vec<String>,
-) {
-    for (pidx, p) in method.params.iter().enumerate() {
-        let pn = dart_ident(&p.name);
-        match classify_direct_param(&p.ty, spec) {
-            DirectParamKind::Scalar => match &p.ty {
-                HybridType::Bool => args.push(format!("{pn} ? 1 : 0")),
-                HybridType::Enum(_) => args.push(format!("{pn}.rawValue")),
-                HybridType::Struct(_) => args.push(format!("{pn}.toAbi()")),
-                _ => args.push(pn),
-            },
-            DirectParamKind::OptPod { suffix, inner } => {
-                writeln!(
-                    out,
-                    "{indent}final _nveOpt{pidx} = ffi.Struct.create<_NveHybridOpt{suffix}>();"
-                );
-                writeln!(out, "{indent}if ({pn} != null) {{");
-                writeln!(out, "{indent}  _nveOpt{pidx}.isSome = 1;");
-                match inner {
-                    HybridType::Bool => {
-                        writeln!(out, "{indent}  _nveOpt{pidx}.value = {pn} ? 1 : 0;");
-                    }
-                    HybridType::Enum(_) => {
-                        writeln!(out, "{indent}  _nveOpt{pidx}.value = {pn}.rawValue;");
-                    }
-                    HybridType::Struct(_) => {
-                        writeln!(out, "{indent}  {pn}._writeAbi(_nveOpt{pidx}.value);");
-                    }
-                    _ => writeln!(out, "{indent}  _nveOpt{pidx}.value = {pn};"),
-                }
-                writeln!(out, "{indent}}}");
-                args.push(format!("_nveOpt{pidx}"));
-            }
-            DirectParamKind::Str => {
-                writeln!(out, "{indent}final _nveS{pidx} = _nveArena.strSlice({pn});");
-                args.push(format!("_nveS{pidx}.ptr"));
-                args.push(format!("_nveS{pidx}.len"));
-            }
-            DirectParamKind::Bytes => {
-                writeln!(out, "{indent}final _nveB{pidx} = _nveArena.bufferSlice({pn});");
-                args.push(format!("_nveB{pidx}.ptr"));
-                args.push(format!("_nveB{pidx}.len"));
-            }
-            DirectParamKind::OptStr => {
-                writeln!(
-                    out,
-                    "{indent}final _nveS{pidx} = {pn} == null ? ffi.Struct.create<NveStrSlice>() : _nveArena.strSlice({pn});"
-                );
-                args.push(format!("{pn} != null ? 1 : 0"));
-                args.push(format!("_nveS{pidx}.ptr"));
-                args.push(format!("_nveS{pidx}.len"));
-            }
-            DirectParamKind::OptBytes => {
-                writeln!(
-                    out,
-                    "{indent}final _nveB{pidx} = {pn} == null ? ffi.Struct.create<NveBufferSlice>() : _nveArena.bufferSlice({pn});"
-                );
-                args.push(format!("{pn} != null ? 1 : 0"));
-                args.push(format!("_nveB{pidx}.ptr"));
-                args.push(format!("_nveB{pidx}.len"));
-            }
-            DirectParamKind::WireEncoded => {
-                writeln!(out, "{indent}final _nveW{pidx} = WireWriter();");
-                emit_dart_wire_write(out, indent, &format!("_nveW{pidx}"), &pn, &p.ty, spec);
-                writeln!(
-                    out,
-                    "{indent}final _nveB{pidx} = _nveArena.bufferSlice(_nveW{pidx}.toBytes());"
-                );
-                args.push(format!("_nveB{pidx}.ptr"));
-                args.push(format!("_nveB{pidx}.len"));
-            }
-        }
-    }
 }
 
 fn emit_dart_direct_async_method(

@@ -3,6 +3,7 @@
 
 use crate::naming::{c_field_ident, to_camel_case, to_pascal_case};
 use crate::schema::hybrid::{HybridFileSpec, HybridMethodSpec, HybridModuleSpec, HybridType};
+use crate::targets::batch_model::DirectBatchSpec;
 use crate::targets::direct_model::{
     DirectOkKind, DirectParamKind, DirectReturnSpec, WirePayloadShape, classify_direct_param,
     classify_wire_params, mod_host_ops_name,
@@ -10,6 +11,7 @@ use crate::targets::direct_model::{
 use crate::writer::CodeWriter;
 
 use super::codec_emitter::swift_type;
+use super::direct_batch::emit_swift_wire_batch_case;
 use super::direct_codec::{
     emit_swift_wire_read, emit_swift_wire_write, swift_wire_write_can_throw,
 };
@@ -62,6 +64,9 @@ pub(super) fn emit_swift_wire_to_direct(
         writeln!(out, "        switch methodId {{");
         for method in &m.methods {
             emit_swift_wire_method_case(out, &pascal, method, spec);
+        }
+        if let Some(ref b) = DirectBatchSpec::from_module(m, spec) {
+            emit_swift_wire_batch_case(out, b);
         }
         writeln!(out, "        default: return ModStatus.unsupported.rawValue");
         writeln!(out, "        }}");

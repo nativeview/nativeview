@@ -24,10 +24,9 @@ pub(super) fn spec_needs_nve_host_ffi(spec: &HybridFileSpec) -> bool {
 }
 
 pub(super) fn spec_needs_typed_data(spec: &HybridFileSpec) -> bool {
-    spec.modules
-        .iter()
-        .any(|m| m.binding == HybridBinding::Direct && !m.events.is_empty())
-        || spec_any_type(spec, type_contains_bytes)
+    spec.modules.iter().any(|m| {
+        m.binding == HybridBinding::Direct && (!m.events.is_empty() || m.has_batchable())
+    }) || spec_any_type(spec, type_contains_bytes)
 }
 
 fn spec_any_type(spec: &HybridFileSpec, pred: fn(&HybridType) -> bool) -> bool {

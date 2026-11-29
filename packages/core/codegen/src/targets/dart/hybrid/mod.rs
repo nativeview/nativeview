@@ -12,6 +12,7 @@
 //!   scoped `HybridArena.using` for leak-free FFI calls.
 
 mod client_emitter;
+mod direct_batch;
 mod direct_codec;
 mod direct_emitter;
 mod direct_host;

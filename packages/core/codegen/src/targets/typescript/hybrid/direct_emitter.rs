@@ -8,6 +8,7 @@ use crate::naming::{to_camel_case, to_pascal_case, to_snake_case};
 use crate::schema::hybrid::{
     HybridFileSpec, HybridImpl, HybridMethodSpec, HybridModuleSpec, HybridType,
 };
+use crate::targets::batch_model::DirectBatchSpec;
 use crate::targets::direct_model::{
     DirectErrKind, DirectOkKind, DirectParamKind, DirectReturnSpec, classify_direct_param,
     fixed_wire_size, mod_c_fn_name, mod_event_id_const, mod_method_id_const,
@@ -16,6 +17,9 @@ use crate::targets::direct_model::{
 use crate::writer::CodeWriter;
 
 use super::bin_emitter::{ts_param_ident, ts_type};
+use super::direct_batch::{
+    emit_ts_batch_builder, emit_ts_direct_wasm_submit_batch, emit_ts_wasm_submit_batch_export,
+};
 use super::direct_codec::{emit_ts_wire_read, emit_ts_wire_write};
 use super::direct_host::{
     emit_ts_direct_host_dispatcher, emit_ts_module_event, emit_ts_wire_client, ts_direct_method_sig,
@@ -54,6 +58,11 @@ pub(super) fn emit_ts_direct_module(
 
     for ev in &m.events {
         emit_ts_module_event(out, imports, m, &pascal, ev, spec);
+    }
+
+    let batch = DirectBatchSpec::from_module(m, spec);
+    if let Some(ref b) = batch {
+        emit_ts_batch_builder(out, imports, b, spec);
     }
 
     match m.implementation {
@@ -165,6 +174,10 @@ fn emit_ts_direct_wasm_client(
         };
         writeln!(out, "  {c_fn}({}): {wasm_ret};", params.join(", "));
     }
+    let batch = DirectBatchSpec::from_module(m, spec);
+    if let Some(ref b) = batch {
+        emit_ts_wasm_submit_batch_export(out, b);
+    }
     writeln!(out, "}}");
     writeln!(out);
 
@@ -206,6 +219,9 @@ fn emit_ts_direct_wasm_client(
 
     for method in &m.methods {
         emit_ts_direct_wasm_method(out, imports, m, method, spec);
+    }
+    if let Some(ref b) = batch {
+        emit_ts_direct_wasm_submit_batch(out, imports, b);
     }
     writeln!(out, "}}");
     writeln!(out);
@@ -301,7 +317,7 @@ fn emit_ts_direct_wasm_method(
     }
 
     if method.is_async {
-        emit_ts_direct_wasm_async_body(out, imports, &c_fn, &args, &ret, method);
+        emit_ts_direct_wasm_async_body(out, imports, &c_fn, &args, &ret, method, spec);
     } else {
         emit_ts_direct_wasm_sync_body(out, imports, &c_fn, &args, &ret, spec);
     }
@@ -334,6 +350,7 @@ fn emit_ts_direct_wasm_async_body(
     base_args: &[String],
     ret: &DirectReturnSpec,
     method: &HybridMethodSpec,
+    spec: &HybridFileSpec,
 ) {
     let ok_ts = ts_type(ret.ok_hybrid_type(method), imports);
     writeln!(out, "      return await new Promise<{ok_ts}>((resolve, reject) => {{");
@@ -375,7 +392,7 @@ fn emit_ts_direct_wasm_async_body(
         | DirectOkKind::OptWireEncoded(ty) => {
             writeln!(out, "            const _r = new _nve.WireReader(_bytes);");
             writeln!(out, "            let _val!: {};", ts_type(ty, imports));
-            emit_ts_wire_read(out, imports, "            ", "_r", "_val", ty);
+            emit_ts_wire_read(out, imports, "            ", "_r", "_val", ty, spec);
             writeln!(out, "            _r.requireEnd();");
             writeln!(out, "            resolve(_val);");
         }
@@ -496,7 +513,7 @@ fn emit_ts_direct_wasm_sync_body(
             let sz = fixed_wire_size(ty, spec).unwrap_or(8);
             writeln!(out, "      const _outR = new _nve.WireReader(new Uint8Array(this.wasm.memory.buffer, _outPtr, {sz}).slice());");
             writeln!(out, "      let _outVal!: {};", ts_type(ty, imports));
-            emit_ts_wire_read(out, imports, "      ", "_outR", "_outVal", ty);
+            emit_ts_wire_read(out, imports, "      ", "_outR", "_outVal", ty, spec);
             writeln!(out, "      _outR.requireEnd();");
             writeln!(out, "      return _outVal;");
         }
@@ -510,7 +527,7 @@ fn emit_ts_direct_wasm_sync_body(
         | DirectOkKind::OptWireEncoded(ty) => {
             writeln!(out, "      const _outR = new _nve.WireReader(_okBytes);");
             writeln!(out, "      let _outVal!: {};", ts_type(ty, imports));
-            emit_ts_wire_read(out, imports, "      ", "_outR", "_outVal", ty);
+            emit_ts_wire_read(out, imports, "      ", "_outR", "_outVal", ty, spec);
             writeln!(out, "      _outR.requireEnd();");
             writeln!(out, "      return _outVal;");
         }

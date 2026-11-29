@@ -11,6 +11,10 @@ use crate::targets::batch_model::DirectBatchSpec;
 use crate::targets::direct_model::DirectReturnSpec;
 use crate::writer::CodeWriter;
 
+use super::direct_batch::{
+    emit_dart_host_batch_methods, emit_dart_host_submit_batch_thunk,
+    emit_dart_host_submit_batch_typedef,
+};
 use super::direct_codec::{dart_direct_c_scalar_native, push_dart_direct_param_types};
 use super::direct_host_thunks::emit_dart_host_thunk;
 use super::type_helpers::{dart_direct_method_sig, dart_key64_const, dart_type};
@@ -87,26 +91,7 @@ pub(super) fn emit_dart_direct_host_module(
     }
     let batch = DirectBatchSpec::from_module(m, spec);
     if let Some(ref b) = batch {
-        let mut bparams = vec![
-            "ffi.Pointer<ffi.Void>".to_owned(),
-            "NveSurfaceToken".to_owned(),
-            "ffi.Pointer<ffi.Uint8>".to_owned(),
-            "ffi.Size".to_owned(),
-            "ffi.Pointer<ffi.Uint32>".to_owned(),
-        ];
-        if b.has_replies {
-            bparams.push("ffi.Pointer<ffi.NativeFunction<NveBytesSinkNative>>".to_owned());
-            bparams.push("ffi.Pointer<ffi.Void>".to_owned());
-        }
-        if b.uses_err_sink() {
-            bparams.push("ffi.Pointer<ffi.NativeFunction<NveBytesSinkNative>>".to_owned());
-            bparams.push("ffi.Pointer<ffi.Void>".to_owned());
-        }
-        writeln!(
-            out,
-            "typedef _{pascal}HostSubmitBatchNative = ffi.Int32 Function({});",
-            bparams.join(", ")
-        );
+        emit_dart_host_submit_batch_typedef(out, b);
     }
     writeln!(out);
 
@@ -152,6 +137,9 @@ pub(super) fn emit_dart_direct_host_module(
     if has_async {
         writeln!(out, "  void cancel(int requestId) {{}}");
     }
+    if let Some(ref b) = batch {
+        emit_dart_host_batch_methods(out, b, spec);
+    }
     writeln!(out, "}}");
     writeln!(out);
 
@@ -193,6 +181,9 @@ pub(super) fn emit_dart_direct_host_module(
         writeln!(out, "  ffi.NativeCallable<NveDirectCancelNative>? _cbCancel;");
         writeln!(out, "  final Map<int, void Function(bool)> _inFlight = <int, void Function(bool)>{{}};");
     }
+    if batch.is_some() {
+        writeln!(out, "  ffi.NativeCallable<_{pascal}HostSubmitBatchNative>? _cbSubmitBatch;");
+    }
     writeln!(out, "  NveDirectUnregisterOpsDart? _unregFn;");
     writeln!(out, "  bool _registered = false;");
     writeln!(out, "  bool _closed = false;");
@@ -224,6 +215,14 @@ pub(super) fn emit_dart_direct_host_module(
         );
         writeln!(out, "      _cbCancel = _cancelCallable;");
         writeln!(out, "      _ops.ref.cancel = _cancelCallable.nativeFunction;");
+    }
+    if batch.is_some() {
+        writeln!(
+            out,
+            "      final _batchCallable = ffi.NativeCallable<_{pascal}HostSubmitBatchNative>.isolateLocal(_thunkSubmitBatch, exceptionalReturn: -8);"
+        );
+        writeln!(out, "      _cbSubmitBatch = _batchCallable;");
+        writeln!(out, "      _ops.ref.submitBatch = _batchCallable.nativeFunction;");
     }
     writeln!(out, "    }} on Object {{");
     writeln!(out, "      _closeNativeResources();");
@@ -267,6 +266,10 @@ pub(super) fn emit_dart_direct_host_module(
     if has_async {
         writeln!(out, "    _cbCancel?.close();");
         writeln!(out, "    _cbCancel = null;");
+    }
+    if batch.is_some() {
+        writeln!(out, "    _cbSubmitBatch?.close();");
+        writeln!(out, "    _cbSubmitBatch = null;");
     }
     writeln!(out, "    NativeHeap.free(_ops);");
     writeln!(out, "  }}");
@@ -313,6 +316,9 @@ pub(super) fn emit_dart_direct_host_module(
         writeln!(out, "      try {{ _impl.cancel(requestId); }} on Object catch (_) {{}}");
         writeln!(out, "    }}");
         writeln!(out, "  }}");
+    }
+    if let Some(ref b) = batch {
+        emit_dart_host_submit_batch_thunk(out, b);
     }
     writeln!(out, "}}");
     writeln!(out);

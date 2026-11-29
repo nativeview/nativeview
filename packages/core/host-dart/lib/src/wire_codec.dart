@@ -7,15 +7,32 @@ import 'dart:typed_data';
 import 'bin_codec.dart' show BinCodecException;
 import 'utf8.dart' show decodeUtf8PreserveBom, encodeUtf8Strict;
 
+/// Maximum byte payload length accepted on the wire (`16 MiB`).
+const int maxWireBytes = 16 * 1024 * 1024;
+
 /// Maximum `Vec<T>` element count accepted on the wire (prevents OOM DoS from corrupt lengths).
 const int maxWireVecItems = 65536;
 
+/// Maximum recursive nesting depth for `Option<T>` / `Vec<T>` wire decoding (`64`).
+const int maxWireDepth = 64;
+
+enum WireCodecErrorKind {
+  truncated,
+  trailingBytes,
+  badBool,
+  invalidUtf8,
+  invalidEnum,
+  lenOverflow,
+  depthExceeded,
+}
+
 final class WireCodecException implements Exception {
-  const WireCodecException(this.message);
+  const WireCodecException(this.message, [this.kind = WireCodecErrorKind.truncated]);
   final String message;
+  final WireCodecErrorKind kind;
 
   @override
-  String toString() => 'WireCodecException: $message';
+  String toString() => 'WireCodecException(${kind.name}): $message';
 }
 
 final ByteData _f32Scratch = ByteData(4);
@@ -52,6 +69,17 @@ final class WireWriter {
   void clear() => _len = 0;
   int get length => _len;
   Uint8List toBytes() => Uint8List.fromList(_buf.sublist(0, _len));
+  Uint8List asView() => Uint8List.sublistView(_buf, 0, _len);
+
+  void patchU32(int offset, int v) {
+    if (offset < 0 || offset > _len - 4) {
+      throw WireCodecException('patchU32 offset $offset out of bounds', WireCodecErrorKind.lenOverflow);
+    }
+    _buf[offset] = v & 0xFF;
+    _buf[offset + 1] = (v >>> 8) & 0xFF;
+    _buf[offset + 2] = (v >>> 16) & 0xFF;
+    _buf[offset + 3] = (v >>> 24) & 0xFF;
+  }
 
   void _ensure(int extra) {
     final needed = _len + extra;
@@ -116,6 +144,9 @@ final class WireWriter {
   }
 
   void putBytes(Uint8List bytes) {
+    if (bytes.length > maxWireBytes) {
+      throw WireCodecException('bytes length ${bytes.length} exceeds cap', WireCodecErrorKind.lenOverflow);
+    }
     putU32(bytes.length);
     putRaw(bytes);
   }
@@ -125,7 +156,10 @@ final class WireWriter {
     try {
       encoded = encodeUtf8Strict(s);
     } on BinCodecException catch (e) {
-      throw WireCodecException('invalid UTF-8: ${e.message}');
+      throw WireCodecException('invalid UTF-8: ${e.message}', WireCodecErrorKind.invalidUtf8);
+    }
+    if (encoded.length > maxWireBytes) {
+      throw WireCodecException('string length ${encoded.length} exceeds cap', WireCodecErrorKind.lenOverflow);
     }
     putU32(encoded.length);
     putRaw(encoded);
@@ -137,12 +171,24 @@ final class WireReader {
 
   final Uint8List _data;
   int _pos = 0;
+  int _depth = 0;
 
   int get remaining => _data.length - _pos;
 
+  void enterDepth() {
+    if (_depth >= maxWireDepth) {
+      throw const WireCodecException('wire nesting depth exceeded', WireCodecErrorKind.depthExceeded);
+    }
+    _depth++;
+  }
+
+  void leaveDepth() {
+    if (_depth > 0) _depth--;
+  }
+
   void requireEnd() {
     if (_pos != _data.length) {
-      throw WireCodecException('trailing bytes: $remaining');
+      throw WireCodecException('trailing bytes: $remaining', WireCodecErrorKind.trailingBytes);
     }
   }
 
@@ -226,16 +272,22 @@ final class WireReader {
 
   Uint8List readBytes() {
     final len = readU32();
+    if (len > maxWireBytes) {
+      throw WireCodecException('bytes length $len exceeds cap', WireCodecErrorKind.lenOverflow);
+    }
     return Uint8List.fromList(readExact(len));
   }
 
   String readStr() {
     final len = readU32();
+    if (len > maxWireBytes) {
+      throw WireCodecException('string length $len exceeds cap', WireCodecErrorKind.lenOverflow);
+    }
     final slice = readExact(len);
     try {
       return decodeUtf8PreserveBom(slice);
     } on FormatException catch (e) {
-      throw WireCodecException('invalid UTF-8: ${e.message}');
+      throw WireCodecException('invalid UTF-8: ${e.message}', WireCodecErrorKind.invalidUtf8);
     }
   }
 }

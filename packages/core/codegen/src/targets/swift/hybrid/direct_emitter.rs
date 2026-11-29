@@ -7,6 +7,7 @@ use crate::naming::{swift_ident, to_camel_case, to_pascal_case};
 use crate::schema::hybrid::{
     HybridEventSpec, HybridFileSpec, HybridImpl, HybridMethodSpec, HybridModuleSpec, HybridType,
 };
+use crate::targets::batch_model::DirectBatchSpec;
 use crate::targets::direct_model::{
     DirectErrKind, DirectOkKind, DirectParamKind, DirectReturnSpec, classify_direct_param,
     enum_repr, enum_repr_swift_type, mod_c_fn_name,
@@ -14,6 +15,7 @@ use crate::targets::direct_model::{
 use crate::writer::CodeWriter;
 
 use super::codec_emitter::{swift_default_value, swift_type};
+use super::direct_batch::{emit_swift_batch_builder, emit_swift_direct_client_submit_batch};
 use super::direct_host::emit_swift_direct_host;
 use super::direct_codec::{
     emit_swift_wire_read, emit_swift_wire_write, swift_wire_write_can_throw,
@@ -57,6 +59,10 @@ pub(super) fn emit_swift_direct_module(
 
     for ev in &m.events {
         emit_swift_module_event(out, &pascal, ev, spec);
+    }
+
+    if let Some(ref b) = DirectBatchSpec::from_module(m, spec) {
+        emit_swift_batch_builder(out, b, spec);
     }
 
     match m.implementation {
@@ -230,6 +236,9 @@ fn emit_swift_direct_rust_client(
 
     for method in &m.methods {
         emit_swift_direct_client_method(out, m, method, spec);
+    }
+    if let Some(ref b) = DirectBatchSpec::from_module(m, spec) {
+        emit_swift_direct_client_submit_batch(out, b);
     }
     writeln!(out, "}}");
     writeln!(out);

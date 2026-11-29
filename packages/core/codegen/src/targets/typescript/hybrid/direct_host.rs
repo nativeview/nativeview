@@ -5,6 +5,7 @@ use crate::naming::{to_camel_case, to_pascal_case};
 use crate::schema::hybrid::{
     HybridEventSpec, HybridFileSpec, HybridMethodSpec, HybridModuleSpec, HybridType,
 };
+use crate::targets::batch_model::DirectBatchSpec;
 use crate::targets::direct_model::{
     classify_wire_params, classify_wire_single, mod_event_id_const, mod_method_id_const,
     mod_service_id_const,
@@ -13,6 +14,10 @@ use crate::writer::CodeWriter;
 
 use super::TsImports;
 use super::bin_emitter::{ts_param_ident, ts_type};
+use super::direct_batch::{
+    emit_ts_host_batch_interface_members, emit_ts_host_wire_batch_case,
+    emit_ts_wire_client_submit_batch,
+};
 use super::direct_codec::{
     emit_ts_decode_params, emit_ts_decode_single_shape, emit_ts_encode_shape,
 };
@@ -109,12 +114,16 @@ pub(super) fn emit_ts_direct_host_dispatcher(
     spec: &HybridFileSpec,
 ) {
     let has_async = m.methods.iter().any(|mt| mt.is_async);
+    let batch = DirectBatchSpec::from_module(m, spec);
     writeln!(out, "export interface Hybrid{pascal}Host {{");
     for method in &m.methods {
         writeln!(out, "  {};", ts_direct_method_sig(method, imports, false));
     }
     if has_async {
         writeln!(out, "  cancel?(requestId: bigint): void;");
+    }
+    if let Some(ref b) = batch {
+        emit_ts_host_batch_interface_members(out, b);
     }
     writeln!(out, "}}");
     writeln!(out);
@@ -155,6 +164,9 @@ pub(super) fn emit_ts_direct_host_dispatcher(
             writeln!(out, "        return _nveReply;");
         }
         writeln!(out, "      }}");
+    }
+    if let Some(ref b) = batch {
+        emit_ts_host_wire_batch_case(out, imports, b, spec);
     }
     writeln!(out, "      default: throw new _nve.DirectError(_nve.ModStatus.Unsupported, `unknown sync method ${{methodId}}`);");
     writeln!(out, "    }}");
@@ -209,7 +221,6 @@ pub(super) fn emit_ts_wire_client(
             HybridType::Result { ok, .. } => ok.as_ref(),
             other => other,
         };
-        let reply_shape = classify_wire_single(ok_ty, spec);
         let prefix = if method.is_async { "async " } else { "" };
         writeln!(out, "  {prefix}{} {{", ts_direct_method_sig(method, imports, true));
         let param_refs: Vec<(String, &HybridType)> = method
@@ -227,13 +238,16 @@ pub(super) fn emit_ts_wire_client(
             writeln!(out, "    const _nveResp = this.transport.callSync({svc_const}, {mconst}, _nveReq);");
         }
         if matches!(ok_ty, HybridType::Void) {
-            emit_ts_decode_single_shape(out, imports, "    ", "_nveResp", "_nveVoid", &reply_shape, ok_ty);
+            emit_ts_decode_single_shape(out, imports, "    ", "_nveResp", "_nveVoid", ok_ty, spec);
         } else {
             writeln!(out, "    let _nveOut!: {};", ts_type(ok_ty, imports));
-            emit_ts_decode_single_shape(out, imports, "    ", "_nveResp", "_nveOut", &reply_shape, ok_ty);
+            emit_ts_decode_single_shape(out, imports, "    ", "_nveResp", "_nveOut", ok_ty, spec);
             writeln!(out, "    return _nveOut;");
         }
         writeln!(out, "  }}");
+    }
+    if let Some(ref b) = DirectBatchSpec::from_module(m, spec) {
+        emit_ts_wire_client_submit_batch(out, imports, b);
     }
     writeln!(out, "}}");
     writeln!(out);

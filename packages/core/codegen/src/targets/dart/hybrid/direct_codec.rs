@@ -4,9 +4,12 @@
 //! - Typed `#[event]` payload classes and `emit<Module><Event>` helpers.
 
 use crate::naming::{dart_ident, to_pascal_case};
-use crate::schema::hybrid::{HybridEventSpec, HybridFileSpec, HybridModuleSpec, HybridType};
+use crate::schema::hybrid::{
+    HybridEventSpec, HybridFileSpec, HybridMethodSpec, HybridModuleSpec, HybridType,
+};
 use crate::targets::direct_model::{
     DirectParamKind, WirePayloadShape, classify_direct_param, classify_wire_params, enum_repr,
+    wire_min_bytes,
 };
 use crate::writer::CodeWriter;
 
@@ -151,43 +154,58 @@ pub(super) fn emit_dart_wire_read(
             writeln!(out, "{indent}if (!{r}.readBool()) {{");
             writeln!(out, "{indent}  {dst} = null;");
             writeln!(out, "{indent}}} else {{");
-            writeln!(out, "{indent}  late final {} _nveOv{d};", dart_type(inner));
+            writeln!(out, "{indent}  {r}.enterDepth();");
+            writeln!(out, "{indent}  try {{");
+            writeln!(out, "{indent}    late final {} _nveOv{d};", dart_type(inner));
             emit_dart_wire_read(
                 out,
-                &format!("{indent}  "),
+                &format!("{indent}    "),
                 r,
                 &format!("_nveOv{d}"),
                 inner,
                 spec,
             );
-            writeln!(out, "{indent}  {dst} = _nveOv{d};");
+            writeln!(out, "{indent}    {dst} = _nveOv{d};");
+            writeln!(out, "{indent}  }} finally {{");
+            writeln!(out, "{indent}    {r}.leaveDepth();");
+            writeln!(out, "{indent}  }}");
             writeln!(out, "{indent}}}");
         }
         HybridType::Vec(inner) => {
             let elem_ty = dart_type(inner);
+            let min_elem = wire_min_bytes(inner, spec).max(1);
             writeln!(out, "{indent}{{");
             writeln!(out, "{indent}  final _nveN{d} = {r}.readU32();");
             writeln!(
                 out,
-                "{indent}  if (_nveN{d} > maxWireVecItems) throw WireCodecException('vec length $_nveN{d} exceeds cap');"
+                "{indent}  if (_nveN{d} > maxWireVecItems) throw WireCodecException('vec length $_nveN{d} exceeds cap', WireCodecErrorKind.lenOverflow);"
             );
-            writeln!(out, "{indent}  final _nveList{d} = <{elem_ty}>[];");
             writeln!(
                 out,
-                "{indent}  for (var _nveI{d} = 0; _nveI{d} < _nveN{d}; _nveI{d}++) {{"
+                "{indent}  if (_nveN{d} > {r}.remaining ~/ {min_elem}) throw WireCodecException('truncated vec: $_nveN{d}', WireCodecErrorKind.truncated);"
             );
-            writeln!(out, "{indent}    late final {elem_ty} _nveEl{d};");
+            writeln!(out, "{indent}  {r}.enterDepth();");
+            writeln!(out, "{indent}  try {{");
+            writeln!(out, "{indent}    final _nveList{d} = <{elem_ty}>[];");
+            writeln!(
+                out,
+                "{indent}    for (var _nveI{d} = 0; _nveI{d} < _nveN{d}; _nveI{d}++) {{"
+            );
+            writeln!(out, "{indent}      late final {elem_ty} _nveEl{d};");
             emit_dart_wire_read(
                 out,
-                &format!("{indent}    "),
+                &format!("{indent}      "),
                 r,
                 &format!("_nveEl{d}"),
                 inner,
                 spec,
             );
-            writeln!(out, "{indent}    _nveList{d}.add(_nveEl{d});");
+            writeln!(out, "{indent}      _nveList{d}.add(_nveEl{d});");
+            writeln!(out, "{indent}    }}");
+            writeln!(out, "{indent}    {dst} = _nveList{d};");
+            writeln!(out, "{indent}  }} finally {{");
+            writeln!(out, "{indent}    {r}.leaveDepth();");
             writeln!(out, "{indent}  }}");
-            writeln!(out, "{indent}  {dst} = _nveList{d};");
             writeln!(out, "{indent}}}");
         }
         HybridType::FixedArray { elem: inner, len } => {
@@ -424,4 +442,84 @@ pub(super) fn emit_dart_module_event(
         m.interface_id()
     );
     writeln!(out);
+}
+
+pub(super) fn emit_dart_direct_call_params(
+    out: &mut CodeWriter,
+    indent: &str,
+    method: &HybridMethodSpec,
+    spec: &HybridFileSpec,
+    args: &mut Vec<String>,
+) {
+    for (pidx, p) in method.params.iter().enumerate() {
+        let pn = dart_ident(&p.name);
+        match classify_direct_param(&p.ty, spec) {
+            DirectParamKind::Scalar => match &p.ty {
+                HybridType::Bool => args.push(format!("{pn} ? 1 : 0")),
+                HybridType::Enum(_) => args.push(format!("{pn}.rawValue")),
+                HybridType::Struct(_) => args.push(format!("{pn}.toAbi()")),
+                _ => args.push(pn),
+            },
+            DirectParamKind::OptPod { suffix, inner } => {
+                writeln!(
+                    out,
+                    "{indent}final _nveOpt{pidx} = ffi.Struct.create<_NveHybridOpt{suffix}>();"
+                );
+                writeln!(out, "{indent}if ({pn} != null) {{");
+                writeln!(out, "{indent}  _nveOpt{pidx}.isSome = 1;");
+                match inner {
+                    HybridType::Bool => {
+                        writeln!(out, "{indent}  _nveOpt{pidx}.value = {pn} ? 1 : 0;");
+                    }
+                    HybridType::Enum(_) => {
+                        writeln!(out, "{indent}  _nveOpt{pidx}.value = {pn}.rawValue;");
+                    }
+                    HybridType::Struct(_) => {
+                        writeln!(out, "{indent}  {pn}._writeAbi(_nveOpt{pidx}.value);");
+                    }
+                    _ => writeln!(out, "{indent}  _nveOpt{pidx}.value = {pn};"),
+                }
+                writeln!(out, "{indent}}}");
+                args.push(format!("_nveOpt{pidx}"));
+            }
+            DirectParamKind::Str => {
+                writeln!(out, "{indent}final _nveS{pidx} = _nveArena.strSlice({pn});");
+                args.push(format!("_nveS{pidx}.ptr"));
+                args.push(format!("_nveS{pidx}.len"));
+            }
+            DirectParamKind::Bytes => {
+                writeln!(out, "{indent}final _nveB{pidx} = _nveArena.bufferSlice({pn});");
+                args.push(format!("_nveB{pidx}.ptr"));
+                args.push(format!("_nveB{pidx}.len"));
+            }
+            DirectParamKind::OptStr => {
+                writeln!(
+                    out,
+                    "{indent}final _nveS{pidx} = {pn} == null ? ffi.Struct.create<NveStrSlice>() : _nveArena.strSlice({pn});"
+                );
+                args.push(format!("{pn} != null ? 1 : 0"));
+                args.push(format!("_nveS{pidx}.ptr"));
+                args.push(format!("_nveS{pidx}.len"));
+            }
+            DirectParamKind::OptBytes => {
+                writeln!(
+                    out,
+                    "{indent}final _nveB{pidx} = {pn} == null ? ffi.Struct.create<NveBufferSlice>() : _nveArena.bufferSlice({pn});"
+                );
+                args.push(format!("{pn} != null ? 1 : 0"));
+                args.push(format!("_nveB{pidx}.ptr"));
+                args.push(format!("_nveB{pidx}.len"));
+            }
+            DirectParamKind::WireEncoded => {
+                writeln!(out, "{indent}final _nveW{pidx} = WireWriter();");
+                emit_dart_wire_write(out, indent, &format!("_nveW{pidx}"), &pn, &p.ty, spec);
+                writeln!(
+                    out,
+                    "{indent}final _nveB{pidx} = _nveArena.bufferSlice(_nveW{pidx}.toBytes());"
+                );
+                args.push(format!("_nveB{pidx}.ptr"));
+                args.push(format!("_nveB{pidx}.len"));
+            }
+        }
+    }
 }

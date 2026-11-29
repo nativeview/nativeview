@@ -3,6 +3,7 @@
 
 use crate::naming::{c_field_ident, swift_ident, to_camel_case, to_pascal_case};
 use crate::schema::hybrid::{HybridFileSpec, HybridMethodSpec, HybridModuleSpec, HybridType};
+use crate::targets::batch_model::DirectBatchSpec;
 use crate::targets::direct_model::{
     DirectErrKind, DirectOkKind, DirectParamKind, DirectReturnSpec, WirePayloadShape,
     classify_direct_param, classify_wire_params, mod_host_ops_name,
@@ -10,6 +11,10 @@ use crate::targets::direct_model::{
 use crate::writer::CodeWriter;
 
 use super::codec_emitter::swift_type;
+use super::direct_batch::{
+    emit_swift_host_batch_extension, emit_swift_host_batch_protocol_members,
+    emit_swift_host_submit_batch_thunk,
+};
 use super::direct_emitter::{
     swift_direct_async_sig, swift_direct_sync_sig, swift_from_c_scalar, swift_from_c_scalar_throws,
     swift_to_c_scalar,
@@ -28,6 +33,7 @@ pub(super) fn emit_swift_direct_host(
     let pascal = to_pascal_case(&m.name);
     let ops = mod_host_ops_name(&m.name);
     let has_async = m.methods.iter().any(|mt| mt.is_async);
+    let batch = DirectBatchSpec::from_module(m, spec);
 
     writeln!(out, "public protocol Hybrid{pascal}Host: AnyObject, Sendable {{");
     for method in &m.methods {
@@ -40,9 +46,15 @@ pub(super) fn emit_swift_direct_host(
     if has_async {
         writeln!(out, "    func cancel(surface: NveSurfaceToken, requestId: UInt64)");
     }
+    if let Some(ref b) = batch {
+        emit_swift_host_batch_protocol_members(out, b);
+    }
     writeln!(out, "}}");
     if has_async {
         writeln!(out, "extension Hybrid{pascal}Host {{ public func cancel(surface: NveSurfaceToken, requestId: UInt64) {{}} }}");
+    }
+    if let Some(ref b) = batch {
+        emit_swift_host_batch_extension(out, b, spec);
     }
     writeln!(out);
 
@@ -72,6 +84,9 @@ pub(super) fn emit_swift_direct_host(
         writeln!(out, "            let canon = surface.surface_id == 0 ? NveSurfaceToken(surface_id: 0, reload_gen: 0) : surface");
         writeln!(out, "            Unmanaged<_Box>.fromOpaque(hostCtx).takeUnretainedValue().impl.cancel(surface: canon, requestId: reqId)");
         writeln!(out, "        }}");
+    }
+    if let Some(ref b) = batch {
+        emit_swift_host_submit_batch_thunk(out, b);
     }
     writeln!(out, "        _ops.initialize(to: _v)");
     writeln!(out, "        self.opsPtr = _ops");

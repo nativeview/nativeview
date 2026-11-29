@@ -12,6 +12,7 @@
 //! releasing owned buffers through the peer's `free_bytes`.
 
 mod codec_emitter;
+mod direct_batch;
 mod direct_codec;
 mod direct_emitter;
 mod direct_host;
