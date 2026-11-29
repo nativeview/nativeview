@@ -12,7 +12,8 @@
 #include "check.h"
 #include "scene_fixture.hpp"
 
-NVE_STATIC_ASSERT(sizeof(NveOverlayItem) == 28, "NveOverlayItem is 28 bytes");
+NVE_STATIC_ASSERT(sizeof(NveOverlayItem) == 32, "NveOverlayItem is 32 bytes");
+NVE_STATIC_ASSERT(offsetof(NveOverlayItem, anchor_node_id) == 28, "NveOverlayItem.anchor_node_id @28");
 NVE_STATIC_ASSERT(alignof(NveOverlayItem) == 4, "NveOverlayItem is 4-byte aligned");
 NVE_STATIC_ASSERT(offsetof(NveOverlayItem, node_id) == 0, "NveOverlayItem.node_id @0");
 NVE_STATIC_ASSERT(offsetof(NveOverlayItem, x) == 4, "NveOverlayItem.x @4");
@@ -44,7 +45,7 @@ constexpr uint16_t kEsc = NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE;
 
 /// Overlay `id` at `(x, 0, 10, 10)` with `flags`.
 NveOverlayItem item(uint32_t id, uint32_t flags, float x = 0.0f) {
-  return NveOverlayItem{id, x, 0.0f, 10.0f, 10.0f, static_cast<uint16_t>(flags), NVE_OVERLAY_LAYER_POPOVER, 0u, 0u};
+  return NveOverlayItem{id, x, 0.0f, 10.0f, 10.0f, static_cast<uint16_t>(flags), NVE_OVERLAY_LAYER_POPOVER, 0u, 0u, 0u};
 }
 
 void test_scene_reader_overlays() {
@@ -62,6 +63,7 @@ void test_scene_reader_overlays() {
       NVE_OVERLAY_LAYER_MODAL,
       0u,
       0x8C2A170Fu,  // rgba(15, 23, 42, 140) little-endian RGBA8888
+      nve::host::make_node_id(1u, 0u),
   };
   NveSceneView v = fx.view();
   v.overlay_count = 1u;
@@ -74,6 +76,7 @@ void test_scene_reader_overlays() {
     const NveOverlayItem* found = scene->top_layer().find(good.node_id);
     CHECK(found != nullptr && found->x == 40.0f && found->width == 240.0f);
     CHECK(found != nullptr && found->backdrop_color == 0x8C2A170Fu);
+    CHECK(found != nullptr && found->anchor_node_id == nve::host::make_node_id(1u, 0u));
     CHECK(found != nullptr && overlay_is_modal(*found) && overlay_close_on_escape(*found));
     CHECK(scene->top_layer().find(0xDEADu) == nullptr);
     CHECK(scene->top_layer_state(good.node_id) == NVE_TOP_LAYER_STATE_HOISTED);
@@ -125,6 +128,15 @@ void test_scene_reader_overlays() {
   reject_item(bad);
   bad = good;
   bad.node_id = nve::host::make_node_id(2u, 4u);  // wrong gen
+  reject_item(bad);
+  bad = good;
+  bad.anchor_node_id = nve::host::make_node_id(3u, 0u);  // dead anchor
+  reject_item(bad);
+  bad = good;
+  bad.anchor_node_id = nve::host::make_node_id(1u, 7u);  // stale anchor gen
+  reject_item(bad);
+  bad = good;
+  bad.anchor_node_id = nve::host::make_node_id(99u, 0u);  // anchor out of range
   reject_item(bad);
   bad = good;
   bad.x = NAN;
@@ -187,7 +199,7 @@ void test_topmost_tables() {
   CHECK(np.topmost_modal() == 0u && !np.is_inert(0u) && !np.is_inert(1u) && !np.is_inert(2u));
   CHECK(overlay_blocks_input(item(1u, kScrim)) && overlay_blocks_input(item(1u, kModal)) &&
         !overlay_blocks_input(item(1u, kLight | kEsc)));
-  const ScrimColor c = ScrimColor::of(NveOverlayItem{1u, 0, 0, 0, 0, 0u, 0u, 0u, 0x8C2A170Fu});
+  const ScrimColor c = ScrimColor::of(NveOverlayItem{1u, 0, 0, 0, 0, 0u, 0u, 0u, 0x8C2A170Fu, 0u});
   CHECK(c.r == 0x0Fu && c.g == 0x17u && c.b == 0x2Au && c.a == 0x8Cu);
 }
 
@@ -239,7 +251,7 @@ void test_press_outcome_table() {
        {O::BlockedByModal, 0u, true}},
       {"inside an upper overlay stops", {item(10u, kModal), item(20u, kLight, 100.0f)}, 105.0f, 0u,
        {O::Inside, 0u, false}},
-      {"empty overlay box never contains", {NveOverlayItem{10u, 0, 0, 0, 0, kLight, 0u, 0u, 0u}}, 0.0f, 0u,
+      {"empty overlay box never contains", {NveOverlayItem{10u, 0, 0, 0, 0, kLight, 0u, 0u, 0u, 0u}}, 0.0f, 0u,
        {O::LightDismiss, 10u, false}},
   };
   for (const Row& r : rows) {

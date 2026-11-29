@@ -44,6 +44,9 @@ pub struct ResolvedOverlay {
     pub close_on_escape: bool,
     /// `Overlay::backdrop_color`; painted only when `has_backdrop_scrim`.
     pub backdrop_color: ColorRgba,
+    /// Live node resolved from `Overlay::anchor_id` (`NodeId::NULL` when unanchored or
+    /// unresolved). A press on it never light-dismisses the overlay.
+    pub anchor: NodeId,
 }
 
 impl ResolvedOverlay {
@@ -360,12 +363,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             let Some(ov) = store.try_row::<Overlay>(id) else {
                 continue;
             };
-            let (ro, anchor_node) =
-                self.compute_resolved_overlay(store, id, ov, &anchor_index, &resolve_transform);
-            if let Some(aid) = anchor_node
-                && !self.overlays.anchored_nodes.contains(&aid)
-            {
-                self.overlays.anchored_nodes.push(aid);
+            let ro = self.compute_resolved_overlay(store, id, ov, &anchor_index, &resolve_transform);
+            if !ro.anchor.is_null() && !self.overlays.anchored_nodes.contains(&ro.anchor) {
+                self.overlays.anchored_nodes.push(ro.anchor);
             }
             let slot_idx = self.overlays.resolved.len() as u32;
             self.overlays.resolved.push(ro);
@@ -388,7 +388,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         ov: nve_tables::tables::OverlayRef<'_>,
         anchor_index: &HashMap<u64, NodeId>,
         resolve_transform: &impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
-    ) -> (ResolvedOverlay, Option<NodeId>) {
+    ) -> ResolvedOverlay {
         let base_rect = self.layout.layout_of(id).unwrap_or_default();
         let opts = ov.options();
         let layer = ov.layer();
@@ -417,9 +417,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         };
 
         let anchor_id = ov.anchor_id();
-        if !anchor_id.is_empty()
-            && let Some(aid) = lookup_anchor_node(store, anchor_index, anchor_id)
-            && aid != id
+        let anchor = if anchor_id.is_empty() {
+            None
+        } else {
+            lookup_anchor_node(store, anchor_index, anchor_id).filter(|&aid| aid != id)
+        };
+        if let Some(aid) = anchor
             && let Some(ar) = self.visual_rect_of_with_transform(store, aid, resolve_transform)
         {
             let auto_size = opts.contains(OverlayFlags::AUTO_SIZE);
@@ -456,23 +459,21 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             let height = computed
                 .max_height
                 .map_or(effective_base_h, |mh| effective_base_h.min(mh));
-            return (
-                ResolvedOverlay {
-                    node: id,
-                    origin_x: computed.x,
-                    origin_y: computed.y,
-                    width,
-                    height,
-                    placement: computed.placement,
-                    layer,
-                    is_modal,
-                    has_backdrop_scrim,
-                    light_dismiss,
-                    close_on_escape,
-                    backdrop_color,
-                },
-                Some(aid),
-            );
+            return ResolvedOverlay {
+                node: id,
+                origin_x: computed.x,
+                origin_y: computed.y,
+                width,
+                height,
+                placement: computed.placement,
+                layer,
+                is_modal,
+                has_backdrop_scrim,
+                light_dismiss,
+                close_on_escape,
+                backdrop_color,
+                anchor: aid,
+            };
         }
 
         // Unanchored overlay: center modals when no explicit inset overrides are set; resolve
@@ -584,22 +585,20 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             ox = ox.clamp(pad, max_x);
             oy = oy.clamp(pad, max_y);
         }
-        (
-            ResolvedOverlay {
-                node: id,
-                origin_x: ox,
-                origin_y: oy,
-                width: w,
-                height: h,
-                placement: ov.placement(),
-                layer,
-                is_modal,
-                has_backdrop_scrim,
-                light_dismiss,
-                close_on_escape,
-                backdrop_color,
-            },
-            None,
-        )
+        ResolvedOverlay {
+            node: id,
+            origin_x: ox,
+            origin_y: oy,
+            width: w,
+            height: h,
+            placement: ov.placement(),
+            layer,
+            is_modal,
+            has_backdrop_scrim,
+            light_dismiss,
+            close_on_escape,
+            backdrop_color,
+            anchor: anchor.unwrap_or(NodeId::NULL),
+        }
     }
 }

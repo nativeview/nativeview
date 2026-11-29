@@ -33,7 +33,7 @@ nve_abi_macros::abi_consts! {
     const RUNTIME_CONSTS;
 
     /// Current C ABI version expected by `nve_runtime_get_interface(uint32_t abi_version)`.
-    pub const NVE_RUNTIME_ABI_VERSION: u32 = 10;
+    pub const NVE_RUNTIME_ABI_VERSION: u32 = 11;
     /// Exact byte size of one `NveLayoutRect` record (16 bytes).
     pub const NVE_LAYOUT_RECT_SIZE: usize = 16;
     /// Exact byte size of one `NveNodeRow` record (32 bytes, matching `nve_store::NodeRow`).
@@ -44,8 +44,8 @@ nve_abi_macros::abi_consts! {
     pub const NVE_PARAGRAPH_SPAN_SIZE: usize = 32;
     /// Exact byte size of one `NveTableCommand` record (24 bytes).
     pub const NVE_TABLE_COMMAND_SIZE: usize = 24;
-    /// Exact byte size of one `NveOverlayItem` record (28 bytes).
-    pub const NVE_OVERLAY_ITEM_SIZE: usize = 28;
+    /// Exact byte size of one `NveOverlayItem` record (32 bytes).
+    pub const NVE_OVERLAY_ITEM_SIZE: usize = 32;
     /// `NveOverlayItem::flags`: overlay is modal (blocks background pointer, scroll, focus, and
     /// a11y; owns close requests even without `CLOSE_ON_ESCAPE`).
     pub const NVE_OVERLAY_FLAG_MODAL: u16 = 1 << 0;

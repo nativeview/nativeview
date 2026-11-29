@@ -57,13 +57,13 @@ impl NveOverlayLayer {
 }
 
 /// Resolved viewport-space geometry, layer, flags, and backdrop color of one open top-layer
-/// `Overlay` (28 bytes, `align = 4`, identical across 32-bit and 64-bit ABIs, zero padding).
+/// `Overlay` (32 bytes, `align = 4`, identical across 32-bit and 64-bit ABIs, zero padding).
 ///
 /// Entries in `NveSceneView::overlays` are ordered back-to-front in deterministic document
 /// paint order matching `LaidOutScene::open_overlays()`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, NveAbi)]
-#[nve_abi(size = 28)]
+#[nve_abi(size = 32)]
 pub struct NveOverlayItem {
     /// Live `NodeId` (`generation << 24 | index`) of the open top-layer overlay root.
     #[nve_abi(offset = 0)]
@@ -93,4 +93,8 @@ pub struct NveOverlayItem {
     /// `NveTextRun::color`); meaningful only with `NVE_OVERLAY_FLAG_BACKDROP_SCRIM`.
     #[nve_abi(offset = 24)]
     pub backdrop_color: u32,
+    /// Live `NodeId` of the overlay's resolved anchor (`Overlay::anchor_id`), or `0` when
+    /// unanchored. A press on the anchor never light-dismisses the overlay.
+    #[nve_abi(offset = 28)]
+    pub anchor_node_id: NodeId,
 }

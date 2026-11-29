@@ -381,15 +381,17 @@ class SceneReader {
     for (uint32_t i = 0u; i < v->node_capacity; ++i) {
       if (v->top_layer_states[i] > NVE_TOP_LAYER_STATE_HIDDEN) return SceneError::InvalidTopLayerState;
     }
+    const auto is_live_id = [v](uint32_t id) noexcept {
+      const uint32_t idx = node_index(id);
+      if (idx == 0u || idx >= v->node_capacity) return false;
+      const NveNodeRow& row = v->rows[idx];
+      return (row.flags & NVE_NODE_ROW_FLAG_LIVE) != 0u && row.generation == node_generation(id);
+    };
     for (uint32_t i = 0u; i < v->overlay_count; ++i) {
       const NveOverlayItem& ov = v->overlays[i];
       const uint32_t idx = node_index(ov.node_id);
-      const uint8_t gen = node_generation(ov.node_id);
-      if (idx == 0u || idx >= v->node_capacity) return SceneError::InvalidOverlay;
-      const NveNodeRow& row = v->rows[idx];
-      if ((row.flags & NVE_NODE_ROW_FLAG_LIVE) == 0u || row.generation != gen) {
-        return SceneError::InvalidOverlay;
-      }
+      if (!is_live_id(ov.node_id)) return SceneError::InvalidOverlay;
+      if (ov.anchor_node_id != 0u && !is_live_id(ov.anchor_node_id)) return SceneError::InvalidOverlay;
       if (!std::isfinite(ov.x) || !std::isfinite(ov.y) || !std::isfinite(ov.width) || !std::isfinite(ov.height) ||
           ov.width < 0.0f || ov.height < 0.0f) {
         return SceneError::InvalidOverlay;

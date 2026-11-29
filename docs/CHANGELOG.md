@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Runtime ABI v11: Published Overlay Anchor
+
+- `NveOverlayItem` grows to 32 B: `anchor_node_id: NodeId` at offset 28 is the live node `OverlayState` resolved from `Overlay::anchor_id` (`ResolvedOverlay::anchor`, `NodeId::NULL` / `0` when unanchored or unresolved), so foreign hosts apply the light-dismiss anchor exclusion without resolving `DebugId` strings. `NVE_RUNTIME_ABI_VERSION = 11`. `OverlayState::anchored_nodes` now tracks every resolved anchor (also one without a visual rect yet), so an anchor that becomes visible re-resolves its overlay.
+- All five `SceneReader`s (C++, Swift, Java, Dart, TS) reject a non-zero anchor that is dead, stale or out of range and expose it.
+- **Verification**: `nve-runtime` `overlay_publish` (anchored popover publishes its anchor, unanchored modal `0`), `nve-abi` layout asserts + `schema_derive`, `nve-layout`; host suites C++ 50/50, Java, TS, Dart, Swift with dead / stale / out-of-range anchor rejection cases; `codegen abi --check`; `cargo check --workspace --all-targets`.
+
 ## Native Box-Shadow Blur in the Qt and Windows Hosts
 
 - **Rule**: hosts draw box shadows with the platform's own drawing and effect APIs. The hand-written pixel code is deleted: the Qt 3-pass box blur over `QImage` bits, the per-widget `ShadowCache`, and the Windows stacked-alpha `ShadowPass` / `outer_shadow_passes`. CSS semantics are shared through `host::kBoxShadowSigmaPerBlur` (sigma = blur / 2) and `host::kBoxShadowExtentPerBlur` (3 sigma: paint and damage reach).

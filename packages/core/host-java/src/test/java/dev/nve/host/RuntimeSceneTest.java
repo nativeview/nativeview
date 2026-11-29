@@ -84,7 +84,7 @@ final class RuntimeSceneTest {
         final int flags = dev.nve.host.generated.NveRuntimeAbi.OVERLAY_FLAG_MODAL
                 | dev.nve.host.generated.NveRuntimeAbi.OVERLAY_FLAG_BACKDROP_SCRIM
                 | dev.nve.host.generated.NveRuntimeAbi.OVERLAY_FLAG_CLOSE_ON_ESCAPE;
-        final PackedSceneBuilder b = builder().overlay(2, 40f, 50f, 200f, 120f, flags, 2, 0xC8030201);
+        final PackedSceneBuilder b = builder().overlay(2, 40f, 50f, 200f, 120f, flags, 2, 0xC8030201, 1);
         final SceneReader s = b.attach(new SceneReader());
         c.eq(s.overlayCount(), 1, "overlay count");
         c.eq(s.overlayNodeId(0), child(b), "overlay node id");
@@ -96,6 +96,13 @@ final class RuntimeSceneTest {
         c.eq(s.overlayLayer(0), 2, "overlay layer");
         c.that(s.overlayCloseOnEscape(0), "overlay close on escape");
         c.eq(s.overlayBackdropColor(0), 0xC8030201, "overlay backdrop color roundtrip");
+        c.eq(s.overlayAnchorNodeId(0), s.nodeId(1), "overlay anchor node id");
+        c.that(reject(c, b, (h, sl) -> sl[S_OVERLAYS].putInt(
+                dev.nve.host.generated.NveRuntimeAbi.OVERLAY_ITEM_OFFSET_ANCHOR_NODE_ID, (3 << 24) | 3), "dead anchor")
+                == SceneException.Kind.INVALID_OVERLAY, "dead anchor kind");
+        c.that(reject(c, b, (h, sl) -> sl[S_OVERLAYS].putInt(
+                dev.nve.host.generated.NveRuntimeAbi.OVERLAY_ITEM_OFFSET_ANCHOR_NODE_ID, 0x7FFF), "anchor out of range")
+                == SceneException.Kind.INVALID_OVERLAY, "anchor out of range kind");
         c.eq(s.topLayerState(child(b)), dev.nve.host.generated.NveRuntimeAbi.TOP_LAYER_STATE_HOISTED,
                 "hoisted overlay root");
         c.eq(s.topLayerState(s.nodeId(1)), dev.nve.host.generated.NveRuntimeAbi.TOP_LAYER_STATE_NONE,

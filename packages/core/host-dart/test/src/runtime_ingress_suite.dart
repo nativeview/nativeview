@@ -60,7 +60,7 @@ void runRuntimeIngress(Check c) {
   // 80 + 18 pointers is a multiple of 8 on both data models: no tail padding after `top_layer_states`.
   c.eq(viewSize, 80 + 18 * _ptr, 'NveSceneView size (224 on 64-bit, 152 on 32-bit)');
   c.eq(ffi.sizeOf<NveTableCommand>(), nveTableCommandSize, 'NveTableCommand size (24 B)');
-  c.eq(ffi.sizeOf<NveOverlayItem>(), nveOverlayItemSize, 'NveOverlayItem size (24 B)');
+  c.eq(ffi.sizeOf<NveOverlayItem>(), nveOverlayItemSize, 'NveOverlayItem size (32 B)');
   c.eq(ffi.sizeOf<NveTextRun>(), nveTextRunSize, 'NveTextRun size (48 B)');
   c.eq(ffi.sizeOf<NveParagraphSpan>(), nveParagraphSpanSize, 'NveParagraphSpan size (32 B)');
   c.eq(ffi.sizeOf<NveTextParagraphView>(), 16 + 2 * ffi.sizeOf<NveStrSlice>() + _ptr, 'NveTextParagraphView size');
@@ -312,6 +312,7 @@ void runRuntimeIngress(Check c) {
       ..nodeCapacity = 2
       ..rows = NativeHeap.zeroed<NveNodeRow>(2 * ffi.sizeOf<NveNodeRow>())
       ..rects = NativeHeap.zeroed<NveLayoutRect>(2 * ffi.sizeOf<NveLayoutRect>())
+      ..topLayerStates = NativeHeap.zeroed<ffi.Uint8>(2)
       ..movedCount = 1
       ..movedIndices = words;
     try {
@@ -322,6 +323,7 @@ void runRuntimeIngress(Check c) {
     } finally {
       NativeHeap.free(view.ref.rows);
       NativeHeap.free(view.ref.rects);
+      NativeHeap.free(view.ref.topLayerStates);
     }
 
     // A sparse table resolves rows through the published row index in O(1): node index 300 lives

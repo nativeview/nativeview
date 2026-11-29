@@ -451,7 +451,7 @@ final class SceneReaderTests: XCTestCase {
             node_id: NodeId(index: 2, generation: 1).raw,
             x: 24, y: 36, width: 220, height: 110,
             flags: flags, layer: UInt8(nveOverlayLayerTooltip), _pad: 0,
-            backdrop_color: 0x8C2A_170F
+            backdrop_color: 0x8C2A_170F, anchor_node_id: NodeId(index: 1, generation: 0).raw
         )
         // Slot 1 hidden (closed overlay root), slot 2 hoisted (the open overlay).
         let states: [UInt8] = [0, UInt8(nveTopLayerStateHidden), UInt8(nveTopLayerStateHoisted), 0]
@@ -466,6 +466,7 @@ final class SceneReaderTests: XCTestCase {
                 XCTAssertEqual(ov.x, 24)
                 XCTAssertTrue(ov.isModal && ov.hasBackdropScrim && !ov.lightDismiss && ov.closeOnEscape)
                 XCTAssertEqual(ov.backdropColor, 0x8C2A_170F)
+                XCTAssertEqual(ov.anchor_node_id, NodeId(index: 1, generation: 0).raw)
                 XCTAssertNil(s.overlay(for: NodeId(raw: 0xDEAD)))
                 XCTAssertEqual(s.topLayerState(for: NodeId(index: 2, generation: 1)), .hoisted)
                 XCTAssertEqual(s.topLayerState(for: NodeId(index: 1, generation: 0)), .hidden)
@@ -484,12 +485,15 @@ final class SceneReaderTests: XCTestCase {
             assertRejects(bv, .nullSlab)
 
             // Dead slot / stale gen / NaN / negative width / bad layer / unknown flag bits / non-zero pad
-            func item(_ id: UInt32, x: Float = 0, width: Float = 10, flags: UInt16 = 0, layer: UInt8 = 1, pad: UInt8 = 0)
+            func item(_ id: UInt32, x: Float = 0, width: Float = 10, flags: UInt16 = 0, layer: UInt8 = 1, pad: UInt8 = 0,
+                      anchor: UInt32 = 0)
                 -> NveTestOverlayItem {
                 NveTestOverlayItem(node_id: id, x: x, y: 0, width: width, height: 10, flags: flags, layer: layer,
-                                   _pad: pad, backdrop_color: 0)
+                                   _pad: pad, backdrop_color: 0, anchor_node_id: anchor)
             }
             let bads: [NveTestOverlayItem] = [
+                item(good.node_id, anchor: NodeId(index: 3, generation: 2).raw),
+                item(good.node_id, anchor: NodeId(index: 99, generation: 0).raw),
                 item(NodeId(index: 3, generation: 2).raw),
                 item(NodeId(index: 2, generation: 9).raw),
                 item(good.node_id, x: .nan),

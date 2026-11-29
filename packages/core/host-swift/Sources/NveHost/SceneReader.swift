@@ -72,7 +72,7 @@ public extension TableCommandABI {
     var tableKey: Key64 { Key64(lo: table_key_lo, hi: table_key_hi) }
 }
 
-/// Shape of the generated C `NveOverlayItem` (28 bytes): one open top-layer overlay in viewport coordinates.
+/// Shape of the generated C `NveOverlayItem` (32 bytes): one open top-layer overlay in viewport coordinates.
 public protocol OverlayItemABI {
     var node_id: UInt32 { get }
     var x: Float { get }
@@ -83,6 +83,8 @@ public protocol OverlayItemABI {
     var layer: UInt8 { get }
     var _pad: UInt8 { get }
     var backdrop_color: UInt32 { get }
+    /// Live `NodeId` of the resolved anchor, `0` when unanchored.
+    var anchor_node_id: UInt32 { get }
 }
 
 /// `flags` predicates over the generated `nveOverlayFlag*` bits.
@@ -364,12 +366,14 @@ public struct SceneReader<View: SceneViewABI> {
         guard !topLayerStates.contains(where: { UInt32($0) > nveTopLayerStateHidden }) else {
             throw .invalidTopLayerState
         }
+        func isLive(_ raw: UInt32) -> Bool {
+            let nid = NodeId(raw: raw)
+            guard nid.index > 0, nid.index < rows.count else { return false }
+            return rows[nid.index].isLive && rows[nid.index].generation == nid.generation
+        }
         for ov in overlays {
-            let nid = NodeId(raw: ov.node_id)
-            let idx = nid.index
-            guard idx > 0, idx < rows.count else { throw .invalidOverlay }
-            let row = rows[idx]
-            guard row.isLive, row.generation == nid.generation else { throw .invalidOverlay }
+            let idx = NodeId(raw: ov.node_id).index
+            guard isLive(ov.node_id), ov.anchor_node_id == 0 || isLive(ov.anchor_node_id) else { throw .invalidOverlay }
             guard ov.x.isFinite, ov.y.isFinite, ov.width.isFinite, ov.height.isFinite,
                   ov.width >= 0, ov.height >= 0
             else { throw .invalidOverlay }

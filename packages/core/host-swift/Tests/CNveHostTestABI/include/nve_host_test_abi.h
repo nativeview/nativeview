@@ -86,6 +86,7 @@ typedef struct NveTestOverlayItem {
   uint8_t layer;
   uint8_t _pad;
   uint32_t backdrop_color;
+  uint32_t anchor_node_id;
 } NveTestOverlayItem;
 
 typedef struct NveTestParagraphSpan {
@@ -150,8 +151,9 @@ _Static_assert(sizeof(NveTestLayoutRect) == 16, "NveLayoutRect is 16 bytes");
 _Static_assert(sizeof(NveTestTextRun) == 48, "NveTextRun is 48 bytes");
 _Static_assert(sizeof(NveTestParagraphSpan) == 32, "NveParagraphSpan is 32 bytes");
 _Static_assert(sizeof(NveTestTableCommand) == 24, "NveTableCommand is 24 bytes");
-_Static_assert(sizeof(NveTestOverlayItem) == 28, "NveOverlayItem is 28 bytes");
+_Static_assert(sizeof(NveTestOverlayItem) == 32, "NveOverlayItem is 32 bytes");
 _Static_assert(offsetof(NveTestOverlayItem, backdrop_color) == 24, "NveOverlayItem.backdrop_color @24");
+_Static_assert(offsetof(NveTestOverlayItem, anchor_node_id) == 28, "NveOverlayItem.anchor_node_id @28");
 _Static_assert(offsetof(NveTestSceneView, table_count) == 36, "NveSceneView.table_count @36");
 _Static_assert(offsetof(NveTestSceneView, scene_epoch) == 44, "NveSceneView.scene_epoch @44");
 _Static_assert(offsetof(NveTestSceneView, dirty_resource_count) == 48, "NveSceneView.dirty_resource_count @48");

@@ -182,15 +182,12 @@ public final class SceneReader {
                 final int at = ovBase + i * OVERLAY_ITEM_SIZE;
                 final int nid = ovBuf.getInt(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_NODE_ID);
                 final int idx = indexOf(nid);
-                final int gen = generationOf(nid);
-                if (idx <= 0 || idx >= cap) {
-                    throw new SceneException(SceneException.Kind.INVALID_OVERLAY, "overlay " + i + " index " + idx);
+                if (!isLiveId(rBuf, rBase, cap, nid)) {
+                    throw new SceneException(SceneException.Kind.INVALID_OVERLAY, "overlay " + i + " dead or stale node");
                 }
-                final int rowAt = rBase + idx * ROW_SIZE;
-                final int rFlags = rBuf.get(rowAt + NveRuntimeAbi.NODE_ROW_OFFSET_FLAGS) & 0xFF;
-                final int rGen = rBuf.get(rowAt + NveRuntimeAbi.NODE_ROW_OFFSET_GENERATION) & 0xFF;
-                if ((rFlags & NveRuntimeAbi.NODE_ROW_FLAG_LIVE) == 0 || rGen != gen) {
-                    throw new SceneException(SceneException.Kind.INVALID_OVERLAY, "overlay " + i + " dead or stale gen");
+                final int anchor = ovBuf.getInt(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_ANCHOR_NODE_ID);
+                if (anchor != 0 && !isLiveId(rBuf, rBase, cap, anchor)) {
+                    throw new SceneException(SceneException.Kind.INVALID_OVERLAY, "overlay " + i + " dead or stale anchor");
                 }
                 final float ox = ovBuf.getFloat(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_X);
                 final float oy = ovBuf.getFloat(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_Y);
@@ -302,6 +299,14 @@ public final class SceneReader {
         return this;
     }
 
+    private static boolean isLiveId(ByteBuffer rows, int rowsBase, int cap, int nodeId) {
+        final int idx = indexOf(nodeId);
+        if (idx <= 0 || idx >= cap) return false;
+        final int at = rowsBase + idx * ROW_SIZE;
+        return (rows.get(at + NveRuntimeAbi.NODE_ROW_OFFSET_FLAGS) & NveRuntimeAbi.NODE_ROW_FLAG_LIVE) != 0
+                && (rows.get(at + NveRuntimeAbi.NODE_ROW_OFFSET_GENERATION) & 0xFF) == generationOf(nodeId);
+    }
+
     private static int count(long v, String what) {
         if (v < 0 || v > Integer.MAX_VALUE) throw new SceneException(SceneException.Kind.MISSING_SLAB, what + " " + v);
         return (int) v;
@@ -358,7 +363,7 @@ public final class SceneReader {
         java.util.Arrays.fill(bySlot, -1);
     }
 
-    private static void requireBytes(ByteBuffer buf, long count, String what) {
+    static void requireBytes(ByteBuffer buf, long count, String what) {
         if (count < 0) throw new SceneException(SceneException.Kind.MISSING_SLAB, what + " count " + count);
         if (count == 0) return;
         if (buf == null || buf.remaining() < count) {
@@ -367,11 +372,11 @@ public final class SceneReader {
         }
     }
 
-    private static ByteBuffer le(ByteBuffer b) {
+    static ByteBuffer le(ByteBuffer b) {
         return b == null ? null : b.order(ByteOrder.LITTLE_ENDIAN);
     }
 
-    private static int base(ByteBuffer b) {
+    static int base(ByteBuffer b) {
         return b == null ? 0 : b.position();
     }
 
@@ -685,6 +690,11 @@ public final class SceneReader {
      */
     public boolean overlayCloseOnEscape(int i) {
         return (overlayFlags(i) & NveRuntimeAbi.OVERLAY_FLAG_CLOSE_ON_ESCAPE) != 0;
+    }
+
+    /** Live {@code NodeId} of overlay {@code i}'s anchor, {@code 0} when unanchored. */
+    public int overlayAnchorNodeId(int i) {
+        return overlays.getInt(overlayAt(i, NveRuntimeAbi.OVERLAY_ITEM_OFFSET_ANCHOR_NODE_ID));
     }
 
     /** Scrim color of overlay {@code i}, RGBA8888 {@code r | g<<8 | b<<16 | a<<24}. */

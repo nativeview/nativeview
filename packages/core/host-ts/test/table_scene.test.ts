@@ -317,8 +317,9 @@ test('wasm32 scene layout offsets are locked', () => {
   assert.equal(LAYOUT_RECT_BYTES, 16);
   assert.equal(NVE_SCROLL_OFFSET_LAYOUT.size, 12);
   assert.equal(NVE_TABLE_COMMAND_LAYOUT.size, 24);
-  assert.equal(NVE_OVERLAY_ITEM_LAYOUT.size, 28);
+  assert.equal(NVE_OVERLAY_ITEM_LAYOUT.size, 32);
   assert.equal(NVE_OVERLAY_ITEM_LAYOUT.backdropColor, 24);
+  assert.equal(NVE_OVERLAY_ITEM_LAYOUT.anchorNodeId, 28);
   assert.equal(NVE_SCENE_VIEW_LAYOUT.size, 152);
 });
 
@@ -718,7 +719,7 @@ test('top-layer overlays and ingress rejections', () => {
     topLayerStates: Uint8Array.of(NONE, NONE, HOISTED, HIDDEN),
     ...over,
   });
-  const mkOverlay = (nid: number, x: number, y: number, w: number, h: number, flags: number, layer: number, pad = 0): DataView => {
+  const mkOverlay = (nid: number, x: number, y: number, w: number, h: number, flags: number, layer: number, pad = 0, anchor = 0): DataView => {
     const d = new DataView(new ArrayBuffer(NVE_OVERLAY_ITEM_LAYOUT.size));
     d.setUint32(0, nid, true);
     d.setFloat32(4, x, true);
@@ -729,9 +730,13 @@ test('top-layer overlays and ingress rejections', () => {
     d.setUint8(22, layer);
     d.setUint8(23, pad);
     d.setUint32(NVE_OVERLAY_ITEM_LAYOUT.backdropColor, 0xc8030201, true);
+    d.setUint32(NVE_OVERLAY_ITEM_LAYOUT.anchorNodeId, anchor, true);
     return d;
   };
-  const s = new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 2), 40, 50, 200, 120, 3 | NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE, 2) }));
+  const s = new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 2), 40, 50, 200, 120, 3 | NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE, 2, 0, NODE_ID(3, 1)) }));
+  assert.equal(s.overlay(0).anchorNodeId, NODE_ID(3, 1));
+  expectScene('invalidOverlay', () => new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 2), 0, 0, 10, 10, 0, 1, 0, NODE_ID(3, 7)) })), 'stale anchor');
+  expectScene('invalidOverlay', () => new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 2), 0, 0, 10, 10, 0, 1, 0, NODE_ID(99, 0)) })), 'anchor out of range');
   assert.equal(s.overlayCount, 1);
   const ov = s.overlay(0);
   assert.equal(ov.nodeId, NODE_ID(2, 2));

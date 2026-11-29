@@ -171,8 +171,9 @@ final class SceneBuilder {
 
   void scrollOffset(int index, double x, double y) => _scroll.add((index, x, y));
 
-  /// Appends an open ABI v10 `NveOverlayItem` for [index] at viewport [rect] (published `HOISTED`).
-  void overlay(int index, Rect rect, {int flags = 0, int layer = 1, int backdropColor = 0x8C2A170F}) {
+  /// Appends an open `NveOverlayItem` for [index] at viewport [rect] (published `HOISTED`), anchored
+  /// to [anchor] (`0`: unanchored).
+  void overlay(int index, Rect rect, {int flags = 0, int layer = 1, int backdropColor = 0x8C2A170F, int anchor = 0}) {
     final bd = ByteData(16)
       ..setFloat32(0, rect.left, Endian.little)
       ..setFloat32(4, rect.top, Endian.little)
@@ -186,6 +187,7 @@ final class SceneBuilder {
       bd.getUint32(12, Endian.little),
       (flags & 0xFFFF) | ((layer & 0xFF) << 16),
       backdropColor,
+      anchor,
     ]);
   }
 

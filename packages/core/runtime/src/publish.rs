@@ -239,6 +239,7 @@ impl SurfaceState {
                 layer: ro.layer.into(),
                 _pad: 0,
                 backdrop_color: ro.backdrop_color.to_u32(),
+                anchor_node_id: ro.anchor,
             });
         }
 

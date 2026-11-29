@@ -82,6 +82,7 @@ final class OverlayItem {
     required this.flags,
     required this.layer,
     required this.backdropColor,
+    required this.anchorNodeId,
   });
 
   final int nodeId;
@@ -94,6 +95,9 @@ final class OverlayItem {
 
   /// Scrim color, RGBA8888 `r | g<<8 | b<<16 | a<<24`.
   final int backdropColor;
+
+  /// Live `NodeId` of the resolved anchor, `0` when unanchored.
+  final int anchorNodeId;
 
   bool get isModal => (flags & nveOverlayFlagModal) != 0;
   bool get hasBackdropScrim => (flags & nveOverlayFlagBackdropScrim) != 0;
@@ -328,6 +332,10 @@ final class SceneReader {
       if (indexOf(nid) < 0) {
         throw SceneException(SceneErrorKind.invalidOverlay, 'overlay $i node $nid not live or stale generation');
       }
+      final anchor = _overlays[b + 7];
+      if (anchor != 0 && indexOf(anchor) < 0) {
+        throw SceneException(SceneErrorKind.invalidOverlay, 'overlay $i anchor $anchor not live or stale generation');
+      }
       final ox = _overlaysF[b + 1];
       final oy = _overlaysF[b + 2];
       final ow = _overlaysF[b + 3];
@@ -414,6 +422,7 @@ final class SceneReader {
       flags: w5 & 0xFFFF,
       layer: (w5 >>> 16) & 0xFF,
       backdropColor: _overlays[b + 6],
+      anchorNodeId: _overlays[b + 7],
     );
   }
 

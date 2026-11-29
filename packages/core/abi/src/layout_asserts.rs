@@ -341,6 +341,7 @@ const _: () = {
     assert!(offset_of!(NveOverlayItem, layer) == 22);
     assert!(offset_of!(NveOverlayItem, _pad) == 23);
     assert!(offset_of!(NveOverlayItem, backdrop_color) == 24);
+    assert!(offset_of!(NveOverlayItem, anchor_node_id) == 28);
 
     assert!(offset_of!(NveSceneView, command_count) == 68);
     assert!(offset_of!(NveSceneView, command_bytes_len) == 72);

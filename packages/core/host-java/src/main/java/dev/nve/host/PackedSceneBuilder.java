@@ -303,8 +303,10 @@ public final class PackedSceneBuilder {
         final int flags;
         final int layer;
         final int backdropColor;
+        final int anchorIndex;
 
-        BuiltOverlay(int nodeIndex, float x, float y, float width, float height, int flags, int layer, int backdropColor) {
+        BuiltOverlay(int nodeIndex, float x, float y, float width, float height, int flags, int layer, int backdropColor,
+                int anchorIndex) {
             this.nodeIndex = nodeIndex;
             this.x = x;
             this.y = y;
@@ -313,6 +315,7 @@ public final class PackedSceneBuilder {
             this.flags = flags;
             this.layer = layer;
             this.backdropColor = backdropColor;
+            this.anchorIndex = anchorIndex;
         }
     }
 
@@ -497,7 +500,13 @@ public final class PackedSceneBuilder {
 
     public PackedSceneBuilder overlay(
             int nodeIndex, float x, float y, float width, float height, int flags, int layer, int backdropColor) {
-        overlays.add(new BuiltOverlay(nodeIndex, x, y, width, height, flags, layer, backdropColor));
+        return overlay(nodeIndex, x, y, width, height, flags, layer, backdropColor, 0);
+    }
+
+    /** An open overlay anchored to node {@code anchorIndex} ({@code 0}: unanchored). */
+    public PackedSceneBuilder overlay(int nodeIndex, float x, float y, float width, float height, int flags, int layer,
+            int backdropColor, int anchorIndex) {
+        overlays.add(new BuiltOverlay(nodeIndex, x, y, width, height, flags, layer, backdropColor, anchorIndex));
         return this;
     }
 
@@ -668,6 +677,7 @@ public final class PackedSceneBuilder {
             ovBuf.put(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_LAYER, (byte) o.layer);
             ovBuf.put(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_PAD, (byte) 0);
             ovBuf.putInt(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_BACKDROP_COLOR, o.backdropColor);
+            ovBuf.putInt(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_ANCHOR_NODE_ID, o.anchorIndex == 0 ? 0 : nodeId(o.anchorIndex));
         }
         s[S_OVERLAYS] = ovBuf;
         final ByteBuffer tlBuf = buf(capacity);

@@ -67,7 +67,7 @@ fn runtime_publishes_overlays_tracks_scroll_and_resize_and_keeps_delta_stable() 
     let mut enc = WireEncoder::default();
     let mut buf = Vec::new();
 
-    let (scroller, _anchor, pop, dlg) = {
+    let (scroller, anchor, pop, dlg) = {
         let mut tx = store.tx();
         let scroller = tx.create();
         let spacer = tx.create();
@@ -134,6 +134,7 @@ fn runtime_publishes_overlays_tracks_scroll_and_resize_and_keeps_delta_stable() 
     assert_eq!(ovs0[0].flags, NveOverlayFlags::LIGHT_DISMISS);
     assert_eq!(ovs0[0].backdrop_color, ColorRgba::rgba(15, 23, 42, 140).to_u32(), "table default scrim");
     assert!((ovs0[0].y - 140.0).abs() < 0.5, "below anchor (100 + 32 + 8 = 140): {:?}", ovs0[0]);
+    assert_eq!(ovs0[0].anchor_node_id, anchor, "resolved anchor published");
 
     assert_eq!(ovs0[1].node_id, dlg);
     assert_eq!(ovs0[1].layer, NveOverlayLayer::MODAL);
@@ -142,6 +143,7 @@ fn runtime_publishes_overlays_tracks_scroll_and_resize_and_keeps_delta_stable() 
         NveOverlayFlags::MODAL | NveOverlayFlags::BACKDROP_SCRIM | NveOverlayFlags::CLOSE_ON_ESCAPE
     );
     assert_eq!(ovs0[1].backdrop_color, ColorRgba::rgba(1, 2, 3, 200).to_u32());
+    assert!(ovs0[1].anchor_node_id.is_null(), "unanchored modal publishes 0");
 
     let states = read_top_layer_states(&rt);
     assert_eq!(states[pop.index()], NVE_TOP_LAYER_STATE_HOISTED);

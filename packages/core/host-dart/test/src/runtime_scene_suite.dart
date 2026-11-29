@@ -369,7 +369,8 @@ void runRuntimeScene(Check c) {
   c.eq(cyclicScene.inheritedRowOf(typoTable, 2, TypographyTable.fontStyle), -1, 'cyclic parent chain terminates');
 
   // Top-layer overlay decoding and ingress validation.
-  Uint32List mkOv(int nid, double x, double y, double w, double h, int flags, int layer, [int pad = 0, int color = 0]) {
+  Uint32List mkOv(int nid, double x, double y, double w, double h, int flags, int layer,
+      [int pad = 0, int color = 0, int anchor = 0]) {
     final words = Uint32List(overlayItemWords);
     final floats = Float32List.sublistView(words);
     words[0] = nid;
@@ -379,6 +380,7 @@ void runRuntimeScene(Check c) {
     floats[4] = h;
     words[5] = (flags & 0xFFFF) | ((layer & 0xFF) << 16) | ((pad & 0xFF) << 24);
     words[6] = color;
+    words[7] = anchor;
     return words;
   }
 
@@ -395,6 +397,13 @@ void runRuntimeScene(Check c) {
   c.eq(ov0.width, 200.0, 'overlay width');
   c.that(ov0.isModal && ov0.hasBackdropScrim && !ov0.lightDismiss && ov0.closeOnEscape, 'overlay flags');
   c.eq(ov0.backdropColor, 0xC8030201, 'overlay backdrop color roundtrip');
+  c.eq(ov0.anchorNodeId, 0, 'unanchored overlay');
+  final live1 = ovScene.nodeId(1);
+  c.that(ovScene.isLive(1), 'anchor fixture slot is live');
+  c.eq(openOv(mkOv(live2, 0, 0, 10, 10, 0, 1, 0, 0, live1)).overlayAt(0).anchorNodeId, live1, 'overlay anchor');
+  expectScene(c, SceneErrorKind.invalidOverlay,
+      () => openOv(mkOv(live2, 0, 0, 10, 10, 0, 1, 0, 0, 1 | ((ovScene.generation(1) + 1) << 24))), 'stale anchor');
+  expectScene(c, SceneErrorKind.invalidOverlay, () => openOv(mkOv(live2, 0, 0, 10, 10, 0, 1, 0, 0, 99)), 'anchor out of range');
   c.eq(ovScene.findOverlay(live2)?.layer, 2, 'findOverlay hit');
   c.eq(ovScene.findOverlay(0xDEAD), null, 'findOverlay miss');
   c.eq(ovScene.topLayerState(live2), nveTopLayerStateHoisted, 'hoisted overlay root');

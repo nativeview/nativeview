@@ -132,6 +132,8 @@ export interface OverlayItem {
   readonly closeOnEscape: boolean;
   /** Scrim color, RGBA8888 `r | g<<8 | b<<16 | a<<24` (unsigned). */
   readonly backdropColor: number;
+  /** Live `NodeId` of the resolved anchor, `0` when unanchored. */
+  readonly anchorNodeId: number;
 }
 
 export interface TableCommand {
@@ -355,15 +357,12 @@ export class SceneReader {
       const at = i * OVL.size;
       const nid = this.ovs.getUint32(at + OVL.nodeId, true);
       const idx = nid & NODE_INDEX_MASK;
-      const gen = nid >>> 24;
-      if (idx <= 0 || idx >= cap) {
-        throw new SceneError('invalidOverlay', `overlay ${i} node index ${idx} outside 1..${cap}`);
+      if (!this.isLiveId(nid, cap)) {
+        throw new SceneError('invalidOverlay', `overlay ${i} node ${nid} dead, stale, or outside 1..${cap}`);
       }
-      const rowAt = idx * ROW.size;
-      const rFlags = this.rows.getUint8(rowAt + ROW.flags);
-      const rGen = this.rows.getUint8(rowAt + ROW.generation);
-      if ((rFlags & NVE_NODE_ROW_FLAG_LIVE) === 0 || rGen !== gen) {
-        throw new SceneError('invalidOverlay', `overlay ${i} node ${nid} dead or stale generation`);
+      const anchor = this.ovs.getUint32(at + OVL.anchorNodeId, true);
+      if (anchor !== 0 && !this.isLiveId(anchor, cap)) {
+        throw new SceneError('invalidOverlay', `overlay ${i} anchor ${anchor} dead, stale, or outside 1..${cap}`);
       }
       const ox = this.ovs.getFloat32(at + OVL.x, true);
       const oy = this.ovs.getFloat32(at + OVL.y, true);
@@ -492,7 +491,16 @@ export class SceneReader {
       lightDismiss: (flags & NVE_OVERLAY_FLAG_LIGHT_DISMISS) !== 0,
       closeOnEscape: (flags & NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE) !== 0,
       backdropColor: this.ovs.getUint32(at + OVL.backdropColor, true),
+      anchorNodeId: this.ovs.getUint32(at + OVL.anchorNodeId, true),
     };
+  }
+
+  private isLiveId(nodeId: number, cap: number): boolean {
+    const idx = nodeId & NODE_INDEX_MASK;
+    if (idx <= 0 || idx >= cap) return false;
+    const rowAt = idx * ROW.size;
+    return (this.rows.getUint8(rowAt + ROW.flags) & NVE_NODE_ROW_FLAG_LIVE) !== 0
+      && this.rows.getUint8(rowAt + ROW.generation) === nodeId >>> 24;
   }
 
   /**

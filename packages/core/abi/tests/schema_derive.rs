@@ -164,7 +164,7 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     assert_eq!(rt.records.len(), 12);
     assert!(rt.records.iter().any(|r| matches!(
         r,
-        AbiRecordDescriptor::Struct(s) if s.name == "NveOverlayItem" && s.size == 28
+        AbiRecordDescriptor::Struct(s) if s.name == "NveOverlayItem" && s.size == 32
     )));
     assert_eq!(rt.vtables.len(), 1);
     assert_eq!(rt.vtables[0].name, "NveRuntimeApi");
