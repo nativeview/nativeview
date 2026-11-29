@@ -78,7 +78,19 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         );
         let (focus, focus_layout_ran) = self.reconcile_focus_after_commit(store);
         if focus_layout_ran {
+            // `last_reconciled_scroll_nodes` reports this commit's union of both scroll passes.
+            let scroll = &mut self.scroll;
+            scroll.commit_changed.clear();
+            scroll
+                .commit_changed
+                .extend_from_slice(&scroll.changed_scratch);
             let _ = self.reconcile_scroll_offsets_if_needed(store, changes, true);
+            let scroll = &mut self.scroll;
+            for &id in &scroll.commit_changed {
+                if !scroll.changed_scratch.contains(&id) {
+                    scroll.changed_scratch.push(id);
+                }
+            }
             self.reconcile_overlays_if_needed(store, changes, true, |id, b| {
                 hooks.resolve_transform(id, b)
             });

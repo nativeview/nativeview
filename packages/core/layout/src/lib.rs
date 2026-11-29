@@ -17,6 +17,7 @@ mod paragraph_measure;
 pub mod scene;
 mod taffy_store;
 mod top_layer;
+mod top_layer_display;
 
 pub use engine::{DynLayoutEngine, SizeConstraints, StoreLayoutEngine, SurfaceMeasure};
 pub use inspector::{
@@ -51,5 +52,6 @@ pub use scene::{
 pub use taffy_store::TaffyStoreLayout;
 pub use taffy_store::responsive_text::ResponsiveTextEnv;
 pub use top_layer::TopLayerIndex;
+pub use top_layer_display::DisplayEnv;
 
 pub use nve_store::MAX_TREE_DEPTH;

@@ -116,7 +116,8 @@ impl OverlayState {
             }
         }
         self.resolved.clear();
-        self.top_layer_generation = 0;
+        // Never a real generation: the next gated reconcile always runs.
+        self.top_layer_generation = u64::MAX;
         self.anchor_index.clear();
         self.anchored_nodes.clear();
         self.bump_generation();

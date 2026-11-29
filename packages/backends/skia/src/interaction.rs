@@ -86,11 +86,15 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         if dirty_len == 0 {
             return false;
         }
-        let needs_para_layout = self
-            .layout_tree
-            .scene()
-            .paragraphs()
-            .is_some_and(|p| !p.dirty_layout_paragraphs().is_empty());
+        // A pseudo-state `display` patch that re-hoisted a top-layer root already re-ran layout
+        // and overlays inside the scene: resync the whole retained scene like a paragraph relayout.
+        let top_layer_relayout = self.layout_tree.scene_mut().take_interaction_relayout();
+        let needs_para_layout = top_layer_relayout
+            || self
+                .layout_tree
+                .scene()
+                .paragraphs()
+                .is_some_and(|p| !p.dirty_layout_paragraphs().is_empty());
         if dirty_len <= 32 {
             let mut buf = [NodeId::ROOT; 32];
             buf[..dirty_len]

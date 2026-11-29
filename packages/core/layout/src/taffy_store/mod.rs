@@ -4,6 +4,8 @@
 //! and `unsafe impl Send`. Holds only dense `Vec<taffy::Cache>`, 16 B unrounded boxes, 16 B absolute
 //! rounded rects, and resolved inherited direction/typography arrays.
 
+#[macro_use]
+mod display_env;
 mod box_edges;
 mod container_layout;
 mod contents;
@@ -257,17 +259,6 @@ impl TaffyStoreLayout {
     }
 
     #[inline]
-    pub fn resolved_container_env(&self, id: NodeId) -> ContainerEnv {
-        committed_container_env(&self.resolved_container_env, id)
-    }
-
-    #[inline]
-    pub fn resolved_container_envs(&self) -> Option<&[(u8, ContainerEnv)]> {
-        (self.container_node_count > 0 && !self.resolved_container_env.is_empty())
-            .then_some(self.resolved_container_env.as_slice())
-    }
-
-    #[inline]
     pub fn layout_generation(&self) -> u64 {
         self.layout_gen
     }
@@ -430,13 +421,14 @@ impl TaffyStoreLayout {
             self.media_signature_dirty = true;
             if self.responsive_node_count > 0 {
                 self.inherit_dirty |= self.media_change_reshapes_boxes();
+                self.top_layer.invalidate();
             }
             self.caches[root.index()].clear();
             self.last_viewport = Some(vp_key);
             self.layout_dirty = true;
         }
 
-        if self.top_layer.refresh(store, root) {
+        if with_display_env!(self, interaction, |env| self.top_layer.refresh(store, root, &env)) {
             self.reshape_top_layer(store, root);
         }
         self.propagate_inheritance(store, root, interaction);
@@ -504,6 +496,14 @@ impl TaffyStoreLayout {
         self.hoisted.compact_if_fragmented();
 
         self.commit_round_pass(store, root);
+        if self.refresh_top_layer_after_pass(store, root, interaction) {
+            // An `@container` query flipped a top-layer root's chain: lay out the new set now.
+            // Size containment keeps container envs independent of their contents, so the
+            // re-run cannot flip the set back.
+            self.pass_root = None;
+            let _ = self.compute_layout_with_interaction(store, root, viewport, interaction);
+            return true;
+        }
         if self.responsive_node_count > 0 {
             self.sync_committed_responsive_paragraphs(store, interaction);
         }

@@ -16,8 +16,21 @@ use crate::{
 };
 
 use super::TaffyStoreLayout;
+use super::responsive::committed_container_env;
+use nve_tables::container::ContainerEnv;
 
 impl TaffyStoreLayout {
+    #[inline]
+    pub fn resolved_container_env(&self, id: NodeId) -> ContainerEnv {
+        committed_container_env(&self.resolved_container_env, id)
+    }
+
+    #[inline]
+    pub fn resolved_container_envs(&self) -> Option<&[(u8, ContainerEnv)]> {
+        (self.container_node_count > 0 && !self.resolved_container_env.is_empty())
+            .then_some(self.resolved_container_env.as_slice())
+    }
+
     /// The top-layer index this engine hoists overlays from.
     #[inline]
     pub fn top_layer(&self) -> &TopLayerIndex {

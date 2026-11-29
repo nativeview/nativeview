@@ -1,7 +1,8 @@
 //! Criterion benchmarks for ABI v9 top-layer portal hoisting and hit-testing:
 //! - `taffy_root_hoisted_overlay_1k_tree`: compares 0-overlay vs 4-open-overlay full relayout on a
 //!   1,000-node tree (verifying < 2% overhead when zero overlays are present).
-//! - `top_layer_index_recompute_1k_4_open`: one full `TopLayerIndex` recompute (0 allocs).
+//! - `top_layer_index_recompute_{1k_4_open,wide_10k_*}`: one full `TopLayerIndex` recompute
+//!   (0 allocs), incl. a 10,000-child parent holding two of the hoisted roots.
 //! - `overlay_hit_test_top_layer`: measures top-layer hit-test latency and heap allocations
 //!   (must be 0 allocs/call).
 
@@ -19,7 +20,7 @@ mod native {
     use criterion::{Criterion, criterion_group};
     use nve_abi::InteractionEvent;
     use nve_engine::Viewport;
-    use nve_layout::{LaidOutScene, TaffyStoreLayout, TopLayerIndex};
+    use nve_layout::{DisplayEnv, LaidOutScene, TaffyStoreLayout, TopLayerIndex};
     use nve_store::{ChangeSet, Length, NodeId, NodeStore};
     use nve_tables::tables::{
         Interaction, Layout, Overflow, Overlay, OverlayFlags, OverlayLayer, Visual,
@@ -93,6 +94,34 @@ mod native {
         (store, changes, layout)
     }
 
+    /// `root > [list > 10,000 rows, outside]`: rows 9,990 / 9,995 (when `three`) and `outside`
+    /// each hold an open overlay.
+    fn build_wide_list(three: bool) -> NodeStore {
+        let mut store = NodeStore::new();
+        store.set_realization_order(core_realization_order());
+        let mut changes = ChangeSet::default();
+        let mut tx = store.tx();
+        let list = tx.create();
+        let rows: Vec<NodeId> = (0..10_000).map(|_| tx.create()).collect();
+        let outside = tx.create();
+        let open_in = |tx: &mut nve_store::Transaction<'_>, parent: NodeId| {
+            let ov = tx.create();
+            tx.edit::<Overlay>(ov)
+                .layer(OverlayLayer::Popover)
+                .options(OverlayFlags::OPEN);
+            tx.set_children(parent, &[ov]);
+        };
+        if three {
+            open_in(&mut tx, rows[9_990]);
+            open_in(&mut tx, rows[9_995]);
+        }
+        open_in(&mut tx, outside);
+        tx.set_children(list, &rows);
+        tx.set_children(NodeId::ROOT, &[list, outside]);
+        tx.commit_into(&mut changes);
+        store
+    }
+
     fn bench_overlay_portals(c: &mut Criterion) {
         let (store0, _, mut layout0) = build_1k_tree(0);
         let (store4, _, mut layout4) = build_1k_tree(4);
@@ -114,22 +143,43 @@ mod native {
 
         // `TopLayerIndex` full recompute (owner ancestor walks + document-order sort, no DFS)
         // over the 1,000-node tree with 4 open overlays: 0 allocations once warm.
+        let env = DisplayEnv::default();
         let mut index = TopLayerIndex::new();
-        let _ = index.refresh(&store4, NodeId::ROOT);
+        let _ = index.refresh(&store4, NodeId::ROOT, &env);
         assert_eq!(index.hoisted().len(), 4);
         let (_, recompute_allocs) = count_allocs(|| {
             for _ in 0..100 {
                 index.invalidate();
-                black_box(index.refresh(&store4, NodeId::ROOT));
+                black_box(index.refresh(&store4, NodeId::ROOT, &env));
             }
         });
         assert_eq!(recompute_allocs, 0, "warm TopLayerIndex recompute must not allocate");
         c.bench_function("top_layer_index_recompute_1k_4_open", |b| {
             b.iter(|| {
                 index.invalidate();
-                black_box(index.refresh(&store4, NodeId::ROOT))
+                black_box(index.refresh(&store4, NodeId::ROOT, &env))
             });
         });
+
+        // Wide parent: 10,000 rows with open overlays in rows 9,990 and 9,995 plus one outside
+        // the list. Ordering scans only the lowest common ancestor's child list, and only when
+        // two or more roots are hoisted.
+        let (wide, wide_one) = (build_wide_list(true), build_wide_list(false));
+        let mut wide_index = TopLayerIndex::new();
+        for (name, store, hoisted) in [
+            ("top_layer_index_recompute_wide_10k_3_open", &wide, 3),
+            ("top_layer_index_recompute_wide_10k_1_open", &wide_one, 1),
+        ] {
+            wide_index.invalidate();
+            let _ = wide_index.refresh(store, NodeId::ROOT, &env);
+            assert_eq!(wide_index.hoisted().len(), hoisted);
+            c.bench_function(name, |b| {
+                b.iter(|| {
+                    wide_index.invalidate();
+                    black_box(wide_index.refresh(store, NodeId::ROOT, &env))
+                });
+            });
+        }
 
         // Hit-test benchmark over 1,000-node tree with 4 open top-layer overlays.
         let mut scene = LaidOutScene::new(TaffyStoreLayout::new());

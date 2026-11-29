@@ -79,6 +79,8 @@ pub struct LaidOutScene<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) last_layout_ran: bool,
     pub(crate) focus_dfs_scratch: Vec<NodeId>,
     pub(crate) last_focus_transition: Option<(Option<NodeId>, Option<NodeId>, bool)>,
+    /// A pseudo-state change re-hoisted a top-layer root and re-ran layout outside a commit.
+    pub(crate) interaction_relayout: bool,
 }
 
 impl Default for LaidOutScene<TaffyStoreLayout> {
@@ -110,6 +112,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             last_layout_ran: false,
             focus_dfs_scratch: Vec::new(),
             last_focus_transition: None,
+            interaction_relayout: false,
         }
     }
 
@@ -158,9 +161,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 
     /// Hot-swaps the layout engine, keeping viewport, text measurer, scroll, and interaction
-    /// state. Follow with [`Self::recompute_layout`] for an immediate pass.
-    pub fn swap_layout_engine<L2: StoreLayoutEngine>(self, mut next: L2) -> LaidOutScene<L2> {
+    /// state. Resolved overlays belong to the old engine's top-layer index and are dropped; follow
+    /// with [`Self::commit_frame`] (empty or full `ChangeSet`) to lay out and re-resolve them.
+    pub fn swap_layout_engine<L2: StoreLayoutEngine>(mut self, mut next: L2) -> LaidOutScene<L2> {
         next.set_text_measurer(Arc::clone(&self.text_measurer));
+        self.overlays.clear();
         LaidOutScene {
             layout: next,
             viewport: self.viewport,
@@ -175,6 +180,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             last_layout_ran: self.last_layout_ran,
             focus_dfs_scratch: self.focus_dfs_scratch,
             last_focus_transition: self.last_focus_transition,
+            interaction_relayout: false,
         }
     }
 
@@ -189,6 +195,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     pub fn replace_layout_engine(&mut self, mut next: L) {
         next.set_text_measurer(Arc::clone(&self.text_measurer));
         self.layout = next;
+        self.overlays.clear();
     }
 
     /// Absolute (surface-space) rect of `id` from the latest layout pass.
@@ -207,18 +214,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     #[inline]
     pub fn paragraphs_mut(&mut self) -> Option<&mut ParagraphStore> {
         self.layout.paragraphs_mut()
-    }
-
-    /// Recompiles only paragraphs owning `dirty_nodes` after an interactive pseudo-state change.
-    /// Returns `(layout_dirty_paragraphs, paint_dirty_paragraphs)`.
-    #[inline]
-    pub fn sync_interaction_paragraphs(
-        &mut self,
-        store: &NodeStore,
-        dirty_nodes: &[NodeId],
-    ) -> (&[NodeId], &[NodeId]) {
-        self.layout
-            .sync_interaction_paragraphs(store, &self.interaction, dirty_nodes)
     }
 
     /// The layout engine's [`TopLayerIndex`]: which overlay roots are hoisted, in paint order.
@@ -313,6 +308,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.last_layout_ran = false;
         self.focus_dfs_scratch.clear();
         self.last_focus_transition = None;
+        self.interaction_relayout = false;
     }
 
     /// Current length and high-water capacity of the reusable stacking-plan item buffer.

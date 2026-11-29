@@ -21,6 +21,35 @@ use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 use super::{LaidOutScene, layout_snapshot_of, visual_snapshot_of};
 
 impl<L: StoreLayoutEngine> LaidOutScene<L> {
+    /// Feeds the tracker's last pseudo-state change to the engine: paragraph `StateRules` and
+    /// top-layer `display` patches. When the hoisted set changes, layout and overlays re-run here
+    /// and [`Self::take_interaction_relayout`] reports it to retained hosts. Returns whether
+    /// layout-affecting paragraphs became dirty.
+    pub(crate) fn sync_interaction_dirty(&mut self, store: &NodeStore) -> bool {
+        let dirty = self.interaction.last_dirty();
+        if dirty.is_empty() {
+            return false;
+        }
+        let generation = self.layout.top_layer().generation();
+        let (layout_paras, _) =
+            self.layout
+                .sync_interaction_paragraphs(store, &self.interaction, dirty);
+        let paras_dirty = !layout_paras.is_empty();
+        if self.layout.top_layer().generation() != generation {
+            let _ = self.recompute_layout(store);
+            self.reconcile_overlays_with_transform(store, |_, base| base);
+            self.interaction_relayout = true;
+        }
+        paras_dirty
+    }
+
+    /// Returns and clears whether a pseudo-state change re-hoisted a top-layer root (layout and
+    /// overlays already re-ran; retained hosts resync their whole scene).
+    #[inline]
+    pub fn take_interaction_relayout(&mut self) -> bool {
+        core::mem::take(&mut self.interaction_relayout)
+    }
+
     #[inline]
     pub fn interaction_tracker(&self) -> &InteractionTracker {
         &self.interaction
@@ -288,12 +317,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let _ = self
             .interaction
             .pointer_move_with(target, |id| store.parent(id));
-        let dirty = self.interaction.last_dirty();
-        if !dirty.is_empty() {
-            let _ = self
-                .layout
-                .sync_interaction_paragraphs(store, &self.interaction, dirty);
-        }
+        let _ = self.sync_interaction_dirty(store);
         self.interaction.last_dirty()
     }
 
@@ -308,12 +332,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let _ = self
             .interaction
             .pointer_down_with(target, |id| store.parent(id));
-        let dirty = self.interaction.last_dirty();
-        if !dirty.is_empty() {
-            let _ = self
-                .layout
-                .sync_interaction_paragraphs(store, &self.interaction, dirty);
-        }
+        let _ = self.sync_interaction_dirty(store);
         self.interaction.last_dirty()
     }
 
@@ -328,12 +347,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let (clicked, _) = self
             .interaction
             .pointer_up_with(target, |id| store.parent(id));
-        let dirty = self.interaction.last_dirty();
-        if !dirty.is_empty() {
-            let _ = self
-                .layout
-                .sync_interaction_paragraphs(store, &self.interaction, dirty);
-        }
+        let _ = self.sync_interaction_dirty(store);
         (clicked, self.interaction.last_dirty())
     }
 
@@ -349,12 +363,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     pub fn pointer_leave_in_store(&mut self, store: &NodeStore) -> &[NodeId] {
         self.bump_interaction_epoch();
         let _ = self.interaction.pointer_leave_slice();
-        let dirty = self.interaction.last_dirty();
-        if !dirty.is_empty() {
-            let _ = self
-                .layout
-                .sync_interaction_paragraphs(store, &self.interaction, dirty);
-        }
+        let _ = self.sync_interaction_dirty(store);
         self.interaction.last_dirty()
     }
 
@@ -370,12 +379,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     pub fn pointer_cancel_in_store(&mut self, store: &NodeStore) -> &[NodeId] {
         self.bump_interaction_epoch();
         let _ = self.interaction.pointer_cancel_slice();
-        let dirty = self.interaction.last_dirty();
-        if !dirty.is_empty() {
-            let _ = self
-                .layout
-                .sync_interaction_paragraphs(store, &self.interaction, dirty);
-        }
+        let _ = self.sync_interaction_dirty(store);
         self.interaction.last_dirty()
     }
 
@@ -390,12 +394,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let _ = self
             .interaction
             .set_drag_over_with(target, |id| store.parent(id));
-        let dirty = self.interaction.last_dirty();
-        if !dirty.is_empty() {
-            let _ = self
-                .layout
-                .sync_interaction_paragraphs(store, &self.interaction, dirty);
-        }
+        let _ = self.sync_interaction_dirty(store);
         self.interaction.last_dirty()
     }
 
@@ -404,12 +403,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     pub fn clear_active_in_store(&mut self, store: &NodeStore) -> &[NodeId] {
         self.bump_interaction_epoch();
         let _ = self.interaction.clear_active_slice();
-        let dirty = self.interaction.last_dirty();
-        if !dirty.is_empty() {
-            let _ = self
-                .layout
-                .sync_interaction_paragraphs(store, &self.interaction, dirty);
-        }
+        let _ = self.sync_interaction_dirty(store);
         self.interaction.last_dirty()
     }
 
@@ -447,12 +441,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 &mut self.focus_dfs_scratch,
             );
         }
-        let dirty = self.interaction.last_dirty();
-        if !dirty.is_empty() {
-            let _ = self
-                .layout
-                .sync_interaction_paragraphs(store, &self.interaction, dirty);
-        }
+        let _ = self.sync_interaction_dirty(store);
         self.interaction.last_dirty()
     }
 

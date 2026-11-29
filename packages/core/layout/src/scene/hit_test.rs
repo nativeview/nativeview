@@ -275,6 +275,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             if let Some(hit_box) = walk.walk_scope(tl.scope, (x, y)) {
                 return bubble_dom_ancestors(store, hit_box, Some(tl.node_id), &accepts);
             }
+            // A modal and a non-modal backdrop scrim both block pointers to everything painted
+            // below them. Only a modal makes that content inert (`is_inert_under_modal`: focus,
+            // scroll latching, a11y); a scrim'd popover is light-dismissed, never inert.
             if tl.is_modal || tl.has_backdrop_scrim {
                 return None;
             }

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use nve_engine::{InteractionTracker, LayoutRect, Viewport};
 use nve_layout::{
     HeuristicTextMeasurer, MAX_TREE_DEPTH, ParagraphStore, ResolvedTextStyle, SizeConstraints,
-    StoreLayoutEngine, SurfaceMeasure, TextMeasurer, TopLayerIndex,
+    DisplayEnv, StoreLayoutEngine, SurfaceMeasure, TextMeasurer, TopLayerIndex,
 };
 use nve_store::{ChangeSet, NodeId, NodeStore};
 
@@ -250,6 +250,15 @@ impl StoreLayoutEngine for YogaLayoutEngine {
             let pid = self.paragraphs.dirty_layout_paragraphs()[i];
             self.mark_paragraph_dirty(pid);
         }
+        // A `StateRules` `display` patch on an overlay's chain re-hoists it (layout re-runs).
+        let env = DisplayEnv {
+            interaction: Some(interaction),
+            ..DisplayEnv::default()
+        };
+        if self.top_layer.sync_nodes(store, dirty_nodes, &env) {
+            self.overlays_dirty = true;
+            self.layout_dirty = true;
+        }
         (
             self.paragraphs.dirty_layout_paragraphs(),
             self.paragraphs.dirty_paint_paragraphs(),
@@ -292,7 +301,11 @@ impl StoreLayoutEngine for YogaLayoutEngine {
             self.layout_dirty = true;
         }
         self.active_root = root;
-        if self.top_layer.refresh(store, root) {
+        let env = DisplayEnv {
+            interaction,
+            ..DisplayEnv::default()
+        };
+        if self.top_layer.refresh(store, root, &env) {
             self.overlays_dirty = true;
         }
         if !self.tree_seeded || !self.nodes.contains_key(&root) {

@@ -83,16 +83,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 let is_text = is_text_entry_node(store, next);
                 let _ = self.interaction.set_focus_ex(Some(next), modality, is_text);
                 self.bump_interaction_epoch();
-                let mut layout_rerun = false;
-                let dirty = self.interaction.last_dirty();
-                if !dirty.is_empty() {
-                    let (dirty_layout_paras, _) =
-                        self.layout
-                            .sync_interaction_paragraphs(store, &self.interaction, dirty);
-                    if !dirty_layout_paras.is_empty() {
-                        layout_rerun = true;
-                    }
-                }
+                let mut layout_rerun = self.sync_interaction_dirty(store);
                 if !layout_rerun
                     && (previous.is_some_and(|p| node_state_rules_touch_layout(store, p))
                         || node_state_rules_touch_layout(store, next))
@@ -113,16 +104,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                     .interaction
                     .set_focus_ex(None, FocusModality::Programmatic, false);
                 self.bump_interaction_epoch();
-                let mut layout_rerun = false;
-                let dirty = self.interaction.last_dirty();
-                if !dirty.is_empty() {
-                    let (dirty_layout_paras, _) =
-                        self.layout
-                            .sync_interaction_paragraphs(store, &self.interaction, dirty);
-                    if !dirty_layout_paras.is_empty() {
-                        layout_rerun = true;
-                    }
-                }
+                let mut layout_rerun = self.sync_interaction_dirty(store);
                 if !layout_rerun && node_state_rules_touch_layout(store, previous) {
                     layout_rerun = true;
                 }

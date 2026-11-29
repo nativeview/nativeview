@@ -158,6 +158,14 @@ pub trait A11yGeometryProvider {
         None
     }
 
+    /// The topmost (last painted) hoisted modal: hosts backed by a `LaidOutScene` return
+    /// `TopLayerIndex::topmost_modal` so accessibility, hit-testing and scroll latching agree.
+    fn topmost_modal(&self) -> Option<NodeId> {
+        (0..self.open_overlay_count())
+            .rev()
+            .find_map(|i| self.open_overlay_at(i).filter(|ov| ov.is_modal).map(|ov| ov.node))
+    }
+
     /// Reconciled top-layer geometry for `id` if it is currently an open [`Overlay`].
     fn resolved_overlay(&self, id: NodeId) -> Option<crate::overlay::A11yOverlayInfo> {
         for i in 0..self.open_overlay_count() {
@@ -185,9 +193,7 @@ pub(crate) fn is_node_excluded(
     if id == NodeId::ROOT {
         return false;
     }
-    if geo.is_display_none(store, id)
-        || crate::overlay::is_overlay_hidden_or_under_hidden_ancestor(store, geo, id)
-    {
+    if geo.is_display_none(store, id) {
         return true;
     }
     store

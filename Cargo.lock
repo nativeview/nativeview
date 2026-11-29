@@ -2869,6 +2869,7 @@ dependencies = [
  "nve-abi",
  "nve-engine",
  "nve-hash",
+ "nve-layout",
  "nve-store",
  "nve-tables",
 ]

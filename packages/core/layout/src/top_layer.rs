@@ -1,53 +1,74 @@
 //! [`TopLayerIndex`]: the single definition of which `Overlay` roots live in the top layer.
 //!
-//! Computed once per commit (by the layout engine that owns it) and read in O(1) by Taffy, Yoga,
-//! `OverlayState`, scene publication, hit-testing, scroll chaining, and accessibility, so no
-//! consumer re-derives "effectively open" with its own ancestor walk.
+//! Computed once per commit by the layout engine that owns it, with that engine's
+//! [`DisplayEnv`] (`@media`, `@container`, `show_on`, `StateRules`), and read in O(1) by Taffy,
+//! Yoga, `OverlayState`, scene publication, the stacking plan, hit-testing, scroll chaining and
+//! accessibility, so no consumer re-derives "effectively open" with its own ancestor walk.
 //!
-//! A recompute never walks the document: it iterates the `Overlay` table's row owners and walks
-//! each owner's ancestor chain (O(overlays × depth)), then sorts the hoisted roots into document
-//! order by their root-first child-index paths. A commit runs it only when the `Overlay` table
-//! changed, a node carrying a hoisted / hidden state was removed, or a `display` /
-//! `TextInput::input_kind` / structural change touched an overlay owner or one of its ancestors
-//! (checked against a reused changed-node bitset). Steady-state and open/close frames allocate
-//! nothing once the scratch buffers reached their high-water mark.
+//! A recompute never walks the document: it iterates the `Overlay` table's row owners, walks
+//! each owner's ancestor chain (O(overlays × depth)), and sorts the hoisted roots into document
+//! order by comparing chains at their lowest common ancestor, which scans that one sibling list
+//! only when two or more roots are hoisted. A commit runs it only when the `Overlay` table
+//! changed, a node with a non-`None` state was removed, a hoisted owner got disconnected, or a
+//! created / touched / re-parented / `display` / `input_kind` node lies on an overlay owner's
+//! ancestor chain (reused changed-node bitset); engines also feed `StateRules` pseudo-state
+//! changes ([`TopLayerIndex::sync_nodes`]) and invalidate on media / container changes.
+//! Steady-state and open/close frames allocate nothing once the scratch buffers are warm.
+
+use core::cmp::Ordering;
 
 use nve_store::{ChangeSet, MAX_TREE_DEPTH, NodeId, NodeStore, NveTable, TableStorage};
 use nve_tables::tables::{
-    Layout, Overlay, OverlayFlags, OverlayLayer, TextInput, TopLayerState, is_display_contents,
-    is_node_display_none,
+    Display, Layout, Overlay, OverlayFlags, OverlayLayer, TextInput, TopLayerState,
 };
+
+use crate::DisplayEnv;
 
 #[derive(Debug, Clone, Copy)]
 struct Candidate {
     id: NodeId,
-    path_start: u32,
-    path_len: u32,
+    /// Root-first ancestor chain (root .. id) in `chains`.
+    chain_start: u32,
+    chain_len: u32,
     is_modal: bool,
 }
+
+/// Full id and paint position of a marked slot (generation-safe state lookups).
+#[derive(Debug, Clone, Copy)]
+struct Slot {
+    id: NodeId,
+    paint_pos: u32,
+}
+
+const EMPTY_SLOT: Slot = Slot {
+    id: NodeId::NULL,
+    paint_pos: u32::MAX,
+};
 
 /// Dense per-node [`TopLayerState`] plus the hoisted overlay roots in document (= back-to-front
 /// paint) order, relative to one layout root (`NodeId::ROOT` unless an engine lays out a subtree).
 #[derive(Debug)]
 pub struct TopLayerIndex {
     root: NodeId,
+    /// Per `NodeId::index()` state (`#[repr(u8)]`: published zero-copy in `NveSceneView`). Valid
+    /// for the full id in `slots`; a reused slot reads `None` through [`Self::state`].
     states: Vec<TopLayerState>,
-    /// Every node whose state is not [`TopLayerState::None`] (resets `states` in O(marked)).
-    marked: Vec<(NodeId, TopLayerState)>,
+    slots: Vec<Slot>,
+    /// Every node whose state is not [`TopLayerState::None`].
+    marked: Vec<NodeId>,
     hoisted: Vec<NodeId>,
-    /// Nodes whose state changed in the last recompute.
+    /// Full ids whose state changed in the last recompute (removed ids included).
     transitions: Vec<NodeId>,
-    /// Position in `hoisted` of the last (topmost) open modal.
-    topmost_modal: Option<usize>,
+    /// Position in `hoisted` of the last (topmost) modal.
+    topmost_modal: Option<u32>,
     generation: u64,
-    states_generation: u64,
     recompute_count: u64,
     needs_rebuild: bool,
     /// Reused bitset over `NodeId::index()` (changed nodes, then recompute membership).
     bits: Vec<u64>,
     bit_ids: Vec<NodeId>,
     next: Vec<(NodeId, TopLayerState)>,
-    paths: Vec<u32>,
+    chains: Vec<NodeId>,
     candidates: Vec<Candidate>,
 }
 
@@ -63,37 +84,50 @@ impl TopLayerIndex {
         Self {
             root: NodeId::ROOT,
             states: Vec::new(),
+            slots: Vec::new(),
             marked: Vec::new(),
             hoisted: Vec::new(),
             transitions: Vec::new(),
             topmost_modal: None,
             generation: 0,
-            states_generation: 0,
             recompute_count: 0,
             needs_rebuild: true,
             bits: Vec::new(),
             bit_ids: Vec::new(),
             next: Vec::new(),
-            paths: Vec::new(),
+            chains: Vec::new(),
             candidates: Vec::new(),
         }
     }
 
-    /// Per-node state indexed by `NodeId::index()` (slots past the end are `None`).
+    /// Per-node state column indexed by `NodeId::index()` (slots past the end are `None`).
+    /// Published zero-copy; a slot reused by a newer node is corrected at the next commit.
     #[inline]
     pub fn states(&self) -> &[TopLayerState] {
         &self.states
     }
 
+    /// Generation-safe state of `id` (`None` for a stale id whose slot was reused).
     #[inline]
     pub fn state(&self, id: NodeId) -> TopLayerState {
-        self.states.get(id.index()).copied().unwrap_or_default()
+        let i = id.index();
+        match self.slots.get(i) {
+            Some(slot) if slot.id == id => self.states[i],
+            _ => TopLayerState::None,
+        }
     }
 
     /// Whether `id` is an effectively-open overlay root hoisted into the top layer.
     #[inline]
     pub fn is_hoisted(&self, id: NodeId) -> bool {
         self.state(id) == TopLayerState::Hoisted
+    }
+
+    /// Paint position of a hoisted `id` in [`Self::hoisted`] (O(1)).
+    #[inline]
+    pub fn paint_position(&self, id: NodeId) -> Option<usize> {
+        self.is_hoisted(id)
+            .then(|| self.slots[id.index()].paint_pos as usize)
     }
 
     /// Hoisted overlay roots in document order (back-to-front paint order).
@@ -108,19 +142,13 @@ impl TopLayerIndex {
         self.generation
     }
 
-    /// Bumped whenever any per-node state changes (hoisted or hidden set).
-    #[inline]
-    pub fn states_generation(&self) -> u64 {
-        self.states_generation
-    }
-
     /// Number of recomputes so far (regression guard against per-frame rescans).
     #[inline]
     pub fn recompute_count(&self) -> u64 {
         self.recompute_count
     }
 
-    /// Nodes whose state changed in the most recent recompute.
+    /// Full ids whose state changed in the most recent recompute.
     #[inline]
     pub fn transitions(&self) -> &[NodeId] {
         &self.transitions
@@ -132,24 +160,24 @@ impl TopLayerIndex {
         self.root
     }
 
-    /// The topmost (last in paint order) hoisted modal overlay root.
+    /// The topmost (last in paint order) hoisted modal overlay root. Modals hidden by an
+    /// effective `display: none` anywhere on their chain are never hoisted, so never topmost.
     #[inline]
     pub fn topmost_modal(&self) -> Option<NodeId> {
-        self.topmost_modal.map(|i| self.hoisted[i])
+        self.topmost_modal.map(|i| self.hoisted[i as usize])
     }
 
-    /// `true` when a modal is open and `id` is neither inside the topmost modal's subtree nor
-    /// inside a top-layer overlay painted above it (HTML `inert` semantics of modal dialogs).
+    /// `true` when a modal is hoisted and `id`'s nearest hoisted ancestor-or-self is painted
+    /// below the topmost modal, or there is none (the background): HTML modal-dialog `inert`.
+    /// Non-modal backdrop scrims block pointers in hit-testing but do not make anything inert.
     pub fn is_inert_under_modal(&self, store: &NodeStore, id: NodeId) -> bool {
         let Some(modal_pos) = self.topmost_modal else {
             return false;
         };
         let mut cur = id;
         for _ in 0..MAX_TREE_DEPTH {
-            if self.is_hoisted(cur)
-                && let Some(pos) = self.hoisted.iter().position(|&h| h == cur)
-            {
-                return pos < modal_pos;
+            if let Some(pos) = self.paint_position(cur) {
+                return pos < modal_pos as usize;
             }
             match store.parent(cur) {
                 Some(p) if p != cur => cur = p,
@@ -159,7 +187,8 @@ impl TopLayerIndex {
         true
     }
 
-    /// Forces a full recompute on the next [`Self::sync`] / [`Self::refresh`].
+    /// Forces a full recompute on the next [`Self::sync`] / [`Self::sync_nodes`] /
+    /// [`Self::refresh`] (engine reset, media or committed container environment changed).
     #[inline]
     pub fn invalidate(&mut self) {
         self.needs_rebuild = true;
@@ -167,10 +196,10 @@ impl TopLayerIndex {
 
     /// Drops every state (engine reset); the next sync / refresh rebuilds.
     pub fn clear(&mut self) {
-        for &(id, _) in &self.marked {
-            if let Some(s) = self.states.get_mut(id.index()) {
-                *s = TopLayerState::None;
-            }
+        for &id in &self.marked {
+            let i = id.index();
+            self.states[i] = TopLayerState::None;
+            self.slots[i] = EMPTY_SLOT;
         }
         self.marked.clear();
         if !self.hoisted.is_empty() {
@@ -179,36 +208,59 @@ impl TopLayerIndex {
         self.hoisted.clear();
         self.transitions.clear();
         self.topmost_modal = None;
-        self.states_generation = self.states_generation.wrapping_add(1);
         self.needs_rebuild = true;
     }
 
     /// Rebuilds when the root changed or a rebuild is pending. Returns `true` when
     /// [`Self::hoisted`] changed.
-    pub fn refresh(&mut self, store: &NodeStore, root: NodeId) -> bool {
+    pub fn refresh(&mut self, store: &NodeStore, root: NodeId, env: &DisplayEnv<'_>) -> bool {
         if root != self.root {
             self.root = root;
             self.needs_rebuild = true;
         }
-        self.needs_rebuild && self.recompute(store)
+        self.transitions.clear();
+        self.needs_rebuild && self.recompute(store, env)
     }
 
     /// Applies one committed `ChangeSet`, recomputing only when it can change a state. Returns
     /// `true` when [`Self::hoisted`] changed.
-    pub fn sync(&mut self, store: &NodeStore, changes: &ChangeSet) -> bool {
+    pub fn sync(&mut self, store: &NodeStore, changes: &ChangeSet, env: &DisplayEnv<'_>) -> bool {
         self.transitions.clear();
         if self.needs_rebuild || self.affected_by(store, changes) {
-            self.recompute(store)
+            self.recompute(store, env)
         } else {
             false
         }
     }
 
+    /// Applies a pseudo-state change of `nodes` (`StateRules` may patch their `display`).
+    /// Returns `true` when [`Self::hoisted`] changed.
+    pub fn sync_nodes(
+        &mut self,
+        store: &NodeStore,
+        nodes: &[NodeId],
+        env: &DisplayEnv<'_>,
+    ) -> bool {
+        self.transitions.clear();
+        if !self.needs_rebuild {
+            if !has_overlay_rows(store) && self.marked.is_empty() {
+                return false;
+            }
+            self.ensure_bits(store.capacity());
+            for &id in nodes {
+                self.set_bit(id);
+            }
+            let hit = self.any_owner_affected(store);
+            self.clear_bits();
+            if !hit {
+                return false;
+            }
+        }
+        self.recompute(store, env)
+    }
+
     fn affected_by(&mut self, store: &NodeStore, changes: &ChangeSet) -> bool {
-        let has_rows = store
-            .table_storage(Overlay::slot())
-            .is_some_and(|s| s.row_count > 0);
-        if !has_rows {
+        if !has_overlay_rows(store) {
             return !self.marked.is_empty();
         }
         if changes.table(Overlay::slot()).is_some()
@@ -222,39 +274,36 @@ impl TopLayerIndex {
         let display_bit = 1u32 << Layout::DISPLAY.word();
         let kind_bit = 1u32 << TextInput::INPUT_KIND.word();
         self.ensure_bits(store.capacity());
-        if let Some(td) = changes.table(Layout::slot()) {
-            for (&id, &m) in td.nodes.iter().zip(&td.masks) {
-                if m & display_bit != 0 {
+        for (slot, bit) in [(Layout::slot(), display_bit), (TextInput::slot(), kind_bit)] {
+            if let Some(td) = changes.table(slot) {
+                for (&id, &m) in td.nodes.iter().zip(&td.masks) {
+                    if m & bit != 0 {
+                        self.set_bit(id);
+                    }
+                }
+                for &id in &td.detached {
                     self.set_bit(id);
                 }
             }
-            for &id in &td.detached {
-                self.set_bit(id);
-            }
         }
-        if let Some(td) = changes.table(TextInput::slot()) {
-            for (&id, &m) in td.nodes.iter().zip(&td.masks) {
-                if m & kind_bit != 0 {
-                    self.set_bit(id);
-                }
-            }
-            for &id in &td.detached {
-                self.set_bit(id);
-            }
-        }
-        for &id in changes.created.iter().chain(&changes.children) {
+        // `touched` carries detached / re-parented children and table attaches that turn a node
+        // into a paragraph root (`is_inline_context_root`); `children` carries new parents.
+        for &id in changes
+            .created
+            .iter()
+            .chain(&changes.children)
+            .chain(&changes.touched)
+        {
             self.set_bit(id);
         }
-        if self.bit_ids.is_empty() {
-            return false;
-        }
-        let hit = self.any_owner_chain_marked(store);
+        let hit = self.any_owner_affected(store);
         self.clear_bits();
         hit
     }
 
-    /// Whether any live overlay owner or one of its ancestors carries a changed-node bit.
-    fn any_owner_chain_marked(&self, store: &NodeStore) -> bool {
+    /// Whether any live overlay owner or one of its ancestors carries a changed-node bit, or a
+    /// hoisted owner's chain no longer reaches the root (detached without a parent change).
+    fn any_owner_affected(&self, store: &NodeStore) -> bool {
         let Some(TableStorage {
             owners, row_count, ..
         }) = store.table_storage(Overlay::slot())
@@ -266,25 +315,32 @@ impl TopLayerIndex {
                 continue;
             }
             let mut cur = oid;
+            let mut connected = false;
             for _ in 0..MAX_TREE_DEPTH {
                 if self.has_bit(cur) {
                     return true;
+                }
+                if cur == self.root {
+                    connected = true;
+                    break;
                 }
                 match store.parent(cur) {
                     Some(p) if p != cur => cur = p,
                     _ => break,
                 }
             }
+            if !connected && self.is_hoisted(oid) {
+                return true;
+            }
         }
         false
     }
 
-    fn recompute(&mut self, store: &NodeStore) -> bool {
+    fn recompute(&mut self, store: &NodeStore, env: &DisplayEnv<'_>) -> bool {
         self.needs_rebuild = false;
         self.recompute_count = self.recompute_count.wrapping_add(1);
-        self.transitions.clear();
         self.next.clear();
-        self.paths.clear();
+        self.chains.clear();
         self.candidates.clear();
         if let Some(TableStorage {
             owners, row_count, ..
@@ -299,44 +355,45 @@ impl TopLayerIndex {
                 };
                 if !ov.options().contains(OverlayFlags::OPEN) {
                     self.next.push((oid, TopLayerState::Hidden));
-                } else if let Some((path_start, path_len)) = self.hoist_path(store, oid) {
+                } else if let Some((chain_start, chain_len)) = self.hoist_chain(store, env, oid) {
                     self.candidates.push(Candidate {
                         id: oid,
-                        path_start,
-                        path_len,
+                        chain_start,
+                        chain_len,
                         is_modal: ov.layer() == OverlayLayer::Modal,
                     });
                 }
             }
         }
-        let paths = &self.paths;
-        let path_of =
-            |c: &Candidate| &paths[c.path_start as usize..(c.path_start + c.path_len) as usize];
-        self.candidates
-            .sort_unstable_by(|a, b| path_of(a).cmp(path_of(b)));
-
+        if self.candidates.len() > 1 {
+            let chains = &self.chains;
+            self.candidates
+                .sort_unstable_by(|a, b| document_order(store, chains, a, b));
+        }
         let hoisted_changed = self.hoisted.len() != self.candidates.len()
-            || self.hoisted.iter().zip(&self.candidates).any(|(&h, c)| h != c.id);
+            || self
+                .hoisted
+                .iter()
+                .zip(&self.candidates)
+                .any(|(&h, c)| h != c.id);
         self.hoisted.clear();
         self.topmost_modal = None;
         for (i, c) in self.candidates.iter().enumerate() {
             self.hoisted.push(c.id);
             self.next.push((c.id, TopLayerState::Hoisted));
             if c.is_modal {
-                self.topmost_modal = Some(i);
+                self.topmost_modal = Some(i as u32);
             }
         }
         if hoisted_changed {
             self.generation = self.generation.wrapping_add(1);
         }
         self.apply_next_states(store.capacity());
-        if !self.transitions.is_empty() {
-            self.states_generation = self.states_generation.wrapping_add(1);
-        }
         hoisted_changed
     }
 
-    /// Swaps `next` into `states` / `marked`, recording every node whose state changed.
+    /// Writes `next` into `states` / `slots` / `marked`, recording every full id whose state
+    /// changed (a reused slot reports both the old and the new id).
     fn apply_next_states(&mut self, capacity: usize) {
         self.ensure_bits(capacity);
         let need = self
@@ -348,66 +405,80 @@ impl TopLayerIndex {
             .max(capacity);
         if self.states.len() < need {
             self.states.resize(need, TopLayerState::None);
+            self.slots.resize(need, EMPTY_SLOT);
         }
+        let mut paint_pos = 0u32;
         for i in 0..self.next.len() {
             let (id, s) = self.next[i];
-            if self.states[id.index()] != s {
+            if self.state(id) != s {
                 self.transitions.push(id);
             }
+            let idx = id.index();
+            let pos = if s == TopLayerState::Hoisted {
+                paint_pos += 1;
+                paint_pos - 1
+            } else {
+                u32::MAX
+            };
+            self.states[idx] = s;
+            self.slots[idx] = Slot { id, paint_pos: pos };
             self.set_bit(id);
         }
-        for &(id, _) in &self.marked {
+        for i in 0..self.marked.len() {
+            let id = self.marked[i];
+            let idx = id.index();
+            if self.has_bit(id) && self.slots[idx].id == id {
+                continue;
+            }
+            self.transitions.push(id);
             if !self.has_bit(id) {
-                self.transitions.push(id);
-                self.states[id.index()] = TopLayerState::None;
+                self.states[idx] = TopLayerState::None;
+                self.slots[idx] = EMPTY_SLOT;
             }
         }
         self.clear_bits();
         self.marked.clear();
-        for &(id, s) in &self.next {
-            self.states[id.index()] = s;
-            self.marked.push((id, s));
+        for &(id, _) in &self.next {
+            self.marked.push(id);
         }
     }
 
-    /// Appends `id`'s root-first child-index path to `paths` when `id` is hoistable: not the root,
-    /// not inline, not `display: none` / `display: contents`, connected to the root, and no
-    /// ancestor (root included) is `display: none`, a hidden input, a closed overlay, or a
-    /// paragraph root.
-    fn hoist_path(&mut self, store: &NodeStore, id: NodeId) -> Option<(u32, u32)> {
+    /// Appends `id`'s root-first ancestor chain to `chains` when `id` is hoistable: not the root,
+    /// not inline, effective `display` neither `none` nor `contents`, connected to the root, and
+    /// no ancestor (root included) is effectively `display: none` or a paragraph root.
+    fn hoist_chain(
+        &mut self,
+        store: &NodeStore,
+        env: &DisplayEnv<'_>,
+        id: NodeId,
+    ) -> Option<(u32, u32)> {
         if id == self.root
             || store.is_inline(id)
-            || is_node_display_none(store, id)
-            || is_display_contents(store, id)
+            || matches!(env.display(store, id), Display::None | Display::Contents)
         {
             return None;
         }
-        let start = self.paths.len();
+        let start = self.chains.len();
+        self.chains.push(id);
         let mut cur = id;
         for _ in 0..MAX_TREE_DEPTH {
-            let parent = store.parent(cur).filter(|&p| p != cur);
-            let Some(p) = parent else {
+            let Some(p) = store.parent(cur).filter(|&p| p != cur) else {
                 break;
             };
             if !store.is_live(p)
-                || is_node_display_none(store, p)
                 || store.is_inline_context_root(p)
+                || env.display(store, p) == Display::None
             {
                 break;
             }
-            let pos = store
-                .children(p)
-                .iter()
-                .position(|&c| c == cur)
-                .unwrap_or(0);
-            self.paths.push(pos as u32);
+            self.chains.push(p);
             if p == self.root {
-                self.paths[start..].reverse();
-                return Some((start as u32, (self.paths.len() - start) as u32));
+                self.chains[start..].reverse();
+                return Some((start as u32, (self.chains.len() - start) as u32));
             }
             cur = p;
         }
-        self.paths.truncate(start);
+        self.chains.truncate(start);
         None
     }
 
@@ -446,6 +517,38 @@ impl TopLayerIndex {
             }
         }
         self.bit_ids.clear();
+    }
+}
+
+#[inline]
+fn has_overlay_rows(store: &NodeStore) -> bool {
+    store
+        .table_storage(Overlay::slot())
+        .is_some_and(|s| s.row_count > 0)
+}
+
+/// Document (pre-)order of two hoisted candidates: an ancestor precedes its descendants;
+/// otherwise the order of their diverging ancestors in the lowest common ancestor's child list
+/// (the only sibling list scanned).
+fn document_order(store: &NodeStore, chains: &[NodeId], a: &Candidate, b: &Candidate) -> Ordering {
+    let ca = &chains[a.chain_start as usize..(a.chain_start + a.chain_len) as usize];
+    let cb = &chains[b.chain_start as usize..(b.chain_start + b.chain_len) as usize];
+    let shared = ca.iter().zip(cb).take_while(|(x, y)| x == y).count();
+    match (ca.get(shared), cb.get(shared)) {
+        (None, _) | (_, None) => ca.len().cmp(&cb.len()),
+        (Some(&xa), Some(&xb)) => {
+            let lca = ca[shared - 1];
+            let first = store.children(lca).iter().find(|&&c| c == xa || c == xb);
+            debug_assert!(
+                first.is_some(),
+                "diverging chain nodes must be children of their LCA"
+            );
+            match first {
+                Some(&c) if c == xa => Ordering::Less,
+                Some(_) => Ordering::Greater,
+                None => Ordering::Equal,
+            }
+        }
     }
 }
 

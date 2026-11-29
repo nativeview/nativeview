@@ -15,7 +15,6 @@ use super::stacking::{
 use super::stacking_style::{
     StackingStyleSource, bucket_for_sc_z, classify_node_sc_with_parent_display,
 };
-use nve_tables::tables::is_closed_overlay;
 
 impl StackingPlan {
     /// Rebuilds the entire stacking tree and clip/scroll graph in-place with **0 steady-state
@@ -42,13 +41,10 @@ impl StackingPlan {
             self.root = self.build_subtree(store, style, NodeId::ROOT, None, &mut next_tree_order);
         }
 
-        // Pass 2: Hoisted top-layer roots in document paint order (`TopLayerIndex`); state-rule
-        // `display: none` on the root or an ancestor still hides one.
+        // Pass 2: Hoisted top-layer roots in document paint order. `TopLayerIndex` already
+        // resolved effective `display` (incl. `StateRules`, `@media`) on every root's chain.
         for &ro in open_overlays {
-            if !store.is_live(ro.node)
-                || style.is_display_none(store, ro.node)
-                || has_display_none_ancestor(store, style, ro.node)
-            {
+            if !store.is_live(ro.node) {
                 continue;
             }
             if let Some(scope) =
@@ -455,22 +451,4 @@ impl StackingPlan {
         }
         root_scope
     }
-}
-
-fn has_display_none_ancestor<S: StackingStyleSource>(
-    store: &NodeStore,
-    style: &S,
-    id: NodeId,
-) -> bool {
-    let mut cur = store.parent(id);
-    for _ in 0..MAX_TREE_DEPTH {
-        let Some(p) = cur else {
-            break;
-        };
-        if style.is_display_none(store, p) || is_closed_overlay(store, p) {
-            return true;
-        }
-        cur = store.parent(p).filter(|&gp| gp != p);
-    }
-    false
 }

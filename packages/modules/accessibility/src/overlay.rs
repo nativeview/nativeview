@@ -1,11 +1,11 @@
-//! Top-layer `Overlay` accessibility helpers: exclusion of closed/hidden-ancestor overlays,
+//! Top-layer `Overlay` accessibility helpers: `aria-hidden` exclusion of top-layer roots,
 //! root-level top-layer hoisting, modal background inerting, viewport affine translation, and
 //! scroll-anchored dirty propagation.
 
 use accesskit::{Affine, NodeId as AccessKitNodeId};
 use nve_engine::LayoutRect;
 use nve_store::{NodeId, NodeStore, MAX_TREE_DEPTH};
-use nve_tables::tables::{is_closed_overlay, Accessibility};
+use nve_tables::tables::Accessibility;
 
 use crate::geometry::{
     is_node_display_contents_transparent, is_node_excluded, A11yGeometryProvider,
@@ -24,34 +24,21 @@ pub struct A11yOverlayInfo {
     pub is_modal: bool,
 }
 
-/// Returns `true` when `id` is a closed `Overlay`, or a top-layer root (emitted at the tree
-/// root, away from its DOM ancestors) beneath a state-rule `display: none` or `aria-hidden`
-/// ancestor. Static `display: none` / closed-overlay ancestors never let a root hoist at all.
+/// Whether top-layer root `id` sits beneath an `aria-hidden` ancestor. Top-layer roots are
+/// emitted at the tree root, away from their DOM ancestors, so this is the one ancestor rule the
+/// accessibility tree adds: `aria-hidden` hides a subtree from assistive tech without changing
+/// layout. Whether `id` is hoisted at all (effective `display` on its chain) is decided by the
+/// host scene's `TopLayerIndex` and read through [`A11yGeometryProvider::resolved_overlay`].
 #[inline]
-pub(crate) fn is_overlay_hidden_or_under_hidden_ancestor(
-    store: &NodeStore,
-    geo: &dyn A11yGeometryProvider,
-    id: NodeId,
-) -> bool {
-    if is_closed_overlay(store, id) {
-        return true;
-    }
-    if geo.resolved_overlay(id).is_none() {
-        return false;
-    }
+fn is_under_aria_hidden_ancestor(store: &NodeStore, id: NodeId) -> bool {
     let mut cur = store.parent(id);
     for _ in 0..MAX_TREE_DEPTH {
-        let Some(p) = cur else {
-            break;
+        let Some(p) = cur.filter(|&p| p != NodeId::ROOT) else {
+            return false;
         };
-        if p == NodeId::ROOT {
-            break;
-        }
-        if !store.is_live(p)
-            || geo.is_display_none(store, p)
-            || store
-                .try_row::<Accessibility>(p)
-                .is_some_and(|a| a.hidden())
+        if store
+            .try_row::<Accessibility>(p)
+            .is_some_and(|a| a.hidden())
         {
             return true;
         }
@@ -71,13 +58,15 @@ pub(crate) fn is_open_top_layer_overlay(
     id != NodeId::ROOT && geo.resolved_overlay(id).is_some() && !is_node_excluded(store, geo, id)
 }
 
-/// Index into `0..geo.open_overlay_count()` (paint order) of the topmost open modal, if any.
-/// When `Some(idx)`, root emits ONLY `idx..count` overlays: the background document and overlays
-/// painted below the modal are inert, as in `LaidOutScene::is_inert_under_modal`.
+/// Index into `0..geo.open_overlay_count()` (paint order) of the scene's topmost modal
+/// ([`A11yGeometryProvider::topmost_modal`], i.e. `TopLayerIndex::topmost_modal`), if any. When
+/// `Some(idx)`, root emits ONLY `idx..count` overlays: the background document and overlays
+/// painted below the modal are inert, exactly as `LaidOutScene::is_inert_under_modal` and the
+/// hit-test modal block decide. A modal under an `aria-hidden` ancestor still inerts the
+/// background (it is visible and blocks pointers) but is itself hidden from assistive tech.
 pub(crate) fn active_modal_start_index(geo: &dyn A11yGeometryProvider) -> Option<usize> {
-    (0..geo.open_overlay_count())
-        .rev()
-        .find(|&i| geo.open_overlay_at(i).is_some_and(|ov| ov.is_modal))
+    let modal = geo.topmost_modal()?;
+    (0..geo.open_overlay_count()).find(|&i| geo.open_overlay_at(i).is_some_and(|ov| ov.node == modal))
 }
 
 /// Appends open top-layer overlays in `start_idx..geo.open_overlay_count()` to `visible_ids` and
@@ -95,6 +84,7 @@ pub(crate) fn append_root_top_layer_overlays(
         if let Some(ov) = geo.open_overlay_at(i)
             && ov.node != NodeId::ROOT
             && !is_node_excluded(store, geo, ov.node)
+            && !is_under_aria_hidden_ancestor(store, ov.node)
             && !visible_ids.contains(&ov.node)
         {
             visible_ids.push(ov.node);

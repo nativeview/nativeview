@@ -148,6 +148,11 @@ impl A11yGeometryProvider for SkiaA11yGeometry<'_> {
     }
 
     #[inline]
+    fn topmost_modal(&self) -> Option<NodeId> {
+        self.backend.layout_tree().scene().top_layer().topmost_modal()
+    }
+
+    #[inline]
     fn resolved_overlay(&self, id: NodeId) -> Option<A11yOverlayInfo> {
         let ro = self.backend.layout_tree().scene().resolved_overlay(id)?;
         Some(A11yOverlayInfo {

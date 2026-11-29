@@ -158,7 +158,11 @@ impl DryRunScratch {
         self.paragraphs.reset();
         self.box_children.ensure_len(cap);
         self.top_layer.invalidate();
-        let _ = self.top_layer.refresh(store, root);
+        let env = crate::DisplayEnv {
+            media: Some(media_env),
+            ..Default::default()
+        };
+        let _ = self.top_layer.refresh(store, root, &env);
         self.responsive_node_count = 0;
         self.container_node_count = 0;
         self.resp_order.clear();

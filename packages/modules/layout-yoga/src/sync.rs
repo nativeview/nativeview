@@ -343,8 +343,13 @@ impl YogaLayoutEngine {
     ) {
         self.ensure_inherit_capacity(store.capacity());
         // The index recomputes only when overlay rows changed or a `display` / `input_kind` /
-        // structural change touched an overlay owner's ancestor chain.
-        let top_layer_changed = self.top_layer.sync(store, changes);
+        // structural change touched an overlay owner's ancestor chain. Yoga has no `@media` /
+        // `@container` support, so its effective display is the static rows plus `StateRules`.
+        let env = nve_layout::DisplayEnv {
+            interaction,
+            ..nve_layout::DisplayEnv::default()
+        };
+        let top_layer_changed = self.top_layer.sync(store, changes, &env);
         let layout_effect = nve_store::effect::LAYOUT | nve_store::effect::MEASURE;
         let box_typo_changed = changes.table(Typography::slot()).is_some_and(|td| {
             td.nodes

@@ -61,7 +61,9 @@ pub struct ScrollOffsets {
     offsets: HashMap<NodeId, (f32, f32)>,
     last_requested_seq: Vec<SeqSlot>,
     reconcile_scratch: Vec<ScrollReconcileEntry>,
-    changed_scratch: Vec<NodeId>,
+    pub(crate) changed_scratch: Vec<NodeId>,
+    /// `changed_scratch` of a commit's first scroll pass, unioned back after its second pass.
+    pub(crate) commit_changed: Vec<NodeId>,
     pub(crate) physics: ScrollPhysicsPool,
     pub(crate) captured_anchors: Vec<CapturedScrollAnchor>,
     pub(crate) chain_changed_scratch: Vec<NodeId>,

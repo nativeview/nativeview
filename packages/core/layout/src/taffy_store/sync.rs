@@ -35,7 +35,9 @@ impl TaffyStoreLayout {
         // Hoisting changes reshape only the affected DOM parents and the root (below), never the
         // whole box tree: a `display` / `input_kind` / `OPEN` change triggers the inheritance
         // walk only when it flips `display: contents` (or direction).
-        let top_layer_changed = self.top_layer.sync(store, changes);
+        let top_layer_changed = with_display_env!(self, interaction, |env| {
+            self.top_layer.sync(store, changes, &env)
+        });
 
         let layout_bits =
             (1u32 << NveLayout::DIRECTION.word()) | (1u32 << NveLayout::DISPLAY.word());
@@ -280,6 +282,26 @@ impl TaffyStoreLayout {
         }
     }
 
+    /// After a pass committed new `@container` environments, re-resolves hoisting against them.
+    /// Returns `true` (with the box lists reshaped) when the hoisted set changed.
+    pub(super) fn refresh_top_layer_after_pass(
+        &mut self,
+        store: &NodeStore,
+        root: NodeId,
+        interaction: Option<&InteractionTracker>,
+    ) -> bool {
+        if self.container_node_count == 0 {
+            return false;
+        }
+        self.top_layer.invalidate();
+        let changed =
+            with_display_env!(self, interaction, |env| self.top_layer.refresh(store, root, &env));
+        if changed {
+            self.reshape_top_layer(store, root);
+        }
+        changed
+    }
+
     /// Re-attaches top-layer roots whose state changed without an inheritance walk: each one's
     /// nearest box-generating DOM parent rebuilds its box children (dropping or regaining it)
     /// and the layout root rebuilds with the new hoisted set appended.
@@ -356,6 +378,14 @@ impl TaffyStoreLayout {
                 let pid = self.paragraphs.dirty_layout_paragraphs()[i];
                 self.mark_dirty(store, pid);
             }
+            self.dry.invalidate();
+        }
+        // A `StateRules` `display` patch on an overlay's chain re-hoists it (layout re-runs).
+        if with_display_env!(self, Some(interaction), |env| {
+            self.top_layer.sync_nodes(store, dirty_nodes, &env)
+        }) {
+            let root = self.last_viewport.map_or(NodeId::ROOT, |(r, _, _)| r);
+            self.reshape_top_layer(store, root);
             self.dry.invalidate();
         }
         (
