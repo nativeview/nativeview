@@ -784,7 +784,7 @@ final class NveAppleReviewParityTests: XCTestCase {
         controller.store.sync()
         for id: UInt32 in 1...300 {
             XCTAssertNotNil(controller.store.drawList(resource: id))
-            XCTAssertLessThanOrEqual(controller.store.cachedDrawListCount, NveSceneStore.maxCachedResources)
+            XCTAssertLessThanOrEqual(controller.store.cachedFlatResourceCount, NveSceneStore.maxCachedResources)
         }
         XCTAssertNotNil(controller.store.drawList(resource: 1), "evicted IDs re-fetch cleanly on demand")
     }

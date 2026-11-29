@@ -436,6 +436,9 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
                 ((NveCanvasView) n.view).setDensity(density);
                 resources.bindCanvas(n, s, tables, i, surface, full || created, pass);
                 break;
+            case SVG:
+                resources.bindSvg(n, s, tables, i, surface, full || created, pass);
+                break;
             default:
                 break;
         }
@@ -468,6 +471,8 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
                 canvas.setDensity(density);
                 return new NveViewNode(id, kind, canvas, null, 0);
             }
+            case SVG:
+                return new NveViewNode(id, kind, new NveSvgView(context), null, 0);
             case SCROLL:
                 return scroll(id, axes, surface);
             default: {

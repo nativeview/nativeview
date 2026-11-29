@@ -1,5 +1,6 @@
 #import "RCTNveMacComponentView.h"
 #import "NveAppleCanvasView.h"
+#import "NveAppleSvgView.h"
 #import "NveAppleComponentHost.h"
 #import "NveAppleNodePress.h"
 
@@ -319,6 +320,8 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
       canvas.wantsLayer = YES;
       return canvas;
     }
+    case NodeKind::Svg:
+      return [[NveAppleSvgView alloc] initWithFrame:NSZeroRect];
     case NodeKind::Container: {
       NveAppleContainerView *container = [[NveAppleContainerView alloc] initWithFrame:NSZeroRect];
       container.nveNodeId = node.node_id;

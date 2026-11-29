@@ -5,8 +5,9 @@
 use std::sync::Arc;
 
 use nve_abi::num::write_f32;
-use nve_abi::{ColorRgba, Xxh64Hasher};
+use nve_abi::ColorRgba;
 
+use crate::flat::compute_svg_content_hash;
 use crate::path_parser::MAX_SVG_COORD_ABS;
 pub use crate::path_parser::{parse_svg_path_data, MAX_SVG_PATH_COMMANDS, MAX_SVG_PATH_INPUT_BYTES};
 
@@ -117,12 +118,115 @@ impl VectorShape {
 
     /// Resolves effective `(fill, stroke)` when an optional icon `tint` is applied.
     #[inline]
-    pub fn effective_colors(&self, tint: Option<ColorRgba>) -> (Option<ColorRgba>, Option<ColorRgba>) {
-        match tint {
-            Some(t) => (self.fill.map(|_| t), self.stroke.map(|_| t)),
-            None => (self.fill, self.stroke),
-        }
+    pub const fn effective_colors(
+        &self,
+        tint: Option<ColorRgba>,
+    ) -> (Option<ColorRgba>, Option<ColorRgba>) {
+        effective_colors(self.fill, self.stroke, tint)
     }
+}
+
+/// Icon tint rule shared by every renderer (and mirrored by every native host driver): a tint
+/// replaces the colors of the paints a shape has, and never adds a missing fill or stroke.
+#[inline]
+pub(crate) const fn effective_colors(
+    fill: Option<ColorRgba>,
+    stroke: Option<ColorRgba>,
+    tint: Option<ColorRgba>,
+) -> (Option<ColorRgba>, Option<ColorRgba>) {
+    match tint {
+        Some(t) => (
+            if fill.is_some() { Some(t) } else { None },
+            if stroke.is_some() { Some(t) } else { None },
+        ),
+        None => (fill, stroke),
+    }
+}
+
+/// Uniform `xMidYMid meet` transform `(scale, offset_x, offset_y)` mapping `view_box` coordinates
+/// into the target rectangle `(dst_x, dst_y, dst_w, dst_h)`; `None` when nothing can be drawn.
+/// Every native host driver mirrors this exact rule.
+#[inline]
+pub fn view_box_transform(
+    view_box: (f32, f32, f32, f32),
+    dst_x: f32,
+    dst_y: f32,
+    dst_w: f32,
+    dst_h: f32,
+) -> Option<(f32, f32, f32)> {
+    let (vx, vy, vw, vh) = sanitize_view_box(view_box);
+    if !dst_w.is_finite() || !dst_h.is_finite() || dst_w <= 0.0 || dst_h <= 0.0 {
+        return None;
+    }
+    if vw <= 1e-6 || vh <= 1e-6 {
+        return None;
+    }
+    let scale = (dst_w / vw).min(dst_h / vh);
+    if !scale.is_finite() || scale <= 0.0 {
+        return None;
+    }
+    let ox = dst_x + (dst_w - vw * scale) * 0.5 - vx * scale;
+    let oy = dst_y + (dst_h - vh * scale) * 0.5 - vy * scale;
+    Some((scale, ox, oy))
+}
+
+/// Writes the canonical `viewBox` attribute value (`"vx vy vw vh"`) into `out`.
+pub(crate) fn write_view_box_into(view_box: (f32, f32, f32, f32), out: &mut String) {
+    let (vx, vy, vw, vh) = sanitize_view_box(view_box);
+    write_f32(out, vx);
+    out.push(' ');
+    write_f32(out, vy);
+    out.push(' ');
+    write_f32(out, vw);
+    out.push(' ');
+    write_f32(out, vh);
+}
+
+/// Writes one `<path .../>` element (nothing for an empty path) with already tinted paints.
+pub(crate) fn write_shape_into(
+    cmds: impl IntoIterator<Item = VectorPathCmd>,
+    fill: Option<ColorRgba>,
+    stroke: Option<ColorRgba>,
+    stroke_width: f32,
+    fill_rule: FillRule,
+    out: &mut String,
+) {
+    let mark = out.len();
+    out.push_str("<path d=\"");
+    let body = out.len();
+    for (idx, cmd) in cmds.into_iter().enumerate() {
+        if idx > 0 {
+            out.push(' ');
+        }
+        write_path_cmd_into(cmd, out);
+    }
+    if out.len() == body {
+        out.truncate(mark);
+        return;
+    }
+    out.push('"');
+    match fill {
+        Some(c) => {
+            out.push_str(" fill=\"");
+            write_css_color(c, out);
+            out.push('"');
+        }
+        None => out.push_str(" fill=\"none\""),
+    }
+    if fill_rule == FillRule::EvenOdd {
+        out.push_str(" fill-rule=\"evenodd\"");
+    }
+    if let Some(sc) = stroke
+        && stroke_width.is_finite()
+        && stroke_width > 0.0
+    {
+        out.push_str(" stroke=\"");
+        write_css_color(sc, out);
+        out.push_str("\" stroke-width=\"");
+        write_f32(out, stroke_width);
+        out.push_str("\" stroke-linecap=\"round\" stroke-linejoin=\"round\"");
+    }
+    out.push_str("/>");
 }
 
 /// Immutable, content-hashed typed vector picture ready for zero-serialization native Skia
@@ -189,49 +293,22 @@ impl SvgPicture {
 
     /// Writes canonical `viewBox` attribute value (`"vx vy vw vh"`) into `out`.
     pub fn write_view_box_into(&self, out: &mut String) {
-        let (vx, vy, vw, vh) = sanitize_view_box(self.view_box);
-        write_f32(out, vx);
-        out.push(' ');
-        write_f32(out, vy);
-        out.push(' ');
-        write_f32(out, vw);
-        out.push(' ');
-        write_f32(out, vh);
+        write_view_box_into(self.view_box, out);
     }
 
     /// Writes `<path .../>` child elements for all shapes directly into `out` (zero XSS because
     /// every coordinate and color is formatted from strictly typed numeric values).
     pub fn write_svg_children_into(&self, tint: Option<ColorRgba>, out: &mut String) {
         for shape in self.shapes.iter() {
-            if shape.path.is_empty() {
-                continue;
-            }
             let (fill, stroke) = shape.effective_colors(tint);
-            out.push_str("<path d=\"");
-            write_path_data_into(&shape.path, out);
-            out.push('"');
-            match fill {
-                Some(c) => {
-                    out.push_str(" fill=\"");
-                    write_css_color(c, out);
-                    out.push('"');
-                }
-                None => out.push_str(" fill=\"none\""),
-            }
-            if shape.fill_rule == FillRule::EvenOdd {
-                out.push_str(" fill-rule=\"evenodd\"");
-            }
-            if let Some(sc) = stroke
-                && shape.stroke_width.is_finite()
-                && shape.stroke_width > 0.0
-            {
-                out.push_str(" stroke=\"");
-                write_css_color(sc, out);
-                out.push_str("\" stroke-width=\"");
-                write_f32(out, shape.stroke_width);
-                out.push_str("\" stroke-linecap=\"round\" stroke-linejoin=\"round\"");
-            }
-            out.push_str("/>");
+            write_shape_into(
+                shape.path.iter().copied(),
+                fill,
+                stroke,
+                shape.stroke_width,
+                shape.fill_rule,
+                out,
+            );
         }
     }
 
@@ -257,8 +334,7 @@ impl SvgPicture {
         out
     }
 
-    /// Computes uniform `xMidYMid meet` transform `(scale, offset_x, offset_y)` mapping `viewBox`
-    /// coordinates into a target rectangle `(dst_x, dst_y, dst_w, dst_h)`.
+    /// Uniform `xMidYMid meet` transform `(scale, offset_x, offset_y)`; see [`view_box_transform`].
     #[inline]
     pub fn view_box_transform(
         &self,
@@ -267,20 +343,7 @@ impl SvgPicture {
         dst_w: f32,
         dst_h: f32,
     ) -> Option<(f32, f32, f32)> {
-        let (vx, vy, vw, vh) = sanitize_view_box(self.view_box);
-        if !dst_w.is_finite() || !dst_h.is_finite() || dst_w <= 0.0 || dst_h <= 0.0 {
-            return None;
-        }
-        if vw <= 1e-6 || vh <= 1e-6 {
-            return None;
-        }
-        let scale = (dst_w / vw).min(dst_h / vh);
-        if !scale.is_finite() || scale <= 0.0 {
-            return None;
-        }
-        let ox = dst_x + (dst_w - vw * scale) * 0.5 - vx * scale;
-        let oy = dst_y + (dst_h - vh * scale) * 0.5 - vy * scale;
-        Some((scale, ox, oy))
+        view_box_transform(self.view_box, dst_x, dst_y, dst_w, dst_h)
     }
 }
 
@@ -354,50 +417,6 @@ pub(crate) fn sanitize_view_box(vb: (f32, f32, f32, f32)) -> (f32, f32, f32, f32
     let vw = if vb.2.is_finite() && vb.2 > 0.0 { vb.2 } else { 24.0 };
     let vh = if vb.3.is_finite() && vb.3 > 0.0 { vb.3 } else { 24.0 };
     (vx, vy, vw, vh)
-}
-
-#[inline]
-fn hash_opt_color(h: &mut Xxh64Hasher, c: Option<ColorRgba>) {
-    match c {
-        Some(col) => h.update(&[1, col.r, col.g, col.b, col.a]),
-        None => h.update(&[0]),
-    }
-}
-
-#[inline]
-fn hash_points(h: &mut Xxh64Hasher, tag: u8, coords: &[f32]) {
-    h.update(&[tag]);
-    for &c in coords {
-        h.update_f32(c);
-    }
-}
-
-/// Computes a deterministic XXH64 content hash over `view_box` and `shapes`.
-pub fn compute_svg_content_hash(view_box: (f32, f32, f32, f32), shapes: &[VectorShape]) -> u64 {
-    let mut h = Xxh64Hasher::new(0);
-    for v in [view_box.0, view_box.1, view_box.2, view_box.3] {
-        h.update_f32(v);
-    }
-    h.update_u32(shapes.len() as u32);
-    for s in shapes {
-        hash_opt_color(&mut h, s.fill);
-        hash_opt_color(&mut h, s.stroke);
-        h.update_f32(s.stroke_width);
-        h.update(&[s.fill_rule as u8]);
-        h.update_u32(s.path.len() as u32);
-        for &cmd in s.path.iter() {
-            match cmd {
-                VectorPathCmd::MoveTo(x, y) => hash_points(&mut h, 1, &[x, y]),
-                VectorPathCmd::LineTo(x, y) => hash_points(&mut h, 2, &[x, y]),
-                VectorPathCmd::QuadTo(cx, cy, x, y) => hash_points(&mut h, 3, &[cx, cy, x, y]),
-                VectorPathCmd::CubicTo(x1, y1, x2, y2, x, y) => {
-                    hash_points(&mut h, 4, &[x1, y1, x2, y2, x, y]);
-                }
-                VectorPathCmd::Close => h.update(&[5]),
-            }
-        }
-    }
-    h.digest()
 }
 
 #[cfg(test)]

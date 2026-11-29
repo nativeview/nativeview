@@ -4,7 +4,7 @@
 import { Key64 } from '../key64.ts';
 
 export const NVE_{{ m.screaming }}_KIND = new Key64({{ m.kind.lo_hex() }}, {{ m.kind.hi_hex() }});
-export const NVE_{{ m.screaming }}_HEADER_SIZE = 4;
+export const NVE_{{ m.screaming }}_HEADER_SIZE = {{ m.header_bytes }};
 export const NVE_{{ m.screaming }}_{{ m.max_ops_screaming }} = {{ m.max_ops }};
 {%- for lim in m.slice_limits %}
 export const NVE_{{ m.screaming }}_{{ lim.screaming }} = {{ lim.max_len }};
@@ -34,6 +34,9 @@ export const Nve{{ m.name }}Error = {
 export type Nve{{ m.name }}Error = (typeof Nve{{ m.name }}Error)[keyof typeof Nve{{ m.name }}Error];
 
 export interface Nve{{ m.name }}Sink {
+{%- if !m.header.is_empty() %}
+  onHeader({% for f in m.header %}{{ f.camel }}: {{ f.kind.ts_type() }}{% if !loop.last %}, {% endif %}{% endfor %}): void;
+{%- endif %}
 {%- for op in m.ops %}
 {%- if op.has_point_slice() %}
   on{{ op.name }}Start(count: number{% for f in op.scalars %}, {{ f.camel }}: {{ f.kind.ts_type() }}{% endfor %}): void;
@@ -54,6 +57,21 @@ function validate{{ m.name }}View(view: DataView): Nve{{ m.name }}Error | null {
   if (opCount > NVE_{{ m.screaming }}_{{ m.max_ops_screaming }}) {
     return Nve{{ m.name }}Error.OpCountExceedsLimit;
   }
+{%- for f in m.header %}
+{%- if f.kind.is_float() %}
+  {
+    const v = view.getFloat32({{ f.byte_offset }}, true);
+    if (!Number.isFinite(v)) {
+      return Nve{{ m.name }}Error.NonFiniteFloat;
+    }
+{%- if f.kind.is_non_negative() %}
+    if (v < 0) {
+      return Nve{{ m.name }}Error.NegativeFloat;
+    }
+{%- endif %}
+  }
+{%- endif %}
+{%- endfor %}
   let pos = NVE_{{ m.screaming }}_HEADER_SIZE;
   if (total - pos < opCount * 4) {
     return Nve{{ m.name }}Error.Truncated;
@@ -149,6 +167,9 @@ export function streamValidated{{ m.name }}(bytes: Uint8Array, sink: Nve{{ m.nam
 function streamValidated{{ m.name }}View(view: DataView, sink: Nve{{ m.name }}Sink): void {
   const opCount = view.getUint32(0, true);
   let pos = NVE_{{ m.screaming }}_HEADER_SIZE;
+{%- if !m.header.is_empty() %}
+  sink.onHeader({% for f in m.header %}{% if f.kind.is_float() %}view.getFloat32({{ f.byte_offset }}, true){% else %}view.getUint32({{ f.byte_offset }}, true){% endif %}{% if !loop.last %}, {% endif %}{% endfor %});
+{%- endif %}
 {%- if let Some(scope) = m.scope %}
   let scopeDepth = 0;
   let overflowDepth = 0;

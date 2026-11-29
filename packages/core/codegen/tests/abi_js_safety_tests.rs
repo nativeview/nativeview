@@ -13,6 +13,10 @@ const SAMPLE_FLAT_OP_STREAM: FlatOpStreamDesc = FlatOpStreamDesc {
     kind_name: "nve.res.sample_stream",
     max_ops_const_name: "MAX_SAMPLE_OPS",
     max_ops: 65_536,
+    header: &[FlatOpFieldDesc {
+        name: "stamp",
+        ty: FlatOpFieldType::U32,
+    }],
     scope: Some(FlatOpScopeDesc {
         limit_name: "MAX_SAMPLE_DEPTH",
         push_opcode: 3,

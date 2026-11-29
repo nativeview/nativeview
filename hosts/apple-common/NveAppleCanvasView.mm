@@ -213,12 +213,23 @@ DrawListDecodeResult render_draw_list_to_cgcontext(
   } else {
     _drawList.assign(src, src + len);
   }
+  [self nveScheduleRedraw];
+}
+
+- (void)nveScheduleRedraw {
   ++_redrawCount;
 #if TARGET_OS_OSX
   [self setNeedsDisplay:YES];
 #else
   [self setNeedsDisplay];
 #endif
+}
+
+- (void)nvePaintBytes:(const uint8_t *)bytes
+               length:(size_t)length
+              context:(nullable CGContextRef)ctx
+               bounds:(CGRect)bounds {
+  (void)nve::apple::render_draw_list_to_cgcontext(ctx, bounds, std::span<const uint8_t>(bytes, length));
 }
 
 #if TARGET_OS_OSX
@@ -261,8 +272,10 @@ DrawListDecodeResult render_draw_list_to_cgcontext(
 - (void)drawRect:(NSRect)dirtyRect {
   (void)dirtyRect;
   if (_drawList.empty()) return;
-  CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
-  (void)nve::apple::render_draw_list_to_cgcontext(ctx, self.bounds, _drawList);
+  [self nvePaintBytes:_drawList.data()
+               length:_drawList.size()
+              context:NSGraphicsContext.currentContext.CGContext
+               bounds:self.bounds];
 }
 #else
 - (void)_nveCanvasDisplayScaleDidChange {
@@ -302,8 +315,7 @@ DrawListDecodeResult render_draw_list_to_cgcontext(
 - (void)drawRect:(CGRect)rect {
   (void)rect;
   if (_drawList.empty()) return;
-  CGContextRef ctx = UIGraphicsGetCurrentContext();
-  (void)nve::apple::render_draw_list_to_cgcontext(ctx, self.bounds, _drawList);
+  [self nvePaintBytes:_drawList.data() length:_drawList.size() context:UIGraphicsGetCurrentContext() bounds:self.bounds];
 }
 #endif
 

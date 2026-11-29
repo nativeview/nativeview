@@ -24,6 +24,7 @@ pub const DRAW_LIST_CODEC_DESC: FlatOpStreamDesc = FlatOpStreamDesc {
     kind_name: "nve.res.draw_list",
     max_ops_const_name: "MAX_DRAW_OPS",
     max_ops: MAX_DRAW_OPS as u32,
+    header: &[],
     scope: Some(FlatOpScopeDesc {
         limit_name: "MAX_CLIP_DEPTH",
         push_opcode: OP_CLIP_RECT,

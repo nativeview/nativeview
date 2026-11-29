@@ -1,19 +1,23 @@
 //! Standalone vector SVG capability (`packages/modules/svg`).
 //!
 //! Pure-spec root crate with zero backend dependencies: defines [`Svg`] (`#[derive(NveTable)]`),
-//! [`SvgPicture`] (`nve_store::FlatResource`), path parser, and deterministic inline SVG formatter.
+//! [`SvgPicture`] (`nve_store::FlatResource`, wire layout [`SVG_PICTURE_CODEC_DESC`]), path
+//! parser, and deterministic inline SVG formatter.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+mod desc;
 mod flat;
 pub mod path_parser;
 mod picture;
 
+pub use desc::{PAINT_EVEN_ODD, PAINT_FILL, PAINT_STROKE, SVG_PICTURE_CODEC_DESC};
 pub use flat::{
-    SvgPictureView, VectorPathCmdsIter, VectorShapeView, VectorShapesIter,
+    compute_svg_content_hash, SvgPictureView, VectorPathCmdsIter, VectorShapeView,
+    VectorShapesIter,
 };
 pub use picture::{
-    compute_svg_content_hash, parse_svg_path_data, write_path_data_into, FillRule, SvgPicture,
+    parse_svg_path_data, view_box_transform, write_path_data_into, FillRule, SvgPicture,
     VectorPathCmd, VectorShape, MAX_SVG_PATH_COMMANDS, MAX_SVG_PATH_INPUT_BYTES,
 };
 
@@ -36,6 +40,8 @@ pub struct Svg {
 
 pub const MAX_SVG_SHAPES: usize = 4096;
 pub const MAX_SVG_CMDS: usize = 65536;
+/// Upper bound on flat ops (path commands plus one `PaintPath` per shape) in one picture.
+pub const MAX_SVG_OPS: usize = 1 << 20;
 
 #[cfg(test)]
 mod tests {
@@ -44,6 +50,19 @@ mod tests {
     use super::*;
     use nve_store::wire::{WireDecoder, WireEncoder};
     use nve_store::{ChangeSet, FlatResource, NodeId, NodeStore, ValidatedWords};
+
+    #[test]
+    fn codec_desc_matches_flat_resource() {
+        assert_eq!(nve_abi::Key64::of(SVG_PICTURE_CODEC_DESC.kind_name), SvgPicture::KIND);
+        assert_eq!(SVG_PICTURE_CODEC_DESC.max_ops as usize, MAX_SVG_OPS);
+        assert_eq!(SVG_PICTURE_CODEC_DESC.header.len(), 6, "hash lo/hi + viewBox");
+        let names: Vec<_> = SVG_PICTURE_CODEC_DESC.ops.iter().map(|o| (o.name, o.opcode)).collect();
+        assert_eq!(
+            names,
+            [("MoveTo", 1), ("LineTo", 2), ("QuadTo", 3), ("CubicTo", 4), ("Close", 5), ("PaintPath", 6)]
+        );
+        assert_eq!((PAINT_FILL, PAINT_STROKE, PAINT_EVEN_ODD), (1, 2, 4));
+    }
 
     #[test]
     fn svg_table_and_picture_resource_roundtrip() {
@@ -65,7 +84,7 @@ mod tests {
         let got = store.resource::<SvgPicture>(row.picture()).unwrap();
         assert_eq!(got.content_hash(), pic.content_hash);
         assert_eq!(got.view_box(), pic.view_box);
-        assert_eq!(got.shape_count(), 1);
+        assert_eq!(got.shapes().count(), 1);
         assert_eq!(got.to_owned(), pic);
 
         let mut words = Vec::new();
@@ -120,21 +139,26 @@ mod tests {
 
         // Spoofed `content_hash` MUST be rejected (prevents process-global `SvgCache` poisoning).
         let mut spoofed = words.clone();
-        spoofed[0] ^= 1;
+        spoofed[1] ^= 1;
         assert!(!SvgPicture::validate(&spoofed), "spoofed content_hash lo must fail");
         let mut spoofed_hi = words.clone();
-        spoofed_hi[1] ^= 0x8000_0000;
+        spoofed_hi[2] ^= 0x8000_0000;
         assert!(!SvgPicture::validate(&spoofed_hi), "spoofed content_hash hi must fail");
         // Tampered coordinate with stale hash must also fail.
         let mut tampered_coord = words.clone();
-        tampered_coord[2] = 999.0f32.to_bits();
+        tampered_coord[3] = 999.0f32.to_bits();
         assert!(!SvgPicture::validate(&tampered_coord), "tampered viewBox with stale hash must fail");
+        // A wrong op count can never re-frame the same words.
+        for delta in [1u32, u32::MAX] {
+            let mut recount = words.clone();
+            recount[0] = recount[0].wrapping_add(delta);
+            assert!(!SvgPicture::validate(&recount), "op_count {delta:+} must fail");
+        }
 
-        // `update_f32` folds NaN/±Inf to the hash of `0.0`: swapping any zero float for a
-        // non-finite one keeps the stored hash, so validation must reject non-finite words.
+        // Non-finite geometry is rejected even where it would leave the hash plausible.
         let zero = 0.0f32.to_bits();
         let zero_positions: Vec<usize> =
-            (2..words.len()).filter(|&i| words[i] == zero).collect();
+            (3..words.len()).filter(|&i| words[i] == zero).collect();
         assert!(zero_positions.len() >= 3, "fixture has zero viewBox origin + zero stroke width");
         for &i in &zero_positions {
             for poison in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
@@ -198,10 +222,34 @@ mod tests {
             "wire replica must reject SvgPicture with forged content_hash before cache lookup"
         );
 
-        // Bad shape flags and bad command tags rejected.
-        let mut bad_flags = words.clone();
-        bad_flags[7] |= 1 << 5;
-        assert!(!SvgPicture::validate(&bad_flags));
+        // Bad paint flags, paints without their flag, unknown opcodes, and dangling (never
+        // painted) commands are rejected, each with a correctly recomputed hash.
+        let rehash = |mut w: Vec<u32>| {
+            let mut h = nve_abi::Xxh64Hasher::new(0);
+            w[3..].iter().for_each(|&x| h.update_u32(x));
+            let d = h.digest();
+            (w[1], w[2]) = (d as u32, (d >> 32) as u32);
+            w
+        };
+        assert!(SvgPicture::validate(&rehash(words.clone())));
+        // First shape: MoveTo(3) LineTo(3) QuadTo(5) CubicTo(7) Close(1) = 19 words after the header.
+        let paint = 7 + 19;
+        assert_eq!(words[paint], 6, "PaintPath opcode");
+        for (word, value) in [
+            (paint + 1, words[paint + 1] | 1 << 5),
+            (paint + 1, 0),
+            (7, 77),
+            (paint + 4, (-1.0f32).to_bits()),
+        ] {
+            let mut bad = words.clone();
+            bad[word] = value;
+            assert!(!SvgPicture::validate(&rehash(bad)), "word {word} = {value:#x} must fail");
+        }
+        let second_paint = words.len() - 5;
+        assert_eq!(words[second_paint], 6);
+        let mut unpainted = words[..second_paint].to_vec();
+        unpainted[0] -= 1;
+        assert!(!SvgPicture::validate(&rehash(unpainted)), "dangling path must fail");
 
         // Encode-side caps reject MAX_SVG_SHAPES + 1 and MAX_SVG_CMDS + 1 without partial output.
         let dummy_shape = VectorShape::filled(vec![VectorPathCmd::Close], ColorRgba::BLACK);

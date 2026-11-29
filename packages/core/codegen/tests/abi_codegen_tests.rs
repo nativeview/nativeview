@@ -542,6 +542,20 @@ fn flat_op_codec_generation_validates_is_deterministic_and_compiles_cpp20() {
         kind_name: "nve.res.mini_draw",
         max_ops_const_name: "MAX_MINI_OPS",
         max_ops: 1024,
+        header: &[
+            FlatOpFieldDesc {
+                name: "origin_x",
+                ty: FlatOpFieldType::F32(FloatConstraint::Finite),
+            },
+            FlatOpFieldDesc {
+                name: "extent",
+                ty: FlatOpFieldType::F32(FloatConstraint::NonNegative),
+            },
+            FlatOpFieldDesc {
+                name: "tint",
+                ty: FlatOpFieldType::ColorRgba,
+            },
+        ],
         scope: Some(FlatOpScopeDesc {
             limit_name: "MAX_MINI_CLIP",
             push_opcode: 3,
@@ -630,6 +644,41 @@ fn flat_op_codec_generation_validates_is_deterministic_and_compiles_cpp20() {
     bad_dup.ops = &DUP_OPS;
     assert!(generate_flat_op_codec_files(&bad_dup).is_err());
 
+    // Header fields: one-word scalars only, never shadowing the leading `op_count` word.
+    let mut bad_header_slice = STREAM;
+    bad_header_slice.header = &[FlatOpFieldDesc {
+        name: "points",
+        ty: FlatOpFieldType::Point2Slice {
+            max_len: 8,
+            max_const_name: "MAX_HDR_PTS",
+            coord_constraint: FloatConstraint::Finite,
+        },
+    }];
+    assert!(generate_flat_op_codec_files(&bad_header_slice).is_err());
+    let mut bad_header_name = STREAM;
+    bad_header_name.header = &[FlatOpFieldDesc {
+        name: "op_count",
+        ty: FlatOpFieldType::U32,
+    }];
+    assert!(generate_flat_op_codec_files(&bad_header_name).is_err());
+    let mut dup_header = STREAM;
+    const DUP_HEADER: [FlatOpFieldDesc; 2] = [STREAM.header[0], STREAM.header[0]];
+    dup_header.header = &DUP_HEADER;
+    assert!(generate_flat_op_codec_files(&dup_header).is_err());
+    assert!(
+        first[0].content.contains("kHeaderSize = 16u")
+            && first[0].content.contains("visitor.on_header(header)"),
+        "C++ header fields must widen kHeaderSize and reach the visitor first"
+    );
+    for (f, needle) in first[1..].iter().zip([
+        "onHeader(originX: Float, extent: Float, tint: UInt32)",
+        "void onHeader(float originX, float extent, int tint);",
+        "void onHeader(double originX, double extent, int tint);",
+        "onHeader(originX: number, extent: number, tint: number): void;",
+    ]) {
+        assert!(f.content.contains(needle), "{} lacks `{needle}`", f.relative_path);
+    }
+
     let mut bad_scope_pop = STREAM;
     bad_scope_pop.scope = Some(FlatOpScopeDesc {
         limit_name: "MAX_MINI_CLIP",
@@ -672,6 +721,7 @@ fn flat_op_codec_generation_validates_is_deterministic_and_compiles_cpp20() {
             &src,
             "#include \"mini.hpp\"\n\
              struct Sink {\n\
+               void on_header(const nve::generated::mini_draw::Header&) {}\n\
                void on_dot(const nve::generated::mini_draw::DotOp&) {}\n\
                void on_path(const nve::generated::mini_draw::PathOp&) {}\n\
                void on_push(const nve::generated::mini_draw::PushOp&) {}\n\
@@ -717,6 +767,7 @@ fn flat_op_codec_hardening_scoping_opcode_bounds_reserved_ops_no_scope_and_non_n
         kind_name: "nve.res.edge_ops",
         max_ops_const_name: "MAX_EDGE_OPS",
         max_ops: 256,
+        header: &[],
         scope: None,
         ops: &[
             FlatOpDesc {

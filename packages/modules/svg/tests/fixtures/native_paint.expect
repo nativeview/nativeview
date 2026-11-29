@@ -1,0 +1,17 @@
+# Pixels every native nve.svg renderer must produce for native_paint.svgpic drawn into a
+# 100x100 target, untinted. Format: `x y RRGGBBAA` (pixel column, row; 00000000 = untouched).
+# Hosts also check: a 200x100 target shifts every point by +50 in x (xMidYMid meet), and a tint
+# turns every painted pixel into the tint color while untouched pixels stay untouched.
+15 15 FF0000FF
+25 25 00000000
+65 15 00FF00FF
+75 25 00FF00FF
+25 60 0000FFFF
+25 61 0000FFFF
+25 66 00000000
+75 85 FF8000FF
+75 60 00000000
+25 85 FF00FFFF
+25 70 00000000
+50 50 00000000
+50 47 00000000

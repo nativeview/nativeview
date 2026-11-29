@@ -23,6 +23,15 @@ NS_ASSUME_NONNULL_BEGIN
 /// Updates the canvas draw list and schedules a redraw only when the bytes changed.
 - (void)setDrawListBytes:(nullable NSData *)bytes;
 
+/// Schedules one counted redraw of the held bytes (subclasses whose paint state changes).
+- (void)nveScheduleRedraw;
+
+/// Paints the held bytes into `ctx` over `bounds` (`drawRect:`); subclasses replace the format.
+- (void)nvePaintBytes:(const uint8_t *)bytes
+               length:(size_t)length
+              context:(nullable CGContextRef)ctx
+               bounds:(CGRect)bounds;
+
 @end
 
 NS_ASSUME_NONNULL_END

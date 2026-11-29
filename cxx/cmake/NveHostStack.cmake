@@ -2,6 +2,7 @@
 #   nve::host_cxx    header-only scene readers, `HostSession`, `RetainedTree`, `Nve2Writer`
 #   nve::runtime     `libnve_runtime` (`nve_runtime_get_interface`)
 #   nve::canvas_cxx  `nve.canvas` table binding + flat `nve.res.draw_list` codec
+#   nve::svg_cxx     `nve.svg` table binding + `nve.res.svg_picture` native path driver
 # plus, for host test suites, `nve::host_test_support` (`nve/host/testing/scripted_app.hpp`),
 # `nve_add_app_module_fixtures(prefix)` / `nve_use_app_module_fixtures(target prefix)`, and
 # `nve_host_sanitize(<targets>)` (ASan + UBSan when `NVE_HOST_SANITIZE` is on: by default for
@@ -55,4 +56,7 @@ endfunction()
 
 if(NOT TARGET nve_canvas_cxx)
   add_subdirectory("${_nve_stack_root}/packages/modules/canvas/cxx" "${CMAKE_BINARY_DIR}/nve_canvas_cxx")
+endif()
+if(NOT TARGET nve_svg_cxx)
+  add_subdirectory("${_nve_stack_root}/packages/modules/svg/cxx" "${CMAKE_BINARY_DIR}/nve_svg_cxx")
 endif()

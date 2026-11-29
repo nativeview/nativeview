@@ -3110,6 +3110,7 @@ dependencies = [
  "nve-runtime",
  "nve-secure-store",
  "nve-store",
+ "nve-svg",
  "nve-system-env",
  "nve-tables",
  "nve-video",
@@ -3892,6 +3893,7 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "nve-abi",
+ "nve-codec",
  "nve-hash",
  "nve-store",
 ]

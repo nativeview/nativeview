@@ -1,0 +1,132 @@
+//! Canonical `nve-codec` schema descriptor ([`SVG_PICTURE_CODEC_DESC`]) for flat
+//! `nve.res.svg_picture` streams: `nve-cli codegen abi` renders it into the zero-allocation C++,
+//! Swift, Java, Dart, and TypeScript readers every native host draws `nve.svg` with.
+
+use nve_codec::{FlatOpDesc, FlatOpFieldDesc, FlatOpFieldType, FlatOpStreamDesc, FloatConstraint};
+
+use crate::MAX_SVG_OPS;
+
+pub(crate) const OP_MOVE_TO: u32 = 1;
+pub(crate) const OP_LINE_TO: u32 = 2;
+pub(crate) const OP_QUAD_TO: u32 = 3;
+pub(crate) const OP_CUBIC_TO: u32 = 4;
+pub(crate) const OP_CLOSE: u32 = 5;
+pub(crate) const OP_PAINT_PATH: u32 = 6;
+
+/// `PaintPath.flags`: fill the accumulated path with `fill`.
+pub const PAINT_FILL: u32 = 1 << 0;
+/// `PaintPath.flags`: stroke the accumulated path with `stroke` at `stroke_width`.
+pub const PAINT_STROKE: u32 = 1 << 1;
+/// `PaintPath.flags`: fill with the even-odd rule (non-zero otherwise).
+pub const PAINT_EVEN_ODD: u32 = 1 << 2;
+pub(crate) const ALL_PAINT_FLAGS: u32 = PAINT_FILL | PAINT_STROKE | PAINT_EVEN_ODD;
+
+const fn coord(name: &'static str) -> FlatOpFieldDesc {
+    FlatOpFieldDesc {
+        name,
+        ty: FlatOpFieldType::F32(FloatConstraint::Finite),
+    }
+}
+
+/// Canonical descriptor for `nve.res.svg_picture`.
+///
+/// The header carries the picture identity (`content_hash`, XXH64 over every word after it) and
+/// its `viewBox`. Path commands accumulate one path; `PaintPath` paints it (fill and/or stroke per
+/// `flags`) and starts the next one. Every native host replays this stream onto its own vector
+/// path API (CoreGraphics, SwiftUI, android.graphics, Compose, dart:ui, cairo, Qt, Direct2D).
+pub const SVG_PICTURE_CODEC_DESC: FlatOpStreamDesc = FlatOpStreamDesc {
+    name: "SvgPicture",
+    kind_name: "nve.res.svg_picture",
+    max_ops_const_name: "MAX_SVG_OPS",
+    max_ops: MAX_SVG_OPS as u32,
+    header: &[
+        FlatOpFieldDesc {
+            name: "content_hash_lo",
+            ty: FlatOpFieldType::U32,
+        },
+        FlatOpFieldDesc {
+            name: "content_hash_hi",
+            ty: FlatOpFieldType::U32,
+        },
+        coord("view_box_x"),
+        coord("view_box_y"),
+        FlatOpFieldDesc {
+            name: "view_box_width",
+            ty: FlatOpFieldType::F32(FloatConstraint::NonNegative),
+        },
+        FlatOpFieldDesc {
+            name: "view_box_height",
+            ty: FlatOpFieldType::F32(FloatConstraint::NonNegative),
+        },
+    ],
+    scope: None,
+    ops: &[
+        FlatOpDesc {
+            name: "MoveTo",
+            opcode: OP_MOVE_TO,
+            fields: &[coord("x"), coord("y")],
+        },
+        FlatOpDesc {
+            name: "LineTo",
+            opcode: OP_LINE_TO,
+            fields: &[coord("x"), coord("y")],
+        },
+        FlatOpDesc {
+            name: "QuadTo",
+            opcode: OP_QUAD_TO,
+            fields: &[coord("cx"), coord("cy"), coord("x"), coord("y")],
+        },
+        FlatOpDesc {
+            name: "CubicTo",
+            opcode: OP_CUBIC_TO,
+            fields: &[
+                coord("c1x"),
+                coord("c1y"),
+                coord("c2x"),
+                coord("c2y"),
+                coord("x"),
+                coord("y"),
+            ],
+        },
+        FlatOpDesc {
+            name: "Close",
+            opcode: OP_CLOSE,
+            fields: &[],
+        },
+        FlatOpDesc {
+            name: "PaintPath",
+            opcode: OP_PAINT_PATH,
+            fields: &[
+                FlatOpFieldDesc {
+                    name: "flags",
+                    ty: FlatOpFieldType::U32,
+                },
+                FlatOpFieldDesc {
+                    name: "fill",
+                    ty: FlatOpFieldType::ColorRgba,
+                },
+                FlatOpFieldDesc {
+                    name: "stroke",
+                    ty: FlatOpFieldType::ColorRgba,
+                },
+                FlatOpFieldDesc {
+                    name: "stroke_width",
+                    ty: FlatOpFieldType::F32(FloatConstraint::NonNegative),
+                },
+            ],
+        },
+    ],
+};
+
+/// Payload words of `opcode` (excluding the opcode word), `None` when unknown.
+#[inline]
+pub(crate) const fn op_payload_words(opcode: u32) -> Option<usize> {
+    let mut i = 0;
+    while i < SVG_PICTURE_CODEC_DESC.ops.len() {
+        if SVG_PICTURE_CODEC_DESC.ops[i].opcode == opcode {
+            return Some(SVG_PICTURE_CODEC_DESC.ops[i].fixed_words());
+        }
+        i += 1;
+    }
+    None
+}

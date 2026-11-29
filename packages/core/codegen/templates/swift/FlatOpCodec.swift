@@ -56,6 +56,9 @@ public struct Nve{{ m.name }}PointSlice {
 {%- endif %}
 
 public protocol Nve{{ m.name }}Sink {
+{%- if !m.header.is_empty() %}
+    mutating func onHeader({% for f in m.header %}{{ f.camel }}: {{ f.kind.swift_type() }}{% if !loop.last %}, {% endif %}{% endfor %})
+{%- endif %}
 {%- for op in m.ops %}
     mutating func on{{ op.name }}({% for f in op.scalars %}{{ f.camel }}: {{ f.kind.swift_type() }}{% if !loop.last || op.has_point_slice() %}, {% endif %}{% endfor %}{% if let Some(ps) = op.point_slice %}{{ ps.camel }}: Nve{{ m.name }}PointSlice{% endif %})
 {%- endfor %}
@@ -63,7 +66,7 @@ public protocol Nve{{ m.name }}Sink {
 
 public enum Nve{{ m.name }} {
     public static let kind = Key64(lo: {{ m.kind.lo_hex() }}, hi: {{ m.kind.hi_hex() }})
-    public static let headerSize = 4
+    public static let headerSize = {{ m.header_bytes }}
     public static let {{ m.max_ops_camel }}: UInt32 = {{ m.max_ops }}
 {%- for lim in m.slice_limits %}
     public static let {{ lim.camel }}: UInt32 = {{ lim.max_len }}
@@ -85,6 +88,17 @@ public enum Nve{{ m.name }} {
         guard total >= headerSize else { return .truncated }
         let opCountU32 = readU32(bytes, at: 0)
         guard opCountU32 <= {{ m.max_ops_camel }} else { return .opCountExceedsLimit(opCountU32) }
+{%- for f in m.header %}
+{%- if f.kind.is_float() %}
+        do {
+            let v = readF32(bytes, at: {{ f.byte_offset }})
+            guard v.isFinite else { return .nonFiniteFloat }
+{%- if f.kind.is_non_negative() %}
+            guard v >= 0 else { return .negativeFloat }
+{%- endif %}
+        }
+{%- endif %}
+{%- endfor %}
         let opCount = Int(opCountU32)
         var pos = headerSize
         guard total - pos >= opCount * 4 else { return .truncated }
@@ -210,6 +224,9 @@ public enum Nve{{ m.name }} {
     ) {
         let opCount = Int(readU32(bytes, at: 0))
         var pos = headerSize
+{%- if !m.header.is_empty() %}
+        sink.onHeader({% for f in m.header %}{{ f.camel }}: {% if f.kind.is_float() %}readF32(bytes, at: {{ f.byte_offset }}){% else %}readU32(bytes, at: {{ f.byte_offset }}){% endif %}{% if !loop.last %}, {% endif %}{% endfor %})
+{%- endif %}
 {%- if let Some(scope) = m.scope %}
         var scopeDepth: UInt32 = 0
         var overflowDepth: UInt32 = 0

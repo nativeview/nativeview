@@ -149,6 +149,7 @@ COMMON_FLAGS=(
   -Wextra
   -I"$REPO_ROOT/packages/core/host-cxx/include"
   -I"$REPO_ROOT/packages/modules/canvas/cxx/include"
+  -I"$REPO_ROOT/packages/modules/svg/cxx/include"
   -I"$REPO_ROOT/hosts/apple-common"
   -I"$REPO_ROOT/hosts/ios-shell"
 )
@@ -159,6 +160,8 @@ HEADER_DEPS=(
   "$REPO_ROOT"/packages/core/host-cxx/include/nve/host/*.hpp
   "$REPO_ROOT"/packages/modules/canvas/cxx/include/nve/canvas/*.h
   "$REPO_ROOT"/packages/modules/canvas/cxx/include/nve/canvas/*.hpp
+  "$REPO_ROOT"/packages/modules/svg/cxx/include/nve/svg/*.h
+  "$REPO_ROOT"/packages/modules/svg/cxx/include/nve/svg/*.hpp
   "$REPO_ROOT"/hosts/apple-common/*.h
   "$REPO_ROOT"/hosts/apple-common/*.hpp
   "$REPO_ROOT/hosts/ios-shell/RCTNveComponentView.h"

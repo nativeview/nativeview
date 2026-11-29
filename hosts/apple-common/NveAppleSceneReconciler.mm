@@ -1,5 +1,6 @@
 #import "NveAppleSceneReconciler.h"
 #import "NveAppleCanvasView.h"
+#import "NveAppleSvgView.h"
 #import "NveAppleImageDecoder.h"
 #import "NveAppleComponentHost.h"
 #import "NveAppleSceneNodes.h"
@@ -184,6 +185,8 @@ struct AppleView {
   /// Last `nve.canvas` draw-list resource id and generation applied to `NveAppleCanvasView`.
   uint32_t canvas_draw_list = 0u;
   uint32_t canvas_generation = 0u;
+  /// Last `nve.svg` picture resource id applied to `NveAppleSvgView`.
+  uint32_t svg_picture = 0u;
   /// Plugin instance that created `view` (`nullptr` for built-in core/canvas views).
   std::shared_ptr<TablePlugin> plugin;
   /// Queued for one content-size pass in `finish_sync` (scroll views only).
@@ -216,6 +219,8 @@ struct NveAppleAdapter {
   const nve::host::SceneReader *scene = nullptr;
   /// `nve.canvas` module table bound for the duration of the active sync.
   nve::canvas::CanvasTable canvas;
+  /// `nve.svg` module table bound for the duration of the active sync.
+  nve::svg::SvgTable svg;
   /// Registered opt-in table plugins ordered by descending `priority()` (stable by registration).
   std::vector<RegisteredPlugin> plugins;
   uint16_t next_plugin_tag_id = 1u;
@@ -334,6 +339,7 @@ struct NveAppleAdapter {
     ensure_containers();
     scene = &s;
     canvas.bind(s);
+    svg.bind(s);
     for (const auto &entry : plugins) entry.plugin->bind(s);
     if (!incremental) {
       inline_images.clear();  // a new epoch or frame gap: ids may name other bytes now
@@ -422,7 +428,8 @@ struct NveAppleAdapter {
     if (const RegisteredPlugin *p = match_plugin(n.index)) {
       return p->plugin->resource_id(n.index);
     }
-    return canvas.has(n.index) ? canvas.at(n.index).draw_list : 0u;
+    if (canvas.has(n.index)) return canvas.at(n.index).draw_list;
+    return svg.has(n.index) ? svg.at(n.index).picture : 0u;
   }
 
   uint32_t tag(const NodeData &n) noexcept {
@@ -434,7 +441,7 @@ struct NveAppleAdapter {
     // `UITextView` vs `UITextField`, and UIKit realizes selectable non-editable text
     // (`user-select: text | all`) as a read-only `UITextView` vs `UILabel`: toggling any recreates
     // the native view cleanly.
-    const NodeKind kind = nve::apple::node_kind(n, canvas.has(n.index));
+    const NodeKind kind = nve::apple::node_kind(n, module_kind(n));
     const bool selectable_text =
         (kind == NodeKind::Text) &&
         (n.text_style.user_select == NVE_USER_SELECT_TEXT || n.text_style.user_select == NVE_USER_SELECT_ALL);
@@ -446,7 +453,7 @@ struct NveAppleAdapter {
 
   Handle create(const NodeData &n) {
     if (const RegisteredPlugin *p = match_plugin(n.index)) {
-      const NodeView v = nve::apple::node_view(n, nullptr);
+      const NodeView v = nve::apple::node_view(n);
       const TablePluginContext ctx{scene, &n, &v, host, resources, n.id, n.index};
       AppleView h;
       h.view = p->plugin->create_view(ctx) ?: [[NvePlatformView alloc] initWithFrame:CGRectZero];
@@ -456,8 +463,7 @@ struct NveAppleAdapter {
       ids[(__bridge const void *)h.view] = n.id;
       return h;
     }
-    nve::canvas::CanvasData cd{};
-    const NodeView v = nve::apple::node_view(n, canvas_data(n, cd));
+    const NodeView v = nve::apple::node_view(n, module_rows(n));
     AppleView h;
     h.view = [views nveCreateNativeViewForNode:v] ?: [[NvePlatformView alloc] initWithFrame:CGRectZero];
     h.kind = v.kind;
@@ -468,7 +474,7 @@ struct NveAppleAdapter {
 
   void update(Handle &h, const NodeData &n) {
     if (h.plugin != nullptr) {
-      const NodeView v = nve::apple::node_view(n, nullptr);
+      const NodeView v = nve::apple::node_view(n);
 #if TARGET_OS_OSX
       h.view.wantsLayer = YES;
 #endif
@@ -484,8 +490,7 @@ struct NveAppleAdapter {
       if (restacked && h.view.superview != nil) [restack addObject:h.view.superview];
       return;
     }
-    nve::canvas::CanvasData cd{};
-    const NodeView v = nve::apple::node_view(n, canvas_data(n, cd));
+    const NodeView v = nve::apple::node_view(n, module_rows(n));
     if (v.image_resource == 0u) {
       h.image = nil;
       h.image_request_seq += 1u;
@@ -507,7 +512,17 @@ struct NveAppleAdapter {
       }
     }
     [views nveUpdateNativeView:h.view forNode:v image:h.image];
-    if ([h.view isKindOfClass:[NveAppleCanvasView class]]) {
+    if ([h.view isKindOfClass:[NveAppleSvgView class]]) {
+      NveAppleSvgView *svgView = (NveAppleSvgView *)h.view;
+      [svgView setTintRgba:v.svg_tint.value_or(0u) hasTint:v.svg_tint.has_value()];
+      if (v.svg_picture == 0u) {
+        [svgView setDrawListBytes:nil];
+        h.svg_picture = 0u;
+      } else if (!tree->resource_unchanged(*scene, v.svg_picture, h.svg_picture) || !svgView.hasDrawList) {
+        [svgView setDrawListBytes:resources ? resources(v.svg_picture, nve::svg::kSvgPictureKind.value) : nil];
+        h.svg_picture = v.svg_picture;
+      }
+    } else if ([h.view isKindOfClass:[NveAppleCanvasView class]]) {
       NveAppleCanvasView *canvasView = (NveAppleCanvasView *)h.view;
       if (v.canvas_draw_list == 0u) {
         [canvasView setDrawListBytes:nil];
@@ -679,10 +694,16 @@ struct NveAppleAdapter {
     return nullptr;
   }
 
-  const nve::canvas::CanvasData *canvas_data(const NodeData &n, nve::canvas::CanvasData &storage) const noexcept {
-    if (!canvas.has(n.index)) return nullptr;
-    storage = canvas.at(n.index);
-    return &storage;
+  nve::apple::ModuleRows module_rows(const NodeData &n) const noexcept {
+    nve::apple::ModuleRows rows;
+    if (canvas.has(n.index)) rows.canvas = canvas.at(n.index);
+    if (svg.has(n.index)) rows.svg = svg.at(n.index);
+    return rows;
+  }
+
+  NodeKind module_kind(const NodeData &n) const noexcept {
+    if (canvas.has(n.index)) return NodeKind::Canvas;
+    return svg.has(n.index) ? NodeKind::Svg : NodeKind::Container;
   }
 
   static CGFloat backing_scale_for(NvePlatformView *view) {

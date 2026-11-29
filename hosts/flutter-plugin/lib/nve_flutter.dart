@@ -31,6 +31,7 @@ export 'src/nve_direct_os_modules.dart';
 export 'src/nve_paired_surface.dart';
 export 'src/scene_image_cache.dart';
 export 'src/scene_painter.dart';
+export 'src/svg_picture_painter.dart';
 export 'src/scene_resources.dart';
 export 'src/scene_style.dart';
 export 'src/scene_tree.dart';

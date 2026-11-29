@@ -41,20 +41,20 @@ static uint8_t line_height_unit_from_length(uint8_t unit) noexcept {
   return NVE_LINE_HEIGHT_AUTO;
 }
 
-NodeKind node_kind(const NodeData &n, bool has_canvas) noexcept {
+NodeKind node_kind(const NodeData &n, NodeKind module_kind) noexcept {
   switch (n.kind) {
     case nve::host::NodeKind::TextInput: return NodeKind::TextInput;
     case nve::host::NodeKind::Image: return NodeKind::Image;
     case nve::host::NodeKind::Scroll: return NodeKind::Scroll;
     case nve::host::NodeKind::Text: return NodeKind::Text;
     case nve::host::NodeKind::View:
-      return has_canvas ? NodeKind::Canvas : NodeKind::Container;
+      return module_kind;
     case nve::host::NodeKind::Link: return n.paragraph.has_value() ? NodeKind::Text : NodeKind::Container;
   }
   return NodeKind::Container;
 }
 
-NodeView node_view(const NodeData &n, const nve::canvas::CanvasData *canvas) {
+NodeView node_view(const NodeData &n, const ModuleRows &modules) {
   NodeView v;
   v.node_id = n.id;
   v.frame = CGRectMake(n.rect.x, n.rect.y, n.rect.width, n.rect.height);
@@ -132,10 +132,14 @@ NodeView node_view(const NodeData &n, const nve::canvas::CanvasData *canvas) {
       a.label = v.text;
       break;
     case nve::host::NodeKind::View:
-      if (canvas != nullptr) {
+      if (modules.canvas) {
         v.kind = NodeKind::Canvas;
-        v.canvas_draw_list = canvas->draw_list;
-        v.canvas_generation = canvas->generation;
+        v.canvas_draw_list = modules.canvas->draw_list;
+        v.canvas_generation = modules.canvas->generation;
+      } else if (modules.svg) {
+        v.kind = NodeKind::Svg;
+        v.svg_picture = modules.svg->picture;
+        v.svg_tint = modules.svg->tint;
       }
       break;
     case nve::host::NodeKind::Link:

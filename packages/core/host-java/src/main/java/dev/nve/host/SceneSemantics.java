@@ -15,7 +15,7 @@ public final class SceneSemantics {
     public static final int ROOT_INDEX = 1;
 
     /** How a node is realized, from the tables it carries (first match wins). */
-    public enum Kind { CONTAINER, TEXT, INPUT, IMAGE, CANVAS, SCROLL }
+    public enum Kind { CONTAINER, TEXT, INPUT, IMAGE, CANVAS, SVG, SCROLL }
 
     /** The frame's standard tables ({@code null} when not published), re-bound per frame. */
     public static final class Tables {
@@ -26,6 +26,7 @@ public final class SceneSemantics {
         public TableReader input;
         public TableReader image;
         public TableReader canvas;
+        public TableReader svg;
         public TableReader scroll;
         public TableReader interaction;
         public TableReader accessibility;
@@ -40,6 +41,7 @@ public final class SceneSemantics {
             input = s.findTable(NveTables.TextInput.KEY);
             image = s.findTable(NveTables.Image.KEY);
             canvas = s.findTable(NveModuleTables.Canvas.KEY);
+            svg = s.findTable(NveModuleTables.Svg.KEY);
             scroll = s.findTable(NveTables.Scroll.KEY);
             interaction = s.findTable(NveTables.Interaction.KEY);
             accessibility = s.findTable(NveTables.Accessibility.KEY);
@@ -80,6 +82,7 @@ public final class SceneSemantics {
         if (s.rowOf(t.input, index) >= 0) return Kind.INPUT;
         if (s.rowOf(t.image, index) >= 0) return Kind.IMAGE;
         if (s.rowOf(t.canvas, index) >= 0) return Kind.CANVAS;
+        if (s.rowOf(t.svg, index) >= 0) return Kind.SVG;
         if (s.rowOf(t.scroll, index) >= 0) return Kind.SCROLL;
         if (s.paragraphSlot(index) >= 0) return Kind.TEXT;
         if (s.rowOf(t.text, index) >= 0 && s.childCount(index) == 0) return Kind.TEXT;

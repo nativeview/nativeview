@@ -1,0 +1,186 @@
+// `nve.svg` for C++ view hosts: the generated table binding, the `nve.res.svg_picture` kind, and
+// one driver that replays a picture onto a host's native vector path API (CoreGraphics, cairo,
+// Qt, Direct2D). It mirrors `nve_svg::view_box_transform` and `VectorShape::effective_colors`
+// exactly, so every host paints the same picture the same way.
+#pragma once
+
+#include <cmath>
+#include <cstdint>
+#include <optional>
+#include <span>
+
+#include <nve/generated/nve_svg_picture.generated.hpp>
+#include <nve/host/bound_table.hpp>
+#include <nve/host/xxh64.hpp>
+
+#include "nve_svg_tables.generated.h"
+
+namespace nve::svg {
+
+namespace picture = generated::svg_picture;
+using SvgColor = picture::ColorRgba;
+
+/// `<SvgPicture as FlatResource>::KIND`.
+inline constexpr host::Key64 kSvgPictureKind = host::Key64::of("nve.res.svg_picture");
+static_assert(kSvgPictureKind.value == picture::kKind);
+
+/// `PaintPath.flags` bits (`nve_svg::PAINT_*`).
+inline constexpr uint32_t kPaintFill = 1u << 0u;
+inline constexpr uint32_t kPaintStroke = 1u << 1u;
+inline constexpr uint32_t kPaintEvenOdd = 1u << 2u;
+
+struct SvgData {
+  uint32_t picture = 0u;                // `ResourceId`, 0 = nothing drawn
+  std::optional<uint32_t> tint;         // packed RGBA replacing every painted color
+  friend bool operator==(const SvgData&, const SvgData&) = default;
+};
+
+/// `nve.svg` bound to one acquired scene (absent until an app publishes an svg node).
+class SvgTable {
+ public:
+  void bind(const host::SceneReader& scene) { table_.bind(scene, NVE_TABLE_SVG_DESC); }
+  [[nodiscard]] bool has(uint32_t index) const noexcept { return table_.has(index); }
+  [[nodiscard]] SvgData at(uint32_t index) const noexcept {
+    const host::RowRef r = table_.at(index);
+    const std::optional<host::Rgba> tint = r.opt_color(NVE_TABLE_SVG_TINT);
+    return SvgData{r.bits(NVE_TABLE_SVG_PICTURE), tint ? std::optional<uint32_t>(tint->packed) : std::nullopt};
+  }
+
+ private:
+  host::BoundTable table_;
+};
+
+/// Uniform map from `viewBox` space to the target: `x' = scale * x + tx`, `y' = scale * y + ty`.
+struct Transform {
+  float scale = 1.0f;
+  float tx = 0.0f;
+  float ty = 0.0f;
+};
+
+/// `nve_svg::view_box_transform` (uniform `xMidYMid meet`) into `(0, 0, dst_w, dst_h)`; `nullopt`
+/// when nothing can be drawn.
+[[nodiscard]] inline std::optional<Transform> view_box_transform(const picture::Header& h, float dst_w,
+                                                                 float dst_h) noexcept {
+  const float vx = std::isfinite(h.view_box_x) ? h.view_box_x : 0.0f;
+  const float vy = std::isfinite(h.view_box_y) ? h.view_box_y : 0.0f;
+  const float vw = std::isfinite(h.view_box_width) && h.view_box_width > 0.0f ? h.view_box_width : 24.0f;
+  const float vh = std::isfinite(h.view_box_height) && h.view_box_height > 0.0f ? h.view_box_height : 24.0f;
+  if (!std::isfinite(dst_w) || !std::isfinite(dst_h) || dst_w <= 0.0f || dst_h <= 0.0f) return std::nullopt;
+  if (vw <= 1e-6f || vh <= 1e-6f) return std::nullopt;
+  const float scale = std::fmin(dst_w / vw, dst_h / vh);
+  if (!std::isfinite(scale) || scale <= 0.0f) return std::nullopt;
+  const float ox = (dst_w - vw * scale) * 0.5f - vx * scale;
+  const float oy = (dst_h - vh * scale) * 0.5f - vy * scale;
+  return Transform{scale, ox, oy};
+}
+
+/// One shape's paints after `VectorShape::effective_colors`: a tint recolors the paints a shape
+/// has and never adds one. Strokes use round caps and joins (SVG `stroke-linecap="round"`).
+struct Paint {
+  std::optional<SvgColor> fill;
+  std::optional<SvgColor> stroke;
+  float stroke_width = 0.0f;
+  bool even_odd = false;
+};
+
+[[nodiscard]] constexpr Paint effective_paint(const picture::PaintPathOp& op, std::optional<uint32_t> tint) noexcept {
+  const auto pick = [&](uint32_t flag, SvgColor own) -> std::optional<SvgColor> {
+    if ((op.flags & flag) == 0u) return std::nullopt;
+    return tint ? SvgColor::from_u32(*tint) : own;
+  };
+  const bool strokes = op.stroke_width > 0.0f;
+  return Paint{pick(kPaintFill, op.fill), strokes ? pick(kPaintStroke, op.stroke) : std::nullopt,
+               op.stroke_width, (op.flags & kPaintEvenOdd) != 0u};
+}
+
+/// Replays a validated picture onto `backend`, which implements
+/// `move_to(x, y)`, `line_to(x, y)`, `quad_to(cx, cy, x, y)`, `cubic_to(c1x, c1y, c2x, c2y, x, y)`,
+/// `close()` (all in `viewBox` space, accumulating one path) and `paint(const Paint&)`, which
+/// fills (fill rule `even_odd`) then strokes the accumulated path and starts a new one. `paint` is
+/// only called for non-empty paths with at least one visible paint; `reset()` drops a path that
+/// paints nothing.
+///
+/// Every segment reaches the backend inside an open figure: a segment without a current figure
+/// (path start, or after `close()`) first gets `move_to` at the current point, as SVG and Skia
+/// define it, so figure-based APIs (Direct2D `BeginFigure`, cairo's current point) need no
+/// bookkeeping of their own.
+template <class Backend>
+struct PictureVisitor {
+  Backend& backend;
+  std::optional<uint32_t> tint;
+  bool has_path = false;
+  bool open = false;
+  float start_x = 0.0f, start_y = 0.0f, cur_x = 0.0f, cur_y = 0.0f;
+
+  void ensure_open() {
+    has_path = true;
+    if (open) return;
+    open = true;
+    start_x = cur_x;
+    start_y = cur_y;
+    backend.move_to(cur_x, cur_y);
+  }
+  void moved(float x, float y) {
+    cur_x = x;
+    cur_y = y;
+  }
+
+  void on_header(const picture::Header&) noexcept {}
+  void on_move_to(const picture::MoveToOp& op) {
+    has_path = open = true;
+    start_x = cur_x = op.x;
+    start_y = cur_y = op.y;
+    backend.move_to(op.x, op.y);
+  }
+  void on_line_to(const picture::LineToOp& op) {
+    ensure_open();
+    backend.line_to(op.x, op.y);
+    moved(op.x, op.y);
+  }
+  void on_quad_to(const picture::QuadToOp& op) {
+    ensure_open();
+    backend.quad_to(op.cx, op.cy, op.x, op.y);
+    moved(op.x, op.y);
+  }
+  void on_cubic_to(const picture::CubicToOp& op) {
+    ensure_open();
+    backend.cubic_to(op.c1x, op.c1y, op.c2x, op.c2y, op.x, op.y);
+    moved(op.x, op.y);
+  }
+  void on_close(const picture::CloseOp&) {
+    if (!open) return;
+    backend.close();
+    open = false;
+    moved(start_x, start_y);
+  }
+  void on_paint_path(const picture::PaintPathOp& op) {
+    if (!has_path) return;
+    has_path = open = false;
+    moved(0.0f, 0.0f);
+    const Paint p = effective_paint(op, tint);
+    if (p.fill || p.stroke) {
+      backend.paint(p);
+    } else {
+      backend.reset();
+    }
+  }
+};
+
+/// Validates `bytes`, resolves the target transform and replays every shape onto `backend`
+/// (after `backend.transform(const Transform&)`). Returns `false` (no backend calls) for empty,
+/// malformed, or undrawable pictures.
+template <class Backend>
+bool draw_picture(std::span<const uint8_t> bytes, float dst_w, float dst_h, std::optional<uint32_t> tint,
+                  Backend& backend) {
+  if (!picture::validate(bytes).ok()) return false;
+  picture::Header header{};
+  (void)picture::decode_header(bytes, header);
+  const std::optional<Transform> t = view_box_transform(header, dst_w, dst_h);
+  if (!t) return false;
+  backend.transform(*t);
+  PictureVisitor<Backend> visitor{backend, tint};
+  picture::stream_validated(bytes, visitor);
+  return true;
+}
+
+}  // namespace nve::svg

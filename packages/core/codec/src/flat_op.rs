@@ -2,14 +2,16 @@
 //!
 //! A flat word-op stream uses the little-endian wire layout:
 //! ```text
-//! [op_count: u32]
+//! [op_count: u32] [header_field_0] [header_field_1] ...
 //!   for _ in 0..op_count:
 //!     [opcode: u32] [field_0 ...] [field_1 ...] ...
 //! ```
 //! Each scalar field occupies one little-endian 32-bit word (`u32`, `ColorRgba` packed as
 //! `r | (g << 8) | (b << 16) | (a << 24)`, or IEEE-754 `f32`). Variable-length
 //! [`FlatOpFieldType::Point2Slice`] fields encode `[count: u32, (x: f32, y: f32) * count]` and
-//! must appear as the final field of their operation.
+//! must appear as the final field of their operation. Optional fixed [`FlatOpStreamDesc::header`]
+//! scalar fields (e.g. a picture `viewBox`) follow `op_count` and reach every generated sink once,
+//! through `onHeader`, before the first operation.
 
 /// Validation predicate enforced on decoded IEEE-754 `f32` words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -128,6 +130,9 @@ pub struct FlatOpStreamDesc {
     pub max_ops_const_name: &'static str,
     /// Strict upper bound on operations per stream.
     pub max_ops: u32,
+    /// Fixed scalar fields (no [`FlatOpFieldType::Point2Slice`]) following `op_count`, delivered to
+    /// sinks once before the first operation (empty for plain op streams).
+    pub header: &'static [FlatOpFieldDesc],
     /// Optional balanced push/pop scope pair.
     pub scope: Option<FlatOpScopeDesc>,
     /// All valid operation variants in canonical wire order.

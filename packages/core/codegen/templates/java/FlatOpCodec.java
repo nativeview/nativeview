@@ -15,7 +15,7 @@ public final class Nve{{ m.name }} {
     private Nve{{ m.name }}() {}
 
     public static final Key64 KIND = Key64.fromHalves({{ m.kind.lo_hex() }}, {{ m.kind.hi_hex() }});
-    public static final int HEADER_SIZE = 4;
+    public static final int HEADER_SIZE = {{ m.header_bytes }};
     public static final int {{ m.max_ops_screaming }} = {{ m.max_ops }};
 {%- for lim in m.slice_limits %}
     public static final int {{ lim.screaming }} = {{ lim.max_len }};
@@ -38,6 +38,10 @@ public final class Nve{{ m.name }} {
     }
 
     public interface Sink {
+{%- if !m.header.is_empty() %}
+        void onHeader({% for f in m.header %}{{ f.kind.java_type() }} {{ f.camel }}{% if !loop.last %}, {% endif %}{% endfor %});
+
+{%- endif %}
 {%- for op in m.ops %}
 {%- if op.has_point_slice() %}
         void on{{ op.name }}Start(int count{% for f in op.scalars %}, {{ f.kind.java_type() }} {{ f.camel }}{% endfor %});
@@ -63,6 +67,15 @@ public final class Nve{{ m.name }} {
         if (!inBounds(buf, offset, length) || length < HEADER_SIZE) return Error.TRUNCATED;
         final long opCount = u32(buf, offset);
         if (opCount > {{ m.max_ops_screaming }}) return Error.OP_COUNT_EXCEEDS_LIMIT;
+{%- for f in m.header %}
+{%- if f.kind.is_float() %}
+        final float _h_{{ f.camel }} = f32(buf, offset + {{ f.byte_offset }});
+        if (!Float.isFinite(_h_{{ f.camel }})) return Error.NON_FINITE_FLOAT;
+{%- if f.kind.is_non_negative() %}
+        if (_h_{{ f.camel }} < 0.0f) return Error.NEGATIVE_FLOAT;
+{%- endif %}
+{%- endif %}
+{%- endfor %}
         final int end = offset + length;
         int pos = offset + HEADER_SIZE;
         if (end - pos < opCount * 4L) return Error.TRUNCATED;
@@ -121,6 +134,9 @@ public final class Nve{{ m.name }} {
     public static void streamValidated(ByteBuffer buf, int offset, Sink sink) {
         final int opCount = (int) u32(buf, offset);
         int pos = offset + HEADER_SIZE;
+{%- if !m.header.is_empty() %}
+        sink.onHeader({% for f in m.header %}{% if f.kind.is_float() %}f32(buf, offset + {{ f.byte_offset }}){% else %}i32(buf, offset + {{ f.byte_offset }}){% endif %}{% if !loop.last %}, {% endif %}{% endfor %});
+{%- endif %}
 {%- if let Some(scope) = m.scope %}
         int scopeDepth = 0;
         int overflowDepth = 0;

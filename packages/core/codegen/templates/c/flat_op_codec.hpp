@@ -13,7 +13,7 @@ namespace nve::generated::{{ m.snake }} {
 inline constexpr uint64_t kKind = UINT64_C({{ m.kind.hex() }});
 inline constexpr uint32_t kKindLo = {{ m.kind.lo_hex() }}u;
 inline constexpr uint32_t kKindHi = {{ m.kind.hi_hex() }}u;
-inline constexpr size_t kHeaderSize = 4u;
+inline constexpr size_t kHeaderSize = {{ m.header_bytes }}u;
 inline constexpr size_t k{{ m.max_ops_pascal }} = {{ m.max_ops }}u;
 {%- for lim in m.slice_limits %}
 inline constexpr size_t k{{ lim.pascal }} = {{ lim.max_len }}u;
@@ -168,6 +168,9 @@ enum class Error : uint8_t {
 
 struct Header {
   uint32_t op_count{0};
+{%- for f in m.header %}
+  {{ f.kind.cxx_type() }} {{ f.name }}{{ "{" }}{{ f.kind.cxx_default() }}{{ "}" }};
+{%- endfor %}
 };
 
 struct DecodeResult {
@@ -192,6 +195,23 @@ inline Error decode_header(std::span<const uint8_t> bytes, Header& out_header) n
     return Error::OpCountExceedsLimit;
   }
   out_header.op_count = op_count;
+{%- for f in m.header %}
+{%- if f.kind.is_float() %}
+  out_header.{{ f.name }} = detail::read_le_f32_unaligned(bytes.data() + {{ f.byte_offset }}u);
+  if (!std::isfinite(out_header.{{ f.name }})) {
+    return Error::NonFiniteFloat;
+  }
+{%- if f.kind.is_non_negative() %}
+  if (out_header.{{ f.name }} < 0.0f) {
+    return Error::NegativeFloat;
+  }
+{%- endif %}
+{%- else if f.kind.is_color() %}
+  out_header.{{ f.name }} = ColorRgba::from_u32(detail::read_le_u32_unaligned(bytes.data() + {{ f.byte_offset }}u));
+{%- else %}
+  out_header.{{ f.name }} = detail::read_le_u32_unaligned(bytes.data() + {{ f.byte_offset }}u);
+{%- endif %}
+{%- endfor %}
   return Error::Ok;
 }
 
@@ -287,6 +307,13 @@ inline uint32_t stream_validated(std::span<const uint8_t> bytes, Visitor&& visit
   const uint8_t* const data = bytes.data();
   const uint32_t op_count = detail::read_le_u32_unaligned(data);
   size_t pos = kHeaderSize;
+{%- if !m.header.is_empty() %}
+  {
+    Header header{};
+    (void)decode_header(bytes, header);
+    visitor.on_header(header);
+  }
+{%- endif %}
 {%- if let Some(scope) = m.scope %}
 
   struct ScopeGuard {

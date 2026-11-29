@@ -43,7 +43,7 @@ public struct NveTextInputDescriptor: Identifiable, Equatable, Sendable {
 public final class NveSceneStore: ObservableObject {
     /// Font size from which an un-annotated leaf text is announced as a heading.
     public static let inferredHeadingFontSize: CGFloat = 20
-    /// Bounded cache ceiling for decoded `imageSources` and `drawLists` (matching `NveAppleSceneReconciler`).
+    /// Bounded cache ceiling for decoded `imageSources` and `flatResources` (matching `NveAppleSceneReconciler`).
     internal static let maxCachedResources = 256
 
     @Published public private(set) var frameId: UInt64 = 0
@@ -58,8 +58,9 @@ public final class NveSceneStore: ObservableObject {
     /// Decoded `ImageSrc` per resource id, valid while the id's bytes are (see `sync()`).
     private var imageSources: [UInt32: CachedImageSource] = [:]
     /// Cached flat `nve.res.draw_list` bytes per resource id, invalidated alongside `imageSources`.
-    private var drawLists: [UInt32: [UInt8]] = [:]
-    internal var cachedDrawListCount: Int { drawLists.count }
+    /// Flat module resources (`nve.res.draw_list`, `nve.res.svg_picture`) by id, with their kind.
+    private var flatResources: [UInt32: (kind: Key64, bytes: [UInt8])] = [:]
+    internal var cachedFlatResourceCount: Int { flatResources.count }
     private var resourcesEpoch: UInt32 = 0
     /// Frame the resource caches are valid for (`nil`: none synced yet).
     private var resourcesFrame: UInt64?
@@ -96,11 +97,11 @@ public final class NveSceneStore: ObservableObject {
             } else if sameEpoch, let last = resourcesFrame, scene.frameId == last &+ 1 {
                 for id in scene.dirtyResources {
                     imageSources.removeValue(forKey: id)
-                    drawLists.removeValue(forKey: id)
+                    flatResources.removeValue(forKey: id)
                 }
             } else {
                 imageSources.removeAll(keepingCapacity: true)
-                drawLists.removeAll(keepingCapacity: true)
+                flatResources.removeAll(keepingCapacity: true)
             }
             resourcesEpoch = scene.sceneEpoch
             resourcesFrame = scene.frameId
@@ -237,12 +238,21 @@ public final class NveSceneStore: ObservableObject {
 
     /// Flat `nve.res.draw_list` bytes for an `nve.canvas` resource (strictly kind-checked and cached).
     public func drawList(resource id: UInt32, in scene: NveScene? = nil) -> [UInt8]? {
-        if let cached = drawLists[id] { return cached }
-        guard let res = fetchResource(id, in: scene), res.kind == NveDrawList.kind, !res.bytes.isEmpty else {
+        flatResource(id, kind: NveDrawList.kind, in: scene)
+    }
+
+    /// Flat `nve.res.svg_picture` bytes for an `nve.svg` resource (strictly kind-checked and cached).
+    public func svgPicture(resource id: UInt32, in scene: NveScene? = nil) -> [UInt8]? {
+        flatResource(id, kind: NveSvgPicture.kind, in: scene)
+    }
+
+    private func flatResource(_ id: UInt32, kind: Key64, in scene: NveScene?) -> [UInt8]? {
+        if let cached = flatResources[id] { return cached.kind == kind ? cached.bytes : nil }
+        guard let res = fetchResource(id, in: scene), res.kind == kind, !res.bytes.isEmpty else {
             return nil
         }
-        if drawLists.count >= Self.maxCachedResources { drawLists.removeAll(keepingCapacity: true) }
-        drawLists[id] = res.bytes
+        if flatResources.count >= Self.maxCachedResources { flatResources.removeAll(keepingCapacity: true) }
+        flatResources[id] = res
         return res.bytes
     }
 

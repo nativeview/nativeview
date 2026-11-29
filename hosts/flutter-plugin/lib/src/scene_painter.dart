@@ -11,6 +11,7 @@ import 'package:flutter/painting.dart';
 import 'package:nve_host/nve_host.dart';
 
 import 'draw_list_painter.dart';
+import 'svg_picture_painter.dart';
 import 'scene_image_cache.dart';
 import 'scene_resources.dart';
 import 'scene_style.dart';
@@ -52,11 +53,34 @@ final class NveCanvasTablePainter implements NveTablePainter {
   }
 }
 
+/// `nve.svg` (`packages/modules/svg`): `picture: Res<SvgPicture>` (flat `nve.res.svg_picture`) and
+/// `tint: Option<Rgba>`, painted through `dart:ui` paths by [NveSvgPicturePainter].
+final class NveSvgTablePainter implements NveTablePainter {
+  NveSvgTablePainter([NveSvgPicturePainter? painter]) : _painter = painter ?? NveSvgPicturePainter();
+
+  static final Key64 key = constId('nve.svg');
+  static final FieldSpec picture = FieldSpec(0, FieldKind.resource);
+  static final FieldSpec tint = FieldSpec(1, FieldKind.color, bits: 1, opt: OptEncoding.wideBit, valWord: 2);
+
+  final NveSvgPicturePainter _painter;
+
+  @override
+  Key64 get tableKey => key;
+
+  @override
+  void paint(NvePaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
+    final bytes = ctx.resources?.payload(table.resource(row, picture), expectedKind: svgPictureResourceKind);
+    if (bytes != null && bytes.isNotEmpty) {
+      _painter.paint(ctx.canvas, rect, bytes, tint: table.optColor(row, tint)?.packed);
+    }
+  }
+}
+
 /// Retained-free scene painter; keeps only a per-paint text layout cache and the image cache.
 final class NveScenePainter {
   NveScenePainter({NveSceneImageCache? imageCache, List<NveTablePainter>? tablePainters})
       : imageCache = imageCache ?? NveSceneImageCache(),
-        tablePainters = tablePainters ?? <NveTablePainter>[NveCanvasTablePainter()];
+        tablePainters = tablePainters ?? <NveTablePainter>[NveCanvasTablePainter(), NveSvgTablePainter()];
 
   static const int _placeholderColor = 0xB4B8A394; // rgba(148, 163, 184, 180)
   static const Color _backdropScrimColor = Color(0x8C0F172A); // rgba(15, 23, 42, 0.55)

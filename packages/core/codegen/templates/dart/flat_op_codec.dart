@@ -19,6 +19,9 @@ enum Nve{{ m.name }}Error {
 
 /// Callback sink driven by `Nve{{ m.name }}.decode` / `Nve{{ m.name }}.streamValidated`.
 abstract interface class Nve{{ m.name }}Sink {
+{%- if !m.header.is_empty() %}
+  void onHeader({% for f in m.header %}{{ f.kind.dart_type() }} {{ f.camel }}{% if !loop.last %}, {% endif %}{% endfor %});
+{%- endif %}
 {%- for op in m.ops %}
 {%- if op.has_point_slice() %}
   void on{{ op.name }}Start(int count{% for f in op.scalars %}, {{ f.kind.dart_type() }} {{ f.camel }}{% endfor %});
@@ -33,7 +36,7 @@ abstract interface class Nve{{ m.name }}Sink {
 /// Validator and streaming decoder for `{{ m.kind_name }}` flat word-op streams.
 abstract final class Nve{{ m.name }} {
   static const Key64 kind = Key64({{ m.kind.lo_hex() }}, {{ m.kind.hi_hex() }});
-  static const int headerSize = 4;
+  static const int headerSize = {{ m.header_bytes }};
   static const int {{ m.max_ops_camel }} = {{ m.max_ops }};
 {%- for lim in m.slice_limits %}
   static const int {{ lim.camel }} = {{ lim.max_len }};
@@ -71,6 +74,21 @@ abstract final class Nve{{ m.name }} {
     if (count > {{ m.max_ops_camel }}) {
       return Nve{{ m.name }}Error.opCountExceedsLimit;
     }
+{%- for f in m.header %}
+{%- if f.kind.is_float() %}
+    {
+      final double v = data.getFloat32({{ f.byte_offset }}, Endian.little);
+      if (!v.isFinite) {
+        return Nve{{ m.name }}Error.nonFiniteFloat;
+      }
+{%- if f.kind.is_non_negative() %}
+      if (v < 0.0) {
+        return Nve{{ m.name }}Error.negativeFloat;
+      }
+{%- endif %}
+    }
+{%- endif %}
+{%- endfor %}
     int pos = headerSize;
     if (total - pos < count * 4) {
       return Nve{{ m.name }}Error.truncated;
@@ -163,6 +181,9 @@ abstract final class Nve{{ m.name }} {
   static void streamValidatedView(ByteData data, Nve{{ m.name }}Sink sink) {
     final int count = data.getUint32(0, Endian.little);
     int pos = headerSize;
+{%- if !m.header.is_empty() %}
+    sink.onHeader({% for f in m.header %}{% if f.kind.is_float() %}data.getFloat32({{ f.byte_offset }}, Endian.little){% else %}data.getUint32({{ f.byte_offset }}, Endian.little){% endif %}{% if !loop.last %}, {% endif %}{% endfor %});
+{%- endif %}
 {%- if let Some(scope) = m.scope %}
     int scopeDepth = 0;
     int overflowDepth = 0;

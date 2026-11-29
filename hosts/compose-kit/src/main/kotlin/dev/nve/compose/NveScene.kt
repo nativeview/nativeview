@@ -13,6 +13,7 @@ import dev.nve.host.ImageSource
 import dev.nve.host.Key64
 import dev.nve.host.SceneReader
 import dev.nve.host.SceneSemantics
+import dev.nve.host.SvgPicture
 import dev.nve.host.generated.NveModuleTables
 import dev.nve.host.generated.NveRuntimeAbi
 import dev.nve.host.generated.NveTables
@@ -126,6 +127,10 @@ data class NveNode(
     val imageResource: Int = 0,
     val drawList: ByteArray? = null,
     val drawListResource: Int = 0,
+    /** `nve.res.svg_picture` bytes of an `nve.svg` node, its resource id, and packed RGBA tint. */
+    val svg: ByteArray? = null,
+    val svgResource: Int = 0,
+    val svgTint: Int? = null,
     /** `nve.scroll.axes` (`NveTables.Values.ScrollAxes`) of a scroll container. */
     val scrollAxes: Int = NveTables.Values.ScrollAxes.NONE,
     /** `nve.scroll.overscroll_behavior_{x,y}` (`NveTables.Values.OverscrollBehavior`). */
@@ -202,12 +207,14 @@ class NveSceneState {
         if (slot == null) slots[n.id] = mutableStateOf(n) else slot.value = n
         rebind(old?.imageResource ?: 0, n.imageResource, n.id)
         rebind(old?.drawListResource ?: 0, n.drawListResource, n.id)
+        rebind(old?.svgResource ?: 0, n.svgResource, n.id)
     }
 
     internal fun remove(id: Int) {
         val old = slots.remove(id)?.value ?: return
         rebind(old.imageResource, 0, id)
         rebind(old.drawListResource, 0, id)
+        rebind(old.svgResource, 0, id)
     }
 
     /** Drops every node not in [live] (a full reconcile). */
@@ -509,6 +516,9 @@ object NveSceneCapture {
         var imageResource = 0
         var drawList: ByteArray? = null
         var drawListResource = 0
+        var svg: ByteArray? = null
+        var svgResource = 0
+        var svgTint: Int? = null
         var scrollAxes = NveTables.Values.ScrollAxes.NONE
         var overscrollBehaviorX = NveTables.Values.OverscrollBehavior.AUTO
         var overscrollBehaviorY = NveTables.Values.OverscrollBehavior.AUTO
@@ -584,7 +594,17 @@ object NveSceneCapture {
                 drawList = if (prev?.drawList != null && prev.drawListResource == drawListResource && reusable(drawListResource)) {
                     prev.drawList
                 } else {
-                    drawListOf(if (drawListResource == 0) null else resources.resource(drawListResource))
+                    flatOf(if (drawListResource == 0) null else resources.resource(drawListResource), DrawList.KIND)
+                }
+            }
+            NveNodeKind.SVG -> {
+                val r = s.rowOf(t.svg, i)
+                svgResource = t.svg!!.u32(r, NveModuleTables.Svg.PICTURE)
+                svgTint = if (t.svg.isPresent(r, NveModuleTables.Svg.TINT)) t.svg.color(r, NveModuleTables.Svg.TINT) else null
+                svg = if (prev?.svg != null && prev.svgResource == svgResource && reusable(svgResource)) {
+                    prev.svg
+                } else {
+                    flatOf(if (svgResource == 0) null else resources.resource(svgResource), SvgPicture.KIND)
                 }
             }
             NveNodeKind.SCROLL -> {
@@ -606,7 +626,8 @@ object NveSceneCapture {
             box = box(s, t, i), semantics = semantics(s, t, i, SceneSemantics.disabled(s, t, i)),
             pressable = SceneSemantics.pressable(s, t, i), children = children(s, t, i),
             text = text, textStyle = textStyle, runs = runs, input = input, image = image, imageFit = imageFit,
-            imageResource = imageResource, drawList = drawList, drawListResource = drawListResource, scrollAxes = scrollAxes,
+            imageResource = imageResource, drawList = drawList, drawListResource = drawListResource,
+            svg = svg, svgResource = svgResource, svgTint = svgTint, scrollAxes = scrollAxes,
             overscrollBehaviorX = overscrollBehaviorX, overscrollBehaviorY = overscrollBehaviorY,
             requestedScrollSeq = requestedScrollSeq, scrollOffset = scrollOffset,
             scrollContentWidth = scrollContentWidth, scrollContentHeight = scrollContentHeight,
@@ -625,9 +646,9 @@ object NveSceneCapture {
         return src.url?.let { NveImage.Url(it) }
     }
 
-    /** Draw-list bytes copied out of the frame when the resource carries `nve.res.draw_list`. */
-    private fun drawListOf(res: NveResource?): ByteArray? =
-        if (res == null || res.kind != DrawList.KIND) null else copy(res.bytes)
+    /** Flat module bytes (draw list, svg picture) copied out of the frame when `res` is of `kind`. */
+    private fun flatOf(res: NveResource?, kind: Key64): ByteArray? =
+        if (res == null || res.kind != kind) null else copy(res.bytes)
 
     private fun copy(b: ByteBuffer): ByteArray = ByteArray(b.remaining()).also { b.duplicate().get(it) }
     private fun box(s: SceneReader, t: Tables, i: Int): NveBox {

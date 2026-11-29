@@ -10,6 +10,7 @@ import dev.nve.host.ImageSource;
 import dev.nve.host.SceneReader;
 import dev.nve.host.SceneSemantics;
 import dev.nve.host.SceneSemantics.Kind;
+import dev.nve.host.SvgPicture;
 import dev.nve.host.generated.NveModuleTables;
 import dev.nve.host.generated.NveTables;
 
@@ -177,8 +178,20 @@ final class NveResourceViews {
         }
     }
 
+    void bindSvg(NveViewNode n, SceneReader s, SceneSemantics.Tables t, int i, FrameHost surface, boolean force, int pass) {
+        final NveSvgView view = (NveSvgView) n.view;
+        final int row = s.rowOf(t.svg, i);
+        view.setTint(t.svg.isPresent(row, NveModuleTables.Svg.TINT), t.svg.color(row, NveModuleTables.Svg.TINT));
+        final int res = t.svg.u32(row, NveModuleTables.Svg.PICTURE);
+        if (res == n.resourceId && !force && !s.isResourceDirty(res)) return;
+        index(n, res);
+        n.boundPass = pass;
+        final ByteBuffer bytes = res == 0 ? null : surface.resource(res);
+        view.setPicture(bytes != null && surface.resourceKind().equals(SvgPicture.KIND) ? bytes : null);
+    }
+
     /**
-     * Re-reads the bytes of every image / canvas showing resource {@code id}, except those this
+     * Re-reads the bytes of every image / canvas / svg showing resource {@code id}, except those this
      * pass already bound (a dirty node showing a dirty resource is decoded once, not twice).
      * Clean users keep their resource id, so {@code users} is not modified while iterated.
      */
@@ -192,6 +205,7 @@ final class NveResourceViews {
             if (i <= 0) continue;
             if (n.kind == Kind.IMAGE) bindImage(n, s, t, i, surface, true, pass);
             if (n.kind == Kind.CANVAS) bindCanvas(n, s, t, i, surface, true, pass);
+            if (n.kind == Kind.SVG) bindSvg(n, s, t, i, surface, true, pass);
         }
     }
 

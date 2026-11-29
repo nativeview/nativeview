@@ -106,10 +106,13 @@ public struct NveTextInputProps: Equatable, Sendable {
 /// Generated capability-module table descriptor for `nve.canvas` (`NveModuleTables.generated.swift`).
 public typealias NveCanvasTable = NveModuleTables.Canvas
 
+/// Generated capability-module table descriptor for `nve.svg` (`NveModuleTables.generated.swift`).
+public typealias NveSvgTable = NveModuleTables.Svg
+
 /// The published core and built-in module tables of one borrowed scene, read through `NveTables`.
 public struct NveRuntimeTables {
     public let scene: NveScene
-    public let layout, visual, typography, text, image, scroll, accessibility, textInput, link, interaction, overlay, canvas: TableReader?
+    public let layout, visual, typography, text, image, scroll, accessibility, textInput, link, interaction, overlay, canvas, svg: TableReader?
 
     public init(scene: NveScene) {
         self.scene = scene
@@ -125,6 +128,7 @@ public struct NveRuntimeTables {
         interaction = scene.table(key: NveTables.Interaction.key)
         overlay = scene.table(key: NveTables.Overlay.key)
         canvas = scene.table(key: NveCanvasTable.key)
+        svg = scene.table(key: NveSvgTable.key)
     }
 
     /// Row of node slot `index` in `table`, O(1): only when the node's `table_set` holds the table
@@ -242,6 +246,14 @@ public struct NveRuntimeTables {
         let fit = NveImageFit(rawValue: image.enumValue(r, NveTables.Image.fit) ?? 0) ?? .cover
         let tint = NveColor(image.color(r, NveTables.Image.tint))
         return (src, fit, tint)
+    }
+
+    /// `nve.svg` picture resource id (`!= 0`) and optional tint (packed RGBA) for node slot `i`.
+    public func svgPicture(_ i: Int) -> (resource: UInt32, tint: UInt32?)? {
+        guard let svg, let r = row(svg, i),
+              let res = svg.resource(r, NveSvgTable.picture), res != 0
+        else { return nil }
+        return (res, svg.color(r, NveSvgTable.tint)?.packed)
     }
 
     /// `nve.canvas` draw-list resource id (`!= 0`) and redraw generation for node slot `i`.

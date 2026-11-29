@@ -259,6 +259,10 @@ private fun NveNodeContent(
                 val painter = remember { NveDrawListPainter() }
                 Canvas(base) { node.drawList?.let { painter.draw(this, it) } }
             }
+            NveNodeKind.SVG -> {
+                val painter = remember { NveSvgPainter() }
+                Canvas(base) { node.svg?.let { painter.draw(this, it, node.svgTint) } }
+            }
             NveNodeKind.SCROLL -> NveScrollContainer(scene, node, base, controller, visible)
             NveNodeKind.CONTAINER -> Box(base) { for (child in node.children) NveNodeContent(scene, child, controller, visible) }
         }

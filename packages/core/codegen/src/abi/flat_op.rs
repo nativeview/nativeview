@@ -99,6 +99,17 @@ impl ScalarKind {
     pub const fn ts_type(self) -> &'static str {
         "number"
     }
+
+    /// Scalar kind of a fixed one-word field (`None` for a variable-length `Point2Slice`).
+    const fn of(ty: FlatOpFieldType) -> Option<Self> {
+        match ty {
+            FlatOpFieldType::U32 => Some(Self::U32),
+            FlatOpFieldType::ColorRgba => Some(Self::ColorRgba),
+            FlatOpFieldType::F32(FloatConstraint::Finite) => Some(Self::F32Finite),
+            FlatOpFieldType::F32(FloatConstraint::NonNegative) => Some(Self::F32NonNegative),
+            FlatOpFieldType::Point2Slice { .. } => None,
+        }
+    }
 }
 
 /// Role of an operation in an optional balanced push/pop scope discipline.
@@ -192,6 +203,10 @@ struct FlatOpStreamModel<'a> {
     max_ops_camel: String,
     max_ops: u32,
     slice_limits: Vec<FlatOpSliceLimit<'a>>,
+    /// Fixed stream header fields after `op_count` (`byte_offset` from the buffer start).
+    header: Vec<FlatOpScalarField<'a>>,
+    /// `op_count` word plus all header fields.
+    header_bytes: usize,
     has_point_slice: bool,
     has_color: bool,
     scope: Option<FlatOpScopeModel<'a>>,
@@ -230,13 +245,46 @@ impl<'a> FlatOpStreamModel<'a> {
             return Err(err("must declare at least one operation".into()));
         }
 
+        let mut header = Vec::with_capacity(desc.header.len());
+        let mut seen_header = BTreeSet::new();
+        let mut has_color = false;
+        for (idx, field) in desc.header.iter().enumerate() {
+            let camel = spell::camel(field.name);
+            if !is_snake_ident(field.name)
+                || RESERVED_NAMES.contains(&field.name)
+                || RESERVED_NAMES.contains(&camel.as_str())
+                || field.name == "op_count"
+            {
+                return Err(err(format!(
+                    "header field `{}` must match `[a-z][a-z0-9_]*` and avoid reserved names",
+                    field.name
+                )));
+            }
+            if !seen_header.insert(camel.clone()) {
+                return Err(err(format!("duplicate or colliding header field `{}`", field.name)));
+            }
+            let Some(kind) = ScalarKind::of(field.ty) else {
+                return Err(err(format!(
+                    "header field `{}` must be a one-word scalar (no Point2Slice)",
+                    field.name
+                )));
+            };
+            has_color |= kind.is_color();
+            header.push(FlatOpScalarField {
+                name: field.name,
+                camel,
+                byte_offset: 4 + idx * 4,
+                kind,
+            });
+        }
+        let header_bytes = 4 + header.len() * 4;
+
         let mut seen_op_names = BTreeSet::new();
         let mut seen_opcodes = BTreeSet::new();
         let mut slice_limit_map: BTreeMap<&'a str, u32> = BTreeMap::new();
         let mut slice_limits = Vec::new();
         let mut ops = Vec::with_capacity(desc.ops.len());
         let mut has_point_slice = false;
-        let mut has_color = false;
 
         let stream_snake = spell::snake(desc.name);
         if RESERVED_NAMES.contains(&stream_snake.as_str()) {
@@ -302,92 +350,75 @@ impl<'a> FlatOpStreamModel<'a> {
                     )));
                 }
                 let byte_offset = idx * 4;
-                match field.ty {
-                    FlatOpFieldType::U32 => scalars.push(FlatOpScalarField {
+                if let Some(kind) = ScalarKind::of(field.ty) {
+                    has_color |= kind.is_color();
+                    scalars.push(FlatOpScalarField {
                         name: field.name,
                         camel,
                         byte_offset,
-                        kind: ScalarKind::U32,
-                    }),
-                    FlatOpFieldType::ColorRgba => {
-                        has_color = true;
-                        scalars.push(FlatOpScalarField {
-                            name: field.name,
-                            camel,
-                            byte_offset,
-                            kind: ScalarKind::ColorRgba,
-                        });
-                    }
-                    FlatOpFieldType::F32(constraint) => {
-                        let kind = match constraint {
-                            FloatConstraint::Finite => ScalarKind::F32Finite,
-                            FloatConstraint::NonNegative => ScalarKind::F32NonNegative,
-                        };
-                        scalars.push(FlatOpScalarField {
-                            name: field.name,
-                            camel,
-                            byte_offset,
-                            kind,
-                        });
-                    }
-                    FlatOpFieldType::Point2Slice {
-                        max_len,
-                        max_const_name,
-                        coord_constraint,
-                    } => {
-                        if idx + 1 != op.fields.len() {
-                            return Err(err(format!(
-                                "op `{}` Point2Slice field `{}` must be the final field",
-                                op.name, field.name
-                            )));
-                        }
-                        if !is_screaming_ident(max_const_name) {
-                            return Err(err(format!(
-                                "op `{}` max_const_name `{max_const_name}` must match `[A-Z][A-Z0-9_]*`",
-                                op.name
-                            )));
-                        }
-                        if max_len == 0 || max_len > MAX_SAFE_COUNT {
-                            return Err(err(format!(
-                                "op `{}` max_len {max_len} must be in 1..={MAX_SAFE_COUNT}",
-                                op.name
-                            )));
-                        }
-                        if max_const_name == desc.max_ops_const_name {
-                            return Err(err(format!(
-                                "slice limit `{max_const_name}` collides with max_ops_const_name"
-                            )));
-                        }
-                        match slice_limit_map.get(max_const_name) {
-                            Some(&prev) if prev != max_len => {
-                                return Err(err(format!(
-                                    "slice limit `{max_const_name}` defined with conflicting max_len ({prev} vs {max_len})"
-                                )));
-                            }
-                            None => {
-                                slice_limit_map.insert(max_const_name, max_len);
-                                slice_limits.push(FlatOpSliceLimit {
-                                    screaming: max_const_name,
-                                    pascal: screaming_to_pascal(max_const_name),
-                                    camel: spell::camel(max_const_name),
-                                    max_len,
-                                });
-                            }
-                            Some(_) => {}
-                        }
-                        let coord_non_negative = matches!(coord_constraint, FloatConstraint::NonNegative);
-                        has_point_slice = true;
-                        point_slice = Some(FlatOpPointSliceField {
-                            name: field.name,
-                            camel,
-                            count_byte_offset: byte_offset,
-                            max_const_screaming: max_const_name,
-                            max_const_pascal: screaming_to_pascal(max_const_name),
-                            max_const_camel: spell::camel(max_const_name),
-                            coord_non_negative,
-                        });
-                    }
+                        kind,
+                    });
+                    continue;
                 }
+                let FlatOpFieldType::Point2Slice {
+                    max_len,
+                    max_const_name,
+                    coord_constraint,
+                } = field.ty
+                else {
+                    unreachable!("every non-slice field is a one-word scalar")
+                };
+                if idx + 1 != op.fields.len() {
+                    return Err(err(format!(
+                        "op `{}` Point2Slice field `{}` must be the final field",
+                        op.name, field.name
+                    )));
+                }
+                if !is_screaming_ident(max_const_name) {
+                    return Err(err(format!(
+                        "op `{}` max_const_name `{max_const_name}` must match `[A-Z][A-Z0-9_]*`",
+                        op.name
+                    )));
+                }
+                if max_len == 0 || max_len > MAX_SAFE_COUNT {
+                    return Err(err(format!(
+                        "op `{}` max_len {max_len} must be in 1..={MAX_SAFE_COUNT}",
+                        op.name
+                    )));
+                }
+                if max_const_name == desc.max_ops_const_name {
+                    return Err(err(format!(
+                        "slice limit `{max_const_name}` collides with max_ops_const_name"
+                    )));
+                }
+                match slice_limit_map.get(max_const_name) {
+                    Some(&prev) if prev != max_len => {
+                        return Err(err(format!(
+                            "slice limit `{max_const_name}` defined with conflicting max_len ({prev} vs {max_len})"
+                        )));
+                    }
+                    None => {
+                        slice_limit_map.insert(max_const_name, max_len);
+                        slice_limits.push(FlatOpSliceLimit {
+                            screaming: max_const_name,
+                            pascal: screaming_to_pascal(max_const_name),
+                            camel: spell::camel(max_const_name),
+                            max_len,
+                        });
+                    }
+                    Some(_) => {}
+                }
+                let coord_non_negative = matches!(coord_constraint, FloatConstraint::NonNegative);
+                has_point_slice = true;
+                point_slice = Some(FlatOpPointSliceField {
+                    name: field.name,
+                    camel,
+                    count_byte_offset: byte_offset,
+                    max_const_screaming: max_const_name,
+                    max_const_pascal: screaming_to_pascal(max_const_name),
+                    max_const_camel: spell::camel(max_const_name),
+                    coord_non_negative,
+                });
             }
 
             let fixed_bytes = op.fields.len() * 4;
@@ -478,6 +509,8 @@ impl<'a> FlatOpStreamModel<'a> {
             max_ops_camel: spell::camel(desc.max_ops_const_name),
             max_ops: desc.max_ops,
             slice_limits,
+            header,
+            header_bytes,
             has_point_slice,
             has_color,
             scope,
