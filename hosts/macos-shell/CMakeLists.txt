@@ -14,6 +14,7 @@ option(NVE_ENABLE_CAMERA "Enable opt-in Apple VisionCamera adapter" OFF)
 # table headers + flat `nve.canvas` draw-list codec).
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveHostStack.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveOsModules.cmake")
+nve_add_apple_os_modules()
 
 set(NVE_APPLE_COMMON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../apple-common")
 set(NVE_MODULES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules")
