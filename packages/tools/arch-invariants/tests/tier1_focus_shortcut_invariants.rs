@@ -1,6 +1,7 @@
 //! Architectural invariant guards for Tier-1 focus recovery, `:focus-visible` modality,
 //! store-backed declarative keyboard shortcuts, and Web `preventDefault()` discipline.
 
+use nve_tables::semantics::StaticSemanticOracle;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -106,6 +107,7 @@ fn focus_unmount_recovery_is_deterministic_zero_alloc_and_post_overlay() {
     let mut scratch = Vec::with_capacity(32);
     snapshot_focus_anchor(
         &store,
+        &StaticSemanticOracle,
         &mut anchor,
         Some(b1),
         FocusModality::Keyboard,
@@ -123,6 +125,7 @@ fn focus_unmount_recovery_is_deterministic_zero_alloc_and_post_overlay() {
     let (res, allocs) = measure_allocs(|| {
         resolve_focus_recovery(
             &store,
+            &StaticSemanticOracle,
             &mut anchor,
             FocusModality::Keyboard,
             None,
@@ -148,6 +151,7 @@ fn focus_unmount_recovery_is_deterministic_zero_alloc_and_post_overlay() {
     let (steady, steady_allocs) = measure_allocs(|| {
         snapshot_focus_anchor(
             &store,
+            &StaticSemanticOracle,
             &mut anchor,
             Some(b2),
             FocusModality::Keyboard,
@@ -155,6 +159,7 @@ fn focus_unmount_recovery_is_deterministic_zero_alloc_and_post_overlay() {
         );
         resolve_focus_recovery(
             &store,
+            &StaticSemanticOracle,
             &mut anchor,
             FocusModality::Keyboard,
             None,

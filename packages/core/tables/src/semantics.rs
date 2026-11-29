@@ -19,7 +19,7 @@ pub use crate::semantics_role::{
 
 use crate::tables::{
     Accessibility, Interaction, Overlay, OverlayFlags, OverlayLayer, Visibility, Visual,
-    is_node_display_none,
+    is_display_contents, is_node_display_none, is_open_overlay,
 };
 
 /// Iterates `id` and its ancestors (bounded by [`MAX_TREE_DEPTH`], cycle-safe) and
@@ -108,29 +108,81 @@ fn is_open_modal_row(store: &NodeStore, id: NodeId) -> bool {
     })
 }
 
-/// Returns `true` when `id` is a live, connected, currently-open modal [`Overlay`] that `oracle`
-/// does not render `display: none` (itself or an ancestor).
+/// The one top-layer predicate (`[INV:top-layer-single-definition]`), shared by layout hoisting
+/// (`nve_layout::TopLayerIndex`, with the engine's effective-display cascade as `oracle`), focus
+/// management (`nve-engine`, `nve-backend-web`), semantic queries and accessibility.
 ///
+/// `id` belongs to the top layer of `root` when it is live, not `root`, not inline, effectively
+/// neither `display: none` nor `display: contents`, connected to `root`, and no ancestor (`root`
+/// included) is effectively `display: none` or a paragraph root. Whether its `Overlay` row is
+/// open is the caller's check. `on_ancestor` sees every ancestor up to `root`, leaf first, while
+/// the walk succeeds (the index records the chain to sort roots into document order).
 /// `aria-hidden` deliberately does not matter: like a browser's top-layer `<dialog>`, an open
-/// modal keeps the rest of the document inert even when it is hidden from the accessibility tree.
-#[inline]
-pub fn is_open_modal<O: SemanticStyleOracle>(store: &NodeStore, oracle: &O, id: NodeId) -> bool {
-    if id.is_null() || !store.is_live(id) || !is_open_modal_row(store, id) {
+/// modal keeps the document inert even when it is hidden from the accessibility tree (which
+/// hides an `aria-hidden` ancestor's modal scope instead).
+pub fn walk_top_layer_chain<O: SemanticStyleOracle + ?Sized>(
+    store: &NodeStore,
+    oracle: &O,
+    root: NodeId,
+    id: NodeId,
+    mut on_ancestor: impl FnMut(NodeId),
+) -> bool {
+    if id.is_null()
+        || id == root
+        || !store.is_live(id)
+        || store.is_inline(id)
+        || oracle.is_display_none(store, id)
+        || oracle.is_display_contents(store, id)
+    {
         return false;
     }
-    // One ancestor walk: stop on a display-none ancestor-or-self, else require reaching ROOT.
-    let mut connected = false;
-    let display_none = any_ancestor_or_self(store, id, |nid| {
-        connected = nid == NodeId::ROOT;
-        oracle.is_display_none(store, nid)
-    });
-    connected && !display_none
+    let mut cur = id;
+    for _ in 0..MAX_TREE_DEPTH {
+        let Some(parent) = store.parent(cur).filter(|&p| p != cur) else {
+            return false;
+        };
+        if !store.is_live(parent)
+            || store.is_inline_context_root(parent)
+            || oracle.is_display_none(store, parent)
+        {
+            return false;
+        }
+        on_ancestor(parent);
+        if parent == root {
+            return true;
+        }
+        cur = parent;
+    }
+    false
 }
 
-/// Finds the topmost (last in document order) open modal [`Overlay`] (zero allocs on a warm
-/// `dfs_scratch`). The single definition shared by focus management (`nve-engine`,
-/// `nve-backend-web`) with [`StaticSemanticOracle`] and by semantic queries with live oracles.
-pub fn topmost_open_modal<O: SemanticStyleOracle>(
+/// Whether `id` is an open `Overlay` root in the document's top layer
+/// ([`walk_top_layer_chain`] against `NodeId::ROOT`).
+#[inline]
+pub fn is_top_layer_root<O: SemanticStyleOracle + ?Sized>(
+    store: &NodeStore,
+    oracle: &O,
+    id: NodeId,
+) -> bool {
+    is_open_overlay(store, id) && walk_top_layer_chain(store, oracle, NodeId::ROOT, id, |_| {})
+}
+
+/// Whether `id` is an open modal [`Overlay`] in the top layer ([`is_top_layer_root`]).
+#[inline]
+pub fn is_open_modal<O: SemanticStyleOracle + ?Sized>(
+    store: &NodeStore,
+    oracle: &O,
+    id: NodeId,
+) -> bool {
+    is_open_modal_row(store, id) && is_top_layer_root(store, oracle, id)
+}
+
+/// Finds the topmost (last in document order) open modal [`Overlay`] in the top layer (zero
+/// allocs on a warm `dfs_scratch`). The single definition (`[INV:top-layer-single-definition]`)
+/// shared by focus management, semantic queries, and — through `TopLayerIndex`, which applies
+/// [`walk_top_layer_chain`] with the same oracle and document order — layout, hit-testing,
+/// scroll latching and accessibility.
+pub fn topmost_open_modal<O: SemanticStyleOracle + ?Sized>(
     store: &NodeStore,
     oracle: &O,
     dfs_scratch: &mut Vec<NodeId>,
@@ -158,7 +210,7 @@ pub fn topmost_open_modal<O: SemanticStyleOracle>(
         if !store.is_live(cur) || oracle.is_display_none(store, cur) {
             continue;
         }
-        if is_open_modal_row(store, cur) {
+        if is_open_modal(store, oracle, cur) {
             last_modal = Some(cur);
         }
         for &child in store.children(cur).iter().rev() {
@@ -176,6 +228,12 @@ pub trait SemanticStyleOracle {
     #[inline]
     fn is_display_none(&self, store: &NodeStore, id: NodeId) -> bool {
         is_node_display_none(store, id)
+    }
+
+    /// Effectively `display: contents` (non-root).
+    #[inline]
+    fn is_display_contents(&self, store: &NodeStore, id: NodeId) -> bool {
+        id != NodeId::ROOT && is_display_contents(store, id)
     }
 
     #[inline]

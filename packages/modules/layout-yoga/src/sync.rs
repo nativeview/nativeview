@@ -63,8 +63,12 @@ impl YogaLayoutEngine {
         let Some(entry) = self.nodes.get_mut(&id) else {
             return;
         };
-        let hidden_node = nve_tables::tables::is_hidden_text_input(store, id)
-            || nve_tables::tables::is_closed_overlay(store, id);
+        // The shared effective-display cascade: static rows, or the pseudo-state result cached by
+        // `refresh_state_display` for nodes whose `StateRules` patch `display`.
+        let hidden_node = entry
+            .state_display
+            .unwrap_or_else(|| nve_layout::DisplayEnv::default().display(store, id))
+            == nve_tables::tables::Display::None;
         let hoisted_overlay = !self.dry_run && self.top_layer.is_hoisted(id);
         entry.is_hoisted_overlay = hoisted_overlay;
         let layout = store.try_row::<Layout>(id);
@@ -84,9 +88,8 @@ impl YogaLayoutEngine {
             props.flex_shrink = 0.0;
         }
         let mut ext = NveYogaLayoutExt::from_store(layout.as_ref(), visual.as_ref());
-        if hidden_node {
-            ext.display = 1;
-        } else if hoisted_overlay {
+        ext.display = u8::from(hidden_node);
+        if !hidden_node && hoisted_overlay {
             ext.position_mode = 1;
         }
         // SAFETY: `entry.yg_node` is a valid Yoga node owned by `self.nodes`.
@@ -325,6 +328,34 @@ impl YogaLayoutEngine {
         }
     }
 
+    /// Re-resolves `id`'s pseudo-state `display` when its `StateRules` patch `display` /
+    /// `position` (Web parity: `:hover { display: none }` reflows). Returns whether the
+    /// effective display changed (props re-applied, layout dirty).
+    pub(crate) fn refresh_state_display(
+        &mut self,
+        store: &NodeStore,
+        id: NodeId,
+        interaction: &InteractionTracker,
+    ) -> bool {
+        if !store.is_live(id) || store.is_inline(id) {
+            return false;
+        }
+        let display = nve_layout::state_rules_patch_box(store, id).then(|| {
+            nve_layout::DisplayEnv::with_interaction(Some(interaction))
+            .display(store, id)
+        });
+        let Some(entry) = self.nodes.get_mut(&id) else {
+            return false;
+        };
+        if entry.state_display == display {
+            return false;
+        }
+        entry.state_display = display;
+        self.sync_node_props(store, id, 0);
+        self.layout_dirty = true;
+        true
+    }
+
     pub(crate) fn mark_paragraph_dirty(&mut self, pid: NodeId) {
         if let Some(entry) = self.nodes.get(&pid)
             && entry.measure_attached
@@ -355,11 +386,16 @@ impl YogaLayoutEngine {
         // The index recomputes only when overlay rows changed or a `display` / `input_kind` /
         // structural change touched an overlay owner's ancestor chain. Yoga has no `@media` /
         // `@container` support, so its effective display is the static rows plus `StateRules`.
-        let env = nve_layout::DisplayEnv {
-            interaction,
-            ..nve_layout::DisplayEnv::default()
-        };
+        let env = nve_layout::DisplayEnv::with_interaction(interaction);
         let top_layer_changed = self.top_layer.sync(store, changes, &env);
+        // Committed `StateRules` edits on a node in an active pseudo-state re-resolve its display.
+        if let (Some(interaction), Some(td)) =
+            (interaction, changes.table(nve_tables::tables::Interaction::slot()))
+        {
+            for &id in td.nodes.iter().chain(&td.detached) {
+                let _ = self.refresh_state_display(store, id, interaction);
+            }
+        }
         let layout_effect = nve_store::effect::LAYOUT | nve_store::effect::MEASURE;
         let box_typo_changed = changes.table(Typography::slot()).is_some_and(|td| {
             td.nodes

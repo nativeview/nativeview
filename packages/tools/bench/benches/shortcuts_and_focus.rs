@@ -1,3 +1,4 @@
+use nve_tables::semantics::StaticSemanticOracle;
 use std::hint::black_box;
 
 use criterion::{criterion_group, criterion_main, BatchSize, Criterion};
@@ -115,6 +116,7 @@ fn bench_focus_unmount_recovery(c: &mut Criterion) {
     let mut scratch = Vec::with_capacity(32);
     snapshot_focus_anchor(
         &store,
+        &StaticSemanticOracle,
         &mut anchor,
         Some(mid_btn),
         FocusModality::Keyboard,
@@ -139,6 +141,7 @@ fn bench_focus_unmount_recovery(c: &mut Criterion) {
             |mut a| {
                 black_box(resolve_focus_recovery(
                     black_box(&store),
+                    &StaticSemanticOracle,
                     black_box(&mut a),
                     black_box(FocusModality::Keyboard),
                     None,

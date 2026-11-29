@@ -1,3 +1,4 @@
+use nve_tables::semantics::StaticSemanticOracle;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
@@ -87,7 +88,7 @@ fn focus_recovery_handles_wrapper_rows_last_item_disable_display_none_modals_rov
     let mut scratch = Vec::with_capacity(32);
 
     // 1. Focus row 1's button via Keyboard -> unmount row 1 wrapper -> recovers to row 2's button with focus_visible=true!
-    snapshot_focus_anchor(&store, &mut anchor, Some(btns[1]), FocusModality::Keyboard, &mut scratch);
+    snapshot_focus_anchor(&store, &StaticSemanticOracle, &mut anchor, Some(btns[1]), FocusModality::Keyboard, &mut scratch);
     {
         let mut tx = store.tx();
         tx.set_children(list, &[rows[0], rows[2]]);
@@ -95,7 +96,7 @@ fn focus_recovery_handles_wrapper_rows_last_item_disable_display_none_modals_rov
         tx.commit_into(&mut changes);
     }
     let (allocs, res) = count_thread_allocs(|| {
-        resolve_focus_recovery(&store, &mut anchor, FocusModality::Keyboard, None, None, &mut scratch)
+        resolve_focus_recovery(&store, &StaticSemanticOracle, &mut anchor, FocusModality::Keyboard, None, None, &mut scratch)
     });
     assert_eq!(allocs, 0, "resolve_focus_recovery must perform 0 heap allocations in steady state");
     assert_eq!(
@@ -115,7 +116,7 @@ fn focus_recovery_handles_wrapper_rows_last_item_disable_display_none_modals_rov
         tx.remove(rows[2]);
         tx.commit_into(&mut changes);
     }
-    let res = resolve_focus_recovery(&store, &mut anchor, FocusModality::Pointer, None, None, &mut scratch);
+    let res = resolve_focus_recovery(&store, &StaticSemanticOracle, &mut anchor, FocusModality::Pointer, None, None, &mut scratch);
     assert_eq!(
         res,
         FocusRecoveryResult::Moved {
@@ -134,6 +135,7 @@ fn focus_recovery_handles_wrapper_rows_last_item_disable_display_none_modals_rov
     }
     let res = resolve_focus_recovery(
         &store,
+        &StaticSemanticOracle,
         &mut anchor,
         FocusModality::Keyboard,
         Some(btns[0]),
@@ -160,7 +162,7 @@ fn focus_recovery_handles_wrapper_rows_last_item_disable_display_none_modals_rov
         tx.commit_into(&mut changes);
         (modal, modal_input)
     };
-    snapshot_focus_anchor(&store, &mut anchor, Some(btns[0]), FocusModality::Keyboard, &mut scratch);
+    snapshot_focus_anchor(&store, &StaticSemanticOracle, &mut anchor, Some(btns[0]), FocusModality::Keyboard, &mut scratch);
 
     // 4. Open modal -> pushes btn[0] onto pre_modal_focus, moves focus to modal_input (autofocus) with focus_visible=true.
     {
@@ -170,6 +172,7 @@ fn focus_recovery_handles_wrapper_rows_last_item_disable_display_none_modals_rov
     }
     let res = resolve_focus_recovery(
         &store,
+        &StaticSemanticOracle,
         &mut anchor,
         FocusModality::Pointer,
         Some(btns[0]),
@@ -194,6 +197,7 @@ fn focus_recovery_handles_wrapper_rows_last_item_disable_display_none_modals_rov
     }
     let res = resolve_focus_recovery(
         &store,
+        &StaticSemanticOracle,
         &mut anchor,
         FocusModality::Keyboard,
         Some(modal_input),
@@ -224,7 +228,7 @@ fn focus_recovery_handles_wrapper_rows_last_item_disable_display_none_modals_rov
         tx.commit_into(&mut changes);
         (t0, t1)
     };
-    snapshot_focus_anchor(&store, &mut anchor, Some(tab0), FocusModality::Keyboard, &mut scratch);
+    snapshot_focus_anchor(&store, &StaticSemanticOracle, &mut anchor, Some(tab0), FocusModality::Keyboard, &mut scratch);
     {
         let mut tx = store.tx();
         tx.edit::<Interaction>(tab0).tab_index(Some(-1));
@@ -233,6 +237,7 @@ fn focus_recovery_handles_wrapper_rows_last_item_disable_display_none_modals_rov
     }
     let res = resolve_focus_recovery(
         &store,
+        &StaticSemanticOracle,
         &mut anchor,
         FocusModality::Keyboard,
         Some(tab0),
@@ -257,6 +262,7 @@ fn focus_recovery_handles_wrapper_rows_last_item_disable_display_none_modals_rov
     }
     let res = resolve_focus_recovery(
         &store,
+        &StaticSemanticOracle,
         &mut anchor,
         FocusModality::Keyboard,
         Some(tab1),
@@ -343,24 +349,24 @@ fn nested_keep_mounted_modals_and_atomic_modal_swap_preserve_return_stack_zero_a
     let mut scratch = Vec::with_capacity(32);
 
     // 1. Focus root trigger -> open Modal A -> lands on a_btn1.
-    snapshot_focus_anchor(&store, &mut anchor, Some(trigger), FocusModality::Keyboard, &mut scratch);
+    snapshot_focus_anchor(&store, &StaticSemanticOracle, &mut anchor, Some(trigger), FocusModality::Keyboard, &mut scratch);
     {
         let mut tx = store.tx();
         tx.edit::<Overlay>(modal_a).options(OverlayFlags::OPEN);
         tx.commit_into(&mut changes);
     }
-    let r = resolve_focus_recovery(&store, &mut anchor, FocusModality::Keyboard, Some(trigger), None, &mut scratch);
+    let r = resolve_focus_recovery(&store, &StaticSemanticOracle, &mut anchor, FocusModality::Keyboard, Some(trigger), None, &mut scratch);
     assert!(matches!(r, FocusRecoveryResult::Moved { next, .. } if next == a_btn1));
 
     // 2. Move focus to a_btn2 inside Modal A, then open keep_mounted Modal B -> lands on b_btn1.
-    snapshot_focus_anchor(&store, &mut anchor, Some(a_btn2), FocusModality::Keyboard, &mut scratch);
+    snapshot_focus_anchor(&store, &StaticSemanticOracle, &mut anchor, Some(a_btn2), FocusModality::Keyboard, &mut scratch);
     {
         let mut tx = store.tx();
         tx.edit::<Overlay>(modal_b).options(OverlayFlags::OPEN);
         tx.commit_into(&mut changes);
     }
     let (allocs_open_b, r) = count_thread_allocs(|| {
-        resolve_focus_recovery(&store, &mut anchor, FocusModality::Keyboard, Some(a_btn2), None, &mut scratch)
+        resolve_focus_recovery(&store, &StaticSemanticOracle, &mut anchor, FocusModality::Keyboard, Some(a_btn2), None, &mut scratch)
     });
     assert_eq!(allocs_open_b, 0);
     assert!(matches!(r, FocusRecoveryResult::Moved { next, .. } if next == b_btn1));
@@ -372,7 +378,7 @@ fn nested_keep_mounted_modals_and_atomic_modal_swap_preserve_return_stack_zero_a
         tx.commit_into(&mut changes);
     }
     let (allocs_close_b, r) = count_thread_allocs(|| {
-        resolve_focus_recovery(&store, &mut anchor, FocusModality::Keyboard, Some(b_btn1), None, &mut scratch)
+        resolve_focus_recovery(&store, &StaticSemanticOracle, &mut anchor, FocusModality::Keyboard, Some(b_btn1), None, &mut scratch)
     });
     assert_eq!(allocs_close_b, 0);
     assert_eq!(
@@ -391,7 +397,7 @@ fn nested_keep_mounted_modals_and_atomic_modal_swap_preserve_return_stack_zero_a
         tx.edit::<Overlay>(modal_b).options(OverlayFlags::OPEN);
         tx.commit_into(&mut changes);
     }
-    let r = resolve_focus_recovery(&store, &mut anchor, FocusModality::Keyboard, Some(a_btn2), None, &mut scratch);
+    let r = resolve_focus_recovery(&store, &StaticSemanticOracle, &mut anchor, FocusModality::Keyboard, Some(a_btn2), None, &mut scratch);
     assert!(matches!(r, FocusRecoveryResult::Moved { next, .. } if next == b_btn1));
     {
         let mut tx = store.tx();
@@ -399,7 +405,7 @@ fn nested_keep_mounted_modals_and_atomic_modal_swap_preserve_return_stack_zero_a
         tx.edit::<Overlay>(modal_c).options(OverlayFlags::OPEN);
         tx.commit_into(&mut changes);
     }
-    let r = resolve_focus_recovery(&store, &mut anchor, FocusModality::Keyboard, Some(b_btn1), None, &mut scratch);
+    let r = resolve_focus_recovery(&store, &StaticSemanticOracle, &mut anchor, FocusModality::Keyboard, Some(b_btn1), None, &mut scratch);
     assert!(matches!(r, FocusRecoveryResult::Moved { next, .. } if next == c_btn1));
 
     // 5. Close Modal C -> must return to a_btn2 (carried across swap; b_btn1 never pushed).
@@ -408,7 +414,7 @@ fn nested_keep_mounted_modals_and_atomic_modal_swap_preserve_return_stack_zero_a
         tx.edit::<Overlay>(modal_c).options(OverlayFlags::EMPTY);
         tx.commit_into(&mut changes);
     }
-    let r = resolve_focus_recovery(&store, &mut anchor, FocusModality::Keyboard, Some(c_btn1), None, &mut scratch);
+    let r = resolve_focus_recovery(&store, &StaticSemanticOracle, &mut anchor, FocusModality::Keyboard, Some(c_btn1), None, &mut scratch);
     assert!(matches!(r, FocusRecoveryResult::Moved { next, .. } if next == a_btn2));
 
     // 6. Close outer Modal A -> returns cleanly to root trigger.
@@ -417,7 +423,7 @@ fn nested_keep_mounted_modals_and_atomic_modal_swap_preserve_return_stack_zero_a
         tx.edit::<Overlay>(modal_a).options(OverlayFlags::EMPTY);
         tx.commit_into(&mut changes);
     }
-    let r = resolve_focus_recovery(&store, &mut anchor, FocusModality::Keyboard, Some(a_btn2), None, &mut scratch);
+    let r = resolve_focus_recovery(&store, &StaticSemanticOracle, &mut anchor, FocusModality::Keyboard, Some(a_btn2), None, &mut scratch);
     assert!(matches!(r, FocusRecoveryResult::Moved { next, .. } if next == trigger));
 }
 
@@ -465,28 +471,28 @@ fn downward_nested_modal_close_with_focus_already_in_outer_modal_does_not_fall_t
     let mut scratch = Vec::with_capacity(32);
 
     // Open Modal A -> move focus onto roving-active `a_btn2` -> open nested Modal B.
-    snapshot_focus_anchor(&store, &mut anchor, Some(trigger), FocusModality::Keyboard, &mut scratch);
+    snapshot_focus_anchor(&store, &StaticSemanticOracle, &mut anchor, Some(trigger), FocusModality::Keyboard, &mut scratch);
     {
         let mut tx = store.tx();
         tx.edit::<Overlay>(modal_a).options(OverlayFlags::OPEN);
         tx.commit_into(&mut changes);
     }
-    let r_open_a = resolve_focus_recovery(&store, &mut anchor, FocusModality::Keyboard, Some(trigger), None, &mut scratch);
+    let r_open_a = resolve_focus_recovery(&store, &StaticSemanticOracle, &mut anchor, FocusModality::Keyboard, Some(trigger), None, &mut scratch);
     assert!(matches!(r_open_a, FocusRecoveryResult::Moved { next, .. } if next == a_btn1));
-    snapshot_focus_anchor(&store, &mut anchor, Some(a_btn2), FocusModality::Keyboard, &mut scratch);
+    snapshot_focus_anchor(&store, &StaticSemanticOracle, &mut anchor, Some(a_btn2), FocusModality::Keyboard, &mut scratch);
     {
         let mut tx = store.tx();
         tx.edit::<Overlay>(modal_b).options(OverlayFlags::OPEN);
         tx.commit_into(&mut changes);
     }
-    let r = resolve_focus_recovery(&store, &mut anchor, FocusModality::Keyboard, Some(a_btn2), None, &mut scratch);
+    let r = resolve_focus_recovery(&store, &StaticSemanticOracle, &mut anchor, FocusModality::Keyboard, Some(a_btn2), None, &mut scratch);
     assert!(matches!(r, FocusRecoveryResult::Moved { next, .. } if next == b_btn1));
 
     // Subcase (a): focus is already validly on `a_btn2` inside Modal A while Modal B is topmost,
     // and Modal B closes downward to Modal A with `current_focused == None` (e.g. DOM reorder blur).
     // Block 1 must unwind Modal B and flow to Block 3 (keeping `a_btn2`), NEVER falling into
     // Block 2 and hijacking focus to `pick_modal_initial_focus` (`a_btn1`).
-    snapshot_focus_anchor(&store, &mut anchor, Some(a_btn2), FocusModality::Keyboard, &mut scratch);
+    snapshot_focus_anchor(&store, &StaticSemanticOracle, &mut anchor, Some(a_btn2), FocusModality::Keyboard, &mut scratch);
     assert_eq!(anchor.active_modal, Some(modal_b));
     {
         let mut tx = store.tx();
@@ -494,7 +500,7 @@ fn downward_nested_modal_close_with_focus_already_in_outer_modal_does_not_fall_t
         tx.commit_into(&mut changes);
     }
     let (allocs_a, r_a) = count_thread_allocs(|| {
-        resolve_focus_recovery(&store, &mut anchor, FocusModality::Keyboard, None, None, &mut scratch)
+        resolve_focus_recovery(&store, &StaticSemanticOracle, &mut anchor, FocusModality::Keyboard, None, None, &mut scratch)
     });
     assert_eq!(allocs_a, 0);
     assert_eq!(r_a, FocusRecoveryResult::Unchanged);
@@ -514,6 +520,7 @@ fn downward_nested_modal_close_with_focus_already_in_outer_modal_does_not_fall_t
         }
         let r = resolve_focus_recovery(
             &store,
+            &StaticSemanticOracle,
             &mut anchor,
             FocusModality::Keyboard,
             Some(a_btn2),
@@ -521,7 +528,7 @@ fn downward_nested_modal_close_with_focus_already_in_outer_modal_does_not_fall_t
             &mut scratch,
         );
         assert!(matches!(r, FocusRecoveryResult::Moved { next, .. } if next == b_btn1));
-        snapshot_focus_anchor(&store, &mut anchor, Some(a_btn2), FocusModality::Keyboard, &mut scratch);
+        snapshot_focus_anchor(&store, &StaticSemanticOracle, &mut anchor, Some(a_btn2), FocusModality::Keyboard, &mut scratch);
         {
             let mut tx = store.tx();
             tx.edit::<Overlay>(modal_b).options(OverlayFlags::EMPTY);
@@ -530,7 +537,7 @@ fn downward_nested_modal_close_with_focus_already_in_outer_modal_does_not_fall_t
             tx.commit_into(&mut changes);
         }
         let (allocs_b, r_b) = count_thread_allocs(|| {
-            resolve_focus_recovery(&store, &mut anchor, FocusModality::Keyboard, current, None, &mut scratch)
+            resolve_focus_recovery(&store, &StaticSemanticOracle, &mut anchor, FocusModality::Keyboard, current, None, &mut scratch)
         });
         assert_eq!(allocs_b, 0);
         assert_eq!(

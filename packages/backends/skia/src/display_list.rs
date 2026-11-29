@@ -7,9 +7,7 @@ use nve_engine::LayoutRect;
 use nve_layout::StoreLayoutEngine;
 use nve_store::{NodeStore, ResolvedRow, ResourceId, Rgba};
 use nve_tables::snapshots::VisualSnapshot;
-use nve_tables::tables::{
-    is_closed_overlay, is_hidden_text_input, Display, Layout, TextAlign, Typography, Visual,
-};
+use nve_tables::tables::{TextAlign, Typography, Visual};
 
 use crate::frame_hook::SkiaFrameHooks;
 use crate::retained::ResolvedChunkText;
@@ -137,56 +135,34 @@ pub(crate) fn for_each_scrollbar_thumb(
     }
 }
 
-/// Returns `true` if `id` itself is hidden via dead handle, `InputKind::Hidden`, `StateRules`
-/// `display: none`, or `Layout::display == Display::None`.
+/// Returns `true` if `id` itself is effectively `display: none` (dead handle, hidden input,
+/// closed overlay, failing `show_on`, `@media` / `@container` or `StateRules` patch): the shared
+/// `StyleCascade` under the scene's committed inputs.
 #[inline]
 pub(crate) fn is_node_display_none_effective<L: StoreLayoutEngine>(
     store: &NodeStore,
     layout_tree: &HeadlessBackend<L>,
     id: NodeId,
 ) -> bool {
-    if !store.is_live(id) || is_hidden_text_input(store, id) || is_closed_overlay(store, id) {
-        return true;
-    }
-    let mut patched_display: Option<Display> = None;
-    layout_tree.visit_effective_patches(store, id, |pv| {
-        if let Some(d) = pv.get_prop(Layout::DISPLAY) {
-            patched_display = Some(d);
-        }
-    });
-    patched_display == Some(Display::None)
-        || (patched_display.is_none()
-            && store
-                .try_row::<Layout>(id)
-                .is_some_and(|l| l.display() == Display::None))
+    nve_tables::semantics::SemanticStyleOracle::is_display_none(
+        &layout_tree.scene().style_cascade(),
+        store,
+        id,
+    )
 }
 
-/// Returns `true` if `id` itself is effectively `display: contents` (including `StateRules`
-/// overrides) and is neither root nor `InputKind::Hidden`.
+/// Returns `true` if `id` itself is effectively `display: contents` (non-root; same cascade).
 #[inline]
 pub(crate) fn is_node_display_contents_effective<L: StoreLayoutEngine>(
     store: &NodeStore,
     layout_tree: &HeadlessBackend<L>,
     id: NodeId,
 ) -> bool {
-    if id == NodeId::ROOT
-        || !store.is_live(id)
-        || is_hidden_text_input(store, id)
-        || is_closed_overlay(store, id)
-    {
-        return false;
-    }
-    let mut patched_display: Option<Display> = None;
-    layout_tree.visit_effective_patches(store, id, |pv| {
-        if let Some(d) = pv.get_prop(Layout::DISPLAY) {
-            patched_display = Some(d);
-        }
-    });
-    patched_display == Some(Display::Contents)
-        || (patched_display.is_none()
-            && store
-                .try_row::<Layout>(id)
-                .is_some_and(|l| l.display() == Display::Contents))
+    nve_tables::semantics::SemanticStyleOracle::is_display_contents(
+        &layout_tree.scene().style_cascade(),
+        store,
+        id,
+    )
 }
 
 /// Returns `true` if `id` or any ancestor up to root is effectively `display: none` (including

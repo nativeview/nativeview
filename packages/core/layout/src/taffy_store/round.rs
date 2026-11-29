@@ -2,19 +2,17 @@
 //! committed `@container` env of every box (honoring containing-block hoisting for
 //! `position: absolute | fixed`, whose `@container` env still follows the flat-tree ancestor).
 
-use nve_engine::LayoutRect;
+use nve_engine::{InteractionTracker, LayoutRect};
 use nve_store::{NodeId, NodeStore};
 use nve_tables::container::ContainerEnv;
-use nve_tables::tables::{
-    ContainerType, Display as NveDisplay, Layout as NveLayout, Position as NvePosition,
-    is_display_contents, is_node_display_none,
-};
+use nve_tables::tables::ContainerType;
 
 use crate::ResolvedBoxEdges;
+use crate::scene::{EffectiveBox, NoResponsivePatches, StyleCascade};
 
 use super::container_scope::{ContainerRecord, ContainerScope, PaddingBorder, scope_of};
-use super::responsive::resolve_effective_box_flags;
-use super::{TaffyStoreLayout, UnroundedBox, is_out_of_flow};
+use super::responsive::PassPatches;
+use super::{TaffyStoreLayout, UnroundedBox};
 
 /// One pending node of the commit walk.
 #[derive(Debug, Clone, Copy)]
@@ -31,52 +29,41 @@ pub(super) struct RoundFrame {
 }
 
 impl TaffyStoreLayout {
-    /// `(display: contents, hidden, effective container-type)` of `id` under `cenv`.
+    /// `id`'s [`EffectiveBox`] under its in-pass `@container` env `cenv` (the shared
+    /// [`StyleCascade`], live pseudo-state included).
     #[inline]
-    fn box_flags(
+    fn box_of(
         &self,
         store: &NodeStore,
         id: NodeId,
-        root: NodeId,
         cenv: ContainerEnv,
-    ) -> (bool, bool, ContainerType) {
-        if self.responsive_node_count > 0 {
-            let (disp, _, ct, show_hidden) =
-                resolve_effective_box_flags(store, id, &self.media_env, cenv);
-            return (
-                id != root && disp == NveDisplay::Contents && !show_hidden,
-                show_hidden || disp == NveDisplay::None,
-                ct,
-            );
-        }
-        let ct = if self.container_node_count > 0 {
-            store
-                .try_row::<NveLayout>(id)
-                .map_or(ContainerType::Normal, |l| l.container_type())
-        } else {
-            ContainerType::Normal
+        interaction: Option<&InteractionTracker>,
+    ) -> EffectiveBox {
+        let pass = PassPatches {
+            media: &self.media_env,
+            container_env: cenv,
         };
-        (
-            id != root && is_display_contents(store, id),
-            is_node_display_none(store, id),
-            ct,
-        )
-    }
-
-    #[inline]
-    fn child_is_out_of_flow(&self, store: &NodeStore, child: NodeId, cenv: ContainerEnv) -> bool {
-        if self.responsive_node_count == 0 {
-            return is_out_of_flow(store, child);
+        let responsive: &dyn crate::scene::ResponsivePatches = if self.responsive_node_count > 0 {
+            &pass
+        } else {
+            &NoResponsivePatches
+        };
+        StyleCascade {
+            responsive,
+            interaction,
         }
-        let (d, p, _, hidden) = resolve_effective_box_flags(store, child, &self.media_env, cenv);
-        !hidden
-            && d != NveDisplay::None
-            && d != NveDisplay::Contents
-            && matches!(p, NvePosition::Absolute | NvePosition::Fixed)
+        .effective_box(store, id)
     }
 
     /// Rounds every box of `root`'s tree into `rects` and commits each box's `@container` env.
-    pub(super) fn commit_round_pass(&mut self, store: &NodeStore, root: NodeId) {
+    /// Returns whether any committed `@container` env changed.
+    pub(super) fn commit_round_pass(
+        &mut self,
+        store: &NodeStore,
+        root: NodeId,
+        interaction: Option<&InteractionTracker>,
+    ) -> bool {
+        let mut envs_changed = false;
         self.layout_gen = self.layout_gen.wrapping_add(1).max(1);
         let cur_gen = self.layout_gen;
         let any_cont = self.container_node_count > 0;
@@ -102,9 +89,17 @@ impl TaffyStoreLayout {
             };
             let cenv = scope.env;
             if any_cont {
+                envs_changed |= self.resolved_container_env.get(id) != Some(cenv);
                 self.resolved_container_env.set(id, cenv);
             }
-            let (is_contents, is_hidden_self, ct) = self.box_flags(store, id, root, cenv);
+            let effective = self.box_of(store, id, cenv, interaction);
+            let is_contents = id != root && effective.is_contents();
+            let is_hidden_self = effective.is_none();
+            let ct = if any_cont {
+                effective.container_type
+            } else {
+                ContainerType::Normal
+            };
 
             // `display: contents` generates no box: a zero rect at the parent origin, which its
             // children (laid out by Taffy as the parent's) inherit unchanged.
@@ -172,7 +167,10 @@ impl TaffyStoreLayout {
                     // Open overlays hoisted to the root are reached through the root's hoisted
                     // list (their origin is the viewport, not this parent).
                     if self.top_layer.is_hoisted(child)
-                        || (!hidden && self.child_is_out_of_flow(store, child, child_scope.env))
+                        || (!hidden
+                            && self
+                                .box_of(store, child, child_scope.env, interaction)
+                                .is_out_of_flow())
                     {
                         continue;
                     }
@@ -187,5 +185,6 @@ impl TaffyStoreLayout {
                 }
             }
         }
+        envs_changed
     }
 }

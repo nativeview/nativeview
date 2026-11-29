@@ -1,49 +1,43 @@
 //! [`TopLayerIndex`]: the single definition of which `Overlay` roots live in the top layer.
 //!
 //! Computed once per commit by the layout engine that owns it, with that engine's
-//! [`DisplayEnv`] (`@media`, `@container`, `show_on`, `StateRules`), and read in O(1) by Taffy,
-//! Yoga, `OverlayState`, scene publication, the stacking plan, hit-testing, scroll chaining and
-//! accessibility, so no consumer re-derives "effectively open" with its own ancestor walk.
+//! [`DisplayEnv`] (the shared effective-display cascade), and read in O(1) by Taffy, Yoga,
+//! `OverlayState` (which owns the resolved paint order, topmost modal and inertness), scene
+//! publication and the stacking plan, so no consumer re-derives "effectively open".
 //!
 //! A recompute never walks the document: it iterates the `Overlay` table's row owners, walks
 //! each owner's ancestor chain (O(overlays × depth)), and sorts the hoisted roots into document
-//! order by comparing chains at their lowest common ancestor, which scans that one sibling list
-//! only when two or more roots are hoisted. A commit runs it only when the `Overlay` table
-//! changed, a node with a non-`None` state was removed, a hoisted owner got disconnected, or a
-//! created / touched / re-parented / `display` / `input_kind` node lies on an overlay owner's
-//! ancestor chain (reused changed-node bitset); engines also feed `StateRules` pseudo-state
-//! changes ([`TopLayerIndex::sync_nodes`]) and invalidate on media / container changes.
+//! order by their root-first child-index paths. Child indices are computed once per recompute,
+//! scanning each distinct parent on the hoisted chains once, and only when two or more roots are
+//! hoisted. A commit runs it only when the `Overlay` table changed, a node with a non-`None`
+//! state was removed, a hoisted owner became disconnected (`detach_child`), or a created /
+//! touched / re-parented / `display` / `input_kind` node lies on an open owner's ancestor chain
+//! (reused changed-node bitset); engines also feed pseudo-state changes
+//! ([`TopLayerIndex::sync_nodes`]) and invalidate on media / committed container env changes.
 //! Steady-state and open/close frames allocate nothing once the scratch buffers are warm.
 
-use core::cmp::Ordering;
-
 use nve_store::{ChangeSet, MAX_TREE_DEPTH, NodeId, NodeStore, NveTable, TableStorage};
-use nve_tables::tables::{
-    Display, Layout, Overlay, OverlayFlags, OverlayLayer, TextInput, TopLayerState,
-};
+use nve_tables::semantics::walk_top_layer_chain;
+use nve_tables::tables::{Layout, Overlay, OverlayFlags, TextInput, TopLayerState};
 
 use crate::DisplayEnv;
+
+/// A node's position in its parent's child list (`UNSET` = not computed this recompute).
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct ChildIndex(u32);
+
+impl ChildIndex {
+    const UNSET: Self = Self(u32::MAX);
+}
 
 #[derive(Debug, Clone, Copy)]
 struct Candidate {
     id: NodeId,
-    /// Root-first ancestor chain (root .. id) in `chains`.
+    /// Root-first ancestor chain (root .. id) in `chains` / `positions`.
     chain_start: u32,
     chain_len: u32,
-    is_modal: bool,
 }
-
-/// Full id and paint position of a marked slot (generation-safe state lookups).
-#[derive(Debug, Clone, Copy)]
-struct Slot {
-    id: NodeId,
-    paint_pos: u32,
-}
-
-const EMPTY_SLOT: Slot = Slot {
-    id: NodeId::NULL,
-    paint_pos: u32::MAX,
-};
 
 /// Dense per-node [`TopLayerState`] plus the hoisted overlay roots in document (= back-to-front
 /// paint) order, relative to one layout root (`NodeId::ROOT` unless an engine lays out a subtree).
@@ -51,24 +45,27 @@ const EMPTY_SLOT: Slot = Slot {
 pub struct TopLayerIndex {
     root: NodeId,
     /// Per `NodeId::index()` state (`#[repr(u8)]`: published zero-copy in `NveSceneView`). Valid
-    /// for the full id in `slots`; a reused slot reads `None` through [`Self::state`].
+    /// for the full id in `owners`; a reused slot reads `None` through [`Self::state`].
     states: Vec<TopLayerState>,
-    slots: Vec<Slot>,
+    /// Full id owning each non-`None` slot (generation-safe state lookups).
+    owners: Vec<NodeId>,
     /// Every node whose state is not [`TopLayerState::None`].
     marked: Vec<NodeId>,
     hoisted: Vec<NodeId>,
     /// Full ids whose state changed in the last recompute (removed ids included).
     transitions: Vec<NodeId>,
-    /// Position in `hoisted` of the last (topmost) modal.
-    topmost_modal: Option<u32>,
     generation: u64,
     recompute_count: u64,
     needs_rebuild: bool,
-    /// Reused bitset over `NodeId::index()` (changed nodes, then recompute membership).
+    /// Reused bitset over `NodeId::index()` (changed nodes, recompute membership, chain nodes).
     bits: Vec<u64>,
     bit_ids: Vec<NodeId>,
     next: Vec<(NodeId, TopLayerState)>,
     chains: Vec<NodeId>,
+    /// Child index of each `chains` entry within its parent (root: 0).
+    positions: Vec<ChildIndex>,
+    /// Dense child index by `NodeId::index()` during one recompute (`ChildIndex::UNSET` = unset).
+    child_index: Vec<ChildIndex>,
     candidates: Vec<Candidate>,
 }
 
@@ -84,11 +81,10 @@ impl TopLayerIndex {
         Self {
             root: NodeId::ROOT,
             states: Vec::new(),
-            slots: Vec::new(),
+            owners: Vec::new(),
             marked: Vec::new(),
             hoisted: Vec::new(),
             transitions: Vec::new(),
-            topmost_modal: None,
             generation: 0,
             recompute_count: 0,
             needs_rebuild: true,
@@ -96,6 +92,8 @@ impl TopLayerIndex {
             bit_ids: Vec::new(),
             next: Vec::new(),
             chains: Vec::new(),
+            positions: Vec::new(),
+            child_index: Vec::new(),
             candidates: Vec::new(),
         }
     }
@@ -113,8 +111,8 @@ impl TopLayerIndex {
     #[inline]
     pub fn state(&self, id: NodeId) -> TopLayerState {
         let i = id.index();
-        match self.slots.get(i) {
-            Some(slot) if slot.id == id => self.states[i],
+        match self.owners.get(i) {
+            Some(&owner) if owner == id => self.states[i],
             _ => TopLayerState::None,
         }
     }
@@ -123,13 +121,6 @@ impl TopLayerIndex {
     #[inline]
     pub fn is_hoisted(&self, id: NodeId) -> bool {
         self.state(id) == TopLayerState::Hoisted
-    }
-
-    /// Paint position of a hoisted `id` in [`Self::hoisted`] (O(1)).
-    #[inline]
-    pub fn paint_position(&self, id: NodeId) -> Option<usize> {
-        self.is_hoisted(id)
-            .then(|| self.slots[id.index()].paint_pos as usize)
     }
 
     /// Hoisted overlay roots in document order (back-to-front paint order).
@@ -162,33 +153,6 @@ impl TopLayerIndex {
         self.root
     }
 
-    /// The topmost (last in paint order) hoisted modal overlay root. Modals hidden by an
-    /// effective `display: none` anywhere on their chain are never hoisted, so never topmost.
-    #[inline]
-    pub fn topmost_modal(&self) -> Option<NodeId> {
-        self.topmost_modal.map(|i| self.hoisted[i as usize])
-    }
-
-    /// `true` when a modal is hoisted and `id`'s nearest hoisted ancestor-or-self is painted
-    /// below the topmost modal, or there is none (the background): HTML modal-dialog `inert`.
-    /// Non-modal backdrop scrims block pointers in hit-testing but do not make anything inert.
-    pub fn is_inert_under_modal(&self, store: &NodeStore, id: NodeId) -> bool {
-        let Some(modal_pos) = self.topmost_modal else {
-            return false;
-        };
-        let mut cur = id;
-        for _ in 0..MAX_TREE_DEPTH {
-            if let Some(pos) = self.paint_position(cur) {
-                return pos < modal_pos as usize;
-            }
-            match store.parent(cur) {
-                Some(p) if p != cur => cur = p,
-                _ => return true,
-            }
-        }
-        true
-    }
-
     /// Forces a full recompute on the next [`Self::sync`] / [`Self::sync_nodes`] /
     /// [`Self::refresh`] (engine reset, media or committed container environment changed).
     #[inline]
@@ -201,7 +165,7 @@ impl TopLayerIndex {
         for &id in &self.marked {
             let i = id.index();
             self.states[i] = TopLayerState::None;
-            self.slots[i] = EMPTY_SLOT;
+            self.owners[i] = NodeId::NULL;
         }
         self.marked.clear();
         if !self.hoisted.is_empty() {
@@ -209,7 +173,6 @@ impl TopLayerIndex {
         }
         self.hoisted.clear();
         self.transitions.clear();
-        self.topmost_modal = None;
         self.needs_rebuild = true;
     }
 
@@ -230,18 +193,19 @@ impl TopLayerIndex {
     /// `true` when [`Self::hoisted`] changed.
     pub fn sync(&mut self, store: &NodeStore, changes: &ChangeSet, env: &DisplayEnv<'_>) -> bool {
         self.transitions.clear();
-        let changed = (self.needs_rebuild || self.affected_by(store, changes)) && self.recompute(store, env);
+        let changed =
+            (self.needs_rebuild || self.affected_by(store, changes)) && self.recompute(store, env);
         self.cover_capacity(store.capacity());
         changed
     }
 
-    /// Grows `states` / `slots` with `None` to cover `capacity` slots (allocates only when the
+    /// Grows `states` / `owners` with `None` to cover `capacity` slots (allocates only when the
     /// store grew), so the published column never under-covers the store.
     #[inline]
     fn cover_capacity(&mut self, capacity: usize) {
         if self.states.len() < capacity {
             self.states.resize(capacity, TopLayerState::None);
-            self.slots.resize(capacity, EMPTY_SLOT);
+            self.owners.resize(capacity, NodeId::NULL);
         }
     }
 
@@ -313,8 +277,10 @@ impl TopLayerIndex {
         hit
     }
 
-    /// Whether any live overlay owner or one of its ancestors carries a changed-node bit, or a
-    /// hoisted owner's chain no longer reaches the root (detached without a parent change).
+    /// Whether any open (or hoisted) overlay owner or one of its ancestors carries a changed-node
+    /// bit, or a hoisted owner's chain no longer reaches the root (detached without a parent
+    /// change). Closed owners are skipped: their `Hidden` state never depends on ancestors and
+    /// their own `OPEN` flip arrives as an `Overlay` table change.
     fn any_owner_affected(&self, store: &NodeStore) -> bool {
         let Some(TableStorage {
             owners, row_count, ..
@@ -324,6 +290,14 @@ impl TopLayerIndex {
         };
         for &oid in owners.iter().take(row_count) {
             if oid.is_null() || !store.is_live(oid) {
+                continue;
+            }
+            let hoisted = self.is_hoisted(oid);
+            if !hoisted
+                && store
+                    .try_row::<Overlay>(oid)
+                    .is_none_or(|ov| !ov.options().contains(OverlayFlags::OPEN))
+            {
                 continue;
             }
             let mut cur = oid;
@@ -341,7 +315,7 @@ impl TopLayerIndex {
                     _ => break,
                 }
             }
-            if !connected && self.is_hoisted(oid) {
+            if !connected && hoisted {
                 return true;
             }
         }
@@ -372,15 +346,18 @@ impl TopLayerIndex {
                         id: oid,
                         chain_start,
                         chain_len,
-                        is_modal: ov.layer() == OverlayLayer::Modal,
                     });
                 }
             }
         }
         if self.candidates.len() > 1 {
-            let chains = &self.chains;
+            self.compute_positions(store);
+            let positions = &self.positions;
+            let path = |c: &Candidate| {
+                &positions[c.chain_start as usize..(c.chain_start + c.chain_len) as usize]
+            };
             self.candidates
-                .sort_unstable_by(|a, b| document_order(store, chains, a, b));
+                .sort_unstable_by(|a, b| path(a).cmp(path(b)));
         }
         let hoisted_changed = self.hoisted.len() != self.candidates.len()
             || self
@@ -389,13 +366,9 @@ impl TopLayerIndex {
                 .zip(&self.candidates)
                 .any(|(&h, c)| h != c.id);
         self.hoisted.clear();
-        self.topmost_modal = None;
-        for (i, c) in self.candidates.iter().enumerate() {
+        for c in &self.candidates {
             self.hoisted.push(c.id);
             self.next.push((c.id, TopLayerState::Hoisted));
-            if c.is_modal {
-                self.topmost_modal = Some(i as u32);
-            }
         }
         if hoisted_changed {
             self.generation = self.generation.wrapping_add(1);
@@ -404,7 +377,7 @@ impl TopLayerIndex {
         hoisted_changed
     }
 
-    /// Writes `next` into `states` / `slots` / `marked`, recording every full id whose state
+    /// Writes `next` into `states` / `owners` / `marked`, recording every full id whose state
     /// changed (a reused slot reports both the old and the new id).
     fn apply_next_states(&mut self, capacity: usize) {
         self.ensure_bits(capacity);
@@ -417,35 +390,28 @@ impl TopLayerIndex {
             .max(capacity);
         if self.states.len() < need {
             self.states.resize(need, TopLayerState::None);
-            self.slots.resize(need, EMPTY_SLOT);
+            self.owners.resize(need, NodeId::NULL);
         }
-        let mut paint_pos = 0u32;
         for i in 0..self.next.len() {
             let (id, s) = self.next[i];
             if self.state(id) != s {
                 self.transitions.push(id);
             }
             let idx = id.index();
-            let pos = if s == TopLayerState::Hoisted {
-                paint_pos += 1;
-                paint_pos - 1
-            } else {
-                u32::MAX
-            };
             self.states[idx] = s;
-            self.slots[idx] = Slot { id, paint_pos: pos };
+            self.owners[idx] = id;
             self.set_bit(id);
         }
         for i in 0..self.marked.len() {
             let id = self.marked[i];
             let idx = id.index();
-            if self.has_bit(id) && self.slots[idx].id == id {
+            if self.has_bit(id) && self.owners[idx] == id {
                 continue;
             }
             self.transitions.push(id);
             if !self.has_bit(id) {
                 self.states[idx] = TopLayerState::None;
-                self.slots[idx] = EMPTY_SLOT;
+                self.owners[idx] = NodeId::NULL;
             }
         }
         self.clear_bits();
@@ -455,43 +421,66 @@ impl TopLayerIndex {
         }
     }
 
-    /// Appends `id`'s root-first ancestor chain to `chains` when `id` is hoistable: not the root,
-    /// not inline, effective `display` neither `none` nor `contents`, connected to the root, and
-    /// no ancestor (root included) is effectively `display: none` or a paragraph root.
+    /// Appends `id`'s root-first ancestor chain to `chains` when `id` is a top-layer root of
+    /// `root` under `env` (`nve_tables::semantics::walk_top_layer_chain`, the single predicate
+    /// focus, semantic queries and accessibility share).
     fn hoist_chain(
         &mut self,
         store: &NodeStore,
         env: &DisplayEnv<'_>,
         id: NodeId,
     ) -> Option<(u32, u32)> {
-        if id == self.root
-            || store.is_inline(id)
-            || matches!(env.display(store, id), Display::None | Display::Contents)
-        {
-            return None;
-        }
         let start = self.chains.len();
         self.chains.push(id);
-        let mut cur = id;
-        for _ in 0..MAX_TREE_DEPTH {
-            let Some(p) = store.parent(cur).filter(|&p| p != cur) else {
-                break;
-            };
-            if !store.is_live(p)
-                || store.is_inline_context_root(p)
-                || env.display(store, p) == Display::None
-            {
-                break;
-            }
-            self.chains.push(p);
-            if p == self.root {
-                self.chains[start..].reverse();
-                return Some((start as u32, (self.chains.len() - start) as u32));
-            }
-            cur = p;
+        let chains = &mut self.chains;
+        if walk_top_layer_chain(store, env, self.root, id, |p| chains.push(p)) {
+            self.chains[start..].reverse();
+            Some((start as u32, (self.chains.len() - start) as u32))
+        } else {
+            self.chains.truncate(start);
+            None
         }
-        self.chains.truncate(start);
-        None
+    }
+
+    /// Fills `positions` (each chain entry's index within its parent), scanning every distinct
+    /// parent on the hoisted chains once: O(Σ children of those parents) per recompute however
+    /// many roots share one wide parent.
+    fn compute_positions(&mut self, store: &NodeStore) {
+        let cap = store.capacity();
+        if self.child_index.len() < cap {
+            self.child_index.resize(cap, ChildIndex::UNSET);
+        }
+        self.ensure_bits(cap);
+        for i in 0..self.chains.len() {
+            let id = self.chains[i];
+            self.set_bit(id);
+        }
+        self.positions.clear();
+        for i in 0..self.chains.len() {
+            let id = self.chains[i];
+            let Some(parent) = store.parent(id).filter(|_| id != self.root) else {
+                self.positions.push(ChildIndex(0));
+                continue;
+            };
+            if self.child_index[id.index()] == ChildIndex::UNSET {
+                for (pos, &child) in store.children(parent).iter().enumerate() {
+                    if self.has_bit(child) {
+                        self.child_index[child.index()] = ChildIndex(pos as u32);
+                    }
+                }
+            }
+            let pos = self.child_index[id.index()];
+            debug_assert!(
+                pos != ChildIndex::UNSET,
+                "a hoisted chain node must be its parent's child"
+            );
+            self.positions.push(pos);
+        }
+        for i in 0..self.bit_ids.len() {
+            let idx = self.bit_ids[i].index();
+            self.child_index[idx] = ChildIndex::UNSET;
+        }
+        self.clear_bits();
     }
 
     fn ensure_bits(&mut self, capacity: usize) {
@@ -537,31 +526,6 @@ fn has_overlay_rows(store: &NodeStore) -> bool {
     store
         .table_storage(Overlay::slot())
         .is_some_and(|s| s.row_count > 0)
-}
-
-/// Document (pre-)order of two hoisted candidates: an ancestor precedes its descendants;
-/// otherwise the order of their diverging ancestors in the lowest common ancestor's child list
-/// (the only sibling list scanned).
-fn document_order(store: &NodeStore, chains: &[NodeId], a: &Candidate, b: &Candidate) -> Ordering {
-    let ca = &chains[a.chain_start as usize..(a.chain_start + a.chain_len) as usize];
-    let cb = &chains[b.chain_start as usize..(b.chain_start + b.chain_len) as usize];
-    let shared = ca.iter().zip(cb).take_while(|(x, y)| x == y).count();
-    match (ca.get(shared), cb.get(shared)) {
-        (None, _) | (_, None) => ca.len().cmp(&cb.len()),
-        (Some(&xa), Some(&xb)) => {
-            let lca = ca[shared - 1];
-            let first = store.children(lca).iter().find(|&&c| c == xa || c == xb);
-            debug_assert!(
-                first.is_some(),
-                "diverging chain nodes must be children of their LCA"
-            );
-            match first {
-                Some(&c) if c == xa => Ordering::Less,
-                Some(_) => Ordering::Greater,
-                None => Ordering::Equal,
-            }
-        }
-    }
 }
 
 #[cfg(test)]

@@ -16,7 +16,7 @@ use crate::{
     TopLayerIndex, resolve_inherited_text,
 };
 
-use super::contents::{BoxChildren, is_effective_display_contents_media};
+use super::contents::BoxChildren;
 use super::layout_view::LayoutView;
 use super::container_scope::{ActiveContainer, ContainerRecord, GenSlots};
 use super::responsive::{MediaBreakpoints, node_may_be_container};
@@ -160,6 +160,7 @@ impl DryRunScratch {
         self.paragraphs.reset();
         self.box_children.ensure_len(cap);
         self.top_layer.invalidate();
+        // Dry runs resolve `@media` (no committed `@container` env, no pseudo-state).
         let env = crate::DisplayEnv {
             media: Some(media_env),
             ..Default::default()
@@ -210,13 +211,13 @@ impl DryRunScratch {
                 self.box_children.release(idx);
                 continue;
             }
-            if id != root && is_effective_display_contents_media(store, id, Some(media_env)) {
+            if id != root && env.is_display_contents(store, id) {
                 self.box_children.release(idx);
             } else {
                 // Hoisted top-layer roots never join a dry-run box list, so floating
                 // dialogs/popovers never inflate intrinsic surface sizing.
                 self.box_children
-                    .rebuild(store, &self.top_layer, id, &[], Some(media_env));
+                    .rebuild(store, &self.top_layer, id, &[], &env);
             }
             for &child in store.children(id).iter().rev() {
                 self.inherit_stack.push((child, rtl, text));
@@ -357,6 +358,7 @@ impl DryRunScratch {
             hoisted: None,
             box_children: inherit.box_children,
             top_layer: inherit.top_layer,
+            interaction: None,
             measurer,
         };
         let measured = view.measure_root_dry_run(root, constraints, ideal);

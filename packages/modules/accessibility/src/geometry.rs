@@ -158,8 +158,11 @@ pub trait A11yGeometryProvider {
         None
     }
 
-    /// The topmost (last painted) hoisted modal: hosts backed by a `LaidOutScene` return
-    /// `TopLayerIndex::topmost_modal` so accessibility, hit-testing and scroll latching agree.
+    /// The topmost (last painted) resolved modal. The definition is "the last modal in the
+    /// published / resolved overlay list" (`OverlayState`), so this default — applied to the
+    /// paint-ordered list hosts publish (`NveSceneView` overlays on Windows) — and
+    /// `LaidOutScene::topmost_modal` (Skia-shell) agree with hit-testing and scroll latching by
+    /// construction.
     fn topmost_modal(&self) -> Option<NodeId> {
         (0..self.open_overlay_count())
             .rev()

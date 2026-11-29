@@ -72,6 +72,8 @@ pub struct OverlayState {
     /// Resolved anchor `NodeId`s for currently open anchored overlays (empty when only unanchored
     /// modals or zero overlays are open), enabling O(1) composite-frame gating.
     anchored_nodes: Vec<NodeId>,
+    /// Index in `resolved` (paint order) of the last modal.
+    topmost_modal: Option<u32>,
     /// Monotonic count of completed full overlay reconcile passes (diagnostic & regression guard).
     reconcile_count: u64,
     /// Monotonic generation bumped whenever open overlay state changes (invalidates `stacking_cache`).
@@ -126,6 +128,7 @@ impl OverlayState {
 
     #[inline]
     pub fn clear(&mut self) {
+        self.topmost_modal = None;
         for ro in &self.resolved {
             let i = ro.node.index();
             if i < self.node_to_overlay.len() {
@@ -140,8 +143,39 @@ impl OverlayState {
         self.bump_generation();
     }
 
+    /// The topmost (last painted) resolved modal.
+    #[inline]
+    pub fn topmost_modal(&self) -> Option<NodeId> {
+        self.topmost_modal.map(|i| self.resolved[i as usize].node)
+    }
+
+    /// `true` when a modal is resolved and `id`'s nearest resolved ancestor-or-self overlay is
+    /// painted below the topmost modal, or there is none (the background): HTML modal-dialog
+    /// `inert`. O(depth) with an O(1) paint position per hop. Non-modal backdrop scrims block
+    /// pointers in hit-testing but make nothing inert.
+    pub fn is_inert_under_modal(&self, store: &NodeStore, id: NodeId) -> bool {
+        let Some(modal) = self.topmost_modal else {
+            return false;
+        };
+        let mut cur = id;
+        for _ in 0..MAX_TREE_DEPTH {
+            if let Some(&pos) = self.node_to_overlay.get(cur.index())
+                && pos != OVERLAY_NONE
+                && self.resolved[pos as usize].node == cur
+            {
+                return pos < modal;
+            }
+            match store.parent(cur) {
+                Some(p) if p != cur => cur = p,
+                _ => return true,
+            }
+        }
+        true
+    }
+
     fn clear_indices(&mut self) {
         let had = !self.resolved.is_empty();
+        self.topmost_modal = None;
         for ro in &self.resolved {
             let i = ro.node.index();
             if i < self.node_to_overlay.len() {
@@ -337,6 +371,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             self.overlays.resolved.push(ro);
             self.overlays.set_index(id, slot_idx);
         }
+        self.overlays.topmost_modal = self
+            .overlays
+            .resolved
+            .iter()
+            .rposition(|ro| ro.is_modal)
+            .map(|i| i as u32);
         self.overlays.bump_generation();
         self.overlays.anchor_index = anchor_index;
     }

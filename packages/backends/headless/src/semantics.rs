@@ -4,7 +4,7 @@ use nve_layout::StoreLayoutEngine;
 use nve_store::{NodeId, NodeStore};
 use nve_tables::semantics::SemanticStyleOracle;
 use nve_tables::semantics_query::SemanticTree;
-use nve_tables::tables::{Interaction, Visibility, Visual, is_display_none_with};
+use nve_tables::tables::{Interaction, Visibility, Visual};
 
 use crate::HeadlessBackend;
 
@@ -18,8 +18,15 @@ pub struct HeadlessSemanticOracle<'a, L: StoreLayoutEngine> {
 impl<L: StoreLayoutEngine> SemanticStyleOracle for HeadlessSemanticOracle<'_, L> {
     #[inline]
     fn is_display_none(&self, store: &NodeStore, id: NodeId) -> bool {
-        let display = self.backend.scene().style_cascade().display(store, id);
-        !store.is_live(id) || is_display_none_with(store, id, display)
+        self.backend.scene().style_cascade().is_display_none(store, id)
+    }
+
+    #[inline]
+    fn is_display_contents(&self, store: &NodeStore, id: NodeId) -> bool {
+        self.backend
+            .scene()
+            .style_cascade()
+            .is_display_contents(store, id)
     }
 
     #[inline]

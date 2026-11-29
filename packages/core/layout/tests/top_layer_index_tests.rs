@@ -7,7 +7,7 @@ use nve_abi::InteractionEvent;
 use nve_engine::Viewport;
 use nve_layout::{LaidOutScene, TaffyStoreLayout};
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, Transaction};
-use nve_tables::interaction::{InteractionState, StateStyleRule};
+use nve_tables::interaction::{FocusModality, InteractionState, StateStyleRule};
 use nve_tables::media::{MediaQuery, ResponsiveRule};
 use nve_tables::tables::{
     Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, Responsive, ResponsiveRules,
@@ -28,13 +28,14 @@ fn display_patch(display: Display) -> RowPatch {
     patch
 }
 
-/// `root > [background(200x100), wrap > [modal(open, 300x200)]]`.
+/// `root > [background(200x100), wrap > [modal(open, 300x200)], after(200x50)]`.
 struct Fixture {
     store: NodeStore,
     scene: LaidOutScene<TaffyStoreLayout>,
     background: NodeId,
     wrap: NodeId,
     modal: NodeId,
+    after: NodeId,
 }
 
 impl Fixture {
@@ -42,9 +43,12 @@ impl Fixture {
         let mut store = NodeStore::new();
         store.set_realization_order(core_realization_order());
         let mut changes = ChangeSet::default();
-        let (background, wrap, modal) = {
+        let (background, wrap, modal, after) = {
             let mut tx = store.tx();
-            let [background, wrap, modal] = [(); 3].map(|_| tx.create());
+            let [background, wrap, modal, after] = [(); 4].map(|_| tx.create());
+            tx.edit::<Layout>(after)
+                .width(Length::points(200.0))
+                .height(Length::points(50.0));
             tx.edit::<Layout>(background)
                 .width(Length::points(200.0))
                 .height(Length::points(100.0));
@@ -58,9 +62,9 @@ impl Fixture {
                 .options(OverlayFlags::OPEN | OverlayFlags::BACKDROP_SCRIM);
             wrap_style(&mut tx, wrap);
             tx.set_children(wrap, &[modal]);
-            tx.set_children(NodeId::ROOT, &[background, wrap]);
+            tx.set_children(NodeId::ROOT, &[background, wrap, after]);
             tx.commit_into(&mut changes);
-            (background, wrap, modal)
+            (background, wrap, modal, after)
         };
         let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
         scene.set_viewport(vp(width));
@@ -71,6 +75,24 @@ impl Fixture {
             background,
             wrap,
             modal,
+            after,
+        }
+    }
+
+    /// The in-flow layout never contains the modal: hoisted it sizes against the viewport, and
+    /// hidden (with its hidden ancestor) it takes no space, so `after` never moves.
+    fn assert_rects(&self, modal_active: bool) {
+        let after = self.scene.layout_of(self.after).expect("after laid out");
+        assert_eq!(after.y, 100.0, "the wrapper's subtree never takes in-flow space");
+        let modal = self.scene.layout_of(self.modal);
+        if modal_active {
+            let r = modal.expect("hoisted modal laid out");
+            assert_eq!((r.width, r.height), (300.0, 200.0));
+        } else {
+            assert!(
+                modal.is_none_or(|r| r.width == 0.0 && r.height == 0.0),
+                "a hidden modal has no box ({modal:?})"
+            );
         }
     }
 
@@ -78,7 +100,7 @@ impl Fixture {
     fn assert_modal_active(&self, active: bool) {
         let s = &self.scene;
         assert_eq!(s.top_layer().is_hoisted(self.modal), active, "index");
-        assert_eq!(s.top_layer().topmost_modal(), active.then_some(self.modal));
+        assert_eq!(s.topmost_modal(), active.then_some(self.modal));
         assert_eq!(
             s.resolved_overlay(self.modal).is_some(),
             active,
@@ -146,30 +168,89 @@ fn media_display_rule_on_an_ancestor_follows_the_viewport() {
     f.assert_modal_active(false);
 }
 
-#[test]
-fn state_rules_display_on_an_ancestor_rehoists_outside_a_commit() {
-    let mut f = Fixture::new(800.0, |tx, wrap| {
+fn hide_wrap_on(state: InteractionState) -> impl FnOnce(&mut Transaction<'_>, NodeId) {
+    move |tx, wrap| {
         tx.set_resource(
             wrap,
             Interaction::STATE_RULES,
             Some(StateRules::new(vec![StateStyleRule::new(
-                InteractionState::HOVER,
+                state,
                 display_patch(Display::None),
             )])),
         );
-    });
+    }
+}
+
+#[test]
+fn hover_state_rule_display_reflows_and_rehoists_outside_a_commit() {
+    let mut f = Fixture::new(800.0, hide_wrap_on(InteractionState::HOVER));
     f.assert_modal_active(true);
-    assert!(!f.scene.take_interaction_relayout());
+    f.assert_rects(true);
 
     // Hovering `wrap` (its `:hover` rule hides it) takes the modal out of the top layer now.
-    let _ = f.scene.pointer_move_in_store(&f.store, Some(f.wrap));
-    assert!(
-        f.scene.take_interaction_relayout(),
-        "layout and overlays re-ran in the scene"
-    );
+    let change = f.scene.pointer_move_in_store(&f.store, Some(f.wrap));
+    assert!(change.relayout, "layout and overlays re-ran in the scene");
     f.assert_modal_active(false);
+    f.assert_rects(false);
 
-    let _ = f.scene.pointer_move_in_store(&f.store, Some(f.background));
-    assert!(f.scene.take_interaction_relayout());
+    let change = f.scene.pointer_move_in_store(&f.store, Some(f.background));
+    assert!(change.relayout);
     f.assert_modal_active(true);
+    f.assert_rects(true);
+
+    // A pseudo-state change that touches no box patch does not re-run layout.
+    let change = f.scene.pointer_move_in_store(&f.store, Some(f.after));
+    assert!(!change.relayout);
+}
+
+#[test]
+fn focus_state_rule_display_reflows_and_rehoists() {
+    let mut f = Fixture::new(800.0, hide_wrap_on(InteractionState::FOCUS));
+    let change = f
+        .scene
+        .set_focus_in_store(&f.store, Some(f.wrap), FocusModality::Keyboard);
+    assert!(change.relayout);
+    f.assert_modal_active(false);
+    f.assert_rects(false);
+
+    let change = f
+        .scene
+        .set_focus_in_store(&f.store, None, FocusModality::Keyboard);
+    assert!(change.relayout);
+    f.assert_modal_active(true);
+    f.assert_rects(true);
+}
+
+/// `root > [popover(open), modal(open) > [ok], tooltip(open)]`: the modal inerts the background
+/// and overlays painted below it, never its own subtree or overlays painted above it.
+#[test]
+fn modal_inertness_spares_its_subtree_and_overlays_painted_above_it() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let ids = {
+        let mut tx = store.tx();
+        let ids = [(); 5].map(|_| tx.create());
+        let [bg, popover, modal, ok, tooltip] = ids;
+        for (id, layer) in [
+            (popover, OverlayLayer::Popover),
+            (modal, OverlayLayer::Modal),
+            (tooltip, OverlayLayer::Tooltip),
+        ] {
+            tx.edit::<Overlay>(id).layer(layer).options(OverlayFlags::OPEN);
+        }
+        tx.set_children(modal, &[ok]);
+        tx.set_children(NodeId::ROOT, &[bg, popover, modal, tooltip]);
+        tx.commit_into(&mut changes);
+        ids
+    };
+    let [bg, popover, modal, ok, tooltip] = ids;
+    let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+    scene.set_viewport(vp(800.0));
+    scene.commit_frame(&store, &changes);
+    assert_eq!(scene.topmost_modal(), Some(modal));
+    assert!(scene.is_inert_under_modal(&store, bg), "background");
+    assert!(scene.is_inert_under_modal(&store, popover), "painted below the modal");
+    assert!(!scene.is_inert_under_modal(&store, modal));
+    assert!(!scene.is_inert_under_modal(&store, ok), "inside the modal");
+    assert!(!scene.is_inert_under_modal(&store, tooltip), "painted above the modal");
 }

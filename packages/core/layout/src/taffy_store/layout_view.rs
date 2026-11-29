@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 
+use nve_engine::InteractionTracker;
 use nve_store::{NodeId, NodeStore};
 use nve_tables::media::MediaEnv;
 use nve_tables::tables::Responsive;
@@ -15,6 +16,7 @@ use taffy::{
     LayoutPartialTree, TraversePartialTree, TraverseTree, compute_hidden_layout,
 };
 
+use crate::scene::{EffectiveBox, NoResponsivePatches, StyleCascade};
 use crate::{
     ParagraphStore, ResolvedBoxEdges, ResolvedTextStyle, SizeConstraints, SurfaceMeasure,
     TextMeasurer, TopLayerIndex,
@@ -63,6 +65,8 @@ pub(super) struct LayoutView<'s> {
     pub(super) hoisted: Option<&'s mut NodeLists>,
     pub(super) box_children: &'s BoxChildren,
     pub(super) top_layer: &'s TopLayerIndex,
+    /// Live pseudo-state for the cascade's `StateRules` tier (`None` in dry runs).
+    pub(super) interaction: Option<&'s InteractionTracker>,
     pub(super) measurer: &'s dyn TextMeasurer,
 }
 
@@ -92,6 +96,19 @@ impl<'s> LayoutView<'s> {
             None
         };
         let is_root = i as u32 == self.root_index;
+        // The shared cascade: this pass's memoized `@media` / `@container` resolution as the
+        // base, then the state tier.
+        let layout = match &responsive {
+            Some(r) => Some(self.store.row_from_words::<nve_tables::tables::Layout>(&r.layout_words)),
+            None => self.store.try_row::<nve_tables::tables::Layout>(id),
+        };
+        let show_on_hidden = responsive.as_ref().is_some_and(|r| r.show_on_hidden);
+        let base = EffectiveBox::from_layout(self.store, id, layout, show_on_hidden);
+        let effective = StyleCascade {
+            responsive: &NoResponsivePatches,
+            interaction: self.interaction,
+        }
+        .apply_state(self.store, id, base);
         StyleView {
             store: self.store,
             id,
@@ -101,6 +118,7 @@ impl<'s> LayoutView<'s> {
             viewport: self.viewport,
             rtl: self.resolved_rtl[i],
             responsive,
+            effective,
         }
     }
 

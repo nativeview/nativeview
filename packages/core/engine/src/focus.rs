@@ -4,7 +4,7 @@
 use nve_abi::NodeId;
 use nve_store::NodeStore;
 use nve_tables::interaction::{resolve_focus_visible, FocusModality};
-use nve_tables::semantics::StaticSemanticOracle;
+use nve_tables::semantics::SemanticStyleOracle;
 use nve_tables::tables::{is_subtree_display_none, Interaction};
 
 pub use crate::focus_query::{
@@ -126,9 +126,10 @@ impl FocusAnchor {
     }
 
     #[inline]
-    fn prune_closed_top_modals(
+    fn prune_closed_top_modals<O: SemanticStyleOracle + ?Sized>(
         &mut self,
         store: &NodeStore,
+        oracle: &O,
         exclude_subtree: NodeId,
     ) -> Option<NodeId> {
         let mut carried = None;
@@ -137,7 +138,7 @@ impl FocusAnchor {
             if entry.modal.is_null() {
                 continue;
             }
-            if is_open_modal(store, &StaticSemanticOracle, entry.modal) {
+            if is_open_modal(store, oracle, entry.modal) {
                 break;
             }
             self.modal_stack[idx] = ModalStackEntry::default();
@@ -172,8 +173,9 @@ pub enum FocusRecoveryResult {
 
 /// Captures `focused`'s sibling handles, ancestor `(parent, child_index)` trail, composite ARIA
 /// group, and active modal into `anchor` (zero steady-state allocations).
-pub fn snapshot_focus_anchor(
+pub fn snapshot_focus_anchor<O: SemanticStyleOracle + ?Sized>(
     store: &NodeStore,
+    oracle: &O,
     anchor: &mut FocusAnchor,
     focused: Option<NodeId>,
     modality: FocusModality,
@@ -187,7 +189,7 @@ pub fn snapshot_focus_anchor(
     anchor.composite_group = None;
     anchor.was_roving_active = false;
     anchor.was_text_entry = focused.is_some_and(|id| is_text_entry_node(store, id));
-    let topmost = topmost_open_modal(store, &StaticSemanticOracle, dfs_scratch);
+    let topmost = topmost_open_modal(store, oracle, dfs_scratch);
     anchor.active_modal = topmost;
     if let Some(m) = topmost {
         anchor.push_modal(m, None);
@@ -288,8 +290,13 @@ fn recover_from_trail(
 /// - modal close (`explicit_return_focus` -> `pre_modal_focus.pop()` -> trail fallback),
 /// - roving `tab_index: 0 -> -1` demotion inside composite ARIA groups, and
 /// - focused node/ancestor unmount, `display: none`, closed overlay, or disablement.
-pub fn resolve_focus_recovery(
+///
+/// `oracle` resolves effective `display` for the top-layer / modal predicate
+/// (`[INV:top-layer-single-definition]`): `LaidOutScene` passes its `DisplayEnv`, store-only
+/// callers `StaticSemanticOracle`.
+pub fn resolve_focus_recovery<O: SemanticStyleOracle + ?Sized>(
     store: &NodeStore,
+    oracle: &O,
     anchor: &mut FocusAnchor,
     last_input: FocusModality,
     current_focused: Option<NodeId>,
@@ -297,11 +304,11 @@ pub fn resolve_focus_recovery(
     dfs_scratch: &mut Vec<NodeId>,
 ) -> FocusRecoveryResult {
     let prev_modal = anchor.active_modal;
-    let new_modal = topmost_open_modal(store, &StaticSemanticOracle, dfs_scratch);
+    let new_modal = topmost_open_modal(store, oracle, dfs_scratch);
     let prev_focus = current_focused.or(anchor.focused);
     let prev_modal_closed =
         prev_modal.is_some_and(|pm| {
-            new_modal != Some(pm) && !is_open_modal(store, &StaticSemanticOracle, pm)
+            new_modal != Some(pm) && !is_open_modal(store, oracle, pm)
         });
     let closing_to_underlying = prev_modal_closed
         && (new_modal.is_none()
@@ -330,8 +337,7 @@ pub fn resolve_focus_recovery(
                     last_input,
                     is_text_entry_node(store, next),
                 );
-                snapshot_focus_anchor(
-                    store,
+                snapshot_focus_anchor(store, oracle,
                     anchor,
                     Some(next),
                     FocusModality::Programmatic,
@@ -354,7 +360,7 @@ pub fn resolve_focus_recovery(
         && new_modal != prev_modal
     {
         // 2. A brand-new modal opened (either atop the current scope or via atomic swap `B -> C`).
-        let carried_return = anchor.prune_closed_top_modals(store, modal_id);
+        let carried_return = anchor.prune_closed_top_modals(store, oracle, modal_id);
         let saved_return = if prev_modal_closed {
             // Atomic swap (`prev_modal` closed while `modal_id` opened): carry forward the closed
             // modal's return focus instead of pushing a dead/closed-modal button onto the stack.
@@ -383,7 +389,7 @@ pub fn resolve_focus_recovery(
             && is_focusable_node(store, cur)
             && is_within_subtree(store, cur, modal_id)
         {
-            snapshot_focus_anchor(store, anchor, Some(cur), anchor.modality, dfs_scratch);
+            snapshot_focus_anchor(store, oracle, anchor, Some(cur), anchor.modality, dfs_scratch);
             return FocusRecoveryResult::Unchanged;
         }
         if let Some(next) = pick_modal_initial_focus(store, modal_id, dfs_scratch) {
@@ -392,8 +398,7 @@ pub fn resolve_focus_recovery(
                 last_input,
                 is_text_entry_node(store, next),
             );
-            snapshot_focus_anchor(
-                store,
+            snapshot_focus_anchor(store, oracle,
                 anchor,
                 Some(next),
                 FocusModality::Programmatic,
@@ -441,8 +446,7 @@ pub fn resolve_focus_recovery(
                 last_input,
                 is_text_entry_node(store, next),
             );
-            snapshot_focus_anchor(
-                store,
+            snapshot_focus_anchor(store, oracle,
                 anchor,
                 Some(next),
                 FocusModality::Programmatic,
@@ -455,7 +459,7 @@ pub fn resolve_focus_recovery(
                 focus_visible: fv,
             };
         }
-        snapshot_focus_anchor(store, anchor, Some(prev_id), anchor.modality, dfs_scratch);
+        snapshot_focus_anchor(store, oracle, anchor, Some(prev_id), anchor.modality, dfs_scratch);
         return FocusRecoveryResult::Unchanged;
     }
 
@@ -466,8 +470,7 @@ pub fn resolve_focus_recovery(
             last_input,
             is_text_entry_node(store, next),
         );
-        snapshot_focus_anchor(
-            store,
+        snapshot_focus_anchor(store, oracle,
             anchor,
             Some(next),
             FocusModality::Programmatic,

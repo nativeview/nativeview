@@ -258,6 +258,7 @@ impl WebBackend {
 
         let deferred_target = match resolve_focus_recovery(
             store,
+            &StaticSemanticOracle,
             &mut self.focus_anchor,
             self.last_input_modality,
             Some(active_id),
@@ -305,6 +306,7 @@ impl WebBackend {
             let cur_id = active.as_ref().map(|&(id, _)| id);
             if let FocusRecoveryResult::Moved { next, .. } = resolve_focus_recovery(
                 store,
+                &StaticSemanticOracle,
                 &mut self.focus_anchor,
                 self.last_input_modality,
                 cur_id,
@@ -333,6 +335,7 @@ impl WebBackend {
                     let cur_id = active.as_ref().map(|&(id, _)| id);
                     match resolve_focus_recovery(
                         store,
+                        &StaticSemanticOracle,
                         &mut self.focus_anchor,
                         self.last_input_modality,
                         cur_id,
@@ -362,6 +365,7 @@ impl WebBackend {
         let final_active = active_node_in_surface(doc, mount_root).map(|(id, _)| id);
         snapshot_focus_anchor(
             store,
+            &StaticSemanticOracle,
             &mut self.focus_anchor,
             final_active,
             self.last_input_modality,

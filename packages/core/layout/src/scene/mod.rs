@@ -24,7 +24,9 @@ pub mod stacking;
 mod stacking_build;
 mod stacking_style;
 mod style_cascade;
-pub use style_cascade::{NoResponsivePatches, ResponsivePatches, StyleCascade};
+pub use style_cascade::{
+    EffectiveBox, NoResponsivePatches, ResponsivePatches, StyleCascade, state_rules_patch_box,
+};
 
 use std::cell::Cell;
 use std::sync::Arc;
@@ -40,6 +42,7 @@ use crate::{
 };
 
 pub use commit::{CommitHooks, CommitOutcome, NoCommitHooks};
+pub use interaction::InteractionChange;
 pub use hit_test_helpers::paragraph_content_insets;
 pub use overlay_scene::{OverlayState, ResolvedOverlay};
 pub use scroll::{
@@ -84,8 +87,19 @@ pub struct LaidOutScene<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) last_layout_ran: bool,
     pub(crate) focus_dfs_scratch: Vec<NodeId>,
     pub(crate) last_focus_transition: Option<(Option<NodeId>, Option<NodeId>, bool)>,
-    /// A pseudo-state change re-hoisted a top-layer root and re-ran layout outside a commit.
-    pub(crate) interaction_relayout: bool,
+}
+
+/// [`LaidOutScene::style_cascade`] from disjoint field borrows (callers also hold `&mut`
+/// scratch or the focus anchor).
+#[inline]
+pub(crate) fn cascade_of<'a, L: StoreLayoutEngine>(
+    layout: &'a L,
+    interaction: &'a InteractionTracker,
+) -> StyleCascade<'a> {
+    StyleCascade {
+        responsive: layout,
+        interaction: Some(interaction),
+    }
 }
 
 /// Everything a cached [`StackingPlan`] depends on.
@@ -128,7 +142,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             last_layout_ran: false,
             focus_dfs_scratch: Vec::new(),
             last_focus_transition: None,
-            interaction_relayout: false,
         }
     }
 
@@ -197,7 +210,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             last_layout_ran: self.last_layout_ran,
             focus_dfs_scratch: self.focus_dfs_scratch,
             last_focus_transition: self.last_focus_transition,
-            interaction_relayout: false,
         }
     }
 
@@ -239,12 +251,19 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.layout.top_layer()
     }
 
+    /// The topmost (last painted) resolved modal overlay: what hit-testing blocks below and what
+    /// accessibility (`A11yGeometryProvider::topmost_modal`) emits from.
+    #[inline]
+    pub fn topmost_modal(&self) -> Option<NodeId> {
+        self.overlays.topmost_modal()
+    }
+
     /// `true` when a modal is open and `id` is neither inside the topmost modal's subtree nor
     /// inside a top-layer overlay painted above it. The one modal-inertness rule shared by
-    /// scroll chaining, hit-testing, focus, and accessibility.
+    /// scroll chaining, hit-testing, focus, and accessibility (all read resolved overlays).
     #[inline]
     pub fn is_inert_under_modal(&self, store: &NodeStore, id: NodeId) -> bool {
-        self.layout.top_layer().is_inert_under_modal(store, id)
+        self.overlays.is_inert_under_modal(store, id)
     }
 
     /// Syncs interaction removals/disabled state, scroll removals, and layout changes without
@@ -327,7 +346,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.last_layout_ran = false;
         self.focus_dfs_scratch.clear();
         self.last_focus_transition = None;
-        self.interaction_relayout = false;
     }
 
     /// Current length and high-water capacity of the reusable stacking-plan item buffer.

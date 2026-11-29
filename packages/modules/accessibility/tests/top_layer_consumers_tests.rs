@@ -1,16 +1,19 @@
-//! One modal rule across consumers (R2 review P1 #3): for a modal under a `StateRules`-hidden
-//! ancestor, a visible modal, and a modal under an `aria-hidden` ancestor, the accessibility tree
-//! (`TopLayerIndex::topmost_modal` through `A11yGeometryProvider::topmost_modal`), hit-testing
-//! and scroll-latching inertness (`LaidOutScene::is_inert_under_modal`) agree.
+//! One modal rule across consumers (`[INV:top-layer-single-definition]`): for a visible modal, a
+//! modal under a `StateRules`-hidden ancestor, and a modal under an `aria-hidden` ancestor, the
+//! shared predicate (`nve_tables::semantics::topmost_open_modal` with the scene's `DisplayEnv`),
+//! focus recovery, semantic queries, the accessibility tree (`A11yGeometryProvider::topmost_modal`),
+//! hit-testing and scroll-latching inertness (`LaidOutScene::is_inert_under_modal`) agree.
 
 use accesskit::{NodeId as AkNodeId, TreeUpdate};
 use nve_abi::InteractionEvent;
 use nve_accessibility::{A11yGeometryProvider, A11yOverlayInfo, AccessKitTreeBridge};
 use nve_engine::{LayoutRect, Viewport};
 use nve_layout::{
-    LaidOutScene, ResolvedOverlay, SceneStackingStyleSource, StackingStyleSource, TaffyStoreLayout,
+    LaidOutScene, ResolvedOverlay, TaffyStoreLayout,
 };
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch};
+use nve_tables::semantics_query::SemanticTree;
+use nve_tables::semantics::{SemanticStyleOracle, topmost_open_modal};
 use nve_tables::interaction::{InteractionState, StateStyleRule};
 use nve_tables::tables::{
     Accessibility, Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, StateRules,
@@ -39,11 +42,7 @@ impl A11yGeometryProvider for SceneGeo<'_> {
     }
 
     fn is_display_none(&self, store: &NodeStore, id: NodeId) -> bool {
-        SceneStackingStyleSource {
-            cascade: self.scene.style_cascade(),
-            resolve_transform: |_, tf| tf,
-        }
-        .is_display_none(store, id)
+        self.scene.style_cascade().is_display_none(store, id)
     }
 
     fn open_overlay_count(&self) -> usize {
@@ -59,7 +58,7 @@ impl A11yGeometryProvider for SceneGeo<'_> {
     }
 
     fn topmost_modal(&self) -> Option<NodeId> {
-        self.scene.top_layer().topmost_modal()
+        self.scene.topmost_modal()
     }
 }
 
@@ -93,6 +92,9 @@ fn fixture(aria_hidden_wrap: bool) -> Fixture {
             .layer(OverlayLayer::Modal)
             .options(OverlayFlags::OPEN | OverlayFlags::BACKDROP_SCRIM);
         tx.edit::<TextContent>(ok).text("OK");
+        tx.edit::<Interaction>(ok)
+            .listen(InteractionEvent::Press)
+            .focusable(true);
         let mut hide = RowPatch::new();
         hide.set(Layout::DISPLAY, Display::None);
         tx.set_resource(
@@ -142,6 +144,20 @@ fn root_children(f: &Fixture) -> Vec<AkNodeId> {
         .expect("root node")
 }
 
+/// The shared predicate and the semantic query agree with the scene's resolved modal.
+fn assert_predicate_and_query(f: &Fixture, modal_active: bool) {
+    let env = f.scene.style_cascade();
+    let topmost = topmost_open_modal(&f.store, &env, &mut Vec::new());
+    assert_eq!(topmost, f.scene.topmost_modal(), "focus predicate == resolved overlays");
+    assert_eq!(topmost.is_some(), modal_active);
+    let query = SemanticTree::with_oracle(&f.store, env);
+    assert_eq!(
+        query.find_by_text("Background").is_some(),
+        !modal_active,
+        "semantic queries see only the modal scope while a modal is active"
+    );
+}
+
 fn id_of(f: &Fixture, id: NodeId) -> AkNodeId {
     let mut bridge = AccessKitTreeBridge::new();
     bridge.activate();
@@ -153,7 +169,19 @@ fn id_of(f: &Fixture, id: NodeId) -> AkNodeId {
 #[test]
 fn visible_modal_inerts_the_background_for_every_consumer() {
     let f = fixture(false);
-    assert_eq!(f.scene.top_layer().topmost_modal(), Some(f.modal));
+    assert_predicate_and_query(&f, true);
+    assert!(
+        f.scene
+            .interaction_tracker()
+            .focused()
+            .is_some_and(|id| f.scene.top_layer().is_hoisted(id) || f.store.parent(id) == Some(f.modal)),
+        "focus recovery moved focus into the modal"
+    );
+    assert_eq!(
+        f.scene.interaction_tracker().focus_anchor().active_modal,
+        Some(f.modal)
+    );
+    assert_eq!(f.scene.topmost_modal(), Some(f.modal));
     assert!(f.scene.is_inert_under_modal(&f.store, f.background));
     assert_eq!(
         f.scene.hit_test(&f.store, 10.0, 10.0),
@@ -171,7 +199,14 @@ fn visible_modal_inerts_the_background_for_every_consumer() {
 fn modal_under_a_state_rule_hidden_ancestor_inerts_nothing_for_every_consumer() {
     let mut f = fixture(false);
     let _ = f.scene.pointer_move_in_store(&f.store, Some(f.wrap));
-    assert_eq!(f.scene.top_layer().topmost_modal(), None);
+    f.scene.commit_frame(&f.store, &ChangeSet::default());
+    assert_predicate_and_query(&f, false);
+    assert_eq!(
+        f.scene.interaction_tracker().focus_anchor().active_modal,
+        None,
+        "focus recovery closed the hidden modal's scope"
+    );
+    assert_eq!(f.scene.topmost_modal(), None);
     assert!(!f.scene.is_inert_under_modal(&f.store, f.background));
     assert_eq!(f.scene.hit_test(&f.store, 10.0, 10.0), Some(f.background));
     assert_eq!(
@@ -186,7 +221,15 @@ fn modal_under_a_state_rule_hidden_ancestor_inerts_nothing_for_every_consumer() 
 #[test]
 fn modal_under_an_aria_hidden_ancestor_inerts_the_background_but_is_not_exposed() {
     let f = fixture(true);
-    assert_eq!(f.scene.top_layer().topmost_modal(), Some(f.modal));
+    assert_eq!(f.scene.topmost_modal(), Some(f.modal));
+    let env = f.scene.style_cascade();
+    assert_eq!(topmost_open_modal(&f.store, &env, &mut Vec::new()), Some(f.modal));
+    assert!(
+        SemanticTree::with_oracle(&f.store, env)
+            .find_by_text("Background")
+            .is_none(),
+        "the aria-hidden modal scope is hidden and the background stays inert"
+    );
     assert!(f.scene.is_inert_under_modal(&f.store, f.background));
     assert_eq!(f.scene.hit_test(&f.store, 10.0, 10.0), None);
     assert!(root_children(&f).is_empty());

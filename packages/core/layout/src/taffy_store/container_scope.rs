@@ -18,13 +18,13 @@ use super::responsive::container_env_hash;
 /// Dense per-node values stamped with the node generation that wrote them, so a recycled slot
 /// never reads a removed node's value.
 #[derive(Debug, Clone, Default)]
-pub(super) struct GenSlots<T: Copy + Default> {
+pub(crate) struct GenSlots<T: Copy + Default> {
     slots: Vec<(u8, T)>,
 }
 
 impl<T: Copy + Default> GenSlots<T> {
     #[inline]
-    pub(super) fn get(&self, id: NodeId) -> Option<T> {
+    pub(crate) fn get(&self, id: NodeId) -> Option<T> {
         self.slots
             .get(id.index())
             .filter(|(g, _)| *g == id.generation())
@@ -190,6 +190,6 @@ pub(super) fn scope_of(
 
 /// Committed env a node resolved its `@container` rules against (`NONE` when stale/unset).
 #[inline]
-pub(super) fn committed_container_env(envs: &GenSlots<ContainerEnv>, id: NodeId) -> ContainerEnv {
+pub(crate) fn committed_container_env(envs: &GenSlots<ContainerEnv>, id: NodeId) -> ContainerEnv {
     envs.get(id).unwrap_or(ContainerEnv::NONE)
 }

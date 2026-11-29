@@ -6,9 +6,8 @@ use nve_store::{NodeId, NodeStore, NveTable, ResourceId, RowPatchView, Word};
 use nve_tables::container::{ContainerEnv, ContainerRules};
 use nve_tables::media::{ConditionalTier, MediaEnv, MediaQuery, cascade_display};
 use nve_tables::tables::{
-    ContainerType, Display as NveDisplay, GridItem, GridLayout, Layout as NveLayout,
-    Overflow as NveOverflow, Position as NvePosition, Responsive, ResponsiveRules,
-    Transform as TransformTable, Visual, is_closed_overlay, is_hidden_text_input,
+    ContainerType, GridItem, GridLayout, Layout as NveLayout,
+    Overflow as NveOverflow, Responsive, ResponsiveRules, Transform as TransformTable, Visual,
 };
 use nve_tables::transform::Transform2D;
 
@@ -289,37 +288,28 @@ pub(super) fn resolve_responsive_style(
     state.map(|(r, _)| r)
 }
 
-/// Fast-path effective `(display, position, container_type, show_on_hidden)` for `round_stack`,
-/// OOF lookup, and `display: contents` checks without copying full 26-word `Layout` rows.
-#[inline]
-pub(super) fn resolve_effective_box_flags(
-    store: &NodeStore,
-    id: NodeId,
-    media_env: &MediaEnv,
-    container_env: ContainerEnv,
-) -> (NveDisplay, NvePosition, ContainerType, bool) {
-    let (mut disp, mut pos, mut ct) = store.try_row::<NveLayout>(id).map_or(
-        (NveDisplay::Flex, NvePosition::Static, ContainerType::Normal),
-        |l| (l.display(), l.position(), l.container_type()),
-    );
-    if is_hidden_text_input(store, id) || is_closed_overlay(store, id) {
-        return (NveDisplay::None, pos, ContainerType::Normal, true);
+/// One node's in-pass responsive input of the shared [`crate::StyleCascade`]: the `@media`
+/// env plus the `@container` env that node queries in this layout pass.
+pub(super) struct PassPatches<'a> {
+    pub(super) media: &'a MediaEnv,
+    pub(super) container_env: ContainerEnv,
+}
+
+impl crate::scene::ResponsivePatches for PassPatches<'_> {
+    #[inline]
+    fn visit_responsive_patches<'a>(
+        &self,
+        store: &'a NodeStore,
+        id: NodeId,
+        f: &mut dyn FnMut(ConditionalTier, RowPatchView<'a>),
+    ) {
+        visit_node_responsive_patches(store, id, self.media, self.container_env, f);
     }
-    if is_node_show_on_hidden(store, id, media_env) {
-        return (NveDisplay::None, pos, ContainerType::Normal, true);
+
+    #[inline]
+    fn is_show_on_hidden(&self, store: &NodeStore, id: NodeId) -> bool {
+        is_node_show_on_hidden(store, id, self.media)
     }
-    visit_node_responsive_patches(store, id, media_env, container_env, |tier, pv| {
-        if let Some(d) = pv.get_prop(NveLayout::DISPLAY) {
-            disp = cascade_display(store, id, disp, Some(tier), d);
-        }
-        if let Some(p) = pv.get_prop(NveLayout::POSITION) {
-            pos = p;
-        }
-        if let Some(c) = pv.get_prop(NveLayout::CONTAINER_TYPE) {
-            ct = c;
-        }
-    });
-    (disp, pos, ct, false)
 }
 
 /// One memoized responsive overlay: `(env key, resolved style)`; key `0` = empty.

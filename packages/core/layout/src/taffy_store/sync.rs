@@ -12,10 +12,10 @@ use taffy::tree::ClearState;
 
 use crate::{InheritedText, ResolvedBoxEdges, ResolvedTextStyle, resolve_inherited_text};
 
-use super::contents::is_effective_display_contents_media;
 use super::container_scope::committed_container_env;
 use super::responsive_text::ResponsiveTextEnv;
 use super::transform_cb::{has_store_transform, subtree_has_out_of_flow};
+use crate::scene::state_rules_patch_box;
 use super::{TaffyStoreLayout, UnroundedBox};
 
 impl TaffyStoreLayout {
@@ -34,9 +34,9 @@ impl TaffyStoreLayout {
         // Hoisting changes reshape only the affected DOM parents and the root (below), never the
         // whole box tree: a `display` / `input_kind` / `OPEN` change triggers the inheritance
         // walk only when it flips `display: contents` (or direction).
-        let top_layer_changed = with_display_env!(self, interaction, |env| {
-            self.top_layer.sync(store, changes, &env)
-        });
+        let top_layer_changed =
+            self.top_layer
+                .sync(store, changes, &display_env!(self, interaction));
 
         let layout_bits =
             (1u32 << NveLayout::DIRECTION.word()) | (1u32 << NveLayout::DISPLAY.word());
@@ -46,7 +46,7 @@ impl TaffyStoreLayout {
                     !store.is_inline(id)
                         && m & layout_bits != 0
                         && (self.direction_changed(store, id)
-                            || self.display_change_reshapes_boxes(store, id))
+                            || self.display_change_reshapes_boxes(store, id, interaction))
                 })
         });
         let contents_flipped = |slot, bit: u32| {
@@ -57,7 +57,10 @@ impl TaffyStoreLayout {
                     .filter(|&(_, &m)| m & bit != 0)
                     .map(|(&id, _)| id)
                     .chain(td.detached.iter().copied())
-                    .any(|id| !store.is_inline(id) && self.display_change_reshapes_boxes(store, id))
+                    .any(|id| {
+                        !store.is_inline(id)
+                            && self.display_change_reshapes_boxes(store, id, interaction)
+                    })
             })
         };
         let input_reshaped =
@@ -266,7 +269,7 @@ impl TaffyStoreLayout {
             self.mark_dirty(store, pid);
         }
         if top_layer_changed {
-            self.reshape_top_layer(store, root_id);
+            self.reshape_top_layer(store, root_id, interaction);
         }
         if self.inherit_dirty || self.layout_dirty {
             self.dry.invalidate();
@@ -289,10 +292,11 @@ impl TaffyStoreLayout {
             return false;
         }
         self.top_layer.invalidate();
-        let changed =
-            with_display_env!(self, interaction, |env| self.top_layer.refresh(store, root, &env));
+        let changed = self
+            .top_layer
+            .refresh(store, root, &display_env!(self, interaction));
         if changed {
-            self.reshape_top_layer(store, root);
+            self.reshape_top_layer(store, root, interaction);
         }
         changed
     }
@@ -300,7 +304,12 @@ impl TaffyStoreLayout {
     /// Re-attaches top-layer roots whose state changed without an inheritance walk: each one's
     /// nearest box-generating DOM parent rebuilds its box children (dropping or regaining it)
     /// and the layout root rebuilds with the new hoisted set appended.
-    pub(super) fn reshape_top_layer(&mut self, store: &NodeStore, root: NodeId) {
+    pub(super) fn reshape_top_layer(
+        &mut self,
+        store: &NodeStore,
+        root: NodeId,
+        interaction: Option<&InteractionTracker>,
+    ) {
         self.layout_dirty = true;
         if let Some(c) = self.caches.get_mut(root.index()) {
             c.clear();
@@ -309,7 +318,6 @@ impl TaffyStoreLayout {
             // The pending inheritance walk rebuilds every list.
             return;
         }
-        let media = (self.responsive_node_count > 0).then_some(self.media_env);
         for i in 0..self.top_layer.transitions().len() {
             let id = self.top_layer.transitions()[i];
             if !store.is_live(id) || store.is_inline(id) {
@@ -323,7 +331,7 @@ impl TaffyStoreLayout {
                 match parent {
                     Some(p)
                         if p != root
-                            && is_effective_display_contents_media(store, p, media.as_ref()) =>
+                            && display_env!(self, interaction).is_display_contents(store, p) =>
                     {
                         parent = store.parent(p).filter(|&gp| gp != p);
                     }
@@ -334,19 +342,16 @@ impl TaffyStoreLayout {
                 && p != root
                 && store.is_live(p)
             {
+                let env = display_env!(self, interaction);
                 self.box_children
-                    .rebuild(store, &self.top_layer, p, &[], media.as_ref());
+                    .rebuild(store, &self.top_layer, p, &[], &env);
                 self.mark_dirty(store, p);
             }
         }
         if store.is_live(root) && !store.is_inline_context_root(root) {
-            self.box_children.rebuild(
-                store,
-                &self.top_layer,
-                root,
-                self.top_layer.hoisted(),
-                media.as_ref(),
-            );
+            let env = display_env!(self, interaction);
+            self.box_children
+                .rebuild(store, &self.top_layer, root, self.top_layer.hoisted(), &env);
         }
         self.box_children.compact_if_fragmented();
     }
@@ -375,12 +380,27 @@ impl TaffyStoreLayout {
             }
             self.dry.invalidate();
         }
-        // A `StateRules` `display` patch on an overlay's chain re-hoists it (layout re-runs).
-        if with_display_env!(self, Some(interaction), |env| {
-            self.top_layer.sync_nodes(store, dirty_nodes, &env)
-        }) {
+        // Pseudo-state `StateRules` that patch `display` / `position` reflow their node (Web
+        // parity): a `display: contents` flip reshapes box lists, any other change re-lays out.
+        for &id in dirty_nodes {
+            if store.is_live(id) && !store.is_inline(id) && state_rules_patch_box(store, id) {
+                if self.display_change_reshapes_boxes(store, id, Some(interaction)) {
+                    self.inherit_dirty = true;
+                }
+                self.mark_dirty(store, id);
+                if let Some(parent) = store.parent(id) {
+                    self.mark_dirty(store, parent);
+                }
+                self.dry.invalidate();
+            }
+        }
+        // The same patches on an overlay's chain re-hoist it.
+        if self
+            .top_layer
+            .sync_nodes(store, dirty_nodes, &display_env!(self, Some(interaction)))
+        {
             let root = self.last_viewport.map_or(NodeId::ROOT, |(r, _, _)| r);
-            self.reshape_top_layer(store, root);
+            self.reshape_top_layer(store, root, Some(interaction));
             self.dry.invalidate();
         }
         (
@@ -405,11 +425,15 @@ impl TaffyStoreLayout {
     }
 
 
-    /// A `display` / hidden-input change on `id` reshapes box children only when it flips
-    /// whether `id` is `display: contents`.
-    fn display_change_reshapes_boxes(&self, store: &NodeStore, id: NodeId) -> bool {
-        let media = (self.responsive_node_count > 0).then_some(&self.media_env);
-        is_effective_display_contents_media(store, id, media)
+    /// A `display` / hidden-input / pseudo-state change on `id` reshapes box children only when
+    /// it flips whether `id` is `display: contents`.
+    fn display_change_reshapes_boxes(
+        &self,
+        store: &NodeStore,
+        id: NodeId,
+        interaction: Option<&InteractionTracker>,
+    ) -> bool {
+        display_env!(self, interaction).is_display_contents(store, id)
             != self.was_contents.get(id.index()).copied().unwrap_or(false)
     }
 
@@ -500,11 +524,6 @@ impl TaffyStoreLayout {
         if self.counts_dirty {
             self.rebuild_responsive_counters(store);
         }
-        let media_for_contents = if self.responsive_node_count > 0 {
-            Some(self.media_env)
-        } else {
-            None
-        };
         self.inherit_stack.clear();
         self.inherit_stack
             .push((root, false, ResolvedTextStyle::default()));
@@ -529,10 +548,11 @@ impl TaffyStoreLayout {
 
             self.node_gens[idx] = id.generation();
             self.resolved_rtl[idx] = rtl;
-            let contents =
-                is_effective_display_contents_media(store, id, media_for_contents.as_ref());
-            // An `@media`-driven flip between `contents` and a box reshapes this node's parent's
-            // box children and its own layout: cached Taffy outputs of either shape are stale.
+            let contents = id != root
+                && display_env!(self, interaction).is_display_contents(store, id);
+            // A flip between `contents` and a box (`@media`, pseudo-state) reshapes this node's
+            // parent's box children and its own layout: cached Taffy outputs of either shape are
+            // stale.
             if self.was_contents[idx] != contents {
                 self.was_contents[idx] = contents;
                 self.mark_dirty(store, id);
@@ -571,13 +591,9 @@ impl TaffyStoreLayout {
                     self.hoisted.release(idx);
                     self.box_children.release(idx);
                 } else {
-                    self.box_children.rebuild(
-                        store,
-                        &self.top_layer,
-                        id,
-                        &[],
-                        media_for_contents.as_ref(),
-                    );
+                    let env = display_env!(self, interaction);
+                    self.box_children
+                        .rebuild(store, &self.top_layer, id, &[], &env);
                 }
             }
 
@@ -587,13 +603,9 @@ impl TaffyStoreLayout {
         }
         // Root caches are cleared by `reshape_top_layer` whenever the hoisted set changes.
         if store.is_live(root) && !store.is_inline_context_root(root) {
-            self.box_children.rebuild(
-                store,
-                &self.top_layer,
-                root,
-                self.top_layer.hoisted(),
-                media_for_contents.as_ref(),
-            );
+            let env = display_env!(self, interaction);
+            self.box_children
+                .rebuild(store, &self.top_layer, root, self.top_layer.hoisted(), &env);
         }
         self.box_children.compact_if_fragmented();
         self.committed_store_rev = Some((store.instance_id(), store.frame()));

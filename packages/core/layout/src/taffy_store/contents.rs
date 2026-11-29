@@ -4,52 +4,8 @@
 //! nodes are never laid out; the rounding pass passes their parent's origin straight through.
 
 use nve_store::{NodeId, NodeStore};
-use nve_tables::media::MediaEnv;
-use nve_tables::tables::{
-    Display as NveDisplay, Responsive, ResponsiveRules, is_closed_overlay, is_display_contents,
-    is_hidden_text_input,
-};
-
-#[inline]
-pub(super) fn is_effective_display_contents_media(
-    store: &NodeStore,
-    id: NodeId,
-    media_env: Option<&MediaEnv>,
-) -> bool {
-    let Some(env) = media_env else {
-        return is_display_contents(store, id);
-    };
-    if !store.has::<Responsive>(id) {
-        return is_display_contents(store, id);
-    }
-    if is_hidden_text_input(store, id) || is_closed_overlay(store, id) {
-        return false;
-    }
-    let Some(resp) = store.try_row::<Responsive>(id) else {
-        return is_display_contents(store, id);
-    };
-    if resp.show_on().is_some_and(|q| !q.matches(env)) {
-        return false;
-    }
-    let mut disp = store
-        .try_row::<nve_tables::tables::Layout>(id)
-        .map_or(NveDisplay::Flex, |l| l.display());
-    if !resp.rules().is_none()
-        && let Some(mrules) = store.resource::<ResponsiveRules>(resp.rules())
-    {
-        for (q, pv) in mrules.iter() {
-            if q.matches(env)
-                && let Some(d) = pv.get_prop(nve_tables::tables::Layout::DISPLAY)
-            {
-                disp = d;
-            }
-        }
-    }
-    disp == NveDisplay::Contents
-}
-
 use super::node_lists::NodeLists;
-use crate::TopLayerIndex;
+use crate::{DisplayEnv, TopLayerIndex};
 
 /// Box children of every parent with at least one `display: contents` child.
 #[derive(Debug, Default)]
@@ -116,14 +72,14 @@ impl BoxChildren {
 
     /// Recomputes `parent`'s box children from the live tree, omitting top-layer roots hoisted
     /// to the layout root and appending `extra_children` (the hoisted roots, on the root only).
-    /// With `media_env`, `@media` rules that patch `display` decide which children are `contents`.
+    /// `env` (the engine's committed effective-display inputs) decides which children are `contents`.
     pub(super) fn rebuild(
         &mut self,
         store: &NodeStore,
         top_layer: &TopLayerIndex,
         parent: NodeId,
         extra_children: &[NodeId],
-        media_env: Option<&MediaEnv>,
+        env: &DisplayEnv<'_>,
     ) {
         let idx = parent.index();
         if self.extras.is_some_and(|(p, _)| p == parent) {
@@ -140,7 +96,7 @@ impl BoxChildren {
         let children = store.children(parent);
         let flatten = !extra_children.is_empty()
             || children.iter().any(|&c| {
-                is_effective_display_contents_media(store, c, media_env)
+                env.is_display_contents(store, c)
                     || store.is_inline(c)
                     || top_layer.is_hoisted(c)
             });
@@ -162,7 +118,7 @@ impl BoxChildren {
             if store.is_inline(child) {
                 continue;
             }
-            if is_effective_display_contents_media(store, child, media_env) {
+            if env.is_display_contents(store, child) {
                 if !store.is_inline_context_root(child) {
                     self.stack.extend(store.children(child).iter().rev());
                 }

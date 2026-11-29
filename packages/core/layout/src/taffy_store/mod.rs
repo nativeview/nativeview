@@ -28,9 +28,6 @@ use std::sync::Arc;
 use nve_engine::{InteractionTracker, LayoutRect, Viewport};
 use nve_tables::container::ContainerEnv;
 use nve_tables::media::{ConditionalTier, MediaEnv};
-use nve_tables::tables::{
-    Layout as NveLayout, Position as NvePosition, is_display_contents, is_node_display_none,
-};
 
 use crate::{
     HeuristicTextMeasurer, ParagraphStore, ResolvedBoxEdges, ResolvedTextStyle, SizeConstraints,
@@ -139,17 +136,8 @@ pub struct TaffyStoreLayout {
     pass_root: Option<NodeId>,
     /// Isolated dry-run scratch so `measure_root` never mutates committed caches or state.
     dry: DryRunScratch,
-}
-
-#[inline]
-fn is_out_of_flow(store: &NodeStore, id: NodeId) -> bool {
-    // `display: contents` generates no box, so `position` does not take it out of flow: its
-    // children flatten into the parent box in flow (CSS Display 3 §2.5).
-    !is_node_display_none(store, id)
-        && !is_display_contents(store, id)
-        && store
-            .try_row::<NveLayout>(id)
-            .is_some_and(|l| matches!(l.position(), NvePosition::Absolute | NvePosition::Fixed))
+    /// Inside the one re-run a pass may take after `@container` flipped the hoisted set.
+    top_layer_rerun: bool,
 }
 
 // Compile-time guarantee: zero `unsafe impl Send`/`Sync` needed because no `CompactLength` is stored.
@@ -215,6 +203,7 @@ impl TaffyStoreLayout {
             layout_dirty: true,
             pass_root: None,
             dry: DryRunScratch::default(),
+            top_layer_rerun: false,
         }
     }
 
@@ -228,6 +217,7 @@ impl TaffyStoreLayout {
         if self.responsive_node_count > 0 || self.counts_dirty {
             self.inherit_dirty |= self.media_change_reshapes_boxes();
             self.layout_dirty = true;
+            self.top_layer.invalidate();
             self.dry.invalidate();
         }
         true
@@ -426,8 +416,11 @@ impl TaffyStoreLayout {
             self.layout_dirty = true;
         }
 
-        if with_display_env!(self, interaction, |env| self.top_layer.refresh(store, root, &env)) {
-            self.reshape_top_layer(store, root);
+        if self
+            .top_layer
+            .refresh(store, root, &display_env!(self, interaction))
+        {
+            self.reshape_top_layer(store, root, interaction);
         }
         self.propagate_inheritance(store, root, interaction);
         let responsive_tree_changed = self.responsive_tree_dirty;
@@ -484,6 +477,7 @@ impl TaffyStoreLayout {
             hoisted: Some(&mut self.hoisted),
             box_children: &self.box_children,
             top_layer: &self.top_layer,
+            interaction,
             measurer: &*self.measurer,
         };
 
@@ -498,13 +492,19 @@ impl TaffyStoreLayout {
         );
         self.hoisted.compact_if_fragmented();
 
-        self.commit_round_pass(store, root);
-        if self.refresh_top_layer_after_pass(store, root, interaction) {
-            // An `@container` query flipped a top-layer root's chain: lay out the new set now.
-            // Size containment keeps container envs independent of their contents, so the
-            // re-run cannot flip the set back.
+        let envs_changed = self.commit_round_pass(store, root, interaction);
+        if envs_changed && self.refresh_top_layer_after_pass(store, root, interaction) {
+            // New `@container` envs flipped a top-layer root's chain. Containment keeps each
+            // container's own env independent of its contents, but a re-hoisted root can still
+            // resize a sibling container and flip another env: re-run at most once, then defer.
             self.pass_root = None;
+            if self.top_layer_rerun {
+                debug_assert!(false, "top-layer hoisting did not converge after one re-run");
+                return true; // `layout_dirty` stays set: the next frame lays out the new set.
+            }
+            self.top_layer_rerun = true;
             let _ = self.compute_layout_with_interaction(store, root, viewport, interaction);
+            self.top_layer_rerun = false;
             return true;
         }
         if self.responsive_node_count > 0 {

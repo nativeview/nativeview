@@ -26,6 +26,8 @@ pub(crate) struct YogaNodeEntry {
     pub(crate) is_paragraph: bool,
     pub(crate) measure_attached: bool,
     pub(crate) shrink_preserved: bool,
+    /// Effective `display` under live pseudo-state, for nodes whose `StateRules` patch it.
+    pub(crate) state_display: Option<nve_tables::tables::Display>,
     pub(crate) synced_epoch: u32,
     pub(crate) children_synced_epoch: u32,
     pub(crate) measure_hook: Option<YogaMeasureHook>,
@@ -40,6 +42,7 @@ impl YogaNodeEntry {
             is_paragraph: false,
             measure_attached: false,
             shrink_preserved: false,
+            state_display: None,
             synced_epoch: 0,
             children_synced_epoch: 0,
             measure_hook: None,

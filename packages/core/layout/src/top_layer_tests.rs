@@ -12,7 +12,7 @@ use crate::DisplayEnv;
 
 const STATIC: DisplayEnv<'static> = DisplayEnv {
     media: None,
-    container_env_of: None,
+    container_envs: None,
     interaction: None,
 };
 
@@ -100,33 +100,7 @@ fn hoists_open_roots_in_document_order_and_hides_closed_subtrees() {
         "open under a closed overlay"
     );
     assert_eq!(t.index.state(t.a), TopLayerState::None);
-    assert_eq!(t.index.topmost_modal(), Some(t.nested));
     assert_eq!(t.index.states()[t.ov_b.index()] as u8, 1);
-    assert_eq!(t.index.paint_position(t.ov_b), Some(2));
-    assert_eq!(t.index.paint_position(t.a), None);
-}
-
-#[test]
-fn modal_inertness_spares_the_modal_subtree_and_overlays_painted_above_it() {
-    let t = tree();
-    let s = &t.store;
-    assert!(
-        t.index.is_inert_under_modal(s, t.a),
-        "background under the modal"
-    );
-    assert!(
-        t.index.is_inert_under_modal(s, t.ov_a),
-        "overlay painted below the modal"
-    );
-    assert!(!t.index.is_inert_under_modal(s, t.nested));
-    assert!(
-        !t.index.is_inert_under_modal(s, t.ov_b),
-        "tooltip painted above the modal"
-    );
-    assert!(
-        t.index.is_inert_under_modal(s, t.b),
-        "DOM parent of the tooltip is background"
-    );
 }
 
 #[test]
@@ -159,7 +133,6 @@ fn unrelated_display_toggle_skips_recompute_but_ancestor_toggle_unhoists() {
         tx.edit::<Layout>(a).display(Display::None);
     }));
     assert_eq!(t.index.hoisted(), &[t.ov_b]);
-    assert_eq!(t.index.topmost_modal(), None);
     assert!(t.index.transitions().contains(&t.ov_a));
     assert!(t.index.transitions().contains(&t.nested));
 }
@@ -173,10 +146,6 @@ fn display_contents_hidden_input_and_paragraph_ancestors_never_hoist() {
         tx.edit::<TextInput>(a).input_kind(InputKind::Hidden);
     }));
     assert!(t.index.hoisted().is_empty());
-    assert!(
-        !t.index.is_inert_under_modal(&t.store, t.a),
-        "no modal hoisted"
-    );
 }
 
 /// R2 P1 #1: a hoisted overlay detached from its parent (the parent is no other overlay's
@@ -203,16 +172,11 @@ fn reparent_and_sibling_reorder_update_paint_order() {
     let (a, b, closed) = (t.a, t.b, t.closed);
     assert!(t.sync(|tx| tx.set_children(NodeId::ROOT, &[b, a, closed])));
     assert_eq!(t.index.hoisted(), &[t.ov_b, t.ov_a, t.nested]);
-    assert_eq!(t.index.paint_position(t.nested), Some(2));
 
     // Reparent `ov_b` under the modal: still hoisted, now painted after its new ancestor.
     let (ov_b, nested) = (t.ov_b, t.nested);
     assert!(t.sync(|tx| tx.set_children(nested, &[ov_b])));
     assert_eq!(t.index.hoisted(), &[t.ov_a, nested, ov_b]);
-    assert!(
-        !t.index.is_inert_under_modal(&t.store, ov_b),
-        "inside the modal now"
-    );
 }
 
 /// R2 P2: states, paint positions and transitions are keyed by full ids, so a reused slot never
@@ -241,7 +205,6 @@ fn slot_reuse_is_generation_safe() {
         !t.index.is_hoisted(old),
         "stale id must not read the new node's state"
     );
-    assert_eq!(t.index.paint_position(old), None);
     assert!(t.index.transitions().contains(&fresh));
 }
 
@@ -326,10 +289,10 @@ fn media_display_rules_decide_hoisting() {
     assert_eq!(t.index.hoisted(), &[t.ov_a, t.nested, t.ov_b]);
 }
 
-/// R2 P1 #2: an active `StateRules` `display: none` on an ancestor un-hoists (and the hidden
-/// modal stops being topmost); clearing the pseudo-state hoists it again.
+/// R2 P1 #2: an active `StateRules` `display: none` on an ancestor un-hoists the modal below
+/// it; clearing the pseudo-state hoists it again.
 #[test]
-fn state_rules_display_decides_hoisting_and_topmost_modal() {
+fn state_rules_display_decides_hoisting() {
     let mut t = tree();
     let a = t.a;
     let changes = commit(&mut t.store, |tx| {
@@ -355,13 +318,11 @@ fn state_rules_display_decides_hoisting_and_topmost_modal() {
         ..DisplayEnv::default()
     };
     assert!(t.index.sync_nodes(store, tracker.last_dirty(), &env));
-    assert_eq!(t.index.hoisted(), &[t.ov_b]);
     assert_eq!(
-        t.index.topmost_modal(),
-        None,
-        "a hidden modal never inerts the background"
+        t.index.hoisted(),
+        &[t.ov_b],
+        "the hidden modal is not hoisted"
     );
-    assert!(!t.index.is_inert_under_modal(store, t.b));
 
     let _ = tracker.pointer_move_with(None, |id| store.parent(id));
     let env = DisplayEnv {
@@ -369,7 +330,7 @@ fn state_rules_display_decides_hoisting_and_topmost_modal() {
         ..DisplayEnv::default()
     };
     assert!(t.index.sync_nodes(store, tracker.last_dirty(), &env));
-    assert_eq!(t.index.topmost_modal(), Some(t.nested));
+    assert_eq!(t.index.hoisted(), &[t.ov_a, t.nested, t.ov_b]);
 }
 
 #[test]

@@ -81,29 +81,21 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             .release_capture(pointer_id)
     }
 
-    fn apply_last_interaction_dirty(&mut self, store: &NodeStore) -> bool {
+    /// Mirrors one scene pseudo-state change into the retained scene: when it re-ran layout
+    /// (`InteractionChange::relayout`: paragraph `StateRules`, `StateRules` box patches,
+    /// top-layer re-hoisting) the whole scene resyncs, otherwise only nodes whose paint can change
+    /// repaint.
+    fn apply_interaction_change(&mut self, store: &NodeStore, relayout: bool) -> bool {
         let dirty_len = self.layout_tree.interaction_tracker().last_dirty().len();
         if dirty_len == 0 {
-            return false;
+            return relayout;
         }
-        // A pseudo-state `display` patch that re-hoisted a top-layer root already re-ran layout
-        // and overlays inside the scene: resync the whole retained scene like a paragraph relayout.
-        let top_layer_relayout = self.layout_tree.scene_mut().take_interaction_relayout();
-        let needs_para_layout = top_layer_relayout
-            || self
-                .layout_tree
-                .scene()
-                .paragraphs()
-                .is_some_and(|p| !p.dirty_layout_paragraphs().is_empty());
         if dirty_len <= 32 {
             let mut buf = [NodeId::ROOT; 32];
             buf[..dirty_len]
                 .copy_from_slice(self.layout_tree.interaction_tracker().last_dirty());
-            if needs_para_layout {
-                let _ = self.layout_tree.scene_mut().recompute_layout(store);
-            }
             self.sync_frame_hooks(store, &buf[..dirty_len]);
-            if needs_para_layout {
+            if relayout {
                 self.sync_full_scene(store);
             } else {
                 let dirty_paras = self
@@ -125,11 +117,8 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             }
         } else {
             let owned = self.layout_tree.interaction_tracker().last_dirty().to_vec();
-            if needs_para_layout {
-                let _ = self.layout_tree.scene_mut().recompute_layout(store);
-            }
             self.sync_frame_hooks(store, &owned);
-            if needs_para_layout {
+            if relayout {
                 self.sync_full_scene(store);
             } else {
                 let dirty_paras = self
@@ -152,24 +141,24 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
 
     pub fn pointer_move(&mut self, store: &NodeStore, x: f32, y: f32) -> bool {
         let hit = self.hit_test_interaction(store, x, y);
-        let _ = self.layout_tree.scene_mut().pointer_move_in_store(store, hit);
-        self.apply_last_interaction_dirty(store)
+        let relayout = self.layout_tree.scene_mut().pointer_move_in_store(store, hit).relayout;
+        self.apply_interaction_change(store, relayout)
     }
 
     pub fn pointer_leave(&mut self, store: &NodeStore) -> bool {
-        let _ = self.layout_tree.scene_mut().pointer_leave_in_store(store);
-        self.apply_last_interaction_dirty(store)
+        let relayout = self.layout_tree.scene_mut().pointer_leave_in_store(store).relayout;
+        self.apply_interaction_change(store, relayout)
     }
 
     pub fn pointer_cancel(&mut self, store: &NodeStore) -> bool {
-        let _ = self.layout_tree.scene_mut().pointer_cancel_in_store(store);
-        self.apply_last_interaction_dirty(store)
+        let relayout = self.layout_tree.scene_mut().pointer_cancel_in_store(store).relayout;
+        self.apply_interaction_change(store, relayout)
     }
 
     pub fn pointer_down(&mut self, store: &NodeStore, x: f32, y: f32) -> bool {
         let hit = self.hit_test_interaction(store, x, y);
-        let _ = self.layout_tree.scene_mut().pointer_down_in_store(store, hit);
-        self.apply_last_interaction_dirty(store)
+        let relayout = self.layout_tree.scene_mut().pointer_down_in_store(store, hit).relayout;
+        self.apply_interaction_change(store, relayout)
     }
 
     /// Releases any active press and pointer capture, returning `(clicked_node, visual_changed)`
@@ -181,8 +170,9 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         y: f32,
     ) -> (Option<NodeId>, bool) {
         let hit = self.hit_test_interaction(store, x, y);
-        let clicked = self.layout_tree.scene_mut().pointer_up_in_store(store, hit).0;
-        let dirty = self.apply_last_interaction_dirty(store);
+        let (clicked, change) = self.layout_tree.scene_mut().pointer_up_in_store(store, hit);
+        let relayout = change.relayout;
+        let dirty = self.apply_interaction_change(store, relayout);
         (clicked, dirty)
     }
 
@@ -196,26 +186,26 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         node_id: Option<NodeId>,
         modality: FocusModality,
     ) -> bool {
-        let _ = self
+        let relayout = self
             .layout_tree
             .scene_mut()
-            .set_focus_in_store(store, node_id, modality);
-        self.apply_last_interaction_dirty(store)
+            .set_focus_in_store(store, node_id, modality).relayout;
+        self.apply_interaction_change(store, relayout)
     }
 
     /// Updates `:drag-over` pseudo-state on `target`'s ancestor chain with zero recomposition and
     /// zero steady-state heap allocations.
     pub fn set_drag_over(&mut self, store: &NodeStore, target: Option<NodeId>) -> bool {
-        let _ = self
+        let relayout = self
             .layout_tree
             .scene_mut()
-            .set_drag_over_in_store(store, target);
-        self.apply_last_interaction_dirty(store)
+            .set_drag_over_in_store(store, target).relayout;
+        self.apply_interaction_change(store, relayout)
     }
 
     /// Clears `:active` press state without disturbing hover (prevents stray `Press` on drag end).
     pub fn clear_active_press(&mut self, store: &NodeStore) -> bool {
-        let _ = self.layout_tree.scene_mut().clear_active_in_store(store);
-        self.apply_last_interaction_dirty(store)
+        let relayout = self.layout_tree.scene_mut().clear_active_in_store(store).relayout;
+        self.apply_interaction_change(store, relayout)
     }
 }

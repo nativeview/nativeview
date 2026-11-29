@@ -19,34 +19,45 @@ use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 use super::style_cascade::StyleCascade;
 use super::{LaidOutScene, layout_snapshot_of, visual_snapshot_of};
 
+/// One pseudo-state change (`*_in_store`): the nodes whose pseudo-state changed, and whether it
+/// re-ran layout (paragraph `StateRules`, `StateRules` box patches, top-layer re-hoisting).
+/// Retained hosts must resync their whole scene when `relayout` is set; otherwise repainting
+/// `dirty` suffices.
+#[must_use]
+#[derive(Debug, Clone, Copy)]
+pub struct InteractionChange<'a> {
+    pub dirty: &'a [NodeId],
+    pub relayout: bool,
+}
+
 impl<L: StoreLayoutEngine> LaidOutScene<L> {
-    /// Feeds the tracker's last pseudo-state change to the engine: paragraph `StateRules` and
-    /// top-layer `display` patches. When the hoisted set changes, layout and overlays re-run here
-    /// and [`Self::take_interaction_relayout`] reports it to retained hosts. Returns whether
-    /// layout-affecting paragraphs became dirty.
+    /// Feeds the tracker's last pseudo-state change to the engine (paragraph `StateRules`,
+    /// `StateRules` `display` / `position` reflow, top-layer re-hoisting) and runs the engine's
+    /// self-gated layout pass plus an overlay reconcile when anything was invalidated. Returns
+    /// whether layout ran.
     pub(crate) fn sync_interaction_dirty(&mut self, store: &NodeStore) -> bool {
         let dirty = self.interaction.last_dirty();
         if dirty.is_empty() {
             return false;
         }
-        let generation = self.layout.top_layer().generation();
-        let (layout_paras, _) =
-            self.layout
-                .sync_interaction_paragraphs(store, &self.interaction, dirty);
-        let paras_dirty = !layout_paras.is_empty();
-        if self.layout.top_layer().generation() != generation {
-            let _ = self.recompute_layout(store);
+        let _ = self
+            .layout
+            .sync_interaction_paragraphs(store, &self.interaction, dirty);
+        let relayout = self.recompute_layout(store);
+        if relayout {
             self.reconcile_overlays_with_transform(store, |_, base| base);
-            self.interaction_relayout = true;
         }
-        paras_dirty
+        relayout
     }
 
-    /// Returns and clears whether a pseudo-state change re-hoisted a top-layer root (layout and
-    /// overlays already re-ran; retained hosts resync their whole scene).
+    /// Wraps the tracker's last change with whether it re-ran layout.
     #[inline]
-    pub fn take_interaction_relayout(&mut self) -> bool {
-        core::mem::take(&mut self.interaction_relayout)
+    fn interaction_change(&mut self, store: &NodeStore) -> InteractionChange<'_> {
+        let relayout = self.sync_interaction_dirty(store);
+        InteractionChange {
+            dirty: self.interaction.last_dirty(),
+            relayout,
+        }
     }
 
     #[inline]
@@ -303,13 +314,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         &mut self,
         store: &NodeStore,
         target: Option<NodeId>,
-    ) -> &[NodeId] {
+    ) -> InteractionChange<'_> {
         self.bump_interaction_epoch();
         let _ = self
             .interaction
             .pointer_move_with(target, |id| store.parent(id));
-        let _ = self.sync_interaction_dirty(store);
-        self.interaction.last_dirty()
+        self.interaction_change(store)
     }
 
     /// Zero-alloc ancestor-chain pointer down against `store`.
@@ -318,13 +328,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         &mut self,
         store: &NodeStore,
         target: Option<NodeId>,
-    ) -> &[NodeId] {
+    ) -> InteractionChange<'_> {
         self.bump_interaction_epoch();
         let _ = self
             .interaction
             .pointer_down_with(target, |id| store.parent(id));
-        let _ = self.sync_interaction_dirty(store);
-        self.interaction.last_dirty()
+        self.interaction_change(store)
     }
 
     /// Zero-alloc ancestor-chain pointer up against `store`, returning `(clicked_node, dirty)`.
@@ -333,13 +342,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         &mut self,
         store: &NodeStore,
         target: Option<NodeId>,
-    ) -> (Option<NodeId>, &[NodeId]) {
+    ) -> (Option<NodeId>, InteractionChange<'_>) {
         self.bump_interaction_epoch();
         let (clicked, _) = self
             .interaction
             .pointer_up_with(target, |id| store.parent(id));
-        let _ = self.sync_interaction_dirty(store);
-        (clicked, self.interaction.last_dirty())
+        (clicked, self.interaction_change(store))
     }
 
     /// Zero-alloc pointer leave (preserves active capture).
@@ -351,11 +359,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
     /// Zero-alloc pointer leave against `store`, syncing any affected inline paragraphs.
     #[inline]
-    pub fn pointer_leave_in_store(&mut self, store: &NodeStore) -> &[NodeId] {
+    pub fn pointer_leave_in_store(&mut self, store: &NodeStore) -> InteractionChange<'_> {
         self.bump_interaction_epoch();
         let _ = self.interaction.pointer_leave_slice();
-        let _ = self.sync_interaction_dirty(store);
-        self.interaction.last_dirty()
+        self.interaction_change(store)
     }
 
     /// Zero-alloc pointer cancel (clears capture, active, and hover).
@@ -367,11 +374,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
     /// Zero-alloc pointer cancel against `store`, syncing any affected inline paragraphs.
     #[inline]
-    pub fn pointer_cancel_in_store(&mut self, store: &NodeStore) -> &[NodeId] {
+    pub fn pointer_cancel_in_store(&mut self, store: &NodeStore) -> InteractionChange<'_> {
         self.bump_interaction_epoch();
         let _ = self.interaction.pointer_cancel_slice();
-        let _ = self.sync_interaction_dirty(store);
-        self.interaction.last_dirty()
+        self.interaction_change(store)
     }
 
     /// Zero-alloc `:drag-over` ancestor-chain update against `store`, syncing inline paragraphs.
@@ -380,22 +386,20 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         &mut self,
         store: &NodeStore,
         target: Option<NodeId>,
-    ) -> &[NodeId] {
+    ) -> InteractionChange<'_> {
         self.bump_interaction_epoch();
         let _ = self
             .interaction
             .set_drag_over_with(target, |id| store.parent(id));
-        let _ = self.sync_interaction_dirty(store);
-        self.interaction.last_dirty()
+        self.interaction_change(store)
     }
 
     /// Zero-alloc `:active` press clear against `store` (used on drag activation).
     #[inline]
-    pub fn clear_active_in_store(&mut self, store: &NodeStore) -> &[NodeId] {
+    pub fn clear_active_in_store(&mut self, store: &NodeStore) -> InteractionChange<'_> {
         self.bump_interaction_epoch();
         let _ = self.interaction.clear_active_slice();
-        let _ = self.sync_interaction_dirty(store);
-        self.interaction.last_dirty()
+        self.interaction_change(store)
     }
 
     /// Zero-alloc focus update with explicit modality (`Pointer` vs `Keyboard`).
@@ -418,22 +422,24 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         store: &NodeStore,
         node_id: Option<NodeId>,
         modality: FocusModality,
-    ) -> &[NodeId] {
+    ) -> InteractionChange<'_> {
         self.last_focus_transition = None;
         self.bump_interaction_epoch();
         let is_text = node_id.is_some_and(|id| nve_engine::is_text_entry_node(store, id));
         let _ = self.interaction.set_focus_ex(node_id, modality, is_text);
         if self.interaction.focused() == node_id {
+            let mut anchor = core::mem::take(self.interaction.focus_anchor_mut());
             nve_engine::snapshot_focus_anchor(
                 store,
-                self.interaction.focus_anchor_mut(),
+                &super::cascade_of(&self.layout, &self.interaction),
+                &mut anchor,
                 node_id,
                 modality,
                 &mut self.focus_dfs_scratch,
             );
+            *self.interaction.focus_anchor_mut() = anchor;
         }
-        let _ = self.sync_interaction_dirty(store);
-        self.interaction.last_dirty()
+        self.interaction_change(store)
     }
 
     #[inline]
@@ -454,9 +460,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.interaction.pointer_up(target)
     }
 
+    // Headless dispatch: layout already re-ran inside the scene when needed; there is no
+    // retained scene to resync, so only the dirty nodes are returned.
     pub fn dispatch_pointer_move(&mut self, store: &NodeStore, x: f32, y: f32) -> Vec<NodeId> {
         let hit = self.hit_test_interaction(store, x, y);
-        self.pointer_move_in_store(store, hit).to_vec()
+        self.pointer_move_in_store(store, hit).dirty.to_vec()
     }
 
     pub fn dispatch_pointer_leave(&mut self) -> Vec<NodeId> {
@@ -466,12 +474,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
     pub fn dispatch_pointer_down(&mut self, store: &NodeStore, x: f32, y: f32) -> Vec<NodeId> {
         let hit = self.hit_test_interaction(store, x, y);
-        self.pointer_down_in_store(store, hit).to_vec()
+        self.pointer_down_in_store(store, hit).dirty.to_vec()
     }
 
     pub fn dispatch_pointer_up(&mut self, store: &NodeStore, x: f32, y: f32) -> Vec<NodeId> {
         let hit = self.hit_test_interaction(store, x, y);
-        self.pointer_up_in_store(store, hit).1.to_vec()
+        self.pointer_up_in_store(store, hit).1.dirty.to_vec()
     }
 
     pub fn dispatch_pointer_cancel(&mut self) -> Vec<NodeId> {

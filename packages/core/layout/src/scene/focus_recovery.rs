@@ -9,7 +9,7 @@ use nve_tables::tables::{
 
 use crate::StoreLayoutEngine;
 
-use super::LaidOutScene;
+use super::{LaidOutScene, cascade_of};
 
 #[inline]
 fn node_state_rules_touch_layout(store: &NodeStore, id: NodeId) -> bool {
@@ -59,14 +59,19 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     ) -> (FocusRecoveryResult, bool) {
         let last_input = self.interaction.last_input_modality();
         let current_focused = self.interaction.focused();
+        // The anchor lives in the tracker that the display oracle reads: lift it out while
+        // recovering (moves its buffers, no allocation).
+        let mut anchor = core::mem::take(self.interaction.focus_anchor_mut());
         let outcome = resolve_focus_recovery(
             store,
-            self.interaction.focus_anchor_mut(),
+            &cascade_of(&self.layout, &self.interaction),
+            &mut anchor,
             last_input,
             current_focused,
             None,
             &mut self.focus_dfs_scratch,
         );
+        *self.interaction.focus_anchor_mut() = anchor;
 
         match outcome {
             FocusRecoveryResult::Unchanged => {

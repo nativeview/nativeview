@@ -19,6 +19,7 @@ use taffy::style::{
 };
 
 use super::responsive::ResolvedResponsiveStyle;
+use crate::scene::EffectiveBox;
 use super::transform_cb::has_store_transform;
 
 #[derive(Clone, Copy)]
@@ -32,6 +33,8 @@ pub(super) struct StyleView<'a> {
     pub(super) viewport: (f32, f32),
     pub(super) rtl: bool,
     pub(super) responsive: Option<ResolvedResponsiveStyle>,
+    /// The shared effective-box cascade (`responsive` + live pseudo-state) for this node.
+    pub(super) effective: EffectiveBox,
 }
 
 impl<'a> StyleView<'a> {
@@ -45,34 +48,23 @@ impl<'a> StyleView<'a> {
 
     #[inline(always)]
     pub(super) fn is_hidden(&self) -> bool {
-        self.responsive.as_ref().is_some_and(|r| r.show_on_hidden)
-            || self.layout().display() == NveDisplay::None
-            || nve_tables::tables::is_hidden_text_input(self.store, self.id)
-            || nve_tables::tables::is_closed_overlay(self.store, self.id)
+        self.effective.is_none()
     }
 
+    /// Hoisted to the layout root (`TopLayerIndex`, which resolved the same effective box).
     #[inline(always)]
     fn is_hoisted_open_overlay(&self) -> bool {
         self.hoisted
-            && !matches!(self.effective_display(), NveDisplay::None | NveDisplay::Contents)
     }
 
     #[inline(always)]
     pub(super) fn effective_display(&self) -> NveDisplay {
-        if self.is_hidden() {
-            NveDisplay::None
-        } else {
-            self.layout().display()
-        }
+        self.effective.display
     }
 
     #[inline(always)]
     pub(super) fn effective_container_type(&self) -> ContainerType {
-        if self.is_hidden() {
-            ContainerType::Normal
-        } else {
-            self.layout().container_type()
-        }
+        self.effective.container_type
     }
 
     #[inline(always)]
@@ -203,7 +195,7 @@ impl CoreStyle for StyleView<'_> {
         if self.is_hoisted_open_overlay() {
             return Position::Fixed;
         }
-        match self.layout().position() {
+        match self.effective.position {
             NvePosition::Static => Position::Static,
             NvePosition::Relative => Position::Relative,
             NvePosition::Absolute => Position::Absolute,
@@ -232,7 +224,7 @@ impl CoreStyle for StyleView<'_> {
     fn inset(&self) -> Rect<LengthPercentageAuto> {
         let l = self.layout();
         if !self.is_hoisted_open_overlay()
-            && matches!(l.position(), NvePosition::Static | NvePosition::Sticky)
+            && matches!(self.effective.position, NvePosition::Static | NvePosition::Sticky)
         {
             return Rect::auto();
         }

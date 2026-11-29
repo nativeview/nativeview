@@ -38,12 +38,12 @@ pub use paragraph_measure::{
 };
 pub use scene::{
     ActiveScrollAxis, ActiveScrollEntry, AxisPhase, CS_CLIPS, CS_HAS_SCROLL, CS_IS_STICKY,
-    CS_IS_TOP_LAYER, CS_IS_TRANSFORM, ClipScrollIdx, ClipScrollNode, CommitHooks, CommitOutcome,
+    CS_IS_TOP_LAYER, CS_IS_TRANSFORM, ClipScrollIdx, ClipScrollNode, CommitHooks, CommitOutcome, InteractionChange,
     ItemCount, ItemPaintPhase, LaidOutScene, MAX_ACTIVE_SCROLL_ENTRIES, NoCommitHooks,
     OverlayState, ResolvedOverlay, SCOPE_HAS_SCROLL, SCOPE_IS_MODAL, SCOPE_IS_STICKY, SCOPE_IS_TOP_LAYER, SceneStackingStyleSource, ScopeIdx, ScopeKind,
     ScrollChainOutcome, ScrollInputKind, ScrollOffsets, ScrollPhysicsPool, ScrollPhysicsProfile,
     ScrollTimestampMs, ScrollTouchPhase, StackingBucket, StackingItem, StackingPlan, StackingScope,
-    StackingStyleSource, StyleCascade, ResponsivePatches, NoResponsivePatches, TopLayerScope,
+    StackingStyleSource, StyleCascade, EffectiveBox, ResponsivePatches, NoResponsivePatches, TopLayerScope,
     ZOrder, bucket_for_sc_z,
     classify_node_sc_with_parent_display, compute_scroll_content_size, layout_snapshot_of,
     length_to_dim, normalize_shift_wheel, paragraph_content_insets, resolve_node_sc_state,
@@ -52,6 +52,7 @@ pub use scene::{
 pub use taffy_store::TaffyStoreLayout;
 pub use taffy_store::responsive_text::ResponsiveTextEnv;
 pub use top_layer::TopLayerIndex;
+pub use scene::state_rules_patch_box;
 pub use top_layer_display::DisplayEnv;
 
 pub use nve_store::MAX_TREE_DEPTH;

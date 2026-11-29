@@ -268,21 +268,18 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                 push_unique(cur);
             }
         }
-        for &id in self
+        let change = self
             .layout_tree
             .scene_mut()
-            .set_focus_in_store(store, node_id, modality)
-        {
+            .set_focus_in_store(store, node_id, modality);
+        let relayout = change.relayout;
+        for &id in change.dirty {
             push_unique(id);
         }
-        if n > 0 {
-            let needs_para_layout = self
-                .layout_tree
-                .scene()
-                .paragraphs()
-                .is_some_and(|p| !p.dirty_layout_paragraphs().is_empty());
-            if needs_para_layout {
-                let _ = self.layout_tree.scene_mut().recompute_layout(store);
+        if n > 0 || relayout {
+            // `relayout`: paragraph `StateRules`, a `:focus` box patch or a top-layer re-hoist
+            // re-ran layout inside the scene; the retained scene resyncs as a whole.
+            if relayout {
                 self.sync_frame_hooks(store, &dirty[..n]);
                 self.sync_full_scene(store);
             } else {

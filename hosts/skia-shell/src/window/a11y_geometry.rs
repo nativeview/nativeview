@@ -149,7 +149,7 @@ impl A11yGeometryProvider for SkiaA11yGeometry<'_> {
 
     #[inline]
     fn topmost_modal(&self) -> Option<NodeId> {
-        self.backend.layout_tree().scene().top_layer().topmost_modal()
+        self.backend.layout_tree().scene().topmost_modal()
     }
 
     #[inline]

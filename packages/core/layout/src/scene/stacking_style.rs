@@ -2,11 +2,11 @@
 //! backend `COMPOSITE` fast paths.
 
 use nve_store::{NodeId, NodeStore};
+use nve_tables::semantics::SemanticStyleOracle;
 use nve_tables::snapshots::transform_from_patch_view;
 use nve_tables::tables::{
-    Display, Isolation, Layout as NveLayout, Overflow, Position, Scroll,
-    Transform as TransformTable, Visual, is_closed_overlay, is_display_none_with,
-    is_hidden_text_input, is_translucent_opacity,
+    Display, Isolation, Overflow, Position, Scroll, Transform as TransformTable, Visual,
+    is_translucent_opacity,
 };
 use nve_tables::transform::Transform2D;
 
@@ -76,15 +76,12 @@ impl<F: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>> StackingStyleSou
 {
     #[inline]
     fn is_display_none(&self, store: &NodeStore, id: NodeId) -> bool {
-        !store.is_live(id) || is_display_none_with(store, id, self.display_of(store, id))
+        SemanticStyleOracle::is_display_none(&self.cascade, store, id)
     }
 
     #[inline]
     fn is_display_contents(&self, store: &NodeStore, id: NodeId) -> bool {
-        id != NodeId::ROOT
-            && !is_hidden_text_input(store, id)
-            && !is_closed_overlay(store, id)
-            && self.display_of(store, id) == Display::Contents
+        SemanticStyleOracle::is_display_contents(&self.cascade, store, id)
     }
 
     #[inline]
@@ -94,13 +91,7 @@ impl<F: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>> StackingStyleSou
 
     #[inline]
     fn position_of(&self, store: &NodeStore, id: NodeId) -> Position {
-        self.cascade
-            .patched(store, id, NveLayout::POSITION)
-            .unwrap_or_else(|| {
-                store
-                    .try_row::<NveLayout>(id)
-                    .map_or(Position::Static, |l| l.position())
-            })
+        self.cascade.effective_box(store, id).position
     }
 
     #[inline]

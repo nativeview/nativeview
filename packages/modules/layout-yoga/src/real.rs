@@ -253,11 +253,11 @@ impl StoreLayoutEngine for YogaLayoutEngine {
             let pid = self.paragraphs.dirty_layout_paragraphs()[i];
             self.mark_paragraph_dirty(pid);
         }
-        // A `StateRules` `display` patch on an overlay's chain re-hoists it (layout re-runs).
-        let env = DisplayEnv {
-            interaction: Some(interaction),
-            ..DisplayEnv::default()
-        };
+        // `StateRules` `display` patches reflow their node; on an overlay's chain they re-hoist.
+        for &id in dirty_nodes {
+            let _ = self.refresh_state_display(store, id, interaction);
+        }
+        let env = DisplayEnv::with_interaction(Some(interaction));
         if self.top_layer.sync_nodes(store, dirty_nodes, &env) {
             self.overlays_dirty = true;
             self.layout_dirty = true;
@@ -304,10 +304,7 @@ impl StoreLayoutEngine for YogaLayoutEngine {
             self.layout_dirty = true;
         }
         self.active_root = root;
-        let env = DisplayEnv {
-            interaction,
-            ..DisplayEnv::default()
-        };
+        let env = DisplayEnv::with_interaction(interaction);
         if self.top_layer.refresh(store, root, &env) {
             self.overlays_dirty = true;
         }
