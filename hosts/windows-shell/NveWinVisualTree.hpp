@@ -83,7 +83,7 @@ struct WinTextRun {
   uint32_t text_off = 0u;
   uint32_t text_len = 0u;
   uint32_t color = 0xFF000000u;
-  uint32_t bg_color = 0u;
+  uint32_t background = 0u;
   float font_size = 16.0f;
   float letter_spacing = 0.0f;
   uint16_t font_weight = 400u;

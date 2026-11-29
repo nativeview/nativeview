@@ -58,6 +58,7 @@ struct CredGuard final {
 
 struct SecureBlobScrubber final {
   std::vector<uint8_t>& blob;
+  explicit SecureBlobScrubber(std::vector<uint8_t>& b) noexcept : blob(b) {}
   ~SecureBlobScrubber() noexcept {
     if (!blob.empty()) ::SecureZeroMemory(blob.data(), blob.size());
   }

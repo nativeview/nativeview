@@ -1,6 +1,8 @@
 // `NveWinHostWindow` UI Automation bridge: scene sync and queued UIA action execution.
 #include "NveWinHostWindow.hpp"
+#include "NveWinTextOffsets.hpp"
 
+#include <nve/host/urls.hpp>
 #include <nve_a11y_win.h>
 
 #include <utility>

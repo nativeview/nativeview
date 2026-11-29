@@ -11,6 +11,13 @@ has_wasm_target() {
     && rustup target list --installed | grep -qx 'wasm32-unknown-unknown'
 }
 
+# MinGW-w64 GCC + the `x86_64-pc-windows-gnu` Rust target: cross-builds the Windows host off Windows.
+has_mingw_cross() {
+  command -v x86_64-w64-mingw32-g++ >/dev/null 2>&1 \
+    && command -v rustup >/dev/null 2>&1 \
+    && rustup target list --installed | grep -qx 'x86_64-pc-windows-gnu'
+}
+
 has_wasm_bindgen() {
   command -v "${WASM_BINDGEN:-wasm-bindgen}" >/dev/null 2>&1
 }
@@ -458,6 +465,15 @@ run_desktop_host_ctest() {
 
 suite_windows_host() {
   run_desktop_host_ctest windows-shell
+}
+
+# GCC `-Wall -Wextra -Werror` build of every Windows host target (Direct2D renderer, UIA, OS
+# modules, tests): GCC-only diagnostics the MSVC job never reports. Compile + link only.
+suite_windows_mingw_cross() {
+  local build_dir="$BUILD_ROOT/windows-shell-mingw"
+  cmake -S "$REPO_ROOT/hosts/windows-shell" -B "$build_dir" -G Ninja \
+    -DCMAKE_TOOLCHAIN_FILE="$REPO_ROOT/cxx/cmake/toolchains/mingw-w64-x86_64.cmake"
+  cmake --build "$build_dir"
 }
 
 suite_qt6_host() {

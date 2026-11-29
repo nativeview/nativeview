@@ -313,6 +313,16 @@ if has_cmake; then
 else
   skip_suite "Windows host" "cmake not found"
 fi
+case "$OS_NAME" in
+  MINGW*|MSYS*|CYGWIN*) ;;  # the native Windows host suite above builds it
+  *)
+    if has_cmake && command -v ninja >/dev/null 2>&1 && has_mingw_cross; then
+      run_suite "Windows host (MinGW cross)" suite_windows_mingw_cross "GCC -Werror cross-build of every target"
+    else
+      skip_suite "Windows host (MinGW cross)" "needs cmake, ninja, x86_64-w64-mingw32-g++ and rustup target x86_64-pc-windows-gnu"
+    fi
+    ;;
+esac
 if has_cmake && has_qt6; then
   run_suite "Qt 6 host" suite_qt6_host "offscreen CTest (Widgets + Quick) + kitchen sink"
 elif ! has_cmake; then

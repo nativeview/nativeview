@@ -145,6 +145,16 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
   - **Observed**: In 6.7.0, each of the three box passes uses the same window, `[i - d/2, i + d/2 - 1]`. For an even `d` this shifts the blur by 1.5 device pixels, and the per-pixel loop costs O(d). 6.8.0 adds a summed-area table and the spec's alternating left-biased, right-biased and centered `d + 1` windows. In every version, `edgeMode` is unused and coverage falls off toward the edges of the filter region (`qsvgfilter.cpp`).
   - **Mitigation**: `hosts/qt-shell` requires Qt 6.8; `test_symmetric_blur` pins a centered even window at blur 8. Masks keep a 3-sigma transparent margin inside the filter region.
 
+### GCC (`x86_64-w64-mingw32-g++ 16.2.0`)
+
+- **`-Wdangling-reference` flags a view's span accessor called on a temporary view**
+  - **Observed**: `for (const NveOverlayItem& ov : tree.top_layer().overlays())` fails `-Werror`: GCC assumes the returned `std::span` may point into the temporary `TopLayerPolicy`, although it borrows the tree's storage. Known false positive class: GCC PR 109642 / PR 110358; GCC 14 added `[[gnu::no_dangling]]` for it. MSVC and Clang never warn, so only the MinGW cross-build sees it.
+  - **Mitigation**: `TopLayerPolicy::overlays()` is marked `NVE_BORROWS_VIEWED` (`[[gnu::no_dangling]]` where `__has_cpp_attribute` reports it; Clang rejects the unknown attribute under `-Werror`).
+  - https://gcc.gnu.org/bugzilla/show_bug.cgi?id=110358
+- **`#pragma once` treats a header rewritten mid-compile as a new file**
+  - **Observed**: GCC identifies a `#pragma once` file by its contents plus mtime. When `nve-cli codegen abi` (run by a concurrent CMake configure) rewrote `DesktopMenuHybridSpec.generated.hpp` with identical bytes between two includes of one translation unit, the second include was processed again: `multiple definition of 'enum class nve::hybrid::MenuItemKind'`.
+  - **Mitigation**: `nve-cli codegen abi` writes a generated file only when its content changed (also avoids recompiling every dependent TU per configure).
+
 ### Windows 11 (`afd.sys`) + MSVC `19.51` + Cargo `1.100.0`
 
 - **`afd.sys` `SO_RCVTIMEO` UDP datagram drops & `WSAECONNRESET` bounces**

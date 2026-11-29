@@ -43,6 +43,12 @@ cmake -S hosts/macos-shell -B hosts/macos-shell/build -G Ninja \
   && cmake --build hosts/macos-shell/build \
   && ctest --test-dir hosts/macos-shell/build --output-on-failure
 
+# Windows host cross-build off Windows (MinGW-w64 GCC -Wall -Wextra -Werror; compile + link only):
+# `brew install mingw-w64` / `apt install mingw-w64`, `rustup target add x86_64-pc-windows-gnu`
+cmake -S hosts/windows-shell -B build/windows-shell-mingw -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE="$PWD/cxx/cmake/toolchains/mingw-w64-x86_64.cmake" \
+  && cmake --build build/windows-shell-mingw
+
 # iOS Simulator SDK Objective-C++ syntax check
 xcrun --sdk iphonesimulator clang++ -std=c++20 -fobjc-arc -fsyntax-only \
   -Ipackages/core/host-cxx/include -Ihosts/apple-common -Ihosts/ios-shell \

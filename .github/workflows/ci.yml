@@ -32,7 +32,8 @@ jobs:
         with:
           # i686 / armv7 Android + wasm32: `record_layouts_match_rustc_on_every_data_model` checks every C
           # layout against rustc there (required under CI).
-          targets: wasm32-unknown-unknown, i686-linux-android, armv7-linux-androideabi
+          # x86_64-pc-windows-gnu: the MinGW cross-build of the Windows host.
+          targets: wasm32-unknown-unknown, i686-linux-android, armv7-linux-androideabi, x86_64-pc-windows-gnu
           components: clippy
 
       - name: Setup Node.js (for Web WASM CDP E2E)
@@ -62,7 +63,8 @@ jobs:
             pkg-config \
             libgtk-4-dev \
             xvfb \
-            default-jdk
+            default-jdk \
+            mingw-w64
 
       # Qt >= 6.7 (Qt SVG filter effects blur the Qt host's box shadows); Ubuntu 24.04 ships 6.4.
       - name: Install Qt 6.8 LTS (qtbase + qtdeclarative + qtsvg)
@@ -171,6 +173,13 @@ jobs:
           cmake --build build/gtk-shell
           NVE_TEST_KITCHEN_SINK_DYLIB="$PWD/target/debug/libnve_example_kitchen_sink.so" \
             xvfb-run -a ctest --test-dir build/gtk-shell --output-on-failure
+
+      # GCC-only diagnostics (`-Wdangling-reference`, aggregate rules, …) the MSVC Windows job misses.
+      - name: Cross-build Windows host shell (MinGW-w64 GCC -Werror)
+        run: |
+          cmake -S hosts/windows-shell -B build/windows-shell-mingw -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/cxx/cmake/toolchains/mingw-w64-x86_64.cmake"
+          cmake --build build/windows-shell-mingw
 
       - name: Build and test Android JNI host bridge
         run: |

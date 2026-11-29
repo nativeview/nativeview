@@ -106,12 +106,19 @@ fn write_or_check_generated(
                 Err(e) => drifted.push(format!("{} ({e})", file.relative_path)),
             }
         } else {
-            if let Some(parent) = full_path.parent() {
-                std::fs::create_dir_all(parent)
-                    .map_err(|e| format!("create dir {}: {e}", parent.display()))?;
+            // Unchanged files keep their mtime: a rewrite mid-build makes GCC's `#pragma once`
+            // treat the header as a new file (redefinitions in concurrent builds) and forces
+            // every dependent translation unit to recompile.
+            let unchanged = std::fs::read(&full_path)
+                .is_ok_and(|existing| existing == file.content.as_bytes());
+            if !unchanged {
+                if let Some(parent) = full_path.parent() {
+                    std::fs::create_dir_all(parent)
+                        .map_err(|e| format!("create dir {}: {e}", parent.display()))?;
+                }
+                std::fs::write(&full_path, &file.content)
+                    .map_err(|e| format!("write {}: {e}", full_path.display()))?;
             }
-            std::fs::write(&full_path, &file.content)
-                .map_err(|e| format!("write {}: {e}", full_path.display()))?;
             touched.push(full_path);
         }
     }

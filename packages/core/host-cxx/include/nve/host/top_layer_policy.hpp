@@ -27,6 +27,17 @@
 
 #include "../generated/nve_runtime_abi.generated.h"
 
+// A view's accessor whose result borrows the viewed storage, never the (often temporary) view:
+// GCC's `-Wdangling-reference` otherwise flags `tree.top_layer().overlays()` in a range-for.
+#if defined(__has_cpp_attribute)
+#if __has_cpp_attribute(gnu::no_dangling)
+#define NVE_BORROWS_VIEWED [[gnu::no_dangling]]
+#endif
+#endif
+#ifndef NVE_BORROWS_VIEWED
+#define NVE_BORROWS_VIEWED
+#endif
+
 namespace nve::host {
 
 [[nodiscard]] constexpr bool overlay_is_modal(const NveOverlayItem& ov) noexcept {
@@ -105,7 +116,9 @@ class TopLayerPolicy {
   constexpr TopLayerPolicy() noexcept = default;
   constexpr explicit TopLayerPolicy(std::span<const NveOverlayItem> overlays) noexcept : overlays_(overlays) {}
 
-  [[nodiscard]] constexpr std::span<const NveOverlayItem> overlays() const noexcept { return overlays_; }
+  NVE_BORROWS_VIEWED [[nodiscard]] constexpr std::span<const NveOverlayItem> overlays() const noexcept {
+    return overlays_;
+  }
   [[nodiscard]] constexpr bool empty() const noexcept { return overlays_.empty(); }
 
   [[nodiscard]] constexpr const NveOverlayItem* find(uint32_t node_id) const noexcept {

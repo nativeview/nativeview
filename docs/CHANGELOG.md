@@ -4,6 +4,20 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## MinGW Cross-Build Gate for the Windows Host, GTK Box-Shadow Pinned
+
+- **Windows host builds again with GCC `-Wall -Wextra -Werror`** (it only ever ran under MSVC in CI, so GCC-only breakage piled up unseen):
+  - `WinTextRun::bg_color` renamed to `background`, the name every other run / visual type (host-cxx `TextRun`, `VisualStyle`) and the D2D renderer use.
+  - `NveWinHostWindowA11y.cpp` (split out of `NveWinHostWindow.cpp`) includes the `urls.hpp` / `NveWinTextOffsets.hpp` it uses.
+  - `TopLayerPolicy::overlays()` is `NVE_BORROWS_VIEWED` (`[[gnu::no_dangling]]`): GCC's `-Wdangling-reference` false positive on `tree.top_layer().overlays()` (GCC PR 110358).
+  - `SecureBlobScrubber` (secure-store Win32 leaf) has an explicit constructor: a user-declared deleted copy constructor makes it a non-aggregate in C++20, so `SecureBlobScrubber scrub{blob}` was ill-formed on every compiler.
+- **Gate**: `cxx/cmake/toolchains/mingw-w64-x86_64.cmake` (prefers Debian's `-posix` variant, Cargo target `x86_64-pc-windows-gnu`); `check-all.sh` runs `Windows host (MinGW cross)` off Windows when the toolchain is installed; the Linux CI job installs `mingw-w64` + the Rust target and cross-builds every Windows host target (renderer, UIA, OS modules, tests).
+- **Codegen**: `nve-cli codegen abi` leaves unchanged generated files untouched. A rewrite with identical bytes mid-build broke GCC's `#pragma once` in a concurrent build and recompiled every dependent TU per configure.
+- **GTK box-shadow audit**: no host pixel code. Shadows are GTK CSS `box-shadow`, painted by GSK's outset / inset shadow nodes. New `gtk_shadow_test` snapshots the widget through GSK and pins CSS semantics: the Gaussian profile at sigma = blur / 2 (±0.04), nothing under the box, sharp corners under spread, inset band inside the padding box, blurred inset half-coverage at the hole edge. Known gap: GSK grows a 0 < radius < spread corner linearly instead of CSS's cubic attenuation (≤ 1 px of radius for typical values).
+- **Verification**: MinGW cross-build of `hosts/windows-shell` (all targets incl. `nve_windows_shell_test.exe`, `windows_shell_d2d_test.cpp`) clean on macOS with GCC 16.2; GTK CTest passes (GTK 4.24.2, macOS); `codegen abi` keeps mtimes and `--check` passes.
+
+---
+
 ## Semantic Slice Final Review: Golden Bless Repair, BorderRing Raster Tests
 
 - **Golden bless (`golden/reference.rs`)**: the reference is decoded only to compare; in bless mode an undecodable (corrupt / truncated) reference counts as a difference and is rewritten instead of failing at decode. The bless-unchanged test blesses a different-but-within-tolerance render (`rgb(38,99,235)` over the blue reference) and asserts the PNG bytes are unchanged (no mtime dependence), plus a corrupt-reference compare-fails / bless-repairs case.
