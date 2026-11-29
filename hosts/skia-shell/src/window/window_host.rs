@@ -394,7 +394,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 self.options.vsync,
             ),
             occluded: false,
-            pending_scale_reconcile: false,
+            scale_reconcile: super::physical_size::ScaleReconcile::Idle,
             surface_id,
             handle_id,
             base_title: desc.title,

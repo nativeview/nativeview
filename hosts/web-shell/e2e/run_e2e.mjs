@@ -17,7 +17,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { runCoreControlsSuite } from "./core_controls_e2e.mjs";
 import { capturePng, runKitchenSinkBehavioralSuite, setViewport } from "./kitchen_sink_behavioral.mjs";
-import { runCanvasLiveDprSuite } from "./forced_colors_hidpi_e2e.mjs";
+import { runCanvasLiveDprSuite } from "./canvas_dpr_e2e.mjs";
 import { runTvGamepadE2eSuite } from "./tv_gamepad_e2e.mjs";
 
 const __filename = fileURLToPath(import.meta.url);

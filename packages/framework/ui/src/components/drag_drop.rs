@@ -117,13 +117,14 @@ pub fn DropZone(
         .gap(theme.spacing.sm)
         .surface(TypedSurfaceStyle {
             background: base_bg,
-            border_width: if theme.is_high_contrast() { 2.0 } else { 1.0 },
+            // 2px in every state so drag-over recolors without shifting the drop zone's content.
+            border_width: 2.0,
             border_color: theme.border.default,
             border_radius: theme.radius.lg,
             opacity: if disabled { 0.5 } else { 1.0 },
             box_shadow: None,
         })
-        .on_drag_over_with(|p| p.bg(drag_bg).border(2.0, drag_border))
+        .on_drag_over_with(|p| p.bg(drag_bg).border_color(drag_border))
         .merge_opt(nve_style.as_ref());
 
     let mut listeners: Vec<Attribute> = Vec::new();

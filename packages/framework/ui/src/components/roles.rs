@@ -121,13 +121,15 @@ pub const fn tab_colors(theme: &Theme, selected: bool, focused: bool) -> Control
 
 /// [`crate::Checkbox`] box paint; `fg` is the check-mark ink.
 pub const fn checkbox_colors(theme: &Theme, active: bool, focused: bool) -> ControlColors {
+    // One width for checked and unchecked: checking never shifts the label.
+    let border_width = if theme.is_high_contrast() { 2.0 } else { 1.0 };
     let base = if active {
-        ControlColors::indicator(theme.status.accent)
+        ControlColors { border_width, ..ControlColors::indicator(theme.status.accent) }
     } else {
         ControlColors {
             bg: theme.surface.base,
             fg: theme.text.primary,
-            border_width: if theme.is_high_contrast() { 2.0 } else { 1.0 },
+            border_width,
             border: theme.border.strong,
         }
     };
@@ -159,7 +161,7 @@ pub const fn calendar_day_colors(theme: &Theme, endpoint: bool, in_range: bool, 
         ControlColors {
             bg: if in_range { theme.surface.subtle } else { ColorRgba::TRANSPARENT },
             fg: if muted { theme.text.tertiary } else { theme.text.primary },
-            border_width: if today { 1.0 } else { 0.0 },
+            border_width: 1.0,
             border: if today { accent_indicator(theme) } else { ColorRgba::TRANSPARENT },
         }
     };

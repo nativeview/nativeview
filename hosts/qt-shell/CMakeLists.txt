@@ -76,7 +76,13 @@ target_link_libraries(nve_qt_shell_test PRIVATE nve_qt_shell_lib nve::host_test_
 add_test(NAME qt_shell_test COMMAND nve_qt_shell_test)
 set_tests_properties(qt_shell_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-nve_host_sanitize(nve_qt_shell_lib nve_qt_shell nve_qt_shell_test)
+# Own executable: it configures a two-screen (dpr 1 / dpr 2) offscreen QPA before `QApplication`.
+add_executable(nve_qt_dpr_reparent_test tests/qt_dpr_reparent_test.cpp)
+target_compile_options(nve_qt_dpr_reparent_test PRIVATE ${_nve_qt_warnings})
+target_link_libraries(nve_qt_dpr_reparent_test PRIVATE nve_qt_shell_lib nve::host_test_support)
+add_test(NAME qt_dpr_reparent_test COMMAND nve_qt_dpr_reparent_test)
+
+nve_host_sanitize(nve_qt_shell_lib nve_qt_shell nve_qt_shell_test nve_qt_dpr_reparent_test)
 
 # Qt Quick host (`NveQtQuickItem`, QML `import Nve 1.0` / `NveSurface`): optional with the Quick
 # component (Homebrew: qtdeclarative).

@@ -18,6 +18,7 @@ mod key_code;
 mod keyboard;
 mod macos_observers;
 pub mod multi_window;
+mod physical_size;
 mod pointer;
 mod pointer_helpers;
 pub mod recovery;

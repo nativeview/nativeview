@@ -64,10 +64,11 @@ class NveQtWidget : public QWidget, public SemanticsCarrier {
 
  private:
   void syncDevicePixelRatio();
+#if QT_VERSION < QT_VERSION_CHECK(6, 6, 0)
   void bindTopLevelWindowScreen();
   QPointer<QWindow> bound_window_;
   QMetaObject::Connection screen_conn_;
-  QMetaObject::Connection window_destroyed_conn_;
+#endif
   std::unique_ptr<Impl> impl_;
 };
 

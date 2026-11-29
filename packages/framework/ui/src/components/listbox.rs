@@ -124,7 +124,8 @@ pub fn listbox_option_style(theme: &Theme, highlighted: bool, disabled: bool) ->
             .padding_xy(theme.spacing.md, theme.spacing.sm)
             .surface(TypedSurfaceStyle {
                 background: opt_bg,
-                border_width: if highlighted { 1.0 } else { 0.0 },
+                // Reserved in every state: no layout jump on highlight, Forced Colors edge.
+                border_width: 1.0,
                 border_color: if highlighted {
                     theme.border.focus
                 } else {

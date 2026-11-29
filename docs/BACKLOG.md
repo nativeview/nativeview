@@ -26,6 +26,11 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 ## P1 — UI & OS Capability Maturity (from [ui-maturity-audit.md](./ui-maturity-audit.md))
 
+- [ ] **Layout-neutral `outline` focus-ring primitive (removes the focus exemption in the border-width guard)**
+  - Today every focus ring is drawn as a border (`ControlColors::focused` → 2px, `on_focus_visible_with(|p| p.border(2.0, …))` in `interactive.rs`, `tooltip.rs`, `bottom_sheet.rs`, `split_pane.rs`), so focusing a control shifts layout by 1–2px. `packages/tools/arch-invariants/src/state_border_guard.rs` temporarily exempts `focus` conditions and `on_focus*_with` patches.
+  - Add an `outline { width, color, offset }` style that never affects layout across `TypedStyle` / `PendingStylePatch` state rules, `nve-tables` visual table + codegen ABI (6 host languages), web CSS `outline`/`outline-offset`, Skia raster (stroke outside/inside the border box, damage rect inflated by width+offset), and native hosts (Apple/Android/GTK/Qt/Win32 scene readers).
+  - Move every `nve-ui` focus ring onto it, delete the guard's focus exemption, and promote the guard to `[INV:ui-focus-ring-outline]` (focus never changes border width) with a Skia↔web pixel parity test and a Chrome CDP keyboard-Tab zero-jump check.
+
 - [ ] **Tier-1 Core Controls Follow-Ups (Slice C landed)**
   - `Tabs` (`TabsContext::register_tab`) keeps the render-order roster that broke `RadioGroup` on keyed reorders (Dioxus re-runs moved children in pre-move order; never unregisters): make it data-driven like `RadioGroup` or derive order from the live tree.
   - Focus event delivery diverges: Web `focusin`/`focusout` reach the nearest ancestor listener, native hosts (`DioxusSurface`, `skia-shell`) only the target. Pick one semantics for all hosts and guard it.

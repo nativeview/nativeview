@@ -243,7 +243,9 @@ pub fn DropdownMenu(
                 .flex_row()
                 .surface(TypedSurfaceStyle {
                     background: bg,
-                    border_width: if is_active { 1.0 } else { 0.0 },
+                    // Reserved in every state: no layout jump on highlight, and Forced Colors
+                    // paints it as the menuitem boundary.
+                    border_width: 1.0,
                     border_color: bc,
                     border_radius: theme.radius.sm,
                     opacity: if item.disabled { 0.45 } else { 1.0 },

@@ -23,7 +23,7 @@ const GEOMETRIC_EXEMPT_FILES: &[&str] = &[
     "packages/framework/ui/src/components/virtual_list/mod.rs",
 ];
 
-fn unwrap_expr(mut expr: &syn::Expr) -> &syn::Expr {
+pub(crate) fn unwrap_expr(mut expr: &syn::Expr) -> &syn::Expr {
     loop {
         match expr {
             syn::Expr::Paren(p) => expr = &p.expr,
@@ -33,7 +33,7 @@ fn unwrap_expr(mut expr: &syn::Expr) -> &syn::Expr {
     }
 }
 
-fn literal_f64(expr: &syn::Expr) -> Option<f64> {
+pub(crate) fn literal_f64(expr: &syn::Expr) -> Option<f64> {
     match unwrap_expr(expr) {
         syn::Expr::Lit(syn::ExprLit {
             lit: syn::Lit::Float(f),

@@ -26,7 +26,7 @@ fn reentrant_unmount_and_remount_during_active_dpr_callback_defers_active_closur
     let sibling_drops = Arc::new(AtomicUsize::new(0));
 
     // Mount canvas on system 1 -> arms closure gen 1.
-    assert_eq!(core.upsert(1, || (), |_| {}, n1, "a"), WatcherTransition::Arm);
+    assert_eq!(core.upsert(1, |_| {}, n1, "a"), WatcherTransition::Arm);
     let (unwatch, evicted) = core.commit_armed_closure(1, ClosureToken(Arc::clone(&gen1_drops)));
     assert!(!unwatch);
     drop(evicted);
@@ -54,7 +54,7 @@ fn reentrant_unmount_and_remount_during_active_dpr_callback_defers_active_closur
         0,
         "synchronous reap_deferred() during track_canvas MUST NOT drop active gen 1"
     );
-    assert_eq!(core.upsert(1, || (), |_| {}, n2, "b"), WatcherTransition::Arm);
+    assert_eq!(core.upsert(1, |_| {}, n2, "b"), WatcherTransition::Arm);
     let (unwatch, evicted) = core.commit_armed_closure(1, ClosureToken(Arc::clone(&gen2_drops)));
     assert!(!unwatch);
     drop(evicted);
@@ -63,7 +63,7 @@ fn reentrant_unmount_and_remount_during_active_dpr_callback_defers_active_closur
 
     // Re-entrant callback ALSO mounts a canvas on sibling system 2 (`reap_deferred()` runs again).
     drop(core.reap_deferred());
-    assert_eq!(core.upsert(2, || (), |_| {}, n3, "c"), WatcherTransition::Arm);
+    assert_eq!(core.upsert(2, |_| {}, n3, "c"), WatcherTransition::Arm);
     let (unwatch, evicted) =
         core.commit_armed_closure(2, ClosureToken(Arc::clone(&sibling_drops)));
     assert!(!unwatch);
@@ -106,7 +106,7 @@ fn reentrant_clear_and_dispose_during_active_dpr_callback_defer_drop_until_unwin
     let dispose_drops = Arc::new(AtomicUsize::new(0));
 
     // Re-entrant clear_system during active DPR callback.
-    assert_eq!(core.upsert(8, || (), |_| {}, n1, "x"), WatcherTransition::Arm);
+    assert_eq!(core.upsert(8, |_| {}, n1, "x"), WatcherTransition::Arm);
     let (_, evicted) = core.commit_armed_closure(8, ClosureToken(Arc::clone(&clear_drops)));
     drop(evicted);
     core.enter(8);
@@ -120,7 +120,7 @@ fn reentrant_clear_and_dispose_during_active_dpr_callback_defer_drop_until_unwin
     assert_eq!(clear_drops.load(Ordering::SeqCst), 1);
 
     // Re-entrant dispose_system during active DPR callback.
-    assert_eq!(core.upsert(9, || (), |_| {}, n1, "y"), WatcherTransition::Arm);
+    assert_eq!(core.upsert(9, |_| {}, n1, "y"), WatcherTransition::Arm);
     let (_, evicted) = core.commit_armed_closure(9, ClosureToken(Arc::clone(&dispose_drops)));
     drop(evicted);
     core.enter(9);

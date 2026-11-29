@@ -9,7 +9,7 @@ use std::cell::Cell;
 use common::UiHarness;
 use nve_dioxus::prelude::*;
 use nve_i18n::{CalendarDate, LocaleId};
-use nve_ui::audit::{indicator_contrast_violations, text_contrast_violations};
+use nve_ui::audit::{forced_colors_boundary_violations, indicator_contrast_violations, text_contrast_violations};
 use nve_ui::prelude::*;
 use nve_ui::{AppBrand, Polarity};
 
@@ -67,7 +67,7 @@ fn Showcase() -> Element {
                 }
                 Input { value: "ada".to_string(), label: "Email", helper_text: "Work address", error: Some("Invalid email".into()) }
                 Input { value: String::new(), label: "Notes", multiline: true }
-                Combobox { label: "Languages", options, multi: true }
+                Combobox { label: "Languages", options, multi: true, test_id: "fc-cb" }
                 Card {
                     variant: CardVariant::Elevated,
                     text { "Card body" }
@@ -119,4 +119,32 @@ fn every_component_state_is_readable_and_visible_in_every_polarity() {
     assert!(runs > 200, "showcase must mount its components, saw {runs} text runs");
     assert!(indicators >= 4 * 5, "checked/selected states must reach the store, saw {indicators}");
     assert!(violations.is_empty(), "{} violations:\n{}", violations.len(), violations.join("\n"));
+}
+
+/// Forced Colors repaints only reserved borders, so every interactive / container role in the
+/// showcase (buttons, icon buttons, open menu + menuitems, open combobox listbox + options, tabs,
+/// dialog, tooltip) must reserve one in every polarity.
+#[test]
+fn every_interactive_role_reserves_a_forced_colors_border_in_every_polarity() {
+    let mut violations = Vec::new();
+    let mut checked = 0usize;
+    for p in Polarity::ALL {
+        POLARITY.with(|c| c.set(p));
+        let mut h = UiHarness::new(Root);
+        h.keydown("fc-cb-input", "ArrowDown", false);
+        let store = h.surface.store();
+        for role in ["menuitem", "option", "listbox", "menu"] {
+            assert!(
+                store.live_nodes().any(|id| h.raw_str(id, "accessibilityRole") == Some(role)),
+                "{p:?}: showcase must mount an open `{role}`"
+            );
+        }
+        checked += store.live_nodes().filter(|&id| h.raw_str(id, "accessibilityRole").is_some()).count();
+        for (id, role) in forced_colors_boundary_violations(store) {
+            let tid = h.raw_str(id, "testID").unwrap_or("");
+            violations.push(format!("{p:?} role={role} #{} test_id={tid:?}", id.raw()));
+        }
+    }
+    assert!(checked > 40, "showcase must mount role nodes, saw {checked}");
+    assert!(violations.is_empty(), "{} roles without a reserved border:\n{}", violations.len(), violations.join("\n"));
 }

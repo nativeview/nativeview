@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { runCoreControlsSuite } from "./core_controls_e2e.mjs";
 import { runDynamicTypeBehavioralSuite } from "./dynamic_type_behavioral.mjs";
-import { runForcedColorsBehavioralSuite } from "./forced_colors_hidpi_e2e.mjs";
+import { runForcedColorsBehavioralSuite } from "./forced_colors_e2e.mjs";
 import { runContainerQuerySuite } from "./container_query_e2e.mjs";
 import { runInspectorBehavioralSuite } from "./inspector_behavioral.mjs";
 

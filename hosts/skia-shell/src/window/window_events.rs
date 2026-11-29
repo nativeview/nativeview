@@ -9,10 +9,10 @@ use winit::event_loop::ActiveEventLoop;
 use winit::window::WindowId;
 
 use super::multi_window::{SurfaceWindow, WindowPresenter};
+use super::physical_size::{apply_physical_size, scale_change_extent, Extent, ScaleReconcile};
 use super::pointer::mouse_button_code;
 use super::window_host::DesktopWindowHost;
 use super::DesktopApp;
-use crate::host_services::SkiaHostEvent;
 
 impl<A: DesktopApp> DesktopWindowHost<A> {
     fn resize_hardware_presenter(
@@ -35,6 +35,34 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         if let Some(reason) = lost_reason {
             sw.handle_context_loss(reason, Instant::now());
         }
+    }
+
+    /// Applies a size/scale change through the shared [`apply_physical_size`] path, then syncs
+    /// the hardware presenter, IME, and AccessKit, requests a redraw, and flushes lifecycle events.
+    fn apply_window_extent(&mut self, window_id: WindowId, extent: Extent, scale: f32, label: &'static str) {
+        let Some(sw) = self.windows.get_mut(&window_id) else {
+            return;
+        };
+        let (pw, ph) = match extent {
+            Extent::Physical(w, h) => (w, h),
+            Extent::KeepLogical => sw.session.physical_size(),
+        };
+        Self::resize_hardware_presenter(sw, pw, ph, scale, label);
+        if let Err(err) = apply_physical_size(
+            &mut sw.session,
+            &self.host_services,
+            &mut self.window_manager,
+            sw.surface_id,
+            sw.handle_id,
+            extent,
+            scale,
+        ) {
+            eprintln!("[nve-skia-shell] {label} error: {err}");
+        }
+        sw.sync_ime_state();
+        sw.sync_a11y_state(true);
+        sw.window.request_redraw();
+        let _ = self.flush_window_lifecycle_events();
     }
 
     pub(crate) fn dispatch_window_event(
@@ -149,117 +177,28 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 let Some(sw) = self.windows.get_mut(&window_id) else {
                     return;
                 };
-                sw.pending_scale_reconcile = false;
+                sw.scale_reconcile = ScaleReconcile::Idle;
                 let scale = sw.window.scale_factor() as f32;
-                if let Err(err) = sw.session.resize(new_size.width, new_size.height, scale) {
-                    eprintln!("[nve-skia-shell] resize error: {err}");
-                }
-                Self::resize_hardware_presenter(
-                    sw,
-                    new_size.width,
-                    new_size.height,
-                    scale,
-                    "resize",
-                );
-                let handle_id = sw.handle_id;
-                let surface_id = sw.surface_id;
-                let token = sw.session.direct_surface_token();
-                if let Some(snap) =
-                    self.host_services
-                        .update_scale_factor_for_surface(surface_id, token, scale)
-                    && sw.session.dispatch_host_event(&SkiaHostEvent::ThemeChanged(snap))
-                    && let Err(err) = sw.session.render_and_rasterize()
-                {
-                    eprintln!("[nve-skia-shell] resize scale theme render error: {err}");
-                }
-                sw.sync_ime_state();
-                sw.sync_a11y_state(true);
-                sw.window.request_redraw();
-                let cur = self
-                    .window_manager
-                    .get(handle_id)
-                    .map(|w| w.descriptor.bounds)
-                    .unwrap_or_default();
-                let _ = self.window_manager.set_bounds_with_scale(
-                    handle_id,
-                    WindowRect::new(
-                        cur.x,
-                        cur.y,
-                        new_size.width as f32 / scale.max(0.001),
-                        new_size.height as f32 / scale.max(0.001),
-                    ),
-                    scale,
-                );
-                let _ = self.flush_window_lifecycle_events();
+                let extent = Extent::Physical(new_size.width, new_size.height);
+                self.apply_window_extent(window_id, extent, scale, "resize");
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 // Intentionally do NOT call `inner_size_writer.request_inner_size(...)`: let
                 // winit 0.30 / OS apply native DPI-scaled/clamped physical bounds and emit
-                // `WindowEvent::Resized`. When physical extent has not changed yet, update
+                // `WindowEvent::Resized`. When the physical extent has not changed yet, update the
                 // interim scale + hardware layer scale (`CAMetalLayer::setContentsScale` / D3D12
-                // `buffer_extent.scale_factor`) immediately and arm `pending_scale_reconcile` so
-                // fixed-physical-size windows (maximized/fullscreen/tiled where no `Resized`
-                // follows) reconcile logical `viewport = cur / scale` on `RedrawRequested`.
+                // `buffer_extent.scale_factor`) now and arm `ScaleReconcile` so fixed-size windows
+                // (maximized/fullscreen/tiled: no `Resized` follows) reconcile on a later redraw.
                 let Some(sw) = self.windows.get_mut(&window_id) else {
                     return;
                 };
-                let scale = scale_factor as f32;
                 let size = sw.window.inner_size();
-                let prev_phys = sw.session.physical_size();
-                if size.width > 0
-                    && size.height > 0
-                    && (size.width != prev_phys.0 || size.height != prev_phys.1)
-                {
-                    sw.pending_scale_reconcile = false;
-                    if let Err(err) = sw.session.resize(size.width, size.height, scale) {
-                        eprintln!("[nve-skia-shell] scale change error: {err}");
-                    }
-                    Self::resize_hardware_presenter(
-                        sw,
-                        size.width,
-                        size.height,
-                        scale,
-                        "scale resize",
-                    );
-                } else {
-                    sw.pending_scale_reconcile = true;
-                    if let Err(err) = sw.session.set_scale_factor(scale) {
-                        eprintln!("[nve-skia-shell] scale factor update error: {err}");
-                    }
-                    Self::resize_hardware_presenter(
-                        sw,
-                        prev_phys.0,
-                        prev_phys.1,
-                        scale,
-                        "scale factor",
-                    );
-                }
-                let handle_id = sw.handle_id;
-                let surface_id = sw.surface_id;
-                let token = sw.session.direct_surface_token();
-                let vp = sw.session.viewport();
-                if let Some(snap) =
-                    self.host_services
-                        .update_scale_factor_for_surface(surface_id, token, scale)
-                    && sw.session.dispatch_host_event(&SkiaHostEvent::ThemeChanged(snap))
-                    && let Err(err) = sw.session.render_and_rasterize()
-                {
-                    eprintln!("[nve-skia-shell] scale theme render error: {err}");
-                }
-                sw.sync_ime_state();
-                sw.sync_a11y_state(true);
-                sw.window.request_redraw();
-                let cur = self
-                    .window_manager
-                    .get(handle_id)
-                    .map(|w| w.descriptor.bounds)
-                    .unwrap_or_default();
-                let _ = self.window_manager.set_bounds_with_scale(
-                    handle_id,
-                    WindowRect::new(cur.x, cur.y, vp.width, vp.height),
-                    scale,
-                );
-                let _ = self.flush_window_lifecycle_events();
+                let extent = scale_change_extent((size.width, size.height), sw.session.physical_size());
+                sw.scale_reconcile = match extent {
+                    Extent::Physical(..) => ScaleReconcile::Idle,
+                    Extent::KeepLogical => ScaleReconcile::armed(),
+                };
+                self.apply_window_extent(window_id, extent, scale_factor as f32, "scale factor");
             }
             WindowEvent::ThemeChanged(theme) => {
                 let _ = self.host_services.update_global_theme_from_winit(theme);
@@ -502,53 +441,21 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
     }
 
     fn reconcile_pending_scale(&mut self, window_id: WindowId) {
-        let updated = {
-            let Some(sw) = self.windows.get_mut(&window_id) else {
-                return;
-            };
-            if !sw.pending_scale_reconcile {
-                return;
-            }
-            sw.pending_scale_reconcile = false;
-            let cur = sw.window.inner_size();
-            if cur.width == 0 || cur.height == 0 {
-                return;
-            }
-            let raw_scale = sw.window.scale_factor() as f32;
-            let scale = if raw_scale.is_finite() && raw_scale > 0.0 {
-                raw_scale
-            } else {
-                sw.session.viewport().scale_factor
-            };
-            if let Err(err) = sw.session.resize(cur.width, cur.height, scale) {
-                eprintln!("[nve-skia-shell] scale reconcile error: {err}");
-            }
-            Self::resize_hardware_presenter(sw, cur.width, cur.height, scale, "scale reconcile");
-            let surface_id = sw.surface_id;
-            let token = sw.session.direct_surface_token();
-            if let Some(snap) =
-                self.host_services
-                    .update_scale_factor_for_surface(surface_id, token, scale)
-                && sw.session.dispatch_host_event(&SkiaHostEvent::ThemeChanged(snap))
-                && let Err(err) = sw.session.render_and_rasterize()
-            {
-                eprintln!("[nve-skia-shell] scale reconcile theme render error: {err}");
-            }
-            sw.sync_ime_state();
-            sw.sync_a11y_state(true);
-            (sw.handle_id, sw.session.viewport(), scale)
+        let Some(sw) = self.windows.get_mut(&window_id) else {
+            return;
         };
-        let (handle_id, vp, scale) = updated;
-        let cur = self
-            .window_manager
-            .get(handle_id)
-            .map(|w| w.descriptor.bounds)
-            .unwrap_or_default();
-        let _ = self.window_manager.set_bounds_with_scale(
-            handle_id,
-            WindowRect::new(cur.x, cur.y, vp.width, vp.height),
-            scale,
-        );
-        let _ = self.flush_window_lifecycle_events();
+        if !sw.scale_reconcile.on_redraw() {
+            if sw.scale_reconcile.is_pending() {
+                sw.window.request_redraw();
+            }
+            return;
+        }
+        let cur = sw.window.inner_size();
+        if cur.width == 0 || cur.height == 0 {
+            return;
+        }
+        let scale = sw.window.scale_factor() as f32;
+        let extent = Extent::Physical(cur.width, cur.height);
+        self.apply_window_extent(window_id, extent, scale, "scale reconcile");
     }
 }

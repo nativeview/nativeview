@@ -146,7 +146,8 @@ pub fn Disclosure(
             .padding_xy(theme.spacing.md, theme.spacing.sm)
             .surface(TypedSurfaceStyle {
                 background: ColorRgba::TRANSPARENT,
-                border_width: 0.0,
+                // Reserved (transparent) so Forced Colors paints the summary button's edge.
+                border_width: 1.0,
                 border_color: ColorRgba::TRANSPARENT,
                 border_radius: theme.radius.md,
                 opacity: 1.0,

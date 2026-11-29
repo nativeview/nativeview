@@ -557,6 +557,76 @@ void test_window_uia_and_ime_messages() {
   pump_messages();
 }
 
+WNDPROC g_dpi_orig_proc = nullptr;
+NveWinHostWindow* g_dpi_window = nullptr;
+std::vector<float> g_nested_size_widths;  // host logical width right after each nested WM_SIZE
+
+LRESULT CALLBACK dpi_probe_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
+  const LRESULT r = ::CallWindowProcW(g_dpi_orig_proc, hwnd, msg, wparam, lparam);
+  if (msg == WM_SIZE && g_dpi_window != nullptr) g_nested_size_widths.push_back(g_dpi_window->host().config().width);
+  return r;
+}
+
+int edit_font_height(HWND edit) {
+  LOGFONTW lf{};
+  const auto font = reinterpret_cast<HFONT>(::SendMessageW(edit, WM_GETFONT, 0, 0));
+  return font != nullptr && ::GetObjectW(font, sizeof(lf), &lf) == sizeof(lf) ? std::abs(lf.lfHeight) : 0;
+}
+
+/// Synthetic `WM_DPICHANGED` (DPI and suggested rect doubled; the real `GetDpiForWindow` stays
+/// unchanged): the nested `WM_SIZE` from `SetWindowPos` must not lay out at the stale DPI, the
+/// surface and EDIT fonts follow the message's DPI once, inline, and no redundant
+/// `WM_APP_SYNC_INPUTS` (which would resync at the stale DPI) is left queued.
+void test_wm_dpichanged_syncs_once_at_the_new_scale() {
+  constexpr uint32_t kInput = 2u;
+  ScriptedApp app;
+  app.w.create(1u);
+  app.w.create(kInput);
+  (void)app.w.set_str(kInput, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "dpi");
+  sized(app.w, kInput, 160.0f, 24.0f);
+  const uint32_t kids[] = {kInput};
+  app.w.set_children(1u, kids);
+  NveWinHostWindow window(WinHostWindowOptions{.title = "dpi", .width = 320, .height = 200, .quit_on_destroy = false});
+  std::string error;
+  NVE_CHECK(window.create(::GetModuleHandleW(nullptr), &error));
+  NVE_CHECK(window.host().attach_interface(&ScriptedApp::get_interface));
+  pump_messages();
+  HWND edit = window.text_inputs().control_for_node(kInput);
+  const float s0 = window.host().config().scale_factor;
+  const float w0 = window.host().config().width;
+  const int font0 = edit_font_height(edit);
+  NVE_CHECK(edit != nullptr && font0 > 0);
+
+  RECT rc{};
+  NVE_CHECK(::GetWindowRect(window.hwnd(), &rc));
+  const RECT suggested{rc.left, rc.top, rc.left + 2 * (rc.right - rc.left), rc.top + 2 * (rc.bottom - rc.top)};
+  const auto dpi2 = static_cast<UINT>(std::lround(192.0f * s0));
+  uint32_t reported_dpi = 0u;
+  window.set_on_dpi_changed([&reported_dpi](uint32_t dpi) { reported_dpi = dpi; });
+  g_dpi_window = &window;
+  g_nested_size_widths.clear();
+  g_dpi_orig_proc = reinterpret_cast<WNDPROC>(
+      ::SetWindowLongPtrW(window.hwnd(), GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&dpi_probe_proc)));
+  ::SendMessageW(window.hwnd(), WM_DPICHANGED, MAKEWPARAM(dpi2, dpi2), reinterpret_cast<LPARAM>(&suggested));
+  (void)::SetWindowLongPtrW(window.hwnd(), GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(g_dpi_orig_proc));
+  g_dpi_window = nullptr;
+
+  // Nested WM_SIZE arrived but was suppressed: an unsuppressed sync would lay the doubled pixel
+  // extent out at the stale scale (logical width ~2x).
+  NVE_CHECK(!g_nested_size_widths.empty());
+  for (const float w : g_nested_size_widths) NVE_CHECK(w < w0 * 1.5f);
+  RECT client{};
+  NVE_CHECK(::GetClientRect(window.hwnd(), &client));
+  const WinHostConfig& c = window.host().config();
+  NVE_CHECK(std::fabs(c.scale_factor - 2.0f * s0) < 1e-3f && reported_dpi == dpi2);
+  NVE_CHECK(std::fabs(c.width - static_cast<float>(client.right) / c.scale_factor) < 1.0f);
+  NVE_CHECK(std::abs(edit_font_height(edit) - 2 * font0) <= 2);  // rescaled inline at the new DPI
+  MSG queued{};
+  NVE_CHECK(!::PeekMessageW(&queued, window.hwnd(), WM_APP_SYNC_INPUTS, WM_APP_SYNC_INPUTS, PM_NOREMOVE));
+  window.close();
+  pump_messages();
+}
+
 }  // namespace
 
 void nve_test_win_direct2d() {
@@ -568,5 +638,6 @@ void nve_test_win_direct2d() {
   test_window_inputs_and_wakes();
   test_destroy_window_during_en_change_dispatch();
   test_window_uia_and_ime_messages();
+  test_wm_dpichanged_syncs_once_at_the_new_scale();
   test_window_manager_windows();
 }

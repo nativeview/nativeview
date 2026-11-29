@@ -32,6 +32,7 @@ use winit::window::Theme as WinitTheme;
 
 use super::host_services_tests::DIRECT_REGISTRY_TEST_LOCK;
 use super::multi_window::HeadlessMultiWindowHost;
+use super::physical_size::SCALE_RECONCILE_GRACE_REDRAWS;
 use super::{DesktopApp, DesktopHostError, DesktopSession};
 use crate::host_services::{SkiaHostEvent, SkiaHostServices};
 
@@ -549,17 +550,27 @@ fn fixed_physical_size_scale_factor_change_reconciles_viewport_on_redraw_without
         .route_scale_factor_changed(1, 1.5, None)
         .expect("ScaleFactorChanged without physical resize"));
     assert!(
-        host.window(1).unwrap().pending_scale_reconcile,
-        "unchanged-physical ScaleFactorChanged must arm pending_scale_reconcile"
+        host.scale_reconcile_pending(1),
+        "unchanged-physical ScaleFactorChanged must arm ScaleReconcile"
     );
 
-    // On RedrawRequested, pending_scale_reconcile reconciles logical viewport to 1920/1.5 x 1080/1.5
-    // = 1280x720 so `viewport * scale == physical_size` with zero clipping or coordinate desync.
+    // Grace redraw(s): X11 may still deliver `Resized`, so the logical viewport must not reflow
+    // to `old_physical / new_scale` yet.
+    for _ in 0..SCALE_RECONCILE_GRACE_REDRAWS {
+        assert!(!host
+            .route_redraw_requested(1, (1920, 1080), 1.5)
+            .expect("grace RedrawRequested"));
+        let vp = host.window(1).unwrap().session.viewport();
+        assert!((vp.width - 1920.0).abs() < 1e-3, "grace redraw reflowed to {}", vp.width);
+    }
+
+    // Next RedrawRequested reconciles logical viewport to 1920/1.5 x 1080/1.5 = 1280x720 so
+    // `viewport * scale == physical_size` with zero clipping or coordinate desync.
     assert!(host
         .route_redraw_requested(1, (1920, 1080), 1.5)
         .expect("RedrawRequested reconciles fixed-physical-size window"));
+    assert!(!host.scale_reconcile_pending(1));
     let win = host.window(1).unwrap();
-    assert!(!win.pending_scale_reconcile);
     assert_eq!(win.session.physical_size(), (1920, 1080));
     let vp = win.session.viewport();
     assert!((vp.scale_factor - 1.5).abs() < 1e-4);
@@ -576,17 +587,30 @@ fn fixed_physical_size_scale_factor_change_reconciles_viewport_on_redraw_without
         .route_redraw_requested(1, (1920, 1080), 1.5)
         .expect("second RedrawRequested is a no-op"));
 
-    // Case 2: Normal window where OS DOES emit `Resized` before `RedrawRequested` clears
-    // `pending_scale_reconcile` so `RedrawRequested` does zero redundant work.
+    // Case 2 (X11 ordering): `RedrawRequested` runs BEFORE the asynchronous `Resized`. The
+    // grace redraw must not reflow at the stale extent; `Resized` then settles and disarms.
     assert!(host
         .route_scale_factor_changed(1, 2.0, None)
         .expect("ScaleFactorChanged to 2.0x"));
-    assert!(host.window(1).unwrap().pending_scale_reconcile);
+    assert!(host.scale_reconcile_pending(1));
+    assert!(!host
+        .route_redraw_requested(1, (1920, 1080), 2.0)
+        .expect("early RedrawRequested before X11 Resized"));
+    let vp = host.window(1).unwrap().session.viewport();
+    assert!(
+        (vp.width - 1280.0).abs() < 1e-3,
+        "redraw before Resized must keep the logical viewport, got {}",
+        vp.width
+    );
     assert!(host
         .route_resize(1, 2560, 1440, 2.0)
-        .expect("Resized clears pending_scale_reconcile"));
-    assert!(!host.window(1).unwrap().pending_scale_reconcile);
-    assert!(!host
-        .route_redraw_requested(1, (2560, 1440), 2.0)
-        .expect("RedrawRequested after Resized does zero redundant reflow"));
+        .expect("Resized clears ScaleReconcile"));
+    assert!(!host.scale_reconcile_pending(1));
+    for _ in 0..=SCALE_RECONCILE_GRACE_REDRAWS {
+        assert!(!host
+            .route_redraw_requested(1, (2560, 1440), 2.0)
+            .expect("RedrawRequested after Resized does zero redundant reflow"));
+    }
+    let vp = host.window(1).unwrap().session.viewport();
+    assert!((vp.width - 1280.0).abs() < 1e-3 && (vp.height - 720.0).abs() < 1e-3);
 }

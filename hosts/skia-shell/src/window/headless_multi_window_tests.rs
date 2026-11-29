@@ -10,12 +10,13 @@ use nve_abi::{ColorRgba, SurfaceId};
 use nve_engine::{LayoutRect, Viewport};
 use nve_interop::{
     SurfacePresentation, WindowCommand, WindowDescriptor, WindowError, WindowHandleId,
-    WindowManager, WindowRect,
+    WindowManager,
 };
 use nve_system_env::LocaleSnapshot;
 use winit::window::Theme as WinitTheme;
 
 use super::multi_window::{CloseVetoHandler, SecondaryAppFactory};
+use super::physical_size::{apply_physical_size, scale_change_extent, Extent, ScaleReconcile};
 use super::session::DesktopSession;
 use super::{DesktopApp, DesktopHostError};
 use crate::host_services::{SkiaHostEvent, SkiaHostServices};
@@ -46,7 +47,7 @@ pub struct HeadlessSurfaceWindow<A: DesktopApp> {
     pub handle_id: WindowHandleId,
     pub ime_allowed: bool,
     pub ime_cursor_rect: Option<LayoutRect>,
-    pub pending_scale_reconcile: bool,
+    pub(crate) scale_reconcile: ScaleReconcile,
 }
 
 impl<K: Eq + Hash + Copy, A: DesktopApp> Default for HeadlessMultiWindowHost<K, A> {
@@ -131,7 +132,7 @@ impl<K: Eq + Hash + Copy, A: DesktopApp> HeadlessMultiWindowHost<K, A> {
                 handle_id,
                 ime_allowed,
                 ime_cursor_rect,
-                pending_scale_reconcile: false,
+                scale_reconcile: ScaleReconcile::Idle,
             },
         );
         let _ = self.flush_window_lifecycle_events();
@@ -161,91 +162,35 @@ impl<K: Eq + Hash + Copy, A: DesktopApp> HeadlessMultiWindowHost<K, A> {
         let Some(win) = self.windows.get_mut(&window_key) else {
             return Ok(false);
         };
-        win.pending_scale_reconcile = false;
-        win.session.resize(width_px, height_px, scale_factor)?;
-        let handle_id = win.handle_id;
-        let cur = self
-            .window_manager
-            .get(handle_id)
-            .map(|w| w.descriptor.bounds)
-            .unwrap_or_default();
-        let next_bounds = WindowRect::new(
-            cur.x,
-            cur.y,
-            width_px as f32 / scale_factor.max(0.001),
-            height_px as f32 / scale_factor.max(0.001),
-        );
-        let surface_id = win.surface_id;
-        let token = win.session.direct_surface_token();
-        if let Some(snap) =
-            self.host_services
-                .update_scale_factor_for_surface(surface_id, token, scale_factor)
-            && win.session.dispatch_host_event(&SkiaHostEvent::ThemeChanged(snap))
-        {
-            let _ = win.session.render_and_rasterize();
-        }
-        win.ime_cursor_rect = win.session.ime_cursor_rect_physical();
-        win.ime_allowed = win.ime_cursor_rect.is_some();
-        let _ = self
-            .window_manager
-            .set_bounds_with_scale(handle_id, next_bounds, scale_factor);
-        let _ = self.flush_window_lifecycle_events();
+        win.scale_reconcile = ScaleReconcile::Idle;
+        self.apply_extent(window_key, Extent::Physical(width_px, height_px), scale_factor)?;
         Ok(true)
     }
 
-    /// Simulates `winit` `WindowEvent::ScaleFactorChanged` arriving before `WindowEvent::Resized`
-    /// (physical extent unchanged until `Resized` follows), mirroring `window_events.rs`.
+    /// `winit` `WindowEvent::ScaleFactorChanged`: `current_physical_size` is what
+    /// `window.inner_size()` reports at that moment (unchanged when `Resized` follows later or
+    /// never). Same decision + apply path as `window_events.rs`.
     pub fn route_scale_factor_changed(
         &mut self,
         window_key: K,
         scale_factor: f32,
-        new_physical_size: Option<(u32, u32)>,
+        current_physical_size: Option<(u32, u32)>,
     ) -> Result<bool, DesktopHostError> {
         let Some(win) = self.windows.get_mut(&window_key) else {
             return Ok(false);
         };
-        let prev_phys = win.session.physical_size();
-        if let Some((pw, ph)) = new_physical_size
-            && pw > 0
-            && ph > 0
-            && (pw != prev_phys.0 || ph != prev_phys.1)
-        {
-            win.pending_scale_reconcile = false;
-            win.session.resize(pw, ph, scale_factor)?;
-        } else {
-            win.pending_scale_reconcile = true;
-            win.session.set_scale_factor(scale_factor)?;
-        }
-        let handle_id = win.handle_id;
-        let surface_id = win.surface_id;
-        let token = win.session.direct_surface_token();
-        let vp = win.session.viewport();
-        if let Some(snap) =
-            self.host_services
-                .update_scale_factor_for_surface(surface_id, token, scale_factor)
-            && win.session.dispatch_host_event(&SkiaHostEvent::ThemeChanged(snap))
-        {
-            let _ = win.session.render_and_rasterize();
-        }
-        win.ime_cursor_rect = win.session.ime_cursor_rect_physical();
-        win.ime_allowed = win.ime_cursor_rect.is_some();
-        let cur = self
-            .window_manager
-            .get(handle_id)
-            .map(|w| w.descriptor.bounds)
-            .unwrap_or_default();
-        let _ = self.window_manager.set_bounds_with_scale(
-            handle_id,
-            WindowRect::new(cur.x, cur.y, vp.width, vp.height),
-            scale_factor,
-        );
-        let _ = self.flush_window_lifecycle_events();
+        let session_phys = win.session.physical_size();
+        let extent = scale_change_extent(current_physical_size.unwrap_or(session_phys), session_phys);
+        win.scale_reconcile = match extent {
+            Extent::Physical(..) => ScaleReconcile::Idle,
+            Extent::KeepLogical => ScaleReconcile::armed(),
+        };
+        self.apply_extent(window_key, extent, scale_factor)?;
         Ok(true)
     }
 
-    /// Simulates `WindowEvent::RedrawRequested` reconciling `pending_scale_reconcile` for
-    /// fixed-physical-size windows (maximized/fullscreen/tiled where no `Resized` follows).
-    /// Returns `Ok(true)` when a pending scale reconciliation occurred.
+    /// `winit` `WindowEvent::RedrawRequested`: advances the shared [`ScaleReconcile`] and, once
+    /// due, reconciles to `actual_physical_size`. Returns `Ok(true)` when it reconciled.
     pub fn route_redraw_requested(
         &mut self,
         window_key: K,
@@ -255,45 +200,37 @@ impl<K: Eq + Hash + Copy, A: DesktopApp> HeadlessMultiWindowHost<K, A> {
         let Some(win) = self.windows.get_mut(&window_key) else {
             return Ok(false);
         };
-        if !win.pending_scale_reconcile {
-            return Ok(false);
-        }
-        win.pending_scale_reconcile = false;
         let (pw, ph) = actual_physical_size;
-        if pw == 0 || ph == 0 {
+        if !win.scale_reconcile.on_redraw() || pw == 0 || ph == 0 {
             return Ok(false);
         }
-        let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
-            scale_factor
-        } else {
-            win.session.viewport().scale_factor
+        self.apply_extent(window_key, Extent::Physical(pw, ph), scale_factor)?;
+        Ok(true)
+    }
+
+    pub(crate) fn scale_reconcile_pending(&self, window_key: K) -> bool {
+        self.windows
+            .get(&window_key)
+            .is_some_and(|w| w.scale_reconcile.is_pending())
+    }
+
+    fn apply_extent(&mut self, window_key: K, extent: Extent, scale: f32) -> Result<(), DesktopHostError> {
+        let Some(win) = self.windows.get_mut(&window_key) else {
+            return Ok(());
         };
-        win.session.resize(pw, ph, scale)?;
-        let handle_id = win.handle_id;
-        let surface_id = win.surface_id;
-        let token = win.session.direct_surface_token();
-        let vp = win.session.viewport();
-        if let Some(snap) =
-            self.host_services
-                .update_scale_factor_for_surface(surface_id, token, scale)
-            && win.session.dispatch_host_event(&SkiaHostEvent::ThemeChanged(snap))
-        {
-            let _ = win.session.render_and_rasterize();
-        }
-        win.ime_cursor_rect = win.session.ime_cursor_rect_physical();
-        win.ime_allowed = win.ime_cursor_rect.is_some();
-        let cur = self
-            .window_manager
-            .get(handle_id)
-            .map(|w| w.descriptor.bounds)
-            .unwrap_or_default();
-        let _ = self.window_manager.set_bounds_with_scale(
-            handle_id,
-            WindowRect::new(cur.x, cur.y, vp.width, vp.height),
+        let applied = apply_physical_size(
+            &mut win.session,
+            &self.host_services,
+            &mut self.window_manager,
+            win.surface_id,
+            win.handle_id,
+            extent,
             scale,
         );
+        win.ime_cursor_rect = win.session.ime_cursor_rect_physical();
+        win.ime_allowed = win.ime_cursor_rect.is_some();
         let _ = self.flush_window_lifecycle_events();
-        Ok(true)
+        applied.map(|_| ())
     }
 
     pub fn route_focus(&mut self, window_key: K) -> Result<(), WindowError> {

@@ -221,7 +221,7 @@ pub fn VirtualList(
                     .align_items(FlexAlign::Center)
                     .surface(TypedSurfaceStyle {
                         background: row_bg,
-                        border_width: if is_selected { 1.0 } else { 0.0 },
+                        border_width: 1.0,
                         border_color: if is_selected {
                             theme.border.focus
                         } else {

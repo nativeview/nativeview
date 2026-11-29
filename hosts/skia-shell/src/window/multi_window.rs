@@ -79,7 +79,7 @@ pub struct SurfaceWindow<A: DesktopApp> {
     pub(crate) session: DesktopSession<A>,
     pub(crate) recovery: PresenterRecoveryState,
     pub(crate) occluded: bool,
-    pub(crate) pending_scale_reconcile: bool,
+    pub(crate) scale_reconcile: super::physical_size::ScaleReconcile,
     pub(crate) surface_id: SurfaceId,
     pub(crate) handle_id: WindowHandleId,
     pub(crate) base_title: String,

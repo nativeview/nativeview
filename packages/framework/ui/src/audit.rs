@@ -112,3 +112,35 @@ pub fn indicator_contrast_violations(store: &NodeStore, min: f64) -> Vec<Contras
     }
     out
 }
+
+/// ARIA roles whose element must keep a visible edge in Forced Colors (Windows High Contrast):
+/// the browser repaints only *reserved* borders with system colors (`ButtonBorder`,
+/// `CanvasText`, …), so a role node with `border_width == 0` loses its boundary entirely.
+pub const FORCED_COLORS_BOUNDARY_ROLES: &[&str] =
+    &["button", "menuitem", "menu", "option", "listbox", "tab", "dialog", "tooltip", "combobox"];
+
+/// Visible nodes with a [`FORCED_COLORS_BOUNDARY_ROLES`] role and no reserved border on the
+/// node or on its single-child wrapper chain (a trigger wrapping one bordered `Button`), as
+/// `(node, role)`.
+pub fn forced_colors_boundary_violations(store: &NodeStore) -> Vec<(NodeId, &'static str)> {
+    let has_border = |n: NodeId| store.try_row::<Visual>(n).is_some_and(|v| v.border_width() >= 1.0);
+    let edged = |mut n: NodeId| loop {
+        if has_border(n) {
+            return true;
+        }
+        match store.children(n) {
+            [only] => n = *only,
+            _ => return false,
+        }
+    };
+    store
+        .live_nodes()
+        .filter_map(|id| {
+            let role = store.try_row::<Accessibility>(id)?.role()?.as_aria_str();
+            let needs_edge = FORCED_COLORS_BOUNDARY_ROLES.contains(&role)
+                && !is_subtree_display_none(store, id)
+                && !edged(id);
+            needs_edge.then_some((id, role))
+        })
+        .collect()
+}

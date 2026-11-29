@@ -228,49 +228,44 @@ void NveQtWidget::syncDevicePixelRatio() {
                           static_cast<float>(devicePixelRatioF()));
 }
 
+#if QT_VERSION < QT_VERSION_CHECK(6, 6, 0)
+// Qt < 6.6 has no `DevicePixelRatioChange`: follow the top-level `QWindow`'s `screenChanged`.
+// `QPointer` nulls itself and Qt drops the connection when that window is destroyed.
 void NveQtWidget::bindTopLevelWindowScreen() {
   QWidget* top = window();
   QWindow* win = top != nullptr ? top->windowHandle() : nullptr;
   if (win == bound_window_.data()) return;
-  if (screen_conn_) {
-    disconnect(screen_conn_);
-    screen_conn_ = {};
-  }
-  if (window_destroyed_conn_) {
-    disconnect(window_destroyed_conn_);
-    window_destroyed_conn_ = {};
-  }
+  disconnect(screen_conn_);
   bound_window_ = win;
-  if (win != nullptr) {
-    screen_conn_ = connect(win, &QWindow::screenChanged, this, [this](QScreen*) { syncDevicePixelRatio(); });
-    window_destroyed_conn_ = connect(win, &QObject::destroyed, this, [this]() {
-      screen_conn_ = {};
-      window_destroyed_conn_ = {};
-      bound_window_ = nullptr;
-    });
-  }
+  screen_conn_ = win != nullptr
+                     ? connect(win, &QWindow::screenChanged, this, [this](QScreen*) { syncDevicePixelRatio(); })
+                     : QMetaObject::Connection{};
 }
+#endif
 
 bool NveQtWidget::event(QEvent* event) {
   if (event == nullptr) return false;
   const bool handled = QWidget::event(event);
-#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
-  if (event->type() == QEvent::DevicePixelRatioChange) {
-    syncDevicePixelRatio();
-  }
-#else
   switch (event->type()) {
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+    case QEvent::DevicePixelRatioChange:
+#else
     case QEvent::ScreenChangeInternal:
     case QEvent::WinIdChange:
+#endif
+    // Moving this widget OR an ancestor to another top-level window always hides it
+    // (`setParent` hides) and re-showing delivers `Show` to every visible descendant, so `Show`
+    // covers ancestor moves that never send this widget a `ParentChange`.
     case QEvent::Show:
     case QEvent::ParentChange:
+#if QT_VERSION < QT_VERSION_CHECK(6, 6, 0)
       bindTopLevelWindowScreen();
-      syncDevicePixelRatio();
+#endif
+      syncDevicePixelRatio();  // idempotent: `set_surface_size` ignores unchanged size/scale
       break;
     default:
       break;
   }
-#endif
   return handled;
 }
 

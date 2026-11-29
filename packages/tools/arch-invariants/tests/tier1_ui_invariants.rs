@@ -9,7 +9,7 @@
 
 use nve_arch_invariants::{
     assert_no_violations, core_controls_guard, dynamic_type_guard, gpu_drop_order_guard,
-    repo_index,
+    repo_index, state_border_guard,
 };
 use nve_ui::{Theme, Typography};
 
@@ -138,6 +138,17 @@ fn inv_controls_form_draft_safe() {
     let violations = core_controls_guard::check_controls_form_draft_safe(repo_index());
     assert_no_violations(
         "named controls never clobber restored drafts ([INV:controls-form-draft-safe])",
+        &violations,
+    );
+}
+
+/// Enforces `[INV:ui-state-invariant-border-width]` across `packages/framework/ui/src/components/`
+/// (focus is temporarily exempt; see `state_border_guard` module docs).
+#[test]
+fn inv_ui_state_invariant_border_width() {
+    let violations = state_border_guard::check_ui_state_invariant_border_width(repo_index());
+    assert_no_violations(
+        "nve-ui border width identical in every non-focus state ([INV:ui-state-invariant-border-width])",
         &violations,
     );
 }

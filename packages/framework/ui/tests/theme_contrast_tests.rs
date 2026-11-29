@@ -191,14 +191,6 @@ fn every_component_variant_pairing_is_readable_in_every_preset() {
                 ghost.border_width, ghost.border
             ),
         );
-        let (tab_on, tab_off) = (tab_colors(&t, true, false), tab_colors(&t, false, false));
-        rep.check(
-            (tab_on.border_width - tab_off.border_width).abs() < 1e-6 && tab_off.border_width >= 1.0,
-            format!(
-                "{name} Tab must reserve an equal >=1px border selected/unselected (zero selection jump, Forced Colors outline), got {} vs {}",
-                tab_on.border_width, tab_off.border_width
-            ),
-        );
         rep.check(toast_tone(&t, ToastVariant::Info) == t.status.info, format!("{name} Toast::Info uses status.info"));
     }
     assert!(rep.0.is_empty(), "{} component contrast violations:\n{}", rep.0.len(), rep.0.join("\n"));
@@ -444,4 +436,39 @@ fn layout_tokens_are_consistent() {
     let m = Theme::LIGHT.motion;
     assert!((110..=150).contains(&m.fast_ms) && (110..=150).contains(&m.base_ms));
     assert_eq!(m.reduced().base_ms, 0);
+}
+
+/// Runtime half of `[INV:ui-state-invariant-border-width]` (the AST guard in
+/// `nve-arch-invariants` cannot see widths split across `if state { A } else { B }` struct
+/// literals): every role paint keeps ONE border width across all non-focus states, per theme.
+/// Focus (`focused: true`) is exempt until the layout-neutral `outline` primitive lands (BACKLOG).
+#[test]
+fn role_paint_border_width_is_identical_in_every_non_focus_state() {
+    fn same(name: &str, what: &str, widths: impl IntoIterator<Item = f32>) {
+        let w: Vec<f32> = widths.into_iter().collect();
+        assert!(
+            w.windows(2).all(|p| (p[0] - p[1]).abs() < 1e-6),
+            "{name} {what}: border width must not depend on state, got {w:?}"
+        );
+    }
+    const B: [bool; 2] = [false, true];
+    for (name, t) in all_themes() {
+        for v in [ButtonVariant::Primary, ButtonVariant::Secondary, ButtonVariant::Ghost, ButtonVariant::Outline, ButtonVariant::Destructive] {
+            same(&name, &format!("Button::{v:?} disabled"), B.map(|d| button_colors(&t, v, false, d).border_width));
+        }
+        same(&name, "Tab selected", B.map(|s| tab_colors(&t, s, false).border_width));
+        same(&name, "Checkbox checked", B.map(|a| checkbox_colors(&t, a, false).border_width));
+        same(&name, "Switch checked", B.map(|c| switch_colors(&t, c, false).0.border_width));
+        let mut day = Vec::new();
+        for endpoint in B {
+            for in_range in B {
+                for today in B {
+                    for muted in B {
+                        day.push(calendar_day_colors(&t, endpoint, in_range, today, false, muted).border_width);
+                    }
+                }
+            }
+        }
+        same(&name, "Calendar day", day);
+    }
 }

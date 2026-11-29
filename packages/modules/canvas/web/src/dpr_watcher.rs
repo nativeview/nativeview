@@ -114,7 +114,7 @@ pub(crate) struct DprWatcherCore<M, T, C> {
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
-impl<M, T, C> DprWatcherCore<M, T, C> {
+impl<M: Default, T, C> DprWatcherCore<M, T, C> {
     pub(crate) fn new() -> Self {
         Self {
             systems: HashMap::new(),
@@ -127,20 +127,28 @@ impl<M, T, C> DprWatcherCore<M, T, C> {
         self.slab.reap_deferred()
     }
 
+    /// Tracks `node`, creating the system with `M::default()` on first use; `update_meta` may
+    /// refine the per-system metadata on every mount.
     pub(crate) fn upsert(
         &mut self,
         system_id: u64,
-        init_meta: impl FnOnce() -> M,
         update_meta: impl FnOnce(&mut M),
         node: NodeId,
         entry: T,
     ) -> WatcherTransition {
-        let (meta, state) = self
-            .systems
-            .entry(system_id)
-            .or_insert_with(|| (init_meta(), DprTrackingState::default()));
+        let (meta, state) = self.systems.entry(system_id).or_default();
         update_meta(meta);
         state.upsert(node, entry)
+    }
+
+    /// Retires the system's closure when `transition` is the last-node `Disarm`; returns whether
+    /// it disarmed plus inactive closures to drop outside any borrow.
+    fn disarm_on(&mut self, transition: WatcherTransition, system_id: u64) -> (bool, Vec<C>) {
+        if transition == WatcherTransition::Disarm {
+            (true, self.slab.remove_or_defer(system_id))
+        } else {
+            (false, Vec::new())
+        }
     }
 
     /// Commits a newly armed closure into [`ReentrantSlotSlab`] if `system_id` is still armed;
@@ -160,30 +168,20 @@ impl<M, T, C> DprWatcherCore<M, T, C> {
 
     #[must_use]
     pub(crate) fn untrack(&mut self, system_id: u64, node: NodeId) -> (bool, Vec<C>) {
-        let disarmed = self
+        let transition = self
             .systems
             .get_mut(&system_id)
-            .is_some_and(|(_, state)| state.remove(node) == WatcherTransition::Disarm);
-        let evicted = if disarmed {
-            self.slab.remove_or_defer(system_id)
-        } else {
-            Vec::new()
-        };
-        (disarmed, evicted)
+            .map_or(WatcherTransition::None, |(_, state)| state.remove(node));
+        self.disarm_on(transition, system_id)
     }
 
     #[must_use]
     pub(crate) fn clear_system(&mut self, system_id: u64) -> (bool, Vec<C>) {
-        let disarmed = self
+        let transition = self
             .systems
             .get_mut(&system_id)
-            .is_some_and(|(_, state)| state.clear() == WatcherTransition::Disarm);
-        let evicted = if disarmed {
-            self.slab.remove_or_defer(system_id)
-        } else {
-            Vec::new()
-        };
-        (disarmed, evicted)
+            .map_or(WatcherTransition::None, |(_, state)| state.clear());
+        self.disarm_on(transition, system_id)
     }
 
     #[must_use]
@@ -207,30 +205,19 @@ impl<M, T, C> DprWatcherCore<M, T, C> {
         &mut self,
         system_id: u64,
         keep: impl FnMut(&NodeId, &mut T) -> bool,
-        clone_meta: impl FnOnce(&M) -> M,
         mut map_entry: impl FnMut(&NodeId, &T) -> S,
-    ) -> RetainSnapshot<M, S, C> {
+    ) -> RetainSnapshot<M, S, C>
+    where
+        M: Clone,
+    {
         let Some((meta, state)) = self.systems.get_mut(&system_id) else {
-            return RetainSnapshot {
-                disarmed: false,
-                evicted: Vec::new(),
-                snapshot: None,
-            };
+            return RetainSnapshot { disarmed: false, evicted: Vec::new(), snapshot: None };
         };
-        if state.retain(keep) == WatcherTransition::Disarm {
-            let evicted = self.slab.remove_or_defer(system_id);
-            return RetainSnapshot {
-                disarmed: true,
-                evicted,
-                snapshot: None,
-            };
-        }
-        let items = state.iter().map(|(n, e)| map_entry(n, e)).collect();
-        RetainSnapshot {
-            disarmed: false,
-            evicted: Vec::new(),
-            snapshot: Some((clone_meta(meta), items)),
-        }
+        let transition = state.retain(keep);
+        let snapshot = (transition != WatcherTransition::Disarm)
+            .then(|| (meta.clone(), state.iter().map(|(n, e)| map_entry(n, e)).collect()));
+        let (disarmed, evicted) = self.disarm_on(transition, system_id);
+        RetainSnapshot { disarmed, evicted, snapshot }
     }
 
     #[cfg(test)]
@@ -478,7 +465,6 @@ pub(crate) mod wasm {
         let needs_arm = CORE.with(|core| {
             core.borrow_mut().upsert(
                 system_id,
-                || direct.cloned(),
                 |slot| {
                     if slot.is_none() && direct.is_some() {
                         *slot = direct.cloned();
@@ -530,7 +516,6 @@ pub(crate) mod wasm {
             core.borrow_mut().retain_and_snapshot(
                 system_id,
                 |_, entry| entry.canvas.is_connected(),
-                Clone::clone,
                 |&node, e| (node, e.canvas.clone(), e.geometry, e.draw_list.clone()),
             )
         });

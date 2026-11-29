@@ -124,6 +124,8 @@ if(WIN32)
   # Win32 window, Direct2D / DirectWrite / WIC painting, native EDIT overlays + IME + UIA.
   target_sources(nve_windows_shell_lib PRIVATE
     NveWinHostWindow.cpp
+    NveWinHostWindowA11y.cpp
+    NveWinHostWindowMessages.cpp
     NveWinTextInputs.cpp
     NveWinD2DRenderer.cpp
     NveWinD2DMedia.cpp
