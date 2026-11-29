@@ -105,28 +105,34 @@ final class NveImageCacheRegressionTests: XCTestCase {
         XCTAssertEqual(cache.decodeCount, 2, "no decode loop")
     }
 
-    func testFailedSourceIsNotReDecodedUntilTheBackoffThenRetries() throws {
+    func testFailedSourceWakesThenIsRetriedByTheWakeAtTheEndOfItsBackoff() throws {
         let clock = ManualClock()
-        let cache = NveImageCache(maxEntries: 8, maxBytes: 1 << 24, observeSystemPressure: false, clock: clock.now)
+        let cache = NveImageCache(maxEntries: 8, maxBytes: 1 << 24, observeSystemPressure: false, clock: clock)
         let retry = TimeInterval(NveImageCachePolicy.failedDecodeRetryMs) / 1000
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("nve_late_\(UUID().uuidString).png")
         try Data("not an image yet".utf8).write(to: url)
         defer { try? FileManager.default.removeItem(at: url) }
         let wakes = Counter()
         let target = CGSize(width: 300, height: 300)
-        _ = cache.decodedImage(for: url.absoluteString, targetSizePx: target, fit: .contain) { wakes.increment() }
+        let request = { _ = cache.decodedImage(for: url.absoluteString, targetSizePx: target, fit: .contain) { wakes.increment() } }
+        request()
         cache.drain()
+        XCTAssertEqual(wakes.count, 1, "the failure repaints the pending placeholder")
         try makeImageData(width: 600, height: 600).write(to: url)  // the writer finishes
-        // Within the backoff the known failure is not decoded again.
-        clock.advance(retry * 0.999)
-        _ = cache.decodedImage(for: url.absoluteString, targetSizePx: target, fit: .contain) { wakes.increment() }
+        // The repaint sees the failure (no decode) and schedules one retry wake; repeats coalesce.
+        request()
+        request()
         cache.drain()
         XCTAssertEqual(cache.decodeCount, 0)
+        clock.advance(retry * 0.999)
+        XCTAssertEqual(wakes.count, 1, "no wake inside the backoff")
         clock.advance(retry * 0.001)
-        _ = cache.decodedImage(for: url.absoluteString, targetSizePx: target, fit: .contain) { wakes.increment() }
+        XCTAssertEqual(wakes.count, 2, "the backoff end repaints without any other redraw")
+        request()
         cache.drain()
         XCTAssertEqual(cache.decodeCount, 1, "retried after the backoff")
-        XCTAssertEqual(wakes.count, 1)
+        XCTAssertEqual(wakes.count, 3)
+        XCTAssertNotNil(cache.decodedImage(for: url.absoluteString, targetSizePx: target, fit: .contain, asyncAllowed: false))
     }
 
     func testRequestTurnedAwayByAFullQueueIsWokenWhenCapacityFrees() throws {
@@ -274,10 +280,25 @@ final class NveImageCacheRegressionTests: XCTestCase {
     }
 }
 
-/// Failure-backoff clock that moves only when a test advances it.
-private final class ManualClock: @unchecked Sendable {
+/// Cache clock that moves only when a test advances it; due wakes fire inside `advance`.
+private final class ManualClock: NveImageCacheClock, @unchecked Sendable {
     private let lock = NSLock()
     private var t: TimeInterval = 0
-    func advance(_ by: TimeInterval) { lock.lock(); t += by; lock.unlock() }
-    @Sendable func now() -> TimeInterval { lock.lock(); defer { lock.unlock() }; return t }
+    private var scheduled: [(at: TimeInterval, fire: @Sendable () -> Void)] = []
+
+    func now() -> TimeInterval { lock.lock(); defer { lock.unlock() }; return t }
+
+    func schedule(at deadline: TimeInterval, _ fire: @escaping @Sendable () -> Void) {
+        lock.lock(); scheduled.append((deadline, fire)); lock.unlock()
+    }
+
+    func advance(_ by: TimeInterval) {
+        lock.lock()
+        t += by
+        let now = t
+        let due = scheduled.filter { $0.at <= now }
+        scheduled.removeAll { $0.at <= now }
+        lock.unlock()
+        due.forEach { $0.fire() }
+    }
 }

@@ -46,8 +46,12 @@ public final class NveImageCache: @unchecked Sendable {
     private var failed: [String: TimeInterval] = [:]
     /// Repaint callbacks of requests that found the queue full; woken as capacity frees up.
     private var parked: [@Sendable () -> Void] = []
-    /// Monotonic time source of the failure backoff (tests inject a manual clock).
-    private let clock: @Sendable () -> TimeInterval
+    /// Time source of the failure backoff and of the wake that retries it (tests inject one).
+    private let clock: any NveImageCacheClock
+    /// Request keys with a retry wake scheduled for the end of their backoff (one per key).
+    private var retryWakes: Set<String> = []
+    /// Decodes running now (`pendingJobs` counts queued + running).
+    private var runningJobs = 0
     private static let failedDecodeRetry = TimeInterval(NveImageCachePolicy.failedDecodeRetryMs) / 1000
     private static let maxFailedEntries = 256
     private static let maxParked = 1024
@@ -70,7 +74,7 @@ public final class NveImageCache: @unchecked Sendable {
         maxEntries: Int = 128,
         maxBytes: Int = NveImageCache.defaultMaxBytes,
         observeSystemPressure: Bool = true,
-        clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+        clock: any NveImageCacheClock = NveSystemImageCacheClock()
     ) {
         self.maxEntries = max(1, maxEntries)
         self.maxBytes = max(1, maxBytes)
@@ -123,9 +127,11 @@ public final class NveImageCache: @unchecked Sendable {
     }
 
     /// Blocks until all queued/in-flight decodes completed and delivered their repaint callbacks
-    /// (callbacks run inside the decode operation). Must not be called while decodes are held.
+    /// (callbacks run inside the decode operation). Fails at once while decodes are held with
+    /// queued ones (they could never start); running decodes are awaited.
     public func drain() {
-        precondition(!decodeQueue.isSuspended, "drain() with held decodes would never return")
+        let queued = lock.withLock { pendingJobs - runningJobs }
+        precondition(!(decodeQueue.isSuspended && queued > 0), "drain() with held decodes and queued jobs would never return")
         decodeQueue.waitUntilAllOperationsAreFinished()
     }
 
@@ -253,7 +259,10 @@ public final class NveImageCache: @unchecked Sendable {
         if let hit = lookup.hit {
             return hit
         }
-        if lookup.failed {
+        if let retryAt = lookup.retryAt {
+            if let onDecoded {
+                scheduleRetryWake(requestKey: lookup.requestKey, at: retryAt, onDecoded)
+            }
             return lookup.placeholder
         }
         guard asyncAllowed, let onDecoded else {
@@ -283,17 +292,28 @@ public final class NveImageCache: @unchecked Sendable {
         let explicitEdge: Int?
         /// In-flight / failure key: the needed bucket, or a shared key until dimensions are known.
         let requestKey: String
-        var failed = false
+        /// Inside a failure backoff: the clock time it ends.
+        var retryAt: TimeInterval?
+    }
+
+    /// Repaints (and so retries) a failed image once its backoff ends, even if nothing else redraws.
+    private func scheduleRetryWake(requestKey: String, at: TimeInterval, _ onDecoded: @escaping @Sendable () -> Void) {
+        guard lock.withLock({ retryWakes.insert(requestKey).inserted }) else { return }
+        clock.schedule(at: at) { [weak self] in
+            guard let self else { return }
+            _ = self.lock.withLock { self.retryWakes.remove(requestKey) }
+            onDecoded()
+        }
     }
 
     private func recordFailureLocked(_ requestKey: String) {
         if failed.count >= Self.maxFailedEntries { failed.removeAll(keepingCapacity: true) }
-        failed[requestKey] = clock()
+        failed[requestKey] = clock.now()
     }
 
-    private func isFailedLocked(_ requestKey: String) -> Bool {
-        guard let at = failed[requestKey] else { return false }
-        return clock() - at < Self.failedDecodeRetry
+    private func failureRetryAtLocked(_ requestKey: String) -> TimeInterval? {
+        guard let at = failed[requestKey], clock.now() < at + Self.failedDecodeRetry else { return nil }
+        return at + Self.failedDecodeRetry
     }
 
     /// Needed bucket: aspect-aware `computeBucket` once natural dimensions are known (identical
@@ -323,7 +343,7 @@ public final class NveImageCache: @unchecked Sendable {
         var result = Lookup(
             generation: generation, neededBucket: neededBucket, explicitEdge: explicitEdge, requestKey: requestKey
         )
-        result.failed = isFailedLocked(requestKey)
+        result.retryAt = failureRetryAtLocked(requestKey)
         let (hit, placeholder) = lookupBestLocked(srcKey: srcKey, neededBucket: neededBucket)
         result.hit = hit
         result.placeholder = placeholder
@@ -417,6 +437,7 @@ public final class NveImageCache: @unchecked Sendable {
             guard let self else { return }
             self.lock.lock()
             let stillCurrent = self.generation == expectedGen
+            self.runningJobs += 1
             self.lock.unlock()
             let decoded = stillCurrent ? decode(explicitEdge) : nil
 
@@ -426,6 +447,7 @@ public final class NveImageCache: @unchecked Sendable {
                 self.inFlight.removeValue(forKey: inflightKey)
             }
             self.pendingJobs = max(0, self.pendingJobs - 1)
+            self.runningJobs -= 1
             if self.generation != expectedGen {
                 repaint = true  // fenced by a purge: one repaint re-requests under the new generation
             } else if let decoded {
@@ -437,7 +459,10 @@ public final class NveImageCache: @unchecked Sendable {
                 }
                 repaint = true
             } else {
-                self.recordFailureLocked(inflightKey)  // failed: no repaint, retried after the backoff
+                // Failed: repaint so a placeholder turns into the failure state; that lookup
+                // schedules the wake that retries it once the backoff ends.
+                self.recordFailureLocked(inflightKey)
+                repaint = true
             }
             let free = Self.maxPendingJobs - self.pendingJobs
             let wake = self.pendingJobs == 0 ? self.parked.count : min(self.parked.count, free)

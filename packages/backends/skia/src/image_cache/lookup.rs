@@ -37,7 +37,8 @@ struct Miss {
     placeholder: Option<(super::ImageSlotHandle, Arc<super::DecodedImage>)>,
     generation: super::DecodeGeneration,
     registered_bytes: Option<Arc<[u8]>>,
-    failed: bool,
+    /// Inside a failure backoff: the clock time it ends.
+    retry_at: Option<std::time::Duration>,
 }
 
 impl ImageCache {
@@ -95,7 +96,9 @@ impl ImageCache {
 
     fn resolve_miss(&self, req: &Request<'_>, miss: Miss, inline_slice: Option<&[u8]>) -> ImageLookup {
         let placeholder = || miss.placeholder.clone().map(|(h, img)| (Some(h), img));
-        if miss.failed {
+        if let Some(retry_at) = miss.retry_at {
+            // Repaint (and so retry) once the backoff ends, even if nothing else redraws.
+            self.core.pool.schedule_wake_at(&self.core, retry_at);
             return match placeholder() {
                 Some(ph) => ImageLookup::Pending { placeholder: Some(ph) },
                 None => ImageLookup::Failed,
@@ -127,7 +130,7 @@ impl ImageCache {
             };
             let mut guard = self.core.state.lock().unwrap_or_else(|e| e.into_inner());
             let Ok((img, eff_bucket)) = decoded else {
-                guard.record_failure(miss.request_key);
+                guard.record_failure(miss.request_key, self.core.pool.now());
                 return ImageLookup::Failed;
             };
             self.core.record_decode();
@@ -135,7 +138,7 @@ impl ImageCache {
             let handle =
                 self.core.insert_locked(&mut guard, Arc::from(req.src), req.src_hash, eff_bucket, &image);
             if handle.is_none() {
-                guard.record_failure(miss.request_key);
+                guard.record_failure(miss.request_key, self.core.pool.now());
             }
             return ImageLookup::Hit { handle, image, exact: true };
         }
@@ -197,7 +200,7 @@ impl ImageCache {
                         .get_mut(&src_hash)
                         .filter(|r| r.key.as_ref() == src)
                         .map(|r| Arc::clone(&r.bytes)),
-                    failed: guard.is_failed(&request_key),
+                    retry_at: guard.failure_retry_at(&request_key, self.core.pool.now()),
                 })
             }
         }

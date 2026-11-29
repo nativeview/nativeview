@@ -397,7 +397,8 @@ int main() {
 
     // 8. Destroying a cache with queued + running decodes neither blocks nor crashes, and its
     //    orphaned pumps finish and free the shared state: the gate (owned by that state) holds a
-    //    sentinel whose destruction is awaited without a deadline.
+    //    sentinel whose destruction is awaited. The bound only turns a leak into a failure
+    //    instead of a hang; pumps exit within milliseconds of the gate opening.
     {
       const std::string uri = write_temp_png(make_test_png(1024, 1024, 5, 5, 5), "dealloc");
       for (int round = 0; round < 4; ++round) {
@@ -420,7 +421,7 @@ int main() {
         }
         cache.reset();  // returns while pumps are still held in the gate
         gate.open();
-        dispatch_semaphore_wait(freed, DISPATCH_TIME_FOREVER);
+        CHECK(dispatch_semaphore_wait(freed, dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC)) == 0);
       }
     }
 

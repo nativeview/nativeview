@@ -3,12 +3,14 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, RwLock};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use nve_tables::tables::ImageFit;
 
 use super::cache_state::ImageCacheCore;
+use super::clock::{ImageCacheClock, MonotonicClock};
 use super::data_uri::{decode_bytes_with_fit, decode_image_uri_with_fit};
 use super::{DecodeGeneration, ImageKeyHash};
 use crate::slab_lru::IdentityU64BuildHasher;
@@ -43,6 +45,15 @@ struct PoolState {
     closed: bool,
     /// Workers start no queued job while set ([`ImageDecoderPool::hold`]).
     held: bool,
+    /// Clock time of the earliest scheduled wake ([`ImageDecoderPool::schedule_wake_at`]).
+    wake_at: Option<Duration>,
+}
+
+/// What an idle worker picked up.
+enum Work {
+    Decode(DecodeJob),
+    /// A scheduled wake came due.
+    Wake,
 }
 
 pub(crate) struct ImageDecoderPool {
@@ -53,6 +64,7 @@ pub(crate) struct ImageDecoderPool {
     wake_sink: Mutex<Option<WakeSink>>,
     wake_pending: AtomicBool,
     has_wake_sink: AtomicBool,
+    clock: RwLock<Arc<dyn ImageCacheClock>>,
 }
 
 impl std::fmt::Debug for ImageDecoderPool {
@@ -74,6 +86,60 @@ impl ImageDecoderPool {
             wake_sink: Mutex::new(None),
             wake_pending: AtomicBool::new(false),
             has_wake_sink: AtomicBool::new(false),
+            clock: RwLock::new(Arc::new(MonotonicClock::default())),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, PoolState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn clock(&self) -> Arc<dyn ImageCacheClock> {
+        Arc::clone(&self.clock.read().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// Current time of the cache's clock (failure backoff and scheduled wakes).
+    #[inline]
+    pub(crate) fn now(&self) -> Duration {
+        self.clock.read().unwrap_or_else(|e| e.into_inner()).now()
+    }
+
+    /// Installs `clock`; a manual clock's advances re-evaluate scheduled wakes and `drain()`.
+    pub(crate) fn set_clock(&self, core: &Arc<ImageCacheCore>, clock: Arc<dyn ImageCacheClock>) {
+        let weak = Arc::downgrade(core);
+        clock.on_advance(Arc::new(move || {
+            if let Some(core) = weak.upgrade() {
+                core.pool.time_moved();
+            }
+        }));
+        *self.clock.write().unwrap_or_else(|e| e.into_inner()) = clock;
+        self.time_moved();
+    }
+
+    fn time_moved(&self) {
+        let _g = self.lock();
+        self.work_cv.notify_all();
+        self.drain_cv.notify_all();
+    }
+
+    /// Schedules one coalesced wake at clock time `at` (the earliest scheduled one wins; the
+    /// repaint it causes reschedules any later one), so a failed image repaints, and is retried,
+    /// once its backoff ends. A no-op without a wake sink: nothing could repaint.
+    pub(crate) fn schedule_wake_at(&self, core: &Arc<ImageCacheCore>, at: Duration) {
+        if !self.has_wake_sink() {
+            return;
+        }
+        let needs_spawn = {
+            let mut g = self.lock();
+            if g.closed || g.wake_at.is_some_and(|t| t <= at) {
+                return;
+            }
+            g.wake_at = Some(at);
+            self.work_cv.notify_all();
+            !std::mem::replace(&mut g.spawned, true)
+        };
+        if needs_spawn {
+            self.spawn_workers(core);
         }
     }
 
@@ -176,24 +242,73 @@ impl ImageDecoderPool {
         g.in_flight.len()
     }
 
-    /// Blocks until every queued and active job has finished and delivered its wake (workers
-    /// signal `drain_cv` only after the wake sink returned).
+    /// Active decodes plus wakes being delivered (diagnostic).
+    pub(crate) fn active_count(&self) -> usize {
+        self.lock().active_jobs
+    }
+
+    /// Blocks until every queued and active job has finished and delivered its wake, and every
+    /// scheduled wake that is due has been delivered (workers signal `drain_cv` only after the
+    /// wake sink returned). Panics at once while workers are held with queued jobs: those could
+    /// never start (the one rule every host's drain follows).
     pub(crate) fn drain(&self) {
-        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        while !g.queue.is_empty() || g.active_jobs > 0 {
+        let mut g = self.lock();
+        loop {
             assert!(
-                !(g.held && g.active_jobs == 0),
+                !(g.held && !g.queue.is_empty()),
                 "drain() with held workers and queued jobs would never return"
             );
+            let wake_due = g.wake_at.is_some_and(|at| self.now() >= at);
+            if g.closed || (g.queue.is_empty() && g.active_jobs == 0 && !wake_due) {
+                return;
+            }
             g = self.drain_cv.wait(g).unwrap_or_else(|e| e.into_inner());
         }
     }
 
     pub(crate) fn hold(&self, held: bool) {
-        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut g = self.lock();
         g.held = held;
-        if !held {
-            self.work_cv.notify_all();
+        self.work_cv.notify_all();
+        self.drain_cv.notify_all();
+    }
+
+    /// Ends one active job or wake delivery, signalling `drain()` once nothing is active.
+    fn finish_active(&self) {
+        let mut g = self.lock();
+        g.active_jobs = g.active_jobs.saturating_sub(1);
+        if g.active_jobs == 0 {
+            self.drain_cv.notify_all();
+        }
+    }
+
+    /// Blocks until there is work: a queued job (unless held) or a scheduled wake that is due.
+    /// Waits with a timeout toward the next wake on real clocks; manual clocks notify on advance.
+    fn next_work(&self) -> Option<Work> {
+        let mut g = self.lock();
+        loop {
+            if g.closed {
+                return None;
+            }
+            if !g.held
+                && let Some(job) = g.take_newest()
+            {
+                return Some(Work::Decode(job));
+            }
+            let Some(at) = g.wake_at else {
+                g = self.work_cv.wait(g).unwrap_or_else(|e| e.into_inner());
+                continue;
+            };
+            let clock = self.clock();
+            if clock.now() >= at {
+                g.wake_at = None;
+                g.active_jobs += 1;
+                return Some(Work::Wake);
+            }
+            g = match clock.real_time_until(at) {
+                Some(timeout) => self.work_cv.wait_timeout(g, timeout).unwrap_or_else(|e| e.into_inner()).0,
+                None => self.work_cv.wait(g).unwrap_or_else(|e| e.into_inner()),
+            };
         }
     }
 
@@ -227,6 +342,7 @@ impl PoolState {
             spawned: false,
             closed: false,
             held: false,
+            wake_at: None,
         }
     }
 
@@ -301,19 +417,13 @@ impl PoolState {
 }
 
 fn worker_loop(core: Arc<ImageCacheCore>) {
-    loop {
-        let job = {
-            let mut g = core.pool.state.lock().unwrap_or_else(|e| e.into_inner());
-            loop {
-                if g.closed {
-                    return;
-                }
-                if !g.held
-                    && let Some(job) = g.take_newest()
-                {
-                    break job;
-                }
-                g = core.pool.work_cv.wait(g).unwrap_or_else(|e| e.into_inner());
+    while let Some(work) = core.pool.next_work() {
+        let job = match work {
+            Work::Decode(job) => job,
+            Work::Wake => {
+                core.pool.notify_wake_coalesced();
+                core.pool.finish_active();
+                continue;
             }
         };
 
@@ -336,22 +446,15 @@ fn worker_loop(core: Arc<ImageCacheCore>) {
             decoded.map(|(img, bucket)| (Arc::new(img), bucket)).map_err(drop),
         );
 
-        // Wake first (strictly OUTSIDE all locks so a re-entrant `trim_memory()` cannot deadlock),
-        // then release: `drain()` returning means every completion has been delivered. A
-        // re-entrant repaint hits the cache (or the failure table) or joins this still in-flight key.
+        // Release the key first, so the repaint the wake causes re-requests instead of joining
+        // this finished job (which would leave it `Pending` with no further wake). Then wake,
+        // strictly OUTSIDE all locks (a re-entrant `trim_memory()` cannot deadlock), and only
+        // then leave `active_jobs`: `drain()` returning means every completion was delivered.
+        core.pool.lock().release(&job);
         if repaint {
             core.pool.notify_wake_coalesced();
         }
-
-        // Release `in_flight` ownership and notify any `drain()` waiters.
-        {
-            let mut g = core.pool.state.lock().unwrap_or_else(|e| e.into_inner());
-            g.release(&job);
-            g.active_jobs = g.active_jobs.saturating_sub(1);
-            if g.queue.is_empty() && g.active_jobs == 0 {
-                core.pool.drain_cv.notify_all();
-            }
-        }
+        core.pool.finish_active();
     }
 }
 

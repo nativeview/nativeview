@@ -113,7 +113,7 @@ fn undecodable_source_is_never_re_decoded_within_a_generation() {
     let _ = cache.lookup_or_enqueue_async(&uri, 64.0, 64.0, ImageFit::Contain, || None);
     cache.drain_workers();
     for _ in 0..5 {
-        clock.advance(RETRY / 10); // still inside the backoff (4 × RETRY/10 < RETRY)
+        clock.advance(RETRY / 10); // still inside the backoff (5 × RETRY/10 < RETRY)
         assert!(matches!(
             cache.lookup_or_enqueue_async(&uri, 64.0, 64.0, ImageFit::Contain, || None),
             ImageLookup::Failed
@@ -238,19 +238,19 @@ fn drain_returns_only_after_every_wake_was_delivered() {
     let (dir, uri) = temp_png("wake_order", &make_split_png(256, 256, false));
     let cache = Arc::new(ImageCache::new(8, 1024 * 1024));
     cache.set_decode_mode(DecodeMode::Async);
-    // The wake must run before the job releases its key (and so before `drain_workers` returns):
-    // inside the sink the decode still owns its in-flight key.
-    let in_flight_at_wake = Arc::new(AtomicUsize::new(usize::MAX));
-    let (weak, seen) = (Arc::downgrade(&cache), Arc::clone(&in_flight_at_wake));
+    // Inside the sink the job has already released its key (a repaint re-requests instead of
+    // joining a finished job) but is still active (so `drain_workers` cannot return before it).
+    let at_wake = Arc::new(std::sync::Mutex::new(None));
+    let (weak, seen) = (Arc::downgrade(&cache), Arc::clone(&at_wake));
     cache.set_wake_sink(Some(Arc::new(move || {
         if let Some(cache) = weak.upgrade() {
-            seen.store(cache.in_flight_count(), Ordering::SeqCst);
+            *seen.lock().unwrap() = Some((cache.in_flight_count(), cache.active_decode_count()));
         }
     })));
     let _ = cache.lookup_or_enqueue_async(&uri, 128.0, 128.0, ImageFit::Contain, || None);
     cache.drain_workers();
-    assert_eq!(in_flight_at_wake.load(Ordering::SeqCst), 1);
-    assert_eq!(cache.in_flight_count(), 0);
+    assert_eq!(*at_wake.lock().unwrap(), Some((0, 1)), "(in-flight keys, active jobs) at wake time");
+    assert_eq!(cache.active_decode_count(), 0);
     cache.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -264,4 +264,56 @@ fn draining_held_workers_panics_instead_of_hanging() {
     let _ = cache.lookup_or_enqueue_async(&uri, 32.0, 32.0, ImageFit::Contain, || None);
     let _ = std::fs::remove_dir_all(&dir);
     cache.drain_workers();
+}
+
+#[test]
+#[should_panic(expected = "held workers")]
+fn holding_workers_while_one_decodes_and_another_is_queued_panics_on_drain() {
+    let (dir, a) = temp_png("held_active_a", &make_split_png(2048, 1536, false));
+    let (_, b) = temp_png("held_active_b", &make_split_png(64, 64, false));
+    let (cache, _, _) = counting_cache(8, 64 * 1024 * 1024);
+    let _ = cache.lookup_or_enqueue_async(&a, 512.0, 384.0, ImageFit::Contain, || None);
+    cache.hold_workers(true);
+    let _ = cache.lookup_or_enqueue_async(&b, 32.0, 32.0, ImageFit::Contain, || None);
+    let _ = std::fs::remove_dir_all(&dir);
+    cache.drain_workers();
+}
+
+#[test]
+fn a_failed_decode_wakes_then_wakes_again_when_its_backoff_ends() {
+    let dir = std::env::temp_dir().join(format!("nve_img_regress_fail_wake_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let path = dir.join("late.png");
+    std::fs::write(&path, b"\x89PNG\r\n\x1a\nnot yet").expect("write");
+    let uri = format!("file://{}", path.display());
+    let (cache, wakes, clock) = counting_cache(8, 1024 * 1024);
+    assert!(matches!(
+        cache.lookup_or_enqueue_async(&uri, 64.0, 64.0, ImageFit::Contain, || None),
+        ImageLookup::Pending { .. }
+    ));
+    cache.drain_workers();
+    assert_eq!(wakes.load(Ordering::SeqCst), 1, "the failure repaints the pending placeholder");
+    cache.clear_wake_pending();
+    // The repaint sees the failure, which schedules the retry wake for the end of the backoff.
+    assert!(matches!(
+        cache.lookup_or_enqueue_async(&uri, 64.0, 64.0, ImageFit::Contain, || None),
+        ImageLookup::Failed
+    ));
+    std::fs::write(&path, make_split_png(128, 128, false)).expect("finish file");
+    clock.advance(RETRY - std::time::Duration::from_nanos(1));
+    cache.drain_workers();
+    assert_eq!(wakes.load(Ordering::SeqCst), 1, "no wake inside the backoff");
+    clock.advance(std::time::Duration::from_nanos(1));
+    cache.drain_workers();
+    assert_eq!(wakes.load(Ordering::SeqCst), 2, "the backoff end repaints without any other redraw");
+    cache.clear_wake_pending();
+    let _ = cache.lookup_or_enqueue_async(&uri, 64.0, 64.0, ImageFit::Contain, || None);
+    cache.drain_workers();
+    assert!(matches!(
+        cache.lookup_or_enqueue_async(&uri, 64.0, 64.0, ImageFit::Contain, || None),
+        ImageLookup::Hit { .. }
+    ));
+    assert_eq!(wakes.load(Ordering::SeqCst), 3);
+    cache.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
 }

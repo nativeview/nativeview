@@ -12,7 +12,7 @@ use super::cache_state::{
     BestBucketLookup, CacheState, ImageCacheCore, RegisteredSource, FAILED_MAX_ENTRIES,
     META_MAX_BYTES, META_MAX_ENTRIES, REGISTERED_SOURCE_MAX_BYTES, REGISTERED_SOURCE_MAX_ENTRIES,
 };
-use super::clock::{ImageCacheClock, MonotonicClock};
+use super::clock::ImageCacheClock;
 use super::data_uri::decode_image_uri;
 use super::placement::bucket_from_bit_index;
 use super::png::decode_png;
@@ -76,7 +76,6 @@ impl ImageCache {
                 8,
                 IdentityU64BuildHasher,
             ),
-            clock: Arc::new(MonotonicClock::default()),
             registered_sources: SlabLru::with_initial_capacity_and_hasher(
                 REGISTERED_SOURCE_MAX_ENTRIES,
                 REGISTERED_SOURCE_MAX_BYTES,
@@ -107,15 +106,16 @@ impl ImageCache {
         }
     }
 
-    /// Replaces the clock of the failed-decode backoff ([`nve_abi::image::FAILED_DECODE_RETRY_MS`]);
-    /// tests inject a [`super::ManualClock`] and advance it instead of sleeping.
+    /// Replaces the clock of the failed-decode backoff ([`nve_abi::image::FAILED_DECODE_RETRY_MS`])
+    /// and of the wake that retries a failed image when it ends; tests inject a
+    /// [`super::ManualClock`] and advance it instead of sleeping.
     pub fn set_clock(&self, clock: Arc<dyn ImageCacheClock>) {
-        self.core.state.lock().unwrap_or_else(|e| e.into_inner()).clock = clock;
+        self.core.pool.set_clock(&self.core, clock);
     }
 
     /// Holds (`true`) or releases (`false`) the decode workers: queued jobs are not started while
     /// held, so tests can observe coalescing and fences deterministically. Running jobs finish.
-    /// [`Self::drain_workers`] panics instead of blocking forever while held with queued jobs.
+    /// [`Self::drain_workers`] panics at once while held with queued jobs (they could never start).
     pub fn hold_workers(&self, held: bool) {
         self.core.pool.hold(held);
     }
@@ -166,7 +166,13 @@ impl ImageCache {
         self.core.pool.in_flight_count()
     }
 
-    /// Waits until every queued and active decode has finished and its wake has been delivered.
+    /// Decodes running plus wakes being delivered (diagnostic).
+    pub fn active_decode_count(&self) -> usize {
+        self.core.pool.active_count()
+    }
+
+    /// Waits until every queued and active decode has finished and its wake has been delivered,
+    /// and every scheduled wake that is due has been delivered.
     pub fn drain_workers(&self) {
         self.core.pool.drain();
     }

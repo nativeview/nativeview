@@ -5,8 +5,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use super::clock::ImageCacheClock;
-
 use super::placement::{bucket_bit_index, bucket_from_bit_index};
 use super::worker::ImageDecoderPool;
 use super::{
@@ -57,9 +55,8 @@ pub(crate) struct CacheState {
     /// Off-thread populated `(nat_w, nat_h)` header metadata table (`src_hash -> (nat_w, nat_h)`).
     pub(crate) dimensions: SlabLru<u64, (u32, u32), IdentityU64BuildHasher>,
     /// Request keys whose decode failed in the current generation, with the failure time
-    /// (`clock` time; cleared by every purge; an entry older than [`FAILED_DECODE_RETRY`] is retried).
+    /// (cache clock time; cleared by every purge; retried [`FAILED_DECODE_RETRY`] later).
     pub(crate) failed: SlabLru<ImageKeyHash, Duration, IdentityU64BuildHasher>,
-    pub(crate) clock: Arc<dyn ImageCacheClock>,
     /// Bounded LRU retaining compact encoded PNG bytes for `register_png_bytes` re-hydration.
     pub(crate) registered_sources: SlabLru<u64, RegisteredSource, IdentityU64BuildHasher>,
     pub(crate) generation: DecodeGeneration,
@@ -94,17 +91,17 @@ impl CacheState {
     }
 
     #[inline]
-    pub(crate) fn record_failure(&mut self, request_key: ImageKeyHash) {
-        let now = self.clock.now();
+    pub(crate) fn record_failure(&mut self, request_key: ImageKeyHash, now: Duration) {
         self.failed.insert(request_key, now, 1);
     }
 
-    /// `true` while `request_key` failed less than [`FAILED_DECODE_RETRY`] ago.
+    /// While `request_key` is inside its failure backoff at `now`: the clock time it ends.
     #[inline]
-    pub(crate) fn is_failed(&self, request_key: &ImageKeyHash) -> bool {
+    pub(crate) fn failure_retry_at(&self, request_key: &ImageKeyHash, now: Duration) -> Option<Duration> {
         self.failed
             .peek(request_key)
-            .is_some_and(|&at| self.clock.now().saturating_sub(at) < FAILED_DECODE_RETRY)
+            .map(|&at| at + FAILED_DECODE_RETRY)
+            .filter(|&retry_at| now < retry_at)
     }
 
     #[inline]
@@ -209,7 +206,8 @@ impl ImageCacheCore {
     /// Inserts an off-thread decode result (`Err` = the decode failed) for `request_key`. Returns
     /// whether the UI must repaint: `true` when the image became resident, and also when it was
     /// rejected as over budget (its natural size is now known, so the repaint requests a bucket
-    /// clamped to the budget; the rejected key is recorded so it is never decoded again).
+    /// clamped to the budget; the rejected key is recorded so it is never decoded again), and
+    /// when it failed (the placeholder repaints into `Failed`, scheduling the retry wake).
     /// Generation-fenced results never wake: the purge that fenced them already woke once.
     pub(crate) fn complete_async_decode(
         &self,
@@ -224,14 +222,16 @@ impl ImageCacheCore {
             return false;
         }
         let Ok((image, effective_bucket)) = decoded else {
-            guard.record_failure(request_key);
-            return false;
+            // Wake so a `Pending` placeholder repaints into `Failed`; that lookup schedules the
+            // wake that retries it once the backoff ends.
+            guard.record_failure(request_key, self.pool.now());
+            return true;
         };
         if self
             .insert_locked(&mut guard, src, src_hash, effective_bucket, &image)
             .is_none()
         {
-            guard.record_failure(request_key);
+            guard.record_failure(request_key, self.pool.now());
         }
         true
     }
