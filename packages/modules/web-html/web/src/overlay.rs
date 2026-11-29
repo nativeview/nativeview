@@ -146,7 +146,16 @@ export function nve_toggle_event_closed(ev) {
             sync_dialog_open_state(dialog, overlay_open.unwrap_or(row.open()), modal);
         } else if row.popover().is_some() {
             let anchor_id = overlay.as_ref().map(|ov| ov.anchor_id()).unwrap_or("");
-            nve_sync_popover_state(el, overlay_open.unwrap_or(row.data_nve_open()), anchor_id);
+            let want_open = overlay_open.unwrap_or(row.data_nve_open());
+            let was_opened = popover_was_opened(el);
+            let active_was_inside = !want_open && focus_within(el);
+            nve_sync_popover_state(el, want_open, anchor_id);
+            if want_open {
+                let _ = el.set_attribute("data-nve-opened", "true");
+            } else if was_opened {
+                let _ = el.remove_attribute("data-nve-opened");
+                restore_overlay_focus(el, active_was_inside);
+            }
         }
     }
 
@@ -160,24 +169,37 @@ export function nve_toggle_event_closed(ev) {
         }
     }
 
-    /// Restores focus to the element referenced by `data-nve-return-focus` when a dialog closes
-    /// or unmounts, unless focus has already intentionally moved to another interactive element
-    /// outside `dialog` (e.g., a second dialog opened in the same commit).
-    fn restore_dialog_focus(dialog: &web_sys::HtmlDialogElement) {
-        let Some(target_id) = dialog.get_attribute("data-nve-return-focus") else {
+    /// Whether the document's focused element is `el` or inside it.
+    fn focus_within(el: &web_sys::Element) -> bool {
+        el.owner_document()
+            .and_then(|d| d.active_element())
+            .is_some_and(|a| el.contains(Some(&a)))
+    }
+
+    /// Whether a `[popover]` was shown by NVE (or is open in the top layer).
+    fn popover_was_opened(el: &web_sys::Element) -> bool {
+        el.has_attribute("data-nve-opened") || el.matches(":popover-open").unwrap_or(false)
+    }
+
+    /// Restores focus to the element referenced by `data-nve-return-focus` when a `<dialog>` or
+    /// `[popover]` closes or unmounts, unless focus has already intentionally moved to another
+    /// interactive element outside the overlay.
+    fn restore_overlay_focus(overlay_el: &web_sys::Element, active_was_inside: bool) {
+        let Some(target_id) = overlay_el.get_attribute("data-nve-return-focus") else {
             return;
         };
         if target_id.is_empty() {
             return;
         }
-        let Some(doc) = dialog.owner_document() else {
+        let Some(doc) = overlay_el.owner_document() else {
             return;
         };
         let active = doc.active_element();
         let active_tag = active.as_ref().map(|el| el.tag_name());
-        let active_inside = active
-            .as_ref()
-            .is_some_and(|el| dialog.contains(Some(el)));
+        let active_inside = active_was_inside
+            || active
+                .as_ref()
+                .is_some_and(|el| overlay_el.contains(Some(el)));
         if !super::should_restore_focus_from_active(active_tag.as_deref(), active_inside) {
             return;
         }
@@ -198,16 +220,25 @@ export function nve_toggle_event_closed(ev) {
         }
     }
 
-    /// Closes an open `<dialog>` and restores focus before its DOM node is removed on unmount.
+    /// Closes an open `<dialog>` or `[popover]` and restores focus before its DOM node unmounts.
     pub(crate) fn cleanup_removed_overlay(el: &web_sys::Element) {
         if let Some(dialog) = el.dyn_ref::<web_sys::HtmlDialogElement>() {
             let was_opened = dialog.open() || dialog.has_attribute("data-nve-opened");
+            let active_was_inside = focus_within(dialog);
             if dialog.open() {
                 dialog.close();
             }
             if was_opened {
                 let _ = dialog.remove_attribute("data-nve-opened");
-                restore_dialog_focus(dialog);
+                restore_overlay_focus(dialog.as_ref(), active_was_inside);
+            }
+        } else if el.has_attribute("popover") {
+            let was_opened = popover_was_opened(el);
+            let active_was_inside = focus_within(el);
+            if was_opened {
+                nve_sync_popover_state(el, false, "");
+                let _ = el.remove_attribute("data-nve-opened");
+                restore_overlay_focus(el, active_was_inside);
             }
         }
     }
@@ -221,12 +252,13 @@ export function nve_toggle_event_closed(ev) {
         }
         if !open {
             let was_opened = dialog.open() || dialog.has_attribute("data-nve-opened");
+            let active_was_inside = focus_within(dialog);
             if dialog.open() {
                 dialog.close();
             }
             if was_opened {
                 let _ = dialog.remove_attribute("data-nve-opened");
-                restore_dialog_focus(dialog);
+                restore_overlay_focus(dialog.as_ref(), active_was_inside);
             }
             return;
         }

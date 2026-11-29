@@ -66,19 +66,24 @@ pub fn write_anchor_ident(raw_id: &str, out: &mut String) {
 }
 
 /// Maps [`OverlayPlacement`] to its exact CSS Anchor Positioning `position-area` value.
+///
+/// Centered placements use `span-all` (not `center`): a `center` area limits the containing
+/// block to the anchor's own column/row, so content wider than a small trigger (a tooltip on a
+/// 50px button) wraps word-by-word. `span-all` gives the whole track and defaults to
+/// `anchor-center` alignment, keeping the overlay centered on the anchor.
 #[inline]
 pub const fn css_position_area(placement: OverlayPlacement) -> &'static str {
     match placement {
-        OverlayPlacement::Top => "top center",
+        OverlayPlacement::Top => "top span-all",
         OverlayPlacement::TopStart => "top span-right",
         OverlayPlacement::TopEnd => "top span-left",
-        OverlayPlacement::Bottom => "bottom center",
+        OverlayPlacement::Bottom => "bottom span-all",
         OverlayPlacement::BottomStart => "bottom span-right",
         OverlayPlacement::BottomEnd => "bottom span-left",
-        OverlayPlacement::Left => "left center",
+        OverlayPlacement::Left => "left span-all",
         OverlayPlacement::LeftStart => "left span-bottom",
         OverlayPlacement::LeftEnd => "left span-top",
-        OverlayPlacement::Right => "right center",
+        OverlayPlacement::Right => "right span-all",
         OverlayPlacement::RightStart => "right span-bottom",
         OverlayPlacement::RightEnd => "right span-top",
     }

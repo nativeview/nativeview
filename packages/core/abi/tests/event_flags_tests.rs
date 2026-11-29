@@ -1,5 +1,5 @@
 use nve_abi::event::{EventBatchBuf, InteractionEvent, NVE_POINTER_TYPE_MOUSE};
-use nve_abi::{EventFlags, NodeId, SurfaceId, TimestampUs};
+use nve_abi::{target_local_norm, EventFlags, NodeId, SurfaceId, TimestampUs};
 
 #[test]
 fn focus_visible_in_text_input_and_target_local_norm_flags_roundtrip() {
@@ -35,10 +35,20 @@ fn focus_visible_in_text_input_and_target_local_norm_flags_roundtrip() {
         1,
         1,
         NVE_POINTER_TYPE_MOUSE,
-        0.25,
-        0.75,
         EventFlags::EMPTY,
+        Some((0.25, 0.75)),
     );
+
+    // 3b. `target_local_norm` handles interior, out-of-bounds drags, and degenerate boxes.
+    let (nx, ny) = target_local_norm(100.0, 50.0, 200.0, 20.0, 150.0, 60.0).unwrap();
+    assert!((nx - 0.25).abs() < 1e-6 && (ny - 0.5).abs() < 1e-6);
+    let (ox, oy) = target_local_norm(100.0, 50.0, 200.0, 20.0, 350.0, 40.0).unwrap();
+    assert!((ox - 1.25).abs() < 1e-6 && (oy + 0.5).abs() < 1e-6);
+    assert!(target_local_norm(0.0, 0.0, 0.0, 20.0, 10.0, 10.0).is_none());
+    assert!(target_local_norm(0.0, 0.0, -5.0, 20.0, 10.0, 10.0).is_none());
+    assert!(target_local_norm(0.0, 0.0, 200.0, f32::NAN, 10.0, 10.0).is_none());
+    assert!(target_local_norm(0.0, 0.0, f32::INFINITY, 20.0, 10.0, 10.0).is_none());
+    assert!(target_local_norm(f32::NAN, 0.0, 200.0, 20.0, 10.0, 10.0).is_none());
 
     // 4. Pointer with non-finite normalized local coords strips TARGET_LOCAL_NORM and zeroes payload[4..6].
     buf.push_pointer_ex_norm(
@@ -51,9 +61,8 @@ fn focus_visible_in_text_input_and_target_local_norm_flags_roundtrip() {
         1,
         1,
         NVE_POINTER_TYPE_MOUSE,
-        f32::NAN,
-        0.5,
         EventFlags::TARGET_LOCAL_NORM,
+        Some((f32::NAN, 0.5)),
     );
 
     let wire = buf.to_wire_bytes();

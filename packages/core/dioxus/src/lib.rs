@@ -131,6 +131,18 @@ pub struct CustomEventData {
     pub data: Vec<u8>,
 }
 
+impl CustomEventData {
+    /// Decodes an 8-byte little-endian IEEE-754 `f64` payload (e.g. `onsetnumericvalue`),
+    /// returning `None` for malformed length or non-finite values.
+    #[inline]
+    pub fn as_f64(&self) -> Option<f64> {
+        let mut r = nve_codec::ByteReader::new(&self.data);
+        let v = r.read_f64().ok()?;
+        r.finish().ok()?;
+        v.is_finite().then_some(v)
+    }
+}
+
 pub type CustomEvent = dioxus_core::Event<CustomEventData>;
 
 /// Prelude imported by Dioxus NVE apps (`use nve_dioxus::prelude::*;`).

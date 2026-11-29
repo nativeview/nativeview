@@ -22,6 +22,44 @@ use super::{DesktopApp, DesktopHostError};
 const PRIMARY_POINTER_ID: u32 = 1;
 
 impl<A: DesktopApp> DesktopSession<A> {
+    /// Pushes a primary-mouse pointer event for `target` with the current button mask. When
+    /// `capture_owner` is set, attaches `EventFlags::TARGET_LOCAL_NORM` coordinates normalized to
+    /// the capture owner's rect (not the hit node), so captured drags map 1:1 onto e.g. a slider
+    /// track even while the pointer is outside it.
+    #[allow(clippy::too_many_arguments)]
+    fn push_mouse(
+        &self,
+        events: &mut EventBatchBuf,
+        target: NodeId,
+        ts: TimestampUs,
+        kind: InteractionEvent,
+        x: f32,
+        y: f32,
+        flags: EventFlags,
+        capture_owner: Option<NodeId>,
+    ) {
+        let norm = capture_owner.and_then(|owner| {
+            let (store, backend) = (self.replica.store(), self.replica.backend());
+            let r = backend
+                .visual_rect_of(store, owner)
+                .or_else(|| backend.layout_tree().layout_of(owner))?;
+            nve_abi::target_local_norm(r.x, r.y, r.width, r.height, x, y)
+        });
+        events.push_pointer_ex_norm(
+            self.surface_id,
+            target,
+            ts,
+            kind,
+            x,
+            y,
+            PRIMARY_POINTER_ID,
+            self.pointer_buttons,
+            NVE_POINTER_TYPE_MOUSE,
+            flags,
+            norm,
+        );
+    }
+
     fn active_captured_node(&mut self) -> Option<NodeId> {
         let cap = self.replica.backend().captured_node()?;
         let store = self.replica.store();
@@ -115,17 +153,15 @@ impl<A: DesktopApp> DesktopSession<A> {
         if button != 0 {
             if let Some(cap_id) = existing_capture {
                 if has_direct_listener(self.replica.store(), cap_id, InteractionEvent::PointerDown) {
-                    events.push_pointer_ex(
-                        self.surface_id,
+                    self.push_mouse(
+                        &mut events,
                         cap_id,
                         ts,
                         InteractionEvent::PointerDown,
                         x,
                         y,
-                        PRIMARY_POINTER_ID,
-                        self.pointer_buttons,
-                        NVE_POINTER_TYPE_MOUSE,
                         pointer_flags(modifiers, button, EventFlags::CAPTURE | EventFlags::NO_BUBBLE),
+                        Some(cap_id),
                     );
                 }
             } else {
@@ -141,17 +177,15 @@ impl<A: DesktopApp> DesktopSession<A> {
                         InteractionEvent::PointerDown,
                     )
                 {
-                    events.push_pointer_ex(
-                        self.surface_id,
+                    self.push_mouse(
+                        &mut events,
                         node_id,
                         ts,
                         InteractionEvent::PointerDown,
                         x,
                         y,
-                        PRIMARY_POINTER_ID,
-                        self.pointer_buttons,
-                        NVE_POINTER_TYPE_MOUSE,
                         pointer_flags(modifiers, button, EventFlags::EMPTY),
+                        None,
                     );
                 }
             }
@@ -240,17 +274,15 @@ impl<A: DesktopApp> DesktopSession<A> {
             } else {
                 EventFlags::EMPTY
             };
-            events.push_pointer_ex(
-                self.surface_id,
+            self.push_mouse(
+                &mut events,
                 node_id,
                 ts,
                 InteractionEvent::PointerDown,
                 x,
                 y,
-                PRIMARY_POINTER_ID,
-                self.pointer_buttons,
-                NVE_POINTER_TYPE_MOUSE,
                 pointer_flags(modifiers, button, extra),
+                captured_id,
             );
         }
 
@@ -353,17 +385,15 @@ impl<A: DesktopApp> DesktopSession<A> {
         let mut events = EventBatchBuf::with_capacity(8, 0);
         if let Some(cap_id) = captured {
             if has_direct_listener(self.replica.store(), cap_id, InteractionEvent::PointerMove) {
-                events.push_pointer_ex(
-                    self.surface_id,
+                self.push_mouse(
+                    &mut events,
                     cap_id,
                     ts,
                     InteractionEvent::PointerMove,
                     x,
                     y,
-                    PRIMARY_POINTER_ID,
-                    self.pointer_buttons,
-                    NVE_POINTER_TYPE_MOUSE,
                     pointer_flags(modifiers, 0, EventFlags::CAPTURE | EventFlags::NO_BUBBLE),
+                    Some(cap_id),
                 );
             }
         } else {
@@ -372,17 +402,15 @@ impl<A: DesktopApp> DesktopSession<A> {
             if let Some(hit_id) = self.replica.backend().interaction_tracker().hovered()
                 && has_ancestor_listener(store, hit_id, InteractionEvent::PointerMove)
             {
-                events.push_pointer_ex(
-                    self.surface_id,
+                self.push_mouse(
+                    &mut events,
                     hit_id,
                     ts,
                     InteractionEvent::PointerMove,
                     x,
                     y,
-                    PRIMARY_POINTER_ID,
-                    self.pointer_buttons,
-                    NVE_POINTER_TYPE_MOUSE,
                     pointer_flags(modifiers, 0, EventFlags::EMPTY),
+                    None,
                 );
             }
         }
@@ -508,17 +536,15 @@ impl<A: DesktopApp> DesktopSession<A> {
         if button != 0 {
             if let Some(cap_id) = captured {
                 if has_direct_listener(self.replica.store(), cap_id, InteractionEvent::PointerUp) {
-                    events.push_pointer_ex(
-                        self.surface_id,
+                    self.push_mouse(
+                        &mut events,
                         cap_id,
                         ts,
                         InteractionEvent::PointerUp,
                         x,
                         y,
-                        PRIMARY_POINTER_ID,
-                        self.pointer_buttons,
-                        NVE_POINTER_TYPE_MOUSE,
                         pointer_flags(modifiers, button, EventFlags::CAPTURE | EventFlags::NO_BUBBLE),
+                        Some(cap_id),
                     );
                 }
             } else {
@@ -534,17 +560,15 @@ impl<A: DesktopApp> DesktopSession<A> {
                         InteractionEvent::PointerUp,
                     )
                 {
-                    events.push_pointer_ex(
-                        self.surface_id,
+                    self.push_mouse(
+                        &mut events,
                         target_id,
                         ts,
                         InteractionEvent::PointerUp,
                         x,
                         y,
-                        PRIMARY_POINTER_ID,
-                        self.pointer_buttons,
-                        NVE_POINTER_TYPE_MOUSE,
                         pointer_flags(modifiers, button, EventFlags::EMPTY),
+                        None,
                     );
                 }
             }
@@ -568,37 +592,29 @@ impl<A: DesktopApp> DesktopSession<A> {
 
         if let Some(cap_id) = captured {
             if has_direct_listener(self.replica.store(), cap_id, InteractionEvent::PointerUp) {
-                events.push_pointer_ex(
-                    self.surface_id,
+                self.push_mouse(
+                    &mut events,
                     cap_id,
                     ts,
                     InteractionEvent::PointerUp,
                     x,
                     y,
-                    PRIMARY_POINTER_ID,
-                    self.pointer_buttons,
-                    NVE_POINTER_TYPE_MOUSE,
-                    pointer_flags(
-                        modifiers,
-                        button,
-                        EventFlags::CAPTURE | EventFlags::NO_BUBBLE,
-                    ),
+                    pointer_flags(modifiers, button, EventFlags::CAPTURE | EventFlags::NO_BUBBLE),
+                    Some(cap_id),
                 );
             }
         } else if let Some(target_id) = hit
             && has_ancestor_listener(self.replica.store(), target_id, InteractionEvent::PointerUp)
         {
-            events.push_pointer_ex(
-                self.surface_id,
+            self.push_mouse(
+                &mut events,
                 target_id,
                 ts,
                 InteractionEvent::PointerUp,
                 x,
                 y,
-                PRIMARY_POINTER_ID,
-                self.pointer_buttons,
-                NVE_POINTER_TYPE_MOUSE,
                 pointer_flags(modifiers, button, EventFlags::EMPTY),
+                None,
             );
         }
         if let Some(clicked_id) = clicked {

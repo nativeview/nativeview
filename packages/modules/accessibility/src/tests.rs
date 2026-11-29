@@ -2,16 +2,16 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 use accesskit::{
-    Action, ActionData, ActionRequest, Affine, AutoComplete, Invalid, Live, Orientation, Point,
-    Rect, Role, ScrollUnit, TextPosition, TextSelection, Toggled, TreeId,
+    Action, ActionData, ActionRequest, Affine, AutoComplete, HasPopup, Invalid, Live, Orientation,
+    Point, Rect, Role, ScrollUnit, TextPosition, TextSelection, Toggled, TreeId,
 };
 use nve_abi::InteractionEvent;
 use nve_engine::LayoutRect;
 use nve_store::{ChangeSet, NodeId, NodeStore};
 use nve_tables::tables::{
-    Accessibility, AriaAutoComplete, AriaLive, AriaOrientation, AriaRelations, AriaRole,
-    AriaTriState, DebugId, Display, Image, InputKind, Interaction, Layout, Link, Position, Scroll,
-    ScrollAxes, TextContent, TextInput, Transform, Visual,
+    Accessibility, AriaAutoComplete, AriaHasPopup, AriaLive, AriaOrientation, AriaRelations,
+    AriaRole, AriaTriState, DebugId, Display, Image, InputKind, Interaction, Layout, Link,
+    Position, Scroll, ScrollAxes, TextContent, TextInput, Transform, Visual,
 };
 
 use crate::{
@@ -335,6 +335,7 @@ fn full_tree_emits_aria_attrs_relations_password_masking_and_omits_hidden_subtre
             .orientation(Some(AriaOrientation::Horizontal))
             .live(Some(AriaLive::Polite))
             .autocomplete(Some(AriaAutoComplete::List))
+            .has_popup(Some(AriaHasPopup::Listbox))
             .checked(Some(AriaTriState::Mixed))
             .selected(Some(AriaTriState::True))
             .expanded(Some(AriaTriState::False))
@@ -450,6 +451,7 @@ fn full_tree_emits_aria_attrs_relations_password_masking_and_omits_hidden_subtre
     assert_eq!(sl.orientation(), Some(Orientation::Horizontal));
     assert_eq!(sl.live(), Some(Live::Polite));
     assert_eq!(sl.auto_complete(), Some(AutoComplete::List));
+    assert_eq!(sl.has_popup(), Some(HasPopup::Listbox));
     assert_eq!(sl.toggled(), Some(Toggled::Mixed));
     assert_eq!(sl.is_selected(), Some(true));
     assert_eq!(sl.is_expanded(), Some(false));

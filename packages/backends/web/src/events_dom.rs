@@ -22,6 +22,7 @@ use crate::input_attrs::{
     web_composition_update, ImeCompositionGuard, InputSyncTracker,
 };
 use crate::key_events::KeyInterceptors;
+use crate::pointer_dom::ActivePointerCapture;
 use crate::table_system::ClickInterceptors;
 use crate::RenderCallback;
 
@@ -65,7 +66,7 @@ pub(crate) struct RootEventDelegator {
     key_interceptors: Rc<RefCell<KeyInterceptors>>,
     click_interceptors: Rc<RefCell<ClickInterceptors>>,
     programmatic_scroll_guard: Rc<RefCell<nve_abi::hash::HashMap<NodeId, (i32, i32)>>>,
-    active_capture: Rc<RefCell<Option<(i32, NodeId)>>>,
+    active_capture: Rc<RefCell<Option<ActivePointerCapture>>>,
     entered_chain: Rc<RefCell<Vec<NodeId>>>,
     click: Option<DomListenerGuard>,
     /// `input` + `compositionstart` / `compositionupdate` / `compositionend`.
@@ -158,13 +159,13 @@ impl RootEventDelegator {
         self.entered_chain.borrow_mut().retain(|&id| store.is_live(id));
         self.drag_state.prune_removed(store);
         let mut cap = self.active_capture.borrow_mut();
-        if let Some((pid, cap_id)) = *cap
-            && (!store.is_live(cap_id)
-                || !st.has_capture_primary(cap_id)
-                || crate::events::is_ancestor_disabled(store, cap_id))
-        {
-            *cap = None;
-            return Some((pid, cap_id));
+        let should_clear = cap.as_ref().is_some_and(|c| {
+            !store.is_live(c.node_id)
+                || !st.has_capture_primary(c.node_id)
+                || crate::events::is_ancestor_disabled(store, c.node_id)
+        });
+        if should_clear && let Some(stale) = cap.take() {
+            return Some((stale.pointer_id, stale.node_id));
         }
         None
     }
@@ -227,14 +228,12 @@ impl RootEventDelegator {
         );
         toggle_slot!(self.submit, want_submit, self.attach_submit());
         if !want_pointer_core {
-            let active = *self.active_capture.borrow();
+            let active = self.active_capture.borrow_mut().take();
             self.pointer_core = None;
-            if let Some((pid, cap_id)) = active
-                && let Some(cap_el) = live_elements.get(&cap_id)
-            {
-                let _ = cap_el.release_pointer_capture(pid);
+            if let Some(c) = active {
+                let target = live_elements.get(&c.node_id).unwrap_or(&c.element);
+                let _ = target.release_pointer_capture(c.pointer_id);
             }
-            *self.active_capture.borrow_mut() = None;
         }
         toggle_slot!(
             self.pointer_core,

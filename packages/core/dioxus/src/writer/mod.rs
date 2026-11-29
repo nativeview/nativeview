@@ -2,6 +2,7 @@
 //! directly into an owned [`NodeStore`] via [`nve_store::Transaction`] with zero `NodeRecord`
 //! mirroring, zero `Box<NodeExtras>`, zero `ComponentKind`, and zero `set_raw_prop`.
 
+mod aria_attrs;
 mod attributes;
 mod attributes_num;
 mod drag_attrs;

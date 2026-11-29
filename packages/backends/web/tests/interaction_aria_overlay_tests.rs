@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use nve_abi::{EventFlags, EventSet, InteractionEvent};
 use nve_backend_web::overlay_anchor::{
-    needs_js_anchor_fallback, should_reposition_overlay_anchors, write_overlay_anchor_css,
+    css_position_area, needs_js_anchor_fallback, should_reposition_overlay_anchors, write_overlay_anchor_css,
 };
 use nve_backend_web::{
     find_capture_target_in_chain, is_ancestor_disabled, resolve_pointerdown_dispatch,
@@ -19,7 +19,7 @@ use nve_backend_web::{
 use nve_engine::StoreBackend;
 use nve_store::{ChangeSet, NodeId, NodeStore, RowPatch};
 use nve_tables::tables::{
-    register_core_tables, Accessibility, AriaAutoComplete, AriaLive, AriaOrientation,
+    register_core_tables, Accessibility, AriaAutoComplete, AriaHasPopup, AriaLive, AriaOrientation,
     AriaRelations, AriaRole, AriaTriState, DebugId, Interaction, Isolation, Layout, Overlay,
     OverlayFlags, OverlayLayer, OverlayPlacement, PointerCaptureMode, Position, Transform, Visual,
 };
@@ -39,6 +39,7 @@ fn all_21_accessibility_fields_emit_identically_in_visitor_and_ssr() {
             .live(Some(AriaLive::Assertive))
             .orientation(Some(AriaOrientation::Vertical))
             .autocomplete(Some(AriaAutoComplete::List))
+            .has_popup(Some(AriaHasPopup::Listbox))
             .checked(Some(AriaTriState::Mixed))
             .selected(Some(AriaTriState::True))
             .expanded(Some(AriaTriState::False))
@@ -73,7 +74,7 @@ fn all_21_accessibility_fields_emit_identically_in_visitor_and_ssr() {
         visited.insert(name, val.to_owned());
     });
 
-    // Every single one of the 24 HTML attributes backed by the 21 `Accessibility` fields must be present.
+    // Every single one of the 25 HTML attributes backed by the 22 `Accessibility` fields must be present.
     assert_eq!(visited.len(), ALL_ACCESSIBILITY_ATTRS.len());
     let expected: &[(&str, &str)] = &[
         ("role", "combobox"),
@@ -82,6 +83,7 @@ fn all_21_accessibility_fields_emit_identically_in_visitor_and_ssr() {
         ("aria-live", "assertive"),
         ("aria-orientation", "vertical"),
         ("aria-autocomplete", "list"),
+        ("aria-haspopup", "listbox"),
         ("aria-checked", "mixed"),
         ("aria-selected", "true"),
         ("aria-expanded", "false"),
@@ -181,6 +183,15 @@ fn base_reset_css_pointer_capture_and_css_anchor_positioning_parity() {
     assert!(ov_css.contains("position:fixed;"));
     assert!(ov_css.contains("position-anchor:--nve-a-menu_trigger_1;"));
     assert!(ov_css.contains("position-area:bottom span-right;"));
+    // Centered placements span the whole track so narrow anchors never squeeze content.
+    for (p, area) in [
+        (OverlayPlacement::Top, "top span-all"),
+        (OverlayPlacement::Bottom, "bottom span-all"),
+        (OverlayPlacement::Left, "left span-all"),
+        (OverlayPlacement::Right, "right span-all"),
+    ] {
+        assert_eq!(css_position_area(p), area);
+    }
     assert!(ov_css.contains("margin-top:6px;"));
     assert!(ov_css.contains("position-try-fallbacks:flip-block,flip-inline,flip-block flip-inline;"));
 

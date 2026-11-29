@@ -290,6 +290,40 @@ pub enum AriaAutoComplete {
     List = 2,
 }
 
+/// WAI-ARIA `aria-haspopup`; wrap in `Option<AriaHasPopup>` for unset.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, WordEnum)]
+pub enum AriaHasPopup {
+    None = 0,
+    True = 1,
+    Menu = 2,
+    Listbox = 3,
+    Tree = 4,
+    Grid = 5,
+    Dialog = 6,
+}
+
+impl AriaHasPopup {
+    /// Parses a WAI-ARIA `aria-haspopup` attribute string without allocating.
+    #[inline]
+    pub fn parse(raw: &str) -> Option<Self> {
+        let s = raw.trim();
+        const TABLE: &[(&str, AriaHasPopup)] = &[
+            ("false", AriaHasPopup::None),
+            ("none", AriaHasPopup::None),
+            ("true", AriaHasPopup::True),
+            ("menu", AriaHasPopup::Menu),
+            ("listbox", AriaHasPopup::Listbox),
+            ("tree", AriaHasPopup::Tree),
+            ("grid", AriaHasPopup::Grid),
+            ("dialog", AriaHasPopup::Dialog),
+        ];
+        TABLE
+            .iter()
+            .find_map(|&(name, val)| s.eq_ignore_ascii_case(name).then_some(val))
+    }
+}
+
 /// Cross-platform accessibility semantics (WAI-ARIA + Apple/Android/GTK/Flutter).
 #[derive(NveTable)]
 #[nve_table(name = "nve.accessibility", storage = "sparse", flags = "publish")]
@@ -308,6 +342,8 @@ pub struct Accessibility {
     pub orientation: Option<AriaOrientation>,
     #[effect(semantics)]
     pub autocomplete: Option<AriaAutoComplete>,
+    #[effect(semantics)]
+    pub has_popup: Option<AriaHasPopup>,
     #[effect(semantics)]
     pub checked: Option<AriaTriState>,
     #[effect(semantics)]
@@ -342,6 +378,13 @@ pub struct Accessibility {
     #[effect(semantics)]
     pub relations: Res<AriaRelations>,
 }
+
+const _: () = {
+    // `has_popup` (3 bits in OptWord encoding: 0=None, 1..=7=variants) packs into the existing
+    // `semantics` bitfield word alongside the other ARIA flags/enums and `Option<f32>` presence
+    // bits (24 <= 32 bits) — 0 extra words (12 words total).
+    assert!(Accessibility::DESC.defaults.len() == 12);
+};
 
 /// Element identity & test automation handles (`testID`, DOM `id`, `slot`).
 /// Kept separate from `Accessibility` so test-tagged nodes do not materialize a full a11y row.

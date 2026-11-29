@@ -187,6 +187,23 @@ pub fn should_prevent_default_widget_key(
     }
 }
 
+/// Pure decision determining whether `Escape` should call synchronous `ev.prevent_default()` so
+/// Chromium's post-`keydown` `CloseWatcher` does not ALSO dismiss an enclosing
+/// `<dialog closedby="any">` after a nested `Select`/`Combobox`/`DropdownMenu`/`Tooltip`
+/// handles `Escape` synchronously and closes its own popup.
+#[inline]
+pub fn should_prevent_default_escape_for_popup(
+    key: &str,
+    modifiers: EventFlags,
+    key_listener_owns_open_popup: bool,
+) -> bool {
+    key == "Escape"
+        && !modifiers.meta()
+        && !modifiers.ctrl()
+        && !modifiers.alt()
+        && key_listener_owns_open_popup
+}
+
 /// What an interceptor did with a key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WebKeyDisposition {
@@ -364,7 +381,8 @@ mod wasm {
 
     use super::{
         ARROW_OWNER_SELECTOR, ArrowAxes, BodyKeyRoute, KeyInterceptors, WebKeyDisposition,
-        WebKeyEventInfo, is_text_like_input_type, should_prevent_default_widget_key,
+        WebKeyEventInfo, is_text_like_input_type, should_prevent_default_escape_for_popup,
+        should_prevent_default_widget_key,
     };
     use crate::events::{
         DomListenerGuard, collect_ancestors, now_us, read_dom_input_value, target_to_element,
@@ -563,6 +581,22 @@ mod wasm {
             });
             let target_tag = el.as_ref().map(|e| e.tag_name()).unwrap_or_default();
             let target_role = el.as_ref().and_then(|e| e.get_attribute("role"));
+            let key_listener_owns_open_popup = key == "Escape"
+                && key_hit.is_some_and(|(_, key_el)| {
+                    el.as_ref().is_some_and(|target_el| {
+                        let expanded_owner = target_el
+                            .closest("[aria-expanded=\"true\"]")
+                            .ok()
+                            .flatten()
+                            .is_some_and(|exp| r.contains(Some(&exp)) && exp.contains(Some(key_el)));
+                        let open_popover_owner = target_el
+                            .closest("[popover]:popover-open")
+                            .ok()
+                            .flatten()
+                            .is_some_and(|pop| r.contains(Some(&pop)) && pop.contains(Some(key_el)));
+                        expanded_owner || open_popover_owner
+                    })
+                });
             let widget_prevent = should_prevent_default_widget_key(
                 &key,
                 flags,
@@ -572,6 +606,10 @@ mod wasm {
                 nearest_summary_matches,
                 target_owned_arrows,
                 key_hit.is_some(),
+            ) || should_prevent_default_escape_for_popup(
+                &key,
+                flags,
+                key_listener_owns_open_popup,
             );
             if interceptor_prevent_default || shortcut_prevent || widget_prevent {
                 ev.prevent_default();

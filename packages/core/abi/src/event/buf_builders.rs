@@ -8,6 +8,28 @@ use super::{
     NVE_TABLE_TEXT_INPUT,
 };
 
+/// Capture-owner normalized `(norm_x, norm_y)` of point `(x, y)` inside the box
+/// `(left, top, width, height)` (same coordinate space). `None` for non-finite or non-positive
+/// boxes; values outside `[0.0, 1.0]` are kept so captured drags past the owner clamp in the
+/// component. Single source for every host (Web `getBoundingClientRect`, Skia/headless layout).
+#[inline]
+pub fn target_local_norm(
+    left: f32,
+    top: f32,
+    width: f32,
+    height: f32,
+    x: f32,
+    y: f32,
+) -> Option<(f32, f32)> {
+    let finite = left.is_finite() && top.is_finite() && width.is_finite() && height.is_finite();
+    if !finite || width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    let nx = (x - left) / width;
+    let ny = (y - top) / height;
+    (nx.is_finite() && ny.is_finite()).then_some((nx, ny))
+}
+
 impl EventBatchBuf {
     #[inline]
     pub fn push_press(
@@ -234,8 +256,9 @@ impl EventBatchBuf {
         );
     }
 
-    /// Pushes a pointer event carrying target-local normalized `(norm_x, norm_y)` in
-    /// `payload[4..6]` (guarded by [`EventFlags::TARGET_LOCAL_NORM`]).
+    /// Pushes a pointer event carrying target-local normalized `norm = Some((norm_x, norm_y))` in
+    /// `payload[4..6]` (guarded by [`EventFlags::TARGET_LOCAL_NORM`]); `None` or non-finite
+    /// coordinates degrade to [`Self::push_pointer_ex`] so `InvalidTargetLocalNorm` never fires.
     #[allow(clippy::too_many_arguments)]
     #[inline]
     pub fn push_pointer_ex_norm(
@@ -249,11 +272,11 @@ impl EventBatchBuf {
         pointer_id: u32,
         buttons: u16,
         pointer_type: u8,
-        norm_x: f32,
-        norm_y: f32,
         flags: EventFlags,
+        norm: Option<(f32, f32)>,
     ) {
-        if !norm_x.is_finite() || !norm_y.is_finite() {
+        let Some((norm_x, norm_y)) = norm.filter(|(nx, ny)| nx.is_finite() && ny.is_finite())
+        else {
             self.push_pointer_ex(
                 surface,
                 node,
@@ -267,7 +290,7 @@ impl EventBatchBuf {
                 flags,
             );
             return;
-        }
+        };
         let packed = u32::from(buttons) | (u32::from(pointer_type) << 16);
         self.push_event(
             NVE_TABLE_INTERACTION,

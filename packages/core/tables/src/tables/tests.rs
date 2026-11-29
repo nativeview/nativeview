@@ -129,6 +129,7 @@ fn core_tables_roundtrip_through_nve2_wire() {
         }])));
     tx.edit::<Accessibility>(n)
         .role(Some(AriaRole::Button))
+        .has_popup(Some(AriaHasPopup::Listbox))
         .label("Submit")
         .value_now(Some(42.0))
         .relations(Some(AriaRelations {
@@ -252,6 +253,7 @@ fn core_tables_roundtrip_through_nve2_wire() {
     // 7. AriaRelations exact field equality
     let a11y = dst.try_row::<Accessibility>(n).unwrap();
     assert_eq!(a11y.role(), Some(AriaRole::Button));
+    assert_eq!(a11y.has_popup(), Some(AriaHasPopup::Listbox));
     assert_eq!(a11y.label(), "Submit");
     assert_eq!(a11y.value_now(), Some(42.0));
     let rel = dst.resource::<AriaRelations>(a11y.relations()).unwrap();

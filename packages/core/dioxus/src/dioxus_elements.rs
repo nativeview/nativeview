@@ -266,6 +266,7 @@ macro_rules! define_a11y_attrs {
             aria_valuetext => "ariaValueText",
             aria_activedescendant => "ariaActiveDescendant",
             aria_autocomplete => "ariaAutoComplete",
+            aria_haspopup => "ariaHasPopup",
             aria_multiselectable => "ariaMultiSelectable",
             aria_orientation => "ariaOrientation",
             aria_invalid => "ariaInvalid",
@@ -465,6 +466,8 @@ rsx_events! {
     ontableevent => ("ontableevent", TableEvent),
     // User/browser-initiated `<dialog>` / `[popover]` closes (bridged by capability plugins).
     onclose => ("onclose", crate::CustomEvent),
+    // Assistive-technology direct numeric value update (`AccessKit` `SetNumericValue(f64)`).
+    onsetnumericvalue => ("onsetnumericvalue", crate::CustomEvent),
 }
 
 pub mod GlobalAttributes {

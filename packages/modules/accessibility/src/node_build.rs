@@ -5,15 +5,16 @@ use std::collections::HashMap;
 use std::hash::Hasher;
 
 use accesskit::{
-    Action, Affine, AutoComplete, Invalid, Live, Node, NodeId as AccessKitNodeId, Orientation,
-    Rect, Role, TextPosition, TextSelection, Toggled,
+    Action, Affine, AutoComplete, HasPopup, Invalid, Live, Node, NodeId as AccessKitNodeId,
+    Orientation, Rect, Role, TextPosition, TextSelection, Toggled,
 };
 use nve_abi::InteractionEvent;
 use nve_hash::Xxh64Hasher;
 use nve_store::{NodeId, NodeStore};
 use nve_tables::tables::{
-    node_clips_overflow, Accessibility, AriaAutoComplete, AriaLive, AriaOrientation, AriaRelations,
-    AriaTriState, DebugId, Image, InputKind, Interaction, Link, Scroll, ScrollAxes, TextInput,
+    node_clips_overflow, Accessibility, AriaAutoComplete, AriaHasPopup, AriaLive, AriaOrientation,
+    AriaRelations, AriaTriState, DebugId, Image, InputKind, Interaction, Link, Scroll, ScrollAxes,
+    TextInput,
 };
 
 use crate::action::byte_offset_to_char_index;
@@ -314,6 +315,17 @@ pub(crate) fn build_a11y_node(
                 node.set_auto_complete(AutoComplete::List);
                 h.write(&[17, 2]);
             }
+        }
+        if let Some(hp) = a11y.has_popup().and_then(|v| match v {
+            AriaHasPopup::None => None,
+            AriaHasPopup::True | AriaHasPopup::Menu => Some((HasPopup::Menu, 1u8)),
+            AriaHasPopup::Listbox => Some((HasPopup::Listbox, 2u8)),
+            AriaHasPopup::Tree => Some((HasPopup::Tree, 3u8)),
+            AriaHasPopup::Grid => Some((HasPopup::Grid, 4u8)),
+            AriaHasPopup::Dialog => Some((HasPopup::Dialog, 5u8)),
+        }) {
+            node.set_has_popup(hp.0);
+            h.write(&[39, hp.1]);
         }
         match a11y.checked().or_else(|| a11y.pressed()) {
             None => {}

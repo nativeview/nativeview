@@ -21,11 +21,11 @@ mod tests;
 pub use box_shadow::BoxShadow;
 pub use drag_drop::{DragAcceptMask, DragDrop, DragDropMut, DragDropRef, DropEffect};
 pub use interaction::{
-    Accessibility, AccessibilityMut, AccessibilityRef, AriaAutoComplete, AriaLive, AriaOrientation,
-    AriaRole, AriaTriState, CursorKind, DebugId, DebugIdMut, DebugIdRef, Interaction, InteractionMut,
-    InteractionRef, PointerCaptureMode, PointerEvents, NVE_STREAM_SLOT_ATTR,
-    NVE_STREAM_SLOT_ROLE_ATTR, NVE_SUSPENSE_ATTR, StreamBoundary, StreamBoundaryMut,
-    StreamBoundaryRef, StreamSlotRole,
+    Accessibility, AccessibilityMut, AccessibilityRef, AriaAutoComplete, AriaHasPopup, AriaLive,
+    AriaOrientation, AriaRole, AriaTriState, CursorKind, DebugId, DebugIdMut, DebugIdRef,
+    Interaction, InteractionMut, InteractionRef, PointerCaptureMode, PointerEvents,
+    NVE_STREAM_SLOT_ATTR, NVE_STREAM_SLOT_ROLE_ATTR, NVE_SUSPENSE_ATTR, StreamBoundary,
+    StreamBoundaryMut, StreamBoundaryRef, StreamSlotRole,
 };
 pub use layout::{
     AlignContent, AlignItems, AlignSelf, BoxSizing, Direction, Display, FlexDirection, FlexWrap,

@@ -17,6 +17,7 @@ use crate::id::{ArenaOffset, ByteLen, EventFlags, EventId, NodeId, SurfaceId, Ti
 use crate::table::{TableKey, Word};
 
 pub use buf::EventBatchBuf;
+pub use buf_builders::target_local_norm;
 pub use drag::{
     drag_event_forbids_payload_bytes, DragEventMeta, DragFileEntry, DragFileHandle,
     DragOutcomeFlags, DragPayload, DragSessionId, DragSourceKind, MAX_DRAG_FILES,

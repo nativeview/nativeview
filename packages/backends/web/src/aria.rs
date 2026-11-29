@@ -1,12 +1,26 @@
-//! Single canonical 21-field WAI-ARIA emitter shared identically by SSR
+//! Single canonical 22-field WAI-ARIA emitter shared identically by SSR
 //! ([`crate::table_system::write_core_ssr_attrs`]) and live `wasm32` DOM (`wasm_dom.rs`) so
 //! server-rendered markup and hydrated/live DOM attributes can never drift.
 
 use nve_abi::num::{write_f32, write_u64};
 use nve_store::{NodeId, NodeStore};
 use nve_tables::tables::{
-    Accessibility, AriaAutoComplete, AriaOrientation, AriaRelations, AriaTriState,
+    Accessibility, AriaAutoComplete, AriaHasPopup, AriaOrientation, AriaRelations, AriaTriState,
 };
+
+/// Canonical WAI-ARIA `aria-haspopup` attribute token.
+#[inline]
+pub const fn aria_haspopup_str(v: AriaHasPopup) -> &'static str {
+    match v {
+        AriaHasPopup::None => "false",
+        AriaHasPopup::True => "true",
+        AriaHasPopup::Menu => "menu",
+        AriaHasPopup::Listbox => "listbox",
+        AriaHasPopup::Tree => "tree",
+        AriaHasPopup::Grid => "grid",
+        AriaHasPopup::Dialog => "dialog",
+    }
+}
 
 #[inline]
 const fn aria_tristate_str(v: AriaTriState) -> &'static str {
@@ -34,14 +48,15 @@ const fn aria_autocomplete_str(v: AriaAutoComplete) -> &'static str {
     }
 }
 
-/// Exhaustive ordered list of every HTML attribute governed by the 21 fields of [`Accessibility`].
-pub const ALL_ACCESSIBILITY_ATTRS: [&str; 24] = [
+/// Exhaustive ordered list of every HTML attribute governed by the 22 fields of [`Accessibility`].
+pub const ALL_ACCESSIBILITY_ATTRS: [&str; 25] = [
     "role",
     "aria-level",
     "aria-modal",
     "aria-live",
     "aria-orientation",
     "aria-autocomplete",
+    "aria-haspopup",
     "aria-checked",
     "aria-selected",
     "aria-expanded",
@@ -62,7 +77,7 @@ pub const ALL_ACCESSIBILITY_ATTRS: [&str; 24] = [
     "aria-activedescendant",
 ];
 
-/// Visits every present WAI-ARIA attribute for `id`'s [`Accessibility`] row (all 21 fields,
+/// Visits every present WAI-ARIA attribute for `id`'s [`Accessibility`] row (all 22 fields,
 /// including all 4 [`AriaRelations`] ID-ref attributes) in canonical order.
 pub fn visit_accessibility_attrs(
     store: &NodeStore,
@@ -100,7 +115,11 @@ pub fn visit_accessibility_attrs(
     if let Some(ac) = a11y.autocomplete() {
         emit("aria-autocomplete", aria_autocomplete_str(ac));
     }
-    // 7. checked
+    // 7. has_popup
+    if let Some(hp) = a11y.has_popup() {
+        emit("aria-haspopup", aria_haspopup_str(hp));
+    }
+    // 8. checked
     if let Some(checked) = a11y.checked() {
         emit("aria-checked", aria_tristate_str(checked));
     }
@@ -183,7 +202,7 @@ pub fn visit_accessibility_attrs(
     }
 }
 
-/// Synchronizes all 24 WAI-ARIA attributes on a live `wasm32` DOM element, setting every active
+/// Synchronizes all 25 WAI-ARIA attributes on a live `wasm32` DOM element, setting every active
 /// attribute via [`visit_accessibility_attrs`] and removing any stale attributes.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn sync_accessibility_dom_attrs(

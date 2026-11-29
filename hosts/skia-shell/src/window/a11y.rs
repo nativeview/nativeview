@@ -396,12 +396,22 @@ impl<A: DesktopApp> DesktopSession<A> {
                 Ok(true)
             }
             A11yAction::SetNumericValue(val) => {
-                if is_disabled {
+                if is_disabled || !val.is_finite() {
                     return Ok(false);
                 }
-                let text = format!("{val}");
-                let mut events = EventBatchBuf::with_capacity(1, text.len());
-                events.push_text_change(self.surface_id, target, TimestampUs(now_us()), &text);
+                // Custom `setnumericvalue` (f64 LE payload, target-only): sliders own zero
+                // `TextInput` rows ([INV:slider-no-text-input]).
+                const NAME: &str = "setnumericvalue";
+                let bytes = val.to_le_bytes();
+                let mut events = EventBatchBuf::with_capacity(1, NAME.len() + bytes.len());
+                events.push_custom_with_flags(
+                    self.surface_id,
+                    target,
+                    TimestampUs(now_us()),
+                    NAME,
+                    &bytes,
+                    nve_abi::EventFlags::NO_BUBBLE,
+                );
                 self.dispatch_and_redraw(&events)?;
                 Ok(true)
             }

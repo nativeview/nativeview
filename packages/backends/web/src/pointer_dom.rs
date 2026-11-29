@@ -2,7 +2,7 @@
 //! (`data-nve-capture="primary"` -> `setPointerCapture`), and W3C `pointerover`/`pointerout` ->
 //! non-bubbling `PointerLeave` (bottom-up) / `PointerEnter` (top-down) synthesis.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use nve_abi::{
@@ -18,6 +18,86 @@ use crate::events::{
     target_to_element, DomListenerGuard,
 };
 use crate::events_dom::EventSinks;
+
+/// Active declarative pointer capture with cached capture-owner bounding rect.
+///
+/// The rect is measured once on `pointerdown` so 120 Hz `pointermove` triggers 0 layout reflows,
+/// while capture-phase `window` `scroll` and `resize` guards lazily clear the cache so mid-drag
+/// scrolling or resizing re-measures cleanly on the next pointer sample and detaches on drop.
+type CachedClientRect = (f32, f32, f32, f32);
+
+pub(crate) struct ActivePointerCapture {
+    pub(crate) pointer_id: i32,
+    pub(crate) node_id: NodeId,
+    pub(crate) element: web_sys::Element,
+    rect: Rc<Cell<Option<CachedClientRect>>>,
+    _invalidation_guards: Vec<DomListenerGuard>,
+}
+
+impl ActivePointerCapture {
+    fn new(pointer_id: i32, node_id: NodeId, element: web_sys::Element) -> Self {
+        let r = element.get_bounding_client_rect();
+        let initial = (r.left() as f32, r.top() as f32, r.width() as f32, r.height() as f32);
+        let rect = Rc::new(Cell::new(Some(initial)));
+        let mut guards = Vec::new();
+        if let Some(win) = web_sys::window() {
+            let win_target: web_sys::EventTarget = win.into();
+            for event_name in ["scroll", "resize"] {
+                let cell = Rc::clone(&rect);
+                let cb = Closure::<dyn Fn(web_sys::Event)>::new(move |_: web_sys::Event| {
+                    cell.set(None);
+                });
+                guards.push(DomListenerGuard::attach(
+                    win_target.clone(),
+                    event_name,
+                    true,
+                    cb,
+                ));
+            }
+        }
+        Self {
+            pointer_id,
+            node_id,
+            element,
+            rect,
+            _invalidation_guards: guards,
+        }
+    }
+
+    fn norm_for(&self, x: f32, y: f32) -> Option<(f32, f32)> {
+        let (l, t, w, h) = match self.rect.get() {
+            Some(cached) => cached,
+            None => {
+                let r = self.element.get_bounding_client_rect();
+                let fresh =
+                    (r.left() as f32, r.top() as f32, r.width() as f32, r.height() as f32);
+                self.rect.set(Some(fresh));
+                fresh
+            }
+        };
+        nve_abi::target_local_norm(l, t, w, h, x, y)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_pointer_event(
+    sinks: &EventSinks,
+    target_id: NodeId,
+    kind: InteractionEvent,
+    pe: &web_sys::PointerEvent,
+    btn: u8,
+    btns: u16,
+    extra: EventFlags,
+    norm: Option<(f32, f32)>,
+) {
+    let (x, y) = (pe.client_x() as f32, pe.client_y() as f32);
+    let pid = pe.pointer_id().max(0) as u32;
+    let ptype = pointer_type_code(pe);
+    let flags = pointer_flags(pe, btn, extra);
+    sinks.emit(|q, sid, ts| {
+        q.push_pointer_ex_norm(sid, target_id, ts, kind, x, y, pid, btns, ptype, flags, norm);
+    });
+}
 
 #[inline]
 fn pointer_type_code(pe: &web_sys::PointerEvent) -> u8 {
@@ -62,7 +142,7 @@ fn is_dom_disabled(el: &web_sys::Element) -> bool {
 pub(crate) fn attach_pointer_core(
     root: &web_sys::Element,
     sinks: &EventSinks,
-    active_capture: &Rc<RefCell<Option<(i32, NodeId)>>>,
+    active_capture: &Rc<RefCell<Option<ActivePointerCapture>>>,
 ) -> [DomListenerGuard; 4] {
     [
         attach_pointerdown(root, sinks, active_capture),
@@ -77,7 +157,7 @@ pub(crate) fn attach_pointer_core(
 pub(crate) fn attach_pointer_move(
     root: &web_sys::Element,
     sinks: &EventSinks,
-    active_capture: &Rc<RefCell<Option<(i32, NodeId)>>>,
+    active_capture: &Rc<RefCell<Option<ActivePointerCapture>>>,
 ) -> DomListenerGuard {
     attach_pointermove(root, sinks, active_capture)
 }
@@ -98,7 +178,7 @@ pub(crate) fn attach_pointer_hover(
 fn attach_pointerdown(
     root: &web_sys::Element,
     sinks: &EventSinks,
-    active_capture: &Rc<RefCell<Option<(i32, NodeId)>>>,
+    active_capture: &Rc<RefCell<Option<ActivePointerCapture>>>,
 ) -> DomListenerGuard {
     let r = root.clone();
     let sinks = sinks.clone();
@@ -107,8 +187,9 @@ fn attach_pointerdown(
         let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
         let existing_cap = capture
             .borrow()
-            .filter(|&(pid, _)| pid == pe.pointer_id())
-            .map(|(_, id)| id);
+            .as_ref()
+            .filter(|c| c.pointer_id == pe.pointer_id())
+            .map(|c| c.node_id);
         let chain = target_to_element(ev.target())
             .map(|el| collect_ancestors(&el, &r))
             .unwrap_or_default();
@@ -132,7 +213,8 @@ fn attach_pointerdown(
             if let Some(idx) = cap_idx {
                 let (cap_id, cap_el) = &chain[idx];
                 if cap_el.set_pointer_capture(pe.pointer_id()).is_ok() {
-                    *capture.borrow_mut() = Some((pe.pointer_id(), *cap_id));
+                    *capture.borrow_mut() =
+                        Some(ActivePointerCapture::new(pe.pointer_id(), *cap_id, cap_el.clone()));
                     captured = true;
                 }
             }
@@ -148,44 +230,45 @@ fn attach_pointerdown(
         ) else {
             return;
         };
-        let (x, y) = (pe.client_x() as f32, pe.client_y() as f32);
-        let pid = pe.pointer_id().max(0) as u32;
-        let btn = pe.button().clamp(0, 7) as u8;
-        let btns = pe.buttons();
-        let ptype = pointer_type_code(pe);
-        let flags = pointer_flags(pe, btn, extra);
-        sinks.emit(|q, sid, ts| {
-            q.push_pointer_ex(
-                sid,
-                target_id,
-                ts,
-                InteractionEvent::PointerDown,
-                x,
-                y,
-                pid,
-                btns,
-                ptype,
-                flags,
-            );
-        });
+        let norm = if extra.contains(EventFlags::CAPTURE) {
+            capture
+                .borrow()
+                .as_ref()
+                .filter(|c| c.pointer_id == pe.pointer_id())
+                .and_then(|c| c.norm_for(pe.client_x() as f32, pe.client_y() as f32))
+        } else {
+            None
+        };
+        emit_pointer_event(
+            &sinks,
+            target_id,
+            InteractionEvent::PointerDown,
+            pe,
+            pe.button().clamp(0, 7) as u8,
+            pe.buttons(),
+            extra,
+            norm,
+        );
     })
 }
 
 fn attach_pointermove(
     root: &web_sys::Element,
     sinks: &EventSinks,
-    active_capture: &Rc<RefCell<Option<(i32, NodeId)>>>,
+    active_capture: &Rc<RefCell<Option<ActivePointerCapture>>>,
 ) -> DomListenerGuard {
     let r = root.clone();
     let sinks = sinks.clone();
     let capture = Rc::clone(active_capture);
     on_root(root, "pointermove", move |ev| {
         let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
-        let cap_target = capture
+        let (x, y) = (pe.client_x() as f32, pe.client_y() as f32);
+        let cap_info = capture
             .borrow()
-            .filter(|&(pid, _)| pid == pe.pointer_id())
-            .map(|(_, id)| id);
-        let (target_id, extra) = if let Some(cap_id) = cap_target {
+            .as_ref()
+            .filter(|c| c.pointer_id == pe.pointer_id())
+            .map(|c| (c.node_id, c.norm_for(x, y)));
+        let (target_id, extra, norm) = if let Some((cap_id, norm)) = cap_info {
             if !sinks
                 .state
                 .borrow()
@@ -193,7 +276,7 @@ fn attach_pointermove(
             {
                 return;
             }
-            (cap_id, EventFlags::CAPTURE | EventFlags::NO_BUBBLE)
+            (cap_id, EventFlags::CAPTURE | EventFlags::NO_BUBBLE, norm)
         } else {
             if !sinks
                 .state
@@ -214,58 +297,50 @@ fn attach_pointermove(
             if !listens {
                 return;
             }
-            (leaf_id, EventFlags::EMPTY)
+            (leaf_id, EventFlags::EMPTY, None)
         };
-        let (x, y) = (pe.client_x() as f32, pe.client_y() as f32);
-        let pid = pe.pointer_id().max(0) as u32;
-        let btn = pe.button().clamp(0, 7) as u8;
-        let btns = pe.buttons();
-        let ptype = pointer_type_code(pe);
-        let flags = pointer_flags(pe, btn, extra);
-        sinks.emit(|q, sid, ts| {
-            q.push_pointer_ex(
-                sid,
-                target_id,
-                ts,
-                InteractionEvent::PointerMove,
-                x,
-                y,
-                pid,
-                btns,
-                ptype,
-                flags,
-            );
-        });
+        emit_pointer_event(
+            &sinks,
+            target_id,
+            InteractionEvent::PointerMove,
+            pe,
+            pe.button().clamp(0, 7) as u8,
+            pe.buttons(),
+            extra,
+            norm,
+        );
     })
 }
 
 fn attach_pointerup(
     root: &web_sys::Element,
     sinks: &EventSinks,
-    active_capture: &Rc<RefCell<Option<(i32, NodeId)>>>,
+    active_capture: &Rc<RefCell<Option<ActivePointerCapture>>>,
 ) -> DomListenerGuard {
     let r = root.clone();
     let sinks = sinks.clone();
     let capture = Rc::clone(active_capture);
     on_root(root, "pointerup", move |ev| {
         let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
+        let (x, y) = (pe.client_x() as f32, pe.client_y() as f32);
         let release_primary = pe.button() == 0 || pe.buttons() == 0;
-        let cap_target = {
+        let cap_info = {
             let mut slot = capture.borrow_mut();
-            if slot.is_some_and(|(pid, _)| pid == pe.pointer_id()) {
+            if slot.as_ref().is_some_and(|c| c.pointer_id == pe.pointer_id()) {
                 if release_primary {
-                    slot.take().map(|(_, id)| id)
+                    slot.take().map(|c| {
+                        let norm = c.norm_for(x, y);
+                        let _ = c.element.release_pointer_capture(pe.pointer_id());
+                        (c.node_id, norm)
+                    })
                 } else {
-                    slot.map(|(_, id)| id)
+                    slot.as_ref().map(|c| (c.node_id, c.norm_for(x, y)))
                 }
             } else {
                 None
             }
         };
-        let (target_id, extra) = if let Some(cap_id) = cap_target {
-            if release_primary && let Some(el) = target_to_element(ev.target()) {
-                let _ = el.release_pointer_capture(pe.pointer_id());
-            }
+        let (target_id, extra, norm) = if let Some((cap_id, norm)) = cap_info {
             if !sinks
                 .state
                 .borrow()
@@ -273,7 +348,7 @@ fn attach_pointerup(
             {
                 return;
             }
-            (cap_id, EventFlags::CAPTURE | EventFlags::NO_BUBBLE)
+            (cap_id, EventFlags::CAPTURE | EventFlags::NO_BUBBLE, norm)
         } else {
             let Some(el) = target_to_element(ev.target()) else { return };
             let chain = collect_ancestors(&el, &r);
@@ -286,35 +361,25 @@ fn attach_pointerup(
             if !listens {
                 return;
             }
-            (leaf_id, EventFlags::EMPTY)
+            (leaf_id, EventFlags::EMPTY, None)
         };
-        let (x, y) = (pe.client_x() as f32, pe.client_y() as f32);
-        let pid = pe.pointer_id().max(0) as u32;
-        let btn = pe.button().clamp(0, 7) as u8;
-        let btns = pe.buttons();
-        let ptype = pointer_type_code(pe);
-        let flags = pointer_flags(pe, btn, extra);
-        sinks.emit(|q, sid, ts| {
-            q.push_pointer_ex(
-                sid,
-                target_id,
-                ts,
-                InteractionEvent::PointerUp,
-                x,
-                y,
-                pid,
-                btns,
-                ptype,
-                flags,
-            );
-        });
+        emit_pointer_event(
+            &sinks,
+            target_id,
+            InteractionEvent::PointerUp,
+            pe,
+            pe.button().clamp(0, 7) as u8,
+            pe.buttons(),
+            extra,
+            norm,
+        );
     })
 }
 
 fn attach_pointercancel(
     root: &web_sys::Element,
     sinks: &EventSinks,
-    active_capture: &Rc<RefCell<Option<(i32, NodeId)>>>,
+    active_capture: &Rc<RefCell<Option<ActivePointerCapture>>>,
 ) -> DomListenerGuard {
     let r = root.clone();
     let sinks = sinks.clone();
@@ -323,8 +388,8 @@ fn attach_pointercancel(
         let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
         let cap_target = {
             let mut slot = capture.borrow_mut();
-            if slot.is_some_and(|(pid, _)| pid == pe.pointer_id()) {
-                slot.take().map(|(_, id)| id)
+            if slot.as_ref().is_some_and(|c| c.pointer_id == pe.pointer_id()) {
+                slot.take().map(|c| c.node_id)
             } else {
                 None
             }
@@ -376,7 +441,7 @@ fn attach_pointercancel(
 fn attach_lostpointercapture(
     root: &web_sys::Element,
     sinks: &EventSinks,
-    active_capture: &Rc<RefCell<Option<(i32, NodeId)>>>,
+    active_capture: &Rc<RefCell<Option<ActivePointerCapture>>>,
 ) -> DomListenerGuard {
     let sinks = sinks.clone();
     let capture = Rc::clone(active_capture);
@@ -384,8 +449,8 @@ fn attach_lostpointercapture(
         let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
         let cap_id = {
             let mut slot = capture.borrow_mut();
-            if slot.is_some_and(|(pid, _)| pid == pe.pointer_id()) {
-                slot.take().map(|(_, id)| id)
+            if slot.as_ref().is_some_and(|c| c.pointer_id == pe.pointer_id()) {
+                slot.take().map(|c| c.node_id)
             } else {
                 None
             }

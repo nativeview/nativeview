@@ -8,9 +8,8 @@ use dioxus_core::{AttributeValue, ElementId};
 use nve_tables::input_hints::{AutofillHint, InputMode};
 use nve_tables::media::MediaQuery;
 use nve_tables::tables::{
-    Accessibility, AriaAutoComplete, AriaLive, AriaOrientation, AriaRelations, AriaRole,
-    AriaTriState, Image, ImageFit, ImageSrc, InputKind, Interaction, Link, LinkRel, LinkTarget,
-    Responsive, Scroll, TextInput, Typography, UserSelect, Visual,
+    Image, ImageFit, ImageSrc, InputKind, Interaction, Link, LinkRel, LinkTarget, Responsive,
+    Scroll, TextInput, Typography, UserSelect, Visual,
 };
 use nve_store::NodeId;
 
@@ -137,10 +136,6 @@ impl StoreMutationTx<'_, '_> {
                 let len = (v >= 0).then(|| v.min(i64::from(u16::MAX)) as u16);
                 self.tx.edit::<TextInput>(node).max_length(len);
             }
-            "aria-level" | "ariaLevel" | "aria_level" => {
-                let lvl = (v > 0).then(|| v.min(i64::from(u8::MAX)) as u8);
-                self.tx.edit::<Accessibility>(node).level(lvl);
-            }
             "requestedScrollSeq" | "requested-scroll-seq" | "requested_scroll_seq" => {
                 let seq = if v >= 0 {
                     v.min(i64::from(u32::MAX)) as u32
@@ -149,61 +144,22 @@ impl StoreMutationTx<'_, '_> {
                 };
                 self.tx.edit::<Scroll>(node).requested_scroll_seq(seq);
             }
+            _ if self.apply_aria_int_attr(node, name, v) => {}
             _ => self.apply_numeric_attr(node, name, v as f64),
         }
     }
 
     #[inline]
     fn apply_bool_attr(&mut self, node: NodeId, name: &str, b: bool) {
+        if self.apply_aria_bool_attr(node, name, b) {
+            return;
+        }
         match name {
             "disabled" | "ariaDisabled" | "aria-disabled" | "aria_disabled" => {
                 self.tx.edit::<Interaction>(node).disabled(b);
             }
             "autofocus" | "autoFocus" | "auto_focus" => {
                 self.tx.edit::<Interaction>(node).autofocus(b);
-            }
-            "ariaChecked" | "aria-checked" | "aria_checked" => {
-                self.tx.edit::<Accessibility>(node).checked(Some(if b {
-                    AriaTriState::True
-                } else {
-                    AriaTriState::False
-                }));
-            }
-            "ariaSelected" | "aria-selected" | "aria_selected" => {
-                self.tx.edit::<Accessibility>(node).selected(Some(if b {
-                    AriaTriState::True
-                } else {
-                    AriaTriState::False
-                }));
-            }
-            "ariaExpanded" | "aria-expanded" | "aria_expanded" => {
-                self.tx.edit::<Accessibility>(node).expanded(Some(if b {
-                    AriaTriState::True
-                } else {
-                    AriaTriState::False
-                }));
-            }
-            "ariaPressed" | "aria-pressed" | "aria_pressed" => {
-                self.tx.edit::<Accessibility>(node).pressed(Some(if b {
-                    AriaTriState::True
-                } else {
-                    AriaTriState::False
-                }));
-            }
-            "ariaHidden" | "aria-hidden" | "aria_hidden" => {
-                self.tx.edit::<Accessibility>(node).hidden(b);
-            }
-            "ariaBusy" | "aria-busy" | "aria_busy" => {
-                self.tx.edit::<Accessibility>(node).busy(b);
-            }
-            "ariaModal" | "aria-modal" | "aria_modal" => {
-                self.tx.edit::<Accessibility>(node).modal(b);
-            }
-            "ariaInvalid" | "aria-invalid" | "aria_invalid" => {
-                self.tx.edit::<Accessibility>(node).invalid(b);
-            }
-            "ariaMultiSelectable" | "aria-multiselectable" | "aria_multiselectable" => {
-                self.tx.edit::<Accessibility>(node).multiselectable(b);
             }
             "multiline" => {
                 self.tx.edit::<TextInput>(node).multiline(b);
@@ -227,6 +183,7 @@ impl StoreMutationTx<'_, '_> {
         if self.apply_identity_attr(node, name, Some(value))
             || self.apply_drag_str_attr(node, name, value)
             || self.apply_scroll_str_attr(node, name, value)
+            || self.apply_aria_str_attr(node, name, value)
         {
             return;
         }
@@ -320,90 +277,9 @@ impl StoreMutationTx<'_, '_> {
                         .tab_index(Some(i.clamp(i16::MIN as i64, i16::MAX as i64) as i16));
                 }
             }
-            "accessibilityLabel" | "aria-label" | "ariaLabel" => {
-                self.tx.edit::<Accessibility>(node).label(value);
-            }
-            "accessibilityHint" => {
-                self.tx.edit::<Accessibility>(node).hint(value);
-            }
-            "accessibilityRole" | "role" => {
-                let role = AriaRole::parse(value);
-                self.tx.edit::<Accessibility>(node).role(role);
-            }
-            "aria-level" | "ariaLevel" | "aria_level" => {
-                if let Ok(lvl) = value.trim().parse::<u8>() {
-                    self.tx
-                        .edit::<Accessibility>(node)
-                        .level((lvl > 0).then_some(lvl));
-                }
-            }
-            "ariaChecked" | "aria-checked" | "aria_checked" => {
-                self.tx
-                    .edit::<Accessibility>(node)
-                    .checked(parse_tri_state(value));
-            }
-            "ariaSelected" | "aria-selected" | "aria_selected" => {
-                self.tx
-                    .edit::<Accessibility>(node)
-                    .selected(parse_tri_state(value));
-            }
-            "ariaExpanded" | "aria-expanded" | "aria_expanded" => {
-                self.tx
-                    .edit::<Accessibility>(node)
-                    .expanded(parse_tri_state(value));
-            }
-            "ariaPressed" | "aria-pressed" | "aria_pressed" => {
-                self.tx
-                    .edit::<Accessibility>(node)
-                    .pressed(parse_tri_state(value));
-            }
-            "ariaValueText" | "aria-valuetext" | "aria_valuetext" => {
-                self.tx.edit::<Accessibility>(node).value_text(value);
-            }
-            "ariaLive" | "aria-live" | "aria_live" => {
-                let live = match value.trim() {
-                    "polite" => Some(AriaLive::Polite),
-                    "assertive" => Some(AriaLive::Assertive),
-                    "off" => Some(AriaLive::Off),
-                    _ => None,
-                };
-                self.tx.edit::<Accessibility>(node).live(live);
-            }
-            "ariaOrientation" | "aria-orientation" | "aria_orientation" => {
-                let orient = match value.trim() {
-                    "horizontal" => Some(AriaOrientation::Horizontal),
-                    "vertical" => Some(AriaOrientation::Vertical),
-                    _ => None,
-                };
-                self.tx.edit::<Accessibility>(node).orientation(orient);
-            }
-            "ariaAutoComplete" | "aria-autocomplete" | "aria_autocomplete" => {
-                let ac = match value.trim() {
-                    "inline" => Some(AriaAutoComplete::Inline),
-                    "list" | "both" => Some(AriaAutoComplete::List),
-                    "none" => Some(AriaAutoComplete::None),
-                    _ => None,
-                };
-                self.tx.edit::<Accessibility>(node).autocomplete(ac);
-            }
-            "ariaControls" | "aria-controls" | "aria_controls" | "ariaLabelledBy"
-            | "aria-labelledby" | "aria_labelledby" | "ariaDescribedBy" | "aria-describedby"
-            | "aria_describedby" | "ariaActiveDescendant" | "aria-activedescendant"
-            | "aria_activedescendant" => self.set_aria_relation(node, name, value),
-            "ariaModal" | "aria-modal" | "aria_modal" | "ariaInvalid" | "aria-invalid"
-            | "aria_invalid" | "ariaDisabled" | "aria-disabled" | "aria_disabled"
-            | "ariaMultiSelectable" | "aria-multiselectable" | "aria_multiselectable"
-            | "ariaHidden" | "aria-hidden" | "aria_hidden" | "ariaBusy" | "aria-busy"
-            | "aria_busy" => {
+            "ariaDisabled" | "aria-disabled" | "aria_disabled" => {
                 let b = matches!(value.trim(), "true" | "1");
                 self.apply_bool_attr(node, name, b);
-            }
-            "ariaValueNow" | "aria-valuenow" | "aria_valuenow" | "ariaValueMin"
-            | "aria-valuemin" | "aria_valuemin" | "ariaValueMax" | "aria-valuemax"
-            | "aria_valuemax" => {
-                if let Ok(v) = value.trim().parse::<f64>() {
-                    let _ = apply_numeric_attr_untracked(self.tx, node, name, v);
-                }
             }
             _ => {}
         }
@@ -433,6 +309,7 @@ impl StoreMutationTx<'_, '_> {
         if self.apply_identity_attr(node, name, None)
             || self.clear_drag_attr(node, name)
             || self.clear_scroll_attr(node, name)
+            || self.clear_aria_attr(node, name)
         {
             return;
         }
@@ -503,34 +380,6 @@ impl StoreMutationTx<'_, '_> {
             "tabIndex" | "tab-index" | "tab_index" if self.tx.store().has::<Interaction>(node) => {
                 self.tx.edit::<Interaction>(node).tab_index(None);
             }
-            "accessibilityLabel" | "aria-label" | "ariaLabel"
-                if self.tx.store().has::<Accessibility>(node) =>
-            {
-                self.tx.edit::<Accessibility>(node).label("");
-            }
-            "accessibilityRole" | "role" if self.tx.store().has::<Accessibility>(node) => {
-                self.tx.edit::<Accessibility>(node).role(None);
-            }
-            "ariaChecked" | "aria-checked" | "aria_checked"
-                if self.tx.store().has::<Accessibility>(node) =>
-            {
-                self.tx.edit::<Accessibility>(node).checked(None);
-            }
-            "ariaSelected" | "aria-selected" | "aria_selected"
-                if self.tx.store().has::<Accessibility>(node) =>
-            {
-                self.tx.edit::<Accessibility>(node).selected(None);
-            }
-            "ariaExpanded" | "aria-expanded" | "aria_expanded"
-                if self.tx.store().has::<Accessibility>(node) =>
-            {
-                self.tx.edit::<Accessibility>(node).expanded(None);
-            }
-            "ariaModal" | "aria-modal" | "aria_modal"
-                if self.tx.store().has::<Accessibility>(node) =>
-            {
-                self.tx.edit::<Accessibility>(node).modal(false);
-            }
             "requestedScrollX" | "requested-scroll-x" | "requested_scroll_x"
                 if self.tx.store().has::<Scroll>(node) =>
             {
@@ -546,89 +395,8 @@ impl StoreMutationTx<'_, '_> {
             {
                 self.tx.edit::<Scroll>(node).requested_scroll_seq(0);
             }
-            "ariaPressed" | "aria-pressed" | "aria_pressed"
-                if self.tx.store().has::<Accessibility>(node) =>
-            {
-                self.tx.edit::<Accessibility>(node).pressed(None);
-            }
-            "ariaHidden" | "aria-hidden" | "aria_hidden"
-                if self.tx.store().has::<Accessibility>(node) =>
-            {
-                self.tx.edit::<Accessibility>(node).hidden(false);
-            }
-            "ariaBusy" | "aria-busy" | "aria_busy"
-                if self.tx.store().has::<Accessibility>(node) =>
-            {
-                self.tx.edit::<Accessibility>(node).busy(false);
-            }
-            "ariaValueText" | "aria-valuetext" | "aria_valuetext"
-                if self.tx.store().has::<Accessibility>(node) =>
-            {
-                self.tx.edit::<Accessibility>(node).value_text("");
-            }
-            "aria-level" | "ariaLevel" | "aria_level"
-                if self.tx.store().has::<Accessibility>(node) =>
-            {
-                self.tx.edit::<Accessibility>(node).level(None);
-            }
-            "ariaInvalid" | "aria-invalid" | "aria_invalid"
-                if self.tx.store().has::<Accessibility>(node) =>
-            {
-                self.tx.edit::<Accessibility>(node).invalid(false);
-            }
-            "ariaControls" | "aria-controls" | "aria_controls" | "ariaLabelledBy"
-            | "aria-labelledby" | "aria_labelledby" | "ariaDescribedBy" | "aria-describedby"
-            | "aria_describedby" | "ariaActiveDescendant" | "aria-activedescendant"
-            | "aria_activedescendant"
-                if self.tx.store().has::<Accessibility>(node) =>
-            {
-                self.set_aria_relation(node, name, "");
-            }
             _ => {}
         }
-    }
-
-    fn set_aria_relation(&mut self, node: NodeId, name: &str, value: &str) {
-        if value.is_empty() && !self.tx.store().has::<Accessibility>(node) {
-            return;
-        }
-        let mut rel = self
-            .tx
-            .store()
-            .try_row::<Accessibility>(node)
-            .and_then(|a| {
-                let r = a.relations();
-                (!r.is_none())
-                    .then(|| self.tx.store().resource::<AriaRelations>(r).map(|v| v.to_owned()))
-                    .flatten()
-            })
-            .unwrap_or_default();
-        match name {
-            "ariaControls" | "aria-controls" | "aria_controls" => rel.controls = value.to_owned(),
-            "ariaLabelledBy" | "aria-labelledby" | "aria_labelledby" => {
-                rel.labelled_by = value.to_owned();
-            }
-            "ariaDescribedBy" | "aria-describedby" | "aria_describedby" => {
-                rel.described_by = value.to_owned();
-            }
-            _ => rel.active_descendant = value.to_owned(),
-        }
-        let next = (!rel.controls.is_empty()
-            || !rel.labelled_by.is_empty()
-            || !rel.described_by.is_empty()
-            || !rel.active_descendant.is_empty())
-            .then_some(rel);
-        self.tx.edit::<Accessibility>(node).relations(next);
-    }
-}
-
-#[inline]
-fn parse_tri_state(s: &str) -> Option<AriaTriState> {
-    match s.trim() {
-        "true" => Some(AriaTriState::True),
-        "false" => Some(AriaTriState::False),
-        "mixed" => Some(AriaTriState::Mixed),
-        _ => None,
     }
 }
 

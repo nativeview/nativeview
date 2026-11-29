@@ -4,7 +4,8 @@ use nve_backend_web::events::{
     should_intercept_anchor_click, WebEventState,
 };
 use nve_backend_web::key_events::{
-    should_prevent_default_widget_key, ArrowAxes, WebKeyDisposition,
+    should_prevent_default_escape_for_popup, should_prevent_default_widget_key, ArrowAxes,
+    WebKeyDisposition,
 };
 use nve_store::{ChangeSet, NodeId, NodeStore};
 use nve_tables::tables::{register_core_tables, ShortcutBindings, Shortcuts};
@@ -233,6 +234,12 @@ fn widget_prevent_default_guards_scroll_and_never_breaks_native_button_or_browse
         WebKeyDisposition::PreventDefaultContinue,
         WebKeyDisposition::PassThrough
     );
+
+    // 8. Nested popup Escape layering prevents Chromium CloseWatcher from closing enclosing <dialog>.
+    assert!(should_prevent_default_escape_for_popup("Escape", none, true));
+    assert!(!should_prevent_default_escape_for_popup("Escape", none, false));
+    assert!(!should_prevent_default_escape_for_popup("Escape", cmd, true));
+    assert!(!should_prevent_default_escape_for_popup("Enter", none, true));
 }
 
 #[test]
