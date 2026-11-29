@@ -15,11 +15,26 @@ use crate::MAX_TREE_DEPTH;
 
 use super::responsive::container_env_hash;
 
+/// Occupancy tag of a [`GenSlots`] slot: `EMPTY`, or the writing node's generation + 1 (node
+/// generations start at 0, so the generation alone cannot double as the empty marker).
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct SlotTag(u16);
+
+impl SlotTag {
+    const EMPTY: Self = Self(0);
+
+    #[inline(always)]
+    fn of(id: NodeId) -> Self {
+        Self(u16::from(id.generation()) + 1)
+    }
+}
+
 /// Dense per-node values stamped with the node generation that wrote them, so a recycled slot
-/// never reads a removed node's value.
+/// never reads a removed node's value and an unset slot never reads as a value.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct GenSlots<T: Copy + Default> {
-    slots: Vec<(u8, T)>,
+    slots: Vec<(SlotTag, T)>,
 }
 
 impl<T: Copy + Default> GenSlots<T> {
@@ -27,29 +42,29 @@ impl<T: Copy + Default> GenSlots<T> {
     pub(crate) fn get(&self, id: NodeId) -> Option<T> {
         self.slots
             .get(id.index())
-            .filter(|(g, _)| *g == id.generation())
+            .filter(|(tag, _)| *tag == SlotTag::of(id))
             .map(|&(_, v)| v)
     }
 
     #[inline]
     pub(super) fn set(&mut self, id: NodeId, value: T) {
         if let Some(slot) = self.slots.get_mut(id.index()) {
-            *slot = (id.generation(), value);
+            *slot = (SlotTag::of(id), value);
         }
     }
 
-    /// Forgets the value at `id`'s slot regardless of generation.
+    /// Forgets the value at slot `index` regardless of generation.
     #[inline]
     pub(super) fn clear_slot(&mut self, index: usize) {
         if let Some(slot) = self.slots.get_mut(index) {
-            *slot = (0, T::default());
+            *slot = (SlotTag::EMPTY, T::default());
         }
     }
 
     #[inline]
     pub(super) fn ensure_len(&mut self, cap: usize) {
         if self.slots.len() < cap {
-            self.slots.resize(cap, (0, T::default()));
+            self.slots.resize(cap, (SlotTag::EMPTY, T::default()));
         }
     }
 
@@ -60,12 +75,40 @@ impl<T: Copy + Default> GenSlots<T> {
 
     #[inline]
     pub(super) fn reset_all(&mut self) {
-        self.slots.fill((0, T::default()));
+        self.slots.fill((SlotTag::EMPTY, T::default()));
     }
 
     #[inline]
     pub(super) fn release(&mut self) {
         self.slots.clear();
+    }
+}
+
+#[cfg(test)]
+mod gen_slots_tests {
+    use super::GenSlots;
+    use nve_store::NodeStore;
+
+    #[test]
+    fn unset_and_cleared_slots_never_read_as_generation_zero_values() {
+        let mut store = NodeStore::new();
+        let id = {
+            let mut tx = store.tx();
+            let id = tx.create();
+            tx.commit_into(&mut nve_store::ChangeSet::default());
+            id
+        };
+        assert_eq!(id.generation(), 0, "fresh nodes start at generation 0");
+        let mut slots = GenSlots::<u32>::default();
+        slots.ensure_len(store.capacity());
+        assert_eq!(slots.get(id), None, "unset slot");
+        slots.set(id, 7);
+        assert_eq!(slots.get(id), Some(7));
+        slots.clear_slot(id.index());
+        assert_eq!(slots.get(id), None, "cleared slot");
+        slots.set(id, 9);
+        slots.reset_all();
+        assert_eq!(slots.get(id), None, "reset slot");
     }
 }
 

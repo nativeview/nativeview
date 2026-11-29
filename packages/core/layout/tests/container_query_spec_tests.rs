@@ -155,3 +155,66 @@ fn out_of_flow_typography_tracks_outer_container_through_fixed_inner_container()
     assert!(h.relayout(vp(1000.0)));
     assert_eq!(h.rect(text).height, wide);
 }
+
+/// Container > plain wrapper > `leaf` (positioned `position`, optionally an open top-layer
+/// overlay). The wrapper is a fresh generation-0 node that must never read as a container.
+fn container_wrapper_leaf(h: &mut Harness, position: Position, overlay: bool) -> NodeId {
+    use nve_tables::tables::{Overlay, OverlayFlags, OverlayLayer};
+    h.commit(|tx| {
+        let c = container(tx, ContainerType::InlineSize, Length::points(300.0));
+        let wrapper = tx.create();
+        tx.edit::<Layout>(wrapper).width(Length::points(280.0));
+        let leaf = querying_leaf(tx, &[(ContainerQuery::max_width(479), 77.0)]);
+        tx.edit::<Layout>(leaf).position(position);
+        if overlay {
+            tx.edit::<Overlay>(leaf)
+                .layer(OverlayLayer::Popover)
+                .options(OverlayFlags::OPEN);
+        }
+        tx.set_children(wrapper, &[leaf]);
+        tx.set_children(c, &[wrapper]);
+        tx.set_children(NodeId::ROOT, &[c]);
+        leaf
+    })
+}
+
+#[test]
+fn out_of_flow_and_hoisted_boxes_query_through_plain_wrappers() {
+    for (position, overlay) in [
+        (Position::Absolute, false),
+        (Position::Fixed, false),
+        (Position::Static, true),
+    ] {
+        let mut h = Harness::default();
+        let leaf = container_wrapper_leaf(&mut h, position, overlay);
+        assert_eq!(
+            h.layout.resolved_container_env(leaf),
+            ContainerEnv::inline_size(300.0),
+            "{position:?} overlay={overlay}"
+        );
+        assert_eq!(h.width(leaf), 77.0, "{position:?} overlay={overlay}");
+    }
+}
+
+#[test]
+fn typography_ancestor_below_a_plain_wrapper_measures_and_paints_its_container_rule() {
+    let mut h = Harness::default();
+    let text = h.commit(|tx| {
+        let c = container(tx, ContainerType::InlineSize, Length::points(600.0));
+        let wrapper = tx.create();
+        let section = tx.create();
+        tx.edit::<Responsive>(section).container_rules(Some(ContainerRules::new(vec![
+            ContainerRule::new(ContainerQuery::min_width(480), RowPatch::new().font_size(30.0)),
+        ])));
+        let text = tx.create();
+        tx.edit::<TextContent>(text).text("through a wrapper");
+        tx.set_children(section, &[text]);
+        tx.set_children(wrapper, &[section]);
+        tx.set_children(c, &[wrapper]);
+        tx.set_children(NodeId::ROOT, &[c]);
+        text
+    });
+    // Measured (scratch compile) and committed (painted) runs agree on the container rule.
+    assert_eq!(h.layout.paragraphs().paragraph_runs_slice(text)[0].font_size, 30.0);
+    assert!(h.rect(text).height >= 30.0, "measured at 30px: {:?}", h.rect(text));
+}

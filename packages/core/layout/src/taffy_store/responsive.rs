@@ -334,6 +334,20 @@ impl RespMemoSlot {
     }
 }
 
+/// Returns `true` if one of `id`'s `@media` or `@container` rules patches `Layout::position`.
+pub(super) fn rules_patch_position(store: &NodeStore, id: NodeId) -> bool {
+    let Some(resp) = store.try_row::<Responsive>(id) else {
+        return false;
+    };
+    let patches = |pv: RowPatchView<'_>| pv.get_prop(NveLayout::POSITION).is_some();
+    store
+        .resource::<ResponsiveRules>(resp.rules())
+        .is_some_and(|r| r.iter().any(|(_, pv)| patches(pv)))
+        || store
+            .resource::<ContainerRules>(resp.container_rules())
+            .is_some_and(|r| r.iter().any(|(_, pv)| patches(pv)))
+}
+
 /// Returns `true` if one of `id`'s `@media` rules patches `Layout::display`.
 pub(super) fn media_rules_patch_display(store: &NodeStore, id: NodeId) -> bool {
     store

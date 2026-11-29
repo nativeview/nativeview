@@ -52,7 +52,6 @@ pub(super) struct LayoutView<'s> {
     /// The innermost container whose children are being laid out (saved/restored on the call
     /// stack as containers are entered).
     pub(super) active_container: ActiveContainer,
-    pub(super) in_oof_layout: bool,
     pub(super) measure_paragraphs: RefCell<&'s mut MeasureParagraphs>,
     /// Dense memo slot per node (`u32::MAX` = none) into `resp_memo`.
     pub(super) resp_memo_slot: &'s [RespMemoSlot],
@@ -564,7 +563,7 @@ impl LayoutPartialTree for LayoutView<'_> {
             self.clear_hoisted_children(n);
             return compute_hidden_layout(self, n);
         }
-        if self.in_oof_layout && self.container_node_count > 0 {
+        if self.container_node_count > 0 && self.is_out_of_flow_candidate(self.id_of(n)) {
             return self.compute_out_of_flow_child(n, inputs);
         }
         self.compute_child_layout_inner(n, inputs)

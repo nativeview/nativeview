@@ -465,7 +465,6 @@ impl TaffyStoreLayout {
             cached_env_hash: &mut self.cached_env_hash,
             container_records: &mut self.container_records,
             active_container: ActiveContainer::ROOT,
-            in_oof_layout: false,
             measure_paragraphs: RefCell::new(&mut self.measure_paragraphs),
             resp_memo_slot: &self.resp_memo_slot,
             resp_memo: RefCell::new(&mut self.resp_memo),

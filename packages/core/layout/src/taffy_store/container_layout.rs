@@ -3,7 +3,9 @@
 
 use nve_store::NodeId;
 use nve_tables::container::ContainerEnv;
-use nve_tables::tables::{ContainerType, Display as NveDisplay};
+use nve_tables::tables::{
+    ContainerType, Display as NveDisplay, Layout as NveLayout, Position as NvePosition,
+};
 use taffy::geometry::Size;
 use taffy::tree::{LayoutInput, LayoutOutput, RequestedAxis, RunMode};
 use taffy::util::ResolveOrZero;
@@ -18,6 +20,7 @@ use super::container_scope::{
 use super::layout_view::{LayoutView, ix};
 use super::responsive::{
     ResolvedResponsiveStyle, container_env_hash, env_hash, resolve_responsive_style,
+    rules_patch_position,
 };
 
 impl LayoutView<'_> {
@@ -37,16 +40,28 @@ impl LayoutView<'_> {
     }
 
     /// The container scope `id` resolves `@container` rules against right now: the active frame
-    /// for in-flow nodes, the flat-tree ancestor's record for out-of-flow candidates.
+    /// for boxes laid out under their flat-tree parent, the flat-tree ancestor's record for boxes
+    /// a containing block or the top layer lays out (whichever algorithm reads their style).
     #[inline]
     pub(super) fn scope_for(&self, id: NodeId) -> ContainerScope {
         if self.container_node_count == 0 {
             return ContainerScope::default();
         }
-        if self.in_oof_layout {
+        if self.active_container.owner != id && self.is_out_of_flow_candidate(id) {
             return scope_of(self.store, self.container_records, id);
         }
         self.active_container.scope_for(id)
+    }
+
+    /// Whether Taffy may lay `id` out outside its flat-tree parent's layout: hoisted to the top
+    /// layer, `position: absolute | fixed`, or a responsive rule that may make it so.
+    #[inline]
+    pub(super) fn is_out_of_flow_candidate(&self, id: NodeId) -> bool {
+        self.top_layer.is_hoisted(id)
+            || self.store.try_row::<NveLayout>(id).is_some_and(|l| {
+                matches!(l.position(), NvePosition::Absolute | NvePosition::Fixed)
+            })
+            || rules_patch_position(self.store, id)
     }
 
     /// The env `id`'s `@container` rules resolve against while `id` is an ancestor of the node
@@ -74,9 +89,7 @@ impl LayoutView<'_> {
     ) -> LayoutOutput {
         let scope = scope_of(self.store, self.container_records, self.id_of(n));
         let saved = std::mem::replace(&mut self.active_container, ActiveContainer::detached(scope));
-        self.in_oof_layout = false;
         let out = self.compute_child_layout_inner(n, inputs);
-        self.in_oof_layout = true;
         self.active_container = saved;
         out
     }
@@ -175,10 +188,7 @@ impl LayoutView<'_> {
                 tree.active_container = saved;
             }
             if inputs.run_mode == RunMode::PerformLayout && !tree.dry_run {
-                let prev_oof = tree.in_oof_layout;
-                tree.in_oof_layout = true;
                 compute_oof_layout(tree, n, &mut out);
-                tree.in_oof_layout = prev_oof;
             }
             out
         })
