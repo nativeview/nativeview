@@ -47,6 +47,7 @@ struct JavaVM {
     *penv = env_ptr;
     return JNI_OK;
   }
+  jint AttachCurrentThreadAsDaemon(void** penv, void* args) { return AttachCurrentThread(penv, args); }
   jint DetachCurrentThread() {
     ++detach_count;
     return JNI_OK;
