@@ -90,7 +90,8 @@ public final class EventsJniTest {
                     + " flags=" + expectedSplitFlags + " p0=70")
                     && lines.get(4).contains("key=VeryLongCustomKeyName code=CodeX "), "split key: " + lines.get(4));
             c.that(lines.get(5).contains("table=" + interaction + " event=" + NveAbi.INTERACTION_EVENT_POINTER_DOWN
-                    + " flags=" + ptrFlags) && lines.get(5).contains("p2=7 f0=3 f1=4"), "pointer: " + lines.get(5));
+                    + " flags=" + (ptrFlags | NveAbi.EVENT_FLAG_TARGET_LOCAL_NORM)) && lines.get(5).contains("p2=7 f0=3 f1=4"),
+                    "pointer (the runtime stamps target-local norms on dispatch): " + lines.get(5));
             c.that(lines.get(6).contains("table=" + interaction + " event=" + NveAbi.INTERACTION_EVENT_WHEEL
                     + " flags=" + NveAbi.EVENT_FLAG_MOD_META) && lines.get(6).contains("f0=0 f1=-12"), "wheel: " + lines.get(6));
             c.that(lines.get(7).contains("table=" + scroll + " event=" + NveAbi.SCROLL_EVENT_SCROLL)
