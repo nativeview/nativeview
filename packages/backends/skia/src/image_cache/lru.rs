@@ -6,13 +6,13 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
 
 
 use super::cache_state::{
     BestBucketLookup, CacheState, ImageCacheCore, RegisteredSource, FAILED_MAX_ENTRIES,
     META_MAX_BYTES, META_MAX_ENTRIES, REGISTERED_SOURCE_MAX_BYTES, REGISTERED_SOURCE_MAX_ENTRIES,
 };
+use super::clock::{ImageCacheClock, MonotonicClock};
 use super::data_uri::decode_image_uri;
 use super::placement::bucket_from_bit_index;
 use super::png::decode_png;
@@ -76,9 +76,7 @@ impl ImageCache {
                 8,
                 IdentityU64BuildHasher,
             ),
-            failed_retry_after: Duration::from_millis(u64::from(
-                nve_abi::image::FAILED_DECODE_RETRY_MS,
-            )),
+            clock: Arc::new(MonotonicClock::default()),
             registered_sources: SlabLru::with_initial_capacity_and_hasher(
                 REGISTERED_SOURCE_MAX_ENTRIES,
                 REGISTERED_SOURCE_MAX_BYTES,
@@ -109,10 +107,17 @@ impl ImageCache {
         }
     }
 
-    /// Overrides how long a failed decode is remembered before it is retried
-    /// (default [`nve_abi::image::FAILED_DECODE_RETRY_MS`]).
-    pub fn set_failed_decode_retry_after(&self, retry_after: Duration) {
-        self.core.state.lock().unwrap_or_else(|e| e.into_inner()).failed_retry_after = retry_after;
+    /// Replaces the clock of the failed-decode backoff ([`nve_abi::image::FAILED_DECODE_RETRY_MS`]);
+    /// tests inject a [`super::ManualClock`] and advance it instead of sleeping.
+    pub fn set_clock(&self, clock: Arc<dyn ImageCacheClock>) {
+        self.core.state.lock().unwrap_or_else(|e| e.into_inner()).clock = clock;
+    }
+
+    /// Holds (`true`) or releases (`false`) the decode workers: queued jobs are not started while
+    /// held, so tests can observe coalescing and fences deterministically. Running jobs finish.
+    /// [`Self::drain_workers`] panics instead of blocking forever while held with queued jobs.
+    pub fn hold_workers(&self, held: bool) {
+        self.core.pool.hold(held);
     }
 
     /// Configures sync/async decode behavior for draw-time lookups.
@@ -161,7 +166,7 @@ impl ImageCache {
         self.core.pool.in_flight_count()
     }
 
-    /// Waits for all queued and active background decode workers to finish.
+    /// Waits until every queued and active decode has finished and its wake has been delivered.
     pub fn drain_workers(&self) {
         self.core.pool.drain();
     }

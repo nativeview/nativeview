@@ -2,23 +2,15 @@ package dev.nve.android
 
 import android.content.ComponentCallbacks2
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.ImageDecoder
 import dev.nve.host.generated.NveTables
-import android.os.Looper
 import android.widget.ImageView
 import dev.nve.host.SceneSemantics
 import org.robolectric.RuntimeEnvironment
 import java.lang.ref.WeakReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executor
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -78,18 +70,7 @@ class NveAndroidBitmapCacheTest {
         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         bmp.eraseColor(0xFF336699.toInt())
         file.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        warmNativeDecoderOnMainThread(file)
         return "file://" + file.absolutePath
-    }
-
-    /** Idles the main looper until [done] or [timeoutMs] elapses (decodes run on real threads). */
-    private fun awaitMain(timeoutMs: Long = 5_000L, done: () -> Boolean) {
-        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
-        while (!done() && System.nanoTime() < deadline) {
-            shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(5)
-        }
-        shadowOf(Looper.getMainLooper()).idle()
     }
 
     @Test
@@ -119,15 +100,14 @@ class NveAndroidBitmapCacheTest {
     fun aPurgeMidDecodeAnswersTheFencedWaiterWithRequestAgain() {
         val url = writePng(2048, 1536)
         val fit = NveTables.Values.ImageFit.CONTAIN
-        val gated = GatedExecutor()
+        val gated = ManualExecutor()
         val cache = NveBitmapCache(32 * 1024 * 1024, gated)
         val first = mutableListOf<Bitmap?>()
         val second = mutableListOf<Bitmap?>()
         cache.lookupOrLoad(null, url, null, url, 300, 225, fit, true) { first += it }
         cache.clear()  // lands while the first decode is gated
         cache.lookupOrLoad(null, url, null, url, 300, 225, fit, true) { second += it }
-        gated.open()
-        awaitMain { first.isNotEmpty() && second.isNotEmpty() }
+        gated.settle()
         assertEquals(listOf<Bitmap?>(null), first)
         assertEquals(1, second.size)
         assertNotNull("the post-trim request delivers", second[0])
@@ -138,7 +118,7 @@ class NveAndroidBitmapCacheTest {
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun aParkedRequestBehindDeadOnesStillLoads() {
         val fit = NveTables.Values.ImageFit.CONTAIN
-        val gated = GatedExecutor()
+        val gated = ManualExecutor()
         val cache = NveBitmapCache(64 * 1024 * 1024, gated)
         val urls = (0 until 64).map { writePng(400, 300) }
         urls.forEach { cache.lookupOrLoad(null, it, null, it, 200, 150, fit, true) {} }  // fill the queue
@@ -150,8 +130,7 @@ class NveAndroidBitmapCacheTest {
         }
         request()  // parked first...
         repeat(80) { cache.lookupOrLoad(null, urls[0], null, urls[0], 200, 150, fit, true) {} }  // ...then dead ones above it
-        gated.open()
-        awaitMain(timeoutMs = 20_000L) { loaded != null }
+        gated.settle()
         assertNotNull("a live parked request is never stranded behind dead ones", loaded)
     }
 
@@ -160,14 +139,14 @@ class NveAndroidBitmapCacheTest {
     fun requestsBeforeDimensionsAreKnownShareOneDecode() {
         val url = writePng(1600, 900)
         val fit = NveTables.Values.ImageFit.CONTAIN
-        val gated = GatedExecutor()
+        val gated = ManualExecutor()
         val cache = NveBitmapCache(32 * 1024 * 1024, gated)
         val delivered = mutableListOf<Bitmap?>()
         cache.lookupOrLoad(null, url, null, url, 200, 400, fit, true) { delivered += it }
         cache.lookupOrLoad(null, url, null, url, 600, 300, fit, true) { delivered += it }
-        assertEquals("aspect-blind guesses must not split the first decode", 1, gated.submitted.get())
-        gated.open()
-        awaitMain { delivered.size == 2 }
+        assertEquals("aspect-blind guesses must not split the first decode", 1, gated.submitted)
+        gated.settle()
+        assertEquals(2, delivered.size)
         // Natural size is now known: the 200x400 box resolves to the aspect-aware bucket directly.
         assertNotNull(cache.getSync(url, 200, 400, fit))
     }
@@ -177,10 +156,11 @@ class NveAndroidBitmapCacheTest {
     fun overBudgetDecodeIsDeliveredButNotCached() {
         val url = writePng(2048, 1536)
         val fit = NveTables.Values.ImageFit.CONTAIN
-        val tiny = NveBitmapCache(64 * 1024)
+        val decodes = ManualExecutor()
+        val tiny = NveBitmapCache(64 * 1024, decodes)
         val delivered = mutableListOf<Bitmap?>()
         tiny.lookupOrLoad(null, url, null, url, 1024, 768, fit, true) { delivered += it }
-        awaitMain { delivered.isNotEmpty() }
+        decodes.settle()
         assertEquals(1, delivered.size)
         assertNotNull("a retained view must still get its bitmap", delivered[0])
         assertEquals(0, tiny.entryCount())
@@ -189,7 +169,8 @@ class NveAndroidBitmapCacheTest {
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun requestsBeyondTheQueueCapAreDeferredThenRetriedNeverDropped() {
-        val cache = NveBitmapCache(64 * 1024 * 1024)
+        val decodes = ManualExecutor()
+        val cache = NveBitmapCache(64 * 1024 * 1024, decodes)
         val fit = NveTables.Values.ImageFit.CONTAIN
         val urls = (0 until 80).map { writePng(600, 400) }
         val bitmaps = arrayOfNulls<Bitmap>(urls.size)
@@ -200,7 +181,7 @@ class NveAndroidBitmapCacheTest {
             if (immediate != null) bitmaps[i] = immediate
         }
         urls.indices.forEach(::request)
-        awaitMain(timeoutMs = 20_000L) { bitmaps.all { it != null } }
+        decodes.settle()
         assertTrue("every bound image eventually loads", bitmaps.all { it != null })
     }
 
@@ -248,36 +229,5 @@ class NveAndroidBitmapCacheTest {
         assertNull(nodeRef.get())
         assertNull(binderRef.get())
         request.accept(null)  // a late delivery after collection is a no-op
-    }
-
-    /**
-     * Robolectric's native graphics runtime aborts the JVM (`JniConstants: Class not found
-     * java/nio/...`) when its first image decode races on background threads (docs/UPSTREAM.md):
-     * decode once on the main thread before any worker does.
-     */
-    private fun warmNativeDecoderOnMainThread(file: File) {
-        if (warmed) return
-        warmed = true
-        ImageDecoder.decodeBitmap(ImageDecoder.createSource(file))
-        BitmapFactory.decodeFile(file.absolutePath)
-    }
-
-    private var warmed = false
-
-    /** Runs decodes on real threads, but only once [open] is called. */
-    private class GatedExecutor : Executor {
-        private val gate = CountDownLatch(1)
-        private val pool = Executors.newFixedThreadPool(4)
-        val submitted = AtomicInteger()
-
-        override fun execute(command: Runnable) {
-            submitted.incrementAndGet()
-            pool.execute {
-                gate.await()
-                command.run()
-            }
-        }
-
-        fun open() = gate.countDown()
     }
 }

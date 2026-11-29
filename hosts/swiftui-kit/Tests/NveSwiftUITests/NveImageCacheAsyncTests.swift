@@ -94,18 +94,18 @@ final class NveImageCacheAsyncTests: XCTestCase {
         let fileUri = tmpFile.absoluteString
 
         // Cold async request returns nil immediately and invokes callback off-main.
-        let ready = expectation(description: "async 128px thumbnail decoded")
+        let ready = Counter()
         let initial = cache.decodedImage(
             for: fileUri,
             targetSizePx: CGSize(width: 100, height: 75),
             fit: .contain,
             asyncAllowed: true
         ) {
-            ready.fulfill()
+            ready.increment()
         }
         XCTAssertNil(initial)
-        wait(for: [ready], timeout: 5.0)
-        cache.drain()
+        cache.drain()  // returns only after the decode delivered its callback
+        XCTAssertEqual(ready.count, 1)
         XCTAssertEqual(cache.decodeCount, 1)
 
         // Sweep target size across 98..128px -> 0 extra decodes due to quantization & hysteresis.
@@ -123,18 +123,18 @@ final class NveImageCacheAsyncTests: XCTestCase {
         XCTAssertEqual(cache.decodeCount, 1)
 
         // Request upgrade to 512px -> immediately returns 128px placeholder AND decodes 512px async.
-        let upgraded = expectation(description: "async 512px upgrade decoded")
+        let upgraded = Counter()
         let placeholder = try XCTUnwrap(cache.decodedImage(
             for: fileUri,
             targetSizePx: CGSize(width: 512, height: 384),
             fit: .contain,
             asyncAllowed: true
         ) {
-            upgraded.fulfill()
+            upgraded.increment()
         })
         XCTAssertEqual(placeholder.bucketPx, 128)
-        wait(for: [upgraded], timeout: 5.0)
         cache.drain()
+        XCTAssertEqual(upgraded.count, 1)
         XCTAssertEqual(cache.decodeCount, 2)
 
         let sharp = try XCTUnwrap(cache.decodedImage(

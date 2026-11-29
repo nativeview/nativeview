@@ -3,6 +3,7 @@
 //! cross-backend `ImageFit` placement math.
 
 mod cache_state;
+mod clock;
 mod data_uri;
 mod lookup;
 mod lru;
@@ -24,6 +25,7 @@ pub use data_uri::{
     decode_base64, decode_encoded_bytes_scaled, decode_image_uri, decode_image_uri_scaled,
     peek_image_dimensions,
 };
+pub use clock::{ImageCacheClock, ManualClock, MonotonicClock};
 pub use lru::ImageCache;
 pub use placement::{
     compute_decode_bucket, compute_image_placement, compute_image_placement_scaled,
@@ -45,7 +47,8 @@ pub const MAX_IMAGE_DIMENSION: u32 = 16_384;
 pub const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
 /// Cross-host image-cache policy (single source of truth, generated for every native host).
 pub use nve_abi::image::{
-    IMAGE_DECODE_BUCKETS, SMALL_ICON_NATURAL_THRESHOLD_PX, SYNC_INLINE_DECODE_MAX_BYTES,
+    FAILED_DECODE_RETRY_MS, IMAGE_DECODE_BUCKETS, SMALL_ICON_NATURAL_THRESHOLD_PX,
+    SYNC_INLINE_DECODE_MAX_BYTES,
 };
 /// `ImageSlotHandle::flags` bit 0: decoded buffer already matches full natural image dimensions.
 pub const IMAGE_HANDLE_FLAG_NATURAL_SIZE: u16 = 1 << 0;

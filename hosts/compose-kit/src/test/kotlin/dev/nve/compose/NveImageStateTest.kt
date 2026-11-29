@@ -2,14 +2,12 @@ package dev.nve.compose
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.os.Looper
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.RuntimeEnvironment
+import dev.nve.android.ManualExecutor
 import dev.nve.android.NveBitmapCache
 import dev.nve.host.generated.NveTables
 import java.io.File
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.robolectric.annotation.GraphicsMode
 import androidx.compose.runtime.getValue
@@ -96,12 +94,9 @@ class NveImageStateTest {
         val file = File.createTempFile("nve_compose_img", ".png").apply { deleteOnExit() }
         val src = Bitmap.createBitmap(1600, 1200, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF2266AA.toInt()) }
         file.outputStream().use { src.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        // Warm Robolectric's native decoder on the main thread first (docs/UPSTREAM.md).
-        android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(file))
         val url = "file://" + file.absolutePath
-        val gate = CountDownLatch(1)
-        val pool = Executors.newFixedThreadPool(2)
-        val cache = NveBitmapCache(32 * 1024 * 1024) { task -> pool.execute { gate.await(); task.run() } }
+        val decodes = ManualExecutor()
+        val cache = NveBitmapCache(32 * 1024 * 1024, decodes)
         val context = RuntimeEnvironment.getApplication() as Context
         val fit = NveTables.Values.ImageFit.CONTAIN
         var shown: Bitmap? = null
@@ -113,17 +108,14 @@ class NveImageStateTest {
                 load = { cache.awaitBitmap(context, url, null, url, 400, 300, fit) },
             )
         }
-        compose.waitForIdle()  // the load is enqueued and its decode is gated
-        cache.clear()  // Critical trim mid-decode: the fenced load must re-request
-        gate.countDown()
-        // Decodes finish on real threads and answer via the main looper: pump both until delivery.
-        val deadline = System.nanoTime() + 10_000_000_000L
-        while (shown == null && System.nanoTime() < deadline) {
-            shadowOf(Looper.getMainLooper()).idle()
+        compose.waitForIdle()  // the load is enqueued; its decode has not run
+        assertEquals(1, decodes.submitted)
+        cache.clear()  // Critical trim before the decode: the fenced load must re-request
+        decodes.settle {
             compose.mainClock.advanceTimeByFrame()
             compose.waitForIdle()
-            Thread.sleep(10)
         }
+        assertEquals("the fenced decode is skipped, the re-request decodes", 2, decodes.submitted)
         assertNotNull(shown)
     }
 }

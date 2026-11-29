@@ -41,17 +41,14 @@ public final class NveImageCache: @unchecked Sendable {
     private var dimensions: [String: CGSize] = [:]
     private var dimensionOrder: [String] = []
     /// Request keys whose decode failed (unreadable source, or a buffer that never fits even at the
-    /// clamped bucket), with the failure uptime: not decoded again on every repaint, only after
-    /// `failedDecodeRetryInterval`. Cleared by every purge.
+    /// clamped bucket), with the `clock` time: not decoded again on every repaint, only after
+    /// `failedDecodeRetry`. Cleared by every purge.
     private var failed: [String: TimeInterval] = [:]
     /// Repaint callbacks of requests that found the queue full; woken as capacity frees up.
     private var parked: [@Sendable () -> Void] = []
-    /// How long a failed decode is remembered before it is retried.
-    public var failedDecodeRetryInterval: TimeInterval {
-        get { lock.lock(); defer { lock.unlock() }; return failedRetryInterval }
-        set { lock.lock(); failedRetryInterval = newValue; lock.unlock() }
-    }
-    private var failedRetryInterval = TimeInterval(NveImageCachePolicy.failedDecodeRetryMs) / 1000
+    /// Monotonic time source of the failure backoff (tests inject a manual clock).
+    private let clock: @Sendable () -> TimeInterval
+    private static let failedDecodeRetry = TimeInterval(NveImageCachePolicy.failedDecodeRetryMs) / 1000
     private static let maxFailedEntries = 256
     private static let maxParked = 1024
 
@@ -72,10 +69,12 @@ public final class NveImageCache: @unchecked Sendable {
     public init(
         maxEntries: Int = 128,
         maxBytes: Int = NveImageCache.defaultMaxBytes,
-        observeSystemPressure: Bool = true
+        observeSystemPressure: Bool = true,
+        clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.maxEntries = max(1, maxEntries)
         self.maxBytes = max(1, maxBytes)
+        self.clock = clock
         if observeSystemPressure {
             installSystemMemoryPressureObservers()
         }
@@ -123,9 +122,17 @@ public final class NveImageCache: @unchecked Sendable {
         return lru.contains(key: key)
     }
 
-    /// Blocks until all queued/in-flight background decode work items complete (test helper).
+    /// Blocks until all queued/in-flight decodes completed and delivered their repaint callbacks
+    /// (callbacks run inside the decode operation). Must not be called while decodes are held.
     public func drain() {
+        precondition(!decodeQueue.isSuspended, "drain() with held decodes would never return")
         decodeQueue.waitUntilAllOperationsAreFinished()
+    }
+
+    /// Holds (`true`) or releases (`false`) queued decodes: none starts while held, so tests can
+    /// fill the queue or land a purge before a decode runs. Running decodes finish.
+    public func holdDecodes(_ held: Bool) {
+        decodeQueue.isSuspended = held
     }
 
     public func clear() {
@@ -281,12 +288,12 @@ public final class NveImageCache: @unchecked Sendable {
 
     private func recordFailureLocked(_ requestKey: String) {
         if failed.count >= Self.maxFailedEntries { failed.removeAll(keepingCapacity: true) }
-        failed[requestKey] = ProcessInfo.processInfo.systemUptime
+        failed[requestKey] = clock()
     }
 
     private func isFailedLocked(_ requestKey: String) -> Bool {
         guard let at = failed[requestKey] else { return false }
-        return ProcessInfo.processInfo.systemUptime - at < failedRetryInterval
+        return clock() - at < Self.failedDecodeRetry
     }
 
     /// Needed bucket: aspect-aware `computeBucket` once natural dimensions are known (identical

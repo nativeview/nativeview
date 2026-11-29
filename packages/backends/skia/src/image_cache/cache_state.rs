@@ -3,7 +3,9 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use super::clock::ImageCacheClock;
 
 use super::placement::{bucket_bit_index, bucket_from_bit_index};
 use super::worker::ImageDecoderPool;
@@ -55,9 +57,9 @@ pub(crate) struct CacheState {
     /// Off-thread populated `(nat_w, nat_h)` header metadata table (`src_hash -> (nat_w, nat_h)`).
     pub(crate) dimensions: SlabLru<u64, (u32, u32), IdentityU64BuildHasher>,
     /// Request keys whose decode failed in the current generation, with the failure time
-    /// (cleared by every purge; an entry older than `failed_retry_after` is retried).
-    pub(crate) failed: SlabLru<ImageKeyHash, Instant, IdentityU64BuildHasher>,
-    pub(crate) failed_retry_after: Duration,
+    /// (`clock` time; cleared by every purge; an entry older than [`FAILED_DECODE_RETRY`] is retried).
+    pub(crate) failed: SlabLru<ImageKeyHash, Duration, IdentityU64BuildHasher>,
+    pub(crate) clock: Arc<dyn ImageCacheClock>,
     /// Bounded LRU retaining compact encoded PNG bytes for `register_png_bytes` re-hydration.
     pub(crate) registered_sources: SlabLru<u64, RegisteredSource, IdentityU64BuildHasher>,
     pub(crate) generation: DecodeGeneration,
@@ -93,15 +95,16 @@ impl CacheState {
 
     #[inline]
     pub(crate) fn record_failure(&mut self, request_key: ImageKeyHash) {
-        self.failed.insert(request_key, Instant::now(), 1);
+        let now = self.clock.now();
+        self.failed.insert(request_key, now, 1);
     }
 
-    /// `true` while `request_key` failed less than `failed_retry_after` ago.
+    /// `true` while `request_key` failed less than [`FAILED_DECODE_RETRY`] ago.
     #[inline]
     pub(crate) fn is_failed(&self, request_key: &ImageKeyHash) -> bool {
         self.failed
             .peek(request_key)
-            .is_some_and(|at| at.elapsed() < self.failed_retry_after)
+            .is_some_and(|&at| self.clock.now().saturating_sub(at) < FAILED_DECODE_RETRY)
     }
 
     #[inline]
@@ -111,6 +114,10 @@ impl CacheState {
         }
     }
 }
+
+/// How long a failed decode is remembered before it is retried.
+pub(crate) const FAILED_DECODE_RETRY: Duration =
+    Duration::from_millis(nve_abi::image::FAILED_DECODE_RETRY_MS as u64);
 
 #[derive(Debug)]
 pub(crate) struct ImageCacheCore {

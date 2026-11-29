@@ -41,6 +41,8 @@ struct PoolState {
     active_jobs: usize,
     spawned: bool,
     closed: bool,
+    /// Workers start no queued job while set ([`ImageDecoderPool::hold`]).
+    held: bool,
 }
 
 pub(crate) struct ImageDecoderPool {
@@ -174,11 +176,24 @@ impl ImageDecoderPool {
         g.in_flight.len()
     }
 
-    /// Blocks until both queued and actively decoding jobs have finished (deterministic test hook).
+    /// Blocks until every queued and active job has finished and delivered its wake (workers
+    /// signal `drain_cv` only after the wake sink returned).
     pub(crate) fn drain(&self) {
         let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
         while !g.queue.is_empty() || g.active_jobs > 0 {
+            assert!(
+                !(g.held && g.active_jobs == 0),
+                "drain() with held workers and queued jobs would never return"
+            );
             g = self.drain_cv.wait(g).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    pub(crate) fn hold(&self, held: bool) {
+        let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        g.held = held;
+        if !held {
+            self.work_cv.notify_all();
         }
     }
 
@@ -211,6 +226,7 @@ impl PoolState {
             active_jobs: 0,
             spawned: false,
             closed: false,
+            held: false,
         }
     }
 
@@ -292,7 +308,9 @@ fn worker_loop(core: Arc<ImageCacheCore>) {
                 if g.closed {
                     return;
                 }
-                if let Some(job) = g.take_newest() {
+                if !g.held
+                    && let Some(job) = g.take_newest()
+                {
                     break job;
                 }
                 g = core.pool.work_cv.wait(g).unwrap_or_else(|e| e.into_inner());
@@ -318,6 +336,13 @@ fn worker_loop(core: Arc<ImageCacheCore>) {
             decoded.map(|(img, bucket)| (Arc::new(img), bucket)).map_err(drop),
         );
 
+        // Wake first (strictly OUTSIDE all locks so a re-entrant `trim_memory()` cannot deadlock),
+        // then release: `drain()` returning means every completion has been delivered. A
+        // re-entrant repaint hits the cache (or the failure table) or joins this still in-flight key.
+        if repaint {
+            core.pool.notify_wake_coalesced();
+        }
+
         // Release `in_flight` ownership and notify any `drain()` waiters.
         {
             let mut g = core.pool.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -326,11 +351,6 @@ fn worker_loop(core: Arc<ImageCacheCore>) {
             if g.queue.is_empty() && g.active_jobs == 0 {
                 core.pool.drain_cv.notify_all();
             }
-        }
-
-        // Invoke wake sink strictly OUTSIDE all locks so re-entrant `trim_memory()` cannot deadlock.
-        if repaint {
-            core.pool.notify_wake_coalesced();
         }
     }
 }

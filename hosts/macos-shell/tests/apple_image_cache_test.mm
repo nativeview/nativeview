@@ -395,18 +395,33 @@ int main() {
       CHECK(right != nil && max_backing_pixel_edge(right) <= 64u);  // ...then the right size
     }
 
-    // 8. Destroying a cache with queued + running decodes neither blocks nor crashes.
+    // 8. Destroying a cache with queued + running decodes neither blocks nor crashes, and its
+    //    orphaned pumps finish and free the shared state: the gate (owned by that state) holds a
+    //    sentinel whose destruction is awaited without a deadline.
     {
       const std::string uri = write_temp_png(make_test_png(1024, 1024, 5, 5, 5), "dealloc");
       for (int round = 0; round < 4; ++round) {
-        auto cache = std::make_unique<nve::apple::AppleImageCache>(8u, 64u * 1024u * 1024u);
+        DecodeGate gate;
+        dispatch_semaphore_t freed = dispatch_semaphore_create(0);
+        struct Sentinel {
+          explicit Sentinel(dispatch_semaphore_t s) : freed(s) {}
+          Sentinel(const Sentinel &) = delete;
+          ~Sentinel() { dispatch_semaphore_signal(freed); }
+          dispatch_semaphore_t freed;
+        };
+        auto sentinel = std::make_shared<Sentinel>(freed);
+        std::function<void()> hold = gate.hook();
+        auto cache = std::make_unique<nve::apple::AppleImageCache>(
+            8u, 64u * 1024u * 1024u, [hold, sentinel] { hold(); });
+        sentinel.reset();
         for (int edge = 300; edge <= 1000; edge += 100) {
           (void)cache->lookup_or_load_source(uri, CGSizeMake(edge + round, edge), nve::apple::ImageResizeMode::Contain,
                                              true, ^(NvePlatformImage *) {});
         }
-        cache.reset();
+        cache.reset();  // returns while pumps are still held in the gate
+        gate.open();
+        dispatch_semaphore_wait(freed, DISPATCH_TIME_FOREVER);
       }
-      std::this_thread::sleep_for(std::chrono::milliseconds(200));
     }
 
     // 9. Full-resolution fallback honors EXIF orientation (400x200 tagged 6 displays 200x400).

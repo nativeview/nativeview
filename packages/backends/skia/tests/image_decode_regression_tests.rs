@@ -6,7 +6,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use nve_backend_skia::gpu::MemoryPressureLevel;
-use nve_backend_skia::image_cache::{decode_png_scaled, DecodeMode, ImageCache, ImageLookup};
+use nve_backend_skia::image_cache::{
+    decode_png_scaled, DecodeMode, ImageCache, ImageLookup, ManualClock, FAILED_DECODE_RETRY_MS,
+};
 use nve_tables::tables::ImageFit;
 
 #[path = "support/png_fixtures.rs"]
@@ -46,22 +48,27 @@ fn box_filter_sums_beyond_u32_decode_exact_average_without_overflow() {
     }
 }
 
-fn counting_cache(max_entries: usize, max_bytes: usize) -> (ImageCache, Arc<AtomicUsize>) {
+const RETRY: std::time::Duration = std::time::Duration::from_millis(FAILED_DECODE_RETRY_MS as u64);
+
+/// An async cache counting wakes, on a [`ManualClock`] (time moves only when a test advances it).
+fn counting_cache(max_entries: usize, max_bytes: usize) -> (ImageCache, Arc<AtomicUsize>, Arc<ManualClock>) {
     let cache = ImageCache::new(max_entries, max_bytes);
+    let clock = Arc::new(ManualClock::default());
+    cache.set_clock(clock.clone());
     let wakes = Arc::new(AtomicUsize::new(0));
     let wakes_cb = Arc::clone(&wakes);
     cache.set_wake_sink(Some(Arc::new(move || {
         wakes_cb.fetch_add(1, Ordering::SeqCst);
     })));
     cache.set_decode_mode(DecodeMode::Async);
-    (cache, wakes)
+    (cache, wakes, clock)
 }
 
 #[test]
 fn over_budget_decode_wakes_once_then_converges_on_a_bucket_that_fits() {
     let (dir, uri) = temp_png("budget", &make_split_png(1024, 768, false));
     // 512×384 RGBA = 768 KiB can never fit a 64 KiB budget; 128×96 (48 KiB) can.
-    let (cache, wakes) = counting_cache(8, 64 * 1024);
+    let (cache, wakes, _) = counting_cache(8, 64 * 1024);
     let _ = cache.lookup_or_enqueue_async(&uri, 512.0, 384.0, ImageFit::Contain, || None);
     cache.drain_workers();
     assert_eq!(cache.len(), 0, "the over-budget buffer is never resident");
@@ -84,7 +91,7 @@ fn over_budget_decode_wakes_once_then_converges_on_a_bucket_that_fits() {
 
 #[test]
 fn generation_bump_wakes_exactly_once_and_moderate_trim_never_wakes() {
-    let (cache, wakes) = counting_cache(8, 1024 * 1024);
+    let (cache, wakes, _) = counting_cache(8, 1024 * 1024);
     cache.trim_memory(MemoryPressureLevel::Moderate);
     assert_eq!(wakes.load(Ordering::SeqCst), 0);
     cache.trim_memory(MemoryPressureLevel::Critical);
@@ -102,10 +109,11 @@ fn undecodable_source_is_never_re_decoded_within_a_generation() {
     let path = dir.join("corrupt.png");
     std::fs::write(&path, b"\x89PNG\r\n\x1a\nnot really a png at all").expect("write");
     let uri = format!("file://{}", path.display());
-    let (cache, _) = counting_cache(8, 1024 * 1024);
+    let (cache, _, clock) = counting_cache(8, 1024 * 1024);
     let _ = cache.lookup_or_enqueue_async(&uri, 64.0, 64.0, ImageFit::Contain, || None);
     cache.drain_workers();
     for _ in 0..5 {
+        clock.advance(RETRY / 10); // still inside the backoff (4 × RETRY/10 < RETRY)
         assert!(matches!(
             cache.lookup_or_enqueue_async(&uri, 64.0, 64.0, ImageFit::Contain, || None),
             ImageLookup::Failed
@@ -129,8 +137,7 @@ fn failed_source_is_retried_after_the_backoff_and_loads_once_fixed() {
     let path = dir.join("late.png");
     std::fs::write(&path, b"\x89PNG\r\n\x1a\npartially written").expect("write");
     let uri = format!("file://{}", path.display());
-    let (cache, _) = counting_cache(8, 1024 * 1024);
-    cache.set_failed_decode_retry_after(std::time::Duration::from_millis(50));
+    let (cache, _, clock) = counting_cache(8, 1024 * 1024);
     let _ = cache.lookup_or_enqueue_async(&uri, 64.0, 64.0, ImageFit::Contain, || None);
     cache.drain_workers();
     assert!(matches!(
@@ -139,7 +146,12 @@ fn failed_source_is_retried_after_the_backoff_and_loads_once_fixed() {
     ));
     // The writer finishes; after the backoff the transient failure is retried and the image loads.
     std::fs::write(&path, make_split_png(128, 128, false)).expect("finish file");
-    std::thread::sleep(std::time::Duration::from_millis(80));
+    clock.advance(RETRY - std::time::Duration::from_nanos(1));
+    assert!(matches!(
+        cache.lookup_or_enqueue_async(&uri, 64.0, 64.0, ImageFit::Contain, || None),
+        ImageLookup::Failed
+    ));
+    clock.advance(std::time::Duration::from_nanos(1));
     let _ = cache.lookup_or_enqueue_async(&uri, 64.0, 64.0, ImageFit::Contain, || None);
     cache.drain_workers();
     assert!(matches!(
@@ -153,11 +165,14 @@ fn failed_source_is_retried_after_the_backoff_and_loads_once_fixed() {
 #[test]
 fn requests_before_dimensions_are_known_share_one_decode() {
     let (dir, uri) = temp_png("unknown_dims", &make_split_png(4000, 3000, false));
-    let (cache, _) = counting_cache(16, 64 * 1024 * 1024);
-    // Different boxes quantize to different aspect-blind guesses; they must coalesce.
+    let (cache, _, _) = counting_cache(16, 64 * 1024 * 1024);
+    // Different boxes quantize to different aspect-blind guesses; they must coalesce. Workers are
+    // held so the first decode cannot finish (and reveal dimensions) before the second request.
+    cache.hold_workers(true);
     let _ = cache.lookup_or_enqueue_async(&uri, 200.0, 400.0, ImageFit::Contain, || None);
     let _ = cache.lookup_or_enqueue_async(&uri, 600.0, 300.0, ImageFit::Contain, || None);
     assert_eq!(cache.in_flight_count(), 1);
+    cache.hold_workers(false);
     cache.drain_workers();
     assert_eq!(cache.decode_count(), 1);
     cache.shutdown();
@@ -167,7 +182,7 @@ fn requests_before_dimensions_are_known_share_one_decode() {
 #[test]
 fn inline_bytes_reveal_natural_size_before_any_decode() {
     let png = make_split_png(1024, 768, false);
-    let (cache, _) = counting_cache(16, 64 * 1024 * 1024);
+    let (cache, _, _) = counting_cache(16, 64 * 1024 * 1024);
     let key = "nve-res://enc/inline-test";
     let _ = cache.lookup_or_enqueue_async(key, 200.0, 400.0, ImageFit::Contain, || Some(&png[..]));
     assert_eq!(cache.peek_cached_dimensions(key), Some((1024, 768)));
@@ -216,4 +231,37 @@ fn oversized_bucket_serves_placeholder_then_converges_to_fast_path_handle() {
     assert_eq!(cache.decode_count(), 2, "no further decodes once converged");
     cache.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn drain_returns_only_after_every_wake_was_delivered() {
+    let (dir, uri) = temp_png("wake_order", &make_split_png(256, 256, false));
+    let cache = Arc::new(ImageCache::new(8, 1024 * 1024));
+    cache.set_decode_mode(DecodeMode::Async);
+    // The wake must run before the job releases its key (and so before `drain_workers` returns):
+    // inside the sink the decode still owns its in-flight key.
+    let in_flight_at_wake = Arc::new(AtomicUsize::new(usize::MAX));
+    let (weak, seen) = (Arc::downgrade(&cache), Arc::clone(&in_flight_at_wake));
+    cache.set_wake_sink(Some(Arc::new(move || {
+        if let Some(cache) = weak.upgrade() {
+            seen.store(cache.in_flight_count(), Ordering::SeqCst);
+        }
+    })));
+    let _ = cache.lookup_or_enqueue_async(&uri, 128.0, 128.0, ImageFit::Contain, || None);
+    cache.drain_workers();
+    assert_eq!(in_flight_at_wake.load(Ordering::SeqCst), 1);
+    assert_eq!(cache.in_flight_count(), 0);
+    cache.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[should_panic(expected = "held workers")]
+fn draining_held_workers_panics_instead_of_hanging() {
+    let (dir, uri) = temp_png("held_drain", &make_split_png(64, 64, false));
+    let (cache, _, _) = counting_cache(8, 1024 * 1024);
+    cache.hold_workers(true);
+    let _ = cache.lookup_or_enqueue_async(&uri, 32.0, 32.0, ImageFit::Contain, || None);
+    let _ = std::fs::remove_dir_all(&dir);
+    cache.drain_workers();
 }
