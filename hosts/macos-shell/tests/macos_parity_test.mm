@@ -58,6 +58,36 @@ NSString *label_text(RCTNveMacComponentView *view, uint32_t node) {
 
 bool near(CGFloat a, CGFloat b) { return std::fabs(a - b) < 0.5; }
 
+/// Renders `view` through real AppKit `drawRect:` at an explicit backing `scale`, so pixel
+/// assertions never depend on the host machine's main-screen `backingScaleFactor`
+/// (`bitmapImageRepForCachingDisplayInRect:` silently follows it: 1x CI vs 2x Retina).
+NSBitmapImageRep *render_view(NSView *view, NSInteger scale) {
+  const NSSize size = view.bounds.size;
+  NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr
+                                                                 pixelsWide:static_cast<NSInteger>(size.width) * scale
+                                                                 pixelsHigh:static_cast<NSInteger>(size.height) * scale
+                                                              bitsPerSample:8
+                                                            samplesPerPixel:4
+                                                                   hasAlpha:YES
+                                                                   isPlanar:NO
+                                                             colorSpaceName:NSDeviceRGBColorSpace
+                                                                bytesPerRow:0
+                                                               bitsPerPixel:0];
+  rep.size = size;
+  [view cacheDisplayInRect:view.bounds toBitmapImageRep:rep];
+  return rep;
+}
+
+/// Pixels in bitmap row `y` over `[x0, x1)` points with alpha above 0.2.
+int inked_pixels(NSBitmapImageRep *rep, NSInteger scale, NSInteger y, NSInteger x0, NSInteger x1) {
+  int ink = 0;
+  for (NSInteger x = x0 * scale; x < std::min<NSInteger>(rep.pixelsWide, x1 * scale); ++x) {
+    NSColor *c = [[rep colorAtX:x y:y] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+    if (c != nil && c.alphaComponent > 0.2) ++ink;
+  }
+  return ink;
+}
+
 void patch_u32(std::vector<uint8_t> &buf, size_t word, uint32_t v) {
   for (unsigned i = 0; i < 4u; ++i) buf[word * 4u + i] = static_cast<uint8_t>((v >> (8u * i)) & 0xFFu);
 }
@@ -201,8 +231,7 @@ void test_canvas_parity() {
       CHECK(canvasView.hasDrawList && canvasView.redrawCount == 1u && canvasView.drawListData.length == bytes1.size());
 
       // Exercise real AppKit `drawRect:` onto an NSBitmapImageRep.
-      NSBitmapImageRep *rep = [canvasView bitmapImageRepForCachingDisplayInRect:canvasView.bounds];
-      [canvasView cacheDisplayInRect:canvasView.bounds toBitmapImageRep:rep];
+      NSBitmapImageRep *rep = render_view(canvasView, 1);
       NSColor *c1 = [[rep colorAtX:8 y:8] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
       CHECK(c1 != nil && c1.redComponent > 0.85 && c1.greenComponent < 0.15);
 
@@ -224,8 +253,7 @@ void test_canvas_parity() {
       const std::vector<uint8_t> raw3 = f3.finish();
       CHECK([cvHost.nveHost submitNve2Frame:[NSData dataWithBytes:raw3.data() length:raw3.size()]]);
       CHECK([cvHost nativeViewForNodeId:2u] == canvasView && canvasView.redrawCount == 2u);
-      NSBitmapImageRep *rep2 = [canvasView bitmapImageRepForCachingDisplayInRect:canvasView.bounds];
-      [canvasView cacheDisplayInRect:canvasView.bounds toBitmapImageRep:rep2];
+      NSBitmapImageRep *rep2 = render_view(canvasView, 1);
       NSColor *c2 = [[rep2 colorAtX:8 y:8] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
       CHECK(c2 != nil && c2.greenComponent > 0.85 && c2.redComponent < 0.15);
     }
@@ -324,15 +352,12 @@ void test_typography_parity() {
   CHECK(ps != nil && near(ps.minimumLineHeight, 36.0));
   CHECK([attrs[NSUnderlineStyleAttributeName] integerValue] != 0);
   CHECK([attrs[NSStrikethroughStyleAttributeName] integerValue] != 0);
-  // Verify overline actually paints dark pixels on row y=0..1 of the label bitmap.
-  NSBitmapImageRep *lblRep = [lbl bitmapImageRepForCachingDisplayInRect:lbl.bounds];
-  [lbl cacheDisplayInRect:lbl.bounds toBitmapImageRep:lblRep];
-  int overlineInk = 0;
-  for (NSInteger x = 4; x < std::min<NSInteger>(lblRep.pixelsWide, 60); ++x) {
-    NSColor *c = [[lblRep colorAtX:x y:0] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-    if (c != nil && c.alphaComponent > 0.2) ++overlineInk;
+  // Overline paints a crisp, pixel-aligned 1 pt line over the label's top point at every backing
+  // scale: every device row of that point is inked, independent of the main screen's scale.
+  for (const NSInteger scale : {NSInteger{1}, NSInteger{2}, NSInteger{3}}) {
+    NSBitmapImageRep *lblRep = render_view(lbl, scale);
+    for (NSInteger row = 0; row < scale; ++row) CHECK(inked_pixels(lblRep, scale, row, 4, 60) > 10 * scale);
   }
-  CHECK(overlineInk > 10);
 
   // `white_space: pre` must NOT force single-line mode or 1-line cap!
   NSTextField *preLbl = (NSTextField *)[tview nativeViewForNodeId:3u];

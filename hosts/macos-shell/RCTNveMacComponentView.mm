@@ -114,7 +114,9 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
   if (self.nveOverline && self.stringValue.length > 0 && self.bounds.size.width > 0.0) {
     NSColor *col = self.nveOverlineColor ?: self.textColor ?: NSColor.labelColor;
     [col setFill];
-    NSRectFill(NSMakeRect(2.0, 0.5, std::max(0.0, self.bounds.size.width - 4.0), 1.0));
+    // Pixel-aligned 1 pt stroke on the top edge (view is flipped): a half-point offset smears it
+    // over two device rows at 1x and leaves device row 0 empty at 2x.
+    NSRectFill(NSMakeRect(2.0, 0.0, std::max(0.0, self.bounds.size.width - 4.0), 1.0));
   }
 }
 @end
