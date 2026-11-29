@@ -1,8 +1,10 @@
 // macOS host suite over the real `libnve_runtime`: demo-app mount + styling, props, press ->
 // outbound events, resize, calls re-entering from reconcile, runtime-loaded dylib error codes,
 // Tier-2 reload with state, core-table scenes (text input, image, scroll, accessibility, rewritten
-// image resources), min-content measurement, and pairing errors.
+// image resources), min-content measurement, pairing errors, and the real kitchen-sink / studio
+// dylibs (the kitchen-sink `section` deep link mounts every `nve.svg` demo as `NveAppleSvgView`).
 #include "macos_test_support.hpp"
+#import "NveAppleSvgView.h"
 
 int main() {
   @autoreleasepool {
@@ -460,14 +462,27 @@ int main() {
       }
       CHECK(real.nveNodeCount > 10u);
       NSUInteger labels = 0;
-      NSMutableArray<NSView *> *stack = [NSMutableArray arrayWithObject:real];
-      while (stack.count > 0) {
-        NSView *v = stack.lastObject;
-        [stack removeLastObject];
-        if ([v isKindOfClass:[NSTextField class]] && ((NSTextField *)v).stringValue.length > 0) ++labels;
-        [stack addObjectsFromArray:v.subviews];
-      }
+      for (NSTextField *field in views_of_class(real, [NSTextField class])) labels += field.stringValue.length > 0 ? 1u : 0u;
       CHECK(labels > 0u);
+      if (std::strcmp(env, "NVE_TEST_KITCHEN_SINK_DYLIB") == 0) {
+        // Vector Graphics section: 33 `nve.svg` nodes (10 icons, 5 tones, 2 tint, 4 fill-rule,
+        // 3 curves, 6 sizes, 3 meet boxes), each a CoreGraphics view holding its picture bytes.
+        CHECK([real applyPropsDictionary:@{@"section" : @"vector"}]);
+        NSArray *svgs = @[];
+        for (int i = 0; i < 200 && svgs.count < 33u; ++i) {
+          [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+          svgs = views_of_class(real, [NveAppleSvgView class]);
+        }
+        CHECK(svgs.count == 33u);
+        NSUInteger icons = 0, meetWide = 0;
+        for (NveAppleSvgView *svg in svgs) {
+          CHECK(svg.hasDrawList && svg.drawListData.length > 16u && svg.redrawCount >= 1u);
+          icons += NSEqualSizes(svg.bounds.size, NSMakeSize(24, 24)) ? 1u : 0u;
+          meetWide += NSEqualSizes(svg.bounds.size, NSMakeSize(168, 56)) ? 1u : 0u;
+        }
+        CHECK(icons == 11u && meetWide == 1u);  // 10 icons + the 24 pt size tile
+        std::printf("  kitchen-sink vector section: %lu NveAppleSvgView\n", static_cast<unsigned long>(svgs.count));
+      }
       const uint32_t before = real.nveNodeCount;
       CHECK([real reloadNveDylibAtPath:@(dylib) error:&err]);
       for (int i = 0; i < 200 && real.nveNodeCount < before; ++i) {

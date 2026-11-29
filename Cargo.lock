@@ -3382,6 +3382,9 @@ dependencies = [
  "nve-layout-yoga",
  "nve-motion",
  "nve-store",
+ "nve-svg",
+ "nve-svg-skia",
+ "nve-svg-web",
  "nve-system-env",
  "nve-tables",
  "nve-ui",
@@ -3898,6 +3901,7 @@ dependencies = [
  "nve-codec",
  "nve-hash",
  "nve-store",
+ "roxmltree",
 ]
 
 [[package]]

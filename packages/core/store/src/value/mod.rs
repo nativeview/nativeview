@@ -359,6 +359,21 @@ impl Rgba {
     }
 }
 
+/// Both pack `r | g << 8 | b << 16 | a << 24`: theme / style colors become table words for free.
+impl From<nve_abi::ColorRgba> for Rgba {
+    #[inline(always)]
+    fn from(c: nve_abi::ColorRgba) -> Self {
+        Self(c.to_u32())
+    }
+}
+
+impl From<Rgba> for nve_abi::ColorRgba {
+    #[inline(always)]
+    fn from(c: Rgba) -> Self {
+        Self::from_u32(c.0)
+    }
+}
+
 impl WordValue for Rgba {
     const BITS: u8 = 32;
     const KIND: FieldKind = FieldKind::Color;

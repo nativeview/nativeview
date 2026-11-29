@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 64">
+  <!-- A 3:2 multi-color scene: arc sun and cloud, smooth `T` hills. -->
+  <circle cx="70" cy="20" r="11" fill="#f59e0b"/>
+  <path d="M0 64 V44 Q20 26 40 42 T80 38 Q90 35 96 40 V64 Z" fill="#10b981"/>
+  <path d="M0 64 V54 Q24 42 52 54 T96 52 V64 Z" fill="#047857"/>
+  <path d="M10 26 a6 6 0 0 1 9-5 a8 8 0 0 1 15 2 a5 5 0 0 1 1 10 h-24 a4 4 0 0 1-1-7 z" fill="#cbd5e1"/>
+</svg>

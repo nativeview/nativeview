@@ -8,6 +8,7 @@ import { runContainerQuerySuite } from "./container_query_e2e.mjs";
 import { runCoreControlsSuite } from "./core_controls_e2e.mjs";
 import { runForcedColorsBehavioralSuite } from "./forced_colors_e2e.mjs";
 import { setViewport } from "./kitchen_sink_behavioral.mjs";
+import { runVectorSectionSuite } from "./vector_section_e2e.mjs";
 
 const KITCHEN_SINK_READY = () => window.__nveController?.app_name === "KitchenSinkApp";
 const STUDIO_DEV_READY = () =>
@@ -32,6 +33,15 @@ const ONLY_SUITES = {
     },
   },
   "forced-colors": { ...KITCHEN_SINK, run: (ctx) => runForcedColorsBehavioralSuite(ctx) },
+  vector: {
+    ...KITCHEN_SINK,
+    async run(ctx) {
+      await runVectorSectionSuite(ctx);
+      await setViewport(ctx.cdp, 390, 844, true);
+      await ctx.evalJs(ctx.cdp, `document.querySelector('[data-testid="section-vector"]').scrollIntoView({ block: 'start' })`);
+      await ctx.capturePng(ctx.cdp, ctx.qaDir, "mobile-07-vector");
+    },
+  },
   "container-queries": {
     ...KITCHEN_SINK,
     async run(ctx) {

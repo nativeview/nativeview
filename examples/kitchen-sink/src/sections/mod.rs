@@ -10,6 +10,7 @@ pub mod motion;
 pub mod overview;
 pub mod overlays;
 pub mod selection;
+pub mod vector;
 
 use nve_abi::FlexAlign;
 use nve_dioxus::prelude::*;

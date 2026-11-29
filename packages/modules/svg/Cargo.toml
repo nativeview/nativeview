@@ -9,6 +9,7 @@ nve-abi = { workspace = true }
 nve-codec = { workspace = true }
 nve-hash = { workspace = true }
 nve-store = { workspace = true }
+roxmltree = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

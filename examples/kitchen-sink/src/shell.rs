@@ -585,6 +585,7 @@ fn KitchenSinkShell(handle: AppHandle) -> Element {
                                 GallerySection::Overlays => rsx! { sections::overlays::OverlaysSection { handle } },
                                 GallerySection::Layout => rsx! { sections::layout::LayoutSection { handle } },
                                 GallerySection::Motion => rsx! { sections::motion::MotionSection { handle } },
+                                GallerySection::Vector => rsx! { sections::vector::VectorSection { handle } },
                             }
                         }
                     }

@@ -12,12 +12,13 @@ mod shell;
 mod sidebar;
 pub mod state;
 
-/// The Kitchen Sink's web table plugins (`nve-web-html` + canvas), shared by every web host and
-/// prerenderer.
+/// The Kitchen Sink's web table plugins (`nve-web-html`, canvas, svg), shared by every web host
+/// and prerenderer.
 #[cfg(feature = "web")]
 pub fn register_web_systems(registry: &mut nve_backend_web::WebTableRegistry) {
     nve_web_html_web::register_web_html_systems(registry);
     registry.register(nve_canvas_web::CanvasWebSystem::new());
+    registry.register(nve_svg_web::SvgWebSystem);
 }
 
 use std::sync::{Arc, Mutex};
@@ -374,7 +375,20 @@ impl NveApp for KitchenSinkModule {
         NveGestureDisposition::Claim
     }
 
+    /// Props: `section` (a [`GallerySection::id`], deep-links the gallery in place) and
+    /// `initialCount` (reseeds the Overview counter and remounts).
     fn set_props(&mut self, props: NvePropsRef<'_>) -> bool {
+        let section_changed = props
+            .get("section")
+            .and_then(|v| v.as_str())
+            .and_then(GallerySection::from_id)
+            .is_some_and(|section| {
+                self.update_state(|st| {
+                    let changed = st.active_section != section;
+                    st.active_section = section;
+                    changed
+                })
+            });
         if let Some(c) = props
             .get("initialCount")
             .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
@@ -388,7 +402,7 @@ impl NveApp for KitchenSinkModule {
             self.mounted = false;
             return true;
         }
-        false
+        section_changed
     }
 
     fn apply_hot_patch(&mut self, patch: &HotPatchMsg) -> bool {

@@ -12,6 +12,7 @@ import { runCoreControlsSuite } from "./core_controls_e2e.mjs";
 import { runDynamicTypeBehavioralSuite } from "./dynamic_type_behavioral.mjs";
 import { runForcedColorsBehavioralSuite } from "./forced_colors_e2e.mjs";
 import { runContainerQuerySuite } from "./container_query_e2e.mjs";
+import { runVectorSectionSuite } from "./vector_section_e2e.mjs";
 import { runInspectorBehavioralSuite } from "./inspector_behavioral.mjs";
 
 export async function setViewport(cdp, width, height, mobile = false) {
@@ -1289,6 +1290,11 @@ export async function runKitchenSinkBehavioralSuite({
   await waitForCondition(cdp, "Motion section mounted", () => Boolean(document.querySelector('[data-testid="section-motion"]')));
   await capturePng(cdp, qaDir, "desktop-06-motion");
 
+  // 6b. Vector Graphics (`nve.svg` inline <svg>), then back to Motion for the checks below.
+  await runVectorSectionSuite({ cdp, evalJs, waitForCondition, clickElement, qaDir });
+  await clickElement(cdp, findByTestId("ks-nav-motion"), "Back to Motion section");
+  await waitForCondition(cdp, "Motion section remounted", () => Boolean(document.querySelector('[data-testid="section-motion"]')));
+
   // [INV:drag-drop-zero-idle-listeners]: Leaving Layout detaches every drag listener cleanly.
   const postLayoutDragListeners = await evalJs(cdp, `window.__nveController?.has_any_drag_listeners()`);
   if (postLayoutDragListeners !== false) {
@@ -1305,6 +1311,7 @@ export async function runKitchenSinkBehavioralSuite({
     ["ks-mobile-tab-overlays", "section-overlays", "mobile-04-overlays"],
     ["ks-mobile-tab-layout", "section-layout", "mobile-05-layout"],
     ["ks-mobile-tab-motion", "section-motion", "mobile-06-motion"],
+    ["ks-mobile-tab-vector", "section-vector", "mobile-07-vector"],
   ]) {
     await clickElement(cdp, findByTestId(navTid), `Mobile nav ${navTid}`);
     await waitForCondition(cdp, `Mobile ${secTid} mounted`, `() => Boolean(document.querySelector('[data-testid="${secTid}"]'))`);

@@ -1,10 +1,11 @@
-//! Bounded, panic-free subset SVG path `d="..."` parser (`M/m`, `L/l`, `H/h`, `V/v`, `Q/q`,
-//! `T/t`, `C/c`, `S/s`, `Z/z`, implicit repeated commands, compact signs/decimals, scientific
-//! notation).
+//! Bounded, panic-free SVG path `d="..."` parser (every SVG 1.1 / 2 path command: `M/m`, `L/l`,
+//! `H/h`, `V/v`, `Q/q`, `T/t`, `C/c`, `S/s`, `A/a`, `Z/z`, implicit repeated commands, compact
+//! signs/decimals/arc flags, scientific notation).
 
 use nve_abi::num::parse_f32;
 
 use super::VectorPathCmd;
+use crate::arc::push_arc;
 
 /// Maximum accepted SVG `d="..."` byte length (bounds adversarial inputs).
 pub const MAX_SVG_PATH_INPUT_BYTES: usize = 256 * 1024;
@@ -17,8 +18,9 @@ pub(super) const MAX_SVG_COORD_ABS: f32 = 1.0e7;
 
 /// Parses an SVG `d="..."` path data string into absolute [`VectorPathCmd`]s.
 ///
-/// Supports `M/m`, `L/l`, `H/h`, `V/v`, `Q/q`, `T/t`, `C/c`, `S/s`, `Z/z`, implicit repeated
-/// commands, compact negative/decimal separators (`M10-20`, `0.5.5`), and scientific notation.
+/// Supports `M/m`, `L/l`, `H/h`, `V/v`, `Q/q`, `T/t`, `C/c`, `S/s`, `A/a` (converted to cubics),
+/// `Z/z`, implicit repeated commands, compact negative/decimal separators (`M10-20`, `0.5.5`),
+/// packed arc flags (`a1 1 0 01 2 2`), and scientific notation.
 /// Bounded by [`MAX_SVG_PATH_INPUT_BYTES`] and [`MAX_SVG_PATH_COMMANDS`]; malformed, huge,
 /// or non-finite inputs stop cleanly without panicking.
 pub fn parse_svg_path_data(d: &str) -> Vec<VectorPathCmd> {
@@ -71,6 +73,8 @@ pub fn parse_svg_path_data(d: &str) -> Vec<VectorPathCmd> {
                     | b'c'
                     | b'S'
                     | b's'
+                    | b'A'
+                    | b'a'
             ) {
                 break;
             }
@@ -256,10 +260,46 @@ pub fn parse_svg_path_data(d: &str) -> Vec<VectorPathCmd> {
                 cur_x = ax;
                 cur_y = ay;
             }
+            b'A' | b'a' => {
+                let (Some(rx), Some(ry), Some(rot), Some(large), Some(sweep), Some(x), Some(y)) = (
+                    next_svg_number(bytes, &mut i),
+                    next_svg_number(bytes, &mut i),
+                    next_svg_number(bytes, &mut i),
+                    next_svg_flag(bytes, &mut i),
+                    next_svg_flag(bytes, &mut i),
+                    next_svg_number(bytes, &mut i),
+                    next_svg_number(bytes, &mut i),
+                ) else {
+                    break;
+                };
+                let (ax, ay) = if is_rel { (cur_x + x, cur_y + y) } else { (x, y) };
+                if !coord_valid(ax) || !coord_valid(ay) {
+                    break;
+                }
+                push_arc(&mut out, (cur_x, cur_y), (rx, ry), rot, large, sweep, (ax, ay));
+                last_ctrl_quad = None;
+                last_ctrl_cubic = None;
+                cur_x = ax;
+                cur_y = ay;
+            }
             _ => break,
         }
     }
+    // One arc appends up to 4 cubics past the loop's bound check.
+    out.truncate(MAX_SVG_PATH_COMMANDS);
     out
+}
+
+/// Scans one arc flag: exactly one `0` or `1` character, so packed flags (`0 01`, `11`) split.
+fn next_svg_flag(bytes: &[u8], i: &mut usize) -> Option<bool> {
+    skip_separators(bytes, i);
+    let flag = match bytes.get(*i)? {
+        b'0' => false,
+        b'1' => true,
+        _ => return None,
+    };
+    *i += 1;
+    Some(flag)
 }
 
 #[inline]
@@ -274,9 +314,10 @@ fn skip_separators(bytes: &[u8], i: &mut usize) {
     }
 }
 
-/// Scans one SVG path number token (handles compact signs like `10-20`, adjacent decimals like
-/// `0.5.5`, leading dot `.5`, and scientific notation `1e-3`).
-fn next_svg_number(bytes: &[u8], i: &mut usize) -> Option<f32> {
+/// Scans one SVG number token (handles compact signs like `10-20`, adjacent decimals like
+/// `0.5.5`, leading dot `.5`, and scientific notation `1e-3`). Shared with the markup parser's
+/// number lists (`viewBox`, `points`, `transform`).
+pub(crate) fn next_svg_number(bytes: &[u8], i: &mut usize) -> Option<f32> {
     skip_separators(bytes, i);
     if *i >= bytes.len() {
         return None;
@@ -356,6 +397,30 @@ mod tests {
                 VectorPathCmd::LineTo(10.5, -2.0),
             ]
         );
+    }
+
+    #[test]
+    fn arcs_absolute_relative_packed_flags_and_implicit_repeats() {
+        // Lucide `house` corner: relative arc with spaced flags.
+        let spaced = parse_svg_path_data("M15 21v-8a1 1 0 0 0-1-1h-4");
+        assert!(matches!(spaced[2], VectorPathCmd::CubicTo(.., x, y) if x == 14.0 && y == 12.0));
+        assert_eq!(spaced[3], VectorPathCmd::LineTo(10.0, 12.0));
+        // Minified packed flags `0 01` / `11` parse identically to the spaced form.
+        assert_eq!(parse_svg_path_data("M15 21v-8a1 1 0 001-1"), parse_svg_path_data("M15 21v-8a1 1 0 0 0 1-1"));
+        assert_eq!(parse_svg_path_data("M0 0A5 5 0 1110 0"), parse_svg_path_data("M0 0A5 5 0 1 1 10 0"));
+        // Implicit repeat: two arcs after one `a`, the second relative to the first's end.
+        let twice = parse_svg_path_data("M0 0a5 5 0 0 1 10 0 5 5 0 0 1 10 0");
+        assert!(matches!(twice.last(), Some(VectorPathCmd::CubicTo(.., x, y)) if *x == 20.0 && *y == 0.0));
+        // Arc state resets smooth control points: `S` after `A` reflects nothing.
+        let s = parse_svg_path_data("M0 0A5 5 0 0 1 10 0S20 10 30 0");
+        assert!(matches!(s.last(), Some(VectorPathCmd::CubicTo(x1, y1, ..)) if *x1 == 10.0 && *y1 == 0.0));
+        // Bad flags (`2`) and truncated arcs stop cleanly, keeping what parsed before.
+        assert_eq!(parse_svg_path_data("M0 0A5 5 0 2 1 10 0"), [VectorPathCmd::MoveTo(0.0, 0.0)]);
+        assert_eq!(parse_svg_path_data("M0 0A5 5 0 1"), [VectorPathCmd::MoveTo(0.0, 0.0)]);
+        // Arcs never push the output past the command cap.
+        let many = format!("M0 0{}", "A1 1 0 1 1 0 2A1 1 0 1 1 0 0".repeat(MAX_SVG_PATH_COMMANDS / 3));
+        assert!(many.len() <= MAX_SVG_PATH_INPUT_BYTES);
+        assert_eq!(parse_svg_path_data(&many).len(), MAX_SVG_PATH_COMMANDS);
     }
 
     #[test]

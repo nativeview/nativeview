@@ -1,15 +1,20 @@
 //! Standalone vector SVG capability (`packages/modules/svg`).
 //!
 //! Pure-spec root crate with zero backend dependencies: defines [`Svg`] (`#[derive(NveTable)]`),
-//! [`SvgPicture`] (`nve_store::FlatResource`, wire layout [`SVG_PICTURE_CODEC_DESC`]), path
-//! parser, and deterministic inline SVG formatter.
+//! [`SvgPicture`] (`nve_store::FlatResource`, wire layout [`SVG_PICTURE_CODEC_DESC`]), the path
+//! data parser (arcs become cubics), the static icon markup parser
+//! ([`SvgPicture::from_markup`]), and the deterministic inline SVG formatter.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+mod arc;
 mod desc;
 mod flat;
+mod markup;
 pub mod path_parser;
 mod picture;
+
+pub use markup::{SvgMarkupError, MAX_SVG_MARKUP_BYTES};
 
 pub use desc::{PAINT_EVEN_ODD, PAINT_FILL, PAINT_STROKE, SVG_PICTURE_CODEC_DESC};
 pub use flat::{
@@ -30,7 +35,8 @@ use nve_store::{NveTable, Res, Rgba};
 pub struct Svg {
     #[effect(realize, paint)]
     pub picture: Res<SvgPicture>,
-    /// Optional override fill/stroke tint (`None` = inherit typography color / picture colors).
+    /// Recolors every fill and stroke the picture has (`None` = the picture's own colors); bind
+    /// a theme color here for `currentColor`-style icons.
     #[effect(paint)]
     pub tint: Option<Rgba>,
     /// Mirror horizontally under RTL layouts (`[dir=rtl]`).

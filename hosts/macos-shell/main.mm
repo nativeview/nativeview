@@ -48,6 +48,8 @@ void register_opted_in_plugins(RCTNveMacComponentView *rootView) {
 @property (nonatomic, copy, nullable) NSString *pairConnect;
 @property (nonatomic, copy, nullable) NSString *pairToken;
 @property (nonatomic, copy, nullable) NSString *launchUrl;
+/// `--prop key=value` string props applied to the dylib app right after it loads.
+@property (nonatomic, copy, nullable) NSDictionary<NSString *, id> *launchProps;
 @property (nonatomic, strong) NveMacWindowManager *windowManager;
 @property (nonatomic, assign) uint32_t primarySurfaceId;
 @property (nonatomic, strong, nullable) dispatch_source_t sigintSource;
@@ -187,6 +189,8 @@ void register_opted_in_plugins(RCTNveMacComponentView *rootView) {
     NSError *err = nil;
     if (![rootView loadNveDylibAtPath:self.dylibPath surfaceId:self.primarySurfaceId error:&err]) {
       NSLog(@"Failed to load NVE dylib %@: %@", self.dylibPath, err.localizedDescription);
+    } else if (self.launchProps.count > 0 && ![rootView applyPropsDictionary:self.launchProps]) {
+      NSLog(@"NVE dylib %@ rejected --prop values %@", self.dylibPath, self.launchProps);
     }
   } else {
     [rootView attachNveInterface:&nve::apple::DemoApp::get_interface surfaceId:self.primarySurfaceId];
@@ -216,17 +220,33 @@ int main(int argc, const char *argv[]) {
     NSString *pairConnect = nil;
     NSString *pairToken = nil;
     NSString *launchUrl = nil;
+    NSMutableDictionary<NSString *, id> *launchProps = [NSMutableDictionary dictionary];
     NSString *pairTransport = NSProcessInfo.processInfo.environment[@"NVE_PAIR_TRANSPORT"];
     for (int i = 1; i < argc; ++i) {
       if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0) {
         std::printf(
-            "Usage: %s [--dylib <path/to/libapp.dylib>]"
+            "Usage: %s [--dylib <path/to/libapp.dylib> [--prop <key=value>]...]"
             " [--pair-connect <nve://pair?...|ws(s)://...>] [--pair-token <token>]"
             " [--pair-transport <auto|quic|wt|wss|ws>] [<deep-link-url>]\n",
             argv[0]);
         return 0;
       } else if (std::strcmp(argv[i], "--dylib") == 0 && i + 1 < argc) {
         dylibPath = [NSString stringWithUTF8String:argv[++i]];
+      } else if (std::strcmp(argv[i], "--prop") == 0) {
+        const char *eq = i + 1 < argc ? std::strchr(argv[i + 1], '=') : nullptr;
+        if (eq == nullptr || eq == argv[i + 1]) {
+          std::fprintf(stderr, "error: --prop requires key=value (e.g. --prop section=vector)\n");
+          return 2;
+        }
+        const char *kv = argv[++i];
+        NSString *key = [[NSString alloc] initWithBytes:kv length:static_cast<NSUInteger>(eq - kv)
+                                               encoding:NSUTF8StringEncoding];
+        NSString *value = [NSString stringWithUTF8String:eq + 1];
+        if (key == nil || value == nil) {
+          std::fprintf(stderr, "error: --prop key and value must be UTF-8\n");
+          return 2;
+        }
+        launchProps[key] = value;
       } else if (std::strcmp(argv[i], "--pair-connect") == 0 && i + 1 < argc) {
         pairConnect = [NSString stringWithUTF8String:argv[++i]];
       } else if (std::strcmp(argv[i], "--pair-token") == 0 && i + 1 < argc) {
@@ -275,6 +295,7 @@ int main(int argc, const char *argv[]) {
     delegate.pairConnect = pairConnect;
     delegate.pairToken = pairToken;
     delegate.launchUrl = launchUrl;
+    delegate.launchProps = launchProps;
     app.delegate = delegate;
     [app run];
   }

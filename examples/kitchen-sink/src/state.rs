@@ -41,6 +41,7 @@ pub enum GallerySection {
     Overlays = 3,
     Layout = 4,
     Motion = 5,
+    Vector = 6,
 }
 
 impl GallerySection {
@@ -53,7 +54,14 @@ impl GallerySection {
             Self::Overlays => "overlays",
             Self::Layout => "layout",
             Self::Motion => "motion",
+            Self::Vector => "vector",
         }
+    }
+
+    /// The section whose [`Self::id`] is `id` (host deep links such as the `section` prop).
+    #[inline]
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.id() == id)
     }
 
     #[inline]
@@ -65,6 +73,7 @@ impl GallerySection {
             Self::Overlays => "Overlays & Feedback",
             Self::Layout => "Layout & Virtualization",
             Self::Motion => "Motion, Graphics & Resilience",
+            Self::Vector => "Vector Graphics (SVG)",
         }
     }
 
@@ -77,6 +86,7 @@ impl GallerySection {
             Self::Overlays => "Overlays",
             Self::Layout => "Layout",
             Self::Motion => "Motion",
+            Self::Vector => "SVG",
         }
     }
 
@@ -89,6 +99,7 @@ impl GallerySection {
             Self::Overlays => "overlays feedback dialog modal popover placement positioning dropdown menu tooltip toast bottomsheet detent peek half full desktop tray context",
             Self::Layout => "layout virtualization splitpane tabs tablist tabtrigger tabpanel virtuallist fenwick 1000 rows keyboardavoidingview drag drop draggable dropzone files",
             Self::Motion => "motion graphics resilience spring snappy gentle bouncy stiff transition reduced canvas draw1 sparkline bar chart errorboundary fallback retry",
+            Self::Vector => "vector svg icons markup lucide path fill rule nonzero evenodd stroke round caps curves quadratic cubic bezier arc tint currentcolor theme viewbox meet aspect",
         }
     }
 
@@ -101,6 +112,7 @@ impl GallerySection {
             Self::Overlays => "8",
             Self::Layout => "4",
             Self::Motion => "4",
+            Self::Vector => "5",
         }
     }
 

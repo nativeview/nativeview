@@ -346,8 +346,10 @@ impl WebBackend {
 
     pub(crate) fn sync_full_element(&mut self, store: &NodeStore, id: NodeId, el: &web_sys::Element) {
         let resolved = self.stylesheet.resolve_node(store, id, self.renderer.registry());
-        if el.class_name() != resolved.classes {
-            el.set_class_name(&resolved.classes);
+        // The `class` attribute, never `className`: SVG-namespace elements (`nve.svg`) expose
+        // `className` as a read-only `SVGAnimatedString`, so assigning it throws.
+        if el.get_attribute("class").as_deref().unwrap_or_default() != resolved.classes {
+            let _ = el.set_attribute("class", &resolved.classes);
         }
         let mut inline = String::new();
         if !resolved.inline_fallback.is_empty() {

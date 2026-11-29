@@ -44,6 +44,19 @@ inline RCTNveMacComponentView *make_view() {
   return [[RCTNveMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
 }
 
+/// Every view under `root` (inclusive) of class `cls`, depth first.
+inline NSArray *views_of_class(NSView *root, Class cls) {
+  NSMutableArray *found = [NSMutableArray array];
+  NSMutableArray<NSView *> *stack = [NSMutableArray arrayWithObject:root];
+  while (stack.count > 0) {
+    NSView *v = stack.lastObject;
+    [stack removeLastObject];
+    if ([v isKindOfClass:cls]) [found addObject:v];
+    [stack addObjectsFromArray:v.subviews];
+  }
+  return found;
+}
+
 inline NSString *label_text(RCTNveMacComponentView *view, uint32_t node) {
   NSView *v = [view nativeViewForNodeId:node];
   return [v isKindOfClass:[NSTextField class]] ? ((NSTextField *)v).stringValue : nil;

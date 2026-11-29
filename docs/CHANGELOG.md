@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Kitchen Sink Vector Graphics Section + SVG Markup Authoring
+
+- **`SvgPicture::from_markup`** (`packages/modules/svg/src/markup/`): parses static icon markup (upstream Lucide/Heroicons-style files) via `roxmltree` (no DTD, node/depth/size caps): `<g>`, `<path>`, `<rect rx/ry>`, `<circle>`, `<ellipse>`, `<line>`, `<polyline>`, `<polygon>`; inherited `fill`/`stroke`/`stroke-width`/`fill-rule`/`*-opacity`/`color`/`currentColor`/`transform`/`style`. Anything renderers cannot draw as written (gradients, `opacity`, dashes, clips, text, `<use>`, non-round caps/joins, non-`meet`) is a typed `SvgMarkupError`.
+- **Arcs**: `parse_svg_path_data` gains `A/a` (SVG 2 B.2.4 endpoint→center, ≤90° cubic segments, packed flags); circles, ellipses and rounded rects reuse it.
+- **`From<ColorRgba> for Rgba`** (and back): theme colors bind to table words (`.tint(Some(theme.text.primary.into()))`).
+- **Kitchen Sink `Vector Graphics (SVG)` section** (`GallerySection::Vector`): 10 Lucide icon files tinted by a theme tone picker, own colors vs tint, nonzero vs even-odd, round caps, Q/C curves with control polygons, sizes 16–64 and `meet` letterboxing. `section` prop deep-links the gallery; `nve_macos_shell --prop key=value` passes props.
+- **Web fix**: live DOM sync wrote `className`, which throws on SVG-namespace elements; it now writes the `class` attribute.
+- **Tests**: `nve-svg` arc geometry (radial error), markup acceptance/rejection/mutation fuzz; `vector_section.rs` (33 nodes realize at their sizes, tone tints, Skia pixels for fill rules + `meet`, web inline `<svg>`); `nve_macos_shell_test` (33 `NveAppleSvgView` with payloads); Chrome E2E `NVE_E2E_ONLY=vector`.
+
 ## Skia Plugins Draw Natively into a Recorded Picture Cache (ADR-014)
 
 - **One plugin contract ([INV:plugins-native-skia])**: `SkiaTableSystem::paint(store, node, &PluginCanvas) -> bool` draws in node-local logical units on a native `skia_safe::Canvas`. Deleted `SkiaSystemPaintCtx` (plugin `PixelBuffer`), `NativeSkiaSurface` / `prefers_skia_canvas` / `paint_skia_canvas`, the renderer's `get_or_render_plugin` CPU raster + RGBA texture upload, its scratch buffers and the 4096 px cap. `SkiaPluginContext` lost its unused `EventBatchBuf` (`scene_paint_parts` / `scene_and_inspector_parts` take `&self`).

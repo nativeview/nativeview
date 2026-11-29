@@ -3,19 +3,14 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 use nve_backend_web::{WebSystemCommitCtx, WebTableSystem};
-use nve_store::{NodeId, NodeStore, NveTable, Rgba, TableSlot};
-use nve_svg::{ColorRgba, Svg, SvgPicture};
+use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
+use nve_svg::{Svg, SvgPicture};
 
 /// `WebTableSystem` plugin for [`Svg`] (`nve.svg`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SvgWebSystem;
 
 impl SvgWebSystem {
-    #[inline]
-    fn resolved_tint(tint: Option<Rgba>) -> Option<ColorRgba> {
-        tint.map(|c| ColorRgba::from_u32(c.0))
-    }
-
     fn write_view_box_and_mirror(store: &NodeStore, node: NodeId) -> Option<(String, bool)> {
         let row = store.try_row::<Svg>(node)?;
         let pic = store.resource::<SvgPicture>(row.picture())?;
@@ -31,7 +26,7 @@ impl SvgWebSystem {
         let Some(pic) = store.resource::<SvgPicture>(row.picture()) else {
             return false;
         };
-        pic.write_svg_children_into(Self::resolved_tint(row.tint()), out);
+        pic.write_svg_children_into(row.tint().map(Into::into), out);
         true
     }
 }
