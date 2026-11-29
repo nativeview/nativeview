@@ -8,6 +8,8 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -21,6 +23,103 @@ namespace nve::desktop_menu {
 inline constexpr size_t kMaxMenuItems = 2048u;
 inline constexpr uint8_t kMaxMenuDepth = 16u;
 inline constexpr uint32_t kMaxTrayIconDim = 256u;
+
+/// Thread-safe event-sink lifetime guard shared across async popups, signal callbacks, and teardown.
+/// Calling `invalidate()` on teardown atomically prevents any queued/late callback from reading a
+/// dangling `sink_ctx`.
+struct SinkGuard final {
+  std::mutex mu;
+  bool alive = true;
+  NveDirectEventSink sink{nullptr, nullptr};
+  NveSurfaceToken target_surface{0u, 0u};
+
+  explicit SinkGuard(NveDirectEventSink initial = NveDirectEventSink{nullptr, nullptr}) noexcept
+      : sink(initial) {}
+
+  void set_sink(NveDirectEventSink next) noexcept {
+    std::lock_guard<std::mutex> lock(mu);
+    if (alive) sink = next;
+  }
+
+  void set_target_surface(NveSurfaceToken token) noexcept {
+    std::lock_guard<std::mutex> lock(mu);
+    if (alive) target_surface = token;
+  }
+
+  void invalidate() noexcept {
+    std::lock_guard<std::mutex> lock(mu);
+    alive = false;
+    sink = NveDirectEventSink{nullptr, nullptr};
+  }
+
+  [[nodiscard]] bool snapshot(NveDirectEventSink& out_sink, NveSurfaceToken& out_surface,
+                              NveSurfaceToken surface_override = NveSurfaceToken{0u, 0u}) noexcept {
+    std::lock_guard<std::mutex> lock(mu);
+    if (!alive || sink.emit_fn == nullptr) {
+      out_sink = NveDirectEventSink{nullptr, nullptr};
+      out_surface = NveSurfaceToken{0u, 0u};
+      return false;
+    }
+    out_sink = sink;
+    out_surface = surface_override.surface_id != 0u ? surface_override : target_surface;
+    return true;
+  }
+
+  [[nodiscard]] bool is_alive() noexcept {
+    std::lock_guard<std::mutex> lock(mu);
+    return alive;
+  }
+
+  bool emit_menu_action(nve::hybrid::MenuEventSource source, uint64_t window_id, uint32_t item_id,
+                        NveSurfaceToken surface_override = NveSurfaceToken{0u, 0u}) noexcept {
+    NveDirectEventSink s{};
+    NveSurfaceToken surf{};
+    if (!snapshot(s, surf, surface_override)) return false;
+    return nve::hybrid::DesktopMenuHostRegistration::pushMenuAction(s, surf, source, window_id, item_id) >= 0;
+  }
+
+  bool emit_context_menu_closed(uint64_t request_id,
+                                NveSurfaceToken surface_override = NveSurfaceToken{0u, 0u}) noexcept {
+    NveDirectEventSink s{};
+    NveSurfaceToken surf{};
+    if (!snapshot(s, surf, surface_override)) return false;
+    return nve::hybrid::DesktopMenuHostRegistration::pushContextMenuClosed(s, surf, request_id) >= 0;
+  }
+
+  bool emit_tray_activated(uint32_t tray_id, nve::hybrid::TrayTrigger trigger, float x, float y,
+                           NveSurfaceToken surface_override = NveSurfaceToken{0u, 0u}) noexcept {
+    NveDirectEventSink s{};
+    NveSurfaceToken surf{};
+    if (!snapshot(s, surf, surface_override)) return false;
+    return nve::hybrid::DesktopMenuHostRegistration::pushTrayActivated(s, surf, tray_id, trigger, x, y) >= 0;
+  }
+};
+
+inline bool contains_nul(std::string_view sv) noexcept {
+  return sv.find('\0') != std::string_view::npos;
+}
+
+/// Escapes `&` as `&&` so Win32 and Qt display literal ampersands instead of underlined mnemonics.
+inline std::string escape_mnemonic_ampersand(std::string_view text) {
+  std::string out;
+  out.reserve(text.size());
+  for (char c : text) {
+    if (c == '&') out.push_back('&');
+    out.push_back(c);
+  }
+  return out;
+}
+
+/// Escapes `_` as `__` so GTK4 `GMenu` displays literal underscores instead of mnemonics.
+inline std::string escape_mnemonic_underscore(std::string_view text) {
+  std::string out;
+  out.reserve(text.size());
+  for (char c : text) {
+    if (c == '_') out.push_back('_');
+    out.push_back(c);
+  }
+  return out;
+}
 
 inline void validate_menu_items(const std::vector<nve::hybrid::MenuItemSpec>& items) {
   if (items.size() > kMaxMenuItems) {
@@ -38,6 +137,9 @@ inline void validate_menu_items(const std::vector<nve::hybrid::MenuItemSpec>& it
   for (const auto& item : items) {
     if (item.id == 0u) {
       throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "menu item id must be non-zero");
+    }
+    if (contains_nul(item.label) || contains_nul(item.accelerator)) {
+      throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "menu item strings must not contain embedded NUL");
     }
     uint8_t depth = 1u;
     if (item.parentId != 0u) {
@@ -61,6 +163,9 @@ inline void validate_menu_item_patch(const nve::hybrid::MenuItemPatch& patch) {
   if (patch.itemId == 0u) {
     throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "patch item_id must be non-zero");
   }
+  if (patch.label.has_value() && contains_nul(*patch.label)) {
+    throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "patch label must not contain embedded NUL");
+  }
 }
 
 inline void validate_context_menu_request(const nve::hybrid::ContextMenuRequest& req) {
@@ -73,6 +178,9 @@ inline void validate_context_menu_request(const nve::hybrid::ContextMenuRequest&
 inline void validate_tray_icon_spec(const nve::hybrid::TrayIconSpec& spec) {
   if (spec.trayId == 0u) {
     throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "tray_id must be non-zero");
+  }
+  if (contains_nul(spec.tooltip)) {
+    throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "tray tooltip must not contain embedded NUL");
   }
   if (spec.iconRgba.empty()) {
     if (spec.iconWidth != 0u || spec.iconHeight != 0u) {
@@ -156,11 +264,21 @@ inline std::optional<ParsedAccelerator> parse_accelerator(std::string_view spec)
       if (upper == "RETURN") upper = "ENTER";
       else if (upper == "ESC") upper = "ESCAPE";
       else if (upper == "DEL") upper = "DELETE";
+      else if (upper == "INS") upper = "INSERT";
+      else if (upper == "PGUP") upper = "PAGEUP";
+      else if (upper == "PGDN") upper = "PAGEDOWN";
       else if (upper == "PLUS") upper = "+";
       else if (upper == "MINUS") upper = "-";
+      else if (upper == "EQUAL" || upper == "EQUALS") upper = "=";
       else if (upper == "COMMA") upper = ",";
       else if (upper == "PERIOD" || upper == "DOT") upper = ".";
       else if (upper == "SLASH") upper = "/";
+      else if (upper == "BACKSLASH") upper = "\\";
+      else if (upper == "SEMICOLON") upper = ";";
+      else if (upper == "QUOTE" || upper == "APOSTROPHE") upper = "'";
+      else if (upper == "BRACKETLEFT") upper = "[";
+      else if (upper == "BRACKETRIGHT") upper = "]";
+      else if (upper == "BACKQUOTE" || upper == "GRAVE") upper = "`";
       out.key_upper = std::move(upper);
     } else if (iequals_ascii(tok, "CmdOrCtrl") || iequals_ascii(tok, "CommandOrControl")) {
       if (out.cmd_or_ctrl) return std::nullopt;
@@ -207,7 +325,8 @@ inline std::string format_accelerator_non_macos(const ParsedAccelerator& acc) {
 
 inline std::string format_accelerator_gtk(const ParsedAccelerator& acc) {
   std::string out;
-  if (acc.ctrl || acc.cmd_or_ctrl) out.append("<Primary>");
+  if (acc.cmd_or_ctrl) out.append("<Primary>");
+  if (acc.ctrl) out.append("<Control>");
   if (acc.alt) out.append("<Alt>");
   if (acc.shift) out.append("<Shift>");
   if (acc.meta) out.append("<Super>");
@@ -217,15 +336,69 @@ inline std::string format_accelerator_gtk(const ParsedAccelerator& acc) {
   else if (acc.key_upper == "TAB") out.append("Tab");
   else if (acc.key_upper == "BACKSPACE") out.append("BackSpace");
   else if (acc.key_upper == "DELETE") out.append("Delete");
+  else if (acc.key_upper == "INSERT") out.append("Insert");
+  else if (acc.key_upper == "UP") out.append("Up");
+  else if (acc.key_upper == "DOWN") out.append("Down");
+  else if (acc.key_upper == "LEFT") out.append("Left");
+  else if (acc.key_upper == "RIGHT") out.append("Right");
+  else if (acc.key_upper == "HOME") out.append("Home");
+  else if (acc.key_upper == "END") out.append("End");
+  else if (acc.key_upper == "PAGEUP") out.append("Page_Up");
+  else if (acc.key_upper == "PAGEDOWN") out.append("Page_Down");
   else if (acc.key_upper == "+") out.append("plus");
   else if (acc.key_upper == "-") out.append("minus");
+  else if (acc.key_upper == "=") out.append("equal");
+  else if (acc.key_upper == "/") out.append("slash");
+  else if (acc.key_upper == "\\") out.append("backslash");
   else if (acc.key_upper == ",") out.append("comma");
   else if (acc.key_upper == ".") out.append("period");
+  else if (acc.key_upper == ";") out.append("semicolon");
+  else if (acc.key_upper == "'") out.append("apostrophe");
+  else if (acc.key_upper == "[") out.append("bracketleft");
+  else if (acc.key_upper == "]") out.append("bracketright");
+  else if (acc.key_upper == "`") out.append("grave");
   else if (acc.key_upper.size() == 1 && std::isalpha(static_cast<unsigned char>(acc.key_upper[0]))) {
     out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(acc.key_upper[0]))));
   } else {
     out.append(acc.key_upper);
   }
+  return out;
+}
+
+/// Formats a parsed accelerator for Qt `QKeySequence::fromString` (`PortableText`).
+/// On macOS, Qt maps `"Ctrl"` to Command (⌘) and `"Meta"` to Control (⌃).
+inline std::string format_accelerator_qt(const ParsedAccelerator& acc) {
+  std::string out;
+  auto push_mod = [&](const char* name) {
+    if (!out.empty()) out.push_back('+');
+    out.append(name);
+  };
+#if defined(__APPLE__)
+  if (acc.cmd_or_ctrl || acc.meta) push_mod("Ctrl");
+  if (acc.ctrl) push_mod("Meta");
+#else
+  if (acc.ctrl || acc.cmd_or_ctrl) push_mod("Ctrl");
+  if (acc.meta) push_mod("Meta");
+#endif
+  if (acc.alt) push_mod("Alt");
+  if (acc.shift) push_mod("Shift");
+  if (!out.empty()) out.push_back('+');
+  if (acc.key_upper == "ENTER") out.append("Return");
+  else if (acc.key_upper == "ESCAPE") out.append("Esc");
+  else if (acc.key_upper == "BACKSPACE") out.append("Backspace");
+  else if (acc.key_upper == "DELETE") out.append("Del");
+  else if (acc.key_upper == "INSERT") out.append("Ins");
+  else if (acc.key_upper == "SPACE") out.append("Space");
+  else if (acc.key_upper == "TAB") out.append("Tab");
+  else if (acc.key_upper == "UP") out.append("Up");
+  else if (acc.key_upper == "DOWN") out.append("Down");
+  else if (acc.key_upper == "LEFT") out.append("Left");
+  else if (acc.key_upper == "RIGHT") out.append("Right");
+  else if (acc.key_upper == "HOME") out.append("Home");
+  else if (acc.key_upper == "END") out.append("End");
+  else if (acc.key_upper == "PAGEUP") out.append("PgUp");
+  else if (acc.key_upper == "PAGEDOWN") out.append("PgDown");
+  else out.append(acc.key_upper);
   return out;
 }
 

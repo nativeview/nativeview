@@ -1,7 +1,8 @@
 //! Direct-First Hybrid FFI & lean `NVE_IFACE_HOST = 5` host-capability bridge for `hosts/skia-shell`.
 //!
-//! Registers all 6 OS capability modules (`nve-clipboard`, `nve-filesystem`, `nve-secure-store`,
-//! `nve-linking`, `nve-system-env`, `nve-haptics`) into [`nve_abi::DirectHostRegistry::global`]
+//! Registers all 7 OS capability modules (`nve-clipboard`, `nve-filesystem`, `nve-secure-store`,
+//! `nve-linking`, `nve-system-env`, `nve-haptics`, `nve-desktop-menu`) into
+//! [`nve_abi::DirectHostRegistry::global`]
 //! and single-binary [`ServiceSlots`], emits retained theme/locale events into
 //! [`nve_runtime::direct::DirectEventHub::global`] and [`TypedEventBus`], and keeps lean
 //! `NVE_IFACE_HOST = 5` strictly for [`SERVICE_WINDOW`] and `NveChannelBus`.
@@ -183,7 +184,7 @@ impl Drop for SkiaHostServices {
 }
 
 impl SkiaHostServices {
-    /// Creates a host service registering all 6 native OS capability modules into
+    /// Creates a host service registering all 7 native OS capability modules into
     /// `DirectHostRegistry::global()` + [`ServiceSlots`], seeding retained theme & locale
     /// snapshots onto [`TypedEventBus`] and `DirectEventHub::global()`.
     pub fn new() -> Arc<Self> {

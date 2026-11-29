@@ -1,8 +1,7 @@
 // Portable + Win32 Direct-FFI desktop-menu suite for `hosts/windows-shell` against real
 // `libnve_runtime` (`NveWinHost` + `WinDesktopMenuHost` + `DesktopMenuHostRegistration`).
+#include "NveWinDirectModules.hpp"
 #include "windows_test_helpers.hpp"
-
-#include "NveDesktopMenuWin.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -144,22 +143,32 @@ void nve_test_win_desktop_menu() {
   NVE_CHECK(caps.has_native_context_menu);
   NVE_CHECK(caps.has_system_tray);
 
-  // 2. setAppMenu honestly returns Unsupported; setWindowMenu builds model + Win32 ACCEL table.
+  // 2. setAppMenu honestly returns Unsupported; setWindowMenu builds model + Win32 ACCEL table
+  //    (including 32-bit item_id > 0xFFFF mapped to dense 16-bit Win32 command IDs!).
+  constexpr uint32_t kLargeItemId = 0x0002'1234u;
   std::vector<MenuItemSpec> items{
       MenuItemSpec{1u, 0u, MenuItemKind::Submenu, PredefinedMenuRole::None, "File", "", true, false, 0u},
       MenuItemSpec{10u, 1u, MenuItemKind::Action, PredefinedMenuRole::None, "Save", "CmdOrCtrl+S", true, false, 0u},
       MenuItemSpec{11u, 1u, MenuItemKind::Checkbox, PredefinedMenuRole::None, "Auto Save", "CmdOrCtrl+Shift+A", true, false, 0u},
       MenuItemSpec{12u, 1u, MenuItemKind::Radio, PredefinedMenuRole::None, "Grid", "", true, true, 2u},
       MenuItemSpec{13u, 1u, MenuItemKind::Radio, PredefinedMenuRole::None, "List", "", true, false, 2u},
+      MenuItemSpec{kLargeItemId, 1u, MenuItemKind::Action, PredefinedMenuRole::None, "Big ID", "Ctrl+B", true, false, 0u},
   };
   const auto items_wire = enc_items(items);
   NVE_CHECK(ops->set_app_menu(ops->host_ctx, surface, items_wire.data(), items_wire.size()) == NVE_MOD_UNSUPPORTED);
   NVE_CHECK(ops->set_window_menu(ops->host_ctx, surface, 31u, items_wire.data(), items_wire.size()) == NVE_MOD_OK);
 
+  const auto cmd10 = menu_host.command_id_for_item(31u, 10u);
+  const auto cmdLarge = menu_host.command_id_for_item(31u, kLargeItemId);
+  NVE_CHECK(cmd10.has_value() && cmdLarge.has_value() && *cmd10 != *cmdLarge);
+  NVE_CHECK(menu_host.resolve_window_command_id(31u, *cmdLarge) == kLargeItemId);
+  NVE_CHECK(!menu_host.resolve_window_command_id(31u, 9999u).has_value());
+
   const auto accels = menu_host.accelerator_entries(31u);
-  NVE_CHECK(accels.size() == 2u);
-  NVE_CHECK(accels[0].cmd_id == 10u && accels[0].vk_code == static_cast<uint16_t>('S'));
+  NVE_CHECK(accels.size() == 3u);
+  NVE_CHECK(accels[0].cmd_id == *cmd10 && accels[0].vk_code == static_cast<uint16_t>('S'));
   NVE_CHECK((accels[0].virt_flags & 0x09u) == 0x09u);  // FVIRTKEY | FCONTROL (CmdOrCtrl -> Ctrl on Win32)
+  NVE_CHECK(accels[2].cmd_id == *cmdLarge && accels[2].vk_code == static_cast<uint16_t>('B'));
 
   // 3. O(1) updateItem mutates retained item in place; missing item -> NotFound.
   MenuItemPatch patch{};
@@ -197,25 +206,36 @@ void nve_test_win_desktop_menu() {
   (void)win_host.pump();
   NVE_CHECK(app->events.size() == 4u && app->events[3].event_id == NVE_MOD_DESKTOP_MENU_EVENT_CONTEXT_MENU_CLOSED);
 
-  // 6. Tray icon lifecycle + tray_activated event.
+  // 6. Tray icon lifecycle + colliding item_id isolation (window command must NOT toggle tray checkbox!).
   TrayIconSpec tray{};
   tray.trayId = 5u;
   tray.tooltip = "NVE Win32 Tray";
   tray.iconWidth = 16u;
   tray.iconHeight = 16u;
   tray.iconRgba.assign(16u * 16u * 4u, 0xCCu);
+  tray.menuItems = {
+      MenuItemSpec{11u, 0u, MenuItemKind::Checkbox, PredefinedMenuRole::None, "Tray Toggle", "", true, false, 0u},
+  };
   const auto tray_wire = enc_tray(tray);
   NVE_CHECK(ops->set_tray_icon(ops->host_ctx, surface, tray_wire.data(), tray_wire.size()) == NVE_MOD_OK);
   NVE_CHECK(menu_host.tray_count() == 1u);
+  // Window command for colliding item 11 toggles window 31 (true -> false) WITHOUT toggling tray 5 (stays false).
+  NVE_CHECK(menu_host.dispatch_command(31u, 11u, MenuEventSource::WindowMenuBar));
+  NVE_CHECK(!menu_host.find_window_item(31u, 11u)->checked);
+  NVE_CHECK(!menu_host.find_tray_item(5u, 11u)->checked);
+  // Unknown window command returns false without emitting.
+  NVE_CHECK(!menu_host.dispatch_command(31u, 99999u, MenuEventSource::WindowMenuBar));
   NVE_CHECK(menu_host.dispatch_tray_event(5u, TrayTrigger::DoubleClick, 40.0f, 12.0f));
   (void)win_host.pump();
-  NVE_CHECK(app->events.size() == 5u && app->events[4].event_id == NVE_MOD_DESKTOP_MENU_EVENT_TRAY_ACTIVATED);
+  NVE_CHECK(app->events.size() == 6u && app->events[5].event_id == NVE_MOD_DESKTOP_MENU_EVENT_TRAY_ACTIVATED);
   NVE_CHECK(ops->remove_tray_icon(ops->host_ctx, surface, 5u) == NVE_MOD_OK);
   NVE_CHECK(ops->remove_tray_icon(ops->host_ctx, surface, 5u) == NVE_MOD_NOT_FOUND);
 
-  // 7. Adversarial inputs fail closed.
+  // 7. Adversarial inputs (zero id, embedded NUL, NaN) fail closed.
   const auto bad_zero = enc_items({MenuItemSpec{0u, 0u, MenuItemKind::Action, PredefinedMenuRole::None, "Bad", "", true, false, 0u}});
   NVE_CHECK(ops->set_window_menu(ops->host_ctx, surface, 31u, bad_zero.data(), bad_zero.size()) == NVE_MOD_INVALID_ARG);
+  const auto bad_nul = enc_items({MenuItemSpec{1u, 0u, MenuItemKind::Action, PredefinedMenuRole::None, std::string("A\0B", 3u), "", true, false, 0u}});
+  NVE_CHECK(ops->set_window_menu(ops->host_ctx, surface, 31u, bad_nul.data(), bad_nul.size()) == NVE_MOD_INVALID_ARG);
   ContextMenuRequest nan_ctx = ctx;
   nan_ctx.x = std::numeric_limits<float>::quiet_NaN();
   const auto nan_wire = enc_ctx(nan_ctx);
@@ -223,4 +243,16 @@ void nve_test_win_desktop_menu() {
 
   NVE_CHECK(win_host.session().runtime().attach_app_interface(nullptr) == NVE_RUNTIME_OK);
   reg.unregister();
+
+  // 8. NveWinDirectModules natural teardown order WITHOUT manual attach_app_interface(nullptr) (P0-1, P1-10).
+  {
+    NveWinDirectModules modules;
+    NVE_CHECK(modules.register_all(api));
+    {
+      auto h2 = make_host(WinHostConfig{.surface_id = 32u, .width = 320.0f, .height = 240.0f});
+      NVE_CHECK(h2->attach_interface(&DirectWinMenuApp::get_interface));
+      NVE_CHECK(DirectWinMenuApp::current != nullptr && DirectWinMenuApp::current->ops != nullptr);
+    }  // h2 drops naturally, releasing its ops lease before modules.unregister_all().
+    modules.unregister_all();
+  }
 }

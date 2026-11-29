@@ -256,6 +256,113 @@ fn adversarial_tray_and_context_validation_rejects_overflow_and_bad_inputs() {
 }
 
 #[test]
+fn embedded_nul_rejected_across_all_menu_and_tray_strings() {
+    let mem = MemoryDesktopMenu::new();
+
+    // Label containing embedded NUL rejected.
+    assert!(matches!(
+        mem.set_app_menu(vec![sample_action(1, 0, "File\0Evil")]),
+        Err(ServiceError::InvalidArg(_))
+    ));
+
+    // Accelerator containing embedded NUL rejected.
+    let mut bad_accel = sample_action(1, 0, "Save");
+    bad_accel.accelerator = "CmdOrCtrl+S\0X".to_owned();
+    assert!(matches!(
+        mem.set_app_menu(vec![bad_accel]),
+        Err(ServiceError::InvalidArg(_))
+    ));
+
+    // Patch label containing embedded NUL rejected.
+    mem.set_app_menu(vec![sample_action(1, 0, "Save")])
+        .expect("valid item");
+    assert!(matches!(
+        mem.update_item(MenuItemPatch {
+            item_id: 1,
+            label: Some("Save\0As".to_owned()),
+            enabled: None,
+            checked: None,
+        }),
+        Err(ServiceError::InvalidArg(_))
+    ));
+
+    // Tray tooltip containing embedded NUL rejected.
+    assert!(matches!(
+        mem.set_tray_icon(TrayIconSpec {
+            tray_id: 1,
+            tooltip: "Studio\0Tip".to_owned(),
+            icon_width: 0,
+            icon_height: 0,
+            icon_rgba: Vec::new(),
+            is_template: false,
+            menu_items: Vec::new(),
+        }),
+        Err(ServiceError::InvalidArg(_))
+    ));
+}
+
+#[test]
+fn memory_backend_updates_all_colliding_item_ids_deterministically() {
+    let mem = MemoryDesktopMenu::new();
+    mem.set_app_menu(vec![sample_action(42, 0, "Shared")])
+        .expect("app menu");
+    mem.set_window_menu(1, vec![sample_action(42, 0, "Shared")])
+        .expect("win 1");
+    mem.set_window_menu(2, vec![sample_action(42, 0, "Shared")])
+        .expect("win 2");
+    mem.set_tray_icon(TrayIconSpec {
+        tray_id: 7,
+        tooltip: "Tray".to_owned(),
+        icon_width: 0,
+        icon_height: 0,
+        icon_rgba: Vec::new(),
+        is_template: false,
+        menu_items: vec![sample_action(42, 0, "Shared")],
+    })
+    .expect("tray");
+
+    mem.update_item(MenuItemPatch {
+        item_id: 42,
+        label: Some("Updated".to_owned()),
+        enabled: Some(false),
+        checked: None,
+    })
+    .expect("update_item patches all 4 colliding copies");
+
+    assert_eq!(mem.app_menu()[0].label, "Updated");
+    assert!(!mem.app_menu()[0].enabled);
+    assert_eq!(mem.window_menu(1).expect("win 1")[0].label, "Updated");
+    assert_eq!(mem.window_menu(2).expect("win 2")[0].label, "Updated");
+
+    // Replacing window 1 with a different item must NOT evict app/win2/tray from index.
+    mem.set_window_menu(1, vec![sample_action(99, 0, "Other")])
+        .expect("replace win 1");
+    mem.update_item(MenuItemPatch {
+        item_id: 42,
+        label: Some("Second".to_owned()),
+        enabled: Some(true),
+        checked: None,
+    })
+    .expect("remaining colliding copies still indexed");
+    assert_eq!(mem.app_menu()[0].label, "Second");
+    assert_eq!(mem.window_menu(2).expect("win 2")[0].label, "Second");
+
+    // Clearing all copies makes update_item return NotFound.
+    mem.set_app_menu(Vec::new()).expect("clear app");
+    mem.set_window_menu(2, Vec::new()).expect("clear win 2");
+    mem.remove_tray_icon(7).expect("remove tray");
+    assert!(matches!(
+        mem.update_item(MenuItemPatch {
+            item_id: 42,
+            label: Some("Gone".to_owned()),
+            enabled: None,
+            checked: None,
+        }),
+        Err(ServiceError::NotFound)
+    ));
+}
+
+#[test]
 fn accelerator_parse_format_and_match_across_platforms() {
     let acc = Accelerator::parse("CmdOrCtrl+Shift+P").expect("parse CmdOrCtrl+Shift+P");
     assert_eq!(acc.key, AcceleratorKey::Ascii(b'P'));

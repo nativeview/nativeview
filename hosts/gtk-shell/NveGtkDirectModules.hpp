@@ -3,6 +3,7 @@
 #pragma once
 
 #include <gtk/NveClipboardGtk.hpp>
+#include <gtk/NveDesktopMenuGtk.hpp>
 #include <gtk/NveFilesystemGtk.hpp>
 #include <gtk/NveHapticsGtk.hpp>
 #include <gtk/NveLinkingGtk.hpp>
@@ -15,7 +16,7 @@
 
 namespace nve::gtk {
 
-/// Owns the 6 GTK4 Direct-FFI OS module hosts and their RAII `DirectHostRegistry` registrations.
+/// Owns the 7 GTK4 Direct-FFI OS module hosts and their RAII `DirectHostRegistry` registrations.
 /// Must outlive every `NveGtkHost` / `HostSession` whose attached app may hold ops leases.
 class NveGtkDirectModules final {
  public:
@@ -24,7 +25,8 @@ class NveGtkDirectModules final {
         clipboard_(nullptr, dispatch_gate_),
         filesystem_(nullptr, dispatch_gate_),
         linking_(nullptr, dispatch_gate_),
-        system_env_(dispatch_gate_) {}
+        system_env_(dispatch_gate_),
+        desktop_menu_(NveDirectEventSink{nullptr, nullptr}, nullptr, dispatch_gate_) {}
   ~NveGtkDirectModules() noexcept { unregister_all(); }
 
   NveGtkDirectModules(const NveGtkDirectModules&) = delete;
@@ -36,13 +38,15 @@ class NveGtkDirectModules final {
     const NveDirectEventSink sink{nullptr, api->direct_event_emit};
     linking_.set_event_sink(sink);
     system_env_.start_watching(sink);
+    desktop_menu_.set_event_sink(sink);
     const bool ok =
         clipboard_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0 &&
         filesystem_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0 &&
         secure_store_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0 &&
         linking_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0 &&
         system_env_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0 &&
-        haptics_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0;
+        haptics_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0 &&
+        desktop_menu_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0;
     if (!ok) unregister_all();
     return ok;
   }
@@ -53,6 +57,8 @@ class NveGtkDirectModules final {
     dispatch_gate_->close();
     system_env_.stop_watching();
     linking_.set_event_sink(NveDirectEventSink{nullptr, nullptr});
+    desktop_menu_.set_event_sink(NveDirectEventSink{nullptr, nullptr});
+    desktop_menu_reg_.unregister();
     haptics_reg_.unregister();
     system_env_reg_.unregister();
     linking_reg_.unregister();
@@ -72,6 +78,7 @@ class NveGtkDirectModules final {
   [[nodiscard]] linking_gtk::GtkLinkingHost& linking() noexcept { return linking_; }
   [[nodiscard]] system_env_gtk::GtkSystemEnvHost& system_env() noexcept { return system_env_; }
   [[nodiscard]] haptics_gtk::GtkHapticsHost& haptics() noexcept { return haptics_; }
+  [[nodiscard]] desktop_menu::GtkDesktopMenuHost& desktop_menu() noexcept { return desktop_menu_; }
   [[nodiscard]] std::shared_ptr<nve::os_modules::UiDispatchGate> dispatch_gate() const noexcept {
     return dispatch_gate_;
   }
@@ -84,6 +91,7 @@ class NveGtkDirectModules final {
   linking_gtk::GtkLinkingHost linking_;
   system_env_gtk::GtkSystemEnvHost system_env_;
   haptics_gtk::GtkHapticsHost haptics_;
+  desktop_menu::GtkDesktopMenuHost desktop_menu_;
 
   hybrid::ClipboardHostRegistration clipboard_reg_{clipboard_};
   hybrid::FilesystemHostRegistration filesystem_reg_{filesystem_};
@@ -91,6 +99,7 @@ class NveGtkDirectModules final {
   hybrid::LinkingHostRegistration linking_reg_{linking_};
   hybrid::SystemEnvHostRegistration system_env_reg_{system_env_};
   hybrid::HapticsHostRegistration haptics_reg_{haptics_};
+  hybrid::DesktopMenuHostRegistration desktop_menu_reg_{desktop_menu_};
 };
 
 }  // namespace nve::gtk

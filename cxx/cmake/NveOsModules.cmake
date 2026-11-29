@@ -1,6 +1,6 @@
-# Shared CMake helper orchestrating the 6 Direct-First Hybrid FFI OS capability module leaves
-# (`clipboard`, `filesystem`, `secure-store`, `linking`, `system-env`, `haptics`) for native hosts
-# (`macos-shell`, `gtk-shell`, `qt-shell`, `windows-shell`).
+# Shared CMake helper orchestrating the 7 Direct-First Hybrid FFI OS capability module leaves
+# (`clipboard`, `filesystem`, `secure-store`, `linking`, `system-env`, `haptics`, `desktop-menu`)
+# for native hosts (`macos-shell`, `gtk-shell`, `qt-shell`, `windows-shell`).
 #
 # Boundary invariant ([INV:module-and-host-boundaries]):
 #   - Included ONLY by host shells (`hosts/*`), NEVER by `packages/core/*`.
@@ -19,10 +19,10 @@ include_guard(GLOBAL)
 
 get_filename_component(_nve_os_modules_root "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 
-# Adds all 6 OS module `cxx/` subdirectories (idempotent).
+# Adds all 7 OS module `cxx/` subdirectories (idempotent).
 function(nve_add_os_module_specs)
-  set(_caps clipboard filesystem secure-store linking system-env haptics)
-  set(_snakes clipboard filesystem secure_store linking system_env haptics)
+  set(_caps clipboard filesystem secure-store linking system-env haptics desktop-menu)
+  set(_snakes clipboard filesystem secure_store linking system_env haptics desktop_menu)
   list(LENGTH _caps _count)
   math(EXPR _last "${_count} - 1")
   foreach(_i RANGE 0 ${_last})
@@ -49,13 +49,14 @@ function(nve_add_apple_os_modules)
     nve::linking_apple
     nve::system_env_apple
     nve::haptics_apple
+    nve::desktop_menu_apple
     PARENT_SCOPE
   )
 endfunction()
 
 function(_nve_link_os_module_leaves target suffix)
   nve_add_os_module_specs()
-  set(_snakes clipboard filesystem secure_store linking system_env haptics)
+  set(_snakes clipboard filesystem secure_store linking system_env haptics desktop_menu)
   set(_leaf_targets)
   foreach(_snake IN LISTS _snakes)
     set(_raw "nve_${_snake}_${suffix}")

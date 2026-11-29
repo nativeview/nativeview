@@ -11,12 +11,12 @@
 #include <QQuickView>
 #endif
 
-#include "NveDesktopMenuQt.hpp"
 #include <nve/host/demo_counter_app.hpp>
 #include <nve/host/launch_options.hpp>
 
 #include <QApplication>
 #include <QEvent>
+#include <QMainWindow>
 #include <QObject>
 #include <QSocketNotifier>
 #include <QWindow>
@@ -157,29 +157,29 @@ int run(QApplication& qapp, QtHost& host, QObject& window, LaunchOptions& o) {
 
 int run_widgets(QApplication& qapp, LaunchOptions& o, nve::qt::NveQtDirectModules& direct_modules) {
   const QString base = QStringLiteral("NVE Qt 6 Host Shell");
-  nve::qt::NveQtWidget window(
-      nve::qt::QtHostConfig{.width = static_cast<float>(o.width), .height = static_cast<float>(o.height)});
-  direct_modules.set_parent_widget(&window);
+  // QMainWindow manages the native/per-window QMenuBar layout without overlapping NveQtWidget.
+  QMainWindow window;
+  auto* surface = new nve::qt::NveQtWidget(
+      nve::qt::QtHostConfig{.width = static_cast<float>(o.width), .height = static_cast<float>(o.height)},
+      &window);
+  window.setCentralWidget(surface);
+  window.resize(o.width, o.height);
   window.setWindowTitle(base);
-  nve::desktop_menu::QtDesktopMenuHost menu_host(window.host().session().direct_event_sink());
-  menu_host.attach_window(1u, &window);
-  nve::hybrid::DesktopMenuHostRegistration menu_reg(menu_host);
-  if (const NveRuntimeApi* rt_api = nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION)) {
-    (void)menu_reg.register_with(rt_api->register_host_ops, rt_api->unregister_host_ops);
-  }
-  start_app(window.host(), o, [&](const std::string& suffix) {
+  direct_modules.set_parent_widget(&window);
+  direct_modules.desktop_menu().attach_window(1u, &window, window.menuBar());
+  start_app(surface->host(), o, [&](const std::string& suffix) {
     window.setWindowTitle(base + QStringLiteral(" (") + QString::fromStdString(suffix) + QStringLiteral(")"));
   });
   window.show();
-  const int status = run(qapp, window.host(), window, o);
-  menu_reg.unregister();
-  menu_host.detach_window(1u);
+  const int status = run(qapp, surface->host(), window, o);
+  direct_modules.desktop_menu().detach_window(1u);
   direct_modules.set_parent_widget(nullptr);
   return status;
 }
 
 #ifdef NVE_QT_HAS_QUICK
-int run_quick(QApplication& qapp, LaunchOptions& o) {
+int run_quick(QApplication& qapp, LaunchOptions& o, nve::qt::NveQtDirectModules& direct_modules) {
+  (void)direct_modules;  // desktop_menu is already registered in direct_modules for app menu/context/tray.
   nve::qt::NveQtQuickItem::registerQmlType();
   const QString base = QStringLiteral("NVE Qt Quick Host Shell");
   QQuickView view;
@@ -241,7 +241,7 @@ int main(int argc, char* argv[]) {
   int status = 0;
   if (o.quick) {
 #ifdef NVE_QT_HAS_QUICK
-    status = run_quick(qapp, o);
+    status = run_quick(qapp, o, direct_modules);
 #else
     std::cerr << "[nve-qt-shell] --quick needs a build with Qt6::Quick\n";
     status = 1;
@@ -249,6 +249,7 @@ int main(int argc, char* argv[]) {
   } else {
     status = run_widgets(qapp, o, direct_modules);
   }
+  direct_modules.desktop_menu().shutdown();
   direct_modules.unregister_all();
   return status;
 }

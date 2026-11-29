@@ -9,13 +9,16 @@
 #include <gtk/gtk.h>
 
 #include <nve/desktop_menu/DesktopMenuHybridSpec.generated.hpp>
+#include <nve/os_modules/ui_dispatch_gate.hpp>
 
 namespace nve::desktop_menu {
 
 class GtkDesktopMenuHost final : public nve::hybrid::HybridDesktopMenuHost {
  public:
-  explicit GtkDesktopMenuHost(NveDirectEventSink event_sink = {nullptr, nullptr},
-                              GtkApplication* app = nullptr);
+  explicit GtkDesktopMenuHost(
+      NveDirectEventSink event_sink = {nullptr, nullptr},
+      GtkApplication* app = nullptr,
+      std::shared_ptr<nve::os_modules::UiDispatchGate> dispatch_gate = nullptr);
   ~GtkDesktopMenuHost() override;
 
   GtkDesktopMenuHost(const GtkDesktopMenuHost&) = delete;
@@ -23,8 +26,12 @@ class GtkDesktopMenuHost final : public nve::hybrid::HybridDesktopMenuHost {
 
   void set_event_sink(NveDirectEventSink sink) noexcept;
   void set_target_surface(NveSurfaceToken token) noexcept;
-  void attach_window(uint64_t window_id, GtkWidget* window, GtkWidget* popover_parent = nullptr);
+  void set_application(GtkApplication* app) noexcept;
+  void attach_window(uint64_t window_id, GtkWidget* window, GtkWidget* popover_parent = nullptr,
+                     GtkWidget* menu_bar_box = nullptr);
   void detach_window(uint64_t window_id);
+  /// Invalidates the event sink and tears down popups, menu bars, accels, and SNI objects on GTK main.
+  void shutdown() noexcept;
 
   // `HybridDesktopMenuHost` overrides.
   nve::hybrid::DesktopMenuCapabilities capabilities(NveSurfaceToken surface) override;
@@ -44,6 +51,8 @@ class GtkDesktopMenuHost final : public nve::hybrid::HybridDesktopMenuHost {
   [[nodiscard]] bool activate_item_action(uint32_t item_id);
   [[nodiscard]] bool item_enabled(uint32_t item_id) const;
   [[nodiscard]] bool item_checked(uint32_t item_id) const;
+  [[nodiscard]] std::string item_label(uint32_t item_id) const;
+  [[nodiscard]] std::string item_accel(uint32_t item_id) const;
 
  private:
   struct Impl;

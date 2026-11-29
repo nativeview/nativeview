@@ -6,52 +6,46 @@ import NveHost
 
 /// Thin RAII bridge registering `NveDesktopMenuAppleHost` onto an `NveRuntimeSession`
 /// via ABI v8 Direct-First Hybrid FFI (`register_host_ops` / `unregister_host_ops` /
-/// `direct_event_emit`). Zero business logic lives in `hosts/swiftui-kit`.
+/// `wire_bridge` / `direct_event_emit`). Stores the `unregister_host_ops` callback directly
+/// inside `DesktopMenuHostRegistration` so teardown always drains `DirectHostRegistry::global()`
+/// even if `session` was already deallocated.
 public final class NveDesktopMenuBridge {
     public let host: NveDesktopMenuAppleHost
     public let registration: DesktopMenuHostRegistration
-    private weak var session: NveRuntimeSession?
-    private var isRegistered = false
 
     public init(applyToNSApp: Bool = true) {
         self.host = NveDesktopMenuAppleHost(applyToNSApp: applyToNSApp)
         self.registration = DesktopMenuHostRegistration(host)
     }
 
-    /// Registers the desktop-menu host ops table into `session`'s global Direct-FFI registry and
-    /// wires `session.directEventSink` for AppKit menu/tray push events.
+    /// Registers the desktop-menu host ops table (and wire bridge for `nve pair`) into `session`'s
+    /// Direct-FFI registry and wires `session.directEventSink` for AppKit menu/tray push events.
     @discardableResult
-    public func register(with session: NveRuntimeSession) -> Int32 {
-        if isRegistered { unregister() }
+    public func register(
+        with session: NveRuntimeSession,
+        wireRegisterFn: NveDirectRegisterWireBridgeFn? = nil
+    ) -> Int32 {
+        unregister()
         host.setEventSink(session.directEventSink)
-        let rc = session.registerHostOps(
-            interfaceId: DesktopMenuDirectConstants.serviceId,
-            schemaHash: DesktopMenuDirectConstants.schemaHash,
-            ops: UnsafeRawPointer(registration.opsPointer),
-            opsSize: MemoryLayout<NveModDesktopMenuHostOps>.stride
+        let rc = registration.register(
+            with: session.directRegisterOpsFn,
+            unregister: session.directUnregisterOpsFn,
+            wireRegister: wireRegisterFn ?? session.directRegisterWireBridgeFn
         )
-        if rc >= 0 {
-            self.session = session
-            self.isRegistered = true
+        if rc < 0 {
+            host.setEventSink(NveDirectEventSink(sink_ctx: nil, emit_fn: nil))
         }
         return rc
     }
 
-    /// Unregisters the desktop-menu host ops table from the runtime registry (draining active leases).
+    /// Clears the event sink and unregisters the desktop-menu host ops table from the runtime registry.
     public func unregister() {
-        guard isRegistered else { return }
-        if let session {
-            _ = session.unregisterHostOps(
-                interfaceId: DesktopMenuDirectConstants.serviceId,
-                schemaHash: DesktopMenuDirectConstants.schemaHash,
-                ops: UnsafeRawPointer(registration.opsPointer)
-            )
-        }
-        isRegistered = false
-        session = nil
+        host.setEventSink(NveDirectEventSink(sink_ctx: nil, emit_fn: nil))
+        registration.unregister()
     }
 
     deinit {
-        unregister()
+        host.shutdown()
+        registration.unregister()
     }
 }

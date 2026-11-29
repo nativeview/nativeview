@@ -24,8 +24,8 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 ## P1 — UI & OS Capability Maturity (from [ui-maturity-audit.md](./ui-maturity-audit.md))
 
-- [ ] **Desktop OS Polish Follow-Ups (Frameless Titlebar Drag / Snap Layouts & Linux SNI System Tray)**
-  - Live layout inspector (`3ce3a177`), internal + external OS file drag-and-drop (Slice B), and Direct-FFI native menu bars, context menus & system tray (`packages/modules/desktop-menu`, zero GTK3/`muda`/`tray-icon`, Slice C across all 7 desktop/web hosts) are landed; remaining work is custom frameless titlebar drag / Windows 11 Snap Layouts, Linux `org.kde.StatusNotifierItem` D-Bus tray integration (pure D-Bus, zero GTK3/`libappindicator`), and live Windows Win32 menu/tray runtime verification on `samuel-pc`.
+- [ ] **Desktop OS Polish Follow-Ups (Frameless Titlebar Drag / Snap Layouts, Linux D-BusMenu & Live Windows Verification)**
+  - Live layout inspector (`3ce3a177`), internal + external OS file drag-and-drop (Slice B), and Direct-FFI native menu bars, context menus & system tray (`packages/modules/desktop-menu`, zero GTK3/`muda`/`tray-icon`, Slice C + Round-1 hardening across all 7 desktop/web hosts, incl. async `g_bus_watch_name` + pure GIO `org.kde.StatusNotifierItem` export on GTK4) are landed; remaining work is optional `com.canonical.dbusmenu` export for Linux SNI tray submenus, custom frameless titlebar drag / Windows 11 Snap Layouts, and live Windows Win32 (`samuel-pc`) + Linux desktop runtime verification.
 
 - [ ] **Deferred OS Capability Modules (Deleted Pure-L0 Stubs)**
   - The 7 pure-L0 stub crates (`audio`, `fonts`, `location`, `notifications`, `sensors`, `share`, `web-auth`) were deleted in Step 1 Part B because they had zero real OS implementations. Re-introduce each module only when backed by real OS APIs (CoreAudio/WASAPI/AAudio, CoreText/DirectWrite/Fontconfig, CoreLocation/FusedLocation, UNUserNotificationCenter/WinRT Toast/NotificationManagerCompat, CoreMotion/SensorManager, UIActivityViewController/Android ShareSheet, ASWebAuthenticationSession/CustomTabs) and verified on real targets.

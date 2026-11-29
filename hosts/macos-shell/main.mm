@@ -17,7 +17,6 @@
 
 #include "NveAppleDemoApp.hpp"
 
-#include "NveDesktopMenuApple.hpp"
 #include <nve/host/runtime_session.hpp>
 
 #include <csignal>
@@ -54,27 +53,6 @@ void register_opted_in_plugins(RCTNveMacComponentView *rootView) {
 
 @implementation NveMacAppDelegate {
   std::unique_ptr<nve::macos::DirectOsModules> _osModules;
-  std::unique_ptr<nve::desktop_menu::AppleDesktopMenuHost> _desktopMenuHost;
-  std::unique_ptr<nve::hybrid::DesktopMenuHostRegistration> _desktopMenuReg;
-}
-
-- (void)_registerDesktopMenuHost {
-  if (_desktopMenuReg) return;
-  if (const NveRuntimeApi *api = nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION)) {
-    const NveDirectEventSink sink{nullptr, api->direct_event_emit};
-    _desktopMenuHost =
-        std::make_unique<nve::desktop_menu::AppleDesktopMenuHost>(sink, /*apply_to_nsapp=*/true);
-    _desktopMenuReg = std::make_unique<nve::hybrid::DesktopMenuHostRegistration>(*_desktopMenuHost);
-    (void)_desktopMenuReg->register_with(api->register_host_ops, api->unregister_host_ops);
-  }
-}
-
-- (void)_unregisterDesktopMenuHost {
-  if (_desktopMenuReg) {
-    _desktopMenuReg->unregister();
-    _desktopMenuReg.reset();
-  }
-  _desktopMenuHost.reset();
 }
 
 /// SIGINT / SIGTERM terminate through AppKit so windows (and their runtimes) tear down in order.
@@ -107,7 +85,6 @@ void register_opted_in_plugins(RCTNveMacComponentView *rootView) {
     [self.windowManager closeAllWindows];
     self.windowManager = nil;
   }
-  [self _unregisterDesktopMenuHost];
   _osModules.reset();
 }
 
@@ -115,7 +92,6 @@ void register_opted_in_plugins(RCTNveMacComponentView *rootView) {
   (void)notification;
   _osModules = std::make_unique<nve::macos::DirectOsModules>();
   (void)_osModules->registerAll(nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION));
-  [self _registerDesktopMenuHost];
   self.windowManager = [[NveMacWindowManager alloc] init];
   self.primarySurfaceId = 1u;
   self.windowManager.onAllWindowsClosed = ^{
@@ -164,7 +140,6 @@ void register_opted_in_plugins(RCTNveMacComponentView *rootView) {
     [self.windowManager closeAllWindows];
     self.windowManager = nil;
   }
-  [self _unregisterDesktopMenuHost];
   _osModules.reset();
 }
 

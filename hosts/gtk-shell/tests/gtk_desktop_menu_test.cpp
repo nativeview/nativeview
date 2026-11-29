@@ -2,10 +2,12 @@
 // + honest `GDBus` StatusNotifierItem probe; ZERO GTK3) against real `libnve_runtime`.
 #include "gtk_test_helpers.hpp"
 
-#include "NveDesktopMenuGtk.hpp"
+#include "NveGtkDirectModules.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <limits>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -142,13 +144,13 @@ void nve_test_gtk_desktop_menu() {
   NVE_CHECK(caps.has_window_menu_bar);
   NVE_CHECK(caps.has_native_context_menu);
 
-  // 2. Real GTK4 GMenu + GSimpleAction tree via setWindowMenu.
+  // 2. Real GTK4 GMenu + GSimpleAction tree via setWindowMenu (including `_` mnemonic escaping & X11 keysyms).
   std::vector<MenuItemSpec> items{
-      MenuItemSpec{1u, 0u, MenuItemKind::Submenu, PredefinedMenuRole::None, "File", "", true, false, 0u},
-      MenuItemSpec{10u, 1u, MenuItemKind::Action, PredefinedMenuRole::None, "Open", "CmdOrCtrl+O", true, false, 0u},
-      MenuItemSpec{11u, 1u, MenuItemKind::Checkbox, PredefinedMenuRole::None, "Word Wrap", "", true, false, 0u},
-      MenuItemSpec{12u, 1u, MenuItemKind::Radio, PredefinedMenuRole::None, "Tabs", "", true, true, 3u},
-      MenuItemSpec{13u, 1u, MenuItemKind::Radio, PredefinedMenuRole::None, "Spaces", "", true, false, 3u},
+      MenuItemSpec{1u, 0u, MenuItemKind::Submenu, PredefinedMenuRole::None, "File_Menu", "", true, false, 0u},
+      MenuItemSpec{10u, 1u, MenuItemKind::Action, PredefinedMenuRole::None, "Open_File", "CmdOrCtrl+O", true, false, 0u},
+      MenuItemSpec{11u, 1u, MenuItemKind::Checkbox, PredefinedMenuRole::None, "Word Wrap", "Ctrl+Up", true, false, 0u},
+      MenuItemSpec{12u, 1u, MenuItemKind::Radio, PredefinedMenuRole::None, "Tabs", "PageUp", true, true, 3u},
+      MenuItemSpec{13u, 1u, MenuItemKind::Radio, PredefinedMenuRole::None, "Spaces", "CmdOrCtrl+/", true, false, 3u},
       MenuItemSpec{14u, 1u, MenuItemKind::Separator, PredefinedMenuRole::None, "", "", true, false, 0u},
   };
   const auto items_wire = enc_items(items);
@@ -157,14 +159,29 @@ void nve_test_gtk_desktop_menu() {
   NVE_CHECK(menu_host.action_for_item(10u) != nullptr);
   NVE_CHECK(menu_host.item_enabled(10u));
   NVE_CHECK(!menu_host.item_checked(11u));
+  NVE_CHECK(menu_host.item_accel(10u) == "<Primary>o");
+  NVE_CHECK(menu_host.item_accel(11u) == "<Control>Up");
+  NVE_CHECK(menu_host.item_accel(12u) == "Page_Up");
+  NVE_CHECK(menu_host.item_accel(13u) == "<Primary>slash");
 
-  // 3. O(1) updateItem mutates live GSimpleAction enabled/checked state.
+  // 3. O(1) updateItem mutates live GSimpleAction enabled/label/submenu without stripping accel!
   MenuItemPatch patch{};
   patch.itemId = 10u;
+  patch.label = "Open_Project";
   patch.enabled = false;
   const auto disable_wire = enc_patch(patch);
   NVE_CHECK(ops->update_item(ops->host_ctx, surface, disable_wire.data(), disable_wire.size()) == NVE_MOD_OK);
   NVE_CHECK(!menu_host.item_enabled(10u));
+  NVE_CHECK(menu_host.item_label(10u) == "Open_Project");
+  NVE_CHECK(menu_host.item_accel(10u) == "<Primary>o");
+  // Submenu label patch succeeds (previously threw NOT_FOUND).
+  MenuItemPatch sub_patch{};
+  sub_patch.itemId = 1u;
+  sub_patch.label = "Project_Menu";
+  const auto sub_wire = enc_patch(sub_patch);
+  NVE_CHECK(ops->update_item(ops->host_ctx, surface, sub_wire.data(), sub_wire.size()) == NVE_MOD_OK);
+  NVE_CHECK(menu_host.item_label(1u) == "Project_Menu");
+  patch.label = std::nullopt;
   patch.enabled = true;
   const auto enable_wire = enc_patch(patch);
   NVE_CHECK(ops->update_item(ops->host_ctx, surface, enable_wire.data(), enable_wire.size()) == NVE_MOD_OK);
@@ -210,17 +227,66 @@ void nve_test_gtk_desktop_menu() {
     NVE_CHECK(ops->set_tray_icon(ops->host_ctx, surface, tray_wire.data(), tray_wire.size()) == NVE_MOD_UNSUPPORTED);
   }
 
-  // 7. Adversarial inputs fail closed with NVE_MOD_INVALID_ARG.
+  // 7. Adversarial inputs (zero id, embedded NUL, NaN) fail closed with NVE_MOD_INVALID_ARG.
   const auto bad_zero = enc_items({MenuItemSpec{0u, 0u, MenuItemKind::Action, PredefinedMenuRole::None, "Zero", "", true, false, 0u}});
   NVE_CHECK(ops->set_window_menu(ops->host_ctx, surface, 41u, bad_zero.data(), bad_zero.size()) == NVE_MOD_INVALID_ARG);
+  const auto bad_nul = enc_items({MenuItemSpec{1u, 0u, MenuItemKind::Action, PredefinedMenuRole::None, std::string("A\0B", 3u), "", true, false, 0u}});
+  NVE_CHECK(ops->set_window_menu(ops->host_ctx, surface, 41u, bad_nul.data(), bad_nul.size()) == NVE_MOD_INVALID_ARG);
   ContextMenuRequest nan_ctx = ctx;
   nan_ctx.y = std::numeric_limits<float>::quiet_NaN();
   const auto nan_wire = enc_ctx(nan_ctx);
   NVE_CHECK(ops->show_context_menu(ops->host_ctx, surface, nan_wire.data(), nan_wire.size()) == NVE_MOD_INVALID_ARG);
 
+  // 7b. Context menu on unbound window immediately emits `context_menu_closed`; repeated replacements are leak-free.
+  ContextMenuRequest unbound_ctx = ctx;
+  unbound_ctx.requestId = 89u;
+  unbound_ctx.windowId = 9999u;
+  const auto unbound_wire = enc_ctx(unbound_ctx);
+  NVE_CHECK(ops->show_context_menu(ops->host_ctx, surface, unbound_wire.data(), unbound_wire.size()) == NVE_MOD_OK);
+  (void)gtk_host.pump();
+  bool saw_closed_89 = false;
+  for (const auto& ev : app->events) {
+    if (ev.event_id == NVE_MOD_DESKTOP_MENU_EVENT_CONTEXT_MENU_CLOSED) {
+      nve::host::WireReader r(ev.payload);
+      if (r.read_u64() == 89u && r.require_end()) saw_closed_89 = true;
+    }
+  }
+  NVE_CHECK(saw_closed_89);
+  for (int i = 0; i < 3; ++i) {
+    NVE_CHECK(ops->set_window_menu(ops->host_ctx, surface, 41u, items_wire.data(), items_wire.size()) == NVE_MOD_OK);
+  }
+
+  // Tear down with a live popover still open (P0-3: must disconnect signal & destroy cleanly under ASan).
+  menu_host.shutdown();
   NVE_CHECK(gtk_host.session().runtime().attach_app_interface(nullptr) == NVE_RUNTIME_OK);
   reg.unregister();
   menu_host.detach_window(41u);
   gtk_window_destroy(GTK_WINDOW(window));
   spin();
+
+  // 8. NveGtkDirectModules lifecycle + off-thread UiDispatchGate::close() abort (P0-1, P0-2, P1-10):
+  //    natural destruction order WITHOUT manual attach_app_interface(nullptr).
+  {
+    NveGtkDirectModules modules;
+    NVE_CHECK(modules.register_all(api));
+    {
+      NveGtkHost h2(GtkHostConfig{.surface_id = 42u, .width = 320.0f, .height = 240.0f});
+      NVE_CHECK(h2.attach_interface(&DirectGtkMenuApp::get_interface));
+      NVE_CHECK(DirectGtkMenuApp::current != nullptr && DirectGtkMenuApp::current->ops != nullptr);
+    }  // h2 releases its ops lease naturally here.
+
+    // Close dispatch gate and invoke setWindowMenu from a worker thread -> NVE_MOD_CANCELLED, zero hang.
+    modules.dispatch_gate()->close();
+    std::atomic<int32_t> worker_code{0};
+    std::thread worker([&] {
+      try {
+        modules.desktop_menu().setWindowMenu(NveSurfaceToken{0u, 0u}, 42u, items);
+      } catch (const nve::host::DirectError& e) {
+        worker_code.store(e.code());
+      }
+    });
+    worker.join();
+    NVE_CHECK(worker_code.load() == NVE_MOD_CANCELLED);
+    modules.unregister_all();
+  }
 }

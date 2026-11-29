@@ -5,19 +5,20 @@
 #include <nve/generated/nve_runtime_abi.generated.h>
 #include <nve/os_modules/ui_dispatch_gate.hpp>
 #include <qt/NveClipboardQt.hpp>
-
-#include <memory>
+#include <qt/NveDesktopMenuQt.hpp>
 #include <qt/NveFilesystemQt.hpp>
 #include <qt/NveHapticsQt.hpp>
 #include <qt/NveLinkingQt.hpp>
 #include <qt/NveSecureStoreQt.hpp>
 #include <qt/NveSystemEnvQt.hpp>
 
+#include <memory>
+
 class QWidget;
 
 namespace nve::qt {
 
-/// Owns the 6 Qt 6 Direct-FFI OS module hosts and their RAII `DirectHostRegistry` registrations.
+/// Owns the 7 Qt 6 Direct-FFI OS module hosts and their RAII `DirectHostRegistry` registrations.
 /// Must outlive every `QtHost` / `HostSession` whose attached app may hold ops leases.
 class NveQtDirectModules final {
  public:
@@ -26,7 +27,8 @@ class NveQtDirectModules final {
         clipboard_(dispatch_gate_),
         filesystem_(nullptr, dispatch_gate_),
         linking_(dispatch_gate_),
-        system_env_(dispatch_gate_) {}
+        system_env_(dispatch_gate_),
+        desktop_menu_(NveDirectEventSink{nullptr, nullptr}, dispatch_gate_) {}
   ~NveQtDirectModules() noexcept { unregister_all(); }
 
   NveQtDirectModules(const NveQtDirectModules&) = delete;
@@ -39,13 +41,15 @@ class NveQtDirectModules final {
     linking_.set_event_sink(sink);
     linking_.install_app_event_filter();
     system_env_.start_watching(sink);
+    desktop_menu_.set_event_sink(sink);
     const bool ok =
         clipboard_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0 &&
         filesystem_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0 &&
         secure_store_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0 &&
         linking_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0 &&
         system_env_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0 &&
-        haptics_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0;
+        haptics_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0 &&
+        desktop_menu_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0;
     if (!ok) unregister_all();
     return ok;
   }
@@ -57,6 +61,8 @@ class NveQtDirectModules final {
     system_env_.stop_watching();
     linking_.remove_app_event_filter();
     linking_.set_event_sink(NveDirectEventSink{nullptr, nullptr});
+    desktop_menu_.set_event_sink(NveDirectEventSink{nullptr, nullptr});
+    desktop_menu_reg_.unregister();
     haptics_reg_.unregister();
     system_env_reg_.unregister();
     linking_reg_.unregister();
@@ -73,6 +79,7 @@ class NveQtDirectModules final {
   [[nodiscard]] linking_qt::QtLinkingHost& linking() noexcept { return linking_; }
   [[nodiscard]] system_env_qt::QtSystemEnvHost& system_env() noexcept { return system_env_; }
   [[nodiscard]] haptics_qt::QtHapticsHost& haptics() noexcept { return haptics_; }
+  [[nodiscard]] desktop_menu::QtDesktopMenuHost& desktop_menu() noexcept { return desktop_menu_; }
   [[nodiscard]] std::shared_ptr<nve::os_modules::UiDispatchGate> dispatch_gate() const noexcept {
     return dispatch_gate_;
   }
@@ -85,6 +92,7 @@ class NveQtDirectModules final {
   linking_qt::QtLinkingHost linking_;
   system_env_qt::QtSystemEnvHost system_env_;
   haptics_qt::QtHapticsHost haptics_;
+  desktop_menu::QtDesktopMenuHost desktop_menu_;
 
   hybrid::ClipboardHostRegistration clipboard_reg_{clipboard_};
   hybrid::FilesystemHostRegistration filesystem_reg_{filesystem_};
@@ -92,6 +100,7 @@ class NveQtDirectModules final {
   hybrid::LinkingHostRegistration linking_reg_{linking_};
   hybrid::SystemEnvHostRegistration system_env_reg_{system_env_};
   hybrid::HapticsHostRegistration haptics_reg_{haptics_};
+  hybrid::DesktopMenuHostRegistration desktop_menu_reg_{desktop_menu_};
 };
 
 }  // namespace nve::qt

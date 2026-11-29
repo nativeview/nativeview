@@ -214,13 +214,9 @@ NveWinHostWindow::~NveWinHostWindow() {
   }
   revoke_drop_target();
   destroy_a11y();
-  if (desktop_menu_reg_ != nullptr) {
-    desktop_menu_reg_->unregister();
-    desktop_menu_reg_.reset();
-  }
   if (desktop_menu_host_ != nullptr) {
     desktop_menu_host_->unbind_window_hwnd(options_.surface_id);
-    desktop_menu_host_.reset();
+    desktop_menu_host_ = nullptr;
   }
   inputs_.detach();
   discard_render_target();
@@ -281,12 +277,8 @@ bool NveWinHostWindow::create(HINSTANCE instance, std::string* error) {
   }
   // Initialize UIA adapter before `show()` (never inside `WM_GETOBJECT`).
   a11y_ = nve_a11y_win_create(hwnd_, ::GetFocus() == hwnd_ ? 1 : 0, &nve_win_a11y_action_cb, this);
-  // Register Direct-FFI Win32 desktop-menu host leaf (`NVE_MOD_DESKTOP_MENU_SERVICE_ID = 0x0017`).
-  if (const NveRuntimeApi* rt_api = nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION)) {
-    desktop_menu_host_ = std::make_unique<nve::desktop_menu::WinDesktopMenuHost>(host_->session().direct_event_sink());
+  if (desktop_menu_host_ != nullptr) {
     desktop_menu_host_->bind_window_hwnd(options_.surface_id, hwnd_);
-    desktop_menu_reg_ = std::make_unique<nve::hybrid::DesktopMenuHostRegistration>(*desktop_menu_host_);
-    (void)desktop_menu_reg_->register_with(rt_api->register_host_ops, rt_api->unregister_host_ops);
   }
   // Wakes fire on any thread, also inline inside attach / restore_state: always queue them.
   host_->set_wake_poster([this] {
@@ -327,9 +319,27 @@ void NveWinHostWindow::show(int cmd_show) {
   ::UpdateWindow(hwnd_);
 }
 
-int NveWinHostWindow::run_message_loop() {
+void NveWinHostWindow::attach_desktop_menu(nve::desktop_menu::WinDesktopMenuHost* menu_host) noexcept {
+  if (desktop_menu_host_ != nullptr && desktop_menu_host_ != menu_host) {
+    desktop_menu_host_->unbind_window_hwnd(options_.surface_id);
+  }
+  desktop_menu_host_ = menu_host;
+  if (desktop_menu_host_ != nullptr && hwnd_ != nullptr) {
+    desktop_menu_host_->bind_window_hwnd(options_.surface_id, hwnd_);
+  }
+}
+
+int NveWinHostWindow::run_message_loop(nve::desktop_menu::WinDesktopMenuHost* menu_host) {
   MSG msg{};
   while (::GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    if (menu_host != nullptr && msg.hwnd != nullptr) {
+      HWND root_hwnd = ::GetAncestor(msg.hwnd, GA_ROOT);
+      if (root_hwnd == nullptr) root_hwnd = msg.hwnd;
+      if (HACCEL haccel = menu_host->accelerator_table_for_hwnd(root_hwnd);
+          haccel != nullptr && ::TranslateAcceleratorW(root_hwnd, haccel, &msg) != 0) {
+        continue;
+      }
+    }
     ::TranslateMessage(&msg);
     ::DispatchMessageW(&msg);
   }
@@ -795,6 +805,7 @@ LRESULT NveWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPA
       break;
     case nve::desktop_menu::kWmNveShowContextMenu:
     case nve::desktop_menu::kWmNveTrayCallback:
+    case nve::desktop_menu::kWmNveMenuInvoke:
       if (desktop_menu_host_ != nullptr &&
           desktop_menu_host_->handle_window_message(options_.surface_id, hwnd, msg, wparam, lparam)) {
         return 0;
@@ -816,13 +827,9 @@ LRESULT NveWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPA
       host_->set_on_scene_sync({});  // no UIA sync during teardown
       revoke_drop_target();          // revoke OLE IDropTarget before destroying HWND
       destroy_a11y();                // detach UIA action callbacks before destroying HWND
-      if (desktop_menu_reg_ != nullptr) {
-        desktop_menu_reg_->unregister();
-        desktop_menu_reg_.reset();
-      }
       if (desktop_menu_host_ != nullptr) {
         desktop_menu_host_->unbind_window_hwnd(options_.surface_id);
-        desktop_menu_host_.reset();
+        desktop_menu_host_ = nullptr;
       }
       inputs_.detach();              // destroying EDITs raises EN_KILLFOCUS: ignored once detached
       discard_render_target();

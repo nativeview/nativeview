@@ -1,4 +1,5 @@
 #include "NveDesktopMenuGtk.hpp"
+#include "NveDesktopMenuGtkSni.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -9,51 +10,24 @@
 
 #include <gio/gio.h>
 #include <nve/desktop_menu/desktop_menu_common.hpp>
+#include <nve/os_modules/ui_dispatch_gtk.hpp>
 
 namespace nve::desktop_menu {
 namespace {
 
 using nve::hybrid::ContextMenuRequest;
 using nve::hybrid::DesktopMenuCapabilities;
-using nve::hybrid::DesktopMenuHostRegistration;
 using nve::hybrid::MenuEventSource;
 using nve::hybrid::MenuItemKind;
 using nve::hybrid::MenuItemPatch;
 using nve::hybrid::MenuItemSpec;
 using nve::hybrid::TrayIconSpec;
-using nve::hybrid::TrayTrigger;
-
-// Minimal GDBus introspection XML for org.kde.StatusNotifierItem (pure GIO, zero GTK3/libappindicator).
-constexpr const char* kSniIntrospectionXml = R"(
-<node>
-  <interface name='org.kde.StatusNotifierItem'>
-    <method name='Activate'>
-      <arg type='i' name='x' direction='in'/>
-      <arg type='i' name='y' direction='in'/>
-    </method>
-    <method name='SecondaryActivate'>
-      <arg type='i' name='x' direction='in'/>
-      <arg type='i' name='y' direction='in'/>
-    </method>
-    <method name='ContextMenu'>
-      <arg type='i' name='x' direction='in'/>
-      <arg type='i' name='y' direction='in'/>
-    </method>
-    <property name='Category' type='s' access='read'/>
-    <property name='Id' type='s' access='read'/>
-    <property name='Title' type='s' access='read'/>
-    <property name='Status' type='s' access='read'/>
-    <property name='ToolTip' type='(sa(iiay)ss)' access='read'/>
-    <property name='IconPixmap' type='a(iiay)' access='read'/>
-    <property name='ItemIsMenu' type='b' access='read'/>
-  </interface>
-</node>
-)";
 
 struct BuiltGtkMenu;
 
 struct ActionRecord {
-  GtkDesktopMenuHost* host = nullptr;
+  std::shared_ptr<SinkGuard> sink_guard;
+  NveSurfaceToken surface_override{0u, 0u};
   BuiltGtkMenu* owner_menu = nullptr;
   MenuEventSource source = MenuEventSource::AppMenuBar;
   uint64_t window_id = 0u;
@@ -61,12 +35,26 @@ struct ActionRecord {
   uint32_t parent_id = 0u;
   MenuItemKind kind = MenuItemKind::Action;
   uint16_t radio_group = 0u;
-  GSimpleAction* action = nullptr;  // borrowed while owned by action group
-  GMenu* parent_menu = nullptr;
+  GSimpleAction* action = nullptr;  // borrowed while owned by `owner_menu->group`
+  GMenu* parent_menu = nullptr;     // reffed while alive
+  GMenu* submenu_model = nullptr;   // reffed for MenuItemKind::Submenu
   int menu_position = -1;
   std::string action_name;
-  std::string label;
+  std::string label;      // raw unescaped label
+  std::string gtk_accel;  // formatted GTK accel string (preserved across updateItem)
+  bool enabled = true;
   bool checked = false;
+
+  ~ActionRecord() {
+    if (submenu_model != nullptr) {
+      g_object_unref(submenu_model);
+      submenu_model = nullptr;
+    }
+    if (parent_menu != nullptr) {
+      g_object_unref(parent_menu);
+      parent_menu = nullptr;
+    }
+  }
 };
 
 struct BuiltGtkMenu {
@@ -74,17 +62,25 @@ struct BuiltGtkMenu {
   GSimpleActionGroup* group = nullptr;
   std::vector<std::unique_ptr<ActionRecord>> records;
   std::unordered_map<uint32_t, ActionRecord*> by_id;
+  std::vector<std::string> registered_app_accels;
 
-  ~BuiltGtkMenu() { clear(); }
+  ~BuiltGtkMenu() { clear(nullptr); }
 
-  void clear() {
+  void clear(GtkApplication* app) {
+    if (app != nullptr) {
+      const char* empty[] = {nullptr};
+      for (const std::string& full_name : registered_app_accels) {
+        gtk_application_set_accels_for_action(app, full_name.c_str(), empty);
+      }
+    }
+    registered_app_accels.clear();
     by_id.clear();
     records.clear();
-    if (group) {
+    if (group != nullptr) {
       g_object_unref(group);
       group = nullptr;
     }
-    if (root) {
+    if (root != nullptr) {
       g_object_unref(root);
       root = nullptr;
     }
@@ -94,124 +90,50 @@ struct BuiltGtkMenu {
 struct WindowAttachment {
   GtkWidget* window = nullptr;
   GtkWidget* popover_parent = nullptr;
+  GtkWidget* menu_bar_box = nullptr;
+  GtkWidget* menu_bar = nullptr;
   BuiltGtkMenu menu;
 };
-
-struct SniTrayEntry {
-  uint32_t tray_id = 0u;
-  TrayIconSpec spec;
-  guint reg_id = 0u;
-  std::string object_path;
-};
-
-bool probe_sni_watcher_present(GDBusConnection** out_conn = nullptr) {
-  GError* err = nullptr;
-  GDBusConnection* conn = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &err);
-  if (err) {
-    g_error_free(err);
-    err = nullptr;
-  }
-  if (!conn) return false;
-
-  GVariant* res = g_dbus_connection_call_sync(
-      conn,
-      "org.freedesktop.DBus",
-      "/org/freedesktop/DBus",
-      "org.freedesktop.DBus",
-      "NameHasOwner",
-      g_variant_new("(s)", "org.kde.StatusNotifierWatcher"),
-      G_VARIANT_TYPE("(b)"),
-      G_DBUS_CALL_FLAGS_NONE,
-      200,
-      nullptr,
-      &err);
-  if (err) {
-    g_error_free(err);
-    g_object_unref(conn);
-    return false;
-  }
-  gboolean has_owner = FALSE;
-  if (res) {
-    g_variant_get(res, "(b)", &has_owner);
-    g_variant_unref(res);
-  }
-  if (has_owner && out_conn) {
-    *out_conn = conn;
-    return true;
-  }
-  g_object_unref(conn);
-  return has_owner != FALSE;
-}
 
 }  // namespace
 
 struct GtkDesktopMenuHost::Impl {
-  GtkDesktopMenuHost* owner = nullptr;
+  struct PopupBundle {
+    Impl* owner = nullptr;
+    std::shared_ptr<SinkGuard> sink_guard;
+    NveSurfaceToken target{0u, 0u};
+    uint64_t request_id = 0u;
+    BuiltGtkMenu menu;
+    GtkWidget* popover = nullptr;
+    gulong closed_handler_id = 0ul;
+  };
+
+  std::shared_ptr<nve::os_modules::UiDispatchGate> dispatch_gate;
+  std::shared_ptr<SinkGuard> sink_guard;
   GtkApplication* app = nullptr;
+  bool applied_app_menubar = false;
   mutable std::mutex mu;
-  NveDirectEventSink event_sink{nullptr, nullptr};
-  NveSurfaceToken target_surface{0u, 0u};
   BuiltGtkMenu app_menu;
   std::unordered_map<uint64_t, WindowAttachment> windows;
-  std::unordered_map<uint32_t, std::unique_ptr<SniTrayEntry>> trays;
-  GDBusConnection* dbus_conn = nullptr;
-  GDBusNodeInfo* sni_node_info = nullptr;
+  std::vector<PopupBundle*> active_popups;
+  gtk_detail::SniTrayManager sni;
 
-  Impl(GtkDesktopMenuHost* o, NveDirectEventSink sink, GtkApplication* application)
-      : owner(o), app(application), event_sink(sink) {}
-
-  ~Impl() {
-    clear_trays();
-    app_menu.clear();
-    windows.clear();
-    if (sni_node_info) {
-      g_dbus_node_info_unref(sni_node_info);
-      sni_node_info = nullptr;
-    }
-    if (dbus_conn) {
-      g_object_unref(dbus_conn);
-      dbus_conn = nullptr;
+  Impl(NveDirectEventSink sink, GtkApplication* application,
+       std::shared_ptr<nve::os_modules::UiDispatchGate> gate)
+      : dispatch_gate(gate ? std::move(gate) : std::make_shared<nve::os_modules::UiDispatchGate>()),
+        sink_guard(std::make_shared<SinkGuard>(sink)),
+        app(application),
+        sni(sink_guard) {
+    if (nve::os_modules::is_on_gtk_main_thread(*dispatch_gate)) {
+      sni.start_watch_on_main();
     }
   }
 
-  void clear_trays() {
-    if (dbus_conn) {
-      for (auto& [_, entry] : trays) {
-        if (entry && entry->reg_id != 0u) {
-          g_dbus_connection_unregister_object(dbus_conn, entry->reg_id);
-          entry->reg_id = 0u;
-        }
-      }
-    }
-    trays.clear();
-  }
-
-  void emit_action(const ActionRecord& rec) {
-    NveDirectEventSink sink{};
-    NveSurfaceToken surface{};
-    {
-      std::lock_guard<std::mutex> lock(mu);
-      sink = event_sink;
-      surface = target_surface;
-    }
-    (void)DesktopMenuHostRegistration::pushMenuAction(
-        sink, surface, rec.source, rec.window_id, rec.item_id);
-  }
-
-  void emit_tray(uint32_t tray_id, TrayTrigger trigger, float x, float y) {
-    NveDirectEventSink sink{};
-    NveSurfaceToken surface{};
-    {
-      std::lock_guard<std::mutex> lock(mu);
-      sink = event_sink;
-      surface = target_surface;
-    }
-    (void)DesktopMenuHostRegistration::pushTrayActivated(sink, surface, tray_id, trigger, x, y);
-  }
+  ~Impl() { shutdown_all(); }
 
   static void on_simple_action_activate(GSimpleAction* action, GVariant*, gpointer user_data) {
     auto* rec = static_cast<ActionRecord*>(user_data);
-    if (!rec || !rec->host) return;
+    if (!rec || !rec->sink_guard) return;
     if (rec->kind == MenuItemKind::Checkbox) {
       rec->checked = !rec->checked;
       g_simple_action_set_state(action, g_variant_new_boolean(rec->checked ? TRUE : FALSE));
@@ -232,30 +154,29 @@ struct GtkDesktopMenuHost::Impl {
         g_simple_action_set_state(action, g_variant_new_boolean(TRUE));
       }
     }
-    rec->host->impl_->emit_action(*rec);
+    (void)rec->sink_guard->emit_menu_action(rec->source, rec->window_id, rec->item_id, rec->surface_override);
   }
 
-  void build_into(BuiltGtkMenu& out, const std::vector<MenuItemSpec>& items, MenuEventSource source,
-                  uint64_t window_id, const char* action_prefix) {
-    out.clear();
+  void build_into_on_main(BuiltGtkMenu& out, const std::vector<MenuItemSpec>& items,
+                          MenuEventSource source, uint64_t window_id, const char* action_prefix,
+                          NveSurfaceToken surface_override = NveSurfaceToken{0u, 0u}) {
+    out.clear(source == MenuEventSource::AppMenuBar ? app : nullptr);
     out.root = g_menu_new();
     out.group = g_simple_action_group_new();
 
-    // Each submenu container tracks its current `GMenu*` section so separators split sections cleanly.
     struct Container {
       GMenu* outer = nullptr;
       GMenu* current_section = nullptr;
     };
     std::unordered_map<uint32_t, Container> containers;
     containers.emplace(0u, Container{out.root, out.root});
-
     std::vector<GMenu*> temp_unrefs;
 
     for (const auto& spec : items) {
       auto cit = containers.find(spec.parentId);
       if (cit == containers.end()) {
         for (GMenu* m : temp_unrefs) g_object_unref(m);
-        out.clear();
+        out.clear(source == MenuEventSource::AppMenuBar ? app : nullptr);
         throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "missing parent submenu");
       }
       auto& container = cit->second;
@@ -267,15 +188,35 @@ struct GtkDesktopMenuHost::Impl {
         continue;
       }
 
-      const std::string label =
+      const std::string raw_label =
           spec.label.empty() && spec.kind == MenuItemKind::Predefined
               ? predefined_role_default_label(spec.role)
               : spec.label;
+      const std::string escaped_label = escape_mnemonic_underscore(raw_label);
 
       if (spec.kind == MenuItemKind::Submenu) {
         GMenu* sub = g_menu_new();
-        g_menu_append_submenu(container.current_section, label.c_str(), G_MENU_MODEL(sub));
+        const int pos = g_menu_model_get_n_items(G_MENU_MODEL(container.current_section));
+        g_menu_append_submenu(container.current_section, escaped_label.c_str(), G_MENU_MODEL(sub));
         containers.emplace(spec.id, Container{sub, sub});
+
+        auto rec = std::make_unique<ActionRecord>();
+        rec->sink_guard = sink_guard;
+        rec->surface_override = surface_override;
+        rec->owner_menu = &out;
+        rec->source = source;
+        rec->window_id = window_id;
+        rec->item_id = spec.id;
+        rec->parent_id = spec.parentId;
+        rec->kind = MenuItemKind::Submenu;
+        rec->parent_menu = G_MENU(g_object_ref(container.current_section));
+        rec->submenu_model = G_MENU(g_object_ref(sub));
+        rec->menu_position = pos;
+        rec->label = raw_label;
+        rec->enabled = spec.enabled;
+        out.by_id.emplace(spec.id, rec.get());
+        out.records.push_back(std::move(rec));
+
         temp_unrefs.push_back(sub);
         continue;
       }
@@ -291,7 +232,8 @@ struct GtkDesktopMenuHost::Impl {
       g_simple_action_set_enabled(action, spec.enabled ? TRUE : FALSE);
 
       auto rec = std::make_unique<ActionRecord>();
-      rec->host = owner;
+      rec->sink_guard = sink_guard;
+      rec->surface_override = surface_override;
       rec->owner_menu = &out;
       rec->source = source;
       rec->window_id = window_id;
@@ -300,24 +242,26 @@ struct GtkDesktopMenuHost::Impl {
       rec->kind = spec.kind;
       rec->radio_group = spec.radioGroup;
       rec->action = action;
-      rec->parent_menu = container.current_section;
+      rec->parent_menu = G_MENU(g_object_ref(container.current_section));
       rec->menu_position = g_menu_model_get_n_items(G_MENU_MODEL(container.current_section));
       rec->action_name = full_name;
-      rec->label = label;
+      rec->label = raw_label;
+      rec->enabled = spec.enabled;
       rec->checked = spec.checked;
 
       g_signal_connect(action, "activate", G_CALLBACK(on_simple_action_activate), rec.get());
       g_action_map_add_action(G_ACTION_MAP(out.group), G_ACTION(action));
       g_object_unref(action);
 
-      GMenuItem* mitem = g_menu_item_new(label.c_str(), full_name.c_str());
+      GMenuItem* mitem = g_menu_item_new(escaped_label.c_str(), full_name.c_str());
       if (!spec.accelerator.empty()) {
         if (const auto parsed = parse_accelerator(spec.accelerator); parsed.has_value()) {
-          const std::string gtk_accel = format_accelerator_gtk(*parsed);
-          g_menu_item_set_attribute(mitem, "accel", "s", gtk_accel.c_str());
-          if (app && source == MenuEventSource::AppMenuBar) {
-            const char* accels[] = {gtk_accel.c_str(), nullptr};
+          rec->gtk_accel = format_accelerator_gtk(*parsed);
+          g_menu_item_set_attribute(mitem, "accel", "s", rec->gtk_accel.c_str());
+          if (app != nullptr && source == MenuEventSource::AppMenuBar) {
+            const char* accels[] = {rec->gtk_accel.c_str(), nullptr};
             gtk_application_set_accels_for_action(app, full_name.c_str(), accels);
+            out.registered_app_accels.push_back(full_name);
           }
         }
       }
@@ -331,7 +275,32 @@ struct GtkDesktopMenuHost::Impl {
     for (GMenu* m : temp_unrefs) g_object_unref(m);
   }
 
-  ActionRecord* find_record_locked(uint32_t item_id) const {
+  void sync_window_menu_bar_on_main(WindowAttachment& att, bool has_items) {
+    if (att.menu_bar_box == nullptr || !GTK_IS_BOX(att.menu_bar_box)) return;
+    if (att.menu_bar == nullptr && has_items) {
+      att.menu_bar = gtk_popover_menu_bar_new_from_model(G_MENU_MODEL(att.menu.root));
+      gtk_box_prepend(GTK_BOX(att.menu_bar_box), att.menu_bar);
+    } else if (att.menu_bar != nullptr) {
+      gtk_popover_menu_bar_set_menu_model(GTK_POPOVER_MENU_BAR(att.menu_bar),
+                                          has_items ? G_MENU_MODEL(att.menu.root) : nullptr);
+      gtk_widget_set_visible(att.menu_bar, has_items ? TRUE : FALSE);
+    }
+  }
+
+  std::vector<ActionRecord*> find_all_records_locked(uint32_t item_id) const {
+    std::vector<ActionRecord*> out;
+    if (const auto it = app_menu.by_id.find(item_id); it != app_menu.by_id.end()) {
+      out.push_back(it->second);
+    }
+    for (const auto& [_, win] : windows) {
+      if (const auto it = win.menu.by_id.find(item_id); it != win.menu.by_id.end()) {
+        out.push_back(it->second);
+      }
+    }
+    return out;
+  }
+
+  ActionRecord* find_first_record_locked(uint32_t item_id) const {
     if (const auto it = app_menu.by_id.find(item_id); it != app_menu.by_id.end()) {
       return it->second;
     }
@@ -343,101 +312,133 @@ struct GtkDesktopMenuHost::Impl {
     return nullptr;
   }
 
-  static void on_sni_method_call(GDBusConnection*, const gchar*, const gchar*, const gchar*,
-                                 const gchar* method_name, GVariant* params,
-                                 GDBusMethodInvocation* invocation, gpointer user_data) {
-    auto* entry = static_cast<std::pair<Impl*, uint32_t>*>(user_data);
-    gint32 x = 0;
-    gint32 y = 0;
-    if (params && g_variant_is_of_type(params, G_VARIANT_TYPE("(ii)"))) {
-      g_variant_get(params, "(ii)", &x, &y);
+  static void detach_window_widgets_on_main(WindowAttachment& win) noexcept {
+    if (win.window != nullptr && GTK_IS_WIDGET(win.window)) {
+      gtk_widget_insert_action_group(win.window, "nve", nullptr);
+      gtk_widget_insert_action_group(win.window, "nvewin", nullptr);
     }
-    if (entry && entry->first) {
-      TrayTrigger trigger = TrayTrigger::LeftClick;
-      if (g_strcmp0(method_name, "ContextMenu") == 0 ||
-          g_strcmp0(method_name, "SecondaryActivate") == 0) {
-        trigger = TrayTrigger::RightClick;
-      }
-      entry->first->emit_tray(entry->second, trigger, static_cast<float>(x), static_cast<float>(y));
+    if (win.menu_bar != nullptr && win.menu_bar_box != nullptr && GTK_IS_BOX(win.menu_bar_box)) {
+      gtk_box_remove(GTK_BOX(win.menu_bar_box), win.menu_bar);
+      win.menu_bar = nullptr;
     }
-    g_dbus_method_invocation_return_value(invocation, nullptr);
   }
 
-  static GVariant* on_sni_get_property(GDBusConnection*, const gchar*, const gchar*, const gchar*,
-                                       const gchar* property_name, GError**, gpointer user_data) {
-    auto* entry = static_cast<std::pair<Impl*, uint32_t>*>(user_data);
-    if (!entry || !entry->first) return nullptr;
-    std::lock_guard<std::mutex> lock(entry->first->mu);
-    const auto it = entry->first->trays.find(entry->second);
-    if (it == entry->first->trays.end()) return nullptr;
-    const TrayIconSpec& spec = it->second->spec;
-
-    if (g_strcmp0(property_name, "Category") == 0) return g_variant_new_string("ApplicationStatus");
-    if (g_strcmp0(property_name, "Id") == 0) {
-      const std::string id = "nve-tray-" + std::to_string(spec.trayId);
-      return g_variant_new_string(id.c_str());
-    }
-    if (g_strcmp0(property_name, "Title") == 0) return g_variant_new_string(spec.tooltip.c_str());
-    if (g_strcmp0(property_name, "Status") == 0) return g_variant_new_string("Active");
-    if (g_strcmp0(property_name, "ItemIsMenu") == 0) {
-      return g_variant_new_boolean(spec.menuItems.empty() ? FALSE : TRUE);
-    }
-    if (g_strcmp0(property_name, "IconPixmap") == 0) {
-      GVariantBuilder b;
-      g_variant_builder_init(&b, G_VARIANT_TYPE("a(iiay)"));
-      if (!spec.iconRgba.empty() && spec.iconWidth > 0 && spec.iconHeight > 0) {
-        // SNI IconPixmap uses network byte order ARGB32.
-        std::vector<uint8_t> argb(spec.iconRgba.size());
-        for (size_t i = 0; i + 3 < spec.iconRgba.size(); i += 4) {
-          argb[i + 0] = spec.iconRgba[i + 3];
-          argb[i + 1] = spec.iconRgba[i + 0];
-          argb[i + 2] = spec.iconRgba[i + 1];
-          argb[i + 3] = spec.iconRgba[i + 2];
+  void teardown_on_main() noexcept {
+    // 1. Dismiss and destroy every live GtkPopoverMenu so its `closed` signal can never fire after teardown.
+    auto popups = std::move(active_popups);
+    active_popups.clear();
+    for (PopupBundle* b : popups) {
+      if (b == nullptr) continue;
+      b->owner = nullptr;
+      if (b->popover != nullptr) {
+        if (b->closed_handler_id != 0ul) {
+          g_signal_handler_disconnect(b->popover, b->closed_handler_id);
+          b->closed_handler_id = 0ul;
         }
-        GVariant* bytes = g_variant_new_fixed_array(G_VARIANT_TYPE_BYTE, argb.data(), argb.size(), 1);
-        g_variant_builder_add(&b, "(ii@ay)", static_cast<gint32>(spec.iconWidth),
-                              static_cast<gint32>(spec.iconHeight), bytes);
+        gtk_popover_popdown(GTK_POPOVER(b->popover));
+        gtk_widget_unparent(b->popover);
+        b->popover = nullptr;
       }
-      return g_variant_builder_end(&b);
+      delete b;
     }
-    if (g_strcmp0(property_name, "ToolTip") == 0) {
-      GVariantBuilder empty_pix;
-      g_variant_builder_init(&empty_pix, G_VARIANT_TYPE("a(iiay)"));
-      return g_variant_new("(sa(iiay)ss)", "", &empty_pix, spec.tooltip.c_str(), "");
+    // 2. Stop SNI watcher and unregister D-Bus objects.
+    sni.stop_on_main();
+    // 3. Detach window action groups, remove mounted menu bars, clear app menu & accels.
+    std::lock_guard<std::mutex> lock(mu);
+    for (auto& [_, win] : windows) {
+      detach_window_widgets_on_main(win);
+      win.menu.clear(nullptr);
     }
-    return nullptr;
+    windows.clear();
+    if (app != nullptr && applied_app_menubar) {
+      gtk_application_set_menubar(app, nullptr);
+      applied_app_menubar = false;
+    }
+    app_menu.clear(app);
+  }
+
+  void shutdown_all() noexcept {
+    sink_guard->invalidate();
+    if (nve::os_modules::is_on_gtk_main_thread(*dispatch_gate)) {
+      teardown_on_main();
+    } else if (!dispatch_gate->is_closed()) {
+      try {
+        nve::os_modules::run_sync_on_gtk_main(dispatch_gate, [this] { teardown_on_main(); });
+      } catch (...) {
+      }
+    }
   }
 };
 
-GtkDesktopMenuHost::GtkDesktopMenuHost(NveDirectEventSink event_sink, GtkApplication* app)
-    : impl_(std::make_unique<Impl>(this, event_sink, app)) {}
+GtkDesktopMenuHost::GtkDesktopMenuHost(NveDirectEventSink event_sink, GtkApplication* app,
+                                       std::shared_ptr<nve::os_modules::UiDispatchGate> dispatch_gate)
+    : impl_(std::make_unique<Impl>(event_sink, app, std::move(dispatch_gate))) {}
 
 GtkDesktopMenuHost::~GtkDesktopMenuHost() = default;
 
+void GtkDesktopMenuHost::shutdown() noexcept {
+  if (impl_) impl_->shutdown_all();
+}
+
 void GtkDesktopMenuHost::set_event_sink(NveDirectEventSink sink) noexcept {
-  std::lock_guard<std::mutex> lock(impl_->mu);
-  impl_->event_sink = sink;
+  if (impl_) impl_->sink_guard->set_sink(sink);
 }
 
 void GtkDesktopMenuHost::set_target_surface(NveSurfaceToken token) noexcept {
-  std::lock_guard<std::mutex> lock(impl_->mu);
-  impl_->target_surface = token;
+  if (impl_) impl_->sink_guard->set_target_surface(token);
 }
 
-void GtkDesktopMenuHost::attach_window(uint64_t window_id, GtkWidget* window,
-                                       GtkWidget* popover_parent) {
-  std::lock_guard<std::mutex> lock(impl_->mu);
-  auto& att = impl_->windows[window_id];
-  att.window = window;
-  att.popover_parent = popover_parent ? popover_parent : window;
-  if (window && att.menu.group) {
-    gtk_widget_insert_action_group(window, "win", G_ACTION_GROUP(att.menu.group));
+void GtkDesktopMenuHost::set_application(GtkApplication* app) noexcept {
+  if (!impl_) return;
+  try {
+    nve::os_modules::run_sync_on_gtk_main(impl_->dispatch_gate, [this, app] {
+      std::lock_guard<std::mutex> lock(impl_->mu);
+      impl_->app = app;
+      impl_->sni.start_watch_on_main();
+      if (app != nullptr && impl_->app_menu.root != nullptr) {
+        gtk_application_set_menubar(app, G_MENU_MODEL(impl_->app_menu.root));
+        impl_->applied_app_menubar = true;
+      }
+    });
+  } catch (...) {
   }
 }
 
+void GtkDesktopMenuHost::attach_window(uint64_t window_id, GtkWidget* window,
+                                       GtkWidget* popover_parent, GtkWidget* menu_bar_box) {
+  nve::os_modules::run_sync_on_gtk_main(impl_->dispatch_gate, [&] {
+    std::lock_guard<std::mutex> lock(impl_->mu);
+    impl_->sni.start_watch_on_main();
+    auto& att = impl_->windows[window_id];
+    att.window = window;
+    att.popover_parent = popover_parent ? popover_parent : window;
+    att.menu_bar_box = menu_bar_box;
+    if (window != nullptr) {
+      if (impl_->app_menu.group != nullptr) {
+        gtk_widget_insert_action_group(window, "nve", G_ACTION_GROUP(impl_->app_menu.group));
+        if (GTK_IS_APPLICATION_WINDOW(window)) {
+          gtk_application_window_set_show_menubar(GTK_APPLICATION_WINDOW(window), TRUE);
+        }
+      }
+      if (att.menu.group != nullptr) {
+        gtk_widget_insert_action_group(window, "nvewin", G_ACTION_GROUP(att.menu.group));
+        impl_->sync_window_menu_bar_on_main(att, !att.menu.records.empty());
+      }
+    }
+  });
+}
+
 void GtkDesktopMenuHost::detach_window(uint64_t window_id) {
-  std::lock_guard<std::mutex> lock(impl_->mu);
-  impl_->windows.erase(window_id);
+  try {
+    nve::os_modules::run_sync_on_gtk_main(impl_->dispatch_gate, [&] {
+      std::lock_guard<std::mutex> lock(impl_->mu);
+      if (auto it = impl_->windows.find(window_id); it != impl_->windows.end()) {
+        Impl::detach_window_widgets_on_main(it->second);
+        impl_->windows.erase(it);
+      }
+    });
+  } catch (...) {
+  }
 }
 
 DesktopMenuCapabilities GtkDesktopMenuHost::capabilities(NveSurfaceToken) {
@@ -445,230 +446,200 @@ DesktopMenuCapabilities GtkDesktopMenuHost::capabilities(NveSurfaceToken) {
       .hasAppMenuBar = true,
       .hasWindowMenuBar = true,
       .hasNativeContextMenu = true,
-      .hasSystemTray = probe_sni_watcher_present(),
+      .hasSystemTray = impl_->sni.watcher_present(),
   };
 }
 
 void GtkDesktopMenuHost::setAppMenu(NveSurfaceToken, const std::vector<MenuItemSpec>& items) {
   validate_menu_items(items);
-  std::lock_guard<std::mutex> lock(impl_->mu);
-  impl_->build_into(impl_->app_menu, items, MenuEventSource::AppMenuBar, 0u, "nve");
-  if (impl_->app) {
-    gtk_application_set_menubar(impl_->app, G_MENU_MODEL(impl_->app_menu.root));
+  nve::os_modules::run_sync_on_gtk_main(impl_->dispatch_gate, [&] {
+    std::lock_guard<std::mutex> lock(impl_->mu);
+    impl_->build_into_on_main(impl_->app_menu, items, MenuEventSource::AppMenuBar, 0u, "nve");
+    const bool has_items = !items.empty();
+    if (impl_->app != nullptr) {
+      gtk_application_set_menubar(impl_->app, has_items ? G_MENU_MODEL(impl_->app_menu.root) : nullptr);
+      impl_->applied_app_menubar = has_items;
+    }
     for (auto& [_, win] : impl_->windows) {
-      if (win.window) {
+      if (win.window != nullptr) {
         gtk_widget_insert_action_group(win.window, "nve", G_ACTION_GROUP(impl_->app_menu.group));
+        if (GTK_IS_APPLICATION_WINDOW(win.window)) {
+          gtk_application_window_set_show_menubar(GTK_APPLICATION_WINDOW(win.window),
+                                                  has_items ? TRUE : FALSE);
+        }
       }
     }
-  }
+  });
 }
 
 void GtkDesktopMenuHost::setWindowMenu(NveSurfaceToken, uint64_t windowId,
                                        const std::vector<MenuItemSpec>& items) {
   validate_menu_items(items);
-  std::lock_guard<std::mutex> lock(impl_->mu);
-  auto& att = impl_->windows[windowId];
-  impl_->build_into(att.menu, items, MenuEventSource::WindowMenuBar, windowId, "nvewin");
-  if (att.window) {
-    gtk_widget_insert_action_group(att.window, "nvewin", G_ACTION_GROUP(att.menu.group));
-  }
+  nve::os_modules::run_sync_on_gtk_main(impl_->dispatch_gate, [&] {
+    std::lock_guard<std::mutex> lock(impl_->mu);
+    auto& att = impl_->windows[windowId];
+    impl_->build_into_on_main(att.menu, items, MenuEventSource::WindowMenuBar, windowId, "nvewin");
+    if (att.window != nullptr) {
+      gtk_widget_insert_action_group(att.window, "nvewin", G_ACTION_GROUP(att.menu.group));
+    }
+    impl_->sync_window_menu_bar_on_main(att, !items.empty());
+  });
 }
 
 void GtkDesktopMenuHost::updateItem(NveSurfaceToken, const MenuItemPatch& patch) {
   validate_menu_item_patch(patch);
-  std::lock_guard<std::mutex> lock(impl_->mu);
-  ActionRecord* rec = impl_->find_record_locked(patch.itemId);
-  if (!rec || !rec->action) {
-    throw nve::host::DirectError(NVE_MOD_NOT_FOUND, "menu item id not found");
-  }
-  if (patch.enabled.has_value()) {
-    g_simple_action_set_enabled(rec->action, *patch.enabled ? TRUE : FALSE);
-  }
-  if (patch.checked.has_value()) {
-    rec->checked = *patch.checked;
-    if (rec->kind == MenuItemKind::Checkbox || rec->kind == MenuItemKind::Radio) {
-      g_simple_action_set_state(rec->action, g_variant_new_boolean(rec->checked ? TRUE : FALSE));
+  nve::os_modules::run_sync_on_gtk_main(impl_->dispatch_gate, [&] {
+    std::lock_guard<std::mutex> lock(impl_->mu);
+    auto records = impl_->find_all_records_locked(patch.itemId);
+    if (records.empty()) {
+      throw nve::host::DirectError(NVE_MOD_NOT_FOUND, "menu item id not found");
     }
-  }
-  if (patch.label.has_value()) {
-    rec->label = *patch.label;
-    if (rec->parent_menu && rec->menu_position >= 0 &&
-        rec->menu_position < g_menu_model_get_n_items(G_MENU_MODEL(rec->parent_menu))) {
-      g_menu_remove(rec->parent_menu, rec->menu_position);
-      g_menu_insert(rec->parent_menu, rec->menu_position, rec->label.c_str(), rec->action_name.c_str());
+    for (ActionRecord* rec : records) {
+      if (patch.enabled.has_value()) {
+        rec->enabled = *patch.enabled;
+        if (rec->action != nullptr) {
+          g_simple_action_set_enabled(rec->action, *patch.enabled ? TRUE : FALSE);
+        }
+      }
+      if (patch.checked.has_value()) {
+        rec->checked = *patch.checked;
+        if (rec->action != nullptr &&
+            (rec->kind == MenuItemKind::Checkbox || rec->kind == MenuItemKind::Radio)) {
+          g_simple_action_set_state(rec->action, g_variant_new_boolean(rec->checked ? TRUE : FALSE));
+        }
+      }
+      if (patch.label.has_value()) {
+        rec->label = *patch.label;
+        if (rec->parent_menu != nullptr && rec->menu_position >= 0 &&
+            rec->menu_position < g_menu_model_get_n_items(G_MENU_MODEL(rec->parent_menu))) {
+          const std::string escaped = escape_mnemonic_underscore(rec->label);
+          GMenuItem* mitem =
+              (rec->kind == MenuItemKind::Submenu && rec->submenu_model != nullptr)
+                  ? g_menu_item_new_submenu(escaped.c_str(), G_MENU_MODEL(rec->submenu_model))
+                  : g_menu_item_new(escaped.c_str(), rec->action_name.c_str());
+          if (rec->kind != MenuItemKind::Submenu && !rec->gtk_accel.empty()) {
+            g_menu_item_set_attribute(mitem, "accel", "s", rec->gtk_accel.c_str());
+          }
+          g_menu_remove(rec->parent_menu, rec->menu_position);
+          g_menu_insert_item(rec->parent_menu, rec->menu_position, mitem);
+          g_object_unref(mitem);
+        }
+      }
     }
-  }
+  });
 }
 
 void GtkDesktopMenuHost::showContextMenu(NveSurfaceToken surface, const ContextMenuRequest& req) {
   validate_context_menu_request(req);
-
-  struct PopupBundle {
-    Impl* impl = nullptr;
-    NveDirectEventSink sink{};
-    NveSurfaceToken target{};
-    uint64_t request_id = 0u;
-    BuiltGtkMenu menu;
-    GtkWidget* popover = nullptr;
-  };
-
-  GtkWidget* parent = nullptr;
-  auto* bundle = new PopupBundle();
-  bundle->impl = impl_.get();
-  bundle->request_id = req.requestId;
-  {
-    std::lock_guard<std::mutex> lock(impl_->mu);
-    bundle->sink = impl_->event_sink;
-    bundle->target = surface.surface_id != 0u ? surface : impl_->target_surface;
-    if (auto it = impl_->windows.find(req.windowId); it != impl_->windows.end()) {
-      parent = it->second.popover_parent ? it->second.popover_parent : it->second.window;
+  nve::os_modules::run_sync_on_gtk_main(impl_->dispatch_gate, [&] {
+    GtkWidget* parent = nullptr;
+    auto* bundle = new Impl::PopupBundle();
+    bundle->owner = impl_.get();
+    bundle->sink_guard = impl_->sink_guard;
+    bundle->target = surface;
+    bundle->request_id = req.requestId;
+    {
+      std::lock_guard<std::mutex> lock(impl_->mu);
+      if (auto it = impl_->windows.find(req.windowId); it != impl_->windows.end()) {
+        parent = it->second.popover_parent ? it->second.popover_parent : it->second.window;
+      }
+      impl_->build_into_on_main(bundle->menu, req.items, MenuEventSource::ContextMenu, req.windowId,
+                                "nvectx", surface);
     }
-    impl_->build_into(bundle->menu, req.items, MenuEventSource::ContextMenu, req.windowId, "nvectx");
-  }
 
-  if (!parent) {
-    (void)DesktopMenuHostRegistration::pushContextMenuClosed(bundle->sink, bundle->target, req.requestId);
-    delete bundle;
-    return;
-  }
+    if (parent == nullptr) {
+      (void)bundle->sink_guard->emit_context_menu_closed(req.requestId, surface);
+      delete bundle;
+      return;
+    }
 
-  // Non-blocking GTK4 GtkPopoverMenu popup (never runs a nested main loop).
-  GtkWidget* popover = gtk_popover_menu_new_from_model(G_MENU_MODEL(bundle->menu.root));
-  gtk_widget_set_parent(popover, parent);
-  gtk_widget_insert_action_group(popover, "nvectx", G_ACTION_GROUP(bundle->menu.group));
-  gtk_popover_set_has_arrow(GTK_POPOVER(popover), FALSE);
-  GdkRectangle rect{static_cast<int>(std::lround(req.x)), static_cast<int>(std::lround(req.y)), 1, 1};
-  gtk_popover_set_pointing_to(GTK_POPOVER(popover), &rect);
-  bundle->popover = popover;
+    // Non-blocking GTK4 GtkPopoverMenu popup (never runs a nested main loop).
+    GtkWidget* popover = gtk_popover_menu_new_from_model(G_MENU_MODEL(bundle->menu.root));
+    gtk_widget_set_parent(popover, parent);
+    gtk_widget_insert_action_group(popover, "nvectx", G_ACTION_GROUP(bundle->menu.group));
+    gtk_popover_set_has_arrow(GTK_POPOVER(popover), FALSE);
+    GdkRectangle rect{static_cast<int>(std::lround(req.x)), static_cast<int>(std::lround(req.y)), 1, 1};
+    gtk_popover_set_pointing_to(GTK_POPOVER(popover), &rect);
+    bundle->popover = popover;
 
-  g_signal_connect(
-      popover,
-      "closed",
-      G_CALLBACK(+[](GtkPopover* pop, gpointer data) {
-        auto* b = static_cast<PopupBundle*>(data);
-        if (!b) return;
-        (void)DesktopMenuHostRegistration::pushContextMenuClosed(b->sink, b->target, b->request_id);
-        gtk_widget_unparent(GTK_WIDGET(pop));
-        delete b;
-      }),
-      bundle);
-  gtk_popover_popup(GTK_POPOVER(popover));
+    impl_->active_popups.push_back(bundle);
+    bundle->closed_handler_id = g_signal_connect(
+        popover,
+        "closed",
+        G_CALLBACK(+[](GtkPopover* pop, gpointer data) {
+          auto* b = static_cast<Impl::PopupBundle*>(data);
+          if (!b) return;
+          if (b->owner != nullptr) {
+            auto& list = b->owner->active_popups;
+            list.erase(std::remove(list.begin(), list.end(), b), list.end());
+          }
+          (void)b->sink_guard->emit_context_menu_closed(b->request_id, b->target);
+          gtk_widget_unparent(GTK_WIDGET(pop));
+          delete b;
+        }),
+        bundle);
+    gtk_popover_popup(GTK_POPOVER(popover));
+  });
 }
 
 void GtkDesktopMenuHost::setTrayIcon(NveSurfaceToken, const TrayIconSpec& spec) {
   validate_tray_icon_spec(spec);
-  GDBusConnection* conn = nullptr;
-  if (!probe_sni_watcher_present(&conn) || !conn) {
-    throw nve::host::DirectError(NVE_MOD_UNSUPPORTED, "StatusNotifierWatcher D-Bus service unavailable");
-  }
-
-  std::lock_guard<std::mutex> lock(impl_->mu);
-  if (!impl_->dbus_conn) {
-    impl_->dbus_conn = conn;
-  } else {
-    g_object_unref(conn);
-  }
-  if (!impl_->sni_node_info) {
-    GError* err = nullptr;
-    impl_->sni_node_info = g_dbus_node_info_new_for_xml(kSniIntrospectionXml, &err);
-    if (err) {
-      g_error_free(err);
-      throw nve::host::DirectError(NVE_MOD_INTERNAL_ERROR, "failed to parse SNI D-Bus XML");
-    }
-  }
-
-  auto& entry = impl_->trays[spec.trayId];
-  if (!entry) {
-    entry = std::make_unique<SniTrayEntry>();
-    entry->tray_id = spec.trayId;
-    entry->object_path = "/StatusNotifierItem/nve_" + std::to_string(spec.trayId);
-  }
-  entry->spec = spec;
-
-  if (entry->reg_id == 0u) {
-    static const GDBusInterfaceVTable kVtable = {
-        &Impl::on_sni_method_call,
-        &Impl::on_sni_get_property,
-        nullptr,
-        {nullptr},
-    };
-    auto* cb_ctx = new std::pair<Impl*, uint32_t>(impl_.get(), spec.trayId);
-    GError* err = nullptr;
-    entry->reg_id = g_dbus_connection_register_object(
-        impl_->dbus_conn,
-        entry->object_path.c_str(),
-        impl_->sni_node_info->interfaces[0],
-        &kVtable,
-        cb_ctx,
-        +[](gpointer p) { delete static_cast<std::pair<Impl*, uint32_t>*>(p); },
-        &err);
-    if (err) {
-      g_error_free(err);
-      throw nve::host::DirectError(NVE_MOD_INTERNAL_ERROR, "failed to register SNI D-Bus object");
-    }
-    GVariant* reg_res = g_dbus_connection_call_sync(
-        impl_->dbus_conn,
-        "org.kde.StatusNotifierWatcher",
-        "/StatusNotifierWatcher",
-        "org.kde.StatusNotifierWatcher",
-        "RegisterStatusNotifierItem",
-        g_variant_new("(s)", entry->object_path.c_str()),
-        nullptr,
-        G_DBUS_CALL_FLAGS_NONE,
-        200,
-        nullptr,
-        &err);
-    if (err) g_error_free(err);
-    if (reg_res) g_variant_unref(reg_res);
-  }
+  nve::os_modules::run_sync_on_gtk_main(impl_->dispatch_gate, [&] {
+    impl_->sni.set_tray_icon_on_main(spec);
+  });
 }
 
 void GtkDesktopMenuHost::removeTrayIcon(NveSurfaceToken, uint32_t trayId) {
   validate_tray_id(trayId);
-  std::lock_guard<std::mutex> lock(impl_->mu);
-  const auto it = impl_->trays.find(trayId);
-  if (it == impl_->trays.end()) {
-    throw nve::host::DirectError(NVE_MOD_NOT_FOUND, "tray_id not found");
-  }
-  if (impl_->dbus_conn && it->second && it->second->reg_id != 0u) {
-    g_dbus_connection_unregister_object(impl_->dbus_conn, it->second->reg_id);
-  }
-  impl_->trays.erase(it);
+  nve::os_modules::run_sync_on_gtk_main(impl_->dispatch_gate, [&] {
+    impl_->sni.remove_tray_icon_on_main(trayId);
+  });
 }
 
 GMenuModel* GtkDesktopMenuHost::app_menu_model() const noexcept {
   std::lock_guard<std::mutex> lock(impl_->mu);
   return impl_->app_menu.root ? G_MENU_MODEL(impl_->app_menu.root) : nullptr;
 }
-
 GMenuModel* GtkDesktopMenuHost::window_menu_model(uint64_t window_id) const noexcept {
   std::lock_guard<std::mutex> lock(impl_->mu);
   const auto it = impl_->windows.find(window_id);
   return (it != impl_->windows.end() && it->second.menu.root) ? G_MENU_MODEL(it->second.menu.root) : nullptr;
 }
-
 GSimpleAction* GtkDesktopMenuHost::action_for_item(uint32_t item_id) const noexcept {
   std::lock_guard<std::mutex> lock(impl_->mu);
-  ActionRecord* rec = impl_->find_record_locked(item_id);
+  ActionRecord* rec = impl_->find_first_record_locked(item_id);
   return rec ? rec->action : nullptr;
 }
-
 bool GtkDesktopMenuHost::activate_item_action(uint32_t item_id) {
-  GSimpleAction* action = action_for_item(item_id);
-  if (!action || !g_action_get_enabled(G_ACTION(action))) return false;
-  g_action_activate(G_ACTION(action), nullptr);
-  return true;
+  return nve::os_modules::run_sync_on_gtk_main(impl_->dispatch_gate, [&] {
+    GSimpleAction* action = action_for_item(item_id);
+    if (!action || !g_action_get_enabled(G_ACTION(action))) return false;
+    g_action_activate(G_ACTION(action), nullptr);
+    return true;
+  });
 }
-
 bool GtkDesktopMenuHost::item_enabled(uint32_t item_id) const {
-  GSimpleAction* action = action_for_item(item_id);
-  return action && g_action_get_enabled(G_ACTION(action)) != FALSE;
+  return nve::os_modules::run_sync_on_gtk_main(impl_->dispatch_gate, [&] {
+    std::lock_guard<std::mutex> lock(impl_->mu);
+    ActionRecord* rec = impl_->find_first_record_locked(item_id);
+    if (!rec) return false;
+    return rec->action != nullptr ? g_action_get_enabled(G_ACTION(rec->action)) != FALSE : rec->enabled;
+  });
 }
-
 bool GtkDesktopMenuHost::item_checked(uint32_t item_id) const {
   std::lock_guard<std::mutex> lock(impl_->mu);
-  ActionRecord* rec = impl_->find_record_locked(item_id);
+  ActionRecord* rec = impl_->find_first_record_locked(item_id);
   return rec && rec->checked;
+}
+std::string GtkDesktopMenuHost::item_label(uint32_t item_id) const {
+  std::lock_guard<std::mutex> lock(impl_->mu);
+  ActionRecord* rec = impl_->find_first_record_locked(item_id);
+  return rec ? rec->label : std::string();
+}
+std::string GtkDesktopMenuHost::item_accel(uint32_t item_id) const {
+  std::lock_guard<std::mutex> lock(impl_->mu);
+  ActionRecord* rec = impl_->find_first_record_locked(item_id);
+  return rec ? rec->gtk_accel : std::string();
 }
 
 }  // namespace nve::desktop_menu

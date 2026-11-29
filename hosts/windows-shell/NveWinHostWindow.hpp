@@ -9,7 +9,7 @@
 #include "NveWinTextInputs.hpp"
 
 #include <nve/canvas/draw_list.hpp>
-#include "NveDesktopMenuWin.hpp"
+#include <windows/NveDesktopMenuWin.hpp>
 
 #include <d2d1.h>
 #include <windows.h>
@@ -135,8 +135,10 @@ class NveWinHostWindow {
   /// area; `error` gets the reason on failure. `host()` is valid only after a successful create.
   bool create(HINSTANCE instance, std::string* error = nullptr);
   void show(int cmd_show = SW_SHOWDEFAULT);
-  /// Runs the thread's message loop until `WM_QUIT`.
-  static int run_message_loop();
+  /// Runs the thread's message loop until `WM_QUIT` (translating Win32 menu accelerators when `menu_host != nullptr`).
+  static int run_message_loop(nve::desktop_menu::WinDesktopMenuHost* menu_host = nullptr);
+  /// Attaches a non-owning process-wide `WinDesktopMenuHost` (owned by `NveWinDirectModules`) to this window.
+  void attach_desktop_menu(nve::desktop_menu::WinDesktopMenuHost* menu_host) noexcept;
 
   /// Renders the current tree to a `.bmp` (client size x DPI scale).
   bool save_screenshot_bmp(std::string_view out_bmp_path, std::string* out_error = nullptr) const;
@@ -201,8 +203,7 @@ class NveWinHostWindow {
 
   WinHostWindowOptions options_;
   std::unique_ptr<NveWinHost> host_;
-  std::unique_ptr<nve::desktop_menu::WinDesktopMenuHost> desktop_menu_host_;
-  std::unique_ptr<nve::hybrid::DesktopMenuHostRegistration> desktop_menu_reg_;
+  nve::desktop_menu::WinDesktopMenuHost* desktop_menu_host_ = nullptr;  // non-owning (owned by NveWinDirectModules)
   WinTextInputs inputs_;
   D2DPaintCache cache_;
   HWND hwnd_ = nullptr;

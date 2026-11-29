@@ -33,9 +33,6 @@ endif()
 if(NOT TARGET nve::camera_apple)
   add_subdirectory("${NVE_MODULES_DIR}/camera/apple" "${CMAKE_CURRENT_BINARY_DIR}/modules/camera_apple")
 endif()
-if(NOT TARGET nve::desktop_menu_apple)
-  add_subdirectory("${NVE_MODULES_DIR}/desktop-menu/cxx" "${CMAKE_CURRENT_BINARY_DIR}/modules/desktop_menu_cxx")
-endif()
 
 add_library(nve_macos_shell_lib STATIC
   "${NVE_APPLE_COMMON_DIR}/NveAppleImageCache.mm"
@@ -66,7 +63,7 @@ target_link_options(nve_macos_shell_lib INTERFACE -ObjC)
 
 add_executable(nve_macos_shell main.mm NveMacOsModules.mm)
 target_compile_options(nve_macos_shell PRIVATE -fobjc-arc -Wall -Wextra -Werror)
-target_link_libraries(nve_macos_shell PRIVATE nve_macos_shell_lib ${NVE_APPLE_OS_MODULE_TARGETS} nve::desktop_menu_apple)
+target_link_libraries(nve_macos_shell PRIVATE nve_macos_shell_lib ${NVE_APPLE_OS_MODULE_TARGETS})
 if(NVE_ENABLE_NATIVE_VIEWS)
   target_compile_definitions(nve_macos_shell PRIVATE NVE_ENABLE_NATIVE_VIEWS=1)
   target_link_libraries(nve_macos_shell PRIVATE nve::blur_apple nve::video_apple nve::webview_apple)

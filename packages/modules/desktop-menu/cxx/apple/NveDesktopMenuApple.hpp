@@ -1,5 +1,5 @@
-// macOS AppKit `NSMenu` / non-blocking context menu / `NSStatusItem` Direct-FFI host leaf
-// implementing `nve::hybrid::HybridDesktopMenuHost` (shared by `macos-shell` and macOS `qt-shell`).
+// Apple `NSMenu` / non-blocking context menu / `NSStatusItem` Direct-FFI host leaf
+// implementing `nve::hybrid::HybridDesktopMenuHost` (macOS AppKit; honest all-false on iOS).
 #pragma once
 
 #include <cstdint>
@@ -21,6 +21,8 @@ class AppleDesktopMenuHost final : public nve::hybrid::HybridDesktopMenuHost {
 
   void set_event_sink(NveDirectEventSink sink) noexcept;
   void set_target_surface(NveSurfaceToken token) noexcept;
+  /// Invalidates the event sink and tears down owned AppKit menus, trays, and open popups safely.
+  void shutdown() noexcept;
 
   // `HybridDesktopMenuHost` overrides.
   nve::hybrid::DesktopMenuCapabilities capabilities(NveSurfaceToken surface) override;
@@ -39,6 +41,8 @@ class AppleDesktopMenuHost final : public nve::hybrid::HybridDesktopMenuHost {
   [[nodiscard]] std::string item_title(uint32_t item_id) const;
   [[nodiscard]] bool item_enabled(uint32_t item_id) const;
   [[nodiscard]] bool item_checked(uint32_t item_id) const;
+  [[nodiscard]] std::string item_key_equivalent(uint32_t item_id) const;
+  [[nodiscard]] uint64_t item_modifier_mask(uint32_t item_id) const;
   /// Triggers the real AppKit `NSMenuItem` target-action selector for `item_id` (for native CTest).
   [[nodiscard]] bool perform_item_action(uint32_t item_id);
   /// Triggers the real `NSStatusBarButton` action for `tray_id` (for native CTest).

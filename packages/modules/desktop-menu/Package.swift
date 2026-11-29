@@ -33,6 +33,17 @@ let package = Package(
             ],
             path: "apple/Sources/NveDesktopMenuApple"
         ),
+        .testTarget(
+            name: "NveDesktopMenuAppleTests",
+            dependencies: [
+                "NveDesktopMenuApple",
+                "DesktopMenuHybridAbi",
+                .product(name: "CNveAbi", package: "host-swift"),
+                .product(name: "NveHost", package: "host-swift"),
+                .product(name: "NveHostAbi", package: "host-swift"),
+            ],
+            path: "apple/Tests/NveDesktopMenuAppleTests"
+        ),
     ],
     swiftLanguageModes: [.v6]
 )

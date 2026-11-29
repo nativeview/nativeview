@@ -123,6 +123,18 @@ impl NativeDesktopMenu {
     pub fn set_event_sink(&self, event_sink: NveDirectEventSink) {
         self.inner.set_event_sink(event_sink);
     }
+
+    /// Binds a Win32 `HWND` to `window_id` so `set_window_menu` attaches its `HMENU` to that window.
+    #[cfg(target_os = "windows")]
+    pub fn bind_window_hwnd(&self, window_id: u64, hwnd: *mut core::ffi::c_void) {
+        self.inner.bind_window_hwnd(window_id, hwnd);
+    }
+
+    /// Detaches any bound Win32 `HWND` for `window_id`, removing any attached `HMENU` first.
+    #[cfg(target_os = "windows")]
+    pub fn unbind_window_hwnd(&self, window_id: u64) {
+        self.inner.unbind_window_hwnd(window_id);
+    }
 }
 
 impl DesktopMenuBackend for NativeDesktopMenu {

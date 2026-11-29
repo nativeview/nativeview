@@ -19,7 +19,7 @@ pub mod native;
 pub mod tree;
 pub mod validate;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::mem::{offset_of, size_of};
 use std::sync::{Arc, Mutex};
 
@@ -202,11 +202,12 @@ pub fn box_desktop_menu_backend_host_ops<B: DesktopMenuBackend + 'static>(
 struct MemoryDesktopMenuState {
     capabilities: DesktopMenuCapabilities,
     app_menu: Vec<MenuItemSpec>,
-    window_menus: HashMap<u64, Vec<MenuItemSpec>>,
+    window_menus: BTreeMap<u64, Vec<MenuItemSpec>>,
     context_requests: Vec<ContextMenuRequest>,
-    tray_icons: HashMap<u32, TrayIconSpec>,
-    /// O(1) lookup index (`item_id -> storage location`) maintained across app/window/tray menus.
-    item_index: HashMap<u32, MenuItemLocation>,
+    tray_icons: BTreeMap<u32, TrayIconSpec>,
+    /// O(1) lookup index (`item_id -> storage location(s)`) maintained deterministically across
+    /// app, window, and tray menus without silent overwrites when an `item_id` is reused.
+    item_index: HashMap<u32, ItemLocations>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -214,6 +215,27 @@ enum MenuItemLocation {
     App(usize),
     Window(u64, usize),
     Tray(u32, usize),
+}
+
+#[derive(Debug, Clone)]
+struct ItemLocations {
+    first: MenuItemLocation,
+    extra: Vec<MenuItemLocation>,
+}
+
+impl ItemLocations {
+    #[inline]
+    const fn single(loc: MenuItemLocation) -> Self {
+        Self {
+            first: loc,
+            extra: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, loc: MenuItemLocation) {
+        self.extra.push(loc);
+    }
 }
 
 /// Deterministic in-memory [`DesktopMenuBackend`] for headless tests, SSR, and simulation.
@@ -327,34 +349,68 @@ impl MemoryDesktopMenu {
     }
 }
 
-fn rebuild_index(st: &mut MemoryDesktopMenuState) {
-    st.item_index.clear();
-    for (idx, item) in st.app_menu.iter().enumerate() {
-        st.item_index.insert(item.id, MenuItemLocation::App(idx));
-    }
-    for (&wid, items) in &st.window_menus {
-        for (idx, item) in items.iter().enumerate() {
-            st.item_index
-                .insert(item.id, MenuItemLocation::Window(wid, idx));
-        }
-    }
-    for (&tid, spec) in &st.tray_icons {
-        for (idx, item) in spec.menu_items.iter().enumerate() {
-            st.item_index
-                .insert(item.id, MenuItemLocation::Tray(tid, idx));
+fn index_insert(index: &mut HashMap<u32, ItemLocations>, id: u32, loc: MenuItemLocation) {
+    match index.get_mut(&id) {
+        Some(existing) => existing.push(loc),
+        None => {
+            index.insert(id, ItemLocations::single(loc));
         }
     }
 }
 
-fn apply_patch(item: &mut MenuItemSpec, patch: MenuItemPatch) {
-    if let Some(label) = patch.label {
-        item.label = label;
+fn rebuild_index(st: &mut MemoryDesktopMenuState) {
+    st.item_index.clear();
+    for (idx, item) in st.app_menu.iter().enumerate() {
+        index_insert(&mut st.item_index, item.id, MenuItemLocation::App(idx));
+    }
+    for (&wid, items) in &st.window_menus {
+        for (idx, item) in items.iter().enumerate() {
+            index_insert(
+                &mut st.item_index,
+                item.id,
+                MenuItemLocation::Window(wid, idx),
+            );
+        }
+    }
+    for (&tid, spec) in &st.tray_icons {
+        for (idx, item) in spec.menu_items.iter().enumerate() {
+            index_insert(
+                &mut st.item_index,
+                item.id,
+                MenuItemLocation::Tray(tid, idx),
+            );
+        }
+    }
+}
+
+fn apply_patch_ref(item: &mut MenuItemSpec, patch: &MenuItemPatch) {
+    if let Some(ref label) = patch.label {
+        item.label.clone_from(label);
     }
     if let Some(enabled) = patch.enabled {
         item.enabled = enabled;
     }
     if let Some(checked) = patch.checked {
         item.checked = checked;
+    }
+}
+
+fn apply_patch_at(st: &mut MemoryDesktopMenuState, loc: MenuItemLocation, patch: &MenuItemPatch) -> bool {
+    let target = match loc {
+        MenuItemLocation::App(idx) => st.app_menu.get_mut(idx),
+        MenuItemLocation::Window(wid, idx) => {
+            st.window_menus.get_mut(&wid).and_then(|v| v.get_mut(idx))
+        }
+        MenuItemLocation::Tray(tid, idx) => st
+            .tray_icons
+            .get_mut(&tid)
+            .and_then(|spec| spec.menu_items.get_mut(idx)),
+    };
+    if let Some(item) = target {
+        apply_patch_ref(item, patch);
+        true
+    } else {
+        false
     }
 }
 
@@ -392,24 +448,27 @@ impl DesktopMenuBackend for MemoryDesktopMenu {
     fn update_item(&self, patch: MenuItemPatch) -> Result<(), ServiceError> {
         validate_menu_item_patch(&patch).map_err(ServiceError::from)?;
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(&loc) = st.item_index.get(&patch.item_id) else {
+        let Some(locs) = st.item_index.get(&patch.item_id) else {
             return Err(ServiceError::NotFound);
         };
-        let target = match loc {
-            MenuItemLocation::App(idx) => st.app_menu.get_mut(idx),
-            MenuItemLocation::Window(wid, idx) => {
-                st.window_menus.get_mut(&wid).and_then(|v| v.get_mut(idx))
-            }
-            MenuItemLocation::Tray(tid, idx) => st
-                .tray_icons
-                .get_mut(&tid)
-                .and_then(|spec| spec.menu_items.get_mut(idx)),
-        };
-        let Some(item) = target else {
-            return Err(ServiceError::NotFound);
-        };
-        apply_patch(item, patch);
-        Ok(())
+        let first = locs.first;
+        if locs.extra.is_empty() {
+            return if apply_patch_at(&mut st, first, &patch) {
+                Ok(())
+            } else {
+                Err(ServiceError::NotFound)
+            };
+        }
+        let extra = locs.extra.clone();
+        let mut updated = apply_patch_at(&mut st, first, &patch);
+        for loc in extra {
+            updated |= apply_patch_at(&mut st, loc, &patch);
+        }
+        if updated {
+            Ok(())
+        } else {
+            Err(ServiceError::NotFound)
+        }
     }
 
     fn show_context_menu(&self, req: ContextMenuRequest) -> Result<(), ServiceError> {

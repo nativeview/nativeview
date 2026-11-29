@@ -1,7 +1,8 @@
 //! Lightweight `nve-abi`-only Direct-First Hybrid FFI host environment (`NVE_IFACE_DIRECT_HOST = 6`)
 //! for `hosts/web-shell` (zero `nve-runtime` / `nve-layout` dependency so WASM bundles stay lean).
 //!
-//! Owns the 4 browser capability ops tables (`clipboard`, `system-env`, `linking`, `haptics`)
+//! Owns the 5 browser capability ops tables (`clipboard`, `system-env`, `linking`, `haptics`,
+//! `desktop-menu`)
 //! scoped to a [`crate::host_services::WebHostServices`] instance and routes async completions and
 //! retained push events through generation/handle-safe tables (`WEB_DIRECT_TARGETS` +
 //! `WEB_ASYNC_SLOTS`) so neither `env_ctx` nor `sink_ctx` is ever dereferenced as a raw pointer.

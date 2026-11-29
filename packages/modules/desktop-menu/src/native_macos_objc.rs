@@ -27,6 +27,56 @@ unsafe extern "C" {
         context: *mut c_void,
         work: extern "C" fn(*mut c_void),
     );
+    pub(super) fn dispatch_sync_f(
+        queue: *const c_void,
+        context: *mut c_void,
+        work: extern "C" fn(*mut c_void),
+    );
+}
+
+const NS_BITMAP_FORMAT_ALPHA_NONPREMULTIPLIED: usize = 1 << 1;
+
+/// Returns `true` when executing on the AppKit main thread (`[NSThread isMainThread]`).
+pub(super) fn is_main_thread() -> bool {
+    // SAFETY: `[NSThread isMainThread]` is thread-safe and returns `BOOL`.
+    unsafe {
+        let ns_thread = cls(b"NSThread\0");
+        !ns_thread.is_null() && msg_bool0(ns_thread, sel(b"isMainThread\0"))
+    }
+}
+
+/// Runs `f` synchronously on the AppKit main thread (inline fast path when already on main,
+/// zero-allocation `dispatch_sync_f` onto `_dispatch_main_q` otherwise).
+pub(super) fn on_main_thread_sync<F: FnOnce() -> R + Send, R: Send>(f: F) -> R {
+    if is_main_thread() {
+        return f();
+    }
+    struct Trampoline<F, R> {
+        func: Option<F>,
+        result: Option<R>,
+    }
+    extern "C" fn run<F: FnOnce() -> R, R>(ctx: *mut c_void) {
+        // SAFETY: `ctx` points to the stack-pinned `Trampoline<F, R>` valid for the duration of `dispatch_sync_f`.
+        let state = unsafe { &mut *ctx.cast::<Trampoline<F, R>>() };
+        if let Some(func) = state.func.take() {
+            state.result = Some(func());
+        }
+    }
+    let mut state = Trampoline {
+        func: Some(f),
+        result: None,
+    };
+    let ptr = (&raw mut state).cast::<c_void>();
+    // SAFETY: `dispatch_sync_f` blocks until `run` completes on `_dispatch_main_q`, keeping `state` alive.
+    unsafe {
+        dispatch_sync_f(&_dispatch_main_q, ptr, run::<F, R>);
+    }
+    // SAFETY: `dispatch_sync_f` executed `run` synchronously before returning, populating `state.result`.
+    #[expect(
+        clippy::expect_used,
+        reason = "dispatch_sync_f always runs its work function synchronously before returning"
+    )]
+    state.result.expect("dispatch_sync_f did not produce a result")
 }
 
 #[repr(C)]
@@ -136,11 +186,11 @@ pub(super) unsafe fn create_ns_image_rgba(w: u32, h: u32, rgba: &[u8], is_templa
             return std::ptr::null_mut();
         }
         let init_rep: unsafe extern "C" fn(
-            Id, Sel, *mut *mut u8, isize, isize, isize, isize, i8, i8, Id, isize, isize,
+            Id, Sel, *mut *mut u8, isize, isize, isize, isize, i8, i8, Id, usize, isize, isize,
         ) -> Id = std::mem::transmute(objc_msgSend as *const ());
         let rep = init_rep(
             msg_id0(rep_cls, sel(b"alloc\0")),
-            sel(b"initWithBitmapDataPlanes:pixelsWide:pixelsHigh:bitsPerSample:samplesPerPixel:hasAlpha:isPlanar:colorSpaceName:bytesPerRow:bitsPerPixel:\0"),
+            sel(b"initWithBitmapDataPlanes:pixelsWide:pixelsHigh:bitsPerSample:samplesPerPixel:hasAlpha:isPlanar:colorSpaceName:bitmapFormat:bytesPerRow:bitsPerPixel:\0"),
             std::ptr::null_mut(),
             w as isize,
             h as isize,
@@ -149,6 +199,7 @@ pub(super) unsafe fn create_ns_image_rgba(w: u32, h: u32, rgba: &[u8], is_templa
             1,
             0,
             color_space,
+            NS_BITMAP_FORMAT_ALPHA_NONPREMULTIPLIED,
             (w as isize) * 4,
             32,
         );
@@ -161,12 +212,19 @@ pub(super) unsafe fn create_ns_image_rgba(w: u32, h: u32, rgba: &[u8], is_templa
         if !dst.is_null() {
             std::ptr::copy_nonoverlapping(rgba.as_ptr(), dst, rgba.len());
         }
+        // Size Retina icons (> 22 px) proportionally to 18 pt so HiDPI 32x32/36x36 icons fit cleanly
+        // inside the macOS menu bar while preserving full backing-store resolution.
+        let max_dim = f64::from(w.max(h));
+        let scale = if max_dim > 22.0 { max_dim / 18.0 } else { 1.0 };
         let init_img: unsafe extern "C" fn(Id, Sel, NsSize) -> Id =
             std::mem::transmute(objc_msgSend as *const ());
         let img = init_img(
             msg_id0(img_cls, sel(b"alloc\0")),
             sel(b"initWithSize:\0"),
-            NsSize { width: f64::from(w), height: f64::from(h) },
+            NsSize {
+                width: f64::from(w) / scale,
+                height: f64::from(h) / scale,
+            },
         );
         if img.is_null() {
             release_id(rep);
@@ -334,7 +392,7 @@ pub(super) unsafe fn create_ns_menu_item(
         if item.is_null() {
             return (std::ptr::null_mut(), None);
         }
-        if mod_mask != 0 {
+        if !key_eq.is_empty() {
             msg_void_usize1(item, sel(b"setKeyEquivalentModifierMask:\0"), mod_mask);
         }
         msg_void_id1(item, sel(b"setTarget:\0"), item_target);

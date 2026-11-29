@@ -1,5 +1,5 @@
 // Qt 6 Widgets (`QMenuBar` + non-blocking `QMenu::popup` + `QSystemTrayIcon`) Direct-FFI host leaf
-// for `hosts/qt-shell` (Qt-keyword safe: zero `emit`/`signals`/`slots` identifiers).
+// for `hosts/qt-shell` (`QT_NO_KEYWORDS` clean, `UiDispatchGate` marshaled, `SinkGuard` teardown-safe).
 #pragma once
 
 #include <cstdint>
@@ -10,12 +10,15 @@
 #include <QWidget>
 
 #include <nve/desktop_menu/DesktopMenuHybridSpec.generated.hpp>
+#include <nve/os_modules/ui_dispatch_gate.hpp>
 
 namespace nve::desktop_menu {
 
 class QtDesktopMenuHost final : public nve::hybrid::HybridDesktopMenuHost {
  public:
-  explicit QtDesktopMenuHost(NveDirectEventSink event_sink = {nullptr, nullptr});
+  explicit QtDesktopMenuHost(
+      NveDirectEventSink event_sink = {nullptr, nullptr},
+      std::shared_ptr<nve::os_modules::UiDispatchGate> dispatch_gate = nullptr);
   ~QtDesktopMenuHost() override;
 
   QtDesktopMenuHost(const QtDesktopMenuHost&) = delete;
@@ -25,6 +28,8 @@ class QtDesktopMenuHost final : public nve::hybrid::HybridDesktopMenuHost {
   void set_target_surface(NveSurfaceToken token) noexcept;
   void attach_window(uint64_t window_id, QWidget* window, QMenuBar* menu_bar = nullptr);
   void detach_window(uint64_t window_id);
+  /// Invalidates event sink and closes active popups, bars, and trays cleanly on Qt main thread.
+  void shutdown() noexcept;
 
   // `HybridDesktopMenuHost` overrides.
   nve::hybrid::DesktopMenuCapabilities capabilities(NveSurfaceToken surface) override;
@@ -40,6 +45,7 @@ class QtDesktopMenuHost final : public nve::hybrid::HybridDesktopMenuHost {
   [[nodiscard]] QMenuBar* app_menu_bar() const noexcept;
   [[nodiscard]] QMenuBar* window_menu_bar(uint64_t window_id) const noexcept;
   [[nodiscard]] QAction* action_for_item(uint32_t item_id) const noexcept;
+  [[nodiscard]] size_t active_popup_count() const;
 
  private:
   struct Impl;

@@ -179,7 +179,8 @@ void test_end_to_end_apple_desktop_menu() {
   CHECK(raw_caps.has_native_context_menu);
   CHECK(raw_caps.has_system_tray);
 
-  // 2. Install real AppKit NSMenu with submenu, action, checkbox, radio group, separator, predefined.
+  // 2. Install real AppKit NSMenu with submenu, action, checkbox, radio group, separator, predefined,
+  //    plus modifierless shortcuts (`F5` / `Escape`) verifying AppKit's default Command mask is cleared.
   std::vector<MenuItemSpec> items;
   items.push_back(MenuItemSpec{1u, 0u, MenuItemKind::Submenu, PredefinedMenuRole::None, "File", "", true, false, 0u});
   items.push_back(MenuItemSpec{10u, 1u, MenuItemKind::Action, PredefinedMenuRole::None, "New Task", "CmdOrCtrl+N", true, false, 0u});
@@ -188,6 +189,8 @@ void test_end_to_end_apple_desktop_menu() {
   items.push_back(MenuItemSpec{13u, 1u, MenuItemKind::Radio, PredefinedMenuRole::None, "Dark", "", true, false, 1u});
   items.push_back(MenuItemSpec{14u, 1u, MenuItemKind::Separator, PredefinedMenuRole::None, "", "", true, false, 0u});
   items.push_back(MenuItemSpec{15u, 1u, MenuItemKind::Predefined, PredefinedMenuRole::Quit, "", "", true, false, 0u});
+  items.push_back(MenuItemSpec{16u, 1u, MenuItemKind::Action, PredefinedMenuRole::None, "Reload", "F5", true, false, 0u});
+  items.push_back(MenuItemSpec{17u, 1u, MenuItemKind::Action, PredefinedMenuRole::None, "Cancel", "Escape", true, false, 0u});
 
   const auto items_wire = encode_items(items);
   CHECK(ops->set_app_menu(ops->host_ctx, surface, items_wire.data(), items_wire.size()) == NVE_MOD_OK);
@@ -198,11 +201,15 @@ void test_end_to_end_apple_desktop_menu() {
   CHECK(host.item_checked(12u));
   CHECK(!host.item_checked(13u));
 
-  // Verify real AppKit NSMenuItem shortcut binding (`Cmd+N`).
+  // Verify real AppKit NSMenuItem shortcut binding (`Cmd+N`) and modifierless `F5`/`Escape` (mask == 0).
   NSMenuItem* newTaskItem = (__bridge NSMenuItem*)host.item_handle(10u);
   CHECK(newTaskItem != nil);
   CHECK([newTaskItem.keyEquivalent isEqualToString:@"n"]);
   CHECK((newTaskItem.keyEquivalentModifierMask & NSEventModifierFlagCommand) != 0);
+  CHECK(!host.item_key_equivalent(16u).empty());
+  CHECK(host.item_modifier_mask(16u) == 0ull);
+  CHECK(!host.item_key_equivalent(17u).empty());
+  CHECK(host.item_modifier_mask(17u) == 0ull);
 
   // 3. O(1) incremental updateItem mutates live NSMenuItem in place.
   MenuItemPatch patch{};
@@ -279,11 +286,31 @@ void test_end_to_end_apple_desktop_menu() {
   CHECK(host.tray_item_handle(7u) == nullptr);
   CHECK(ops->remove_tray_icon(ops->host_ctx, surface, 7u) == NVE_MOD_NOT_FOUND);
 
-  // 7. Adversarial inputs fail closed with NVE_MOD_INVALID_ARG without mutating the live menu.
+  // 6b. 36x36 Retina tray icon clamps proportionally to 18x18 pt with non-premultiplied alpha.
+  TrayIconSpec retina_tray{};
+  retina_tray.trayId = 9u;
+  retina_tray.tooltip = "Retina Tray";
+  retina_tray.iconWidth = 36u;
+  retina_tray.iconHeight = 36u;
+  retina_tray.iconRgba.assign(36u * 36u * 4u, 0xFFu);
+  retina_tray.isTemplate = true;
+  const auto retina_wire = encode_tray(retina_tray);
+  CHECK(ops->set_tray_icon(ops->host_ctx, surface, retina_wire.data(), retina_wire.size()) == NVE_MOD_OK);
+  {
+    NSStatusItem* si = (__bridge NSStatusItem*)host.tray_item_handle(9u);
+    CHECK(si != nil && si.button != nil && si.button.image != nil);
+    CHECK(std::fabs(si.button.image.size.width - 18.0) < 0.05);
+    CHECK(std::fabs(si.button.image.size.height - 18.0) < 0.05);
+  }
+  CHECK(ops->remove_tray_icon(ops->host_ctx, surface, 9u) == NVE_MOD_OK);
+
+  // 7. Adversarial inputs (zero id, orphan parent, embedded NUL, RGBA mismatch, NaN) fail closed.
   const auto bad_zero_wire = encode_items({MenuItemSpec{0u, 0u, MenuItemKind::Action, PredefinedMenuRole::None, "Zero", "", true, false, 0u}});
   CHECK(ops->set_app_menu(ops->host_ctx, surface, bad_zero_wire.data(), bad_zero_wire.size()) == NVE_MOD_INVALID_ARG);
   const auto bad_orphan_wire = encode_items({MenuItemSpec{1u, 99u, MenuItemKind::Action, PredefinedMenuRole::None, "Orphan", "", true, false, 0u}});
   CHECK(ops->set_app_menu(ops->host_ctx, surface, bad_orphan_wire.data(), bad_orphan_wire.size()) == NVE_MOD_INVALID_ARG);
+  const auto bad_nul_wire = encode_items({MenuItemSpec{1u, 0u, MenuItemKind::Action, PredefinedMenuRole::None, std::string("A\0B", 3u), "", true, false, 0u}});
+  CHECK(ops->set_app_menu(ops->host_ctx, surface, bad_nul_wire.data(), bad_nul_wire.size()) == NVE_MOD_INVALID_ARG);
 
   TrayIconSpec bad_tray{};
   bad_tray.trayId = 8u;
@@ -303,11 +330,25 @@ void test_end_to_end_apple_desktop_menu() {
   // Existing menu survived all rejected adversarial calls intact.
   CHECK(host.item_title(10u) == "Create Task");
 
-  // 8. Clean teardown: detach app before unregistering host ops.
-  CHECK(session.attach_app_interface(nullptr) == NVE_RUNTIME_OK);
+  // 7b. Repeated setAppMenu replacement cycles + queued context menu invalidated on shutdown (ASan UAF guard).
+  for (int i = 0; i < 3; ++i) {
+    CHECK(ops->set_app_menu(ops->host_ctx, surface, items_wire.data(), items_wire.size()) == NVE_MOD_OK);
+  }
+  ContextMenuRequest queued_ctx{};
+  queued_ctx.requestId = 900u;
+  queued_ctx.windowId = 42u;
+  queued_ctx.x = 16.0f;
+  queued_ctx.y = 16.0f;
+  queued_ctx.items = {MenuItemSpec{1u, 0u, MenuItemKind::Predefined, PredefinedMenuRole::Copy, "", "", true, false, 0u}};
+  const auto queued_ctx_wire = encode_ctx(queued_ctx);
+  CHECK(ops->show_context_menu(ops->host_ctx, surface, queued_ctx_wire.data(), queued_ctx_wire.size()) == NVE_MOD_OK);
+
+  // 8. Natural reverse-order teardown WITHOUT manual `attach_app_interface(nullptr)`:
+  //    destroy session first so leases drop, then unregister & shutdown host before main queue drains!
+  host.shutdown();
+  session_opt.reset();
   reg.unregister();
-  CHECK(session.get_host_ops(NVE_MOD_DESKTOP_MENU_SERVICE_ID, NVE_MOD_DESKTOP_MENU_SCHEMA_HASH,
-                             sizeof(NveModDesktopMenuHostOps)) == nullptr);
+  [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
 }
 
 }  // namespace

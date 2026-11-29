@@ -14,11 +14,6 @@ set(NVE_RNW_LIBS "" CACHE STRING "Libraries to link when NVE_WITH_RNW_FABRIC=ON"
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveHostStack.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveOsModules.cmake")
 
-if(NOT TARGET nve::desktop_menu_win)
-  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/desktop-menu/cxx"
-                   "${CMAKE_CURRENT_BINARY_DIR}/modules/desktop_menu_cxx")
-endif()
-
 if(MSVC)
   set(_nve_win_warnings /W4 /Zc:__cplusplus /utf-8 /permissive-)
 else()
@@ -139,7 +134,7 @@ if(WIN32)
 endif()
 target_include_directories(nve_windows_shell_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(nve_windows_shell_lib PRIVATE ${_nve_win_warnings})
-target_link_libraries(nve_windows_shell_lib PUBLIC nve::host_cxx nve::runtime nve::canvas_cxx nve::desktop_menu_win)
+target_link_libraries(nve_windows_shell_lib PUBLIC nve::host_cxx nve::runtime nve::canvas_cxx)
 nve_link_windows_os_modules(nve_windows_shell_lib)
 
 # react-native-windows Fabric component: an optional layer ON TOP of the host (the host never
@@ -204,7 +199,7 @@ if(NOT NVE_RUNTIME_NO_DEFAULT_FEATURES)  # the runtime pairs (`wire` feature): l
   target_compile_definitions(nve_windows_shell_test PRIVATE NVE_RUNTIME_TEST_HAS_WIRE=1)
 endif()
 add_test(NAME windows_shell_test COMMAND nve_windows_shell_test)
-nve_host_sanitize(nve_windows_shell_lib nve_desktop_menu_win nve_windows_shell_test)
+nve_host_sanitize(nve_windows_shell_lib nve_windows_shell_test)
 if(TARGET nve_windows_shell)
   nve_host_sanitize(nve_windows_shell)
 endif()

@@ -240,6 +240,8 @@ final class MockRuntime: @unchecked Sendable {
     var failCallbackClearWith: Int32?
     var onDispatchEvents: (([NveSwiftUI.NveEvent]) -> Void)?
     var resourcePayloadCalls = 0
+    var registeredInterfaces: [UInt32] = []
+    var unregisteredInterfaces: [UInt32] = []
 
     private var pinned: [UnsafeMutableRawPointer] = []
     private var view = NveSceneView()
@@ -260,6 +262,7 @@ final class MockRuntime: @unchecked Sendable {
         intrinsicInvalidated = (nil, nil); intrinsicInvalidatedSetCount = 0; intrinsicInvalidatedClearCount = 0
         measureCalls = []; measureHandler = nil
         failCallbackClearWith = nil; onDispatchEvents = nil; resourcePayloadCalls = 0
+        registeredInterfaces = []; unregisteredInterfaces = []
     }
 
     fileprivate func pin<T>(_ values: [T]) -> UnsafePointer<T>? {
@@ -540,8 +543,14 @@ final class MockRuntime: @unchecked Sendable {
             m.publishedChannels.append((channelId, flags, bytes))
             return m.status()
         }
-        a.register_host_ops = { _, _, _, _ in Int32(NVE_MOD_OK.rawValue) }
-        a.unregister_host_ops = { _, _, _ in 1 }
+        a.register_host_ops = { ifaceId, _, _, _ in
+            MockRuntime.shared.registeredInterfaces.append(ifaceId)
+            return Int32(NVE_MOD_OK.rawValue)
+        }
+        a.unregister_host_ops = { ifaceId, _, _ in
+            MockRuntime.shared.unregisteredInterfaces.append(ifaceId)
+            return 1
+        }
         a.get_host_ops = { _, _, _ in nil }
         a.direct_async_done = { _, _, _, _, _ in }
         a.direct_event_emit = { _, _, _, _, _, _, _ in Int32(NVE_MOD_OK.rawValue) }

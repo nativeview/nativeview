@@ -12,10 +12,20 @@ use nve_desktop_menu::{
 use crate::state::{ActiveView, WorkspaceState};
 
 /// Top-level submenu IDs.
+pub const MENU_ROOT_APP: u32 = 5;
 pub const MENU_ROOT_FILE: u32 = 1;
 pub const MENU_ROOT_EDIT: u32 = 2;
 pub const MENU_ROOT_VIEW: u32 = 3;
 pub const MENU_ROOT_WINDOW: u32 = 4;
+
+/// macOS Application menu (slot 0) predefined role IDs.
+pub const MENU_APP_ABOUT: u32 = 50;
+pub const MENU_APP_SEP1: u32 = 51;
+pub const MENU_APP_HIDE: u32 = 52;
+pub const MENU_APP_HIDE_OTHERS: u32 = 53;
+pub const MENU_APP_SHOW_ALL: u32 = 54;
+pub const MENU_APP_SEP2: u32 = 55;
+pub const MENU_APP_QUIT: u32 = 56;
 
 /// File menu item IDs.
 pub const MENU_FILE_NEW_TASK: u32 = 10;
@@ -53,69 +63,123 @@ pub const MENU_CTX_TOGGLE_PALETTE: u32 = 102;
 pub const MENU_CTX_SEP: u32 = 103;
 pub const MENU_CTX_TOGGLE_STUDIO: u32 = 104;
 
-/// Builds the full flat parent-indexed Studio menu bar (`File`, `Edit`, `View`, `Window`).
-pub fn build_studio_menu(active_view: ActiveView, studio_panel_open: bool) -> Vec<MenuItemSpec> {
-    MenuBuilder::new()
-        .submenu(MENU_ROOT_FILE, "File", |m| {
-            m.action(MENU_FILE_NEW_TASK, "New Task", "CmdOrCtrl+N")
-                .action(MENU_FILE_TOGGLE_PALETTE, "Command Palette", "CmdOrCtrl+K")
-                .separator(MENU_FILE_SEP)
+/// Builds the full flat parent-indexed Studio menu bar.
+///
+/// When `include_app_menu` is `true` (macOS `has_app_menu_bar`), prepends the standard macOS
+/// slot-0 Application Menu (`Aether Studio` with `About`/`Hide`/`Hide Others`/`Show All`/`Quit`)
+/// ahead of `File`/`Edit`/`View`/`Window` so `NSApp.mainMenu` never turns `File` into the App menu.
+pub fn build_studio_menu(
+    active_view: ActiveView,
+    studio_panel_open: bool,
+    include_app_menu: bool,
+) -> Vec<MenuItemSpec> {
+    let mut b = MenuBuilder::new();
+    if include_app_menu {
+        b = b.submenu(MENU_ROOT_APP, "Aether Studio", |m| {
+            m.predefined(MENU_APP_ABOUT, PredefinedMenuRole::About)
+                .separator(MENU_APP_SEP1)
+                .predefined(MENU_APP_HIDE, PredefinedMenuRole::Hide)
+                .predefined(MENU_APP_HIDE_OTHERS, PredefinedMenuRole::HideOthers)
+                .predefined(MENU_APP_SHOW_ALL, PredefinedMenuRole::ShowAll)
+                .separator(MENU_APP_SEP2)
+                .predefined(MENU_APP_QUIT, PredefinedMenuRole::Quit)
+        });
+    }
+    b.submenu(MENU_ROOT_FILE, "File", |m| {
+        let m = m
+            .action(MENU_FILE_NEW_TASK, "New Task", "CmdOrCtrl+N")
+            .action(MENU_FILE_TOGGLE_PALETTE, "Command Palette", "CmdOrCtrl+K");
+        if include_app_menu {
+            m
+        } else {
+            m.separator(MENU_FILE_SEP)
                 .predefined(MENU_FILE_QUIT, PredefinedMenuRole::Quit)
-        })
-        .submenu(MENU_ROOT_EDIT, "Edit", |m| {
-            m.predefined(MENU_EDIT_UNDO, PredefinedMenuRole::Undo)
-                .predefined(MENU_EDIT_REDO, PredefinedMenuRole::Redo)
-                .separator(MENU_EDIT_SEP)
-                .predefined(MENU_EDIT_CUT, PredefinedMenuRole::Cut)
-                .predefined(MENU_EDIT_COPY, PredefinedMenuRole::Copy)
-                .predefined(MENU_EDIT_PASTE, PredefinedMenuRole::Paste)
-                .predefined(MENU_EDIT_SELECT_ALL, PredefinedMenuRole::SelectAll)
-        })
-        .submenu(MENU_ROOT_VIEW, "View", |m| {
-            m.radio(
-                MENU_VIEW_BOARD,
-                "Issue Board",
-                "CmdOrCtrl+1",
-                MENU_VIEW_RADIO_GROUP,
-                active_view == ActiveView::Board,
-            )
-            .radio(
-                MENU_VIEW_DOCS,
-                "Docs & Notes",
-                "CmdOrCtrl+2",
-                MENU_VIEW_RADIO_GROUP,
-                active_view == ActiveView::Docs,
-            )
-            .radio(
-                MENU_VIEW_WORKBENCH,
-                "Studio Workbench",
-                "CmdOrCtrl+3",
-                MENU_VIEW_RADIO_GROUP,
-                active_view == ActiveView::Workbench,
-            )
-            .radio(
-                MENU_VIEW_METRICS,
-                "Metrics",
-                "CmdOrCtrl+4",
-                MENU_VIEW_RADIO_GROUP,
-                active_view == ActiveView::Metrics,
-            )
-            .separator(MENU_VIEW_SEP)
-            .checkbox(
-                MENU_VIEW_TOGGLE_STUDIO,
-                "Show Studio Panel",
-                "CmdOrCtrl+Shift+S",
-                studio_panel_open,
-            )
-        })
-        .submenu(MENU_ROOT_WINDOW, "Window", |m| {
-            m.predefined(MENU_WINDOW_MINIMIZE, PredefinedMenuRole::Minimize)
-                .predefined(MENU_WINDOW_ZOOM, PredefinedMenuRole::Zoom)
-                .predefined(MENU_WINDOW_FULLSCREEN, PredefinedMenuRole::FullScreen)
-                .predefined(MENU_WINDOW_CLOSE, PredefinedMenuRole::CloseWindow)
-        })
-        .build_items()
-        .unwrap_or_default()
+        }
+    })
+    .submenu(MENU_ROOT_EDIT, "Edit", |m| {
+        m.predefined(MENU_EDIT_UNDO, PredefinedMenuRole::Undo)
+            .predefined(MENU_EDIT_REDO, PredefinedMenuRole::Redo)
+            .separator(MENU_EDIT_SEP)
+            .predefined(MENU_EDIT_CUT, PredefinedMenuRole::Cut)
+            .predefined(MENU_EDIT_COPY, PredefinedMenuRole::Copy)
+            .predefined(MENU_EDIT_PASTE, PredefinedMenuRole::Paste)
+            .predefined(MENU_EDIT_SELECT_ALL, PredefinedMenuRole::SelectAll)
+    })
+    .submenu(MENU_ROOT_VIEW, "View", |m| {
+        m.radio(
+            MENU_VIEW_BOARD,
+            "Issue Board",
+            "CmdOrCtrl+1",
+            MENU_VIEW_RADIO_GROUP,
+            active_view == ActiveView::Board,
+        )
+        .radio(
+            MENU_VIEW_DOCS,
+            "Docs & Notes",
+            "CmdOrCtrl+2",
+            MENU_VIEW_RADIO_GROUP,
+            active_view == ActiveView::Docs,
+        )
+        .radio(
+            MENU_VIEW_WORKBENCH,
+            "Studio Workbench",
+            "CmdOrCtrl+3",
+            MENU_VIEW_RADIO_GROUP,
+            active_view == ActiveView::Workbench,
+        )
+        .radio(
+            MENU_VIEW_METRICS,
+            "Metrics",
+            "CmdOrCtrl+4",
+            MENU_VIEW_RADIO_GROUP,
+            active_view == ActiveView::Metrics,
+        )
+        .separator(MENU_VIEW_SEP)
+        .checkbox(
+            MENU_VIEW_TOGGLE_STUDIO,
+            "Show Studio Panel",
+            "CmdOrCtrl+Shift+S",
+            studio_panel_open,
+        )
+    })
+    .submenu(MENU_ROOT_WINDOW, "Window", |m| {
+        m.predefined(MENU_WINDOW_MINIMIZE, PredefinedMenuRole::Minimize)
+            .predefined(MENU_WINDOW_ZOOM, PredefinedMenuRole::Zoom)
+            .predefined(MENU_WINDOW_FULLSCREEN, PredefinedMenuRole::FullScreen)
+            .predefined(MENU_WINDOW_CLOSE, PredefinedMenuRole::CloseWindow)
+    })
+    .build_items()
+    .unwrap_or_default()
+}
+
+/// Builds O(1) incremental [`MenuItemPatch`] updates keeping the 4 View radio items in sync.
+pub const fn studio_view_radio_patches(active_view: ActiveView) -> [MenuItemPatch; 4] {
+    [
+        MenuItemPatch {
+            item_id: MENU_VIEW_BOARD,
+            label: None,
+            enabled: None,
+            checked: Some(matches!(active_view, ActiveView::Board)),
+        },
+        MenuItemPatch {
+            item_id: MENU_VIEW_DOCS,
+            label: None,
+            enabled: None,
+            checked: Some(matches!(active_view, ActiveView::Docs)),
+        },
+        MenuItemPatch {
+            item_id: MENU_VIEW_WORKBENCH,
+            label: None,
+            enabled: None,
+            checked: Some(matches!(active_view, ActiveView::Workbench)),
+        },
+        MenuItemPatch {
+            item_id: MENU_VIEW_METRICS,
+            label: None,
+            enabled: None,
+            checked: Some(matches!(active_view, ActiveView::Metrics)),
+        },
+    ]
 }
 
 /// Builds a native right-click context menu for the Studio canvas/board area.
@@ -250,10 +314,14 @@ mod tests {
 
         let _ = module.bind_direct_host_sync(Some(env));
         assert!(module.desktop_menu_capabilities().has_app_menu_bar);
+        let app_items = mem.app_menu();
         assert!(
-            !mem.app_menu().is_empty(),
+            !app_items.is_empty(),
             "Studio must install its native desktop menu bar on bind_direct_host"
         );
+        // macOS `has_app_menu_bar` puts the App Menu ("Aether Studio") at slot 0 before File.
+        assert_eq!(app_items[0].id, MENU_ROOT_APP);
+        assert_eq!(app_items[0].label, "Aether Studio");
 
         // Emit a real binary wire `menu_action` for New Task.
         let mut payload = Vec::with_capacity(13);
@@ -288,7 +356,7 @@ mod tests {
             .expect("Studio Panel menu item exists");
         assert_eq!(synced_item.checked, toggled);
 
-        // Switch view to Docs via menu action.
+        // Switch view to Docs via menu action and verify radio items sync in native menu bar.
         payload.clear();
         payload.push(MenuEventSource::AppMenuBar as u8);
         payload.extend_from_slice(&0u64.to_le_bytes());
@@ -300,6 +368,37 @@ mod tests {
             &payload,
         ));
         assert_eq!(module.state_snapshot().current.active_view, ActiveView::Docs);
+        let docs_item = mem
+            .app_menu()
+            .into_iter()
+            .find(|i| i.id == MENU_VIEW_DOCS)
+            .expect("Docs menu item exists");
+        let board_item = mem
+            .app_menu()
+            .into_iter()
+            .find(|i| i.id == MENU_VIEW_BOARD)
+            .expect("Board menu item exists");
+        assert!(docs_item.checked && !board_item.checked);
+
+        // Two-way sync: mutating state via props (outside inbound menu actions) updates native menu bar.
+        let entries = [
+            nve_abi::NveMapEntry::new("view", nve_abi::NveValue::from_str("metrics")),
+            nve_abi::NveMapEntry::new("studioOpen", nve_abi::NveValue::bool(!toggled)),
+        ];
+        // SAFETY: `entries` outlives the `NvePropsRef` borrow passed to `set_props`.
+        assert!(module.set_props(unsafe { nve_abi::NvePropsRef::from_slice(&entries) }));
+        let metrics_item = mem
+            .app_menu()
+            .into_iter()
+            .find(|i| i.id == MENU_VIEW_METRICS)
+            .expect("Metrics menu item exists");
+        let panel_item = mem
+            .app_menu()
+            .into_iter()
+            .find(|i| i.id == MENU_VIEW_TOGGLE_STUDIO)
+            .expect("Panel menu item exists");
+        assert!(metrics_item.checked);
+        assert_eq!(panel_item.checked, !toggled);
     }
 
     #[test]

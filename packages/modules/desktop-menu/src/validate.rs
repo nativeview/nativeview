@@ -39,7 +39,10 @@ pub fn validate_menu_items(items: &[MenuItemSpec]) -> Result<(), NveModStatus> {
     // ruling out dangling parent IDs, forward references, and cycles in one pass.
     let mut seen: HashMap<u32, (u8, bool)> = HashMap::with_capacity(items.len());
     for item in items {
-        if item.id == 0 {
+        if item.id == 0
+            || item.label.as_bytes().contains(&0)
+            || item.accelerator.as_bytes().contains(&0)
+        {
             return Err(NveModStatus::InvalidArg);
         }
         let depth: u8 = if item.parent_id == 0 {
@@ -69,8 +72,13 @@ pub fn validate_menu_items(items: &[MenuItemSpec]) -> Result<(), NveModStatus> {
 
 /// Validates an incremental [`MenuItemPatch`].
 #[inline]
-pub const fn validate_menu_item_patch(patch: &MenuItemPatch) -> Result<(), NveModStatus> {
+pub fn validate_menu_item_patch(patch: &MenuItemPatch) -> Result<(), NveModStatus> {
     if patch.item_id == 0 {
+        return Err(NveModStatus::InvalidArg);
+    }
+    if let Some(ref label) = patch.label
+        && label.as_bytes().contains(&0)
+    {
         return Err(NveModStatus::InvalidArg);
     }
     Ok(())
@@ -86,7 +94,7 @@ pub fn validate_context_menu_request(req: &ContextMenuRequest) -> Result<(), Nve
 
 /// Validates a [`TrayIconSpec`] (non-zero tray id, checked RGBA dimensions <= 256x256, valid menu DAG).
 pub fn validate_tray_icon_spec(spec: &TrayIconSpec) -> Result<(), NveModStatus> {
-    if spec.tray_id == 0 {
+    if spec.tray_id == 0 || spec.tooltip.as_bytes().contains(&0) {
         return Err(NveModStatus::InvalidArg);
     }
     if spec.icon_rgba.is_empty() {

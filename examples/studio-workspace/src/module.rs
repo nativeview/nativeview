@@ -15,6 +15,7 @@ use nve_system_env::SystemEnvEvent;
 
 use crate::menu::{
     apply_studio_menu_action, build_studio_menu, studio_panel_checked_patch,
+    studio_view_radio_patches,
 };
 
 use crate::persist::{
@@ -39,6 +40,7 @@ pub struct StudioWorkspaceModule {
     persist_store: Option<WorkspaceStore>,
     persist_open_error: Option<String>,
     last_persisted_frame_count: u64,
+    last_synced_menu_state: Option<(ActiveView, bool)>,
 }
 
 impl StudioWorkspaceModule {
@@ -142,6 +144,7 @@ impl StudioWorkspaceModule {
             last_emitted_events: EventBatchBuf::new(),
             persist_store,
             persist_open_error,
+            last_synced_menu_state: None,
         }
     }
 
@@ -299,11 +302,43 @@ impl StudioWorkspaceModule {
             let changed = state.sync_system_env(&services);
             (changed, state.current.active_view, state.current.studio.panel_open)
         });
-        let items = build_studio_menu(active_view, panel_open);
-        let _ = self
+        let caps = self.host_services.desktop_menu_capabilities();
+        let items = build_studio_menu(active_view, panel_open, caps.has_app_menu_bar);
+        if self
             .host_services
-            .install_desktop_menu(u64::from(self.surface_id.raw()), items);
+            .install_desktop_menu(u64::from(self.surface_id.raw()), items)
+        {
+            self.last_synced_menu_state = Some((active_view, panel_open));
+        }
         env_changed
+    }
+
+    /// Two-way incremental sync: pushes O(1) checkbox & radio patches whenever Studio's active
+    /// view or inspector panel changes (from UI clicks, keyboard shortcuts, props, or menu actions).
+    fn sync_native_menu_state(&mut self) {
+        let caps = self.host_services.desktop_menu_capabilities();
+        if !(caps.has_app_menu_bar || caps.has_window_menu_bar) {
+            return;
+        }
+        let (active_view, panel_open) = {
+            let guard = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            (guard.current.active_view, guard.current.studio.panel_open)
+        };
+        let prev = self.last_synced_menu_state;
+        if prev == Some((active_view, panel_open)) {
+            return;
+        }
+        if prev.is_none_or(|(_, p)| p != panel_open) {
+            let _ = self
+                .host_services
+                .update_desktop_menu_item(studio_panel_checked_patch(panel_open));
+        }
+        if prev.is_none_or(|(v, _)| v != active_view) {
+            for patch in studio_view_radio_patches(active_view) {
+                let _ = self.host_services.update_desktop_menu_item(patch);
+            }
+        }
+        self.last_synced_menu_state = Some((active_view, panel_open));
     }
 
     /// Restores workspace state from binary [`WorkspaceState`] snapshot bytes; returns `false` if corrupt or
@@ -380,6 +415,7 @@ impl NveApp for StudioWorkspaceModule {
         }
         let handled_ui = self.surface.dispatch_events(events);
         if handled_host_event || handled_ui {
+            self.sync_native_menu_state();
             self.persist_if_dirty();
         }
         handled_host_event || handled_ui
@@ -445,6 +481,7 @@ impl NveApp for StudioWorkspaceModule {
         };
         let changed = self.update_state(|state| apply_prop_updates(state, upd));
         if changed {
+            self.sync_native_menu_state();
             self.persist_if_dirty();
         }
         changed
@@ -527,14 +564,9 @@ impl NveApp for StudioWorkspaceModule {
             .host_services
             .dispatch_direct_event(service_id, event_id, flags, payload);
         if let Some(DesktopMenuEvent::MenuAction { item_id, .. }) = report.desktop_menu_event {
-            let (mutated, panel_open) = self.update_state(|state| {
-                let changed = apply_studio_menu_action(state, item_id);
-                (changed, state.current.studio.panel_open)
-            });
+            let mutated = self.update_state(|state| apply_studio_menu_action(state, item_id));
             if mutated {
-                let _ = self
-                    .host_services
-                    .update_desktop_menu_item(studio_panel_checked_patch(panel_open));
+                self.sync_native_menu_state();
                 self.persist_if_dirty();
             }
             return mutated;

@@ -12,11 +12,6 @@ pkg_check_modules(GTK4 REQUIRED IMPORTED_TARGET gtk4)
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveHostStack.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveOsModules.cmake")
 
-if(NOT TARGET nve::desktop_menu_gtk)
-  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/desktop-menu/cxx"
-                   "${CMAKE_CURRENT_BINARY_DIR}/modules/desktop_menu_cxx")
-endif()
-
 set(_nve_gtk_warnings -Wall -Wextra -Werror)
 
 add_library(nve_gtk_shell_lib STATIC
@@ -34,7 +29,7 @@ nve_link_gtk_os_modules(nve_gtk_shell_lib)
 
 add_executable(nve_gtk_shell main.cpp)
 target_compile_options(nve_gtk_shell PRIVATE ${_nve_gtk_warnings})
-target_link_libraries(nve_gtk_shell PRIVATE nve_gtk_shell_lib nve::desktop_menu_gtk)
+target_link_libraries(nve_gtk_shell PRIVATE nve_gtk_shell_lib)
 
 enable_testing()
 
@@ -52,6 +47,6 @@ add_executable(nve_gtk_shell_test
 target_compile_options(nve_gtk_shell_test PRIVATE ${_nve_gtk_warnings})
 nve_use_app_module_fixtures(nve_gtk_shell_test nve_gtk_fixture)
 nve_use_direct_os_app_fixture(nve_gtk_shell_test nve_gtk_fixture)
-target_link_libraries(nve_gtk_shell_test PRIVATE nve_gtk_shell_lib nve::desktop_menu_gtk nve::host_test_support)
+target_link_libraries(nve_gtk_shell_test PRIVATE nve_gtk_shell_lib nve::host_test_support)
 add_test(NAME gtk_shell_test COMMAND nve_gtk_shell_test)
-nve_host_sanitize(nve_gtk_shell_lib nve_desktop_menu_gtk nve_gtk_shell nve_gtk_shell_test)
+nve_host_sanitize(nve_gtk_shell_lib nve_gtk_shell nve_gtk_shell_test)

@@ -156,6 +156,7 @@ int run_window(Options& o) {
       return 1;
     }
     direct_modules.set_owner_hwnd(window.hwnd());
+    window.attach_desktop_menu(&direct_modules.desktop_menu());
     direct_modules.system_env().notify_theme_changed(false);
     window.set_on_setting_change([&direct_modules](std::string_view param) {
       direct_modules.system_env().on_setting_change(param);
@@ -175,11 +176,13 @@ int run_window(Options& o) {
     g_main_window.store(window.hwnd());
     (void)::SetConsoleCtrlHandler(&on_console_ctrl, TRUE);
     window.show(SW_SHOWDEFAULT);
-    status = nve::win::NveWinHostWindow::run_message_loop();
+    status = nve::win::NveWinHostWindow::run_message_loop(&direct_modules.desktop_menu());
     g_main_window.store(nullptr);
     (void)::SetConsoleCtrlHandler(&on_console_ctrl, FALSE);
+    window.attach_desktop_menu(nullptr);
     direct_modules.set_owner_hwnd(nullptr);
   }
+  direct_modules.desktop_menu().shutdown();
   direct_modules.unregister_all();
   return status;
 }
