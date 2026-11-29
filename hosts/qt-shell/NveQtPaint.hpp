@@ -6,6 +6,7 @@
 #include "NveQtText.hpp"
 
 #include <nve/canvas/canvas.hpp>
+#include <nve/svg/svg.hpp>
 #include <nve/host/core_resources.hpp>
 #include <nve/host/scene_nodes.hpp>
 
@@ -70,8 +71,29 @@ canvas::DrawListDecodeResult paint_draw_list(QPainter& p, const QRectF& bounds, 
 /// Rasterizes a draw list into a HiDPI premultiplied image (null when empty, invalid, or zero-sized).
 [[nodiscard]] QImage rasterize_draw_list(std::span<const uint8_t> bytes, QSizeF size, qreal dpr);
 
+/// Paints a flat `nve.res.svg_picture` into `bounds` with `QPainterPath`s (`fillPath` with
+/// `Qt::OddEvenFill` / `Qt::WindingFill`, round-capped `strokePath`), uniform `xMidYMid meet`,
+/// recolored by `tint`; malformed or undrawable pictures paint nothing (`false`).
+bool paint_svg(QPainter& p, const QRectF& bounds, std::span<const uint8_t> bytes, std::optional<uint32_t> tint);
+
+/// Capability-module tables a node's content can come from, bound once per sync.
+struct ModuleTables {
+  canvas::CanvasTable canvas;
+  svg::SvgTable svg;
+
+  void bind(const host::SceneReader& scene) {
+    canvas.bind(scene);
+    svg.bind(scene);
+  }
+  /// Resource a module row paints (draw list / picture): a republish under it re-runs `update`.
+  [[nodiscard]] uint32_t resource(uint32_t index) const noexcept {
+    if (canvas.has(index)) return canvas.at(index).draw_list;
+    return svg.has(index) ? svg.at(index).picture : 0u;
+  }
+};
+
 /// What a node paints between its background and its border.
-enum class NodeContent : uint8_t { None, Text, Image, Canvas };
+enum class NodeContent : uint8_t { None, Text, Image, Canvas, Svg };
 
 /// Everything one node paints inside its own box (outer shadows paint separately, below it).
 struct NodePaint {
@@ -85,6 +107,8 @@ struct NodePaint {
   QImage image;
   uint8_t fit = NVE_IMAGE_FIT_COVER;
   std::vector<uint8_t> draw_list;  // owned: painted after the scene is released
+  std::vector<uint8_t> svg_picture;  // owned `nve.res.svg_picture` bytes
+  std::optional<uint32_t> svg_tint;
   // Repaint cache (a widget repaints its unchanged node often: hover, expose, scrolling).
   mutable TextLayoutCache text_layout;
 

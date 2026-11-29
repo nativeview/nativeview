@@ -320,6 +320,7 @@ void test_live_kitchen_sink_if_configured() {
 void nve_test_qt_quick_input();
 void nve_test_qt_quick_top_layer();
 void nve_test_qt_quick_media_canvas_a11y();
+void nve_test_qt_quick_svg();
 
 /// Wrapper ownership and clip shape across orphaning, a dropped scene graph, and radius changes:
 /// a detached subtree keeps (owns) its wrappers and comes back intact; when the item leaves the
@@ -618,6 +619,7 @@ int main(int argc, char** argv) {
   nve_test_qt_quick_input();
   nve_test_qt_quick_top_layer();
   nve_test_qt_quick_media_canvas_a11y();
+  nve_test_qt_quick_svg();
   std::cout << "nve_qt_quick_test: ok\n";
   return 0;
 }

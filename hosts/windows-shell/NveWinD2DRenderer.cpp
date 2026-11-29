@@ -54,7 +54,9 @@ class Painter {
                            std::max(0.0f, radius - bw), true);
       // Content draws in the content box (inside border and padding), clipped to the box.
       const Rect content{r.x + n.content.x, r.y + n.content.y, n.content.width, n.content.height};
-      if (!n.image.empty() || (n.canvas && !n.draw_list.empty())) media(n, r, content, radius);
+      if (!n.image.empty() || (n.canvas && !n.draw_list.empty()) || (n.svg && !n.svg_picture.empty())) {
+        media(n, r, content, radius);
+      }
       if (n.kind == host::NodeKind::Text || n.kind == host::NodeKind::TextInput) text(n, content);
     }
     if (n.clips() && !r.empty()) {
@@ -164,6 +166,9 @@ class Painter {
     }
     if (n.canvas && !n.draw_list.empty()) {
       (void)render_draw_list_to_d2d(rt_, brush_, factory_, to_d2d(content), n.draw_list);
+    }
+    if (n.svg && !n.svg_picture.empty()) {
+      (void)render_svg_to_d2d(rt_, brush_, factory_, to_d2d(content), n.svg_picture, n.svg_tint);
     }
     pop_clip(clip, axis);
   }

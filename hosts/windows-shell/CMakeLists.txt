@@ -129,6 +129,7 @@ if(WIN32)
     NveWinHostWindowMessages.cpp
     NveWinTextInputs.cpp
     NveWinD2DRenderer.cpp
+    NveWinD2DSvg.cpp
     NveWinD2DMedia.cpp
     NveWinD2DShadow.cpp
   )
@@ -139,7 +140,7 @@ if(WIN32)
 endif()
 target_include_directories(nve_windows_shell_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(nve_windows_shell_lib PRIVATE ${_nve_win_warnings})
-target_link_libraries(nve_windows_shell_lib PUBLIC nve::host_cxx nve::runtime nve::canvas_cxx)
+target_link_libraries(nve_windows_shell_lib PUBLIC nve::host_cxx nve::runtime nve::canvas_cxx nve::svg_cxx)
 nve_link_windows_os_modules(nve_windows_shell_lib)
 
 # react-native-windows Fabric component: an optional layer ON TOP of the host (the host never
@@ -183,13 +184,14 @@ add_executable(nve_windows_shell_test
   tests/windows_shell_test.cpp
   tests/windows_shell_media_test.cpp
   tests/windows_shell_canvas_scroll_test.cpp
+  tests/windows_shell_svg_test.cpp
   tests/windows_shell_parity_test.cpp
   tests/windows_top_layer_test.cpp
   tests/windows_direct_modules_test.cpp
   tests/windows_desktop_menu_test.cpp
 )
 if(WIN32)
-  target_sources(nve_windows_shell_test PRIVATE tests/windows_shell_d2d_test.cpp)
+  target_sources(nve_windows_shell_test PRIVATE tests/windows_shell_d2d_test.cpp tests/windows_shell_d2d_svg_test.cpp)
   add_custom_command(TARGET nve_windows_shell_test POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
       "$<TARGET_FILE:nve_accessibility_windows>"
@@ -200,7 +202,7 @@ endif()
 target_compile_options(nve_windows_shell_test PRIVATE ${_nve_win_warnings})
 nve_use_app_module_fixtures(nve_windows_shell_test nve_win_fixture)
 nve_use_direct_os_app_fixture(nve_windows_shell_test nve_win_fixture)
-target_link_libraries(nve_windows_shell_test PRIVATE nve_windows_shell_lib nve::host_test_support)
+target_link_libraries(nve_windows_shell_test PRIVATE nve_windows_shell_lib nve::host_test_support nve::svg_cxx_fixture)
 if(NOT NVE_RUNTIME_NO_DEFAULT_FEATURES)  # the runtime pairs (`wire` feature): live loopback test
   target_compile_definitions(nve_windows_shell_test PRIVATE NVE_RUNTIME_TEST_HAS_WIRE=1)
 endif()

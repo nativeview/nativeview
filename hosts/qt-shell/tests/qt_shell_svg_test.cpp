@@ -1,0 +1,110 @@
+// Qt Widgets `nve.svg`: the shared cross-host fixture painted through `QPainterPath`s (fill rules,
+// true curves, round strokes, meet aspect, tint, hostile payloads) and live `nve.svg` nodes
+// (content kind, tint / republish redraws, no spurious redraws, detach).
+#include "NveQtWidgetInternal.hpp"
+#include "qt_test_helpers.hpp"
+
+#include <nve_svg_native_fixture.hpp>
+
+#include <vector>
+
+namespace {
+
+using namespace nve::qt;
+using namespace nve::qt::test;
+namespace fixture = nve::svg::fixture;
+namespace h = nve::host;
+
+fixture::Rgba8 rgba8(const QColor& c) {
+  return {static_cast<uint8_t>(c.red()), static_cast<uint8_t>(c.green()), static_cast<uint8_t>(c.blue()),
+          static_cast<uint8_t>(c.alpha())};
+}
+
+QImage paint(std::span<const uint8_t> bytes, int w, int hgt, std::optional<uint32_t> tint, bool* drawn = nullptr) {
+  QImage img(w, hgt, QImage::Format_ARGB32_Premultiplied);
+  img.fill(Qt::transparent);
+  QPainter p(&img);
+  const bool ok = paint_svg(p, QRectF(0, 0, w, hgt), bytes, tint);
+  if (drawn != nullptr) *drawn = ok;
+  return img;
+}
+
+void test_qpainter_fixture() {
+  const std::vector<uint8_t> bytes = fixture::picture_bytes();
+  bool drawn = false;
+  const QImage square = paint(bytes, 100, 100, std::nullopt, &drawn);
+  const auto at = [](const QImage& img) { return [&img](int x, int y) { return rgba8(img.pixelColor(x, y)); }; };
+  NVE_CHECK(drawn && fixture::check_pixels(at(square), 0, std::nullopt, "qpainter 100x100") == 0);
+  const QImage wide = paint(bytes, 200, 100, std::nullopt);
+  NVE_CHECK(fixture::check_pixels(at(wide), 50, std::nullopt, "qpainter 200x100") == 0);
+  NVE_CHECK(wide.pixelColor(20, 20).alpha() == 0 && wide.pixelColor(180, 20).alpha() == 0);
+  const fixture::Rgba8 tint{10u, 120u, 200u, 255u};
+  const QImage tinted = paint(bytes, 100, 100, fixture::pack_tint(tint));
+  NVE_CHECK(fixture::check_pixels(at(tinted), 0, tint, "qpainter tint") == 0);
+  const QImage doubled = paint(bytes, 200, 200, std::nullopt);
+  NVE_CHECK(doubled.pixelColor(50, 117) == QColor(0, 0, 255) && doubled.pixelColor(50, 127).alpha() == 0);
+
+  std::vector<uint8_t> unknown = bytes;
+  unknown[28] = 77u;
+  for (const std::vector<uint8_t>& bad :
+       {std::vector<uint8_t>{}, std::vector<uint8_t>(bytes.begin(), bytes.end() - 4), unknown}) {
+    bool ok = true;
+    const QImage img = paint(bad, 20, 20, std::nullopt, &ok);
+    NVE_CHECK(!ok && img.pixelColor(10, 10).alpha() == 0);
+  }
+}
+
+void test_svg_nodes() {
+  constexpr uint32_t kSvg = 2u;
+  const std::vector<uint8_t> bytes = fixture::picture_bytes();
+  ScriptedApp app;
+  h::Nve2Writer& w = app.w;
+  w.create(1u);
+  w.create(kSvg);
+  size_node(w, kSvg, 100.0f, 100.0f);
+  w.define_resource(5u, nve::svg::kSvgPictureKind, bytes);
+  w.set(kSvg, NVE_TABLE_SVG_DESC, NVE_TABLE_SVG_PICTURE, 5u);
+  const uint32_t kids[] = {kSvg};
+  w.set_children(1u, kids);
+
+  NveQtWidget widget;
+  QtHost& host = widget.host();
+  NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  auto* node = dynamic_cast<NveQtNodeWidget*>(widget.nativeWidgetForNodeId(kSvg));
+  NVE_CHECK(node != nullptr && node->content() == NodeContent::Svg && node->size() == QSize(100, 100));
+  NVE_CHECK(widget.canvasRedrawCountForNodeId(kSvg) == 1u);
+  const QImage img = render(node);
+  const auto at = [](const QImage& i) { return [&i](int x, int y) { return rgba8(i.pixelColor(x, y)); }; };
+  NVE_CHECK(fixture::check_pixels(at(img), 0, std::nullopt, "qt widget") == 0);
+
+  // Unrelated change: no redraw.
+  w.set(kSvg, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_PADDING_LEFT, h::length_points(0.0f));
+  flush(host);
+  NVE_CHECK(widget.canvasRedrawCountForNodeId(kSvg) == 1u);
+  // Tint: one redraw, painted in the tint.
+  const fixture::Rgba8 tint{200u, 30u, 90u, 255u};
+  w.set(kSvg, NVE_TABLE_SVG_DESC, NVE_TABLE_SVG_TINT, fixture::pack_tint(tint));
+  flush(host);
+  NVE_CHECK(widget.canvasRedrawCountForNodeId(kSvg) == 2u);
+  const QImage tinted = render(node);
+  NVE_CHECK(fixture::check_pixels(at(tinted), 0, tint, "qt widget tint") == 0);
+  // Same id republished with malformed bytes: one redraw, nothing painted.
+  std::vector<uint8_t> broken = bytes;
+  broken[28] = 99u;
+  w.define_resource(5u, nve::svg::kSvgPictureKind, broken);
+  flush(host);
+  NVE_CHECK(widget.canvasRedrawCountForNodeId(kSvg) == 3u);
+  NVE_CHECK(render(node).pixelColor(15, 15).alpha() == 0);
+  // Detaching the svg row turns the node back into a plain view.
+  w.detach(kSvg, NVE_TABLE_SVG_DESC);
+  flush(host);
+  auto* plain = dynamic_cast<NveQtNodeWidget*>(widget.nativeWidgetForNodeId(kSvg));
+  NVE_CHECK(plain != nullptr && plain->content() == NodeContent::None);
+}
+
+}  // namespace
+
+void nve_test_qt_svg() {
+  test_qpainter_fixture();
+  test_svg_nodes();
+}

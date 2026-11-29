@@ -26,7 +26,7 @@ struct GtkScrimSlot {
 };
 
 /// Widget family realized for a node; part of the `RetainedTree` tag, so a change recreates it.
-enum class WidgetKind : uint32_t { Fixed, Label, Picture, Entry, TextView, Scrolled, Canvas };
+enum class WidgetKind : uint32_t { Fixed, Label, Picture, Entry, TextView, Scrolled, Canvas, Svg };
 
 /// One retained GTK view: its widget plus every signal binding it owns (no side tables).
 struct GtkNodeView {
@@ -86,6 +86,10 @@ struct GtkNodeView {
   uint32_t image_src = 0u;
   uint32_t canvas_res = 0u;
   std::vector<uint8_t> draw_list;
+  // `nve.svg`: picture resource id, its flat bytes, and the tint they are painted with.
+  uint32_t svg_res = 0u;
+  std::vector<uint8_t> svg_picture;
+  std::optional<uint32_t> svg_tint;
   bool extents_dirty = false;  // queued in `NveGtkHost::dirty_scroll_extents_`
   uint64_t redraw_count = 0u;
 
@@ -106,7 +110,8 @@ struct MappedKey {
   uint32_t key_code = 0u;
 };
 
-[[nodiscard]] WidgetKind widget_kind(const host::NodeData& node, bool has_canvas) noexcept;
+/// `module_kind`: what a node's module row makes it (`Canvas`, `Svg`; `Fixed` when none).
+[[nodiscard]] WidgetKind widget_kind(const host::NodeData& node, WidgetKind module_kind) noexcept;
 /// Construct-only in GTK4: part of the view tag, so a role change recreates the widget.
 [[nodiscard]] GtkAccessibleRole accessible_role(const host::NodeData& node) noexcept;
 [[nodiscard]] GtkNodeSemantics node_semantics(const host::NodeData& node,

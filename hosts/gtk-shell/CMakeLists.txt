@@ -18,6 +18,7 @@ add_library(nve_gtk_shell_lib STATIC
   NveGtkHost.cpp
   NveGtkInput.cpp
   NveGtkMedia.cpp
+  NveGtkSvg.cpp
   NveGtkStyleA11y.cpp
   NveGtkReconciler.cpp
   NveGtkBindings.cpp
@@ -28,7 +29,7 @@ add_library(nve_gtk_shell_lib STATIC
 )
 target_include_directories(nve_gtk_shell_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(nve_gtk_shell_lib PRIVATE ${_nve_gtk_warnings})
-target_link_libraries(nve_gtk_shell_lib PUBLIC nve::host_cxx nve::runtime nve::canvas_cxx PkgConfig::GTK4)
+target_link_libraries(nve_gtk_shell_lib PUBLIC nve::host_cxx nve::runtime nve::canvas_cxx nve::svg_cxx PkgConfig::GTK4)
 nve_link_gtk_os_modules(nve_gtk_shell_lib)
 
 add_executable(nve_gtk_shell main.cpp)
@@ -43,6 +44,7 @@ add_executable(nve_gtk_shell_test
   tests/gtk_shell_a11y_media_test.cpp
   tests/gtk_shell_canvas_pair_test.cpp
   tests/gtk_shadow_test.cpp
+  tests/gtk_shell_svg_test.cpp
   tests/gtk_shell_input_parity_test.cpp
   tests/gtk_top_layer_test.cpp
   tests/gtk_shell_reconcile_test.cpp
@@ -53,6 +55,6 @@ add_executable(nve_gtk_shell_test
 target_compile_options(nve_gtk_shell_test PRIVATE ${_nve_gtk_warnings})
 nve_use_app_module_fixtures(nve_gtk_shell_test nve_gtk_fixture)
 nve_use_direct_os_app_fixture(nve_gtk_shell_test nve_gtk_fixture)
-target_link_libraries(nve_gtk_shell_test PRIVATE nve_gtk_shell_lib nve::host_test_support)
+target_link_libraries(nve_gtk_shell_test PRIVATE nve_gtk_shell_lib nve::host_test_support nve::svg_cxx_fixture)
 add_test(NAME gtk_shell_test COMMAND nve_gtk_shell_test)
 nve_host_sanitize(nve_gtk_shell_lib nve_gtk_shell nve_gtk_shell_test)

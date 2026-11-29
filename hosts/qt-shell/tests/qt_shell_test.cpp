@@ -538,6 +538,7 @@ void nve_test_qt_widget_top_layer();
 void nve_test_qt_shadows();
 void nve_test_qt_a11y_and_media();
 void nve_test_qt_canvas_and_pair();
+void nve_test_qt_svg();
 void nve_test_qt_window_manager();
 void nve_test_qt_desktop_menu();
 
@@ -630,6 +631,7 @@ int main(int argc, char** argv) {
   nve_test_qt_shadows();
   nve_test_qt_a11y_and_media();
   nve_test_qt_canvas_and_pair();
+  nve_test_qt_svg();
   nve_test_qt_window_manager();
   nve_test_qt_direct_modules();
   nve_test_qt_desktop_menu();

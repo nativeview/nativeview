@@ -27,6 +27,7 @@ struct SceneGraphStats {
   uint64_t textRasterizations = 0u;
   uint64_t imageRasterizations = 0u;
   uint64_t canvasRasterizations = 0u;
+  uint64_t svgRasterizations = 0u;
   uint64_t boxRasterizations = 0u;  // boxes without content (rounded / border / shadows)
   uint64_t solidRectNodes = 0u;     // plain backgrounds drawn without a texture
   uint64_t texturesReused = 0u;     // dirty nodes whose painted texture was still valid

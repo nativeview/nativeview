@@ -491,7 +491,7 @@ BoxVisual QtHost::resolve_visual(const host::NodeData& node, AppliedResources& a
 }
 
 std::optional<NodeContent> QtHost::resolve_content(NodePaint& paint, AppliedResources& ids, const host::NodeData& node,
-                                                   const canvas::CanvasTable& canvas) {
+                                                   const ModuleTables& modules) {
   const auto become = [&paint](NodeContent kind) {
     if (kind != NodeContent::Text) {
       paint.text.clear();
@@ -499,10 +499,27 @@ std::optional<NodeContent> QtHost::resolve_content(NodePaint& paint, AppliedReso
     }
     if (kind != NodeContent::Image) paint.image = QImage();
     if (kind != NodeContent::Canvas) paint.draw_list.clear();
+    if (kind != NodeContent::Svg) {
+      paint.svg_picture.clear();
+      paint.svg_tint.reset();
+    }
     paint.content = kind;
   };
-  if (canvas.has(node.index)) {
-    const uint32_t id = canvas.at(node.index).draw_list;
+  if (modules.svg.has(node.index) && !modules.canvas.has(node.index)) {
+    const svg::SvgData row = modules.svg.at(node.index);
+    const bool same_tint = paint.content == NodeContent::Svg && paint.svg_tint == row.tint;
+    if (same_tint && resource_unchanged(row.picture, ids.svg_picture)) return std::nullopt;
+    ids.svg_picture = row.picture;
+    const std::span<const uint8_t> bytes = scene_resource(row.picture, svg::kSvgPictureKind);
+    if (same_tint && std::ranges::equal(bytes, paint.svg_picture)) return std::nullopt;
+    become(NodeContent::Svg);
+    paint.svg_picture.assign(bytes.begin(), bytes.end());
+    paint.svg_tint = row.tint;
+    return NodeContent::Svg;
+  }
+  ids.svg_picture = 0u;
+  if (modules.canvas.has(node.index)) {
+    const uint32_t id = modules.canvas.at(node.index).draw_list;
     if (paint.content == NodeContent::Canvas && resource_unchanged(id, ids.draw_list)) return std::nullopt;
     ids.draw_list = id;
     // A new id (or redefined bytes) may still carry the shown draw list: redraw only on new bytes.

@@ -29,6 +29,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Native `nve.svg` on Every Host
+
+- **Rule**: every renderer draws `nve.svg` with its platform's native vector API, never a hand-written rasterizer [INV:svg-native-every-host]. Before, SVG nodes were silently dropped on apple-common, swiftui-kit, android-shell, compose-kit, flutter-plugin, gtk-shell, qt-shell, and windows-shell.
+- **Codec (`packages/core/codec`, `packages/core/codegen`)**: `FlatOpStreamDesc::header` adds typed one-word header fields after `op_count`, validated by every generated reader and delivered once via `onHeader` / `on_header` (C++, Swift, Java, Dart, TS).
+- **Wire (`packages/modules/svg`)**: `nve.res.svg_picture` is now the flat-op stream `SVG_PICTURE_CODEC_DESC` (header `content_hash` + `viewBox`; `MoveTo/LineTo/QuadTo/CubicTo/Close` + `PaintPath{flags, fill, stroke, stroke_width}`); `content_hash` is XXH64 over every word after it from one body emitter; dangling commands rejected; `MAX_SVG_OPS = 2^20`. `view_box_transform` / `effective_colors` are single free functions mirrored by each host driver.
+- **Drivers & hosts**: C++ `nve::svg_cxx` (`SvgTable`, `draw_picture`) for CoreGraphics (`NveAppleSvgView`), cairo (`NveGtkSvg.cpp`), Qt Widgets + Quick (`NveQtSvg.cpp`, `NodeContent::Svg`, `ModuleTables`), Direct2D (`NveWinD2DSvg.cpp`); Java `dev.nve.host.SvgPicture` for Android (`NveSvgView`) and Compose (`NveSvgPainter`); Swift `NveSvgPictureRenderer`; Dart `NveSvgPicturePainter` / `NveSvgTablePainter`. Redraws only on new bytes or tint; dirty-resource rebinds; canvas rows keep precedence. Web canvas rounded rects use native `roundRect()`.
+- **Verification**: shared fixture `packages/modules/svg/tests/fixtures/native_paint.{svgpic,expect}` (pinned to the Rust encoder) checked pixel-by-pixel at 100x100, 200x100 and tinted on macOS CG + AppKit, SwiftUI, Robolectric Android + Compose, Flutter, cairo, QPainter + Qt Quick, plus hostile payloads; C++ driver call-stream and transform-parity suite; arch-invariant guard `svg_native_invariants.rs`. Direct2D pixels compile and run only on Windows (not run in this landing; the portable Windows visual-tree suite passes). Commits `e34aeffc` + the GTK/Qt/Direct2D follow-up.
+
+---
+
 ## Semantic Slice Final Review: Golden Bless Repair, BorderRing Raster Tests
 
 - **Golden bless (`golden/reference.rs`)**: the reference is decoded only to compare; in bless mode an undecodable (corrupt / truncated) reference counts as a difference and is rewritten instead of failing at decode. The bless-unchanged test blesses a different-but-within-tolerance render (`rgb(38,99,235)` over the blue reference) and asserts the PNG bytes are unchanged (no mtime dependence), plus a corrupt-reference compare-fails / bless-repairs case.
@@ -51,6 +61,8 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - `NveOverlayItem` grows to 32 B: `anchor_node_id: NodeId` at offset 28 is the live node `OverlayState` resolved from `Overlay::anchor_id` (`ResolvedOverlay::anchor`, `NodeId::NULL` / `0` when unanchored or unresolved), so foreign hosts apply the light-dismiss anchor exclusion without resolving `DebugId` strings. `NVE_RUNTIME_ABI_VERSION = 11`. `OverlayState::anchored_nodes` now tracks every resolved anchor (also one without a visual rect yet), so an anchor that becomes visible re-resolves its overlay.
 - All five `SceneReader`s (C++, Swift, Java, Dart, TS) reject a non-zero anchor that is dead, stale or out of range and expose it.
 - **Verification**: `nve-runtime` `overlay_publish` (anchored popover publishes its anchor, unanchored modal `0`), `nve-abi` layout asserts + `schema_derive`, `nve-layout`; host suites C++ 50/50, Java, TS, Dart, Swift with dead / stale / out-of-range anchor rejection cases; `codegen abi --check`; `cargo check --workspace --all-targets`.
+
+---
 
 ## Native Box-Shadow Blur in the Qt and Windows Hosts
 

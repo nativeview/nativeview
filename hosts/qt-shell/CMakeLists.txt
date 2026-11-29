@@ -37,6 +37,7 @@ endif()
 
 add_library(nve_qt_shell_lib STATIC
   NveQtDrawList.cpp
+  NveQtSvg.cpp
   NveQtHost.cpp
   NveQtImageCache.cpp
   NveQtPaint.cpp
@@ -53,7 +54,7 @@ add_library(nve_qt_shell_lib STATIC
 )
 target_include_directories(nve_qt_shell_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(nve_qt_shell_lib PRIVATE ${_nve_qt_warnings})
-target_link_libraries(nve_qt_shell_lib PUBLIC nve::host_cxx nve::runtime nve::canvas_cxx Qt6::Widgets Qt6::Svg)
+target_link_libraries(nve_qt_shell_lib PUBLIC nve::host_cxx nve::runtime nve::canvas_cxx nve::svg_cxx Qt6::Widgets Qt6::Svg)
 nve_link_qt_os_modules(nve_qt_shell_lib)
 
 add_executable(nve_qt_shell main.cpp)
@@ -71,6 +72,7 @@ add_executable(nve_qt_shell_test
   tests/qt_shadow_test.cpp
   tests/qt_shell_a11y_media_test.cpp
   tests/qt_shell_canvas_pair_test.cpp
+  tests/qt_shell_svg_test.cpp
   tests/qt_window_manager_test.cpp
   tests/qt_direct_modules_test.cpp
   tests/qt_desktop_menu_test.cpp
@@ -78,7 +80,7 @@ add_executable(nve_qt_shell_test
 target_compile_options(nve_qt_shell_test PRIVATE ${_nve_qt_warnings})
 nve_use_app_module_fixtures(nve_qt_shell_test nve_qt_fixture)
 nve_use_direct_os_app_fixture(nve_qt_shell_test nve_qt_fixture)
-target_link_libraries(nve_qt_shell_test PRIVATE nve_qt_shell_lib nve::host_test_support)
+target_link_libraries(nve_qt_shell_test PRIVATE nve_qt_shell_lib nve::host_test_support nve::svg_cxx_fixture)
 add_test(NAME qt_shell_test COMMAND nve_qt_shell_test)
 set_tests_properties(qt_shell_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -112,10 +114,11 @@ if(TARGET Qt6::Quick AND TARGET Qt6::Qml)
     tests/qt_quick_input_test.cpp
     tests/qt_quick_top_layer_test.cpp
     tests/qt_quick_media_canvas_test.cpp
+    tests/qt_quick_svg_test.cpp
   )
   target_compile_options(nve_qt_quick_test PRIVATE ${_nve_qt_warnings})
   nve_use_app_module_fixtures(nve_qt_quick_test nve_qt_fixture)
-  target_link_libraries(nve_qt_quick_test PRIVATE nve_qt_quick_lib nve::host_test_support)
+  target_link_libraries(nve_qt_quick_test PRIVATE nve_qt_quick_lib nve::host_test_support nve::svg_cxx_fixture)
   add_test(NAME qt_quick_test COMMAND nve_qt_quick_test)
   set_tests_properties(qt_quick_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 

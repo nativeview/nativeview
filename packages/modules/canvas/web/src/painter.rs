@@ -151,23 +151,22 @@ mod dom {
             if color.a == 0 {
                 return;
             }
-            let x = f64::from(x);
-            let y = f64::from(y);
-            let rw = f64::from(w);
-            let rh = f64::from(h);
-            let r = f64::from(radius);
+            // Native `roundRect()`: circular corners, radii scaled down to fit (CSS rule). It only
+            // throws for negative radii, which the validated draw list never carries.
             self.ctx2d.begin_path();
-            self.ctx2d.move_to(x + r, y);
-            self.ctx2d.line_to(x + rw - r, y);
-            self.ctx2d.quadratic_curve_to(x + rw, y, x + rw, y + r);
-            self.ctx2d.line_to(x + rw, y + rh - r);
-            self.ctx2d
-                .quadratic_curve_to(x + rw, y + rh, x + rw - r, y + rh);
-            self.ctx2d.line_to(x + r, y + rh);
-            self.ctx2d.quadratic_curve_to(x, y + rh, x, y + rh - r);
-            self.ctx2d.line_to(x, y + r);
-            self.ctx2d.quadratic_curve_to(x, y, x + r, y);
-            self.ctx2d.close_path();
+            if self
+                .ctx2d
+                .round_rect_with_f64(
+                    f64::from(x),
+                    f64::from(y),
+                    f64::from(w),
+                    f64::from(h),
+                    f64::from(radius),
+                )
+                .is_err()
+            {
+                return;
+            }
             let mut css = CssColorBuf::new();
             self.ctx2d.set_fill_style_str(css.format(color));
             self.ctx2d.fill();

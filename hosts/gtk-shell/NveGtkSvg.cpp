@@ -1,0 +1,71 @@
+// `nve.svg` on GTK: flat `nve.res.svg_picture` replayed onto cairo paths (`cairo_curve_to`, with
+// quadratics raised to exact cubics; `cairo_set_fill_rule` for even-odd / winding).
+#include "NveGtkHost.hpp"
+
+#include <cmath>
+
+namespace nve::gtk {
+
+namespace {
+
+void set_color(cairo_t* cr, svg::SvgColor c) noexcept {
+  cairo_set_source_rgba(cr, c.r / 255.0, c.g / 255.0, c.b / 255.0, c.a / 255.0);
+}
+
+/// `nve::svg::draw_picture` backend: one cairo path per shape in `viewBox` space under the CTM.
+struct CairoPathBackend {
+  cairo_t* cr;
+
+  void transform(const svg::Transform& t) noexcept {
+    cairo_translate(cr, t.tx, t.ty);
+    cairo_scale(cr, t.scale, t.scale);
+  }
+  void move_to(float x, float y) noexcept { cairo_move_to(cr, x, y); }
+  void line_to(float x, float y) noexcept { cairo_line_to(cr, x, y); }
+  void quad_to(float cx, float cy, float x, float y) noexcept {
+    // Degree elevation: a quadratic (p0, c, p) is exactly the cubic (p0, p0 + 2/3 (c - p0), p + 2/3 (c - p)).
+    double x0 = 0.0, y0 = 0.0;
+    cairo_get_current_point(cr, &x0, &y0);
+    cairo_curve_to(cr, x0 + 2.0 / 3.0 * (cx - x0), y0 + 2.0 / 3.0 * (cy - y0), x + 2.0 / 3.0 * (cx - x),
+                   y + 2.0 / 3.0 * (cy - y), x, y);
+  }
+  void cubic_to(float c1x, float c1y, float c2x, float c2y, float x, float y) noexcept {
+    cairo_curve_to(cr, c1x, c1y, c2x, c2y, x, y);
+  }
+  void close() noexcept { cairo_close_path(cr); }
+  void paint(const svg::Paint& p) noexcept {
+    if (p.fill) {
+      cairo_set_fill_rule(cr, p.even_odd ? CAIRO_FILL_RULE_EVEN_ODD : CAIRO_FILL_RULE_WINDING);
+      set_color(cr, *p.fill);
+      cairo_fill_preserve(cr);
+    }
+    if (p.stroke) {
+      set_color(cr, *p.stroke);
+      cairo_set_line_width(cr, p.stroke_width);
+      cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+      cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+      cairo_stroke_preserve(cr);
+    }
+    reset();
+  }
+  void reset() noexcept { cairo_new_path(cr); }
+};
+
+}  // namespace
+
+bool render_svg_to_cairo(cairo_t* cr, double width, double height, std::span<const uint8_t> bytes,
+                         std::optional<uint32_t> tint) noexcept {
+  if (cr == nullptr || !std::isfinite(width) || !std::isfinite(height)) return false;
+  cairo_save(cr);
+  cairo_new_path(cr);
+  cairo_set_antialias(cr, CAIRO_ANTIALIAS_DEFAULT);
+  cairo_rectangle(cr, 0.0, 0.0, std::max(0.0, width), std::max(0.0, height));
+  cairo_clip(cr);
+  CairoPathBackend backend{cr};
+  const bool drawn =
+      svg::draw_picture(bytes, static_cast<float>(width), static_cast<float>(height), tint, backend);
+  cairo_restore(cr);
+  return drawn;
+}
+
+}  // namespace nve::gtk

@@ -42,6 +42,7 @@ struct AppliedResources {
   uint32_t image_src = 0u;
   std::optional<uint32_t> image_tint;
   uint32_t draw_list = 0u;
+  uint32_t svg_picture = 0u;
   uint32_t box_shadows = 0u;
 };
 
@@ -158,11 +159,11 @@ class QtHost {
   /// In `sync_views`: whether a view may keep what it decoded from resource `applied` now that
   /// its node reads `id` (same id, incremental sync, bytes not redefined this frame).
   [[nodiscard]] bool resource_unchanged(uint32_t id, uint32_t applied) const noexcept;
-  /// Resolves `node`'s content into `paint` (in `sync_views`): a `nve.canvas` draw list (redrawn
-  /// on new bytes), a decoded (content-keyed cache, tinted) image, or leaf text; the content kind
-  /// repainted, `nullopt` when unchanged.
+  /// Resolves `node`'s content into `paint` (in `sync_views`): a `nve.canvas` draw list or an
+  /// `nve.svg` picture (redrawn on new bytes / tint), a decoded (content-keyed cache, tinted)
+  /// image, or leaf text; the content kind repainted, `nullopt` when unchanged.
   std::optional<NodeContent> resolve_content(NodePaint& paint, AppliedResources& applied, const host::NodeData& node,
-                                             const canvas::CanvasTable& canvas);
+                                             const ModuleTables& modules);
   /// `node`'s box visuals; box shadows are re-decoded only when their resource changed (else
   /// taken from `previous`).
   [[nodiscard]] BoxVisual resolve_visual(const host::NodeData& node, AppliedResources& applied,

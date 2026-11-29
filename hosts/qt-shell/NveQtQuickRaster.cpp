@@ -76,6 +76,7 @@ void NveQtQuickItem::Impl::rasterize(QuickNodeView& v, qreal dpr) {
     case NodeContent::Text: ++stats_.textRasterizations; break;
     case NodeContent::Image: ++stats_.imageRasterizations; break;
     case NodeContent::Canvas: ++stats_.canvasRasterizations; break;
+    case NodeContent::Svg: ++stats_.svgRasterizations; break;
     case NodeContent::None: v.is_input ? ++stats_.textRasterizations : ++stats_.boxRasterizations; break;
   }
 }

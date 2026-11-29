@@ -6,6 +6,7 @@
 #pragma once
 
 #include <nve/canvas/canvas.hpp>
+#include <nve/svg/svg.hpp>
 #include <nve/host/core_resources.hpp>
 #include <nve/host/retained_tree.hpp>
 #include <nve/host/runtime_session.hpp>
@@ -124,6 +125,7 @@ struct WinNodeVisual {
   uint32_t parent = 0u;  // packed `NodeId` (the root's id for top-level nodes)
   host::NodeKind kind = host::NodeKind::View;
   bool canvas = false;
+  bool svg = false;  // `nve.svg` (only without an `nve.canvas` row)
   Rect local;    // relative to the parent's (unscrolled) origin
   Rect content;  // content box (inside border and padding), relative to `local`'s origin: text,
                  // images and canvases draw here
@@ -139,7 +141,10 @@ struct WinNodeVisual {
   WinImageSource image;
   uint8_t image_fit = NVE_IMAGE_FIT_COVER;
   std::vector<uint8_t> draw_list;  // flat `u32`-word `nve.res.draw_list`
-  uint64_t redraw_count = 0u;
+  uint32_t svg_res = 0u;
+  std::vector<uint8_t> svg_picture;  // flat `nve.res.svg_picture`
+  std::optional<uint32_t> svg_tint;
+  uint64_t redraw_count = 0u;  // canvas / svg repaints
   WinTextInput input;
   host::ScrollData scroll;
   host::InteractionData interaction;
@@ -301,8 +306,11 @@ class NveWinVisualTree {
     void destroy(uint32_t id, Handle& view);
     void set_children(const host::NodeGeometry& parent, Handle* parent_view, std::span<Handle* const> kids);
     void set_top_layers(std::span<const host::TopLayerEntry<Handle>> entries);
-    /// Canvas draw list: a republish under the same id re-runs `update`.
-    uint32_t module_resource(const host::NodeData& node) const { return tree->canvas_.at(node.index).draw_list; }
+    /// Canvas draw list / svg picture: a republish under the same id re-runs `update`.
+    uint32_t module_resource(const host::NodeData& node) const {
+      if (tree->canvas_.has(node.index)) return tree->canvas_.at(node.index).draw_list;
+      return tree->svg_.has(node.index) ? tree->svg_.at(node.index).picture : 0u;
+    }
   };
 
  private:
@@ -342,6 +350,7 @@ class NveWinVisualTree {
 
   host::SceneTables tables_;
   canvas::CanvasTable canvas_;
+  svg::SvgTable svg_;
   host::RetainedTree<Adapter> tree_;
   Adapter adapter_{this};
   const host::RuntimeSceneGuard* scene_ = nullptr;  // set during `sync`

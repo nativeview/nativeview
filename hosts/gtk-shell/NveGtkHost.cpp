@@ -276,6 +276,7 @@ void NveGtkHost::sync_views() {
     auto guard = session_->runtime().acquire_scene();
     if (guard) {
       canvas_.bind(guard->reader());
+      svg_.bind(guard->reader());
       scene_ = &*guard;
       (void)tree_.sync(guard->reader(), tables_, adapter_);
       focus_restore = modal_focus_.update(tree_.top_layer(), focused_node_id_);

@@ -147,6 +147,12 @@ void paint_node(QPainter& p, const QRectF& box, const NodePaint& n) {
       (void)paint_draw_list(p, content, n.draw_list);
       p.restore();
       break;
+    case NodeContent::Svg:
+      p.save();
+      p.setClipPath(rounded_path(box, n.visual.radius), Qt::IntersectClip);
+      (void)paint_svg(p, content, n.svg_picture, n.svg_tint);
+      p.restore();
+      break;
     case NodeContent::None: break;
   }
   paint_box_border(p, box, n.visual);

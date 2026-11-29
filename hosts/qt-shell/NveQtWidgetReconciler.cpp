@@ -452,9 +452,9 @@ void NveQtWidget::Impl::update_visual(QtNodeView& v, const host::NodeData& node)
 }
 
 void NveQtWidget::Impl::update_content(QtNodeView& v, const host::NodeData& node) {
-  const std::optional<NodeContent> repainted = resolve_content(v.frame->edit_paint(), v.applied, node, canvas_);
+  const std::optional<NodeContent> repainted = resolve_content(v.frame->edit_paint(), v.applied, node, modules_);
   if (!repainted) return;
-  if (*repainted == NodeContent::Canvas) ++v.redraw_count;
+  if (*repainted == NodeContent::Canvas || *repainted == NodeContent::Svg) ++v.redraw_count;
   v.frame->update();
 }
 

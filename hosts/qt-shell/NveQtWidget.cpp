@@ -96,7 +96,7 @@ void NveQtWidget::Impl::on_frame0_booted() {
 }
 
 size_t NveQtWidget::Impl::sync_views(const host::RuntimeSceneGuard& scene) {
-  canvas_.bind(scene.reader());
+  modules_.bind(scene.reader());
   const uint32_t focused_before = focused_node();  // before hiding a closed overlay moves Qt focus
   const size_t touched = tree_.sync(scene.reader(), tables_, adapter_);
   focus_restore_ = modal_focus_.update(tree_.top_layer(), focused_before);

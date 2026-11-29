@@ -349,12 +349,14 @@ void test_damage_follows_reparented_subtree() {
 
 void nve_test_win_media_and_input();
 void nve_test_win_canvas_scroll_and_windows();
+void nve_test_win_svg();
 void nve_test_win_keyboard_ime_and_frame0();
 void nve_test_win_top_layer();
 void nve_test_win_direct_modules();
 void nve_test_win_desktop_menu();
 #if defined(_WIN32)
 void nve_test_win_direct2d();
+void nve_test_win_direct2d_svg();
 #endif
 
 int main() {
@@ -365,12 +367,14 @@ int main() {
   test_damage_follows_reparented_subtree();
   nve_test_win_media_and_input();
   nve_test_win_canvas_scroll_and_windows();
+  nve_test_win_svg();
   nve_test_win_keyboard_ime_and_frame0();
   nve_test_win_top_layer();
   nve_test_win_direct_modules();
   nve_test_win_desktop_menu();
 #if defined(_WIN32)
   nve_test_win_direct2d();
+  nve_test_win_direct2d_svg();
 #endif
   std::cout << "nve_windows_shell_test: ok\n";
   return 0;

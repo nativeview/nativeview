@@ -84,6 +84,11 @@ void on_canvas_draw(GtkDrawingArea*, cairo_t* cr, int width, int height, gpointe
   (void)render_draw_list_to_cairo(cr, static_cast<double>(width), static_cast<double>(height), v->draw_list);
 }
 
+void on_svg_draw(GtkDrawingArea*, cairo_t* cr, int width, int height, gpointer data) {
+  const auto* v = static_cast<const GtkNodeView*>(data);
+  (void)render_svg_to_cairo(cr, static_cast<double>(width), static_cast<double>(height), v->svg_picture, v->svg_tint);
+}
+
 
 GtkWidget* new_widget(WidgetKind kind, GtkAccessibleRole role) {
   switch (kind) {
@@ -106,7 +111,8 @@ GtkWidget* new_widget(WidgetKind kind, GtkAccessibleRole role) {
       return w;
     }
     case WidgetKind::Scrolled: return GTK_WIDGET(g_object_new(GTK_TYPE_SCROLLED_WINDOW, "accessible-role", role, nullptr));
-    case WidgetKind::Canvas: return GTK_WIDGET(g_object_new(GTK_TYPE_DRAWING_AREA, "accessible-role", role, nullptr));
+    case WidgetKind::Canvas:
+    case WidgetKind::Svg: return GTK_WIDGET(g_object_new(GTK_TYPE_DRAWING_AREA, "accessible-role", role, nullptr));
     case WidgetKind::Fixed: break;
   }
   return GTK_WIDGET(g_object_new(GTK_TYPE_FIXED, "accessible-role", role, nullptr));
@@ -125,7 +131,7 @@ float GtkNodeView::content_height() const noexcept {
 // --- Adapter ---------------------------------------------------------------------------------
 
 uint32_t NveGtkHost::Adapter::tag(const host::NodeData& node) const {
-  const WidgetKind kind = gtk_internal::widget_kind(node, host->canvas_.has(node.index));
+  const WidgetKind kind = gtk_internal::widget_kind(node, host->module_kind(node.index));
   return static_cast<uint32_t>(kind) | (static_cast<uint32_t>(gtk_internal::accessible_role(node)) << 8u);
 }
 
@@ -133,7 +139,7 @@ GtkNodeView* NveGtkHost::Adapter::create(const host::NodeData& node) {
   auto* v = new GtkNodeView();
   v->host = host;
   v->id = node.id;
-  v->kind = gtk_internal::widget_kind(node, host->canvas_.has(node.index));
+  v->kind = gtk_internal::widget_kind(node, host->module_kind(node.index));
   v->widget = new_widget(v->kind, gtk_internal::accessible_role(node));
   g_object_ref_sink(v->widget);
   g_object_set_data(G_OBJECT(v->widget), kViewKey, v);
@@ -173,6 +179,9 @@ GtkNodeView* NveGtkHost::Adapter::create(const host::NodeData& node) {
     }
     case WidgetKind::Canvas:
       gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(v->widget), &on_canvas_draw, v, nullptr);
+      break;
+    case WidgetKind::Svg:
+      gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(v->widget), &on_svg_draw, v, nullptr);
       break;
     case WidgetKind::Label:
     case WidgetKind::Picture: break;
@@ -227,6 +236,7 @@ void NveGtkHost::Adapter::update(GtkNodeView*& v, const host::NodeData& node) {
     }
     case WidgetKind::Picture: host->update_image(*v, node); break;
     case WidgetKind::Canvas: host->update_canvas(*v, node.index); break;
+    case WidgetKind::Svg: host->update_svg(*v, node.index); break;
     case WidgetKind::Entry:
     case WidgetKind::TextView: host->update_text_input(*v, node); break;
     case WidgetKind::Scrolled: host->update_scroll(*v, node); break;
@@ -290,7 +300,7 @@ void NveGtkHost::Adapter::destroy(uint32_t id, GtkNodeView*& v) {
                                                    : G_OBJECT(gtk_text_view_get_buffer(GTK_TEXT_VIEW(v->widget)));
     g_signal_handler_disconnect(source, v->changed_handler);
     if (v->activate_handler != 0u) g_signal_handler_disconnect(v->widget, v->activate_handler);
-  } else if (v->kind == WidgetKind::Canvas) {
+  } else if (v->kind == WidgetKind::Canvas || v->kind == WidgetKind::Svg) {
     gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(v->widget), nullptr, nullptr, nullptr);
   }
   if (v->focus != nullptr) {

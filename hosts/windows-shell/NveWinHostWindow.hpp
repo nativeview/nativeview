@@ -131,6 +131,13 @@ canvas::DrawListDecodeResult render_draw_list_to_d2d(ID2D1RenderTarget* rt, ID2D
                                                      ID2D1Factory* factory, const D2D1_RECT_F& bounds,
                                                      std::span<const uint8_t> bytes) noexcept;
 
+/// Paints a flat `nve.res.svg_picture` into `bounds` (uniform `xMidYMid meet`, recolored by
+/// `tint`) as one `ID2D1PathGeometry` per shape (`SetFillMode` alternate / winding,
+/// `AddQuadraticBezier` / `AddBezier`) with `FillGeometry` / round-capped `DrawGeometry`.
+/// Malformed or undrawable pictures (or a null `factory`) paint nothing (`false`).
+bool render_svg_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1Factory* factory,
+                       const D2D1_RECT_F& bounds, std::span<const uint8_t> bytes, std::optional<uint32_t> tint) noexcept;
+
 /// Paints `tree` (one `BeginDraw` / `EndDraw`) onto any render target: the window's
 /// `ID2D1HwndRenderTarget` or an offscreen `ID2D1DCRenderTarget`. `factory` created `rt`; `cache`
 /// belongs to `rt`. With `dirty` (DIPs), only that area is cleared and repainted.

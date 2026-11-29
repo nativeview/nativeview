@@ -4,6 +4,7 @@
 #include <gtk/gtk.h>
 
 #include <nve/canvas/canvas.hpp>
+#include <nve/svg/svg.hpp>
 #include <nve/host/core_resources.hpp>
 #include <nve/host/host_session.hpp>
 #include <nve/host/retained_tree.hpp>
@@ -25,6 +26,7 @@ namespace nve::gtk {
 
 struct GtkNodeView;
 struct GtkScrimSlot;
+enum class WidgetKind : uint32_t;
 
 /// Accessibility & text-input semantics applied to one node's widget (from `nve.accessibility`,
 /// `nve.text_input`, `nve.interaction`, and the node kind).
@@ -114,6 +116,11 @@ class GtkTextureLruCache {
 canvas::DrawListDecodeResult render_draw_list_to_cairo(cairo_t* cr, double width, double height,
                                                        std::span<const uint8_t> bytes) noexcept;
 
+/// Paints a flat `nve.res.svg_picture` into `width x height` of `cr` with cairo paths (uniform
+/// `xMidYMid meet`, recolored by `tint`); malformed or undrawable pictures paint nothing (`false`).
+bool render_svg_to_cairo(cairo_t* cr, double width, double height, std::span<const uint8_t> bytes,
+                         std::optional<uint32_t> tint) noexcept;
+
 struct GtkHostConfig {
   uint32_t surface_id = 1u;
   float width = 640.0f;
@@ -124,8 +131,8 @@ struct GtkHostConfig {
 /// Native GTK4 host: one `libnve_runtime` surface (`HostSession`) mirrored into retained GTK
 /// widgets by `RetainedTree` (O(changed) per frame). View → `GtkFixed`, Text → `GtkLabel`,
 /// Image → `GtkPicture` (LRU `GdkTexture`s), TextInput → `GtkEntry` / `GtkTextView`,
-/// Scroll → `GtkScrolledWindow`, Link → `GtkFixed` (link role, opens `href`), `nve.canvas` →
-/// `GtkDrawingArea` (cairo flat draw list). Scoped CSS for visuals and inherited typography, GTK
+/// Scroll → `GtkScrolledWindow`, Link → `GtkFixed` (link role, opens `href`), `nve.canvas` /
+/// `nve.svg` → `GtkDrawingArea` (cairo flat draw list / cairo paths). Scoped CSS for visuals and inherited typography, GTK
 /// accessible roles/properties/states, Pango text measurement fed to layout, press / text /
 /// submit / focus / scroll events, live resize, and hot-reload / paired / app-state lifecycles.
 class NveGtkHost {
@@ -241,6 +248,10 @@ class NveGtkHost {
   [[nodiscard]] uint64_t reconcile_move_count() const noexcept { return reconcile_move_count_; }
   [[nodiscard]] const GtkTextureLruCache& texture_cache() const noexcept { return textures_; }
   [[nodiscard]] std::span<const uint8_t> canvas_draw_list_for_node_id(uint32_t node_id) const noexcept;
+  /// Picture bytes and tint an `nve.svg` drawing area paints (empty when none).
+  [[nodiscard]] std::pair<std::span<const uint8_t>, std::optional<uint32_t>> svg_for_node_id(
+      uint32_t node_id) const noexcept;
+  /// Redraws scheduled for an `nve.canvas` / `nve.svg` drawing area (new bytes or tint).
   [[nodiscard]] uint64_t canvas_redraw_count_for_node_id(uint32_t node_id) const noexcept;
   [[nodiscard]] const std::string& active_css() const noexcept { return active_css_; }
   [[nodiscard]] host::HostSession& session() noexcept { return *session_; }
@@ -257,8 +268,11 @@ class NveGtkHost {
     void destroy(uint32_t id, Handle& view);
     void set_children(const host::NodeGeometry& parent, Handle* parent_view, std::span<Handle* const> kids);
     void set_top_layers(std::span<const host::TopLayerEntry<Handle>> entries);
-    /// Canvas draw list: a republish under the same id re-runs `update`.
-    uint32_t module_resource(const host::NodeData& node) const { return host->canvas_.at(node.index).draw_list; }
+    /// Canvas draw list / svg picture: a republish under the same id re-runs `update`.
+    uint32_t module_resource(const host::NodeData& node) const {
+      if (host->canvas_.has(node.index)) return host->canvas_.at(node.index).draw_list;
+      return host->svg_.has(node.index) ? host->svg_.at(node.index).picture : 0u;
+    }
   };
 
  private:
@@ -280,6 +294,9 @@ class NveGtkHost {
   void apply_css(GtkNodeView& view, const host::NodeData& node);
   void update_image(GtkNodeView& view, const host::NodeData& node);
   void update_canvas(GtkNodeView& view, uint32_t index);
+  void update_svg(GtkNodeView& view, uint32_t index);
+  /// The widget kind `index`'s module row makes (`Canvas`, `Svg`; `Fixed` when none).
+  [[nodiscard]] WidgetKind module_kind(uint32_t index) const noexcept;
   /// Position, size, and canvas content size from `node`'s geometry; marks the enclosing scroll
   /// view's extents dirty.
   void apply_geometry(GtkNodeView& view, const host::NodeGeometry& node);
@@ -354,6 +371,7 @@ class NveGtkHost {
   std::unique_ptr<host::HostSession> session_;
   host::SceneTables tables_;
   canvas::CanvasTable canvas_;
+  svg::SvgTable svg_;
   const host::RuntimeSceneGuard* scene_ = nullptr;  // set during `sync_views`
   host::RetainedTree<Adapter> tree_;
   Adapter adapter_{this};

@@ -10,6 +10,11 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
   - **Android emulator / Compose instrumentation CI**: add real emulator / Compose instrumentation runs in CI (JNI/Robolectric/Compose JVM suites already run in `check-all.sh`).
   - Dart / TS wasm32 `SceneReader`s read the row-index layout in tests only: wire them to a wasm32 `libnve_runtime` publisher once one exists (the browser shell lays out in the DOM and publishes no scene).
 
+- [ ] **`nve.svg` native follow-ups ([INV:svg-native-every-host] landed)**
+  - `mirror_directional`: native hosts receive no resolved per-node layout direction (`Layout.direction` is inherited and unresolved in the scene ABI); publish the resolved direction, then mirror pictures under RTL in the shared drivers (Web mirrors via CSS `[dir=rtl]`, Skia mirrors unconditionally).
+  - Run the Direct2D `nve.svg` pixel suite (`windows_shell_d2d_svg_test.cpp`) live on Windows (`samuel-pc`).
+  - Generate the Dart module-table mirror (`nve.canvas`, `nve.svg` field specs are hand-written in `flutter-plugin/lib/src/scene_painter.dart`).
+
 - [ ] **One Apple image cache for SwiftUI and UIKit/AppKit hosts (Slice 1B follow-up)**
   - `hosts/swiftui-kit` (`NveImageCache.swift`) and `hosts/apple-common` (`AppleImageCache`) still implement the same bucket/LRU/generation/failure/parking algorithm twice (policy constants are already generated from `nve_abi::image`); every review round re-finds drift between them. The design is not the blocker: one core returning `CGImage` + natural size serves both (`NSImage`/`UIImage` wrap `CGImage`), and the retained-mode callback protocol is a superset of the immediate-mode revision wake. The only blocker is packaging: SwiftPM rejects sources outside the package root, and Swift C++ interop would be viral to every importer. Path: move the core into a package both SwiftPM and CMake build, expose it through a small `extern "C"` API (opaque handle, `CGImageRef` + size out-params, C callback + context), and delete the Swift copy.
 

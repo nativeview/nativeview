@@ -118,6 +118,7 @@ std::optional<ImagePlacement> place_image(uint8_t fit, const Rect& dst, float iw
 size_t NveWinVisualTree::sync(const host::RuntimeSceneGuard& scene) {
   scene_ = &scene;
   canvas_.bind(scene.reader());
+  svg_.bind(scene.reader());
   const size_t n = tree_.sync(scene.reader(), tables_, adapter_);
   apply_scroll_offsets(scene.reader());
   scene_ = nullptr;
@@ -325,7 +326,8 @@ std::pair<float, float> NveWinVisualTree::content_size(const WinNodeVisual& node
 // --- RetainedTree adapter --------------------------------------------------------------------
 
 uint32_t NveWinVisualTree::Adapter::tag(const host::NodeData& node) const {
-  return static_cast<uint32_t>(node.kind) | (tree->canvas_.has(node.index) ? 0x100u : 0u);
+  return static_cast<uint32_t>(node.kind) | (tree->canvas_.has(node.index) ? 0x100u : 0u) |
+         (tree->svg_.has(node.index) ? 0x200u : 0u);
 }
 
 NveWinVisualTree::Adapter::Handle NveWinVisualTree::Adapter::create(const host::NodeData& node) {
@@ -333,6 +335,7 @@ NveWinVisualTree::Adapter::Handle NveWinVisualTree::Adapter::create(const host::
   v->id = node.id;
   v->kind = node.kind;
   v->canvas = tree->canvas_.has(node.index);
+  v->svg = !v->canvas && tree->svg_.has(node.index);
   if (v->kind == host::NodeKind::TextInput) tree->text_inputs_.push_back(node.id);
   ++tree->created_;
   return v;
@@ -398,6 +401,19 @@ void NveWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& nod
     if (!v.synced || !std::ranges::equal(bytes, v.draw_list)) {
       v.draw_list.assign(bytes.begin(), bytes.end());
       ++v.redraw_count;
+    }
+  }
+  if (v.svg) {
+    const svg::SvgData row = tree->svg_.at(node.index);
+    const bool retint = v.svg_tint != row.tint;
+    v.svg_tint = row.tint;
+    if (tree->reread(v, v.svg_res, row.picture) || retint) {
+      v.svg_res = row.picture;
+      const std::span<const uint8_t> bytes = tree->resource(row.picture, svg::kSvgPictureKind);
+      if (!v.synced || retint || !std::ranges::equal(bytes, v.svg_picture)) {
+        v.svg_picture.assign(bytes.begin(), bytes.end());
+        ++v.redraw_count;
+      }
     }
   }
   if (v.kind == host::NodeKind::TextInput) {

@@ -138,8 +138,8 @@ class NveQtQuickItem::Impl final : public QtHost {
     void destroy(uint32_t id, Handle& view);
     void set_children(const host::NodeGeometry& parent, Handle* parent_view, std::span<Handle* const> kids);
     void set_top_layers(std::span<const host::TopLayerEntry<Handle>> entries);
-    /// Canvas draw list: a republish under the same id re-runs `update`.
-    uint32_t module_resource(const host::NodeData& node) const { return host->canvas_.at(node.index).draw_list; }
+    /// Canvas draw list / svg picture: a republish under the same id re-runs `update`.
+    uint32_t module_resource(const host::NodeData& node) const { return host->modules_.resource(node.index); }
   };
 
   [[nodiscard]] QuickNodeView* find(uint32_t id) noexcept;
@@ -199,7 +199,7 @@ class NveQtQuickItem::Impl final : public QtHost {
   NveQtQuickItem* owner_;
   QString dylib_path_;
   host::SceneTables tables_;
-  canvas::CanvasTable canvas_;
+  ModuleTables modules_;
   host::RetainedTree<Adapter> tree_;
   Adapter adapter_{this};
   /// A mounted open overlay (paint order, bottom -> top): its record and ABI item.

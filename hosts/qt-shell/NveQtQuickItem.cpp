@@ -148,7 +148,7 @@ void NveQtQuickItem::Impl::clear_views() {
 }
 
 size_t NveQtQuickItem::Impl::sync_views(const host::RuntimeSceneGuard& scene) {
-  canvas_.bind(scene.reader());
+  modules_.bind(scene.reader());
   const uint32_t focused_before = focused_;  // destroy / set_top_layers may clear it
   const size_t touched = tree_.sync(scene.reader(), tables_, adapter_) + tree_.moved();
   focus_restore_ = modal_focus_.update(tree_.top_layer(), focused_before);
@@ -319,9 +319,9 @@ void NveQtQuickItem::Impl::update_record(QuickNodeView& v, const host::NodeData&
     v.paint.clip_rounded = overflow_clips;
     repaint = true;
   }
-  if (const std::optional<NodeContent> repainted = resolve_content(v.paint, v.applied, node, canvas_)) {
+  if (const std::optional<NodeContent> repainted = resolve_content(v.paint, v.applied, node, modules_)) {
     repaint = true;
-    if (*repainted == NodeContent::Canvas) ++v.canvas_redraws;
+    if (*repainted == NodeContent::Canvas || *repainted == NodeContent::Svg) ++v.canvas_redraws;
   }
 
   v.scrollable = node.scrollable();

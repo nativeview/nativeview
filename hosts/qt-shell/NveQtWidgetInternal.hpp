@@ -220,7 +220,7 @@ struct QtNodeView {
   uint32_t max_length = 0u;
 
   AppliedResources applied;
-  uint64_t redraw_count = 0u;  // canvas repaints
+  uint64_t redraw_count = 0u;  // canvas / svg repaints
 };
 
 class NveQtWidget::Impl final : public QtHost {
@@ -241,8 +241,8 @@ class NveQtWidget::Impl final : public QtHost {
     void destroy(uint32_t id, Handle& view);
     void set_children(const host::NodeGeometry& parent, Handle* parent_view, std::span<Handle* const> kids);
     void set_top_layers(std::span<const host::TopLayerEntry<Handle>> entries);
-    /// Canvas draw list: a republish under the same id re-runs `update`.
-    uint32_t module_resource(const host::NodeData& node) const { return host->canvas_.at(node.index).draw_list; }
+    /// Canvas draw list / svg picture: a republish under the same id re-runs `update`.
+    uint32_t module_resource(const host::NodeData& node) const { return host->modules_.resource(node.index); }
   };
 
   [[nodiscard]] QtNodeView* find(uint32_t id) noexcept;
@@ -286,7 +286,7 @@ class NveQtWidget::Impl final : public QtHost {
   host::ModalFocusRestore modal_focus_;
   uint32_t focus_restore_ = 0u;  // opener to refocus after this sync
   host::SceneTables tables_;
-  canvas::CanvasTable canvas_;
+  ModuleTables modules_;
   host::RetainedTree<Adapter> tree_;
   Adapter adapter_{this};
   /// Scroll views whose content extent (or programmatic target) may have changed this sync:
