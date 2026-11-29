@@ -4,6 +4,7 @@
 //! keyframe pre-warm & atomic refresh.
 
 pub mod a11y;
+mod a11y_geometry;
 pub mod clipboard;
 mod drag;
 mod drag_os;
