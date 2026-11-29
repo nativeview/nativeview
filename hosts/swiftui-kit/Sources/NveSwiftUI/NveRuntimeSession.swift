@@ -434,6 +434,16 @@ public final class NveRuntimeSession {
         api.pointee.get_host_ops(interfaceId, schemaHash, expectedSize)
     }
 
+    /// Function pointer registering `NveMod<Name>HostOps` tables in `libnve_runtime` v8.
+    public var directRegisterOpsFn: NveDirectRegisterOpsFn {
+        api.pointee.register_host_ops
+    }
+
+    /// Function pointer unregistering `NveMod<Name>HostOps` tables in `libnve_runtime` v8.
+    public var directUnregisterOpsFn: NveDirectUnregisterOpsFn {
+        api.pointee.unregister_host_ops
+    }
+
     /// Non-reloaded direct-FFI push-event sink backed by `api.pointee.direct_event_emit`.
     public var directEventSink: NveDirectEventSink {
         NveDirectEventSink(sink_ctx: nil, emit_fn: api.pointee.direct_event_emit)

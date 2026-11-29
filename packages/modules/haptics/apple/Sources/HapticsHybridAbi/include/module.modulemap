@@ -1,0 +1,1 @@
+extern module HapticsHybridAbi "../../../../cxx/include/module.modulemap"

@@ -1,0 +1,1 @@
+extern module LinkingHybridAbi "../../../../cxx/include/module.modulemap"
