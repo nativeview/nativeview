@@ -8,8 +8,9 @@ pub const MAX_SEQ_ITEMS: usize = nve_codec::DEFAULT_MAX_ITEMS;
 /// Upper bound on a single length-prefixed byte slice or UTF-8 string (`16 MiB`).
 pub const MAX_PAYLOAD_BYTES: usize = nve_codec::DEFAULT_MAX_BYTES;
 
-/// Validates a non-empty URL containing a scheme (`scheme:...`) without control characters.
-pub fn validate_url(url: &str) -> Result<(), ServiceError> {
+/// Validates a non-empty URL containing a scheme (`scheme:...`) without control characters and
+/// returns its trimmed `(scheme, rest)` split (both non-empty) so callers never re-parse it.
+pub fn validate_url(url: &str) -> Result<(&str, &str), ServiceError> {
     let trimmed = url.trim();
     if trimmed.is_empty() {
         return Err(ServiceError::InvalidArg("URL must not be empty".into()));
@@ -33,5 +34,5 @@ pub fn validate_url(url: &str) -> Result<(), ServiceError> {
             "invalid URL scheme '{scheme}'"
         )));
     }
-    Ok(())
+    Ok((scheme, rest))
 }

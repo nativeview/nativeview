@@ -19,17 +19,27 @@ use nve_host_services::ServiceError;
 use nve_ui::{Button, ButtonSize, ButtonVariant, Input};
 
 #[cfg(feature = "secure-store")]
-use crate::collab::{StudioSyncController, scrub_bytes, scrub_string, try_use_studio_sync};
+use crate::collab::{StudioSyncController, try_use_studio_sync};
 #[cfg(feature = "secure-store")]
 use crate::direct_host::{self, KeychainStatus};
 #[cfg(feature = "secure-store")]
 use crate::ui::store::{StudioStore, use_studio};
 use crate::ui::style::{text_style, use_studio_style};
 
+/// Empties the masked edit buffer (rendered value becomes `""`). Not a zeroization: see the
+/// threat model on [`KeychainSyncRow`].
 #[cfg(feature = "secure-store")]
-fn scrub_draft_signal(mut sig: Signal<String>) {
-    if let Ok(mut guard) = sig.try_write() {
-        scrub_string(std::mem::take(&mut *guard));
+fn clear_draft(mut draft: Signal<String>) {
+    if let Ok(mut guard) = draft.try_write() {
+        *guard = String::new();
+    }
+}
+
+/// Hands a token to the volatile `StudioSyncController` (which zeroizes it on replace/drop).
+#[cfg(feature = "secure-store")]
+fn set_sync_token(sync_ctrl: Option<StudioSyncController>, token: Option<String>) {
+    if let Some(ctrl) = sync_ctrl {
+        ctrl.set_auth_token(token);
     }
 }
 
@@ -44,28 +54,21 @@ fn commit_keychain_save(
 ) {
     let trimmed = draft.read().trim().to_owned();
     if trimmed.is_empty() {
-        scrub_string(trimmed);
         return;
     }
     let services = store.services();
     let res = direct_host::secure_store_set(Some(host), Some(services.slots()), trimmed.as_bytes());
     let byte_len = trimmed.len();
+    clear_draft(draft);
     match res {
         Ok(()) => {
-            if let Some(ctrl) = sync_ctrl {
-                ctrl.set_auth_token(Some(trimmed));
-            } else {
-                scrub_string(trimmed);
-            }
-            scrub_draft_signal(draft);
+            set_sync_token(sync_ctrl, Some(trimmed));
             editor_open.set(false);
             status.set(KeychainStatus::Stored { byte_len });
             store.update(|st| st.set_status_notice(format!("Keychain token saved ({byte_len}B)")));
             direct_host::haptic_confirm_batch(Some(host), Some(services.slots()));
         }
         Err(err) => {
-            scrub_string(trimmed);
-            scrub_draft_signal(draft);
             if matches!(err, ServiceError::Unsupported) {
                 editor_open.set(false);
                 status.set(KeychainStatus::Unavailable);
@@ -81,6 +84,15 @@ fn commit_keychain_save(
 ///
 /// Zero startup `get(...)` prompt; transient status & masked `secure: true` draft stay strictly
 /// inside this leaf component and forward secrets only to volatile in-memory `StudioSyncController`.
+///
+/// **Threat model.** Guaranteed: the token is never persisted (snapshots, `NodeStore` state
+/// files, logs), the draft is emptied on save/cancel/rebind so the scene stops rendering it, and
+/// the long-lived copy owned by `StudioSyncController` is zeroized on replace/clear/drop. Not
+/// guaranteed: zeroization of transient in-process copies. A controlled `textinput` carries the
+/// plaintext through component props, the `value` attribute, the retained scene and every
+/// `TextEvent` payload per keystroke (uncontrolled host-owned buffers are not an engine mode), and
+/// keychain reads pass through FFI result buffers, so scrubbing the draft or intermediate
+/// `String`s here would be theatre. An attacker able to read process memory is out of scope.
 #[component]
 pub(crate) fn KeychainSyncRow() -> Element {
     let s = use_studio_style();
@@ -105,35 +117,24 @@ pub(crate) fn KeychainSyncRow() -> Element {
         let mut draft = use_hook(|| Signal::new(String::new()));
         let last_rev = use_hook(|| Rc::new(Cell::new(None::<u64>)));
 
+        // Host-bound token clearing on unbind/rebind is owned by `release_host_bound_state`
+        // (module bind + `StudioDirectHostBridge`); this leaf only re-derives its view state.
         let cur_rev = host.binding_revision();
-        if last_rev.get() != Some(cur_rev) {
-            let prev = last_rev.replace(Some(cur_rev));
-            if prev.is_some() && let Some(ctrl) = sync_ctrl {
-                ctrl.set_auth_token(None);
-            }
+        if last_rev.replace(Some(cur_rev)) != Some(cur_rev) {
             let services = store.services();
             let avail = direct_host::secure_store_available(Some(&host), Some(services.slots()));
-            let existing_len = if prev.is_some() {
-                0
-            } else {
-                sync_ctrl.and_then(|c| c.auth_token_len()).unwrap_or(0)
-            };
+            let token_len = sync_ctrl.and_then(|c| c.auth_token_len()).unwrap_or(0);
             status.set(if !avail {
                 KeychainStatus::Unavailable
-            } else if existing_len > 0 {
-                KeychainStatus::Stored { byte_len: existing_len }
+            } else if token_len > 0 {
+                KeychainStatus::Stored { byte_len: token_len }
             } else {
                 KeychainStatus::AvailableUnloaded
             });
             editor_open.set(false);
-            scrub_draft_signal(draft);
-            if !avail && let Some(ctrl) = sync_ctrl {
-                ctrl.set_auth_token(None);
-            }
+            clear_draft(draft);
         }
-        // Scrub only the local edit buffer on unmount (e.g. toggling the Studio drawer); the
-        // volatile auth token stays owned and zeroed by `StudioSyncController`'s own `Drop`.
-        use_drop(move || scrub_draft_signal(draft));
+        use_drop(move || clear_draft(draft));
 
         let (cur_status, is_editing) = (*status.read(), *editor_open.read());
         let status_text = match cur_status {
@@ -188,47 +189,28 @@ pub(crate) fn KeychainSyncRow() -> Element {
                                         Some(&h_load),
                                         Some(services.slots()),
                                     ) {
-                                        Ok(Some(bytes)) if bytes.is_empty() => {
-                                            if let Some(ctrl) = sync_ctrl {
-                                                ctrl.set_auth_token(None);
-                                            }
-                                            status.set(KeychainStatus::Empty);
-                                            store.update(|st| st.set_status_notice("No Keychain token stored"));
-                                        }
-                                        Ok(Some(bytes)) => match String::from_utf8(bytes) {
+                                        Ok(Some(bytes)) if !bytes.is_empty() => match String::from_utf8(bytes) {
                                             Ok(tok) => {
                                                 let byte_len = tok.len();
-                                                if let Some(ctrl) = sync_ctrl {
-                                                    ctrl.set_auth_token(Some(tok));
-                                                } else {
-                                                    scrub_string(tok);
-                                                }
+                                                set_sync_token(sync_ctrl, Some(tok));
                                                 status.set(KeychainStatus::Stored { byte_len });
                                                 store.update(|st| st.set_status_notice("Keychain token loaded"));
                                                 direct_host::haptic_selection(Some(&h_load), Some(services.slots()));
                                             }
-                                            Err(err) => {
-                                                let mut raw = err.into_bytes();
-                                                scrub_bytes(&mut raw);
-                                                if let Some(ctrl) = sync_ctrl {
-                                                    ctrl.set_auth_token(None);
-                                                }
+                                            Err(_) => {
+                                                set_sync_token(sync_ctrl, None);
                                                 store.update(|st| {
                                                     st.set_status_notice("Keychain token is not valid UTF-8");
                                                 });
                                             }
                                         },
-                                        Ok(None) => {
-                                            if let Some(ctrl) = sync_ctrl {
-                                                ctrl.set_auth_token(None);
-                                            }
+                                        Ok(_) => {
+                                            set_sync_token(sync_ctrl, None);
                                             status.set(KeychainStatus::Empty);
                                             store.update(|st| st.set_status_notice("No Keychain token stored"));
                                         }
                                         Err(ServiceError::Unsupported) => {
-                                            if let Some(ctrl) = sync_ctrl {
-                                                ctrl.set_auth_token(None);
-                                            }
+                                            set_sync_token(sync_ctrl, None);
                                             status.set(KeychainStatus::Unavailable);
                                             store.update(|st| st.set_status_notice("Keychain unavailable on this host"));
                                         }
@@ -244,7 +226,7 @@ pub(crate) fn KeychainSyncRow() -> Element {
                             test_id: Some("keychain-edit-btn".into()),
                             nve_style: Some(row_btn(Some(false))),
                             on_press: move |_| {
-                                scrub_draft_signal(draft);
+                                clear_draft(draft);
                                 editor_open.set(true);
                             },
                             if matches!(cur_status, KeychainStatus::Stored { .. }) { "Edit" } else { "Set" }
@@ -262,19 +244,13 @@ pub(crate) fn KeychainSyncRow() -> Element {
                                         Some(services.slots()),
                                     ) {
                                         Ok(_) => {
-                                            if let Some(ctrl) = sync_ctrl {
-                                                ctrl.set_auth_token(None);
-                                            }
-                                            scrub_draft_signal(draft);
+                                            set_sync_token(sync_ctrl, None);
                                             status.set(KeychainStatus::Empty);
                                             store.update(|st| st.set_status_notice("Keychain token cleared"));
                                             direct_host::haptic_selection(Some(&h_clear), Some(services.slots()));
                                         }
                                         Err(ServiceError::Unsupported) => {
-                                            if let Some(ctrl) = sync_ctrl {
-                                                ctrl.set_auth_token(None);
-                                            }
-                                            scrub_draft_signal(draft);
+                                            set_sync_token(sync_ctrl, None);
                                             status.set(KeychainStatus::Unavailable);
                                             store.update(|st| st.set_status_notice("Keychain unavailable on this host"));
                                         }
@@ -295,12 +271,7 @@ pub(crate) fn KeychainSyncRow() -> Element {
                         value: draft.read().clone(),
                         secure: true,
                         accessibility_label: Some("Sync bearer token".into()),
-                        on_change: move |v: String| {
-                            if let Ok(mut guard) = draft.try_write() {
-                                let prev = std::mem::replace(&mut *guard, v);
-                                scrub_string(prev);
-                            }
-                        },
+                        on_change: move |v: String| draft.set(v),
                         on_submit: move |_| {
                             commit_keychain_save(store, &h_sub, sync_ctrl, draft, editor_open, status);
                         },
@@ -323,7 +294,7 @@ pub(crate) fn KeychainSyncRow() -> Element {
                             test_id: Some("keychain-cancel-btn".into()),
                             nve_style: Some(row_btn(Some(false))),
                             on_press: move |_| {
-                                scrub_draft_signal(draft);
+                                clear_draft(draft);
                                 editor_open.set(false);
                             },
                             "Cancel"

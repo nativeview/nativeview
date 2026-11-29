@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Studio Slice 1 Direct-FFI Bridge — Round-2 Review Remediation (6 P2)
+
+- **Core rebind cancellation (`packages/core/dioxus/src/direct_host`)**: `DirectHostHandle::bind_in_root_scope` now cancels every bound slab slot on the *previous* env (shared `release_pending` with `unbind_for_drop`) on unbind and A→B rebind, instead of only dropping continuations. Studio's `FsOpController::cancel_all(host)` (which sent Host A's request id to Host B) is replaced by FFI-free `reset()`; module + bridge share `release_host_bound_state()`.
+- **Auth token / draft**: `KeychainSyncRow` no longer clears the token or special-cases rebinds (owned by `release_host_bound_state`); `bind_direct_host_sync` returns `self.mounted` after the idempotent early return. Dropped per-keystroke draft "scrubbing" (plaintext already flows through props, `value` attr, scene and `TextEvent` payloads; uncontrolled `textinput` is not an engine mode) and documented the honest threat model.
+- **URL guard**: `nve_host_services::validate_url` returns its `(scheme, rest)` split; `open_external_url` rejects empty/whitespace authorities (`https:///x`, `https:// x`, `http://?q`).
+- **Cleanup**: `LaunchUrlSync` root-scope context replaces `StudioHostServices::synced_direct_rev`; `direct_or_slots!` dedupes Direct-vs-`ServiceSlots` wrappers (secrets never fall back to slots while a host is bound); deleted `StudioRouter::apply_deep_link(&str)`; merged duplicate `bind_direct_host` docs; split `studio_direct_services_tests.rs` (1692 lines) into `tests/direct_services/` harness + filesystem / keychain / linking / host-lifecycle suites.
 ## Tier-1 Cross-Platform Top-Layer Portal Reparenting (Slice B, Runtime ABI v9)
 
 - **Runtime ABI v9 (`packages/core/{abi,tables,codegen}`)**: bumped `NVE_RUNTIME_ABI_VERSION` to `9`; added 24-byte `#[repr(C)]` `NveOverlayItem` + `NVE_OVERLAY_FLAG_{MODAL,BACKDROP_SCRIM,LIGHT_DISMISS}` and `NveSceneView::{overlay_count, overlays}` (224 B on 64-bit / 152 B on 32-bit, `offset_of!` + C++ `static_assert` locked); `OverlayFlags::{MANUAL, LIGHT_DISMISS}` decouple light-dismiss from backdrop scrims (alert modals block without closing; `ToastViewport` never light-dismisses).

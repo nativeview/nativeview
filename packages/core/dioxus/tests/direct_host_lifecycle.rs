@@ -400,14 +400,62 @@ fn rebuilt_surface_drop_cancels_bound_slab_slots_and_avoids_local_req_id_collisi
         "dropping a still-bound surface must cancel every bound host slab slot"
     );
 
-    // Dropping `next` after explicit `bind_direct_host(None)` must NOT call `cancel_async_slot`
-    // (host already tore down / unbound its slab).
+    // Explicit `bind_direct_host(None)` cancels `next`'s own slab slot exactly once (env_ctx is
+    // still live until bind(None) returns); the later drop has nothing left to cancel.
     let mut next = next;
     next.bind_direct_host(None);
+    assert!(next.direct_host().local_async().is_empty());
     drop(next);
     let mut cancelled_after = spy.cancelled.lock().expect("cancelled").clone();
     cancelled_after.sort_unstable();
-    assert_eq!(cancelled_after, vec![7001, 7002]);
+    assert_eq!(cancelled_after, vec![7001, 7002, 8001]);
+}
+
+/// Rebinding host A → host B (without an intermediate `bind_direct_host(None)`) MUST cancel A's
+/// in-flight slab slots on A's `env_ctx` and never forward A's request ids to B.
+#[test]
+fn rebind_a_to_b_cancels_pending_slab_slots_on_previous_env_only() {
+    struct CancelSpy {
+        cancelled: Mutex<Vec<u64>>,
+    }
+    unsafe extern "C" fn spy_cancel(env_ctx: *mut c_void, slab_req_id: u64) -> i32 {
+        // SAFETY: `env_ctx` points to a boxed `CancelSpy` alive for the whole test.
+        let spy = unsafe { &*(env_ctx as *const CancelSpy) };
+        spy.cancelled.lock().expect("cancelled").push(slab_req_id);
+        0
+    }
+    let spy_env = |spy: &CancelSpy, reload_gen: u32| {
+        let mut env = make_stub_env(reload_gen, 0);
+        env.env_ctx = (spy as *const CancelSpy).cast_mut().cast();
+        env.cancel_async_slot = Some(spy_cancel);
+        env
+    };
+    let spy_a = Box::new(CancelSpy { cancelled: Mutex::new(Vec::new()) });
+    let spy_b = Box::new(CancelSpy { cancelled: Mutex::new(Vec::new()) });
+
+    let mut surface = DioxusSurface::new(SurfaceId::ROOT, || rsx! { view {} });
+    assert!(surface.bind_direct_host(Some(spy_env(&spy_a, 1))));
+    let fired = Arc::new(AtomicBool::new(false));
+    let fired_cb = Arc::clone(&fired);
+    let local_async = Arc::clone(surface.direct_host().local_async());
+    let pending = local_async.insert(Box::new(move |_, _| fired_cb.store(true, Ordering::SeqCst)));
+    local_async.bind_slab_id(pending, 4242);
+    // A pending continuation without a slab slot is dropped but never cancelled over FFI.
+    let _unbound = local_async.insert(Box::new(|_, _| {}));
+
+    assert!(surface.bind_direct_host(Some(spy_env(&spy_b, 2))));
+
+    assert_eq!(*spy_a.cancelled.lock().expect("a"), vec![4242], "A's slot cancelled on A");
+    assert!(spy_b.cancelled.lock().expect("b").is_empty(), "B never sees A's request ids");
+    assert!(local_async.is_empty(), "A's continuations dropped on rebind");
+    assert!(!surface.dispatch_direct_completion(pending, 0, &[]), "stale completion ignored");
+    assert!(!fired.load(Ordering::SeqCst));
+
+    // Idempotent re-bind of B cancels nothing; unbinding B cancels nothing further either.
+    assert!(!surface.bind_direct_host(Some(spy_env(&spy_b, 2))));
+    assert!(surface.bind_direct_host(None));
+    assert_eq!(spy_a.cancelled.lock().expect("a").len(), 1);
+    assert!(spy_b.cancelled.lock().expect("b").is_empty());
 }
 
 /// P1-4 regression: an externally held `DirectEventSubscription` outliving `DioxusSurface::drop`

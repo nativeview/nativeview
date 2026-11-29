@@ -204,10 +204,9 @@ impl DioxusSurface {
 
     /// Binds or unbinds `NVE_IFACE_DIRECT_HOST = 6` (`NveDirectHostEnv`) inside `ScopeId::ROOT`.
     ///
-    /// On unbind (`None`) or rebind to a different host generation, clears `env` before clearing
-    /// pending `LocalAsyncTable` continuations (inside `ScopeId::ROOT`) and clears stale retained
-    /// snapshots.
-    /// Binds or unbinds `NVE_IFACE_DIRECT_HOST = 6`, returning `true` when the active host
+    /// On unbind (`None`) or rebind to a different host generation, clears `env`, cancels the
+    /// previous env's in-flight slab slots on that previous env, drops pending `LocalAsyncTable`
+    /// continuations, and clears stale retained snapshots. Returns `true` when the active host
     /// environment actually changed (idempotent re-binds of an identical env return `false`).
     pub fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) -> bool {
         let direct_host = self.direct_host.clone();

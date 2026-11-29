@@ -255,15 +255,24 @@ impl FsOpController {
         true
     }
 
-    pub(crate) fn cancel_all(&self, host: &DirectHostHandle) {
-        self.cancel_matching(None, host);
+    /// Forgets any active op without FFI: used after an unbind/rebind, where the core
+    /// `DirectHostHandle` already cancelled the previous env's slab slot and dropped its
+    /// continuation (cancelling here would send the old env's request id to the new host).
+    pub(crate) fn reset(&self) {
+        let _ = self.take_active(None);
     }
 
+    /// Cancels `owner`'s in-flight op on the current host (e.g. `DocsFileActions` unmount).
     pub(crate) fn cancel_owned(&self, owner: FsOpOwner, host: &DirectHostHandle) {
-        self.cancel_matching(Some(owner), host);
+        if let Some(Some(id)) = self.take_active(Some(owner))
+            && let Some(c) = direct_fs_client(Some(host))
+        {
+            c.cancel(id);
+        }
     }
 
-    fn cancel_matching(&self, owner_filter: Option<FsOpOwner>, host: &DirectHostHandle) {
+    /// Clears the active op (when it matches `owner_filter`) and `busy`, returning its request id.
+    fn take_active(&self, owner_filter: Option<FsOpOwner>) -> Option<Option<u64>> {
         let req_id = {
             let mut st = self.inner.borrow_mut();
             if !st
@@ -271,17 +280,13 @@ impl FsOpController {
                 .as_ref()
                 .is_some_and(|a| owner_filter.is_none_or(|o| a.owner == o))
             {
-                return;
+                return None;
             }
             st.1.take().and_then(|a| a.req_id)
         };
         let mut sig = self.busy;
         let _ = sig.try_write().map(|mut g| *g = false);
-        if let Some(id) = req_id
-            && let Some(c) = direct_fs_client(Some(host))
-        {
-            c.cancel(id);
-        }
+        Some(req_id)
     }
 
     /// Launches async Markdown file pick without ever holding `WorkspaceState`'s mutex.

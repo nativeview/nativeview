@@ -55,7 +55,7 @@ struct NoAllocLinking;
 
 impl LinkingBackend for NoAllocLinking {
     fn open_url(&self, url: &str) -> Result<(), ServiceError> {
-        validate_url(url)
+        validate_url(url).map(drop)
     }
 
     fn can_open_url(&self, url: &str) -> Result<bool, ServiceError> {

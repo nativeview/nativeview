@@ -319,7 +319,7 @@ impl Drop for SyncControllerInner {
 
 /// Overwrites `bytes` with zeros using volatile writes and a `SeqCst` compiler fence so LLVM
 /// dead-store elimination cannot strip secret zeroing prior to deallocation.
-pub(crate) fn scrub_bytes(bytes: &mut [u8]) {
+fn scrub_bytes(bytes: &mut [u8]) {
     for b in bytes.iter_mut() {
         // SAFETY: `b` is a valid, aligned, uniquely borrowed mutable reference to a `u8`.
         unsafe { core::ptr::write_volatile(b, 0) };
@@ -328,7 +328,7 @@ pub(crate) fn scrub_bytes(bytes: &mut [u8]) {
 }
 
 /// Consumes `secret` and volatile-zeros its backing UTF-8 buffer before deallocation.
-pub(crate) fn scrub_string(secret: String) {
+fn scrub_string(secret: String) {
     let mut bytes = secret.into_bytes();
     scrub_bytes(&mut bytes);
 }

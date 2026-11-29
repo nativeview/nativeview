@@ -193,9 +193,27 @@ impl DirectHostHandle {
         }
     }
 
-    /// Updates the live binding inside `ScopeId::ROOT`, clearing pending `LocalAsyncTable`
-    /// continuations strictly *after* setting `env` to `None` whenever unbinding or switching to a
-    /// different host generation. Returns `true` when the binding changed.
+    /// Releases every in-flight async call issued against `prev`: cancels each bound runtime slab
+    /// slot on `prev` (never on the next env, whose slab never saw these ids) and then drops all
+    /// pending continuations. Callers clear `env` first so continuation `Drop` impls observe
+    /// `env() == None` and cannot issue a new Direct-FFI call against the departing host.
+    fn release_pending(&self, prev: Option<NveDirectHostEnv>) {
+        if let Some(env) = prev
+            && let Some(cancel_fn) = env.cancel_async_slot
+        {
+            for slab_id in self.local_async.drain_slab_ids() {
+                // SAFETY: Hosts keep `env_ctx` live until `bind_direct_host(None)` returns (the
+                // runtime deactivates first, so late cancels report `NotFound`), and a direct
+                // A→B rebind happens while A is still live.
+                unsafe { cancel_fn(env.env_ctx, slab_id) };
+            }
+        }
+        self.local_async.clear();
+    }
+
+    /// Updates the live binding inside `ScopeId::ROOT`. On unbind or switch to a different host
+    /// generation, cancels the previous env's slab slots and drops pending continuations strictly
+    /// *after* setting `env` to `None`. Returns `true` when the binding changed.
     pub(crate) fn bind_in_root_scope(&self, next: Option<NveDirectHostEnv>) -> bool {
         let prev = self.env.get();
         if same_direct_env(prev, next) {
@@ -204,11 +222,9 @@ impl DirectHostHandle {
             }
             return false;
         }
-        // Clear `env` BEFORE dropping pending continuations so any continuation `Drop` impl
-        // observes `env() == None` and cannot issue a new Direct-FFI call against a dying host.
         if prev.is_some() {
             self.env.set(None);
-            self.local_async.clear();
+            self.release_pending(prev);
         }
         self.env.set(next);
         let next_rev = self.binding_rev.get().wrapping_add(1);
@@ -234,21 +250,8 @@ impl DirectHostHandle {
     /// calls, and drops all pending continuations inside `ScopeId::ROOT` prior to `VirtualDom`
     /// teardown (never touches `binding_rev` on a dying surface).
     pub(crate) fn unbind_for_drop(&self) {
-        let prev_env = self.env.replace(None);
-        if let Some(env) = prev_env
-            && let Some(cancel_fn) = env.cancel_async_slot
-        {
-            for slab_id in self.local_async.drain_slab_ids() {
-                if slab_id != 0 {
-                    // SAFETY: Hosts always call `bind_direct_host(None)` before tearing down
-                    // `env_ctx`, so observing `Some(env)` here means the host runtime is still
-                    // live (e.g. app-initiated `DioxusSurface` rebuild) and cancelling bound slab
-                    // entries prevents leaking slots in `DirectAsyncSlab`.
-                    unsafe { cancel_fn(env.env_ctx, slab_id) };
-                }
-            }
-        }
-        self.local_async.clear();
+        let prev = self.env.replace(None);
+        self.release_pending(prev);
     }
 
     /// Copies the live [`NveDirectHostEnv`] from `prev` onto a freshly constructed replacement

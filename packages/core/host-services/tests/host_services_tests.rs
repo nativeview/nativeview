@@ -501,7 +501,7 @@ fn binary_codec_primitives_and_permission_status() {
     );
     r.finish().unwrap();
 
-    assert!(validate_url("https://nve.dev").is_ok());
+    assert_eq!(validate_url("  https://nve.dev ").ok(), Some(("https", "//nve.dev")));
     assert!(validate_url("bad url").is_err());
     assert!(validate_url("https://bad\nurl").is_err());
 

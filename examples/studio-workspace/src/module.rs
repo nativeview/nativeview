@@ -310,34 +310,21 @@ impl StudioWorkspaceModule {
     /// or a mounted surface transitioned host bindings.
     pub fn bind_direct_host_sync(&mut self, env: Option<NveDirectHostEnv>) -> bool {
         if self.surface.direct_host().matches_env(env) {
-            if env.is_none() {
-                let _ = self.surface.bind_direct_host(None);
-            }
             return false;
         }
-        let had_prev = self.surface.direct_host().peek_env().is_some();
-        if self.mounted {
-            #[cfg(feature = "filesystem")]
-            let prev_direct = self.surface.direct_host().clone();
-            self.surface.in_root_scope(|| {
-                #[cfg(feature = "filesystem")]
-                if had_prev && let Some(ctrl) = direct_host::FsOpController::from_root() {
-                    ctrl.cancel_all(&prev_direct);
-                }
-                if let Some(sync_ctrl) = crate::collab::try_use_studio_sync() {
-                    sync_ctrl.set_auth_token(None);
-                }
-            });
-        }
-        let is_some = env.is_some();
-        let binding_changed = self.surface.bind_direct_host(env);
-        if !is_some {
-            self.host_services.record_direct_rev_synced(u64::MAX);
+        let _ = self.surface.bind_direct_host(env);
+        let rev = env.map(|_| self.surface.direct_host().binding_revision());
+        let mounted = self.mounted;
+        self.surface.in_root_scope(|| {
+            if mounted {
+                direct_host::release_host_bound_state();
+            }
+            direct_host::LaunchUrlSync::from_root().record(rev);
+        });
+        if rev.is_none() {
             self.last_synced_menu_state = None;
-            return self.mounted && (had_prev || binding_changed);
+            return self.mounted;
         }
-        let rev = self.surface.direct_host().binding_revision();
-        self.host_services.record_direct_rev_synced(rev);
         let direct = self.surface.direct_host().clone();
         let services = Arc::clone(&self.host_services);
         let slots = Some(services.slots());
@@ -361,7 +348,7 @@ impl StudioWorkspaceModule {
         if state_changed {
             self.persist_if_dirty();
         }
-        state_changed || scale_changed || (self.mounted && binding_changed)
+        state_changed || scale_changed || self.mounted
     }
 
     /// Two-way incremental sync: pushes O(1) checkbox & radio patches when view or panel changes.
@@ -396,11 +383,11 @@ impl StudioWorkspaceModule {
     pub fn try_restore_state(&mut self, state: &[u8]) -> bool {
         let Some(restored) = WorkspaceState::from_bytes(state) else { return false };
         *self.store.lock().unwrap_or_else(|e| e.into_inner()) = restored;
-        let next = build_surface(self.surface_id, Arc::clone(&self.store), Arc::clone(&self.host_services));
+        let mut next = build_surface(self.surface_id, Arc::clone(&self.store), Arc::clone(&self.host_services));
         next.inherit_host_state_from(&self.surface);
-        if next.direct_host().peek_env().is_some() {
-            self.host_services.record_direct_rev_synced(0);
-        }
+        // The inherited binding's launch URL was already applied; restored state must win.
+        let rev = next.direct_host().peek_env().map(|_| next.direct_host().binding_revision());
+        next.in_root_scope(|| direct_host::LaunchUrlSync::from_root().record(rev));
         self.surface = next;
         self.mounted = false;
         self.last_synced_menu_state = None;

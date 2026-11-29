@@ -5,9 +5,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use dioxus_core::{Element, use_hook};
-#[cfg(feature = "filesystem")]
-use dioxus_core::{provide_root_context, use_drop};
+use dioxus_core::{Element, provide_root_context, try_consume_context, use_hook};
 use nve_abi::HostServiceId;
 use nve_clipboard::generated::ClipboardBackend as DirectClipboardOps;
 use nve_clipboard::{ClipboardBackend, DirectClipboardClient};
@@ -83,6 +81,21 @@ macro_rules! direct_client {
     };
 }
 
+/// Runs `$call` against the Direct-FFI client when the module is bound, else against the
+/// `ServiceSlots` backend (`$b` names whichever is resolved), mapping both error types into
+/// [`ServiceError`] (`Unsupported` when neither exists). Expands to a `Result<_, ServiceError>`.
+macro_rules! direct_or_slots {
+    ($host:expr, $slots:expr, $client:ty => $backend:path, |$b:ident| $call:expr) => {
+        match direct_client!($host, $client) {
+            Some($b) => ($call).map_err(ServiceError::from),
+            None => match $slots.and_then(|s: &ServiceSlots| s.get::<dyn $backend>()) {
+                Some($b) => ($call).map_err(ServiceError::from),
+                None => Err(ServiceError::Unsupported),
+            },
+        }
+    };
+}
+
 // ---- Unified Direct-FFI + ServiceSlots Capability Ops ----
 
 pub fn copy_text(
@@ -90,44 +103,29 @@ pub fn copy_text(
     slots: Option<&ServiceSlots>,
     text: &str,
 ) -> Result<(), ServiceError> {
-    if let Some(c) = direct_client!(host, DirectClipboardClient) {
-        return c.write_text(text).map_err(ServiceError::from);
-    }
-    slots
-        .and_then(|s| s.get::<dyn ClipboardBackend>())
-        .ok_or(ServiceError::Unsupported)?
-        .write_text(text)
+    direct_or_slots!(host, slots, DirectClipboardClient => ClipboardBackend, |b| b.write_text(text))
 }
 
 pub fn read_clipboard_text(
     host: Option<&DirectHostHandle>,
     slots: Option<&ServiceSlots>,
 ) -> Result<Option<String>, ServiceError> {
-    if let Some(c) = direct_client!(host, DirectClipboardClient) {
-        return c.read_text().map_err(ServiceError::from);
-    }
-    slots
-        .and_then(|s| s.get::<dyn ClipboardBackend>())
-        .ok_or(ServiceError::Unsupported)?
-        .read_text()
+    direct_or_slots!(host, slots, DirectClipboardClient => ClipboardBackend, |b| b.read_text())
 }
 
 pub fn fetch_system_env(
     host: Option<&DirectHostHandle>,
     slots: Option<&ServiceSlots>,
 ) -> Result<StudioSystemEnv, ServiceError> {
-    if let Some(c) = direct_client!(host, DirectSystemEnvClient) {
-        return Ok(StudioSystemEnv {
-            theme: ThemeSnapshot::from(c.get_theme().map_err(ServiceError::from)?),
-            locale: c.get_locale().map_err(ServiceError::from)?,
-        });
+    // Direct returns the generated wire snapshot, `ServiceSlots` the domain one: normalize both.
+    fn theme(t: impl Into<ThemeSnapshot>) -> ThemeSnapshot {
+        t.into()
     }
-    let b = slots
-        .and_then(|s| s.get::<dyn SystemEnvBackend>())
-        .ok_or(ServiceError::Unsupported)?;
-    Ok(StudioSystemEnv {
-        theme: b.get_theme()?,
-        locale: b.get_locale()?,
+    direct_or_slots!(host, slots, DirectSystemEnvClient => SystemEnvBackend, |b| {
+        Ok::<_, ServiceError>(StudioSystemEnv {
+            theme: theme(b.get_theme()?),
+            locale: b.get_locale()?,
+        })
     })
 }
 
@@ -135,14 +133,7 @@ pub fn desktop_menu_capabilities(
     host: Option<&DirectHostHandle>,
     slots: Option<&ServiceSlots>,
 ) -> DesktopMenuCapabilities {
-    if let Some(c) = direct_client!(host, DirectDesktopMenuClient)
-        && let Ok(caps) = c.capabilities()
-    {
-        return caps;
-    }
-    slots
-        .and_then(|s| s.get::<dyn DesktopMenuBackend>())
-        .and_then(|b| b.capabilities().ok())
+    direct_or_slots!(host, slots, DirectDesktopMenuClient => DesktopMenuBackend, |b| b.capabilities())
         .unwrap_or_default()
 }
 
@@ -156,24 +147,14 @@ pub fn install_desktop_menu(
     if !caps.has_app_menu_bar && !caps.has_window_menu_bar {
         return false;
     }
-    if let Some(c) = direct_client!(host, DirectDesktopMenuClient) {
-        return if caps.has_app_menu_bar {
-            c.set_app_menu(items)
+    direct_or_slots!(host, slots, DirectDesktopMenuClient => DesktopMenuBackend, |b| {
+        if caps.has_app_menu_bar {
+            b.set_app_menu(items)
         } else {
-            c.set_window_menu(window_id, items)
+            b.set_window_menu(window_id, items)
         }
-        .is_ok();
-    }
-    slots
-        .and_then(|s| s.get::<dyn DesktopMenuBackend>())
-        .is_some_and(|b| {
-            if caps.has_app_menu_bar {
-                b.set_app_menu(items)
-            } else {
-                b.set_window_menu(window_id, items)
-            }
-            .is_ok()
-        })
+    })
+    .is_ok()
 }
 
 pub fn update_desktop_menu_item(
@@ -181,12 +162,8 @@ pub fn update_desktop_menu_item(
     slots: Option<&ServiceSlots>,
     patch: MenuItemPatch,
 ) -> bool {
-    if let Some(c) = direct_client!(host, DirectDesktopMenuClient) {
-        return c.update_item(patch).is_ok();
-    }
-    slots
-        .and_then(|s| s.get::<dyn DesktopMenuBackend>())
-        .is_some_and(|b| b.update_item(patch).is_ok())
+    direct_or_slots!(host, slots, DirectDesktopMenuClient => DesktopMenuBackend, |b| b.update_item(patch))
+        .is_ok()
 }
 
 pub fn show_desktop_context_menu(
@@ -197,35 +174,29 @@ pub fn show_desktop_context_menu(
     if !desktop_menu_capabilities(host, slots).has_native_context_menu {
         return false;
     }
-    if let Some(c) = direct_client!(host, DirectDesktopMenuClient) {
-        return c.show_context_menu(req).is_ok();
-    }
-    slots
-        .and_then(|s| s.get::<dyn DesktopMenuBackend>())
-        .is_some_and(|b| b.show_context_menu(req).is_ok())
+    direct_or_slots!(host, slots, DirectDesktopMenuClient => DesktopMenuBackend, |b| b.show_context_menu(req))
+        .is_ok()
 }
 
+/// Accepts only `http(s)://<authority>` (non-empty authority without whitespace) and `mailto:`.
 fn validate_safe_external_url(url: &str) -> Result<&str, ServiceError> {
-    let trimmed = url.trim();
-    validate_url(trimmed)?;
-    let Some((scheme, rest)) = trimmed.split_once(':') else {
-        return Err(ServiceError::InvalidArg("missing external URL scheme".into()));
-    };
+    let (scheme, rest) = validate_url(url)?;
     if scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http") {
-        if rest.starts_with("//") && rest.len() > 2 {
-            Ok(trimmed)
-        } else {
-            Err(ServiceError::InvalidArg(format!(
-                "missing authority after {scheme}:"
-            )))
+        let authority = rest
+            .strip_prefix("//")
+            .map(|r| r.split(['/', '?', '#']).next().unwrap_or_default())
+            .filter(|a| !a.is_empty() && !a.contains(char::is_whitespace));
+        if authority.is_none() {
+            return Err(ServiceError::InvalidArg(format!(
+                "missing or invalid authority after {scheme}:"
+            )));
         }
-    } else if scheme.eq_ignore_ascii_case("mailto") && !rest.is_empty() {
-        Ok(trimmed)
-    } else {
-        Err(ServiceError::InvalidArg(format!(
+    } else if !scheme.eq_ignore_ascii_case("mailto") {
+        return Err(ServiceError::InvalidArg(format!(
             "blocked external URL scheme: {scheme}"
-        )))
+        )));
     }
+    Ok(url.trim())
 }
 
 /// Opens an external URL after strict scheme validation (`https://`/`http://`/`mailto:` only).
@@ -235,13 +206,7 @@ pub fn open_external_url(
     url: &str,
 ) -> Result<(), ServiceError> {
     let clean = validate_safe_external_url(url)?;
-    if let Some(c) = direct_client!(host, DirectLinkingClient) {
-        return c.open_url(clean).map_err(ServiceError::from);
-    }
-    slots
-        .and_then(|s| s.get::<dyn LinkingBackend>())
-        .ok_or(ServiceError::Unsupported)?
-        .open_url(clean)
+    direct_or_slots!(host, slots, DirectLinkingClient => LinkingBackend, |b| b.open_url(clean))
 }
 
 /// Atomically pops the oldest queued deep-link URL from Direct-FFI or `ServiceSlots`.
@@ -249,13 +214,7 @@ pub fn take_pending_url(
     host: Option<&DirectHostHandle>,
     slots: Option<&ServiceSlots>,
 ) -> Result<Option<String>, ServiceError> {
-    if let Some(c) = direct_client!(host, DirectLinkingClient) {
-        return c.take_pending_url().map_err(ServiceError::from);
-    }
-    slots
-        .and_then(|s| s.get::<dyn LinkingBackend>())
-        .ok_or(ServiceError::Unsupported)?
-        .take_pending_url()
+    direct_or_slots!(host, slots, DirectLinkingClient => LinkingBackend, |b| b.take_pending_url())
 }
 
 /// Drains up to [`MAX_PENDING_URLS`] queued deep-link URLs in FIFO order (one host queue's
@@ -292,11 +251,7 @@ fn received_urls(
 
 #[inline]
 pub fn haptic_selection(host: Option<&DirectHostHandle>, slots: Option<&ServiceSlots>) {
-    if let Some(c) = direct_client!(host, DirectHapticsClient) {
-        let _ = c.selection();
-    } else if let Some(b) = slots.and_then(|s| s.get::<dyn HapticsBackend>()) {
-        let _ = b.selection();
-    }
+    let _ = direct_or_slots!(host, slots, DirectHapticsClient => HapticsBackend, |b| b.selection());
 }
 
 #[inline]
@@ -305,11 +260,7 @@ pub fn haptic_impact(
     slots: Option<&ServiceSlots>,
     style: ImpactStyle,
 ) {
-    if let Some(c) = direct_client!(host, DirectHapticsClient) {
-        let _ = c.impact(style);
-    } else if let Some(b) = slots.and_then(|s| s.get::<dyn HapticsBackend>()) {
-        let _ = b.impact(style);
-    }
+    let _ = direct_or_slots!(host, slots, DirectHapticsClient => HapticsBackend, |b| b.impact(style));
 }
 
 #[inline]
@@ -318,11 +269,7 @@ pub fn haptic_notification(
     slots: Option<&ServiceSlots>,
     kind: NotificationHaptic,
 ) {
-    if let Some(c) = direct_client!(host, DirectHapticsClient) {
-        let _ = c.notification(kind);
-    } else if let Some(b) = slots.and_then(|s| s.get::<dyn HapticsBackend>()) {
-        let _ = b.notification(kind);
-    }
+    let _ = direct_or_slots!(host, slots, DirectHapticsClient => HapticsBackend, |b| b.notification(kind));
 }
 
 /// Fires a compound `#[batchable]` stack-first haptic (`selection + Success`, 0 heap allocs).
@@ -341,15 +288,21 @@ pub fn haptic_confirm_batch(host: Option<&DirectHostHandle>, slots: Option<&Serv
 
 // ---- Optional `secure-store` Capability (Patch F) ----
 
+/// `ServiceSlots` usable for secrets: none while a Direct host is bound, so a host without
+/// `nve-secure-store` reports `Unsupported` instead of silently using an in-memory fake.
+#[cfg(feature = "secure-store")]
+fn secret_slots<'a>(
+    host: Option<&DirectHostHandle>,
+    slots: Option<&'a ServiceSlots>,
+) -> Option<&'a ServiceSlots> {
+    slots.filter(|_| host.and_then(DirectHostHandle::peek_env).is_none())
+}
+
 /// Probes Keychain presence WITHOUT calling `get(...)` (zero startup `SecItemCopyMatching`).
 #[cfg(feature = "secure-store")]
 pub fn secure_store_available(host: Option<&DirectHostHandle>, slots: Option<&ServiceSlots>) -> bool {
-    if host.and_then(DirectHostHandle::peek_env).is_some() {
-        return direct_client!(host, DirectSecureStoreClient).is_some();
-    }
-    slots
-        .and_then(|s| s.get::<dyn SecureStoreBackend>())
-        .is_some()
+    direct_client!(host, DirectSecureStoreClient).is_some()
+        || secret_slots(host, slots).is_some_and(|s| s.get::<dyn SecureStoreBackend>().is_some())
 }
 
 #[cfg(feature = "secure-store")]
@@ -357,16 +310,9 @@ pub fn secure_store_get(
     host: Option<&DirectHostHandle>,
     slots: Option<&ServiceSlots>,
 ) -> Result<Option<Vec<u8>>, ServiceError> {
-    if host.and_then(DirectHostHandle::peek_env).is_some() {
-        return direct_client!(host, DirectSecureStoreClient)
-            .ok_or(ServiceError::Unsupported)?
-            .get(STUDIO_KEYCHAIN_SERVICE, STUDIO_KEYCHAIN_ACCOUNT)
-            .map_err(ServiceError::from);
-    }
-    slots
-        .and_then(|s| s.get::<dyn SecureStoreBackend>())
-        .ok_or(ServiceError::Unsupported)?
-        .get(STUDIO_KEYCHAIN_SERVICE, STUDIO_KEYCHAIN_ACCOUNT)
+    direct_or_slots!(host, secret_slots(host, slots), DirectSecureStoreClient => SecureStoreBackend, |b| {
+        b.get(STUDIO_KEYCHAIN_SERVICE, STUDIO_KEYCHAIN_ACCOUNT)
+    })
 }
 
 #[cfg(feature = "secure-store")]
@@ -375,16 +321,9 @@ pub fn secure_store_set(
     slots: Option<&ServiceSlots>,
     secret: &[u8],
 ) -> Result<(), ServiceError> {
-    if host.and_then(DirectHostHandle::peek_env).is_some() {
-        return direct_client!(host, DirectSecureStoreClient)
-            .ok_or(ServiceError::Unsupported)?
-            .set(STUDIO_KEYCHAIN_SERVICE, STUDIO_KEYCHAIN_ACCOUNT, secret)
-            .map_err(ServiceError::from);
-    }
-    slots
-        .and_then(|s| s.get::<dyn SecureStoreBackend>())
-        .ok_or(ServiceError::Unsupported)?
-        .set(STUDIO_KEYCHAIN_SERVICE, STUDIO_KEYCHAIN_ACCOUNT, secret)
+    direct_or_slots!(host, secret_slots(host, slots), DirectSecureStoreClient => SecureStoreBackend, |b| {
+        b.set(STUDIO_KEYCHAIN_SERVICE, STUDIO_KEYCHAIN_ACCOUNT, secret)
+    })
 }
 
 #[cfg(feature = "secure-store")]
@@ -392,16 +331,9 @@ pub fn secure_store_delete(
     host: Option<&DirectHostHandle>,
     slots: Option<&ServiceSlots>,
 ) -> Result<bool, ServiceError> {
-    if host.and_then(DirectHostHandle::peek_env).is_some() {
-        return direct_client!(host, DirectSecureStoreClient)
-            .ok_or(ServiceError::Unsupported)?
-            .delete(STUDIO_KEYCHAIN_SERVICE, STUDIO_KEYCHAIN_ACCOUNT)
-            .map_err(ServiceError::from);
-    }
-    slots
-        .and_then(|s| s.get::<dyn SecureStoreBackend>())
-        .ok_or(ServiceError::Unsupported)?
-        .delete(STUDIO_KEYCHAIN_SERVICE, STUDIO_KEYCHAIN_ACCOUNT)
+    direct_or_slots!(host, secret_slots(host, slots), DirectSecureStoreClient => SecureStoreBackend, |b| {
+        b.delete(STUDIO_KEYCHAIN_SERVICE, STUDIO_KEYCHAIN_ACCOUNT)
+    })
 }
 
 // ---- Shared Direct-FFI Event Applier & Zero-Render Root Bridge ----
@@ -513,6 +445,44 @@ pub(crate) fn run_palette_host_effect(
     }
 }
 
+/// Per-surface record (root-scope context of the surface's `VirtualDom`) of the Direct binding
+/// revision whose queued launch deep links (`take_pending_url()`) were already drained, so the
+/// module's synchronous bind and [`StudioDirectHostBridge`] never drain them twice on bind.
+/// `None` while unbound.
+#[derive(Clone, Default)]
+pub(crate) struct LaunchUrlSync(Rc<Cell<Option<u64>>>);
+
+impl LaunchUrlSync {
+    /// The current surface's record, provided at its root on first use (call inside any scope of
+    /// the surface; a rebuilt surface starts with a fresh record).
+    pub(crate) fn from_root() -> Self {
+        try_consume_context().unwrap_or_else(|| provide_root_context(Self::default()))
+    }
+
+    /// Records `rev` (or the unbound state) as already synced.
+    pub(crate) fn record(&self, rev: Option<u64>) {
+        self.0.set(rev);
+    }
+
+    /// Marks `rev` synced, returning `true` only if it was NOT already synced.
+    fn mark(&self, rev: u64) -> bool {
+        self.0.replace(Some(rev)) != Some(rev)
+    }
+}
+
+/// Drops app state scoped to the previous Direct host binding (call inside the root scope after
+/// an unbind/rebind): resets the filesystem op controller locally (the core already cancelled the
+/// previous env's slab slots) and clears the volatile sync bearer token.
+pub(crate) fn release_host_bound_state() {
+    #[cfg(feature = "filesystem")]
+    if let Some(ctrl) = FsOpController::from_root() {
+        ctrl.reset();
+    }
+    if let Some(sync_ctrl) = crate::collab::try_use_studio_sync() {
+        sync_ctrl.set_auth_token(None);
+    }
+}
+
 /// Zero-render root hook component subscribing to `NVE_IFACE_DIRECT_HOST = 6` events and
 /// coordinating `binding_revision()` cleanup without subscribing `StudioShell` or views.
 #[component]
@@ -522,22 +492,19 @@ pub(crate) fn StudioDirectHostBridge() -> Element {
     let services = store.services();
 
     #[cfg(feature = "filesystem")]
-    let fs_ctrl = use_hook(|| provide_root_context(FsOpController::new()));
+    use_hook(|| provide_root_context(FsOpController::new()));
+    let url_sync = use_hook(LaunchUrlSync::from_root);
 
     let last_rev = use_hook(|| Rc::new(Cell::new(None::<u64>)));
     let current_rev = host.binding_revision();
-    if last_rev.get() != Some(current_rev) {
-        let prev = last_rev.replace(Some(current_rev));
-        if prev.is_some() {
-            #[cfg(feature = "filesystem")]
-            fs_ctrl.cancel_all(&host);
-            if let Some(sync_ctrl) = crate::collab::try_use_studio_sync() {
-                sync_ctrl.set_auth_token(None);
-            }
+    let prev_rev = last_rev.replace(Some(current_rev));
+    if prev_rev != Some(current_rev) {
+        if prev_rev.is_some() {
+            release_host_bound_state();
         }
         if host.peek_env().is_none() {
-            services.record_direct_rev_synced(u64::MAX);
-        } else if services.mark_direct_rev_synced(current_rev) {
+            url_sync.record(None);
+        } else if url_sync.mark(current_rev) {
             let pending = drain_pending_urls(Some(&host), Some(services.slots())).unwrap_or_default();
             if !pending.is_empty() {
                 store.update(|st| {
@@ -547,12 +514,6 @@ pub(crate) fn StudioDirectHostBridge() -> Element {
                 });
             }
         }
-    }
-
-    #[cfg(feature = "filesystem")]
-    {
-        let (drop_ctrl, drop_host) = (fs_ctrl.clone(), host.clone());
-        use_drop(move || drop_ctrl.cancel_all(&drop_host));
     }
 
     let dispatch = move |svc: HostServiceId, ev_id: u32, payload: &[u8]| {
