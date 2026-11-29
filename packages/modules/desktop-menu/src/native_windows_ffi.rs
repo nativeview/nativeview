@@ -1,7 +1,8 @@
 //! Win32 FFI bindings, `HMENU` / `HICON` builders, and patch helpers for `native_windows.rs`.
 
 use std::collections::HashMap;
-use std::ffi::c_void;
+use std::ffi::{c_char, c_void, CStr};
+use std::sync::OnceLock;
 
 use nve_host_services::win32_str::to_wide_nul;
 use nve_host_services::ServiceError;
@@ -38,6 +39,7 @@ pub(super) const TPM_RIGHTBUTTON: u32 = 0x0002;
 pub(super) const TPM_NONOTIFY: u32 = 0x0080;
 
 pub(super) const WM_NULL: u32 = 0x0000;
+pub(super) const WM_DESTROY: u32 = 0x0002;
 pub(super) const WM_CLOSE: u32 = 0x0010;
 pub(super) const WM_NCDESTROY: u32 = 0x0082;
 pub(super) const WM_COMMAND: u32 = 0x0111;
@@ -137,8 +139,13 @@ pub(super) struct BitmapInfoHeader {
     pub(super) bi_clr_important: u32,
 }
 
+type FarProc = unsafe extern "system" fn() -> isize;
+
 #[link(name = "kernel32")]
 unsafe extern "system" {
+    fn LoadLibraryW(lp_lib_file_name: *const u16) -> *mut c_void;
+    fn FreeLibrary(h_lib_module: *mut c_void) -> i32;
+    fn GetProcAddress(hmodule: *mut c_void, lp_proc_name: *const c_char) -> Option<FarProc>;
     pub(super) fn GetModuleHandleW(lp_module_name: *const u16) -> Hinstance;
     pub(super) fn GetCurrentThreadId() -> u32;
 }
@@ -187,6 +194,7 @@ unsafe extern "system" {
     pub(super) fn GetCursorPos(lp_point: *mut Point) -> i32;
     pub(super) fn ClientToScreen(hwnd: Hwnd, lp_point: *mut Point) -> i32;
     pub(super) fn GetDpiForWindow(hwnd: Hwnd) -> u32;
+    pub(super) fn GetWindowThreadProcessId(hwnd: Hwnd, lpdw_process_id: *mut u32) -> u32;
     pub(super) fn TrackPopupMenuEx(
         hmenu: Hmenu,
         u_flags: u32,
@@ -225,25 +233,100 @@ unsafe extern "system" {
     pub(super) fn Shell_NotifyIconW(dw_message: u32, lp_data: *mut NotifyIconDataW) -> i32;
 }
 
-#[link(name = "comctl32")]
-unsafe extern "system" {
-    pub(super) fn SetWindowSubclass(
-        hwnd: Hwnd,
-        pfn_subclass: Option<SubclassProc>,
-        u_id_subclass: usize,
-        dw_ref_data: usize,
-    ) -> i32;
-    pub(super) fn RemoveWindowSubclass(
-        hwnd: Hwnd,
-        pfn_subclass: Option<SubclassProc>,
-        u_id_subclass: usize,
-    ) -> i32;
-    pub(super) fn DefSubclassProc(
-        hwnd: Hwnd,
-        u_msg: u32,
-        wparam: usize,
-        lparam: isize,
-    ) -> isize;
+type SetWindowSubclassFn =
+    unsafe extern "system" fn(Hwnd, Option<SubclassProc>, usize, usize) -> i32;
+type RemoveWindowSubclassFn = unsafe extern "system" fn(Hwnd, Option<SubclassProc>, usize) -> i32;
+type DefSubclassProcFn = unsafe extern "system" fn(Hwnd, u32, usize, isize) -> isize;
+
+struct ComctlSubclassFns {
+    set: SetWindowSubclassFn,
+    remove: RemoveWindowSubclassFn,
+    def_proc: DefSubclassProcFn,
+}
+
+static COMCTL_SUBCLASS_FNS: OnceLock<Option<ComctlSubclassFns>> = OnceLock::new();
+
+unsafe fn resolve_comctl_proc(
+    module: *mut c_void,
+    name: &CStr,
+    ordinal: u16,
+) -> Option<FarProc> {
+    // SAFETY: `module` is a valid loaded `comctl32.dll` handle; `name` is NUL-terminated ASCII,
+    // and `ordinal` uses Win32 `MAKEINTRESOURCEA` (high word 0, low word official v5 ordinal).
+    unsafe {
+        GetProcAddress(module, name.as_ptr())
+            .or_else(|| GetProcAddress(module, usize::from(ordinal) as *const c_char))
+    }
+}
+
+fn comctl_subclass_fns() -> Option<&'static ComctlSubclassFns> {
+    COMCTL_SUBCLASS_FNS
+        .get_or_init(|| {
+            let dll = to_wide_nul("comctl32.dll");
+            // SAFETY: Loads `comctl32.dll` dynamically (avoiding static v6 named imports that
+            // crash manifest-free binaries with `0xc0000139` under v5) and resolves
+            // `SetWindowSubclass` (#410), `RemoveWindowSubclass` (#412), and
+            // `DefSubclassProc` (#413) by name first, falling back to official v5 ordinals.
+            unsafe {
+                let module = LoadLibraryW(dll.as_ptr());
+                if module.is_null() {
+                    return None;
+                }
+                let (Some(set), Some(remove), Some(def_proc)) = (
+                    resolve_comctl_proc(module, c"SetWindowSubclass", 410),
+                    resolve_comctl_proc(module, c"RemoveWindowSubclass", 412),
+                    resolve_comctl_proc(module, c"DefSubclassProc", 413),
+                ) else {
+                    let _ = FreeLibrary(module);
+                    return None;
+                };
+                Some(ComctlSubclassFns {
+                    set: std::mem::transmute::<FarProc, SetWindowSubclassFn>(set),
+                    remove: std::mem::transmute::<FarProc, RemoveWindowSubclassFn>(remove),
+                    def_proc: std::mem::transmute::<FarProc, DefSubclassProcFn>(def_proc),
+                })
+            }
+        })
+        .as_ref()
+}
+
+pub(super) unsafe fn set_window_subclass(
+    hwnd: Hwnd,
+    pfn_subclass: Option<SubclassProc>,
+    u_id_subclass: usize,
+    dw_ref_data: usize,
+) -> bool {
+    let Some(fns) = comctl_subclass_fns() else {
+        return false;
+    };
+    // SAFETY: Caller guarantees `hwnd` is a valid same-thread `HWND` and `pfn_subclass` is valid.
+    unsafe { (fns.set)(hwnd, pfn_subclass, u_id_subclass, dw_ref_data) != 0 }
+}
+
+pub(super) unsafe fn remove_window_subclass(
+    hwnd: Hwnd,
+    pfn_subclass: Option<SubclassProc>,
+    u_id_subclass: usize,
+) -> bool {
+    let Some(fns) = comctl_subclass_fns() else {
+        return false;
+    };
+    // SAFETY: Caller guarantees `hwnd` is a valid same-thread `HWND`.
+    unsafe { (fns.remove)(hwnd, pfn_subclass, u_id_subclass) != 0 }
+}
+
+pub(super) unsafe fn def_subclass_proc(
+    hwnd: Hwnd,
+    u_msg: u32,
+    wparam: usize,
+    lparam: isize,
+) -> isize {
+    if let Some(fns) = comctl_subclass_fns() {
+        // SAFETY: Valid while chaining inside a `comctl32` subclass callback for `hwnd`.
+        return unsafe { (fns.def_proc)(hwnd, u_msg, wparam, lparam) };
+    }
+    // SAFETY: Clean fallback when `comctl32` subclass entrypoints could not be resolved.
+    unsafe { DefWindowProcW(hwnd, u_msg, wparam, lparam) }
 }
 
 pub(super) struct SubmenuLocation {

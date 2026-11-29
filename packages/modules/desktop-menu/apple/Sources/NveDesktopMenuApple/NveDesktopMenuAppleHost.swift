@@ -411,9 +411,9 @@ public final class NveDesktopMenuAppleHost: HybridDesktopMenuHost, @unchecked Se
             case .action, .checkbox, .radio:
                 let (keyEq, mods) = parseMacAccelerator(spec.accelerator)
                 item = NSMenuItem(title: spec.label, action: #selector(SwiftMenuTarget.onMenuItem(_:)), keyEquivalent: keyEq)
-                // Always assign modifier mask when keyEquivalent is non-empty (even when empty/zero
-                // for modifierless keys like F5/Escape) to override AppKit's default `.command`.
-                if !keyEq.isEmpty { item.keyEquivalentModifierMask = mods }
+                // Always assign modifier mask (including `[]` for modifierless or rejected keys)
+                // to override AppKit's default `.command`.
+                item.keyEquivalentModifierMask = mods
                 item.target = target
                 item.isEnabled = spec.enabled
                 item.tag = Int(spec.id)

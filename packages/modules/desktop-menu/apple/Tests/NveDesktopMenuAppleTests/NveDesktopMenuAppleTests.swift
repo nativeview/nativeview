@@ -70,6 +70,18 @@ final class NveDesktopMenuAppleTests: XCTestCase {
             MenuItemSpec(id: 15, parentId: 1, kind: .action, label: "Page Down", accelerator: "PageDown", enabled: true),
             MenuItemSpec(id: 16, parentId: 1, kind: .action, label: "Insert", accelerator: "Insert", enabled: true),
             MenuItemSpec(id: 17, parentId: 1, kind: .action, label: "Zoom In", accelerator: "CmdOrCtrl+Plus", enabled: true),
+            MenuItemSpec(id: 18, parentId: 1, kind: .action, label: "Save Code", accelerator: "CmdOrCtrl+KeyS", enabled: true),
+            MenuItemSpec(id: 19, parentId: 1, kind: .action, label: "Tab Five", accelerator: "Alt+Digit5", enabled: true),
+            MenuItemSpec(id: 20, parentId: 1, kind: .action, label: "Quick Look", accelerator: "Shift+Spacebar", enabled: true),
+            MenuItemSpec(id: 21, parentId: 1, kind: .action, label: "Move Up", accelerator: "Ctrl+ArrowUp", enabled: true),
+            MenuItemSpec(id: 22, parentId: 1, kind: .action, label: "Move Down", accelerator: "ArrowDown", enabled: true),
+            MenuItemSpec(id: 23, parentId: 1, kind: .action, label: "Move Left", accelerator: "ArrowLeft", enabled: true),
+            MenuItemSpec(id: 24, parentId: 1, kind: .action, label: "Move Right", accelerator: "ArrowRight", enabled: true),
+            MenuItemSpec(id: 25, parentId: 1, kind: .action, label: "DevTools", accelerator: "F12", enabled: true),
+            MenuItemSpec(id: 26, parentId: 1, kind: .action, label: "Bad Key", accelerator: "CmdOrCtrl+Bogus", enabled: true),
+            MenuItemSpec(id: 27, parentId: 1, kind: .action, label: "Bad F0", accelerator: "Ctrl+F0", enabled: true),
+            MenuItemSpec(id: 28, parentId: 1, kind: .action, label: "Bad F25", accelerator: "Ctrl+F25", enabled: true),
+            MenuItemSpec(id: 29, parentId: 1, kind: .action, label: "Dup Mod", accelerator: "Shift+Shift+KeyA", enabled: true),
         ]
         try host.setAppMenu(surface: zero, items: items)
 
@@ -82,6 +94,44 @@ final class NveDesktopMenuAppleTests: XCTestCase {
         let zoomEq = host.inspectKeyEquivalentForTesting(itemId: 17)
         XCTAssertEqual(zoomEq?.keyEquivalent, "+")
         XCTAssertEqual(zoomEq?.modifierMask, NSEvent.ModifierFlags.command.rawValue)
+
+        let keySEq = host.inspectKeyEquivalentForTesting(itemId: 18)
+        XCTAssertEqual(keySEq?.keyEquivalent, "s")
+        XCTAssertEqual(keySEq?.modifierMask, NSEvent.ModifierFlags.command.rawValue)
+
+        let digit5Eq = host.inspectKeyEquivalentForTesting(itemId: 19)
+        XCTAssertEqual(digit5Eq?.keyEquivalent, "5")
+        XCTAssertEqual(digit5Eq?.modifierMask, NSEvent.ModifierFlags.option.rawValue)
+
+        let spaceEq = host.inspectKeyEquivalentForTesting(itemId: 20)
+        XCTAssertEqual(spaceEq?.keyEquivalent, " ")
+        XCTAssertEqual(spaceEq?.modifierMask, NSEvent.ModifierFlags.shift.rawValue)
+
+        let arrowUpEq = host.inspectKeyEquivalentForTesting(itemId: 21)
+        XCTAssertEqual(arrowUpEq?.keyEquivalent, String(UnicodeScalar(NSUpArrowFunctionKey)!))
+        XCTAssertEqual(arrowUpEq?.modifierMask, NSEvent.ModifierFlags.control.rawValue)
+
+        let arrowDownEq = host.inspectKeyEquivalentForTesting(itemId: 22)
+        XCTAssertEqual(arrowDownEq?.keyEquivalent, String(UnicodeScalar(NSDownArrowFunctionKey)!))
+        XCTAssertEqual(arrowDownEq?.modifierMask, 0)
+
+        let arrowLeftEq = host.inspectKeyEquivalentForTesting(itemId: 23)
+        XCTAssertEqual(arrowLeftEq?.keyEquivalent, String(UnicodeScalar(NSLeftArrowFunctionKey)!))
+        XCTAssertEqual(arrowLeftEq?.modifierMask, 0)
+
+        let arrowRightEq = host.inspectKeyEquivalentForTesting(itemId: 24)
+        XCTAssertEqual(arrowRightEq?.keyEquivalent, String(UnicodeScalar(NSRightArrowFunctionKey)!))
+        XCTAssertEqual(arrowRightEq?.modifierMask, 0)
+
+        let f12Eq = host.inspectKeyEquivalentForTesting(itemId: 25)
+        XCTAssertEqual(f12Eq?.keyEquivalent, String(UnicodeScalar(NSF12FunctionKey)!))
+        XCTAssertEqual(f12Eq?.modifierMask, 0)
+
+        for badId in UInt32(26)...UInt32(29) {
+            let badEq = host.inspectKeyEquivalentForTesting(itemId: badId)
+            XCTAssertEqual(badEq?.keyEquivalent, "", "invalid accelerator item \(badId) must be rejected")
+            XCTAssertEqual(badEq?.modifierMask, 0, "invalid accelerator item \(badId) must have empty modifier mask")
+        }
 
         // 36x36 Retina tray icon clamps proportionally to 18x18 pt.
         let rgba36 = [UInt8](repeating: 0xFF, count: 36 * 36 * 4)

@@ -10,12 +10,12 @@ use crate::{
 };
 
 use super::ffi::{
-    build_win_menu, CheckMenuItem, ClientToScreen, DefSubclassProc, DefWindowProcW, DestroyMenu,
-    GetCursorPos, GetDpiForWindow, GetWindowLongPtrW, Hmenu, Hwnd, OwnedWinMenu, Point,
-    PostMessageW, RemoveWindowSubclass, SetForegroundWindow, SetWindowLongPtrW, TrackPopupMenuEx,
-    GWLP_USERDATA, MF_BYCOMMAND, MF_CHECKED, MF_UNCHECKED, TPM_NONOTIFY, TPM_RETURNCMD,
-    TPM_RIGHTBUTTON, WM_COMMAND, WM_CONTEXTMENU, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NCDESTROY,
-    WM_NULL, WM_RBUTTONUP,
+    build_win_menu, def_subclass_proc, remove_window_subclass, CheckMenuItem, ClientToScreen,
+    DefWindowProcW, DestroyMenu, GetCursorPos, GetDpiForWindow, GetWindowLongPtrW, Hmenu, Hwnd,
+    OwnedWinMenu, Point, PostMessageW, SetForegroundWindow, SetMenu, SetWindowLongPtrW,
+    TrackPopupMenuEx, GWLP_USERDATA, MF_BYCOMMAND, MF_CHECKED, MF_UNCHECKED, TPM_NONOTIFY,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONDBLCLK,
+    WM_LBUTTONUP, WM_NCDESTROY, WM_NULL, WM_RBUTTONUP,
 };
 use super::{
     NativeWinState, NVE_WIN_SUBCLASS_ID, WM_NVE_SHOW_CONTEXT_MENU, WM_NVE_TRAY_CALLBACK,
@@ -219,7 +219,7 @@ pub(super) unsafe extern "system" fn nve_win_bound_window_subclass_proc(
 ) -> isize {
     if ref_data == 0 {
         // SAFETY: No state attached; chain to next subclass / default procedure.
-        return unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
+        return unsafe { def_subclass_proc(hwnd, msg, wparam, lparam) };
     }
     // SAFETY: Clone a strong `Arc` while the subclass callback executes.
     let state_arc: Arc<Mutex<NativeWinState>> = unsafe {
@@ -227,8 +227,29 @@ pub(super) unsafe extern "system" fn nve_win_bound_window_subclass_proc(
         Arc::increment_strong_count(ptr);
         Arc::from_raw(ptr)
     };
-    if msg == WM_NCDESTROY {
+    if msg == WM_DESTROY {
         let detached_menu = {
+            let mut st = state_arc.lock().unwrap_or_else(|e| e.into_inner());
+            let wid = st
+                .bound_windows
+                .iter()
+                .find_map(|(&id, b)| (b.hwnd == hwnd as usize).then_some(id));
+            wid.and_then(|id| st.window_menus.remove(&id))
+        };
+        // SAFETY: Detach and destroy owned `HMENU` during `WM_DESTROY` BEFORE USER32 destroys
+        // attached window menus between `WM_DESTROY` and `WM_NCDESTROY`, then chain onward.
+        unsafe {
+            if let Some(m) = detached_menu
+                && m.hmenu != 0
+            {
+                let _ = SetMenu(hwnd, std::ptr::null_mut());
+                let _ = DestroyMenu(m.hmenu as Hmenu);
+            }
+            return def_subclass_proc(hwnd, msg, wparam, lparam);
+        }
+    }
+    if msg == WM_NCDESTROY {
+        {
             let mut st = state_arc.lock().unwrap_or_else(|e| e.into_inner());
             let wid = st
                 .bound_windows
@@ -236,28 +257,21 @@ pub(super) unsafe extern "system" fn nve_win_bound_window_subclass_proc(
                 .find_map(|(&id, b)| (b.hwnd == hwnd as usize).then_some(id));
             if let Some(id) = wid {
                 let _ = st.bound_windows.remove(&id);
-                st.window_menus.remove(&id)
-            } else {
-                None
+                // Drop any late entry without calling `DestroyMenu`: USER32 already destroyed any
+                // attached `HMENU` between `WM_DESTROY` and `WM_NCDESTROY`.
+                let _ = st.window_menus.remove(&id);
             }
-        };
-        // SAFETY: Tears down owned `HMENU`, removes this subclass, reclaims its `Arc` if removed,
-        // and chains `WM_NCDESTROY` to `DefSubclassProc`.
+        }
+        // SAFETY: Removes this subclass, reclaims its `Arc` if removed, and chains `WM_NCDESTROY`.
         unsafe {
-            if let Some(m) = detached_menu
-                && m.hmenu != 0
-            {
-                let _ = DestroyMenu(m.hmenu as Hmenu);
-            }
-            if RemoveWindowSubclass(
+            if remove_window_subclass(
                 hwnd,
                 Some(nve_win_bound_window_subclass_proc),
                 NVE_WIN_SUBCLASS_ID,
-            ) != 0
-            {
+            ) {
                 let _ = Arc::from_raw(ref_data as *const Mutex<NativeWinState>);
             }
-            return DefSubclassProc(hwnd, msg, wparam, lparam);
+            return def_subclass_proc(hwnd, msg, wparam, lparam);
         }
     }
     if msg == WM_COMMAND && lparam == 0 {
@@ -292,7 +306,7 @@ pub(super) unsafe extern "system" fn nve_win_bound_window_subclass_proc(
         }
     }
     // SAFETY: Chains unhandled messages to the next subclass / default procedure.
-    unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+    unsafe { def_subclass_proc(hwnd, msg, wparam, lparam) }
 }
 
 fn toggle_window_menu_item(menu: &mut OwnedWinMenu, item_id: u32) {

@@ -28,11 +28,12 @@ use crate::{
     DesktopMenuCapabilities, MenuItemPatch, MenuItemSpec, TrayIconSpec,
 };
 use ffi::{
-    apply_win_patch, build_win_menu, create_win_icon_rgba, zeroed_notify_icon, CreateWindowExW,
-    DestroyIcon, DestroyMenu, DestroyWindow, DrawMenuBar, GetCurrentThreadId, GetModuleHandleW,
-    Hicon, Hmenu, Hwnd, OwnedWinMenu, PostMessageW, RegisterClassExW, RemoveWindowSubclass,
-    SetMenu, SetWindowLongPtrW, SetWindowSubclass, Shell_NotifyIconW, WndClassExW, GWLP_USERDATA,
-    HWND_MESSAGE, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, WM_CLOSE,
+    apply_win_patch, build_win_menu, create_win_icon_rgba, remove_window_subclass,
+    set_window_subclass, zeroed_notify_icon, CreateWindowExW, DestroyIcon, DestroyMenu,
+    DestroyWindow, DrawMenuBar, GetCurrentThreadId, GetModuleHandleW, GetWindowThreadProcessId,
+    Hicon, Hmenu, Hwnd, OwnedWinMenu, PostMessageW, RegisterClassExW, SetMenu, SetWindowLongPtrW,
+    Shell_NotifyIconW, WndClassExW, GWLP_USERDATA, HWND_MESSAGE, NIF_ICON, NIF_MESSAGE, NIF_TIP,
+    NIM_ADD, NIM_DELETE, NIM_MODIFY, WM_CLOSE,
 };
 use proc::{nve_win_bound_window_subclass_proc, nve_win_desktop_menu_wnd_proc};
 
@@ -109,11 +110,11 @@ impl Drop for PlatformDesktopMenu {
             for (_, b) in bound_windows {
                 if b.hwnd != 0
                     && b.tid == cur_tid
-                    && RemoveWindowSubclass(
+                    && remove_window_subclass(
                         b.hwnd as Hwnd,
                         Some(nve_win_bound_window_subclass_proc),
                         NVE_WIN_SUBCLASS_ID,
-                    ) != 0
+                    )
                     && b.subclass_ptr != 0
                 {
                     let _ = Arc::from_raw(b.subclass_ptr as *const Mutex<NativeWinState>);
@@ -170,18 +171,43 @@ impl PlatformDesktopMenu {
         if window_id == 0 || hwnd.is_null() {
             return;
         }
-        self.unbind_window_hwnd(window_id);
+        // SAFETY: `SetWindowSubclass` is only valid on the thread that owns `hwnd`.
+        let (owner_tid, cur_tid) = unsafe {
+            (
+                GetWindowThreadProcessId(hwnd, std::ptr::null_mut()),
+                GetCurrentThreadId(),
+            )
+        };
+        if owner_tid == 0 || owner_tid != cur_tid {
+            return;
+        }
+        // Unbind `window_id` and any other `window_id` already bound to this same `hwnd` so
+        // `SetWindowSubclass` never overwrites an existing `dwRefData` (`Arc` leak / stale entry).
+        let stale_wids: Vec<u64> = {
+            let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !st.alive {
+                return;
+            }
+            st.bound_windows
+                .iter()
+                .filter_map(|(&wid, b)| {
+                    (wid == window_id || b.hwnd == hwnd as usize).then_some(wid)
+                })
+                .collect()
+        };
+        for wid in stale_wids {
+            self.unbind_window_hwnd(wid);
+        }
         let state_ptr = Arc::into_raw(Arc::clone(&self.state)) as usize;
-        // SAFETY: Installs `comctl32` window subclass outside `self.state` lock; `state_ptr` is
-        // reclaimed on `RemoveWindowSubclass` (or `WM_NCDESTROY`).
-        let (ok, tid) = unsafe {
-            let installed = SetWindowSubclass(
+        // SAFETY: Installs `comctl32` window subclass on `hwnd`'s owning thread outside `self.state`
+        // lock; `state_ptr` is reclaimed on `remove_window_subclass` (or `WM_NCDESTROY`).
+        let ok = unsafe {
+            set_window_subclass(
                 hwnd,
                 Some(nve_win_bound_window_subclass_proc),
                 NVE_WIN_SUBCLASS_ID,
                 state_ptr,
-            );
-            (installed != 0, GetCurrentThreadId())
+            )
         };
         if !ok {
             // SAFETY: Subclass was not installed; reclaim the cloned `Arc`.
@@ -197,7 +223,7 @@ impl PlatformDesktopMenu {
                     window_id,
                     BoundWin {
                         hwnd: hwnd as usize,
-                        tid,
+                        tid: cur_tid,
                         subclass_ptr: state_ptr,
                     },
                 );
@@ -209,12 +235,11 @@ impl PlatformDesktopMenu {
         if !inserted {
             // SAFETY: Roll back subclass if `Drop` raced with `bind_window_hwnd`.
             unsafe {
-                if RemoveWindowSubclass(
+                if remove_window_subclass(
                     hwnd,
                     Some(nve_win_bound_window_subclass_proc),
                     NVE_WIN_SUBCLASS_ID,
-                ) != 0
-                {
+                ) {
                     let _ = Arc::from_raw(state_ptr as *const Mutex<NativeWinState>);
                 }
             }
@@ -240,11 +265,11 @@ impl PlatformDesktopMenu {
                     let _ = DrawMenuBar(b.hwnd as Hwnd);
                 }
                 if GetCurrentThreadId() == b.tid
-                    && RemoveWindowSubclass(
+                    && remove_window_subclass(
                         b.hwnd as Hwnd,
                         Some(nve_win_bound_window_subclass_proc),
                         NVE_WIN_SUBCLASS_ID,
-                    ) != 0
+                    )
                     && b.subclass_ptr != 0
                 {
                     let _ = Arc::from_raw(b.subclass_ptr as *const Mutex<NativeWinState>);
