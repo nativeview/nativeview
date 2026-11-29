@@ -10,8 +10,10 @@ name = "nve_studio_workspace"
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["cdylib-export"]
+default = ["cdylib-export", "filesystem", "secure-store"]
 cdylib-export = []
+filesystem = ["dep:nve-filesystem"]
+secure-store = ["dep:nve-secure-store"]
 # Studio's web table plugins (`register_web_systems`) for every web host and prerenderer.
 web = ["dep:nve-backend-web", "dep:nve-canvas-web", "dep:nve-web-html-web"]
 
@@ -31,6 +33,10 @@ nve-router = { workspace = true }
 nve-host-services = { workspace = true }
 nve-clipboard = { workspace = true }
 nve-desktop-menu = { workspace = true }
+nve-filesystem = { workspace = true, optional = true }
+nve-haptics = { workspace = true }
+nve-linking = { workspace = true }
+nve-secure-store = { workspace = true, optional = true }
 nve-system-env = { workspace = true }
 nve-sync = { workspace = true }
 nve-sync-dioxus = { workspace = true }
@@ -56,6 +62,9 @@ nve-layout-yoga = { workspace = true }
 nve-web-html-web = { workspace = true }
 nve-wire = { workspace = true, features = ["client", "server"] }
 criterion = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nve-runtime = { workspace = true }
 
 [[bench]]
 name = "studio_style_bench"

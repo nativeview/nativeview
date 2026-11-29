@@ -303,9 +303,10 @@ impl StudioStore {
     /// when present so host `SERVICE_WINDOW` insets (`KeyboardInsets`, `SafeAreaInsets`) flow
     /// unshadowed into mounted Studio components.
     pub fn mount(backing: SharedWorkspace, services: Arc<StudioHostServices>) -> Self {
+        let direct_host = nve_dioxus::try_use_direct_host();
         let (traits, owns_traits) = {
             let mut guard = backing.lock().unwrap_or_else(|e| e.into_inner());
-            guard.sync_system_env(&services);
+            guard.sync_system_env(direct_host.as_ref(), &services);
             if let Some(root_traits) = use_trait_store() {
                 let _ = sync_reactive_trait_store(&root_traits, &guard.current, &guard.system_env);
                 root_traits.set::<StudioCompactModeTrait>(false);

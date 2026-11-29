@@ -3,6 +3,7 @@
 //! accent themes, layout engines, and time-travel snapshots.
 
 use nve_dioxus::prelude::*;
+use nve_dioxus::use_direct_host;
 use nve_ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Dialog, Input, ModFlags,
     NamedShortcutKey, PhysicalKeyCode, PlatformKeyStyle, Separator, ShortcutSpec,
@@ -10,6 +11,7 @@ use nve_ui::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::direct_host::{self, STUDIO_EXTERNAL_DOCS_URL};
 use crate::state::{AccentTheme, ActiveView, LayoutEngineMode, WorkspaceState};
 use crate::theme::badge_min_w;
 use crate::ui::store::use_studio;
@@ -28,6 +30,16 @@ pub struct CommandPaletteState {
     pub selected: usize,
 }
 
+/// Host-side capability action deferred from pure [`WorkspaceState`] palette execution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaletteHostEffect {
+    OpenExternalUrl(&'static str),
+    #[cfg(feature = "filesystem")]
+    ImportMarkdown,
+    #[cfg(feature = "filesystem")]
+    SaveMarkdown,
+}
+
 /// Executable action represented by one Command Palette row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CommandPaletteAction {
@@ -36,6 +48,11 @@ pub enum CommandPaletteAction {
     SetAccent(AccentTheme),
     SetLayoutEngine(LayoutEngineMode),
     ScrubSnapshot(usize),
+    OpenExternalUrl(&'static str),
+    #[cfg(feature = "filesystem")]
+    ImportMarkdown,
+    #[cfg(feature = "filesystem")]
+    SaveMarkdown,
 }
 
 /// One searchable entry inside the `Cmd+K` Command Palette.
@@ -232,6 +249,29 @@ pub fn build_palette_items(state: &WorkspaceState) -> Vec<CommandPaletteItem> {
         });
     }
 
+    // 6. OS & External Host Actions
+    items.push(CommandPaletteItem {
+        category: "LINK",
+        label: "Open NVE Docs".into(),
+        subtitle: "Open native-view-engine documentation in external browser".into(),
+        action: CommandPaletteAction::OpenExternalUrl(STUDIO_EXTERNAL_DOCS_URL),
+    });
+    #[cfg(feature = "filesystem")]
+    {
+        items.push(CommandPaletteItem {
+            category: "FILE",
+            label: "Import .md".into(),
+            subtitle: "Import a local Markdown file into Docs".into(),
+            action: CommandPaletteAction::ImportMarkdown,
+        });
+        items.push(CommandPaletteItem {
+            category: "FILE",
+            label: "Save .md".into(),
+            subtitle: "Save active document as a Markdown file".into(),
+            action: CommandPaletteAction::SaveMarkdown,
+        });
+    }
+
     items
 }
 
@@ -261,49 +301,92 @@ pub fn filter_palette_items(state: &WorkspaceState) -> Vec<CommandPaletteItem> {
     scored.into_iter().map(|(_, _, item)| item).collect()
 }
 
-/// Applies one chosen [`CommandPaletteAction`] to [`WorkspaceState`] and closes the palette.
-pub fn execute_palette_action(state: &mut WorkspaceState, action: CommandPaletteAction) {
+/// Applies one chosen [`CommandPaletteAction`] to [`WorkspaceState`] and closes the palette,
+/// returning any host-side [`PaletteHostEffect`] for the caller to run via `use_direct_host()`.
+pub fn execute_palette_action(
+    state: &mut WorkspaceState,
+    action: CommandPaletteAction,
+) -> Option<PaletteHostEffect> {
     state.palette.open = false;
     state.palette.query.clear();
     state.palette.selected = 0;
 
     match action {
-        CommandPaletteAction::SelectView(view) => state.select_view(view),
+        CommandPaletteAction::SelectView(view) => {
+            state.select_view(view);
+            None
+        }
         CommandPaletteAction::CycleTask(task_id) => {
             if state.current.active_view != ActiveView::Board {
                 state.select_view(ActiveView::Board);
             }
             state.cycle_task_status(task_id);
+            None
         }
-        CommandPaletteAction::SetAccent(accent) => state.set_accent(accent),
-        CommandPaletteAction::SetLayoutEngine(mode) => state.set_layout_engine(mode),
-        CommandPaletteAction::ScrubSnapshot(idx) => state.scrub_to(idx),
+        CommandPaletteAction::SetAccent(accent) => {
+            state.set_accent(accent);
+            None
+        }
+        CommandPaletteAction::SetLayoutEngine(mode) => {
+            state.set_layout_engine(mode);
+            None
+        }
+        CommandPaletteAction::ScrubSnapshot(idx) => {
+            state.scrub_to(idx);
+            None
+        }
+        CommandPaletteAction::OpenExternalUrl(url) => Some(PaletteHostEffect::OpenExternalUrl(url)),
+        #[cfg(feature = "filesystem")]
+        CommandPaletteAction::ImportMarkdown => Some(PaletteHostEffect::ImportMarkdown),
+        #[cfg(feature = "filesystem")]
+        CommandPaletteAction::SaveMarkdown => Some(PaletteHostEffect::SaveMarkdown),
     }
 }
 
 #[component]
 fn PaletteShortcuts() -> Element {
     let store = use_studio();
+    let host = use_direct_host();
     let platform = use_platform_key_style();
+    let h_close_1 = host.clone();
     use_shortcut(
         ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK).allow_in_text_input(),
-        move || store.update(|st| st.close_palette()),
+        move || {
+            store.update(|st| st.close_palette());
+            let services = store.services();
+            direct_host::haptic_selection(Some(&h_close_1), Some(services.slots()));
+        },
     );
     let alt_mod = match platform {
         PlatformKeyStyle::Apple => ModFlags::CTRL,
         PlatformKeyStyle::Standard => ModFlags::META,
     };
+    let h_close_2 = host.clone();
     use_shortcut(
         ShortcutSpec::physical(alt_mod, PhysicalKeyCode::KeyK),
-        move || store.update(|st| st.close_palette()),
+        move || {
+            store.update(|st| st.close_palette());
+            let services = store.services();
+            direct_host::haptic_selection(Some(&h_close_2), Some(services.slots()));
+        },
     );
+    let h_down = host.clone();
     use_shortcut(
         ShortcutSpec::named(ModFlags::EMPTY, NamedShortcutKey::ArrowDown).allow_in_text_input(),
-        move || store.update(|st| st.move_palette_selection(1)),
+        move || {
+            store.update(|st| st.move_palette_selection(1));
+            let services = store.services();
+            direct_host::haptic_selection(Some(&h_down), Some(services.slots()));
+        },
     );
+    let h_up = host;
     use_shortcut(
         ShortcutSpec::named(ModFlags::EMPTY, NamedShortcutKey::ArrowUp).allow_in_text_input(),
-        move || store.update(|st| st.move_palette_selection(-1)),
+        move || {
+            store.update(|st| st.move_palette_selection(-1));
+            let services = store.services();
+            direct_host::haptic_selection(Some(&h_up), Some(services.slots()));
+        },
     );
     rsx! {}
 }
@@ -313,6 +396,7 @@ fn PaletteShortcuts() -> Element {
 pub(crate) fn CommandPalette() -> Element {
     nve_dioxus::render_probe::record_render("CommandPalette");
     let store = use_studio();
+    let host = use_direct_host();
     let s = use_studio_style();
     let t = s.t;
     let palette = store.palette.read();
@@ -377,9 +461,24 @@ pub(crate) fn CommandPalette() -> Element {
                 accessibility_label: Some("Command palette filter".into()),
                 accessibility_role: Some("searchbox".into()),
                 on_change: move |q: String| store.update(|st| st.set_palette_query(q)),
-                on_submit: move |_| store.update(|st| {
-                    let _ = st.execute_palette_selected();
-                }),
+                on_submit: {
+                    let host_sub = host.clone();
+                    move |_| {
+                        let (ran, effect) =
+                            store.update(|st| st.execute_palette_selected_with_effect());
+                        let services = store.services();
+                        if let Some(effect) = effect {
+                            direct_host::run_palette_host_effect(
+                                effect,
+                                &store,
+                                Some(&host_sub),
+                                &services,
+                            );
+                        } else if ran {
+                            direct_host::haptic_selection(Some(&host_sub), Some(services.slots()));
+                        }
+                    }
+                },
             }
 
             Separator {}
@@ -413,9 +512,27 @@ pub(crate) fn CommandPalette() -> Element {
                                         .bg(bg)
                                         .radius(s.m.pill_radius as f32)
                                         .outline(s.control(is_sel)),
-                                    onpress: move |_| store.update(|st| {
-                                        let _ = st.execute_palette_at(idx);
-                                    }),
+                                    onpress: {
+                                        let host_item = host.clone();
+                                        move |_| {
+                                            let (ran, effect) = store
+                                                .update(|st| st.execute_palette_at_with_effect(idx));
+                                            let services = store.services();
+                                            if let Some(effect) = effect {
+                                                direct_host::run_palette_host_effect(
+                                                    effect,
+                                                    &store,
+                                                    Some(&host_item),
+                                                    &services,
+                                                );
+                                            } else if ran {
+                                                direct_host::haptic_selection(
+                                                    Some(&host_item),
+                                                    Some(services.slots()),
+                                                );
+                                            }
+                                        }
+                                    },
                                     view {
                                         nve_style: row_center(6.0).flex_1(),
                                         Badge {

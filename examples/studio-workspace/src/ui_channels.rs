@@ -7,9 +7,12 @@
 //! its message so a reaction re-renders one card.
 
 use nve_dioxus::prelude::*;
+use nve_dioxus::use_direct_host;
+use nve_haptics::ImpactStyle;
 use nve_ui::{Button, ButtonSize, ButtonVariant, Card, CardVariant, Input, Separator};
 
 use crate::assets::avatar_for_author;
+use crate::direct_host;
 use crate::state::{ChannelKind, ChatMessage};
 use crate::theme::{author_tone, badge_min_w};
 use crate::ui::store::use_studio;
@@ -50,6 +53,7 @@ pub(crate) fn ChannelView(ch: ChannelKind) -> Element {
 fn ChannelComposer(ch: ChannelKind) -> Element {
     nve_dioxus::render_probe::record_render("ChannelComposer");
     let store = use_studio();
+    let host = use_direct_host();
     let s = use_studio_style();
     let drafts = store.channel_drafts.read();
     let draft = match ch {
@@ -81,9 +85,19 @@ fn ChannelComposer(ch: ChannelKind) -> Element {
                         value: draft,
                         accessibility_label: Some("Channel message input".into()),
                         on_change: move |txt: String| store.update(|st| st.set_channel_draft(ch, txt)),
-                        on_submit: move |_| store.update(|st| {
-                            let _ = st.submit_channel_draft(ch);
-                        }),
+                        on_submit: {
+                            let host_sub = host.clone();
+                            move |_| {
+                                if store.update(|st| st.submit_channel_draft(ch)) {
+                                    let services = store.services();
+                                    direct_host::haptic_impact(
+                                        Some(&host_sub),
+                                        Some(services.slots()),
+                                        ImpactStyle::Light,
+                                    );
+                                }
+                            }
+                        },
                     }
                 }
                 Button {
@@ -91,9 +105,19 @@ fn ChannelComposer(ch: ChannelKind) -> Element {
                     size: ButtonSize::Sm,
                     test_id: Some("chat-composer-send".into()),
                     nve_style: Some(send_btn_style),
-                    on_press: move |_| store.update(|st| {
-                        let _ = st.submit_channel_draft(ch);
-                    }),
+                    on_press: {
+                        let host_send = host.clone();
+                        move |_| {
+                            if store.update(|st| st.submit_channel_draft(ch)) {
+                                let services = store.services();
+                                direct_host::haptic_impact(
+                                    Some(&host_send),
+                                    Some(services.slots()),
+                                    ImpactStyle::Light,
+                                );
+                            }
+                        }
+                    },
                     "Send"
                 }
             }
@@ -112,7 +136,18 @@ fn ChannelComposer(ch: ChannelKind) -> Element {
                         size: ButtonSize::Sm,
                         test_id: Some(tid.into()),
                         nve_style: Some(chip_style.clone()),
-                        on_press: move |_| store.update(|st| st.send_quick_reply(ch, reply_body)),
+                        on_press: {
+                            let host_qr = host.clone();
+                            move |_| {
+                                store.update(|st| st.send_quick_reply(ch, reply_body));
+                                let services = store.services();
+                                direct_host::haptic_impact(
+                                    Some(&host_qr),
+                                    Some(services.slots()),
+                                    ImpactStyle::Light,
+                                );
+                            }
+                        },
                         "{chip_label}"
                     }
                 }
@@ -126,6 +161,7 @@ fn ChannelComposer(ch: ChannelKind) -> Element {
 fn MessageCard(ch: ChannelKind, msg: ChatMessage) -> Element {
     nve_dioxus::render_probe::record_render("MessageCard");
     let store = use_studio();
+    let host = use_direct_host();
     let s = use_studio_style();
     let mid = msg.id;
     let avatar_src = avatar_for_author(&msg.author);
@@ -182,7 +218,11 @@ fn MessageCard(ch: ChannelKind, msg: ChatMessage) -> Element {
                     size: ButtonSize::Sm,
                     test_id: Some(format!("msg-react-{mid}")),
                     nve_style: Some(react_btn_style),
-                    on_press: move |_| store.update(|st| st.react_message(ch, mid)),
+                    on_press: move |_| {
+                        store.update(|st| st.react_message(ch, mid));
+                        let services = store.services();
+                        direct_host::haptic_selection(Some(&host), Some(services.slots()));
+                    },
                     "+1  {msg.reactions}"
                 }
             }

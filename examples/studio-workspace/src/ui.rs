@@ -6,16 +6,17 @@
 //! fine-grained [`StudioStore`] of per-domain signals: every view is a component that subscribes
 //! only to the domains it reads.
 
+pub(crate) mod native_views;
 pub mod store;
 pub(crate) mod style;
 
-use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
-use dioxus_core::{provide_context, use_drop};
+use dioxus_core::{provide_root_context, try_consume_context, use_drop};
 use nve_abi::ColorRgba;
 use nve_dioxus::prelude::*;
 use nve_dioxus::traits::{TraitProvider, use_environment, use_trait};
+use nve_dioxus::use_direct_host;
 use nve_interop::ContrastLevel;
 use nve_interop::traits::{ColorScheme, HighContrast, SizeClass};
 use nve_router::Routable;
@@ -27,6 +28,7 @@ use nve_ui::{
 };
 
 use crate::collab::{StudioPeerMeta, StudioSyncController};
+use crate::direct_host::{self, StudioDirectHostBridge};
 use crate::sdk::StudioHostServices;
 use crate::state::{ActiveView, ChannelKind, WorkspaceState};
 use crate::theme::{LayoutMetrics, badge_min_w, studio_theme};
@@ -45,47 +47,21 @@ use crate::ui_palette::CommandPalette;
 use crate::ui_stream::Stream100kPanel;
 use crate::ui_studio::StudioPanel;
 use crate::ui_workbench::WorkbenchView;
-use store::{StudioStore, use_studio};
-
-thread_local! {
-    /// Hands a module-owned `Arc<Mutex<WorkspaceState>>` into the `DioxusSurface` root hook
-    /// on first mount without any cross-instance global contention.
-    static PENDING_STORE: RefCell<Option<Arc<Mutex<WorkspaceState>>>> = const { RefCell::new(None) };
-    /// Hands a module-owned `Arc<StudioHostServices>` into the `DioxusSurface` root hook.
-    static PENDING_HOST_SERVICES: RefCell<Option<Arc<StudioHostServices>>> = const { RefCell::new(None) };
-}
-
-pub(crate) fn set_pending_store(store: Arc<Mutex<WorkspaceState>>) {
-    PENDING_STORE.with(|slot| *slot.borrow_mut() = Some(store));
-}
-
-pub(crate) fn clear_pending_store() {
-    PENDING_STORE.with(|slot| slot.borrow_mut().take());
-}
-
-pub(crate) fn set_pending_host_services(services: Arc<StudioHostServices>) {
-    PENDING_HOST_SERVICES.with(|slot| *slot.borrow_mut() = Some(services));
-}
-
-pub(crate) fn clear_pending_host_services() {
-    PENDING_HOST_SERVICES.with(|slot| slot.borrow_mut().take());
-}
+use store::{SharedWorkspace, StudioStore, use_studio};
 
 #[component]
 pub fn StudioWorkspaceApp() -> Element {
     nve_dioxus::render_probe::record_render("StudioWorkspaceApp");
     let store = dioxus_core::use_hook(|| {
-        let backing = PENDING_STORE
-            .with(|slot| slot.borrow_mut().take())
+        let backing = try_consume_context::<SharedWorkspace>()
             .unwrap_or_else(|| Arc::new(Mutex::new(WorkspaceState::default())));
-        let services = PENDING_HOST_SERVICES
-            .with(|slot| slot.borrow_mut().take())
+        let services = try_consume_context::<Arc<StudioHostServices>>()
             .unwrap_or_else(|| Arc::new(StudioHostServices::new()));
         StudioStore::mount(backing, services)
     });
     let sync_ctrl = dioxus_core::use_hook(|| {
         let ctrl = StudioSyncController::mount_from_pending();
-        provide_context(ctrl);
+        provide_root_context(ctrl);
         ctrl
     });
     use_drop(move || {
@@ -95,6 +71,7 @@ pub fn StudioWorkspaceApp() -> Element {
     rsx! {
         RoomProvider {
             room: sync_ctrl.room(),
+            StudioDirectHostBridge {}
             if store.owns_traits() {
                 TraitProvider {
                     store: store.traits(),
@@ -116,10 +93,16 @@ pub fn StudioWorkspaceApp() -> Element {
 #[component]
 fn StudioGlobalShortcuts() -> Element {
     let store = use_studio();
+    let host = use_direct_host();
     let platform = use_platform_key_style();
+    let host_primary = host.clone();
     use_shortcut(
         ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK).allow_in_text_input(),
-        move || store.update(|st| st.toggle_palette()),
+        move || {
+            store.update(|st| st.toggle_palette());
+            let services = store.services();
+            direct_host::haptic_selection(Some(&host_primary), Some(services.slots()));
+        },
     );
     let alt_mod = match platform {
         PlatformKeyStyle::Apple => ModFlags::CTRL,
@@ -127,7 +110,11 @@ fn StudioGlobalShortcuts() -> Element {
     };
     use_shortcut(
         ShortcutSpec::physical(alt_mod, PhysicalKeyCode::KeyK),
-        move || store.update(|st| st.toggle_palette()),
+        move || {
+            store.update(|st| st.toggle_palette());
+            let services = store.services();
+            direct_host::haptic_selection(Some(&host), Some(services.slots()));
+        },
     );
     rsx! {}
 }
@@ -295,7 +282,7 @@ fn CenterWorkspace(
                     ActiveView::Board => rsx! { BoardView {} },
                     ActiveView::ChannelEngineering => rsx! { ChannelView { ch: ChannelKind::Engineering } },
                     ActiveView::ChannelDesign => rsx! { ChannelView { ch: ChannelKind::Design } },
-                    ActiveView::Docs => rsx! { DocsView { compact: is_mobile || compact_header } },
+                    ActiveView::Docs => rsx! { DocsView { compact: is_mobile || compact_header, is_mobile } },
                     ActiveView::Workbench => rsx! { WorkbenchView { is_mobile } },
                     ActiveView::Stream100k => rsx! { Stream100kPanel { is_mobile } },
                     ActiveView::Islands => rsx! { IslandsView {} },
@@ -312,6 +299,7 @@ fn CenterWorkspace(
 fn WorkspaceHeader(title: &'static str, compact_header: bool) -> Element {
     nve_dioxus::render_probe::record_render("WorkspaceHeader");
     let store = use_studio();
+    let host = use_direct_host();
     let s = use_studio_style();
     let palette_open = store.nav.read().palette_open;
     let insp = store.inspector.read();
@@ -373,7 +361,11 @@ fn WorkspaceHeader(title: &'static str, compact_header: bool) -> Element {
                     test_id: Some("btn-command-palette".into()),
                     accessibility_label: Some("Open Cmd+K Command Palette".into()),
                     nve_style: Some(cmdk_btn_style),
-                    on_press: move |_| store.update(|st| st.toggle_palette()),
+                    on_press: move |_| {
+                        store.update(|st| st.toggle_palette());
+                        let services = store.services();
+                        direct_host::haptic_selection(Some(&host), Some(services.slots()));
+                    },
                     ShortcutHint {
                         spec: ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK),
                         nve_style: Some(

@@ -1,12 +1,14 @@
 //! Synchronized `nve-router` navigation, unified Environment `TraitStore` queries, and
 //! `nve-clipboard` / `nve-system-env` actions for [`WorkspaceState`].
 
+use nve_dioxus::DirectHostHandle;
 use nve_host_services::ServiceError;
 use nve_interop::traits::{
     ColorScheme, Locale, SizeClass, TraitEnvironment, TraitStore, ViewportChangeMask,
 };
 use nve_router::Routable;
 
+use crate::direct_host;
 use crate::routes::StudioRoute;
 use crate::sdk::{StudioHostServices, StudioSystemEnv};
 use crate::traits::{apply_studio_traits, build_studio_trait_store, StudioTraitBox};
@@ -82,8 +84,17 @@ impl WorkspaceState {
     }
 
     /// Parses and navigates to a deep-link URI (`/docs`, `/task/2`, `/doc/2`,
-    /// `aether://studio/stream`, or `https://studio.nve.dev/metrics`).
+    /// `aether://studio/stream`, `nve-studio://channel/design`, or `https://studio.nve.dev/metrics`).
+    ///
+    /// Returns `false` with zero state mutation when `uri` does not match a Studio route or
+    /// already equals the active route.
     pub fn navigate_uri(&mut self, uri: &str) -> bool {
+        let Some(parsed) = StudioRoute::parse_deep_link(uri) else {
+            return false;
+        };
+        if self.current_route() == &parsed {
+            return false;
+        }
         let Ok(route) = self.router.apply_deep_link(uri) else {
             return false;
         };
@@ -209,10 +220,20 @@ impl WorkspaceState {
         true
     }
 
-    /// Pulls live theme and locale snapshots from [`StudioHostServices`] via Direct-FFI or
-    /// `ServiceSlots` and synchronizes them into [`TraitStore`].
-    pub fn sync_system_env(&mut self, services: &StudioHostServices) -> bool {
-        let Ok(env) = services.fetch_system_env() else {
+    /// Records a transient non-intrusive status notice without mutating time-travel history.
+    pub fn set_status_notice(&mut self, notice: impl Into<String>) {
+        self.last_clipboard_notice = Some(notice.into());
+        self.frame_count = self.frame_count.saturating_add(1);
+    }
+
+    /// Pulls live theme and locale snapshots via [`direct_host::fetch_system_env`] (Direct-FFI
+    /// first, then [`StudioHostServices`] `ServiceSlots` fallback) and synchronizes [`TraitStore`].
+    pub fn sync_system_env(
+        &mut self,
+        direct_host: Option<&DirectHostHandle>,
+        services: &StudioHostServices,
+    ) -> bool {
+        let Ok(env) = direct_host::fetch_system_env(direct_host, Some(services.slots())) else {
             return false;
         };
         self.apply_system_env(env)
@@ -222,24 +243,24 @@ impl WorkspaceState {
     /// non-intrusive status notice without mutating time-travel history.
     pub fn copy_active_doc_markdown(
         &mut self,
+        direct_host: Option<&DirectHostHandle>,
         services: &StudioHostServices,
     ) -> Result<String, ServiceError> {
         let md = self.active_doc_markdown();
-        services.copy_text(&md)?;
-        self.last_clipboard_notice = Some(format!("Copied MD ({}B)", md.len()));
-        self.frame_count = self.frame_count.saturating_add(1);
+        direct_host::copy_text(direct_host, Some(services.slots()), &md)?;
+        self.set_status_notice(format!("Copied MD ({}B)", md.len()));
         Ok(md)
     }
 
     /// Copies the active deep-link route URL (`aether://studio/...`) via Direct-FFI or `ServiceSlots`.
     pub fn copy_current_route_url(
         &mut self,
+        direct_host: Option<&DirectHostHandle>,
         services: &StudioHostServices,
     ) -> Result<String, ServiceError> {
         let url = self.current_deep_link();
-        services.copy_text(&url)?;
-        self.last_clipboard_notice = Some(format!("Copied {}", self.current_route_path()));
-        self.frame_count = self.frame_count.saturating_add(1);
+        direct_host::copy_text(direct_host, Some(services.slots()), &url)?;
+        self.set_status_notice(format!("Copied {}", self.current_route_path()));
         Ok(url)
     }
 }

@@ -88,7 +88,7 @@ fn nve_iface_direct_host_6_clipboard_and_system_env_sync() {
     register_studio_tables();
     let mut module = common::headless_module(SurfaceId::ROOT);
     let first_frame = module.render(FrameId(1)).to_vec();
-    assert!(!module.host_services().is_direct_bound());
+    assert!(!module.surface().direct_host().is_bound());
 
     // Prepare a simulated native host behind `NveDirectHostEnv` (`NVE_IFACE_DIRECT_HOST = 6`).
     let host_clip = Arc::new(MemoryClipboard::new());
@@ -118,7 +118,7 @@ fn nve_iface_direct_host_6_clipboard_and_system_env_sync() {
 
     // Bind Direct-FFI host env across `NVE_IFACE_DIRECT_HOST = 6`.
     module.bind_direct_host(Some(make_direct_env(&direct_ctx)));
-    assert!(module.host_services().is_direct_bound());
+    assert!(module.surface().direct_host().is_bound());
 
     // Binding automatically synced host theme & locale via `DirectSystemEnvClient` into `TraitStore`!
     let snap = module.state_snapshot();
@@ -152,12 +152,11 @@ fn nve_iface_direct_host_6_clipboard_and_system_env_sync() {
     // Copying Markdown (>16 KiB single-pass, zero 4 KiB retry!) routes through Direct-FFI into `host_clip`!
     let md = format!("{}\n{}", snap.active_doc_markdown(), "LARGE-DIRECT-CLIP-".repeat(1200));
     module
-        .host_services()
         .copy_text(&md)
         .expect("Direct-FFI clipboard write");
     assert_eq!(host_clip.read_text().unwrap().as_deref(), Some(md.as_str()));
     assert_eq!(
-        module.host_services().read_clipboard_text().unwrap().as_deref(),
+        module.read_clipboard_text().unwrap().as_deref(),
         Some(md.as_str())
     );
 
@@ -241,9 +240,13 @@ fn nve_iface_direct_host_6_clipboard_and_system_env_sync() {
     // LocalAsyncTable completions dispatch cleanly and unbinding clears any remaining pending ops.
     let completed = Arc::new(Mutex::new(None::<(i32, Vec<u8>)>));
     let completed_c = Arc::clone(&completed);
-    let req_ok = module.host_services().local_async().insert(Box::new(move |st, data| {
-        *completed_c.lock().unwrap() = Some((st, data.to_vec()));
-    }));
+    let req_ok = module
+        .surface()
+        .direct_host()
+        .local_async()
+        .insert(Box::new(move |st, data| {
+            *completed_c.lock().unwrap() = Some((st, data.to_vec()));
+        }));
     assert!(module.dispatch_direct_completion(req_ok, NveModStatus::Ok.as_i32(), b"direct-ok"));
     assert_eq!(
         completed.lock().unwrap().take(),
@@ -251,25 +254,21 @@ fn nve_iface_direct_host_6_clipboard_and_system_env_sync() {
     );
 
     let _req_pending = module
-        .host_services()
+        .surface()
+        .direct_host()
         .local_async()
         .insert(Box::new(|_, _| {}));
-    assert_eq!(module.host_services().local_async().len(), 1);
+    assert_eq!(module.surface().direct_host().local_async().len(), 1);
 
     // Unbinding clears pending local async entries and restores fallback to `ServiceSlots`.
     module.bind_direct_host(None);
-    assert!(!module.host_services().is_direct_bound());
-    assert!(module.host_services().local_async().is_empty());
+    assert!(!module.surface().direct_host().is_bound());
+    assert!(module.surface().direct_host().local_async().is_empty());
     module
-        .host_services()
         .copy_text("fallback-memory-ok")
         .expect("fallback clipboard write");
     assert_eq!(
-        module
-            .host_services()
-            .read_clipboard_text()
-            .unwrap()
-            .as_deref(),
+        module.read_clipboard_text().unwrap().as_deref(),
         Some("fallback-memory-ok")
     );
 }

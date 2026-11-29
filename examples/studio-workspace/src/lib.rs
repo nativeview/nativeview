@@ -10,6 +10,9 @@
 
 pub mod assets;
 pub mod collab;
+pub mod direct_host;
+#[cfg(feature = "filesystem")]
+mod direct_host_fs;
 pub mod live_room;
 pub mod menu;
 mod module;
@@ -62,8 +65,8 @@ pub use persist::{
     STUDIO_PERSIST_ENV_VAR, STUDIO_SNAPSHOT_SCHEMA_VERSION, USER_FRAME0_FILE_NAME, WorkspaceStore,
 };
 pub use routes::{
-    STUDIO_DEEP_LINK_HOST, STUDIO_DEEP_LINK_SCHEME, STUDIO_UNIVERSAL_LINK_HOST, StudioRoute,
-    StudioRouter,
+    STUDIO_ALT_DEEP_LINK_SCHEME, STUDIO_DEEP_LINK_HOST, STUDIO_DEEP_LINK_SCHEME,
+    STUDIO_UNIVERSAL_LINK_HOST, StudioRoute, StudioRouter,
 };
 pub use sdk::{HostEventSyncReport, StudioHostServices, StudioSystemEnv};
 pub use state::{
@@ -86,8 +89,8 @@ pub use ui_islands::{
     TOPIC_WORKSPACE_SYNC,
 };
 pub use ui_palette::{
-    CommandPaletteAction, CommandPaletteItem, CommandPaletteState, build_palette_items,
-    filter_palette_items, fuzzy_score,
+    CommandPaletteAction, CommandPaletteItem, CommandPaletteState, PaletteHostEffect,
+    build_palette_items, filter_palette_items, fuzzy_score,
 };
 pub use virtual_list::{
     DEFAULT_OVERSCAN, DEFAULT_STREAM_ROW_COUNT, RowHeights, StreamVirtualEngine, VirtualRowMeta,
@@ -119,6 +122,18 @@ pub fn create_surface_with_store(
     create_surface_with_services(surface_id, store, Arc::new(StudioHostServices::new()))
 }
 
+/// Shared surface constructor provisioning both [`WorkspaceState`] and [`StudioHostServices`]
+/// directly onto `ScopeId::ROOT` (zero thread-locals, multi-instance & restore safe).
+pub(crate) fn build_surface(
+    surface_id: SurfaceId,
+    store: Arc<Mutex<WorkspaceState>>,
+    host_services: Arc<StudioHostServices>,
+) -> DioxusSurface {
+    DioxusSurface::new(surface_id, StudioWorkspaceApp)
+        .with_context(store)
+        .with_context(host_services)
+}
+
 /// Creates a `DioxusSurface` bound to both a caller-supplied `WorkspaceState` store and
 /// [`StudioHostServices`] (`nve-clipboard` + `nve-system-env` provider).
 pub fn create_surface_with_services(
@@ -126,12 +141,7 @@ pub fn create_surface_with_services(
     store: Arc<Mutex<WorkspaceState>>,
     host_services: Arc<StudioHostServices>,
 ) -> DioxusSurface {
-    ui::set_pending_store(store);
-    ui::set_pending_host_services(host_services);
-    let mut surface = DioxusSurface::new(surface_id, StudioWorkspaceApp);
-    // Do not force render yet; caller invokes `render_frame(1)` which consumes pending slots.
-    let _ = &mut surface;
-    surface
+    build_surface(surface_id, store, host_services)
 }
 
 // Keep the C ABI export in its own private module so `rustc` places `nve_get_interface` in a

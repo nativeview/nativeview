@@ -8,23 +8,24 @@ use nve_abi::{
     NveHostCallbacks, NveIntrinsicSize, NvePropsRef, NveSizeConstraints, ScrollEvent, SurfaceId,
     TimestampUs, ValidatedEvents, ROOT_NODE_ID,
 };
-use nve_desktop_menu::{DesktopMenuCapabilities, DesktopMenuEvent};
+use nve_desktop_menu::{ContextMenuRequest, DesktopMenuCapabilities};
 use nve_dioxus::DioxusSurface;
 use nve_engine::{HotPatchMsg, NveApp};
+use nve_host_services::ServiceError;
+use nve_interop::traits::{ColorScheme, HighContrast, Locale, ReducedMotion, TextScale};
 use nve_system_env::SystemEnvEvent;
 
+use crate::direct_host;
 use crate::menu::{
-    apply_studio_menu_action, build_studio_menu, studio_panel_checked_patch,
-    studio_view_radio_patches,
+    build_studio_menu, studio_panel_checked_patch, studio_view_radio_patches,
 };
-
 use crate::persist::{
     PersistConfig, PersistError, PersistOutcome, STUDIO_PERSIST_ENV_VAR, WorkspaceStore,
 };
 use crate::props::{PropUpdates, apply_prop_updates};
 use crate::sdk::{HostEventSyncReport, StudioHostServices};
 use crate::state::{ActiveView, LayoutEngineMode, WorkspaceState};
-use crate::{create_surface, ui};
+use crate::{build_surface, ui};
 
 /// Safe `NveApp` wrapper exported via `nve_get_interface` for native shells & Tier-2 hot-swap.
 pub struct StudioWorkspaceModule {
@@ -103,14 +104,9 @@ impl StudioWorkspaceModule {
             Some(Err(err)) => {
                 let msg = err.to_string();
                 #[cfg(not(target_arch = "wasm32"))]
-                if let Some(var) = env_var {
-                    eprintln!(
-                        "[nve-studio-workspace] Warning: failed to open persistence store ({var}): {msg}"
-                    );
-                } else {
-                    eprintln!(
-                        "[nve-studio-workspace] Warning: failed to open persistence store: {msg}"
-                    );
+                match env_var {
+                    Some(var) => eprintln!("[nve-studio-workspace] Warning: persistence ({var}): {msg}"),
+                    None => eprintln!("[nve-studio-workspace] Warning: persistence: {msg}"),
                 }
                 #[cfg(target_arch = "wasm32")]
                 let _ = env_var;
@@ -131,13 +127,17 @@ impl StudioWorkspaceModule {
             .as_ref()
             .map(|p| p.initial_state().clone())
             .unwrap_or_default();
+        let last_reported_layout_engine = initial.current.studio.layout_engine;
+        let last_persisted_frame_count = initial.frame_count;
+        let store = Arc::new(Mutex::new(initial));
+        let surface = build_surface(surface_id, Arc::clone(&store), Arc::clone(&host_services));
         Self {
             surface_id,
-            last_reported_layout_engine: initial.current.studio.layout_engine,
-            last_persisted_frame_count: initial.frame_count,
-            store: Arc::new(Mutex::new(initial)),
+            last_reported_layout_engine,
+            last_persisted_frame_count,
+            store,
             host_services,
-            surface: create_surface(surface_id),
+            surface,
             mounted: false,
             last_state_buf: Vec::new(),
             last_emitted_events: EventBatchBuf::new(),
@@ -147,7 +147,7 @@ impl StudioWorkspaceModule {
         }
     }
 
-    /// Returns the dual-mode host service handle (`FfiHostServices` + `MemoryHostServices`).
+    /// Returns the lean `NVE_IFACE_HOST = 5` + `ServiceSlots` handle.
     pub fn host_services(&self) -> &Arc<StudioHostServices> {
         &self.host_services
     }
@@ -156,8 +156,7 @@ impl StudioWorkspaceModule {
         self.persist_store.as_ref()
     }
 
-    /// Returns the diagnostic error string if opening `STUDIO_PERSIST_ENV_VAR` failed (e.g. newer
-    /// on-disk schema or I/O error), so failures are never silently swallowed.
+    /// Returns the diagnostic error string if opening `STUDIO_PERSIST_ENV_VAR` failed.
     pub fn persist_open_error(&self) -> Option<&str> {
         self.persist_open_error.as_deref()
     }
@@ -189,9 +188,20 @@ impl StudioWorkspaceModule {
         }
     }
 
-    /// Mutates the authoritative state. Once the surface is mounted this goes through its
-    /// [`ui::store::StudioStore`], which republishes only the changed domains, so host events,
-    /// props, and theme changes re-render just their subscribers and never rebuild the surface.
+    /// Cheap O(1) state-mutation stamp covering frame count, history commits, and env traits.
+    fn state_stamp(&self) -> (u64, u64, u64) {
+        let g = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        let ts = &g.trait_store.0;
+        let env_rev = ts.revision::<ColorScheme>()
+            .wrapping_add(ts.revision::<Locale>())
+            .wrapping_add(ts.revision::<TextScale>())
+            .wrapping_add(ts.revision::<HighContrast>())
+            .wrapping_add(ts.revision::<ReducedMotion>());
+        (g.frame_count, g.commit_seq, env_rev)
+    }
+
+    /// Mutates the authoritative state. Once mounted this routes through `StudioStore` so only
+    /// affected domain subscribers re-render.
     fn update_state<R>(&mut self, f: impl FnOnce(&mut WorkspaceState) -> R) -> R {
         if self.mounted
             && let Some(store) = self
@@ -213,14 +223,12 @@ impl StudioWorkspaceModule {
         &mut self.surface
     }
 
-    /// Polls ready Dioxus async tasks (such as `<RoomProvider>`'s `DioxusSyncBridge` wake loop)
-    /// against `waker`, returning `true` when dirty state requires a frame commit.
+    /// Polls ready Dioxus async tasks against `waker`, returning `true` when dirty.
     pub fn poll_work(&mut self, waker: &core::task::Waker) -> bool {
         self.surface.poll_work(waker)
     }
 
-    /// Reconciles and commits the workspace directly into `backend` via [`nve_engine::StoreBackend`]
-    /// with zero wire encode/decode overhead.
+    /// Reconciles and commits the workspace directly into `backend` via [`nve_engine::StoreBackend`].
     pub fn commit_to<B: nve_engine::StoreBackend>(
         &mut self,
         frame_id: FrameId,
@@ -236,17 +244,8 @@ impl StudioWorkspaceModule {
         frame_id: FrameId,
         backend: &mut B,
     ) -> Result<(u64, nve_engine::BackendApplyStats), nve_engine::BackendError> {
-        if !self.mounted {
-            ui::set_pending_store(Arc::clone(&self.store));
-            ui::set_pending_host_services(Arc::clone(&self.host_services));
-            self.mounted = true;
-            let res = self.surface.commit_to_timed(frame_id, backend);
-            ui::clear_pending_store();
-            ui::clear_pending_host_services();
-            res
-        } else {
-            self.surface.commit_to_timed(frame_id, backend)
-        }
+        self.mounted = true;
+        self.surface.commit_to_timed(frame_id, backend)
     }
 
     pub fn state_snapshot(&self) -> WorkspaceState {
@@ -263,6 +262,9 @@ impl StudioWorkspaceModule {
     }
 
     fn apply_env_report(&mut self, report: HostEventSyncReport) -> bool {
+        let scale_changed = report
+            .updated_theme
+            .is_some_and(|t| self.surface.set_text_scale(t.font_scale()));
         let changed = report.env_changed()
             && self.update_state(|state| {
                 let mut next = state.system_env.clone();
@@ -274,7 +276,7 @@ impl StudioWorkspaceModule {
                 }
                 state.apply_system_env(next)
             });
-        changed || report.non_cancelled_responses > 0
+        changed || scale_changed || report.non_cancelled_responses > 0
     }
 
     /// Binds or unbinds lean `NVE_IFACE_HOST = 5` callbacks (`SERVICE_WINDOW` / `SERVICE_CHANNEL`).
@@ -285,76 +287,106 @@ impl StudioWorkspaceModule {
 
     /// Returns the detected native desktop-menu capabilities for the active host.
     pub fn desktop_menu_capabilities(&self) -> DesktopMenuCapabilities {
-        self.host_services.desktop_menu_capabilities()
+        direct_host::desktop_menu_capabilities(Some(self.surface.direct_host()), Some(self.host_services.slots()))
     }
 
-    /// Binds or unbinds `NVE_IFACE_DIRECT_HOST = 6` (`NveDirectHostEnv`) and returns `true` only
-    /// when syncing the live host environment actually mutated Studio's state.
+    /// Opens a native OS context menu via the unified Direct-FFI bridge or `ServiceSlots`.
+    pub fn show_desktop_context_menu(&self, req: ContextMenuRequest) -> bool {
+        direct_host::show_desktop_context_menu(Some(self.surface.direct_host()), Some(self.host_services.slots()), req)
+    }
+
+    /// Writes `text` to the host clipboard via the unified Direct-FFI bridge or `ServiceSlots`.
+    pub fn copy_text(&self, text: &str) -> Result<(), ServiceError> {
+        direct_host::copy_text(Some(self.surface.direct_host()), Some(self.host_services.slots()), text)
+    }
+
+    /// Reads text from the host clipboard via the unified Direct-FFI bridge or `ServiceSlots`.
+    pub fn read_clipboard_text(&self) -> Result<Option<String>, ServiceError> {
+        direct_host::read_clipboard_text(Some(self.surface.direct_host()), Some(self.host_services.slots()))
+    }
+
+    /// Binds or unbinds `NVE_IFACE_DIRECT_HOST = 6` (`NveDirectHostEnv`) on the single root
+    /// [`DioxusSurface::direct_host`] and returns `true` only when visible Studio state changed.
     pub fn bind_direct_host_sync(&mut self, env: Option<NveDirectHostEnv>) -> bool {
+        #[cfg(feature = "filesystem")]
+        if self.mounted && self.surface.direct_host().peek_env().is_some() {
+            let prev_direct = self.surface.direct_host().clone();
+            self.surface.in_root_scope(|| {
+                if let Some(ctrl) = direct_host::FsOpController::from_root() {
+                    ctrl.cancel_all(&prev_direct);
+                }
+            });
+        }
         let is_some = env.is_some();
         self.surface.bind_direct_host(env);
-        let host_services = Arc::clone(&self.host_services);
-        self.surface.in_root_scope(|| {
-            host_services.bind_direct_host(env);
-        });
+        self.host_services.set_initial_url_applied(is_some);
         if !is_some {
+            self.last_synced_menu_state = None;
             return false;
         }
+        let direct = self.surface.direct_host().clone();
         let services = Arc::clone(&self.host_services);
-        let (env_changed, active_view, panel_open) = self.update_state(|state| {
-            let changed = state.sync_system_env(&services);
+        let slots = Some(services.slots());
+        let fetched_env = direct_host::fetch_system_env(Some(&direct), slots).ok();
+        let initial_url = direct_host::fetch_initial_url(Some(&direct), slots).ok().flatten();
+        let scale_changed = fetched_env
+            .as_ref()
+            .is_some_and(|e| self.surface.set_text_scale(e.theme.font_scale()));
+        let (state_changed, active_view, panel_open) = self.update_state(|state| {
+            let mut changed = fetched_env.is_some_and(|e| state.apply_system_env(e));
+            if let Some(url) = initial_url {
+                changed |= direct_host::apply_initial_url(state, &url);
+            }
             (changed, state.current.active_view, state.current.studio.panel_open)
         });
-        let caps = self.host_services.desktop_menu_capabilities();
+        let caps = direct_host::desktop_menu_capabilities(Some(&direct), slots);
         let items = build_studio_menu(active_view, panel_open, caps.has_app_menu_bar);
-        if self
-            .host_services
-            .install_desktop_menu(u64::from(self.surface_id.raw()), items)
-        {
+        if direct_host::install_desktop_menu(Some(&direct), slots, u64::from(self.surface_id.raw()), items) {
             self.last_synced_menu_state = Some((active_view, panel_open));
         }
-        env_changed
+        if state_changed {
+            self.persist_if_dirty();
+        }
+        state_changed || scale_changed
     }
 
-    /// Two-way incremental sync: pushes O(1) checkbox & radio patches whenever Studio's active
-    /// view or inspector panel changes (from UI clicks, keyboard shortcuts, props, or menu actions).
+    /// Two-way incremental sync: pushes O(1) checkbox & radio patches when view or panel changes.
     fn sync_native_menu_state(&mut self) {
-        let caps = self.host_services.desktop_menu_capabilities();
+        let direct = self.surface.direct_host();
+        let slots = Some(self.host_services.slots());
+        let caps = direct_host::desktop_menu_capabilities(Some(direct), slots);
         if !(caps.has_app_menu_bar || caps.has_window_menu_bar) {
             return;
         }
         let (active_view, panel_open) = {
-            let guard = self.store.lock().unwrap_or_else(|e| e.into_inner());
-            (guard.current.active_view, guard.current.studio.panel_open)
+            let g = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            (g.current.active_view, g.current.studio.panel_open)
         };
         let prev = self.last_synced_menu_state;
         if prev == Some((active_view, panel_open)) {
             return;
         }
         if prev.is_none_or(|(_, p)| p != panel_open) {
-            let _ = self
-                .host_services
-                .update_desktop_menu_item(studio_panel_checked_patch(panel_open));
+            let _ = direct_host::update_desktop_menu_item(Some(direct), slots, studio_panel_checked_patch(panel_open));
         }
         if prev.is_none_or(|(v, _)| v != active_view) {
             for patch in studio_view_radio_patches(active_view) {
-                let _ = self.host_services.update_desktop_menu_item(patch);
+                let _ = direct_host::update_desktop_menu_item(Some(direct), slots, patch);
             }
         }
         self.last_synced_menu_state = Some((active_view, panel_open));
     }
 
-    /// Restores workspace state from binary [`WorkspaceState`] snapshot bytes; returns `false` if corrupt or
-    /// version-mismatched. The whole state is replaced, so the surface remounts from it.
+    /// Restores workspace state from binary [`WorkspaceState`] snapshot bytes; returns `false` if
+    /// corrupt or version-mismatched. Rebuilds the surface while preserving live host state.
     pub fn try_restore_state(&mut self, state: &[u8]) -> bool {
-        let Some(restored) = WorkspaceState::from_bytes(state) else {
-            return false;
-        };
+        let Some(restored) = WorkspaceState::from_bytes(state) else { return false };
         *self.store.lock().unwrap_or_else(|e| e.into_inner()) = restored;
-        let next = create_surface(self.surface_id);
+        let next = build_surface(self.surface_id, Arc::clone(&self.store), Arc::clone(&self.host_services));
         next.inherit_host_state_from(&self.surface);
         self.surface = next;
         self.mounted = false;
+        self.last_synced_menu_state = None;
         true
     }
 }
@@ -366,35 +398,26 @@ impl NveApp for StudioWorkspaceModule {
     }
 
     fn render(&mut self, frame_id: FrameId) -> &[u8] {
-        if !self.mounted {
-            ui::set_pending_store(Arc::clone(&self.store));
-            ui::set_pending_host_services(Arc::clone(&self.host_services));
-            self.mounted = true;
-            let slice = self.surface.render_nve2_slice(frame_id);
-            ui::clear_pending_store();
-            ui::clear_pending_host_services();
-            slice
-        } else {
-            self.surface.render_nve2_slice(frame_id)
-        }
+        self.mounted = true;
+        self.surface.render_nve2_slice(frame_id)
     }
 
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
         let mut handled_host_event = false;
         for ev in events.iter() {
-            handled_host_event |= if ev.layout_event() == Some(LayoutEvent::Layout)
+            if ev.layout_event() == Some(LayoutEvent::Layout)
                 && ev.node() == ROOT_NODE_ID
                 && ev.width() > 0.0
             {
-                self.update_state(|state| {
+                handled_host_event |= self.update_state(|state| {
                     let prev_stream_h = state.current.stream.viewport_height;
                     let mask = state.update_viewport_with_mask(ev.width(), ev.height());
                     mask.any_breakpoint_changed()
                         || (state.current.active_view == ActiveView::Stream100k
                             && state.current.stream.viewport_height != prev_stream_h)
-                })
+                });
             } else if ev.scroll_event() == Some(ScrollEvent::Scroll) {
-                self.update_state(|state| {
+                handled_host_event |= self.update_state(|state| {
                     let streaming = state.current.active_view == ActiveView::Stream100k;
                     if streaming {
                         let y = ev.y();
@@ -405,10 +428,8 @@ impl NveApp for StudioWorkspaceModule {
                         });
                     }
                     streaming
-                })
-            } else {
-                false
-            };
+                });
+            }
         }
         let handled_ui = self.surface.dispatch_events(events);
         if handled_host_event || handled_ui {
@@ -419,33 +440,18 @@ impl NveApp for StudioWorkspaceModule {
     }
 
     fn measure(&mut self, constraints: NveSizeConstraints) -> NveIntrinsicSize {
-        let min_w = constraints.min_w.clamp(320.0, 1280.0);
-        let max_w = if constraints.max_w.is_finite() && constraints.max_w > 0.0 {
-            constraints.max_w.min(1280.0)
-        } else {
-            960.0
+        let clamp_axis = |min_in: f32, max_in: f32, lo: f32, hi: f32, default: f32| {
+            let min_v = min_in.clamp(lo, hi);
+            let max_v = if max_in.is_finite() && max_in > 0.0 {
+                max_in.min(hi)
+            } else {
+                default
+            };
+            if max_v < min_v { max_v } else { max_v.clamp(min_v, hi) }
         };
-        let w = if max_w < min_w {
-            max_w
-        } else {
-            max_w.clamp(min_w, 1280.0)
-        };
-
-        let min_h = constraints.min_h.clamp(240.0, 840.0);
-        let max_h = if constraints.max_h.is_finite() && constraints.max_h > 0.0 {
-            constraints.max_h.min(840.0)
-        } else {
-            640.0
-        };
-        let h = if max_h < min_h {
-            max_h
-        } else {
-            max_h.clamp(min_h, 840.0)
-        };
-
         NveIntrinsicSize {
-            width: w,
-            height: h,
+            width: clamp_axis(constraints.min_w, constraints.max_w, 320.0, 1280.0, 960.0),
+            height: clamp_axis(constraints.min_h, constraints.max_h, 240.0, 840.0, 640.0),
         }
     }
 
@@ -454,6 +460,7 @@ impl NveApp for StudioWorkspaceModule {
     }
 
     fn set_props(&mut self, props: NvePropsRef<'_>) -> bool {
+        let opt_i64 = |k: &str| props.get(k).and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)));
         let upd = PropUpdates {
             studio_open: props.get("studioOpen").and_then(|v| v.as_bool()),
             accent: props.get("accent").and_then(|v| v.as_str()),
@@ -462,16 +469,9 @@ impl NveApp for StudioWorkspaceModule {
             route: props.get("route").and_then(|v| v.as_str()),
             viewport_width: props.get("viewportWidth").and_then(|v| v.as_number()),
             viewport_height: props.get("viewportHeight").and_then(|v| v.as_number()),
-            stream_scroll_y: props
-                .get("streamScrollY")
-                .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
-                .filter(|&n| n >= 0)
-                .map(|n| n as u64),
+            stream_scroll_y: opt_i64("streamScrollY").filter(|&n| n >= 0).map(|n| n as u64),
             sync_transport: props.get("syncTransport").and_then(|v| v.as_str()),
-            sync_peers: props
-                .get("syncPeers")
-                .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
-                .and_then(|n| u16::try_from(n).ok()),
+            sync_peers: opt_i64("syncPeers").and_then(|n| u16::try_from(n).ok()),
             sync_kbps: props.get("syncKbps").and_then(|v| v.as_number()),
             sync_compression: props.get("syncCompression").and_then(|v| v.as_number()),
             sync_rtt_ms: props.get("syncRttMs").and_then(|v| v.as_number()),
@@ -530,7 +530,8 @@ impl NveApp for StudioWorkspaceModule {
             let Ok(report) = self.host_services.ingest_host_batch(batch) else {
                 return insets_changed;
             };
-            return insets_changed || self.apply_env_report(report);
+            let env_applied = self.apply_env_report(report);
+            return insets_changed || env_applied;
         }
         let report = self.host_services.drain_system_env_events();
         self.apply_env_report(report)
@@ -546,16 +547,16 @@ impl NveApp for StudioWorkspaceModule {
         status: i32,
         payload: &[u8],
     ) -> bool {
-        if self
+        let before = self.state_stamp();
+        let completed = self
             .surface
-            .dispatch_direct_completion(local_req_id, status, payload)
-        {
-            return true;
+            .dispatch_direct_completion(local_req_id, status, payload);
+        let mutated = self.state_stamp() != before;
+        if mutated {
+            self.sync_native_menu_state();
+            self.persist_if_dirty();
         }
-        let host_services = Arc::clone(&self.host_services);
-        self.surface.in_root_scope(|| {
-            host_services.dispatch_direct_completion(local_req_id, status, payload)
-        })
+        completed || mutated
     }
 
     fn dispatch_direct_event(
@@ -565,22 +566,29 @@ impl NveApp for StudioWorkspaceModule {
         flags: u32,
         payload: &[u8],
     ) -> bool {
+        let before = self.state_stamp();
         let surface_handled =
             self.surface
                 .dispatch_direct_event(service_id, event_id, flags, payload);
-        let report = self
-            .host_services
-            .dispatch_direct_event(service_id, event_id, flags, payload);
-        if let Some(DesktopMenuEvent::MenuAction { item_id, .. }) = report.desktop_menu_event {
-            let mutated = self.update_state(|state| apply_studio_menu_action(state, item_id));
-            if mutated {
-                self.sync_native_menu_state();
-                self.persist_if_dirty();
+        let mut scale_changed = false;
+        if !self.mounted {
+            let outcome = {
+                let mut guard = self.store.lock().unwrap_or_else(|e| e.into_inner());
+                direct_host::apply_direct_event_to_state(&mut guard, service_id, event_id, payload)
+            };
+            if let Some(theme) = outcome.updated_theme {
+                scale_changed = self.surface.set_text_scale(theme.font_scale());
             }
-            return surface_handled || mutated;
         }
-        let env_applied = self.apply_env_report(report);
-        surface_handled || env_applied
+        let mutated = self.state_stamp() != before || scale_changed;
+        if mutated {
+            self.sync_native_menu_state();
+            self.persist_if_dirty();
+        }
+        if direct_host::is_studio_builtin_direct_event(service_id, event_id) {
+            mutated
+        } else {
+            surface_handled || mutated
+        }
     }
 }
-

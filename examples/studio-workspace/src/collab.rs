@@ -5,7 +5,7 @@
 use core::cell::RefCell;
 
 use dioxus_core::try_consume_context;
-use dioxus_signals::{CopyValue, ReadableExt};
+use dioxus_signals::{CopyValue, ReadableExt, WritableExt};
 use nve_abi::xxh64;
 use nve_sync::{
     DEFAULT_PRESENCE_TTL_MS, PeerId, PresenceTable, RoomId, RoomStatus, SyncCounterKey, SyncDoc,
@@ -304,8 +304,24 @@ struct SyncControllerInner {
     mode_label: &'static str,
     connect_error: Option<String>,
     local_meta: StudioPeerMeta,
+    /// Volatile in-memory bearer token supplied via Keychain or query string; NEVER persisted to
+    /// `WorkspaceState`, `WorkspaceSnapshot`, `StateFile`, `Frame0File`, `NodeStore`, or logs.
+    auth_token: Option<String>,
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     web_client: Option<nve_sync_web::BrowserSyncClient>,
+}
+
+impl Drop for SyncControllerInner {
+    fn drop(&mut self) {
+        scrub_opt_string(&mut self.auth_token);
+    }
+}
+
+fn scrub_opt_string(slot: &mut Option<String>) {
+    if let Some(secret) = slot.take() {
+        let mut bytes = secret.into_bytes();
+        bytes.fill(0);
+    }
 }
 
 /// `Copy` context controller bridging Studio UI actions (`Go Offline` / `Reconnect` / `Sync Digest`)
@@ -336,6 +352,7 @@ impl StudioSyncController {
                     mode_label,
                     connect_error: None,
                     local_meta,
+                    auth_token: None,
                     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
                     web_client: None,
                 }),
@@ -351,6 +368,7 @@ impl StudioSyncController {
     pub fn mount_with_config(cfg: StudioSyncConfig) -> Self {
         let local_meta = StudioPeerMeta::new(cfg.peer_name.clone(), "board");
         let room_id = cfg.room_id();
+        let initial_token = (!cfg.bearer_token.is_empty()).then(|| cfg.bearer_token.clone());
 
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
         if cfg.has_remote_endpoint() {
@@ -380,6 +398,7 @@ impl StudioSyncController {
                         mode_label,
                         connect_error: None,
                         local_meta,
+                        auth_token: initial_token,
                         web_client: Some(web_client),
                     }),
                 },
@@ -390,6 +409,7 @@ impl StudioSyncController {
                         mode_label: "Sync Error",
                         connect_error: Some(err.to_string()),
                         local_meta,
+                        auth_token: initial_token,
                         web_client: None,
                     }),
                 },
@@ -409,6 +429,7 @@ impl StudioSyncController {
                 mode_label: "Local Room",
                 connect_error: None,
                 local_meta,
+                auth_token: initial_token,
                 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
                 web_client: None,
             }),
@@ -526,13 +547,40 @@ impl StudioSyncController {
         let _ = guard.room.with_client_mut(|c| c.enqueue_digest());
     }
 
-    /// Explicitly closes any active browser sync transport (invoked on root unmount).
+    /// Updates or clears the volatile in-memory sync bearer token (supplied from OS Keychain),
+    /// scrubbing any previous token bytes before drop. Never persisted to workspace snapshots.
+    pub fn set_auth_token(&self, token: Option<String>) {
+        let mut inner = self.inner;
+        if let Ok(mut guard) = inner.try_write() {
+            scrub_opt_string(&mut guard.auth_token);
+            guard.auth_token = token.filter(|t| !t.is_empty());
+        }
+    }
+
+    /// Returns `true` when an in-memory sync bearer token is currently loaded.
+    pub fn has_auth_token(&self) -> bool {
+        self.inner
+            .try_read()
+            .is_ok_and(|g| g.auth_token.is_some())
+    }
+
+    /// Returns the volatile in-memory sync bearer token byte length without exposing the secret.
+    pub fn auth_token_len(&self) -> Option<usize> {
+        self.inner
+            .try_read()
+            .ok()
+            .and_then(|g| g.auth_token.as_ref().map(String::len))
+    }
+
+    /// Explicitly closes any active browser sync transport and scrubs in-memory auth tokens.
     pub fn close(&self) {
-        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-        if let Ok(guard) = self.inner.try_read()
-            && let Some(client) = guard.web_client.as_ref()
-        {
-            client.close();
+        let mut inner = self.inner;
+        if let Ok(mut guard) = inner.try_write() {
+            scrub_opt_string(&mut guard.auth_token);
+            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+            if let Some(client) = guard.web_client.as_ref() {
+                client.close();
+            }
         }
     }
 }

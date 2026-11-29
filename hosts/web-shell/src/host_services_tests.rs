@@ -383,25 +383,31 @@ mod suite {
             "Cancelled response must not trigger wasted render in KitchenSink"
         );
 
-        // Non-system-env direct/host push events MUST survive Studio ingest!
-        let _ = studio.host_services().dispatch_direct_event(
+        // Non-system-env direct push events route cleanly through `DioxusSurface::direct_events()`.
+        let received_direct = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+        let received_cb = Arc::clone(&received_direct);
+        let _custom_sub = studio.surface().direct_events().subscribe(
+            HostServiceId(TEST_CUSTOM_SERVICE_B),
+            1,
+            move |payload| {
+                received_cb.lock().unwrap().push(payload.to_vec());
+            },
+        );
+        assert!(studio.dispatch_direct_event(
             HostServiceId(TEST_CUSTOM_SERVICE_B),
             1,
             0,
             b"https://nve.dev/deep/link",
-        );
-        let remaining = studio
-            .host_services()
-            .typed_event_bus()
-            .unwrap()
-            .drain_typed::<HostPushEvent>();
+        ));
+        let received = received_direct.lock().unwrap();
         assert_eq!(
-            remaining.len(),
+            received.len(),
             1,
-            "non-system-env direct push must survive into Studio typed_event_bus"
+            "non-system-env direct push must deliver via Studio DirectEventBus"
         );
-        assert_eq!(remaining[0].service_id, TEST_CUSTOM_SERVICE_B);
-        assert_eq!(remaining[0].payload, b"https://nve.dev/deep/link");
+        assert_eq!(received[0], b"https://nve.dev/deep/link");
+        drop(received);
+        drop(_custom_sub);
 
         // 10,000 undrained custom pushes stay strictly bounded by DEFAULT_TYPED_EVENT_QUEUE_CAP.
         for i in 0..10_000u32 {

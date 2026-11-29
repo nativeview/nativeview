@@ -8,13 +8,19 @@
 //! [`DocsView`] subscribes to the `docs` domain (plus `nav` for the clipboard notice); each
 //! [`DocBlockCard`] is memoized on its block.
 
+#[cfg(feature = "filesystem")]
+use dioxus_core::use_drop;
 use nve_abi::ColorRgba;
 use nve_dioxus::prelude::*;
+use nve_dioxus::use_direct_host;
 use nve_ui::{
     Button, ButtonSize, ButtonVariant, Card, CardVariant, Input, Separator, TabList, TabTrigger,
     TabsRoot, Theme,
 };
 
+use crate::direct_host;
+#[cfg(feature = "filesystem")]
+use crate::direct_host::{FsOpController, FsOpOwner};
 use crate::state::{DocBlock, DocBlockKind};
 use crate::theme::badge_min_w;
 use crate::ui::store::use_studio;
@@ -64,9 +70,10 @@ fn short_title(title: &str, compact: bool) -> String {
 }
 
 #[component]
-pub(crate) fn DocsView(compact: bool) -> Element {
+pub(crate) fn DocsView(compact: bool, is_mobile: bool) -> Element {
     nve_dioxus::render_probe::record_render("DocsView");
     let store = use_studio();
+    let host = use_direct_host();
     let s = use_studio_style();
     let notice = store.route.read().clipboard_notice.clone();
     let docs = store.docs.read();
@@ -171,7 +178,7 @@ pub(crate) fn DocsView(compact: bool) -> Element {
                     }
                 }
                 view {
-                    nve_style: row_center(5.0).flex_shrink(0.0),
+                    nve_style: row_center(5.0).flex_shrink(0.0).flex_wrap(FlexWrap::Wrap),
                     Button {
                         variant: ButtonVariant::Secondary,
                         size: ButtonSize::Sm,
@@ -198,11 +205,17 @@ pub(crate) fn DocsView(compact: bool) -> Element {
                         nve_style: Some(pill("Copy MD", false)),
                         on_press: move |_| {
                             let services = store.services();
-                            store.update(|st| {
-                                let _ = st.copy_active_doc_markdown(&services);
+                            let ok = store.update(|st| {
+                                st.copy_active_doc_markdown(Some(&host), &services).is_ok()
                             });
+                            if ok {
+                                direct_host::haptic_selection(Some(&host), Some(services.slots()));
+                            }
                         },
                         "Copy MD"
+                    }
+                    if !is_mobile {
+                        DocsFileActions {}
                     }
                 }
             }
@@ -251,6 +264,94 @@ pub(crate) fn DocsView(compact: bool) -> Element {
         }
 
         DocComposer { card_style: composer_card }
+    }
+}
+
+/// Desktop-only native Markdown file import/save leaf; isolates `fs_busy` & `use_drop` cancellation
+/// from `DocsView` and compiles to empty on Web (`app-studio` omits `filesystem` feature).
+#[component]
+fn DocsFileActions() -> Element {
+    #[cfg(not(feature = "filesystem"))]
+    {
+        rsx! {}
+    }
+    #[cfg(feature = "filesystem")]
+    {
+        let store = use_studio();
+        let host = use_direct_host();
+        let s = use_studio_style();
+        let fs_ctrl = FsOpController::from_root();
+        let busy = fs_ctrl.as_ref().is_some_and(FsOpController::is_busy);
+
+        let drop_ctrl = fs_ctrl.clone();
+        let drop_host = host.clone();
+        use_drop(move || {
+            if let Some(ctrl) = drop_ctrl {
+                ctrl.cancel_owned(FsOpOwner::DocsView, &drop_host);
+            }
+        });
+
+        let btn_style = |label: &str| {
+            let mut style = s.compact_control(
+                TypedStyle::new()
+                    .min_width_px(badge_min_w(label) as f32)
+                    .min_height_px(24.0)
+                    .flex_shrink(0.0),
+                6,
+                s.m.pill_radius,
+                Some(false),
+            );
+            if busy {
+                style = style.opacity(0.5);
+            }
+            style
+        };
+        let import_ctrl = fs_ctrl.clone();
+        let import_host = host.clone();
+        let save_ctrl = fs_ctrl;
+
+        rsx! {
+            Button {
+                variant: ButtonVariant::Secondary,
+                size: ButtonSize::Sm,
+                disabled: busy,
+                test_id: Some("doc-import-md".into()),
+                accessibility_label: Some("Import Markdown file from disk".into()),
+                nve_style: Some(btn_style("Import .md")),
+                on_press: move |_| {
+                    if let Some(ctrl) = import_ctrl.as_ref() {
+                        let services = store.services();
+                        let _ = ctrl.start_import_markdown(
+                            FsOpOwner::DocsView,
+                            &store,
+                            Some(&import_host),
+                            &services,
+                        );
+                    }
+                },
+                "Import .md"
+            }
+            Button {
+                variant: ButtonVariant::Secondary,
+                size: ButtonSize::Sm,
+                disabled: busy,
+                test_id: Some("doc-save-md".into()),
+                accessibility_label: Some("Save active document as Markdown file".into()),
+                nve_style: Some(btn_style("Save .md")),
+                on_press: move |_| {
+                    if let Some(ctrl) = save_ctrl.as_ref() {
+                        let services = store.services();
+                        let _ = ctrl.start_save_markdown(
+                            FsOpOwner::DocsView,
+                            &store,
+                            Some(&host),
+                            &services,
+                        );
+                    }
+                },
+                "Save .md"
+            }
+        }
     }
 }
 

@@ -9,7 +9,9 @@ use nve_desktop_menu::{
     MenuBuilder, MenuItemPatch, MenuItemSpec, PredefinedMenuRole,
 };
 
+use crate::direct_host::STUDIO_EXTERNAL_DOCS_URL;
 use crate::state::{ActiveView, WorkspaceState};
+use crate::ui_palette::PaletteHostEffect;
 
 /// Top-level submenu IDs.
 pub const MENU_ROOT_APP: u32 = 5;
@@ -32,6 +34,11 @@ pub const MENU_FILE_NEW_TASK: u32 = 10;
 pub const MENU_FILE_TOGGLE_PALETTE: u32 = 11;
 pub const MENU_FILE_SEP: u32 = 12;
 pub const MENU_FILE_QUIT: u32 = 13;
+pub const MENU_FILE_OPEN_DOCS: u32 = 14;
+#[cfg(feature = "filesystem")]
+pub const MENU_FILE_IMPORT_MD: u32 = 15;
+#[cfg(feature = "filesystem")]
+pub const MENU_FILE_EXPORT_MD: u32 = 16;
 
 /// Edit predefined role IDs.
 pub const MENU_EDIT_UNDO: u32 = 20;
@@ -89,6 +96,11 @@ pub fn build_studio_menu(
         let m = m
             .action(MENU_FILE_NEW_TASK, "New Task", "CmdOrCtrl+N")
             .action(MENU_FILE_TOGGLE_PALETTE, "Command Palette", "CmdOrCtrl+K");
+        #[cfg(feature = "filesystem")]
+        let m = m
+            .action(MENU_FILE_IMPORT_MD, "Import Markdown...", "CmdOrCtrl+O")
+            .action(MENU_FILE_EXPORT_MD, "Save Markdown...", "CmdOrCtrl+S");
+        let m = m.action(MENU_FILE_OPEN_DOCS, "Open NVE Docs", "");
         if include_app_menu {
             m
         } else {
@@ -205,6 +217,18 @@ pub const fn studio_panel_checked_patch(studio_panel_open: bool) -> MenuItemPatc
         label: None,
         enabled: None,
         checked: Some(studio_panel_open),
+    }
+}
+
+/// Maps native File menu items that execute host OS capabilities onto [`PaletteHostEffect`].
+pub const fn menu_item_host_effect(item_id: u32) -> Option<PaletteHostEffect> {
+    match item_id {
+        MENU_FILE_OPEN_DOCS => Some(PaletteHostEffect::OpenExternalUrl(STUDIO_EXTERNAL_DOCS_URL)),
+        #[cfg(feature = "filesystem")]
+        MENU_FILE_IMPORT_MD => Some(PaletteHostEffect::ImportMarkdown),
+        #[cfg(feature = "filesystem")]
+        MENU_FILE_EXPORT_MD => Some(PaletteHostEffect::SaveMarkdown),
+        _ => None,
     }
 }
 
@@ -423,7 +447,7 @@ mod tests {
             mem.app_menu().is_empty(),
             "Web/mobile hosts with all-false capabilities must not receive native menu installs"
         );
-        assert!(!module.host_services().show_desktop_context_menu(ContextMenuRequest {
+        assert!(!module.show_desktop_context_menu(ContextMenuRequest {
             request_id: 1,
             window_id: 1,
             x: 10.0,

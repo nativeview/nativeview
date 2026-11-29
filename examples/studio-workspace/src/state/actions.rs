@@ -7,7 +7,7 @@ use crate::routes::StudioRoute;
 use crate::ui_islands::{
     GestureSimMode, IslandSandboxRuntime, format_disposition, format_lifecycle,
 };
-use crate::ui_palette::{execute_palette_action, filter_palette_items};
+use crate::ui_palette::{PaletteHostEffect, execute_palette_action, filter_palette_items};
 
 use super::WorkspaceState;
 use super::models::{
@@ -509,22 +509,30 @@ impl WorkspaceState {
         self.frame_count = self.frame_count.saturating_add(1);
     }
 
-    pub fn execute_palette_at(&mut self, index: usize) -> bool {
+    pub fn execute_palette_at_with_effect(&mut self, index: usize) -> (bool, Option<PaletteHostEffect>) {
         if !self.palette.open {
-            return false;
+            return (false, None);
         }
         let matches = filter_palette_items(self);
         let Some(item) = matches.get(index) else {
-            return false;
+            return (false, None);
         };
         let action = item.action.clone();
-        execute_palette_action(self, action);
-        true
+        let effect = execute_palette_action(self, action);
+        (true, effect)
+    }
+
+    pub fn execute_palette_selected_with_effect(&mut self) -> (bool, Option<PaletteHostEffect>) {
+        let idx = self.palette.selected;
+        self.execute_palette_at_with_effect(idx)
+    }
+
+    pub fn execute_palette_at(&mut self, index: usize) -> bool {
+        self.execute_palette_at_with_effect(index).0
     }
 
     pub fn execute_palette_selected(&mut self) -> bool {
-        let idx = self.palette.selected;
-        self.execute_palette_at(idx)
+        self.execute_palette_selected_with_effect().0
     }
 
     // ---- Multi-Host <Island> Sandbox (real nve_interop orchestrator, bus, arbitrator) ----

@@ -11,6 +11,8 @@ use crate::state::{ActiveView, ChannelKind, WorkspaceSnapshot};
 pub const STUDIO_DEEP_LINK_SCHEME: &str = "aether";
 /// Canonical authority host for custom-scheme deep links.
 pub const STUDIO_DEEP_LINK_HOST: &str = "studio";
+/// Alternate custom URL scheme accepted for direct Studio deep links (`nve-studio://...`).
+pub const STUDIO_ALT_DEEP_LINK_SCHEME: &str = "nve-studio";
 /// Canonical HTTPS universal-link hostname for Studio Workspace deep links.
 pub const STUDIO_UNIVERSAL_LINK_HOST: &str = "studio.nve.dev";
 
@@ -137,22 +139,88 @@ impl StudioRoute {
             .allow_web_paths(true)
     }
 
-    /// Parses either a relative path (`/docs`, `/task/1`, `/doc/2`, `/channels?channel=design`),
-    /// custom-scheme URI (`aether://studio/doc/2`), or HTTPS universal link
-    /// (`https://studio.nve.dev/stream`) into a typed [`StudioRoute`].
+    /// Parses a relative path (`/docs`, `/task/1`, `/doc/2`, `/channels?channel=design`,
+    /// `/channel/design`), custom-scheme URI (`aether://studio/doc/2`, `nve-studio://channel/design`),
+    /// or HTTPS universal link (`https://studio.nve.dev/stream`) into a typed [`StudioRoute`].
+    ///
+    /// Returns `None` silently for unrecognized hosts or non-Studio URLs (such as normal Web
+    /// shell loads `http://127.0.0.1:8080/?app=studio` or GitHub Pages URLs).
     pub fn parse_deep_link(uri: &str) -> Option<Self> {
         let trimmed = uri.trim();
-        if trimmed.is_empty() {
+        if trimmed.is_empty()
+            || trimmed
+                .bytes()
+                .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+        {
             return None;
         }
         if trimmed == "/" {
             return Some(Self::Board);
         }
+        let normalized = normalize_studio_deep_link(trimmed)?;
         Self::deep_link_config()
-            .match_uri::<Self>(trimmed)
+            .match_uri::<Self>(&normalized)
             .ok()
             .map(|m| m.route)
     }
+}
+
+fn strip_ascii_prefix_ignore_case<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = s.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix).then(|| &s[prefix.len()..])
+}
+
+/// Normalizes `nve-studio://<host>[/<rest>]` and `/channel/<slug>` aliases into canonical paths
+/// accepted by [`StudioRoute::deep_link_config`], preserving strict host/scheme validation.
+fn normalize_studio_deep_link(uri: &str) -> Option<String> {
+    // 1. `nve-studio://<route-path>` -> `/<route-path>`
+    let path_owned: String;
+    let candidate = if let Some(rest) = strip_ascii_prefix_ignore_case(uri, "nve-studio://") {
+        let cleaned = rest.trim_start_matches('/');
+        if cleaned.is_empty() {
+            return None;
+        }
+        path_owned = format!("/{cleaned}");
+        path_owned.as_str()
+    } else if let Some(rest) = strip_ascii_prefix_ignore_case(uri, "aether://studio") {
+        if rest.is_empty() || rest == "/" {
+            return Some("/board".to_owned());
+        }
+        if !rest.starts_with('/') {
+            return None;
+        }
+        rest
+    } else if let Some(rest) = strip_ascii_prefix_ignore_case(uri, "https://studio.nve.dev") {
+        if rest.is_empty() || rest == "/" {
+            return Some("/board".to_owned());
+        }
+        if !rest.starts_with('/') {
+            return None;
+        }
+        rest
+    } else if uri.starts_with('/') {
+        uri
+    } else {
+        // Any other scheme/host (e.g. `http://127.0.0.1:8080/?app=studio`, `ftp://...`,
+        // `javascript:...`) is rejected silently.
+        return None;
+    };
+
+    // 2. Rewrite `/channel/<slug>` aliases onto `/channels` or `/channels?channel=design`.
+    let path_no_frag = candidate.split('#').next().unwrap_or(candidate);
+    let path_only = path_no_frag.split('?').next().unwrap_or(path_no_frag);
+    if let Some(slug) = path_only.strip_prefix("/channel/") {
+        let slug = slug.trim_end_matches('/');
+        if slug.eq_ignore_ascii_case("engineering") {
+            return Some("/channels".to_owned());
+        }
+        if slug.eq_ignore_ascii_case("design") || slug.eq_ignore_ascii_case("design-sync") {
+            return Some("/channels?channel=design".to_owned());
+        }
+        return None;
+    }
+
+    Some(candidate.to_owned())
 }
 
 /// Synchronized Back/Forward navigation stack wrapping [`nve_router::RouterState<StudioRoute>`].

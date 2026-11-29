@@ -11,6 +11,7 @@
 use dioxus_core::EventHandler;
 use nve_dioxus::prelude::*;
 use nve_dioxus::traits::TraitScope;
+use nve_dioxus::{DirectHostHandle, use_direct_host};
 use nve_sync::RoomStatus;
 use nve_sync_dioxus::{use_presence_reader, use_room_status};
 use nve_ui::{
@@ -18,6 +19,8 @@ use nve_ui::{
 };
 
 use crate::collab::{StudioPeerMeta, SyncConnectionAction, try_use_studio_sync};
+use crate::direct_host;
+use crate::ui::native_views::KeychainSyncRow;
 use crate::state::{AccentTheme, CornerRadiusMode, DensityMode, LayoutEngineMode, WorkspaceState};
 use crate::theme::badge_min_w;
 use crate::traits::{StudioTraitPreviewChip, studio_compact_override};
@@ -74,15 +77,18 @@ fn options<T: Copy + PartialEq>(
         .collect()
 }
 
-/// Applies `choices[idx]` through `set`.
+/// Applies `choices[idx]` through `set` and triggers a subtle selection haptic.
 fn apply_choice<T: Copy>(
     store: StudioStore,
+    host: &DirectHostHandle,
     choices: &[(T, &'static str, &'static str)],
     idx: usize,
     set: fn(&mut WorkspaceState, T),
 ) {
     if let Some(&(v, _, _)) = choices.get(idx) {
         store.update(|st| set(st, v));
+        let services = store.services();
+        direct_host::haptic_selection(Some(host), Some(services.slots()));
     }
 }
 
@@ -110,6 +116,7 @@ const ENGINES: &[(LayoutEngineMode, &str, &str)] = &[
 pub(crate) fn StudioPanel(mobile: bool) -> Element {
     nve_dioxus::render_probe::record_render("StudioPanel");
     let store = use_studio();
+    let host = use_direct_host();
     let s = use_studio_style();
     let t = s.t;
     let config = store.style.read().config;
@@ -168,11 +175,17 @@ pub(crate) fn StudioPanel(mobile: bool) -> Element {
                 text { nve_style: text_style(caption, 9.0), "ACCENT" }
                 OptionRow {
                     options: options(&ACCENTS[..2], config.accent),
-                    apply: move |idx| apply_choice(store, ACCENTS, idx, WorkspaceState::set_accent),
+                    apply: {
+                        let h = host.clone();
+                        move |idx| apply_choice(store, &h, ACCENTS, idx, WorkspaceState::set_accent)
+                    },
                 }
                 OptionRow {
                     options: options(&ACCENTS[2..], config.accent),
-                    apply: move |idx| apply_choice(store, &ACCENTS[2..], idx, WorkspaceState::set_accent),
+                    apply: {
+                        let h = host.clone();
+                        move |idx| apply_choice(store, &h, &ACCENTS[2..], idx, WorkspaceState::set_accent)
+                    },
                 }
             }
 
@@ -184,12 +197,18 @@ pub(crate) fn StudioPanel(mobile: bool) -> Element {
                 text { nve_style: text_style(caption, 9.0), "RADIUS (0 / 12 / 18)" }
                 OptionRow {
                     options: options(RADII, config.radius),
-                    apply: move |idx| apply_choice(store, RADII, idx, WorkspaceState::set_radius),
+                    apply: {
+                        let h = host.clone();
+                        move |idx| apply_choice(store, &h, RADII, idx, WorkspaceState::set_radius)
+                    },
                 }
                 text { nve_style: text_style(caption, 9.0), "DENSITY" }
                 OptionRow {
                     options: options(DENSITIES, config.density),
-                    apply: move |idx| apply_choice(store, DENSITIES, idx, WorkspaceState::set_density),
+                    apply: {
+                        let h = host.clone();
+                        move |idx| apply_choice(store, &h, DENSITIES, idx, WorkspaceState::set_density)
+                    },
                 }
             }
 
@@ -201,7 +220,10 @@ pub(crate) fn StudioPanel(mobile: bool) -> Element {
                 text { nve_style: text_style(caption, 9.0), "LAYOUT ENGINE" }
                 OptionRow {
                     options: options(ENGINES, engine),
-                    apply: move |idx| apply_choice(store, ENGINES, idx, WorkspaceState::set_layout_engine),
+                    apply: {
+                        let h = host.clone();
+                        move |idx| apply_choice(store, &h, ENGINES, idx, WorkspaceState::set_layout_engine)
+                    },
                 }
                 view {
                     test_id: "layout-engine-readout",
@@ -221,7 +243,11 @@ pub(crate) fn StudioPanel(mobile: bool) -> Element {
                     s.m.button_radius,
                     Some(xray),
                 )),
-                on_press: move |_| store.update(|st| st.toggle_xray()),
+                on_press: move |_| {
+                    store.update(|st| st.toggle_xray());
+                    let services = store.services();
+                    direct_host::haptic_selection(Some(&host), Some(services.slots()));
+                },
                 if xray { "X-Ray HUD: ON" } else { "X-Ray HUD: OFF" }
             }
 
@@ -355,6 +381,8 @@ fn SyncCard() -> Element {
                     "{conn_label}"
                 }
             }
+            Separator {}
+            KeychainSyncRow {}
         }
     }
 }

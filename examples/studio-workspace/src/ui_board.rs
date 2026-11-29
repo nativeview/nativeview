@@ -7,12 +7,14 @@
 //! change re-renders one card.
 
 use nve_dioxus::prelude::*;
+use nve_dioxus::use_direct_host;
 use nve_ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Input, TabList,
     TabTrigger, TabsRoot,
 };
 
 use crate::assets::avatar_for_author;
+use crate::direct_host;
 use crate::routes::StudioRoute;
 use crate::state::{BoardFilter, Priority, TaskItem, TaskStatus, filter_tasks};
 use crate::theme::task_status_tone;
@@ -60,8 +62,10 @@ fn board_button_style(s: &StudioStyle, width: u32, active: bool) -> TypedStyle {
 fn BoardComposer() -> Element {
     nve_dioxus::render_probe::record_render("BoardComposer");
     let store = use_studio();
+    let host = use_direct_host();
     let s = use_studio_style();
     let draft = store.board_draft.read().new_task_draft.clone();
+    let host_sub = host.clone();
     rsx! {
         view {
             nve_style: row_center(5.0).width_pct(100.0).flex_shrink(0.0),
@@ -73,9 +77,12 @@ fn BoardComposer() -> Element {
                     value: draft,
                     accessibility_label: Some("New issue title".into()),
                     on_change: move |txt: String| store.update(|st| st.set_new_task_draft(txt)),
-                    on_submit: move |_| store.update(|st| {
-                        let _ = st.submit_new_task_draft();
-                    }),
+                    on_submit: move |_| {
+                        if store.update(|st| st.submit_new_task_draft()) {
+                            let services = store.services();
+                            direct_host::haptic_confirm_batch(Some(&host_sub), Some(services.slots()));
+                        }
+                    },
                 }
             }
             Button {
@@ -83,9 +90,12 @@ fn BoardComposer() -> Element {
                 size: ButtonSize::Sm,
                 test_id: Some("board-new-task-submit".into()),
                 nve_style: Some(board_button_style(&s, 56, true)),
-                on_press: move |_| store.update(|st| {
-                    let _ = st.submit_new_task_draft();
-                }),
+                on_press: move |_| {
+                    if store.update(|st| st.submit_new_task_draft()) {
+                        let services = store.services();
+                        direct_host::haptic_confirm_batch(Some(&host), Some(services.slots()));
+                    }
+                },
                 "+ Add"
             }
         }

@@ -580,4 +580,53 @@ impl WorkspaceState {
         };
         self.commit_action(label, |s| s.doc_markdown_preview_open = next);
     }
+
+    /// Imports parsed Markdown blocks as a new [`WorkspaceDoc`], switches to `ActiveView::Docs`,
+    /// pushes `/doc/:id`, and records a status notice.
+    pub fn import_markdown_doc(
+        &mut self,
+        title: String,
+        slug: String,
+        parsed_blocks: Vec<(DocBlockKind, String)>,
+    ) -> u32 {
+        let doc_id = self.current.next_doc_id;
+        let clean_title = if title.trim().is_empty() {
+            format!("Imported Doc #{doc_id:02}")
+        } else {
+            title.trim().to_owned()
+        };
+        let slug = if slug.is_empty() { format!("imported-{doc_id}") } else { slug };
+        let mut next_bid = self.current.next_block_id;
+        let mut blocks: Vec<DocBlock> = parsed_blocks
+            .into_iter()
+            .map(|(kind, text)| {
+                let id = next_bid;
+                next_bid = next_bid.saturating_add(1);
+                DocBlock { id, kind, text }
+            })
+            .collect();
+        if blocks.is_empty() {
+            blocks.push(DocBlock { id: next_bid, kind: DocBlockKind::Heading1, text: clean_title.clone() });
+            next_bid = next_bid.saturating_add(1);
+        }
+        let block_count = blocks.len();
+        self.commit_action(format!("Import {clean_title}"), |s| {
+            s.docs.make_mut().push(WorkspaceDoc {
+                id: doc_id,
+                slug,
+                title: clean_title.clone(),
+                updated_at: "Imported".into(),
+                blocks,
+            });
+            s.active_view = super::ActiveView::Docs;
+            s.active_doc_id = doc_id;
+            s.next_doc_id = doc_id.saturating_add(1);
+            s.next_block_id = next_bid;
+            s.doc_editing_block_id = None;
+            s.doc_edit_draft.clear();
+        });
+        self.router.push(crate::routes::StudioRoute::Doc { id: doc_id });
+        self.last_clipboard_notice = Some(format!("Imported {clean_title} ({block_count} blocks)"));
+        doc_id
+    }
 }

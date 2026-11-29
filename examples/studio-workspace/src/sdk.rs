@@ -1,34 +1,24 @@
-//! Native platform capability integration (`DirectClipboardClient` + `DirectSystemEnvClient` +
-//! `ServiceSlots` + lean `NVE_IFACE_HOST = 5`) for **Aether Studio Workspace**.
+//! Lean `NVE_IFACE_HOST = 5` (`SERVICE_WINDOW` / `SERVICE_CHANNEL`) + single-binary
+//! [`ServiceSlots`] fallback for **Aether Studio Workspace**.
 //!
-//! Wires clipboard (Markdown export + deep-link route URLs) and system environment (theme + locale
-//! sync) across both:
-//! - Bound `NVE_IFACE_DIRECT_HOST = 6` Direct-FFI ops (`NveDirectHostEnv` + `LocalAsyncTable`), and
-//! - Zero-serialization single-binary [`ServiceSlots`] fallback for headless/WASM/standalone runs.
+//! Direct-First `NVE_IFACE_DIRECT_HOST = 6` state lives exclusively on `DioxusSurface::direct_host()`
+//! / `DioxusSurface::direct_events()` and is accessed via [`crate::direct_host`].
 
 use std::any::{Any, TypeId};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
-use nve_abi::{
-    HostServiceId, LocalAsyncTable, NveDirectHostEnv, NveHostBatchError, NveHostCallbacks,
-};
-use nve_clipboard::generated::ClipboardBackend as DirectClipboardOps;
-use nve_clipboard::{ClipboardBackend, DirectClipboardClient, MemoryClipboard};
-use nve_desktop_menu::generated::DesktopMenuBackend as DirectDesktopMenuOps;
-use nve_desktop_menu::{
-    ContextMenuRequest, DesktopMenuBackend, DesktopMenuCapabilities, DesktopMenuEvent,
-    DirectDesktopMenuClient, MenuItemPatch, MenuItemSpec, NVE_MOD_DESKTOP_MENU_SERVICE_ID,
-};
+use nve_abi::{NveHostBatchError, NveHostCallbacks};
+use nve_clipboard::{ClipboardBackend, MemoryClipboard};
+use nve_haptics::{HapticsBackend, MemoryHaptics};
 use nve_host_services::{
-    FfiHostServices, HostChannelEvent, HostEvent, HostPushEvent, HostServiceProvider, InvokeResult,
+    FfiHostServices, HostChannelEvent, HostEvent, HostServiceProvider, InvokeResult,
     MemoryHostServices, ServiceError, ServiceSlots, TypedEventBus,
 };
-use nve_system_env::generated::SystemEnvBackend as DirectSystemEnvOps;
+use nve_linking::{LinkingBackend, MemoryLinking};
 use nve_system_env::{
-    decode_system_env_locale_changed, decode_system_env_theme_changed, ColorScheme,
-    DirectSystemEnvClient, LocaleSnapshot, MemorySystemEnv, NativeSystemEnv, SystemEnvBackend,
-    SystemEnvBridge, SystemEnvEvent, ThemeSnapshot, EVENT_LOCALE_CHANGED, EVENT_THEME_CHANGED,
-    NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+    ColorScheme, LocaleSnapshot, MemorySystemEnv, NativeSystemEnv, SystemEnvBackend,
+    SystemEnvBridge, SystemEnvEvent, ThemeSnapshot,
 };
 
 /// Synchronized host system environment snapshot (theme + locale).
@@ -50,14 +40,13 @@ impl Default for StudioSystemEnv {
     }
 }
 
-/// Summary returned when applying or draining typed [`SystemEnvEvent`] & [`DesktopMenuEvent`] updates.
+/// Summary returned when applying or draining typed [`SystemEnvEvent`] or lean host-batch updates.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct HostEventSyncReport {
     pub processed_events: usize,
     pub non_cancelled_responses: usize,
     pub updated_theme: Option<ThemeSnapshot>,
     pub updated_locale: Option<LocaleSnapshot>,
-    pub desktop_menu_event: Option<DesktopMenuEvent>,
 }
 
 impl HostEventSyncReport {
@@ -66,20 +55,31 @@ impl HostEventSyncReport {
     }
 }
 
-/// Dual-mode host service facade for Aether Studio Workspace.
+/// Builds the default headless single-binary [`ServiceSlots`] snapshot.
 ///
-/// Routes OS capabilities (`clipboard`, `system-env`) through bound `NVE_IFACE_DIRECT_HOST = 6`
-/// (`DirectClipboardClient` / `DirectSystemEnvClient`) when hosted, falling back seamlessly to
-/// single-binary lock-free [`ServiceSlots`] in headless/standalone runs, while keeping lean
-/// `NVE_IFACE_HOST = 5` (`FfiHostServices`) strictly for `SERVICE_WINDOW` / `SERVICE_CHANNEL`.
+/// Seeds deterministic in-memory `clipboard`, `system-env`, `linking`, and `haptics` slots;
+/// intentionally NEVER seeds `filesystem` or `secure-store` by default so unbound / Web runs
+/// honestly report those OS capabilities as unavailable unless a host or test registers them.
+fn default_slots(env: StudioSystemEnv) -> ServiceSlots {
+    ServiceSlots::builder()
+        .set::<dyn ClipboardBackend>(Arc::new(MemoryClipboard::new()))
+        .set::<dyn SystemEnvBackend>(Arc::new(MemorySystemEnv::with_initial(
+            env.theme, env.locale,
+        )))
+        .set::<dyn LinkingBackend>(Arc::new(MemoryLinking::new()))
+        .set::<dyn HapticsBackend>(Arc::new(MemoryHaptics::new()))
+        .build()
+}
+
+/// Lean `NVE_IFACE_HOST = 5` (`SERVICE_WINDOW` / `SERVICE_CHANNEL`) provider and single-binary
+/// [`ServiceSlots`] fallback for Aether Studio Workspace.
 pub struct StudioHostServices {
     ffi: FfiHostServices,
-    direct_env: Mutex<Option<NveDirectHostEnv>>,
-    local_async: Arc<LocalAsyncTable>,
     slots: ServiceSlots,
     typed_events: Arc<TypedEventBus>,
     fallback: Arc<dyn HostServiceProvider>,
     memory_fallback: Option<Arc<MemoryHostServices>>,
+    initial_url_applied: AtomicBool,
 }
 
 impl Default for StudioHostServices {
@@ -92,7 +92,7 @@ impl StudioHostServices {
     /// Creates a [`StudioHostServices`] whose [`ServiceSlots`] fallback reports the Studio
     /// defaults (dark theme + `en-US` locale): deterministic for headless runs, tests, and SSR.
     pub fn new() -> Self {
-        Self::seeded(StudioSystemEnv::default())
+        Self::with_slots(default_slots(StudioSystemEnv::default()))
     }
 
     /// Creates a [`StudioHostServices`] whose fallback reports the OS appearance and locale
@@ -101,20 +101,10 @@ impl StudioHostServices {
     pub fn native() -> Self {
         let os = NativeSystemEnv::new();
         let defaults = StudioSystemEnv::default();
-        Self::seeded(StudioSystemEnv {
+        Self::with_slots(default_slots(StudioSystemEnv {
             theme: os.get_theme().unwrap_or(defaults.theme),
             locale: os.get_locale().unwrap_or(defaults.locale),
-        })
-    }
-
-    fn seeded(env: StudioSystemEnv) -> Self {
-        let slots = ServiceSlots::builder()
-            .set::<dyn ClipboardBackend>(Arc::new(MemoryClipboard::new()))
-            .set::<dyn SystemEnvBackend>(Arc::new(MemorySystemEnv::with_initial(
-                env.theme, env.locale,
-            )))
-            .build();
-        Self::with_slots(slots)
+        }))
     }
 
     /// Creates a [`StudioHostServices`] backed by an explicit [`ServiceSlots`] snapshot.
@@ -123,55 +113,48 @@ impl StudioHostServices {
         let fallback: Arc<dyn HostServiceProvider> = mem.clone();
         Self {
             ffi: FfiHostServices::new(),
-            direct_env: Mutex::new(None),
-            local_async: Arc::new(LocalAsyncTable::new()),
             slots,
             typed_events: Arc::new(TypedEventBus::new()),
             fallback,
             memory_fallback: Some(mem),
+            initial_url_applied: AtomicBool::new(false),
         }
     }
 
     /// Creates a [`StudioHostServices`] using an explicit lean [`MemoryHostServices`] fallback
     /// for `SERVICE_WINDOW`/`SERVICE_CHANNEL` alongside default in-memory `ServiceSlots`.
     pub fn with_memory(memory: Arc<MemoryHostServices>) -> Self {
-        let env = StudioSystemEnv::default();
-        let slots = ServiceSlots::builder()
-            .set::<dyn ClipboardBackend>(Arc::new(MemoryClipboard::new()))
-            .set::<dyn SystemEnvBackend>(Arc::new(MemorySystemEnv::with_initial(
-                env.theme, env.locale,
-            )))
-            .build();
         let fallback: Arc<dyn HostServiceProvider> = memory.clone();
         Self {
             ffi: FfiHostServices::new(),
-            direct_env: Mutex::new(None),
-            local_async: Arc::new(LocalAsyncTable::new()),
-            slots,
+            slots: default_slots(StudioSystemEnv::default()),
             typed_events: Arc::new(TypedEventBus::new()),
             fallback,
             memory_fallback: Some(memory),
+            initial_url_applied: AtomicBool::new(false),
         }
     }
 
     /// Creates a [`StudioHostServices`] using any custom lean [`HostServiceProvider`] fallback.
     pub fn with_fallback(fallback: Arc<dyn HostServiceProvider>) -> Self {
-        let env = StudioSystemEnv::default();
-        let slots = ServiceSlots::builder()
-            .set::<dyn ClipboardBackend>(Arc::new(MemoryClipboard::new()))
-            .set::<dyn SystemEnvBackend>(Arc::new(MemorySystemEnv::with_initial(
-                env.theme, env.locale,
-            )))
-            .build();
         Self {
             ffi: FfiHostServices::new(),
-            direct_env: Mutex::new(None),
-            local_async: Arc::new(LocalAsyncTable::new()),
-            slots,
+            slots: default_slots(StudioSystemEnv::default()),
             typed_events: Arc::new(TypedEventBus::new()),
             fallback,
             memory_fallback: None,
+            initial_url_applied: AtomicBool::new(false),
         }
+    }
+
+    /// Marks whether the current Direct-FFI binding's launch `initial_url()` has been evaluated.
+    pub(crate) fn set_initial_url_applied(&self, applied: bool) {
+        self.initial_url_applied.store(applied, Ordering::Release);
+    }
+
+    /// Atomically swaps `initial_url_applied`, returning the previous flag.
+    pub(crate) fn swap_initial_url_applied(&self, applied: bool) -> bool {
+        self.initial_url_applied.swap(applied, Ordering::AcqRel)
     }
 
     /// Binds or unbinds lean `NVE_IFACE_HOST = 5` callbacks (`SERVICE_WINDOW` / `SERVICE_CHANNEL`).
@@ -182,33 +165,6 @@ impl StudioHostServices {
     /// Returns `true` when lean `NVE_IFACE_HOST = 5` native host callbacks are currently bound.
     pub fn is_ffi_bound(&self) -> bool {
         self.ffi.is_bound()
-    }
-
-    /// Binds or unbinds `NVE_IFACE_DIRECT_HOST = 6` (`NveDirectHostEnv`), clearing any in-flight
-    /// local async callbacks when unbinding.
-    pub fn bind_direct_host(&self, env: Option<NveDirectHostEnv>) {
-        if env.is_none() {
-            self.local_async.clear();
-        }
-        *self.direct_env.lock().unwrap_or_else(|e| e.into_inner()) = env;
-    }
-
-    /// Returns `true` when `NVE_IFACE_DIRECT_HOST = 6` is currently bound.
-    pub fn is_direct_bound(&self) -> bool {
-        self.direct_env
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_some()
-    }
-
-    /// Returns a copy of the currently bound [`NveDirectHostEnv`], if any.
-    pub fn direct_env(&self) -> Option<NveDirectHostEnv> {
-        *self.direct_env.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// Returns the local async completion table backing Direct-FFI async calls.
-    pub fn local_async(&self) -> &Arc<LocalAsyncTable> {
-        &self.local_async
     }
 
     /// Returns the lock-free [`ServiceSlots`] snapshot used when Direct-FFI is unbound.
@@ -224,204 +180,6 @@ impl StudioHostServices {
     /// Returns the typed event bus carrying [`SystemEnvEvent`] updates.
     pub fn system_env_events(&self) -> &TypedEventBus {
         &self.typed_events
-    }
-
-    /// Writes `text` via [`DirectClipboardClient`] (when direct-bound) or [`ServiceSlots`].
-    pub fn copy_text(&self, text: &str) -> Result<(), ServiceError> {
-        if let Some(env) = self.direct_env() {
-            // SAFETY: `env` stays live until the host calls `bind_direct_host(None)`.
-            let client =
-                unsafe { DirectClipboardClient::from_env(env, Arc::clone(&self.local_async)) };
-            if let Some(client) = client {
-                return client.write_text(text).map_err(ServiceError::from);
-            }
-        }
-        self.slots
-            .get::<dyn ClipboardBackend>()
-            .ok_or(ServiceError::Unsupported)?
-            .write_text(text)
-    }
-
-    /// Reads text back via [`DirectClipboardClient`] (when direct-bound) or [`ServiceSlots`].
-    pub fn read_clipboard_text(&self) -> Result<Option<String>, ServiceError> {
-        if let Some(env) = self.direct_env() {
-            // SAFETY: `env` stays live until the host calls `bind_direct_host(None)`.
-            let client =
-                unsafe { DirectClipboardClient::from_env(env, Arc::clone(&self.local_async)) };
-            if let Some(client) = client {
-                return client.read_text().map_err(ServiceError::from);
-            }
-        }
-        self.slots
-            .get::<dyn ClipboardBackend>()
-            .ok_or(ServiceError::Unsupported)?
-            .read_text()
-    }
-
-    /// Queries the live system theme and locale via [`DirectSystemEnvClient`] or [`ServiceSlots`].
-    pub fn fetch_system_env(&self) -> Result<StudioSystemEnv, ServiceError> {
-        if let Some(env) = self.direct_env() {
-            // SAFETY: `env` stays live until the host calls `bind_direct_host(None)`.
-            let client =
-                unsafe { DirectSystemEnvClient::from_env(env, Arc::clone(&self.local_async)) };
-            if let Some(client) = client {
-                let theme = ThemeSnapshot::from(client.get_theme().map_err(ServiceError::from)?);
-                let locale = client.get_locale().map_err(ServiceError::from)?;
-                return Ok(StudioSystemEnv { theme, locale });
-            }
-        }
-        let backend = self
-            .slots
-            .get::<dyn SystemEnvBackend>()
-            .ok_or(ServiceError::Unsupported)?;
-        let theme = backend.get_theme()?;
-        let locale = backend.get_locale()?;
-        Ok(StudioSystemEnv { theme, locale })
-    }
-
-    /// Queries native desktop menu / tray capabilities via Direct-FFI or [`ServiceSlots`].
-    /// Returns all-`false` on Web, mobile, or unbound hosts so `nve-ui` renders fallback menus.
-    pub fn desktop_menu_capabilities(&self) -> DesktopMenuCapabilities {
-        if let Some(env) = self.direct_env() {
-            // SAFETY: `env` stays live until the host calls `bind_direct_host(None)`.
-            let client =
-                unsafe { DirectDesktopMenuClient::from_env(env, Arc::clone(&self.local_async)) };
-            if let Some(client) = client
-                && let Ok(caps) = client.capabilities()
-            {
-                return caps;
-            }
-        }
-        self.slots
-            .get::<dyn DesktopMenuBackend>()
-            .and_then(|b| b.capabilities().ok())
-            .unwrap_or_default()
-    }
-
-    /// Installs the Studio menu bar on the active host (`set_app_menu` on macOS, `set_window_menu`
-    /// on Windows/Linux), returning `false` cleanly on Web/mobile hosts with no native menu bar.
-    pub fn install_desktop_menu(&self, window_id: u64, items: Vec<MenuItemSpec>) -> bool {
-        let caps = self.desktop_menu_capabilities();
-        if !caps.has_app_menu_bar && !caps.has_window_menu_bar {
-            return false;
-        }
-        if let Some(env) = self.direct_env() {
-            // SAFETY: `env` stays live until the host calls `bind_direct_host(None)`.
-            let client =
-                unsafe { DirectDesktopMenuClient::from_env(env, Arc::clone(&self.local_async)) };
-            if let Some(client) = client {
-                let res = if caps.has_app_menu_bar {
-                    client.set_app_menu(items)
-                } else {
-                    client.set_window_menu(window_id, items)
-                };
-                return res.is_ok();
-            }
-        }
-        if let Some(backend) = self.slots.get::<dyn DesktopMenuBackend>() {
-            let res = if caps.has_app_menu_bar {
-                backend.set_app_menu(items)
-            } else {
-                backend.set_window_menu(window_id, items)
-            };
-            return res.is_ok();
-        }
-        false
-    }
-
-    /// Applies an O(1) incremental [`MenuItemPatch`] to the installed native desktop menu.
-    pub fn update_desktop_menu_item(&self, patch: MenuItemPatch) -> bool {
-        if let Some(env) = self.direct_env() {
-            // SAFETY: `env` stays live until the host calls `bind_direct_host(None)`.
-            let client =
-                unsafe { DirectDesktopMenuClient::from_env(env, Arc::clone(&self.local_async)) };
-            if let Some(client) = client {
-                return client.update_item(patch).is_ok();
-            }
-        }
-        self.slots
-            .get::<dyn DesktopMenuBackend>()
-            .is_some_and(|b| b.update_item(patch).is_ok())
-    }
-
-    /// Opens a native OS context menu if `capabilities().has_native_context_menu` is `true`,
-    /// returning `false` on Web/mobile so callers fall back to `nve-ui::DropdownMenu`.
-    pub fn show_desktop_context_menu(&self, req: ContextMenuRequest) -> bool {
-        if !self.desktop_menu_capabilities().has_native_context_menu {
-            return false;
-        }
-        if let Some(env) = self.direct_env() {
-            // SAFETY: `env` stays live until the host calls `bind_direct_host(None)`.
-            let client =
-                unsafe { DirectDesktopMenuClient::from_env(env, Arc::clone(&self.local_async)) };
-            if let Some(client) = client {
-                return client.show_context_menu(req).is_ok();
-            }
-        }
-        self.slots
-            .get::<dyn DesktopMenuBackend>()
-            .is_some_and(|b| b.show_context_menu(req).is_ok())
-    }
-
-    /// Completes an in-flight Direct-FFI async callback registered in [`Self::local_async`].
-    pub fn dispatch_direct_completion(&self, local_req_id: u64, status: i32, payload: &[u8]) -> bool {
-        self.local_async.complete(local_req_id, status, payload)
-    }
-
-    /// Dispatches one Direct-FFI push event (`NVE_IFACE_DIRECT_HOST = 6`), decoding
-    /// `NVE_MOD_SYSTEM_ENV_SERVICE_ID` theme/locale updates and publishing retained snapshots.
-    pub fn dispatch_direct_event(
-        &self,
-        service_id: HostServiceId,
-        event_id: u32,
-        _flags: u32,
-        payload: &[u8],
-    ) -> HostEventSyncReport {
-        let mut report = HostEventSyncReport::default();
-        if service_id == NVE_MOD_DESKTOP_MENU_SERVICE_ID {
-            if let Some(ev) = DesktopMenuEvent::read_direct(event_id, payload) {
-                report.processed_events = 1;
-                report.desktop_menu_event = Some(ev);
-            }
-            return report;
-        }
-        if service_id != NVE_MOD_SYSTEM_ENV_SERVICE_ID {
-            let ev = HostPushEvent {
-                service_id: service_id.0,
-                event_id,
-                payload: payload.to_vec(),
-            };
-            if let Some(bus) = self.typed_event_bus() {
-                let _ = bus.publish(ev);
-            } else {
-                let _ = self.typed_events.publish(ev);
-            }
-            report.processed_events = 1;
-            return report;
-        }
-        match event_id {
-            EVENT_THEME_CHANGED => {
-                if let Ok(ev) = decode_system_env_theme_changed(payload) {
-                    let theme = ThemeSnapshot::from(ev.snapshot);
-                    report.processed_events = 1;
-                    report.updated_theme = Some(theme);
-                    let _ = self
-                        .typed_events
-                        .publish_retained_notify(SystemEnvEvent::ThemeChanged(theme));
-                }
-            }
-            EVENT_LOCALE_CHANGED => {
-                if let Ok(ev) = decode_system_env_locale_changed(payload) {
-                    report.processed_events = 1;
-                    report.updated_locale = Some(ev.locale.clone());
-                    let _ = self
-                        .typed_events
-                        .publish_retained_notify(SystemEnvEvent::LocaleChanged(ev.locale));
-                }
-            }
-            _ => {}
-        }
-        report
     }
 
     /// Applies direct typed [`SystemEnvEvent`]s and publishes them onto [`Self::system_env_events`]

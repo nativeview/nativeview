@@ -8,11 +8,13 @@
 //! creating content, or toggling the panel never re-renders an unrelated pane.
 
 use nve_dioxus::prelude::*;
+use nve_dioxus::use_direct_host;
 use nve_router::Routable;
 use nve_ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Separator,
 };
 
+use crate::direct_host;
 use crate::state::{ActiveView, HOST_SURFACES};
 use crate::theme::badge_min_w;
 use crate::ui::store::{NavCounts, use_studio};
@@ -150,6 +152,7 @@ fn NavTabList(padding: u32) -> Element {
 pub(crate) fn MobileChrome() -> Element {
     nve_dioxus::render_probe::record_render("MobileChrome");
     let store = use_studio();
+    let host = use_direct_host();
     let s = use_studio_style();
     let nav = store.nav.read();
     let (nav_open, studio_open) = (nav.mobile_nav_open, nav.mobile_studio_open);
@@ -193,7 +196,11 @@ pub(crate) fn MobileChrome() -> Element {
                     size: ButtonSize::Sm,
                     test_id: Some("btn-new-task".into()),
                     nve_style: Some(pill(58.0, None)),
-                    on_press: move |_| store.update(|st| st.create_new_task()),
+                    on_press: move |_| {
+                        store.update(|st| st.create_new_task());
+                        let services = store.services();
+                        direct_host::haptic_confirm_batch(Some(&host), Some(services.slots()));
+                    },
                     "+ Task"
                 }
                 Button {
@@ -265,6 +272,7 @@ fn StudioPanelToggle() -> Element {
 pub(crate) fn DesktopSidebar() -> Element {
     nve_dioxus::render_probe::record_render("DesktopSidebar");
     let store = use_studio();
+    let host = use_direct_host();
     let s = use_studio_style();
     let new_task_style = s
         .compact_control(
@@ -328,7 +336,11 @@ pub(crate) fn DesktopSidebar() -> Element {
                     size: ButtonSize::Sm,
                     test_id: Some("btn-new-task".into()),
                     nve_style: Some(new_task_style),
-                    on_press: move |_| store.update(|st| st.create_new_task()),
+                    on_press: move |_| {
+                        store.update(|st| st.create_new_task());
+                        let services = store.services();
+                        direct_host::haptic_confirm_batch(Some(&host), Some(services.slots()));
+                    },
                     "+ New Task"
                 }
                 StudioPanelToggle {}
@@ -342,6 +354,7 @@ pub(crate) fn DesktopSidebar() -> Element {
 pub(crate) fn RouteNavBar(compact_header: bool) -> Element {
     nve_dioxus::render_probe::record_render("RouteNavBar");
     let store = use_studio();
+    let host = use_direct_host();
     let s = use_studio_style();
     let route = store.route.read();
     let (can_back, can_forward) = (route.can_back, route.can_forward);
@@ -411,9 +424,12 @@ pub(crate) fn RouteNavBar(compact_header: bool) -> Element {
                 nve_style: Some(copy_url_style),
                 on_press: move |_| {
                     let services = store.services();
-                    store.update(|st| {
-                        let _ = st.copy_current_route_url(&services);
+                    let ok = store.update(|st| {
+                        st.copy_current_route_url(Some(&host), &services).is_ok()
                     });
+                    if ok {
+                        direct_host::haptic_selection(Some(&host), Some(services.slots()));
+                    }
                 },
                 "{copy_url_lbl}"
             }
