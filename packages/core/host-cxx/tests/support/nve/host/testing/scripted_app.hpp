@@ -1,7 +1,9 @@
 // Test support shared by the native host suites (GTK, Qt, Windows): a C ABI app (`nve_get_interface`)
 // that a test scripts directly. Ops written to `w` are flushed as one `NVE2` frame on the runtime's
 // next render; dispatched events are recorded (companion arena bytes copied) and handed to `on_event`,
-// which may write more ops (e.g. echo a controlled input's value). Like any C ABI app it is rendered
+// which may write more ops (e.g. echo a controlled input's value). Like an app whose listeners
+// consume nothing, an `Escape` / `GoBack` key down reports `NVE_DISPATCH_RESULT_CLOSE_REQUEST`
+// (`report_close_requests`), so the runtime routes its one `close`. Like any C ABI app it is rendered
 // only after it accepts an event: tests push ops written outside `on_event` by dispatching
 // `flush_event()` (not recorded).
 //
@@ -74,6 +76,7 @@ class ScriptedApp {
   Nve2Writer w;
   std::vector<RecordedEvent> events;
   std::function<void(ScriptedApp&, const RecordedEvent&)> on_event;
+  bool report_close_requests = true;
   uint32_t creates = 0u;
   uint32_t destroys = 0u;
   uint32_t renders = 0u;  // non-empty frames produced
@@ -159,9 +162,14 @@ class ScriptedApp {
   static uint32_t dispatch_events(NveAppHandle h, NveEventBatch batch) {
     ScriptedApp* self = app_of(h);
     if (self == nullptr) return 0u;
+    bool close_request = false;
     for (uint32_t i = 0u; batch.events != nullptr && i < batch.event_count; ++i) {
       const NveEvent& raw = batch.events[i];
       if (raw.node == kFlushNode) continue;
+      if (raw.table == NVE_TABLE_INTERACTION && raw.event == NVE_INTERACTION_EVENT_KEY_DOWN) {
+        const std::string_view key = event_key(raw, batch);
+        close_request = close_request || (self->report_close_requests && (key == "Escape" || key == "GoBack"));
+      }
       const std::span<const uint8_t> b = event_bytes(raw, batch);
       RecordedEvent rec{};
       rec.ev = raw;
@@ -171,8 +179,20 @@ class ScriptedApp {
       self->events.push_back(std::move(rec));
       if (self->on_event) self->on_event(*self, self->events.back());
     }
-    return self->w.pending() ? 1u : 0u;
+    return (self->w.pending() ? NVE_DISPATCH_RESULT_DIRTY : 0u) | (close_request ? NVE_DISPATCH_RESULT_CLOSE_REQUEST : 0u);
   }
+
+ public:
+  /// Custom `close` events received (from the runtime's close request or a light dismiss).
+  [[nodiscard]] size_t close_count(uint32_t node = 0u) const noexcept {
+    size_t n = 0u;
+    for (const RecordedEvent& e : events) {
+      n += e.ev.table == NVE_TABLE_CUSTOM && e.custom_name() == "close" && (node == 0u || e.ev.node == node) ? 1u : 0u;
+    }
+    return n;
+  }
+
+ private:
 
   std::vector<Instance*> instances_;
 };

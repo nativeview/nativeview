@@ -13,6 +13,17 @@ namespace nve::gtk {
 
 /// `g_object_get_data` key of the `GtkNodeView` behind each retained widget.
 inline constexpr const char* kViewKey = "nve-gtk-view";
+/// `g_object_get_data` key of the scroll view owning a `GtkFixed` scroll content.
+inline constexpr const char* kScrollOwnerKey = "nve-gtk-scroll-owner";
+
+/// One pooled backdrop scrim of the top layer (behind a modal / `BACKDROP_SCRIM` overlay): blocks
+/// pointer and wheel input below it and paints `color` when `paint`.
+struct GtkScrimSlot {
+  GtkWidget* widget = nullptr;  // owned (ref-sunk) `GtkDrawingArea`
+  GtkEventController* scroll = nullptr;
+  host::ScrimColor color;
+  bool paint = false;
+};
 
 /// Widget family realized for a node; part of the `RetainedTree` tag, so a change recreates it.
 enum class WidgetKind : uint32_t { Fixed, Label, Picture, Entry, TextView, Scrolled, Canvas };
@@ -39,6 +50,7 @@ struct GtkNodeView {
   bool wants_key_down = false;
   bool wants_key_up = false;
   bool focusable = false;
+  bool inert = false;  // an overlay root below the topmost modal (`NveGtkHost::set_overlay_inert`)
   std::optional<int16_t> tab_index;
   std::string dom_id;
   uint32_t aria_relations_res = 0u;
@@ -83,6 +95,10 @@ struct GtkNodeView {
 
 namespace gtk_internal {
 
+[[nodiscard]] inline float positive_or(float v, float fallback) noexcept {
+  return std::isfinite(v) && v > 0.0f ? v : fallback;
+}
+
 struct MappedKey {
   std::string key;
   std::string code;
@@ -117,6 +133,14 @@ void set_accessible_relation(GtkAccessible* acc, GtkAccessibleRelation rel, cons
 void load_css(GtkCssProvider* provider, const std::string& css);
 void detach_from_parent(GtkWidget* widget);
 void unparent_children(GtkWidget* container);
+/// Current text of an entry / text view (NveGtkBindings.cpp).
+[[nodiscard]] std::string editable_text(const GtkNodeView& v);
+/// Disconnects every handler bound to `v` before dropping the widget's controller.
+void remove_controller(GtkNodeView& v, GtkEventController* controller);
+void on_focus_enter(GtkEventControllerFocus*, gpointer data);
+void on_focus_leave(GtkEventControllerFocus*, gpointer data);
+/// The `GtkNodeView` behind `widget` or its nearest ancestor (`nullptr` above every view).
+[[nodiscard]] GtkNodeView* view_at_or_above(GtkWidget* widget) noexcept;
 [[nodiscard]] int px(float v) noexcept;
 
 }  // namespace gtk_internal

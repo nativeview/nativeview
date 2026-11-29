@@ -486,11 +486,8 @@ bool NveGtkHost::set_focused_node(uint32_t node_id) {
 
 bool NveGtkHost::step_tab_focus(bool reverse) {
   GtkNodeView* modal = nullptr;
-  for (auto it = top_layers_.rbegin(); it != top_layers_.rend(); ++it) {
-    if (it->is_modal && it->view != nullptr && !it->view->sem.disabled && !it->view->sem.hidden) {
-      modal = it->view;
-      break;
-    }
+  if (GtkNodeView* const* top = tree_.find(tree_.top_layer().topmost_modal()); top != nullptr) {
+    if (!(*top)->sem.disabled && !(*top)->sem.hidden) modal = *top;
   }
   if (modal == nullptr && top_layer_fixed_ != nullptr) modal = find_topmost_modal(top_layer_fixed_);
   if (modal == nullptr) modal = find_topmost_modal(root_widget_);
@@ -503,7 +500,7 @@ bool NveGtkHost::step_tab_focus(bool reverse) {
     if (raw.empty()) return true;  // active modal traps Tab even with zero focusable descendants
   } else {
     collect_tab_order(root_widget_, raw);
-    if (top_layer_fixed_ != nullptr && !top_layers_.empty()) collect_tab_order(top_layer_fixed_, raw);
+    if (top_layer_fixed_ != nullptr && !tree_.top_layer().empty()) collect_tab_order(top_layer_fixed_, raw);
     if (raw.empty()) return false;
   }
 
@@ -590,18 +587,8 @@ bool NveGtkHost::handle_gdk_key(bool pressed, guint keyval, guint keycode, GdkMo
     }
     return step_tab_focus((flags & NVE_EVENT_FLAG_MOD_SHIFT) != 0u);
   }
-  if (pressed && no_cmd_mods && mapped.key == "Escape") {
-    if (const uint32_t target = find_key_target(focused_node_id_, kind); target != 0u) {
-      (void)dispatch_key(target, kind, mapped.key, mapped.code, flags, mapped.key_code);
-      if (!alive->load(std::memory_order_acquire)) return true;
-    }
-    if (const uint32_t ov = topmost_dismissible_overlay(); ov != 0u) {
-      (void)dispatch_custom(ov, "close", NVE_EVENT_FLAG_NO_BUBBLE);
-      return true;
-    }
-    return false;
-  }
-
+  // `Escape` is a plain `KeyDown`: an unconsumed one becomes the runtime's single close request
+  // ([INV:close-request-single-path]); the host never closes an overlay itself.
   if (focused != nullptr && focused->preedit_ended_awaiting_commit) {
     flush_pending_preedit_end(focused->id);
     if (!alive->load(std::memory_order_acquire)) return true;

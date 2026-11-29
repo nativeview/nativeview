@@ -14,7 +14,7 @@ namespace {
 
 std::atomic<uint32_t> g_next_host_id{1};
 
-float positive_or(float v, float fallback) noexcept { return std::isfinite(v) && v > 0.0f ? v : fallback; }
+using gtk_internal::positive_or;
 
 /// Pending wake on the GLib main context; dropped silently once its host is gone.
 struct WakeTicket {
@@ -85,6 +85,7 @@ NveGtkHost::NveGtkHost(GtkHostConfig config)
   g_signal_connect(key_controller_, "key-pressed", gtk_detail::to_gcallback(&NveGtkHost::on_key_pressed), this);
   g_signal_connect(key_controller_, "key-released", gtk_detail::to_gcallback(&NveGtkHost::on_key_released), this);
   gtk_widget_add_controller(overlay_wrapper_, key_controller_);
+  install_top_layer_press();
 
   css_provider_ = gtk_css_provider_new();
   display_ = gdk_display_get_default();
@@ -124,10 +125,11 @@ NveGtkHost::~NveGtkHost() {
     gtk_widget_remove_controller(overlay_wrapper_, key_controller_);
     key_controller_ = nullptr;
   }
+  g_signal_handlers_disconnect_by_data(press_gesture_, this);
+  gtk_widget_remove_controller(overlay_wrapper_, press_gesture_);
   if (tick_id_ != 0u) gtk_widget_remove_tick_callback(overlay_wrapper_, tick_id_);
   syncing_ = true;
   clear_top_layer_scrims();
-  top_layers_.clear();
   tree_.clear(adapter_);
   (void)session_->runtime().clear_paragraph_measurer();
   session_.reset();
@@ -269,12 +271,14 @@ void NveGtkHost::sync_views() {
   if (syncing_) return;
   syncing_ = true;
   std::vector<NveScrollOffset> published_scrolls;
+  uint32_t focus_restore = 0u;
   {
     auto guard = session_->runtime().acquire_scene();
     if (guard) {
       canvas_.bind(guard->reader());
       scene_ = &*guard;
       (void)tree_.sync(guard->reader(), tables_, adapter_);
+      focus_restore = modal_focus_.update(tree_.top_layer(), focused_node_id_);
       const auto offs = guard->reader().scroll_offsets();
       published_scrolls.assign(offs.begin(), offs.end());
       scene_ = nullptr;
@@ -316,14 +320,16 @@ void NveGtkHost::sync_views() {
   syncing_ = false;
   const uint32_t end_compose = std::exchange(pending_compose_end_id_, 0u);
   const uint32_t blur_id = std::exchange(pending_blur_id_, 0u);
-  if (end_compose != 0u || blur_id != 0u) {
-    const auto alive = alive_;
-    if (end_compose != 0u) {
-      (void)dispatch_composition(end_compose, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, {});
-      if (!alive->load(std::memory_order_acquire)) return;
-    }
-    if (blur_id != 0u) (void)dispatch_focus(blur_id, false);
+  const auto alive = alive_;
+  if (end_compose != 0u) {
+    (void)dispatch_composition(end_compose, NVE_TEXT_INPUT_EVENT_COMPOSITION_END, {});
+    if (!alive->load(std::memory_order_acquire)) return;
   }
+  if (blur_id != 0u) {
+    (void)dispatch_focus(blur_id, false);
+    if (!alive->load(std::memory_order_acquire)) return;
+  }
+  settle_modal_focus(focus_restore);
 }
 
 // --- Input -------------------------------------------------------------------------------------
@@ -521,202 +527,6 @@ void NveGtkHost::detach_window_resize() {
   g_signal_handler_disconnect(window_binding_.window, window_binding_.height_handler);
   g_signal_handler_disconnect(window_binding_.window, window_binding_.destroy_handler);
   window_binding_ = WindowBinding{};
-}
-
-std::span<const uint8_t> NveGtkHost::scene_resource(uint32_t id, host::Key64 kind) const noexcept {
-  if (scene_ == nullptr || id == 0u) return {};
-  const auto res = scene_->resource(id);
-  return res && res->kind == kind ? res->bytes : std::span<const uint8_t>{};
-}
-
-void NveGtkHost::measure_trampoline(void* ctx, const NveTextParagraphView* para, float max_width,
-                                    float* out_width, float* out_height) {
-  if (para == nullptr) return;
-  const NveIntrinsicSize size = static_cast<const NveGtkHost*>(ctx)->measure_paragraph(*para, max_width);
-  *out_width = size.width;
-  *out_height = size.height;
-}
-
-uint32_t NveGtkHost::hit_test_trampoline(void* ctx, const NveTextParagraphView* para, float box_width, float x,
-                                         float y) {
-  if (para == nullptr) return 0u;
-  return static_cast<const NveGtkHost*>(ctx)->hit_test_paragraph(*para, box_width, x, y);
-}
-
-PangoAttrList* NveGtkHost::build_paragraph_attrs(PangoContext* ctx, const NveTextParagraphView& para,
-                                                 bool for_paint) const {
-  const PangoFontDescription* base = ctx != nullptr ? pango_context_get_font_description(ctx) : nullptr;
-  const auto make_desc = [&](const NveTextRun& run) {
-    PangoFontDescription* d =
-        base != nullptr ? pango_font_description_copy(base) : pango_font_description_from_string("Sans");
-    const float fs = positive_or(run.font_size, 16.0f);
-    pango_font_description_set_absolute_size(d, static_cast<double>(fs) * PANGO_SCALE);
-    pango_font_description_set_weight(d, static_cast<PangoWeight>(std::clamp<int>(run.font_weight, 100, 1000)));
-    pango_font_description_set_style(d, run.font_style == NVE_FONT_STYLE_ITALIC    ? PANGO_STYLE_ITALIC
-                                        : run.font_style == NVE_FONT_STYLE_OBLIQUE ? PANGO_STYLE_OBLIQUE
-                                                                                   : PANGO_STYLE_NORMAL);
-    const std::string_view fam_sv = host::run_font_family_view(para, run);
-    if (const std::string family = gtk_internal::font_family_list(fam_sv); !family.empty()) {
-      pango_font_description_set_family(d, family.c_str());
-    }
-    return d;
-  };
-  const auto pango_channel = [](uint32_t c) -> guint16 { return static_cast<guint16>(c * 257u); };
-
-  PangoAttrList* attrs = pango_attr_list_new();
-  const uint32_t run_count = para.runs != nullptr ? para.run_count : 0u;
-  for (uint32_t i = 0u; i < run_count; ++i) {
-    const NveTextRun& run = para.runs[i];
-    const guint start = run.text_off;
-    const guint end = run.text_off + run.text_len;
-    if (end > para.text.len || run.text_len == 0u) continue;
-    const float fs = positive_or(run.font_size, 16.0f);
-    if (for_paint || i > 0u) {
-      PangoFontDescription* rd = make_desc(run);
-      PangoAttribute* fd_attr = pango_attr_font_desc_new(rd);
-      fd_attr->start_index = start;
-      fd_attr->end_index = end;
-      pango_attr_list_insert(attrs, fd_attr);
-      pango_font_description_free(rd);
-    }
-    if (const double lh = host::line_height_points(run.line_height_unit, run.line_height, fs); lh > 0.0) {
-      PangoAttribute* lh_attr = pango_attr_line_height_new_absolute(
-          static_cast<int>(std::min(lh * PANGO_SCALE, static_cast<double>(std::numeric_limits<int>::max()))));
-      lh_attr->start_index = start;
-      lh_attr->end_index = end;
-      pango_attr_list_insert(attrs, lh_attr);
-    }
-    if (run.letter_spacing != 0.0f && std::isfinite(run.letter_spacing)) {
-      PangoAttribute* ls_attr = pango_attr_letter_spacing_new(static_cast<int>(
-          std::clamp(static_cast<double>(run.letter_spacing) * PANGO_SCALE, -1e6, 1e6)));
-      ls_attr->start_index = start;
-      ls_attr->end_index = end;
-      pango_attr_list_insert(attrs, ls_attr);
-    }
-    if (for_paint) {
-      const bool hidden = (run.run_flags & NVE_TEXT_RUN_FLAG_HIDDEN) != 0u;
-      const uint32_t fg = hidden ? 0u : run.color;
-      PangoAttribute* fg_attr = pango_attr_foreground_new(
-          pango_channel(fg & 0xFFu), pango_channel((fg >> 8u) & 0xFFu), pango_channel((fg >> 16u) & 0xFFu));
-      fg_attr->start_index = start;
-      fg_attr->end_index = end;
-      pango_attr_list_insert(attrs, fg_attr);
-      const uint32_t fg_a = (fg >> 24u) & 0xFFu;
-      if (hidden || fg_a < 255u) {
-        // Pango foreground alpha is 1..65535 (0 is treated as opaque by Pango <1.50; 1 is invisible).
-        PangoAttribute* fa_attr = pango_attr_foreground_alpha_new(hidden ? guint16{1} : std::max<guint16>(1, pango_channel(fg_a)));
-        fa_attr->start_index = start;
-        fa_attr->end_index = end;
-        pango_attr_list_insert(attrs, fa_attr);
-      }
-      if (!hidden && (run.background >> 24u) != 0u) {
-        const uint32_t bg = run.background;
-        PangoAttribute* bg_attr = pango_attr_background_new(
-            pango_channel(bg & 0xFFu), pango_channel((bg >> 8u) & 0xFFu), pango_channel((bg >> 16u) & 0xFFu));
-        bg_attr->start_index = start;
-        bg_attr->end_index = end;
-        pango_attr_list_insert(attrs, bg_attr);
-        const uint32_t bg_a = (bg >> 24u) & 0xFFu;
-        if (bg_a < 255u) {
-          PangoAttribute* ba_attr = pango_attr_background_alpha_new(std::max<guint16>(1, pango_channel(bg_a)));
-          ba_attr->start_index = start;
-          ba_attr->end_index = end;
-          pango_attr_list_insert(attrs, ba_attr);
-        }
-      }
-      if ((run.text_decoration & NVE_TEXT_DECORATION_UNDERLINE) != 0u) {
-        PangoAttribute* ul = pango_attr_underline_new(PANGO_UNDERLINE_SINGLE);
-        ul->start_index = start;
-        ul->end_index = end;
-        pango_attr_list_insert(attrs, ul);
-      }
-      if ((run.text_decoration & NVE_TEXT_DECORATION_LINE_THROUGH) != 0u) {
-        PangoAttribute* st = pango_attr_strikethrough_new(TRUE);
-        st->start_index = start;
-        st->end_index = end;
-        pango_attr_list_insert(attrs, st);
-      }
-    }
-  }
-  return attrs;
-}
-
-bool NveGtkHost::configure_measure_layout(const NveTextParagraphView& para, float max_width) const {
-  const std::string_view text = host::str_view(para.text);
-  if (text.empty()) return false;
-  if (measure_layout_ == nullptr) measure_layout_ = gtk_widget_create_pango_layout(root_widget_, nullptr);
-  PangoLayout* layout = measure_layout_;
-  PangoContext* ctx = pango_layout_get_context(layout);
-  const PangoFontDescription* base = ctx != nullptr ? pango_context_get_font_description(ctx) : nullptr;
-  const NveTextRun fallback_run = host::make_text_run(0u, static_cast<uint32_t>(text.size()), 16.0f, 400u);
-  const NveTextRun& first = (para.run_count > 0u && para.runs != nullptr) ? para.runs[0] : fallback_run;
-  PangoFontDescription* root_desc =
-      base != nullptr ? pango_font_description_copy(base) : pango_font_description_from_string("Sans");
-  pango_font_description_set_absolute_size(root_desc, static_cast<double>(positive_or(first.font_size, 16.0f)) * PANGO_SCALE);
-  pango_font_description_set_weight(root_desc, static_cast<PangoWeight>(std::clamp<int>(first.font_weight, 100, 1000)));
-  pango_font_description_set_style(root_desc, first.font_style == NVE_FONT_STYLE_ITALIC    ? PANGO_STYLE_ITALIC
-                                              : first.font_style == NVE_FONT_STYLE_OBLIQUE ? PANGO_STYLE_OBLIQUE
-                                                                                           : PANGO_STYLE_NORMAL);
-  if (const std::string family = gtk_internal::font_family_list(host::run_font_family_view(para, first)); !family.empty()) {
-    pango_font_description_set_family(root_desc, family.c_str());
-  }
-  pango_layout_set_font_description(layout, root_desc);
-  pango_font_description_free(root_desc);
-
-  PangoAttrList* attrs = build_paragraph_attrs(ctx, para, false);
-  pango_layout_set_attributes(layout, attrs);
-  pango_attr_list_unref(attrs);
-  pango_layout_set_text(layout, text.data(),
-                        static_cast<int>(std::min<size_t>(text.size(), std::numeric_limits<int>::max())));
-
-  // Wrapping, lines, and ellipsizing mirror `gtk_label_set_wrap` / `_lines` / `_ellipsize`.
-  // `max_width == 0` (min-content) yields the longest unbreakable run of the wrap mode.
-  const host::TextWrap wrap = host::text_wrap(para.white_space, para.word_break, para.overflow_wrap);
-  const bool wraps = wrap != host::TextWrap::None && std::isfinite(max_width) && max_width >= 0.0f;
-  pango_layout_set_width(layout, wraps ? static_cast<int>(std::min(static_cast<double>(max_width) * PANGO_SCALE,
-                                                                   static_cast<double>(std::numeric_limits<int>::max())))
-                                       : -1);
-  pango_layout_set_wrap(layout, gtk_internal::pango_wrap(max_width == 0.0f ? host::min_content_wrap(wrap) : wrap));
-  const bool limited = para.max_lines > 0u;
-  pango_layout_set_ellipsize(layout, limited ? PANGO_ELLIPSIZE_END : PANGO_ELLIPSIZE_NONE);
-  pango_layout_set_height(
-      layout, limited ? -static_cast<int>(std::min<uint32_t>(para.max_lines, std::numeric_limits<int>::max())) : -1);
-  pango_layout_set_alignment(layout, para.text_align == NVE_TEXT_ALIGN_CENTER ? PANGO_ALIGN_CENTER
-                                     : (para.text_align == NVE_TEXT_ALIGN_RIGHT || para.text_align == NVE_TEXT_ALIGN_END)
-                                         ? PANGO_ALIGN_RIGHT
-                                         : PANGO_ALIGN_LEFT);
-  pango_layout_set_justify(layout, para.text_align == NVE_TEXT_ALIGN_JUSTIFY ? TRUE : FALSE);
-  return true;
-}
-
-NveIntrinsicSize NveGtkHost::measure_paragraph(const NveTextParagraphView& para, float max_width) const {
-  if (!configure_measure_layout(para, max_width)) return NveIntrinsicSize{0.0f, 0.0f};
-  PangoRectangle logical{};
-  pango_layout_get_pixel_extents(measure_layout_, nullptr, &logical);
-  return NveIntrinsicSize{static_cast<float>(std::max(0, logical.width)), static_cast<float>(std::max(0, logical.height))};
-}
-
-uint32_t NveGtkHost::hit_test_paragraph(const NveTextParagraphView& para, float box_width, float x, float y) const {
-  if (para.runs == nullptr || para.run_count == 0u || !std::isfinite(x) || !std::isfinite(y) || x < 0.0f || y < 0.0f) {
-    return 0u;
-  }
-  const float width = std::isfinite(box_width) && box_width > 0.0f ? box_width : std::numeric_limits<float>::infinity();
-  if (!configure_measure_layout(para, width)) return 0u;
-  int byte_idx = 0;
-  int trailing = 0;
-  if (!pango_layout_xy_to_index(measure_layout_, static_cast<int>(std::floor(x * PANGO_SCALE)),
-                                static_cast<int>(std::floor(y * PANGO_SCALE)), &byte_idx, &trailing)) {
-    return 0u;  // outside ink / trailing whitespace
-  }
-  if (byte_idx < 0) return 0u;
-  const uint32_t off = static_cast<uint32_t>(byte_idx);
-  for (uint32_t i = 0u; i < para.run_count; ++i) {
-    const NveTextRun& run = para.runs[i];
-    if (off >= run.text_off && off < run.text_off + run.text_len) {
-      return (run.run_flags & NVE_TEXT_RUN_FLAG_HIDDEN) != 0u ? 0u : run.node_id;
-    }
-  }
-  return 0u;
 }
 
 GtkWidget* NveGtkHost::widget_for_node_id(uint32_t node_id) const noexcept {

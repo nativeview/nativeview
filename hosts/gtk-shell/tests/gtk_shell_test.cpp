@@ -472,6 +472,7 @@ void test_live_kitchen_sink_if_configured() {
 void nve_test_gtk_a11y_and_media();
 void nve_test_gtk_canvas_scroll_and_pair();
 void nve_test_gtk_input_parity();
+void nve_test_gtk_top_layer();
 void nve_test_gtk_window_manager();
 void nve_test_gtk_reconcile();
 void nve_test_gtk_direct_modules();
@@ -486,6 +487,7 @@ int main() {
   nve_test_gtk_a11y_and_media();
   nve_test_gtk_canvas_scroll_and_pair();
   nve_test_gtk_input_parity();
+  nve_test_gtk_top_layer();
   nve_test_gtk_window_manager();
   nve_test_gtk_reconcile();
   nve_test_gtk_direct_modules();

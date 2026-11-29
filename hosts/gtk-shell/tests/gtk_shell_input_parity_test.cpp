@@ -391,102 +391,10 @@ void test_external_drag_and_drop() {
 
 }  // namespace
 
-void test_top_layer_portal_reparenting_scrim_and_escape() {
-  constexpr uint32_t kClip = 2u, kBgBtn = 3u, kModal = 4u, kModalBtn = 5u, kToast = 6u;
-  ScriptedApp app;
-  auto& w = app.w;
-  w.create(1u);
-  w.create(kClip);
-  w.set(kClip, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, h::length_points(100.0f));
-  w.set(kClip, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, h::length_points(60.0f));
-  w.set(kClip, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_OVERFLOW_X, NVE_OVERFLOW_HIDDEN);
-  w.set(kClip, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_OVERFLOW_Y, NVE_OVERFLOW_HIDDEN);
-
-  w.create(kBgBtn);
-  w.set_bool(kBgBtn, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_FOCUSABLE, true);
-
-  w.create(kModal);
-  w.set(kModal, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, h::length_points(200.0f));
-  w.set(kModal, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, h::length_points(120.0f));
-  w.set(kModal, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_LAYER, NVE_OVERLAY_LAYER_MODAL);
-  w.set(kModal, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, 0u);  // closed initially
-
-  w.create(kModalBtn);
-  w.set_bool(kModalBtn, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_FOCUSABLE, true);
-  const uint32_t modal_kids[] = {kModalBtn};
-  w.set_children(kModal, modal_kids);
-
-  w.create(kToast);
-  w.set(kToast, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, h::length_points(120.0f));
-  w.set(kToast, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, h::length_points(32.0f));
-  w.set(kToast, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_INSET_LEFT, h::length_points(250.0f));
-  w.set(kToast, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_INSET_TOP, h::length_points(240.0f));
-  w.set(kToast, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_LAYER, NVE_OVERLAY_LAYER_TOOLTIP);
-  w.set(kToast, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, 0u);
-
-  const uint32_t clip_kids[] = {kBgBtn, kModal, kToast};
-  w.set_children(kClip, clip_kids);
-  const uint32_t root_kids[] = {kClip};
-  w.set_children(1u, root_kids);
-
-  NveGtkHost host;
-  NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
-  NVE_CHECK(host.widget_for_node_id(kModal) == nullptr);
-  NVE_CHECK(host.widget_for_node_id(kModalBtn) == nullptr);
-  NVE_CHECK(!host.has_open_modal_overlay());
-  NVE_CHECK(gtk_widget_get_sensitive(host.viewport_widget()));
-
-  // Open modal + scrim + light-dismiss AND a MANUAL toast on top.
-  w.set(kModal, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, (1u << 0) | (1u << 1) | (1u << 2) | (1u << 6));
-  w.set(kToast, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, (1u << 0) | (1u << 5));
-  flush(host);
-
-  GtkWidget* modal_w = host.widget_for_node_id(kModal);
-  GtkWidget* toast_w = host.widget_for_node_id(kToast);
-  NVE_CHECK(modal_w != nullptr && toast_w != nullptr);
-  NVE_CHECK(gtk_widget_get_parent(modal_w) == host.overlay_layer_widget());
-  NVE_CHECK(gtk_widget_get_parent(toast_w) == host.overlay_layer_widget());
-  NVE_CHECK(host.has_open_modal_overlay());
-  NVE_CHECK(!gtk_widget_get_sensitive(host.viewport_widget()));
-
-  // Tab scopes inside top-layer modal, ignoring background button.
-  NVE_CHECK(host.handle_gdk_key(true, GDK_KEY_Tab, 0u, static_cast<GdkModifierType>(0)));
-  NVE_CHECK(host.focused_node_id() == kModalBtn);
-  NVE_CHECK(host.handle_gdk_key(true, GDK_KEY_Tab, 0u, static_cast<GdkModifierType>(0)));
-  NVE_CHECK(host.focused_node_id() == kModalBtn);
-
-  // Escape skips MANUAL toast and emits non-bubbling "close" on kModal.
-  app.events.clear();
-  NVE_CHECK(host.handle_gdk_key(true, GDK_KEY_Escape, 0u, static_cast<GdkModifierType>(0)));
-  NVE_CHECK(!app.events.empty());
-  const auto& esc = app.events.back();
-  NVE_CHECK(esc.ev.table == NVE_TABLE_CUSTOM && esc.ev.node == kModal && esc.custom_name() == "close");
-  NVE_CHECK((esc.ev.flags & NVE_EVENT_FLAG_NO_BUBBLE) != 0u);
-
-  // Scrim click emits non-bubbling "close" on kModal.
-  app.events.clear();
-  NVE_CHECK(host.simulate_scrim_click(0u));
-  NVE_CHECK(!app.events.empty());
-  const auto& sc = app.events.back();
-  NVE_CHECK(sc.ev.table == NVE_TABLE_CUSTOM && sc.ev.node == kModal && sc.custom_name() == "close");
-  NVE_CHECK((sc.ev.flags & NVE_EVENT_FLAG_NO_BUBBLE) != 0u);
-
-  // Closing modal leaves only MANUAL toast: viewport sensitivity restored, Escape does not dismiss MANUAL toast.
-  w.set(kModal, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, 0u);
-  flush(host);
-  NVE_CHECK(host.widget_for_node_id(kModal) == nullptr);
-  NVE_CHECK(host.widget_for_node_id(kModalBtn) == nullptr);
-  NVE_CHECK(!host.has_open_modal_overlay());
-  NVE_CHECK(gtk_widget_get_sensitive(host.viewport_widget()));
-  app.events.clear();
-  NVE_CHECK(!host.handle_gdk_key(true, GDK_KEY_Escape, 0u, static_cast<GdkModifierType>(0)));
-}
-
 void nve_test_gtk_input_parity() {
   test_keyboard_focus_activation_and_readonly();
   test_ime_preedit_and_controlled_text_guard();
   test_tab_index_order_and_modal_trap();
   test_a11y_relations_live_modal_and_frame0();
   test_external_drag_and_drop();
-  test_top_layer_portal_reparenting_scrim_and_escape();
 }

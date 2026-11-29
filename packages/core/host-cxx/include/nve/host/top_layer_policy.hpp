@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string_view>
 #include <vector>
 
 #include "../generated/nve_runtime_abi.generated.h"
@@ -43,6 +44,11 @@ namespace nve::host {
 /// The overlay blocks input to everything painted below it (modal barrier or backdrop scrim).
 [[nodiscard]] constexpr bool overlay_blocks_input(const NveOverlayItem& ov) noexcept {
   return (ov.flags & (NVE_OVERLAY_FLAG_MODAL | NVE_OVERLAY_FLAG_BACKDROP_SCRIM)) != 0u;
+}
+/// A key whose unconsumed `KeyDown` is the runtime's close request: hosts must dispatch it to the
+/// app even when no node listens for keys (the focused node, else the root).
+[[nodiscard]] constexpr bool is_close_request_key(std::string_view key) noexcept {
+  return key == "Escape" || key == "GoBack";
 }
 /// Field-wise equality (the C struct has no `operator==`; `_pad` is validated zero).
 [[nodiscard]] constexpr bool same_overlay(const NveOverlayItem& a, const NveOverlayItem& b) noexcept {

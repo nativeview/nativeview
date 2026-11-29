@@ -20,6 +20,10 @@ add_library(nve_gtk_shell_lib STATIC
   NveGtkMedia.cpp
   NveGtkStyleA11y.cpp
   NveGtkReconciler.cpp
+  NveGtkBindings.cpp
+  NveGtkDropTarget.cpp
+  NveGtkTopLayer.cpp
+  NveGtkText.cpp
   NveGtkWindowManager.cpp
 )
 target_include_directories(nve_gtk_shell_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -39,6 +43,7 @@ add_executable(nve_gtk_shell_test
   tests/gtk_shell_a11y_media_test.cpp
   tests/gtk_shell_canvas_pair_test.cpp
   tests/gtk_shell_input_parity_test.cpp
+  tests/gtk_top_layer_test.cpp
   tests/gtk_shell_reconcile_test.cpp
   tests/gtk_window_manager_test.cpp
   tests/gtk_direct_modules_test.cpp

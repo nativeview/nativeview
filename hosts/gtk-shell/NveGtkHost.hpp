@@ -24,6 +24,7 @@
 namespace nve::gtk {
 
 struct GtkNodeView;
+struct GtkScrimSlot;
 
 /// Accessibility & text-input semantics applied to one node's widget (from `nve.accessibility`,
 /// `nve.text_input`, `nve.interaction`, and the node kind).
@@ -219,9 +220,16 @@ class NveGtkHost {
   [[nodiscard]] GtkWidget* host_widget() const noexcept { return overlay_wrapper_; }
   [[nodiscard]] GtkWidget* viewport_widget() const noexcept { return viewport_widget_; }
   [[nodiscard]] GtkWidget* overlay_layer_widget() const noexcept { return top_layer_fixed_; }
-  [[nodiscard]] bool has_open_modal_overlay() const noexcept { return has_open_modal_; }
-  [[nodiscard]] size_t top_layer_count() const noexcept { return top_layers_.size(); }
-  bool simulate_scrim_click(size_t index = 0u);
+  [[nodiscard]] bool has_open_modal_overlay() const noexcept { return tree_.top_layer().topmost_modal() != 0u; }
+  [[nodiscard]] size_t top_layer_count() const noexcept { return tree_.top_layer().overlays().size(); }
+  [[nodiscard]] bool is_background_inert() const noexcept { return background_inert_; }
+  /// Color the `index`-th active scrim paints (`nullopt`: none, or an input-blocking scrim without
+  /// `BACKDROP_SCRIM`).
+  [[nodiscard]] std::optional<host::ScrimColor> scrim_color(size_t index) const noexcept;
+  /// Primary pointer DOWN at host-widget `(x, y)` (the capture-phase gesture; also callable in
+  /// tests): light-dismisses per `host::TopLayerPolicy::press_outcome`; `true` when a modal
+  /// swallows the press.
+  bool press_top_layer(float x, float y);
   [[nodiscard]] size_t view_count() const noexcept { return tree_.size(); }
   [[nodiscard]] uint32_t surface_id() const noexcept { return config_.surface_id; }
   [[nodiscard]] uint32_t host_instance_id() const noexcept { return host_instance_id_; }
@@ -264,30 +272,6 @@ class NveGtkHost {
     gulong destroy_handler = 0u;
   };
 
-  struct TopLayerRecord {
-    uint32_t node_id = 0u;
-    GtkNodeView* view = nullptr;
-    float x = 0.0f;
-    float y = 0.0f;
-    float width = 0.0f;
-    float height = 0.0f;
-    bool is_modal = false;
-    bool has_backdrop_scrim = false;
-    bool light_dismiss = false;
-    uint8_t layer = 0u;
-  };
-
-  struct ScrimSlot {
-    NveGtkHost* host = nullptr;
-    GtkWidget* widget = nullptr;
-    GtkGesture* click = nullptr;
-    GtkEventController* scroll = nullptr;
-    uint32_t overlay_node_id = 0u;
-    bool paint_scrim = false;
-    bool light_dismiss = false;
-    bool blocks_scroll = false;
-  };
-
   bool dispatch(const NveEvent& ev);
   bool dispatch_text(uint32_t node_id, NveTextInputEvent kind, std::string_view text);
   void install_wake_poster();
@@ -318,7 +302,15 @@ class NveGtkHost {
   void flush_pending_preedit_end(uint32_t node_id);
   [[nodiscard]] bool step_tab_focus(bool reverse);
   [[nodiscard]] uint32_t find_key_target(uint32_t start_id, NveInteractionEvent kind) const noexcept;
-  [[nodiscard]] uint32_t topmost_dismissible_overlay() const noexcept;
+  // Top layer (NveGtkTopLayer.cpp).
+  void install_top_layer_press();
+  [[nodiscard]] GtkScrimSlot& scrim_slot(size_t index);
+  void set_overlay_inert(GtkNodeView& view, bool inert);
+  void set_background_inert(bool inert);
+  /// Focus is inside the topmost modal or an overlay painted above it.
+  [[nodiscard]] bool focus_in_active_layer() const noexcept;
+  /// After a sync: focus back to a closed modal's opener (`restore`), or trapped in the open one.
+  void settle_modal_focus(uint32_t restore);
   void clear_top_layer_scrims();
   void resize_active_scrims();
   void set_css_rule(uint32_t node_id, std::string rule);
@@ -379,10 +371,12 @@ class NveGtkHost {
   GtkWidget* viewport_widget_ = nullptr;
   GtkWidget* top_layer_fixed_ = nullptr;
   GtkWidget* root_widget_ = nullptr;
-  std::vector<TopLayerRecord> top_layers_;
-  std::vector<std::unique_ptr<ScrimSlot>> scrim_pool_;
+  std::vector<std::unique_ptr<GtkScrimSlot>> scrim_pool_;
   size_t active_scrim_count_ = 0u;
-  bool has_open_modal_ = false;
+  GtkEventController* press_gesture_ = nullptr;  // capture-phase primary pointer down on `overlay_wrapper_`
+  host::ModalFocusRestore modal_focus_;
+  bool background_inert_ = false;
+  bool settling_focus_ = false;  // `settle_modal_focus` re-entrancy guard
   GtkEventController* key_controller_ = nullptr;
   /// Reused by every `measure_text` (created on first use from `root_widget_`'s Pango context).
   mutable PangoLayout* measure_layout_ = nullptr;

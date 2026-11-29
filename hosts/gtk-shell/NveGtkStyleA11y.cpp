@@ -513,6 +513,7 @@ void NveGtkHost::apply_semantics(GtkNodeView& view, const host::NodeData& node) 
   const GtkNodeSemantics prev = std::move(view.sem);
   view.sem = std::move(sem);
   gtk_internal::apply_accessibility(view.widget, view.sem);
+  if (view.inert) gtk_accessible_update_state(GTK_ACCESSIBLE(view.widget), GTK_ACCESSIBLE_STATE_HIDDEN, TRUE, -1);
   announce_live_region(view.widget, prev, view.sem, !view.synced);
 }
 
