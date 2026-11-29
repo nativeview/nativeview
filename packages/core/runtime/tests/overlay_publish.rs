@@ -115,12 +115,12 @@ fn runtime_publishes_overlays_tracks_scroll_and_resize_and_keeps_delta_stable() 
     let (_, ovs0, _) = read_overlays(&rt);
     assert_eq!(ovs0.len(), 2);
     // Modal layer (2) vs Popover layer (1): Popover sorts below Modal in back-to-front order!
-    assert_eq!(ovs0[0].node_id, pop.raw());
+    assert_eq!(ovs0[0].node_id, pop);
     assert_eq!(ovs0[0].layer, OverlayLayer::Popover as u8);
     assert_eq!(ovs0[0].flags, NVE_OVERLAY_FLAG_LIGHT_DISMISS);
     assert!((ovs0[0].y - 140.0).abs() < 0.5, "below anchor (100 + 32 + 8 = 140): {:?}", ovs0[0]);
 
-    assert_eq!(ovs0[1].node_id, dlg.raw());
+    assert_eq!(ovs0[1].node_id, dlg);
     assert_eq!(ovs0[1].layer, OverlayLayer::Modal as u8);
     assert_eq!(
         ovs0[1].flags,

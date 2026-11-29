@@ -234,7 +234,7 @@ impl SurfaceState {
                 flags |= NVE_OVERLAY_FLAG_LIGHT_DISMISS;
             }
             self.published_overlays.push(NveOverlayItem {
-                node_id: ro.node.raw(),
+                node_id: ro.node,
                 x: ro.origin_x,
                 y: ro.origin_y,
                 width: ro.width,

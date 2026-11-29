@@ -47,6 +47,14 @@ pub struct YogaLayoutEngine {
     pub(crate) layout_dirty: bool,
     /// Effectively-open top-layer overlays currently hoisted as direct children of `active_root`.
     pub(crate) hoisted_overlays: Vec<NodeId>,
+    /// Set by `sync_changes` when overlay rows, `display` or box topology changed, so the O(N)
+    /// hoisting scan runs only on frames that can change the hoisted set.
+    pub(crate) overlays_dirty: bool,
+    /// Reused DFS stack, next-hoisted list and parent resync list for overlay hoisting (zero
+    /// steady-state allocations).
+    pub(crate) overlay_scan_stack: Vec<(NodeId, usize)>,
+    pub(crate) overlay_hoist_scratch: Vec<NodeId>,
+    pub(crate) overlay_resync_scratch: Vec<NodeId>,
     /// Layout root for hoisting (`NodeId::ROOT` unless overridden).
     pub(crate) active_root: NodeId,
     /// When `true` (`measure_root` scratch), exclude open overlays everywhere (do not hoist to root).
@@ -97,6 +105,10 @@ impl YogaLayoutEngine {
             typo_dirty: true,
             layout_dirty: true,
             hoisted_overlays: Vec::new(),
+            overlays_dirty: true,
+            overlay_scan_stack: Vec::new(),
+            overlay_hoist_scratch: Vec::new(),
+            overlay_resync_scratch: Vec::new(),
             active_root: NodeId::ROOT,
             dry_run: false,
             last_pass: None,
@@ -269,6 +281,7 @@ impl StoreLayoutEngine for YogaLayoutEngine {
             self.sync_subtree_if_unseen(store, root);
             self.tree_seeded = true;
             self.typo_dirty = true;
+            self.overlays_dirty = true;
             self.layout_dirty = true;
         }
         self.reconcile_hoisted_overlays(store, root);
@@ -345,6 +358,7 @@ impl StoreLayoutEngine for YogaLayoutEngine {
         self.resolved_text.clear();
         self.resolved_rtl.clear();
         self.hoisted_overlays.clear();
+        self.overlays_dirty = true;
         self.active_root = NodeId::ROOT;
         self.tree_seeded = false;
         self.typo_dirty = true;

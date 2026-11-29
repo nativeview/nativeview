@@ -604,6 +604,18 @@ void nve_yg_node_calculate_layout(YGNodeRef root, float avail_width, float avail
       root, sanitize_non_neg(avail_width), sanitize_non_neg(avail_height), YGDirectionLTR);
 }
 
+NveYogaRect nve_yg_node_get_layout_rect(YGNodeConstRef node) noexcept {
+  if (!node) {
+    return NveYogaRect{0.0f, 0.0f, 0.0f, 0.0f};
+  }
+  return NveYogaRect{
+      sanitize_finite(YGNodeLayoutGetLeft(node)),
+      sanitize_finite(YGNodeLayoutGetTop(node)),
+      sanitize_finite(YGNodeLayoutGetWidth(node)),
+      sanitize_finite(YGNodeLayoutGetHeight(node)),
+  };
+}
+
 NveYogaRect nve_yg_node_measure_layout(
     YGNodeRef root,
     float min_w,
@@ -702,18 +714,6 @@ NveYogaRect nve_yg_node_measure_layout(
     }
   }
   return nve_yg_node_get_layout_rect(root);
-}
-
-NveYogaRect nve_yg_node_get_layout_rect(YGNodeConstRef node) noexcept {
-  if (!node) {
-    return NveYogaRect{0.0f, 0.0f, 0.0f, 0.0f};
-  }
-  return NveYogaRect{
-      sanitize_finite(YGNodeLayoutGetLeft(node)),
-      sanitize_finite(YGNodeLayoutGetTop(node)),
-      sanitize_finite(YGNodeLayoutGetWidth(node)),
-      sanitize_finite(YGNodeLayoutGetHeight(node)),
-  };
 }
 
 } // extern "C"

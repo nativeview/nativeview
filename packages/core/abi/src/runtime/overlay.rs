@@ -4,6 +4,8 @@ use core::mem::{align_of, offset_of, size_of};
 
 use nve_abi_macros::NveAbi;
 
+use crate::id::NodeId;
+
 /// Resolved viewport-space geometry and layer flags for one open top-layer `Overlay`
 /// (24 bytes, `align = 4`, identical across 32-bit and 64-bit ABIs, zero padding).
 ///
@@ -15,7 +17,7 @@ use nve_abi_macros::NveAbi;
 pub struct NveOverlayItem {
     /// Live `NodeId` (`generation << 24 | index`) of the open top-layer overlay root.
     #[nve_abi(offset = 0)]
-    pub node_id: u32,
+    pub node_id: NodeId,
     /// Resolved viewport-space top-layer origin X (logical points).
     #[nve_abi(offset = 4)]
     pub x: f32,

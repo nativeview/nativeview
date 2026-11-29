@@ -30,6 +30,12 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
   - `nve-router` (`RouterProvider` / `TabRouterProvider`, Mobile Navigation Slice 2) must drain `take_pending_url()` on mount and on `url_received` (bounded to `MAX_PENDING_URLS`), the way `examples/studio-workspace` already does; then delete the redundant `initial_url()` latch from `linking.nve.rs` and every host leaf (one mechanism, not two).
   - `hosts/skia-shell` still has no inbound OS deep-link source (`NativeLinking::take_pending_url` returns `None`); Qt and Win32 linking leaves are only syntax/CI-verified, not run locally on macOS.
 
+- [ ] **Native `ShowOn` / `Responsive` Media-Query Evaluation (Skia, Headless & Native Hosts)**
+  - `nve_show_on` (`Responsive::show_on_widths`/`show_on_env`) is applied only on Web (CSS `@media`); no native layout, stacking, hit-test or paint path evaluates `MediaQuery::matches` against the live viewport, so Kitchen Sink's `ks-mobile-nav` (`max_width(899)`) lays out, paints and wins hit-tests at 1280px in the Skia `DesktopSession`. Evaluate `show_on` once per viewport change in the shared display pass (`is_node_display_none` / layout sync), dirty layout only when a match flips, and cover it in Skia E2E + Yoga parity (replacing the manual `Display::None` patch-up in `examples/kitchen-sink/tests/parity_yoga.rs`).
+
+- [ ] **Real-Yoga CI Coverage for `nve-layout-yoga`**
+  - Without `RN_REACT_COMMON_DIR` every Yoga test skips and `cfg(nve_has_rn_yoga)` sources are never compiled, which hid a `c_api/yoga_shim.cpp` use-before-declaration build break (fixed with Slice B). Against RN `main` `ReactCommon/yoga`, 3 tests also fail on `origin/main`: `measure_root` min-width/aspect-ratio (got 300x150, want 120x60), `paragraph_yoga_tests` inline counter width growth, and `parity_units` `font_size 0` zero-height. Pin an RN Yoga revision, fetch it in `check-all.sh`, set `NVE_REQUIRE_YOGA=1`, and root-cause those 3.
+
 - [ ] **Deferred OS Capability Modules (Deleted Pure-L0 Stubs)**
   - The 7 pure-L0 stub crates (`audio`, `fonts`, `location`, `notifications`, `sensors`, `share`, `web-auth`) were deleted in Step 1 Part B because they had zero real OS implementations. Re-introduce each module only when backed by real OS APIs (CoreAudio/WASAPI/AAudio, CoreText/DirectWrite/Fontconfig, CoreLocation/FusedLocation, UNUserNotificationCenter/WinRT Toast/NotificationManagerCompat, CoreMotion/SensorManager, UIActivityViewController/Android ShareSheet, ASWebAuthenticationSession/CustomTabs) and verified on real targets.
 

@@ -9,7 +9,7 @@ use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use nve_layout::{MAX_TREE_DEPTH, ParagraphStore, TextMeasurer};
-use nve_store::{NodeId, NodeStore, NveTable};
+use nve_store::{NodeId, NodeStore};
 use nve_tables::tables::{
     FlexDirection, Layout, Overflow, Scroll, ScrollAxes, TextContent, Visual,
 };

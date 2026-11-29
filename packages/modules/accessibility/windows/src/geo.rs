@@ -194,7 +194,7 @@ impl A11yGeometryProvider for SceneGeo {
     #[inline]
     fn open_overlay_at(&self, index: usize) -> Option<A11yOverlayInfo> {
         let ov = self.overlays.get(index)?;
-        let node = NodeId::from_raw_or_null(ov.node_id);
+        let node = ov.node_id;
         if node.is_null() {
             return None;
         }

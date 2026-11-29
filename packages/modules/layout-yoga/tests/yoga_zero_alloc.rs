@@ -11,7 +11,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use nve_tables::tables::{Layout, TextContent, Typography, Visual};
+use nve_tables::tables::{
+    Layout, Overlay, OverlayFlags, OverlayLayer, TextContent, Typography, Visual,
+};
 use nve_engine::Viewport;
 use nve_layout::StoreLayoutEngine;
 use nve_layout_yoga::YogaLayoutEngine;
@@ -135,9 +137,65 @@ fn yoga_steady_state_clean_and_paint_only_frames_are_zero_alloc() {
         (card, label)
     };
 
+    assert_steady_state_zero_alloc(&mut store, &changes, card, label, vp);
+}
+
+/// Open and closed top-layer overlays must not reintroduce per-frame hoisting scans/allocations:
+/// the O(N) hoist reconcile runs only when overlay rows, `display` or box topology change.
+#[test]
+fn yoga_steady_state_frames_with_open_and_closed_overlays_are_zero_alloc() {
+    if !require_yoga_or_skip() {
+        return;
+    }
+    let vp = Viewport {
+        width: 400.0,
+        height: 300.0,
+        scale_factor: 1.0,
+    };
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (card, label) = {
+        let mut tx = store.tx();
+        let card = tx.create();
+        tx.edit::<Layout>(card)
+            .width(Length::points(120.0))
+            .height(Length::points(60.0));
+        tx.edit::<Visual>(card).opacity(1.0);
+        let label = tx.create();
+        tx.edit::<TextContent>(label).text("Overlay host");
+        tx.edit::<Typography>(label).color(Rgba::BLACK).font_size(14.0);
+        let open_ov = tx.create();
+        tx.edit::<Layout>(open_ov)
+            .width(Length::points(200.0))
+            .height(Length::points(90.0));
+        tx.edit::<Overlay>(open_ov)
+            .layer(OverlayLayer::Modal)
+            .options(OverlayFlags::OPEN | OverlayFlags::BACKDROP_SCRIM);
+        let closed_ov = tx.create();
+        tx.edit::<Layout>(closed_ov)
+            .width(Length::points(160.0))
+            .height(Length::points(40.0));
+        tx.edit::<Overlay>(closed_ov).layer(OverlayLayer::Popover);
+        tx.set_children(card, &[label, open_ov, closed_ov]);
+        tx.set_children(NodeId::ROOT, &[card]);
+        tx.commit_into(&mut changes);
+        (card, label)
+    };
+    assert_steady_state_zero_alloc(&mut store, &changes, card, label, vp);
+}
+
+/// Lays out `changes`, warms one paint-only commit, then asserts 32 clean frames and 32
+/// paint-only frames perform 0 heap allocations.
+fn assert_steady_state_zero_alloc(
+    store: &mut NodeStore,
+    changes: &ChangeSet,
+    card: NodeId,
+    label: NodeId,
+    vp: Viewport,
+) {
     let mut yoga = YogaLayoutEngine::new().expect("real RN Yoga available");
-    yoga.sync_changes(&store, &changes);
-    assert!(yoga.compute_layout(&store, NodeId::ROOT, vp));
+    yoga.sync_changes(store, changes);
+    assert!(yoga.compute_layout(store, NodeId::ROOT, vp));
 
     // Warm one paint-only commit so `ChangeSet` scratch buffers reach steady capacity.
     let mut paint_changes = ChangeSet::default();
@@ -147,14 +205,14 @@ fn yoga_steady_state_clean_and_paint_only_frames_are_zero_alloc() {
         tx.edit::<Typography>(label).color(Rgba::WHITE);
         tx.commit_into(&mut paint_changes);
     }
-    yoga.sync_changes(&store, &paint_changes);
-    assert!(!yoga.compute_layout(&store, NodeId::ROOT, vp));
+    yoga.sync_changes(store, &paint_changes);
+    assert!(!yoga.compute_layout(store, NodeId::ROOT, vp));
 
     let empty = ChangeSet::default();
     let (_, clean_allocs) = count_allocs(|| {
         for _ in 0..32 {
-            yoga.sync_changes(&store, &empty);
-            assert!(!yoga.compute_layout(&store, NodeId::ROOT, vp));
+            yoga.sync_changes(store, &empty);
+            assert!(!yoga.compute_layout(store, NodeId::ROOT, vp));
         }
     });
     assert_eq!(clean_allocs, 0, "clean Yoga frames must perform 0 heap allocations");
@@ -169,8 +227,8 @@ fn yoga_steady_state_clean_and_paint_only_frames_are_zero_alloc() {
                     .color(if i.is_multiple_of(2) { Rgba::BLACK } else { Rgba::WHITE });
                 tx.commit_into(&mut paint_changes);
             }
-            yoga.sync_changes(&store, &paint_changes);
-            assert!(!yoga.compute_layout(&store, NodeId::ROOT, vp));
+            yoga.sync_changes(store, &paint_changes);
+            assert!(!yoga.compute_layout(store, NodeId::ROOT, vp));
         }
     });
     assert_eq!(
