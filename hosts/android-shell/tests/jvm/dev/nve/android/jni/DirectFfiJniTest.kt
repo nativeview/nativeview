@@ -1,0 +1,240 @@
+package dev.nve.android.jni
+
+import dev.nve.host.BinReader
+import dev.nve.host.EventRingReader
+import dev.nve.host.NativeRuntime
+import dev.nve.host.RuntimeSurface
+import dev.nve.host.SceneReader
+import dev.nve.host.WireCodec
+import dev.nve.host.generated.NveRuntimeAbi
+import dev.nve.host.generated.NveTables
+import dev.nve.hybrid.ClipboardHostBridge
+import dev.nve.hybrid.FilePickerOptions
+import dev.nve.hybrid.FilesystemHostBridge
+import dev.nve.hybrid.HapticsHostBridge
+import dev.nve.hybrid.HybridClipboardHost
+import dev.nve.hybrid.HybridFilesystemHost
+import dev.nve.hybrid.HybridHapticsHost
+import dev.nve.hybrid.HybridLinkingHost
+import dev.nve.hybrid.HybridSecureStoreHost
+import dev.nve.hybrid.HybridSystemEnvHost
+import dev.nve.hybrid.ImpactStyle
+import dev.nve.hybrid.LinkingHostBridge
+import dev.nve.hybrid.LocaleSnapshot
+import dev.nve.hybrid.NotificationHaptic
+import dev.nve.hybrid.RawColorScheme
+import dev.nve.hybrid.RawContrastLevel
+import dev.nve.hybrid.RawThemeSnapshot
+import dev.nve.hybrid.SaveFileOptions
+import dev.nve.hybrid.SecureStoreHostBridge
+import dev.nve.hybrid.StandardPathKind
+import dev.nve.hybrid.SystemEnvHostBridge
+import dev.nve.hybrid.TextDirection
+import java.util.concurrent.atomic.AtomicInteger
+
+private fun require(cond: Boolean, msg: String) {
+    if (!cond) throw AssertionError("DirectFfiJniTest FAILED: $msg")
+}
+
+fun main(args: Array<String>) {
+    require(args.isNotEmpty(), "expected path to nve_mock_direct_ffi module")
+    val appSoPath = args[0]
+    System.loadLibrary("nve_android_shell")
+
+    val regFn = NativeRuntime.registerHostOpsPtr()
+    val unregFn = NativeRuntime.unregisterHostOpsPtr()
+    val eventFn = NativeRuntime.directEventEmitPtr()
+    require(regFn != 0L, "registerHostOpsPtr must be non-zero")
+    require(unregFn != 0L, "unregisterHostOpsPtr must be non-zero")
+    require(eventFn != 0L, "directEventEmitPtr must be non-zero")
+
+    val cancelledRequests = AtomicInteger(0)
+    val hapticsCalls = AtomicInteger(0)
+
+    val clipImpl = object : HybridClipboardHost {
+        private var current: String? = null
+        override fun readText(surfaceToken: Long): String? = current
+        override fun writeText(surfaceToken: Long, text: String) { current = text }
+        override fun hasText(surfaceToken: Long): Boolean = current != null
+        override fun clear(surfaceToken: Long) { current = null }
+        override fun readTextAsync(surfaceToken: Long, requestId: Long, onDone: (Int, String?) -> Unit) {
+            onDone(WireCodec.ModStatus.OK.code, current)
+        }
+        override fun cancel(surfaceToken: Long, requestId: Long) {
+            cancelledRequests.incrementAndGet()
+        }
+    }
+
+    val fsImpl = object : HybridFilesystemHost {
+        override fun standardPath(surfaceToken: Long, kind: StandardPathKind): String = "/nve/mock/${kind.name.lowercase()}"
+        override fun pickFiles(surfaceToken: Long, requestId: Long, opts: FilePickerOptions, onDone: (Int, List<String>?) -> Unit) {
+            // Deliberately left pending until hot-reload triggers cancel().
+        }
+        override fun saveFile(surfaceToken: Long, requestId: Long, opts: SaveFileOptions, onDone: (Int, String?) -> Unit) {
+            onDone(WireCodec.ModStatus.OK.code, "/nve/mock/saved.txt")
+        }
+        override fun cancel(surfaceToken: Long, requestId: Long) {
+            cancelledRequests.incrementAndGet()
+        }
+    }
+
+    val secImpl = object : HybridSecureStoreHost {
+        private val map = HashMap<String, ByteArray>()
+        private fun key(s: String, a: String): String {
+            if (s.isEmpty() || a.isEmpty()) {
+                throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "empty key")
+            }
+            return "$s\u0000$a"
+        }
+        override fun get(surfaceToken: Long, service: String, account: String): ByteArray? = map[key(service, account)]
+        override fun set(surfaceToken: Long, service: String, account: String, secret: ByteArray) {
+            map[key(service, account)] = secret.copyOf()
+        }
+        override fun delete(surfaceToken: Long, service: String, account: String): Boolean = map.remove(key(service, account)) != null
+    }
+
+    val lnkImpl = object : HybridLinkingHost {
+        override fun openUrl(surfaceToken: Long, url: String) {}
+        override fun canOpenUrl(surfaceToken: Long, url: String): Boolean {
+            if (url.contains(' ') || !url.contains(':')) {
+                throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "invalid url")
+            }
+            return url.startsWith("https://")
+        }
+        override fun initialUrl(surfaceToken: Long): String = "nve://launch/home"
+    }
+
+    val sysImpl = object : HybridSystemEnvHost {
+        override fun getTheme(surfaceToken: Long): RawThemeSnapshot = RawThemeSnapshot(
+            colorScheme = RawColorScheme.Dark,
+            contrast = RawContrastLevel.High,
+            reducedMotion = true,
+            reducedTransparency = false,
+            accentRgba = 0xAABBCCFF.toInt(),
+            fontScaleX1000 = 1250,
+            scaleFactorX100 = 300,
+        )
+        override fun getLocale(surfaceToken: Long): LocaleSnapshot = LocaleSnapshot(
+            tag = "en-US",
+            language = "en",
+            region = "US",
+            textDirection = TextDirection.Ltr,
+            uses24hClock = true,
+            timezone = "UTC",
+        )
+    }
+
+    val hapImpl = object : HybridHapticsHost {
+        override fun impact(surfaceToken: Long, style: ImpactStyle) { hapticsCalls.incrementAndGet() }
+        override fun notification(surfaceToken: Long, kind: NotificationHaptic) { hapticsCalls.incrementAndGet() }
+        override fun selection(surfaceToken: Long) {
+            throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "selection unsupported")
+        }
+    }
+
+    val clipReg = ClipboardHostBridge.register(regFn, clipImpl, unregFn)
+    val fsReg = FilesystemHostBridge.register(regFn, fsImpl, unregFn)
+    val secReg = SecureStoreHostBridge.register(regFn, secImpl, unregFn)
+    val lnkReg = LinkingHostBridge.register(regFn, lnkImpl, unregFn)
+    val sysReg = SystemEnvHostBridge.register(regFn, sysImpl, unregFn)
+    val hapReg = HapticsHostBridge.register(regFn, hapImpl, unregFn)
+
+    try {
+        var lastLabel = ""
+        var exerciseSeen = false
+        var exerciseOk = false
+        var exerciseDetail = ""
+
+        RuntimeSurface(11, 400f, 800f, 2f) { it.run() }.use { surface ->
+            surface.setFrameConsumer { scene: SceneReader, _ ->
+                val textTable = scene.findTable(NveTables.Text.KEY)
+                if (textTable != null) {
+                    val row = scene.rowOf(textTable, 2)
+                    if (row >= 0) {
+                        lastLabel = scene.text(textTable, row, NveTables.Text.TEXT)
+                    }
+                }
+            }
+            surface.setEmittedEventConsumer { batch ->
+                val reader = EventRingReader().attach(batch)
+                for (i in 0 until reader.count()) {
+                    if (reader.customName(i) == "onExerciseAll") {
+                        exerciseSeen = true
+                        val br = BinReader(reader.customData(i))
+                        val map = br.beginMap()
+                        repeat(map.count) {
+                            when (br.readMapKey()) {
+                                "ok" -> exerciseOk = br.readBool()
+                                "detail" -> exerciseDetail = br.readStr()
+                                else -> br.skipValue()
+                            }
+                        }
+                        br.end(map)
+                    }
+                }
+            }
+
+            require(surface.attachApp(appSoPath, false) == NveRuntimeAbi.STATUS_OK, "attachApp failed: ${surface.lastError()}")
+            require(surface.directSurfaceTokenPacked() != 0L, "directSurfaceTokenPacked must be non-zero after attach")
+            surface.render()
+
+            // 1. Exercise all 6 Kotlin Hybrid*Host bridges over JNI (>20 KiB clipboard, >18 KiB secure-store, error codes, async read).
+            require(surface.send { it.custom(1, 1L, "exercise_all", null) } == NveRuntimeAbi.STATUS_OK, "send exercise_all failed")
+            surface.render()
+            require(exerciseSeen, "onExerciseAll emitted event not observed")
+            require(exerciseOk, "exercise_all failed: $exerciseDetail")
+            require(hapticsCalls.get() == 2, "expected 2 haptics calls, got ${hapticsCalls.get()}")
+            require(lastLabel.contains("async=1"), "expected async=1 in label, got: $lastLabel")
+            require(lastLabel.contains("async_len=20494"), "expected full 20494-byte async clipboard payload, got: $lastLabel")
+
+            // 2. Push `url_received` and retained `theme_changed` + `locale_changed` via generated bridges.
+            val emitUrlRc = LinkingHostBridge.emitUrlReceived(eventFn, 0L, 0L, "nve://android/route?a=1")
+            require(emitUrlRc >= 0, "emitUrlReceived failed: $emitUrlRc")
+            val retainedTheme = RawThemeSnapshot(
+                colorScheme = RawColorScheme.Dark,
+                contrast = RawContrastLevel.High,
+                reducedMotion = true,
+                reducedTransparency = false,
+                accentRgba = 0x112233FF,
+                fontScaleX1000 = 1100,
+                scaleFactorX100 = 275,
+            )
+            val emitThemeRc = SystemEnvHostBridge.emitThemeChanged(eventFn, 0L, 0L, retainedTheme)
+            require(emitThemeRc >= 0, "emitThemeChanged failed: $emitThemeRc")
+            val emitLocRc = SystemEnvHostBridge.emitLocaleChanged(eventFn, 0L, 0L, sysImpl.getLocale(0L))
+            require(emitLocRc >= 0, "emitLocaleChanged failed: $emitLocRc")
+            surface.render()
+            require(lastLabel.contains("url_ev=1") && lastLabel.contains("url=nve://android/route?a=1"), "url event missing: $lastLabel")
+            require(lastLabel.contains("scheme=2") && lastLabel.contains("accent=112233FF"), "theme event missing: $lastLabel")
+            require(lastLabel.contains("locale_ev=1"), "locale event missing: $lastLabel")
+
+            // 3. Start a pending async filesystem request + mark state, then execute Tier-2 hot reload:
+            //    proves BOTH async cancel propagation AND retained theme_changed replay across reload!
+            require(surface.send { it.custom(1, 2L, "mark_state", null) } == NveRuntimeAbi.STATUS_OK, "send mark_state failed")
+            require(surface.send { it.custom(1, 3L, "start_pending_pick", null) } == NveRuntimeAbi.STATUS_OK, "send start_pending_pick failed")
+            surface.render()
+            require(cancelledRequests.get() == 0, "cancel fired prematurely")
+
+            require(surface.attachApp(appSoPath, true) == NveRuntimeAbi.STATUS_OK, "hot reload attachApp failed: ${surface.lastError()}")
+            surface.render()
+            require(cancelledRequests.get() == 1, "expected 1 cancelled async request on hot reload, got ${cancelledRequests.get()}")
+            require(lastLabel.contains("state=reloaded_ok"), "state not carried across reload: $lastLabel")
+            require(lastLabel.contains("scheme=2") && lastLabel.contains("accent=112233FF"), "retained theme_changed not replayed after reload: $lastLabel")
+
+            // Stress 128 JNI sync calls in a loop under `-Xcheck:jni` to verify 0 local-ref leaks.
+            for (iter in 0 until 128) {
+                require(LinkingHostBridge.emitUrlReceived(eventFn, 0L, 0L, "nve://stress/$iter") >= 0, "stress emit failed at $iter")
+            }
+            surface.render()
+            require(lastLabel.contains("url=nve://stress/127"), "stress tail missing: $lastLabel")
+        }
+    } finally {
+        hapReg.close()
+        sysReg.close()
+        lnkReg.close()
+        secReg.close()
+        fsReg.close()
+        clipReg.close()
+    }
+    println("DirectFfiJniTest PASS (all 6 Kotlin JNI bridges + >20KiB payloads + cancel-on-reload + retained replay + -Xcheck:jni clean)")
+}

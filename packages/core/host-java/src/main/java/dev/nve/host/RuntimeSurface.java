@@ -503,6 +503,14 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         }
     }
 
+    /** Cross-thread safe: packed Direct-FFI surface token ({@code 0L} when closed/detached). */
+    public long directSurfaceTokenPacked() {
+        synchronized (handleLock) {
+            final long h = handle;
+            return h == 0L ? 0L : NativeRuntime.directSurfaceTokenPacked(h);
+        }
+    }
+
     private void drainEmittedIfListening() {
         final EmittedEventConsumer listener = emittedEventConsumer;
         if (listener == null || emittedUnsupported || handle == 0L || inFrame || closeAfterFrame) return;
@@ -562,8 +570,17 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     private int dispatchPending() {
         if (ring.count() == 0) return NveRuntimeAbi.STATUS_OK;
         out[0] = 0;
-        final int st = NativeRuntime.dispatchEvents(handle, ring.buffer(), ring.length(), out);
-        ring.reset();
+        // Guard against synchronous `onWake()` re-entering `render()`/`dispatchPending()` before
+        // `ring.reset()` (e.g. inline Direct-FFI async completions on a synchronous executor).
+        final boolean wasRendering = rendering;
+        rendering = true;
+        final int st;
+        try {
+            st = NativeRuntime.dispatchEvents(handle, ring.buffer(), ring.length(), out);
+        } finally {
+            ring.reset();
+            rendering = wasRendering;
+        }
         if (st == NveRuntimeAbi.STATUS_OK) {
             if (out[0] != 0) needsFrame = true;
             drainEmittedIfListening();

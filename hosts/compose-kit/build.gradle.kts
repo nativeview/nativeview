@@ -74,9 +74,27 @@ val nveGeneratedJavaFiles = listOf(
     nveHostJavaDir.resolve("dev/nve/host/generated/NveRuntimeAbi.java"),
     nveHostJavaDir.resolve("dev/nve/host/generated/NveModuleTables.java"),
     nveHostJavaDir.resolve("dev/nve/host/generated/NveJniFrame.java"),
+    nveRepoRoot.resolve("packages/modules/clipboard/android/src/main/kotlin/dev/nve/hybrid/ClipboardHybridSpec.generated.kt"),
+    nveRepoRoot.resolve("packages/modules/filesystem/android/src/main/kotlin/dev/nve/hybrid/FilesystemHybridSpec.generated.kt"),
+    nveRepoRoot.resolve("packages/modules/secure-store/android/src/main/kotlin/dev/nve/hybrid/SecureStoreHybridSpec.generated.kt"),
+    nveRepoRoot.resolve("packages/modules/linking/android/src/main/kotlin/dev/nve/hybrid/LinkingHybridSpec.generated.kt"),
+    nveRepoRoot.resolve("packages/modules/system-env/android/src/main/kotlin/dev/nve/hybrid/SystemEnvHybridSpec.generated.kt"),
+    nveRepoRoot.resolve("packages/modules/haptics/android/src/main/kotlin/dev/nve/hybrid/HapticsHybridSpec.generated.kt"),
+)
+
+val nveDirectModuleKotlinDirs = listOf(
+    nveRepoRoot.resolve("packages/modules/clipboard/android/src/main/kotlin"),
+    nveRepoRoot.resolve("packages/modules/filesystem/android/src/main/kotlin"),
+    nveRepoRoot.resolve("packages/modules/secure-store/android/src/main/kotlin"),
+    nveRepoRoot.resolve("packages/modules/linking/android/src/main/kotlin"),
+    nveRepoRoot.resolve("packages/modules/system-env/android/src/main/kotlin"),
+    nveRepoRoot.resolve("packages/modules/haptics/android/src/main/kotlin"),
 )
 
 android.sourceSets.getByName("main").java.srcDir(nveHostJavaDir)
+nveDirectModuleKotlinDirs.forEach { dir ->
+    android.sourceSets.getByName("main").kotlin.srcDir(dir)
+}
 // The zero-Gradle Android View host (`hosts/android-shell/android-app`) is unit-tested here under
 // Robolectric (`dev.nve.android` renderer suites): it has no Gradle build of its own.
 android.sourceSets.getByName("test").java.srcDir(nveRepoRoot.resolve("hosts/android-shell/android-app/src"))

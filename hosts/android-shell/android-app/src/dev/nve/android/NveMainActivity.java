@@ -2,7 +2,9 @@ package dev.nve.android;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.graphics.Color;
+import java.nio.charset.StandardCharsets;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -168,6 +170,32 @@ public final class NveMainActivity extends Activity {
                     View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                             | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                             | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (surface == null || intent == null) return;
+        final String[] pair = pairTarget(intent);
+        if (pair != null) {
+            surface.pair(pair[0], pair[1]);
+            surface.render();
+            return;
+        }
+        final String url = intent.getDataString();
+        if (url != null && !url.isEmpty()) {
+            // Forward incoming deep-link URL into DirectEventHub (`Linking::url_received`, service 0x13, event 1).
+            surface.directEventEmit(0, 0, 0x0013, 1, 0, url.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (surface != null) {
+            surface.render();
         }
     }
 

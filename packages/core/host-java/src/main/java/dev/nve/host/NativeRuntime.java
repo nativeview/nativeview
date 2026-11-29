@@ -302,4 +302,19 @@ public final class NativeRuntime {
      */
     public static native int directEventEmit(
             long handle, int surfaceId, int reloadGen, int serviceId, int eventId, int flags, byte[] payload);
+
+    /** Function pointer ({@code NveDirectRegisterOpsFn}) registering Direct-FFI host ops tables. */
+    public static native long registerHostOpsPtr();
+
+    /** Function pointer ({@code NveDirectUnregisterOpsFn}) unregistering Direct-FFI host ops tables. */
+    public static native long unregisterHostOpsPtr();
+
+    /** Function pointer ({@code NveDirectEventSinkFn}) emitting Direct-FFI push events. */
+    public static native long directEventEmitPtr();
+
+    /**
+     * Packed Direct-FFI surface token {@code (surfaceId & 0xFFFF_FFFFL) | ((reloadGen & 0xFFFF_FFFFL) << 32)},
+     * or {@code 0L} when detached / invalid.
+     */
+    public static native long directSurfaceTokenPacked(long handle);
 }

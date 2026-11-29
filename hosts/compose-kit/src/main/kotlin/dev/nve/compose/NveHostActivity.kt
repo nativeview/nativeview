@@ -1,5 +1,7 @@
 package dev.nve.compose
 
+import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -24,6 +26,7 @@ import java.util.concurrent.Executor
  */
 open class NveHostActivity : ComponentActivity() {
     private var controller: NveSurfaceController? = null
+    private var directHosts: NveAndroidDirectHosts? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -36,6 +39,7 @@ open class NveHostActivity : ComponentActivity() {
         val density = if (metrics.density > 0f) metrics.density else 1f
         val main = Handler(Looper.getMainLooper())
         val host = NativeRuntimeHost(1, metrics.widthPixels / density, metrics.heightPixels / density, density, Executor { main.post(it) })
+        directHosts = NveAndroidDirectHosts.createAndRegister(this, intent)
         val c = NveSurfaceController(host)
         controller = c
         c.start(
@@ -54,7 +58,20 @@ open class NveHostActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        directHosts?.onNewIntent(intent)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        directHosts?.onConfigurationChanged(newConfig)
+    }
+
     override fun onDestroy() {
+        directHosts?.close()
+        directHosts = null
         controller?.close()
         controller = null
         super.onDestroy()
