@@ -17,7 +17,7 @@ use nve_ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Separator,
 };
 
-use crate::collab::{StudioPeerMeta, try_use_studio_sync};
+use crate::collab::{StudioPeerMeta, SyncConnectionAction, try_use_studio_sync};
 use crate::state::{AccentTheme, CornerRadiusMode, DensityMode, LayoutEngineMode, WorkspaceState};
 use crate::theme::badge_min_w;
 use crate::traits::{StudioTraitPreviewChip, studio_compact_override};
@@ -246,8 +246,16 @@ fn SyncCard() -> Element {
     let online_peers = presence.online_count();
     let sync_ctrl = try_use_studio_sync();
     let mode_lbl = sync_ctrl.map_or("Local Room", |c| c.mode_label());
-    let offline = room_status == RoomStatus::Offline
-        || sync_ctrl.is_some_and(|c| c.is_offline());
+    let conn_action = sync_ctrl
+        .map_or(SyncConnectionAction::Unavailable, |c| {
+            c.connection_action(room_status)
+        });
+    let (conn_label, conn_variant, conn_disabled) = match conn_action {
+        SyncConnectionAction::GoOffline => ("Go Offline", ButtonVariant::Destructive, false),
+        SyncConnectionAction::Reconnect => ("Reconnect", ButtonVariant::Primary, false),
+        SyncConnectionAction::Connecting => ("Connecting…", ButtonVariant::Secondary, true),
+        SyncConnectionAction::Unavailable => ("Sync Error", ButtonVariant::Secondary, true),
+    };
 
     let peers = format!("{} peers", sync.connected_peers);
     let room_lbl = format!("{mode_lbl} · {online_peers} online");
@@ -333,17 +341,18 @@ fn SyncCard() -> Element {
                     "Sync Digest"
                 }
                 Button {
-                    variant: if offline { ButtonVariant::Primary } else { ButtonVariant::Destructive },
+                    variant: conn_variant,
                     size: ButtonSize::Sm,
+                    disabled: conn_disabled,
                     test_id: Some("sync-toggle-offline".into()),
                     accessibility_label: Some("Toggle offline mode or reconnect room".into()),
                     nve_style: Some(s.compact_control(flex_dims(20.0), 2, s.m.pill_radius, None)),
                     on_press: move |_| {
                         if let Some(ctrl) = sync_ctrl {
-                            ctrl.toggle_offline();
+                            ctrl.perform_connection_action(room_status);
                         }
                     },
-                    if offline { "Reconnect" } else { "Go Offline" }
+                    "{conn_label}"
                 }
             }
         }

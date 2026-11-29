@@ -1027,3 +1027,49 @@ fn review_regressions_idle_wakes_rebind_unmount_zero_cbor_room_swap_and_rollback
         "sequential key switches must reuse a single pooled signal without growing OwnerInner"
     );
 }
+
+#[test]
+fn local_cursor_updates_never_bump_remote_cursor_signal_or_wake_others_subscribers() {
+    use core::sync::atomic::{AtomicUsize, Ordering};
+
+    let room_id = RoomId::of("test.local.cursor.isolation");
+    let room = RoomHandle::local_client(room_id, PeerId::new(1));
+    room.set_local_meta(&"Alice".to_owned()).unwrap();
+
+    let wakes = Shared::new(AtomicUsize::new(0));
+    let wakes_cb = Shared::clone(&wakes);
+    let _tok = room.set_ui_wake_callback(Shared::new(move || {
+        wakes_cb.fetch_add(1, Ordering::Relaxed);
+    }));
+
+    let mut dirty = Vec::new();
+    let before = room.drain_dirty_ui(&mut dirty);
+    let wakes_before = wakes.load(Ordering::Relaxed);
+
+    // 30 Hz local pointer movement must NOT bump `presence_cursor_version` or wake UI when
+    // nobody subscribes to `.all()`, while synchronous `.all_presence()` still reflects the move.
+    for step in 1..=20u32 {
+        room.set_local_cursor(step as f32 * 10.0, step as f32 * 5.0);
+    }
+    let after = room.drain_dirty_ui(&mut dirty);
+    assert_eq!(
+        after.presence_cursor_version, before.presence_cursor_version,
+        "set_local_cursor must never bump remote presence_cursor_version"
+    );
+    assert_eq!(
+        after.presence_meta_version, before.presence_meta_version,
+        "set_local_cursor must never bump presence_meta_version"
+    );
+    assert!(
+        after.presence_local_cursor_version > before.presence_local_cursor_version,
+        "set_local_cursor must advance presence_local_cursor_version"
+    );
+    assert_eq!(
+        wakes.load(Ordering::Relaxed),
+        wakes_before,
+        "set_local_cursor must trigger 0 UI wakes when only .others()/.cursors() are used"
+    );
+    let all = room.all_presence::<String>();
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].cursor, Some((200.0, 100.0)));
+}

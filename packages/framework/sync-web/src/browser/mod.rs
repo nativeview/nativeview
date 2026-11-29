@@ -79,8 +79,6 @@ pub struct BrowserSyncClient {
     outbound_token: u64,
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     _lifecycle: crate::js_transport::PageLifecycleGuard,
-    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-    _loop_guard: crate::js_transport::PresenceLoopGuard,
 }
 
 impl BrowserSyncClient {
@@ -150,6 +148,18 @@ impl BrowserSyncClient {
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         {
             true
+        }
+    }
+
+    /// Returns the current sans-I/O [`crate::DriverPhase`] of the underlying driver.
+    pub fn phase(&self) -> crate::DriverPhase {
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        {
+            wasm_impl::phase_inner(&self.inner)
+        }
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        {
+            crate::DriverPhase::Closed
         }
     }
 

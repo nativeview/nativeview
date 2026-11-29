@@ -124,7 +124,7 @@ fn snapshot_bootstrap_scripts_enforce_strict_900_byte_budget() {
     );
     assert!(boot.starts_with("<script data-nve-snapshot-boot>"));
     assert!(boot.ends_with("</script>"));
-    for needle in ["reset", "nveRestored", "nveHashes"] {
+    for needle in ["reset", "nveRestored", "nveHashes", "'sync'", "'wt'"] {
         assert!(boot.contains(needle), "{needle}");
     }
 
@@ -136,6 +136,7 @@ fn snapshot_bootstrap_scripts_enforce_strict_900_byte_budget() {
     );
     assert!(single_app.contains("getElementById('nve-root')"));
     assert!(single_app.contains(":studio:v2"));
+    assert!(single_app.contains("'sync'") && single_app.contains("'wt'"));
 
     let paired = snapshot_and_replay_script_tags("app", "studio", 2);
     assert!(paired.contains("<script data-nve-snapshot-boot>"));
@@ -428,4 +429,49 @@ fn render_ssg_app_document_emits_generic_standalone_cold_ssg_with_instant_restor
         .find("<script type=\"module\" src=\"/app.js\"></script>")
         .unwrap();
     assert!(root_end < replay_pos && replay_pos < app_js_pos);
+}
+
+#[test]
+fn pointer_events_emits_css_for_none_and_auto_and_omits_unset() {
+    use nve_tables::tables::{Interaction, PointerEvents};
+
+    let mut web = web();
+    let mut store = NodeStore::new();
+    commit(&mut web, &mut store, |tx| {
+        let a = node(tx, 2);
+        tx.edit::<Interaction>(a).pointer_events(Some(PointerEvents::None));
+        let b = node(tx, 3);
+        tx.edit::<Interaction>(b).pointer_events(Some(PointerEvents::Auto));
+        let c = node(tx, 4);
+        tx.edit::<Interaction>(c);
+        tx.set_children(NodeId::ROOT, &[a, b, c]);
+    });
+
+    let mut css_none = String::new();
+    let mut css_auto = String::new();
+    let mut css_unset = String::new();
+    nve_backend_web::write_store_node_css(&store, nid(2), false, &mut css_none);
+    nve_backend_web::write_store_node_css(&store, nid(3), false, &mut css_auto);
+    nve_backend_web::write_store_node_css(&store, nid(4), false, &mut css_unset);
+
+    assert!(
+        css_none.contains("pointer-events:none;"),
+        "expected pointer-events:none; in {css_none:?}"
+    );
+    assert!(
+        css_auto.contains("pointer-events:auto;"),
+        "expected pointer-events:auto; in {css_auto:?}"
+    );
+    assert!(
+        !css_unset.contains("pointer-events:"),
+        "unset pointer_events must emit 0 pointer-events CSS: {css_unset:?}"
+    );
+
+    let full_ssr = web.render_ssr(&store);
+    assert!(full_ssr.style_css.contains("pointer-events:none;"), "{}", full_ssr.style_css);
+    assert!(full_ssr.style_css.contains("pointer-events:auto;"), "{}", full_ssr.style_css);
+
+    let ssr = web.renderer().render_ssr(&store, NodeId::ROOT);
+    assert!(ssr.contains("pointer-events:none;"), "{ssr}");
+    assert!(ssr.contains("pointer-events:auto;"), "{ssr}");
 }

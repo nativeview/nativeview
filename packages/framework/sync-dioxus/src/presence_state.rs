@@ -164,7 +164,7 @@ fn canonical_f32_bits_local(v: f32) -> u32 {
 pub(crate) struct PresenceSnapshotCaches {
     peers_meta: Option<(u32, TypeId, SharedAny)>,
     others: Option<(u32, TypeId, SharedAny)>,
-    all: Option<(u32, TypeId, SharedAny)>,
+    all: Option<((u32, u32), TypeId, SharedAny)>,
     cursors: Option<(u32, Shared<[PeerCursor]>)>,
 }
 
@@ -179,6 +179,11 @@ impl PresenceSnapshotCaches {
         self.others = None;
         self.all = None;
         self.cursors = None;
+    }
+
+    #[inline]
+    pub(crate) fn invalidate_all(&mut self) {
+        self.all = None;
     }
 
     pub(crate) fn get_or_build_peers_meta<P>(
@@ -273,6 +278,7 @@ impl PresenceSnapshotCaches {
         &mut self,
         meta_ver: u32,
         cursor_ver: u32,
+        local_cursor_ver: u32,
         local_peer: PeerId,
         local: &LocalPresenceState,
         table: &PresenceTable,
@@ -281,8 +287,9 @@ impl PresenceSnapshotCaches {
         P: SyncValue + Clone + MaybeSend + MaybeSync + 'static,
     {
         let ty = TypeId::of::<P>();
+        let key = (cursor_ver, local_cursor_ver);
         if let Some((v, tid, any)) = self.all.as_ref()
-            && *v == cursor_ver
+            && *v == key
             && *tid == ty
             && let Some(hit) = downcast_shared::<Shared<[PeerPresence<P>]>>(any)
         {
@@ -307,7 +314,7 @@ impl PresenceSnapshotCaches {
         let built: Shared<[PeerPresence<P>]> = Shared::from(list);
         let boxed = Shared::new(Shared::clone(&built));
         let wrapped: SharedAny = boxed;
-        self.all = Some((cursor_ver, ty, wrapped));
+        self.all = Some((key, ty, wrapped));
         built
     }
 

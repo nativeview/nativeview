@@ -327,12 +327,19 @@ impl TypedStyle {
                 .origin_y(tf.origin_y);
         }
 
-        if self.cursor.is_some() || self.capture_mode.is_some() || !self.state_rules.is_empty() {
+        if self.cursor.is_some()
+            || self.capture_mode.is_some()
+            || self.pointer_events.is_some()
+            || !self.state_rules.is_empty()
+        {
             if let Some(c) = self.cursor {
                 tx.edit::<Interaction>(node).cursor(c);
             }
             if let Some(cm) = self.capture_mode {
                 tx.edit::<Interaction>(node).capture_mode(cm);
+            }
+            if let Some(pe) = self.pointer_events {
+                tx.edit::<Interaction>(node).pointer_events(Some(pe));
             }
             if !self.state_rules.is_empty()
                 && !prev.is_some_and(|p| p.state_rules == self.state_rules)

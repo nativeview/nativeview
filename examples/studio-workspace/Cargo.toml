@@ -42,7 +42,7 @@ serde = { workspace = true }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 nve-sync-web = { workspace = true }
-web-sys = { workspace = true, features = ["Window", "Location"] }
+web-sys = { workspace = true, features = ["Window", "Location", "Crypto"] }
 
 [dev-dependencies]
 nve-backend-headless = { workspace = true }

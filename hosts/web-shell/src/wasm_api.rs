@@ -407,7 +407,7 @@ where
         } else {
             false
         };
-        if has_restored_dom && !restored {
+        if enable_persistence && has_restored_dom && !restored {
             // Cached HTML existed without matching valid binary state: purge corrupt storage and fall back cleanly.
             clear_persisted_snapshot(slug, schema_version);
         }

@@ -11,8 +11,8 @@ use nve_tables::interaction::visit_state_rules_in_cascade;
 use nve_tables::layout_ext::compute_sticky_offset;
 use nve_tables::snapshots::transform_from_patch_view;
 use nve_tables::tables::{
-    Interaction, Layout as NveLayout, Link, Overflow, Position, Scroll, StateRules, TextInput,
-    Transform as TransformTable, Visual, generates_box,
+    Interaction, Layout as NveLayout, Link, Overflow, PointerEvents, Position, Scroll, StateRules,
+    TextInput, Transform as TransformTable, Visual, generates_box,
 };
 use nve_tables::transform::Transform2D;
 
@@ -529,7 +529,29 @@ impl<
         self.scene
             .text_measurer()
             .hit_test_paragraph(&para, cw, lx, ly)
+            .filter(|&run_id| !self.pointer_events_none(run_id))
             .unwrap_or(id)
+    }
+
+    /// Resolves CSS-inherited `Interaction::pointer_events`: skips `id` when `id` or its nearest
+    /// ancestor with an explicit `pointer_events` sets `PointerEvents::None`.
+    #[inline]
+    fn pointer_events_none(&self, id: NodeId) -> bool {
+        let mut cur = Some(id);
+        for _ in 0..MAX_TREE_DEPTH {
+            let Some(nid) = cur else {
+                break;
+            };
+            if let Some(pe) = self
+                .store
+                .try_row::<Interaction>(nid)
+                .and_then(|i| i.pointer_events())
+            {
+                return pe == PointerEvents::None;
+            }
+            cur = self.store.parent(nid).filter(|&p| p != nid);
+        }
+        false
     }
 
     fn point_in_step7_foreground(
@@ -572,6 +594,7 @@ impl<
             {
                 top.checked_fg = true;
                 if !scope.hidden
+                    && !self.pointer_events_none(scope.node_id)
                     && let Some(off) = self.point_in_step7_foreground(scope, top)
                 {
                     return Some(self.resolve_paragraph_hit(
@@ -589,6 +612,7 @@ impl<
                         stack.push(cf);
                     }
                 } else if !item.hidden
+                    && !self.pointer_events_none(item.node_id)
                     && let Some(offset) = self.eval_clip_chain(ec, eo, item.clip_scroll, pt)
                     && self.point_in_node_box(item.node_id, false, false, pt, offset)
                 {
@@ -596,7 +620,7 @@ impl<
                 }
             } else if let Some(done) = stack.pop() {
                 let scope = self.plan.scopes[done.scope_idx.index()];
-                if !scope.hidden {
+                if !scope.hidden && !self.pointer_events_none(scope.node_id) {
                     let own_off = done.own_offset.or_else(|| {
                         self.eval_clip_chain(done.entry_clip, done.entry_offset, scope.clip_scroll, done.scope_point)
                     });

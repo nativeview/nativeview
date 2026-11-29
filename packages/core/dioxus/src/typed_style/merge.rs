@@ -260,6 +260,7 @@ impl TypedStyle {
         }
         if let Some(v) = other.cursor { self.cursor = Some(v); }
         if let Some(v) = other.capture_mode { self.capture_mode = Some(v); }
+        if let Some(v) = other.pointer_events { self.pointer_events = Some(v); }
         if !other.state_rules.is_empty() {
             self.state_rules.extend(other.state_rules.iter().cloned());
         }

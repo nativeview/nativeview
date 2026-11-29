@@ -56,9 +56,9 @@ pub use assets::{avatar_for_author, build_metrics_sparkline};
 pub use collab::{
     DEFAULT_STUDIO_ROOM_NAME, DEFAULT_WORKSPACE_TITLE, LIVE_ADD_NOTE_PATH,
     LIVE_UPDATE_TITLE_PATH, SHARED_NOTES_KEY, STUDIO_ROOM_ID, SYNC_EDITS_COUNTER_KEY,
-    StudioPeerMeta, StudioSyncConfig, StudioSyncController, WORKSPACE_TITLE_KEY,
-    clear_pending_room, clear_pending_sync_config, set_pending_room, set_pending_sync_config,
-    try_use_studio_sync,
+    StudioPeerMeta, StudioSyncConfig, StudioSyncController, SyncConnectionAction,
+    WORKSPACE_TITLE_KEY, clear_pending_room, clear_pending_sync_config, parse_sha256_hex,
+    set_pending_room, set_pending_sync_config, try_use_studio_sync,
 };
 pub use live_room::{StudioLiveRoomProps, make_studio_live_room_surface, studio_live_room_root};
 pub use persist::{
@@ -287,9 +287,14 @@ impl StudioWorkspaceModule {
         if self.persist_store.is_none() {
             return;
         }
-        let snapshot = self.state_snapshot();
-        if snapshot.frame_count != self.last_persisted_frame_count
-            && let Some(persist) = self.persist_store.as_mut()
+        let snapshot = {
+            let guard = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.frame_count == self.last_persisted_frame_count {
+                return;
+            }
+            guard.clone()
+        };
+        if let Some(persist) = self.persist_store.as_mut()
             && persist.save(&snapshot).is_ok()
         {
             self.last_persisted_frame_count = snapshot.frame_count;

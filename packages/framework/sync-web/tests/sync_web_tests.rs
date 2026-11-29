@@ -892,8 +892,13 @@ fn manual_go_offline_pauses_reconnect_and_reconnect_triggers_digest_catchup() {
         .set_lww(key.state_key(), &"Edited Offline".to_owned(), 50_050)
         .unwrap();
 
+    // Stale transport close callback arriving while manually offline MUST NOT resume Reconnecting!
+    assert_eq!(driver.on_transport_closed(&mut client, 50_060), None);
+    assert_eq!(driver.phase(), DriverPhase::Disconnected);
+    assert!(driver.is_offline());
+
     // Explicit reconnect opens transport and triggers `on_reconnect()` (JoinRoom + SyncDigest) on HelloAck.
-    let next_tr = driver.reconnect(51_000).unwrap();
+    let next_tr = driver.reconnect(&mut client, 51_000).unwrap();
     assert_eq!(next_tr, ActiveTransportKind::WebSocket);
     assert!(!driver.is_offline());
     let _hello2 = driver.on_transport_open(next_tr, 51_010).unwrap();
@@ -913,4 +918,20 @@ fn manual_go_offline_pauses_reconnect_and_reconnect_triggers_digest_catchup() {
         }),
         "reconnect must emit JoinRoom carrying version vector for anti-entropy catch-up"
     );
+
+    // Calling reconnect while active/Connecting resets client/heartbeat cleanly, and a synchronous
+    // transport-open failure routed through `on_transport_closed` transitions cleanly to Reconnecting.
+    let _ = driver
+        .on_reliable_bytes(&join_ack, &mut client, 51_030)
+        .unwrap();
+    assert_eq!(client.status(), RoomStatus::Connected);
+    let tr_again = driver.reconnect(&mut client, 52_000).unwrap();
+    assert_eq!(tr_again, ActiveTransportKind::WebSocket);
+    assert_eq!(client.status(), RoomStatus::Offline);
+    assert!(matches!(driver.phase(), DriverPhase::Connecting { .. }));
+    let retry_delay = driver
+        .on_transport_closed(&mut client, 52_000)
+        .expect("synchronous open failure must schedule backoff retry");
+    assert!(retry_delay > 0);
+    assert!(matches!(driver.phase(), DriverPhase::Reconnecting { .. }));
 }

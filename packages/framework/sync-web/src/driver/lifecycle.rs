@@ -165,7 +165,7 @@ impl WebSyncDriver {
         client: &mut SyncClient,
         now_ms: u64,
     ) -> Option<u64> {
-        if self.phase == DriverPhase::Closed {
+        if matches!(self.phase, DriverPhase::Disconnected | DriverPhase::Closed) {
             return None;
         }
         if matches!(
@@ -204,14 +204,29 @@ impl WebSyncDriver {
         true
     }
 
-    /// Resumes networking from manual offline (`Disconnected`) or backoff (`Reconnecting`),
-    /// resetting retry backoff and returning the transport to open immediately.
-    pub fn reconnect(&mut self, now_ms: u64) -> Result<ActiveTransportKind, WebSyncError> {
+    /// Resumes networking from manual offline (`Disconnected`), backoff (`Reconnecting`), or an
+    /// active/stalled transport phase, cleanly resetting client/heartbeat state and returning the
+    /// transport to open immediately.
+    pub fn reconnect(
+        &mut self,
+        client: &mut SyncClient,
+        now_ms: u64,
+    ) -> Result<ActiveTransportKind, WebSyncError> {
         if self.phase == DriverPhase::Closed {
             return Err(WebSyncError::Transport(
                 "cannot reconnect a closed WebSyncDriver".to_owned(),
             ));
         }
+        if matches!(
+            self.phase,
+            DriverPhase::Connecting { .. }
+                | DriverPhase::Handshaking { .. }
+                | DriverPhase::Ready { .. }
+        ) {
+            client.on_transport_lost();
+        }
+        self.last_ping_sent_ms = None;
+        self.connect_started_ms = None;
         self.backoff.reset();
         let transport = self.begin_connect()?;
         self.connect_started_ms = Some(now_ms);

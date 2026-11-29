@@ -25,7 +25,7 @@ use nve_sync::{
     RoomStatus, SessionId, SyncClient, SyncFrame,
 };
 use nve_sync_dioxus::{ManualSyncClock, RoomHandle, Shared, SyncClock};
-use nve_tables::tables::{StreamBoundary, StreamSlotRole, TextContent};
+use nve_tables::tables::{Interaction, PointerEvents, StreamBoundary, StreamSlotRole, TextContent, Transform};
 
 use common::{find_in_store, register_studio_tables};
 
@@ -198,9 +198,46 @@ fn studio_multiplayer_cursor_isolation_offline_sync_digest_and_instant_leave() {
         11_000,
     );
     pump_surface(&mut s1, &mut h1, &mut f1);
-    assert!(
-        find_in_store(s1.store(), "remote-cursor-2").is_some(),
-        "Alice must render Bob's remote cursor overlay node"
+    let overlay_node =
+        find_in_store(s1.store(), "remote-cursors-overlay").expect("remote-cursors-overlay");
+    let cursor_node = find_in_store(s1.store(), "remote-cursor-2")
+        .expect("Alice must render Bob's remote cursor overlay node");
+    assert_eq!(
+        s1.store()
+            .try_row::<Interaction>(overlay_node)
+            .and_then(|i| i.pointer_events()),
+        Some(PointerEvents::None),
+        "RemoteCursorsOverlay container must set PointerEvents::None"
+    );
+    assert_eq!(
+        s1.store()
+            .try_row::<Interaction>(cursor_node)
+            .and_then(|i| i.pointer_events()),
+        Some(PointerEvents::None),
+        "Remote cursor pill must set PointerEvents::None"
+    );
+    let tf = s1
+        .store()
+        .try_row::<Transform>(cursor_node)
+        .expect("Remote cursor pill must position via Transform::translate (0 CSS rule churn)");
+    assert!((tf.translate_x() - 120.0).abs() < 0.5 && (tf.translate_y() - 240.0).abs() < 0.5);
+
+    // Local cursor moves on Alice MUST NOT bump remote cursor signals or re-render RemoteCursorsOverlay!
+    let local_probe = RenderProbe::start();
+    for step in 1..=10u64 {
+        room1.set_local_cursor(50.0 + step as f32 * 5.0, 80.0 + step as f32 * 3.0);
+        pump_surface(&mut s1, &mut h1, &mut f1);
+    }
+    let local_renders: BTreeMap<&str, u32> = local_probe.take().into_iter().collect();
+    assert_eq!(
+        local_renders.get("RemoteCursorsOverlay").copied().unwrap_or(0),
+        0,
+        "Local cursor moves must cause 0 RemoteCursorsOverlay re-renders: {local_renders:?}"
+    );
+    assert_eq!(
+        local_renders.get("StudioShell").copied().unwrap_or(0),
+        0,
+        "Local cursor moves must cause 0 StudioShell re-renders: {local_renders:?}"
     );
 
     let probe = RenderProbe::start();

@@ -172,7 +172,7 @@ pub(crate) async fn run_native_peer(args: NativePeerArgs) -> Result<(), String> 
                         && let (Ok(x), Ok(y)) = (xs.parse::<f32>(), ys.parse::<f32>())
                     {
                         room.set_local_cursor(x, y);
-                        let _ = transport.pump(now_ms() + 40);
+                        let _ = transport.pump(now_ms());
                         println!("OK SET_CURSOR");
                     } else {
                         println!("ERR invalid SET_CURSOR args");
@@ -192,5 +192,6 @@ pub(crate) async fn run_native_peer(args: NativePeerArgs) -> Result<(), String> 
         }
     }
 
+    let _ = transport.disconnect_graceful(now_ms());
     Ok(())
 }

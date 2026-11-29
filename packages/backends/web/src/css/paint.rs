@@ -4,9 +4,10 @@ use crate::css::{Keyword, WriteCss};
 use nve_abi::num::{write_i64, write_u64};
 use nve_abi::ColorRgba;
 use nve_tables::tables::{
-    is_translucent_opacity, BackgroundFillRes, BoxShadows, FontStyle, Image, Isolation, Overflow,
-    OverflowWrap, Scroll, ScrollAxes, Scrollbars, TextAlign, TextContent, TextDecoration,
-    Transform, Typography, UserSelect, Visibility, Visual, WhiteSpace, WordBreak,
+    is_translucent_opacity, BackgroundFillRes, BoxShadows, FontStyle, Image, Interaction,
+    Isolation, Overflow, OverflowWrap, PointerEvents, Scroll, ScrollAxes, Scrollbars, TextAlign,
+    TextContent, TextDecoration, Transform, Typography, UserSelect, Visibility, Visual, WhiteSpace,
+    WordBreak,
 };
 use nve_store::{NodeId, NodeStore, Rgba};
 
@@ -86,6 +87,14 @@ pub(super) fn write_visual_and_typography_css(
         out.push_str("object-fit:");
         out.push_str(img.fit().keyword());
         out.push(';');
+    }
+
+    if let Some(inter) = store.try_row::<Interaction>(id) {
+        match inter.pointer_events() {
+            None => {}
+            Some(PointerEvents::Auto) => out.push_str("pointer-events:auto;"),
+            Some(PointerEvents::None) => out.push_str("pointer-events:none;"),
+        }
     }
 
     if let Some(t) = store.try_row::<Typography>(id) {

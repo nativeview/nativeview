@@ -124,6 +124,7 @@ class CdpClient {
       if (msg.id) {
         const entry = this.pending.get(msg.id);
         if (entry) {
+          clearTimeout(entry.timer);
           this.pending.delete(msg.id);
           if (msg.error) entry.reject(new Error(`CDP ${entry.method}: ${JSON.stringify(msg.error)}`));
           else entry.resolve(msg.result);
@@ -142,15 +143,24 @@ class CdpClient {
     this.listeners.get(method).push(cb);
   }
 
-  send(method, params = {}) {
+  send(method, params = {}, timeoutMs = 15_000) {
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject, method });
+      const timer = setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error(`CDP timeout (${timeoutMs} ms) waiting for ${method}`));
+      }, timeoutMs);
+      this.pending.set(id, { resolve, reject, method, timer });
       this.ws.send(JSON.stringify({ id, method, params }));
     });
   }
 
   close() {
+    for (const entry of this.pending.values()) {
+      clearTimeout(entry.timer);
+      entry.reject(new Error(`CDP closed while waiting for ${entry.method}`));
+    }
+    this.pending.clear();
     try {
       this.ws?.close();
     } catch {}
@@ -670,6 +680,36 @@ function sendCrossOriginCsrfPost(httpsOrigin) {
   });
 }
 
+function sendCrossOriginWssUpgrade(wssUrl) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(wssUrl.replace(/^wss:/, "https:"));
+    const req = https.request(
+      u,
+      {
+        method: "GET",
+        rejectUnauthorized: false,
+        headers: {
+          Connection: "Upgrade",
+          Upgrade: "websocket",
+          "Sec-WebSocket-Version": "13",
+          "Sec-WebSocket-Key": crypto.randomBytes(16).toString("base64"),
+          Origin: "https://evil.example",
+        },
+      },
+      (res) => {
+        res.resume();
+        res.on("end", () => resolve(res.statusCode));
+      },
+    );
+    req.on("upgrade", (_res, socket) => {
+      socket.destroy();
+      resolve(101);
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
 async function saveScreenshot(cdp, dir, name) {
   if (!dir) return;
   fs.mkdirSync(dir, { recursive: true });
@@ -895,6 +935,27 @@ async function main() {
       `Tab 2 remote cursor rect mismatch: expected (${targetX1}, ${targetY1}), got ${JSON.stringify(rectInTab2)}`,
     );
 
+    // P1-2: Remote cursor pills must have `pointer-events: none` and pass clicks/hover straight through!
+    const cursorPassThrough = await evalJs(
+      tab2.cdp,
+      `(() => {
+        const el = document.querySelector('[data-testid="remote-cursor-11"]');
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        const pe = getComputedStyle(el).pointerEvents;
+        const hit = document.elementFromPoint(r.left + Math.min(8, r.width / 2), r.top + Math.min(8, r.height / 2));
+        return {
+          pointerEvents: pe,
+          intercepted: Boolean(hit && (hit === el || el.contains(hit))),
+          hitTag: hit ? hit.tagName : null,
+        };
+      })()`,
+    );
+    assert(
+      cursorPassThrough && cursorPassThrough.pointerEvents === "none" && !cursorPassThrough.intercepted,
+      `Remote cursor pill must pass pointer events through, got ${JSON.stringify(cursorPassThrough)}`,
+    );
+
     const rectInTab1 = await waitFor("Tab 1 renders Bob's cursor at (640, 380)", () =>
       evalJs(
         tab1.cdp,
@@ -936,8 +997,13 @@ async function main() {
     }
     await saveScreenshot(tab3.cdp, screenshotDir, "studio-tab3-zerojs-dsd.png");
 
-    // 30 Hz pointer burst in Tab 1 -> Tab 2 follows smoothly, Tab 3 gets ZERO DSD slot increments!
+    // 30 Hz pointer burst in Tab 1 -> Tab 2 follows smoothly with 0 CSS rule leaks, Tab 3 gets 0 DSD slots!
     await sleep(150);
+    const rulesBeforeBurst = await evalJs(tab2.cdp, `window.__nveController.stylesheet_rule_count()`);
+    assert(
+      typeof rulesBeforeBurst === "number" && rulesBeforeBurst > 0,
+      `Expected positive stylesheet_rule_count(), got ${rulesBeforeBurst}`,
+    );
     const dsdBeforeBurst = await inspectZeroJsDom(tab3.cdp);
     for (let step = 1; step <= 20; step++) {
       const bx = 300 + step * 18;
@@ -964,19 +1030,33 @@ async function main() {
       ),
     );
     await sleep(200);
+    const rulesAfterBurst = await evalJs(tab2.cdp, `window.__nveController.stylesheet_rule_count()`);
+    assert(
+      rulesAfterBurst === rulesBeforeBurst,
+      `30 Hz remote cursor moves leaked dynamic CSS rules: ${rulesBeforeBurst} -> ${rulesAfterBurst}`,
+    );
     const dsdAfterBurst = await inspectZeroJsDom(tab3.cdp);
     assert(
       dsdAfterBurst.outputSlotCount === dsdBeforeBurst.outputSlotCount,
       `0-JS DSD cursor guard violated! Slots grew from ${dsdBeforeBurst.outputSlotCount} to ${dsdAfterBurst.outputSlotCount} during 30 Hz pointer burst`,
     );
     console.log(
-      `    PASS: Cursors matched getBoundingClientRect() within <=4px; 20x 30 Hz pointer burst caused 0 DSD updates on Tab 3 (slots=${dsdAfterBurst.outputSlotCount}).`,
+      `    PASS: Cursors matched getBoundingClientRect() <=4px, passed elementFromPoint through, leaked 0 CSS rules (${rulesAfterBurst}), and caused 0 DSD updates on Tab 3 (slots=${dsdAfterBurst.outputSlotCount}).`,
     );
 
-    // 5. Tab 3 zero-JS <form target="nve-sink"> submit -> HTTP 204, 0 reload, propagates to WASM + Native!
-    console.log(`==> [${dt()}] [5/6] Submitting 0-JS <form target='nve-sink'> in Tab 3 (204, 0 reload, CSRF 403)...`);
+    // 5. Tab 3 zero-JS <form target="nve-sink"> submit -> HTTP 204, 0 reload, CSRF 403, CSWSH 403, HTTP static isolation!
+    console.log(`==> [${dt()}] [5/6] Submitting 0-JS <form target='nve-sink'> in Tab 3 (204, 0 reload, CSRF/CSWSH 403)...`);
     const csrfStatus = await sendCrossOriginCsrfPost(HTTPS_ORIGIN);
     assert(csrfStatus === 403, `Expected cross-origin CSRF POST -> 403 Forbidden, got ${csrfStatus}`);
+    const cswshStatus = await sendCrossOriginWssUpgrade(WSS_URL);
+    assert(cswshStatus === 403, `Expected cross-origin WSS CSWSH upgrade -> 403 Forbidden, got ${cswshStatus}`);
+    if (HTTP_ORIGIN) {
+      const plainLiveRes = await fetch(`${HTTP_ORIGIN}/rooms/live`);
+      assert(
+        plainLiveRes.status === 404,
+        `Plaintext HTTP static listener must not expose /rooms/live (expected 404, got ${plainLiveRes.status})`,
+      );
+    }
 
     const navBeforeSubmit = mainFrameNavCount;
     const dsdSnapForForm = await inspectZeroJsDom(tab3.cdp);
@@ -1084,11 +1164,48 @@ async function main() {
       return snap.latestText.includes("Offline Tab1 Edit") && snap.latestText.includes("Concurrent Native Edit");
     });
 
+    // 6c. P1-5: `?wt=` URL without `?sync=` must skip snapshot restore AND preserve a real persisted localStorage Studio snapshot!
+    const tabWt = await openTab(chrome.debugPort, chrome.browserCdp, "Tab4-WtPreserve");
+    await tabWt.cdp.send("Page.navigate", { url: `${studioOrigin}/?app=studio&ws=off` });
+    await waitFor("Tab4 standalone Studio mounted", () =>
+      evalJs(tabWt.cdp, `Boolean(document.querySelector('[data-testid="toggle-xray"]'))`),
+    );
+    await clickTestId(tabWt.cdp, "toggle-xray");
+    const seeded = await waitFor("Tab4 persists real Studio v4 snapshot + state", () =>
+      evalJs(
+        tabWt.cdp,
+        `(() => {
+          const snap = localStorage.getItem("nve:snap:studio:v4");
+          const state = localStorage.getItem("nve:state:studio:v4");
+          return snap && state ? { snap, state } : null;
+        })()`,
+      ),
+    );
+    const wtOnlyUrl = `${studioOrigin}/?app=studio&ws=off&wt=${encodeURIComponent(server.info.WT_URL)}&sync_token=${encodeURIComponent(SYNC_TOKEN)}&peer=WtProbe&peer_id=44`;
+    await tabWt.cdp.send("Page.navigate", { url: wtOnlyUrl });
+    await waitFor("Tab4 ?wt= Studio WASM mounted", () =>
+      evalJs(tabWt.cdp, `Boolean(document.querySelector('[data-testid="workspace-root"]'))`),
+    );
+    const wtCheck = await evalJs(
+      tabWt.cdp,
+      `({
+        restored: document.getElementById("app")?.dataset?.nveRestored ?? null,
+        snap: localStorage.getItem("nve:snap:studio:v4"),
+        state: localStorage.getItem("nve:state:studio:v4"),
+      })`,
+    );
+    assert(
+      wtCheck.restored !== "1" && wtCheck.snap === seeded.snap && wtCheck.state === seeded.state,
+      `?wt= session must skip snapshot restore and preserve localStorage snapshot, got restored=${wtCheck.restored}, snapSame=${wtCheck.snap === seeded.snap}, stateSame=${wtCheck.state === seeded.state}`,
+    );
+    await chrome.browserCdp.send("Target.closeTarget", { targetId: tabWt.targetId });
+    tabWt.cdp.close();
+
     assert(tab1.errors.length === 0, `Tab 1 JS/console errors: ${tab1.errors.join("; ")}`);
     assert(tab2.errors.length === 0, `Tab 2 JS/console errors: ${tab2.errors.join("; ")}`);
     assert(tab3.errors.length === 0, `Tab 3 errors: ${tab3.errors.join("; ")}`);
 
-    console.log("    PASS: Tab 1 offline edits + concurrent Native edits converged bit-identically across all 3 tiers!");
+    console.log("    PASS: Tab 1 offline edits + concurrent Native edits converged bit-identically across all 3 tiers, and ?wt= preserved single-user snapshots!");
     console.log("\nALL 6 THREE-TIER STUDIO SYNC E2E SUITES PASSED!");
   } finally {
     await nativePeer.stop();

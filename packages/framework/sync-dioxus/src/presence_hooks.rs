@@ -57,14 +57,16 @@ where
         bridge.room().others_presence::<P>()
     }
 
-    /// Returns local + remote peers' presence including cursors (subscribes to
-    /// `presence_cursor_signal`).
+    /// Returns local + remote peers' presence including cursors (subscribes to both remote and
+    /// local cursor signals).
     pub fn all(&self) -> Shared<[PeerPresence<P>]>
     where
         P: Clone,
     {
         let bridge = self.bridge.read();
+        bridge.room().mark_local_cursor_watched();
         let _ = *bridge.presence_cursor_signal().read();
+        let _ = *bridge.presence_local_cursor_signal().read();
         bridge.room().all_presence::<P>()
     }
 

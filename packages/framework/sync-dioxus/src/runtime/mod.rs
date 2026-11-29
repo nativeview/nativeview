@@ -38,6 +38,7 @@ pub struct DirtyUiSnapshot {
     pub status_version: u32,
     pub presence_meta_version: u32,
     pub presence_cursor_version: u32,
+    pub presence_local_cursor_version: u32,
 }
 
 /// Target-adaptive UI wake callback (`Send + Sync` on native, single-threaded on `wasm32`).
@@ -167,6 +168,8 @@ pub(crate) struct RuntimeState {
     pub(crate) status_version: u32,
     pub(crate) presence_meta_version: u32,
     pub(crate) presence_cursor_version: u32,
+    pub(crate) presence_local_cursor_version: u32,
+    pub(crate) local_cursor_watched: bool,
     pub(crate) local_presence: LocalPresenceState,
     pub(crate) presence_caches: PresenceSnapshotCaches,
     pub(crate) list_caches: Vec<Option<(u32, TypeId, SharedAny)>>,
@@ -188,6 +191,8 @@ impl RuntimeState {
             status_version: 1,
             presence_meta_version: 1,
             presence_cursor_version: 1,
+            presence_local_cursor_version: 1,
+            local_cursor_watched: false,
             local_presence: LocalPresenceState::default(),
             presence_caches: PresenceSnapshotCaches::default(),
             list_caches: Vec::new(),
@@ -217,18 +222,25 @@ impl RuntimeState {
 
         let (remote_meta, remote_cursor) = self.backend.presence_mut().take_ui_dirty();
         let meta_changed = remote_meta || self.local_presence.take_meta_dirty() || peer_rebound;
-        let cursor_changed =
-            remote_cursor || self.local_presence.take_cursor_dirty() || meta_changed;
+        let remote_cursor_changed = remote_cursor || meta_changed;
+        let local_cursor_changed = self.local_presence.take_cursor_dirty() || meta_changed;
 
         if meta_changed {
             self.presence_meta_version = self.presence_meta_version.wrapping_add(1);
             self.presence_caches.invalidate_meta();
             any_changed = true;
         }
-        if cursor_changed {
+        if remote_cursor_changed {
             self.presence_cursor_version = self.presence_cursor_version.wrapping_add(1);
             self.presence_caches.invalidate_cursor();
             any_changed = true;
+        }
+        if local_cursor_changed {
+            self.presence_local_cursor_version = self.presence_local_cursor_version.wrapping_add(1);
+            self.presence_caches.invalidate_all();
+            if self.local_cursor_watched {
+                any_changed = true;
+            }
         }
 
         if any_changed {
@@ -563,6 +575,7 @@ impl RoomHandle {
                 status_version,
                 presence_meta_version,
                 presence_cursor_version,
+                presence_local_cursor_version,
                 ..
             } = st;
             let doc = backend.doc_mut();
@@ -576,8 +589,17 @@ impl RoomHandle {
                 status_version: *status_version,
                 presence_meta_version: *presence_meta_version,
                 presence_cursor_version: *presence_cursor_version,
+                presence_local_cursor_version: *presence_local_cursor_version,
             }
         })
+    }
+
+    /// Enables reactive UI wakeups when local cursor coordinates change (lazily enabled by `.all()`).
+    #[inline]
+    pub(crate) fn mark_local_cursor_watched(&self) {
+        self.0.state.with(|st| {
+            st.local_cursor_watched = true;
+        });
     }
 
     /// Returns the current signal versions without draining dirty slots.
@@ -586,6 +608,7 @@ impl RoomHandle {
             status_version: st.status_version,
             presence_meta_version: st.presence_meta_version,
             presence_cursor_version: st.presence_cursor_version,
+            presence_local_cursor_version: st.presence_local_cursor_version,
         })
     }
 }

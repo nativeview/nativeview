@@ -5,8 +5,8 @@ use core::fmt::Write as _;
 
 use nve_tables::tables::{
     DebugId, DragDrop, Image, ImageSrc, Interaction, Layout, Link, LinkRel, LinkTarget, Overlay,
-    OverlayFlags, PointerCaptureMode, Scroll, StreamBoundary, TextContent, TextInput, Transform,
-    Typography, Visibility, Visual, NVE_STREAM_SLOT_ATTR, NVE_STREAM_SLOT_ROLE_ATTR,
+    OverlayFlags, PointerCaptureMode, PointerEvents, Scroll, StreamBoundary, TextContent, TextInput,
+    Transform, Typography, Visibility, Visual, NVE_STREAM_SLOT_ATTR, NVE_STREAM_SLOT_ROLE_ATTR,
     NVE_SUSPENSE_ATTR,
 };
 use nve_store::{NodeId, NodeStore};
@@ -231,6 +231,13 @@ impl WebStoreRenderer {
             && t.is_user_select_explicit()
         {
             crate::css::write_user_select_css(t.user_select(), &mut style);
+        }
+        if let Some(inter) = store.try_row::<Interaction>(node) {
+            match inter.pointer_events() {
+                None => {}
+                Some(PointerEvents::Auto) => style.push_str("pointer-events:auto;"),
+                Some(PointerEvents::None) => style.push_str("pointer-events:none;"),
+            }
         }
         if store.has::<Scroll>(node) {
             style.push_str("overflow:auto;");

@@ -96,10 +96,16 @@ pub fn StudioWorkspaceApp() -> Element {
             if store.owns_traits() {
                 TraitProvider {
                     store: store.traits(),
-                    StudioShell { local_meta: sync_ctrl.local_meta() }
+                    StudioShell {
+                        local_meta: sync_ctrl.local_meta(),
+                        live_sync: sync_ctrl.is_live_network(),
+                    }
                 }
             } else {
-                StudioShell { local_meta: sync_ctrl.local_meta() }
+                StudioShell {
+                    local_meta: sync_ctrl.local_meta(),
+                    live_sync: sync_ctrl.is_live_network(),
+                }
             }
         }
     }
@@ -108,7 +114,7 @@ pub fn StudioWorkspaceApp() -> Element {
 /// Resolves the Studio theme (OS polarity + workspace accent/density/radius) and lays out the
 /// panes. Subscribes to `nav`, `route`, `style`, and `chrome` only (never presence signals).
 #[component]
-fn StudioShell(local_meta: StudioPeerMeta) -> Element {
+fn StudioShell(local_meta: StudioPeerMeta, live_sync: bool) -> Element {
     nve_dioxus::render_probe::record_render("StudioShell");
     let store = use_studio();
     let presence = use_presence(move || local_meta);
@@ -161,43 +167,61 @@ fn StudioShell(local_meta: StudioPeerMeta) -> Element {
         })
         .bg(theme.surface.canvas);
 
-    rsx! {
-        ThemeProvider {
-            theme,
-            view {
-                test_id: "workspace-root",
-                accessibility_label: "Aether Studio Workspace",
-                nve_table: root_attrs,
-                nve_style: root_style,
-                onpointermove: move |ev| {
-                    presence.set_cursor(ev.data.x, ev.data.y);
-                },
-                onpointerleave: move |_| {
-                    presence.clear_cursor();
-                },
+    let workspace_content = rsx! {
+        if is_mobile {
+            MobileChrome {}
+            if mobile_studio_open {
+                StudioPanel { mobile: true }
+            }
+        } else {
+            DesktopSidebar {}
+        }
 
-                if is_mobile {
-                    MobileChrome {}
-                    if mobile_studio_open {
-                        StudioPanel { mobile: true }
-                    }
-                } else {
-                    DesktopSidebar {}
+        CenterWorkspace {
+            pad: resolved.center_pad,
+            compact_header,
+            is_mobile,
+            active_view,
+            palette_open,
+        }
+
+        if !is_mobile && panel_open {
+            StudioPanel { mobile: false }
+        }
+
+        RemoteCursorsOverlay {}
+    };
+
+    if live_sync {
+        rsx! {
+            ThemeProvider {
+                theme,
+                view {
+                    test_id: "workspace-root",
+                    accessibility_label: "Aether Studio Workspace",
+                    nve_table: root_attrs,
+                    nve_style: root_style,
+                    onpointermove: move |ev| {
+                        presence.set_cursor(ev.data.x, ev.data.y);
+                    },
+                    onpointerleave: move |_| {
+                        presence.clear_cursor();
+                    },
+                    {workspace_content}
                 }
-
-                CenterWorkspace {
-                    pad: resolved.center_pad,
-                    compact_header,
-                    is_mobile,
-                    active_view,
-                    palette_open,
+            }
+        }
+    } else {
+        rsx! {
+            ThemeProvider {
+                theme,
+                view {
+                    test_id: "workspace-root",
+                    accessibility_label: "Aether Studio Workspace",
+                    nve_table: root_attrs,
+                    nve_style: root_style,
+                    {workspace_content}
                 }
-
-                if !is_mobile && panel_open {
-                    StudioPanel { mobile: false }
-                }
-
-                RemoteCursorsOverlay {}
             }
         }
     }

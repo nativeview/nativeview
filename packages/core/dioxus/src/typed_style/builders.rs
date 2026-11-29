@@ -10,8 +10,8 @@ use nve_tables::layout_ext::GridTrack;
 use nve_tables::media::MediaQuery;
 use nve_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
 use nve_tables::tables::{
-    BoxShadow, FontStyle, ImageFit, Overflow, OverflowWrap, PointerCaptureMode, TextAlign,
-    TextDecoration, UserSelect, WhiteSpace,
+    BoxShadow, FontStyle, ImageFit, Overflow, OverflowWrap, PointerCaptureMode, PointerEvents,
+    TextAlign, TextDecoration, UserSelect, WhiteSpace,
 };
 use nve_tables::StylePatchExt;
 
@@ -394,6 +394,17 @@ impl TypedStyle {
     #[inline]
     pub fn capture_on_primary_down(self) -> Self {
         self.capture_mode(PointerCaptureMode::OnPrimaryDown)
+    }
+
+    #[inline]
+    pub fn pointer_events(mut self, mode: PointerEvents) -> Self {
+        self.pointer_events = Some(mode);
+        self
+    }
+
+    #[inline]
+    pub fn pointer_events_none(self) -> Self {
+        self.pointer_events(PointerEvents::None)
     }
 
     #[inline]

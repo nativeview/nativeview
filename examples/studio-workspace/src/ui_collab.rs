@@ -397,7 +397,8 @@ pub(crate) fn RemoteCursorsOverlay() -> Element {
         .inset_top_px(0.0)
         .width_px(0.0)
         .height_px(0.0)
-        .z_index(500);
+        .z_index(500)
+        .pointer_events_none();
 
     rsx! {
         view {
@@ -414,11 +415,16 @@ pub(crate) fn RemoteCursorsOverlay() -> Element {
                         let tone = peer_tone(&s.t, color_idx);
                         let x_clamped = if cx.is_finite() { cx.max(0.0) } else { 0.0 };
                         let y_clamped = if cy.is_finite() { cy.max(0.0) } else { 0.0 };
+                        // Anchor statically at (0, 0) and move via `translate(x, y)` so 30 Hz cursor
+                        // updates stay on the inline compositor fast lane (0 new CSS rules per tick)
+                        // and `pointer-events: none` ensures floating pills never steal clicks/hover.
                         let cursor_box_style = TypedStyle::new()
                             .position_fixed()
-                            .inset_left_px(x_clamped)
-                            .inset_top_px(y_clamped)
+                            .inset_left_px(0.0)
+                            .inset_top_px(0.0)
+                            .translate(x_clamped, y_clamped)
                             .z_index(501)
+                            .pointer_events_none()
                             .flex_row()
                             .align_items(FlexAlign::Center)
                             .gap(3.0)

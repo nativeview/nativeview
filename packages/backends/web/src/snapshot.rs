@@ -38,7 +38,7 @@ pub const DEFAULT_MAX_STATE_BYTES: usize = 512 * 1024;
 pub const SNAPSHOT_BOOTSTRAP_MAX_BYTES: usize = 900;
 
 /// Minified, deterministic, `< 900` byte synchronous bootstrap `<script data-nve-snapshot-boot>`
-/// for multi-app `hosts/web-shell` (`studio` v2 / `counter` v1 on `#app`).
+/// for multi-app `hosts/web-shell` (`studio` v4 / `kitchen-sink` v2 on `#app`).
 ///
 /// Executed right after `<main id="app">...</main>` BEFORE `<script type="module">` fetches WASM:
 /// 1. Handles `?reset=1` by clearing stored snapshot + state keys and skipping cached paint.
@@ -55,7 +55,7 @@ pub const WEB_SHELL_SNAPSHOT_BOOT_SCRIPT_TAG: &str = concat!(
     "p=(g('app')||'studio').toLowerCase(),v=p=='kitchen-sink'?2:4,",
     "Z=`:${p}:v${v}`,k='nve:snap'+Z,s='nve:state'+Z,e,S;",
     "if(g('reset')==1)return delete L[k],delete L[s];",
-    "if(!a||g('pair')||g('ssr')||g('sync'))return;",
+    "if(!a||['pair','ssr','sync','wt'].some(g))return;",
     "let r=L[k],i=r?.indexOf('\\n');",
     "if(!L[s]||i<6||!/^NVWS1\\|/.test(r))return;",
     "let[u,,z,...n]=r.slice(6,i).split('|'),o=i+1,[H,B,C,M]=n.map(x=>r.slice(o,o+=+x));",
@@ -63,8 +63,8 @@ pub const WEB_SHELL_SNAPSHOT_BOOT_SCRIPT_TAG: &str = concat!(
     "S=(t,c,h)=>{t='data-nve-'+t;e=D.querySelector(`[${t}]`)||D.head.appendChild(D.createElement('style'));",
     "e.setAttribute(t,'');h&&(e.dataset.nveHashes=h);e.textContent=c};",
     "S('base',B);S('ssr',C,H);a.innerHTML=M;a.dataset.nveRestored=1;",
-    "if(z){e=a.querySelectorAll('.nve-s');z.replace(/(\\d+):(\\d+)/g,(_,j,y)=>e[j]&&(e[j].scrollTop=y))}",
-    "}catch{}})();",
+    "z&&(e=a.querySelectorAll('.nve-s'),z.replace(/(\\d+):(\\d+)/g,(_,j,y)=>e[j]&&(e[j].scrollTop=y)))",
+    "}catch{}})()",
     "</script>"
 );
 
@@ -88,7 +88,7 @@ pub fn snapshot_bootstrap_script_tag(
             "q=new URL(location).searchParams,g=x=>q.get(x),",
             "Z=':{slug}:v{ver}',k='nve:snap'+Z,s='nve:state'+Z;",
             "if(g('reset')==1)return delete L[k],delete L[s];",
-            "if(!a||g('pair')||g('ssr'))return;",
+            "if(!a||['pair','ssr','sync','wt'].some(g))return;",
             "let r=L[k],i=r?.indexOf('\\n');",
             "if(!L[s]||i<6||!/^NVWS1\\|/.test(r))return;",
             "let[u,,z,...n]=r.slice(6,i).split('|'),o=i+1,[H,B,C,M]=n.map(x=>r.slice(o,o+=+x));",

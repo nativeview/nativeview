@@ -508,10 +508,12 @@ impl RoomHandle {
         self.0.state.with(|st| {
             let meta_ver = st.presence_meta_version;
             let cursor_ver = st.presence_cursor_version;
+            let local_cursor_ver = st.presence_local_cursor_version;
             let local_peer = st.backend.peer_id();
             st.presence_caches.get_or_build_all::<P>(
                 meta_ver,
                 cursor_ver,
+                local_cursor_ver,
                 local_peer,
                 &st.local_presence,
                 st.backend.presence(),

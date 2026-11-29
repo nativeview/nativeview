@@ -8,229 +8,47 @@
 //! Also includes a `--native-peer` mode connecting a real Native Rust `WireSyncTransport` peer over
 //! QUIC into the running server so E2E suites drive all 3 tiers simultaneously.
 
+mod http_service;
 mod native_peer;
 mod static_files;
 
-use core::convert::Infallible;
-use core::future::Future;
-use core::pin::Pin;
 use std::io::{self, Write as _};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
-use http::{Method, Request, Response, StatusCode};
-use hyper::body::Incoming;
-use hyper::service::Service;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::server::conn::auto;
-use nve_backend_web::WebBackend;
-use nve_http_hyper::HttpBody;
-use nve_rpc::{CborCodec, DomainStatus, FieldErrors, FormDecode, FormPairs, RpcStatus, procedures};
-use nve_server::{AnonymousAuth, CsrfPolicy, Cx, RpcRegistry, Server, ServerConfig};
 use nve_sync::{RoomConfig, RoomId};
 use nve_sync_server::{
-    HtmlDsdConfig, RoomRegistry, SyncLiveHttpConfig, SyncLiveHttpService, SyncWireServer,
-    SyncWireServerConfig, UiHostAppFactory, UiHostPool, UiHostPoolConfig,
+    RoomRegistry, SyncWireServer, SyncWireServerConfig, UiHostAppFactory, UiHostPool,
+    UiHostPoolConfig,
 };
-use nve_wire::{
-    NveDevCertificate, NveWireServer, NveWireServerConfig, WsUpgradeDecision, WsUpgradePolicy,
-    ensure_crypto_provider, generate_bearer_token, ws_http,
-};
+use nve_wire::{NveWireServer, NveWireServerConfig, generate_bearer_token};
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
 
 use nve_studio_workspace::{
-    DEFAULT_STUDIO_ROOM_NAME, LIVE_ADD_NOTE_PATH, LIVE_UPDATE_TITLE_PATH, SHARED_NOTES_KEY,
-    STUDIO_ROOM_ID, SYNC_EDITS_COUNTER_KEY, WORKSPACE_TITLE_KEY, make_studio_live_room_surface,
-    register_web_systems,
+    DEFAULT_STUDIO_ROOM_NAME, STUDIO_ROOM_ID, make_studio_live_room_surface, parse_sha256_hex,
 };
 
-// ============================================================================
-// FormRoute RPC Procedures (0-JS `<form method="POST" target="nve-sink">`)
-// ============================================================================
+use http_service::{LoopbackOriginWsPolicy, build_composite_service, build_https_h2_tls_config};
 
-#[derive(Clone, Debug, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
-#[cbor(map)]
-struct UpdateTitleReq {
-    #[n(0)]
-    title: String,
-}
-
-impl FormDecode for UpdateTitleReq {
-    fn from_form(form: &FormPairs) -> Result<Self, FieldErrors> {
-        let mut errs = FieldErrors::new();
-        let title = form.get("title").unwrap_or("").trim().to_owned();
-        if title.is_empty() {
-            errs.push("title", "title must not be empty");
+async fn wait_for_shutdown_signal() {
+    #[cfg(unix)]
+    {
+        if let Ok(mut term) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = term.recv() => {}
+            }
+            return;
         }
-        errs.into_result(Self { title })
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
-#[cbor(map)]
-struct AddNoteReq {
-    #[n(0)]
-    note: String,
-}
-
-impl FormDecode for AddNoteReq {
-    fn from_form(form: &FormPairs) -> Result<Self, FieldErrors> {
-        let mut errs = FieldErrors::new();
-        let note = form.get("note").unwrap_or("").trim().to_owned();
-        if note.is_empty() {
-            errs.push("note", "note must not be empty");
-        }
-        errs.into_result(Self { note })
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
-#[cbor(map)]
-struct MutationOkRes {
-    #[n(0)]
-    ok: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
-enum StudioServerErr {
-    #[n(0)]
-    RoomUnavailable,
-}
-
-impl DomainStatus for StudioServerErr {
-    fn rpc_status(&self) -> RpcStatus {
-        RpcStatus::Unavailable
-    }
-}
-
-procedures! {
-    action UpdateStudioTitle = "studio.v1.Room/UpdateTitle" (UpdateTitleReq) -> MutationOkRes, StudioServerErr;
-    action AddStudioNote = "studio.v1.Room/AddNote" (AddNoteReq) -> MutationOkRes, StudioServerErr;
-}
-
-#[derive(Clone)]
-struct StudioHttpState {
-    sync_wire: Arc<SyncWireServer>,
-    room_id: RoomId,
-}
-
-/// Origin allowlist guard for WSS upgrades so cross-origin CSWSH upgrades are rejected before `101`
-/// while permitting loopback connections from the paired HTTPS origin.
-struct LoopbackOriginWsPolicy {
-    allowed_origins: Vec<String>,
-}
-
-impl WsUpgradePolicy for LoopbackOriginWsPolicy {
-    fn check_upgrade(&self, _uri: &str, headers: &ws_http::HeaderMap) -> WsUpgradeDecision {
-        if let Some(origin_hdr) = headers.get(http::header::ORIGIN) {
-            let Ok(origin) = origin_hdr.to_str() else {
-                return WsUpgradeDecision::Reject {
-                    status: 403,
-                    reason: "invalid Origin header".to_owned(),
-                };
-            };
-            let trimmed = origin.trim().trim_end_matches('/');
-            if !self
-                .allowed_origins
-                .iter()
-                .any(|allowed| allowed.eq_ignore_ascii_case(trimmed))
-            {
-                return WsUpgradeDecision::Reject {
-                    status: 403,
-                    reason: "Origin not permitted for Studio sync WebSocket".to_owned(),
-                };
-            }
-        }
-        WsUpgradeDecision::Accept(None)
-    }
-}
-
-/// Combined HTTPS/2 service routing static Studio WASM assets, `/health`, and `SyncLiveHttpService`
-/// (`GET /rooms/live`, `POST /rooms/update-title`, `POST /rooms/add-note`).
-#[derive(Clone)]
-struct StudioCompositeService {
-    live: SyncLiveHttpService<StudioHttpState, (), AnonymousAuth>,
-    web_dir: Option<Arc<PathBuf>>,
-    room_name: Arc<String>,
-}
-
-impl Service<Request<Incoming>> for StudioCompositeService {
-    type Response = Response<HttpBody>;
-    type Error = Infallible;
-    type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send>>;
-
-    fn call(&self, req: Request<Incoming>) -> Self::Future {
-        let this = self.clone();
-        Box::pin(async move {
-            let path = req.uri().path();
-            if req.method() == Method::GET && path == "/health" {
-                return Ok(static_files::text_response(
-                    StatusCode::OK,
-                    format!("ok room={}\n", this.room_name),
-                ));
-            }
-            if path == "/rooms/live"
-                || path == LIVE_UPDATE_TITLE_PATH
-                || path == LIVE_ADD_NOTE_PATH
-                || path.starts_with("/rpc/")
-            {
-                return this.live.call(req).await;
-            }
-            if req.method() == Method::GET
-                && let Some(dir) = this.web_dir.as_deref()
-            {
-                if let Some(resp) = static_files::serve_static_file(dir, path).await {
-                    return Ok(resp);
-                }
-                eprintln!("[studio-sync-server] static 404 path={path}");
-            }
-            Ok(static_files::text_response(
-                StatusCode::NOT_FOUND,
-                "not found\n",
-            ))
-        })
-    }
-}
-
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(1)
-}
-
-fn build_https_h2_tls_config(cert: &NveDevCertificate) -> Result<Arc<rustls::ServerConfig>, String> {
-    let provider = ensure_crypto_provider();
-    let mut tls = rustls::ServerConfig::builder_with_provider(provider)
-        .with_protocol_versions(&[&rustls::version::TLS13, &rustls::version::TLS12])
-        .map_err(|e| format!("TLS protocol config failed: {e}"))?
-        .with_no_client_auth()
-        .with_single_cert(vec![cert.cert_der.clone()], cert.private_key())
-        .map_err(|e| format!("TLS cert config failed: {e}"))?;
-    tls.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-    Ok(Arc::new(tls))
-}
-
-fn parse_hex32(raw: &str) -> Result<[u8; 32], String> {
-    let s = raw.trim().strip_prefix("0x").unwrap_or(raw.trim());
-    if s.len() != 64 {
-        return Err(format!("expected 64 hex chars for cert sha256, got {}", s.len()));
-    }
-    let mut out = [0u8; 32];
-    for (i, chunk) in s.as_bytes().as_chunks::<2>().0.iter().enumerate() {
-        let hex = core::str::from_utf8(chunk).map_err(|_| "non-utf8 hex".to_owned())?;
-        out[i] = u8::from_str_radix(hex, 16).map_err(|_| "invalid hex byte".to_owned())?;
-    }
-    Ok(out)
-}
-
-fn make_studio_web_backend() -> WebBackend {
-    let mut backend = WebBackend::new();
-    register_web_systems(backend.table_registry_mut());
-    backend
+    let _ = tokio::signal::ctrl_c().await;
 }
 
 #[tokio::main(flavor = "multi_thread", worker_threads = 4)]
@@ -261,7 +79,7 @@ async fn run() -> Result<(), String> {
         .ok()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(generate_bearer_token);
-    let mut thin_token = format!("{token}-thin");
+    let mut thin_token: Option<String> = None;
     let mut room_name = DEFAULT_STUDIO_ROOM_NAME.to_owned();
     let mut max_live_updates: usize = 128;
 
@@ -291,13 +109,18 @@ async fn run() -> Result<(), String> {
             "--token" => {
                 i += 1;
                 let v = args.get(i).ok_or("missing value for --token")?;
+                if v.trim().is_empty() {
+                    return Err("--token must not be empty".to_owned());
+                }
                 token = v.clone();
-                thin_token = format!("{token}-thin");
             }
             "--thin-token" => {
                 i += 1;
                 let v = args.get(i).ok_or("missing value for --thin-token")?;
-                thin_token = v.clone();
+                if v.trim().is_empty() {
+                    return Err("--thin-token must not be empty".to_owned());
+                }
+                thin_token = Some(v.clone());
             }
             "--room" => {
                 i += 1;
@@ -315,6 +138,15 @@ async fn run() -> Result<(), String> {
         }
         i += 1;
     }
+
+    let thin_token = thin_token.unwrap_or_else(|| format!("{token}-thin"));
+    let web_dir = match web_dir {
+        Some(dir) => Some(Arc::new(
+            std::fs::canonicalize(&dir)
+                .map_err(|e| format!("failed to canonicalize --web-dir {}: {e}", dir.display()))?,
+        )),
+        None => None,
+    };
 
     let room_id = if room_name == DEFAULT_STUDIO_ROOM_NAME {
         STUDIO_ROOM_ID
@@ -399,75 +231,18 @@ async fn run() -> Result<(), String> {
         .map_err(|e| format!("failed to attach SyncWireServer: {e}"))?,
     );
 
-    let mut rpc_builder = RpcRegistry::<StudioHttpState, (), CborCodec>::builder();
-    rpc_builder.register_with_form::<UpdateStudioTitle, _, _>(
-        |cx: Cx<StudioHttpState, ()>, req: UpdateTitleReq| async move {
-            let state = cx.state.clone();
-            let title = req.title;
-            let res = state.sync_wire.mutate_room_doc(state.room_id, |doc| {
-                let r1 = doc.set_lww(WORKSPACE_TITLE_KEY.state_key(), &title, now_ms())?;
-                let r2 = doc.pn_increment(SYNC_EDITS_COUNTER_KEY.state_key(), 1)?;
-                Ok(vec![r1, r2])
-            });
-            match res {
-                Ok(_) => Ok(MutationOkRes { ok: true }),
-                Err(_) => Err(StudioServerErr::RoomUnavailable),
-            }
-        },
-    );
-    rpc_builder.register_with_form::<AddStudioNote, _, _>(
-        |cx: Cx<StudioHttpState, ()>, req: AddNoteReq| async move {
-            let state = cx.state.clone();
-            let note = req.note;
-            let res = state.sync_wire.mutate_room_doc(state.room_id, |doc| {
-                let (_, r1) = doc.rga_push(SHARED_NOTES_KEY.state_key(), &note)?;
-                let r2 = doc.pn_increment(SYNC_EDITS_COUNTER_KEY.state_key(), 1)?;
-                Ok(vec![r1, r2])
-            });
-            match res {
-                Ok(_) => Ok(MutationOkRes { ok: true }),
-                Err(_) => Err(StudioServerErr::RoomUnavailable),
-            }
-        },
-    );
-
-    let csrf = CsrfPolicy::try_allow_origins([https_origin.clone(), localhost_origin])
-        .map_err(|e| format!("CsrfPolicy init failed: {e}"))?;
-    let http_server = Server::new(
-        StudioHttpState {
-            sync_wire: Arc::clone(&sync_wire),
-            room_id,
-        },
-        rpc_builder.build(),
-        AnonymousAuth,
-        csrf,
-        ServerConfig::default()
-            .with_form_route::<UpdateStudioTitle>(LIVE_UPDATE_TITLE_PATH, "/rooms/live")
-            .with_form_route::<AddStudioNote>(LIVE_ADD_NOTE_PATH, "/rooms/live"),
-    );
-
-    let mut live_cfg = SyncLiveHttpConfig::new("/rooms/live", room_id).with_secure_cookies(true);
-    live_cfg.dsd_config = HtmlDsdConfig::default()
-        .with_title("Aether Studio · 0-JS Live Room")
-        .with_max_live_updates(max_live_updates)
-        .with_keepalive_interval(Duration::from_secs(15))
-        .try_with_compaction_redirect("/rooms/live")
-        .map_err(|e| format!("invalid compaction redirect: {e}"))?;
-
-    let live_service = SyncLiveHttpService::new(
-        http_server,
+    let room_name_arc = Arc::new(room_name.clone());
+    let composite = build_composite_service(
+        Arc::clone(&sync_wire),
         registry,
         ui_pool,
         app_factory,
-        Arc::new(make_studio_web_backend),
-        live_cfg,
-    );
-
-    let composite = StudioCompositeService {
-        live: live_service,
-        web_dir: web_dir.map(Arc::new),
-        room_name: Arc::new(room_name.clone()),
-    };
+        room_id,
+        Arc::clone(&room_name_arc),
+        web_dir.clone(),
+        [https_origin.clone(), localhost_origin],
+        max_live_updates,
+    )?;
 
     let quic_port = wire_server.quic_addr().port();
     let wss_port = wire_server.wss_addr().port();
@@ -483,23 +258,45 @@ async fn run() -> Result<(), String> {
         s
     };
 
-    if let Some((http_listener, http_addr)) = http_static {
-        let http_svc = composite.clone();
+    let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
+    tokio::spawn(async move {
+        wait_for_shutdown_signal().await;
+        let _ = shutdown_tx.send(true);
+    });
+
+    if let Some((http_listener, http_addr)) = http_static
+        && let Some(static_root) = web_dir.clone()
+    {
+        let http_svc = static_files::StudioStaticService {
+            web_dir: static_root,
+            room_name: Arc::clone(&room_name_arc),
+        };
+        let mut http_shutdown = shutdown_rx.clone();
         println!("HTTP_ORIGIN=http://127.0.0.1:{}", http_addr.port());
         tokio::spawn(async move {
             loop {
-                let Ok((stream, _)) = http_listener.accept().await else {
-                    continue;
-                };
-                let _ = stream.set_nodelay(true);
-                let svc = http_svc.clone();
-                tokio::spawn(async move {
-                    let io = TokioIo::new(stream);
-                    let mut b = hyper::server::conn::http1::Builder::new();
-                    b.timer(TokioTimer::new())
-                        .header_read_timeout(Duration::from_secs(15));
-                    let _ = b.serve_connection(io, svc).await;
-                });
+                tokio::select! {
+                    _ = http_shutdown.changed() => break,
+                    accepted = http_listener.accept() => {
+                        let (stream, _) = match accepted {
+                            Ok(pair) => pair,
+                            Err(err) => {
+                                eprintln!("[studio-sync-server] http accept error: {err}");
+                                tokio::time::sleep(Duration::from_millis(25)).await;
+                                continue;
+                            }
+                        };
+                        let _ = stream.set_nodelay(true);
+                        let svc = http_svc.clone();
+                        tokio::spawn(async move {
+                            let io = TokioIo::new(stream);
+                            let mut b = hyper::server::conn::http1::Builder::new();
+                            b.timer(TokioTimer::new())
+                                .header_read_timeout(Duration::from_secs(15));
+                            let _ = b.serve_connection(io, svc).await;
+                        });
+                    }
+                }
             }
         });
     }
@@ -518,39 +315,54 @@ async fn run() -> Result<(), String> {
     let _ = io::stdout().flush();
 
     loop {
-        let Ok((stream, _peer)) = https_listener.accept().await else {
-            continue;
-        };
-        let _ = stream.set_nodelay(true);
-        let acceptor = https_tls.clone();
-        let svc = composite.clone();
-        tokio::spawn(async move {
-            let tls_stream = match acceptor.accept(stream).await {
-                Ok(s) => s,
-                Err(err) => {
-                    eprintln!("[studio-sync-server] tls accept error: {err}");
-                    return;
-                }
-            };
-            let io = TokioIo::new(tls_stream);
-            let mut builder = auto::Builder::new(TokioExecutor::new());
-            builder
-                .http1()
-                .timer(TokioTimer::new())
-                .header_read_timeout(Duration::from_secs(15));
-            builder
-                .http2()
-                .timer(TokioTimer::new())
-                .adaptive_window(true)
-                .max_concurrent_streams(256);
-            if let Err(err) = builder.serve_connection(io, svc).await {
-                let msg = err.to_string();
-                if !msg.contains("unexpected EOF") && !msg.contains("connection closed") {
-                    eprintln!("[studio-sync-server] https conn error: {msg}");
-                }
+        tokio::select! {
+            _ = shutdown_rx.changed() => break,
+            accepted = https_listener.accept() => {
+                let (stream, _peer) = match accepted {
+                    Ok(pair) => pair,
+                    Err(err) => {
+                        eprintln!("[studio-sync-server] https accept error: {err}");
+                        tokio::time::sleep(Duration::from_millis(25)).await;
+                        continue;
+                    }
+                };
+                let _ = stream.set_nodelay(true);
+                let acceptor = https_tls.clone();
+                let svc = composite.clone();
+                tokio::spawn(async move {
+                    let tls_stream = match acceptor.accept(stream).await {
+                        Ok(s) => s,
+                        Err(err) => {
+                            eprintln!("[studio-sync-server] tls accept error: {err}");
+                            return;
+                        }
+                    };
+                    let io = TokioIo::new(tls_stream);
+                    let mut builder = auto::Builder::new(TokioExecutor::new());
+                    builder
+                        .http1()
+                        .timer(TokioTimer::new())
+                        .header_read_timeout(Duration::from_secs(15));
+                    builder
+                        .http2()
+                        .timer(TokioTimer::new())
+                        .adaptive_window(true)
+                        .max_concurrent_streams(256);
+                    if let Err(err) = builder.serve_connection(io, svc).await {
+                        let msg = err.to_string();
+                        if !msg.contains("unexpected EOF") && !msg.contains("connection closed") {
+                            eprintln!("[studio-sync-server] https conn error: {msg}");
+                        }
+                    }
+                });
             }
-        });
+        }
     }
+
+    drop(composite);
+    drop(sync_wire);
+    wire_server.shutdown();
+    Ok(())
 }
 
 async fn run_native_peer_cli(args: &[String]) -> Result<(), String> {
@@ -578,7 +390,10 @@ async fn run_native_peer_cli(args: &[String]) -> Result<(), String> {
             "--cert-sha256" => {
                 i += 1;
                 let v = args.get(i).ok_or("missing --cert-sha256")?;
-                cert_sha256 = Some(parse_hex32(v)?);
+                cert_sha256 = Some(
+                    parse_sha256_hex(v)
+                        .ok_or_else(|| format!("invalid 64-char hex --cert-sha256: {v}"))?,
+                );
             }
             "--token" => {
                 i += 1;

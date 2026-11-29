@@ -25,7 +25,7 @@ use nve_tables::media::MediaQuery;
 use nve_tables::paint::BackgroundFill;
 use nve_tables::tables::{
     BoxShadow, FlexWrap, FontStyle, ImageFit, Overflow, OverflowWrap, PointerCaptureMode,
-    TextAlign, TextDecoration, UserSelect, WhiteSpace,
+    PointerEvents, TextAlign, TextDecoration, UserSelect, WhiteSpace,
 };
 use nve_tables::transform::Transform2D;
 use nve_tables::{LayoutSnapshot, VisualSnapshot};
@@ -96,6 +96,7 @@ pub struct TypedStyle {
     pub responsive: Vec<PendingResponsiveRule>,
     pub cursor: Option<CursorKind>,
     pub capture_mode: Option<PointerCaptureMode>,
+    pub pointer_events: Option<PointerEvents>,
     pub state_rules: Vec<PendingStateRule>,
 }
 
@@ -140,6 +141,7 @@ impl TypedStyle {
             responsive: Vec::new(),
             cursor: None,
             capture_mode: None,
+            pointer_events: None,
             state_rules: Vec::new(),
         }
     }

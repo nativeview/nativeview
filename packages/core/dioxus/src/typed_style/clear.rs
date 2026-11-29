@@ -57,6 +57,12 @@ impl TypedStyle {
             tx.edit::<Interaction>(node)
                 .capture_mode(PointerCaptureMode::None);
         }
+        if self.pointer_events.is_some()
+            && next.is_none_or(|n| n.pointer_events.is_none())
+            && tx.store().has::<Interaction>(node)
+        {
+            tx.edit::<Interaction>(node).pointer_events(None);
+        }
         if !self.state_rules.is_empty()
             && next.is_none_or(|n| n.state_rules.is_empty())
             && tx.store().has::<Interaction>(node)

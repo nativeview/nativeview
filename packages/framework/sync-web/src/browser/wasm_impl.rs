@@ -11,8 +11,8 @@ use crate::config::{ActiveTransportKind, WebSyncConfig, WebSyncError};
 use crate::deframer::WireStreamDeframer;
 use crate::driver::{DriverAction, DriverIngestResult, DriverPhase, WebSyncDriver};
 use crate::js_transport::{
-    LiveBrowserTransport, attach_page_lifecycle, detect_wasm_capabilities, open_websocket,
-    open_webtransport, start_presence_loop,
+    LiveBrowserTransport, PresenceLoopGuard, attach_page_lifecycle, detect_wasm_capabilities,
+    open_websocket, open_webtransport, start_presence_loop,
 };
 
 pub(crate) struct BrowserSyncInner {
@@ -20,7 +20,23 @@ pub(crate) struct BrowserSyncInner {
     deframer: WireStreamDeframer,
     room: RoomHandle,
     transport: Option<LiveBrowserTransport>,
+    loop_guard: Option<PresenceLoopGuard>,
     gen_seq: u64,
+}
+
+fn ensure_presence_loop_running(inner: &Rc<RefCell<BrowserSyncInner>>) {
+    let Ok(mut st) = inner.try_borrow_mut() else {
+        return;
+    };
+    if st.loop_guard.is_some() {
+        return;
+    }
+    let weak = Rc::downgrade(inner);
+    st.loop_guard = Some(start_presence_loop(33, move || {
+        if let Some(rc) = weak.upgrade() {
+            flush_tick(&rc);
+        }
+    }));
 }
 
 pub(crate) fn connect_browser(
@@ -36,6 +52,7 @@ pub(crate) fn connect_browser(
         deframer: WireStreamDeframer::new(max_frame),
         room: room.clone(),
         transport: None,
+        loop_guard: None,
         gen_seq: 0,
     }));
 
@@ -61,15 +78,13 @@ pub(crate) fn connect_browser(
         move |hidden| on_visibility(&inner_vis, hidden),
     );
 
-    let inner_tick = Rc::clone(&inner);
-    let loop_guard = start_presence_loop(33, move || flush_tick(&inner_tick));
+    ensure_presence_loop_running(&inner);
 
     Ok(BrowserSyncClient {
         room,
         inner,
         outbound_token,
         _lifecycle: lifecycle,
-        _loop_guard: loop_guard,
     })
 }
 
@@ -419,6 +434,7 @@ pub(crate) fn shutdown_inner(inner: &Rc<RefCell<BrowserSyncInner>>) {
             });
         });
     }
+    st.loop_guard.take();
     close_transport_local(&mut st, now, false);
 }
 
@@ -427,6 +443,7 @@ pub(crate) fn go_offline_inner(inner: &Rc<RefCell<BrowserSyncInner>>) -> bool {
     let Ok(mut st) = inner.try_borrow_mut() else {
         return false;
     };
+    st.loop_guard.take();
     let paused = {
         let BrowserSyncInner { driver, room, .. } = &mut *st;
         room.with_client_mut(|c| driver.go_offline(c))
@@ -444,9 +461,27 @@ pub(crate) fn reconnect_inner(
         let mut st = inner
             .try_borrow_mut()
             .map_err(|_| WebSyncError::Transport("browser sync driver busy".to_owned()))?;
-        st.driver.reconnect(now)?
+        let BrowserSyncInner { driver, room, .. } = &mut *st;
+        room.with_client_mut(|c| driver.reconnect(c, now))
+            .ok_or(WebSyncError::InvalidConfig(
+                "RoomHandle must wrap a SyncClient for BrowserSyncClient",
+            ))??
     };
-    start_transport(inner, kind)
+    ensure_presence_loop_running(inner);
+    if let Err(err) = start_transport(inner, kind) {
+        if let Ok(mut st) = inner.try_borrow_mut() {
+            close_transport_local(&mut st, now, true);
+        }
+        return Err(err);
+    }
+    Ok(())
+}
+
+pub(crate) fn phase_inner(inner: &Rc<RefCell<BrowserSyncInner>>) -> DriverPhase {
+    inner
+        .try_borrow()
+        .map(|st| st.driver.phase())
+        .unwrap_or(DriverPhase::Closed)
 }
 
 pub(crate) fn is_offline_inner(inner: &Rc<RefCell<BrowserSyncInner>>) -> bool {

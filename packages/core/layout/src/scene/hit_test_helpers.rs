@@ -312,4 +312,75 @@ mod tests {
             "pointer_leave_in_store must invalidate stacking_cache on :hover exit"
         );
     }
+
+    #[test]
+    fn pointer_events_none_passes_through_and_explicit_auto_child_opts_back_in() {
+        use nve_tables::tables::PointerEvents;
+
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let (under_btn, overlay_pill, hud_btn) = {
+            let mut tx = store.tx();
+            let under_btn = tx.create();
+            tx.edit::<Layout>(under_btn)
+                .position(Position::Absolute)
+                .inset_left(Length::points(0.0))
+                .inset_top(Length::points(0.0))
+                .width(Length::points(120.0))
+                .height(Length::points(120.0));
+            tx.edit::<Interaction>(under_btn)
+                .listeners(EventSet::one(InteractionEvent::Press));
+
+            // Floating z=500 overlay with `PointerEvents::None`, containing a plain label
+            // (inherits None) and an explicit `PointerEvents::Auto` HUD button.
+            let overlay = tx.create();
+            tx.edit::<Layout>(overlay)
+                .position(Position::Absolute)
+                .inset_left(Length::points(0.0))
+                .inset_top(Length::points(0.0))
+                .width(Length::points(120.0))
+                .height(Length::points(120.0));
+            tx.edit::<Visual>(overlay).z_index(Some(500));
+            tx.edit::<Interaction>(overlay)
+                .pointer_events(Some(PointerEvents::None));
+
+            let overlay_pill = tx.create();
+            tx.edit::<Layout>(overlay_pill)
+                .position(Position::Absolute)
+                .inset_left(Length::points(10.0))
+                .inset_top(Length::points(10.0))
+                .width(Length::points(50.0))
+                .height(Length::points(30.0));
+
+            let hud_btn = tx.create();
+            tx.edit::<Layout>(hud_btn)
+                .position(Position::Absolute)
+                .inset_left(Length::points(70.0))
+                .inset_top(Length::points(70.0))
+                .width(Length::points(40.0))
+                .height(Length::points(40.0));
+            tx.edit::<Interaction>(hud_btn)
+                .listeners(EventSet::one(InteractionEvent::Press))
+                .pointer_events(Some(PointerEvents::Auto));
+
+            tx.set_children(overlay, &[overlay_pill, hud_btn]);
+            tx.set_children(NodeId::ROOT, &[under_btn, overlay]);
+            tx.commit_into(&mut changes);
+            (under_btn, overlay_pill, hud_btn)
+        };
+        let _ = overlay_pill;
+
+        let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+        scene.set_viewport(Viewport {
+            width: 200.0,
+            height: 200.0,
+            scale_factor: 1.0,
+        });
+        assert!(scene.commit(&store, &changes));
+
+        // Clicking over the `pointer-events: none` pill passes straight through to `under_btn`.
+        assert_eq!(scene.hit_test(&store, 25.0, 20.0), Some(under_btn));
+        // Clicking over the explicit `PointerEvents::Auto` child hits `hud_btn`.
+        assert_eq!(scene.hit_test(&store, 85.0, 85.0), Some(hud_btn));
+    }
 }

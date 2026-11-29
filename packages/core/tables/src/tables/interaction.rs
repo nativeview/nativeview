@@ -16,6 +16,15 @@ pub enum PointerCaptureMode {
     OnPrimaryDown = 1,
 }
 
+/// Controls whether a node participates in pointer hit-testing and occlusion (CSS `pointer-events`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, WordEnum)]
+pub enum PointerEvents {
+    #[default]
+    Auto = 0,
+    None = 1,
+}
+
 /// Interactive subscriptions, pointer cursor, focusability, capture policy, and pseudo-state style rules.
 #[derive(NveTable)]
 #[nve_table(
@@ -39,13 +48,17 @@ pub struct Interaction {
     /// Requests initial keyboard focus when connected or entering an open modal dialog.
     #[effect(semantics, events)]
     pub autofocus: bool,
+    /// Explicit pointer hit-test participation (`None` = inherit from ancestor, defaulting to `Auto`).
+    #[effect(semantics, events)]
+    pub pointer_events: Option<PointerEvents>,
     #[effect(paint)]
     pub state_rules: Res<StateRules>,
 }
 
 const _: () = {
-    // `capture_mode` (1 bit) and `autofocus` (1 bit) pack into the existing `semantics|events`
-    // word alongside `focusable` (1 bit) and `tab_index` (17 bits) — 0 extra words (5 words total).
+    // `capture_mode` (1 bit), `autofocus` (1 bit), and `pointer_events` (2 bits) pack into the
+    // existing `semantics|events` word alongside `focusable` (1 bit) and `tab_index` (17 bits)
+    // — 0 extra words (5 words total).
     assert!(Interaction::DESC.defaults.len() == 5);
 };
 

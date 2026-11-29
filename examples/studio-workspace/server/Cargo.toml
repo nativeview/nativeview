@@ -20,7 +20,7 @@ nve-http-hyper = { workspace = true }
 nve-server = { workspace = true }
 nve-rpc = { workspace = true }
 minicbor = { workspace = true }
-tokio = { workspace = true }
+tokio = { workspace = true, features = ["signal"] }
 tokio-rustls = { workspace = true }
 rustls = { workspace = true }
 hyper = { workspace = true, features = ["server", "http1", "http2"] }

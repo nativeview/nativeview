@@ -110,6 +110,7 @@ pub struct DioxusSyncBridge {
     status_signal: Signal<u32>,
     presence_meta_signal: Signal<u32>,
     presence_cursor_signal: Signal<u32>,
+    presence_local_cursor_signal: Signal<u32>,
     slots: Rc<RefCell<BridgeSlots>>,
 }
 
@@ -131,6 +132,10 @@ impl DioxusSyncBridge {
             presence_meta_signal: Signal::new_in_scope(vers.presence_meta_version, provider_scope),
             presence_cursor_signal: Signal::new_in_scope(
                 vers.presence_cursor_version,
+                provider_scope,
+            ),
+            presence_local_cursor_signal: Signal::new_in_scope(
+                vers.presence_local_cursor_version,
                 provider_scope,
             ),
             slots: Rc::new(RefCell::new(BridgeSlots {
@@ -173,6 +178,11 @@ impl DioxusSyncBridge {
     #[inline]
     pub fn presence_cursor_signal(&self) -> Signal<u32> {
         self.presence_cursor_signal
+    }
+
+    #[inline]
+    pub fn presence_local_cursor_signal(&self) -> Signal<u32> {
+        self.presence_local_cursor_signal
     }
 
     /// Acquires (or increments refcount on) the dense `Signal<u32>` for `slot` inside
@@ -269,6 +279,12 @@ impl DioxusSyncBridge {
             }
             if *self.presence_cursor_signal.peek() != snap.presence_cursor_version {
                 to_update_buf.push((self.presence_cursor_signal, snap.presence_cursor_version));
+            }
+            if *self.presence_local_cursor_signal.peek() != snap.presence_local_cursor_version {
+                to_update_buf.push((
+                    self.presence_local_cursor_signal,
+                    snap.presence_local_cursor_version,
+                ));
             }
             for &(slot, ver) in dirty_buf.iter() {
                 if let Some((sig, _)) = signals.get(slot.index()).and_then(Option::as_ref)

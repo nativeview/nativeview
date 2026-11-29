@@ -225,7 +225,8 @@ fn hex_nibble(b: u8) -> Option<u8> {
     }
 }
 
-fn parse_sha256_hex(raw: &str) -> Option<[u8; 32]> {
+/// Parses a 64-character hex-encoded SHA-256 digest (optional `0x` prefix) without allocating.
+pub fn parse_sha256_hex(raw: &str) -> Option<[u8; 32]> {
     let s = raw.trim().strip_prefix("0x").unwrap_or(raw.trim());
     if s.len() != 64 {
         return None;
@@ -269,10 +270,39 @@ pub fn clear_pending_sync_config() {
     });
 }
 
+/// Unified connection action derived from one single state decision so `SyncCard`'s label,
+/// disabled state, and click handler can never disagree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncConnectionAction {
+    /// Connected or actively syncing: clicking pauses networking (`go_offline`).
+    GoOffline,
+    /// Offline or waiting in reconnect backoff: clicking initiates an immediate reconnect.
+    Reconnect,
+    /// Handshake/connect attempt currently in flight: button disabled.
+    Connecting,
+    /// Unrecoverable connect/configuration failure: button disabled.
+    Unavailable,
+}
+
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+fn generate_browser_peer_id() -> u64 {
+    let mut bytes = [0u8; 8];
+    if let Some(crypto) = web_sys::window().and_then(|w| w.crypto().ok())
+        && crypto.get_random_values_with_u8_array(&mut bytes).is_ok()
+    {
+        return (u64::from_le_bytes(bytes) & 0x7FFF_FFFF_FFFF_FFFF).max(2);
+    }
+    let clock = nve_sync_web::BrowserSyncClock::new();
+    let seed =
+        nve_sync_dioxus::SyncClock::now_ms(&clock) ^ clock.monotonic_now_ms().rotate_left(17);
+    (xxh64(&seed.to_le_bytes(), 0x57AD_1001) & 0x7FFF_FFFF_FFFF_FFFF).max(2)
+}
+
 struct SyncControllerInner {
     room: RoomHandle,
     room_name: String,
     mode_label: &'static str,
+    connect_error: Option<String>,
     local_meta: StudioPeerMeta,
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     web_client: Option<nve_sync_web::BrowserSyncClient>,
@@ -304,6 +334,7 @@ impl StudioSyncController {
                     room,
                     room_name: DEFAULT_STUDIO_ROOM_NAME.to_owned(),
                     mode_label,
+                    connect_error: None,
                     local_meta,
                     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
                     web_client: None,
@@ -323,12 +354,7 @@ impl StudioSyncController {
 
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
         if cfg.has_remote_endpoint() {
-            let peer_raw = cfg.peer_id.unwrap_or_else(|| {
-                let clock = nve_sync_web::BrowserSyncClock::new();
-                let seed = nve_sync_dioxus::SyncClock::now_ms(&clock)
-                    ^ clock.monotonic_now_ms().rotate_left(17);
-                (xxh64(&seed.to_le_bytes(), 0x57AD_1001) & 0x000F_FFFF).max(2)
-            });
+            let peer_raw = cfg.peer_id.unwrap_or_else(generate_browser_peer_id);
             let room = RoomHandle::local_client(room_id, PeerId::new(peer_raw));
             let ws_url = cfg.ws_url.clone().unwrap_or_default();
             let mut web_cfg = nve_sync_web::WebSyncConfig::new(ws_url)
@@ -346,15 +372,27 @@ impl StudioSyncController {
             } else {
                 "Live WSS"
             };
-            let web_client = nve_sync_web::BrowserSyncClient::connect(web_cfg, room.clone()).ok();
-            return Self {
-                inner: CopyValue::new(SyncControllerInner {
-                    room,
-                    room_name: cfg.room_name,
-                    mode_label,
-                    local_meta,
-                    web_client,
-                }),
+            return match nve_sync_web::BrowserSyncClient::connect(web_cfg, room.clone()) {
+                Ok(web_client) => Self {
+                    inner: CopyValue::new(SyncControllerInner {
+                        room,
+                        room_name: cfg.room_name,
+                        mode_label,
+                        connect_error: None,
+                        local_meta,
+                        web_client: Some(web_client),
+                    }),
+                },
+                Err(err) => Self {
+                    inner: CopyValue::new(SyncControllerInner {
+                        room,
+                        room_name: cfg.room_name,
+                        mode_label: "Sync Error",
+                        connect_error: Some(err.to_string()),
+                        local_meta,
+                        web_client: None,
+                    }),
+                },
             };
         }
 
@@ -369,6 +407,7 @@ impl StudioSyncController {
                 room,
                 room_name: cfg.room_name,
                 mode_label: "Local Room",
+                connect_error: None,
                 local_meta,
                 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
                 web_client: None,
@@ -388,8 +427,15 @@ impl StudioSyncController {
         self.inner.read().local_meta.clone()
     }
 
+    pub fn connect_error(&self) -> Option<String> {
+        self.inner.read().connect_error.clone()
+    }
+
     pub fn mode_label(&self) -> &'static str {
         let guard = self.inner.read();
+        if guard.connect_error.is_some() {
+            return "Sync Error";
+        }
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
         if let Some(client) = guard.web_client.as_ref() {
             return match client.active_transport() {
@@ -413,32 +459,59 @@ impl StudioSyncController {
         }
     }
 
-    pub fn is_offline(&self) -> bool {
+    /// Resolves the single authoritative connection action for both UI rendering and click handling.
+    pub fn connection_action(&self, room_status: RoomStatus) -> SyncConnectionAction {
         let guard = self.inner.read();
+        if guard.connect_error.is_some() {
+            return SyncConnectionAction::Unavailable;
+        }
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
         if let Some(client) = guard.web_client.as_ref() {
-            return client.is_offline();
+            match client.phase() {
+                nve_sync_web::DriverPhase::Ready { .. } => {}
+                nve_sync_web::DriverPhase::Connecting { .. }
+                | nve_sync_web::DriverPhase::Handshaking { .. } => {
+                    return SyncConnectionAction::Connecting;
+                }
+                nve_sync_web::DriverPhase::Disconnected
+                | nve_sync_web::DriverPhase::Reconnecting { .. } => {
+                    return SyncConnectionAction::Reconnect;
+                }
+                nve_sync_web::DriverPhase::Closed => return SyncConnectionAction::Unavailable,
+            }
         }
-        guard.room.status() == RoomStatus::Offline
+        match room_status {
+            RoomStatus::Connected | RoomStatus::Syncing => SyncConnectionAction::GoOffline,
+            RoomStatus::Offline => SyncConnectionAction::Reconnect,
+            RoomStatus::Connecting => SyncConnectionAction::Connecting,
+        }
     }
 
-    /// Toggles offline/reconnect: on live `nve-sync-web` drops the WebSocket/WebTransport while
-    /// keeping local CRDT edits queued, then reconnects with `SyncDigest` anti-entropy catch-up.
-    pub fn toggle_offline(&self) {
+    /// Executes the resolved [`SyncConnectionAction`] without ever conflicting with UI state.
+    pub fn perform_connection_action(&self, room_status: RoomStatus) {
+        let action = self.connection_action(room_status);
         let guard = self.inner.read();
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
         if let Some(client) = guard.web_client.as_ref() {
-            if client.is_offline() {
-                let _ = client.reconnect();
-            } else {
-                let _ = client.go_offline();
+            match action {
+                SyncConnectionAction::GoOffline => {
+                    let _ = client.go_offline();
+                }
+                SyncConnectionAction::Reconnect => {
+                    let _ = client.reconnect();
+                }
+                SyncConnectionAction::Connecting | SyncConnectionAction::Unavailable => {}
             }
             return;
         }
-        if guard.room.status() == RoomStatus::Offline {
-            guard.room.set_in_process_status(RoomStatus::Connected);
-        } else {
-            guard.room.set_in_process_status(RoomStatus::Offline);
+        match action {
+            SyncConnectionAction::GoOffline => {
+                guard.room.set_in_process_status(RoomStatus::Offline);
+            }
+            SyncConnectionAction::Reconnect => {
+                guard.room.set_in_process_status(RoomStatus::Connected);
+            }
+            SyncConnectionAction::Connecting | SyncConnectionAction::Unavailable => {}
         }
     }
 
