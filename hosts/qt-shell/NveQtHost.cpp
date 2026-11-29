@@ -339,6 +339,14 @@ bool QtHost::simulate_press(uint32_t node_id, float x, float y) {
   return dispatch(session_->events().press(node_id, x, y));
 }
 
+bool QtHost::dispatch_custom(uint32_t node_id, std::string_view name, uint32_t flags) {
+  if (syncing_ || node_id == 0u || name.empty()) return false;
+  const auto alive = alive_;
+  const bool changed = session_->dispatch_custom(node_id, name, {}, flags);
+  if (alive->load(std::memory_order_acquire)) (void)sync();
+  return changed;
+}
+
 bool QtHost::dispatch_text_change(uint32_t node_id, std::string_view text) {
   if (syncing_) return false;
   const auto alive = alive_;

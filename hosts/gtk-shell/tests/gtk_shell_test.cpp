@@ -214,7 +214,8 @@ void test_counter_widgets_measurement_and_events() {
   NveGtkHost host(GtkHostConfig{.surface_id = 7u, .width = 480.0f, .height = 360.0f});
   NVE_CHECK(!host.is_loaded() && host.view_count() == 0u);
   NVE_CHECK(host.root_widget() != nullptr && GTK_IS_FIXED(host.root_widget()));
-  NVE_CHECK(GTK_IS_SCROLLED_WINDOW(host.host_widget()));
+  NVE_CHECK(GTK_IS_OVERLAY(host.host_widget()));
+  NVE_CHECK(GTK_IS_SCROLLED_WINDOW(host.viewport_widget()));
 
   // Pango measurement: monotonic in size and weight, wraps under a width constraint.
   const auto sized = [](float sz, uint16_t weight = 400u) {

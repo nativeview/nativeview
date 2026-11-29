@@ -1,6 +1,7 @@
 #include "NveQtWidgetInternal.hpp"
 
 #include <QEvent>
+#include <QKeyEvent>
 #include <QPainter>
 #include <QResizeEvent>
 #include <QScreen>
@@ -18,10 +19,26 @@ namespace nve::qt {
 
 NveQtWidget::Impl::Impl(NveQtWidget* owner, QtHostConfig config) : QtHost(owner, config), owner_(owner) {
   install_accessible_factory();
+  content_root_ = new QWidget(owner_);
+  content_root_->setAttribute(Qt::WA_NoSystemBackground, true);
+  content_root_->setAutoFillBackground(false);
+  content_root_->setGeometry(0, 0, static_cast<int>(std::lround(config.width)),
+                             static_cast<int>(std::lround(config.height)));
+  content_root_->show();
 }
 
 NveQtWidget::Impl::~Impl() {
   tearing_down_ = true;
+  for (QWidget* s : scrim_pool_) {
+    if (s != nullptr) {
+      s->hide();
+      s->setParent(nullptr);
+      delete s;
+    }
+  }
+  scrim_pool_.clear();
+  active_scrim_count_ = 0u;
+  top_layers_.clear();
   shutdown();
 }
 
@@ -72,6 +89,14 @@ QAccessibleInterface* NveQtWidget::Impl::active_descendant_for(const QtNodeView&
 
 void NveQtWidget::Impl::clear_views() {
   tree_.clear(adapter_);
+  top_layers_.clear();
+  for (size_t i = 0u; i < active_scrim_count_ && i < scrim_pool_.size(); ++i) {
+    scrim_pool_[i]->hide();
+    scrim_pool_[i]->setParent(nullptr);
+  }
+  active_scrim_count_ = 0u;
+  has_open_modal_ = false;
+  if (content_root_ != nullptr) content_root_->setEnabled(true);
   restack_.clear();
   scroll_dirty_.clear();
   root_synced_ = false;
@@ -184,6 +209,10 @@ size_t NveQtWidget::viewCount() const { return impl_->tree_.size(); }
 uint64_t NveQtWidget::reconcileUpdateCount() const noexcept { return impl_->reconcile_update_count_; }
 uint64_t NveQtWidget::reconcileMoveCount() const noexcept { return impl_->reconcile_move_count_; }
 
+QWidget* NveQtWidget::contentRootWidget() const noexcept { return impl_->content_root_; }
+bool NveQtWidget::hasOpenModalOverlay() const noexcept { return impl_->has_open_modal_; }
+size_t NveQtWidget::topLayerCount() const noexcept { return impl_->top_layers_.size(); }
+
 const NodeSemantics& NveQtWidget::semantics() const noexcept { return impl_->root_sem_; }
 
 QSize NveQtWidget::sizeHint() const {
@@ -247,6 +276,7 @@ bool NveQtWidget::event(QEvent* event) {
 
 void NveQtWidget::resizeEvent(QResizeEvent* event) {
   QWidget::resizeEvent(event);
+  impl_->resize_layers(event->size());
   if (event->size().width() > 0 && event->size().height() > 0) {
     impl_->set_surface_size(static_cast<float>(event->size().width()), static_cast<float>(event->size().height()),
                             static_cast<float>(devicePixelRatioF()));
@@ -257,6 +287,16 @@ void NveQtWidget::paintEvent(QPaintEvent*) {
   if (impl_->root_background_.alpha() == 0) return;
   QPainter p(this);
   p.fillRect(rect(), impl_->root_background_);
+}
+
+void NveQtWidget::keyPressEvent(QKeyEvent* event) {
+  const bool no_cmd =
+      (event->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) == 0;
+  if (event->key() == Qt::Key_Escape && no_cmd && impl_->handle_escape_key()) {
+    event->accept();
+    return;
+  }
+  QWidget::keyPressEvent(event);
 }
 
 }  // namespace nve::qt

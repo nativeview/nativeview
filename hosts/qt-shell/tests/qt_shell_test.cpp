@@ -88,7 +88,7 @@ void test_counter_widgets_measurement_and_events() {
   NveQtNodeWidget* count = frame(widget, CounterApp::kCount);
   NveQtNodeWidget* reset = frame(widget, CounterApp::kReset);
   NVE_CHECK(column && title && inc && count && reset);
-  NVE_CHECK(column->parentWidget() == &widget);
+  NVE_CHECK(column->parentWidget() == widget.contentRootWidget());
   NVE_CHECK(title->parentWidget() == column && count->parentWidget() == column);
   NVE_CHECK(title->content() == NodeContent::Text && text_of(widget, CounterApp::kTitle) == "NVE native host");
   NVE_CHECK(text_of(widget, CounterApp::kCount) == "Count: 0");
@@ -423,7 +423,7 @@ void test_modules_hot_reload_and_state() {
   NVE_CHECK(widget.viewCount() == 2u && text_of(widget, 2u) == "scripted");
   NVE_CHECK(dynamic_cast<QLineEdit*>(widget.nativeWidgetForNodeId(3u)) != nullptr);  // title -> input: recreated
   NVE_CHECK(widget.nativeWidgetForNodeId(CounterApp::kCount) == nullptr);
-  NVE_CHECK(widget.nativeWidgetForNodeId(2u)->parentWidget() == &widget);
+  NVE_CHECK(widget.nativeWidgetForNodeId(2u)->parentWidget() == widget.contentRootWidget());
   spin();  // deferred deletes of the dropped widgets
 }
 
@@ -581,7 +581,7 @@ void test_containers_release_every_child() {
   }
   for (const uint32_t id : q_kids) {
     const QWidget* kid = widget.nativeWidgetForNodeId(id);
-    NVE_CHECK(kid != nullptr && kid->parentWidget() == &widget && kid->isVisible());
+    NVE_CHECK(kid != nullptr && kid->parentWidget() == widget.contentRootWidget() && kid->isVisible());
   }
 
   // Frame 3: every child is touched again (a widget deleted under a live view would fault here).

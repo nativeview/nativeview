@@ -485,7 +485,15 @@ bool NveGtkHost::set_focused_node(uint32_t node_id) {
 }
 
 bool NveGtkHost::step_tab_focus(bool reverse) {
-  GtkNodeView* modal = find_topmost_modal(root_widget_);
+  GtkNodeView* modal = nullptr;
+  for (auto it = top_layers_.rbegin(); it != top_layers_.rend(); ++it) {
+    if (it->is_modal && it->view != nullptr && !it->view->sem.disabled && !it->view->sem.hidden) {
+      modal = it->view;
+      break;
+    }
+  }
+  if (modal == nullptr && top_layer_fixed_ != nullptr) modal = find_topmost_modal(top_layer_fixed_);
+  if (modal == nullptr) modal = find_topmost_modal(root_widget_);
   std::vector<GtkNodeView*> raw;
   if (modal != nullptr) {
     if (!modal->sem.disabled && !modal->sem.hidden) {
@@ -495,6 +503,7 @@ bool NveGtkHost::step_tab_focus(bool reverse) {
     if (raw.empty()) return true;  // active modal traps Tab even with zero focusable descendants
   } else {
     collect_tab_order(root_widget_, raw);
+    if (top_layer_fixed_ != nullptr && !top_layers_.empty()) collect_tab_order(top_layer_fixed_, raw);
     if (raw.empty()) return false;
   }
 
@@ -534,7 +543,9 @@ uint32_t NveGtkHost::find_key_target(uint32_t start_id, NveInteractionEvent kind
   if (start_id != 0u) {
     auto& tree = const_cast<host::RetainedTree<Adapter>&>(tree_);
     if (GtkNodeView* const* found = tree.find(start_id); found != nullptr && *found != nullptr) {
-      for (GtkWidget* w = (*found)->widget; w != nullptr && w != root_widget_; w = gtk_widget_get_parent(w)) {
+      for (GtkWidget* w = (*found)->widget;
+           w != nullptr && w != root_widget_ && w != top_layer_fixed_ && w != overlay_wrapper_;
+           w = gtk_widget_get_parent(w)) {
         const auto* v = static_cast<const GtkNodeView*>(g_object_get_data(G_OBJECT(w), kViewKey));
         if (wants_kind(v)) return v->id;
       }
@@ -578,6 +589,17 @@ bool NveGtkHost::handle_gdk_key(bool pressed, guint keyval, guint keycode, GdkMo
       if (!alive->load(std::memory_order_acquire)) return true;
     }
     return step_tab_focus((flags & NVE_EVENT_FLAG_MOD_SHIFT) != 0u);
+  }
+  if (pressed && no_cmd_mods && mapped.key == "Escape") {
+    if (const uint32_t target = find_key_target(focused_node_id_, kind); target != 0u) {
+      (void)dispatch_key(target, kind, mapped.key, mapped.code, flags, mapped.key_code);
+      if (!alive->load(std::memory_order_acquire)) return true;
+    }
+    if (const uint32_t ov = topmost_dismissible_overlay(); ov != 0u) {
+      (void)dispatch_custom(ov, "close", NVE_EVENT_FLAG_NO_BUBBLE);
+      return true;
+    }
+    return false;
   }
 
   if (focused != nullptr && focused->preedit_ended_awaiting_commit) {

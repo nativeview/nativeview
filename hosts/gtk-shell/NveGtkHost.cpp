@@ -66,11 +66,25 @@ NveGtkHost::NveGtkHost(GtkHostConfig config)
   gtk_widget_set_vexpand(viewport_widget_, TRUE);
   gtk_scrolled_window_set_child(sw, root_widget_);
 
+  top_layer_fixed_ = gtk_fixed_new();
+  g_object_ref_sink(top_layer_fixed_);
+  gtk_widget_set_hexpand(top_layer_fixed_, TRUE);
+  gtk_widget_set_vexpand(top_layer_fixed_, TRUE);
+  gtk_widget_set_visible(top_layer_fixed_, FALSE);
+
+  overlay_wrapper_ = gtk_overlay_new();
+  g_object_ref_sink(overlay_wrapper_);
+  gtk_widget_set_hexpand(overlay_wrapper_, TRUE);
+  gtk_widget_set_vexpand(overlay_wrapper_, TRUE);
+  gtk_overlay_set_child(GTK_OVERLAY(overlay_wrapper_), viewport_widget_);
+  gtk_overlay_add_overlay(GTK_OVERLAY(overlay_wrapper_), top_layer_fixed_);
+  gtk_overlay_set_measure_overlay(GTK_OVERLAY(overlay_wrapper_), top_layer_fixed_, FALSE);
+
   key_controller_ = gtk_event_controller_key_new();
   gtk_event_controller_set_propagation_phase(key_controller_, GTK_PHASE_CAPTURE);
   g_signal_connect(key_controller_, "key-pressed", gtk_detail::to_gcallback(&NveGtkHost::on_key_pressed), this);
   g_signal_connect(key_controller_, "key-released", gtk_detail::to_gcallback(&NveGtkHost::on_key_released), this);
-  gtk_widget_add_controller(viewport_widget_, key_controller_);
+  gtk_widget_add_controller(overlay_wrapper_, key_controller_);
 
   css_provider_ = gtk_css_provider_new();
   display_ = gdk_display_get_default();
@@ -85,7 +99,7 @@ NveGtkHost::NveGtkHost(GtkHostConfig config)
       viewport_widget_, "unrealize", gtk_detail::to_gcallback(&NveGtkHost::on_viewport_unrealize), this);
   viewport_scale_handler_ = g_signal_connect(
       viewport_widget_, "notify::scale-factor", gtk_detail::to_gcallback(&NveGtkHost::on_scale_notify), this);
-  tick_id_ = gtk_widget_add_tick_callback(viewport_widget_, &NveGtkHost::on_tick, this, nullptr);
+  tick_id_ = gtk_widget_add_tick_callback(overlay_wrapper_, &NveGtkHost::on_tick, this, nullptr);
 
   (void)session_->runtime().set_paragraph_measurer(&NveGtkHost::measure_trampoline, &NveGtkHost::hit_test_trampoline, this);
   install_wake_poster();
@@ -107,11 +121,13 @@ NveGtkHost::~NveGtkHost() {
   }
   if (key_controller_ != nullptr) {
     g_signal_handlers_disconnect_by_data(key_controller_, this);
-    gtk_widget_remove_controller(viewport_widget_, key_controller_);
+    gtk_widget_remove_controller(overlay_wrapper_, key_controller_);
     key_controller_ = nullptr;
   }
-  if (tick_id_ != 0u) gtk_widget_remove_tick_callback(viewport_widget_, tick_id_);
+  if (tick_id_ != 0u) gtk_widget_remove_tick_callback(overlay_wrapper_, tick_id_);
   syncing_ = true;
+  clear_top_layer_scrims();
+  top_layers_.clear();
   tree_.clear(adapter_);
   (void)session_->runtime().clear_paragraph_measurer();
   session_.reset();
@@ -121,6 +137,11 @@ NveGtkHost::~NveGtkHost() {
     g_object_unref(display_);
   }
   g_object_unref(css_provider_);
+  gtk_internal::unparent_children(top_layer_fixed_);
+  gtk_overlay_remove_overlay(GTK_OVERLAY(overlay_wrapper_), top_layer_fixed_);
+  gtk_overlay_set_child(GTK_OVERLAY(overlay_wrapper_), nullptr);
+  g_object_unref(top_layer_fixed_);
+  g_object_unref(overlay_wrapper_);
   gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(viewport_widget_), nullptr);
   g_object_unref(viewport_widget_);
   if (measure_layout_ != nullptr) g_object_unref(measure_layout_);
@@ -329,6 +350,15 @@ bool NveGtkHost::simulate_press(uint32_t node_id, float x, float y) {
   return dispatch(session_->events().press(node_id, x, y));
 }
 
+bool NveGtkHost::dispatch_custom(uint32_t node_id, std::string_view name, uint32_t flags) {
+  if (syncing_ || node_id == 0u || name.empty()) return false;
+  const auto alive = alive_;
+  const bool changed = session_->dispatch_custom(node_id, name, {}, flags);
+  if (!alive->load(std::memory_order_acquire)) return changed;
+  sync_views();
+  return changed;
+}
+
 bool NveGtkHost::dispatch_text_change(uint32_t node_id, std::string_view text) {
   return dispatch_text(node_id, NVE_TEXT_INPUT_EVENT_CHANGE, text);
 }
@@ -420,6 +450,7 @@ void NveGtkHost::set_surface_size(float width, float height, float scale_factor)
   config_.width = width;
   config_.height = height;
   config_.scale_factor = positive_or(scale_factor, config_.scale_factor);
+  resize_active_scrims();
   (void)session_->runtime().set_viewport(config_.width, config_.height, config_.scale_factor);
   (void)pump();
 }
@@ -463,9 +494,9 @@ void NveGtkHost::detach_surface_scale() {
 }
 
 void NveGtkHost::sync_surface_size_from_widget() {
-  const int w = gtk_widget_get_width(viewport_widget_);
-  const int h = gtk_widget_get_height(viewport_widget_);
-  const double scale = query_widget_scale(viewport_widget_);
+  const int w = gtk_widget_get_width(overlay_wrapper_);
+  const int h = gtk_widget_get_height(overlay_wrapper_);
+  const double scale = query_widget_scale(overlay_wrapper_);
   if (w <= 0 || h <= 0 || (w == observed_w_ && h == observed_h_ && std::abs(scale - observed_scale_) <= 1e-4)) return;
   observed_w_ = w;
   observed_h_ = h;

@@ -60,6 +60,8 @@ struct QuickNodeView {
   int32_t z = 0;
 
   QRectF local;  // relative to the parent's box (before its scroll offset)
+  bool top_layer = false;
+  QPointF top_layer_pos;  // viewport origin when hoisted as an open top-layer overlay
   NodePaint paint;
   qreal opacity = 1.0;
   bool visible = true;
@@ -126,6 +128,7 @@ class NveQtQuickItem::Impl final : public QtHost {
     void update_root(const host::NodeData& node);
     void destroy(uint32_t id, Handle& view);
     void set_children(const host::NodeGeometry& parent, Handle* parent_view, std::span<Handle* const> kids);
+    void set_top_layers(std::span<const host::TopLayerEntry<Handle>> entries);
     /// Canvas draw list: a republish under the same id re-runs `update`.
     uint32_t module_resource(const host::NodeData& node) const { return host->canvas_.at(node.index).draw_list; }
   };
@@ -175,7 +178,21 @@ class NveQtQuickItem::Impl final : public QtHost {
   canvas::CanvasTable canvas_;
   host::RetainedTree<Adapter> tree_;
   Adapter adapter_{this};
+  struct TopLayerState {
+    uint32_t node_id = 0u;
+    QuickNodeView* view = nullptr;
+    float x = 0.0f;
+    float y = 0.0f;
+    float width = 0.0f;
+    float height = 0.0f;
+    bool is_modal = false;
+    bool has_backdrop_scrim = false;
+    bool light_dismiss = false;
+    uint8_t layer = 0u;
+  };
   QuickNodeView root_;  // the ROOT node: background, semantics, top-level children
+  std::vector<TopLayerState> top_layers_;
+  bool top_layers_dirty_ = false;
   std::unordered_set<QuickNodeView*> scrollers_;
   std::vector<QuickNodeView*> sg_dirty_;  // records to update next (null: destroyed since queued)
   std::vector<NodeSG*> sg_dead_;          // wrappers of destroyed records (deleted render-side)

@@ -24,6 +24,7 @@ endif()
 add_library(nve_windows_shell_lib STATIC
   NveWinVisualTree.cpp
   NveWinHost.cpp
+  NveWinOverlay.cpp
   NveWinWindowManager.cpp
 )
 if(WIN32)

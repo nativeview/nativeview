@@ -100,6 +100,7 @@ class NveWinHost {
 
   // --- Input (surface DIPs) -----------------------------------------------------------------
   bool simulate_press(uint32_t node_id, float x = 0.0f, float y = 0.0f);
+  bool dispatch_custom(uint32_t node_id, std::string_view name, uint32_t flags = NVE_EVENT_FLAG_NO_BUBBLE);
   /// Primary button went down at `(x, y)` (the window captures the pointer); returns the press
   /// target there (0: none).
   uint32_t pointer_down(float x, float y);
@@ -168,6 +169,7 @@ class NveWinHost {
   [[nodiscard]] std::string last_error() const { return session_->last_error(); }
   [[nodiscard]] uint32_t hovered_node() const noexcept { return hovered_; }
   [[nodiscard]] uint32_t focused_node() const noexcept { return focused_; }
+  [[nodiscard]] bool has_open_modal_overlay() const noexcept;
   [[nodiscard]] uint32_t active_drop_node() const noexcept { return active_drop_node_; }
   [[nodiscard]] host::HostSession& session() noexcept { return *session_; }
 #if defined(_WIN32)
@@ -187,6 +189,12 @@ class NveWinHost {
   bool scrolled(const WinNodeVisual& node, float x, float y);
   /// `kind` at surface `(x, y)` to `node`, in its local coordinates.
   bool dispatch_pointer(uint32_t node, NveInteractionEvent kind, float x, float y);
+  enum class TopLayerPressOutcome { PassThrough, Dismissed, BlockedByModal };
+  TopLayerPressOutcome evaluate_top_layer_press(float x, float y);
+  [[nodiscard]] bool is_modal_backdrop_at(float x, float y) const;
+  [[nodiscard]] uint32_t topmost_dismissible_overlay() const noexcept;
+  [[nodiscard]] uint32_t topmost_modal_overlay() const noexcept;
+  void enforce_modal_focus_isolation();
   uint32_t step_tab_focus_inner(bool reverse, bool* modal_trapped);
   [[nodiscard]] uint32_t key_target(uint32_t start_id, NveInteractionEvent kind) const noexcept;
 

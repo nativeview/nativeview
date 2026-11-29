@@ -47,6 +47,10 @@ class NveQtWidget : public QWidget, public SemanticsCarrier {
   /// Geometry-only `move`s (nodes whose box alone changed: repositioned, nothing decoded).
   [[nodiscard]] uint64_t reconcileMoveCount() const noexcept;
 
+  [[nodiscard]] QWidget* contentRootWidget() const noexcept;
+  [[nodiscard]] bool hasOpenModalOverlay() const noexcept;
+  [[nodiscard]] size_t topLayerCount() const noexcept;
+
   [[nodiscard]] const NodeSemantics& semantics() const noexcept override;
   [[nodiscard]] QSize sizeHint() const override;
 
@@ -56,6 +60,7 @@ class NveQtWidget : public QWidget, public SemanticsCarrier {
   bool event(QEvent* event) override;
   void resizeEvent(QResizeEvent* event) override;
   void paintEvent(QPaintEvent* event) override;
+  void keyPressEvent(QKeyEvent* event) override;
 
  private:
   void syncDevicePixelRatio();

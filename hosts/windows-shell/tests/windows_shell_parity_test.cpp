@@ -379,10 +379,123 @@ void test_external_drag_and_drop() {
 
 }  // namespace
 
+void test_top_layer_portal_hit_scroll_modal_and_escape() {
+  constexpr uint32_t kClip = 2u, kScroller = 3u, kTall = 4u, kBgBtn = 5u;
+  constexpr uint32_t kModal = 6u, kModalBtn = 7u, kToast = 8u;
+
+  ScriptedApp app;
+  h::Nve2Writer& w = app.w;
+  w.create(1u);
+
+  // Clipped narrow parent at (0, 0, 100, 60).
+  w.create(kClip);
+  sized(w, kClip, 100.0f, 60.0f);
+  w.set(kClip, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_OVERFLOW_X, NVE_OVERFLOW_HIDDEN);
+  w.set(kClip, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_OVERFLOW_Y, NVE_OVERFLOW_HIDDEN);
+
+  // Background scroll container + pressable button inside kClip.
+  w.create(kScroller);
+  sized(w, kScroller, 100.0f, 60.0f);
+  w.set(kScroller, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_AXES, NVE_SCROLL_AXES_VERTICAL);
+  w.create(kTall);
+  sized(w, kTall, 100.0f, 300.0f);
+  w.create(kBgBtn);
+  sized(w, kBgBtn, 80.0f, 24.0f);
+  w.set_bool(kBgBtn, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_FOCUSABLE, true);
+  w.set_events(kBgBtn, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_EVENTS_WORD, NVE_INTERACTION_EVENT_SET_PRESS);
+  const uint32_t tall_kids[] = {kBgBtn};
+  w.set_children(kTall, tall_kids);
+  const uint32_t sc_kids[] = {kTall};
+  w.set_children(kScroller, sc_kids);
+
+  // Modal overlay (initially closed) inside kClip, larger than kClip (220x120).
+  w.create(kModal);
+  sized(w, kModal, 220.0f, 120.0f);
+  w.set(kModal, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_LAYER, NVE_OVERLAY_LAYER_MODAL);
+  w.set(kModal, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, 0u);
+  w.create(kModalBtn);
+  sized(w, kModalBtn, 80.0f, 24.0f);
+  w.set_bool(kModalBtn, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_FOCUSABLE, true);
+  w.set_events(kModalBtn, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_EVENTS_WORD, NVE_INTERACTION_EVENT_SET_PRESS);
+  const uint32_t modal_kids[] = {kModalBtn};
+  w.set_children(kModal, modal_kids);
+
+  // MANUAL toast (initially closed) inside kClip, placed at bottom-right above modal.
+  w.create(kToast);
+  sized(w, kToast, 120.0f, 32.0f);
+  w.set(kToast, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_INSET_LEFT, h::length_points(250.0f));
+  w.set(kToast, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_INSET_TOP, h::length_points(240.0f));
+  w.set(kToast, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_LAYER, NVE_OVERLAY_LAYER_TOOLTIP);
+  w.set(kToast, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, 0u);
+
+  const uint32_t clip_kids[] = {kScroller, kModal, kToast};
+  w.set_children(kClip, clip_kids);
+  const uint32_t root_kids[] = {kClip};
+  w.set_children(1u, root_kids);
+
+  const auto host_owner = make_host(WinHostConfig{.width = 640.0f, .height = 420.0f});
+  NveWinHost& host = *host_owner;
+  NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  NVE_CHECK(host.visual_tree().find(kModal) == nullptr);
+  NVE_CHECK(host.visual_tree().find(kModalBtn) == nullptr);
+  NVE_CHECK(!host.has_open_modal_overlay());
+
+  // Open modal (OPEN | MODAL | BACKDROP_SCRIM | LIGHT_DISMISS) + MANUAL toast (OPEN | MANUAL).
+  w.set(kModal, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, (1u << 0) | (1u << 1) | (1u << 2) | (1u << 6));
+  w.set(kToast, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, (1u << 0) | (1u << 5));
+  flush(host);
+
+  NVE_CHECK(host.has_open_modal_overlay());
+  NVE_CHECK(host.visual_tree().top_layers().size() == 2u);
+  const auto modal_frame = host.visual_tree().frame_of(kModal);
+  const auto btn_frame = host.visual_tree().frame_of(kModalBtn);
+  NVE_CHECK(modal_frame.has_value() && btn_frame.has_value());
+  // Centered modal escapes kClip (0..100 x 0..60): its frame lies outside kClip and is hit-testable!
+  NVE_CHECK(modal_frame->rect.x > 100.0f && modal_frame->rect.y > 60.0f);
+  const float mx = btn_frame->rect.x + btn_frame->rect.width * 0.5f;
+  const float my = btn_frame->rect.y + btn_frame->rect.height * 0.5f;
+  NVE_CHECK(host.visual_tree().hit_test(mx, my) != nullptr);
+  NVE_CHECK(host.visual_tree().hit_test(mx, my)->id == kModalBtn);
+
+  // Backdrop at (10, 10) blocks background hit-test and background wheel scroll!
+  NVE_CHECK(host.visual_tree().hit_test(10.0f, 10.0f) == nullptr);
+  NVE_CHECK(!host.wheel_at(10.0f, 10.0f, 0.0f, 40.0f));
+
+  // Tab scopes strictly inside top-layer modal.
+  NVE_CHECK(host.step_tab_focus(false) == kModalBtn);
+  NVE_CHECK(host.step_tab_focus(false) == kModalBtn);
+
+  // Escape skips MANUAL toast on top and emits non-bubbling "close" on kModal.
+  app.events.clear();
+  const KeyResult esc = host.handle_key(true, "Escape", "Escape", 0u, 27u);
+  NVE_CHECK(esc.handled && esc.dispatched);
+  NVE_CHECK(!app.events.empty());
+  NVE_CHECK(app.events.back().ev.table == NVE_TABLE_CUSTOM && app.events.back().ev.node == kModal &&
+            app.events.back().custom_name() == "close" && (app.events.back().ev.flags & NVE_EVENT_FLAG_NO_BUBBLE) != 0u);
+
+  // Pressing backdrop light-dismisses kModal with non-bubbling "close" without pressing kBgBtn.
+  app.events.clear();
+  NVE_CHECK(host.pointer_down(10.0f, 10.0f) == 0u);
+  NVE_CHECK(app.count(NVE_INTERACTION_EVENT_PRESS, kBgBtn) == 0u);
+  NVE_CHECK(!app.events.empty() && app.events.back().ev.table == NVE_TABLE_CUSTOM &&
+            app.events.back().ev.node == kModal && app.events.back().custom_name() == "close");
+
+  // Close modal, keep MANUAL toast: background wheel scroll works again and Escape does not close MANUAL toast.
+  w.set(kModal, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, 0u);
+  flush(host);
+  NVE_CHECK(host.visual_tree().find(kModal) == nullptr);
+  NVE_CHECK(host.visual_tree().find(kModalBtn) == nullptr);
+  NVE_CHECK(!host.has_open_modal_overlay());
+  NVE_CHECK(host.wheel_at(10.0f, 10.0f, 0.0f, 40.0f));
+  app.events.clear();
+  NVE_CHECK(!host.handle_key(true, "Escape", "Escape", 0u, 27u).handled);
+}
+
 void nve_test_win_keyboard_ime_and_frame0() {
   test_keyboard_focus_tab_modal_and_activation();
   test_scroll_into_view_and_key_destroy_safety();
   test_multiline_crlf_utf16_offsets_and_numeric_formatting();
   test_frame0_file_and_bytes_boot();
   test_external_drag_and_drop();
+  test_top_layer_portal_hit_scroll_modal_and_escape();
 }

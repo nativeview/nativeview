@@ -234,6 +234,7 @@ void NveWinHost::sync_views() {
     if (guard) {
       (void)tree_.sync(*guard);
       if (focused_ != 0u && tree_.find(focused_) == nullptr) focused_ = 0u;
+      enforce_modal_focus_isolation();
       if (on_scene_sync_) on_scene_sync_(*guard);
     }
   }
@@ -275,7 +276,7 @@ bool NveWinHost::simulate_press(uint32_t node_id, float x, float y) {
 
 uint32_t NveWinHost::press_target(float x, float y) const {
   uint32_t target = 0u;
-  for (const WinNodeVisual* v = tree_.hit_test(x, y); v != nullptr; v = tree_.find(v->parent)) {
+  for (const WinNodeVisual* v = tree_.hit_test(x, y); v != nullptr; v = tree_.parent_in_layer(v)) {
     if (v->interaction.disabled) return 0u;  // disables itself and everything inside it
     if (target == 0u && (v->wants(NVE_INTERACTION_EVENT_PRESS) || host::openable_link(v->href))) target = v->id;
   }
@@ -284,7 +285,7 @@ uint32_t NveWinHost::press_target(float x, float y) const {
 
 uint32_t NveWinHost::focus_target(float x, float y) const {
   uint32_t target = 0u;
-  for (const WinNodeVisual* v = tree_.hit_test(x, y); v != nullptr; v = tree_.find(v->parent)) {
+  for (const WinNodeVisual* v = tree_.hit_test(x, y); v != nullptr; v = tree_.parent_in_layer(v)) {
     if (v->interaction.disabled) return 0u;
     if (target == 0u && is_click_focusable(*v)) target = v->id;
   }
@@ -295,9 +296,8 @@ bool NveWinHost::scroll_into_view(uint32_t node_id) {
   if (syncing_ || node_id == 0u || tree_.find(node_id) == nullptr) return false;
   const auto alive = alive_;
   std::vector<uint32_t> ancestors;
-  for (const WinNodeVisual* cur = tree_.find(node_id); cur != nullptr; cur = tree_.find(cur->parent)) {
-    if (cur->parent == 0u) break;
-    if (const WinNodeVisual* p = tree_.find(cur->parent); p != nullptr && p->scrollable()) {
+  for (const WinNodeVisual* cur = tree_.find(node_id); cur != nullptr; cur = tree_.parent_in_layer(cur)) {
+    if (const WinNodeVisual* p = tree_.parent_in_layer(cur); p != nullptr && p->scrollable()) {
       ancestors.push_back(p->id);
     }
   }
@@ -337,6 +337,10 @@ bool NveWinHost::scroll_into_view(uint32_t node_id) {
 }
 
 uint32_t NveWinHost::pointer_down(float x, float y) {
+  if (evaluate_top_layer_press(x, y) != TopLayerPressOutcome::PassThrough) {
+    pressed_ = 0u;
+    return 0u;
+  }
   pressed_ = press_target(x, y);
   return pressed_;
 }
@@ -383,8 +387,9 @@ bool NveWinHost::wheel_at(float x, float y, float dx, float dy) {
   float rem_x = dx;
   float rem_y = dy;
   bool any_moved = false;
+  if (is_modal_backdrop_at(x, y)) return false;
   for (const WinNodeVisual* c = tree_.nearest(tree_.hit_test(x, y), scrollable); c != nullptr;
-       c = tree_.nearest(tree_.find(c->parent), scrollable)) {
+       c = tree_.nearest(tree_.parent_in_layer(c), scrollable)) {
     if (std::abs(rem_x) <= 1e-4f && std::abs(rem_y) <= 1e-4f) break;
     const uint8_t axes = c->kind == host::NodeKind::Scroll ? c->scroll.axes
                          : (c->visual.overflow_x >= NVE_OVERFLOW_SCROLL && c->visual.overflow_y >= NVE_OVERFLOW_SCROLL)
@@ -426,7 +431,7 @@ uint32_t NveWinHost::drop_target(float x, float y, bool has_files, bool has_text
                                  uint8_t* out_effect) const {
   uint32_t target = 0u;
   uint8_t effect = NVE_DROP_EFFECT_NONE;
-  for (const WinNodeVisual* v = tree_.hit_test(x, y); v != nullptr; v = tree_.find(v->parent)) {
+  for (const WinNodeVisual* v = tree_.hit_test(x, y); v != nullptr; v = tree_.parent_in_layer(v)) {
     if (v->interaction.disabled) return 0u;
     if (target == 0u &&
         host::drag_accepts_external_drop(v->drag_accept, v->drag_events, has_files, has_text, has_uris)) {
@@ -648,7 +653,7 @@ bool NveWinHost::dispatch_key(uint32_t node_id, NveInteractionEvent kind, std::s
 }
 
 bool NveWinHost::is_node_disabled(uint32_t node_id) const noexcept {
-  for (const WinNodeVisual* v = tree_.find(node_id); v != nullptr; v = tree_.find(v->parent)) {
+  for (const WinNodeVisual* v = tree_.find(node_id); v != nullptr; v = tree_.parent_in_layer(v)) {
     if (v->interaction.disabled) return true;
   }
   return false;
@@ -657,7 +662,7 @@ bool NveWinHost::is_node_disabled(uint32_t node_id) const noexcept {
 uint32_t NveWinHost::key_target(uint32_t start_id, NveInteractionEvent kind) const noexcept {
   if (start_id != 0u) {
     if (is_node_disabled(start_id)) return 0u;
-    for (const WinNodeVisual* v = tree_.find(start_id); v != nullptr; v = tree_.find(v->parent)) {
+    for (const WinNodeVisual* v = tree_.find(start_id); v != nullptr; v = tree_.parent_in_layer(v)) {
       if (v->wants(kind)) return v->id;
     }
     return start_id;
@@ -691,8 +696,16 @@ uint32_t NveWinHost::step_tab_focus(bool reverse) { return step_tab_focus_inner(
 uint32_t NveWinHost::step_tab_focus_inner(bool reverse, bool* modal_trapped) {
   if (modal_trapped != nullptr) *modal_trapped = false;
   // Scope traversal to the topmost visible modal subtree when one is mounted.
-  uint32_t modal_root = 0u;
-  find_topmost_modal(tree_, tree_.root_children(), true, modal_root);
+  uint32_t modal_root = topmost_modal_overlay();
+  if (modal_root == 0u) {
+    for (const TopLayerItem& ov : tree_.top_layers()) {
+      const uint32_t single[] = {ov.node_id};
+      find_topmost_modal(tree_, single, true, modal_root);
+    }
+  }
+  if (modal_root == 0u) {
+    find_topmost_modal(tree_, tree_.root_children(), true, modal_root);
+  }
 
   std::vector<TabEntry> candidates;
   if (modal_root != 0u) {
@@ -700,6 +713,10 @@ uint32_t NveWinHost::step_tab_focus_inner(bool reverse, bool* modal_trapped) {
     collect_tab_candidates(tree_, single, true, candidates);
   } else {
     collect_tab_candidates(tree_, tree_.root_children(), true, candidates);
+    for (const TopLayerItem& ov : tree_.top_layers()) {
+      const uint32_t single[] = {ov.node_id};
+      collect_tab_candidates(tree_, single, true, candidates);
+    }
   }
   if (candidates.empty()) {
     if (modal_root != 0u && modal_trapped != nullptr) *modal_trapped = true;
@@ -746,6 +763,15 @@ KeyResult NveWinHost::handle_key(bool pressed, std::string_view key, std::string
 
   const bool no_cmd =
       (flags & (NVE_EVENT_FLAG_MOD_CTRL | NVE_EVENT_FLAG_MOD_ALT | NVE_EVENT_FLAG_MOD_META)) == 0u;
+  if (pressed && no_cmd && (flags & NVE_EVENT_FLAG_COMPOSING) == 0u && key == "Escape") {
+    if (const uint32_t ov = topmost_dismissible_overlay(); ov != 0u) {
+      r.changed = dispatch_custom(ov, "close", NVE_EVENT_FLAG_NO_BUBBLE) || r.changed;
+      r.dispatched = true;
+      r.handled = true;
+      r.focused_node = focused_;
+      return r;
+    }
+  }
   if (pressed && no_cmd && key == "Tab") {
     bool trapped = false;
     const uint32_t next = step_tab_focus_inner((flags & NVE_EVENT_FLAG_MOD_SHIFT) != 0u, &trapped);

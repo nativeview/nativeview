@@ -175,6 +175,7 @@ struct QtNodeView {
   int32_t z = 0;
   uint32_t order = 0u;  // index in the parent's scene children
   bool visible = true;
+  bool top_layer = false;
   NodeSemantics sem;
   std::string dom_id;
   std::string href;
@@ -226,6 +227,7 @@ class NveQtWidget::Impl final : public QtHost {
     void update_root(const host::NodeData& node);
     void destroy(uint32_t id, Handle& view);
     void set_children(const host::NodeGeometry& parent, Handle* parent_view, std::span<Handle* const> kids);
+    void set_top_layers(std::span<const host::TopLayerEntry<Handle>> entries);
     /// Canvas draw list: a republish under the same id re-runs `update`.
     uint32_t module_resource(const host::NodeData& node) const { return host->canvas_.at(node.index).draw_list; }
   };
@@ -238,9 +240,25 @@ class NveQtWidget::Impl final : public QtHost {
   void on_native_scroll(QtNodeView& view);
   void on_text_edited(QtNodeView& view);
   void on_submit(QtNodeView& view);
+  bool handle_escape_key();
+  void resize_layers(const QSize& size);
   [[nodiscard]] uint32_t next_drag_session_id() noexcept { return ++drag_session_seq_; }
 
+  struct TopLayerState {
+    uint32_t node_id = 0u;
+    QtNodeView* view = nullptr;
+    bool is_modal = false;
+    bool has_backdrop_scrim = false;
+    bool light_dismiss = false;
+    uint8_t layer = 0u;
+  };
+
   NveQtWidget* owner_;
+  QWidget* content_root_ = nullptr;
+  std::vector<TopLayerState> top_layers_;
+  std::vector<QWidget*> scrim_pool_;
+  size_t active_scrim_count_ = 0u;
+  bool has_open_modal_ = false;
   host::SceneTables tables_;
   canvas::CanvasTable canvas_;
   host::RetainedTree<Adapter> tree_;

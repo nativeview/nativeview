@@ -438,6 +438,9 @@ void NveGtkHost::Adapter::update_root(const host::NodeData& node) {
 
 void NveGtkHost::Adapter::destroy(uint32_t id, GtkNodeView*& v) {
   if (v == nullptr) return;
+  for (TopLayerRecord& r : host->top_layers_) {
+    if (r.view == v) r.view = nullptr;
+  }
   if (host->focused_node_id_ == v->id) host->focused_node_id_ = 0u;
   if (!v->dom_id.empty() || v->aria_relations_res != 0u) host->relations_dirty_ = true;
   host->css_dirty_ = host->css_rules_.erase(id) > 0u || host->css_dirty_;
@@ -506,6 +509,181 @@ void NveGtkHost::Adapter::set_children(const host::NodeGeometry&, GtkNodeView** 
   while (GtkWidget* extra = prev != nullptr ? gtk_widget_get_next_sibling(prev) : gtk_widget_get_first_child(container)) {
     gtk_fixed_remove(GTK_FIXED(container), extra);
   }
+}
+
+namespace {
+
+void on_scrim_draw(GtkDrawingArea*, cairo_t* cr, int width, int height, gpointer data) {
+  const auto* flags = static_cast<const bool*>(data);
+  if (flags == nullptr || !*flags || width <= 0 || height <= 0) return;
+  cairo_set_source_rgba(cr, 15.0 / 255.0, 23.0 / 255.0, 42.0 / 255.0, 0.55);
+  cairo_rectangle(cr, 0.0, 0.0, static_cast<double>(width), static_cast<double>(height));
+  cairo_fill(cr);
+}
+
+}  // namespace
+
+void NveGtkHost::Adapter::set_top_layers(std::span<const host::TopLayerEntry<GtkNodeView*>> entries) {
+  host->top_layers_.clear();
+  host->top_layers_.reserve(entries.size());
+  size_t scrim_idx = 0u;
+  bool has_modal = false;
+  GtkWidget* prev = nullptr;
+  const int vw = std::max(1, px(host->config_.width));
+  const int vh = std::max(1, px(host->config_.height));
+
+  for (const auto& entry : entries) {
+    GtkNodeView* v = entry.handle != nullptr ? *entry.handle : nullptr;
+    if (v == nullptr || v->widget == nullptr) continue;
+    has_modal = has_modal || entry.is_modal;
+    host->top_layers_.push_back(TopLayerRecord{
+        entry.node_id,
+        v,
+        entry.x,
+        entry.y,
+        entry.width,
+        entry.height,
+        entry.is_modal,
+        entry.has_backdrop_scrim,
+        entry.light_dismiss,
+        entry.layer,
+    });
+
+    if (entry.is_modal || entry.has_backdrop_scrim || entry.light_dismiss) {
+      if (scrim_idx == host->scrim_pool_.size()) {
+        auto slot = std::make_unique<ScrimSlot>();
+        slot->host = host;
+        slot->widget = gtk_drawing_area_new();
+        g_object_ref_sink(slot->widget);
+        gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(slot->widget), &on_scrim_draw, &slot->paint_scrim, nullptr);
+        slot->click = gtk_gesture_click_new();
+        gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(slot->click), GDK_BUTTON_PRIMARY);
+        g_signal_connect(
+            slot->click, "released",
+            gtk_detail::to_gcallback(+[](GtkGestureClick*, gint, gdouble, gdouble, gpointer data) {
+              auto* s = static_cast<ScrimSlot*>(data);
+              if (s != nullptr && s->host != nullptr && s->light_dismiss && s->overlay_node_id != 0u) {
+                (void)s->host->dispatch_custom(s->overlay_node_id, "close", NVE_EVENT_FLAG_NO_BUBBLE);
+              }
+            }),
+            slot.get());
+        gtk_widget_add_controller(slot->widget, GTK_EVENT_CONTROLLER(slot->click));
+        slot->scroll = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
+        gtk_event_controller_set_propagation_phase(slot->scroll, GTK_PHASE_CAPTURE);
+        g_signal_connect(
+            slot->scroll, "scroll",
+            gtk_detail::to_gcallback(+[](GtkEventControllerScroll*, gdouble, gdouble, gpointer data) -> gboolean {
+              const auto* s = static_cast<const ScrimSlot*>(data);
+              return (s != nullptr && s->blocks_scroll) ? TRUE : FALSE;
+            }),
+            slot.get());
+        gtk_widget_add_controller(slot->widget, slot->scroll);
+        host->scrim_pool_.push_back(std::move(slot));
+      }
+      ScrimSlot& slot = *host->scrim_pool_[scrim_idx++];
+      slot.overlay_node_id = entry.node_id;
+      const bool paint_changed = slot.paint_scrim != entry.has_backdrop_scrim;
+      slot.paint_scrim = entry.has_backdrop_scrim;
+      slot.light_dismiss = entry.light_dismiss;
+      slot.blocks_scroll = entry.is_modal || entry.has_backdrop_scrim;
+      gtk_widget_set_size_request(slot.widget, vw, vh);
+      gtk_drawing_area_set_content_width(GTK_DRAWING_AREA(slot.widget), vw);
+      gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(slot.widget), vh);
+      const bool moved_scrim = gtk_widget_get_parent(slot.widget) != host->top_layer_fixed_;
+      if (moved_scrim) gtk_internal::detach_from_parent(slot.widget);
+      if (moved_scrim || gtk_widget_get_prev_sibling(slot.widget) != prev) {
+        gtk_widget_insert_after(slot.widget, host->top_layer_fixed_, prev);
+      }
+      gtk_fixed_move(GTK_FIXED(host->top_layer_fixed_), slot.widget, 0.0, 0.0);
+      if (paint_changed) gtk_widget_queue_draw(slot.widget);
+      prev = slot.widget;
+    }
+
+    const bool moved_ov = gtk_widget_get_parent(v->widget) != host->top_layer_fixed_;
+    if (moved_ov) {
+      host->mark_scroll_extents(gtk_widget_get_parent(v->widget));
+      gtk_internal::detach_from_parent(v->widget);
+    }
+    if (moved_ov || gtk_widget_get_prev_sibling(v->widget) != prev) {
+      gtk_widget_insert_after(v->widget, host->top_layer_fixed_, prev);
+    }
+    gtk_widget_set_size_request(v->widget, px(entry.width) > 0 ? px(entry.width) : -1,
+                                px(entry.height) > 0 ? px(entry.height) : -1);
+    gtk_fixed_move(GTK_FIXED(host->top_layer_fixed_), v->widget, static_cast<double>(entry.x),
+                   static_cast<double>(entry.y));
+    prev = v->widget;
+  }
+
+  host->active_scrim_count_ = scrim_idx;
+  for (size_t i = scrim_idx; i < host->scrim_pool_.size(); ++i) {
+    host->scrim_pool_[i]->overlay_node_id = 0u;
+    host->scrim_pool_[i]->paint_scrim = false;
+    host->scrim_pool_[i]->light_dismiss = false;
+    host->scrim_pool_[i]->blocks_scroll = false;
+  }
+  while (GtkWidget* extra =
+             prev != nullptr ? gtk_widget_get_next_sibling(prev) : gtk_widget_get_first_child(host->top_layer_fixed_)) {
+    gtk_fixed_remove(GTK_FIXED(host->top_layer_fixed_), extra);
+  }
+  gtk_widget_set_visible(host->top_layer_fixed_, !host->top_layers_.empty() ? TRUE : FALSE);
+  host->has_open_modal_ = has_modal;
+  gtk_widget_set_sensitive(host->viewport_widget_, has_modal ? FALSE : TRUE);
+  if (has_modal && host->focused_node_id_ != 0u) {
+    GtkWidget* fw = host->widget_for_node_id(host->focused_node_id_);
+    if (fw == nullptr || !gtk_widget_is_ancestor(fw, host->top_layer_fixed_)) {
+      host->pending_blur_id_ = std::exchange(host->focused_node_id_, 0u);
+    }
+  }
+}
+
+void NveGtkHost::clear_top_layer_scrims() {
+  for (auto& slot : scrim_pool_) {
+    if (!slot || slot->widget == nullptr) continue;
+    gtk_drawing_area_set_draw_func(GTK_DRAWING_AREA(slot->widget), nullptr, nullptr, nullptr);
+    if (slot->click != nullptr) {
+      g_signal_handlers_disconnect_by_data(slot->click, slot.get());
+      gtk_widget_remove_controller(slot->widget, GTK_EVENT_CONTROLLER(slot->click));
+      slot->click = nullptr;
+    }
+    if (slot->scroll != nullptr) {
+      g_signal_handlers_disconnect_by_data(slot->scroll, slot.get());
+      gtk_widget_remove_controller(slot->widget, slot->scroll);
+      slot->scroll = nullptr;
+    }
+    gtk_internal::detach_from_parent(slot->widget);
+    g_object_unref(slot->widget);
+    slot->widget = nullptr;
+  }
+  scrim_pool_.clear();
+  active_scrim_count_ = 0u;
+  has_open_modal_ = false;
+}
+
+void NveGtkHost::resize_active_scrims() {
+  const int vw = std::max(1, px(config_.width));
+  const int vh = std::max(1, px(config_.height));
+  for (size_t i = 0u; i < active_scrim_count_ && i < scrim_pool_.size(); ++i) {
+    GtkWidget* w = scrim_pool_[i]->widget;
+    if (w == nullptr) continue;
+    gtk_widget_set_size_request(w, vw, vh);
+    gtk_drawing_area_set_content_width(GTK_DRAWING_AREA(w), vw);
+    gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(w), vh);
+  }
+}
+
+bool NveGtkHost::simulate_scrim_click(size_t index) {
+  if (index >= active_scrim_count_ || index >= scrim_pool_.size()) return false;
+  ScrimSlot& slot = *scrim_pool_[index];
+  if (!slot.light_dismiss || slot.overlay_node_id == 0u) return false;
+  (void)dispatch_custom(slot.overlay_node_id, "close", NVE_EVENT_FLAG_NO_BUBBLE);
+  return true;
+}
+
+uint32_t NveGtkHost::topmost_dismissible_overlay() const noexcept {
+  for (auto it = top_layers_.rbegin(); it != top_layers_.rend(); ++it) {
+    if (it->is_modal || it->light_dismiss) return it->node_id;
+  }
+  return 0u;
 }
 
 // --- Per-kind bindings -------------------------------------------------------------------------
@@ -608,7 +786,7 @@ void NveGtkHost::apply_geometry(GtkNodeView& v, const host::NodeGeometry& node) 
   gtk_widget_set_size_request(w, px(node.rect.width) > 0 ? px(node.rect.width) : -1,
                               px(node.rect.height) > 0 ? px(node.rect.height) : -1);
   GtkWidget* parent = gtk_widget_get_parent(w);
-  if (parent != nullptr && GTK_IS_FIXED(parent)) {
+  if (parent != nullptr && GTK_IS_FIXED(parent) && parent != top_layer_fixed_) {
     gtk_fixed_move(GTK_FIXED(parent), w, static_cast<double>(node.local.x), static_cast<double>(node.local.y));
   }
   mark_scroll_extents(parent);

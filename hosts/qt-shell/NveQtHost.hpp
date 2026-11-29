@@ -98,6 +98,7 @@ class QtHost {
   bool dispatch(const NveEvent& ev);
   bool dispatch(NveEventBatch batch);
   bool simulate_press(uint32_t node_id, float x = 0.0f, float y = 0.0f);
+  bool dispatch_custom(uint32_t node_id, std::string_view name, uint32_t flags = NVE_EVENT_FLAG_NO_BUBBLE);
   bool dispatch_text_change(uint32_t node_id, std::string_view text);
   bool dispatch_composition(uint32_t node_id, NveTextInputEvent kind, std::string_view text);
   bool dispatch_submit(uint32_t node_id, std::string_view text);

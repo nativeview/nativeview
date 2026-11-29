@@ -132,9 +132,16 @@ class RootSG final : public QSGNode {
     background->setColor(Qt::transparent);
     appendChildNode(background);
     appendChildNode(container);
+    appendChildNode(top_layer_container);
+  }
+  ~RootSG() override {
+    while (QSGNode* c = top_layer_container->firstChild()) top_layer_container->removeChildNode(c);
   }
   QSGSimpleRectNode* background = new QSGSimpleRectNode();
-  QSGTransformNode* container = new QSGTransformNode();  // records state (see the file comment)
+  QSGTransformNode* container = new QSGTransformNode();            // records state (see the file comment)
+  QSGTransformNode* top_layer_container = new QSGTransformNode();  // unclipped top-layer scrims & overlays
+  std::vector<std::unique_ptr<QSGSimpleRectNode>> scrim_nodes;
+  QSizeF last_item_size;
   /// Owns every wrapper, attached or not (a deleted wrapper detaches itself and its children).
   std::unordered_map<uint32_t, std::unique_ptr<NodeSG>> index;
 };
@@ -228,7 +235,8 @@ NodeSG& ensure(RootSG& root, QuickNodeView& v, SceneGraphStats& stats) {
 bool update_node(RootSG& root, QuickNodeView& v, QQuickWindow& window, SceneGraphStats& stats) {
   NodeSG& sg = ensure(root, v, stats);
   QMatrix4x4 m;
-  m.translate(static_cast<float>(v.local.x()), static_cast<float>(v.local.y()));
+  const QPointF pos = v.top_layer ? v.top_layer_pos : v.local.topLeft();
+  m.translate(static_cast<float>(pos.x()), static_cast<float>(pos.y()));
   if (sg.matrix() != m) sg.setMatrix(m);
   const qreal opacity = v.visible ? v.opacity : 0.0;
   if (sg.opacity->opacity() != opacity) sg.opacity->setOpacity(opacity);
@@ -263,7 +271,10 @@ QSGNode* sync_scene_graph(QSGNode* old_root, NveQtQuickItem::Impl& impl, QQuickW
     impl.reset_scene_graph();
   }
   SceneGraphStats& stats = impl.stats_;
-  if (impl.sg_dirty_.empty() && impl.sg_dead_.empty()) return root;
+  const QSizeF item_size(impl.config().width, impl.config().height);
+  const bool need_top_layer =
+      impl.top_layers_dirty_ || (!impl.top_layers_.empty() && root->last_item_size != item_size);
+  if (impl.sg_dirty_.empty() && impl.sg_dead_.empty() && !need_top_layer) return root;
   ++stats.syncCount;
 
   // 1. Wrappers of destroyed records (deleting one detaches it and its children, which may be
@@ -293,6 +304,35 @@ QSGNode* sync_scene_graph(QSGNode* old_root, NveQtQuickItem::Impl& impl, QQuickW
     if (!v->children_dirty) continue;
     QSGNode* container = v == &impl.root_ ? root->container : v->sg->scroll;
     relink(*root, container, *v, window, stats, stale);
+  }
+  if (need_top_layer) {
+    while (QSGNode* c = root->top_layer_container->firstChild()) root->top_layer_container->removeChildNode(c);
+    size_t scrim_idx = 0u;
+    const QColor scrim_color(15, 23, 42, 140);  // rgba(15, 23, 42, 0.55)
+    for (const auto& ov : impl.top_layers_) {
+      if (ov.view == nullptr) continue;
+      if (ov.has_backdrop_scrim) {
+        if (scrim_idx == root->scrim_nodes.size()) {
+          auto s = std::make_unique<QSGSimpleRectNode>();
+          s->setFlag(QSGNode::OwnedByParent, false);
+          root->scrim_nodes.push_back(std::move(s));
+        }
+        QSGSimpleRectNode* scrim = root->scrim_nodes[scrim_idx++].get();
+        scrim->setRect(QRectF(QPointF(), item));
+        scrim->setColor(scrim_color);
+        root->top_layer_container->appendChildNode(scrim);
+      }
+      if (ov.view->sg == nullptr && !update_node(*root, *ov.view, window, stats)) stale.push_back(ov.view);
+      if (ov.view->sg != nullptr) {
+        QMatrix4x4 m;
+        m.translate(ov.x, ov.y);
+        if (ov.view->sg->matrix() != m) ov.view->sg->setMatrix(m);
+        if (QSGNode* old = ov.view->sg->parent(); old != nullptr) old->removeChildNode(ov.view->sg);
+        root->top_layer_container->appendChildNode(ov.view->sg);
+      }
+    }
+    root->last_item_size = item;
+    impl.top_layers_dirty_ = false;
   }
   stats.retainedNodes = static_cast<uint32_t>(root->index.size());
   if (!stale.empty()) impl.defer_upload(stale);

@@ -167,6 +167,7 @@ class NveGtkHost {
 
   // --- Input --------------------------------------------------------------------------------
   bool simulate_press(uint32_t node_id, float x = 0.0f, float y = 0.0f);
+  bool dispatch_custom(uint32_t node_id, std::string_view name, uint32_t flags = NVE_EVENT_FLAG_NO_BUBBLE);
   bool dispatch_text_change(uint32_t node_id, std::string_view text);
   bool dispatch_composition(uint32_t node_id, NveTextInputEvent kind, std::string_view text);
   bool dispatch_key(uint32_t node_id, NveInteractionEvent kind, std::string_view key, std::string_view code = {},
@@ -215,7 +216,12 @@ class NveGtkHost {
   [[nodiscard]] uint64_t live_announcement_count() const noexcept { return live_announcement_count_; }
   [[nodiscard]] const std::string& last_live_announcement() const noexcept { return last_live_announcement_; }
   [[nodiscard]] GtkWidget* root_widget() const noexcept { return root_widget_; }
-  [[nodiscard]] GtkWidget* host_widget() const noexcept { return viewport_widget_; }
+  [[nodiscard]] GtkWidget* host_widget() const noexcept { return overlay_wrapper_; }
+  [[nodiscard]] GtkWidget* viewport_widget() const noexcept { return viewport_widget_; }
+  [[nodiscard]] GtkWidget* overlay_layer_widget() const noexcept { return top_layer_fixed_; }
+  [[nodiscard]] bool has_open_modal_overlay() const noexcept { return has_open_modal_; }
+  [[nodiscard]] size_t top_layer_count() const noexcept { return top_layers_.size(); }
+  bool simulate_scrim_click(size_t index = 0u);
   [[nodiscard]] size_t view_count() const noexcept { return tree_.size(); }
   [[nodiscard]] uint32_t surface_id() const noexcept { return config_.surface_id; }
   [[nodiscard]] uint32_t host_instance_id() const noexcept { return host_instance_id_; }
@@ -242,6 +248,7 @@ class NveGtkHost {
     void update_root(const host::NodeData& node);
     void destroy(uint32_t id, Handle& view);
     void set_children(const host::NodeGeometry& parent, Handle* parent_view, std::span<Handle* const> kids);
+    void set_top_layers(std::span<const host::TopLayerEntry<Handle>> entries);
     /// Canvas draw list: a republish under the same id re-runs `update`.
     uint32_t module_resource(const host::NodeData& node) const { return host->canvas_.at(node.index).draw_list; }
   };
@@ -255,6 +262,30 @@ class NveGtkHost {
     gulong width_handler = 0u;
     gulong height_handler = 0u;
     gulong destroy_handler = 0u;
+  };
+
+  struct TopLayerRecord {
+    uint32_t node_id = 0u;
+    GtkNodeView* view = nullptr;
+    float x = 0.0f;
+    float y = 0.0f;
+    float width = 0.0f;
+    float height = 0.0f;
+    bool is_modal = false;
+    bool has_backdrop_scrim = false;
+    bool light_dismiss = false;
+    uint8_t layer = 0u;
+  };
+
+  struct ScrimSlot {
+    NveGtkHost* host = nullptr;
+    GtkWidget* widget = nullptr;
+    GtkGesture* click = nullptr;
+    GtkEventController* scroll = nullptr;
+    uint32_t overlay_node_id = 0u;
+    bool paint_scrim = false;
+    bool light_dismiss = false;
+    bool blocks_scroll = false;
   };
 
   bool dispatch(const NveEvent& ev);
@@ -287,6 +318,9 @@ class NveGtkHost {
   void flush_pending_preedit_end(uint32_t node_id);
   [[nodiscard]] bool step_tab_focus(bool reverse);
   [[nodiscard]] uint32_t find_key_target(uint32_t start_id, NveInteractionEvent kind) const noexcept;
+  [[nodiscard]] uint32_t topmost_dismissible_overlay() const noexcept;
+  void clear_top_layer_scrims();
+  void resize_active_scrims();
   void set_css_rule(uint32_t node_id, std::string rule);
   void flush_css();
   void detach_window_resize();
@@ -341,8 +375,14 @@ class NveGtkHost {
   uint64_t reconcile_update_count_ = 0u;
   uint64_t reconcile_move_count_ = 0u;
 
+  GtkWidget* overlay_wrapper_ = nullptr;
   GtkWidget* viewport_widget_ = nullptr;
+  GtkWidget* top_layer_fixed_ = nullptr;
   GtkWidget* root_widget_ = nullptr;
+  std::vector<TopLayerRecord> top_layers_;
+  std::vector<std::unique_ptr<ScrimSlot>> scrim_pool_;
+  size_t active_scrim_count_ = 0u;
+  bool has_open_modal_ = false;
   GtkEventController* key_controller_ = nullptr;
   /// Reused by every `measure_text` (created on first use from `root_widget_`'s Pango context).
   mutable PangoLayout* measure_layout_ = nullptr;

@@ -108,6 +108,7 @@ void NveQtQuickItem::Impl::reset_scene_graph() {
     queue_sg(sg_dirty_, v);
   };
   requeue(root_);
+  top_layers_dirty_ = true;
   // Every record, also those detached right now (their wrappers belonged to the dropped tree).
   tree_.for_each_view([&](QuickNodeView*& v) {
     if (v != nullptr) requeue(*v);
@@ -122,6 +123,10 @@ void NveQtQuickItem::Impl::bump_paint(QuickNodeView& v) {
 QPointF NveQtQuickItem::Impl::origin_of(const QuickNodeView& v) const {
   QPointF origin;
   for (const QuickNodeView* n = &v; n != nullptr && n != &root_; n = n->parent) {
+    if (n->top_layer) {
+      origin += n->top_layer_pos;
+      break;
+    }
     origin += n->local.topLeft();
     if (n->parent != nullptr) origin -= n->parent->scroll;
   }
@@ -132,6 +137,8 @@ void NveQtQuickItem::Impl::clear_views() {
   tree_.clear(adapter_);
   root_.children.clear();
   root_.children_dirty = true;
+  top_layers_.clear();
+  top_layers_dirty_ = true;
   scrollers_.clear();
   focused_ = pressed_ = 0u;
   hovered_.clear();
@@ -223,6 +230,12 @@ void NveQtQuickItem::Impl::Adapter::update_root(const host::NodeData& node) {
 
 void NveQtQuickItem::Impl::Adapter::destroy(uint32_t id, QuickNodeView*& v) {
   if (v == nullptr) return;
+  for (TopLayerState& tl : host->top_layers_) {
+    if (tl.view == v) {
+      tl.view = nullptr;
+      host->top_layers_dirty_ = true;
+    }
+  }
   host->a11y_node_destroyed(id);
   host->scrollers_.erase(v);
   if (v->sg_dirty_slot >= 0) host->sg_dirty_[static_cast<size_t>(v->sg_dirty_slot)] = nullptr;
@@ -266,6 +279,63 @@ void NveQtQuickItem::Impl::Adapter::set_children(const host::NodeGeometry&, Quic
   }
   parent.children_dirty = true;
   host->mark_dirty(parent);
+}
+
+void NveQtQuickItem::Impl::Adapter::set_top_layers(std::span<const host::TopLayerEntry<QuickNodeView*>> entries) {
+  for (const TopLayerState& prev : host->top_layers_) {
+    if (prev.view != nullptr) prev.view->top_layer = false;
+  }
+  std::vector<TopLayerState> next;
+  next.reserve(entries.size());
+  bool has_modal = false;
+  for (const auto& e : entries) {
+    QuickNodeView* v = e.handle != nullptr ? *e.handle : nullptr;
+    if (v == nullptr) continue;
+    v->top_layer = true;
+    const QPointF pos(e.x, e.y);
+    if (v->top_layer_pos != pos) {
+      v->top_layer_pos = pos;
+      host->mark_dirty(*v);
+    }
+    has_modal = has_modal || e.is_modal;
+    next.push_back(TopLayerState{
+        e.node_id,
+        v,
+        e.x,
+        e.y,
+        e.width,
+        e.height,
+        e.is_modal,
+        e.has_backdrop_scrim,
+        e.light_dismiss,
+        e.layer,
+    });
+  }
+  bool changed = next.size() != host->top_layers_.size();
+  for (size_t i = 0u; !changed && i < next.size(); ++i) {
+    const auto& a = next[i];
+    const auto& b = host->top_layers_[i];
+    changed = a.node_id != b.node_id || a.view != b.view || a.x != b.x || a.y != b.y || a.width != b.width ||
+              a.height != b.height || a.is_modal != b.is_modal || a.has_backdrop_scrim != b.has_backdrop_scrim ||
+              a.light_dismiss != b.light_dismiss || a.layer != b.layer;
+  }
+  host->top_layers_ = std::move(next);
+  if (changed) {
+    host->top_layers_dirty_ = true;
+    host->scene_changed_ = true;
+    if (!host->tearing_down_) host->schedule_frame();
+  }
+  if (has_modal && host->focused_ != 0u) {
+    const QuickNodeView* cur = host->find(host->focused_);
+    bool in_overlay = false;
+    for (; cur != nullptr && cur != &host->root_; cur = cur->parent) {
+      if (cur->top_layer) {
+        in_overlay = true;
+        break;
+      }
+    }
+    if (!in_overlay) host->focused_ = 0u;
+  }
 }
 
 void NveQtQuickItem::Impl::move_record(QuickNodeView& v, const host::NodeGeometry& node) {
@@ -373,6 +443,8 @@ void NveQtQuickItem::Impl::on_frame0_booted() {
   focused_ = 0u;
   pressed_ = 0u;
   hovered_.clear();
+  top_layers_.clear();
+  top_layers_dirty_ = true;
   root_.synced = false;
 }
 

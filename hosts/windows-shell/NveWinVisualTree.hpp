@@ -148,6 +148,7 @@ struct WinNodeVisual {
   uint32_t layout_events = 0u;  // `NVE_LAYOUT_EVENT_SET_*` bits
   bool modal = false;           // `nve.accessibility.modal` (scopes Tab traversal)
   bool display_none = false;    // `Display::None` or closed `Overlay` (`!OverlayFlags::OPEN`)
+  bool is_top_layer = false;    // open top-layer overlay root (hoisted out of DOM parent)
   std::string href;
   std::vector<uint32_t> children;     // packed `NodeId`s, scene order
   std::vector<uint32_t> paint_order;  // `children` stable-sorted by `z_index`
@@ -216,6 +217,18 @@ struct ShadowPass {
 };
 [[nodiscard]] std::vector<ShadowPass> outer_shadow_passes(const host::BoxShadow& s, const Rect& box, float radius);
 
+/// One open ABI v9 top-layer overlay item in surface DIPs (bottom -> top).
+struct TopLayerItem {
+  uint32_t node_id = 0u;
+  Rect rect;
+  bool is_modal = false;
+  bool has_backdrop_scrim = false;
+  bool light_dismiss = false;
+  uint8_t layer = 0u;
+
+  friend bool operator==(const TopLayerItem&, const TopLayerItem&) noexcept = default;
+};
+
 class NveWinVisualTree {
  public:
   /// Mirrors `scene` (resources are copied while its guard is held). Returns views created or updated.
@@ -229,6 +242,13 @@ class NveWinVisualTree {
   [[nodiscard]] uint32_t root_background() const noexcept { return root_background_; }
   [[nodiscard]] const Rect& root_rect() const noexcept { return root_rect_; }
   [[nodiscard]] std::span<const uint32_t> root_children() const noexcept { return root_children_; }
+  /// Open top-layer overlays in paint order (bottom -> top).
+  [[nodiscard]] std::span<const TopLayerItem> top_layers() const noexcept { return top_layers_; }
+  [[nodiscard]] const TopLayerItem* find_top_layer(uint32_t id) const noexcept;
+  /// Parent inside the same portal layer (`nullptr` at root or open top-layer overlay roots).
+  [[nodiscard]] const WinNodeVisual* parent_in_layer(const WinNodeVisual* node) const noexcept {
+    return (node == nullptr || node->is_top_layer) ? nullptr : find(node->parent);
+  }
   /// Live `TextInput` nodes (any order).
   [[nodiscard]] std::span<const uint32_t> text_inputs() const noexcept { return text_inputs_; }
   /// Bumped on every visible change (views, scroll offsets); hosts repaint when it moves.
@@ -248,14 +268,32 @@ class NveWinVisualTree {
     walk_children(PaintFrame{root_rect_, {}, false, true, 1.0f}, 0.0f, 0.0f, false, root_paint_order_, visitor, 0u);
   }
 
+  /// Visits one open top-layer overlay subtree unclipped at its viewport rect `ov.rect`.
+  template <class Visitor>
+  void walk_overlay(const TopLayerItem& ov, Visitor&& visitor) const {
+    const WinNodeVisual* k = find(ov.node_id);
+    if (k == nullptr || k->display_none) return;
+    PaintFrame f;
+    f.rect = ov.rect;
+    f.clipped = false;
+    f.visible = k->visual.visibility != NVE_VISIBILITY_HIDDEN;
+    f.opacity = k->visual.opacity;
+    if (f.opacity <= 0.0f) return;
+    auto state = visitor.enter(*k, f);
+    if (static_cast<bool>(state)) {
+      walk_children(f, k->scroll_x, k->scroll_y, k->clips(), k->paint_order, visitor, 1u);
+    }
+    visitor.leave(*k, f, state);
+  }
+
   /// Paint frame of node `id` (`nullopt` when unknown).
   [[nodiscard]] std::optional<PaintFrame> frame_of(uint32_t id) const;
   /// Topmost painted node containing `(x, y)`.
   [[nodiscard]] const WinNodeVisual* hit_test(float x, float y) const;
-  /// Nearest ancestor-or-self of `node` matching `pred` (`nullptr` when none).
+  /// Nearest ancestor-or-self of `node` within its portal layer matching `pred` (`nullptr` when none).
   template <class Pred>
   [[nodiscard]] const WinNodeVisual* nearest(const WinNodeVisual* node, Pred&& pred) const {
-    for (uint32_t hops = 0u; node != nullptr && hops < kMaxDepth; ++hops, node = find(node->parent)) {
+    for (uint32_t hops = 0u; node != nullptr && hops < kMaxDepth; ++hops, node = parent_in_layer(node)) {
       if (pred(*node)) return node;
     }
     return nullptr;
@@ -277,6 +315,7 @@ class NveWinVisualTree {
     void update_root(const host::NodeData& node);
     void destroy(uint32_t id, Handle& view);
     void set_children(const host::NodeGeometry& parent, Handle* parent_view, std::span<Handle* const> kids);
+    void set_top_layers(std::span<const host::TopLayerEntry<Handle>> entries);
     /// Canvas draw list: a republish under the same id re-runs `update`.
     uint32_t module_resource(const host::NodeData& node) const { return tree->canvas_.at(node.index).draw_list; }
   };
@@ -326,6 +365,7 @@ class NveWinVisualTree {
   Rect root_rect_;
   std::vector<uint32_t> root_children_;
   std::vector<uint32_t> root_paint_order_;
+  std::vector<TopLayerItem> top_layers_;
   std::vector<uint32_t> text_inputs_;
   std::vector<uint32_t> scrolled_;  // nodes with a non-zero published offset
   std::vector<uint32_t> touched_;   // views whose bounds must be recomputed (damage), unique per pass
