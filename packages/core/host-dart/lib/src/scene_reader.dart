@@ -10,23 +10,15 @@ library;
 
 import 'dart:typed_data';
 
-import 'generated/nve_abi_const.generated.dart'
-    show
-        nveOverlayFlagBackdropScrim,
-        nveOverlayFlagCloseOnEscape,
-        nveOverlayFlagLightDismiss,
-        nveOverlayFlagMask,
-        nveOverlayFlagModal,
-        nveOverlayItemSize,
-        nveOverlayLayerMax,
-        nveTopLayerStateHidden,
-        nveTopLayerStateHoisted,
-        nveTopLayerStateNone;
+import 'command_slab.dart';
 import 'key64.dart';
+import 'overlay_slab.dart';
 import 'paragraph_slabs.dart';
 import 'table_reader.dart';
 import 'utf8.dart';
 
+export 'command_slab.dart';
+export 'overlay_slab.dart';
 export 'paragraph_slabs.dart';
 
 enum SceneErrorKind {
@@ -64,65 +56,6 @@ const int paragraphSpanWords = 8;
 
 /// `u32` words per `NveTextRun` (48 bytes).
 const int textRunWords = 12;
-
-/// `u32` words per `NveTableCommand` (24 bytes).
-const int tableCommandWords = 6;
-
-/// `u32` words per `NveOverlayItem`.
-const int overlayItemWords = nveOverlayItemSize ~/ 4;
-
-/// Decoded `NveOverlayItem` descriptor in viewport coordinates.
-final class OverlayItem {
-  const OverlayItem({
-    required this.nodeId,
-    required this.x,
-    required this.y,
-    required this.width,
-    required this.height,
-    required this.flags,
-    required this.layer,
-    required this.backdropColor,
-    required this.anchorNodeId,
-  });
-
-  final int nodeId;
-  final double x;
-  final double y;
-  final double width;
-  final double height;
-  final int flags;
-  final int layer;
-
-  /// Scrim color, RGBA8888 `r | g<<8 | b<<16 | a<<24`.
-  final int backdropColor;
-
-  /// Live `NodeId` of the resolved anchor, `0` when unanchored.
-  final int anchorNodeId;
-
-  bool get isModal => (flags & nveOverlayFlagModal) != 0;
-  bool get hasBackdropScrim => (flags & nveOverlayFlagBackdropScrim) != 0;
-  bool get lightDismiss => (flags & nveOverlayFlagLightDismiss) != 0;
-
-  /// Hosts forward `Escape` / Back as a `KeyDown`; the runtime closes the topmost escapable overlay.
-  bool get closeOnEscape => (flags & nveOverlayFlagCloseOnEscape) != 0;
-}
-
-/// Decoded `NveTableCommand` descriptor.
-final class TableCommand {
-  const TableCommand({
-    required this.tableKey,
-    required this.node,
-    required this.op,
-    required this.payloadOff,
-    required this.payloadLen,
-  });
-
-  final Key64 tableKey;
-  final int node;
-  final int op;
-  final int payloadOff;
-  final int payloadLen;
-}
 
 /// Sentinel in `node_to_paragraph` meaning the node is not a paragraph root.
 const int paragraphNone = 0xFFFFFFFF;
@@ -183,10 +116,6 @@ final class SceneReader {
         _paragraphs = paragraphs ?? Uint32List(0),
         _paragraphRuns = paragraphRuns ?? Uint32List(0),
         _paragraphText = paragraphText ?? Uint8List(0),
-        _commands = commands ?? Uint32List(0),
-        _commandBytes = commandBytes ?? Uint8List(0),
-        _overlays = overlays ?? Uint32List(0),
-        _topLayerStates = topLayerStates,
         dirtyIndices = dirtyIndices,
         removedIds = removedIds,
         tables = List<TableReader>.unmodifiable(tables),
@@ -297,64 +226,15 @@ final class SceneReader {
             SceneErrorKind.missingSlab, 'dirty resource ids not strictly ascending at ${this.dirtyResources[i]}');
       }
     }
-    if (_commands.length % tableCommandWords != 0) {
-      throw SceneException(
-          SceneErrorKind.missingSlab, 'commands has ${_commands.length} words, not a multiple of $tableCommandWords');
-    }
-    final cmdCount = commandCount;
-    for (var i = 0; i < cmdCount; i++) {
-      final b = i * tableCommandWords;
-      final off = _commands[b + 4];
-      final len = _commands[b + 5];
-      if (off > _commandBytes.length || len > _commandBytes.length - off) {
-        throw SceneException(
-            SceneErrorKind.invalidCommand, 'command $i payload [$off, +$len) outside ${_commandBytes.length}');
-      }
-    }
-    if (_overlays.length % overlayItemWords != 0) {
-      throw SceneException(
-          SceneErrorKind.missingSlab, 'overlays has ${_overlays.length} words, not a multiple of $overlayItemWords');
-    }
-    _overlaysF = Float32List.sublistView(_overlays);
-    if (_topLayerStates.length < nodeCapacity) {
-      throw SceneException(
-          SceneErrorKind.missingSlab, 'topLayerStates has ${_topLayerStates.length} bytes < nodeCapacity $nodeCapacity');
-    }
-    for (var i = 0; i < nodeCapacity; i++) {
-      if (_topLayerStates[i] > nveTopLayerStateHidden) {
-        throw SceneException(SceneErrorKind.invalidTopLayerState, 'topLayerStates[$i] = ${_topLayerStates[i]}');
-      }
-    }
-    final ovCount = overlayCount;
-    for (var i = 0; i < ovCount; i++) {
-      final b = i * overlayItemWords;
-      final nid = _overlays[b];
-      if (indexOf(nid) < 0) {
-        throw SceneException(SceneErrorKind.invalidOverlay, 'overlay $i node $nid not live or stale generation');
-      }
-      final anchor = _overlays[b + 7];
-      if (anchor != 0 && indexOf(anchor) < 0) {
-        throw SceneException(SceneErrorKind.invalidOverlay, 'overlay $i anchor $anchor not live or stale generation');
-      }
-      final ox = _overlaysF[b + 1];
-      final oy = _overlaysF[b + 2];
-      final ow = _overlaysF[b + 3];
-      final oh = _overlaysF[b + 4];
-      if (!ox.isFinite || !oy.isFinite || !ow.isFinite || !oh.isFinite || ow < 0 || oh < 0) {
-        throw SceneException(SceneErrorKind.invalidOverlay, 'overlay $i invalid rect');
-      }
-      final w5 = _overlays[b + 5];
-      final flags = w5 & 0xFFFF;
-      final layer = (w5 >>> 16) & 0xFF;
-      final pad = (w5 >>> 24) & 0xFF;
-      if (layer > nveOverlayLayerMax || pad != 0 || (flags & ~nveOverlayFlagMask) != 0) {
-        throw SceneException(SceneErrorKind.invalidOverlay, 'overlay $i invalid flags/layer/pad');
-      }
-      if (_topLayerStates[nid & nodeIndexMask] != nveTopLayerStateHoisted) {
-        throw SceneException(SceneErrorKind.invalidTopLayerState, 'overlay $i node $nid not hoisted');
-      }
-    }
+    this.commands = CommandSlab(commands ?? Uint32List(0), commandBytes ?? Uint8List(0));
+    this.overlays = OverlaySlab(this, overlays ?? Uint32List(0), topLayerStates);
   }
+
+  /// The frame's validated top-layer overlays, `top_layer_states`, and shared overlay policy.
+  late final OverlaySlab overlays;
+
+  /// The frame's validated per-node table commands.
+  late final CommandSlab commands;
 
   /// Exact 64-bit frame counter.
   final Key64 frameId;
@@ -392,85 +272,12 @@ final class SceneReader {
   final Uint32List _paragraphRuns;
   late final Float32List _paragraphRunsF;
   final Uint8List _paragraphText;
-  final Uint32List _commands;
-  final Uint8List _commandBytes;
-  final Uint32List _overlays;
-  late final Float32List _overlaysF;
-  final Uint8List _topLayerStates;
   final List<TableReader?> _bySlot;
 
   Uint8List get textSlab => _text;
   int get paragraphCount => _paragraphs.length ~/ paragraphSpanWords;
   int get paragraphRunCount => _paragraphRuns.length ~/ textRunWords;
   Uint8List get paragraphTextSlab => _paragraphText;
-  int get commandCount => _commands.length ~/ tableCommandWords;
-  Uint8List get commandBytesSlab => _commandBytes;
-  int get overlayCount => _overlays.length ~/ overlayItemWords;
-
-  OverlayItem overlayAt(int index) {
-    if (index < 0 || index >= overlayCount) {
-      throw RangeError('overlay $index outside $overlayCount');
-    }
-    final b = index * overlayItemWords;
-    final w5 = _overlays[b + 5];
-    return OverlayItem(
-      nodeId: _overlays[b],
-      x: _overlaysF[b + 1],
-      y: _overlaysF[b + 2],
-      width: _overlaysF[b + 3],
-      height: _overlaysF[b + 4],
-      flags: w5 & 0xFFFF,
-      layer: (w5 >>> 16) & 0xFF,
-      backdropColor: _overlays[b + 6],
-      anchorNodeId: _overlays[b + 7],
-    );
-  }
-
-  /// O(1) `NVE_TOP_LAYER_STATE_*` of packed [nodeId]: `HOISTED` for an open top-layer root,
-  /// `HIDDEN` for a closed overlay root (keep its subtree alive but hidden), `NONE` otherwise and
-  /// for stale or out-of-range ids. Hosts never walk ancestors.
-  int topLayerState(int nodeId) {
-    final index = nodeId & nodeIndexMask;
-    if (index >= nodeCapacity || generation(index) != (nodeId >>> 24) & 0xFF) {
-      return nveTopLayerStateNone;
-    }
-    return _topLayerStates[index];
-  }
-
-  OverlayItem? findOverlay(int nodeId) {
-    final n = overlayCount;
-    for (var i = 0; i < n; i++) {
-      if (_overlays[i * overlayItemWords] == nodeId) {
-        return overlayAt(i);
-      }
-    }
-    return null;
-  }
-
-  TableCommand commandAt(int index) {
-    if (index < 0 || index >= commandCount) {
-      throw RangeError('command $index outside $commandCount');
-    }
-    final b = index * tableCommandWords;
-    return TableCommand(
-      tableKey: Key64(_commands[b], _commands[b + 1]),
-      node: _commands[b + 2],
-      op: _commands[b + 3],
-      payloadOff: _commands[b + 4],
-      payloadLen: _commands[b + 5],
-    );
-  }
-
-  Uint8List commandPayload(int index) {
-    if (index < 0 || index >= commandCount) {
-      throw RangeError('command $index outside $commandCount');
-    }
-    final b = index * tableCommandWords;
-    final off = _commands[b + 4];
-    final len = _commands[b + 5];
-    return Uint8List.sublistView(_commandBytes, off, off + len);
-  }
-
   // ---- node rows -----------------------------------------------------------------------------
 
   int _packed(int index) => _rows[index * nodeRowWords + _packedWord];

@@ -15,31 +15,23 @@ import {
   NVE_NODE_ROW_FLAG_INLINE,
   NVE_NODE_ROW_FLAG_LIVE,
   NVE_NODE_ROW_LAYOUT,
-  NVE_OVERLAY_FLAG_BACKDROP_SCRIM,
-  NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE,
-  NVE_OVERLAY_FLAG_LIGHT_DISMISS,
-  NVE_OVERLAY_FLAG_MASK,
-  NVE_OVERLAY_FLAG_MODAL,
-  NVE_OVERLAY_ITEM_LAYOUT,
   NVE_OVERLAY_ITEM_SIZE,
-  NVE_OVERLAY_LAYER_MAX,
   NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
   NVE_PARAGRAPH_NONE,
   NVE_PARAGRAPH_SPAN_LAYOUT,
   NVE_PARAGRAPH_SPAN_SIZE,
   NVE_ROW_INDEX_PAGE_LEN,
   NVE_SCROLL_OFFSET_LAYOUT,
-  NVE_TABLE_COMMAND_LAYOUT,
   NVE_TABLE_COMMAND_SIZE,
   NVE_TEXT_RUN_LAYOUT,
   NVE_TEXT_RUN_SIZE,
-  NVE_TOP_LAYER_STATE_HIDDEN,
-  NVE_TOP_LAYER_STATE_HOISTED,
-  NVE_TOP_LAYER_STATE_NONE,
 } from './generated/nve_abi.generated.ts';
+import { CommandSlab } from './command_slab.ts';
 import { Key64 } from './key64.ts';
+import { OverlaySlab } from './overlay_slab.ts';
 import { decodeParagraphRuns, decodeParagraphSpan } from './paragraph_slabs.ts';
 import type { ParagraphSpan, TextRun } from './paragraph_slabs.ts';
+import type { SceneLayout } from './scene_layout.ts';
 import { MAX_TABLE_WORDS, NO_VAL_WORD, NODE_INDEX_MASK, TableReader, isIntIn } from './table_reader.ts';
 import type { FieldSpec } from './table_reader.ts';
 import { UTF8_DECODER, isValidUtf8 } from './utf8.ts';
@@ -55,94 +47,6 @@ const RECT = NVE_LAYOUT_RECT_LAYOUT;
 const SCROLL = NVE_SCROLL_OFFSET_LAYOUT;
 const SPAN = NVE_PARAGRAPH_SPAN_LAYOUT;
 const RUN = NVE_TEXT_RUN_LAYOUT;
-const CMD = NVE_TABLE_COMMAND_LAYOUT;
-const OVL = NVE_OVERLAY_ITEM_LAYOUT;
-
-/** Byte offsets of `NveTableView` fields inside wasm32 linear memory (pointers are u32). */
-export interface TableViewLayout {
-  readonly stride: number;
-  readonly keyLo: number;
-  readonly keyHi: number;
-  readonly slot: number;
-  readonly words: number;
-  readonly rowCount: number;
-  readonly dirtyCount: number;
-  readonly rowIndexDirLen: number;
-  readonly rowIndexPageCount: number;
-  readonly rows: number;
-  readonly owners: number;
-  readonly dirtyRows: number;
-  readonly rowIndexDir: number;
-  readonly rowIndexPages: number;
-}
-
-/** Byte offsets of `NveSceneView` fields inside wasm32 linear memory. */
-export interface SceneLayout {
-  readonly schemaHash: number;
-  readonly frameId: number;
-  readonly nodeCapacity: number;
-  readonly dirtyCount: number;
-  readonly removedCount: number;
-  readonly textSlabLen: number;
-  readonly childrenSlabLen: number;
-  readonly tableCount: number;
-  readonly scrollCount: number;
-  readonly sceneEpoch: number;
-  readonly dirtyResourceCount: number;
-  readonly movedCount: number;
-  readonly paragraphCount: number;
-  readonly paragraphRunCount: number;
-  readonly paragraphTextLen: number;
-  readonly commandCount: number;
-  readonly commandBytesLen: number;
-  readonly overlayCount: number;
-  readonly rows: number;
-  readonly rects: number;
-  readonly textSlab: number;
-  readonly childrenSlab: number;
-  readonly dirtyIndices: number;
-  readonly removedIds: number;
-  readonly tables: number;
-  readonly scrollOffsets: number;
-  readonly dirtyResources: number;
-  readonly movedIndices: number;
-  readonly nodeToParagraph: number;
-  readonly paragraphs: number;
-  readonly paragraphRuns: number;
-  readonly paragraphText: number;
-  readonly commands: number;
-  readonly commandBytes: number;
-  readonly overlays: number;
-  readonly topLayerStates: number;
-  readonly tableView: TableViewLayout;
-}
-
-export interface OverlayItem {
-  readonly nodeId: number;
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-  readonly flags: number;
-  readonly layer: number;
-  readonly isModal: boolean;
-  readonly hasBackdropScrim: boolean;
-  readonly lightDismiss: boolean;
-  /** Hosts forward `Escape` / Back as a `KeyDown`; the runtime closes the topmost escapable overlay. */
-  readonly closeOnEscape: boolean;
-  /** Scrim color, RGBA8888 `r | g<<8 | b<<16 | a<<24` (unsigned). */
-  readonly backdropColor: number;
-  /** Live `NodeId` of the resolved anchor, `0` when unanchored. */
-  readonly anchorNodeId: number;
-}
-
-export interface TableCommand {
-  readonly tableKey: Key64;
-  readonly node: number;
-  readonly op: number;
-  readonly payloadOff: number;
-  readonly payloadLen: number;
-}
 
 export type SceneErrorKind =
   | 'schemaMismatch'
@@ -209,12 +113,13 @@ export class SceneReader {
   readonly scrollCount: number;
   readonly paragraphCount: number;
   readonly paragraphRunCount: number;
-  readonly commandCount: number;
-  readonly overlayCount: number;
   readonly tables: readonly TableReader[];
   readonly textSlab: Uint8Array;
   readonly paragraphTextSlab: Uint8Array;
-  readonly commandBytesSlab: Uint8Array;
+  /** Imperative per-node table commands. */
+  readonly commands: CommandSlab;
+  /** Open top-layer overlays, `top_layer_states`, and the shared host overlay policy. */
+  readonly overlays: OverlaySlab;
   private readonly rows: DataView;
   private readonly rects: DataView;
   private readonly children: DataView;
@@ -227,9 +132,6 @@ export class SceneReader {
   private readonly nodeToPara: DataView;
   private readonly paras: DataView;
   private readonly paraRuns: DataView;
-  private readonly cmds: DataView;
-  private readonly ovs: DataView;
-  private readonly topLayer: Uint8Array;
   private readonly bySlot: (TableReader | undefined)[];
 
   /** Wraps per-slab views; throws `SceneError` when the schema, a slab, a range, or a table is invalid. */
@@ -250,7 +152,6 @@ export class SceneReader {
     this.rects = s.rects;
     this.textSlab = s.textSlab;
     this.paragraphTextSlab = paraText;
-    this.commandBytesSlab = s.commandBytes ?? EMPTY_BYTES;
     this.children = s.childrenSlab;
     this.dirty = s.dirtyIndices;
     this.moved = s.movedIndices ?? EMPTY;
@@ -260,8 +161,6 @@ export class SceneReader {
     this.nodeToPara = s.nodeToParagraph ?? EMPTY;
     this.paras = s.paragraphs ?? EMPTY;
     this.paraRuns = s.paragraphRuns ?? EMPTY;
-    this.cmds = s.commands ?? EMPTY;
-    this.ovs = s.overlays ?? EMPTY;
     this.dirtyCount = recordCount(this.dirty, 4, 'dirtyIndices');
     this.movedCount = recordCount(this.moved, 4, 'movedIndices');
     this.removedCount = recordCount(this.removed, 4, 'removedIds');
@@ -269,16 +168,6 @@ export class SceneReader {
     this.scrollCount = recordCount(this.scroll, SCROLL.size, 'scrollOffsets');
     this.paragraphCount = recordCount(this.paras, NVE_PARAGRAPH_SPAN_SIZE, 'paragraphs');
     this.paragraphRunCount = recordCount(this.paraRuns, NVE_TEXT_RUN_SIZE, 'paragraphRuns');
-    this.commandCount = recordCount(this.cmds, NVE_TABLE_COMMAND_SIZE, 'commands');
-    this.overlayCount = recordCount(this.ovs, NVE_OVERLAY_ITEM_SIZE, 'overlays');
-    if (s.topLayerStates.length < cap) {
-      throw new SceneError('missingSlab', `topLayerStates ${s.topLayerStates.length} < nodeCapacity ${cap}`);
-    }
-    this.topLayer = s.topLayerStates.subarray(0, cap);
-    const badState = this.topLayer.findIndex((state) => state > NVE_TOP_LAYER_STATE_HIDDEN);
-    if (badState >= 0) {
-      throw new SceneError('invalidTopLayerState', `topLayerStates[${badState}] = ${this.topLayer[badState]}`);
-    }
     if (this.paragraphCount > 0 || this.nodeToPara.byteLength > 0) {
       requireRecords(this.nodeToPara, cap, 4, 'nodeToParagraph');
       for (let i = 0; i < cap; i++) {
@@ -345,42 +234,8 @@ export class SceneReader {
     }
     ascending(this.scroll, this.scrollCount, SCROLL.size, 'scroll offset node ids');
     ascending(this.resources, this.dirtyResourceCount, 4, 'dirty resource ids');
-    for (let i = 0; i < this.commandCount; i++) {
-      const at = i * CMD.size;
-      const off = this.cmds.getUint32(at + CMD.payloadOff, true);
-      const len = this.cmds.getUint32(at + CMD.payloadLen, true);
-      if (off > this.commandBytesSlab.length || len > this.commandBytesSlab.length - off) {
-        throw new SceneError('invalidCommand', `command ${i} payload [${off}, +${len}) outside ${this.commandBytesSlab.length}`);
-      }
-    }
-    for (let i = 0; i < this.overlayCount; i++) {
-      const at = i * OVL.size;
-      const nid = this.ovs.getUint32(at + OVL.nodeId, true);
-      const idx = nid & NODE_INDEX_MASK;
-      if (!this.isLiveId(nid, cap)) {
-        throw new SceneError('invalidOverlay', `overlay ${i} node ${nid} dead, stale, or outside 1..${cap}`);
-      }
-      const anchor = this.ovs.getUint32(at + OVL.anchorNodeId, true);
-      if (anchor !== 0 && !this.isLiveId(anchor, cap)) {
-        throw new SceneError('invalidOverlay', `overlay ${i} anchor ${anchor} dead, stale, or outside 1..${cap}`);
-      }
-      const ox = this.ovs.getFloat32(at + OVL.x, true);
-      const oy = this.ovs.getFloat32(at + OVL.y, true);
-      const ow = this.ovs.getFloat32(at + OVL.width, true);
-      const oh = this.ovs.getFloat32(at + OVL.height, true);
-      if (!Number.isFinite(ox) || !Number.isFinite(oy) || !Number.isFinite(ow) || !Number.isFinite(oh) || ow < 0 || oh < 0) {
-        throw new SceneError('invalidOverlay', `overlay ${i} invalid rect`);
-      }
-      const flags = this.ovs.getUint16(at + OVL.flags, true);
-      const layer = this.ovs.getUint8(at + OVL.layer);
-      const pad = this.ovs.getUint8(at + OVL.pad);
-      if (layer > NVE_OVERLAY_LAYER_MAX || pad !== 0 || (flags & ~NVE_OVERLAY_FLAG_MASK) !== 0) {
-        throw new SceneError('invalidOverlay', `overlay ${i} invalid flags/layer/pad`);
-      }
-      if (this.topLayer[idx] !== NVE_TOP_LAYER_STATE_HOISTED) {
-        throw new SceneError('invalidTopLayerState', `overlay ${i} node ${nid} not hoisted`);
-      }
-    }
+    this.commands = new CommandSlab(s.commands ?? EMPTY, s.commandBytes ?? EMPTY_BYTES);
+    this.overlays = new OverlaySlab(this, s.overlays ?? EMPTY, s.topLayerStates);
   }
 
   /** Reads the `NveSceneView` at `viewPtr` inside wasm32 linear memory (zero copy). */
@@ -474,57 +329,6 @@ export class SceneReader {
     });
   }
 
-  overlay(i: number): OverlayItem {
-    if (!isIntIn(i, 0, this.overlayCount - 1)) throw new RangeError(`overlay ${i} outside ${this.overlayCount}`);
-    const at = i * OVL.size;
-    const flags = this.ovs.getUint16(at + OVL.flags, true);
-    return {
-      nodeId: this.ovs.getUint32(at + OVL.nodeId, true),
-      x: this.ovs.getFloat32(at + OVL.x, true),
-      y: this.ovs.getFloat32(at + OVL.y, true),
-      width: this.ovs.getFloat32(at + OVL.width, true),
-      height: this.ovs.getFloat32(at + OVL.height, true),
-      flags,
-      layer: this.ovs.getUint8(at + OVL.layer),
-      isModal: (flags & NVE_OVERLAY_FLAG_MODAL) !== 0,
-      hasBackdropScrim: (flags & NVE_OVERLAY_FLAG_BACKDROP_SCRIM) !== 0,
-      lightDismiss: (flags & NVE_OVERLAY_FLAG_LIGHT_DISMISS) !== 0,
-      closeOnEscape: (flags & NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE) !== 0,
-      backdropColor: this.ovs.getUint32(at + OVL.backdropColor, true),
-      anchorNodeId: this.ovs.getUint32(at + OVL.anchorNodeId, true),
-    };
-  }
-
-  private isLiveId(nodeId: number, cap: number): boolean {
-    const idx = nodeId & NODE_INDEX_MASK;
-    if (idx <= 0 || idx >= cap) return false;
-    const rowAt = idx * ROW.size;
-    return (this.rows.getUint8(rowAt + ROW.flags) & NVE_NODE_ROW_FLAG_LIVE) !== 0
-      && this.rows.getUint8(rowAt + ROW.generation) === nodeId >>> 24;
-  }
-
-  /**
-   * O(1) `NVE_TOP_LAYER_STATE_*` of packed `nodeId`: `HOISTED` for an open top-layer root, `HIDDEN`
-   * for a closed overlay root (keep its subtree alive but hidden), `NONE` otherwise and for stale
-   * or out-of-range ids. Hosts never walk ancestors.
-   */
-  topLayerState(nodeId: number): number {
-    const idx = nodeId & NODE_INDEX_MASK;
-    if (idx >= this.nodeCapacity || this.rows.getUint8(idx * ROW.size + ROW.generation) !== nodeId >>> 24) {
-      return NVE_TOP_LAYER_STATE_NONE;
-    }
-    return this.topLayer[idx] ?? NVE_TOP_LAYER_STATE_NONE;
-  }
-
-  findOverlay(nodeId: number): OverlayItem | null {
-    for (let i = 0; i < this.overlayCount; i++) {
-      if (this.ovs.getUint32(i * OVL.size + OVL.nodeId, true) === (nodeId >>> 0)) {
-        return this.overlay(i);
-      }
-    }
-    return null;
-  }
-
   // ---- node rows -----------------------------------------------------------------------------
 
   isLive(index: number): boolean {
@@ -582,25 +386,6 @@ export class SceneReader {
   /** Font-family list of `run` from `textSlab` (empty for default UI font). */
   runFontFamily(run: TextRun): string {
     return run.fontFamilyLen === 0 ? '' : this.text(run.fontFamilyOff, run.fontFamilyLen);
-  }
-
-  /** Decoded imperative table command `i`. */
-  command(i: number): TableCommand {
-    if (!isIntIn(i, 0, this.commandCount - 1)) throw new RangeError(`command ${i} outside ${this.commandCount}`);
-    const at = i * CMD.size;
-    return {
-      tableKey: new Key64(this.cmds.getUint32(at + CMD.tableKeyLo, true), this.cmds.getUint32(at + CMD.tableKeyHi, true)),
-      node: this.cmds.getUint32(at + CMD.node, true),
-      op: this.cmds.getUint32(at + CMD.op, true),
-      payloadOff: this.cmds.getUint32(at + CMD.payloadOff, true),
-      payloadLen: this.cmds.getUint32(at + CMD.payloadLen, true),
-    };
-  }
-
-  /** Borrowed payload bytes of imperative table command `i`. */
-  commandPayload(i: number): Uint8Array {
-    const c = this.command(i);
-    return this.commandBytesSlab.subarray(c.payloadOff, c.payloadOff + c.payloadLen);
   }
 
   generation(index: number): number {

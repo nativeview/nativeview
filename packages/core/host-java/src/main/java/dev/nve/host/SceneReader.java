@@ -47,8 +47,6 @@ public final class SceneReader {
     private static final int SCROLL_SIZE = NveRuntimeAbi.SIZEOF_SCROLL_OFFSET;
     private static final int PARAGRAPH_SPAN_SIZE = NveRuntimeAbi.SIZEOF_PARAGRAPH_SPAN;
     private static final int TEXT_RUN_SIZE = NveRuntimeAbi.SIZEOF_TEXT_RUN;
-    private static final int TABLE_COMMAND_SIZE = NveRuntimeAbi.SIZEOF_TABLE_COMMAND;
-    private static final int OVERLAY_ITEM_SIZE = NveRuntimeAbi.SIZEOF_OVERLAY_ITEM;
 
     private long frameId;
     private int sceneEpoch;
@@ -72,17 +70,8 @@ public final class SceneReader {
     private int scrollBase;
     private int scrollCount;
     private final ParagraphSlabs paragraphs = new ParagraphSlabs();
-    private ByteBuffer commands;
-    private int commandsBase;
-    private int commandCount;
-    private ByteBuffer commandBytes;
-    private int commandBytesBase;
-    private int commandBytesLen;
-    private ByteBuffer overlays;
-    private int overlaysBase;
-    private int overlayCount;
-    private ByteBuffer topLayerStates;
-    private int topLayerStatesBase;
+    private final CommandSlab commandSlab = new CommandSlab();
+    private final OverlaySlab overlaySlab = new OverlaySlab(this);
     private final TableReader[] pool = new TableReader[MAX_TABLES];
     /** Pool readers attached at least once since the last {@link #detach} (all detached there). */
     private int poolUsed;
@@ -90,24 +79,6 @@ public final class SceneReader {
     /** Table index by slot, {@code -1} when the slot is not published this frame. */
     private final int[] bySlot = new int[MAX_TABLES];
     private byte[] textScratch = new byte[256];
-
-    /** One validated {@code u32} slab with its count. */
-    private static final class IdSlab {
-        ByteBuffer buf;
-        int base;
-        int count;
-
-        void bind(ByteBuffer b, int n) {
-            buf = b == null ? null : b.order(ByteOrder.LITTLE_ENDIAN);
-            base = b == null ? 0 : b.position();
-            count = n;
-        }
-
-        int get(int i, String what) {
-            if (i < 0 || i >= count) throw new IndexOutOfBoundsException(what + " " + i + " of " + count);
-            return buf.getInt(base + i * 4);
-        }
-    }
 
     public SceneReader() {
         java.util.Arrays.fill(bySlot, -1);
@@ -123,6 +94,7 @@ public final class SceneReader {
         try {
             return attachPacked(header, slabs);
         } catch (SceneException e) {
+            overlaySlab.clear();
             detach();
             throw e;
         }
@@ -162,67 +134,8 @@ public final class SceneReader {
         requireBytes(s[S_PARAGRAPHS], (long) paraN * PARAGRAPH_SPAN_SIZE, "paragraphs");
         requireBytes(s[S_PARAGRAPH_RUNS], (long) paraRunN * TEXT_RUN_SIZE, "paragraphRuns");
         requireBytes(s[S_PARAGRAPH_TEXT], paraTextN, "paragraphText");
-        requireBytes(s[S_COMMANDS], (long) cmdN * TABLE_COMMAND_SIZE, "commands");
-        requireBytes(s[S_COMMAND_BYTES], cmdBytesN, "commandBytes");
-        requireBytes(s[S_OVERLAYS], (long) overlayN * OVERLAY_ITEM_SIZE, "overlays");
-        requireBytes(s[S_TOP_LAYER_STATES], cap, "topLayerStates");
-        final ByteBuffer tlBuf = le(s[S_TOP_LAYER_STATES]);
-        final int tlBase = base(s[S_TOP_LAYER_STATES]);
-        for (int i = 0; i < cap; i++) {
-            if ((tlBuf.get(tlBase + i) & 0xFF) > NveRuntimeAbi.TOP_LAYER_STATE_HIDDEN) {
-                throw new SceneException(SceneException.Kind.INVALID_TOP_LAYER_STATE, "slot " + i);
-            }
-        }
-        if (overlayN > 0) {
-            final ByteBuffer ovBuf = le(s[S_OVERLAYS]);
-            final int ovBase = base(s[S_OVERLAYS]);
-            final ByteBuffer rBuf = le(s[S_ROWS]);
-            final int rBase = base(s[S_ROWS]);
-            for (int i = 0; i < overlayN; i++) {
-                final int at = ovBase + i * OVERLAY_ITEM_SIZE;
-                final int nid = ovBuf.getInt(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_NODE_ID);
-                final int idx = indexOf(nid);
-                if (!isLiveId(rBuf, rBase, cap, nid)) {
-                    throw new SceneException(SceneException.Kind.INVALID_OVERLAY, "overlay " + i + " dead or stale node");
-                }
-                final int anchor = ovBuf.getInt(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_ANCHOR_NODE_ID);
-                if (anchor != 0 && !isLiveId(rBuf, rBase, cap, anchor)) {
-                    throw new SceneException(SceneException.Kind.INVALID_OVERLAY, "overlay " + i + " dead or stale anchor");
-                }
-                final float ox = ovBuf.getFloat(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_X);
-                final float oy = ovBuf.getFloat(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_Y);
-                final float ow = ovBuf.getFloat(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_WIDTH);
-                final float oh = ovBuf.getFloat(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_HEIGHT);
-                if (!Float.isFinite(ox) || !Float.isFinite(oy) || !Float.isFinite(ow) || !Float.isFinite(oh)
-                        || ow < 0f || oh < 0f) {
-                    throw new SceneException(SceneException.Kind.INVALID_OVERLAY, "overlay " + i + " invalid rect");
-                }
-                final int flags = ovBuf.getShort(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_FLAGS) & 0xFFFF;
-                final int layer = ovBuf.get(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_LAYER) & 0xFF;
-                final int pad = ovBuf.get(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_PAD) & 0xFF;
-                if (layer > NveRuntimeAbi.OVERLAY_LAYER_MAX || pad != 0 || (flags & ~NveRuntimeAbi.OVERLAY_FLAG_MASK) != 0) {
-                    throw new SceneException(SceneException.Kind.INVALID_OVERLAY,
-                            "overlay " + i + " flags/layer/pad invalid");
-                }
-                if ((tlBuf.get(tlBase + idx) & 0xFF) != NveRuntimeAbi.TOP_LAYER_STATE_HOISTED) {
-                    throw new SceneException(SceneException.Kind.INVALID_TOP_LAYER_STATE, "overlay " + i + " not hoisted");
-                }
-            }
-        }
-        if (cmdN > 0) {
-            final ByteBuffer cmdBuf = le(s[S_COMMANDS]);
-            final int cmdBase = base(s[S_COMMANDS]);
-            for (int i = 0; i < cmdN; i++) {
-                final int at = cmdBase + i * TABLE_COMMAND_SIZE;
-                final int off = cmdBuf.getInt(at + NveRuntimeAbi.TABLE_COMMAND_OFFSET_PAYLOAD_OFF);
-                final int len = cmdBuf.getInt(at + NveRuntimeAbi.TABLE_COMMAND_OFFSET_PAYLOAD_LEN);
-                if (off < 0 || len < 0 || off > cmdBytesN || len > cmdBytesN - off) {
-                    throw new SceneException(SceneException.Kind.INVALID_COMMAND,
-                            "command " + i + " payload [" + Integer.toUnsignedString(off) + ", +"
-                                    + Integer.toUnsignedString(len) + ") of " + cmdBytesN);
-                }
-            }
-        }
+        overlaySlab.attach(s[S_OVERLAYS], overlayN, s[S_TOP_LAYER_STATES], s[S_ROWS], cap);
+        commandSlab.attach(s[S_COMMANDS], cmdN, s[S_COMMAND_BYTES], cmdBytesN);
         final int dirtyN = idSlab(s[S_DIRTY], h[H_DIRTY_COUNT], "dirtyIndices");
         final int movedN = idSlab(s[S_MOVED], h[H_MOVED_COUNT], "movedIndices");
         final int removedN = idSlab(s[S_REMOVED], h[H_REMOVED_COUNT], "removedIds");
@@ -284,27 +197,9 @@ public final class SceneReader {
         scroll = le(s[S_SCROLL_OFFSETS]);
         scrollBase = base(s[S_SCROLL_OFFSETS]);
         scrollCount = scrollN;
-        commands = le(s[S_COMMANDS]);
-        commandsBase = base(s[S_COMMANDS]);
-        commandCount = cmdN;
-        commandBytes = le(s[S_COMMAND_BYTES]);
-        commandBytesBase = base(s[S_COMMAND_BYTES]);
-        commandBytesLen = cmdBytesN;
-        overlays = le(s[S_OVERLAYS]);
-        overlaysBase = base(s[S_OVERLAYS]);
-        overlayCount = overlayN;
-        topLayerStates = tlBuf;
-        topLayerStatesBase = tlBase;
         tableCount = tables;
+        overlaySlab.capture();
         return this;
-    }
-
-    private static boolean isLiveId(ByteBuffer rows, int rowsBase, int cap, int nodeId) {
-        final int idx = indexOf(nodeId);
-        if (idx <= 0 || idx >= cap) return false;
-        final int at = rowsBase + idx * ROW_SIZE;
-        return (rows.get(at + NveRuntimeAbi.NODE_ROW_OFFSET_FLAGS) & NveRuntimeAbi.NODE_ROW_FLAG_LIVE) != 0
-                && (rows.get(at + NveRuntimeAbi.NODE_ROW_OFFSET_GENERATION) & 0xFF) == generationOf(nodeId);
     }
 
     private static int count(long v, String what) {
@@ -349,11 +244,12 @@ public final class SceneReader {
         frameId = 0L;
         sceneEpoch = 0;
         capacity = 0;
-        rows = rects = text = textView = children = scroll = commands = commandBytes = overlays = topLayerStates = null;
-        rowsBase = rectsBase = textBase = childrenBase = scrollBase = commandsBase = commandBytesBase = overlaysBase =
-                topLayerStatesBase = 0;
-        textLen = childrenLen = scrollCount = commandCount = commandBytesLen = overlayCount = 0;
+        rows = rects = text = textView = children = scroll = null;
+        rowsBase = rectsBase = textBase = childrenBase = scrollBase = 0;
+        textLen = childrenLen = scrollCount = 0;
         paragraphs.detach();
+        overlaySlab.detach();
+        commandSlab.detach();
         dirty.bind(null, 0);
         moved.bind(null, 0);
         removed.bind(null, 0);
@@ -466,52 +362,9 @@ public final class SceneReader {
         return paragraphs.text(slot);
     }
 
-    // ---- per-frame table commands --------------------------------------------------------------
-
-    public int commandCount() {
-        return commandCount;
-    }
-
-    public int commandBytesLen() {
-        return commandBytesLen;
-    }
-
-    public Key64 commandTableKey(int i) {
-        final int lo = commands.getInt(commandAt(i, NveRuntimeAbi.TABLE_COMMAND_OFFSET_TABLE_KEY_LO));
-        final int hi = commands.getInt(commandAt(i, NveRuntimeAbi.TABLE_COMMAND_OFFSET_TABLE_KEY_HI));
-        return Key64.of((Integer.toUnsignedLong(hi) << 32) | Integer.toUnsignedLong(lo));
-    }
-
-    public int commandNodeId(int i) {
-        return commands.getInt(commandAt(i, NveRuntimeAbi.TABLE_COMMAND_OFFSET_NODE));
-    }
-
-    public int commandOp(int i) {
-        return commands.getInt(commandAt(i, NveRuntimeAbi.TABLE_COMMAND_OFFSET_OP));
-    }
-
-    public int commandPayloadOffset(int i) {
-        return commands.getInt(commandAt(i, NveRuntimeAbi.TABLE_COMMAND_OFFSET_PAYLOAD_OFF));
-    }
-
-    public int commandPayloadLen(int i) {
-        return commands.getInt(commandAt(i, NveRuntimeAbi.TABLE_COMMAND_OFFSET_PAYLOAD_LEN));
-    }
-
-    public byte[] commandPayload(int i) {
-        final int off = commandPayloadOffset(i);
-        final int len = commandPayloadLen(i);
-        if (len == 0) return new byte[0];
-        final byte[] out = new byte[len];
-        final ByteBuffer view = commandBytes.duplicate();
-        ((Buffer) view).position(commandBytesBase + off);
-        view.get(out, 0, len);
-        return out;
-    }
-
-    private int commandAt(int i, int offset) {
-        if (i < 0 || i >= commandCount) throw new IndexOutOfBoundsException("command " + i + " of " + commandCount);
-        return commandsBase + i * TABLE_COMMAND_SIZE + offset;
+    /** The frame's validated per-node table commands. */
+    public CommandSlab commands() {
+        return commandSlab;
     }
 
     public int flags(int index) {
@@ -617,7 +470,7 @@ public final class SceneReader {
      * {@code base + i * stride} of {@code d}, or {@code -1} (O(log count)); the order was checked
      * on attach ({@link #requireAscending}).
      */
-    private static int indexOfAscending(ByteBuffer d, int base, int stride, int count, int key) {
+    static int indexOfAscending(ByteBuffer d, int base, int stride, int count, int key) {
         int lo = 0;
         int hi = count - 1;
         while (lo <= hi) {
@@ -652,88 +505,16 @@ public final class SceneReader {
 
     // ---- top-layer overlays --------------------------------------------------------------------
 
-    public int overlayCount() {
-        return overlayCount;
-    }
-
-    public int overlayNodeId(int i) {
-        return overlays.getInt(overlayAt(i, NveRuntimeAbi.OVERLAY_ITEM_OFFSET_NODE_ID));
-    }
-
-    public float overlayX(int i) {
-        return overlays.getFloat(overlayAt(i, NveRuntimeAbi.OVERLAY_ITEM_OFFSET_X));
-    }
-
-    public float overlayY(int i) {
-        return overlays.getFloat(overlayAt(i, NveRuntimeAbi.OVERLAY_ITEM_OFFSET_Y));
-    }
-
-    public float overlayWidth(int i) {
-        return overlays.getFloat(overlayAt(i, NveRuntimeAbi.OVERLAY_ITEM_OFFSET_WIDTH));
-    }
-
-    public float overlayHeight(int i) {
-        return overlays.getFloat(overlayAt(i, NveRuntimeAbi.OVERLAY_ITEM_OFFSET_HEIGHT));
-    }
-
-    public int overlayFlags(int i) {
-        return overlays.getShort(overlayAt(i, NveRuntimeAbi.OVERLAY_ITEM_OFFSET_FLAGS)) & 0xFFFF;
-    }
-
-    public int overlayLayer(int i) {
-        return overlays.get(overlayAt(i, NveRuntimeAbi.OVERLAY_ITEM_OFFSET_LAYER)) & 0xFF;
-    }
-
-    /**
-     * Overlay {@code i} takes close requests: hosts forward {@code Escape} / Back as a
-     * {@code KeyDown} and the runtime closes the topmost escapable overlay (never a host-side close).
-     */
-    public boolean overlayCloseOnEscape(int i) {
-        return (overlayFlags(i) & NveRuntimeAbi.OVERLAY_FLAG_CLOSE_ON_ESCAPE) != 0;
-    }
-
-    /** Live {@code NodeId} of overlay {@code i}'s anchor, {@code 0} when unanchored. */
-    public int overlayAnchorNodeId(int i) {
-        return overlays.getInt(overlayAt(i, NveRuntimeAbi.OVERLAY_ITEM_OFFSET_ANCHOR_NODE_ID));
-    }
-
-    /** Scrim color of overlay {@code i}, RGBA8888 {@code r | g<<8 | b<<16 | a<<24}. */
-    public int overlayBackdropColor(int i) {
-        return overlays.getInt(overlayAt(i, NveRuntimeAbi.OVERLAY_ITEM_OFFSET_BACKDROP_COLOR));
-    }
-
-    /**
-     * O(1) {@code TOP_LAYER_STATE_*} of packed {@code nodeId}: {@code HOISTED} for an open top-layer
-     * root, {@code HIDDEN} for a closed overlay root (keep its subtree alive but hidden), {@code NONE}
-     * otherwise and for stale or out-of-range ids. Hosts never walk ancestors.
-     */
-    public int topLayerState(int nodeId) {
-        final int index = indexOf(nodeId);
-        if (index >= capacity || generation(index) != generationOf(nodeId)) return NveRuntimeAbi.TOP_LAYER_STATE_NONE;
-        return topLayerStates.get(topLayerStatesBase + index) & 0xFF;
-    }
-
-    /** Index of open overlay for packed {@code nodeId}, or {@code -1} when not in the top layer. */
-    public int findOverlayIndex(int nodeId) {
-        for (int i = 0; i < overlayCount; i++) {
-            if (overlays.getInt(overlaysBase + i * OVERLAY_ITEM_SIZE + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_NODE_ID)
-                    == nodeId) {
-                return i;
-            }
-        }
-        return -1;
-    }
-
-    private int overlayAt(int i, int offset) {
-        if (i < 0 || i >= overlayCount) throw new IndexOutOfBoundsException("overlay " + i + " of " + overlayCount);
-        return overlaysBase + i * OVERLAY_ITEM_SIZE + offset;
+    /** The frame's validated top-layer overlays, {@code top_layer_states}, and shared overlay policy. */
+    public OverlaySlab overlays() {
+        return overlaySlab;
     }
 
     // ---- per-frame deltas ----------------------------------------------------------------------
 
     /** Live nodes whose content changed this frame (see {@link #dirtyIndex}). */
     public int dirtyCount() {
-        return dirty.count;
+        return dirty.count();
     }
 
     /**
@@ -747,7 +528,7 @@ public final class SceneReader {
 
     /** Live nodes (disjoint from the dirty ones) whose geometry alone changed this frame. */
     public int movedCount() {
-        return moved.count;
+        return moved.count();
     }
 
     /** Node index whose rect or parent-relative origin changed this frame; re-apply its frame only. */
@@ -756,7 +537,7 @@ public final class SceneReader {
     }
 
     public int removedCount() {
-        return removed.count;
+        return removed.count();
     }
 
     /** Raw {@code NodeId} removed this frame. */
@@ -766,7 +547,7 @@ public final class SceneReader {
 
     /** Number of resource ids (re)defined on this frame (see {@link #dirtyResource}). */
     public int dirtyResourceCount() {
-        return dirtyResources.count;
+        return dirtyResources.count();
     }
 
     /**
@@ -780,7 +561,7 @@ public final class SceneReader {
 
     /** {@code true} when resource {@code id} is in {@link #dirtyResource} (O(log n)). */
     public boolean isResourceDirty(int id) {
-        return indexOfAscending(dirtyResources.buf, dirtyResources.base, 4, dirtyResources.count, id) >= 0;
+        return dirtyResources.containsAscending(id);
     }
 
     // ---- text ----------------------------------------------------------------------------------

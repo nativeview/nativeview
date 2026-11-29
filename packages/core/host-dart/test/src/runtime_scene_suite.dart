@@ -390,26 +390,33 @@ void runRuntimeScene(Check c) {
   SceneReader openOv(Uint32List ov, [Uint8List? tl]) => f.open(overlays: ov, topLayerStates: tl ?? states);
   final ovScene = openOv(mkOv(live2, 40, 50, 200, 120,
       nveOverlayFlagModal | nveOverlayFlagBackdropScrim | nveOverlayFlagCloseOnEscape, 2, 0, 0xC8030201));
-  c.eq(ovScene.overlayCount, 1, 'overlay count');
-  final ov0 = ovScene.overlayAt(0);
-  c.eq(ov0.nodeId, live2, 'overlay nodeId');
-  c.eq(ov0.x, 40.0, 'overlay x');
-  c.eq(ov0.width, 200.0, 'overlay width');
-  c.that(ov0.isModal && ov0.hasBackdropScrim && !ov0.lightDismiss && ov0.closeOnEscape, 'overlay flags');
-  c.eq(ov0.backdropColor, 0xC8030201, 'overlay backdrop color roundtrip');
-  c.eq(ov0.anchorNodeId, 0, 'unanchored overlay');
+  final ov = ovScene.overlays;
+  c.eq(ov.count, 1, 'overlay count');
+  c.eq(ov.nodeId(0), live2, 'overlay nodeId');
+  c.eq(ov.x(0), 40.0, 'overlay x');
+  c.eq(ov.y(0), 50.0, 'overlay y');
+  c.eq(ov.width(0), 200.0, 'overlay width');
+  c.eq(ov.height(0), 120.0, 'overlay height');
+  c.eq(ov.layer(0), 2, 'overlay layer');
+  c.that(ov.isModal(0) && ov.hasBackdropScrim(0) && !ov.lightDismiss(0) && ov.closeOnEscape(0), 'overlay flags');
+  c.eq(ov.backdropColor(0), 0xC8030201, 'overlay backdrop color roundtrip');
+  c.eq(ov.anchorNodeId(0), 0, 'unanchored overlay');
+  c.throwsA<RangeError>(() => ov.nodeId(1), 'overlay index out of range');
   final live1 = ovScene.nodeId(1);
   c.that(ovScene.isLive(1), 'anchor fixture slot is live');
-  c.eq(openOv(mkOv(live2, 0, 0, 10, 10, 0, 1, 0, 0, live1)).overlayAt(0).anchorNodeId, live1, 'overlay anchor');
+  c.eq(openOv(mkOv(live2, 0, 0, 10, 10, 0, 1, 0, 0, live1)).overlays.anchorNodeId(0), live1, 'overlay anchor');
   expectScene(c, SceneErrorKind.invalidOverlay,
       () => openOv(mkOv(live2, 0, 0, 10, 10, 0, 1, 0, 0, 1 | ((ovScene.generation(1) + 1) << 24))), 'stale anchor');
   expectScene(c, SceneErrorKind.invalidOverlay, () => openOv(mkOv(live2, 0, 0, 10, 10, 0, 1, 0, 0, 99)), 'anchor out of range');
-  c.eq(ovScene.findOverlay(live2)?.layer, 2, 'findOverlay hit');
-  c.eq(ovScene.findOverlay(0xDEAD), null, 'findOverlay miss');
-  c.eq(ovScene.topLayerState(live2), nveTopLayerStateHoisted, 'hoisted overlay root');
-  c.eq(ovScene.topLayerState(3 | (ovScene.generation(3) << 24)), nveTopLayerStateHidden, 'hidden overlay root');
-  c.eq(ovScene.topLayerState(2 | (9 << 24)), nveTopLayerStateNone, 'stale generation');
-  c.eq(ovScene.topLayerState(99), nveTopLayerStateNone, 'out of range');
+  c.eq(ov.find(live2), 0, 'find hit');
+  c.eq(ov.find(0xDEAD), -1, 'find miss');
+  c.eq(ov.topLayerState(live2), nveTopLayerStateHoisted, 'hoisted overlay root');
+  c.eq(ov.topLayerState(3 | (ovScene.generation(3) << 24)), nveTopLayerStateNone, 'a dead slot reads NONE');
+  c.eq(ov.topLayerState(2 | (9 << 24)), nveTopLayerStateNone, 'stale generation');
+  c.eq(ov.topLayerState(99), nveTopLayerStateNone, 'out of range');
+  expectScene(c, SceneErrorKind.invalidOverlay,
+      () => openOv(Uint32List.fromList([...mkOv(live2, 0, 0, 1, 1, 0, 1), ...mkOv(live2, 0, 0, 1, 1, 0, 1)])),
+      'duplicate overlay node');
   expectScene(c, SceneErrorKind.missingSlab, () => openOv(Uint32List(0), Uint8List(3)), 'short topLayerStates');
   expectScene(c, SceneErrorKind.invalidTopLayerState,
       () => openOv(Uint32List(0), Uint8List.fromList([0, nveTopLayerStateHidden + 1, 0, 0])), 'state out of range');

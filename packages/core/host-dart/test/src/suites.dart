@@ -5,6 +5,7 @@ import 'draw_list_suite.dart';
 import 'dynamic_value_suite.dart';
 import 'event_batch_suite.dart';
 import 'generated_suite.dart';
+import 'overlay_slab_suite.dart';
 import 'runtime_scene_suite.dart';
 import 'table_scene_suite.dart';
 import 'xxh64_suite.dart';
@@ -19,6 +20,7 @@ Check runAll() {
   runTableScene(c);
   runGenerated(c);
   runRuntimeScene(c);
+  runOverlaySlab(c);
   runDrawList(c);
   runDirectBatch(c);
   return c;

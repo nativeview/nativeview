@@ -223,12 +223,12 @@ void runRuntimeIngress(Check c) {
       ..commands = words.cast()
       ..commandBytes = (words + 6).cast();
     final withCmd = readScene(view.ref);
-    c.eq(withCmd.commandCount, 1, 'valid command count');
-    final cmd0 = withCmd.commandAt(0);
+    c.eq(withCmd.commands.count, 1, 'valid command count');
+    final cmd0 = withCmd.commands.at(0);
     c.eq(cmd0.tableKey, const Key64(0x11223344, 0x55667788), 'command tableKey');
     c.eq(cmd0.node, 0x01000002, 'command node');
     c.eq(cmd0.op, 3, 'command op');
-    c.eq(withCmd.commandPayload(0).length, 4, 'command payload len');
+    c.eq(withCmd.commands.payload(0).length, 4, 'command payload len');
     words.asTypedList(8).fillRange(0, 8, 0);
     rejects(SceneErrorKind.missingSlab, 'NULL overlays with count', (v) => v.overlayCount = 1);
     rejects(SceneErrorKind.missingSlab, 'misaligned overlays slab', (v) {
