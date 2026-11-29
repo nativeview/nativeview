@@ -284,7 +284,7 @@ pub fn should_reposition_overlay_anchors(
             |nid: NodeId| tf_tc.nodes.contains(&nid) || tf_tc.detached.contains(&nid);
         for &anchor_id in anchor_targets.values() {
             let mut cur = Some(anchor_id);
-            for _ in 0..256 {
+            for _ in 0..nve_layout::MAX_TREE_DEPTH {
                 let Some(nid) = cur else {
                     break;
                 };

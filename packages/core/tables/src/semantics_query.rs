@@ -12,7 +12,7 @@ use nve_store::NodeStore;
 pub use crate::semantics_types::{RoleQuery, SemanticQueryError, TextMatch};
 
 use crate::semantics::{
-    MAX_SEMANTIC_TREE_DEPTH, ResolvedRole, SemanticScratch, SemanticStyleOracle,
+    ResolvedRole, SemanticScratch, SemanticStyleOracle,
     StaticSemanticOracle, append_normalized, compute_accessible_name_cached_into,
     has_non_ascii_whitespace, is_subtree_pruned, node_matches_role, resolve_effective_disabled,
     resolve_effective_visibility_hidden, resolve_node_role, resolve_semantic_role,
@@ -229,7 +229,7 @@ fn collect_direct_or_paragraph_text<O: SemanticStyleOracle>(
         scratch.content_dfs.push((child, 1, false));
     }
     while let Some((cur, depth, parent_vis_hidden)) = scratch.content_dfs.pop() {
-        if usize::from(depth) > MAX_SEMANTIC_TREE_DEPTH
+        if usize::from(depth) > nve_store::MAX_TREE_DEPTH
             || is_subtree_pruned(store, oracle, cur, false)
         {
             continue;

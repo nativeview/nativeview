@@ -324,7 +324,7 @@ fn detect_platform_key_style() -> PlatformKeyStyle {
 /// Returns `true` if `id` or any ancestor up to the root has `Interaction::disabled() == true`.
 pub fn is_ancestor_disabled(store: &NodeStore, id: NodeId) -> bool {
     let mut cur = Some(id);
-    for _ in 0..256 {
+    for _ in 0..nve_layout::MAX_TREE_DEPTH {
         let Some(nid) = cur else {
             break;
         };

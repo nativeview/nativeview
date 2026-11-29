@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use nve_engine::{InteractionTracker, LayoutRect, Viewport};
 use nve_layout::{
     HeuristicTextMeasurer, MAX_TREE_DEPTH, ParagraphStore, ResolvedTextStyle, SizeConstraints,
-    StoreLayoutEngine, SurfaceMeasure, TextMeasurer,
+    StoreLayoutEngine, SurfaceMeasure, TextMeasurer, TopLayerIndex,
 };
 use nve_store::{ChangeSet, NodeId, NodeStore};
 
@@ -45,16 +45,17 @@ pub struct YogaLayoutEngine {
     pub(crate) typo_dirty: bool,
     /// `StoreLayoutEngine::compute_layout` self-gate.
     pub(crate) layout_dirty: bool,
-    /// Effectively-open top-layer overlays currently hoisted as direct children of `active_root`.
+    /// Which overlay roots are hoisted (the single "effectively open" definition).
+    pub(crate) top_layer: TopLayerIndex,
+    /// Top-layer roots currently attached as direct Yoga children of `active_root`.
     pub(crate) hoisted_overlays: Vec<NodeId>,
-    /// Set by `sync_changes` when overlay rows, `display` or box topology changed, so the O(N)
-    /// hoisting scan runs only on frames that can change the hoisted set.
+    /// Set when `top_layer`'s hoisted set changed, so attachments are reconciled once.
     pub(crate) overlays_dirty: bool,
-    /// Reused DFS stack, next-hoisted list and parent resync list for overlay hoisting (zero
+    /// Reused next-hoisted list, parent resync list, and `sync_children_of` attach list (zero
     /// steady-state allocations).
-    pub(crate) overlay_scan_stack: Vec<(NodeId, usize)>,
     pub(crate) overlay_hoist_scratch: Vec<NodeId>,
     pub(crate) overlay_resync_scratch: Vec<NodeId>,
+    pub(crate) attach_scratch: Vec<NodeId>,
     /// Layout root for hoisting (`NodeId::ROOT` unless overridden).
     pub(crate) active_root: NodeId,
     /// When `true` (`measure_root` scratch), exclude open overlays everywhere (do not hoist to root).
@@ -104,11 +105,12 @@ impl YogaLayoutEngine {
             tree_seeded: false,
             typo_dirty: true,
             layout_dirty: true,
+            top_layer: TopLayerIndex::new(),
             hoisted_overlays: Vec::new(),
             overlays_dirty: true,
-            overlay_scan_stack: Vec::new(),
             overlay_hoist_scratch: Vec::new(),
             overlay_resync_scratch: Vec::new(),
+            attach_scratch: Vec::new(),
             active_root: NodeId::ROOT,
             dry_run: false,
             last_pass: None,
@@ -211,6 +213,10 @@ impl StoreLayoutEngine for YogaLayoutEngine {
         self.sync_changes_impl(store, changes, None);
     }
 
+    fn top_layer(&self) -> &TopLayerIndex {
+        &self.top_layer
+    }
+
     fn sync_changes_with_interaction(
         &mut self,
         store: &NodeStore,
@@ -277,6 +283,9 @@ impl StoreLayoutEngine for YogaLayoutEngine {
             self.layout_dirty = true;
         }
         self.active_root = root;
+        if self.top_layer.refresh(store, root) {
+            self.overlays_dirty = true;
+        }
         if !self.tree_seeded || !self.nodes.contains_key(&root) {
             self.sync_subtree_if_unseen(store, root);
             self.tree_seeded = true;
@@ -357,6 +366,7 @@ impl StoreLayoutEngine for YogaLayoutEngine {
         self.paragraphs.reset();
         self.resolved_text.clear();
         self.resolved_rtl.clear();
+        self.top_layer.clear();
         self.hoisted_overlays.clear();
         self.overlays_dirty = true;
         self.active_root = NodeId::ROOT;

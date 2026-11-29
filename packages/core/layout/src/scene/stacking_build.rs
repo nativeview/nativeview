@@ -5,6 +5,7 @@ use nve_tables::tables::{Display, Overlay, Position, TextContent, TextInput};
 
 use crate::MAX_TREE_DEPTH;
 
+use super::ResolvedOverlay;
 use super::stacking::{
     CS_CLIPS, CS_HAS_SCROLL, CS_IS_STICKY, CS_IS_TOP_LAYER, CS_IS_TRANSFORM, ClipScrollIdx,
     ClipScrollNode, DfsFrame, ItemCount, ItemPaintPhase, SCOPE_HAS_BACKDROP_SCRIM,
@@ -14,7 +15,7 @@ use super::stacking::{
 use super::stacking_style::{
     StackingStyleSource, bucket_for_sc_z, classify_node_sc_with_parent_display,
 };
-use super::{ResolvedOverlay, is_overlay_closed};
+use nve_tables::tables::is_closed_overlay;
 
 impl StackingPlan {
     /// Rebuilds the entire stacking tree and clip/scroll graph in-place with **0 steady-state
@@ -38,31 +39,21 @@ impl StackingPlan {
 
         // Pass 1: Document root tree (skipping `Overlay` nodes — open ones build in Pass 2).
         if store.is_live(NodeId::ROOT) && !style.is_display_none(store, NodeId::ROOT) {
-            self.root = self.build_subtree(
-                store,
-                style,
-                NodeId::ROOT,
-                None,
-                &mut next_tree_order,
-            );
+            self.root = self.build_subtree(store, style, NodeId::ROOT, None, &mut next_tree_order);
         }
 
-        // Pass 2: Open top-layer overlays in deterministic DFS document order.
+        // Pass 2: Hoisted top-layer roots in document paint order (`TopLayerIndex`); state-rule
+        // `display: none` on the root or an ancestor still hides one.
         for &ro in open_overlays {
             if !store.is_live(ro.node)
                 || style.is_display_none(store, ro.node)
-                || is_overlay_closed(store, ro.node)
                 || has_display_none_ancestor(store, style, ro.node)
             {
                 continue;
             }
-            if let Some(scope) = self.build_subtree(
-                store,
-                style,
-                ro.node,
-                Some(ro),
-                &mut next_tree_order,
-            ) {
+            if let Some(scope) =
+                self.build_subtree(store, style, ro.node, Some(ro), &mut next_tree_order)
+            {
                 self.top_layers.push(TopLayerScope {
                     scope,
                     node_id: ro.node,
@@ -476,7 +467,7 @@ fn has_display_none_ancestor<S: StackingStyleSource>(
         let Some(p) = cur else {
             break;
         };
-        if style.is_display_none(store, p) || is_overlay_closed(store, p) {
+        if style.is_display_none(store, p) || is_closed_overlay(store, p) {
             return true;
         }
         cur = store.parent(p).filter(|&gp| gp != p);

@@ -18,7 +18,7 @@ use taffy::{
 
 use crate::{
     ParagraphStore, ResolvedBoxEdges, ResolvedTextStyle, SizeConstraints, SurfaceMeasure,
-    TextMeasurer,
+    TextMeasurer, TopLayerIndex,
 };
 
 use super::UnroundedBox;
@@ -61,6 +61,7 @@ pub(super) struct LayoutView<'s> {
     pub(super) box_edges: Option<&'s mut [ResolvedBoxEdges]>,
     pub(super) hoisted: Option<&'s mut NodeLists>,
     pub(super) box_children: &'s BoxChildren,
+    pub(super) top_layer: &'s TopLayerIndex,
     pub(super) measurer: &'s dyn TextMeasurer,
 }
 
@@ -89,10 +90,12 @@ impl<'s> LayoutView<'s> {
         } else {
             None
         };
+        let is_root = i as u32 == self.root_index;
         StyleView {
             store: self.store,
             id,
-            is_root: i as u32 == self.root_index,
+            is_root,
+            hoisted: !is_root && self.top_layer.is_hoisted(id),
             root_fills_viewport: self.root_fills_viewport,
             viewport: self.viewport,
             rtl: self.resolved_rtl[i],
@@ -262,7 +265,11 @@ impl<'s> LayoutView<'s> {
 
     #[inline(always)]
     pub(super) fn box_children(&self, parent: taffy::NodeId) -> &[NodeId] {
-        self.box_children.get(self.store, self.id_of(parent))
+        if self.dry_run {
+            self.box_children.get_in_flow(self.store, self.id_of(parent))
+        } else {
+            self.box_children.get(self.store, self.id_of(parent))
+        }
     }
 
     pub(super) fn measure(

@@ -98,8 +98,8 @@ fn yoga_matches_taffy_for_closed_open_nested_and_reopened_top_layer_overlays() {
     };
 
     // 1. Closed overlay
-    taffy.commit(&store, &changes);
-    yoga.commit(&store, &changes);
+    taffy.commit_frame(&store, &changes);
+    yoga.commit_frame(&store, &changes);
     check_parity("closed", &mut taffy, &mut yoga, &store);
 
     // 2. Open outer modal + nested popover
@@ -109,8 +109,8 @@ fn yoga_matches_taffy_for_closed_open_nested_and_reopened_top_layer_overlays() {
             .options(OverlayFlags::OPEN | OverlayFlags::BACKDROP_SCRIM);
         tx.commit_into(&mut changes);
     }
-    taffy.commit(&store, &changes);
-    yoga.commit(&store, &changes);
+    taffy.commit_frame(&store, &changes);
+    yoga.commit_frame(&store, &changes);
     assert!((yoga.layout_of(ov).expect("yoga ov").width - 400.0).abs() < 0.5);
     assert!((yoga.layout_of(nested).expect("yoga nested").width - 200.0).abs() < 0.5);
     check_parity("open+nested", &mut taffy, &mut yoga, &store);
@@ -121,8 +121,8 @@ fn yoga_matches_taffy_for_closed_open_nested_and_reopened_top_layer_overlays() {
         tx.edit::<Layout>(card).display(Display::None);
         tx.commit_into(&mut changes);
     }
-    taffy.commit(&store, &changes);
-    yoga.commit(&store, &changes);
+    taffy.commit_frame(&store, &changes);
+    yoga.commit_frame(&store, &changes);
     assert!(yoga.open_overlays().is_empty());
     check_parity("hidden-ancestor", &mut taffy, &mut yoga, &store);
 
@@ -133,8 +133,8 @@ fn yoga_matches_taffy_for_closed_open_nested_and_reopened_top_layer_overlays() {
         tx.edit::<Overlay>(ov).options(OverlayFlags::NONE);
         tx.commit_into(&mut changes);
     }
-    taffy.commit(&store, &changes);
-    yoga.commit(&store, &changes);
+    taffy.commit_frame(&store, &changes);
+    yoga.commit_frame(&store, &changes);
     check_parity("reclosed", &mut taffy, &mut yoga, &store);
 
     {
@@ -143,7 +143,7 @@ fn yoga_matches_taffy_for_closed_open_nested_and_reopened_top_layer_overlays() {
             .options(OverlayFlags::OPEN | OverlayFlags::BACKDROP_SCRIM);
         tx.commit_into(&mut changes);
     }
-    taffy.commit(&store, &changes);
-    yoga.commit(&store, &changes);
+    taffy.commit_frame(&store, &changes);
+    yoga.commit_frame(&store, &changes);
     check_parity("reopened", &mut taffy, &mut yoga, &store);
 }

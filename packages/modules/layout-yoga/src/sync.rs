@@ -4,10 +4,7 @@
 use nve_engine::InteractionTracker;
 use nve_layout::{InheritedText, MAX_TREE_DEPTH, ResolvedTextStyle, resolve_inherited_text};
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, TableSlot};
-use nve_tables::tables::{
-    Direction, Layout, Overlay, Scroll, TextInput, Typography, Visual, is_display_contents,
-    is_overlay_effectively_open,
-};
+use nve_tables::tables::{Direction, Layout, Overlay, Scroll, Typography, Visual};
 
 use crate::ffi::{
     NveYogaLayoutExt, NveYogaLayoutProps, nve_yg_node_apply_layout, nve_yg_node_apply_layout_ext,
@@ -68,10 +65,7 @@ impl YogaLayoutEngine {
         };
         let hidden_node = nve_tables::tables::is_hidden_text_input(store, id)
             || nve_tables::tables::is_closed_overlay(store, id);
-        let hoisted_overlay = !self.dry_run
-            && id != self.active_root
-            && is_overlay_effectively_open(store, id)
-            && !is_display_contents(store, id);
+        let hoisted_overlay = !self.dry_run && self.top_layer.is_hoisted(id);
         entry.is_hoisted_overlay = hoisted_overlay;
         let layout = store.try_row::<Layout>(id);
         let visual = store.try_row::<Visual>(id);
@@ -83,7 +77,8 @@ impl YogaLayoutEngine {
                 ..Default::default()
             }
         };
-        let preserve = !hoisted_overlay && preserve_scroll_child_intrinsic_size(store, id);
+        let preserve =
+            !hoisted_overlay && preserve_scroll_child_intrinsic_size(store, &self.top_layer, id);
         entry.shrink_preserved = preserve;
         if props.flex_shrink > 0.0 && preserve {
             props.flex_shrink = 0.0;
@@ -164,7 +159,9 @@ impl YogaLayoutEngine {
             if epoch != 0 && entry.synced_epoch == epoch {
                 continue;
             }
-            if preserve_scroll_child_intrinsic_size(store, cid) != entry.shrink_preserved {
+            if preserve_scroll_child_intrinsic_size(store, &self.top_layer, cid)
+                != entry.shrink_preserved
+            {
                 self.sync_node_props(store, cid, epoch);
             }
         }
@@ -242,12 +239,13 @@ impl YogaLayoutEngine {
             return;
         }
         self.child_scratch.clear();
-        let mut attached_ids: Vec<NodeId> = Vec::new();
+        let mut attached_ids = core::mem::take(&mut self.attach_scratch);
+        attached_ids.clear();
         let is_para = store.is_inline_context_root(parent);
         if !is_para {
             for &cid in store.children(parent) {
                 if !store.is_inline(cid)
-                    && !self.exclude_overlay_from_dom_parent(store, cid)
+                    && !self.exclude_overlay_from_dom_parent(cid)
                     && let Some(child_entry) = self.nodes.get(&cid)
                 {
                     self.child_scratch.push(child_entry.yg_node);
@@ -268,6 +266,7 @@ impl YogaLayoutEngine {
                 ce.yoga_parent = Some(parent);
             }
         }
+        self.attach_scratch = attached_ids;
         let has_children = !self.child_scratch.is_empty();
         // SAFETY: `parent_yg` and every handle in `self.child_scratch` are live owned Yoga nodes.
         unsafe {
@@ -343,6 +342,9 @@ impl YogaLayoutEngine {
         interaction: Option<&InteractionTracker>,
     ) {
         self.ensure_inherit_capacity(store.capacity());
+        // The index recomputes only when overlay rows changed or a `display` / `input_kind` /
+        // structural change touched an overlay owner's ancestor chain.
+        let top_layer_changed = self.top_layer.sync(store, changes);
         let layout_effect = nve_store::effect::LAYOUT | nve_store::effect::MEASURE;
         let box_typo_changed = changes.table(Typography::slot()).is_some_and(|td| {
             td.nodes
@@ -363,19 +365,7 @@ impl YogaLayoutEngine {
         let scroll_axes_changed = changes.table(Scroll::slot()).is_some_and(|td| {
             !td.detached.is_empty() || td.masks.iter().any(|&m| m & scroll_axes_mask != 0)
         });
-        let has_overlays = !self.hoisted_overlays.is_empty()
-            || store
-                .table_storage(Overlay::slot())
-                .is_some_and(|s| s.row_count > 0);
-        let overlay_changed = changes.table(Overlay::slot()).is_some()
-            || (has_overlays
-                && (changes.table(Layout::slot()).is_some_and(|td| {
-                    let display_mask = 1u32 << Layout::DISPLAY.word();
-                    !td.detached.is_empty() || td.masks.iter().any(|&m| m & display_mask != 0)
-                }) || changes.table(TextInput::slot()).is_some_and(|td| {
-                    let kind_mask = 1u32 << TextInput::INPUT_KIND.word();
-                    !td.detached.is_empty() || td.masks.iter().any(|&m| m & kind_mask != 0)
-                })));
+        let overlay_changed = changes.table(Overlay::slot()).is_some() || top_layer_changed;
         let box_topology_changed = changes.created.iter().any(|&id| !store.is_inline(id))
             || changes
                 .removed
@@ -388,7 +378,7 @@ impl YogaLayoutEngine {
         if box_topology_changed || box_typo_changed || box_dir_changed {
             self.typo_dirty = true;
         }
-        if box_topology_changed || overlay_changed {
+        if top_layer_changed {
             self.overlays_dirty = true;
         }
 

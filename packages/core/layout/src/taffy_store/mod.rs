@@ -27,12 +27,11 @@ use nve_tables::container::ContainerEnv;
 use nve_tables::media::MediaEnv;
 use nve_tables::tables::{
     Layout as NveLayout, Position as NvePosition, is_display_contents, is_node_display_none,
-    is_open_overlay,
 };
 
 use crate::{
     HeuristicTextMeasurer, ParagraphStore, ResolvedBoxEdges, ResolvedTextStyle, SizeConstraints,
-    SurfaceMeasure, TextMeasurer,
+    SurfaceMeasure, TextMeasurer, TopLayerIndex,
 };
 use nve_store::{NodeId, NodeStore};
 
@@ -77,12 +76,10 @@ pub struct TaffyStoreLayout {
     was_contents: Vec<bool>,
     /// Per slot: had a non-identity `Transform` row (CSS Transforms Level 1 containing block).
     was_transformed: Vec<bool>,
-    /// Per slot: was hoisted to the layout root as an effectively-open top-layer `Overlay`.
-    was_hoisted_overlay: Vec<bool>,
-    /// Effectively-open top-layer `Overlay` nodes hoisted to the layout root in DFS document order.
-    hoisted_overlays: Vec<NodeId>,
-    /// O(1) gate indicating whether `hoisted_overlays` is non-empty.
-    has_hoisted_overlays: bool,
+    /// Top-layer roots hoisted to the layout root (the single "effectively open" definition).
+    top_layer: TopLayerIndex,
+    /// Completed full inheritance walks (regression guard: display toggles must not trigger one).
+    inherit_walks: u64,
     /// Out-of-flow boxes per containing block, in one flat pooled-CSR buffer.
     hoisted: NodeLists,
     /// Taffy-visible children of parents with `display: contents` / hoisted overlay children.
@@ -91,8 +88,8 @@ pub struct TaffyStoreLayout {
     last_viewport: Option<(NodeId, f32, f32)>,
     committed_store_rev: Option<(u64, u64)>,
     measurer: Arc<dyn TextMeasurer>,
-    /// Reusable stack for inheritance walk (`(node_id, parent_rtl, parent_text, ancestor_hidden)`).
-    inherit_stack: Vec<(NodeId, bool, ResolvedTextStyle, bool)>,
+    /// Reusable stack for inheritance walk (`(node_id, parent_rtl, parent_text)`).
+    inherit_stack: Vec<(NodeId, bool, ResolvedTextStyle)>,
     /// Reusable stack of the post-layout commit walk ([`round::RoundFrame`]).
     round_stack: Vec<round::RoundFrame>,
     /// Active viewport & user-preference media environment for native `@media` evaluation.
@@ -146,10 +143,9 @@ fn is_out_of_flow(store: &NodeStore, id: NodeId) -> bool {
     // children flatten into the parent box in flow (CSS Display 3 §2.5).
     !is_node_display_none(store, id)
         && !is_display_contents(store, id)
-        && (is_open_overlay(store, id)
-            || store
-                .try_row::<NveLayout>(id)
-                .is_some_and(|l| matches!(l.position(), NvePosition::Absolute | NvePosition::Fixed)))
+        && store
+            .try_row::<NveLayout>(id)
+            .is_some_and(|l| matches!(l.position(), NvePosition::Absolute | NvePosition::Fixed))
 }
 
 // Compile-time guarantee: zero `unsafe impl Send`/`Sync` needed because no `CompactLength` is stored.
@@ -180,9 +176,8 @@ impl TaffyStoreLayout {
             paragraphs: ParagraphStore::new(),
             was_contents: Vec::new(),
             was_transformed: Vec::new(),
-            was_hoisted_overlay: Vec::new(),
-            hoisted_overlays: Vec::new(),
-            has_hoisted_overlays: false,
+            top_layer: TopLayerIndex::new(),
+            inherit_walks: 0,
             hoisted: NodeLists::default(),
             box_children: BoxChildren::default(),
             layout_gen: 0,
@@ -316,9 +311,7 @@ impl TaffyStoreLayout {
         self.paragraphs.reset();
         self.was_contents.clear();
         self.was_transformed.clear();
-        self.was_hoisted_overlay.clear();
-        self.hoisted_overlays.clear();
-        self.has_hoisted_overlays = false;
+        self.top_layer.clear();
         self.had_responsive.clear();
         self.had_container.clear();
         self.responsive_node_count = 0;
@@ -355,7 +348,6 @@ impl TaffyStoreLayout {
             self.resolved_rtl.resize(cap, false);
             self.was_contents.resize(cap, false);
             self.was_transformed.resize(cap, false);
-            self.was_hoisted_overlay.resize(cap, false);
             self.had_responsive.resize(cap, false);
             self.had_container.resize(cap, false);
             self.resolved_text.resize(cap, ResolvedTextStyle::default());
@@ -444,6 +436,9 @@ impl TaffyStoreLayout {
             self.layout_dirty = true;
         }
 
+        if self.top_layer.refresh(store, root) {
+            self.reshape_top_layer(store, root);
+        }
         self.propagate_inheritance(store, root, interaction);
         let responsive_tree_changed = self.responsive_tree_dirty;
         self.rebuild_responsive_tree_if_needed(store, root);
@@ -493,6 +488,7 @@ impl TaffyStoreLayout {
                 .then_some(self.box_edges.as_mut_slice()),
             hoisted: Some(&mut self.hoisted),
             box_children: &self.box_children,
+            top_layer: &self.top_layer,
             measurer: &*self.measurer,
         };
 
@@ -576,8 +572,10 @@ impl TaffyStoreLayout {
         constraints: SizeConstraints,
         ideal: bool,
     ) -> SurfaceMeasure {
+        // Committed lists stay valid with hoisted overlays present: dry runs read the root's
+        // list without its appended top-layer roots (`BoxChildren::get_in_flow`).
         let committed_inherit = (!self.inherit_dirty
-            && !self.has_hoisted_overlays
+            && self.top_layer.root() == root
             && !self.counts_dirty
             && !self.responsive_tree_dirty
             && !self.media_signature_dirty
@@ -589,6 +587,7 @@ impl TaffyStoreLayout {
             resolved_text: &self.resolved_text,
             paragraphs: &self.paragraphs,
             box_children: &self.box_children,
+            top_layer: &self.top_layer,
             responsive_node_count: self.responsive_node_count,
             container_node_count: self.container_node_count,
             media_signature: self.media_signature,

@@ -15,8 +15,7 @@ use super::{NveMutationWriter, StoreMutationTx};
 const AUX_TABLE_EVENT: u8 = 1 << 0;
 /// [`NveMutationWriter::aux_event_flags`] bit of any custom named (`CustomEvent`) handler.
 const AUX_CUSTOM_EVENT: u8 = 1 << 1;
-/// Upper bound on ancestor-chain traversal to guard against corrupt cyclic parent pointers.
-const MAX_TREE_DEPTH: usize = 512;
+use nve_store::MAX_TREE_DEPTH;
 
 impl NveMutationWriter {
     #[inline]

@@ -4,29 +4,21 @@ use std::time::Instant;
 
 use nve_abi::table::effect;
 use nve_engine::{BackendApplyStats, BackendError, LayoutRect, StoreBackend, Viewport};
-use nve_layout::StoreLayoutEngine;
+use nve_layout::{CommitHooks, CommitOutcome, NoCommitHooks, StoreLayoutEngine};
 use nve_store::{ChangeSet, EventBatchBuf, NodeId, NodeStore, SurfaceId};
 use nve_tables::tables::TextContent;
 
 use crate::{HeadlessBackend, HeadlessMutation, MAX_TREE_DEPTH};
 
 impl<L: StoreLayoutEngine> HeadlessBackend<L> {
-    /// Commits layout and change tracking without reconciling top-layer overlays (used by
-    /// `SkiaBackend`, which reconciles scroll offsets first and then reconciles overlays once).
-    pub fn commit_without_overlays(
+    /// Commits through [`nve_layout::LaidOutScene::commit_frame_with`] (the one commit pipeline)
+    /// with backend `hooks`, then diffs rects for mutation tracking.
+    pub fn commit_with<H: CommitHooks<L>>(
         &mut self,
         store: &NodeStore,
         changes: &ChangeSet,
-    ) -> Result<BackendApplyStats, BackendError> {
-        self.commit_inner(store, changes, false)
-    }
-
-    fn commit_inner(
-        &mut self,
-        store: &NodeStore,
-        changes: &ChangeSet,
-        reconcile_overlays: bool,
-    ) -> Result<BackendApplyStats, BackendError> {
+        hooks: &mut H,
+    ) -> (BackendApplyStats, CommitOutcome) {
         let t0 = Instant::now();
         if self.track_mutations {
             self.last_mutations.clear();
@@ -69,11 +61,8 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
         }
 
         let t_layout = Instant::now();
-        let laid_out = if reconcile_overlays {
-            self.scene.commit(store, changes)
-        } else {
-            self.scene.commit_without_overlays(store, changes)
-        };
+        let outcome = self.scene.commit_frame_with(store, changes, hooks);
+        let laid_out = outcome.layout_ran;
         let layout_us = t_layout.elapsed().as_micros() as u64;
 
         let t_diff = Instant::now();
@@ -113,14 +102,15 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
             + changes.removed.len()
             + changes.touched.len()
             + changes.children.len()) as u32;
-        Ok(BackendApplyStats {
+        let stats = BackendApplyStats {
             op_count,
             mutation_count: self.last_mutations.len() as u32,
             decode_us: 0,
             layout_us,
             diff_us,
             mount_us: 0,
-        })
+        };
+        (stats, outcome)
     }
 }
 
@@ -139,7 +129,7 @@ impl<L: StoreLayoutEngine> StoreBackend for HeadlessBackend<L> {
         store: &NodeStore,
         changes: &ChangeSet,
     ) -> Result<BackendApplyStats, BackendError> {
-        self.commit_inner(store, changes, true)
+        Ok(self.commit_with(store, changes, &mut NoCommitHooks).0)
     }
 
     fn drain_events(&mut self, out: &mut EventBatchBuf) {

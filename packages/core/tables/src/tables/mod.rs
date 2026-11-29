@@ -39,6 +39,7 @@ pub use media::{
 };
 pub use overlay::{
     Alignment, Overlay, OverlayFlags, OverlayLayer, OverlayMut, OverlayPlacement, OverlayRef, Side,
+    TopLayerState,
 };
 pub use resources::{
     AriaRelations, AriaRelationsView, BackgroundFillRes, BackgroundFillView, BoxShadows,
@@ -138,31 +139,6 @@ pub fn is_open_overlay(store: &nve_store::NodeStore, id: nve_store::NodeId) -> b
         .is_some_and(|ov| ov.options().contains(OverlayFlags::OPEN))
 }
 
-/// Returns `true` when `id` is a live non-root open [`Overlay`] that is neither itself
-/// `display: none` / hidden input nor nested beneath any `display: none` / closed-overlay ancestor.
-#[inline]
-pub fn is_overlay_effectively_open(store: &nve_store::NodeStore, id: nve_store::NodeId) -> bool {
-    if id == nve_store::NodeId::ROOT
-        || !store.is_live(id)
-        || store.is_inline(id)
-        || !is_open_overlay(store, id)
-        || is_node_display_none(store, id)
-    {
-        return false;
-    }
-    let mut cur = store.parent(id);
-    for _ in 0..256 {
-        let Some(p) = cur else {
-            break;
-        };
-        if is_node_display_none(store, p) {
-            return false;
-        }
-        cur = store.parent(p).filter(|&gp| gp != p);
-    }
-    true
-}
-
 /// Returns `true` when `id` is excluded from layout, paint, hit-testing, and focus
 /// (`Layout::display == Display::None`, `TextInput::input_kind == InputKind::Hidden`, or a closed
 /// [`Overlay`] whose `OverlayFlags::OPEN` bit is unset).
@@ -249,7 +225,7 @@ pub fn paint_of_box(
 #[inline]
 pub fn is_subtree_display_none(store: &nve_store::NodeStore, id: nve_store::NodeId) -> bool {
     let mut cur = id;
-    for _ in 0..256 {
+    for _ in 0..nve_store::MAX_TREE_DEPTH {
         if is_node_display_none(store, cur) {
             return true;
         }

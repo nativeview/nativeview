@@ -177,13 +177,7 @@ impl TaffyStoreLayout {
                 for &child in store.children(id).iter().rev() {
                     // Open overlays hoisted to the root are reached through the root's hoisted
                     // list (their origin is the viewport, not this parent).
-                    let hoisted_overlay = self.has_hoisted_overlays
-                        && self
-                            .was_hoisted_overlay
-                            .get(child.index())
-                            .copied()
-                            .unwrap_or(false);
-                    if hoisted_overlay
+                    if self.top_layer.is_hoisted(child)
                         || (!hidden && self.child_is_out_of_flow(store, child, child_cenv))
                     {
                         continue;

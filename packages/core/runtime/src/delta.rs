@@ -16,8 +16,8 @@
 
 use nve_abi::NveLayoutRect;
 use nve_abi::table::effect;
-use nve_layout::ParagraphStore;
-use nve_tables::tables::{TextContent, TextInput, Typography, is_overlay_effectively_open};
+use nve_layout::{ParagraphStore, TopLayerIndex};
+use nve_tables::tables::{TextContent, TextInput, Typography};
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
 
 #[derive(Default)]
@@ -57,12 +57,14 @@ impl SceneDelta {
     }
 
     /// Records one committed frame. `layout_of` reads the new layout; it is consulted only when
-    /// `laid_out` (otherwise every rect is unchanged).
+    /// `laid_out` (otherwise every rect is unchanged). Hoisted top-layer roots publish their
+    /// absolute rect as their local box (their containing block is the viewport).
     pub(crate) fn record(
         &mut self,
         store: &NodeStore,
         changes: &ChangeSet,
         paragraphs: Option<&ParagraphStore>,
+        top_layer: &TopLayerIndex,
         laid_out: bool,
         layout_of: impl Fn(NodeId) -> Option<NveLayoutRect>,
     ) {
@@ -122,7 +124,7 @@ impl SceneDelta {
             // against nothing.
             let local = match id {
                 None => NveLayoutRect::default(),
-                Some(id) if is_overlay_effectively_open(store, id) => r,
+                Some(id) if top_layer.is_hoisted(id) => r,
                 Some(id) => match store.parent(id).and_then(&layout_of) {
                     Some(p) => NveLayoutRect { x: r.x - p.x, y: r.y - p.y, ..r },
                     None => r,

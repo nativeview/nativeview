@@ -14,6 +14,22 @@ pub enum OverlayLayer {
     Menu = 3,
 }
 
+/// Per-node top-layer state resolved once per commit by `nve_layout::TopLayerIndex` (dense,
+/// `#[repr(u8)]` so the whole column can be published zero-copy as `*const u8`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum TopLayerState {
+    /// Not an overlay root, or an open overlay laid out inline (`display: contents`, or beneath a
+    /// `display: none` / hidden-input / closed-overlay / paragraph ancestor).
+    #[default]
+    None = 0,
+    /// Effectively-open overlay root hoisted into the top layer (laid out against the viewport,
+    /// painted above the document in document order).
+    Hoisted = 1,
+    /// Closed overlay root: its subtree stays alive but hidden.
+    Hidden = 2,
+}
+
 /// Primary side relative to an anchor rectangle.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]

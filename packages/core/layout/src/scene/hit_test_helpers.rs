@@ -191,9 +191,7 @@ mod tests {
     use nve_engine::Viewport;
     use nve_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch};
     use nve_tables::interaction::{FocusModality, InteractionState, StateStyleRule};
-    use nve_tables::tables::{
-        EventSet, Interaction, Layout, Position, Scroll, StateRules, Visual,
-    };
+    use nve_tables::tables::{EventSet, Interaction, Layout, Position, Scroll, StateRules, Visual};
 
     use crate::{LaidOutScene, TaffyStoreLayout};
 
@@ -229,7 +227,7 @@ mod tests {
             height: 400.0,
             scale_factor: 1.0,
         });
-        assert!(scene.commit(&store, &changes));
+        assert!(scene.commit_frame(&store, &changes).layout_ran);
 
         // Inside the 120x80 scroll viewport hits the interactive child.
         assert_eq!(scene.hit_test(&store, 40.0, 40.0), Some(child));
@@ -286,7 +284,7 @@ mod tests {
             height: 200.0,
             scale_factor: 1.0,
         });
-        assert!(scene.commit(&store, &changes));
+        assert!(scene.commit_frame(&store, &changes).layout_ran);
 
         // Baseline: `front` (z=2) wins over `back` (z=1) and populates `stacking_cache`.
         assert_eq!(scene.hit_test(&store, 50.0, 50.0), Some(front_box));
@@ -376,7 +374,7 @@ mod tests {
             height: 200.0,
             scale_factor: 1.0,
         });
-        assert!(scene.commit(&store, &changes));
+        assert!(scene.commit_frame(&store, &changes).layout_ran);
 
         // Clicking over the `pointer-events: none` pill passes straight through to `under_btn`.
         assert_eq!(scene.hit_test(&store, 25.0, 20.0), Some(under_btn));

@@ -1,19 +1,22 @@
 //! Top-layer floating [`Overlay`] reconciliation and visual-rect queries on [`LaidOutScene`].
 //!
-//! Resolves viewport-space top-layer origins for every open `nve.overlay` node (anchored via
-//! `DebugId::id` through [`crate::overlay::compute_overlay_position`], or viewport-centered for
-//! unanchored modals) using reusable zero-alloc dense storage.
+//! Resolves viewport-space top-layer origins for every hoisted `nve.overlay` root of the layout
+//! engine's [`crate::TopLayerIndex`] (anchored via `DebugId::id` through
+//! [`crate::overlay::compute_overlay_position`], or viewport-centered for unanchored modals)
+//! using reusable zero-alloc dense storage.
 
 use nve_abi::hash::HashMap;
 use nve_abi::xxh64;
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, TableStorage};
 use nve_tables::tables::{
     DebugId, Layout as NveLayout, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement,
-    Transform as TransformTable, is_node_display_none,
+    Transform as TransformTable,
 };
 use nve_tables::transform::Transform2D;
 
-use crate::overlay::{PositionOptions, Rect, Size, Viewport as OverlayViewport, compute_overlay_position};
+use crate::overlay::{
+    PositionOptions, Rect, Size, Viewport as OverlayViewport, compute_overlay_position,
+};
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
 use super::LaidOutScene;
@@ -44,7 +47,8 @@ pub struct OverlayState {
     resolved: Vec<ResolvedOverlay>,
     /// Dense `NodeId::index() -> index into resolved` (`OVERLAY_NONE` when absent).
     node_to_overlay: Vec<u32>,
-    walk_scratch: Vec<NodeId>,
+    /// `TopLayerIndex::generation` the resolved set was built from.
+    top_layer_generation: u64,
     /// Reusable `xxh64(DebugId::id) -> NodeId` index rebuilt in O(D) only when open anchored
     /// overlays exist (0 steady-state allocations).
     anchor_index: HashMap<u64, NodeId>,
@@ -112,7 +116,7 @@ impl OverlayState {
             }
         }
         self.resolved.clear();
-        self.walk_scratch.clear();
+        self.top_layer_generation = 0;
         self.anchor_index.clear();
         self.anchored_nodes.clear();
         self.bump_generation();
@@ -142,30 +146,6 @@ impl OverlayState {
     }
 }
 
-/// Returns `true` when `id` owns an `Overlay` row whose `OPEN` flag is unset.
-#[inline]
-pub fn is_overlay_closed(store: &NodeStore, id: NodeId) -> bool {
-    store
-        .try_row::<Overlay>(id)
-        .is_some_and(|ov| !ov.options().contains(OverlayFlags::OPEN))
-}
-
-/// Returns `true` when `id` or any ancestor up to root owns a closed [`Overlay`] row.
-#[inline]
-pub fn is_subtree_closed_overlay(store: &NodeStore, id: NodeId) -> bool {
-    let mut cur = Some(id);
-    for _ in 0..MAX_TREE_DEPTH {
-        let Some(nid) = cur else {
-            break;
-        };
-        if is_overlay_closed(store, nid) {
-            return true;
-        }
-        cur = store.parent(nid).filter(|&p| p != nid);
-    }
-    false
-}
-
 fn find_anchor_node_linear(store: &NodeStore, anchor_id: &str) -> Option<NodeId> {
     let TableStorage {
         owners, row_count, ..
@@ -174,7 +154,10 @@ fn find_anchor_node_linear(store: &NodeStore, anchor_id: &str) -> Option<NodeId>
         if nid.is_null() || !store.is_live(nid) {
             continue;
         }
-        if store.try_row::<DebugId>(nid).is_some_and(|d| d.id() == anchor_id) {
+        if store
+            .try_row::<DebugId>(nid)
+            .is_some_and(|d| d.id() == anchor_id)
+        {
             return Some(nid);
         }
     }
@@ -189,7 +172,9 @@ pub(super) fn lookup_anchor_node(
     let hash = xxh64(anchor_id.as_bytes(), 0);
     if let Some(&nid) = anchor_index.get(&hash) {
         if store.is_live(nid)
-            && store.try_row::<DebugId>(nid).is_some_and(|d| d.id() == anchor_id)
+            && store
+                .try_row::<DebugId>(nid)
+                .is_some_and(|d| d.id() == anchor_id)
         {
             return Some(nid);
         }
@@ -240,43 +225,26 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         false
     }
 
-    /// Fast-path guard around [`Self::reconcile_overlays`]: skips all work in `O(1)` when no
-    /// overlay table or relevant ancestor geometry (`layout`, `scroll`, `transform`, `DebugId`,
-    /// tree structure) changed.
-    #[inline]
-    pub fn reconcile_overlays_if_needed(
-        &mut self,
-        store: &NodeStore,
-        changes: &ChangeSet,
-        layout_or_scroll_changed: bool,
-    ) {
-        self.reconcile_overlays_if_needed_with_transform(
-            store,
-            changes,
-            layout_or_scroll_changed,
-            |_, base| base,
-        );
-    }
-
-    /// Like [`Self::reconcile_overlays_if_needed`], forwarding animated `Transform2D` overrides.
-    #[inline]
-    pub fn reconcile_overlays_if_needed_with_transform(
+    /// Fast-path guard around [`Self::reconcile_overlays_with_transform`] for the commit
+    /// pipeline: skips all work in `O(1)` when neither the hoisted set nor any overlay input
+    /// (`layout`, `scroll`, `transform`, `DebugId`, tree structure) changed.
+    pub(super) fn reconcile_overlays_if_needed(
         &mut self,
         store: &NodeStore,
         changes: &ChangeSet,
         layout_or_scroll_changed: bool,
         resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
     ) {
-        let has_rows = store
-            .table_storage(Overlay::slot())
-            .is_some_and(|s| s.row_count > 0);
-        if !has_rows {
+        let top_layer = self.layout.top_layer();
+        if top_layer.hoisted().is_empty() {
             if !self.overlays.resolved.is_empty() {
                 self.overlays.clear_indices();
             }
+            self.overlays.top_layer_generation = top_layer.generation();
             return;
         }
         if !layout_or_scroll_changed
+            && self.overlays.top_layer_generation == top_layer.generation()
             && changes.removed.is_empty()
             && changes.children.is_empty()
             && changes.table(Overlay::slot()).is_none()
@@ -289,48 +257,29 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.reconcile_overlays_with_transform(store, resolve_transform);
     }
 
-    /// Reconciles viewport-space top-layer coordinates for every open `nve.overlay` node in
-    /// deterministic document paint order (O(1) fast-exit when no overlay is open; zero heap
-    /// allocations in steady state).
-    pub fn reconcile_overlays(&mut self, store: &NodeStore) {
-        self.reconcile_overlays_with_transform(store, |_, base| base);
-    }
-
-    /// Like [`Self::reconcile_overlays`], reading anchor visual rects through `resolve_transform`
-    /// so animated anchor transforms reposition anchored top-layer overlays in lockstep.
+    /// Reconciles viewport-space top-layer coordinates for every hoisted overlay root of the
+    /// layout engine's [`crate::TopLayerIndex`], in its document paint order (O(1) fast-exit
+    /// when nothing is hoisted; zero heap allocations in steady state). Anchor visual rects are
+    /// read through `resolve_transform` so animated anchor transforms reposition anchored
+    /// overlays in lockstep (backends call this directly after scroll-only frames).
     pub fn reconcile_overlays_with_transform(
         &mut self,
         store: &NodeStore,
         resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
     ) {
         self.overlays.clear_indices();
-        let Some(TableStorage {
-            owners, row_count, ..
-        }) = store.table_storage(Overlay::slot())
-        else {
-            return;
-        };
-        if row_count == 0 || !store.is_live(NodeId::ROOT) {
+        self.scroll.take_moved();
+        let top_layer = self.layout.top_layer();
+        self.overlays.top_layer_generation = top_layer.generation();
+        let hoisted_len = top_layer.hoisted().len();
+        if hoisted_len == 0 {
             return;
         }
-        let mut any_open = false;
-        let mut any_anchored = false;
-        for &oid in owners.iter().take(row_count) {
-            if !oid.is_null()
-                && store.is_live(oid)
-                && let Some(ov) = store.try_row::<Overlay>(oid)
-                && ov.options().contains(OverlayFlags::OPEN)
-            {
-                any_open = true;
-                if !ov.anchor_id().is_empty() {
-                    any_anchored = true;
-                    break;
-                }
-            }
-        }
-        if !any_open {
-            return;
-        }
+        let any_anchored = top_layer.hoisted().iter().any(|&id| {
+            store
+                .try_row::<Overlay>(id)
+                .is_some_and(|ov| !ov.anchor_id().is_empty())
+        });
         self.overlays.reconcile_count = self.overlays.reconcile_count.wrapping_add(1);
 
         let mut anchor_index = core::mem::take(&mut self.overlays.anchor_index);
@@ -354,44 +303,23 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             }
         }
 
-        // Collect open overlay NodeIds in deterministic DFS document order without allocating.
-        let mut stack = core::mem::take(&mut self.overlays.walk_scratch);
-        stack.clear();
-        stack.push(NodeId::ROOT);
-        while let Some(id) = stack.pop() {
-            if !store.is_live(id) || is_node_display_none(store, id) {
+        for i in 0..hoisted_len {
+            let id = self.layout.top_layer().hoisted()[i];
+            let Some(ov) = store.try_row::<Overlay>(id) else {
                 continue;
+            };
+            let (ro, anchor_node) =
+                self.compute_resolved_overlay(store, id, ov, &anchor_index, &resolve_transform);
+            if let Some(aid) = anchor_node
+                && !self.overlays.anchored_nodes.contains(&aid)
+            {
+                self.overlays.anchored_nodes.push(aid);
             }
-            if let Some(ov) = store.try_row::<Overlay>(id) {
-                let opts = ov.options();
-                if !opts.contains(OverlayFlags::OPEN) {
-                    continue;
-                }
-                let (ro, anchor_node) = self.compute_resolved_overlay(
-                    store,
-                    id,
-                    ov,
-                    &anchor_index,
-                    &resolve_transform,
-                );
-                if let Some(aid) = anchor_node
-                    && !self.overlays.anchored_nodes.contains(&aid)
-                {
-                    self.overlays.anchored_nodes.push(aid);
-                }
-                let slot_idx = self.overlays.resolved.len() as u32;
-                self.overlays.resolved.push(ro);
-                self.overlays.set_index(id, slot_idx);
-            }
-            let children = store.children(id);
-            for &cid in children.iter().rev() {
-                stack.push(cid);
-            }
+            let slot_idx = self.overlays.resolved.len() as u32;
+            self.overlays.resolved.push(ro);
+            self.overlays.set_index(id, slot_idx);
         }
-        if !self.overlays.resolved.is_empty() {
-            self.overlays.bump_generation();
-        }
-        self.overlays.walk_scratch = stack;
+        self.overlays.bump_generation();
         self.overlays.anchor_index = anchor_index;
     }
 
@@ -502,9 +430,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 None
             }
         };
-        let (inset_top, inset_right, inset_bottom, inset_left) = layout
-            .as_ref()
-            .map_or((None, None, None, None), |l| {
+        let (inset_top, inset_right, inset_bottom, inset_left) =
+            layout.as_ref().map_or((None, None, None, None), |l| {
                 (
                     resolve_len(l.inset_top(), vp_h),
                     resolve_len(l.inset_right(), vp_w),
@@ -519,11 +446,21 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
         let mut w = layout
             .as_ref()
-            .and_then(|l| l.width().is_percent().then(|| resolve_len(l.width(), vp_w)).flatten())
+            .and_then(|l| {
+                l.width()
+                    .is_percent()
+                    .then(|| resolve_len(l.width(), vp_w))
+                    .flatten()
+            })
             .map_or(base_rect.width, |pw| pw.max(0.0));
         let mut h = layout
             .as_ref()
-            .and_then(|l| l.height().is_percent().then(|| resolve_len(l.height(), vp_h)).flatten())
+            .and_then(|l| {
+                l.height()
+                    .is_percent()
+                    .then(|| resolve_len(l.height(), vp_h))
+                    .flatten()
+            })
             .map_or(base_rect.height, |ph| ph.max(0.0));
         if has_explicit_inset {
             if let (Some(lv), Some(rv)) = (inset_left, inset_right)
@@ -575,10 +512,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             };
             (x, y)
         } else if is_modal {
-            (
-                ((vp_w - w) * 0.5).max(pad),
-                ((vp_h - h) * 0.5).max(pad),
-            )
+            (((vp_w - w) * 0.5).max(pad), ((vp_h - h) * 0.5).max(pad))
         } else {
             (base_rect.x, base_rect.y)
         };

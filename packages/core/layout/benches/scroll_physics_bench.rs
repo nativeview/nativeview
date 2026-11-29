@@ -61,7 +61,7 @@ mod native {
         });
         scene.set_scroll_physics_profile(ScrollPhysicsProfile::Apple);
         scene.set_scroll_synthetic_momentum(true);
-        scene.commit(&store, &changes);
+        scene.commit_frame(&store, &changes);
         (store, scene, ids)
     }
 
@@ -80,7 +80,10 @@ mod native {
                 timestamp_ms: 8,
             },
         );
-        assert!(probe.consumed_y, "probe must chain through inner & mid into outer");
+        assert!(
+            probe.consumed_y,
+            "probe must chain through inner & mid into outer"
+        );
         assert_eq!(scene3.scroll_offset(inner).1, 0.0);
         assert_eq!(scene3.scroll_offset(mid).1, 0.0);
         assert!(
@@ -185,7 +188,7 @@ mod native {
             height: 480.0,
             scale_factor: 1.0,
         });
-        scene_1k.commit(&store_1k, &changes_1k);
+        scene_1k.commit_frame(&store_1k, &changes_1k);
         let _ = scene_1k.set_scroll_offset_clamped(&store_1k, scroller_1k, 0.0, 2000.0);
         let _ = scene_1k.reconcile_scroll_offsets(&store_1k);
 
@@ -209,7 +212,7 @@ mod native {
                     tx.edit::<Layout>(rows_1k[5]).height(Length::points(h));
                     tx.commit_into(&mut changes_1k);
                 }
-                let ran = scene_1k.commit(&store_1k, &changes_1k);
+                let ran = scene_1k.commit_frame(&store_1k, &changes_1k);
                 let changed = scene_1k.reconcile_scroll_offsets(&store_1k);
                 black_box((ran, changed.len()))
             });

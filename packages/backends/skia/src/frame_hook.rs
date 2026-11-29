@@ -2,10 +2,9 @@
 //! `nve-motion-skia`) override paint values on the Skia frame clock without `nve-backend-skia`
 //! depending on them.
 
-use nve_backend_headless::HeadlessBackend;
 use nve_tables::snapshots::VisualSnapshot;
 use nve_tables::transform::Transform2D;
-use nve_layout::StoreLayoutEngine;
+use nve_layout::{CommitHooks, LaidOutScene, StoreLayoutEngine};
 use nve_store::{ChangeSet, NodeId, NodeStore};
 
 use crate::SkiaBackend;
@@ -356,29 +355,44 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         if self.frame_hooks.is_empty() {
             return;
         }
-        let tree = &self.layout_tree;
-        let targets = |id| node_targets(tree, store, id);
+        let scene = self.layout_tree.scene();
+        let targets = |id| node_targets(scene, store, id);
         self.frame_hooks.sync_nodes(store, dirty, &targets);
     }
+}
 
-    pub(crate) fn frame_hooks_after_commit(&mut self, store: &NodeStore, changes: &ChangeSet) {
-        if self.frame_hooks.is_empty() {
-            return;
+/// [`CommitHooks`] of a Skia commit: frame hooks observe the commit once layout is current, and
+/// their animated transforms place anchored top-layer overlays.
+pub(crate) struct FrameCommitHooks<'a>(pub(crate) &'a mut SkiaFrameHooks);
+
+impl<L: StoreLayoutEngine> CommitHooks<L> for FrameCommitHooks<'_> {
+    fn after_layout(
+        &mut self,
+        scene: &LaidOutScene<L>,
+        store: &NodeStore,
+        changes: &ChangeSet,
+    ) -> bool {
+        if self.0.is_empty() {
+            return false;
         }
-        let tree = &self.layout_tree;
-        let targets = |id| node_targets(tree, store, id);
-        self.frame_hooks.after_commit(store, changes, &targets);
+        let targets = |id| node_targets(scene, store, id);
+        self.0.after_commit(store, changes, &targets);
+        self.0.watches_changes(changes)
+    }
+
+    fn resolve_transform(&self, id: NodeId, base: Option<Transform2D>) -> Option<Transform2D> {
+        self.0.resolve_transform(id, base)
     }
 }
 
 fn node_targets<L: StoreLayoutEngine>(
-    tree: &HeadlessBackend<L>,
+    scene: &LaidOutScene<L>,
     store: &NodeStore,
     id: NodeId,
 ) -> NodeTargets {
     NodeTargets {
-        visual: tree.effective_visual(store, id),
-        transform: tree
+        visual: scene.effective_visual(store, id),
+        transform: scene
             .effective_transform(store, id)
             .unwrap_or(Transform2D::IDENTITY),
     }

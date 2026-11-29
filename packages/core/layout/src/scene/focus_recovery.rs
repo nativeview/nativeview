@@ -1,6 +1,6 @@
 //! Post-commit deterministic focus recovery and `:focus-visible` reconciliation on [`LaidOutScene`].
 
-use nve_engine::{is_text_entry_node, resolve_focus_recovery, FocusRecoveryResult};
+use nve_engine::{FocusRecoveryResult, is_text_entry_node, resolve_focus_recovery};
 use nve_store::{NodeId, NodeStore};
 use nve_tables::interaction::FocusModality;
 use nve_tables::tables::{
@@ -53,7 +53,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     ///
     /// Returns `(outcome, layout_rerun)` where `layout_rerun` is `true` if a focus-driven
     /// `StateRules` or inline paragraph change required an additional layout pass.
-    pub fn reconcile_focus_after_commit(
+    pub(super) fn reconcile_focus_after_commit(
         &mut self,
         store: &NodeStore,
     ) -> (FocusRecoveryResult, bool) {
@@ -86,9 +86,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 let mut layout_rerun = false;
                 let dirty = self.interaction.last_dirty();
                 if !dirty.is_empty() {
-                    let (dirty_layout_paras, _) = self
-                        .layout
-                        .sync_interaction_paragraphs(store, &self.interaction, dirty);
+                    let (dirty_layout_paras, _) =
+                        self.layout
+                            .sync_interaction_paragraphs(store, &self.interaction, dirty);
                     if !dirty_layout_paras.is_empty() {
                         layout_rerun = true;
                     }
@@ -116,9 +116,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 let mut layout_rerun = false;
                 let dirty = self.interaction.last_dirty();
                 if !dirty.is_empty() {
-                    let (dirty_layout_paras, _) = self
-                        .layout
-                        .sync_interaction_paragraphs(store, &self.interaction, dirty);
+                    let (dirty_layout_paras, _) =
+                        self.layout
+                            .sync_interaction_paragraphs(store, &self.interaction, dirty);
                     if !dirty_layout_paras.is_empty() {
                         layout_rerun = true;
                     }
@@ -144,7 +144,7 @@ mod tests {
     use nve_engine::Viewport;
     use nve_store::{ChangeSet, NodeId, NodeStore};
     use nve_tables::interaction::FocusModality;
-    use nve_tables::tables::{register_core_tables, Display, Interaction, Layout};
+    use nve_tables::tables::{Display, Interaction, Layout, register_core_tables};
 
     use crate::{LaidOutScene, TaffyStoreLayout};
 
@@ -172,7 +172,7 @@ mod tests {
             height: 200.0,
             scale_factor: 1.0,
         });
-        assert!(scene.commit(&store, &changes));
+        assert!(scene.commit_frame(&store, &changes).layout_ran);
         scene.record_input_modality(FocusModality::Keyboard);
         let _ = scene.set_focus_in_store(&store, Some(btn_a), FocusModality::Keyboard);
 
@@ -182,7 +182,7 @@ mod tests {
             tx.edit::<Layout>(btn_a).display(Display::None);
             tx.commit_into(&mut changes);
         }
-        assert!(scene.commit(&store, &changes));
+        assert!(scene.commit_frame(&store, &changes).layout_ran);
         assert_eq!(scene.interaction.focused(), Some(btn_b));
         assert_eq!(
             scene.last_focus_transition,

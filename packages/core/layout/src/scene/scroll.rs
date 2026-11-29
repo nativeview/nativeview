@@ -66,9 +66,18 @@ pub struct ScrollOffsets {
     pub(crate) captured_anchors: Vec<CapturedScrollAnchor>,
     pub(crate) chain_changed_scratch: Vec<NodeId>,
     pub(crate) chain_clamped_scratch: Vec<NodeId>,
+    /// Set whenever an offset moves; consumed by the next overlay reconcile, so anchored
+    /// top-layer geometry follows scrolling exactly once per frame.
+    moved: bool,
 }
 
 impl ScrollOffsets {
+    /// Returns and clears whether any offset moved since the last call.
+    #[inline]
+    pub(crate) fn take_moved(&mut self) -> bool {
+        core::mem::take(&mut self.moved)
+    }
+
     #[inline]
     pub fn get(&self, id: NodeId) -> (f32, f32) {
         self.offsets.get(&id).copied().unwrap_or((0.0, 0.0))
@@ -144,7 +153,9 @@ impl ScrollOffsets {
 
     #[inline]
     pub fn set_raw(&mut self, id: NodeId, x: f32, y: f32) {
-        self.offsets.insert(id, (x, y));
+        if self.offsets.insert(id, (x, y)) != Some((x, y)) {
+            self.moved = true;
+        }
     }
 
     #[inline]
@@ -380,11 +391,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.scroll.physics.is_active()
     }
 
-    pub fn scroll_content_size(
-        &self,
-        store: &NodeStore,
-        node_id: NodeId,
-    ) -> Option<(f32, f32)> {
+    pub fn scroll_content_size(&self, store: &NodeStore, node_id: NodeId) -> Option<(f32, f32)> {
         compute_scroll_content_size(store, |id| self.layout.layout_of(id), node_id)
     }
 
@@ -399,8 +406,16 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             .scroll_content_size(store, id)
             .unwrap_or((rect.width, rect.height));
         let (allow_x, allow_y) = scroll_axes_allow(store, id);
-        let max_x = if allow_x { (cw - rect.width).max(0.0) } else { 0.0 };
-        let max_y = if allow_y { (ch - rect.height).max(0.0) } else { 0.0 };
+        let max_x = if allow_x {
+            (cw - rect.width).max(0.0)
+        } else {
+            0.0
+        };
+        let max_y = if allow_y {
+            (ch - rect.height).max(0.0)
+        } else {
+            0.0
+        };
         Some((rect.width.max(1.0), rect.height.max(1.0), max_x, max_y))
     }
 
@@ -425,8 +440,16 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let Some((_, _, max_x, max_y)) = self.scroll_bounds(store, node_id) else {
             return (0.0, 0.0, false);
         };
-        let clamped_x = if x.is_finite() { x.clamp(0.0, max_x) } else { 0.0 };
-        let clamped_y = if y.is_finite() { y.clamp(0.0, max_y) } else { 0.0 };
+        let clamped_x = if x.is_finite() {
+            x.clamp(0.0, max_x)
+        } else {
+            0.0
+        };
+        let clamped_y = if y.is_finite() {
+            y.clamp(0.0, max_y)
+        } else {
+            0.0
+        };
 
         let had_overscroll = self.cancel_scroll_physics(node_id);
         let prev = self.scroll.get(node_id);
@@ -455,7 +478,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Fast-path guard around [`Self::reconcile_scroll_offsets`]: skips all work in `O(1)` when
     /// layout did not run, no `Scroll` table row changed, and no nodes were removed.
     #[inline]
-    pub fn reconcile_scroll_offsets_if_needed(
+    pub(super) fn reconcile_scroll_offsets_if_needed(
         &mut self,
         store: &NodeStore,
         changes: &ChangeSet,
@@ -467,10 +490,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 self.scroll.remove(id);
             }
         }
-        if !laid_out
-            && changes.removed.is_empty()
-            && changes.table(Scroll::slot()).is_none()
-        {
+        if !laid_out && changes.removed.is_empty() && changes.table(Scroll::slot()).is_none() {
             self.scroll.captured_anchors.clear();
             return &self.scroll.changed_scratch;
         }
@@ -565,8 +585,16 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             .scroll_content_size(store, id)
             .unwrap_or((rect.width, rect.height));
         let (allow_x, allow_y) = scroll_axes_allow(store, id);
-        let max_x = if allow_x { (cw - rect.width).max(0.0) } else { 0.0 };
-        let max_y = if allow_y { (ch - rect.height).max(0.0) } else { 0.0 };
+        let max_x = if allow_x {
+            (cw - rect.width).max(0.0)
+        } else {
+            0.0
+        };
+        let max_y = if allow_y {
+            (ch - rect.height).max(0.0)
+        } else {
+            0.0
+        };
 
         let (prev_x, prev_y) = self.scroll.get(id);
         let (mut sx, mut sy) = (prev_x, prev_y);

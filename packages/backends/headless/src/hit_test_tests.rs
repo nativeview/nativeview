@@ -484,6 +484,10 @@ impl nve_layout::StoreLayoutEngine for UniformRects {
         "uniform-rects"
     }
     fn sync_changes(&mut self, _: &NodeStore, _: &ChangeSet) {}
+    fn top_layer(&self) -> &nve_layout::TopLayerIndex {
+        static NO_TOP_LAYER: nve_layout::TopLayerIndex = nve_layout::TopLayerIndex::new();
+        &NO_TOP_LAYER
+    }
     fn compute_layout(&mut self, _: &NodeStore, _: NodeId, _: Viewport) -> bool {
         true
     }

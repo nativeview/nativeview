@@ -6,6 +6,7 @@
 //! export, `SkiaBackend` adds painting, text focus, and motion, and `nve-runtime` adds the
 //! zero-copy `NveSceneView` publisher (the only one) and C ABI.
 
+mod commit;
 mod focus_recovery;
 mod hit_test;
 mod hit_test_helpers;
@@ -26,19 +27,18 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use nve_engine::InteractionTracker;
-use nve_tables::tables::{Interaction, Scroll};
 use nve_engine::{LayoutRect, Viewport};
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
+use nve_tables::tables::{Interaction, Scroll};
 
 use crate::{
     HeuristicTextMeasurer, ParagraphStore, SizeConstraints, StoreLayoutEngine, SurfaceMeasure,
-    TaffyStoreLayout, TextMeasurer,
+    TaffyStoreLayout, TextMeasurer, TopLayerIndex,
 };
 
+pub use commit::{CommitHooks, CommitOutcome, NoCommitHooks};
 pub use hit_test_helpers::paragraph_content_insets;
-pub use overlay_scene::{
-    OverlayState, ResolvedOverlay, is_overlay_closed, is_subtree_closed_overlay,
-};
+pub use overlay_scene::{OverlayState, ResolvedOverlay};
 pub use scroll::{
     ScrollChainOutcome, ScrollOffsets, compute_scroll_content_size, scroll_axes_allow,
 };
@@ -221,9 +221,23 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             .sync_interaction_paragraphs(store, &self.interaction, dirty_nodes)
     }
 
+    /// The layout engine's [`TopLayerIndex`]: which overlay roots are hoisted, in paint order.
+    #[inline]
+    pub fn top_layer(&self) -> &TopLayerIndex {
+        self.layout.top_layer()
+    }
+
+    /// `true` when a modal is open and `id` is neither inside the topmost modal's subtree nor
+    /// inside a top-layer overlay painted above it. The one modal-inertness rule shared by
+    /// scroll chaining, hit-testing, focus, and accessibility.
+    #[inline]
+    pub fn is_inert_under_modal(&self, store: &NodeStore, id: NodeId) -> bool {
+        self.layout.top_layer().is_inert_under_modal(store, id)
+    }
+
     /// Syncs interaction removals/disabled state, scroll removals, and layout changes without
-    /// running the layout pass yet (useful when callers time layout separately).
-    pub fn sync_changes(&mut self, store: &NodeStore, changes: &ChangeSet) {
+    /// running the layout pass yet.
+    fn sync_changes(&mut self, store: &NodeStore, changes: &ChangeSet) {
         for &id in &changes.removed {
             let _ = self.interaction.remove_node_slice(id);
             self.scroll.remove(id);
@@ -238,7 +252,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             if !store.is_live(id) {
                 continue;
             }
-            let disabled = store.try_row::<Interaction>(id).is_some_and(|i| i.disabled());
+            let disabled = store
+                .try_row::<Interaction>(id)
+                .is_some_and(|i| i.disabled());
             if self.interaction.is_disabled(id) != disabled {
                 let _ = self.interaction.set_disabled_slice(id, disabled);
                 self.bump_interaction_epoch();
@@ -254,24 +270,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             .sync_changes_with_interaction(store, changes, Some(&self.interaction));
     }
 
-    /// Applies one committed `ChangeSet` and runs the layout engine's self-gated pass without
-    /// running `reconcile_overlays` (used by backends that reconcile scroll offsets first and then
-    /// reconcile overlays once).
-    pub fn commit_without_overlays(&mut self, store: &NodeStore, changes: &ChangeSet) -> bool {
-        self.sync_changes(store, changes);
-        self.recompute_layout(store)
-    }
-
-    /// Applies one committed `ChangeSet`, runs the layout engine's self-gated pass, and reconciles
-    /// open top-layer overlays when relevant state changed. Returns whether a layout pass ran.
-    pub fn commit(&mut self, store: &NodeStore, changes: &ChangeSet) -> bool {
-        let ran = self.commit_without_overlays(store, changes);
-        self.reconcile_overlays_if_needed(store, changes, ran);
-        let (_, focus_layout_ran) = self.reconcile_focus_after_commit(store);
-        ran || focus_layout_ran
-    }
-
-    /// Runs the engine's self-gated layout pass for the store root at the current viewport.
+    /// Runs the engine's self-gated layout pass for the store root at the current viewport
+    /// (state-rule re-layouts between commits; commits go through [`Self::commit_frame`]).
     pub fn recompute_layout(&mut self, store: &NodeStore) -> bool {
         self.capture_scroll_anchors(store);
         let ran = self.layout.compute_layout_with_interaction(

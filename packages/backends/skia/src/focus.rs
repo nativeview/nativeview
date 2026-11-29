@@ -3,16 +3,16 @@
 
 use nve_abi::NodeId;
 use nve_engine::{FocusRecoveryResult, LayoutRect};
-use nve_layout::{is_subtree_closed_overlay, StoreLayoutEngine};
+use nve_layout::StoreLayoutEngine;
+use nve_tables::semantics::is_subtree_closed_overlay;
 use nve_store::NodeStore;
 use nve_tables::interaction::FocusModality;
 use nve_tables::tables::{is_subtree_display_none, InputKind, TextInput, Typography};
 
-/// Dirty summary returned by [`SkiaBackend::reconcile_focus_state`] for commit scene sync.
+/// Nodes whose focus state changed in [`SkiaBackend::apply_focus_recovery`] (commit scene sync).
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct FocusReconcileOutcome {
     pub dirty: [Option<NodeId>; 2],
-    pub layout_rerun: bool,
 }
 
 use crate::text::DEFAULT_FONT_WEIGHT;
@@ -382,11 +382,12 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         }
     }
 
-    pub(crate) fn reconcile_focus_state(&mut self, store: &NodeStore) -> FocusReconcileOutcome {
-        let (recovery, layout_rerun) = self
-            .layout_tree
-            .scene_mut()
-            .reconcile_focus_after_commit(store);
+    /// Mirrors the commit's scene focus recovery into the text-editing focus state.
+    pub(crate) fn apply_focus_recovery(
+        &mut self,
+        store: &NodeStore,
+        recovery: FocusRecoveryResult,
+    ) -> FocusReconcileOutcome {
         match recovery {
             FocusRecoveryResult::Moved { previous, next, .. } => {
                 let end_caret = self.text_input_value(store, next).map_or(0, |s| s.len());
@@ -410,7 +411,6 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                 self.sync_frame_hooks(store, &hook_buf[..hook_len]);
                 FocusReconcileOutcome {
                     dirty: [prev_live, Some(next)],
-                    layout_rerun,
                 }
             }
             FocusRecoveryResult::Cleared { previous } => {
@@ -421,7 +421,6 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                 }
                 FocusReconcileOutcome {
                     dirty: [prev_live, None],
-                    layout_rerun,
                 }
             }
             FocusRecoveryResult::Unchanged => {

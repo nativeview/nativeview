@@ -3,12 +3,12 @@
 
 use nve_backend_headless::HeadlessBackend;
 use nve_layout::{
-    is_overlay_closed, resolve_node_sc_state, InspectorHeatTracker, SceneStackingStyleSource,
+    resolve_node_sc_state, InspectorHeatTracker, SceneStackingStyleSource,
     ScopeIdx, ScopeKind, StackingStyleSource, StoreLayoutEngine,
 };
 use nve_store::{ChangeSet, NodeId, NodeStore};
 use nve_tables::snapshots::VisualSnapshot;
-use nve_tables::tables::{Display, Isolation, Position, TextInput};
+use nve_tables::tables::{is_closed_overlay, Display, Isolation, Position, TextInput};
 
 use super::chunks::{CHUNK_IS_REAL_SC, CHUNK_LIVE};
 use super::emit::{compute_inherit_hash, SceneSyncEnv};
@@ -397,7 +397,7 @@ impl CompositorScene {
         {
             if env.store.is_inline(id)
                 || is_node_display_none_effective(env.store, env.layout_tree, id)
-                || is_overlay_closed(env.store, id)
+                || is_closed_overlay(env.store, id)
             {
                 continue;
             }

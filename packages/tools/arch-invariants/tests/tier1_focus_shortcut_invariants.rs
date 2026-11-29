@@ -168,36 +168,45 @@ fn focus_unmount_recovery_is_deterministic_zero_alloc_and_post_overlay() {
         "[INV:focus-unmount-recovery] steady-state focus anchor & recovery must incur 0 heap allocs"
     );
 
-    // Structural guard: `LaidOutScene::commit` and `SkiaBackend::commit` MUST run focus recovery
-    // strictly AFTER overlay reconciliation.
+    // Structural guard: the one commit pipeline (`LaidOutScene::commit_frame_with`) MUST run
+    // focus recovery strictly AFTER overlay reconciliation, and backends MUST commit through it
+    // instead of re-sequencing the steps themselves.
     let idx = repo_index();
-    let layout_src = idx
-        .read_text("packages/core/layout/src/scene/mod.rs")
-        .expect("read layout scene/mod.rs");
-    let ov_pos = layout_src
+    let commit_src = idx
+        .read_text("packages/core/layout/src/scene/commit.rs")
+        .expect("read layout scene/commit.rs");
+    let body = &commit_src[commit_src
+        .find("pub fn commit_frame_with")
+        .expect("commit_frame_with")..];
+    let ov_pos = body
         .find("reconcile_overlays_if_needed")
         .expect("reconcile_overlays_if_needed call");
-    let rec_pos = layout_src
+    let rec_pos = body
         .find("reconcile_focus_after_commit")
         .expect("reconcile_focus_after_commit call");
     assert!(
         rec_pos > ov_pos,
-        "[INV:focus-unmount-recovery] LaidOutScene::commit must run focus recovery after overlay reconciliation"
+        "[INV:focus-unmount-recovery] LaidOutScene::commit_frame_with must run focus recovery after overlay reconciliation"
     );
 
-    let skia_src = idx
-        .read_text("packages/backends/skia/src/lib.rs")
-        .expect("read skia/src/lib.rs");
-    let skia_ov = skia_src
-        .find("reconcile_overlays_if_needed_with_transform")
-        .expect("skia overlay reconcile");
-    let skia_rec = skia_src
-        .find("reconcile_focus_state")
-        .expect("skia focus reconcile");
-    assert!(
-        skia_rec > skia_ov,
-        "[INV:focus-unmount-recovery] SkiaBackend::commit must run focus recovery after overlay reconciliation"
-    );
+    for path in [
+        "packages/backends/skia/src/lib.rs",
+        "packages/backends/headless/src/commit.rs",
+        "packages/core/runtime/src/state.rs",
+        "packages/core/runtime/src/surface.rs",
+    ] {
+        let src = idx.read_text(path).expect("read backend commit source");
+        assert!(
+            src.contains("commit_frame") || src.contains("commit_with("),
+            "[INV:focus-unmount-recovery] {path} must commit through LaidOutScene::commit_frame"
+        );
+        for step in ["reconcile_focus_after_commit", "reconcile_overlays_if_needed"] {
+            assert!(
+                !src.contains(step),
+                "[INV:focus-unmount-recovery] {path} must not re-sequence `{step}` outside commit_frame"
+            );
+        }
+    }
 }
 
 /// Enforces [INV:focus-visible-modality].

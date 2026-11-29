@@ -263,8 +263,12 @@ extern "C" fn rust_measure_callback(
 
 /// Returns `true` when `id` is an auto-sized, visible-overflow child along a scroll container's
 /// scrolling main axis.
-pub(crate) fn preserve_scroll_child_intrinsic_size(store: &NodeStore, id: NodeId) -> bool {
-    if nve_tables::tables::is_overlay_effectively_open(store, id) {
+pub(crate) fn preserve_scroll_child_intrinsic_size(
+    store: &NodeStore,
+    top_layer: &nve_layout::TopLayerIndex,
+    id: NodeId,
+) -> bool {
+    if top_layer.is_hoisted(id) {
         return false;
     }
     let Some(parent) = store.parent(id) else {

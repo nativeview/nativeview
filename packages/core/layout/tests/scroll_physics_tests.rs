@@ -51,7 +51,7 @@ fn make_single_scroller(
         height: vp_h,
         scale_factor: 1.0,
     });
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
     let _ = scene.reconcile_scroll_offsets(&store);
     (store, scene, sc)
 }
@@ -74,7 +74,7 @@ fn scroll_axes_enforced_across_clamp_delta_and_reconcile() {
             .requested_scroll_seq(1);
         tx.commit_into(&mut changes);
     }
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
     let _ = scene.reconcile_scroll_offsets(&store);
     assert_eq!(scene.scroll_offset(sc), (90.0, 0.0));
 
@@ -84,7 +84,7 @@ fn scroll_axes_enforced_across_clamp_delta_and_reconcile() {
         tx.edit::<Scroll>(sc).axes(ScrollAxes::None);
         tx.commit_into(&mut changes);
     }
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
     let _ = scene.reconcile_scroll_offsets(&store);
     assert_eq!(scene.scroll_offset(sc), (0.0, 0.0));
 }
@@ -285,7 +285,7 @@ fn overscroll_behavior_3x3_matrix_and_per_axis_isolation() {
                 scale_factor: 1.0,
             });
             scene.set_scroll_physics_profile(ScrollPhysicsProfile::Apple);
-            scene.commit(&store, &changes);
+            scene.commit_frame(&store, &changes);
             // Outer has room to scroll up (y = 100); inner is pinned at top (y = 0).
             let _ = scene.set_scroll_offset_clamped(&store, outer, 0.0, 100.0);
             let _ = scene.set_scroll_offset_clamped(&store, inner, 0.0, 0.0);
@@ -362,7 +362,7 @@ fn overscroll_behavior_3x3_matrix_and_per_axis_isolation() {
         height: 200.0,
         scale_factor: 1.0,
     });
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
     let _ = scene.apply_scroll_chain(&store, h_carousel, 0.0, 60.0, ScrollInputKind::Instant);
     assert!((scene.scroll_offset(v_feed).1 - 60.0).abs() < 0.1);
 }
@@ -474,7 +474,7 @@ fn layer1_scroll_anchoring_pins_visible_item_under_prepend_and_respects_none_and
         height: 600.0,
         scale_factor: 1.0,
     });
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
     // Scroll down to y = 250 (item[5] is right at the top of the viewport!).
     let _ = scene.set_scroll_offset_clamped(&store, scroller, 0.0, 250.0);
     let _ = scene.reconcile_scroll_offsets(&store);
@@ -500,7 +500,7 @@ fn layer1_scroll_anchoring_pins_visible_item_under_prepend_and_respects_none_and
         tx.set_children(wrapper, &items);
         tx.commit_into(&mut changes);
     }
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
     let _ = scene.reconcile_scroll_offsets(&store);
     let screen_y_after =
         scene.layout_of(anchor_item).unwrap().y - scene.layout_of(scroller).unwrap().y - scene.scroll_offset(scroller).1;
@@ -517,7 +517,7 @@ fn layer1_scroll_anchoring_pins_visible_item_under_prepend_and_respects_none_and
         tx.edit::<Layout>(banner).height(Length::points(120.0));
         tx.commit_into(&mut changes);
     }
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
     let _ = scene.reconcile_scroll_offsets(&store);
     assert!(
         (scene.scroll_offset(scroller).1 - 430.0).abs() <= 1.0,
@@ -537,7 +537,7 @@ fn layer1_scroll_anchoring_pins_visible_item_under_prepend_and_respects_none_and
         tx.set_children(wrapper, &items);
         tx.commit_into(&mut changes);
     }
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
     let _ = scene.reconcile_scroll_offsets(&store);
     assert!(
         (scene.scroll_offset(scroller).1 - 430.0).abs() <= 1.0,
@@ -758,10 +758,9 @@ fn programmatic_set_scroll_offset_and_explicit_seek_cancel_physics_and_clear_ove
             .requested_scroll_seq(1);
         tx.commit_into(&mut changes);
     }
-    scene.commit(&store, &changes);
-    let changed_ids = scene.reconcile_scroll_offsets(&store);
+    scene.commit_frame(&store, &changes);
     assert!(
-        changed_ids.contains(&sc),
+        scene.last_reconciled_scroll_nodes().contains(&sc),
         "explicit seek to already-clamped edge while overscrolled must report changed"
     );
     assert_eq!(scene.scroll_overscroll(sc).1, 0.0);
@@ -819,7 +818,7 @@ fn momentum_boundary_chaining_never_double_steps_ancestor_in_same_frame() {
     });
     scene.set_scroll_physics_profile(ScrollPhysicsProfile::Apple);
     scene.set_scroll_synthetic_momentum(true);
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
     let _ = scene.reconcile_scroll_offsets(&store);
     let _ = scene.set_scroll_offset_clamped(&store, outer, 0.0, 400.0);
     let _ = scene.set_scroll_offset_clamped(&store, inner, 0.0, 22.0);
@@ -968,7 +967,7 @@ fn physics_pool_bounds_entries_and_unphased_smooth_pixels_never_leak_dragging() 
         scale_factor: 1.0,
     });
     scene.set_scroll_physics_profile(ScrollPhysicsProfile::Apple);
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
 
     // 1. Unphased `ScrollTouchPhase::None` clamped scroll must leave 0 active entries.
     let out = scene.apply_scroll_chain(
@@ -1075,7 +1074,7 @@ fn scroll_anchor_gates_unscrolled_axis_stops_at_clip_boxes_and_skips_hidden_subt
         height: 300.0,
         scale_factor: 1.0,
     });
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
     let _ = scene.reconcile_scroll_offsets(&store);
 
     // 1. ScrollAxes::Both scrolled ONLY vertically (sx == 0, sy == 100): shifting `clip_box` right
@@ -1094,7 +1093,7 @@ fn scroll_anchor_gates_unscrolled_axis_stops_at_clip_boxes_and_skips_hidden_subt
         tx.set_children(scroller, &[top_spacer, clip_box, mid_wrap, item_b]);
         tx.commit_into(&mut changes);
     }
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
     let _ = scene.reconcile_scroll_offsets(&store);
     let (sx, sy) = scene.scroll_offset(scroller);
     assert!(
@@ -1115,7 +1114,7 @@ fn scroll_anchor_gates_unscrolled_axis_stops_at_clip_boxes_and_skips_hidden_subt
         tx.edit::<Layout>(mid_wrap).display(Display::None);
         tx.commit_into(&mut changes);
     }
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
     let _ = scene.reconcile_scroll_offsets(&store);
     assert!(
         (scene.scroll_offset(scroller).1 - 170.0).abs() <= 1.0,
@@ -1131,7 +1130,7 @@ fn scroll_anchor_gates_unscrolled_axis_stops_at_clip_boxes_and_skips_hidden_subt
         tx.edit::<Layout>(mid_wrap).display(Display::Flex);
         tx.commit_into(&mut changes);
     }
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
     let _ = scene.reconcile_scroll_offsets(&store);
     let _ = scene.set_scroll_offset_clamped(&store, scroller, 0.0, 330.0);
     scene.capture_scroll_anchors(&store);

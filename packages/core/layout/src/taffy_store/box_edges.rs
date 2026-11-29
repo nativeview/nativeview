@@ -12,12 +12,24 @@ use nve_tables::media::MediaEnv;
 
 use crate::{
     ParagraphStore, ResolvedBoxEdges, SizeConstraints, StoreLayoutEngine, SurfaceMeasure,
-    TextMeasurer,
+    TextMeasurer, TopLayerIndex,
 };
 
 use super::TaffyStoreLayout;
 
 impl TaffyStoreLayout {
+    /// The top-layer index this engine hoists overlays from.
+    #[inline]
+    pub fn top_layer(&self) -> &TopLayerIndex {
+        &self.top_layer
+    }
+
+    /// Completed full inheritance walks (each one rebuilds every box-children list).
+    #[inline]
+    pub fn inherit_walk_count(&self) -> u64 {
+        self.inherit_walks
+    }
+
     /// Enables or disables opt-in capture of exact Taffy resolved `margin`/`border`/`padding`/
     /// `content_size` into `self.box_edges`.
     ///
@@ -79,6 +91,10 @@ impl StoreLayoutEngine for TaffyStoreLayout {
 
     fn sync_changes(&mut self, store: &NodeStore, changes: &ChangeSet) {
         TaffyStoreLayout::sync_changes(self, store, changes);
+    }
+
+    fn top_layer(&self) -> &TopLayerIndex {
+        TaffyStoreLayout::top_layer(self)
     }
 
     fn sync_changes_with_interaction(

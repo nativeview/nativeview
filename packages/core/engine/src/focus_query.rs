@@ -10,7 +10,7 @@ use nve_tables::tables::{
     Link, Overlay, OverlayFlags, TextInput,
 };
 
-pub(crate) const MAX_TREE_DEPTH: usize = nve_tables::semantics::MAX_SEMANTIC_TREE_DEPTH;
+pub(crate) use nve_store::MAX_TREE_DEPTH;
 
 /// Returns `true` when `id` is a live editable text-entry control (`TextInput` with non-hidden kind).
 #[inline]

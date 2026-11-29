@@ -35,32 +35,6 @@ fn is_in_ancestor_chain(store: &NodeStore, start: NodeId, target: NodeId) -> boo
     false
 }
 
-#[inline]
-fn is_allowed_under_active_modal(
-    store: &NodeStore,
-    overlays: &super::overlay_scene::OverlayState,
-    node: NodeId,
-) -> bool {
-    let open = overlays.open_overlays();
-    let Some(modal_idx) = open.iter().rposition(|ro| ro.is_modal) else {
-        return true;
-    };
-    let mut cur = Some(node);
-    for _ in 0..MAX_TREE_DEPTH {
-        let Some(id) = cur else {
-            return false;
-        };
-        if open[modal_idx..].iter().any(|ro| ro.node == id) {
-            return true;
-        }
-        if overlays.get(id).is_some() {
-            return false;
-        }
-        cur = store.parent(id).filter(|&p| p != id);
-    }
-    false
-}
-
 struct AxisChainStep {
     is_y: bool,
     allow: bool,
@@ -213,8 +187,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let dx = if dx.is_finite() { dx } else { 0.0 };
         let dy = if dy.is_finite() { dy } else { 0.0 };
         let profile = self.scroll.physics.profile;
-        let smooth_wheel = matches!(kind, ScrollInputKind::DiscreteLines)
-            && !self.scroll.physics.reduced_motion;
+        let smooth_wheel =
+            matches!(kind, ScrollInputKind::DiscreteLines) && !self.scroll.physics.reduced_motion;
         let omega = profile.spring_omega();
         let (is_smooth_px, touch_phase, now_ms) = match kind {
             ScrollInputKind::SmoothPixels {
@@ -268,7 +242,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                     if latched.active_phase
                         && store.is_live(latched.target)
                         && store.has::<Scroll>(latched.target)
-                        && is_allowed_under_active_modal(store, &self.overlays, latched.target)
+                        && !self.is_inert_under_modal(store, latched.target)
                     {
                         effective_start = latched.target;
                     }
@@ -532,7 +506,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             return (self.scroll.physics.is_active(), false);
         }
         let profile = self.scroll.physics.profile;
-        let mut pending_chains = [(NodeId::NULL, false, 0.0f32, 0.0f32); MAX_ACTIVE_SCROLL_ENTRIES * 2];
+        let mut pending_chains =
+            [(NodeId::NULL, false, 0.0f32, 0.0f32); MAX_ACTIVE_SCROLL_ENTRIES * 2];
         let mut pending_count = 0usize;
         let mut i = 0usize;
         while i < self.scroll.physics.entries.len() {

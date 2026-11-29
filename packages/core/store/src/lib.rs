@@ -15,6 +15,10 @@
 
 extern crate self as nve_store;
 
+/// Maximum tree depth any walk over a `NodeStore` (ancestor chains, DFS, layout, hit-testing,
+/// semantics, publication) descends before truncating; guards corrupt cyclic parent pointers.
+pub const MAX_TREE_DEPTH: usize = 512;
+
 mod changes;
 mod column;
 mod commit;

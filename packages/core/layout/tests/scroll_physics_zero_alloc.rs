@@ -82,7 +82,7 @@ fn build_nested_3_scrollers() -> (NodeStore, LaidOutScene, [NodeId; 3]) {
     });
     scene.set_scroll_physics_profile(ScrollPhysicsProfile::Apple);
     scene.set_scroll_synthetic_momentum(true);
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
     let _ = scene.reconcile_scroll_offsets(&store);
     (store, scene, ids)
 }
@@ -226,7 +226,7 @@ fn scroll_anchor_capture_and_reconcile_1k_is_zero_alloc_steady_state() {
         height: 480.0,
         scale_factor: 1.0,
     });
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
     let _ = scene.set_scroll_offset_clamped(&store, scroller, 0.0, 2000.0);
     let _ = scene.reconcile_scroll_offsets(&store);
 
@@ -237,7 +237,7 @@ fn scroll_anchor_capture_and_reconcile_1k_is_zero_alloc_steady_state() {
         tx.edit::<Layout>(rows[10]).height(Length::points(64.0));
         tx.commit_into(&mut changes);
     }
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
     let _ = scene.reconcile_scroll_offsets(&store);
 
     // Steady-state capture_scroll_anchors + reconcile_scroll_offsets must perform 0 allocs
@@ -250,7 +250,7 @@ fn scroll_anchor_capture_and_reconcile_1k_is_zero_alloc_steady_state() {
             tx.edit::<Layout>(rows[10]).height(Length::points(h));
             tx.commit_into(&mut changes);
         }
-        scene.sync_changes(&store, &changes);
+        scene.layout_engine_mut().sync_changes(&store, &changes);
         let (_, cap_allocs) = count_allocs(|| {
             scene.capture_scroll_anchors(&store);
         });
@@ -262,7 +262,8 @@ fn scroll_anchor_capture_and_reconcile_1k_is_zero_alloc_steady_state() {
             None,
         );
         assert!(ran);
-        let (changed_len, rec_allocs) = count_allocs(|| scene.reconcile_scroll_offsets(&store).len());
+        let (changed_len, rec_allocs) =
+            count_allocs(|| scene.reconcile_scroll_offsets(&store).len());
         assert_eq!(changed_len, 1);
         allocs += cap_allocs + rec_allocs;
     }

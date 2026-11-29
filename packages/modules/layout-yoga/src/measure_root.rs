@@ -47,6 +47,8 @@ pub(crate) fn measure_root_dry_run(
     };
     scratch.dry_run = true;
     scratch.active_root = root;
+    // Hoisted roots stay out of every dry-run child list (`exclude_overlay_from_dom_parent`).
+    let _ = scratch.top_layer.refresh(store, root);
     let scale = engine.last_pass.map_or(1.0, |(_, _, _, s)| s);
     // SAFETY: `scratch.config` is a live owned `YGConfigRef`; initializes scale factor even when
     // `measure_root` runs before the first `compute_layout`.

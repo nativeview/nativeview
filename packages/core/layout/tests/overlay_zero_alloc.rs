@@ -66,8 +66,14 @@ fn top_layer_overlay_reconcile_stacking_and_hit_test_are_zero_alloc() {
         tx.edit::<Overlay>(popover)
             .layer(OverlayLayer::Popover)
             .anchor_id("portal-anchor")
-            .options(OverlayFlags::OPEN | OverlayFlags::LIGHT_DISMISS | OverlayFlags::FLIP | OverlayFlags::SHIFT);
-        tx.edit::<Interaction>(popover).listen(InteractionEvent::Press);
+            .options(
+                OverlayFlags::OPEN
+                    | OverlayFlags::LIGHT_DISMISS
+                    | OverlayFlags::FLIP
+                    | OverlayFlags::SHIFT,
+            );
+        tx.edit::<Interaction>(popover)
+            .listen(InteractionEvent::Press);
 
         let modal = tx.create();
         tx.edit::<Layout>(modal)
@@ -76,7 +82,8 @@ fn top_layer_overlay_reconcile_stacking_and_hit_test_are_zero_alloc() {
         tx.edit::<Overlay>(modal)
             .layer(OverlayLayer::Modal)
             .options(OverlayFlags::OPEN | OverlayFlags::BACKDROP_SCRIM);
-        tx.edit::<Interaction>(modal).listen(InteractionEvent::Press);
+        tx.edit::<Interaction>(modal)
+            .listen(InteractionEvent::Press);
 
         tx.set_children(spacer, &[anchor, popover, modal]);
         tx.set_children(scroller, &[spacer]);
@@ -87,7 +94,7 @@ fn top_layer_overlay_reconcile_stacking_and_hit_test_are_zero_alloc() {
 
     let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
     scene.set_viewport(VP);
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
     assert_eq!(scene.open_overlays().len(), 2);
 
     // Warm StackingPlan + scroll/reconcile/hit-test scratch buffers.
@@ -98,7 +105,7 @@ fn top_layer_overlay_reconcile_stacking_and_hit_test_are_zero_alloc() {
         tx.edit::<Transform>(anchor)
             .translate_x((step as f32) * 4.0);
         tx.commit_into(&mut changes);
-        scene.commit(&store, &changes);
+        scene.commit_frame(&store, &changes);
         let style_src = SceneStackingStyleSource {
             interaction: scene.interaction_tracker(),
             resolve_transform: |_, tf| tf,
@@ -119,7 +126,7 @@ fn top_layer_overlay_reconcile_stacking_and_hit_test_are_zero_alloc() {
                     .translate_x(((step % 8) as f32) * 3.0);
                 tx.commit_into(&mut changes);
             }
-            scene.commit(&store, &changes);
+            scene.commit_frame(&store, &changes);
             assert!(scene.resolved_overlay(popover).is_some());
             assert!(scene.resolved_overlay(modal).is_some());
             let style_src = SceneStackingStyleSource {

@@ -34,7 +34,7 @@ pub(super) fn hit_test_focusable(
     let mut cur = backend
         .hit_test_interaction(store, x, y)
         .or_else(|| backend.hit_test(store, x, y))?;
-    for _ in 0..256 {
+    for _ in 0..nve_layout::MAX_TREE_DEPTH {
         if is_focusable(store, cur) {
             return Some(cur);
         }

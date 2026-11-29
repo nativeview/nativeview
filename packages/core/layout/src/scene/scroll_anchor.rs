@@ -19,8 +19,8 @@ use nve_tables::tables::{
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
 use super::LaidOutScene;
-use super::overlay_scene::is_subtree_closed_overlay;
 use super::scroll::{ScrollOffsets, scroll_axes_allow};
+use nve_tables::semantics::is_subtree_closed_overlay;
 
 const ANCHOR_AXIS_X: u8 = 1 << 0;
 const ANCHOR_AXIS_Y: u8 = 1 << 1;
@@ -184,9 +184,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             if let Some((anchor, r)) =
                 find_first_visible_anchor(self, store, container, search_vp, 0)
             {
-                let scrolled_axes =
-                    (if scrolled_x { ANCHOR_AXIS_X } else { 0 })
-                        | (if scrolled_y { ANCHOR_AXIS_Y } else { 0 });
+                let scrolled_axes = (if scrolled_x { ANCHOR_AXIS_X } else { 0 })
+                    | (if scrolled_y { ANCHOR_AXIS_Y } else { 0 });
                 captured.push(CapturedScrollAnchor {
                     container,
                     anchor,

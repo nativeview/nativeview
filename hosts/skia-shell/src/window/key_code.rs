@@ -2,7 +2,6 @@
 //! with zero heap allocations.
 
 use nve_abi::{InteractionEvent, NodeId};
-use nve_layout::is_overlay_closed;
 use nve_store::NodeStore;
 use nve_tables::tables::{is_node_display_none, Interaction};
 use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
@@ -19,7 +18,7 @@ pub(super) fn has_keydown_listener(store: &NodeStore, id: NodeId) -> bool {
 
 pub(super) fn find_keydown_target_from(store: &NodeStore, start: NodeId) -> NodeId {
     let mut cur = start;
-    for _ in 0..256 {
+    for _ in 0..nve_layout::MAX_TREE_DEPTH {
         if store.is_live(cur) && has_keydown_listener(store, cur) {
             return cur;
         }
@@ -40,7 +39,8 @@ pub(super) fn collect_tab_order(store: &NodeStore, root: NodeId) -> Vec<NodeId> 
     let mut stack = vec![root];
     let mut seq = 0usize;
     while let Some(id) = stack.pop() {
-        if !store.is_live(id) || is_node_display_none(store, id) || is_overlay_closed(store, id) {
+        // `is_node_display_none` covers closed overlays (`display: none` until opened).
+        if !store.is_live(id) || is_node_display_none(store, id) {
             continue;
         }
         if is_focusable(store, id) {

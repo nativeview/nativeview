@@ -69,7 +69,9 @@ mod unavailable_impl {
     use std::sync::Arc;
 
     use nve_engine::{LayoutRect, Viewport};
-    use nve_layout::{SizeConstraints, StoreLayoutEngine, SurfaceMeasure, TextMeasurer};
+    use nve_layout::{
+        SizeConstraints, StoreLayoutEngine, SurfaceMeasure, TextMeasurer, TopLayerIndex,
+    };
     use nve_store::{ChangeSet, NodeId, NodeStore};
 
     use crate::YogaUnavailableError;
@@ -101,6 +103,10 @@ mod unavailable_impl {
         }
 
         fn sync_changes(&mut self, _store: &NodeStore, _changes: &ChangeSet) {
+            match self._uninhabited {}
+        }
+
+        fn top_layer(&self) -> &TopLayerIndex {
             match self._uninhabited {}
         }
 

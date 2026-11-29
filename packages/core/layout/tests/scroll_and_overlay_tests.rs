@@ -12,7 +12,8 @@ use nve_engine::Viewport;
 use nve_layout::overlay::{
     Placement, PositionOptions, Rect, Size, Viewport as OverlayViewport, compute_overlay_position,
 };
-use nve_layout::{LaidOutScene, TaffyStoreLayout, is_subtree_closed_overlay};
+use nve_layout::{LaidOutScene, TaffyStoreLayout};
+use nve_tables::semantics::is_subtree_closed_overlay;
 use nve_store::{ChangeSet, Length, NodeId, NodeStore};
 use nve_tables::interaction::CursorKind;
 use nve_tables::tables::{
@@ -96,7 +97,7 @@ fn requested_scroll_seq_supports_repeat_jump_to_zero_preserves_user_scroll_and_i
         height: 300.0,
         scale_factor: 1.0,
     });
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
 
     // 1. seq == 0 must NEVER force a jump even when requested_scroll_y is Some(120.0).
     assert!(scene.last_reconciled_scroll_nodes().is_empty());
@@ -111,8 +112,7 @@ fn requested_scroll_seq_supports_repeat_jump_to_zero_preserves_user_scroll_and_i
             .requested_scroll_seq(1);
         tx.commit_into(&mut changes);
     }
-    scene.commit(&store, &changes);
-    assert_eq!(scene.reconcile_scroll_offsets(&store), &[scroller]);
+    scene.commit_frame(&store, &changes);
     assert_eq!(scene.last_reconciled_scroll_nodes(), &[scroller]);
     assert_eq!(scene.scroll_offset(scroller), (0.0, 120.0));
     assert!(scene.reconcile_scroll_offsets(&store).is_empty());
@@ -132,8 +132,8 @@ fn requested_scroll_seq_supports_repeat_jump_to_zero_preserves_user_scroll_and_i
             .requested_scroll_seq(2);
         tx.commit_into(&mut changes);
     }
-    scene.commit(&store, &changes);
-    assert_eq!(scene.reconcile_scroll_offsets(&store), &[scroller]);
+    scene.commit_frame(&store, &changes);
+    assert_eq!(scene.last_reconciled_scroll_nodes(), &[scroller]);
     assert_eq!(scene.scroll_offset(scroller), (0.0, 0.0));
 
     scene.set_scroll_offset_clamped(&store, scroller, 0.0, 260.0);
@@ -145,8 +145,8 @@ fn requested_scroll_seq_supports_repeat_jump_to_zero_preserves_user_scroll_and_i
             .requested_scroll_seq(3);
         tx.commit_into(&mut changes);
     }
-    scene.commit(&store, &changes);
-    assert_eq!(scene.reconcile_scroll_offsets(&store), &[scroller]);
+    scene.commit_frame(&store, &changes);
+    assert_eq!(scene.last_reconciled_scroll_nodes(), &[scroller]);
     assert_eq!(scene.scroll_offset(scroller), (0.0, 0.0));
 
     // 5. Positive probe proving `CountingAlloc` is active + steady-state zero-alloc guard.
@@ -196,7 +196,7 @@ fn scroll_seq_handles_wrap_reset_single_axis_and_recycled_generation() {
         height: 200.0,
         scale_factor: 1.0,
     });
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
 
     // 1. u32::MAX -> 1 wrap must trigger.
     {
@@ -206,8 +206,8 @@ fn scroll_seq_handles_wrap_reset_single_axis_and_recycled_generation() {
             .requested_scroll_seq(u32::MAX);
         tx.commit_into(&mut changes);
     }
-    scene.commit(&store, &changes);
-    assert_eq!(scene.reconcile_scroll_offsets(&store), &[scroller]);
+    scene.commit_frame(&store, &changes);
+    assert_eq!(scene.last_reconciled_scroll_nodes(), &[scroller]);
     assert_eq!(scene.scroll_offset(scroller), (0.0, 120.0));
 
     {
@@ -217,8 +217,8 @@ fn scroll_seq_handles_wrap_reset_single_axis_and_recycled_generation() {
             .requested_scroll_seq(1);
         tx.commit_into(&mut changes);
     }
-    scene.commit(&store, &changes);
-    assert_eq!(scene.reconcile_scroll_offsets(&store), &[scroller]);
+    scene.commit_frame(&store, &changes);
+    assert_eq!(scene.last_reconciled_scroll_nodes(), &[scroller]);
     assert_eq!(scene.scroll_offset(scroller), (0.0, 50.0));
 
     // 2. 1 -> 0 -> 1 reset must re-trigger seq == 1 after clearing to 0!
@@ -227,7 +227,7 @@ fn scroll_seq_handles_wrap_reset_single_axis_and_recycled_generation() {
         tx.edit::<Scroll>(scroller).requested_scroll_seq(0);
         tx.commit_into(&mut changes);
     }
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
     assert!(scene.reconcile_scroll_offsets(&store).is_empty());
     scene.set_scroll_offset_clamped(&store, scroller, 10.0, 180.0);
     {
@@ -238,8 +238,8 @@ fn scroll_seq_handles_wrap_reset_single_axis_and_recycled_generation() {
             .requested_scroll_seq(1);
         tx.commit_into(&mut changes);
     }
-    scene.commit(&store, &changes);
-    assert_eq!(scene.reconcile_scroll_offsets(&store), &[scroller]);
+    scene.commit_frame(&store, &changes);
+    assert_eq!(scene.last_reconciled_scroll_nodes(), &[scroller]);
     // 3. Single-axis (Some(75.0), None) MUST preserve existing Y=180.0!
     assert_eq!(scene.scroll_offset(scroller), (75.0, 180.0));
 
@@ -266,7 +266,7 @@ fn scroll_seq_handles_wrap_reset_single_axis_and_recycled_generation() {
         tx.commit_into(&mut changes);
         zsc
     };
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
     let _ = scene.reconcile_scroll_offsets(&store);
     assert!(!scene.scroll_offsets().contains(zero_scroller));
     assert_eq!(scene.scroll_offsets().last_requested_seq(zero_scroller), 1);
@@ -303,8 +303,8 @@ fn scroll_seq_handles_wrap_reset_single_axis_and_recycled_generation() {
     assert_ne!(recycled, zero_scroller);
     // CRITICAL P1-4 assertion: BEFORE reconcile_scroll_offsets runs, generation mismatch MUST return 0.
     assert_eq!(scene.scroll_offsets().last_requested_seq(recycled), 0);
-    scene.commit(&store, &changes);
-    assert_eq!(scene.reconcile_scroll_offsets(&store), &[recycled]);
+    scene.commit_frame(&store, &changes);
+    assert_eq!(scene.last_reconciled_scroll_nodes(), &[recycled]);
     assert_eq!(scene.scroll_offset(recycled), (0.0, 90.0));
     assert_eq!(scene.scroll_offsets().last_requested_seq(recycled), 1);
 
@@ -409,7 +409,7 @@ fn top_layer_overlay_escapes_overflow_hidden_flips_on_collision_and_modal_blocks
         height: 280.0,
         scale_factor: 1.0,
     });
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
 
     // Trigger is at y=220..250 in a 280px viewport -> BottomStart (y=258..338) overflows, so
     // overlay MUST flip to TopStart (y = 220 - 8 - 80 = 132), completely outside clipper (220..250)!
@@ -429,7 +429,7 @@ fn top_layer_overlay_escapes_overflow_hidden_flips_on_collision_and_modal_blocks
         tx.edit::<Overlay>(overlay_node).layer(OverlayLayer::Modal);
         tx.commit_into(&mut changes);
     }
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
     assert_eq!(scene.hit_test(&store, 220.0, 150.0), Some(overlay_btn));
     assert_eq!(
         scene.hit_test(&store, 30.0, 20.0),
@@ -443,7 +443,7 @@ fn top_layer_overlay_escapes_overflow_hidden_flips_on_collision_and_modal_blocks
         tx.edit::<Overlay>(overlay_node).options(OverlayFlags::NONE);
         tx.commit_into(&mut changes);
     }
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
     assert!(scene.resolved_overlay(overlay_node).is_none());
     assert_eq!(scene.hit_test(&store, 220.0, 150.0), None);
     assert_eq!(scene.hit_test(&store, 30.0, 20.0), Some(bg_btn));
@@ -480,7 +480,7 @@ fn cursor_inherits_from_ancestors_and_converts_disabled_pointer_to_not_allowed()
         height: 200.0,
         scale_factor: 1.0,
     });
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
 
     let _ = scene.dispatch_pointer_move(&store, 20.0, 10.0);
     assert_eq!(scene.interaction_tracker().hovered(), Some(child_label));
@@ -497,7 +497,7 @@ fn cursor_inherits_from_ancestors_and_converts_disabled_pointer_to_not_allowed()
         tx.edit::<Interaction>(child_label).cursor(CursorKind::Pointer);
         tx.commit_into(&mut changes);
     }
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
     assert_eq!(scene.current_cursor(&store), CursorKind::NotAllowed);
 }
 
@@ -579,7 +579,7 @@ fn overlay_tracks_transformed_scrolled_anchor_handles_missing_detach_and_explici
         height: 300.0,
         scale_factor: 1.0,
     });
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
 
     // Anchor layout is (0, 100, 40, 20), plus translate (30, 15) -> visual rect (30, 115, 40, 20).
     // BottomStart + offset 4 -> (30, 139).
@@ -589,7 +589,7 @@ fn overlay_tracks_transformed_scrolled_anchor_handles_missing_detach_and_explici
 
     // Scrolling scroller by y=50 moves anchor visual rect to y=65 -> overlay origin_y = 65 + 20 + 4 = 89!
     scene.set_scroll_offset_clamped(&store, scroller, 0.0, 50.0);
-    scene.reconcile_overlays(&store);
+    scene.reconcile_overlays_with_transform(&store, |_, base| base);
     let ro_scrolled = scene.resolved_overlay(ov).expect("scrolled overlay");
     assert!((ro_scrolled.origin_y - 89.0).abs() < 1e-3, "got {}", ro_scrolled.origin_y);
 
@@ -607,7 +607,7 @@ fn overlay_tracks_transformed_scrolled_anchor_handles_missing_detach_and_explici
         tx.edit::<Overlay>(explicit_modal).options(OverlayFlags::NONE);
         tx.commit_into(&mut changes);
     }
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
     assert!(scene.resolved_overlay(ov).is_some());
     assert!(is_subtree_closed_overlay(&store, explicit_modal));
     assert!(!is_subtree_closed_overlay(&store, ov_child));
@@ -624,7 +624,7 @@ fn overlay_tracks_transformed_scrolled_anchor_handles_missing_detach_and_explici
         tx.detach::<Overlay>(ov);
         tx.commit_into(&mut changes);
     }
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
     assert!(scene.resolved_overlay(ov).is_none());
     let _ = anchor;
 }

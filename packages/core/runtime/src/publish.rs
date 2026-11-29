@@ -155,7 +155,7 @@ impl SurfaceState {
         let t_pub = Timer::start();
         let scene = &self.scene;
         self.delta
-            .record(store, changes, scene.paragraphs(), laid_out, |id| {
+            .record(store, changes, scene.paragraphs(), scene.top_layer(), laid_out, |id| {
                 scene.layout_of(id).map(layout_rect_to_abi)
             });
 

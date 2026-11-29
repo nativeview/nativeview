@@ -12,7 +12,7 @@ use nve_engine::{InteractionTracker, LayoutRect, Viewport};
 use nve_store::{ChangeSet, NodeId, NodeStore, RowPatchView};
 use nve_tables::media::MediaEnv;
 
-use crate::{ParagraphStore, ResolvedBoxEdges, TextMeasurer};
+use crate::{ParagraphStore, ResolvedBoxEdges, TextMeasurer, TopLayerIndex};
 
 /// Direct `NodeStore` layout engine trait implemented by [`crate::TaffyStoreLayout`], real
 /// React Native Yoga (`packages/modules/layout-yoga`), custom layout engines,
@@ -25,7 +25,13 @@ pub trait StoreLayoutEngine: Send {
     fn name(&self) -> &'static str;
 
     /// Invalidates cached layout entries for every layout/measure/structural change in `changes`.
+    ///
+    /// Every engine owns one [`TopLayerIndex`] and syncs it first (`TopLayerIndex::sync`), then
+    /// hoists exactly its [`TopLayerIndex::hoisted`] roots to the layout root.
     fn sync_changes(&mut self, store: &NodeStore, changes: &ChangeSet);
+
+    /// The engine's top-layer index: the single source of which overlay roots are hoisted.
+    fn top_layer(&self) -> &TopLayerIndex;
 
     /// Variant of [`Self::sync_changes`] that also resolves active `:hover`/`:active` state rules
     /// on inline paragraph runs.
@@ -152,6 +158,10 @@ impl<L: StoreLayoutEngine + ?Sized> StoreLayoutEngine for Box<L> {
         (**self).sync_changes(store, changes);
     }
 
+    fn top_layer(&self) -> &TopLayerIndex {
+        (**self).top_layer()
+    }
+
     fn sync_changes_with_interaction(
         &mut self,
         store: &NodeStore,
@@ -239,4 +249,3 @@ impl<L: StoreLayoutEngine + ?Sized> StoreLayoutEngine for Box<L> {
         (**self).visit_responsive_patches(store, id, f);
     }
 }
-

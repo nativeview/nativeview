@@ -26,6 +26,8 @@ pub(super) struct StyleView<'a> {
     pub(super) store: &'a NodeStore,
     pub(super) id: NodeId,
     pub(super) is_root: bool,
+    /// Top-layer root hoisted to the layout root (`TopLayerIndex::is_hoisted`).
+    pub(super) hoisted: bool,
     pub(super) root_fills_viewport: bool,
     pub(super) viewport: (f32, f32),
     pub(super) rtl: bool,
@@ -51,8 +53,7 @@ impl<'a> StyleView<'a> {
 
     #[inline(always)]
     fn is_hoisted_open_overlay(&self) -> bool {
-        !self.is_root
-            && nve_tables::tables::is_open_overlay(self.store, self.id)
+        self.hoisted
             && !matches!(self.effective_display(), NveDisplay::None | NveDisplay::Contents)
     }
 

@@ -16,6 +16,7 @@ mod paragraph;
 mod paragraph_measure;
 pub mod scene;
 mod taffy_store;
+mod top_layer;
 
 pub use engine::{DynLayoutEngine, SizeConstraints, StoreLayoutEngine, SurfaceMeasure};
 pub use inspector::{
@@ -36,20 +37,19 @@ pub use paragraph_measure::{
 };
 pub use scene::{
     ActiveScrollAxis, ActiveScrollEntry, AxisPhase, CS_CLIPS, CS_HAS_SCROLL, CS_IS_STICKY,
-    CS_IS_TOP_LAYER, CS_IS_TRANSFORM, ClipScrollIdx, ClipScrollNode, ItemCount, ItemPaintPhase,
-    LaidOutScene, MAX_ACTIVE_SCROLL_ENTRIES, OverlayState, ResolvedOverlay, SCOPE_HAS_BACKDROP_SCRIM, SCOPE_HAS_SCROLL,
-    SCOPE_IS_MODAL, SCOPE_IS_STICKY, SCOPE_IS_TOP_LAYER, SceneStackingStyleSource, ScopeIdx,
-    ScopeKind, ScrollChainOutcome, ScrollInputKind, ScrollOffsets, ScrollPhysicsPool,
-    ScrollPhysicsProfile, ScrollTimestampMs, ScrollTouchPhase, StackingBucket, StackingItem,
-    StackingPlan,
-    StackingScope, StackingStyleSource, TopLayerScope, ZOrder, bucket_for_sc_z,
-    classify_node_sc_with_parent_display, compute_scroll_content_size, is_overlay_closed,
-    is_subtree_closed_overlay, layout_snapshot_of, length_to_dim, normalize_shift_wheel,
-    paragraph_content_insets, resolve_node_sc_state, rubber_band_forward, rubber_band_inverse,
-    scroll_axes_allow, visual_snapshot_of,
+    CS_IS_TOP_LAYER, CS_IS_TRANSFORM, ClipScrollIdx, ClipScrollNode, CommitHooks, CommitOutcome,
+    ItemCount, ItemPaintPhase, LaidOutScene, MAX_ACTIVE_SCROLL_ENTRIES, NoCommitHooks,
+    OverlayState, ResolvedOverlay, SCOPE_HAS_BACKDROP_SCRIM, SCOPE_HAS_SCROLL, SCOPE_IS_MODAL,
+    SCOPE_IS_STICKY, SCOPE_IS_TOP_LAYER, SceneStackingStyleSource, ScopeIdx, ScopeKind,
+    ScrollChainOutcome, ScrollInputKind, ScrollOffsets, ScrollPhysicsPool, ScrollPhysicsProfile,
+    ScrollTimestampMs, ScrollTouchPhase, StackingBucket, StackingItem, StackingPlan, StackingScope,
+    StackingStyleSource, TopLayerScope, ZOrder, bucket_for_sc_z,
+    classify_node_sc_with_parent_display, compute_scroll_content_size, layout_snapshot_of,
+    length_to_dim, normalize_shift_wheel, paragraph_content_insets, resolve_node_sc_state,
+    rubber_band_forward, rubber_band_inverse, scroll_axes_allow, visual_snapshot_of,
 };
 pub use taffy_store::TaffyStoreLayout;
 pub use taffy_store::responsive_text::ResponsiveTextEnv;
+pub use top_layer::TopLayerIndex;
 
-/// Maximum tree depth any layout, hit-test, or publication walk descends before truncating.
-pub const MAX_TREE_DEPTH: usize = 512;
+pub use nve_store::MAX_TREE_DEPTH;

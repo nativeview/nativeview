@@ -45,7 +45,7 @@ pub(super) fn pointer_flags(mods: ModifiersState, button: u8, extra: EventFlags)
 
 pub(super) fn is_subtree_disabled(store: &NodeStore, start: NodeId) -> bool {
     let mut cur = start;
-    for _ in 0..256 {
+    for _ in 0..nve_layout::MAX_TREE_DEPTH {
         if store
             .try_row::<Interaction>(cur)
             .is_some_and(|i| i.disabled())
@@ -68,7 +68,7 @@ pub(super) fn find_capture_target(store: &NodeStore, start: NodeId) -> Option<No
         return None;
     }
     let mut cur = start;
-    for _ in 0..256 {
+    for _ in 0..nve_layout::MAX_TREE_DEPTH {
         if let Some(inter) = store.try_row::<Interaction>(cur)
             && inter.capture_mode() == PointerCaptureMode::OnPrimaryDown
         {
@@ -98,7 +98,7 @@ pub(super) fn any_ancestor(
     mut pred: impl FnMut(NodeId) -> bool,
 ) -> bool {
     let mut cur = start;
-    for _ in 0..256 {
+    for _ in 0..nve_layout::MAX_TREE_DEPTH {
         if pred(cur) {
             return true;
         }

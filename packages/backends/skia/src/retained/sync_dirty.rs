@@ -5,10 +5,11 @@
 use std::collections::HashSet;
 
 use nve_layout::{
-    is_subtree_closed_overlay, resolve_node_sc_state, InspectorHeatTracker, StackingStyleSource,
+    resolve_node_sc_state, InspectorHeatTracker, StackingStyleSource,
     StoreLayoutEngine,
 };
 use nve_store::{ChangeSet, NodeId, NveTable, ResourceId, TableStorage};
+use nve_tables::semantics::is_subtree_closed_overlay;
 use nve_tables::tables::{Image, Interaction, Position, Visual};
 
 use super::chunks::{LocalPaintOp, NodeChunkMeta, ResolvedChunkText};

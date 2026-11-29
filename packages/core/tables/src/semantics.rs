@@ -5,7 +5,7 @@
 //! `nve-backend-web`, and `nve-dioxus` with zero `accesskit` or backend dependencies.
 
 use nve_abi::NodeId;
-use nve_store::{NodeStore, NveTable, TableStorage};
+use nve_store::{MAX_TREE_DEPTH, NodeStore, NveTable, TableStorage};
 
 pub use crate::semantics_accname::{SemanticScratch, compute_accessible_name_into};
 pub(crate) use crate::semantics_accname::{
@@ -22,10 +22,7 @@ use crate::tables::{
     is_node_display_none,
 };
 
-/// Maximum ancestor/tree traversal depth guarded against corrupted cycles.
-pub const MAX_SEMANTIC_TREE_DEPTH: usize = 256;
-
-/// Iterates `id` and its ancestors (bounded by [`MAX_SEMANTIC_TREE_DEPTH`], cycle-safe) and
+/// Iterates `id` and its ancestors (bounded by [`MAX_TREE_DEPTH`], cycle-safe) and
 /// returns `true` as soon as `pred` holds for one of them.
 #[inline]
 fn any_ancestor_or_self(
@@ -34,7 +31,7 @@ fn any_ancestor_or_self(
     mut pred: impl FnMut(NodeId) -> bool,
 ) -> bool {
     let mut cur = Some(id);
-    for _ in 0..MAX_SEMANTIC_TREE_DEPTH {
+    for _ in 0..MAX_TREE_DEPTH {
         let Some(nid) = cur else {
             break;
         };
@@ -63,11 +60,11 @@ pub fn is_within_subtree(store: &NodeStore, node: NodeId, ancestor: NodeId) -> b
 }
 
 /// Writes the ancestor-or-self chain of `id` (self first, bounded by
-/// [`MAX_SEMANTIC_TREE_DEPTH`]) into `chain` and returns its length.
+/// [`MAX_TREE_DEPTH`]) into `chain` and returns its length.
 fn ancestor_chain(
     store: &NodeStore,
     id: NodeId,
-    chain: &mut [NodeId; MAX_SEMANTIC_TREE_DEPTH],
+    chain: &mut [NodeId; MAX_TREE_DEPTH],
 ) -> usize {
     let mut len = 0;
     any_ancestor_or_self(store, id, |nid| {
@@ -81,8 +78,8 @@ fn ancestor_chain(
 /// Returns `true` when connected node `a` comes strictly before `b` in document pre-order
 /// (O(depth), zero heap allocations).
 pub(crate) fn precedes_in_document(store: &NodeStore, a: NodeId, b: NodeId) -> bool {
-    let mut chain_a = [NodeId::NULL; MAX_SEMANTIC_TREE_DEPTH];
-    let mut chain_b = [NodeId::NULL; MAX_SEMANTIC_TREE_DEPTH];
+    let mut chain_a = [NodeId::NULL; MAX_TREE_DEPTH];
+    let mut chain_b = [NodeId::NULL; MAX_TREE_DEPTH];
     let len_a = ancestor_chain(store, a, &mut chain_a);
     let len_b = ancestor_chain(store, b, &mut chain_b);
     // Walk both chains from the root side until they diverge.

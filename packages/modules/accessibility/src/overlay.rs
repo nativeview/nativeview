@@ -1,13 +1,11 @@
-//! Top-layer [`Overlay`] accessibility helpers: exclusion of closed/hidden-ancestor overlays,
+//! Top-layer `Overlay` accessibility helpers: exclusion of closed/hidden-ancestor overlays,
 //! root-level top-layer hoisting, modal background inerting, viewport affine translation, and
 //! scroll-anchored dirty propagation.
 
 use accesskit::{Affine, NodeId as AccessKitNodeId};
 use nve_engine::LayoutRect;
-use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::{
-    is_closed_overlay, is_open_overlay, Accessibility, Overlay, OverlayFlags,
-};
+use nve_store::{NodeId, NodeStore, MAX_TREE_DEPTH};
+use nve_tables::tables::{is_closed_overlay, Accessibility};
 
 use crate::geometry::{
     is_node_display_contents_transparent, is_node_excluded, A11yGeometryProvider,
@@ -15,9 +13,7 @@ use crate::geometry::{
 use crate::id::{encode_store_node_id, StoreEpoch};
 use crate::inline::is_semantic_inline_node;
 
-const MAX_OVERLAY_ANCESTOR_DEPTH: usize = 256;
-
-/// Resolved top-layer geometry and modality for one open [`Overlay`] in the accessibility tree.
+/// Resolved top-layer geometry and modality for one open `Overlay` in the accessibility tree.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct A11yOverlayInfo {
     pub node: NodeId,
@@ -28,8 +24,9 @@ pub struct A11yOverlayInfo {
     pub is_modal: bool,
 }
 
-/// Returns `true` when `id` is a closed [`Overlay`] or an open [`Overlay`] beneath any
-/// `display: none`, closed-overlay, or `aria-hidden` DOM ancestor.
+/// Returns `true` when `id` is a closed `Overlay`, or a top-layer root (emitted at the tree
+/// root, away from its DOM ancestors) beneath a state-rule `display: none` or `aria-hidden`
+/// ancestor. Static `display: none` / closed-overlay ancestors never let a root hoist at all.
 #[inline]
 pub(crate) fn is_overlay_hidden_or_under_hidden_ancestor(
     store: &NodeStore,
@@ -39,11 +36,11 @@ pub(crate) fn is_overlay_hidden_or_under_hidden_ancestor(
     if is_closed_overlay(store, id) {
         return true;
     }
-    if !is_open_overlay(store, id) {
+    if geo.resolved_overlay(id).is_none() {
         return false;
     }
     let mut cur = store.parent(id);
-    for _ in 0..MAX_OVERLAY_ANCESTOR_DEPTH {
+    for _ in 0..MAX_TREE_DEPTH {
         let Some(p) = cur else {
             break;
         };
@@ -52,7 +49,6 @@ pub(crate) fn is_overlay_hidden_or_under_hidden_ancestor(
         }
         if !store.is_live(p)
             || geo.is_display_none(store, p)
-            || is_closed_overlay(store, p)
             || store
                 .try_row::<Accessibility>(p)
                 .is_some_and(|a| a.hidden())
@@ -64,39 +60,24 @@ pub(crate) fn is_overlay_hidden_or_under_hidden_ancestor(
     false
 }
 
-/// Returns `true` when `id` is a non-root open top-layer overlay that should be emitted at root
-/// rather than beneath its DOM parent.
+/// Returns `true` when `id` is a top-layer root (as resolved by the host's layout scene) that is
+/// emitted at the tree root rather than beneath its DOM parent.
 #[inline]
 pub(crate) fn is_open_top_layer_overlay(
     store: &NodeStore,
     geo: &dyn A11yGeometryProvider,
     id: NodeId,
 ) -> bool {
-    if id == NodeId::ROOT || is_node_excluded(store, geo, id) {
-        return false;
-    }
-    geo.resolved_overlay(id).is_some()
-        || store
-            .try_row::<Overlay>(id)
-            .is_some_and(|ov| ov.options().contains(OverlayFlags::OPEN))
+    id != NodeId::ROOT && geo.resolved_overlay(id).is_some() && !is_node_excluded(store, geo, id)
 }
 
-/// Index into `0..geo.open_overlay_count()` of the topmost non-excluded open modal overlay, if
-/// any. When `Some(idx)`, root emits ONLY `idx..count` overlays (inerting the background document).
-pub(crate) fn active_modal_start_index(
-    store: &NodeStore,
-    geo: &dyn A11yGeometryProvider,
-) -> Option<usize> {
-    let count = geo.open_overlay_count();
-    for i in (0..count).rev() {
-        if let Some(ov) = geo.open_overlay_at(i)
-            && ov.is_modal
-            && !is_node_excluded(store, geo, ov.node)
-        {
-            return Some(i);
-        }
-    }
-    None
+/// Index into `0..geo.open_overlay_count()` (paint order) of the topmost open modal, if any.
+/// When `Some(idx)`, root emits ONLY `idx..count` overlays: the background document and overlays
+/// painted below the modal are inert, as in `LaidOutScene::is_inert_under_modal`.
+pub(crate) fn active_modal_start_index(geo: &dyn A11yGeometryProvider) -> Option<usize> {
+    (0..geo.open_overlay_count())
+        .rev()
+        .find(|&i| geo.open_overlay_at(i).is_some_and(|ov| ov.is_modal))
 }
 
 /// Appends open top-layer overlays in `start_idx..geo.open_overlay_count()` to `visible_ids` and
@@ -167,7 +148,7 @@ pub(crate) fn collect_visible_children(
     visible_ids.clear();
     child_buf.clear();
     if parent == NodeId::ROOT {
-        if let Some(modal_idx) = active_modal_start_index(store, geo) {
+        if let Some(modal_idx) = active_modal_start_index(geo) {
             append_root_top_layer_overlays(store, geo, epoch, modal_idx, visible_ids, child_buf);
             return;
         }
@@ -187,7 +168,7 @@ fn collect_visible_children_rec(
     visible_ids: &mut Vec<NodeId>,
     child_buf: &mut Vec<AccessKitNodeId>,
 ) {
-    if depth >= MAX_OVERLAY_ANCESTOR_DEPTH {
+    if depth >= MAX_TREE_DEPTH {
         return;
     }
     for &child in store.children(parent) {

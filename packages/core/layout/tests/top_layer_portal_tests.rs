@@ -79,7 +79,7 @@ fn closed_overlay_has_zero_size_and_zero_sibling_push_and_open_hoists_to_viewpor
         (card, sib_before, ov, sib_after, ov_child)
     };
 
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
     let r_before = scene.layout_of(sib_before).expect("sib_before");
     let r_after = scene.layout_of(sib_after).expect("sib_after");
     let r_ov_closed = scene.layout_of(ov).expect("closed overlay rect");
@@ -93,11 +93,12 @@ fn closed_overlay_has_zero_size_and_zero_sibling_push_and_open_hoists_to_viewpor
     // Open the overlay: siblings STILL do not move, and overlay sizes against 800x600 viewport CB!
     {
         let mut tx = store.tx();
-        tx.edit::<Overlay>(ov)
-            .options(OverlayFlags::OPEN | OverlayFlags::BACKDROP_SCRIM | OverlayFlags::LIGHT_DISMISS);
+        tx.edit::<Overlay>(ov).options(
+            OverlayFlags::OPEN | OverlayFlags::BACKDROP_SCRIM | OverlayFlags::LIGHT_DISMISS,
+        );
         tx.commit_into(&mut changes);
     }
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
 
     let r_after_open = scene.layout_of(sib_after).expect("sib_after open");
     assert!(
@@ -137,7 +138,7 @@ fn closed_overlay_has_zero_size_and_zero_sibling_push_and_open_hoists_to_viewpor
         tx.edit::<Layout>(ov_child).height(Length::points(90.0));
         tx.commit_into(&mut changes);
     }
-    assert!(scene.commit(&store, &changes));
+    assert!(scene.commit_frame(&store, &changes).layout_ran);
     let r_child2 = scene.layout_of(ov_child).expect("ov_child updated");
     assert!(
         (r_child2.height - 90.0).abs() < 0.5,
@@ -182,7 +183,7 @@ fn nested_open_overlays_and_hidden_dom_ancestor_suppression() {
         (wrapper, outer_ov, inner_ov)
     };
 
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
     let open = scene.open_overlays();
     assert_eq!(open.len(), 2, "both outer modal and nested popover open");
     assert_eq!(open[0].node, outer_ov);
@@ -199,7 +200,7 @@ fn nested_open_overlays_and_hidden_dom_ancestor_suppression() {
         tx.edit::<Overlay>(outer_ov).options(OverlayFlags::NONE);
         tx.commit_into(&mut changes);
     }
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
     assert!(
         scene.open_overlays().is_empty(),
         "closed outer overlay must suppress nested open overlay"
@@ -213,7 +214,7 @@ fn nested_open_overlays_and_hidden_dom_ancestor_suppression() {
         tx.edit::<Layout>(wrapper).display(Display::None);
         tx.commit_into(&mut changes);
     }
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
     assert!(
         scene.open_overlays().is_empty(),
         "Display::None DOM ancestor must suppress hoisted overlays"
@@ -269,7 +270,7 @@ fn scroll_chain_stops_at_open_overlay_root_and_modal_blocks_latched_background_s
         (page_scroll, dlg, dlg_scroll)
     };
 
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
 
     // Scroll inside dialog past its bottom (max = 200): dialog scrolls to 200, page_scroll stays 0!
     let _ = scene.apply_scroll_chain(&store, dlg_scroll, 0.0, 500.0, ScrollInputKind::Instant);
@@ -287,7 +288,7 @@ fn scroll_chain_stops_at_open_overlay_root_and_modal_blocks_latched_background_s
         tx.edit::<Overlay>(dlg).options(OverlayFlags::NONE);
         tx.commit_into(&mut changes);
     }
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
     let _ = scene.apply_scroll_chain(
         &store,
         page_scroll,
@@ -306,7 +307,7 @@ fn scroll_chain_stops_at_open_overlay_root_and_modal_blocks_latched_background_s
             .options(OverlayFlags::OPEN | OverlayFlags::BACKDROP_SCRIM);
         tx.commit_into(&mut changes);
     }
-    scene.commit(&store, &changes);
+    scene.commit_frame(&store, &changes);
     let _ = scene.apply_scroll_chain(
         &store,
         NodeId::NULL,

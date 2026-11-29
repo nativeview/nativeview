@@ -18,34 +18,24 @@ use super::text_edit::{insert_text_at, sanitize_pasted_multiline, sanitize_paste
 use super::window_host::DesktopWindowHost;
 use super::{DesktopApp, DesktopHostError};
 
-/// Returns `true` when `id` is live, attached to `NodeId::ROOT`, and neither `id` nor any
-/// ancestor is effectively `display: none` (`Layout::Display::None`, `StateRules` override,
-/// `InputKind::Hidden`) or `Accessibility::hidden` (`aria-hidden`).
+/// Returns `true` when `id` is live, attached to `NodeId::ROOT`, not inert under an open modal
+/// (`LaidOutScene::is_inert_under_modal`), and neither `id` nor any ancestor is effectively
+/// `display: none` (`Layout::Display::None`, `StateRules` override, `InputKind::Hidden`) or
+/// `Accessibility::hidden` (`aria-hidden`).
 pub(crate) fn is_a11y_target_accessible(
     store: &NodeStore,
     backend: &ShellSkiaBackend,
     id: NodeId,
 ) -> bool {
-    let open = backend.layout_tree().scene().open_overlays();
-    if let Some(modal_idx) = open.iter().rposition(|ro| ro.is_modal) {
-        let mut in_active = false;
-        let mut walk = id;
-        for _ in 0..256 {
-            if open[modal_idx..].iter().any(|ro| ro.node == walk) {
-                in_active = true;
-                break;
-            }
-            let Some(p) = store.parent(walk).filter(|&p| p != walk) else {
-                break;
-            };
-            walk = p;
-        }
-        if !in_active {
-            return false;
-        }
+    if backend
+        .layout_tree()
+        .scene()
+        .is_inert_under_modal(store, id)
+    {
+        return false;
     }
     let mut cur = id;
-    for _ in 0..256 {
+    for _ in 0..nve_layout::MAX_TREE_DEPTH {
         if !store.is_live(cur) {
             return false;
         }

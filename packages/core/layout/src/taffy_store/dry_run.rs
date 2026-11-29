@@ -9,13 +9,12 @@ use std::cell::RefCell;
 use nve_store::{NodeId, NodeStore};
 use nve_tables::container::ContainerEnv;
 use nve_tables::media::MediaEnv;
-use nve_store::NveTable;
-use nve_tables::tables::{Direction as NveDirection, Layout as NveLayout, Overlay, Responsive};
+use nve_tables::tables::{Direction as NveDirection, Layout as NveLayout, Responsive};
 use taffy::tree::Cache;
 
 use crate::{
     ParagraphStore, ResolvedTextStyle, SizeConstraints, SurfaceMeasure, TextMeasurer,
-    resolve_inherited_text,
+    TopLayerIndex, resolve_inherited_text,
 };
 
 use super::contents::{BoxChildren, is_effective_display_contents_media};
@@ -33,6 +32,7 @@ pub(super) struct InheritView<'a> {
     pub(super) resolved_text: &'a [ResolvedTextStyle],
     pub(super) paragraphs: &'a ParagraphStore,
     pub(super) box_children: &'a BoxChildren,
+    pub(super) top_layer: &'a TopLayerIndex,
     pub(super) responsive_node_count: u32,
     pub(super) container_node_count: u32,
     pub(super) media_signature: u64,
@@ -90,6 +90,7 @@ pub(super) struct DryRunScratch {
     resolved_text: Vec<ResolvedTextStyle>,
     paragraphs: ParagraphStore,
     box_children: BoxChildren,
+    top_layer: TopLayerIndex,
     inherit_stack: Vec<(NodeId, bool, ResolvedTextStyle)>,
     cached_env_hash: Vec<u64>,
     container_env_by_node: Vec<(u8, ContainerEnv)>,
@@ -118,6 +119,7 @@ impl DryRunScratch {
         self.resolved_text.clear();
         self.paragraphs.reset();
         self.box_children.reset();
+        self.top_layer.clear();
         self.inherit_stack.clear();
         self.cached_env_hash.clear();
         self.container_env_by_node.clear();
@@ -155,9 +157,8 @@ impl DryRunScratch {
         }
         self.paragraphs.reset();
         self.box_children.ensure_len(cap);
-        let has_overlays = store
-            .table_storage(Overlay::slot())
-            .is_some_and(|s| s.row_count > 0);
+        self.top_layer.invalidate();
+        let _ = self.top_layer.refresh(store, root);
         self.responsive_node_count = 0;
         self.container_node_count = 0;
         self.resp_order.clear();
@@ -206,10 +207,10 @@ impl DryRunScratch {
             if id != root && is_effective_display_contents_media(store, id, Some(media_env)) {
                 self.box_children.release(idx);
             } else {
-                // Exclude open overlays during intrinsic dry-run `measure_root` so floating
+                // Hoisted top-layer roots never join a dry-run box list, so floating
                 // dialogs/popovers never inflate intrinsic surface sizing.
                 self.box_children
-                    .rebuild(store, id, has_overlays, &[], Some(media_env));
+                    .rebuild(store, &self.top_layer, id, &[], Some(media_env));
             }
             for &child in store.children(id).iter().rev() {
                 self.inherit_stack.push((child, rtl, text));
@@ -305,6 +306,7 @@ impl DryRunScratch {
             resolved_text: &self.resolved_text,
             paragraphs: &self.paragraphs,
             box_children: &self.box_children,
+            top_layer: &self.top_layer,
             responsive_node_count: self.responsive_node_count,
             container_node_count: self.container_node_count,
             media_signature: signature,
@@ -348,6 +350,7 @@ impl DryRunScratch {
             box_edges: None,
             hoisted: None,
             box_children: inherit.box_children,
+            top_layer: inherit.top_layer,
             measurer,
         };
         let measured = view.measure_root_dry_run(root, constraints, ideal);

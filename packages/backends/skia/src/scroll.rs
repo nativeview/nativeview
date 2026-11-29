@@ -6,7 +6,7 @@ use nve_abi::NodeId;
 use nve_backend_headless::HeadlessBackend;
 use nve_engine::LayoutRect;
 use nve_layout::StoreLayoutEngine;
-use nve_store::{ChangeSet, NodeStore};
+use nve_store::NodeStore;
 use nve_tables::tables::Scroll;
 use nve_tables::transform::affine_map_aabb;
 
@@ -266,18 +266,6 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         self.layout_tree.scene().compositor_scroll_shift(store, id)
     }
 
-    #[inline]
-    pub(crate) fn reconcile_scroll_offsets(
-        &mut self,
-        store: &NodeStore,
-        changes: &ChangeSet,
-        needs_layout: bool,
-    ) -> usize {
-        self.layout_tree
-            .scene_mut()
-            .reconcile_scroll_offsets_if_needed(store, changes, needs_layout)
-            .len()
-    }
 }
 
 /// Computes `(content_width, content_height)` for a `Scroll` node.

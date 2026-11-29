@@ -213,6 +213,10 @@ impl StoreLayoutEngine for NoLayout {
         "none"
     }
     fn sync_changes(&mut self, _store: &NodeStore, _changes: &ChangeSet) {}
+    fn top_layer(&self) -> &nve_layout::TopLayerIndex {
+        static NO_TOP_LAYER: nve_layout::TopLayerIndex = nve_layout::TopLayerIndex::new();
+        &NO_TOP_LAYER
+    }
     fn compute_layout(&mut self, _store: &NodeStore, _root: NodeId, _viewport: Viewport) -> bool {
         false
     }

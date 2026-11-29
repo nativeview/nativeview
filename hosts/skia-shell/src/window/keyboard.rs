@@ -47,7 +47,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         let store = self.replica.store();
         let mut node_id = target;
         let mut cur = target;
-        for _ in 0..256 {
+        for _ in 0..nve_layout::MAX_TREE_DEPTH {
             if store.is_live(cur) && has_keydown_listener(store, cur) {
                 node_id = cur;
                 break;

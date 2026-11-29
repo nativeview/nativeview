@@ -441,27 +441,16 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         changes: &ChangeSet,
     ) -> Result<BackendApplyStats, BackendError> {
         let vp_dirty = self.viewport_dirty;
-        let mut stats = self.layout_tree.commit_without_overlays(store, changes)?;
-        let layout_ran = self.layout_tree.scene().last_layout_ran();
-        let needs_layout = vp_dirty || layout_ran || changes.needs_layout();
         self.viewport_dirty = false;
         let t_mount = Instant::now();
-        let scroll_changed = self.reconcile_scroll_offsets(store, changes, needs_layout);
-        self.frame_hooks_after_commit(store, changes);
-        let hooks_changed = self.frame_hooks.watches_changes(changes);
-        {
-            let frame_hooks = &self.frame_hooks;
-            self.layout_tree
-                .scene_mut()
-                .reconcile_overlays_if_needed_with_transform(
-                    store,
-                    changes,
-                    needs_layout || scroll_changed > 0 || hooks_changed,
-                    |id, base| frame_hooks.resolve_transform(id, base),
-                );
-        }
-
-        let focus_out = self.reconcile_focus_state(store);
+        let (mut stats, outcome) = self.layout_tree.commit_with(
+            store,
+            changes,
+            &mut frame_hook::FrameCommitHooks(&mut self.frame_hooks),
+        );
+        let layout_ran = outcome.layout_ran;
+        let scroll_changed = self.layout_tree.scene().last_reconciled_scroll_nodes().len();
+        let focus_out = self.apply_focus_recovery(store, outcome.focus);
         let mut plugin_dirty = std::mem::take(&mut self.plugin_dirty_scratch);
         plugin_dirty.clear();
         plugin_dirty.extend(focus_out.dirty.into_iter().flatten());
@@ -527,7 +516,7 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         let dirty_kind = self.sync_scene_for_commit(
             store,
             changes,
-            vp_dirty || layout_ran || focus_out.layout_rerun,
+            vp_dirty || layout_ran,
             &plugin_dirty,
             base_dirty,
         );

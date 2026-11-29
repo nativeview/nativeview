@@ -115,7 +115,7 @@ mod native {
         let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
         let (store_ht, changes_ht, _) = build_1k_tree(4);
         scene.set_viewport(VIEWPORT);
-        scene.commit(&store_ht, &changes_ht);
+        scene.commit_frame(&store_ht, &changes_ht);
         // Warm hit-test path once.
         let _ = scene.hit_test(&store_ht, 200.0, 180.0);
         let (_, ht_allocs) = count_allocs(|| {
@@ -128,7 +128,10 @@ mod native {
             "overlay_hit_test_top_layer: {:.2} heap allocs/call",
             ht_allocs as f64 / 1000.0
         );
-        assert_eq!(ht_allocs, 0, "top-layer hit_test must make 0 heap allocations");
+        assert_eq!(
+            ht_allocs, 0,
+            "top-layer hit_test must make 0 heap allocations"
+        );
 
         let mut hit_group = c.benchmark_group("overlay_hit_test_top_layer");
         hit_group.bench_function("hit_top_overlay", |b| {

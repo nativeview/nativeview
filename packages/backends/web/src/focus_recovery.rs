@@ -102,7 +102,7 @@ fn snapshot_pre_removal_dom_anchor(
     anchor.was_text_entry = is_dom_text_entry(active_el);
 
     let mut cur = active_el.clone();
-    for depth in 0..256usize {
+    for depth in 0..nve_layout::MAX_TREE_DEPTH {
         if cur.is_same_node(Some(mount_root)) {
             break;
         }

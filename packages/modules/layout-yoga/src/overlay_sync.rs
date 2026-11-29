@@ -1,64 +1,28 @@
 //! Top-layer overlay hoisting for [`YogaLayoutEngine`]: open overlays leave their DOM parent's
 //! Yoga child list and are re-attached under the active root (viewport containing block).
 
-use nve_layout::MAX_TREE_DEPTH;
-use nve_store::{NodeId, NodeStore, NveTable};
-use nve_tables::tables::{
-    Overlay, is_display_contents, is_node_display_none, is_open_overlay,
-    is_overlay_effectively_open,
-};
+use nve_store::{NodeId, NodeStore};
 
 use crate::real::YogaLayoutEngine;
 
 impl YogaLayoutEngine {
+    /// Whether `cid` is a top-layer root that leaves its DOM parent's Yoga child list.
     #[inline]
-    pub(crate) fn exclude_overlay_from_dom_parent(&self, store: &NodeStore, cid: NodeId) -> bool {
-        cid != self.active_root
-            && is_overlay_effectively_open(store, cid)
-            && !is_display_contents(store, cid)
+    pub(crate) fn exclude_overlay_from_dom_parent(&self, cid: NodeId) -> bool {
+        self.top_layer.is_hoisted(cid)
     }
 
-    /// Reconciles hoisted open overlays onto `root`, detaching transitioning overlays from their
-    /// old Yoga parent before re-attaching them to satisfy Yoga's `getOwner() == nullptr` rule.
-    /// Runs its O(N) scan only when `overlays_dirty` (zero work and zero allocations otherwise).
+    /// Re-attaches [`nve_layout::TopLayerIndex::hoisted`] onto `root`, detaching transitioning
+    /// overlays from their old Yoga parent before re-attaching them to satisfy Yoga's
+    /// `getOwner() == nullptr` rule. Runs only when the hoisted set changed (`overlays_dirty`).
     pub(crate) fn reconcile_hoisted_overlays(&mut self, store: &NodeStore, root: NodeId) {
         if self.dry_run || !self.overlays_dirty {
             return;
         }
         self.overlays_dirty = false;
-        let has_overlays = store
-            .table_storage(Overlay::slot())
-            .is_some_and(|s| s.row_count > 0);
-        if !has_overlays && self.hoisted_overlays.is_empty() {
-            return;
-        }
         let mut next_hoisted = core::mem::take(&mut self.overlay_hoist_scratch);
         next_hoisted.clear();
-        if has_overlays && store.is_live(root) && !is_node_display_none(store, root) {
-            let mut stack = core::mem::take(&mut self.overlay_scan_stack);
-            stack.clear();
-            stack.push((root, 0));
-            while let Some((id, depth)) = stack.pop() {
-                if depth > MAX_TREE_DEPTH
-                    || !store.is_live(id)
-                    || store.is_inline(id)
-                    || is_node_display_none(store, id)
-                {
-                    continue;
-                }
-                if id != root && !is_display_contents(store, id) && is_open_overlay(store, id) {
-                    next_hoisted.push(id);
-                }
-                if depth < MAX_TREE_DEPTH && !store.is_inline_context_root(id) {
-                    for &c in store.children(id).iter().rev() {
-                        if !store.is_inline(c) {
-                            stack.push((c, depth + 1));
-                        }
-                    }
-                }
-            }
-            self.overlay_scan_stack = stack;
-        }
+        next_hoisted.extend_from_slice(self.top_layer.hoisted());
         let props_stale = next_hoisted.iter().any(|id| {
             self.nodes
                 .get(id)

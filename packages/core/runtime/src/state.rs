@@ -283,45 +283,21 @@ impl RuntimeInner {
         state.invalidate_published_view();
         state.frame_id = state.frame_id.next();
         state.adopt_store(store);
-        let t_lay = Timer::start();
-        let laid_out = if has_changes {
-            let changes = std::mem::take(&mut state.merged_changes);
-            let r = state.scene.commit_without_overlays(store, &changes);
-            let scroll_changed = !state
-                .scene
-                .reconcile_scroll_offsets_if_needed(store, &changes, r)
-                .is_empty();
-            state
-                .scene
-                .reconcile_overlays_if_needed(store, &changes, r || scroll_changed);
-            let (_, focus_ran) = state.scene.reconcile_focus_after_commit(store);
-            if focus_ran {
-                let _ = state
-                    .scene
-                    .reconcile_scroll_offsets_if_needed(store, &changes, true);
-                state.scene.reconcile_overlays_if_needed(store, &changes, true);
-            }
-            state.merged_changes = changes;
-            r || focus_ran
+        // Clean ticks commit the empty change set: wheel / physics scrolling since the last tick
+        // re-resolves anchored overlays inside `commit_frame` exactly once.
+        let changes = if has_changes {
+            std::mem::take(&mut state.merged_changes)
         } else {
-            let r = state.scene.recompute_layout(store);
-            let empty = std::mem::take(&mut state.empty_changes);
-            let _ = state
-                .scene
-                .reconcile_scroll_offsets_if_needed(store, &empty, r);
-            state.scene.reconcile_overlays_if_needed(store, &empty, true);
-            state.empty_changes = empty;
-            r
+            std::mem::take(&mut state.empty_changes)
         };
+        let t_lay = Timer::start();
+        let laid_out = state.scene.commit_frame(store, &changes).layout_ran;
         state.metrics.layout_us = t_lay.elapsed_us();
+        state.publish_scene(store, resources, &changes, laid_out);
         if has_changes {
-            let changes = std::mem::take(&mut state.merged_changes);
-            state.publish_scene(store, resources, &changes, laid_out);
             state.merged_changes = changes;
         } else {
-            let empty = std::mem::take(&mut state.empty_changes);
-            state.publish_scene(store, resources, &empty, laid_out);
-            state.empty_changes = empty;
+            state.empty_changes = changes;
         }
     }
 

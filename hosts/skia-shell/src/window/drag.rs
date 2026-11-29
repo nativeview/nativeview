@@ -197,7 +197,7 @@ pub(super) fn find_drag_listener_ancestor(
     ev: DragDropEvent,
 ) -> Option<NodeId> {
     let mut cur = start;
-    for _ in 0..256 {
+    for _ in 0..nve_layout::MAX_TREE_DEPTH {
         if store.is_live(cur) && has_drag_listener(store, cur, ev) {
             return Some(cur);
         }
@@ -255,7 +255,7 @@ pub(super) fn resolve_drop_target(
     let Some(mut cur) = hit else {
         return (None, DropEffect::None);
     };
-    for _ in 0..256 {
+    for _ in 0..nve_layout::MAX_TREE_DEPTH {
         if let Some(effect) = drag_node_accepts(store, cur, source_kind, payload) {
             return (Some(cur), effect);
         }

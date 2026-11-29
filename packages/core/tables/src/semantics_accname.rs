@@ -2,10 +2,10 @@
 //! `&NodeStore`.
 
 use nve_abi::{NodeId, xxh64};
-use nve_store::{NodeStore, NveTable, TableStorage};
+use nve_store::{MAX_TREE_DEPTH, NodeStore, NveTable, TableStorage};
 
 use crate::semantics::{
-    MAX_SEMANTIC_TREE_DEPTH, SemanticStyleOracle, is_subtree_pruned, is_within_subtree,
+    SemanticStyleOracle, is_subtree_pruned, is_within_subtree,
     precedes_in_document,
 };
 use crate::semantics_role::resolve_node_role;
@@ -227,7 +227,7 @@ fn collect_name<O: SemanticStyleOracle>(
             stack.push((child, 1, false));
         }
         while let Some((cur, depth, parent_vis_hidden)) = stack.pop() {
-            if usize::from(depth) > MAX_SEMANTIC_TREE_DEPTH
+            if usize::from(depth) > MAX_TREE_DEPTH
                 || is_subtree_pruned(store, oracle, cur, false)
             {
                 continue;
