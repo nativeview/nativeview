@@ -205,6 +205,22 @@ async function auditOpenOverlay(evalJs, cdp, overlayTid, label) {
   return res;
 }
 
+/**
+ * Presses a real `Escape` (keyDown + keyUp carrying `windowsVirtualKeyCode` 27, without which
+ * Chromium raises no native close request) and asserts the browser's close request closed
+ * `overlayTid` ([INV:close-request-single-path]): popovers and dialogs close natively, not in-app.
+ */
+async function closeWithEscape(cdp, waitForCondition, overlayTid, label) {
+  for (const type of ["keyDown", "keyUp"]) {
+    await cdp.send("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  }
+  await waitForCondition(
+    cdp,
+    `${label}: Escape closed ${overlayTid}`,
+    new Function(`return !document.querySelector('[data-testid="${overlayTid}"]')?.matches(':popover-open, [open]');`)
+  );
+}
+
 export async function runDynamicTypeBehavioralSuite({
   cdp,
   evalJs,
@@ -378,17 +394,17 @@ export async function runDynamicTypeBehavioralSuite({
   await clickElement(cdp, findByTestId("ks-combobox-multi-input"), "Open Multi Combobox at Desktop 300%");
   await waitForCondition(cdp, "Multi Combobox listbox open", () => Boolean(document.querySelector('[data-testid="ks-combobox-multi-listbox"]')));
   await auditOpenOverlay(evalJs, cdp, "ks-combobox-multi-listbox", "desktop-300-combobox");
-  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
+  await closeWithEscape(cdp, waitForCondition, "ks-combobox-multi-listbox", "desktop-300");
   await evalJs(cdp, `document.querySelector('[data-testid="ks-date-picker-trigger"]')?.scrollIntoView({ block: 'center' })`);
   await clickElement(cdp, findByTestId("ks-date-picker-trigger"), "Open DatePicker at Desktop 300%");
   await waitForCondition(cdp, "DatePicker dialog open", () => Boolean(document.querySelector('[data-testid="ks-date-picker-dialog"]')));
   await auditOpenOverlay(evalJs, cdp, "ks-date-picker-dialog", "desktop-300-datepicker");
-  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
+  await closeWithEscape(cdp, waitForCondition, "ks-date-picker-dialog", "desktop-300");
   await evalJs(cdp, `document.querySelector('[data-testid="ks-date-range-picker-trigger"]')?.scrollIntoView({ block: 'center' })`);
   await clickElement(cdp, findByTestId("ks-date-range-picker-trigger"), "Open DateRangePicker at Desktop 300%");
   await waitForCondition(cdp, "DateRangePicker dialog open", () => Boolean(document.querySelector('[data-testid="ks-date-range-picker-dialog"]')));
   await auditOpenOverlay(evalJs, cdp, "ks-date-range-picker-dialog", "desktop-300-daterange");
-  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
+  await closeWithEscape(cdp, waitForCondition, "ks-date-range-picker-dialog", "desktop-300");
 
   await clickElement(cdp, findByTestId("ks-nav-overlays"), "Navigate to Overlays at Desktop 300%");
   await waitForCondition(cdp, "Overlays mounted at 300%", () => Boolean(document.querySelector('[data-testid="section-overlays"]')));
@@ -476,7 +492,7 @@ export async function runDynamicTypeBehavioralSuite({
   await waitForCondition(cdp, "DatePicker dialog open on Mobile 300%", () => Boolean(document.querySelector('[data-testid="ks-date-picker-dialog"]')));
   await auditOpenOverlay(evalJs, cdp, "ks-date-picker-dialog", "mobile-300-datepicker");
   await capturePng(cdp, qaDir, "mobile-dt-300-datepicker");
-  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
+  await closeWithEscape(cdp, waitForCondition, "ks-date-picker-dialog", "mobile-300");
 
   await clickElement(cdp, findByTestId("ks-mobile-tab-overlays"), "Mobile Overlays at 300%");
   await waitForCondition(cdp, "Mobile Overlays mounted at 300%", () => Boolean(document.querySelector('[data-testid="section-overlays"]')));
@@ -540,7 +556,7 @@ export async function runDynamicTypeBehavioralSuite({
   await waitForCondition(cdp, "DatePicker dialog open at 320px", () => Boolean(document.querySelector('[data-testid="ks-date-picker-dialog"]')));
   await auditOpenOverlay(evalJs, cdp, "ks-date-picker-dialog", "wcag320-300-datepicker");
   await capturePng(cdp, qaDir, "wcag320-dt-300-datepicker");
-  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
+  await closeWithEscape(cdp, waitForCondition, "ks-date-picker-dialog", "wcag320-300");
 
   await setViewport(cdp, 390, 844, true);
 
