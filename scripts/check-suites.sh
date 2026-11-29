@@ -235,13 +235,11 @@ suite_rust_workspace() {
 suite_skia_desktop_shell() {
   cd "$REPO_ROOT"
   cargo test -p nve-backend-skia -p nve-skia-shell
-  cargo test --locked -p nve-backend-skia --features skia --test golden_files --test golden_gpu_parity
   cargo run -p nve-skia-shell -- --help >/dev/null
 }
 
 suite_skia_gpu_check() {
   cd "$REPO_ROOT"
-  cargo clippy --locked -p nve-backend-skia --features skia -- -D warnings
   cargo clippy --locked -p nve-backend-skia --features "$SKIA_GPU_FEATURE" -- -D warnings
   cargo clippy --locked -p nve-skia-shell --features "$SKIA_GPU_FEATURE" -- -D warnings
 }

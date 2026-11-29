@@ -68,9 +68,8 @@ fn golden_diff_artifacts_stay_out_of_tracked_tree() {
         );
     }
 
-    // Checked-in references only guard anything if the suites actually compile and run them
-    // (`golden_files.rs` / `golden_gpu_parity.rs` are `#![cfg(feature = "skia")]`).
-    const GOLDEN_SUITE: &str = "cargo test --locked -p nve-backend-skia --features skia --test golden_files --test golden_gpu_parity";
+    // Checked-in references only guard anything if the suites actually run them.
+    const GOLDEN_SUITE: &str = "cargo test -p nve-backend-skia -p nve-skia-shell";
     for (path, min_runs) in [
         (".github/workflows/ci.yml", 3),
         ("scripts/check-suites.sh", 1),

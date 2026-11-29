@@ -5,7 +5,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::Path;
 
-use crate::raster::PixelBuffer;
+use crate::PixelBuffer;
 
 use super::artifacts::{
     GoldenArtifactDir, GoldenFailureArtifacts, compare_golden, decode_png_to_pixel_buffer,

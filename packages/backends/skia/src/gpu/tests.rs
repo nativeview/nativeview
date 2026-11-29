@@ -5,7 +5,7 @@ use super::d3d12::D3D12SwapchainConfig;
 use super::metal::MetalSwapchainConfig;
 use super::vulkan::VulkanSwapchainConfig;
 use super::*;
-use crate::{DisplayList, PaintOp};
+use crate::{DisplayList, PaintOp, PixelBuffer};
 
 fn sample_parity_display_list() -> DisplayList {
     DisplayList {
@@ -95,7 +95,6 @@ fn platform_gpu_backend_matches_target_os() {
     assert!(GpuBackendKind::Vulkan.is_hardware());
     assert!(GpuBackendKind::Direct3D12.is_hardware());
     assert!(!GpuBackendKind::CpuRaster.is_hardware());
-    assert!(!GpuBackendKind::Softbuffer.is_hardware());
 }
 
 #[test]
@@ -104,17 +103,16 @@ fn backend_selection_priority_is_deterministic_and_deduplicated() {
     let strict = GpuBackendKind::selection_priority(GpuBackendKind::Direct3D12, false);
     assert_eq!(strict, vec![GpuBackendKind::Direct3D12]);
 
-    // Allowing fallback always ends with Softbuffer (always compiled) and contains no duplicates.
+    // Allowing fallback always ends with Skia CPU raster (always compiled), no duplicates.
     for requested in [
         GpuBackendKind::Metal,
         GpuBackendKind::Vulkan,
         GpuBackendKind::Direct3D12,
         GpuBackendKind::CpuRaster,
-        GpuBackendKind::Softbuffer,
     ] {
         let order = GpuBackendKind::selection_priority(requested, true);
         assert!(!order.is_empty());
-        assert_eq!(order.last().copied(), Some(GpuBackendKind::Softbuffer));
+        assert_eq!(order.last().copied(), Some(GpuBackendKind::CpuRaster));
 
         // Verify strict uniqueness.
         let mut seen = std::collections::HashSet::new();
@@ -187,7 +185,7 @@ fn hidpi_resize_rejects_zero_dimensions_preserves_odd_pixels_and_counts_recreati
         width: 200,
         height: 120,
         scale_factor: 1.0,
-        preferred_backend: GpuBackendKind::Softbuffer,
+        preferred_backend: GpuBackendKind::CpuRaster,
         allow_cpu_fallback: true,
         ..Default::default()
     })
@@ -297,7 +295,7 @@ fn frame_lifecycle_invariants_reject_out_of_order_calls_and_recover_on_abort() {
         width: 280,
         height: 190,
         scale_factor: 1.0,
-        preferred_backend: GpuBackendKind::Softbuffer,
+        preferred_backend: GpuBackendKind::CpuRaster,
         allow_cpu_fallback: true,
         ..Default::default()
     })
@@ -436,7 +434,6 @@ fn pixel_buffer_transparent_rgba_preserves_alpha_and_avoids_black_box() {
     assert!((126..=130).contains(&rgba[off2 + 3]));
 }
 
-#[cfg(feature = "skia")]
 #[test]
 fn cpu_skia_surface_plugin_preserves_transparent_background() {
     use nve_abi::EventBatchBuf;
@@ -504,26 +501,20 @@ fn cpu_skia_surface_plugin_preserves_transparent_background() {
     assert_eq!(out.get_rgb(12, 12), Some((0, 200, 100)));
 }
 
-#[cfg(feature = "skia")]
 #[path = "cache_invalidation_tests.rs"]
 mod cache_invalidation_tests;
 
-#[cfg(feature = "skia")]
 #[path = "cache_plugin_invalidation_tests.rs"]
 mod cache_plugin_invalidation_tests;
 
-#[cfg(feature = "skia")]
 #[path = "cache_pass2_tests.rs"]
 mod cache_pass2_tests;
 
-#[cfg(feature = "skia")]
 #[path = "cache_pass3_tests.rs"]
 mod cache_pass3_tests;
 
-#[cfg(feature = "skia")]
 #[path = "cache_parity_tests.rs"]
 mod cache_parity_tests;
 
-#[cfg(feature = "skia")]
 #[path = "parity_tests.rs"]
 mod parity_tests;

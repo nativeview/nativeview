@@ -1,4 +1,4 @@
-//! Multi-run rich paragraph `TextBlob` batching and bounded `SlabLru` cache (`--features skia`).
+//! Multi-run rich paragraph `TextBlob` batching and bounded `SlabLru` cache.
 
 use std::sync::Arc;
 

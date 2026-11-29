@@ -221,7 +221,7 @@ fn spring_transition_overshoots_into_the_display_list() {
 
 #[test]
 fn motion_driver_compositor_scene_composite_and_paint_oracle_parity() {
-    use nve_backend_skia::raster::PixelBuffer;
+    use nve_backend_skia::PixelBuffer;
     use nve_backend_skia::retained::SceneDirtyKind;
     use nve_tables::tables::{TextContent, Typography};
 

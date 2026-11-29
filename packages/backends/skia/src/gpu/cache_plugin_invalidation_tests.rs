@@ -17,7 +17,7 @@ use super::cache_parity_tests::{CountingPluginSystem, ParityPlugin};
 use super::super::*;
 use crate::table_system::{SkiaSystemPaintCtx, SkiaTableRegistry, SkiaTableSystem};
 use crate::text::{CosmicTextEngine, TextAlign};
-use crate::{DisplayList, PaintOp, SkiaBackend};
+use crate::{DisplayList, PaintOp, PixelBuffer, SkiaBackend};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct TestResPayload(u32);
@@ -528,22 +528,12 @@ fn non_finite_display_list_ops_and_negative_zero_text_keys_render_safely() {
     assert_eq!(skia_buf.get_rgb(10, 26), Some((0, 0, 255)));
     assert_eq!(skia_buf.get_rgb(26, 26), Some((255, 255, 0)));
 
-    let mut soft_buf = PixelBuffer::new(64, 64);
-    crate::raster::rasterize_display_list(&dl, &mut soft_buf, f32::NAN, ColorRgba::BLACK);
-    assert_eq!(soft_buf.get_rgb(10, 10), Some((255, 0, 0)));
-    assert_eq!(soft_buf.get_rgb(26, 10), Some((0, 255, 0)));
-    assert_eq!(soft_buf.get_rgb(10, 26), Some((0, 0, 255)));
-    assert_eq!(soft_buf.get_rgb(26, 26), Some((255, 255, 0)));
-
-    // Also exercise fontless bitmap text path with all-NaN rect & opacity.
-    let fontless = CosmicTextEngine::new_without_system_fonts();
-    crate::raster::rasterize_display_list_with_text_engine(
-        &dl,
-        &mut soft_buf,
-        1.0,
-        ColorRgba::BLACK,
-        &fontless,
-    );
+    // Also exercise the fontless text engine with all-NaN rect & opacity.
+    let fontless = Arc::new(CosmicTextEngine::new_without_system_fonts());
+    CpuSkiaSurface::with_text_engine(64, 64, 1.0, Arc::clone(&fontless))
+        .unwrap()
+        .render_cached_with_plugins(&dl, 1.0, ColorRgba::BLACK, None)
+        .expect("fontless non-finite ops must not panic");
 
     // Exercise NaN caret geometry snapping (must return finite zero rect without panicking).
     let caret = crate::text_input::compute_ime_cursor_rect(

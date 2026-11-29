@@ -2,8 +2,8 @@
 //!
 //! Consumes `(&NodeStore, &ChangeSet)` directly with zero copies, computes layout via any
 //! [`StoreLayoutEngine`] (defaulting to [`TaffyStoreLayout`]), maintains a local-space retained
-//! [`CompositorScene`] with flat `Copy` property trees, rasterizes via a pure-Rust software
-//! rasterizer (plus optional GPU `skia` / `skia-metal` / `skia-vulkan` / `skia-d3d`), and
+//! [`CompositorScene`] with flat `Copy` property trees, draws exclusively through the Skia API
+//! (CPU raster surface, plus optional GPU `skia-metal` / `skia-vulkan` / `skia-d3d`), and
 //! dispatches optional capability modules (`nve-svg-skia`, `nve-canvas-skia`, 3P plugins) through
 //! [`SkiaTableRegistry`] with zero compile-time module dependencies.
 
@@ -20,7 +20,7 @@ pub mod image_cache;
 pub mod inspector;
 mod interaction;
 mod paint_op;
-pub mod raster;
+mod pixel_buffer;
 pub mod retained;
 mod scroll;
 mod scroll_physics;
@@ -86,10 +86,8 @@ pub use gpu::vulkan::VulkanSwapchainConfig;
 pub use gpu::vulkan::VulkanSwapchain;
 pub use gpu::{
     FrameLifecycleState, FrameTelemetry, GpuBackendKind, GpuContextLossReason, GpuFramePresenter,
-    GpuSurfaceConfig, GpuSurfaceError, GpuSwapchain, MemoryPressureLevel, SoftwareFramePresenter,
-    SwapchainExtent,
+    GpuSurfaceConfig, GpuSurfaceError, GpuSwapchain, MemoryPressureLevel, SwapchainExtent,
 };
-#[cfg(feature = "skia")]
 pub use gpu::{
     CpuSkiaSurface, GpuSurface, GpuSurfaceBackend, RendererCacheStats, SkiaCanvasRenderer,
 };
@@ -120,12 +118,8 @@ pub use nve_tables::transform::Transform2D;
 pub use nve_tables::{RowPatch, StylePatchExt};
 pub use inspector::*;
 pub use paint_op::{DisplayList, PaintOp};
-pub use raster::{
-    draw_hud_banner, draw_inspector_overlays, rasterize_display_list, rasterize_display_list_bitmap,
-    rasterize_display_list_with_plugins, rasterize_display_list_with_text_engine, PixelBuffer,
-};
+pub use pixel_buffer::PixelBuffer;
 pub use retained::{CompositorScene, SceneDirtyKind, SceneSyncStats};
-#[cfg(feature = "skia")]
 pub use table_system::NativeSkiaSurface;
 pub use table_system::{SkiaSystemPaintCtx, SkiaTableRegistry, SkiaTableSystem};
 pub use text::{parse_font_weight, CosmicTextEngine, TextAlign, DEFAULT_FONT_WEIGHT};
@@ -160,7 +154,6 @@ pub struct SkiaBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) motion_scratch: Vec<NodeId>,
     pub(crate) motion_paint_scratch: Vec<NodeId>,
     pub(crate) plugin_dirty_scratch: Vec<NodeId>,
-    pub(crate) plugin_scratch: PixelBuffer,
     pub(crate) inspector: Option<Box<InspectorState>>,
 }
 
@@ -201,7 +194,6 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             motion_scratch: Vec::new(),
             motion_paint_scratch: Vec::new(),
             plugin_dirty_scratch: Vec::new(),
-            plugin_scratch: PixelBuffer::new_transparent_rgba(0, 0),
             inspector: None,
         }
     }
@@ -277,7 +269,6 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             motion_scratch: self.motion_scratch,
             motion_paint_scratch: self.motion_paint_scratch,
             plugin_dirty_scratch: self.plugin_dirty_scratch,
-            plugin_scratch: self.plugin_scratch,
             inspector: self.inspector,
         }
     }
@@ -390,35 +381,60 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             .max(self.base_plugin_epoch)
     }
 
-    /// Software-rasterizes the retained [`CompositorScene`] (without plugin dispatch) with zero
-    /// intermediate `DisplayList` allocation.
+    /// Renders the retained [`CompositorScene`] (without plugin dispatch) onto a one-shot Skia
+    /// CPU raster surface sized like `buffer` and reads it back into `buffer`.
     pub fn rasterize(&self, buffer: &mut PixelBuffer, clear_color: ColorRgba) {
-        self.scene.rasterize_with_text_engine(
-            buffer,
+        rasterize_onto(
+            &self.scene,
+            &self.text_engine,
             self.viewport.scale_factor,
+            buffer,
             clear_color,
-            self.text_engine.as_ref(),
+            None,
         );
     }
 
-    /// Software-rasterizes the retained [`CompositorScene`] including registered
-    /// [`SkiaTableSystem`] plugins with zero intermediate `DisplayList` allocation.
+    /// Renders the retained [`CompositorScene`] including registered [`SkiaTableSystem`] plugins
+    /// onto a one-shot Skia CPU raster surface and reads it back into `buffer`. Frame loops keep a
+    /// persistent [`CpuSkiaSurface`] instead (warm caches, zero allocations).
     pub fn rasterize_with_store(
         &mut self,
         store: &NodeStore,
         buffer: &mut PixelBuffer,
         clear_color: ColorRgba,
     ) {
-        self.scene.rasterize_with_plugins_and_scratch(
-            buffer,
+        rasterize_onto(
+            &self.scene,
+            &self.text_engine,
             self.viewport.scale_factor,
+            buffer,
             clear_color,
-            self.text_engine.as_ref(),
-            store,
-            &self.table_registry,
-            &mut self.table_events,
-            &mut self.plugin_scratch,
+            Some((store, &self.table_registry, &mut self.table_events)),
         );
+    }
+}
+
+fn rasterize_onto(
+    scene: &CompositorScene,
+    text_engine: &Arc<CosmicTextEngine>,
+    scale_factor: f32,
+    buffer: &mut PixelBuffer,
+    clear_color: ColorRgba,
+    plugins: Option<gpu::SkiaPluginContext<'_>>,
+) {
+    let Ok(mut surface) = CpuSkiaSurface::with_text_engine(
+        buffer.width(),
+        buffer.height(),
+        scale_factor,
+        Arc::clone(text_engine),
+    ) else {
+        return;
+    };
+    if surface
+        .render_scene_cached_with_plugins(scene, scale_factor, clear_color, plugins)
+        .is_ok()
+    {
+        let _ = surface.copy_to_pixel_buffer(buffer);
     }
 }
 
@@ -564,7 +580,6 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         self.plugin_epochs.clear();
         self.base_plugin_epoch = next_plugin_epoch();
         self.plugin_base_epoch_dirty = false;
-        self.plugin_scratch.shrink_if_capacity_exceeds(0);
         if let Some(insp) = self.inspector.as_deref_mut() {
             insp.reset();
         }

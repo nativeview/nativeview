@@ -9,7 +9,7 @@ use nve_tables::tables::{Layout, TextContent, Visual};
 use super::*;
 use crate::SkiaBackend;
 use crate::image_cache::{decode_png, encode_rgba_png};
-use crate::raster::PixelBuffer;
+use crate::PixelBuffer;
 use crate::text::CosmicTextEngine;
 
 #[test]
@@ -324,7 +324,7 @@ fn golden_artifact_dir_rejects_in_tree_paths_and_writes_only_on_failure() {
 }
 
 #[test]
-fn deterministic_software_golden_without_system_fonts() {
+fn deterministic_skia_golden_without_system_fonts() {
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     {

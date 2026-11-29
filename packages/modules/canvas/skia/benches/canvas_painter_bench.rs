@@ -261,7 +261,6 @@ fn bench_skia_canvas_painter(c: &mut Criterion) {
     group.finish();
 }
 
-#[cfg(feature = "skia")]
 fn bench_skia_native_gpu_vs_cached(c: &mut Criterion) {
     use nve_abi::SurfaceId;
     use nve_backend_skia::{CpuSkiaSurface, SkiaBackend};
@@ -410,12 +409,9 @@ fn bench_skia_native_gpu_vs_cached(c: &mut Criterion) {
     group.finish();
 }
 
-#[cfg(feature = "skia")]
 criterion_group!(
     benches,
     bench_skia_canvas_painter,
     bench_skia_native_gpu_vs_cached
 );
-#[cfg(not(feature = "skia"))]
-criterion_group!(benches, bench_skia_canvas_painter);
 criterion_main!(benches);

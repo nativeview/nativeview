@@ -364,12 +364,11 @@ fn table_registry_trim_memory_propagates_to_plugins() {
     );
 }
 
-#[cfg(feature = "skia")]
 #[test]
 fn encoded_bytes_rehydrates_bit_identically_after_critical_trim() {
     use nve_abi::{ColorRgba, EventBatchBuf, SurfaceId};
     use nve_backend_skia::gpu::CpuSkiaSurface;
-    use nve_backend_skia::raster::PixelBuffer;
+    use nve_backend_skia::PixelBuffer;
     use nve_backend_skia::{GpuSurfaceBackend, SkiaBackend};
     use nve_engine::{StoreBackend, Viewport};
     use nve_store::{ChangeSet, Length, Rgba};

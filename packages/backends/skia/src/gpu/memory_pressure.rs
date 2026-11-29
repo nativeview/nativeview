@@ -105,7 +105,6 @@ pub(crate) fn trim_direct_context_memory(
 
 /// Trims per-presenter [`super::renderer_cache::SkiaRendererCaches`] according to `level`,
 /// preserving zero-copy mmap `base_typefaces` so text shaping recovers with minimal cost.
-#[cfg(feature = "skia")]
 pub(crate) fn trim_renderer_caches(
     caches: &mut super::renderer_cache::SkiaRendererCaches,
     level: MemoryPressureLevel,

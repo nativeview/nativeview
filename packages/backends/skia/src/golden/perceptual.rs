@@ -1,7 +1,7 @@
 //! Alpha-aware Kotsarenko & Ramos (2010) YIQ perceptual distance and Vyshniauskas (2009) 3×3
 //! neighborhood anti-aliasing edge detector for [`super::diff_pixel_buffers`].
 
-use crate::raster::PixelBuffer;
+use crate::PixelBuffer;
 
 /// Maximum squared YIQ color distance (Kotsarenko & Ramos 2010), used to normalize perceptual ΔE.
 pub const MAX_YIQ_DELTA: f32 = 35_215.0;

@@ -12,17 +12,13 @@ use super::d3d12;
 use super::metal;
 #[cfg(feature = "skia-vulkan")]
 use super::vulkan;
-#[cfg(feature = "skia")]
-use super::{CpuSkiaSurface, GpuSurfaceBackend, RendererCacheStats};
 use super::{
-    FrameLifecycleState, FrameTelemetry, GpuBackendKind, GpuContextLossReason, GpuFramePresenter,
-    GpuSurfaceConfig, GpuSurfaceError, MemoryPressureLevel, SkiaPluginContext,
-    SoftwareFramePresenter, SwapchainExtent,
+    CpuSkiaSurface, FrameLifecycleState, FrameTelemetry, GpuBackendKind, GpuContextLossReason,
+    GpuFramePresenter, GpuSurfaceBackend, GpuSurfaceConfig, GpuSurfaceError, MemoryPressureLevel,
+    RendererCacheStats, SkiaPluginContext, SwapchainExtent,
 };
-use crate::raster::PixelBuffer;
 use crate::retained::CompositorScene;
-use crate::text::CosmicTextEngine;
-use crate::DisplayList;
+use crate::{DisplayList, PixelBuffer};
 
 /// Hardware backend selected by the unified candidate ladder.
 #[allow(dead_code)]
@@ -33,15 +29,12 @@ pub(super) enum SelectedBackend {
     Vulkan(Box<vulkan::VulkanSwapchain>),
     #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
     Direct3D12(Box<d3d12::D3D12Swapchain>),
-    #[cfg(feature = "skia")]
     CpuSkia(Box<CpuSkiaSurface>),
-    Software(Box<SoftwareFramePresenter>),
 }
 
 pub(super) enum SelectionMode<'a, W> {
     OffscreenSwapchain,
     WindowSwapchain(&'a W),
-    #[cfg(feature = "skia")]
     SkiaSurface,
 }
 
@@ -133,7 +126,6 @@ where
                     }
                 }
             }
-            #[cfg(feature = "skia")]
             GpuBackendKind::CpuRaster => {
                 let default_msg = if is_window && config.preferred_backend.is_hardware() {
                     Some(format!(
@@ -151,44 +143,7 @@ where
                 cpu.set_fallback_reason(format_fallback_reason(&fallback_reasons, default_msg));
                 return Ok(SelectedBackend::CpuSkia(Box::new(cpu)));
             }
-            GpuBackendKind::Softbuffer => {
-                #[cfg(feature = "skia")]
-                if matches!(mode, SelectionMode::SkiaSurface) {
-                    if config.allow_cpu_fallback {
-                        let mut cpu = CpuSkiaSurface::new_with_scale(
-                            extent.width,
-                            extent.height,
-                            extent.scale_factor,
-                        )?;
-                        cpu.set_fallback_reason(format_fallback_reason(&fallback_reasons, None));
-                        return Ok(SelectedBackend::CpuSkia(Box::new(cpu)));
-                    }
-                    continue;
-                }
-                let default_msg = if config.preferred_backend != GpuBackendKind::Softbuffer {
-                    let target_label = if is_window {
-                        "software softbuffer"
-                    } else {
-                        "software rasterizer"
-                    };
-                    Some(format!(
-                        "{} backend not compiled; using {target_label}",
-                        config.preferred_backend
-                    ))
-                } else {
-                    None
-                };
-                let reason = format_fallback_reason(&fallback_reasons, default_msg);
-                return Ok(SelectedBackend::Software(Box::new(
-                    SoftwareFramePresenter::new(
-                        extent.width,
-                        extent.height,
-                        extent.scale_factor,
-                        CosmicTextEngine::shared(),
-                        reason,
-                    )?,
-                )));
-            }
+            #[allow(unreachable_patterns)]
             other => {
                 if !config.allow_cpu_fallback {
                     return Err(GpuSurfaceError::UnsupportedBackend(other));
@@ -222,8 +177,8 @@ impl raw_window_handle::HasDisplayHandle for NoWindow {
     }
 }
 
-/// Zero-dynamic-allocation enum dispatch across all compiled hardware GPU swapchains,
-/// CPU Skia raster surfaces, and the zero-C++ software presenter.
+/// Zero-dynamic-allocation enum dispatch across all compiled hardware GPU swapchains and the
+/// CPU Skia raster surface.
 pub enum GpuSwapchain {
     #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
     Metal(Box<metal::MetalSwapchain>),
@@ -231,9 +186,7 @@ pub enum GpuSwapchain {
     Vulkan(Box<vulkan::VulkanSwapchain>),
     #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
     Direct3D12(Box<d3d12::D3D12Swapchain>),
-    #[cfg(feature = "skia")]
     CpuSkia(Box<CpuSkiaSurface>),
-    Software(Box<SoftwareFramePresenter>),
 }
 
 impl From<SelectedBackend> for GpuSwapchain {
@@ -245,9 +198,7 @@ impl From<SelectedBackend> for GpuSwapchain {
             SelectedBackend::Vulkan(sw) => Self::Vulkan(sw),
             #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
             SelectedBackend::Direct3D12(sw) => Self::Direct3D12(sw),
-            #[cfg(feature = "skia")]
             SelectedBackend::CpuSkia(cpu) => Self::CpuSkia(cpu),
-            SelectedBackend::Software(sw) => Self::Software(sw),
         }
     }
 }
@@ -260,7 +211,7 @@ impl GpuSwapchain {
     }
 
     /// Attaches a hardware GPU swapchain directly to a native `raw-window-handle` window,
-    /// automatically falling back to `CpuSkia` / `Software` when hardware GPU initialization is
+    /// automatically falling back to `CpuSkia` when hardware GPU initialization is
     /// unavailable and `config.allow_cpu_fallback` is `true`.
     pub fn attach_window<W>(
         window: &W,
@@ -282,28 +233,23 @@ impl GpuSwapchain {
             Self::Vulkan(sw) => sw.is_window_attached(),
             #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
             Self::Direct3D12(sw) => sw.is_window_attached(),
-            #[cfg(feature = "skia")]
             Self::CpuSkia(_) => false,
-            Self::Software(_) => false,
         }
     }
 
-    /// Returns live Skia cache telemetry (`None` for zero-C++ `Softbuffer` presenters).
-    #[cfg(feature = "skia")]
-    pub fn cache_stats(&self) -> Option<RendererCacheStats> {
+    /// Returns live Skia renderer cache telemetry.
+    pub fn cache_stats(&self) -> RendererCacheStats {
         match self {
             #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
-            Self::Metal(sw) => Some(sw.cache_stats()),
+            Self::Metal(sw) => sw.cache_stats(),
             #[cfg(feature = "skia-vulkan")]
-            Self::Vulkan(sw) => Some(sw.cache_stats()),
+            Self::Vulkan(sw) => sw.cache_stats(),
             #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
-            Self::Direct3D12(sw) => Some(sw.cache_stats()),
-            Self::CpuSkia(cpu) => Some(cpu.cache_stats()),
-            Self::Software(_) => None,
+            Self::Direct3D12(sw) => sw.cache_stats(),
+            Self::CpuSkia(cpu) => cpu.cache_stats(),
         }
     }
 
-    #[cfg(feature = "skia")]
     pub fn reset_cache_stats(&self) {
         match self {
             #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
@@ -313,11 +259,9 @@ impl GpuSwapchain {
             #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
             Self::Direct3D12(sw) => sw.reset_cache_stats(),
             Self::CpuSkia(cpu) => cpu.reset_cache_stats(),
-            Self::Software(_) => {}
         }
     }
 
-    #[cfg(feature = "skia")]
     pub fn evict_gpu_caches(&self) {
         match self {
             #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
@@ -327,12 +271,10 @@ impl GpuSwapchain {
             #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
             Self::Direct3D12(sw) => sw.evict_gpu_caches(),
             Self::CpuSkia(cpu) => cpu.evict_gpu_caches(),
-            Self::Software(_) => {}
         }
     }
 
-    /// Reads back the last rendered frame into `target` (supported for CPU raster, software,
-    /// and offscreen GPU surfaces).
+    /// Reads back the last rendered frame into `target` (CPU raster and offscreen GPU surfaces).
     pub fn copy_to_pixel_buffer(&mut self, target: &mut PixelBuffer) -> Result<(), GpuSurfaceError> {
         match self {
             #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
@@ -341,14 +283,7 @@ impl GpuSwapchain {
             Self::Vulkan(sw) => sw.copy_to_pixel_buffer(target),
             #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
             Self::Direct3D12(sw) => sw.copy_to_pixel_buffer(target),
-            #[cfg(feature = "skia")]
             Self::CpuSkia(cpu) => cpu.copy_to_pixel_buffer(target),
-            Self::Software(sw) => {
-                let src = sw.pixel_buffer();
-                target.resize(src.width(), src.height());
-                target.pixels_mut().copy_from_slice(src.pixels());
-                Ok(())
-            }
         }
     }
 }
@@ -371,13 +306,8 @@ macro_rules! dispatch_swapchain_ref {
                 let $var: &d3d12::D3D12Swapchain = $var;
                 $body
             }
-            #[cfg(feature = "skia")]
             Self::CpuSkia($var) => {
                 let $var: &CpuSkiaSurface = $var;
-                $body
-            }
-            Self::Software($var) => {
-                let $var: &SoftwareFramePresenter = $var;
                 $body
             }
         }
@@ -402,13 +332,8 @@ macro_rules! dispatch_swapchain_mut {
                 let $var: &mut d3d12::D3D12Swapchain = $var;
                 $body
             }
-            #[cfg(feature = "skia")]
             Self::CpuSkia($var) => {
                 let $var: &mut CpuSkiaSurface = $var;
-                $body
-            }
-            Self::Software($var) => {
-                let $var: &mut SoftwareFramePresenter = $var;
                 $body
             }
         }

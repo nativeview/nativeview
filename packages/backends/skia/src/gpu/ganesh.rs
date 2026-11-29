@@ -20,7 +20,7 @@ use super::{
     FrameLifecycleState, FrameTelemetry, GpuBackendKind, GpuContextLossReason, GpuFramePresenter,
     GpuSurfaceError, MemoryPressureLevel, SkiaPluginContext, SwapchainExtent,
 };
-use crate::raster::PixelBuffer;
+use crate::PixelBuffer;
 use crate::retained::CompositorScene;
 use crate::DisplayList;
 

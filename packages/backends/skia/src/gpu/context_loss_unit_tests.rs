@@ -139,7 +139,7 @@ fn metal_live_direct_context_abandon_guards_all_entries_and_recovers_bit_identic
 
     use super::metal::MetalSwapchain;
     use super::{GpuFramePresenter, GpuSurfaceConfig};
-    use crate::raster::PixelBuffer;
+    use crate::PixelBuffer;
 
     let cfg = GpuSurfaceConfig {
         width: 160,
@@ -230,7 +230,7 @@ fn vulkan_live_direct_context_abandon_guards_entries_and_recovers_bit_identical(
 
     use super::vulkan::VulkanSwapchain;
     use super::{GpuFramePresenter, GpuSurfaceConfig};
-    use crate::raster::PixelBuffer;
+    use crate::PixelBuffer;
 
     let cfg = GpuSurfaceConfig {
         width: 160,
@@ -288,7 +288,7 @@ fn d3d12_live_direct_context_abandon_guards_entries_and_recovers_bit_identical()
 
     use super::d3d12::D3D12Swapchain;
     use super::{GpuFramePresenter, GpuSurfaceConfig};
-    use crate::raster::PixelBuffer;
+    use crate::PixelBuffer;
 
     let cfg = GpuSurfaceConfig {
         width: 160,

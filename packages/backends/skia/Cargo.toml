@@ -6,11 +6,8 @@ license.workspace = true
 
 [features]
 default = []
-# CPU-backed Skia canvas + raster surface
-skia = ["dep:skia-safe"]
 # Apple Metal hardware GPU swapchain & offscreen context (macOS / iOS)
 skia-metal = [
-    "skia",
     "skia-safe/ganesh",
     "skia-safe/metal",
     "dep:objc2",
@@ -22,14 +19,12 @@ skia-metal = [
 ]
 # Cross-platform Vulkan hardware GPU swapchain & offscreen context (Linux / Android / Windows / MoltenVK)
 skia-vulkan = [
-    "skia",
     "skia-safe/ganesh",
     "skia-safe/vulkan",
     "dep:ash",
 ]
 # Windows Direct3D 12 + DXGI hardware GPU swapchain & offscreen context
 skia-d3d = [
-    "skia",
     "skia-safe/d3d",
     "dep:windows",
 ]
@@ -47,7 +42,7 @@ unicode-segmentation = { workspace = true }
 base64 = { workspace = true }
 flate2 = "1.1"
 raw-window-handle = "0.6.2"
-skia-safe = { workspace = true, optional = true }
+skia-safe = { workspace = true }
 ash = { version = "0.38.0", optional = true }
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]

@@ -1,4 +1,4 @@
-//! Concrete enum dispatch over Skia rendering surfaces (`--features skia`), backed by real
+//! Concrete enum dispatch over Skia rendering surfaces, backed by real
 //! offscreen hardware GPU render targets when `skia-metal` / `skia-vulkan` / `skia-d3d` are
 //! active, with automatic fallback to [`CpuSkiaSurface`].
 
@@ -17,11 +17,10 @@ use super::{
     CpuSkiaSurface, GpuBackendKind, GpuContextLossReason, GpuSurfaceBackend, GpuSurfaceConfig,
     GpuSurfaceError, MemoryPressureLevel, RendererCacheStats, SkiaPluginContext,
 };
-use crate::raster::PixelBuffer;
 use crate::retained::CompositorScene;
-use crate::DisplayList;
+use crate::{DisplayList, PixelBuffer};
 
-/// Concrete enum dispatch over Skia rendering surfaces (`--features skia`), backed by real
+/// Concrete enum dispatch over Skia rendering surfaces, backed by real
 /// offscreen hardware GPU render targets when `skia-metal` / `skia-vulkan` / `skia-d3d` are
 /// active, with automatic fallback to [`CpuSkiaSurface`].
 pub enum GpuSurface {
@@ -47,9 +46,6 @@ impl GpuSurface {
             #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
             SelectedBackend::Direct3D12(sw) => Ok(Self::Direct3D12(sw)),
             SelectedBackend::CpuSkia(cpu) => Ok(Self::CpuRaster(cpu)),
-            SelectedBackend::Software(_) => {
-                Err(GpuSurfaceError::UnsupportedBackend(config.preferred_backend))
-            }
         }
     }
 

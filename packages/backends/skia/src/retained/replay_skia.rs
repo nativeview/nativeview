@@ -1,12 +1,10 @@
-//! Skia `Canvas` replay sink (`--features skia`) for [`super::CompositorScene`], reusing the
+//! Skia `Canvas` replay sink for [`super::CompositorScene`], reusing the
 //! unified `CosmicTextEngine` `TextBlob` + `SlabLru` caches and GPU `DirectContext`.
 //!
 //! ## Group Opacity Semantics
 //! Skia uses CSS-spec isolated group compositing via `Canvas::save_layer_alpha_f` (deferred until
 //! the first actual draw op inside the scope so empty or culled translucent subtrees never allocate
-//! an offscreen layer). Contrast with [`super::replay_software`], which multiplies per-primitive
-//! alpha via `OpacityStack::push_mul` to stay strictly zero-allocation without offscreen layer
-//! buffers.
+//! an offscreen layer).
 
 use nve_abi::{ColorRgba, EventBatchBuf};
 use nve_engine::LayoutRect;

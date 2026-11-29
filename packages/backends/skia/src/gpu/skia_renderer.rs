@@ -1,4 +1,4 @@
-//! Skia `Canvas` display-list renderer (`--features skia`) with unified `CosmicTextEngine`
+//! Skia `Canvas` display-list renderer with unified `CosmicTextEngine`
 //! `TextBlob` shaping and per-presenter bounded `SlabLru` GPU/CPU caches.
 
 use std::cell::RefCell;

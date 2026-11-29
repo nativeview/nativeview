@@ -4,9 +4,9 @@ Thin Skia (`nve-backend-skia`) leaf adapter executing direct `DirectCanvasRegist
 
 ## Role & API
 
-- Exports `CanvasSkiaSystem::{new, with_direct, direct}` implementing `SkiaTableSystem` (`paint_node`, `remove_node`, `reset`, and `#[cfg(feature = "skia")]` `prefers_skia_canvas` / `paint_skia_canvas`) for `Canvas`.
+- Exports `CanvasSkiaSystem::{new, with_direct, direct}` implementing `SkiaTableSystem` (`paint_node`, `remove_node`, `reset`, `prefers_skia_canvas` / `paint_skia_canvas`) for `Canvas`.
 - Exports `SkiaCanvasPainter` and `SkiaPixelSink` for software rendering and cached static recorded canvases.
-- Under `--features skia`, exports `SkiaNativeCanvasPainter` and `SkiaNativeSink` to execute direct-mode canvases straight onto `&skia_safe::Canvas` without CPU `PixelBuffer` rasterization or GPU texture uploads, while static recorded canvases remain GPU-texture cached.
+- Exports `SkiaNativeCanvasPainter` and `SkiaNativeSink` to execute direct-mode canvases straight onto `&skia_safe::Canvas` without CPU `PixelBuffer` rasterization or GPU texture uploads, while static recorded canvases remain GPU-texture cached.
 
 ## Invariants
 
@@ -17,5 +17,5 @@ Thin Skia (`nve-backend-skia`) leaf adapter executing direct `DirectCanvasRegist
 
 ```bash
 cargo test -p nve-canvas-skia
-cargo test -p nve-canvas-skia --features skia
+cargo test -p nve-canvas-skia
 ```

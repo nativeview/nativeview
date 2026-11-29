@@ -1,4 +1,4 @@
-//! Native Skia [`skia_safe::Canvas`] overlay renderer for [`InspectorOverlayList`] (`--features skia`).
+//! Native Skia [`skia_safe::Canvas`] overlay renderer for [`InspectorOverlayList`].
 //!
 //! Shares the exact geometry and RGBA palette produced by [`crate::SkiaBackend::build_inspector_overlays`]
 //! for pixel-accurate parity between software and GPU/CPU Skia surfaces.

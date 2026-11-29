@@ -23,10 +23,10 @@ dioxus-signals = { workspace = true }
 criterion = { workspace = true }
 nve-backend-headless = { workspace = true }
 nve-layout = { workspace = true }
-nve-backend-skia = { workspace = true, features = ["skia"] }
+nve-backend-skia = { workspace = true }
 nve-backend-web = { workspace = true }
 nve-canvas = { workspace = true }
-nve-canvas-skia = { workspace = true, features = ["skia"] }
+nve-canvas-skia = { workspace = true }
 nve-svg = { workspace = true }
 nve-svg-skia = { workspace = true }
 nve-interop = { workspace = true }

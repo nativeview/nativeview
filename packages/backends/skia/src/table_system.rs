@@ -10,7 +10,7 @@ use nve_abi::EventBatchBuf;
 use nve_engine::LayoutRect;
 use nve_store::{NodeId, NodeStore, Rgba, TableSlot};
 
-use crate::raster::PixelBuffer;
+use crate::PixelBuffer;
 
 /// Lazy, RAII-isolated native `skia_safe::Canvas` surface passed to
 /// [`SkiaTableSystem::paint_skia_canvas`].
@@ -20,7 +20,6 @@ use crate::raster::PixelBuffer;
 /// plugin surface so `BlendMode::Clear` / `BlendMode::Src` inside `clear()` replace only the
 /// plugin's own pixels while compositing cleanly over parent backdrops and node backgrounds, and
 /// guarantees `restore_to_count` on [`Drop`] even if a direct paint closure panics.
-#[cfg(feature = "skia")]
 pub struct NativeSkiaSurface<'a> {
     canvas: &'a skia_safe::Canvas,
     rect: LayoutRect,
@@ -28,7 +27,6 @@ pub struct NativeSkiaSurface<'a> {
     saved: Option<usize>,
 }
 
-#[cfg(feature = "skia")]
 impl<'a> NativeSkiaSurface<'a> {
     #[inline]
     pub(crate) fn new(canvas: &'a skia_safe::Canvas, rect: LayoutRect, scale: f32) -> Self {
@@ -78,7 +76,6 @@ impl<'a> NativeSkiaSurface<'a> {
     }
 }
 
-#[cfg(feature = "skia")]
 impl Drop for NativeSkiaSurface<'_> {
     #[inline]
     fn drop(&mut self) {
@@ -131,7 +128,6 @@ pub trait SkiaTableSystem: Send + Sync + 'static {
 
     /// Returns `true` when this plugin prefers painting `node` directly onto a native
     /// `skia_safe::Canvas` (bypassing CPU `PixelBuffer` rasterization and GPU texture upload).
-    #[cfg(feature = "skia")]
     fn prefers_skia_canvas(&self, _store: &NodeStore, _node: NodeId) -> bool {
         false
     }
@@ -140,7 +136,6 @@ pub trait SkiaTableSystem: Send + Sync + 'static {
     ///
     /// Implementations should confirm they will paint *before* calling `surface.begin()`, keeping
     /// non-native nodes at zero Skia FFI overhead.
-    #[cfg(feature = "skia")]
     fn paint_skia_canvas(
         &self,
         _store: &NodeStore,
@@ -255,7 +250,6 @@ impl SkiaTableRegistry {
     ///   the plugin declines).
     /// - Multi-plugin nodes verify [`SkiaTableSystem::prefers_skia_canvas`] across all attached
     ///   plugins before beginning the layer, preventing mixed-plugin double-painting.
-    #[cfg(feature = "skia")]
     pub fn try_paint_skia_canvas(
         &self,
         store: &NodeStore,

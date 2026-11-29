@@ -17,7 +17,7 @@ use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, Rgba, TableSlot}
 use nve_tables::tables::{ImageFit, Layout, TextInput, Typography};
 
 use super::cache_parity_tests::{
-    compare_buffers, compare_region, lock_shared_image_cache, register_checker_image,
+    lock_shared_image_cache, register_checker_image,
     CountingPluginSystem, ParityPlugin,
 };
 use super::super::renderer_cache::{
@@ -28,7 +28,7 @@ use super::super::renderer_cache::{
 use super::super::*;
 use crate::table_system::{SkiaSystemPaintCtx, SkiaTableRegistry, SkiaTableSystem};
 use crate::text::{CosmicTextEngine, TextAlign};
-use crate::{DisplayList, PaintOp, SkiaBackend, FOCUS_RING_COLOR};
+use crate::{DisplayList, PaintOp, PixelBuffer, SkiaBackend, FOCUS_RING_COLOR};
 
 #[derive(NveTable)]
 #[nve_table(name = "nve.test.second_plugin_4b_pass2", storage = "sparse")]
@@ -256,115 +256,6 @@ fn focused_text_input_caret_snaps_to_device_pixels_across_fractional_scales() {
     }
 }
 
-fn ink_metrics(buf: &PixelBuffer, x0: u32, y0: u32, x1: u32, y1: u32) -> (f64, f64, (u32, u32, u32, u32), f64) {
-    let (mut wsum, mut sx, mut sy) = (0.0f64, 0.0f64, 0.0f64);
-    let (mut min_x, mut min_y, mut max_x, mut max_y) = (u32::MAX, u32::MAX, 0u32, 0u32);
-    for y in y0..y1.min(buf.height()) {
-        for x in x0..x1.min(buf.width()) {
-            let (r, g, b) = buf.get_rgb(x, y).unwrap_or((0, 0, 0));
-            let lum = f64::from(r) + f64::from(g) + f64::from(b);
-            if lum > 30.0 {
-                wsum += lum;
-                sx += f64::from(x) * lum;
-                sy += f64::from(y) * lum;
-                min_x = min_x.min(x);
-                min_y = min_y.min(y);
-                max_x = max_x.max(x);
-                max_y = max_y.max(y);
-            }
-        }
-    }
-    if wsum <= 0.0 {
-        return (0.0, 0.0, (0, 0, 0, 0), 0.0);
-    }
-    (sx / wsum, sy / wsum, (min_x, min_y, max_x, max_y), wsum)
-}
-
-#[test]
-fn rendered_text_box_parity_across_rtl_emoji_ligatures_wrapped_and_fractional_scales() {
-    let engine = CosmicTextEngine::shared();
-    if !engine.has_system_fonts() {
-        assert!(
-            std::env::var_os("NVE_ALLOW_NO_SYSTEM_FONTS").is_some(),
-            "system fonts unavailable (set NVE_ALLOW_NO_SYSTEM_FONTS=1 only in fontless containers)"
-        );
-        return;
-    }
-
-    type Case<'a> = (&'a str, &'a str, f32, u16, TextAlign, f32, f32);
-    let cases: &[Case<'_>] = &[
-        ("rtl", "مرحبا hello", 16.0, 400, TextAlign::Left, 180.0, 36.0),
-        ("emoji", "Rocket 🚀", 16.0, 400, TextAlign::Left, 160.0, 36.0),
-        ("ligatures", "fi fl ffi ffl", 18.0, 400, TextAlign::Left, 180.0, 36.0),
-        ("wrap-center", "Wrapped centered parity line", 14.0, 500, TextAlign::Center, 120.0, 60.0),
-        ("wrap-right", "Wrapped right parity line", 14.0, 700, TextAlign::Right, 120.0, 60.0),
-    ];
-
-    for scale in [1.0f32, 1.25, 1.5, 1.75, 2.0] {
-        for &(name, text, fs, weight, align, w_log, h_log) in cases {
-            let pw = ((w_log + 16.0) * scale).ceil() as u32;
-            let ph = ((h_log + 16.0) * scale).ceil() as u32;
-            let rect = LayoutRect { x: 8.0, y: 8.0, width: w_log, height: h_log };
-            let dl = DisplayList {
-                ops: vec![PaintOp::DrawText {
-                    rect,
-                    text: text.to_owned(),
-                    font_size: fs,
-                    font_weight: weight,
-                    text_align: align,
-                    color: ColorRgba::rgb(248, 250, 252),
-                }],
-            };
-
-            let mut soft = PixelBuffer::new(pw, ph);
-            crate::raster::rasterize_display_list(&dl, &mut soft, scale, ColorRgba::BLACK);
-
-            let mut cpu = CpuSkiaSurface::new_with_scale(pw, ph, scale).unwrap();
-            cpu.render_cached_with_plugins(&dl, scale, ColorRgba::BLACK, None)
-                .unwrap();
-            let mut skia = PixelBuffer::new(pw, ph);
-            cpu.copy_to_pixel_buffer(&mut skia).unwrap();
-
-            let x0 = (8.0 * scale).floor() as u32;
-            let y0 = (8.0 * scale).floor() as u32;
-            let x1 = ((8.0 + w_log) * scale).ceil() as u32;
-            let y1 = ((8.0 + h_log) * scale).ceil() as u32;
-
-            let (scx, scy, sbbox, sw) = ink_metrics(&soft, x0, y0, x1, y1);
-            let (kcx, kcy, kbbox, kw) = ink_metrics(&skia, x0, y0, x1, y1);
-            assert!(sw > 1_000.0 && kw > 1_000.0, "{name}@{scale}x: missing rendered ink (sw={sw}, kw={kw})");
-
-            let centroid_dx = (scx - kcx).abs() / f64::from(scale);
-            let centroid_dy = (scy - kcy).abs() / f64::from(scale);
-            let region = compare_region(&soft, &skia, x0, y0, x1, y1);
-            // Bitmap color-emoji `sbix` tables (Apple Color Emoji) differ slightly in strike
-            // baseline between CoreText and swash; vector outline runs stay within <= 1.0 logical px.
-            let (max_dx, max_dy, max_bbox, max_mae) = match name {
-                "emoji" => (1.5, 1.25, 3u32, 12.0),
-                "rtl" | "ligatures" => (1.0, 1.0, 2u32, 10.5),
-                _ => (1.0, 1.35, 2u32, 22.0),
-            };
-            assert!(
-                centroid_dx <= max_dx && centroid_dy <= max_dy,
-                "{name}@{scale}x: ink centroid diff exceeded ({max_dx},{max_dy}) logical px (dx={centroid_dx:.3}, dy={centroid_dy:.3})"
-            );
-            assert!(
-                sbbox.0.abs_diff(kbbox.0) <= max_bbox
-                    && sbbox.1.abs_diff(kbbox.1) <= max_bbox
-                    && sbbox.2.abs_diff(kbbox.2) <= max_bbox
-                    && sbbox.3.abs_diff(kbbox.3) <= max_bbox,
-                "{name}@{scale}x: ink bbox mismatch > {max_bbox}px: soft={sbbox:?} skia={kbbox:?}"
-            );
-            assert!(
-                region.mae <= max_mae,
-                "{name}@{scale}x: unhinted AA text-box MAE {:.3} exceeded {max_mae} (max_diff={})",
-                region.mae,
-                region.max_diff
-            );
-        }
-    }
-}
-
 #[test]
 fn multi_table_late_registration_and_table_registry_mut_invalidate_plugin_cache() {
     let mut store = NodeStore::new();
@@ -437,67 +328,6 @@ fn multi_table_late_registration_and_table_registry_mut_invalidate_plugin_cache(
     assert_eq!(calls_green.load(Ordering::Relaxed), 1);
     surface.copy_to_pixel_buffer(&mut buf).unwrap();
     assert_eq!(buf.get_rgb(20, 20), Some((20, 210, 90)));
-}
-
-#[test]
-fn fontless_bitmap_text_matches_between_software_and_cpu_skia() {
-    let engine = Arc::new(CosmicTextEngine::new_without_system_fonts());
-    let dl = DisplayList {
-        ops: vec![
-            PaintOp::DrawText {
-                rect: LayoutRect { x: 8.0, y: 8.0, width: 220.0, height: 24.0 },
-                text: "Small 8pt Bold".to_owned(),
-                font_size: 8.0,
-                font_weight: 700,
-                text_align: TextAlign::Left,
-                color: ColorRgba::WHITE,
-            },
-            PaintOp::DrawText {
-                rect: LayoutRect { x: 8.0, y: 36.0, width: 220.0, height: 28.0 },
-                text: "Bold 700 Center".to_owned(),
-                font_size: 14.0,
-                font_weight: 700,
-                text_align: TextAlign::Center,
-                color: ColorRgba::rgb(56, 189, 248),
-            },
-            PaintOp::DrawText {
-                rect: LayoutRect { x: 8.0, y: 68.0, width: 220.0, height: 28.0 },
-                text: "Right Align".to_owned(),
-                font_size: 14.0,
-                font_weight: 700,
-                text_align: TextAlign::Right,
-                color: ColorRgba::rgb(250, 204, 21),
-            },
-        ],
-    };
-
-    for scale in [1.0f32, 1.25, 1.5, 2.0] {
-        let pw = (240.0 * scale).round() as u32;
-        let ph = (110.0 * scale).round() as u32;
-        let mut soft = PixelBuffer::new(pw, ph);
-        crate::raster::rasterize_display_list_with_text_engine(
-            &dl,
-            &mut soft,
-            scale,
-            ColorRgba::BLACK,
-            engine.as_ref(),
-        );
-
-        let mut cpu =
-            CpuSkiaSurface::with_text_engine(pw, ph, scale, Arc::clone(&engine)).unwrap();
-        cpu.render_cached_with_plugins(&dl, scale, ColorRgba::BLACK, None)
-            .unwrap();
-        let mut skia = PixelBuffer::new(pw, ph);
-        cpu.copy_to_pixel_buffer(&mut skia).unwrap();
-
-        let report = compare_buffers(&soft, &skia);
-        assert!(
-            report.mae < 3.0,
-            "fontless bitmap text Software vs CPU Skia @{scale}x MAE too high: {:.3} (max={})",
-            report.mae,
-            report.max_diff
-        );
-    }
 }
 
 #[test]

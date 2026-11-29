@@ -17,7 +17,7 @@ use super::super::*;
 use crate::image_cache::ImageCache;
 use crate::table_system::{SkiaSystemPaintCtx, SkiaTableRegistry, SkiaTableSystem};
 use crate::text::{CosmicTextEngine, TextAlign};
-use crate::{DisplayList, PaintOp};
+use crate::{DisplayList, PaintOp, PixelBuffer};
 
 #[derive(NveTable)]
 #[nve_table(name = "nve.test.cache_plugin_4b", storage = "sparse")]
@@ -54,6 +54,11 @@ impl SkiaTableSystem for CountingPluginSystem {
     }
 }
 
+// `mae` / `max_diff` are only read by the hardware GPU parity checks.
+#[cfg_attr(
+    not(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d")),
+    allow(dead_code)
+)]
 pub(super) struct ParityReport {
     pub(super) mae: f64,
     pub(super) max_diff: u8,
@@ -300,7 +305,7 @@ fn verify_hardware_gpu_parity_and_warm_cache(
         Some((&fx.store, &fx.registry, &mut fx.events)),
     )
     .unwrap();
-    let cold = sw.cache_stats().expect("skia stats");
+    let cold = sw.cache_stats();
     assert_eq!(cold.image_uploads, 1, "{label}: shared DrawImage must upload once");
     assert_eq!(cold.image_hits, 2);
     assert_eq!(cold.plugin_uploads, 1);
@@ -327,7 +332,7 @@ fn verify_hardware_gpu_parity_and_warm_cache(
         Some((&fx.store, &fx.registry, &mut fx.events)),
     )
     .unwrap();
-    let warm = sw.cache_stats().expect("skia stats");
+    let warm = sw.cache_stats();
     assert_eq!(warm.image_uploads, 0);
     assert_eq!(warm.image_misses, 0);
     assert_eq!(warm.image_hits, 3);
@@ -345,21 +350,9 @@ fn verify_hardware_gpu_parity_and_warm_cache(
 }
 
 #[test]
-fn software_and_cpu_skia_rich_corpus_whole_frame_parity_and_bold_weight_ink() {
+fn cpu_skia_rich_corpus_renders_bold_heavier_and_warm_frame_hits_every_cache() {
     let _img_guard = lock_shared_image_cache();
     let mut fx = setup_parity_fixture("nve-test://4b-parity-checker-1", ColorRgba::rgb(34, 197, 94));
-
-    let mut soft = PixelBuffer::new(360, 250);
-    crate::raster::rasterize_display_list_with_plugins(
-        &fx.dl,
-        &mut soft,
-        1.0,
-        ColorRgba::BLACK,
-        CosmicTextEngine::shared().as_ref(),
-        &fx.store,
-        &fx.registry,
-        &mut fx.events,
-    );
 
     let mut cpu = CpuSkiaSurface::new(360, 250).expect("cpu skia surface");
     cpu.render_cached_with_plugins(
@@ -372,42 +365,20 @@ fn software_and_cpu_skia_rich_corpus_whole_frame_parity_and_bold_weight_ink() {
     let mut cpu_buf = PixelBuffer::new(360, 250);
     cpu.copy_to_pixel_buffer(&mut cpu_buf).expect("readback");
 
-    let report = compare_buffers(&soft, &cpu_buf);
-    assert!(
-        report.mae < 6.0,
-        "software vs cpu-skia whole-frame MAE too high: {:.3} (max_diff={})",
-        report.mae,
-        report.max_diff
-    );
-
-    for (label, x0, y0, x1, y1, max_mae) in [
-        ("regular-400", 16, 178, 166, 206, 18.0),
-        ("bold-700", 16, 208, 166, 236, 28.0),
-        ("wrapped-center-500", 176, 178, 326, 234, 18.0),
-    ] {
-        let text_diff = compare_region(&soft, &cpu_buf, x0, y0, x1, y1);
-        assert!(
-            text_diff.mae < max_mae,
-            "software vs cpu-skia text-box {label} MAE too high: {:.3} (limit={max_mae}, max_diff={})",
-            text_diff.mae,
-            text_diff.max_diff
-        );
-    }
-
     let allow_no_fonts = std::env::var("NVE_ALLOW_NO_SYSTEM_FONTS").as_deref() == Ok("1");
     if !allow_no_fonts {
         assert!(
             CosmicTextEngine::shared().has_system_fonts(),
             "system fonts required for bold weight ink verification (set NVE_ALLOW_NO_SYSTEM_FONTS=1 on headless fontless CI)"
         );
-        let soft_reg = count_lit_ink(&soft, 16, 178, 166, 206);
-        let soft_bold = count_lit_ink(&soft, 16, 208, 166, 236);
         let skia_reg = count_lit_ink(&cpu_buf, 16, 178, 166, 206);
         let skia_bold = count_lit_ink(&cpu_buf, 16, 208, 166, 236);
+        let skia_wrapped = count_lit_ink(&cpu_buf, 176, 178, 326, 234);
         assert!(skia_reg > 5_000, "expected visible regular text ink, got {skia_reg}");
+        assert!(skia_wrapped > 5_000, "expected visible wrapped text ink, got {skia_wrapped}");
         assert!(
-            skia_bold > skia_reg && soft_bold > soft_reg,
-            "font weight 700 must have strictly more ink than 400 (skia bold={skia_bold}, reg={skia_reg}; soft bold={soft_bold}, reg={soft_reg})"
+            skia_bold > skia_reg,
+            "font weight 700 must have strictly more ink than 400 (bold={skia_bold}, reg={skia_reg})"
         );
     }
 

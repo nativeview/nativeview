@@ -3,7 +3,7 @@ use nve_engine::LayoutRect;
 
 use super::super::*;
 use super::sample_parity_display_list;
-use crate::{DisplayList, PaintOp};
+use crate::{DisplayList, PaintOp, PixelBuffer};
 
 fn assert_parity_pixels(label: &str, buf: &PixelBuffer, scale: f32) {
     let pt = |x: f32, y: f32| -> (u32, u32) { ((x * scale) as u32, (y * scale) as u32) };
@@ -72,28 +72,29 @@ fn assert_parity_pixels(label: &str, buf: &PixelBuffer, scale: f32) {
 }
 
 #[test]
-fn cpu_skia_and_software_rasterizer_have_rendering_parity_at_1x_and_2x_hidpi() {
+fn cpu_raster_swapchain_and_cpu_skia_surface_render_identically_at_1x_and_2x_hidpi() {
     let list = sample_parity_display_list();
 
     for scale in [1.0f32, 2.0f32] {
         let w = (280.0 * scale) as u32;
         let h = (190.0 * scale) as u32;
 
-        // 1. Software rasterizer
+        // 1. Offscreen swapchain resolved to Skia CPU raster.
         let mut sw = GpuSwapchain::new_offscreen(GpuSurfaceConfig {
             width: w,
             height: h,
             scale_factor: scale,
-            preferred_backend: GpuBackendKind::Softbuffer,
+            preferred_backend: GpuBackendKind::CpuRaster,
             allow_cpu_fallback: true,
             ..Default::default()
         })
         .unwrap();
         sw.execute_frame(&list, scale, ColorRgba::BLACK, None)
             .unwrap();
-        let mut soft_buf = PixelBuffer::new(w, h);
-        sw.copy_to_pixel_buffer(&mut soft_buf).unwrap();
-        assert_parity_pixels(&format!("softbuffer@{scale}x"), &soft_buf, scale);
+        assert_eq!(sw.kind(), GpuBackendKind::CpuRaster);
+        let mut swapchain_buf = PixelBuffer::new(w, h);
+        sw.copy_to_pixel_buffer(&mut swapchain_buf).unwrap();
+        assert_parity_pixels(&format!("swapchain@{scale}x"), &swapchain_buf, scale);
 
         // 2. CPU Skia via Surface-owned cached SkiaCanvasRenderer
         let mut cpu_skia = CpuSkiaSurface::new_with_scale(w, h, scale).unwrap();
@@ -103,6 +104,10 @@ fn cpu_skia_and_software_rasterizer_have_rendering_parity_at_1x_and_2x_hidpi() {
         let mut skia_buf = PixelBuffer::new(w, h);
         cpu_skia.copy_to_pixel_buffer(&mut skia_buf).unwrap();
         assert_parity_pixels(&format!("cpu-skia@{scale}x"), &skia_buf, scale);
+        assert!(
+            swapchain_buf.pixels() == skia_buf.pixels(),
+            "swapchain and direct CPU Skia surface diverged at {scale}x"
+        );
 
         // 3. CpuSkia via GpuFramePresenter lifecycle
         let tel = cpu_skia
@@ -323,16 +328,10 @@ fn assert_image_canvas_clip_parity(label: &str, buf: &PixelBuffer) {
 }
 
 #[test]
-fn image_canvas_and_clip_primitives_have_software_and_cpu_skia_parity() {
+fn image_canvas_and_clip_primitives_render_on_cpu_skia() {
     let _img_guard = crate::image_cache::lock_shared_image_cache();
     let list = sample_image_canvas_clip_display_list();
 
-    // Software rasterizer
-    let mut soft = PixelBuffer::new(280, 170);
-    crate::raster::rasterize_display_list(&list, &mut soft, 1.0, ColorRgba::BLACK);
-    assert_image_canvas_clip_parity("software", &soft);
-
-    // CPU Skia
     let mut cpu_skia = CpuSkiaSurface::new(280, 170).unwrap();
     cpu_skia
         .render_cached_with_plugins(&list, 1.0, ColorRgba::BLACK, None)
@@ -344,14 +343,9 @@ fn image_canvas_and_clip_primitives_have_software_and_cpu_skia_parity() {
 
 #[cfg(all(feature = "skia-metal", target_os = "macos"))]
 #[test]
-fn hardware_metal_gpu_renders_real_draw_image_nve_draw1_and_clips_with_software_parity() {
+fn hardware_metal_gpu_renders_real_draw_image_nve_draw1_and_clips() {
     let _img_guard = crate::image_cache::lock_shared_image_cache();
     let list = sample_image_canvas_clip_display_list();
-
-    // Software reference
-    let mut soft = PixelBuffer::new(280, 170);
-    crate::raster::rasterize_display_list(&list, &mut soft, 1.0, ColorRgba::BLACK);
-    assert_image_canvas_clip_parity("software-ref", &soft);
 
     // Real hardware Metal GPU swapchain
     let mut metal_sw = GpuSwapchain::new_offscreen(GpuSurfaceConfig {

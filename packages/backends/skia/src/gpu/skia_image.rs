@@ -1,6 +1,6 @@
 //! Cached quantized image drawing with lock-free handle fast path, placeholder fallback +
 //! async bucket upgrade, `ImageSrc::EncodedBytes` re-hydration, and `MipmapMode::Linear`
-//! minification (`--features skia`).
+//! minification.
 
 use nve_engine::LayoutRect;
 use nve_store::{NodeStore, ResourceId};

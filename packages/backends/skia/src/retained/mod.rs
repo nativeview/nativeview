@@ -18,9 +18,7 @@ pub mod property_tree;
 pub mod replay;
 mod replay_clips;
 mod replay_display_list;
-#[cfg(feature = "skia")]
 mod replay_skia;
-mod replay_software;
 pub(crate) mod sync;
 mod sync_dirty;
 
@@ -38,7 +36,7 @@ mod oracle_lifecycle_tests;
 mod oracle_tests;
 
 use nve_abi::table::effect;
-use nve_abi::{ColorRgba, EventBatchBuf, NodeId};
+use nve_abi::NodeId;
 use nve_engine::Viewport;
 use nve_layout::{InspectorHeatTracker, ScopeIdx, StackingPlan, StoreLayoutEngine};
 use nve_store::{ChangeSet, NodeStore, NveTable};
@@ -51,14 +49,9 @@ pub use property_tree::{
     ChunkIdx, ClipNode, EffectNode, PropertyTrees, ScrollPropIdx, ScrollPropertyNode, TransformNode,
 };
 pub use replay_display_list::materialize_scene_display_list;
-#[cfg(feature = "skia")]
 pub(crate) use replay_skia::paint_scene_onto_skia_canvas;
-pub(crate) use replay_software::rasterize_scene_inner;
 
 use crate::frame_hook::SkiaFrameHooks;
-use crate::raster::PixelBuffer;
-use crate::table_system::SkiaTableRegistry;
-use crate::text::CosmicTextEngine;
 use crate::DisplayList;
 
 pub use nve_layout::SceneDirtyKind;
@@ -234,83 +227,6 @@ impl CompositorScene {
     /// Flattens this retained scene into `out` at `scale_factor`.
     pub fn materialize_display_list(&self, scale_factor: f32, out: &mut DisplayList) {
         materialize_scene_display_list(self, scale_factor, out);
-    }
-
-    /// Software-rasterizes this scene directly into `buffer` using `text_engine`.
-    pub fn rasterize_with_text_engine(
-        &self,
-        buffer: &mut PixelBuffer,
-        scale_factor: f32,
-        clear_color: ColorRgba,
-        text_engine: &CosmicTextEngine,
-    ) {
-        rasterize_scene_inner(
-            self,
-            buffer,
-            scale_factor,
-            clear_color,
-            Some(text_engine),
-            None,
-            None,
-        );
-    }
-
-    /// Software-rasterizes this scene including registered [`SkiaTableRegistry`] plugins.
-    #[allow(clippy::too_many_arguments)]
-    pub fn rasterize_with_plugins(
-        &self,
-        buffer: &mut PixelBuffer,
-        scale_factor: f32,
-        clear_color: ColorRgba,
-        text_engine: &CosmicTextEngine,
-        store: &NodeStore,
-        registry: &SkiaTableRegistry,
-        events: &mut EventBatchBuf,
-    ) {
-        rasterize_scene_inner(
-            self,
-            buffer,
-            scale_factor,
-            clear_color,
-            Some(text_engine),
-            Some((store, registry, events)),
-            None,
-        );
-    }
-
-    /// Software-rasterizes this scene with registered plugins reusing a caller-owned RGBA scratch
-    /// buffer (zero allocations on steady-state frames).
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn rasterize_with_plugins_and_scratch(
-        &self,
-        buffer: &mut PixelBuffer,
-        scale_factor: f32,
-        clear_color: ColorRgba,
-        text_engine: &CosmicTextEngine,
-        store: &NodeStore,
-        registry: &SkiaTableRegistry,
-        events: &mut EventBatchBuf,
-        plugin_scratch: &mut PixelBuffer,
-    ) {
-        rasterize_scene_inner(
-            self,
-            buffer,
-            scale_factor,
-            clear_color,
-            Some(text_engine),
-            Some((store, registry, events)),
-            Some(plugin_scratch),
-        );
-    }
-
-    /// Software-rasterizes this scene using the deterministic 5x7 bitmap font.
-    pub fn rasterize_bitmap(
-        &self,
-        buffer: &mut PixelBuffer,
-        scale_factor: f32,
-        clear_color: ColorRgba,
-    ) {
-        rasterize_scene_inner(self, buffer, scale_factor, clear_color, None, None, None);
     }
 
     /// Classifies the minimal sync tier needed for `changes`.

@@ -8,8 +8,9 @@ mod native_bench {
 
     use criterion::{criterion_group, Criterion};
     use nve_abi::{ColorRgba, SurfaceId};
-    use nve_backend_skia::raster::{draw_inspector_overlays, PixelBuffer};
-    use nve_backend_skia::{InspectorFlags, SkiaBackend};
+    use nve_backend_skia::{
+        CpuSkiaSurface, FrameDebugOverlays, InspectorFlags, SkiaBackend,
+    };
     use nve_engine::{StoreBackend, Viewport};
     use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
     use nve_tables::tables::{FlexDirection, FlexWrap, Layout, Position, Visual};
@@ -142,14 +143,16 @@ mod native_bench {
             });
         }
 
-        // 4. Software rasterize OFF vs ON (320x240 surface).
+        // 4. Skia CPU raster frame OFF vs ON (320x240 surface).
         {
             let (mut store, mut changes, mut backend, nodes) = build_1000_node_in_viewport_grid();
-            let mut buf = PixelBuffer::new(320, 240);
+            let mut surface = CpuSkiaSurface::new(320, 240).expect("cpu skia surface");
             group.bench_function("off_rasterize_320x240", |b| {
                 b.iter(|| {
-                    backend.rasterize(&mut buf, ColorRgba::BLACK);
-                    black_box(buf.pixels()[0]);
+                    surface
+                        .render_scene_cached_with_plugins(backend.scene(), 1.0, ColorRgba::BLACK, None)
+                        .expect("render");
+                    black_box(&surface);
                 });
             });
 
@@ -165,11 +168,17 @@ mod native_bench {
             let _ = backend.build_inspector_overlays(&store, 350);
             group.bench_function("on_rasterize_and_overlays_320x240", |b| {
                 b.iter(|| {
-                    backend.rasterize(&mut buf, ColorRgba::BLACK);
-                    if let Some(ov) = backend.inspector_overlays() {
-                        draw_inspector_overlays(&mut buf, 1.0, ov, backend.text_engine());
-                    }
-                    black_box(buf.pixels()[0]);
+                    let overlays = FrameDebugOverlays::new(None, backend.inspector_overlays());
+                    surface
+                        .render_scene_cached_with_overlays(
+                            backend.scene(),
+                            1.0,
+                            ColorRgba::BLACK,
+                            overlays,
+                            None,
+                        )
+                        .expect("render");
+                    black_box(&surface);
                 });
             });
         }

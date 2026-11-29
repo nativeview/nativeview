@@ -10,14 +10,12 @@ path = "src/main.rs"
 
 [features]
 default = []
-# CPU-backed Skia canvas + raster surface
-skia = ["nve-backend-skia/skia", "nve-canvas-skia/skia"]
 # Apple Metal hardware GPU swapchain & offscreen context (macOS / iOS)
-skia-metal = ["skia", "nve-backend-skia/skia-metal"]
+skia-metal = ["nve-backend-skia/skia-metal"]
 # Cross-platform Vulkan hardware GPU swapchain & offscreen context (Linux / Android / Windows / MoltenVK)
-skia-vulkan = ["skia", "nve-backend-skia/skia-vulkan"]
+skia-vulkan = ["nve-backend-skia/skia-vulkan"]
 # Windows Direct3D 12 + DXGI hardware GPU swapchain & offscreen context
-skia-d3d = ["skia", "nve-backend-skia/skia-d3d"]
+skia-d3d = ["nve-backend-skia/skia-d3d"]
 # Opt-in Yoga layout engine (`--layout yoga`)
 yoga = ["dep:nve-layout-yoga"]
 

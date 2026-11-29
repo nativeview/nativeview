@@ -229,6 +229,9 @@ fn canvas_fixture(size: f32, content: RecordContent, direct: bool) -> Fixture {
     })
 }
 
+/// Records one canvas content into a `size x size` draw list.
+type RecordContent = fn(&mut DrawListRecorder, f32);
+
 fn bench_canvas(c: &mut Criterion) {
     let contents: [(&str, RecordContent); 2] =
         [("chart", record_chart), ("stress5k", record_stress)];

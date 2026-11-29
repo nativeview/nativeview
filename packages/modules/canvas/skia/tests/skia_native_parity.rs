@@ -1,6 +1,5 @@
-//! `--features skia` native `SkiaNativeSink` isolation, backdrop, HiDPI, opacity, transform,
+//! Native `SkiaNativeSink` isolation, backdrop, HiDPI, opacity, transform,
 //! out-of-bounds clip, and panic-unwind parity tests against GPU-cached `SkiaPixelSink`.
-#![cfg(feature = "skia")]
 
 use nve_abi::{ColorRgba, SurfaceId};
 use nve_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend};

@@ -15,7 +15,7 @@ pub struct BitmapFontMetrics {
     pub line_height: f32,
 }
 
-/// Computes consistent metrics shared between [`BitmapFontTextMeasurer`] and the software rasterizer.
+/// Computes consistent metrics shared between [`BitmapFontTextMeasurer`] and the Skia fallback.
 #[inline]
 pub fn bitmap_font_metrics(font_size: f32) -> BitmapFontMetrics {
     let fs = if font_size.is_finite() && font_size > 0.0 {
@@ -35,9 +35,8 @@ pub fn bitmap_font_metrics(font_size: f32) -> BitmapFontMetrics {
     }
 }
 
-/// Shared 5x7 bitmap text layout & faux-bold pass iterator used by both the software rasterizer
-/// (`raster::text_blend`) and the Skia canvas fallback (`gpu::skia_primitives`) so fontless output
-/// has identical alignment, vertical padding, and faux-bold (`+1.0` logical px) geometry.
+/// 5x7 bitmap text layout & faux-bold pass iterator for the fontless Skia canvas fallback
+/// (`gpu::skia_primitives`): alignment, vertical padding, and faux-bold (`+1.0` logical px).
 pub(crate) fn for_each_bitmap_glyph_pass(
     rect: nve_engine::LayoutRect,
     text: &str,
@@ -85,7 +84,6 @@ pub(crate) fn for_each_bitmap_glyph_pass(
 }
 
 /// Emits every lit `(x, y, cell_w, cell_h)` cell rectangle of a 5x7 glyph bitmap.
-#[cfg(feature = "skia")]
 pub(crate) fn for_each_bitmap_cell_in_glyph(
     gx: f32,
     gy: f32,

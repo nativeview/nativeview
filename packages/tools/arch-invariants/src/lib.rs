@@ -25,6 +25,7 @@ pub mod hygiene;
 pub mod inline_style_keys;
 pub mod persistence_guard;
 pub mod scene_abi_guard;
+pub mod skia_native_guard;
 pub mod svg_native_guard;
 pub mod native_build;
 pub mod purity;

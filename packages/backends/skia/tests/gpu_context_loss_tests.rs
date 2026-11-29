@@ -93,14 +93,13 @@ fn context_loss_classifiers_and_error_contract() {
     assert_eq!(MemoryPressureLevel::Critical as u8, 3);
 }
 
-#[cfg(feature = "skia")]
 mod skia_recovery_tests {
     use std::sync::{Arc, Mutex};
 
     use nve_abi::ColorRgba;
     use nve_backend_skia::gpu::{GpuBackendKind, GpuContextLossReason, GpuSurfaceError};
     use nve_backend_skia::image_cache::ImageCache;
-    use nve_backend_skia::raster::PixelBuffer;
+    use nve_backend_skia::PixelBuffer;
     use nve_backend_skia::text::TextAlign;
     use nve_backend_skia::{CpuSkiaSurface, DisplayList, GpuSurfaceBackend, PaintOp};
     use nve_engine::LayoutRect;

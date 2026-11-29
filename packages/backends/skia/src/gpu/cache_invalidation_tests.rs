@@ -15,7 +15,7 @@ use super::cache_parity_tests::{
 use super::super::*;
 use crate::image_cache::ImageCache;
 use crate::text::{CosmicTextEngine, TextAlign};
-use crate::{DisplayList, PaintOp};
+use crate::{DisplayList, PaintOp, PixelBuffer};
 
 #[test]
 fn base_typeface_cache_loads_face_once_with_exact_bytes_across_three_weights() {

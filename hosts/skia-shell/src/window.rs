@@ -83,7 +83,7 @@ use std::sync::Arc;
 use nve_abi::{ColorRgba, FrameId, SurfaceId, ValidatedEvents};
 use nve_backend_skia::encode_rgb_png;
 use nve_backend_skia::gpu::GpuBackendKind;
-use nve_backend_skia::raster::PixelBuffer;
+use nve_backend_skia::PixelBuffer;
 use nve_engine::loader::LoaderError;
 use nve_engine::{BackendError, Frame0Miss, PersistenceError};
 use nve_layout::{DynLayoutEngine, TaffyStoreLayout};
@@ -129,7 +129,7 @@ impl fmt::Display for DesktopHostError {
             Self::Pairing(msg) => write!(f, "live pairing error: {msg}"),
             Self::EventLoop(msg) => write!(f, "event loop error: {msg}"),
             Self::Window(msg) => write!(f, "window error: {msg}"),
-            Self::Surface(msg) => write!(f, "softbuffer surface error: {msg}"),
+            Self::Surface(msg) => write!(f, "surface error: {msg}"),
             Self::Reload(msg) => write!(f, "hot reload error: {msg}"),
             Self::Layout(msg) => write!(f, "layout engine error: {msg}"),
         }

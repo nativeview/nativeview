@@ -1,6 +1,6 @@
 //! Zero-dependency `data:` URI, `file://` URI, multi-format header dimension peek, base64
-//! decoder, and streaming-downscale image dispatch (pure-Rust streaming PNG + optional Skia
-//! `Codec` IDCT downscaling for JPEG/WebP/GIF under `--features skia`).
+//! decoder, and streaming-downscale image dispatch (pure-Rust streaming PNG + Skia
+//! `Codec` IDCT downscaling for JPEG/WebP/GIF).
 
 use std::path::PathBuf;
 
@@ -8,7 +8,6 @@ use nve_codec::ByteReader;
 use nve_tables::tables::ImageFit;
 
 use super::placement::compute_decode_bucket;
-#[cfg(feature = "skia")]
 use super::placement::compute_scaled_dimensions;
 use super::png::{decode_png_scaled, peek_png_dimensions};
 use super::{
@@ -194,8 +193,7 @@ fn validate_peek_dims(w: u32, h: u32) -> Option<(u32, u32)> {
 
 /// Decodes encoded image bytes downscaled to `max_edge` (`None` / `Some(0)` = full natural size).
 ///
-/// PNG always routes through our zero-copy streaming `png.rs` decoder; under `--features skia`,
-/// non-PNG formats (JPEG, WebP, GIF) use `skia_safe::Codec::from_data` with native IDCT
+/// PNG always routes through our zero-copy streaming `png.rs` decoder; non-PNG formats (JPEG, WebP, GIF) use `skia_safe::Codec::from_data` with native IDCT
 /// `get_scaled_dimensions`.
 pub fn decode_encoded_bytes_scaled(
     bytes: &[u8],
@@ -204,16 +202,12 @@ pub fn decode_encoded_bytes_scaled(
     if bytes.starts_with(&PNG_SIG) {
         return decode_png_scaled(bytes, max_edge);
     }
-    #[cfg(feature = "skia")]
-    {
-        if let Some(res) = decode_via_skia_codec(bytes, max_edge) {
-            return res;
-        }
+    if let Some(res) = decode_via_skia_codec(bytes, max_edge) {
+        return res;
     }
     decode_png_scaled(bytes, max_edge)
 }
 
-#[cfg(feature = "skia")]
 fn decode_via_skia_codec(
     bytes: &[u8],
     max_edge: Option<u32>,
@@ -300,7 +294,7 @@ pub(crate) fn decode_image_uri_with_fit(
             return Ok((img, 0));
         }
         if mime.eq_ignore_ascii_case("image/png")
-            || (cfg!(feature = "skia") && strip_prefix_ascii_ci(mime, "image/").is_some())
+            || strip_prefix_ascii_ci(mime, "image/").is_some()
         {
             return decode_bytes_with_fit(&decoded_bytes, dst_w_px, dst_h_px, fit, explicit_max_edge);
         }

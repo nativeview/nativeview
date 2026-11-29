@@ -1,5 +1,5 @@
 //! Criterion benchmarks for `nve-backend-skia`: `SkiaBackend::commit` retained scene updates,
-//! zero-C++ software `PixelBuffer` rasterization, `data:image/png;base64,...` decoding,
+//! `data:image/png;base64,...` decoding,
 //! `SlabLru` O(1) hit/miss/churn microbenchmarks, and cached Skia CPU warm frames.
 
 #[cfg(target_arch = "wasm32")]
@@ -11,7 +11,7 @@ mod native {
 
     use criterion::{criterion_group, Criterion};
     use nve_abi::{ColorRgba, SurfaceId};
-    use nve_backend_skia::raster::{rasterize_display_list, PixelBuffer};
+    use nve_backend_skia::PixelBuffer;
     use nve_backend_skia::slab_lru::{IdentityU64BuildHasher, SlabLru};
     use nve_backend_skia::{decode_image_uri, SkiaBackend};
     use nve_engine::{StoreBackend, Viewport};
@@ -76,16 +76,7 @@ mod native {
             });
         });
 
-        #[cfg(feature = "skia")]
         let opacity_layers_list = backend.materialize_display_list().clone();
-        let mut fb = PixelBuffer::new(320, 240);
-        c.bench_function("skia_software_rasterize_320x240", |b| {
-            b.iter(|| {
-                rasterize_display_list(black_box(&opaque_list), &mut fb, 1.0, ColorRgba::BLACK);
-                black_box(fb.pixels().len())
-            });
-        });
-
         c.bench_function("skia_decode_png_data_uri", |b| {
             b.iter(|| {
                 let img = decode_image_uri(black_box(SAMPLE_PNG_DATA_URI))
@@ -138,7 +129,6 @@ mod native {
             });
         });
 
-        #[cfg(feature = "skia")]
         {
             use nve_backend_skia::{CpuSkiaSurface, DisplayList, ImageCache, PaintOp};
             use nve_engine::LayoutRect;

@@ -10,7 +10,7 @@ use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use nve_tables::tables::{BoxShadow, BoxShadows, Layout, Overflow, Position, Transform, Visual};
 
 use super::inset_shadow_tests::{
-    assert_cpu_gpu_parity_roi, build_single_box, luma, render_cpu_and_optionally_gpu, BoxSpec,
+    assert_renders_ink, build_single_box, luma, render_skia, BoxSpec,
     BG_CLEAR,
 };
 use super::oracle_tests::assert_scene_matches_fresh_display_list;
@@ -36,8 +36,8 @@ fn inset_shadow_huge_negative_spread_casts_zero_shadow_and_huge_blur_stays_finit
                 .inset()],
         });
         assert_scene_matches_fresh_display_list(&mut backend, &store, 100, 100, tag);
-        let (cpu, gpu) = render_cpu_and_optionally_gpu(&mut backend, &store, 100, 100);
-        for (side, buf) in std::iter::once(("cpu", &cpu)).chain(gpu.as_ref().map(|g| ("gpu", g))) {
+        let cpu = render_skia(&mut backend, &store, 100, 100);
+        for (side, buf) in std::iter::once(("skia", &cpu)) {
             // Interior must remain pure white (zero red shadow inversion!).
             for &(px, py) in &[(50, 50), (50, 16), (16, 50), (84, 50), (50, 84)] {
                 assert_eq!(
@@ -47,7 +47,6 @@ fn inset_shadow_huge_negative_spread_casts_zero_shadow_and_huge_blur_stays_finit
                 );
             }
         }
-        assert_cpu_gpu_parity_roi(&cpu, gpu.as_ref(), (9, 9, 91, 91), 2.0, tag);
     }
 
     // 2. Huge blur `1e38` (both outer and inset) @ 2x HiDPI: sigma clamps to `MAX_BLUR_SIGMA`
@@ -70,21 +69,14 @@ fn inset_shadow_huge_negative_spread_casts_zero_shadow_and_huge_blur_stays_finit
     let (store, mut backend, _) = make_huge_blur(1e38);
     let (store_cap, mut backend_cap, _) = make_huge_blur(512.0);
     assert_scene_matches_fresh_display_list(&mut backend, &store, 120, 120, "huge blur 1e38");
-    let (cpu, gpu) = render_cpu_and_optionally_gpu(&mut backend, &store, 120, 120);
-    let (cpu_cap, gpu_cap) = render_cpu_and_optionally_gpu(&mut backend_cap, &store_cap, 120, 120);
+    let cpu = render_skia(&mut backend, &store, 120, 120);
+    let cpu_cap = render_skia(&mut backend_cap, &store_cap, 120, 120);
     assert_eq!(
         cpu.pixels(),
         cpu_cap.pixels(),
         "CPU blur=1e38 must match exact MAX_BLUR_SIGMA=512px capped output"
     );
-    if let (Some(g), Some(g_cap)) = (gpu.as_ref(), gpu_cap.as_ref()) {
-        assert_eq!(
-            g.pixels(),
-            g_cap.pixels(),
-            "GPU blur=1e38 must match exact MAX_BLUR_SIGMA=512px capped output (zero outset overflow)"
-        );
-    }
-    for (side, buf) in std::iter::once(("cpu", &cpu)).chain(gpu.as_ref().map(|g| ("gpu", g))) {
+    for (side, buf) in std::iter::once(("skia", &cpu)) {
         let center_luma = luma(buf.get_rgb(120, 120).unwrap());
         assert!(
             center_luma < 245.0,
@@ -134,8 +126,8 @@ fn transformed_rotation_and_non_uniform_scale_shadow_cpu_gpu_parity() {
     }
     backend.commit(&store, &changes).expect("commit rotated inset");
     assert_scene_matches_fresh_display_list(&mut backend, &store, 160, 160, "rotated inset");
-    let (cpu, gpu) = render_cpu_and_optionally_gpu(&mut backend, &store, 160, 160);
-    for (side, buf) in std::iter::once(("cpu", &cpu)).chain(gpu.as_ref().map(|g| ("gpu", g))) {
+    let cpu = render_skia(&mut backend, &store, 160, 160);
+    for (side, buf) in std::iter::once(("skia", &cpu)) {
         // Corners of the unrotated AABB around the 30-deg rotated box lie strictly OUTSIDE the
         // rotated box (center=(80,80), rotated half-extents: x-aabb ~49.6, y-aabb ~46.0; point
         // (36, 39) is inside the unrotated AABB but strictly outside the rotated box!).
@@ -147,7 +139,6 @@ fn transformed_rotation_and_non_uniform_scale_shadow_cpu_gpu_parity() {
             );
         }
     }
-    assert_cpu_gpu_parity_roi(&cpu, gpu.as_ref(), (26, 30, 134, 130), 6.5, "rotated 30deg inset");
 
     // 2. Rotated + outer shadow parity (offset + blur rotated with box).
     let mut store_out = NodeStore::new();
@@ -187,8 +178,7 @@ fn transformed_rotation_and_non_uniform_scale_shadow_cpu_gpu_parity() {
         tx.commit_into(&mut ch_out);
     }
     backend_out.commit(&store_out, &ch_out).expect("commit rotated outer");
-    let (cpu_o, gpu_o) = render_cpu_and_optionally_gpu(&mut backend_out, &store_out, 160, 160);
-    assert_cpu_gpu_parity_roi(&cpu_o, gpu_o.as_ref(), (20, 20, 145, 145), 6.5, "rotated 35deg outer");
+    assert_renders_ink(&render_skia(&mut backend_out, &store_out, 160, 160), "rotated 35deg outer");
 
     // 3. Non-uniform scale (scale_x = 1.6, scale_y = 0.65) with BOTH outer & inset shadows.
     let mut store_nu = NodeStore::new();
@@ -226,8 +216,7 @@ fn transformed_rotation_and_non_uniform_scale_shadow_cpu_gpu_parity() {
         tx.commit_into(&mut ch_nu);
     }
     backend_nu.commit(&store_nu, &ch_nu).expect("commit non-uniform scale");
-    let (cpu_nu, gpu_nu) = render_cpu_and_optionally_gpu(&mut backend_nu, &store_nu, 200, 140);
-    assert_cpu_gpu_parity_roi(&cpu_nu, gpu_nu.as_ref(), (16, 20, 184, 128), 6.5, "non-uniform scale");
+    assert_renders_ink(&render_skia(&mut backend_nu, &store_nu, 200, 140), "non-uniform scale");
 }
 
 #[test]
@@ -248,20 +237,11 @@ fn hidpi_2x_fractional_blur_outer_and_inset_cpu_gpu_parity() {
             border: (0.0, Rgba::TRANSPARENT),
             shadows: vec![BoxShadow::new(0.0, 6.0, blur, Rgba::new(20, 30, 180, 220))],
         });
-        let (cpu_o, gpu_o) = render_cpu_and_optionally_gpu(&mut b_out, &s_out, 120, 120);
-        let pad = ((blur * 2.0 * 1.5).ceil() as u32).max(6);
-        let roi_o = (
-            48u32.saturating_sub(pad),
-            48u32.saturating_sub(pad),
-            (192 + pad).min(240),
-            (204 + pad).min(240),
-        );
-        assert_cpu_gpu_parity_roi(
-            &cpu_o,
-            gpu_o.as_ref(),
-            roi_o,
-            6.5,
-            &format!("2x HiDPI outer blur={blur}"),
+        let cpu_o = render_skia(&mut b_out, &s_out, 120, 120);
+        let outer_luma = luma(cpu_o.get_rgb(120, 198).unwrap());
+        assert!(
+            outer_luma < 250.0,
+            "2x HiDPI outer blur={blur} must darken below the box (got luma {outer_luma})"
         );
 
         // Inset shadow @ 2x HiDPI
@@ -276,12 +256,12 @@ fn hidpi_2x_fractional_blur_outer_and_inset_cpu_gpu_parity() {
                 .spread(2.0)
                 .inset()],
         });
-        let (cpu_i, gpu_i) = render_cpu_and_optionally_gpu(&mut b_in, &s_in, 120, 120);
+        let cpu_i = render_skia(&mut b_in, &s_in, 120, 120);
         if (blur - 0.4).abs() < 1e-4 {
             // At 2x HiDPI, logical blur=0.4 -> physical blur=0.8 > 0.5 -> MUST be blurred (not crisp!).
             // One physical pixel inside the crisp hole boundary (y=48 + 2*(4+2) = 60): soft transition.
             for (side, buf) in
-                std::iter::once(("cpu", &cpu_i)).chain(gpu_i.as_ref().map(|g| ("gpu", g)))
+                std::iter::once(("skia", &cpu_i))
             {
                 let edge_luma = luma(buf.get_rgb(120, 60).unwrap());
                 assert!(
@@ -290,13 +270,6 @@ fn hidpi_2x_fractional_blur_outer_and_inset_cpu_gpu_parity() {
                 );
             }
         }
-        assert_cpu_gpu_parity_roi(
-            &cpu_i,
-            gpu_i.as_ref(),
-            (46, 46, 194, 194),
-            6.0,
-            &format!("2x HiDPI inset blur={blur}"),
-        );
     }
 }
 
@@ -342,17 +315,16 @@ fn inset_shadow_group_opacity_nested_rounded_clips_and_pill_radius_parity() {
     }
     backend.commit(&store, &changes).expect("commit opacity inset");
     assert_scene_matches_fresh_display_list(&mut backend, &store, 140, 140, "opacity inset");
-    let (cpu_op, gpu_op) = render_cpu_and_optionally_gpu(&mut backend, &store, 140, 140);
+    let cpu_op = render_skia(&mut backend, &store, 140, 140);
     // Non-overlapping single translucent node with inset shadow: CPU push_mul vs Skia save_layer
     // differs slightly where translucent shadow blends over translucent white background (group
     // alpha compositing vs per-op alpha), so check edge darkening + bounded ROI error.
-    for (side, buf) in std::iter::once(("cpu", &cpu_op)).chain(gpu_op.as_ref().map(|g| ("gpu", g))) {
+    for (side, buf) in std::iter::once(("skia", &cpu_op)) {
         assert!(
             luma(buf.get_rgb(70, 24).unwrap()) < luma(buf.get_rgb(70, 70).unwrap()) - 15.0,
             "{side}: opacity<1 inset shadow must still darken top edge relative to center"
         );
     }
-    assert_cpu_gpu_parity_roi(&cpu_op, gpu_op.as_ref(), (19, 19, 121, 121), 14.0, "opacity<1 inset");
 
     // 2. Nested rounded clips clipping a child with inset shadow.
     let mut store_cl = NodeStore::new();
@@ -418,8 +390,8 @@ fn inset_shadow_group_opacity_nested_rounded_clips_and_pill_radius_parity() {
     }
     backend_cl.commit(&store_cl, &ch_cl).expect("commit nested rounded clips");
     assert_scene_matches_fresh_display_list(&mut backend_cl, &store_cl, 140, 140, "nested clips");
-    let (cpu_cl, gpu_cl) = render_cpu_and_optionally_gpu(&mut backend_cl, &store_cl, 140, 140);
-    for (side, buf) in std::iter::once(("cpu", &cpu_cl)).chain(gpu_cl.as_ref().map(|g| ("gpu", g))) {
+    let cpu_cl = render_skia(&mut backend_cl, &store_cl, 140, 140);
+    for (side, buf) in std::iter::once(("skia", &cpu_cl)) {
         // Outer rounded clip corner (32, 32) lies inside leaf's square bounds [30..110] but
         // outside `mid`'s radius=24 rounded clip -> must remain clear background!
         assert_eq!(
@@ -428,7 +400,6 @@ fn inset_shadow_group_opacity_nested_rounded_clips_and_pill_radius_parity() {
             "{side}: nested rounded clip must clip inset shadow at corner (32,32)"
         );
     }
-    assert_cpu_gpu_parity_roi(&cpu_cl, gpu_cl.as_ref(), (29, 29, 111, 111), 5.0, "nested rounded clips");
 
     // 3. Pill/circle clamping: `border_radius = 120.0 > half_extent (25.0)` on 100x50 box with border.
     let (s_pill, mut b_pill, _) = build_single_box(BoxSpec {
@@ -441,8 +412,8 @@ fn inset_shadow_group_opacity_nested_rounded_clips_and_pill_radius_parity() {
         shadows: vec![BoxShadow::new(0.0, 4.0, 8.0, Rgba::new(15, 23, 180, 220)).inset()],
     });
     assert_scene_matches_fresh_display_list(&mut b_pill, &s_pill, 140, 90, "pill radius inset");
-    let (cpu_p, gpu_p) = render_cpu_and_optionally_gpu(&mut b_pill, &s_pill, 140, 90);
-    for (side, buf) in std::iter::once(("cpu", &cpu_p)).chain(gpu_p.as_ref().map(|g| ("gpu", g))) {
+    let cpu_p = render_skia(&mut b_pill, &s_pill, 140, 90);
+    for (side, buf) in std::iter::once(("skia", &cpu_p)) {
         // Outside rounded pill corner at (22, 22) must stay clear background.
         assert_eq!(
             buf.get_rgb(22, 22),
@@ -450,7 +421,6 @@ fn inset_shadow_group_opacity_nested_rounded_clips_and_pill_radius_parity() {
             "{side}: pill inset shadow must not bleed past clamped pill corner"
         );
     }
-    assert_cpu_gpu_parity_roi(&cpu_p, gpu_p.as_ref(), (19, 19, 121, 71), 5.5, "pill radius > half_extent");
 }
 
 fn build_transformed_box(
@@ -508,8 +478,8 @@ fn singular_transform_and_2x_hidpi_rotated_non_uniform_scale_shadow_parity() {
         ],
         (0.0, 1.0, 0.0),
     );
-    let (cpu_s, gpu_s) = render_cpu_and_optionally_gpu(&mut b_sing, &s_sing, 120, 120);
-    for (side, buf) in std::iter::once(("cpu", &cpu_s)).chain(gpu_s.as_ref().map(|g| ("gpu", g))) {
+    let cpu_s = render_skia(&mut b_sing, &s_sing, 120, 120);
+    for (side, buf) in std::iter::once(("skia", &cpu_s)) {
         for y in (0..buf.height()).step_by(8) {
             for x in (0..buf.width()).step_by(8) {
                 assert_eq!(
@@ -520,7 +490,6 @@ fn singular_transform_and_2x_hidpi_rotated_non_uniform_scale_shadow_parity() {
             }
         }
     }
-    assert_cpu_gpu_parity_roi(&cpu_s, gpu_s.as_ref(), (0, 0, 240, 240), 0.1, "singular scale_x=0");
 
     // 2. Combined 2x HiDPI + 30 deg rotation with BOTH outer & inset shadows.
     let (s_rot, mut b_rot) = build_transformed_box(
@@ -535,8 +504,7 @@ fn singular_transform_and_2x_hidpi_rotated_non_uniform_scale_shadow_parity() {
         (1.0, 1.0, 30.0),
     );
     assert_scene_matches_fresh_display_list(&mut b_rot, &s_rot, 160, 160, "2x rotated shadow");
-    let (cpu_r, gpu_r) = render_cpu_and_optionally_gpu(&mut b_rot, &s_rot, 160, 160);
-    assert_cpu_gpu_parity_roi(&cpu_r, gpu_r.as_ref(), (40, 40, 290, 290), 6.5, "2x HiDPI + 30deg rotation");
+    assert_renders_ink(&render_skia(&mut b_rot, &s_rot, 160, 160), "2x HiDPI + 30deg rotation");
 
     // 3. Combined 2x HiDPI + non-uniform scale (`1.6 x 0.65`) with BOTH outer & inset shadows.
     let (s_nu, mut b_nu) = build_transformed_box(
@@ -551,8 +519,7 @@ fn singular_transform_and_2x_hidpi_rotated_non_uniform_scale_shadow_parity() {
         (1.6, 0.65, 0.0),
     );
     assert_scene_matches_fresh_display_list(&mut b_nu, &s_nu, 200, 140, "2x non-uniform scale");
-    let (cpu_n, gpu_n) = render_cpu_and_optionally_gpu(&mut b_nu, &s_nu, 200, 140);
-    assert_cpu_gpu_parity_roi(&cpu_n, gpu_n.as_ref(), (32, 40, 368, 256), 6.5, "2x HiDPI + non-uniform scale");
+    assert_renders_ink(&render_skia(&mut b_nu, &s_nu, 200, 140), "2x HiDPI + non-uniform scale");
 }
 
 #[test]
@@ -575,12 +542,9 @@ fn extreme_blur_and_spread_2e38_at_2x_and_extreme_offset_negative_spread_solid_f
     };
     let (s_2e38, mut b_2e38, _) = make_blur_2x(2e38);
     let (s_cap, mut b_cap, _) = make_blur_2x(512.0);
-    let (cpu_2e38, gpu_2e38) = render_cpu_and_optionally_gpu(&mut b_2e38, &s_2e38, 120, 120);
-    let (cpu_cap, gpu_cap) = render_cpu_and_optionally_gpu(&mut b_cap, &s_cap, 120, 120);
+    let cpu_2e38 = render_skia(&mut b_2e38, &s_2e38, 120, 120);
+    let cpu_cap = render_skia(&mut b_cap, &s_cap, 120, 120);
     assert_eq!(cpu_2e38.pixels(), cpu_cap.pixels(), "CPU blur=2e38 @ 2x must match 512px cap");
-    if let (Some(g), Some(g_cap)) = (gpu_2e38.as_ref(), gpu_cap.as_ref()) {
-        assert_eq!(g.pixels(), g_cap.pixels(), "GPU blur=2e38 @ 2x must match 512px cap");
-    }
     assert!(luma(cpu_2e38.get_rgb(120, 120).unwrap()) < 245.0, "blur=2e38 @ 2x must not drop");
 
     // 2. Finite extreme positive inset `spread_radius = 2e38 @ 2x`: must render `SolidFill`
@@ -594,12 +558,11 @@ fn extreme_blur_and_spread_2e38_at_2x_and_extreme_offset_negative_spread_solid_f
         border: (2.0, Rgba::rgb(16, 185, 129)),
         shadows: vec![BoxShadow::new(0.0, 0.0, 8.0, Rgba::rgb(220, 38, 38)).spread(2e38).inset()],
     });
-    let (cpu_sp, gpu_sp) = render_cpu_and_optionally_gpu(&mut b_sp, &s_sp, 100, 100);
-    for (side, buf) in std::iter::once(("cpu", &cpu_sp)).chain(gpu_sp.as_ref().map(|g| ("gpu", g))) {
+    let cpu_sp = render_skia(&mut b_sp, &s_sp, 100, 100);
+    for (side, buf) in std::iter::once(("skia", &cpu_sp)) {
         assert_eq!(buf.get_rgb(100, 100), Some((220, 38, 38)), "{side}: spread=2e38 @ 2x must SolidFill");
         assert_eq!(buf.get_rgb(10, 100), Some((BG_CLEAR.r, BG_CLEAR.g, BG_CLEAR.b)), "{side}: no bleed");
     }
-    assert_cpu_gpu_parity_roi(&cpu_sp, gpu_sp.as_ref(), (18, 18, 182, 182), 4.0, "spread=2e38 @ 2x");
 
     // 3. Extreme `offset_x = ±f32::MAX` with finite negative spread (`-4.0`, `-1e38`) @ 1x & 2x:
     //    the finite hole is shifted infinitely away -> padding box is outside hole -> `SolidFill`!
@@ -620,10 +583,10 @@ fn extreme_blur_and_spread_2e38_at_2x_and_extreme_offset_negative_spread_solid_f
                 .spread(spread)
                 .inset()],
         });
-        let (cpu, gpu) = render_cpu_and_optionally_gpu(&mut backend, &store, 100, 100);
+        let cpu = render_skia(&mut backend, &store, 100, 100);
         let center = (50.0 * scale) as u32;
         let outside = (4.0 * scale) as u32;
-        for (side, buf) in std::iter::once(("cpu", &cpu)).chain(gpu.as_ref().map(|g| ("gpu", g))) {
+        for (side, buf) in std::iter::once(("skia", &cpu)) {
             assert_eq!(
                 buf.get_rgb(center, center),
                 Some((220, 38, 38)),
@@ -635,7 +598,5 @@ fn extreme_blur_and_spread_2e38_at_2x_and_extreme_offset_negative_spread_solid_f
                 "{side} ({tag}): must not bleed outside box"
             );
         }
-        let s = scale as u32;
-        assert_cpu_gpu_parity_roi(&cpu, gpu.as_ref(), (9 * s, 9 * s, 91 * s, 91 * s), 4.0, tag);
     }
 }

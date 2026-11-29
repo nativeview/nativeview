@@ -1,4 +1,4 @@
-//! Per-presenter `!Send` bounded `SlabLru` caches for Skia GPU/CPU rendering (`--features skia`):
+//! Per-presenter `!Send` bounded `SlabLru` caches for Skia GPU/CPU rendering:
 //! zero-copy mmap base + inline variable-`wght` `Typeface` cache, `SkiaTextBlobCache`,
 //! slot-keyed `SkiaImageCache` (in-place overwrite on URI swap, zero `Arc` pinning, zero per-frame
 //! mutex/URI hashing), `SkiaPluginCache` (keyed by `(node_id, context_tag)` checking both
@@ -24,7 +24,7 @@ use super::text_blob::{
     TextBlobKey, TypefaceBacking,
 };
 use crate::image_cache::{DecodedImage, ImageSlot};
-use crate::raster::PixelBuffer;
+use crate::PixelBuffer;
 use crate::slab_lru::{FastBuildHasher, IdentityU64BuildHasher, SlabLru};
 use crate::table_system::{SkiaSystemPaintCtx, SkiaTableRegistry};
 use crate::text::{CosmicTextEngine, SkiaShapedRuns, TextAlign};

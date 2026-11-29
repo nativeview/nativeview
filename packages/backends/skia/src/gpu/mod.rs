@@ -1,7 +1,7 @@
 //! Hardware GPU & CPU Skia swapchain/surface architecture.
 //!
-//! Organizes platform GPU swapchain backends cleanly behind opt-in Cargo features while keeping
-//! the default build 100% zero-C++:
+//! Every surface draws through the same Skia API: hardware swapchains sit behind opt-in Cargo
+//! features and the always-available CPU fallback is a Skia raster surface.
 //!
 //! - `skia-metal` (`macos` / `ios`): `MTLDevice` + `MTLCommandQueue` + `CAMetalLayer` +
 //!   `skia_safe::gpu::direct_contexts::make_metal` + `backend_render_targets::make_mtl` /
@@ -11,36 +11,25 @@
 //!   `BackendSemaphore` acquire/signal synchronization hooks.
 //! - `skia-d3d` (`windows`): `IDXGIFactory4` + `ID3D12Device` + `IDXGISwapChain3` +
 //!   `skia_safe::gpu::direct_contexts::make_d3d` + `backend_render_targets::make_d3d`.
-//! - `skia`: `CpuSkiaSurface` (`skia_safe::surfaces::raster_n32_premul`) + `SkiaCanvasRenderer`.
-//! - default: Zero-C++ `SoftwareFramePresenter` (backed by `PixelBuffer` +
-//!   `CosmicTextEngine`, blitted to `softbuffer` by `hosts/skia-shell`).
+//! - CPU (always): `CpuSkiaSurface` (`skia_safe::surfaces::raster_n32_premul`) +
+//!   `SkiaCanvasRenderer`; hosts without a GPU swapchain blit its pixels (e.g. `softbuffer`).
 
-#[cfg(feature = "skia")]
 pub mod cpu_surface;
 pub mod d3d12;
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 pub mod ganesh;
 pub mod memory_pressure;
 pub mod metal;
-#[cfg(feature = "skia")]
 pub(crate) mod paragraph_blob;
-#[cfg(feature = "skia")]
 pub(crate) mod renderer_cache;
 pub mod select;
-#[cfg(feature = "skia")]
+pub(crate) mod shadow_geometry;
 pub(crate) mod skia_graphics;
-#[cfg(feature = "skia")]
 pub(crate) mod skia_image;
-#[cfg(feature = "skia")]
 mod skia_inspector;
-#[cfg(feature = "skia")]
 pub(crate) mod skia_primitives;
-#[cfg(feature = "skia")]
 pub mod skia_renderer;
-#[cfg(feature = "skia")]
 pub mod surface;
-mod software_presenter;
-#[cfg(feature = "skia")]
 mod text_blob;
 pub mod vulkan;
 
@@ -49,25 +38,20 @@ use std::fmt;
 use nve_abi::{ColorRgba, EventBatchBuf};
 
 use crate::inspector::FrameDebugOverlays;
-#[cfg(test)]
-use crate::raster::PixelBuffer;
 use crate::retained::CompositorScene;
 use crate::table_system::SkiaTableRegistry;
 use crate::DisplayList;
 use nve_store::NodeStore;
 
 /// Borrowed plugin context (`NodeStore` + `SkiaTableRegistry` + `EventBatchBuf`) threaded into
-/// Skia GPU/CPU/software frame presenters so `PaintOp::Plugin` (`Svg`, `Canvas`, 3P) renders.
+/// Skia GPU/CPU frame presenters so `PaintOp::Plugin` (`Svg`, `Canvas`, 3P) renders.
 pub type SkiaPluginContext<'a> = (&'a NodeStore, &'a SkiaTableRegistry, &'a mut EventBatchBuf);
 
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 pub use ganesh::{GaneshPresenter, NativeSwapchain};
 pub use memory_pressure::{GpuContextLossReason, MemoryPressureLevel};
 pub use select::GpuSwapchain;
-pub use software_presenter::SoftwareFramePresenter;
-#[cfg(feature = "skia")]
 pub use surface::GpuSurface;
-#[cfg(feature = "skia")]
 pub use skia_renderer::{CpuSkiaSurface, GpuSurfaceBackend, RendererCacheStats, SkiaCanvasRenderer};
 
 /// Identifies the active rendering / presentation backend.
@@ -79,10 +63,8 @@ pub enum GpuBackendKind {
     Direct3D12,
     /// Vulkan GPU backend (Linux / Android / Windows / MoltenVK).
     Vulkan,
-    /// CPU-backed Skia raster surface (`skia_safe::surfaces::raster_n32_premul`).
+    /// CPU-backed Skia raster surface (`skia_safe::surfaces::raster_n32_premul`), always compiled.
     CpuRaster,
-    /// Pure-Rust zero-C++ software rasterizer / `softbuffer` presenter.
-    Softbuffer,
 }
 
 impl GpuBackendKind {
@@ -113,14 +95,13 @@ impl GpuBackendKind {
             )),
             Self::Direct3D12 => cfg!(all(feature = "skia-d3d", target_os = "windows")),
             Self::Vulkan => cfg!(feature = "skia-vulkan"),
-            Self::CpuRaster => cfg!(feature = "skia"),
-            Self::Softbuffer => true,
+            Self::CpuRaster => true,
         }
     }
 
     /// Computes the ordered backend selection priority for a requested backend and fallback policy.
     pub fn selection_priority(preferred: Self, allow_cpu_fallback: bool) -> Vec<Self> {
-        let mut order = Vec::with_capacity(5);
+        let mut order = Vec::with_capacity(4);
         let push_unique = |list: &mut Vec<Self>, candidate: Self| {
             if !list.contains(&candidate) {
                 list.push(candidate);
@@ -143,10 +124,7 @@ impl GpuBackendKind {
                     }
                 }
             }
-            if preferred != Self::Softbuffer && Self::CpuRaster.is_compiled() {
-                push_unique(&mut order, Self::CpuRaster);
-            }
-            push_unique(&mut order, Self::Softbuffer);
+            push_unique(&mut order, Self::CpuRaster);
         }
 
         order
@@ -158,7 +136,6 @@ impl GpuBackendKind {
             Self::Direct3D12 => "d3d12",
             Self::Vulkan => "vulkan",
             Self::CpuRaster => "cpu-raster",
-            Self::Softbuffer => "softbuffer",
         }
     }
 }
@@ -215,7 +192,7 @@ pub struct GpuSurfaceConfig {
     pub height: u32,
     pub scale_factor: f32,
     pub preferred_backend: GpuBackendKind,
-    /// When `true`, automatically falls back to `CpuRaster` / `Softbuffer` if a hardware GPU
+    /// When `true`, automatically falls back to `CpuRaster` if a hardware GPU
     /// device or swapchain cannot be initialized on the current display/headless environment.
     pub allow_cpu_fallback: bool,
     /// Enables VSync / display-sync presentation when supported by the swapchain.
@@ -397,7 +374,7 @@ impl fmt::Display for GpuSurfaceError {
 impl std::error::Error for GpuSurfaceError {}
 
 /// Uniform frame presentation trait implemented by every hardware GPU swapchain
-/// (Metal, Vulkan, Direct3D 12), `CpuSkiaSurface`, and zero-C++ `SoftwareFramePresenter`.
+/// (Metal, Vulkan, Direct3D 12) and the CPU raster `CpuSkiaSurface`.
 pub trait GpuFramePresenter {
     fn kind(&self) -> GpuBackendKind;
     fn extent(&self) -> SwapchainExtent;

@@ -1,5 +1,5 @@
 //! Unified `CosmicTextEngine` -> Skia `TextBlob` assembly and zero-copy mmap base + inline
-//! variable-font `wght` variant typeface caching (`--features skia`).
+//! variable-font `wght` variant typeface caching.
 //!
 //! Eliminates `PREFERRED_SANS_FAMILIES` and `canvas.draw_str`: every text op (and HUD banner)
 //! uses the exact `cosmic-text` HarfBuzz glyph IDs and logical `(x, y)` coordinates, materialized

@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use nve_abi::ColorRgba;
 use nve_backend_skia::golden::{GoldenDiffConfig, MaskRegion, diff_pixel_buffers};
-use nve_backend_skia::raster::PixelBuffer;
+use nve_backend_skia::PixelBuffer;
 
 struct CountingAlloc;
 

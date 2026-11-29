@@ -12,10 +12,7 @@ use nve_backend_skia::gpu::{
     FrameTelemetry, GpuBackendKind, GpuFramePresenter, GpuSurfaceError, GpuSwapchain,
     MemoryPressureLevel,
 };
-use nve_backend_skia::raster::PixelBuffer;
-#[cfg(feature = "skia")]
-use nve_backend_skia::{GpuSurface, GpuSurfaceBackend};
-use nve_backend_skia::{CursorKind, SkiaBackend};
+use nve_backend_skia::{CursorKind, GpuSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend};
 use nve_canvas_skia::CanvasSkiaSystem;
 use nve_tables::tables::{core_realization_order, register_core_tables};
 use nve_engine::{
@@ -113,7 +110,6 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(super) event_batch_scratch: EventBatchBuf,
     /// Reusable batch of a routed close request (`super::app_dispatch`).
     pub(super) close_request_batch: EventBatchBuf,
-    #[cfg(feature = "skia")]
     pub(super) gpu_surface: Option<GpuSurface>,
 }
 
@@ -220,7 +216,6 @@ impl<A: DesktopApp> DesktopSession<A> {
             last_animation_tick: None,
             event_batch_scratch: EventBatchBuf::with_capacity(4, 64),
             close_request_batch: Self::new_close_request_batch(),
-            #[cfg(feature = "skia")]
             gpu_surface: None,
         }
     }
@@ -241,14 +236,7 @@ impl<A: DesktopApp> DesktopSession<A> {
     #[cfg(test)]
     #[inline]
     pub fn has_offscreen_gpu_surface(&self) -> bool {
-        #[cfg(feature = "skia")]
-        {
-            self.gpu_surface.is_some()
-        }
-        #[cfg(not(feature = "skia"))]
-        {
-            false
-        }
+        self.gpu_surface.is_some()
     }
 
     /// Updates offscreen rasterization policy: `HardwareWindow` drops any offscreen `GpuSurface`
@@ -258,15 +246,11 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.offscreen_mode = mode;
         match mode {
             OffscreenMode::HardwareWindow => {
-                #[cfg(feature = "skia")]
-                {
-                    self.gpu_surface = None;
-                }
+                self.gpu_surface = None;
                 self.pixel_buffer = PixelBuffer::new(0, 0);
                 self.pixel_buffer_dirty = true;
             }
             OffscreenMode::CpuOnly => {
-                #[cfg(feature = "skia")]
                 if self
                     .gpu_surface
                     .as_ref()
@@ -284,7 +268,6 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// OS memory pressure.
     pub fn trim_memory(&mut self, level: MemoryPressureLevel) {
         self.replica.backend().table_registry().trim_memory(level);
-        #[cfg(feature = "skia")]
         if let Some(surface) = self.gpu_surface.as_mut() {
             surface.trim_gpu_memory(level);
         }
@@ -400,11 +383,9 @@ impl<A: DesktopApp> DesktopSession<A> {
     }
 
     pub fn active_backend(&self) -> GpuBackendKind {
-        #[cfg(feature = "skia")]
-        if let Some(surface) = &self.gpu_surface {
-            return surface.kind();
-        }
-        GpuBackendKind::Softbuffer
+        self.gpu_surface
+            .as_ref()
+            .map_or(GpuBackendKind::CpuRaster, GpuSurfaceBackend::kind)
     }
 
     pub fn last_frame_telemetry(&self) -> Option<&FrameTelemetry> {

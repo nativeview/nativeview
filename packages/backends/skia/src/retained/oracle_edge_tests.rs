@@ -19,8 +19,7 @@ use nve_tables::{RowPatch, StylePatchExt};
 
 use super::oracle_tests::assert_scene_matches_fresh_display_list;
 use super::SceneDirtyKind;
-#[cfg(feature = "skia")]
-use crate::raster::PixelBuffer;
+use crate::PixelBuffer;
 use crate::SkiaBackend;
 
 pub(super) fn build_redefine_resource_frame<R: FlatResource>(rid: ResourceId, value: &R) -> Vec<u8> {
@@ -302,9 +301,8 @@ fn nested_transforms_opacity_edge_values_clip_radius_and_detach_transform() {
     assert_scene_matches_fresh_display_list(&mut backend, &store, 200, 160, "detach transform");
 }
 
-#[cfg(feature = "skia")]
 #[test]
-fn cross_backend_group_opacity_semantics_non_overlapping_and_overlapping() {
+fn group_opacity_semantics_non_overlapping_and_overlapping() {
     use crate::gpu::{CpuSkiaSurface, GpuSurfaceBackend};
 
     let mut store = NodeStore::new();
@@ -326,7 +324,7 @@ fn cross_backend_group_opacity_semantics_non_overlapping_and_overlapping() {
             .height(Length::points(80.0))
             .flex_direction(FlexDirection::Row);
 
-        // 1. Non-overlapping translucent leaf (Software push_mul == Skia save_layer_alpha_f)
+        // 1. Non-overlapping translucent leaf.
         let single = tx.create();
         tx.edit::<Layout>(single)
             .width(Length::points(40.0))
@@ -363,9 +361,6 @@ fn cross_backend_group_opacity_semantics_non_overlapping_and_overlapping() {
     }
     backend.commit(&store, &changes).expect("init");
 
-    let mut soft_buf = PixelBuffer::new(120, 80);
-    backend.rasterize(&mut soft_buf, ColorRgba::BLACK);
-
     let mut skia_surf = CpuSkiaSurface::new(120, 80).expect("cpu skia");
     skia_surf
         .render_scene_cached_with_plugins(backend.scene(), 1.0, ColorRgba::BLACK, None)
@@ -373,12 +368,11 @@ fn cross_backend_group_opacity_semantics_non_overlapping_and_overlapping() {
     let mut skia_buf = PixelBuffer::new(120, 80);
     skia_surf.copy_to_pixel_buffer(&mut skia_buf).expect("readback");
 
-    // Non-overlapping single rect matches across Software & Skia within ±2/255 rounding.
-    let (sr, sg, sb) = soft_buf.get_rgb(20, 20).expect("soft single");
+    // Non-overlapping single rect: rgb(200,100,50) @ 0.5 over black, within ±2/255 rounding.
     let (kr, kg, kb) = skia_buf.get_rgb(20, 20).expect("skia single");
     assert!(
-        sr.abs_diff(kr) <= 2 && sg.abs_diff(kg) <= 2 && sb.abs_diff(kb) <= 2,
-        "non-overlapping opacity must match across Software ({sr},{sg},{sb}) & Skia ({kr},{kg},{kb})"
+        kr.abs_diff(100) <= 2 && kg.abs_diff(50) <= 2 && kb.abs_diff(25) <= 2,
+        "non-overlapping 0.5 opacity must blend over black (got {kr},{kg},{kb})"
     );
 
     // Overlapping group: Skia isolated offscreen compositing has near-zero red bleed.

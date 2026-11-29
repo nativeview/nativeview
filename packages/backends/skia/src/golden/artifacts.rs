@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use crate::image_cache::{decode_png, encode_rgba_png};
-use crate::raster::PixelBuffer;
+use crate::PixelBuffer;
 
 use super::diff::{GoldenDiffConfig, GoldenDiffError, GoldenDiffReport, diff_pixel_buffers};
 

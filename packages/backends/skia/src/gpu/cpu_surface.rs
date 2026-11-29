@@ -1,5 +1,5 @@
 //! CPU-backed Skia raster surface (`CpuSkiaSurface`), [`GpuSurfaceBackend`] trait, and
-//! zero-copy-readback pixel extraction (`--features skia`).
+//! zero-copy-readback pixel extraction.
 
 use std::time::Instant;
 
@@ -11,7 +11,7 @@ use super::{
     FrameLifecycleState, FrameTelemetry, GpuBackendKind, GpuFramePresenter, GpuSurfaceError,
     SkiaPluginContext, SwapchainExtent,
 };
-use crate::raster::PixelBuffer;
+use crate::PixelBuffer;
 use crate::retained::CompositorScene;
 use crate::DisplayList;
 

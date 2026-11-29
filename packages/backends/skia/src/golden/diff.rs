@@ -11,7 +11,7 @@ use nve_layout::StoreLayoutEngine;
 use nve_store::NodeStore;
 
 use crate::SkiaBackend;
-use crate::raster::PixelBuffer;
+use crate::PixelBuffer;
 
 use super::perceptual::{MAX_YIQ_DELTA, is_antialiased, yiq_delta_sq_rgba};
 

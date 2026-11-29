@@ -1,6 +1,6 @@
 //! Criterion benchmarks for Slice 4C retained `CompositorScene` 120 Hz fast paths (scroll,
 //! sticky scroll, opacity+transform commit, single-node paint, full layout sync, deep >64-depth
-//! replay, and DisplayList materialization / software replay) on a 1,000-node tree.
+//! replay, and DisplayList materialization / Skia CPU replay) on a 1,000-node tree.
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native_bench {
@@ -15,8 +15,7 @@ mod native_bench {
     };
     use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 
-    use nve_backend_skia::raster::{rasterize_display_list, PixelBuffer};
-    use nve_backend_skia::SkiaBackend;
+    use nve_backend_skia::{CpuSkiaSurface, SkiaBackend};
 
     fn build_1000_node_tree(
         with_sticky: bool,
@@ -217,28 +216,39 @@ mod native_bench {
         }
         backend.set_scroll_offset(&store, scroll, 0.0, 200.0);
         let dl = backend.materialize_display_list().clone();
-        let mut fb = PixelBuffer::new(320, 240);
+        let mut surface = CpuSkiaSurface::new(320, 240).expect("cpu skia surface");
 
-        c.bench_function("compositor_software_replay_1000_nodes_culled", |b| {
+        c.bench_function("compositor_skia_replay_1000_nodes_culled", |b| {
             b.iter(|| {
-                backend.rasterize(black_box(&mut fb), ColorRgba::BLACK);
-                black_box(fb.pixels().len())
+                surface
+                    .render_scene_cached_with_plugins(backend.scene(), 1.0, ColorRgba::BLACK, None)
+                    .expect("render scene");
+                black_box(&surface);
             });
         });
 
-        c.bench_function("display_list_software_replay_1000_nodes", |b| {
+        c.bench_function("display_list_skia_replay_1000_nodes", |b| {
             b.iter(|| {
-                rasterize_display_list(black_box(&dl), &mut fb, 1.0, ColorRgba::BLACK);
-                black_box(fb.pixels().len())
+                surface
+                    .render_cached_with_plugins(black_box(&dl), 1.0, ColorRgba::BLACK, None)
+                    .expect("render display list");
+                black_box(&surface);
             });
         });
 
         // 5. >64-depth nested tree replay (exercises ReplayStack overflow Vec path cleanly).
         let (_deep_store, _deep_changes, deep_backend) = build_deep_80_tree();
-        c.bench_function("compositor_deep_80_depth_software_replay", |b| {
+        c.bench_function("compositor_deep_80_depth_skia_replay", |b| {
             b.iter(|| {
-                deep_backend.rasterize(black_box(&mut fb), ColorRgba::BLACK);
-                black_box(fb.pixels().len())
+                surface
+                    .render_scene_cached_with_plugins(
+                        deep_backend.scene(),
+                        1.0,
+                        ColorRgba::BLACK,
+                        None,
+                    )
+                    .expect("render deep scene");
+                black_box(&surface);
             });
         });
 

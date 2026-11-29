@@ -1,4 +1,4 @@
-//! Thread-local `CountingAlloc` zero-allocation hot-path guards and `--features skia` GPU cache
+//! Thread-local `CountingAlloc` zero-allocation hot-path guards and Skia renderer cache
 //! invalidation / zero-leak tests for `nve-canvas-skia`.
 
 use std::alloc::{GlobalAlloc, Layout as AllocLayout, System};
@@ -8,7 +8,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use nve_abi::{ColorRgba, EventBatchBuf, SurfaceId};
-use nve_backend_skia::{PixelBuffer, SkiaBackend, SkiaSystemPaintCtx, SkiaTableSystem};
+use nve_backend_skia::{
+    CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend, SkiaSystemPaintCtx, SkiaTableSystem,
+};
 use nve_canvas::{
     Canvas, CanvasOp, CanvasPainter, DirectCanvasRegistry, DrawList, MAX_CLIP_DEPTH,
 };
@@ -245,7 +247,16 @@ fn direct_mode_120hz_invalidate_and_rasterize_allocates_zero() {
     );
     backend.commit(&store, &changes).expect("initial commit");
 
+    // A persistent CPU Skia surface: the frame loop of a real presenter.
+    let mut surface = CpuSkiaSurface::new(32, 32).expect("cpu skia surface");
     let mut buf = PixelBuffer::new(32, 32);
+    let mut render = |backend: &mut SkiaBackend, store: &NodeStore, buf: &mut PixelBuffer| {
+        let (scene, registry, events) = backend.scene_paint_parts_mut();
+        surface
+            .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((store, registry, events)))
+            .expect("render scene");
+        surface.copy_to_pixel_buffer(buf).expect("readback");
+    };
     // Warm 2 frames so `ChangeSet`, `CompositorScene`, and `SkiaBackend` scratch buffers stabilize.
     for warm in 1..=2u32 {
         frame.store(warm, Ordering::Relaxed);
@@ -255,7 +266,7 @@ fn direct_mode_120hz_invalidate_and_rasterize_allocates_zero() {
             tx.commit_into(&mut changes);
         }
         backend.commit(&store, &changes).expect("warm commit");
-        backend.rasterize_with_store(&store, &mut buf, ColorRgba::BLACK);
+        render(&mut backend, &store, &mut buf);
     }
 
     let (allocs, ()) = measure_allocs(|| {
@@ -268,18 +279,17 @@ fn direct_mode_120hz_invalidate_and_rasterize_allocates_zero() {
                 tx.commit_into(&mut changes);
             }
             backend.commit(&store, &changes).expect("steady commit");
-            backend.rasterize_with_store(&store, &mut buf, ColorRgba::BLACK);
+            render(&mut backend, &store, &mut buf);
         }
     });
 
     assert_eq!(buf.get_rgb(10, 10), Some((20, 62, 200)));
     assert_eq!(
         allocs, 0,
-        "120 Hz DirectCanvasRegistry::invalidate + SkiaBackend::commit + rasterize_with_store must allocate 0 bytes"
+        "120 Hz DirectCanvasRegistry::invalidate + SkiaBackend::commit + CPU Skia frame must allocate 0 bytes"
     );
 }
 
-#[cfg(feature = "skia")]
 #[test]
 fn direct_mode_skia_gpu_native_fast_path_cached_static_sibling_and_zero_leak() {
     let _guard = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
@@ -398,7 +408,6 @@ fn direct_mode_skia_gpu_native_fast_path_cached_static_sibling_and_zero_leak() {
     assert_eq!(Arc::strong_count(&anim_red), 1);
 }
 
-#[cfg(feature = "skia")]
 #[test]
 fn skia_native_sink_matches_pixel_sink_across_all_8_ops_and_clips() {
     let _guard = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());

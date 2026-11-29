@@ -1,6 +1,5 @@
-//! Comprehensive pixel, CSS paint-order, CPU↔GPU parity, HiDPI, and retained compositor oracle
-//! tests for inset `box-shadow` rasterization on both CPU (`raster::shadow`) and GPU
-//! (`gpu::skia_primitives` under `--features skia`).
+//! Pixel, CSS paint-order, HiDPI, and retained compositor oracle tests for inset `box-shadow`
+//! rendering through `gpu::skia_primitives` on Skia CPU raster.
 
 use nve_abi::{ColorRgba, SurfaceId};
 use nve_engine::{StoreBackend, Viewport};
@@ -10,89 +9,30 @@ use nve_tables::tables::{
 };
 
 use super::oracle_tests::{assert_scene_matches_fresh_display_list, physical_dims};
-use crate::raster::PixelBuffer;
+use crate::PixelBuffer;
 use crate::{PaintOp, SkiaBackend};
 
 pub(super) const BG_CLEAR: ColorRgba = ColorRgba::rgb(240, 244, 248);
 
-pub(super) fn render_cpu_and_optionally_gpu(
-    backend: &mut SkiaBackend,
-    store: &NodeStore,
-    w: u32,
-    h: u32,
-) -> (PixelBuffer, Option<PixelBuffer>) {
+/// Renders the backend's retained scene with `store` onto a Skia CPU raster buffer of
+/// `ceil(w * scale) x ceil(h * scale)` physical pixels.
+pub(super) fn render_skia(backend: &mut SkiaBackend, store: &NodeStore, w: u32, h: u32) -> PixelBuffer {
     let scale = backend.viewport().scale_factor;
     let (pw, ph) = physical_dims(w, h, scale);
-    let mut cpu_buf = PixelBuffer::new(pw, ph);
-    backend.rasterize_with_store(store, &mut cpu_buf, BG_CLEAR);
+    let mut buf = PixelBuffer::new(pw, ph);
+    backend.rasterize_with_store(store, &mut buf, BG_CLEAR);
+    buf
+}
 
-    #[cfg(feature = "skia")]
-    let gpu_buf = {
-        use crate::gpu::{CpuSkiaSurface, GpuSurfaceBackend};
-        let mut surf = CpuSkiaSurface::new_with_scale(pw, ph, scale).expect("cpu skia surface");
-        let (scene, reg, ev) = backend.scene_paint_parts_mut();
-        surf.render_scene_cached_with_plugins(scene, scale, BG_CLEAR, Some((store, reg, ev)))
-            .expect("render scene");
-        let mut out = PixelBuffer::new(pw, ph);
-        surf.copy_to_pixel_buffer(&mut out).expect("readback");
-        Some(out)
-    };
-    #[cfg(not(feature = "skia"))]
-    let gpu_buf: Option<PixelBuffer> = None;
-
-    (cpu_buf, gpu_buf)
+/// Asserts the frame painted visible content (shadows/boxes) over the `BG_CLEAR` background.
+pub(super) fn assert_renders_ink(buf: &PixelBuffer, label: &str) {
+    let bg = BG_CLEAR.r as u32 * 0x10000 + BG_CLEAR.g as u32 * 0x100 + BG_CLEAR.b as u32;
+    let ink = buf.pixels().iter().filter(|&&p| p & 0x00FF_FFFF != bg).count();
+    assert!(ink > 500, "{label}: expected rendered box + shadow pixels, got {ink}");
 }
 
 pub(super) fn luma((r, g, b): (u8, u8, u8)) -> f32 {
     0.299 * (r as f32) + 0.587 * (g as f32) + 0.114 * (b as f32)
-}
-
-/// Measures localized CPU↔GPU channel error strictly over the shadow bounding ROI `(x0, y0, x1, y1)`
-/// in physical pixels so empty canvas background never dilutes the error metric, and verifies that
-/// outside-ROI pixels match within strict tolerance (`<= 1`).
-pub(super) fn assert_cpu_gpu_parity_roi(
-    cpu: &PixelBuffer,
-    gpu: Option<&PixelBuffer>,
-    roi: (u32, u32, u32, u32),
-    max_roi_mean_diff: f32,
-    label: &str,
-) {
-    let Some(gpu) = gpu else {
-        return;
-    };
-    assert_eq!((cpu.width(), cpu.height()), (gpu.width(), gpu.height()));
-    let (w, h) = (cpu.width(), cpu.height());
-    let (rx0, ry0, rx1, ry1) = (roi.0.min(w), roi.1.min(h), roi.2.min(w), roi.3.min(h));
-    assert!(rx0 < rx1 && ry0 < ry1, "invalid ROI {roi:?} for {label}");
-
-    let mut roi_sum = 0u64;
-    let mut roi_count = 0u64;
-    let mut outside_max = 0u8;
-    for y in 0..h {
-        let in_y = y >= ry0 && y < ry1;
-        for x in 0..w {
-            let (cr, cg, cb) = cpu.get_rgb(x, y).unwrap();
-            let (gr, gg, gb) = gpu.get_rgb(x, y).unwrap();
-            let dr = cr.abs_diff(gr);
-            let dg = cg.abs_diff(gg);
-            let db = cb.abs_diff(gb);
-            if in_y && x >= rx0 && x < rx1 {
-                roi_sum += dr as u64 + dg as u64 + db as u64;
-                roi_count += 3;
-            } else {
-                outside_max = outside_max.max(dr).max(dg).max(db);
-            }
-        }
-    }
-    let roi_mean = (roi_sum as f32) / (roi_count.max(1) as f32);
-    assert!(
-        outside_max <= 1,
-        "CPU vs GPU differed outside shadow ROI {roi:?} by {outside_max} channels for {label}"
-    );
-    assert!(
-        roi_mean <= max_roi_mean_diff,
-        "CPU vs GPU localized shadow ROI {roi:?} mean channel diff {roi_mean:.2} exceeded {max_roi_mean_diff:.2} for {label}"
-    );
 }
 
 pub(super) struct BoxSpec {
@@ -158,9 +98,9 @@ fn inset_shadow_basic_blur_zero_bleed_and_oracle_parity() {
         shadows: vec![BoxShadow::new(0.0, 0.0, 12.0, Rgba::new(0, 0, 0, 200)).inset()],
     });
     assert_scene_matches_fresh_display_list(&mut backend, &store, 140, 140, "basic inset");
-    let (cpu, gpu) = render_cpu_and_optionally_gpu(&mut backend, &store, 140, 140);
+    let cpu = render_skia(&mut backend, &store, 140, 140);
 
-    for (label, buf) in std::iter::once(("cpu", &cpu)).chain(gpu.as_ref().map(|g| ("gpu", g))) {
+    for (label, buf) in std::iter::once(("skia", &cpu)) {
         // Zero bleed outside border box [20..120, 20..120].
         for &(ox, oy) in &[(18, 70), (121, 70), (70, 18), (70, 121)] {
             assert_eq!(
@@ -191,7 +131,6 @@ fn inset_shadow_basic_blur_zero_bleed_and_oracle_parity() {
             );
         }
     }
-    assert_cpu_gpu_parity_roi(&cpu, gpu.as_ref(), (19, 19, 121, 121), 5.0, "basic inset blur");
 }
 
 #[test]
@@ -207,8 +146,8 @@ fn inset_shadow_offset_positive_and_negative_spread() {
         shadows: vec![BoxShadow::new(10.0, 12.0, 8.0, Rgba::new(0, 0, 0, 220)).inset()],
     });
     assert_scene_matches_fresh_display_list(&mut backend, &store, 140, 140, "offset inset");
-    let (cpu, gpu) = render_cpu_and_optionally_gpu(&mut backend, &store, 140, 140);
-    for (label, buf) in std::iter::once(("cpu", &cpu)).chain(gpu.as_ref().map(|g| ("gpu", g))) {
+    let cpu = render_skia(&mut backend, &store, 140, 140);
+    for (label, buf) in std::iter::once(("skia", &cpu)) {
         let top = luma(buf.get_rgb(70, 24).unwrap());
         let left = luma(buf.get_rgb(24, 70).unwrap());
         let bottom = luma(buf.get_rgb(70, 115).unwrap());
@@ -222,7 +161,6 @@ fn inset_shadow_offset_positive_and_negative_spread() {
             "{label}: +offset inset must leave bottom ({bottom}) and right ({right}) bright"
         );
     }
-    assert_cpu_gpu_parity_roi(&cpu, gpu.as_ref(), (19, 19, 121, 121), 5.0, "offset inset");
 
     // 2. Positive spread shrinks hole (thicker shadow); negative spread expands hole (thinner).
     let (s_pos, mut b_pos, _) = build_single_box(BoxSpec {
@@ -247,11 +185,11 @@ fn inset_shadow_offset_positive_and_negative_spread() {
             .spread(-6.0)
             .inset()],
     });
-    let (cpu_pos, gpu_pos) = render_cpu_and_optionally_gpu(&mut b_pos, &s_pos, 140, 140);
-    let (cpu_neg, gpu_neg) = render_cpu_and_optionally_gpu(&mut b_neg, &s_neg, 140, 140);
+    let cpu_pos = render_skia(&mut b_pos, &s_pos, 140, 140);
+    let cpu_neg = render_skia(&mut b_neg, &s_neg, 140, 140);
 
     for (label, buf) in
-        std::iter::once(("cpu", &cpu_pos)).chain(gpu_pos.as_ref().map(|g| ("gpu", g)))
+        std::iter::once(("skia", &cpu_pos))
     {
         // At y = 28 (8px inside top edge), spread=12 puts pixel well inside the dark band.
         assert!(
@@ -262,7 +200,7 @@ fn inset_shadow_offset_positive_and_negative_spread() {
         assert!(luma(buf.get_rgb(70, 70).unwrap()) > 245.0);
     }
     for (label, buf) in
-        std::iter::once(("cpu", &cpu_neg)).chain(gpu_neg.as_ref().map(|g| ("gpu", g)))
+        std::iter::once(("skia", &cpu_neg))
     {
         // With offset_y=14 and spread=-6, top shadow edge is 8px deep, while left/right edges
         // expanded outward by 6px so left edge (22, 70) stays bright white!
@@ -275,8 +213,6 @@ fn inset_shadow_offset_positive_and_negative_spread() {
             "{label}: negative spread must pull side shadow outside padding edge"
         );
     }
-    assert_cpu_gpu_parity_roi(&cpu_pos, gpu_pos.as_ref(), (19, 19, 121, 121), 5.0, "positive spread inset");
-    assert_cpu_gpu_parity_roi(&cpu_neg, gpu_neg.as_ref(), (19, 19, 121, 121), 5.0, "negative spread inset");
 }
 
 #[test]
@@ -291,8 +227,8 @@ fn inset_shadow_zero_blur_crisp_invisible_and_collapsed_hole() {
         border: (0.0, Rgba::TRANSPARENT),
         shadows: vec![BoxShadow::new(0.0, 0.0, 0.0, Rgba::rgb(255, 0, 0)).inset()],
     });
-    let (cpu_z, gpu_z) = render_cpu_and_optionally_gpu(&mut b_zero, &s_zero, 100, 100);
-    for (label, buf) in std::iter::once(("cpu", &cpu_z)).chain(gpu_z.as_ref().map(|g| ("gpu", g))) {
+    let cpu_z = render_skia(&mut b_zero, &s_zero, 100, 100);
+    for (label, buf) in std::iter::once(("skia", &cpu_z)) {
         assert_eq!(
             buf.get_rgb(50, 50),
             Some((255, 255, 255)),
@@ -317,8 +253,8 @@ fn inset_shadow_zero_blur_crisp_invisible_and_collapsed_hole() {
             .spread(10.0)
             .inset()],
     });
-    let (cpu_c, gpu_c) = render_cpu_and_optionally_gpu(&mut b_crisp, &s_crisp, 100, 100);
-    for (label, buf) in std::iter::once(("cpu", &cpu_c)).chain(gpu_c.as_ref().map(|g| ("gpu", g))) {
+    let cpu_c = render_skia(&mut b_crisp, &s_crisp, 100, 100);
+    for (label, buf) in std::iter::once(("skia", &cpu_c)) {
         // Inside 10px frame: blue.
         assert_eq!(
             buf.get_rgb(50, 15),
@@ -332,7 +268,6 @@ fn inset_shadow_zero_blur_crisp_invisible_and_collapsed_hole() {
             "{label}: crisp inset hole at (50, 25)"
         );
     }
-    assert_cpu_gpu_parity_roi(&cpu_c, gpu_c.as_ref(), (9, 9, 91, 91), 2.5, "crisp zero-blur inset");
 
     // 3. Collapsed hole (spread >= inner_w / 2): fills entire padding box with shadow color.
     let (s_col, mut b_col, _) = build_single_box(BoxSpec {
@@ -347,9 +282,9 @@ fn inset_shadow_zero_blur_crisp_invisible_and_collapsed_hole() {
             .inset()],
     });
     assert_scene_matches_fresh_display_list(&mut b_col, &s_col, 100, 100, "collapsed hole");
-    let (cpu_col, gpu_col) = render_cpu_and_optionally_gpu(&mut b_col, &s_col, 100, 100);
+    let cpu_col = render_skia(&mut b_col, &s_col, 100, 100);
     for (label, buf) in
-        std::iter::once(("cpu", &cpu_col)).chain(gpu_col.as_ref().map(|g| ("gpu", g)))
+        std::iter::once(("skia", &cpu_col))
     {
         // Center of padding box completely filled by red inset shadow.
         assert_eq!(
@@ -370,7 +305,6 @@ fn inset_shadow_zero_blur_crisp_invisible_and_collapsed_hole() {
             "{label}: collapsed hole must never bleed outside border box"
         );
     }
-    assert_cpu_gpu_parity_roi(&cpu_col, gpu_col.as_ref(), (9, 9, 91, 91), 4.0, "collapsed hole inset");
 }
 
 #[test]
@@ -467,8 +401,8 @@ fn inset_shadow_rounded_corners_border_width_paint_order_and_hidpi_parity() {
         "CSS paint order violated: outer={idx_outer}, bg={idx_bg}, inset={idx_inset}, border={idx_border}, child={idx_child}"
     );
 
-    let (cpu, gpu) = render_cpu_and_optionally_gpu(&mut backend, &store, w, h);
-    for (label, buf) in std::iter::once(("cpu", &cpu)).chain(gpu.as_ref().map(|g| ("gpu", g))) {
+    let cpu = render_skia(&mut backend, &store, w, h);
+    for (label, buf) in std::iter::once(("skia", &cpu)) {
         // 1. Outer shadow visible below the card at logical (80, 124) -> physical (160, 248).
         let (or, og, ob) = buf.get_rgb(160, 248).unwrap();
         assert!(
@@ -494,11 +428,4 @@ fn inset_shadow_rounded_corners_border_width_paint_order_and_hidpi_parity() {
             "{label}: yellow child must paint on top of inset shadow at (156,72), got ({cr},{cg},{cb})"
         );
     }
-    assert_cpu_gpu_parity_roi(
-        &cpu,
-        gpu.as_ref(),
-        (16, 16, 304, 280),
-        6.0,
-        "combined rounded+border @2x HiDPI",
-    );
 }

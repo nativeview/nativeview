@@ -22,7 +22,7 @@ use nve_tables::tables::{Image, ImageFit, ImageSrc, Layout, TextInput, Typograph
 use super::cache_parity_tests::{count_lit_ink, lock_shared_image_cache, ParityPlugin};
 use super::super::*;
 use crate::image_cache::{encode_rgb_png, ImageCache};
-use crate::raster::PixelBuffer;
+use crate::PixelBuffer;
 use crate::table_system::{SkiaSystemPaintCtx, SkiaTableRegistry, SkiaTableSystem};
 use crate::text::{CosmicTextEngine, TextAlign};
 use crate::{DisplayList, PaintOp, SkiaBackend};

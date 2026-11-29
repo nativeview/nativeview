@@ -1,7 +1,7 @@
 //! Native View Engine — Skia Desktop Shell CLI (`nve-skia-shell`).
 //!
 //! Launches any compiled NVE `cdylib` (`nve_get_interface`) inside a live cross-platform
-//! `winit` window (direct Metal/Vulkan/D3D12 GPU swapchain when enabled, or zero-C++ `softbuffer`),
+//! `winit` window (direct Metal/Vulkan/D3D12 GPU swapchain when enabled, or Skia CPU raster blitted via `softbuffer`),
 //! or renders a headless PPM screenshot with optional Frame-0 `frame0.nve2` replay & save.
 //!
 //! Usage:

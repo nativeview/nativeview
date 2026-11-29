@@ -1,5 +1,5 @@
-//! Quantized decode-bucket selection and aspect-preserving `ImageFit` placement math shared across
-//! the software rasterizer and Skia GPU renderer.
+//! Quantized decode-bucket selection and aspect-preserving `ImageFit` placement math for the Skia
+//! renderer.
 
 use nve_engine::LayoutRect;
 use nve_tables::tables::ImageFit;

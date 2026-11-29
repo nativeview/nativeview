@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Skia Is the Only Rasterizer (ADR-014)
+
+- **Mandatory Skia ([INV:skia-only-rasterizer])**: the `skia` cargo feature is gone from `nve-backend-skia`, `nve-canvas-skia` and `nve-skia-shell`; `skia-safe` is a plain dependency and `skia-metal` / `skia-vulkan` / `skia-d3d` only add hardware swapchains.
+- **Deleted the hand-written software renderer**: `src/raster/` (display-list dispatch, clip, gradient, shadow, transformed shadow, text blending, inspector and HUD drawing), `retained/replay_software.rs`, `gpu/software_presenter.rs` (`SoftwareFramePresenter`, `GpuBackendKind::Softbuffer`), the swash glyph-image / shaped-text / paragraph-paint caches of `CosmicTextEngine`, and the `--features skia` CPU/GPU parity machinery.
+- **One CPU path**: the CPU fallback presenter, headless and offscreen rendering, screenshots, `SkiaBackend::rasterize*` and the golden suites render on `CpuSkiaSurface` (`surfaces::raster_n32_premul`). `skia-shell` still blits that raster through `softbuffer` when no hardware swapchain exists. Shadow geometry helpers moved to `gpu/shadow_geometry.rs`; `PixelBuffer` moved to the crate root as the readback / blit / golden format.
+- **Tests and benches**: CPU-vs-software parity tests became Skia pixel assertions (text antialiasing and clipping, inset shadows, group opacity, inspector overlays); zero-alloc guards now measure the real frame path (`CpuSkiaSurface::render_scene_cached_with_plugins` on a persistent surface); compositor / inspector benches time Skia CPU replay. The AA-free golden reference matched unchanged.
+- **New guard**: `nve-arch-invariants` `inv_skia_only_rasterizer` rejects a `skia` feature, an optional `skia-safe`, the deleted paths and the software-pipeline symbols.
 ## Tier-2 Slice 3 — `@container` Round-3 Review Remediation (2 P1 / 6 P2)
 
 - **P1 out-of-flow scope**: `NodeStyleFlags` (one byte per slot, replacing `had_responsive` / `had_container`) precomputes `OUT_OF_FLOW` candidacy from the base `position`, any `@media` / `@container` rule and any state rule, kept in sync on `Responsive`, `Layout::position` / `container_type` and `Interaction` changes (dry runs derive their own). `is_out_of_flow_candidate` is O(1) (was an O(rules) scan per read that ignored state rules, so a `:hover { position: absolute }` box under container > wrapper read the root's scope).

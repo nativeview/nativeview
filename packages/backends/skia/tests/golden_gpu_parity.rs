@@ -1,20 +1,12 @@
-//! Native `CpuSkiaSurface`, Software rasterizer, and real macOS Metal GPU (`--features skia-metal`)
+//! Native `CpuSkiaSurface` and real macOS Metal GPU (`--features skia-metal`)
 //! RGBA alpha readback & deterministic golden diff parity tests.
 
-#![cfg(feature = "skia")]
-
-use std::sync::Arc;
-
-use nve_abi::{ColorRgba, SurfaceId};
+use nve_abi::ColorRgba;
 use nve_backend_skia::golden::{
     GoldenDiffConfig, decode_png_to_pixel_buffer, diff_pixel_buffers, encode_pixel_buffer_rgba_png,
 };
-use nve_backend_skia::raster::PixelBuffer;
-use nve_backend_skia::text::CosmicTextEngine;
-use nve_backend_skia::{CpuSkiaSurface, DisplayList, GpuSurfaceBackend, PaintOp, SkiaBackend};
-use nve_engine::{LayoutRect, StoreBackend, Viewport};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nve_tables::tables::{FlexDirection, Layout, Visual};
+use nve_backend_skia::{CpuSkiaSurface, DisplayList, GpuSurfaceBackend, PaintOp, PixelBuffer};
+use nve_engine::LayoutRect;
 
 fn build_alpha_preservation_display_list() -> DisplayList {
     DisplayList {
@@ -146,83 +138,6 @@ fn cpu_skia_surface_preserves_rgba_alpha_and_golden_png_roundtrip() {
     let rep = diff_pixel_buffers(&fb, &decoded, &GoldenDiffConfig::strict(), None)
         .expect("strict roundtrip diff");
     assert!(rep.passed, "RGBA PNG roundtrip must be exact: {rep:?}");
-}
-
-#[test]
-fn software_vs_cpu_skia_non_overlapping_golden_parity() {
-    let mut store = NodeStore::new();
-    let mut changes = ChangeSet::default();
-    {
-        let mut tx = store.tx();
-        tx.edit::<Layout>(NodeId::ROOT)
-            .width(Length::points(200.0))
-            .height(Length::points(120.0))
-            .flex_direction(FlexDirection::Row);
-        tx.edit::<Visual>(NodeId::ROOT)
-            .background(Rgba::rgb(15, 23, 42));
-
-        let c1 = tx.create();
-        tx.edit::<Layout>(c1)
-            .width(Length::points(80.0))
-            .height(Length::points(80.0))
-            .margin_left(Length::points(12.0))
-            .margin_top(Length::points(20.0));
-        tx.edit::<Visual>(c1)
-            .background(Rgba::rgb(37, 99, 235))
-            .border_radius(10.0)
-            .border_width(2.0)
-            .border_color(Rgba::rgb(147, 197, 253));
-
-        let c2 = tx.create();
-        tx.edit::<Layout>(c2)
-            .width(Length::points(80.0))
-            .height(Length::points(80.0))
-            .margin_left(Length::points(16.0))
-            .margin_top(Length::points(20.0));
-        tx.edit::<Visual>(c2)
-            .background(Rgba::new(16, 185, 129, 180))
-            .border_radius(10.0);
-
-        tx.set_children(NodeId::ROOT, &[c1, c2]);
-        tx.commit_into(&mut changes);
-    }
-
-    let text_engine = Arc::new(CosmicTextEngine::new_without_system_fonts());
-    let mut backend = SkiaBackend::with_layout_and_text_engine(
-        nve_layout::TaffyStoreLayout::new(),
-        Arc::clone(&text_engine),
-    );
-    backend.set_viewport(
-        SurfaceId::ROOT,
-        Viewport {
-            width: 200.0,
-            height: 120.0,
-            scale_factor: 1.0,
-        },
-    );
-    backend.commit(&store, &changes).expect("commit");
-
-    let mut sw = PixelBuffer::new_transparent_rgba(200, 120);
-    backend.rasterize(&mut sw, ColorRgba::rgb(15, 23, 42));
-
-    let mut cpu =
-        CpuSkiaSurface::with_text_engine(200, 120, 1.0, text_engine).expect("cpu skia surface");
-    cpu.render_scene_cached_with_plugins(backend.scene(), 1.0, ColorRgba::rgb(15, 23, 42), None)
-        .expect("cpu skia render");
-    let mut skia_fb = PixelBuffer::new_transparent_rgba(200, 120);
-    cpu.copy_to_pixel_buffer(&mut skia_fb).expect("readback");
-
-    let report = diff_pixel_buffers(
-        &sw,
-        &skia_fb,
-        &GoldenDiffConfig::cross_os_perceptual().with_max_mismatch_ratio(0.01),
-        None,
-    )
-    .expect("sw vs cpu skia diff");
-    assert!(
-        report.passed,
-        "Software vs CPU Skia non-overlapping fixture must match perceptually: {report:?}"
-    );
 }
 
 #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]

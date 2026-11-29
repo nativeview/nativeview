@@ -1,7 +1,7 @@
 //! Strict zero-allocation (`CountingAlloc`) guards for Slice 4C retained `CompositorScene`
 //! 120 Hz `COMPOSITE` hot paths (scroll with sticky/opacity/transform/frame-hook, opacity+transform
 //! commits including on hook-tracked nodes, in-place `z_index` reorder, `SkiaFrameHook`
-//! opacity+transform animation ticks, and software/Skia replay).
+//! opacity+transform animation ticks, and Skia CPU raster replay).
 //!
 //! Run with `--test-threads=1` so the global allocator counter observes only this test's thread.
 
@@ -24,10 +24,39 @@ use nve_tables::tables::{
 use nve_tables::transform::Transform2D;
 
 use nve_backend_skia::image_cache::ImageCache;
-use nve_backend_skia::raster::PixelBuffer;
 use nve_backend_skia::{
-    SceneDirtyKind, SkiaBackend, SkiaFrameHook, SkiaSystemPaintCtx, SkiaTableSystem, TargetsOf,
+    CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SceneDirtyKind, SkiaBackend, SkiaFrameHook,
+    SkiaSystemPaintCtx, SkiaTableSystem, TargetsOf,
 };
+
+/// Warm Skia CPU raster frame target: the real frame path (`render_scene_cached_with_plugins`
+/// on a persistent surface) plus a reused readback buffer.
+struct RasterFrame {
+    surface: CpuSkiaSurface,
+    buf: PixelBuffer,
+}
+
+impl RasterFrame {
+    fn new(width: u32, height: u32) -> Self {
+        Self {
+            surface: CpuSkiaSurface::new(width, height).expect("cpu skia surface"),
+            buf: PixelBuffer::new(width, height),
+        }
+    }
+
+    fn render(&mut self, backend: &mut SkiaBackend, store: &NodeStore) {
+        let (scene, registry, events) = backend.scene_paint_parts_mut();
+        self.surface
+            .render_scene_cached_with_plugins(
+                scene,
+                1.0,
+                ColorRgba::BLACK,
+                Some((store, registry, events)),
+            )
+            .expect("render scene");
+        self.surface.copy_to_pixel_buffer(&mut self.buf).expect("readback");
+    }
+}
 
 struct CountingAlloc;
 
@@ -236,31 +265,31 @@ fn counting_alloc_probe_detects_real_heap_allocation() {
 }
 
 #[test]
-fn scroll_120hz_fast_path_and_software_replay_zero_allocs() {
+fn scroll_120hz_fast_path_and_skia_replay_zero_allocs() {
     let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
     let (store, _changes, mut backend, scroll, sticky, _anim_node, _cards) =
         build_1000_node_rich_scroll_scene();
-    let mut buf = PixelBuffer::new(320, 240);
+    let mut frame = RasterFrame::new(320, 240);
 
     backend.set_scroll_offset(&store, scroll, 0.0, 16.0);
-    backend.rasterize_with_store(&store, &mut buf, ColorRgba::BLACK);
-    let pixels_before = buf.pixels().to_vec();
+    frame.render(&mut backend, &store);
+    let pixels_before = frame.buf.pixels().to_vec();
     let emitted_before = backend.scene().stats().chunks_emitted;
     let fast_before = backend.scene().stats().scroll_fast_paths;
 
     let allocs = measure_allocs(|| {
         for step in 1..=10u32 {
             backend.set_scroll_offset(&store, scroll, 0.0, (step as f32) * 32.0);
-            backend.rasterize_with_store(&store, &mut buf, ColorRgba::BLACK);
+            frame.render(&mut backend, &store);
         }
     });
 
     assert_eq!(backend.scene().stats().scroll_fast_paths, fast_before + 10);
     assert_eq!(backend.scene().stats().chunks_emitted, emitted_before);
-    assert_ne!(buf.pixels(), pixels_before.as_slice());
+    assert_ne!(frame.buf.pixels(), pixels_before.as_slice());
     let sticky_tf = backend.scene().transform_for_node(sticky).expect("sticky chunk live");
     assert!(sticky_tf.sticky_y > 0.0, "sticky header must update (got {})", sticky_tf.sticky_y);
-    assert_eq!(allocs, 0, "10x 120 Hz scroll + software replay must perform 0 allocs, got {allocs}");
+    assert_eq!(allocs, 0, "10x 120 Hz scroll + Skia raster replay must perform 0 allocs, got {allocs}");
 }
 
 #[test]
@@ -356,7 +385,7 @@ fn advance_animations_opacity_and_transform_120hz_zero_allocs() {
     let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
     let (mut store, mut changes, mut backend, _scroll, _sticky, anim_node, _cards) =
         build_1000_node_rich_scroll_scene();
-    let mut buf = PixelBuffer::new(320, 240);
+    let mut frame = RasterFrame::new(320, 240);
 
     {
         let mut tx = store.tx();
@@ -368,21 +397,21 @@ fn advance_animations_opacity_and_transform_120hz_zero_allocs() {
     assert!(backend.needs_next_frame());
 
     assert!(backend.advance_animations(&store, 1.0 / 120.0));
-    backend.rasterize_with_store(&store, &mut buf, ColorRgba::BLACK);
+    frame.render(&mut backend, &store);
     let emitted_before = backend.scene().stats().chunks_emitted;
     let op_before = backend.scene().effect_for_node(anim_node).expect("live").opacity;
 
     let allocs = measure_allocs(|| {
         for _ in 0..10 {
             assert!(backend.advance_animations(&store, 1.0 / 120.0));
-            backend.rasterize_with_store(&store, &mut buf, ColorRgba::BLACK);
+            frame.render(&mut backend, &store);
         }
     });
 
     let op_after = backend.scene().effect_for_node(anim_node).expect("live").opacity;
     assert!(op_after < op_before, "animated opacity must progress ({op_before} -> {op_after})");
     assert_eq!(backend.scene().stats().chunks_emitted, emitted_before);
-    assert_eq!(allocs, 0, "10x animation ticks + software replay must perform 0 allocs, got {allocs}");
+    assert_eq!(allocs, 0, "10x animation ticks + Skia raster replay must perform 0 allocs, got {allocs}");
 }
 
 #[derive(NveTable)]
@@ -510,30 +539,28 @@ fn warm_retained_scene_replay_covers_text_image_gradient_shadows_and_plugin_zero
     };
     backend.commit(&store, &changes).expect("commit rich scene");
 
-    // Software replay: warm up then assert 0 allocations across scroll + replay.
-    let mut soft_buf = PixelBuffer::new(320, 240);
+    // Skia raster replay: warm up then assert 0 allocations across scroll + replay.
+    let mut frame = RasterFrame::new(320, 240);
     backend.set_scroll_offset(&store, scroll, 0.0, 4.0);
-    backend.rasterize_with_store(&store, &mut soft_buf, ColorRgba::BLACK);
-    let soft_pixels_before = soft_buf.pixels().to_vec();
-    let soft_allocs = measure_allocs(|| {
+    frame.render(&mut backend, &store);
+    let pixels_before = frame.buf.pixels().to_vec();
+    let raster_allocs = measure_allocs(|| {
         for step in 1..=4u32 {
             backend.set_scroll_offset(&store, scroll, 0.0, (step as f32) * 8.0);
-            backend.rasterize_with_store(&store, &mut soft_buf, ColorRgba::BLACK);
+            frame.render(&mut backend, &store);
         }
     });
     assert_ne!(
-        soft_buf.pixels(),
-        soft_pixels_before.as_slice(),
-        "warm software scroll replay must actually move rendered pixels"
+        frame.buf.pixels(),
+        pixels_before.as_slice(),
+        "warm Skia scroll replay must actually move rendered pixels"
     );
     assert_eq!(
-        soft_allocs, 0,
-        "warm software replay of gradient+outer/inset shadows+image+text+plugin must perform 0 allocs"
+        raster_allocs, 0,
+        "warm Skia raster replay of gradient+outer/inset shadows+image+text+plugin must perform 0 allocs"
     );
 
-    #[cfg(feature = "skia")]
     {
-        use nve_backend_skia::gpu::CpuSkiaSurface;
         let mut surface = CpuSkiaSurface::new(320, 240).expect("cpu skia surface");
         // Cold warm-up populates TextBlob, ImageSlotHandle, Plugin texture, and MaskFilter caches.
         {
@@ -573,11 +600,9 @@ fn warm_retained_scene_replay_covers_text_image_gradient_shadows_and_plugin_zero
     }
 }
 
-#[cfg(feature = "skia")]
 #[test]
 fn skia_cpu_scene_warm_scroll_replay_zero_rust_allocs() {
     let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
-    use nve_backend_skia::gpu::{CpuSkiaSurface, GpuSurfaceBackend};
 
     let (store, _changes, mut backend, scroll, _sticky, _anim_node, _cards) =
         build_1000_node_rich_scroll_scene();
@@ -625,7 +650,7 @@ fn composite_sc_flip_and_skia_hit_test_1000_nodes_zero_allocs() {
     let (mut store, mut changes, mut backend, _scroll, _sticky, _anim_node, cards) =
         build_1000_node_rich_scroll_scene();
     let target = cards[0];
-    let mut buf = PixelBuffer::new(320, 240);
+    let mut frame = RasterFrame::new(320, 240);
     {
         let mut tx = store.tx();
         for &c in &cards {
@@ -635,7 +660,7 @@ fn composite_sc_flip_and_skia_hit_test_1000_nodes_zero_allocs() {
         backend.commit(&store, &changes).expect("attach hit listeners");
     }
 
-    // Warm up both Non-SC <-> Real-SC rebuild path, software replay, and real-hit Skia hit_test.
+    // Warm up both Non-SC <-> Real-SC rebuild path, Skia raster replay, and real-hit Skia hit_test.
     for op in [0.5f32, 1.0f32] {
         let mut tx = store.tx();
         tx.edit::<Visual>(target)
@@ -643,7 +668,7 @@ fn composite_sc_flip_and_skia_hit_test_1000_nodes_zero_allocs() {
             .z_index(if op < 1.0 { Some(0) } else { None });
         tx.commit_into(&mut changes);
         backend.commit(&store, &changes).expect("warmup sc flip");
-        backend.rasterize_with_store(&store, &mut buf, ColorRgba::BLACK);
+        frame.render(&mut backend, &store);
         assert!(
             backend.hit_test(&store, 20.0, 30.0).is_some(),
             "hit_test zero-alloc guard must resolve a real Some(...) target"
@@ -663,7 +688,7 @@ fn composite_sc_flip_and_skia_hit_test_1000_nodes_zero_allocs() {
             tx.commit_into(&mut changes);
             backend.commit(&store, &changes).expect("sc flip commit");
             all_hit &= black_box(backend.hit_test(&store, 20.0, 30.0)).is_some();
-            backend.rasterize_with_store(&store, &mut buf, ColorRgba::BLACK);
+            frame.render(&mut backend, &store);
         }
     });
     assert!(all_hit, "every hit_test iteration must return Some(...)");
@@ -679,6 +704,6 @@ fn composite_sc_flip_and_skia_hit_test_1000_nodes_zero_allocs() {
     );
     assert_eq!(
         allocs, 0,
-        "10x 1,000-node SC-flip + Skia hit_test + software replay must perform 0 allocs, got {allocs}"
+        "10x 1,000-node SC-flip + Skia hit_test + Skia raster replay must perform 0 allocs, got {allocs}"
     );
 }

@@ -1,10 +1,8 @@
 //! Multi-run rich paragraph measurement, strict visual-bounds BiDi hit-testing (zero trailing
 //! whitespace clamping), and inline bounding-box queries backed by `cosmic-text`
-//! (`Buffer::set_rich_text`). Software rasterization and Skia shaping live in [`paint`].
+//! (`Buffer::set_rich_text`). Skia shaping lives in [`paint`].
 
 mod paint;
-
-pub(crate) use paint::CachedParagraphPaint;
 
 use cosmic_text::{Align, Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style, Weight, Wrap};
 use nve_abi::{

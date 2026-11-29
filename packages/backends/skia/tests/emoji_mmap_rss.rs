@@ -4,7 +4,7 @@
 //! Kept in its own integration test binary so parallel tests in the same process never perturb
 //! process-wide RSS readings.
 
-#[cfg(all(feature = "skia", target_os = "macos"))]
+#[cfg(target_os = "macos")]
 #[test]
 fn macos_emoji_mmap_typeface_keeps_rss_delta_under_10mb() {
     use nve_backend_skia::text::TextAlign;

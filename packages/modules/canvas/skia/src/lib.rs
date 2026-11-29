@@ -2,20 +2,17 @@
 //!
 //! Unifies direct in-process [`DirectCanvasRegistry`] painting and flat [`DrawList`] replay
 //! through one [`SkiaCanvasPainter`] (`GuardedPainter<SkiaPixelSink>`) across both software
-//! compositing and `--features skia` GPU/CPU plugin texture caching.
+//! compositing and Skia plugin texture caching.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-#[cfg(feature = "skia")]
 mod native_skia;
 mod painter;
 mod raster;
 
-#[cfg(feature = "skia")]
 pub use native_skia::{SkiaNativeCanvasPainter, SkiaNativeSink};
 pub use painter::{SkiaCanvasPainter, SkiaPixelSink};
 
-#[cfg(feature = "skia")]
 use nve_backend_skia::NativeSkiaSurface;
 use nve_backend_skia::{SkiaSystemPaintCtx, SkiaTableSystem};
 use nve_canvas::{Canvas, DirectCanvasRegistry, DrawList};
@@ -85,12 +82,10 @@ impl SkiaTableSystem for CanvasSkiaSystem {
         }
     }
 
-    #[cfg(feature = "skia")]
     fn prefers_skia_canvas(&self, _store: &NodeStore, node: NodeId) -> bool {
         self.direct.as_ref().is_some_and(|reg| reg.contains(node))
     }
 
-    #[cfg(feature = "skia")]
     fn paint_skia_canvas(
         &self,
         _store: &NodeStore,

@@ -1,5 +1,5 @@
 //! Native Skia GPU/CPU gradient shaders (`gradient::shaders::linear_gradient` / `radial_gradient`)
-//! for `--features skia`, reusing caller scratch buffers for zero per-frame allocations.
+//!, reusing caller scratch buffers for zero per-frame allocations.
 
 use nve_abi::ColorRgba;
 use nve_tables::paint::{

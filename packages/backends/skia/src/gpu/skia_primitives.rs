@@ -1,5 +1,5 @@
 //! Reusable cached Skia drawing primitives shared by `SkiaCanvasRenderer` (flat `DisplayList`)
-//! and the retained `CompositorScene` Skia replay (`--features skia`).
+//! and the retained `CompositorScene` Skia replay.
 
 use nve_abi::{ColorRgba, EventBatchBuf};
 use nve_engine::LayoutRect;
@@ -15,7 +15,7 @@ pub(crate) use super::skia_image::draw_image_cached;
 use super::renderer_cache::SkiaRendererCaches;
 use super::skia_renderer::to_skia_color;
 use crate::font::{for_each_bitmap_cell_in_glyph, for_each_bitmap_glyph_pass};
-use crate::raster::shadow::{
+use super::shadow_geometry::{
     linear_ctm_scales, physical_blur_sigma, resolve_inset_geometry, InsetGeometry, MAX_BLUR_SIGMA,
 };
 use crate::table_system::SkiaTableRegistry;
@@ -323,8 +323,8 @@ pub(crate) fn draw_inset_shadow_cached(
 }
 
 /// Renders embedded 5x7 bitmap fallback glyphs onto a Skia `Canvas` when zero system fonts are
-/// installed or when a font file fails to decode (sharing exact layout & faux-bold `+1.0` geometry
-/// with software `draw_bitmap_text` via `font::for_each_bitmap_glyph_pass`).
+/// installed or when a font file fails to decode (layout & faux-bold `+1.0` geometry from
+/// `font::for_each_bitmap_glyph_pass`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_bitmap_text_skia(
     canvas: &Canvas,

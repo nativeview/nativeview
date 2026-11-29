@@ -1,9 +1,12 @@
 use nve_abi::ColorRgba;
 use nve_engine::LayoutRect;
 
+use std::sync::Arc;
+
 use crate::font::BitmapFontTextMeasurer;
-use crate::raster::PixelBuffer;
+use crate::gpu::{CpuSkiaSurface, GpuSurfaceBackend};
 use crate::text::{parse_font_weight, CosmicTextEngine, TextAlign};
+use crate::{DisplayList, PaintOp, PixelBuffer};
 
 #[test]
 fn cosmic_engine_discovers_system_fonts_and_measures_proportionally() {
@@ -55,22 +58,50 @@ fn cosmic_engine_wraps_under_max_width_handles_newlines_and_unicode() {
     assert!(uni_w > 20.0 && uni_h > 18.0);
 }
 
+/// Renders one `DrawText` op (optionally clipped to `clip`) on a Skia CPU raster surface.
+fn render_text(
+    engine: &Arc<CosmicTextEngine>,
+    (w, h, scale): (u32, u32, f32),
+    rect: LayoutRect,
+    text: &str,
+    font_size: f32,
+    (fg, bg): (ColorRgba, ColorRgba),
+    clip: Option<LayoutRect>,
+) -> PixelBuffer {
+    let mut ops = Vec::with_capacity(3);
+    if let Some(rect) = clip {
+        ops.push(PaintOp::PushClip { rect, radius: 0.0 });
+    }
+    ops.push(PaintOp::DrawText {
+        rect,
+        text: text.to_owned(),
+        font_size,
+        font_weight: 400,
+        text_align: TextAlign::Left,
+        color: fg,
+    });
+    if clip.is_some() {
+        ops.push(PaintOp::PopClip);
+    }
+    let pw = ((w as f32) * scale).ceil() as u32;
+    let ph = ((h as f32) * scale).ceil() as u32;
+    let mut surface = CpuSkiaSurface::with_text_engine(pw, ph, scale, Arc::clone(engine))
+        .expect("cpu skia surface");
+    surface
+        .render_cached_with_plugins(&DisplayList { ops }, scale, bg, None)
+        .expect("render text");
+    let mut buf = PixelBuffer::new(pw, ph);
+    surface.copy_to_pixel_buffer(&mut buf).expect("readback");
+    buf
+}
+
 #[test]
-fn cosmic_engine_rasterizes_antialiased_subpixel_edges_and_clips_strictly() {
+fn skia_text_is_antialiased_and_respects_clip() {
     let engine = CosmicTextEngine::shared();
     let bg = ColorRgba::rgb(15, 23, 42);
     let fg = ColorRgba::rgb(56, 189, 248);
-
-    let mut buf = PixelBuffer::new(320, 120);
-    buf.clear(bg);
-
-    let rect = LayoutRect {
-        x: 20.0,
-        y: 20.0,
-        width: 240.0,
-        height: 48.0,
-    };
-    engine.rasterize_text(&mut buf, rect, "Antialiased Orbit", 24.0, 1.0, fg, 1.0);
+    let rect = LayoutRect { x: 20.0, y: 20.0, width: 240.0, height: 48.0 };
+    let buf = render_text(&engine, (320, 120, 1.0), rect, "Antialiased Orbit", 24.0, (fg, bg), None);
 
     let mut exact_fg_count = 0usize;
     let mut antialiased_edge_count = 0usize;
@@ -80,100 +111,74 @@ fn cosmic_engine_rasterizes_antialiased_subpixel_edges_and_clips_strictly() {
             if rgb == (fg.r, fg.g, fg.b) {
                 exact_fg_count += 1;
             } else if rgb != (bg.r, bg.g, bg.b) {
-                assert!(rgb.0 >= bg.r && rgb.0 <= fg.r);
-                assert!(rgb.1 >= bg.g && rgb.1 <= fg.g);
-                assert!(rgb.2 >= bg.b && rgb.2 <= fg.b);
+                // Coverage blends stay between background and foreground (Skia's gamma/contrast
+                // hinting may overshoot a channel by a few levels).
+                let in_range = |c: u8, a: u8, b: u8| c >= a.min(b).saturating_sub(8) && c <= a.max(b).saturating_add(8);
+                assert!(
+                    in_range(rgb.0, bg.r, fg.r) && in_range(rgb.1, bg.g, fg.g) && in_range(rgb.2, bg.b, fg.b),
+                    "edge pixel {rgb:?} at ({x},{y}) is not a bg/fg blend"
+                );
                 antialiased_edge_count += 1;
             }
         }
     }
-    assert!(exact_fg_count > 30);
-    assert!(antialiased_edge_count > 30);
+    assert!(exact_fg_count > 30, "exact_fg_count={exact_fg_count}");
+    assert!(antialiased_edge_count > 30, "antialiased_edge_count={antialiased_edge_count}");
 
-    let mut clip_buf = PixelBuffer::new(200, 80);
-    clip_buf.clear(bg);
-    let clip_rect = LayoutRect {
-        x: 30.0,
-        y: 20.0,
-        width: 40.0,
-        height: 24.0,
-    };
-    engine.rasterize_text(
-        &mut clip_buf,
-        clip_rect,
-        "WWWWWWWWWWWWWWWWWWWW",
-        22.0,
-        1.0,
-        fg,
-        1.0,
-    );
+    let clip = LayoutRect { x: 30.0, y: 20.0, width: 40.0, height: 24.0 };
+    let clip_buf =
+        render_text(&engine, (200, 80, 1.0), clip, "WWWWWWWWWWWWWWWWWWWW", 22.0, (fg, bg), Some(clip));
+    let mut inside_lit = 0usize;
     for y in 0..80u32 {
         for x in 0..200u32 {
             let inside = (30..70).contains(&x) && (20..44).contains(&y);
-            if !inside {
-                assert_eq!(clip_buf.get_rgb(x, y), Some((bg.r, bg.g, bg.b)));
+            let px = clip_buf.get_rgb(x, y);
+            if inside {
+                inside_lit += usize::from(px != Some((bg.r, bg.g, bg.b)));
+            } else {
+                assert_eq!(px, Some((bg.r, bg.g, bg.b)), "text leaked past clip at ({x},{y})");
             }
         }
     }
+    assert!(inside_lit > 30, "clipped text must still paint inside the clip ({inside_lit})");
 }
 
 #[test]
-fn cosmic_engine_scales_cleanly_at_2x_hidpi_and_caches_consistently() {
+fn skia_text_scales_cleanly_at_2x_hidpi_and_renders_deterministically() {
     let engine = CosmicTextEngine::shared();
-    let bg = ColorRgba::BLACK;
-    let fg = ColorRgba::WHITE;
-    let rect = LayoutRect {
-        x: 10.0,
-        y: 10.0,
-        width: 180.0,
-        height: 40.0,
-    };
-
-    let mut buf_1x = PixelBuffer::new(200, 60);
-    buf_1x.clear(bg);
-    engine.rasterize_text(&mut buf_1x, rect, "Retina 2x", 18.0, 1.0, fg, 1.0);
-
-    let mut buf_2x_a = PixelBuffer::new(400, 120);
-    buf_2x_a.clear(bg);
-    engine.rasterize_text(&mut buf_2x_a, rect, "Retina 2x", 18.0, 2.0, fg, 1.0);
-
-    let mut buf_2x_b = PixelBuffer::new(400, 120);
-    buf_2x_b.clear(bg);
-    engine.rasterize_text(&mut buf_2x_b, rect, "Retina 2x", 18.0, 2.0, fg, 1.0);
+    let (bg, fg) = (ColorRgba::BLACK, ColorRgba::WHITE);
+    let rect = LayoutRect { x: 10.0, y: 10.0, width: 180.0, height: 40.0 };
+    let buf_1x = render_text(&engine, (200, 60, 1.0), rect, "Retina 2x", 18.0, (fg, bg), None);
+    let buf_2x_a = render_text(&engine, (200, 60, 2.0), rect, "Retina 2x", 18.0, (fg, bg), None);
+    let buf_2x_b = render_text(&engine, (200, 60, 2.0), rect, "Retina 2x", 18.0, (fg, bg), None);
     assert_eq!(buf_2x_a.pixels(), buf_2x_b.pixels());
 
-    let lit_1x = buf_1x.pixels().iter().filter(|&&p| p != 0).count();
-    let lit_2x = buf_2x_a.pixels().iter().filter(|&&p| p != 0).count();
-    assert!(lit_2x > lit_1x * 2);
+    let lit = |b: &PixelBuffer| b.pixels().iter().filter(|&&p| p & 0x00FF_FFFF != 0).count();
+    let (lit_1x, lit_2x) = (lit(&buf_1x), lit(&buf_2x_a));
+    assert!(lit_1x > 20 && lit_2x > lit_1x * 2, "lit_1x={lit_1x}, lit_2x={lit_2x}");
 }
 
 #[test]
 fn cosmic_engine_falls_back_cleanly_to_bitmap_font_when_no_system_fonts_exist() {
-    let fallback = CosmicTextEngine::new_without_system_fonts();
+    let fallback = Arc::new(CosmicTextEngine::new_without_system_fonts());
     assert!(!fallback.has_system_fonts());
     assert_eq!(fallback.loaded_font_count(), 0);
 
     let expected = BitmapFontTextMeasurer.measure_text("Fallback OK", 16.0, None);
     assert_eq!(fallback.measure_text("Fallback OK", 16.0, None), expected);
 
-    let mut buf = PixelBuffer::new(200, 60);
-    buf.clear(ColorRgba::BLACK);
-    fallback.rasterize_text(
-        &mut buf,
-        LayoutRect {
-            x: 8.0,
-            y: 8.0,
-            width: 180.0,
-            height: 32.0,
-        },
+    let rect = LayoutRect { x: 8.0, y: 8.0, width: 180.0, height: 32.0 };
+    let buf = render_text(
+        &fallback,
+        (200, 60, 1.0),
+        rect,
         "Fallback OK",
         16.0,
-        1.0,
-        ColorRgba::WHITE,
-        1.0,
+        (ColorRgba::WHITE, ColorRgba::BLACK),
+        None,
     );
-    let lit = buf.pixels().iter().filter(|&&p| p != 0).count();
-    assert!(lit > 20);
+    let lit = buf.pixels().iter().filter(|&&p| p & 0x00FF_FFFF != 0).count();
+    assert!(lit > 20, "fallback text must render ink ({lit})");
 }
 
 #[test]
@@ -207,57 +212,6 @@ fn parses_font_weights_and_text_align_keywords() {
 }
 
 #[test]
-fn five_thousand_distinct_glyphs_keep_swash_cache_empty_and_glyph_lru_bounded() {
-    let engine = CosmicTextEngine::new();
-    if !engine.has_system_fonts() {
-        return;
-    }
-    let mut buf = PixelBuffer::new(320, 64);
-    let rect = LayoutRect {
-        x: 4.0,
-        y: 4.0,
-        width: 312.0,
-        height: 56.0,
-    };
-    let samples = [
-        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
-        "ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖØÙÚÛÜÝÞßàáâãäåæçèéêëìíîï",
-        "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩαβγδεζηθικλμνξοπρστυφχψω",
-        "АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдежзийклмнопрстуфхцчшщ",
-        "日本語テスト漢字仮名交じり文한국어테스트مرحبا",
-    ];
-    // 50 distinct font sizes × ~100+ glyphs across scripts = >5,000 distinct CacheKeys.
-    for size_idx in 0..50u32 {
-        let fs = 10.0 + (size_idx as f32) * 0.5;
-        let text = samples[(size_idx as usize) % samples.len()];
-        engine.rasterize_text_styled_clipped(
-            &mut buf,
-            rect,
-            text,
-            fs,
-            400,
-            TextAlign::Left,
-            1.0,
-            ColorRgba::WHITE,
-            1.0,
-            None,
-        );
-    }
-
-    assert_eq!(
-        engine.debug_swash_image_cache_len(),
-        0,
-        "SwashCache::image_cache must stay empty when using get_image_uncached"
-    );
-    let (entries, live_bytes, max_bytes) = engine.debug_glyph_image_cache_stats();
-    assert!(entries > 0 && entries <= 4096, "entries={entries}");
-    assert!(
-        live_bytes <= max_bytes,
-        "glyph_images live_bytes ({live_bytes}) exceeded max_bytes ({max_bytes})"
-    );
-}
-
-#[test]
 fn non_finite_and_extreme_text_widths_never_panic_or_emit_non_finite_glyphs() {
     use crate::text::SkiaShapedRuns;
 
@@ -272,7 +226,8 @@ fn non_finite_and_extreme_text_widths_never_panic_or_emit_non_finite_glyphs() {
         f32::MAX,
         1e20f32,
     ];
-    let mut buf = PixelBuffer::new(128, 64);
+    let mut surface = CpuSkiaSurface::with_text_engine(128, 64, 1.0, Arc::clone(&engine))
+        .expect("cpu skia surface");
     let mut runs = SkiaShapedRuns::default();
 
     for &fs in &extreme_vals {
@@ -297,30 +252,34 @@ fn non_finite_and_extreme_text_widths_never_panic_or_emit_non_finite_glyphs() {
                     );
                 }
 
-                engine.rasterize_text_styled_clipped(
-                    &mut buf,
-                    LayoutRect {
+                let text_op = PaintOp::DrawText {
+                    rect: LayoutRect {
                         x: if w.is_nan() { w } else { 4.0 },
                         y: 4.0,
                         width: w,
                         height: 40.0,
                     },
-                    "Edge probe 123",
-                    fs,
-                    400,
-                    align,
-                    1.0,
-                    ColorRgba::WHITE,
-                    if fs.is_nan() { fs } else { 1.0 },
-                    None,
-                );
+                    text: "Edge probe 123".to_owned(),
+                    font_size: fs,
+                    font_weight: 400,
+                    text_align: align,
+                    color: ColorRgba::WHITE,
+                };
+                surface
+                    .render_cached_with_plugins(
+                        &DisplayList { ops: vec![text_op] },
+                        1.0,
+                        ColorRgba::BLACK,
+                        None,
+                    )
+                    .expect("non-finite text must render without error");
             }
         }
     }
 }
 
 #[test]
-fn skia_and_software_glyph_positions_match_across_rtl_emoji_ligatures_and_wrapped_align() {
+fn skia_glyph_runs_match_cosmic_layout_across_rtl_emoji_ligatures_and_wrapped_align() {
     use crate::text::SkiaShapedRuns;
     use crate::text_cache::{layout_text, line_align_offset_logical, TextLayoutParams};
 

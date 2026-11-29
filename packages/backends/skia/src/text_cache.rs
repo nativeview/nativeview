@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use cosmic_text::{Buffer, FontSystem, Metrics, Shaping, SwashContent, Wrap};
+use cosmic_text::{Buffer, FontSystem, Metrics, Shaping, Wrap};
 use nve_abi::Xxh64Hasher;
 
 /// Default logical font size used when an invalid (non-positive / non-finite) size is passed.
@@ -139,8 +139,8 @@ pub(crate) fn sanitize_align_width(text_align: TextAlign, align_width: f32) -> f
     }
 }
 
-/// Normalized text layout parameters shared by measurement, software rasterization, and Skia
-/// `TextBlob` assembly so all three share one exact `cosmic-text` shaping configuration.
+/// Normalized text layout parameters shared by measurement and Skia `TextBlob` assembly so both
+/// share one exact `cosmic-text` shaping configuration.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct TextLayoutParams {
     pub(crate) font_size: f32,
@@ -239,27 +239,6 @@ pub(crate) fn hash_measure_key(
     h.digest()
 }
 
-#[inline]
-pub(crate) fn hash_shaped_key(
-    text: &str,
-    params: TextLayoutParams,
-    scale_bits: u32,
-) -> u64 {
-    let mut h = Xxh64Hasher::new(0);
-    h.update(text.as_bytes());
-    h.update(&[0xFE, params.text_align as u8]);
-    h.update(&params.font_weight.to_le_bytes());
-    for bits in [
-        params.font_size_bits(),
-        params.wrap_width_bits(),
-        params.align_width_bits(),
-        scale_bits,
-    ] {
-        h.update_u32(bits);
-    }
-    h.digest()
-}
-
 #[derive(Debug, Clone)]
 pub(crate) struct MeasureCacheEntry {
     pub(crate) text: String,
@@ -281,56 +260,6 @@ impl MeasureCacheEntry {
         self.font_size_bits == font_size_bits
             && self.font_weight == font_weight
             && self.max_width_bits == max_width_bits
-            && self.text == text
-    }
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct CachedGlyphImage {
-    pub(crate) left: i32,
-    pub(crate) top: i32,
-    pub(crate) width: u32,
-    pub(crate) height: u32,
-    pub(crate) content: SwashContent,
-    pub(crate) data: Arc<[u8]>,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct PositionedGlyph {
-    pub(crate) x: i32,
-    pub(crate) y: i32,
-    pub(crate) width: u32,
-    pub(crate) height: u32,
-    pub(crate) content: SwashContent,
-    pub(crate) data: Arc<[u8]>,
-}
-
-#[derive(Debug)]
-pub(crate) struct ShapedText {
-    pub(crate) glyphs: Vec<PositionedGlyph>,
-}
-
-#[derive(Debug)]
-pub(crate) struct ShapedCacheEntry {
-    pub(crate) text: String,
-    pub(crate) font_size_bits: u32,
-    pub(crate) font_weight: u16,
-    pub(crate) text_align: TextAlign,
-    pub(crate) wrap_width_bits: u32,
-    pub(crate) align_width_bits: u32,
-    pub(crate) scale_bits: u32,
-    pub(crate) shaped: Arc<ShapedText>,
-}
-
-impl ShapedCacheEntry {
-    #[inline]
-    pub(crate) fn matches(&self, text: &str, params: TextLayoutParams, scale_bits: u32) -> bool {
-        self.font_size_bits == params.font_size_bits()
-            && self.font_weight == params.font_weight
-            && self.text_align == params.text_align
-            && self.wrap_width_bits == params.wrap_width_bits()
-            && self.align_width_bits == params.align_width_bits()
-            && self.scale_bits == scale_bits
             && self.text == text
     }
 }
@@ -447,8 +376,8 @@ impl crate::text::CosmicTextEngine {
     }
 
     /// Shapes `text` into text-box-local logical glyph positions `(0..w, 0..h)` matching the
-    /// exact line-breaking, alignment, and HarfBuzz `x_offset`/`y_offset` math used by the
-    /// software rasterizer. Returns `false` when zero system fonts are available.
+    /// exact line-breaking, alignment, and HarfBuzz `x_offset`/`y_offset` math used by
+    /// measurement. Returns `false` when zero system fonts are available.
     #[allow(clippy::too_many_arguments)]
     pub fn shape_for_skia_runs(
         &self,

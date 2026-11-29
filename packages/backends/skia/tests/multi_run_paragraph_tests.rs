@@ -1,5 +1,5 @@
 //! Comprehensive Skia multi-run inline attributed `text {}` tests:
-//! - Software-vs-Skia (`--features skia`) multi-run pixel rendering (colors, bold, italic,
+//! - Skia multi-run pixel rendering (colors, bold, italic,
 //!   background highlight, underline, strikethrough, `Visibility::Hidden`).
 //! - Multi-run wrapping, `max_lines`, explicit `\n` (`br {}`).
 //! - Mixed LTR/RTL BiDi hit-testing (`"See مرحبا docs"`) and trailing-whitespace no-clamp.
@@ -121,7 +121,6 @@ fn multi_run_rich_paragraph_renders_colors_bg_decorations_and_hidden_space() {
         );
     }
 
-    #[cfg(feature = "skia")]
     {
         use nve_backend_skia::gpu::GpuSurfaceBackend;
         use nve_backend_skia::CpuSkiaSurface;
@@ -570,7 +569,7 @@ fn scroll_into_view_scrolls_ancestor_for_inline_link_and_supports_over_128_focus
         ring_px > 10,
         "focused inline link at run index 135 (>= 128) must paint focus ring pixels, got {ring_px}"
     );
-    // Repeated software rasterize hits `para_paint_cache` cleanly with identical pixels.
+    // Repeated rasterize renders identical pixels.
     let mut buf2 = PixelBuffer::new(240, 80);
     backend.rasterize(&mut buf2, ColorRgba::WHITE);
     assert_eq!(buf.pixels(), buf2.pixels());

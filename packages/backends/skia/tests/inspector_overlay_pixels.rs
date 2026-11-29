@@ -1,21 +1,17 @@
-//! Pixel-parity verification between Skia software (`draw_inspector_overlays`) and real native
-//! Skia `--features skia` (`GpuSurface::new_cpu` + `render_scene_cached_with_overlays`).
+//! Pixel verification of the native Skia inspector overlays (`GpuSurface::new_cpu` +
+//! `render_scene_cached_with_overlays`).
 //!
 //! Verifies at BOTH `1.0x` and HiDPI `2.0x` scale factors:
-//! 1. Identical margin (amber), border (yellow), padding (emerald), and content (sky blue) RGBA
-//!    overlay rendering on a `margin: auto` card.
-//! 2. Visible amber paint-flash border parity at the card border edge.
-//! 3. Visible stacking-context chip (`SC z=2`), box-model tooltip, and top-right HUD pill pixels
-//!    rendered by both software and native Skia pipelines.
+//! 1. Margin (amber), border (yellow), padding (emerald), and content (sky blue) overlay
+//!    rendering on a `margin: auto` card.
+//! 2. Visible amber paint-flash border at the card border edge.
+//! 3. Visible stacking-context chip (`SC z=2`), box-model tooltip, and top-right HUD pill pixels.
 //! 4. Non-finite (`NaN`/`Inf`) overlay geometry rejection safety.
 
-#![cfg(feature = "skia")]
-
 use nve_abi::{ColorRgba, SurfaceId};
-use nve_backend_skia::raster::{draw_inspector_overlays, PixelBuffer};
 use nve_backend_skia::{
     FrameDebugOverlays, GpuSurface, GpuSurfaceBackend, InspectorFlags, InspectorOverlayList,
-    InspectorRect, SkiaBackend,
+    InspectorRect, PixelBuffer, SkiaBackend,
 };
 use nve_engine::{LayoutRect, StoreBackend, Viewport};
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
@@ -96,8 +92,8 @@ fn assert_inspector_parity_at_scale(scale: f32) {
     backend.commit(&store, &changes).expect("initial commit");
 
     // Baseline frame (inspector OFF).
-    let mut sw_off = PixelBuffer::new(phys_w, phys_h);
-    backend.rasterize(&mut sw_off, ColorRgba::BLACK);
+    let mut base_off = PixelBuffer::new(phys_w, phys_h);
+    backend.rasterize(&mut base_off, ColorRgba::BLACK);
 
     // Enable inspector, pin card, trigger a PaintOnly flash so box-model + flash + SC + tooltip + HUD render.
     backend.set_inspector_flags_with_store(&store, InspectorFlags::ALL);
@@ -122,15 +118,7 @@ fn assert_inspector_parity_at_scale(scale: f32) {
         .build_inspector_overlays(&store, 350)
         .expect("overlay list built");
 
-    // 1. Render via pure-Rust software pipeline.
-    let mut sw_on = PixelBuffer::new(phys_w, phys_h);
-    backend.rasterize_with_store(&store, &mut sw_on, ColorRgba::BLACK);
-    {
-        let overlays = backend.inspector_overlays().expect("overlays");
-        draw_inspector_overlays(&mut sw_on, scale, overlays, backend.text_engine());
-    }
-
-    // 2. Render via real Skia `GpuSurface::new_cpu` (`SkiaCanvasRenderer::paint_inspector_overlays`).
+    // Render via Skia `GpuSurface::new_cpu` (`SkiaCanvasRenderer::paint_inspector_overlays`).
     let mut gpu = GpuSurface::new_cpu(phys_w, phys_h).expect("cpu skia surface");
     let mut gpu_on = PixelBuffer::new(phys_w, phys_h);
     {
@@ -154,16 +142,11 @@ fn assert_inspector_parity_at_scale(scale: f32) {
         ("content (sky blue)", s(200), s(100)),
     ];
     for (name, x, y) in samples {
-        let base = sw_off.get_rgb(x, y).expect("baseline pixel in bounds");
-        let sw_px = sw_on.get_rgb(x, y).expect("software pixel in bounds");
-        let gpu_px = gpu_on.get_rgb(x, y).expect("gpu pixel in bounds");
+        let base = base_off.get_rgb(x, y).expect("baseline pixel in bounds");
+        let gpu_px = gpu_on.get_rgb(x, y).expect("overlay pixel in bounds");
         assert!(
-            rgb_l1(base, sw_px) > 25,
-            "[scale={scale}] {name} pixel at ({x},{y}) must visibly change: {base:?} -> sw={sw_px:?}"
-        );
-        assert!(
-            rgb_l1(sw_px, gpu_px) <= 6,
-            "[scale={scale}] {name} sw={sw_px:?} and gpu={gpu_px:?} must match within tolerance at ({x},{y})"
+            rgb_l1(base, gpu_px) > 25,
+            "[scale={scale}] {name} pixel at ({x},{y}) must visibly change: {base:?} -> {gpu_px:?}"
         );
     }
 
@@ -176,7 +159,7 @@ fn assert_inspector_parity_at_scale(scale: f32) {
     assert!(c_px.2 > c_px.0, "[scale={scale}] content sky-blue must be blue-dominant: {c_px:?}");
 
     // Verify flash border, SC badge (`SC z=2` at card top-right), tooltip (above card), and
-    // top-right HUD pill all visibly rendered on BOTH software and Skia GPU surfaces.
+    // top-right HUD pill all visibly rendered.
     let regions = [
         ("flash border (card bottom edge)", s(120), s(158), s(200), s(161)),
         ("SC z=2 badge (card top-right)", s(240), s(40), s(300), s(62)),
@@ -184,17 +167,13 @@ fn assert_inspector_parity_at_scale(scale: f32) {
         ("HUD pill (top-right viewport)", s(240), s(6), s(396), s(34)),
     ];
     for (name, x0, y0, x1, y1) in regions {
-        let sw_chg = region_changed_pixels(&sw_off, &sw_on, x0, y0, x1, y1);
-        let gpu_chg = region_changed_pixels(&sw_off, &gpu_on, x0, y0, x1, y1);
-        assert!(
-            sw_chg > 10 && gpu_chg > 10,
-            "[scale={scale}] {name} must render on both sw ({sw_chg} px) and gpu ({gpu_chg} px)"
-        );
+        let gpu_chg = region_changed_pixels(&base_off, &gpu_on, x0, y0, x1, y1);
+        assert!(gpu_chg > 10, "[scale={scale}] {name} must render ({gpu_chg} px)");
     }
 }
 
 #[test]
-fn inspector_overlay_software_and_skia_gpu_surface_parity() {
+fn inspector_overlays_render_on_skia_at_1x_and_2x() {
     assert_inspector_parity_at_scale(1.0);
     assert_inspector_parity_at_scale(2.0);
 }

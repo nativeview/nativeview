@@ -189,7 +189,7 @@ fn recovery_state_rebuild_failed_backoff_expiry_and_suspend_mid_backoff() {
 
 #[test]
 fn frame0_prewarm_followed_by_ingest_frame_writes_live_frame1_screenshot() {
-    use nve_backend_skia::raster::PixelBuffer;
+    use nve_backend_skia::PixelBuffer;
     use super::session::new_shell_skia_replica_with_layout;
     use super::LayoutEngineChoice;
 
@@ -243,7 +243,7 @@ fn frame0_prewarm_followed_by_ingest_frame_writes_live_frame1_screenshot() {
 #[test]
 fn recovery_state_degrades_immediately_for_non_hardware_backend() {
     let t0 = Instant::now();
-    let mut state = PresenterRecoveryState::new(GpuBackendKind::Softbuffer, true);
+    let mut state = PresenterRecoveryState::new(GpuBackendKind::CpuRaster, true);
     assert_eq!(
         state.on_context_lost(GpuContextLossReason::DeviceLost, t0),
         RecoveryDecision::DegradeToCpu

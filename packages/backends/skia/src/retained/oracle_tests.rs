@@ -1,6 +1,6 @@
 //! Seeded random mutation oracle tests proving exact pixel-for-pixel equivalence between
 //! incremental [`CompositorScene`] replay and a fresh [`SkiaBackend::rebuild_display_list`] on
-//! both pure-Rust software rasterization and CPU Skia (`--features skia`).
+//! CPU Skia.
 
 use nve_abi::{ColorRgba, SurfaceId};
 use nve_engine::{LayoutRect, StoreBackend, Viewport};
@@ -12,8 +12,8 @@ use nve_tables::tables::{
 };
 
 use super::SceneDirtyKind;
-use crate::raster::{rasterize_display_list_with_plugins, PixelBuffer};
-use crate::SkiaBackend;
+use crate::gpu::{CpuSkiaSurface, GpuSurfaceBackend};
+use crate::{PixelBuffer, SkiaBackend};
 
 struct XorShift64(u64);
 
@@ -61,8 +61,8 @@ pub(super) fn slice_rect_pixels(buf: &PixelBuffer, rect: LayoutRect, scale: f32)
 }
 
 /// Asserts exact pixel-for-pixel equivalence between the live incremental [`CompositorScene`]
-/// and a freshly compiled ground-truth `DisplayList` on BOTH pure-Rust software rasterization
-/// and CPU Skia (`--features skia`), sized at full physical resolution `ceil(w * scale) x ceil(h * scale)`.
+/// and a freshly compiled ground-truth `DisplayList` on CPU Skia, sized at full physical
+/// resolution `ceil(w * scale) x ceil(h * scale)`.
 pub(super) fn assert_scene_matches_fresh_display_list(
     backend: &mut SkiaBackend,
     store: &NodeStore,
@@ -73,34 +73,9 @@ pub(super) fn assert_scene_matches_fresh_display_list(
     let clear = ColorRgba::rgb(11, 17, 32);
     let scale = backend.viewport().scale_factor;
     let (pw, ph) = physical_dims(logical_w, logical_h, scale);
-
-    let mut scene_buf = PixelBuffer::new(pw, ph);
-    backend.rasterize_with_store(store, &mut scene_buf, clear);
-
     let oracle_dl = backend.rebuild_display_list(store).clone();
-    let mut oracle_buf = PixelBuffer::new(pw, ph);
-    let text_engine = backend.text_engine().clone();
-    let (_, registry, events) = backend.scene_paint_parts_mut();
-    rasterize_display_list_with_plugins(
-        &oracle_dl,
-        &mut oracle_buf,
-        scale,
-        clear,
-        text_engine.as_ref(),
-        store,
-        registry,
-        events,
-    );
 
-    assert_eq!(
-        scene_buf.pixels(),
-        oracle_buf.pixels(),
-        "software pixel mismatch against fresh DisplayList oracle at {step_label} ({pw}x{ph} @{scale}x)"
-    );
-
-    #[cfg(feature = "skia")]
     {
-        use crate::gpu::{CpuSkiaSurface, GpuSurfaceBackend};
         let mut surf_scene =
             CpuSkiaSurface::new_with_scale(pw, ph, scale).expect("cpu skia scene");
         let mut surf_oracle =

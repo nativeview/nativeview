@@ -1,7 +1,6 @@
 //! Live Visual Layout Inspector controls and post-scene overlay helpers for [`DesktopSession`].
 
 use nve_abi::NodeId;
-use nve_backend_skia::raster::draw_inspector_overlays;
 use nve_backend_skia::InspectorFlags;
 #[cfg(test)]
 use nve_backend_skia::InspectorNodeSnapshot;
@@ -151,23 +150,5 @@ impl<A: DesktopApp> DesktopSession<A> {
         let last_us = self.last_frame_telemetry().map_or(0, |t| t.record_us);
         let (store, backend) = self.replica.store_and_backend_mut();
         let _ = backend.build_inspector_overlays(store, last_us);
-    }
-
-    /// Draws the built inspector & drag-ghost overlay lists onto `self.pixel_buffer` for software rendering.
-    pub(super) fn draw_software_inspector_overlays(&mut self) {
-        let scale = self.viewport.scale_factor;
-        let backend = self.replica.backend();
-        let inspector = backend.inspector_overlays();
-        let ghost = self.drag.ghost_overlay();
-        if inspector.is_none() && ghost.is_none() {
-            return;
-        }
-        let text_engine = backend.text_engine().clone();
-        if let Some(overlays) = inspector {
-            draw_inspector_overlays(&mut self.pixel_buffer, scale, overlays, &text_engine);
-        }
-        if let Some(ghost_overlays) = ghost {
-            draw_inspector_overlays(&mut self.pixel_buffer, scale, ghost_overlays, &text_engine);
-        }
     }
 }

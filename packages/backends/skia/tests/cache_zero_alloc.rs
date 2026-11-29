@@ -92,7 +92,6 @@ fn slab_lru_warm_get_mut_allocates_zero_times() {
     assert_eq!(allocs, 0, "SlabLru warm get_mut must allocate 0 times");
 }
 
-#[cfg(feature = "skia")]
 #[test]
 fn warm_skia_text_blob_lookup_and_cpu_frame_allocate_zero_rust_heap() {
     let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());

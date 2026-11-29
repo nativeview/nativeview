@@ -3,7 +3,7 @@
 //! and Track 2A P1-2 / P2-1 / P2-3 verification suite.
 //!
 //! Asserts 4-way parity across `HeadlessBackend::hit_test`, `SkiaBackend::hit_test`,
-//! `SkiaBackend` software raster pixels, and fresh `CompositorScene` display-list materialization.
+//! `SkiaBackend` Skia CPU raster pixels, and fresh `CompositorScene` display-list materialization.
 
 use std::sync::{
     atomic::{AtomicU32, Ordering},

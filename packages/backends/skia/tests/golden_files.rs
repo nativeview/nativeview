@@ -3,13 +3,12 @@
 //!
 //! The checked-in scene is deliberately anti-aliasing free: every edge is integer-aligned at
 //! scale 1 and nothing is rounded, rotated, or text, so no pixel has fractional coverage. That
-//! removes the only platform-dependent part of the software rasterizer (edge coverage), leaving
-//! solid fills and src-over blends whose rounding stays within `cross_os_perceptual`'s
-//! per-channel tolerance (2). The reference therefore keeps the preset's zero mismatch budget on
-//! every OS instead of an invented per-OS pixel budget; AA-heavy content is covered by the
-//! in-process CPU/GPU parity tests, which compare two renders on the same machine.
+//! removes the platform-dependent part of Skia's CPU raster (edge coverage), leaving solid fills
+//! and src-over blends whose rounding stays within `cross_os_perceptual`'s per-channel tolerance
+//! (2). The reference therefore keeps the preset's zero mismatch budget on every OS instead of an
+//! invented per-OS pixel budget; AA-heavy content is covered by the in-process CPU/GPU parity
+//! tests, which compare two renders on the same machine.
 
-#![cfg(feature = "skia")]
 
 use std::ffi::OsStr;
 use std::sync::Arc;
@@ -19,7 +18,7 @@ use nve_backend_skia::golden::{
     GoldenArtifactDir, GoldenDiffConfig, GoldenDiffError, GoldenFileMode, GoldenFileOutcome,
     check_golden_file,
 };
-use nve_backend_skia::raster::PixelBuffer;
+use nve_backend_skia::PixelBuffer;
 use nve_backend_skia::text::CosmicTextEngine;
 use nve_backend_skia::{SkiaBackend, assert_golden};
 use nve_engine::{StoreBackend, Viewport};

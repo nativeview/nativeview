@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use nve_abi::{ColorRgba, EventSet, FrameId, InteractionEvent, NodeId, SurfaceId, ValidatedEvents};
 use nve_backend_skia::gpu::{GpuBackendKind, GpuFramePresenter, GpuSurfaceConfig, GpuSwapchain};
-use nve_backend_skia::raster::PixelBuffer;
+use nve_backend_skia::PixelBuffer;
 use nve_tables::tables::{
     FlexDirection, Interaction, Layout, TextContent, Typography, Visual, register_core_tables,
 };
