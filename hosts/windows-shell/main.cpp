@@ -2,18 +2,27 @@
 // server) in a native Win32 + Direct2D window, persisting the app's state across launches, or
 // renders it headlessly to a `.bmp` (`--screenshot`). `wmain`: paths are UTF-16 on the command
 // line and UTF-8 inside (any code page).
+#include "NveWinDirectModules.hpp"
 #include "NveWinHostWindow.hpp"
 
 #include <nve/host/demo_counter_app.hpp>
 #include <nve/host/launch_options.hpp>
+#include <nve/host/utf16.hpp>
+#include <nve/linking/linking_validate.hpp>
 
 #include <atomic>
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <cwchar>
 #include <iostream>
+#include <optional>
 #include <string>
 #include <thread>
+#include <vector>
+
+extern "C" int32_t nve_runtime_register_wire_bridge(
+    NveInterfaceId interface_id, uint64_t schema_hash, NveDirectWireBridgeFn bridge_fn);
 
 #if defined(_MSC_VER)  // Common Controls v6: EDIT cue banners (placeholders), themed controls
 #pragma comment(linker, "/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
@@ -27,6 +36,7 @@ using nve::win::NveWinHost;
 struct Options : nve::host::LaunchOptions {
   std::string screenshot_path;
   float scale = 1.0f;  // --screenshot only (a window follows its monitor's DPI)
+  std::optional<std::string> initial_url;
 };
 
 std::atomic<HWND> g_main_window{nullptr};
@@ -116,28 +126,48 @@ BOOL WINAPI on_console_ctrl(DWORD) {
 }
 
 int run_window(Options& o) {
-  nve::win::NveWinHostWindow window(nve::win::WinHostWindowOptions{
-      .title = "NVE Windows Host Shell", .width = o.width, .height = o.height, .surface_id = 1u, .quit_on_destroy = true});
-  std::string error;
-  if (!window.create(::GetModuleHandleW(nullptr), &error)) {
-    std::cerr << "[nve-windows-shell] creating the window failed: " << error << "\n";
-    return 1;
+  // Declared BEFORE `window` so `window`'s HostSession releases all direct-FFI leases first.
+  nve::win::NveWinDirectModules direct_modules;
+  if (o.initial_url.has_value()) {
+    direct_modules.linking().set_initial_url(o.initial_url);
   }
-  NveWinHost& host = window.host();
-  const bool loaded = load_app(host, o);
-  if (!loaded) (void)host.attach_interface(&CounterApp::get_interface);
-  apply_state(host, o, loaded);
-  if (host.is_paired()) window.set_title("NVE Windows Host Shell (paired: " + o.pair_uri + ")");
-  window.set_on_close_request([&host, &o](uint32_t) {
-    persist(host, o, "window-close");
-    return true;
-  });
-  g_main_window.store(window.hwnd());
-  (void)::SetConsoleCtrlHandler(&on_console_ctrl, TRUE);
-  window.show(SW_SHOWDEFAULT);
-  const int status = nve::win::NveWinHostWindow::run_message_loop();
-  g_main_window.store(nullptr);
-  (void)::SetConsoleCtrlHandler(&on_console_ctrl, FALSE);
+  (void)direct_modules.register_all(
+      nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION), &nve_runtime_register_wire_bridge);
+
+  int status = 0;
+  {
+    nve::win::NveWinHostWindow window(nve::win::WinHostWindowOptions{
+        .title = "NVE Windows Host Shell", .width = o.width, .height = o.height, .surface_id = 1u, .quit_on_destroy = true});
+    std::string error;
+    if (!window.create(::GetModuleHandleW(nullptr), &error)) {
+      std::cerr << "[nve-windows-shell] creating the window failed: " << error << "\n";
+      return 1;
+    }
+    direct_modules.set_owner_hwnd(window.hwnd());
+    window.set_on_setting_change([&direct_modules](std::string_view param) {
+      direct_modules.system_env().on_setting_change(param);
+    });
+    window.set_on_dpi_changed([&direct_modules](uint32_t dpi) {
+      direct_modules.system_env().on_dpi_changed(dpi);
+    });
+    NveWinHost& host = window.host();
+    const bool loaded = load_app(host, o);
+    if (!loaded) (void)host.attach_interface(&CounterApp::get_interface);
+    apply_state(host, o, loaded);
+    if (host.is_paired()) window.set_title("NVE Windows Host Shell (paired: " + o.pair_uri + ")");
+    window.set_on_close_request([&host, &o](uint32_t) {
+      persist(host, o, "window-close");
+      return true;
+    });
+    g_main_window.store(window.hwnd());
+    (void)::SetConsoleCtrlHandler(&on_console_ctrl, TRUE);
+    window.show(SW_SHOWDEFAULT);
+    status = nve::win::NveWinHostWindow::run_message_loop();
+    g_main_window.store(nullptr);
+    (void)::SetConsoleCtrlHandler(&on_console_ctrl, FALSE);
+    direct_modules.set_owner_hwnd(nullptr);
+  }
+  direct_modules.unregister_all();
   return status;
 }
 
@@ -145,6 +175,22 @@ int run_window(Options& o) {
 
 int wmain(int argc, wchar_t* argv[]) {
   Options o;
+  std::vector<std::string> utf8_args;
+  std::vector<std::string_view> arg_views;
+  utf8_args.reserve(static_cast<size_t>(argc > 0 ? argc : 0));
+  arg_views.reserve(static_cast<size_t>(argc > 0 ? argc : 0));
+  for (int i = 0; i < argc; ++i) {
+    if (argv[i] != nullptr) {
+      const size_t len = std::wcslen(argv[i]);
+      const auto u8 = nve::host::utf16_to_utf8(
+          std::u16string_view(reinterpret_cast<const char16_t*>(argv[i]), len));
+      utf8_args.push_back(u8.value_or(std::string{}));
+    } else {
+      utf8_args.emplace_back();
+    }
+    arg_views.emplace_back(utf8_args.back());
+  }
+  o.initial_url = nve::linking_cxx::extract_initial_url_from_args(arg_views);
   const nve::host::LaunchExtraFlag extra = [&o](std::string_view flag, const char* value) {
     if (value == nullptr) return 0;
     if (flag == "--screenshot") {

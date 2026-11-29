@@ -472,6 +472,7 @@ void nve_test_gtk_canvas_scroll_and_pair();
 void nve_test_gtk_input_parity();
 void nve_test_gtk_window_manager();
 void nve_test_gtk_reconcile();
+void nve_test_gtk_direct_modules();
 
 int main() {
   gtk_init();
@@ -484,6 +485,7 @@ int main() {
   nve_test_gtk_input_parity();
   nve_test_gtk_window_manager();
   nve_test_gtk_reconcile();
+  nve_test_gtk_direct_modules();
   std::cout << "nve_gtk_shell_test: ok\n";
   return 0;
 }

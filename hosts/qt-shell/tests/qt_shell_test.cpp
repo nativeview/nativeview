@@ -610,6 +610,8 @@ void test_shadow_alignment_and_fast_paths() {
             std::abs(cr.height() * clamped.scale - clamped.image.height()) < 1e-6);
 }
 
+void nve_test_qt_direct_modules();
+
 int main(int argc, char** argv) {
   QApplication qapp(argc, argv);
   test_counter_widgets_measurement_and_events();
@@ -624,6 +626,7 @@ int main(int argc, char** argv) {
   nve_test_qt_a11y_and_media();
   nve_test_qt_canvas_and_pair();
   nve_test_qt_window_manager();
+  nve_test_qt_direct_modules();
   std::cout << "nve_qt_shell_test: ok\n";
   return 0;
 }

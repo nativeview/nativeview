@@ -1,9 +1,11 @@
 // nve-gtk-shell: runs an NVE app (built-in counter demo, a `cdylib`, or a paired `nve dev`
 // server) in a native GTK4 window, persisting the app's state across launches.
+#include "NveGtkDirectModules.hpp"
 #include "NveGtkHost.hpp"
 
 #include <nve/host/demo_counter_app.hpp>
 #include <nve/host/launch_options.hpp>
+#include <nve/linking/linking_validate.hpp>
 
 #if defined(__unix__) || defined(__APPLE__)
 #include <glib-unix.h>
@@ -15,13 +17,21 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <vector>
+
+extern "C" int32_t nve_runtime_register_wire_bridge(
+    NveInterfaceId interface_id, uint64_t schema_hash, NveDirectWireBridgeFn bridge_fn);
 
 namespace {
 
+using nve::gtk::NveGtkDirectModules;
 using nve::gtk::NveGtkHost;
 
 struct LaunchState : nve::host::LaunchOptions {
   GtkApplication* app = nullptr;
+  // Declared BEFORE `host` so `host` (and any active direct-FFI ops leases) tears down first.
+  NveGtkDirectModules direct_modules;
+  bool direct_modules_registered = false;
   std::unique_ptr<NveGtkHost> host;
 };
 
@@ -48,11 +58,28 @@ gboolean on_termination_signal(gpointer data) {
 
 bool attach_builtin(NveGtkHost& host) { return host.attach_interface(&nve::host::demo::CounterApp::get_interface); }
 
+void on_window_scale_notify(GObject* object, GParamSpec*, gpointer data) {
+  auto* s = static_cast<LaunchState*>(data);
+  if (s != nullptr && GTK_IS_WIDGET(object)) {
+    s->direct_modules.system_env().set_scale_factor(
+        static_cast<double>(gtk_widget_get_scale_factor(GTK_WIDGET(object))));
+  }
+}
+
 void on_activate(GtkApplication* app, gpointer data) {
   auto* s = static_cast<LaunchState*>(data);
+  if (!s->direct_modules_registered) {
+    s->direct_modules_registered = s->direct_modules.register_all(
+        nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION), &nve_runtime_register_wire_bridge);
+  }
   GtkWidget* window = gtk_application_window_new(app);
   gtk_window_set_title(GTK_WINDOW(window), "NVE GTK4 Host Shell");
   gtk_window_set_default_size(GTK_WINDOW(window), s->width, s->height);
+  s->direct_modules.set_parent_window(GTK_WINDOW(window));
+  s->direct_modules.system_env().set_scale_factor(
+      static_cast<double>(gtk_widget_get_scale_factor(window)));
+  g_signal_connect(
+      window, "notify::scale-factor", nve::gtk::gtk_detail::to_gcallback(&on_window_scale_notify), s);
   s->host = std::make_unique<NveGtkHost>(nve::gtk::GtkHostConfig{
       .surface_id = 1u,
       .width = static_cast<float>(s->width),
@@ -102,6 +129,12 @@ void on_activate(GtkApplication* app, gpointer data) {
   gtk_window_present(GTK_WINDOW(window));
 }
 
+void on_open(GtkApplication* app, GFile** files, gint n_files, const gchar* /*hint*/, gpointer data) {
+  auto* s = static_cast<LaunchState*>(data);
+  if (s->host == nullptr) on_activate(app, data);
+  s->direct_modules.linking().handle_gapplication_open(files, n_files);
+}
+
 void print_usage(const char* argv0) {
   std::cout << "Usage: " << argv0 << " " << nve::host::kLaunchUsage << "\n" << nve::host::kLaunchEnvUsage << "\n";
 }
@@ -110,6 +143,12 @@ void print_usage(const char* argv0) {
 
 int main(int argc, char* argv[]) {
   LaunchState s;
+  std::vector<std::string_view> arg_views;
+  arg_views.reserve(static_cast<size_t>(argc > 0 ? argc : 0));
+  for (int i = 0; i < argc; ++i) arg_views.emplace_back(argv[i] != nullptr ? argv[i] : "");
+  if (auto init_url = nve::linking_cxx::extract_initial_url_from_args(arg_views); init_url.has_value()) {
+    s.direct_modules.linking().set_initial_url(std::move(init_url));
+  }
   std::string error;
   switch (nve::host::parse_launch_args(argc, argv, s, &error)) {
     case nve::host::LaunchParse::Help: print_usage(argv[0]); return 0;
@@ -121,9 +160,12 @@ int main(int argc, char* argv[]) {
   }
   nve::host::resolve_launch_state(s, "nve-gtk-shell-builtin");
 
-  GtkApplication* app = gtk_application_new("dev.nve.GtkShell", G_APPLICATION_NON_UNIQUE);
+  GtkApplication* app = gtk_application_new(
+      "dev.nve.GtkShell",
+      static_cast<GApplicationFlags>(G_APPLICATION_NON_UNIQUE | G_APPLICATION_HANDLES_OPEN));
   s.app = app;
   g_signal_connect(app, "activate", nve::gtk::gtk_detail::to_gcallback(&on_activate), &s);
+  g_signal_connect(app, "open", nve::gtk::gtk_detail::to_gcallback(&on_open), &s);
 #if defined(__unix__) || defined(__APPLE__)
   const guint sigint_id = g_unix_signal_add(SIGINT, &on_termination_signal, &s);
   const guint sigterm_id = g_unix_signal_add(SIGTERM, &on_termination_signal, &s);
@@ -136,6 +178,8 @@ int main(int argc, char* argv[]) {
 #endif
   persist_state(&s, "shutdown");
   s.host.reset();
+  s.direct_modules.set_parent_window(nullptr);
+  s.direct_modules.unregister_all();
   g_object_unref(app);
   return status;
 }

@@ -1,0 +1,91 @@
+# Shared CMake helper orchestrating the 6 Direct-First Hybrid FFI OS capability module leaves
+# (`clipboard`, `filesystem`, `secure-store`, `linking`, `system-env`, `haptics`) for desktop
+# native hosts (`gtk-shell`, `qt-shell`, `windows-shell`).
+#
+# Boundary invariant ([INV:module-and-host-boundaries]):
+#   - Included ONLY by host shells (`hosts/*`), NEVER by `packages/core/*`.
+#   - Every OS capability implementation lives in `packages/modules/<cap>/cxx/{gtk,qt,windows}/`.
+#   - Targets are named `nve::<snake>_{cxx,gtk,qt,win}` (distinct from Apple/Android leaves).
+#
+# Usage (after `NveHostStack.cmake` and toolkit `find_package` / `pkg_check_modules`):
+#   include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveOsModules.cmake")
+#   nve_link_gtk_os_modules(my_gtk_host_lib)       # links nve::*_gtk + applies nve_host_sanitize
+#   nve_link_qt_os_modules(my_qt_host_lib)         # links nve::*_qt  + applies nve_host_sanitize
+#   nve_link_windows_os_modules(my_win_host_lib)   # links nve::*_win + applies nve_host_sanitize
+
+include_guard(GLOBAL)
+
+get_filename_component(_nve_os_modules_root "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+
+# Adds all 6 OS module `cxx/` subdirectories (idempotent).
+function(nve_add_os_module_specs)
+  set(_caps clipboard filesystem secure-store linking system-env haptics)
+  set(_snakes clipboard filesystem secure_store linking system_env haptics)
+  list(LENGTH _caps _count)
+  math(EXPR _last "${_count} - 1")
+  foreach(_i RANGE 0 ${_last})
+    list(GET _caps ${_i} _cap)
+    list(GET _snakes ${_i} _snake)
+    if(NOT TARGET nve_${_snake}_cxx)
+      add_subdirectory(
+        "${_nve_os_modules_root}/packages/modules/${_cap}/cxx"
+        "${CMAKE_BINARY_DIR}/nve_os_modules/${_cap}"
+      )
+    endif()
+  endforeach()
+endfunction()
+
+function(_nve_link_os_module_leaves target suffix)
+  nve_add_os_module_specs()
+  set(_snakes clipboard filesystem secure_store linking system_env haptics)
+  set(_leaf_targets)
+  foreach(_snake IN LISTS _snakes)
+    set(_raw "nve_${_snake}_${suffix}")
+    set(_alias "nve::${_snake}_${suffix}")
+    if(NOT TARGET ${_alias})
+      message(FATAL_ERROR
+        "NveOsModules.cmake: expected target '${_alias}' was not created. "
+        "Ensure the platform toolkit package (GTK4 / Qt6::Widgets) is found before calling nve_link_${suffix}_os_modules()."
+      )
+    endif()
+    target_link_libraries(${target} PUBLIC ${_alias})
+    list(APPEND _leaf_targets ${_raw})
+  endforeach()
+  if(COMMAND nve_host_sanitize)
+    nve_host_sanitize(${_leaf_targets})
+  endif()
+endfunction()
+
+function(nve_link_gtk_os_modules target)
+  _nve_link_os_module_leaves(${target} gtk)
+endfunction()
+
+function(nve_link_qt_os_modules target)
+  if(APPLE)
+    enable_language(OBJCXX)
+  endif()
+  _nve_link_os_module_leaves(${target} qt)
+endfunction()
+
+function(nve_link_windows_os_modules target)
+  _nve_link_os_module_leaves(${target} win)
+endfunction()
+
+# Builds a real `cdylib` app implementing `NVE_IFACE_SURFACE` + `NVE_IFACE_DIRECT_HOST` and
+# defines `NVE_TEST_DIRECT_OS_APP_MODULE` on `test_target` for end-to-end host tests.
+function(nve_use_direct_os_app_fixture test_target prefix)
+  nve_add_os_module_specs()
+  set(_fx "${prefix}_direct_os_app")
+  if(NOT TARGET ${_fx})
+    add_library(${_fx} SHARED "${_nve_os_modules_root}/cxx/tests/direct_os_app_fixture.cpp")
+    target_compile_definitions(${_fx} PRIVATE NVE_BUILDING_LIBRARY=1)
+    target_link_libraries(${_fx} PRIVATE
+      nve::clipboard_cxx nve::filesystem_cxx nve::secure_store_cxx
+      nve::linking_cxx nve::system_env_cxx nve::haptics_cxx)
+    set_target_properties(${_fx} PROPERTIES
+      CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
+      CXX_VISIBILITY_PRESET hidden)
+  endif()
+  target_compile_definitions(${test_target} PRIVATE NVE_TEST_DIRECT_OS_APP_MODULE="$<TARGET_FILE:${_fx}>")
+  add_dependencies(${test_target} ${_fx})
+endfunction()

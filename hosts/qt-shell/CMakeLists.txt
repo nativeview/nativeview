@@ -3,6 +3,11 @@ project(nve_qt_shell LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(APPLE)
+  enable_language(OBJCXX)
+  set(CMAKE_OBJCXX_STANDARD 20)
+  set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
+endif()
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
@@ -20,6 +25,7 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets OPTIONAL_COMPONENTS Quick Qml)
 
 # `nve::host_cxx` + `nve::runtime` (libnve_runtime) + `nve::canvas_cxx` + app-module fixtures.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveHostStack.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveOsModules.cmake")
 
 if(MSVC)
   set(_nve_qt_warnings /Zc:__cplusplus /utf-8 /W4 /WX /DNOMINMAX /DWIN32_LEAN_AND_MEAN)
@@ -44,6 +50,7 @@ add_library(nve_qt_shell_lib STATIC
 target_include_directories(nve_qt_shell_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(nve_qt_shell_lib PRIVATE ${_nve_qt_warnings})
 target_link_libraries(nve_qt_shell_lib PUBLIC nve::host_cxx nve::runtime nve::canvas_cxx Qt6::Widgets)
+nve_link_qt_os_modules(nve_qt_shell_lib)
 
 add_executable(nve_qt_shell main.cpp)
 target_compile_options(nve_qt_shell PRIVATE ${_nve_qt_warnings})
@@ -59,9 +66,11 @@ add_executable(nve_qt_shell_test
   tests/qt_shell_a11y_media_test.cpp
   tests/qt_shell_canvas_pair_test.cpp
   tests/qt_window_manager_test.cpp
+  tests/qt_direct_modules_test.cpp
 )
 target_compile_options(nve_qt_shell_test PRIVATE ${_nve_qt_warnings})
 nve_use_app_module_fixtures(nve_qt_shell_test nve_qt_fixture)
+nve_use_direct_os_app_fixture(nve_qt_shell_test nve_qt_fixture)
 target_link_libraries(nve_qt_shell_test PRIVATE nve_qt_shell_lib nve::host_test_support)
 add_test(NAME qt_shell_test COMMAND nve_qt_shell_test)
 set_tests_properties(qt_shell_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

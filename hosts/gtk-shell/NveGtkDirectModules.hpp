@@ -1,0 +1,80 @@
+// Thin Direct-First Hybrid FFI OS module lifecycle wiring for `hosts/gtk-shell`.
+// Zero platform capability logic lives here; every implementation lives in `packages/modules/*/cxx/gtk/`.
+#pragma once
+
+#include <gtk/NveClipboardGtk.hpp>
+#include <gtk/NveFilesystemGtk.hpp>
+#include <gtk/NveHapticsGtk.hpp>
+#include <gtk/NveLinkingGtk.hpp>
+#include <gtk/NveSecureStoreGtk.hpp>
+#include <gtk/NveSystemEnvGtk.hpp>
+#include <nve/generated/nve_runtime_abi.generated.h>
+
+namespace nve::gtk {
+
+/// Owns the 6 GTK4 Direct-FFI OS module hosts and their RAII `DirectHostRegistry` registrations.
+/// Must outlive every `NveGtkHost` / `HostSession` whose attached app may hold ops leases.
+class NveGtkDirectModules final {
+ public:
+  NveGtkDirectModules() = default;
+  ~NveGtkDirectModules() noexcept { unregister_all(); }
+
+  NveGtkDirectModules(const NveGtkDirectModules&) = delete;
+  NveGtkDirectModules& operator=(const NveGtkDirectModules&) = delete;
+
+  bool register_all(const NveRuntimeApi* api, NveDirectRegisterWireBridgeFn wire_reg = nullptr) {
+    if (api == nullptr || api->register_host_ops == nullptr) return false;
+    const NveDirectEventSink sink{nullptr, api->direct_event_emit};
+    linking_.set_event_sink(sink);
+    system_env_.start_watching(sink);
+    const bool ok =
+        clipboard_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0 &&
+        filesystem_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0 &&
+        secure_store_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0 &&
+        linking_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0 &&
+        system_env_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0 &&
+        haptics_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0;
+    if (!ok) unregister_all();
+    return ok;
+  }
+
+  void unregister_all() noexcept {
+    system_env_.stop_watching();
+    linking_.set_event_sink(NveDirectEventSink{nullptr, nullptr});
+    haptics_reg_.unregister();
+    system_env_reg_.unregister();
+    linking_reg_.unregister();
+    secure_store_reg_.unregister();
+    filesystem_reg_.unregister();
+    clipboard_reg_.unregister();
+  }
+
+  void set_parent_window(GtkWindow* window) noexcept {
+    filesystem_.set_parent_window(window);
+    linking_.set_parent_window(window);
+  }
+
+  [[nodiscard]] clipboard_gtk::GtkClipboardHost& clipboard() noexcept { return clipboard_; }
+  [[nodiscard]] filesystem_gtk::GtkFilesystemHost& filesystem() noexcept { return filesystem_; }
+  [[nodiscard]] secure_store_gtk::GtkSecureStoreHost& secure_store() noexcept { return secure_store_; }
+  [[nodiscard]] linking_gtk::GtkLinkingHost& linking() noexcept { return linking_; }
+  [[nodiscard]] system_env_gtk::GtkSystemEnvHost& system_env() noexcept { return system_env_; }
+  [[nodiscard]] haptics_gtk::GtkHapticsHost& haptics() noexcept { return haptics_; }
+
+ private:
+  clipboard_gtk::GtkClipboardHost clipboard_;
+  filesystem_gtk::GtkFilesystemHost filesystem_;
+  secure_store_gtk::GtkSecureStoreHost secure_store_;
+  linking_gtk::GtkLinkingHost linking_;
+  system_env_gtk::GtkSystemEnvHost system_env_;
+  haptics_gtk::GtkHapticsHost haptics_;
+
+  hybrid::ClipboardHostRegistration clipboard_reg_{clipboard_};
+  hybrid::FilesystemHostRegistration filesystem_reg_{filesystem_};
+  hybrid::SecureStoreHostRegistration secure_store_reg_{secure_store_};
+  hybrid::LinkingHostRegistration linking_reg_{linking_};
+  hybrid::SystemEnvHostRegistration system_env_reg_{system_env_};
+  hybrid::HapticsHostRegistration haptics_reg_{haptics_};
+};
+
+}  // namespace nve::gtk

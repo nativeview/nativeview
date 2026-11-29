@@ -12,6 +12,7 @@ set(NVE_RNW_LIBS "" CACHE STRING "Libraries to link when NVE_WITH_RNW_FABRIC=ON"
 
 # `nve::host_cxx` + `nve::runtime` (libnve_runtime) + `nve::canvas_cxx` + app-module fixtures.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveHostStack.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveOsModules.cmake")
 
 if(MSVC)
   set(_nve_win_warnings /W4 /Zc:__cplusplus /utf-8 /permissive-)
@@ -134,6 +135,7 @@ endif()
 target_include_directories(nve_windows_shell_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(nve_windows_shell_lib PRIVATE ${_nve_win_warnings})
 target_link_libraries(nve_windows_shell_lib PUBLIC nve::host_cxx nve::runtime nve::canvas_cxx)
+nve_link_windows_os_modules(nve_windows_shell_lib)
 
 # react-native-windows Fabric component: an optional layer ON TOP of the host (the host never
 # depends on it).
@@ -177,6 +179,7 @@ add_executable(nve_windows_shell_test
   tests/windows_shell_media_test.cpp
   tests/windows_shell_canvas_scroll_test.cpp
   tests/windows_shell_parity_test.cpp
+  tests/windows_direct_modules_test.cpp
 )
 if(WIN32)
   target_sources(nve_windows_shell_test PRIVATE tests/windows_shell_d2d_test.cpp)
@@ -189,6 +192,7 @@ if(WIN32)
 endif()
 target_compile_options(nve_windows_shell_test PRIVATE ${_nve_win_warnings})
 nve_use_app_module_fixtures(nve_windows_shell_test nve_win_fixture)
+nve_use_direct_os_app_fixture(nve_windows_shell_test nve_win_fixture)
 target_link_libraries(nve_windows_shell_test PRIVATE nve_windows_shell_lib nve::host_test_support)
 if(NOT NVE_RUNTIME_NO_DEFAULT_FEATURES)  # the runtime pairs (`wire` feature): live loopback test
   target_compile_definitions(nve_windows_shell_test PRIVATE NVE_RUNTIME_TEST_HAS_WIRE=1)

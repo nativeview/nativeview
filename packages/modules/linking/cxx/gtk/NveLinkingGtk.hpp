@@ -1,0 +1,48 @@
+// GTK4 Direct-FFI Linking host leaf (`GtkUriLauncher` + `g_app_info_get_default_for_uri_scheme` + `GApplication::open`).
+#pragma once
+
+#include <gtk/gtk.h>
+#include <nve/linking/LinkingHybridSpec.generated.hpp>
+
+#include <mutex>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace nve::linking_gtk {
+
+/// GTK4 `HybridLinkingHost` backed by `GtkUriLauncher`, GLib `GAppInfo` URI scheme lookup,
+/// and `GApplication::open` -> `LinkingHostRegistration::pushUrlReceived`.
+class GtkLinkingHost final : public nve::hybrid::HybridLinkingHost {
+ public:
+  explicit GtkLinkingHost(GtkWindow* parent = nullptr);
+  ~GtkLinkingHost() override;
+
+  GtkLinkingHost(const GtkLinkingHost&) = delete;
+  GtkLinkingHost& operator=(const GtkLinkingHost&) = delete;
+
+  void set_parent_window(GtkWindow* parent) noexcept;
+  void set_event_sink(NveDirectEventSink sink, NveSurfaceToken target = NveSurfaceToken{0u, 0u}) noexcept;
+  void set_initial_url(std::optional<std::string> url);
+
+  /// Handles `GApplication::open` files, forwarding each valid URI via `url_received`.
+  void handle_gapplication_open(GFile** files, gint n_files);
+
+  /// Validates and pushes an incoming deep-link URL to subscribed surfaces.
+  int32_t deliver_incoming_url(std::string_view url);
+
+  void openUrl(NveSurfaceToken surface, std::string_view url) override;
+  bool canOpenUrl(NveSurfaceToken surface, std::string_view url) override;
+  std::optional<std::string> initialUrl(NveSurfaceToken surface) override;
+
+ private:
+  [[nodiscard]] GtkWindow* ref_parent_window() noexcept;
+
+  GWeakRef parent_ref_{};
+  mutable std::mutex mu_;
+  std::optional<std::string> initial_url_;
+  NveDirectEventSink event_sink_{nullptr, nullptr};
+  NveSurfaceToken event_target_{0u, 0u};
+};
+
+}  // namespace nve::linking_gtk

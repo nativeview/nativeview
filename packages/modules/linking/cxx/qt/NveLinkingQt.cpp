@@ -1,0 +1,161 @@
+#include "NveLinkingQt.hpp"
+
+#include <nve/linking/linking_validate.hpp>
+
+#include <QByteArray>
+#include <QCoreApplication>
+#include <QDesktopServices>
+#include <QEvent>
+#include <QFileOpenEvent>
+#include <QObject>
+#include <QString>
+#include <QUrl>
+
+#if defined(__APPLE__)
+namespace nve::linking_qt::detail {
+bool macos_can_open_url(std::string_view url) noexcept;
+}
+#elif defined(_WIN32)
+#include <nve/host/utf16.hpp>
+#include <windows.h>
+#include <shlwapi.h>
+#elif defined(NVE_LINKING_QT_HAS_GIO)
+#include <gio/gio.h>
+#endif
+
+namespace nve::linking_qt {
+
+class QtLinkingHost::FileOpenFilter final : public QObject {
+ public:
+  explicit FileOpenFilter(QtLinkingHost& owner) : owner_(owner) {}
+
+ protected:
+  bool eventFilter(QObject* watched, QEvent* event) override {
+    if (event != nullptr && event->type() == QEvent::FileOpen) {
+      const auto* open_ev = static_cast<const QFileOpenEvent*>(event);
+      const QUrl url = open_ev->url();
+      const QString str = url.isValid() ? url.toString() : open_ev->file();
+      if (!str.isEmpty()) {
+        const QByteArray utf8 = str.toUtf8();
+        try {
+          (void)owner_.deliver_incoming_url(
+              std::string_view(utf8.constData(), static_cast<size_t>(utf8.size())));
+        } catch (...) {
+        }
+      }
+      return true;
+    }
+    return QObject::eventFilter(watched, event);
+  }
+
+ private:
+  QtLinkingHost& owner_;
+};
+
+QtLinkingHost::QtLinkingHost() = default;
+
+QtLinkingHost::~QtLinkingHost() { remove_app_event_filter(); }
+
+void QtLinkingHost::set_event_sink(NveDirectEventSink sink, NveSurfaceToken target) noexcept {
+  std::lock_guard<std::mutex> lock(mu_);
+  event_sink_ = sink;
+  event_target_ = nve::host::canonicalize_surface_token(target);
+}
+
+void QtLinkingHost::set_initial_url(std::optional<std::string> url) {
+  std::lock_guard<std::mutex> lock(mu_);
+  if (url.has_value()) {
+    const std::string_view valid = nve::linking_cxx::validate_linking_url(*url);
+    initial_url_ = std::string(valid);
+  } else {
+    initial_url_.reset();
+  }
+}
+
+void QtLinkingHost::install_app_event_filter() {
+  QCoreApplication* app = QCoreApplication::instance();
+  if (app == nullptr) return;
+  if (filter_ == nullptr) {
+    filter_ = std::make_unique<FileOpenFilter>(*this);
+    app->installEventFilter(filter_.get());
+  }
+}
+
+void QtLinkingHost::remove_app_event_filter() noexcept {
+  if (filter_ != nullptr) {
+    if (QCoreApplication* app = QCoreApplication::instance(); app != nullptr) {
+      app->removeEventFilter(filter_.get());
+    }
+    filter_.reset();
+  }
+}
+
+int32_t QtLinkingHost::deliver_incoming_url(std::string_view url) {
+  const std::string_view valid = nve::linking_cxx::validate_linking_url(url);
+  NveDirectEventSink sink{nullptr, nullptr};
+  NveSurfaceToken target{0u, 0u};
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (!initial_url_.has_value()) {
+      initial_url_ = std::string(valid);
+    }
+    sink = event_sink_;
+    target = event_target_;
+  }
+  return nve::hybrid::LinkingHostRegistration::pushUrlReceived(sink, target, valid);
+}
+
+void QtLinkingHost::openUrl(NveSurfaceToken /*surface*/, std::string_view url) {
+  const std::string_view valid = nve::linking_cxx::validate_linking_url(url);
+#if defined(_WIN32)
+  if (!nve::linking_cxx::is_win32_safe_open_url(valid)) {
+    throw nve::host::DirectError(NVE_MOD_PERMISSION_DENIED, "URL scheme blocked by Windows linking policy");
+  }
+#endif
+  const QUrl qurl(QString::fromUtf8(valid.data(), static_cast<qsizetype>(valid.size())), QUrl::TolerantMode);
+  if (!qurl.isValid()) {
+    throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "QUrl failed to parse URL");
+  }
+  if (!QDesktopServices::openUrl(qurl)) {
+    throw nve::host::DirectError(NVE_MOD_IO_ERROR, "QDesktopServices::openUrl returned false");
+  }
+}
+
+bool QtLinkingHost::canOpenUrl(NveSurfaceToken /*surface*/, std::string_view url) {
+  const std::string_view valid = nve::linking_cxx::validate_linking_url(url);
+  const QUrl qurl(QString::fromUtf8(valid.data(), static_cast<qsizetype>(valid.size())), QUrl::TolerantMode);
+  if (!qurl.isValid()) return false;
+#if defined(__APPLE__)
+  return detail::macos_can_open_url(valid);
+#elif defined(_WIN32)
+  if (!nve::linking_cxx::is_win32_safe_open_url(valid)) return false;
+  const std::string_view scheme = nve::linking_cxx::extract_url_scheme(valid);
+  const auto wide_opt = nve::host::utf8_to_utf16(scheme);
+  if (!wide_opt.has_value()) return false;
+  std::wstring wscheme(wide_opt->begin(), wide_opt->end());
+  DWORD cch = 0u;
+  const HRESULT hr = ::AssocQueryStringW(
+      ASSOCF_INIT_IGNOREUNKNOWN | ASSOCF_NOFIXUPS, ASSOCSTR_COMMAND, wscheme.c_str(), L"open",
+      nullptr, &cch);
+  return (hr == S_OK || hr == S_FALSE) && cch > 1u;
+#elif defined(NVE_LINKING_QT_HAS_GIO)
+  const std::string scheme(nve::linking_cxx::extract_url_scheme(valid));
+  GAppInfo* app = g_app_info_get_default_for_uri_scheme(scheme.c_str());
+  if (app != nullptr) {
+    g_object_unref(app);
+    return true;
+  }
+  return false;
+#else
+  const std::string_view scheme = nve::linking_cxx::extract_url_scheme(valid);
+  return nve::host::ascii_iequals(scheme, "http") || nve::host::ascii_iequals(scheme, "https") ||
+         nve::host::ascii_iequals(scheme, "mailto");
+#endif
+}
+
+std::optional<std::string> QtLinkingHost::initialUrl(NveSurfaceToken /*surface*/) {
+  std::lock_guard<std::mutex> lock(mu_);
+  return initial_url_;
+}
+
+}  // namespace nve::linking_qt

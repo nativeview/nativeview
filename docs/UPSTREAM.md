@@ -75,6 +75,9 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 - **`gtk_fixed_get_child_position` returns the last *allocated* offset, not the put/move position**
   - **Observed**: In GTK 4.24.2 (unchanged on main), `gtk_fixed_get_child_position` uses `gtk_widget_compute_point`, i.e. the child's allocation: it returns `(0, 0)` until the first size-allocate (e.g. headless CTest fixtures) and the old position after `gtk_fixed_move` until the next allocation. Mapping/rooting is irrelevant. The docs promise the put/move translation. Reported: GNOME/gtk#8579 (repro: `docs/research/upstream-repros/gtk-fixed-child-position-unmapped`).
   - **Mitigation**: Read child translation from `gtk_fixed_get_child_transform` + `gsk_transform_to_translate` (see `hosts/gtk-shell/tests/gtk_shell_test.cpp`).
+- **macOS GDK backend crashes on `gdk_clipboard_set_content(cb, NULL)`**
+  - **Observed**: On macOS (`gtk4 4.24.2`), calling the documented `gdk_clipboard_set_content(cb, NULL)` clear API emits `Gdk-CRITICAL` assertions (`GDK_IS_CONTENT_PROVIDER (provider)`) inside `_gdk_macos_clipboard_claim` and dereferences a `NULL` formats pointer inside `-[GdkMacosPasteboardItemDataProvider types]` (`SEGV` under ASan).
+  - **Mitigation**: On `#if defined(__APPLE__)`, `packages/modules/clipboard/cxx/gtk/NveClipboardGtk.cpp` (`GtkClipboardHost::clear`) sets an empty union provider (`gdk_content_provider_new_union(nullptr, 0)`) instead of `nullptr`, exposing zero formats/types so `hasText()` returns `false`, `readText()` returns `nullopt`, and `readTextAsync()` resolves to `(OK, nullopt)` cleanly without crashing GDK-macOS; Linux/Wayland/X11 continues calling `gdk_clipboard_set_content(cb, nullptr)`.
 
 ### Qt 6 (`qtbase` / `qtdeclarative 6.12`, Homebrew split kegs)
 
@@ -90,6 +93,9 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 - **Split Homebrew kegs: `find_package(Qt6 COMPONENTS Quick)` fails with only `CMAKE_PREFIX_PATH`**
   - **Observed**: Qt6 resolves components next to `Qt6Config.cmake` (qtbase) only; `Qt6Quick` lives in the `qtdeclarative` keg.
   - **Mitigation**: `hosts/qt-shell/CMakeLists.txt` also appends the kegs to `QT_ADDITIONAL_PACKAGES_PREFIX_PATH`.
+- **`QT_QPA_PLATFORM=offscreen`: `QStyleHints::setColorScheme` is a no-op**
+  - **Observed**: Under the `offscreen` QPA plugin (`Qt 6.12`), `QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Dark)` leaves `colorScheme()` at `Qt::ColorScheme::Unknown` and does not emit `colorSchemeChanged`.
+  - **Mitigation**: `QtSystemEnvHost` observes both `QStyleHints::colorSchemeChanged` (for real desktop QPA plugins) and `QEvent::ApplicationPaletteChange` (`QPalette::Accent`), and `hosts/qt-shell/tests/qt_direct_modules_test.cpp` tests live `QGuiApplication::setPalette` + `QStyleHints::setColorScheme` when supported by the active QPA.
 
 ### Eclipse OpenJ9 (`openj9 0.59.0` / OpenJDK 25.0.3) + Android SDK `d8` (`build-tools 36.0.0`)
 

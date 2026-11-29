@@ -148,6 +148,12 @@ class NveWinHostWindow {
   /// `WM_CLOSE`: return `false` to veto.
   void set_on_close_request(std::function<bool(uint32_t)> callback) { on_close_request_ = std::move(callback); }
   void set_on_destroy(std::function<void(uint32_t)> callback) { on_destroy_ = std::move(callback); }
+  /// `WM_SETTINGCHANGE`: UTF-8 setting name (or empty on broadcast).
+  void set_on_setting_change(std::function<void(std::string_view)> callback) {
+    on_setting_change_ = std::move(callback);
+  }
+  /// `WM_DPICHANGED`: new per-monitor DPI.
+  void set_on_dpi_changed(std::function<void(uint32_t)> callback) { on_dpi_changed_ = std::move(callback); }
 
   [[nodiscard]] uint32_t surface_id() const noexcept { return options_.surface_id; }
   [[nodiscard]] HWND hwnd() const noexcept { return hwnd_; }
@@ -211,6 +217,8 @@ class NveWinHostWindow {
   bool input_sync_posted_ = false;
   std::function<bool(uint32_t)> on_close_request_;
   std::function<void(uint32_t)> on_destroy_;
+  std::function<void(std::string_view)> on_setting_change_;
+  std::function<void(uint32_t)> on_dpi_changed_;
 };
 
 }  // namespace nve::win

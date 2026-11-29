@@ -1,6 +1,7 @@
 // nve-qt-shell: runs an NVE app (built-in counter demo, a `cdylib`, or a paired `nve dev` server)
 // in a native Qt 6 window (`QWidget` host, or `--quick` for the Qt Quick scene-graph host),
 // persisting the app's state across launches (window close, SIGINT / SIGTERM, shutdown).
+#include "NveQtDirectModules.hpp"
 #include "NveQtWidget.hpp"
 
 #ifdef NVE_QT_HAS_QUICK
@@ -12,6 +13,7 @@
 
 #include <nve/host/demo_counter_app.hpp>
 #include <nve/host/launch_options.hpp>
+#include <nve/linking/linking_validate.hpp>
 
 #include <QApplication>
 #include <QEvent>
@@ -28,6 +30,10 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <vector>
+
+extern "C" int32_t nve_runtime_register_wire_bridge(
+    NveInterfaceId interface_id, uint64_t schema_hash, NveDirectWireBridgeFn bridge_fn);
 
 namespace {
 
@@ -149,16 +155,19 @@ int run(QApplication& qapp, QtHost& host, QObject& window, LaunchOptions& o) {
   return status;
 }
 
-int run_widgets(QApplication& qapp, LaunchOptions& o) {
+int run_widgets(QApplication& qapp, LaunchOptions& o, nve::qt::NveQtDirectModules& direct_modules) {
   const QString base = QStringLiteral("NVE Qt 6 Host Shell");
   nve::qt::NveQtWidget window(
       nve::qt::QtHostConfig{.width = static_cast<float>(o.width), .height = static_cast<float>(o.height)});
+  direct_modules.set_parent_widget(&window);
   window.setWindowTitle(base);
   start_app(window.host(), o, [&](const std::string& suffix) {
     window.setWindowTitle(base + QStringLiteral(" (") + QString::fromStdString(suffix) + QStringLiteral(")"));
   });
   window.show();
-  return run(qapp, window.host(), window, o);
+  const int status = run(qapp, window.host(), window, o);
+  direct_modules.set_parent_widget(nullptr);
+  return status;
 }
 
 #ifdef NVE_QT_HAS_QUICK
@@ -213,13 +222,28 @@ int main(int argc, char* argv[]) {
   }
   nve::host::resolve_launch_state(o, "nve-qt-shell-builtin");
 
+  // Registered before creating any QtHost window so all HostSession leases release before teardown.
+  nve::qt::NveQtDirectModules direct_modules;
+  std::vector<std::string_view> arg_views;
+  arg_views.reserve(static_cast<size_t>(argc > 0 ? argc : 0));
+  for (int i = 0; i < argc; ++i) arg_views.emplace_back(argv[i] != nullptr ? argv[i] : "");
+  if (auto init_url = nve::linking_cxx::extract_initial_url_from_args(arg_views); init_url.has_value()) {
+    direct_modules.linking().set_initial_url(std::move(init_url));
+  }
+  (void)direct_modules.register_all(
+      nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION), &nve_runtime_register_wire_bridge);
+
+  int status = 0;
   if (o.quick) {
 #ifdef NVE_QT_HAS_QUICK
-    return run_quick(qapp, o);
+    status = run_quick(qapp, o);
 #else
     std::cerr << "[nve-qt-shell] --quick needs a build with Qt6::Quick\n";
-    return 1;
+    status = 1;
 #endif
+  } else {
+    status = run_widgets(qapp, o, direct_modules);
   }
-  return run_widgets(qapp, o);
+  direct_modules.unregister_all();
+  return status;
 }

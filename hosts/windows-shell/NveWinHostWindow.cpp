@@ -4,6 +4,7 @@
 
 #include <nve_a11y_win.h>
 #include <nve/host/urls.hpp>
+#include <nve/host/utf16.hpp>
 
 #include <ole2.h>
 #include <shellapi.h>
@@ -667,6 +668,23 @@ LRESULT NveWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPA
       ::SetWindowPos(hwnd_, nullptr, suggested->left, suggested->top, suggested->right - suggested->left,
                      suggested->bottom - suggested->top, SWP_NOZORDER | SWP_NOACTIVATE);
       sync_surface_size();  // (WM_SIZE may not fire when the pixel size is unchanged)
+      if (on_dpi_changed_) on_dpi_changed_(static_cast<uint32_t>(HIWORD(wparam)));
+      return 0;
+    }
+    case WM_SETTINGCHANGE: {
+      if (on_setting_change_) {
+        std::string param_utf8;
+        if (lparam != 0) {
+          const auto* raw = reinterpret_cast<LPCWSTR>(lparam);
+          const size_t len = std::wcslen(raw);
+          if (const auto u8 = host::utf16_to_utf8(
+                  std::u16string_view(reinterpret_cast<const char16_t*>(raw), len));
+              u8.has_value()) {
+            param_utf8 = *u8;
+          }
+        }
+        on_setting_change_(param_utf8);
+      }
       return 0;
     }
     case WM_APP_WAKE: (void)host_->pump(); return 0;
