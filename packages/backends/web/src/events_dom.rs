@@ -23,7 +23,6 @@ use crate::input_attrs::{
 };
 use crate::key_events::KeyInterceptors;
 use crate::pointer_dom::ActivePointerCapture;
-use crate::table_system::ClickInterceptors;
 use crate::RenderCallback;
 
 /// Shared event-queue handles a live DOM listener pushes into.
@@ -57,14 +56,13 @@ impl EventSinks {
 /// Owns lazy refcounted delegated DOM event listeners on the single mount root (`wasm32`).
 ///
 /// Each DOM event category attaches strictly on `0 -> 1` active subscribers (or registered
-/// click / key interceptors) and detaches on `1 -> 0` via [`Self::sync_listeners`].
+/// key interceptors) and detaches on `1 -> 0` via [`Self::sync_listeners`].
 pub(crate) struct RootEventDelegator {
     root: web_sys::Element,
     sinks: EventSinks,
     input_sync: Rc<RefCell<InputSyncTracker>>,
     ime: Rc<ImeCompositionGuard>,
     key_interceptors: Rc<RefCell<KeyInterceptors>>,
-    click_interceptors: Rc<RefCell<ClickInterceptors>>,
     programmatic_scroll_guard: Rc<RefCell<nve_abi::hash::HashMap<NodeId, (i32, i32)>>>,
     active_capture: Rc<RefCell<Option<ActivePointerCapture>>>,
     entered_chain: Rc<RefCell<Vec<NodeId>>>,
@@ -113,7 +111,6 @@ impl RootEventDelegator {
             input_sync: Rc::clone(&backend.input_sync),
             ime: Rc::clone(&backend.ime_guard),
             key_interceptors: Rc::clone(&backend.key_interceptors),
-            click_interceptors: Rc::clone(&backend.click_interceptors),
             programmatic_scroll_guard: Rc::clone(&backend.programmatic_scroll_guard),
             active_capture: Rc::new(RefCell::new(None)),
             entered_chain: Rc::new(RefCell::new(Vec::new())),
@@ -181,8 +178,7 @@ impl RootEventDelegator {
     ) {
         // A running interceptor holds the borrow: it is registered, so keep listening.
         let has_hooks = |hooks: Result<bool, _>| hooks.map_or(true, |empty| !empty);
-        let want_click = st.tracker.has_active_of::<Interaction>(InteractionEvent::Press)
-            || has_hooks(self.click_interceptors.try_borrow().map(|h| h.is_empty()));
+        let want_click = st.tracker.has_active_of::<Interaction>(InteractionEvent::Press);
         let want_input = st.input_count > 0 || st.tracker.active_mask(TextInput::slot()) != 0;
         let want_focusin = st.tracker.has_active_of::<Interaction>(InteractionEvent::Focus);
         let want_focusout =
@@ -297,7 +293,6 @@ impl RootEventDelegator {
         DomListenerGuard::attach(self.root.clone().into(), name, capture, cb)
     }
 
-    /// Click -> plugin click hooks (e.g. `<dialog closedby>` backdrop fallback), else `Press`.
     /// A primary press inside an `Interaction::keep_focus_on_press` node keeps focus where it is:
     /// `mousedown` `preventDefault` is the only way to stop the browser's press-focus
     /// (`pointerdown` cannot), mirroring `nve_engine::press_focus_target` on native hosts.
@@ -316,12 +311,8 @@ impl RootEventDelegator {
     fn attach_click(&self) -> DomListenerGuard {
         let r = self.root.clone();
         let sinks = self.sinks.clone();
-        let hooks = Rc::clone(&self.click_interceptors);
         self.on_root("click", false, move |ev| {
             let Some(me) = ev.dyn_ref::<web_sys::MouseEvent>() else { return };
-            if ClickInterceptors::try_consume(&hooks, me) {
-                return;
-            }
             let Some(el) = target_to_element(ev.target()) else { return };
             let chain = collect_ancestors(&el, &r);
             let Some((id, press_el)) =

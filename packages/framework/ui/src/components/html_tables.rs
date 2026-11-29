@@ -125,6 +125,20 @@ impl OverlaySpec {
         }
     }
 
+    /// The HTML `<dialog closedby>` these flags mean (the only producer, so the browser's native
+    /// dialog can never disagree with the runtime): `any` when it light-dismisses and closes on a
+    /// close request, `closerequest` when it only closes on a close request, `none` when a close
+    /// request never closes it (it still owns the request, so nothing beneath closes). `none` +
+    /// light dismiss (backdrop but not Escape) gets its backdrop press from the Web overlay
+    /// runtime's emulation (`data-nve-light-dismiss`), as a non-escapable popover does.
+    pub(crate) fn html_closed_by(&self) -> ClosedBy {
+        match (self.options.closes_on_escape(), self.options.light_dismiss_on(self.layer)) {
+            (true, true) => ClosedBy::Any,
+            (true, false) => ClosedBy::CloseRequest,
+            (false, _) => ClosedBy::None,
+        }
+    }
+
     fn apply(&self, tx: &mut nve_store::Transaction<'_>, node: nve_store::NodeId) {
         tx.edit::<Overlay>(node)
             .layer(self.layer)
@@ -210,21 +224,14 @@ pub(crate) fn html_summary_table() -> TableAttr {
 
 pub(crate) fn html_dialog_table(
     open: bool,
-    closed_by: String,
     overlay: OverlaySpec,
     data_pairs: Vec<(String, String)>,
 ) -> TableAttr {
     table_attr_fn(move |tx, node| {
-        let cb = match closed_by.trim() {
-            "any" => Some(ClosedBy::Any),
-            "closerequest" => Some(ClosedBy::CloseRequest),
-            "none" => Some(ClosedBy::None),
-            _ => None,
-        };
         tx.edit::<HtmlSemantics>(node)
             .element(Some(SemanticElement::Dialog))
             .open(open)
-            .closed_by(cb);
+            .closed_by(Some(overlay.html_closed_by()));
         overlay.apply(tx, node);
         if !data_pairs.is_empty() {
             tx.edit::<HtmlDataAttrs>(node)

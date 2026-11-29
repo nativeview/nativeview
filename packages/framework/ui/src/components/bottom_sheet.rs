@@ -158,10 +158,8 @@ pub fn BottomSheet(
         .width_pct(100.0)
         .overflow_mode(Overflow::Scroll);
 
-    let closedby = if dismissible { "any" } else { "none" };
     let sheet_table = super::html_tables::html_dialog_table(
         open,
-        closedby.to_owned(),
         OverlaySpec::modal(open, dismissible, dismissible, theme.scrim),
         vec![("detent-fraction".to_owned(), format!("{frac:.2}"))],
     );

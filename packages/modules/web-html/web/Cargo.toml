@@ -13,7 +13,7 @@ nve-web-html = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true }
-web-sys = { workspace = true, features = ["DomRect", "HtmlDialogElement", "HtmlElement", "MouseEvent"] }
+web-sys = { workspace = true, features = ["DomRect", "HtmlDialogElement", "HtmlElement", "MouseEvent", "PointerEvent"] }
 
 [dev-dependencies]
 nve-backend-web = { workspace = true, features = ["ssr"] }

@@ -32,11 +32,7 @@ mod ssr;
 pub(crate) use ctx::needs_connected_sync_on_place;
 #[cfg(test)]
 pub(crate) use ctx::RetagElementSink;
-#[cfg(target_arch = "wasm32")]
-pub(crate) use ctx::ClickInterceptors;
 pub use ctx::WebSystemCommitCtx;
-#[cfg(target_arch = "wasm32")]
-pub use ctx::ClickInterceptor;
 #[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) use ssr::effective_tab_index;
 #[cfg(feature = "ssr")]

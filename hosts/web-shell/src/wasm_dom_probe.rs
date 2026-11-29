@@ -20,8 +20,11 @@ pub use hydration::{nve_probe_container_root_hydration, nve_probe_select_hydrati
 export function nve_probe_native_closedby() {
   return 'closedBy' in HTMLDialogElement.prototype;
 }
-export function nve_probe_click(el, x, y) {
-  el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: x, clientY: y }));
+export function nve_probe_press(el, x, y) {
+  el.dispatchEvent(new PointerEvent('pointerdown', {
+    bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y,
+    button: 0, buttons: 1, isPrimary: true, pointerType: 'mouse',
+  }));
 }
 export function nve_probe_value(el) {
   return el.value;
@@ -49,7 +52,7 @@ export function nve_probe_beforetoggle_count(el) {
 ")]
 extern "C" {
     fn nve_probe_native_closedby() -> bool;
-    fn nve_probe_click(el: &web_sys::Element, x: f64, y: f64);
+    fn nve_probe_press(el: &web_sys::Element, x: f64, y: f64);
     fn nve_probe_value(el: &web_sys::Element) -> String;
     /// Hides (`false`) or restores (`true`) `Element.prototype.moveBefore`; returns whether it
     /// is available afterwards.
@@ -217,18 +220,18 @@ fn drive_native_overlays(host: &web_sys::Element) -> ProbeResult {
             "fallback "
         });
     }
-    // A synthetic click at the viewport corner targets the dialog itself (backdrop hit).
-    nve_probe_click(&dialog, 1.0, 1.0);
+    // A synthetic primary press at the viewport corner targets the dialog itself (backdrop hit).
+    nve_probe_press(&dialog, 1.0, 1.0);
     let native = nve_probe_native_closedby();
     if native {
         check(
             dialog.has_attribute("open"),
-            "native closedBy: the fallback must stay passive",
+            "native closedBy: the emulation must stay passive",
         )?;
     } else {
         check(
             !dialog.has_attribute("open"),
-            "no native closedBy: backdrop click must close",
+            "no native closedBy: a backdrop press must close",
         )?;
     }
     Ok(format!(

@@ -175,12 +175,6 @@ pub fn Sheet(
     let title_id = title.as_ref().map(|_| format!("{base_id}-title"));
     let scroll_id = format!("{base_id}-scroll");
     let resolved_close_tid = close_test_id.unwrap_or_else(|| format!("{base_id}-close"));
-    let closedby = match (close_on_backdrop, close_on_escape) {
-        (true, true) => "any",
-        (false, true) => "closerequest",
-        _ => "none",
-    };
-
     let clamped_width = if width_px.is_finite() && width_px > 0.0 {
         width_px
     } else {
@@ -288,7 +282,6 @@ pub fn Sheet(
     }
     let sheet_table = super::html_tables::html_dialog_table(
         open,
-        closedby.to_owned(),
         OverlaySpec::modal(open, close_on_backdrop, close_on_escape, theme.scrim),
         sheet_data,
     );

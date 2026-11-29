@@ -167,11 +167,6 @@ impl WebTableSystem for HtmlSemanticsWebSystem {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn click_interceptor(&self) -> Option<nve_backend_web::ClickInterceptor> {
-        Some(overlay::intercept_click)
-    }
-
-    #[cfg(target_arch = "wasm32")]
     fn native_event_bridges(&self) -> &'static [nve_backend_web::NativeEventBridge] {
         &overlay::CLOSE_BRIDGES
     }

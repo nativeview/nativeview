@@ -1,62 +1,82 @@
 //! Native top-layer runtime for [`HtmlSemantics`](nve_web_html::HtmlSemantics) overlays:
-//! `<dialog>` `show()` / `showModal()` / `close()` (modality from `Accessibility::modal`), the
-//! `closedby="any"` backdrop-click fallback for browsers without native `closedBy`,
-//! `[popover]` `showPopover()` / `hidePopover()` driven by `data_nve_open`, the outside-press
-//! light dismiss of `popover="manual"` overlays whose flags still light-dismiss (a non-escapable
-//! popover: `manual` so it is no close watcher, see `OverlayFlags::light_dismiss_on`), and the
-//! native close bridges (`<dialog>` `close`, `[popover]` `toggle` to `closed`) reported to the
-//! app as `Custom { name: "close" }` events.
+//! `<dialog>` `show()` / `showModal()` / `close()` (modality from `Accessibility::modal`),
+//! `[popover]` `showPopover()` / `hidePopover()` driven by `data_nve_open`, the emulated outside
+//! press light dismiss for overlays the browser does not dismiss itself, and the native close
+//! bridges (`<dialog>` `close`, `[popover]` `toggle` to `closed`) reported to the app as
+//! `Custom { name: "close" }` events.
+//!
+//! Emulated light dismiss (`data-nve-light-dismiss`): a light-dismiss overlay whose HTML mode has
+//! no browser light dismiss — a non-escapable popover (`popover="manual"`, no close watcher), a
+//! backdrop-but-not-Escape `<dialog closedby="none">`, or a `closedby="any"` dialog in a browser
+//! without native `closedBy` — gets its outside press here, on primary `pointerdown` (press on
+//! DOWN like every native host; a drag from inside to outside never dismisses), with the same
+//! "hide popovers until" rule as `nve_layout::top_layer_press` over the open overlays in show
+//! order. The `pointerdown` listener exists only while such an overlay is open.
 
-/// A dialog's border box in client (viewport) coordinates.
+/// An overlay's border box in client (viewport) coordinates.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct DialogRect {
+pub struct ClientRect {
     pub left: f64,
     pub top: f64,
     pub right: f64,
     pub bottom: f64,
 }
 
-impl DialogRect {
+impl ClientRect {
     #[inline]
     pub fn contains(&self, x: f64, y: f64) -> bool {
         (self.left..=self.right).contains(&x) && (self.top..=self.bottom).contains(&y)
     }
 }
 
-/// Pure decision for the `<dialog closedby="any">` backdrop-click fallback: closes only when the
-/// browser lacks native `closedBy`, the click targeted the dialog element itself (its `::backdrop`
-/// hit-tests as the dialog), and the point lies outside the dialog box.
-#[inline]
-pub fn should_close_dialog_on_backdrop_click(
-    closedby: Option<&str>,
-    supports_native_closedby: bool,
-    target_is_dialog: bool,
-    (x, y): (f64, f64),
-    rect: DialogRect,
-) -> bool {
-    !supports_native_closedby
-        && target_is_dialog
-        && closedby.is_some_and(|v| v.trim().eq_ignore_ascii_case("any"))
-        && !rect.contains(x, y)
+/// One open overlay as the light-dismiss walk sees a press: whether it contains the press, whether
+/// the press is on its anchor, and its flags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PressedOverlay {
+    pub inside: bool,
+    pub on_anchor: bool,
+    pub light_dismiss: bool,
+    pub modal: bool,
+}
+
+/// The "hide popovers until" walk of `nve_layout::top_layer_press` over overlays in show order
+/// (back to front): the index of the backmost light-dismiss overlay the press is outside of
+/// (it and every light-dismiss overlay above it close), `None` when nothing closes. Anchors need
+/// no inertness check here: the browser never targets an inert anchor.
+pub fn light_dismiss_from(overlays: impl DoubleEndedIterator<Item = PressedOverlay> + ExactSizeIterator) -> Option<usize> {
+    let mut from = None;
+    for (i, ov) in overlays.enumerate().rev() {
+        if ov.inside || (ov.light_dismiss && ov.on_anchor) {
+            break;
+        }
+        if ov.light_dismiss {
+            from = Some(i);
+        }
+        if ov.modal {
+            break;
+        }
+    }
+    from
 }
 
 #[cfg(target_arch = "wasm32")]
-pub use live::backdrop_fallback_close_count;
+pub use live::emulated_light_dismiss_count;
 #[cfg(target_arch = "wasm32")]
-pub(crate) use live::{CLOSE_BRIDGES, cleanup_removed_overlay, intercept_click, sync_overlay_state};
+pub(crate) use live::{CLOSE_BRIDGES, cleanup_removed_overlay, sync_overlay_state};
 
 #[cfg(target_arch = "wasm32")]
 mod live {
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::cell::{Cell, RefCell};
 
     use nve_backend_web::NativeEventBridge;
     use nve_tables::tables::{Accessibility, Overlay, OverlayFlags, OverlayLayer};
     use nve_store::{NodeId, NodeStore};
-    use nve_web_html::{HtmlSemantics, PopoverMode};
+    use nve_web_html::{ClosedBy, HtmlSemantics, PopoverMode};
     use wasm_bindgen::JsCast;
+    use wasm_bindgen::closure::Closure;
     use wasm_bindgen::prelude::wasm_bindgen;
 
-    use super::{DialogRect, should_close_dialog_on_backdrop_click};
+    use super::{ClientRect, PressedOverlay, light_dismiss_from};
 
     #[wasm_bindgen(inline_js = "
 export function nve_supports_dialog_closedby() {
@@ -82,34 +102,15 @@ export function nve_sync_popover_state(el, open, anchorId) {
 export function nve_toggle_event_closed(ev) {
   return ev.newState === 'closed';
 }
-export function nve_light_dismiss_manual_popovers(target) {
-  if (!(target instanceof Node)) return;
-  let open;
-  try {
-    open = document.querySelectorAll('[data-nve-light-dismiss]:popover-open');
-  } catch (_) {
-    return;
-  }
-  for (const el of open) {
-    if (el.contains(target)) continue;
-    const anchorId = el.getAttribute('data-nve-light-dismiss');
-    const anchor = anchorId ? document.getElementById(anchorId) : null;
-    if (anchor && anchor.contains(target)) continue;
-    try {
-      el.hidePopover();
-    } catch (_) {}
-  }
-}
 ")]
     extern "C" {
         fn nve_supports_dialog_closedby() -> bool;
         fn nve_sync_popover_state(el: &web_sys::Element, open: bool, anchor_id: &str);
         fn nve_toggle_event_closed(ev: &web_sys::Event) -> bool;
-        fn nve_light_dismiss_manual_popovers(target: &wasm_bindgen::JsValue);
     }
 
-    /// Marks a `popover="manual"` overlay whose flags light-dismiss; the value is its anchor id
-    /// (a press on the anchor toggles it through the app instead).
+    /// Marks an overlay whose outside press the runtime emulates (see the module docs); the value
+    /// is its anchor id (a press on the anchor toggles it through the app instead).
     const LIGHT_DISMISS_ATTR: &str = "data-nve-light-dismiss";
 
     /// Name of the `Custom` event a user/browser-initiated overlay close reports.
@@ -166,22 +167,30 @@ export function nve_light_dismiss_manual_popovers(target) {
                 || overlay
                     .as_ref()
                     .is_some_and(|ov| ov.layer() == OverlayLayer::Modal);
-            sync_dialog_open_state(dialog, overlay_open.unwrap_or(row.open()), modal);
+            let open = overlay_open.unwrap_or(row.open());
+            sync_dialog_open_state(dialog, open, modal);
+            // `closedby="any"` light-dismisses natively where `closedBy` exists; a light-dismiss
+            // dialog that closes on no close request is `closedby="none"`: always emulated.
+            let native_any = row.closed_by() == Some(ClosedBy::Any);
+            let light_dismiss = native_any
+                || overlay
+                    .as_ref()
+                    .is_some_and(|ov| ov.options().light_dismiss_on(ov.layer()));
+            let emulated = light_dismiss && !(native_any && nve_supports_dialog_closedby());
+            track(el, open.then_some(OpenMode { light_dismiss, modal, emulated }), "");
         } else if row.popover().is_some() {
             let anchor_id = overlay.as_ref().map(|ov| ov.anchor_id()).unwrap_or("");
             let want_open = overlay_open.unwrap_or(row.data_nve_open());
             let was_opened = popover_was_opened(el);
             let active_was_inside = !want_open && focus_within(el);
-            let emulated_light_dismiss = row.popover() == Some(PopoverMode::Manual)
-                && overlay
-                    .as_ref()
-                    .is_some_and(|ov| ov.options().light_dismiss_on(ov.layer()));
-            if emulated_light_dismiss {
-                let _ = el.set_attribute(LIGHT_DISMISS_ATTR, anchor_id);
-            } else {
-                let _ = el.remove_attribute(LIGHT_DISMISS_ATTR);
-            }
+            let light_dismiss = overlay
+                .as_ref()
+                .is_some_and(|ov| ov.options().light_dismiss_on(ov.layer()));
+            // `popover="auto"` light-dismisses natively; a light-dismiss `manual` one is emulated.
+            let emulated = light_dismiss && row.popover() == Some(PopoverMode::Manual);
             nve_sync_popover_state(el, want_open, anchor_id);
+            let mode = OpenMode { light_dismiss, modal: false, emulated };
+            track(el, want_open.then_some(mode), anchor_id);
             if want_open {
                 let _ = el.set_attribute("data-nve-opened", "true");
             } else if was_opened {
@@ -254,6 +263,7 @@ export function nve_light_dismiss_manual_popovers(target) {
 
     /// Closes an open `<dialog>` or `[popover]` and restores focus before its DOM node unmounts.
     pub(crate) fn cleanup_removed_overlay(el: &web_sys::Element) {
+        track(el, None, "");
         if let Some(dialog) = el.dyn_ref::<web_sys::HtmlDialogElement>() {
             let was_opened = dialog.open() || dialog.has_attribute("data-nve-opened");
             let active_was_inside = focus_within(dialog);
@@ -315,58 +325,170 @@ export function nve_light_dismiss_manual_popovers(target) {
         }
     }
 
-    static BACKDROP_FALLBACK_CLOSES: AtomicU32 = AtomicU32::new(0);
-
-    /// `<dialog>`s closed by the `closedby="any"` backdrop fallback so far: lets live probes
-    /// prove the fallback (not the browser's native light dismiss) closed a dialog.
-    pub fn backdrop_fallback_close_count() -> u32 {
-        BACKDROP_FALLBACK_CLOSES.load(Ordering::Relaxed)
+    /// How an open overlay takes part in the light-dismiss walk.
+    #[derive(Clone, Copy)]
+    struct OpenMode {
+        light_dismiss: bool,
+        modal: bool,
+        /// The browser does not light-dismiss it: the `pointerdown` emulation closes it.
+        emulated: bool,
     }
 
-    /// Root-delegator click hook: light-dismisses the open `[data-nve-light-dismiss]` manual
-    /// popovers the click lies outside of (and outside their anchor; the `toggle` close bridge
-    /// reports the close), then runs the `<dialog closedby="any">` backdrop fallback. Returns
-    /// `true` when the click was consumed.
-    pub(crate) fn intercept_click(ev: &web_sys::MouseEvent) -> bool {
-        if let Some(target) = ev.target() {
-            nve_light_dismiss_manual_popovers(target.as_ref());
+    /// One open overlay, in show order (the browser's top-layer order).
+    struct OpenOverlay {
+        el: web_sys::Element,
+        anchor_id: String,
+        mode: OpenMode,
+    }
+
+    type PointerListener = Closure<dyn Fn(web_sys::PointerEvent)>;
+
+    /// The open overlays and the `pointerdown` listener that exists only while one is emulated.
+    #[derive(Default)]
+    struct TopLayer {
+        open: Vec<OpenOverlay>,
+        listener: Option<PointerListener>,
+    }
+
+    thread_local! {
+        static TOP_LAYER: RefCell<TopLayer> = RefCell::default();
+        static EMULATED_DISMISSES: Cell<u32> = const { Cell::new(0) };
+    }
+
+    /// Overlays the emulation closed so far: lets live probes prove the emulation (not the
+    /// browser's native light dismiss) closed an overlay.
+    pub fn emulated_light_dismiss_count() -> u32 {
+        EMULATED_DISMISSES.with(Cell::get)
+    }
+
+    /// Records `el` open in `mode` (`None`: closed or removed), keeping show order, mirrors the
+    /// emulation marker, and attaches / detaches the `pointerdown` listener on the first / last
+    /// emulated overlay (zero listeners and zero per-press work otherwise).
+    fn track(el: &web_sys::Element, mode: Option<OpenMode>, anchor_id: &str) {
+        if mode.is_some_and(|m| m.emulated) {
+            let _ = el.set_attribute(LIGHT_DISMISS_ATTR, anchor_id);
+        } else {
+            let _ = el.remove_attribute(LIGHT_DISMISS_ATTR);
         }
-        try_dialog_backdrop_fallback(ev)
+        TOP_LAYER.with(|cell| {
+            let mut tl = cell.borrow_mut();
+            let at = tl.open.iter().position(|o| &o.el == el);
+            match (at, mode) {
+                (Some(i), Some(mode)) => {
+                    let o = &mut tl.open[i];
+                    o.mode = mode;
+                    if o.anchor_id != anchor_id {
+                        anchor_id.clone_into(&mut o.anchor_id);
+                    }
+                }
+                (None, Some(mode)) => tl.open.push(OpenOverlay {
+                    el: el.clone(),
+                    anchor_id: anchor_id.to_owned(),
+                    mode,
+                }),
+                (Some(i), None) => {
+                    tl.open.remove(i);
+                }
+                (None, None) => {}
+            }
+            let want = tl.open.iter().any(|o| o.mode.emulated);
+            let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
+                return;
+            };
+            if want && tl.listener.is_none() {
+                let cb = PointerListener::new(on_pointer_down);
+                let _ = doc.add_event_listener_with_callback_and_bool(
+                    "pointerdown",
+                    cb.as_ref().unchecked_ref(),
+                    true,
+                );
+                tl.listener = Some(cb);
+            } else if !want && let Some(cb) = tl.listener.take() {
+                let _ = doc.remove_event_listener_with_callback_and_bool(
+                    "pointerdown",
+                    cb.as_ref().unchecked_ref(),
+                    true,
+                );
+            }
+        });
     }
 
-    /// Closes an open `<dialog closedby="any">` on a backdrop hit when the browser lacks native
-    /// `closedBy`. Returns `true` when it consumed the click.
-    fn try_dialog_backdrop_fallback(ev: &web_sys::MouseEvent) -> bool {
-        let Some(dialog) = ev
-            .target()
-            .and_then(|t| t.dyn_into::<web_sys::HtmlDialogElement>().ok())
-            .filter(web_sys::HtmlDialogElement::open)
-        else {
+    fn is_open(el: &web_sys::Element) -> bool {
+        el.dyn_ref::<web_sys::HtmlDialogElement>().map_or_else(
+            || el.matches(":popover-open").unwrap_or(false),
+            web_sys::HtmlDialogElement::open,
+        )
+    }
+
+    /// The press at client `(x, y)` on `target` lies inside `el`: within its subtree, except a hit
+    /// on the element itself outside its box (a modal dialog's `::backdrop` targets the dialog).
+    fn contains_press(el: &web_sys::Element, target: &web_sys::Node, (x, y): (f64, f64)) -> bool {
+        if !el.contains(Some(target)) {
             return false;
+        }
+        if !el.is_same_node(Some(target)) {
+            return true;
+        }
+        let r = el.get_bounding_client_rect();
+        ClientRect {
+            left: r.left(),
+            top: r.top(),
+            right: r.right(),
+            bottom: r.bottom(),
+        }
+        .contains(x, y)
+    }
+
+    /// Primary `pointerdown` (capture, document): closes the emulated overlays the
+    /// "hide popovers until" walk dismisses, front to back; the close bridges report each close.
+    fn on_pointer_down(ev: web_sys::PointerEvent) {
+        if ev.button() != 0 || !ev.is_primary() {
+            return;
+        }
+        let Some(target) = ev.target().and_then(|t| t.dyn_into::<web_sys::Node>().ok()) else {
+            return;
         };
-        // Cheap gates first: no layout flush unless the fallback can actually apply.
-        let closedby = dialog.get_attribute("closedby");
-        if closedby.is_none() || nve_supports_dialog_closedby() {
-            return false;
+        let point = (f64::from(ev.client_x()), f64::from(ev.client_y()));
+        let doc = target.owner_document();
+        let dismissed: Vec<web_sys::Element> = TOP_LAYER.with(|cell| {
+            let tl = cell.borrow();
+            let pressed = tl.open.iter().map(|o| {
+                if !is_open(&o.el) {
+                    // Closed by the browser, its app sync still pending: no longer in the top layer.
+                    return PressedOverlay { inside: false, on_anchor: false, light_dismiss: false, modal: false };
+                }
+                let on_anchor = o.mode.light_dismiss
+                    && !o.anchor_id.is_empty()
+                    && doc
+                        .as_ref()
+                        .and_then(|d| d.get_element_by_id(&o.anchor_id))
+                        .is_some_and(|a| a.contains(Some(&target)));
+                PressedOverlay {
+                    inside: contains_press(&o.el, &target, point),
+                    on_anchor,
+                    light_dismiss: o.mode.light_dismiss,
+                    modal: o.mode.modal,
+                }
+            });
+            let Some(from) = light_dismiss_from(pressed) else {
+                return Vec::new();
+            };
+            tl.open[from..]
+                .iter()
+                .rev()
+                .filter(|o| o.mode.emulated && is_open(&o.el))
+                .map(|o| o.el.clone())
+                .collect()
+        });
+        // Closing outside the borrow: `beforetoggle` runs synchronously and may re-enter `track`.
+        for el in dismissed {
+            if let Some(dialog) = el.dyn_ref::<web_sys::HtmlDialogElement>() {
+                dialog.close();
+            } else {
+                nve_sync_popover_state(&el, false, "");
+            }
+            EMULATED_DISMISSES.with(|n| n.set(n.get() + 1));
         }
-        let r = dialog.get_bounding_client_rect();
-        let close = should_close_dialog_on_backdrop_click(
-            closedby.as_deref(),
-            false,
-            true,
-            (f64::from(ev.client_x()), f64::from(ev.client_y())),
-            DialogRect {
-                left: r.left(),
-                top: r.top(),
-                right: r.right(),
-                bottom: r.bottom(),
-            },
-        );
-        if close {
-            dialog.close();
-            BACKDROP_FALLBACK_CLOSES.fetch_add(1, Ordering::Relaxed);
-        }
-        close
     }
 }
 
@@ -388,36 +510,34 @@ pub(crate) fn should_restore_focus_from_active(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        DialogRect, should_close_dialog_on_backdrop_click as close,
-        should_restore_focus_from_active,
-    };
+    use super::{light_dismiss_from, should_restore_focus_from_active, PressedOverlay};
 
-    const RECT: DialogRect = DialogRect {
-        left: 100.0,
-        top: 100.0,
-        right: 400.0,
-        bottom: 300.0,
-    };
+    const fn ov(inside: bool, on_anchor: bool, light_dismiss: bool, modal: bool) -> PressedOverlay {
+        PressedOverlay { inside, on_anchor, light_dismiss, modal }
+    }
+    const OUT: PressedOverlay = ov(false, false, true, false);
+    const IN: PressedOverlay = ov(true, false, true, false);
+    const ANCHOR: PressedOverlay = ov(false, true, true, false);
+    const MANUAL: PressedOverlay = ov(false, false, false, false);
 
+    /// The `nve_layout::top_layer_press` rule table, as the Web emulation sees it.
     #[test]
-    fn dialog_backdrop_click_fallback_respects_closedby_and_native_support() {
-        // Native `closedBy` present -> the fallback stays passive.
-        assert!(!close(Some("any"), true, true, (5.0, 5.0), RECT));
-        // Outside the box on the dialog target with closedby="any" (any case/whitespace) -> close.
-        assert!(close(Some("any"), false, true, (12.0, 150.0), RECT));
-        assert!(close(Some(" ANY "), false, true, (200.0, 350.0), RECT));
-        // Inside the box, including its exact edges -> keep open.
-        assert!(!close(Some("any"), false, true, (200.0, 200.0), RECT));
-        assert!(!close(Some("any"), false, true, (100.0, 300.0), RECT));
-        // A click on a child element (target is not the dialog) never closes.
-        assert!(!close(Some("any"), false, false, (12.0, 150.0), RECT));
-        // closedby="closerequest" / "none" / absent never close on a backdrop click.
-        for closedby in [Some("closerequest"), Some("none"), None] {
-            assert!(
-                !close(closedby, false, true, (12.0, 150.0), RECT),
-                "{closedby:?}"
-            );
+    fn light_dismiss_walk_hides_popovers_until_the_press() {
+        let rows: [(&str, &[PressedOverlay], Option<usize>); 11] = [
+            ("nothing open", &[], None),
+            ("outside one", &[OUT], Some(0)),
+            ("outside menu and submenu: both", &[OUT, OUT], Some(0)),
+            ("inside the menu: the submenu only", &[IN, OUT], Some(1)),
+            ("inside the submenu: nothing", &[OUT, IN], None),
+            ("on the submenu's anchor: nothing", &[OUT, ANCHOR], None),
+            ("manual overlay is skipped", &[OUT, MANUAL, OUT], Some(0)),
+            ("backdrop of a light-dismiss modal: it and its popover", &[ov(false, false, true, true), OUT], Some(0)),
+            ("a non-light-dismiss modal is the barrier", &[OUT, ov(false, false, false, true), OUT], Some(2)),
+            ("inside the modal: its popover only", &[ov(true, false, true, true), OUT], Some(1)),
+            ("anchor of a non-light-dismiss overlay is no stop", &[OUT, ov(false, true, false, false)], Some(0)),
+        ];
+        for (name, overlays, want) in rows {
+            assert_eq!(light_dismiss_from(overlays.iter().copied()), want, "{name}");
         }
     }
 
