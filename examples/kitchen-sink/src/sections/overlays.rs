@@ -412,7 +412,7 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                     test_id: "ks-portal-clip-box",
                     nve_style: TypedStyle::new()
                         .width_px(280.0)
-                        .height_px(104.0)
+                        .min_height_px(104.0)
                         .overflow(nve_dioxus::Overflow::Hidden)
                         .padding(10.0)
                         .radius(theme.radius.md)
@@ -443,7 +443,7 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                             }
                             text {
                                 nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
-                                "This anchored popover renders unclipped above its 280x104 parent and stays interactive outside the parent clip box."
+                                "This anchored popover renders unclipped above its narrow overflow: hidden parent and stays interactive outside the parent clip box."
                             }
                             Button {
                                 test_id: Some("ks-portal-clipped-popover-close".to_owned()),
