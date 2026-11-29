@@ -59,10 +59,34 @@ fn active_node_in_surface(
     None
 }
 
-/// Captures `active_el`'s structural sibling IDs and ancestor `(parent, child_index)` trail from
-/// the STILL-CONNECTED pre-removal DOM so unmount recovery works even when focus moved via Tab or
-/// click without an intervening Rust commit.
+#[inline]
+fn is_dom_focusable(el: &web_sys::Element) -> bool {
+    if el.has_attribute("hidden") || el.has_attribute("disabled") {
+        return false;
+    }
+    let tag = el.tag_name();
+    tag.eq_ignore_ascii_case("BUTTON")
+        || tag.eq_ignore_ascii_case("INPUT")
+        || tag.eq_ignore_ascii_case("TEXTAREA")
+        || tag.eq_ignore_ascii_case("SELECT")
+        || (tag.eq_ignore_ascii_case("A") && el.has_attribute("href"))
+        || el.has_attribute("tabindex")
+}
+
+#[inline]
+fn is_sibling_candidate_focusable(store: &NodeStore, sid: NodeId, el: &web_sys::Element) -> bool {
+    if store.is_live(sid) {
+        is_focusable_node(store, sid)
+    } else {
+        is_dom_focusable(el)
+    }
+}
+
+/// Captures `active_el`'s nearest focusable sibling IDs and ancestor `(parent, child_index)` trail
+/// from the STILL-CONNECTED pre-removal DOM so unmount recovery works even when focus moved via
+/// Tab or click without an intervening Rust commit.
 fn snapshot_pre_removal_dom_anchor(
+    store: &NodeStore,
     active_el: &web_sys::Element,
     mount_root: &web_sys::Element,
     active_id: NodeId,
@@ -92,7 +116,10 @@ fn snapshot_pre_removal_dom_anchor(
                 .get_attribute("data-nve-id")
                 .and_then(|r| parse_dom_node_id(&r))
             {
-                if depth == 0 && anchor.prev_sibling.is_none() {
+                if depth == 0
+                    && anchor.prev_sibling.is_none()
+                    && is_sibling_candidate_focusable(store, sid, &s)
+                {
                     anchor.prev_sibling = Some(sid);
                 }
                 idx += 1;
@@ -105,6 +132,7 @@ fn snapshot_pre_removal_dom_anchor(
                 if let Some(sid) = s
                     .get_attribute("data-nve-id")
                     .and_then(|r| parse_dom_node_id(&r))
+                    && is_sibling_candidate_focusable(store, sid, &s)
                 {
                     anchor.next_sibling = Some(sid);
                     break;
@@ -122,10 +150,11 @@ fn snapshot_pre_removal_dom_anchor(
     }
 }
 
-fn focus_dom_node(
+pub(crate) fn focus_dom_node(
     doc: &web_sys::Document,
     live_elements: &nve_abi::hash::HashMap<NodeId, web_sys::Element>,
     target: NodeId,
+    prevent_scroll: bool,
 ) -> bool {
     let Some(el) = live_elements.get(&target) else {
         return false;
@@ -136,7 +165,13 @@ fn focus_dom_node(
     let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>() else {
         return false;
     };
-    let _ = html_el.focus();
+    if prevent_scroll {
+        let opts = web_sys::FocusOptions::new();
+        opts.set_prevent_scroll(true);
+        let _ = html_el.focus_with_options(&opts);
+    } else {
+        let _ = html_el.focus();
+    }
     doc.active_element()
         .is_some_and(|active| active.is_same_node(Some(el)))
 }
@@ -176,6 +211,7 @@ impl WebBackend {
                 };
             }
             snapshot_pre_removal_dom_anchor(
+                store,
                 active_el,
                 mount_root,
                 active_id,
@@ -185,22 +221,17 @@ impl WebBackend {
             self.focus_anchor.active_modal = prev_modal;
         } else if new_modal == prev_modal {
             // User already blurred to `document.body` before this commit began — clear stale
-            // focus anchor (preserving `pre_modal_focus` and `active_modal`).
+            // focus anchor (preserving `modal_stack` and `active_modal`).
             self.focus_anchor.focused = None;
             self.focus_anchor.prev_sibling = None;
             self.focus_anchor.next_sibling = None;
             self.focus_anchor.trail.clear();
         }
 
-        // Modal open/close transitions wait for Step 8 (`showModal()` / `close()` / `autofocus`).
+        // Modal open/close transitions wait for Step 8 (`showModal()` / `close()` / `autofocus`);
+        // `resolve_focus_recovery` exclusively owns `modal_stack` push/unwind so there is zero
+        // double-push or nested-modal close stack corruption.
         if new_modal != prev_modal {
-            if let Some(modal_id) = new_modal
-                && let Some((active_id, _)) = active
-                && store.is_live(active_id)
-                && !is_within_subtree(store, active_id, modal_id)
-            {
-                self.focus_anchor.push_pre_modal(active_id);
-            }
             return PreCommitFocusState {
                 deferred_target: None,
                 had_active,
@@ -237,7 +268,7 @@ impl WebBackend {
                     && !store
                         .try_row::<Interaction>(next)
                         .is_some_and(|i| i.disabled())
-                    && focus_dom_node(doc, &self.live_elements, next);
+                    && focus_dom_node(doc, &self.live_elements, next, true);
                 if can_focus_now { None } else { Some(next) }
             }
             _ => None,
@@ -263,7 +294,24 @@ impl WebBackend {
         let scope_root = new_modal.unwrap_or(NodeId::ROOT);
         let modal_changed = pre.prev_modal != new_modal;
 
-        if !autofocus_moved && (pre.had_active || modal_changed) {
+        if modal_changed {
+            // Always run `resolve_focus_recovery` on modal transitions so `FocusAnchor::modal_stack`
+            // records/unwinds return targets even when `autofocus` or native `showModal()` already
+            // placed DOM focus inside the new modal.
+            let active = active_node_in_surface(doc, mount_root);
+            let cur_id = active.as_ref().map(|&(id, _)| id);
+            if let FocusRecoveryResult::Moved { next, .. } = resolve_focus_recovery(
+                store,
+                &mut self.focus_anchor,
+                self.last_input_modality,
+                cur_id,
+                None,
+                &mut self.focus_dfs_scratch,
+            ) && !autofocus_moved
+            {
+                let _ = focus_dom_node(doc, &self.live_elements, next, true);
+            }
+        } else if !autofocus_moved && pre.had_active {
             let active = active_node_in_surface(doc, mount_root);
             let active_valid = active.as_ref().is_some_and(|&(id, ref el)| {
                 el.is_connected()
@@ -275,12 +323,12 @@ impl WebBackend {
                 if let Some(target) = pre.deferred_target
                     && is_focusable_node(store, target)
                     && is_within_subtree(store, target, scope_root)
-                    && focus_dom_node(doc, &self.live_elements, target)
+                    && focus_dom_node(doc, &self.live_elements, target, true)
                 {
                     // Deferred target focused successfully.
-                } else if self.focus_anchor.focused.is_some() || modal_changed {
+                } else if self.focus_anchor.focused.is_some() {
                     let cur_id = active.as_ref().map(|&(id, _)| id);
-                    if let FocusRecoveryResult::Moved { next, .. } = resolve_focus_recovery(
+                    match resolve_focus_recovery(
                         store,
                         &mut self.focus_anchor,
                         self.last_input_modality,
@@ -288,7 +336,21 @@ impl WebBackend {
                         None,
                         &mut self.focus_dfs_scratch,
                     ) {
-                        let _ = focus_dom_node(doc, &self.live_elements, next);
+                        FocusRecoveryResult::Moved { next, .. } => {
+                            let _ = focus_dom_node(doc, &self.live_elements, next, true);
+                        }
+                        FocusRecoveryResult::Unchanged => {
+                            // Step-5 DOM reordering (`insertBefore`) can drop `activeElement` to
+                            // `<body>` even though `focus_anchor.focused` remained live & focusable.
+                            if active.is_none()
+                                && let Some(expected) = self.focus_anchor.focused
+                                && is_focusable_node(store, expected)
+                                && is_within_subtree(store, expected, scope_root)
+                            {
+                                let _ = focus_dom_node(doc, &self.live_elements, expected, true);
+                            }
+                        }
+                        FocusRecoveryResult::Cleared { .. } => {}
                     }
                 }
             }

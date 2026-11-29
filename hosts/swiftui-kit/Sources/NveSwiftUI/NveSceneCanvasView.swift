@@ -39,6 +39,7 @@ public enum NveSceneRenderer {
         skipTextIds: Set<NodeId>,
         into context: inout GraphicsContext
     ) {
+        guard !t.isDisplayNone(i) else { return }
         let opacity = t.opacity(i)
         guard opacity > 0, let id = t.scene.nodeId(at: i) else { return }
         let visible: Bool

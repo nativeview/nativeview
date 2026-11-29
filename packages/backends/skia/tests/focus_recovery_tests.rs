@@ -155,7 +155,8 @@ fn skia_backend_recovers_focus_across_unmount_disable_display_none_modals_and_ro
         Some((Some(tab0), Some(tab1), true))
     );
 
-    // Hide tab1 -> recovers to tab0.
+    // Hide tab1 -> recovers to tab0, and a subsequent Unchanged commit preserves the un-drained
+    // focus transition (so batched remote wire frames never drop Blur/Focus dispatch).
     {
         let mut tx = store.tx();
         tx.edit::<Layout>(tab1).display(Display::None);
@@ -163,4 +164,12 @@ fn skia_backend_recovers_focus_across_unmount_disable_display_none_modals_and_ro
     }
     backend.commit(&store, &changes).expect("hide tab1");
     assert_eq!(backend.focused_node(), Some(tab0));
+
+    // Second no-op commit before draining must NOT wipe the pending transition.
+    backend.commit(&store, &ChangeSet::default()).expect("noop commit");
+    assert_eq!(
+        backend.take_focus_transition(),
+        Some((Some(tab1), Some(tab0), true))
+    );
+    assert_eq!(backend.take_focus_transition(), None);
 }

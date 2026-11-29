@@ -19,6 +19,7 @@ public final class SceneSemantics {
 
     /** The frame's standard tables ({@code null} when not published), re-bound per frame. */
     public static final class Tables {
+        public TableReader layout;
         public TableReader visual;
         public TableReader typography;
         public TableReader text;
@@ -29,8 +30,10 @@ public final class SceneSemantics {
         public TableReader interaction;
         public TableReader accessibility;
         public TableReader debugId;
+        public TableReader overlay;
 
         public Tables bind(SceneReader s) {
+            layout = s.findTable(NveTables.Layout.KEY);
             visual = s.findTable(NveTables.Visual.KEY);
             typography = s.findTable(NveTables.Typography.KEY);
             text = s.findTable(NveTables.Text.KEY);
@@ -41,8 +44,20 @@ public final class SceneSemantics {
             interaction = s.findTable(NveTables.Interaction.KEY);
             accessibility = s.findTable(NveTables.Accessibility.KEY);
             debugId = s.findTable(NveTables.DebugId.KEY);
+            overlay = s.findTable(NveTables.Overlay.KEY);
             return this;
         }
+    }
+
+    /** True when {@code nve.layout.display == Display.NONE} or a closed {@code nve.overlay} ({@code !OPEN}). */
+    public static boolean displayNone(SceneReader s, Tables t, int index) {
+        final int lr = s.rowOf(t.layout, index);
+        if (lr >= 0 && t.layout.u32(lr, NveTables.Layout.DISPLAY) == NveTables.Values.Display.NONE) {
+            return true;
+        }
+        final int or = s.rowOf(t.overlay, index);
+        return or >= 0
+                && (t.overlay.u32(or, NveTables.Overlay.OPTIONS) & NveTables.Values.OverlayFlags.OPEN) == 0;
     }
 
     public static Kind kindOf(SceneReader s, Tables t, int index) {

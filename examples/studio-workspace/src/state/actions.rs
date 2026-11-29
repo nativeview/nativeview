@@ -510,6 +510,9 @@ impl WorkspaceState {
     }
 
     pub fn execute_palette_at(&mut self, index: usize) -> bool {
+        if !self.palette.open {
+            return false;
+        }
         let matches = filter_palette_items(self);
         let Some(item) = matches.get(index) else {
             return false;

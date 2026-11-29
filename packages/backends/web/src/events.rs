@@ -82,7 +82,8 @@ impl WebEventState {
         }
     }
 
-    /// Returns `true` if any active published shortcut rule matching `input` requests `preventDefault()`.
+    /// Returns `true` if the highest-priority active shortcut rule matching `input` requests
+    /// `preventDefault()` (matching `ShortcutRegistry::resolve` priority shadowing).
     #[inline]
     pub fn matches_prevent_default_shortcut(
         &self,
@@ -94,7 +95,8 @@ impl WebEventState {
         }
         self.active_shortcuts
             .iter()
-            .any(|rule| rule.prevent_default() && rule.matches_non_ime(input, platform))
+            .find(|rule| rule.matches_non_ime(input, platform))
+            .is_some_and(|rule| rule.prevent_default())
     }
 
     #[inline]

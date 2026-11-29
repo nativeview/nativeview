@@ -109,7 +109,7 @@ public typealias NveCanvasTable = NveModuleTables.Canvas
 /// The published core and built-in module tables of one borrowed scene, read through `NveTables`.
 public struct NveRuntimeTables {
     public let scene: NveScene
-    public let layout, visual, typography, text, image, scroll, accessibility, textInput, link, interaction, canvas: TableReader?
+    public let layout, visual, typography, text, image, scroll, accessibility, textInput, link, interaction, overlay, canvas: TableReader?
 
     public init(scene: NveScene) {
         self.scene = scene
@@ -123,6 +123,7 @@ public struct NveRuntimeTables {
         textInput = scene.table(key: NveTables.TextInput.key)
         link = scene.table(key: NveTables.Link.key)
         interaction = scene.table(key: NveTables.Interaction.key)
+        overlay = scene.table(key: NveTables.Overlay.key)
         canvas = scene.table(key: NveCanvasTable.key)
     }
 
@@ -174,8 +175,24 @@ public struct NveRuntimeTables {
     public func opacity(_ i: Int) -> Double { Double(min(1, max(0, visualField(i) { $0.f32($1, NveTables.Visual.opacity) } ?? 1))) }
     public func zIndex(_ i: Int) -> Int32 { visualField(i) { $0.i32($1, NveTables.Visual.zIndex) } ?? 0 }
 
+    /// True when `nve.layout.display == .none_` or the node is a closed `nve.overlay` (`!OPEN`).
+    public func isDisplayNone(_ i: Int) -> Bool {
+        if let layout, let r = row(layout, i),
+           layout.enumValue(r, NveTables.Layout.display) == NveDisplay.none_.rawValue
+        {
+            return true
+        }
+        if let overlay, let r = row(overlay, i),
+           ((overlay.u32(r, NveTables.Overlay.options) ?? 0) & NveOverlayFlags.open) == 0
+        {
+            return true
+        }
+        return false
+    }
+
     public func visibility(_ i: Int) -> NveVisibility {
-        NveVisibility(rawValue: visualField(i) { $0.enumValue($1, NveTables.Visual.visibility) } ?? 0) ?? .inherit
+        if isDisplayNone(i) { return .hidden }
+        return NveVisibility(rawValue: visualField(i) { $0.enumValue($1, NveTables.Visual.visibility) } ?? 0) ?? .inherit
     }
 
     /// `overflow != visible` on either axis, or a scroll container.

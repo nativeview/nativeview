@@ -140,8 +140,6 @@ pub fn Button(
         });
 
     let tab_index = if blocked { -1 } else { 0 };
-    let on_press_click = on_press;
-    let on_press_key = on_press;
     let html_attr = super::html_tables::html_invoker_table(
         button_type.clone(),
         name.clone(),
@@ -153,44 +151,18 @@ pub fn Button(
     );
 
     rsx! {
-        pressable {
+        ButtonPressable {
             id: id,
             test_id: test_id,
-            nve_table: html_attr,
-            accessibility_role: "button",
+            html_attr: html_attr,
             accessibility_label: accessibility_label,
             accessibility_hint: accessibility_hint,
             aria_expanded: aria_expanded,
             aria_controls: aria_controls,
-            disabled: blocked,
+            blocked: blocked,
             tab_index: tab_index,
             nve_style: btn_style,
-            onpress: move |_| {
-                if !blocked && let Some(handler) = on_press_click {
-                    handler.call(());
-                }
-            },
-            onkeydown: move |ev: KeyEvent| {
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    let data = ev.data();
-                    let key = data.key.as_str();
-                    if !blocked
-                        && !data.is_composing
-                        && !data.meta
-                        && !data.ctrl
-                        && !data.alt
-                        && matches!(key, "Enter" | " " | "Space")
-                        && let Some(handler) = on_press_key
-                    {
-                        handler.call(());
-                    }
-                }
-                #[cfg(target_arch = "wasm32")]
-                {
-                    let _ = (ev, on_press_key);
-                }
-            },
+            on_press: on_press,
             if loading {
                 text {
                     nve_style: text_style.clone(),
@@ -199,6 +171,92 @@ pub fn Button(
             }
             text {
                 nve_style: text_style,
+                {children}
+            }
+        }
+    }
+}
+
+/// Shared button `pressable` primitive: attaches `onkeydown` (`Enter`/`Space` + `stop_propagation`)
+/// strictly on non-WASM targets so `wasm32` relies on native `<button>` activation and keeps zero
+/// idle `InteractionEvent::KeyDown` listeners on pages without shortcuts.
+#[component]
+pub(crate) fn ButtonPressable(
+    #[props(default)] id: Option<String>,
+    #[props(default)] test_id: Option<String>,
+    #[props(default)] html_attr: Option<nve_dioxus::TableAttr>,
+    #[props(default)] accessibility_label: Option<String>,
+    #[props(default)] accessibility_hint: Option<String>,
+    #[props(default)] aria_expanded: Option<String>,
+    #[props(default)] aria_controls: Option<String>,
+    #[props(default)] blocked: bool,
+    tab_index: i32,
+    nve_style: TypedStyle,
+    #[props(default)] on_press: Option<EventHandler<()>>,
+    children: Element,
+) -> Element {
+    let on_press_click = on_press;
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let on_press_key = on_press;
+        rsx! {
+            pressable {
+                id: id,
+                test_id: test_id,
+                nve_table: html_attr,
+                accessibility_role: "button",
+                accessibility_label: accessibility_label,
+                accessibility_hint: accessibility_hint,
+                aria_expanded: aria_expanded,
+                aria_controls: aria_controls,
+                disabled: blocked,
+                tab_index: tab_index,
+                nve_style: nve_style,
+                onpress: move |_| {
+                    if !blocked && let Some(handler) = on_press_click {
+                        handler.call(());
+                    }
+                },
+                onkeydown: move |ev: KeyEvent| {
+                    let data = ev.data();
+                    let key = data.key.as_str();
+                    if !blocked
+                        && !data.is_composing
+                        && !data.meta
+                        && !data.ctrl
+                        && !data.alt
+                        && matches!(key, "Enter" | " " | "Space")
+                    {
+                        ev.stop_propagation();
+                        if let Some(handler) = on_press_key {
+                            handler.call(());
+                        }
+                    }
+                },
+                {children}
+            }
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        rsx! {
+            pressable {
+                id: id,
+                test_id: test_id,
+                nve_table: html_attr,
+                accessibility_role: "button",
+                accessibility_label: accessibility_label,
+                accessibility_hint: accessibility_hint,
+                aria_expanded: aria_expanded,
+                aria_controls: aria_controls,
+                disabled: blocked,
+                tab_index: tab_index,
+                nve_style: nve_style,
+                onpress: move |_| {
+                    if !blocked && let Some(handler) = on_press_click {
+                        handler.call(());
+                    }
+                },
                 {children}
             }
         }
@@ -282,8 +340,6 @@ pub fn IconButton(
         });
 
     let tab_index = if blocked { -1 } else { 0 };
-    let on_press_click = on_press;
-    let on_press_key = on_press;
     let html_attr = super::html_tables::html_invoker_table(
         button_type.clone(),
         name.clone(),
@@ -295,44 +351,18 @@ pub fn IconButton(
     );
 
     rsx! {
-        pressable {
+        ButtonPressable {
             id: id,
             test_id: test_id,
-            nve_table: html_attr,
-            accessibility_role: "button",
-            accessibility_label: "{accessibility_label}",
+            html_attr: html_attr,
+            accessibility_label: Some(accessibility_label),
             accessibility_hint: accessibility_hint,
             aria_expanded: aria_expanded,
             aria_controls: aria_controls,
-            disabled: blocked,
+            blocked: blocked,
             tab_index: tab_index,
             nve_style: btn_style,
-            onpress: move |_| {
-                if !blocked && let Some(handler) = on_press_click {
-                    handler.call(());
-                }
-            },
-            onkeydown: move |ev: KeyEvent| {
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    let data = ev.data();
-                    let key = data.key.as_str();
-                    if !blocked
-                        && !data.is_composing
-                        && !data.meta
-                        && !data.ctrl
-                        && !data.alt
-                        && matches!(key, "Enter" | " " | "Space")
-                        && let Some(handler) = on_press_key
-                    {
-                        handler.call(());
-                    }
-                }
-                #[cfg(target_arch = "wasm32")]
-                {
-                    let _ = (ev, on_press_key);
-                }
-            },
+            on_press: on_press,
             if loading {
                 text { nve_style: text_style, "..." }
             } else if let Some(child) = children {

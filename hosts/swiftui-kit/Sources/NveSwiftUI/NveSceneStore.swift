@@ -135,14 +135,14 @@ public final class NveSceneStore: ObservableObject {
             var target: NodeId?
             var p = point
             var index = t.scene.index(of: .root)
-            while let i = index, let id = t.scene.nodeId(at: i) {
+            while let i = index, !t.isDisplayNone(i), let id = t.scene.nodeId(at: i) {
                 if t.isScroll(i) {
                     target = id
                     let o = scrollOffset(for: id)
                     p.x += o.x
                     p.y += o.y
                 }
-                index = t.paintOrderedChildren(i).last { t.rect($0).contains(p) }
+                index = t.paintOrderedChildren(i).last { !t.isDisplayNone($0) && t.rect($0).contains(p) }
             }
             return target
         } ?? nil
@@ -270,6 +270,7 @@ public final class NveSceneStore: ObservableObject {
         inputs outInputs: inout [NveTextInputDescriptor],
         selectable outSelectable: inout [NveSelectableTextDescriptor]
     ) {
+        guard !t.isDisplayNone(i) else { return }
         let opacity = inheritedOpacity * t.opacity(i)
         guard opacity > 0, let id = t.scene.nodeId(at: i) else { return }
         let visible: Bool = switch t.visibility(i) {
@@ -401,7 +402,7 @@ public final class NveSceneStore: ObservableObject {
     private func collect(
         _ t: NveRuntimeTables, _ i: Int, translate: CGPoint, clip: CGRect?, into out: inout [NveSceneAccessibilityElement]
     ) {
-        guard t.opacity(i) > 0, let id = t.scene.nodeId(at: i) else { return }
+        guard !t.isDisplayNone(i), t.opacity(i) > 0, let id = t.scene.nodeId(at: i) else { return }
         let a11y = t.accessibility(i)
         if a11y?.hidden == true { return }
         let rect = t.rect(i).offsetBy(dx: translate.x, dy: translate.y)
@@ -464,6 +465,7 @@ public final class NveSceneStore: ObservableObject {
     }
 
     private func collectText(_ t: NveRuntimeTables, _ i: Int) -> String {
+        if t.isDisplayNone(i) { return "" }
         if let text = t.text(i), !text.isEmpty { return text }
         return t.paintOrderedChildren(i).map { collectText(t, $0) }.filter { !$0.isEmpty }.joined(separator: " ")
     }

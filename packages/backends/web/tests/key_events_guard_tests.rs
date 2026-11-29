@@ -254,3 +254,65 @@ fn anchor_and_href_helpers_preserve_existing_spa_boundaries() {
     ));
     assert!(!is_same_origin_http_href(Some("mailto:hi@example.com"), orig));
 }
+
+#[test]
+fn matches_prevent_default_shortcut_respects_priority_shadowing() {
+    use nve_backend_web::events::WebEventState;
+    use nve_store::{ChangeSet, NodeId, NodeStore};
+    use nve_tables::tables::{register_core_tables, ShortcutBindings, Shortcuts};
+    use nve_tables::{
+        ModFlags, PhysicalKeyCode, PlatformKeyStyle, ShortcutInput, ShortcutRegistry, ShortcutSpec,
+    };
+
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut reg = ShortcutRegistry::new();
+    let base_scope = reg.push_scope(0, true, false);
+    let _ = reg.register(
+        base_scope,
+        ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK),
+    );
+    let override_scope = reg.push_scope(10, true, false);
+    let _ = reg.register(
+        override_scope,
+        ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK).prevent_default(false),
+    );
+
+    let owner = {
+        let mut packed = Vec::new();
+        reg.collect_active_packed(&mut packed);
+        let mut tx = store.tx();
+        let owner = tx.create();
+        tx.set_resource(owner, Shortcuts::BINDINGS, Some(ShortcutBindings::new(packed)));
+        tx.set_children(NodeId::ROOT, &[owner]);
+        tx.commit_into(&mut changes);
+        owner
+    };
+
+    let mut state = WebEventState::new();
+    state.sync(&store, &changes, |_, _, _| {});
+    let input = ShortcutInput {
+        key: "k",
+        code: "KeyK",
+        meta: true,
+        ..Default::default()
+    };
+    // Higher-priority scope explicitly sets prevent_default(false): MUST shadow lower scope!
+    assert!(
+        !state.matches_prevent_default_shortcut(&input, PlatformKeyStyle::Apple),
+        "higher-priority prevent_default(false) rule must shadow lower prevent_default(true) rule"
+    );
+
+    // Deactivating override scope restores lower scope's prevent_default(true).
+    reg.update_scope(override_scope, 10, false, false);
+    {
+        let mut packed = Vec::new();
+        reg.collect_active_packed(&mut packed);
+        let mut tx = store.tx();
+        tx.set_resource(owner, Shortcuts::BINDINGS, Some(ShortcutBindings::new(packed)));
+        tx.commit_into(&mut changes);
+    }
+    state.sync(&store, &changes, |_, _, _| {});
+    assert!(state.matches_prevent_default_shortcut(&input, PlatformKeyStyle::Apple));
+}

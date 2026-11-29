@@ -256,3 +256,88 @@ fn focus_scope_recovers_nearest_sibling_and_roving_focus_supports_rtl() {
     assert_eq!(roving.handle_key("ArrowRight"), Some(0));
     assert_eq!(roving.active_id(), Some("t0"));
 }
+
+static BTN_PRESS_HITS: AtomicUsize = AtomicUsize::new(0);
+static ENTER_SHORTCUT_HITS: AtomicUsize = AtomicUsize::new(0);
+
+#[component]
+fn ButtonStopPropApp() -> Element {
+    rsx! {
+        ThemeProvider {
+            theme: Theme::default(),
+            ShortcutProvider {
+                platform: PlatformKeyStyle::Apple,
+                ButtonStopPropInner {}
+            }
+        }
+    }
+}
+
+#[component]
+fn ButtonStopPropInner() -> Element {
+    use_shortcut(
+        ShortcutSpec::named(ModFlags::EMPTY, nve_ui::NamedShortcutKey::Enter),
+        move || {
+            ENTER_SHORTCUT_HITS.fetch_add(1, Ordering::Relaxed);
+        },
+    );
+    use_shortcut(
+        ShortcutSpec::named(ModFlags::EMPTY, nve_ui::NamedShortcutKey::Space),
+        move || {
+            ENTER_SHORTCUT_HITS.fetch_add(1, Ordering::Relaxed);
+        },
+    );
+    rsx! {
+        nve_ui::Button {
+            test_id: Some("stop-prop-btn".to_owned()),
+            on_press: move |_| {
+                BTN_PRESS_HITS.fetch_add(1, Ordering::Relaxed);
+            },
+            "Activate"
+        }
+    }
+}
+
+#[test]
+fn native_button_enter_and_space_stop_propagation_to_enclosing_shortcuts() {
+    nve_tables::tables::register_core_tables();
+    BTN_PRESS_HITS.store(0, Ordering::Relaxed);
+    ENTER_SHORTCUT_HITS.store(0, Ordering::Relaxed);
+
+    let mut surface = DioxusSurface::new(SurfaceId::ROOT, ButtonStopPropApp);
+    let _ = surface.reconcile(FrameId(1));
+
+    let btn_id = (1..surface.store().capacity())
+        .filter_map(|idx| surface.store().id_at(idx))
+        .find(|&id| {
+            surface
+                .store()
+                .try_row::<nve_tables::tables::DebugId>(id)
+                .is_some_and(|d| d.test_id() == "stop-prop-btn")
+        })
+        .expect("stop-prop-btn mounted");
+
+    for (i, (key, code, kc)) in [("Enter", "Enter", 13u32), (" ", "Space", 32u32)]
+        .into_iter()
+        .enumerate()
+    {
+        let mut batch = EventBatchBuf::with_capacity(1, 32);
+        batch.push_key_down(
+            SurfaceId::ROOT,
+            btn_id,
+            TimestampUs((i + 1) as u64),
+            key,
+            code,
+            EventFlags::EMPTY,
+            kc,
+        );
+        assert!(surface.dispatch_events(batch.as_validated()));
+    }
+
+    assert_eq!(BTN_PRESS_HITS.load(Ordering::Relaxed), 2);
+    assert_eq!(
+        ENTER_SHORTCUT_HITS.load(Ordering::Relaxed),
+        0,
+        "Button Enter/Space activation must call stop_propagation so enclosing shortcuts do not fire"
+    );
+}

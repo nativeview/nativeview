@@ -46,6 +46,9 @@ pub enum EventValidationError {
     ConflictingFlags {
         index: usize,
     },
+    InvalidTargetLocalNorm {
+        index: usize,
+    },
     DragPayloadTooLarge {
         index: usize,
         len: usize,
@@ -149,9 +152,18 @@ pub(super) fn validate_one_event(
     let has_inline_key = flags.contains(EventFlags::INLINE_KEY_UTF8);
     let has_split_key = flags.contains(EventFlags::KEY_SPLIT_BYTES);
     let has_custom = flags.contains(EventFlags::CUSTOM_NAMED);
+    let has_target_norm = flags.contains(EventFlags::TARGET_LOCAL_NORM);
 
-    if (has_inline_key && has_split_key) || (has_custom && (has_inline_key || has_split_key)) {
+    if (has_inline_key && has_split_key)
+        || (has_custom && (has_inline_key || has_split_key))
+        || (has_target_norm && has_inline_key)
+    {
         return Err(EventValidationError::ConflictingFlags { index });
+    }
+    if has_target_norm
+        && (!ev.payload_f32(4).is_finite() || !ev.payload_f32(5).is_finite())
+    {
+        return Err(EventValidationError::InvalidTargetLocalNorm { index });
     }
     if has_utf8 && core::str::from_utf8(slice).is_err() {
         return Err(EventValidationError::InvalidUtf8 { index });

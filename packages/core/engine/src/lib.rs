@@ -6,6 +6,7 @@
 
 pub mod app;
 pub mod focus;
+pub mod focus_query;
 pub mod hotreload;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod loader;

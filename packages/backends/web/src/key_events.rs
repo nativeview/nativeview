@@ -510,6 +510,10 @@ mod wasm {
             }
 
             if key == "Enter"
+                && !ke.meta_key()
+                && !ke.ctrl_key()
+                && !ke.alt_key()
+                && !ke.is_composing()
                 && let Some(ref target_el) = el
                 && target_el.dyn_ref::<web_sys::HtmlInputElement>().is_some()
                 && let Some(&(submit_id, _)) = sinks.find(&chain, |st, id| {

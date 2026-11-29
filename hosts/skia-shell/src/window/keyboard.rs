@@ -207,9 +207,29 @@ impl<A: DesktopApp> DesktopSession<A> {
         is_repeat: bool,
     ) -> Result<bool, DesktopHostError> {
         self.reset_multi_click();
-        self.replica
-            .backend_mut()
-            .record_input_modality(FocusModality::Keyboard);
+        let is_modifier_only = matches!(
+            key,
+            Key::Named(
+                NamedKey::Shift
+                    | NamedKey::Control
+                    | NamedKey::Alt
+                    | NamedKey::AltGraph
+                    | NamedKey::Super
+                    | NamedKey::Meta
+                    | NamedKey::CapsLock
+                    | NamedKey::NumLock
+                    | NamedKey::ScrollLock
+                    | NamedKey::Fn
+                    | NamedKey::FnLock
+                    | NamedKey::Symbol
+                    | NamedKey::SymbolLock
+            )
+        );
+        if !is_modifier_only {
+            self.replica
+                .backend_mut()
+                .record_input_modality(FocusModality::Keyboard);
+        }
         let meta = modifiers.super_key();
         let ctrl = modifiers.control_key();
         let shift = modifiers.shift_key();

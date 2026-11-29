@@ -295,3 +295,128 @@ fn focus_recovery_handles_wrapper_rows_last_item_disable_display_none_modals_rov
         InteractionState::FOCUS | InteractionState::FOCUS_VISIBLE
     );
 }
+
+#[test]
+fn nested_keep_mounted_modals_and_atomic_modal_swap_preserve_return_stack_zero_alloc() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let (trigger, modal_a, a_btn1, a_btn2, modal_b, b_btn1, modal_c, c_btn1) = {
+        let mut tx = store.tx();
+        let trigger = tx.create();
+        tx.edit::<Interaction>(trigger).focusable(true).tab_index(Some(0));
+
+        let modal_a = tx.create();
+        tx.edit::<Overlay>(modal_a)
+            .layer(OverlayLayer::Modal)
+            .options(OverlayFlags::EMPTY);
+        let a_btn1 = tx.create();
+        let a_btn2 = tx.create();
+        tx.edit::<Interaction>(a_btn1).focusable(true).tab_index(Some(0));
+        tx.edit::<Interaction>(a_btn2).focusable(true).tab_index(Some(0));
+        tx.set_children(modal_a, &[a_btn1, a_btn2]);
+
+        let modal_b = tx.create();
+        tx.edit::<Overlay>(modal_b)
+            .layer(OverlayLayer::Modal)
+            .options(OverlayFlags::EMPTY);
+        let b_btn1 = tx.create();
+        tx.edit::<Interaction>(b_btn1).focusable(true).tab_index(Some(0));
+        tx.set_children(modal_b, &[b_btn1]);
+
+        let modal_c = tx.create();
+        tx.edit::<Overlay>(modal_c)
+            .layer(OverlayLayer::Modal)
+            .options(OverlayFlags::EMPTY);
+        let c_btn1 = tx.create();
+        tx.edit::<Interaction>(c_btn1).focusable(true).tab_index(Some(0));
+        tx.set_children(modal_c, &[c_btn1]);
+
+        tx.set_children(NodeId::ROOT, &[trigger, modal_a, modal_b, modal_c]);
+        tx.commit_into(&mut changes);
+        (trigger, modal_a, a_btn1, a_btn2, modal_b, b_btn1, modal_c, c_btn1)
+    };
+
+    let mut anchor = FocusAnchor::default();
+    anchor.trail.reserve(16);
+    let mut scratch = Vec::with_capacity(32);
+
+    // 1. Focus root trigger -> open Modal A -> lands on a_btn1.
+    snapshot_focus_anchor(&store, &mut anchor, Some(trigger), FocusModality::Keyboard, &mut scratch);
+    {
+        let mut tx = store.tx();
+        tx.edit::<Overlay>(modal_a).options(OverlayFlags::OPEN);
+        tx.commit_into(&mut changes);
+    }
+    let r = resolve_focus_recovery(&store, &mut anchor, FocusModality::Keyboard, Some(trigger), None, &mut scratch);
+    assert!(matches!(r, FocusRecoveryResult::Moved { next, .. } if next == a_btn1));
+
+    // 2. Move focus to a_btn2 inside Modal A, then open keep_mounted Modal B -> lands on b_btn1.
+    snapshot_focus_anchor(&store, &mut anchor, Some(a_btn2), FocusModality::Keyboard, &mut scratch);
+    {
+        let mut tx = store.tx();
+        tx.edit::<Overlay>(modal_b).options(OverlayFlags::OPEN);
+        tx.commit_into(&mut changes);
+    }
+    let (allocs_open_b, r) = count_thread_allocs(|| {
+        resolve_focus_recovery(&store, &mut anchor, FocusModality::Keyboard, Some(a_btn2), None, &mut scratch)
+    });
+    assert_eq!(allocs_open_b, 0);
+    assert!(matches!(r, FocusRecoveryResult::Moved { next, .. } if next == b_btn1));
+
+    // 3. Close keep_mounted Modal B while Modal A stays open -> MUST return to a_btn2 (NOT a_btn1!).
+    {
+        let mut tx = store.tx();
+        tx.edit::<Overlay>(modal_b).options(OverlayFlags::EMPTY);
+        tx.commit_into(&mut changes);
+    }
+    let (allocs_close_b, r) = count_thread_allocs(|| {
+        resolve_focus_recovery(&store, &mut anchor, FocusModality::Keyboard, Some(b_btn1), None, &mut scratch)
+    });
+    assert_eq!(allocs_close_b, 0);
+    assert_eq!(
+        r,
+        FocusRecoveryResult::Moved {
+            previous: Some(b_btn1),
+            next: a_btn2,
+            modality: FocusModality::Programmatic,
+            focus_visible: true,
+        }
+    );
+
+    // 4. Re-open Modal B from a_btn2, then atomically close Modal B and open Modal C in one commit.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Overlay>(modal_b).options(OverlayFlags::OPEN);
+        tx.commit_into(&mut changes);
+    }
+    let r = resolve_focus_recovery(&store, &mut anchor, FocusModality::Keyboard, Some(a_btn2), None, &mut scratch);
+    assert!(matches!(r, FocusRecoveryResult::Moved { next, .. } if next == b_btn1));
+    {
+        let mut tx = store.tx();
+        tx.edit::<Overlay>(modal_b).options(OverlayFlags::EMPTY);
+        tx.edit::<Overlay>(modal_c).options(OverlayFlags::OPEN);
+        tx.commit_into(&mut changes);
+    }
+    let r = resolve_focus_recovery(&store, &mut anchor, FocusModality::Keyboard, Some(b_btn1), None, &mut scratch);
+    assert!(matches!(r, FocusRecoveryResult::Moved { next, .. } if next == c_btn1));
+
+    // 5. Close Modal C -> must return to a_btn2 (carried across swap; b_btn1 never pushed).
+    {
+        let mut tx = store.tx();
+        tx.edit::<Overlay>(modal_c).options(OverlayFlags::EMPTY);
+        tx.commit_into(&mut changes);
+    }
+    let r = resolve_focus_recovery(&store, &mut anchor, FocusModality::Keyboard, Some(c_btn1), None, &mut scratch);
+    assert!(matches!(r, FocusRecoveryResult::Moved { next, .. } if next == a_btn2));
+
+    // 6. Close outer Modal A -> returns cleanly to root trigger.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Overlay>(modal_a).options(OverlayFlags::EMPTY);
+        tx.commit_into(&mut changes);
+    }
+    let r = resolve_focus_recovery(&store, &mut anchor, FocusModality::Keyboard, Some(a_btn2), None, &mut scratch);
+    assert!(matches!(r, FocusRecoveryResult::Moved { next, .. } if next == trigger));
+}

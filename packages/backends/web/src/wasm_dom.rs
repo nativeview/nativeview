@@ -284,13 +284,9 @@ impl WebBackend {
                 && store
                     .try_row::<Interaction>(id)
                     .is_some_and(|i| i.autofocus() && !i.disabled())
-                && let Some(el) = self.live_elements.get(&id)
-                && el.is_connected()
-                && !el.has_attribute("hidden")
-                && let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>()
             {
-                let _ = html_el.focus();
-                autofocus_moved = true;
+                autofocus_moved |=
+                    crate::focus_recovery::focus_dom_node(&doc, &self.live_elements, id, false);
             }
         }
         self.post_commit_focus_recovery(

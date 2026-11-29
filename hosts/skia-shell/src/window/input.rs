@@ -4,11 +4,9 @@
 
 use std::time::{Duration, Instant};
 
-use nve_abi::{EventBatchBuf, EventFlags, InteractionEvent, NodeId, TextInputEvent, TimestampUs};
+use nve_abi::{EventBatchBuf, EventFlags, NodeId, TextInputEvent, TimestampUs};
 use nve_backend_skia::{FocusModality, InteractionState};
-use nve_layout::is_subtree_closed_overlay;
 use nve_store::NodeStore;
-use nve_tables::tables::{is_subtree_display_none, InputKind, Interaction, TextInput};
 
 use super::session::{now_us, DesktopSession, ShellSkiaBackend};
 pub(super) use super::text_edit::{paragraph_bounds_at, word_bounds_at};
@@ -22,32 +20,9 @@ use super::{DesktopApp, DesktopHostError};
 const MULTI_CLICK_MAX_INTERVAL: Duration = Duration::from_millis(400);
 const MULTI_CLICK_MAX_DIST_SQ: f32 = 36.0; // 6.0 logical px
 
+#[inline]
 pub(super) fn is_focusable(store: &NodeStore, id: NodeId) -> bool {
-    if !store.is_live(id)
-        || is_subtree_display_none(store, id)
-        || is_subtree_closed_overlay(store, id)
-    {
-        return false;
-    }
-    if store
-        .try_row::<Interaction>(id)
-        .is_some_and(|i| i.disabled())
-    {
-        return false;
-    }
-    if store
-        .try_row::<TextInput>(id)
-        .is_some_and(|t| t.input_kind() != InputKind::Hidden)
-    {
-        return true;
-    }
-    store.try_row::<Interaction>(id).is_some_and(|i| {
-        let l = i.listeners();
-        i.focusable()
-            || i.tab_index().is_some()
-            || l.contains(InteractionEvent::Focus)
-            || l.contains(InteractionEvent::Blur)
-    })
+    nve_engine::is_focusable_node(store, id)
 }
 
 pub(super) fn hit_test_focusable(

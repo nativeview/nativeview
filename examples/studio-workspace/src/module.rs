@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use nve_abi::{
     EventBatchBuf, FrameId, HostServiceId, LayoutEvent, NveDirectHostEnv, NveGestureDisposition,
     NveHostCallbacks, NveIntrinsicSize, NvePropsRef, NveSizeConstraints, ScrollEvent, SurfaceId,
-    TextInputEvent, TimestampUs, ValidatedEvents, ROOT_NODE_ID,
+    TimestampUs, ValidatedEvents, ROOT_NODE_ID,
 };
 use nve_desktop_menu::{DesktopMenuCapabilities, DesktopMenuEvent};
 use nve_dioxus::DioxusSurface;
@@ -23,7 +23,7 @@ use crate::persist::{
 };
 use crate::props::{PropUpdates, apply_prop_updates};
 use crate::sdk::{HostEventSyncReport, StudioHostServices};
-use crate::state::{ActiveView, ChannelKind, LayoutEngineMode, WorkspaceState};
+use crate::state::{ActiveView, LayoutEngineMode, WorkspaceState};
 use crate::{create_surface, ui};
 
 /// Safe `NveApp` wrapper exported via `nve_get_interface` for native shells & Tier-2 hot-swap.
@@ -406,8 +406,6 @@ impl NveApp for StudioWorkspaceModule {
                     }
                     streaming
                 })
-            } else if ev.text_input() == Some(TextInputEvent::Submit) {
-                self.update_state(submit_active_composer)
             } else {
                 false
             };
@@ -586,20 +584,3 @@ impl NveApp for StudioWorkspaceModule {
     }
 }
 
-/// Host `Submit` (Return key): runs the open palette's selection, else submits the active view's
-/// composer. Returns `true` when something was submitted.
-fn submit_active_composer(state: &mut WorkspaceState) -> bool {
-    if state.palette.open {
-        return state.execute_palette_selected();
-    }
-    match state.current.active_view {
-        ActiveView::Board => state.submit_new_task_draft(),
-        ActiveView::ChannelEngineering => state.submit_channel_draft(ChannelKind::Engineering),
-        ActiveView::ChannelDesign => state.submit_channel_draft(ChannelKind::Design),
-        ActiveView::Docs if state.current.doc_editing_block_id.is_some() => {
-            state.commit_doc_block_edit()
-        }
-        ActiveView::Docs => state.submit_new_doc_block_draft(),
-        _ => false,
-    }
-}

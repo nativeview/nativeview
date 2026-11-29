@@ -364,33 +364,13 @@ pub fn Sheet(
                                 .clone()
                                 .unwrap_or_else(|| close_txt.clone());
                             rsx! {
-                                pressable {
-                                    test_id: "{resolved_close_tid}",
-                                    accessibility_role: "button",
-                                    accessibility_label: "{close_a11y}",
+                                super::actions::ButtonPressable {
+                                    test_id: Some(resolved_close_tid.clone()),
+                                    accessibility_label: Some(close_a11y),
                                     tab_index: 0,
                                     nve_style: close_style,
-                                    onpress: move |_| {
+                                    on_press: move |_| {
                                         let _ = dismiss();
-                                    },
-                                    onkeydown: move |ev: KeyEvent| {
-                                        #[cfg(not(target_arch = "wasm32"))]
-                                        {
-                                            let key_data = ev.data();
-                                            if !key_data.is_composing
-                                                && !key_data.meta
-                                                && !key_data.ctrl
-                                                && !key_data.alt
-                                                && matches!(key_data.key.as_str(), "Enter" | " " | "Space")
-                                                && dismiss()
-                                            {
-                                                ev.stop_propagation();
-                                            }
-                                        }
-                                        #[cfg(target_arch = "wasm32")]
-                                        {
-                                            let _ = ev;
-                                        }
                                     },
                                     text {
                                         nve_style: close_text_style,

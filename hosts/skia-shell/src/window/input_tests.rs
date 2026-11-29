@@ -456,3 +456,103 @@ fn uncontrolled_text_input_updates_value_and_caret_locally() {
     assert_eq!(session.backend().text_input_value(session.store(), NodeId::new(12, 0)).as_deref(), Some("h"));
     assert_eq!(session.backend().focus_state().caret_byte_index, 1);
 }
+
+#[test]
+fn dvorak_and_azerty_shortcuts_inside_text_input_and_bare_modifier_modality() {
+    use nve_backend_skia::FocusModality;
+    use winit::keyboard::{KeyCode, PhysicalKey};
+
+    let mut session = new_text_session(false);
+    let r10 = session.layout_of(NodeId::new(10, 0)).unwrap();
+    session.handle_click_logical(r10.x + 10.0, r10.y + 10.0).unwrap();
+    assert_eq!(session.focused_node(), Some(NodeId::new(10, 0)));
+    assert!(session.clipboard_mut().set_text("CLIPBOARD"));
+
+    // Pointer click established Pointer modality; pressing bare Shift/Super must NOT flip it.
+    assert_eq!(
+        session.backend().interaction_tracker().last_input_modality(),
+        FocusModality::Pointer
+    );
+    let _ = session
+        .handle_keyboard_input_ex(
+            &Key::Named(NamedKey::Shift),
+            PhysicalKey::Code(KeyCode::ShiftLeft),
+            None,
+            ModifiersState::SHIFT,
+            false,
+        )
+        .unwrap();
+    assert_eq!(
+        session.backend().interaction_tracker().last_input_modality(),
+        FocusModality::Pointer,
+        "bare modifier press must not switch modality from Pointer to Keyboard"
+    );
+
+    // Seed input text before verifying non-QWERTY Latin shortcuts and Cyrillic clipboard parity.
+    assert!(session
+        .handle_keyboard_input(&Key::Character("Hello".into()), Some("Hello"), ModifiersState::empty())
+        .unwrap());
+    assert_eq!(session.app().title_value, "Hello");
+
+    // Dvorak Cmd+K emits logical 'k' on physical KeyV: MUST forward KeyDown (NOT Paste).
+    assert!(session
+        .handle_keyboard_input_ex(
+            &Key::Character("k".into()),
+            PhysicalKey::Code(KeyCode::KeyV),
+            None,
+            ModifiersState::SUPER,
+            false,
+        )
+        .unwrap());
+    assert_eq!(
+        session.app().title_value,
+        "Hello",
+        "Dvorak Cmd+K (physical KeyV) must not hijack into Paste"
+    );
+    assert_eq!(
+        session.app().keydowns.last().map(|(_, s)| s.as_str()),
+        Some("Cmd+k")
+    );
+
+    // French AZERTY Cmd+Q emits logical 'q' on physical KeyA: MUST forward KeyDown (NOT SelectAll).
+    assert!(session
+        .handle_keyboard_input_ex(
+            &Key::Character("q".into()),
+            PhysicalKey::Code(KeyCode::KeyA),
+            None,
+            ModifiersState::SUPER,
+            false,
+        )
+        .unwrap());
+    assert_eq!(
+        session.backend().focus_state().selection_range(),
+        None,
+        "AZERTY Cmd+Q (physical KeyA) must not hijack into SelectAll"
+    );
+    assert_eq!(
+        session.app().keydowns.last().map(|(_, s)| s.as_str()),
+        Some("Cmd+q")
+    );
+
+    // Non-Latin Russian Cyrillic Cmd+с on physical KeyC still triggers SelectAll + Copy!
+    assert!(session
+        .handle_keyboard_input_ex(
+            &Key::Character("ф".into()),
+            PhysicalKey::Code(KeyCode::KeyA),
+            None,
+            ModifiersState::SUPER,
+            false,
+        )
+        .unwrap());
+    assert_eq!(session.selected_text().as_deref(), Some("Hello"));
+    assert!(session
+        .handle_keyboard_input_ex(
+            &Key::Character("с".into()),
+            PhysicalKey::Code(KeyCode::KeyC),
+            None,
+            ModifiersState::SUPER,
+            false,
+        )
+        .unwrap());
+    assert_eq!(session.clipboard_mut().get_text().as_deref(), Some("Hello"));
+}

@@ -549,8 +549,9 @@ object NveSceneCapture {
 
     private fun copy(b: ByteBuffer): ByteArray = ByteArray(b.remaining()).also { b.duplicate().get(it) }
     private fun box(s: SceneReader, t: Tables, i: Int): NveBox {
+        val displayNone = SceneSemantics.displayNone(s, t, i)
         val r = s.rowOf(t.visual, i)
-        if (r < 0) return NveBox()
+        if (r < 0) return if (displayNone) NveBox(visible = false) else NveBox()
         val v = t.visual!!
         return NveBox(
             background = v.color(r, NveTables.Visual.BACKGROUND),
@@ -559,7 +560,7 @@ object NveSceneCapture {
             radius = maxOf(0f, SceneSemantics.finite(v.f32(r, NveTables.Visual.BORDER_RADIUS), 0f)),
             opacity = SceneSemantics.finite(v.f32(r, NveTables.Visual.OPACITY), 1f).coerceIn(0f, 1f),
             zIndex = v.i32(r, NveTables.Visual.Z_INDEX),
-            visible = v.u32(r, NveTables.Visual.VISIBILITY) != NveTables.Values.Visibility.HIDDEN,
+            visible = !displayNone && v.u32(r, NveTables.Visual.VISIBILITY) != NveTables.Values.Visibility.HIDDEN,
         )
     }
 

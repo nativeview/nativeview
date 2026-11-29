@@ -6,7 +6,7 @@ use nve_engine::{FocusRecoveryResult, LayoutRect};
 use nve_layout::{is_subtree_closed_overlay, StoreLayoutEngine};
 use nve_store::NodeStore;
 use nve_tables::interaction::FocusModality;
-use nve_tables::tables::{is_subtree_display_none, InputKind, Interaction, TextInput, Typography};
+use nve_tables::tables::{is_subtree_display_none, InputKind, TextInput, Typography};
 
 /// Dirty summary returned by [`SkiaBackend::reconcile_focus_state`] for commit scene sync.
 #[derive(Debug, Clone, Copy, Default)]
@@ -223,11 +223,12 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         node_id: Option<NodeId>,
         modality: FocusModality,
     ) {
+        let _ = self.layout_tree.scene_mut().take_focus_transition();
         let node_id = node_id.filter(|&id| {
             store.is_live(id)
                 && !is_subtree_display_none(store, id)
                 && !is_subtree_closed_overlay(store, id)
-                && !store.try_row::<Interaction>(id).is_some_and(|i| i.disabled())
+                && !nve_engine::is_subtree_disabled(store, id)
         });
         let prev = self.focus.focused_node;
         let prev_tracker = self.layout_tree.interaction_tracker().focused();

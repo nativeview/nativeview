@@ -90,3 +90,60 @@ fn focus_visible_in_text_input_and_target_local_norm_flags_roundtrip() {
     assert_eq!(p_nan.raw().payload[4], 0);
     assert_eq!(p_nan.raw().payload[5], 0);
 }
+
+#[test]
+fn raw_ffi_ingress_rejects_hostile_target_local_norm_events() {
+    use nve_abi::event::{EventValidationError, NveEvent, ValidatedEvents, NVE_TABLE_INTERACTION};
+    use nve_abi::EventId;
+
+    // 1. TARGET_LOCAL_NORM combined with INLINE_KEY_UTF8 collides on payload[4..6].
+    let mut conflicting = NveEvent::new(
+        NVE_TABLE_INTERACTION,
+        SurfaceId::ROOT,
+        NodeId::new(3, 1),
+        TimestampUs(10),
+        EventId(InteractionEvent::KeyDown as u32),
+    );
+    conflicting.flags = EventFlags::TARGET_LOCAL_NORM.union(EventFlags::INLINE_KEY_UTF8);
+    conflicting.payload[1] = 1;
+    conflicting.payload[2] = u32::from_le_bytes([b'a', 0, 0, 0]);
+    assert_eq!(
+        ValidatedEvents::validate(&[conflicting], &[]).unwrap_err(),
+        EventValidationError::ConflictingFlags { index: 0 }
+    );
+
+    // 2. TARGET_LOCAL_NORM with NaN or Inf payload floats is rejected at ingress.
+    for (nx, ny) in [(f32::NAN, 0.5), (0.5, f32::INFINITY), (f32::NEG_INFINITY, 0.0)] {
+        let mut bad = NveEvent::new(
+            NVE_TABLE_INTERACTION,
+            SurfaceId::ROOT,
+            NodeId::new(4, 1),
+            TimestampUs(11),
+            EventId(InteractionEvent::PointerDown as u32),
+        );
+        bad.flags = EventFlags::TARGET_LOCAL_NORM;
+        bad.payload[4] = nx.to_bits();
+        bad.payload[5] = ny.to_bits();
+        assert_eq!(
+            ValidatedEvents::validate(&[bad], &[]).unwrap_err(),
+            EventValidationError::InvalidTargetLocalNorm { index: 0 }
+        );
+    }
+
+    // 3. Finite TARGET_LOCAL_NORM passes ingress and decodes cleanly.
+    let mut ok = NveEvent::new(
+        NVE_TABLE_INTERACTION,
+        SurfaceId::ROOT,
+        NodeId::new(5, 1),
+        TimestampUs(12),
+        EventId(InteractionEvent::PointerMove as u32),
+    );
+    ok.flags = EventFlags::TARGET_LOCAL_NORM;
+    ok.payload[4] = 0.4_f32.to_bits();
+    ok.payload[5] = 0.8_f32.to_bits();
+    let ok_events = [ok];
+    let validated = ValidatedEvents::validate(&ok_events, &[]).expect("finite norm accepted");
+    let ev = validated.get(0).unwrap();
+    assert_eq!(ev.target_norm_x(), Some(0.4));
+    assert_eq!(ev.target_norm_y(), Some(0.8));
+}

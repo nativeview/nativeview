@@ -70,7 +70,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
         match outcome {
             FocusRecoveryResult::Unchanged => {
-                self.last_focus_transition = None;
+                // Preserve any un-drained `last_focus_transition` from earlier commits in the
+                // same batch (e.g. multiple queued remote wire frames drained together).
                 (FocusRecoveryResult::Unchanged, false)
             }
             FocusRecoveryResult::Moved {
@@ -101,7 +102,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 if layout_rerun {
                     let _ = self.recompute_layout(store);
                 }
-                self.last_focus_transition = Some((previous, Some(next), focus_visible));
+                let prev = self
+                    .last_focus_transition
+                    .map_or(previous, |(orig_prev, _, _)| orig_prev);
+                self.last_focus_transition = Some((prev, Some(next), focus_visible));
                 (outcome, layout_rerun)
             }
             FocusRecoveryResult::Cleared { previous } => {
@@ -125,7 +129,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 if layout_rerun {
                     let _ = self.recompute_layout(store);
                 }
-                self.last_focus_transition = Some((Some(previous), None, false));
+                let prev = self
+                    .last_focus_transition
+                    .map_or(Some(previous), |(orig_prev, _, _)| orig_prev);
+                self.last_focus_transition = Some((prev, None, false));
                 (outcome, layout_rerun)
             }
         }

@@ -503,6 +503,51 @@ final class NveRuntimeHostTests: XCTestCase {
         }
     }
 
+    func testClosedOverlayAndDisplayNoneAreHiddenInTablesAndAccessibility() throws {
+        var s = SceneBuilder()
+        let root = s.node(rect: CGRect(x: 0, y: 0, width: 200, height: 200))
+        let hiddenLayout = s.node(parent: root, rect: CGRect(x: 0, y: 0, width: 50, height: 20))
+        let hiddenLayoutChild = s.node(parent: hiddenLayout, rect: CGRect(x: 0, y: 0, width: 50, height: 20))
+        let closedOverlay = s.node(parent: root, rect: CGRect(x: 0, y: 30, width: 100, height: 40))
+        let closedOverlayChild = s.node(parent: closedOverlay, rect: CGRect(x: 0, y: 30, width: 100, height: 20))
+        let openOverlay = s.node(parent: root, rect: CGRect(x: 0, y: 80, width: 100, height: 40))
+        let openOverlayChild = s.node(parent: openOverlay, rect: CGRect(x: 0, y: 80, width: 100, height: 20))
+        s.setChildren(root, [hiddenLayout, closedOverlay, openOverlay])
+        s.setChildren(hiddenLayout, [hiddenLayoutChild])
+        s.setChildren(closedOverlay, [closedOverlayChild])
+        s.setChildren(openOverlay, [openOverlayChild])
+        s.edit(NveTables.Layout.key, words: NveTables.Layout.words, sparse: false, defaults: NveTables.Layout.defaults, hiddenLayout) {
+            SceneBuilder.put(&$0, NveTables.Layout.display, NveDisplay.none_.rawValue)
+        }
+        s.sparse(NveTables.Overlay.key, words: NveTables.Overlay.words, defaults: NveTables.Overlay.defaults, closedOverlay) {
+            SceneBuilder.put(&$0, NveTables.Overlay.options, UInt32(0))
+        }
+        s.sparse(NveTables.Overlay.key, words: NveTables.Overlay.words, defaults: NveTables.Overlay.defaults, openOverlay) {
+            SceneBuilder.put(&$0, NveTables.Overlay.options, NveOverlayFlags.open)
+        }
+        s.text(hiddenLayoutChild, "Hidden Layout")
+        s.text(closedOverlayChild, "Closed Modal")
+        s.text(openOverlayChild, "Open Modal")
+        m.scene = s
+
+        let session = try makeSession()
+        try session.withScene { scene in
+            let t = NveRuntimeTables(scene: scene)
+            XCTAssertTrue(t.isDisplayNone(hiddenLayout.index))
+            XCTAssertEqual(t.visibility(hiddenLayout.index), .hidden)
+            XCTAssertTrue(t.isDisplayNone(closedOverlay.index))
+            XCTAssertEqual(t.visibility(closedOverlay.index), .hidden)
+            XCTAssertFalse(t.isDisplayNone(openOverlay.index))
+            XCTAssertNotEqual(t.visibility(openOverlay.index), .hidden)
+        }
+        let store = NveSceneStore(session: session)
+        store.sync()
+        let ids = Set(store.accessibilityElements().map(\.id))
+        XCTAssertFalse(ids.contains(hiddenLayoutChild), "display:none subtree excluded from accessibility")
+        XCTAssertFalse(ids.contains(closedOverlayChild), "closed overlay (!OPEN) subtree excluded from accessibility")
+        XCTAssertTrue(ids.contains(openOverlayChild), "open overlay child remains accessible")
+    }
+
     func testV6MeasureFrame0AndHostServicesWrappers() throws {
         let session = try makeSession()
 

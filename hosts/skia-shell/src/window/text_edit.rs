@@ -256,16 +256,28 @@ pub fn classify_focused_key(
         }
         Key::Character(ch) => {
             if primary && !alt && !shift {
-                if ch.eq_ignore_ascii_case("a") || physical == PhysicalKey::Code(KeyCode::KeyA) {
+                // Only fall back to physical QWERTY key positions on non-Latin layouts (Cyrillic,
+                // Greek, Arabic, Hebrew) so Dvorak (`KeyV`='k') and AZERTY (`KeyA`='q') shortcuts
+                // inside `TextInput` are never hijacked as clipboard commands.
+                let is_ascii_letter = ch.chars().next().is_some_and(|c| c.is_ascii_alphabetic());
+                if ch.eq_ignore_ascii_case("a")
+                    || (!is_ascii_letter && physical == PhysicalKey::Code(KeyCode::KeyA))
+                {
                     return FocusedKeyAction::SelectAll;
                 }
-                if ch.eq_ignore_ascii_case("c") || physical == PhysicalKey::Code(KeyCode::KeyC) {
+                if ch.eq_ignore_ascii_case("c")
+                    || (!is_ascii_letter && physical == PhysicalKey::Code(KeyCode::KeyC))
+                {
                     return FocusedKeyAction::Copy;
                 }
-                if ch.eq_ignore_ascii_case("x") || physical == PhysicalKey::Code(KeyCode::KeyX) {
+                if ch.eq_ignore_ascii_case("x")
+                    || (!is_ascii_letter && physical == PhysicalKey::Code(KeyCode::KeyX))
+                {
                     return FocusedKeyAction::Cut;
                 }
-                if ch.eq_ignore_ascii_case("v") || physical == PhysicalKey::Code(KeyCode::KeyV) {
+                if ch.eq_ignore_ascii_case("v")
+                    || (!is_ascii_letter && physical == PhysicalKey::Code(KeyCode::KeyV))
+                {
                     return FocusedKeyAction::Paste;
                 }
             }

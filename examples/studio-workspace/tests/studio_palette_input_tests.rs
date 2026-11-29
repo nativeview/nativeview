@@ -347,7 +347,21 @@ fn cmd_k_command_palette_fuzzy_filtering_keyboard_navigation_and_execution() {
     send_keydown(&mut app, &mut host, "ArrowDown", false, false, 8);
     assert_eq!(app.state_snapshot().palette.selected, 1);
 
-    send_keydown(&mut app, &mut host, "Enter", false, false, 9);
+    let submit_in = |app: &mut StudioWorkspaceModule,
+                     host: &mut StoreWireReplica<HeadlessBackend>,
+                     tid: &str,
+                     value: &str,
+                     fid: u64| {
+        let nid = find_in_store(host.store(), tid)
+            .unwrap_or_else(|| panic!("missing testID='{tid}'"));
+        let mut ev = EventBatchBuf::new();
+        ev.push_submit(SurfaceId::ROOT, nid, TimestampUs(fid * 16_000), value);
+        assert!(app.dispatch_events(ev.as_validated()), "submit on '{tid}' not handled");
+        let frame = app.render(FrameId(fid)).to_vec();
+        host.submit_nve2_frame(&frame).unwrap();
+    };
+
+    submit_in(&mut app, &mut host, "palette-input", "Accent:", 9);
     assert!(!app.state_snapshot().palette.open);
     assert_eq!(
         app.state_snapshot().current.studio.accent,
@@ -356,7 +370,7 @@ fn cmd_k_command_palette_fuzzy_filtering_keyboard_navigation_and_execution() {
 
     send_keydown(&mut app, &mut host, "k", true, false, 10);
     type_in(&mut app, &mut host, "palette-input", "yga", 11);
-    send_keydown(&mut app, &mut host, "Enter", false, false, 12);
+    submit_in(&mut app, &mut host, "palette-input", "yga", 12);
     assert_eq!(
         app.state_snapshot().current.studio.layout_engine,
         LayoutEngineMode::Yoga
@@ -364,10 +378,36 @@ fn cmd_k_command_palette_fuzzy_filtering_keyboard_navigation_and_execution() {
 
     send_keydown(&mut app, &mut host, "k", true, false, 13);
     type_in(&mut app, &mut host, "palette-input", "isld", 14);
-    send_keydown(&mut app, &mut host, "Enter", false, false, 15);
+    submit_in(&mut app, &mut host, "palette-input", "isld", 15);
     assert_eq!(
         app.state_snapshot().current.active_view,
         ActiveView::Islands
+    );
+
+    // Pressing Enter on `palette-close` must close the palette without executing the selected item.
+    send_keydown(&mut app, &mut host, "k", true, false, 16);
+    assert!(app.state_snapshot().palette.open);
+    type_in(&mut app, &mut host, "palette-input", "Accent: Amber", 17);
+    let close_nid = find_in_store(host.store(), "palette-close")
+        .expect("missing testID='palette-close'");
+    let mut close_enter = EventBatchBuf::new();
+    close_enter.push_key_down(
+        SurfaceId::ROOT,
+        close_nid,
+        TimestampUs(18 * 16_000),
+        "Enter",
+        "Enter",
+        EventFlags::EMPTY,
+        13,
+    );
+    assert!(app.dispatch_events(close_enter.as_validated()));
+    let frame = app.render(FrameId(18)).to_vec();
+    host.submit_nve2_frame(&frame).unwrap();
+    assert!(!app.state_snapshot().palette.open);
+    assert_eq!(
+        app.state_snapshot().current.studio.accent,
+        AccentTheme::Violet,
+        "Enter on palette-close must close the palette without hijacking into execute_palette_selected"
     );
 
     let mut h = MultiBackendHarness::new(960.0, 640.0);

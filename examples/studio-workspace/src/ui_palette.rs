@@ -305,14 +305,6 @@ fn PaletteShortcuts() -> Element {
         ShortcutSpec::named(ModFlags::EMPTY, NamedShortcutKey::ArrowUp).allow_in_text_input(),
         move || store.update(|st| st.move_palette_selection(-1)),
     );
-    use_shortcut(
-        ShortcutSpec::named(ModFlags::EMPTY, NamedShortcutKey::Enter).allow_in_text_input(),
-        move || {
-            store.update(|st| {
-                let _ = st.execute_palette_selected();
-            });
-        },
-    );
     rsx! {}
 }
 

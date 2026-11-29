@@ -2,15 +2,38 @@
 //! over `&NodeStore`, shared across `LaidOutScene` (Skia/Headless) and `WebBackend`.
 
 use nve_abi::NodeId;
-use nve_store::{NodeStore, NveTable, TableStorage};
+use nve_store::NodeStore;
 use nve_tables::interaction::{resolve_focus_visible, FocusModality};
-use nve_tables::tables::{
-    is_subtree_display_none, Accessibility, AriaRole, InputKind, Interaction, Link, Overlay,
-    OverlayFlags, OverlayLayer, TextInput,
+use nve_tables::tables::{is_subtree_display_none, Interaction};
+
+pub use crate::focus_query::{
+    first_focusable_in_subtree, first_matching_in_subtree, is_composite_aria_group,
+    is_focusable_node, is_subtree_closed_overlay, is_subtree_disabled, is_text_entry_node,
+    is_within_subtree, topmost_open_modal,
+};
+use crate::focus_query::{
+    is_open_modal, is_tabbable_node, pick_modal_initial_focus, MAX_TREE_DEPTH,
 };
 
-const MAX_TREE_DEPTH: usize = 256;
 const PRE_MODAL_STACK_CAP: usize = 8;
+
+/// Paired `(modal, saved_return_focus)` entry in [`FocusAnchor`]'s inline modal stack.
+/// Empty slots use `modal == NodeId::NULL` so no separate length field is needed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ModalStackEntry {
+    modal: NodeId,
+    return_focus: NodeId,
+}
+
+impl Default for ModalStackEntry {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            modal: NodeId::NULL,
+            return_focus: NodeId::NULL,
+        }
+    }
+}
 
 /// Snapshot of the currently focused node's structural context used to recover focus deterministically
 /// when the focused node (or any ancestor wrapper) unmounts, hides, disables, or exits a modal.
@@ -21,9 +44,8 @@ pub struct FocusAnchor {
     pub next_sibling: Option<NodeId>,
     /// Ancestor chain `(ancestor, child_index)` from immediate parent up to `NodeId::ROOT`.
     pub trail: Vec<(NodeId, usize)>,
-    /// Bounded stack of pre-modal focused nodes for nested modal focus return (up to 8 levels;
-    /// empty slots hold `NodeId::NULL`, eliminating any separate length invariant).
-    pre_modal_focus: [NodeId; PRE_MODAL_STACK_CAP],
+    /// Bounded stack of open modals paired with their pre-modal return focus (up to 8 levels).
+    modal_stack: [ModalStackEntry; PRE_MODAL_STACK_CAP],
     /// Topmost open modal overlay observed on the last commit/snapshot.
     pub active_modal: Option<NodeId>,
     /// Nearest enclosing composite ARIA group (`tablist`, `menu`, `radiogroup`, `listbox`, `grid`).
@@ -41,7 +63,7 @@ impl FocusAnchor {
         self.prev_sibling = None;
         self.next_sibling = None;
         self.trail.clear();
-        self.pre_modal_focus = [NodeId::NULL; PRE_MODAL_STACK_CAP];
+        self.modal_stack = [ModalStackEntry::default(); PRE_MODAL_STACK_CAP];
         self.active_modal = None;
         self.composite_group = None;
         self.was_roving_active = false;
@@ -50,24 +72,83 @@ impl FocusAnchor {
     }
 
     #[inline]
-    pub fn push_pre_modal(&mut self, node: NodeId) {
-        if node.is_null() {
+    fn modal_stack_index(&self, modal: NodeId) -> Option<usize> {
+        if modal.is_null() {
+            return None;
+        }
+        self.modal_stack.iter().position(|e| e.modal == modal)
+    }
+
+    #[inline]
+    fn push_modal(&mut self, modal: NodeId, return_focus: Option<NodeId>) {
+        if modal.is_null() || self.modal_stack_index(modal).is_some() {
             return;
         }
-        if let Some(slot) = self.pre_modal_focus.iter_mut().find(|n| n.is_null()) {
-            *slot = node;
+        let entry = ModalStackEntry {
+            modal,
+            return_focus: return_focus.unwrap_or(NodeId::NULL),
+        };
+        if let Some(slot) = self.modal_stack.iter_mut().find(|e| e.modal.is_null()) {
+            *slot = entry;
         } else {
-            self.pre_modal_focus.copy_within(1..PRE_MODAL_STACK_CAP, 0);
-            self.pre_modal_focus[PRE_MODAL_STACK_CAP - 1] = node;
+            self.modal_stack.copy_within(1..PRE_MODAL_STACK_CAP, 0);
+            self.modal_stack[PRE_MODAL_STACK_CAP - 1] = entry;
         }
     }
 
     #[inline]
-    pub fn pop_pre_modal(&mut self) -> Option<NodeId> {
-        let pos = self.pre_modal_focus.iter().rposition(|n| !n.is_null())?;
-        let out = self.pre_modal_focus[pos];
-        self.pre_modal_focus[pos] = NodeId::NULL;
-        Some(out)
+    fn unwind_modals_above(
+        &mut self,
+        target_modal: Option<NodeId>,
+        store: &NodeStore,
+        scope_root: NodeId,
+    ) -> Option<NodeId> {
+        let stop_len = target_modal
+            .and_then(|m| self.modal_stack_index(m))
+            .map_or(0, |idx| idx + 1);
+        let mut returned = None;
+        for idx in (stop_len..PRE_MODAL_STACK_CAP).rev() {
+            let entry = self.modal_stack[idx];
+            if entry.modal.is_null() {
+                continue;
+            }
+            self.modal_stack[idx] = ModalStackEntry::default();
+            if returned.is_none()
+                && !entry.return_focus.is_null()
+                && is_focusable_node(store, entry.return_focus)
+                && is_within_subtree(store, entry.return_focus, scope_root)
+            {
+                returned = Some(entry.return_focus);
+            }
+        }
+        returned
+    }
+
+    #[inline]
+    fn prune_closed_top_modals(
+        &mut self,
+        store: &NodeStore,
+        exclude_subtree: NodeId,
+    ) -> Option<NodeId> {
+        let mut carried = None;
+        for idx in (0..PRE_MODAL_STACK_CAP).rev() {
+            let entry = self.modal_stack[idx];
+            if entry.modal.is_null() {
+                continue;
+            }
+            if is_open_modal(store, entry.modal) {
+                break;
+            }
+            self.modal_stack[idx] = ModalStackEntry::default();
+            if carried.is_none()
+                && !entry.return_focus.is_null()
+                && is_focusable_node(store, entry.return_focus)
+                && !is_within_subtree(store, entry.return_focus, exclude_subtree)
+            {
+                carried = Some(entry.return_focus);
+            }
+        }
+        carried
     }
 }
 
@@ -87,214 +168,6 @@ pub enum FocusRecoveryResult {
     Cleared { previous: NodeId },
 }
 
-/// Returns `true` when `id` is a live editable text-entry control (`TextInput` with non-hidden kind).
-#[inline]
-pub fn is_text_entry_node(store: &NodeStore, id: NodeId) -> bool {
-    store.is_live(id)
-        && store
-            .try_row::<TextInput>(id)
-            .is_some_and(|t| t.input_kind() != InputKind::Hidden)
-}
-
-/// Returns `true` when `id` or any ancestor owns a closed [`Overlay`] row.
-#[inline]
-pub fn is_subtree_closed_overlay(store: &NodeStore, id: NodeId) -> bool {
-    let mut cur = Some(id);
-    for _ in 0..MAX_TREE_DEPTH {
-        let Some(nid) = cur else {
-            break;
-        };
-        if store
-            .try_row::<Overlay>(nid)
-            .is_some_and(|ov| !ov.options().contains(OverlayFlags::OPEN))
-        {
-            return true;
-        }
-        cur = store.parent(nid).filter(|&p| p != nid);
-    }
-    false
-}
-
-/// Returns `true` when `id` or any ancestor has `Interaction::disabled == true`.
-#[inline]
-pub fn is_subtree_disabled(store: &NodeStore, id: NodeId) -> bool {
-    let mut cur = Some(id);
-    for _ in 0..MAX_TREE_DEPTH {
-        let Some(nid) = cur else {
-            break;
-        };
-        if store
-            .try_row::<Interaction>(nid)
-            .is_some_and(|i| i.disabled())
-        {
-            return true;
-        }
-        cur = store.parent(nid).filter(|&p| p != nid);
-    }
-    false
-}
-
-/// Returns `true` when `id` is live, visible, enabled, inside no closed overlay, and focusable.
-#[inline]
-pub fn is_focusable_node(store: &NodeStore, id: NodeId) -> bool {
-    if !store.is_live(id)
-        || is_subtree_display_none(store, id)
-        || is_subtree_closed_overlay(store, id)
-        || is_subtree_disabled(store, id)
-    {
-        return false;
-    }
-    if is_text_entry_node(store, id) || store.has::<Link>(id) {
-        return true;
-    }
-    store.try_row::<Interaction>(id).is_some_and(|i| {
-        let l = i.listeners();
-        i.focusable()
-            || i.tab_index().is_some()
-            || l.contains(nve_abi::InteractionEvent::Focus)
-            || l.contains(nve_abi::InteractionEvent::Blur)
-    })
-}
-
-/// Returns `true` when `id` is a composite ARIA widget group using roving tabindex.
-#[inline]
-pub fn is_composite_aria_group(store: &NodeStore, id: NodeId) -> bool {
-    store
-        .try_row::<Accessibility>(id)
-        .and_then(|a| a.role())
-        .is_some_and(|r| {
-            matches!(
-                r,
-                AriaRole::TabList
-                    | AriaRole::Menu
-                    | AriaRole::RadioGroup
-                    | AriaRole::ListBox
-                    | AriaRole::Grid
-            )
-        })
-}
-
-/// Returns `true` when `node` equals `ancestor` or descends from `ancestor`.
-#[inline]
-pub fn is_within_subtree(store: &NodeStore, node: NodeId, ancestor: NodeId) -> bool {
-    let mut cur = Some(node);
-    for _ in 0..MAX_TREE_DEPTH {
-        let Some(nid) = cur else {
-            break;
-        };
-        if nid == ancestor {
-            return true;
-        }
-        cur = store.parent(nid).filter(|&p| p != nid);
-    }
-    false
-}
-
-/// Finds the topmost open modal [`Overlay`] node in deterministic document order (zero allocs).
-pub fn topmost_open_modal(store: &NodeStore, dfs_scratch: &mut Vec<NodeId>) -> Option<NodeId> {
-    let TableStorage {
-        owners, row_count, ..
-    } = store.table_storage(Overlay::slot())?;
-    let mut first_modal: Option<NodeId> = None;
-    let mut open_modal_count = 0usize;
-    for &nid in owners.iter().take(row_count) {
-        if nid.is_null() || !store.is_live(nid) {
-            continue;
-        }
-        let Some(ov) = store.try_row::<Overlay>(nid) else {
-            continue;
-        };
-        if ov.layer() == OverlayLayer::Modal
-            && ov.options().contains(OverlayFlags::OPEN)
-            && !is_subtree_display_none(store, nid)
-            && is_within_subtree(store, nid, NodeId::ROOT)
-        {
-            first_modal = Some(nid);
-            open_modal_count += 1;
-        }
-    }
-    if open_modal_count <= 1 {
-        return first_modal;
-    }
-    // Multiple open modals: pick the last one in document pre-order.
-    dfs_scratch.clear();
-    dfs_scratch.push(NodeId::ROOT);
-    let mut last_modal = first_modal;
-    while let Some(cur) = dfs_scratch.pop() {
-        if is_subtree_display_none(store, cur) {
-            continue;
-        }
-        if store
-            .try_row::<Overlay>(cur)
-            .is_some_and(|ov| ov.layer() == OverlayLayer::Modal && ov.options().contains(OverlayFlags::OPEN))
-        {
-            last_modal = Some(cur);
-        }
-        for &child in store.children(cur).iter().rev() {
-            dfs_scratch.push(child);
-        }
-    }
-    last_modal
-}
-
-/// Finds the first focusable node inside `root`'s subtree matching `predicate` in document pre-order.
-pub fn first_matching_in_subtree(
-    store: &NodeStore,
-    root: NodeId,
-    dfs_scratch: &mut Vec<NodeId>,
-    mut predicate: impl FnMut(&NodeStore, NodeId) -> bool,
-) -> Option<NodeId> {
-    if !store.is_live(root)
-        || is_subtree_display_none(store, root)
-        || is_subtree_closed_overlay(store, root)
-        || is_subtree_disabled(store, root)
-    {
-        return None;
-    }
-    dfs_scratch.clear();
-    dfs_scratch.push(root);
-    while let Some(cur) = dfs_scratch.pop() {
-        if !store.is_live(cur) {
-            continue;
-        }
-        if cur != root
-            && (nve_tables::tables::is_node_display_none(store, cur)
-                || store
-                    .try_row::<Overlay>(cur)
-                    .is_some_and(|ov| !ov.options().contains(OverlayFlags::OPEN))
-                || store
-                    .try_row::<Interaction>(cur)
-                    .is_some_and(|i| i.disabled()))
-        {
-            continue;
-        }
-        if predicate(store, cur) {
-            return Some(cur);
-        }
-        for &child in store.children(cur).iter().rev() {
-            dfs_scratch.push(child);
-        }
-    }
-    None
-}
-
-#[inline]
-pub fn first_focusable_in_subtree(
-    store: &NodeStore,
-    root: NodeId,
-    dfs_scratch: &mut Vec<NodeId>,
-) -> Option<NodeId> {
-    first_matching_in_subtree(store, root, dfs_scratch, is_focusable_node)
-}
-
-#[inline]
-fn is_tabbable_node(store: &NodeStore, id: NodeId) -> bool {
-    is_focusable_node(store, id)
-        && store
-            .try_row::<Interaction>(id)
-            .and_then(|i| i.tab_index())
-            .is_none_or(|ti| ti >= 0)
-}
 
 /// Captures `focused`'s sibling handles, ancestor `(parent, child_index)` trail, composite ARIA
 /// group, and active modal into `anchor` (zero steady-state allocations).
@@ -313,7 +186,11 @@ pub fn snapshot_focus_anchor(
     anchor.composite_group = None;
     anchor.was_roving_active = false;
     anchor.was_text_entry = focused.is_some_and(|id| is_text_entry_node(store, id));
-    anchor.active_modal = topmost_open_modal(store, dfs_scratch);
+    let topmost = topmost_open_modal(store, dfs_scratch);
+    anchor.active_modal = topmost;
+    if let Some(m) = topmost {
+        anchor.push_modal(m, None);
+    }
 
     let Some(id) = focused else {
         return;
@@ -403,19 +280,6 @@ fn recover_from_trail(
         .or_else(|| first_focusable_in_subtree(store, scope_root, dfs_scratch))
 }
 
-fn pick_modal_initial_focus(
-    store: &NodeStore,
-    modal_root: NodeId,
-    dfs_scratch: &mut Vec<NodeId>,
-) -> Option<NodeId> {
-    first_matching_in_subtree(store, modal_root, dfs_scratch, |s, id| {
-        is_focusable_node(s, id)
-            && s.try_row::<Interaction>(id).is_some_and(|i| i.autofocus())
-    })
-    .or_else(|| first_matching_in_subtree(store, modal_root, dfs_scratch, is_tabbable_node))
-    .or_else(|| first_focusable_in_subtree(store, modal_root, dfs_scratch))
-}
-
 /// Resolves deterministic focus recovery after a committed `NodeStore` mutation (zero allocs).
 ///
 /// Handles:
@@ -434,17 +298,85 @@ pub fn resolve_focus_recovery(
     let prev_modal = anchor.active_modal;
     let new_modal = topmost_open_modal(store, dfs_scratch);
     let prev_focus = current_focused.or(anchor.focused);
+    let prev_modal_closed =
+        prev_modal.is_some_and(|pm| new_modal != Some(pm) && !is_open_modal(store, pm));
+    let closing_to_underlying = prev_modal_closed
+        && (new_modal.is_none()
+            || new_modal.is_some_and(|nm| anchor.modal_stack_index(nm).is_some()));
 
-    // 1. A new modal opened (or took top-most focus scope).
+    // 1. Topmost modal closed (to document root or downward to an already-open underlying modal).
+    if let Some(closed_modal) = prev_modal
+        && closing_to_underlying
+    {
+        anchor.active_modal = new_modal;
+        let scope_root = new_modal.unwrap_or(NodeId::ROOT);
+        let popped_return = anchor.unwind_modals_above(new_modal, store, scope_root);
+        let needs_return = prev_focus.is_none_or(|p| {
+            !is_focusable_node(store, p)
+                || !is_within_subtree(store, p, scope_root)
+                || is_within_subtree(store, p, closed_modal)
+        });
+        if needs_return {
+            let target = explicit_return_focus
+                .filter(|&id| is_focusable_node(store, id) && is_within_subtree(store, id, scope_root))
+                .or(popped_return)
+                .or_else(|| recover_from_trail(store, anchor, scope_root, dfs_scratch));
+            if let Some(next) = target {
+                let fv = resolve_focus_visible(
+                    FocusModality::Programmatic,
+                    last_input,
+                    is_text_entry_node(store, next),
+                );
+                snapshot_focus_anchor(
+                    store,
+                    anchor,
+                    Some(next),
+                    FocusModality::Programmatic,
+                    dfs_scratch,
+                );
+                return FocusRecoveryResult::Moved {
+                    previous: prev_focus,
+                    next,
+                    modality: FocusModality::Programmatic,
+                    focus_visible: fv,
+                };
+            }
+            anchor.focused = None;
+            return match prev_focus {
+                Some(previous) => FocusRecoveryResult::Cleared { previous },
+                None => FocusRecoveryResult::Unchanged,
+            };
+        }
+    }
+
+    // 2. A brand-new modal opened (either atop the current scope or via atomic swap `B -> C`).
     if let Some(modal_id) = new_modal
         && new_modal != prev_modal
     {
-        if let Some(prev_f) = prev_focus
-            && store.is_live(prev_f)
-            && !is_within_subtree(store, prev_f, modal_id)
-        {
-            anchor.push_pre_modal(prev_f);
-        }
+        let carried_return = anchor.prune_closed_top_modals(store, modal_id);
+        let saved_return = if prev_modal_closed {
+            // Atomic swap (`prev_modal` closed while `modal_id` opened): carry forward the closed
+            // modal's return focus instead of pushing a dead/closed-modal button onto the stack.
+            carried_return.or_else(|| {
+                prev_focus.filter(|&id| {
+                    is_focusable_node(store, id)
+                        && !is_within_subtree(store, id, modal_id)
+                        && prev_modal.is_none_or(|pm| !is_within_subtree(store, id, pm))
+                })
+            })
+        } else {
+            // Normal open: prefer live `current_focused` outside `modal_id`, falling back to
+            // `anchor.focused` when imperative `autofocus`/`showModal()` already moved DOM focus
+            // inside `modal_id` before `resolve_focus_recovery` ran.
+            current_focused
+                .filter(|&id| store.is_live(id) && !is_within_subtree(store, id, modal_id))
+                .or_else(|| {
+                    anchor
+                        .focused
+                        .filter(|&id| store.is_live(id) && !is_within_subtree(store, id, modal_id))
+                })
+        };
+        anchor.push_modal(modal_id, saved_return);
         anchor.active_modal = Some(modal_id);
         if let Some(cur) = current_focused
             && is_focusable_node(store, cur)
@@ -478,60 +410,6 @@ pub fn resolve_focus_recovery(
             Some(previous) => FocusRecoveryResult::Cleared { previous },
             None => FocusRecoveryResult::Unchanged,
         };
-    }
-
-    // 2. Topmost modal closed (or changed downward to an underlying modal / document root).
-    if let Some(closed_modal) = prev_modal
-        && new_modal != prev_modal
-    {
-        anchor.active_modal = new_modal;
-        let scope_root = new_modal.unwrap_or(NodeId::ROOT);
-        let needs_return = prev_focus.is_none_or(|p| {
-            !is_focusable_node(store, p)
-                || !is_within_subtree(store, p, scope_root)
-                || is_within_subtree(store, p, closed_modal)
-        });
-        if needs_return {
-            let mut returned = explicit_return_focus
-                .filter(|&id| is_focusable_node(store, id) && is_within_subtree(store, id, scope_root));
-            while returned.is_none() {
-                let Some(candidate) = anchor.pop_pre_modal() else {
-                    break;
-                };
-                if is_focusable_node(store, candidate)
-                    && is_within_subtree(store, candidate, scope_root)
-                {
-                    returned = Some(candidate);
-                }
-            }
-            let target =
-                returned.or_else(|| recover_from_trail(store, anchor, scope_root, dfs_scratch));
-            if let Some(next) = target {
-                let fv = resolve_focus_visible(
-                    FocusModality::Programmatic,
-                    last_input,
-                    is_text_entry_node(store, next),
-                );
-                snapshot_focus_anchor(
-                    store,
-                    anchor,
-                    Some(next),
-                    FocusModality::Programmatic,
-                    dfs_scratch,
-                );
-                return FocusRecoveryResult::Moved {
-                    previous: prev_focus,
-                    next,
-                    modality: FocusModality::Programmatic,
-                    focus_visible: fv,
-                };
-            }
-            anchor.focused = None;
-            return match prev_focus {
-                Some(previous) => FocusRecoveryResult::Cleared { previous },
-                None => FocusRecoveryResult::Unchanged,
-            };
-        }
     }
 
     anchor.active_modal = new_modal;

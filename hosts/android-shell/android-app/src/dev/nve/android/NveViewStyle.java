@@ -90,15 +90,16 @@ final class NveViewStyle {
         boolean textSelectable;
     }
 
-    /** Background, border, radius, opacity, z order, and visibility from `nve.visual`. */
+    /** Background, border, radius, opacity, z order, and visibility from `nve.visual` / `nve.overlay`. */
     static void applyBox(View view, ViewState st, Tables t, SceneReader s, int index, float density) {
+        final boolean displayNone = SceneSemantics.displayNone(s, t, index);
         final int row = s.rowOf(t.visual, index);
         if (row < 0) {
             view.setBackground(null);
             view.setClipToOutline(false);
             view.setAlpha(1f);
             view.setTranslationZ(0f);
-            view.setVisibility(View.VISIBLE);
+            view.setVisibility(displayNone ? View.GONE : View.VISIBLE);
             return;
         }
         final TableReader v = t.visual;
@@ -121,8 +122,12 @@ final class NveViewStyle {
         }
         view.setAlpha(Math.max(0f, Math.min(1f, SceneSemantics.finite(v.f32(row, NveTables.Visual.OPACITY), 1f))));
         view.setTranslationZ(v.i32(row, NveTables.Visual.Z_INDEX) * density);
-        // INVISIBLE: keeps its space, takes no touches, and is skipped by accessibility.
-        view.setVisibility(v.u32(row, NveTables.Visual.VISIBILITY) == NveTables.Values.Visibility.HIDDEN ? View.INVISIBLE : View.VISIBLE);
+        // GONE for display:none / closed Overlay; INVISIBLE keeps space for visibility:hidden.
+        view.setVisibility(displayNone
+                ? View.GONE
+                : (v.u32(row, NveTables.Visual.VISIBILITY) == NveTables.Values.Visibility.HIDDEN
+                        ? View.INVISIBLE
+                        : View.VISIBLE));
     }
 
     static void applyText(TextView tv, TextStyle st) {
