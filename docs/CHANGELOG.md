@@ -51,6 +51,9 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
   - skia-shell's anchor exclusion and `anchor_contains_point` take the resolved `ResolvedOverlay::anchor` node instead of `DebugId` strings, and the unused `anchor_index` accessor is gone.
   - Qt Quick `step_tab` sorts on reusable scratch (no per-level copies, no `stable_sort` buffer). The dead `Escape` clause in its read-only input path is gone.
   - The Swift `ModalFocusRestore` mirror had no consumer and is deleted.
+  - Found on the way:
+    - `suite_ios_simulator_sdk` was red on main: `nve/svg/svg.hpp` was not on its include path.
+    - A running SwiftUI image decode held the cache strongly until it finished, which made `testDeallocatingCacheWithQueuedWorkDoesNotCrash` fail under load.
   - Tests: `test_top_layer_policy` covers nested modals, a popover inside a modal, a removed opener, overlay replacement and re-entrant syncs. The shared `TopLayerScene::modal_focus_contract` runs on GTK, Windows, Qt Widgets and Qt Quick, and skia-shell asserts the published anchor node.
 - **Splits (every touched file under 650 lines)**:
   - `NveAppleTablePluginRegistry.h` (out of `NveAppleSceneReconciler.mm`), `NveGtkText.cpp`, `NveGtkTopLayer.cpp`, `NveWinFocus.cpp`, `NveWinOverlay.cpp`, `NveQtWidgetTopLayer.cpp`, `NveQtQuickTopLayer.cpp`.
@@ -61,7 +64,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
   - `swift test` NveHost (`TopLayerPolicyTests`, `SceneReaderTests`) and NveSwiftUI (`NveTopLayerPortalTests`).
   - The macOS suites, including `macos_top_layer_test`.
   - Each host's new top-layer test covers keep-alive identity, item scrim color, inert-not-disabled, focus in / Tab trap / opener restore, Escape forwarded with no host close, backdrop dismiss without a press below, and anchor exclusion.
-- **Commits**: `18b16bf53` (host-cxx policy, keep-alive `RetainedTree`), `d88cc6a4c` (GTK), `b09ed8b1f` (Windows), `307057979` (Qt Widgets + Quick), `6ac533994` (`is_inert`), `16bdbf3fb` (AppKit / UIKit), `260e1be2b` (host-swift + SwiftUI), `fef14e2ce` (ABI v11 anchor exclusion), `16d7845f5` (skia-shell resolved anchor), `b859ed5f2` (round 2: shared focus outcome, active layer, scrim rule).
+- **Commits**: `18b16bf53` (host-cxx policy, keep-alive `RetainedTree`), `d88cc6a4c` (GTK), `b09ed8b1f` (Windows), `307057979` (Qt Widgets + Quick), `6ac533994` (`is_inert`), `db37890d1` (AppKit / UIKit), `95254e6b5` (host-swift + SwiftUI), `e1ba98b40` (ABI v11 anchor exclusion), `22521b44c` (skia-shell resolved anchor), `4f26ab1cf` (round 2: shared focus outcome, active layer, scrim rule), `388991db1` (iOS suite svg include, still-open overlay focus, image-cache decode reference).
 
 ---
 
