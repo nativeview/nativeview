@@ -100,11 +100,6 @@ impl OverlayState {
     }
 
     #[inline]
-    pub(super) fn anchor_index(&self) -> &HashMap<u64, NodeId> {
-        &self.anchor_index
-    }
-
-    #[inline]
     fn bump_generation(&mut self) {
         self.generation = self.generation.wrapping_add(1).max(1);
     }

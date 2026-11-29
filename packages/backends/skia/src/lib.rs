@@ -335,11 +335,11 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     }
 
     /// Returns `true` when viewport-space `(x, y)` lies inside the live, scroll-clipped visual box
-    /// of the anchor node with `DebugId::id == anchor_id`, incorporating live animated transforms.
-    pub fn anchor_contains_point(&self, store: &NodeStore, anchor_id: &str, x: f32, y: f32) -> bool {
+    /// of the resolved anchor node (`ResolvedOverlay::anchor`), incorporating live animated transforms.
+    pub fn anchor_contains_point(&self, store: &NodeStore, anchor: NodeId, x: f32, y: f32) -> bool {
         self.layout_tree
             .scene()
-            .anchor_contains_point_with_transform(store, anchor_id, x, y, |id, base| {
+            .anchor_contains_point_with_transform(store, anchor, x, y, |id, base| {
                 self.frame_hooks.resolve_transform(id, base)
             })
     }

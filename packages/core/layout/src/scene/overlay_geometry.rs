@@ -8,7 +8,7 @@ use nve_tables::transform::{Transform2D, affine_map_aabb};
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
 use super::LaidOutScene;
-use super::overlay_scene::{ResolvedOverlay, lookup_anchor_node};
+use super::overlay_scene::ResolvedOverlay;
 use super::stacking_style::{SceneStackingStyleSource, StackingStyleSource};
 
 #[inline]
@@ -65,15 +65,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     }
 
     /// Returns `true` when viewport-space `(x, y)` lies inside the unclipped visual bounding box
-    /// of the live anchor node whose `DebugId::id` equals `anchor_id`.
-    pub fn anchor_contains_point(
-        &self,
-        store: &NodeStore,
-        anchor_id: &str,
-        x: f32,
-        y: f32,
-    ) -> bool {
-        self.anchor_contains_point_with_transform(store, anchor_id, x, y, |_, base| base)
+    /// of the resolved anchor node `anchor` (`ResolvedOverlay::anchor`).
+    pub fn anchor_contains_point(&self, store: &NodeStore, anchor: NodeId, x: f32, y: f32) -> bool {
+        self.anchor_contains_point_with_transform(store, anchor, x, y, |_, base| base)
     }
 
     /// Like [`Self::anchor_contains_point`], resolving live animated transforms and clipping
@@ -82,17 +76,14 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     pub fn anchor_contains_point_with_transform(
         &self,
         store: &NodeStore,
-        anchor_id: &str,
+        aid: NodeId,
         x: f32,
         y: f32,
         resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
     ) -> bool {
-        if anchor_id.is_empty() || !x.is_finite() || !y.is_finite() {
+        if aid == NodeId::NULL || !store.is_live(aid) || !x.is_finite() || !y.is_finite() {
             return false;
         }
-        let Some(aid) = lookup_anchor_node(store, self.overlays.anchor_index(), anchor_id) else {
-            return false;
-        };
         let Some(r) = self.visual_rect_of_with_transform(store, aid, &resolve_transform) else {
             return false;
         };
