@@ -23,5 +23,9 @@ harness = false
 name = "scroll_physics_bench"
 harness = false
 
+[[bench]]
+name = "overlay_portal_bench"
+harness = false
+
 [lints]
 workspace = true

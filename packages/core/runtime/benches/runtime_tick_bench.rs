@@ -8,7 +8,9 @@ use nve_abi::{
     FrameId, HostServiceId, InteractionEvent, NveHostEventBatchRef,
     NVE_EVENT_WINDOW_KEYBOARD_INSETS, NVE_KEYBOARD_INSET_FLAG_VISIBLE, SERVICE_WINDOW,
 };
-use nve_tables::tables::{Interaction, Layout, TextContent, Visual};
+use nve_tables::tables::{
+    Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, TextContent, Visual,
+};
 use nve_engine::{AppFrame, RuntimeApp, Viewport};
 use nve_runtime::{RuntimeBuilder, SurfaceRuntime};
 use nve_store::wire::WireEncoder;
@@ -190,6 +192,80 @@ fn bench_runtime(c: &mut Criterion) {
             let payload = if kb_toggle { &kb_a } else { &kb_b };
             let changed = push_and_tick_keyboard_insets_once(&mut kb_rt, black_box(payload));
             black_box(changed);
+        });
+    });
+
+    // ABI v9 overlay publication & top-layer hit-test benchmark.
+    let (ov_init, ov_a, ov_b) = {
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let mut ov_ids = Vec::new();
+        {
+            let mut tx = store.tx();
+            let card = tx.create();
+            tx.edit::<Layout>(card)
+                .width(Length::points(120.0))
+                .height(Length::points(60.0));
+            for i in 0..4u32 {
+                let ov = tx.create();
+                tx.edit::<Layout>(ov)
+                    .width(Length::points(220.0))
+                    .height(Length::points(90.0))
+                    .inset_left(Length::points(40.0 + i as f32 * 24.0))
+                    .inset_top(Length::points(40.0 + i as f32 * 18.0));
+                tx.edit::<Overlay>(ov)
+                    .layer(if i == 0 {
+                        OverlayLayer::Modal
+                    } else {
+                        OverlayLayer::Popover
+                    })
+                    .options(if i == 0 {
+                        OverlayFlags::OPEN | OverlayFlags::BACKDROP_SCRIM
+                    } else {
+                        OverlayFlags::OPEN | OverlayFlags::LIGHT_DISMISS
+                    });
+                tx.edit::<Interaction>(ov).listen(InteractionEvent::Press);
+                ov_ids.push(ov);
+            }
+            tx.set_children(card, &ov_ids);
+            tx.set_children(NodeId::ROOT, &[card]);
+            tx.commit_into(&mut changes);
+        }
+        let mut enc = WireEncoder::default();
+        let mut init = Vec::new();
+        enc.encode(&store, &changes, &mut init);
+        let mut da = Vec::new();
+        {
+            let mut tx = store.tx();
+            tx.edit::<Visual>(ov_ids[3]).opacity(0.85);
+            tx.commit_into(&mut changes);
+        }
+        enc.encode(&store, &changes, &mut da);
+        let mut db = Vec::new();
+        {
+            let mut tx = store.tx();
+            tx.edit::<Visual>(ov_ids[3]).opacity(0.98);
+            tx.commit_into(&mut changes);
+        }
+        enc.encode(&store, &changes, &mut db);
+        (init, da, db)
+    };
+    let mut ov_rt = RuntimeBuilder::new()
+        .viewport(Viewport {
+            width: 800.0,
+            height: 600.0,
+            scale_factor: 1.0,
+        })
+        .build();
+    ov_rt.submit_nve2(&ov_init).expect("initial overlay submit");
+    let mut ov_toggle = false;
+    group.bench_function("runtime_publish_overlays", |b| {
+        b.iter(|| {
+            ov_toggle = !ov_toggle;
+            let payload = if ov_toggle { &ov_a } else { &ov_b };
+            ov_rt.submit_nve2(black_box(payload)).expect("ov submit");
+            let guard = ov_rt.acquire_scene().expect("ov acquire");
+            black_box((guard.view().frame_id, guard.view().overlay_count));
         });
     });
     group.finish();

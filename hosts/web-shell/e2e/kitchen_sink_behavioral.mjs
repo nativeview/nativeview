@@ -716,6 +716,107 @@ export async function runKitchenSinkBehavioralSuite({
     await waitForCondition(cdp, "BottomSheet closed", () => !document.querySelector('[data-testid="ks-bottom-sheet"]'));
   }
 
+  // Top-Layer Portal Clip Escape: Popover + Modal Dialog declared inside `overflow: hidden` `ks-portal-clip-box`,
+  // plus MANUAL Toast non-blocking behavior and shift-free modal scroll lock.
+  await clickElement(cdp, findByTestId("ks-portal-clipped-popover-trigger"), "Open clipped top-layer Popover");
+  await waitForCondition(
+    cdp,
+    "Clipped Popover open in top layer",
+    () => Boolean(document.querySelector('[data-testid="ks-portal-clipped-popover-content"]')?.matches(":popover-open"))
+  );
+  await capturePng(cdp, qaDir, "desktop-04g-portal-clipped-popover");
+  const clipPopCheck = await evalJs(
+    cdp,
+    `(() => {
+      const box = document.querySelector('[data-testid="ks-portal-clip-box"]');
+      const pop = document.querySelector('[data-testid="ks-portal-clipped-popover-content"]');
+      const br = box.getBoundingClientRect();
+      const pr = pop.getBoundingClientRect();
+      const cs = getComputedStyle(box);
+      const hitX = pr.left + pr.width / 2;
+      const hitY = pr.bottom - 12;
+      const hit = document.elementFromPoint(hitX, hitY);
+      return {
+        boxOverflowX: cs.overflowX,
+        boxOverflowY: cs.overflowY,
+        escapesClip: pr.bottom > br.bottom + 10 || pr.top < br.top - 10 || pr.right > br.right + 10,
+        hitInPopover: Boolean(hit && pop.contains(hit)),
+      };
+    })()`
+  );
+  if (
+    clipPopCheck.boxOverflowX !== "hidden" ||
+    clipPopCheck.boxOverflowY !== "hidden" ||
+    !clipPopCheck.escapesClip ||
+    !clipPopCheck.hitInPopover
+  ) {
+    throw new Error(`Clipped Popover portal escape failed: ${JSON.stringify(clipPopCheck)}`);
+  }
+  await clickElement(cdp, findByTestId("ks-portal-clipped-popover-close"), "Close clipped Popover via escaped button");
+  await waitForCondition(
+    cdp,
+    "Clipped Popover closed via escaped button",
+    () => !document.querySelector('[data-testid="ks-portal-clipped-popover-content"]')?.matches(":popover-open")
+  );
+
+  // Clipped Modal Dialog: escapes `overflow: hidden` box, zero horizontal clientWidth shift, closes on Escape.
+  const widthBeforeModal = await evalJs(cdp, `document.documentElement.clientWidth`);
+  await clickElement(cdp, findByTestId("ks-portal-clipped-dialog-trigger"), "Open clipped top-layer Dialog");
+  await waitForCondition(
+    cdp,
+    "Clipped Dialog open in :modal top layer",
+    () => Boolean(document.querySelector('[data-testid="ks-portal-clipped-dialog"]')?.matches(":modal"))
+  );
+  await capturePng(cdp, qaDir, "desktop-04h-portal-clipped-dialog");
+  const clipDlgCheck = await evalJs(
+    cdp,
+    `(() => {
+      const box = document.querySelector('[data-testid="ks-portal-clip-box"]');
+      const dlg = document.querySelector('[data-testid="ks-portal-clipped-dialog"]');
+      const br = box.getBoundingClientRect();
+      const dr = dlg.getBoundingClientRect();
+      return {
+        modal: dlg.matches(':modal'),
+        clientWidth: document.documentElement.clientWidth,
+        escapesClip: dr.right > br.right + 20 || dr.bottom > br.bottom + 20 || dr.top < br.top - 20,
+      };
+    })()`
+  );
+  if (!clipDlgCheck.modal || !clipDlgCheck.escapesClip || clipDlgCheck.clientWidth !== widthBeforeModal) {
+    throw new Error(`Clipped Dialog portal/shift-free lock failed: ${JSON.stringify({ clipDlgCheck, widthBeforeModal })}`);
+  }
+  await pressKey(cdp, { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await waitForCondition(
+    cdp,
+    "Clipped Dialog closed on Escape",
+    () => !document.querySelector('[data-testid="ks-portal-clipped-dialog"]')
+  );
+
+  // MANUAL Toast: stays open on outside click and Escape.
+  await clickElement(cdp, findByTestId("ks-portal-clipped-toast-trigger"), "Open MANUAL top-layer Toast");
+  await waitForCondition(
+    cdp,
+    "MANUAL Toast open in :popover-open top layer",
+    () => Boolean(document.querySelector('[data-testid="nve-toast-viewport"]')?.matches(":popover-open"))
+  );
+  await cdp.send("Input.dispatchMouseEvent", { type: "mousePressed", x: 10, y: 10, button: "left", clickCount: 1 });
+  await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 10, y: 10, button: "left", clickCount: 1 });
+  await pressKey(cdp, { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await new Promise((r) => setTimeout(r, 60));
+  const manualToastSurvived = await evalJs(
+    cdp,
+    `Boolean(document.querySelector('[data-testid="nve-toast-viewport"]')?.matches(':popover-open'))`
+  );
+  if (!manualToastSurvived) {
+    throw new Error("MANUAL Toast must survive outside clicks and Escape");
+  }
+  await clickElement(cdp, findByTestId("ks-toast-clear"), "Clear MANUAL Toast");
+  await waitForCondition(
+    cdp,
+    "MANUAL Toast cleared",
+    () => !document.querySelector('[data-testid="nve-toast-viewport"]')
+  );
+
   // Desktop Menu, Context Menu & System Tray card: Web honestly reports all-Off capabilities
   // and falls back to in-window controls without throwing errors.
   const desktopMenuCapsText = await evalJs(

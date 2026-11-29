@@ -38,41 +38,85 @@ fn find_by_test_id(store: &NodeStore, tid: &str) -> Option<NodeId> {
 fn visual_rect(session: &KitchenSinkSession, tid: &str) -> (NodeId, LayoutRect) {
     let id = find_by_test_id(session.store(), tid)
         .unwrap_or_else(|| panic!("expected test_id='{tid}' in KitchenSinkApp"));
-    let rect = session
-        .backend()
-        .layout_tree()
-        .scene()
-        .visual_rect_of(session.store(), id)
-        .unwrap_or_else(|| panic!("expected visual rect for '{tid}'"));
-    (id, rect)
+    (id, visual_rect_of_id(session, id))
 }
 
-/// Scrolls the main gallery scroll container (if `tid` lies below/above the visible viewport) so
-/// pointer clicks and pixel sampling hit `tid` cleanly inside `[0..vp_w, 0..vp_h]`.
+/// Visible clip band of `id`: the intersection of the viewport with every `Scroll` ancestor's
+/// visual rect, stopping at the first open top-layer overlay (hoisted overlays escape in-flow
+/// clips). Returns `(top, bottom, innermost scroll ancestor)`.
+fn visible_band(session: &KitchenSinkSession, id: NodeId) -> (f32, f32, Option<NodeId>) {
+    let (store, scene) = (session.store(), session.backend().layout_tree().scene());
+    let (mut top, mut bottom, mut inner_scroll) = (0.0f32, session.viewport().height, None);
+    let mut cur = id;
+    while scene.resolved_overlay(cur).is_none()
+        && let Some(p) = store.parent(cur).filter(|&p| p != cur)
+    {
+        if store.try_row::<Scroll>(p).is_some()
+            && let Some(r) = scene.visual_rect_of(store, p)
+        {
+            top = top.max(r.y);
+            bottom = bottom.min(r.y + r.height);
+            inner_scroll.get_or_insert(p);
+        }
+        cur = p;
+    }
+    (top, bottom, inner_scroll)
+}
+
+/// Wheel-scrolls `tid`'s innermost scroll ancestor until `tid`'s center lies inside its visible
+/// clip band (not merely the window), so clicks never land on chrome occluding a clipped node.
 fn ensure_visible_in_viewport(session: &mut KitchenSinkSession, tid: &str) -> (NodeId, LayoutRect) {
-    let vp_h = session.viewport().height;
-    for _ in 0..8 {
+    for _ in 0..12 {
         let (id, r) = visual_rect(session, tid);
+        let (top, bottom, scroll) = visible_band(session, id);
         let cy = r.y + r.height * 0.5;
-        if cy >= 80.0 && cy <= vp_h - 40.0 {
+        let margin = (r.height * 0.5 + 8.0).min((bottom - top) * 0.25);
+        if cy >= top + margin && cy <= bottom - margin {
             return (id, r);
         }
-        let delta = if cy > vp_h - 40.0 {
-            (cy - vp_h * 0.5).max(120.0)
-        } else {
-            (cy - vp_h * 0.5).min(-120.0)
+        let Some(scroll) = scroll else {
+            return (id, r);
         };
+        let sr = visual_rect_of_id(session, scroll);
+        let mid = (top + bottom) * 0.5;
+        let delta = (cy - mid).clamp(-(bottom - top) * 0.8, (bottom - top) * 0.8);
         let _ = session
-            .handle_scroll_logical(640.0, 420.0, 0.0, delta)
+            .handle_scroll_logical(sr.x + sr.width * 0.5, mid, 0.0, delta)
             .expect("scroll viewport");
     }
     visual_rect(session, tid)
 }
 
-fn click_test_id(session: &mut KitchenSinkSession, tid: &str) {
-    let (_, r) = ensure_visible_in_viewport(session, tid);
+fn visual_rect_of_id(session: &KitchenSinkSession, id: NodeId) -> LayoutRect {
     session
-        .handle_click_logical(r.x + r.width * 0.5, r.y + r.height * 0.5)
+        .backend()
+        .layout_tree()
+        .scene()
+        .visual_rect_of(session.store(), id)
+        .unwrap_or_else(|| panic!("expected visual rect for {id:?}"))
+}
+
+/// Clicks `tid`'s center after asserting the topmost hit box there is `tid` or a descendant: a
+/// click landing on occluding chrome fails here with a precise message instead of a downstream
+/// symptom (regression guard for clicks on nodes clipped by their scroll container).
+fn click_test_id(session: &mut KitchenSinkSession, tid: &str) {
+    let (id, r) = ensure_visible_in_viewport(session, tid);
+    let (cx, cy) = (r.x + r.width * 0.5, r.y + r.height * 0.5);
+    let store = session.store();
+    let hit = session
+        .backend()
+        .layout_tree()
+        .scene()
+        .hit_test_where(store, cx, cy, |_| true);
+    let hits_target = core::iter::successors(hit, |&n| store.parent(n).filter(|&p| p != n))
+        .any(|n| n == id);
+    assert!(
+        hits_target,
+        "click at ({cx}, {cy}) on '{tid}' {r:?} must hit it, got {hit:?} (band={:?})",
+        visible_band(session, id)
+    );
+    session
+        .handle_click_logical(cx, cy)
         .expect("click test_id");
 }
 
@@ -420,4 +464,123 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
         find_by_test_id(session.store(), "ks-bottom-sheet").is_none(),
         "dragging BottomSheet handle downward by 320px must dismiss it cleanly"
     );
+
+    // -------------------------------------------------------------------------
+    // 6. Top-Layer Portal Reparenting out of `overflow: hidden` (`ks-portal-clip-box`):
+    //    - Anchored Popover escapes clip bounds (geometry, pixels & hit-testing) and light-dismisses.
+    //    - Modal Dialog declared inside clip box escapes clip bounds, locks background scroll, and
+    //      closes cleanly on Escape.
+    //    - MANUAL Toast stays open on outside click and Escape while leaving background interactive.
+    // -------------------------------------------------------------------------
+    let (_, clip_rect) = ensure_visible_in_viewport(&mut session, "ks-portal-clip-box");
+    click_test_id(&mut session, "ks-portal-clipped-popover-trigger");
+    let cpop_id = find_by_test_id(session.store(), "ks-portal-clipped-popover-content")
+        .expect("clicking ks-portal-clipped-popover-trigger must open clipped popover");
+    let ro_cpop = session
+        .backend()
+        .layout_tree()
+        .scene()
+        .resolved_overlay(cpop_id)
+        .expect("clipped Popover must resolve in top-layer overlays");
+    let escapes_clip = ro_cpop.origin_y + ro_cpop.height > clip_rect.y + clip_rect.height + 10.0
+        || ro_cpop.origin_y < clip_rect.y - 10.0
+        || ro_cpop.origin_x + ro_cpop.width > clip_rect.x + clip_rect.width + 10.0;
+    assert!(
+        escapes_clip,
+        "clipped Popover must escape ks-portal-clip-box bounds (clip={clip_rect:?}, pop={ro_cpop:?})"
+    );
+    // Hit-test & click the close button inside the escaped popover region.
+    let (_, cpop_close_rect) = visual_rect(&session, "ks-portal-clipped-popover-close");
+    session
+        .handle_click_logical(
+            cpop_close_rect.x + cpop_close_rect.width * 0.5,
+            cpop_close_rect.y + cpop_close_rect.height * 0.5,
+        )
+        .expect("click escaped popover close button");
+    assert!(
+        find_by_test_id(session.store(), "ks-portal-clipped-popover-content").is_none(),
+        "clicking button inside escaped popover outside parent clip box must work"
+    );
+
+    // Modal Dialog declared inside `ks-portal-clip-box` escapes clip bounds & locks background scroll.
+    let gallery_scroll_id =
+        find_by_test_id(session.store(), "ks-main-scroll").unwrap_or_else(|| {
+            // Find any scrollable ancestor of `ks-portal-clip-box`
+            let mut cur = find_by_test_id(session.store(), "ks-portal-clip-box").unwrap();
+            while let Some(p) = session.store().parent(cur) {
+                if session.store().try_row::<Scroll>(p).is_some() {
+                    return p;
+                }
+                cur = p;
+            }
+            NodeId::ROOT
+        });
+    let scroll_y_before = session
+        .backend()
+        .layout_tree()
+        .scene()
+        .scroll_offset(gallery_scroll_id)
+        .1;
+    click_test_id(&mut session, "ks-portal-clipped-dialog-trigger");
+    let cdlg_id = find_by_test_id(session.store(), "ks-portal-clipped-dialog")
+        .expect("clipped Dialog must open");
+    let ro_cdlg = session
+        .backend()
+        .layout_tree()
+        .scene()
+        .resolved_overlay(cdlg_id)
+        .expect("clipped Dialog must resolve in top-layer overlays");
+    assert!(ro_cdlg.is_modal && ro_cdlg.has_backdrop_scrim);
+    assert!(
+        ro_cdlg.origin_x > clip_rect.x + 20.0 || ro_cdlg.origin_y + ro_cdlg.height > clip_rect.y + clip_rect.height + 20.0,
+        "clipped modal Dialog must escape ks-portal-clip-box (clip={clip_rect:?}, dlg={ro_cdlg:?})"
+    );
+    // Wheel scrolling over the modal backdrop must NOT move the underlying gallery scroll container!
+    let _ = session
+        .handle_scroll_logical(20.0, 20.0, 0.0, 240.0)
+        .expect("scroll on modal backdrop");
+    let scroll_y_during_modal = session
+        .backend()
+        .layout_tree()
+        .scene()
+        .scroll_offset(gallery_scroll_id)
+        .1;
+    assert!(
+        (scroll_y_during_modal - scroll_y_before).abs() < 0.5,
+        "modal backdrop must lock background scroll ({scroll_y_before} -> {scroll_y_during_modal})"
+    );
+    // Escape closes the modal Dialog cleanly.
+    session
+        .handle_keyboard_input(&Key::Named(NamedKey::Escape), None, none)
+        .expect("Escape closes clipped modal Dialog");
+    assert!(
+        find_by_test_id(session.store(), "ks-portal-clipped-dialog").is_none(),
+        "Escape must close clipped modal Dialog"
+    );
+
+    // MANUAL Toast: non-blocking, stays open on outside click and Escape.
+    click_test_id(&mut session, "ks-portal-clipped-toast-trigger");
+    let toast_vp = find_by_test_id(session.store(), "nve-toast-viewport")
+        .expect("MANUAL toast viewport must open");
+    let ro_toast = session
+        .backend()
+        .layout_tree()
+        .scene()
+        .resolved_overlay(toast_vp)
+        .expect("ToastViewport must resolve in top-layer overlays");
+    assert!(
+        !ro_toast.is_modal && !ro_toast.light_dismiss,
+        "ToastViewport must be non-modal and non-light-dismiss (MANUAL): {ro_toast:?}"
+    );
+    session
+        .handle_click_logical(12.0, 12.0)
+        .expect("outside click with MANUAL toast open");
+    session
+        .handle_keyboard_input(&Key::Named(NamedKey::Escape), None, none)
+        .expect("Escape with MANUAL toast open");
+    assert!(
+        find_by_test_id(session.store(), "nve-toast-viewport").is_some(),
+        "MANUAL toast must stay open across outside clicks and Escape"
+    );
+    click_test_id(&mut session, "ks-toast-clear");
 }
