@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
 use nve_abi::{
-    EventBatchBuf, FrameId, NveMapEntry, SurfaceId, SurfaceToken, TimestampUs, ValidatedEvents,
+    DispatchResult, EventBatchBuf, FrameId, NveMapEntry, SurfaceId, SurfaceToken, TimestampUs, ValidatedEvents,
     ROOT_NODE_ID,
 };
 use nve_tables::tables::{core_realization_order, register_core_tables};
@@ -52,7 +52,11 @@ pub(crate) enum PairControlMsg {
 /// Runtime abstraction over a live NVE app hosted by [`PairSession`].
 pub(crate) trait PairedApp {
     fn render(&mut self, frame_id: FrameId) -> Cow<'_, [u8]>;
-    fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool;
+    /// The app's full dispatch outcome. [`PairSession`] renders on [`DispatchResult::is_dirty`]
+    /// and never routes the close request: the paired host owns the scene, and the Web pair
+    /// client's browser close watchers close the overlay natively, reporting the bridged `close`
+    /// upstream ([INV:close-request-single-path]).
+    fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> DispatchResult;
     fn set_props(&mut self, _entries: &[NveMapEntry]) -> bool {
         false
     }
@@ -100,8 +104,9 @@ impl PairedApp for PairedHotApp {
     fn render(&mut self, frame_id: FrameId) -> Cow<'_, [u8]> {
         Cow::Borrowed(self.instance.render(frame_id))
     }
-    fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
-        self.instance.dispatch_events(events)
+    fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> DispatchResult {
+        let dirty = self.instance.dispatch_events(events);
+        DispatchResult::new(dirty, self.instance.take_close_request())
     }
     fn set_props(&mut self, entries: &[NveMapEntry]) -> bool {
         self.instance.set_props(entries)
@@ -148,8 +153,9 @@ impl PairedApp for DioxusSurface {
     fn render(&mut self, frame_id: FrameId) -> Cow<'_, [u8]> {
         Cow::Borrowed(self.render_nve2_slice(frame_id))
     }
-    fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
-        DioxusSurface::dispatch_events(self, events)
+    fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> DispatchResult {
+        let dirty = DioxusSurface::dispatch_events(self, events);
+        DispatchResult::new(dirty, self.take_close_request())
     }
 }
 
@@ -404,8 +410,9 @@ impl<A: PairedApp> PairSession<A> {
             match msg.frame.kind {
                 NveWireKind::EventBatch => {
                     let handled = EventBatchBuf::decode_wire(&msg.frame.payload)
-                        .map(|decoded| self.app.dispatch_events(decoded.as_validated()))
-                        .unwrap_or(false);
+                        .is_ok_and(|decoded| {
+                            self.app.dispatch_events(decoded.as_validated()).is_dirty()
+                        });
                     outcome.events_dispatched += 1;
                     if self.render_and_broadcast(handled).unwrap_or(false) {
                         outcome.frames_broadcast += 1;

@@ -2,7 +2,7 @@
 //! [`DesktopSession::dispatch_app_events`], which also routes the app's close request
 //! ([INV:close-request-single-path]) to `LaidOutScene::close_request_target`.
 
-use nve_abi::{EventBatchBuf, TimestampUs, ValidatedEvents, ROOT_NODE_ID};
+use nve_abi::{DispatchResult, EventBatchBuf, TimestampUs, ValidatedEvents, ROOT_NODE_ID};
 
 use super::session::{now_us, DesktopSession};
 use super::DesktopApp;
@@ -12,20 +12,14 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// overlay owning an unconsumed `Escape` / `GoBack` key down. Returns `true` when either
     /// dispatch dirtied app state. Zero steady-state allocations.
     pub(super) fn dispatch_app_events(&mut self, events: ValidatedEvents<'_>) -> bool {
-        let mut handled = self.app.dispatch_events(events);
-        if self.app.take_close_request()
-            && let Some(close) = self
-                .replica
-                .backend()
-                .layout_tree()
-                .scene()
-                .close_request_events(events, &mut self.close_request_batch)
-        {
-            handled |= self.app.dispatch_events(close);
-            // A target-only `close` never carries a close request of its own.
-            let _ = self.app.take_close_request();
-        }
-        handled
+        let app = &mut self.app;
+        self.replica
+            .backend()
+            .layout_tree()
+            .scene()
+            .dispatch_routing_close_request(events, &mut self.close_request_batch, |ev| {
+                DispatchResult::new(app.dispatch_events(ev), app.take_close_request())
+            })
     }
 
     /// Dispatches the current logical viewport dimensions to the mounted app as a `Layout` event

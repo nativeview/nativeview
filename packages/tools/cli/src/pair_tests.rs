@@ -223,8 +223,8 @@ fn pair_session_pushes_live_sync_telemetry_props_on_peer_connect_and_traffic() {
             Cow::Owned(out)
         }
 
-        fn dispatch_events(&mut self, _events: ValidatedEvents<'_>) -> bool {
-            false
+        fn dispatch_events(&mut self, _events: ValidatedEvents<'_>) -> DispatchResult {
+            DispatchResult::empty()
         }
 
         fn set_props(&mut self, entries: &[NveMapEntry]) -> bool {
@@ -541,13 +541,10 @@ fn pair_session_late_join_preserves_wire_slot_labels_and_empty_sparse_tables() {
             }
         }
 
-        fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
-            if events.iter().any(|e| e.interaction() == Some(InteractionEvent::Press)) {
-                self.step += 1;
-                true
-            } else {
-                false
-            }
+        fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> DispatchResult {
+            let pressed = events.iter().any(|e| e.interaction() == Some(InteractionEvent::Press));
+            self.step += u32::from(pressed);
+            DispatchResult::new(pressed, false)
         }
     }
 

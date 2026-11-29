@@ -87,11 +87,13 @@ unsafe extern "C" fn p_render(handle: NveAppHandle, _frame_id: FrameId) -> NveBu
     NveBufferSlice::from_slice(&st.frame_buf)
 }
 
-unsafe extern "C" fn p_dispatch(handle: NveAppHandle, _events: NveEventBatch) -> u32 {
+/// Dirty for every batch; a non-empty batch also carries a close request, so the slot's typed
+/// result must keep both bits.
+unsafe extern "C" fn p_dispatch(handle: NveAppHandle, events: NveEventBatch) -> u32 {
     // SAFETY: `NvePluginHost` passes a live exclusive handle from `p1_create`/`p2_create`.
     let st = unsafe { &mut *(handle as *mut MockPluginState) };
     st.counter += 1;
-    1
+    nve_abi::DispatchResult::new(true, events.event_count > 0).bits()
 }
 
 unsafe extern "C" fn p_measure(
@@ -323,7 +325,8 @@ fn capability_checks_isolated_surfaces_and_transactional_hotswap() {
     // Mutate plugin state via props + events before hot-swap.
     let props = [NveMapEntry::new("counter", NveValue::i64(42))];
     assert!(slot.set_props(&props).unwrap());
-    assert!(slot.dispatch_events(ValidatedEvents::EMPTY).unwrap()); // counter -> 43
+    let result = slot.dispatch_events(ValidatedEvents::EMPTY).unwrap(); // counter -> 43
+    assert_eq!(result, nve_abi::DispatchResult::DIRTY);
     let f1 = slot.render(FrameId(1)).unwrap().to_vec();
     assert_eq!(decode_first_text(&f1), "v1:count=43");
 
@@ -473,3 +476,25 @@ fn failed_pre_create_plugin_loads_burn_zero_generations_and_emit_zero_events() {
     assert_eq!(surfaces.active_count(), 1);
 }
 
+
+/// The slot hands the plugin's full `DispatchResult` to the host: a close request the plugin
+/// reports reaches the host that owns the scene instead of collapsing into a dirty bool.
+#[test]
+fn plugin_dispatch_keeps_the_close_request() {
+    let mut runtime = crate::InteropRuntime::new();
+    let pid = runtime
+        .register_plugin_in_process(
+            "close-request-plugin",
+            plugin_v1_get_interface,
+            PluginRequirement::SURFACE_ONLY,
+        )
+        .unwrap();
+    let mut slot = runtime.plugin_mut(pid).unwrap();
+    let mut escape = EventBatchBuf::new();
+    escape.push_key_down(slot.surface_id(), NodeId::new(2, 0), TimestampUs(1), "Escape", "Escape", nve_abi::EventFlags::EMPTY, 27);
+    let result = slot.dispatch_events(escape.as_validated()).unwrap();
+    assert!(result.is_dirty());
+    assert!(result.is_close_request());
+    let empty = slot.dispatch_events(ValidatedEvents::EMPTY).unwrap();
+    assert!(empty.is_dirty() && !empty.is_close_request());
+}

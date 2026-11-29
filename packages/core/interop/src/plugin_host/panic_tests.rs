@@ -338,7 +338,7 @@ fn export_nve_app_plugin_panics_return_interop_error_and_keep_sibling_plugins_he
     // 7. Transactional hot-swap onto a plugin whose `restore_state` panics fails cleanly and
     // preserves the existing mounted plugin!
     set_host_panic_mode(HostPanicMode::Healthy);
-    assert!(runtime.plugin_mut(flaky_id).unwrap().dispatch_events(ev_buf.as_validated()).unwrap()); // counter -> 11
+    assert!(runtime.plugin_mut(flaky_id).unwrap().dispatch_events(ev_buf.as_validated()).unwrap().is_dirty()); // counter -> 11
     set_host_panic_mode(HostPanicMode::PanicRestore);
     let swap_err = runtime
         .hot_swap_plugin_in_process(
@@ -358,8 +358,8 @@ fn export_nve_app_plugin_panics_return_interop_error_and_keep_sibling_plugins_he
 
     // 8. Healthy sibling plugin stayed 100% healthy throughout all flaky panics!
     let mut sibling = runtime.plugin_mut(healthy_id).unwrap();
-    assert!(sibling.dispatch_events(ev_buf.as_validated()).unwrap());
-    assert!(sibling.dispatch_events(ev_buf.as_validated()).unwrap());
+    assert!(sibling.dispatch_events(ev_buf.as_validated()).unwrap().is_dirty());
+    assert!(sibling.dispatch_events(ev_buf.as_validated()).unwrap().is_dirty());
     let sibling_frame = sibling.render(FrameId(1)).unwrap().to_vec();
     assert_eq!(sibling.surface_id(), healthy_sid);
     assert_eq!(decode_first_text(&sibling_frame), "healthy:ticks=2");

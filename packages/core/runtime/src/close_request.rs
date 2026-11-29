@@ -4,7 +4,7 @@
 //! sends one target-only `Custom { name: "close" }` to `LaidOutScene::close_request_target`.
 //! Both use reused scratch batches (zero steady-state allocations).
 
-use nve_abi::ValidatedEvents;
+use nve_abi::{DispatchResult, ValidatedEvents};
 
 use crate::state::RuntimeInner;
 
@@ -35,18 +35,11 @@ impl RuntimeInner {
         let Some(app) = self.app.as_mut() else {
             return false;
         };
-        let mut changed = app.dispatch_events(events);
-        if app.take_close_request() {
-            let state = &mut self.state;
-            if let Some(close) = state
-                .scene
-                .close_request_events(events, &mut state.close_request_batch)
-            {
-                changed |= app.dispatch_events(close);
-                // A target-only `close` never carries a close request of its own.
-                let _ = app.take_close_request();
-            }
-        }
-        changed
+        let state = &mut self.state;
+        state
+            .scene
+            .dispatch_routing_close_request(events, &mut state.close_request_batch, |ev| {
+                DispatchResult::new(app.dispatch_events(ev), app.take_close_request())
+            })
     }
 }

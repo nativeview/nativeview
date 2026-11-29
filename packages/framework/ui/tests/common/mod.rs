@@ -392,21 +392,21 @@ impl UiHarness {
     }
 
     /// The production dispatch step every host runs: `DioxusSurface::dispatch_events`, then the
-    /// surface's close request routed through `LaidOutScene::close_request_events`
+    /// surface's close request routed through `LaidOutScene::dispatch_routing_close_request`
     /// ([INV:close-request-single-path]). Returns whether either dispatch was handled.
     pub fn dispatch_events(&mut self, events: nve_abi::ValidatedEvents<'_>) -> bool {
-        let mut handled = self.surface.dispatch_events(events);
-        self.last_close_request = self.surface.take_close_request();
-        if self.last_close_request
-            && let Some(close) = self
-                .backend
-                .scene()
-                .close_request_events(events, &mut self.close_request_batch)
-        {
-            handled |= self.surface.dispatch_events(close);
-            let _ = self.surface.take_close_request();
-        }
-        handled
+        let (surface, last_close_request) = (&mut self.surface, &mut self.last_close_request);
+        let mut first = true;
+        self.backend
+            .scene()
+            .dispatch_routing_close_request(events, &mut self.close_request_batch, |ev| {
+                let result =
+                    nve_abi::DispatchResult::new(surface.dispatch_events(ev), surface.take_close_request());
+                if std::mem::take(&mut first) {
+                    *last_close_request = result.is_close_request();
+                }
+                result
+            })
     }
 
     /// Dispatches `batch` as ONE host batch, then renders once.

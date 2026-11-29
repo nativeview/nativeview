@@ -216,7 +216,10 @@ impl NvePluginSlot {
     }
 
     /// Dispatches ingress-validated FFI events (`NveEventBatch`) into the plugin.
-    pub(super) fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> Result<bool, PluginError> {
+    pub(super) fn dispatch_events(
+        &mut self,
+        events: ValidatedEvents<'_>,
+    ) -> Result<nve_abi::DispatchResult, PluginError> {
         nve_engine::clear_last_ffi_panic();
         let handled = catch_unwind(AssertUnwindSafe(|| {
             // SAFETY: `self.handle` is live and `events` remains valid for the synchronous FFI call.
@@ -226,7 +229,7 @@ impl NvePluginSlot {
         if let Some(msg) = nve_engine::take_last_ffi_panic() {
             return Err(PluginError::PluginPanicked(msg));
         }
-        Ok(nve_abi::DispatchResult::from_bits_truncate(handled).is_dirty())
+        Ok(nve_abi::DispatchResult::from_bits_truncate(handled))
     }
 
     /// Queries intrinsic size via `NVE_IFACE_LAYOUT` if exported.
@@ -389,9 +392,15 @@ impl<'a> PluginSlotMut<'a> {
         self.0.render(frame_id)
     }
 
-    /// Dispatches ingress-validated FFI events (`NveEventBatch`) into the plugin.
+    /// Dispatches ingress-validated FFI events (`NveEventBatch`) into the plugin. The result keeps
+    /// the plugin's close request: the host owning the scene the plugin renders into routes it
+    /// with `LaidOutScene::try_dispatch_routing_close_request(events, batch, |ev| slot.dispatch_events(ev))`
+    /// ([INV:close-request-single-path]).
     #[inline]
-    pub fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> Result<bool, PluginError> {
+    pub fn dispatch_events(
+        &mut self,
+        events: ValidatedEvents<'_>,
+    ) -> Result<nve_abi::DispatchResult, PluginError> {
         self.0.dispatch_events(events)
     }
 

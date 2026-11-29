@@ -465,14 +465,22 @@ mod tests {
             27,
         );
         // The unconsumed `Escape` is a close request the host routes to the sheet's `onclose`.
-        assert!(surface.dispatch_events(batch.as_validated()));
-        assert!(surface.take_close_request(), "unconsumed Escape is a close request");
         let mut close = EventBatchBuf::new();
-        let close_events = headless
-            .scene()
-            .close_request_events(batch.as_validated(), &mut close)
-            .expect("the open sheet owns the close request");
-        assert!(surface.dispatch_events(close_events));
+        let mut results = Vec::new();
+        assert!(headless.scene().dispatch_routing_close_request(
+            batch.as_validated(),
+            &mut close,
+            |ev| {
+                let r = nve_abi::DispatchResult::new(
+                    surface.dispatch_events(ev),
+                    surface.take_close_request(),
+                );
+                results.push(r);
+                r
+            },
+        ));
+        assert!(results[0].is_close_request(), "unconsumed Escape is a close request");
+        assert_eq!(results.len(), 2, "the open sheet owns the close request");
         surface.commit_to(FrameId(2), &mut headless).unwrap();
         assert!(surface.store().find_by_test_id("test-sheet").is_none());
     }
