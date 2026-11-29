@@ -179,14 +179,13 @@ void NveWinHost::sync_views() {
   if (syncing_) return;
   syncing_ = true;
   const uint64_t before = tree_.revision();
-  uint32_t focus_restore = 0u;
   bool synced = false;
   {
     auto guard = session_->runtime().acquire_scene();
     if (guard) {
       (void)tree_.sync(*guard);
       if (focused_ != 0u && tree_.find(focused_) == nullptr) focused_ = 0u;
-      focus_restore = modal_focus_.update(tree_.top_layer(), focused_);
+      modal_focus_.update(tree_.top_layer(), focused_);
       synced = true;
       if (on_scene_sync_) on_scene_sync_(*guard);
     }
@@ -194,7 +193,7 @@ void NveWinHost::sync_views() {
   syncing_ = false;
   const auto alive = alive_;  // the change callback may destroy this host
   notify_if_changed(before);
-  if (synced && alive->load(std::memory_order_acquire)) settle_modal_focus(focus_restore);
+  if (synced && alive->load(std::memory_order_acquire)) settle_overlay_focus();
 }
 
 void NveWinHost::notify_if_changed(uint64_t before) {

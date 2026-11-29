@@ -121,6 +121,10 @@ final class TopLayerPolicyTests: XCTestCase {
         XCTAssertEqual(c, ScrimColor(rgba: 0x8C2A_170F))
         XCTAssertEqual([c.r, c.g, c.b, c.a], [15, 23, 42, 140])
         XCTAssertEqual(ScrimColor(rgba: 0x80FF_0000).b, 255)
+        XCTAssertTrue(c.painted)
+        // Without BACKDROP_SCRIM (a bare modal barrier) or with zero alpha nothing is painted.
+        XCTAssertFalse(item(1, x: 0, y: 0, flags: modal, color: 0x8C2A_170F).scrimColor.painted)
+        XCTAssertFalse(item(1, x: 0, y: 0, flags: scrim, color: 0x002A_170F).scrimColor.painted)
     }
 
     func testIdsUniqueAndReaderRejectsDuplicates() throws {
@@ -148,22 +152,5 @@ final class TopLayerPolicyTests: XCTestCase {
                 XCTAssertFalse(tree.isWithin(NodeId(index: 3, generation: 2), root), "dead slot")
             }
         }
-    }
-
-    func testModalFocusRestoreHandsFocusBackToTheOpener() {
-        var restore = ModalFocusRestore()
-        with([]) { XCTAssertNil(restore.update($0, focused: id(7))) }
-        with([item(40, x: 0, y: 0, flags: modal)]) { XCTAssertNil(restore.update($0, focused: id(7))) }
-        XCTAssertEqual(restore.opener, id(7))
-        with([item(40, x: 0, y: 0, flags: modal), item(41, x: 0, y: 0, flags: modal)]) {
-            XCTAssertNil(restore.update($0, focused: id(40)))
-        }
-        XCTAssertEqual(restore.opener, id(40))
-        with([item(40, x: 0, y: 0, flags: modal)]) { XCTAssertEqual(restore.update($0, focused: id(41)), id(40)) }
-        // A modal replacing a closed one in the same frame inherits its opener.
-        with([item(42, x: 0, y: 0, flags: modal)]) { XCTAssertNil(restore.update($0, focused: id(40))) }
-        XCTAssertEqual(restore.opener, id(7))
-        with([]) { XCTAssertEqual(restore.update($0, focused: id(42)), id(7)) }
-        XCTAssertNil(restore.opener)
     }
 }

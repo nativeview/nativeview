@@ -371,8 +371,8 @@ HRESULT paint_visual_tree_d2d(ID2D1RenderTarget* rt, ID2D1Factory* factory, cons
   Painter painter(rt, dc.Get(), factory, brush, text, cache, dirty);
   tree.walk(painter);
   for (const NveOverlayItem& ov : tree.top_layer().overlays()) {
-    if (host::overlay_has_scrim(ov) && (ov.backdrop_color >> 24u) != 0u) {
-      brush->SetColor(to_d2d(ov.backdrop_color));  // the item's RGBA8888 scrim color
+    if (const host::ScrimColor scrim = host::ScrimColor::of(ov); scrim.painted()) {
+      brush->SetColor(to_d2d(scrim.rgba()));
       rt->FillRectangle(to_d2d(tree.root_rect()), brush);
     }
     tree.walk_overlay(ov, painter);

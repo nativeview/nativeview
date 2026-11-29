@@ -309,7 +309,7 @@ QSGNode* sync_scene_graph(QSGNode* old_root, NveQtQuickItem::Impl& impl, QQuickW
     while (QSGNode* c = root->top_layer_container->firstChild()) root->top_layer_container->removeChildNode(c);
     size_t scrim_idx = 0u;
     for (const auto& ov : impl.top_layers_) {
-      if (host::overlay_has_scrim(ov.item)) {
+      if (const host::ScrimColor c = host::ScrimColor::of(ov.item); c.painted()) {  // the item's backdrop color
         if (scrim_idx == root->scrim_nodes.size()) {
           auto s = std::make_unique<QSGSimpleRectNode>();
           s->setFlag(QSGNode::OwnedByParent, false);
@@ -317,7 +317,6 @@ QSGNode* sync_scene_graph(QSGNode* old_root, NveQtQuickItem::Impl& impl, QQuickW
         }
         QSGSimpleRectNode* scrim = root->scrim_nodes[scrim_idx++].get();
         scrim->setRect(QRectF(QPointF(), item));
-        const host::ScrimColor c = host::ScrimColor::of(ov.item);  // the item's backdrop color
         scrim->setColor(QColor(c.r, c.g, c.b, c.a));
         root->top_layer_container->appendChildNode(scrim);
       }

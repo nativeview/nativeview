@@ -383,7 +383,7 @@ struct NveAppleAdapter {
   }
 
   /// Open overlays back to front (`entries[i].item == tree->top_layer().overlays()[i]`); focus moves
-  /// in / back after the sync (`-[NveAppleComponentHost _settleModalFocusFrom:]`).
+  /// in / back after the sync (`-[NveAppleComponentHost _settleOverlayFocusFrom:]`).
   void set_top_layers(std::span<const nve::host::TopLayerEntry<AppleView>> entries) {
     ensure_containers();
     top_views.clear();

@@ -63,10 +63,10 @@ NS_ASSUME_NONNULL_BEGIN
   UIGestureRecognizer *_topLayerPressRecognizer;
 #endif
   /// Openers focus returns to when their modal closes.
-  nve::host::ModalFocusRestore _modalFocus;
+  nve::host::OverlayFocusRestore _modalFocus;
   /// The topmost modal focus last settled for (0: none).
   uint32_t _focusModal;
-  /// `YES` while `_settleModalFocusFrom:` moves focus (focus callbacks re-enter a render).
+  /// `YES` while `_settleOverlayFocusFrom:` moves focus (focus callbacks re-enter a render).
   BOOL _settlingFocus;
 }
 
@@ -101,7 +101,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// Node id of the focused native view (or its nearest node ancestor), 0 when none.
 - (uint32_t)_focusedNodeId;
 /// After a sync: hands focus back to a closed modal's opener, or moves it into an opened modal.
-- (void)_settleModalFocusFrom:(uint32_t)focusedBefore;
+- (void)_settleOverlayFocusFrom:(uint32_t)focusedBefore;
 @end
 
 NS_ASSUME_NONNULL_END

@@ -8,7 +8,7 @@
 //   dismiss lets it through;
 // - modal inertness: the content (and overlays below the topmost modal) is covered by the scrim,
 //   skipped by Tab, and invisible to accessibility (`kInertProperty`), never disabled; focus is
-//   trapped in the modal and restored to its opener when it closes (`host::ModalFocusRestore`).
+//   trapped in the modal and restored to its opener when it closes (`host::OverlayFocusRestore`).
 #include "NveQtWidgetInternal.hpp"
 
 #include <QAccessible>
@@ -127,7 +127,7 @@ void NveQtWidget::Impl::Adapter::set_top_layers(std::span<const host::TopLayerEn
       if (scrim_idx == host->scrim_pool_.size()) host->scrim_pool_.push_back(new NveQtScrimWidget());
       auto* scrim = static_cast<NveQtScrimWidget*>(host->scrim_pool_[scrim_idx++]);
       const host::ScrimColor c = host::ScrimColor::of(ov);
-      scrim->configure(host::overlay_has_scrim(ov) ? QColor(c.r, c.g, c.b, c.a) : QColor(Qt::transparent));
+      scrim->configure(QColor(c.r, c.g, c.b, c.a));  // transparent without BACKDROP_SCRIM
       if (scrim->parentWidget() != host->owner_) scrim->setParent(host->owner_);
       scrim->setGeometry(bounds);
       scrim->show();
@@ -219,20 +219,16 @@ bool NveQtWidget::Impl::trap_tab(bool next) {
   return true;  // the modal owns Tab even without focusable content
 }
 
-void NveQtWidget::Impl::settle_modal_focus(uint32_t restore) {
-  if (restore != 0u) {
-    if (QtNodeView* opener = find(restore); opener != nullptr && opener->widget->isVisibleTo(owner_)) {
-      opener->widget->setFocus(Qt::OtherFocusReason);
-      return;
-    }
-  }
-  if (tree_.top_layer().topmost_modal() == 0u) return;
-  const QWidget* fw = owner_->focusWidget();
-  if (fw != nullptr && fw != owner_ && owner_->isAncestorOf(fw) && in_active_layer(fw)) return;
-  (void)trap_tab(true);
-  if (const QWidget* now = owner_->focusWidget(); now == nullptr || !in_active_layer(now)) {
-    owner_->setFocus(Qt::OtherFocusReason);  // keys (Escape) still reach the root
-  }
+void NveQtWidget::Impl::settle_overlay_focus() {
+  // Qt focus changes are queued (no synchronous re-sync / destruction here).
+  host::settle_overlay_focus(
+      session().runtime(), modal_focus_, [&] { return focused_node(); },
+      [&](uint32_t node) {
+        QtNodeView* v = node != 0u ? find(node) : nullptr;
+        (v != nullptr ? v->widget : owner_)->setFocus(Qt::OtherFocusReason);  // owner: keys reach the root
+        return true;
+      },
+      [&] { return trap_tab(true); });
 }
 
 void NveQtWidget::Impl::resize_layers(const QSize& size) {

@@ -25,8 +25,9 @@ public func isCloseRequestKey(_ key: String) -> Bool { key == "Escape" || key ==
 public extension OverlayItemABI {
     /// The overlay blocks input to everything painted below it (modal barrier or backdrop scrim).
     var blocksInput: Bool { isModal || hasBackdropScrim }
-    /// Scrim color as straight-alpha channels (`backdrop_color` is RGBA8888 `r | g<<8 | b<<16 | a<<24`).
-    var scrimColor: ScrimColor { ScrimColor(rgba: backdrop_color) }
+    /// The painted scrim as straight-alpha channels (`backdrop_color` is RGBA8888
+    /// `r | g<<8 | b<<16 | a<<24`): transparent without `BACKDROP_SCRIM`.
+    var scrimColor: ScrimColor { ScrimColor(rgba: hasBackdropScrim ? backdrop_color : 0) }
 
     /// Inclusive viewport-rect containment of a non-empty overlay box.
     func contains(x px: Float, y py: Float) -> Bool {
@@ -43,6 +44,7 @@ public struct ScrimColor: Equatable, Sendable {
         b = UInt8(truncatingIfNeeded: c >> 16)
         a = UInt8(truncatingIfNeeded: c >> 24)
     }
+    public var painted: Bool { a != 0 }
 }
 
 /// Result of a primary pointer DOWN against the open overlays.
@@ -167,39 +169,4 @@ public struct SceneTopLayerTree<View: SceneViewABI>: TopLayerTree {
         }
         return false
     }
-}
-
-/// Modal focus bookkeeping: remembers the element focused when each modal opened (its opener) and
-/// hands it back when that modal closes, nested modals included. Call `update` after every sync
-/// with the synced overlays and the focus before the host moves it.
-public struct ModalFocusRestore: Sendable {
-    private struct Entry: Sendable {
-        let modal: NodeId
-        let opener: NodeId?
-    }
-
-    private var stack: [Entry] = []
-
-    public init() {}
-
-    /// Node focus returns to (`nil`: leave focus alone).
-    public mutating func update<Item>(_ policy: TopLayerPolicy<Item>, focused: NodeId?) -> NodeId? {
-        var restore: NodeId?
-        while let top = stack.last {
-            if let ov = policy.find(top.modal), ov.isModal { break }
-            restore = top.opener
-            stack.removeLast()
-        }
-        if let modal = policy.topmostModal, stack.last?.modal != modal {
-            // A modal replacing a closed one in the same frame inherits its opener.
-            stack.append(Entry(modal: modal, opener: restore ?? focused))
-            restore = nil
-        }
-        return restore
-    }
-
-    /// The opener focus returns to when the topmost tracked modal closes.
-    public var opener: NodeId? { stack.last?.opener }
-
-    public mutating func clear() { stack.removeAll(keepingCapacity: true) }
 }

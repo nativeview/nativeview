@@ -18,7 +18,7 @@ extension NveSceneRenderer {
         let scale = displayScale > 0 && displayScale.isFinite ? displayScale : 1
         _ = store.withTables { tables in
             for ov in tables.scene.overlays {
-                if ov.hasBackdropScrim, viewportSize.width > 0, viewportSize.height > 0 {
+                if ov.scrimColor.painted, viewportSize.width > 0, viewportSize.height > 0 {
                     context.fill(Path(CGRect(origin: .zero, size: viewportSize)), with: .color(scrimColor(ov.scrimColor)))
                 }
                 guard let idx = tables.scene.index(of: NodeId(raw: ov.node_id)) else { continue }

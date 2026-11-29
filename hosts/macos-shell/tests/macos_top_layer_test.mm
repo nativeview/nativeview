@@ -163,10 +163,11 @@ int main() {
 
     // Closed: detached, not destroyed; reopening reuses the very same views.
     CHECK([host submitNve2Frame:overlay_scene(6u, 0u, NVE_OVERLAY_LAYER_MODAL)]);
-    CHECK(overlayCont.subviews.count == 0u && dialog.superview == nil);
+    CHECK(overlayCont.subviews.count == 0u && dialog.superview == nil && ![modalField isDescendantOf:view]);
     CHECK([view nativeViewForNodeId:kOverlay] == dialog && [view nativeViewForNodeId:kModalField] == modalField);
     CHECK([host submitNve2Frame:overlay_scene(7u, kModal, NVE_OVERLAY_LAYER_MODAL)]);
     CHECK([view nativeViewForNodeId:kOverlay] == dialog && dialog.superview == overlayCont);
+    CHECK([modalField isDescendantOf:overlayCont] && !modalField.isHiddenOrHasHiddenAncestor);
     CHECK([view nativeViewForNodeId:kModalField] == modalField && [modalField.stringValue isEqualToString:@"draft"]);
 
     [view.nveHost clearNativeNodeViews];

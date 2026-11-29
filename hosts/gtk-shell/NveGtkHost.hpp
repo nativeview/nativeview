@@ -324,10 +324,9 @@ class NveGtkHost {
   [[nodiscard]] GtkScrimSlot& scrim_slot(size_t index);
   void set_overlay_inert(GtkNodeView& view, bool inert);
   void set_background_inert(bool inert);
-  /// Focus is inside the topmost modal or an overlay painted above it.
-  [[nodiscard]] bool focus_in_active_layer() const noexcept;
-  /// After a sync: focus back to a closed modal's opener (`restore`), or trapped in the open one.
-  void settle_modal_focus(uint32_t restore);
+  /// After the outermost sync: the shared `host::settle_overlay_focus` (opener restore, modal trap,
+  /// blur out of a closed modal).
+  void settle_overlay_focus();
   void clear_top_layer_scrims();
   void resize_active_scrims();
   void set_css_rule(uint32_t node_id, std::string rule);
@@ -392,9 +391,9 @@ class NveGtkHost {
   std::vector<std::unique_ptr<GtkScrimSlot>> scrim_pool_;
   size_t active_scrim_count_ = 0u;
   GtkEventController* press_gesture_ = nullptr;  // capture-phase primary pointer down on `overlay_wrapper_`
-  host::ModalFocusRestore modal_focus_;
+  host::OverlayFocusRestore modal_focus_;
   bool background_inert_ = false;
-  bool settling_focus_ = false;  // `settle_modal_focus` re-entrancy guard
+  bool settling_focus_ = false;  // `settle_overlay_focus` re-entrancy guard
   GtkEventController* key_controller_ = nullptr;
   /// Reused by every `measure_text` (created on first use from `root_widget_`'s Pango context).
   mutable PangoLayout* measure_layout_ = nullptr;

@@ -7,7 +7,7 @@
 //   (`host::top_layer_press`): a non-modal light-dismiss lets the press through, a modal swallows it;
 // - modal inertness: the content (and overlays below the topmost modal) is non-targetable,
 //   non-focusable and hidden from accessibility, never insensitive; focus is trapped in the modal
-//   and restored to its opener when it closes (`host::ModalFocusRestore`).
+//   and restored to its opener when it closes (`host::OverlayFocusRestore`).
 #include "NveGtkInternal.hpp"
 
 #include <nve/host/top_layer_scene.hpp>
@@ -116,7 +116,7 @@ void NveGtkHost::Adapter::set_top_layers(std::span<const host::TopLayerEntry<Han
     if (host::overlay_blocks_input(ov)) {
       GtkScrimSlot& slot = host->scrim_slot(scrims++);
       const host::ScrimColor color = host::ScrimColor::of(ov);
-      const bool paint = host::overlay_has_scrim(ov);
+      const bool paint = color.painted();
       const bool repaint = slot.paint != paint || slot.color != color;
       slot.paint = paint;
       slot.color = color;
@@ -152,32 +152,17 @@ void NveGtkHost::set_background_inert(bool inert) {
   set_widget_inert(viewport_widget_, inert, false);
 }
 
-bool NveGtkHost::focus_in_active_layer() const noexcept {
-  const host::TopLayerPolicy policy = tree_.top_layer();
-  const size_t modal = policy.topmost_modal_index();
-  GtkWidget* focused = widget_for_node_id(focused_node_id_);
-  if (focused == nullptr) return false;
-  for (size_t i = modal; i < policy.overlays().size(); ++i) {
-    GtkWidget* ov = widget_for_node_id(policy.overlays()[i].node_id);
-    if (ov != nullptr && (focused == ov || gtk_widget_is_ancestor(focused, ov))) return true;
-  }
-  return false;
-}
-
-void NveGtkHost::settle_modal_focus(uint32_t restore) {
+void NveGtkHost::settle_overlay_focus() {
   // The focus moves below dispatch blur / focus and sync again: settle once, at the outermost sync.
   if (settling_focus_) return;
   settling_focus_ = true;
   const auto alive = alive_;
-  if (restore != 0u && widget_for_node_id(restore) != nullptr) {
-    (void)set_focused_node(restore);
-  } else if (tree_.top_layer().topmost_modal() != 0u && !focus_in_active_layer()) {
-    (void)step_tab_focus(false);  // into the modal (Tab order), or stays put when it has none
-    if (alive->load(std::memory_order_acquire) && focused_node_id_ != 0u && !focus_in_active_layer()) {
-      (void)set_focused_node(0u);
-    }
-  }
-  if (alive->load(std::memory_order_acquire)) settling_focus_ = false;
+  const auto live = [&] { return alive->load(std::memory_order_acquire); };
+  host::settle_overlay_focus(
+      session_->runtime(), modal_focus_, [&] { return focused_node_id_; },
+      [&](uint32_t node) { (void)set_focused_node(node); return live(); },
+      [&] { (void)step_tab_focus(false); return live(); });
+  if (live()) settling_focus_ = false;
 }
 
 void NveGtkHost::clear_top_layer_scrims() {

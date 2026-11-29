@@ -8,6 +8,8 @@
 
 #include <nve/host/testing/top_layer_scene.hpp>
 
+#include <cstdio>
+
 #include <QAccessible>
 
 namespace {
@@ -110,6 +112,26 @@ void test_quick_top_layer_contract() {
   NVE_CHECK(app.close_count(S::kPopover) == 1u);
 }
 
+void test_quick_modal_focus_contract() {
+  ScriptedApp app;
+  S::mount(app.w);
+  S::mount_nested(app.w);
+  QuickHarness q(QSize(640, 420));
+  ProbeItem& item = *q.item;
+  NVE_CHECK(item.host().attach_interface(&ScriptedApp::get_interface));
+  q.window.requestActivate();
+  item.forceActiveFocus();
+  spin();
+  const char* failed = S::modal_focus_contract(
+      app.w, [&] { flush(item.host()); }, [&] { return item.focusedNodeId(); },
+      [&](uint32_t node) { q.click(item.nodeRect(node).center()); });  // a click focuses
+  if (failed != nullptr) std::fprintf(stderr, "qt quick modal focus contract: %s\n", failed);
+  NVE_CHECK(failed == nullptr);
+}
+
 }  // namespace
 
-void nve_test_qt_quick_top_layer() { test_quick_top_layer_contract(); }
+void nve_test_qt_quick_top_layer() {
+  test_quick_top_layer_contract();
+  test_quick_modal_focus_contract();
+}

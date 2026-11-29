@@ -292,7 +292,7 @@ bool NveQtQuickItem::Impl::key(QKeyEvent& event) {
   if (f == nullptr || focused_ == 0u) f = nullptr;
   const bool composing = f != nullptr && f->is_input && f->input.composing;
   const MappedQtKey mapped = map_qt_key(event, composing);
-  const bool owns_close_request = tree_.top_layer().topmost_close_request_target() != 0u;
+  const bool owns_close_request = tree_.top_layer().owns_close_request(mapped.key);
   bool key_dispatched = false;
   if (!mapped.key.empty()) {
     QuickNodeView* listener =
@@ -325,7 +325,7 @@ bool NveQtQuickItem::Impl::key(QKeyEvent& event) {
     return key_dispatched;
   }
   QuickInput& in = f->input;
-  if (in.read_only || f->disabled) return k != Qt::Key_Escape || key_dispatched;
+  if (in.read_only || f->disabled) return true;  // close-request keys returned above
   QString text = in.edit;
   int caret = std::clamp(in.caret, 0, static_cast<int>(text.size()));
   switch (k) {

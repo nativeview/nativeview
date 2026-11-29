@@ -185,8 +185,7 @@ KeyResult NveWinHost::handle_key(bool pressed, std::string_view key, std::string
   const NveInteractionEvent kind = pressed ? NVE_INTERACTION_EVENT_KEY_DOWN : NVE_INTERACTION_EVENT_KEY_UP;
   // `Escape` / `GoBack` are plain keys; an unconsumed one is the runtime's close request. The host
   // reports the key consumed iff an open overlay would close for it.
-  const bool owns_close_request =
-      pressed && host::is_close_request_key(key) && tree_.top_layer().topmost_close_request_target() != 0u;
+  const bool owns_close_request = pressed && tree_.top_layer().owns_close_request(key);
   const uint32_t target = key_target(focused_, kind);
   if (target != 0u) {
     const WinNodeVisual* tv = tree_.find(target);

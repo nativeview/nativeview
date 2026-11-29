@@ -142,7 +142,6 @@ void NveQtQuickItem::Impl::clear_views() {
   scrollers_.clear();
   focused_ = pressed_ = 0u;
   modal_focus_.clear();
-  focus_restore_ = 0u;
   hovered_.clear();
   mark_dirty(root_);
 }
@@ -151,7 +150,7 @@ size_t NveQtQuickItem::Impl::sync_views(const host::RuntimeSceneGuard& scene) {
   modules_.bind(scene.reader());
   const uint32_t focused_before = focused_;  // destroy / set_top_layers may clear it
   const size_t touched = tree_.sync(scene.reader(), tables_, adapter_) + tree_.moved();
-  focus_restore_ = modal_focus_.update(tree_.top_layer(), focused_before);
+  modal_focus_.update(tree_.top_layer(), focused_before);
   // Scroll offsets change without dirtying their node: read them every frame.
   for (QuickNodeView* v : scrollers_) {
     const NveScrollOffset off = scene.reader().scroll_offset(v->id);
@@ -169,7 +168,7 @@ size_t NveQtQuickItem::Impl::sync_views(const host::RuntimeSceneGuard& scene) {
 }
 
 void NveQtQuickItem::Impl::after_sync() {
-  settle_modal_focus(std::exchange(focus_restore_, 0u));
+  settle_overlay_focus();
   // Programmatic scroll targets, once each: the runtime clamps and publishes the offset.
   std::vector<std::pair<uint32_t, QPointF>> requests;
   for (QuickNodeView* v : scrollers_) {

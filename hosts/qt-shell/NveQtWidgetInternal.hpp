@@ -270,8 +270,9 @@ class NveQtWidget::Impl final : public QtHost {
   /// Tab / Backtab while a modal is open: cycles focus within the active layer; `false` when no
   /// modal is open (normal focus chain).
   bool trap_tab(bool next);
-  /// After a sync: focus back to a closed modal's opener (`restore`), or trapped in the open one.
-  void settle_modal_focus(uint32_t restore);
+  /// After a sync: the shared `host::settle_overlay_focus` (opener restore, modal trap, blur out of
+  /// a closed modal; a blur focuses the owner so keys still reach the root).
+  void settle_overlay_focus();
   [[nodiscard]] std::optional<QColor> scrim_color(size_t index) const;
   void resize_layers(const QSize& size);
   [[nodiscard]] uint32_t next_drag_session_id() noexcept { return ++drag_session_seq_; }
@@ -283,8 +284,7 @@ class NveQtWidget::Impl final : public QtHost {
   std::vector<QWidget*> scrim_pool_;        // owned `NveQtScrimWidget`s
   size_t active_scrim_count_ = 0u;
   std::unique_ptr<QObject> press_filter_;  // a `PressFilter` on the application
-  host::ModalFocusRestore modal_focus_;
-  uint32_t focus_restore_ = 0u;  // opener to refocus after this sync
+  host::OverlayFocusRestore modal_focus_;
   host::SceneTables tables_;
   ModuleTables modules_;
   host::RetainedTree<Adapter> tree_;

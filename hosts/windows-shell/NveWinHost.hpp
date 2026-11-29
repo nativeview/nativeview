@@ -192,11 +192,9 @@ class NveWinHost {
   /// Primary pointer DOWN light dismiss (`host::TopLayerPolicy::press_outcome`); `true` when the
   /// press is swallowed (a modal barrier, or this host died in the `close` handler).
   bool press_top_layer(float x, float y);
-  /// `node_id` is outside every inert layer: no modal is open, or it lies in the topmost modal or
-  /// an overlay painted above it.
-  [[nodiscard]] bool in_active_layer(uint32_t node_id) const noexcept;
-  /// After a sync: focus back to a closed modal's opener (`restore`), or trapped in the open one.
-  void settle_modal_focus(uint32_t restore);
+  /// After the outermost sync: the shared `host::settle_overlay_focus` (opener restore, modal trap,
+  /// blur out of a closed modal).
+  void settle_overlay_focus();
   uint32_t step_tab_focus_inner(bool reverse, bool* modal_trapped);
   [[nodiscard]] uint32_t key_target(uint32_t start_id, NveInteractionEvent kind) const noexcept;
 
@@ -211,8 +209,8 @@ class NveWinHost {
   uint32_t hovered_ = 0u;
   uint32_t pressed_ = 0u;  // `pointer_down` target
   uint32_t focused_ = 0u;  // logical keyboard / UIA focus target
-  host::ModalFocusRestore modal_focus_;
-  bool settling_focus_ = false;  // `settle_modal_focus` re-entrancy guard
+  host::OverlayFocusRestore modal_focus_;
+  bool settling_focus_ = false;  // `settle_overlay_focus` re-entrancy guard
   uint32_t active_drop_node_ = 0u;
   uint32_t drag_session_seq_ = 0u;
   uint32_t active_drag_session_ = 0u;
