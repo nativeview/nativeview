@@ -1,7 +1,7 @@
 //! Query invalidation failure non-loop (P0 #1), retry backoff SleepHandle (P1 #2),
 //! 3-field Form settle (P1 #3), and external controller swap (P1 #7) regression tests.
 
-use nve_tables::semantics_query::SemanticTree;
+use nve_tables::TestIdExt;
 use core::task::Waker;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -147,7 +147,7 @@ fn multi_field_form_settles_without_loop_and_controller_swap_rebinds_cleanly() {
         "3-field Form must settle with 0 spurious async re-renders!"
     );
 
-    let form_id = SemanticTree::new(surface.store()).get_by_test_id("multi-form").unwrap_or_else(|e| panic!("{e}"));
+    let form_id = surface.store().get_by_test_id("multi-form").unwrap_or_else(|e| panic!("{e}"));
     let mut submit_ev = nve_abi::EventBatchBuf::new();
     submit_ev.push_submit(SurfaceId::ROOT, form_id, nve_abi::TimestampUs::ZERO, "");
     assert!(surface.dispatch_events(submit_ev.as_validated()));

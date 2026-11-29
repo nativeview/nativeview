@@ -12,9 +12,9 @@ use nve_abi::InteractionEvent;
 use nve_hash::Xxh64Hasher;
 use nve_store::{NodeId, NodeStore};
 use nve_tables::tables::{
-    node_clips_overflow, Accessibility, AriaAutoComplete, AriaHasPopup, AriaLive, AriaOrientation,
-    AriaRelations, AriaTriState, DebugId, Image, InputKind, Interaction, Link, Scroll, ScrollAxes,
-    TextInput,
+    is_password_input, node_clips_overflow, Accessibility, AriaAutoComplete, AriaHasPopup,
+    AriaLive, AriaOrientation, AriaRelations, AriaTriState, DebugId, Image, Interaction, Link,
+    Scroll, ScrollAxes, TextInput,
 };
 
 use crate::action::byte_offset_to_char_index;
@@ -535,8 +535,7 @@ pub(crate) fn build_a11y_node(
         let raw_val = geo
             .text_input_value(id)
             .unwrap_or_else(|| Cow::Borrowed(ti.value()));
-        let is_password =
-            role == Role::PasswordInput || ti.secure() || ti.input_kind() == InputKind::Password;
+        let is_password = role == Role::PasswordInput || is_password_input(ti);
         let masked: String;
         let exposed_val: &str = if is_password {
             masked = "•".repeat(raw_val.chars().count());

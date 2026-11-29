@@ -3,6 +3,7 @@
 
 use nve_abi::InteractionEvent;
 use nve_store::{ChangeSet, NodeId, NodeStore};
+use nve_tables::TestIdExt;
 use nve_tables::semantics::{
     NativeRole, ResolvedRole, SemanticScratch, StaticSemanticOracle, compute_accessible_name_into,
     resolve_node_role, resolve_semantic_role,
@@ -401,10 +402,7 @@ fn open_modal_inertness_hides_background_and_picks_topmost_modal() {
         None
     );
     // `test_id` lookups are structural (like `getByTestId`): inert nodes are still found.
-    assert_eq!(
-        SemanticTree::new(&store).find_by_test_id("bg-btn"),
-        Some(bg_btn)
-    );
+    assert_eq!(store.find_by_test_id("bg-btn"), Some(bg_btn));
     assert_eq!(
         SemanticTree::new(&store).find_by_role(AriaRole::Button, "Confirm First"),
         None
@@ -413,10 +411,7 @@ fn open_modal_inertness_hides_background_and_picks_topmost_modal() {
         SemanticTree::new(&store).find_by_role(AriaRole::Button, "Confirm Top"),
         Some(modal2_btn)
     );
-    assert_eq!(
-        SemanticTree::new(&store).find_by_test_id("top-btn"),
-        Some(modal2_btn)
-    );
+    assert_eq!(store.find_by_test_id("top-btn"), Some(modal2_btn));
 
     // `include_hidden: true` bypasses modal inertness.
     let all = SemanticTree::new(&store)

@@ -28,7 +28,7 @@ use nve_sync::{
     PRESENCE_SINGLE_UPDATE_BUF_LEN,
 };
 use nve_sync_dioxus::prelude::*;
-use nve_tables::semantics_query::SemanticTree;
+use nve_tables::TestIdExt;
 use nve_tables::tables::StreamBoundary;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
@@ -656,8 +656,7 @@ fn in_process_doc_room_handle_and_live_slots_emit_stream_boundary_roles() {
     assert!(html.contains("data-nve-slot-role=\"input\""), "{html}");
 
     let find = |store: &NodeStore, tid: &str| -> NodeId {
-        SemanticTree::new(store)
-            .get_by_test_id(tid)
+        store.get_by_test_id(tid)
             .unwrap_or_else(|e| panic!("{e}"))
     };
 

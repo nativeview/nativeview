@@ -18,6 +18,7 @@ use nve_dioxus::DioxusSurface;
 use nve_docs::{DocsRoute, DocsViewport, SearchIndexSource};
 use nve_engine::{StoreBackend, Viewport};
 use nve_router::web::{BrowserHistoryBackend, WebHistoryAdapter};
+use nve_tables::TestIdExt;
 use nve_ui::ThemeMode;
 use nve_web_html::{DataAttrList, HtmlDataAttrs};
 use wasm_bindgen::JsCast;
@@ -82,10 +83,10 @@ impl DocsWebSession {
     }
 
     fn current_active_route(&self) -> Option<String> {
-        let tree = self.surface.semantic_tree();
-        let id = tree
+        let store = self.surface.store();
+        let id = store
             .find_by_test_id("docs-root")
-            .or_else(|| tree.find_by_test_id("docs-article"))?;
+            .or_else(|| store.find_by_test_id("docs-article"))?;
         self.data_attr_of(id, "data-route")
     }
 

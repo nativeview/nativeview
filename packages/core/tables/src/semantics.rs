@@ -25,7 +25,7 @@ use crate::tables::{
 /// Iterates `id` and its ancestors (bounded by [`MAX_TREE_DEPTH`], cycle-safe) and
 /// returns `true` as soon as `pred` holds for one of them.
 #[inline]
-fn any_ancestor_or_self(
+pub(crate) fn any_ancestor_or_self(
     store: &NodeStore,
     id: NodeId,
     mut pred: impl FnMut(NodeId) -> bool,
@@ -75,8 +75,10 @@ fn ancestor_chain(
     len
 }
 
-/// Returns `true` when connected node `a` comes strictly before `b` in document pre-order
-/// (O(depth), zero heap allocations).
+/// Returns `true` when connected node `a` comes strictly before `b` in document pre-order:
+/// O(depth + siblings of the divergence parent), zero heap allocations (two
+/// `MAX_TREE_DEPTH` ancestor arrays, 2 KiB of stack). Nodes deeper than the bound
+/// compare by their bounded chains.
 pub(crate) fn precedes_in_document(store: &NodeStore, a: NodeId, b: NodeId) -> bool {
     let mut chain_a = [NodeId::NULL; MAX_TREE_DEPTH];
     let mut chain_b = [NodeId::NULL; MAX_TREE_DEPTH];
@@ -113,11 +115,16 @@ fn is_open_modal_row(store: &NodeStore, id: NodeId) -> bool {
 /// modal keeps the rest of the document inert even when it is hidden from the accessibility tree.
 #[inline]
 pub fn is_open_modal<O: SemanticStyleOracle>(store: &NodeStore, oracle: &O, id: NodeId) -> bool {
-    !id.is_null()
-        && store.is_live(id)
-        && is_open_modal_row(store, id)
-        && is_within_subtree(store, id, NodeId::ROOT)
-        && !any_ancestor_or_self(store, id, |nid| oracle.is_display_none(store, nid))
+    if id.is_null() || !store.is_live(id) || !is_open_modal_row(store, id) {
+        return false;
+    }
+    // One ancestor walk: stop on a display-none ancestor-or-self, else require reaching ROOT.
+    let mut connected = false;
+    let display_none = any_ancestor_or_self(store, id, |nid| {
+        connected = nid == NodeId::ROOT;
+        oracle.is_display_none(store, nid)
+    });
+    connected && !display_none
 }
 
 /// Finds the topmost (last in document order) open modal [`Overlay`] (zero allocs on a warm

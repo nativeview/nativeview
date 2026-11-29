@@ -1,6 +1,7 @@
 //! Checked-in golden reference PNGs: compare a render against `tests/goldens/<name>.png`, or bless
 //! (re)write the reference with `NVE_UPDATE_GOLDENS=1`.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::path::Path;
 
@@ -10,7 +11,7 @@ use super::artifacts::{
     GoldenArtifactDir, GoldenFailureArtifacts, compare_golden, decode_png_to_pixel_buffer,
     encode_pixel_buffer_rgba_png,
 };
-use super::diff::{GoldenDiffConfig, GoldenDiffError, GoldenDiffReport};
+use super::diff::{GoldenDiffConfig, GoldenDiffError, GoldenDiffReport, diff_pixel_buffers};
 
 /// Environment variable that switches [`assert_golden_file`] into bless mode when set to `1`.
 pub const UPDATE_GOLDENS_ENV: &str = "NVE_UPDATE_GOLDENS";
@@ -23,13 +24,27 @@ pub enum GoldenFileMode {
 }
 
 impl GoldenFileMode {
-    /// [`Self::Bless`] when `NVE_UPDATE_GOLDENS=1`, otherwise [`Self::Compare`].
-    pub fn from_env() -> Self {
-        if std::env::var_os(UPDATE_GOLDENS_ENV).is_some_and(|v| v == "1") {
-            Self::Bless
-        } else {
-            Self::Compare
+    /// [`Self::Bless`] when `NVE_UPDATE_GOLDENS=1`, otherwise [`Self::Compare`]; blessing is
+    /// refused under CI (see [`Self::from_vars`]).
+    pub fn from_env() -> Result<Self, GoldenDiffError> {
+        Self::from_vars(
+            std::env::var_os(UPDATE_GOLDENS_ENV).as_deref(),
+            std::env::var_os("CI").as_deref(),
+        )
+    }
+
+    /// Mode from the raw `NVE_UPDATE_GOLDENS` and `CI` values. Blessing while `CI` is set (to
+    /// anything but empty, `0` or `false`) is an error, so a misconfigured pipeline can never
+    /// silently accept new renders (like `insta`'s CI behaviour).
+    pub fn from_vars(update: Option<&OsStr>, ci: Option<&OsStr>) -> Result<Self, GoldenDiffError> {
+        if update != Some(OsStr::new("1")) {
+            return Ok(Self::Compare);
         }
+        let in_ci = ci.is_some_and(|v| !v.is_empty() && v != "0" && v != "false");
+        if in_ci {
+            return Err(GoldenDiffError::BlessRefusedInCi);
+        }
+        Ok(Self::Bless)
     }
 }
 
@@ -58,7 +73,21 @@ pub fn check_golden_file(
     let io_err = |what: &str, e: std::io::Error| {
         GoldenDiffError::Io(format!("{what} {}: {e}", reference.display()))
     };
+    let expected = match fs::read(reference) {
+        Ok(bytes) => Some(decode_png_to_pixel_buffer(&bytes)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(io_err("read", e)),
+    };
     if mode == GoldenFileMode::Bless {
+        // Only rewrite on a real difference, so an unchanged render never churns the PNG bytes.
+        if let Some(expected) = &expected
+            && (expected.width(), expected.height()) == (actual.width(), actual.height())
+        {
+            let report = diff_pixel_buffers(expected, actual, config, None)?;
+            if report.passed {
+                return Ok(GoldenFileOutcome::Matched(report));
+            }
+        }
         if let Some(dir) = reference.parent() {
             fs::create_dir_all(dir).map_err(|e| io_err("create dir for", e))?;
         }
@@ -66,14 +95,9 @@ pub fn check_golden_file(
             .map_err(|e| io_err("write", e))?;
         return Ok(GoldenFileOutcome::Blessed);
     }
-    let bytes = match fs::read(reference) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err(GoldenDiffError::MissingReference(reference.to_path_buf()));
-        }
-        Err(e) => return Err(io_err("read", e)),
+    let Some(expected) = expected else {
+        return Err(GoldenDiffError::MissingReference(reference.to_path_buf()));
     };
-    let expected = decode_png_to_pixel_buffer(&bytes)?;
     let case = reference
         .file_stem()
         .and_then(|s| s.to_str())
@@ -100,8 +124,14 @@ pub fn check_golden_file(
     reason = "golden assertion helper: failing the test is its contract"
 )]
 pub fn assert_golden_file(reference: &Path, actual: &PixelBuffer, config: &GoldenDiffConfig) {
-    let outcome = GoldenArtifactDir::resolve().and_then(|dir| {
-        check_golden_file(reference, actual, config, GoldenFileMode::from_env(), &dir)
+    let outcome = GoldenFileMode::from_env().and_then(|mode| {
+        check_golden_file(
+            reference,
+            actual,
+            config,
+            mode,
+            &GoldenArtifactDir::resolve()?,
+        )
     });
     match outcome {
         Ok(GoldenFileOutcome::Matched(_) | GoldenFileOutcome::Blessed) => {}
@@ -115,4 +145,19 @@ pub fn assert_golden_file(reference: &Path, actual: &PixelBuffer, config: &Golde
         ),
         Err(err) => panic!("golden check failed: {err}"),
     }
+}
+
+/// Asserts a render against `<calling crate>/tests/goldens/<name>.png` (see
+/// [`assert_golden_file`]): `assert_golden!("card", buffer, GoldenDiffConfig::strict())`.
+#[macro_export]
+macro_rules! assert_golden {
+    ($name:literal, $actual:expr, $config:expr $(,)?) => {
+        $crate::golden::assert_golden_file(
+            &::std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/goldens")
+                .join(concat!($name, ".png")),
+            &$actual,
+            &$config,
+        )
+    };
 }

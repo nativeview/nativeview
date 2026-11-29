@@ -228,6 +228,7 @@ suite_rust_workspace() {
 suite_skia_desktop_shell() {
   cd "$REPO_ROOT"
   cargo test -p nve-backend-skia -p nve-skia-shell
+  cargo test --locked -p nve-backend-skia --features skia --test golden_files --test golden_gpu_parity
   cargo run -p nve-skia-shell -- --help >/dev/null
 }
 

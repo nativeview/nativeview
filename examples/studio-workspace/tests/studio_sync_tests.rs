@@ -8,7 +8,7 @@
 
 mod common;
 
-use nve_tables::semantics_query::SemanticTree;
+use nve_tables::TestIdExt;
 use std::collections::BTreeMap;
 
 use nve_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
@@ -174,8 +174,8 @@ fn studio_multiplayer_cursor_isolation_offline_sync_digest_and_instant_leave() {
     assert_eq!(room2.online_count(), 2);
 
     // Verify LiveSlot (Output) and LiveInputSlot (Input) StreamBoundary rows exist in Studio.
-    let out_slot = SemanticTree::new(s1.store()).find_by_test_id("collab-live-output").expect("collab-live-output");
-    let in_slot = SemanticTree::new(s1.store()).find_by_test_id("collab-live-input").expect("collab-live-input");
+    let out_slot = s1.store().find_by_test_id("collab-live-output").expect("collab-live-output");
+    let in_slot = s1.store().find_by_test_id("collab-live-input").expect("collab-live-input");
     assert_eq!(
         s1.store()
             .try_row::<StreamBoundary>(out_slot)
@@ -200,8 +200,8 @@ fn studio_multiplayer_cursor_isolation_offline_sync_digest_and_instant_leave() {
     );
     pump_surface(&mut s1, &mut h1, &mut f1);
     let overlay_node =
-        SemanticTree::new(s1.store()).find_by_test_id("remote-cursors-overlay").expect("remote-cursors-overlay");
-    let cursor_node = SemanticTree::new(s1.store()).find_by_test_id("remote-cursor-2")
+        s1.store().find_by_test_id("remote-cursors-overlay").expect("remote-cursors-overlay");
+    let cursor_node = s1.store().find_by_test_id("remote-cursor-2")
         .expect("Alice must render Bob's remote cursor overlay node");
     assert_eq!(
         s1.store()
@@ -342,11 +342,11 @@ fn studio_multiplayer_cursor_isolation_offline_sync_digest_and_instant_leave() {
     pump_surface(&mut s1, &mut h1, &mut f1);
     assert_eq!(room1.online_count(), 1);
     assert!(
-        SemanticTree::new(s1.store()).find_by_test_id("remote-cursor-2").is_none(),
+        s1.store().find_by_test_id("remote-cursor-2").is_none(),
         "PeerLeft must immediately evict Bob's ghost cursor without waiting for TTL"
     );
 
-    let toggle_btn = SemanticTree::new(s1.store()).find_by_test_id("sync-toggle-offline").expect("sync-toggle-offline");
+    let toggle_btn = s1.store().find_by_test_id("sync-toggle-offline").expect("sync-toggle-offline");
     let mut batch = EventBatchBuf::new();
     batch.push_press(SurfaceId::ROOT, toggle_btn, TimestampUs(14_000), 10.0, 10.0);
     assert!(s1.dispatch_events(batch.as_validated()));

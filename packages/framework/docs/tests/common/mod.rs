@@ -1,5 +1,6 @@
 //! Shared fixture site and headless test harness for `nve-docs` integration tests.
 
+use nve_tables::TestIdExt;
 use std::sync::Arc;
 
 use nve_abi::{
@@ -287,7 +288,7 @@ impl DocsHarness {
     }
 
     pub fn maybe_find(&self, tid: &str) -> Option<NodeId> {
-        self.surface.semantic_tree().find_by_test_id(tid)
+        self.surface.store().find_by_test_id(tid)
     }
 
     pub fn find(&self, tid: &str) -> NodeId {
@@ -311,7 +312,7 @@ impl DocsHarness {
     }
 
     pub fn find_matching(&self, pred: impl Fn(&str) -> bool) -> Option<NodeId> {
-        self.surface.semantic_tree().find_by_test_id_where(pred)
+        self.surface.store().find_by_test_id_where(pred)
     }
 
     pub fn bg(&self, id: NodeId) -> ColorRgba {

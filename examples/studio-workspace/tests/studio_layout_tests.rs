@@ -1,6 +1,6 @@
 mod common;
 
-use nve_tables::semantics_query::SemanticTree;
+use nve_tables::TestIdExt;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -49,7 +49,7 @@ fn frame0_nve2_and_state_file_boot_restore_and_responsive_viewport() {
                          tid: &str,
                          fid: u64| {
         let nid =
-            SemanticTree::new(host.store()).find_by_test_id(tid).unwrap_or_else(|| panic!("missing testID='{tid}'"));
+            host.store().find_by_test_id(tid).unwrap_or_else(|| panic!("missing testID='{tid}'"));
         let rect = host.backend().layout_of(nid).expect("node layout");
         let mut ev = EventBatchBuf::new();
         ev.push_press(
@@ -351,7 +351,7 @@ impl StoreLayoutEngine for HostMirrorLayoutEngine {
 }
 
 fn read_root_layout_engine_prop(store: &NodeStore) -> String {
-    let root_id = SemanticTree::new(store).find_by_test_id("workspace-root").expect("workspace-root");
+    let root_id = store.find_by_test_id("workspace-root").expect("workspace-root");
     data_attr_in_store(store, root_id, "layout-engine")
         .expect("workspace-root must emit 'layout-engine' data attr")
 }
@@ -389,7 +389,7 @@ fn live_taffy_yoga_layout_engine_switcher_and_mid_session_parity() {
                      fid: u64|
      -> Vec<u8> {
         let nid =
-            SemanticTree::new(replica.store()).find_by_test_id(tid).unwrap_or_else(|| panic!("missing testID='{tid}'"));
+            replica.store().find_by_test_id(tid).unwrap_or_else(|| panic!("missing testID='{tid}'"));
         let rect = replica.backend().layout_of(nid).unwrap();
         let mut ev = EventBatchBuf::new();
         ev.push_press(

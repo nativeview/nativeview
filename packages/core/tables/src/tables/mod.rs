@@ -122,6 +122,14 @@ pub fn is_hidden_text_input(store: &nve_store::NodeStore, id: nve_store::NodeId)
         .is_some_and(|t| t.input_kind() == InputKind::Hidden)
 }
 
+/// The single password rule: a [`TextInput`] is a password field when it is `secure` **or** has
+/// [`InputKind::Password`] (`secure` can be cleared while `type="password"` stays). Every masking,
+/// role, and accessible-name decision must use this.
+#[inline]
+pub fn is_password_input(ti: TextInputRef<'_>) -> bool {
+    ti.secure() || ti.input_kind() == InputKind::Password
+}
+
 /// Returns `true` when `id` owns an [`Overlay`] row whose [`OverlayFlags::OPEN`] flag is unset
 /// (matching Web's `.nve:is(dialog:not([open]),[popover]:not(:popover-open)){display:none}`).
 #[inline]

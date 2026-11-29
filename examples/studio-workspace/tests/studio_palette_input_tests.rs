@@ -1,6 +1,6 @@
 mod common;
 
-use nve_tables::semantics_query::SemanticTree;
+use nve_tables::TestIdExt;
 use std::path::PathBuf;
 
 use common::{MultiBackendHarness, register_studio_tables};
@@ -315,7 +315,7 @@ fn cmd_k_command_palette_fuzzy_filtering_keyboard_navigation_and_execution() {
                    tid: &str,
                    text: &str,
                    fid: u64| {
-        let nid = SemanticTree::new(host.store()).find_by_test_id(tid)
+        let nid = host.store().find_by_test_id(tid)
             .unwrap_or_else(|| panic!("missing testID='{tid}'"));
         let mut ev = EventBatchBuf::new();
         ev.push_text_change(SurfaceId::ROOT, nid, TimestampUs(fid * 16_000), text);
@@ -353,7 +353,7 @@ fn cmd_k_command_palette_fuzzy_filtering_keyboard_navigation_and_execution() {
                      tid: &str,
                      value: &str,
                      fid: u64| {
-        let nid = SemanticTree::new(host.store()).find_by_test_id(tid)
+        let nid = host.store().find_by_test_id(tid)
             .unwrap_or_else(|| panic!("missing testID='{tid}'"));
         let mut ev = EventBatchBuf::new();
         ev.push_submit(SurfaceId::ROOT, nid, TimestampUs(fid * 16_000), value);
@@ -389,7 +389,7 @@ fn cmd_k_command_palette_fuzzy_filtering_keyboard_navigation_and_execution() {
     send_keydown(&mut app, &mut host, "k", true, false, 16);
     assert!(app.state_snapshot().palette.open);
     type_in(&mut app, &mut host, "palette-input", "Accent: Amber", 17);
-    let close_nid = SemanticTree::new(host.store()).find_by_test_id("palette-close")
+    let close_nid = host.store().find_by_test_id("palette-close")
         .expect("missing testID='palette-close'");
     let mut close_enter = EventBatchBuf::new();
     close_enter.push_key_down(
@@ -478,7 +478,7 @@ fn text_input_chat_composer_board_search_create_time_travel_and_snapshot_roundtr
     let f1 = app.render(FrameId(1)).to_vec();
     host.submit_nve2_frame(&f1).unwrap();
 
-    let new_task_nid = SemanticTree::new(host.store()).find_by_test_id("board-new-task-input").unwrap();
+    let new_task_nid = host.store().find_by_test_id("board-new-task-input").unwrap();
     let mut ev_type = EventBatchBuf::new();
     ev_type.push_text_change(
         SurfaceId::ROOT,
@@ -500,7 +500,7 @@ fn text_input_chat_composer_board_search_create_time_travel_and_snapshot_roundtr
     assert!(app.set_props(unsafe { NvePropsRef::from_slice(&eng_entries) }));
     let f4 = app.render(FrameId(4)).to_vec();
     host.submit_nve2_frame(&f4).unwrap();
-    let chat_nid = SemanticTree::new(host.store()).find_by_test_id("chat-composer-input").unwrap();
+    let chat_nid = host.store().find_by_test_id("chat-composer-input").unwrap();
     let mut ev_chat = EventBatchBuf::new();
     ev_chat.push_text_change(
         SurfaceId::ROOT,

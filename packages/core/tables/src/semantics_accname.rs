@@ -9,7 +9,9 @@ use crate::semantics::{
     precedes_in_document,
 };
 use crate::semantics_role::resolve_node_role;
-use crate::tables::{Accessibility, AriaRelations, DebugId, Image, TextContent, TextInput};
+use crate::tables::{
+    Accessibility, AriaRelations, DebugId, Image, TextContent, TextInput, is_password_input,
+};
 
 const LABELLED_BY_VISITED_INLINE: usize = 16;
 
@@ -84,8 +86,9 @@ impl SemanticScratch {
     }
 
     /// Resolves a DOM `id` token like `getElementById`: the first connected element in document
-    /// order whose id equals `token` (exact string check on hash hit; tree order is only computed
-    /// when an id is duplicated). Zero heap allocations on warm scratch.
+    /// order whose id equals `token`. Cost: O(log rows) search, then per exact-string hit one
+    /// O(depth) connectivity walk; duplicated ids add an O(depth + siblings) tree-order comparison.
+    /// Zero heap allocations on warm scratch.
     fn lookup_dom_id(&mut self, store: &NodeStore, token: &str) -> Option<NodeId> {
         if token.is_empty() {
             return None;
@@ -302,7 +305,7 @@ fn append_embedded_value(
     let Some(ti) = store.try_row::<TextInput>(id) else {
         return false;
     };
-    if !ti.secure() {
+    if !is_password_input(ti) {
         append_normalized(out, pending_space, ti.value(), true);
     }
     true

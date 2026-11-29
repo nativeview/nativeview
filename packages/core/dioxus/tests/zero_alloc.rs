@@ -1,6 +1,6 @@
 //! Thread-local `CountingAlloc` zero-allocation guard for steady-state `DioxusSurface::dispatch_events`.
 
-use nve_tables::semantics_query::SemanticTree;
+use nve_tables::TestIdExt;
 use std::alloc::{GlobalAlloc, Layout as AllocLayout, System};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -97,8 +97,8 @@ fn steady_state_dioxus_dispatch_events_reuses_slots_without_growing_allocs() {
     let mut surface = DioxusSurface::new(SurfaceId::ROOT, ZeroAllocEventApp);
     surface.reconcile(FrameId(1));
 
-    let root = SemanticTree::new(surface.store()).find_by_test_id("root-box").expect("root-box mounted");
-    let input = SemanticTree::new(surface.store()).find_by_test_id("input-box").expect("input-box mounted");
+    let root = surface.store().find_by_test_id("root-box").expect("root-box mounted");
+    let input = surface.store().find_by_test_id("input-box").expect("input-box mounted");
 
     let mut batch = EventBatchBuf::with_capacity(8, 256);
     // Warm EventSlots buffers (String capacities + Rc boxes) once.

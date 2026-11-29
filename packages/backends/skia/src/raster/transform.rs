@@ -5,7 +5,7 @@ use nve_abi::ColorRgba;
 use nve_tables::transform::{affine_concat, affine_inverse_map_point, affine_map_point};
 use nve_engine::LayoutRect;
 
-use crate::raster::clip::{rounded_rect_sdf, ClipStack};
+use crate::raster::clip::{rounded_rect_sdf, BorderRing, ClipStack};
 use crate::raster::PixelBuffer;
 
 const IDENTITY: [f32; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
@@ -256,11 +256,7 @@ pub(crate) fn stroke_rounded_rect_transformed(
     {
         return;
     }
-    let half = (stroke_width * 0.5)
-        .min(rect.width * 0.5)
-        .min(rect.height * 0.5);
-    let hw = (stroke_width * 0.5).max(0.5);
-    let (bx0, by0, bx1, by1) = transformed_aabb(m, rect, (hw - half).max(0.0) + 1.5);
+    let (bx0, by0, bx1, by1) = transformed_aabb(m, rect, 1.5);
     let [cx0, cy0, cx1, cy1] = clip.bounds();
     let min_x = (bx0.floor() as i32).clamp(cx0, cx1);
     let max_x = (bx1.ceil() as i32).clamp(cx0, cx1);
@@ -269,17 +265,7 @@ pub(crate) fn stroke_rounded_rect_transformed(
     if min_x >= max_x || min_y >= max_y {
         return;
     }
-
-    let cx = rect.x + rect.width * 0.5;
-    let cy = rect.y + rect.height * 0.5;
-    let hx = (rect.width * 0.5 - half).max(0.0);
-    let hy = (rect.height * 0.5 - half).max(0.0);
-    let safe_radius = if radius.is_finite() {
-        radius.max(0.0)
-    } else {
-        0.0
-    };
-    let r = (safe_radius - half).max(0.0).min(hx.min(hy));
+    let ring = BorderRing::new(rect, radius, stroke_width);
     let rounded_clip = clip.has_rounded();
 
     for py in min_y..max_y {
@@ -297,9 +283,7 @@ pub(crate) fn stroke_rounded_rect_transformed(
             let Some((lx, ly)) = affine_inverse_map_point(m, fx, fy) else {
                 return;
             };
-            let sdf = rounded_rect_sdf(lx, ly, cx, cy, hx, hy, r);
-            let band_dist = sdf.abs() - hw;
-            let cov = (0.5 - band_dist).clamp(0.0, 1.0) * clip_cov;
+            let cov = ring.coverage(lx, ly) * clip_cov;
             if cov > 0.0 {
                 buf.blend_pixel(px, py, color, cov * opacity);
             }

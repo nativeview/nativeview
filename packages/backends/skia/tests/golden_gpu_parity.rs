@@ -14,7 +14,6 @@ use nve_backend_skia::text::CosmicTextEngine;
 use nve_backend_skia::{CpuSkiaSurface, DisplayList, GpuSurfaceBackend, PaintOp, SkiaBackend};
 use nve_engine::{LayoutRect, StoreBackend, Viewport};
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nve_tables::paint::{BackgroundFill, GradientStop, LinearGradient};
 use nve_tables::tables::{FlexDirection, Layout, Visual};
 
 fn build_alpha_preservation_display_list() -> DisplayList {
@@ -46,7 +45,10 @@ fn build_alpha_preservation_display_list() -> DisplayList {
     }
 }
 
+#[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
 fn build_rich_overlap_display_list() -> DisplayList {
+    use nve_tables::paint::{BackgroundFill, GradientStop, LinearGradient};
+
     DisplayList {
         ops: vec![
             PaintOp::DrawShadow {

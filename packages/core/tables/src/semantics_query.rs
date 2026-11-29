@@ -1,7 +1,8 @@
 //! Ergonomic WAI-ARIA semantic UI query API (`find_by_role`, `find_all_by_role`, `get_by_role`,
-//! `find_by_label`, `find_by_text`, zero-alloc `visit_by_role`) plus structural
-//! `find_by_test_id` / `get_by_test_id` / `visit_by_test_id` over
-//! `&NodeStore`.
+//! `find_by_label`, `find_by_text`, zero-alloc `visit_by_role`) over `&NodeStore`.
+//!
+//! Structural `test_id` lookups are not accessibility queries; they live on
+//! [`crate::TestIdExt`].
 
 use core::fmt::Write as _;
 use core::ops::ControlFlow;
@@ -13,10 +14,10 @@ pub use crate::semantics_types::{RoleQuery, SemanticQueryError, TextMatch};
 
 use crate::semantics::{
     ResolvedRole, SemanticScratch, SemanticStyleOracle,
-    StaticSemanticOracle, append_normalized, compute_accessible_name_cached_into,
-    has_non_ascii_whitespace, is_subtree_pruned, node_matches_role, resolve_effective_disabled,
-    resolve_effective_visibility_hidden, resolve_node_role, resolve_semantic_role,
-    topmost_open_modal,
+    StaticSemanticOracle, any_ancestor_or_self, append_normalized,
+    compute_accessible_name_cached_into, has_non_ascii_whitespace, is_subtree_pruned,
+    node_matches_role, resolve_effective_disabled, resolve_effective_visibility_hidden,
+    resolve_node_role, resolve_semantic_role, topmost_open_modal,
 };
 use crate::tables::{
     Accessibility, AriaRelations, AriaRole, DebugId, Image, TextContent, TextInput,
@@ -40,6 +41,18 @@ fn visit_semantic_nodes<O: SemanticStyleOracle>(
         topmost_open_modal(store, oracle, &mut scratch.modal_dfs).unwrap_or(NodeId::ROOT)
     };
     if is_subtree_pruned(store, oracle, root, include_hidden) {
+        return;
+    }
+    // A modal scope inside an `aria-hidden` ancestor is hidden as a whole, while the rest of the
+    // document stays inert behind it.
+    if root != NodeId::ROOT
+        && !include_hidden
+        && any_ancestor_or_self(store, root, |nid| {
+            store
+                .try_row::<Accessibility>(nid)
+                .is_some_and(|a| a.hidden())
+        })
+    {
         return;
     }
 
@@ -374,50 +387,6 @@ impl<'a, O: SemanticStyleOracle> SemanticTree<'a, O> {
         found
     }
 
-    /// Structural `data-testid` lookup: the first live node in document order whose
-    /// `DebugId::test_id` equals `test_id`, regardless of `aria-hidden`, visibility, or modal
-    /// inertness (like Testing Library's `getByTestId`).
-    pub fn find_by_test_id(&self, test_id: &str) -> Option<NodeId> {
-        let mut found = None;
-        visit_by_test_id(self.store, test_id, &mut Vec::new(), |id| {
-            found = Some(id);
-            ControlFlow::Break(())
-        });
-        found
-    }
-
-    /// First node in document order whose non-empty `DebugId::test_id` satisfies `is_match`
-    /// (structural, like [`Self::find_by_test_id`]).
-    pub fn find_by_test_id_where(&self, is_match: impl FnMut(&str) -> bool) -> Option<NodeId> {
-        let mut found = None;
-        visit_test_ids_where(self.store, is_match, &mut Vec::new(), |id| {
-            found = Some(id);
-            ControlFlow::Break(())
-        });
-        found
-    }
-
-    /// Strict structural single-match `data-testid` lookup with a diagnostic error on 0 or >1 hits.
-    pub fn get_by_test_id(&self, test_id: &str) -> Result<NodeId, SemanticQueryError> {
-        let mut matches = Vec::new();
-        visit_by_test_id(self.store, test_id, &mut Vec::new(), |id| {
-            matches.push(id);
-            ControlFlow::Continue(())
-        });
-        match matches.len() {
-            1 => Ok(matches[0]),
-            0 => Err(SemanticQueryError::NotFound {
-                query: format!("test_id={test_id:?}"),
-                tree_summary: self.format_tree_summary(),
-            }),
-            _ => Err(SemanticQueryError::MultipleMatches {
-                query: format!("test_id={test_id:?}"),
-                matches,
-                tree_summary: self.format_tree_summary(),
-            }),
-        }
-    }
-
     pub fn find_by_text<'q>(&self, text: impl Into<TextMatch<'q>>) -> Option<NodeId> {
         let matcher = text.into();
         let mut scratch = SemanticScratch::new();
@@ -511,46 +480,5 @@ impl<'a, O: SemanticStyleOracle> SemanticTree<'a, O> {
             out.push_str("  (no visible semantic nodes)\n");
         }
         out
-    }
-}
-
-/// Visits every live node connected to the root whose `DebugId::test_id` equals `test_id`, in
-/// document pre-order, until `on_match` breaks. Purely structural (no accessibility exclusion);
-/// zero heap allocations once `stack` has capacity.
-pub fn visit_by_test_id(
-    store: &NodeStore,
-    test_id: &str,
-    stack: &mut Vec<NodeId>,
-    on_match: impl FnMut(NodeId) -> ControlFlow<()>,
-) {
-    if !test_id.is_empty() {
-        visit_test_ids_where(store, |tid| tid == test_id, stack, on_match);
-    }
-}
-
-/// [`visit_by_test_id`] for an arbitrary predicate over non-empty `DebugId::test_id`s (prefix
-/// families such as `nav-item-*`).
-pub fn visit_test_ids_where(
-    store: &NodeStore,
-    mut is_match: impl FnMut(&str) -> bool,
-    stack: &mut Vec<NodeId>,
-    mut on_match: impl FnMut(NodeId) -> ControlFlow<()>,
-) {
-    stack.clear();
-    stack.push(NodeId::ROOT);
-    while let Some(cur) = stack.pop() {
-        if !store.is_live(cur) {
-            continue;
-        }
-        if store
-            .try_row::<DebugId>(cur)
-            .is_some_and(|dbg| !dbg.test_id().is_empty() && is_match(dbg.test_id()))
-            && on_match(cur).is_break()
-        {
-            return;
-        }
-        for &child in store.children(cur).iter().rev() {
-            stack.push(child);
-        }
     }
 }

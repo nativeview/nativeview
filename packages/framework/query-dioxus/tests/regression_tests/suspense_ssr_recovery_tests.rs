@@ -2,7 +2,7 @@
 //! waterfall nested `<QuerySuspense>` atomic resolution, and `<QuerySuspense>` `ErrorBoundary`
 //! Retry invalidation & recovery.
 
-use nve_tables::semantics_query::SemanticTree;
+use nve_tables::TestIdExt;
 use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll, Waker};
@@ -225,7 +225,7 @@ fn query_suspense_error_boundary_retry_invalidates_and_recovers() {
 
     // Press Retry -> QuerySuspense's ErrorBoundary on_reset invalidates boundary handles and
     // triggers a clean retry that recovers!
-    let retry_node = SemanticTree::new(surface.store()).get_by_test_id("retry-btn").unwrap_or_else(|e| panic!("{e}"));
+    let retry_node = surface.store().get_by_test_id("retry-btn").unwrap_or_else(|e| panic!("{e}"));
     let mut press_ev = EventBatchBuf::new();
     press_ev.push_press(SurfaceId::ROOT, retry_node, TimestampUs::ZERO, 1.0, 1.0);
     assert!(surface.dispatch_events(press_ev.as_validated()));

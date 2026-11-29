@@ -2,6 +2,7 @@
 //! browser, native module), the user's mode shared with the host across rebuilds, appearance-correct
 //! static SSR, and rendered text contrast on real pages in all four polarities.
 
+use nve_tables::TestIdExt;
 use nve_abi::{
     EventBatchBuf, FrameId, HostServiceId, NodeId, SurfaceId, TimestampUs,
     NVE_DIRECT_EVENT_FLAG_RETAINED,
@@ -25,13 +26,13 @@ use nve_web_html::{DataAttrList, HtmlDataAttrs};
 /// A `data-*` attribute of the rendered `docs-root` (what the user sees; hosts read the host).
 fn rendered_root_attr(surface: &DioxusSurface, key: &str) -> Option<String> {
     let store = surface.store();
-    let id = surface.semantic_tree().find_by_test_id("docs-root")?;
+    let id = surface.store().find_by_test_id("docs-root")?;
     let list = store.resource::<DataAttrList>(store.try_row::<HtmlDataAttrs>(id)?.entries())?;
     list.iter().find(|(k, _)| *k == key).map(|(_, v)| v.to_owned())
 }
 
 fn find(surface: &DioxusSurface, test_id: &str) -> NodeId {
-    surface.semantic_tree().get_by_test_id(test_id).expect("exactly one node with this test_id")
+    surface.store().get_by_test_id(test_id).expect("exactly one node with this test_id")
 }
 
 struct Site {

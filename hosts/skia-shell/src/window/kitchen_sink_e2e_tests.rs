@@ -9,7 +9,7 @@
 //! 5. `VirtualList` controlled `scroll_seq` ("Jump #500" -> wheel scroll -> "Jump #0" -> wheel ->
 //!    repeat "Jump #0") syncing `LaidOutScene` scroll offsets cleanly without lock-in.
 
-use nve_tables::semantics_query::SemanticTree;
+use nve_tables::TestIdExt;
 use nve_abi::{ColorRgba, NodeId, SurfaceId};
 use nve_backend_skia::{CursorKind, FocusModality, InteractionState};
 use nve_dioxus::DioxusRuntimeApp;
@@ -22,7 +22,7 @@ use super::{DesktopSession, RuntimeAppDesktopBridge};
 type KitchenSinkSession = DesktopSession<RuntimeAppDesktopBridge<DioxusRuntimeApp>>;
 
 fn visual_rect(session: &KitchenSinkSession, tid: &str) -> (NodeId, LayoutRect) {
-    let id = SemanticTree::new(session.store()).find_by_test_id(tid)
+    let id = session.store().find_by_test_id(tid)
         .unwrap_or_else(|| panic!("expected test_id='{tid}' in KitchenSinkApp"));
     (id, visual_rect_of_id(session, id))
 }
@@ -192,7 +192,7 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
     );
 
     click_test_id(&mut session, "ks-counter-inc");
-    let inc_id = SemanticTree::new(session.store()).find_by_test_id("ks-counter-inc").expect("ks-counter-inc");
+    let inc_id = session.store().find_by_test_id("ks-counter-inc").expect("ks-counter-inc");
     assert_eq!(
         session.backend().interaction_tracker().focus_modality(),
         FocusModality::Pointer
@@ -250,7 +250,7 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
     let _ = vl_rect;
     click_test_id(&mut session, "ks-vl-jump-500");
     assert!(
-        SemanticTree::new(session.store()).find_by_test_id("ks-virtual-list-row-500").is_some(),
+        session.store().find_by_test_id("ks-virtual-list-row-500").is_some(),
         "Jump #500 must render Row #500"
     );
     let y_after_500 = session.backend().layout_tree().scene().scroll_offset(vl_id).1;
@@ -312,7 +312,7 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
     click_test_id(&mut session, "ks-nav-overlays");
     let (_, pop_trig_rect) = ensure_visible_in_viewport(&mut session, "ks-popover-trigger");
     click_test_id(&mut session, "ks-popover-trigger");
-    let pop_id = SemanticTree::new(session.store()).find_by_test_id("ks-popover-content")
+    let pop_id = session.store().find_by_test_id("ks-popover-content")
         .expect("clicking Popover trigger must open ks-popover-content");
     let ro_pop = session
         .backend()
@@ -339,7 +339,7 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
         .handle_click_logical(8.0, 8.0)
         .expect("popover outside click");
     assert!(
-        SemanticTree::new(session.store()).find_by_test_id("ks-popover-content").is_none(),
+        session.store().find_by_test_id("ks-popover-content").is_none(),
         "outside click must light-dismiss Popover"
     );
 
@@ -351,7 +351,7 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
             tip_rect.y + tip_rect.height * 0.5,
         )
         .expect("hover tooltip trigger");
-    let tip_id = SemanticTree::new(session.store()).find_by_test_id("ks-tooltip-bubble")
+    let tip_id = session.store().find_by_test_id("ks-tooltip-bubble")
         .expect("hovering Tooltip trigger must open ks-tooltip-bubble");
     let ro_tip = session
         .backend()
@@ -364,7 +364,7 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
         .handle_pointer_move_logical(8.0, 8.0)
         .expect("leave tooltip trigger");
     assert!(
-        SemanticTree::new(session.store()).find_by_test_id("ks-tooltip-bubble").is_none(),
+        session.store().find_by_test_id("ks-tooltip-bubble").is_none(),
         "leaving Tooltip trigger must dismiss ks-tooltip-bubble"
     );
 
@@ -374,7 +374,7 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
     //    Dialog box) dismisses Dialog AND blocks sidebar navigation!
     let (_, nav_ov_rect) = visual_rect(&session, "ks-nav-overview");
     click_test_id(&mut session, "ks-open-dialog");
-    let dlg_id = SemanticTree::new(session.store()).find_by_test_id("ks-dialog")
+    let dlg_id = session.store().find_by_test_id("ks-dialog")
         .expect("clicking ks-open-dialog must open ks-dialog");
     let ro_dlg = session
         .backend()
@@ -392,7 +392,7 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
         .handle_click_logical(ro_dlg.origin_x + 4.0, ro_dlg.origin_y + 4.0)
         .expect("dialog interior padding click");
     assert!(
-        SemanticTree::new(session.store()).find_by_test_id("ks-dialog").is_some(),
+        session.store().find_by_test_id("ks-dialog").is_some(),
         "clicking interior padding of Dialog must keep it open"
     );
     // Click on underlying `ks-nav-overview` sidebar button (strictly outside centered Dialog) ->
@@ -411,17 +411,17 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
         .handle_click_logical(nav_cx, nav_cy)
         .expect("dialog backdrop click over ks-nav-overview");
     assert!(
-        SemanticTree::new(session.store()).find_by_test_id("ks-dialog").is_none(),
+        session.store().find_by_test_id("ks-dialog").is_none(),
         "backdrop click must dismiss modal Dialog cleanly"
     );
     assert!(
-        SemanticTree::new(session.store()).find_by_test_id("section-overlays").is_some(),
+        session.store().find_by_test_id("section-overlays").is_some(),
         "Dialog backdrop must block clicks from activating underlying ks-nav-overview button"
     );
 
     // BottomSheet: docks at bottom of full viewport and pointer-captured drag downward dismisses/snaps.
     click_test_id(&mut session, "ks-sheet-half");
-    let sheet_id = SemanticTree::new(session.store()).find_by_test_id("ks-bottom-sheet")
+    let sheet_id = session.store().find_by_test_id("ks-bottom-sheet")
         .expect("clicking ks-sheet-half must open ks-bottom-sheet");
     let ro_sheet = session
         .backend()
@@ -447,7 +447,7 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
         .handle_pointer_up_logical_ex(hx, hy + 320.0, 0, none)
         .expect("sheet handle up");
     assert!(
-        SemanticTree::new(session.store()).find_by_test_id("ks-bottom-sheet").is_none(),
+        session.store().find_by_test_id("ks-bottom-sheet").is_none(),
         "dragging BottomSheet handle downward by 320px must dismiss it cleanly"
     );
 
@@ -460,7 +460,7 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
     // -------------------------------------------------------------------------
     let (_, clip_rect) = ensure_visible_in_viewport(&mut session, "ks-portal-clip-box");
     click_test_id(&mut session, "ks-portal-clipped-popover-trigger");
-    let cpop_id = SemanticTree::new(session.store()).find_by_test_id("ks-portal-clipped-popover-content")
+    let cpop_id = session.store().find_by_test_id("ks-portal-clipped-popover-content")
         .expect("clicking ks-portal-clipped-popover-trigger must open clipped popover");
     let ro_cpop = session
         .backend()
@@ -484,15 +484,15 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
         )
         .expect("click escaped popover close button");
     assert!(
-        SemanticTree::new(session.store()).find_by_test_id("ks-portal-clipped-popover-content").is_none(),
+        session.store().find_by_test_id("ks-portal-clipped-popover-content").is_none(),
         "clicking button inside escaped popover outside parent clip box must work"
     );
 
     // Modal Dialog declared inside `ks-portal-clip-box` escapes clip bounds & locks background scroll.
     let gallery_scroll_id =
-        SemanticTree::new(session.store()).find_by_test_id("ks-main-scroll").unwrap_or_else(|| {
+        session.store().find_by_test_id("ks-main-scroll").unwrap_or_else(|| {
             // Find any scrollable ancestor of `ks-portal-clip-box`
-            let mut cur = SemanticTree::new(session.store()).find_by_test_id("ks-portal-clip-box").unwrap();
+            let mut cur = session.store().find_by_test_id("ks-portal-clip-box").unwrap();
             while let Some(p) = session.store().parent(cur) {
                 if session.store().try_row::<Scroll>(p).is_some() {
                     return p;
@@ -508,7 +508,7 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
         .scroll_offset(gallery_scroll_id)
         .1;
     click_test_id(&mut session, "ks-portal-clipped-dialog-trigger");
-    let cdlg_id = SemanticTree::new(session.store()).find_by_test_id("ks-portal-clipped-dialog")
+    let cdlg_id = session.store().find_by_test_id("ks-portal-clipped-dialog")
         .expect("clipped Dialog must open");
     let ro_cdlg = session
         .backend()
@@ -540,13 +540,13 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
         .handle_keyboard_input(&Key::Named(NamedKey::Escape), None, none)
         .expect("Escape closes clipped modal Dialog");
     assert!(
-        SemanticTree::new(session.store()).find_by_test_id("ks-portal-clipped-dialog").is_none(),
+        session.store().find_by_test_id("ks-portal-clipped-dialog").is_none(),
         "Escape must close clipped modal Dialog"
     );
 
     // MANUAL Toast: non-blocking, stays open on outside click and Escape.
     click_test_id(&mut session, "ks-portal-clipped-toast-trigger");
-    let toast_vp = SemanticTree::new(session.store()).find_by_test_id("nve-toast-viewport")
+    let toast_vp = session.store().find_by_test_id("nve-toast-viewport")
         .expect("MANUAL toast viewport must open");
     let ro_toast = session
         .backend()
@@ -565,7 +565,7 @@ fn kitchen_sink_desktop_session_behavioral_e2e() {
         .handle_keyboard_input(&Key::Named(NamedKey::Escape), None, none)
         .expect("Escape with MANUAL toast open");
     assert!(
-        SemanticTree::new(session.store()).find_by_test_id("nve-toast-viewport").is_some(),
+        session.store().find_by_test_id("nve-toast-viewport").is_some(),
         "MANUAL toast must stay open across outside clicks and Escape"
     );
     click_test_id(&mut session, "ks-toast-clear");

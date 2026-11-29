@@ -7,7 +7,7 @@ use nve_store::NodeStore;
 
 use crate::tables::{
     Accessibility, AriaRole, Image, InputKind, Interaction, Link, Scroll, TextContent, TextInput,
-    TextInputRef, is_node_display_none,
+    TextInputRef, is_node_display_none, is_password_input,
 };
 
 const MAX_INLINE_WALK_DEPTH: usize = 512;
@@ -184,13 +184,6 @@ impl ResolvedRole {
             )
         )
     }
-}
-
-/// Returns `true` for password-entry controls, whose native role always wins over any explicit
-/// `Accessibility::role` (never leaking secure text as a plain text box).
-#[inline]
-fn is_password_input(ti: TextInputRef<'_>) -> bool {
-    ti.secure() || ti.input_kind() == InputKind::Password
 }
 
 /// Maps a [`TextInput`] row's `secure`/`multiline`/`input_kind` fields to its [`ResolvedRole`].

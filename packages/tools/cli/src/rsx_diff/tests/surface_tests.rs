@@ -1,7 +1,7 @@
 //! End to end on a real `DioxusSurface`: lowered Tier-1 messages must leave the store exactly as
 //! a fresh render of the edited source does, touching only the targeted node.
 
-use nve_tables::semantics_query::SemanticTree;
+use nve_tables::TestIdExt;
 use nve_abi::{ColorRgba, FlexAlign, FlexJustify, FrameId, SurfaceId};
 use nve_tables::interaction::CursorKind;
 use nve_tables::tables::{Interaction, Layout, TextContent, Typography, Visual};
@@ -56,7 +56,7 @@ app_with_source!(app_after, AFTER, {
 
 /// Every style value the edited attributes write, plus the subtree's text.
 fn snapshot(store: &NodeStore, tid: &str) -> String {
-    let id = SemanticTree::new(store).get_by_test_id(tid).unwrap_or_else(|e| panic!("{e}"));
+    let id = store.get_by_test_id(tid).unwrap_or_else(|e| panic!("{e}"));
     let layout = store.try_row::<Layout>(id).map(|l| {
         format!(
             "w={:?} minh={:?} pt={:?} pl={:?} mt={:?} gap={:?} grow={:?}",
@@ -266,8 +266,8 @@ fn nve_style_builder_chain_tier1_patch_matches_fresh_render_on_dioxus_surface() 
     let mut fresh = DioxusSurface::new(SurfaceId::ROOT, typed_style_after);
     fresh.reconcile(FrameId(1));
 
-    let card_p = SemanticTree::new(patched.store()).get_by_test_id("card").unwrap_or_else(|e| panic!("{e}"));
-    let card_f = SemanticTree::new(fresh.store()).get_by_test_id("card").unwrap_or_else(|e| panic!("{e}"));
+    let card_p = patched.store().get_by_test_id("card").unwrap_or_else(|e| panic!("{e}"));
+    let card_f = fresh.store().get_by_test_id("card").unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(snapshot(patched.store(), "card"), snapshot(fresh.store(), "card"));
     assert_eq!(
         patched.store().try_row::<Layout>(card_p).unwrap().justify_content(),
@@ -286,8 +286,8 @@ fn nve_style_builder_chain_tier1_patch_matches_fresh_render_on_dioxus_surface() 
         fresh.store().try_row::<Visual>(card_f).unwrap().border_color()
     );
 
-    let txt_p = SemanticTree::new(patched.store()).get_by_test_id("card-text").unwrap_or_else(|e| panic!("{e}"));
-    let txt_f = SemanticTree::new(fresh.store()).get_by_test_id("card-text").unwrap_or_else(|e| panic!("{e}"));
+    let txt_p = patched.store().get_by_test_id("card-text").unwrap_or_else(|e| panic!("{e}"));
+    let txt_f = fresh.store().get_by_test_id("card-text").unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(snapshot(patched.store(), "card-text"), snapshot(fresh.store(), "card-text"));
     assert_eq!(
         patched.store().try_row::<Typography>(txt_p).unwrap().color(),

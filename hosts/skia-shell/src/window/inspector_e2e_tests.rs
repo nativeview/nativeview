@@ -9,7 +9,7 @@
 //!    `F12` / `Cmd|Ctrl+Shift+I` toggles inspector ON/OFF.
 //! 4. `SERVICE_WINDOW::METHOD_WINDOW_SET_INSPECTOR` routes cleanly through `SkiaHostServices`.
 
-use nve_tables::semantics_query::SemanticTree;
+use nve_tables::TestIdExt;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
@@ -102,8 +102,8 @@ fn desktop_session_inspector_box_model_pixels_flashes_and_picker_isolation() {
     session.render_and_rasterize().expect("initial render");
     assert_eq!(session.inspector_flags(), InspectorFlags::NONE);
 
-    let card_id = SemanticTree::new(session.store()).find_by_test_id("insp-card").expect("insp-card");
-    let btn_id = SemanticTree::new(session.store()).find_by_test_id("insp-btn").expect("insp-btn");
+    let card_id = session.store().find_by_test_id("insp-card").expect("insp-card");
+    let btn_id = session.store().find_by_test_id("insp-btn").expect("insp-btn");
     let card_rect = session.layout_of(card_id).expect("card rect");
     let btn_rect = session.layout_of(btn_id).expect("btn rect");
     assert_eq!(card_rect.x, 100.0, "margin_x_auto must center 200px card in 400px root");
@@ -260,7 +260,7 @@ fn desktop_session_inspector_hidpi_scale2_box_model_and_non_interactive_pick() {
         false,
     );
     session.render_and_rasterize().expect("initial HiDPI render");
-    let card_id = SemanticTree::new(session.store()).find_by_test_id("hidpi-card").expect("hidpi-card");
+    let card_id = session.store().find_by_test_id("hidpi-card").expect("hidpi-card");
     assert_eq!(session.pixel_buffer().width(), 600);
     assert_eq!(session.pixel_buffer().height(), 400);
 

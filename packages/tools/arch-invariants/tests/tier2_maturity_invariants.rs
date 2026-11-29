@@ -57,10 +57,29 @@ fn golden_diff_artifacts_stay_out_of_tracked_tree() {
         .iter()
         .filter(|rel| rel.contains("/tests/goldens/"))
     {
-        let bytes = std::fs::metadata(idx.root.join(rel)).map_or(0, |m| m.len());
+        let bytes = std::fs::metadata(idx.root.join(rel))
+            .unwrap_or_else(|e| {
+                panic!("[INV:golden-artifacts-out-of-tree] tracked golden reference {rel} is missing: {e}")
+            })
+            .len();
         assert!(
             rel.ends_with(".png") && bytes <= MAX_REFERENCE_BYTES,
             "[INV:golden-artifacts-out-of-tree] golden reference {rel} must be a .png <= {MAX_REFERENCE_BYTES} bytes (got {bytes})"
+        );
+    }
+
+    // Checked-in references only guard anything if the suites actually compile and run them
+    // (`golden_files.rs` / `golden_gpu_parity.rs` are `#![cfg(feature = "skia")]`).
+    const GOLDEN_SUITE: &str = "cargo test --locked -p nve-backend-skia --features skia --test golden_files --test golden_gpu_parity";
+    for (path, min_runs) in [
+        (".github/workflows/ci.yml", 3),
+        ("scripts/check-suites.sh", 1),
+    ] {
+        let text = idx.read_text(path).unwrap_or_else(|| panic!("read {path}"));
+        let runs = text.matches(GOLDEN_SUITE).count();
+        assert!(
+            runs >= min_runs,
+            "[INV:golden-artifacts-out-of-tree] {path} must run `{GOLDEN_SUITE}` (found {runs}, need {min_runs})"
         );
     }
 

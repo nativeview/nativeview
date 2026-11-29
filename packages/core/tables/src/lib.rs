@@ -19,6 +19,7 @@ mod semantics_accname;
 pub mod semantics_query;
 mod semantics_role;
 mod semantics_types;
+pub mod test_id;
 pub mod shortcuts;
 pub mod shortcuts_keys;
 pub mod snapshots;
@@ -76,6 +77,7 @@ pub use snapshots::{
     transform_from_patch, transform_from_patch_view, LayoutSnapshot, VisualSnapshot,
 };
 pub use style_ext::StylePatchExt;
+pub use test_id::TestIdExt;
 pub use tables::{
     Alignment, ContainerType, Display, FlexWrap, Isolation, OPACITY_OPAQUE_THRESHOLD, Overflow,
     OverflowAnchor, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, OverscrollBehavior,

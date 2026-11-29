@@ -10,7 +10,7 @@ use crate::session::*;
     feature = "dev"
 ))]
 use nve_abi::{InteractionEvent, TimestampUs, ROOT_NODE_ID};
-use nve_tables::semantics_query::SemanticTree;
+use nve_tables::TestIdExt;
 use nve_abi::SurfaceId;
 #[cfg(all(
     feature = "app-studio",
@@ -43,7 +43,7 @@ use nve_engine::{FrameTiming, HotPatchMsg, Viewport};
     feature = "dev"
 ))]
 fn press_test_id(session: &mut WebAppSession, test_id: &str, timestamp_us: u64) -> FrameTiming {
-    let node_id = SemanticTree::new(session.store()).find_by_test_id(test_id)
+    let node_id = session.store().find_by_test_id(test_id)
         .expect("expected mounted node with requested test_id");
     let listens_press = session
         .store()
@@ -334,7 +334,7 @@ fn studio_workspace_full_parity_canvas_img_cmdk_stream_islands_and_mobile_resize
     session.render_initial().unwrap();
 
     // 1. Image avatar `<img>` carries `ImageFit::Cover`, `alt`, and PNG data-URI `src`.
-    let avatar_id = SemanticTree::new(session.store()).find_by_test_id("task-avatar-1")
+    let avatar_id = session.store().find_by_test_id("task-avatar-1")
         .expect("expected task-avatar-1 image node");
     let avatar = session
         .store()
@@ -352,7 +352,7 @@ fn studio_workspace_full_parity_canvas_img_cmdk_stream_islands_and_mobile_resize
     assert!(!avatar.alt().is_empty());
 
     // 2. Board TextInput search + custom task create via `submit` (and empty submit is a safe no-op).
-    let search_id = SemanticTree::new(session.store()).find_by_test_id("board-search-input").unwrap();
+    let search_id = session.store().find_by_test_id("board-search-input").unwrap();
     session.backend_mut().with_pending_events(|evs| {
         evs.push_text_change(SurfaceId::ROOT, search_id, TimestampUs(1000), "AppKit");
     });
@@ -368,7 +368,7 @@ fn studio_workspace_full_parity_canvas_img_cmdk_stream_islands_and_mobile_resize
     });
     assert!(session.pump_events().unwrap().is_none());
 
-    let new_task_id = SemanticTree::new(session.store()).find_by_test_id("board-new-task-input").unwrap();
+    let new_task_id = session.store().find_by_test_id("board-new-task-input").unwrap();
     session.backend_mut().with_pending_events(|evs| {
         evs.push_text_change(SurfaceId::ROOT, new_task_id, TimestampUs(1700), "Web Canvas Parity");
     });
@@ -381,13 +381,13 @@ fn studio_workspace_full_parity_canvas_img_cmdk_stream_islands_and_mobile_resize
 
     // 3. Cmd+K palette open -> ARIA dialog/searchbox -> filter -> ArrowDown -> Enter -> Escape.
     assert!(session.dispatch_keydown("k", true, false).unwrap().is_some());
-    assert!(SemanticTree::new(session.store()).find_by_test_id("command-palette").is_some());
+    assert!(session.store().find_by_test_id("command-palette").is_some());
     let pal_html = session.render_html();
     assert!(pal_html.contains("aria-label=\"Command Palette\""));
     assert!(pal_html.contains("role=\"dialog\""));
     assert!(pal_html.contains("role=\"searchbox\""));
 
-    let pal_in = SemanticTree::new(session.store()).find_by_test_id("palette-input").unwrap();
+    let pal_in = session.store().find_by_test_id("palette-input").unwrap();
     session.backend_mut().with_pending_events(|evs| {
         evs.push_text_change(SurfaceId::ROOT, pal_in, TimestampUs(2000), "Accent:");
     });
@@ -397,13 +397,13 @@ fn studio_workspace_full_parity_canvas_img_cmdk_stream_islands_and_mobile_resize
         evs.push_submit(SurfaceId::ROOT, pal_in, TimestampUs(2050), "Accent:");
     });
     session.pump_events().unwrap().expect("palette submit");
-    assert!(SemanticTree::new(session.store()).find_by_test_id("command-palette").is_none());
+    assert!(session.store().find_by_test_id("command-palette").is_none());
     assert!(session.render_html().contains("Accent -&gt; Violet"));
 
     assert!(session.dispatch_keydown("k", false, true).unwrap().is_some());
-    assert!(SemanticTree::new(session.store()).find_by_test_id("command-palette").is_some());
+    assert!(session.store().find_by_test_id("command-palette").is_some());
     assert!(session.dispatch_keydown("Escape", false, false).unwrap().is_some());
-    assert!(SemanticTree::new(session.store()).find_by_test_id("command-palette").is_none());
+    assert!(session.store().find_by_test_id("command-palette").is_none());
 
     // 4. Islands view bus broadcast & gesture arbitration.
     press_test_id(&mut session, "nav-islands", 3000);
@@ -419,7 +419,7 @@ fn studio_workspace_full_parity_canvas_img_cmdk_stream_islands_and_mobile_resize
     assert!(session.render_html().contains("STR-50000"));
     press_test_id(&mut session, "stream-jump-end", 4200);
     assert!(session.render_html().contains("STR-99999"));
-    let stream_vp = SemanticTree::new(session.store()).find_by_test_id("stream-viewport").unwrap();
+    let stream_vp = session.store().find_by_test_id("stream-viewport").unwrap();
     session.backend_mut().with_pending_events(|evs| {
         evs.push_scroll(
             SurfaceId::ROOT,
@@ -437,7 +437,7 @@ fn studio_workspace_full_parity_canvas_img_cmdk_stream_islands_and_mobile_resize
 
     // 6. Metrics view `<canvas>` carries direct typed `Canvas` draw list table.
     press_test_id(&mut session, "nav-metrics", 5000);
-    let canvas_id = SemanticTree::new(session.store()).find_by_test_id("metrics-sparkline-canvas")
+    let canvas_id = session.store().find_by_test_id("metrics-sparkline-canvas")
         .expect("expected metrics-sparkline-canvas");
     let canvas_row = session
         .store()
@@ -454,8 +454,8 @@ fn studio_workspace_full_parity_canvas_img_cmdk_stream_islands_and_mobile_resize
     );
 
     // 7. Dynamic viewport resize across 620pt mobile breakpoint and back to desktop.
-    assert!(SemanticTree::new(session.store()).find_by_test_id("desktop-sidebar").is_some());
-    assert!(SemanticTree::new(session.store()).find_by_test_id("mobile-top-bar").is_none());
+    assert!(session.store().find_by_test_id("desktop-sidebar").is_some());
+    assert!(session.store().find_by_test_id("mobile-top-bar").is_none());
 
     let mobile_vp = Viewport {
         width: 393.0,
@@ -464,13 +464,13 @@ fn studio_workspace_full_parity_canvas_img_cmdk_stream_islands_and_mobile_resize
     };
     assert!(session.resize_viewport(mobile_vp).unwrap().is_some());
     assert_eq!(session.backend().viewport(), mobile_vp);
-    assert!(SemanticTree::new(session.store()).find_by_test_id("mobile-top-bar").is_some());
-    assert!(SemanticTree::new(session.store()).find_by_test_id("desktop-sidebar").is_none());
-    assert!(SemanticTree::new(session.store()).find_by_test_id("center-workspace").is_some());
+    assert!(session.store().find_by_test_id("mobile-top-bar").is_some());
+    assert!(session.store().find_by_test_id("desktop-sidebar").is_none());
+    assert!(session.store().find_by_test_id("center-workspace").is_some());
 
     assert!(session.resize_viewport(desktop_vp).unwrap().is_some());
-    assert!(SemanticTree::new(session.store()).find_by_test_id("desktop-sidebar").is_some());
-    assert!(SemanticTree::new(session.store()).find_by_test_id("mobile-top-bar").is_none());
+    assert!(session.store().find_by_test_id("desktop-sidebar").is_some());
+    assert!(session.store().find_by_test_id("mobile-top-bar").is_none());
 }
 
 #[cfg(any(not(target_arch = "wasm32"), feature = "app-issues"))]

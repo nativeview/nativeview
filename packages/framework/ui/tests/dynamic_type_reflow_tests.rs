@@ -13,6 +13,7 @@
 
 mod common;
 
+use nve_tables::TestIdExt;
 use common::UiHarness;
 use nve_abi::{FrameId, NodeId, SurfaceId};
 use nve_backend_headless::HeadlessBackend;
@@ -407,7 +408,7 @@ fn trait_scope_text_scale_override_and_surface_inheritance() {
     let mut backend = HeadlessBackend::new();
     next.commit_to(FrameId(1), &mut backend).expect("commit next");
     let store = next.store();
-    let root_text_id = next.semantic_tree().find_by_test_id("root-text");
+    let root_text_id = next.store().find_by_test_id("root-text");
     let inherited_fs = store
         .try_row::<TypographyTable>(root_text_id.expect("root-text node"))
         .expect("inherited style")

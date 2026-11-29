@@ -1,6 +1,7 @@
 //! Shared headless integration test harness driving real `DioxusSurface` + `HeadlessBackend`
 //! directly over `NodeStore` word tables.
 
+use nve_tables::TestIdExt;
 use std::collections::HashMap;
 
 use nve_abi::{
@@ -92,7 +93,7 @@ impl UiHarness {
     }
 
     pub fn maybe_find(&self, tid: &str) -> Option<NodeId> {
-        self.surface.semantic_tree().find_by_test_id(tid)
+        self.surface.store().find_by_test_id(tid)
     }
 
     pub fn live_node_count(&self) -> usize {

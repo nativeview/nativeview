@@ -9,6 +9,7 @@
 
 mod common;
 
+use nve_tables::TestIdExt;
 use std::cell::{Cell, RefCell};
 
 use nve_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
@@ -68,7 +69,7 @@ impl DualHarness {
     }
 
     fn maybe_find(&self, tid: &str) -> Option<NodeId> {
-        self.surface.semantic_tree().find_by_test_id(tid)
+        self.surface.store().find_by_test_id(tid)
     }
 
     fn find(&self, tid: &str) -> NodeId {

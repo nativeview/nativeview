@@ -233,7 +233,7 @@ mod tests {
     use nve_backend_web::WebBackend;
     use nve_engine::Viewport;
     use nve_interop::WindowRect;
-    use nve_tables::semantics_query::SemanticTree;
+    use nve_tables::TestIdExt;
 
     use super::*;
 
@@ -334,7 +334,7 @@ mod tests {
         ));
 
         // Clicking Increment on surface 2 updates surface 2 only, leaving surface 3 untouched.
-        let inc_node = SemanticTree::new(host.session(s2).unwrap().store()).get_by_test_id("ks-counter-inc").unwrap_or_else(|e| panic!("{e}"));
+        let inc_node = host.session(s2).unwrap().store().get_by_test_id("ks-counter-inc").unwrap_or_else(|e| panic!("{e}"));
         host.session_mut(s2).unwrap().backend_mut().with_pending_events(|evs| {
             evs.push_press(s2, inc_node, TimestampUs(1000), 20.0, 20.0);
         });

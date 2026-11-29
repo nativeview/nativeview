@@ -816,7 +816,7 @@ fn docs_prefix_and_custom_pages_coexist_cleanly() {
 #[test]
 fn docs_text_scale_returns_to_100_percent_without_split_brain() {
     use nve_system_env::{MemorySystemEnv, SystemEnvBackend, SystemEnvBridge, ThemeSnapshot};
-    use nve_tables::semantics_query::SemanticTree;
+    use nve_tables::TestIdExt;
     use nve_tables::tables::Typography as TypographyTable;
 
     let mem_env = Arc::new(MemorySystemEnv::new());
@@ -844,8 +844,7 @@ fn docs_text_scale_returns_to_100_percent_without_split_brain() {
         .expect("commit 200%");
 
     let font_size_of = |store: &nve_store::NodeStore, tid: &str| -> f32 {
-        let id = SemanticTree::new(store)
-            .get_by_test_id(tid)
+        let id = store.get_by_test_id(tid)
             .unwrap_or_else(|e| panic!("{e}"));
         std::iter::once(id)
             .chain(store.children(id).iter().copied())

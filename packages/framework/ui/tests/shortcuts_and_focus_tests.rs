@@ -1,3 +1,4 @@
+use nve_tables::TestIdExt;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use nve_abi::{EventBatchBuf, EventFlags, FrameId, NodeId, SurfaceId, TimestampUs};
@@ -308,8 +309,7 @@ fn native_button_enter_and_space_stop_propagation_to_enclosing_shortcuts() {
     let _ = surface.reconcile(FrameId(1));
 
     let btn_id = surface
-        .semantic_tree()
-        .find_by_test_id("stop-prop-btn")
+        .store().find_by_test_id("stop-prop-btn")
         .expect("stop-prop-btn mounted");
 
     for (i, (key, code, kc)) in [("Enter", "Enter", 13u32), (" ", "Space", 32u32)]

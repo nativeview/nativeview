@@ -3,6 +3,7 @@
 //! - Verifies all 5 interactive playgrounds mount and respond to real press/input events
 //! - Verifies lossless zero-mismatch `WebBackend::hydrate_from_ssr` DOM identity preservation
 
+use nve_tables::TestIdExt;
 use nve_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
 use nve_backend_web::WebBackend;
 use nve_canvas::{Canvas, DrawList};
@@ -46,7 +47,7 @@ impl InteractiveHarness {
     }
 
     fn maybe_find(&self, test_id: &str) -> Option<NodeId> {
-        self.surface.semantic_tree().find_by_test_id(test_id)
+        self.surface.store().find_by_test_id(test_id)
     }
 
     fn collect_text(&self, root: NodeId) -> String {

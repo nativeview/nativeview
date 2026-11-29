@@ -5,7 +5,7 @@
 use nve_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
 use nve_dioxus::prelude::*;
 use nve_store::NodeId;
-use nve_tables::semantics_query::SemanticTree;
+use nve_tables::TestIdExt;
 use nve_tables::tables::{
     FontStyle, Link, TextContent, TextDecoration, Typography, VerticalAlign,
 };
@@ -48,8 +48,7 @@ fn dioxus_rich_text_inline_elements_apply_semantic_defaults_and_inline_flags() {
     let _ = surface.reconcile(FrameId(1));
 
     let find_by_test_id = |store: &nve_store::NodeStore, target: &str| -> NodeId {
-        SemanticTree::new(store)
-            .get_by_test_id(target)
+        store.get_by_test_id(target)
             .unwrap_or_else(|e| panic!("{e}"))
     };
 

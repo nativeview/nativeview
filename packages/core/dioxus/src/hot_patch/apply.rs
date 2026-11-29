@@ -5,7 +5,7 @@ use core::ops::ControlFlow;
 
 use nve_engine::HotPatchMsg;
 use nve_store::{NodeId, RowPatchView};
-use nve_tables::semantics_query::visit_by_test_id;
+use nve_tables::test_id::visit_by_test_id;
 use nve_tables::tables::TextContent;
 
 use crate::writer::StoreMutationTx;

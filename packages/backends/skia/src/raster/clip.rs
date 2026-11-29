@@ -17,6 +17,67 @@ pub(crate) fn rounded_rect_sdf(px: f32, py: f32, cx: f32, cy: f32, hx: f32, hy: 
     }
 }
 
+/// CSS border ring: the border box (outer radius `radius`) minus the padding box (inset by the
+/// border width, inner radius `radius - width`). Square borders keep square corners at every
+/// width, matching GPU Skia's miter-joined inset stroke, and coverage is exact for
+/// integer-aligned edges.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct BorderRing {
+    cx: f32,
+    cy: f32,
+    outer_hx: f32,
+    outer_hy: f32,
+    outer_r: f32,
+    inner_hx: f32,
+    inner_hy: f32,
+    inner_r: f32,
+}
+
+impl BorderRing {
+    /// `rect` must be finite with positive size and `width > 0`.
+    #[inline]
+    pub(crate) fn new(rect: LayoutRect, radius: f32, width: f32) -> Self {
+        let outer_hx = rect.width * 0.5;
+        let outer_hy = rect.height * 0.5;
+        let outer_r = if radius.is_finite() { radius.max(0.0) } else { 0.0 }.min(outer_hx.min(outer_hy));
+        let inner_hx = outer_hx - width;
+        let inner_hy = outer_hy - width;
+        let inner_r = (outer_r - width).max(0.0).min(inner_hx.min(inner_hy).max(0.0));
+        Self {
+            cx: rect.x + outer_hx,
+            cy: rect.y + outer_hy,
+            outer_hx,
+            outer_hy,
+            outer_r,
+            inner_hx,
+            inner_hy,
+            inner_r,
+        }
+    }
+
+    /// Distance from the border box edge within which pixels can be partially covered: pixels
+    /// deeper inside than this see only the (uncovered) padding box.
+    #[inline]
+    pub(crate) fn interior_margin(&self) -> f32 {
+        (self.outer_hx - self.inner_hx) + self.outer_r + 1.5
+    }
+
+    /// Ring coverage of the pixel sampled at `(x, y)` in `0.0..=1.0`.
+    #[inline]
+    pub(crate) fn coverage(&self, x: f32, y: f32) -> f32 {
+        let outer = (0.5
+            - rounded_rect_sdf(x, y, self.cx, self.cy, self.outer_hx, self.outer_hy, self.outer_r))
+        .clamp(0.0, 1.0);
+        if outer <= 0.0 || self.inner_hx <= 0.0 || self.inner_hy <= 0.0 {
+            return outer;
+        }
+        let inner = (0.5
+            - rounded_rect_sdf(x, y, self.cx, self.cy, self.inner_hx, self.inner_hy, self.inner_r))
+        .clamp(0.0, 1.0);
+        (outer - inner).max(0.0)
+    }
+}
+
 /// Signed distance and outward unit normal `(sdf, nx, ny)` to a rounded rectangle centered at
 /// `(cx, cy)` with half-size `(hx, hy)` and corner radius `r`. Used by transform-aware software
 /// shadows to normalize local SDF distances into exact device pixels under non-uniform scales.

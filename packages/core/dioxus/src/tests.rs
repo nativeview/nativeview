@@ -1,7 +1,7 @@
 //! End-to-end tests for `DioxusSurface` directly over `NodeStore`, `TypedStyle`, `TableAttr`
 //! extensibility, surgical `HotPatchMsg`, direct event dispatch, and `NVE2` wire round-trip.
 
-use nve_tables::semantics_query::SemanticTree;
+use nve_tables::TestIdExt;
 use nve_abi::{
     ColorRgba, EventBatchBuf, FrameId, InteractionEvent, SurfaceId, TimestampUs,
 };
@@ -66,9 +66,9 @@ fn dioxus_surface_nodestore_typed_style_table_attr_events_and_nve2_roundtrip() {
     let (_rec_us, _enc_us) = surface.render_nve2(FrameId(1), &mut wire_bytes);
     assert!(!wire_bytes.is_empty());
 
-    let card = SemanticTree::new(surface.store()).get_by_test_id("card-root").unwrap_or_else(|e| panic!("{e}"));
-    let btn = SemanticTree::new(surface.store()).get_by_test_id("inc-btn").unwrap_or_else(|e| panic!("{e}"));
-    let input = SemanticTree::new(surface.store()).get_by_test_id("name-input").unwrap_or_else(|e| panic!("{e}"));
+    let card = surface.store().get_by_test_id("card-root").unwrap_or_else(|e| panic!("{e}"));
+    let btn = surface.store().get_by_test_id("inc-btn").unwrap_or_else(|e| panic!("{e}"));
+    let input = surface.store().get_by_test_id("name-input").unwrap_or_else(|e| panic!("{e}"));
 
     assert_eq!(
         surface.store().try_row::<Layout>(card).unwrap().width(),
@@ -113,7 +113,7 @@ fn dioxus_surface_nodestore_typed_style_table_attr_events_and_nve2_roundtrip() {
         decoder.apply(&mut tx, &wire_bytes).unwrap();
         tx.commit_into(&mut replica_changes);
     }
-    let replica_card = SemanticTree::new(&replica).get_by_test_id("card-root").unwrap_or_else(|e| panic!("{e}"));
+    let replica_card = replica.get_by_test_id("card-root").unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
         replica.try_row::<CustomBadge>(replica_card).unwrap().count(),
         0
@@ -170,8 +170,8 @@ fn targeted_hot_patch_updates_only_addressed_node_and_text() {
     let mut surface = DioxusSurface::new(SurfaceId::ROOT, MultiCardApp);
     surface.reconcile(FrameId(1));
 
-    let alpha = SemanticTree::new(surface.store()).get_by_test_id("card-alpha").unwrap_or_else(|e| panic!("{e}"));
-    let beta = SemanticTree::new(surface.store()).get_by_test_id("card-beta").unwrap_or_else(|e| panic!("{e}"));
+    let alpha = surface.store().get_by_test_id("card-alpha").unwrap_or_else(|e| panic!("{e}"));
+    let beta = surface.store().get_by_test_id("card-beta").unwrap_or_else(|e| panic!("{e}"));
     let beta_bg = surface.store().try_row::<Visual>(beta).unwrap().background();
 
     let mut rp = nve_store::RowPatch::new();
@@ -315,14 +315,14 @@ fn stream_slot_role_is_a_typed_boundary_column_that_updates_and_clears() {
     let mut surface = DioxusSurface::new(SurfaceId::ROOT, SlotRoleApp);
     surface.reconcile(FrameId(1));
     let role = |s: &DioxusSurface| {
-        let slot = SemanticTree::new(s.store()).get_by_test_id("slot").unwrap_or_else(|e| panic!("{e}"));
+        let slot = s.store().get_by_test_id("slot").unwrap_or_else(|e| panic!("{e}"));
         let b = s.store().try_row::<StreamBoundary>(slot).expect("boundary row");
         (b.stream_slot().to_owned(), b.slot_role())
     };
     assert_eq!(role(&surface), ("draft".to_owned(), Some(StreamSlotRole::Input)));
 
     let press = |s: &mut DioxusSurface, frame| {
-        let btn = SemanticTree::new(s.store()).get_by_test_id("next").unwrap_or_else(|e| panic!("{e}"));
+        let btn = s.store().get_by_test_id("next").unwrap_or_else(|e| panic!("{e}"));
         let mut evs = EventBatchBuf::new();
         evs.push_press(SurfaceId::ROOT, btn, TimestampUs::ZERO, 1.0, 1.0);
         assert!(s.dispatch_events(evs.as_validated()));
@@ -396,7 +396,7 @@ fn retained_event_clone_is_isolated_and_layout_and_table_events_dispatch() {
     let mut surface = DioxusSurface::new_with_props(SurfaceId::ROOT, EventLogApp, EventLogAppProps { log: log_for_app });
     surface.reconcile(FrameId(1));
 
-    let target = SemanticTree::new(surface.store()).get_by_test_id("event-target").unwrap_or_else(|e| panic!("{e}"));
+    let target = surface.store().get_by_test_id("event-target").unwrap_or_else(|e| panic!("{e}"));
     let mod_key = Key64::of("acme.chart");
 
     let mut evs = EventBatchBuf::new();
@@ -493,8 +493,8 @@ fn third_party_table_event_honors_no_bubble_flag() {
     );
     surface.reconcile(FrameId(1));
 
-    let bare = SemanticTree::new(surface.store()).get_by_test_id("bare-child").unwrap_or_else(|e| panic!("{e}"));
-    let listening = SemanticTree::new(surface.store()).get_by_test_id("listening-child").unwrap_or_else(|e| panic!("{e}"));
+    let bare = surface.store().get_by_test_id("bare-child").unwrap_or_else(|e| panic!("{e}"));
+    let listening = surface.store().get_by_test_id("listening-child").unwrap_or_else(|e| panic!("{e}"));
     let mod_key = Key64::of("acme.overlay_plugin");
 
     // Target-only (NO_BUBBLE) on listener-less child: never bubbles to `outer`.
@@ -586,13 +586,13 @@ fn pointer_event_data_cancel_capture_fixed_and_controlled_scroll_seq() {
     );
     surface.reconcile(FrameId(1));
 
-    let sc = SemanticTree::new(surface.store()).get_by_test_id("sc").unwrap_or_else(|e| panic!("{e}"));
+    let sc = surface.store().get_by_test_id("sc").unwrap_or_else(|e| panic!("{e}"));
     let scroll_row = surface.store().row::<Scroll>(sc);
     assert_eq!(scroll_row.requested_scroll_x(), Some(12.5));
     assert_eq!(scroll_row.requested_scroll_y(), Some(80.0));
     assert_eq!(scroll_row.requested_scroll_seq(), 3);
 
-    let thumb = SemanticTree::new(surface.store()).get_by_test_id("thumb").unwrap_or_else(|e| panic!("{e}"));
+    let thumb = surface.store().get_by_test_id("thumb").unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(
         surface.store().row::<Interaction>(thumb).capture_mode(),
         PointerCaptureMode::OnPrimaryDown
@@ -650,7 +650,7 @@ fn set_aria_relation_empty_on_absent_node_skips_creating_accessibility_row() {
 
     let mut surface = DioxusSurface::new(SurfaceId::ROOT, EmptyAriaRelationApp);
     surface.reconcile(FrameId(1));
-    let node = SemanticTree::new(surface.store()).get_by_test_id("plain-node").unwrap_or_else(|e| panic!("{e}"));
+    let node = surface.store().get_by_test_id("plain-node").unwrap_or_else(|e| panic!("{e}"));
     assert!(
         !surface.store().has::<nve_tables::tables::Accessibility>(node),
         "clearing empty ARIA relations on a node with no Accessibility row must not allocate one"
@@ -707,8 +707,8 @@ fn bubbling_pointer_down_from_listenerless_child_reaches_parent_and_bubbles() {
     );
     surface.reconcile(FrameId(1));
 
-    let styled_child = SemanticTree::new(surface.store()).get_by_test_id("styled-child").unwrap_or_else(|e| panic!("{e}"));
-    let static_grandchild = SemanticTree::new(surface.store()).get_by_test_id("static-grandchild").unwrap_or_else(|e| panic!("{e}"));
+    let styled_child = surface.store().get_by_test_id("styled-child").unwrap_or_else(|e| panic!("{e}"));
+    let static_grandchild = surface.store().get_by_test_id("static-grandchild").unwrap_or_else(|e| panic!("{e}"));
 
     let mut evs = EventBatchBuf::with_capacity(4, 0);
     evs.push_pointer_ex(

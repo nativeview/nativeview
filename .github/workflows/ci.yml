@@ -75,6 +75,7 @@ jobs:
           cargo test --workspace --exclude nve-arch-invariants
           cargo test --locked -p nve-ui --features spatial-focus --test spatial_focus_tests
           cargo test -p nve-backend-skia -p nve-skia-shell
+          cargo test --locked -p nve-backend-skia --features skia --test golden_files --test golden_gpu_parity
           cargo clippy --locked -p nve-ui --features spatial-focus --all-targets -- -D warnings
           cargo clippy --locked -p nve-backend-skia --features skia -- -D warnings
           cargo clippy --locked -p nve-backend-skia --features skia-vulkan -- -D warnings
@@ -245,6 +246,7 @@ jobs:
           cargo test --workspace --exclude nve-arch-invariants
           cargo test --locked -p nve-ui --features spatial-focus --test spatial_focus_tests
           cargo test -p nve-backend-skia -p nve-skia-shell
+          cargo test --locked -p nve-backend-skia --features skia --test golden_files --test golden_gpu_parity
           cargo clippy --locked -p nve-ui --features spatial-focus --all-targets -- -D warnings
           cargo clippy --locked -p nve-backend-skia --features skia -- -D warnings
           cargo clippy --locked -p nve-backend-skia --features skia-metal -- -D warnings
@@ -356,6 +358,7 @@ jobs:
           cargo test --workspace --exclude nve-arch-invariants
           cargo test --locked -p nve-ui --features spatial-focus --test spatial_focus_tests
           cargo test -p nve-backend-skia -p nve-skia-shell
+          cargo test --locked -p nve-backend-skia --features skia --test golden_files --test golden_gpu_parity
           cargo clippy --locked -p nve-ui --features spatial-focus --all-targets -- -D warnings
           cargo clippy --locked -p nve-backend-skia --features skia -- -D warnings
           cargo clippy --locked -p nve-backend-skia --features skia-d3d -- -D warnings

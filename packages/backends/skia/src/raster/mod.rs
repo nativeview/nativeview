@@ -23,7 +23,7 @@ use crate::table_system::SkiaTableRegistry;
 use crate::text::CosmicTextEngine;
 use crate::{DisplayList, PaintOp};
 
-use clip::{rounded_rect_sdf, ClipStack};
+use clip::{rounded_rect_sdf, BorderRing, ClipStack};
 pub(crate) use dispatch::SoftwareRasterCtx;
 pub(crate) use text_blend::{
     blend_color_glyph, blend_mask_glyph, blend_subpixel_glyph, draw_bitmap_text,
@@ -161,39 +161,23 @@ pub(crate) fn stroke_rounded_rect_prim(
     {
         return;
     }
-    // Inset stroke centerline by `half` so borders sit strictly inside the border box `[0, bw]`,
-    // matching `gpu::skia_primitives::draw_stroke_rrect` and meeting inset shadows seamlessly.
-    let half = (stroke_width * 0.5)
-        .min(rect.width * 0.5)
-        .min(rect.height * 0.5);
-    let hw = (stroke_width * 0.5).max(0.5);
-    let pad = ((hw - half).max(0.0).ceil() as i32).saturating_add(1);
+    // The ring lies strictly inside the border box, so one guard pixel of padding suffices.
     let [cx0, cy0, cx1, cy1] = clip.bounds();
-    let min_x = (rect.x.floor() as i32).saturating_sub(pad).clamp(cx0, cx1);
+    let min_x = (rect.x.floor() as i32).saturating_sub(1).clamp(cx0, cx1);
     let max_x = ((rect.x + rect.width).ceil() as i32)
-        .saturating_add(pad)
+        .saturating_add(1)
         .clamp(cx0, cx1);
-    let min_y = (rect.y.floor() as i32).saturating_sub(pad).clamp(cy0, cy1);
+    let min_y = (rect.y.floor() as i32).saturating_sub(1).clamp(cy0, cy1);
     let max_y = ((rect.y + rect.height).ceil() as i32)
-        .saturating_add(pad)
+        .saturating_add(1)
         .clamp(cy0, cy1);
     if min_x >= max_x || min_y >= max_y {
         return;
     }
-
-    let cx = rect.x + rect.width * 0.5;
-    let cy = rect.y + rect.height * 0.5;
-    let hx = (rect.width * 0.5 - half).max(0.0);
-    let hy = (rect.height * 0.5 - half).max(0.0);
-    let safe_radius = if radius.is_finite() {
-        radius.max(0.0)
-    } else {
-        0.0
-    };
-    let r = (safe_radius - half).max(0.0).min(hx.min(hy));
+    let ring = BorderRing::new(rect, radius, stroke_width);
     let rounded_clip = clip.has_rounded();
 
-    let margin = half + hw + r + 1.5;
+    let margin = ring.interior_margin();
     let skip_x0 = ((rect.x + margin).ceil() as i32).max(min_x);
     let skip_x1 = ((rect.x + rect.width - margin).floor() as i32).min(max_x);
     let skip_y0 = ((rect.y + margin).ceil() as i32).max(min_y);
@@ -215,9 +199,7 @@ pub(crate) fn stroke_rounded_rect_prim(
                 1.0
             };
             if clip_cov > 0.0 {
-                let sdf = rounded_rect_sdf(fx, fy, cx, cy, hx, hy, r);
-                let band_dist = sdf.abs() - hw;
-                let cov = (0.5 - band_dist).clamp(0.0, 1.0) * clip_cov;
+                let cov = ring.coverage(fx, fy) * clip_cov;
                 if cov > 0.0 {
                     buf.blend_pixel(px, py, color, cov * opacity);
                 }

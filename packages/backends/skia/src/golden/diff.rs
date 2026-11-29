@@ -221,6 +221,8 @@ pub enum GoldenDiffError {
     },
     /// No reference PNG exists yet; re-run with `NVE_UPDATE_GOLDENS=1` to bless one.
     MissingReference(PathBuf),
+    /// `NVE_UPDATE_GOLDENS=1` was set while `CI` is set; references are only blessed locally.
+    BlessRefusedInCi,
     PngEncode(String),
     PngDecode(String),
     Io(String),
@@ -245,6 +247,10 @@ impl fmt::Display for GoldenDiffError {
                 f,
                 "missing golden reference {} (re-run with NVE_UPDATE_GOLDENS=1 to create it)",
                 path.display()
+            ),
+            Self::BlessRefusedInCi => write!(
+                f,
+                "NVE_UPDATE_GOLDENS=1 is refused under CI; bless golden references locally"
             ),
             Self::PngEncode(msg) => write!(f, "golden PNG encode error: {msg}"),
             Self::PngDecode(msg) => write!(f, "golden PNG decode error: {msg}"),

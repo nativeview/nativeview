@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+use nve_tables::TestIdExt;
 use std::path::{Path, PathBuf};
 
 use nve_abi::{ColorRgba, EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
@@ -100,7 +101,7 @@ impl MultiBackendHarness {
     }
 
     pub fn find_by_test_id(&self, test_id: &str) -> Option<NodeId> {
-        self.surface.semantic_tree().find_by_test_id(test_id)
+        self.surface.store().find_by_test_id(test_id)
     }
 
     pub fn data_attr(&self, id: NodeId, key: &str) -> Option<String> {

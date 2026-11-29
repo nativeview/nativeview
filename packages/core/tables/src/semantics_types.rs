@@ -41,7 +41,30 @@ impl<'a> TextMatch<'a> {
 
 #[inline]
 fn folded(s: &str) -> impl Iterator<Item = char> + '_ {
-    s.chars().flat_map(char::to_lowercase)
+    s.chars()
+        .flat_map(char::to_lowercase)
+        .map(fold_lowercase_variant)
+}
+
+/// Unicode `CaseFolding.txt` common (`C`) mappings whose fold differs from `char::to_lowercase`
+/// (final sigma, Greek symbol variants, long s, micro sign, ...), so e.g. `ΟΔΟΣ` matches `οδος`.
+#[inline]
+const fn fold_lowercase_variant(c: char) -> char {
+    match c {
+        'ς' => 'σ',
+        'ϐ' => 'β',
+        'ϑ' => 'θ',
+        'ϕ' => 'φ',
+        'ϖ' => 'π',
+        'ϰ' => 'κ',
+        'ϱ' => 'ρ',
+        'ϵ' => 'ε',
+        'ſ' => 's',
+        'µ' => 'μ',
+        '\u{0345}' | '\u{1FBE}' => 'ι',
+        'ẛ' => 'ṡ',
+        other => other,
+    }
 }
 
 /// `true` when the lowercase mapping of `hay` starts with that of `needle` (zero allocations).

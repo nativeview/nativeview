@@ -6,7 +6,7 @@
 use nve_abi::ColorRgba;
 use nve_engine::LayoutRect;
 use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::{Layout, TextContent, TextInput};
+use nve_tables::tables::{is_password_input, Layout, TextContent, TextInput};
 
 use crate::text::CosmicTextEngine;
 #[cfg(test)]
@@ -35,7 +35,7 @@ pub(crate) fn raw_text_input_value(store: &NodeStore, id: NodeId) -> &str {
 
 #[inline]
 pub(crate) fn is_secure_node(store: &NodeStore, id: NodeId) -> bool {
-    store.try_row::<TextInput>(id).is_some_and(|t| t.secure())
+    store.try_row::<TextInput>(id).is_some_and(is_password_input)
 }
 
 #[inline]

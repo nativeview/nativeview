@@ -8,6 +8,7 @@ use nve_backend_headless::{
 };
 use nve_engine::{StoreBackend, Viewport};
 use nve_store::{ChangeSet, Length, NodeId, NodeStore};
+use nve_tables::TestIdExt;
 use nve_tables::tables::{
     Accessibility, AriaRelations, DebugId, Display, Interaction, Layout, Overlay, OverlayFlags,
     OverlayLayer, StateRules, TextContent, Visibility, Visual, register_core_tables,
@@ -111,10 +112,7 @@ fn headless_semantic_queries_honor_live_state_rules_display_visibility_and_disab
             .find_by_role(AriaRole::Button, "Hover To Hide"),
         Some(hover_hide_btn)
     );
-    assert_eq!(
-        backend.semantic_tree(&store).find_by_test_id("hover-hide"),
-        Some(hover_hide_btn)
-    );
+    assert_eq!(store.find_by_test_id("hover-hide"), Some(hover_hide_btn));
     assert_eq!(
         backend
             .semantic_tree(&store)

@@ -1,6 +1,6 @@
 mod common;
 
-use nve_tables::semantics_query::SemanticTree;
+use nve_tables::TestIdExt;
 use std::path::PathBuf;
 
 use common::{
@@ -503,7 +503,7 @@ fn tier2_cdylib_hotswap_loads_via_nve_get_interface_and_preserves_full_state() {
                     tid: &str,
                     fid: u64| {
         let nid =
-            SemanticTree::new(host.store()).find_by_test_id(tid).unwrap_or_else(|| panic!("missing testID='{tid}'"));
+            host.store().find_by_test_id(tid).unwrap_or_else(|| panic!("missing testID='{tid}'"));
         let rect = host.backend().layout_of(nid).unwrap();
         let mut ev = EventBatchBuf::new();
         ev.push_press(

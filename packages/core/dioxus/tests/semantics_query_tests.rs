@@ -6,6 +6,7 @@ use nve_dioxus::{
     AriaRole, AriaTriState, DioxusSurface, OverlayFlags, OverlayLayer, RoleQuery,
     SemanticQueryError, TextMatch, table_attr_fn,
 };
+use nve_tables::TestIdExt;
 use nve_tables::tables::Overlay;
 
 #[component]
@@ -76,10 +77,7 @@ fn dioxus_surface_semantic_queries_find_roles_labels_test_ids_and_text() {
         surface.semantic_tree().find_by_label("Email Address"),
         Some(email)
     );
-    assert_eq!(
-        surface.semantic_tree().find_by_test_id("email-input"),
-        Some(email)
-    );
+    assert_eq!(surface.store().find_by_test_id("email-input"), Some(email));
 
     let save = surface
         .semantic_tree()
@@ -89,10 +87,7 @@ fn dioxus_surface_semantic_queries_find_roles_labels_test_ids_and_text() {
                 .pressed(AriaTriState::True),
         )
         .expect("save button");
-    assert_eq!(
-        surface.semantic_tree().find_by_test_id("save-btn"),
-        Some(save)
-    );
+    assert_eq!(surface.store().find_by_test_id("save-btn"), Some(save));
     assert_eq!(
         surface.semantic_tree().semantic_role(save),
         Some(AriaRole::Button)
