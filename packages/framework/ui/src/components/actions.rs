@@ -171,12 +171,24 @@ pub fn Button(
                 }
             },
             onkeydown: move |ev: KeyEvent| {
-                let data = ev.data();
-                let key = data.key.as_str();
-                if !blocked && matches!(key, "Enter" | " " | "Space")
-                    && let Some(handler) = on_press_key
+                #[cfg(not(target_arch = "wasm32"))]
                 {
-                    handler.call(());
+                    let data = ev.data();
+                    let key = data.key.as_str();
+                    if !blocked
+                        && !data.is_composing
+                        && !data.meta
+                        && !data.ctrl
+                        && !data.alt
+                        && matches!(key, "Enter" | " " | "Space")
+                        && let Some(handler) = on_press_key
+                    {
+                        handler.call(());
+                    }
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let _ = (ev, on_press_key);
                 }
             },
             if loading {
@@ -302,12 +314,24 @@ pub fn IconButton(
                 }
             },
             onkeydown: move |ev: KeyEvent| {
-                let data = ev.data();
-                let key = data.key.as_str();
-                if !blocked && matches!(key, "Enter" | " " | "Space")
-                    && let Some(handler) = on_press_key
+                #[cfg(not(target_arch = "wasm32"))]
                 {
-                    handler.call(());
+                    let data = ev.data();
+                    let key = data.key.as_str();
+                    if !blocked
+                        && !data.is_composing
+                        && !data.meta
+                        && !data.ctrl
+                        && !data.alt
+                        && matches!(key, "Enter" | " " | "Space")
+                        && let Some(handler) = on_press_key
+                    {
+                        handler.call(());
+                    }
+                }
+                #[cfg(target_arch = "wasm32")]
+                {
+                    let _ = (ev, on_press_key);
                 }
             },
             if loading {

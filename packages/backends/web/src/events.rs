@@ -4,9 +4,11 @@
 use nve_abi::hash::HashMap;
 use nve_abi::{EventFlags, EventId, InteractionEvent, NodeId};
 use nve_tables::tables::{
-    DragDrop, Interaction, Layout, Link, PointerCaptureMode, Scroll, TextInput,
+    DragDrop, Interaction, Layout, Link, PointerCaptureMode, Scroll, ShortcutBindings, Shortcuts,
+    TextInput,
 };
-use nve_store::{ChangeSet, HasEvents, NodeStore, SurfaceEventTracker, TableSlot};
+use nve_tables::{PackedShortcutRule, PlatformKeyStyle, ShortcutInput};
+use nve_store::{ChangeSet, HasEvents, NodeStore, NveTable, SurfaceEventTracker, TableSlot, TableStorage};
 
 use crate::drag_state::DragNodeMeta;
 pub use crate::input_attrs::{ImeCompositionGuard, InputSyncTracker, IME_PROCESS_KEY_CODE};
@@ -47,6 +49,9 @@ pub struct WebEventState {
     pub capture_count: u32,
     pub draggable_count: u32,
     pub drop_target_count: u32,
+    /// Cached active declarative shortcut rules synced from `Shortcuts` rows for synchronous Web `preventDefault()`.
+    pub active_shortcuts: Vec<PackedShortcutRule>,
+    pub platform_key_style: PlatformKeyStyle,
 }
 
 impl Default for WebEventState {
@@ -72,7 +77,24 @@ impl WebEventState {
             capture_count: 0,
             draggable_count: 0,
             drop_target_count: 0,
+            active_shortcuts: Vec::new(),
+            platform_key_style: detect_platform_key_style(),
         }
+    }
+
+    /// Returns `true` if any active published shortcut rule matching `input` requests `preventDefault()`.
+    #[inline]
+    pub fn matches_prevent_default_shortcut(
+        &self,
+        input: &ShortcutInput<'_>,
+        platform: PlatformKeyStyle,
+    ) -> bool {
+        if self.active_shortcuts.is_empty() || input.is_ime_composition() {
+            return false;
+        }
+        self.active_shortcuts
+            .iter()
+            .any(|rule| rule.prevent_default() && rule.matches_non_ime(input, platform))
     }
 
     #[inline]
@@ -241,7 +263,35 @@ impl WebEventState {
                 }
             }
         }
+        self.sync_active_shortcuts(store, changes);
         self.tracker.sync(store, changes, on_transition);
+    }
+
+    fn sync_active_shortcuts(&mut self, store: &NodeStore, changes: &ChangeSet) {
+        let should_refresh = changes.table(Shortcuts::slot()).is_some()
+            || !changes.removed.is_empty()
+            || !changes.resources_defined.is_empty()
+            || !changes.resources_released.is_empty();
+        if !should_refresh {
+            return;
+        }
+        self.active_shortcuts.clear();
+        let Some(TableStorage {
+            owners, row_count, ..
+        }) = store.table_storage(Shortcuts::slot())
+        else {
+            return;
+        };
+        for &nid in owners.iter().take(row_count) {
+            if nid.is_null() || !store.is_live(nid) {
+                continue;
+            }
+            if let Some(row) = store.try_row::<Shortcuts>(nid)
+                && let Some(view) = store.resource::<ShortcutBindings>(row.bindings())
+            {
+                self.active_shortcuts.extend(view.iter());
+            }
+        }
     }
 
     pub fn reset(&mut self) {
@@ -253,7 +303,20 @@ impl WebEventState {
         self.capture_count = 0;
         self.draggable_count = 0;
         self.drop_target_count = 0;
+        self.active_shortcuts.clear();
     }
+}
+
+fn detect_platform_key_style() -> PlatformKeyStyle {
+    #[cfg(target_arch = "wasm32")]
+    {
+        if let Some(nav) = web_sys::window().map(|w| w.navigator()) {
+            let platform = nav.platform().unwrap_or_default();
+            let ua = nav.user_agent().unwrap_or_default();
+            return PlatformKeyStyle::from_browser_strings(&platform, &ua);
+        }
+    }
+    PlatformKeyStyle::current_compile_target()
 }
 
 /// Returns `true` if `id` or any ancestor up to the root has `Interaction::disabled() == true`.
@@ -515,82 +578,5 @@ pub(crate) fn notify_event(on_event: &Rc<RefCell<Option<RenderCallback>>>) {
     let cb = on_event.borrow().clone();
     if let Some(cb) = cb {
         cb();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{
-        is_hard_nav_anchor, is_same_origin_http_href, is_same_page_hash_href,
-        should_intercept_anchor_click,
-    };
-
-    #[test]
-    fn hard_nav_anchor_attribute_bypasses_spa_interception() {
-        assert!(is_hard_nav_anchor(Some("true")));
-        assert!(is_hard_nav_anchor(Some(" TRUE ")));
-        assert!(!is_hard_nav_anchor(None));
-        assert!(!is_hard_nav_anchor(Some("")));
-        assert!(!is_hard_nav_anchor(Some("false")));
-        assert!(should_intercept_anchor_click(
-            0, false, false, false, false, None, false
-        ));
-    }
-
-    #[test]
-    fn same_page_hash_href_detects_non_empty_fragments_only() {
-        assert!(is_same_page_hash_href(Some("#overview")));
-        assert!(is_same_page_hash_href(Some("  #binary-pipeline  ")));
-        assert!(!is_same_page_hash_href(None));
-        assert!(!is_same_page_hash_href(Some("")));
-        assert!(!is_same_page_hash_href(Some("#")));
-        assert!(!is_same_page_hash_href(Some("   #  ")));
-        assert!(!is_same_page_hash_href(Some("/docs#overview")));
-        assert!(!is_same_page_hash_href(Some("https://example.com/#overview")));
-    }
-
-    #[test]
-    fn same_origin_http_href_allows_internal_and_rejects_external_or_non_http() {
-        let orig = Some("https://docs.example.com");
-        assert!(is_same_origin_http_href(Some("/docs/quickstart"), orig));
-        assert!(is_same_origin_http_href(Some("guides/routing"), orig));
-        assert!(is_same_origin_http_href(Some("#intro"), orig));
-        assert!(is_same_origin_http_href(Some("?tab=api"), orig));
-        assert!(is_same_origin_http_href(
-            Some("https://docs.example.com/docs/intro"),
-            orig
-        ));
-        assert!(is_same_origin_http_href(
-            Some("HTTPS://DOCS.EXAMPLE.COM/docs"),
-            orig
-        ));
-        assert!(is_same_origin_http_href(
-            Some("//docs.example.com/docs"),
-            orig
-        ));
-
-        // Cross-origin, scheme-mismatch, port-mismatch, and non-HTTP(S) schemes must NOT be intercepted.
-        assert!(!is_same_origin_http_href(
-            Some("https://github.com/org/repo"),
-            orig
-        ));
-        assert!(!is_same_origin_http_href(
-            Some("http://docs.example.com/docs"),
-            orig
-        ));
-        assert!(!is_same_origin_http_href(
-            Some("https://docs.example.com:8443/docs"),
-            orig
-        ));
-        assert!(!is_same_origin_http_href(Some("//github.com/org/repo"), orig));
-        assert!(!is_same_origin_http_href(Some("mailto:hi@example.com"), orig));
-        assert!(!is_same_origin_http_href(Some("tel:+15551234567"), orig));
-        assert!(!is_same_origin_http_href(Some("javascript:void(0)"), orig));
-        assert!(!is_same_origin_http_href(
-            Some("https://docs.example.com/docs"),
-            None
-        ));
-        assert!(!is_same_origin_http_href(None, orig));
-        assert!(!is_same_origin_http_href(Some("   "), orig));
     }
 }

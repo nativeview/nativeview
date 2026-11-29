@@ -502,6 +502,22 @@ impl<'a> ValidatedEvent<'a> {
     #[inline(always)] pub const fn pointer_button(&self) -> u8 { self.raw.flags.pointer_button() }
     #[inline(always)] pub const fn is_capture(&self) -> bool { self.raw.flags.is_capture() }
     #[inline(always)] pub const fn is_composing(&self) -> bool { self.raw.flags.is_composing() }
+    #[inline(always)] pub const fn focus_visible(&self) -> bool { self.raw.flags.focus_visible() }
+    #[inline(always)] pub const fn in_text_input(&self) -> bool { self.raw.flags.in_text_input() }
+    #[inline(always)] pub const fn target_norm_x(&self) -> Option<f32> {
+        if self.raw.flags.has_target_local_norm() {
+            Some(self.raw.payload_f32(4))
+        } else {
+            None
+        }
+    }
+    #[inline(always)] pub const fn target_norm_y(&self) -> Option<f32> {
+        if self.raw.flags.has_target_local_norm() {
+            Some(self.raw.payload_f32(5))
+        } else {
+            None
+        }
+    }
     /// `false` when the event targets its node only ([`EventFlags::NO_BUBBLE`]).
     #[inline(always)] pub const fn bubbles(&self) -> bool { self.raw.flags.bubbles() }
 

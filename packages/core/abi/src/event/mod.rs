@@ -2,6 +2,7 @@
 //! ingress-validated [`ValidatedEvents`], and reusable [`EventBatchBuf`].
 
 mod buf;
+mod buf_builders;
 mod drag;
 mod set;
 #[cfg(test)]
@@ -105,6 +106,12 @@ nve_abi_macros::abi_consts! {
     /// Target-only (non-bubbling) dispatch flag (bit 13, e.g. DOM `close` / `toggle`).
     #[nve_abi(hex)]
     pub const NO_BUBBLE: Self = Self(1 << 13);
+    /// Visible keyboard/text-entry focus modality flag (`:focus-visible`, bit 14).
+    #[nve_abi(hex)]
+    pub const FOCUS_VISIBLE: Self = Self(1 << 14);
+    /// Key event originated while focus was inside an editable text control (bit 15).
+    #[nve_abi(hex)]
+    pub const IN_TEXT_INPUT: Self = Self(1 << 15);
     /// Ingress-validated flag: `NveEvent::bytes` slice is valid UTF-8 (bit 16).
     #[nve_abi(hex)]
     pub const UTF8_BYTES: Self = Self(1 << 16);
@@ -117,7 +124,33 @@ nve_abi_macros::abi_consts! {
     /// Ingress-validated flag: `payload[1]` splits `bytes` into UTF-8 `[key, code]` for keys `> 16 B` (bit 19).
     #[nve_abi(hex)]
     pub const KEY_SPLIT_BYTES: Self = Self(1 << 19);
+    /// Pointer event `payload[4..6]` carries target-local normalized `(norm_x, norm_y)` (bit 20).
+    #[nve_abi(hex)]
+    pub const TARGET_LOCAL_NORM: Self = Self(1 << 20);
 }
+
+const _: () = {
+    let existing = EventFlags::MOD_MASK.0
+        | EventFlags::BUTTON_MASK.0
+        | EventFlags::CAPTURE.0
+        | EventFlags::COMPOSING.0
+        | EventFlags::NO_BUBBLE.0
+        | EventFlags::UTF8_BYTES.0
+        | EventFlags::INLINE_KEY_UTF8.0
+        | EventFlags::CUSTOM_NAMED.0
+        | EventFlags::KEY_SPLIT_BYTES.0;
+    let added = EventFlags::FOCUS_VISIBLE.0
+        | EventFlags::IN_TEXT_INPUT.0
+        | EventFlags::TARGET_LOCAL_NORM.0;
+    assert!(
+        (existing & added) == 0,
+        "FOCUS_VISIBLE / IN_TEXT_INPUT / TARGET_LOCAL_NORM must not overlap existing EventFlags bits"
+    );
+    assert!((EventFlags::FOCUS_VISIBLE.0 & EventFlags::IN_TEXT_INPUT.0) == 0);
+    assert!((EventFlags::FOCUS_VISIBLE.0 & EventFlags::TARGET_LOCAL_NORM.0) == 0);
+    assert!((EventFlags::IN_TEXT_INPUT.0 & EventFlags::TARGET_LOCAL_NORM.0) == 0);
+    assert!(core::mem::size_of::<NveEvent>() == NVE_EVENT_SIZE);
+};
 
 impl EventFlags {
     const INTERNAL_FRAMING_MASK: u32 = Self::UTF8_BYTES.0
@@ -190,6 +223,21 @@ impl EventFlags {
     #[inline(always)]
     pub const fn is_composing(self) -> bool {
         self.contains(Self::COMPOSING)
+    }
+
+    #[inline(always)]
+    pub const fn focus_visible(self) -> bool {
+        self.contains(Self::FOCUS_VISIBLE)
+    }
+
+    #[inline(always)]
+    pub const fn in_text_input(self) -> bool {
+        self.contains(Self::IN_TEXT_INPUT)
+    }
+
+    #[inline(always)]
+    pub const fn has_target_local_norm(self) -> bool {
+        self.contains(Self::TARGET_LOCAL_NORM)
     }
 
     /// `false` when the event targets its node only ([`Self::NO_BUBBLE`]); unset events bubble.

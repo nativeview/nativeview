@@ -7,7 +7,9 @@
 
 use nve_abi::hash::HashSet;
 use nve_abi::NodeId;
-use nve_tables::interaction::{FocusModality, InteractionState};
+use nve_tables::interaction::{resolve_focus_visible, FocusModality, InteractionState};
+
+use crate::focus::FocusAnchor;
 
 const MAX_CHAIN_DEPTH: usize = 256;
 
@@ -28,6 +30,9 @@ pub struct InteractionTracker {
     captured: Option<(u32, NodeId)>,
     focused: Option<NodeId>,
     focus_modality: FocusModality,
+    last_input_modality: FocusModality,
+    focused_is_text_entry: bool,
+    focus_anchor: FocusAnchor,
     disabled: HashSet<NodeId>,
     /// Top-down (`root -> leaf`) nodes that entered hover on the latest move/down/up transition.
     entered_scratch: Vec<NodeId>,
@@ -113,6 +118,30 @@ impl InteractionTracker {
     }
 
     #[inline]
+    pub fn last_input_modality(&self) -> FocusModality {
+        self.last_input_modality
+    }
+
+    /// Records the most recent user-initiated input modality (`Pointer` or `Keyboard`),
+    /// which drives `:focus-visible` for subsequent programmatic focus transitions.
+    #[inline]
+    pub fn record_input_modality(&mut self, modality: FocusModality) {
+        if matches!(modality, FocusModality::Pointer | FocusModality::Keyboard) {
+            self.last_input_modality = modality;
+        }
+    }
+
+    #[inline]
+    pub fn focus_anchor(&self) -> &FocusAnchor {
+        &self.focus_anchor
+    }
+
+    #[inline]
+    pub fn focus_anchor_mut(&mut self) -> &mut FocusAnchor {
+        &mut self.focus_anchor
+    }
+
+    #[inline]
     pub fn is_disabled(&self, id: NodeId) -> bool {
         self.disabled.contains(&id)
     }
@@ -179,7 +208,11 @@ impl InteractionTracker {
         }
         if self.focused == Some(id) {
             s |= InteractionState::FOCUS;
-            if self.focus_modality == FocusModality::Keyboard {
+            if resolve_focus_visible(
+                self.focus_modality,
+                self.last_input_modality,
+                self.focused_is_text_entry,
+            ) {
                 s |= InteractionState::FOCUS_VISIBLE;
             }
         }
@@ -385,6 +418,7 @@ impl InteractionTracker {
         target: Option<NodeId>,
         parent_of: impl Fn(NodeId) -> Option<NodeId>,
     ) -> &[NodeId] {
+        self.last_input_modality = FocusModality::Pointer;
         self.build_chain(target, parent_of);
         self.snapshot_pointer_candidates();
         self.diff_hover_enter_exit();
@@ -421,15 +455,21 @@ impl InteractionTracker {
         (clicked, dirty)
     }
 
-    /// Moves focus to `target` under `modality` (zero-alloc steady state).
-    /// Attempting to focus a disabled node is ignored without disturbing existing focus.
-    pub fn set_focus(&mut self, target: Option<NodeId>, modality: FocusModality) -> &[NodeId] {
+    /// Moves focus to `target` under `modality` with explicit `is_text_entry` classification
+    /// (zero-alloc steady state). Attempting to focus a disabled node is ignored.
+    pub fn set_focus_ex(
+        &mut self,
+        target: Option<NodeId>,
+        modality: FocusModality,
+        is_text_entry: bool,
+    ) -> &[NodeId] {
         if let Some(id) = target
             && self.disabled.contains(&id)
         {
             self.prev_dirty_scratch.clear();
             return &self.prev_dirty_scratch;
         }
+        self.record_input_modality(modality);
         self.candidate_scratch.clear();
         if let Some(prev) = self.focused {
             self.push_candidate_id(prev);
@@ -439,7 +479,15 @@ impl InteractionTracker {
         }
         self.focused = target;
         self.focus_modality = modality;
+        self.focused_is_text_entry = target.is_some() && is_text_entry;
         self.finalize_dirty()
+    }
+
+    /// Moves focus to `target` under `modality` (zero-alloc steady state).
+    /// Attempting to focus a disabled node is ignored without disturbing existing focus.
+    #[inline]
+    pub fn set_focus(&mut self, target: Option<NodeId>, modality: FocusModality) -> &[NodeId] {
+        self.set_focus_ex(target, modality, false)
     }
 
     /// Marks `id` disabled or enabled (zero-alloc when `disabled` set already has capacity).
@@ -578,6 +626,9 @@ impl InteractionTracker {
         self.captured = None;
         self.focused = None;
         self.focus_modality = FocusModality::Pointer;
+        self.last_input_modality = FocusModality::Pointer;
+        self.focused_is_text_entry = false;
+        self.focus_anchor.clear();
         self.disabled.clear();
         self.entered_scratch.clear();
         self.exited_scratch.clear();

@@ -28,7 +28,7 @@ dioxus-core-macro = { workspace = true }
 dioxus-signals = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-web-sys = { workspace = true, features = ["Performance", "Storage", "Window"] }
+web-sys = { workspace = true, features = ["Navigator", "Performance", "Storage", "Window"] }
 
 [dev-dependencies]
 nve-backend-headless = { workspace = true }

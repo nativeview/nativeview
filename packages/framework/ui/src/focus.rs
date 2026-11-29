@@ -3,8 +3,9 @@
 
 use dioxus_core::{provide_context, try_consume_context, use_hook, Element};
 use dioxus_core_macro::{component, Props};
-use nve_dioxus::rsx;
 use dioxus_signals::{ReadableExt, Signal, WritableExt};
+use nve_dioxus::rsx;
+use nve_tables::{FocusModality, LayoutDirection};
 
 /// Axis orientation for roving keyboard navigation and layout primitives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -37,11 +38,14 @@ impl FocusableEntry {
     }
 }
 
-/// Ordered focus scope tracking focusable elements, disabled state, and active focus ID.
+/// Ordered focus scope tracking focusable elements, disabled state, modality, fallback target,
+/// and deterministic adjacent-sibling recovery on unmount or disablement.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FocusScope {
     items: Vec<FocusableEntry>,
     active: Option<String>,
+    modality: FocusModality,
+    fallback_id: Option<String>,
 }
 
 impl FocusScope {
@@ -53,7 +57,30 @@ impl FocusScope {
         Self {
             items: items.into_iter().collect(),
             active: None,
+            modality: FocusModality::Pointer,
+            fallback_id: None,
         }
+    }
+
+    pub fn with_fallback(mut self, id: impl Into<String>) -> Self {
+        self.fallback_id = Some(id.into());
+        self
+    }
+
+    pub fn set_fallback(&mut self, id: Option<String>) {
+        self.fallback_id = id;
+    }
+
+    pub fn fallback_id(&self) -> Option<&str> {
+        self.fallback_id.as_deref()
+    }
+
+    pub fn modality(&self) -> FocusModality {
+        self.modality
+    }
+
+    pub fn set_modality(&mut self, modality: FocusModality) {
+        self.modality = modality;
     }
 
     pub fn items(&self) -> &[FocusableEntry] {
@@ -64,6 +91,19 @@ impl FocusScope {
         self.active.as_deref()
     }
 
+    /// Recovers focus deterministically near `pivot_idx`: nearest following enabled sibling,
+    /// then nearest preceding enabled sibling, then `fallback_id`, else `None`.
+    fn recover_near_index(&self, pivot_idx: usize) -> Option<String> {
+        let split = pivot_idx.min(self.items.len());
+        if let Some(next) = self.items[split..].iter().find(|e| !e.disabled) {
+            return Some(next.id.clone());
+        }
+        if let Some(prev) = self.items[..split].iter().rev().find(|e| !e.disabled) {
+            return Some(prev.id.clone());
+        }
+        self.fallback_id.clone()
+    }
+
     /// Registers an enabled focusable ID (updates disabled flag to `false` if already present).
     pub fn register(&mut self, id: impl Into<String>) {
         self.register_with_state(id, false);
@@ -72,18 +112,24 @@ impl FocusScope {
     /// Registers or updates a focusable ID with its `disabled` flag.
     pub fn register_with_state(&mut self, id: impl Into<String>, disabled: bool) {
         let id = id.into();
-        if let Some(entry) = self.items.iter_mut().find(|e| e.id == id) {
-            entry.disabled = disabled;
-            if disabled && self.active.as_deref() == Some(entry.id.as_str()) {
-                self.active = self.first_enabled_id().map(str::to_owned);
+        if let Some(idx) = self.items.iter().position(|e| e.id == id) {
+            self.items[idx].disabled = disabled;
+            if disabled && self.active.as_deref() == Some(self.items[idx].id.as_str()) {
+                self.active = self.recover_near_index(idx);
             }
         } else {
             self.items.push(FocusableEntry { id, disabled });
         }
     }
 
-    /// Replaces the ordered item list while preserving active focus if still enabled.
+    /// Replaces the ordered item list while preserving active focus if still enabled, or
+    /// recovering to the nearest surviving sibling near its prior index.
     pub fn set_items(&mut self, items: Vec<FocusableEntry>) {
+        let prev_idx = self
+            .active
+            .as_deref()
+            .and_then(|aid| self.items.iter().position(|e| e.id == aid))
+            .unwrap_or(0);
         self.items = items;
         if let Some(ref active_id) = self.active {
             let valid = self
@@ -91,23 +137,24 @@ impl FocusScope {
                 .iter()
                 .any(|e| !e.disabled && e.id == *active_id);
             if !valid {
-                self.active = self.first_enabled_id().map(str::to_owned);
+                self.active = self.recover_near_index(prev_idx);
             }
         }
     }
 
     pub fn unregister(&mut self, id: &str) {
+        let prev_idx = self.items.iter().position(|e| e.id == id).unwrap_or(0);
         self.items.retain(|e| e.id != id);
         if self.active.as_deref() == Some(id) {
-            self.active = self.first_enabled_id().map(str::to_owned);
+            self.active = self.recover_near_index(prev_idx);
         }
     }
 
     pub fn set_disabled(&mut self, id: &str, disabled: bool) {
-        if let Some(entry) = self.items.iter_mut().find(|e| e.id == id) {
-            entry.disabled = disabled;
+        if let Some(idx) = self.items.iter().position(|e| e.id == id) {
+            self.items[idx].disabled = disabled;
             if disabled && self.active.as_deref() == Some(id) {
-                self.active = self.first_enabled_id().map(str::to_owned);
+                self.active = self.recover_near_index(idx);
             }
         }
     }
@@ -340,6 +387,7 @@ pub struct RovingFocus {
     items: Vec<FocusableEntry>,
     active_index: Option<usize>,
     orientation: Orientation,
+    direction: LayoutDirection,
     loop_navigation: bool,
 }
 
@@ -349,6 +397,7 @@ impl RovingFocus {
             items: Vec::new(),
             active_index: None,
             orientation,
+            direction: LayoutDirection::Ltr,
             loop_navigation: true,
         }
     }
@@ -363,8 +412,22 @@ impl RovingFocus {
             items,
             active_index,
             orientation,
+            direction: LayoutDirection::Ltr,
             loop_navigation: true,
         }
+    }
+
+    pub fn with_direction(mut self, direction: LayoutDirection) -> Self {
+        self.direction = direction;
+        self
+    }
+
+    pub fn set_direction(&mut self, direction: LayoutDirection) {
+        self.direction = direction;
+    }
+
+    pub fn direction(&self) -> LayoutDirection {
+        self.direction
     }
 
     pub fn with_loop(mut self, enabled: bool) -> Self {
@@ -461,15 +524,16 @@ impl RovingFocus {
         None
     }
 
-    /// Processes directional / `Home` / `End` keys, skipping disabled items.
+    /// Processes directional / `Home` / `End` keys, skipping disabled items and flipping
+    /// `ArrowLeft` / `ArrowRight` under [`LayoutDirection::Rtl`] for horizontal orientation.
     pub fn handle_key(&mut self, key: &str) -> Option<usize> {
+        let rtl_horiz = self.orientation == Orientation::Horizontal
+            && self.direction == LayoutDirection::Rtl;
         let next = match (self.orientation, key) {
-            (Orientation::Horizontal, "ArrowRight") | (Orientation::Vertical, "ArrowDown") => {
-                self.step_enabled(true)
-            }
-            (Orientation::Horizontal, "ArrowLeft") | (Orientation::Vertical, "ArrowUp") => {
-                self.step_enabled(false)
-            }
+            (Orientation::Horizontal, "ArrowRight") => self.step_enabled(!rtl_horiz),
+            (Orientation::Horizontal, "ArrowLeft") => self.step_enabled(rtl_horiz),
+            (Orientation::Vertical, "ArrowDown") => self.step_enabled(true),
+            (Orientation::Vertical, "ArrowUp") => self.step_enabled(false),
             (_, "Home") => self.first_enabled(),
             (_, "End") => self.last_enabled(),
             _ => return None,

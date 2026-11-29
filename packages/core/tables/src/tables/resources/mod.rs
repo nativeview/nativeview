@@ -7,6 +7,7 @@
 mod grid_tracks;
 mod paint_res;
 mod rules_res;
+mod shortcuts_res;
 
 pub use grid_tracks::{GridTracks, GridTracksIter, GridTracksView};
 pub use paint_res::{
@@ -16,6 +17,9 @@ pub use paint_res::{
 pub use rules_res::{
     ResponsiveRules, ResponsiveRulesIter, ResponsiveRulesView, StateRules, StateRulesIter,
     StateRulesView,
+};
+pub use shortcuts_res::{
+    ShortcutBindings, ShortcutBindingsIter, ShortcutBindingsView, MAX_SHORTCUT_BINDINGS,
 };
 
 use std::sync::Arc;

@@ -422,12 +422,12 @@ fn cjk_ime_preedit_commit_and_escape_behavior() {
     assert_eq!(session.app().title_value, "NVE 漢字");
     assert_eq!(session.app().keydowns.last().map(|(_, s)| s.as_str()), Some("Cmd+k"));
 
-    // Escape when no IME preedit is active blurs the TextInput and forwards Escape keydown.
+    // Escape when no IME preedit is active forwards Escape keydown without forcibly blurring
+    // the TextInput (matching Web browser semantics so overlays/popovers decide focus return).
     assert!(session
         .handle_keyboard_input(&Key::Named(NamedKey::Escape), None, none)
         .unwrap());
-    assert_eq!(session.focused_node(), None);
-    assert_eq!(session.app().focus_log.last(), Some(&(NodeId::new(10, 0), "blur")));
+    assert_eq!(session.focused_node(), Some(NodeId::new(10, 0)));
     assert_eq!(
         session.app().keydowns.last().map(|(_, s)| s.as_str()),
         Some("Escape")

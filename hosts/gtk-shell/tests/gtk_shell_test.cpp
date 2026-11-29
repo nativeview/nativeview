@@ -419,6 +419,7 @@ void test_live_kitchen_sink_if_configured() {
 
   std::vector<GtkWidget*> labels;
   const auto collect = [&](auto& self, GtkWidget* w) -> void {
+    if (!gtk_widget_get_visible(w)) return;
     if (GTK_IS_LABEL(w)) labels.push_back(w);
     for (GtkWidget* c = gtk_widget_get_first_child(w); c != nullptr; c = gtk_widget_get_next_sibling(c)) self(self, c);
   };

@@ -1,0 +1,206 @@
+//! W3C `KeyboardEvent.code` and `KeyboardEvent.key` translation from `winit::keyboard` types
+//! with zero heap allocations.
+
+use nve_abi::{InteractionEvent, NodeId};
+use nve_layout::is_overlay_closed;
+use nve_store::NodeStore;
+use nve_tables::tables::{is_node_display_none, Interaction};
+use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
+
+use super::input::is_focusable;
+
+#[inline]
+pub(super) fn has_keydown_listener(store: &NodeStore, id: NodeId) -> bool {
+    store.try_row::<Interaction>(id).is_some_and(|i| {
+        let l = i.listeners();
+        l.contains(InteractionEvent::KeyDown) || l.contains(InteractionEvent::KeyUp)
+    })
+}
+
+pub(super) fn find_keydown_target_from(store: &NodeStore, start: NodeId) -> NodeId {
+    let mut cur = start;
+    for _ in 0..256 {
+        if store.is_live(cur) && has_keydown_listener(store, cur) {
+            return cur;
+        }
+        let Some(parent) = store.parent(cur) else {
+            break;
+        };
+        if parent == cur {
+            break;
+        }
+        cur = parent;
+    }
+    start
+}
+
+pub(super) fn collect_tab_order(store: &NodeStore, root: NodeId) -> Vec<NodeId> {
+    let mut positive: Vec<(i16, usize, NodeId)> = Vec::new();
+    let mut natural: Vec<NodeId> = Vec::new();
+    let mut stack = vec![root];
+    let mut seq = 0usize;
+    while let Some(id) = stack.pop() {
+        if !store.is_live(id) || is_node_display_none(store, id) || is_overlay_closed(store, id) {
+            continue;
+        }
+        if is_focusable(store, id) {
+            let ti = store.try_row::<Interaction>(id).and_then(|i| i.tab_index());
+            match ti {
+                Some(n) if n < 0 => {}
+                Some(n) if n > 0 => {
+                    positive.push((n, seq, id));
+                    seq += 1;
+                }
+                _ => natural.push(id),
+            }
+        }
+        for &cid in store.children(id).iter().rev() {
+            stack.push(cid);
+        }
+    }
+    positive.sort_by_key(|&(ti, order, _)| (ti, order));
+    let mut ordered = Vec::with_capacity(positive.len() + natural.len());
+    ordered.extend(positive.into_iter().map(|(_, _, id)| id));
+    ordered.extend(natural);
+    ordered
+}
+
+/// Maps a `winit` [`PhysicalKey`] to its canonical W3C `KeyboardEvent.code` string, or `""` when
+/// unidentified/unmapped.
+#[inline]
+pub fn winit_physical_key_code(physical: PhysicalKey) -> &'static str {
+    let PhysicalKey::Code(code) = physical else {
+        return "";
+    };
+    match code {
+        KeyCode::KeyA => "KeyA",
+        KeyCode::KeyB => "KeyB",
+        KeyCode::KeyC => "KeyC",
+        KeyCode::KeyD => "KeyD",
+        KeyCode::KeyE => "KeyE",
+        KeyCode::KeyF => "KeyF",
+        KeyCode::KeyG => "KeyG",
+        KeyCode::KeyH => "KeyH",
+        KeyCode::KeyI => "KeyI",
+        KeyCode::KeyJ => "KeyJ",
+        KeyCode::KeyK => "KeyK",
+        KeyCode::KeyL => "KeyL",
+        KeyCode::KeyM => "KeyM",
+        KeyCode::KeyN => "KeyN",
+        KeyCode::KeyO => "KeyO",
+        KeyCode::KeyP => "KeyP",
+        KeyCode::KeyQ => "KeyQ",
+        KeyCode::KeyR => "KeyR",
+        KeyCode::KeyS => "KeyS",
+        KeyCode::KeyT => "KeyT",
+        KeyCode::KeyU => "KeyU",
+        KeyCode::KeyV => "KeyV",
+        KeyCode::KeyW => "KeyW",
+        KeyCode::KeyX => "KeyX",
+        KeyCode::KeyY => "KeyY",
+        KeyCode::KeyZ => "KeyZ",
+        KeyCode::Digit0 => "Digit0",
+        KeyCode::Digit1 => "Digit1",
+        KeyCode::Digit2 => "Digit2",
+        KeyCode::Digit3 => "Digit3",
+        KeyCode::Digit4 => "Digit4",
+        KeyCode::Digit5 => "Digit5",
+        KeyCode::Digit6 => "Digit6",
+        KeyCode::Digit7 => "Digit7",
+        KeyCode::Digit8 => "Digit8",
+        KeyCode::Digit9 => "Digit9",
+        KeyCode::Minus => "Minus",
+        KeyCode::Equal => "Equal",
+        KeyCode::BracketLeft => "BracketLeft",
+        KeyCode::BracketRight => "BracketRight",
+        KeyCode::Backslash => "Backslash",
+        KeyCode::Semicolon => "Semicolon",
+        KeyCode::Quote => "Quote",
+        KeyCode::Backquote => "Backquote",
+        KeyCode::Comma => "Comma",
+        KeyCode::Period => "Period",
+        KeyCode::Slash => "Slash",
+        KeyCode::IntlBackslash => "IntlBackslash",
+        KeyCode::Space => "Space",
+        KeyCode::Enter => "Enter",
+        KeyCode::Escape => "Escape",
+        KeyCode::Tab => "Tab",
+        KeyCode::Backspace => "Backspace",
+        KeyCode::Delete => "Delete",
+        KeyCode::Home => "Home",
+        KeyCode::End => "End",
+        KeyCode::PageUp => "PageUp",
+        KeyCode::PageDown => "PageDown",
+        KeyCode::ArrowUp => "ArrowUp",
+        KeyCode::ArrowDown => "ArrowDown",
+        KeyCode::ArrowLeft => "ArrowLeft",
+        KeyCode::ArrowRight => "ArrowRight",
+        KeyCode::F1 => "F1",
+        KeyCode::F2 => "F2",
+        KeyCode::F3 => "F3",
+        KeyCode::F4 => "F4",
+        KeyCode::F5 => "F5",
+        KeyCode::F6 => "F6",
+        KeyCode::F7 => "F7",
+        KeyCode::F8 => "F8",
+        KeyCode::F9 => "F9",
+        KeyCode::F10 => "F10",
+        KeyCode::F11 => "F11",
+        KeyCode::F12 => "F12",
+        KeyCode::Numpad0 => "Numpad0",
+        KeyCode::Numpad1 => "Numpad1",
+        KeyCode::Numpad2 => "Numpad2",
+        KeyCode::Numpad3 => "Numpad3",
+        KeyCode::Numpad4 => "Numpad4",
+        KeyCode::Numpad5 => "Numpad5",
+        KeyCode::Numpad6 => "Numpad6",
+        KeyCode::Numpad7 => "Numpad7",
+        KeyCode::Numpad8 => "Numpad8",
+        KeyCode::Numpad9 => "Numpad9",
+        KeyCode::NumpadEnter => "NumpadEnter",
+        KeyCode::NumpadAdd => "NumpadAdd",
+        KeyCode::NumpadSubtract => "NumpadSubtract",
+        _ => "",
+    }
+}
+
+/// Maps a `winit` logical [`Key`] to its W3C `KeyboardEvent.key` string slice (zero allocations).
+#[inline]
+pub fn winit_key_str(key: &Key) -> Option<&str> {
+    match key {
+        Key::Character(s) => (!s.is_empty()).then_some(s.as_str()),
+        Key::Named(named) => match named {
+            NamedKey::Enter => Some("Enter"),
+            NamedKey::Escape => Some("Escape"),
+            NamedKey::Space => Some(" "),
+            NamedKey::Tab => Some("Tab"),
+            NamedKey::Backspace => Some("Backspace"),
+            NamedKey::Delete => Some("Delete"),
+            NamedKey::ArrowUp => Some("ArrowUp"),
+            NamedKey::ArrowDown => Some("ArrowDown"),
+            NamedKey::ArrowLeft => Some("ArrowLeft"),
+            NamedKey::ArrowRight => Some("ArrowRight"),
+            NamedKey::Home => Some("Home"),
+            NamedKey::End => Some("End"),
+            NamedKey::PageUp => Some("PageUp"),
+            NamedKey::PageDown => Some("PageDown"),
+            NamedKey::F1 => Some("F1"),
+            NamedKey::F2 => Some("F2"),
+            NamedKey::F3 => Some("F3"),
+            NamedKey::F4 => Some("F4"),
+            NamedKey::F5 => Some("F5"),
+            NamedKey::F6 => Some("F6"),
+            NamedKey::F7 => Some("F7"),
+            NamedKey::F8 => Some("F8"),
+            NamedKey::F9 => Some("F9"),
+            NamedKey::F10 => Some("F10"),
+            NamedKey::F11 => Some("F11"),
+            NamedKey::F12 => Some("F12"),
+            NamedKey::ContextMenu => Some("ContextMenu"),
+            NamedKey::Process => Some("Process"),
+            _ => None,
+        },
+        Key::Dead(_) => Some("Dead"),
+        Key::Unidentified(_) => None,
+    }
+}

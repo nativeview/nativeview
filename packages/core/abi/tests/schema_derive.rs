@@ -90,7 +90,7 @@ fn derive_nve_abi_handles_downstream_struct_union_and_signed_enum() {
 fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     let core = core_abi_descriptor();
     assert_eq!(core.namespace, Some("NveCoreAbi"));
-    assert_eq!(core.consts.len(), 58);
+    assert_eq!(core.consts.len(), 61);
     assert!(core
         .consts
         .iter()
@@ -99,6 +99,18 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
         .consts
         .iter()
         .any(|c| c.name == "NVE_DIRECT_METHOD_SUBMIT_BATCH" && c.value == 0x0001_0000));
+    assert!(core
+        .consts
+        .iter()
+        .any(|c| c.name == "NVE_EVENT_FLAG_FOCUS_VISIBLE"));
+    assert!(core
+        .consts
+        .iter()
+        .any(|c| c.name == "NVE_EVENT_FLAG_IN_TEXT_INPUT"));
+    assert!(core
+        .consts
+        .iter()
+        .any(|c| c.name == "NVE_EVENT_FLAG_TARGET_LOCAL_NORM"));
     assert_eq!(core.aliases.len(), 14);
     assert_eq!(core.aliases[0].name, "NveNodeId");
     assert_eq!(core.aliases[0].rust_name, Some("NodeId"));

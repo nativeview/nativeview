@@ -14,15 +14,46 @@ pub use toc::{DocsToc, DocsTocMobile};
 
 use nve_abi::EdgeInsets;
 use nve_dioxus::prelude::*;
-use nve_ui::{Separator, ThemeProvider};
+use nve_ui::{
+    use_shortcut, ModFlags, NamedShortcutKey, PhysicalKeyCode, Separator, ShortcutProvider,
+    ShortcutSpec, ThemeProvider,
+};
 
 use crate::render::DocsArticle;
 use crate::state::use_docs_state;
 
+#[component]
+fn DocsGlobalShortcuts() -> Element {
+    let mut state = use_docs_state();
+    use_shortcut(
+        ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK).allow_in_text_input(),
+        move || {
+            let currently_open = state.read().search_open;
+            if currently_open {
+                state.write().close_search();
+            } else {
+                state.write().open_search();
+            }
+        },
+    );
+    use_shortcut(
+        ShortcutSpec::named(ModFlags::EMPTY, NamedShortcutKey::Escape).allow_in_text_input(),
+        move || {
+            let mut s = state.write();
+            if s.search_open {
+                s.close_search();
+            } else if s.mobile_drawer_open {
+                s.set_mobile_drawer(false);
+            }
+        },
+    );
+    rsx! {}
+}
+
 /// Full 3-column responsive Fumadocs × Linear shell wrapping the active compiled page.
 #[component]
 pub fn DocsShell() -> Element {
-    let mut state = use_docs_state();
+    let state = use_docs_state();
     let snap = state.read();
     let theme = snap.theme();
     let ui_theme = theme;
@@ -59,46 +90,29 @@ pub fn DocsShell() -> Element {
     rsx! {
         ThemeProvider {
             theme: ui_theme,
-            view {
-                test_id: "docs-root",
-                accessibility_label: "{site_title}",
-                nve_table: crate::render::html_data_attrs(vec![
-                    ("theme".to_owned(), color_scheme_attr.to_owned()),
-                    ("theme-mode".to_owned(), theme_mode_attr.to_owned()),
-                    ("route".to_owned(), active_route.clone()),
-                    ("viewport-mode".to_owned(), viewport_mode.to_owned()),
-                    ("anchor".to_owned(), active_anchor),
-                    ("anchor-seq".to_owned(), anchor_nav_seq),
-                    ("copied-seq".to_owned(), copied_code_seq),
-                    ("search-index-source".to_owned(), search_source.to_owned()),
-                ]),
-                nve_style: TypedStyle::new()
-                    .width_pct(100.0)
-                    .height_pct(100.0)
-                    .flex_col()
-                    .bg(theme.surface.canvas)
-                    .color(theme.text.primary),
-                onkeydown: move |ev: KeyEvent| {
-                    let data = ev.data();
-                    let is_k = data.key.eq_ignore_ascii_case("k");
-                    if is_k && (data.meta || data.ctrl) {
-                        let currently_open = state.read().search_open;
-                        if currently_open {
-                            state.write().close_search();
-                        } else {
-                            state.write().open_search();
-                        }
-                    } else if data.key == "Escape" {
-                        let mut s = state.write();
-                        if s.search_open {
-                            s.close_search();
-                        } else if s.mobile_drawer_open {
-                            s.set_mobile_drawer(false);
-                        }
-                    }
-                },
+            ShortcutProvider {
+                DocsGlobalShortcuts {}
+                view {
+                    test_id: "docs-root",
+                    accessibility_label: "{site_title}",
+                    nve_table: crate::render::html_data_attrs(vec![
+                        ("theme".to_owned(), color_scheme_attr.to_owned()),
+                        ("theme-mode".to_owned(), theme_mode_attr.to_owned()),
+                        ("route".to_owned(), active_route.clone()),
+                        ("viewport-mode".to_owned(), viewport_mode.to_owned()),
+                        ("anchor".to_owned(), active_anchor),
+                        ("anchor-seq".to_owned(), anchor_nav_seq),
+                        ("copied-seq".to_owned(), copied_code_seq),
+                        ("search-index-source".to_owned(), search_source.to_owned()),
+                    ]),
+                    nve_style: TypedStyle::new()
+                        .width_pct(100.0)
+                        .height_pct(100.0)
+                        .flex_col()
+                        .bg(theme.surface.canvas)
+                        .color(theme.text.primary),
 
-                // Sticky top navbar + single hairline separator (zero 4-sided border hacks)
+                    // Sticky top navbar + single hairline separator (zero 4-sided border hacks)
                 DocsNavbar {}
                 Separator { nve_style: Some(TypedStyle::new().flex_shrink(0.0)) }
 
@@ -181,6 +195,7 @@ pub fn DocsShell() -> Element {
 
                 // Global ⌘K search dialog
                 SearchModal {}
+                }
             }
         }
     }

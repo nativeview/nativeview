@@ -606,8 +606,42 @@ void test_event_bits() {
   CHECK(all_ti == (1u << 5u) - 1u);
 }
 
+void test_display_none_and_closed_overlay_are_hidden() {
+  Harness h;
+  CHECK(h.host != nullptr);
+  if (!h.host) return;
+  Nve2Writer& w = h.w;
+  for (uint32_t id = 1u; id <= 3u; ++id) w.create(id);
+  CHECK(w.set(2u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_DISPLAY, NVE_DISPLAY_NONE));
+  CHECK(w.set(3u, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_LAYER, NVE_OVERLAY_LAYER_MODAL));
+  CHECK(w.set(3u, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, 0u));
+  w.set_children(1u, std::vector<uint32_t>{2u, 3u});
+  CHECK(h.submit());
+  {
+    auto g = h.host->runtime().acquire_scene();
+    CHECK(g.has_value());
+    SceneTables t;
+    t.bind(g->reader());
+    const NodeData dn = read_node(g->reader(), t, 2u, TextStyle{});
+    const NodeData ov = read_node(g->reader(), t, 3u, TextStyle{});
+    CHECK(dn.display_none && dn.hidden() && dn.visual.visibility == NVE_VISIBILITY_HIDDEN);
+    CHECK(ov.display_none && ov.hidden() && ov.visual.visibility == NVE_VISIBILITY_HIDDEN);
+  }
+  CHECK(w.set(3u, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, NVE_OVERLAY_FLAGS_OPEN));
+  CHECK(h.submit());
+  {
+    auto g = h.host->runtime().acquire_scene();
+    CHECK(g.has_value());
+    SceneTables t;
+    t.bind(g->reader());
+    const NodeData ov = read_node(g->reader(), t, 3u, TextStyle{});
+    CHECK(!ov.display_none && !ov.hidden() && ov.visual.visibility == NVE_VISIBILITY_INHERIT);
+  }
+}
+
 int main() {
   test_event_bits();
+  test_display_none_and_closed_overlay_are_hidden();
   test_read_node_seals_floats();
   test_text_wrappers_are_containers();
   test_resource_codecs();

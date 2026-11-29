@@ -5,7 +5,7 @@ use nve_abi::table::effect;
 use nve_engine::InteractionTracker;
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
 use nve_tables::tables::{
-    Direction as NveDirection, Layout as NveLayout, TextInput, Transform as TransformTable,
+    Direction as NveDirection, Layout as NveLayout, Overlay, TextInput, Transform as TransformTable,
     Typography, is_display_contents,
 };
 use taffy::tree::ClearState;
@@ -50,6 +50,16 @@ impl TaffyStoreLayout {
                 .chain(td.detached.iter().copied())
                 .any(|id| !store.is_inline(id) && self.display_change_reshapes_boxes(store, id))
         });
+        let overlay_opts_bit = 1u32 << Overlay::OPTIONS.word();
+        let overlay_reshaped = changes.table(Overlay::slot()).is_some_and(|td| {
+            td.nodes
+                .iter()
+                .zip(&td.masks)
+                .filter(|&(_, &m)| m & overlay_opts_bit != 0)
+                .map(|(&id, _)| id)
+                .chain(td.detached.iter().copied())
+                .any(|id| !store.is_inline(id) && self.display_change_reshapes_boxes(store, id))
+        });
         // Non-inline Typography edits require box-tree inheritance propagation; pure inline edits
         // are handled O(1) directly inside `ParagraphStore::sync_changes`.
         let box_typo_changed = changes.table(Typography::slot()).is_some_and(|td| {
@@ -67,7 +77,12 @@ impl TaffyStoreLayout {
                 .children
                 .iter()
                 .any(|&id| !store.is_inline(id) && !store.is_inline_context_root(id));
-        if box_topology_changed || box_typo_changed || layout_reshaped || input_reshaped {
+        if box_topology_changed
+            || box_typo_changed
+            || layout_reshaped
+            || input_reshaped
+            || overlay_reshaped
+        {
             self.inherit_dirty = true;
             self.committed_store_rev = None;
         }

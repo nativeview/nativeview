@@ -78,7 +78,10 @@ PaintFrame PaintFrame::child(float sx, float sy, bool parent_clips, const WinNod
     f.clipped = true;
   }
   const uint8_t vis = node.visual.visibility;
-  f.visible = vis == NVE_VISIBILITY_HIDDEN ? false : vis == NVE_VISIBILITY_VISIBLE ? true : visible;
+  f.visible = node.display_none               ? false
+              : vis == NVE_VISIBILITY_HIDDEN  ? false
+              : vis == NVE_VISIBILITY_VISIBLE ? true
+                                              : visible;
   f.opacity = opacity * node.visual.opacity;
   return f;
 }
@@ -340,9 +343,11 @@ void NveWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& nod
   if (v.synced && v.visual.z_index != node.visual.z_index) tree->resort_.push_back(node.parent);
   // A visibility / opacity change repaints descendants that may overflow this node's bounds.
   if (v.synced && !v.children.empty() &&
-      (v.visual.opacity != node.visual.opacity || v.visual.visibility != node.visual.visibility)) {
+      (v.display_none != node.display_none || v.visual.opacity != node.visual.opacity ||
+       v.visual.visibility != node.visual.visibility)) {
     tree->full_damage_ = true;
   }
+  v.display_none = node.display_none;
   const bool reparented = v.synced && v.parent != node.parent;
   v.parent = node.parent;
   const Rect local = rect_of(node.local);

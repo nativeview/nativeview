@@ -472,6 +472,9 @@ pub fn OverviewSection(handle: AppHandle) -> Element {
                     }
                 }
             }
+
+            // Tier-1 Unmount Focus Recovery & Declarative Shortcut Registry showcase
+            crate::sections::focus_shortcuts_card::FocusAndShortcutsCard { pseudo }
         }
     }
 }

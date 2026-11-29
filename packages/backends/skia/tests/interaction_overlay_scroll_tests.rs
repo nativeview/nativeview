@@ -290,7 +290,8 @@ fn skia_focus_drops_on_overlay_close_and_disable_and_rejects_closed_overlay_focu
     assert_eq!(skia.focused_node(), None);
     assert_eq!(skia.interaction_state(ov_btn), InteractionState::NONE);
 
-    // 2. Open overlay -> focus succeeds; close overlay -> commit MUST drop focus cleanly!
+    // 2. Open overlay -> focus succeeds; close overlay -> commit recovers focus to surviving
+    //    focusable sibling `focus_btn` while clearing `:focus-visible` from closed `ov_btn`!
     {
         let mut tx = store.tx();
         tx.edit::<Overlay>(ov_node).options(OverlayFlags::OPEN);
@@ -307,7 +308,8 @@ fn skia_focus_drops_on_overlay_close_and_disable_and_rejects_closed_overlay_focu
         tx.commit_into(&mut changes);
     }
     skia.commit(&store, &changes).unwrap();
-    assert_eq!(skia.focused_node(), None);
+    assert_eq!(skia.focused_node(), Some(focus_btn));
+    assert!(skia.interaction_state(focus_btn).contains(InteractionState::FOCUS_VISIBLE));
     assert_eq!(skia.interaction_state(ov_btn), InteractionState::NONE);
 
     // 3. Disabling a live focused button MUST drop focus AND repaint away :focus-visible yellow!

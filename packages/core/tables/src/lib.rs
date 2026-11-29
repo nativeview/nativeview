@@ -13,6 +13,8 @@ pub mod keyboard;
 pub mod layout_ext;
 pub mod media;
 pub mod paint;
+pub mod shortcuts;
+pub mod shortcuts_keys;
 pub mod snapshots;
 pub mod style_ext;
 pub mod style_layers;
@@ -28,9 +30,9 @@ pub use style_layers::{
 };
 pub use input_hints::{AutofillHint, InputMode};
 pub use interaction::{
-    resolve_cursor_from_view, resolve_layout_and_style_from_view, resolve_patch_from_view,
-    resolve_style_from_view, visit_state_rules_in_cascade, CursorKind, FocusModality,
-    InteractionState, StateStyleRule,
+    resolve_cursor_from_view, resolve_focus_visible, resolve_layout_and_style_from_view,
+    resolve_patch_from_view, resolve_style_from_view, visit_state_rules_in_cascade, CursorKind,
+    FocusModality, InteractionState, StateStyleRule,
 };
 pub use keyboard::{
     effective_bottom_inset, keyboard_insets_from_visual_viewport, KeyboardInsetFlags,
@@ -49,6 +51,13 @@ pub use nve_store::{RowPatch, RowPatchView};
 pub use paint::{
     lerp_color_premul, normalize_stops, sample_gradient_stops, sample_normalized_stops,
     stops_are_normalized, BackgroundFill, GradientStop, LinearGradient, RadialGradient,
+};
+pub use shortcuts::{
+    KeyTrigger, PackedShortcutRule, ShortcutId, ShortcutInput, ShortcutInputPolicy,
+    ShortcutRegistry, ShortcutScopeId, ShortcutSpec,
+};
+pub use shortcuts_keys::{
+    KeyMatchKind, ModFlags, NamedShortcutKey, PhysicalKeyCode, PlatformKeyStyle, ResolvedMods,
 };
 pub use snapshots::{
     apply_patch_to_layout, apply_patch_to_layout_ext, apply_patch_to_visual,

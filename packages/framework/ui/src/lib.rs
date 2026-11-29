@@ -12,6 +12,7 @@ pub mod form_controller;
 pub mod form_draft;
 pub mod history;
 pub mod positioning;
+pub mod shortcuts;
 #[cfg(feature = "spatial-focus")]
 pub mod spatial_focus {
     //! Re-exports the canonical 2D geometric spatial focus engine from `nve-tv`.
@@ -67,6 +68,13 @@ pub use history::UndoRedoStack;
 pub use positioning::{
     compute_overlay_position, point_in_safe_polygon, Alignment, ComputedPosition, Placement, Point,
     PositionOptions, Rect, Side, Size, Viewport,
+};
+pub use shortcuts::{
+    detect_platform_key_style, use_is_apple_platform, use_platform_key_style, use_shortcut,
+    KeyMatchKind, KeyTrigger, ModFlags, ModalShortcutScope, NamedShortcutKey, PackedShortcutRule,
+    PhysicalKeyCode, PlatformKeyStyle, ShortcutHint, ShortcutId, ShortcutInput,
+    ShortcutInputPolicy, ShortcutProvider, ShortcutRegistry, ShortcutScope, ShortcutScopeId,
+    ShortcutSpec,
 };
 #[cfg(feature = "spatial-focus")]
 pub use spatial_focus::*;
@@ -131,6 +139,11 @@ pub mod prelude {
     pub use crate::positioning::{
         compute_overlay_position, point_in_safe_polygon, Alignment, ComputedPosition, Placement,
         Point, PositionOptions, Rect, Side, Size, Viewport,
+    };
+    pub use crate::shortcuts::{
+        use_is_apple_platform, use_platform_key_style, use_shortcut, KeyTrigger, ModFlags,
+        ModalShortcutScope, NamedShortcutKey, PhysicalKeyCode, PlatformKeyStyle, ShortcutHint,
+        ShortcutInputPolicy, ShortcutProvider, ShortcutScope, ShortcutSpec,
     };
     #[cfg(feature = "spatial-focus")]
     pub use crate::spatial_focus::*;

@@ -12,6 +12,7 @@ pub mod layout;
 pub mod media;
 pub mod overlay;
 pub mod resources;
+pub mod shortcuts;
 pub mod visual;
 
 #[cfg(test)]
@@ -43,8 +44,10 @@ pub use resources::{
     AriaRelations, AriaRelationsView, BackgroundFillRes, BackgroundFillView, BoxShadows,
     BoxShadowsIter, BoxShadowsView, GradientStopsIter, GradientStopsView, GridTracks,
     GridTracksIter, GridTracksView, ImageSrc, ImageSrcView, ResponsiveRules, ResponsiveRulesIter,
-    ResponsiveRulesView, StateRules, StateRulesIter, StateRulesView,
+    ResponsiveRulesView, ShortcutBindings, ShortcutBindingsIter, ShortcutBindingsView, StateRules,
+    StateRulesIter, StateRulesView, MAX_SHORTCUT_BINDINGS,
 };
+pub use shortcuts::{Shortcuts, ShortcutsMut, ShortcutsRef};
 pub use visual::{
     FontStyle, Isolation, OPACITY_OPAQUE_THRESHOLD, Overflow, OverflowWrap, Responsive,
     ResponsiveMut, ResponsiveRef, TextAlign, TextContent, TextContentMut, TextContentRef,
@@ -98,6 +101,7 @@ define_core_tables!(
     Image,
     TextInput,
     Overlay,
+    Shortcuts,
 );
 
 /// Deterministic 64-bit XXH64 schema digest over [`CORE_TABLE_DESCS`].
@@ -116,25 +120,37 @@ pub fn is_hidden_text_input(store: &nve_store::NodeStore, id: nve_store::NodeId)
         .is_some_and(|t| t.input_kind() == InputKind::Hidden)
 }
 
+/// Returns `true` when `id` owns an [`Overlay`] row whose [`OverlayFlags::OPEN`] flag is unset
+/// (matching Web's `.nve:is(dialog:not([open]),[popover]:not(:popover-open)){display:none}`).
+#[inline]
+pub fn is_closed_overlay(store: &nve_store::NodeStore, id: nve_store::NodeId) -> bool {
+    store
+        .try_row::<Overlay>(id)
+        .is_some_and(|ov| !ov.options().contains(OverlayFlags::OPEN))
+}
+
 /// Returns `true` when `id` is excluded from layout, paint, hit-testing, and focus
-/// (`Layout::display == Display::None` or `TextInput::input_kind == InputKind::Hidden`).
+/// (`Layout::display == Display::None`, `TextInput::input_kind == InputKind::Hidden`, or a closed
+/// [`Overlay`] whose `OverlayFlags::OPEN` bit is unset).
 #[inline]
 pub fn is_node_display_none(store: &nve_store::NodeStore, id: nve_store::NodeId) -> bool {
     store
         .try_row::<Layout>(id)
         .is_some_and(|l| l.display() == Display::None)
         || is_hidden_text_input(store, id)
+        || is_closed_overlay(store, id)
 }
 
 /// `display: contents`: `id` generates no box; its children are laid out, painted, and hit-tested
-/// as children of its parent box. A `display: none` node (including a hidden [`TextInput`]) is
-/// never contents: it removes its whole subtree instead.
+/// as children of its parent box. A `display: none` node (including a hidden [`TextInput`] or
+/// closed [`Overlay`]) is never contents: it removes its whole subtree instead.
 #[inline]
 pub fn is_display_contents(store: &nve_store::NodeStore, id: nve_store::NodeId) -> bool {
     store
         .try_row::<Layout>(id)
         .is_some_and(|l| l.display() == Display::Contents)
         && !is_hidden_text_input(store, id)
+        && !is_closed_overlay(store, id)
 }
 
 /// Whether `id` generates a box: every node except non-root `display: contents` nodes (the

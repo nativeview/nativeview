@@ -6,6 +6,7 @@
 //! export, `SkiaBackend` adds painting, text focus, and motion, and `nve-runtime` adds the
 //! zero-copy `NveSceneView` publisher (the only one) and C ABI.
 
+mod focus_recovery;
 mod hit_test;
 mod hit_test_helpers;
 mod interaction;
@@ -76,6 +77,8 @@ pub struct LaidOutScene<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) stacking_cache_key: Cell<(u64, u64, u64, u64)>,
     pub(crate) stacking_cache_has_tf_override: Cell<bool>,
     pub(crate) last_layout_ran: bool,
+    pub(crate) focus_dfs_scratch: Vec<NodeId>,
+    pub(crate) last_focus_transition: Option<(Option<NodeId>, Option<NodeId>, bool)>,
 }
 
 impl Default for LaidOutScene<TaffyStoreLayout> {
@@ -105,6 +108,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             stacking_cache_key: Cell::new((0, 0, 0, 0)),
             stacking_cache_has_tf_override: Cell::new(false),
             last_layout_ran: false,
+            focus_dfs_scratch: Vec::new(),
+            last_focus_transition: None,
         }
     }
 
@@ -161,6 +166,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             stacking_cache_key: self.stacking_cache_key,
             stacking_cache_has_tf_override: self.stacking_cache_has_tf_override,
             last_layout_ran: self.last_layout_ran,
+            focus_dfs_scratch: self.focus_dfs_scratch,
+            last_focus_transition: self.last_focus_transition,
         }
     }
 
@@ -253,7 +260,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     pub fn commit(&mut self, store: &NodeStore, changes: &ChangeSet) -> bool {
         let ran = self.commit_without_overlays(store, changes);
         self.reconcile_overlays_if_needed(store, changes, ran);
-        ran
+        let (_, focus_layout_ran) = self.reconcile_focus_after_commit(store);
+        ran || focus_layout_ran
     }
 
     /// Runs the engine's self-gated layout pass for the store root at the current viewport.
@@ -296,6 +304,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.stacking_cache_key.set((0, 0, 0, 0));
         self.stacking_cache_has_tf_override.set(false);
         self.last_layout_ran = false;
+        self.focus_dfs_scratch.clear();
+        self.last_focus_transition = None;
     }
 
     /// Current length and high-water capacity of the reusable stacking-plan item buffer.

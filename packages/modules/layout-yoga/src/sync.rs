@@ -63,7 +63,8 @@ impl YogaLayoutEngine {
         let Some(entry) = self.nodes.get_mut(&id) else {
             return;
         };
-        let hidden_input = nve_tables::tables::is_hidden_text_input(store, id);
+        let hidden_node = nve_tables::tables::is_hidden_text_input(store, id)
+            || nve_tables::tables::is_closed_overlay(store, id);
         let layout = store.try_row::<Layout>(id);
         let visual = store.try_row::<Visual>(id);
         let mut props = if let Some(ref l) = layout {
@@ -80,7 +81,7 @@ impl YogaLayoutEngine {
             props.flex_shrink = 0.0;
         }
         let mut ext = NveYogaLayoutExt::from_store(layout.as_ref(), visual.as_ref());
-        if hidden_input {
+        if hidden_node {
             ext.display = 1;
         }
         // SAFETY: `entry.yg_node` is a valid Yoga node owned by `self.nodes`.

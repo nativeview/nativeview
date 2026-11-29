@@ -60,6 +60,10 @@ pub struct PointerEventData {
     pub ctrl: bool,
     pub alt: bool,
     pub meta: bool,
+    /// Optional target-local normalized horizontal coordinate in `[0.0, 1.0]` when supplied by host.
+    pub norm_x: Option<f32>,
+    /// Optional target-local normalized vertical coordinate in `[0.0, 1.0]` when supplied by host.
+    pub norm_y: Option<f32>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -76,15 +80,22 @@ pub struct ScrollEventData {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct FocusEventData;
+pub struct FocusEventData {
+    pub focus_visible: bool,
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct KeyEventData {
     pub key: String,
+    pub code: String,
+    pub key_code: u32,
     pub meta: bool,
     pub ctrl: bool,
     pub shift: bool,
     pub alt: bool,
+    pub repeat: bool,
+    pub is_composing: bool,
+    pub in_text_input: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

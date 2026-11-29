@@ -7,7 +7,7 @@ pub use nve_backend_skia::{
     clamp_grapheme_boundary, next_grapheme_boundary, normalize_line_endings, paragraph_bounds_at,
     prev_grapheme_boundary, word_bounds_at,
 };
-use winit::keyboard::{Key, ModifiersState, NamedKey};
+use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 use winit::window::CursorIcon;
 
 /// Translates an NVE [`CursorKind`] into the corresponding native desktop `winit::window::CursorIcon`.
@@ -191,12 +191,13 @@ pub enum FocusedKeyAction {
     Paste,
     Submit,
     Escape,
-    ForwardKeydown(&'static str),
+    ForwardKeydown,
     None,
 }
 
 pub fn classify_focused_key(
     key: &Key,
+    physical: PhysicalKey,
     text: Option<&str>,
     mods: ModifiersState,
 ) -> FocusedKeyAction {
@@ -237,42 +238,39 @@ pub fn classify_focused_key(
         }
         Key::Named(NamedKey::Enter) => {
             if primary {
-                FocusedKeyAction::ForwardKeydown("Enter")
+                FocusedKeyAction::ForwardKeydown
             } else {
                 FocusedKeyAction::Submit
             }
         }
         Key::Named(NamedKey::Escape) => FocusedKeyAction::Escape,
-        Key::Named(NamedKey::Tab) => FocusedKeyAction::ForwardKeydown("Tab"),
-        Key::Named(NamedKey::ArrowUp) => FocusedKeyAction::ForwardKeydown("ArrowUp"),
-        Key::Named(NamedKey::ArrowDown) => FocusedKeyAction::ForwardKeydown("ArrowDown"),
+        Key::Named(NamedKey::Tab)
+        | Key::Named(NamedKey::ArrowUp)
+        | Key::Named(NamedKey::ArrowDown) => FocusedKeyAction::ForwardKeydown,
         Key::Named(NamedKey::Space) => {
-            if primary {
-                FocusedKeyAction::None
+            if primary || alt {
+                FocusedKeyAction::ForwardKeydown
             } else {
                 FocusedKeyAction::Insert(" ".to_string())
             }
         }
         Key::Character(ch) => {
             if primary && !alt && !shift {
-                if ch.eq_ignore_ascii_case("a") {
+                if ch.eq_ignore_ascii_case("a") || physical == PhysicalKey::Code(KeyCode::KeyA) {
                     return FocusedKeyAction::SelectAll;
                 }
-                if ch.eq_ignore_ascii_case("c") {
+                if ch.eq_ignore_ascii_case("c") || physical == PhysicalKey::Code(KeyCode::KeyC) {
                     return FocusedKeyAction::Copy;
                 }
-                if ch.eq_ignore_ascii_case("x") {
+                if ch.eq_ignore_ascii_case("x") || physical == PhysicalKey::Code(KeyCode::KeyX) {
                     return FocusedKeyAction::Cut;
                 }
-                if ch.eq_ignore_ascii_case("v") {
+                if ch.eq_ignore_ascii_case("v") || physical == PhysicalKey::Code(KeyCode::KeyV) {
                     return FocusedKeyAction::Paste;
                 }
             }
-            if primary && ch.eq_ignore_ascii_case("k") {
-                return FocusedKeyAction::ForwardKeydown("k");
-            }
-            if primary {
-                return FocusedKeyAction::None;
+            if primary || alt {
+                return FocusedKeyAction::ForwardKeydown;
             }
             if let Some(t) = text.filter(|s| is_printable_text(s)) {
                 FocusedKeyAction::Insert(t.to_owned())
@@ -283,25 +281,13 @@ pub fn classify_focused_key(
             }
         }
         _ => {
-            if !primary
-                && let Some(t) = text.filter(|s| is_printable_text(s))
-            {
+            if primary || alt {
+                return FocusedKeyAction::ForwardKeydown;
+            }
+            if let Some(t) = text.filter(|s| is_printable_text(s)) {
                 return FocusedKeyAction::Insert(t.to_owned());
             }
-            FocusedKeyAction::None
+            FocusedKeyAction::ForwardKeydown
         }
-    }
-}
-
-pub fn classify_unfocused_keydown(key: &Key, mods: ModifiersState) -> Option<&'static str> {
-    let primary = mods.super_key() || mods.control_key();
-    match key {
-        Key::Named(NamedKey::ArrowUp) => Some("ArrowUp"),
-        Key::Named(NamedKey::ArrowDown) => Some("ArrowDown"),
-        Key::Named(NamedKey::Enter) => Some("Enter"),
-        Key::Named(NamedKey::Escape) => Some("Escape"),
-        Key::Named(NamedKey::Tab) => Some("Tab"),
-        Key::Character(s) if s.eq_ignore_ascii_case("k") && primary => Some("k"),
-        _ => None,
     }
 }

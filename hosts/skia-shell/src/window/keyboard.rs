@@ -2,99 +2,22 @@
 //! editing, BiDi visual caret movement, `Shift+Arrow`/`Shift+Home`/`Shift+End` selection,
 //! and clipboard (`Ctrl/Cmd+C/X/V`) handling for [`DesktopSession`].
 
-use nve_abi::{
-    EventBatchBuf, EventFlags, InteractionEvent, NodeId, TextInputEvent, TimestampUs, ROOT_NODE_ID,
-};
+use nve_abi::{EventBatchBuf, EventFlags, NodeId, TextInputEvent, TimestampUs, ROOT_NODE_ID};
 use nve_backend_skia::FocusModality;
-use nve_layout::is_overlay_closed;
-use nve_store::NodeStore;
-use nve_tables::tables::{is_node_display_none, Interaction};
-use winit::keyboard::{Key, ModifiersState, NamedKey};
+#[cfg(test)]
+use winit::keyboard::NativeKeyCode;
+use winit::keyboard::{Key, ModifiersState, NamedKey, PhysicalKey};
 
-use super::input::is_focusable;
+use super::key_code::{
+    collect_tab_order, find_keydown_target_from, has_keydown_listener, winit_key_str,
+    winit_physical_key_code,
+};
 use super::session::{now_us, DesktopSession, ShellSkiaBackend};
 use super::text_edit::{
-    classify_focused_key, classify_unfocused_keydown, delete_backward, delete_forward,
-    insert_text_at, sanitize_pasted_multiline, sanitize_pasted_single_line, FocusedKeyAction,
+    classify_focused_key, delete_backward, delete_forward, insert_text_at,
+    sanitize_pasted_multiline, sanitize_pasted_single_line, FocusedKeyAction,
 };
 use super::{DesktopApp, DesktopHostError};
-
-fn has_keydown_listener(store: &NodeStore, id: NodeId) -> bool {
-    store.try_row::<Interaction>(id).is_some_and(|i| {
-        let l = i.listeners();
-        l.contains(InteractionEvent::KeyDown) || l.contains(InteractionEvent::KeyUp)
-    })
-}
-
-fn find_keydown_target_from(store: &NodeStore, start: NodeId) -> NodeId {
-    let mut cur = start;
-    for _ in 0..256 {
-        if store.is_live(cur) && has_keydown_listener(store, cur) {
-            return cur;
-        }
-        let Some(parent) = store.parent(cur) else {
-            break;
-        };
-        if parent == cur {
-            break;
-        }
-        cur = parent;
-    }
-    find_keydown_target(store)
-}
-
-fn find_keydown_target(store: &NodeStore) -> NodeId {
-    let mut stack = vec![NodeId::ROOT];
-    while let Some(id) = stack.pop() {
-        if !store.is_live(id) {
-            continue;
-        }
-        if has_keydown_listener(store, id) {
-            return id;
-        }
-        for &cid in store.children(id).iter().rev() {
-            stack.push(cid);
-        }
-    }
-    ROOT_NODE_ID
-}
-
-fn has_any_keydown_listener(store: &NodeStore) -> bool {
-    store.live_nodes().any(|id| has_keydown_listener(store, id))
-}
-
-fn collect_tab_order(store: &NodeStore, root: NodeId) -> Vec<NodeId> {
-    let mut positive: Vec<(i16, usize, NodeId)> = Vec::new();
-    let mut natural: Vec<NodeId> = Vec::new();
-    let mut stack = vec![root];
-    let mut seq = 0usize;
-    while let Some(id) = stack.pop() {
-        if !store.is_live(id) || is_node_display_none(store, id) || is_overlay_closed(store, id) {
-            continue;
-        }
-        if is_focusable(store, id) {
-            let ti = store
-                .try_row::<Interaction>(id)
-                .and_then(|i| i.tab_index());
-            match ti {
-                Some(n) if n < 0 => {}
-                Some(n) if n > 0 => {
-                    positive.push((n, seq, id));
-                    seq += 1;
-                }
-                _ => natural.push(id),
-            }
-        }
-        for &cid in store.children(id).iter().rev() {
-            stack.push(cid);
-        }
-    }
-    positive.sort_by_key(|&(ti, order, _)| (ti, order));
-    let mut ordered = Vec::with_capacity(positive.len() + natural.len());
-    ordered.extend(positive.into_iter().map(|(_, _, id)| id));
-    ordered.extend(natural);
-    ordered
-}
 
 fn move_caret_visual(backend: &ShellSkiaBackend, text: &str, caret: usize, delta: i32) -> usize {
     let shaped = backend.text_engine().shape_single_line(
@@ -154,7 +77,58 @@ impl<A: DesktopApp> DesktopSession<A> {
         Ok(handled)
     }
 
+    /// Dispatches a direct typed `InteractionEvent::KeyDown` event targeting the focused node (or
+    /// `NodeId::ROOT` when unfocused, letting `DioxusSurface` bubble or fall back to `Shortcuts`).
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn handle_keydown_ex(
+        &mut self,
+        key: &str,
+        code: &str,
+        meta: bool,
+        ctrl: bool,
+        shift: bool,
+        alt: bool,
+        repeat: bool,
+        composing: bool,
+        in_text_input: bool,
+    ) -> Result<bool, DesktopHostError> {
+        if key.is_empty() && code.is_empty() {
+            return Ok(false);
+        }
+        let node_id = match self.replica.backend().focused_node() {
+            Some(focused) if self.replica.store().is_live(focused) => {
+                find_keydown_target_from(self.replica.store(), focused)
+            }
+            _ => ROOT_NODE_ID,
+        };
+        let mut flags = EventFlags::from_modifiers(meta, ctrl, shift, alt, repeat);
+        if composing {
+            flags |= EventFlags::COMPOSING;
+        }
+        if in_text_input {
+            flags |= EventFlags::IN_TEXT_INPUT;
+        }
+        let mut batch = std::mem::take(&mut self.event_batch_scratch);
+        batch.clear();
+        batch.push_key_down(
+            self.surface_id,
+            node_id,
+            TimestampUs(now_us()),
+            key,
+            code,
+            flags,
+            0,
+        );
+        let handled = self.app.dispatch_events(batch.as_validated());
+        self.event_batch_scratch = batch;
+        if handled {
+            self.render_and_rasterize()?;
+        }
+        Ok(handled)
+    }
+
     /// Dispatches a direct typed `InteractionEvent::KeyDown` event.
+    #[cfg(test)]
     pub fn handle_keydown(
         &mut self,
         key: &str,
@@ -163,28 +137,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         shift: bool,
         alt: bool,
     ) -> Result<bool, DesktopHostError> {
-        if key.is_empty() {
-            return Ok(false);
-        }
-        let node_id = match self.replica.backend().focused_node() {
-            Some(focused) => find_keydown_target_from(self.replica.store(), focused),
-            None => find_keydown_target(self.replica.store()),
-        };
-        let mut batch = EventBatchBuf::with_capacity(1, 0);
-        batch.push_key_down(
-            self.surface_id,
-            node_id,
-            TimestampUs(now_us()),
-            key,
-            "",
-            EventFlags::from_modifiers(meta, ctrl, shift, alt, false),
-            0,
-        );
-        let handled = self.app.dispatch_events(batch.as_validated());
-        if handled {
-            self.render_and_rasterize()?;
-        }
-        Ok(handled)
+        self.handle_keydown_ex(key, "", meta, ctrl, shift, alt, false, false, false)
     }
 
     fn handle_tab_focus(&mut self, reverse: bool) -> Result<bool, DesktopHostError> {
@@ -224,10 +177,8 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.handle_keyboard_input_with_repeat(key, text, modifiers, false)
     }
 
-    /// Handles a `winit` keyboard press: inspector shortcuts (ignoring key repeat and IME
-    /// preedit), `Tab`/`Shift+Tab` keyboard-modality focus traversal, focused `TextInput` UAX #29
-    /// editing, BiDi visual caret movement, `Shift+Arrow`/`Shift+Home`/`Shift+End` selection,
-    /// clipboard (`Ctrl/Cmd+C/X/V`), `Cmd/Ctrl+A`, `Enter` -> `"submit"`, and `Escape`.
+    /// Handles a `winit` keyboard press without an explicit physical key code.
+    #[cfg(test)]
     pub fn handle_keyboard_input_with_repeat(
         &mut self,
         key: &Key,
@@ -235,18 +186,43 @@ impl<A: DesktopApp> DesktopSession<A> {
         modifiers: ModifiersState,
         is_repeat: bool,
     ) -> Result<bool, DesktopHostError> {
+        self.handle_keyboard_input_ex(
+            key,
+            PhysicalKey::Unidentified(NativeKeyCode::Unidentified),
+            text,
+            modifiers,
+            is_repeat,
+        )
+    }
+
+    /// Handles a `winit` keyboard press with full logical + physical W3C key forwarding,
+    /// `Tab`/`Shift+Tab` keyboard-modality focus traversal, focused `TextInput` UAX #29 editing,
+    /// clipboard (`Ctrl/Cmd+C/X/V`), `Cmd/Ctrl+A`, `Enter` -> `"submit"`, and non-blurring `Escape`.
+    pub fn handle_keyboard_input_ex(
+        &mut self,
+        key: &Key,
+        physical: PhysicalKey,
+        text: Option<&str>,
+        modifiers: ModifiersState,
+        is_repeat: bool,
+    ) -> Result<bool, DesktopHostError> {
         self.reset_multi_click();
+        self.replica
+            .backend_mut()
+            .record_input_modality(FocusModality::Keyboard);
         let meta = modifiers.super_key();
         let ctrl = modifiers.control_key();
         let shift = modifiers.shift_key();
         let alt = modifiers.alt_key();
+        let code = winit_physical_key_code(physical);
         let ime_composing = self.replica.backend().focus_state().ime_preedit.is_some();
 
         let is_inspector_toggle = (matches!(key, Key::Named(NamedKey::F12)) && !meta && !ctrl && !alt)
             || ((meta || ctrl)
                 && shift
                 && !alt
-                && matches!(key, Key::Character(s) if s.eq_ignore_ascii_case("i")));
+                && (matches!(key, Key::Character(s) if s.eq_ignore_ascii_case("i"))
+                    || code == "KeyI"));
         if is_inspector_toggle {
             if is_repeat || ime_composing {
                 return Ok(false);
@@ -282,8 +258,30 @@ impl<A: DesktopApp> DesktopSession<A> {
                     .is_text_input(self.replica.store(), id)
             })
         else {
-            return if let Some(mapped) = classify_unfocused_keydown(key, modifiers) {
-                self.handle_keydown(mapped, meta, ctrl, shift, alt)
+            return if let Some(key_str) = winit_key_str(key) {
+                self.handle_keydown_ex(
+                    key_str,
+                    code,
+                    meta,
+                    ctrl,
+                    shift,
+                    alt,
+                    is_repeat,
+                    ime_composing,
+                    false,
+                )
+            } else if !code.is_empty() {
+                self.handle_keydown_ex(
+                    "",
+                    code,
+                    meta,
+                    ctrl,
+                    shift,
+                    alt,
+                    is_repeat,
+                    ime_composing,
+                    false,
+                )
             } else {
                 Ok(false)
             };
@@ -302,7 +300,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             .and_then(|(s, e)| current.get(s..e))
             .map(str::to_owned);
 
-        match classify_focused_key(key, text, modifiers) {
+        match classify_focused_key(key, physical, text, modifiers) {
             FocusedKeyAction::Insert(inserted) => {
                 let comp_end = self
                     .replica
@@ -555,7 +553,17 @@ impl<A: DesktopApp> DesktopSession<A> {
                     self.render_and_rasterize()?;
                     Ok(true)
                 } else {
-                    self.handle_keydown("Enter", meta, ctrl, shift, alt)
+                    self.handle_keydown_ex(
+                        "Enter",
+                        if code.is_empty() { "Enter" } else { code },
+                        meta,
+                        ctrl,
+                        shift,
+                        alt,
+                        is_repeat,
+                        false,
+                        true,
+                    )
                 }
             }
             FocusedKeyAction::Escape => {
@@ -575,33 +583,31 @@ impl<A: DesktopApp> DesktopSession<A> {
                     self.dispatch_and_redraw(&events)?;
                     return Ok(true);
                 }
-                let has_custom = has_any_keydown_listener(self.replica.store());
-                let custom_target = find_keydown_target_from(self.replica.store(), focused_id);
-                {
-                    let (store, backend) = self.replica.store_and_backend_mut();
-                    backend.set_focused_node(store, None);
-                }
-                self.dragging_text_node = None;
-
-                let ts = TimestampUs(now_us());
-                let mut events = EventBatchBuf::with_capacity(2, 0);
-                events.push_blur(self.surface_id, focused_id, ts);
-                if has_custom {
-                    events.push_key_down(
-                        self.surface_id,
-                        custom_target,
-                        ts,
-                        "Escape",
-                        "",
-                        EventFlags::from_modifiers(meta, ctrl, shift, alt, false),
-                        0,
-                    );
-                }
-                self.dispatch_and_redraw(&events)?;
-                Ok(true)
+                self.handle_keydown_ex(
+                    "Escape",
+                    if code.is_empty() { "Escape" } else { code },
+                    meta,
+                    ctrl,
+                    shift,
+                    alt,
+                    is_repeat,
+                    false,
+                    true,
+                )
             }
-            FocusedKeyAction::ForwardKeydown(mapped) => {
-                self.handle_keydown(mapped, meta, ctrl, shift, alt)
+            FocusedKeyAction::ForwardKeydown => {
+                let key_str = winit_key_str(key).unwrap_or("");
+                self.handle_keydown_ex(
+                    key_str,
+                    code,
+                    meta,
+                    ctrl,
+                    shift,
+                    alt,
+                    is_repeat,
+                    ime_composing,
+                    true,
+                )
             }
             FocusedKeyAction::None => Ok(false),
         }

@@ -133,11 +133,36 @@ impl CursorKind {
 
 /// Input modality that produced the current focus, driving `:focus` vs `:focus-visible`.
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, nve_abi::ReprEnum)]
 pub enum FocusModality {
     #[default]
     Pointer = 0,
     Keyboard = 1,
+    /// Focus moved programmatically (e.g. `autofocus`, unmount focus recovery, modal focus return).
+    Programmatic = 2,
+}
+
+/// Resolves W3C `:focus-visible` modality deterministically across all platforms:
+///
+/// - Editable text inputs (`is_text_entry == true`) ALWAYS display `:focus-visible`, even on pointer click.
+/// - Keyboard-driven focus ALWAYS displays `:focus-visible`.
+/// - Pointer-driven focus on non-text controls suppresses `:focus-visible`.
+/// - Programmatic focus (unmount recovery, modal close return, `autofocus`) inherits `last_input`,
+///   showing `:focus-visible` when the user was last navigating by keyboard.
+#[inline]
+pub const fn resolve_focus_visible(
+    requested: FocusModality,
+    last_input: FocusModality,
+    is_text_entry: bool,
+) -> bool {
+    if is_text_entry {
+        return true;
+    }
+    match requested {
+        FocusModality::Keyboard => true,
+        FocusModality::Pointer => false,
+        FocusModality::Programmatic => matches!(last_input, FocusModality::Keyboard),
+    }
 }
 
 /// One conditional interactive pseudo-state style rule pairing an [`InteractionState`] bitmask

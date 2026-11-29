@@ -6,8 +6,8 @@ use nve_abi::table::TableKey;
 use nve_abi::{
     DragDropEvent, EventEnum, EventId, InteractionEvent, LayoutEvent, ScrollEvent, TextInputEvent,
 };
-use nve_tables::tables::{DragDrop, Interaction, Layout, Scroll, TextInput};
-use nve_store::{HasEvents, NodeId};
+use nve_tables::tables::{DragDrop, Interaction, Layout, Scroll, Shortcuts, TextInput};
+use nve_store::{HasEvents, NodeId, NveTable, TableStorage};
 
 use super::{NveMutationWriter, StoreMutationTx};
 
@@ -62,6 +62,26 @@ impl NveMutationWriter {
                 break;
             }
             cur = self.store.parent(nid).filter(|&p| p != nid);
+        }
+        None
+    }
+
+    /// Resolves the live node owning the sparse [`Shortcuts`] table that listens to
+    /// [`InteractionEvent::KeyDown`] (zero allocations; O(active ShortcutProviders)).
+    pub fn resolve_shortcuts_listener(&self) -> Option<ElementId> {
+        let TableStorage {
+            owners, row_count, ..
+        } = self.store.table_storage(Shortcuts::slot())?;
+        let slot = Interaction::slot();
+        let bit = InteractionEvent::KeyDown.bit();
+        for &nid in owners.iter().take(row_count) {
+            if !nid.is_null()
+                && self.store.is_live(nid)
+                && (self.store.node_events_mask(slot, nid) & bit) != 0
+                && let Some(el_id) = self.element_id_of(nid)
+            {
+                return Some(el_id);
+            }
         }
         None
     }

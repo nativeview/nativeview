@@ -2,10 +2,25 @@
 
 use nve_abi::{ColorRgba, Dimension};
 use nve_dioxus::prelude::*;
-use nve_ui::{accent_indicator, with_input_states, with_pressable_states, Dialog, Separator};
+use nve_ui::{
+    accent_indicator, use_shortcut, with_input_states, with_pressable_states, Dialog, ModFlags,
+    PhysicalKeyCode, Separator, ShortcutSpec,
+};
 
 use crate::search_helpers::search_match_segments;
 use crate::state::{navigate_to_target, use_docs_state};
+
+#[component]
+fn SearchModalShortcuts() -> Element {
+    let mut state = use_docs_state();
+    use_shortcut(
+        ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK).allow_in_text_input(),
+        move || {
+            state.write().close_search();
+        },
+    );
+    rsx! {}
+}
 
 const MAX_SEARCH_HITS: usize = 10;
 
@@ -158,6 +173,8 @@ pub fn SearchModal() -> Element {
             on_close: move |_| {
                 state.write().close_search();
             },
+
+            SearchModalShortcuts {}
 
             view {
                 test_id: "docs-search-body",

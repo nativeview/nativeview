@@ -3,7 +3,11 @@
 //! accent themes, layout engines, and time-travel snapshots.
 
 use nve_dioxus::prelude::*;
-use nve_ui::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Dialog, Input, Separator};
+use nve_ui::{
+    Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Dialog, Input, ModFlags,
+    NamedShortcutKey, PhysicalKeyCode, PlatformKeyStyle, Separator, ShortcutSpec,
+    use_platform_key_style, use_shortcut,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::state::{AccentTheme, ActiveView, LayoutEngineMode, WorkspaceState};
@@ -22,22 +26,6 @@ pub struct CommandPaletteState {
     pub open: bool,
     pub query: String,
     pub selected: usize,
-}
-
-/// Keyboard event descriptor for command palette and workspace shortcuts.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KeyDownEvent {
-    pub key: String,
-    pub meta: bool,
-    pub ctrl: bool,
-    pub shift: bool,
-    pub alt: bool,
-}
-
-impl KeyDownEvent {
-    pub fn has_primary_modifier(&self) -> bool {
-        self.meta || self.ctrl
-    }
 }
 
 /// Executable action represented by one Command Palette row.
@@ -293,36 +281,41 @@ pub fn execute_palette_action(state: &mut WorkspaceState, action: CommandPalette
     }
 }
 
-/// Handles a `keydown` event for the `Cmd+K` palette and keyboard shortcuts.
-///
-/// Returns `true` when the key mutated state and requires a re-render.
-pub fn dispatch_keydown(state: &mut WorkspaceState, key: &str, meta_or_ctrl: bool) -> bool {
-    if meta_or_ctrl && key.eq_ignore_ascii_case("k") {
-        state.toggle_palette();
-        return true;
-    }
-
-    if !state.palette.open {
-        return false;
-    }
-
-    match key {
-        "Escape" | "Esc" => {
-            state.close_palette();
-            true
-        }
-        "ArrowDown" | "Down" => {
-            state.move_palette_selection(1);
-            true
-        }
-        "ArrowUp" | "Up" => {
-            state.move_palette_selection(-1);
-            true
-        }
-        "Enter" => state.execute_palette_selected(),
-        _ => false,
-    }
+#[component]
+fn PaletteShortcuts() -> Element {
+    let store = use_studio();
+    let platform = use_platform_key_style();
+    use_shortcut(
+        ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK).allow_in_text_input(),
+        move || store.update(|st| st.close_palette()),
+    );
+    let alt_mod = match platform {
+        PlatformKeyStyle::Apple => ModFlags::CTRL,
+        PlatformKeyStyle::Standard => ModFlags::META,
+    };
+    use_shortcut(
+        ShortcutSpec::physical(alt_mod, PhysicalKeyCode::KeyK),
+        move || store.update(|st| st.close_palette()),
+    );
+    use_shortcut(
+        ShortcutSpec::named(ModFlags::EMPTY, NamedShortcutKey::ArrowDown).allow_in_text_input(),
+        move || store.update(|st| st.move_palette_selection(1)),
+    );
+    use_shortcut(
+        ShortcutSpec::named(ModFlags::EMPTY, NamedShortcutKey::ArrowUp).allow_in_text_input(),
+        move || store.update(|st| st.move_palette_selection(-1)),
+    );
+    use_shortcut(
+        ShortcutSpec::named(ModFlags::EMPTY, NamedShortcutKey::Enter).allow_in_text_input(),
+        move || {
+            store.update(|st| {
+                let _ = st.execute_palette_selected();
+            });
+        },
+    );
+    rsx! {}
 }
+
 /// The `Cmd+K` overlay; subscribes to the `palette` domain only.
 #[component]
 pub(crate) fn CommandPalette() -> Element {
@@ -364,6 +357,8 @@ pub(crate) fn CommandPalette() -> Element {
             close_on_backdrop: true,
             nve_style: Some(dialog_style),
             on_close: move |_| store.update(|st| st.close_palette()),
+
+            PaletteShortcuts {}
 
             view {
                 nve_style: row_between(),

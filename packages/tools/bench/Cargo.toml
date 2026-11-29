@@ -55,5 +55,9 @@ harness = false
 name = "paragraphs"
 harness = false
 
+[[bench]]
+name = "shortcuts_and_focus"
+harness = false
+
 [lints]
 workspace = true

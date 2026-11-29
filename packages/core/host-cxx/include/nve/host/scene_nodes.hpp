@@ -240,10 +240,13 @@ struct NodeData : NodeGeometry {
   AccessibilityData a11y;
   DebugIdData debug_id;
   std::string_view href;
+  /// True when `nve.layout.display == Display::None` or the node is a closed `nve.overlay`
+  /// (`!OverlayFlags::OPEN`), matching Web (`display: none`) and Skia/Taffy layout exclusion.
+  bool display_none = false;
 
   [[nodiscard]] bool is_root() const noexcept { return index == kRootIndex; }
   [[nodiscard]] bool hidden() const noexcept {
-    return visual.visibility == NVE_VISIBILITY_HIDDEN || visual.opacity <= 0.001f;
+    return display_none || visual.visibility == NVE_VISIBILITY_HIDDEN || visual.opacity <= 0.001f;
   }
   [[nodiscard]] bool wants(NveInteractionEvent ev) const noexcept {
     return !interaction.disabled && (interaction.events & event_set_bit(ev)) != 0u;
@@ -294,7 +297,7 @@ struct NodeData : NodeGeometry {
 /// Every core table a retained-view host renders, bound to one scene.
 struct SceneTables {
   BoundTable layout, visual, typography, text, image, text_input, scroll, accessibility, interaction, drag_drop, link,
-      debug_id;
+      debug_id, overlay;
 
   void bind(const SceneReader& scene) {
     layout.bind(scene, NVE_TABLE_LAYOUT_DESC);
@@ -309,6 +312,7 @@ struct SceneTables {
     drag_drop.bind(scene, NVE_TABLE_DRAG_DROP_DESC);
     link.bind(scene, NVE_TABLE_LINK_DESC);
     debug_id.bind(scene, NVE_TABLE_DEBUG_ID_DESC);
+    overlay.bind(scene, NVE_TABLE_OVERLAY_DESC);
   }
 
   [[nodiscard]] NodeKind kind_of(uint8_t primary_slot) const noexcept {
@@ -451,6 +455,9 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
   n.text = n.paragraph ? str_view(n.paragraph->text) : t.text.at(index).str(NVE_TABLE_TEXT_TEXT, scene);
   n.text_style = text_style;
 
+  n.display_none =
+      t.layout.at(index).bits(NVE_TABLE_LAYOUT_DISPLAY) == NVE_DISPLAY_NONE ||
+      (t.overlay.has(index) && (t.overlay.at(index).bits(NVE_TABLE_OVERLAY_OPTIONS) & NVE_OVERLAY_FLAGS_OPEN) == 0u);
   const RowRef v = t.visual.at(index);
   n.visual = VisualStyle{v.bits(NVE_TABLE_VISUAL_BACKGROUND),
                          v.bits(NVE_TABLE_VISUAL_BORDER_COLOR),
@@ -460,7 +467,8 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                          v.i32(NVE_TABLE_VISUAL_Z_INDEX),
                          static_cast<uint8_t>(v.bits(NVE_TABLE_VISUAL_OVERFLOW_X)),
                          static_cast<uint8_t>(v.bits(NVE_TABLE_VISUAL_OVERFLOW_Y)),
-                         static_cast<uint8_t>(v.bits(NVE_TABLE_VISUAL_VISIBILITY)),
+                         n.display_none ? static_cast<uint8_t>(NVE_VISIBILITY_HIDDEN)
+                                        : static_cast<uint8_t>(v.bits(NVE_TABLE_VISUAL_VISIBILITY)),
                          v.bits(NVE_TABLE_VISUAL_BOX_SHADOWS),
                          v.bits(NVE_TABLE_VISUAL_BACKGROUND_FILL)};
 

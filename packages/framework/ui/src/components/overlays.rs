@@ -22,6 +22,7 @@ use crate::focus::{
 use crate::positioning::{
     compute_overlay_position, ComputedPosition, PositionOptions, Rect, Size, Viewport,
 };
+use crate::shortcuts::ModalShortcutScope;
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::{use_theme, Layer};
 
@@ -301,7 +302,13 @@ pub fn Dialog(
     let cleanup_key = Rc::clone(&cleanup);
 
     let dialog_el = rsx! {
-        view {
+        ModalShortcutScope {
+            open,
+            close_on_escape,
+            on_escape: move |()| {
+                let _ = dismiss();
+            },
+            view {
             id: "{dialog_id}",
             test_id: "{base_id}",
             nve_table: dialog_table,
@@ -376,6 +383,7 @@ pub fn Dialog(
                     }
                 }
             }
+        }
         }
     };
 

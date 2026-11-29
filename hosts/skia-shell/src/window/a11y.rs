@@ -306,7 +306,13 @@ impl<A: DesktopApp> DesktopSession<A> {
                 if is_disabled {
                     return Ok(false);
                 }
-                self.focus_node(Some(target))
+                self.replica
+                    .backend_mut()
+                    .record_input_modality(nve_backend_skia::FocusModality::Keyboard);
+                self.focus_node_with_modality(
+                    Some(target),
+                    nve_backend_skia::FocusModality::Programmatic,
+                )
             }
             A11yAction::Blur => {
                 if self.replica.backend().focused_node() == Some(target) {

@@ -12,7 +12,7 @@ mod toc_scroll;
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
-use nve_abi::{EventBatchBuf, FrameId, InteractionEvent, NodeId, ROOT_NODE_ID, SurfaceId};
+use nve_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId};
 use nve_backend_web::{HydrationReport, WebBackend};
 use nve_dioxus::DioxusSurface;
 use nve_docs::{DocsRoute, DocsViewport, SearchIndexSource};
@@ -185,44 +185,13 @@ impl DocsWebSession {
         }
     }
 
-    /// Retargets ONLY global `Cmd+K` / `Ctrl+K` on `ROOT_NODE_ID` to `docs-root`.
-    /// Real typing inside the open search dialog goes directly to the focused `<input>` via
-    /// `Interaction::autofocus` + `dialog.show_modal()`.
-    fn retarget_root_keydown(&self, src: &EventBatchBuf, dst: &mut EventBatchBuf) {
-        dst.clear();
-        let docs_root_id = self.find_node_by_test_id("docs-root");
-
-        for ev in src.as_validated().iter() {
-            if ev.node() == ROOT_NODE_ID
-                && ev.interaction() == Some(InteractionEvent::KeyDown)
-                && ev.has_primary_modifier()
-                && ev.key().eq_ignore_ascii_case("k")
-                && let Some(target) = docs_root_id
-            {
-                dst.push_key_down(
-                    ev.surface(),
-                    target,
-                    ev.timestamp(),
-                    ev.key(),
-                    ev.code(),
-                    ev.flags(),
-                    ev.key_code(),
-                );
-                continue;
-            }
-            dst.push_validated(ev);
-        }
-    }
-
     fn pump_events(&mut self) -> Result<(), String> {
         let mut drained = EventBatchBuf::new();
         self.backend.drain_events(&mut drained);
         if drained.is_empty() {
             return Ok(());
         }
-        let mut retargeted = EventBatchBuf::with_capacity(drained.len(), drained.bytes().len());
-        self.retarget_root_keydown(&drained, &mut retargeted);
-        if self.surface.dispatch_events(retargeted.as_validated()) {
+        if self.surface.dispatch_events(drained.as_validated()) {
             self.render_next_frame()?;
             self.sync_browser_chrome(true);
         }

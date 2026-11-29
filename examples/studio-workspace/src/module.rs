@@ -4,9 +4,9 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use nve_abi::{
-    EventBatchBuf, FrameId, HostServiceId, InteractionEvent, LayoutEvent, NveDirectHostEnv,
-    NveGestureDisposition, NveHostCallbacks, NveIntrinsicSize, NvePropsRef, NveSizeConstraints,
-    ScrollEvent, SurfaceId, TextInputEvent, TimestampUs, ValidatedEvents, ROOT_NODE_ID,
+    EventBatchBuf, FrameId, HostServiceId, LayoutEvent, NveDirectHostEnv, NveGestureDisposition,
+    NveHostCallbacks, NveIntrinsicSize, NvePropsRef, NveSizeConstraints, ScrollEvent, SurfaceId,
+    TextInputEvent, TimestampUs, ValidatedEvents, ROOT_NODE_ID,
 };
 use nve_desktop_menu::{DesktopMenuCapabilities, DesktopMenuEvent};
 use nve_dioxus::DioxusSurface;
@@ -24,7 +24,6 @@ use crate::persist::{
 use crate::props::{PropUpdates, apply_prop_updates};
 use crate::sdk::{HostEventSyncReport, StudioHostServices};
 use crate::state::{ActiveView, ChannelKind, LayoutEngineMode, WorkspaceState};
-use crate::ui_palette::dispatch_keydown;
 use crate::{create_surface, ui};
 
 /// Safe `NveApp` wrapper exported via `nve_get_interface` for native shells & Tier-2 hot-swap.
@@ -406,10 +405,6 @@ impl NveApp for StudioWorkspaceModule {
                         });
                     }
                     streaming
-                })
-            } else if ev.interaction() == Some(InteractionEvent::KeyDown) && !ev.key().is_empty() {
-                self.update_state(|state| {
-                    dispatch_keydown(state, ev.key(), ev.has_primary_modifier())
                 })
             } else if ev.text_input() == Some(TextInputEvent::Submit) {
                 self.update_state(submit_active_composer)

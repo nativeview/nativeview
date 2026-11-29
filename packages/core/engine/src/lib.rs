@@ -5,6 +5,7 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod app;
+pub mod focus;
 pub mod hotreload;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod loader;
@@ -23,6 +24,12 @@ pub use app::{clear_last_ffi_panic, last_ffi_panic, take_last_ffi_panic, NveApp}
 pub use runtime_app::{AppFrame, CapabilityUnsupported, FrameTickHook, RuntimeApp};
 pub use store_backend::{StoreBackend, StoreWireReplica};
 pub use wake::{WakeBridge, WakeCallback, WakeDeferGuard, WakeToken};
+pub use focus::{
+    first_focusable_in_subtree, first_matching_in_subtree, is_composite_aria_group,
+    is_focusable_node, is_subtree_closed_overlay, is_subtree_disabled, is_text_entry_node,
+    is_within_subtree, resolve_focus_recovery, snapshot_focus_anchor, topmost_open_modal,
+    FocusAnchor, FocusRecoveryResult,
+};
 pub use tracker::InteractionTracker;
 
 pub use hotreload::{

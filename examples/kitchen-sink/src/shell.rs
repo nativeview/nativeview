@@ -6,7 +6,7 @@ use nve_dioxus::prelude::*;
 use nve_host_services::HostServiceProvider;
 use nve_ui::{
     use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, FocusScopeProvider, Input,
-    Separator, ThemeProvider, ToastProvider,
+    Separator, ShortcutProvider, ThemeProvider, ToastProvider,
 };
 
 use crate::i18n_copy::copy;
@@ -89,10 +89,12 @@ pub fn KitchenSinkApp() -> Element {
             FocusScopeProvider {
                 ThemeProvider {
                     theme: theme,
-                    ToastProvider {
-                        max_visible: 5,
-                        render_viewport: true,
-                        KitchenSinkShell { handle }
+                    ShortcutProvider {
+                        ToastProvider {
+                            max_visible: 5,
+                            render_viewport: true,
+                            KitchenSinkShell { handle }
+                        }
                     }
                 }
             }

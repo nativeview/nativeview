@@ -13,6 +13,7 @@ pub mod hot_reload_client;
 mod ime;
 pub mod input;
 mod inspector;
+mod key_code;
 mod keyboard;
 mod macos_observers;
 pub mod multi_window;
@@ -25,6 +26,7 @@ pub mod session;
 mod session_raster;
 pub mod text_edit;
 mod window_commands;
+mod window_events;
 pub mod window_host;
 
 #[cfg(test)]

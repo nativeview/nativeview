@@ -5,7 +5,7 @@ use nve_abi::EdgeInsets;
 use nve_dioxus::prelude::*;
 use nve_ui::{
     accent_indicator, tab_colors, with_pressable_states, with_subtle_nav_states, FocusableEntry,
-    Orientation, RovingFocus, ThemeMode,
+    ModFlags, Orientation, PhysicalKeyCode, RovingFocus, ShortcutHint, ShortcutSpec, ThemeMode,
 };
 
 use crate::route::DocsRoute;
@@ -382,16 +382,18 @@ pub fn DocsNavbar() -> Element {
                         "Search"
                     }
                     view {
-                        test_id: "docs-search-shortcut-kbd",
                         nve_show_on: ShowOn(MediaQuery::min_width(640)),
-                        nve_style: TypedStyle::new()
-                            .padding_xy(6.0, 2.0)
-                            .radius(4.0)
-                            .bg(theme.surface.base)
-                            .border(1.0, theme.border.default),
-                        text {
-                            nve_style: TypedStyle::new().font_size(11.0).font_weight(600).color(theme.text.secondary),
-                            "⌘K"
+                        ShortcutHint {
+                            spec: ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK),
+                            test_id: Some("docs-search-shortcut-kbd".to_owned()),
+                            nve_style: Some(
+                                TypedStyle::new()
+                                    .padding_xy(6.0, 2.0)
+                                    .radius(4.0)
+                                    .bg(theme.surface.base)
+                                    .border(1.0, theme.border.default)
+                                    .font_size(11.0),
+                            ),
                         }
                     }
                 }

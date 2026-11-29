@@ -2,11 +2,18 @@
 //! composition/cursor-rect state for [`crate::SkiaBackend`] over `&NodeStore`.
 
 use nve_abi::NodeId;
-use nve_engine::LayoutRect;
+use nve_engine::{FocusRecoveryResult, LayoutRect};
 use nve_layout::{is_subtree_closed_overlay, StoreLayoutEngine};
 use nve_store::NodeStore;
 use nve_tables::interaction::FocusModality;
 use nve_tables::tables::{is_subtree_display_none, InputKind, Interaction, TextInput, Typography};
+
+/// Dirty summary returned by [`SkiaBackend::reconcile_focus_state`] for commit scene sync.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct FocusReconcileOutcome {
+    pub dirty: [Option<NodeId>; 2],
+    pub layout_rerun: bool,
+}
 
 use crate::text::DEFAULT_FONT_WEIGHT;
 use crate::text_grapheme::clamp_grapheme_boundary;
@@ -191,7 +198,21 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     }
 
     pub fn set_focused_node(&mut self, store: &NodeStore, node_id: Option<NodeId>) {
-        self.set_focused_node_with_modality(store, node_id, FocusModality::Pointer);
+        self.set_focused_node_with_modality(store, node_id, FocusModality::Programmatic);
+    }
+
+    /// Records the most recent user-initiated input modality (`Pointer` or `Keyboard`),
+    /// driving `:focus-visible` for programmatic focus transitions and unmount recovery.
+    #[inline]
+    pub fn record_input_modality(&mut self, modality: FocusModality) {
+        self.layout_tree.scene_mut().record_input_modality(modality);
+    }
+
+    /// Drains the focus transition produced by post-commit focus reconciliation:
+    /// `(previous_focused, next_focused, focus_visible)`.
+    #[inline]
+    pub fn take_focus_transition(&mut self) -> Option<(Option<NodeId>, Option<NodeId>, bool)> {
+        self.layout_tree.scene_mut().take_focus_transition()
     }
 
     /// Updates both text focus state and [`InteractionTracker`] focus (`:focus` vs
@@ -361,49 +382,80 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         }
     }
 
-    pub(crate) fn reconcile_focus_state(&mut self, store: &NodeStore) -> Option<NodeId> {
-        let id = self
-            .focus
-            .focused_node
-            .or_else(|| self.layout_tree.interaction_tracker().focused())?;
-        if !store.is_live(id)
-            || is_subtree_display_none(store, id)
-            || is_subtree_closed_overlay(store, id)
-            || store.try_row::<Interaction>(id).is_some_and(|i| i.disabled())
-        {
-            self.focus = TextFocusState::default();
-            let _ = self
-                .layout_tree
-                .scene_mut()
-                .set_focus_in_store(store, None, FocusModality::Pointer);
-            if store.is_live(id) {
-                self.sync_frame_hooks(store, &[id]);
-                return Some(id);
-            }
-            return None;
-        }
-        if self.focus.focused_node == Some(id) {
-            if self.is_text_input(store, id) {
-                if !raw_text_input_value(store, id).is_empty() {
-                    self.focus.uncontrolled_value = None;
+    pub(crate) fn reconcile_focus_state(&mut self, store: &NodeStore) -> FocusReconcileOutcome {
+        let (recovery, layout_rerun) = self
+            .layout_tree
+            .scene_mut()
+            .reconcile_focus_after_commit(store);
+        match recovery {
+            FocusRecoveryResult::Moved { previous, next, .. } => {
+                let end_caret = self.text_input_value(store, next).map_or(0, |s| s.len());
+                self.focus = TextFocusState {
+                    focused_node: Some(next),
+                    caret_byte_index: end_caret,
+                    selection_anchor: end_caret,
+                    ime_preedit: None,
+                    ime_preedit_cursor: None,
+                    uncontrolled_value: None,
+                };
+                let prev_live = previous.filter(|&p| p != next && store.is_live(p));
+                let mut hook_buf = [NodeId::ROOT; 2];
+                let mut hook_len = 0;
+                if let Some(p) = prev_live {
+                    hook_buf[hook_len] = p;
+                    hook_len += 1;
                 }
-                let current_val = self
+                hook_buf[hook_len] = next;
+                hook_len += 1;
+                self.sync_frame_hooks(store, &hook_buf[..hook_len]);
+                FocusReconcileOutcome {
+                    dirty: [prev_live, Some(next)],
+                    layout_rerun,
+                }
+            }
+            FocusRecoveryResult::Cleared { previous } => {
+                self.focus = TextFocusState::default();
+                let prev_live = store.is_live(previous).then_some(previous);
+                if let Some(p) = prev_live {
+                    self.sync_frame_hooks(store, &[p]);
+                }
+                FocusReconcileOutcome {
+                    dirty: [prev_live, None],
+                    layout_rerun,
+                }
+            }
+            FocusRecoveryResult::Unchanged => {
+                let Some(id) = self
                     .focus
-                    .uncontrolled_value
-                    .as_deref()
-                    .unwrap_or_else(|| raw_text_input_value(store, id));
-                self.focus.caret_byte_index =
-                    clamp_grapheme_boundary(current_val, self.focus.caret_byte_index);
-                self.focus.selection_anchor =
-                    clamp_grapheme_boundary(current_val, self.focus.selection_anchor);
-            } else {
-                self.focus.caret_byte_index = 0;
-                self.focus.selection_anchor = 0;
-                self.focus.ime_preedit = None;
-                self.focus.ime_preedit_cursor = None;
-                self.focus.uncontrolled_value = None;
+                    .focused_node
+                    .or_else(|| self.layout_tree.interaction_tracker().focused())
+                else {
+                    return FocusReconcileOutcome::default();
+                };
+                if self.focus.focused_node == Some(id) && store.is_live(id) {
+                    if self.is_text_input(store, id) {
+                        if !raw_text_input_value(store, id).is_empty() {
+                            self.focus.uncontrolled_value = None;
+                        }
+                        let current_val = self
+                            .focus
+                            .uncontrolled_value
+                            .as_deref()
+                            .unwrap_or_else(|| raw_text_input_value(store, id));
+                        self.focus.caret_byte_index =
+                            clamp_grapheme_boundary(current_val, self.focus.caret_byte_index);
+                        self.focus.selection_anchor =
+                            clamp_grapheme_boundary(current_val, self.focus.selection_anchor);
+                    } else {
+                        self.focus.caret_byte_index = 0;
+                        self.focus.selection_anchor = 0;
+                        self.focus.ime_preedit = None;
+                        self.focus.ime_preedit_cursor = None;
+                        self.focus.uncontrolled_value = None;
+                    }
+                }
+                FocusReconcileOutcome::default()
             }
         }
-        None
     }
 }

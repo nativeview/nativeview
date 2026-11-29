@@ -14,6 +14,7 @@ pub use crate::components::bottom_sheet_state::{
 use crate::components::html_tables::OverlaySpec;
 use crate::components::interactive::{active_bg, hover_bg, monotonic_now_ms, use_instance_id};
 use crate::components::overlay_close::use_close_latch;
+use crate::shortcuts::ModalShortcutScope;
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::{use_theme, Layer};
 
@@ -181,7 +182,15 @@ pub fn BottomSheet(
     };
 
     rsx! {
-        view {
+        ModalShortcutScope {
+            open,
+            close_on_escape: dismissible,
+            on_escape: move |()| {
+                if dismissible {
+                    emit_dismiss();
+                }
+            },
+            view {
             id: "{base_id}",
             test_id: "{base_id}",
             nve_table: sheet_table,
@@ -313,6 +322,7 @@ pub fn BottomSheet(
                 },
                 {children}
             }
+        }
         }
     }
 }

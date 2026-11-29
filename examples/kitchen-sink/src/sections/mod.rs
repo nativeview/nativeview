@@ -2,6 +2,7 @@
 
 pub mod desktop_menu_card;
 pub mod drag_drop;
+pub mod focus_shortcuts_card;
 pub mod forms;
 pub mod layout;
 pub mod motion;

@@ -230,6 +230,7 @@ impl CoreStyle for StyleView<'_> {
     fn box_generation_mode(&self) -> BoxGenerationMode {
         if self.layout().display() == NveDisplay::None
             || nve_tables::tables::is_hidden_text_input(self.store, self.id)
+            || nve_tables::tables::is_closed_overlay(self.store, self.id)
         {
             BoxGenerationMode::None
         } else {

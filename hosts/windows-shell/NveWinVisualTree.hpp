@@ -147,6 +147,7 @@ struct WinNodeVisual {
   uint8_t drop_effect = 0u;   // `NVE_DROP_EFFECT_*`
   uint32_t layout_events = 0u;  // `NVE_LAYOUT_EVENT_SET_*` bits
   bool modal = false;           // `nve.accessibility.modal` (scopes Tab traversal)
+  bool display_none = false;    // `Display::None` or closed `Overlay` (`!OverlayFlags::OPEN`)
   std::string href;
   std::vector<uint32_t> children;     // packed `NodeId`s, scene order
   std::vector<uint32_t> paint_order;  // `children` stable-sorted by `z_index`
@@ -306,7 +307,7 @@ class NveWinVisualTree {
     if (depth > kMaxDepth) return;
     for (const uint32_t id : ids) {
       const WinNodeVisual* k = find(id);
-      if (k == nullptr) continue;
+      if (k == nullptr || k->display_none) continue;
       const PaintFrame f = frame.child(sx, sy, clips, *k);
       if (f.opacity <= 0.0f) continue;
       auto state = visitor.enter(*k, f);

@@ -135,6 +135,144 @@ export async function runKitchenSinkBehavioralSuite({
   }
 
   // =========================================================================
+  // 1b. Tier-1 Focus Recovery, :focus-visible Input Parity & Declarative Shortcuts
+  // =========================================================================
+  // Mouse click on text input MUST match :focus-visible (W3C text-entry rule).
+  await clickElement(cdp, findByTestId("ks-shortcut-input"), "Focus shortcut test input via mouse");
+  const inputFocusVisible = await evalJs(
+    cdp,
+    `(() => {
+      const inp = document.querySelector('[data-testid="ks-shortcut-input"]');
+      return Boolean(inp && document.activeElement === inp && inp.matches(':focus-visible'));
+    })()`
+  );
+  if (!inputFocusVisible) {
+    throw new Error("Mouse click on text input must activate :focus-visible");
+  }
+
+  // Unmount focus recovery: focus Row 0 button via pointer then Tab to Row 1 so Row 1 has real
+  // keyboard :focus-visible, then press Enter to remove Row 1 -> focus MUST land on Row 2 with
+  // :focus-visible preserved; pressing Enter again removes last row -> recovers backward to Row 0!
+  await clickElement(cdp, findByTestId("ks-recovery-remove-0"), "Focus Row 0 remove button");
+  // Clicking Remove-0 removes Row 0, so reset first and Tab from Reset or focus Row 0 without activating.
+  await clickElement(cdp, findByTestId("ks-recovery-reset"), "Reset recovery rows");
+  await waitForCondition(
+    cdp,
+    "All 3 recovery rows restored",
+    () =>
+      Boolean(document.querySelector('[data-testid="ks-recovery-remove-0"]')) &&
+      Boolean(document.querySelector('[data-testid="ks-recovery-remove-1"]')) &&
+      Boolean(document.querySelector('[data-testid="ks-recovery-remove-2"]'))
+  );
+  // Move focus cleanly to Row 0 via JS focus(), then Tab once to Row 1 so Chromium grants real
+  // keyboard :focus-visible to Row 1!
+  await evalJs(
+    cdp,
+    `(() => {
+      const el = document.querySelector('[data-testid="ks-recovery-remove-0"]');
+      el.scrollIntoView({ block: 'center' });
+      el.focus();
+    })()`
+  );
+  await pressKey(cdp, { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+  await waitForCondition(
+    cdp,
+    "Tab moved keyboard :focus-visible to ks-recovery-remove-1",
+    () => {
+      const ae = document.activeElement;
+      return ae?.dataset?.testid === "ks-recovery-remove-1" && ae.matches(":focus-visible");
+    }
+  );
+  await pressKey(cdp, { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+  await waitForCondition(
+    cdp,
+    "Removing focused Row 1 recovered focus to Row 2 with :focus-visible preserved",
+    () => {
+      const gone = !document.querySelector('[data-testid="ks-recovery-row-1"]');
+      const ae = document.activeElement;
+      return gone && ae !== document.body && ae?.dataset?.testid === "ks-recovery-remove-2" && ae.matches(":focus-visible");
+    }
+  );
+  await pressKey(cdp, { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+  await waitForCondition(
+    cdp,
+    "Removing last focused Row 2 recovered focus backward to Row 0 with :focus-visible preserved",
+    () => {
+      const gone = !document.querySelector('[data-testid="ks-recovery-row-2"]');
+      const ae = document.activeElement;
+      return gone && ae !== document.body && ae?.dataset?.testid === "ks-recovery-remove-0" && ae.matches(":focus-visible");
+    }
+  );
+  await clickElement(cdp, findByTestId("ks-recovery-reset"), "Restore recovery rows after unmount test");
+
+  // Declarative Shortcuts: physical Cyrillic Cmd/Ctrl+K, bare `/` suppressed inside <input>,
+  // open keep_mounted modal blocks background shortcuts, Escape closes & restores focus.
+  const primaryMod = await evalJs(cdp, `/Mac|iPhone|iPad|iPod/i.test(navigator.platform) ? 4 : 2`);
+  await waitForCondition(
+    cdp,
+    "Initial shortcut status is cmdk=0 slash=0",
+    () => (document.querySelector('[data-testid="ks-shortcut-status"]')?.textContent || "").trim() === "cmdk=0 slash=0"
+  );
+  await pressKey(cdp, { key: "л", code: "KeyK", windowsVirtualKeyCode: 75, modifiers: primaryMod });
+  await waitForCondition(
+    cdp,
+    "Cyrillic physical Primary+KeyK fired declarative shortcut",
+    () => (document.querySelector('[data-testid="ks-shortcut-status"]')?.textContent || "").trim() === "cmdk=1 slash=0"
+  );
+  await pressKey(cdp, { key: "/", code: "Slash", windowsVirtualKeyCode: 191, text: "/" });
+  await waitForCondition(
+    cdp,
+    "Bare / outside text input fired shortcut",
+    () => (document.querySelector('[data-testid="ks-shortcut-status"]')?.textContent || "").trim() === "cmdk=1 slash=1"
+  );
+  await clickElement(cdp, findByTestId("ks-shortcut-input"), "Focus shortcut input for / suppression");
+  await pressKey(cdp, { key: "/", code: "Slash", windowsVirtualKeyCode: 191, text: "/" });
+  await new Promise((r) => setTimeout(r, 80));
+  const inputSuppressed = await evalJs(
+    cdp,
+    `(() => ({
+      status: (document.querySelector('[data-testid="ks-shortcut-status"]')?.textContent || '').trim(),
+      val: document.querySelector('[data-testid="ks-shortcut-input"]')?.value || '',
+    }))()`
+  );
+  if (inputSuppressed.status !== "cmdk=1 slash=1" || !inputSuppressed.val.includes("/")) {
+    throw new Error(`Expected / inside <input> to suppress shortcut and type '/': ${JSON.stringify(inputSuppressed)}`);
+  }
+
+  // Open keep_mounted modal -> background Primary+KeyK blocked -> Escape closes & restores focus
+  // -> closed keep_mounted modal no longer blocks Primary+KeyK!
+  await clickElement(cdp, findByTestId("ks-shortcut-modal-open"), "Open scoped shortcut modal");
+  await waitForCondition(
+    cdp,
+    "Scoped shortcut modal opened",
+    () => Boolean(document.querySelector('[data-testid="ks-shortcut-modal"]')?.open)
+  );
+  await pressKey(cdp, { key: "л", code: "KeyK", windowsVirtualKeyCode: 75, modifiers: primaryMod });
+  await new Promise((r) => setTimeout(r, 80));
+  const blockedStatus = await evalJs(
+    cdp,
+    `(document.querySelector('[data-testid="ks-shortcut-status"]')?.textContent || '').trim()`
+  );
+  if (blockedStatus !== "cmdk=1 slash=1") {
+    throw new Error(`Open ModalShortcutScope must block background Primary+KeyK, got ${blockedStatus}`);
+  }
+  await pressKey(cdp, { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await waitForCondition(
+    cdp,
+    "Escape closed scoped modal and restored focus away from document.body",
+    () => {
+      const dlg = document.querySelector('[data-testid="ks-shortcut-modal"]');
+      return Boolean(dlg && !dlg.open && document.activeElement !== document.body);
+    }
+  );
+  await pressKey(cdp, { key: "л", code: "KeyK", windowsVirtualKeyCode: 75, modifiers: primaryMod });
+  await waitForCondition(
+    cdp,
+    "Closed keep_mounted modal no longer blocks background Primary+KeyK",
+    () => (document.querySelector('[data-testid="ks-shortcut-status"]')?.textContent || "").trim() === "cmdk=2 slash=1"
+  );
+
+  // =========================================================================
   // 2. Forms: live ARIA parity (aria-labelledby, aria-describedby, aria-checked)
   // =========================================================================
   await clickElement(cdp, findByTestId("ks-nav-forms"), "Navigate to Forms section");

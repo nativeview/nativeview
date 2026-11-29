@@ -49,7 +49,7 @@ impl EventSlots {
             pointer: Rc::new(PointerEventData::default()),
             text: Rc::new(TextEventData::default()),
             scroll: Rc::new(ScrollEventData::default()),
-            focus: Rc::new(FocusEventData),
+            focus: Rc::new(FocusEventData::default()),
             key: Rc::new(KeyEventData::default()),
             submit: Rc::new(SubmitEventData::default()),
             composition: Rc::new(CompositionEventData::default()),
@@ -179,6 +179,8 @@ impl DioxusSurface {
                                     d.ctrl = ev.ctrl();
                                     d.alt = ev.alt();
                                     d.meta = ev.meta();
+                                    d.norm_x = ev.target_norm_x();
+                                    d.norm_y = ev.target_norm_y();
                                 });
                                 self.vdom
                                     .runtime()
@@ -214,7 +216,9 @@ impl DioxusSurface {
                         ) else {
                             continue;
                         };
-                        let data = EventSlots::reuse(&mut self.event_slots.focus, |_| {});
+                        let data = EventSlots::reuse(&mut self.event_slots.focus, |d| {
+                            d.focus_visible = ev.focus_visible();
+                        });
                         self.vdom
                             .runtime()
                             .handle_event("focus", Event::new(data, false), el_id);
@@ -228,7 +232,9 @@ impl DioxusSurface {
                         ) else {
                             continue;
                         };
-                        let data = EventSlots::reuse(&mut self.event_slots.focus, |_| {});
+                        let data = EventSlots::reuse(&mut self.event_slots.focus, |d| {
+                            d.focus_visible = false;
+                        });
                         self.vdom
                             .runtime()
                             .handle_event("blur", Event::new(data, false), el_id);
@@ -239,14 +245,25 @@ impl DioxusSurface {
                             && let Some(el_id) = self
                                 .writer
                                 .resolve_listener::<Interaction>(node, kind, ev.bubbles())
+                                .or_else(|| {
+                                    (kind == InteractionEvent::KeyDown)
+                                        .then(|| self.writer.resolve_shortcuts_listener())
+                                        .flatten()
+                                })
                         {
                             let data = EventSlots::reuse(&mut self.event_slots.key, |d| {
                                 d.key.clear();
                                 d.key.push_str(ev.key());
+                                d.code.clear();
+                                d.code.push_str(ev.code());
+                                d.key_code = ev.key_code();
                                 d.meta = ev.meta();
                                 d.ctrl = ev.ctrl();
                                 d.shift = ev.shift();
                                 d.alt = ev.alt();
+                                d.repeat = ev.repeat();
+                                d.is_composing = ev.is_composing();
+                                d.in_text_input = ev.in_text_input();
                             });
                             self.vdom
                                 .runtime()

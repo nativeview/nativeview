@@ -46,6 +46,9 @@ impl WebBackend {
         self.pending_scroll_sync.clear();
         self.pending_autofocus.clear();
         self.pending_roving_focus.clear();
+        self.focus_anchor.clear();
+        self.focus_dfs_scratch.clear();
+        self.last_input_modality = nve_tables::FocusModality::Pointer;
         self.programmatic_scroll_guard.borrow_mut().clear();
         self.overlay_anchors.clear();
         self.overlay_anchor_targets.clear();
@@ -67,6 +70,10 @@ impl WebBackend {
             self.native_event_bridges
                 .refresh(self.renderer.registry(), &mount_root, &sinks);
         }
+
+        // 0. Snapshot pre-removal DOM focus anchor and immediately recover to any pre-existing
+        //    surviving target BEFORE Step 1 calls `el.remove()`, preserving native `:focus-visible`.
+        let deferred_focus_recovery = self.pre_commit_focus_recovery(&doc, &mount_root, store);
 
         // 1. Prune removed/invalidated pointer capture & hover state, notify plugins BEFORE
         //    removing destroyed DOM elements so `remove_node` sees `live_element: Some(el)`.
@@ -109,21 +116,24 @@ impl WebBackend {
             }
             created_set.insert(id);
             let (tag, ns) = self.renderer.registry().resolve_tag(store, id);
-            let el = if let Some(adopted) = self.live_elements.get(&id).cloned() {
+            let (el, restore_focus) = if let Some(adopted) = self.live_elements.get(&id).cloned() {
                 if adopted.tag_name().eq_ignore_ascii_case(tag) {
-                    adopted
+                    (adopted, false)
                 } else {
                     let fresh = create_dom_element(&doc, id, tag, ns);
-                    self.retag_live(store, id, &adopted, &fresh);
+                    let was_active = self.retag_live(store, id, &adopted, &fresh);
                     retagged.push(id);
-                    fresh
+                    (fresh, was_active)
                 }
             } else {
                 let fresh = create_dom_element(&doc, id, tag, ns);
                 self.live_elements.insert(id, fresh.clone());
-                fresh
+                (fresh, false)
             };
             self.sync_full_element(store, id, &el);
+            if restore_focus && let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>() {
+                let _ = html_el.focus();
+            }
         }
 
         // Ensure ROOT is mounted into `mount_root` (unless the mount container IS the adopted root).
@@ -155,21 +165,24 @@ impl WebBackend {
                 .live_elements
                 .get(&id)
                 .is_some_and(|e| crate::wasm_dom_inline::has_css_class(e, "nve-p"));
-            let el = if let Some(existing) = self.live_elements.get(&id).cloned() {
+            let (el, restore_focus) = if let Some(existing) = self.live_elements.get(&id).cloned() {
                 if id != NodeId::ROOT && !existing.tag_name().eq_ignore_ascii_case(tag) {
                     let fresh = create_dom_element(&doc, id, tag, ns);
-                    self.retag_live(store, id, &existing, &fresh);
+                    let was_active = self.retag_live(store, id, &existing, &fresh);
                     retagged.push(id);
-                    fresh
+                    (fresh, was_active)
                 } else {
-                    existing
+                    (existing, false)
                 }
             } else {
                 let fresh = create_dom_element(&doc, id, tag, ns);
                 self.live_elements.insert(id, fresh.clone());
-                fresh
+                (fresh, false)
             };
             self.sync_full_element(store, id, &el);
+            if restore_focus && let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>() {
+                let _ = html_el.focus();
+            }
             if !store.children(id).is_empty()
                 && (had_inline_cls != store.is_inline_context_root(id)
                     || fx & effect::REALIZE != 0)
@@ -265,6 +278,7 @@ impl WebBackend {
         self.renderer.sync_connected_plugins(store, &self.live_elements);
         self.sync_roving_tabindex_focus(&doc, store);
         let pending_focus = std::mem::take(&mut self.pending_autofocus);
+        let mut autofocus_moved = false;
         for id in pending_focus {
             if store.is_live(id)
                 && store
@@ -276,8 +290,16 @@ impl WebBackend {
                 && let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>()
             {
                 let _ = html_el.focus();
+                autofocus_moved = true;
             }
         }
+        self.post_commit_focus_recovery(
+            &doc,
+            &mount_root,
+            store,
+            deferred_focus_recovery,
+            autofocus_moved,
+        );
         let pending_scroll = std::mem::take(&mut self.pending_scroll_sync);
         let mut scroll_synced = false;
         for id in pending_scroll {
@@ -303,16 +325,27 @@ impl WebBackend {
         plugin_muts
     }
 
-    /// Swaps `id`'s live element for `fresh` (a tag change). The retagged node itself is
-    /// re-synced after plugin commit; a fallback (non-`moveBefore`) child move also ran the
-    /// removing steps on every descendant, so their subtrees re-sync too.
-    pub(crate) fn retag_live(&mut self, store: &NodeStore, id: NodeId, old: &web_sys::Element, fresh: &web_sys::Element) {
+    /// Swaps `id`'s live element for `fresh` (a tag change), returning `true` if `old` held
+    /// `document.activeElement` so the caller restores focus right after `sync_full_element` sets
+    /// `tabindex`.
+    pub(crate) fn retag_live(
+        &mut self,
+        store: &NodeStore,
+        id: NodeId,
+        old: &web_sys::Element,
+        fresh: &web_sys::Element,
+    ) -> bool {
+        let was_active = old
+            .owner_document()
+            .and_then(|d| d.active_element())
+            .is_some_and(|active| active.is_same_node(Some(old)));
         if !crate::dom_move::retag_element(old, fresh) {
             for &child in store.children(id) {
                 let _ = self.renderer.queue_connected_sync_subtree(store, child);
             }
         }
         self.live_elements.insert(id, fresh.clone());
+        was_active
     }
 
     pub(crate) fn sync_full_element(&mut self, store: &NodeStore, id: NodeId, el: &web_sys::Element) {

@@ -349,8 +349,9 @@ fn cmd_k_search_modal_filters_search_index_and_navigates() {
     let mut h = DocsHarness::mount("/", DocsViewport::desktop_default());
     assert!(h.maybe_find("docs-search-dialog").is_none());
 
-    // Open via Cmd+K shortcut on root
-    h.keydown("docs-root", "k", true, false, false, false);
+    // Open via platform-primary Cmd/Ctrl+K shortcut (works via Shortcuts store table).
+    let is_apple = cfg!(any(target_os = "macos", target_os = "ios"));
+    h.keydown("docs-root", "k", is_apple, !is_apple, false, false);
     assert!(h.maybe_find("docs-search-dialog").is_some());
 
     // Close via Escape, then reopen via navbar trigger button

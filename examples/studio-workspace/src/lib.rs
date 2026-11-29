@@ -86,8 +86,8 @@ pub use ui_islands::{
     TOPIC_WORKSPACE_SYNC,
 };
 pub use ui_palette::{
-    CommandPaletteAction, CommandPaletteItem, CommandPaletteState, KeyDownEvent,
-    build_palette_items, dispatch_keydown, filter_palette_items, fuzzy_score,
+    CommandPaletteAction, CommandPaletteItem, CommandPaletteState, build_palette_items,
+    filter_palette_items, fuzzy_score,
 };
 pub use virtual_list::{
     DEFAULT_OVERSCAN, DEFAULT_STREAM_ROW_COUNT, RowHeights, StreamVirtualEngine, VirtualRowMeta,

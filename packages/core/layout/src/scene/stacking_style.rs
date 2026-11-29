@@ -7,7 +7,7 @@ use nve_tables::interaction::visit_state_rules_in_cascade;
 use nve_tables::snapshots::transform_from_patch_view;
 use nve_tables::tables::{
     Display, Interaction, Isolation, Layout as NveLayout, Overflow, Position, Scroll, StateRules,
-    StateRulesView, Transform as TransformTable, Visual, is_hidden_text_input,
+    StateRulesView, Transform as TransformTable, Visual, is_closed_overlay, is_hidden_text_input,
     is_node_display_none, is_translucent_opacity,
 };
 use nve_tables::transform::Transform2D;
@@ -79,7 +79,7 @@ impl<F: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>> StackingStyleSou
 {
     #[inline]
     fn is_display_none(&self, store: &NodeStore, id: NodeId) -> bool {
-        if !store.is_live(id) || is_hidden_text_input(store, id) {
+        if !store.is_live(id) || is_hidden_text_input(store, id) || is_closed_overlay(store, id) {
             return true;
         }
         if let Some((rules, state)) = self.state_rules_if_active(store, id) {
@@ -100,6 +100,7 @@ impl<F: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>> StackingStyleSou
     fn is_display_contents(&self, store: &NodeStore, id: NodeId) -> bool {
         id != NodeId::ROOT
             && !is_hidden_text_input(store, id)
+            && !is_closed_overlay(store, id)
             && self.display_of(store, id) == Display::Contents
     }
 

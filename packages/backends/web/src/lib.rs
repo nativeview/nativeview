@@ -21,6 +21,8 @@ pub mod event_replay;
 pub mod events;
 #[cfg(target_arch = "wasm32")]
 mod events_dom;
+#[cfg(target_arch = "wasm32")]
+mod focus_recovery;
 pub mod html;
 #[cfg(feature = "hydrate")]
 pub mod hydrate;
@@ -230,6 +232,12 @@ pub struct WebBackend {
     #[cfg(target_arch = "wasm32")]
     pub(crate) pending_roving_focus: Vec<NodeId>,
     #[cfg(target_arch = "wasm32")]
+    pub(crate) focus_anchor: nve_engine::FocusAnchor,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) focus_dfs_scratch: Vec<NodeId>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) last_input_modality: nve_tables::FocusModality,
+    #[cfg(target_arch = "wasm32")]
     pub(crate) programmatic_scroll_guard: Rc<RefCell<HashMap<NodeId, (i32, i32)>>>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) overlay_anchors: overlay_anchor::OverlayAnchorFallbackManager,
@@ -297,6 +305,12 @@ impl WebBackend {
             pending_autofocus: Vec::new(),
             #[cfg(target_arch = "wasm32")]
             pending_roving_focus: Vec::new(),
+            #[cfg(target_arch = "wasm32")]
+            focus_anchor: nve_engine::FocusAnchor::default(),
+            #[cfg(target_arch = "wasm32")]
+            focus_dfs_scratch: Vec::new(),
+            #[cfg(target_arch = "wasm32")]
+            last_input_modality: nve_tables::FocusModality::Pointer,
             #[cfg(target_arch = "wasm32")]
             programmatic_scroll_guard: Rc::new(RefCell::new(HashMap::default())),
             #[cfg(target_arch = "wasm32")]

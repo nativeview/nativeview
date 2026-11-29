@@ -8,7 +8,7 @@ use nve_layout::StoreLayoutEngine;
 use nve_store::{NodeStore, ResolvedRow, ResourceId, Rgba};
 use nve_tables::snapshots::VisualSnapshot;
 use nve_tables::tables::{
-    is_hidden_text_input, Display, Layout, TextAlign, Typography, Visual,
+    is_closed_overlay, is_hidden_text_input, Display, Layout, TextAlign, Typography, Visual,
 };
 
 use crate::frame_hook::SkiaFrameHooks;
@@ -145,7 +145,7 @@ pub(crate) fn is_node_display_none_effective<L: StoreLayoutEngine>(
     layout_tree: &HeadlessBackend<L>,
     id: NodeId,
 ) -> bool {
-    if !store.is_live(id) || is_hidden_text_input(store, id) {
+    if !store.is_live(id) || is_hidden_text_input(store, id) || is_closed_overlay(store, id) {
         return true;
     }
     let mut patched_display: Option<Display> = None;
@@ -169,7 +169,11 @@ pub(crate) fn is_node_display_contents_effective<L: StoreLayoutEngine>(
     layout_tree: &HeadlessBackend<L>,
     id: NodeId,
 ) -> bool {
-    if id == NodeId::ROOT || !store.is_live(id) || is_hidden_text_input(store, id) {
+    if id == NodeId::ROOT
+        || !store.is_live(id)
+        || is_hidden_text_input(store, id)
+        || is_closed_overlay(store, id)
+    {
         return false;
     }
     let mut patched_display: Option<Display> = None;

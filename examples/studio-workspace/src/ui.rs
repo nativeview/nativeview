@@ -13,6 +13,7 @@ use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
 use dioxus_core::{provide_context, use_drop};
+use nve_abi::ColorRgba;
 use nve_dioxus::prelude::*;
 use nve_dioxus::traits::{TraitProvider, use_environment, use_trait};
 use nve_interop::ContrastLevel;
@@ -21,7 +22,8 @@ use nve_router::Routable;
 use nve_sync_dioxus::{RoomProvider, use_presence};
 use nve_ui::{
     Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant,
-    ThemeProvider,
+    ModFlags, PhysicalKeyCode, PlatformKeyStyle, ShortcutHint, ShortcutProvider, ShortcutSpec,
+    ThemeProvider, use_platform_key_style, use_shortcut,
 };
 
 use crate::collab::{StudioPeerMeta, StudioSyncController};
@@ -111,6 +113,25 @@ pub fn StudioWorkspaceApp() -> Element {
     }
 }
 
+#[component]
+fn StudioGlobalShortcuts() -> Element {
+    let store = use_studio();
+    let platform = use_platform_key_style();
+    use_shortcut(
+        ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK).allow_in_text_input(),
+        move || store.update(|st| st.toggle_palette()),
+    );
+    let alt_mod = match platform {
+        PlatformKeyStyle::Apple => ModFlags::CTRL,
+        PlatformKeyStyle::Standard => ModFlags::META,
+    };
+    use_shortcut(
+        ShortcutSpec::physical(alt_mod, PhysicalKeyCode::KeyK),
+        move || store.update(|st| st.toggle_palette()),
+    );
+    rsx! {}
+}
+
 /// Resolves the Studio theme (OS polarity + workspace accent/density/radius) and lays out the
 /// panes. Subscribes to `nav`, `route`, `style`, and `chrome` only (never presence signals).
 #[component]
@@ -196,18 +217,21 @@ fn StudioShell(local_meta: StudioPeerMeta, live_sync: bool) -> Element {
         rsx! {
             ThemeProvider {
                 theme,
-                view {
-                    test_id: "workspace-root",
-                    accessibility_label: "Aether Studio Workspace",
-                    nve_table: root_attrs,
-                    nve_style: root_style,
-                    onpointermove: move |ev| {
-                        presence.set_cursor(ev.data.x, ev.data.y);
-                    },
-                    onpointerleave: move |_| {
-                        presence.clear_cursor();
-                    },
-                    {workspace_content}
+                ShortcutProvider {
+                    StudioGlobalShortcuts {}
+                    view {
+                        test_id: "workspace-root",
+                        accessibility_label: "Aether Studio Workspace",
+                        nve_table: root_attrs,
+                        nve_style: root_style,
+                        onpointermove: move |ev| {
+                            presence.set_cursor(ev.data.x, ev.data.y);
+                        },
+                        onpointerleave: move |_| {
+                            presence.clear_cursor();
+                        },
+                        {workspace_content}
+                    }
                 }
             }
         }
@@ -215,12 +239,15 @@ fn StudioShell(local_meta: StudioPeerMeta, live_sync: bool) -> Element {
         rsx! {
             ThemeProvider {
                 theme,
-                view {
-                    test_id: "workspace-root",
-                    accessibility_label: "Aether Studio Workspace",
-                    nve_table: root_attrs,
-                    nve_style: root_style,
-                    {workspace_content}
+                ShortcutProvider {
+                    StudioGlobalShortcuts {}
+                    view {
+                        test_id: "workspace-root",
+                        accessibility_label: "Aether Studio Workspace",
+                        nve_table: root_attrs,
+                        nve_style: root_style,
+                        {workspace_content}
+                    }
                 }
             }
         }
@@ -347,7 +374,17 @@ fn WorkspaceHeader(title: &'static str, compact_header: bool) -> Element {
                     accessibility_label: Some("Open Cmd+K Command Palette".into()),
                     nve_style: Some(cmdk_btn_style),
                     on_press: move |_| store.update(|st| st.toggle_palette()),
-                    "Cmd+K"
+                    ShortcutHint {
+                        spec: ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK),
+                        nve_style: Some(
+                            TypedStyle::new()
+                                .bg(ColorRgba::TRANSPARENT)
+                                .border(0.0, ColorRgba::TRANSPARENT)
+                                .padding(0.0)
+                                .font_size(10.0)
+                                .color(s.control_fg(palette_open)),
+                        ),
+                    }
                 }
                 Badge {
                     label: status_pill_label,

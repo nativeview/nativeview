@@ -5,7 +5,9 @@
 use std::path::Path;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-use nve_abi::{ColorRgba, EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs, ROOT_NODE_ID};
+use nve_abi::{
+    ColorRgba, EventBatchBuf, EventFlags, FrameId, NodeId, SurfaceId, TimestampUs, ROOT_NODE_ID,
+};
 use nve_backend_skia::gpu::{
     FrameTelemetry, GpuBackendKind, GpuFramePresenter, GpuSurfaceError, GpuSwapchain,
     MemoryPressureLevel,
@@ -106,6 +108,8 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(super) last_telemetry: Option<FrameTelemetry>,
     /// Wall-clock instant of the previous animation tick (`None` while idle).
     pub(super) last_animation_tick: Option<Instant>,
+    /// Reusable event batch scratch buffer for zero-alloc keydown & focus-recovery dispatch.
+    pub(super) event_batch_scratch: EventBatchBuf,
     #[cfg(feature = "skia")]
     pub(super) gpu_surface: Option<GpuSurface>,
 }
@@ -209,6 +213,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             a11y_needs_full_sync: false,
             last_telemetry: None,
             last_animation_tick: None,
+            event_batch_scratch: EventBatchBuf::with_capacity(4, 64),
             #[cfg(feature = "skia")]
             gpu_surface: None,
         }
@@ -501,48 +506,84 @@ impl<A: DesktopApp> DesktopSession<A> {
     }
 
     /// Ingests the next app or queued remote frame into `SkiaBackend` without allocating or
-    /// rasterizing an offscreen CPU/GPU `PixelBuffer`.
+    /// rasterizing an offscreen CPU/GPU `PixelBuffer`, running bounded 1-pass post-commit
+    /// unmount focus recovery before returning.
     pub fn ingest_frame(&mut self) -> Result<(), DesktopHostError> {
-        let mut saw_queued = false;
-        while let Some((is_keyframe, bytes)) = self.app.take_queued_wire_frame() {
-            saw_queued = true;
-            if bytes.is_empty() {
-                continue;
+        for pass in 0..2u8 {
+            let mut saw_queued = false;
+            while let Some((is_keyframe, bytes)) = self.app.take_queued_wire_frame() {
+                saw_queued = true;
+                if bytes.is_empty() {
+                    continue;
+                }
+                let prev_reset_epoch = self.replica.reset_epoch();
+                let res = if is_keyframe {
+                    self.replica.submit_nve2_keyframe(&bytes)
+                } else {
+                    self.replica.submit_nve2_frame(&bytes)
+                };
+                match res {
+                    Ok(_) => {
+                        if self.replica.reset_epoch() != prev_reset_epoch {
+                            self.store_generation = self.store_generation.wrapping_add(1).max(1);
+                            self.a11y_synced_wire_frame = 0;
+                        }
+                        self.app.on_queued_wire_frame_applied(is_keyframe);
+                        self.last_frame_bytes = bytes;
+                    }
+                    Err(_) => {
+                        self.app.on_queued_wire_frame_error();
+                        break;
+                    }
+                }
             }
-            let prev_reset_epoch = self.replica.reset_epoch();
-            let res = if is_keyframe {
-                self.replica.submit_nve2_keyframe(&bytes)
-            } else {
-                self.replica.submit_nve2_frame(&bytes)
-            };
-            match res {
-                Ok(_) => {
+            if !saw_queued && !self.app.uses_queued_wire_frames() {
+                let frame_id = self.next_frame_id;
+                self.next_frame_id = self.next_frame_id.next();
+                let bytes = self.app.render(frame_id);
+                if !bytes.is_empty() {
+                    let prev_reset_epoch = self.replica.reset_epoch();
+                    self.replica.submit_nve2_frame(bytes)?;
                     if self.replica.reset_epoch() != prev_reset_epoch {
                         self.store_generation = self.store_generation.wrapping_add(1).max(1);
                         self.a11y_synced_wire_frame = 0;
                     }
-                    self.app.on_queued_wire_frame_applied(is_keyframe);
-                    self.last_frame_bytes = bytes;
-                }
-                Err(_) => {
-                    self.app.on_queued_wire_frame_error();
-                    break;
+                    self.last_frame_bytes.clear();
+                    self.last_frame_bytes.extend_from_slice(bytes);
                 }
             }
-        }
-        if !saw_queued && !self.app.uses_queued_wire_frames() {
-            let frame_id = self.next_frame_id;
-            self.next_frame_id = self.next_frame_id.next();
-            let bytes = self.app.render(frame_id);
-            if !bytes.is_empty() {
-                let prev_reset_epoch = self.replica.reset_epoch();
-                self.replica.submit_nve2_frame(bytes)?;
-                if self.replica.reset_epoch() != prev_reset_epoch {
-                    self.store_generation = self.store_generation.wrapping_add(1).max(1);
-                    self.a11y_synced_wire_frame = 0;
-                }
-                self.last_frame_bytes.clear();
-                self.last_frame_bytes.extend_from_slice(bytes);
+            let Some((prev, next, focus_visible)) =
+                self.replica.backend_mut().take_focus_transition()
+            else {
+                break;
+            };
+            if let Some(old_id) = prev {
+                self.mark_a11y_dirty(old_id);
+            }
+            if let Some(new_id) = next {
+                self.mark_a11y_dirty(new_id);
+            }
+            if pass > 0 {
+                break;
+            }
+            let mut batch = std::mem::take(&mut self.event_batch_scratch);
+            batch.clear();
+            let ts = TimestampUs(now_us());
+            if let Some(old_id) = prev {
+                batch.push_blur(self.surface_id, old_id, ts);
+            }
+            if let Some(new_id) = next {
+                let flags = if focus_visible {
+                    EventFlags::FOCUS_VISIBLE
+                } else {
+                    EventFlags::EMPTY
+                };
+                batch.push_focus_with_flags(self.surface_id, new_id, ts, flags);
+            }
+            let handled = !batch.is_empty() && self.app.dispatch_events(batch.as_validated());
+            self.event_batch_scratch = batch;
+            if !handled {
+                break;
             }
         }
         Ok(())

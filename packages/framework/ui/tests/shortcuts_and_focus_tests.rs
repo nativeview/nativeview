@@ -1,0 +1,258 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use nve_abi::{EventBatchBuf, EventFlags, FrameId, NodeId, SurfaceId, TimestampUs};
+use nve_backend_web::events::WebEventState;
+use nve_dioxus::prelude::*;
+use nve_dioxus::DioxusSurface;
+use nve_store::NveTable;
+use nve_tables::tables::{ShortcutBindings, Shortcuts};
+use nve_tables::{FocusModality, LayoutDirection};
+use nve_ui::{
+    use_shortcut, Dialog, FocusScope, FocusableEntry, ModFlags, Orientation, PhysicalKeyCode,
+    PlatformKeyStyle, RovingFocus, ShortcutHint, ShortcutInput, ShortcutProvider, ShortcutSpec,
+    Theme, ThemeProvider,
+};
+
+static CMD_K_HITS: AtomicUsize = AtomicUsize::new(0);
+static SLASH_HITS: AtomicUsize = AtomicUsize::new(0);
+
+#[component]
+fn ShortcutTestInner(mut dialog_open: Signal<bool>, open: bool) -> Element {
+    use_shortcut(
+        ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK).allow_in_text_input(),
+        move || {
+            CMD_K_HITS.fetch_add(1, Ordering::Relaxed);
+        },
+    );
+    use_shortcut(
+        ShortcutSpec::logical_char(ModFlags::EMPTY, '/'),
+        move || {
+            SLASH_HITS.fetch_add(1, Ordering::Relaxed);
+        },
+    );
+    rsx! {
+        view {
+            ShortcutHint {
+                spec: ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK),
+                test_id: "hint-cmd-k".to_owned(),
+            }
+            Dialog {
+                open,
+                keep_mounted: true,
+                title: "Test Modal".to_owned(),
+                on_open_change: move |next| dialog_open.set(next),
+                text { "Modal body" }
+            }
+        }
+    }
+}
+
+#[test]
+fn shortcut_provider_publishes_store_table_handles_cyrillic_and_respects_keep_mounted_dialog() {
+    CMD_K_HITS.store(0, Ordering::Relaxed);
+    SLASH_HITS.store(0, Ordering::Relaxed);
+
+    let mut surface = DioxusSurface::new(SurfaceId::ROOT, || {
+        let dialog_open = use_signal(|| false);
+        rsx! {
+            ShortcutTestAppWithToggle { dialog_open }
+        }
+    });
+    let _ = surface.reconcile(FrameId(1));
+
+    // 1. Verify Shortcuts table is populated on NodeStore and WebEventState syncs it synchronously!
+    let store = surface.store();
+    let storage = store.table_storage(Shortcuts::slot()).expect("Shortcuts storage");
+    let mut total_rules = 0usize;
+    for &nid in storage.owners.iter().take(storage.row_count) {
+        if !nid.is_null() && store.is_live(nid) {
+            let row = store.try_row::<Shortcuts>(nid).unwrap();
+            let view = store.resource::<ShortcutBindings>(row.bindings()).unwrap();
+            total_rules += view.len();
+        }
+    }
+    assert_eq!(total_rules, 3, "root scope should publish Cmd+K, /, and Cmd+O (closed keep_mounted dialog omitted)");
+
+    let mut web_events = WebEventState::new();
+    web_events.sync(store, surface.last_changes(), |_, _, _| {});
+    let cyrillic_k = ShortcutInput {
+        key: "л",
+        code: "KeyK",
+        meta: true,
+        ..Default::default()
+    };
+    assert!(web_events.matches_prevent_default_shortcut(&cyrillic_k, PlatformKeyStyle::Apple));
+
+    // 2. Dispatch Cyrillic Cmd+K targeting NodeId::ROOT (unfocused!) -> falls back to Shortcuts owner!
+    let mut batch = EventBatchBuf::new();
+    batch.push_key_down(
+        SurfaceId::ROOT,
+        NodeId::ROOT,
+        TimestampUs(1),
+        "л",
+        "KeyK",
+        EventFlags::MOD_META,
+        75,
+    );
+    assert!(surface.dispatch_events(batch.as_validated()));
+    assert_eq!(CMD_K_HITS.load(Ordering::Relaxed), 1);
+
+    // 3. Bare `/` inside text input is suppressed; outside text input fires!
+    batch.clear();
+    batch.push_key_down(
+        SurfaceId::ROOT,
+        NodeId::ROOT,
+        TimestampUs(2),
+        "/",
+        "Slash",
+        EventFlags::IN_TEXT_INPUT,
+        191,
+    );
+    let _ = surface.dispatch_events(batch.as_validated());
+    assert_eq!(SLASH_HITS.load(Ordering::Relaxed), 0);
+
+    batch.clear();
+    batch.push_key_down(
+        SurfaceId::ROOT,
+        NodeId::ROOT,
+        TimestampUs(3),
+        "/",
+        "Slash",
+        EventFlags::EMPTY,
+        191,
+    );
+    assert!(surface.dispatch_events(batch.as_validated()));
+    assert_eq!(SLASH_HITS.load(Ordering::Relaxed), 1);
+
+    // 4. Open keep_mounted Dialog via Cmd+O -> ModalShortcutScope blocks background Cmd+K!
+    batch.clear();
+    batch.push_key_down(
+        SurfaceId::ROOT,
+        NodeId::ROOT,
+        TimestampUs(4),
+        "o",
+        "KeyO",
+        EventFlags::MOD_META,
+        79,
+    );
+    assert!(surface.dispatch_events(batch.as_validated()));
+    let _ = surface.reconcile(FrameId(2));
+    web_events.sync(surface.store(), surface.last_changes(), |_, _, _| {});
+    assert!(
+        !web_events.matches_prevent_default_shortcut(&cyrillic_k, PlatformKeyStyle::Apple),
+        "open modal dialog must block background Cmd+K in published Shortcuts table"
+    );
+
+    batch.clear();
+    batch.push_key_down(
+        SurfaceId::ROOT,
+        NodeId::ROOT,
+        TimestampUs(5),
+        "л",
+        "KeyK",
+        EventFlags::MOD_META,
+        75,
+    );
+    let _ = surface.dispatch_events(batch.as_validated());
+    assert_eq!(CMD_K_HITS.load(Ordering::Relaxed), 1, "open modal must block background Cmd+K");
+
+    // 5. Escape closes the open Dialog via ModalShortcutScope -> background Cmd+K works again!
+    batch.clear();
+    batch.push_key_down(
+        SurfaceId::ROOT,
+        NodeId::ROOT,
+        TimestampUs(6),
+        "Escape",
+        "Escape",
+        EventFlags::EMPTY,
+        27,
+    );
+    assert!(surface.dispatch_events(batch.as_validated()));
+    let _ = surface.reconcile(FrameId(3));
+
+    batch.clear();
+    batch.push_key_down(
+        SurfaceId::ROOT,
+        NodeId::ROOT,
+        TimestampUs(7),
+        "л",
+        "KeyK",
+        EventFlags::MOD_META,
+        75,
+    );
+    assert!(surface.dispatch_events(batch.as_validated()));
+    assert_eq!(CMD_K_HITS.load(Ordering::Relaxed), 2);
+}
+
+#[component]
+fn ShortcutTestAppWithToggle(mut dialog_open: Signal<bool>) -> Element {
+    let open = *dialog_open.read();
+    rsx! {
+        ThemeProvider {
+            theme: Theme::default(),
+            ShortcutProvider {
+                platform: PlatformKeyStyle::Apple,
+                ToggleBinding { dialog_open }
+                ShortcutTestInner { dialog_open, open }
+            }
+        }
+    }
+}
+
+#[component]
+fn ToggleBinding(mut dialog_open: Signal<bool>) -> Element {
+    use_shortcut(
+        ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyO),
+        move || {
+            let cur = *dialog_open.peek();
+            dialog_open.set(!cur);
+        },
+    );
+    rsx! {}
+}
+
+#[test]
+fn focus_scope_recovers_nearest_sibling_and_roving_focus_supports_rtl() {
+    let mut scope = FocusScope::with_items([
+        FocusableEntry::new("a"),
+        FocusableEntry::new("b"),
+        FocusableEntry::new("c"),
+        FocusableEntry::new("d"),
+    ])
+    .with_fallback("container");
+    scope.set_modality(FocusModality::Keyboard);
+    assert_eq!(scope.modality(), FocusModality::Keyboard);
+
+    assert!(scope.focus("b"));
+    // Unmount "b" -> recovers to following sibling "c" (NOT index 0 "a"!).
+    scope.unregister("b");
+    assert_eq!(scope.active(), Some("c"));
+
+    // Disable "c" -> recovers to following sibling "d".
+    scope.set_disabled("c", true);
+    assert_eq!(scope.active(), Some("d"));
+
+    // Unmount last item "d" -> recovers backward to surviving preceding sibling "a".
+    scope.unregister("d");
+    assert_eq!(scope.active(), Some("a"));
+
+    // Unmount final enabled item "a" -> falls back to explicit fallback_id.
+    scope.unregister("a");
+    assert_eq!(scope.active(), Some("container"));
+
+    // RovingFocus RTL flips ArrowLeft (forward) and ArrowRight (backward) in Horizontal mode.
+    let mut roving = RovingFocus::with_items(
+        Orientation::Horizontal,
+        [
+            FocusableEntry::new("t0"),
+            FocusableEntry::new("t1"),
+            FocusableEntry::new("t2"),
+        ],
+    )
+    .with_direction(LayoutDirection::Rtl);
+    assert_eq!(roving.active_id(), Some("t0"));
+    assert_eq!(roving.handle_key("ArrowLeft"), Some(1));
+    assert_eq!(roving.active_id(), Some("t1"));
+    assert_eq!(roving.handle_key("ArrowRight"), Some(0));
+    assert_eq!(roving.active_id(), Some("t0"));
+}

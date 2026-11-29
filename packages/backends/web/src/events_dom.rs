@@ -188,6 +188,7 @@ impl RootEventDelegator {
         let want_submit =
             st.tracker.has_active_of::<TextInput>(TextInputEvent::Submit) || st.input_count > 0;
         let want_keydown = st.tracker.has_active_of::<Interaction>(InteractionEvent::KeyDown)
+            || !st.active_shortcuts.is_empty()
             || want_submit
             || has_hooks(self.key_interceptors.try_borrow().map(|h| h.is_empty()));
         let want_pointer_core = st.capture_count > 0
@@ -433,7 +434,13 @@ impl RootEventDelegator {
             if let Some(&(id, _)) =
                 sinks.find(&chain, |st, id| st.listens::<Interaction>(id, InteractionEvent::Focus))
             {
-                sinks.emit(|q, sid, ts| q.push_focus(sid, id, ts));
+                let fv = el.matches(":focus-visible").unwrap_or(false);
+                let flags = if fv {
+                    nve_abi::EventFlags::FOCUS_VISIBLE
+                } else {
+                    nve_abi::EventFlags::EMPTY
+                };
+                sinks.emit(|q, sid, ts| q.push_focus_with_flags(sid, id, ts, flags));
             }
         })
     }

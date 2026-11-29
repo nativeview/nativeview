@@ -511,7 +511,6 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         self.viewport_dirty = false;
         let t_mount = Instant::now();
         let scroll_changed = self.reconcile_scroll_offsets(store, changes, needs_layout);
-        let focus_blurred = self.reconcile_focus_state(store);
         self.frame_hooks_after_commit(store, changes);
         let hooks_changed = self.frame_hooks.watches_changes(changes);
         {
@@ -526,11 +525,10 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
                 );
         }
 
+        let focus_out = self.reconcile_focus_state(store);
         let mut plugin_dirty = std::mem::take(&mut self.plugin_dirty_scratch);
         plugin_dirty.clear();
-        if let Some(blurred) = focus_blurred {
-            plugin_dirty.push(blurred);
-        }
+        plugin_dirty.extend(focus_out.dirty.into_iter().flatten());
         if !self.table_registry.iter().is_empty() {
             for &id in changes.created.iter().chain(changes.removed.iter()) {
                 self.bump_plugin_epoch(id);
@@ -593,7 +591,7 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         let dirty_kind = self.sync_scene_for_commit(
             store,
             changes,
-            vp_dirty || layout_ran,
+            vp_dirty || layout_ran || focus_out.layout_rerun,
             &plugin_dirty,
             base_dirty,
         );

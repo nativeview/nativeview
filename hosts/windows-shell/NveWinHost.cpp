@@ -29,7 +29,7 @@ bool is_tab_focusable(const WinNodeVisual& v) noexcept {
 }
 
 bool is_node_shown(const WinNodeVisual& v) noexcept {
-  return v.visual.visibility != NVE_VISIBILITY_HIDDEN && v.visual.opacity > 0.001f;
+  return !v.display_none && v.visual.visibility != NVE_VISIBILITY_HIDDEN && v.visual.opacity > 0.001f;
 }
 
 bool is_click_focusable(const WinNodeVisual& v) noexcept {
@@ -50,7 +50,7 @@ void find_topmost_modal(const NveWinVisualTree& tree, std::span<const uint32_t> 
                         uint32_t& modal_root) noexcept {
   for (const uint32_t id : ids) {
     const WinNodeVisual* v = tree.find(id);
-    if (v == nullptr || v->interaction.disabled) continue;
+    if (v == nullptr || v->display_none || v->interaction.disabled) continue;
     const bool v_vis = v->visual.visibility == NVE_VISIBILITY_HIDDEN    ? false
                        : v->visual.visibility == NVE_VISIBILITY_VISIBLE ? true
                                                                         : visible;
@@ -64,7 +64,7 @@ void collect_tab_candidates(const NveWinVisualTree& tree, std::span<const uint32
                             std::vector<TabEntry>& out) {
   for (const uint32_t id : ids) {
     const WinNodeVisual* v = tree.find(id);
-    if (v == nullptr || v->interaction.disabled) continue;
+    if (v == nullptr || v->display_none || v->interaction.disabled) continue;
     const bool v_vis = v->visual.visibility == NVE_VISIBILITY_HIDDEN    ? false
                        : v->visual.visibility == NVE_VISIBILITY_VISIBLE ? true
                                                                         : visible;

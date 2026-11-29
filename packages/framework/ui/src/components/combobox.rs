@@ -42,6 +42,7 @@ pub fn Combobox(
     let theme = use_theme();
     let mut last_selected_prop = use_hook(|| CopyValue::new(selected.clone()));
     let mut pointer_down_on_input = use_hook(|| CopyValue::new(false));
+    let mut suppress_next_focus_open = use_hook(|| CopyValue::new(false));
     let mut state = use_signal(|| {
         let mut s = ComboboxState::new(options.clone(), multi).with_selected(selected.clone());
         s.set_loading(loading);
@@ -311,6 +312,9 @@ pub fn Combobox(
                     onpress: move |_| {
                         if !disabled && !opt_disabled {
                             let act = state.write().select_value(&opt_val);
+                            if !state.read().is_open() {
+                                suppress_next_focus_open.set(true);
+                            }
                             if matches!(
                                 act,
                                 ComboboxAction::Selected(_) | ComboboxAction::Deselected(_)
@@ -391,17 +395,23 @@ pub fn Combobox(
                 },
                 onpress: move |_| {
                     pointer_down_on_input.set(false);
+                    suppress_next_focus_open.set(false);
                     if !disabled {
                         state.write().open();
                     }
                 },
                 onfocus: move |_| {
+                    if *suppress_next_focus_open.peek() {
+                        suppress_next_focus_open.set(false);
+                        return;
+                    }
                     if !disabled && !*pointer_down_on_input.peek() {
                         state.write().open();
                     }
                 },
                 onblur: move |_| {
                     pointer_down_on_input.set(false);
+                    suppress_next_focus_open.set(false);
                 },
                 onchange: move |ev: TextEvent| {
                     pointer_down_on_input.set(false);

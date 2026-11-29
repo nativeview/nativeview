@@ -114,6 +114,7 @@ impl ArrowAxes {
         let (axes, oriented) = match role.unwrap_or_default() {
             "slider" | "tablist" | "menubar" => (Self::HORIZONTAL, true),
             "listbox" | "menu" => (Self::VERTICAL, true),
+            "radiogroup" | "radio" => (Self::BOTH, true),
             "combobox" | "spinbutton" => (Self::VERTICAL, false),
             "grid" | "treegrid" | "tree" => (Self::BOTH, false),
             _ => return Self::NONE,
@@ -128,8 +129,63 @@ impl ArrowAxes {
 
 /// `Element.closest` selector of the elements [`ArrowAxes::of_widget`] classifies.
 pub const ARROW_OWNER_SELECTOR: &str = "[data-nve-spatial-nav],select,[role=slider],\
-    [role=tablist],[role=menubar],[role=listbox],[role=menu],[role=combobox],[role=spinbutton],\
-    [role=grid],[role=treegrid],[role=tree]";
+    [role=tablist],[role=menubar],[role=listbox],[role=menu],[role=radiogroup],[role=radio],\
+    [role=combobox],[role=spinbutton],[role=grid],[role=treegrid],[role=tree]";
+
+/// Pure decision determining whether the Web host should call synchronous `ev.prevent_default()`
+/// for an ARIA widget navigation / activation key (`Space`, `Enter` on `<summary>`, `Arrow*`,
+/// `Home`, `End`, `PageUp`, `PageDown`) to prevent unwanted page scrolling or duplicate synthetic clicks.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn should_prevent_default_widget_key(
+    key: &str,
+    modifiers: EventFlags,
+    in_text_input: bool,
+    target_tag: &str,
+    target_role: Option<&str>,
+    nearest_summary_matches_key_el: bool,
+    owned_arrows: ArrowAxes,
+    has_keydown_listener: bool,
+) -> bool {
+    if !has_keydown_listener {
+        return false;
+    }
+    if modifiers.meta() || modifiers.ctrl() || modifiers.alt() {
+        return false;
+    }
+    if in_text_input {
+        return target_role == Some("combobox") && matches!(key, "ArrowUp" | "ArrowDown");
+    }
+    let is_native_button = target_tag.eq_ignore_ascii_case("BUTTON");
+    match key {
+        " " => {
+            if is_native_button {
+                return false;
+            }
+            nearest_summary_matches_key_el
+                || matches!(
+                    target_role,
+                    Some(
+                        "checkbox"
+                            | "switch"
+                            | "radio"
+                            | "option"
+                            | "tab"
+                            | "menuitem"
+                            | "slider"
+                            | "combobox"
+                            | "button"
+                    )
+                )
+        }
+        "Enter" => nearest_summary_matches_key_el,
+        "ArrowLeft" | "ArrowRight" => owned_arrows.owns_horizontal(),
+        "ArrowUp" | "ArrowDown" => owned_arrows.owns_vertical(),
+        "Home" | "End" => owned_arrows != ArrowAxes::NONE,
+        "PageUp" | "PageDown" => target_role == Some("slider"),
+        _ => false,
+    }
+}
 
 /// What an interceptor did with a key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -137,6 +193,8 @@ pub enum WebKeyDisposition {
     /// Not handled: later interceptors and the default `KeyDown` event run.
     #[default]
     PassThrough,
+    /// Prevent browser default action while allowing later interceptors and `KeyDown` to run.
+    PreventDefaultContinue,
     /// Handled: stop dispatch and call `preventDefault()`.
     ConsumedPreventDefault,
     /// Handled: stop dispatch but keep the browser default action.
@@ -188,13 +246,18 @@ impl KeyInterceptors {
         info: &WebKeyEventInfo<'_>,
     ) -> WebKeyDisposition {
         let mut after = None;
+        let mut prevent_default = false;
         loop {
             let next = cell
                 .try_borrow_mut()
                 .ok()
                 .and_then(|mut s| s.take_next(after));
             let Some((id, mut hook)) = next else {
-                return WebKeyDisposition::PassThrough;
+                return if prevent_default {
+                    WebKeyDisposition::PreventDefaultContinue
+                } else {
+                    WebKeyDisposition::PassThrough
+                };
             };
             let disposition = hook(info);
             let removed = match cell.try_borrow_mut() {
@@ -203,8 +266,15 @@ impl KeyInterceptors {
             };
             // A self-removed interceptor drops here, outside any borrow.
             drop(removed);
-            if disposition != WebKeyDisposition::PassThrough {
-                return disposition;
+            match disposition {
+                WebKeyDisposition::PassThrough => {}
+                WebKeyDisposition::PreventDefaultContinue => {
+                    prevent_default = true;
+                }
+                WebKeyDisposition::ConsumedPreventDefault
+                | WebKeyDisposition::ConsumedAllowDefault => {
+                    return disposition;
+                }
             }
             after = Some(id);
         }
@@ -294,7 +364,7 @@ mod wasm {
 
     use super::{
         ARROW_OWNER_SELECTOR, ArrowAxes, BodyKeyRoute, KeyInterceptors, WebKeyDisposition,
-        WebKeyEventInfo, is_text_like_input_type,
+        WebKeyEventInfo, is_text_like_input_type, should_prevent_default_widget_key,
     };
     use crate::events::{
         DomListenerGuard, collect_ancestors, now_us, read_dom_input_value, target_to_element,
@@ -411,6 +481,8 @@ mod wasm {
 
             let (in_text_input, is_multiline_input) =
                 el.as_ref().map_or((false, false), text_input_kind);
+            let target_owned_arrows = el.as_ref().map_or(ArrowAxes::NONE, owned_arrows);
+            let mut interceptor_prevent_default = false;
             if in_this_surface {
                 let info = WebKeyEventInfo {
                     modifiers: flags,
@@ -418,7 +490,7 @@ mod wasm {
                     is_composing: ke.is_composing(),
                     in_text_input,
                     is_multiline_input,
-                    owned_arrows: el.as_ref().map_or(ArrowAxes::NONE, owned_arrows),
+                    owned_arrows: target_owned_arrows,
                     target_node: chain.first().map(|&(id, _)| id),
                     timestamp_us: now_us().0,
                     surface_root: Some(r),
@@ -426,17 +498,15 @@ mod wasm {
                 };
                 match KeyInterceptors::try_dispatch(&interceptors, &info) {
                     WebKeyDisposition::PassThrough => {}
+                    WebKeyDisposition::PreventDefaultContinue => {
+                        interceptor_prevent_default = true;
+                    }
                     WebKeyDisposition::ConsumedPreventDefault => {
                         ev.prevent_default();
                         return;
                     }
                     WebKeyDisposition::ConsumedAllowDefault => return,
                 }
-            }
-
-            if in_this_surface && (ke.meta_key() || ke.ctrl_key()) && key.eq_ignore_ascii_case("k")
-            {
-                ev.prevent_default();
             }
 
             if key == "Enter"
@@ -455,24 +525,51 @@ mod wasm {
                 return;
             }
 
+            let shortcut_input = nve_tables::ShortcutInput {
+                key: &key,
+                code: &code,
+                key_code: ke.key_code(),
+                meta: ke.meta_key(),
+                ctrl: ke.ctrl_key(),
+                shift: ke.shift_key(),
+                alt: ke.alt_key(),
+                repeat: ke.repeat(),
+                is_composing: ke.is_composing(),
+                in_text_input,
+            };
+            let shortcut_prevent = {
+                let st = sinks.state.borrow();
+                st.matches_prevent_default_shortcut(&shortcut_input, st.platform_key_style)
+            };
+
             let key_hit = sinks
                 .find(&chain, |st, id| st.listens::<Interaction>(id, InteractionEvent::KeyDown));
-            // Prevent `<summary>` `Enter`/`Space` from firing a duplicate synthetic `click`
-            // (or scrolling the page) only when the `<summary>` itself handles unmodified
-            // `KeyDown` (never inside nested `<input>`/`<a href>`/`<button>` or with modifiers).
-            if matches!(key.as_str(), "Enter" | " ")
-                && !in_text_input
-                && !ke.meta_key()
-                && !ke.ctrl_key()
-                && !ke.alt_key()
-                && let Some((_, key_el)) = key_hit
-                && let Some(ref target_el) = el
-                && let Ok(Some(nearest)) =
-                    target_el.closest("a[href],button,input,select,textarea,summary")
-                && nearest.tag_name().eq_ignore_ascii_case("SUMMARY")
-                && r.contains(Some(&nearest))
-                && key_el.is_same_node(Some(&nearest))
-            {
+            let nearest_summary_matches = key_hit.is_some_and(|(_, key_el)| {
+                el.as_ref().is_some_and(|target_el| {
+                    target_el
+                        .closest("a[href],button,input,select,textarea,summary")
+                        .ok()
+                        .flatten()
+                        .is_some_and(|nearest| {
+                            nearest.tag_name().eq_ignore_ascii_case("SUMMARY")
+                                && r.contains(Some(&nearest))
+                                && key_el.is_same_node(Some(&nearest))
+                        })
+                })
+            });
+            let target_tag = el.as_ref().map(|e| e.tag_name()).unwrap_or_default();
+            let target_role = el.as_ref().and_then(|e| e.get_attribute("role"));
+            let widget_prevent = should_prevent_default_widget_key(
+                &key,
+                flags,
+                in_text_input,
+                &target_tag,
+                target_role.as_deref(),
+                nearest_summary_matches,
+                target_owned_arrows,
+                key_hit.is_some(),
+            );
+            if interceptor_prevent_default || shortcut_prevent || widget_prevent {
                 ev.prevent_default();
             }
             let target_id = key_hit
@@ -480,6 +577,9 @@ mod wasm {
                 .map_or(NodeId::ROOT, |&(id, _)| id);
             if ke.is_composing() {
                 flags = flags.union(EventFlags::COMPOSING);
+            }
+            if in_text_input {
+                flags = flags.union(EventFlags::IN_TEXT_INPUT);
             }
             let key_code = ke.key_code();
             sinks.emit(|q, sid, ts| {

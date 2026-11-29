@@ -16,6 +16,7 @@ use crate::components::html_tables::OverlaySpec;
 use crate::components::interactive::{use_instance_id, with_pressable_states};
 use crate::components::layout::Separator;
 use crate::components::overlay_close::use_close_latch;
+use crate::shortcuts::ModalShortcutScope;
 use crate::focus::{
     current_focused_id, notify_focus_scope, use_focus_scope, FocusScope, FocusTrap,
     FocusTrapAction, FocusableEntry,
@@ -296,7 +297,13 @@ pub fn Sheet(
     let has_header = title.is_some() || close_label.is_some();
 
     rsx! {
-        view {
+        ModalShortcutScope {
+            open,
+            close_on_escape,
+            on_escape: move |()| {
+                let _ = dismiss();
+            },
+            view {
             id: "{dialog_id}",
             test_id: "{base_id}",
             nve_table: sheet_table,
@@ -366,11 +373,22 @@ pub fn Sheet(
                                         let _ = dismiss();
                                     },
                                     onkeydown: move |ev: KeyEvent| {
-                                        let key_data = ev.data();
-                                        if matches!(key_data.key.as_str(), "Enter" | " " | "Space")
-                                            && dismiss()
+                                        #[cfg(not(target_arch = "wasm32"))]
                                         {
-                                            ev.stop_propagation();
+                                            let key_data = ev.data();
+                                            if !key_data.is_composing
+                                                && !key_data.meta
+                                                && !key_data.ctrl
+                                                && !key_data.alt
+                                                && matches!(key_data.key.as_str(), "Enter" | " " | "Space")
+                                                && dismiss()
+                                            {
+                                                ev.stop_propagation();
+                                            }
+                                        }
+                                        #[cfg(target_arch = "wasm32")]
+                                        {
+                                            let _ = ev;
                                         }
                                     },
                                     text {
@@ -389,6 +407,7 @@ pub fn Sheet(
                 nve_style: scroll_style,
                 {children}
             }
+        }
         }
     }
 }

@@ -110,15 +110,18 @@ impl WebBackend {
             let tag_changed = nid != NodeId::ROOT && !existing.tag_name().eq_ignore_ascii_case(tag);
             let flipped = has_inline != want_inline || has_para != want_para || tag_changed;
             if flipped {
-                let el = if tag_changed {
+                let (el, restore_focus) = if tag_changed {
                     let fresh = create_dom_element(doc, nid, tag, ns);
-                    self.retag_live(store, nid, &existing, &fresh);
+                    let was_active = self.retag_live(store, nid, &existing, &fresh);
                     retagged.push(nid);
-                    fresh
+                    (fresh, was_active)
                 } else {
-                    existing
+                    (existing, false)
                 };
                 self.sync_full_element(store, nid, &el);
+                if restore_focus && let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>() {
+                    let _ = html_el.focus();
+                }
                 for &child in store.children(nid) {
                     stack.push(child);
                 }

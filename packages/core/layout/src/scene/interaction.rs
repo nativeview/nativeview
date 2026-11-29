@@ -413,7 +413,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.interaction.set_focus(node_id, modality)
     }
 
-    /// Zero-alloc focus update against `store`, syncing any affected inline paragraphs.
+    /// Zero-alloc focus update against `store`, syncing any affected inline paragraphs and
+    /// capturing the focus anchor for deterministic post-commit unmount recovery.
     #[inline]
     pub fn set_focus_in_store(
         &mut self,
@@ -422,7 +423,17 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         modality: FocusModality,
     ) -> &[NodeId] {
         self.bump_interaction_epoch();
-        let _ = self.interaction.set_focus(node_id, modality);
+        let is_text = node_id.is_some_and(|id| nve_engine::is_text_entry_node(store, id));
+        let _ = self.interaction.set_focus_ex(node_id, modality, is_text);
+        if self.interaction.focused() == node_id {
+            nve_engine::snapshot_focus_anchor(
+                store,
+                self.interaction.focus_anchor_mut(),
+                node_id,
+                modality,
+                &mut self.focus_dfs_scratch,
+            );
+        }
         let dirty = self.interaction.last_dirty();
         if !dirty.is_empty() {
             let _ = self

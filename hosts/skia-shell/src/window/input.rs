@@ -4,8 +4,8 @@
 
 use std::time::{Duration, Instant};
 
-use nve_abi::{EventBatchBuf, InteractionEvent, NodeId, TextInputEvent, TimestampUs};
-use nve_backend_skia::FocusModality;
+use nve_abi::{EventBatchBuf, EventFlags, InteractionEvent, NodeId, TextInputEvent, TimestampUs};
+use nve_backend_skia::{FocusModality, InteractionState};
 use nve_layout::is_subtree_closed_overlay;
 use nve_store::NodeStore;
 use nve_tables::tables::{is_subtree_display_none, InputKind, Interaction, TextInput};
@@ -102,9 +102,9 @@ impl<A: DesktopApp> DesktopSession<A> {
         Ok(handled || visual_changed)
     }
 
-    /// Programmatically moves focus to `next_focus` (or blurs when `None`) with pointer modality.
+    /// Programmatically moves focus to `next_focus` (or blurs when `None`).
     pub fn focus_node(&mut self, next_focus: Option<NodeId>) -> Result<bool, DesktopHostError> {
-        self.focus_node_with_modality(next_focus, FocusModality::Pointer)
+        self.focus_node_with_modality(next_focus, FocusModality::Programmatic)
     }
 
     /// Moves focus to `next_focus` under `modality` (`Pointer` vs `Keyboard` for `:focus-visible`),
@@ -148,7 +148,21 @@ impl<A: DesktopApp> DesktopSession<A> {
             events.push_blur(self.surface_id, old_id, ts);
         }
         if let Some(new_id) = resolved_next {
-            events.push_focus(self.surface_id, new_id, ts);
+            let fv = self
+                .replica
+                .backend()
+                .interaction_state(new_id)
+                .contains(InteractionState::FOCUS_VISIBLE);
+            events.push_focus_with_flags(
+                self.surface_id,
+                new_id,
+                ts,
+                if fv {
+                    EventFlags::FOCUS_VISIBLE
+                } else {
+                    EventFlags::EMPTY
+                },
+            );
         }
         self.dispatch_and_redraw(&events)?;
         Ok(true)
