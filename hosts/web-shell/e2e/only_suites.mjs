@@ -4,6 +4,7 @@
 // capturePng, qaDir }` context.
 
 import { runCanvasLiveDprSuite } from "./canvas_dpr_e2e.mjs";
+import { runCloseRequestSuite } from "./close_request_e2e.mjs";
 import { runContainerQuerySuite } from "./container_query_e2e.mjs";
 import { runCoreControlsSuite } from "./core_controls_e2e.mjs";
 import { runForcedColorsBehavioralSuite } from "./forced_colors_e2e.mjs";
@@ -40,6 +41,13 @@ const ONLY_SUITES = {
       await setViewport(ctx.cdp, 390, 844, true);
       await ctx.evalJs(ctx.cdp, `document.querySelector('[data-testid="section-vector"]').scrollIntoView({ block: 'start' })`);
       await ctx.capturePng(ctx.cdp, ctx.qaDir, "mobile-07-vector");
+    },
+  },
+  "close-requests": {
+    ...KITCHEN_SINK,
+    async run(ctx) {
+      await navigate(ctx, "ks-nav-overlays", "Navigate to Overlays");
+      await runCloseRequestSuite(ctx);
     },
   },
   "container-queries": {

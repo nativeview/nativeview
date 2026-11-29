@@ -431,7 +431,6 @@ pub fn Popover(
     trigger_label: String,
     #[props(default)] on_open_change: Option<EventHandler<bool>>,
     #[props(default = true)] close_on_escape: bool,
-    #[props(default = "auto".to_owned())] popover_mode: String,
     #[props(default)] keep_mounted: bool,
     #[props(default)] anchor_rect: Option<Rect>,
     #[props(default)] overlay_size: Option<Size>,
@@ -563,13 +562,10 @@ pub fn Popover(
     if let Some(ref ay) = pos_arrow_y {
         popover_data.push(("arrow-y".to_owned(), ay.clone()));
     }
-    let is_manual_popover = popover_mode.trim().eq_ignore_ascii_case("manual");
     let popover_table = super::html_tables::html_popover_table(
-        popover_mode.to_owned(),
         open,
         OverlaySpec::anchored(OverlayLayer::Popover, trigger_id.clone(), open, resolved_opts)
-            .with_close_on_escape(close_on_escape)
-            .with_manual(is_manual_popover),
+            .with_close_on_escape(close_on_escape),
         popover_data,
     );
 

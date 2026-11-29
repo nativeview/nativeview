@@ -397,7 +397,6 @@ pub fn Tooltip(
                     if let Some(ref ax) = pos_arrow_x { tip_data.push(("arrow-x".to_owned(), ax.clone())); }
                     if let Some(ref ay) = pos_arrow_y { tip_data.push(("arrow-y".to_owned(), ay.clone())); }
                     let tip_table = super::html_tables::html_popover_table(
-                        "hint".to_owned(),
                         true,
                         OverlaySpec::anchored(
                             OverlayLayer::Tooltip,

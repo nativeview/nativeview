@@ -185,8 +185,10 @@ fn NonEscapablePopoverInDialogApp() -> Element {
     }
 }
 
-/// A non-modal overlay that refuses `Escape` is no close watcher (`popover="manual"`): the
-/// request passes it to the escapable dialog beneath.
+/// A non-modal overlay that refuses `Escape` is no close watcher: the request passes it to the
+/// escapable dialog beneath. On Web the same flags derive `popover="manual"`
+/// (`OverlaySpec::html_popover_mode`), so the browser's close watcher stack skips it too; the
+/// Web E2E (`hosts/web-shell/e2e/close_request_e2e.mjs`) checks that half in Chrome.
 #[test]
 fn non_escapable_non_modal_overlay_is_skipped() {
     let mut h = UiHarness::new(NonEscapablePopoverInDialogApp);

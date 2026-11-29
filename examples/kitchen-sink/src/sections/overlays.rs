@@ -41,6 +41,7 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
     let mut sheet_detent_idx = use_signal(|| 1usize);
     let mut sheet_detent_label = use_signal(|| "Half (50%)".to_owned());
     let mut clipped_popover_open = use_signal(|| false);
+    let mut sticky_popover_open = use_signal(|| false);
     let mut clipped_dialog_open = use_signal(|| false);
 
     let text_primary = theme.text.primary;
@@ -453,6 +454,24 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                                 size: ButtonSize::Sm,
                                 on_press: move |_| clipped_popover_open.set(false),
                                 text { "Got it" }
+                            }
+                        }
+                    }
+                    Popover {
+                        test_id: Some("ks-sticky-popover".to_owned()),
+                        open: sticky_popover_open(),
+                        close_on_escape: false,
+                        trigger_label: "Sticky Popover".to_owned(),
+                        on_open_change: move |next: bool| sticky_popover_open.set(next),
+                        view {
+                            nve_style: TypedStyle::new().width_px(240.0).flex_col().gap(8.0),
+                            text {
+                                nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(700).color(text_primary),
+                                "Ignores Escape"
+                            }
+                            text {
+                                nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
+                                "close_on_escape: false. Escape passes to the overlay beneath; an outside press still dismisses it."
                             }
                         }
                     }

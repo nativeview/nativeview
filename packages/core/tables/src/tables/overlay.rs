@@ -216,6 +216,24 @@ word_flags! {
     }
 }
 
+impl OverlayFlags {
+    /// Whether an outside press closes an overlay on `layer` with these flags: `LIGHT_DISMISS`, or
+    /// implied by the `Popover` / `Menu` layers, never for `MANUAL`. The one resolution every
+    /// host (layout scene, Web manual-popover light dismiss) reads.
+    #[inline]
+    pub const fn light_dismiss_on(self, layer: OverlayLayer) -> bool {
+        !self.contains(Self::MANUAL)
+            && (self.contains(Self::LIGHT_DISMISS)
+                || matches!(layer, OverlayLayer::Popover | OverlayLayer::Menu))
+    }
+
+    /// Whether an unconsumed close request closes this overlay (never for `MANUAL`).
+    #[inline]
+    pub const fn closes_on_escape(self) -> bool {
+        self.contains(Self::CLOSE_ON_ESCAPE) && !self.contains(Self::MANUAL)
+    }
+}
+
 /// Cross-platform floating overlay table (`nve.overlay`) driving top-layer promotion,
 /// anchor-relative positioning, collision flipping/shifting, and modal backdrop scrims.
 #[derive(NveTable)]

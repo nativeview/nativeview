@@ -389,11 +389,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let layer = ov.layer();
         let is_modal = layer == OverlayLayer::Modal;
         let has_backdrop_scrim = is_modal || opts.contains(OverlayFlags::BACKDROP_SCRIM);
-        let is_manual = opts.contains(OverlayFlags::MANUAL);
-        let light_dismiss = !is_manual
-            && (opts.contains(OverlayFlags::LIGHT_DISMISS)
-                || matches!(layer, OverlayLayer::Popover | OverlayLayer::Menu));
-        let close_on_escape = opts.contains(OverlayFlags::CLOSE_ON_ESCAPE);
+        let light_dismiss = opts.light_dismiss_on(layer);
+        let close_on_escape = opts.closes_on_escape();
         let backdrop_color = ColorRgba::from_u32(ov.backdrop_color().to_word());
         let pad = if ov.viewport_padding_px().is_finite() {
             ov.viewport_padding_px().max(0.0)

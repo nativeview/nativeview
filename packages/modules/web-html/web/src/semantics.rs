@@ -168,7 +168,7 @@ impl WebTableSystem for HtmlSemanticsWebSystem {
 
     #[cfg(target_arch = "wasm32")]
     fn click_interceptor(&self) -> Option<nve_backend_web::ClickInterceptor> {
-        Some(overlay::try_dialog_backdrop_fallback)
+        Some(overlay::intercept_click)
     }
 
     #[cfg(target_arch = "wasm32")]

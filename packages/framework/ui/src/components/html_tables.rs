@@ -109,14 +109,20 @@ impl OverlaySpec {
         self
     }
 
-    pub(crate) fn with_manual(mut self, manual: bool) -> Self {
-        if manual {
-            self.options = self
-                .options
-                .difference(OverlayFlags::LIGHT_DISMISS.union(OverlayFlags::CLOSE_ON_ESCAPE))
-                .union(OverlayFlags::MANUAL);
+    /// The HTML `popover` mode these flags mean, so the browser's native top layer can never
+    /// disagree with the runtime ([INV:close-request-single-path]): an overlay that closes on a
+    /// close request is a close watcher (`hint` for tooltips, `auto` for light-dismiss popovers
+    /// and menus); every other one is `manual` (no close watcher, so the browser's `Escape` passes
+    /// it to the overlay beneath, exactly as `LaidOutScene::close_request_target` skips it). A
+    /// `manual` overlay that still light-dismisses (a non-escapable popover) gets its outside
+    /// press from the Web overlay runtime (`data-nve-light-dismiss`).
+    pub(crate) fn html_popover_mode(&self) -> PopoverMode {
+        let light_dismiss = self.options.light_dismiss_on(self.layer);
+        match (self.options.closes_on_escape(), self.layer) {
+            (true, OverlayLayer::Tooltip) => PopoverMode::Hint,
+            (true, _) if light_dismiss => PopoverMode::Auto,
+            _ => PopoverMode::Manual,
         }
-        self
     }
 
     fn apply(&self, tx: &mut nve_store::Transaction<'_>, node: nve_store::NodeId) {
@@ -285,21 +291,17 @@ pub(crate) fn html_data_attrs(pairs: Vec<(String, String)>) -> TableAttr {
     })
 }
 
+/// `[popover]` overlay table: the popover mode derives from `overlay`'s flags
+/// ([`OverlaySpec::html_popover_mode`]), never from a separate prop.
 pub(crate) fn html_popover_table(
-    popover_mode: String,
     open: bool,
     overlay: OverlaySpec,
     data_pairs: Vec<(String, String)>,
 ) -> TableAttr {
+    let mode = overlay.html_popover_mode();
     table_attr_fn(move |tx, node| {
-        let mode = match popover_mode.trim() {
-            "auto" => Some(PopoverMode::Auto),
-            "manual" => Some(PopoverMode::Manual),
-            "hint" => Some(PopoverMode::Hint),
-            _ => None,
-        };
         tx.edit::<HtmlSemantics>(node)
-            .popover(mode)
+            .popover(Some(mode))
             .data_nve_open(open);
         overlay.apply(tx, node);
         if !data_pairs.is_empty() {
@@ -307,4 +309,35 @@ pub(crate) fn html_popover_table(
                 .entries(Some(DataAttrList::from_pairs(data_pairs.clone())));
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use nve_tables::tables::OverlayLayer;
+    use nve_web_html::PopoverMode;
+
+    use super::OverlaySpec;
+    use crate::positioning::{Placement, PositionOptions};
+
+    fn anchored(layer: OverlayLayer) -> OverlaySpec {
+        OverlaySpec::anchored(layer, "t".to_owned(), true, PositionOptions::new(Placement::Bottom))
+    }
+
+    /// The HTML popover mode is a pure function of the overlay flags, so the browser's close
+    /// watcher stack mirrors `LaidOutScene::close_request_target` on every overlay kind.
+    #[test]
+    fn popover_mode_derives_from_overlay_flags() {
+        assert_eq!(anchored(OverlayLayer::Popover).html_popover_mode(), PopoverMode::Auto);
+        assert_eq!(anchored(OverlayLayer::Menu).html_popover_mode(), PopoverMode::Auto);
+        assert_eq!(anchored(OverlayLayer::Tooltip).html_popover_mode(), PopoverMode::Hint);
+        // A non-escapable popover is no close watcher: `Escape` passes it (light dismiss is
+        // driven by the Web overlay runtime instead).
+        let sticky = anchored(OverlayLayer::Popover).with_close_on_escape(false);
+        assert_eq!(sticky.html_popover_mode(), PopoverMode::Manual);
+        assert!(sticky.options.light_dismiss_on(sticky.layer));
+        assert_eq!(anchored(OverlayLayer::Tooltip).with_close_on_escape(false).html_popover_mode(), PopoverMode::Manual);
+        let toast = OverlaySpec::manual_popover(true);
+        assert_eq!(toast.html_popover_mode(), PopoverMode::Manual);
+        assert!(!toast.options.light_dismiss_on(toast.layer));
+    }
 }

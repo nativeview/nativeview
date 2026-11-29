@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { capturePng, runKitchenSinkBehavioralSuite } from "./kitchen_sink_behavioral.mjs";
 import { onlySuite } from "./only_suites.mjs";
 import { runCanvasLiveDprSuite } from "./canvas_dpr_e2e.mjs";
+import { runCloseRequestSuite } from "./close_request_e2e.mjs";
 import { runTvGamepadE2eSuite } from "./tv_gamepad_e2e.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -1284,6 +1285,7 @@ async function main() {
       "Success toast rendered in ToastViewport",
       () => (document.getElementById("app")?.innerText || "").includes("Build Verified")
     );
+    await runCloseRequestSuite({ cdp, evalJs, waitForCondition, clickElement, pressKey });
 
     // Navigate to Motion & Resilience -> Trigger ErrorBoundary -> Verify Fallback -> Retry recovery!
     await clickElement(cdp, findByTestId("ks-nav-motion"), "Navigate to Motion & Resilience section");

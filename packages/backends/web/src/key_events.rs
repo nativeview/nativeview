@@ -199,7 +199,7 @@ pub fn should_prevent_default_escape(
     modifiers: EventFlags,
     app_close_request: Option<bool>,
 ) -> bool {
-    matches!(key, "Escape" | "Esc")
+    key == "Escape"
         && !modifiers.meta()
         && !modifiers.ctrl()
         && !modifiers.alt()

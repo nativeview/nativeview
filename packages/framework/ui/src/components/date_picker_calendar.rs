@@ -343,7 +343,6 @@ pub(crate) fn render_calendar_dialog(
     if let Some(ref ax) = pos_arrow_x { cal_data.push(("arrow-x".to_owned(), ax.clone())); }
     if let Some(ref ay) = pos_arrow_y { cal_data.push(("arrow-y".to_owned(), ay.clone())); }
     let cal_table = super::html_tables::html_popover_table(
-        "auto".to_owned(),
         true,
         OverlaySpec::anchored(OverlayLayer::Popover, trigger_id, true, pos_opts),
         cal_data,

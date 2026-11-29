@@ -1,9 +1,11 @@
 //! Native top-layer runtime for [`HtmlSemantics`](nve_web_html::HtmlSemantics) overlays:
 //! `<dialog>` `show()` / `showModal()` / `close()` (modality from `Accessibility::modal`), the
 //! `closedby="any"` backdrop-click fallback for browsers without native `closedBy`,
-//! `[popover]` `showPopover()` / `hidePopover()` driven by `data_nve_open`, and the native
-//! close bridges (`<dialog>` `close`, `[popover]` `toggle` to `closed`) reported to the app as
-//! `Custom { name: "close" }` events.
+//! `[popover]` `showPopover()` / `hidePopover()` driven by `data_nve_open`, the outside-press
+//! light dismiss of `popover="manual"` overlays whose flags still light-dismiss (a non-escapable
+//! popover: `manual` so it is no close watcher, see `OverlayFlags::light_dismiss_on`), and the
+//! native close bridges (`<dialog>` `close`, `[popover]` `toggle` to `closed`) reported to the
+//! app as `Custom { name: "close" }` events.
 
 /// A dialog's border box in client (viewport) coordinates.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -41,9 +43,7 @@ pub fn should_close_dialog_on_backdrop_click(
 #[cfg(target_arch = "wasm32")]
 pub use live::backdrop_fallback_close_count;
 #[cfg(target_arch = "wasm32")]
-pub(crate) use live::{
-    CLOSE_BRIDGES, cleanup_removed_overlay, sync_overlay_state, try_dialog_backdrop_fallback,
-};
+pub(crate) use live::{CLOSE_BRIDGES, cleanup_removed_overlay, intercept_click, sync_overlay_state};
 
 #[cfg(target_arch = "wasm32")]
 mod live {
@@ -52,7 +52,7 @@ mod live {
     use nve_backend_web::NativeEventBridge;
     use nve_tables::tables::{Accessibility, Overlay, OverlayFlags, OverlayLayer};
     use nve_store::{NodeId, NodeStore};
-    use nve_web_html::HtmlSemantics;
+    use nve_web_html::{HtmlSemantics, PopoverMode};
     use wasm_bindgen::JsCast;
     use wasm_bindgen::prelude::wasm_bindgen;
 
@@ -82,12 +82,35 @@ export function nve_sync_popover_state(el, open, anchorId) {
 export function nve_toggle_event_closed(ev) {
   return ev.newState === 'closed';
 }
+export function nve_light_dismiss_manual_popovers(target) {
+  if (!(target instanceof Node)) return;
+  let open;
+  try {
+    open = document.querySelectorAll('[data-nve-light-dismiss]:popover-open');
+  } catch (_) {
+    return;
+  }
+  for (const el of open) {
+    if (el.contains(target)) continue;
+    const anchorId = el.getAttribute('data-nve-light-dismiss');
+    const anchor = anchorId ? document.getElementById(anchorId) : null;
+    if (anchor && anchor.contains(target)) continue;
+    try {
+      el.hidePopover();
+    } catch (_) {}
+  }
+}
 ")]
     extern "C" {
         fn nve_supports_dialog_closedby() -> bool;
         fn nve_sync_popover_state(el: &web_sys::Element, open: bool, anchor_id: &str);
         fn nve_toggle_event_closed(ev: &web_sys::Event) -> bool;
+        fn nve_light_dismiss_manual_popovers(target: &wasm_bindgen::JsValue);
     }
+
+    /// Marks a `popover="manual"` overlay whose flags light-dismiss; the value is its anchor id
+    /// (a press on the anchor toggles it through the app instead).
+    const LIGHT_DISMISS_ATTR: &str = "data-nve-light-dismiss";
 
     /// Name of the `Custom` event a user/browser-initiated overlay close reports.
     const CLOSE_EVENT: &str = "close";
@@ -149,6 +172,15 @@ export function nve_toggle_event_closed(ev) {
             let want_open = overlay_open.unwrap_or(row.data_nve_open());
             let was_opened = popover_was_opened(el);
             let active_was_inside = !want_open && focus_within(el);
+            let emulated_light_dismiss = row.popover() == Some(PopoverMode::Manual)
+                && overlay
+                    .as_ref()
+                    .is_some_and(|ov| ov.options().light_dismiss_on(ov.layer()));
+            if emulated_light_dismiss {
+                let _ = el.set_attribute(LIGHT_DISMISS_ATTR, anchor_id);
+            } else {
+                let _ = el.remove_attribute(LIGHT_DISMISS_ATTR);
+            }
             nve_sync_popover_state(el, want_open, anchor_id);
             if want_open {
                 let _ = el.set_attribute("data-nve-opened", "true");
@@ -291,9 +323,20 @@ export function nve_toggle_event_closed(ev) {
         BACKDROP_FALLBACK_CLOSES.load(Ordering::Relaxed)
     }
 
-    /// Root-delegator click hook: closes an open `<dialog closedby="any">` on a backdrop hit when
-    /// the browser lacks native `closedBy`. Returns `true` when it consumed the click.
-    pub(crate) fn try_dialog_backdrop_fallback(ev: &web_sys::MouseEvent) -> bool {
+    /// Root-delegator click hook: light-dismisses the open `[data-nve-light-dismiss]` manual
+    /// popovers the click lies outside of (and outside their anchor; the `toggle` close bridge
+    /// reports the close), then runs the `<dialog closedby="any">` backdrop fallback. Returns
+    /// `true` when the click was consumed.
+    pub(crate) fn intercept_click(ev: &web_sys::MouseEvent) -> bool {
+        if let Some(target) = ev.target() {
+            nve_light_dismiss_manual_popovers(target.as_ref());
+        }
+        try_dialog_backdrop_fallback(ev)
+    }
+
+    /// Closes an open `<dialog closedby="any">` on a backdrop hit when the browser lacks native
+    /// `closedBy`. Returns `true` when it consumed the click.
+    fn try_dialog_backdrop_fallback(ev: &web_sys::MouseEvent) -> bool {
         let Some(dialog) = ev
             .target()
             .and_then(|t| t.dyn_into::<web_sys::HtmlDialogElement>().ok())

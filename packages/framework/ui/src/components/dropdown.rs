@@ -84,7 +84,6 @@ pub fn DropdownMenu(
     items: Vec<MenuItem>,
     #[props(default)] on_open_change: Option<EventHandler<bool>>,
     #[props(default)] on_select: Option<EventHandler<String>>,
-    #[props(default = "auto".to_owned())] popover_mode: String,
     #[props(default)] keep_mounted: bool,
     #[props(default)] anchor_rect: Option<Rect>,
     #[props(default)] overlay_size: Option<Size>,
@@ -334,7 +333,6 @@ pub fn DropdownMenu(
         menu_data.push(("arrow-y".to_owned(), ay.clone()));
     }
     let menu_popover_table = super::html_tables::html_popover_table(
-        popover_mode.to_owned(),
         open,
         OverlaySpec::anchored(OverlayLayer::Menu, trigger_id.clone(), open, default_opts),
         menu_data,

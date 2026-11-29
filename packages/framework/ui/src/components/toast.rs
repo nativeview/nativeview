@@ -434,7 +434,6 @@ pub fn ToastViewport(#[props(default)] test_id: Option<String>) -> Element {
     }
 
     let toast_overlay = html_popover_table(
-        "manual".to_owned(),
         true,
         OverlaySpec::manual_popover(true),
         Vec::new(),

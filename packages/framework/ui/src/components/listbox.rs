@@ -170,7 +170,6 @@ pub fn listbox_option_text_style(
 /// return-focus target (a light-dismiss press elsewhere keeps the natively moved focus).
 pub fn listbox_popover_table(anchor_id: String, open: bool) -> nve_dioxus::TableAttr {
     super::html_tables::html_popover_table(
-        "auto".to_owned(),
         open,
         OverlaySpec::anchored(
             OverlayLayer::Popover,
