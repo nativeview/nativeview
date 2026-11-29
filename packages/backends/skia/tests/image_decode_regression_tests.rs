@@ -123,6 +123,34 @@ fn undecodable_source_is_never_re_decoded_within_a_generation() {
 }
 
 #[test]
+fn failed_source_is_retried_after_the_backoff_and_loads_once_fixed() {
+    let dir = std::env::temp_dir().join(format!("nve_img_regress_retry_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    let path = dir.join("late.png");
+    std::fs::write(&path, b"\x89PNG\r\n\x1a\npartially written").expect("write");
+    let uri = format!("file://{}", path.display());
+    let (cache, _) = counting_cache(8, 1024 * 1024);
+    cache.set_failed_decode_retry_after(std::time::Duration::from_millis(50));
+    let _ = cache.lookup_or_enqueue_async(&uri, 64.0, 64.0, ImageFit::Contain, || None);
+    cache.drain_workers();
+    assert!(matches!(
+        cache.lookup_or_enqueue_async(&uri, 64.0, 64.0, ImageFit::Contain, || None),
+        ImageLookup::Failed
+    ));
+    // The writer finishes; after the backoff the transient failure is retried and the image loads.
+    std::fs::write(&path, make_split_png(128, 128, false)).expect("finish file");
+    std::thread::sleep(std::time::Duration::from_millis(80));
+    let _ = cache.lookup_or_enqueue_async(&uri, 64.0, 64.0, ImageFit::Contain, || None);
+    cache.drain_workers();
+    assert!(matches!(
+        cache.lookup_or_enqueue_async(&uri, 64.0, 64.0, ImageFit::Contain, || None),
+        ImageLookup::Hit { .. }
+    ));
+    cache.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn requests_before_dimensions_are_known_share_one_decode() {
     let (dir, uri) = temp_png("unknown_dims", &make_split_png(4000, 3000, false));
     let (cache, _) = counting_cache(16, 64 * 1024 * 1024);

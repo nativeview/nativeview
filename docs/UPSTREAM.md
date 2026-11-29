@@ -49,6 +49,12 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 - **Upstream**: kunobi-ninja/kache#1420, fixed by PR #1425 (first released in v1.0.0, 2026-10-05). Related: #1853 (replayed paths outside `OUT_DIR` that no longer exist), #1688 (dep-info naming the storing worktree's target dir, cosmetic).
 - **Mitigation**: build scripts declare `rerun-if-changed` paths relative to the package and write no absolute path into `OUT_DIR` (`include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../…"))`); `examples/nve-docs-site/tests/build_script_outputs.rs` locks both. Upgrade kache to ≥ 1.0.0. Escape hatches for one build: `KACHE_BUILD_SCRIPT_CACHE=0` (build-script run cache only; it has no config-file key), `KACHE_DISABLED=1`, or bypass the wrapper with `RUSTC_WRAPPER= cargo …` / `CARGO_BUILD_RUSTC_WRAPPER= cargo …`.
 
+### Robolectric native graphics (`robolectric 4.14.1`, `@GraphicsMode(NATIVE)`, macOS arm64)
+
+- **Symptom**: the test JVM aborts (exit 134, test shown as `SKIPPED`) with `JniConstants F … Class not found: java/nio/FloatBuffer` (or `ShortBuffer`) when the first native image decode runs on background threads, e.g. the bitmap cache's decode pool.
+- **Cause**: the native runtime resolves its `java.nio` classes lazily on first use; concurrent first use off the main thread makes `FindClass` fail fatally. No upstream Robolectric issue found; the same abort is reported downstream (e.g. ivanDsky/PuzzleBox#1325, biskyt/MyTVPlayer#60).
+- **Mitigation**: decode one image on the main thread before any worker decodes (`warmNativeDecoderOnMainThread` in `NveAndroidBitmapCacheTest`, the warm-up in `NveImageStateTest`).
+
 ### Rust `std` on `wasm32-unknown-unknown`
 
 - **`std::time::Instant::now()` panics at runtime**

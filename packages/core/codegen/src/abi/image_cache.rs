@@ -1,8 +1,8 @@
 //! Image-cache policy constants (`nve_abi::image`) for the Swift, Java and C/C++ hosts.
 
 use nve_abi::image::{
-    IMAGE_DECODE_BUCKETS, MAX_PENDING_DECODE_JOBS, SMALL_ICON_NATURAL_THRESHOLD_PX,
-    SYNC_INLINE_DECODE_MAX_BYTES,
+    FAILED_DECODE_RETRY_MS, IMAGE_DECODE_BUCKETS, MAX_PENDING_DECODE_JOBS,
+    SMALL_ICON_NATURAL_THRESHOLD_PX, SYNC_INLINE_DECODE_MAX_BYTES,
 };
 
 use crate::schema::export::GeneratedFile;
@@ -17,7 +17,8 @@ fn swift() -> GeneratedFile {
     GeneratedFile {
         relative_path: "packages/core/host-swift/Sources/NveHost/NveImageCachePolicy.generated.swift".into(),
         content: format!(
-            "// {HEADER}\n\n/// Cross-host image-cache policy (decode buckets, sync-decode limits, queue cap).\npublic enum NveImageCachePolicy {{\n    /// Ascending half-octave max-edge decode buckets (physical px).\n    public static let decodeBuckets: [Int] = [{b}]\n    /// Sources whose natural max edge is `<=` this are never downscaled.\n    public static let smallIconNaturalThresholdPx: Int = {icon}\n    /// Encoded payloads up to this size (declaring small dimensions) decode synchronously.\n    public static let syncInlineDecodeMaxBytes: Int = {sync}\n    /// Maximum queued off-thread decode requests per cache.\n    public static let maxPendingDecodeJobs: Int = {jobs}\n}}\n",
+            "// {HEADER}\n\n/// Cross-host image-cache policy (decode buckets, sync-decode limits, queue cap).\npublic enum NveImageCachePolicy {{\n    /// Ascending half-octave max-edge decode buckets (physical px).\n    public static let decodeBuckets: [Int] = [{b}]\n    /// Sources whose natural max edge is `<=` this are never downscaled.\n    public static let smallIconNaturalThresholdPx: Int = {icon}\n    /// Encoded payloads up to this size (declaring small dimensions) decode synchronously.\n    public static let syncInlineDecodeMaxBytes: Int = {sync}\n    /// Maximum queued off-thread decode requests per cache.\n    public static let maxPendingDecodeJobs: Int = {jobs}\n    /// Milliseconds before a failed decode is retried.\n    public static let failedDecodeRetryMs: Int = {retry}\n}}\n",
+            retry = FAILED_DECODE_RETRY_MS,
             b = buckets(),
             icon = SMALL_ICON_NATURAL_THRESHOLD_PX,
             sync = SYNC_INLINE_DECODE_MAX_BYTES,
@@ -30,12 +31,13 @@ fn java() -> GeneratedFile {
     GeneratedFile {
         relative_path: "packages/core/host-java/src/main/java/dev/nve/host/generated/NveImageCachePolicy.java".into(),
         content: format!(
-            "// {HEADER}\npackage dev.nve.host.generated;\n\n/** Cross-host image-cache policy (decode buckets, sync-decode limits, queue cap). */\npublic final class NveImageCachePolicy {{\n    private NveImageCachePolicy() {{}}\n\n    private static final int[] DECODE_BUCKETS = {{{b}}};\n\n    /** Number of ascending half-octave max-edge decode buckets. */\n    public static final int DECODE_BUCKET_COUNT = {n};\n    /** Sources whose natural max edge is {{@code <=}} this are never downscaled. */\n    public static final int SMALL_ICON_NATURAL_THRESHOLD_PX = {icon};\n    /** Encoded payloads up to this size (declaring small dimensions) decode synchronously. */\n    public static final int SYNC_INLINE_DECODE_MAX_BYTES = {sync};\n    /** Maximum queued off-thread decode requests per cache. */\n    public static final int MAX_PENDING_DECODE_JOBS = {jobs};\n\n    /** The {{@code index}}-th ascending decode bucket (physical px). */\n    public static int decodeBucket(int index) {{\n        return DECODE_BUCKETS[index];\n    }}\n}}\n",
+            "// {HEADER}\npackage dev.nve.host.generated;\n\n/** Cross-host image-cache policy (decode buckets, sync-decode limits, queue cap). */\npublic final class NveImageCachePolicy {{\n    private NveImageCachePolicy() {{}}\n\n    private static final int[] DECODE_BUCKETS = {{{b}}};\n\n    /** Number of ascending half-octave max-edge decode buckets. */\n    public static final int DECODE_BUCKET_COUNT = {n};\n    /** Sources whose natural max edge is {{@code <=}} this are never downscaled. */\n    public static final int SMALL_ICON_NATURAL_THRESHOLD_PX = {icon};\n    /** Encoded payloads up to this size (declaring small dimensions) decode synchronously. */\n    public static final int SYNC_INLINE_DECODE_MAX_BYTES = {sync};\n    /** Maximum queued off-thread decode requests per cache. */\n    public static final int MAX_PENDING_DECODE_JOBS = {jobs};\n    /** Milliseconds before a failed decode is retried. */\n    public static final int FAILED_DECODE_RETRY_MS = {retry};\n\n    /** The {{@code index}}-th ascending decode bucket (physical px). */\n    public static int decodeBucket(int index) {{\n        return DECODE_BUCKETS[index];\n    }}\n}}\n",
             b = buckets(),
             n = IMAGE_DECODE_BUCKETS.len(),
             icon = SMALL_ICON_NATURAL_THRESHOLD_PX,
             sync = SYNC_INLINE_DECODE_MAX_BYTES,
             jobs = MAX_PENDING_DECODE_JOBS,
+            retry = FAILED_DECODE_RETRY_MS,
         ),
     }
 }
@@ -44,12 +46,13 @@ fn c_header() -> GeneratedFile {
     GeneratedFile {
         relative_path: "packages/core/host-cxx/include/nve/generated/nve_image_cache.generated.h".into(),
         content: format!(
-            "/* {HEADER} */\n#ifndef NVE_IMAGE_CACHE_GENERATED_H\n#define NVE_IMAGE_CACHE_GENERATED_H\n\n#include <stdint.h>\n\n/* Cross-host image-cache policy (decode buckets, sync-decode limits, queue cap). */\n#define NVE_IMAGE_DECODE_BUCKET_COUNT {n}u\n#define NVE_SMALL_ICON_NATURAL_THRESHOLD_PX {icon}u\n#define NVE_SYNC_INLINE_DECODE_MAX_BYTES {sync}u\n#define NVE_MAX_PENDING_DECODE_JOBS {jobs}u\n\n/* Ascending half-octave max-edge decode buckets (physical px). */\nstatic const uint16_t NVE_IMAGE_DECODE_BUCKETS[NVE_IMAGE_DECODE_BUCKET_COUNT] = {{{b}}};\n\n#endif /* NVE_IMAGE_CACHE_GENERATED_H */\n",
+            "/* {HEADER} */\n#ifndef NVE_IMAGE_CACHE_GENERATED_H\n#define NVE_IMAGE_CACHE_GENERATED_H\n\n#include <stdint.h>\n\n/* Cross-host image-cache policy (decode buckets, sync-decode limits, queue cap). */\n#define NVE_IMAGE_DECODE_BUCKET_COUNT {n}u\n#define NVE_SMALL_ICON_NATURAL_THRESHOLD_PX {icon}u\n#define NVE_SYNC_INLINE_DECODE_MAX_BYTES {sync}u\n#define NVE_MAX_PENDING_DECODE_JOBS {jobs}u\n#define NVE_FAILED_DECODE_RETRY_MS {retry}u\n\n/* Ascending half-octave max-edge decode buckets (physical px; 26 bytes per translation unit). */\nstatic const uint16_t NVE_IMAGE_DECODE_BUCKETS[NVE_IMAGE_DECODE_BUCKET_COUNT] = {{{b}}};\n\n#endif /* NVE_IMAGE_CACHE_GENERATED_H */\n",
             b = buckets(),
             n = IMAGE_DECODE_BUCKETS.len(),
             icon = SMALL_ICON_NATURAL_THRESHOLD_PX,
             sync = SYNC_INLINE_DECODE_MAX_BYTES,
             jobs = MAX_PENDING_DECODE_JOBS,
+            retry = FAILED_DECODE_RETRY_MS,
         ),
     }
 }

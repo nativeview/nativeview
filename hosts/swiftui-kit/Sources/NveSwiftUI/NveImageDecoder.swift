@@ -147,6 +147,25 @@ public enum NveImageDecoder {
     }
 
     /// Computes aspect-aware quantized target bucket for `naturalSize` drawn into `targetSizePx`.
+    /// Largest bucket `<= bucket` (`0` = natural size) whose decoded RGBA buffer fits `maxBytes`,
+    /// so a source is never decoded into an image the cache must reject. Falls back to the smallest.
+    public static func clampBucketToBudget(naturalSize: CGSize, bucket: Int, maxBytes: Int) -> Int {
+        let nw = Double(naturalSize.width)
+        let nh = Double(naturalSize.height)
+        let natMax = max(nw, nh)
+        guard natMax > 0 else { return bucket }
+        func bytes(_ b: Int) -> Double {
+            if b == 0 || Double(b) >= natMax { return nw * nh * 4 }
+            let scale = Double(b) / natMax
+            return (nw * scale).rounded(.up) * (nh * scale).rounded(.up) * 4
+        }
+        if bytes(bucket) <= Double(maxBytes) { return bucket }
+        for b in decodeBuckets.reversed() where (bucket == 0 || b < bucket) && Double(b) < natMax {
+            if bytes(b) <= Double(maxBytes) { return b }
+        }
+        return decodeBuckets[0]
+    }
+
     public static func computeBucket(
         naturalSize: CGSize,
         targetSizePx: CGSize,

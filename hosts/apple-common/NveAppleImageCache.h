@@ -16,6 +16,7 @@ typedef UIImageView NvePlatformImageView;
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -64,9 +65,12 @@ inline constexpr size_t kDefaultAppleImageCacheBytes = 48u * 1024u * 1024u;
 /// generation-fenced OS memory-pressure trimming.
 class AppleImageCache {
  public:
+  /// `decode_gate`, when set, runs on the decode thread before every decode (tests block it so a
+  /// purge or a full queue deterministically lands while decodes are in flight).
   explicit AppleImageCache(
       size_t max_entries = 128u,
-      size_t max_bytes = kDefaultAppleImageCacheBytes);
+      size_t max_bytes = kDefaultAppleImageCacheBytes,
+      std::function<void()> decode_gate = {});
   ~AppleImageCache();
 
   AppleImageCache(const AppleImageCache &) = delete;
@@ -139,7 +143,8 @@ struct ImageRequest {
   std::string url;
   NSData * _Nullable encoded = nil;
   std::string encoded_key;
-  AppleImageCache * _Nullable encoded_cache = nullptr;
+  /// Weak so a request outliving its reconciler re-issues nothing instead of touching a dead cache.
+  std::weak_ptr<AppleImageCache> encoded_cache;
   CGSize target_px = CGSizeZero;
   ImageResizeMode fit = ImageResizeMode::Cover;
 };

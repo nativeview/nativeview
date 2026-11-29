@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 
 use super::cache_state::{
@@ -75,6 +76,9 @@ impl ImageCache {
                 8,
                 IdentityU64BuildHasher,
             ),
+            failed_retry_after: Duration::from_millis(u64::from(
+                nve_abi::image::FAILED_DECODE_RETRY_MS,
+            )),
             registered_sources: SlabLru::with_initial_capacity_and_hasher(
                 REGISTERED_SOURCE_MAX_ENTRIES,
                 REGISTERED_SOURCE_MAX_BYTES,
@@ -103,6 +107,12 @@ impl ImageCache {
                 frame_epoch: AtomicU64::new(1),
             }),
         }
+    }
+
+    /// Overrides how long a failed decode is remembered before it is retried
+    /// (default [`nve_abi::image::FAILED_DECODE_RETRY_MS`]).
+    pub fn set_failed_decode_retry_after(&self, retry_after: Duration) {
+        self.core.state.lock().unwrap_or_else(|e| e.into_inner()).failed_retry_after = retry_after;
     }
 
     /// Configures sync/async decode behavior for draw-time lookups.

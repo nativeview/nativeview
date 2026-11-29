@@ -23,34 +23,11 @@ public final class NveImageCache: @unchecked Sendable {
     private static let maxConcurrentWorkers: Int = 4
     private static let maxDimensionEntries: Int = 1024
 
-    private final class LruNode {
-        let key: String
-        let srcKey: String
-        let bucketPx: Int
-        let decoded: NveDecodedImage
-        let byteCount: Int
-        var oversized: Bool = false
-        var prev: LruNode?
-        var next: LruNode?
-
-        init(key: String, srcKey: String, bucketPx: Int, decoded: NveDecodedImage, byteCount: Int) {
-            self.key = key
-            self.srcKey = srcKey
-            self.bucketPx = bucketPx
-            self.decoded = decoded
-            self.byteCount = byteCount
-        }
-    }
-
     private let lock = NSLock()
     public let maxEntries: Int
     public let maxBytes: Int
 
-    private var nodes: [String: LruNode] = [:]
-    private var bySrc: [String: Set<Int>] = [:]
-    private var head: LruNode?
-    private var tail: LruNode?
-    private var totalBytesStored: Int = 0
+    private let lru = NveImageLru()
     private var generation: UInt64 = 1
     /// Newest generation queued or decoding per `(srcKey, bucket)`: requests dedup only against
     /// same-or-newer generations and a finishing job releases the key only if it still owns it,
@@ -60,8 +37,23 @@ public final class NveImageCache: @unchecked Sendable {
     private var decodeCountValue: UInt64 = 0
     /// Bounded FIFO natural-size metadata (`srcKey -> oriented natural size`), mirroring Rust's
     /// `dimensions` table so lookups compute the same aspect-aware bucket the decoder inserts.
+    /// `.zero` marks inline bytes whose header is unreadable (not re-read on every request).
     private var dimensions: [String: CGSize] = [:]
     private var dimensionOrder: [String] = []
+    /// Request keys whose decode failed (unreadable source, or a buffer that never fits even at the
+    /// clamped bucket), with the failure uptime: not decoded again on every repaint, only after
+    /// `failedDecodeRetryInterval`. Cleared by every purge.
+    private var failed: [String: TimeInterval] = [:]
+    /// Repaint callbacks of requests that found the queue full; woken as capacity frees up.
+    private var parked: [@Sendable () -> Void] = []
+    /// How long a failed decode is remembered before it is retried.
+    public var failedDecodeRetryInterval: TimeInterval {
+        get { lock.lock(); defer { lock.unlock() }; return failedRetryInterval }
+        set { lock.lock(); failedRetryInterval = newValue; lock.unlock() }
+    }
+    private var failedRetryInterval = TimeInterval(NveImageCachePolicy.failedDecodeRetryMs) / 1000
+    private static let maxFailedEntries = 256
+    private static let maxParked = 1024
 
     /// Bounded worker pool: at most `maxConcurrentWorkers` decodes run, queued work holds no thread.
     private let decodeQueue: OperationQueue = {
@@ -104,13 +96,13 @@ public final class NveImageCache: @unchecked Sendable {
     public var count: Int {
         lock.lock()
         defer { lock.unlock() }
-        return nodes.count
+        return lru.count
     }
 
     public var totalBytes: Int {
         lock.lock()
         defer { lock.unlock() }
-        return totalBytesStored
+        return lru.totalBytes
     }
 
     public var decodeCount: UInt64 {
@@ -128,7 +120,7 @@ public final class NveImageCache: @unchecked Sendable {
     public func contains(key: String) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        return nodes[key] != nil || (bySrc[key]?.isEmpty == false)
+        return lru.contains(key: key)
     }
 
     /// Blocks until all queued/in-flight background decode work items complete (test helper).
@@ -152,12 +144,12 @@ public final class NveImageCache: @unchecked Sendable {
         lock.lock()
         switch level {
         case .moderate:
-            trimLocked(targetBytes: maxBytes / 2)
+            lru.trim(toBytes: maxBytes / 2)
         case .background:
             #if os(macOS)
-            trimLocked(targetBytes: maxBytes / 4)
+            lru.trim(toBytes: maxBytes / 4)
             #else
-            trimLocked(targetBytes: 0)
+            lru.trim(toBytes: 0)
             #endif
         case .critical:
             clearLocked(bumpGeneration: true)
@@ -254,12 +246,21 @@ public final class NveImageCache: @unchecked Sendable {
         if let hit = lookup.hit {
             return hit
         }
+        if lookup.failed {
+            return lookup.placeholder
+        }
         guard asyncAllowed, let onDecoded else {
-            guard let decoded = decode(lookup.explicitEdge) else { return lookup.placeholder }
+            let decoded = decode(lookup.explicitEdge)
             lock.lock()
+            defer { lock.unlock() }
+            guard let decoded else {
+                recordFailureLocked(lookup.requestKey)
+                return lookup.placeholder
+            }
             decodeCountValue &+= 1
-            _ = insertLocked(srcKey: srcKey, decoded: decoded)
-            lock.unlock()
+            if !insertLocked(srcKey: srcKey, decoded: decoded) {
+                recordFailureLocked(lookup.requestKey)
+            }
             return decoded
         }
         enqueueAsync(srcKey: srcKey, lookup: lookup, decode: decode, onDecoded: onDecoded)
@@ -273,13 +274,30 @@ public final class NveImageCache: @unchecked Sendable {
         let neededBucket: Int
         /// Explicit decode max edge once natural dimensions are known (`0` = natural size).
         let explicitEdge: Int?
+        /// In-flight / failure key: the needed bucket, or a shared key until dimensions are known.
+        let requestKey: String
+        var failed = false
+    }
+
+    private func recordFailureLocked(_ requestKey: String) {
+        if failed.count >= Self.maxFailedEntries { failed.removeAll(keepingCapacity: true) }
+        failed[requestKey] = ProcessInfo.processInfo.systemUptime
+    }
+
+    private func isFailedLocked(_ requestKey: String) -> Bool {
+        guard let at = failed[requestKey] else { return false }
+        return ProcessInfo.processInfo.systemUptime - at < failedRetryInterval
     }
 
     /// Needed bucket: aspect-aware `computeBucket` once natural dimensions are known (identical
     /// to what the decoder inserts), else the target's max edge until the first decode lands.
     private func neededBucketLocked(srcKey: String, targetSizePx: CGSize, fit: NveImageFit) -> (Int, Int?) {
-        if let natural = dimensions[srcKey] {
-            let bucket = NveImageDecoder.computeBucket(naturalSize: natural, targetSizePx: targetSizePx, fit: fit)
+        if let natural = dimensions[srcKey], natural.width > 0 {
+            let bucket = NveImageDecoder.clampBucketToBudget(
+                naturalSize: natural,
+                bucket: NveImageDecoder.computeBucket(naturalSize: natural, targetSizePx: targetSizePx, fit: fit),
+                maxBytes: maxBytes
+            )
             return (bucket, bucket)
         }
         if fit == .none_ || targetSizePx.width <= 0 || targetSizePx.height <= 0 {
@@ -292,7 +310,13 @@ public final class NveImageCache: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         let (neededBucket, explicitEdge) = neededBucketLocked(srcKey: srcKey, targetSizePx: targetSizePx, fit: fit)
-        var result = Lookup(generation: generation, neededBucket: neededBucket, explicitEdge: explicitEdge)
+        // Until natural dimensions are known every request shares one decode (which reveals them),
+        // instead of keying by an aspect-blind guess the decoder would not insert.
+        let requestKey = Self.cacheKey(srcKey: srcKey, bucketPx: explicitEdge == nil ? -1 : neededBucket)
+        var result = Lookup(
+            generation: generation, neededBucket: neededBucket, explicitEdge: explicitEdge, requestKey: requestKey
+        )
+        result.failed = isFailedLocked(requestKey)
         let (hit, placeholder) = lookupBestLocked(srcKey: srcKey, neededBucket: neededBucket)
         result.hit = hit
         result.placeholder = placeholder
@@ -303,22 +327,22 @@ public final class NveImageCache: @unchecked Sendable {
         srcKey: String,
         neededBucket: Int
     ) -> (hit: NveDecodedImage?, placeholder: NveDecodedImage?) {
-        guard let buckets = bySrc[srcKey], !buckets.isEmpty else {
+        guard let buckets = lru.buckets(of: srcKey), !buckets.isEmpty else {
             return (nil, nil)
         }
-        if buckets.contains(0), let node = touchLocked(key: Self.cacheKey(srcKey: srcKey, bucketPx: 0)) {
+        if buckets.contains(0), let node = lru.touch(key: Self.cacheKey(srcKey: srcKey, bucketPx: 0)) {
             return (node.decoded, nil)
         }
         if neededBucket == 0 {
             if let maxB = buckets.max(),
-               let node = touchLocked(key: Self.cacheKey(srcKey: srcKey, bucketPx: maxB))
+               let node = lru.touch(key: Self.cacheKey(srcKey: srcKey, bucketPx: maxB))
             {
                 return (nil, node.decoded)
             }
             return (nil, nil)
         }
         if buckets.contains(neededBucket),
-           let node = touchLocked(key: Self.cacheKey(srcKey: srcKey, bucketPx: neededBucket))
+           let node = lru.touch(key: Self.cacheKey(srcKey: srcKey, bucketPx: neededBucket))
         {
             node.oversized = false
             return (node.decoded, nil)
@@ -336,16 +360,16 @@ public final class NveImageCache: @unchecked Sendable {
                 bestPh = bestPh.map { max($0, b) } ?? b
             }
         }
-        if let b = bestHyst, let node = touchLocked(key: Self.cacheKey(srcKey: srcKey, bucketPx: b)) {
+        if let b = bestHyst, let node = lru.touch(key: Self.cacheKey(srcKey: srcKey, bucketPx: b)) {
             node.oversized = false
             return (node.decoded, nil)
         }
-        if let b = bestOver, let node = touchLocked(key: Self.cacheKey(srcKey: srcKey, bucketPx: b)) {
+        if let b = bestOver, let node = lru.touch(key: Self.cacheKey(srcKey: srcKey, bucketPx: b)) {
             // Oversized: draw it now, but decode the right size (it is evicted first under pressure).
             node.oversized = true
             return (nil, node.decoded)
         }
-        if let b = bestPh, let node = touchLocked(key: Self.cacheKey(srcKey: srcKey, bucketPx: b)) {
+        if let b = bestPh, let node = lru.touch(key: Self.cacheKey(srcKey: srcKey, bucketPx: b)) {
             return (nil, node.decoded)
         }
         return (nil, nil)
@@ -357,10 +381,8 @@ public final class NveImageCache: @unchecked Sendable {
         decode: @escaping @Sendable (Int?) -> NveDecodedImage?,
         onDecoded: @escaping @Sendable () -> Void
     ) {
-        // Until natural dimensions are known every request shares one decode (which reveals them),
-        // instead of keying by an aspect-blind guess the decoder would not insert.
         let explicitEdge = lookup.explicitEdge
-        let inflightKey = Self.cacheKey(srcKey: srcKey, bucketPx: explicitEdge == nil ? -1 : lookup.neededBucket)
+        let inflightKey = lookup.requestKey
         let expectedGen = lookup.generation
         lock.lock()
         if generation != expectedGen {
@@ -368,10 +390,17 @@ public final class NveImageCache: @unchecked Sendable {
             onDecoded()  // purged since the lookup: repaint to request under the new generation
             return
         }
-        let alreadyOwned = inFlight[inflightKey].map { $0 >= expectedGen } ?? false
-        if alreadyOwned || pendingJobs >= Self.maxPendingJobs {
+        if inFlight[inflightKey].map({ $0 >= expectedGen }) ?? false {
             lock.unlock()
-            return  // a queued/decoding job (or one freeing a slot) wakes this immediate-mode host
+            return  // the queued/decoding job for this key wakes the host when it lands
+        }
+        if pendingJobs >= Self.maxPendingJobs {
+            // Park the repaint: a finishing job need not wake the host (it may fail or be over
+            // budget), so capacity freeing up wakes parked requests explicitly.
+            if parked.count >= Self.maxParked { parked.removeFirst() }
+            parked.append(onDecoded)
+            lock.unlock()
+            return
         }
         inFlight[inflightKey] = expectedGen
         pendingJobs += 1
@@ -394,20 +423,31 @@ public final class NveImageCache: @unchecked Sendable {
                 repaint = true  // fenced by a purge: one repaint re-requests under the new generation
             } else if let decoded {
                 self.decodeCountValue &+= 1
-                // Wake only when the image became resident: an over-budget result would otherwise
-                // repaint, miss, and re-decode forever.
-                repaint = self.insertLocked(srcKey: srcKey, decoded: decoded)
+                // Resident: repaint to draw it. Over budget: its natural size is now known, so the
+                // repaint requests a bucket clamped to the budget; the rejected key is recorded.
+                if !self.insertLocked(srcKey: srcKey, decoded: decoded) {
+                    self.recordFailureLocked(inflightKey)
+                }
+                repaint = true
+            } else {
+                self.recordFailureLocked(inflightKey)  // failed: no repaint, retried after the backoff
             }
+            let free = Self.maxPendingJobs - self.pendingJobs
+            let wake = self.pendingJobs == 0 ? self.parked.count : min(self.parked.count, free)
+            let woken = Array(self.parked.suffix(wake))
+            self.parked.removeLast(wake)
             self.lock.unlock()
             if repaint {
                 onDecoded()
             }
+            woken.forEach { $0() }
         }
     }
 
     private func recordDimensionsLocked(srcKey: String, natural: CGSize) {
-        guard natural.width > 0, natural.height > 0 else { return }
-        if dimensions.updateValue(natural, forKey: srcKey) == nil {
+        let readable = natural.width > 0 && natural.height > 0
+        if !readable && dimensions[srcKey] != nil { return }
+        if dimensions.updateValue(readable ? natural : .zero, forKey: srcKey) == nil {
             dimensionOrder.append(srcKey)
             if dimensionOrder.count > Self.maxDimensionEntries {
                 dimensions.removeValue(forKey: dimensionOrder.removeFirst())
@@ -419,87 +459,17 @@ public final class NveImageCache: @unchecked Sendable {
     private func insertLocked(srcKey: String, decoded: NveDecodedImage) -> Bool {
         let effBucket = decoded.isNaturalSize ? 0 : decoded.bucketPx
         let key = Self.cacheKey(srcKey: srcKey, bucketPx: effBucket)
-        let bytes = decoded.byteCount
         recordDimensionsLocked(srcKey: srcKey, natural: decoded.naturalSize)
-        if let existing = nodes[key] {
-            removeNodeLocked(existing)
-        }
-        guard bytes <= maxBytes else { return false }
-        while nodes.count >= maxEntries || totalBytesStored + bytes > maxBytes {
-            guard let oldest = tail else { break }
-            removeNodeLocked(oldest)
-        }
-        let node = LruNode(key: key, srcKey: srcKey, bucketPx: effBucket, decoded: decoded, byteCount: bytes)
-        pushFrontLocked(node)
-        nodes[key] = node
-        bySrc[srcKey, default: []].insert(effBucket)
-        totalBytesStored += bytes
-        return true
-    }
-
-    private func touchLocked(key: String) -> LruNode? {
-        guard let node = nodes[key] else { return nil }
-        if node !== head {
-            unlinkLocked(node)
-            pushFrontLocked(node)
-        }
-        return node
-    }
-
-    private func pushFrontLocked(_ node: LruNode) {
-        node.prev = nil
-        node.next = head
-        head?.prev = node
-        head = node
-        if tail == nil { tail = node }
-    }
-
-    private func unlinkLocked(_ node: LruNode) {
-        node.prev?.next = node.next
-        node.next?.prev = node.prev
-        if head === node { head = node.next }
-        if tail === node { tail = node.prev }
-        node.prev = nil
-        node.next = nil
-    }
-
-    private func removeNodeLocked(_ node: LruNode) {
-        unlinkLocked(node)
-        nodes.removeValue(forKey: node.key)
-        totalBytesStored = max(0, totalBytesStored - node.byteCount)
-        if var set = bySrc[node.srcKey] {
-            set.remove(node.bucketPx)
-            if set.isEmpty { bySrc.removeValue(forKey: node.srcKey) } else { bySrc[node.srcKey] = set }
-        }
-    }
-
-    private func trimLocked(targetBytes: Int) {
-        // Pass 1: reclaim oversized buckets first from LRU tail.
-        var cursor = tail
-        while totalBytesStored > targetBytes, let node = cursor {
-            cursor = node.prev
-            if node.oversized { removeNodeLocked(node) }
-        }
-        // Pass 2: normal LRU tail eviction.
-        while totalBytesStored > targetBytes, let oldest = tail {
-            removeNodeLocked(oldest)
-        }
+        return lru.insert(
+            key: key, srcKey: srcKey, bucketPx: effBucket, decoded: decoded, byteCount: decoded.byteCount,
+            maxEntries: maxEntries, maxBytes: maxBytes
+        )
     }
 
     private func clearLocked(bumpGeneration: Bool) {
         if bumpGeneration { generation &+= 1 }
-        var cursor = head
-        while let node = cursor {
-            let next = node.next
-            node.prev = nil
-            node.next = nil
-            cursor = next
-        }
-        head = nil
-        tail = nil
-        nodes.removeAll(keepingCapacity: false)
-        bySrc.removeAll(keepingCapacity: false)
-        totalBytesStored = 0
+        failed.removeAll(keepingCapacity: false)
+        lru.removeAll()
     }
 
     private func installSystemMemoryPressureObservers() {

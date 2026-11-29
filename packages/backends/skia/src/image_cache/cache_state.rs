@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use super::placement::{bucket_bit_index, bucket_from_bit_index};
 use super::worker::ImageDecoderPool;
@@ -16,7 +17,8 @@ use crate::slab_lru::{IdentityU64BuildHasher, SlabLru};
 pub(crate) const REGISTERED_SOURCE_MAX_ENTRIES: usize = 64;
 pub(crate) const REGISTERED_SOURCE_MAX_BYTES: usize = 16 * 1024 * 1024;
 /// Bounded per-generation table of request keys whose decode failed (corrupt/unsupported source,
-/// or a buffer the cache cannot hold even at the clamped bucket): never re-decoded every repaint.
+/// or a buffer the cache cannot hold even at the clamped bucket): not re-decoded every repaint,
+/// only again after [`nve_abi::image::FAILED_DECODE_RETRY_MS`].
 pub(crate) const FAILED_MAX_ENTRIES: usize = 256;
 /// Bounded natural-dimension metadata cache (`src_hash -> (nat_w, nat_h)`).
 pub(crate) const META_MAX_ENTRIES: usize = 1024;
@@ -52,8 +54,10 @@ pub(crate) struct CacheState {
     pub(crate) by_src: HashMap<u64, u16, IdentityU64BuildHasher>,
     /// Off-thread populated `(nat_w, nat_h)` header metadata table (`src_hash -> (nat_w, nat_h)`).
     pub(crate) dimensions: SlabLru<u64, (u32, u32), IdentityU64BuildHasher>,
-    /// Request keys whose decode failed in the current generation (cleared by every purge).
-    pub(crate) failed: SlabLru<ImageKeyHash, (), IdentityU64BuildHasher>,
+    /// Request keys whose decode failed in the current generation, with the failure time
+    /// (cleared by every purge; an entry older than `failed_retry_after` is retried).
+    pub(crate) failed: SlabLru<ImageKeyHash, Instant, IdentityU64BuildHasher>,
+    pub(crate) failed_retry_after: Duration,
     /// Bounded LRU retaining compact encoded PNG bytes for `register_png_bytes` re-hydration.
     pub(crate) registered_sources: SlabLru<u64, RegisteredSource, IdentityU64BuildHasher>,
     pub(crate) generation: DecodeGeneration,
@@ -89,7 +93,15 @@ impl CacheState {
 
     #[inline]
     pub(crate) fn record_failure(&mut self, request_key: ImageKeyHash) {
-        self.failed.insert(request_key, (), 1);
+        self.failed.insert(request_key, Instant::now(), 1);
+    }
+
+    /// `true` while `request_key` failed less than `failed_retry_after` ago.
+    #[inline]
+    pub(crate) fn is_failed(&self, request_key: &ImageKeyHash) -> bool {
+        self.failed
+            .peek(request_key)
+            .is_some_and(|at| at.elapsed() < self.failed_retry_after)
     }
 
     #[inline]

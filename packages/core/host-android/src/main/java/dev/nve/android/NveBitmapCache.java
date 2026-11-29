@@ -24,8 +24,9 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
@@ -73,21 +74,38 @@ public final class NveBitmapCache {
 
     private final int maxBytes;
     private final LruCache<String, Bitmap> lru;
+    /**
+     * Natural (raw) dimensions per source, from a decode or a header peek: lookups then use the
+     * aspect-aware bucket the decoder targets. {@link #UNREADABLE_HEADER} marks inline bytes whose
+     * header could not be read, so it is not re-read on every request.
+     */
+    private final LruCache<String, int[]> dimensions = new LruCache<>(1024);
     private final AtomicLong generation = new AtomicLong(1L);
     private final Object inflightLock = new Object();
     /**
-     * Newest generation queued or decoding per {@code (src, bucket)} plus its waiters: requests dedup
-     * only against same-or-newer generations, and a finishing job takes only its own waiters, so a
+     * Newest generation queued or decoding per request key plus its waiters: requests dedup only
+     * against same-or-newer generations, and a finishing job takes only its own waiters, so a
      * stale pre-trim worker never swallows a post-trim request.
      */
     private final Map<String, InFlight> inFlight = new HashMap<>();
-    /** Requests that found the queue full, retried newest-first as slots free up. */
+    /** Requests that found the queue full; woken ("request again") as capacity frees up. */
     private final ArrayDeque<Consumer<Bitmap>> deferred = new ArrayDeque<>();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final ExecutorService executor;
+    private final Executor executor;
     private int pendingJobs;
+    /** Process-wide {@code ComponentCallbacks2} registration shared by every embedding surface. */
+    private ComponentCallbacks2 componentCallbacks;
+    private Context componentCallbacksContext;
+    private int componentCallbackRefs;
+
+    private static final int[] UNREADABLE_HEADER = new int[0];
 
     public NveBitmapCache(int maxBytes) {
+        this(maxBytes, defaultExecutor());
+    }
+
+    /** A cache decoding on {@code executor} (tests inject a gated one to land purges mid-decode). */
+    public NveBitmapCache(int maxBytes, Executor executor) {
         this.maxBytes = Math.max(64 * 1024, maxBytes);
         this.lru = new LruCache<String, Bitmap>(this.maxBytes) {
             @Override
@@ -95,9 +113,13 @@ public final class NveBitmapCache {
                 return Math.max(1, value.getAllocationByteCount());
             }
         };
+        this.executor = executor;
+    }
+
+    private static Executor defaultExecutor() {
         final int threads = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() / 2));
         final AtomicInteger idx = new AtomicInteger(0);
-        this.executor = Executors.newFixedThreadPool(threads, r -> {
+        return Executors.newFixedThreadPool(threads, r -> {
             final Thread t = new Thread(r, "nve-img-decode-" + idx.getAndIncrement());
             t.setDaemon(true);
             return t;
@@ -165,22 +187,31 @@ public final class NveBitmapCache {
         }
     }
 
-    /** A decoded bitmap plus whether it holds the full natural resolution (orientation-agnostic). */
+    /** A decoded bitmap, its raw (natural) size, and whether it is full resolution (orientation-agnostic). */
     static final class Decoded {
         final Bitmap bitmap;
+        final int rawW;
+        final int rawH;
         final boolean natural;
 
         Decoded(Bitmap bitmap, int rawW, int rawH) {
             this.bitmap = bitmap;
+            this.rawW = rawW;
+            this.rawH = rawH;
             this.natural = rawW > 0 && rawH > 0
                     && Math.max(bitmap.getWidth(), bitmap.getHeight()) >= Math.max(rawW, rawH)
                     && Math.min(bitmap.getWidth(), bitmap.getHeight()) >= Math.min(rawW, rawH);
         }
     }
 
-    /** Only full-resolution bitmaps live under the natural {@code srcKey} (it satisfies every size). */
-    static String storeKey(String srcKey, int bucket, Decoded decoded) {
-        return decoded.natural ? srcKey : bucketKey(srcKey, bucket);
+    /**
+     * Full-resolution bitmaps live under the natural {@code srcKey} (they satisfy every size);
+     * downscaled ones under the aspect-aware bucket the decoder targeted for {@code reqW x reqH}.
+     */
+    static String storeKey(String srcKey, Decoded decoded, int reqW, int reqH, int fit) {
+        return decoded.natural
+                ? srcKey
+                : bucketKey(srcKey, computeTargetBucket(decoded.rawW, decoded.rawH, reqW, reqH, fit));
     }
 
     /** {@code <= 4 KiB} AND header max edge {@code <= 256 px}: safe to decode synchronously. */
@@ -208,16 +239,24 @@ public final class NveBitmapCache {
         return generation.get();
     }
 
+    /** Natural dimensions if known (a decode or a readable header), else {@code null}. */
+    private int[] knownDimensions(String srcKey) {
+        final int[] dims = dimensions.get(srcKey);
+        return dims != null && dims.length == 2 ? dims : null;
+    }
+
+    /** The bucket a request needs: aspect-aware once natural dimensions are known. */
+    private int neededBucket(String srcKey, int reqW, int reqH, int fit) {
+        final int[] dims = knownDimensions(srcKey);
+        return dims != null ? computeTargetBucket(dims[0], dims[1], reqW, reqH, fit) : requestedBucket(reqW, reqH, fit);
+    }
+
     public Bitmap getSync(String srcKey, int reqW, int reqH, int fit) {
         if (srcKey == null || srcKey.isEmpty()) return null;
         final Bitmap nat = lru.get(srcKey);
         if (nat != null) return nat;
-        final int bucket = requestedBucket(reqW, reqH, fit);
-        if (bucket > 0) {
-            final Bitmap exact = lru.get(bucketKey(srcKey, bucket));
-            if (exact != null) return exact;
-        }
-        return null;
+        final int bucket = neededBucket(srcKey, reqW, reqH, fit);
+        return bucket > 0 ? lru.get(bucketKey(srcKey, bucket)) : null;
     }
 
     /** Returns {@code true} when {@code bitmap} became resident (never for over-budget bitmaps). */
@@ -263,21 +302,31 @@ public final class NveBitmapCache {
         final Context appContext = context != null && context.getApplicationContext() != null
                 ? context.getApplicationContext()
                 : context;
-        final int bucket = requestedBucket(reqW, reqH, fit);
-        final String fullKey = bucketKey(srcKey, bucket);
+        // In-memory bytes reveal their natural size from the header for free.
+        if (inlineBytes != null && dimensions.get(srcKey) == null) {
+            final BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(inlineBytes, 0, inlineBytes.length, bounds);
+            dimensions.put(srcKey, bounds.outWidth > 0 && bounds.outHeight > 0
+                    ? new int[] {bounds.outWidth, bounds.outHeight} : UNREADABLE_HEADER);
+        }
 
         if (!asyncAllowed || onReady == null || isTinyEncoded(inlineBytes)) {
             final Decoded decoded = decodeScaledSync(appContext, inlineBytes, url, reqW, reqH, fit);
             if (decoded == null) return null;
-            put(storeKey(srcKey, bucket, decoded), decoded.bitmap);
+            commit(srcKey, decoded, reqW, reqH, fit);
             return decoded.bitmap;
         }
 
+        // Until natural dimensions are known every request shares one decode (which reveals them).
+        final String requestKey = knownDimensions(srcKey) != null
+                ? bucketKey(srcKey, neededBucket(srcKey, reqW, reqH, fit))
+                : srcKey + "#b?";
         final long expectedGen = generation.get();
         final byte[] bytesCopy = inlineBytes != null ? inlineBytes.clone() : null;
         final InFlight owner;
         synchronized (inflightLock) {
-            final InFlight existing = inFlight.get(fullKey);
+            final InFlight existing = inFlight.get(requestKey);
             if (existing != null && existing.gen >= expectedGen) {
                 existing.waiters.add(onReady);
                 return null;
@@ -289,7 +338,7 @@ public final class NveBitmapCache {
             }
             owner = new InFlight(expectedGen);
             owner.waiters.add(onReady);
-            inFlight.put(fullKey, owner);
+            inFlight.put(requestKey, owner);
             pendingJobs++;
         }
 
@@ -298,18 +347,22 @@ public final class NveBitmapCache {
                     ? decodeScaledSync(appContext, bytesCopy, url, reqW, reqH, fit)
                     : null;
             final List<Consumer<Bitmap>> callbacks;
-            final Consumer<Bitmap> nextDeferred;
+            final List<Consumer<Bitmap>> woken = new ArrayList<>();
             final boolean current;
             synchronized (inflightLock) {
-                if (inFlight.get(fullKey) == owner) inFlight.remove(fullKey);
+                if (inFlight.get(requestKey) == owner) inFlight.remove(requestKey);
                 callbacks = new ArrayList<>(owner.waiters);
                 owner.waiters.clear();
                 if (pendingJobs > 0) pendingJobs--;
-                nextDeferred = deferred.pollLast();
+                // Drain parked requests against free capacity (all of them once the queue is
+                // empty): a woken request that does not re-queue (rebound view, cache hit, joined
+                // decode) never strands the ones parked behind it.
+                final int wake = pendingJobs == 0
+                        ? deferred.size()
+                        : Math.min(deferred.size(), MAX_PENDING_JOBS - pendingJobs);
+                for (int i = 0; i < wake; i++) woken.add(deferred.pollLast());
                 current = generation.get() == expectedGen;
-                if (current && decoded != null) {
-                    put(storeKey(srcKey, bucket, decoded), decoded.bitmap);  // residency is optional
-                }
+                if (current && decoded != null) commit(srcKey, decoded, reqW, reqH, fit);
             }
             // Current generation: deliver the bitmap even when it was too large to cache. Fenced:
             // "request again". Failed decode: nothing (stays empty, never loops).
@@ -319,35 +372,55 @@ public final class NveBitmapCache {
                 if (deliver) {
                     for (int i = 0; i < callbacks.size(); i++) callbacks.get(i).accept(result);
                 }
-                if (nextDeferred != null) nextDeferred.accept(null);
+                for (int i = 0; i < woken.size(); i++) woken.get(i).accept(null);
             });
         });
         return null;
     }
 
+    /** Records natural dimensions and caches {@code decoded} when it fits (residency is optional). */
+    private void commit(String srcKey, Decoded decoded, int reqW, int reqH, int fit) {
+        if (decoded.rawW > 0 && decoded.rawH > 0) dimensions.put(srcKey, new int[] {decoded.rawW, decoded.rawH});
+        put(storeKey(srcKey, decoded, reqW, reqH, fit), decoded.bitmap);
+    }
+
     /**
      * Registers {@code ComponentCallbacks2} on {@code context.getApplicationContext()} (never an
-     * {@code Activity}) so embedded hosts get OS trimming; returns an idempotent unregister action.
+     * {@code Activity}) once per cache, however many surfaces embed it: each OS trim reaches the
+     * cache exactly once. Returns an idempotent release action; the last release unregisters.
      */
-    public Runnable registerComponentCallbacks(Context context) {
-        final Context appContext = context.getApplicationContext() != null ? context.getApplicationContext() : context;
-        final ComponentCallbacks2 callbacks = new ComponentCallbacks2() {
-            @Override
-            public void onTrimMemory(int level) {
-                NveBitmapCache.this.onTrimMemory(level);
-            }
+    public synchronized Runnable registerComponentCallbacks(Context context) {
+        if (componentCallbackRefs++ == 0) {
+            componentCallbacksContext = context.getApplicationContext() != null ? context.getApplicationContext() : context;
+            componentCallbacks = new ComponentCallbacks2() {
+                @Override
+                public void onTrimMemory(int level) {
+                    NveBitmapCache.this.onTrimMemory(level);
+                }
 
-            @Override
-            public void onConfigurationChanged(android.content.res.Configuration newConfig) {}
+                @Override
+                public void onConfigurationChanged(android.content.res.Configuration newConfig) {}
 
-            @Override
-            @SuppressWarnings("deprecation")
-            public void onLowMemory() {
-                NveBitmapCache.this.onLowMemory();
-            }
+                @Override
+                @SuppressWarnings("deprecation")
+                public void onLowMemory() {
+                    NveBitmapCache.this.onLowMemory();
+                }
+            };
+            componentCallbacksContext.registerComponentCallbacks(componentCallbacks);
+        }
+        final AtomicBoolean released = new AtomicBoolean(false);
+        return () -> {
+            if (released.compareAndSet(false, true)) releaseComponentCallbacks();
         };
-        appContext.registerComponentCallbacks(callbacks);
-        return () -> appContext.unregisterComponentCallbacks(callbacks);
+    }
+
+    private synchronized void releaseComponentCallbacks() {
+        if (--componentCallbackRefs == 0) {
+            componentCallbacksContext.unregisterComponentCallbacks(componentCallbacks);
+            componentCallbacks = null;
+            componentCallbacksContext = null;
+        }
     }
 
     @SuppressWarnings("deprecation")

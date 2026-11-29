@@ -87,18 +87,64 @@ final class NveImageCacheRegressionTests: XCTestCase {
         XCTAssertEqual(wakes.count, 2, "one wake per fit, never a spin")
     }
 
-    func testOverBudgetAsyncDecodeNeverWakesOrLoops() throws {
-        let cache = NveImageCache(maxEntries: 8, maxBytes: 16 * 1024, observeSystemPressure: false)
+    func testOverBudgetDecodeWakesOnceThenConvergesOnABucketThatFits() throws {
+        // 512x384 (768 KiB) never fits 64 KiB; 128x96 (48 KiB) does.
+        let cache = NveImageCache(maxEntries: 8, maxBytes: 64 * 1024, observeSystemPressure: false)
         let url = try writeTemp(makeImageData(width: 1024, height: 768), tag: "budget")
         defer { try? FileManager.default.removeItem(at: url) }
         let wakes = Counter()
-        _ = cache.decodedImage(for: url.absoluteString, targetSizePx: CGSize(width: 512, height: 384), fit: .contain) {
-            wakes.increment()
+        let target = CGSize(width: 512, height: 384)
+        _ = cache.decodedImage(for: url.absoluteString, targetSizePx: target, fit: .contain) { wakes.increment() }
+        cache.drain()
+        XCTAssertEqual(wakes.count, 1, "one repaint to request a bucket that fits")
+        XCTAssertEqual(cache.count, 0)
+        _ = cache.decodedImage(for: url.absoluteString, targetSizePx: target, fit: .contain) { wakes.increment() }
+        cache.drain()
+        let hit = try XCTUnwrap(cache.decodedImage(for: url.absoluteString, targetSizePx: target, fit: .contain, asyncAllowed: false))
+        XCTAssertEqual(hit.bucketPx, 128)
+        XCTAssertEqual(cache.decodeCount, 2, "no decode loop")
+    }
+
+    func testFailedSourceIsNotReDecodedUntilTheBackoffThenRetries() throws {
+        let cache = NveImageCache(maxEntries: 8, maxBytes: 1 << 24, observeSystemPressure: false)
+        cache.failedDecodeRetryInterval = 0.2
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("nve_late_\(UUID().uuidString).png")
+        try Data("not an image yet".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let wakes = Counter()
+        let target = CGSize(width: 300, height: 300)
+        _ = cache.decodedImage(for: url.absoluteString, targetSizePx: target, fit: .contain) { wakes.increment() }
+        cache.drain()
+        try makeImageData(width: 600, height: 600).write(to: url)  // the writer finishes
+        // Within the backoff the known failure is not decoded again.
+        _ = cache.decodedImage(for: url.absoluteString, targetSizePx: target, fit: .contain) { wakes.increment() }
+        cache.drain()
+        XCTAssertEqual(cache.decodeCount, 0)
+        Thread.sleep(forTimeInterval: 0.25)
+        _ = cache.decodedImage(for: url.absoluteString, targetSizePx: target, fit: .contain) { wakes.increment() }
+        cache.drain()
+        XCTAssertEqual(cache.decodeCount, 1, "retried after the backoff")
+        XCTAssertEqual(wakes.count, 1)
+    }
+
+    func testRequestTurnedAwayByAFullQueueIsWokenWhenCapacityFrees() throws {
+        let cache = NveImageCache(maxEntries: 8, maxBytes: 1 << 26, observeSystemPressure: false)
+        var urls: [URL] = []
+        defer { urls.forEach { try? FileManager.default.removeItem(at: $0) } }
+        for i in 0 ..< 80 {  // corrupt fills: they fail and never wake the host themselves
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("nve_bad_\(i)_\(UUID().uuidString).png")
+            try Data("corrupt".utf8).write(to: url)
+            urls.append(url)
+            _ = cache.decodedImage(for: url.absoluteString, targetSizePx: CGSize(width: 64, height: 64), fit: .contain) {}
+        }
+        let good = try writeTemp(makeImageData(width: 600, height: 400), tag: "parked")
+        urls.append(good)
+        let woken = Counter()
+        _ = cache.decodedImage(for: good.absoluteString, targetSizePx: CGSize(width: 300, height: 200), fit: .contain) {
+            woken.increment()
         }
         cache.drain()
-        XCTAssertEqual(cache.decodeCount, 1)
-        XCTAssertEqual(wakes.count, 0, "rejected insert must not trigger a repaint")
-        XCTAssertEqual(cache.count, 0)
+        XCTAssertGreaterThanOrEqual(woken.count, 1, "a parked request is repainted once the queue has room")
     }
 
     func testCriticalTrimDuringDecodeNeverSwallowsPostTrimRequest() throws {

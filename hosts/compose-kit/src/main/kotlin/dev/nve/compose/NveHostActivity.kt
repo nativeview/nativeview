@@ -1,7 +1,6 @@
 package dev.nve.compose
 
 import android.content.Intent
-import dev.nve.android.NveBitmapCache
 import android.content.res.Configuration
 import android.os.Bundle
 import android.os.Handler
@@ -73,17 +72,6 @@ open class NveHostActivity : ComponentActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         directHosts?.onConfigurationChanged(newConfig)
-    }
-
-    override fun onTrimMemory(level: Int) {
-        super.onTrimMemory(level)
-        NveBitmapCache.shared().onTrimMemory(level)
-    }
-
-    @Deprecated("Deprecated in Android API 34")
-    override fun onLowMemory() {
-        super.onLowMemory()
-        NveBitmapCache.shared().onLowMemory()
     }
 
     override fun onDestroy() {

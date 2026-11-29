@@ -197,7 +197,7 @@ impl ImageCache {
                         .get_mut(&src_hash)
                         .filter(|r| r.key.as_ref() == src)
                         .map(|r| Arc::clone(&r.bytes)),
-                    failed: guard.failed.peek(&request_key).is_some(),
+                    failed: guard.is_failed(&request_key),
                 })
             }
         }

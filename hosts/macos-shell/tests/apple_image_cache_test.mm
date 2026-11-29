@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <thread>
@@ -93,6 +94,20 @@ std::string write_temp_png(NSData *png, const char *tag) {
   [png writeToFile:@(p.c_str()) atomically:YES];
   return "file://" + p.string();
 }
+
+/// Blocks every decode until `open()` (then passes through), so purges and full queues land
+/// deterministically while decodes are in flight.
+struct DecodeGate {
+  dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+  std::function<void()> hook() const {
+    dispatch_semaphore_t s = sem;
+    return [s] {
+      dispatch_semaphore_wait(s, DISPATCH_TIME_FOREVER);
+      dispatch_semaphore_signal(s);
+    };
+  }
+  void open() const { dispatch_semaphore_signal(sem); }
+};
 
 size_t max_backing_pixel_edge(NSImage *img) {
   if (img == nil) return 0u;
@@ -244,25 +259,74 @@ int main() {
       CHECK(cache.size() == 0u);
     }
 
-    // 7. Across a `Critical` purge every waiter is answered (image or "request again"), and the
-    //    post-purge request for the same key is never swallowed by the stale worker.
+    // 7. A `Critical` purge landing mid-decode answers the fenced waiter with "request again" (nil)
+    //    and never swallows the post-purge request for the same key.
     {
       const std::string uri = write_temp_png(make_test_png(2048, 1536, 9, 9, 9), "gen");
-      nve::apple::AppleImageCache cache(16u, 64u * 1024u * 1024u);
-      auto images = std::make_shared<std::atomic<int>>(0);
-      auto calls = std::make_shared<std::atomic<int>>(0);
+      DecodeGate gate;
+      nve::apple::AppleImageCache cache(16u, 64u * 1024u * 1024u, gate.hook());
+      auto first = std::make_shared<std::vector<bool>>();
+      auto second = std::make_shared<std::vector<bool>>();
       const CGSize target = CGSizeMake(300, 225);
-      void (^count)(NvePlatformImage *) = ^(NvePlatformImage *img) {
-        calls->fetch_add(1);
-        if (img != nil) images->fetch_add(1);
-      };
-      (void)cache.lookup_or_load_source(uri, target, nve::apple::ImageResizeMode::Contain, true, count);
+      (void)cache.lookup_or_load_source(uri, target, nve::apple::ImageResizeMode::Contain, true,
+                                        ^(NvePlatformImage *img) { first->push_back(img != nil); });
       cache.trim_memory(nve::apple::MemoryPressureLevel::Critical);
-      (void)cache.lookup_or_load_source(uri, target, nve::apple::ImageResizeMode::Contain, true, count);
+      (void)cache.lookup_or_load_source(uri, target, nve::apple::ImageResizeMode::Contain, true,
+                                        ^(NvePlatformImage *img) { second->push_back(img != nil); });
+      gate.open();
       settle(cache);
-      CHECK(calls->load() == 2);
-      CHECK(images->load() >= 1);
+      CHECK(*first == std::vector<bool>{false});
+      CHECK(*second == std::vector<bool>{true});
       CHECK(cache.size() == 1u);
+    }
+
+    // 7a. A live parked request is never stranded behind parked requests that do not re-queue.
+    {
+      DecodeGate gate;
+      nve::apple::AppleImageCache cache(16u, 256u * 1024u * 1024u, gate.hook());
+      auto noop = ^(NvePlatformImage *) {};
+      for (int i = 0; i < 80; ++i) {  // more than the queue cap + running pumps: the queue is full
+        const std::string uri = write_temp_png(make_test_png(300, 200, 1, static_cast<uint8_t>(i), 1),
+                                               ("fill" + std::to_string(i)).c_str());
+        (void)cache.lookup_or_load_source(uri, CGSizeMake(150, 100), nve::apple::ImageResizeMode::Contain, true, noop);
+      }
+      const std::string live = write_temp_png(make_test_png(300, 200, 9, 1, 9), "live");
+      auto loaded = std::make_shared<bool>(false);
+      nve::apple::AppleImageCache *cache_ptr = &cache;
+      std::function<void()> request;
+      std::function<void()> *request_ptr = &request;
+      request = [cache_ptr, request_ptr, live, loaded] {
+        NvePlatformImage *img = cache_ptr->lookup_or_load_source(
+            live, CGSizeMake(150, 100), nve::apple::ImageResizeMode::Contain, true, ^(NvePlatformImage *ready) {
+              if (ready != nil) {
+                *loaded = true;
+              } else {
+                (*request_ptr)();  // "request again"
+              }
+            });
+        if (img != nil) *loaded = true;
+      };
+      request();  // parked first...
+      for (int i = 0; i < 80; ++i) {  // ...then dead requests (they never re-request) above it
+        const std::string uri = write_temp_png(make_test_png(300, 200, 2, static_cast<uint8_t>(i), 2),
+                                               ("dead" + std::to_string(i)).c_str());
+        (void)cache.lookup_or_load_source(uri, CGSizeMake(150, 100), nve::apple::ImageResizeMode::Contain, true, noop);
+      }
+      gate.open();
+      for (int round = 0; round < 300 && !*loaded; ++round) settle(cache);
+      CHECK(*loaded);
+    }
+
+    // 7f. A request whose encoded cache is gone re-issues nothing (weak, never dangling).
+    {
+      auto owner = std::make_shared<nve::apple::AppleImageCache>(8u, 1u << 20);
+      auto request = std::make_shared<nve::apple::ImageRequest>();
+      request->encoded = make_test_png(512, 512, 4, 4, 4);
+      request->encoded_key = "enc";
+      request->encoded_cache = owner;
+      request->target_px = CGSizeMake(64, 64);
+      owner.reset();
+      CHECK(nve::apple::issue_image_request(request, ^BOOL(NvePlatformImage *) { return YES; }) == nil);
     }
 
     // 7b. `issue_image_request` re-issues on "request again": more requests than the queue cap,
@@ -321,9 +385,9 @@ int main() {
       settle(cache);
       CHECK(calls->load() == 2);
       CHECK(cache.size() == 1u);
-      NSImage *big = cache.lookup_or_load_source(uri, CGSizeMake(1024, 768), nve::apple::ImageResizeMode::Contain, true, count);
+      (void)cache.lookup_or_load_source(uri, CGSizeMake(1024, 768), nve::apple::ImageResizeMode::Contain, true, count);
       settle(cache);
-      CHECK(big != nil || cache.size() == 2u);
+      CHECK(cache.size() == 2u);  // the 1024 bucket decoded alongside the first one
       NSImage *ph = cache.lookup_or_load_source(uri, CGSizeMake(64, 48), nve::apple::ImageResizeMode::Contain, true, count);
       CHECK(ph != nil && max_backing_pixel_edge(ph) > 128u);  // oversized served as placeholder...
       settle(cache);

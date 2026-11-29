@@ -229,7 +229,8 @@ struct NveAppleAdapter {
   /// Decoded tiny inline image of every resource id read since the last eviction (`begin_sync`).
   std::unordered_map<uint32_t, id> inline_images;
   /// Larger inline `EncodedBytes`: bounded, deduplicated, fenced decodes (trimmed with every cache).
-  nve::apple::AppleImageCache encoded_images{64u, 32u * 1024u * 1024u};
+  std::shared_ptr<nve::apple::AppleImageCache> encoded_images =
+      std::make_shared<nve::apple::AppleImageCache>(64u, 32u * 1024u * 1024u);
   /// Containers whose realized subviews need a z-order pass, and scroll views (node ids) whose
   /// content size needs re-measuring: collected during a sync, flushed once in `finish_sync`.
   NSMutableSet<NvePlatformView *> *restack = [NSMutableSet set];
@@ -743,7 +744,7 @@ struct NveAppleAdapter {
     }
     request->encoded = encData;
     request->encoded_key = nve::apple::encoded_bytes_cache_key(src->encoded);
-    request->encoded_cache = &encoded_images;
+    request->encoded_cache = encoded_images;
     return nve::apple::issue_image_request(std::move(request), sink);
   }
 
@@ -900,7 +901,7 @@ struct NveAppleAdapter {
   _tree.clear(_adapter);
   _adapter.clear_top_layers();
   _adapter.inline_images.clear();
-  _adapter.encoded_images.clear();
+  _adapter.encoded_images->clear();
   _adapter.commands_synced = false;
   _adapter.last_command_epoch = 0u;
   _adapter.last_command_frame = 0u;
@@ -908,7 +909,7 @@ struct NveAppleAdapter {
 
 - (void)clearInlineImages {
   _adapter.inline_images.clear();
-  _adapter.encoded_images.clear();
+  _adapter.encoded_images->clear();
 }
 
 - (void)forceResync {

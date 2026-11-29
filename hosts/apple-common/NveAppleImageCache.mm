@@ -83,11 +83,13 @@ struct AppleImageCache::Impl : std::enable_shared_from_this<AppleImageCache::Imp
     std::string inflight_key;
   };
 
-  Impl(size_t max_entries, size_t max_bytes_budget)
-      : capacity(std::max<size_t>(1u, max_entries)),
+  Impl(size_t max_entries, size_t max_bytes_budget, std::function<void()> gate)
+      : decode_gate(std::move(gate)),
+        capacity(std::max<size_t>(1u, max_entries)),
         max_bytes(std::max<size_t>(1u, max_bytes_budget)),
         drain_group(dispatch_group_create()) {}
 
+  std::function<void()> decode_gate;
   mutable std::mutex mu;
   size_t capacity;
   size_t max_bytes;
@@ -119,9 +121,12 @@ struct AppleImageCache::Impl : std::enable_shared_from_this<AppleImageCache::Imp
     lru.erase(it);
   }
 
+  /// Records natural dimensions; `CGSizeZero` marks inline bytes whose header is unreadable, so it
+  /// is not re-read on every request (a later real decode still overwrites it).
   void record_dimensions_locked(const std::string &src_key, CGSize natural) {
-    if (natural.width <= 0.0 || natural.height <= 0.0) return;
-    if (dimensions.insert_or_assign(src_key, natural).second) {
+    const bool readable = natural.width > 0.0 && natural.height > 0.0;
+    if (!readable && dimensions.count(src_key) != 0u) return;
+    if (dimensions.insert_or_assign(src_key, readable ? natural : CGSizeZero).second) {
       dimension_order.push_back(src_key);
       if (dimension_order.size() > kMaxDimensionEntries) {
         dimensions.erase(dimension_order.front());
@@ -161,7 +166,7 @@ struct AppleImageCache::Impl : std::enable_shared_from_this<AppleImageCache::Imp
   Lookup lookup_locked(const std::string &src_key, CGSize target_px, ImageResizeMode mode) {
     Lookup res{};
     res.gen = generation;
-    if (auto dims = dimensions.find(src_key); dims != dimensions.end()) {
+    if (auto dims = dimensions.find(src_key); dims != dimensions.end() && dims->second.width > 0.0) {
       res.needed = compute_target_bucket(dims->second, target_px, mode);
       res.explicit_bucket = res.needed;
     } else if (mode != ImageResizeMode::Center && target_px.width > 0.0 && target_px.height > 0.0) {
@@ -287,11 +292,12 @@ struct AppleImageCache::Impl : std::enable_shared_from_this<AppleImageCache::Imp
         job = std::move(jobs.back());
         jobs.pop_back();
       }
-      const bool fenced_before = [&] {
+      if (decode_gate) decode_gate();
+      const bool fenced = [&] {
         std::lock_guard<std::mutex> lock(mu);
         return generation != job.gen;
       }();
-      DecodedAppleImage decoded = fenced_before ? DecodedAppleImage{} : job.decode(job.explicit_bucket);
+      DecodedAppleImage decoded = fenced ? DecodedAppleImage{} : job.decode(job.explicit_bucket);
       std::vector<Callback> callbacks;
       std::vector<Callback> retry;
       bool current = false;
@@ -300,7 +306,12 @@ struct AppleImageCache::Impl : std::enable_shared_from_this<AppleImageCache::Imp
         callbacks = take_waiters_locked(job);
         current = !destroyed && generation == job.gen;
         if (current) insert_locked(job.src_key, decoded);
-        if (!deferred.empty()) {
+        // Drain parked requests against free capacity (all of them once the queue is empty): a
+        // woken request that does not re-queue (moved-on view, cache hit, joined decode) never
+        // strands the ones parked behind it.
+        const size_t wake = jobs.empty() ? deferred.size()
+                                         : std::min(deferred.size(), kMaxPendingDecodeJobs - jobs.size());
+        for (size_t i = 0; i < wake; ++i) {
           retry.push_back(deferred.back());
           deferred.pop_back();
         }
@@ -374,8 +385,8 @@ std::vector<std::weak_ptr<AppleImageCache::Impl>> &registry() {
 
 }  // namespace
 
-AppleImageCache::AppleImageCache(size_t max_entries, size_t max_bytes)
-    : impl_(std::make_shared<Impl>(max_entries, max_bytes)) {
+AppleImageCache::AppleImageCache(size_t max_entries, size_t max_bytes, std::function<void()> decode_gate)
+    : impl_(std::make_shared<Impl>(max_entries, max_bytes, std::move(decode_gate))) {
   std::lock_guard<std::mutex> lock(registry_mutex());
   auto &caches = registry();
   std::erase_if(caches, [](const auto &weak) { return weak.expired(); });
@@ -504,8 +515,10 @@ NvePlatformImage * _Nullable issue_image_request(std::shared_ptr<const ImageRequ
     NvePlatformImage *immediate = issue_image_request(request, retained);
     if (immediate != nil) retained(immediate);
   };
-  if (request->encoded != nil && request->encoded_cache != nullptr) {
-    return request->encoded_cache->lookup_or_load_encoded(
+  if (request->encoded != nil) {
+    const std::shared_ptr<AppleImageCache> cache = request->encoded_cache.lock();
+    if (!cache) return nil;  // the owning reconciler is gone
+    return cache->lookup_or_load_encoded(
         request->encoded_key, request->encoded, request->target_px, request->fit, true, on_ready);
   }
   return shared_image_cache().lookup_or_load_source(request->url, request->target_px, request->fit, true, on_ready);
