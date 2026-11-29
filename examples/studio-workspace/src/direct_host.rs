@@ -205,14 +205,22 @@ pub fn show_desktop_context_menu(
         .is_some_and(|b| b.show_context_menu(req).is_ok())
 }
 
-fn validate_safe_external_url(url: &str) -> Result<(), ServiceError> {
-    validate_url(url)?;
-    let scheme = url.split(':').next().unwrap_or_default();
-    if scheme.eq_ignore_ascii_case("https")
-        || scheme.eq_ignore_ascii_case("http")
-        || scheme.eq_ignore_ascii_case("mailto")
-    {
-        Ok(())
+fn validate_safe_external_url(url: &str) -> Result<&str, ServiceError> {
+    let trimmed = url.trim();
+    validate_url(trimmed)?;
+    let Some((scheme, rest)) = trimmed.split_once(':') else {
+        return Err(ServiceError::InvalidArg("missing external URL scheme".into()));
+    };
+    if scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http") {
+        if rest.starts_with("//") && rest.len() > 2 {
+            Ok(trimmed)
+        } else {
+            Err(ServiceError::InvalidArg(format!(
+                "missing authority after {scheme}:"
+            )))
+        }
+    } else if scheme.eq_ignore_ascii_case("mailto") && !rest.is_empty() {
+        Ok(trimmed)
     } else {
         Err(ServiceError::InvalidArg(format!(
             "blocked external URL scheme: {scheme}"
@@ -220,20 +228,20 @@ fn validate_safe_external_url(url: &str) -> Result<(), ServiceError> {
     }
 }
 
-/// Opens an external URL after strict scheme validation (`https`/`http`/`mailto` only).
+/// Opens an external URL after strict scheme validation (`https://`/`http://`/`mailto:` only).
 pub fn open_external_url(
     host: Option<&DirectHostHandle>,
     slots: Option<&ServiceSlots>,
     url: &str,
 ) -> Result<(), ServiceError> {
-    validate_safe_external_url(url)?;
+    let clean = validate_safe_external_url(url)?;
     if let Some(c) = direct_client!(host, DirectLinkingClient) {
-        return c.open_url(url).map_err(ServiceError::from);
+        return c.open_url(clean).map_err(ServiceError::from);
     }
     slots
         .and_then(|s| s.get::<dyn LinkingBackend>())
         .ok_or(ServiceError::Unsupported)?
-        .open_url(url)
+        .open_url(clean)
 }
 
 pub fn fetch_initial_url(
@@ -485,15 +493,16 @@ pub(crate) fn StudioDirectHostBridge() -> Element {
     let current_rev = host.binding_revision();
     if last_rev.get() != Some(current_rev) {
         let prev = last_rev.replace(Some(current_rev));
-        #[cfg(feature = "filesystem")]
         if prev.is_some() {
+            #[cfg(feature = "filesystem")]
             fs_ctrl.cancel_all(&host);
+            if let Some(sync_ctrl) = crate::collab::try_use_studio_sync() {
+                sync_ctrl.set_auth_token(None);
+            }
         }
-        #[cfg(not(feature = "filesystem"))]
-        let _ = prev;
         if host.peek_env().is_none() {
-            services.set_initial_url_applied(false);
-        } else if !services.swap_initial_url_applied(true)
+            services.record_direct_rev_synced(u64::MAX);
+        } else if services.mark_direct_rev_synced(current_rev)
             && let Ok(Some(url)) = fetch_initial_url(Some(&host), Some(services.slots()))
         {
             store.update(|st| {

@@ -566,3 +566,35 @@ fn cloned_direct_host_handle_read_in_another_vdom_after_origin_drop_never_panics
     other.reconcile(FrameId(1));
     assert!(observed.load(Ordering::Acquire));
 }
+
+#[test]
+fn bind_direct_host_returns_changed_and_matches_env_detects_idempotent_rebind() {
+    let mut surface = DioxusSurface::new(SurfaceId::ROOT, || rsx! { view {} });
+    let env_a = make_stub_env(1, 0xAAAA);
+    let env_b = make_stub_env(2, 0xBBBB);
+
+    assert!(surface.direct_host().matches_env(None));
+    assert!(!surface.direct_host().matches_env(Some(env_a)));
+    assert!(!surface.bind_direct_host(None));
+    assert_eq!(surface.direct_host().binding_revision(), 0);
+
+    assert!(surface.bind_direct_host(Some(env_a)));
+    assert!(surface.direct_host().matches_env(Some(env_a)));
+    assert!(!surface.direct_host().matches_env(Some(env_b)));
+    assert_eq!(surface.direct_host().binding_revision(), 1);
+
+    // Rebinding identical env is a strict no-op (returns false, revision unchanged).
+    assert!(!surface.bind_direct_host(Some(env_a)));
+    assert_eq!(surface.direct_host().binding_revision(), 1);
+
+    // Swapping to a different env returns true and bumps revision.
+    assert!(surface.bind_direct_host(Some(env_b)));
+    assert!(surface.direct_host().matches_env(Some(env_b)));
+    assert_eq!(surface.direct_host().binding_revision(), 2);
+
+    // Unbinding returns true once, then false idempotently.
+    assert!(surface.bind_direct_host(None));
+    assert_eq!(surface.direct_host().binding_revision(), 3);
+    assert!(!surface.bind_direct_host(None));
+    assert_eq!(surface.direct_host().binding_revision(), 3);
+}

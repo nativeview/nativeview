@@ -95,7 +95,7 @@ impl WorkspaceState {
         if self.current_route() == &parsed {
             return false;
         }
-        let Ok(route) = self.router.apply_deep_link(uri) else {
+        let Ok(route) = self.router.apply_deep_link_route(parsed) else {
             return false;
         };
         let label = format!("DeepLink -> {}", route.to_path());

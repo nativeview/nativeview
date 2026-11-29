@@ -5,7 +5,7 @@
 //! / `DioxusSurface::direct_events()` and is accessed via [`crate::direct_host`].
 
 use std::any::{Any, TypeId};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use nve_abi::{NveHostBatchError, NveHostCallbacks};
@@ -79,7 +79,7 @@ pub struct StudioHostServices {
     typed_events: Arc<TypedEventBus>,
     fallback: Arc<dyn HostServiceProvider>,
     memory_fallback: Option<Arc<MemoryHostServices>>,
-    initial_url_applied: AtomicBool,
+    synced_direct_rev: AtomicU64,
 }
 
 impl Default for StudioHostServices {
@@ -117,7 +117,7 @@ impl StudioHostServices {
             typed_events: Arc::new(TypedEventBus::new()),
             fallback,
             memory_fallback: Some(mem),
-            initial_url_applied: AtomicBool::new(false),
+            synced_direct_rev: AtomicU64::new(u64::MAX),
         }
     }
 
@@ -131,7 +131,7 @@ impl StudioHostServices {
             typed_events: Arc::new(TypedEventBus::new()),
             fallback,
             memory_fallback: Some(memory),
-            initial_url_applied: AtomicBool::new(false),
+            synced_direct_rev: AtomicU64::new(u64::MAX),
         }
     }
 
@@ -143,18 +143,18 @@ impl StudioHostServices {
             typed_events: Arc::new(TypedEventBus::new()),
             fallback,
             memory_fallback: None,
-            initial_url_applied: AtomicBool::new(false),
+            synced_direct_rev: AtomicU64::new(u64::MAX),
         }
     }
 
-    /// Marks whether the current Direct-FFI binding's launch `initial_url()` has been evaluated.
-    pub(crate) fn set_initial_url_applied(&self, applied: bool) {
-        self.initial_url_applied.store(applied, Ordering::Release);
+    /// Records that `rev` has already had its launch `initial_url()` evaluated.
+    pub(crate) fn record_direct_rev_synced(&self, rev: u64) {
+        self.synced_direct_rev.store(rev, Ordering::Release);
     }
 
-    /// Atomically swaps `initial_url_applied`, returning the previous flag.
-    pub(crate) fn swap_initial_url_applied(&self, applied: bool) -> bool {
-        self.initial_url_applied.swap(applied, Ordering::AcqRel)
+    /// Atomically marks `rev` synced, returning `true` only if `rev` was NOT already synced.
+    pub(crate) fn mark_direct_rev_synced(&self, rev: u64) -> bool {
+        self.synced_direct_rev.swap(rev, Ordering::AcqRel) != rev
     }
 
     /// Binds or unbinds lean `NVE_IFACE_HOST = 5` callbacks (`SERVICE_WINDOW` / `SERVICE_CHANNEL`).

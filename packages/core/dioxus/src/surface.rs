@@ -207,7 +207,9 @@ impl DioxusSurface {
     /// On unbind (`None`) or rebind to a different host generation, clears `env` before clearing
     /// pending `LocalAsyncTable` continuations (inside `ScopeId::ROOT`) and clears stale retained
     /// snapshots.
-    pub fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) {
+    /// Binds or unbinds `NVE_IFACE_DIRECT_HOST = 6`, returning `true` when the active host
+    /// environment actually changed (idempotent re-binds of an identical env return `false`).
+    pub fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) -> bool {
         let direct_host = self.direct_host.clone();
         let direct_events = self.direct_events.clone();
         let unbinding = env.is_none();
@@ -217,7 +219,8 @@ impl DioxusSurface {
             if unbinding || (had_prev && changed) {
                 direct_events.clear_retained();
             }
-        });
+            changed
+        })
     }
 
     /// Dispatches one completed Direct-FFI async continuation (`NVE_IFACE_DIRECT_HOST = 6`) inside

@@ -196,11 +196,7 @@ impl SessionApp {
     pub(crate) fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) -> bool {
         match self {
             #[cfg(any(not(target_arch = "wasm32"), feature = "app-issues"))]
-            Self::Dioxus(surface, _) => {
-                let before = surface.direct_host().binding_revision();
-                surface.bind_direct_host(env);
-                surface.direct_host().binding_revision() != before
-            }
+            Self::Dioxus(surface, _) => surface.bind_direct_host(env),
             #[cfg(feature = "app-studio")]
             Self::Studio(module) => module.bind_direct_host_sync(env),
             #[cfg(feature = "app-kitchen-sink")]

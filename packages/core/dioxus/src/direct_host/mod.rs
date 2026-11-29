@@ -154,6 +154,14 @@ impl DirectHostHandle {
         self.env.get()
     }
 
+    /// Returns `true` when `candidate` is identical to the currently bound [`NveDirectHostEnv`]
+    /// (same ABI header, `SurfaceToken`, `env_ctx` pointer, and callback pointers), without
+    /// subscribing the active component.
+    #[inline]
+    pub fn matches_env(&self, candidate: Option<NveDirectHostEnv>) -> bool {
+        same_direct_env(self.env.get(), candidate)
+    }
+
     /// Returns `true` when `NVE_IFACE_DIRECT_HOST = 6` is currently bound (reactively tracked
     /// during component render).
     #[inline]

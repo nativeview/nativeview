@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 mod common;
@@ -226,11 +226,51 @@ impl FilesystemAsyncBackend for ControllableAsyncFs {
     }
 }
 
+struct ControllableClipboard {
+    inner: MemoryClipboard,
+    fail_write: AtomicBool,
+}
+
+impl ControllableClipboard {
+    fn new() -> Self {
+        Self {
+            inner: MemoryClipboard::new(),
+            fail_write: AtomicBool::new(false),
+        }
+    }
+
+    fn set_fail_write(&self, fail: bool) {
+        self.fail_write.store(fail, Ordering::Release);
+    }
+}
+
+impl ClipboardBackend for ControllableClipboard {
+    fn read_text(&self) -> Result<Option<String>, ServiceError> {
+        self.inner.read_text()
+    }
+
+    fn write_text(&self, text: &str) -> Result<(), ServiceError> {
+        if self.fail_write.load(Ordering::Acquire) {
+            return Err(ServiceError::Unsupported);
+        }
+        self.inner.write_text(text)
+    }
+
+    fn has_text(&self) -> Result<bool, ServiceError> {
+        self.inner.has_text()
+    }
+
+    fn clear(&self) -> Result<(), ServiceError> {
+        self.inner.clear()
+    }
+}
+
 struct CountingSecureStore {
     inner: MemorySecureStore,
     get_calls: AtomicUsize,
     set_calls: AtomicUsize,
     delete_calls: AtomicUsize,
+    fail_delete: Mutex<Option<ServiceError>>,
 }
 
 impl CountingSecureStore {
@@ -240,6 +280,7 @@ impl CountingSecureStore {
             get_calls: AtomicUsize::new(0),
             set_calls: AtomicUsize::new(0),
             delete_calls: AtomicUsize::new(0),
+            fail_delete: Mutex::new(None),
         }
     }
 
@@ -249,6 +290,10 @@ impl CountingSecureStore {
 
     fn peek(&self, service: &str, account: &str) -> Option<Vec<u8>> {
         self.inner.get(service, account).expect("peek secret")
+    }
+
+    fn set_fail_delete(&self, err: Option<ServiceError>) {
+        *self.fail_delete.lock().expect("fail_delete lock") = err;
     }
 }
 
@@ -265,12 +310,15 @@ impl SecureStoreBackend for CountingSecureStore {
 
     fn delete(&self, service: &str, account: &str) -> Result<bool, ServiceError> {
         self.delete_calls.fetch_add(1, Ordering::AcqRel);
+        if let Some(err) = self.fail_delete.lock().expect("fail_delete lock").clone() {
+            return Err(err);
+        }
         self.inner.delete(service, account)
     }
 }
 
 struct FullMockDirectEnv {
-    clip: Arc<MemoryClipboard>,
+    clip: Arc<ControllableClipboard>,
     menu: Arc<MemoryDesktopMenu>,
     linking: Arc<MemoryLinking>,
     haptics: Arc<MemoryHaptics>,
@@ -289,7 +337,7 @@ struct FullMockDirectEnv {
 
 impl FullMockDirectEnv {
     fn new(theme: ThemeSnapshot, locale: LocaleSnapshot) -> Box<Self> {
-        let clip = Arc::new(MemoryClipboard::new());
+        let clip = Arc::new(ControllableClipboard::new());
         let env = Arc::new(MemorySystemEnv::with_initial(theme, locale));
         let menu = Arc::new(MemoryDesktopMenu::new());
         let linking = Arc::new(MemoryLinking::new());
@@ -1103,6 +1151,22 @@ fn filesystem_512kib_limit_android_content_uri_and_unsupported_save_fallback() {
         Some(snap.active_doc_markdown().as_str())
     );
 
+    // 4. `Unsupported` on Save when clipboard write ALSO fails reports honestly (P2-2).
+    host.clip.set_fail_write(true);
+    let _ = module.dispatch_direct_event(
+        NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+        EVENT_MENU_ACTION,
+        0,
+        &encode_menu_action(MENU_FILE_EXPORT_MD),
+    );
+    assert!(host.fs.complete_next_save(Err(NveModStatus::Unsupported)));
+    assert_eq!(drain_completions_into_module(&host, &mut module), 1);
+    assert_eq!(
+        module.state_snapshot().last_clipboard_notice.as_deref(),
+        Some("File picker unavailable — opened MD preview (clipboard unavailable)")
+    );
+    host.clip.set_fail_write(false);
+
     // Also test `box_filesystem_backend_host_ops` returning `ServiceError::Unsupported` cleanly.
     let unsupported_fs = Arc::new(MemoryFilesystem::new());
     unsupported_fs.set_save_file_result(Err(ServiceError::Unsupported));
@@ -1165,13 +1229,22 @@ fn linking_initial_url_silent_ignore_live_events_and_external_url_scheme_guard()
     let dh = Some(module.surface().direct_host());
     let slots = Some(module.host_services().slots());
     assert!(direct_host::open_external_url(dh, slots, STUDIO_EXTERNAL_DOCS_URL).is_ok());
+    assert!(
+        direct_host::open_external_url(dh, slots, &format!("  {STUDIO_EXTERNAL_DOCS_URL}  "))
+            .is_ok()
+    );
     assert!(direct_host::open_external_url(dh, slots, "mailto:team@example.com").is_ok());
+    assert!(direct_host::open_external_url(dh, slots, "http:foo").is_err());
+    assert!(direct_host::open_external_url(dh, slots, "https:foo").is_err());
+    assert!(direct_host::open_external_url(dh, slots, "https://").is_err());
+    assert!(direct_host::open_external_url(dh, slots, "mailto:").is_err());
     assert!(direct_host::open_external_url(dh, slots, "javascript:alert(1)").is_err());
     assert!(direct_host::open_external_url(dh, slots, "data:text/html,hi").is_err());
     assert!(direct_host::open_external_url(dh, slots, "file:///etc/passwd").is_err());
     assert_eq!(
         host.linking.opened_urls(),
         vec![
+            STUDIO_EXTERNAL_DOCS_URL.to_owned(),
             STUDIO_EXTERNAL_DOCS_URL.to_owned(),
             "mailto:team@example.com".to_owned(),
         ]
@@ -1352,4 +1425,268 @@ fn mobile_docs_header_preserves_compact_budget_while_palette_keeps_fs_actions() 
     assert_eq!(host.fs.pick_calls.load(Ordering::Acquire), 1);
 
     module.bind_direct_host(None);
+}
+
+#[test]
+fn p1_1_host_unbind_with_closed_panel_and_host_swap_clears_auth_token_and_repaints() {
+    register_studio_tables();
+    let (theme, locale) = sample_dark_en_theme_locale();
+    let host_a = FullMockDirectEnv::new(theme, locale.clone());
+    let host_b = FullMockDirectEnv::new(theme, locale);
+    let mut module = headless_module(SurfaceId::ROOT);
+    assert!(!module.bind_direct_host_sync(None));
+    let _ = module.bind_direct_host_sync(Some(host_a.direct_env()));
+
+    let mut rep = make_replica(1280.0, 800.0);
+    let mut frame_no = 1u64;
+    render_module_frame(&mut module, &mut rep, frame_no);
+
+    // Save a secret under Host A, then close StudioPanel so `KeychainSyncRow` is unmounted.
+    press_test_id(&mut module, &mut rep, "keychain-edit-btn", &mut frame_no);
+    type_test_id(&mut module, &mut rep, "keychain-token-input", "secret-host-a", &mut frame_no);
+    press_test_id(&mut module, &mut rep, "keychain-save-btn", &mut frame_no);
+    press_test_id(&mut module, &mut rep, "btn-toggle-studio", &mut frame_no);
+    assert!(
+        find_in_store(module.surface().store(), "sync-keychain-status").is_none(),
+        "StudioPanel must be closed before testing unbind cleanup"
+    );
+
+    // (a) Unbind with StudioPanel closed: must return true AND clear auth_token BEFORE any render!
+    assert!(
+        module.bind_direct_host_sync(None),
+        "unbinding a bound mounted surface must return true so leaves repaint"
+    );
+    let has_tok_after_unbind = module
+        .surface_mut()
+        .in_root_scope(|| try_use_studio_sync().expect("sync").has_auth_token());
+    assert!(
+        !has_tok_after_unbind,
+        "auth_token must be cleared synchronously on unbind even when StudioPanel is closed"
+    );
+    assert!(
+        !module.bind_direct_host_sync(None),
+        "second idempotent unbind must return false"
+    );
+
+    // (b) Re-open StudioPanel, bind Host A, save secret, then directly swap Host A -> Host B
+    // (both supporting secure-store, identical theme/locale).
+    frame_no += 1;
+    render_module_frame(&mut module, &mut rep, frame_no);
+    press_test_id(&mut module, &mut rep, "btn-toggle-studio", &mut frame_no);
+    assert!(module.bind_direct_host_sync(Some(host_a.direct_env())));
+    frame_no += 1;
+    render_module_frame(&mut module, &mut rep, frame_no);
+    press_test_id(&mut module, &mut rep, "keychain-edit-btn", &mut frame_no);
+    type_test_id(&mut module, &mut rep, "keychain-token-input", "secret-host-a", &mut frame_no);
+    press_test_id(&mut module, &mut rep, "keychain-save-btn", &mut frame_no);
+    assert!(rep.backend().render_ascii_tree(rep.store()).contains("Keychain: Stored (13B)"));
+
+    assert!(
+        module.bind_direct_host_sync(Some(host_b.direct_env())),
+        "direct Host A -> Host B swap on mounted surface must return true for repaint"
+    );
+    let has_tok_after_swap = module
+        .surface_mut()
+        .in_root_scope(|| try_use_studio_sync().expect("sync").has_auth_token());
+    assert!(
+        !has_tok_after_swap,
+        "Host A's auth_token must be cleared synchronously on Host A -> Host B swap"
+    );
+    frame_no += 1;
+    render_module_frame(&mut module, &mut rep, frame_no);
+    let tree_b = rep.backend().render_ascii_tree(rep.store());
+    assert!(
+        tree_b.contains("Keychain: Ready"),
+        "KeychainSyncRow must reset from Stored to Ready after Host A -> Host B swap:\n{tree_b}"
+    );
+
+    // (c) Standalone DioxusSurface (bypassing StudioWorkspaceModule) clears token via
+    // StudioDirectHostBridge even when StudioPanel is closed.
+    press_test_id(&mut module, &mut rep, "btn-toggle-studio", &mut frame_no);
+    module.surface_mut().in_root_scope(|| {
+        try_use_studio_sync()
+            .expect("sync")
+            .set_auth_token(Some("standalone-tok".into()));
+    });
+    assert!(module.surface_mut().bind_direct_host(Some(host_a.direct_env())));
+    frame_no += 1;
+    render_module_frame(&mut module, &mut rep, frame_no);
+    let standalone_cleared = module
+        .surface_mut()
+        .in_root_scope(|| !try_use_studio_sync().expect("sync").has_auth_token());
+    assert!(
+        standalone_cleared,
+        "StudioDirectHostBridge must clear auth_token on standalone DioxusSurface host swap"
+    );
+
+    let _ = module.bind_direct_host_sync(None);
+}
+
+#[test]
+fn p1_2_idempotent_bind_preserves_inflight_fs_op_and_does_not_hijack_navigation() {
+    register_studio_tables();
+    let (theme, locale) = sample_dark_en_theme_locale();
+    let host = FullMockDirectEnv::new(theme, locale);
+    host.linking
+        .set_initial_url(Some("nve-studio://doc/2".into()));
+    let mut module = headless_module(SurfaceId::ROOT);
+    let _ = module.bind_direct_host_sync(Some(host.direct_env()));
+    assert_eq!(module.state_snapshot().current.active_view, ActiveView::Docs);
+
+    let mut rep = make_replica(1280.0, 800.0);
+    let mut frame_no = 1u64;
+    render_module_frame(&mut module, &mut rep, frame_no);
+
+    // User navigates to Board and kicks off an async Markdown import via menu.
+    press_test_id(&mut module, &mut rep, "nav-board", &mut frame_no);
+    assert_eq!(module.state_snapshot().current.active_view, ActiveView::Board);
+    let _ = module.dispatch_direct_event(
+        NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+        EVENT_MENU_ACTION,
+        0,
+        &encode_menu_action(MENU_FILE_IMPORT_MD),
+    );
+    assert_eq!(module.surface().direct_host().local_async().len(), 1);
+
+    // Idempotent re-bind with the exact same NveDirectHostEnv MUST NOT cancel in-flight ops,
+    // MUST NOT hijack navigation back to initial_url, and MUST return false!
+    assert!(
+        !module.bind_direct_host_sync(Some(host.direct_env())),
+        "idempotent bind_direct_host_sync(Some(same_env)) must return false"
+    );
+    assert!(
+        host.async_host.cancelled_ids().is_empty(),
+        "idempotent rebind must NOT abort live FsOpController ops"
+    );
+    assert_eq!(module.surface().direct_host().local_async().len(), 1);
+    assert_eq!(
+        module.state_snapshot().current.active_view,
+        ActiveView::Board,
+        "idempotent rebind must NOT hijack navigation back to initial_url"
+    );
+
+    // The preserved in-flight import still completes cleanly.
+    let dir = unique_test_dir("idempotent-rebind");
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let md_path = dir.join("kept.md");
+    std::fs::write(&md_path, "# Survived Rebind\n\nStill alive.\n").expect("write");
+    assert!(host
+        .fs
+        .complete_next_pick(Ok(vec![md_path.to_string_lossy().into_owned()])));
+    assert_eq!(drain_completions_into_module(&host, &mut module), 1);
+    assert_eq!(
+        module.state_snapshot().active_doc().map(|d| d.title.as_str()),
+        Some("Survived Rebind")
+    );
+
+    let _ = module.bind_direct_host_sync(None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn p1_3_keychain_delete_error_and_load_invalid_utf8_or_empty_bytes() {
+    register_studio_tables();
+    let (theme, locale) = sample_dark_en_theme_locale();
+    let host = FullMockDirectEnv::new(theme, locale.clone());
+    let mut module = headless_module(SurfaceId::ROOT);
+    let _ = module.bind_direct_host_sync(Some(host.direct_env()));
+
+    let mut rep = make_replica(1280.0, 800.0);
+    let mut frame_no = 1u64;
+    render_module_frame(&mut module, &mut rep, frame_no);
+
+    // (a) Failed `secure_store_delete` (IoError) must keep Stored status & volatile token honestly.
+    press_test_id(&mut module, &mut rep, "keychain-edit-btn", &mut frame_no);
+    type_test_id(&mut module, &mut rep, "keychain-token-input", "tok-keep-me", &mut frame_no);
+    press_test_id(&mut module, &mut rep, "keychain-save-btn", &mut frame_no);
+    host.secure
+        .set_fail_delete(Some(ServiceError::IoError("keychain locked".into())));
+    press_test_id(&mut module, &mut rep, "keychain-clear-btn", &mut frame_no);
+    assert_eq!(
+        module.state_snapshot().last_clipboard_notice.as_deref(),
+        Some("Keychain clear failed")
+    );
+    assert!(
+        rep.backend()
+            .render_ascii_tree(rep.store())
+            .contains("Keychain: Stored (11B)"),
+        "failed delete must NOT transition status to Empty"
+    );
+    assert!(
+        module
+            .surface_mut()
+            .in_root_scope(|| try_use_studio_sync().expect("sync").has_auth_token())
+    );
+
+    // `Err(ServiceError::Unsupported)` on delete transitions cleanly to Unavailable + clears token.
+    host.secure.set_fail_delete(Some(ServiceError::Unsupported));
+    press_test_id(&mut module, &mut rep, "keychain-clear-btn", &mut frame_no);
+    assert!(
+        rep.backend()
+            .render_ascii_tree(rep.store())
+            .contains("Keychain: Unavailable")
+    );
+    assert!(
+        module
+            .surface_mut()
+            .in_root_scope(|| !try_use_studio_sync().expect("sync").has_auth_token())
+    );
+
+    // (b) Invalid UTF-8 bytes on `Load Token`: scrubs bytes, does NOT set Stored, reports honestly.
+    let host_utf8 = FullMockDirectEnv::new(theme, locale.clone());
+    host_utf8
+        .secure
+        .seed(STUDIO_KEYCHAIN_SERVICE, STUDIO_KEYCHAIN_ACCOUNT, &[0xFF, 0xFE, 0x80]);
+    let mut mod_utf8 = headless_module(SurfaceId::ROOT);
+    let _ = mod_utf8.bind_direct_host_sync(Some(host_utf8.direct_env()));
+    let mut rep_utf8 = make_replica(1280.0, 800.0);
+    let mut f_utf8 = 1u64;
+    render_module_frame(&mut mod_utf8, &mut rep_utf8, f_utf8);
+    press_test_id(&mut mod_utf8, &mut rep_utf8, "keychain-load-btn", &mut f_utf8);
+    assert_eq!(
+        mod_utf8.state_snapshot().last_clipboard_notice.as_deref(),
+        Some("Keychain token is not valid UTF-8")
+    );
+    assert!(
+        rep_utf8
+            .backend()
+            .render_ascii_tree(rep_utf8.store())
+            .contains("Keychain: Ready")
+    );
+    assert!(
+        mod_utf8
+            .surface_mut()
+            .in_root_scope(|| !try_use_studio_sync().expect("sync").has_auth_token())
+    );
+
+    // (c) Empty bytes `&[]` on `Load Token`: treated as Empty, not Stored (0B).
+    let host_empty = FullMockDirectEnv::new(theme, locale);
+    host_empty
+        .secure
+        .seed(STUDIO_KEYCHAIN_SERVICE, STUDIO_KEYCHAIN_ACCOUNT, &[]);
+    let mut mod_empty = headless_module(SurfaceId::ROOT);
+    let _ = mod_empty.bind_direct_host_sync(Some(host_empty.direct_env()));
+    let mut rep_empty = make_replica(1280.0, 800.0);
+    let mut f_empty = 1u64;
+    render_module_frame(&mut mod_empty, &mut rep_empty, f_empty);
+    press_test_id(&mut mod_empty, &mut rep_empty, "keychain-load-btn", &mut f_empty);
+    assert_eq!(
+        mod_empty.state_snapshot().last_clipboard_notice.as_deref(),
+        Some("No Keychain token stored")
+    );
+    assert!(
+        rep_empty
+            .backend()
+            .render_ascii_tree(rep_empty.store())
+            .contains("Keychain: Empty")
+    );
+    assert!(
+        mod_empty
+            .surface_mut()
+            .in_root_scope(|| !try_use_studio_sync().expect("sync").has_auth_token())
+    );
+
+    let _ = module.bind_direct_host_sync(None);
+    let _ = mod_utf8.bind_direct_host_sync(None);
+    let _ = mod_empty.bind_direct_host_sync(None);
 }

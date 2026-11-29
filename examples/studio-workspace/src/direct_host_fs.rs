@@ -421,10 +421,15 @@ fn finish_markdown_save(op_gen: u64, markdown: String, res: Result<Option<String
             store.update(|st| st.set_status_notice("Save cancelled"));
         }
         Err(NveModStatus::Unsupported) => {
-            let _ = copy_text(host.as_ref(), Some(services.slots()), &markdown);
+            let copied = copy_text(host.as_ref(), Some(services.slots()), &markdown).is_ok();
+            let notice = if copied {
+                "File picker unavailable — copied MD & opened preview"
+            } else {
+                "File picker unavailable — opened MD preview (clipboard unavailable)"
+            };
             store.update(|st| {
                 st.current.doc_markdown_preview_open = true;
-                st.set_status_notice("File picker unavailable — copied MD & opened preview");
+                st.set_status_notice(notice);
             });
             haptic_selection(host.as_ref(), Some(services.slots()));
         }

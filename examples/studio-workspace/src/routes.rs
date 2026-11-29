@@ -343,14 +343,22 @@ impl StudioRouter {
         self.inner.replace(route).is_ok()
     }
 
-    /// Navigates to a deep-link URI via `nve_router::DeepLinkConfig`.
-    pub fn apply_deep_link(&mut self, uri: &str) -> Result<StudioRoute, NavigationError> {
-        let route = StudioRoute::parse_deep_link(uri).ok_or(NavigationError::Blocked)?;
+    /// Navigates to an already-parsed deep-link [`StudioRoute`] via `nve_router`.
+    pub fn apply_deep_link_route(
+        &mut self,
+        route: StudioRoute,
+    ) -> Result<StudioRoute, NavigationError> {
         if self.inner.current_route() == &route {
             return Ok(route);
         }
         let transition = self.inner.apply_deep_link(route)?;
         Ok(transition.route)
+    }
+
+    /// Navigates to a deep-link URI via `nve_router::DeepLinkConfig`.
+    pub fn apply_deep_link(&mut self, uri: &str) -> Result<StudioRoute, NavigationError> {
+        let route = StudioRoute::parse_deep_link(uri).ok_or(NavigationError::Blocked)?;
+        self.apply_deep_link_route(route)
     }
 
     /// Moves one step backward in the history stack without truncating forward entries.
