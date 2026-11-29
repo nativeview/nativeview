@@ -55,15 +55,15 @@ pub fn layout_snapshot_of(store: &NodeStore, id: NodeId) -> LayoutSnapshot {
 pub fn visual_snapshot_of(store: &NodeStore, id: NodeId) -> VisualSnapshot {
     let mut snap = VisualSnapshot::default();
     if let Some(v) = box_visual(store, id) {
-        snap.background = ColorRgba::from_u32(v.background().0);
-        snap.border_color = ColorRgba::from_u32(v.border_color().0);
+        snap.background = ColorRgba::from(v.background());
+        snap.border_color = ColorRgba::from(v.border_color());
         snap.border_width = v.border_width();
         snap.border_radius = v.border_radius();
         snap.opacity = v.opacity();
         snap.z_index = v.z_index();
     }
     if let Some(t) = store.try_row::<Typography>(id) {
-        snap.text_color = ColorRgba::from_u32(t.color().0);
+        snap.text_color = ColorRgba::from(t.color());
         snap.font_size = t.font_size();
     }
     snap

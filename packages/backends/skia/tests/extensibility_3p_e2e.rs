@@ -46,7 +46,7 @@ impl SkiaTableSystem for MockSkiaMapSystem {
         let Some(row) = store.try_row::<MockSkiaMapTable>(node) else {
             return false;
         };
-        let c = ColorRgba::from_u32(row.pin_color().0);
+        let c = ColorRgba::from(row.pin_color());
         let paint = Paint::new(Color4f::from(Color::from_argb(c.a, c.r, c.g, c.b)), None);
         let pin = Rect::from_xywh(row.pin_x().round(), row.pin_y().round(), 1.0, 1.0);
         target.canvas().draw_rect(pin, &paint);

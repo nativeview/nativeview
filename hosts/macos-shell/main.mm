@@ -233,20 +233,13 @@ int main(int argc, const char *argv[]) {
       } else if (std::strcmp(argv[i], "--dylib") == 0 && i + 1 < argc) {
         dylibPath = [NSString stringWithUTF8String:argv[++i]];
       } else if (std::strcmp(argv[i], "--prop") == 0) {
-        const char *eq = i + 1 < argc ? std::strchr(argv[i + 1], '=') : nullptr;
-        if (eq == nullptr || eq == argv[i + 1]) {
-          std::fprintf(stderr, "error: --prop requires key=value (e.g. --prop section=vector)\n");
+        NSString *kv = i + 1 < argc ? [NSString stringWithUTF8String:argv[++i]] : nil;
+        const NSRange eq = kv != nil ? [kv rangeOfString:@"="] : NSMakeRange(NSNotFound, 0);
+        if (eq.location == NSNotFound || eq.location == 0) {
+          std::fprintf(stderr, "error: --prop requires a UTF-8 key=value (e.g. --prop section=vector)\n");
           return 2;
         }
-        const char *kv = argv[++i];
-        NSString *key = [[NSString alloc] initWithBytes:kv length:static_cast<NSUInteger>(eq - kv)
-                                               encoding:NSUTF8StringEncoding];
-        NSString *value = [NSString stringWithUTF8String:eq + 1];
-        if (key == nil || value == nil) {
-          std::fprintf(stderr, "error: --prop key and value must be UTF-8\n");
-          return 2;
-        }
-        launchProps[key] = value;
+        launchProps[[kv substringToIndex:eq.location]] = [kv substringFromIndex:NSMaxRange(eq)];
       } else if (std::strcmp(argv[i], "--pair-connect") == 0 && i + 1 < argc) {
         pairConnect = [NSString stringWithUTF8String:argv[++i]];
       } else if (std::strcmp(argv[i], "--pair-token") == 0 && i + 1 < argc) {
@@ -267,6 +260,11 @@ int main(int argc, const char *argv[]) {
                                               encoding:NSUTF8StringEncoding];
         }
       }
+    }
+
+    if (launchProps.count > 0 && dylibPath.length == 0) {
+      std::fprintf(stderr, "error: --prop applies to the app loaded with --dylib\n");
+      return 2;
     }
 
     if (pairTransport.length > 0) {

@@ -5,25 +5,28 @@
 //! `<line>`, `<polyline>`, `<polygon>`; inherited `fill`, `stroke`, `stroke-width`, `fill-rule`,
 //! `fill-opacity`, `stroke-opacity`, `color` / `currentColor`, `transform`, and the same
 //! properties in `style="..."`. Anything that would render differently than written (gradients,
-//! `opacity`, dashes, clip paths, masks, text, images, `<use>`, non-round caps/joins, non-`meet`
-//! aspect ratios) is an error, never a silent approximation. Metadata (`<title>`, `<desc>`,
+//! `opacity`, dashes, clip paths, masks, text, images, `<use>`, strokes whose caps / joins are
+//! not round, including SVG's butt / miter defaults, strokes under non-uniform transforms,
+//! non-`meet` aspect ratios, truncated path data) is an error, never a silent approximation;
+//! every `Ok` picture is one the store interns. Metadata (`<title>`, `<desc>`,
 //! `<metadata>`, unreferenced `<defs>`) and foreign-namespace attributes are skipped.
 //!
 //! `currentColor` resolves against the inherited `color` (opaque black by default); a node
 //! `tint` then recolors every paint, which is how a theme-driven icon is drawn.
 
+mod named_colors;
 mod values;
 
 use std::fmt;
 
 use roxmltree::{Document, Node, ParsingOptions};
 
-use self::values::{color, invalid, length, number_list, opacity, paint, transform, Affine, Paint};
-use crate::arc::{push_arc, push_ellipse};
-use crate::{
-    parse_svg_path_data, ColorRgba, FillRule, SvgPicture, VectorPathCmd, VectorShape, MAX_SVG_CMDS,
-    MAX_SVG_SHAPES,
+use self::values::{
+    color, invalid, length, non_negative_length, number_list, opacity, paint, transform, Affine, Paint,
 };
+use crate::arc::{push_arc, push_ellipse};
+use crate::path_parser::{coord_valid, parse_svg_path_data_capped};
+use crate::{ColorRgba, FillRule, SvgPicture, VectorPathCmd, VectorShape, MAX_SVG_CMDS, MAX_SVG_SHAPES};
 
 /// Maximum accepted markup size (bounds adversarial inputs before XML parsing).
 pub const MAX_SVG_MARKUP_BYTES: usize = 1 << 20;
@@ -35,8 +38,10 @@ const SVG_NS: &str = "http://www.w3.org/2000/svg";
 /// Why [`SvgPicture::from_markup`] rejected a document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SvgMarkupError {
-    /// Input, node count, nesting, shape, or command caps exceeded.
+    /// Input, node count, nesting, shape, path data, or command caps exceeded.
     TooLarge,
+    /// A shape's geometry (after `transform`) leaves the picture coordinate range.
+    CoordinateOutOfRange,
     /// Not well-formed XML (or contains a DTD).
     Xml(String),
     /// The root element is not an SVG `<svg>`.
@@ -55,6 +60,7 @@ impl fmt::Display for SvgMarkupError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::TooLarge => f.write_str("SVG markup exceeds the size, nesting, or shape caps"),
+            Self::CoordinateOutOfRange => f.write_str("SVG geometry leaves the supported coordinate range"),
             Self::Xml(e) => write!(f, "malformed SVG markup: {e}"),
             Self::NotSvg => f.write_str("root element is not <svg>"),
             Self::MissingViewBox => f.write_str("<svg> needs a viewBox (or numeric width and height)"),
@@ -87,7 +93,10 @@ impl SvgPicture {
         }
         let view_box = view_box(root)?;
         let mut builder = Builder { shapes: Vec::new(), cmds: 0 };
-        builder.element_children(root, &Style::ROOT.inherit(root)?, 0)?;
+        let style = Style::ROOT.inherit(root)?;
+        if !style.hidden {
+            builder.element_children(root, &style, 0)?;
+        }
         Ok(Self::new(view_box, builder.shapes))
     }
 }
@@ -122,6 +131,9 @@ struct Style {
     color: ColorRgba,
     transform: Affine,
     hidden: bool,
+    /// `stroke-linecap` / `stroke-linejoin` are `round` (SVG defaults: `butt` / `miter`).
+    round_caps: bool,
+    round_joins: bool,
 }
 
 impl Style {
@@ -135,6 +147,8 @@ impl Style {
         color: ColorRgba::BLACK,
         transform: Affine::IDENTITY,
         hidden: false,
+        round_caps: false,
+        round_joins: false,
     };
 
     /// This element's style: the parent's, overridden by its attributes, then its `style=""`.
@@ -163,7 +177,21 @@ impl Style {
         match name {
             "fill" => self.fill = paint(name, value)?,
             "stroke" => self.stroke = paint(name, value)?,
-            "stroke-width" => self.stroke_width = length(name, value)?.max(0.0),
+            "stroke-width" => self.stroke_width = non_negative_length(name, value)?,
+            "stroke-linecap" => {
+                self.round_caps = match value.trim() {
+                    "round" => true,
+                    "butt" | "square" => false,
+                    _ => return Err(invalid(name, value)),
+                }
+            }
+            "stroke-linejoin" => {
+                self.round_joins = match value.trim() {
+                    "round" => true,
+                    "miter" | "miter-clip" | "bevel" | "arcs" => false,
+                    _ => return Err(invalid(name, value)),
+                }
+            }
             "fill-rule" => {
                 self.fill_rule = match value.trim() {
                     "nonzero" => FillRule::NonZero,
@@ -175,8 +203,6 @@ impl Style {
             "stroke-opacity" => self.stroke_opacity = opacity(name, value)?,
             "color" => self.color = color(value).ok_or_else(|| invalid(name, value))?,
             "transform" if !in_css => self.transform = self.transform.then(transform(name, value)?),
-            // Every native renderer strokes with round caps and joins.
-            "stroke-linecap" | "stroke-linejoin" if value.trim() == "round" => {}
             "display" if value.trim() == "none" => self.hidden = true,
             "display" if value.trim() == "inline" => {}
             "preserveAspectRatio" if !in_css && matches!(value.trim(), "xMidYMid" | "xMidYMid meet") => {}
@@ -240,31 +266,42 @@ impl Builder {
     }
 
     fn shape(&mut self, n: Node<'_, '_>, name: &str, s: &Style) -> Result<(), SvgMarkupError> {
-        let num = |attr: &str| n.attribute(attr).map(|v| length(attr, v)).transpose();
-        let num0 = |attr: &str| num(attr).map(|v| v.unwrap_or(0.0));
+        let num0 = |attr: &str| n.attribute(attr).map_or(Ok(0.0), |v| length(attr, v));
+        // Sizes and radii: negative is an SVG error; `auto` (radii only) means "not given".
+        let size = |attr: &str| match n.attribute(attr) {
+            Some(v) if v.trim() == "auto" => Ok(None),
+            v => v.map(|v| non_negative_length(attr, v)).transpose(),
+        };
+        let size0 = |attr: &str| size(attr).map(|v| v.unwrap_or(0.0));
         let mut path = Vec::new();
         match name {
-            "path" => path = n.attribute("d").map(parse_svg_path_data).unwrap_or_default(),
+            "path" => {
+                let (cmds, capped) = parse_svg_path_data_capped(n.attribute("d").unwrap_or_default());
+                if capped {
+                    return Err(SvgMarkupError::TooLarge);
+                }
+                path = cmds;
+            }
             "rect" => {
                 let (x, y) = (num0("x")?, num0("y")?);
-                let (w, h) = (num0("width")?, num0("height")?);
+                let (w, h) = (size0("width")?, size0("height")?);
                 if w > 0.0 && h > 0.0 {
-                    let (rx, ry) = match (num("rx")?, num("ry")?) {
+                    let (rx, ry) = match (size("rx")?, size("ry")?) {
                         (None, None) => (0.0, 0.0),
                         (Some(r), None) | (None, Some(r)) => (r, r),
                         (Some(rx), Some(ry)) => (rx, ry),
                     };
-                    push_rect(&mut path, x, y, w, h, rx.clamp(0.0, w * 0.5), ry.clamp(0.0, h * 0.5));
+                    push_rect(&mut path, x, y, w, h, rx.min(w * 0.5), ry.min(h * 0.5));
                 }
             }
             "circle" => {
-                let r = num0("r")?;
+                let r = size0("r")?;
                 if r > 0.0 {
                     push_ellipse(&mut path, num0("cx")?, num0("cy")?, r, r);
                 }
             }
             "ellipse" => {
-                let (rx, ry) = (num0("rx")?, num0("ry")?);
+                let (rx, ry) = (size0("rx")?, size0("ry")?);
                 if rx > 0.0 && ry > 0.0 {
                     push_ellipse(&mut path, num0("cx")?, num0("cy")?, rx, ry);
                 }
@@ -289,8 +326,29 @@ impl Builder {
         if path.is_empty() || (fill.is_none() && stroke.is_none()) {
             return Ok(());
         }
+        let unsupported = |attribute: &str| SvgMarkupError::UnsupportedAttribute {
+            element: name.to_owned(),
+            attribute: attribute.to_owned(),
+        };
+        let stroke_width = match stroke {
+            Some(_) => {
+                let joins = stroke_joins(&path);
+                if joins.open_subpath && !s.round_caps {
+                    return Err(unsupported("stroke-linecap"));
+                }
+                // Circles and ellipses are tangent-continuous: every join style looks the same.
+                if joins.corner && !s.round_joins && !matches!(name, "circle" | "ellipse") {
+                    return Err(unsupported("stroke-linejoin"));
+                }
+                s.stroke_width * s.transform.similarity_scale().ok_or_else(|| unsupported("transform"))?
+            }
+            None => 0.0,
+        };
         if s.transform != Affine::IDENTITY {
             transform_path(&mut path, s.transform);
+        }
+        if !coord_valid(stroke_width) || !path.iter().all(|c| cmd_coords(*c).iter().all(|v| coord_valid(*v))) {
+            return Err(SvgMarkupError::CoordinateOutOfRange);
         }
         self.cmds += path.len();
         if self.shapes.len() >= MAX_SVG_SHAPES || self.cmds > MAX_SVG_CMDS {
@@ -300,10 +358,51 @@ impl Builder {
             path: path.into(),
             fill,
             stroke,
-            stroke_width: if stroke.is_some() { s.stroke_width * s.transform.stroke_scale() } else { 0.0 },
+            stroke_width,
             fill_rule: s.fill_rule,
         });
         Ok(())
+    }
+}
+
+/// Where a stroke shows its cap and join style.
+struct StrokeJoins {
+    /// An unclosed subpath with at least one segment: its two ends show caps.
+    open_subpath: bool,
+    /// Two consecutive segments, or a closed subpath: a join.
+    corner: bool,
+}
+
+fn stroke_joins(path: &[VectorPathCmd]) -> StrokeJoins {
+    let mut joins = StrokeJoins { open_subpath: false, corner: false };
+    let mut segments = 0u32;
+    for cmd in path {
+        match cmd {
+            VectorPathCmd::MoveTo(..) => {
+                joins.open_subpath |= segments > 0;
+                segments = 0;
+            }
+            VectorPathCmd::Close => {
+                joins.corner |= segments > 0;
+                segments = 0;
+            }
+            _ => {
+                segments += 1;
+                joins.corner |= segments > 1;
+            }
+        }
+    }
+    joins.open_subpath |= segments > 0;
+    joins
+}
+
+/// Every coordinate a command carries (unused slots are `0`).
+fn cmd_coords(cmd: VectorPathCmd) -> [f32; 6] {
+    match cmd {
+        VectorPathCmd::MoveTo(x, y) | VectorPathCmd::LineTo(x, y) => [x, y, 0.0, 0.0, 0.0, 0.0],
+        VectorPathCmd::QuadTo(a, b, x, y) => [a, b, x, y, 0.0, 0.0],
+        VectorPathCmd::CubicTo(a, b, c, d, x, y) => [a, b, c, d, x, y],
+        VectorPathCmd::Close => [0.0; 6],
     }
 }
 

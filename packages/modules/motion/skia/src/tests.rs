@@ -305,7 +305,7 @@ fn motion_driver_compositor_scene_composite_and_paint_oracle_parity() {
                 .width(Length::points(100.0))
                 .height(Length::points(50.0));
             tx.edit::<Visual>(o_comp)
-                .background(Rgba(comp_vis.background.to_u32()))
+                .background(Rgba::from(comp_vis.background))
                 .opacity(comp_vis.opacity);
             tx.edit::<Transform>(o_comp)
                 .translate_x(comp_tf.translate_x)
@@ -319,10 +319,10 @@ fn motion_driver_compositor_scene_composite_and_paint_oracle_parity() {
                 .width(Length::points(100.0))
                 .height(Length::points(50.0));
             tx.edit::<Visual>(o_paint)
-                .background(Rgba(paint_vis.background.to_u32()))
+                .background(Rgba::from(paint_vis.background))
                 .border_radius(paint_vis.border_radius);
             tx.edit::<Typography>(o_paint)
-                .color(Rgba(paint_vis.text_color.to_u32()))
+                .color(Rgba::from(paint_vis.text_color))
                 .font_size(14.0);
             tx.edit::<TextContent>(o_paint).text("Anim");
 

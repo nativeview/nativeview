@@ -173,8 +173,8 @@ impl TypedStyle {
         if vm != 0 {
             let s = &self.style;
             let mut vis = tx.edit::<Visual>(node);
-            if vm & S_BG != 0 { vis = vis.background(Rgba(s.background.to_u32())); }
-            if vm & S_BORDER_COLOR != 0 { vis = vis.border_color(Rgba(s.border_color.to_u32())); }
+            if vm & S_BG != 0 { vis = vis.background(Rgba::from(s.background)); }
+            if vm & S_BORDER_COLOR != 0 { vis = vis.border_color(Rgba::from(s.border_color)); }
             if vm & S_BORDER_WIDTH != 0 { vis = vis.border_width(s.border_width); }
             if vm & S_BORDER_RADIUS != 0 { vis = vis.border_radius(s.border_radius); }
             if vm & S_OPACITY != 0 { vis = vis.opacity(s.opacity); }
@@ -216,7 +216,7 @@ impl TypedStyle {
         let mut typo = tx.edit::<Typography>(node);
         let sm = self.style_mask.bits();
         if sm & S_TEXT_COLOR != 0 {
-            typo = typo.color(Rgba(self.style.text_color.to_u32()));
+            typo = typo.color(Rgba::from(self.style.text_color));
         }
         if sm & S_FONT_SIZE != 0 {
             typo = typo.font_size(self.style.font_size);

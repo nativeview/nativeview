@@ -319,7 +319,7 @@ impl DocsHarness {
         self.surface
             .store()
             .try_row::<Visual>(id)
-            .map_or(ColorRgba::TRANSPARENT, |v| ColorRgba::from_u32(v.background().0))
+            .map_or(ColorRgba::TRANSPARENT, |v| ColorRgba::from(v.background()))
     }
 
     pub fn raw_str(&self, id: NodeId, key: &str) -> Option<String> {

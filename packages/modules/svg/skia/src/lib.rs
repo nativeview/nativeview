@@ -281,7 +281,7 @@ impl SkiaTableSystem for SvgSkiaSystem {
             return false;
         };
         // Preserve multi-color SVG fills/strokes when `row.tint()` is `None` (matching Web).
-        let tint = row.tint().map(|c| ColorRgba::from_u32(c.0));
+        let tint = row.tint().map(ColorRgba::from);
         let Some(recorded) = SvgCache::global().get_or_record(pic, tint) else {
             return false;
         };

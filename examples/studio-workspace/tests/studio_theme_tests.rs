@@ -324,7 +324,7 @@ fn mounted_surface_paints_the_os_polarity_from_its_first_frame() {
             .filter_map(|id| {
                 store
                     .try_row::<Visual>(id)
-                    .map(|v| ColorRgba::from_u32(v.background().0))
+                    .map(|v| ColorRgba::from(v.background()))
             })
             .filter(|&c| c == expected)
             .collect();

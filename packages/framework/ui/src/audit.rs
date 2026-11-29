@@ -32,7 +32,7 @@ fn effective_background(store: &NodeStore, from: Option<NodeId>, layers: &mut Ve
             if v.opacity() < 1.0 {
                 return None;
             }
-            let bg = ColorRgba::from_u32(v.background().0);
+            let bg = ColorRgba::from(v.background());
             if !opaque && bg.a > 0 {
                 layers.push(bg);
                 opaque = bg.a == u8::MAX;
@@ -54,7 +54,7 @@ pub fn text_contrast_violations(store: &NodeStore, min: f64) -> Vec<ContrastViol
             continue;
         }
         let Some(bg) = effective_background(store, Some(id), &mut layers) else { continue };
-        let fg = composite(ColorRgba::from_u32(effective_text_color(store, id).0), bg);
+        let fg = composite(ColorRgba::from(effective_text_color(store, id)), bg);
         let ratio = wcag_contrast(fg, bg);
         if ratio < min {
             out.push(ContrastViolation { node: id, text: text.text().to_owned(), ratio, fg, bg });
@@ -71,8 +71,8 @@ fn strongest_boundary(store: &NodeStore, id: NodeId, layers: &mut Vec<ColorRgba>
     while let Some(n) = stack.pop() {
         stack.extend_from_slice(store.children(n));
         let Some(v) = store.try_row::<Visual>(n) else { continue };
-        let border = ColorRgba::from_u32(v.border_color().0);
-        let fill = ColorRgba::from_u32(v.background().0);
+        let border = ColorRgba::from(v.border_color());
+        let fill = ColorRgba::from(v.background());
         let mark = if v.border_width() > 0.0 && border.a > 0 { border } else { fill };
         if mark.a == 0 {
             continue;

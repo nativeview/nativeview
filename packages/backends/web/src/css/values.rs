@@ -383,7 +383,7 @@ impl WriteCss for BoxShadow {
             }
         }
         out.push(' ');
-        ColorRgba::from_u32(self.color.0).write_css(out);
+        ColorRgba::from(self.color).write_css(out);
     }
 }
 

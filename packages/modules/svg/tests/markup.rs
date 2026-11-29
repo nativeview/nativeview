@@ -1,8 +1,10 @@
 //! `SvgPicture::from_markup`: real icon files, inheritance, geometry elements, transforms, and
 //! the strict rejection of everything that would render differently than written.
 
+use nve_store::FlatResource;
 use nve_svg::{
     ColorRgba, FillRule, SvgMarkupError, SvgPicture, VectorPathCmd, VectorShape, MAX_SVG_MARKUP_BYTES,
+    MAX_SVG_PATH_COMMANDS, MAX_SVG_PATH_INPUT_BYTES,
 };
 
 /// Lucide `house` (ISC), verbatim.
@@ -70,7 +72,7 @@ fn lucide_icon_parses_with_root_inherited_stroke_and_current_color() {
 #[test]
 fn inheritance_style_attribute_color_and_opacity() {
     let pic = parse(
-        r##"<g fill="#f00" stroke="rgb(0, 0, 255)" stroke-width="3" color="#00ff00">
+        r##"<g fill="#f00" stroke="rgb(0, 0, 255)" stroke-width="3" color="#00ff00" stroke-linejoin="round">
               <path d="M0 0H4V4Z"/>
               <path d="M0 0H4V4Z" fill="currentColor" fill-opacity="50%"/>
               <path d="M0 0H4V4Z" style="fill: none; stroke: #0f08; stroke-width: 1.5px"/>
@@ -90,6 +92,62 @@ fn inheritance_style_attribute_color_and_opacity() {
     assert_eq!(one(r#"<path d="M0 0H1V1Z" fill="Orange"/>"#).fill, Some(ColorRgba::rgb(255, 165, 0)));
     assert_eq!(one(r##"<path d="M0 0H1V1Z" fill="#1238"/>"##).fill, Some(ColorRgba::rgba(0x11, 0x22, 0x33, 0x88)));
     assert_eq!(one(r#"<path d="M0 0H1V1Z" fill="transparent"/>"#).fill, Some(ColorRgba::TRANSPARENT));
+    // The full CSS named-color table, case-insensitive.
+    for (name, rgb) in [("DarkGray", (169, 169, 169)), ("rebeccapurple", (102, 51, 153)), ("purple", (128, 0, 128)), ("olive", (128, 128, 0))] {
+        assert_eq!(one(&format!(r#"<path d="M0 0H1V1Z" fill="{name}"/>"#)).fill, Some(ColorRgba::rgb(rgb.0, rgb.1, rgb.2)), "{name}");
+    }
+}
+
+#[test]
+fn stroke_caps_joins_and_transforms_must_be_drawable_as_written() {
+    let cap_err = |body: &str, attr: &str| {
+        let err = parse(body).expect_err(body);
+        assert!(matches!(&err, SvgMarkupError::UnsupportedAttribute { attribute, .. } if attribute == attr), "{body}: {err}");
+    };
+    // SVG's defaults are butt caps and miter joins: an open or cornered stroke must opt into round.
+    cap_err(r#"<path d="M0 0H4" stroke="red" fill="none"/>"#, "stroke-linecap");
+    cap_err(r#"<line x2="4" stroke="red"/>"#, "stroke-linecap");
+    cap_err(r#"<path d="M0 0H4V4" stroke="red" fill="none" stroke-linecap="round"/>"#, "stroke-linejoin");
+    cap_err(r#"<rect width="4" height="4" stroke="red"/>"#, "stroke-linejoin");
+    cap_err(r#"<g stroke-linejoin="miter"><path d="M0 0H1V1" stroke="red" stroke-linecap="round"/></g>"#, "stroke-linejoin");
+    // A single open segment has no join; a closed one has no caps; circles look alike with any join.
+    one(r#"<path d="M0 0H4" stroke="red" stroke-linecap="round"/>"#);
+    one(r#"<path d="M0 0H4V4Z" stroke="red" fill="none" stroke-linejoin="round"/>"#);
+    one(r#"<circle r="4" stroke="red"/>"#);
+    // Fills need neither, and an unpainted stroke is never checked.
+    one(r#"<path d="M0 0H4V4"/>"#);
+    // Strokes only under similarity transforms (one width); fills under any affine map.
+    let round = r#"stroke="red" stroke-linecap="round" stroke-linejoin="round""#;
+    for t in ["scale(4 1)", "skewX(20)", "matrix(1 0 1 1 0 0)"] {
+        cap_err(&format!(r#"<path d="M0 0H4" {round} transform="{t}"/>"#), "transform");
+        one(&format!(r#"<path d="M0 0H4V4Z" transform="{t}"/>"#));
+    }
+    let rotated = one(&format!(r#"<path d="M0 0H4" {round} stroke-width="2" transform="rotate(30) scale(-3 3)"/>"#));
+    assert!((rotated.stroke_width - 6.0).abs() < 1e-4, "{}", rotated.stroke_width);
+}
+
+#[test]
+fn every_ok_picture_is_internable_and_out_of_range_geometry_is_an_error() {
+    use SvgMarkupError as E;
+    assert!(matches!(parse(r#"<circle cx="3e38" r="3e38"/>"#), Err(E::InvalidValue { .. })));
+    assert_eq!(parse(r#"<circle cx="9e6" r="9e6"/>"#), Err(E::CoordinateOutOfRange));
+    assert_eq!(parse(r#"<path d="M1e5 0H2e5Z" transform="scale(1000)"/>"#), Err(E::CoordinateOutOfRange));
+    assert!(matches!(parse(r#"<circle r="-1"/>"#), Err(E::InvalidValue { .. })));
+    assert!(matches!(parse(r#"<rect width="4" height="4" rx="-1"/>"#), Err(E::InvalidValue { .. })));
+    assert!(matches!(parse(r#"<path d="M0 0H1" stroke="red" stroke-width="-1"/>"#), Err(E::InvalidValue { .. })));
+    // `rx="auto"` is "not given": `ry` alone rounds both.
+    let auto = one(r#"<rect width="10" height="10" rx="auto" ry="2"/>"#);
+    assert_eq!(auto.path[0], VectorPathCmd::MoveTo(2.0, 0.0));
+    // Path data over its byte or command cap is rejected, never drawn truncated.
+    let long = format!(r#"<path d="M0 0{}"/>"#, " L1 1".repeat(MAX_SVG_PATH_COMMANDS));
+    assert_eq!(parse(&long), Err(E::TooLarge));
+    let huge = format!(r#"<path d="M0 0{}"/>"#, " ".repeat(MAX_SVG_PATH_INPUT_BYTES));
+    assert_eq!(parse(&huge), Err(E::TooLarge));
+    let at_cap = format!(r#"<path d="M0 0{}"/>"#, " L1 1".repeat(MAX_SVG_PATH_COMMANDS - 1));
+    assert_eq!(one(&at_cap).path.len(), MAX_SVG_PATH_COMMANDS);
+    // A hidden root draws nothing.
+    let hidden = SvgPicture::from_markup(&format!(r#"<svg {NS} viewBox="0 0 1 1" display="none"><path d="M0 0H1V1Z"/></svg>"#));
+    assert!(hidden.expect("hidden root").shapes.is_empty());
 }
 
 #[test]
@@ -113,9 +171,9 @@ fn geometry_elements_build_exact_outlines() {
         assert!(near(*got, want), "{got:?} != {want:?}");
     }
     // Line: never filled; polyline open; polygon closed; a trailing odd coordinate is dropped.
-    let line = one(r#"<line x1="1" y1="2" x2="3" y2="4" stroke="red"/>"#);
+    let line = one(r#"<line x1="1" y1="2" x2="3" y2="4" stroke="red" stroke-linecap="round"/>"#);
     assert_eq!((line.fill, line.path.len()), (None, 2));
-    let poly = one(r#"<polyline points="1,1 5 5,9 1 7" fill="none" stroke="red"/>"#);
+    let poly = one(r#"<polyline points="1,1 5 5,9 1 7" fill="none" stroke="red" style="stroke-linecap: round; stroke-linejoin: round"/>"#);
     assert_eq!(poly.path.len(), 3);
     assert_eq!(*one(r#"<polygon points="1 1 5 5 9 1"/>"#).path.last().expect("closed"), VectorPathCmd::Close);
     // Zero-size and missing geometry render nothing; so do unpainted shapes.
@@ -129,7 +187,7 @@ fn geometry_elements_build_exact_outlines() {
 
 #[test]
 fn transforms_compose_left_to_right_and_scale_strokes() {
-    let s = one(r#"<g transform="translate(10 20)"><path d="M1 1L2 2" stroke="red" stroke-width="2" transform="scale(3)"/></g>"#);
+    let s = one(r#"<g transform="translate(10 20)"><path d="M1 1L2 2" stroke="red" stroke-linecap="round" stroke-width="2" transform="scale(3)"/></g>"#);
     assert_eq!(s.path[0], VectorPathCmd::MoveTo(13.0, 23.0));
     assert_eq!(s.path[1], VectorPathCmd::LineTo(16.0, 26.0));
     assert!((s.stroke_width - 6.0).abs() < 1e-5);
@@ -172,7 +230,6 @@ fn everything_that_would_render_differently_is_rejected() {
     unsupported_attr(r#"<path d="M0 0H1V1Z" opacity="0.5"/>"#, "opacity");
     unsupported_attr(r#"<path d="M0 0H1" stroke="red" stroke-dasharray="2"/>"#, "stroke-dasharray");
     unsupported_attr(r#"<path d="M0 0H1" stroke="red" stroke-linecap="butt"/>"#, "stroke-linecap");
-    unsupported_attr(r#"<g stroke-linejoin="miter"/>"#, "stroke-linejoin");
     unsupported_attr(r#"<path d="M0 0H1V1Z" clip-path="url(#c)"/>"#, "clip-path");
     unsupported_attr(r#"<path d="M0 0H1V1Z" style="opacity: .5"/>"#, "opacity");
     unsupported_attr(r#"<path d="M0 0H1V1Z" style="transform: scale(2)"/>"#, "transform");
@@ -187,7 +244,8 @@ fn everything_that_would_render_differently_is_rejected() {
     invalid(r#"<path d="M0 0H1V1Z" fill="url(#g)"/>"#, "fill");
     invalid(r##"<path d="M0 0H1V1Z" fill="#12345"/>"##, "fill");
     invalid(r#"<path d="M0 0H1V1Z" fill="rgb(1,2)"/>"#, "fill");
-    invalid(r#"<path d="M0 0H1V1Z" fill="hotpink"/>"#, "fill");
+    invalid(r#"<path d="M0 0H1V1Z" fill="notacolor"/>"#, "fill");
+    invalid(r#"<path d="M0 0H1" stroke-linecap="pointy"/>"#, "stroke-linecap");
     invalid(r#"<path d="M0 0H1V1Z" fill-rule="odd"/>"#, "fill-rule");
     invalid(r#"<circle r="1em"/>"#, "r");
     invalid(r#"<polygon points="1 1 x 2"/>"#, "points");
@@ -223,8 +281,11 @@ fn adversarial_sizes_and_mutations_never_panic() {
         let mut bytes = base.to_vec();
         let at = (seed >> 33) as usize % bytes.len();
         bytes[at] = b"<>/=\"' -.0aAzZ#e"[(seed >> 13) as usize % 16];
-        if let Ok(s) = std::str::from_utf8(&bytes) {
-            let _ = SvgPicture::from_markup(s);
+        if let Ok(s) = std::str::from_utf8(&bytes)
+            && let Ok(pic) = SvgPicture::from_markup(s)
+        {
+            let mut words = Vec::new();
+            assert!(pic.write_words(&mut words), "an Ok picture the store cannot intern: {s}");
         }
     }
 }

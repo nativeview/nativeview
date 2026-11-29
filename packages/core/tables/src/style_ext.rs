@@ -176,7 +176,7 @@ pub trait StylePatchExt: Sized {
 
     #[inline]
     fn bg(mut self, c: ColorRgba) -> Self {
-        self.row_patch_mut().set(Visual::BACKGROUND, Rgba(c.to_u32()));
+        self.row_patch_mut().set(Visual::BACKGROUND, Rgba::from(c));
         self
     }
     #[inline]
@@ -189,7 +189,7 @@ pub trait StylePatchExt: Sized {
 
     #[inline]
     fn color(mut self, c: ColorRgba) -> Self {
-        self.row_patch_mut().set(Typography::COLOR, Rgba(c.to_u32()));
+        self.row_patch_mut().set(Typography::COLOR, Rgba::from(c));
         self
     }
     #[inline]
@@ -199,7 +199,7 @@ pub trait StylePatchExt: Sized {
     fn border(mut self, w: f32, c: ColorRgba) -> Self {
         self.row_patch_mut()
             .set(Visual::BORDER_WIDTH, sanitize(w).max(0.0))
-            .set(Visual::BORDER_COLOR, Rgba(c.to_u32()));
+            .set(Visual::BORDER_COLOR, Rgba::from(c));
         self
     }
     #[inline]
@@ -209,7 +209,7 @@ pub trait StylePatchExt: Sized {
     }
     #[inline]
     fn border_color(mut self, c: ColorRgba) -> Self {
-        self.row_patch_mut().set(Visual::BORDER_COLOR, Rgba(c.to_u32()));
+        self.row_patch_mut().set(Visual::BORDER_COLOR, Rgba::from(c));
         self
     }
     #[inline]

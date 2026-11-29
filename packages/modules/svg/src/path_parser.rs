@@ -24,8 +24,14 @@ pub(super) const MAX_SVG_COORD_ABS: f32 = 1.0e7;
 /// Bounded by [`MAX_SVG_PATH_INPUT_BYTES`] and [`MAX_SVG_PATH_COMMANDS`]; malformed, huge,
 /// or non-finite inputs stop cleanly without panicking.
 pub fn parse_svg_path_data(d: &str) -> Vec<VectorPathCmd> {
-    if d.is_empty() || d.len() > MAX_SVG_PATH_INPUT_BYTES {
-        return Vec::new();
+    parse_svg_path_data_capped(d).0
+}
+
+/// [`parse_svg_path_data`] plus whether the input exceeded [`MAX_SVG_PATH_INPUT_BYTES`] or
+/// [`MAX_SVG_PATH_COMMANDS`] (so strict callers can reject instead of drawing a truncated path).
+pub(crate) fn parse_svg_path_data_capped(d: &str) -> (Vec<VectorPathCmd>, bool) {
+    if d.len() > MAX_SVG_PATH_INPUT_BYTES {
+        return (Vec::new(), true);
     }
     let bytes = d.as_bytes();
     let mut i = 0usize;
@@ -286,8 +292,10 @@ pub fn parse_svg_path_data(d: &str) -> Vec<VectorPathCmd> {
         }
     }
     // One arc appends up to 4 cubics past the loop's bound check.
+    skip_separators(bytes, &mut i);
+    let capped = out.len() > MAX_SVG_PATH_COMMANDS || (out.len() == MAX_SVG_PATH_COMMANDS && i < bytes.len());
     out.truncate(MAX_SVG_PATH_COMMANDS);
-    out
+    (out, capped)
 }
 
 /// Scans one arc flag: exactly one `0` or `1` character, so packed flags (`0 01`, `11`) split.
@@ -362,8 +370,9 @@ pub(crate) fn next_svg_number(bytes: &[u8], i: &mut usize) -> Option<f32> {
     coord_valid(val).then_some(val)
 }
 
+/// Finite and within [`MAX_SVG_COORD_ABS`]: the range every picture coordinate must stay in.
 #[inline]
-fn coord_valid(v: f32) -> bool {
+pub(crate) fn coord_valid(v: f32) -> bool {
     v.is_finite() && v.abs() <= MAX_SVG_COORD_ABS
 }
 
@@ -421,6 +430,11 @@ mod tests {
         let many = format!("M0 0{}", "A1 1 0 1 1 0 2A1 1 0 1 1 0 0".repeat(MAX_SVG_PATH_COMMANDS / 3));
         assert!(many.len() <= MAX_SVG_PATH_INPUT_BYTES);
         assert_eq!(parse_svg_path_data(&many).len(), MAX_SVG_PATH_COMMANDS);
+        assert!(parse_svg_path_data_capped(&many).1, "the cap is reported");
+        let exact = format!("M0 0{}", " L1 1".repeat(MAX_SVG_PATH_COMMANDS - 1));
+        assert_eq!(parse_svg_path_data_capped(&exact), (parse_svg_path_data(&exact), false), "exactly at the cap");
+        assert!(!parse_svg_path_data_capped("M0 0 L1 1 X junk").1, "malformed data is not a cap hit");
+        assert!(parse_svg_path_data_capped(&"M0 0".repeat(MAX_SVG_PATH_INPUT_BYTES / 3)).1);
     }
 
     #[test]

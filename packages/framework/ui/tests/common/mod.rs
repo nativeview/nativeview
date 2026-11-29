@@ -129,7 +129,7 @@ impl UiHarness {
         self.surface
             .store()
             .try_row::<Visual>(id)
-            .map_or(ColorRgba::TRANSPARENT, |v| ColorRgba::from_u32(v.background().0))
+            .map_or(ColorRgba::TRANSPARENT, |v| ColorRgba::from(v.background()))
     }
 
     pub fn border_width(&self, id: NodeId) -> f32 {
@@ -144,7 +144,7 @@ impl UiHarness {
             .store()
             .try_row::<Visual>(id)
             .map_or(ColorRgba::TRANSPARENT, |v| {
-                ColorRgba::from_u32(v.border_color().0)
+                ColorRgba::from(v.border_color())
             })
     }
 

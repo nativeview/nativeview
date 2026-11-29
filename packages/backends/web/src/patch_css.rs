@@ -325,7 +325,7 @@ fn emit_row_patch_decls(t: PatchedTables<'_>, store: Option<&NodeStore>, out: &m
     if t.has_v {
         if prop_written(t.vm, Visual::BACKGROUND) {
             out.push_str("background-color:");
-            ColorRgba::from_u32(Visual::BACKGROUND.get(t.vw).0).write_css(out);
+            ColorRgba::from(Visual::BACKGROUND.get(t.vw)).write_css(out);
             out.push(';');
         }
         let has_bw = prop_written(t.vm, Visual::BORDER_WIDTH);
@@ -335,7 +335,7 @@ fn emit_row_patch_decls(t: PatchedTables<'_>, store: Option<&NodeStore>, out: &m
                 out.push_str("border:");
                 crate::css::write_px(canonical_f32(Visual::BORDER_WIDTH.get(t.vw)).max(0.0), out);
                 out.push_str(" solid ");
-                ColorRgba::from_u32(Visual::BORDER_COLOR.get(t.vw).0).write_css(out);
+                ColorRgba::from(Visual::BORDER_COLOR.get(t.vw)).write_css(out);
                 out.push(';');
             }
             (true, false) => {
@@ -345,7 +345,7 @@ fn emit_row_patch_decls(t: PatchedTables<'_>, store: Option<&NodeStore>, out: &m
             }
             (false, true) => {
                 out.push_str("border-color:");
-                ColorRgba::from_u32(Visual::BORDER_COLOR.get(t.vw).0).write_css(out);
+                ColorRgba::from(Visual::BORDER_COLOR.get(t.vw)).write_css(out);
                 out.push(';');
             }
             (false, false) => {}
@@ -416,7 +416,7 @@ fn emit_row_patch_decls(t: PatchedTables<'_>, store: Option<&NodeStore>, out: &m
     if t.has_t {
         if prop_written(t.tm, Typography::COLOR) {
             out.push_str("color:");
-            ColorRgba::from_u32(Typography::COLOR.get(t.tw).0).write_css(out);
+            ColorRgba::from(Typography::COLOR.get(t.tw)).write_css(out);
             out.push(';');
         }
         if prop_written(t.tm, Typography::FONT_SIZE) {

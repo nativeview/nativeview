@@ -391,7 +391,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let has_backdrop_scrim = is_modal || opts.contains(OverlayFlags::BACKDROP_SCRIM);
         let light_dismiss = opts.light_dismiss_on(layer);
         let close_on_escape = opts.closes_on_escape();
-        let backdrop_color = ColorRgba::from_u32(ov.backdrop_color().to_word());
+        let backdrop_color = ColorRgba::from(ov.backdrop_color());
         let pad = if ov.viewport_padding_px().is_finite() {
             ov.viewport_padding_px().max(0.0)
         } else {

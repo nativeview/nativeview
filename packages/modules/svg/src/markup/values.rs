@@ -3,8 +3,9 @@
 
 use nve_abi::num::parse_f32;
 
+use super::named_colors::NAMED_COLORS;
 use super::SvgMarkupError;
-use crate::path_parser::next_svg_number;
+use crate::path_parser::{coord_valid, next_svg_number};
 use crate::ColorRgba;
 
 /// A `fill` / `stroke` value; `currentColor` resolves at the shape against the inherited `color`.
@@ -42,11 +43,14 @@ impl Affine {
         (a * x + c * y + e, b * x + d * y + f)
     }
 
-    /// Uniform stroke scale: `√|det|` (exact for similarity transforms, the icon case).
-    #[inline]
-    pub(super) fn stroke_scale(self) -> f32 {
+    /// The uniform stroke scale of a similarity transform (rotation, uniform scale, mirroring,
+    /// translation), `None` for anisotropic ones (non-uniform scale, skew), whose strokes no
+    /// renderer can draw as one width.
+    pub(super) fn similarity_scale(self) -> Option<f32> {
         let [a, b, c, d, ..] = self.0;
-        (a * d - b * c).abs().sqrt()
+        let (sx, sy) = (a * a + b * b, c * c + d * d);
+        let tolerance = 1e-4 * sx.max(sy);
+        ((sx - sy).abs() <= tolerance && (a * c + b * d).abs() <= tolerance).then(|| sx.sqrt())
     }
 }
 
@@ -54,11 +58,17 @@ pub(super) fn invalid(attribute: &str, value: &str) -> SvgMarkupError {
     SvgMarkupError::InvalidValue { attribute: attribute.to_owned(), value: value.to_owned() }
 }
 
-/// A user-space length: a plain number or `px` (the icon subset has no viewport-relative units).
+/// A user-space length: a plain number or `px` (the icon subset has no viewport-relative units)
+/// within the picture coordinate range.
 pub(super) fn length(attribute: &str, value: &str) -> Result<f32, SvgMarkupError> {
     let v = value.trim();
     let v = v.strip_suffix("px").unwrap_or(v);
-    parse_f32(v).filter(|n| n.is_finite()).ok_or_else(|| invalid(attribute, value))
+    parse_f32(v).filter(|n| coord_valid(*n)).ok_or_else(|| invalid(attribute, value))
+}
+
+/// A [`length`] that SVG defines as an error when negative (`r`, `rx`, `width`, `stroke-width`).
+pub(super) fn non_negative_length(attribute: &str, value: &str) -> Result<f32, SvgMarkupError> {
+    length(attribute, value).and_then(|n| if n >= 0.0 { Ok(n) } else { Err(invalid(attribute, value)) })
 }
 
 /// A whitespace/comma separated number list (`viewBox`, `points`), fully consumed.
@@ -86,28 +96,6 @@ pub(super) fn opacity(attribute: &str, value: &str) -> Result<f32, SvgMarkupErro
     };
     n.filter(|n| n.is_finite()).map(|n| n.clamp(0.0, 1.0)).ok_or_else(|| invalid(attribute, value))
 }
-
-/// The CSS basic named colors (plus `orange`) an icon set realistically uses.
-const NAMED_COLORS: [(&str, u32); 18] = [
-    ("black", 0x000000),
-    ("white", 0xffffff),
-    ("red", 0xff0000),
-    ("lime", 0x00ff00),
-    ("green", 0x008000),
-    ("blue", 0x0000ff),
-    ("yellow", 0xffff00),
-    ("cyan", 0x00ffff),
-    ("aqua", 0x00ffff),
-    ("magenta", 0xff00ff),
-    ("fuchsia", 0xff00ff),
-    ("gray", 0x808080),
-    ("grey", 0x808080),
-    ("silver", 0xc0c0c0),
-    ("maroon", 0x800000),
-    ("navy", 0x000080),
-    ("teal", 0x008080),
-    ("orange", 0xffa500),
-];
 
 /// `none`, `currentColor`, `transparent`, `#rgb[a]`, `#rrggbb[aa]`, `rgb()/rgba()`, or a named
 /// color. Paint servers (`url(#gradient)`) are not part of the icon subset and are rejected.

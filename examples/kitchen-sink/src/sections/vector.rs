@@ -7,13 +7,16 @@ use std::sync::LazyLock;
 
 use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nve_dioxus::prelude::*;
-use nve_dioxus::table_attr_fn;
-use nve_svg::{Svg, SvgPicture};
-use nve_ui::{use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant};
+use nve_dioxus::table_attr;
+use nve_svg::{Svg, SvgPicture, SvgRow};
+use nve_ui::{
+    use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Theme,
+};
 
 use crate::i18n_copy::copy;
 use crate::sections::{responsive_two_col, responsive_two_col_cell, SectionHeader};
 use crate::shell::AppHandle;
+use crate::state::GallerySection;
 
 /// Lucide icons (ISC, `assets/icons/LICENSE`), embedded verbatim as their upstream files.
 const ICON_FILES: [(&str, &str); 10] = [
@@ -46,6 +49,8 @@ fn fill_rule_picture(d: &str, rule: &str) -> String {
 
 struct Pictures {
     icons: Vec<(&'static str, SvgPicture)>,
+    heart: SvgPicture,
+    settings: SvgPicture,
     /// `[(rule, pentagram, rings)]` for `nonzero` then `evenodd`.
     fill_rules: [(&'static str, SvgPicture, SvgPicture); 2],
     strokes: [(&'static str, &'static str, SvgPicture); 3],
@@ -57,38 +62,55 @@ fn parse(markup: &str) -> SvgPicture {
     SvgPicture::from_markup(markup).unwrap_or_else(|e| unreachable!("kitchen-sink SVG: {e}"))
 }
 
-/// Parsed once per process: every render shares the same content-hashed pictures.
-static PICTURES: LazyLock<Pictures> = LazyLock::new(|| Pictures {
-    icons: ICON_FILES.iter().map(|&(name, svg)| (name, parse(svg))).collect(),
-    fill_rules: ["nonzero", "evenodd"].map(|rule| {
-        (rule, parse(&fill_rule_picture(PENTAGRAM, rule)), parse(&fill_rule_picture(RINGS, rule)))
-    }),
-    strokes: [
-        ("round-caps", "Round caps & joins", parse(ROUND_CAPS)),
-        ("quadratic", "Quadratic Q", parse(QUADRATIC)),
-        ("cubic", "Cubic C", parse(CUBIC)),
-    ],
-    landscape: parse(LANDSCAPE),
+/// Parsed once per process: every render shares the same content-hashed pictures (clones share
+/// their shapes, so prop and writer comparisons are O(1)).
+static PICTURES: LazyLock<Pictures> = LazyLock::new(|| {
+    let icons: Vec<(&'static str, SvgPicture)> = ICON_FILES.iter().map(|&(name, svg)| (name, parse(svg))).collect();
+    let icon = |name: &str| {
+        icons.iter().find(|(n, _)| *n == name).map(|(_, p)| p.clone()).unwrap_or_else(|| unreachable!("icon {name}"))
+    };
+    let (heart, settings) = (icon("heart"), icon("settings"));
+    Pictures {
+        icons,
+        heart,
+        settings,
+        fill_rules: ["nonzero", "evenodd"].map(|rule| {
+            (rule, parse(&fill_rule_picture(PENTAGRAM, rule)), parse(&fill_rule_picture(RINGS, rule)))
+        }),
+        strokes: [
+            ("round-caps", "Round caps & joins", parse(ROUND_CAPS)),
+            ("quadratic", "Quadratic Q", parse(QUADRATIC)),
+            ("cubic", "Cubic C", parse(CUBIC)),
+        ],
+        landscape: parse(LANDSCAPE),
+    }
 });
 
-/// Theme tone driving the icon set's tint (`currentColor`).
+/// A theme color an icon tint follows (`currentColor` driven by the theme).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum IconTone {
+enum ThemeTone {
     Text,
     Accent,
     Success,
+    Warning,
     Danger,
+    Info,
 }
 
-impl IconTone {
-    const ALL: [Self; 4] = [Self::Text, Self::Accent, Self::Success, Self::Danger];
+impl ThemeTone {
+    /// The tones the icon-set picker offers.
+    const PICKER: [Self; 4] = [Self::Text, Self::Accent, Self::Success, Self::Danger];
+    /// The status tones of the tint ramp.
+    const STATUS: [Self; 5] = [Self::Accent, Self::Success, Self::Warning, Self::Danger, Self::Info];
 
     const fn id(self) -> &'static str {
         match self {
             Self::Text => "text",
             Self::Accent => "accent",
             Self::Success => "success",
+            Self::Warning => "warning",
             Self::Danger => "danger",
+            Self::Info => "info",
         }
     }
 
@@ -97,7 +119,20 @@ impl IconTone {
             Self::Text => "Theme text",
             Self::Accent => "Accent",
             Self::Success => "Success",
+            Self::Warning => "Warning",
             Self::Danger => "Danger",
+            Self::Info => "Info",
+        }
+    }
+
+    const fn color(self, theme: &Theme) -> ColorRgba {
+        match self {
+            Self::Text => theme.text.primary,
+            Self::Accent => theme.status.accent.text,
+            Self::Success => theme.status.success.text,
+            Self::Warning => theme.status.warning.text,
+            Self::Danger => theme.status.danger.text,
+            Self::Info => theme.status.info.text,
         }
     }
 }
@@ -115,9 +150,11 @@ fn SvgTile(
     #[props(default)] framed: bool,
 ) -> Element {
     let theme = use_theme();
-    let svg = table_attr_fn(move |tx, node| {
-        tx.edit::<Svg>(node).picture(Some(picture.clone())).tint(tint.map(Into::into));
-    });
+    // Value-keyed: an unchanged picture + tint is never re-encoded or re-interned on re-render.
+    let svg = table_attr::<Svg, _>(
+        SvgRow { picture, tint: tint.map(Into::into), mirror_directional: false },
+        SvgRow::write,
+    );
     let frame = if framed {
         TypedStyle::new()
             .border(1.0, theme.border.default)
@@ -196,23 +233,10 @@ pub fn VectorSection(handle: AppHandle) -> Element {
     let snap = handle.read_state();
     let pseudo = snap.pseudo_locale;
     let scale = theme.text_scale;
-    let mut tone = use_signal(|| IconTone::Text);
+    let mut tone = use_signal(|| ThemeTone::Text);
     let pictures = &*PICTURES;
 
-    let tone_color = |t: IconTone| match t {
-        IconTone::Text => theme.text.primary,
-        IconTone::Accent => theme.status.accent.text,
-        IconTone::Success => theme.status.success.text,
-        IconTone::Danger => theme.status.danger.text,
-    };
-    let icon_tint = tone_color(tone());
-    let status_tones = [
-        ("accent", theme.status.accent.text),
-        ("success", theme.status.success.text),
-        ("warning", theme.status.warning.text),
-        ("danger", theme.status.danger.text),
-        ("info", theme.status.info.text),
-    ];
+    let icon_tint = tone().color(&theme);
     let row = TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(12.0);
     let rule_label = TypedStyle::new()
         .width_px(72.0)
@@ -236,7 +260,7 @@ pub fn VectorSection(handle: AppHandle) -> Element {
             SectionHeader {
                 title: copy("Vector Graphics (SVG)", pseudo),
                 subtitle: copy("nve.svg pictures painted with each platform's native path API: real icon files parsed from SVG markup, theme-driven currentColor tints, fill rules, strokes, curves, and viewBox meet scaling.", pseudo),
-                tag: "5 Vector Demos".to_owned(),
+                tag: format!("{} Vector Demos", GallerySection::Vector.badge_count()),
             }
 
             view {
@@ -269,7 +293,7 @@ pub fn VectorSection(handle: AppHandle) -> Element {
                         }
                         view {
                             nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0),
-                            for t in IconTone::ALL {
+                            for t in ThemeTone::PICKER {
                                 Button {
                                     key: "{t.id()}",
                                     test_id: Some(format!("ks-svg-tone-{}", t.id())),
@@ -290,7 +314,7 @@ pub fn VectorSection(handle: AppHandle) -> Element {
                         padding: Some(16.0),
                         gap: Some(12.0),
                         CardTitle { title: copy("Picture Colors vs Tint", pseudo), badge: "tint".to_owned() }
-                        Blurb { text: copy("Without a tint a picture keeps its own fills; a tint recolors every fill and stroke it has (and never adds one), like CSS currentColor.", pseudo) }
+                        Blurb { text: copy("Without a tint a picture keeps its own colors. A tint recolors every fill and stroke the picture has (and never adds one), so it suits single-color icons; bind it to a theme tone to follow Dark/Light.", pseudo) }
                         view {
                             nve_style: row.clone().gap(16.0),
                             SvgTile {
@@ -314,16 +338,16 @@ pub fn VectorSection(handle: AppHandle) -> Element {
                         }
                         view {
                             nve_style: row.clone(),
-                            for (name, color) in status_tones {
+                            for t in ThemeTone::STATUS {
                                 SvgTile {
-                                    key: "{name}",
-                                    picture: pictures.icons[3].1.clone(),
-                                    tint: Some(color),
+                                    key: "{t.id()}",
+                                    picture: pictures.heart.clone(),
+                                    tint: Some(t.color(&theme)),
                                     width: 28.0,
                                     height: 28.0,
-                                    label: format!("Heart tinted {name}"),
-                                    test_id: format!("ks-svg-tone-heart-{name}"),
-                                    caption: Some(name.to_owned()),
+                                    label: format!("Heart tinted {}", t.id()),
+                                    test_id: format!("ks-svg-tone-heart-{}", t.id()),
+                                    caption: Some(t.id().to_owned()),
                                 }
                             }
                         }
@@ -410,7 +434,7 @@ pub fn VectorSection(handle: AppHandle) -> Element {
                     for size in [16.0f32, 20.0, 24.0, 32.0, 48.0, 64.0] {
                         SvgTile {
                             key: "{size}",
-                            picture: pictures.icons[2].1.clone(),
+                            picture: pictures.settings.clone(),
                             tint: Some(theme.text.primary),
                             width: size,
                             height: size,

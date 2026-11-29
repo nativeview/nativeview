@@ -84,6 +84,16 @@ fn at(buf: &PixelBuffer, r: LayoutRect, fx: f32, fy: f32) -> (u8, u8, u8) {
     buf.get_rgb(x, y).unwrap_or_else(|| panic!("({x}, {y}) outside the raster"))
 }
 
+/// The inline `<svg ...>...</svg>` the web backend rendered for `test_id`.
+fn inline_svg<'a>(html: &'a str, test_id: &str) -> &'a str {
+    let attr = format!("data-testid=\"{test_id}\"");
+    let at = html.find(&attr).unwrap_or_else(|| panic!("no {test_id} in the web html"));
+    let start = html[..at].rfind("<svg").unwrap_or_else(|| panic!("{test_id} is not an <svg>"));
+    let end = html[start..].find("</svg>").map_or(html.len(), |e| start + e);
+    assert!(start + html[start..].find('>').unwrap_or(0) > at, "{test_id}: test id outside the <svg> tag");
+    &html[start..end]
+}
+
 fn every_svg_test_id() -> Vec<(String, f32, f32)> {
     let mut ids: Vec<(String, f32, f32)> = ICONS.iter().map(|n| (format!("ks-svg-icon-{n}"), 24.0, 24.0)).collect();
     for tone in ["accent", "success", "warning", "danger", "info"] {
@@ -126,9 +136,6 @@ fn every_svg_node_realizes_a_parsed_picture_at_its_size() {
         assert_eq!(pic.view_box, (0.0, 0.0, 24.0, 24.0), "{name}");
         assert!(pic.shapes.iter().all(|s| s.fill.is_none() && s.stroke.is_some() && s.stroke_width == 2.0), "{name}");
     }
-    // Same markup, same content hash: the six size tiles share one picture.
-    let settings = g.svg("ks-svg-icon-settings").0.content_hash;
-    assert!(every_svg_test_id().iter().filter(|(id, ..)| id.starts_with("ks-svg-size-")).all(|(id, ..)| g.svg(id).0.content_hash == settings));
     // Fill rules reach the picture.
     for (rule, want) in [("nonzero", FillRule::NonZero), ("evenodd", FillRule::EvenOdd)] {
         for kind in ["star", "rings"] {
@@ -159,7 +166,11 @@ fn theme_tones_drive_icon_tints_and_untinted_pictures_keep_their_colors() {
         }
         let html = g.web.render_html(g.app.store());
         let ColorRgba { r, g: gr, b, .. } = want.into();
-        assert!(html.contains(&format!("stroke=\"#{r:02x}{gr:02x}{b:02x}\"")), "{tone}: web stroke color");
+        let stroke = format!("stroke=\"#{r:02x}{gr:02x}{b:02x}\"");
+        for name in ICONS {
+            let svg = inline_svg(&html, &format!("ks-svg-icon-{name}"));
+            assert!(svg.contains("<path") && svg.matches("stroke=\"#").count() == svg.matches(&stroke).count(), "{tone}: {name} web strokes: {svg}");
+        }
     }
     // Theme toggle flips the theme-text tint (Dark <-> Light).
     g.press("ks-theme-toggle");

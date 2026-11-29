@@ -226,7 +226,7 @@ pub(crate) fn resolve_node_text_style<L: StoreLayoutEngine>(
 ) -> ResolvedChunkText {
     let mut parent_row = ResolvedRow::<Typography>::root(store);
     if let Some(pt) = parent_text {
-        parent_row.override_prop(Typography::COLOR, Rgba(pt.text_color.to_u32()));
+        parent_row.override_prop(Typography::COLOR, Rgba::from(pt.text_color));
         parent_row.override_prop(Typography::FONT_SIZE, pt.font_size);
         parent_row.override_prop(Typography::FONT_WEIGHT, pt.font_weight);
         parent_row.override_prop(Typography::TEXT_ALIGN, pt.text_align);
@@ -259,7 +259,7 @@ pub(crate) fn resolve_node_text_style<L: StoreLayoutEngine>(
         text_color: if color_override {
             style.text_color
         } else {
-            ColorRgba::from_u32(typo.color().0)
+            ColorRgba::from(typo.color())
         },
         font_size: if font_size_override {
             style.font_size

@@ -35,7 +35,7 @@ fn harness_theme(edit: impl FnOnce(&mut StudioConfig)) -> Theme {
 fn has_border(h: &MultiBackendHarness, min_width: f32, color: ColorRgba) -> bool {
     live_node_ids(h.surface.store()).into_iter().any(|id| {
         h.surface.store().try_row::<Visual>(id).is_some_and(|v| {
-            v.border_width() >= min_width && ColorRgba::from_u32(v.border_color().0) == color
+            v.border_width() >= min_width && ColorRgba::from(v.border_color()) == color
         })
     })
 }

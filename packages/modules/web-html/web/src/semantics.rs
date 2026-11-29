@@ -26,7 +26,7 @@ fn write_backdrop_css(store: &NodeStore, node: NodeId, out: &mut String) {
         return;
     }
     out.push_str("--nve-backdrop:");
-    ColorRgba::from_u32(ov.backdrop_color().to_word()).write_css(out);
+    ColorRgba::from(ov.backdrop_color()).write_css(out);
     out.push(';');
 }
 

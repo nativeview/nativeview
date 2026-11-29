@@ -259,11 +259,11 @@ fn skia_inherited_typography_and_explicit_default_resets() {
     }
     assert_eq!(
         seen_inherits,
-        Some((22.0, 700, ColorRgba::from_u32(Rgba::WHITE.0)))
+        Some((22.0, 700, ColorRgba::from(Rgba::WHITE)))
     );
     assert_eq!(
         seen_resets,
-        Some((22.0, 400, ColorRgba::from_u32(Rgba::BLACK.0)))
+        Some((22.0, 400, ColorRgba::from(Rgba::BLACK)))
     );
 
     // `max_lines` and `vertical_align` inherit onto text-run leaf children unless explicitly reset.

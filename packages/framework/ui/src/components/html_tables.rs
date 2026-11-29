@@ -47,7 +47,7 @@ impl OverlaySpec {
             offset_px: 0.0,
             viewport_padding_px: 8.0,
             options,
-            backdrop_color: Rgba(scrim.to_u32()),
+            backdrop_color: Rgba::from(scrim),
         }
     }
 

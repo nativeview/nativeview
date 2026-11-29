@@ -115,13 +115,13 @@ fn apply_visual_and_typo_words(
 ) {
     if has_v {
         if prop_written(v_mask, Visual::BACKGROUND) {
-            style.background = ColorRgba::from_u32(Visual::BACKGROUND.get(v_words).0);
+            style.background = ColorRgba::from(Visual::BACKGROUND.get(v_words));
         }
         if prop_written(v_mask, Visual::BORDER_WIDTH) {
             style.border_width = Visual::BORDER_WIDTH.get(v_words);
         }
         if prop_written(v_mask, Visual::BORDER_COLOR) {
-            style.border_color = ColorRgba::from_u32(Visual::BORDER_COLOR.get(v_words).0);
+            style.border_color = ColorRgba::from(Visual::BORDER_COLOR.get(v_words));
         }
         if prop_written(v_mask, Visual::BORDER_RADIUS) {
             style.border_radius = Visual::BORDER_RADIUS.get(v_words);
@@ -135,7 +135,7 @@ fn apply_visual_and_typo_words(
     }
     if has_t {
         if prop_written(t_mask, Typography::COLOR) {
-            style.text_color = ColorRgba::from_u32(Typography::COLOR.get(t_words).0);
+            style.text_color = ColorRgba::from(Typography::COLOR.get(t_words));
         }
         if prop_written(t_mask, Typography::FONT_SIZE) {
             style.font_size = Typography::FONT_SIZE.get(t_words);

@@ -231,7 +231,7 @@ pub(crate) fn write_shape_into(
 
 /// Immutable, content-hashed typed vector picture ready for zero-serialization native Skia
 /// caching and injection-free inline Web `<svg>` emission.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct SvgPicture {
     pub content_hash: u64,
     pub view_box: (f32, f32, f32, f32),
@@ -283,7 +283,8 @@ impl SvgPicture {
         Self::new((0.0, 0.0, width, height), shapes)
     }
 
-    /// Returns `true` if two `SvgPicture` handles share the same underlying `Arc` allocation.
+    /// Returns `true` if two `SvgPicture` handles share the same underlying `Arc` allocation
+    /// (the O(1) fast path of `==`).
     #[inline]
     pub fn ptr_eq(&self, other: &Self) -> bool {
         self.content_hash == other.content_hash
@@ -344,6 +345,17 @@ impl SvgPicture {
         dst_h: f32,
     ) -> Option<(f32, f32, f32)> {
         view_box_transform(self.view_box, dst_x, dst_y, dst_w, dst_h)
+    }
+}
+
+/// Value equality, O(1) for clones of one picture (render props compare these every render):
+/// shared shapes or differing hash / viewBox decide without walking any command.
+impl PartialEq for SvgPicture {
+    fn eq(&self, other: &Self) -> bool {
+        self.ptr_eq(other)
+            || (self.content_hash == other.content_hash
+                && self.view_box == other.view_box
+                && self.shapes == other.shapes)
     }
 }
 

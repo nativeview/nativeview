@@ -509,7 +509,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                             offset_y: sh.offset_y,
                             blur_radius: sh.blur_radius,
                             spread_radius: sh.spread_radius,
-                            color: ColorRgba::from_u32(sh.color.0),
+                            color: ColorRgba::from(sh.color),
                             border_width: 0.0,
                             inset: false,
                         });
@@ -561,7 +561,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                             offset_y: sh.offset_y,
                             blur_radius: sh.blur_radius,
                             spread_radius: sh.spread_radius,
-                            color: ColorRgba::from_u32(sh.color.0),
+                            color: ColorRgba::from(sh.color),
                             border_width: style.border_width.max(0.0),
                             inset: true,
                         });
@@ -636,7 +636,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                 self.ops.push(PaintOp::Plugin {
                     node_id: id,
                     rect,
-                    inherited_text_color: Rgba(rt.text_color.to_u32()),
+                    inherited_text_color: Rgba::from(rt.text_color),
                     plugin_epoch,
                 });
             }

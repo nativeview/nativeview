@@ -29,14 +29,14 @@ pub(super) fn write_visual_and_typography_css(
             out.push(';');
         } else if v.background() != Rgba::TRANSPARENT {
             out.push_str("background:");
-            ColorRgba::from_u32(v.background().0).write_css(out);
+            ColorRgba::from(v.background()).write_css(out);
             out.push(';');
         }
         if v.border_width() > 0.0 {
             out.push_str("border:");
             crate::css::write_px(v.border_width(), out);
             out.push_str(" solid ");
-            ColorRgba::from_u32(v.border_color().0).write_css(out);
+            ColorRgba::from(v.border_color()).write_css(out);
             out.push(';');
         }
         if v.border_radius() > 0.0 {
@@ -114,7 +114,7 @@ pub(super) fn write_visual_and_typography_css(
     if let Some(t) = store.try_row::<Typography>(id) {
         if t.is_color_explicit() {
             out.push_str("color:");
-            ColorRgba::from_u32(t.color().0).write_css(out);
+            ColorRgba::from(t.color()).write_css(out);
             out.push(';');
         }
         if t.is_font_size_explicit() {
