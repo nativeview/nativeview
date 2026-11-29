@@ -3,10 +3,11 @@
 //! Vector canvas (`Canvas`) and SVG (`Svg`) rasterization live in standalone leaf modules
 //! (`nve-canvas-skia`, `nve-svg-skia`) registered via `SkiaTableRegistry`.
 
-use nve_tables::tables::ImageFit;
 use nve_engine::LayoutRect;
+use nve_store::{NodeStore, ResourceId};
+use nve_tables::tables::{ImageFit, ImageSrc, ImageSrcView};
 
-use crate::image_cache::{compute_image_placement, ImageCache};
+use crate::image_cache::{compute_image_placement_scaled, ImageCache, ImageLookup};
 
 use super::clip::{rounded_rect_sdf, ClipStack};
 use super::{scale_rect, PixelBuffer};
@@ -21,14 +22,43 @@ pub(crate) fn draw_image(
     fit: ImageFit,
     scale: f32,
     opacity: f32,
+    resource_id: ResourceId,
+    store: Option<&NodeStore>,
 ) {
     if rect.width <= 0.0 || rect.height <= 0.0 || opacity <= 0.0 || clip.is_empty() {
         return;
     }
-    let Ok(img) = ImageCache::shared().get_or_decode(src) else {
-        return;
+    let dst_w_px = (rect.width * scale).max(1.0);
+    let dst_h_px = (rect.height * scale).max(1.0);
+    let img = match ImageCache::shared().lookup_or_enqueue_for_draw(
+        src,
+        dst_w_px,
+        dst_h_px,
+        fit,
+        || {
+            if resource_id.is_none() {
+                return None;
+            }
+            match store?.resource::<ImageSrc>(resource_id)? {
+                ImageSrcView::EncodedBytes(b) if !b.is_empty() => Some(b),
+                _ => None,
+            }
+        },
+    ) {
+        ImageLookup::Hit { image, .. } => image,
+        ImageLookup::Pending {
+            placeholder: Some((_, image)),
+        } => image,
+        ImageLookup::Pending { placeholder: None } | ImageLookup::Failed => return,
     };
-    let Some(placement) = compute_image_placement(rect, img.width(), img.height(), fit) else {
+    let Some(placement) = compute_image_placement_scaled(
+        rect,
+        img.natural_width(),
+        img.natural_height(),
+        img.width(),
+        img.height(),
+        fit,
+    ) else {
         return;
     };
 

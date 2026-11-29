@@ -126,6 +126,9 @@ pub trait SkiaTableSystem: Send + Sync + 'static {
     /// Clears all per-node plugin state when the owning backend is reset.
     fn reset(&self) {}
 
+    /// Releases cached plugin memory in response to OS memory pressure.
+    fn trim_memory(&self, _level: crate::gpu::MemoryPressureLevel) {}
+
     /// Returns `true` when this plugin prefers painting `node` directly onto a native
     /// `skia_safe::Canvas` (bypassing CPU `PixelBuffer` rasterization and GPU texture upload).
     #[cfg(feature = "skia")]
@@ -235,6 +238,13 @@ impl SkiaTableRegistry {
     pub fn reset(&self) {
         for sys in &self.systems {
             sys.reset();
+        }
+    }
+
+    /// Notifies every registered plugin to trim cached memory for `level`.
+    pub fn trim_memory(&self, level: crate::gpu::MemoryPressureLevel) {
+        for sys in &self.systems {
+            sys.trim_memory(level);
         }
     }
 

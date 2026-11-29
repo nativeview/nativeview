@@ -69,6 +69,17 @@ open class NveHostActivity : ComponentActivity() {
         directHosts?.onConfigurationChanged(newConfig)
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        NveBitmapCache.onTrimMemory(level)
+    }
+
+    @Deprecated("Deprecated in Android API 34")
+    override fun onLowMemory() {
+        super.onLowMemory()
+        NveBitmapCache.onLowMemory()
+    }
+
     override fun onDestroy() {
         // Destroy the runtime surface FIRST so all `HostOpsKeepAlive` leases drop to 0 before
         // `directHosts?.close()` unregisters host ops (preventing `unregister_and_wait` deadlock).

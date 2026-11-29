@@ -286,6 +286,11 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             let _ = obs_proxy.send_event(ev);
         })));
 
+        let img_proxy = proxy.clone();
+        nve_backend_skia::ImageCache::shared().set_wake_sink(Some(Arc::new(move || {
+            let _ = img_proxy.send_event(HostWakeEvent::ImageDecoded);
+        })));
+
         if let Some(primary) = self.primary_session.as_mut() {
             let remote_proxy = proxy;
             primary.app_mut().install_wake_callback(Arc::new(move || {
@@ -296,6 +301,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         let res = event_loop
             .run_app(&mut self)
             .map_err(|e| DesktopHostError::EventLoop(e.to_string()));
+        nve_backend_skia::ImageCache::shared().set_wake_sink(None);
         self.macos_observers.take();
         self.save_frame0_if_configured();
         res
@@ -529,6 +535,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
 
 impl<A: DesktopApp> Drop for DesktopWindowHost<A> {
     fn drop(&mut self) {
+        nve_backend_skia::ImageCache::shared().set_wake_sink(None);
         self.macos_observers.take();
         self.save_frame0_if_configured();
     }
@@ -567,6 +574,7 @@ impl<A: DesktopApp> ApplicationHandler<HostWakeEvent> for DesktopWindowHost<A> {
             HostWakeEvent::AccessKit(ak_ev) => self.handle_accesskit_event(ak_ev),
             HostWakeEvent::SystemWake => self.handle_system_wake(),
             HostWakeEvent::MemoryPressure(level) => self.handle_memory_pressure(level),
+            HostWakeEvent::ImageDecoded => self.handle_image_decoded(),
         }
     }
 

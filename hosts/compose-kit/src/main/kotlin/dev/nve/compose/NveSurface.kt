@@ -2,7 +2,6 @@ package dev.nve.compose
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
@@ -27,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -81,6 +81,11 @@ fun NveSurface(
     hostBridge: NveHostBridge? = null,
 ) {
     val density = LocalDensity.current
+    val appContext = LocalContext.current.let { it.applicationContext ?: it }
+    DisposableEffect(appContext) {
+        val unregister = NveBitmapCache.registerComponentCallbacks(appContext)
+        onDispose { unregister() }
+    }
     val measurer = rememberTextMeasurer()
     DisposableEffect(controller, measurer, density) {
         controller.setTextMeasurer(NveComposeTextMeasurer(measurer, density))
@@ -288,13 +293,31 @@ private suspend fun trackScroll(
 
 @Composable
 private fun NveImageContent(node: NveNode, base: Modifier) {
-    val context = LocalContext.current
-    val bitmap = remember(node.imageResource, node.image) { node.image?.let { decodeImage(context, it) } }
-    if (bitmap == null) {
+    val appContext = LocalContext.current.let { it.applicationContext ?: it }
+    val density = LocalDensity.current.density
+    val image = node.image
+    if (image == null) {
         Box(base)
         return
     }
-    Image(bitmap.asImageBitmap(), contentDescription = null, modifier = base, contentScale = contentScale(node.imageFit))
+    val reqW = (node.width * density).roundToInt().coerceAtLeast(0)
+    val reqH = (node.height * density).roundToInt().coerceAtLeast(0)
+    val bucket = NveBitmapCache.requestedBucket(reqW, reqH, node.imageFit)
+    val cacheKey = NveBitmapCache.cacheKey(image, node.imageResource)
+    val initial = remember(cacheKey, bucket) {
+        NveBitmapCache.getSyncOrDecodeTiny(appContext, image, node.imageResource, reqW, reqH, node.imageFit)
+    }
+    val bitmap by produceState(initialValue = initial, cacheKey, bucket) {
+        if (value == null) {
+            value = NveBitmapCache.load(appContext, image, node.imageResource, reqW, reqH, node.imageFit)
+        }
+    }
+    val resolved = bitmap
+    if (resolved == null) {
+        Box(base)
+        return
+    }
+    Image(resolved.asImageBitmap(), contentDescription = null, modifier = base, contentScale = contentScale(node.imageFit))
 }
 
 internal fun contentScale(fit: Int): ContentScale = when (fit) {
@@ -309,21 +332,8 @@ internal fun contentScale(fit: Int): ContentScale = when (fit) {
  * Inline / `data:` bytes ([dev.nve.host.ImageSource.bytes], decoded at capture), `asset://`, and
  * `file://` URLs; `null` when unreadable.
  */
-internal fun decodeImage(context: Context, image: NveImage): Bitmap? = try {
-    when (image) {
-        is NveImage.Encoded -> BitmapFactory.decodeByteArray(image.bytes, 0, image.bytes.size)
-        is NveImage.Url -> {
-            val url = image.url
-            when {
-                url.startsWith("asset://") -> context.assets.open(url.removePrefix("asset://")).use(BitmapFactory::decodeStream)
-                url.startsWith("file://") -> BitmapFactory.decodeFile(url.removePrefix("file://"))
-                else -> null
-            }
-        }
-    }
-} catch (_: Exception) {
-    null
-}
+internal fun decodeImage(context: Context, image: NveImage): Bitmap? =
+    NveBitmapCache.decodeScaledSync(context.applicationContext ?: context, image, 0, 0, NveTables.Values.ImageFit.NONE)
 
 internal fun argb(rgba: Int): Color = Color(Rgba.toArgb(rgba))
 

@@ -236,6 +236,18 @@ public final class NveMainActivity extends Activity {
     }
 
     @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        NveBitmapCache.shared().onTrimMemory(level);
+    }
+
+    @Override
+    public void onLowMemory() {
+        super.onLowMemory();
+        NveBitmapCache.shared().onLowMemory();
+    }
+
+    @Override
     protected void onDestroy() {
         if (insetsBridge != null) {
             insetsBridge.detach();

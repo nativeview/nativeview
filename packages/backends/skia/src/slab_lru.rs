@@ -325,21 +325,41 @@ where
         key: K,
         value: V,
         bytes: usize,
-        mut give_second_chance: impl FnMut(u32) -> bool,
+        give_second_chance: impl FnMut(u32) -> bool,
         mut on_evict: impl FnMut(u32),
+    ) -> (Option<u32>, usize) {
+        self.insert_with_slot_and_second_chance_kv(
+            key,
+            value,
+            bytes,
+            give_second_chance,
+            |slot, _, _| on_evict(slot),
+        )
+    }
+
+    /// Inserts `(key, value)` with CLOCK second-chance promotion and an eviction callback receiving
+    /// `(slot_idx, key, value)` for every displaced or evicted entry.
+    pub fn insert_with_slot_and_second_chance_kv(
+        &mut self,
+        key: K,
+        value: V,
+        bytes: usize,
+        mut give_second_chance: impl FnMut(u32) -> bool,
+        mut on_evict: impl FnMut(u32, K, V),
     ) -> (Option<u32>, usize) {
         let mut reuse_idx: Option<u32> = None;
         if let Some(existing_idx) = self.index.remove(&key) {
             self.unlink(existing_idx);
-            if let Some(old) = self.slots[existing_idx as usize].take() {
+            let old = self.slots[existing_idx as usize].take();
+            if let Some(old) = old {
                 self.live_bytes = self.live_bytes.saturating_sub(old.bytes);
                 self.len = self.len.saturating_sub(1);
-            }
-            if bytes <= self.max_bytes {
-                reuse_idx = Some(existing_idx);
-            } else {
-                self.free.push(existing_idx);
-                on_evict(existing_idx);
+                if bytes <= self.max_bytes {
+                    reuse_idx = Some(existing_idx);
+                } else {
+                    self.free.push(existing_idx);
+                    on_evict(existing_idx, old.key, old.value);
+                }
             }
         }
 
@@ -365,10 +385,10 @@ where
                     break;
                 }
             }
-            let Some(evicted_idx) = self.evict_tail() else {
+            let Some((evicted_idx, old_k, old_v)) = self.evict_tail_kv() else {
                 break;
             };
-            on_evict(evicted_idx);
+            on_evict(evicted_idx, old_k, old_v);
             evicted += 1;
         }
 
@@ -394,6 +414,60 @@ where
         self.len += 1;
         self.live_bytes += bytes;
         (Some(idx), evicted)
+    }
+
+    /// Evicts LRU tail entries until `self.live_bytes <= target_bytes`, returning evicted count.
+    pub fn trim_to_bytes(&mut self, target_bytes: usize) -> usize {
+        self.trim_to_bytes_with_evict(target_bytes, |_, _, _| {})
+    }
+
+    /// Evicts LRU tail entries until `self.live_bytes <= target_bytes`, notifying `on_evict`.
+    pub fn trim_to_bytes_with_evict(
+        &mut self,
+        target_bytes: usize,
+        mut on_evict: impl FnMut(u32, K, V),
+    ) -> usize {
+        let mut evicted = 0usize;
+        while self.live_bytes > target_bytes {
+            let Some((idx, k, v)) = self.evict_tail_kv() else {
+                break;
+            };
+            on_evict(idx, k, v);
+            evicted += 1;
+        }
+        evicted
+    }
+
+    /// Walks from LRU tail toward head, evicting entries where `should_evict(&k, &v)` is `true`
+    /// until `self.live_bytes <= target_bytes` or all entries are scanned.
+    pub fn evict_where_until_bytes(
+        &mut self,
+        target_bytes: usize,
+        mut should_evict: impl FnMut(&K, &V) -> bool,
+        mut on_evict: impl FnMut(u32, K, V),
+    ) -> usize {
+        let mut evicted = 0usize;
+        let mut cursor = self.tail;
+        while cursor != NONE && self.live_bytes > target_bytes {
+            let (prev, matched) = match self.slots[cursor as usize].as_ref() {
+                Some(slot) => (slot.prev, should_evict(&slot.key, &slot.value)),
+                None => break,
+            };
+            if matched {
+                self.unlink(cursor);
+                if let Some(old) = self.slots[cursor as usize].take() {
+                    self.index.remove(&old.key);
+                    self.live_bytes = self.live_bytes.saturating_sub(old.bytes);
+                    self.len = self.len.saturating_sub(1);
+                    self.free.push(cursor);
+                    self.evictions = self.evictions.saturating_add(1);
+                    on_evict(cursor, old.key, old.value);
+                    evicted += 1;
+                }
+            }
+            cursor = prev;
+        }
+        evicted
     }
 
     /// Removes `key` if present, returning its value.
@@ -457,7 +531,7 @@ where
         prev_len
     }
 
-    fn evict_tail(&mut self) -> Option<u32> {
+    fn evict_tail_kv(&mut self) -> Option<(u32, K, V)> {
         let tail_idx = self.tail;
         if tail_idx == NONE {
             return None;
@@ -469,7 +543,7 @@ where
             self.len = self.len.saturating_sub(1);
             self.free.push(tail_idx);
             self.evictions = self.evictions.saturating_add(1);
-            Some(tail_idx)
+            Some((tail_idx, old.key, old.value))
         } else {
             None
         }

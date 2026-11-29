@@ -268,6 +268,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
     /// in-flight `Vacant` recovery backoff timers) while keeping `DesktopSession` UI state,
     /// `CompositorScene`, and CPU caches intact.
     pub(crate) fn handle_suspended(&mut self) {
+        nve_backend_skia::ImageCache::shared().trim_memory(MemoryPressureLevel::Background);
         for sw in self.windows.values_mut() {
             match &mut sw.presenter {
                 WindowPresenter::Hardware(hw) => {
@@ -280,6 +281,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 }
                 _ => {}
             }
+            sw.session.trim_memory(MemoryPressureLevel::Background);
         }
     }
 
@@ -313,13 +315,30 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         }
     }
 
-    /// Trims GPU scratch/cache memory across all open windows on OS memory pressure.
+    /// Trims shared image cache, per-window GPU/renderer caches, and registered plugin caches on
+    /// OS memory pressure.
     pub(crate) fn handle_memory_pressure(&mut self, level: MemoryPressureLevel) {
+        nve_backend_skia::ImageCache::shared().trim_memory(level);
         for sw in self.windows.values_mut() {
             if let WindowPresenter::Hardware(ref mut hw) = sw.presenter {
                 hw.trim_gpu_memory(level);
             }
             sw.session.trim_memory(level);
+        }
+    }
+
+    /// Consumes a coalesced off-thread image decode completion and requests surgical redraws
+    /// (0 layout work, 0 paint-op re-emission).
+    pub(crate) fn handle_image_decoded(&mut self) {
+        nve_backend_skia::ImageCache::shared().clear_wake_pending();
+        for sw in self.windows.values_mut() {
+            if sw.occluded {
+                continue;
+            }
+            if matches!(sw.presenter, WindowPresenter::Softbuffer { .. }) {
+                sw.session.mark_pixels_dirty_and_rasterize();
+            }
+            sw.window.request_redraw();
         }
     }
 

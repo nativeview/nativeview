@@ -95,12 +95,14 @@ pub use gpu::{
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 pub use gpu::{GaneshPresenter, NativeSwapchain};
 pub use image_cache::{
-    compute_image_placement, decode_image_uri, decode_png, encode_rgb_png, DecodedImage,
-    ImageCache, ImageDecodeError, ImageDrawPlacement, ImageSlot, ImageSlotHandle,
+    compute_decode_bucket, compute_image_placement, compute_image_placement_scaled,
+    compute_scaled_dimensions, decode_encoded_bytes_scaled, decode_image_uri,
+    decode_image_uri_scaled, decode_png, decode_png_scaled, encode_rgb_png, peek_image_dimensions,
+    peek_png_dimensions, quantize_decode_bucket, DecodeGeneration, DecodeMode, DecodedImage,
+    ImageCache, ImageDecodeError, ImageDrawPlacement, ImageKeyHash, ImageLookup, ImageSlot,
+    ImageSlotHandle, IMAGE_DECODE_BUCKETS,
 };
-pub use nve_tables::interaction::{
-    CursorKind, FocusModality, InteractionState, StateStyleRule,
-};
+pub use nve_tables::interaction::{CursorKind, FocusModality, InteractionState, StateStyleRule};
 pub use nve_tables::layout_ext::{
     compute_sticky_offset, GridItemPlacement, GridLayout, GridLine, GridSingleTrack, GridTrack,
     GridTrackPlacement, GridTrackUnit, LayoutDirection, LayoutExt, LogicalInlineEdges,
@@ -132,14 +134,9 @@ pub use text_grapheme::{
 };
 
 pub(crate) const MAX_HIT_TEST_DEPTH: usize = 256;
-
-/// Accent stroke color painted around the focused `TextInput`.
 pub const FOCUS_RING_COLOR: ColorRgba = ColorRgba::rgb(56, 189, 248);
-/// Translucent fill painted behind selected text ranges in a focused `TextInput`.
 pub const FOCUS_SELECTION_COLOR: ColorRgba = ColorRgba::rgba(56, 189, 248, 88);
-/// Accent underline painted beneath active IME composition (`Preedit`) text.
 pub const IME_PREEDIT_UNDERLINE_COLOR: ColorRgba = ColorRgba::rgb(56, 189, 248);
-/// Subtle translucent fill painted for `Scroll` overlay scrollbar thumbs.
 pub const SCROLLBAR_THUMB_COLOR: ColorRgba = ColorRgba::rgba(148, 163, 184, 150);
 
 #[derive(Debug, Clone, PartialEq)]

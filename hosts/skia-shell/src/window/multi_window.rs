@@ -43,6 +43,7 @@ pub enum HostWakeEvent {
     AccessKit(accesskit_winit::Event),
     SystemWake,
     MemoryPressure(MemoryPressureLevel),
+    ImageDecoded,
 }
 
 impl From<accesskit_winit::Event> for HostWakeEvent {

@@ -54,6 +54,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (nullable NvePlatformView *)nativeViewForNodeId:(uint32_t)nodeId;
 - (uint32_t)nodeIdForNativeView:(NvePlatformView *)view;
 - (void)clearNativeNodeViews;
+/// Drops retained inline decoded images under OS memory pressure without tearing down mounted views.
+- (void)clearInlineImages;
 /// Forces the next `syncFromScene:` to run a full pass (re-evaluating plugin tags without
 /// re-dispatching already delivered frame commands).
 - (void)forceResync;

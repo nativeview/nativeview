@@ -30,6 +30,8 @@ pub mod select;
 #[cfg(feature = "skia")]
 pub(crate) mod skia_graphics;
 #[cfg(feature = "skia")]
+pub(crate) mod skia_image;
+#[cfg(feature = "skia")]
 mod skia_inspector;
 #[cfg(feature = "skia")]
 pub(crate) mod skia_primitives;

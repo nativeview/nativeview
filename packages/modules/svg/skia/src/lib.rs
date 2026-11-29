@@ -1,17 +1,17 @@
 //! Skia / software rasterizer adapter for `nve-svg` (`SkiaTableSystem`).
 //!
-//! Owns the analytical 4-subscanline antialiased SVG rasterizer and byte-budgeted LRU [`SvgCache`]
-//! so `nve-backend-skia` carries zero SVG code or dependencies.
+//! Owns the analytical 4-subscanline antialiased SVG rasterizer and byte-budgeted `SlabLru`
+//! [`SvgCache`] so `nve-backend-skia` carries zero SVG code or dependencies.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 mod rasterize;
 
-use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use nve_abi::ColorRgba;
-use nve_backend_skia::{PixelBuffer, SkiaSystemPaintCtx, SkiaTableSystem};
+use nve_backend_skia::slab_lru::{FastBuildHasher, SlabLru};
+use nve_backend_skia::{MemoryPressureLevel, PixelBuffer, SkiaSystemPaintCtx, SkiaTableSystem};
 use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
 use nve_svg::{Svg, SvgPicture, SvgPictureView};
 
@@ -64,44 +64,81 @@ struct CacheEntry {
     /// Canonical flat words the bitmap was rendered from: a hit must match them exactly, so a
     /// 64-bit `content_hash` collision can never serve another picture's pixels.
     words: Arc<[u32]>,
-    last_used: u64,
 }
 
 struct SvgCacheInner {
-    entries: HashMap<SvgCacheKey, CacheEntry>,
-    lru: BTreeMap<u64, SvgCacheKey>,
-    clock: u64,
-    total_bytes: usize,
+    lru: SlabLru<SvgCacheKey, CacheEntry, FastBuildHasher>,
     hits: u64,
     misses: u64,
 }
 
-/// Thread-safe byte-budgeted LRU cache for rasterized [`SvgPicture`] bitmaps.
+/// Thread-safe byte-budgeted O(1) `SlabLru` cache for rasterized [`SvgPicture`] bitmaps.
 pub struct SvgCache {
-    max_entries: usize,
     max_bytes: usize,
     inner: Mutex<SvgCacheInner>,
 }
 
 impl SvgCache {
     pub fn new(max_entries: usize, max_bytes: usize) -> Self {
+        let cap = max_entries.max(1);
+        let bytes = max_bytes.max(4096);
+        let inner = Mutex::new(SvgCacheInner {
+            lru: SlabLru::with_initial_capacity_and_hasher(cap, bytes, cap.min(32), FastBuildHasher),
+            hits: 0,
+            misses: 0,
+        });
+        drop(inner.lock());
         Self {
-            max_entries: max_entries.max(1),
-            max_bytes: max_bytes.max(4096),
-            inner: Mutex::new(SvgCacheInner {
-                entries: HashMap::new(),
-                lru: BTreeMap::new(),
-                clock: 0,
-                total_bytes: 0,
-                hits: 0,
-                misses: 0,
-            }),
+            max_bytes: bytes,
+            inner,
         }
     }
 
     pub fn global() -> &'static Self {
         static GLOBAL: OnceLock<SvgCache> = OnceLock::new();
         GLOBAL.get_or_init(|| Self::new(DEFAULT_SVG_CACHE_MAX_ENTRIES, DEFAULT_SVG_CACHE_MAX_BYTES))
+    }
+
+    pub fn len(&self) -> usize {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .lru
+            .len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn total_bytes(&self) -> usize {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .lru
+            .live_bytes()
+    }
+
+    /// Trims cached SVG bitmaps in response to OS memory pressure (`Moderate` → 50% byte cap;
+    /// `Background` / `Critical` → 100% purge).
+    pub fn trim_memory(&self, level: MemoryPressureLevel) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        match level {
+            MemoryPressureLevel::Moderate => {
+                inner.lru.trim_to_bytes(self.max_bytes / 2);
+            }
+            MemoryPressureLevel::Background | MemoryPressureLevel::Critical => {
+                inner.lru.clear();
+            }
+        }
+    }
+
+    pub fn clear(&self) {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .lru
+            .clear();
     }
 
     /// Returns the cached bitmap of `picture` at `(px_w, px_h, tint)`, rasterizing on a miss.
@@ -119,57 +156,41 @@ impl SvgCache {
 
         {
             let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            let clock = inner.clock.wrapping_add(1);
-            let hit = inner
-                .entries
-                .get_mut(&key)
-                .filter(|e| *e.words == *words)
-                .map(|e| (std::mem::replace(&mut e.last_used, clock), Arc::clone(&e.bitmap)));
-            if let Some((prev_tick, bitmap)) = hit {
-                inner.lru.remove(&prev_tick);
-                inner.clock = clock;
-                inner.lru.insert(clock, key);
-                inner.hits += 1;
-                return bitmap;
+            if let Some(entry) = inner.lru.peek(&key)
+                && *entry.words == *words
+            {
+                // Promote in O(1) only after verifying canonical flat words match.
+                let bmp = inner
+                    .lru
+                    .get_mut(&key)
+                    .map(|e| Arc::clone(&e.bitmap));
+                if let Some(bitmap) = bmp {
+                    inner.hits += 1;
+                    return bitmap;
+                }
             }
         }
 
         let bitmap = Arc::new(rasterize_svg_picture_view(picture, w, h, tint));
-        let bytes = bitmap.byte_len();
+        let bytes = bitmap.byte_len().max(1);
 
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.misses += 1;
-        if let Some(existing) = inner.entries.get(&key) {
-            // Same picture raced in, or a hash collision: never overwrite, serve our own render.
+        if let Some(existing) = inner.lru.peek(&key) {
+            // Same picture raced in, or a 64-bit hash collision: never overwrite, serve our render.
             return if *existing.words == *words {
                 Arc::clone(&existing.bitmap)
             } else {
                 bitmap
             };
         }
-        while !inner.entries.is_empty()
-            && (inner.entries.len() >= self.max_entries
-                || inner.total_bytes.saturating_add(bytes) > self.max_bytes)
-        {
-            let Some((&oldest_tick, &oldest_key)) = inner.lru.iter().next() else {
-                break;
-            };
-            inner.lru.remove(&oldest_tick);
-            if let Some(evicted) = inner.entries.remove(&oldest_key) {
-                inner.total_bytes = inner.total_bytes.saturating_sub(evicted.bitmap.byte_len());
-            }
-        }
-        inner.clock = inner.clock.wrapping_add(1);
-        let tick = inner.clock;
-        inner.total_bytes = inner.total_bytes.saturating_add(bytes);
-        inner.lru.insert(tick, key);
-        inner.entries.insert(
+        inner.lru.insert(
             key,
             CacheEntry {
                 bitmap: Arc::clone(&bitmap),
                 words: Arc::from(words),
-                last_used: tick,
             },
+            bytes,
         );
         bitmap
     }
@@ -255,6 +276,10 @@ impl SkiaTableSystem for SvgSkiaSystem {
         Svg::slot()
     }
 
+    fn trim_memory(&self, level: MemoryPressureLevel) {
+        SvgCache::global().trim_memory(level);
+    }
+
     fn paint_node(&self, ctx: &mut SkiaSystemPaintCtx<'_>, store: &NodeStore, node: NodeId) {
         let Some(row) = store.try_row::<Svg>(node) else {
             return;
@@ -297,8 +322,8 @@ impl SkiaTableSystem for SvgSkiaSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_engine::LayoutRect;
     use nve_abi::EventBatchBuf;
+    use nve_engine::LayoutRect;
     use nve_store::{ChangeSet, Rgba};
 
     #[test]
@@ -335,5 +360,70 @@ mod tests {
         // Center pixel of filled red square should be red, outside stays black.
         assert_eq!(buf.get_rgb(16, 16), Some((255, 0, 0)));
         assert_eq!(buf.get_rgb(0, 0), Some((0, 0, 0)));
+    }
+
+    #[test]
+    fn svg_cache_slab_lru_trims_under_memory_pressure_and_guards_collisions() {
+        // 32x32 RGBA = 4096 B per entry; budget = 16 KiB (4 entries).
+        let cache = SvgCache::new(16, 16 * 1024);
+        let p1 = SvgPicture::from_paths(24.0, 24.0, &["M2 2 H22 V22 H2 Z"]);
+        let p2 = SvgPicture::from_paths(24.0, 24.0, &["M4 4 H20 V20 H4 Z"]);
+        let p3 = SvgPicture::from_paths(24.0, 24.0, &["M6 6 H18 V18 H6 Z"]);
+        let p4 = SvgPicture::from_paths(24.0, 24.0, &["M8 8 H16 V16 H8 Z"]);
+
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let res: Vec<_> = [p1, p2, p3, p4]
+            .into_iter()
+            .map(|p| {
+                let mut tx = store.tx();
+                let n = tx.create();
+                tx.edit::<Svg>(n).picture(Some(p));
+                tx.commit_into(&mut changes);
+                store.try_row::<Svg>(n).unwrap().picture()
+            })
+            .collect();
+
+        for &r in &res {
+            let view = store.resource::<SvgPicture>(r).unwrap();
+            let _ = cache.get_or_rasterize_view(view, 32, 32, Some(ColorRgba::rgb(255, 0, 0)));
+        }
+        assert_eq!(cache.len(), 4);
+        assert_eq!(cache.total_bytes(), 16 * 1024);
+
+        // Moderate trims to <= 50% byte cap (8 KiB -> 2 entries).
+        cache.trim_memory(MemoryPressureLevel::Moderate);
+        assert!(cache.total_bytes() <= 8 * 1024);
+        assert_eq!(cache.len(), 2);
+
+        // Background / Critical purges 100%.
+        cache.trim_memory(MemoryPressureLevel::Critical);
+        assert_eq!(cache.len(), 0);
+        assert_eq!(cache.total_bytes(), 0);
+
+        // Hash collision guard: inject a synthetic entry sharing p1's content_hash but different
+        // flat words, then verify `get_or_rasterize_view` never serves the colliding bitmap.
+        let view1 = store.resource::<SvgPicture>(res[0]).unwrap();
+        let key = SvgCacheKey::new(view1.content_hash(), 16, 16, Some(ColorRgba::rgb(0, 255, 0)));
+        {
+            let mut inner = cache.inner.lock().unwrap();
+            inner.lru.insert(
+                key,
+                CacheEntry {
+                    bitmap: Arc::new(CachedSvgBitmap {
+                        width: 16,
+                        height: 16,
+                        premul_rgba: vec![99u8; 16 * 16 * 4],
+                    }),
+                    words: Arc::from([0xDEAD_BEEFu32].as_slice()),
+                },
+                16 * 16 * 4,
+            );
+        }
+        let real = cache.get_or_rasterize_view(view1, 16, 16, Some(ColorRgba::rgb(0, 255, 0)));
+        assert_ne!(
+            real.premul_rgba[0], 99,
+            "64-bit hash collision must never serve another picture's pixels"
+        );
     }
 }

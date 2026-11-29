@@ -1,13 +1,248 @@
-//! Zero-dependency `data:` URI, `file://` URI, percent-encoding, and base64 image decoders.
+//! Zero-dependency `data:` URI, `file://` URI, multi-format header dimension peek, base64
+//! decoder, and streaming-downscale image dispatch (pure-Rust streaming PNG + optional Skia
+//! `Codec` IDCT downscaling for JPEG/WebP/GIF under `--features skia`).
 
-use std::path::PathBuf;
+use std::fs::File;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
-use super::png::decode_png;
-use super::{DecodedImage, ImageDecodeError};
+use nve_tables::tables::ImageFit;
 
-/// Decodes a `data:image/png;base64,...`, `data:image/rgba;width=W;height=H;base64,...`,
-/// or `file://...` image URI into a [`DecodedImage`].
+use super::placement::compute_decode_bucket;
+#[cfg(feature = "skia")]
+use super::placement::compute_scaled_dimensions;
+use super::png::{decode_png_scaled, peek_png_dimensions};
+use super::{
+    DecodedImage, ImageDecodeError, MAX_IMAGE_DIMENSION, SYNC_INLINE_DECODE_MAX_BYTES,
+};
+
+const PNG_SIG: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
+
+/// Returns `true` when `src` / `inline_bytes` is a small inline asset (`<= 4 KiB`) eligible for
+/// synchronous first-hit decoding without paint-thread file I/O or large decode latency.
+#[inline]
+pub(crate) fn is_tiny_inline_source(src: &str, inline_bytes: Option<&[u8]>) -> bool {
+    if let Some(bytes) = inline_bytes {
+        if bytes.len() > SYNC_INLINE_DECODE_MAX_BYTES {
+            return false;
+        }
+        return peek_image_dimensions(bytes)
+            .is_none_or(|(w, h)| w.max(h) <= super::SMALL_ICON_NATURAL_THRESHOLD_PX);
+    }
+    let trimmed = src.trim();
+    if strip_prefix_ascii_ci(trimmed, "data:").is_some() {
+        // Base64 expands 3 bytes -> 4 chars plus short header (~40 bytes).
+        return trimmed.len() <= (SYNC_INLINE_DECODE_MAX_BYTES * 4) / 3 + 64;
+    }
+    false
+}
+
+/// Peeks natural `(width, height)` from PNG (`IHDR`), JPEG (`SOF`), WebP (`VP8`/`VP8L`/`VP8X`),
+/// or GIF (`GIF87a`/`GIF89a`) headers in O(header) with zero pixel decoding and zero allocations.
+pub fn peek_image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if let Some(dims) = peek_png_dimensions(bytes) {
+        return Some(dims);
+    }
+    if let Some(dims) = peek_gif_dimensions(bytes) {
+        return Some(dims);
+    }
+    if let Some(dims) = peek_webp_dimensions(bytes) {
+        return Some(dims);
+    }
+    peek_jpeg_dimensions(bytes)
+}
+
+fn peek_gif_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 10 || (&bytes[..6] != b"GIF87a" && &bytes[..6] != b"GIF89a") {
+        return None;
+    }
+    let w = u32::from(u16::from_le_bytes([bytes[6], bytes[7]]));
+    let h = u32::from(u16::from_le_bytes([bytes[8], bytes[9]]));
+    validate_peek_dims(w, h)
+}
+
+fn peek_webp_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 30 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WEBP" {
+        return None;
+    }
+    match &bytes[12..16] {
+        b"VP8X" => {
+            let w = 1 + (u32::from(bytes[24]) | (u32::from(bytes[25]) << 8) | (u32::from(bytes[26]) << 16));
+            let h = 1 + (u32::from(bytes[27]) | (u32::from(bytes[28]) << 8) | (u32::from(bytes[29]) << 16));
+            validate_peek_dims(w, h)
+        }
+        b"VP8L" if bytes.len() >= 25 && bytes[20] == 0x2F => {
+            let bits = u32::from_le_bytes([bytes[21], bytes[22], bytes[23], bytes[24]]);
+            let w = (bits & 0x3FFF) + 1;
+            let h = ((bits >> 14) & 0x3FFF) + 1;
+            validate_peek_dims(w, h)
+        }
+        b"VP8 " if bytes.len() >= 30 && bytes[23] == 0x9D && bytes[24] == 0x01 && bytes[25] == 0x2A => {
+            let w = u32::from(u16::from_le_bytes([bytes[26], bytes[27]]) & 0x3FFF);
+            let h = u32::from(u16::from_le_bytes([bytes[28], bytes[29]]) & 0x3FFF);
+            validate_peek_dims(w, h)
+        }
+        _ => None,
+    }
+}
+
+fn peek_jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 4 || bytes[0] != 0xFF || bytes[1] != 0xD8 {
+        return None;
+    }
+    let mut i = 2usize;
+    while i + 3 < bytes.len() {
+        while i < bytes.len() && bytes[i] != 0xFF {
+            i += 1;
+        }
+        while i < bytes.len() && bytes[i] == 0xFF {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let marker = bytes[i];
+        i += 1;
+        if marker == 0xD9 || marker == 0xDA {
+            break;
+        }
+        if matches!(marker, 0x01 | 0xD0..=0xD8) {
+            continue;
+        }
+        if i + 2 > bytes.len() {
+            break;
+        }
+        let seg_len = u16::from_be_bytes([bytes[i], bytes[i + 1]]) as usize;
+        if seg_len < 2 || i + seg_len > bytes.len() {
+            break;
+        }
+        let is_sof = matches!(
+            marker,
+            0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF
+        );
+        if is_sof && seg_len >= 7 {
+            let h = u32::from(u16::from_be_bytes([bytes[i + 3], bytes[i + 4]]));
+            let w = u32::from(u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]));
+            return validate_peek_dims(w, h);
+        }
+        i += seg_len;
+    }
+    None
+}
+
+#[inline]
+fn validate_peek_dims(w: u32, h: u32) -> Option<(u32, u32)> {
+    if w > 0 && h > 0 && w <= MAX_IMAGE_DIMENSION && h <= MAX_IMAGE_DIMENSION {
+        Some((w, h))
+    } else {
+        None
+    }
+}
+
+/// Peeks natural dimensions from the header of a local file without reading the full file.
+pub(crate) fn peek_file_image_dimensions(path: &Path) -> Option<(u32, u32)> {
+    let mut file = File::open(path).ok()?;
+    let mut buf = [0u8; 4096];
+    let n = file.read(&mut buf).ok()?;
+    peek_image_dimensions(&buf[..n])
+}
+
+/// Decodes encoded image bytes downscaled to `max_edge` (`None` / `Some(0)` = full natural size).
+///
+/// PNG always routes through our zero-copy streaming `png.rs` decoder; under `--features skia`,
+/// non-PNG formats (JPEG, WebP, GIF) use `skia_safe::Codec::from_data` with native IDCT
+/// `get_scaled_dimensions`.
+pub fn decode_encoded_bytes_scaled(
+    bytes: &[u8],
+    max_edge: Option<u32>,
+) -> Result<DecodedImage, ImageDecodeError> {
+    if bytes.starts_with(&PNG_SIG) {
+        return decode_png_scaled(bytes, max_edge);
+    }
+    #[cfg(feature = "skia")]
+    {
+        if let Some(res) = decode_via_skia_codec(bytes, max_edge) {
+            return res;
+        }
+    }
+    decode_png_scaled(bytes, max_edge)
+}
+
+#[cfg(feature = "skia")]
+fn decode_via_skia_codec(
+    bytes: &[u8],
+    max_edge: Option<u32>,
+) -> Option<Result<DecodedImage, ImageDecodeError>> {
+    use skia_safe::{codec, AlphaType, Codec, ColorType, Data, ImageInfo};
+
+    let data = Data::new_copy(bytes);
+    let mut codec = Codec::from_data(data)?;
+    let nat = codec.dimensions();
+    if nat.width <= 0 || nat.height <= 0 {
+        return Some(Err(ImageDecodeError::DimensionsOutOfBounds {
+            width: nat.width.max(0) as u32,
+            height: nat.height.max(0) as u32,
+        }));
+    }
+    let nat_w = nat.width as u32;
+    let nat_h = nat.height as u32;
+    let max_dim = max_edge.unwrap_or(0);
+    let (target_w, target_h) = if max_dim > 0 && nat_w.max(nat_h) > max_dim {
+        let desired_scale = (max_dim as f32 / nat_w.max(nat_h) as f32).clamp(0.01, 1.0);
+        let scaled = codec.get_scaled_dimensions(desired_scale);
+        if scaled.width > 0 && scaled.height > 0 {
+            (scaled.width as u32, scaled.height as u32)
+        } else {
+            compute_scaled_dimensions(nat_w, nat_h, max_dim)
+        }
+    } else {
+        (nat_w, nat_h)
+    };
+    let out_len = match super::checked_rgba_len(target_w, target_h) {
+        Ok(len) => len,
+        Err(e) => return Some(Err(e)),
+    };
+    let info = ImageInfo::new(
+        (target_w as i32, target_h as i32),
+        ColorType::RGBA8888,
+        AlphaType::Unpremul,
+        None,
+    );
+    let row_bytes = (target_w as usize) * 4;
+    let mut rgba = vec![0u8; out_len];
+    match codec.get_pixels_with_options(&info, &mut rgba, row_bytes, None) {
+        codec::Result::Success | codec::Result::IncompleteInput => {
+            Some(DecodedImage::from_scaled_rgba(target_w, target_h, nat_w, nat_h, rgba))
+        }
+        other => Some(Err(ImageDecodeError::UnsupportedFormat(format!(
+            "skia codec decode failed: {other:?}"
+        )))),
+    }
+}
+
+/// Decodes a `data:image/...;base64,...`, `data:image/rgba;width=W;height=H;base64,...`,
+/// or `file://...` image URI at full natural resolution.
 pub fn decode_image_uri(src: &str) -> Result<DecodedImage, ImageDecodeError> {
+    decode_image_uri_scaled(src, None)
+}
+
+/// Decodes a `data:` or `file://` image URI downscaled directly to `max_edge` (`None` = full-res).
+pub fn decode_image_uri_scaled(
+    src: &str,
+    max_edge: Option<u32>,
+) -> Result<DecodedImage, ImageDecodeError> {
+    decode_image_uri_with_fit(src, 0.0, 0.0, ImageFit::Contain, max_edge).map(|(img, _)| img)
+}
+
+/// Decodes `src` (either `data:` or `file://`) computing exact `fit`-adjusted quantized bucket
+/// from header dimensions when `dst_w_px > 0 && dst_h_px > 0` and `explicit_max_edge` is `None`.
+pub(crate) fn decode_image_uri_with_fit(
+    src: &str,
+    dst_w_px: f32,
+    dst_h_px: f32,
+    fit: ImageFit,
+    explicit_max_edge: Option<u32>,
+) -> Result<(DecodedImage, u16), ImageDecodeError> {
     let trimmed = src.trim();
     if let Some(rest) = strip_prefix_ascii_ci(trimmed, "data:") {
         let Some((meta, payload)) = rest.split_once(',') else {
@@ -38,14 +273,17 @@ pub fn decode_image_uri(src: &str) -> Result<DecodedImage, ImageDecodeError> {
             ));
         }
         let decoded_bytes = decode_base64(payload)?;
-        if mime.eq_ignore_ascii_case("image/png") {
-            return decode_png(&decoded_bytes);
-        }
         if mime.eq_ignore_ascii_case("image/rgba") {
             let (Some(w), Some(h)) = (raw_w, raw_h) else {
                 return Err(ImageDecodeError::InvalidDataUri);
             };
-            return DecodedImage::from_rgba(w, h, decoded_bytes);
+            let img = DecodedImage::from_rgba(w, h, decoded_bytes)?;
+            return Ok((img, 0));
+        }
+        if mime.eq_ignore_ascii_case("image/png")
+            || (cfg!(feature = "skia") && strip_prefix_ascii_ci(mime, "image/").is_some())
+        {
+            return decode_bytes_with_fit(&decoded_bytes, dst_w_px, dst_h_px, fit, explicit_max_edge);
         }
         return Err(ImageDecodeError::UnsupportedFormat(mime.to_string()));
     }
@@ -54,12 +292,41 @@ pub fn decode_image_uri(src: &str) -> Result<DecodedImage, ImageDecodeError> {
         let path_str = path_part.strip_prefix("localhost").unwrap_or(path_part);
         let decoded_path = percent_decode(path_str);
         let path = PathBuf::from(decoded_path);
+        let _header_dims = peek_file_image_dimensions(&path);
         let bytes = std::fs::read(&path)
             .map_err(|e| ImageDecodeError::Io(format!("{}: {e}", path.display())))?;
-        return decode_png(&bytes);
+        return decode_bytes_with_fit(&bytes, dst_w_px, dst_h_px, fit, explicit_max_edge);
     }
 
     Err(ImageDecodeError::UnsupportedFormat(trimmed.to_string()))
+}
+
+pub(crate) fn decode_bytes_with_fit(
+    bytes: &[u8],
+    dst_w_px: f32,
+    dst_h_px: f32,
+    fit: ImageFit,
+    explicit_max_edge: Option<u32>,
+) -> Result<(DecodedImage, u16), ImageDecodeError> {
+    let target_bucket = if let Some(max_edge) = explicit_max_edge {
+        if max_edge == 0 {
+            0
+        } else {
+            super::placement::quantize_decode_bucket(max_edge)
+        }
+    } else if dst_w_px > 0.0 && dst_h_px > 0.0 {
+        if let Some((nat_w, nat_h)) = peek_image_dimensions(bytes) {
+            compute_decode_bucket(nat_w, nat_h, dst_w_px, dst_h_px, fit)
+        } else {
+            0
+        }
+    } else {
+        0
+    };
+    let max_edge = (target_bucket > 0).then_some(u32::from(target_bucket));
+    let img = decode_encoded_bytes_scaled(bytes, max_edge)?;
+    let effective_bucket = if img.is_natural_size() { 0 } else { target_bucket };
+    Ok((img, effective_bucket))
 }
 
 fn strip_prefix_ascii_ci<'a>(s: &'a str, prefix: &str) -> Option<&'a str> {

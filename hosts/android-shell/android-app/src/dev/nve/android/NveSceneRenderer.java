@@ -81,13 +81,14 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         this.context = context;
         this.root = root;
         this.density = Float.isFinite(density) && density > 0f ? density : 1f;
-        this.resources = new NveResourceViews(context);
+        this.resources = new NveResourceViews(context, this.density);
     }
 
     /** Updates live display density and marks the next frame for full restyle/re-placement. */
     void setDensity(float nextDensity) {
         if (!Float.isFinite(nextDensity) || nextDensity <= 0f || Math.abs(nextDensity - density) <= 1e-4f) return;
         density = nextDensity;
+        resources.setDensity(density);
         densityDirty = true;
     }
 

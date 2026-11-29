@@ -142,6 +142,10 @@ impl CpuSkiaSurface {
         self.renderer.evict_gpu_caches();
     }
 
+    pub fn trim_memory(&self, level: super::MemoryPressureLevel) {
+        self.renderer.trim_memory(level);
+    }
+
     pub fn render_cached_with_plugins(
         &mut self,
         display_list: &DisplayList,
@@ -444,5 +448,9 @@ impl GpuFramePresenter for CpuSkiaSurface {
     fn abort_frame(&mut self) {
         self.frame_start = None;
         self.state = FrameLifecycleState::Idle;
+    }
+
+    fn trim_gpu_memory(&mut self, level: super::MemoryPressureLevel) {
+        self.renderer.trim_memory(level);
     }
 }

@@ -174,10 +174,16 @@ impl ReplaySink for SoftwareReplaySink<'_> {
                 str_len,
                 fit,
                 handle_idx: _,
+                resource_id,
             } => {
                 let src = scene.arenas.str_slice(str_off, str_len);
-                self.ctx
-                    .draw_image(translate_rect(local_rect, wx, wy), radius, src, fit);
+                self.ctx.draw_image_with_resource(
+                    translate_rect(local_rect, wx, wy),
+                    radius,
+                    src,
+                    fit,
+                    resource_id,
+                );
             }
             LocalPaintOp::Plugin {
                 node_id,

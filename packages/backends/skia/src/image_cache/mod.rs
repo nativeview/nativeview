@@ -1,31 +1,34 @@
-//! Cached PNG and raw RGBA image decoder with bounded O(1) `SlabLru` eviction and cross-backend
-//! `ImageResizeMode` placement math.
-//!
-//! Supports:
-//! - `data:image/png;base64,...` data URIs (RFC 2083 PNG: grayscale, RGB, indexed/PLTE,
-//!   grayscale+alpha, RGBA, `tRNS`, bit depths 1/2/4/8/16, all 5 scanline filters, and
-//!   non-interlaced + Adam7 interlaced frames)
-//! - `data:image/rgba;width=W;height=H;base64,...` raw RGBA data URIs
-//! - `file://...` local PNG files
-//! - Direct raw RGBA buffer insertion (`ImageCache::insert_raw_rgba`) and raw PNG byte decoding
+//! Cached streaming-downscale quantized PNG/RGBA/codec image decoder with bounded O(1) `SlabLru`
+//! eviction, lazy off-thread worker decoding, generation-fenced memory pressure trimming, and
+//! cross-backend `ImageFit` placement math.
 
+mod cache_state;
 mod data_uri;
 mod lru;
+mod placement;
 mod png;
+mod png_chunks;
 mod png_rows;
 #[cfg(test)]
 mod tests;
+mod worker;
 
 use std::fmt;
 use std::sync::atomic::AtomicU64;
+use std::sync::Arc;
 
-use nve_abi::ColorRgba;
-use nve_tables::tables::ImageFit;
-use nve_engine::LayoutRect;
+use nve_abi::{xxh64, ColorRgba, Xxh64Hasher};
 
-pub use data_uri::{decode_base64, decode_image_uri};
+pub use data_uri::{
+    decode_base64, decode_encoded_bytes_scaled, decode_image_uri, decode_image_uri_scaled,
+    peek_image_dimensions,
+};
 pub use lru::ImageCache;
-pub use png::{decode_png, encode_rgb_png};
+pub use placement::{
+    compute_decode_bucket, compute_image_placement, compute_image_placement_scaled,
+    compute_scaled_dimensions, quantize_decode_bucket, ImageDrawPlacement,
+};
+pub use png::{decode_png, decode_png_scaled, encode_rgb_png, peek_png_dimensions};
 
 /// Default maximum number of decoded images retained in [`ImageCache`].
 pub const DEFAULT_MAX_CACHE_ENTRIES: usize = 256;
@@ -34,17 +37,70 @@ pub const DEFAULT_MAX_CACHE_ENTRIES: usize = 256;
 pub const MAX_IMAGE_CACHE_SLOTS: usize = 65_536;
 /// Default maximum total RGBA byte footprint retained in [`ImageCache`] (64 MiB).
 pub const DEFAULT_MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
-
 /// Maximum supported image dimension in pixels along either axis.
 pub const MAX_IMAGE_DIMENSION: u32 = 16_384;
 /// Maximum decoded RGBA byte length for a single image (64 MiB).
 pub const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
+/// Thirteen half-octave max-edge physical pixel buckets eliminating resize/animation thrash.
+pub const IMAGE_DECODE_BUCKETS: [u16; 13] = [
+    32, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 4096,
+];
+/// Small UI icons (`max(nat_w, nat_h) <= 256 px`) skip downscaling so crisp icons are never
+/// double-resampled.
+pub const SMALL_ICON_NATURAL_THRESHOLD_PX: u32 = 256;
+/// Inline encoded payloads `<= 4 KiB` may decode synchronously on first hit for 1-frame icon/SSR
+/// parity; larger sources and `file://` I/O decode off-thread when async decoding is active.
+pub const SYNC_INLINE_DECODE_MAX_BYTES: usize = 4096;
+/// `ImageSlotHandle::flags` bit 0: decoded buffer already matches full natural image dimensions.
+pub const IMAGE_HANDLE_FLAG_NATURAL_SIZE: u16 = 1 << 0;
 
 static NEXT_DECODED_IMAGE_ID: AtomicU64 = AtomicU64::new(1);
 
 #[inline]
 pub(crate) fn next_decoded_image_id() -> u64 {
     crate::next_nonzero_u64(&NEXT_DECODED_IMAGE_ID)
+}
+
+/// Sealed hash key combining a source identifier and quantized decode bucket (`u16`).
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ImageKeyHash(pub u64);
+
+/// Monotonic cache generation bumped on `trim_memory(Critical)` / `clear()` to fence stale
+/// in-flight async worker completions.
+#[repr(transparent)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DecodeGeneration(pub u64);
+
+/// Controls whether cold `draw_image_cached` misses decode off-thread or synchronously.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, nve_abi::ReprEnum)]
+pub enum DecodeMode {
+    /// Off-thread async decode whenever a wake sink is installed; synchronous streaming-downscale
+    /// decode for headless / 1-frame screenshot callers without a wake sink.
+    Auto = 0,
+    /// Always dispatch cold decodes (`> 4 KiB` or `file://`) onto the bounded worker pool.
+    Async = 1,
+    /// Always decode synchronously with streaming downscale (deterministic screenshot/test mode).
+    Sync = 2,
+}
+
+/// Outcome of a quantized [`ImageCache`] lookup/enqueue operation.
+#[derive(Debug, Clone)]
+pub enum ImageLookup {
+    /// A live resident image satisfying the request (exact or within hysteresis window).
+    Hit {
+        handle: Option<ImageSlotHandle>,
+        image: Arc<DecodedImage>,
+        exact: bool,
+    },
+    /// An off-thread decode was enqueued (or is already in-flight); `placeholder` holds any
+    /// smaller resident bucket that can be drawn immediately without a blank flash.
+    Pending {
+        placeholder: Option<(Option<ImageSlotHandle>, Arc<DecodedImage>)>,
+    },
+    /// Source is empty, malformed, or unsupported.
+    Failed,
 }
 
 /// Sealed dense slot index inside [`ImageCache`] (`[INV:typed-domain-handles]`).
@@ -64,33 +120,108 @@ impl ImageSlot {
     }
 }
 
-/// Compact `Copy` handle referencing a decoded image slot in [`ImageCache`] without pinning
-/// `Arc<DecodedImage>`. Fields and constructor are private to `image_cache` so external code
-/// cannot forge handles; warm frames validate liveness in one lock-free `Acquire` load on
-/// the per-slot atomic `decoded_id` table.
+/// Compact 16-byte `Copy` handle referencing a quantized decoded image slot in [`ImageCache`]
+/// without pinning `Arc<DecodedImage>`. Warm frames validate liveness in one lock-free `Acquire`
+/// load on the per-slot atomic `decoded_id` table plus an inline [`Self::satisfies`] bucket check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ImageSlotHandle {
     slot: ImageSlot,
+    bucket_px: u16,
+    flags: u16,
     decoded_id: u64,
 }
 
+const _: () = assert!(std::mem::size_of::<ImageSlotHandle>() == 16);
+
 impl ImageSlotHandle {
     #[inline]
-    pub(self) const fn new(slot: ImageSlot, decoded_id: u64) -> Self {
-        Self { slot, decoded_id }
+    pub(self) const fn new(
+        slot: ImageSlot,
+        bucket_px: u16,
+        is_natural_size: bool,
+        decoded_id: u64,
+    ) -> Self {
+        Self {
+            slot,
+            bucket_px,
+            flags: if is_natural_size {
+                IMAGE_HANDLE_FLAG_NATURAL_SIZE
+            } else {
+                0
+            },
+            decoded_id,
+        }
     }
 
-    /// Returns the sealed [`ImageSlot`] index for this handle.
     #[inline]
     pub const fn slot(self) -> ImageSlot {
         self.slot
     }
 
-    /// Returns the monotonic `DecodedImage` allocation identity bound to this handle.
+    #[inline]
+    pub const fn bucket_px(self) -> u16 {
+        self.bucket_px
+    }
+
+    #[inline]
+    pub const fn flags(self) -> u16 {
+        self.flags
+    }
+
+    #[inline]
+    pub const fn is_natural_size(self) -> bool {
+        (self.flags & IMAGE_HANDLE_FLAG_NATURAL_SIZE) != 0
+    }
+
     #[inline]
     pub const fn decoded_id(self) -> u64 {
         self.decoded_id
     }
+
+    /// Returns `true` iff this handle satisfies `needed_bucket` without re-decoding (natural-size
+    /// handles always satisfy; otherwise `bucket_px ∈ [needed_bucket, needed_bucket * 2]`).
+    #[inline]
+    pub const fn satisfies(self, needed_bucket: u16) -> bool {
+        if self.is_natural_size() {
+            return true;
+        }
+        if needed_bucket == 0 {
+            return false;
+        }
+        self.bucket_px >= needed_bucket && self.bucket_px <= needed_bucket.saturating_mul(2)
+    }
+}
+
+/// Hashes a source key string (`xxh64`).
+#[inline]
+pub fn image_src_hash(src: &str) -> u64 {
+    xxh64(src.as_bytes(), 0)
+}
+
+/// Hashes `(src_hash, bucket_px)` into a compact [`ImageKeyHash`] with zero heap allocation.
+#[inline]
+pub fn image_key_hash_from_src_hash(src_hash: u64, bucket_px: u16) -> ImageKeyHash {
+    let mut h = Xxh64Hasher::new(0x9E37_79B9_7F4A_7C15);
+    h.update_u64(src_hash);
+    h.update_u32(u32::from(bucket_px));
+    ImageKeyHash(h.digest())
+}
+
+/// Hashes `(src, bucket_px)` into a compact [`ImageKeyHash`] with zero heap allocation.
+#[inline]
+pub fn image_key_hash(src: &str, bucket_px: u16) -> ImageKeyHash {
+    image_key_hash_from_src_hash(image_src_hash(src), bucket_px)
+}
+
+/// Formats a zero-allocation deterministic content-addressed key for inline `ImageSrc::EncodedBytes`
+/// into caller-provided stack buffer `buf` (`"nve-res://enc/<16-hex>-<len>"`).
+pub(crate) fn format_encoded_bytes_key<'a>(bytes: &[u8], buf: &'a mut [u8; 48]) -> &'a str {
+    use std::io::Write;
+    let hash = xxh64(bytes, 0);
+    let mut cur = std::io::Cursor::new(&mut buf[..]);
+    let _ = write!(cur, "nve-res://enc/{hash:016x}-{}", bytes.len());
+    let len = cur.position() as usize;
+    std::str::from_utf8(&buf[..len]).unwrap_or("nve-res://enc/0")
 }
 
 #[cfg(test)]
@@ -103,18 +234,16 @@ pub(crate) fn lock_shared_image_cache() -> std::sync::MutexGuard<'static, ()> {
         .unwrap_or_else(|e| e.into_inner())
 }
 
-/// Decoded straight-alpha (unpremultiplied) RGBA8888 image buffer.
-///
-/// Dimensions and pixel bytes are immutable after construction so external code cannot mutate
-/// pixels without minting a fresh allocation [`Self::id`] for GPU texture cache invalidation.
+/// Decoded straight-alpha (unpremultiplied) RGBA8888 image buffer, carrying both decoded pixel
+/// dimensions (`width`, `height`) and original source dimensions (`natural_width`,
+/// `natural_height`) so `ImageFit::{ScaleDown, None}` evaluate accurately after downscaling.
 #[derive(Debug)]
 pub struct DecodedImage {
-    /// Process-wide monotonic allocation identity used as an ABA-free, zero-hashing cache key
-    /// for GPU texture caches (`SkiaImageCache`). Private so external code cannot forge or alias
-    /// identities across distinct pixel buffers.
     id: u64,
     width: u32,
     height: u32,
+    natural_width: u32,
+    natural_height: u32,
     rgba: Vec<u8>,
 }
 
@@ -124,6 +253,8 @@ impl Clone for DecodedImage {
             id: next_decoded_image_id(),
             width: self.width,
             height: self.height,
+            natural_width: self.natural_width,
+            natural_height: self.natural_height,
             rgba: self.rgba.clone(),
         }
     }
@@ -131,38 +262,75 @@ impl Clone for DecodedImage {
 
 impl PartialEq for DecodedImage {
     fn eq(&self, other: &Self) -> bool {
-        self.width == other.width && self.height == other.height && self.rgba == other.rgba
+        self.width == other.width
+            && self.height == other.height
+            && self.natural_width == other.natural_width
+            && self.natural_height == other.natural_height
+            && self.rgba == other.rgba
     }
 }
 
 impl Eq for DecodedImage {}
 
 impl DecodedImage {
-    /// Returns the process-wide unique monotonic non-zero allocation ID for this decoded buffer.
     #[inline]
     pub const fn id(&self) -> u64 {
         self.id
     }
 
-    /// Returns the image width in pixels.
     #[inline]
     pub const fn width(&self) -> u32 {
         self.width
     }
 
-    /// Returns the image height in pixels.
     #[inline]
     pub const fn height(&self) -> u32 {
         self.height
     }
 
-    /// Returns a read-only view of the straight-alpha RGBA8888 pixel bytes.
+    #[inline]
+    pub const fn natural_width(&self) -> u32 {
+        self.natural_width
+    }
+
+    #[inline]
+    pub const fn natural_height(&self) -> u32 {
+        self.natural_height
+    }
+
+    #[inline]
+    pub const fn is_natural_size(&self) -> bool {
+        self.width == self.natural_width && self.height == self.natural_height
+    }
+
     #[inline]
     pub fn rgba(&self) -> &[u8] {
         &self.rgba
     }
-    /// Creates a validated [`DecodedImage`] from raw straight-alpha RGBA8888 bytes.
+
+    /// Creates a validated natural-size [`DecodedImage`] from raw straight-alpha RGBA8888 bytes.
     pub fn from_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Result<Self, ImageDecodeError> {
+        Self::from_scaled_rgba(width, height, width, height, rgba)
+    }
+
+    /// Creates a validated downscaled [`DecodedImage`] preserving `(natural_width, natural_height)`.
+    pub fn from_scaled_rgba(
+        width: u32,
+        height: u32,
+        natural_width: u32,
+        natural_height: u32,
+        rgba: Vec<u8>,
+    ) -> Result<Self, ImageDecodeError> {
+        if natural_width == 0
+            || natural_height == 0
+            || natural_width > MAX_IMAGE_DIMENSION
+            || natural_height > MAX_IMAGE_DIMENSION
+        {
+            return Err(ImageDecodeError::DimensionsOutOfBounds {
+                width: natural_width,
+                height: natural_height,
+            });
+        }
         let expected = checked_rgba_len(width, height)?;
         if rgba.len() != expected {
             return Err(ImageDecodeError::RawBufferLengthMismatch {
@@ -174,17 +342,17 @@ impl DecodedImage {
             id: next_decoded_image_id(),
             width,
             height,
+            natural_width,
+            natural_height,
             rgba,
         })
     }
 
-    /// Returns the total byte footprint of the decoded RGBA pixels.
     #[inline]
     pub fn byte_len(&self) -> usize {
         self.rgba.len()
     }
 
-    /// Reads the RGBA pixel at integer coordinates `(x, y)` (clamped to image bounds).
     #[inline]
     pub fn pixel_clamped(&self, x: i32, y: i32) -> ColorRgba {
         if self.width == 0 || self.height == 0 {
@@ -208,14 +376,11 @@ impl DecodedImage {
         ColorRgba::rgba(px[0], px[1], px[2], px[3])
     }
 
-    /// Nearest-neighbor sample at pixel-space coordinates `(sx, sy)` (pixel centers at `i + 0.5`).
     #[inline]
     pub fn sample_nearest(&self, sx: f32, sy: f32) -> ColorRgba {
         self.pixel_clamped(sx.floor() as i32, sy.floor() as i32)
     }
 
-    /// Bilinear sample at pixel-space coordinates `(sx, sy)` using premultiplied-alpha
-    /// interpolation so transparent borders never bleed dark fringes.
     #[inline]
     pub fn sample_bilinear(&self, sx: f32, sy: f32) -> ColorRgba {
         let px = sx - 0.5;
@@ -304,115 +469,6 @@ impl fmt::Display for ImageDecodeError {
 }
 
 impl std::error::Error for ImageDecodeError {}
-
-/// Source-to-destination mapping produced by [`compute_image_placement`] for a given
-/// [`ImageResizeMode`], shared by both the software rasterizer and the Skia GPU renderer.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ImageDrawPlacement {
-    pub src_x: f32,
-    pub src_y: f32,
-    pub src_w: f32,
-    pub src_h: f32,
-    pub dst_x: f32,
-    pub dst_y: f32,
-    pub dst_w: f32,
-    pub dst_h: f32,
-}
-
-/// Computes exact source crop and destination rect for rendering an `(img_w, img_h)` image into
-/// `dst_rect` under `resize_mode`. The resulting destination rectangle is guaranteed to lie inside
-/// `dst_rect`.
-pub fn compute_image_placement(
-    dst_rect: LayoutRect,
-    img_w: u32,
-    img_h: u32,
-    fit: ImageFit,
-) -> Option<ImageDrawPlacement> {
-    if dst_rect.width <= 0.0 || dst_rect.height <= 0.0 || img_w == 0 || img_h == 0 {
-        return None;
-    }
-    let iw = img_w as f32;
-    let ih = img_h as f32;
-    let dw = dst_rect.width;
-    let dh = dst_rect.height;
-
-    let effective_fit = match fit {
-        ImageFit::ScaleDown => {
-            if iw > dw || ih > dh {
-                ImageFit::Contain
-            } else {
-                ImageFit::None
-            }
-        }
-        other => other,
-    };
-
-    match effective_fit {
-        ImageFit::Fill => Some(ImageDrawPlacement {
-            src_x: 0.0,
-            src_y: 0.0,
-            src_w: iw,
-            src_h: ih,
-            dst_x: dst_rect.x,
-            dst_y: dst_rect.y,
-            dst_w: dw,
-            dst_h: dh,
-        }),
-        ImageFit::Contain => {
-            let scale = (dw / iw).min(dh / ih);
-            let out_w = (iw * scale).max(0.0);
-            let out_h = (ih * scale).max(0.0);
-            Some(ImageDrawPlacement {
-                src_x: 0.0,
-                src_y: 0.0,
-                src_w: iw,
-                src_h: ih,
-                dst_x: dst_rect.x + (dw - out_w) * 0.5,
-                dst_y: dst_rect.y + (dh - out_h) * 0.5,
-                dst_w: out_w,
-                dst_h: out_h,
-            })
-        }
-        ImageFit::Cover => {
-            let scale = (dw / iw).max(dh / ih);
-            let src_w = (dw / scale).clamp(0.0, iw);
-            let src_h = (dh / scale).clamp(0.0, ih);
-            Some(ImageDrawPlacement {
-                src_x: (iw - src_w) * 0.5,
-                src_y: (ih - src_h) * 0.5,
-                src_w,
-                src_h,
-                dst_x: dst_rect.x,
-                dst_y: dst_rect.y,
-                dst_w: dw,
-                dst_h: dh,
-            })
-        }
-        ImageFit::None | ImageFit::ScaleDown => {
-            let unclipped_x = dst_rect.x + (dw - iw) * 0.5;
-            let unclipped_y = dst_rect.y + (dh - ih) * 0.5;
-            let clip_x0 = unclipped_x.max(dst_rect.x);
-            let clip_y0 = unclipped_y.max(dst_rect.y);
-            let clip_x1 = (unclipped_x + iw).min(dst_rect.x + dw);
-            let clip_y1 = (unclipped_y + ih).min(dst_rect.y + dh);
-            let vis_w = clip_x1 - clip_x0;
-            let vis_h = clip_y1 - clip_y0;
-            if vis_w <= 0.0 || vis_h <= 0.0 {
-                return None;
-            }
-            Some(ImageDrawPlacement {
-                src_x: (clip_x0 - unclipped_x).clamp(0.0, iw),
-                src_y: (clip_y0 - unclipped_y).clamp(0.0, ih),
-                src_w: vis_w.min(iw),
-                src_h: vis_h.min(ih),
-                dst_x: clip_x0,
-                dst_y: clip_y0,
-                dst_w: vis_w,
-                dst_h: vis_h,
-            })
-        }
-    }
-}
 
 pub(crate) fn checked_rgba_len(width: u32, height: u32) -> Result<usize, ImageDecodeError> {
     if width == 0 || height == 0 || width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION {

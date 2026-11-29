@@ -129,6 +129,7 @@ struct SkiaReplaySink<'a> {
     scale: f32,
     context_tag: u32,
     scopes: ScopeStack,
+    store: Option<&'a NodeStore>,
     plugins: Option<(&'a NodeStore, &'a SkiaTableRegistry, &'a mut EventBatchBuf)>,
     #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     direct_context: Option<&'a mut DirectContext>,
@@ -356,9 +357,11 @@ impl ReplaySink for SkiaReplaySink<'_> {
                 str_len,
                 fit,
                 handle_idx,
+                resource_id,
             } => {
                 let src = scene.arenas.str_slice(str_off, str_len);
                 let prev_handle = scene.arenas.image_handle(handle_idx);
+                let store_ref = self.store.or_else(|| self.plugins.as_ref().map(|p| p.0));
                 let next_handle = draw_image_cached(
                     self.canvas,
                     self.caches,
@@ -368,6 +371,9 @@ impl ReplaySink for SkiaReplaySink<'_> {
                     src,
                     prev_handle,
                     fit,
+                    self.scale,
+                    resource_id,
+                    store_ref,
                     self.context_tag,
                     #[cfg(any(
                         feature = "skia-metal",
@@ -427,6 +433,7 @@ pub(crate) fn paint_scene_onto_skia_canvas(
     text_engine: &CosmicTextEngine,
     caches: &mut SkiaRendererCaches,
     scale_factor: f32,
+    store: Option<&NodeStore>,
     plugins: Option<(&NodeStore, &SkiaTableRegistry, &mut EventBatchBuf)>,
     #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     mut direct_context: Option<&mut DirectContext>,
@@ -451,6 +458,7 @@ pub(crate) fn paint_scene_onto_skia_canvas(
         scale,
         context_tag,
         scopes: ScopeStack::new(),
+        store,
         plugins,
         #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
         direct_context,

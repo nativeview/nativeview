@@ -18,13 +18,17 @@ public enum NveSceneRenderer {
         store: NveSceneStore,
         into context: inout GraphicsContext,
         skipTextInputIds: Set<NodeId> = [],
-        skipTextIds: Set<NodeId> = []
+        skipTextIds: Set<NodeId> = [],
+        displayScale: CGFloat = 1,
+        asyncImages: Bool = false
     ) {
+        let scale = displayScale > 0 && displayScale.isFinite ? displayScale : 1
         _ = store.withTables { tables in
             if let root = tables.scene.index(of: .root) {
                 drawNode(
                     tables, root, store: store, inheritedVisible: true,
-                    skipTextInputIds: skipTextInputIds, skipTextIds: skipTextIds, into: &context
+                    skipTextInputIds: skipTextInputIds, skipTextIds: skipTextIds,
+                    displayScale: scale, asyncImages: asyncImages, into: &context
                 )
             }
         }
@@ -37,6 +41,8 @@ public enum NveSceneRenderer {
         inheritedVisible: Bool,
         skipTextInputIds: Set<NodeId>,
         skipTextIds: Set<NodeId>,
+        displayScale: CGFloat,
+        asyncImages: Bool,
         into context: inout GraphicsContext
     ) {
         guard !t.isDisplayNone(i) else { return }
@@ -61,7 +67,10 @@ public enum NveSceneRenderer {
             if let canvas = t.canvasDrawList(i) {
                 drawCanvas(store: store, scene: t.scene, resource: canvas.resource, in: rect, cornerRadius: radius, into: &ctx)
             } else if let image = t.imageSource(i) {
-                drawImage(store: store, scene: t.scene, image, in: rect, clip: shape, into: &ctx)
+                drawImage(
+                    store: store, scene: t.scene, image, in: rect, clip: shape,
+                    displayScale: displayScale, asyncImages: asyncImages, into: &ctx
+                )
             } else if let input = t.textInput(i) {
                 if !skipTextInputIds.contains(id) {
                     drawTextInput(input, style: t.textStyle(i), in: rect, into: &ctx)
@@ -93,7 +102,11 @@ public enum NveSceneRenderer {
             if offset != .zero { childCtx.translateBy(x: -offset.x, y: -offset.y) }
         }
         for c in children {
-            drawNode(t, c, store: store, inheritedVisible: visible, skipTextInputIds: skipTextInputIds, skipTextIds: skipTextIds, into: &childCtx)
+            drawNode(
+                t, c, store: store, inheritedVisible: visible,
+                skipTextInputIds: skipTextInputIds, skipTextIds: skipTextIds,
+                displayScale: displayScale, asyncImages: asyncImages, into: &childCtx
+            )
         }
     }
 
@@ -234,15 +247,19 @@ public enum NveSceneRenderer {
     /// Draws an image resource read from `scene`, the scene being drawn (never a second borrow).
     private static func drawImage(
         store: NveSceneStore, scene: NveScene, _ image: (resource: UInt32, fit: NveImageFit, tint: NveColor?),
-        in rect: CGRect, clip: Path, into ctx: inout GraphicsContext
+        in rect: CGRect, clip: Path, displayScale: CGFloat, asyncImages: Bool, into ctx: inout GraphicsContext
     ) {
-        guard let cgImage = store.image(resource: image.resource, in: scene),
+        let targetPx = CGSize(width: rect.width * displayScale, height: rect.height * displayScale)
+        guard let decoded = store.decodedImage(
+            resource: image.resource, targetSizePx: targetPx, fit: image.fit,
+            asyncAllowed: asyncImages, in: scene
+        ),
               let placement = NveImagePlacement.compute(
-                  destination: rect, imageSize: CGSize(width: cgImage.width, height: cgImage.height), fit: image.fit)
+                  destination: rect, imageSize: decoded.naturalSize, fit: image.fit)
         else { return }
         var imageCtx = ctx
         imageCtx.clip(to: clip)
-        var swiftImage = Image(decorative: cgImage, scale: 1)
+        var swiftImage = Image(decorative: decoded.image, scale: 1)
         if let tint = color(image.tint) {
             swiftImage = swiftImage.renderingMode(.template)
             imageCtx.draw(imageCtx.resolve(swiftImage).tinted(tint), in: placement.drawRect)
@@ -372,12 +389,16 @@ public struct NveSceneCanvasView: View {
 
     @ViewBuilder
     private func interactiveCanvas(skipTextInputIds: Set<NodeId>, skipTextIds: Set<NodeId>) -> some View {
+        let imageRev = store.imageRevision
+        let scale = displayScale
         let canvas = Canvas { context, size in
+            _ = imageRev
             if let backgroundColor {
                 context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(backgroundColor))
             }
             NveSceneRenderer.draw(
-                store: store, into: &context, skipTextInputIds: skipTextInputIds, skipTextIds: skipTextIds
+                store: store, into: &context, skipTextInputIds: skipTextInputIds, skipTextIds: skipTextIds,
+                displayScale: scale, asyncImages: true
             )
         }
         .accessibilityHidden(true)

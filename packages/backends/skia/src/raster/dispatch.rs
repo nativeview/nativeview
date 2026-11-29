@@ -394,6 +394,18 @@ impl<'a> SoftwareRasterCtx<'a> {
 
     #[inline]
     pub(crate) fn draw_image(&mut self, rect: LayoutRect, radius: f32, src: &str, fit: ImageFit) {
+        self.draw_image_with_resource(rect, radius, src, fit, nve_store::ResourceId::NONE);
+    }
+
+    #[inline]
+    pub(crate) fn draw_image_with_resource(
+        &mut self,
+        rect: LayoutRect,
+        radius: f32,
+        src: &str,
+        fit: ImageFit,
+        resource_id: nve_store::ResourceId,
+    ) {
         let cur_opacity = self.opacity_stack.current();
         let scale = self.scale;
         let eff = if !self.transform_stack.is_identity() {
@@ -401,6 +413,7 @@ impl<'a> SoftwareRasterCtx<'a> {
         } else {
             rect
         };
+        let store = self.plugins.as_ref().map(|p| p.0);
         draw_image(
             self.buffer,
             &self.clip_stack,
@@ -410,6 +423,8 @@ impl<'a> SoftwareRasterCtx<'a> {
             fit,
             scale,
             cur_opacity,
+            resource_id,
+            store,
         );
     }
 

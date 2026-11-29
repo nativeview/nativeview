@@ -278,14 +278,21 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
     }
 
-    /// Trims any lazily allocated offscreen Skia surface caches on OS memory pressure.
+    /// Trims any lazily allocated offscreen Skia surface caches and registered plugin caches on
+    /// OS memory pressure.
     pub fn trim_memory(&mut self, level: MemoryPressureLevel) {
+        self.replica.backend().table_registry().trim_memory(level);
         #[cfg(feature = "skia")]
         if let Some(surface) = self.gpu_surface.as_mut() {
             surface.trim_gpu_memory(level);
         }
-        #[cfg(not(feature = "skia"))]
-        let _ = level;
+    }
+
+    /// Re-rasterizes the current scene into the software/CPU pixel buffer (e.g. after an off-thread
+    /// image decode completes while presenting via `Softbuffer`).
+    pub fn mark_pixels_dirty_and_rasterize(&mut self) {
+        self.pixel_buffer_dirty = true;
+        self.rasterize_current();
     }
 
     #[inline]

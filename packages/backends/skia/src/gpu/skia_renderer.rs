@@ -83,6 +83,12 @@ impl SkiaCanvasRenderer {
         self.caches.borrow_mut().evict_gpu_entries();
     }
 
+    /// Trims renderer caches (GPU textures, image/plugin caches, text blobs) according to `level`,
+    /// preserving zero-copy mmap base typefaces.
+    pub fn trim_memory(&self, level: super::MemoryPressureLevel) {
+        self.caches.borrow_mut().trim_memory(level);
+    }
+
     /// Drops all cached typefaces, text blobs, images, plugins, and blur filters.
     pub fn clear_caches(&self) {
         self.caches.borrow_mut().clear_all();
@@ -132,6 +138,7 @@ impl SkiaCanvasRenderer {
             &self.text_engine,
             &mut caches,
             scale_factor,
+            None,
             plugins,
             #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
             None,
@@ -155,6 +162,7 @@ impl SkiaCanvasRenderer {
             &self.text_engine,
             &mut caches,
             scale_factor,
+            None,
             plugins,
             direct_context,
         );
@@ -354,6 +362,9 @@ impl SkiaCanvasRenderer {
                         src,
                         *resolved,
                         *fit,
+                        scale,
+                        nve_store::ResourceId::NONE,
+                        plugins.as_ref().map(|p| p.0),
                         context_tag,
                         #[cfg(any(
                             feature = "skia-metal",

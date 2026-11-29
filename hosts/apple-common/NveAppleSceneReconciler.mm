@@ -1,5 +1,6 @@
 #import "NveAppleSceneReconciler.h"
 #import "NveAppleCanvasView.h"
+#import "NveAppleImageCache.h"
 #import "NveAppleSceneNodes.h"
 
 #include <nve/canvas/canvas.hpp>
@@ -19,6 +20,15 @@ using nve::apple::TablePlugin;
 using nve::apple::TablePluginContext;
 using nve::host::NodeData;
 using nve::host::NodeGeometry;
+
+@interface NveAppleSceneReconciler ()
+- (void)_applyAsyncImage:(NvePlatformImage *)image
+               forNodeId:(uint32_t)nodeId
+                    view:(NvePlatformView *)view
+                   epoch:(uint32_t)epoch
+                resource:(uint32_t)resource
+                     seq:(uint64_t)seq;
+@end
 
 namespace {
 
@@ -41,9 +51,13 @@ struct AppleView {
   NodeKind kind = NodeKind::Container;
   uint32_t node_id = 0u;
   int32_t z_index = 0;
-  /// Decoded `nve.image` source and the resource id it came from.
+  /// Decoded `nve.image` source, resource id, resize metadata, and async request fence.
   id image = nil;
   uint32_t image_resource = 0u;
+  uint32_t image_epoch = 0u;
+  uint64_t image_request_seq = 0u;
+  nve::apple::ImageResizeMode image_fit = nve::apple::ImageResizeMode::Cover;
+  float image_border_radius = 0.0f;
   /// Last `nve.canvas` draw-list resource id and generation applied to `NveAppleCanvasView`.
   uint32_t canvas_draw_list = 0u;
   uint32_t canvas_generation = 0u;
@@ -72,6 +86,7 @@ struct NveAppleAdapter {
 
   __weak id<NveAppleComponentViewAdapter> views;
   __weak NveAppleComponentHost *host;
+  __weak NveAppleSceneReconciler *reconciler;
   NveAppleResourceProvider resources;
   nve::host::RetainedTree<NveAppleAdapter> *tree = nullptr;
   /// The scene being synced (set for the duration of `RetainedTree::sync`).
@@ -289,8 +304,13 @@ struct NveAppleAdapter {
     const NodeView v = nve::apple::node_view(n, canvas_data(n, cd));
     if (v.image_resource == 0u) {
       h.image = nil;
+      h.image_request_seq += 1u;
     } else if (h.image == nil || !tree->resource_unchanged(*scene, v.image_resource, h.image_resource)) {
-      h.image = image_for(v.image_resource);  // nil retries next update
+      h.image_fit = v.image_fit;
+      h.image_border_radius = v.style.border_radius;
+      h.image_epoch = scene->scene_epoch();
+      h.image_resource = v.image_resource;
+      h.image = image_for(h, v);  // nil or placeholder while off-main thumbnail decodes
     }
     h.image_resource = v.image_resource;
     if (h.kind == NodeKind::Scroll) {
@@ -341,6 +361,7 @@ struct NveAppleAdapter {
         [adapter nveWillDestroyNativeView:h.view forNodeId:node_id];
       }
     }
+    h.image_request_seq += 1u;
     ids.erase((__bridge const void *)h.view);
     [h.view removeFromSuperview];
     h = AppleView{};
@@ -383,9 +404,25 @@ struct NveAppleAdapter {
     return &storage;
   }
 
-  /// The platform image of `nve.res.image_src` (flat-word `Url` or `EncodedBytes`): URLs go
-  /// through the shared URL cache; inline bytes are decoded once per resource id.
-  id image_for(uint32_t resource) {
+  static CGFloat backing_scale_for(NvePlatformView *view) {
+#if TARGET_OS_OSX
+    const CGFloat winScale = view.window != nil ? view.window.backingScaleFactor : 0.0;
+    if (winScale > 0.0) return winScale;
+    const CGFloat screenScale = NSScreen.mainScreen != nil ? NSScreen.mainScreen.backingScaleFactor : 0.0;
+    return screenScale > 0.0 ? screenScale : 2.0;
+#else
+    const CGFloat winScale = view.window.screen != nil ? view.window.screen.scale : 0.0;
+    if (winScale > 0.0) return winScale;
+    const CGFloat screenScale = UIScreen.mainScreen != nil ? UIScreen.mainScreen.scale : 0.0;
+    return screenScale > 0.0 ? screenScale : 2.0;
+#endif
+  }
+
+  /// Resolves `nve.res.image_src` (URL or `EncodedBytes`) at quantized physical target pixels.
+  /// Tiny inline payloads (`<= 4 KiB`) and cached buckets return immediately; large sources decode
+  /// off-main via `CGImageSourceCreateThumbnailAtIndex` fenced by `__weak` view + `(epoch, seq)`.
+  id image_for(AppleView &h, const NodeView &v) {
+    const uint32_t resource = v.image_resource;
     if (const auto hit = inline_images.find(resource); hit != inline_images.end()) return hit->second;
     if (!resources) return nil;
     NSData *bytes = resources(resource, nve::host::kImageSrcKind.value);
@@ -393,13 +430,55 @@ struct NveAppleAdapter {
     const std::span<const uint8_t> raw(static_cast<const uint8_t *>(bytes.bytes), bytes.length);
     const std::optional<nve::host::ImageSource> src = nve::host::decode_image_src(raw);
     if (!src) return nil;
-    if (src->is_url()) return nve::apple::shared_image_cache().image_for_source(src->url);
+
+    const CGFloat scale = backing_scale_for(h.view);
+    const CGSize targetPx = CGSizeMake(
+        std::max<CGFloat>(0.0, v.frame.size.width * scale),
+        std::max<CGFloat>(0.0, v.frame.size.height * scale));
+    const uint64_t reqSeq = ++h.image_request_seq;
+    const uint32_t reqNodeId = h.node_id;
+    const uint32_t reqEpoch = h.image_epoch;
+    __weak NveAppleSceneReconciler *weakRec = reconciler;
+    __weak NvePlatformView *weakView = h.view;
+    void (^onReady)(NvePlatformImage *) = ^(NvePlatformImage *decoded) {
+      NveAppleSceneReconciler *strongRec = weakRec;
+      NvePlatformView *strongView = weakView;
+      if (strongRec != nil && strongView != nil && decoded != nil) {
+        [strongRec _applyAsyncImage:decoded
+                          forNodeId:reqNodeId
+                               view:strongView
+                              epoch:reqEpoch
+                           resource:resource
+                                seq:reqSeq];
+      }
+    };
+
+    if (src->is_url()) {
+      return nve::apple::shared_image_cache().lookup_or_load_source(
+          src->url, targetPx, v.image_fit, true, onReady);
+    }
     if (src->encoded.empty()) return nil;
-    id image = nve::apple::decode_image_data([NSData dataWithBytes:src->encoded.data() length:src->encoded.size()]);
-    if (image == nil) return nil;
-    if (inline_images.size() >= kInlineImageCacheLimit) inline_images.clear();
-    inline_images.emplace(resource, image);
-    return image;
+    NSData *encData = [NSData dataWithBytes:src->encoded.data() length:src->encoded.size()];
+    const nve::apple::ImageResizeMode fit = v.image_fit;
+    // Inline `EncodedBytes` stay scoped strictly to `_adapter.inline_images` (never pinned in the
+    // process-wide URL cache) so `clearNativeNodeViews` / `clearInlineImages` releases them immediately.
+    if (encData.length <= 4096u) {
+      id image = nve::apple::decode_image_data_scaled(encData, targetPx, fit);
+      if (image != nil) {
+        if (inline_images.size() >= kInlineImageCacheLimit) inline_images.clear();
+        inline_images.emplace(resource, image);
+      }
+      return image;
+    }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+      NvePlatformImage *decoded = nve::apple::decode_image_data_scaled(encData, targetPx, fit);
+      if (decoded != nil) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+          onReady(decoded);
+        });
+      }
+    });
+    return nil;
   }
 
   NvePlatformView *container_of(const AppleView &h) {
@@ -493,10 +572,34 @@ struct NveAppleAdapter {
 - (instancetype)initWithAdapter:(id<NveAppleComponentViewAdapter>)adapter resources:(NveAppleResourceProvider)resources {
   if ((self = [super init])) {
     _adapter.views = adapter;
+    _adapter.reconciler = self;
     _adapter.resources = [resources copy];
     _adapter.tree = &_tree;
   }
   return self;
+}
+
+- (void)_applyAsyncImage:(NvePlatformImage *)image
+               forNodeId:(uint32_t)nodeId
+                    view:(NvePlatformView *)view
+                   epoch:(uint32_t)epoch
+                resource:(uint32_t)resource
+                     seq:(uint64_t)seq {
+  AppleView *h = _tree.find(nodeId);
+  if (h == nullptr || h->view != view || h->image_epoch != epoch ||
+      h->image_resource != resource || h->image_request_seq != seq) {
+    return;
+  }
+  h->image = image;
+  if (resource != 0u) {
+    if (_adapter.inline_images.size() >= kInlineImageCacheLimit) _adapter.inline_images.clear();
+    _adapter.inline_images[resource] = image;
+  }
+  if ([h->view isKindOfClass:[NvePlatformImageView class]]) {
+    NvePlatformImageView *iv = (NvePlatformImageView *)h->view;
+    iv.image = image;
+    nve::apple::apply_image_resize_mode(iv, h->image_fit, h->image_border_radius);
+  }
 }
 
 - (nullable NveAppleComponentHost *)componentHost {
@@ -527,6 +630,10 @@ struct NveAppleAdapter {
   _adapter.commands_synced = false;
   _adapter.last_command_epoch = 0u;
   _adapter.last_command_frame = 0u;
+}
+
+- (void)clearInlineImages {
+  _adapter.inline_images.clear();
 }
 
 - (void)forceResync {

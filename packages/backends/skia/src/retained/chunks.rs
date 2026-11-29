@@ -8,7 +8,7 @@ use std::cell::Cell;
 
 use nve_abi::ColorRgba;
 use nve_engine::LayoutRect;
-use nve_store::{NodeId, Rgba};
+use nve_store::{NodeId, ResourceId, Rgba};
 use nve_tables::paint::BackgroundFill;
 use nve_tables::tables::{Display, ImageFit, Position};
 
@@ -113,6 +113,9 @@ pub enum LocalPaintOp {
         /// lock-free warm fast-path hits AND 1-frame self-healing backfill after cold decode or
         /// eviction while keeping `LocalPaintOp: Copy` and replay on `&CompositorScene`.
         handle_idx: u32,
+        /// Originating `ImageSrc` resource id so `ImageSrcView::EncodedBytes` re-hydrates directly
+        /// from `NodeStore` on cache miss or after `trim_memory(Critical)` (zero side-table leak).
+        resource_id: ResourceId,
     },
     Plugin {
         node_id: NodeId,
@@ -447,6 +450,7 @@ impl ChunkArenas {
                             str_len,
                             fit,
                             handle_idx,
+                            resource_id,
                         } => {
                             let src = self.str_slice(str_off, str_len);
                             let off = new_str.len() as u32;
@@ -460,6 +464,7 @@ impl ChunkArenas {
                                 str_len: src.len() as u32,
                                 fit,
                                 handle_idx: next_hidx,
+                                resource_id,
                             }
                         }
                         LocalPaintOp::FillRoundedRectGradient {

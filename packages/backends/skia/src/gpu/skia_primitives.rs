@@ -4,18 +4,17 @@
 use nve_abi::{ColorRgba, EventBatchBuf};
 use nve_engine::LayoutRect;
 use nve_store::{NodeId, NodeStore, Rgba};
-use nve_tables::tables::ImageFit;
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 use skia_safe::gpu::DirectContext;
 use skia_safe::{
-    canvas::SrcRectConstraint, Canvas, ClipOp, FilterMode, FontMgr, MipmapMode, Paint, PaintStyle,
-    RRect, Rect, SamplingOptions,
+    Canvas, ClipOp, FilterMode, FontMgr, MipmapMode, Paint, PaintStyle, RRect, Rect,
+    SamplingOptions,
 };
 
+pub(crate) use super::skia_image::draw_image_cached;
 use super::renderer_cache::SkiaRendererCaches;
 use super::skia_renderer::to_skia_color;
 use crate::font::{for_each_bitmap_cell_in_glyph, for_each_bitmap_glyph_pass};
-use crate::image_cache::{compute_image_placement, ImageCache, ImageSlotHandle};
 use crate::raster::shadow::{
     linear_ctm_scales, physical_blur_sigma, resolve_inset_geometry, InsetGeometry, MAX_BLUR_SIGMA,
 };
@@ -407,83 +406,6 @@ pub(crate) fn draw_text_cached(
     canvas.clip_rect(clip, ClipOp::Intersect, true);
     canvas.draw_text_blob(&blob, (rect.x, rect.y), text_paint);
     canvas.restore();
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn draw_image_cached(
-    canvas: &Canvas,
-    caches: &mut SkiaRendererCaches,
-    image_paint: &Paint,
-    rect: LayoutRect,
-    radius: f32,
-    src: &str,
-    resolved: Option<ImageSlotHandle>,
-    fit: ImageFit,
-    context_tag: u32,
-    #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
-    direct_context: Option<&mut DirectContext>,
-) -> Option<ImageSlotHandle> {
-    if !rect_is_valid(rect) {
-        return resolved;
-    }
-    let shared_cache = ImageCache::shared();
-    // Fast path: pre-resolved `ImageSlotHandle` validated by one per-slot atomic `Acquire` load
-    // (+ CLOCK second-chance mark) avoids BOTH the global mutex lock AND URI hashing completely.
-    let (sk_img, img_w, img_h, effective_handle) = if let Some(handle) = resolved
-        && shared_cache.is_handle_live(handle)
-        && let Some((sk_img, w, h)) =
-            caches.get_cached_image_by_slot(handle.slot(), handle.decoded_id(), context_tag)
-    {
-        (sk_img, w, h, Some(handle))
-    } else {
-        let Ok((handle_opt, decoded)) = shared_cache.get_or_decode_with_handle(src) else {
-            return None;
-        };
-        let Some(sk_img) = caches.get_or_upload_image_for_slot(
-            handle_opt.map(ImageSlotHandle::slot),
-            &decoded,
-            context_tag,
-            #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
-            direct_context,
-        ) else {
-            return handle_opt;
-        };
-        (sk_img, decoded.width(), decoded.height(), handle_opt)
-    };
-    let Some(placement) = compute_image_placement(rect, img_w, img_h, fit) else {
-        return effective_handle;
-    };
-
-    canvas.save();
-    apply_clip(canvas, rect, radius);
-    let src_r = Rect::from_xywh(
-        placement.src_x,
-        placement.src_y,
-        placement.src_w,
-        placement.src_h,
-    );
-    let dst_r = Rect::from_xywh(
-        placement.dst_x,
-        placement.dst_y,
-        placement.dst_w,
-        placement.dst_h,
-    );
-    let filter = if (placement.dst_w - placement.src_w).abs() < 0.01
-        && (placement.dst_h - placement.src_h).abs() < 0.01
-    {
-        FilterMode::Nearest
-    } else {
-        FilterMode::Linear
-    };
-    canvas.draw_image_rect_with_sampling_options(
-        &sk_img,
-        Some((&src_r, SrcRectConstraint::Strict)),
-        dst_r,
-        SamplingOptions::new(filter, MipmapMode::None),
-        image_paint,
-    );
-    canvas.restore();
-    effective_handle
 }
 
 #[allow(clippy::too_many_arguments)]

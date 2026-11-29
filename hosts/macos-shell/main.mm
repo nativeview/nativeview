@@ -1,6 +1,7 @@
 #import <AppKit/AppKit.h>
 #import <dispatch/dispatch.h>
 #import "NveAppleComponentHost.h"
+#import "NveAppleImageCache.h"
 #import "NveMacOsModules.h"
 #import "NveMacWindowManager.h"
 #import "RCTNveMacComponentView.h"
@@ -49,6 +50,7 @@ void register_opted_in_plugins(RCTNveMacComponentView *rootView) {
 @property (nonatomic, assign) uint32_t primarySurfaceId;
 @property (nonatomic, strong, nullable) dispatch_source_t sigintSource;
 @property (nonatomic, strong, nullable) dispatch_source_t sigtermSource;
+@property (nonatomic, strong, nullable) dispatch_source_t memoryPressureSource;
 @end
 
 @implementation NveMacAppDelegate {
@@ -70,13 +72,35 @@ void register_opted_in_plugins(RCTNveMacComponentView *rootView) {
   };
   self.sigintSource = makeSource(SIGINT);
   self.sigtermSource = makeSource(SIGTERM);
+
+  dispatch_source_t memSrc = dispatch_source_create(
+      DISPATCH_SOURCE_TYPE_MEMORYPRESSURE,
+      0,
+      DISPATCH_MEMORYPRESSURE_WARN | DISPATCH_MEMORYPRESSURE_CRITICAL,
+      dispatch_get_main_queue());
+  if (memSrc != nil) {
+    __weak NveMacAppDelegate *weakSelf = self;
+    dispatch_source_set_event_handler(memSrc, ^{
+      NveMacAppDelegate *strongSelf = weakSelf;
+      if (strongSelf == nil || strongSelf.memoryPressureSource == nil) return;
+      const unsigned long flags = dispatch_source_get_data(strongSelf.memoryPressureSource);
+      const auto level = (flags & DISPATCH_MEMORYPRESSURE_CRITICAL) != 0u
+                             ? nve::apple::MemoryPressureLevel::Critical
+                             : nve::apple::MemoryPressureLevel::Moderate;
+      nve::apple::shared_image_cache().trim_memory(level);
+    });
+    dispatch_resume(memSrc);
+    self.memoryPressureSource = memSrc;
+  }
 }
 
 - (void)_cancelSignalSources {
   if (self.sigintSource != nil) dispatch_source_cancel(self.sigintSource);
   if (self.sigtermSource != nil) dispatch_source_cancel(self.sigtermSource);
+  if (self.memoryPressureSource != nil) dispatch_source_cancel(self.memoryPressureSource);
   self.sigintSource = nil;
   self.sigtermSource = nil;
+  self.memoryPressureSource = nil;
 }
 
 - (void)dealloc {

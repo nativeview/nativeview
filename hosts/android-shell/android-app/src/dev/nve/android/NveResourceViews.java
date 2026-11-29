@@ -2,7 +2,6 @@ package dev.nve.android;
 
 import android.content.Context;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.widget.ImageView;
 
 import dev.nve.host.DrawList;
@@ -14,32 +13,60 @@ import dev.nve.host.SceneSemantics.Kind;
 import dev.nve.host.generated.NveModuleTables;
 import dev.nve.host.generated.NveTables;
 
-import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.WeakHashMap;
 
 /**
  * Image / canvas views and the resource ids they show: binds resource bytes into the views and,
  * indexed by resource id, rebinds a dirty id's users in O(users). Every bind stamps the
- * renderer's pass, so bytes are read and decoded at most once per node per frame.
+ * renderer's pass, so bytes are read and decoded at most once per node per frame. Async off-UI
+ * bitmap loads hold {@code applicationContext} only and fence UI assignment via per-view monotonic
+ * sequences stored in {@link #activeImageSeq} (never clobbering {@code view.setTag(testId)}).
  */
 final class NveResourceViews {
-    private final Context context;
+    private final Context appContext;
+    private float density;
     private final Map<Integer, List<NveViewNode>> byResource = new HashMap<>();
+    private final WeakHashMap<ImageView, Long> activeImageSeq = new WeakHashMap<>();
 
     NveResourceViews(Context context) {
-        this.context = context;
+        this(context, context != null && context.getResources() != null
+                ? context.getResources().getDisplayMetrics().density : 1f);
+    }
+
+    NveResourceViews(Context context, float density) {
+        this.appContext = context != null && context.getApplicationContext() != null
+                ? context.getApplicationContext() : context;
+        this.density = Float.isFinite(density) && density > 0f ? density : 1f;
+    }
+
+    void setDensity(float nextDensity) {
+        if (Float.isFinite(nextDensity) && nextDensity > 0f) {
+            this.density = nextDensity;
+        }
     }
 
     void clear() {
+        for (List<NveViewNode> users : byResource.values()) {
+            for (int k = 0; k < users.size(); k++) {
+                users.get(k).imageRequestSeq++;
+            }
+        }
         byResource.clear();
+        activeImageSeq.clear();
     }
 
-    /** Forgets {@code n} (its view is dropped). */
+    /** Forgets {@code n} (its view is dropped) and cancels any pending async image assignment. */
     void unbind(NveViewNode n) {
+        n.imageRequestSeq++;
+        if (n.view instanceof ImageView) {
+            activeImageSeq.remove((ImageView) n.view);
+        }
         index(n, 0);
     }
 
@@ -47,23 +74,54 @@ final class NveResourceViews {
     void bindImage(NveViewNode n, SceneReader s, SceneSemantics.Tables t, int i, FrameHost surface, boolean force, int pass) {
         final ImageView view = (ImageView) n.view;
         final int row = s.rowOf(t.image, i);
-        view.setScaleType(NveViewStyle.scaleType(t.image.u32(row, NveTables.Image.FIT)));
+        final int fit = t.image.u32(row, NveTables.Image.FIT);
+        view.setScaleType(NveViewStyle.scaleType(fit));
         final String alt = s.text(t.image, row, NveTables.Image.ALT);
         if (view.getContentDescription() == null && !alt.isEmpty()) view.setContentDescription(alt);
         final int res = t.image.u32(row, NveTables.Image.SRC);
         if (res == n.resourceId && !force && !s.isResourceDirty(res)) return;
         index(n, res);
         n.boundPass = pass;
+        final long reqSeq = ++n.imageRequestSeq;
+        activeImageSeq.put(view, reqSeq);
+
         final ByteBuffer bytes = res == 0 ? null : surface.resource(res);
-        Bitmap bitmap = null;
-        if (bytes != null && surface.resourceKind().equals(ImageSource.KIND)) {
-            try {
-                bitmap = decode(ImageSource.decode(bytes));
-            } catch (RuntimeException corrupt) {
-                bitmap = null;  // a malformed source renders empty, like a broken <img>
-            }
+        if (bytes == null || !surface.resourceKind().equals(ImageSource.KIND)) {
+            view.setImageBitmap(null);
+            return;
         }
-        view.setImageBitmap(bitmap);
+        final ImageSource src;
+        try {
+            src = ImageSource.decode(bytes);
+        } catch (RuntimeException corrupt) {
+            view.setImageBitmap(null);  // a malformed source renders empty, like a broken <img>
+            return;
+        }
+
+        final int reqW = Math.max(0, Math.round(s.width(i) * density));
+        final int reqH = Math.max(0, Math.round(s.height(i) * density));
+        final byte[] inline = src.bytes();
+        final String url = inline == null ? src.url : null;
+        final String cacheKey = inline != null
+                ? ("nve-res://enc/" + res + "/" + inline.length + "/" + Arrays.hashCode(inline))
+                : url;
+
+        final Bitmap immediate = NveBitmapCache.shared().lookupOrLoad(
+                appContext,
+                cacheKey,
+                inline,
+                url,
+                reqW,
+                reqH,
+                fit,
+                true,
+                decoded -> {
+                    final Long currentSeq = activeImageSeq.get(view);
+                    if (currentSeq != null && currentSeq == reqSeq && n.resourceId == res) {
+                        view.setImageBitmap(decoded);
+                    }
+                });
+        view.setImageBitmap(immediate);
     }
 
     void bindCanvas(NveViewNode n, SceneReader s, SceneSemantics.Tables t, int i, FrameHost surface, boolean force, int pass) {
@@ -108,20 +166,4 @@ final class NveResourceViews {
         if (id != 0) byResource.computeIfAbsent(id, k -> new ArrayList<>(1)).add(n);
     }
 
-    private Bitmap decode(ImageSource src) {
-        try {
-            final byte[] inline = src.bytes();
-            if (inline != null) return BitmapFactory.decodeByteArray(inline, 0, inline.length);
-            final String url = src.url;
-            if (url.startsWith("asset://")) {
-                try (InputStream in = context.getAssets().open(url.substring("asset://".length()))) {
-                    return BitmapFactory.decodeStream(in);
-                }
-            }
-            if (url.startsWith("file://")) return BitmapFactory.decodeFile(url.substring("file://".length()));
-        } catch (Exception e) {
-            return null;  // an unreadable image renders empty, like a broken <img>
-        }
-        return null;
-    }
 }

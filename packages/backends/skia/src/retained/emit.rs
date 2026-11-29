@@ -260,20 +260,30 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
         if let Some(img) = self.store.try_row::<Image>(id) {
             let src_res = img.src();
             if !src_res.is_none()
-                && let Some(ImageSrcView::Url(url)) = self.store.resource::<ImageSrc>(src_res)
-                && !url.is_empty()
+                && let Some(src_view) = self.store.resource::<ImageSrc>(src_res)
             {
-                let resolved = ImageCache::shared().resolve_cached_handle(url);
-                let handle_idx = arenas.push_image_handle(resolved);
-                let (str_off, str_len) = arenas.push_str(url);
-                arenas.ops.push(LocalPaintOp::DrawImage {
-                    local_rect,
-                    radius,
-                    str_off,
-                    str_len,
-                    fit: img.fit(),
-                    handle_idx,
-                });
+                let mut key_buf = [0u8; 48];
+                let src_key: Option<&str> = match src_view {
+                    ImageSrcView::Url(url) if !url.is_empty() => Some(url),
+                    ImageSrcView::EncodedBytes(bytes) if !bytes.is_empty() => Some(
+                        crate::image_cache::format_encoded_bytes_key(bytes, &mut key_buf),
+                    ),
+                    _ => None,
+                };
+                if let Some(key) = src_key {
+                    let resolved = ImageCache::shared().resolve_cached_handle(key);
+                    let handle_idx = arenas.push_image_handle(resolved);
+                    let (str_off, str_len) = arenas.push_str(key);
+                    arenas.ops.push(LocalPaintOp::DrawImage {
+                        local_rect,
+                        radius,
+                        str_off,
+                        str_len,
+                        fit: img.fit(),
+                        handle_idx,
+                        resource_id: src_res,
+                    });
+                }
             }
         }
 

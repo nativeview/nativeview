@@ -144,9 +144,7 @@ impl GpuSurface {
             #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
             Self::Direct3D12(sw) => sw.trim_gpu_memory(level),
             Self::CpuRaster(cpu) => {
-                if level == MemoryPressureLevel::Critical {
-                    cpu.evict_gpu_caches();
-                }
+                cpu.trim_memory(level);
             }
         }
     }

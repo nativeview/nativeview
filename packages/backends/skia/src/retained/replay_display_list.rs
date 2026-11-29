@@ -191,6 +191,7 @@ impl ReplaySink for DisplayListSink<'_> {
                 str_len,
                 fit,
                 handle_idx,
+                resource_id: _,
             } => self.ops.push(PaintOp::DrawImage {
                 rect: translate_rect(local_rect, wx, wy),
                 radius,

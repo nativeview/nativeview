@@ -201,14 +201,9 @@ impl<S: NativeSwapchain> GaneshPresenter<S> {
         self.inner.mark_context_lost(reason);
     }
 
-    /// Trims GPU-backed caches and `DirectContext` scratch resources for `level`.
+    /// Trims renderer caches and `DirectContext` GPU memory according to `level`.
     pub fn trim_gpu_memory(&mut self, level: MemoryPressureLevel) {
-        if matches!(
-            level,
-            MemoryPressureLevel::Background | MemoryPressureLevel::Critical
-        ) {
-            self.renderer.evict_gpu_caches();
-        }
+        self.renderer.trim_memory(level);
         self.inner.trim_gpu_memory(level);
     }
 

@@ -57,6 +57,7 @@ target_link_libraries(nve_macos_shell_lib PUBLIC
   "-framework Cocoa"
   "-framework QuartzCore"
   "-framework CoreText"
+  "-framework ImageIO"
 )
 # Keep Objective-C categories (e.g. `NveAppleComponentHost (Session)`) of this static library.
 target_link_options(nve_macos_shell_lib INTERFACE -ObjC)
@@ -150,6 +151,11 @@ target_compile_options(nve_macos_desktop_menu_test PRIVATE -fobjc-arc -Wall -Wex
 target_link_libraries(nve_macos_desktop_menu_test PRIVATE nve_macos_shell_lib nve::desktop_menu_apple)
 add_test(NAME macos_desktop_menu_test COMMAND nve_macos_desktop_menu_test)
 
+add_executable(nve_apple_image_cache_test tests/apple_image_cache_test.mm)
+target_compile_options(nve_apple_image_cache_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+target_link_libraries(nve_apple_image_cache_test PRIVATE nve_macos_shell_lib "-framework UniformTypeIdentifiers")
+add_test(NAME apple_image_cache_test COMMAND nve_apple_image_cache_test)
+
 nve_host_sanitize(
   nve_macos_shell_lib
   nve_clipboard_apple
@@ -172,4 +178,5 @@ nve_host_sanitize(
   nve_test_dylib_direct_ffi
   nve_macos_os_modules_test
   nve_macos_desktop_menu_test
+  nve_apple_image_cache_test
 )

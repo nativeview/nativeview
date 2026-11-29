@@ -84,26 +84,28 @@ pub struct RendererCacheStats {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct SkiaImageKey {
+pub(super) struct SkiaImageKey {
     slot: ImageSlot,
     context_tag: u32,
 }
 
-struct CachedSkiaImage {
+pub(super) struct CachedSkiaImage {
     decoded_id: u64,
     width: u32,
     height: u32,
+    natural_width: u32,
+    natural_height: u32,
     image: Image,
     gpu_backed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-struct SkiaPluginKey {
+pub(super) struct SkiaPluginKey {
     node_id_raw: u32,
     context_tag: u32,
 }
 
-struct CachedPluginImage {
+pub(super) struct CachedPluginImage {
     plugin_epoch: u64,
     registry_generation: u64,
     pw: u32,
@@ -118,10 +120,10 @@ struct CachedPluginImage {
 /// `!Send` `SkiaCanvasRenderer` so warm frames incur zero locking and zero heap churn.
 pub(crate) struct SkiaRendererCaches {
     pub(crate) base_typefaces: SlabLru<cosmic_text::fontdb::ID, BaseTypefaceEntry, FastBuildHasher>,
-    text_blobs: SlabLru<TextBlobKey, CachedTextBlob, IdentityU64BuildHasher>,
+    pub(super) text_blobs: SlabLru<TextBlobKey, CachedTextBlob, IdentityU64BuildHasher>,
     pub(crate) paragraph_blobs: SlabLru<u64, Arc<CachedParagraphBlobs>, IdentityU64BuildHasher>,
-    images: SlabLru<SkiaImageKey, CachedSkiaImage, FastBuildHasher>,
-    plugins: SlabLru<SkiaPluginKey, CachedPluginImage, FastBuildHasher>,
+    pub(super) images: SlabLru<SkiaImageKey, CachedSkiaImage, FastBuildHasher>,
+    pub(super) plugins: SlabLru<SkiaPluginKey, CachedPluginImage, FastBuildHasher>,
     mask_filters: SlabLru<u32, MaskFilter, FastBuildHasher>,
     shaped_scratch: SkiaShapedRuns,
     pub(crate) para_shaped_scratch: SkiaShapedParagraph,
@@ -235,6 +237,15 @@ impl SkiaRendererCaches {
             self.images.retain(|_, v| !v.gpu_backed);
             self.plugins.retain(|_, v| !v.gpu_backed);
         }
+    }
+
+    pub(crate) fn trim_memory(&mut self, level: super::MemoryPressureLevel) {
+        super::memory_pressure::trim_renderer_caches(self, level);
+    }
+
+    pub(super) fn release_plugin_scratch(&mut self) {
+        self.plugin_buf.shrink_if_capacity_exceeds(0);
+        self.plugin_rgba = Vec::new();
     }
 
     pub(crate) fn clear_all(&mut self) {
@@ -367,7 +378,7 @@ impl SkiaRendererCaches {
         slot: ImageSlot,
         decoded_id: u64,
         context_tag: u32,
-    ) -> Option<(Image, u32, u32)> {
+    ) -> Option<(Image, u32, u32, u32, u32)> {
         let key = SkiaImageKey { slot, context_tag };
         let entry = self.images.get_mut(&key)?;
         if entry.decoded_id != decoded_id {
@@ -375,7 +386,13 @@ impl SkiaRendererCaches {
         }
         self.stats.image_hits = self.stats.image_hits.saturating_add(1);
         self.stats.image_fast_hits = self.stats.image_fast_hits.saturating_add(1);
-        Some((entry.image.clone(), entry.width, entry.height))
+        Some((
+            entry.image.clone(),
+            entry.width,
+            entry.height,
+            entry.natural_width,
+            entry.natural_height,
+        ))
     }
 
     /// Looks up or uploads `decoded` into `SkiaImageCache` keyed by `(ImageSlot, context_tag)`,
@@ -415,8 +432,15 @@ impl SkiaRendererCaches {
             && let Some(dc) = direct_context
             && !dc.abandoned()
         {
+            let mipmapped = if !decoded.is_natural_size()
+                || decoded.width().max(decoded.height()) > 64
+            {
+                gpu::Mipmapped::Yes
+            } else {
+                gpu::Mipmapped::No
+            };
             if let Some(tex) =
-                gpu::images::texture_from_image(dc, &raster, gpu::Mipmapped::No, gpu::Budgeted::Yes)
+                gpu::images::texture_from_image(dc, &raster, mipmapped, gpu::Budgeted::Yes)
             {
                 self.stats.image_uploads = self.stats.image_uploads.saturating_add(1);
                 (tex, true)
@@ -438,6 +462,8 @@ impl SkiaRendererCaches {
                     decoded_id,
                     width: decoded.width(),
                     height: decoded.height(),
+                    natural_width: decoded.natural_width(),
+                    natural_height: decoded.natural_height(),
                     image: final_img.clone(),
                     gpu_backed,
                 },

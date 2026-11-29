@@ -1,5 +1,6 @@
 #import <UIKit/UIKit.h>
 
+#import "NveAppleImageCache.h"
 #import "NveIosOsModules.h"
 #import "RCTNveComponentView.h"
 
@@ -173,6 +174,11 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
   [self.componentView setNeedsLayout];
 }
 
+- (void)didReceiveMemoryWarning {
+  [super didReceiveMemoryWarning];
+  nve::apple::shared_image_cache().trim_memory(nve::apple::MemoryPressureLevel::Critical);
+}
+
 - (void)applyPairURL:(NSURL *)url {
   const NveIosPairConfig parsed = NveParsePairURL(url);
   if (parsed.endpoint.length == 0) {
@@ -333,6 +339,11 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
   [window makeKeyAndVisible];
 }
 
+- (void)sceneDidEnterBackground:(UIScene *)scene {
+  (void)scene;
+  nve::apple::shared_image_cache().trim_memory(nve::apple::MemoryPressureLevel::Background);
+}
+
 - (void)sceneDidDisconnect:(UIScene *)scene {
   @autoreleasepool {
     UIViewController *root = self.window.rootViewController;
@@ -434,6 +445,11 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
       }
     }
   }
+}
+
+- (void)applicationDidReceiveMemoryWarning:(UIApplication *)application {
+  (void)application;
+  nve::apple::shared_image_cache().trim_memory(nve::apple::MemoryPressureLevel::Critical);
 }
 
 - (void)applicationWillTerminate:(UIApplication *)application {
