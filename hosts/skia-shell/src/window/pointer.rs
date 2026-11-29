@@ -7,14 +7,13 @@ use nve_abi::{
     NVE_POINTER_TYPE_MOUSE,
 };
 use nve_backend_skia::{FocusModality, InteractionState};
-use nve_tables::tables::Overlay;
 use winit::keyboard::ModifiersState;
 
 use super::input::press_focus_at;
 pub(super) use super::pointer_helpers::mouse_button_code;
 use super::pointer_helpers::{
     button_mask, find_capture_target, has_ancestor_listener, has_direct_listener, is_node_within,
-    is_subtree_disabled, is_within_anchor, pointer_flags,
+    is_subtree_disabled, pointer_flags,
 };
 use super::session::{now_us, DesktopSession};
 use super::{DesktopApp, DesktopHostError};
@@ -217,11 +216,11 @@ impl<A: DesktopApp> DesktopSession<A> {
                     break;
                 }
                 if ro.light_dismiss {
-                    let on_anchor = store.try_row::<Overlay>(ro.node).is_some_and(|ov| {
-                        let aid = ov.anchor_id();
-                        hit.is_some_and(|h| is_within_anchor(store, h, aid))
-                            || backend.anchor_contains_point(store, aid, x, y)
-                    });
+                    // The runtime-resolved anchor (`ResolvedOverlay::anchor`, ABI v11
+                    // `anchor_node_id`): a press on it never light-dismisses its own overlay.
+                    let on_anchor = ro.anchor != NodeId::NULL
+                        && (hit.is_some_and(|h| is_node_within(store, h, ro.anchor))
+                            || backend.anchor_contains_point(store, ro.anchor, x, y));
                     if !on_anchor {
                         events.push_custom_with_flags(
                             self.surface_id,

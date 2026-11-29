@@ -3,7 +3,7 @@
 
 use nve_abi::{EventFlags, InteractionEvent, NodeId};
 use nve_store::NodeStore;
-use nve_tables::tables::{DebugId, Interaction, PointerCaptureMode};
+use nve_tables::tables::{Interaction, PointerCaptureMode};
 use winit::event::MouseButton;
 use winit::keyboard::ModifiersState;
 
@@ -121,11 +121,3 @@ pub(super) fn is_node_within(store: &NodeStore, start: NodeId, ancestor: NodeId)
     any_ancestor(store, start, |cur| cur == ancestor)
 }
 
-pub(super) fn is_within_anchor(store: &NodeStore, start: NodeId, anchor_id: &str) -> bool {
-    !anchor_id.is_empty()
-        && any_ancestor(store, start, |cur| {
-            store
-                .try_row::<DebugId>(cur)
-                .is_some_and(|d| d.id() == anchor_id)
-        })
-}

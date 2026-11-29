@@ -710,6 +710,20 @@ fn top_layer_modal_backdrop_and_popover_outside_click_emit_close_events() {
     assert!(session.app().popover_open);
 
     // 2. Click on popover's own anchor trigger (20..100, 20..50) -> does NOT light-dismiss on down.
+    //    The exclusion reads the runtime-resolved anchor node (ABI v11 `anchor_node_id`), and its
+    //    geometric fallback matches that node, not `DebugId` strings.
+    let trig = NodeId::new(20, 0);
+    {
+        let store = session.replica.store();
+        let backend = session.backend();
+        let scene = backend.layout_tree().scene();
+        let pop = scene.open_overlays().iter().find(|ro| ro.node == NodeId::new(21, 0));
+        assert_eq!(pop.map(|ro| ro.anchor), Some(trig));
+        assert!(backend.anchor_contains_point(store, trig, 40.0, 30.0));
+        assert!(!backend.anchor_contains_point(store, trig, 350.0, 250.0));
+        assert!(!backend.anchor_contains_point(store, NodeId::NULL, 40.0, 30.0));
+        assert!(!backend.anchor_contains_point(store, NodeId::new(20, 1), 40.0, 30.0)); // stale generation
+    }
     session
         .handle_pointer_down_logical(40.0, 30.0, 0, ModifiersState::empty())
         .expect("popover anchor pointer down");
