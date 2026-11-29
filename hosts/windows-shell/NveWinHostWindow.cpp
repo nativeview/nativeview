@@ -214,6 +214,14 @@ NveWinHostWindow::~NveWinHostWindow() {
   }
   revoke_drop_target();
   destroy_a11y();
+  if (desktop_menu_reg_ != nullptr) {
+    desktop_menu_reg_->unregister();
+    desktop_menu_reg_.reset();
+  }
+  if (desktop_menu_host_ != nullptr) {
+    desktop_menu_host_->unbind_window_hwnd(options_.surface_id);
+    desktop_menu_host_.reset();
+  }
   inputs_.detach();
   discard_render_target();
   if (hwnd_ != nullptr && ::IsWindow(hwnd_)) ::DestroyWindow(hwnd_);
@@ -273,6 +281,13 @@ bool NveWinHostWindow::create(HINSTANCE instance, std::string* error) {
   }
   // Initialize UIA adapter before `show()` (never inside `WM_GETOBJECT`).
   a11y_ = nve_a11y_win_create(hwnd_, ::GetFocus() == hwnd_ ? 1 : 0, &nve_win_a11y_action_cb, this);
+  // Register Direct-FFI Win32 desktop-menu host leaf (`NVE_MOD_DESKTOP_MENU_SERVICE_ID = 0x0017`).
+  if (const NveRuntimeApi* rt_api = nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION)) {
+    desktop_menu_host_ = std::make_unique<nve::desktop_menu::WinDesktopMenuHost>(host_->session().direct_event_sink());
+    desktop_menu_host_->bind_window_hwnd(options_.surface_id, hwnd_);
+    desktop_menu_reg_ = std::make_unique<nve::hybrid::DesktopMenuHostRegistration>(*desktop_menu_host_);
+    (void)desktop_menu_reg_->register_with(rt_api->register_host_ops, rt_api->unregister_host_ops);
+  }
   // Wakes fire on any thread, also inline inside attach / restore_state: always queue them.
   host_->set_wake_poster([this] {
     if (HWND target = wake_hwnd_.load(std::memory_order_acquire); target != nullptr) {
@@ -769,6 +784,17 @@ LRESULT NveWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPA
       break;  // child EDITs and the frame set their own
     case WM_COMMAND:
       if (inputs_.on_command(wparam, lparam)) return 0;
+      if (desktop_menu_host_ != nullptr &&
+          desktop_menu_host_->handle_window_message(options_.surface_id, hwnd, msg, wparam, lparam)) {
+        return 0;
+      }
+      break;
+    case nve::desktop_menu::kWmNveShowContextMenu:
+    case nve::desktop_menu::kWmNveTrayCallback:
+      if (desktop_menu_host_ != nullptr &&
+          desktop_menu_host_->handle_window_message(options_.surface_id, hwnd, msg, wparam, lparam)) {
+        return 0;
+      }
       break;
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORSTATIC:  // read-only / disabled EDITs
@@ -786,6 +812,14 @@ LRESULT NveWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPA
       host_->set_on_scene_sync({});  // no UIA sync during teardown
       revoke_drop_target();          // revoke OLE IDropTarget before destroying HWND
       destroy_a11y();                // detach UIA action callbacks before destroying HWND
+      if (desktop_menu_reg_ != nullptr) {
+        desktop_menu_reg_->unregister();
+        desktop_menu_reg_.reset();
+      }
+      if (desktop_menu_host_ != nullptr) {
+        desktop_menu_host_->unbind_window_hwnd(options_.surface_id);
+        desktop_menu_host_.reset();
+      }
       inputs_.detach();              // destroying EDITs raises EN_KILLFOCUS: ignored once detached
       discard_render_target();
       hwnd_ = nullptr;

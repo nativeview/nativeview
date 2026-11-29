@@ -53,6 +53,8 @@ members = [
     "packages/modules/canvas/skia",
     "packages/modules/clipboard",
     "packages/modules/clipboard/web",
+    "packages/modules/desktop-menu",
+    "packages/modules/desktop-menu/web",
     "packages/modules/motion",
     "packages/modules/motion/web",
     "packages/modules/motion/skia",
@@ -157,6 +159,8 @@ nve-canvas-web = { version = "0.1.0", path = "packages/modules/canvas/web" }
 nve-canvas-skia = { version = "0.1.0", path = "packages/modules/canvas/skia" }
 nve-clipboard = { version = "0.1.0", path = "packages/modules/clipboard" }
 nve-clipboard-web = { version = "0.1.0", path = "packages/modules/clipboard/web" }
+nve-desktop-menu = { version = "0.1.0", path = "packages/modules/desktop-menu" }
+nve-desktop-menu-web = { version = "0.1.0", path = "packages/modules/desktop-menu/web" }
 nve-motion = { version = "0.1.0", path = "packages/modules/motion" }
 nve-motion-web = { version = "0.1.0", path = "packages/modules/motion/web" }
 nve-motion-skia = { version = "0.1.0", path = "packages/modules/motion/skia" }

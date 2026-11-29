@@ -1,0 +1,49 @@
+// Qt 6 Widgets (`QMenuBar` + non-blocking `QMenu::popup` + `QSystemTrayIcon`) Direct-FFI host leaf
+// for `hosts/qt-shell` (Qt-keyword safe: zero `emit`/`signals`/`slots` identifiers).
+#pragma once
+
+#include <cstdint>
+#include <memory>
+
+#include <QAction>
+#include <QMenuBar>
+#include <QWidget>
+
+#include <nve/desktop_menu/DesktopMenuHybridSpec.generated.hpp>
+
+namespace nve::desktop_menu {
+
+class QtDesktopMenuHost final : public nve::hybrid::HybridDesktopMenuHost {
+ public:
+  explicit QtDesktopMenuHost(NveDirectEventSink event_sink = {nullptr, nullptr});
+  ~QtDesktopMenuHost() override;
+
+  QtDesktopMenuHost(const QtDesktopMenuHost&) = delete;
+  QtDesktopMenuHost& operator=(const QtDesktopMenuHost&) = delete;
+
+  void set_event_sink(NveDirectEventSink sink) noexcept;
+  void set_target_surface(NveSurfaceToken token) noexcept;
+  void attach_window(uint64_t window_id, QWidget* window, QMenuBar* menu_bar = nullptr);
+  void detach_window(uint64_t window_id);
+
+  // `HybridDesktopMenuHost` overrides.
+  nve::hybrid::DesktopMenuCapabilities capabilities(NveSurfaceToken surface) override;
+  void setAppMenu(NveSurfaceToken surface, const std::vector<nve::hybrid::MenuItemSpec>& items) override;
+  void setWindowMenu(NveSurfaceToken surface, uint64_t windowId,
+                     const std::vector<nve::hybrid::MenuItemSpec>& items) override;
+  void updateItem(NveSurfaceToken surface, const nve::hybrid::MenuItemPatch& patch) override;
+  void showContextMenu(NveSurfaceToken surface, const nve::hybrid::ContextMenuRequest& req) override;
+  void setTrayIcon(NveSurfaceToken surface, const nve::hybrid::TrayIconSpec& spec) override;
+  void removeTrayIcon(NveSurfaceToken surface, uint32_t trayId) override;
+
+  // Inspection / native Qt CTest helpers.
+  [[nodiscard]] QMenuBar* app_menu_bar() const noexcept;
+  [[nodiscard]] QMenuBar* window_menu_bar(uint64_t window_id) const noexcept;
+  [[nodiscard]] QAction* action_for_item(uint32_t item_id) const noexcept;
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace nve::desktop_menu

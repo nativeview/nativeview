@@ -18,6 +18,8 @@ use nve_abi::{
 };
 use nve_clipboard::{box_clipboard_host_ops, NveModClipboardHostOps};
 use nve_clipboard_web::WebClipboard;
+use nve_desktop_menu::{box_desktop_menu_backend_host_ops, NveModDesktopMenuHostOps};
+use nve_desktop_menu_web::WebDesktopMenu;
 use nve_haptics::{box_haptics_backend_host_ops, NveModHapticsHostOps};
 use nve_haptics_web::WebHaptics;
 use nve_linking::{box_linking_backend_host_ops, NveModLinkingHostOps};
@@ -102,6 +104,7 @@ struct WebDirectOps {
     system_env: OwnedHostOps<NveModSystemEnvHostOps>,
     linking: OwnedHostOps<NveModLinkingHostOps>,
     haptics: OwnedHostOps<NveModHapticsHostOps>,
+    desktop_menu: OwnedHostOps<NveModDesktopMenuHostOps>,
 }
 
 impl WebDirectOps {
@@ -110,12 +113,14 @@ impl WebDirectOps {
         system_env: Arc<WebSystemEnv>,
         linking: Arc<WebLinking>,
         haptics: Arc<WebHaptics>,
+        desktop_menu: Arc<WebDesktopMenu>,
     ) -> Self {
         Self {
             clipboard: box_clipboard_host_ops(clipboard),
             system_env: box_system_env_backend_host_ops(system_env),
             linking: box_linking_backend_host_ops(linking),
             haptics: box_haptics_backend_host_ops(haptics),
+            desktop_menu: box_desktop_menu_backend_host_ops(desktop_menu),
         }
     }
 
@@ -141,6 +146,10 @@ impl WebDirectOps {
             && self.haptics.schema_hash() == schema_hash
         {
             self.haptics.as_ptr().cast::<c_void>()
+        } else if self.desktop_menu.interface_id() == interface_id
+            && self.desktop_menu.schema_hash() == schema_hash
+        {
+            self.desktop_menu.as_ptr().cast::<c_void>()
         } else {
             return get_direct_host_ops(
                 core::ptr::null_mut(),
@@ -181,13 +190,14 @@ impl WebDirectState {
         system_env: Arc<WebSystemEnv>,
         linking: Arc<WebLinking>,
         haptics: Arc<WebHaptics>,
+        desktop_menu: Arc<WebDesktopMenu>,
     ) -> Arc<Self> {
         let target_id = next_target_id();
         let state = Arc::new(Self {
             target_id,
             surface: SurfaceToken::new(SurfaceId::ROOT, 1),
             active: AtomicBool::new(true),
-            ops: WebDirectOps::new(clipboard, system_env, linking, haptics),
+            ops: WebDirectOps::new(clipboard, system_env, linking, haptics, desktop_menu),
             queues: Mutex::new(WebDirectQueues {
                 completions: VecDeque::with_capacity(16),
                 events: VecDeque::with_capacity(16),

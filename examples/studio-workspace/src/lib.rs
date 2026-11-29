@@ -11,6 +11,7 @@
 pub mod assets;
 pub mod collab;
 pub mod live_room;
+pub mod menu;
 mod module;
 pub mod persist;
 mod props;

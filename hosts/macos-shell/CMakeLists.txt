@@ -33,6 +33,9 @@ endif()
 if(NOT TARGET nve::camera_apple)
   add_subdirectory("${NVE_MODULES_DIR}/camera/apple" "${CMAKE_CURRENT_BINARY_DIR}/modules/camera_apple")
 endif()
+if(NOT TARGET nve::desktop_menu_apple)
+  add_subdirectory("${NVE_MODULES_DIR}/desktop-menu/cxx" "${CMAKE_CURRENT_BINARY_DIR}/modules/desktop_menu_cxx")
+endif()
 
 add_library(nve_macos_shell_lib STATIC
   "${NVE_APPLE_COMMON_DIR}/NveAppleImageCache.mm"
@@ -63,7 +66,7 @@ target_link_options(nve_macos_shell_lib INTERFACE -ObjC)
 
 add_executable(nve_macos_shell main.mm NveMacOsModules.mm)
 target_compile_options(nve_macos_shell PRIVATE -fobjc-arc -Wall -Wextra -Werror)
-target_link_libraries(nve_macos_shell PRIVATE nve_macos_shell_lib ${NVE_APPLE_OS_MODULE_TARGETS})
+target_link_libraries(nve_macos_shell PRIVATE nve_macos_shell_lib ${NVE_APPLE_OS_MODULE_TARGETS} nve::desktop_menu_apple)
 if(NVE_ENABLE_NATIVE_VIEWS)
   target_compile_definitions(nve_macos_shell PRIVATE NVE_ENABLE_NATIVE_VIEWS=1)
   target_link_libraries(nve_macos_shell PRIVATE nve::blur_apple nve::video_apple nve::webview_apple)
@@ -145,6 +148,11 @@ target_link_libraries(nve_macos_os_modules_test PRIVATE nve_macos_shell_lib ${NV
 add_dependencies(nve_macos_os_modules_test nve_test_dylib_direct_ffi)
 add_test(NAME macos_os_modules_test COMMAND nve_macos_os_modules_test)
 
+add_executable(nve_macos_desktop_menu_test tests/macos_desktop_menu_test.mm)
+target_compile_options(nve_macos_desktop_menu_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+target_link_libraries(nve_macos_desktop_menu_test PRIVATE nve_macos_shell_lib nve::desktop_menu_apple)
+add_test(NAME macos_desktop_menu_test COMMAND nve_macos_desktop_menu_test)
+
 nve_host_sanitize(
   nve_macos_shell_lib
   nve_clipboard_apple
@@ -157,6 +165,7 @@ nve_host_sanitize(
   nve_video_apple
   nve_webview_apple
   nve_camera_apple
+  nve_desktop_menu_apple
   nve_macos_shell
   nve_macos_shell_test
   nve_macos_parity_test
@@ -165,4 +174,5 @@ nve_host_sanitize(
   nve_apple_mobile_hints_insets_test
   nve_test_dylib_direct_ffi
   nve_macos_os_modules_test
+  nve_macos_desktop_menu_test
 )

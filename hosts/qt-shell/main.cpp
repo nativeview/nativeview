@@ -11,6 +11,7 @@
 #include <QQuickView>
 #endif
 
+#include "NveDesktopMenuQt.hpp"
 #include <nve/host/demo_counter_app.hpp>
 #include <nve/host/launch_options.hpp>
 
@@ -160,11 +161,19 @@ int run_widgets(QApplication& qapp, LaunchOptions& o, nve::qt::NveQtDirectModule
       nve::qt::QtHostConfig{.width = static_cast<float>(o.width), .height = static_cast<float>(o.height)});
   direct_modules.set_parent_widget(&window);
   window.setWindowTitle(base);
+  nve::desktop_menu::QtDesktopMenuHost menu_host(window.host().session().direct_event_sink());
+  menu_host.attach_window(1u, &window);
+  nve::hybrid::DesktopMenuHostRegistration menu_reg(menu_host);
+  if (const NveRuntimeApi* rt_api = nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION)) {
+    (void)menu_reg.register_with(rt_api->register_host_ops, rt_api->unregister_host_ops);
+  }
   start_app(window.host(), o, [&](const std::string& suffix) {
     window.setWindowTitle(base + QStringLiteral(" (") + QString::fromStdString(suffix) + QStringLiteral(")"));
   });
   window.show();
   const int status = run(qapp, window.host(), window, o);
+  menu_reg.unregister();
+  menu_host.detach_window(1u);
   direct_modules.set_parent_widget(nullptr);
   return status;
 }

@@ -1,0 +1,52 @@
+// macOS AppKit `NSMenu` / non-blocking context menu / `NSStatusItem` Direct-FFI host leaf
+// implementing `nve::hybrid::HybridDesktopMenuHost` (shared by `macos-shell` and macOS `qt-shell`).
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <string>
+
+#include <nve/desktop_menu/DesktopMenuHybridSpec.generated.hpp>
+
+namespace nve::desktop_menu {
+
+class AppleDesktopMenuHost final : public nve::hybrid::HybridDesktopMenuHost {
+ public:
+  explicit AppleDesktopMenuHost(NveDirectEventSink event_sink = {nullptr, nullptr},
+                                bool apply_to_nsapp = true);
+  ~AppleDesktopMenuHost() override;
+
+  AppleDesktopMenuHost(const AppleDesktopMenuHost&) = delete;
+  AppleDesktopMenuHost& operator=(const AppleDesktopMenuHost&) = delete;
+
+  void set_event_sink(NveDirectEventSink sink) noexcept;
+  void set_target_surface(NveSurfaceToken token) noexcept;
+
+  // `HybridDesktopMenuHost` overrides.
+  nve::hybrid::DesktopMenuCapabilities capabilities(NveSurfaceToken surface) override;
+  void setAppMenu(NveSurfaceToken surface, const std::vector<nve::hybrid::MenuItemSpec>& items) override;
+  void setWindowMenu(NveSurfaceToken surface, uint64_t windowId,
+                     const std::vector<nve::hybrid::MenuItemSpec>& items) override;
+  void updateItem(NveSurfaceToken surface, const nve::hybrid::MenuItemPatch& patch) override;
+  void showContextMenu(NveSurfaceToken surface, const nve::hybrid::ContextMenuRequest& req) override;
+  void setTrayIcon(NveSurfaceToken surface, const nve::hybrid::TrayIconSpec& spec) override;
+  void removeTrayIcon(NveSurfaceToken surface, uint32_t trayId) override;
+
+  // Inspection / native test helpers (exercising real AppKit `NSMenu` & `NSStatusItem` handles).
+  [[nodiscard]] void* app_menu_handle() const noexcept;
+  [[nodiscard]] void* item_handle(uint32_t item_id) const noexcept;
+  [[nodiscard]] void* tray_item_handle(uint32_t tray_id) const noexcept;
+  [[nodiscard]] std::string item_title(uint32_t item_id) const;
+  [[nodiscard]] bool item_enabled(uint32_t item_id) const;
+  [[nodiscard]] bool item_checked(uint32_t item_id) const;
+  /// Triggers the real AppKit `NSMenuItem` target-action selector for `item_id` (for native CTest).
+  [[nodiscard]] bool perform_item_action(uint32_t item_id);
+  /// Triggers the real `NSStatusBarButton` action for `tray_id` (for native CTest).
+  [[nodiscard]] bool perform_tray_click(uint32_t tray_id, nve::hybrid::TrayTrigger trigger, float x, float y);
+
+ private:
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace nve::desktop_menu

@@ -697,3 +697,15 @@ fn direct_ffi_specs_registered_in_codegen() {
         &direct_ffi_guard::check_direct_ffi_specs_registered_in_codegen(idx),
     );
 }
+
+/// Enforces [INV:desktop-zero-gtk3-muda-tray-icon]: zero direct or transitive dependency on
+/// `gtk`, `gtk-sys`, `gdk`, `muda`, `tray-icon`, `libappindicator`, or `libappindicator-sys`
+/// across all workspace crates & hosts.
+#[test]
+fn desktop_zero_gtk3_muda_tray_icon() {
+    let idx = repo_index();
+    assert_no_violations(
+        "Zero direct or transitive GTK3 / muda / tray-icon / libappindicator dependencies workspace-wide",
+        &dag::check_desktop_zero_gtk3_muda_tray_icon(&idx.graph),
+    );
+}

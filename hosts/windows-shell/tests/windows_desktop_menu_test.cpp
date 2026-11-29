@@ -1,0 +1,225 @@
+// Portable + Win32 Direct-FFI desktop-menu suite for `hosts/windows-shell` against real
+// `libnve_runtime` (`NveWinHost` + `WinDesktopMenuHost` + `DesktopMenuHostRegistration`).
+#include "windows_test_helpers.hpp"
+
+#include "NveDesktopMenuWin.hpp"
+
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <vector>
+
+namespace {
+
+using namespace nve::hybrid;
+using namespace nve::win;
+using namespace nve::win::test;
+using nve::desktop_menu::WinDesktopMenuHost;
+
+struct CapturedEvent {
+  uint32_t service_id = 0u;
+  uint32_t event_id = 0u;
+  std::vector<uint8_t> payload;
+};
+
+struct DirectWinMenuApp {
+  NveDirectHostEnv env{};
+  const NveModDesktopMenuHostOps* ops = nullptr;
+  nve::host::Nve2Writer writer;
+  std::vector<uint8_t> frame;
+  std::vector<CapturedEvent> events;
+
+  static DirectWinMenuApp* current;
+
+  static NveAppHandle create(NveSurfaceId) {
+    auto* app = new DirectWinMenuApp();
+    app->writer.create(1u);
+    const auto span = app->writer.finish(1u);
+    app->frame.assign(span.begin(), span.end());
+    current = app;
+    return reinterpret_cast<NveAppHandle>(app);
+  }
+  static void destroy(NveAppHandle h) {
+    auto* app = reinterpret_cast<DirectWinMenuApp*>(h);
+    if (current == app) current = nullptr;
+    delete app;
+  }
+  static NveBufferSlice render(NveAppHandle h, NveFrameId) {
+    auto* app = reinterpret_cast<DirectWinMenuApp*>(h);
+    return NveBufferSlice{app->frame.data(), app->frame.size()};
+  }
+  static uint32_t dispatch_events(NveAppHandle, NveEventBatch) { return 0u; }
+  static void bind_direct_host(NveAppHandle h, const NveDirectHostEnv* env) {
+    auto* app = reinterpret_cast<DirectWinMenuApp*>(h);
+    if (env == nullptr) {
+      app->ops = nullptr;
+      return;
+    }
+    app->env = *env;
+    app->ops = env->get_host_ops != nullptr
+                   ? static_cast<const NveModDesktopMenuHostOps*>(env->get_host_ops(
+                         env->env_ctx, NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+                         NVE_MOD_DESKTOP_MENU_SCHEMA_HASH, sizeof(NveModDesktopMenuHostOps)))
+                   : nullptr;
+  }
+  static uint32_t dispatch_direct_completion(NveAppHandle, uint64_t, int32_t, const uint8_t*, size_t) {
+    return 0u;
+  }
+  static uint32_t dispatch_direct_event(NveAppHandle h, NveHostServiceId sid, uint32_t eid, uint32_t,
+                                        const uint8_t* ptr, size_t len) {
+    auto* app = reinterpret_cast<DirectWinMenuApp*>(h);
+    CapturedEvent ev{};
+    ev.service_id = sid;
+    ev.event_id = eid;
+    if (ptr != nullptr && len > 0u) ev.payload.assign(ptr, ptr + len);
+    app->events.push_back(std::move(ev));
+    return 1u;
+  }
+  static const void* get_interface(NveInterfaceId id) {
+    static const NveSurfaceApi kSurface{&create, &destroy, &render, &dispatch_events};
+    static const NveDirectHostApi kDirect{&bind_direct_host, &dispatch_direct_completion, &dispatch_direct_event};
+    if (id == NVE_IFACE_SURFACE) return &kSurface;
+    if (id == NVE_IFACE_DIRECT_HOST) return &kDirect;
+    return nullptr;
+  }
+};
+
+DirectWinMenuApp* DirectWinMenuApp::current = nullptr;
+
+std::vector<uint8_t> enc_items(const std::vector<MenuItemSpec>& items) {
+  nve::host::WireWriter w;
+  w.put_u32(static_cast<uint32_t>(items.size()));
+  for (const auto& i : items) i.encode_wire(w);
+  NVE_CHECK(w.ok());
+  return std::vector<uint8_t>(w.bytes().begin(), w.bytes().end());
+}
+
+std::vector<uint8_t> enc_patch(const MenuItemPatch& p) {
+  nve::host::WireWriter w;
+  p.encode_wire(w);
+  NVE_CHECK(w.ok());
+  return std::vector<uint8_t>(w.bytes().begin(), w.bytes().end());
+}
+
+std::vector<uint8_t> enc_ctx(const ContextMenuRequest& req) {
+  nve::host::WireWriter w;
+  req.encode_wire(w);
+  NVE_CHECK(w.ok());
+  return std::vector<uint8_t>(w.bytes().begin(), w.bytes().end());
+}
+
+std::vector<uint8_t> enc_tray(const TrayIconSpec& spec) {
+  nve::host::WireWriter w;
+  spec.encode_wire(w);
+  NVE_CHECK(w.ok());
+  return std::vector<uint8_t>(w.bytes().begin(), w.bytes().end());
+}
+
+}  // namespace
+
+void nve_test_win_desktop_menu() {
+  const NveRuntimeApi* api = nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION);
+  NVE_CHECK(api != nullptr);
+
+  auto host_owner = make_host(WinHostConfig{.surface_id = 31u, .width = 640.0f, .height = 480.0f});
+  NveWinHost& win_host = *host_owner;
+
+  WinDesktopMenuHost menu_host(win_host.session().direct_event_sink());
+  DesktopMenuHostRegistration reg(menu_host);
+  NVE_CHECK(reg.register_with(api->register_host_ops, api->unregister_host_ops) == NVE_MOD_OK);
+
+  NVE_CHECK(win_host.attach_interface(&DirectWinMenuApp::get_interface));
+  DirectWinMenuApp* app = DirectWinMenuApp::current;
+  NVE_CHECK(app != nullptr && app->ops != nullptr);
+  const NveModDesktopMenuHostOps* ops = app->ops;
+  const NveSurfaceToken surface = app->env.surface;
+  menu_host.set_target_surface(surface);
+
+  // 1. Capabilities: Win32 exposes per-window menu bar, context menu, and system tray (no global app bar).
+  NveHybridDesktopMenuCapabilities caps{};
+  NVE_CHECK(ops->capabilities(ops->host_ctx, surface, &caps) == NVE_MOD_OK);
+  NVE_CHECK(!caps.has_app_menu_bar);
+  NVE_CHECK(caps.has_window_menu_bar);
+  NVE_CHECK(caps.has_native_context_menu);
+  NVE_CHECK(caps.has_system_tray);
+
+  // 2. setAppMenu honestly returns Unsupported; setWindowMenu builds model + Win32 ACCEL table.
+  std::vector<MenuItemSpec> items{
+      MenuItemSpec{1u, 0u, MenuItemKind::Submenu, PredefinedMenuRole::None, "File", "", true, false, 0u},
+      MenuItemSpec{10u, 1u, MenuItemKind::Action, PredefinedMenuRole::None, "Save", "CmdOrCtrl+S", true, false, 0u},
+      MenuItemSpec{11u, 1u, MenuItemKind::Checkbox, PredefinedMenuRole::None, "Auto Save", "CmdOrCtrl+Shift+A", true, false, 0u},
+      MenuItemSpec{12u, 1u, MenuItemKind::Radio, PredefinedMenuRole::None, "Grid", "", true, true, 2u},
+      MenuItemSpec{13u, 1u, MenuItemKind::Radio, PredefinedMenuRole::None, "List", "", true, false, 2u},
+  };
+  const auto items_wire = enc_items(items);
+  NVE_CHECK(ops->set_app_menu(ops->host_ctx, surface, items_wire.data(), items_wire.size()) == NVE_MOD_UNSUPPORTED);
+  NVE_CHECK(ops->set_window_menu(ops->host_ctx, surface, 31u, items_wire.data(), items_wire.size()) == NVE_MOD_OK);
+
+  const auto accels = menu_host.accelerator_entries(31u);
+  NVE_CHECK(accels.size() == 2u);
+  NVE_CHECK(accels[0].cmd_id == 10u && accels[0].vk_code == static_cast<uint16_t>('S'));
+  NVE_CHECK((accels[0].virt_flags & 0x09u) == 0x09u);  // FVIRTKEY | FCONTROL (CmdOrCtrl -> Ctrl on Win32)
+
+  // 3. O(1) updateItem mutates retained item in place; missing item -> NotFound.
+  MenuItemPatch patch{};
+  patch.itemId = 10u;
+  patch.label = "Save All";
+  const auto patch_wire = enc_patch(patch);
+  NVE_CHECK(ops->update_item(ops->host_ctx, surface, patch_wire.data(), patch_wire.size()) == NVE_MOD_OK);
+  const auto found = menu_host.find_item(10u);
+  NVE_CHECK(found.has_value() && found->label == "Save All");
+
+  // 4. Command dispatch toggles checkbox, enforces radio mutual exclusion, and pushes menu_action via DirectEventHub.
+  NVE_CHECK(menu_host.dispatch_command(31u, 10u));
+  NVE_CHECK(menu_host.dispatch_command(31u, 11u));
+  NVE_CHECK(menu_host.dispatch_command(31u, 13u));
+  NVE_CHECK(menu_host.find_item(11u)->checked);
+  NVE_CHECK(!menu_host.find_item(12u)->checked);
+  NVE_CHECK(menu_host.find_item(13u)->checked);
+  (void)win_host.pump();
+  NVE_CHECK(app->events.size() == 3u);
+  NVE_CHECK(app->events[0].service_id == NVE_MOD_DESKTOP_MENU_SERVICE_ID);
+  NVE_CHECK(app->events[0].event_id == NVE_MOD_DESKTOP_MENU_EVENT_MENU_ACTION);
+
+  // 5. Non-blocking context menu queues and closes cleanly with context_menu_closed.
+  ContextMenuRequest ctx{};
+  ctx.requestId = 77u;
+  ctx.windowId = 31u;
+  ctx.x = 120.0f;
+  ctx.y = 80.0f;
+  ctx.items = {MenuItemSpec{50u, 0u, MenuItemKind::Action, PredefinedMenuRole::None, "Inspect", "", true, false, 0u}};
+  const auto ctx_wire = enc_ctx(ctx);
+  NVE_CHECK(ops->show_context_menu(ops->host_ctx, surface, ctx_wire.data(), ctx_wire.size()) == NVE_MOD_OK);
+  const auto queued = menu_host.pop_pending_context_menu();
+  NVE_CHECK(queued.has_value() && queued->requestId == 77u);
+  menu_host.notify_context_menu_closed(77u);
+  (void)win_host.pump();
+  NVE_CHECK(app->events.size() == 4u && app->events[3].event_id == NVE_MOD_DESKTOP_MENU_EVENT_CONTEXT_MENU_CLOSED);
+
+  // 6. Tray icon lifecycle + tray_activated event.
+  TrayIconSpec tray{};
+  tray.trayId = 5u;
+  tray.tooltip = "NVE Win32 Tray";
+  tray.iconWidth = 16u;
+  tray.iconHeight = 16u;
+  tray.iconRgba.assign(16u * 16u * 4u, 0xCCu);
+  const auto tray_wire = enc_tray(tray);
+  NVE_CHECK(ops->set_tray_icon(ops->host_ctx, surface, tray_wire.data(), tray_wire.size()) == NVE_MOD_OK);
+  NVE_CHECK(menu_host.tray_count() == 1u);
+  NVE_CHECK(menu_host.dispatch_tray_event(5u, TrayTrigger::DoubleClick, 40.0f, 12.0f));
+  (void)win_host.pump();
+  NVE_CHECK(app->events.size() == 5u && app->events[4].event_id == NVE_MOD_DESKTOP_MENU_EVENT_TRAY_ACTIVATED);
+  NVE_CHECK(ops->remove_tray_icon(ops->host_ctx, surface, 5u) == NVE_MOD_OK);
+  NVE_CHECK(ops->remove_tray_icon(ops->host_ctx, surface, 5u) == NVE_MOD_NOT_FOUND);
+
+  // 7. Adversarial inputs fail closed.
+  const auto bad_zero = enc_items({MenuItemSpec{0u, 0u, MenuItemKind::Action, PredefinedMenuRole::None, "Bad", "", true, false, 0u}});
+  NVE_CHECK(ops->set_window_menu(ops->host_ctx, surface, 31u, bad_zero.data(), bad_zero.size()) == NVE_MOD_INVALID_ARG);
+  ContextMenuRequest nan_ctx = ctx;
+  nan_ctx.x = std::numeric_limits<float>::quiet_NaN();
+  const auto nan_wire = enc_ctx(nan_ctx);
+  NVE_CHECK(ops->show_context_menu(ops->host_ctx, surface, nan_wire.data(), nan_wire.size()) == NVE_MOD_INVALID_ARG);
+
+  NVE_CHECK(win_host.session().runtime().attach_app_interface(nullptr) == NVE_RUNTIME_OK);
+  reg.unregister();
+}

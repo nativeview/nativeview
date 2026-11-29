@@ -12,6 +12,8 @@ use nve_abi::{
 };
 use nve_clipboard::ClipboardBackend;
 use nve_clipboard_web::WebClipboard;
+use nve_desktop_menu::DesktopMenuBackend;
+use nve_desktop_menu_web::WebDesktopMenu;
 use nve_haptics::HapticsBackend;
 use nve_haptics_web::WebHaptics;
 use nve_host_services::{
@@ -55,17 +57,20 @@ impl WebHostServices {
         let registry = HostServiceRegistry::new();
         let linking = Arc::new(WebLinking::new());
         let haptics = Arc::new(WebHaptics::new());
+        let desktop_menu = Arc::new(WebDesktopMenu::new());
         let direct = WebDirectState::new(
             Arc::clone(&clipboard),
             Arc::clone(&system_env),
             Arc::clone(&linking),
             Arc::clone(&haptics),
+            Arc::clone(&desktop_menu),
         );
         let slots = ServiceSlots::builder()
             .set::<dyn ClipboardBackend>(Arc::clone(&clipboard) as Arc<dyn ClipboardBackend>)
             .set::<dyn SystemEnvBackend>(Arc::clone(&system_env) as Arc<dyn SystemEnvBackend>)
             .set::<dyn LinkingBackend>(linking as Arc<dyn LinkingBackend>)
             .set::<dyn HapticsBackend>(haptics as Arc<dyn HapticsBackend>)
+            .set::<dyn DesktopMenuBackend>(desktop_menu as Arc<dyn DesktopMenuBackend>)
             .build();
         Arc::new(Self {
             registry,

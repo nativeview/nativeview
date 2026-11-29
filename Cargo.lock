@@ -3156,6 +3156,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "nve-desktop-menu"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-abi",
+ "nve-codegen",
+ "nve-host-services",
+]
+
+[[package]]
+name = "nve-desktop-menu-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-abi",
+ "nve-desktop-menu",
+ "nve-host-services",
+]
+
+[[package]]
 name = "nve-dioxus"
 version = "0.1.0"
 dependencies = [
@@ -3339,6 +3359,7 @@ dependencies = [
  "nve-canvas",
  "nve-canvas-skia",
  "nve-canvas-web",
+ "nve-desktop-menu",
  "nve-dioxus",
  "nve-engine",
  "nve-host-services",
@@ -3704,6 +3725,7 @@ dependencies = [
  "nve-canvas",
  "nve-canvas-skia",
  "nve-clipboard",
+ "nve-desktop-menu",
  "nve-dioxus",
  "nve-engine",
  "nve-example-kitchen-sink",
@@ -3818,6 +3840,7 @@ dependencies = [
  "nve-canvas-skia",
  "nve-canvas-web",
  "nve-clipboard",
+ "nve-desktop-menu",
  "nve-dioxus",
  "nve-engine",
  "nve-host-services",
@@ -4112,6 +4135,8 @@ dependencies = [
  "nve-canvas-web",
  "nve-clipboard",
  "nve-clipboard-web",
+ "nve-desktop-menu",
+ "nve-desktop-menu-web",
  "nve-dioxus",
  "nve-engine",
  "nve-example-issues-api",

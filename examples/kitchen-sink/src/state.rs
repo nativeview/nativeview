@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
+use nve_desktop_menu::DesktopMenuCapabilities;
 use nve_motion::SpringSpec;
 use nve_i18n::{CalendarDate, Currency, LocaleId};
 use nve_ui::{AppBrand, Appearance, DateRange, Theme, ThemeConfig, UiDensity};
@@ -85,7 +86,7 @@ impl GallerySection {
             Self::Overview => "overview primitives counter button iconbutton badge card separator row col stack hover active focus cursor",
             Self::Forms => "inputs forms input autofill inputmode otp checkbox switch formstate validation password undoredostack history notes",
             Self::Selection => "selection dates combobox multi tags datepicker daterangepicker calendar locale i18n icu plural currency number rtl",
-            Self::Overlays => "overlays feedback dialog modal popover placement positioning dropdown menu tooltip toast bottomsheet detent peek half full",
+            Self::Overlays => "overlays feedback dialog modal popover placement positioning dropdown menu tooltip toast bottomsheet detent peek half full desktop tray context",
             Self::Layout => "layout virtualization splitpane tabs tablist tabtrigger tabpanel virtuallist fenwick 1000 rows keyboardavoidingview drag drop draggable dropzone files",
             Self::Motion => "motion graphics resilience spring snappy gentle bouncy stiff transition reduced canvas draw1 sparkline bar chart errorboundary fallback retry",
         }
@@ -97,7 +98,7 @@ impl GallerySection {
             Self::Overview => "8",
             Self::Forms => "5",
             Self::Selection => "4",
-            Self::Overlays => "7",
+            Self::Overlays => "8",
             Self::Layout => "4",
             Self::Motion => "4",
         }
@@ -289,6 +290,14 @@ pub struct KitchenSinkState {
     pub spring_preset: SpringPreset,
     pub motion_toggled: bool,
     pub active_tab: String,
+    /// Detected native desktop-menu / tray capabilities (runtime host state, not persisted).
+    pub desktop_menu_caps: DesktopMenuCapabilities,
+    /// Whether the Kitchen Sink demo OS menu bar is currently installed (runtime host state).
+    pub desktop_menu_installed: bool,
+    /// Whether the Kitchen Sink demo OS tray icon is currently active (runtime host state).
+    pub desktop_tray_active: bool,
+    /// Human-readable summary of the last received `DesktopMenuEvent` (runtime host state).
+    pub desktop_menu_last_event: String,
 }
 
 impl Default for KitchenSinkState {
@@ -318,6 +327,10 @@ impl Default for KitchenSinkState {
             spring_preset: SpringPreset::Snappy,
             motion_toggled: false,
             active_tab: "architecture".to_owned(),
+            desktop_menu_caps: DesktopMenuCapabilities::default(),
+            desktop_menu_installed: false,
+            desktop_tray_active: false,
+            desktop_menu_last_event: "None".to_owned(),
         }
     }
 }
@@ -339,9 +352,12 @@ pub type SharedKitchenSinkStore = Arc<Mutex<KitchenSinkState>>;
 
 pub type SharedHostServices = Arc<nve_host_services::FfiHostServices>;
 
+pub type SharedDirectEnv = Arc<Mutex<Option<nve_abi::NveDirectHostEnv>>>;
+
 thread_local! {
     static PENDING_STORE: RefCell<Option<SharedKitchenSinkStore>> = const { RefCell::new(None) };
     static PENDING_HOST_SERVICES: RefCell<Option<SharedHostServices>> = const { RefCell::new(None) };
+    static PENDING_DIRECT_ENV: RefCell<Option<SharedDirectEnv>> = const { RefCell::new(None) };
 }
 
 pub(crate) fn set_pending_store(store: Option<SharedKitchenSinkStore>) {
@@ -362,6 +378,16 @@ pub(crate) fn take_or_default_host_services() -> SharedHostServices {
     PENDING_HOST_SERVICES
         .with(|slot| slot.borrow_mut().take())
         .unwrap_or_else(|| Arc::new(nve_host_services::FfiHostServices::new()))
+}
+
+pub(crate) fn set_pending_direct_env(env: Option<SharedDirectEnv>) {
+    PENDING_DIRECT_ENV.with(|slot| *slot.borrow_mut() = env);
+}
+
+pub(crate) fn take_or_default_direct_env() -> SharedDirectEnv {
+    PENDING_DIRECT_ENV
+        .with(|slot| slot.borrow_mut().take())
+        .unwrap_or_else(|| Arc::new(Mutex::new(None)))
 }
 
 fn push_str(out: &mut Vec<u8>, s: &str) {
@@ -560,5 +586,9 @@ pub fn decode_kitchen_sink_state(bytes: &[u8]) -> Option<KitchenSinkState> {
         spring_preset,
         motion_toggled: (flags & (1 << 6)) != 0,
         active_tab,
+        desktop_menu_caps: DesktopMenuCapabilities::default(),
+        desktop_menu_installed: false,
+        desktop_tray_active: false,
+        desktop_menu_last_event: "None".to_owned(),
     })
 }

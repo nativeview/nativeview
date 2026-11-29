@@ -14,6 +14,11 @@ use nve_abi::{
 };
 use nve_clipboard::generated::ClipboardBackend as DirectClipboardOps;
 use nve_clipboard::{ClipboardBackend, DirectClipboardClient, MemoryClipboard};
+use nve_desktop_menu::generated::DesktopMenuBackend as DirectDesktopMenuOps;
+use nve_desktop_menu::{
+    ContextMenuRequest, DesktopMenuBackend, DesktopMenuCapabilities, DesktopMenuEvent,
+    DirectDesktopMenuClient, MenuItemPatch, MenuItemSpec, NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+};
 use nve_host_services::{
     FfiHostServices, HostChannelEvent, HostEvent, HostPushEvent, HostServiceProvider, InvokeResult,
     MemoryHostServices, ServiceError, ServiceSlots, TypedEventBus,
@@ -45,13 +50,14 @@ impl Default for StudioSystemEnv {
     }
 }
 
-/// Summary returned when applying or draining typed [`SystemEnvEvent`] updates.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// Summary returned when applying or draining typed [`SystemEnvEvent`] & [`DesktopMenuEvent`] updates.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct HostEventSyncReport {
     pub processed_events: usize,
     pub non_cancelled_responses: usize,
     pub updated_theme: Option<ThemeSnapshot>,
     pub updated_locale: Option<LocaleSnapshot>,
+    pub desktop_menu_event: Option<DesktopMenuEvent>,
 }
 
 impl HostEventSyncReport {
@@ -273,6 +279,90 @@ impl StudioHostServices {
         Ok(StudioSystemEnv { theme, locale })
     }
 
+    /// Queries native desktop menu / tray capabilities via Direct-FFI or [`ServiceSlots`].
+    /// Returns all-`false` on Web, mobile, or unbound hosts so `nve-ui` renders fallback menus.
+    pub fn desktop_menu_capabilities(&self) -> DesktopMenuCapabilities {
+        if let Some(env) = self.direct_env() {
+            // SAFETY: `env` stays live until the host calls `bind_direct_host(None)`.
+            let client =
+                unsafe { DirectDesktopMenuClient::from_env(env, Arc::clone(&self.local_async)) };
+            if let Some(client) = client
+                && let Ok(caps) = client.capabilities()
+            {
+                return caps;
+            }
+        }
+        self.slots
+            .get::<dyn DesktopMenuBackend>()
+            .and_then(|b| b.capabilities().ok())
+            .unwrap_or_default()
+    }
+
+    /// Installs the Studio menu bar on the active host (`set_app_menu` on macOS, `set_window_menu`
+    /// on Windows/Linux), returning `false` cleanly on Web/mobile hosts with no native menu bar.
+    pub fn install_desktop_menu(&self, window_id: u64, items: Vec<MenuItemSpec>) -> bool {
+        let caps = self.desktop_menu_capabilities();
+        if !caps.has_app_menu_bar && !caps.has_window_menu_bar {
+            return false;
+        }
+        if let Some(env) = self.direct_env() {
+            // SAFETY: `env` stays live until the host calls `bind_direct_host(None)`.
+            let client =
+                unsafe { DirectDesktopMenuClient::from_env(env, Arc::clone(&self.local_async)) };
+            if let Some(client) = client {
+                let res = if caps.has_app_menu_bar {
+                    client.set_app_menu(items)
+                } else {
+                    client.set_window_menu(window_id, items)
+                };
+                return res.is_ok();
+            }
+        }
+        if let Some(backend) = self.slots.get::<dyn DesktopMenuBackend>() {
+            let res = if caps.has_app_menu_bar {
+                backend.set_app_menu(items)
+            } else {
+                backend.set_window_menu(window_id, items)
+            };
+            return res.is_ok();
+        }
+        false
+    }
+
+    /// Applies an O(1) incremental [`MenuItemPatch`] to the installed native desktop menu.
+    pub fn update_desktop_menu_item(&self, patch: MenuItemPatch) -> bool {
+        if let Some(env) = self.direct_env() {
+            // SAFETY: `env` stays live until the host calls `bind_direct_host(None)`.
+            let client =
+                unsafe { DirectDesktopMenuClient::from_env(env, Arc::clone(&self.local_async)) };
+            if let Some(client) = client {
+                return client.update_item(patch).is_ok();
+            }
+        }
+        self.slots
+            .get::<dyn DesktopMenuBackend>()
+            .is_some_and(|b| b.update_item(patch).is_ok())
+    }
+
+    /// Opens a native OS context menu if `capabilities().has_native_context_menu` is `true`,
+    /// returning `false` on Web/mobile so callers fall back to `nve-ui::DropdownMenu`.
+    pub fn show_desktop_context_menu(&self, req: ContextMenuRequest) -> bool {
+        if !self.desktop_menu_capabilities().has_native_context_menu {
+            return false;
+        }
+        if let Some(env) = self.direct_env() {
+            // SAFETY: `env` stays live until the host calls `bind_direct_host(None)`.
+            let client =
+                unsafe { DirectDesktopMenuClient::from_env(env, Arc::clone(&self.local_async)) };
+            if let Some(client) = client {
+                return client.show_context_menu(req).is_ok();
+            }
+        }
+        self.slots
+            .get::<dyn DesktopMenuBackend>()
+            .is_some_and(|b| b.show_context_menu(req).is_ok())
+    }
+
     /// Completes an in-flight Direct-FFI async callback registered in [`Self::local_async`].
     pub fn dispatch_direct_completion(&self, local_req_id: u64, status: i32, payload: &[u8]) -> bool {
         self.local_async.complete(local_req_id, status, payload)
@@ -288,6 +378,13 @@ impl StudioHostServices {
         payload: &[u8],
     ) -> HostEventSyncReport {
         let mut report = HostEventSyncReport::default();
+        if service_id == NVE_MOD_DESKTOP_MENU_SERVICE_ID {
+            if let Some(ev) = DesktopMenuEvent::read_direct(event_id, payload) {
+                report.processed_events = 1;
+                report.desktop_menu_event = Some(ev);
+            }
+            return report;
+        }
         if service_id != NVE_MOD_SYSTEM_ENV_SERVICE_ID {
             let ev = HostPushEvent {
                 service_id: service_id.0,

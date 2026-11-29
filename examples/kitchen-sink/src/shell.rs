@@ -13,9 +13,9 @@ use nve_ui::{
 use crate::i18n_copy::copy;
 use crate::sections;
 use crate::state::{
-    next_theme_mode, take_or_default_host_services, take_or_default_store, DensityPreset,
-    GallerySection, KitchenSinkState, LocalePreset, SharedHostServices, SharedKitchenSinkStore,
-    ThemeMode,
+    next_theme_mode, take_or_default_direct_env, take_or_default_host_services,
+    take_or_default_store, DensityPreset, GallerySection, KitchenSinkState, LocalePreset,
+    SharedDirectEnv, SharedHostServices, SharedKitchenSinkStore, ThemeMode,
 };
 
 /// Shared reactive state handle passed to section components so every mutation updates both
@@ -25,11 +25,15 @@ pub struct AppHandle {
     pub state: Signal<KitchenSinkState>,
     store: Signal<SharedKitchenSinkStore>,
     host: Signal<SharedHostServices>,
+    direct_env: Signal<SharedDirectEnv>,
 }
 
 impl PartialEq for AppHandle {
     fn eq(&self, other: &Self) -> bool {
-        self.state == other.state && self.store == other.store && self.host == other.host
+        self.state == other.state
+            && self.store == other.store
+            && self.host == other.host
+            && self.direct_env == other.direct_env
     }
 }
 
@@ -55,6 +59,10 @@ impl AppHandle {
             .read()
             .invoke_sync(SERVICE_WINDOW, METHOD_WINDOW_SET_INSPECTOR, &[]);
     }
+
+    pub fn direct_env(self) -> Option<nve_abi::NveDirectHostEnv> {
+        self.direct_env.read().lock().ok().and_then(|g| *g)
+    }
 }
 
 /// Root interactive Kitchen Sink gallery component.
@@ -62,6 +70,7 @@ impl AppHandle {
 pub fn KitchenSinkApp() -> Element {
     let shared_store = dioxus_core::use_hook(take_or_default_store);
     let shared_host = dioxus_core::use_hook(take_or_default_host_services);
+    let shared_direct = dioxus_core::use_hook(take_or_default_direct_env);
     let initial_state = shared_store
         .lock()
         .map(|g| g.clone())
@@ -71,10 +80,12 @@ pub fn KitchenSinkApp() -> Element {
     dioxus_core::use_hook(|| dioxus_core::provide_root_context(state));
     let store_sig = use_signal(|| shared_store);
     let host_sig = use_signal(|| shared_host);
+    let direct_sig = use_signal(|| shared_direct);
     let handle = AppHandle {
         state,
         store: store_sig,
         host: host_sig,
+        direct_env: direct_sig,
     };
 
     let snap = state.read().clone();

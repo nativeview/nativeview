@@ -473,6 +473,7 @@ void nve_test_gtk_input_parity();
 void nve_test_gtk_window_manager();
 void nve_test_gtk_reconcile();
 void nve_test_gtk_direct_modules();
+void nve_test_gtk_desktop_menu();
 
 int main() {
   gtk_init();
@@ -486,6 +487,7 @@ int main() {
   nve_test_gtk_window_manager();
   nve_test_gtk_reconcile();
   nve_test_gtk_direct_modules();
+  nve_test_gtk_desktop_menu();
   std::cout << "nve_gtk_shell_test: ok\n";
   return 0;
 }

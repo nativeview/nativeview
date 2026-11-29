@@ -26,6 +26,11 @@ use nve_abi::{
     NveHostCallbacks, NveIntrinsicSize, NvePropsRef, NveSizeConstraints, SurfaceId,
     ValidatedEvents,
 };
+use nve_desktop_menu::generated::DesktopMenuBackend as DirectDesktopMenuOps;
+use nve_desktop_menu::{
+    DesktopMenuCapabilities, DesktopMenuEvent, DirectDesktopMenuClient,
+    NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+};
 use nve_dioxus::prelude::{Signal, WritableExt};
 use nve_dioxus::DioxusSurface;
 use nve_engine::{HotPatchMsg, NveApp};
@@ -37,6 +42,7 @@ use nve_system_env::{
 };
 use nve_ui::Appearance;
 
+pub use sections::desktop_menu_card::{KS_MENU_INCREMENT, KS_MENU_RESET};
 pub use shell::KitchenSinkApp;
 pub use state::{
     decode_kitchen_sink_state, encode_kitchen_sink_state, DensityPreset, GallerySection,
@@ -68,6 +74,7 @@ pub struct KitchenSinkModule {
     mounted: bool,
     last_state_buf: Vec<u8>,
     host_services: Arc<FfiHostServices>,
+    direct_env: state::SharedDirectEnv,
 }
 
 impl KitchenSinkModule {
@@ -108,10 +115,12 @@ impl KitchenSinkModule {
         if !self.mounted {
             state::set_pending_store(Some(Arc::clone(&self.store)));
             state::set_pending_host_services(Some(Arc::clone(&self.host_services)));
+            state::set_pending_direct_env(Some(Arc::clone(&self.direct_env)));
             self.mounted = true;
             let res = self.surface.commit_to_timed(frame_id, backend);
             state::set_pending_store(None);
             state::set_pending_host_services(None);
+            state::set_pending_direct_env(None);
             res
         } else {
             self.surface.commit_to_timed(frame_id, backend)
@@ -136,8 +145,15 @@ impl KitchenSinkModule {
             return false;
         };
         if let Ok(mut guard) = self.store.lock() {
-            // The OS appearance is host environment, not snapshot state: keep the live one.
-            *guard = KitchenSinkState { os: guard.os, ..restored };
+            // Host environment (OS appearance + desktop menu caps) is live runtime state, not snapshot state.
+            *guard = KitchenSinkState {
+                os: guard.os,
+                desktop_menu_caps: guard.desktop_menu_caps,
+                desktop_menu_installed: guard.desktop_menu_installed,
+                desktop_tray_active: guard.desktop_tray_active,
+                desktop_menu_last_event: guard.desktop_menu_last_event.clone(),
+                ..restored
+            };
         }
         let next = create_surface(self.surface_id);
         next.inherit_window_insets_from(&self.surface);
@@ -178,24 +194,41 @@ impl KitchenSinkModule {
         })
     }
 
-    /// Binds or unbinds `NVE_IFACE_DIRECT_HOST = 6` and syncs the initial OS theme, returning
-    /// `true` only when the OS appearance changed.
+    /// Binds or unbinds `NVE_IFACE_DIRECT_HOST = 6` and syncs the initial OS theme & desktop-menu
+    /// capabilities, returning `true` when visible Kitchen Sink state changed.
     pub fn bind_direct_host_sync(&mut self, env: Option<NveDirectHostEnv>) -> bool {
-        if let Some(env) = env {
+        if let Ok(mut guard) = self.direct_env.lock() {
+            *guard = env;
+        }
+        let mut changed = false;
+        let next_caps = if let Some(env) = env {
             // SAFETY: `env` was supplied by the live host and remains valid for this sync query.
-            let client =
+            let sys_client =
                 unsafe { DirectSystemEnvClient::from_env(env, Arc::new(LocalAsyncTable::new())) };
-            if let Some(client) = client
+            if let Some(client) = sys_client
                 && let Ok(raw) = client.get_theme()
             {
                 let theme = ThemeSnapshot::from(raw);
-                return self.set_os_appearance(Appearance {
+                changed |= self.set_os_appearance(Appearance {
                     scheme: theme.color_scheme.unwrap_or(ColorScheme::Dark),
                     contrast: theme.contrast,
                 });
             }
-        }
-        false
+            // SAFETY: `env` was supplied by the live host and remains valid for this sync query.
+            unsafe { DirectDesktopMenuClient::from_env(env, Arc::new(LocalAsyncTable::new())) }
+                .and_then(|c| c.capabilities().ok())
+                .unwrap_or_default()
+        } else {
+            DesktopMenuCapabilities::default()
+        };
+        changed |= self.update_state(|st| {
+            if st.desktop_menu_caps == next_caps {
+                return false;
+            }
+            st.desktop_menu_caps = next_caps;
+            true
+        });
+        changed
     }
 }
 
@@ -210,6 +243,7 @@ impl NveApp for KitchenSinkModule {
             mounted: false,
             last_state_buf,
             host_services: Arc::new(FfiHostServices::new()),
+            direct_env: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -217,10 +251,12 @@ impl NveApp for KitchenSinkModule {
         if !self.mounted {
             state::set_pending_store(Some(Arc::clone(&self.store)));
             state::set_pending_host_services(Some(Arc::clone(&self.host_services)));
+            state::set_pending_direct_env(Some(Arc::clone(&self.direct_env)));
             self.mounted = true;
             let slice = self.surface.render_nve2_slice(frame_id);
             state::set_pending_store(None);
             state::set_pending_host_services(None);
+            state::set_pending_direct_env(None);
             slice
         } else {
             self.surface.render_nve2_slice(frame_id)
@@ -275,6 +311,30 @@ impl NveApp for KitchenSinkModule {
             return self.set_os_appearance(Appearance {
                 scheme: theme.color_scheme.unwrap_or(ColorScheme::Dark),
                 contrast: theme.contrast,
+            });
+        }
+        if service_id == NVE_MOD_DESKTOP_MENU_SERVICE_ID
+            && let Some(ev) = DesktopMenuEvent::read_direct(event_id, payload)
+        {
+            return self.update_state(|st| {
+                match ev {
+                    DesktopMenuEvent::MenuAction { item_id, .. } => {
+                        st.desktop_menu_last_event = format!("MenuAction(#{item_id})");
+                        if item_id == sections::desktop_menu_card::KS_MENU_INCREMENT {
+                            st.counter = st.counter.saturating_add(1);
+                        } else if item_id == sections::desktop_menu_card::KS_MENU_RESET {
+                            st.counter = 0;
+                        }
+                    }
+                    DesktopMenuEvent::ContextMenuClosed { request_id } => {
+                        st.desktop_menu_last_event = format!("ContextMenuClosed(#{request_id})");
+                    }
+                    DesktopMenuEvent::TrayActivated { tray_id, trigger, .. } => {
+                        st.desktop_menu_last_event =
+                            format!("TrayActivated(#{tray_id}, {trigger:?})");
+                    }
+                }
+                true
             });
         }
         false

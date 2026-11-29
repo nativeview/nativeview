@@ -3,6 +3,7 @@
 #include "NveGtkDirectModules.hpp"
 #include "NveGtkHost.hpp"
 
+#include "NveDesktopMenuGtk.hpp"
 #include <nve/host/demo_counter_app.hpp>
 #include <nve/host/launch_options.hpp>
 
@@ -32,6 +33,8 @@ struct LaunchState : nve::host::LaunchOptions {
   NveGtkDirectModules direct_modules;
   bool direct_modules_registered = false;
   std::unique_ptr<NveGtkHost> host;
+  std::unique_ptr<nve::desktop_menu::GtkDesktopMenuHost> desktop_menu_host;
+  std::unique_ptr<nve::hybrid::DesktopMenuHostRegistration> desktop_menu_reg;
 };
 
 void persist_state(LaunchState* s, const char* trigger) {
@@ -88,6 +91,15 @@ void on_activate(GtkApplication* app, gpointer data) {
   s->host->attach_window_resize(GTK_WINDOW(window));
   g_signal_connect(window, "close-request", nve::gtk::gtk_detail::to_gcallback(&on_close_request), s);
   gtk_window_set_child(GTK_WINDOW(window), s->host->host_widget());
+
+  if (const NveRuntimeApi* rt_api = nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION)) {
+    s->desktop_menu_host = std::make_unique<nve::desktop_menu::GtkDesktopMenuHost>(
+        s->host->session().direct_event_sink(), app);
+    s->desktop_menu_host->attach_window(1u, window, s->host->host_widget());
+    s->desktop_menu_reg =
+        std::make_unique<nve::hybrid::DesktopMenuHostRegistration>(*s->desktop_menu_host);
+    (void)s->desktop_menu_reg->register_with(rt_api->register_host_ops, rt_api->unregister_host_ops);
+  }
 
   bool loaded = false;  // the requested source runs (not the built-in fallback)
   if (!s->pair_uri.empty()) {
@@ -193,6 +205,11 @@ int main(int argc, char* argv[]) {
   }
 #endif
   persist_state(&s, "shutdown");
+  if (s.desktop_menu_reg != nullptr) {
+    s.desktop_menu_reg->unregister();
+    s.desktop_menu_reg.reset();
+  }
+  s.desktop_menu_host.reset();
   s.host.reset();
   s.direct_modules.set_parent_window(nullptr);
   s.direct_modules.unregister_all();

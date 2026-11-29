@@ -27,6 +27,11 @@ find_package(Qt6 REQUIRED COMPONENTS Widgets OPTIONAL_COMPONENTS Quick Qml)
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveHostStack.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveOsModules.cmake")
 
+if(NOT TARGET nve::desktop_menu_qt)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules/desktop-menu/cxx"
+                   "${CMAKE_CURRENT_BINARY_DIR}/modules/desktop_menu_cxx")
+endif()
+
 if(MSVC)
   set(_nve_qt_warnings /Zc:__cplusplus /utf-8 /W4 /WX /DNOMINMAX /DWIN32_LEAN_AND_MEAN)
 else()
@@ -54,7 +59,7 @@ nve_link_qt_os_modules(nve_qt_shell_lib)
 
 add_executable(nve_qt_shell main.cpp)
 target_compile_options(nve_qt_shell PRIVATE ${_nve_qt_warnings})
-target_link_libraries(nve_qt_shell PRIVATE nve_qt_shell_lib)
+target_link_libraries(nve_qt_shell PRIVATE nve_qt_shell_lib nve::desktop_menu_qt)
 
 enable_testing()
 
@@ -67,15 +72,16 @@ add_executable(nve_qt_shell_test
   tests/qt_shell_canvas_pair_test.cpp
   tests/qt_window_manager_test.cpp
   tests/qt_direct_modules_test.cpp
+  tests/qt_desktop_menu_test.cpp
 )
 target_compile_options(nve_qt_shell_test PRIVATE ${_nve_qt_warnings})
 nve_use_app_module_fixtures(nve_qt_shell_test nve_qt_fixture)
 nve_use_direct_os_app_fixture(nve_qt_shell_test nve_qt_fixture)
-target_link_libraries(nve_qt_shell_test PRIVATE nve_qt_shell_lib nve::host_test_support)
+target_link_libraries(nve_qt_shell_test PRIVATE nve_qt_shell_lib nve::desktop_menu_qt nve::host_test_support)
 add_test(NAME qt_shell_test COMMAND nve_qt_shell_test)
 set_tests_properties(qt_shell_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-nve_host_sanitize(nve_qt_shell_lib nve_qt_shell nve_qt_shell_test)
+nve_host_sanitize(nve_qt_shell_lib nve_desktop_menu_qt nve_qt_shell nve_qt_shell_test)
 
 # Qt Quick host (`NveQtQuickItem`, QML `import Nve 1.0` / `NveSurface`): optional with the Quick
 # component (Homebrew: qtdeclarative).

@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use nve_abi::NveHostCallbacks;
 use nve_abi::{NveHostEventBatchBuilder, SurfaceToken};
 use nve_clipboard::{ClipboardBackend, NativeClipboard};
+use nve_desktop_menu::{DesktopMenuBackend, NativeDesktopMenu};
 use nve_filesystem::{FilesystemBackend, NativeFilesystem};
 use nve_haptics::{HapticsBackend, NativeHaptics};
 use nve_host_services::{
@@ -200,6 +201,9 @@ impl SkiaHostServices {
             .set::<dyn LinkingBackend>(Arc::new(NativeLinking::new()))
             .set::<dyn SystemEnvBackend>(Arc::clone(&cached_env) as _)
             .set::<dyn HapticsBackend>(Arc::new(NativeHaptics::new()))
+            .set::<dyn DesktopMenuBackend>(Arc::new(NativeDesktopMenu::with_event_sink(
+                nve_runtime_direct_event_sink(),
+            )))
             .build();
         Self::assemble(Arc::new(HostServiceRegistry::new()), slots, cached_env, true)
     }

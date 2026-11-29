@@ -9,6 +9,7 @@
 #include "NveWinTextInputs.hpp"
 
 #include <nve/canvas/draw_list.hpp>
+#include "NveDesktopMenuWin.hpp"
 
 #include <d2d1.h>
 #include <windows.h>
@@ -200,6 +201,8 @@ class NveWinHostWindow {
 
   WinHostWindowOptions options_;
   std::unique_ptr<NveWinHost> host_;
+  std::unique_ptr<nve::desktop_menu::WinDesktopMenuHost> desktop_menu_host_;
+  std::unique_ptr<nve::hybrid::DesktopMenuHostRegistration> desktop_menu_reg_;
   WinTextInputs inputs_;
   D2DPaintCache cache_;
   HWND hwnd_ = nullptr;

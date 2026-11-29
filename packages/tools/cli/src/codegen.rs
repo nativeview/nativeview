@@ -222,6 +222,12 @@ pub(crate) const BUILTIN_DIRECT_SPECS: &[DirectSpecTarget] = &[
         stem: "haptics",
         swift_target: "NveHapticsApple",
     },
+    DirectSpecTarget {
+        spec_rel: "packages/modules/desktop-menu/spec/desktop_menu.nve.rs",
+        cap_dir: "desktop-menu",
+        stem: "desktop_menu",
+        swift_target: "NveDesktopMenuApple",
+    },
 ];
 
 fn direct_spec_host_files(out_root: &Path) -> Result<Vec<nve_codegen::GeneratedFile>, String> {
@@ -457,8 +463,11 @@ mod tests {
 
         assert!(run_codegen_abi(&tmp, true).is_err());
         let written = run_codegen_abi(&tmp, false).expect("write every host ABI file");
-        assert_eq!(written.len(), 76, "34 core/runtime/JNI/table/codec/vector files + 6 direct specs * 7 host files");
+        assert_eq!(written.len(), 83, "34 core/runtime/JNI/table/codec/vector files + 7 direct specs * 7 host files");
         assert!(tmp.join("packages/core/host-swift/Sources/NveHost/NveModuleTables.generated.swift").exists());
+        assert!(tmp.join("packages/modules/desktop-menu/cxx/include/nve/desktop_menu/DesktopMenuHybridAbi.generated.h").exists());
+        assert!(tmp.join("packages/modules/desktop-menu/cxx/include/nve/desktop_menu/DesktopMenuHybridSpec.generated.hpp").exists());
+        assert!(tmp.join("packages/modules/desktop-menu/apple/Sources/NveDesktopMenuApple/DesktopMenuHybridSpec.generated.swift").exists());
         assert!(tmp.join("packages/modules/clipboard/cxx/include/nve/clipboard/ClipboardHybridAbi.generated.h").exists());
         assert!(tmp.join("packages/modules/clipboard/cxx/include/nve/clipboard/ClipboardHybridSpec.generated.hpp").exists());
         assert!(tmp.join("packages/modules/clipboard/apple/Sources/NveClipboardApple/ClipboardHybridSpec.generated.swift").exists());

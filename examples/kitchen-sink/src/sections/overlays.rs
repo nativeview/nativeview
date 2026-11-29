@@ -11,6 +11,7 @@ use nve_ui::{
 };
 
 use crate::i18n_copy::copy;
+use crate::sections::desktop_menu_card::DesktopMenuDemoCard;
 use crate::sections::{responsive_two_col, responsive_two_col_cell, SectionHeader};
 use crate::shell::AppHandle;
 
@@ -68,8 +69,10 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
             SectionHeader {
                 title: copy("Overlays & Feedback", pseudo),
                 subtitle: copy("Focus-trapped Dialog & Modal, positioning.rs Popover, DropdownMenu, Tooltip, live ToastProvider queue, and multi-detent BottomSheet.", pseudo),
-                tag: "7 Overlays".to_owned(),
+                tag: "8 Overlays".to_owned(),
             }
+
+            DesktopMenuDemoCard { handle }
 
             // Toast Notification Triggers
             Card {

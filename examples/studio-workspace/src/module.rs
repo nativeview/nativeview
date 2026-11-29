@@ -8,9 +8,14 @@ use nve_abi::{
     NveGestureDisposition, NveHostCallbacks, NveIntrinsicSize, NvePropsRef, NveSizeConstraints,
     ScrollEvent, SurfaceId, TextInputEvent, TimestampUs, ValidatedEvents, ROOT_NODE_ID,
 };
+use nve_desktop_menu::{DesktopMenuCapabilities, DesktopMenuEvent};
 use nve_dioxus::DioxusSurface;
 use nve_engine::{HotPatchMsg, NveApp};
 use nve_system_env::SystemEnvEvent;
+
+use crate::menu::{
+    apply_studio_menu_action, build_studio_menu, studio_panel_checked_patch,
+};
 
 use crate::persist::{
     PersistConfig, PersistError, PersistOutcome, STUDIO_PERSIST_ENV_VAR, WorkspaceStore,
@@ -276,6 +281,11 @@ impl StudioWorkspaceModule {
         false
     }
 
+    /// Returns the detected native desktop-menu capabilities for the active host.
+    pub fn desktop_menu_capabilities(&self) -> DesktopMenuCapabilities {
+        self.host_services.desktop_menu_capabilities()
+    }
+
     /// Binds or unbinds `NVE_IFACE_DIRECT_HOST = 6` (`NveDirectHostEnv`) and returns `true` only
     /// when syncing the live host environment actually mutated Studio's state.
     pub fn bind_direct_host_sync(&mut self, env: Option<NveDirectHostEnv>) -> bool {
@@ -285,7 +295,15 @@ impl StudioWorkspaceModule {
             return false;
         }
         let services = Arc::clone(&self.host_services);
-        self.update_state(|state| state.sync_system_env(&services))
+        let (env_changed, active_view, panel_open) = self.update_state(|state| {
+            let changed = state.sync_system_env(&services);
+            (changed, state.current.active_view, state.current.studio.panel_open)
+        });
+        let items = build_studio_menu(active_view, panel_open);
+        let _ = self
+            .host_services
+            .install_desktop_menu(u64::from(self.surface_id.raw()), items);
+        env_changed
     }
 
     /// Restores workspace state from binary [`WorkspaceState`] snapshot bytes; returns `false` if corrupt or
@@ -508,6 +526,19 @@ impl NveApp for StudioWorkspaceModule {
         let report = self
             .host_services
             .dispatch_direct_event(service_id, event_id, flags, payload);
+        if let Some(DesktopMenuEvent::MenuAction { item_id, .. }) = report.desktop_menu_event {
+            let (mutated, panel_open) = self.update_state(|state| {
+                let changed = apply_studio_menu_action(state, item_id);
+                (changed, state.current.studio.panel_open)
+            });
+            if mutated {
+                let _ = self
+                    .host_services
+                    .update_desktop_menu_item(studio_panel_checked_patch(panel_open));
+                self.persist_if_dirty();
+            }
+            return mutated;
+        }
         self.apply_env_report(report)
     }
 }

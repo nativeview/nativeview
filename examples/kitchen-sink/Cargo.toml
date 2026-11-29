@@ -30,6 +30,7 @@ nve-interop = { workspace = true }
 nve-motion = { workspace = true }
 nve-ui = { workspace = true }
 nve-system-env = { workspace = true }
+nve-desktop-menu = { workspace = true }
 nve-i18n = { workspace = true }
 nve-web-html = { workspace = true }
 dioxus-core = { workspace = true }

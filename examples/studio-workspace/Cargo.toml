@@ -30,6 +30,7 @@ nve-interop = { workspace = true }
 nve-router = { workspace = true }
 nve-host-services = { workspace = true }
 nve-clipboard = { workspace = true }
+nve-desktop-menu = { workspace = true }
 nve-system-env = { workspace = true }
 nve-sync = { workspace = true }
 nve-sync-dioxus = { workspace = true }

@@ -1,0 +1,295 @@
+//! Per-thread `CountingAlloc` zero-allocation guards for `nve-desktop-menu`:
+//! - `capabilities()` (4-byte POD across `ServiceSlots`, Direct C-ABI, and Zero-Waste Wire)
+//! - `remove_tray_icon()` (scalar `u32` across `ServiceSlots` and Direct C-ABI)
+//! - `menu_action` event emit (`with_stack_writer`) + decode (`<= 64 B` inline payload)
+//! - `Accelerator::parse` + `Accelerator::matches_str` shortcut matching
+//!
+//! Includes a mandatory positive control probe proving `CountingAlloc` detects real allocations.
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+use std::ffi::c_void;
+use std::hint::black_box;
+use std::sync::Arc;
+
+use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
+use nve_abi::{HostServiceId, NveDirectEventSink, NveModStatus, SurfaceToken};
+use nve_desktop_menu::generated::wire::{dispatch_desktop_menu_wire, WireDesktopMenuClient};
+use nve_desktop_menu::generated::DesktopMenuBackend as GeneratedDesktopMenuBackend;
+use nve_desktop_menu::{
+    box_desktop_menu_backend_host_ops, decode_desktop_menu_menu_action,
+    emit_desktop_menu_menu_action, Accelerator, AcceleratorPlatform, ContextMenuRequest,
+    DesktopMenuBackend, DesktopMenuCapabilities, DirectDesktopMenuClient, MenuEventSource,
+    MenuItemPatch, MenuItemSpec, TrayIconSpec, EVENT_MENU_ACTION, NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+};
+use nve_host_services::{ServiceError, ServiceSlotsBuilder};
+
+struct CountingAlloc;
+
+thread_local! {
+    static TRACK_THREAD: Cell<bool> = const { Cell::new(false) };
+    static THREAD_ALLOCS: Cell<usize> = const { Cell::new(0) };
+}
+
+// SAFETY: Delegates directly to `System` while counting heap allocations on the tracked thread.
+unsafe impl GlobalAlloc for CountingAlloc {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let _ = TRACK_THREAD.try_with(|flag| {
+            if flag.get() {
+                let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get() + 1));
+            }
+        });
+        // SAFETY: Forwarded unchanged to `System`.
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: `ptr` and `layout` came from `System::alloc`.
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static GLOBAL: CountingAlloc = CountingAlloc;
+
+fn count_thread_allocs<F: FnOnce() -> R, R>(f: F) -> (R, usize) {
+    THREAD_ALLOCS.with(|c| c.set(0));
+    TRACK_THREAD.with(|flag| flag.set(true));
+    let out = f();
+    TRACK_THREAD.with(|flag| flag.set(false));
+    (out, THREAD_ALLOCS.with(|c| c.get()))
+}
+
+struct NoAllocDesktopMenu {
+    caps: DesktopMenuCapabilities,
+}
+
+impl DesktopMenuBackend for NoAllocDesktopMenu {
+    fn capabilities(&self) -> Result<DesktopMenuCapabilities, ServiceError> {
+        Ok(self.caps)
+    }
+    fn set_app_menu(&self, _items: Vec<MenuItemSpec>) -> Result<(), ServiceError> {
+        Ok(())
+    }
+    fn set_window_menu(&self, _window_id: u64, _items: Vec<MenuItemSpec>) -> Result<(), ServiceError> {
+        Ok(())
+    }
+    fn update_item(&self, _patch: MenuItemPatch) -> Result<(), ServiceError> {
+        Ok(())
+    }
+    fn show_context_menu(&self, _req: ContextMenuRequest) -> Result<(), ServiceError> {
+        Ok(())
+    }
+    fn set_tray_icon(&self, _spec: TrayIconSpec) -> Result<(), ServiceError> {
+        Ok(())
+    }
+    fn remove_tray_icon(&self, tray_id: u32) -> Result<(), ServiceError> {
+        if tray_id == 0 {
+            Err(ServiceError::InvalidArg(String::new()))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+struct GenAdapter(Arc<NoAllocDesktopMenu>);
+
+impl GeneratedDesktopMenuBackend for GenAdapter {
+    fn capabilities(&self) -> Result<DesktopMenuCapabilities, NveModStatus> {
+        self.0.capabilities().map_err(NveModStatus::from)
+    }
+    fn set_app_menu(&self, items: Vec<MenuItemSpec>) -> Result<(), NveModStatus> {
+        self.0.set_app_menu(items).map_err(NveModStatus::from)
+    }
+    fn set_window_menu(&self, window_id: u64, items: Vec<MenuItemSpec>) -> Result<(), NveModStatus> {
+        self.0
+            .set_window_menu(window_id, items)
+            .map_err(NveModStatus::from)
+    }
+    fn update_item(&self, patch: MenuItemPatch) -> Result<(), NveModStatus> {
+        self.0.update_item(patch).map_err(NveModStatus::from)
+    }
+    fn show_context_menu(&self, req: ContextMenuRequest) -> Result<(), NveModStatus> {
+        self.0.show_context_menu(req).map_err(NveModStatus::from)
+    }
+    fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), NveModStatus> {
+        self.0.set_tray_icon(spec).map_err(NveModStatus::from)
+    }
+    fn remove_tray_icon(&self, tray_id: u32) -> Result<(), NveModStatus> {
+        self.0.remove_tray_icon(tray_id).map_err(NveModStatus::from)
+    }
+}
+
+struct InlineWireTransport(GenAdapter);
+
+impl ByteTransport for InlineWireTransport {
+    fn call_sync(
+        &self,
+        _service_id: u32,
+        method_id: u32,
+        req: &[u8],
+        on_reply: &mut dyn FnMut(&[u8]),
+    ) -> Result<(), TransportError> {
+        dispatch_desktop_menu_wire(&self.0, method_id, req, on_reply)
+    }
+
+    fn call_async(
+        &self,
+        _service_id: u32,
+        _method_id: u32,
+        _req: &[u8],
+        on_done: TransportDoneFn,
+    ) {
+        on_done(Err(TransportError::Unsupported));
+    }
+}
+
+#[test]
+fn desktop_menu_hot_paths_capabilities_remove_tray_event_and_accelerator_are_zero_alloc() {
+    // Positive control probe: CountingAlloc MUST observe a real allocation.
+    let (_, probe) = count_thread_allocs(|| black_box(Box::new(1u8)));
+    assert!(
+        probe >= 1,
+        "CountingAlloc positive control must observe >= 1 allocation"
+    );
+
+    let expected_caps = DesktopMenuCapabilities {
+        has_app_menu_bar: true,
+        has_window_menu_bar: false,
+        has_native_context_menu: true,
+        has_system_tray: true,
+    };
+    let backend = Arc::new(NoAllocDesktopMenu {
+        caps: expected_caps,
+    });
+    let slots = ServiceSlotsBuilder::new()
+        .set::<dyn DesktopMenuBackend>(backend.clone())
+        .build();
+    let owned_ops = box_desktop_menu_backend_host_ops(backend.clone());
+    let direct = DirectDesktopMenuClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
+        .expect("valid host ops");
+    let wire = WireDesktopMenuClient::new(InlineWireTransport(GenAdapter(backend)));
+
+    // 1. capabilities() + remove_tray_icon() across ServiceSlots, Direct C-ABI, and Wire.
+    let (_, call_allocs) = count_thread_allocs(|| {
+        for _ in 0..64 {
+            let svc = slots.get::<dyn DesktopMenuBackend>().expect("slot");
+            assert_eq!(black_box(svc.capabilities().expect("slot caps")), expected_caps);
+            svc.remove_tray_icon(black_box(7)).expect("slot remove_tray");
+
+            assert_eq!(black_box(direct.capabilities().expect("direct caps")), expected_caps);
+            direct
+                .remove_tray_icon(black_box(7))
+                .expect("direct remove_tray");
+
+            assert_eq!(black_box(wire.capabilities().expect("wire caps")), expected_caps);
+            wire.remove_tray_icon(black_box(7))
+                .expect("wire remove_tray");
+        }
+    });
+    assert_eq!(
+        call_allocs, 0,
+        "capabilities() and remove_tray_icon() must perform 0 heap allocations (got {call_allocs})"
+    );
+
+    // 2. menu_action emit + decode (<= 64 B inline SmallBytes payload) = 0 heap allocations.
+    struct StackSinkState {
+        last_item_id: u32,
+        last_len: usize,
+        count: usize,
+    }
+    unsafe extern "C" fn stack_sink_emit(
+        ctx: *mut c_void,
+        _target: SurfaceToken,
+        service_id: HostServiceId,
+        event_id: u32,
+        _flags: u32,
+        ptr: *const u8,
+        len: usize,
+    ) -> i32 {
+        if service_id != NVE_MOD_DESKTOP_MENU_SERVICE_ID || event_id != EVENT_MENU_ACTION || len > 64
+        {
+            return NveModStatus::InvalidArg.as_i32();
+        }
+        // SAFETY: `ctx` points to stack-local `StackSinkState` for the duration of `emit`.
+        let st = unsafe { &mut *(ctx as *mut StackSinkState) };
+        // SAFETY: `(ptr, len)` is valid for reads during this callback.
+        let bytes = unsafe { core::slice::from_raw_parts(ptr, len) };
+        let Ok(ev) = decode_desktop_menu_menu_action(bytes) else {
+            return NveModStatus::Codec.as_i32();
+        };
+        st.last_item_id = ev.item_id;
+        st.last_len = len;
+        st.count += 1;
+        NveModStatus::Ok.as_i32()
+    }
+    let mut sink_state = StackSinkState {
+        last_item_id: 0,
+        last_len: 0,
+        count: 0,
+    };
+    let sink = NveDirectEventSink {
+        sink_ctx: (&mut sink_state as *mut StackSinkState).cast::<c_void>(),
+        emit_fn: Some(stack_sink_emit),
+    };
+    let (_, event_allocs) = count_thread_allocs(|| {
+        for i in 1..=64u32 {
+            let st = emit_desktop_menu_menu_action(
+                sink,
+                SurfaceToken::NULL,
+                MenuEventSource::AppMenuBar,
+                42,
+                black_box(i),
+            );
+            assert_eq!(st, NveModStatus::Ok);
+        }
+    });
+    assert_eq!(sink_state.count, 64);
+    assert_eq!(sink_state.last_item_id, 64);
+    assert!(
+        sink_state.last_len <= 64,
+        "menu_action payload ({} B) must fit inside 64 B SmallBytes inline buffer",
+        sink_state.last_len
+    );
+    assert_eq!(
+        event_allocs, 0,
+        "menu_action emit + decode must perform 0 heap allocations (got {event_allocs})"
+    );
+
+    // 3. Accelerator parsing & matching = 0 heap allocations.
+    let (_, acc_allocs) = count_thread_allocs(|| {
+        for _ in 0..64 {
+            assert!(black_box(Accelerator::matches_str(
+                "CmdOrCtrl+Shift+P",
+                "p",
+                false,
+                true,
+                false,
+                true,
+                AcceleratorPlatform::MacOs,
+            )));
+            assert!(black_box(Accelerator::matches_str(
+                "CmdOrCtrl+Shift+P",
+                "KeyP",
+                true,
+                true,
+                false,
+                false,
+                AcceleratorPlatform::Windows,
+            )));
+            assert!(!black_box(Accelerator::matches_str(
+                "Alt+F4",
+                "F5",
+                false,
+                false,
+                true,
+                false,
+                AcceleratorPlatform::Linux,
+            )));
+        }
+    });
+    assert_eq!(
+        acc_allocs, 0,
+        "Accelerator::matches_str must perform 0 heap allocations (got {acc_allocs})"
+    );
+}

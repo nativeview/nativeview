@@ -25,6 +25,8 @@ let package = Package(
         .package(path: "../../packages/modules/linking"),
         .package(path: "../../packages/modules/system-env"),
         .package(path: "../../packages/modules/haptics"),
+        // Native Apple desktop-menu Direct-FFI leaf (`NSMenu` / `NSStatusItem` on macOS, honest all-false elsewhere).
+        .package(path: "../../packages/modules/desktop-menu"),
     ],
     targets: [
         .target(
@@ -39,6 +41,8 @@ let package = Package(
                 .product(name: "NveLinkingApple", package: "linking"),
                 .product(name: "NveSystemEnvApple", package: "system-env"),
                 .product(name: "NveHapticsApple", package: "haptics"),
+                .product(name: "DesktopMenuHybridAbi", package: "desktop-menu"),
+                .product(name: "NveDesktopMenuApple", package: "desktop-menu"),
             ],
             path: "Sources/NveSwiftUI"
         ),
@@ -55,6 +59,8 @@ let package = Package(
                 .product(name: "NveLinkingApple", package: "linking"),
                 .product(name: "NveSystemEnvApple", package: "system-env"),
                 .product(name: "NveHapticsApple", package: "haptics"),
+                .product(name: "DesktopMenuHybridAbi", package: "desktop-menu"),
+                .product(name: "NveDesktopMenuApple", package: "desktop-menu"),
             ],
             path: "Tests/NveSwiftUITests"
         ),

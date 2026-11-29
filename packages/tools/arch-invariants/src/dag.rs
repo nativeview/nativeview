@@ -8,11 +8,26 @@ use guppy::graph::feature::StandardFeatures;
 use guppy::graph::{BuildTargetId, DependencyDirection, PackageGraph, PackageMetadata};
 use guppy::platform::{EnabledTernary, Platform, PlatformSpec, TargetFeatures};
 use guppy::PackageId;
-use syn::visit::{self, Visit};
 
-use crate::{is_cfg_test_attr, line_at, RepoIndex, Violation};
+use crate::Violation;
+
+#[path = "dag_web_backend.rs"]
+mod web_backend;
+
+pub use web_backend::{scan_web_backend_ast, scan_web_backend_new_auto_reg};
 
 pub const BANNED_PLATFORM_CRATES: &[&str] = &["web-sys", "js-sys", "wasm-bindgen", "skia-safe"];
+
+/// Banned GTK3 / `muda` / `tray-icon` / `libappindicator` crates (`[INV:desktop-zero-gtk3-muda-tray-icon]`).
+pub const BANNED_DESKTOP_MENU_CRATES: &[&str] = &[
+    "gtk",
+    "gtk-sys",
+    "gdk",
+    "muda",
+    "tray-icon",
+    "libappindicator",
+    "libappindicator-sys",
+];
 
 pub const APPROVED_HOST_CARGO_TOMLS: &[&str] = &[
     "hosts/skia-shell/Cargo.toml",
@@ -278,6 +293,60 @@ pub fn check_no_memmap2_dep(graph: &PackageGraph) -> Vec<Violation> {
     violations
 }
 
+/// Enforces zero direct or transitive dependencies on `gtk`, `gtk-sys`, `gdk`, `muda`, `tray-icon`,
+/// `libappindicator`, or `libappindicator-sys` across all workspace crates & hosts
+/// (`[INV:desktop-zero-gtk3-muda-tray-icon]`).
+pub fn check_desktop_zero_gtk3_muda_tray_icon(graph: &PackageGraph) -> Vec<Violation> {
+    let mut violations = Vec::new();
+    let mut scanned = 0usize;
+    for pkg in graph.workspace().iter() {
+        let Some(_dir) = workspace_rel_dir(&pkg) else {
+            continue;
+        };
+        scanned += 1;
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        for link in pkg.direct_links() {
+            let name = link.to().name();
+            if BANNED_DESKTOP_MENU_CRATES.contains(&name) {
+                let snippet = format!("{} -> {name}", pkg.name());
+                if seen.insert(snippet.clone()) {
+                    violations.push(Violation::new(
+                        rel_manifest(&pkg),
+                        1,
+                        snippet,
+                        format!(
+                            "Direct dependency on `{name}` is permanently banned ([INV:desktop-zero-gtk3-muda-tray-icon]); use `nve-desktop-menu` direct OS leaves (AppKit / Win32 / GTK4 / Qt 6)"
+                        ),
+                    ));
+                }
+            }
+        }
+        for (dep_id, chain) in transitive_chains(graph, pkg.id(), true, TARGET_TRIPLES_ALL) {
+            if let Ok(dep) = graph.metadata(dep_id)
+                && BANNED_DESKTOP_MENU_CRATES.contains(&dep.name())
+            {
+                let snippet = chain.join(" -> ");
+                if seen.insert(snippet.clone()) {
+                    violations.push(Violation::new(
+                        rel_manifest(&pkg),
+                        1,
+                        snippet,
+                        format!(
+                            "Transitive dependency on `{}` is permanently banned ([INV:desktop-zero-gtk3-muda-tray-icon]); zero GTK3 / muda / tray-icon / libappindicator",
+                            dep.name()
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        scanned > 0,
+        "expected workspace crates for [INV:desktop-zero-gtk3-muda-tray-icon] check"
+    );
+    violations
+}
+
 pub fn check_core_zero_dioxus(graph: &PackageGraph) -> Vec<Violation> {
     let mut violations = Vec::new();
     let mut scanned = 0usize;
@@ -511,137 +580,4 @@ pub fn check_module_root_spec_and_wasm32_dev_deps(graph: &PackageGraph) -> Vec<V
         }
     }
     violations
-}
-
-/// Uses `syn` AST inspection to verify `impl WebBackend { pub fn new(...) }` never auto-registers
-/// optional module symbols or feature-gates `camera` / `motion` module wiring.
-pub fn scan_web_backend_new_auto_reg(idx: &RepoIndex) -> Vec<Violation> {
-    let web_files = idx.rs_files_under("packages/backends/web/src");
-    assert!(
-        !web_files.is_empty(),
-        "expected Rust sources under packages/backends/web/src"
-    );
-
-    let mut found_new = false;
-    let mut violations = Vec::new();
-    for rel in web_files {
-        let Some(parsed) = idx.parse_rust_if_contains(&rel, "WebBackend") else {
-            continue;
-        };
-        if scan_web_backend_ast(&rel, &parsed.raw, &parsed.ast, &mut violations) {
-            found_new = true;
-        }
-    }
-    assert!(
-        found_new,
-        "Could not locate `impl WebBackend {{ pub fn new(...) }}` under packages/backends/web/src"
-    );
-    violations
-}
-
-fn cfg_meta_has_banned_module_feature(meta: &syn::Meta) -> Option<&'static str> {
-    match meta {
-        syn::Meta::NameValue(nv) if nv.path.is_ident("feature") => {
-            if let syn::Expr::Lit(syn::ExprLit {
-                lit: syn::Lit::Str(s),
-                ..
-            }) = &nv.value
-            {
-                match s.value().as_str() {
-                    "camera" => return Some("camera"),
-                    "motion" => return Some("motion"),
-                    _ => {}
-                }
-            }
-            None
-        }
-        syn::Meta::List(list) => list
-            .parse_args_with(
-                syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
-            )
-            .ok()
-            .and_then(|items| items.iter().find_map(cfg_meta_has_banned_module_feature)),
-        _ => None,
-    }
-}
-
-pub fn scan_web_backend_ast(
-    rel: &str,
-    raw: &str,
-    ast: &syn::File,
-    out: &mut Vec<Violation>,
-) -> bool {
-    if is_cfg_test_attr(&ast.attrs) {
-        return false;
-    }
-
-    struct NewBodyScan<'a> {
-        rel: &'a str,
-        raw: &'a str,
-        out: &'a mut Vec<Violation>,
-    }
-    const BANNED: &[&str] = &[
-        "register_module",
-        "register_extension",
-        "nve_camera",
-        "nve_motion",
-        "CameraPreview",
-        "MotionDriver",
-    ];
-    impl<'ast> Visit<'ast> for NewBodyScan<'_> {
-        fn visit_ident(&mut self, i: &'ast syn::Ident) {
-            let s = i.to_string();
-            if BANNED.contains(&s.as_str()) {
-                let ln = i.span().start().line;
-                self.out.push(Violation::new(
-                    self.rel,
-                    ln,
-                    line_at(self.raw, ln),
-                    format!("WebBackend::new() must not auto-register optional module symbol `{s}`"),
-                ));
-            }
-        }
-
-        fn visit_attribute(&mut self, attr: &'ast syn::Attribute) {
-            if attr.path().is_ident("cfg")
-                && let Ok(meta) = attr.parse_args::<syn::Meta>()
-                && let Some(feat) = cfg_meta_has_banned_module_feature(&meta)
-            {
-                let ln = attr.pound_token.span.start().line;
-                self.out.push(Violation::new(
-                    self.rel,
-                    ln,
-                    line_at(self.raw, ln),
-                    format!(
-                        "WebBackend::new() must not feature-gate optional module auto-registration (`feature = \"{feat}\"`)"
-                    ),
-                ));
-            }
-            visit::visit_attribute(self, attr);
-        }
-    }
-
-    let mut found = false;
-    for item in &ast.items {
-        if let syn::Item::Impl(imp) = item
-            && imp.trait_.is_none()
-            && !is_cfg_test_attr(&imp.attrs)
-            && matches!(&*imp.self_ty, syn::Type::Path(p) if p.path.segments.last().is_some_and(|s| s.ident == "WebBackend"))
-        {
-            for ii in &imp.items {
-                if let syn::ImplItem::Fn(func) = ii
-                    && func.sig.ident == "new"
-                    && !is_cfg_test_attr(&func.attrs)
-                {
-                    found = true;
-                    let mut scanner = NewBodyScan { rel, raw, out };
-                    for attr in &func.attrs {
-                        scanner.visit_attribute(attr);
-                    }
-                    scanner.visit_block(&func.block);
-                }
-            }
-        }
-    }
-    found
 }

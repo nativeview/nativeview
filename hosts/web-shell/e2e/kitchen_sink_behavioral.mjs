@@ -572,6 +572,39 @@ export async function runKitchenSinkBehavioralSuite({
     await waitForCondition(cdp, "BottomSheet closed", () => !document.querySelector('[data-testid="ks-bottom-sheet"]'));
   }
 
+  // Desktop Menu, Context Menu & System Tray card: Web honestly reports all-Off capabilities
+  // and falls back to in-window controls without throwing errors.
+  const desktopMenuCapsText = await evalJs(
+    cdp,
+    `(() => {
+      const card = document.querySelector('[data-testid="ks-desktop-menu-card"]');
+      const caps = document.querySelector('[data-testid="ks-desktop-menu-caps"]');
+      if (card) card.scrollIntoView({ block: 'center' });
+      return caps ? caps.textContent : '';
+    })()`
+  );
+  for (const expected of ["App Menu: Off", "Window Menu: Off", "Context Menu: Off", "System Tray: Off"]) {
+    if (!desktopMenuCapsText || !desktopMenuCapsText.includes(expected)) {
+      throw new Error(`DesktopMenu Web capabilities check failed (missing "${expected}"): ${JSON.stringify(desktopMenuCapsText)}`);
+    }
+  }
+  await clickElement(cdp, findByTestId("ks-desktop-menu-context"), "Click Desktop Context Menu fallback");
+  await waitForCondition(
+    cdp,
+    "Desktop context menu fallback toast rendered",
+    () => Boolean(document.querySelector('[data-testid="nve-toast-viewport"]')?.textContent?.includes("In-Window Context Fallback"))
+  );
+  await clickElement(
+    cdp,
+    `document.querySelector('[data-testid="nve-toast-viewport"] [aria-label="Dismiss notification"]')`,
+    "Dismiss desktop context menu fallback toast"
+  );
+  await waitForCondition(
+    cdp,
+    "Desktop fallback toast dismissed cleanly",
+    () => !document.querySelector('[data-testid="nve-toast-viewport"]')
+  );
+
   // =========================================================================
   // 5. Layout & Virtualization: Tabs ARIA, SplitPane drag, VirtualList controlled scroll
   // =========================================================================

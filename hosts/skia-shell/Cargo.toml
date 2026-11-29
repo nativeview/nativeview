@@ -43,6 +43,7 @@ nve-secure-store = { workspace = true }
 nve-linking = { workspace = true }
 nve-system-env = { workspace = true }
 nve-haptics = { workspace = true }
+nve-desktop-menu = { workspace = true }
 nve-accessibility = { workspace = true }
 accesskit = { workspace = true }
 accesskit_winit = { workspace = true }

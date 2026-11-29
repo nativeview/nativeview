@@ -15,6 +15,11 @@ use nve_store::wire::WireEncoder;
 use nve_store::{ChangeSet, NodeId, NodeStore};
 use nve_clipboard::generated::ClipboardBackend as DirectClipboardOps;
 use nve_clipboard::{ClipboardBackend, DirectClipboardClient, MemoryClipboard};
+use nve_desktop_menu::generated::DesktopMenuBackend as DirectDesktopMenuOps;
+use nve_desktop_menu::{
+    DesktopMenuBackend, DesktopMenuCapabilities, DirectDesktopMenuClient, MemoryDesktopMenu,
+    MenuBuilder, MenuItemPatch,
+};
 use nve_engine::{Viewport, WakeBridge};
 use nve_filesystem::generated::FilesystemBackend as DirectFilesystemOps;
 use nve_filesystem::{DirectFilesystemClient, FilesystemBackend, MemoryFilesystem, StandardPathKind};
@@ -54,6 +59,7 @@ pub(super) static DIRECT_REGISTRY_TEST_LOCK: Mutex<()> = Mutex::new(());
 pub(super) struct TestMemoryHandles {
     pub(super) linking: Arc<MemoryLinking>,
     pub(super) haptics: Arc<MemoryHaptics>,
+    pub(super) desktop_menu: Arc<MemoryDesktopMenu>,
     pub(super) channel_bus: Arc<Mutex<NveChannelBus>>,
 }
 
@@ -63,6 +69,7 @@ pub(super) fn make_memory_services() -> (TestMemoryHandles, Arc<SkiaHostServices
     fs.set_standard_path(StandardPathKind::Cache, "/tmp/nve-test-cache");
     let linking = Arc::new(MemoryLinking::new());
     let haptics = Arc::new(MemoryHaptics::new());
+    let desktop_menu = Arc::new(MemoryDesktopMenu::new());
     let sys_env = Arc::new(MemorySystemEnv::with_initial(
         ThemeSnapshot {
             color_scheme: Some(ColorScheme::Light),
@@ -89,6 +96,7 @@ pub(super) fn make_memory_services() -> (TestMemoryHandles, Arc<SkiaHostServices
         .set::<dyn LinkingBackend>(Arc::clone(&linking) as _)
         .set::<dyn SystemEnvBackend>(sys_env)
         .set::<dyn HapticsBackend>(Arc::clone(&haptics) as _)
+        .set::<dyn DesktopMenuBackend>(Arc::clone(&desktop_menu) as _)
         .build();
 
     let channel_bus = mem.channel_bus();
@@ -97,6 +105,7 @@ pub(super) fn make_memory_services() -> (TestMemoryHandles, Arc<SkiaHostServices
         TestMemoryHandles {
             linking,
             haptics,
+            desktop_menu,
             channel_bus,
         },
         svc,
@@ -117,7 +126,7 @@ fn skia_host_services_dispatches_all_sdk_capabilities_direct_ffi_and_channel_bus
     let local_async = Arc::new(LocalAsyncTable::new());
 
     // SAFETY: `direct_binding` stays alive and registered for the entire scope of this test.
-    let (clipboard, filesystem, secure_store, linking, system_env, haptics) = unsafe {
+    let (clipboard, filesystem, secure_store, linking, system_env, haptics, desktop_menu) = unsafe {
         (
             DirectClipboardClient::from_env(env, Arc::clone(&local_async))
                 .expect("direct clipboard ops"),
@@ -131,6 +140,8 @@ fn skia_host_services_dispatches_all_sdk_capabilities_direct_ffi_and_channel_bus
                 .expect("direct system-env ops"),
             DirectHapticsClient::from_env(env, Arc::clone(&local_async))
                 .expect("direct haptics ops"),
+            DirectDesktopMenuClient::from_env(env, Arc::clone(&local_async))
+                .expect("direct desktop-menu ops"),
         )
     };
 
@@ -187,6 +198,33 @@ fn skia_host_services_dispatches_all_sdk_capabilities_direct_ffi_and_channel_bus
     haptics.notification(NotificationHaptic::Success).unwrap();
     haptics.selection().unwrap();
     assert_eq!(handles.haptics.log().len(), 3);
+
+    // 6b. Direct typed DesktopMenu (`interface_id = 0x0017`)
+    assert_eq!(
+        desktop_menu.capabilities().unwrap(),
+        DesktopMenuCapabilities {
+            has_app_menu_bar: true,
+            has_window_menu_bar: true,
+            has_native_context_menu: true,
+            has_system_tray: true,
+        }
+    );
+    let menu = MenuBuilder::new()
+        .submenu(1, "File", |m| m.action(10, "New", "CmdOrCtrl+N"))
+        .build_items()
+        .unwrap();
+    desktop_menu.set_app_menu(menu).unwrap();
+    assert_eq!(handles.desktop_menu.app_menu().len(), 2);
+    desktop_menu
+        .update_item(MenuItemPatch {
+            item_id: 10,
+            label: Some("New File".into()),
+            enabled: Some(false),
+            checked: None,
+        })
+        .unwrap();
+    assert_eq!(handles.desktop_menu.app_menu()[1].label, "New File");
+    assert!(!handles.desktop_menu.app_menu()[1].enabled);
 
     // 7. NveChannelBus publish from app through lean NVE_IFACE_HOST = 5 callback
     let ffi = FfiHostServices::with_callbacks(services.callbacks());
@@ -631,6 +669,17 @@ fn native_skia_host_services_delivers_typed_system_env_without_wire_codecs() {
         .slots()
         .get::<dyn FilesystemBackend>()
         .expect("filesystem slot");
+    let native_menu = services
+        .slots()
+        .get::<dyn DesktopMenuBackend>()
+        .expect("desktop_menu slot");
+    let native_menu_caps = native_menu.capabilities().expect("native desktop menu caps");
+    #[cfg(target_os = "macos")]
+    assert!(native_menu_caps.has_app_menu_bar && native_menu_caps.has_native_context_menu);
+    #[cfg(target_os = "windows")]
+    assert!(native_menu_caps.has_window_menu_bar && native_menu_caps.has_native_context_menu);
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let _ = native_menu_caps;
 
     let theme = system_env.get_theme().expect("native theme");
     let locale = system_env.get_locale().expect("native locale");

@@ -537,6 +537,7 @@ void nve_test_qt_input_and_scroll();
 void nve_test_qt_a11y_and_media();
 void nve_test_qt_canvas_and_pair();
 void nve_test_qt_window_manager();
+void nve_test_qt_desktop_menu();
 
 /// `QObject::children()` is a live list: every walk that unparents children (a container's stale
 /// children, a destroyed container handing its children back) works on a snapshot. Frame 2 drops
@@ -627,6 +628,7 @@ int main(int argc, char** argv) {
   nve_test_qt_canvas_and_pair();
   nve_test_qt_window_manager();
   nve_test_qt_direct_modules();
+  nve_test_qt_desktop_menu();
   std::cout << "nve_qt_shell_test: ok\n";
   return 0;
 }

@@ -1,0 +1,23 @@
+[package]
+name = "nve-desktop-menu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Standalone opt-in NVE native desktop menu bar, context menu, and system tray capability module (NVE_MOD_DESKTOP_MENU_SERVICE_ID = 0x0017; zero GTK3 / muda / tray-icon)"
+
+[dependencies]
+nve-abi = { workspace = true }
+nve-host-services = { workspace = true }
+
+[build-dependencies]
+nve-codegen = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "desktop_menu_bench"
+harness = false
+
+[lints]
+workspace = true

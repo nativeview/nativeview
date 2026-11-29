@@ -1,0 +1,335 @@
+//! Native desktop menu bar & context menu model for **Aether Studio Workspace**.
+//!
+//! Uses `nve-desktop-menu`'s flat parent-indexed [`MenuBuilder`] so macOS (`NSMenu`), Windows
+//! (`HMENU` + `HACCEL`), Linux GTK4 (`GMenu`), and Qt 6 (`QMenuBar`) receive a real OS menu bar
+//! when `capabilities()` reports `has_app_menu_bar || has_window_menu_bar`, while Web and mobile
+//! hosts (which honestly report all-`false`) keep `nve-ui`'s in-window menus untouched.
+
+use nve_desktop_menu::{
+    MenuBuilder, MenuItemPatch, MenuItemSpec, PredefinedMenuRole,
+};
+
+use crate::state::{ActiveView, WorkspaceState};
+
+/// Top-level submenu IDs.
+pub const MENU_ROOT_FILE: u32 = 1;
+pub const MENU_ROOT_EDIT: u32 = 2;
+pub const MENU_ROOT_VIEW: u32 = 3;
+pub const MENU_ROOT_WINDOW: u32 = 4;
+
+/// File menu item IDs.
+pub const MENU_FILE_NEW_TASK: u32 = 10;
+pub const MENU_FILE_TOGGLE_PALETTE: u32 = 11;
+pub const MENU_FILE_SEP: u32 = 12;
+pub const MENU_FILE_QUIT: u32 = 13;
+
+/// Edit predefined role IDs.
+pub const MENU_EDIT_UNDO: u32 = 20;
+pub const MENU_EDIT_REDO: u32 = 21;
+pub const MENU_EDIT_SEP: u32 = 22;
+pub const MENU_EDIT_CUT: u32 = 23;
+pub const MENU_EDIT_COPY: u32 = 24;
+pub const MENU_EDIT_PASTE: u32 = 25;
+pub const MENU_EDIT_SELECT_ALL: u32 = 26;
+
+/// View menu item IDs (radio group 1 for active workspace view + Studio Inspector checkbox).
+pub const MENU_VIEW_RADIO_GROUP: u16 = 1;
+pub const MENU_VIEW_BOARD: u32 = 30;
+pub const MENU_VIEW_DOCS: u32 = 31;
+pub const MENU_VIEW_WORKBENCH: u32 = 32;
+pub const MENU_VIEW_METRICS: u32 = 33;
+pub const MENU_VIEW_SEP: u32 = 34;
+pub const MENU_VIEW_TOGGLE_STUDIO: u32 = 35;
+
+/// Window predefined role IDs.
+pub const MENU_WINDOW_MINIMIZE: u32 = 40;
+pub const MENU_WINDOW_ZOOM: u32 = 41;
+pub const MENU_WINDOW_FULLSCREEN: u32 = 42;
+pub const MENU_WINDOW_CLOSE: u32 = 43;
+
+/// Context menu item IDs (matching primary actions so one handler dispatches both).
+pub const MENU_CTX_NEW_TASK: u32 = 101;
+pub const MENU_CTX_TOGGLE_PALETTE: u32 = 102;
+pub const MENU_CTX_SEP: u32 = 103;
+pub const MENU_CTX_TOGGLE_STUDIO: u32 = 104;
+
+/// Builds the full flat parent-indexed Studio menu bar (`File`, `Edit`, `View`, `Window`).
+pub fn build_studio_menu(active_view: ActiveView, studio_panel_open: bool) -> Vec<MenuItemSpec> {
+    MenuBuilder::new()
+        .submenu(MENU_ROOT_FILE, "File", |m| {
+            m.action(MENU_FILE_NEW_TASK, "New Task", "CmdOrCtrl+N")
+                .action(MENU_FILE_TOGGLE_PALETTE, "Command Palette", "CmdOrCtrl+K")
+                .separator(MENU_FILE_SEP)
+                .predefined(MENU_FILE_QUIT, PredefinedMenuRole::Quit)
+        })
+        .submenu(MENU_ROOT_EDIT, "Edit", |m| {
+            m.predefined(MENU_EDIT_UNDO, PredefinedMenuRole::Undo)
+                .predefined(MENU_EDIT_REDO, PredefinedMenuRole::Redo)
+                .separator(MENU_EDIT_SEP)
+                .predefined(MENU_EDIT_CUT, PredefinedMenuRole::Cut)
+                .predefined(MENU_EDIT_COPY, PredefinedMenuRole::Copy)
+                .predefined(MENU_EDIT_PASTE, PredefinedMenuRole::Paste)
+                .predefined(MENU_EDIT_SELECT_ALL, PredefinedMenuRole::SelectAll)
+        })
+        .submenu(MENU_ROOT_VIEW, "View", |m| {
+            m.radio(
+                MENU_VIEW_BOARD,
+                "Issue Board",
+                "CmdOrCtrl+1",
+                MENU_VIEW_RADIO_GROUP,
+                active_view == ActiveView::Board,
+            )
+            .radio(
+                MENU_VIEW_DOCS,
+                "Docs & Notes",
+                "CmdOrCtrl+2",
+                MENU_VIEW_RADIO_GROUP,
+                active_view == ActiveView::Docs,
+            )
+            .radio(
+                MENU_VIEW_WORKBENCH,
+                "Studio Workbench",
+                "CmdOrCtrl+3",
+                MENU_VIEW_RADIO_GROUP,
+                active_view == ActiveView::Workbench,
+            )
+            .radio(
+                MENU_VIEW_METRICS,
+                "Metrics",
+                "CmdOrCtrl+4",
+                MENU_VIEW_RADIO_GROUP,
+                active_view == ActiveView::Metrics,
+            )
+            .separator(MENU_VIEW_SEP)
+            .checkbox(
+                MENU_VIEW_TOGGLE_STUDIO,
+                "Show Studio Panel",
+                "CmdOrCtrl+Shift+S",
+                studio_panel_open,
+            )
+        })
+        .submenu(MENU_ROOT_WINDOW, "Window", |m| {
+            m.predefined(MENU_WINDOW_MINIMIZE, PredefinedMenuRole::Minimize)
+                .predefined(MENU_WINDOW_ZOOM, PredefinedMenuRole::Zoom)
+                .predefined(MENU_WINDOW_FULLSCREEN, PredefinedMenuRole::FullScreen)
+                .predefined(MENU_WINDOW_CLOSE, PredefinedMenuRole::CloseWindow)
+        })
+        .build_items()
+        .unwrap_or_default()
+}
+
+/// Builds a native right-click context menu for the Studio canvas/board area.
+pub fn build_studio_context_menu(studio_panel_open: bool) -> Vec<MenuItemSpec> {
+    MenuBuilder::new()
+        .action(MENU_CTX_NEW_TASK, "New Task", "CmdOrCtrl+N")
+        .action(MENU_CTX_TOGGLE_PALETTE, "Command Palette", "CmdOrCtrl+K")
+        .separator(MENU_CTX_SEP)
+        .checkbox(
+            MENU_CTX_TOGGLE_STUDIO,
+            "Show Studio Panel",
+            "CmdOrCtrl+Shift+S",
+            studio_panel_open,
+        )
+        .build_items()
+        .unwrap_or_default()
+}
+
+/// Builds an O(1) incremental [`MenuItemPatch`] keeping the native Studio Panel checkbox in sync.
+pub const fn studio_panel_checked_patch(studio_panel_open: bool) -> MenuItemPatch {
+    MenuItemPatch {
+        item_id: MENU_VIEW_TOGGLE_STUDIO,
+        label: None,
+        enabled: None,
+        checked: Some(studio_panel_open),
+    }
+}
+
+/// Applies an incoming `menu_action` item ID to [`WorkspaceState`], returning `true` if mutated.
+pub fn apply_studio_menu_action(state: &mut WorkspaceState, item_id: u32) -> bool {
+    match item_id {
+        MENU_FILE_NEW_TASK | MENU_CTX_NEW_TASK => {
+            state.create_new_task();
+            true
+        }
+        MENU_FILE_TOGGLE_PALETTE | MENU_CTX_TOGGLE_PALETTE => {
+            state.toggle_palette();
+            true
+        }
+        MENU_VIEW_BOARD => {
+            state.select_view(ActiveView::Board);
+            true
+        }
+        MENU_VIEW_DOCS => {
+            state.select_view(ActiveView::Docs);
+            true
+        }
+        MENU_VIEW_WORKBENCH => {
+            state.select_view(ActiveView::Workbench);
+            true
+        }
+        MENU_VIEW_METRICS => {
+            state.select_view(ActiveView::Metrics);
+            true
+        }
+        MENU_VIEW_TOGGLE_STUDIO | MENU_CTX_TOGGLE_STUDIO => {
+            state.toggle_studio_panel();
+            true
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::c_void;
+    use std::sync::Arc;
+
+    use nve_abi::{
+        DirectOpsHeader, InterfaceId, NveDirectHostEnv, SurfaceId, SurfaceToken,
+        NVE_DIRECT_ABI_VERSION,
+    };
+    use nve_desktop_menu::{
+        box_desktop_menu_backend_host_ops, ContextMenuRequest, DesktopMenuCapabilities,
+        MemoryDesktopMenu, MenuEventSource, NveModDesktopMenuHostOps, EVENT_MENU_ACTION,
+        NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+    };
+    use nve_engine::NveApp;
+
+    use super::*;
+    use crate::StudioWorkspaceModule;
+
+    unsafe extern "C" fn test_get_ops(
+        env_ctx: *mut c_void,
+        interface_id: InterfaceId,
+        schema_hash: u64,
+        expected_size: usize,
+    ) -> *const c_void {
+        if env_ctx.is_null() {
+            return core::ptr::null();
+        }
+        // SAFETY: `env_ctx` points to a pinned `OwnedHostOps<NveModDesktopMenuHostOps>` alive for the test.
+        let ops = unsafe { &*(env_ctx as *const nve_abi::OwnedHostOps<NveModDesktopMenuHostOps>) };
+        if ops.interface_id() == interface_id && ops.schema_hash() == schema_hash {
+            let ptr = ops.as_ptr().cast::<c_void>();
+            // SAFETY: `ptr` is owned by `ops`.
+            if unsafe {
+                DirectOpsHeader::validate_prefix(ptr, interface_id, schema_hash, expected_size)
+            } {
+                return ptr;
+            }
+        }
+        core::ptr::null()
+    }
+
+    fn make_direct_env(ops: &nve_abi::OwnedHostOps<NveModDesktopMenuHostOps>) -> NveDirectHostEnv {
+        NveDirectHostEnv {
+            abi_version: NVE_DIRECT_ABI_VERSION,
+            struct_size: core::mem::size_of::<NveDirectHostEnv>() as u32,
+            surface: SurfaceToken::new(SurfaceId::ROOT, 1),
+            env_ctx: (ops as *const nve_abi::OwnedHostOps<NveModDesktopMenuHostOps>).cast_mut().cast(),
+            get_host_ops: Some(test_get_ops),
+            alloc_async_slot: None,
+            cancel_async_slot: None,
+            async_done: None,
+            wake: None,
+        }
+    }
+
+    #[test]
+    fn studio_installs_native_menu_and_dispatches_actions_with_o1_checkbox_sync() {
+        let mem = Arc::new(MemoryDesktopMenu::new());
+        let owned_ops = box_desktop_menu_backend_host_ops(Arc::clone(&mem));
+        let env = make_direct_env(&owned_ops);
+
+        let mut module = StudioWorkspaceModule::with_services(
+            SurfaceId::ROOT,
+            Arc::new(crate::StudioHostServices::new()),
+        );
+        let initial_tasks = module.state_snapshot().current.tasks.len();
+        let initial_panel = module.state_snapshot().current.studio.panel_open;
+
+        let _ = module.bind_direct_host_sync(Some(env));
+        assert!(module.desktop_menu_capabilities().has_app_menu_bar);
+        assert!(
+            !mem.app_menu().is_empty(),
+            "Studio must install its native desktop menu bar on bind_direct_host"
+        );
+
+        // Emit a real binary wire `menu_action` for New Task.
+        let mut payload = Vec::with_capacity(13);
+        payload.push(MenuEventSource::AppMenuBar as u8);
+        payload.extend_from_slice(&0u64.to_le_bytes());
+        payload.extend_from_slice(&MENU_FILE_NEW_TASK.to_le_bytes());
+        assert!(module.dispatch_direct_event(
+            NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+            EVENT_MENU_ACTION,
+            0,
+            &payload,
+        ));
+        assert_eq!(module.state_snapshot().current.tasks.len(), initial_tasks + 1);
+
+        // Toggle Studio panel via menu action and verify O(1) `update_item` synced the checkbox!
+        payload.clear();
+        payload.push(MenuEventSource::AppMenuBar as u8);
+        payload.extend_from_slice(&0u64.to_le_bytes());
+        payload.extend_from_slice(&MENU_VIEW_TOGGLE_STUDIO.to_le_bytes());
+        assert!(module.dispatch_direct_event(
+            NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+            EVENT_MENU_ACTION,
+            0,
+            &payload,
+        ));
+        let toggled = module.state_snapshot().current.studio.panel_open;
+        assert_eq!(toggled, !initial_panel);
+        let synced_item = mem
+            .app_menu()
+            .into_iter()
+            .find(|i| i.id == MENU_VIEW_TOGGLE_STUDIO)
+            .expect("Studio Panel menu item exists");
+        assert_eq!(synced_item.checked, toggled);
+
+        // Switch view to Docs via menu action.
+        payload.clear();
+        payload.push(MenuEventSource::AppMenuBar as u8);
+        payload.extend_from_slice(&0u64.to_le_bytes());
+        payload.extend_from_slice(&MENU_VIEW_DOCS.to_le_bytes());
+        assert!(module.dispatch_direct_event(
+            NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+            EVENT_MENU_ACTION,
+            0,
+            &payload,
+        ));
+        assert_eq!(module.state_snapshot().current.active_view, ActiveView::Docs);
+    }
+
+    #[test]
+    fn studio_falls_back_gracefully_when_web_or_mobile_reports_all_false_capabilities() {
+        let web_caps = DesktopMenuCapabilities {
+            has_app_menu_bar: false,
+            has_window_menu_bar: false,
+            has_native_context_menu: false,
+            has_system_tray: false,
+        };
+        let mem = Arc::new(MemoryDesktopMenu::with_capabilities(web_caps));
+        let owned_ops = box_desktop_menu_backend_host_ops(Arc::clone(&mem));
+        let env = make_direct_env(&owned_ops);
+
+        let mut module = StudioWorkspaceModule::with_services(
+            SurfaceId::ROOT,
+            Arc::new(crate::StudioHostServices::new()),
+        );
+        let _ = module.bind_direct_host_sync(Some(env));
+        assert_eq!(module.desktop_menu_capabilities(), web_caps);
+        assert!(
+            mem.app_menu().is_empty(),
+            "Web/mobile hosts with all-false capabilities must not receive native menu installs"
+        );
+        assert!(!module.host_services().show_desktop_context_menu(ContextMenuRequest {
+            request_id: 1,
+            window_id: 1,
+            x: 10.0,
+            y: 20.0,
+            items: build_studio_context_menu(true),
+        }));
+    }
+}

@@ -1,0 +1,4 @@
+module DesktopMenuHybridAbi [system] {
+  header "nve/desktop_menu/DesktopMenuHybridAbi.generated.h"
+  export *
+}

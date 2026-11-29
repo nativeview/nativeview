@@ -184,6 +184,23 @@ mod suite {
         };
         assert_eq!(haptics.selection(), Err(NveModStatus::Unsupported));
 
+        // Desktop menu resolves over Direct-FFI and honestly reports all-false Web capabilities.
+        use nve_desktop_menu::generated::DesktopMenuBackend as DirectDesktopMenuOps;
+        use nve_desktop_menu::{DesktopMenuCapabilities, DirectDesktopMenuClient};
+        // SAFETY: `web_host` stays alive for the duration of these client calls.
+        let desktop_menu = unsafe {
+            DirectDesktopMenuClient::from_env(direct_env, Arc::clone(&local_async))
+                .expect("resolve DirectDesktopMenuClient")
+        };
+        assert_eq!(
+            desktop_menu.capabilities().expect("web desktop menu caps"),
+            DesktopMenuCapabilities::default()
+        );
+        assert_eq!(
+            desktop_menu.remove_tray_icon(1),
+            Err(NveModStatus::Unsupported)
+        );
+
         // Async Pending handler over lean C ABI bridge (`NVE_IFACE_HOST = 5`) + cancellation.
         struct PendingCustomHandler;
         impl HostServiceHandler for PendingCustomHandler {

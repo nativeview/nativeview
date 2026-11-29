@@ -85,6 +85,7 @@ fn binary_state_codec_roundtrips_all_fields_and_rejects_corruption() {
         spring_preset: SpringPreset::Bouncy,
         motion_toggled: true,
         active_tab: "binary".to_owned(),
+        ..KitchenSinkState::default()
     };
 
     let bytes = encode_kitchen_sink_state(&state);
@@ -567,4 +568,147 @@ fn two_col_cells_share_the_row_with_equal_widths() {
     assert!((counter.width - cursor.width).abs() < 1.0, "equal-width cells {counter:?} {cursor:?}");
     assert!(counter.height > 60.0 && cursor.height > 60.0, "cells keep their content height");
     assert!(buttons.y >= counter.y + counter.height, "the next row starts below the first");
+}
+
+#[test]
+fn desktop_menu_direct_ffi_syncs_caps_and_dispatches_menu_and_tray_events() {
+    use std::ffi::c_void;
+    use std::sync::Arc;
+
+    use nve_abi::{
+        DirectOpsHeader, InterfaceId, NveDirectHostEnv, SurfaceToken, NVE_DIRECT_ABI_VERSION,
+    };
+    use nve_desktop_menu::{
+        box_desktop_menu_backend_host_ops, DesktopMenuCapabilities, MemoryDesktopMenu,
+        MenuEventSource, NveModDesktopMenuHostOps, TrayTrigger, EVENT_CONTEXT_MENU_CLOSED,
+        EVENT_MENU_ACTION, EVENT_TRAY_ACTIVATED, NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+    };
+    use nve_example_kitchen_sink::{KS_MENU_INCREMENT, KS_MENU_RESET};
+
+    unsafe extern "C" fn test_get_ops(
+        env_ctx: *mut c_void,
+        interface_id: InterfaceId,
+        schema_hash: u64,
+        expected_size: usize,
+    ) -> *const c_void {
+        if env_ctx.is_null() {
+            return core::ptr::null();
+        }
+        // SAFETY: `env_ctx` points to a pinned `OwnedHostOps<NveModDesktopMenuHostOps>` alive for the test.
+        let ops = unsafe { &*(env_ctx as *const nve_abi::OwnedHostOps<NveModDesktopMenuHostOps>) };
+        if ops.interface_id() == interface_id && ops.schema_hash() == schema_hash {
+            let ptr = ops.as_ptr().cast::<c_void>();
+            // SAFETY: `ptr` is owned by `ops`.
+            if unsafe {
+                DirectOpsHeader::validate_prefix(ptr, interface_id, schema_hash, expected_size)
+            } {
+                return ptr;
+            }
+        }
+        core::ptr::null()
+    }
+
+    let mem = Arc::new(MemoryDesktopMenu::new());
+    let owned_ops = box_desktop_menu_backend_host_ops(Arc::clone(&mem));
+    let env = NveDirectHostEnv {
+        abi_version: NVE_DIRECT_ABI_VERSION,
+        struct_size: core::mem::size_of::<NveDirectHostEnv>() as u32,
+        surface: SurfaceToken::new(SurfaceId::ROOT, 1),
+        env_ctx: (&owned_ops as *const nve_abi::OwnedHostOps<NveModDesktopMenuHostOps>)
+            .cast_mut()
+            .cast(),
+        get_host_ops: Some(test_get_ops),
+        alloc_async_slot: None,
+        cancel_async_slot: None,
+        async_done: None,
+        wake: None,
+    };
+
+    let mut module = KitchenSinkModule::create(SurfaceId::ROOT);
+    let mut headless = HeadlessBackend::new();
+    headless.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 1440.0,
+            height: 900.0,
+            scale_factor: 1.0,
+        },
+    );
+    module.commit_to(FrameId(1), &mut headless).expect("frame 1");
+    press_test_id(module.surface_mut(), &mut headless, "ks-nav-overlays", 2);
+
+    assert!(module.bind_direct_host_sync(Some(env)));
+    assert_eq!(
+        module.state_snapshot().desktop_menu_caps,
+        DesktopMenuCapabilities {
+            has_app_menu_bar: true,
+            has_window_menu_bar: true,
+            has_native_context_menu: true,
+            has_system_tray: true,
+        }
+    );
+
+    // Clicking Install Native Menu populates `mem.app_menu()` over Direct-FFI!
+    press_test_id(module.surface_mut(), &mut headless, "ks-desktop-menu-install", 3);
+    assert!(!mem.app_menu().is_empty(), "Kitchen Sink install button must push menu over Direct-FFI");
+
+    // Emit MenuAction(KS_MENU_INCREMENT) -> increments counter and updates last-event badge.
+    let mut payload = Vec::with_capacity(13);
+    payload.push(MenuEventSource::AppMenuBar as u8);
+    payload.extend_from_slice(&0u64.to_le_bytes());
+    payload.extend_from_slice(&KS_MENU_INCREMENT.to_le_bytes());
+    assert!(module.dispatch_direct_event(
+        NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+        EVENT_MENU_ACTION,
+        0,
+        &payload,
+    ));
+    assert_eq!(module.count(), 1);
+    assert_eq!(
+        module.state_snapshot().desktop_menu_last_event,
+        format!("MenuAction(#{KS_MENU_INCREMENT})")
+    );
+
+    // Emit MenuAction(KS_MENU_RESET) -> resets counter to 0.
+    payload.clear();
+    payload.push(MenuEventSource::ContextMenu as u8);
+    payload.extend_from_slice(&1u64.to_le_bytes());
+    payload.extend_from_slice(&KS_MENU_RESET.to_le_bytes());
+    assert!(module.dispatch_direct_event(
+        NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+        EVENT_MENU_ACTION,
+        0,
+        &payload,
+    ));
+    assert_eq!(module.count(), 0);
+
+    // Emit ContextMenuClosed and TrayActivated events.
+    assert!(module.dispatch_direct_event(
+        NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+        EVENT_CONTEXT_MENU_CLOSED,
+        0,
+        &42u64.to_le_bytes(),
+    ));
+    assert_eq!(
+        module.state_snapshot().desktop_menu_last_event,
+        "ContextMenuClosed(#42)"
+    );
+
+    let mut tray_payload = Vec::with_capacity(13);
+    tray_payload.extend_from_slice(&1u32.to_le_bytes());
+    tray_payload.push(TrayTrigger::LeftClick as u8);
+    tray_payload.extend_from_slice(&100.0f32.to_le_bytes());
+    tray_payload.extend_from_slice(&20.0f32.to_le_bytes());
+    assert!(module.dispatch_direct_event(
+        NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+        EVENT_TRAY_ACTIVATED,
+        0,
+        &tray_payload,
+    ));
+    assert!(module.state_snapshot().desktop_menu_last_event.contains("TrayActivated(#1"));
+
+    module.commit_to(FrameId(4), &mut headless).expect("frame 4");
+    let tree = headless.render_ascii_tree(module.surface().store());
+    assert!(tree.contains("App Menu: On"));
+    assert!(tree.contains("TrayActivated(#1"));
 }
