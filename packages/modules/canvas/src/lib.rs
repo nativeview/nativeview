@@ -285,7 +285,7 @@ mod tests {
                 &mut tx,
                 n,
                 Some(&reg),
-                CanvasPaintSize::new(100.0, 50.0, 1.0),
+                CanvasPaintSize::new(100.0, 50.0),
                 move |p, size| {
                     s.fetch_add(1, Ordering::Relaxed);
                     p.fill_rect(0.0, 0.0, size.width, size.height, ColorRgba::WHITE);
@@ -301,7 +301,7 @@ mod tests {
         assert!(weak.upgrade().is_some());
 
         let mut rec = DrawListRecorder::new();
-        assert!(reg.paint(n1, &mut rec, CanvasPaintSize::new(64.0, 32.0, 2.0)));
+        assert!(reg.paint(n1, &mut rec, CanvasPaintSize::new(64.0, 32.0)));
         assert_eq!(rec.finish().len(), 1);
         assert_eq!(
             weak.upgrade().expect("still alive").load(Ordering::Relaxed),
@@ -334,7 +334,7 @@ mod tests {
         assert_ne!(n2, n1);
         assert!(!reg.contains(n2));
         let mut rec_recycled = DrawListRecorder::new();
-        assert!(!reg.paint(n2, &mut rec_recycled, CanvasPaintSize::new(10.0, 10.0, 1.0)));
+        assert!(!reg.paint(n2, &mut rec_recycled, CanvasPaintSize::new(10.0, 10.0)));
 
         // Removing old n1 drops the captured Arc immediately.
         assert!(reg.remove(n1));
@@ -348,7 +348,7 @@ mod tests {
                 &mut tx,
                 n2,
                 None,
-                CanvasPaintSize::new(40.0, 20.0, 1.0),
+                CanvasPaintSize::new(40.0, 20.0),
                 |p, size| {
                     p.fill_rect(0.0, 0.0, size.width, size.height, ColorRgba::BLACK);
                 },
@@ -430,7 +430,7 @@ mod tests {
         assert!(reg.contains(live_b));
         assert!(!reg.contains(stale_a));
         let mut sink = DrawListRecorder::new();
-        assert!(reg.paint(live_b, &mut sink, CanvasPaintSize::new(10.0, 10.0, 1.0)));
+        assert!(reg.paint(live_b, &mut sink, CanvasPaintSize::new(10.0, 10.0)));
         assert_eq!(b_calls.load(Ordering::Relaxed), 1);
 
         // Removing `live_b` without calling `reg.remove`: `invalidate` must return `None` and

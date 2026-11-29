@@ -8,22 +8,19 @@ use crate::desc::ClipDepthTracker;
 use crate::polyline::{PolylineBacking, PolylinePoints};
 use crate::MAX_POLYLINE_POINTS;
 
-/// Logical canvas dimensions and backing scale factor supplied to direct canvas painters.
+/// Logical canvas dimensions supplied to direct canvas painters. Painters always draw in
+/// logical units: every backend maps them onto device pixels (Skia replays a recorded picture
+/// under the backing-scale transform, Web sets a Canvas2D transform).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CanvasPaintSize {
     pub width: f32,
     pub height: f32,
-    pub scale_factor: f32,
 }
 
 impl CanvasPaintSize {
     #[inline]
-    pub const fn new(width: f32, height: f32, scale_factor: f32) -> Self {
-        Self {
-            width,
-            height,
-            scale_factor,
-        }
+    pub const fn new(width: f32, height: f32) -> Self {
+        Self { width, height }
     }
 }
 

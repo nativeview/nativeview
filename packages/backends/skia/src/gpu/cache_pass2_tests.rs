@@ -11,7 +11,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
-use nve_abi::{ColorRgba, EventBatchBuf, SurfaceId};
+use nve_abi::{ColorRgba, SurfaceId};
 use nve_engine::{LayoutRect, StoreBackend, Viewport};
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, Rgba, TableSlot};
 use nve_tables::tables::{ImageFit, Layout, TextInput, Typography};
@@ -26,7 +26,7 @@ use super::super::renderer_cache::{
     MAX_TEXT_BLOB_BYTES,
 };
 use super::super::*;
-use crate::table_system::{SkiaSystemPaintCtx, SkiaTableRegistry, SkiaTableSystem};
+use crate::table_system::{fill_test_rect, PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
 use crate::text::{CosmicTextEngine, TextAlign};
 use crate::{DisplayList, PaintOp, PixelBuffer, SkiaBackend, FOCUS_RING_COLOR};
 
@@ -47,22 +47,16 @@ impl SkiaTableSystem for SecondPluginSystem {
         SecondPlugin::slot()
     }
 
-    fn paint_node(&self, ctx: &mut SkiaSystemPaintCtx<'_>, store: &NodeStore, node: NodeId) {
+    fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
         self.calls.fetch_add(1, Ordering::Relaxed);
         let Some(row) = store.try_row::<SecondPlugin>(node) else {
-            return;
+            return false;
         };
-        let c = ColorRgba::from_u32(row.accent_rgba());
-        // Paint a distinct strip in the bottom-right quadrant so both A and B can be verified.
-        let x0 = ((ctx.rect.x + ctx.rect.width * 0.5).round() as i32) + 4;
-        let y0 = ((ctx.rect.y + ctx.rect.height * 0.5).round() as i32) + 4;
-        let x1 = ((ctx.rect.x + ctx.rect.width).round() as i32) - 4;
-        let y1 = ((ctx.rect.y + ctx.rect.height).round() as i32) - 4;
-        for y in y0..y1 {
-            for x in x0..x1 {
-                ctx.buffer.blend_pixel(x, y, c, ctx.opacity);
-            }
-        }
+        // A distinct strip in the bottom-right quadrant so both A and B can be verified.
+        let (w, h) = (target.width(), target.height());
+        let rect = (w * 0.5 + 4.0, h * 0.5 + 4.0, w * 0.5 - 8.0, h * 0.5 - 8.0);
+        fill_test_rect(target, rect, ColorRgba::from_u32(row.accent_rgba()));
+        true
     }
 }
 
@@ -76,17 +70,11 @@ impl SkiaTableSystem for FixedColorParitySystem {
         ParityPlugin::slot()
     }
 
-    fn paint_node(&self, ctx: &mut SkiaSystemPaintCtx<'_>, _store: &NodeStore, _node: NodeId) {
+    fn paint(&self, _store: &NodeStore, _node: NodeId, target: &PluginCanvas<'_>) -> bool {
         self.calls.fetch_add(1, Ordering::Relaxed);
-        let x0 = (ctx.rect.x.round() as i32) + 4;
-        let y0 = (ctx.rect.y.round() as i32) + 4;
-        let x1 = ((ctx.rect.x + ctx.rect.width).round() as i32) - 4;
-        let y1 = ((ctx.rect.y + ctx.rect.height).round() as i32) - 4;
-        for y in y0..y1 {
-            for x in x0..x1 {
-                ctx.buffer.blend_pixel(x, y, self.color, ctx.opacity);
-            }
-        }
+        let (w, h) = (target.width(), target.height());
+        fill_test_rect(target, (4.0, 4.0, w - 8.0, h - 8.0), self.color);
+        true
     }
 }
 
@@ -284,12 +272,12 @@ fn multi_table_late_registration_and_table_registry_mut_invalidate_plugin_cache(
     let mut surface = CpuSkiaSurface::new(140, 140).unwrap();
     let mut buf = PixelBuffer::new(140, 140);
     {
-        let (scene, reg, ev) = backend.scene_paint_parts_mut();
+        let (scene, reg) = backend.scene_paint_parts();
         surface
-            .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg, ev)))
+            .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg)))
             .unwrap();
     }
-    assert_eq!(surface.cache_stats().plugin_rasterizations, 1);
+    assert_eq!(surface.cache_stats().plugin_recordings, 1);
     surface.copy_to_pixel_buffer(&mut buf).unwrap();
     assert_eq!(buf.get_rgb(20, 20), Some((220, 40, 40)));
     assert_eq!(buf.get_rgb(90, 90), Some((220, 40, 40)), "table B not registered yet");
@@ -299,12 +287,12 @@ fn multi_table_late_registration_and_table_registry_mut_invalidate_plugin_cache(
     backend.commit(&store, &ChangeSet::default()).unwrap();
     surface.reset_cache_stats();
     {
-        let (scene, reg, ev) = backend.scene_paint_parts_mut();
+        let (scene, reg) = backend.scene_paint_parts();
         surface
-            .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg, ev)))
+            .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg)))
             .unwrap();
     }
-    assert_eq!(surface.cache_stats().plugin_rasterizations, 1);
+    assert_eq!(surface.cache_stats().plugin_recordings, 1);
     assert_eq!(calls_b.load(Ordering::Relaxed), 1);
     surface.copy_to_pixel_buffer(&mut buf).unwrap();
     assert_eq!(buf.get_rgb(20, 20), Some((220, 40, 40)));
@@ -319,12 +307,12 @@ fn multi_table_late_registration_and_table_registry_mut_invalidate_plugin_cache(
     });
     surface.reset_cache_stats();
     {
-        let (scene, reg, ev) = backend.scene_paint_parts_mut();
+        let (scene, reg) = backend.scene_paint_parts();
         surface
-            .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg, ev)))
+            .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg)))
             .unwrap();
     }
-    assert_eq!(surface.cache_stats().plugin_rasterizations, 1);
+    assert_eq!(surface.cache_stats().plugin_recordings, 1);
     assert_eq!(calls_green.load(Ordering::Relaxed), 1);
     surface.copy_to_pixel_buffer(&mut buf).unwrap();
     assert_eq!(buf.get_rgb(20, 20), Some((20, 210, 90)));
@@ -353,7 +341,6 @@ fn ten_thousand_frame_multi_cache_churn_respects_every_individual_cap() {
     let calls = Arc::new(AtomicU32::new(0));
     let mut registry = SkiaTableRegistry::new();
     registry.register(CountingPluginSystem { calls });
-    let mut events = EventBatchBuf::new();
 
     let mut surface = CpuSkiaSurface::new(160, 48).unwrap();
     for i in 0..10_000u32 {
@@ -399,7 +386,7 @@ fn ten_thousand_frame_multi_cache_churn_respects_every_individual_cap() {
                 &dl,
                 1.0,
                 ColorRgba::BLACK,
-                Some((&store, &registry, &mut events)),
+                Some((&store, &registry)),
             )
             .unwrap();
 
@@ -421,7 +408,7 @@ fn ten_thousand_frame_multi_cache_churn_respects_every_individual_cap() {
     assert!(s.evictions >= 7_900);
     assert_eq!(s.text_blob_entries, MAX_TEXT_BLOBS);
     assert_eq!(s.image_entries, MAX_SKIA_IMAGES);
-    assert_eq!(s.plugin_entries, MAX_SKIA_PLUGINS);
+    assert_eq!(s.plugin_entries, 300, "300 plugin pictures fit the picture cache");
     assert_eq!(s.mask_filter_entries, MAX_MASK_FILTERS);
     assert!(s.mask_filter_bytes <= MAX_MASK_FILTER_BYTES);
 }

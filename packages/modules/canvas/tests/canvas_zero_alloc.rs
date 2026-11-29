@@ -358,7 +358,7 @@ fn direct_registry_paint_and_invalidate_allocate_zero() {
         tx.commit_into(&mut changes);
     }
 
-    let size = CanvasPaintSize::new(320.0, 180.0, 2.0);
+    let size = CanvasPaintSize::new(320.0, 180.0);
     let (allocs, sink) = measure_allocs(|| {
         let mut sink = CountingSink::default();
         for i in 0..120u32 {
@@ -570,7 +570,7 @@ fn direct_registry_paint_allows_reentrant_remove_and_invalidate_without_deadlock
         assert!(reg.paint(
             node_self_remove,
             &mut painter,
-            CanvasPaintSize::new(32.0, 32.0, 1.0)
+            CanvasPaintSize::new(32.0, 32.0)
         ));
     }
     assert!(!reg.contains(node_self_remove));

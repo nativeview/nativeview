@@ -9,8 +9,10 @@ nve-abi = { workspace = true }
 nve-backend-skia = { workspace = true }
 nve-store = { workspace = true }
 nve-svg = { workspace = true }
+skia-safe = { workspace = true }
 
 [dev-dependencies]
+nve-tables = { workspace = true }
 nve-engine = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

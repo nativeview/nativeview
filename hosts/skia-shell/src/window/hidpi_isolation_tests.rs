@@ -20,7 +20,6 @@ use nve_canvas::{Canvas, DrawList};
 use nve_runtime::direct::DirectDrainScratch;
 use nve_store::wire::WireEncoder;
 use nve_store::{ChangeSet, Length, NodeStore};
-use nve_svg_skia::SvgCacheKey;
 use nve_system_env::{
     ColorScheme, LocaleSnapshot, MemorySystemEnv, SystemEnvBackend, TextDirection, ThemeSnapshot,
     EVENT_THEME_CHANGED, NVE_MOD_SYSTEM_ENV_SERVICE_ID,
@@ -241,7 +240,7 @@ fn make_services_with_env() -> (Arc<MemorySystemEnv>, Arc<SkiaHostServices>) {
 }
 
 #[test]
-fn multi_window_fractional_hidpi_isolates_siblings_hit_test_ime_a11y_and_svg_cache() {
+fn multi_window_fractional_hidpi_isolates_siblings_hit_test_ime_and_a11y() {
     let _lock = DIRECT_REGISTRY_TEST_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
@@ -460,16 +459,6 @@ fn multi_window_fractional_hidpi_isolates_siblings_hit_test_ime_a11y_and_svg_cac
     // Window B click still works cleanly at its untouched 2.0x scale.
     assert!(host.route_click(2, 60.0, 20.0).expect("click btn B"));
     assert_eq!(clicks_b.load(Ordering::Relaxed), 1);
-
-    // SVG cache keys stay strictly distinct across fractional scales (1.0/1.25/1.5/2.0 -> 24/30/36/48px).
-    let svg_keys: std::collections::HashSet<SvgCacheKey> = [1.0f32, 1.25, 1.5, 2.0]
-        .into_iter()
-        .map(|s| {
-            let dim = (24.0 * s).round() as u32;
-            SvgCacheKey::new(0x1234_5678, dim, dim, None)
-        })
-        .collect();
-    assert_eq!(svg_keys.len(), 4, "fractional DPI scales must map to 4 distinct SvgCacheKeys");
 
     // Global `ThemeChanged` + `Focused(true)` OS refresh must update shared OS fields on BOTH
     // windows while preserving Window A's 1.25x and Window B's 2.0x scales!

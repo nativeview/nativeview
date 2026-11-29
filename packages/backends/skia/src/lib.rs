@@ -120,8 +120,7 @@ pub use inspector::*;
 pub use paint_op::{DisplayList, PaintOp};
 pub use pixel_buffer::PixelBuffer;
 pub use retained::{CompositorScene, SceneDirtyKind, SceneSyncStats};
-pub use table_system::NativeSkiaSurface;
-pub use table_system::{SkiaSystemPaintCtx, SkiaTableRegistry, SkiaTableSystem};
+pub use table_system::{PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
 pub use text::{parse_font_weight, CosmicTextEngine, TextAlign, DEFAULT_FONT_WEIGHT};
 pub use text_bidi::{ShapedLineLayout, VisualGraphemeCluster};
 pub use text_grapheme::{
@@ -398,7 +397,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     /// onto a one-shot Skia CPU raster surface and reads it back into `buffer`. Frame loops keep a
     /// persistent [`CpuSkiaSurface`] instead (warm caches, zero allocations).
     pub fn rasterize_with_store(
-        &mut self,
+        &self,
         store: &NodeStore,
         buffer: &mut PixelBuffer,
         clear_color: ColorRgba,
@@ -409,7 +408,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             self.viewport.scale_factor,
             buffer,
             clear_color,
-            Some((store, &self.table_registry, &mut self.table_events)),
+            Some((store, &self.table_registry)),
         );
     }
 }

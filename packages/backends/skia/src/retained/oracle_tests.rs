@@ -82,15 +82,15 @@ pub(super) fn assert_scene_matches_fresh_display_list(
             CpuSkiaSurface::new_with_scale(pw, ph, scale).expect("cpu skia oracle");
 
         {
-            let (scene, reg, ev) = backend.scene_paint_parts_mut();
+            let (scene, reg) = backend.scene_paint_parts();
             surf_scene
-                .render_scene_cached_with_plugins(scene, scale, clear, Some((store, reg, ev)))
+                .render_scene_cached_with_plugins(scene, scale, clear, Some((store, reg)))
                 .expect("render scene");
         }
         {
-            let (_, reg, ev) = backend.scene_paint_parts_mut();
+            let (_, reg) = backend.scene_paint_parts();
             surf_oracle
-                .render_cached_with_plugins(&oracle_dl, scale, clear, Some((store, reg, ev)))
+                .render_cached_with_plugins(&oracle_dl, scale, clear, Some((store, reg)))
                 .expect("render oracle");
         }
 

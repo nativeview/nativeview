@@ -5,8 +5,10 @@
 //! uniform 64-byte `NveEvent` records via `EventBatchBuf`, and round-trip over `NVE2` with zero modifications to `nve-backend-skia`.
 
 use nve_abi::{ColorRgba, EventBatchBuf, EventEnum, EventFlags, SurfaceId, TimestampUs};
-use nve_backend_skia::{PixelBuffer, SkiaSystemPaintCtx, SkiaTableRegistry, SkiaTableSystem};
-use nve_engine::LayoutRect;
+use nve_backend_skia::{
+    CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, PluginCanvas, SkiaTableRegistry, SkiaTableSystem,
+};
+use skia_safe::{Color, Color4f, Paint, Rect};
 use nve_store::wire::{WireDecoder, WireEncoder};
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, Rgba, TableSlot};
 
@@ -40,14 +42,15 @@ impl SkiaTableSystem for MockSkiaMapSystem {
         MockSkiaMapTable::slot()
     }
 
-    fn paint_node(&self, ctx: &mut SkiaSystemPaintCtx<'_>, store: &NodeStore, node: NodeId) {
+    fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
         let Some(row) = store.try_row::<MockSkiaMapTable>(node) else {
-            return;
+            return false;
         };
-        let px = (ctx.rect.x + row.pin_x()).round() as i32;
-        let py = (ctx.rect.y + row.pin_y()).round() as i32;
-        ctx.buffer
-            .blend_pixel(px, py, ColorRgba::from_u32(row.pin_color().0), ctx.opacity);
+        let c = ColorRgba::from_u32(row.pin_color().0);
+        let paint = Paint::new(Color4f::from(Color::from_argb(c.a, c.r, c.g, c.b)), None);
+        let pin = Rect::from_xywh(row.pin_x().round(), row.pin_y().round(), 1.0, 1.0);
+        target.canvas().draw_rect(pin, &paint);
+        true
     }
 
     fn handle_command(
@@ -108,26 +111,17 @@ fn third_party_skia_table_system_paints_handles_commands_and_roundtrips_nve2() {
     let mut registry = SkiaTableRegistry::new();
     registry.register(MockSkiaMapSystem);
 
-    let mut buf = PixelBuffer::new(32, 32);
-    buf.clear(ColorRgba::BLACK);
-    let mut events = EventBatchBuf::new();
+    let mut surface = CpuSkiaSurface::new(32, 32).expect("cpu surface");
     {
-        let mut ctx = SkiaSystemPaintCtx {
-            buffer: &mut buf,
-            rect: LayoutRect {
-                x: 2.0,
-                y: 3.0,
-                width: 24.0,
-                height: 24.0,
-            },
-            clip_rect: None,
-            scale_factor: 1.0,
-            opacity: 1.0,
-            inherited_text_color: Rgba::WHITE,
-            events: &mut events,
-        };
-        assert_eq!(registry.paint_node(&mut ctx, &replica, node), 1);
+        let canvas = surface.canvas();
+        canvas.clear(Color::BLACK);
+        canvas.translate((2.0, 3.0));
+        let target = PluginCanvas::new(canvas, 24.0, 24.0, Rgba::WHITE);
+        assert!(registry.paint(&replica, node, &target));
     }
+    let mut buf = PixelBuffer::new(32, 32);
+    surface.copy_to_pixel_buffer(&mut buf).expect("readback");
+    let mut events = EventBatchBuf::new();
     assert_eq!(buf.get_rgb(12, 15), Some((250, 100, 20)));
     assert_eq!(buf.get_rgb(0, 0), Some((0, 0, 0)));
 

@@ -1,21 +1,22 @@
 # `nve-canvas-skia`
 
-Thin Skia (`nve-backend-skia`) leaf adapter executing direct `DirectCanvasRegistry` callbacks and flat `nve.res.draw_list` (`FlatResource`) draw lists through unified `SkiaCanvasPainter` (`GuardedPainter<SkiaPixelSink>`) and, under the optional `skia` feature, direct GPU `SkiaNativeCanvasPainter` (`GuardedPainter<SkiaNativeSink>`).
+Thin Skia (`nve-backend-skia`) leaf adapter drawing `Canvas` nodes — direct `DirectCanvasRegistry` closures and flat `nve.res.draw_list` (`FlatResource`) draw lists — through one `SkiaCanvasPainter` (`GuardedPainter<SkiaCanvasSink>`) onto the renderer's `PluginCanvas`.
 
 ## Role & API
 
-- Exports `CanvasSkiaSystem::{new, with_direct, direct}` implementing `SkiaTableSystem` (`paint_node`, `remove_node`, `reset`, `prefers_skia_canvas` / `paint_skia_canvas`) for `Canvas`.
-- Exports `SkiaCanvasPainter` and `SkiaPixelSink` for software rendering and cached static recorded canvases.
-- Exports `SkiaNativeCanvasPainter` and `SkiaNativeSink` to execute direct-mode canvases straight onto `&skia_safe::Canvas` without CPU `PixelBuffer` rasterization or GPU texture uploads, while static recorded canvases remain GPU-texture cached.
+- Exports `CanvasSkiaSystem::{new, with_direct, direct}` implementing `SkiaTableSystem` (`paint`, `remove_node`, `reset`) for `Canvas`.
+- Exports `SkiaCanvasPainter::new(&PluginCanvas) -> (painter, CanvasPaintSize)` and `SkiaCanvasSink`, which emit native Skia vector calls in logical units.
+- The renderer records the drawing into a cached `skia_safe::Picture` per node ([INV:plugins-native-skia]): warm frames, zoom and HiDPI changes replay it; only an invalidation (plugin epoch), a resize or a new inherited text color records again.
 
 ## Invariants
 
-- Leaf backend adapter only; `nve-backend-skia` has zero compile-time dependency on `nve-canvas`, and default features have zero `skia-safe` dependency.
-- Validates and sanitizes all geometry and clip stacks identically across direct (`SkiaPixelSink` / `SkiaNativeSink`) and recorded paths with zero allocations on steady-state painting.
+- Leaf backend adapter only; `nve-backend-skia` has zero compile-time dependency on `nve-canvas`.
+- Draws only through the Skia API: no pixel buffer, no CPU rasterization, no texture upload.
+- `clear` replaces only the canvas's own pixels: before any draw it composites as `SrcOver`; afterwards a non-opaque clear isolates the picture into its own layer.
+- Validates and sanitizes all geometry and clip stacks identically across direct and recorded paths with zero Rust allocations on steady-state painting.
 
 ## Verification
 
 ```bash
-cargo test -p nve-canvas-skia
 cargo test -p nve-canvas-skia
 ```

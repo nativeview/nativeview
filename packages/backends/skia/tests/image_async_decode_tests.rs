@@ -14,7 +14,7 @@ use nve_backend_skia::gpu::MemoryPressureLevel;
 use nve_backend_skia::image_cache::{
     compute_image_placement_scaled, decode_png_scaled, DecodeMode, ImageCache, ImageLookup,
 };
-use nve_backend_skia::table_system::{SkiaSystemPaintCtx, SkiaTableRegistry, SkiaTableSystem};
+use nve_backend_skia::table_system::{PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
 use nve_engine::LayoutRect;
 use nve_store::{NodeId, NodeStore, TableSlot};
 use nve_tables::tables::ImageFit;
@@ -340,7 +340,9 @@ fn table_registry_trim_memory_propagates_to_plugins() {
         fn slot(&self) -> TableSlot {
             TableSlot(42)
         }
-        fn paint_node(&self, _: &mut SkiaSystemPaintCtx<'_>, _: &NodeStore, _: NodeId) {}
+        fn paint(&self, _: &NodeStore, _: NodeId, _: &PluginCanvas<'_>) -> bool {
+            false
+        }
         fn trim_memory(&self, level: MemoryPressureLevel) {
             self.seen.lock().unwrap_or_else(|e| e.into_inner()).push(level);
         }
@@ -366,7 +368,7 @@ fn table_registry_trim_memory_propagates_to_plugins() {
 
 #[test]
 fn encoded_bytes_rehydrates_bit_identically_after_critical_trim() {
-    use nve_abi::{ColorRgba, EventBatchBuf, SurfaceId};
+    use nve_abi::{ColorRgba, SurfaceId};
     use nve_backend_skia::gpu::CpuSkiaSurface;
     use nve_backend_skia::PixelBuffer;
     use nve_backend_skia::{GpuSurfaceBackend, SkiaBackend};
@@ -415,14 +417,13 @@ fn encoded_bytes_rehydrates_bit_identically_after_critical_trim() {
     backend.commit(&store, &changes).expect("commit scene");
 
     let mut surface = CpuSkiaSurface::new(64, 64).expect("CPU Skia surface");
-    let mut events = EventBatchBuf::new();
     surface
         .render_scene_cached_with_overlays(
             backend.scene(),
             1.0,
             ColorRgba::BLACK,
             Default::default(),
-            Some((&store, backend.table_registry(), &mut events)),
+            Some((&store, backend.table_registry())),
         )
         .expect("frame 1");
     let mut frame1 = PixelBuffer::new(64, 64);
@@ -450,7 +451,7 @@ fn encoded_bytes_rehydrates_bit_identically_after_critical_trim() {
             1.0,
             ColorRgba::BLACK,
             Default::default(),
-            Some((&store, backend.table_registry(), &mut events)),
+            Some((&store, backend.table_registry())),
         )
         .expect("frame 2");
     let mut frame2 = PixelBuffer::new(64, 64);

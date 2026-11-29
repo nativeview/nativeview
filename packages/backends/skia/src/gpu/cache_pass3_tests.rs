@@ -10,7 +10,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
-use nve_abi::{ColorRgba, EventBatchBuf, Key64, SurfaceId};
+use nve_abi::{ColorRgba, Key64, SurfaceId};
 use nve_engine::{LayoutRect, StoreBackend, Viewport};
 use nve_store::wire::{Op, WireDecoder, MAGIC, VERSION};
 use nve_store::{
@@ -23,7 +23,7 @@ use super::cache_parity_tests::{count_lit_ink, lock_shared_image_cache, ParityPl
 use super::super::*;
 use crate::image_cache::{encode_rgb_png, ImageCache};
 use crate::PixelBuffer;
-use crate::table_system::{SkiaSystemPaintCtx, SkiaTableRegistry, SkiaTableSystem};
+use crate::table_system::{fill_test_rect, PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
 use crate::text::{CosmicTextEngine, TextAlign};
 use crate::{DisplayList, PaintOp, SkiaBackend};
 
@@ -332,24 +332,21 @@ impl SkiaTableSystem for DynSlotSystem {
         self.slot
     }
 
-    fn paint_node(&self, ctx: &mut SkiaSystemPaintCtx<'_>, store: &NodeStore, node: NodeId) {
+    fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
         self.calls.fetch_add(1, Ordering::Relaxed);
         let Some(TableStorage { rows, owners, row_count, .. }) = store.table_storage(self.slot) else {
-            return;
+            return false;
         };
         let Some(pos) = owners[..row_count].iter().position(|&o| o == node) else {
-            return;
+            return false;
         };
         let rid = nve_store::ResourceId(rows[pos]);
         let rgba = store
             .resource::<DynColorPayload>(rid)
             .unwrap_or(ColorRgba::WHITE.to_u32());
-        let c = ColorRgba::from_u32(rgba);
-        for y in 0..(ctx.rect.height.round() as i32).clamp(1, 16) {
-            for x in 0..(ctx.rect.width.round() as i32).clamp(1, 16) {
-                ctx.buffer.blend_pixel(x, y, c, 1.0);
-            }
-        }
+        let (w, h) = (target.width().round().clamp(1.0, 16.0), target.height().round().clamp(1.0, 16.0));
+        fill_test_rect(target, (0.0, 0.0, w, h), ColorRgba::from_u32(rgba));
+        true
     }
 }
 
@@ -461,9 +458,9 @@ fn dynamic_table_resource_word_invalidation_repaints_plugin() {
     let mut surface = CpuSkiaSurface::new(64, 64).unwrap();
     let mut buf = PixelBuffer::new(64, 64);
     {
-        let (scene, reg, ev) = backend.scene_paint_parts_mut();
+        let (scene, reg) = backend.scene_paint_parts();
         surface
-            .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&replica, reg, ev)))
+            .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&replica, reg)))
             .unwrap();
     }
     assert_eq!(calls.load(Ordering::Relaxed), 1);
@@ -495,9 +492,9 @@ fn dynamic_table_resource_word_invalidation_repaints_plugin() {
     assert!(changes.resources_defined.len() >= 6);
     backend.commit(&replica, &changes).unwrap();
     {
-        let (scene, reg, ev) = backend.scene_paint_parts_mut();
+        let (scene, reg) = backend.scene_paint_parts();
         surface
-            .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&replica, reg, ev)))
+            .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&replica, reg)))
             .unwrap();
     }
     assert_eq!(
@@ -509,17 +506,10 @@ fn dynamic_table_resource_word_invalidation_repaints_plugin() {
     assert_eq!(buf.get_rgb(4, 4), Some((30, 230, 120)));
 }
 
+/// Plugin pictures are vector command lists: a node far beyond any texture limit records once at
+/// full fidelity (no 4096px cap, no scratch pixel buffer) and replays clipped to the surface.
 #[test]
-fn oversized_plugin_draw_shrinks_scratch_buffers_and_pixel_buffer_shrink_works() {
-    // 1. Direct PixelBuffer::shrink_if_capacity_exceeds verification.
-    let mut pb = PixelBuffer::new_transparent_rgba(1200, 1000);
-    assert!(pb.pixel_capacity() >= 1_200_000);
-    pb.shrink_if_capacity_exceeds(1024 * 1024);
-    assert_eq!(pb.pixel_capacity(), 0);
-    assert_eq!((pb.width(), pb.height()), (0, 0));
-
-    // 2. Transient oversized (> 1 Mi pixels) plugin draw in CpuSkiaSurface releases both scratch
-    //    buffers immediately after uploading to Skia.
+fn huge_plugin_node_records_one_uncapped_picture() {
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     let node = {
@@ -533,20 +523,27 @@ fn oversized_plugin_draw_shrinks_scratch_buffers_and_pixel_buffer_shrink_works()
     };
     let calls = Arc::new(AtomicU32::new(0));
     let mut registry = SkiaTableRegistry::new();
-    registry.register(super::cache_parity_tests::CountingPluginSystem { calls });
-    let mut events = EventBatchBuf::new();
+    registry.register(super::cache_parity_tests::CountingPluginSystem { calls: Arc::clone(&calls) });
 
     let mut surface = CpuSkiaSurface::new(128, 128).unwrap();
     let dl = DisplayList {
         ops: vec![PaintOp::Plugin {
             node_id: node,
-            rect: LayoutRect { x: 0.0, y: 0.0, width: 1100.0, height: 1100.0 },
+            rect: LayoutRect { x: -4000.0, y: -4000.0, width: 12_000.0, height: 12_000.0 },
             inherited_text_color: Rgba::WHITE,
             plugin_epoch: 1,
         }],
     };
-    surface.render_cached_with_plugins(&dl, 1.0, ColorRgba::BLACK, Some((&store, &registry, &mut events))).unwrap();
-    assert_eq!(surface.renderer().plugin_scratch_capacities(), (0, 0), "oversized scratch must shrink");
+    for scale in [1.0f32, 2.0, 1.0] {
+        surface.render_cached_with_plugins(&dl, scale, ColorRgba::BLACK, Some((&store, &registry))).unwrap();
+    }
+    let stats = surface.cache_stats();
+    assert_eq!((stats.plugin_recordings, stats.plugin_hits), (1, 2));
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert!(stats.plugin_bytes < 64 * 1024, "a picture is a command list, not a bitmap");
+    let mut buf = PixelBuffer::new(128, 128);
+    surface.copy_to_pixel_buffer(&mut buf).unwrap();
+    assert_eq!(buf.get_rgb(64, 64), Some((90, 180, 250)));
 }
 
 #[test]

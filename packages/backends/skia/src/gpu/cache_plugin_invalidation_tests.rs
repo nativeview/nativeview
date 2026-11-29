@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
-use nve_abi::{ColorRgba, EventBatchBuf, Key64, SurfaceId};
+use nve_abi::{ColorRgba, Key64, SurfaceId};
 use nve_engine::{LayoutRect, StoreBackend, Viewport};
 use nve_store::{
     ChangeSet, FlatResource, Length, NodeId, NodeStore, NveTable, Res, Rgba, TableSlot,
@@ -15,7 +15,7 @@ use nve_tables::tables::{ImageFit, Layout};
 
 use super::cache_parity_tests::{CountingPluginSystem, ParityPlugin};
 use super::super::*;
-use crate::table_system::{SkiaSystemPaintCtx, SkiaTableRegistry, SkiaTableSystem};
+use crate::table_system::{fill_test_rect, PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
 use crate::text::{CosmicTextEngine, TextAlign};
 use crate::{DisplayList, PaintOp, PixelBuffer, SkiaBackend};
 
@@ -67,20 +67,16 @@ impl SkiaTableSystem for ResCountingSystem {
         self.slot
     }
 
-    fn paint_node(&self, ctx: &mut SkiaSystemPaintCtx<'_>, _store: &NodeStore, _node: NodeId) {
+    fn paint(&self, _store: &NodeStore, _node: NodeId, target: &PluginCanvas<'_>) -> bool {
         self.calls.fetch_add(1, Ordering::Relaxed);
-        let w = (ctx.rect.width.round() as i32).clamp(1, 8);
-        let h = (ctx.rect.height.round() as i32).clamp(1, 8);
-        for y in 0..h {
-            for x in 0..w {
-                ctx.buffer.blend_pixel(x, y, self.color, 1.0);
-            }
-        }
+        let (w, h) = (target.width().round().clamp(1.0, 8.0), target.height().round().clamp(1.0, 8.0));
+        fill_test_rect(target, (0.0, 0.0, w, h), self.color);
+        true
     }
 }
 
 #[test]
-fn plugin_cache_invalidates_on_scale_reset_dylib_reload_and_late_system_registration() {
+fn plugin_cache_re_records_on_resize_reset_dylib_reload_and_late_system_registration() {
     let make_store = |color: ColorRgba, width: f32, height: f32| {
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();
@@ -102,7 +98,7 @@ fn plugin_cache_invalidates_on_scale_reset_dylib_reload_and_late_system_registra
     let mut surface = CpuSkiaSurface::new(220, 220).unwrap();
     let mut buf = PixelBuffer::new(220, 220);
 
-    // (a) 100x100 @ 2x vs 200x200 @ 1x: identical (200x200) pixel size, DIFFERENT eff_scale.
+    // (a) 100x100 @ 2x -> 200x200 @ 1x: same device size, but the logical resize re-records.
     let (mut store, mut changes, node) = make_store(ColorRgba::rgb(255, 0, 0), 100.0, 100.0);
     let mut backend = SkiaBackend::new();
     backend.register_table_system(CountingPluginSystem {
@@ -118,13 +114,13 @@ fn plugin_cache_invalidates_on_scale_reset_dylib_reload_and_late_system_registra
     );
     backend.commit(&store, &changes).unwrap();
     {
-        let (scene, reg, ev) = backend.scene_paint_parts_mut();
+        let (scene, reg) = backend.scene_paint_parts();
         surface
             .render_scene_cached_with_plugins(
                 scene,
                 2.0,
                 ColorRgba::BLACK,
-                Some((&store, reg, ev)),
+                Some((&store, reg)),
             )
             .unwrap();
     }
@@ -148,17 +144,17 @@ fn plugin_cache_invalidates_on_scale_reset_dylib_reload_and_late_system_registra
     backend.commit(&store, &changes).unwrap();
     surface.reset_cache_stats();
     {
-        let (scene, reg, ev) = backend.scene_paint_parts_mut();
+        let (scene, reg) = backend.scene_paint_parts();
         surface
             .render_scene_cached_with_plugins(
                 scene,
                 1.0,
                 ColorRgba::BLACK,
-                Some((&store, reg, ev)),
+                Some((&store, reg)),
             )
             .unwrap();
     }
-    assert_eq!(surface.cache_stats().plugin_rasterizations, 1);
+    assert_eq!(surface.cache_stats().plugin_recordings, 1);
 
     // (b) Reset + recreate same NodeId with different color: monotonic epoch prevents collision.
     backend.reset();
@@ -174,17 +170,17 @@ fn plugin_cache_invalidates_on_scale_reset_dylib_reload_and_late_system_registra
     backend.commit(&store_b, &changes_b).unwrap();
     surface.reset_cache_stats();
     {
-        let (scene, reg, ev) = backend.scene_paint_parts_mut();
+        let (scene, reg) = backend.scene_paint_parts();
         surface
             .render_scene_cached_with_plugins(
                 scene,
                 1.0,
                 ColorRgba::BLACK,
-                Some((&store_b, reg, ev)),
+                Some((&store_b, reg)),
             )
             .unwrap();
     }
-    assert_eq!(surface.cache_stats().plugin_rasterizations, 1);
+    assert_eq!(surface.cache_stats().plugin_recordings, 1);
     surface.copy_to_pixel_buffer(&mut buf).unwrap();
     assert_eq!(buf.get_rgb(50, 50), Some((0, 255, 0)));
 
@@ -205,17 +201,17 @@ fn plugin_cache_invalidates_on_scale_reset_dylib_reload_and_late_system_registra
     reloaded.commit(&store_c, &changes_c).unwrap();
     surface.reset_cache_stats();
     {
-        let (scene, reg, ev) = reloaded.scene_paint_parts_mut();
+        let (scene, reg) = reloaded.scene_paint_parts();
         surface
             .render_scene_cached_with_plugins(
                 scene,
                 1.0,
                 ColorRgba::BLACK,
-                Some((&store_c, reg, ev)),
+                Some((&store_c, reg)),
             )
             .unwrap();
     }
-    assert_eq!(surface.cache_stats().plugin_rasterizations, 1);
+    assert_eq!(surface.cache_stats().plugin_recordings, 1);
     surface.copy_to_pixel_buffer(&mut buf).unwrap();
     assert_eq!(buf.get_rgb(50, 50), Some((0, 0, 255)));
 
@@ -237,18 +233,17 @@ fn plugin_cache_invalidates_on_scale_reset_dylib_reload_and_late_system_registra
         }],
     };
     let mut empty_reg = SkiaTableRegistry::new();
-    let mut ev_d = EventBatchBuf::new();
     let mut neg_surface = CpuSkiaSurface::new(220, 220).unwrap();
     neg_surface
         .render_cached_with_plugins(
             &dl_d,
             1.0,
             ColorRgba::BLACK,
-            Some((&store_d, &empty_reg, &mut ev_d)),
+            Some((&store_d, &empty_reg)),
         )
         .unwrap();
     assert_eq!(neg_surface.cache_stats().plugin_entries, 1);
-    assert_eq!(neg_surface.cache_stats().plugin_rasterizations, 1);
+    assert_eq!(neg_surface.cache_stats().plugin_recordings, 1);
     neg_surface.copy_to_pixel_buffer(&mut buf).unwrap();
     assert_eq!(buf.get_rgb(50, 50), Some((0, 0, 0)));
 
@@ -261,10 +256,10 @@ fn plugin_cache_invalidates_on_scale_reset_dylib_reload_and_late_system_registra
             &dl_d,
             1.0,
             ColorRgba::BLACK,
-            Some((&store_d, &empty_reg, &mut ev_d)),
+            Some((&store_d, &empty_reg)),
         )
         .unwrap();
-    assert_eq!(neg_surface.cache_stats().plugin_rasterizations, 1);
+    assert_eq!(neg_surface.cache_stats().plugin_recordings, 1);
     neg_surface.copy_to_pixel_buffer(&mut buf).unwrap();
     assert_eq!(buf.get_rgb(50, 50), Some((255, 255, 0)));
 }
@@ -317,13 +312,13 @@ fn animating_resource_plugin_overwrites_in_place_and_never_invalidates_static_si
 
     let mut surface = CpuSkiaSurface::new(120, 120).unwrap();
     {
-        let (scene, reg, ev) = backend.scene_paint_parts_mut();
+        let (scene, reg) = backend.scene_paint_parts();
         surface
             .render_scene_cached_with_plugins(
                 scene,
                 1.0,
                 ColorRgba::BLACK,
-                Some((&store, reg, ev)),
+                Some((&store, reg)),
             )
             .unwrap();
     }
@@ -336,13 +331,13 @@ fn animating_resource_plugin_overwrites_in_place_and_never_invalidates_static_si
             tx.commit_into(&mut changes);
         }
         backend.commit(&store, &changes).unwrap();
-        let (scene, reg, ev) = backend.scene_paint_parts_mut();
+        let (scene, reg) = backend.scene_paint_parts();
         surface
             .render_scene_cached_with_plugins(
                 scene,
                 1.0,
                 ColorRgba::BLACK,
-                Some((&store, reg, ev)),
+                Some((&store, reg)),
             )
             .unwrap();
     }

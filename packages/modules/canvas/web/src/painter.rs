@@ -402,8 +402,7 @@ mod dom {
         ctx2d.set_line_cap("round");
         ctx2d.set_line_join("round");
 
-        let eff_scale = scale_x.min(scale_y) as f32;
-        let size = CanvasPaintSize::new(logical_w as f32, logical_h as f32, eff_scale);
+        let size = CanvasPaintSize::new(logical_w as f32, logical_h as f32);
         let mut painter = WebCanvas2dPainter::new(&ctx2d, logical_w, logical_h);
         if let Some(reg) = direct
             && reg.paint(node, &mut painter, size)

@@ -3,108 +3,110 @@
 //! `nve-backend-skia` has **zero dependencies** on any capability module (`svg`, `canvas`, or 3P
 //! plugins). Thin leaf crates (`nve-svg-skia`, `nve-canvas-skia`, 3P crates) implement
 //! [`SkiaTableSystem`] and register onto a [`SkiaTableRegistry`].
+//!
+//! Plugins draw only through the Skia API ([INV:plugins-native-skia]): the renderer hands each
+//! plugin a [`PluginCanvas`] whose drawing it records into a `skia_safe::Picture`, caches per node
+//! and replays every frame. There is no plugin pixel buffer and no CPU-to-texture upload.
 
+use std::cell::Cell;
 use std::sync::Arc;
 
 use nve_abi::EventBatchBuf;
-use nve_engine::LayoutRect;
 use nve_store::{NodeId, NodeStore, Rgba, TableSlot};
+use skia_safe::Canvas;
 
-use crate::PixelBuffer;
-
-/// Lazy, RAII-isolated native `skia_safe::Canvas` surface passed to
-/// [`SkiaTableSystem::paint_skia_canvas`].
+/// Recording target handed to [`SkiaTableSystem::paint`]: a native Skia canvas in node-local
+/// logical coordinates `(0..width, 0..height)`, already clipped to the node bounds.
 ///
-/// Delays `canvas.save()` / `clip_rect` / `save_layer` / `translate` until a plugin commits to
-/// painting via [`Self::begin`] (zero Skia FFI overhead when returning `false`), isolates the
-/// plugin surface so `BlendMode::Clear` / `BlendMode::Src` inside `clear()` replace only the
-/// plugin's own pixels while compositing cleanly over parent backdrops and node backgrounds, and
-/// guarantees `restore_to_count` on [`Drop`] even if a direct paint closure panics.
-pub struct NativeSkiaSurface<'a> {
-    canvas: &'a skia_safe::Canvas,
-    rect: LayoutRect,
-    scale: f32,
-    saved: Option<usize>,
+/// The renderer records everything drawn here into a picture and replays it at any backing scale,
+/// so plugins draw resolution-independent content in logical units and never see device pixels
+/// or the backing scale factor.
+pub struct PluginCanvas<'a> {
+    canvas: &'a Canvas,
+    width: f32,
+    height: f32,
+    inherited_text_color: Rgba,
+    isolated: Cell<bool>,
+    has_content: Cell<bool>,
 }
 
-impl<'a> NativeSkiaSurface<'a> {
+impl<'a> PluginCanvas<'a> {
+    /// Wraps `canvas` for a `width x height` node whose resolved `currentColor` is
+    /// `inherited_text_color`.
     #[inline]
-    pub(crate) fn new(canvas: &'a skia_safe::Canvas, rect: LayoutRect, scale: f32) -> Self {
+    pub fn new(canvas: &'a Canvas, width: f32, height: f32, inherited_text_color: Rgba) -> Self {
         Self {
             canvas,
-            rect,
-            scale,
-            saved: None,
+            width,
+            height,
+            inherited_text_color,
+            isolated: Cell::new(false),
+            has_content: Cell::new(false),
         }
+    }
+
+    #[inline]
+    pub fn canvas(&self) -> &'a Canvas {
+        self.canvas
     }
 
     #[inline]
     pub fn width(&self) -> f32 {
-        self.rect.width
+        self.width
     }
 
     #[inline]
     pub fn height(&self) -> f32 {
-        self.rect.height
+        self.height
     }
 
     #[inline]
-    pub fn scale(&self) -> f32 {
-        self.scale
+    pub fn inherited_text_color(&self) -> Rgba {
+        self.inherited_text_color
     }
 
-    /// Lazily establishes the clipped, translated, isolated offscreen layer on `canvas` and
-    /// returns it ready for logical-coordinate `(0..width, 0..height)` drawing.
+    /// Requests that the recorded drawing composite through its own transparent layer, so
+    /// `BlendMode::Clear` / `BlendMode::Src` replace only the plugin's own pixels instead of the
+    /// backdrop underneath the node. Plugins call it before drawing with such a blend mode.
     #[inline]
-    pub fn begin(&mut self) -> &skia_safe::Canvas {
-        if self.saved.is_none() {
-            let saved = self.canvas.save();
-            self.saved = Some(saved);
-            let dst = skia_safe::Rect::from_xywh(
-                self.rect.x,
-                self.rect.y,
-                self.rect.width,
-                self.rect.height,
-            );
-            self.canvas
-                .clip_rect(dst, Some(skia_safe::ClipOp::Intersect), Some(true));
-            self.canvas
-                .save_layer(&skia_safe::canvas::SaveLayerRec::default().bounds(&dst));
-            self.canvas.translate((self.rect.x, self.rect.y));
-        }
-        self.canvas
+    pub fn isolate(&self) {
+        self.isolated.set(true);
     }
-}
 
-impl Drop for NativeSkiaSurface<'_> {
     #[inline]
-    fn drop(&mut self) {
-        if let Some(saved) = self.saved {
-            self.canvas.restore_to_count(saved);
-        }
+    pub fn is_isolated(&self) -> bool {
+        self.isolated.get()
+    }
+
+    /// Whether an earlier plugin on this node already painted onto this canvas: a `Clear` /
+    /// `Src` blend then needs [`Self::isolate`] even before the current plugin drew anything.
+    #[inline]
+    pub fn has_content(&self) -> bool {
+        self.has_content.get()
     }
 }
 
-/// Paint context passed to [`SkiaTableSystem::paint_node`].
-pub struct SkiaSystemPaintCtx<'a> {
-    pub buffer: &'a mut PixelBuffer,
-    pub rect: LayoutRect,
-    /// Optional active clip rectangle in physical pixel coordinates matching `rect`.
-    pub clip_rect: Option<LayoutRect>,
-    /// Physical-to-logical backing scale factor (`>= 1.0`).
-    pub scale_factor: f32,
-    pub opacity: f32,
-    pub inherited_text_color: Rgba,
-    pub events: &'a mut EventBatchBuf,
-}
-
-/// Uniform capability plugin trait for Skia / software rasterization.
+/// Uniform capability plugin trait: plugins draw natively through the Skia API.
 pub trait SkiaTableSystem: Send + Sync + 'static {
     /// Table slot handled by this plugin (e.g. `Svg::slot()`, `Canvas::slot()`).
     fn slot(&self) -> TableSlot;
 
-    /// Paints `node` into `ctx.buffer` within `ctx.rect`.
-    fn paint_node(&self, ctx: &mut SkiaSystemPaintCtx<'_>, store: &NodeStore, node: NodeId);
+    /// Draws `node` onto `target` in node-local logical coordinates. Returns `false` when it
+    /// drew nothing (e.g. the node row or its resource is missing).
+    ///
+    /// The output is recorded into a cached picture: it must depend only on the store state
+    /// behind the node's plugin epoch, the node size and `target.inherited_text_color()`, and it
+    /// must draw only raster or lazy images (no GPU texture-backed images: pictures outlive GPU
+    /// contexts).
+    fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool;
+
+    /// Whether [`Self::paint`] composites only like `SrcOver` (or calls
+    /// [`PluginCanvas::isolate`] itself before a `Clear` / `Src` blend). The default `false`
+    /// composites the plugin's picture through its own layer, so a `canvas.clear(..)` never
+    /// punches through the backdrop; plugins that guarantee `SrcOver` skip that layer.
+    fn composites_src_over(&self) -> bool {
+        false
+    }
 
     /// Handles a typed imperative command addressed to this table on `node`.
     fn handle_command(
@@ -125,25 +127,6 @@ pub trait SkiaTableSystem: Send + Sync + 'static {
 
     /// Releases cached plugin memory in response to OS memory pressure.
     fn trim_memory(&self, _level: crate::gpu::MemoryPressureLevel) {}
-
-    /// Returns `true` when this plugin prefers painting `node` directly onto a native
-    /// `skia_safe::Canvas` (bypassing CPU `PixelBuffer` rasterization and GPU texture upload).
-    fn prefers_skia_canvas(&self, _store: &NodeStore, _node: NodeId) -> bool {
-        false
-    }
-
-    /// Optional native `skia_safe::Canvas` paint hook (`--features skia`).
-    ///
-    /// Implementations should confirm they will paint *before* calling `surface.begin()`, keeping
-    /// non-native nodes at zero Skia FFI overhead.
-    fn paint_skia_canvas(
-        &self,
-        _store: &NodeStore,
-        _node: NodeId,
-        _surface: &mut NativeSkiaSurface<'_>,
-    ) -> bool {
-        false
-    }
 }
 
 /// Registry of [`SkiaTableSystem`] plugins installed on a Skia renderer.
@@ -174,8 +157,8 @@ impl SkiaTableRegistry {
         self
     }
 
-    /// Process-wide monotonic generation bumped on registry construction and every [`Self::register`]
-    /// call so GPU/CPU plugin caches invalidate even when callers mutate the registry directly.
+    /// Process-wide monotonic generation bumped on registry construction and every
+    /// [`Self::register`] call so recorded plugin pictures re-record after registry changes.
     #[inline]
     pub fn generation(&self) -> u64 {
         self.generation
@@ -191,14 +174,19 @@ impl SkiaTableRegistry {
         &self.systems
     }
 
-    /// Invokes every registered plugin whose table is attached to `node`.
-    /// Returns the number of plugins that painted.
-    pub fn paint_node(&self, ctx: &mut SkiaSystemPaintCtx<'_>, store: &NodeStore, node: NodeId) -> usize {
-        let mut painted = 0;
+    /// Draws every registered plugin whose table is attached to `node` onto `target`, in
+    /// registration order. Returns `true` when any of them drew.
+    pub fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
+        let mut painted = false;
         for sys in &self.systems {
             if store.has_slot(node, sys.slot()) {
-                sys.paint_node(ctx, store, node);
-                painted += 1;
+                if !sys.composites_src_over() {
+                    target.isolate();
+                }
+                if sys.paint(store, node, target) {
+                    painted = true;
+                    target.has_content.set(true);
+                }
             }
         }
         painted
@@ -242,68 +230,16 @@ impl SkiaTableRegistry {
             sys.trim_memory(level);
         }
     }
+}
 
-    /// Single-pass native `skia_safe::Canvas` dispatch with lazy RAII layer isolation.
-    ///
-    /// - Common single-plugin nodes scan `self.systems` once and delegate directly to
-    ///   [`SkiaTableSystem::paint_skia_canvas`] (at most one plugin lock; zero Skia FFI calls if
-    ///   the plugin declines).
-    /// - Multi-plugin nodes verify [`SkiaTableSystem::prefers_skia_canvas`] across all attached
-    ///   plugins before beginning the layer, preventing mixed-plugin double-painting.
-    pub fn try_paint_skia_canvas(
-        &self,
-        store: &NodeStore,
-        node: NodeId,
-        canvas: &skia_safe::Canvas,
-        rect: LayoutRect,
-        scale: f32,
-    ) -> bool {
-        let mut attached = [0usize; 8];
-        let mut count = 0usize;
-        for (i, sys) in self.systems.iter().enumerate() {
-            if store.has_slot(node, sys.slot()) {
-                if count < attached.len() {
-                    attached[count] = i;
-                }
-                count += 1;
-            }
-        }
-        if count == 0 {
-            return false;
-        }
-        if count == 1 {
-            let mut surface = NativeSkiaSurface::new(canvas, rect, scale);
-            return self.systems[attached[0]].paint_skia_canvas(store, node, &mut surface);
-        }
-        if count <= attached.len() {
-            for &idx in &attached[..count] {
-                if !self.systems[idx].prefers_skia_canvas(store, node) {
-                    return false;
-                }
-            }
-            let mut surface = NativeSkiaSurface::new(canvas, rect, scale);
-            let mut painted = false;
-            for &idx in &attached[..count] {
-                if self.systems[idx].paint_skia_canvas(store, node, &mut surface) {
-                    painted = true;
-                }
-            }
-            return painted;
-        }
-        for sys in &self.systems {
-            if store.has_slot(node, sys.slot()) && !sys.prefers_skia_canvas(store, node) {
-                return false;
-            }
-        }
-        let mut surface = NativeSkiaSurface::new(canvas, rect, scale);
-        let mut painted = false;
-        for sys in &self.systems {
-            if store.has_slot(node, sys.slot())
-                && sys.paint_skia_canvas(store, node, &mut surface)
-            {
-                painted = true;
-            }
-        }
-        painted
-    }
+/// Test plugins: fills `(x, y, w, h)` (node-local logical units) with `color`.
+#[cfg(test)]
+pub(crate) fn fill_test_rect(
+    target: &PluginCanvas<'_>,
+    (x, y, w, h): (f32, f32, f32, f32),
+    color: nve_abi::ColorRgba,
+) {
+    let skia_color = skia_safe::Color::from_argb(color.a, color.r, color.g, color.b);
+    let paint = skia_safe::Paint::new(skia_safe::Color4f::from(skia_color), None);
+    target.canvas().draw_rect(skia_safe::Rect::from_xywh(x, y, w, h), &paint);
 }

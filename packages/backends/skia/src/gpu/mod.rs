@@ -21,6 +21,7 @@ pub mod ganesh;
 pub mod memory_pressure;
 pub mod metal;
 pub(crate) mod paragraph_blob;
+pub(crate) mod plugin_pictures;
 pub(crate) mod renderer_cache;
 pub mod select;
 pub(crate) mod shadow_geometry;
@@ -35,7 +36,7 @@ pub mod vulkan;
 
 use std::fmt;
 
-use nve_abi::{ColorRgba, EventBatchBuf};
+use nve_abi::ColorRgba;
 
 use crate::inspector::FrameDebugOverlays;
 use crate::retained::CompositorScene;
@@ -43,9 +44,10 @@ use crate::table_system::SkiaTableRegistry;
 use crate::DisplayList;
 use nve_store::NodeStore;
 
-/// Borrowed plugin context (`NodeStore` + `SkiaTableRegistry` + `EventBatchBuf`) threaded into
-/// Skia GPU/CPU frame presenters so `PaintOp::Plugin` (`Svg`, `Canvas`, 3P) renders.
-pub type SkiaPluginContext<'a> = (&'a NodeStore, &'a SkiaTableRegistry, &'a mut EventBatchBuf);
+/// Borrowed plugin context (`NodeStore` + `SkiaTableRegistry`) threaded into the Skia frame
+/// presenters so `PaintOp::Plugin` nodes (`Svg`, `Canvas`, 3P) draw through the plugin picture
+/// cache.
+pub type SkiaPluginContext<'a> = (&'a NodeStore, &'a SkiaTableRegistry);
 
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 pub use ganesh::{GaneshPresenter, NativeSwapchain};

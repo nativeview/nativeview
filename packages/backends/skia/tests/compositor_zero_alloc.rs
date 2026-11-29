@@ -22,11 +22,12 @@ use nve_tables::tables::{
     Visual,
 };
 use nve_tables::transform::Transform2D;
+use skia_safe::{Color, Color4f, Paint, Rect};
 
 use nve_backend_skia::image_cache::ImageCache;
 use nve_backend_skia::{
     CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SceneDirtyKind, SkiaBackend, SkiaFrameHook,
-    SkiaSystemPaintCtx, SkiaTableSystem, TargetsOf,
+    PluginCanvas, SkiaTableSystem, TargetsOf,
 };
 
 /// Warm Skia CPU raster frame target: the real frame path (`render_scene_cached_with_plugins`
@@ -45,13 +46,13 @@ impl RasterFrame {
     }
 
     fn render(&mut self, backend: &mut SkiaBackend, store: &NodeStore) {
-        let (scene, registry, events) = backend.scene_paint_parts_mut();
+        let (scene, registry) = backend.scene_paint_parts();
         self.surface
             .render_scene_cached_with_plugins(
                 scene,
                 1.0,
                 ColorRgba::BLACK,
-                Some((store, registry, events)),
+                Some((store, registry)),
             )
             .expect("render scene");
         self.surface.copy_to_pixel_buffer(&mut self.buf).expect("readback");
@@ -424,21 +425,23 @@ struct RichPluginTable {
 
 struct RichPluginSystem;
 
+/// Fills `(x, y, w, h)` (node-local logical units) on a plugin canvas.
+fn fill(target: &PluginCanvas<'_>, (x, y, w, h): (f32, f32, f32, f32), c: ColorRgba) {
+    let paint = Paint::new(Color4f::from(Color::from_argb(c.a, c.r, c.g, c.b)), None);
+    target.canvas().draw_rect(Rect::from_xywh(x, y, w, h), &paint);
+}
+
 impl SkiaTableSystem for RichPluginSystem {
     fn slot(&self) -> TableSlot {
         RichPluginTable::slot()
     }
-    fn paint_node(&self, ctx: &mut SkiaSystemPaintCtx<'_>, store: &NodeStore, node: NodeId) {
-        if let Some(row) = store.try_row::<RichPluginTable>(node) {
-            let c = ColorRgba::from_u32(row.color());
-            let w = (ctx.rect.width as i32).min(16);
-            let h = (ctx.rect.height as i32).min(16);
-            for y in 0..h {
-                for x in 0..w {
-                    ctx.buffer.blend_pixel(x, y, c, ctx.opacity);
-                }
-            }
-        }
+    fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
+        let Some(row) = store.try_row::<RichPluginTable>(node) else {
+            return false;
+        };
+        let (w, h) = (target.width().min(16.0), target.height().min(16.0));
+        fill(target, (0.0, 0.0, w, h), ColorRgba::from_u32(row.color()));
+        true
     }
 }
 
@@ -564,22 +567,22 @@ fn warm_retained_scene_replay_covers_text_image_gradient_shadows_and_plugin_zero
         let mut surface = CpuSkiaSurface::new(320, 240).expect("cpu skia surface");
         // Cold warm-up populates TextBlob, ImageSlotHandle, Plugin texture, and MaskFilter caches.
         {
-            let (scene, reg, ev) = backend.scene_paint_parts_mut();
+            let (scene, reg) = backend.scene_paint_parts();
             surface
-                .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg, ev)))
+                .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg)))
                 .expect("cold rich skia scene");
         }
         surface.reset_cache_stats();
         let skia_allocs = measure_allocs(|| {
             for step in 1..=5u32 {
                 backend.set_scroll_offset(&store, scroll, 0.0, (step as f32) * 6.0);
-                let (scene, reg, ev) = backend.scene_paint_parts_mut();
+                let (scene, reg) = backend.scene_paint_parts();
                 surface
                     .render_scene_cached_with_plugins(
                         scene,
                         1.0,
                         ColorRgba::BLACK,
-                        Some((&store, reg, ev)),
+                        Some((&store, reg)),
                     )
                     .expect("warm rich skia scene");
             }
@@ -589,7 +592,7 @@ fn warm_retained_scene_replay_covers_text_image_gradient_shadows_and_plugin_zero
         assert!(st.text_blob_hits >= 5);
         assert_eq!(st.image_misses, 0);
         assert_eq!(st.image_fast_hits, 5);
-        assert_eq!(st.plugin_misses, 0);
+        assert_eq!(st.plugin_recordings, 0);
         assert_eq!(st.plugin_hits, 5);
         assert_eq!(st.mask_filter_misses, 0);
         assert_eq!(st.mask_filter_hits, 10, "outer + inset shadows must hit blur cache");

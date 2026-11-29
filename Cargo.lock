@@ -3910,6 +3910,8 @@ dependencies = [
  "nve-engine",
  "nve-store",
  "nve-svg",
+ "nve-tables",
+ "skia-safe",
 ]
 
 [[package]]

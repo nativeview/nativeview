@@ -423,18 +423,19 @@ fn gpu_to_cpu_context_switch_evicts_gpu_images_and_plugins() {
         &dl,
         gpu_surface.canvas(),
         1.0,
-        Some((&store, &registry, &mut events)),
+        Some((&store, &registry)),
         Some(&mut direct_context),
     );
     let _ = direct_context.flush_submit_and_sync_cpu();
     let gpu_stats = renderer.cache_stats();
     assert_eq!(gpu_stats.image_uploads, 1, "GPU frame must upload image texture");
-    assert_eq!(gpu_stats.plugin_uploads, 1, "GPU frame must upload plugin texture");
+    assert_eq!(gpu_stats.plugin_recordings, 1, "GPU frame records the plugin picture");
     assert_eq!(gpu_stats.image_entries, 1);
     assert_eq!(gpu_stats.plugin_entries, 1);
 
     // Switching the SAME renderer to a CPU canvas (`direct_context = None`) MUST immediately evict
-    // all GPU-backed images and plugins so old Ganesh textures are not kept pinned.
+    // all GPU-backed images so old Ganesh textures are not kept pinned; plugin pictures are
+    // context-independent command lists and stay cached.
     let mut cpu_surface = skia_safe::surfaces::raster_n32_premul((64, 64)).expect("CPU surface");
     renderer.paint_display_list_opt_plugins(
         &DisplayList::default(),
@@ -444,20 +445,20 @@ fn gpu_to_cpu_context_switch_evicts_gpu_images_and_plugins() {
     );
     let cpu_stats = renderer.cache_stats();
     assert_eq!(cpu_stats.image_entries, 0, "GPU→CPU switch must evict GPU-backed images");
-    assert_eq!(cpu_stats.plugin_entries, 0, "GPU→CPU switch must evict GPU-backed plugins");
+    assert_eq!(cpu_stats.plugin_entries, 1, "plugin pictures survive a GPU→CPU switch");
 
     // Subsequent CPU draw repopulates raster entries cleanly without incrementing GPU uploads.
     renderer.paint_display_list_opt_plugins(
         &dl,
         cpu_surface.canvas(),
         1.0,
-        Some((&store, &registry, &mut events)),
+        Some((&store, &registry)),
     );
     let post_cpu = renderer.cache_stats();
     assert_eq!(post_cpu.image_entries, 1);
     assert_eq!(post_cpu.plugin_entries, 1);
     assert_eq!(post_cpu.image_uploads, 1, "CPU frame must not perform GPU uploads");
-    assert_eq!(post_cpu.plugin_uploads, 1, "CPU frame must not perform GPU uploads");
+    assert_eq!(post_cpu.plugin_recordings, 1, "the CPU frame replays the GPU frame's picture");
 
     drop(gpu_surface);
     direct_context.release_resources_and_abandon();

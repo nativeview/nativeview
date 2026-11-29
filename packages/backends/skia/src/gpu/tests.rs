@@ -408,37 +408,9 @@ fn gpu_surface_error_displays_clearly() {
 }
 
 #[test]
-fn pixel_buffer_transparent_rgba_preserves_alpha_and_avoids_black_box() {
-    let mut buf = PixelBuffer::new_transparent_rgba(8, 8);
-    // Paint a single 50% alpha red pixel at (2, 2); untouched pixels must stay alpha = 0.
-    buf.blend_pixel(2, 2, ColorRgba::rgb(255, 0, 0), 0.5);
-    let mut rgba = Vec::new();
-    buf.write_rgba8_into(&mut rgba);
-    // Untouched corner (0, 0) is fully transparent (0, 0, 0, 0).
-    assert_eq!(&rgba[0..4], &[0, 0, 0, 0]);
-    // Blended pixel at (2, 2) has straight RGB (255, 0, 0) and ~128 alpha (zero black halo!).
-    let off = (2 * 8 + 2) * 4;
-    assert_eq!(rgba[off], 255);
-    assert_eq!(rgba[off + 1], 0);
-    assert_eq!(rgba[off + 2], 0);
-    assert!((126..=130).contains(&rgba[off + 3]), "alpha={}", rgba[off + 3]);
-
-    // Resizing from 0x0 must preserve explicit alpha tracking (`has_alpha`).
-    let mut from_zero = PixelBuffer::new_transparent_rgba(0, 0);
-    from_zero.resize(4, 4);
-    from_zero.blend_pixel(1, 1, ColorRgba::rgb(0, 255, 0), 0.5);
-    from_zero.write_rgba8_into(&mut rgba);
-    assert_eq!(&rgba[0..4], &[0, 0, 0, 0], "untouched corner after 0x0->4x4 resize stays transparent");
-    let off2 = (4 + 1) * 4;
-    assert_eq!(rgba[off2 + 1], 255);
-    assert!((126..=130).contains(&rgba[off2 + 3]));
-}
-
-#[test]
 fn cpu_skia_surface_plugin_preserves_transparent_background() {
-    use nve_abi::EventBatchBuf;
     use nve_store::{ChangeSet, NodeId, NveTable, Rgba, TableSlot};
-    use crate::table_system::{SkiaSystemPaintCtx, SkiaTableRegistry, SkiaTableSystem};
+    use crate::table_system::{fill_test_rect, PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
 
     #[allow(dead_code)]
     #[derive(NveTable)]
@@ -452,13 +424,10 @@ fn cpu_skia_surface_plugin_preserves_transparent_background() {
         fn slot(&self) -> TableSlot {
             TestIcon::slot()
         }
-        fn paint_node(&self, ctx: &mut SkiaSystemPaintCtx<'_>, _: &NodeStore, _: NodeId) {
-            // Paint only a 4x4 red square inside a 20x20 plugin rect; outer pixels stay transparent.
-            for y in 8..12 {
-                for x in 8..12 {
-                    ctx.buffer.blend_pixel(x, y, ColorRgba::rgb(255, 0, 0), 1.0);
-                }
-            }
+        fn paint(&self, _: &NodeStore, _: NodeId, target: &PluginCanvas<'_>) -> bool {
+            // Only a 4x4 red square inside a 20x20 plugin rect; outer pixels stay transparent.
+            fill_test_rect(target, (8.0, 8.0, 4.0, 4.0), ColorRgba::rgb(255, 0, 0));
+            true
         }
     }
 
@@ -474,7 +443,6 @@ fn cpu_skia_surface_plugin_preserves_transparent_background() {
     };
     let mut registry = SkiaTableRegistry::new();
     registry.register(IconSys);
-    let mut events = EventBatchBuf::new();
 
     let dl = DisplayList {
         ops: vec![PaintOp::Plugin {
@@ -490,7 +458,7 @@ fn cpu_skia_surface_plugin_preserves_transparent_background() {
             &dl,
             1.0,
             ColorRgba::rgb(0, 200, 100),
-            Some((&store, &registry, &mut events)),
+            Some((&store, &registry)),
         )
         .unwrap();
     let mut out = PixelBuffer::new(40, 40);
@@ -518,3 +486,6 @@ mod cache_parity_tests;
 
 #[path = "parity_tests.rs"]
 mod parity_tests;
+
+#[path = "plugin_pictures_tests.rs"]
+mod plugin_pictures_tests;

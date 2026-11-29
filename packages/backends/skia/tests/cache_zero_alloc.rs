@@ -95,13 +95,14 @@ fn slab_lru_warm_get_mut_allocates_zero_times() {
 #[test]
 fn warm_skia_text_blob_lookup_and_cpu_frame_allocate_zero_rust_heap() {
     let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
-    use nve_abi::{ColorRgba, EventBatchBuf};
+    use nve_abi::ColorRgba;
     use nve_backend_skia::image_cache::ImageCache;
     use nve_backend_skia::text::TextAlign;
     use nve_backend_skia::{
-        CpuSkiaSurface, DisplayList, PaintOp, SkiaCanvasRenderer, SkiaSystemPaintCtx,
-        SkiaTableRegistry, SkiaTableSystem,
+        CpuSkiaSurface, DisplayList, PaintOp, PluginCanvas, SkiaCanvasRenderer, SkiaTableRegistry,
+        SkiaTableSystem,
     };
+    use skia_safe::{Color, Color4f, Paint, Rect};
     use nve_engine::LayoutRect;
     use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, Rgba, TableSlot};
     use nve_tables::paint::{BackgroundFill, GradientStop, LinearGradient};
@@ -119,15 +120,15 @@ fn warm_skia_text_blob_lookup_and_cpu_frame_allocate_zero_rust_heap() {
         fn slot(&self) -> TableSlot {
             ZeroAllocPlugin::slot()
         }
-        fn paint_node(&self, ctx: &mut SkiaSystemPaintCtx<'_>, store: &NodeStore, node: NodeId) {
-            if let Some(row) = store.try_row::<ZeroAllocPlugin>(node) {
-                let c = ColorRgba::from_u32(row.color());
-                for y in 0..(ctx.rect.height as i32).min(16) {
-                    for x in 0..(ctx.rect.width as i32).min(16) {
-                        ctx.buffer.blend_pixel(x, y, c, ctx.opacity);
-                    }
-                }
-            }
+        fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
+            let Some(row) = store.try_row::<ZeroAllocPlugin>(node) else {
+                return false;
+            };
+            let c = ColorRgba::from_u32(row.color());
+            let paint = Paint::new(Color4f::from(Color::from_argb(c.a, c.r, c.g, c.b)), None);
+            let (w, h) = (target.width().min(16.0), target.height().min(16.0));
+            target.canvas().draw_rect(Rect::from_xywh(0.0, 0.0, w, h), &paint);
+            true
         }
     }
 
@@ -188,7 +189,6 @@ fn warm_skia_text_blob_lookup_and_cpu_frame_allocate_zero_rust_heap() {
     };
     let mut registry = SkiaTableRegistry::new();
     registry.register(ZeroAllocPluginSystem);
-    let mut events = EventBatchBuf::new();
 
     let dl = DisplayList {
         ops: vec![
@@ -252,7 +252,7 @@ fn warm_skia_text_blob_lookup_and_cpu_frame_allocate_zero_rust_heap() {
     let mut surface = CpuSkiaSurface::new(220, 120).expect("cpu skia surface");
     // Prime every cache (typeface, text blob, Skia image, plugin texture, mask filter, gradient scratch).
     surface
-        .render_cached_with_plugins(&dl, 1.0, ColorRgba::BLACK, Some((&store, &registry, &mut events)))
+        .render_cached_with_plugins(&dl, 1.0, ColorRgba::BLACK, Some((&store, &registry)))
         .expect("cold frame");
     surface.reset_cache_stats();
 
@@ -263,7 +263,7 @@ fn warm_skia_text_blob_lookup_and_cpu_frame_allocate_zero_rust_heap() {
                     &dl,
                     1.0,
                     ColorRgba::BLACK,
-                    Some((&store, &registry, &mut events)),
+                    Some((&store, &registry)),
                 )
                 .expect("warm frame");
         }
@@ -272,7 +272,7 @@ fn warm_skia_text_blob_lookup_and_cpu_frame_allocate_zero_rust_heap() {
     assert_eq!(stats.text_blob_misses, 0);
     assert_eq!(stats.image_misses, 0);
     assert_eq!(stats.image_fast_hits, 20);
-    assert_eq!(stats.plugin_misses, 0);
+    assert_eq!(stats.plugin_recordings, 0);
     assert_eq!(stats.plugin_hits, 20);
     assert_eq!(stats.mask_filter_misses, 0);
     assert_eq!(stats.mask_filter_hits, 40, "outer + inset blur mask filters must both hit cache");

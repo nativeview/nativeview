@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Skia Plugins Draw Natively into a Recorded Picture Cache (ADR-014)
+
+- **One plugin contract ([INV:plugins-native-skia])**: `SkiaTableSystem::paint(store, node, &PluginCanvas) -> bool` draws in node-local logical units on a native `skia_safe::Canvas`. Deleted `SkiaSystemPaintCtx` (plugin `PixelBuffer`), `NativeSkiaSurface` / `prefers_skia_canvas` / `paint_skia_canvas`, the renderer's `get_or_render_plugin` CPU raster + RGBA texture upload, its scratch buffers and the 4096 px cap. `SkiaPluginContext` lost its unused `EventBatchBuf` (`scene_paint_parts` / `scene_and_inspector_parts` take `&self`).
+- **Renderer picture cache**: `gpu/plugin_pictures.rs` records each node's plugins once into a `skia_safe::Picture` keyed by node (inputs: plugin epoch, registry generation, size, inherited text color) and replays it. Zoom / HiDPI / scale changes replay without re-recording; pictures are GPU-context independent (survive context loss and GPU↔CPU switches) and trim on memory pressure. Isolation is safe by default: a plugin's picture composites through its own layer (baked into the cached picture) unless the plugin declares `composites_src_over()` (canvas and SVG do) or the sink calls `PluginCanvas::isolate()` for a post-draw `Clear` / `Src`, so a third-party `canvas.clear(..)` never punches through the backdrop. The cache holds 8192 pictures (16 MiB) so long icon lists stay warm; Background and Critical memory pressure drop them.
+- **`nve-canvas`**: `CanvasPaintSize` lost `scale_factor` (no painter read it; painters draw in logical units on every backend).
+- **`nve-canvas-skia`**: one `SkiaCanvasSink` replaces `SkiaPixelSink`, `SkiaNativeSink` and the pure-Rust `raster.rs`; a `clear` before any draw composites as `SrcOver`, so only post-draw translucent clears need a layer.
+- **`nve-svg-skia`**: SVG shapes become Skia paths recorded once per `(content_hash, tint)` into a shared viewBox-space picture drawn with the `xMidYMid meet` transform. Deleted the 4-subscanline CPU rasterizer (`rasterize.rs`), `CachedSvgBitmap` and the bitmap blit; checked-in 1x / 2x SVG goldens.
+- **Tests**: picture cache hit, re-record on epoch / registry / resize, replay across scales, memory-pressure trim, context-loss survival, uncapped huge nodes, direct-vs-recorded canvas parity, zero-alloc warm and 120 Hz direct frames.
+
 ## Skia Is the Only Rasterizer (ADR-014)
 
 - **Mandatory Skia ([INV:skia-only-rasterizer])**: the `skia` cargo feature is gone from `nve-backend-skia`, `nve-canvas-skia` and `nve-skia-shell`; `skia-safe` is a plain dependency and `skia-metal` / `skia-vulkan` / `skia-d3d` only add hardware swapchains.

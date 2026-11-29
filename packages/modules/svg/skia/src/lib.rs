@@ -1,68 +1,51 @@
-//! Skia / software rasterizer adapter for `nve-svg` (`SkiaTableSystem`).
+//! Skia adapter for `nve-svg` (`SkiaTableSystem`).
 //!
-//! Owns the analytical 4-subscanline antialiased SVG rasterizer and byte-budgeted `SlabLru`
-//! [`SvgCache`] so `nve-backend-skia` carries zero SVG code or dependencies.
+//! Converts [`SvgPictureView`] shapes into Skia paths (`nonzero` / `evenodd` fills, round-capped
+//! strokes matching the Web leaf) recorded once per `(content_hash, tint)` into a resolution-
+//! independent `skia_safe::Picture` in viewBox space, held in the byte-budgeted [`SvgCache`] and
+//! drawn with the node's `xMidYMid meet` transform. `nve-backend-skia` carries zero SVG code.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
-
-mod rasterize;
 
 use std::sync::{Arc, Mutex, OnceLock};
 
 use nve_abi::ColorRgba;
 use nve_backend_skia::slab_lru::{FastBuildHasher, SlabLru};
-use nve_backend_skia::{MemoryPressureLevel, PixelBuffer, SkiaSystemPaintCtx, SkiaTableSystem};
+use nve_backend_skia::{MemoryPressureLevel, PluginCanvas, SkiaTableSystem};
 use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
-use nve_svg::{Svg, SvgPicture, SvgPictureView};
+use nve_svg::{FillRule, Svg, SvgPicture, SvgPictureView, VectorPathCmd};
+use skia_safe::{
+    Color, Paint, PaintCap, PaintJoin, PaintStyle, PathBuilder, PathFillType, Picture,
+    PictureRecorder, Rect,
+};
 
-pub use rasterize::rasterize_svg_picture_view;
-
-/// Default maximum cached SVG bitmaps in [`SvgCache`].
+/// Default maximum cached SVG pictures in [`SvgCache`].
 pub const DEFAULT_SVG_CACHE_MAX_ENTRIES: usize = 512;
-/// Default maximum byte budget for cached premultiplied RGBA SVG bitmaps (8 MiB).
-pub const DEFAULT_SVG_CACHE_MAX_BYTES: usize = 8 * 1024 * 1024;
-pub(crate) const MAX_SVG_RASTER_DIM: u32 = 2048;
+/// Default maximum byte budget (Skia's approximate picture size) for [`SvgCache`] (4 MiB).
+pub const DEFAULT_SVG_CACHE_MAX_BYTES: usize = 4 * 1024 * 1024;
 
-/// Deterministic cache key for a rasterized [`SvgPicture`] at a specific pixel size and tint.
+/// Cache key of one recorded [`SvgPicture`] with an optional tint. Size-independent: the picture
+/// is vector data in viewBox space.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SvgCacheKey {
     pub content_hash: u64,
-    pub px_w: u32,
-    pub px_h: u32,
     pub tint: Option<[u8; 4]>,
 }
 
 impl SvgCacheKey {
     #[inline]
-    pub fn new(content_hash: u64, px_w: u32, px_h: u32, tint: Option<ColorRgba>) -> Self {
+    pub fn new(content_hash: u64, tint: Option<ColorRgba>) -> Self {
         Self {
             content_hash,
-            px_w,
-            px_h,
             tint: tint.map(|c| [c.r, c.g, c.b, c.a]),
         }
     }
 }
 
-/// Cached premultiplied RGBA8888 rasterized SVG bitmap.
-#[derive(Debug, Clone)]
-pub struct CachedSvgBitmap {
-    pub width: u32,
-    pub height: u32,
-    pub premul_rgba: Vec<u8>,
-}
-
-impl CachedSvgBitmap {
-    #[inline]
-    pub fn byte_len(&self) -> usize {
-        self.premul_rgba.len()
-    }
-}
-
 struct CacheEntry {
-    bitmap: Arc<CachedSvgBitmap>,
-    /// Canonical flat words the bitmap was rendered from: a hit must match them exactly, so a
-    /// 64-bit `content_hash` collision can never serve another picture's pixels.
+    picture: Picture,
+    /// Canonical flat words the picture was recorded from: a hit must match them exactly, so a
+    /// 64-bit `content_hash` collision can never serve another picture.
     words: Arc<[u32]>,
 }
 
@@ -72,7 +55,7 @@ struct SvgCacheInner {
     misses: u64,
 }
 
-/// Thread-safe byte-budgeted O(1) `SlabLru` cache for rasterized [`SvgPicture`] bitmaps.
+/// Thread-safe byte-budgeted O(1) `SlabLru` cache of recorded [`SvgPicture`] pictures.
 pub struct SvgCache {
     max_bytes: usize,
     inner: Mutex<SvgCacheInner>,
@@ -83,11 +66,15 @@ impl SvgCache {
         let cap = max_entries.max(1);
         let bytes = max_bytes.max(4096);
         let inner = Mutex::new(SvgCacheInner {
-            lru: SlabLru::with_initial_capacity_and_hasher(cap, bytes, cap.min(32), FastBuildHasher),
+            lru: SlabLru::with_initial_capacity_and_hasher(
+                cap,
+                bytes,
+                cap.min(32),
+                FastBuildHasher,
+            ),
             hits: 0,
             misses: 0,
         });
-        drop(inner.lock());
         Self {
             max_bytes: bytes,
             inner,
@@ -99,12 +86,12 @@ impl SvgCache {
         GLOBAL.get_or_init(|| Self::new(DEFAULT_SVG_CACHE_MAX_ENTRIES, DEFAULT_SVG_CACHE_MAX_BYTES))
     }
 
+    fn lock(&self) -> std::sync::MutexGuard<'_, SvgCacheInner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     pub fn len(&self) -> usize {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .lru
-            .len()
+        self.lock().lru.len()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -112,17 +99,19 @@ impl SvgCache {
     }
 
     pub fn total_bytes(&self) -> usize {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .lru
-            .live_bytes()
+        self.lock().lru.live_bytes()
     }
 
-    /// Trims cached SVG bitmaps in response to OS memory pressure (`Moderate` → 50% byte cap;
-    /// `Background` / `Critical` → 100% purge).
+    /// `(hits, misses)` since creation.
+    pub fn hit_miss(&self) -> (u64, u64) {
+        let inner = self.lock();
+        (inner.hits, inner.misses)
+    }
+
+    /// Trims cached pictures on OS memory pressure (`Moderate` → 50% byte cap; `Background` /
+    /// `Critical` → full purge).
     pub fn trim_memory(&self, level: MemoryPressureLevel) {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = self.lock();
         match level {
             MemoryPressureLevel::Moderate => {
                 inner.lru.trim_to_bytes(self.max_bytes / 2);
@@ -134,140 +123,135 @@ impl SvgCache {
     }
 
     pub fn clear(&self) {
-        self.inner
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .lru
-            .clear();
+        self.lock().lru.clear();
     }
 
-    /// Returns the cached bitmap of `picture` at `(px_w, px_h, tint)`, rasterizing on a miss.
-    pub fn get_or_rasterize_view(
+    /// Returns the recorded picture of `picture` with `tint` (viewBox coordinates), recording it
+    /// on a miss. `None` when the picture has no drawable shapes.
+    pub fn get_or_record(
         &self,
         picture: SvgPictureView<'_>,
-        px_w: u32,
-        px_h: u32,
         tint: Option<ColorRgba>,
-    ) -> Arc<CachedSvgBitmap> {
-        let w = px_w.clamp(1, MAX_SVG_RASTER_DIM);
-        let h = px_h.clamp(1, MAX_SVG_RASTER_DIM);
-        let key = SvgCacheKey::new(picture.content_hash(), w, h, tint);
+    ) -> Option<Picture> {
+        let key = SvgCacheKey::new(picture.content_hash(), tint);
         let words = picture.words();
-
         {
-            let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(entry) = inner.lru.peek(&key)
-                && *entry.words == *words
+            let mut inner = self.lock();
+            if inner.lru.peek(&key).is_some_and(|e| *e.words == *words)
+                && let Some(hit) = inner.lru.get_mut(&key).map(|e| e.picture.clone())
             {
-                // Promote in O(1) only after verifying canonical flat words match.
-                let bmp = inner
-                    .lru
-                    .get_mut(&key)
-                    .map(|e| Arc::clone(&e.bitmap));
-                if let Some(bitmap) = bmp {
-                    inner.hits += 1;
-                    return bitmap;
-                }
+                inner.hits += 1;
+                return Some(hit);
             }
         }
-
-        let bitmap = Arc::new(rasterize_svg_picture_view(picture, w, h, tint));
-        let bytes = bitmap.byte_len().max(1);
-
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let recorded = record_svg_picture(picture, tint)?;
+        let mut inner = self.lock();
         inner.misses += 1;
         if let Some(existing) = inner.lru.peek(&key) {
-            // Same picture raced in, or a 64-bit hash collision: never overwrite, serve our render.
-            return if *existing.words == *words {
-                Arc::clone(&existing.bitmap)
+            // Raced in, or a 64-bit hash collision: never overwrite, serve our own recording.
+            return Some(if *existing.words == *words {
+                existing.picture.clone()
             } else {
-                bitmap
-            };
+                recorded
+            });
         }
+        let bytes = recorded.approximate_bytes_used().max(64);
         inner.lru.insert(
             key,
             CacheEntry {
-                bitmap: Arc::clone(&bitmap),
+                picture: recorded.clone(),
                 words: Arc::from(words),
             },
             bytes,
         );
-        bitmap
+        Some(recorded)
     }
 }
 
-/// Blits `bitmap` (premultiplied RGBA8888) onto `buf` at `(ox, oy)` with optional horizontal mirror
-/// and optional physical clip rectangle `[x0, y0, x1, y1]`.
-pub fn blit_svg_bitmap_clipped(
-    buf: &mut PixelBuffer,
-    bitmap: &CachedSvgBitmap,
-    ox: i32,
-    oy: i32,
-    opacity: f32,
-    mirror_x: bool,
-    clip: Option<[i32; 4]>,
-) {
-    let op = if opacity.is_finite() {
-        opacity.clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    if op <= 0.0 || bitmap.width == 0 || bitmap.height == 0 {
-        return;
+#[inline]
+fn skia_color(c: ColorRgba) -> Color {
+    Color::from_argb(c.a, c.r, c.g, c.b)
+}
+
+/// Records every shape of `picture` (tinted when `tint` is set) into a picture in viewBox space.
+pub fn record_svg_picture(picture: SvgPictureView<'_>, tint: Option<ColorRgba>) -> Option<Picture> {
+    let (vx, vy, vw, vh) = picture.view_box();
+    let max_stroke = picture
+        .shapes()
+        .map(|s| s.stroke_width())
+        .filter(|w| w.is_finite())
+        .fold(0.0f32, f32::max);
+    let bounds = Rect::from_xywh(vx, vy, vw, vh).with_outset((max_stroke, max_stroke));
+    if !bounds.is_finite() || bounds.is_empty() {
+        return None;
     }
-    let bw = buf.width() as i32;
-    let bh = buf.height() as i32;
-    let [cx0, cy0, cx1, cy1] = clip.unwrap_or([0, 0, bw, bh]);
-    let min_x = cx0.clamp(0, bw);
-    let max_x = cx1.clamp(0, bw);
-    let min_y = cy0.clamp(0, bh);
-    let max_y = cy1.clamp(0, bh);
-    if min_x >= max_x || min_y >= max_y {
-        return;
-    }
-    let w = bitmap.width as i32;
-    let h = bitmap.height as i32;
-    for sy in 0..h {
-        let dy = oy + sy;
-        if dy < min_y || dy >= max_y {
+    let mut recorder = PictureRecorder::new();
+    let canvas = recorder.begin_recording(bounds, false);
+    let mut fill = Paint::default();
+    fill.set_anti_alias(true).set_style(PaintStyle::Fill);
+    let mut stroke = Paint::default();
+    stroke
+        .set_anti_alias(true)
+        .set_style(PaintStyle::Stroke)
+        .set_stroke_cap(PaintCap::Round)
+        .set_stroke_join(PaintJoin::Round);
+    let mut builder = PathBuilder::new();
+    let mut drew = false;
+    for shape in picture.shapes() {
+        let (fill_color, stroke_color) = shape.effective_colors(tint);
+        let fill_color = fill_color.filter(|c| c.a > 0);
+        let stroke_width = shape.stroke_width();
+        let stroke_color =
+            stroke_color.filter(|c| c.a > 0 && stroke_width.is_finite() && stroke_width > 0.0);
+        if shape.cmd_count() == 0 || (fill_color.is_none() && stroke_color.is_none()) {
             continue;
         }
-        for sx in 0..w {
-            let dx = ox + if mirror_x { w - 1 - sx } else { sx };
-            if dx < min_x || dx >= max_x {
-                continue;
+        builder.reset();
+        builder.set_fill_type(match shape.fill_rule() {
+            FillRule::NonZero => PathFillType::Winding,
+            FillRule::EvenOdd => PathFillType::EvenOdd,
+        });
+        for cmd in shape.cmds() {
+            match cmd {
+                VectorPathCmd::MoveTo(x, y) => {
+                    builder.move_to((x, y));
+                }
+                VectorPathCmd::LineTo(x, y) => {
+                    builder.line_to((x, y));
+                }
+                VectorPathCmd::QuadTo(cx, cy, x, y) => {
+                    builder.quad_to((cx, cy), (x, y));
+                }
+                VectorPathCmd::CubicTo(c1x, c1y, c2x, c2y, x, y) => {
+                    builder.cubic_to((c1x, c1y), (c2x, c2y), (x, y));
+                }
+                VectorPathCmd::Close => {
+                    builder.close();
+                }
             }
-            let idx = ((sy as usize) * (bitmap.width as usize) + (sx as usize)) * 4;
-            let pa = bitmap.premul_rgba[idx + 3];
-            if pa == 0 {
-                continue;
-            }
-            let alpha = f32::from(pa) / 255.0;
-            let unpremul = |c: u8| -> u8 { ((f32::from(c) / alpha).round()).clamp(0.0, 255.0) as u8 };
-            let color = ColorRgba::rgba(
-                unpremul(bitmap.premul_rgba[idx]),
-                unpremul(bitmap.premul_rgba[idx + 1]),
-                unpremul(bitmap.premul_rgba[idx + 2]),
-                255,
-            );
-            buf.blend_pixel(dx, dy, color, alpha * op);
+        }
+        let path = builder.snapshot();
+        if !path.is_finite() {
+            continue;
+        }
+        if let Some(color) = fill_color {
+            fill.set_color(skia_color(color));
+            canvas.draw_path(&path, &fill);
+            drew = true;
+        }
+        if let Some(color) = stroke_color {
+            stroke
+                .set_color(skia_color(color))
+                .set_stroke_width(stroke_width);
+            canvas.draw_path(&path, &stroke);
+            drew = true;
         }
     }
+    let recorded = recorder.finish_recording_as_picture(Some(&bounds));
+    recorded.filter(|_| drew)
 }
 
-/// Blits `bitmap` (premultiplied RGBA8888) onto `buf` at `(ox, oy)` with optional horizontal mirror.
-pub fn blit_svg_bitmap(
-    buf: &mut PixelBuffer,
-    bitmap: &CachedSvgBitmap,
-    ox: i32,
-    oy: i32,
-    opacity: f32,
-    mirror_x: bool,
-) {
-    blit_svg_bitmap_clipped(buf, bitmap, ox, oy, opacity, mirror_x, None);
-}
-
-/// `SkiaTableSystem` plugin painting [`Svg`] (`nve.svg`) nodes onto `PixelBuffer`.
+/// `SkiaTableSystem` plugin drawing [`Svg`] (`nve.svg`) nodes as cached vector pictures.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SvgSkiaSystem;
 
@@ -280,150 +264,40 @@ impl SkiaTableSystem for SvgSkiaSystem {
         SvgCache::global().trim_memory(level);
     }
 
-    fn paint_node(&self, ctx: &mut SkiaSystemPaintCtx<'_>, store: &NodeStore, node: NodeId) {
+    /// SVG shapes fill and stroke with `SrcOver` only.
+    fn composites_src_over(&self) -> bool {
+        true
+    }
+
+    fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
         let Some(row) = store.try_row::<Svg>(node) else {
-            return;
+            return false;
         };
         let Some(pic) = store.resource::<SvgPicture>(row.picture()) else {
-            return;
+            return false;
         };
-        if !ctx.rect.width.is_finite()
-            || !ctx.rect.height.is_finite()
-            || ctx.rect.width <= 0.0
-            || ctx.rect.height <= 0.0
-        {
-            return;
-        }
-        let px_w = ctx.rect.width.round().max(1.0) as u32;
-        let px_h = ctx.rect.height.round().max(1.0) as u32;
+        let (w, h) = (target.width(), target.height());
+        let Some((scale, ox, oy)) = pic.view_box_transform(0.0, 0.0, w, h) else {
+            return false;
+        };
         // Preserve multi-color SVG fills/strokes when `row.tint()` is `None` (matching Web).
         let tint = row.tint().map(|c| ColorRgba::from_u32(c.0));
-        let bmp = SvgCache::global().get_or_rasterize_view(pic, px_w, px_h, tint);
-        let clip = ctx.clip_rect.map(|r| {
-            [
-                r.x.floor() as i32,
-                r.y.floor() as i32,
-                (r.x + r.width).ceil() as i32,
-                (r.y + r.height).ceil() as i32,
-            ]
-        });
-        blit_svg_bitmap_clipped(
-            ctx.buffer,
-            &bmp,
-            ctx.rect.x.round() as i32,
-            ctx.rect.y.round() as i32,
-            ctx.opacity,
-            row.mirror_directional(),
-            clip,
-        );
+        let Some(recorded) = SvgCache::global().get_or_record(pic, tint) else {
+            return false;
+        };
+        let canvas = target.canvas();
+        canvas.save();
+        if row.mirror_directional() {
+            canvas.translate((w, 0.0));
+            canvas.scale((-1.0, 1.0));
+        }
+        canvas.translate((ox, oy));
+        canvas.scale((scale, scale));
+        canvas.draw_picture(&recorded, None, None);
+        canvas.restore();
+        true
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use nve_abi::EventBatchBuf;
-    use nve_engine::LayoutRect;
-    use nve_store::{ChangeSet, Rgba};
-
-    #[test]
-    fn svg_skia_system_rasterizes_and_caches_vector_shape() {
-        let pic = SvgPicture::from_paths(24.0, 24.0, &["M2 2 H22 V22 H2 Z"]);
-        let mut store = NodeStore::new();
-        let mut tx = store.tx();
-        let n = tx.create();
-        tx.set_children(NodeId::ROOT, &[n]);
-        tx.edit::<Svg>(n)
-            .picture(Some(pic))
-            .tint(Some(Rgba::rgb(255, 0, 0)));
-        let mut changes = ChangeSet::default();
-        tx.commit_into(&mut changes);
-
-        let mut buf = PixelBuffer::new(32, 32);
-        buf.clear(ColorRgba::BLACK);
-        let mut events = EventBatchBuf::new();
-        let mut ctx = SkiaSystemPaintCtx {
-            buffer: &mut buf,
-            rect: LayoutRect {
-                x: 4.0,
-                y: 4.0,
-                width: 24.0,
-                height: 24.0,
-            },
-            clip_rect: None,
-            scale_factor: 1.0,
-            opacity: 1.0,
-            inherited_text_color: Rgba::WHITE,
-            events: &mut events,
-        };
-        SvgSkiaSystem.paint_node(&mut ctx, &store, n);
-        // Center pixel of filled red square should be red, outside stays black.
-        assert_eq!(buf.get_rgb(16, 16), Some((255, 0, 0)));
-        assert_eq!(buf.get_rgb(0, 0), Some((0, 0, 0)));
-    }
-
-    #[test]
-    fn svg_cache_slab_lru_trims_under_memory_pressure_and_guards_collisions() {
-        // 32x32 RGBA = 4096 B per entry; budget = 16 KiB (4 entries).
-        let cache = SvgCache::new(16, 16 * 1024);
-        let p1 = SvgPicture::from_paths(24.0, 24.0, &["M2 2 H22 V22 H2 Z"]);
-        let p2 = SvgPicture::from_paths(24.0, 24.0, &["M4 4 H20 V20 H4 Z"]);
-        let p3 = SvgPicture::from_paths(24.0, 24.0, &["M6 6 H18 V18 H6 Z"]);
-        let p4 = SvgPicture::from_paths(24.0, 24.0, &["M8 8 H16 V16 H8 Z"]);
-
-        let mut store = NodeStore::new();
-        let mut changes = ChangeSet::default();
-        let res: Vec<_> = [p1, p2, p3, p4]
-            .into_iter()
-            .map(|p| {
-                let mut tx = store.tx();
-                let n = tx.create();
-                tx.edit::<Svg>(n).picture(Some(p));
-                tx.commit_into(&mut changes);
-                store.try_row::<Svg>(n).unwrap().picture()
-            })
-            .collect();
-
-        for &r in &res {
-            let view = store.resource::<SvgPicture>(r).unwrap();
-            let _ = cache.get_or_rasterize_view(view, 32, 32, Some(ColorRgba::rgb(255, 0, 0)));
-        }
-        assert_eq!(cache.len(), 4);
-        assert_eq!(cache.total_bytes(), 16 * 1024);
-
-        // Moderate trims to <= 50% byte cap (8 KiB -> 2 entries).
-        cache.trim_memory(MemoryPressureLevel::Moderate);
-        assert!(cache.total_bytes() <= 8 * 1024);
-        assert_eq!(cache.len(), 2);
-
-        // Background / Critical purges 100%.
-        cache.trim_memory(MemoryPressureLevel::Critical);
-        assert_eq!(cache.len(), 0);
-        assert_eq!(cache.total_bytes(), 0);
-
-        // Hash collision guard: inject a synthetic entry sharing p1's content_hash but different
-        // flat words, then verify `get_or_rasterize_view` never serves the colliding bitmap.
-        let view1 = store.resource::<SvgPicture>(res[0]).unwrap();
-        let key = SvgCacheKey::new(view1.content_hash(), 16, 16, Some(ColorRgba::rgb(0, 255, 0)));
-        {
-            let mut inner = cache.inner.lock().unwrap();
-            inner.lru.insert(
-                key,
-                CacheEntry {
-                    bitmap: Arc::new(CachedSvgBitmap {
-                        width: 16,
-                        height: 16,
-                        premul_rgba: vec![99u8; 16 * 16 * 4],
-                    }),
-                    words: Arc::from([0xDEAD_BEEFu32].as_slice()),
-                },
-                16 * 16 * 4,
-            );
-        }
-        let real = cache.get_or_rasterize_view(view1, 16, 16, Some(ColorRgba::rgb(0, 255, 0)));
-        assert_ne!(
-            real.premul_rgba[0], 99,
-            "64-bit hash collision must never serve another picture's pixels"
-        );
-    }
-}
+mod tests;

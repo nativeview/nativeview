@@ -12,7 +12,7 @@ mod build;
 use core::fmt::{self, Write as _};
 
 use nve_abi::table::effect;
-use nve_abi::{ColorRgba, EventBatchBuf, NodeId};
+use nve_abi::{ColorRgba, NodeId};
 use nve_engine::LayoutRect;
 use nve_layout::StoreLayoutEngine;
 use nve_store::{ChangeSet, NodeStore};
@@ -416,22 +416,16 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         self.inspector.as_deref().map(|i| &i.overlays)
     }
 
-    /// Disjoint borrows of `(scene, inspector_overlays, table_registry, table_events)` for
-    /// software and GPU Skia presenters.
+    /// Borrows `(scene, inspector_overlays, table_registry)` for rendering a frame with debug
+    /// overlays.
     #[inline]
-    pub fn scene_and_inspector_parts_mut(
-        &mut self,
-    ) -> (
-        &CompositorScene,
-        Option<&InspectorOverlayList>,
-        &SkiaTableRegistry,
-        &mut EventBatchBuf,
-    ) {
+    pub fn scene_and_inspector_parts(
+        &self,
+    ) -> (&CompositorScene, Option<&InspectorOverlayList>, &SkiaTableRegistry) {
         (
             &self.scene,
             self.inspector.as_deref().map(|i| &i.overlays),
             &self.table_registry,
-            &mut self.table_events,
         )
     }
 

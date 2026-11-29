@@ -118,6 +118,7 @@ pub(crate) fn trim_renderer_caches(
         }
         MemoryPressureLevel::Background => {
             caches.evict_gpu_entries();
+            caches.plugins.clear();
         }
         MemoryPressureLevel::Critical => {
             caches.evict_gpu_entries();
@@ -125,7 +126,6 @@ pub(crate) fn trim_renderer_caches(
             caches.plugins.clear();
             caches.text_blobs.clear();
             caches.paragraph_blobs.clear();
-            caches.release_plugin_scratch();
         }
     }
 }

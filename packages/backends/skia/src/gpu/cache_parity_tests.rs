@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 pub(super) use crate::image_cache::lock_shared_image_cache;
 
-use nve_abi::{ColorRgba, EventBatchBuf};
+use nve_abi::ColorRgba;
 use nve_engine::LayoutRect;
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, Rgba, TableSlot};
 use nve_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
@@ -15,7 +15,7 @@ use nve_tables::transform::Transform2D;
 
 use super::super::*;
 use crate::image_cache::ImageCache;
-use crate::table_system::{SkiaSystemPaintCtx, SkiaTableRegistry, SkiaTableSystem};
+use crate::table_system::{fill_test_rect, PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
 use crate::text::{CosmicTextEngine, TextAlign};
 use crate::{DisplayList, PaintOp, PixelBuffer};
 
@@ -36,21 +36,14 @@ impl SkiaTableSystem for CountingPluginSystem {
         ParityPlugin::slot()
     }
 
-    fn paint_node(&self, ctx: &mut SkiaSystemPaintCtx<'_>, store: &NodeStore, node: NodeId) {
+    fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
         self.calls.fetch_add(1, Ordering::Relaxed);
         let Some(row) = store.try_row::<ParityPlugin>(node) else {
-            return;
+            return false;
         };
-        let c = ColorRgba::from_u32(row.color_rgba());
-        let x0 = (ctx.rect.x.round() as i32) + 4;
-        let y0 = (ctx.rect.y.round() as i32) + 4;
-        let x1 = ((ctx.rect.x + ctx.rect.width).round() as i32) - 4;
-        let y1 = ((ctx.rect.y + ctx.rect.height).round() as i32) - 4;
-        for y in y0..y1 {
-            for x in x0..x1 {
-                ctx.buffer.blend_pixel(x, y, c, ctx.opacity);
-            }
-        }
+        let (w, h) = (target.width(), target.height());
+        fill_test_rect(target, (4.0, 4.0, w - 8.0, h - 8.0), ColorRgba::from_u32(row.color_rgba()));
+        true
     }
 }
 
@@ -242,7 +235,6 @@ pub(super) fn count_lit_ink(buf: &PixelBuffer, x0: u32, y0: u32, x1: u32, y1: u3
 struct ParityFixture {
     store: NodeStore,
     registry: SkiaTableRegistry,
-    events: EventBatchBuf,
     calls: Arc<AtomicU32>,
     dl: DisplayList,
 }
@@ -265,7 +257,6 @@ fn setup_parity_fixture(img_key: &str, plugin_color: ColorRgba) -> ParityFixture
     ParityFixture {
         store,
         registry,
-        events: EventBatchBuf::new(),
         calls,
         dl: build_rich_corpus(img_key, plugin_node, 1),
     }
@@ -290,7 +281,7 @@ fn verify_hardware_gpu_parity_and_warm_cache(
         &fx.dl,
         1.0,
         ColorRgba::BLACK,
-        Some((&fx.store, &fx.registry, &mut fx.events)),
+        Some((&fx.store, &fx.registry)),
     )
     .unwrap();
     let mut cpu_buf = PixelBuffer::new(360, 250);
@@ -302,14 +293,13 @@ fn verify_hardware_gpu_parity_and_warm_cache(
         1.0,
         ColorRgba::BLACK,
         None,
-        Some((&fx.store, &fx.registry, &mut fx.events)),
+        Some((&fx.store, &fx.registry)),
     )
     .unwrap();
     let cold = sw.cache_stats();
     assert_eq!(cold.image_uploads, 1, "{label}: shared DrawImage must upload once");
     assert_eq!(cold.image_hits, 2);
-    assert_eq!(cold.plugin_uploads, 1);
-    assert_eq!(cold.plugin_rasterizations, 1);
+    assert_eq!(cold.plugin_recordings, 1);
 
     let mut gpu_buf1 = PixelBuffer::new(360, 250);
     sw.copy_to_pixel_buffer(&mut gpu_buf1).unwrap();
@@ -321,7 +311,7 @@ fn verify_hardware_gpu_parity_and_warm_cache(
         parity.max_diff
     );
 
-    // Warm frame 2: zero uploads, zero misses, zero plugin rasterizations.
+    // Warm frame 2: zero uploads, zero misses, zero plugin recordings.
     let calls_before = fx.calls.load(Ordering::Relaxed);
     sw.reset_cache_stats();
     sw.execute_frame_with_plugins(
@@ -329,15 +319,14 @@ fn verify_hardware_gpu_parity_and_warm_cache(
         1.0,
         ColorRgba::BLACK,
         None,
-        Some((&fx.store, &fx.registry, &mut fx.events)),
+        Some((&fx.store, &fx.registry)),
     )
     .unwrap();
     let warm = sw.cache_stats();
     assert_eq!(warm.image_uploads, 0);
     assert_eq!(warm.image_misses, 0);
     assert_eq!(warm.image_hits, 3);
-    assert_eq!(warm.plugin_uploads, 0);
-    assert_eq!(warm.plugin_rasterizations, 0);
+    assert_eq!(warm.plugin_recordings, 0);
     assert_eq!(warm.plugin_hits, 1);
     assert_eq!(warm.text_blob_misses, 0);
     assert_eq!(warm.text_blob_hits, 3);
@@ -352,14 +341,14 @@ fn verify_hardware_gpu_parity_and_warm_cache(
 #[test]
 fn cpu_skia_rich_corpus_renders_bold_heavier_and_warm_frame_hits_every_cache() {
     let _img_guard = lock_shared_image_cache();
-    let mut fx = setup_parity_fixture("nve-test://4b-parity-checker-1", ColorRgba::rgb(34, 197, 94));
+    let fx = setup_parity_fixture("nve-test://4b-parity-checker-1", ColorRgba::rgb(34, 197, 94));
 
     let mut cpu = CpuSkiaSurface::new(360, 250).expect("cpu skia surface");
     cpu.render_cached_with_plugins(
         &fx.dl,
         1.0,
         ColorRgba::BLACK,
-        Some((&fx.store, &fx.registry, &mut fx.events)),
+        Some((&fx.store, &fx.registry)),
     )
     .expect("cpu skia render");
     let mut cpu_buf = PixelBuffer::new(360, 250);
@@ -388,7 +377,7 @@ fn cpu_skia_rich_corpus_renders_bold_heavier_and_warm_frame_hits_every_cache() {
         &fx.dl,
         1.0,
         ColorRgba::BLACK,
-        Some((&fx.store, &fx.registry, &mut fx.events)),
+        Some((&fx.store, &fx.registry)),
     )
     .expect("warm cpu render");
     let stats = cpu.cache_stats();
@@ -396,8 +385,7 @@ fn cpu_skia_rich_corpus_renders_bold_heavier_and_warm_frame_hits_every_cache() {
     assert!(stats.text_blob_hits >= 3);
     assert_eq!(stats.image_misses, 0);
     assert!(stats.image_hits >= 3);
-    assert_eq!(stats.plugin_misses, 0);
-    assert_eq!(stats.plugin_rasterizations, 0);
+    assert_eq!(stats.plugin_recordings, 0);
     assert_eq!(stats.plugin_hits, 1);
     assert_eq!(fx.calls.load(Ordering::Relaxed), calls_before);
 }
@@ -435,13 +423,13 @@ fn metal_vs_cpu_skia_whole_frame_parity_gpu_cache_and_context_switch_abandon() {
             &fx.dl,
             surf_a.canvas(),
             1.0,
-            Some((&fx.store, &fx.registry, &mut fx.events)),
+            Some((&fx.store, &fx.registry)),
             Some(dc_a),
         );
         let _ = dc_a.flush_submit_and_sync_cpu();
     }
     let st_a = shared_renderer.cache_stats();
-    assert_eq!((st_a.image_entries, st_a.plugin_entries, st_a.image_uploads, st_a.plugin_uploads), (1, 1, 1, 1));
+    assert_eq!((st_a.image_entries, st_a.plugin_entries, st_a.image_uploads, st_a.plugin_recordings), (1, 1, 1, 1));
 
     {
         let (surf_b, dc_b) = sw_b.inner.offscreen_surface_and_context_mut().expect("offscreen B");
@@ -449,13 +437,14 @@ fn metal_vs_cpu_skia_whole_frame_parity_gpu_cache_and_context_switch_abandon() {
             &fx.dl,
             surf_b.canvas(),
             1.0,
-            Some((&fx.store, &fx.registry, &mut fx.events)),
+            Some((&fx.store, &fx.registry)),
             Some(dc_b),
         );
         let _ = dc_b.flush_submit_and_sync_cpu();
     }
     let st_b = shared_renderer.cache_stats();
-    assert_eq!((st_b.image_entries, st_b.plugin_entries, st_b.image_uploads, st_b.plugin_uploads), (1, 1, 2, 2));
+    // Plugin pictures are GPU-context independent: the second context replays the same picture.
+    assert_eq!((st_b.image_entries, st_b.plugin_entries, st_b.image_uploads, st_b.plugin_recordings), (1, 1, 2, 1));
 
     {
         let (surf_b, dc_b) = sw_b.inner.offscreen_surface_and_context_mut().expect("offscreen B");
@@ -470,7 +459,7 @@ fn metal_vs_cpu_skia_whole_frame_parity_gpu_cache_and_context_switch_abandon() {
     }
     let st_abandoned = shared_renderer.cache_stats();
     assert_eq!(st_abandoned.image_entries, 0, "abandoned context must evict GPU images");
-    assert_eq!(st_abandoned.plugin_entries, 0, "abandoned context must evict GPU plugins");
+    assert_eq!(st_abandoned.plugin_entries, 1, "plugin pictures survive context loss");
     drop(shared_renderer);
     drop(sw_b);
     drop(sw_a);
@@ -478,7 +467,7 @@ fn metal_vs_cpu_skia_whole_frame_parity_gpu_cache_and_context_switch_abandon() {
 
 #[cfg(all(feature = "skia-metal", target_os = "macos"))]
 #[test]
-fn sync_gpu_context_none_evicts_nonzero_tag_non_gpu_entries_and_retains_cpu_entries() {
+fn sync_gpu_context_none_evicts_nonzero_tag_non_gpu_images_and_retains_cpu_images() {
     let cfg = GpuSurfaceConfig {
         width: 64,
         height: 64,
@@ -492,32 +481,25 @@ fn sync_gpu_context_none_evicts_nonzero_tag_non_gpu_entries_and_retains_cpu_entr
     local_imgs.insert_raw_rgba("k", 2, 2, vec![200u8; 16]).unwrap();
     let (slot, decoded) = local_imgs.get_or_decode_with_slot("k").unwrap();
     let slot = slot.expect("cached slot");
-    let (store, empty_reg, mut ev) = (NodeStore::new(), SkiaTableRegistry::new(), EventBatchBuf::new());
 
-    // Seed CPU (`context_tag == 0`) raster image + negative plugin (`painted == 0`) entries.
+    // Seed a CPU (`context_tag == 0`) raster image entry.
     assert!(caches.get_or_upload_image_for_slot(Some(slot), &decoded, 0, None).is_some());
-    assert!(caches
-        .get_or_render_plugin(NodeId::ROOT, 1, 8, 8, 1.0, Rgba::WHITE, &store, &empty_reg, &mut ev, 0, None)
-        .is_none());
 
-    // Activate Metal GPU context -> non-zero `context_tag`, then insert non-`gpu_backed` entries
-    // under that tag (negative `painted == 0` plugin + failed-upload raster fallback).
+    // Activate Metal GPU context -> non-zero `context_tag`, then insert a non-`gpu_backed`
+    // failed-upload raster fallback under that tag.
     let gpu_tag = {
         let (_surf, dc) = sw.inner.offscreen_surface_and_context_mut().expect("offscreen");
         let tag = caches.sync_gpu_context(Some(dc));
         assert_ne!(tag, 0);
-        assert!(caches
-            .get_or_render_plugin(NodeId::ROOT, 1, 8, 8, 1.0, Rgba::WHITE, &store, &empty_reg, &mut ev, tag, Some(dc))
-            .is_none());
         tag
     };
     assert!(caches.get_or_upload_image_for_slot(Some(slot), &decoded, gpu_tag, None).is_some());
-    assert_eq!((caches.stats().image_entries, caches.stats().plugin_entries), (2, 2));
+    assert_eq!(caches.stats().image_entries, 2);
 
     // GPU -> CPU switch (`sync_gpu_context(None)`) evicts all `context_tag != 0` entries even
     // when `gpu_backed == false`, while preserving `context_tag == 0` CPU entries.
     assert_eq!(caches.sync_gpu_context(None), 0);
-    assert_eq!((caches.stats().image_entries, caches.stats().plugin_entries), (1, 1));
+    assert_eq!(caches.stats().image_entries, 1);
     assert!(caches.get_cached_image_by_slot(slot, decoded.id(), 0).is_some());
     assert!(caches.get_cached_image_by_slot(slot, decoded.id(), gpu_tag).is_none());
 }
@@ -559,7 +541,7 @@ fn vulkan_vs_cpu_skia_whole_frame_parity_gpu_cache_and_clean_drop() {
             1.0,
             ColorRgba::BLACK,
             None,
-            Some((&fx.store, &fx.registry, &mut fx.events)),
+            Some((&fx.store, &fx.registry)),
         )
         .unwrap();
     drop(vk_sw2);
@@ -593,7 +575,7 @@ fn d3d12_vs_cpu_skia_whole_frame_parity_gpu_cache_and_clean_drop() {
             1.0,
             ColorRgba::BLACK,
             None,
-            Some((&fx.store, &fx.registry, &mut fx.events)),
+            Some((&fx.store, &fx.registry)),
         )
         .unwrap();
     drop(d3d_sw2);

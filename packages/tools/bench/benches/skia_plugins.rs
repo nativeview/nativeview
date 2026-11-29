@@ -110,13 +110,13 @@ impl Fixture {
     }
 
     fn render(&mut self, scale: f32) {
-        let (scene, registry, events) = self.backend.scene_paint_parts_mut();
+        let (scene, registry) = self.backend.scene_paint_parts();
         self.surface
             .render_scene_cached_with_plugins(
                 scene,
                 scale,
                 ColorRgba::BLACK,
-                Some((&self.store, registry, events)),
+                Some((&self.store, registry)),
             )
             .expect("render plugin scene");
     }

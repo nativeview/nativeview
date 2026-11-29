@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use nve_abi::{EventBatchBuf, NodeId};
+use nve_abi::NodeId;
 use nve_layout::StoreLayoutEngine;
 use nve_store::{ChangeSet, NodeStore, TableStorage};
 
@@ -35,12 +35,10 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         &self.scene
     }
 
-    /// Disjoint borrows of `(scene, table_registry, table_events)` for GPU/Skia/software rendering.
+    /// Borrows `(scene, table_registry)` for rendering the scene with its plugins.
     #[inline]
-    pub fn scene_paint_parts_mut(
-        &mut self,
-    ) -> (&CompositorScene, &SkiaTableRegistry, &mut EventBatchBuf) {
-        (&self.scene, &self.table_registry, &mut self.table_events)
+    pub fn scene_paint_parts(&self) -> (&CompositorScene, &SkiaTableRegistry) {
+        (&self.scene, &self.table_registry)
     }
 
     /// Materializes the retained [`CompositorScene`] into [`DisplayList`] on demand (for

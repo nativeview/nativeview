@@ -22,7 +22,8 @@ use super::oracle_tests::{assert_scene_matches_fresh_display_list, physical_dims
 use super::SceneDirtyKind;
 use crate::frame_hook::{SkiaFrameHook, TargetsOf};
 use crate::image_cache::{encode_rgb_png, ImageCache};
-use crate::{SkiaBackend, SkiaSystemPaintCtx, SkiaTableSystem};
+use crate::table_system::fill_test_rect;
+use crate::{PluginCanvas, SkiaBackend, SkiaTableSystem};
 
 #[derive(nve_store::NveTable)]
 #[nve_table(
@@ -43,20 +44,13 @@ impl SkiaTableSystem for EdgePluginSystem {
         EdgePluginTable::slot()
     }
 
-    fn paint_node(&self, ctx: &mut SkiaSystemPaintCtx<'_>, store: &NodeStore, node: NodeId) {
-        if let Some(row) = store.try_row::<EdgePluginTable>(node) {
-            let c = ColorRgba::from_u32(row.color());
-            let x0 = (ctx.rect.x.floor().max(0.0) as u32).min(ctx.buffer.width());
-            let y0 = (ctx.rect.y.floor().max(0.0) as u32).min(ctx.buffer.height());
-            let x1 = ((ctx.rect.x + ctx.rect.width).ceil().max(0.0) as u32).min(ctx.buffer.width());
-            let y1 =
-                ((ctx.rect.y + ctx.rect.height).ceil().max(0.0) as u32).min(ctx.buffer.height());
-            for y in y0..y1 {
-                for x in x0..x1 {
-                    ctx.buffer.blend_pixel(x as i32, y as i32, c, ctx.opacity);
-                }
-            }
-        }
+    fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
+        let Some(row) = store.try_row::<EdgePluginTable>(node) else {
+            return false;
+        };
+        let rect = (0.0, 0.0, target.width(), target.height());
+        fill_test_rect(target, rect, ColorRgba::from_u32(row.color()));
+        true
     }
 }
 

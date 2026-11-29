@@ -440,11 +440,11 @@ impl<A: DesktopApp> DesktopSession<A> {
         let hud = self.show_hud.then_some(self.status_banner.as_deref()).flatten();
         let ghost = self.drag.ghost_overlay();
         let (store, backend) = self.replica.store_and_backend_mut();
-        let (scene, inspector, registry, events) = backend.scene_and_inspector_parts_mut();
+        let (scene, inspector, registry) = backend.scene_and_inspector_parts();
         let overlays = nve_backend_skia::FrameDebugOverlays::new(hud, inspector).with_drag_ghost(ghost);
         let telemetry = swapchain.execute_scene_with_debug_overlays(
             scene, self.viewport.scale_factor, self.clear_color, overlays,
-            Some((store, registry, events)),
+            Some((store, registry)),
         )?;
         self.last_telemetry = Some(telemetry.clone());
         Ok(telemetry)

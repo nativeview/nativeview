@@ -82,7 +82,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             .filter(|_| self.show_hud);
         let ghost = self.drag.ghost_overlay();
         let (store, backend) = self.replica.store_and_backend_mut();
-        let (scene, inspector, registry, events) = backend.scene_and_inspector_parts_mut();
+        let (scene, inspector, registry) = backend.scene_and_inspector_parts();
         let overlays = FrameDebugOverlays::new(hud, inspector).with_drag_ghost(ghost);
         surface.resize(target.width(), target.height())?;
         surface.render_scene_cached_with_overlays(
@@ -90,7 +90,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             self.viewport.scale_factor,
             self.clear_color,
             overlays,
-            Some((store, registry, events)),
+            Some((store, registry)),
         )?;
         surface.copy_to_pixel_buffer(target)
     }

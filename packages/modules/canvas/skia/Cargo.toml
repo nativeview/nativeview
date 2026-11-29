@@ -8,11 +8,11 @@ license.workspace = true
 nve-abi = { workspace = true }
 nve-backend-skia = { workspace = true }
 nve-canvas = { workspace = true }
-nve-engine = { workspace = true }
 nve-store = { workspace = true }
 skia-safe = { workspace = true }
 
 [dev-dependencies]
+nve-engine = { workspace = true }
 nve-tables = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

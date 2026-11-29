@@ -33,7 +33,7 @@ let direct = try_consume_context::<DirectCanvasRegistry>();
 rsx! {
     view {
         nve_table: table_attr_fn(move |tx, node| {
-            write_canvas(tx, node, direct.as_ref(), CanvasPaintSize::new(536.0, 152.0, 1.0), move |p, size| {
+            write_canvas(tx, node, direct.as_ref(), CanvasPaintSize::new(536.0, 152.0), move |p, size| {
                 paint_scene(p, size, &theme);
             });
         }),
@@ -175,7 +175,7 @@ pub fn CanvasDraw1Demo() -> Element {
     let cur_mode = mode();
     let cur_pal = palette();
     let cur_stroke = stroke_w();
-    let fallback = CanvasPaintSize::new(536.0, 152.0, 1.0);
+    let fallback = CanvasPaintSize::new(536.0, 152.0);
     let is_direct = direct.is_some();
     let recorded_list = (!is_direct).then(|| {
         DrawList::record(|p| {

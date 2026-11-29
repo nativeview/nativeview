@@ -1,14 +1,12 @@
 //! Reusable cached Skia drawing primitives shared by `SkiaCanvasRenderer` (flat `DisplayList`)
 //! and the retained `CompositorScene` Skia replay.
 
-use nve_abi::{ColorRgba, EventBatchBuf};
+use nve_abi::ColorRgba;
 use nve_engine::LayoutRect;
-use nve_store::{NodeId, NodeStore, Rgba};
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 use skia_safe::gpu::DirectContext;
 use skia_safe::{
-    Canvas, ClipOp, FilterMode, FontMgr, MipmapMode, Paint, PaintStyle, RRect, Rect,
-    SamplingOptions,
+    Canvas, ClipOp, FontMgr, Paint, PaintStyle, RRect, Rect,
 };
 
 pub(crate) use super::skia_image::draw_image_cached;
@@ -18,7 +16,6 @@ use crate::font::{for_each_bitmap_cell_in_glyph, for_each_bitmap_glyph_pass};
 use super::shadow_geometry::{
     linear_ctm_scales, physical_blur_sigma, resolve_inset_geometry, InsetGeometry, MAX_BLUR_SIGMA,
 };
-use crate::table_system::SkiaTableRegistry;
 use crate::text::{CosmicTextEngine, TextAlign};
 use crate::text_cache::{sanitize_font_size, sanitize_font_weight, wrap_width_from_rect};
 
@@ -408,59 +405,3 @@ pub(crate) fn draw_text_cached(
     canvas.restore();
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn draw_plugin_cached(
-    canvas: &Canvas,
-    caches: &mut SkiaRendererCaches,
-    image_paint: &Paint,
-    node_id: NodeId,
-    plugin_epoch: u64,
-    rect: LayoutRect,
-    scale: f32,
-    inherited_text_color: Rgba,
-    store: &NodeStore,
-    registry: &SkiaTableRegistry,
-    events: &mut EventBatchBuf,
-    context_tag: u32,
-    #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
-    direct_context: Option<&mut DirectContext>,
-) {
-    if !rect_is_valid(rect) || !scale.is_finite() || scale <= 0.0 {
-        return;
-    }
-    if registry.try_paint_skia_canvas(store, node_id, canvas, rect, scale) {
-        return;
-    }
-    let max_dim = (rect.width * scale).max(rect.height * scale);
-    let eff_scale = if max_dim > 4096.0 {
-        scale * (4096.0 / max_dim)
-    } else {
-        scale
-    };
-    let pw = (rect.width * eff_scale).round().clamp(1.0, 4096.0) as u32;
-    let ph = (rect.height * eff_scale).round().clamp(1.0, 4096.0) as u32;
-    let Some(img) = caches.get_or_render_plugin(
-        node_id,
-        plugin_epoch,
-        pw,
-        ph,
-        eff_scale,
-        inherited_text_color,
-        store,
-        registry,
-        events,
-        context_tag,
-        #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
-        direct_context,
-    ) else {
-        return;
-    };
-    let dst = Rect::from_xywh(rect.x, rect.y, rect.width, rect.height);
-    canvas.draw_image_rect_with_sampling_options(
-        &img,
-        None,
-        dst,
-        SamplingOptions::new(FilterMode::Linear, MipmapMode::None),
-        image_paint,
-    );
-}

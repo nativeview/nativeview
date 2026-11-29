@@ -1,14 +1,11 @@
 //! Per-presenter `!Send` bounded `SlabLru` caches for Skia GPU/CPU rendering:
 //! zero-copy mmap base + inline variable-`wght` `Typeface` cache, `SkiaTextBlobCache`,
 //! slot-keyed `SkiaImageCache` (in-place overwrite on URI swap, zero `Arc` pinning, zero per-frame
-//! mutex/URI hashing), `SkiaPluginCache` (keyed by `(node_id, context_tag)` checking both
-//! `plugin_epoch` and `SkiaTableRegistry::generation()`), and `MaskFilter` blur cache.
+//! mutex/URI hashing), the plugin picture cache ([`super::plugin_pictures`]), and `MaskFilter`
+//! blur cache.
 
 use std::sync::Arc;
 
-use nve_abi::EventBatchBuf;
-use nve_engine::LayoutRect;
-use nve_store::{NodeId, NodeStore, Rgba};
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 use skia_safe::gpu::{self, DirectContext, DirectContextId};
 use skia_safe::{
@@ -23,12 +20,10 @@ use super::text_blob::{
     build_transient_text_blob, get_or_build_text_blob, BaseTypefaceEntry, CachedTextBlob,
     TextBlobKey, TypefaceBacking,
 };
+use super::plugin_pictures::PluginPictureCache;
 use crate::image_cache::{DecodedImage, ImageSlot};
-use crate::PixelBuffer;
 use crate::slab_lru::{FastBuildHasher, IdentityU64BuildHasher, SlabLru};
-use crate::table_system::{SkiaSystemPaintCtx, SkiaTableRegistry};
 use crate::text::{CosmicTextEngine, SkiaShapedRuns, TextAlign};
-use crate::text_cache::canonical_f32;
 use crate::text_paragraph::SkiaShapedParagraph;
 
 pub(crate) const MAX_BASE_TYPEFACES: usize = 128;
@@ -39,14 +34,10 @@ pub(crate) const MAX_TEXT_BLOBS: usize = 2048;
 pub(crate) const MAX_TEXT_BLOB_BYTES: usize = 16 * 1024 * 1024;
 pub(crate) const MAX_SKIA_IMAGES: usize = 256;
 pub(crate) const MAX_SKIA_IMAGE_BYTES: usize = 64 * 1024 * 1024;
-pub(crate) const MAX_SKIA_PLUGINS: usize = 256;
-pub(crate) const MAX_SKIA_PLUGIN_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const MAX_SKIA_PLUGINS: usize = 8192;
+pub(crate) const MAX_SKIA_PLUGIN_BYTES: usize = 16 * 1024 * 1024;
 pub(crate) const MAX_MASK_FILTERS: usize = 64;
 pub(crate) const MAX_MASK_FILTER_BYTES: usize = 64 * 1024;
-/// Maximum retained plugin scratch buffer footprint (1 Mi pixels = 4 MiB RGBA); transient larger
-/// plugin draws (up to 4Kx4K) release their oversized scratch buffers immediately after upload.
-const MAX_RETAINED_PLUGIN_SCRATCH_PIXELS: usize = 1024 * 1024;
-const MAX_RETAINED_PLUGIN_SCRATCH_RGBA_BYTES: usize = MAX_RETAINED_PLUGIN_SCRATCH_PIXELS * 4;
 
 /// Live hit/miss/upload/eviction telemetry snapshot for [`super::SkiaCanvasRenderer`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -60,10 +51,10 @@ pub struct RendererCacheStats {
     pub image_fast_hits: u64,
     pub image_misses: u64,
     pub image_uploads: u64,
+    /// Plugin pictures replayed from the cache.
     pub plugin_hits: u64,
-    pub plugin_misses: u64,
-    pub plugin_rasterizations: u64,
-    pub plugin_uploads: u64,
+    /// Plugin pictures recorded (every cache miss records once; replays never record).
+    pub plugin_recordings: u64,
     pub mask_filter_hits: u64,
     pub mask_filter_misses: u64,
     pub evictions: u64,
@@ -99,23 +90,6 @@ pub(super) struct CachedSkiaImage {
     gpu_backed: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) struct SkiaPluginKey {
-    node_id_raw: u32,
-    context_tag: u32,
-}
-
-pub(super) struct CachedPluginImage {
-    plugin_epoch: u64,
-    registry_generation: u64,
-    pw: u32,
-    ph: u32,
-    eff_scale_bits: u32,
-    inherited_text_color: u32,
-    image: Option<Image>,
-    gpu_backed: bool,
-}
-
 /// All per-presenter Skia caches and reusable scratch buffers. Owned inside a `RefCell` on
 /// `!Send` `SkiaCanvasRenderer` so warm frames incur zero locking and zero heap churn.
 pub(crate) struct SkiaRendererCaches {
@@ -123,12 +97,10 @@ pub(crate) struct SkiaRendererCaches {
     pub(super) text_blobs: SlabLru<TextBlobKey, CachedTextBlob, IdentityU64BuildHasher>,
     pub(crate) paragraph_blobs: SlabLru<u64, Arc<CachedParagraphBlobs>, IdentityU64BuildHasher>,
     pub(super) images: SlabLru<SkiaImageKey, CachedSkiaImage, FastBuildHasher>,
-    pub(super) plugins: SlabLru<SkiaPluginKey, CachedPluginImage, FastBuildHasher>,
+    pub(crate) plugins: PluginPictureCache,
     mask_filters: SlabLru<u32, MaskFilter, FastBuildHasher>,
     shaped_scratch: SkiaShapedRuns,
     pub(crate) para_shaped_scratch: SkiaShapedParagraph,
-    plugin_buf: PixelBuffer,
-    plugin_rgba: Vec<u8>,
     pub(crate) grad_scratch: GradientScratch,
     #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     active_context_id: Option<DirectContextId>,
@@ -154,16 +126,12 @@ impl SkiaRendererCaches {
             images: SlabLru::with_initial_capacity_and_hasher(
                 MAX_SKIA_IMAGES, MAX_SKIA_IMAGE_BYTES, 32, FastBuildHasher,
             ),
-            plugins: SlabLru::with_initial_capacity_and_hasher(
-                MAX_SKIA_PLUGINS, MAX_SKIA_PLUGIN_BYTES, 32, FastBuildHasher,
-            ),
+            plugins: PluginPictureCache::new(),
             mask_filters: SlabLru::with_initial_capacity_and_hasher(
                 MAX_MASK_FILTERS, MAX_MASK_FILTER_BYTES, 16, FastBuildHasher,
             ),
             shaped_scratch: SkiaShapedRuns::default(),
             para_shaped_scratch: SkiaShapedParagraph::default(),
-            plugin_buf: PixelBuffer::new_transparent_rgba(0, 0),
-            plugin_rgba: Vec::new(),
             grad_scratch: GradientScratch::default(),
             #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
             active_context_id: None,
@@ -194,6 +162,7 @@ impl SkiaRendererCaches {
         s.typeface_copied_entries = copied_count;
         s.typeface_variant_entries = variant_count;
         s.image_entries = self.images.len();
+        (s.plugin_hits, s.plugin_recordings) = self.plugins.counters();
         s.plugin_entries = self.plugins.len();
         s.mask_filter_entries = self.mask_filters.len();
         s.evictions = self
@@ -219,6 +188,7 @@ impl SkiaRendererCaches {
 
     pub(crate) fn reset_stats(&mut self) {
         self.stats = RendererCacheStats::default();
+        self.plugins.reset_counters();
     }
 
     /// Drops every GPU-backed `skia_safe::Image` and any unreachable non-zero `context_tag`
@@ -228,24 +198,17 @@ impl SkiaRendererCaches {
         #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
         {
             self.images.retain(|k, v| !v.gpu_backed && k.context_tag == 0);
-            self.plugins.retain(|k, v| !v.gpu_backed && k.context_tag == 0);
             self.active_context_id = None;
             self.active_context_tag = 0;
         }
         #[cfg(not(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d")))]
         {
             self.images.retain(|_, v| !v.gpu_backed);
-            self.plugins.retain(|_, v| !v.gpu_backed);
         }
     }
 
     pub(crate) fn trim_memory(&mut self, level: super::MemoryPressureLevel) {
         super::memory_pressure::trim_renderer_caches(self, level);
-    }
-
-    pub(super) fn release_plugin_scratch(&mut self) {
-        self.plugin_buf.shrink_if_capacity_exceeds(0);
-        self.plugin_rgba = Vec::new();
     }
 
     pub(crate) fn clear_all(&mut self) {
@@ -473,136 +436,6 @@ impl SkiaRendererCaches {
         Some(final_img)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn get_or_render_plugin(
-        &mut self,
-        node_id: NodeId,
-        plugin_epoch: u64,
-        pw: u32,
-        ph: u32,
-        eff_scale: f32,
-        inherited_text_color: Rgba,
-        store: &NodeStore,
-        registry: &SkiaTableRegistry,
-        events: &mut EventBatchBuf,
-        context_tag: u32,
-        #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
-        direct_context: Option<&mut DirectContext>,
-    ) -> Option<Image> {
-        let eff_scale_bits = canonical_f32(eff_scale).to_bits();
-        let registry_generation = registry.generation();
-        let key = SkiaPluginKey {
-            node_id_raw: node_id.raw(),
-            context_tag,
-        };
-        if let Some(entry) = self.plugins.get_mut(&key)
-            && entry.plugin_epoch == plugin_epoch
-            && entry.registry_generation == registry_generation
-            && entry.pw == pw
-            && entry.ph == ph
-            && entry.eff_scale_bits == eff_scale_bits
-            && entry.inherited_text_color == inherited_text_color.0
-        {
-            self.stats.plugin_hits = self.stats.plugin_hits.saturating_add(1);
-            return entry.image.clone();
-        }
-        self.stats.plugin_misses = self.stats.plugin_misses.saturating_add(1);
-        self.stats.plugin_rasterizations = self.stats.plugin_rasterizations.saturating_add(1);
-
-        self.plugin_buf.reset_transparent_rgba(pw, ph);
-        let mut ctx = SkiaSystemPaintCtx {
-            buffer: &mut self.plugin_buf,
-            rect: LayoutRect {
-                x: 0.0,
-                y: 0.0,
-                width: pw as f32,
-                height: ph as f32,
-            },
-            clip_rect: None,
-            scale_factor: eff_scale,
-            opacity: 1.0,
-            inherited_text_color,
-            events,
-        };
-        let painted = registry.paint_node(&mut ctx, store, node_id);
-        if painted == 0 {
-            self.shrink_oversized_plugin_scratch();
-            self.plugins.insert(
-                key,
-                CachedPluginImage {
-                    plugin_epoch,
-                    registry_generation,
-                    pw,
-                    ph,
-                    eff_scale_bits,
-                    inherited_text_color: inherited_text_color.0,
-                    image: None,
-                    gpu_backed: false,
-                },
-                64,
-            );
-            return None;
-        }
-
-        self.plugin_buf.write_rgba8_into(&mut self.plugin_rgba);
-        let info = ImageInfo::new(
-            (pw as i32, ph as i32),
-            ColorType::RGBA8888,
-            AlphaType::Unpremul,
-            None,
-        );
-        let raster =
-            images::raster_from_data(&info, Data::new_copy(&self.plugin_rgba), (pw as usize) * 4);
-        self.shrink_oversized_plugin_scratch();
-        let raster = raster?;
-
-        #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
-        let (final_img, gpu_backed) = if context_tag != 0
-            && let Some(dc) = direct_context
-            && !dc.abandoned()
-        {
-            if let Some(tex) =
-                gpu::images::texture_from_image(dc, &raster, gpu::Mipmapped::No, gpu::Budgeted::Yes)
-            {
-                self.stats.plugin_uploads = self.stats.plugin_uploads.saturating_add(1);
-                (tex, true)
-            } else {
-                (raster, false)
-            }
-        } else {
-            (raster, false)
-        };
-        #[cfg(not(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d")))]
-        let (final_img, gpu_backed) = (raster, false);
-
-        let bytes = ((pw as usize) * (ph as usize) * 4).max(64);
-        // Overwrites any previous-epoch texture for `(node_id_raw, context_tag)` in-place.
-        self.plugins.insert(
-            key,
-            CachedPluginImage {
-                plugin_epoch,
-                registry_generation,
-                pw,
-                ph,
-                eff_scale_bits,
-                inherited_text_color: inherited_text_color.0,
-                image: Some(final_img.clone()),
-                gpu_backed,
-            },
-            bytes,
-        );
-        Some(final_img)
-    }
-
-    #[inline]
-    fn shrink_oversized_plugin_scratch(&mut self) {
-        self.plugin_buf
-            .shrink_if_capacity_exceeds(MAX_RETAINED_PLUGIN_SCRATCH_PIXELS);
-        if self.plugin_rgba.capacity() > MAX_RETAINED_PLUGIN_SCRATCH_RGBA_BYTES {
-            self.plugin_rgba = Vec::new();
-        }
-    }
-
     #[cfg(test)]
     pub(crate) fn resolve_typeface_for_test(
         &mut self,
@@ -640,10 +473,5 @@ impl SkiaRendererCaches {
             16,
             FastBuildHasher,
         );
-    }
-
-    #[cfg(test)]
-    pub(crate) fn plugin_scratch_capacities(&self) -> (usize, usize) {
-        (self.plugin_buf.pixel_capacity(), self.plugin_rgba.capacity())
     }
 }

@@ -37,46 +37,6 @@ impl PixelBuffer {
         }
     }
 
-    /// Resizes (reusing existing capacity) and clears this buffer to transparent `(0, 0, 0, 0)`.
-    pub fn reset_transparent_rgba(&mut self, width: u32, height: u32) {
-        let len = (width as usize).saturating_mul(height as usize);
-        self.width = width;
-        self.height = height;
-        self.has_alpha = true;
-        self.pixels.clear();
-        self.pixels.resize(len, 0);
-        self.alpha.clear();
-        self.alpha.resize(len, 0);
-    }
-
-    /// Reclaims excess backing capacity after transient oversized draws (e.g. a 4Kx4K plugin).
-    pub fn shrink_if_capacity_exceeds(&mut self, max_pixels: usize) {
-        if self.pixels.capacity() > max_pixels {
-            self.width = 0;
-            self.height = 0;
-            self.pixels = Vec::new();
-            self.alpha = Vec::new();
-        }
-    }
-
-    /// Writes contiguous unpremultiplied `RGBA8888` bytes into `out` (reusing `out`'s capacity).
-    pub fn write_rgba8_into(&self, out: &mut Vec<u8>) {
-        let len = self.pixels.len();
-        out.clear();
-        out.reserve(len * 4);
-        if self.has_alpha {
-            for (&px, &a) in self.pixels.iter().zip(self.alpha.iter()) {
-                let (r, g, b) = Self::unpack_rgb(px);
-                out.extend_from_slice(&[r, g, b, a]);
-            }
-        } else {
-            for &px in &self.pixels {
-                let (r, g, b) = Self::unpack_rgb(px);
-                out.extend_from_slice(&[r, g, b, 255]);
-            }
-        }
-    }
-
     pub fn resize(&mut self, width: u32, height: u32) {
         if self.width == width && self.height == height {
             return;
@@ -103,11 +63,6 @@ impl PixelBuffer {
     #[inline]
     pub fn pixels(&self) -> &[u32] {
         &self.pixels
-    }
-
-    #[inline]
-    pub fn pixel_capacity(&self) -> usize {
-        self.pixels.capacity()
     }
 
     #[inline]
@@ -234,17 +189,6 @@ impl PixelBuffer {
     }
 
     #[inline]
-    pub fn set_rgb(&mut self, x: u32, y: u32, r: u8, g: u8, b: u8) {
-        if x < self.width && y < self.height {
-            let idx = (y as usize) * (self.width as usize) + (x as usize);
-            self.pixels[idx] = Self::pack_rgb(r, g, b);
-            if self.has_alpha {
-                self.alpha[idx] = 255;
-            }
-        }
-    }
-
-    #[inline]
     pub fn set_rgba(&mut self, x: u32, y: u32, r: u8, g: u8, b: u8, a: u8) {
         if x < self.width && y < self.height {
             let idx = (y as usize) * (self.width as usize) + (x as usize);
@@ -254,50 +198,4 @@ impl PixelBuffer {
             }
         }
     }
-
-    /// Src-over blends `color` with extra coverage `coverage` (`0.0..=1.0`) at `(x, y)`.
-    #[inline]
-    pub fn blend_pixel(&mut self, x: i32, y: i32, color: ColorRgba, coverage: f32) {
-        if x < 0 || y < 0 || x >= self.width as i32 || y >= self.height as i32 {
-            return;
-        }
-        let eff_a = ((color.a as f32) * coverage.clamp(0.0, 1.0)).round() as u32;
-        if eff_a == 0 {
-            return;
-        }
-        let idx = (y as usize) * (self.width as usize) + (x as usize);
-        if eff_a >= 255 {
-            self.pixels[idx] = Self::pack_rgb(color.r, color.g, color.b);
-            if self.has_alpha {
-                self.alpha[idx] = 255;
-            }
-            return;
-        }
-        if self.has_alpha {
-            let dst_a = self.alpha[idx] as u32;
-            let inv_a = 255 - eff_a;
-            let dst_w = (dst_a * inv_a + 127) / 255;
-            let out_a = eff_a + dst_w; // >= 1 since eff_a >= 1
-            let dst = self.pixels[idx];
-            let dr = (dst >> 16) & 0xFF;
-            let dg = (dst >> 8) & 0xFF;
-            let db = dst & 0xFF;
-            let r = ((color.r as u32 * eff_a + dr * dst_w + out_a / 2) / out_a).min(255);
-            let g = ((color.g as u32 * eff_a + dg * dst_w + out_a / 2) / out_a).min(255);
-            let b = ((color.b as u32 * eff_a + db * dst_w + out_a / 2) / out_a).min(255);
-            self.pixels[idx] = (r << 16) | (g << 8) | b;
-            self.alpha[idx] = out_a.min(255) as u8;
-            return;
-        }
-        let dst = self.pixels[idx];
-        let dr = (dst >> 16) & 0xFF;
-        let dg = (dst >> 8) & 0xFF;
-        let db = dst & 0xFF;
-        let inv_a = 255 - eff_a;
-        let r = (color.r as u32 * eff_a + dr * inv_a + 127) / 255;
-        let g = (color.g as u32 * eff_a + dg * inv_a + 127) / 255;
-        let b = (color.b as u32 * eff_a + db * inv_a + 127) / 255;
-        self.pixels[idx] = (r << 16) | (g << 8) | b;
-    }
-
 }

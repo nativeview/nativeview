@@ -4,8 +4,7 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use nve_abi::{ColorRgba, EventBatchBuf};
-use nve_store::NodeStore;
+use nve_abi::ColorRgba;
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 use skia_safe::gpu::DirectContext;
 use skia_safe::{Canvas, Color, FontMgr, Matrix, Paint, PaintStyle, RRect, Rect};
@@ -19,10 +18,9 @@ use super::renderer_cache::SkiaRendererCaches;
 use super::sanitize_scale_factor;
 use super::skia_graphics::draw_rounded_rect_gradient;
 use super::skia_primitives::{
-    apply_clip, draw_bitmap_text_skia, draw_fill_rrect, draw_image_cached, draw_plugin_cached,
+    apply_clip, draw_bitmap_text_skia, draw_fill_rrect, draw_image_cached,
     draw_shadow_cached, draw_stroke_rrect, draw_text_cached, FramePaints,
 };
-use crate::table_system::SkiaTableRegistry;
 use crate::text::{CosmicTextEngine, TextAlign};
 use crate::{DisplayList, PaintOp};
 
@@ -32,9 +30,9 @@ pub(crate) fn to_skia_color(c: ColorRgba) -> Color {
 }
 
 /// Paints an NVE retained [`DisplayList`] (or retained scene) directly onto any
-/// [`skia_safe::Canvas`], sharing `CosmicTextEngine` HarfBuzz shaping with the software
-/// rasterizer and caching `Typeface`, `TextBlob`, `Image`, plugin textures, and blur
-/// `MaskFilter`s per presenter via bounded `SlabLru`s.
+/// [`skia_safe::Canvas`], shaping text with `CosmicTextEngine` (HarfBuzz) and caching
+/// `Typeface`, `TextBlob`, `Image`, plugin pictures, and blur `MaskFilter`s per presenter via
+/// bounded `SlabLru`s.
 pub struct SkiaCanvasRenderer {
     pub(super) font_mgr: FontMgr,
     pub(super) text_engine: Arc<CosmicTextEngine>,
@@ -173,7 +171,7 @@ impl SkiaCanvasRenderer {
         display_list: &DisplayList,
         canvas: &Canvas,
         scale_factor: f32,
-        mut plugins: Option<(&NodeStore, &SkiaTableRegistry, &mut EventBatchBuf)>,
+        plugins: Option<super::SkiaPluginContext<'_>>,
         #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
         mut direct_context: Option<&mut DirectContext>,
     ) {
@@ -382,26 +380,14 @@ impl SkiaCanvasRenderer {
                     inherited_text_color,
                     plugin_epoch,
                 } => {
-                    if let Some((store, registry, ref mut events)) = plugins {
-                        draw_plugin_cached(
+                    if let Some(plugins) = plugins {
+                        caches.plugins.draw(
                             canvas,
-                            &mut caches,
-                            &paints.image,
                             *node_id,
                             *plugin_epoch,
                             *rect,
-                            scale,
                             *inherited_text_color,
-                            store,
-                            registry,
-                            events,
-                            context_tag,
-                            #[cfg(any(
-                                feature = "skia-metal",
-                                feature = "skia-vulkan",
-                                feature = "skia-d3d"
-                            ))]
-                            direct_context.as_deref_mut(),
+                            plugins,
                         );
                     }
                 }
@@ -540,10 +526,5 @@ impl SkiaCanvasRenderer {
         self.caches
             .borrow_mut()
             .set_base_typefaces_byte_cap_for_test(max_bytes);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn plugin_scratch_capacities(&self) -> (usize, usize) {
-        self.caches.borrow().plugin_scratch_capacities()
     }
 }

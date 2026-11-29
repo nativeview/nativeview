@@ -122,13 +122,13 @@ fn assert_inspector_parity_at_scale(scale: f32) {
     let mut gpu = GpuSurface::new_cpu(phys_w, phys_h).expect("cpu skia surface");
     let mut gpu_on = PixelBuffer::new(phys_w, phys_h);
     {
-        let (scene, overlays, registry, events) = backend.scene_and_inspector_parts_mut();
+        let (scene, overlays, registry) = backend.scene_and_inspector_parts();
         gpu.render_scene_cached_with_overlays(
             scene,
             scale,
             ColorRgba::BLACK,
             FrameDebugOverlays::inspector(overlays),
-            Some((&store, registry, events)),
+            Some((&store, registry)),
         )
         .expect("skia render with inspector overlays");
         gpu.copy_to_pixel_buffer(&mut gpu_on).expect("readback");

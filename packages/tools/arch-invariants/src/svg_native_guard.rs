@@ -128,6 +128,7 @@ pub fn check_sources(read: impl Fn(&str) -> Option<String>, host_dirs: &[String]
         }
         if what.starts_with("native") {
             for (line_no, line) in src.lines().enumerate() {
+                #[expect(clippy::disallowed_methods, reason = "cold repo-scan guard, not a runtime path")]
                 let lower = line.to_ascii_lowercase();
                 if let Some(word) = FORBIDDEN.iter().find(|w| lower.contains(*w)) {
                     out.push(Violation::new(r.file, line_no + 1, line, format!("hand-written rasterizer (`{word}`)")));
