@@ -7,6 +7,9 @@
 //! - `[INV:direct-ffi-specs-registered-in-codegen]`: parses `BUILTIN_DIRECT_SPECS` in
 //!   `packages/tools/cli/src/codegen.rs` via `syn` and requires every
 //!   `packages/modules/*/spec/*.nve.rs` spec to be registered in `nve codegen abi`.
+//! - `[INV:direct-batch-zero-alloc-and-parity]`: enforces Phase 5 `#[batchable]` ABI constants,
+//!   Rust/C11 layout-lock parity on batchable specs, zero `submit_batch` overhead on non-batchable
+//!   specs, non-overlap with `FlatOpStreamDesc`, and positive-controlled `CountingAlloc` batch guards.
 
 use std::collections::BTreeSet;
 
@@ -235,5 +238,261 @@ pub fn check_direct_ffi_specs_registered_in_codegen(idx: &RepoIndex) -> Vec<Viol
             ));
         }
     }
+    violations
+}
+
+/// Phase 5 `#[batchable]` ABI constants required in `nve_abi::CORE_CONSTS`.
+pub const REQUIRED_BATCH_ABI_CONSTS: &[&str] = &[
+    "NVE_DIRECT_BATCH_VERSION",
+    "NVE_DIRECT_BATCH_HEADER_SIZE",
+    "NVE_DIRECT_BATCH_MAX_OPS",
+    "NVE_DIRECT_BATCH_MAX_BYTES",
+    "NVE_DIRECT_BATCH_NO_OP_INDEX",
+    "NVE_DIRECT_METHOD_SUBMIT_BATCH",
+];
+
+/// Verifies generated Rust and C11 outputs for a single parsed `.nve.rs` spec match
+/// `[INV:direct-batch-zero-alloc-and-parity]`: batchable modules carry compile-time `submit_batch`
+/// layout locks / exports, while non-batchable modules incur zero `submit_batch` tokens.
+pub fn verify_batch_spec_codegen_parity(
+    rel: &str,
+    spec: &nve_codegen::HybridFileSpec,
+    rust_src: &str,
+    c_header_src: &str,
+) -> Vec<Violation> {
+    let mut violations = Vec::new();
+    let any_batchable = spec
+        .modules
+        .iter()
+        .any(|m| m.methods.iter().any(|mt| mt.batchable));
+    if !any_batchable {
+        if rust_src.contains("submit_batch") {
+            violations.push(Violation::new(
+                rel,
+                1,
+                "submit_batch",
+                "Non-batchable spec emitted `submit_batch` into Rust output ([INV:direct-batch-zero-alloc-and-parity])",
+            ));
+        }
+        if c_header_src.contains("submit_batch") {
+            violations.push(Violation::new(
+                rel,
+                1,
+                "submit_batch",
+                "Non-batchable spec emitted `submit_batch` into C11 header ([INV:direct-batch-zero-alloc-and-parity])",
+            ));
+        }
+        return violations;
+    }
+
+    for m in &spec.modules {
+        if !m.methods.iter().any(|mt| mt.batchable) {
+            continue;
+        }
+        let pascal = nve_codegen::naming::to_pascal_case(&m.name);
+        let snake = nve_codegen::naming::to_snake_case(&m.name);
+        match m.implementation {
+            nve_codegen::HybridImpl::Host => {
+                let rust_lock = format!("offset_of!(NveMod{pascal}HostOps, submit_batch)");
+                if !rust_src.contains(&rust_lock) {
+                    violations.push(Violation::new(
+                        rel,
+                        1,
+                        &rust_lock,
+                        "Batchable host module missing Rust `offset_of!(..., submit_batch)` lock ([INV:direct-batch-zero-alloc-and-parity])",
+                    ));
+                }
+                let c_lock = format!("offsetof(NveMod{pascal}HostOps, submit_batch)");
+                if !c_header_src.contains(&c_lock) || !c_header_src.contains("NVE_STATIC_ASSERT") {
+                    violations.push(Violation::new(
+                        rel,
+                        1,
+                        &c_lock,
+                        "Batchable host module missing C11 `NVE_STATIC_ASSERT(offsetof(..., submit_batch))` lock ([INV:direct-batch-zero-alloc-and-parity])",
+                    ));
+                }
+            }
+            nve_codegen::HybridImpl::Rust => {
+                let c_sym = format!("nve_mod_{snake}_submit_batch");
+                if !rust_src.contains(&c_sym) || !rust_src.contains("fn execute_batch") {
+                    violations.push(Violation::new(
+                        rel,
+                        1,
+                        &c_sym,
+                        "Batchable rust module missing `nve_mod_<snake>_submit_batch` / `execute_batch` ([INV:direct-batch-zero-alloc-and-parity])",
+                    ));
+                }
+                if !c_header_src.contains(&c_sym) {
+                    violations.push(Violation::new(
+                        rel,
+                        1,
+                        &c_sym,
+                        "Batchable rust module missing C11 `nve_mod_<snake>_submit_batch` prototype ([INV:direct-batch-zero-alloc-and-parity])",
+                    ));
+                }
+            }
+        }
+    }
+    violations
+}
+
+/// Enforces `[INV:direct-batch-zero-alloc-and-parity]` across `nve-abi`, `nve-codegen`, all
+/// module `.nve.rs` specs, and positive-controlled `CountingAlloc` batch guard suites.
+pub fn check_direct_batch_zero_alloc_and_parity(idx: &RepoIndex) -> Vec<Violation> {
+    let mut violations = Vec::new();
+
+    // 1. All 6 batch ABI constants must exist in `nve_abi::schema::core_abi_descriptor().consts`.
+    let present: BTreeSet<&str> = nve_abi::schema::core_abi_descriptor()
+        .consts
+        .iter()
+        .map(|c| c.name)
+        .collect();
+    for &name in REQUIRED_BATCH_ABI_CONSTS {
+        if !present.contains(name) {
+            violations.push(Violation::new(
+                "packages/core/abi/src/sink/batch.rs",
+                1,
+                name,
+                format!("Missing required Phase 5 batch ABI constant `{name}` in `CORE_CONSTS` ([INV:direct-batch-zero-alloc-and-parity])"),
+            ));
+        }
+    }
+
+    // 2. Shared `DirectBatchSpec` lowering exists and never overlaps `FlatOpStreamDesc`.
+    let batch_model_rel = "packages/core/codegen/src/targets/batch_model.rs";
+    match idx.read_text(batch_model_rel) {
+        Some(src) if src.contains("pub struct DirectBatchSpec") => {}
+        _ => violations.push(Violation::new(
+            batch_model_rel,
+            1,
+            "pub struct DirectBatchSpec",
+            "Missing shared `DirectBatchSpec` lowering model ([INV:direct-batch-zero-alloc-and-parity])",
+        )),
+    }
+    for prefix in ["packages/core/codegen/src", "packages/core/abi/src/sink"] {
+        for rel in idx.rs_files_under(prefix) {
+            if !rel.contains("batch") {
+                continue;
+            }
+            if let Some(src) = idx.read_text(&rel) {
+                for (i, line) in src.lines().enumerate() {
+                    if contains_ident_word(line, "FlatOpStreamDesc") {
+                        violations.push(Violation::new(
+                            &rel,
+                            i + 1,
+                            line,
+                            "Batch command-buffer codegen/ABI must not overlap `FlatOpStreamDesc` ([INV:direct-batch-zero-alloc-and-parity])",
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Parse and generate Rust + C11 for every `packages/modules/*/spec/*.nve.rs` spec.
+    let modules_dir = idx.root.join("packages/modules");
+    let mut spec_paths = Vec::new();
+    if modules_dir.exists() {
+        let mut all = Vec::new();
+        walk_files_no_symlinks(&modules_dir, &mut all);
+        for p in all {
+            let rel = rel_path(&idx.root, &p);
+            if rel.ends_with(".nve.rs") && rel.contains("/spec/") {
+                spec_paths.push(rel);
+            }
+        }
+    }
+    spec_paths.sort();
+    let mut batchable_specs = 0usize;
+    let mut non_batchable_specs = 0usize;
+    for rel in &spec_paths {
+        let Some(src) = idx.read_text(rel) else {
+            continue;
+        };
+        let spec = match nve_codegen::parse_hybrid_rust_spec(&src) {
+            Ok(s) => s,
+            Err(e) => {
+                violations.push(Violation::new(rel, 1, rel, format!("parse spec failed: {e}")));
+                continue;
+            }
+        };
+        let is_batch = spec
+            .modules
+            .iter()
+            .any(|m| m.methods.iter().any(|mt| mt.batchable));
+        if is_batch {
+            batchable_specs += 1;
+        } else {
+            non_batchable_specs += 1;
+        }
+        let rust_out = match nve_codegen::generate_hybrid_target(&spec, nve_codegen::HybridTarget::Rust) {
+            Ok(o) => o,
+            Err(e) => {
+                violations.push(Violation::new(rel, 1, rel, format!("rust codegen failed: {e}")));
+                continue;
+            }
+        };
+        let cpp_out = match nve_codegen::generate_hybrid_target(&spec, nve_codegen::HybridTarget::Cpp) {
+            Ok(o) => o,
+            Err(e) => {
+                violations.push(Violation::new(rel, 1, rel, format!("c/c++ codegen failed: {e}")));
+                continue;
+            }
+        };
+        let rust_src = rust_out
+            .files
+            .first()
+            .map(|f| f.content.as_str())
+            .unwrap_or("");
+        let c_hdr_src = cpp_out
+            .files
+            .iter()
+            .find(|f| f.relative_path.ends_with(".h"))
+            .map(|f| f.content.as_str())
+            .unwrap_or("");
+        violations.extend(verify_batch_spec_codegen_parity(rel, &spec, rust_src, c_hdr_src));
+    }
+    assert!(
+        batchable_specs >= 2 && non_batchable_specs >= 5,
+        "expected >= 2 batchable specs (haptics, storage) and >= 5 non-batchable specs; got batchable={batchable_specs}, non_batchable={non_batchable_specs}"
+    );
+
+    // 4. Positive-controlled CountingAlloc batch guards must stay active.
+    for (rel, required_tokens) in [
+        (
+            "packages/core/codegen/tests/direct_alloc_guards.rs",
+            &["GlobalAlloc", "Box::new", "direct_batch_hot_paths_are_zero_alloc_with_exact_spill"][..],
+        ),
+        (
+            "packages/modules/haptics/tests/zero_alloc.rs",
+            &["GlobalAlloc", "Box::new", "batch"][..],
+        ),
+        (
+            "packages/modules/storage/tests/zero_alloc.rs",
+            &["GlobalAlloc", "Box::new", "batch"][..],
+        ),
+    ] {
+        match idx.read_text(rel) {
+            Some(src) => {
+                for &tok in required_tokens {
+                    if !src.contains(tok) {
+                        violations.push(Violation::new(
+                            rel,
+                            1,
+                            tok,
+                            format!("Positive-controlled CountingAlloc batch guard `{rel}` missing `{tok}` ([INV:direct-batch-zero-alloc-and-parity])"),
+                        ));
+                    }
+                }
+            }
+            None => violations.push(Violation::new(
+                rel,
+                1,
+                rel,
+                "Missing required CountingAlloc batch guard test file ([INV:direct-batch-zero-alloc-and-parity])",
+            )),
+        }
+    }
+
     violations
 }

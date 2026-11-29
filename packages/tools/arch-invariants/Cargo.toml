@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 guppy = "0.19"
 nve-abi = { workspace = true }
+nve-codegen = { workspace = true }
 nve-tables = { workspace = true }
 nve-hash = { workspace = true }
 nve-store = { workspace = true }

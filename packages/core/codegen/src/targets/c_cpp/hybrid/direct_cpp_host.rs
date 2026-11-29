@@ -4,6 +4,7 @@
 
 use crate::naming::{c_field_ident, cpp_ident, to_camel_case, to_pascal_case, to_snake_case};
 use crate::schema::hybrid::{HybridFileSpec, HybridMethodSpec, HybridModuleSpec, HybridType};
+use crate::targets::batch_model::DirectBatchSpec;
 use crate::targets::direct_model::{
     DirectErrKind, DirectOkKind, DirectParamKind, DirectReturnSpec, WirePayloadShape,
     classify_direct_param, classify_wire_params, mod_event_id_const, mod_host_ops_name,
@@ -11,6 +12,7 @@ use crate::targets::direct_model::{
 };
 use crate::writer::CodeWriter;
 
+use super::direct_batch::emit_cpp_host_submit_batch_thunk;
 use super::direct_c_emitter::push_c11_direct_params;
 use super::direct_cpp_emitter::{
     c11_pod_type, cpp_direct_async_sig, cpp_from_c11_scalar, cpp_to_c11_scalar,
@@ -47,8 +49,13 @@ pub(super) fn emit_cpp_direct_host(
             writeln!(out, "  virtual {ret} {mname}({}) = 0;", params.join(", "));
         }
     }
+    let batch = DirectBatchSpec::from_module(m, spec);
     if has_async {
         writeln!(out, "  virtual void cancel(NveSurfaceToken /*surface*/, uint64_t /*request_id*/) {{}}");
+    }
+    if batch.is_some() {
+        writeln!(out, "  virtual void beginBatch(NveSurfaceToken /*surface*/) {{}}");
+        writeln!(out, "  virtual void endBatch(NveSurfaceToken /*surface*/, bool /*committed*/) {{}}");
     }
     writeln!(out, "}};");
     writeln!(out);
@@ -68,6 +75,9 @@ pub(super) fn emit_cpp_direct_host(
     }
     if has_async {
         writeln!(out, "    ops_.cancel = &thunk_cancel;");
+    }
+    if batch.is_some() {
+        writeln!(out, "    ops_.submit_batch = &thunk_submit_batch;");
     }
     writeln!(out, "  }}");
     writeln!(out, "  {pascal}HostRegistration(const {pascal}HostRegistration&) = delete;");
@@ -158,6 +168,9 @@ pub(super) fn emit_cpp_direct_host(
         writeln!(out, "    if (!host_ctx) return;");
         writeln!(out, "    try {{ static_cast<Hybrid{pascal}Host*>(host_ctx)->cancel(nve::host::canonicalize_surface_token(surface), request_id); }} catch (...) {{}}");
         writeln!(out, "  }}");
+    }
+    if let Some(ref b) = batch {
+        emit_cpp_host_submit_batch_thunk(out, b, spec);
     }
     writeln!(out, "  {ops} ops_;");
     writeln!(out, "  NveDirectUnregisterOpsFn unreg_fn_ = nullptr;");

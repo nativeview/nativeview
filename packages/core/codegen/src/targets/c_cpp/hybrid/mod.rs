@@ -12,6 +12,7 @@
 mod bin_emitter;
 mod client_emitter;
 mod codec_emitter;
+mod direct_batch;
 mod direct_c_emitter;
 mod direct_codec;
 mod direct_cpp_emitter;

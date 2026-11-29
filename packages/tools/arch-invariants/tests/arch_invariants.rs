@@ -709,3 +709,16 @@ fn desktop_zero_gtk3_muda_tray_icon() {
         &dag::check_desktop_zero_gtk3_muda_tray_icon(&idx.graph),
     );
 }
+
+/// Enforces [INV:direct-batch-zero-alloc-and-parity]: Phase 5 `#[batchable]` command-buffer ABI
+/// constants, Rust/C11 layout-lock parity on batchable specs, zero `submit_batch` overhead on
+/// non-batchable specs, non-overlap with `FlatOpStreamDesc`, and positive-controlled
+/// `CountingAlloc` batch guards.
+#[test]
+fn direct_batch_zero_alloc_and_parity() {
+    let idx = repo_index();
+    assert_no_violations(
+        "Direct-First Phase 5 #[batchable] zero-alloc guards, ABI constants, non-overlap, and Rust/C11 layout-lock parity",
+        &direct_ffi_guard::check_direct_batch_zero_alloc_and_parity(idx),
+    );
+}

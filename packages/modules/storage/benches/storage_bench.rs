@@ -6,10 +6,42 @@ fn main() {}
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
+    use std::fs;
     use std::hint::black_box;
+    use std::sync::Mutex;
 
-    use criterion::{criterion_group, BatchSize, Criterion};
-    use nve_storage::{KvStore, StorageWriteOp};
+    use criterion::{criterion_group, BatchSize, BenchmarkId, Criterion};
+    use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
+    use nve_storage::generated::wire::{dispatch_storage_wire, WireStorageClient};
+    use nve_storage::{DirectStorageEngine, KvStore, StorageBatch, StorageHybrid, StorageWriteOp};
+
+    struct InlineBenchTransport(Mutex<DirectStorageEngine>);
+
+    impl ByteTransport for InlineBenchTransport {
+        #[inline(never)]
+        fn call_sync(
+            &self,
+            _service_id: u32,
+            method_id: u32,
+            req: &[u8],
+            on_reply: &mut dyn FnMut(&[u8]),
+        ) -> Result<(), TransportError> {
+            let mut eng = self.0.lock().expect("lock storage engine");
+            dispatch_storage_wire(&mut *eng, black_box(method_id), black_box(req), |r| {
+                on_reply(black_box(r));
+            })
+        }
+
+        fn call_async(
+            &self,
+            _service_id: u32,
+            _method_id: u32,
+            _req: &[u8],
+            on_done: TransportDoneFn,
+        ) {
+            on_done(Err(TransportError::Unsupported));
+        }
+    }
 
     fn seeded_store(count: u32) -> KvStore {
         let mut store = KvStore::in_memory();
@@ -101,6 +133,129 @@ mod native {
                 BatchSize::SmallInput,
             );
         });
+
+        // Batch WAL coalescing & Some(64 B) mixed reply throughput
+        let keys: Vec<Vec<u8>> = (0..64u32)
+            .map(|i| format!("k:{i:03}").into_bytes())
+            .collect();
+        let payload_64 = [0x5Au8; 64];
+
+        let mut g_wal = c.benchmark_group("storage_batch_wal_coalesce");
+        for n in [16usize, 64] {
+            let kslice = &keys[..n];
+            g_wal.bench_with_input(BenchmarkId::new("mem_single_put_loop", n), &kslice, |b, ks| {
+                b.iter_batched(
+                    DirectStorageEngine::in_memory,
+                    |mut eng| {
+                        for k in black_box(*ks) {
+                            eng.put("bench", k, black_box(&payload_64)).expect("mem put");
+                        }
+                        black_box(
+                            eng.manager_mut()
+                                .get_or_open("bench")
+                                .expect("open bench")
+                                .wal_frame_count(),
+                        )
+                    },
+                    BatchSize::SmallInput,
+                );
+            });
+            g_wal.bench_with_input(BenchmarkId::new("mem_batch_coalesced", n), &kslice, |b, ks| {
+                let mut batch = StorageBatch::with_capacity(8192);
+                b.iter_batched(
+                    DirectStorageEngine::in_memory,
+                    |mut eng| {
+                        batch.reset_batch();
+                        for k in black_box(*ks) {
+                            batch.put("bench", k, black_box(&payload_64));
+                        }
+                        eng.execute_batch(batch.batch_bytes().expect("batch bytes"), &mut |_| {})
+                            .expect("execute mem batch");
+                        black_box(
+                            eng.manager_mut()
+                                .get_or_open("bench")
+                                .expect("open bench")
+                                .wal_frame_count(),
+                        )
+                    },
+                    BatchSize::SmallInput,
+                );
+            });
+        }
+        // Disk fsync coalescing at N = 16 (16 sync_data() calls vs 1 atomic WAL sync_data())
+        let disk_dir = std::env::temp_dir().join(format!("nve_storage_bench_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&disk_dir);
+        fs::create_dir_all(&disk_dir).expect("create disk bench dir");
+        let k16 = &keys[..16];
+        g_wal.bench_function("disk_single_put_16_fsyncs", |b| {
+            let mut eng = DirectStorageEngine::with_root_dir(&disk_dir);
+            b.iter(|| {
+                for k in black_box(k16) {
+                    eng.put("disk_loop", k, black_box(&payload_64))
+                        .expect("disk put");
+                }
+            });
+        });
+        g_wal.bench_function("disk_batch_coalesced_1_fsync", |b| {
+            let mut eng = DirectStorageEngine::with_root_dir(&disk_dir);
+            let mut batch = StorageBatch::with_capacity(4096);
+            b.iter(|| {
+                batch.reset_batch();
+                for k in black_box(k16) {
+                    batch.put("disk_batch", k, black_box(&payload_64));
+                }
+                eng.execute_batch(batch.batch_bytes().expect("disk batch bytes"), &mut |_| {})
+                    .expect("execute disk batch");
+            });
+        });
+        let _ = fs::remove_dir_all(&disk_dir);
+        g_wal.finish();
+
+        // Mixed Some(64 B) get burst: wire single loop vs wire submit_batch_with
+        let mut seeded = DirectStorageEngine::in_memory();
+        for k in &keys {
+            seeded.put("hot", k, &payload_64).expect("seed hot");
+        }
+        let wire_client = WireStorageClient::new(InlineBenchTransport(Mutex::new(seeded)));
+        let mut g_read = c.benchmark_group("storage_get_some64_burst");
+        let mut reusable = StorageBatch::with_capacity(4096);
+        let mut tokens = Vec::with_capacity(64);
+        for n in [1usize, 16, 64] {
+            let kslice = &keys[..n];
+            g_read.bench_with_input(BenchmarkId::new("wire_single_loop", n), &kslice, |b, ks| {
+                b.iter(|| {
+                    let mut sum = 0usize;
+                    for k in black_box(*ks) {
+                        if let Some(v) = wire_client.get("hot", k).expect("wire get") {
+                            sum += v.len();
+                        }
+                    }
+                    black_box(sum)
+                });
+            });
+            g_read.bench_with_input(BenchmarkId::new("wire_batch_with", n), &kslice, |b, ks| {
+                b.iter(|| {
+                    reusable.reset_batch();
+                    tokens.clear();
+                    for k in black_box(*ks) {
+                        tokens.push(reusable.get("hot", k));
+                    }
+                    let sum = wire_client
+                        .submit_batch_with(&reusable, |tbl| {
+                            let mut total = 0usize;
+                            for &tok in &tokens {
+                                if let Some(v) = tbl.read(tok)? {
+                                    total += v.len();
+                                }
+                            }
+                            Ok(total)
+                        })
+                        .expect("wire submit_batch_with");
+                    black_box(sum)
+                });
+            });
+        }
+        g_read.finish();
     }
 
     criterion_group!(benches, bench_storage_hot_paths);

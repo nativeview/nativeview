@@ -1,0 +1,4 @@
+module StorageHybridAbi [system] {
+  header "nve/storage/StorageHybridAbi.generated.h"
+  export *
+}

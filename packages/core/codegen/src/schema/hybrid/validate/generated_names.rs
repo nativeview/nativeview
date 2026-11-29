@@ -76,6 +76,11 @@ pub(super) fn validate_generated_type_names(spec: &HybridFileSpec) -> Result<(),
     for m in &spec.modules {
         let origin = format!("module '{}'", m.name);
         let pascal = to_pascal_case(&m.name);
+        if m.has_batchable() {
+            names.claim(EVERY_SCOPE, &format!("{pascal}Batch"), &origin)?;
+            names.claim(&[Scope::Rust], &format!("{pascal}BatchOpRef"), &origin)?;
+            names.claim(&[Scope::Rust], &format!("{pascal}BatchIter"), &origin)?;
+        }
         for ev in &m.events {
             let event = format!("{pascal}{}Event", to_pascal_case(&ev.name));
             names.claim(

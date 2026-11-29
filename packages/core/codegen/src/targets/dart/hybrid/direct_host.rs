@@ -6,6 +6,7 @@
 
 use crate::naming::{dart_ident, to_camel_case, to_pascal_case};
 use crate::schema::hybrid::{HybridFileSpec, HybridMethodSpec, HybridModuleSpec, HybridType};
+use crate::targets::batch_model::DirectBatchSpec;
 use crate::targets::direct_model::{
     DirectErrKind, DirectOkKind, DirectParamKind, DirectReturnSpec, classify_direct_param,
 };
@@ -60,6 +61,29 @@ pub(super) fn emit_dart_direct_host_module(
             native_params.join(", ")
         );
     }
+    let batch = DirectBatchSpec::from_module(m, spec);
+    if let Some(ref b) = batch {
+        let mut bparams = vec![
+            "ffi.Pointer<ffi.Void>".to_owned(),
+            "NveSurfaceToken".to_owned(),
+            "ffi.Pointer<ffi.Uint8>".to_owned(),
+            "ffi.Size".to_owned(),
+            "ffi.Pointer<ffi.Uint32>".to_owned(),
+        ];
+        if b.has_replies {
+            bparams.push("ffi.Pointer<ffi.NativeFunction<NveBytesSinkNative>>".to_owned());
+            bparams.push("ffi.Pointer<ffi.Void>".to_owned());
+        }
+        if b.uses_err_sink() {
+            bparams.push("ffi.Pointer<ffi.NativeFunction<NveBytesSinkNative>>".to_owned());
+            bparams.push("ffi.Pointer<ffi.Void>".to_owned());
+        }
+        writeln!(
+            out,
+            "typedef _{pascal}HostSubmitBatchNative = ffi.Int32 Function({});",
+            bparams.join(", ")
+        );
+    }
     writeln!(out);
 
     writeln!(out, "final class NveMod{pascal}HostOps extends ffi.Struct {{");
@@ -77,6 +101,12 @@ pub(super) fn emit_dart_direct_host_module(
         writeln!(
             out,
             "  external ffi.Pointer<ffi.NativeFunction<NveDirectCancelNative>> cancel;"
+        );
+    }
+    if batch.is_some() {
+        writeln!(
+            out,
+            "  external ffi.Pointer<ffi.NativeFunction<_{pascal}HostSubmitBatchNative>> submitBatch;"
         );
     }
     writeln!(out, "}}");

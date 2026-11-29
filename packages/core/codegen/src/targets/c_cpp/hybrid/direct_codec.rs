@@ -3,7 +3,7 @@
 
 use crate::naming::cpp_ident;
 use crate::schema::hybrid::{HybridFileSpec, HybridType};
-use crate::targets::direct_model::{enum_repr, enum_repr_c_type};
+use crate::targets::direct_model::{enum_repr, enum_repr_c_type, wire_min_bytes};
 use crate::writer::CodeWriter;
 
 use super::type_helpers::cpp_owned_type;
@@ -147,27 +147,43 @@ pub(crate) fn emit_cpp_wire_read(
         }
         HybridType::Struct(s) => writeln!(out, "{indent}{dst} = {s}::decode_wire({r});"),
         HybridType::Optional(inner) => {
-            writeln!(out, "{indent}if ({r}.read_bool()) {{");
-            writeln!(out, "{indent}  {} _opt{d}{{}};", cpp_owned_type(inner));
-            emit_cpp_wire_read(out, &format!("{indent}  "), r, &format!("_opt{d}"), inner, spec);
-            writeln!(out, "{indent}  {dst} = std::move(_opt{d});");
-            writeln!(out, "{indent}}} else {{");
-            writeln!(out, "{indent}  {dst} = std::nullopt;");
+            writeln!(out, "{indent}if ({r}.enter_depth()) {{");
+            writeln!(out, "{indent}  if ({r}.read_bool()) {{");
+            writeln!(out, "{indent}    {} _opt{d}{{}};", cpp_owned_type(inner));
+            emit_cpp_wire_read(out, &format!("{indent}    "), r, &format!("_opt{d}"), inner, spec);
+            writeln!(out, "{indent}    {dst} = std::move(_opt{d});");
+            writeln!(out, "{indent}  }} else {{");
+            writeln!(out, "{indent}    {dst} = std::nullopt;");
+            writeln!(out, "{indent}  }}");
+            writeln!(out, "{indent}  {r}.leave_depth();");
             writeln!(out, "{indent}}}");
         }
         HybridType::Vec(inner) => {
-            writeln!(out, "{indent}{{");
+            let min_elem = wire_min_bytes(inner, spec);
+            writeln!(out, "{indent}if ({r}.enter_depth()) {{");
             writeln!(out, "{indent}  const uint32_t _cnt{d} = {r}.read_u32();");
-            writeln!(out, "{indent}  if (_cnt{d} > 65536u) {{ {r}.fail(nve::host::WireError::LenOverflow); }}");
+            writeln!(out, "{indent}  if (_cnt{d} > nve::host::kWireDefaultMaxItems) {{ {r}.fail(nve::host::WireError::LenOverflow); }}");
+            if min_elem > 0 {
+                writeln!(
+                    out,
+                    "{indent}  else if ({r}.ok() && static_cast<size_t>(_cnt{d}) > {r}.remaining() / {min_elem}u) {{ {r}.fail(nve::host::WireError::Truncated); }}"
+                );
+            }
             writeln!(out, "{indent}  {dst}.clear();");
             writeln!(out, "{indent}  if ({r}.ok()) {{");
-            writeln!(out, "{indent}    {dst}.reserve(std::min<uint32_t>(_cnt{d}, 1024u));");
+            if min_elem > 0 {
+                writeln!(
+                    out,
+                    "{indent}    {dst}.reserve(std::min<size_t>(static_cast<size_t>(_cnt{d}), {r}.remaining() / {min_elem}u));"
+                );
+            }
             writeln!(out, "{indent}    for (uint32_t _i{d} = 0; _i{d} < _cnt{d} && {r}.ok(); ++_i{d}) {{");
             writeln!(out, "{indent}      {} _item{d}{{}};", cpp_owned_type(inner));
             emit_cpp_wire_read(out, &format!("{indent}      "), r, &format!("_item{d}"), inner, spec);
             writeln!(out, "{indent}      if ({r}.ok()) {dst}.push_back(std::move(_item{d}));");
             writeln!(out, "{indent}    }}");
             writeln!(out, "{indent}  }}");
+            writeln!(out, "{indent}  {r}.leave_depth();");
             writeln!(out, "{indent}}}");
         }
         HybridType::FixedArray { elem, len } => {

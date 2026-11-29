@@ -183,6 +183,7 @@ HybridFileSpec {
                     has_self: true,
                     optional: false,
                     is_async: false,
+                    batchable: false,
                 },
                 HybridMethodSpec {
                     name: "torch",
@@ -203,6 +204,7 @@ HybridFileSpec {
                     has_self: true,
                     optional: true,
                     is_async: false,
+                    batchable: false,
                 },
                 HybridMethodSpec {
                     name: "data",
@@ -223,6 +225,7 @@ HybridFileSpec {
                     has_self: true,
                     optional: false,
                     is_async: false,
+                    batchable: false,
                 },
                 HybridMethodSpec {
                     name: "dynamic",
@@ -237,6 +240,7 @@ HybridFileSpec {
                     has_self: true,
                     optional: false,
                     is_async: false,
+                    batchable: false,
                 },
                 HybridMethodSpec {
                     name: "nothing",
@@ -246,6 +250,7 @@ HybridFileSpec {
                     has_self: true,
                     optional: false,
                     is_async: false,
+                    batchable: false,
                 },
             ],
             events: [],
@@ -377,6 +382,7 @@ HybridFileSpec {
                     has_self: true,
                     optional: false,
                     is_async: false,
+                    batchable: false,
                 },
                 HybridMethodSpec {
                     name: "implicit_method",
@@ -391,6 +397,7 @@ HybridFileSpec {
                     has_self: true,
                     optional: false,
                     is_async: false,
+                    batchable: false,
                 },
             ],
             doc: None,
@@ -431,6 +438,7 @@ HybridFileSpec {
             has_self: false,
             optional: false,
             is_async: false,
+            batchable: false,
         },
     ],
 }

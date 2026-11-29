@@ -57,7 +57,15 @@ pub(super) fn parse_enum(
     // discriminant may follow.
     let mut next: Option<i64> = Some(0);
     for v in &e.variants {
-        attrs::check_member_attrs(&v.attrs, &[], &[], "an enum variant")?;
+        attrs::check_member_attrs(
+            &v.attrs,
+            &[],
+            &[(
+                "batchable",
+                "#[batchable] is only valid on #[nve_hybrid_module] traits and methods",
+            )],
+            "an enum variant",
+        )?;
         if !matches!(v.fields, syn::Fields::Unit) {
             return Err(error_at(
                 v.fields.span(),
@@ -136,7 +144,15 @@ pub(super) fn parse_record<'a>(
     let no_default = default_opt.is_some_and(|v| !v);
     let mut out = Vec::new();
     for f in fields {
-        attrs::check_member_attrs(&f.attrs, &["offset", "offset64"], &[], "a record field")?;
+        attrs::check_member_attrs(
+            &f.attrs,
+            &["offset", "offset64"],
+            &[(
+                "batchable",
+                "#[batchable] is only valid on #[nve_hybrid_module] traits and methods",
+            )],
+            "a record field",
+        )?;
         let Some(field_name) = &f.ident else {
             return Err(error_at(f.span(), "hybrid struct fields must be named"));
         };
@@ -171,6 +187,15 @@ pub(super) fn parse_trait(t: &syn::ItemTrait) -> Result<TraitSpec, CodegenError>
         attrs::find(&t.attrs, "nve_hybrid_module"),
         attrs::find(&t.attrs, "nve_hybrid_view"),
     );
+    let trait_batchable = attrs::find(&t.attrs, "batchable");
+    if view.is_some()
+        && let Some(a) = trait_batchable
+    {
+        return Err(error_at(
+            attrs::span(a),
+            "#[batchable] is only valid on #[nve_hybrid_module] traits and methods",
+        ));
+    }
     let (marker, allowed) = match (module, view) {
         (Some(a), Some(_)) => {
             return Err(error_at(
@@ -216,16 +241,18 @@ pub(super) fn parse_trait(t: &syn::ItemTrait) -> Result<TraitSpec, CodegenError>
         "#[prop] is only valid inside #[nve_hybrid_view], not #[nve_hybrid_module]";
     const METHOD: &str = "#[method] is only valid inside #[nve_hybrid_view]";
     const OPTIONAL: &str = "#[optional] is only valid inside #[nve_hybrid_module]";
+    const BATCHABLE: &str =
+        "#[batchable] is only valid on #[nve_hybrid_module] traits and methods";
     let (member_attrs, misplaced, what): (&[&str], &[(&str, &str)], _) = if module.is_some() {
         (
-            &["optional", "event"],
+            &["optional", "event", "batchable"],
             &[("prop", PROP_ONLY_VIEW), ("method", METHOD)],
             "a module member",
         )
     } else {
         (
             &["prop", "event", "method"],
-            &[("optional", OPTIONAL)],
+            &[("optional", OPTIONAL), ("batchable", BATCHABLE)],
             "a view member",
         )
     };
@@ -245,7 +272,7 @@ pub(super) fn parse_trait(t: &syn::ItemTrait) -> Result<TraitSpec, CodegenError>
             ));
         }
         attrs::check_member_attrs(&f.attrs, member_attrs, misplaced, what)?;
-        for flag in ["method", "optional"] {
+        for flag in ["method", "optional", "batchable"] {
             if let Some(a) = attrs::find_member(&f.attrs, flag) {
                 Args::parse(a, keys::NONE)?;
             }
@@ -260,6 +287,7 @@ pub(super) fn parse_trait(t: &syn::ItemTrait) -> Result<TraitSpec, CodegenError>
         let prop = attrs::find_member(&f.attrs, "prop");
         let event = attrs::find_member(&f.attrs, "event");
         let optional = attrs::find_member(&f.attrs, "optional");
+        let method_batchable = attrs::find_member(&f.attrs, "batchable");
         let roles = [
             prop.is_some(),
             event.is_some(),
@@ -270,6 +298,14 @@ pub(super) fn parse_trait(t: &syn::ItemTrait) -> Result<TraitSpec, CodegenError>
             return Err(error_at(
                 f.sig.ident.span(),
                 "member cannot combine #[prop], #[event], #[method], and #[optional]",
+            ));
+        }
+        if event.is_some()
+            && let Some(b) = method_batchable
+        {
+            return Err(error_at(
+                attrs::span(b),
+                "#[batchable] cannot be combined with #[event]",
             ));
         }
         if let Some(a) = event {
@@ -293,8 +329,20 @@ pub(super) fn parse_trait(t: &syn::ItemTrait) -> Result<TraitSpec, CodegenError>
                 retained,
             });
         } else if module.is_some() {
+            if trait_batchable.is_some()
+                && let Some(b) = method_batchable
+            {
+                return Err(error_at(
+                    attrs::span(b),
+                    format!(
+                        "redundant #[batchable] on method '{}': module '{}' is already #[batchable]",
+                        sig.name, name
+                    ),
+                ));
+            }
             methods.push(HybridMethodSpec {
                 optional: optional.is_some(),
+                batchable: trait_batchable.is_some() || method_batchable.is_some(),
                 ..sig
             });
         } else if let Some(a) = prop {
@@ -329,6 +377,14 @@ pub(super) fn parse_trait(t: &syn::ItemTrait) -> Result<TraitSpec, CodegenError>
     }
     Ok(match module {
         Some(_) => {
+            if let Some(tb) = trait_batchable
+                && methods.is_empty()
+            {
+                return Err(error_at(
+                    attrs::span(tb),
+                    format!("module '{name}': #[batchable] requires at least one synchronous method"),
+                ));
+            }
             let implementation = match args.string("impl")?.as_deref() {
                 None | Some("rust") => HybridImpl::Rust,
                 Some("host") => HybridImpl::Host,
@@ -462,7 +518,15 @@ pub(super) fn signature(
             FnArg::Receiver(r) => &r.attrs,
             FnArg::Typed(t) => &t.attrs,
         };
-        attrs::check_member_attrs(input_attrs, &[], &[], "a parameter")?;
+        attrs::check_member_attrs(
+            input_attrs,
+            &[],
+            &[(
+                "batchable",
+                "#[batchable] is only valid on #[nve_hybrid_module] traits and methods",
+            )],
+            "a parameter",
+        )?;
         match input {
             FnArg::Receiver(r) if receiver == Receiver::Forbidden => {
                 return Err(error_at(r.span(), "C functions cannot take `self`"));
@@ -511,5 +575,6 @@ pub(super) fn signature(
         has_self,
         optional: false,
         is_async,
+        batchable: false,
     })
 }

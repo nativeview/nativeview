@@ -92,6 +92,26 @@ pub(super) fn check_markers(
             continue;
         }
         let name = seg.ident.to_string();
+        if name == "batchable" {
+            if !allowed.contains(&"batchable") {
+                return Err(error_at(
+                    seg.span(),
+                    "#[batchable] is only valid on #[nve_hybrid_module] traits and methods",
+                ));
+            }
+            if matches!(a.style, AttrStyle::Inner(_)) {
+                return Err(error_at(
+                    a.span(),
+                    "`#![batchable]` must be an outer attribute: `#[batchable]`",
+                ));
+            }
+            if seen.contains(&name) {
+                return Err(error_at(seg.span(), "`#[batchable]` is given twice"));
+            }
+            Args::parse(a, keys::NONE)?;
+            seen.push(name);
+            continue;
+        }
         if !name.starts_with("nve_hybrid_") {
             continue;
         }

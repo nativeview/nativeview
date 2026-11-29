@@ -60,6 +60,7 @@ fn c_fn(name: &str, params: Vec<HybridParamSpec>, return_type: HybridType) -> Hy
         has_self: false,
         optional: false,
         is_async: false,
+        batchable: false,
     }
 }
 
@@ -72,6 +73,7 @@ fn method(name: &str, params: Vec<HybridParamSpec>, return_type: HybridType) -> 
         has_self: true,
         optional: false,
         is_async: false,
+        batchable: false,
     }
 }
 

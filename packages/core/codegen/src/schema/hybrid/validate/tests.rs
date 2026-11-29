@@ -16,6 +16,7 @@ fn method(name: &str, params: Vec<HybridParamSpec>) -> HybridMethodSpec {
         has_self: true,
         optional: false,
         is_async: false,
+        batchable: false,
     }
 }
 

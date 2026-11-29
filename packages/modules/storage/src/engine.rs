@@ -148,6 +148,12 @@ impl KvStore {
         }
     }
 
+    /// Number of committed WAL frames appended since open/compaction.
+    #[must_use]
+    pub const fn wal_frame_count(&self) -> u64 {
+        self.next_seq.saturating_sub(1)
+    }
+
     #[must_use]
     pub fn memory_log_bytes(&self) -> Option<&[u8]> {
         match &self.backend {

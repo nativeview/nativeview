@@ -371,6 +371,20 @@ pub struct HybridMethodSpec {
     /// Whether this method is declared `async fn` (direct binding only; callback-based C ABI).
     #[serde(default)]
     pub is_async: bool,
+    /// Whether this method is opted into `#[batchable]` command-buffer codegen (direct sync only).
+    #[serde(default)]
+    pub batchable: bool,
+}
+
+impl HybridMethodSpec {
+    /// Returns the underlying success payload type (unwrapping `Result<ok, _>` when fallible).
+    #[inline]
+    pub fn ok_type(&self) -> &HybridType {
+        match &self.return_type {
+            HybridType::Result { ok, .. } => ok.as_ref(),
+            other => other,
+        }
+    }
 }
 
 /// Typed prop declared with `#[prop]` on a `HybridViewSpec`.
@@ -453,6 +467,20 @@ impl HybridModuleSpec {
             .unwrap_or_else(|| compute_hybrid_interface_id("module", &self.name))
     }
 
+    /// True iff at least one method on this module is `#[batchable]`.
+    #[inline]
+    pub fn has_batchable(&self) -> bool {
+        self.methods.iter().any(|m| m.batchable)
+    }
+
+    /// True iff at least one `#[batchable]` method on this module returns a non-void value.
+    #[inline]
+    pub fn has_batch_replies(&self) -> bool {
+        self.methods
+            .iter()
+            .any(|m| m.batchable && !matches!(m.ok_type(), HybridType::Void))
+    }
+
     /// Deterministic XXH64 schema hash covering this module's binding, implementation, methods,
     /// events, and all transitively referenced structs and enums.
     pub fn schema_hash(&self, file: &HybridFileSpec) -> u64 {
@@ -470,6 +498,9 @@ impl HybridModuleSpec {
         let mut ref_enums = BTreeSet::new();
         for m in &self.methods {
             hash_method(&mut h, m, &mut ref_structs, &mut ref_enums);
+        }
+        if self.has_batch_replies() {
+            hash_str(&mut h, "batch_replies");
         }
         for ev in &self.events {
             hash_str(&mut h, "event");

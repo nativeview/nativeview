@@ -7,17 +7,21 @@ use crate::naming::{rust_ident, to_pascal_case, to_snake_case};
 use crate::schema::hybrid::{
     HybridFileSpec, HybridImpl, HybridMethodSpec, HybridModuleSpec, HybridType,
 };
+use crate::targets::batch_model::DirectBatchSpec;
 use crate::targets::direct_model::{
     DirectErrKind, DirectOkKind, DirectReturnSpec, mod_c_fn_name, mod_event_id_const,
     mod_method_id_const, mod_schema_hash_const, mod_service_id_const,
 };
 use crate::writer::CodeWriter;
 
+use super::direct_batch::emit_rust_batch_core;
+use super::direct_batch_transport::emit_direct_rust_batch_export_fns;
 use super::direct_common::{
     emit_async_send_result, emit_direct_module_event, emit_rust_direct_param_decode,
     emit_sync_err_delivery, emit_sync_ok_delivery, push_rust_direct_c_params,
 };
 use super::direct_host_emitter::emit_direct_host_module;
+use super::direct_host_ops::rust_batch_err_type;
 use super::direct_wasm_emitter::emit_direct_rust_wasm_export_fn;
 use super::emit_doc_comments;
 use super::type_map::{
@@ -114,8 +118,45 @@ fn emit_direct_rust_impl(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &Hybr
             writeln!(out, "    fn {mname}({}){sig_ret};", parts.join(", "));
         }
     }
+    let batch = DirectBatchSpec::from_module(m, spec);
+    if let Some(ref b) = batch {
+        let err_ty = rust_batch_err_type(&b.err_kind, "");
+        let self_part = if m.stateless { "" } else { "&mut self, " };
+        if b.has_replies {
+            writeln!(
+                out,
+                "    fn execute_batch({self_part}cmds: &[u8], on_replies: &mut dyn ::core::ops::FnMut(&[u8])) -> {RESULT}<(), nve_abi::BatchError<{err_ty}>> {{"
+            );
+            if m.stateless {
+                writeln!(
+                    out,
+                    "        default_execute_{snake}_batch::<Self>(cmds, on_replies)"
+                );
+            } else {
+                writeln!(
+                    out,
+                    "        default_execute_{snake}_batch(self, cmds, on_replies)"
+                );
+            }
+            writeln!(out, "    }}");
+        } else {
+            writeln!(
+                out,
+                "    fn execute_batch({self_part}cmds: &[u8]) -> {RESULT}<(), nve_abi::BatchError<{err_ty}>> {{"
+            );
+            if m.stateless {
+                writeln!(out, "        default_execute_{snake}_batch::<Self>(cmds)");
+            } else {
+                writeln!(out, "        default_execute_{snake}_batch(self, cmds)");
+            }
+            writeln!(out, "    }}");
+        }
+    }
     writeln!(out, "}}");
     writeln!(out);
+    if let Some(ref b) = batch {
+        emit_rust_batch_core(out, b, spec);
+    }
 
     let hash_const = mod_schema_hash_const(&m.name);
     writeln!(
@@ -165,6 +206,9 @@ fn emit_direct_rust_impl(out: &mut CodeWriter, m: &HybridModuleSpec, spec: &Hybr
     for method in &m.methods {
         emit_direct_rust_export_fn(out, m, method, spec);
         emit_direct_rust_wasm_export_fn(out, m, method, spec);
+    }
+    if let Some(ref b) = batch {
+        emit_direct_rust_batch_export_fns(out, b);
     }
     if m.methods.iter().any(|mt| mt.is_async) {
         let create_fn = mod_c_fn_name(&m.name, "async_copy_create");

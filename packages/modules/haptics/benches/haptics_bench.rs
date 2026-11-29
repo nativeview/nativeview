@@ -11,14 +11,14 @@ mod native {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
 
-    use criterion::{criterion_group, Criterion};
+    use criterion::{criterion_group, BenchmarkId, Criterion};
     use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-    use nve_abi::{NveModStatus, SurfaceToken};
+    use nve_abi::{BatchError, NveModStatus, SurfaceToken};
     use nve_haptics::generated::wire::{dispatch_haptics_wire, WireHapticsClient};
     use nve_haptics::generated::HapticsBackend as GeneratedHapticsBackend;
     use nve_haptics::{
-        box_haptics_backend_host_ops, DirectHapticsClient, HapticsBackend, ImpactStyle,
-        NotificationHaptic,
+        box_haptics_backend_host_ops, DirectHapticsClient, HapticsBackend, HapticsBatch,
+        ImpactStyle, MemoryHaptics, NotificationHaptic,
     };
     use nve_host_services::{ServiceError, ServiceSlotsBuilder};
 
@@ -58,6 +58,11 @@ mod native {
         }
         fn selection(&self) -> Result<(), NveModStatus> {
             self.0.selection().map_err(NveModStatus::from)
+        }
+        fn execute_batch(&self, cmds: &[u8]) -> Result<(), BatchError<NveModStatus>> {
+            self.0
+                .execute_batch(cmds)
+                .map_err(|e| e.map_op_err(NveModStatus::from))
         }
     }
 
@@ -155,6 +160,95 @@ mod native {
             });
         });
         g2.finish();
+
+        // Batch burst sweep N in {1, 16, 64, 256} (lock-free & mutex-backed single-lock)
+        let mut gb = c.benchmark_group("haptics_batch_burst");
+        let styles: Vec<ImpactStyle> = (0..=255u8)
+            .map(|i| match i % 5 {
+                0 => ImpactStyle::Light,
+                1 => ImpactStyle::Medium,
+                2 => ImpactStyle::Heavy,
+                3 => ImpactStyle::Soft,
+                _ => ImpactStyle::Rigid,
+            })
+            .collect();
+        let mut reusable = HapticsBatch::with_capacity(1024);
+        for n in [1usize, 16, 64, 256] {
+            let slice = &styles[..n];
+            gb.bench_with_input(BenchmarkId::new("direct_loop", n), &slice, |b, ops| {
+                b.iter(|| {
+                    for &s in black_box(*ops) {
+                        direct.impact(s).expect("impact");
+                    }
+                    black_box(backend.pulses.load(Ordering::Relaxed))
+                });
+            });
+            gb.bench_with_input(BenchmarkId::new("batch_stack", n), &slice, |b, ops| {
+                b.iter(|| {
+                    direct
+                        .batch(|batch| {
+                            for &s in black_box(*ops) {
+                                batch.impact(s);
+                            }
+                        })
+                        .expect("batch");
+                    black_box(backend.pulses.load(Ordering::Relaxed))
+                });
+            });
+            gb.bench_with_input(BenchmarkId::new("batch_reusable", n), &slice, |b, ops| {
+                b.iter(|| {
+                    reusable.reset_batch();
+                    for &s in black_box(*ops) {
+                        reusable.impact(s);
+                    }
+                    direct.submit_batch(&reusable).expect("submit");
+                    black_box(backend.pulses.load(Ordering::Relaxed))
+                });
+            });
+            gb.bench_with_input(BenchmarkId::new("wire_loop", n), &slice, |b, ops| {
+                b.iter(|| {
+                    for &s in black_box(*ops) {
+                        wire.impact(s).expect("impact");
+                    }
+                    black_box(backend.pulses.load(Ordering::Relaxed))
+                });
+            });
+            gb.bench_with_input(BenchmarkId::new("wire_batch", n), &slice, |b, ops| {
+                b.iter(|| {
+                    reusable.reset_batch();
+                    for &s in black_box(*ops) {
+                        reusable.impact(s);
+                    }
+                    wire.submit_batch(&reusable).expect("wire submit");
+                    black_box(backend.pulses.load(Ordering::Relaxed))
+                });
+            });
+        }
+        // Single-lock vs per-op Mutex comparison at N = 64
+        let mem = Arc::new(MemoryHaptics::new());
+        let mem_ops = box_haptics_backend_host_ops(mem);
+        let mem_direct = DirectHapticsClient::from_owned_ops(&mem_ops, SurfaceToken::NULL)
+            .expect("mem host ops");
+        let s64 = &styles[..64];
+        gb.bench_function("mutex_direct_loop_64", |b| {
+            b.iter(|| {
+                for &s in black_box(s64) {
+                    mem_direct.impact(s).expect("impact");
+                }
+            });
+        });
+        gb.bench_function("mutex_batch_single_lock_64", |b| {
+            b.iter(|| {
+                mem_direct
+                    .batch(|batch| {
+                        for &s in black_box(s64) {
+                            batch.impact(s);
+                        }
+                    })
+                    .expect("batch");
+            });
+        });
+        gb.finish();
     }
 
     criterion_group!(benches, bench_haptics);

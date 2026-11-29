@@ -7,16 +7,21 @@
 
 use crate::naming::{rust_ident, to_pascal_case};
 use crate::schema::hybrid::{HybridFileSpec, HybridMethodSpec, HybridModuleSpec};
+use crate::targets::batch_model::DirectBatchSpec;
 use crate::targets::direct_model::{
     DirectErrKind, DirectOkKind, DirectParamKind, DirectReturnSpec, classify_direct_param,
     mod_host_ops_name, mod_schema_hash_const, mod_service_id_const,
 };
 use crate::writer::CodeWriter;
 
-use super::direct_common::push_rust_direct_c_params;
+use super::direct_batch::emit_rust_batch_core;
+use super::direct_batch_transport::{
+    emit_direct_client_batch_methods, emit_direct_client_execute_batch_impl,
+};
 use super::direct_host_box::emit_box_host_ops;
+use super::direct_host_ops::{emit_host_ops_struct, emit_host_traits};
 use super::direct_wire_bridge::emit_wire_to_direct_bridge;
-use super::{emit_doc_comments, GENERATED_ALLOW_ATTR};
+use super::GENERATED_ALLOW_ATTR;
 use super::type_map::{RESULT, raw_c_type, raw_decode_expr, raw_encode_expr, rust_owned_type, rust_param_type};
 use super::wire_codec_gen::{ValAccess, emit_wire_encode_stmt, wire_decode_exact_expr};
 
@@ -27,124 +32,14 @@ pub(super) fn emit_direct_host_module(
 ) {
     let sync_methods: Vec<&HybridMethodSpec> = m.methods.iter().filter(|mt| !mt.is_async).collect();
     let async_methods: Vec<&HybridMethodSpec> = m.methods.iter().filter(|mt| mt.is_async).collect();
-    emit_host_traits(out, m, &sync_methods, &async_methods);
+    emit_host_traits(out, m, &sync_methods, &async_methods, spec);
+    if let Some(batch) = DirectBatchSpec::from_module(m, spec) {
+        emit_rust_batch_core(out, &batch, spec);
+    }
     emit_host_ops_struct(out, m, !async_methods.is_empty(), spec);
     emit_direct_client(out, m, &sync_methods, &async_methods, spec);
     emit_box_host_ops(out, m, &sync_methods, &async_methods, spec);
     emit_wire_to_direct_bridge(out, m, &sync_methods, &async_methods, spec);
-}
-
-fn emit_host_traits(
-    out: &mut CodeWriter,
-    m: &HybridModuleSpec,
-    sync_methods: &[&HybridMethodSpec],
-    async_methods: &[&HybridMethodSpec],
-) {
-    let pascal = to_pascal_case(&m.name);
-    if !sync_methods.is_empty() {
-        emit_doc_comments(out, "", m.doc.as_deref());
-        writeln!(out, "pub trait {pascal}Backend: ::core::marker::Send + ::core::marker::Sync {{");
-        for method in sync_methods {
-            emit_doc_comments(out, "    ", method.doc.as_deref());
-            write!(out, "    fn {}(&self", rust_ident(&method.name));
-            for p in &method.params {
-                write!(out, ", {}: {}", rust_ident(&p.name), rust_param_type(&p.ty));
-            }
-            writeln!(out, ") -> {};", rust_owned_type(&method.return_type));
-        }
-        writeln!(out, "}}");
-        writeln!(out);
-    }
-    if !async_methods.is_empty() {
-        emit_doc_comments(out, "", m.doc.as_deref());
-        writeln!(out, "pub trait {pascal}AsyncBackend: ::core::marker::Send + ::core::marker::Sync {{");
-        for method in async_methods {
-            emit_doc_comments(out, "    ", method.doc.as_deref());
-            write!(out, "    fn {}(&self", rust_ident(&method.name));
-            for p in &method.params {
-                write!(out, ", {}: {}", rust_ident(&p.name), rust_param_type(&p.ty));
-            }
-            writeln!(
-                out,
-                ", on_done: ::std::boxed::Box<dyn ::core::ops::FnOnce({}) + ::core::marker::Send>) -> ::core::option::Option<u64>;",
-                rust_owned_type(&method.return_type)
-            );
-        }
-        writeln!(out, "    fn cancel(&self, _request_id: u64) {{}}");
-        writeln!(out, "}}");
-        writeln!(out);
-    }
-}
-
-fn emit_host_ops_struct(
-    out: &mut CodeWriter,
-    m: &HybridModuleSpec,
-    has_async: bool,
-    spec: &HybridFileSpec,
-) {
-    let ops = mod_host_ops_name(&m.name);
-    writeln!(out, "#[repr(C)]");
-    writeln!(out, "#[derive(Clone, Copy)]");
-    writeln!(out, "pub struct {ops} {{");
-    writeln!(out, "    pub abi_version: u32,");
-    writeln!(out, "    pub struct_size: u32,");
-    writeln!(out, "    pub interface_id: nve_abi::InterfaceId,");
-    writeln!(out, "    pub reserved: u32,");
-    writeln!(out, "    pub schema_hash: u64,");
-    writeln!(out, "    pub host_ctx: *mut ::core::ffi::c_void,");
-    for method in &m.methods {
-        let mut params = vec![
-            "host_ctx: *mut ::core::ffi::c_void".to_owned(),
-            "surface: nve_abi::SurfaceToken".to_owned(),
-        ];
-        if method.is_async {
-            params.push("request_id: u64".to_owned());
-        }
-        for p in &method.params {
-            push_rust_direct_c_params(&mut params, &p.name, &p.ty, spec, "");
-        }
-        let ret = DirectReturnSpec::classify(method, spec);
-        if method.is_async {
-            params.push("on_done: ::core::option::Option<nve_abi::NveAsyncBytesDone>".to_owned());
-            params.push("done_ctx: *mut ::core::ffi::c_void".to_owned());
-        } else {
-            if let Some(pod) = ret.sync_out_pod() {
-                params.push(format!("out_ok: *mut {}", raw_c_type(pod, spec)));
-            }
-            if ret.uses_sync_ok_sink() {
-                params.push("on_ok: ::core::option::Option<nve_abi::NveBytesSink>".to_owned());
-                params.push("ok_ctx: *mut ::core::ffi::c_void".to_owned());
-            }
-            if ret.uses_sync_err_sink() {
-                params.push("on_err: ::core::option::Option<nve_abi::NveBytesSink>".to_owned());
-                params.push("err_ctx: *mut ::core::ffi::c_void".to_owned());
-            }
-        }
-        writeln!(
-            out,
-            "    pub {}: ::core::option::Option<unsafe extern \"C\" fn({}) -> i32>,",
-            rust_ident(&method.name),
-            params.join(", ")
-        );
-    }
-    if has_async {
-        writeln!(out, "    pub cancel: ::core::option::Option<nve_abi::NveDirectCancelFn>,");
-    }
-    writeln!(out, "}}");
-    writeln!(out);
-    writeln!(out, "// SAFETY: Generated host-ops C ABI table carries thread-safe host context and static extern \"C\" function pointers.");
-    writeln!(out, "unsafe impl ::core::marker::Send for {ops} {{}}");
-    writeln!(out, "// SAFETY: Generated host-ops C ABI table is immutable after construction and safe to invoke concurrently.");
-    writeln!(out, "unsafe impl ::core::marker::Sync for {ops} {{}}");
-    writeln!(out, "const _: () = {{");
-    writeln!(out, "    ::core::assert!(::core::mem::offset_of!({ops}, abi_version) == 0);");
-    writeln!(out, "    ::core::assert!(::core::mem::offset_of!({ops}, struct_size) == 4);");
-    writeln!(out, "    ::core::assert!(::core::mem::offset_of!({ops}, interface_id) == 8);");
-    writeln!(out, "    ::core::assert!(::core::mem::offset_of!({ops}, reserved) == 12);");
-    writeln!(out, "    ::core::assert!(::core::mem::offset_of!({ops}, schema_hash) == 16);");
-    writeln!(out, "    ::core::assert!(::core::mem::offset_of!({ops}, host_ctx) == 24);");
-    writeln!(out, "}};");
-    writeln!(out);
 }
 
 fn emit_direct_client(
@@ -282,6 +177,11 @@ fn emit_direct_client(
     }
     writeln!(out, "        }})");
     writeln!(out, "    }}");
+    let batch = DirectBatchSpec::from_module(m, spec);
+    if let Some(ref b) = batch {
+        writeln!(out);
+        emit_direct_client_batch_methods(out, b);
+    }
     writeln!(out, "}}");
     writeln!(out);
 
@@ -290,6 +190,9 @@ fn emit_direct_client(
         writeln!(out, "impl {pascal}Backend for {client} {{");
         for method in sync_methods {
             emit_direct_client_sync_method(out, method, spec);
+        }
+        if let Some(ref b) = batch {
+            emit_direct_client_execute_batch_impl(out, b);
         }
         writeln!(out, "}}");
         writeln!(out);

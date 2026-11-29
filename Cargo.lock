@@ -2896,6 +2896,7 @@ dependencies = [
  "guppy",
  "nve-abi",
  "nve-backend-skia",
+ "nve-codegen",
  "nve-engine",
  "nve-hash",
  "nve-layout",
@@ -3783,7 +3784,9 @@ name = "nve-storage"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "nve-abi",
  "nve-codec",
+ "nve-codegen",
  "nve-hash",
 ]
 

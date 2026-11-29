@@ -6,6 +6,7 @@
 
 use crate::naming::{c_field_ident, to_snake_case};
 use crate::schema::hybrid::{HybridFileSpec, HybridImpl, HybridMethodSpec, HybridModuleSpec, HybridType};
+use crate::targets::batch_model::DirectBatchSpec;
 use crate::targets::direct_model::{
     DirectOkKind, DirectParamKind, DirectReturnSpec, classify_direct_param, mod_c_fn_name,
     mod_event_id_const, mod_host_ops_name, mod_method_id_const, mod_schema_hash_const,
@@ -13,6 +14,7 @@ use crate::targets::direct_model::{
 };
 use crate::writer::CodeWriter;
 
+use super::direct_batch::{emit_c11_host_submit_batch_slot, emit_c11_rust_submit_batch_proto};
 use super::type_helpers::c_value_type;
 
 fn c11_direct_scalar_type(ty: &HybridType, spec: &HybridFileSpec) -> String {
@@ -181,6 +183,9 @@ fn emit_c11_direct_rust_protos(
             writeln!(out, "NVE_API void {c_name}_cancel({cancel_p});");
         }
     }
+    if let Some(ref b) = DirectBatchSpec::from_module(m, spec) {
+        emit_c11_rust_submit_batch_proto(out, b);
+    }
     writeln!(out);
 }
 
@@ -205,8 +210,12 @@ fn emit_c11_direct_host_ops(
     for method in &m.methods {
         emit_c11_host_op_slot(out, method, spec);
     }
+    let batch = DirectBatchSpec::from_module(m, spec);
     if has_async {
         writeln!(out, "  NveDirectCancelFn cancel;");
+    }
+    if let Some(ref b) = batch {
+        emit_c11_host_submit_batch_slot(out, b);
     }
     writeln!(out, "}} {ops};");
     writeln!(
@@ -229,10 +238,17 @@ fn emit_c11_direct_host_ops(
         out,
         "NVE_STATIC_ASSERT(offsetof({ops}, host_ctx) == 24u, \"{ops}::host_ctx offset\");"
     );
-    let ptr_fields = 1usize + m.methods.len() + usize::from(has_async);
+    let ptr_fields = 1usize + m.methods.len() + usize::from(has_async) + usize::from(batch.is_some());
+    if batch.is_some() {
+        let sb_idx = 1usize + m.methods.len() + usize::from(has_async);
+        writeln!(
+            out,
+            "NVE_STATIC_ASSERT(offsetof({ops}, submit_batch) == 24u + {sb_idx}u * sizeof(void*), \"{ops}::submit_batch offset\");"
+        );
+    }
     writeln!(
         out,
-        "NVE_STATIC_ASSERT(sizeof({ops}) == 24u + {ptr_fields}u * sizeof(void*), \"{ops} total size\");"
+        "NVE_STATIC_ASSERT(sizeof({ops}) == ((24u + {ptr_fields}u * sizeof(void*) + NVE_ALIGNOF({ops}) - 1u) & ~(NVE_ALIGNOF({ops}) - 1u)), \"{ops} total size\");"
     );
     writeln!(out);
 

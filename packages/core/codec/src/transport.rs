@@ -283,6 +283,15 @@ pub enum StackWriter<'a> {
     Heap(ByteWriter),
 }
 
+impl StackWriter<'static> {
+    /// Creates a heap-backed writer pre-allocated with `cap` bytes (reusable across `reset()` calls).
+    #[must_use]
+    #[inline]
+    pub fn with_capacity(cap: usize) -> Self {
+        Self::Heap(ByteWriter::with_capacity(cap))
+    }
+}
+
 impl<'a> StackWriter<'a> {
     #[must_use]
     #[inline]
@@ -317,6 +326,24 @@ impl<'a> StackWriter<'a> {
         match self {
             Self::Stack(sw) => sw.written(),
             Self::Heap(bw) => bw.as_slice(),
+        }
+    }
+
+    /// Rewinds the writer to length `0`, retaining any existing stack slice or spilled heap capacity.
+    #[inline]
+    pub fn reset(&mut self) {
+        match self {
+            Self::Stack(sw) => sw.reset(),
+            Self::Heap(bw) => bw.clear(),
+        }
+    }
+
+    /// Overwrites an already-written 4-byte little-endian `u32` at `offset..offset + 4`.
+    #[inline]
+    pub fn patch_u32(&mut self, offset: usize, v: u32) -> Result<(), CodecError> {
+        match self {
+            Self::Stack(sw) => sw.patch_u32(offset, v),
+            Self::Heap(bw) => bw.patch_u32(offset, v),
         }
     }
 

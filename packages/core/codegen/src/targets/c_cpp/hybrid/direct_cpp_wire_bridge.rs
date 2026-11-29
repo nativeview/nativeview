@@ -3,6 +3,7 @@
 
 use crate::naming::{c_field_ident, to_pascal_case, to_snake_case};
 use crate::schema::hybrid::{HybridFileSpec, HybridMethodSpec, HybridModuleSpec, HybridType};
+use crate::targets::batch_model::DirectBatchSpec;
 use crate::targets::direct_model::{
     DirectOkKind, DirectParamKind, DirectReturnSpec, WirePayloadShape, classify_direct_param,
     classify_wire_params, classify_wire_single, mod_host_ops_name, mod_method_id_const,
@@ -10,6 +11,7 @@ use crate::targets::direct_model::{
 };
 use crate::writer::CodeWriter;
 
+use super::direct_batch::emit_cpp_wire_batch_case;
 use super::direct_codec::{emit_cpp_wire_read, emit_cpp_wire_write};
 use super::direct_cpp_emitter::{c11_pod_type, cpp_from_c11_scalar, cpp_to_c11_scalar};
 use super::type_helpers::cpp_owned_type;
@@ -57,6 +59,9 @@ pub(super) fn emit_cpp_wire_to_direct_method(
     writeln!(out, "      switch (method_id) {{");
     for method in &m.methods {
         emit_cpp_wire_method_case(out, m, method, spec);
+    }
+    if let Some(ref b) = DirectBatchSpec::from_module(m, spec) {
+        emit_cpp_wire_batch_case(out, b);
     }
     writeln!(out, "        default: return NVE_MOD_UNSUPPORTED;");
     writeln!(out, "      }}");

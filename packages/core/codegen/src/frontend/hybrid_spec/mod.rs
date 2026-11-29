@@ -126,7 +126,7 @@ fn markers_for(item: &Item) -> (&'static [&'static str], &'static str) {
         Item::Struct(_) => (&[NAMESPACE, "nve_hybrid_struct"], "a struct"),
         Item::Union(_) => (&[NAMESPACE, "nve_hybrid_union"], "a union"),
         Item::Trait(_) => (
-            &[NAMESPACE, "nve_hybrid_module", "nve_hybrid_view"],
+            &[NAMESPACE, "nve_hybrid_module", "nve_hybrid_view", "batchable"],
             "a trait",
         ),
         _ => (&[NAMESPACE], "this item"),

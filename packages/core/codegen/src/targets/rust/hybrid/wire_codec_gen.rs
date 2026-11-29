@@ -2,7 +2,7 @@
 //! `types_emitter`, `direct_emitter`, `direct_host_emitter`, and `wire_emitter`.
 
 use crate::schema::hybrid::{HybridFileSpec, HybridType};
-use crate::targets::direct_model::fixed_wire_size;
+use crate::targets::direct_model::wire_min_bytes;
 use crate::writer::CodeWriter;
 
 use super::type_map::RESULT;
@@ -16,23 +16,6 @@ pub(super) enum ValAccess {
     Ref,
     /// Trait parameter (`&str` for `String`, `&[u8]` for `Bytes`, owned for everything else).
     Param,
-}
-
-/// Conservative minimum byte size of `ty` on the positional wire (bounds `ByteReader::read_vec`).
-pub(super) fn wire_min_bytes(ty: &HybridType, spec: &HybridFileSpec) -> usize {
-    if let Some(fixed) = fixed_wire_size(ty, spec) {
-        return fixed;
-    }
-    match ty {
-        HybridType::Void => 0,
-        HybridType::Optional(_) => 1,
-        HybridType::String | HybridType::Bytes | HybridType::Vec(_) => 4,
-        HybridType::Struct(name) => spec
-            .find_struct(name)
-            .map_or(0, |s| s.fields.iter().map(|f| wire_min_bytes(&f.ty, spec)).sum()),
-        HybridType::FixedArray { elem, len } => wire_min_bytes(elem, spec).saturating_mul(*len),
-        _ => 1,
-    }
 }
 
 /// Emits statements writing `expr` of type `ty` into writer `_nve_w: &mut impl ByteSink`.

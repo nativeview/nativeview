@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
 use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-use nve_abi::{NveModStatus, SurfaceToken};
+use nve_abi::{BatchError, NveModStatus, SurfaceToken};
 use nve_haptics::generated::wire::{dispatch_haptics_wire, WireHapticsClient};
 use nve_haptics::generated::HapticsBackend as GeneratedHapticsBackend;
 use nve_haptics::{
-    box_haptics_backend_host_ops, DirectHapticsClient, HapticsBackend, ImpactStyle, MemoryHaptics,
-    NotificationHaptic, RecordedHaptic, METHOD_IMPACT, METHOD_NOTIFICATION, METHOD_SELECTION,
-    NVE_MOD_HAPTICS_SERVICE_ID,
+    box_haptics_backend_host_ops, DirectHapticsClient, HapticsBackend, HapticsBatch, ImpactStyle,
+    MemoryHaptics, NotificationHaptic, RecordedHaptic, METHOD_IMPACT, METHOD_NOTIFICATION,
+    METHOD_SELECTION, NVE_MOD_HAPTICS_SERVICE_ID,
 };
 use nve_host_services::ServiceSlotsBuilder;
 
@@ -22,6 +22,11 @@ impl GeneratedHapticsBackend for GenAdapter {
     }
     fn selection(&self) -> Result<(), NveModStatus> {
         self.0.selection().map_err(NveModStatus::from)
+    }
+    fn execute_batch(&self, cmds: &[u8]) -> Result<(), BatchError<NveModStatus>> {
+        self.0
+            .execute_batch(cmds)
+            .map_err(|e| e.map_op_err(NveModStatus::from))
     }
 }
 
@@ -103,4 +108,60 @@ fn haptics_memory_recording_direct_c_abi_and_wire_fuzz() {
             let _ = dispatch_haptics_wire(&adapter, method, &buf, |_| {});
         }
     }
+}
+
+#[test]
+fn haptics_batch_single_lock_direct_wire_and_adversarial() {
+    let mem = Arc::new(MemoryHaptics::new());
+    let owned_ops = box_haptics_backend_host_ops(mem.clone());
+    let direct = DirectHapticsClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
+        .expect("valid host ops");
+    let wire = WireHapticsClient::new(DirectWireLoopback(GenAdapter(mem.clone())));
+
+    // Direct 1-shot stack batch
+    direct
+        .batch(|b| {
+            b.impact(ImpactStyle::Light)
+                .notification(NotificationHaptic::Success)
+                .selection();
+        })
+        .expect("direct batch");
+    assert_eq!(
+        mem.log(),
+        vec![
+            RecordedHaptic::Impact(ImpactStyle::Light),
+            RecordedHaptic::Notification(NotificationHaptic::Success),
+            RecordedHaptic::Selection,
+        ]
+    );
+
+    // Reusable batch + reset_batch across wire
+    let mut reusable = HapticsBatch::new();
+    reusable
+        .impact(ImpactStyle::Heavy)
+        .selection()
+        .notification(NotificationHaptic::Error);
+    assert_eq!(reusable.op_count(), 3);
+    assert!(!reusable.is_batch_empty());
+    wire.submit_batch(&reusable).expect("wire batch");
+    assert_eq!(mem.log().len(), 6);
+
+    // Empty batch short-circuits cleanly
+    reusable.reset_batch();
+    assert!(reusable.is_batch_empty());
+    direct.submit_batch(&reusable).expect("empty direct batch");
+    wire.submit_batch(&reusable).expect("empty wire batch");
+    assert_eq!(mem.log().len(), 6);
+
+    // Corrupted enum discriminant at op 1 fails fast at op_index == Some(1) after executing op 0
+    reusable.impact(ImpactStyle::Soft).impact(ImpactStyle::Rigid);
+    let mut bad = reusable.batch_bytes().unwrap().to_vec();
+    let bad_len = bad.len();
+    bad[bad_len - 1] = 99; // invalid ImpactStyle on op 1
+    let err = mem
+        .execute_batch(&bad)
+        .expect_err("invalid enum must fail at op 1");
+    assert_eq!(err, BatchError::protocol_at(1, NveModStatus::Codec));
+    assert_eq!(mem.log().len(), 7);
+    assert_eq!(mem.log()[6], RecordedHaptic::Impact(ImpactStyle::Soft));
 }

@@ -25,7 +25,12 @@ enum class WireError : uint8_t {
   InvalidUtf8 = 4,
   InvalidEnum = 5,
   LenOverflow = 6,
+  DepthExceeded = 7,
 };
+
+inline constexpr size_t kWireDefaultMaxBytes = 16u * 1024u * 1024u;
+inline constexpr uint32_t kWireDefaultMaxItems = 65536u;
+inline constexpr uint32_t kWireDefaultMaxDepth = 64u;
 
 inline uint32_t canonical_f32_bits(float v) noexcept {
   if (std::isnan(v)) return 0x7FC00000u;
@@ -52,8 +57,23 @@ class WireWriter {
 
   [[nodiscard]] bool ok() const noexcept { return err_ == WireError::None; }
   [[nodiscard]] WireError error() const noexcept { return err_; }
+  [[nodiscard]] size_t size() const noexcept { return buf_.size(); }
+  void reserve(size_t cap) { buf_.reserve(cap); }
   [[nodiscard]] std::span<const uint8_t> bytes() const noexcept { return buf_; }
   [[nodiscard]] std::vector<uint8_t> take_bytes() { return std::move(buf_); }
+
+  bool patch_u32(size_t offset, uint32_t v) noexcept {
+    if (!ok()) return false;
+    if (offset > buf_.size() || buf_.size() - offset < 4u) {
+      err_ = WireError::LenOverflow;
+      return false;
+    }
+    buf_[offset] = static_cast<uint8_t>(v & 0xFFu);
+    buf_[offset + 1u] = static_cast<uint8_t>((v >> 8u) & 0xFFu);
+    buf_[offset + 2u] = static_cast<uint8_t>((v >> 16u) & 0xFFu);
+    buf_[offset + 3u] = static_cast<uint8_t>((v >> 24u) & 0xFFu);
+    return true;
+  }
 
   void put_raw(std::span<const uint8_t> data) {
     if (!ok() || data.empty()) return;
@@ -102,12 +122,21 @@ class WireWriter {
   }
 
   void put_bytes(std::span<const uint8_t> data) {
+    if (!ok()) return;
+    if (data.size() > kWireDefaultMaxBytes) {
+      err_ = WireError::LenOverflow;
+      return;
+    }
     put_len(data.size());
     put_raw(data);
   }
 
   void put_str(std::string_view s) {
     if (!ok()) return;
+    if (s.size() > kWireDefaultMaxBytes) {
+      err_ = WireError::LenOverflow;
+      return;
+    }
     const auto* p = reinterpret_cast<const uint8_t*>(s.data());
     if (s.size() > 0 && !nve_utf8_valid(p, s.size())) {
       err_ = WireError::InvalidUtf8;
@@ -134,6 +163,20 @@ class WireReader {
 
   void fail(WireError e) noexcept {
     if (err_ == WireError::None) err_ = e;
+  }
+
+  [[nodiscard]] bool enter_depth() noexcept {
+    if (!ok()) return false;
+    if (depth_ >= kWireDefaultMaxDepth) {
+      err_ = WireError::DepthExceeded;
+      return false;
+    }
+    ++depth_;
+    return true;
+  }
+
+  void leave_depth() noexcept {
+    if (depth_ > 0u) --depth_;
   }
 
   [[nodiscard]] bool require_end() noexcept {
@@ -204,6 +247,10 @@ class WireReader {
   [[nodiscard]] std::span<const uint8_t> read_bytes() noexcept {
     const uint32_t len = read_u32();
     if (!ok()) return {};
+    if (static_cast<size_t>(len) > kWireDefaultMaxBytes) {
+      err_ = WireError::LenOverflow;
+      return {};
+    }
     return read_exact(static_cast<size_t>(len));
   }
 
@@ -220,6 +267,7 @@ class WireReader {
  private:
   std::span<const uint8_t> data_;
   size_t pos_ = 0;
+  uint32_t depth_ = 0;
   WireError err_ = WireError::None;
 };
 

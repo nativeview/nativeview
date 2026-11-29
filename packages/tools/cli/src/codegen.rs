@@ -228,6 +228,12 @@ pub(crate) const BUILTIN_DIRECT_SPECS: &[DirectSpecTarget] = &[
         stem: "desktop_menu",
         swift_target: "NveDesktopMenuApple",
     },
+    DirectSpecTarget {
+        spec_rel: "packages/modules/storage/spec/storage.nve.rs",
+        cap_dir: "storage",
+        stem: "storage",
+        swift_target: "NveStorageApple",
+    },
 ];
 
 fn direct_spec_host_files(out_root: &Path) -> Result<Vec<nve_codegen::GeneratedFile>, String> {

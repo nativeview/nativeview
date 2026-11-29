@@ -322,6 +322,7 @@ fn programmatic_rust_dsl_spec_matches_parsed_spec() {
                 has_self: true,
                 optional: false,
                 is_async: false,
+                batchable: false,
             }],
             doc: None,
             ..Default::default()

@@ -22,7 +22,7 @@ thread_local! {
     static THREAD_ALLOCS: Cell<usize> = const { Cell::new(0) };
 }
 
-// SAFETY: Delegates directly to `System` while counting heap allocations on the tracked thread.
+// SAFETY: Delegates directly to `System` while counting all allocation entrypoints on the tracked thread.
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         let _ = TRACK_THREAD.try_with(|flag| {
@@ -32,6 +32,26 @@ unsafe impl GlobalAlloc for CountingAlloc {
         });
         // SAFETY: Forwarded unchanged to `System`.
         unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        let _ = TRACK_THREAD.try_with(|flag| {
+            if flag.get() {
+                let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get() + 1));
+            }
+        });
+        // SAFETY: Forwarded unchanged to `System`.
+        unsafe { System.alloc_zeroed(layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        let _ = TRACK_THREAD.try_with(|flag| {
+            if flag.get() {
+                let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get() + 1));
+            }
+        });
+        // SAFETY: Forwarded unchanged to `System`.
+        unsafe { System.realloc(ptr, layout, new_size) }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {

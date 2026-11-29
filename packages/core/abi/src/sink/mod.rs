@@ -8,6 +8,9 @@
 //! callback-sink FFI with zero heap allocation on the synchronous fast path.
 
 mod async_guard;
+mod batch;
+mod batch_call;
+mod batch_replies;
 mod bridges;
 mod direct;
 mod direct_async;
@@ -36,6 +39,19 @@ pub use bridges::{
 #[cfg(target_arch = "wasm32")]
 pub use bridges::{
     wasm_async_done_trampoline, wasm_bytes_sink_trampoline, wasm_direct_alloc, wasm_direct_free,
+};
+pub(crate) use batch::BATCH_ABI_CONSTS;
+pub use batch::{
+    is_batch_op_status, is_batch_protocol_status, next_batch_gen, read_batch_header,
+    write_batch_header, BatchError, BatchReadError, BatchReplyToken, NVE_DIRECT_BATCH_HEADER_SIZE,
+    NVE_DIRECT_BATCH_MAX_BYTES, NVE_DIRECT_BATCH_MAX_OPS, NVE_DIRECT_BATCH_NO_OP_INDEX,
+    NVE_DIRECT_BATCH_VERSION, NVE_DIRECT_METHOD_SUBMIT_BATCH,
+};
+pub use batch_replies::{BatchReplyTable, BatchReplyWriter, OwnedBatchReplies};
+pub use batch_call::{
+    decode_wire_batch_reply, direct_call_batch_replies, direct_call_batch_replies_string_err,
+    direct_call_batch_void, direct_call_batch_void_string_err, run_direct_batch_ffi,
+    set_current_batch_op, write_wire_batch_err,
 };
 pub(crate) use direct::{SINK_ABI_CALLBACKS, SINK_ABI_CONSTS};
 pub use direct::{

@@ -3,11 +3,13 @@
 
 use crate::naming::{rust_ident, to_pascal_case, to_snake_case};
 use crate::schema::hybrid::{HybridFileSpec, HybridMethodSpec, HybridModuleSpec};
+use crate::targets::batch_model::DirectBatchSpec;
 use crate::targets::direct_model::{
     DirectReturnSpec, mod_host_ops_name, mod_schema_hash_const, mod_service_id_const,
 };
 use crate::writer::CodeWriter;
 
+use super::direct_batch_transport::emit_box_host_ops_batch_fn;
 use super::direct_common::{
     emit_async_send_result, emit_rust_direct_param_decode, emit_sync_err_delivery,
     emit_sync_ok_delivery, push_rust_direct_c_params,
@@ -236,6 +238,10 @@ pub(super) fn emit_box_host_ops(
         writeln!(out, "        }}));");
         writeln!(out, "    }}");
     }
+    let batch = DirectBatchSpec::from_module(m, spec);
+    if let Some(ref b) = batch {
+        emit_box_host_ops_batch_fn(out, b, &trait_bound, has_async);
+    }
 
     if has_async {
         writeln!(
@@ -265,6 +271,12 @@ pub(super) fn emit_box_host_ops(
     }
     if has_async {
         writeln!(out, "        cancel: ::core::option::Option::Some(_nve_op_cancel::<B>),");
+    }
+    if batch.is_some() {
+        writeln!(
+            out,
+            "        submit_batch: ::core::option::Option::Some(_nve_op_submit_batch::<B>),"
+        );
     }
     writeln!(out, "    }};");
     if m.emit_wire {

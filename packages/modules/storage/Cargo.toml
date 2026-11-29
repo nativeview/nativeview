@@ -6,8 +6,12 @@ license.workspace = true
 description = "Standalone pure-Rust crash-safe WAL binary KV store library"
 
 [dependencies]
+nve-abi = { path = "../../core/abi", default-features = false }
 nve-codec = { workspace = true }
 nve-hash = { workspace = true }
+
+[build-dependencies]
+nve-codegen = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

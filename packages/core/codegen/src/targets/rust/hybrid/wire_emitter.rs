@@ -7,12 +7,17 @@ use crate::schema::hybrid::{
     HybridBinding, HybridFileSpec, HybridImpl, HybridMethodSpec, HybridModuleSpec, HybridParamSpec,
     HybridType,
 };
+use crate::targets::batch_model::DirectBatchSpec;
 use crate::targets::direct_model::{
     DirectErrKind, DirectReturnSpec, WirePayloadShape, classify_wire_params, classify_wire_single,
     fixed_wire_size, mod_method_id_const, mod_service_id_const,
 };
 use crate::writer::CodeWriter;
 
+use super::direct_batch_wire_emitter::{
+    emit_wire_client_batch_methods, emit_wire_client_execute_batch_impl,
+    emit_wire_dispatch_batch_arm,
+};
 use super::type_map::{RESULT, rust_owned_type_with_prefix};
 use super::wire_codec_gen::{ValAccess, emit_wire_encode_stmt, wire_decode_expr_with_prefix};
 use super::GENERATED_ALLOW_ATTR;
@@ -69,6 +74,7 @@ fn emit_module_wire_bindings(
     writeln!(out, "        pub fn transport(&self) -> &T {{ &self.transport }}");
     writeln!(out, "        #[inline]");
     writeln!(out, "        pub fn into_inner(self) -> T {{ self.transport }}");
+    let batch = DirectBatchSpec::from_module(m, spec);
     if m.implementation == HybridImpl::Rust {
         for method in &sync_methods {
             emit_wire_client_sync_method(out, "        pub ", m, method, true, spec);
@@ -76,6 +82,9 @@ fn emit_module_wire_bindings(
         for method in &async_methods {
             emit_wire_client_async_method(out, "        pub ", m, method, true, spec);
         }
+    }
+    if let Some(ref b) = batch {
+        emit_wire_client_batch_methods(out, b);
     }
     writeln!(out, "    }}");
     writeln!(out);
@@ -88,6 +97,9 @@ fn emit_module_wire_bindings(
             );
             for method in &sync_methods {
                 emit_wire_client_sync_method(out, "        ", m, method, false, spec);
+            }
+            if let Some(ref b) = batch {
+                emit_wire_client_execute_batch_impl(out, b);
             }
             writeln!(out, "    }}");
             writeln!(out);
@@ -406,6 +418,9 @@ fn emit_wire_sync_dispatcher(
         }
         emit_dispatch_reply_encode(out, "                ", "_nve_ok", ok_ty, &reply_shape, spec);
         writeln!(out, "            }}");
+    }
+    if let Some(ref b) = DirectBatchSpec::from_module(m, spec) {
+        emit_wire_dispatch_batch_arm(out, b);
     }
     writeln!(out, "            _ => {RESULT}::Err(nve_abi::codec::TransportError::Unsupported),");
     writeln!(out, "        }}");

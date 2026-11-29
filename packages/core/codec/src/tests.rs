@@ -668,3 +668,62 @@ fn byte_transport_sync_async_blanket_impls_and_error_formatting() {
         .contains("64B"));
     assert!(TransportError::Status(-4).to_string().contains("-4"));
 }
+
+#[test]
+fn slice_writer_and_stack_writer_patch_u32_and_reset() {
+    // 1. SliceWriter patch_u32 and reset
+    let mut backing = [0xAAu8; 16];
+    let mut sw = SliceWriter::new(&mut backing);
+    assert!(matches!(
+        sw.patch_u32(0, 1),
+        Err(CodecError::Truncated { needed: 4, remaining: 0 })
+    ));
+    sw.write_u32(0x1111_1111).unwrap();
+    sw.write_u32(0x2222_2222).unwrap();
+    assert!(matches!(
+        sw.patch_u32(5, 0),
+        Err(CodecError::Truncated { needed: 4, remaining: 3 })
+    ));
+    assert!(matches!(
+        sw.patch_u32(usize::MAX - 1, 0),
+        Err(CodecError::LenOverflow { .. })
+    ));
+    sw.patch_u32(4, 0xDEAD_BEEF).unwrap();
+    assert_eq!(sw.written(), &[0x11, 0x11, 0x11, 0x11, 0xEF, 0xBE, 0xAD, 0xDE]);
+    sw.reset();
+    assert_eq!(sw.pos(), 0);
+    assert!(sw.written().is_empty());
+    assert!(matches!(
+        sw.patch_u32(0, 7),
+        Err(CodecError::Truncated { needed: 4, remaining: 0 })
+    ));
+    sw.write_u32(0x0102_0304).unwrap();
+    assert_eq!(sw.written(), &[0x04, 0x03, 0x02, 0x01]);
+
+    // 2. StackWriter patch_u32 and reset on stack AND after spilling to heap
+    let mut stack = [0u8; 16];
+    let mut st = StackWriter::new(&mut stack);
+    st.write_u32(0).unwrap();
+    st.write_u32(0).unwrap();
+    st.patch_u32(4, 42).unwrap();
+    assert!(!st.is_spilled());
+    assert_eq!(&st.as_slice()[4..8], &42u32.to_le_bytes());
+
+    // Spill past 16 B, patch_u32 on heap, reset (keeps heap variant), rewrite & patch again.
+    st.write_raw(&[0x55u8; 24]).unwrap();
+    assert!(st.is_spilled());
+    st.patch_u32(4, 999).unwrap();
+    assert_eq!(&st.as_slice()[4..8], &999u32.to_le_bytes());
+    assert!(matches!(
+        st.patch_u32(st.len() - 2, 1),
+        Err(CodecError::Truncated { needed: 4, remaining: 2 })
+    ));
+    st.reset();
+    assert!(st.is_empty());
+    assert!(st.is_spilled());
+    st.write_u32(0xAAAA_BBBB).unwrap();
+    st.write_u32(0).unwrap();
+    st.patch_u32(4, 0xCAFE_BABE).unwrap();
+    assert_eq!(&st.as_slice()[0..4], &0xAAAA_BBBBu32.to_le_bytes());
+    assert_eq!(&st.as_slice()[4..8], &0xCAFE_BABEu32.to_le_bytes());
+}

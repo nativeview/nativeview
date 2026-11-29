@@ -1,3 +1,4 @@
+mod batch;
 mod generated_names;
 mod idents;
 #[cfg(test)]
@@ -6,6 +7,7 @@ mod types;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use batch::validate_batchable_module;
 use generated_names::validate_generated_type_names;
 use idents::{ident_key, validate_ident, validate_top_level_ident, validate_vtable_method_ident};
 use types::validate_type;
@@ -262,6 +264,7 @@ impl HybridFileSpec {
                 &alias_names,
                 &format!("module '{}'", m.name),
             )?;
+            validate_batchable_module(m, &struct_map)?;
             for ev in &m.events {
                 validate_ident("event", &ev.name)?;
                 if !module_member_names.insert(ident_key(&ev.name)) {

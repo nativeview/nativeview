@@ -120,9 +120,14 @@ pub(super) fn emit_cpp_bin_codec(out: &mut CodeWriter, has_direct: bool, has_leg
     if has_direct {
         writeln!(out, "#ifndef NVE_HYBRID_CPP_DIRECT_COMMON_DEFINED");
         writeln!(out, "#define NVE_HYBRID_CPP_DIRECT_COMMON_DEFINED 1");
+        writeln!(out, "using nve::host::BatchError;");
+        writeln!(out, "using nve::host::BatchReplyTable;");
+        writeln!(out, "using nve::host::BatchReplyToken;");
+        writeln!(out, "using nve::host::BatchReplyWriter;");
         writeln!(out, "using nve::host::BytesSinkCollector;");
         writeln!(out, "using nve::host::DirectAsyncBox;");
         writeln!(out, "using nve::host::DirectError;");
+        writeln!(out, "using nve::host::OwnedBatchReplies;");
         writeln!(out, "using nve::host::WireReader;");
         writeln!(out, "using nve::host::WireWriter;");
         writeln!(out, "#endif // NVE_HYBRID_CPP_DIRECT_COMMON_DEFINED");

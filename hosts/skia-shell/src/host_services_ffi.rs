@@ -94,6 +94,9 @@ impl HapticsBackend for DynHaptics {
         self.0.notification(kind)
     }
     fn selection(&self) -> Result<(), ServiceError> { self.0.selection() }
+    fn execute_batch(&self, cmds: &[u8]) -> Result<(), nve_abi::BatchError<ServiceError>> {
+        self.0.execute_batch(cmds)
+    }
 }
 
 struct DynDesktopMenu(Arc<dyn DesktopMenuBackend>);

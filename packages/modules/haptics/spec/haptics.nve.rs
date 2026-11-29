@@ -27,6 +27,7 @@ pub enum NotificationHaptic {
     impl = "host",
     interface_id = 0x0016
 )]
+#[batchable]
 pub trait HapticsSpec {
     /// Triggers an impact haptic pulse with the requested intensity style.
     fn impact(&self, style: ImpactStyle) -> Result<(), NveModStatus>;

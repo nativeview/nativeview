@@ -1826,3 +1826,44 @@ fn unit_retired_acronyms_scanner_enforces_hard_zero_and_allows_self_documenting_
         );
     }
 }
+
+#[test]
+fn unit_direct_batch_parity_guard_catches_missing_locks_and_non_batch_leaks() {
+    let batch_spec = nve_codegen::parse_hybrid_rust_spec(
+        r#"
+        #![nve_hybrid_namespace(name = "unit_batch")]
+        #[nve_hybrid_module(name = "Mini", binding = "direct", impl = "host", interface_id = 0x2201)]
+        #[batchable]
+        pub trait MiniSpec {
+            fn ping(&self, x: u32) -> Result<(), NveModStatus>;
+        }
+        "#,
+    )
+    .expect("parse batch spec");
+    let non_batch_spec = nve_codegen::parse_hybrid_rust_spec(
+        r#"
+        #![nve_hybrid_namespace(name = "unit_plain")]
+        #[nve_hybrid_module(name = "Plain", binding = "direct", impl = "host", interface_id = 0x2202)]
+        pub trait PlainSpec {
+            fn ping(&self, x: u32) -> Result<(), NveModStatus>;
+        }
+        "#,
+    )
+    .expect("parse plain spec");
+
+    let missing = nve_arch_invariants::direct_ffi_guard::verify_batch_spec_codegen_parity(
+        "mini.nve.rs",
+        &batch_spec,
+        "pub struct NveModMiniHostOps {}",
+        "typedef struct NveModMiniHostOps {} NveModMiniHostOps;",
+    );
+    assert_eq!(missing.len(), 2, "expected missing Rust + C11 lock violations: {missing:?}");
+
+    let leak = nve_arch_invariants::direct_ffi_guard::verify_batch_spec_codegen_parity(
+        "plain.nve.rs",
+        &non_batch_spec,
+        "pub submit_batch: Option<fn()>",
+        "int32_t (*submit_batch)(void);",
+    );
+    assert_eq!(leak.len(), 2, "expected non-batchable Rust + C11 leak violations: {leak:?}");
+}

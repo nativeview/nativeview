@@ -243,6 +243,9 @@ pub(super) fn hash_method(
     hash_str(h, "method");
     hash_str(h, &m.name);
     h.update(&[u8::from(m.is_async), u8::from(m.optional)]);
+    if m.batchable {
+        hash_str(h, "batchable");
+    }
     h.update_u32(m.params.len() as u32);
     for p in &m.params {
         hash_str(h, &p.name);

@@ -609,6 +609,29 @@ impl<'a> SliceWriter<'a> {
         &self.buf[..self.pos]
     }
 
+    /// Rewinds the write cursor back to offset `0` without reallocating or touching the backing slice.
+    #[inline]
+    pub fn reset(&mut self) {
+        self.pos = 0;
+    }
+
+    /// Overwrites an already-written 4-byte little-endian `u32` at `offset..offset + 4`.
+    #[inline]
+    pub fn patch_u32(&mut self, offset: usize, v: u32) -> Result<(), CodecError> {
+        let end = offset.checked_add(4).ok_or(CodecError::LenOverflow {
+            len: offset,
+            max: self.pos.saturating_sub(4),
+        })?;
+        let Some(dst) = self.buf[..self.pos].get_mut(offset..end) else {
+            return Err(CodecError::Truncated {
+                needed: 4,
+                remaining: self.pos.saturating_sub(offset),
+            });
+        };
+        dst.copy_from_slice(&v.to_le_bytes());
+        Ok(())
+    }
+
     delegate_slice_sink!();
 
     /// Verifies that the destination slice was filled completely with zero unused trailing bytes.

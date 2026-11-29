@@ -99,6 +99,24 @@ pub fn fixed_wire_size(ty: &HybridType, spec: &HybridFileSpec) -> Option<usize> 
     }
 }
 
+/// Conservative minimum encoded byte size of `ty` on the positional `nve-codec` wire
+/// (used across Rust and foreign hosts to bound `Vec<T>` pre-allocation against DoS).
+pub fn wire_min_bytes(ty: &HybridType, spec: &HybridFileSpec) -> usize {
+    if let Some(fixed) = fixed_wire_size(ty, spec) {
+        return fixed;
+    }
+    match ty {
+        HybridType::Void => 0,
+        HybridType::Optional(_) => 1,
+        HybridType::String | HybridType::Bytes | HybridType::Vec(_) => 4,
+        HybridType::Struct(name) => spec
+            .find_struct(name)
+            .map_or(0, |s| s.fields.iter().map(|f| wire_min_bytes(&f.ty, spec)).sum()),
+        HybridType::FixedArray { elem, len } => wire_min_bytes(elem, spec).saturating_mul(*len),
+        _ => 1,
+    }
+}
+
 /// How one method parameter crosses a Direct-First C ABI boundary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DirectParamKind {

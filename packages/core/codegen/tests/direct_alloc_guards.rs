@@ -15,6 +15,7 @@ use common::rustc::Rustc;
 use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
 const DIRECT_SERVICES_SPEC: &str = include_str!("fixtures/direct_services.nve.rs");
+const BATCH_SERVICES_SPEC: &str = include_str!("fixtures/batch_services.nve.rs");
 
 fn temp_test_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -258,6 +259,299 @@ fn direct_ffi_and_zero_waste_wire_hot_paths_are_zero_alloc_with_exact_spill() {
     assert!(
         run.status.success() && String::from_utf8_lossy(&run.stdout).contains("DIRECT_ALLOC_GUARDS_OK"),
         "direct alloc guard failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+const ALLOC_GUARD_BATCH_MAIN_RS: &str = r#"
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+use std::hint::black_box;
+use std::sync::Arc;
+
+use batch_services::{
+    BatchRecord, DesktopMenuBackend, DesktopMenuBatch, DirectDesktopMenuClient,
+    DirectNoteVaultClient, MenuError, MenuItemKind, MenuRect, NoteVaultAsyncBackend,
+    NoteVaultBackend, NoteVaultBatch, box_desktop_menu_host_ops, box_note_vault_host_ops,
+    wire::{
+        WireDesktopMenuClient, WireNoteVaultClient, dispatch_desktop_menu_wire,
+        dispatch_note_vault_wire,
+    },
+};
+use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
+use nve_abi::{SurfaceId, SurfaceToken};
+
+struct CountingAlloc;
+
+thread_local! {
+    static ALLOCS: Cell<usize> = const { Cell::new(0) };
+}
+
+unsafe impl GlobalAlloc for CountingAlloc {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let _ = ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        let _ = ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
+        unsafe { System.alloc_zeroed(layout) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        let _ = ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+}
+
+#[global_allocator]
+static GLOBAL: CountingAlloc = CountingAlloc;
+
+#[inline]
+fn count_allocs<R>(f: impl FnOnce() -> R) -> (R, usize) {
+    let before = ALLOCS.with(Cell::get);
+    let out = f();
+    let after = ALLOCS.with(Cell::get);
+    (out, after.wrapping_sub(before))
+}
+
+struct ZeroAllocMenu;
+impl DesktopMenuBackend for ZeroAllocMenu {
+    fn create_submenu(&self, _: u32, _: u32, _: &str) -> Result<(), MenuError> { Ok(()) }
+    fn add_item(&self, _: u32, _: u32, _: MenuItemKind, _: &str) -> Result<(), MenuError> { Ok(()) }
+    fn set_item_checked(&self, _: u32, _: bool) -> Result<(), MenuError> { Ok(()) }
+    fn set_rect(&self, _: u32, _: MenuRect) -> Result<(), MenuError> { Ok(()) }
+}
+
+struct ZeroAllocVault;
+impl NoteVaultBackend for ZeroAllocVault {
+    fn put_note(&self, _: &str, _: &str) -> Result<(), String> { Ok(()) }
+    fn get_note(&self, _: &str) -> Result<Option<String>, String> { Ok(None) }
+    fn delete_note(&self, _: &str) -> Result<bool, String> { Ok(false) }
+    fn echo_record(&self, rec: BatchRecord) -> Result<BatchRecord, String> { Ok(rec) }
+    fn flush_sync(&self) -> Result<(), String> { Ok(()) }
+}
+
+impl NoteVaultAsyncBackend for ZeroAllocVault {
+    fn sync_remote(&self, _: &str, done: Box<dyn FnOnce(Result<u32, String>) + Send>) -> Option<u64> {
+        done(Ok(0));
+        None
+    }
+}
+
+struct BatchDispatchTransport {
+    menu: ZeroAllocMenu,
+    vault: ZeroAllocVault,
+}
+
+impl ByteTransport for BatchDispatchTransport {
+    fn call_sync(
+        &self,
+        service_id: u32,
+        method_id: u32,
+        req: &[u8],
+        on_reply: &mut dyn FnMut(&[u8]),
+    ) -> Result<(), TransportError> {
+        if service_id == batch_services::NVE_MOD_DESKTOP_MENU_SERVICE_ID.raw() {
+            dispatch_desktop_menu_wire(&self.menu, method_id, req, on_reply)
+        } else if service_id == batch_services::NVE_MOD_NOTE_VAULT_SERVICE_ID.raw() {
+            dispatch_note_vault_wire(&self.vault, method_id, req, on_reply)
+        } else {
+            Err(TransportError::Unsupported)
+        }
+    }
+
+    fn call_async(&self, _: u32, _: u32, _: &[u8], done: TransportDoneFn) {
+        done(Err(TransportError::Unsupported));
+    }
+}
+
+fn main() {
+    // 1. Positive control probe: CountingAlloc MUST observe Box::new(1u8).
+    let (_, probe) = count_allocs(|| black_box(Box::new(1u8)));
+    assert!(probe >= 1, "CountingAlloc positive control failed (got {probe})");
+
+    let surface = SurfaceToken::new(SurfaceId::new(1, 1), 1);
+    let owned_menu = box_desktop_menu_host_ops(Arc::new(ZeroAllocMenu));
+    let owned_vault = box_note_vault_host_ops(Arc::new(ZeroAllocVault));
+    let direct_menu = DirectDesktopMenuClient::from_owned_ops(&owned_menu, surface).unwrap();
+    let direct_vault = DirectNoteVaultClient::from_owned_ops(&owned_vault, surface).unwrap();
+
+    let transport = BatchDispatchTransport { menu: ZeroAllocMenu, vault: ZeroAllocVault };
+    let wire_menu = WireDesktopMenuClient::new(&transport);
+    let wire_vault = WireNoteVaultClient::new(&transport);
+
+    // 2. Void-only stack batch (<= 256 B: 16 ops = 16 + 16*7 = 128 B) across Direct & Wire = 0 allocs.
+    let (_, a_direct_stack) = count_allocs(|| {
+        direct_menu
+            .batch(|b| {
+                for i in 0..16u32 {
+                    b.set_item_checked(black_box(i), (i & 1) == 0);
+                }
+            })
+            .expect("direct void stack batch");
+    });
+    assert_eq!(a_direct_stack, 0, "Direct void stack batch <= 256B must do 0 allocs (got {a_direct_stack})");
+
+    let (_, a_wire_stack) = count_allocs(|| {
+        wire_menu
+            .batch(|b| {
+                for i in 0..16u32 {
+                    b.set_item_checked(black_box(i), (i & 1) == 0);
+                }
+            })
+            .expect("wire void stack batch");
+    });
+    assert_eq!(a_wire_stack, 0, "Wire void stack batch <= 256B must do 0 allocs (got {a_wire_stack})");
+
+    // 3. Void-only reusable batch (256 ops = 1808 B) after 1 warmup + reset_batch() = 0 allocs.
+    let mut reusable_menu = DesktopMenuBatch::with_capacity(2048);
+    for i in 0..256u32 {
+        reusable_menu.set_item_checked(i, (i & 1) == 0);
+    }
+    direct_menu.submit_batch(&reusable_menu).unwrap();
+    wire_menu.submit_batch(&reusable_menu).unwrap();
+
+    let (_, a_direct_reuse) = count_allocs(|| {
+        reusable_menu.reset_batch();
+        for i in 0..256u32 {
+            reusable_menu.set_item_checked(black_box(i), (i & 1) == 0);
+        }
+        direct_menu.submit_batch(&reusable_menu).expect("direct reusable 256");
+    });
+    assert_eq!(a_direct_reuse, 0, "Direct reusable 256-op batch must do 0 allocs (got {a_direct_reuse})");
+
+    let (_, a_wire_reuse) = count_allocs(|| {
+        reusable_menu.reset_batch();
+        for i in 0..256u32 {
+            reusable_menu.set_item_checked(black_box(i), (i & 1) == 0);
+        }
+        wire_menu.submit_batch(&reusable_menu).expect("wire reusable 256");
+    });
+    assert_eq!(a_wire_reuse, 0, "Wire reusable 256-op batch must do 0 allocs (got {a_wire_reuse})");
+
+    // 4. Value-returning batch_with / submit_batch_with (None + bool) across Direct & Wire = 0 allocs.
+    let ((g1, d1), a_direct_val) = count_allocs(|| {
+        direct_vault
+            .batch_with(
+                |b| {
+                    b.put_note(black_box("k"), black_box("v"));
+                    let t_get = b.get_note(black_box("k"));
+                    let t_del = b.delete_note(black_box("k"));
+                    (t_get, t_del)
+                },
+                |tbl, (tg, td)| Ok((tbl.read(tg)?, tbl.read(td)?)),
+            )
+            .expect("direct batch_with")
+    });
+    assert_eq!(g1, None);
+    assert!(!d1);
+    assert_eq!(a_direct_val, 0, "Direct batch_with (None + bool) must do 0 allocs (got {a_direct_val})");
+
+    let ((g2, d2), a_wire_val) = count_allocs(|| {
+        wire_vault
+            .batch_with(
+                |b| {
+                    b.put_note(black_box("k"), black_box("v"));
+                    let t_get = b.get_note(black_box("k"));
+                    let t_del = b.delete_note(black_box("k"));
+                    (t_get, t_del)
+                },
+                |tbl, (tg, td)| Ok((tbl.read(tg)?, tbl.read(td)?)),
+            )
+            .expect("wire batch_with")
+    });
+    assert_eq!(g2, None);
+    assert!(!d2);
+    assert_eq!(a_wire_val, 0, "Wire batch_with (None + bool) must do 0 allocs (got {a_wire_val})");
+
+    let mut reusable_vault = NoteVaultBatch::with_capacity(256);
+    let _ = reusable_vault.get_note("warm");
+    let (_, a_sub_with) = count_allocs(|| {
+        reusable_vault.reset_batch();
+        let tg = reusable_vault.get_note(black_box("k"));
+        let td = reusable_vault.delete_note(black_box("k"));
+        let (v, del) = direct_vault
+            .submit_batch_with(&reusable_vault, |tbl| Ok((tbl.read(tg)?, tbl.read(td)?)))
+            .expect("direct submit_batch_with");
+        assert!(v.is_none() && !del);
+        let (v2, del2) = wire_vault
+            .submit_batch_with(&reusable_vault, |tbl| Ok((tbl.read(tg)?, tbl.read(td)?)))
+            .expect("wire submit_batch_with");
+        assert!(v2.is_none() && !del2);
+    });
+    assert_eq!(a_sub_with, 0, "Reusable submit_batch_with (None + bool) must do 0 allocs (got {a_sub_with})");
+
+    // 5. Spill proof: 1-shot stack batch > 256 B (40 ops = 16 + 40*7 = 296 B) spills with EXACT 1 alloc.
+    let (_, a_direct_spill) = count_allocs(|| {
+        direct_menu
+            .batch(|b| {
+                for i in 0..40u32 {
+                    b.set_item_checked(black_box(i), (i & 1) == 0);
+                }
+            })
+            .expect("direct spill batch");
+    });
+    assert_eq!(
+        a_direct_spill, 1,
+        "Direct 1-shot stack batch > 256B must spill with exact 1 heap alloc (got {a_direct_spill})"
+    );
+
+    let (_, a_wire_spill) = count_allocs(|| {
+        wire_menu
+            .batch(|b| {
+                for i in 0..40u32 {
+                    b.set_item_checked(black_box(i), (i & 1) == 0);
+                }
+            })
+            .expect("wire spill batch");
+    });
+    assert_eq!(
+        a_wire_spill, 1,
+        "Wire 1-shot stack batch > 256B must spill with exact 1 heap alloc (got {a_wire_spill})"
+    );
+
+    println!("DIRECT_BATCH_ALLOC_GUARDS_OK");
+}
+"#;
+
+#[test]
+fn direct_batch_hot_paths_are_zero_alloc_with_exact_spill() {
+    let dir = temp_test_dir("batch");
+    let spec = parse_hybrid_rust_spec(BATCH_SERVICES_SPEC).expect("parse batch_services");
+    let out = generate_hybrid_target(&spec, HybridTarget::Rust).expect("generate Rust");
+    out.write_to_dir(&dir).expect("write Rust");
+
+    let rustc = Rustc::locate();
+    let gen_rs = dir.join(&out.files[0].relative_path);
+    let rlib = dir.join("libbatch_services.rlib");
+    rustc.build(
+        &dir,
+        &["--crate-type=lib", "--crate-name=batch_services", "-C", "opt-level=2"],
+        &[],
+        &gen_rs,
+        &rlib,
+    );
+
+    let main_rs = dir.join("alloc_guard_batch_main.rs");
+    std::fs::write(&main_rs, ALLOC_GUARD_BATCH_MAIN_RS).unwrap();
+    let exe = dir.join("direct_batch_alloc_guard_bin");
+    rustc.build(
+        &dir,
+        &["--crate-type=bin", "-C", "opt-level=2"],
+        &[("batch_services", rlib.as_path())],
+        &main_rs,
+        &exe,
+    );
+
+    let run = Command::new(&exe).output().expect("run direct batch alloc guard bin");
+    assert!(
+        run.status.success()
+            && String::from_utf8_lossy(&run.stdout).contains("DIRECT_BATCH_ALLOC_GUARDS_OK"),
+        "direct batch alloc guard failed:\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&run.stdout),
         String::from_utf8_lossy(&run.stderr)
     );

@@ -7,12 +7,14 @@ use crate::naming::{cpp_ident, to_camel_case, to_pascal_case};
 use crate::schema::hybrid::{
     HybridEventSpec, HybridFileSpec, HybridImpl, HybridMethodSpec, HybridModuleSpec, HybridType,
 };
+use crate::targets::batch_model::DirectBatchSpec;
 use crate::targets::direct_model::{
     DirectOkKind, DirectParamKind, DirectReturnSpec, classify_direct_param, mod_c_fn_name,
     mod_schema_hash_const, mod_service_id_const,
 };
 use crate::writer::CodeWriter;
 
+use super::direct_batch::{emit_cpp_batch_builder, emit_cpp_direct_client_submit_batch};
 use super::direct_cpp_host::emit_cpp_direct_host;
 use super::direct_codec::{emit_cpp_wire_read, emit_cpp_wire_write};
 use super::type_helpers::{cpp_method_signature, cpp_owned_type, cpp_param_type};
@@ -25,6 +27,9 @@ pub(super) fn emit_cpp_direct_module(
     let pascal = to_pascal_case(&m.name);
     for ev in &m.events {
         emit_cpp_module_event(out, &pascal, ev, spec);
+    }
+    if let Some(ref b) = DirectBatchSpec::from_module(m, spec) {
+        emit_cpp_batch_builder(out, b, spec);
     }
     match m.implementation {
         HybridImpl::Rust => emit_cpp_direct_rust_client(out, m, spec),
@@ -129,6 +134,9 @@ fn emit_cpp_direct_rust_client(
     }
     for method in &m.methods {
         emit_cpp_direct_client_method(out, m, method, spec);
+    }
+    if let Some(ref b) = DirectBatchSpec::from_module(m, spec) {
+        emit_cpp_direct_client_submit_batch(out, b);
     }
     if !m.stateless {
         writeln!(out, " private:");

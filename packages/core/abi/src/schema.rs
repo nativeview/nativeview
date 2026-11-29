@@ -27,7 +27,7 @@ use crate::id::{
 };
 use crate::sink::{
     DirectOpsHeader, NveDirectEventSink, NveDirectHostApi, NveDirectHostEnv, NveModStatus,
-    SurfaceToken, SINK_ABI_CALLBACKS, SINK_ABI_CONSTS,
+    SurfaceToken, BATCH_ABI_CONSTS, SINK_ABI_CALLBACKS, SINK_ABI_CONSTS,
 };
 use crate::table::{NveTableView, TABLE_ABI_ALIASES, TABLE_ABI_CONSTS};
 use crate::value::{
@@ -293,6 +293,7 @@ concat_abi_slices!(CORE_CONSTS: [AbiConstDescriptor] = [
     VALUE_ABI_CONSTS,
     HOST_ABI_CONSTS,
     SINK_ABI_CONSTS,
+    BATCH_ABI_CONSTS,
     TABLE_ABI_CONSTS,
     EVENT_ABI_CONSTS,
     EVENT_FLAG_ABI_CONSTS,

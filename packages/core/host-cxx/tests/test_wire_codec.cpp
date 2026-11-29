@@ -163,5 +163,63 @@ int main() {
     assert(cap.calls == 1 && cap.req_id == id && cap.status == NVE_MOD_OK);
   }
 
+  // WireWriter::patch_u32 + 16 MiB cap + WireReader depth guard (64)
+  WireWriter pw;
+  pw.put_u32(0u);
+  pw.put_u32(0x12345678u);
+  assert(pw.patch_u32(0u, 42u));
+  WireReader pr(pw.bytes());
+  assert(pr.read_u32() == 42u && pr.read_u32() == 0x12345678u && pr.require_end());
+
+  WireReader dr(pw.bytes());
+  for (uint32_t d = 0u; d < kWireDefaultMaxDepth; ++d) assert(dr.enter_depth());
+  assert(!dr.enter_depth() && dr.error() == WireError::DepthExceeded);
+
+  // Oversized > 16 MiB read_bytes rejected without OOB
+  WireWriter big_hdr;
+  big_hdr.put_u32(static_cast<uint32_t>(kWireDefaultMaxBytes + 1u));
+  WireReader br(big_hdr.bytes());
+  (void)br.read_bytes();
+  assert(!br.ok() && br.error() == WireError::LenOverflow);
+
+  // Batch header + BatchReplyWriter + BatchReplyTable + WrongBatch + adversarial trailer
+  WireWriter bh;
+  write_batch_header(bh, 2u, 0xCAFEBABE11223344ULL);
+  bh.put_u16(1u);
+  bh.put_u16(2u);
+  uint32_t parsed_ops = 0u;
+  WireReader br_hdr({});
+  assert(read_batch_header(bh.bytes(), 0xCAFEBABE11223344ULL, parsed_ops, br_hdr) == NVE_MOD_OK);
+  assert(parsed_ops == 2u && br_hdr.read_u16() == 1u && br_hdr.read_u16() == 2u && br_hdr.require_end());
+  assert(read_batch_header(bh.bytes(), 0xCAFEBABE11223345ULL, parsed_ops, br_hdr) == NVE_MOD_SCHEMA_MISMATCH);
+
+  BatchReplyWriter brw;
+  assert(brw.write_reply(1u, [](WireWriter& ww) { ww.put_u32(77u); }));
+  assert(brw.write_reply(2u, [](WireWriter& ww) { ww.put_str("ok"); }));
+  assert(brw.finish());
+  const uint32_t gen1 = next_batch_gen();
+  const uint32_t gen2 = next_batch_gen();
+  assert(gen1 != 0u && gen2 != 0u && gen1 != gen2);
+  auto dec_u32 = [](WireReader& rr) -> uint32_t { return rr.read_u32(); };
+  auto dec_str = [](WireReader& rr) -> std::string { return std::string(rr.read_str()); };
+  const auto tbl = BatchReplyTable::parse(brw.bytes(), gen1, 2u);
+  assert(tbl.read(BatchReplyToken<uint32_t>{0u, gen1, 1u, dec_u32}) == 77u);
+  assert(tbl.read(BatchReplyToken<std::string>{1u, gen1, 2u, dec_str}) == "ok");
+  bool caught_wrong = false;
+  try {
+    (void)tbl.read(BatchReplyToken<uint32_t>{0u, gen2, 1u, dec_u32});
+  } catch (const BatchError& e) {
+    caught_wrong = e.is_wrong_batch();
+  }
+  assert(caught_wrong);
+
+  bool caught_mismatch = false;
+  try {
+    (void)BatchReplyTable::parse(brw.bytes(), gen1, 1u);
+  } catch (const BatchError& e) {
+    caught_mismatch = (e.code() == NVE_MOD_CODEC);
+  }
+  assert(caught_mismatch);
+
   return 0;
 }

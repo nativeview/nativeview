@@ -9,10 +9,15 @@
 //! Generated code names every `nve_abi` item by its path and imports nothing, so no spec can make
 //! it emit an unused (or shadowed) import.
 
+mod direct_batch;
+mod direct_batch_exec;
+mod direct_batch_transport;
+mod direct_batch_wire_emitter;
 mod direct_common;
 mod direct_emitter;
 mod direct_host_box;
 mod direct_host_emitter;
+mod direct_host_ops;
 mod direct_wasm_emitter;
 mod direct_wire_bridge;
 mod type_map;

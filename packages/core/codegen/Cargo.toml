@@ -35,5 +35,9 @@ harness = false
 name = "direct_ffi_bench"
 harness = false
 
+[[bench]]
+name = "direct_batch_bench"
+harness = false
+
 [lints]
 workspace = true
