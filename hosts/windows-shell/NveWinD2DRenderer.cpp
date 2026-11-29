@@ -48,7 +48,10 @@ class Painter {
     if (f.visible && !r.empty() && (dirty_ == nullptr || dirty_->intersects(r.inflate(n.shadow_reach)))) {
       cache_.paint_shadows(rt_, dc_, n, r, radius, false);
       if ((n.visual.background >> 24u) != 0u) fill(r, radius, n.visual.background, 1.0f);
-      cache_.paint_shadows(rt_, dc_, n, r, radius, true);
+      // CSS: inset shadows are cast into the padding box (the border box minus the border).
+      const float bw = std::min(n.visual.border_width, 0.5f * std::min(r.width, r.height));
+      cache_.paint_shadows(rt_, dc_, n, Rect{r.x + bw, r.y + bw, r.width - 2.0f * bw, r.height - 2.0f * bw},
+                           std::max(0.0f, radius - bw), true);
       // Content draws in the content box (inside border and padding), clipped to the box.
       const Rect content{r.x + n.content.x, r.y + n.content.y, n.content.width, n.content.height};
       if (!n.image.empty() || (n.canvas && !n.draw_list.empty())) media(n, r, content, radius);

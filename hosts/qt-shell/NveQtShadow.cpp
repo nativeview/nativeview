@@ -9,37 +9,29 @@
 #include <array>
 #include <cmath>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace nve::qt {
 
 namespace {
 
-/// Bounds of a painted box shadow: an authored `blur(1e6)` or a huge offset stays finite and its
-/// mask small (Chromium caps too).
-constexpr qreal kMaxShadowBlur = 256.0;
-constexpr qreal kMaxShadowReach = 4096.0;  // spread / offset
 /// Device pixels of a shadow raster per axis: a larger area rasterizes at a lower resolution
 /// (blurred shadows are low-frequency; the image is scaled up when drawn).
 constexpr qreal kMaxShadowPixels = 4096.0;
 /// Device pixels of standard deviation a mask renders at, at most: a wider blur renders at a lower
 /// scale and is drawn scaled up (a Gaussian that wide has no detail a lower resolution loses).
 constexpr qreal kMaxMaskSigmaPixels = 8.0;
-/// Blurred masks kept per thread (shadows repeat across a UI: a card style is one mask).
+/// Blurred masks kept per thread (shadows repeat across a UI: a card style is one mask), bounded
+/// by count and by pixels (a mask is at most 4096 x 4096; the newest always stays).
 constexpr size_t kMaskCacheEntries = 64;
+constexpr qsizetype kMaskCachePixels = 16 * 1024 * 1024;  // 64 MiB
 
-/// One shadow's geometry, finite and bounded.
-struct ShadowShape {
-  qreal blur, spread, dx, dy;
-};
-
-ShadowShape shadow_shape(const host::BoxShadow& s) noexcept {
-  const auto reach = [](float v) {
-    return std::isfinite(v) ? std::clamp(static_cast<qreal>(v), -kMaxShadowReach, kMaxShadowReach) : 0.0;
-  };
-  const qreal blur = std::isfinite(s.blur_radius) ? std::clamp(static_cast<qreal>(s.blur_radius), 0.0, kMaxShadowBlur)
-                                                  : 0.0;
-  return {blur, reach(s.spread_radius), reach(s.offset_x), reach(s.offset_y)};
+/// `s`'s shape for `box` (rounded by `radius`) in `box`'s coordinates, with its corner radius.
+std::pair<QRectF, qreal> shadow_shape(const host::BoxShadow& s, const QRectF& box, qreal radius) noexcept {
+  const host::BoxShadowShape sh = host::box_shadow_shape(s, static_cast<float>(box.width()),
+                                                         static_cast<float>(box.height()), static_cast<float>(radius));
+  return {QRectF(box.x() + sh.x, box.y() + sh.y, sh.width, sh.height), sh.radius};
 }
 
 /// Device pixels per logical unit of `p` (its device pixel ratio and any scale it paints with,
@@ -154,8 +146,14 @@ QImage shadow_mask(const MaskKey& key, QSize pixels) {
     p.fillRect(mask.rect(), color);
   }
   ++t_masks_rendered;
-  if (t_masks.size() == kMaskCacheEntries) t_masks.pop_back();
   t_masks.insert(t_masks.begin(), MaskEntry{key, mask});
+  qsizetype kept = 0;
+  const auto over = std::ranges::find_if(t_masks, [&kept](const MaskEntry& e) {
+    kept += static_cast<qsizetype>(e.image.width()) * e.image.height();
+    return kept > kMaskCachePixels;
+  });
+  t_masks.erase(std::max(over, t_masks.begin() + 1), t_masks.end());
+  if (t_masks.size() > kMaskCacheEntries) t_masks.pop_back();
   return mask;
 }
 
@@ -210,12 +208,11 @@ QMarginsF outer_shadow_margins(std::span<const host::BoxShadow> shadows) noexcep
   QMarginsF m;
   for (const host::BoxShadow& s : shadows) {
     if (!paints_box_shadow(s, false)) continue;
-    const auto [blur, spread, ox, oy] = shadow_shape(s);
-    const qreal reach = blur * host::kBoxShadowExtentPerBlur + spread;
-    m.setLeft(std::max(m.left(), reach - ox));
-    m.setRight(std::max(m.right(), reach + ox));
-    m.setTop(std::max(m.top(), reach - oy));
-    m.setBottom(std::max(m.bottom(), reach + oy));
+    const qreal reach = s.blur_radius * host::kBoxShadowExtentPerBlur + s.spread_radius;
+    m.setLeft(std::max(m.left(), reach - s.offset_x));
+    m.setRight(std::max(m.right(), reach + s.offset_x));
+    m.setTop(std::max(m.top(), reach - s.offset_y));
+    m.setBottom(std::max(m.bottom(), reach + s.offset_y));
   }
   return QMarginsF(std::ceil(m.left()), std::ceil(m.top()), std::ceil(m.right()), std::ceil(m.bottom()));
 }
@@ -225,17 +222,17 @@ void paint_outer_shadows(QPainter& p, const QRectF& box, qreal radius, std::span
   for (auto it = shadows.rbegin(); it != shadows.rend(); ++it) {  // the first shadow paints on top
     const host::BoxShadow& s = *it;
     if (!paints_box_shadow(s, false)) continue;
-    const auto [blur, spread, dx, dy] = shadow_shape(s);
-    const QRectF shape = box.translated(dx, dy).adjusted(-spread, -spread, spread, spread);
+    const auto [shape, shape_radius] = shadow_shape(s, box, radius);
     if (shape.width() <= 0.0 || shape.height() <= 0.0) continue;
-    const qreal shape_radius = radius > 0.0 ? std::max(0.0, radius + spread) : 0.0;
-    const qreal reach = blur * host::kBoxShadowExtentPerBlur + 1.0;
-    QPainterPath outside;
+    const qreal reach = s.blur_radius * host::kBoxShadowExtentPerBlur + 1.0;
+    QPainterPath outside;  // everything around the box (the body is a hole: odd-even)
+    outside.setFillRule(Qt::OddEvenFill);
     outside.addRect(shape.adjusted(-reach, -reach, reach, reach).united(box));
+    outside.addPath(body);
     p.save();
     p.setRenderHint(QPainter::Antialiasing, true);
-    p.setClipPath(outside.subtracted(body), Qt::IntersectClip);
-    const qreal sigma = blur * host::kBoxShadowSigmaPerBlur;
+    p.setClipPath(outside, Qt::IntersectClip);
+    const qreal sigma = s.blur_radius * host::kBoxShadowSigmaPerBlur;
     if (sigma > 0.0) {
       (void)paint_blurred(p, shape, shape_radius, sigma, s.color, false);
     } else {
@@ -251,10 +248,8 @@ void paint_inset_shadows(QPainter& p, const QRectF& box, qreal radius, std::span
   for (auto it = shadows.rbegin(); it != shadows.rend(); ++it) {  // the first shadow paints on top
     const host::BoxShadow& s = *it;
     if (!paints_box_shadow(s, true)) continue;
-    const auto [blur, spread, dx, dy] = shadow_shape(s);
-    const QRectF hole = box.translated(dx, dy).adjusted(spread, spread, -spread, -spread);
-    const qreal hole_radius = radius > 0.0 ? std::max(0.0, radius - spread) : 0.0;
-    const qreal sigma = blur * host::kBoxShadowSigmaPerBlur;
+    const auto [hole, hole_radius] = shadow_shape(s, box, radius);
+    const qreal sigma = s.blur_radius * host::kBoxShadowSigmaPerBlur;
     p.save();
     p.setRenderHint(QPainter::Antialiasing, true);
     p.setClipPath(clip, Qt::IntersectClip);

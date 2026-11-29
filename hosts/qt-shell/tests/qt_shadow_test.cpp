@@ -7,7 +7,6 @@
 #include "qt_test_helpers.hpp"
 
 #include <QByteArray>
-#include <QElapsedTimer>
 #include <QSvgRenderer>
 
 #include <cmath>
@@ -157,6 +156,50 @@ void test_seamless_edges() {
   }
 }
 
+/// The blur is centered: an even box-blur window (blur 8 at 1x: sigma 4, window 8) must not shift
+/// the shadow, so both sides of a symmetric box match.
+void test_symmetric_blur() {
+  const h::BoxShadow s[] = {{0.0f, 0.0f, 8.0f, 0.0f, h::rgba(0, 0, 0), false}};
+  for (const qreal dpr : {1.0, 2.0}) {
+    QImage img = white(180, 140, dpr);
+    {
+      QPainter p(&img);
+      paint_outer_shadows(p, QRectF(40.0, 40.0, 100.0, 60.0), 0.0, s);
+    }
+    const qreal step = 1.0 / dpr;
+    for (int k = 0; k < 14; ++k) {
+      const qreal d = (k + 0.5) * step;  // device pixel centers at distance d outside each edge
+      NVE_CHECK(std::abs(level(img, 40.0 - d, 70.0) - level(img, 140.0 + d, 70.0)) <= 2.0);
+      NVE_CHECK(std::abs(level(img, 90.0, 40.0 - d) - level(img, 90.0, 100.0 + d)) <= 2.0);
+    }
+  }
+}
+
+/// Inset shadows meet their solid part (beyond the blurred hole's reach) without a seam at a
+/// fractional box and device pixel ratio: no one-pixel spike (second difference) along any line.
+void test_inset_seams() {
+  const h::BoxShadow s[] = {{10.0f, 6.0f, 16.0f, 20.0f, h::rgba(0, 0, 0, 200), true}};
+  constexpr qreal kDpr = 1.5;
+  QImage img = white(340, 150, kDpr);
+  {
+    QPainter p(&img);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    paint_inset_shadows(p, QRectF(20.3, 10.7, 300.4, 120.2), 6.0, s);
+  }
+  const auto spikes = [&img](QPoint from, QPoint step, int count) {
+    int out = 0;
+    for (int i = 1; i + 1 < count; ++i) {
+      const auto at = [&](int k) { return img.pixelColor(from + step * k).red(); };
+      out += std::abs(at(i - 1) - 2 * at(i) + at(i + 1)) > 4 ? 1 : 0;
+    }
+    return out;
+  };
+  const int x0 = static_cast<int>(22.0 * kDpr), x1 = static_cast<int>(318.0 * kDpr);
+  const int y0 = static_cast<int>(12.0 * kDpr), y1 = static_cast<int>(129.0 * kDpr);
+  for (const qreal y : {40.0, 70.0, 100.0}) NVE_CHECK(spikes(QPoint(x0, static_cast<int>(y * kDpr)), QPoint(1, 0), x1 - x0) == 0);
+  for (const qreal x : {60.0, 170.0, 280.0}) NVE_CHECK(spikes(QPoint(static_cast<int>(x * kDpr), y0), QPoint(0, 1), y1 - y0) == 0);
+}
+
 /// One mask per shadow style: other box sizes (stretched), positions, and repaints reuse it.
 void test_mask_cache_reuse() {
   const h::BoxShadow s[] = {{0.0f, 3.0f, 21.0f, 1.0f, h::rgba(10, 20, 30, 140), false},
@@ -172,15 +215,18 @@ void test_mask_cache_reuse() {
     paint_inset_shadows(p, box, 8.0, s);
   }
   NVE_CHECK(shadow_masks_rendered() == before + 2u);
-  // A huge blur on a huge box at 2x stays a small mask and paints promptly.
+  // The largest blur on a huge box at 2x: one mask, the right coverage.
   const h::BoxShadow huge[] = {{0.0f, 0.0f, 256.0f, 0.0f, h::rgba(0, 0, 0), false}};
   QImage hi = white(300, 300, 2.0);
   QPainter hp(&hi);
-  QElapsedTimer t;
-  t.start();
+  const size_t huge_before = shadow_masks_rendered();
   paint_outer_shadows(hp, QRectF(100.0, 100.0, 5000.0, 5000.0), 0.0, huge);
+  QImage scratch = white(300, 300, 2.0);
+  QPainter sp(&scratch);
+  paint_outer_shadows(sp, QRectF(100.0, 100.0, 9000.0, 7000.0), 0.0, huge);
+  NVE_CHECK(shadow_masks_rendered() == huge_before + 1u);
   // 5 logical units left of the edge, 100 below its top: ~0.48 x 0.78 coverage of sigma 128.
-  NVE_CHECK(t.elapsed() < 500 && std::abs(level(hi, 95.0, 200.0) - 255.0 * (1.0 - 0.48 * 0.78)) <= 12.0);
+  NVE_CHECK(std::abs(level(hi, 95.0, 200.0) - 255.0 * (1.0 - 0.48 * 0.78)) <= 12.0);
 }
 
 }  // namespace
@@ -189,5 +235,7 @@ void nve_test_qt_shadows() {
   test_gaussian_profile();
   test_nine_patch_matches_full_blur();
   test_seamless_edges();
+  test_symmetric_blur();
+  test_inset_seams();
   test_mask_cache_reuse();
 }

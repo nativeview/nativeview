@@ -21,10 +21,6 @@ float shadow_reach(std::span<const host::BoxShadow> shadows) noexcept {
   return reach;
 }
 
-namespace {
-
-}  // namespace
-
 TextPaint TextPaint::from(const host::TextStyle& s) {
   TextPaint p;
   p.color = s.color;

@@ -337,6 +337,24 @@ void test_read_node_seals_floats() {
   const auto shadows = decode_box_shadows(encode_box_shadows(bad));
   CHECK(shadows && shadows->size() == 1u);
   CHECK((*shadows)[0] == (BoxShadow{0.0f, 0.0f, 0.0f, -2.0f, 7u, false}));
+  const BoxShadow huge[] = {{1e9f, -1e9f, 1e6f, -1e30f, 7u, true}};
+  CHECK((*decode_box_shadows(encode_box_shadows(huge)))[0] ==
+        (BoxShadow{kMaxBoxShadowReach, -kMaxBoxShadowReach, kMaxBoxShadowBlur, -kMaxBoxShadowReach, 7u, true}));
+
+  // Shadow shapes (CSS Backgrounds 3 § 7.2): offset + spread; corner radii grow with the spread,
+  // scaled by 1 + (r / spread - 1)^3 below it (sharp stays sharp); inset shrinks the hole.
+  const auto shape = [](float x, float y, float blur, float spread, bool inset, float w, float h, float r) {
+    return box_shadow_shape(BoxShadow{x, y, blur, spread, 0xFF000000u, inset}, w, h, r);
+  };
+  const BoxShadowShape grown = shape(2.0f, 3.0f, 0.0f, 4.0f, false, 40.0f, 20.0f, 10.0f);
+  CHECK(grown.x == -2.0f && grown.y == -1.0f && grown.width == 48.0f && grown.height == 28.0f && grown.radius == 14.0f);
+  CHECK(shape(0.0f, 0.0f, 0.0f, 8.0f, false, 40.0f, 40.0f, 0.0f).radius == 0.0f);  // sharp stays sharp
+  CHECK(std::fabs(shape(0.0f, 0.0f, 0.0f, 8.0f, false, 40.0f, 40.0f, 4.0f).radius - 11.0f) < 1e-5f);  // 4 + 8 * 0.875
+  CHECK(shape(0.0f, 0.0f, 0.0f, -3.0f, false, 40.0f, 40.0f, 2.0f).radius == 0.0f);  // shrunk, floored
+  const BoxShadowShape hole = shape(1.0f, 0.0f, 0.0f, 5.0f, true, 40.0f, 30.0f, 8.0f);
+  CHECK(hole.x == 6.0f && hole.y == 5.0f && hole.width == 30.0f && hole.height == 20.0f && hole.radius == 3.0f);
+  CHECK(shape(0.0f, 0.0f, 0.0f, 20.0f, true, 40.0f, 30.0f, 0.0f).empty());  // spread swallowed the hole
+  CHECK(shape(0.0f, 0.0f, 0.0f, 0.0f, false, 40.0f, 30.0f, 99.0f).radius == 15.0f);  // clamped to the box
 }
 
 /// A text node with inline text children (Dioxus `text { "Count: " {b} }`) compiles into one

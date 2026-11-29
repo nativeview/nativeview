@@ -140,10 +140,10 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 
 - **No public Qt blur that works under a plain `QGuiApplication`**
   - **Observed**: `QGraphicsBlurEffect` / `QGraphicsDropShadowEffect` need a `QGraphicsScene`, which segfaults without a `QApplication`, and the Qt Quick host runs embedded in `QGuiApplication` apps. `qt_blurImage` is exported from `QtGui` but no public or private header declares it. `MultiEffect` / `RectangularShadow` (`QtQuick.Effects`) are `QQuickItem`s and cannot interleave with one item's `QSGNode` tree. Measured: `QGraphicsBlurEffect` (`QualityHint`) is about Gaussian with `radius ≈ 2.1 sigma` (1.62 without the hint), and a 400×300 blur costs about 40 ms.
-  - **Mitigation**: Box shadows blur through Qt SVG's `feGaussianBlur` (Qt ≥ 6.7, `QtGui` only, the SVG 1.1 three-box Gaussian in device pixels, `stdDeviation = blur / 2` exactly). Only a small rounded-rect mask is blurred, cached per style and stretched as a nine-patch (`hosts/qt-shell/NveQtShadow.cpp`).
-- **Qt SVG `feGaussianBlur` ignores `edgeMode`, and the edge of the filter region reads as transparent**
-  - **Observed**: Coverage falls off toward the edges of the filter region, and the summed-area window may drop the first row and column (`qsvgfilter.cpp`, Qt 6.12).
-  - **Mitigation**: Masks keep a 3-sigma transparent margin inside the filter region, so no content reaches its edges.
+  - **Mitigation**: Box shadows blur through Qt SVG's `feGaussianBlur` (Qt ≥ 6.8, `QtGui` only, the SVG 1.1 three-box Gaussian in device pixels, `stdDeviation = blur / 2` exactly). Only a small rounded-rect mask is blurred, cached per style and stretched as a nine-patch (`hosts/qt-shell/NveQtShadow.cpp`).
+- **Qt SVG 6.7.0 `feGaussianBlur` is off-center, and every version ignores `edgeMode`**
+  - **Observed**: In 6.7.0, each of the three box passes uses the same window, `[i - d/2, i + d/2 - 1]`. For an even `d` this shifts the blur by 1.5 device pixels, and the per-pixel loop costs O(d). 6.8.0 adds a summed-area table and the spec's alternating left-biased, right-biased and centered `d + 1` windows. In every version, `edgeMode` is unused and coverage falls off toward the edges of the filter region (`qsvgfilter.cpp`).
+  - **Mitigation**: `hosts/qt-shell` requires Qt 6.8; `test_symmetric_blur` pins a centered even window at blur 8. Masks keep a 3-sigma transparent margin inside the filter region.
 
 ### Windows 11 (`afd.sys`) + MSVC `19.51` + Cargo `1.100.0`
 
@@ -160,7 +160,7 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
   - **Observed**: Running two independent Ninja MSVC builds concurrently in the same session can fail with `C1090` (`0x0000071A` / `0x000006BA`) when one build exits while another writes PDBs.
   - **Mitigation**: Serialize MSVC Ninja builds or use `/Z7` / `Release` without shared PDBs.
 - **Direct2D effects need an `ID2D1DeviceContext`: legacy render targets reach it only through `QueryInterface`**
-  - **Observed**: `ID2D1HwndRenderTarget`, `ID2D1DCRenderTarget` and WIC targets have no `CreateEffect` / `DrawImage`. On Windows 8+ they implement `ID2D1DeviceContext` through `QueryInterface`. One report on a compatibility layer (not Windows itself) has the call fail with `E_NOINTERFACE` (`Univers4craft/winlux#1085`). Effect color properties take straight-alpha `D2D1_VECTOR_4F`. `Composite` input 0 is the destination. The Gaussian standard deviation ends at 250 DIPs.
+  - **Observed**: `ID2D1HwndRenderTarget`, `ID2D1DCRenderTarget` and WIC targets have no `CreateEffect` / `DrawImage`. On Windows 8+ they implement `ID2D1DeviceContext` through `QueryInterface`. One report on a compatibility layer (not Windows itself) has the call fail with `E_NOINTERFACE` (`Univers4craft/winlux#1085`). The `Shadow` effect's color is straight alpha, but `Flood` passes its color on unchanged, so it must already be premultiplied before it reaches `Composite`. `Composite` input 0 is the destination. The Gaussian standard deviation ends at 250 DIPs; `decode_box_shadows` seals blur at 256, which is sigma 128.
   - **Mitigation**: `paint_visual_tree_d2d` queries for `ID2D1DeviceContext` once per frame and paints no shadows without it. `test_shadow_effect_pixels` fails if the query fails. Shadow shapes are recorded into command lists by a second context on the same `ID2D1Device` (no `SetTarget` while layers are pushed). Not yet verified live (`samuel-pc` offline).
 - **Windows `core.autocrlf = true` vs LF-only generated ABI drift checks**
   - **Observed**: Checking out generated `.h`/`.dart`/`.java`/`.ts` ABI bindings with CRLF on Windows trips byte-for-byte drift checks against LF generator output.

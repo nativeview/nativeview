@@ -71,8 +71,9 @@ class D2DPaintCache {
   /// Cached solid color brush owned by `rt` for `rgba` scaled by `alpha` (reused across repaints;
   /// evicted cleanly on target change or `release()`).
   ID2D1SolidColorBrush* solid_brush(ID2D1RenderTarget* rt, uint32_t rgba, float alpha = 1.0f);
-  /// Paints node `n`'s outer (or `inset`) box shadows around (into) its box `r` rounded by
-  /// `radius` on `dc`, `rt`'s device context, through Direct2D effects (`NveWinD2DShadow.cpp`).
+  /// Paints node `n`'s outer box shadows around its border box `r` (or its `inset` ones into its
+  /// padding box `r`) rounded by `radius` on `dc`, `rt`'s device context, through Direct2D effects
+  /// (`NveWinD2DShadow.cpp`).
   void paint_shadows(ID2D1RenderTarget* rt, ID2D1DeviceContext* dc, const WinNodeVisual& n, const Rect& r, float radius,
                      bool inset);
   /// Drops layouts and shadows of nodes `tree` no longer has.
@@ -93,14 +94,18 @@ class D2DPaintCache {
     float width = 0.0f;
     float height = 0.0f;
   };
-  /// Effect graphs of one node's shadows for its box size, radius and shadows (box origin at 0, 0).
-  struct NodeShadows {
+  /// Effect graphs of one node's outer or inset shadows for the box size, radius and shadows they
+  /// were built for (box origin at 0, 0).
+  struct ShadowGraphs {
     float width = -1.0f;
     float height = -1.0f;
     float radius = 0.0f;
     std::vector<host::BoxShadow> shadows;
-    std::vector<Microsoft::WRL::ComPtr<ID2D1Effect>> outer;  // in `shadows` order (painted reversed)
-    std::vector<Microsoft::WRL::ComPtr<ID2D1Effect>> inset;
+    std::vector<Microsoft::WRL::ComPtr<ID2D1Effect>> effects;  // in `shadows` order (painted reversed)
+  };
+  struct NodeShadows {
+    ShadowGraphs outer;  // around the border box
+    ShadowGraphs inset;  // into the padding box
   };
   void bind_target(ID2D1RenderTarget* rt) noexcept;
   ID2D1Bitmap* decode(ID2D1RenderTarget* rt, const WinImageSource& src);

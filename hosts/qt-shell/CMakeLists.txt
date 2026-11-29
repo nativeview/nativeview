@@ -21,8 +21,9 @@ foreach(_nve_qt_hint IN ITEMS
     list(APPEND QT_ADDITIONAL_PACKAGES_PREFIX_PATH "${_nve_qt_hint}")
   endif()
 endforeach()
-# 6.7: Qt SVG filter effects (`feGaussianBlur` blurs box shadows, `NveQtShadow.cpp`).
-find_package(Qt6 6.7 REQUIRED COMPONENTS Widgets Svg OPTIONAL_COMPONENTS Quick Qml)
+# 6.8: Qt SVG `feGaussianBlur` with the SVG spec's alternating box windows (6.7.0 shifts even
+# windows by 1.5 px) blurs box shadows (`NveQtShadow.cpp`).
+find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Svg OPTIONAL_COMPONENTS Quick Qml)
 
 # `nve::host_cxx` + `nve::runtime` (libnve_runtime) + `nve::canvas_cxx` + app-module fixtures.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveHostStack.cmake")

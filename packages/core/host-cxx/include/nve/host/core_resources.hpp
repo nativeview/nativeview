@@ -151,6 +151,33 @@ inline constexpr float kBoxShadowSigmaPerBlur = 0.5f;
 /// How far a blur spreads a shadow's edge outwards: 3 sigma (the coverage left beyond is
 /// below 0.14 %), the bound every host paints and damages.
 inline constexpr float kBoxShadowExtentPerBlur = 3.0f * kBoxShadowSigmaPerBlur;
+/// Bounds `decode_box_shadows` seals: an authored `blur(1e6)` or a huge offset / spread stays a
+/// small finite raster and effect (Chromium caps too; sigma 128 is within Direct2D's 250).
+inline constexpr float kMaxBoxShadowBlur = 256.0f;
+inline constexpr float kMaxBoxShadowReach = 4096.0f;  // |offset|, |spread|
+
+/// The shape a shadow casts, relative to its box's origin: the box (for `inset`: the padding box,
+/// the hole) moved by the offset and grown by the spread (shrunk, for `inset`). Corner radii follow
+/// CSS Backgrounds 3 (§ 7.2): grown by the spread, floored at 0, and when the radius is below the
+/// growth the growth first scales by `1 + (r / growth - 1)^3`, so sharp corners stay sharp.
+struct BoxShadowShape {
+  float x = 0.0f, y = 0.0f, width = 0.0f, height = 0.0f, radius = 0.0f;
+  [[nodiscard]] bool empty() const noexcept { return !(width > 0.0f) || !(height > 0.0f); }
+};
+
+/// `s`'s shape for a `width` x `height` box rounded by `radius` (clamped to half its shorter side).
+[[nodiscard]] inline BoxShadowShape box_shadow_shape(const BoxShadow& s, float width, float height,
+                                                     float radius) noexcept {
+  const float r = std::clamp(radius, 0.0f, 0.5f * std::max(0.0f, std::min(width, height)));
+  const float grow = s.inset ? -s.spread_radius : s.spread_radius;
+  float corner_grow = grow;
+  if (grow > 0.0f && r < grow) {
+    const float t = r / grow - 1.0f;
+    corner_grow *= 1.0f + t * t * t;
+  }
+  return {s.offset_x - grow, s.offset_y - grow, width + 2.0f * grow, height + 2.0f * grow,
+          std::max(0.0f, r + corner_grow)};
+}
 
 [[nodiscard]] inline std::optional<std::vector<BoxShadow>> decode_box_shadows(std::span<const uint8_t> bytes) {
   if ((bytes.size() & 3u) != 0u) return std::nullopt;
@@ -165,10 +192,12 @@ inline constexpr float kBoxShadowExtentPerBlur = 3.0f * kBoxShadowSigmaPerBlur;
     const auto inset = r.u32();
     if (!x || !y || !blur || !spread || !color || !inset || *inset > 1u) return std::nullopt;
     // Sealed like `read_node` floats: NaN / Inf never reach a painter (an infinite D2D geometry
-    // fails the whole frame); blur is a non-negative extent, spread may be negative.
-    const auto finite = [](float v) { return std::isfinite(v) ? v : 0.0f; };
-    out.push_back(BoxShadow{finite(*x), finite(*y), std::max(finite(*blur), 0.0f), finite(*spread), *color,
-                            *inset == 1u});
+    // fails the whole frame); blur is a bounded non-negative extent, offset / spread bounded.
+    const auto reach = [](float v) {
+      return std::isfinite(v) ? std::clamp(v, -kMaxBoxShadowReach, kMaxBoxShadowReach) : 0.0f;
+    };
+    const float b = std::isfinite(*blur) ? std::clamp(*blur, 0.0f, kMaxBoxShadowBlur) : 0.0f;
+    out.push_back(BoxShadow{reach(*x), reach(*y), b, reach(*spread), *color, *inset == 1u});
   }
   if (!r.done()) return std::nullopt;
   return out;

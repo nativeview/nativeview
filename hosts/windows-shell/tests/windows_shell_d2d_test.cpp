@@ -303,16 +303,24 @@ void test_shadow_effect_pixels() {
   const h::BoxShadow outer{0.0f, 0.0f, 20.0f, 0.0f, h::rgba(0, 0, 0), false};
   w.define_resource(50u, h::kBoxShadowsKind, h::encode_box_shadows(std::span(&outer, 1u)));
   w.set(2u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BOX_SHADOWS, 50u);
-  place(w, 3u, 110.0f, 30.0f, 60.0f, 60.0f);  // inset blur 20
+  place(w, 3u, 130.0f, 30.0f, 60.0f, 60.0f);  // inset blur 20 (beyond the outer shadow's 3 sigma)
   const h::BoxShadow inset{0.0f, 0.0f, 20.0f, 0.0f, h::rgba(0, 0, 0), true};
   w.define_resource(51u, h::kBoxShadowsKind, h::encode_box_shadows(std::span(&inset, 1u)));
   w.set(3u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BOX_SHADOWS, 51u);
-  const uint32_t kids[] = {2u, 3u};
+  // A translucent colored hard inset shadow inside a 4pt border: 50% red over white in the
+  // padding box only (Flood's color must arrive premultiplied).
+  place(w, 4u, 10.0f, 90.0f, 40.0f, 24.0f);
+  w.set_f32(4u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BORDER_WIDTH, 4.0f);
+  w.set(4u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BORDER_COLOR, h::rgba(0, 0, 255));
+  const h::BoxShadow tint{0.0f, 0.0f, 0.0f, 100.0f, h::rgba(255, 0, 0, 128), true};
+  w.define_resource(52u, h::kBoxShadowsKind, h::encode_box_shadows(std::span(&tint, 1u)));
+  w.set(4u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BOX_SHADOWS, 52u);
+  const uint32_t kids[] = {2u, 3u, 4u};
   w.set_children(1u, kids);
-  const auto host_owner = make_host(WinHostConfig{.width = 200.0f, .height = 120.0f});
+  const auto host_owner = make_host(WinHostConfig{.width = 220.0f, .height = 120.0f});
   NveWinHost& host = *host_owner;
   NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
-  Offscreen s(200u, 120u);
+  Offscreen s(220u, 120u);
   NVE_CHECK(SUCCEEDED(paint_visual_tree_d2d(s.rt, s.factory, host.visual_tree(), host.text_measurer(), s.cache)));
   constexpr double kSigma = 10.0;
   const auto cover = [](double p, double lo, double hi) {  // a blurred [lo, hi] span at pixel center p
@@ -328,13 +336,21 @@ void test_shadow_effect_pixels() {
   }
   expect(60u, 22u, cover(60.5, 30.0, 90.0) * cover(22.5, 30.0, 70.0));  // above the box
   NVE_CHECK(s.pixel(31, 31) == 0xFFFFFFFFu && s.pixel(60, 50) == 0xFFFFFFFFu);  // never under the box
-  for (const UINT x : {110u, 115u, 120u, 130u, 140u}) {
-    expect(x, 60u, 1.0 - cover(x + 0.5, 110.0, 170.0) * cover(60.5, 30.0, 90.0));
+  for (const UINT x : {130u, 135u, 140u, 150u, 160u}) {
+    expect(x, 60u, 1.0 - cover(x + 0.5, 130.0, 190.0) * cover(60.5, 30.0, 90.0));
   }
-  NVE_CHECK(s.pixel(108, 60) == 0xFFFFFFFFu && s.pixel(140, 92) == 0xFFFFFFFFu);  // never outside the box
-  const uint32_t edge = s.pixel(29, 50), ring = s.pixel(112, 60);
+  NVE_CHECK(s.pixel(127, 60) == 0xFFFFFFFFu && s.pixel(160, 92) == 0xFFFFFFFFu);  // never outside the box
+  const auto close_to = [](uint32_t px, uint32_t want) {  // per channel, +-3
+    for (uint32_t shift = 0u; shift < 32u; shift += 8u) {
+      if (std::abs(static_cast<int>((px >> shift) & 0xFFu) - static_cast<int>((want >> shift) & 0xFFu)) > 3) return false;
+    }
+    return true;
+  };
+  NVE_CHECK(close_to(s.pixel(30, 102), 0xFFFF7F7Fu));  // 50% red over white, inside the padding box
+  NVE_CHECK(s.pixel(11, 102) == 0xFF0000FFu);       // the border is not shadowed
+  const uint32_t edge = s.pixel(29, 50), ring = s.pixel(132, 60);
   NVE_CHECK(SUCCEEDED(paint_visual_tree_d2d(s.rt, s.factory, host.visual_tree(), host.text_measurer(), s.cache)));
-  NVE_CHECK(s.pixel(29, 50) == edge && s.pixel(112, 60) == ring);  // cached graphs repaint identically
+  NVE_CHECK(s.pixel(29, 50) == edge && s.pixel(132, 60) == ring);  // cached graphs repaint identically
 }
 
 void test_paint_cache_images() {
