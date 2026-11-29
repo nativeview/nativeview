@@ -476,7 +476,7 @@ impl WebBackend {
                 crate::input_attrs::write_dom_control_value(el, val);
             }
             if let Some(inp) = el.dyn_ref::<web_sys::HtmlInputElement>() {
-                if ti.secure() {
+                if nve_tables::tables::is_password_input(ti) {
                     inp.set_type("password");
                 } else if ti.input_kind() == nve_tables::tables::InputKind::Text {
                     let _ = el.remove_attribute("type");

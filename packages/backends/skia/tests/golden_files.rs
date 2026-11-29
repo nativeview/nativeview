@@ -151,20 +151,27 @@ fn golden_file_workflow_missing_bless_match_rewrite_and_mismatch() {
     );
     let blessed_bytes = std::fs::read(&reference).expect("reference written");
 
-    // Bless of an unchanged render compares first and leaves the file untouched.
-    let mtime = std::fs::metadata(&reference)
-        .and_then(|m| m.modified())
-        .expect("mtime");
+    // Bless of a render that differs but stays within tolerance (one channel off by 1) compares
+    // first and keeps the reference bytes: a re-bless never churns the checked-in PNG.
+    let near_blue = render_card(Rgba::rgb(38, 99, 235));
+    assert_ne!(near_blue.pixels(), blue.pixels(), "fixture must differ from the reference");
     assert!(matches!(
-        check(&blue, GoldenFileMode::Bless),
-        Ok(GoldenFileOutcome::Matched(report)) if report.mismatched_pixels == 0
+        check(&near_blue, GoldenFileMode::Bless),
+        Ok(GoldenFileOutcome::Matched(report)) if report.passed
     ));
-    assert_eq!(
-        std::fs::metadata(&reference)
-            .and_then(|m| m.modified())
-            .expect("mtime"),
-        mtime
+    assert_eq!(std::fs::read(&reference).expect("reference"), blessed_bytes);
+
+    // A corrupt reference fails comparison but is repaired (not an error) when blessing.
+    std::fs::write(&reference, b"\x89PNG truncated").expect("corrupt reference");
+    assert!(
+        check(&blue, GoldenFileMode::Compare).is_err(),
+        "a corrupt reference must not compare"
     );
+    assert_eq!(
+        check(&blue, GoldenFileMode::Bless),
+        Ok(GoldenFileOutcome::Blessed)
+    );
+    assert_eq!(std::fs::read(&reference).expect("reference"), blessed_bytes);
 
     match check(&red, GoldenFileMode::Compare) {
         Ok(GoldenFileOutcome::Mismatched { report, artifacts }) => {

@@ -73,17 +73,20 @@ pub fn check_golden_file(
     let io_err = |what: &str, e: std::io::Error| {
         GoldenDiffError::Io(format!("{what} {}: {e}", reference.display()))
     };
-    let expected = match fs::read(reference) {
-        Ok(bytes) => Some(decode_png_to_pixel_buffer(&bytes)?),
+    let reference_bytes = match fs::read(reference) {
+        Ok(bytes) => Some(bytes),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(io_err("read", e)),
     };
     if mode == GoldenFileMode::Bless {
         // Only rewrite on a real difference, so an unchanged render never churns the PNG bytes.
-        if let Some(expected) = &expected
+        // An undecodable (corrupt / truncated) reference is a difference: blessing repairs it.
+        if let Some(expected) = reference_bytes
+            .as_deref()
+            .and_then(|bytes| decode_png_to_pixel_buffer(bytes).ok())
             && (expected.width(), expected.height()) == (actual.width(), actual.height())
         {
-            let report = diff_pixel_buffers(expected, actual, config, None)?;
+            let report = diff_pixel_buffers(&expected, actual, config, None)?;
             if report.passed {
                 return Ok(GoldenFileOutcome::Matched(report));
             }
@@ -95,9 +98,10 @@ pub fn check_golden_file(
             .map_err(|e| io_err("write", e))?;
         return Ok(GoldenFileOutcome::Blessed);
     }
-    let Some(expected) = expected else {
+    let Some(reference_bytes) = reference_bytes else {
         return Err(GoldenDiffError::MissingReference(reference.to_path_buf()));
     };
+    let expected = decode_png_to_pixel_buffer(&reference_bytes)?;
     let case = reference
         .file_stem()
         .and_then(|s| s.to_str())

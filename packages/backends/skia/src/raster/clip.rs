@@ -343,3 +343,71 @@ impl ClipStack {
         (l, r)
     }
 }
+
+#[cfg(test)]
+mod border_ring_tests {
+    use super::*;
+
+    fn ring(x: f32, y: f32, w: f32, h: f32, radius: f32, width: f32) -> BorderRing {
+        BorderRing::new(LayoutRect { x, y, width: w, height: h }, radius, width)
+    }
+
+    /// Coverage of pixel `(px, py)` sampled at its center.
+    fn px(r: &BorderRing, px: u32, py: u32) -> f32 {
+        r.coverage(px as f32 + 0.5, py as f32 + 0.5)
+    }
+
+    #[test]
+    fn square_6px_border_keeps_square_corners_and_an_empty_padding_box() {
+        let r = ring(0.0, 0.0, 40.0, 40.0, 0.0, 6.0);
+        assert_eq!(px(&r, 0, 0), 1.0, "outer corner pixel is fully covered");
+        assert_eq!(px(&r, 5, 5), 1.0, "inner corner pixel stays square (miter), fully covered");
+        assert_eq!(px(&r, 5, 20), 1.0, "last border column");
+        assert_eq!(px(&r, 6, 6), 0.0, "first padding-box pixel");
+        assert_eq!(px(&r, 6, 20), 0.0);
+        assert_eq!(px(&r, 20, 20), 0.0, "padding box center");
+        assert_eq!(px(&r, 39, 39), 1.0, "opposite corner");
+        assert_eq!(r.coverage(40.5, 20.0), 0.0, "outside the border box");
+    }
+
+    #[test]
+    fn rounded_border_has_an_inner_arc_of_radius_minus_width() {
+        // 40x40, radius 16, width 4: inner radius 12; both arcs centered at (16, 16).
+        let r = ring(0.0, 0.0, 40.0, 40.0, 16.0, 4.0);
+        // (5.5, 5.5) is 14.8px from the arc center: outside the inner arc (12), inside the outer
+        // (16). A square inner corner would put it in the padding box.
+        assert_eq!(px(&r, 5, 5), 1.0, "inside the ring between the two arcs");
+        // (8.5, 8.5) is 10.6px from the arc center: inside the padding box's rounded corner.
+        assert_eq!(px(&r, 8, 8), 0.0, "inner-arc pixel inside the padding box");
+        assert_eq!(px(&r, 0, 0), 0.0, "outside the outer arc");
+        assert_eq!(px(&r, 1, 20), 1.0, "straight edge inside the 4px border");
+        assert_eq!(px(&r, 4, 20), 0.0, "straight edge just inside the padding box");
+    }
+
+    #[test]
+    fn sub_pixel_width_covers_its_fraction_of_the_edge_pixel() {
+        let r = ring(0.0, 0.0, 20.0, 20.0, 0.0, 0.5);
+        assert!((px(&r, 0, 10) - 0.5).abs() < 1e-6, "{}", px(&r, 0, 10));
+        assert!((px(&r, 19, 10) - 0.5).abs() < 1e-6, "{}", px(&r, 19, 10));
+        assert_eq!(px(&r, 1, 10), 0.0);
+        // Row coverage sums to both edges' width.
+        let row: f32 = (0..20).map(|x| px(&r, x, 10)).sum();
+        assert!((row - 1.0).abs() < 1e-5, "{row}");
+    }
+
+    #[test]
+    fn width_of_at_least_half_the_box_fills_the_whole_border_box() {
+        for width in [5.0, 8.0, 1e6] {
+            let square = ring(0.0, 0.0, 10.0, 10.0, 0.0, width);
+            for (x, y) in [(0, 0), (5, 5), (9, 9), (0, 9), (4, 6)] {
+                assert_eq!(px(&square, x, y), 1.0, "width {width} at ({x}, {y})");
+            }
+            let circle = ring(0.0, 0.0, 10.0, 10.0, 5.0, width);
+            assert_eq!(px(&circle, 5, 5), 1.0, "width {width}: filled center");
+            assert_eq!(px(&circle, 0, 0), 0.0, "width {width}: outside the circle");
+        }
+        // Non-square box: width over half the short side fills it too.
+        let bar = ring(0.0, 0.0, 30.0, 6.0, 0.0, 4.0);
+        assert!((0..30).all(|x| (0..6).all(|y| px(&bar, x, y) == 1.0)));
+    }
+}

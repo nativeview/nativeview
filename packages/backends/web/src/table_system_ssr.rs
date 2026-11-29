@@ -123,7 +123,7 @@ pub(crate) fn write_core_ssr_attrs(store: &NodeStore, id: NodeId, tag: &str, out
     }
     if let Some(ti) = store.try_row::<TextInput>(id) {
         if !ti.multiline() {
-            if ti.secure() {
+            if nve_tables::tables::is_password_input(ti) {
                 write_attr("type", "password", out);
             } else {
                 let html_type = ti.input_kind().keyword();

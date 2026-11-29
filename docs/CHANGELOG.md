@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Semantic Slice Final Review: Golden Bless Repair, BorderRing Raster Tests
+
+- **Golden bless (`golden/reference.rs`)**: the reference is decoded only to compare; in bless mode an undecodable (corrupt / truncated) reference counts as a difference and is rewritten instead of failing at decode. The bless-unchanged test blesses a different-but-within-tolerance render (`rgb(38,99,235)` over the blue reference) and asserts the PNG bytes are unchanged (no mtime dependence), plus a corrupt-reference compare-fails / bless-repairs case.
+- **`BorderRing` raster unit tests (`raster/clip.rs`)**: 6px square corners, rounded inner arc (`radius − width`), sub-pixel width coverage, and widths ≥ half the box (square, circle, non-square bar).
+- **Web**: SSR and DOM `<input type>` use `is_password_input(ti)` (secure flag *or* `InputKind::Password`), one source with accessibility.
+- **`scripts/check-suites.sh`** (651 → 523 lines): the live `wasmtime serve` E2E moves into `scripts/wasip2_serve_e2e.py`.
+
+---
+
 ## Slice 1C Final Review: Border-Width Guard Sees Through Bindings
 
 - **Guard (`state_border_guard.rs`)**: a border width is resolved through same-function `let` bindings (also tuple destructuring and shorthand fields), `if`/`else if` chains, `match` arms (scrutinee + guards) and blocks; differing leaves, literal or not, are flagged unless every condition identifier is theme-level (`hc`, `theme.is_high_contrast()`), configuration (`variant`) or focus-related. `focused || selected` and `hc || selected` no longer pass on a single matching token.
