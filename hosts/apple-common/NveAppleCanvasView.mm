@@ -1,4 +1,5 @@
 #import "NveAppleCanvasView.h"
+#import "NveAppleNodePress.h"
 
 #include <algorithm>
 #include <cmath>
@@ -254,7 +255,7 @@ DrawListDecodeResult render_draw_list_to_cgcontext(
 }
 
 - (NSView *)hitTest:(NSPoint)point {
-  return self.gestureRecognizers.count > 0 ? [super hitTest:point] : nil;
+  return nve::apple::takes_node_presses(self) ? [super hitTest:point] : nil;
 }
 
 - (void)drawRect:(NSRect)dirtyRect {

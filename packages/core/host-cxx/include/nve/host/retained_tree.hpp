@@ -1,6 +1,8 @@
 // NVE host runtime: O(changed) retained native-view reconciler over `NveSceneView`.
 //
-// Mirrors the published scene into one native view per live node through an `Adapter`:
+// Mirrors the published scene into one native view per live box-generating node through an
+// `Adapter` (a `display: contents` node gets none: its children join its nearest box-generating
+// ancestor in document order, positioned relative to it, see `NodeGeometry::parent`):
 //
 //   using Handle = ...;                                        // default-constructible, movable
 //   uint32_t tag(const NodeData&);                             // view type; a change recreates it
@@ -10,7 +12,8 @@
 //   void update_root(const NodeData&);                         // root node (the host's own view)
 //   void destroy(uint32_t id, Handle&);
 //   void set_children(const NodeGeometry& parent, Handle* parent_view /* null for root */,
-//                     std::span<Handle* const> kids);           // in scene child order
+//                     std::span<Handle* const> kids);           // in scene child order, with
+//                                                              // contents children flattened
 //   uint32_t module_resource(const NodeData&);                 // optional: resource id a module
 //                                                              // table attaches (canvas draw list)
 //   void begin_sync(const SceneReader&, bool incremental);     // optional: before the first
@@ -160,7 +163,7 @@ class RetainedTree {
         const bool visible =
             scene.is_live(i) && !scene.is_inline(i) && (!has_overlay_state || !is_under_closed_overlay(scene, tables, i));
         const NveNodeRow* row = visible ? scene.row(i) : nullptr;
-        if (entries_[i].live && (row == nullptr || node_generation(entries_[i].id) != row->generation)) {
+        if (entries_[i].mirrored() && (row == nullptr || node_generation(entries_[i].id) != row->generation)) {
           destroy(i, adapter);
         }
         if (row != nullptr && i != 0u) work_.push_back(i);
@@ -168,7 +171,7 @@ class RetainedTree {
     } else {
       for (const uint32_t id : scene.removed_ids()) {
         const uint32_t i = node_index(id);
-        if (i < entries_.size() && entries_[i].live && entries_[i].id == id) destroy(i, adapter);
+        if (i < entries_.size() && entries_[i].mirrored() && entries_[i].id == id) destroy(i, adapter);
       }
       if (has_overlay_state) {
         // Open -> closed overlays: recursively destroy the entire realized subtree cleanly.
@@ -183,8 +186,8 @@ class RetainedTree {
         if (scene.is_live(i) && !scene.is_inline(i) &&
             (!has_overlay_state || !is_under_closed_overlay(scene, tables, i))) {
           work_.push_back(i);
-        } else if (entries_[i].live) {
-          // Box transitioned to inline or under a closed overlay: destroy stale view & relink parent.
+        } else if (entries_[i].mirrored()) {
+          // Transitioned to inline or under a closed overlay: destroy stale view & relink parent.
           const uint32_t parent = scene.row(i) != nullptr ? scene.row(i)->parent : 0u;
           destroy(i, adapter);
           if (parent != 0u) relink_.push_back(node_index(parent));
@@ -247,7 +250,8 @@ class RetainedTree {
     }
     // Children of every dirty node, plus the parents of views (re)created under a clean parent.
     for (const uint32_t i : work_) relink_.push_back(i);
-    for (const uint32_t i : relink_) {
+    for (const uint32_t r : relink_) {
+      const uint32_t i = link_target(scene, tables, r);
       if (i < entries_.size() && entries_[i].linked != epoch_) {
         entries_[i].linked = epoch_;
         sync_children(scene, tables, adapter, i);
@@ -333,7 +337,9 @@ class RetainedTree {
     uint32_t stamp = 0u;     // last epoch this node was visited
     uint32_t resolved = 0u;  // epoch of `style`
     uint32_t linked = 0u;    // last epoch its children were handed to the adapter
-    bool live = false;
+    bool live = false;       // owns a view (`handle`)
+    bool contents = false;   // mirrored `display: contents` node `id`: no view
+    [[nodiscard]] bool mirrored() const noexcept { return live || contents; }
     Handle handle{};
     TextStyle style;             // resolved in epoch `resolved` (borrows that sync's scene)
     TextStyle applied;           // last style handed to the adapter, without `font_family`
@@ -354,10 +360,71 @@ class RetainedTree {
 
   void destroy(uint32_t i, Adapter& adapter) {
     Entry& e = entries_[i];
-    if (i != kRootIndex) adapter.destroy(e.id, e.handle);
+    if (e.live && i != kRootIndex) adapter.destroy(e.id, e.handle);
     users_.clear(i);
     e.live = false;
+    e.contents = false;
     e.handle = Handle{};
+  }
+
+  /// Calls `f(child)` for every scene child of live node `i` in document order, descending into
+  /// `display: contents` children (their children take their place; iterative: deep chains safe).
+  template <class F>
+  void for_each_box_child(const SceneReader& scene, const SceneTables& tables, uint32_t i, F&& f) {
+    if (scene.paragraph_of(i) != nullptr) return;  // inline descendants render in the paragraph
+    flat_.clear();
+    flat_.push_back(scene.node_children(i).value_or(std::span<const uint32_t>()));
+    while (!flat_.empty()) {
+      std::span<const uint32_t>& rest = flat_.back();
+      if (rest.empty()) {
+        flat_.pop_back();
+        continue;
+      }
+      const uint32_t child = rest.front();
+      rest = rest.subspan(1u);
+      const uint32_t c = node_index(child);
+      const NveNodeRow* row = scene.is_inline(c) ? nullptr : scene.row(c);
+      if (row != nullptr && row->generation == node_generation(child) && is_display_contents(tables, c) &&
+          flat_.size() <= entries_.size()) {
+        if (scene.paragraph_of(c) == nullptr) {
+          flat_.push_back(scene.node_children(c).value_or(std::span<const uint32_t>()));
+        }
+      } else {
+        f(child);
+      }
+    }
+  }
+
+  /// The node whose native children `relink_` entry `i` changes: `i`, or for a live
+  /// `display: contents` node its nearest box-generating ancestor.
+  [[nodiscard]] uint32_t link_target(const SceneReader& scene, const SceneTables& tables, uint32_t i) const noexcept {
+    if (i >= entries_.size() || scene.is_inline(i) || !is_display_contents(tables, i)) return i;
+    const NveNodeRow* row = scene.row(i);
+    return row != nullptr ? node_index(box_parent(scene, tables, i, *row)) : i;
+  }
+
+  /// Mirrors `display: contents` node `i` (view-less): a node that just lost its box (or appeared)
+  /// hands its children to its box ancestor. Their frames need no extra pass: layout places a
+  /// contents node's zero rect at its box ancestor's origin, so a child's rect relative to its scene
+  /// parent (what `moved_indices` tracks) equals its `local` relative to the box ancestor.
+  void visit_contents(const SceneReader& scene, const SceneTables& tables, Adapter& adapter, uint32_t i,
+                      const TextStyle& style) {
+    Entry& e = entries_[i];
+    const NveNodeRow& row = *scene.row(i);
+    const uint32_t id = make_node_id(i, row.generation);
+    const bool entered = !e.contents || e.id != id;
+    if (e.live) destroy(i, adapter);  // box -> contents: its view goes, its children reattach
+    if (entered) relink_.push_back(node_index(box_parent(scene, tables, i, row)));
+    users_.clear(i);
+    const bool style_changed = entered || !same_applied(e, style);
+    e.id = id;
+    e.contents = true;
+    store_applied(e, style);
+    if (style_changed) {
+      for (const uint32_t child : scene.node_children(i).value_or(std::span<const uint32_t>())) {
+        cascade_.push_back(node_index(child));  // bounds-checked on pop
+      }
+    }
   }
 
   /// Resolved inherited style of live node `i`, memoized per epoch (iterative: deep trees safe).
@@ -383,6 +450,10 @@ class RetainedTree {
     Entry& e = entries_[i];
     e.stamp = epoch_;
     const TextStyle style = resolve_style(scene, tables, i);
+    if (is_display_contents(tables, i)) {
+      visit_contents(scene, tables, adapter, i, style);
+      return;
+    }
     const NodeData node = read_node(scene, tables, i, style);
     const bool style_changed = !e.live || !same_applied(e, style);
     if (i == kRootIndex) {
@@ -391,6 +462,7 @@ class RetainedTree {
       e.live = true;
     } else {
       const uint32_t tag = adapter.tag(node);
+      e.contents = false;  // contents -> box: the new view adopts the children its ancestor held
       if (e.live && (e.id != node.id || e.tag != tag)) destroy(i, adapter);
       if (!e.live) {
         e.handle = adapter.create(node);
@@ -433,13 +505,10 @@ class RetainedTree {
     const std::optional<NodeGeometry> g = read_geometry(scene, tables, i);
     if (!g || g->id != e.id) return;
     kids_.clear();
-    if (scene.paragraph_of(i) == nullptr) {
-      const std::span<const uint32_t> children = scene.node_children(i).value_or(std::span<const uint32_t>());
-      for (const uint32_t child : children) {
-        if (tables.overlay.has(node_index(child))) continue;
-        if (Handle* h = find(child)) kids_.push_back(h);
-      }
-    }
+    for_each_box_child(scene, tables, i, [&](uint32_t child) {
+      if (tables.overlay.has(node_index(child))) return;  // hoisted into the top layer
+      if (Handle* h = find(child)) kids_.push_back(h);
+    });
     adapter.set_children(*g, i == kRootIndex ? nullptr : &e.handle, std::span<Handle* const>(kids_));
   }
 
@@ -499,12 +568,13 @@ class RetainedTree {
         const auto children = scene.node_children(cur).value_or(std::span<const uint32_t>());
         for (const uint32_t child : children) {
           const uint32_t ci = node_index(child);
-          if (ci < entries_.size() && entries_[ci].live && entries_[ci].id == child) {
+          // View-less `display: contents` entries are walked through: their descendants own views.
+          if (ci < entries_.size() && entries_[ci].mirrored() && entries_[ci].id == child) {
             overlay_stack_.push_back(ci);
           }
         }
       }
-      if (entries_[cur].live && (cur != root_idx || entries_[cur].id == root_id)) {
+      if (entries_[cur].mirrored() && (cur != root_idx || entries_[cur].id == root_id)) {
         destroy(cur, adapter);
       }
     }
@@ -545,6 +615,7 @@ class RetainedTree {
   std::vector<uint32_t> cascade_;
   std::vector<uint32_t> relink_;
   std::vector<uint32_t> chain_;
+  std::vector<std::span<const uint32_t>> flat_;
   std::vector<Handle*> kids_;
   std::vector<uint32_t> overlay_stack_;
   std::vector<NveOverlayItem> prev_overlays_;

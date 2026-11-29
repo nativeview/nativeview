@@ -193,7 +193,7 @@ void register_opted_in_plugins(RCTNveMacComponentView *rootView) {
 
   [window center];
   [window makeKeyAndOrderFront:nil];
-  [NSApp activateIgnoringOtherApps:YES];
+  [NSApp activate];
 
   if (self.pairConnect.length > 0) {
     NveAppleComponentHost *host = [NveAppleComponentHost hostForRootView:rootView];

@@ -3,6 +3,7 @@
 #import "NveAppleCanvasView.h"
 #import "NveAppleComponentHost.h"
 #import "NveAppleKeyboardObserver.h"
+#import "NveAppleNodePress.h"
 #import "NveAppleTextInputHints.h"
 
 #include <nve/generated/nve_tables.generated.h>
@@ -37,15 +38,6 @@ using nve::apple::NodeView;
 /// Read-only, non-scrolling `UITextView` mounted strictly for `NodeKind::Text` nodes with
 /// `user-select: text | all` so iOS provides native touch selection handles, loupe, and Copy/Look Up
 /// without inflating every non-selectable label (`NveIosLabelView`).
-/// Dedicated tap recognizer subclass for NVE interactive nodes so stripping non-interactive tap
-/// recognizers never removes UIKit's internal `UITextInteraction` recognizers on `UITextView` /
-/// `UITextField` / `NveIosSelectableTextView`.
-@interface NveNodeTapGestureRecognizer : UITapGestureRecognizer
-@end
-
-@implementation NveNodeTapGestureRecognizer
-@end
-
 @interface NveIosSelectableTextView : UITextView
 @end
 
@@ -216,7 +208,7 @@ using nve::apple::NodeView;
       view = [[NveAppleCanvasView alloc] initWithFrame:CGRectZero];
       break;
     case NodeKind::Container:
-      view = [[UIView alloc] initWithFrame:CGRectZero];
+      view = [[NveAppleContainerView alloc] initWithFrame:CGRectZero];
       break;
   }
   view.tag = static_cast<NSInteger>(node.node_id);
@@ -343,10 +335,10 @@ using nve::apple::NodeView;
                                 node.kind == NodeKind::Container || [view isKindOfClass:[NveIosSelectableTextView class]];
   NSArray<UIGestureRecognizer *> *taps = [view.gestureRecognizers
       filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id gr, NSDictionary *) {
-        return [gr isKindOfClass:[NveNodeTapGestureRecognizer class]];
+        return [gr isKindOfClass:[NveAppleNodePressRecognizer class]];
       }]];
   if (node.interactive && taps.count == 0) {
-    [view addGestureRecognizer:[[NveNodeTapGestureRecognizer alloc] initWithTarget:self action:@selector(_handleNodeTap:)]];
+    [view addGestureRecognizer:[[NveAppleNodePressRecognizer alloc] initWithTarget:self action:@selector(_handleNodeTap:)]];
   } else if (!node.interactive) {
     for (UIGestureRecognizer *gr in taps) [view removeGestureRecognizer:gr];
   }

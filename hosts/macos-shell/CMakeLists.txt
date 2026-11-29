@@ -100,10 +100,12 @@ add_dependencies(nve_macos_shell_test
   nve_test_dylib_no_entry nve_test_dylib_no_surface nve_test_dylib_stateful nve_test_dylib_create_fail)
 add_test(NAME macos_shell_test COMMAND nve_macos_shell_test)
 
-add_executable(nve_macos_parity_test tests/macos_parity_test.mm)
-target_compile_options(nve_macos_parity_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
-target_link_libraries(nve_macos_parity_test PRIVATE nve_macos_shell_lib)
-add_test(NAME macos_parity_test COMMAND nve_macos_parity_test)
+foreach(_suite parity hit_test)
+  add_executable(nve_macos_${_suite}_test tests/macos_${_suite}_test.mm)
+  target_compile_options(nve_macos_${_suite}_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+  target_link_libraries(nve_macos_${_suite}_test PRIVATE nve_macos_shell_lib)
+  add_test(NAME macos_${_suite}_test COMMAND nve_macos_${_suite}_test)
+endforeach()
 
 add_executable(nve_macos_window_manager_test tests/window_manager_test.mm)
 target_compile_options(nve_macos_window_manager_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
@@ -179,6 +181,7 @@ nve_host_sanitize(
   nve_macos_shell
   nve_macos_shell_test
   nve_macos_parity_test
+  nve_macos_hit_test_test
   nve_macos_window_manager_test
   nve_macos_native_views_test
   nve_apple_mobile_hints_insets_test

@@ -31,6 +31,8 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
   /// confirmed (by a successful clear) that no worker thread can still fire it.
   void *_wakeCtx;
   CFTimeInterval _lastTick;
+  /// Last reported scene acquisition failure (`SceneError` + 1, 0 = none): logged once per change.
+  uint32_t _reportedSceneFailure;
 #if TARGET_OS_OSX
   dispatch_source_t _memoryPressureSource;
 #else
@@ -653,7 +655,16 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
 
 - (void)syncNativeViewsFromHost {
   if (_reconciling) return;
-  auto guard = _session.acquire_scene();
+  NveRuntimeStatus status = NVE_RUNTIME_OK;
+  nve::host::SceneError sceneError = nve::host::SceneError::None;
+  auto guard = _session.acquire_scene(&status, &sceneError);
+  // A scene the reader rejects leaves the views on the last good frame: never silently.
+  const uint32_t failure = guard ? 0u : static_cast<uint32_t>(sceneError) + 1u;
+  if (failure != 0u && failure != _reportedSceneFailure) {
+    NSLog(@"nve: published scene rejected (runtime status %d, SceneError %u): views keep the last frame",
+          static_cast<int>(status), static_cast<unsigned>(sceneError));
+  }
+  _reportedSceneFailure = failure;
   if (!guard) return;
   _reconciling = YES;
   _activeScene = &*guard;

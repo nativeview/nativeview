@@ -83,6 +83,15 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
   - **Observed**: Between `g_main_context_iteration` calls (e.g. pumped hosts or tests), `g_main_context_invoke_full(g_main_context_default(), ...)` temporarily acquires the unowned default context on the calling worker thread and executes UI work off-thread. Similarly, calling `g_cancellable_cancel()` off-thread on a `GtkFileDialog` cancellable synchronously triggers `gtk_native_dialog_hide` / `gtk_file_chooser_native_quartz_hide` -> AppKit `-[NSSavePanel _reallyDoOrderWindow:]` (`SIGTRAP`) off the main thread.
   - **Mitigation**: `cxx/include/nve/os_modules/ui_dispatch_gtk.hpp` always marshals off-thread work and `cancel_g_cancellable_on_gtk_main()` via `g_idle_source_new()` + `g_source_set_priority(..., G_PRIORITY_DEFAULT)` + `g_source_attach(..., g_main_context_default())` so callbacks execute strictly on the thread iterating the default `GMainContext`.
 
+### AppKit (macOS 14+, observed on macOS 27.2)
+
+- **Cooperative activation: a process started from a shell cannot activate itself**
+  - **Observed**: `-[NSApplication activate]` (and the deprecated `activateIgnoringOtherApps:`, now a no-op flag) in `applicationDidFinishLaunching:` leaves `NSApp.isActive == NO` and `keyWindow == nil` for `hosts/macos-shell/build/nve_macos_shell` launched from a terminal: the system only grants activation the active app yields or a user action.
+  - **Mitigation**: `NveAppleContainerView` returns YES from `acceptsFirstMouse:`, so the first click on the inactive window both activates it and presses (`macos_hit_test_test`). Launching through LaunchServices (`open`) activates normally.
+- **AppKit attaches its own `NSControlGestureRecognizer` to `NSTextField`s in a live window**
+  - **Observed**: A non-editable label gains a recognizer it was never given once its window handles a click, so a `gestureRecognizers.count > 0` "is pressable" test made pass-through labels swallow hits.
+  - **Mitigation**: Pressable views carry `NveAppleNodePressRecognizer`; pass-through views check for that class (`nve::apple::takes_node_presses`).
+
 ### Qt 6 (`qtbase` / `qtdeclarative 6.12`, Homebrew split kegs)
 
 - **Software scene graph: nodes added under a plain `QSGNode` render with identity state**
@@ -97,6 +106,9 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 - **Split Homebrew kegs: `find_package(Qt6 COMPONENTS Quick)` fails with only `CMAKE_PREFIX_PATH`**
   - **Observed**: Qt6 resolves components next to `Qt6Config.cmake` (qtbase) only; `Qt6Quick` lives in the `qtdeclarative` keg.
   - **Mitigation**: `hosts/qt-shell/CMakeLists.txt` also appends the kegs to `QT_ADDITIONAL_PACKAGES_PREFIX_PATH`.
+- **Qt Widgets clip children to their parent for painting and mouse delivery**
+  - **Observed**: A `QWidget` child never paints or receives mouse events outside its parent's rect (no `overflow: visible` equivalent), so content overflowing an `overflow: visible` node is neither visible nor hittable in `NveQtWidget` (Qt Quick's host-side `pick_in`, GTK 4's `gtk_widget_do_pick` with `GTK_OVERFLOW_VISIBLE`, Windows' `NveWinVisualTree::hit_test` and Apple's `NveAppleContainerView` all follow CSS).
+  - **Mitigation**: None in Qt Widgets; use the Qt Quick item for CSS-exact overflow.
 - **`QT_QPA_PLATFORM=offscreen`: `QStyleHints::setColorScheme` is a no-op**
   - **Observed**: Under the `offscreen` QPA plugin (`Qt 6.12`), `QGuiApplication::styleHints()->setColorScheme(Qt::ColorScheme::Dark)` leaves `colorScheme()` at `Qt::ColorScheme::Unknown` and does not emit `colorSchemeChanged`.
   - **Mitigation**: `QtSystemEnvHost` observes both `QStyleHints::colorSchemeChanged` (for real desktop QPA plugins) and `QEvent::ApplicationPaletteChange` (`QPalette::Accent`), and `hosts/qt-shell/tests/qt_direct_modules_test.cpp` tests live `QGuiApplication::setPalette` + `QStyleHints::setColorScheme` when supported by the active QPA.

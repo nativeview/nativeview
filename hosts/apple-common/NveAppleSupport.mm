@@ -572,7 +572,9 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style) {
   layer.borderColor = (style.border_rgba >> 24u) != 0u ? color_from_rgba(style.border_rgba).CGColor : nil;
   layer.opacity = style.visible ? style.opacity : 0.0f;
   layer.zPosition = static_cast<CGFloat>(style.z_index);
-  layer.masksToBounds = style.clips_children || style.border_radius > 0.0f;
+  // CSS: only `overflow` clips children (a radius alone rounds the background and border, which
+  // `cornerRadius` does without masking); hit-testing follows the same clip (`clips_overflow`).
+  layer.masksToBounds = style.clips_children;
 }
 
 #if TARGET_OS_OSX

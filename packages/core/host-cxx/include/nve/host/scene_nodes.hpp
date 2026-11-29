@@ -213,12 +213,14 @@ struct DebugIdData {
 
 /// Identity and geometry of one live node: all a geometry-only `move` needs.
 struct NodeGeometry {
-  uint32_t id = 0u;      // packed `NodeId`
+  uint32_t id = 0u;  // packed `NodeId`
   uint32_t index = 0u;
-  uint32_t parent = 0u;  // packed `NodeId`, 0 for the root
+  /// Packed `NodeId` of the nearest box-generating ancestor: the scene parent, skipping
+  /// `display: contents` ancestors (which get no native view). 0 for the root.
+  uint32_t parent = 0u;
   NodeKind kind = NodeKind::View;
   NveLayoutRect rect{};   // absolute (not scroll-shifted)
-  NveLayoutRect local{};  // relative to the parent's rect
+  NveLayoutRect local{};  // relative to `parent`'s rect
   /// Content box (inside border and padding) relative to `rect`'s origin: where a host draws
   /// text, images, inputs and canvases (layout rects are border boxes).
   NveLayoutRect content{};
@@ -240,8 +242,7 @@ struct NodeData : NodeGeometry {
   AccessibilityData a11y;
   DebugIdData debug_id;
   std::string_view href;
-  /// True when `nve.layout.display == Display::None` or the node is a closed `nve.overlay`
-  /// (`!OverlayFlags::OPEN`), matching Web (`display: none`) and Skia/Taffy layout exclusion.
+  /// `is_display_none`: matching Web (`display: none`) and Skia/Taffy layout exclusion.
   bool display_none = false;
 
   [[nodiscard]] bool is_root() const noexcept { return index == kRootIndex; }
@@ -385,6 +386,40 @@ struct SceneTables {
   return s;
 }
 
+/// Node `index` generates no box (Rust `is_node_display_none`): `nve.layout.display == None`, a
+/// hidden `nve.text_input`, or a closed `nve.overlay` (`!OverlayFlags::OPEN`).
+[[nodiscard]] inline bool is_display_none(const SceneTables& t, uint32_t index) noexcept {
+  return t.layout.at(index).bits(NVE_TABLE_LAYOUT_DISPLAY) == NVE_DISPLAY_NONE ||
+         (t.text_input.has(index) &&
+          t.text_input.at(index).bits(NVE_TABLE_TEXT_INPUT_INPUT_KIND) == NVE_INPUT_KIND_HIDDEN) ||
+         (t.overlay.has(index) && (t.overlay.at(index).bits(NVE_TABLE_OVERLAY_OPTIONS) & NVE_OVERLAY_FLAGS_OPEN) == 0u);
+}
+
+/// Non-root node `index` is `display: contents` (Rust `is_display_contents`): it generates no box
+/// and gets no native view; its children are laid out, painted, hit-tested and attached as
+/// children of its nearest box-generating ancestor. The root always generates the viewport box,
+/// and a `display: none` node (hidden input, closed overlay) is never contents.
+[[nodiscard]] inline bool is_display_contents(const SceneTables& t, uint32_t index) noexcept {
+  return index != kRootIndex && t.layout.at(index).bits(NVE_TABLE_LAYOUT_DISPLAY) == NVE_DISPLAY_CONTENTS &&
+         !is_display_none(t, index);
+}
+
+/// Packed `NodeId` of the nearest box-generating ancestor of live node `index` whose row is
+/// `row` (`NodeGeometry::parent`), 0 for the root.
+[[nodiscard]] inline uint32_t box_parent(const SceneReader& scene, const SceneTables& t, uint32_t index,
+                                         const NveNodeRow& row) noexcept {
+  if (index == kRootIndex) return 0u;
+  uint32_t parent = row.parent;
+  // Bounded: a malformed parent cycle cannot spin.
+  for (uint32_t hops = 0u; parent != 0u && hops < scene.node_capacity(); ++hops) {
+    const uint32_t p = node_index(parent);
+    const NveNodeRow* prow = is_display_contents(t, p) ? scene.row(p) : nullptr;
+    if (prow == nullptr) return parent;
+    parent = prow->parent;
+  }
+  return parent;
+}
+
 namespace detail {
 /// Fills `g` from `row` of node `index` (`kind` before the text-wrapper rule).
 inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, uint32_t index,
@@ -400,7 +435,7 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
     g.local = g.rect;
     parent_rect = scene.rect(kRootIndex);
   } else {
-    g.parent = index == kRootIndex ? 0u : row.parent;
+    g.parent = box_parent(scene, t, index, row);
     g.rect = sealed_rect(*scene.rect(index));
     g.local = g.rect;
     parent_rect = g.parent != 0u ? scene.rect(node_index(g.parent)) : nullptr;
@@ -464,9 +499,7 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
   n.text = n.paragraph ? str_view(n.paragraph->text) : t.text.at(index).str(NVE_TABLE_TEXT_TEXT, scene);
   n.text_style = text_style;
 
-  n.display_none =
-      t.layout.at(index).bits(NVE_TABLE_LAYOUT_DISPLAY) == NVE_DISPLAY_NONE ||
-      (t.overlay.has(index) && (t.overlay.at(index).bits(NVE_TABLE_OVERLAY_OPTIONS) & NVE_OVERLAY_FLAGS_OPEN) == 0u);
+  n.display_none = is_display_none(t, index);
   const RowRef v = t.visual.at(index);
   n.visual = VisualStyle{v.bits(NVE_TABLE_VISUAL_BACKGROUND),
                          v.bits(NVE_TABLE_VISUAL_BORDER_COLOR),

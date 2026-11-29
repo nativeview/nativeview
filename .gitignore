@@ -2,6 +2,7 @@
 /target
 /build
 /cxx/build
+packages/core/host-cxx/build/
 hosts/*/build/
 hosts/swiftui-kit/.build/
 hosts/flutter-plugin/.dart_tool/

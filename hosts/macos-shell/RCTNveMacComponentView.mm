@@ -1,6 +1,7 @@
 #import "RCTNveMacComponentView.h"
 #import "NveAppleCanvasView.h"
 #import "NveAppleComponentHost.h"
+#import "NveAppleNodePress.h"
 
 #include <nve/generated/nve_tables.generated.h>
 #include <nve/host/drag_events.hpp>
@@ -50,17 +51,6 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
 }
 
 }  // namespace
-
-/// Flipped container so runtime top-left layout maps 1:1 onto `NSView.frame`.
-@interface NveFlippedContainerView : NSView
-@property (nonatomic, assign) uint32_t nveNodeId;
-@end
-
-@implementation NveFlippedContainerView
-- (BOOL)isFlipped {
-  return YES;
-}
-@end
 
 /// `NSScrollView` subclass enforcing per-axis `overscroll-behavior: contain | none` boundary
 /// containment against ancestor `NSScrollView`s and tracking live scroll gestures so app
@@ -116,7 +106,7 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
 
 @implementation NveLabelTextField
 - (NSView *)hitTest:(NSPoint)point {
-  return (self.selectable || self.gestureRecognizers.count > 0) ? [super hitTest:point] : nil;
+  return (self.selectable || nve::apple::takes_node_presses(self)) ? [super hitTest:point] : nil;
 }
 
 - (void)drawRect:(NSRect)dirtyRect {
@@ -193,8 +183,11 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
     return MacDropHitResult{0u, NVE_DROP_EFFECT_NONE, true};
   }
   const uint32_t containerId = container != self ? [self.nveHost nodeIdForNativeView:container] : 0u;
-  const bool containerOpaqueBlocker =
-      containerId != 0u && _opaqueBlockers.contains(containerId) && ![container isKindOfClass:[NveLabelTextField class]];
+  // Reached through an overflow-visible ancestor, `pt` may lie outside `container`'s own box:
+  // then only its overflowing children can take (or block) the drop, as `-hitTest:` decides.
+  const bool inside = container == self || NSPointInRect(pt, container.bounds);
+  const bool containerOpaqueBlocker = inside && containerId != 0u && _opaqueBlockers.contains(containerId) &&
+                                      ![container isKindOfClass:[NveLabelTextField class]];
   if (containerId != 0u && _disabledNodes.contains(containerId)) {
     return MacDropHitResult{0u, NVE_DROP_EFFECT_NONE, containerOpaqueBlocker};
   }
@@ -209,7 +202,10 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
   NSArray<NSView *> *subs = childHolder.subviews;
   for (NSInteger i = static_cast<NSInteger>(subs.count) - 1; i >= 0; --i) {
     NSView *sub = subs[static_cast<NSUInteger>(i)];
-    if (sub.hidden || sub.alphaValue <= 0.001 || !NSPointInRect(childPt, sub.frame)) continue;
+    if (sub.hidden || sub.alphaValue <= 0.001 ||
+        (!NSPointInRect(childPt, sub.frame) && nve::apple::clips_overflow(sub))) {
+      continue;
+    }
     const NSPoint subPt = NSMakePoint(childPt.x - sub.frame.origin.x, childPt.y - sub.frame.origin.y);
     const MacDropHitResult subHit = [self _dropTargetInView:sub
                                                  localPoint:subPt
@@ -223,7 +219,7 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
       break;
     }
   }
-  if (containerId != 0u) {
+  if (inside && containerId != 0u) {
     if (const auto it = _dropTargets.find(containerId); it != _dropTargets.end()) {
       const MacDropTargetInfo &info = it->second;
       if (nve::host::drag_accepts_external_drop(info.accept, info.events, hasFiles == YES, hasText == YES,
@@ -296,7 +292,7 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
       scroll.hasVerticalScroller = YES;
       scroll.drawsBackground = NO;
       scroll.wantsLayer = YES;
-      NveFlippedContainerView *doc = [[NveFlippedContainerView alloc] initWithFrame:NSZeroRect];
+      NveAppleContainerView *doc = [[NveAppleContainerView alloc] initWithFrame:NSZeroRect];
       doc.nveNodeId = node.node_id;
       doc.wantsLayer = YES;
       scroll.documentView = doc;
@@ -322,18 +318,18 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
       return canvas;
     }
     case NodeKind::Container: {
-      NveFlippedContainerView *container = [[NveFlippedContainerView alloc] initWithFrame:NSZeroRect];
+      NveAppleContainerView *container = [[NveAppleContainerView alloc] initWithFrame:NSZeroRect];
       container.nveNodeId = node.node_id;
       container.wantsLayer = YES;
       return container;
     }
   }
-  return [[NveFlippedContainerView alloc] initWithFrame:NSZeroRect];
+  return [[NveAppleContainerView alloc] initWithFrame:NSZeroRect];
 }
 
 - (void)nveUpdateNativeView:(NSView *)view forNode:(const NodeView &)node image:(id)image {
   [super nveUpdateNativeView:view forNode:node image:image];
-  if ([view isKindOfClass:[NveFlippedContainerView class]]) ((NveFlippedContainerView *)view).nveNodeId = node.node_id;
+  if ([view isKindOfClass:[NveAppleContainerView class]]) ((NveAppleContainerView *)view).nveNodeId = node.node_id;
   if ([view isKindOfClass:[NveAppleImageView class]]) {
     nve::apple::update_image_view((NveAppleImageView *)view, image, node.image_fit, node.style.border_radius);
     // A cleared tint must clear the view's tint too, not keep the last one.
@@ -418,10 +414,10 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
 
   NSArray<NSGestureRecognizer *> *clicks = [view.gestureRecognizers
       filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id gr, NSDictionary *) {
-        return [gr isKindOfClass:[NSClickGestureRecognizer class]] && ((NSGestureRecognizer *)gr).target == self;
+        return [gr isKindOfClass:[NveAppleNodePressRecognizer class]];
       }]];
   if (node.interactive && clicks.count == 0) {
-    [view addGestureRecognizer:[[NSClickGestureRecognizer alloc] initWithTarget:self action:@selector(_handleNodeClick:)]];
+    [view addGestureRecognizer:[[NveAppleNodePressRecognizer alloc] initWithTarget:self action:@selector(_handleNodeClick:)]];
   } else if (!node.interactive) {
     for (NSGestureRecognizer *gr in clicks) [view removeGestureRecognizer:gr];
   }
@@ -602,10 +598,10 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
   return [self.nveHost handleTextInputSubmitOnNodeId:nodeId text:(field.stringValue ?: @"") hasMarkedText:hasMarked];
 }
 
-- (void)_handleNodeClick:(NSClickGestureRecognizer *)recognizer {
+- (void)_handleNodeClick:(NveAppleNodePressRecognizer *)recognizer {
   if (recognizer.view == nil) return;
-  const uint32_t nodeId = [recognizer.view isKindOfClass:[NveFlippedContainerView class]]
-                              ? ((NveFlippedContainerView *)recognizer.view).nveNodeId
+  const uint32_t nodeId = [recognizer.view isKindOfClass:[NveAppleContainerView class]]
+                              ? ((NveAppleContainerView *)recognizer.view).nveNodeId
                               : [self.nveHost nodeIdForNativeView:recognizer.view];
   if (nodeId == 0u) return;
   [self simulatePressOnNodeId:nodeId atPoint:[recognizer locationInView:recognizer.view]];

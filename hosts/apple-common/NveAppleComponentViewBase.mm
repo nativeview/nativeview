@@ -1,10 +1,49 @@
 #import "NveAppleComponentViewBase.h"
 #import "NveAppleComponentHost.h"
+#import "NveAppleNodePress.h"
+
+@implementation NveAppleNodePressRecognizer
+@end
 
 @implementation NveAppleImageView
 #if TARGET_OS_OSX
 - (NSView *)hitTest:(NSPoint)point {
-  return self.gestureRecognizers.count > 0 ? [super hitTest:point] : nil;
+  return nve::apple::takes_node_presses(self) ? [super hitTest:point] : nil;
+}
+#endif
+@end
+
+@implementation NveAppleContainerView
+#if TARGET_OS_OSX
+- (BOOL)isFlipped {
+  return YES;
+}
+
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+  (void)event;
+  return YES;
+}
+
+- (NSView *)hitTest:(NSPoint)point {
+  NSView *superview = self.superview;
+  if (self.hidden || superview == nil) return nil;
+  const BOOL inside = NSPointInRect(point, self.frame);  // both in the superview's coordinates
+  if (!inside && nve::apple::clips_overflow(self)) return nil;
+  const NSPoint local = [self convertPoint:point fromView:superview];
+  for (NSView *sub in self.subviews.reverseObjectEnumerator) {
+    if (NSView *hit = [sub hitTest:local]) return hit;
+  }
+  return inside ? self : nil;
+}
+#else
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+  if (!self.userInteractionEnabled || self.hidden || self.alpha < 0.01) return nil;
+  const BOOL inside = [self pointInside:point withEvent:event];
+  if (!inside && nve::apple::clips_overflow(self)) return nil;
+  for (UIView *sub in self.subviews.reverseObjectEnumerator) {
+    if (UIView *hit = [sub hitTest:[self convertPoint:point toView:sub] withEvent:event]) return hit;
+  }
+  return inside ? self : nil;
 }
 #endif
 @end

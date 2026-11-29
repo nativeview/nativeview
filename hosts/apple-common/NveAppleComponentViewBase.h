@@ -42,6 +42,17 @@ typedef void (^NveAppleEventHandler)(NSString *eventName, NSDictionary<NSString 
 @interface NveAppleImageView : NveAppleBaseImageView
 @end
 
+/// Box view of a plain `nve` node (flipped on macOS). Hit-tests like CSS: content overflowing its
+/// box stays hittable unless the node clips it (`overflow` other than `visible`, mirrored as
+/// `layer.masksToBounds`), and a point outside its own box never hits the view itself. On macOS
+/// it takes the first click of an inactive window, so one click both activates and presses.
+@interface NveAppleContainerView : NveAppleBasePlatformView
+#if TARGET_OS_OSX
+/// Node of this view, for views the reconciler does not key by node (scroll document views).
+@property (nonatomic, assign) uint32_t nveNodeId;
+#endif
+@end
+
 /// Shared iOS & macOS view hosting one runtime surface through `NveAppleComponentHost`.
 ///
 /// `RCTNveComponentView` (UIKit) and `RCTNveMacComponentView` (AppKit) subclass it and implement
@@ -122,6 +133,11 @@ namespace nve::apple {
 
 /// Applies `image` (already decoded from `nve.image.src`), its `object-fit`, and corner radius.
 void update_image_view(NveAppleImageView *_Nonnull view, NvePlatformImage *_Nullable image, ImageResizeMode fit, float border_radius);
+
+/// Whether `view` clips its subviews' hit-testing, exactly as it clips their painting.
+[[nodiscard]] inline bool clips_overflow(NveAppleBasePlatformView *_Nonnull view) {
+  return view.layer.masksToBounds;
+}
 
 }  // namespace nve::apple
 #endif
