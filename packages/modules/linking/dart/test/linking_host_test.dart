@@ -36,6 +36,7 @@ void main() {
   test('validateLinkingUrl enforces strict RFC 3986 scheme and dangerous-scheme blocking', () {
     expect(validateLinkingUrl('https://example.com/a?b=1').scheme, 'https');
     expect(validateLinkingUrl('nve://open/doc?id=42', denyDangerousSchemes: true).scheme, 'nve');
+    expect(validateLinkingUrl('nve://open/🚀').scheme, 'nve');
 
     for (final bad in <String>[
       '',
@@ -46,6 +47,9 @@ void main() {
       'https:',
       'https://',
       'no-scheme-path',
+      'nve://app/\uD800',
+      'nve://app/\uD800tail',
+      'nve://app/\uDC00',
     ]) {
       expect(
         () => validateLinkingUrl(bad),
@@ -78,6 +82,8 @@ void main() {
     expect(host.canOpenUrl('https://example.com'), isTrue);
     expect(host.canOpenUrl('nve-bogus-999://x'), isFalse);
     expect(host.canOpenUrl('javascript:alert(1)'), isFalse);
+    expect(host.canOpenUrl(r'nve://host\unc'), isFalse);
+    expect(host.canOpenUrl(r'nve://host/path?q=a\b'), isTrue);
 
     host.openUrl('https://example.com/docs');
     expect(adapter.opened, ['https://example.com/docs']);
@@ -111,6 +117,7 @@ void main() {
       host.attachEventSink(sink);
 
       expect(host.onUrlOpened('not valid url'), ModStatus.invalidArg.code);
+      expect(host.onUrlOpened('nve://app/\uD800'), ModStatus.invalidArg.code);
       expect(host.onUrlOpened('nve://app/first'), ModStatus.ok.code);
       expect(host.onUrlOpened('nve://app/second', target: nveSurfaceToken(surfaceId: 4, reloadGen: 2)), ModStatus.ok.code);
       // Cold-start initialUrl latches on first valid incoming URL and stays stable.

@@ -86,10 +86,15 @@ LocaleSnapshot parsePlatformLocale(
     cleaned = 'en-US';
   }
   final parts = cleaned.split('-').where((s) => s.isNotEmpty).toList(growable: false);
-  final language = parts.isEmpty ? 'en' : parts.first.toLowerCase();
+  final effectiveParts = parts.isEmpty ? const <String>['en', 'US'] : parts;
+  final language = effectiveParts.first.toLowerCase();
   var region = '';
-  for (var i = 1; i < parts.length; i++) {
-    final seg = parts[i];
+  for (var i = 1; i < effectiveParts.length; i++) {
+    final seg = effectiveParts[i];
+    if (seg.length == 1) {
+      // Stop before BCP-47 extension / private-use singletons (-u-, -t-, -x-, ...).
+      break;
+    }
     if (seg.length == 2 && _isAsciiLetters(seg)) {
       region = seg.toUpperCase();
       break;
@@ -99,9 +104,9 @@ LocaleSnapshot parsePlatformLocale(
       break;
     }
   }
-  final normalizedTag = region.isNotEmpty && parts.length == 2
-      ? '$language-$region'
-      : cleaned;
+  final normalizedTag = parts.isEmpty
+      ? 'en-US'
+      : (region.isNotEmpty && effectiveParts.length == 2 ? '$language-$region' : cleaned);
   final tz = (timezone ?? DateTime.now().timeZoneName).trim();
   return LocaleSnapshot(
     tag: normalizedTag.isEmpty ? 'en-US' : normalizedTag,

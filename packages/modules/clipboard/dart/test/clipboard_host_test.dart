@@ -149,14 +149,17 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 10));
       expect(doneCalls, [(101, ModStatus.ok.code, 'ffi-clip-🚀')]);
 
-      // Async cancel via NativeCallable.listener cancels in-flight request.
+      // Async cancel via NativeCallable.listener cancels in-flight host work and suppresses any late completion.
       final cancelGate = Completer<String?>();
       adapter.asyncReadHook = (_) => cancelGate.future;
       expect(readAsyncFn(ops.hostCtx, surface, 102, doneCallable.nativeFunction, ffi.nullptr), ModStatus.ok.code);
+      expect(host.pendingRequestCount, 1);
       cancelFn(ops.hostCtx, surface, 102);
       await Future<void>.delayed(const Duration(milliseconds: 15));
-      expect(doneCalls.last, (102, ModStatus.cancelled.code, ''));
+      expect(host.pendingRequestCount, 0);
       cancelGate.complete('ignored');
+      await Future<void>.delayed(const Duration(milliseconds: 15));
+      expect(doneCalls, [(101, ModStatus.ok.code, 'ffi-clip-🚀')]);
 
       // Post-close completion MUST be suppressed (never invokes doneCallable after close()).
       adapter.asyncReadHook = (_) => gate.future;

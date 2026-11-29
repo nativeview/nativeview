@@ -13,7 +13,7 @@ import 'event_batch.dart';
 import 'generated/nve_abi_const.generated.dart';
 import 'generated/nve_abi_ffi.generated.dart';
 import 'generated/nve_runtime_abi.generated.dart';
-import 'hybrid_ffi.dart' show HybridArena, checkedNativeBytes;
+import 'hybrid_ffi.dart' show HybridArena, checkedNativeBytes, nveSurfaceToken;
 import 'key64.dart';
 import 'native_heap.dart';
 import 'runtime_api.dart';
@@ -370,6 +370,10 @@ final class RuntimeSession {
       api.getHostOps(interfaceId, schemaHash, expectedSize);
 
   /// Emits a Direct-FFI push event into `DirectEventHub` (pass `(0, 0)` target to broadcast).
+  ///
+  /// Uses a scoped [HybridArena] (and zero allocation when [payload] is empty) so re-entrant
+  /// calls from synchronous Direct-FFI host callbacks never alias this session's shared scratch
+  /// buffer.
   int directEventEmit(
     int targetSurfaceId,
     int targetReloadGen,
@@ -379,19 +383,30 @@ final class RuntimeSession {
     Uint8List? payload,
   }) {
     _live;
-    final slice = _borrow(payload ?? _emptyBytes);
-    _surfaceToken.ref
-      ..surfaceId = targetSurfaceId
-      ..reloadGen = targetSurfaceId == 0 ? 0 : targetReloadGen;
-    return api.directEventEmit(
-      ffi.nullptr,
-      _surfaceToken.ref,
-      serviceId,
-      eventId,
-      flags,
-      slice.ptr,
-      slice.len,
-    );
+    final token = nveSurfaceToken(surfaceId: targetSurfaceId, reloadGen: targetReloadGen);
+    if (payload == null || payload.isEmpty) {
+      return api.directEventEmit(
+        ffi.nullptr,
+        token,
+        serviceId,
+        eventId,
+        flags,
+        ffi.nullptr,
+        0,
+      );
+    }
+    return HybridArena.using<int>((arena) {
+      final slice = arena.bufferSlice(payload);
+      return api.directEventEmit(
+        ffi.nullptr,
+        token,
+        serviceId,
+        eventId,
+        flags,
+        slice.ptr,
+        slice.len,
+      );
+    });
   }
 
   /// Non-reloaded `DirectEventHub` push-event sink for generated `emit*` helpers.
@@ -401,10 +416,20 @@ final class RuntimeSession {
   }
 
   /// Completes an in-flight Direct-FFI async request in `DirectAsyncSlab` (stale/duplicate IDs are no-ops).
+  ///
+  /// Uses a scoped [HybridArena] (and zero allocation when [payload] is empty) so re-entrant
+  /// calls from synchronous Direct-FFI host callbacks never alias this session's shared scratch
+  /// buffer.
   void directAsyncDone(int requestId, int status, [Uint8List? payload]) {
     _live;
-    final slice = _borrow(payload ?? _emptyBytes);
-    api.directAsyncDone(ffi.nullptr, requestId, status, slice.ptr, slice.len);
+    if (payload == null || payload.isEmpty) {
+      api.directAsyncDone(ffi.nullptr, requestId, status, ffi.nullptr, 0);
+      return;
+    }
+    HybridArena.using<void>((arena) {
+      final slice = arena.bufferSlice(payload);
+      api.directAsyncDone(ffi.nullptr, requestId, status, slice.ptr, slice.len);
+    });
   }
 
   /// Active attached app's `(surfaceId, reloadGen)` token (`(0, 0)` when detached).

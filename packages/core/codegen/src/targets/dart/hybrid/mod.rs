@@ -15,6 +15,7 @@ mod client_emitter;
 mod direct_codec;
 mod direct_emitter;
 mod direct_host;
+mod direct_host_thunks;
 mod pod_abi;
 mod type_helpers;
 

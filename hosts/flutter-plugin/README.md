@@ -30,9 +30,25 @@ Flutter widget tree
   (`packages/modules/{clipboard,filesystem,haptics,linking,secure-store,system-env}/dart`) onto
   `NveRuntimeApi` v8 (`register_host_ops`, `unregister_host_ops`, `direct_async_done`,
   `direct_event_emit`), binding Flutter `Clipboard`, `dart:io` + `MethodChannel` file pickers,
-  `HapticFeedback`, `MethodChannel`/`WidgetsBindingObserver` deep links, opt-in OS keychain/keystore
-  delegates (zero plaintext disk fallback), and live `PlatformDispatcher` / `WidgetsBindingObserver`
-  theme & locale snapshots.
+  `HapticFeedback`, incoming `WidgetsBindingObserver` / `MethodChannel` deep links (with external
+  `openUrl` / `canOpenUrl` returning honest `Unsupported` / `false` unless `openUrlHandler` or
+  `enableLinkingChannelLauncher: true` with a native `dev.nve.linking` handler is bound), opt-in
+  OS keychain/keystore delegates (zero plaintext disk fallback), and live `PlatformDispatcher` /
+  `WidgetsBindingObserver` theme & locale snapshots.
+- **Threading & `nve pair` constraints**:
+  - Sync and async-start host thunks use `NativeCallable.isolateLocal`, so attached Rust apps
+    **must** invoke Direct-FFI ops on the owning Flutter UI isolate thread driving `libnve_runtime`
+    (invoking an `isolateLocal` callable from another OS thread aborts the Dart VM; `cancel` uses
+    `NativeCallable.listener` and is cross-thread safe).
+  - `flutter-plugin` supports outbound `DirectEventHub` push events over `nve pair`, but
+    intentionally does **not** register `wire_to_direct_*` RPC bridges (remote `PairHostRpcBridge`
+    calls dispatch on a background Tokio thread and therefore return `Unsupported`). Do not
+    register `wire_to_direct_*` bridges over Dart `isolateLocal` ops tables from elsewhere in the
+    same process.
+  - Teardown order is enforced mechanically for sessions bound via `registerOnSession` /
+    `registerOnController` / `trackSession`: calling `osModules.unregisterAll()` or
+    `osModules.dispose()` while a tracked session still has an attached app fails fast with
+    `StateError` instead of deadlocking `DirectHostRegistry.unregister_and_wait` on the UI isolate.
 
 ## Quickstart
 

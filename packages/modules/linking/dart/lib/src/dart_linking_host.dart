@@ -43,6 +43,18 @@ Uri validateLinkingUrl(String raw, {bool denyDangerousSchemes = false}) {
     if (c <= 0x20 || c == 0x7F) {
       throw DirectException(ModStatus.invalidArg.code, 'URL must not contain spaces or ASCII control characters');
     }
+    if (c >= 0xD800 && c <= 0xDBFF) {
+      if (i + 1 >= raw.length) {
+        throw DirectException(ModStatus.invalidArg.code, 'URL contains unpaired UTF-16 high surrogate');
+      }
+      final next = raw.codeUnitAt(i + 1);
+      if (next < 0xDC00 || next > 0xDFFF) {
+        throw DirectException(ModStatus.invalidArg.code, 'URL contains unpaired UTF-16 high surrogate');
+      }
+      i++;
+    } else if (c >= 0xDC00 && c <= 0xDFFF) {
+      throw DirectException(ModStatus.invalidArg.code, 'URL contains unpaired UTF-16 low surrogate');
+    }
   }
   final colon = raw.indexOf(':');
   if (colon <= 0 || colon + 1 >= raw.length) {
@@ -77,20 +89,24 @@ Uri validateLinkingUrl(String raw, {bool denyDangerousSchemes = false}) {
     if (schemeLower.length < 2 || deniedLinkingSchemes.contains(schemeLower)) {
       throw DirectException(ModStatus.invalidArg.code, 'disallowed URL scheme: $schemeLower');
     }
-    final rest = raw.substring(colon + 1);
-    final queryIdx = rest.indexOf('?');
-    final fragIdx = rest.indexOf('#');
-    final cut = queryIdx < 0
-        ? fragIdx
-        : fragIdx < 0
-            ? queryIdx
-            : (queryIdx < fragIdx ? queryIdx : fragIdx);
-    final beforeQuery = cut < 0 ? rest : rest.substring(0, cut);
-    if (beforeQuery.contains('\\')) {
+    if (_hasBackslashBeforeQueryOrFragment(raw, colon)) {
       throw DirectException(ModStatus.invalidArg.code, 'URL path/authority must not contain backslashes');
     }
   }
   return uri;
+}
+
+bool _hasBackslashBeforeQueryOrFragment(String raw, int colon) {
+  final rest = raw.substring(colon + 1);
+  final queryIdx = rest.indexOf('?');
+  final fragIdx = rest.indexOf('#');
+  final cut = queryIdx < 0
+      ? fragIdx
+      : fragIdx < 0
+          ? queryIdx
+          : (queryIdx < fragIdx ? queryIdx : fragIdx);
+  final beforeQuery = cut < 0 ? rest : rest.substring(0, cut);
+  return beforeQuery.contains('\\');
 }
 
 /// Platform URL launcher backend bound by a Dart/Flutter host.
@@ -168,7 +184,10 @@ final class DartLinkingHost extends HybridLinkingHost {
   bool canOpenUrl(String url) {
     final uri = validateLinkingUrl(url);
     final scheme = uri.scheme.toLowerCase();
-    if (scheme.length < 2 || deniedLinkingSchemes.contains(scheme)) {
+    final colon = url.indexOf(':');
+    if (scheme.length < 2 ||
+        deniedLinkingSchemes.contains(scheme) ||
+        (colon > 0 && _hasBackslashBeforeQueryOrFragment(url, colon))) {
       return false;
     }
     return _adapter.canOpenUrl(uri);

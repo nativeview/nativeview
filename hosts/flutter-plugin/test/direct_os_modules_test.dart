@@ -103,6 +103,29 @@ void main() {
     expect(clip.hasTextSync(), isFalse);
     expect(await clip.readTextAsync(), isNull);
 
+    // Stale readTextAsync() racing against a newer writeTextSync() / clearSync() must NOT clobber the newer value.
+    final staleReadGate = Completer<Map<String, Object?>?>();
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        platformCalls.add(call);
+        if (call.method == 'Clipboard.getData') {
+          return staleReadGate.future;
+        }
+        if (call.method == 'Clipboard.setData') {
+          osClipboardText = (call.arguments as Map<Object?, Object?>)['text'] as String?;
+        }
+        return null;
+      },
+    );
+    final staleReadFuture = clip.readTextAsync();
+    clip.writeTextSync('newer-write-wins');
+    staleReadGate.complete(<String, Object?>{'text': 'stale-old-clipboard'});
+    expect(await staleReadFuture, 'newer-write-wins');
+    expect(clip.readTextSync(), 'newer-write-wins');
+    await clip.flushPending();
+    expect(osClipboardText, 'newer-write-wins');
+
     // Haptics maps every ImpactStyle, NotificationHaptic, and selection() onto HapticFeedback.
     final haptics = FlutterHapticsAdapter();
     for (final style in ImpactStyle.values) {
@@ -189,15 +212,11 @@ void main() {
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
     });
 
-    await expectLater(
-      host.pickFiles(pickOpts, requestId: 3),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.cancelled.code)),
-    );
+    // User dismissal (null or PlatformException('CANCELLED')) -> Ok(vec![]) / Ok(None) per filesystem.nve.rs.
+    expect(await host.pickFiles(pickOpts, requestId: 3), isEmpty);
+    expect(await host.saveFile(saveOpts, requestId: 30), isNull);
     mode = 'cancel_exc';
-    await expectLater(
-      host.pickFiles(pickOpts, requestId: 4),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.cancelled.code)),
-    );
+    expect(await host.pickFiles(pickOpts, requestId: 4), isEmpty);
     mode = 'denied';
     await expectLater(
       host.pickFiles(pickOpts, requestId: 5),
@@ -262,6 +281,9 @@ void main() {
           return <String>['/flutter/picked_1.txt', '/flutter/picked_2.md'];
         }
         if (call.method == 'saveFile') {
+          if (pickerMode == 'cancel') {
+            return null;
+          }
           return '/flutter/saved_out.txt';
         }
         return null;
@@ -306,7 +328,10 @@ void main() {
     final session = RuntimeSession(api, width: 390, height: 844, scaleFactor: 2);
     final modules = NveDirectOsModules(
       accentRgba: accentColorToRgba(const ui.Color(0xFF1A73E8)),
-      linkingAdapter: FlutterLinkingAdapter(queryInitialUrlChannel: true),
+      linkingAdapter: FlutterLinkingAdapter(
+        enableChannelLauncher: true,
+        queryInitialUrlChannel: true,
+      ),
     );
     addTearDown(() {
       session.dispose();
@@ -383,20 +408,31 @@ void main() {
     expect(pickOk['status'], 0);
     expect(pickOk['paths'], ['/flutter/picked_1.txt', '/flutter/picked_2.md']);
 
-    // pickFiles user cancel -> ModStatus.cancelled (-6)
+    // pickFiles user dismissal -> Ok(vec![]) (status 0, empty paths) per filesystem.nve.rs
     pickerMode = 'cancel';
     _probe(session, const {'cmd': 'filesystem_pick_files', 'title': 'Cancelled Dialog'});
     await tester.pump();
     session.tick(0);
-    final pickCancelled = _eventMap(session.drainEmittedEvents(), 'filesystem_pick_done');
-    expect(pickCancelled['status'], ModStatus.cancelled.code);
+    final pickDismissed = _eventMap(session.drainEmittedEvents(), 'filesystem_pick_done');
+    expect(pickDismissed['status'], 0);
+    expect(pickDismissed['paths'], isEmpty);
+
+    // saveFile user dismissal -> Ok(None) (status 0, has_path: false) per filesystem.nve.rs
+    _probe(session, const {'cmd': 'filesystem_save_file', 'title': 'Cancelled Save', 'default_name': 'demo.txt'});
+    await tester.pump();
+    session.tick(0);
+    final saveDismissed = _eventMap(session.drainEmittedEvents(), 'filesystem_save_done');
+    expect(saveDismissed['status'], 0);
+    expect(saveDismissed['has_path'], isFalse);
 
     // saveFile success
+    pickerMode = 'ok';
     _probe(session, const {'cmd': 'filesystem_save_file', 'title': 'Save As', 'default_name': 'demo.txt'});
     await tester.pump();
     session.tick(0);
     final saveOk = _eventMap(session.drainEmittedEvents(), 'filesystem_save_done');
     expect(saveOk['status'], 0);
+    expect(saveOk['has_path'], isTrue);
     expect(saveOk['path'], '/flutter/saved_out.txt');
 
     // Slow pickFiles + explicit Rust cancel -> Dart NativeCallable.listener cancel(requestId), late completion ignored!
@@ -567,13 +603,34 @@ void main() {
       modules.dispose();
     });
 
-    // Register via NveCanvasController, unregister cleanly, and re-register cleanly.
+    // Register via NveCanvasController.
     expect(modules.registerOnController(controller), ModStatus.ok.code);
     expect(modules.isRegistered, isTrue);
+
+    // Default NveDirectOsModules() linking MUST return honest false / Unsupported (zero fake Ok).
+    final defaultLnk = _eventMap(
+      _probe(controller.session, const {'cmd': 'linking_probe', 'url': 'https://nve.dev/default', 'open': true}),
+      'linking_probe',
+    );
+    expect(defaultLnk['can_open'], isFalse);
+    expect(defaultLnk['open_status'], ModStatus.unsupported.code);
+
+    // Calling unregisterAll() or dispose() while a bound controller still has an attached app
+    // MUST fail fast with StateError (no UI-isolate deadlock) and keep state intact.
+    expect(modules.unregisterAll, throwsStateError);
+    expect(modules.isRegistered, isTrue);
+    expect(modules.dispose, throwsStateError);
+    expect(modules.isDisposed, isFalse);
+    expect(modules.isRegistered, isTrue);
+
+    // Detach app first -> unregisterAll and re-registration succeed cleanly, then re-attach app.
+    controller.session.detachApp();
     modules.unregisterAll();
     expect(modules.isRegistered, isFalse);
     expect(modules.registerOnController(controller), ModStatus.ok.code);
     expect(modules.isRegistered, isTrue);
+    controller.session.attachAppLibrary(_openFixtureLib(), symbol: 'nve_direct_os_probe_get_interface');
+    controller.session.tick(0);
 
     // Incoming deep link delivered over MethodChannel('dev.nve.linking') -> DirectEventHub -> Rust!
     final codec = const StandardMethodCodec();
@@ -625,5 +682,16 @@ void main() {
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
     expect(Directory(headless.filesystem.standardPath(StandardPathKind.temp)).existsSync(), isTrue);
+
+    // Explicit openUrlHandler / canOpenUrlHandler on FlutterLinkingAdapter works without MethodChannel.
+    final customOpened = <Uri>[];
+    final customLinking = FlutterLinkingAdapter(
+      openUrlHandler: customOpened.add,
+      canOpenUrlHandler: (uri) => uri.scheme == 'https',
+    );
+    expect(customLinking.canOpenUrl(Uri.parse('https://nve.dev')), isTrue);
+    expect(customLinking.canOpenUrl(Uri.parse('mailto:a@b.c')), isFalse);
+    customLinking.openUrl(Uri.parse('https://nve.dev/custom'));
+    expect(customOpened, [Uri.parse('https://nve.dev/custom')]);
   });
 }

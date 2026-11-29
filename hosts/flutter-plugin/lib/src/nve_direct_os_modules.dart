@@ -15,7 +15,12 @@ import 'package:nve_linking_dart/nve_linking_dart.dart';
 import 'package:nve_secure_store_dart/nve_secure_store_dart.dart';
 import 'package:nve_system_env_dart/nve_system_env_dart.dart' as sys_env;
 
-import 'direct_os_adapters.dart';
+import 'adapters/clipboard_adapter.dart';
+import 'adapters/common.dart';
+import 'adapters/filesystem_adapter.dart';
+import 'adapters/haptics_adapter.dart';
+import 'adapters/linking_adapter.dart';
+import 'adapters/system_env_adapter.dart';
 import 'nve_canvas_controller.dart';
 
 /// Lifecycle container wiring all 6 Dart Direct-FFI OS module leaves into `libnve_runtime` v8.
@@ -26,9 +31,10 @@ import 'nve_canvas_controller.dart';
 /// - Call [dispose] (or [unregisterAll]) on the owning isolate **strictly after** detaching or
 ///   disposing every [RuntimeSession] / [NveCanvasController] that uses these ops (attached apps
 ///   hold `DirectHostRegistry` keep-alive leases until `detachApp()` / `session.dispose()`, and
-///   `unregister_host_ops` waits until all active leases drop). Teardown stops Flutter observers,
-///   detaches event sinks, cancels/settles in-flight async ops, unregisters all 6 ops tables,
-///   closes every `NativeCallable`, and frees native memory cleanly.
+///   `unregister_host_ops` waits until all active leases drop). Sessions registered via
+///   [registerOnSession] / [registerOnController] / [trackSession] are checked mechanically before
+///   teardown so an out-of-order teardown fails fast with [StateError] instead of deadlocking the
+///   Flutter UI isolate.
 final class NveDirectOsModules {
   NveDirectOsModules._({
     required this.clipboard,
@@ -48,6 +54,9 @@ final class NveDirectOsModules {
   ///
   /// - [secureStoreBackend] defaults to [UnsupportedSecureStoreBackend] (zero silent plaintext
   ///   disk fallback; inject a real OS keychain/keystore delegate or opt-in test backend).
+  /// - [enableLinkingChannelLauncher] defaults to `false`: inbound route/deep-link observation is
+  ///   active immediately, while external `linking.open_url` / `can_open_url` return honest
+  ///   `Unsupported` / `false` until a platform handler is explicitly bound.
   /// - Pass [bindFlutterAdapters] `false` to construct pure-Dart leaves without Flutter SDK
   ///   channel/observer wiring (custom adapters may still be passed explicitly).
   factory NveDirectOsModules({
@@ -58,6 +67,7 @@ final class NveDirectOsModules {
     bool attachMethodChannelFilePicker = true,
     HapticsPlatformAdapter? hapticsAdapter,
     LinkingPlatformAdapter? linkingAdapter,
+    bool enableLinkingChannelLauncher = false,
     String? initialUrl,
     SecureStoreBackend? secureStoreBackend,
     sys_env.SystemEnvSnapshotProvider? systemEnvProvider,
@@ -74,7 +84,10 @@ final class NveDirectOsModules {
         ? FlutterHapticsAdapter(onAsyncError: onAdapterAsyncError)
         : null;
     final defaultLinking = bindFlutterAdapters && linkingAdapter == null
-        ? FlutterLinkingAdapter(onAsyncError: onAdapterAsyncError)
+        ? FlutterLinkingAdapter(
+            enableChannelLauncher: enableLinkingChannelLauncher,
+            onAsyncError: onAdapterAsyncError,
+          )
         : null;
     final defaultSystemEnv = bindFlutterAdapters && systemEnvProvider == null
         ? FlutterSystemEnvObserver(accentRgba: accentRgba)
@@ -117,6 +130,8 @@ final class NveDirectOsModules {
   final FlutterLinkingAdapter? flutterLinking;
   final FlutterSystemEnvObserver? flutterSystemEnv;
 
+  final Set<RuntimeSession> _boundSessions = <RuntimeSession>{};
+
   ClipboardHostRegistration? _clipboardReg;
   FilesystemHostRegistration? _filesystemReg;
   SecureStoreHostRegistration? _secureStoreReg;
@@ -139,10 +154,40 @@ final class NveDirectOsModules {
     }
   }
 
+  /// Associates [session] with this container so [unregisterAll] / [dispose] fail fast with
+  /// [StateError] if [session] still holds an attached app surface.
+  void trackSession(RuntimeSession session) {
+    _checkIsolate('trackSession');
+    if (!session.isDisposed) {
+      _boundSessions.add(session);
+    }
+  }
+
+  /// Removes [session] from the active-session teardown guard.
+  void untrackSession(RuntimeSession session) {
+    _checkIsolate('untrackSession');
+    _boundSessions.remove(session);
+  }
+
+  void _assertNoAttachedBoundSessions(String action) {
+    _boundSessions.removeWhere((s) => s.isDisposed);
+    for (final session in _boundSessions) {
+      final (sid, gen) = session.directSurfaceToken();
+      if (sid != 0) {
+        throw StateError(
+          'NveDirectOsModules.$action called while a bound RuntimeSession still has an attached '
+          'app (surfaceId=$sid, reloadGen=$gen). Detach or dispose all bound RuntimeSession / '
+          'NveCanvasController instances before tearing down NveDirectOsModules to avoid '
+          'deadlocking DirectHostRegistry.unregister_and_wait on the owning isolate.',
+        );
+      }
+    }
+  }
+
   /// Registers all 6 OS module leaves onto [api], binds [RuntimeApi.directEventSink], seeds
   /// retained `theme_changed` & `locale_changed` snapshots, and starts Flutter observers.
   ///
-  /// Rolls back cleanly via [unregisterAll] if any module fails registration.
+  /// Rolls back cleanly if any module fails registration.
   int registerAll(
     RuntimeApi api, {
     bool seedRetained = true,
@@ -165,7 +210,7 @@ final class NveDirectOsModules {
       _clipboardReg = clip;
       var rc = clip.registerWith(regFn, unregFn: unregFn);
       if (rc < 0) {
-        unregisterAll();
+        _teardownRegistrations();
         return rc;
       }
 
@@ -173,7 +218,7 @@ final class NveDirectOsModules {
       _filesystemReg = fs;
       rc = fs.registerWith(regFn, unregFn: unregFn);
       if (rc < 0) {
-        unregisterAll();
+        _teardownRegistrations();
         return rc;
       }
 
@@ -181,7 +226,7 @@ final class NveDirectOsModules {
       _secureStoreReg = sec;
       rc = sec.registerWith(regFn, unregFn: unregFn);
       if (rc < 0) {
-        unregisterAll();
+        _teardownRegistrations();
         return rc;
       }
 
@@ -189,7 +234,7 @@ final class NveDirectOsModules {
       _linkingReg = lnk;
       rc = lnk.registerWith(regFn, unregFn: unregFn);
       if (rc < 0) {
-        unregisterAll();
+        _teardownRegistrations();
         return rc;
       }
 
@@ -197,7 +242,7 @@ final class NveDirectOsModules {
       _systemEnvReg = env;
       rc = env.registerWith(regFn, unregFn: unregFn);
       if (rc < 0) {
-        unregisterAll();
+        _teardownRegistrations();
         return rc;
       }
 
@@ -205,7 +250,7 @@ final class NveDirectOsModules {
       _hapticsReg = hap;
       rc = hap.registerWith(regFn, unregFn: unregFn);
       if (rc < 0) {
-        unregisterAll();
+        _teardownRegistrations();
         return rc;
       }
 
@@ -216,7 +261,7 @@ final class NveDirectOsModules {
         target: target,
       );
       if (seedRc < 0) {
-        unregisterAll();
+        _teardownRegistrations();
         return seedRc;
       }
 
@@ -225,18 +270,24 @@ final class NveDirectOsModules {
       _registered = true;
       return ModStatus.ok.code;
     } on Object {
-      unregisterAll();
+      _teardownRegistrations();
       rethrow;
     }
   }
 
-  /// Registers all 6 leaves onto [session]'s underlying [RuntimeApi].
+  /// Registers all 6 leaves onto [session]'s underlying [RuntimeApi] and tracks [session] for
+  /// fail-fast teardown ordering checks.
   int registerOnSession(
     RuntimeSession session, {
     bool seedRetained = true,
     NveSurfaceToken? target,
-  }) =>
-      registerAll(session.api, seedRetained: seedRetained, target: target);
+  }) {
+    final rc = registerAll(session.api, seedRetained: seedRetained, target: target);
+    if (rc >= 0 && !session.isDisposed) {
+      _boundSessions.add(session);
+    }
+    return rc;
+  }
 
   /// Registers all 6 leaves onto [controller]'s underlying [RuntimeSession] / [RuntimeApi].
   int registerOnController(
@@ -246,11 +297,7 @@ final class NveDirectOsModules {
   }) =>
       registerOnSession(controller.session, seedRetained: seedRetained, target: target);
 
-  /// Stops Flutter observers, detaches push-event sinks, and unregisters & closes all 6 native
-  /// ops tables in reverse registration order. Idempotent; allows a subsequent [registerAll]
-  /// unless [dispose] has been called.
-  void unregisterAll() {
-    _checkIsolate('unregisterAll');
+  void _teardownRegistrations() {
     _registered = false;
     flutterSystemEnv?.stopObserving();
     flutterLinking?.stopListening();
@@ -271,13 +318,32 @@ final class NveDirectOsModules {
     _clipboardReg = null;
   }
 
+  /// Stops Flutter observers, detaches push-event sinks, and unregisters & closes all 6 native
+  /// ops tables in reverse registration order. Idempotent; allows a subsequent [registerAll]
+  /// unless [dispose] has been called.
+  ///
+  /// Throws [StateError] without altering registration state if called from a non-owning isolate
+  /// or while any tracked [RuntimeSession] still has an attached app surface.
+  void unregisterAll() {
+    _checkIsolate('unregisterAll');
+    if (_registered) {
+      _assertNoAttachedBoundSessions('unregisterAll');
+    }
+    _boundSessions.clear();
+    _teardownRegistrations();
+  }
+
   /// Permanently unregisters all 6 OS module leaves and releases all native callbacks/memory.
+  ///
+  /// Checks owning-isolate affinity and active tracked sessions before marking this container
+  /// permanently disposed so a rejected call never leaks native resources.
   void dispose() {
+    _checkIsolate('dispose');
     if (_disposed) {
       return;
     }
-    _disposed = true;
     unregisterAll();
+    _disposed = true;
   }
 
   /// Forwards an incoming deep-link URL string into `DirectEventHub` (`url_received`).

@@ -41,6 +41,15 @@ typedef _PickFilesDart = int Function(
   ffi.Pointer<ffi.NativeFunction<NveAsyncBytesDoneNative>>,
   ffi.Pointer<ffi.Void>,
 );
+typedef _SaveFileDart = int Function(
+  ffi.Pointer<ffi.Void>,
+  NveSurfaceToken,
+  int,
+  ffi.Pointer<ffi.Uint8>,
+  int,
+  ffi.Pointer<ffi.NativeFunction<NveAsyncBytesDoneNative>>,
+  ffi.Pointer<ffi.Void>,
+);
 
 void main() {
   test('resolveNativeStandardPath resolves macOS, Linux XDG, Windows, iOS, and Android honestly', () {
@@ -103,6 +112,19 @@ void main() {
       expect(host.readFileBytesSync(filePath), payload);
       expect(host.listDirectorySync(sub), [filePath]);
 
+      // Symlinks (file & directory) delete via Link.deleteSync without deleting their targets.
+      final fileLink = '$sub/data.link';
+      Link(fileLink).createSync(filePath);
+      expect(host.deleteEntrySync(fileLink), isTrue);
+      expect(host.existsSync(filePath), isTrue);
+
+      final dirTarget = '${root.path}/dir_target';
+      host.ensureDirectorySync(dirTarget);
+      final dirLink = '$sub/dir.link';
+      Link(dirLink).createSync(dirTarget);
+      expect(host.deleteEntrySync(dirLink), isTrue);
+      expect(host.existsSync(dirTarget), isTrue);
+
       expect(host.deleteEntrySync(filePath), isTrue);
       expect(host.deleteEntrySync(filePath), isFalse);
       expect(
@@ -118,7 +140,7 @@ void main() {
     }
   });
 
-  test('picker operations return Unsupported without delegate, Cancelled on user cancel or cancel(id)', () async {
+  test('picker operations return Unsupported unbound, Ok([]/None) on user cancel, Cancelled on cancel(id)', () async {
     final host = DartFilesystemHost();
     const pickOpts = FilePickerOptions(
       title: 'Open',
@@ -144,17 +166,11 @@ void main() {
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
 
-    // Delegate returns null -> user cancelled -> ModStatus.cancelled.
+    // Delegate returns null -> user dismissed dialog -> Ok(vec![]) / Ok(None) per filesystem.nve.rs.
     final delegate = _FakePickerDelegate();
     host.attachPicker(delegate);
-    await expectLater(
-      host.pickFiles(pickOpts, requestId: 3),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.cancelled.code)),
-    );
-    await expectLater(
-      host.saveFile(saveOpts, requestId: 4),
-      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.cancelled.code)),
-    );
+    expect(await host.pickFiles(pickOpts, requestId: 3), isEmpty);
+    expect(await host.saveFile(saveOpts, requestId: 4), isNull);
 
     // Delegate returns chosen paths -> succeeds.
     delegate.onPick = (opts, _) async => <String>['/tmp/a.txt', '/tmp/b.txt'];
@@ -191,6 +207,7 @@ void main() {
       final ops = reg.opsPointer.ref;
       final stdFn = ops.standardPath.asFunction<_StandardPathDart>();
       final pickFn = ops.pickFiles.asFunction<_PickFilesDart>();
+      final saveFn = ops.saveFile.asFunction<_SaveFileDart>();
       final surface = nveSurfaceToken(surfaceId: 2, reloadGen: 1);
 
       final sink = DirectBytesSink();
@@ -228,6 +245,28 @@ void main() {
       expect(reader.readU32(), 1);
       expect(reader.readStr(), '/picked/one.png');
       reader.requireEnd();
+
+      // User-dismissed saveFile completes with ModStatus.okNone (1) and empty payload.
+      const saveOpts = SaveFileOptions(
+        title: 'Save',
+        defaultName: 'doc.txt',
+        initialDir: null,
+        filters: <FileFilter>[],
+      );
+      final sw = WireWriter();
+      saveOpts.encodeWire(sw);
+      HybridArena.using<void>((arena) {
+        final slice = arena.bufferSlice(sw.toBytes());
+        expect(
+          saveFn(ops.hostCtx, surface, 202, slice.ptr, slice.len, doneCallable.nativeFunction, ffi.nullptr),
+          ModStatus.ok.code,
+        );
+      });
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      expect(replies.length, 2);
+      expect(replies.last.$1, 202);
+      expect(replies.last.$2, ModStatus.okNone.code);
+      expect(replies.last.$3, isEmpty);
     } finally {
       reg.close();
       doneCallable.close();

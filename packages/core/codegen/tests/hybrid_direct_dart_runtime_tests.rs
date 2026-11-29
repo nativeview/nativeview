@@ -502,7 +502,10 @@ use dart_edge::{
     BoolClientHybrid, DirectEdgeHostClient, EdgeHostBackend, NveHybridOptBool,
     NveModEdgeHostHostOps,
 };
-use nve_abi::{NveModStatus, SurfaceId, SurfaceToken};
+use nve_abi::{
+    DirectHostRegistry, InterfaceId, NveModStatus, SurfaceId, SurfaceToken,
+};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 struct BoolImpl;
 impl BoolClientHybrid for BoolImpl {
@@ -510,6 +513,67 @@ impl BoolClientHybrid for BoolImpl {
     fn fallible_opt_bool(v: Option<bool>) -> Result<Option<bool>, NveModStatus> { Ok(v) }
 }
 dart_edge::export_bool_client_direct!(BoolImpl);
+
+static LEASE_DROPPED_ON_BG: AtomicBool = AtomicBool::new(false);
+static UNREG_CALLS: AtomicU32 = AtomicU32::new(0);
+static TEST_REGISTRY: std::sync::OnceLock<DirectHostRegistry> = std::sync::OnceLock::new();
+
+fn test_registry() -> &'static DirectHostRegistry {
+    TEST_REGISTRY.get_or_init(DirectHostRegistry::new)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nve_test_reg_host_ops(
+    interface_id: u32,
+    schema_hash: u64,
+    ops: *const c_void,
+    ops_size: usize,
+) -> i32 {
+    unsafe { test_registry().register(InterfaceId(interface_id), schema_hash, ops, ops_size) }.as_i32()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nve_test_unreg_host_ops(
+    interface_id: u32,
+    schema_hash: u64,
+    ops: *const c_void,
+) -> u8 {
+    UNREG_CALLS.fetch_add(1, Ordering::SeqCst);
+    u8::from(test_registry().unregister_and_wait(InterfaceId(interface_id), schema_hash, ops))
+}
+
+/// Acquires a `HostOpsKeepAlive` via `acquire_keep_alive_for_host_ctx(ops.host_ctx)` — proving
+/// Dart sets a unique non-null `hostCtx` that pins ops across async cancellation — and holds the
+/// lease on a background thread for 30ms before dropping it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nve_test_pin_host_ctx_on_bg_thread(
+    ops: *const NveModEdgeHostHostOps,
+) -> i32 {
+    LEASE_DROPPED_ON_BG.store(false, Ordering::SeqCst);
+    let raw = unsafe { &*ops };
+    if raw.host_ctx.is_null() || raw.host_ctx.cast_const() != ops.cast::<c_void>() {
+        return -301;
+    }
+    let Some(keep_alive) = test_registry().acquire_keep_alive_for_host_ctx(raw.host_ctx) else {
+        return -302;
+    };
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        LEASE_DROPPED_ON_BG.store(true, Ordering::SeqCst);
+        drop(keep_alive);
+    });
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn nve_test_lease_dropped_on_bg() -> u8 {
+    u8::from(LEASE_DROPPED_ON_BG.load(Ordering::SeqCst))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn nve_test_unreg_call_count() -> u32 {
+    UNREG_CALLS.load(Ordering::SeqCst)
+}
 
 /// Hostile symbol that returns non-canonical `value = 2` inside `NveHybridOptBool`.
 #[unsafe(no_mangle)]
@@ -566,23 +630,25 @@ unsafe extern "C" fn capture_async_done(
     *ASYNC_STATUS.lock().unwrap() = Some(status);
 }
 
-/// Starts async `run_async_str("surrogate")` on the Dart isolate (the Future resolves asynchronously
-/// on the Dart event loop) AND invokes `ops.cancel` from a background Rust OS thread!
+/// Starts async `run_async_str(tag, req_id)` on the Dart isolate AND invokes `ops.cancel(cancel_req_id)`
+/// from a background Rust OS thread!
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nve_test_dart_edge_start_async_and_bg_cancel(
     ops: *const NveModEdgeHostHostOps,
+    req_id: u64,
     cancel_req_id: u64,
+    resolve_ok: u8,
 ) -> i32 {
     *ASYNC_STATUS.lock().unwrap() = None;
     let raw = unsafe { &*ops };
     let surface = SurfaceToken::new(SurfaceId::new(1, 1), 1);
     let run_fn = raw.run_async_str.unwrap();
-    let tag = b"surrogate";
+    let tag: &[u8] = if resolve_ok != 0 { b"late-ok" } else { b"surrogate" };
     let start_rc = unsafe {
         run_fn(
             raw.host_ctx,
             surface,
-            42,
+            req_id,
             tag.as_ptr(),
             tag.len(),
             Some(capture_async_done),
@@ -615,6 +681,7 @@ import 'dart:ffi' as ffi;
 
 import 'package:nve_direct_dart_edge/dart_edge_hybrid.generated.dart';
 import 'package:nve_host/nve_host.dart';
+import 'package:nve_host/nve_host_ffi.dart';
 
 void expect(bool cond, String msg) {
   if (!cond) throw StateError('assertion failed: $msg');
@@ -622,6 +689,7 @@ void expect(bool cond, String msg) {
 
 final class _DartEdgeHost extends HybridEdgeHostHost {
   final Completer<int> cancelReceived = Completer<int>();
+  final Completer<String> lateOkGate = Completer<String>();
   int lastRequestId = 0;
 
   @override
@@ -635,6 +703,9 @@ final class _DartEdgeHost extends HybridEdgeHostHost {
   @override
   Future<String> runAsyncStr(String tag, {int requestId = 0}) {
     lastRequestId = requestId;
+    if (tag == 'late-ok') {
+      return lateOkGate.future;
+    }
     return Future<String>.delayed(
       const Duration(milliseconds: 5),
       () => throw const DirectException(-1, 'async \uD800 surrogate'),
@@ -643,6 +714,8 @@ final class _DartEdgeHost extends HybridEdgeHostHost {
 
   @override
   void cancel(int requestId) {
+    // Deliberately does NOT reject lateOkGate so the generated thunk's `_settled` flag must
+    // suppress any late Ok completion on its own!
     if (!cancelReceived.isCompleted) {
       cancelReceived.complete(requestId);
     }
@@ -651,10 +724,21 @@ final class _DartEdgeHost extends HybridEdgeHostHost {
 
 typedef _EdgeSyncNative = ffi.Int32 Function(ffi.Pointer<NveModEdgeHostHostOps>);
 typedef _EdgeSyncDart = int Function(ffi.Pointer<NveModEdgeHostHostOps>);
-typedef _EdgeStartAsyncNative = ffi.Int32 Function(ffi.Pointer<NveModEdgeHostHostOps>, ffi.Uint64);
-typedef _EdgeStartAsyncDart = int Function(ffi.Pointer<NveModEdgeHostHostOps>, int);
+typedef _EdgeStartAsyncNative = ffi.Int32 Function(
+  ffi.Pointer<NveModEdgeHostHostOps>,
+  ffi.Uint64,
+  ffi.Uint64,
+  ffi.Uint8,
+);
+typedef _EdgeStartAsyncDart = int Function(ffi.Pointer<NveModEdgeHostHostOps>, int, int, int);
 typedef _PollStatusNative = ffi.Int32 Function();
 typedef _PollStatusDart = int Function();
+typedef _PinHostCtxNative = ffi.Int32 Function(ffi.Pointer<NveModEdgeHostHostOps>);
+typedef _PinHostCtxDart = int Function(ffi.Pointer<NveModEdgeHostHostOps>);
+typedef _LeaseDroppedNative = ffi.Uint8 Function();
+typedef _LeaseDroppedDart = int Function();
+typedef _UnregCountNative = ffi.Uint32 Function();
+typedef _UnregCountDart = int Function();
 
 Future<void> main(List<String> args) async {
   final lib = ffi.DynamicLibrary.open(args[0]);
@@ -665,6 +749,12 @@ Future<void> main(List<String> args) async {
   final pollStatus = lib.lookupFunction<_PollStatusNative, _PollStatusDart>(
     'nve_test_dart_edge_poll_async_status',
   );
+  final regFn = lib.lookupFunction<NveDirectRegisterOpsNative, NveDirectRegisterOpsDart>('nve_test_reg_host_ops');
+  final unregFn =
+      lib.lookupFunction<NveDirectUnregisterOpsNative, NveDirectUnregisterOpsDart>('nve_test_unreg_host_ops');
+  final pinHostCtx = lib.lookupFunction<_PinHostCtxNative, _PinHostCtxDart>('nve_test_pin_host_ctx_on_bg_thread');
+  final leaseDropped = lib.lookupFunction<_LeaseDroppedNative, _LeaseDroppedDart>('nve_test_lease_dropped_on_bg');
+  final unregCount = lib.lookupFunction<_UnregCountNative, _UnregCountDart>('nve_test_unreg_call_count');
 
   // P0-3: Option<bool> client roundtrip (null, false, true) + hostile decodeBoolAbi(2) rejection.
   final client = BoolClientDirectClient.resolve(lib);
@@ -683,14 +773,23 @@ Future<void> main(List<String> args) async {
   }
   expect(badBoolCaught, 'decodeBoolAbi(2) throws codec');
 
-  // P0-3 + P1-3: Dart host Option<bool>, sync surrogate error, async surrogate error, AND bg-thread cancel!
+  // P0-3 + P1-3 + P0-1 + P1-5: Dart host Option<bool>, surrogate errors, bg-thread cancel
+  // suppressing late Ok, double registerWith rejection, and DirectHostRegistry hostCtx lease pinning!
   final hostImpl = _DartEdgeHost();
   final reg = EdgeHostHostRegistration(hostImpl);
   try {
+    expect(reg.opsPointer.ref.hostCtx == reg.opsPointer.cast<ffi.Void>(), 'hostCtx must equal non-null ops pointer');
+    expect(reg.registerWith(regFn, unregFn: unregFn) >= 0, 'first registerWith succeeds');
+    expect(reg.isRegistered, 'reg.isRegistered after first registerWith');
+    expect(
+      reg.registerWith(regFn, unregFn: unregFn) == ModStatus.invalidArg.code,
+      'duplicate registerWith must return invalidArg without overwriting unregFn',
+    );
+
     final syncRc = callSync(reg.opsPointer);
     expect(syncRc == 0, 'nve_test_dart_edge_sync failed: $syncRc');
 
-    final asyncStartRc = startAsync(reg.opsPointer, 777);
+    final asyncStartRc = startAsync(reg.opsPointer, 42, 777, 0);
     expect(asyncStartRc == 0, 'startAsync failed: $asyncStartRc');
     expect(hostImpl.lastRequestId == 42, 'expected requestId 42, got ${hostImpl.lastRequestId}');
 
@@ -706,10 +805,25 @@ Future<void> main(List<String> args) async {
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
     expect(st == -1, 'expected async error status -1 despite lone surrogate, got $st');
+
+    // Start request 43 and cancel 43 while _impl.cancel is a no-op for lateOkGate:
+    // generated _thunkCancel must mark _settled = true so resolving lateOkGate never calls on_done!
+    expect(startAsync(reg.opsPointer, 43, 43, 1) == 0, 'startAsync 43 failed');
+    await Future<void>.delayed(const Duration(milliseconds: 15));
+    hostImpl.lateOkGate.complete('should-be-suppressed');
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(pollStatus() == 9999, 'late Ok completion after cancel(43) must be suppressed, got ${pollStatus()}');
+
+    // Acquire a DirectHostRegistry HostOpsKeepAlive via hostCtx on a background thread (held 30ms),
+    // then close() on the Dart isolate: unregister_and_wait MUST block until the bg lease drops!
+    expect(pinHostCtx(reg.opsPointer) == 0, 'DirectHostRegistry must pin non-null Dart hostCtx');
+    expect(leaseDropped() == 0, 'background lease must still be held before close()');
   } finally {
     reg.close();
     expect(reg.isClosed, 'expected reg.isClosed after close');
   }
+  expect(leaseDropped() == 1, 'reg.close() must wait until DirectHostRegistry keep-alive lease drops');
+  expect(unregCount() == 1, 'unregFn must be invoked exactly once on close()');
 
   print('DIRECT_DART_EDGE_OK');
 }

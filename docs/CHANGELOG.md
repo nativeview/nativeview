@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Direct-First Hybrid FFI Phase 4D — Round-1 Review Fixes (2 P0 / 5 P1 / 4 P2)
+
+- **Dart Direct-Host Codegen & `host-dart` Soundness (`packages/core/codegen/src/targets/dart/hybrid/{direct_host,direct_host_thunks,mod}.rs`, `hybrid_direct_dart_runtime_tests.rs`, `packages/core/host-dart/lib/src/runtime_session.dart`)**:
+  - Set `_ops.ref.hostCtx = _ops.cast<ffi.Void>()` so `DirectHostRegistry::acquire_keep_alive_for_host_ctx` genuinely pins Dart ops tables across `DirectAsyncSlab` cancellation and `close()` drains/waits on active leases (split thunk emitters into `direct_host_thunks.rs` to stay `< 650` lines).
+  - Guarded duplicate `registerWith` (`ModStatus.invalidArg`), wired `_thunkCancel` through `_inFlight`'s `_abort(false)` closure so cancelled ops mark `_settled = true` and can never emit `Ok` late even with a no-op `cancel`, and wrapped constructor `NativeCallable` allocations in `try/catch` `_closeNativeResources()` cleanup.
+  - Switched `RuntimeSession.directEventEmit` and `RuntimeSession.directAsyncDone` to scoped `HybridArena.using` (zero allocation when empty) so re-entrant calls from Direct-FFI callbacks never alias `_bytes` or `_surfaceToken`.
+- **6 Dart Leaves & Flutter Plugin Honesty/Parity (`packages/modules/{filesystem,linking,system-env}/dart`, `hosts/flutter-plugin`, `docs/quality-audit.md`)**:
+  - Made `FlutterLinkingAdapter` return honest `false` / `ModStatus.unsupported` for external `canOpenUrl` / `openUrl` by default unless `enableChannelLauncher: true` or `openUrlHandler` / `canOpenUrlHandler` is supplied (while keeping inbound route/deep-link observation active).
+  - Split `direct_os_adapters.dart` into 6 focused files under `hosts/flutter-plugin/lib/src/adapters/`, added `_mutationEpoch` in `FlutterClipboardAdapter.readTextAsync()` to prevent stale `getData` responses from clobbering newer writes/clears, moved `_checkIsolate('dispose')` & `unregisterAll()` ahead of `_disposed = true`, and added a fail-fast active-session guard on `NveDirectOsModules.{unregisterAll,dispose}` preventing UI-isolate `unregister_and_wait` deadlocks.
+  - Aligned `DartFilesystemHost` user-dismissed picker behavior with `filesystem.nve.rs` and all 5 other native hosts (`Ok(vec![])` for `pick_files`, `Ok(None)` / `ModStatus.okNone` for `save_file`; `ModStatus.cancelled` strictly for programmatic `cancel(requestId)`), dispatched `FileSystemEntityType.link` to `Link(path).deleteSync()`, and added `Isolate.current.hashCode` to atomic temp filenames.
+  - Aligned `DartLinkingHost.canOpenUrl` backslash rejection with `openUrl` and rejected unpaired UTF-16 surrogates in `validateLinkingUrl`; fixed `parsePlatformLocale` to stop scanning for regions at BCP-47 1-char singleton subtags (`-u-`/`-t-`/`-x-`) and default separator-only tags (`---`) to `en-US`; documented `NativeCallable.isolateLocal` thread affinity and `nve pair` `wire_to_direct_*` omission honestly in `hosts/flutter-plugin/README.md` and `docs/quality-audit.md`.
+
 ## Direct-First Hybrid FFI Phase 4D — Flutter Plugin & 6 Standalone Dart Direct-FFI OS Module Leaves
 
 - **Hardened Dart Direct-Host Codegen & `host-dart` v8 Direct Helpers (`packages/core/codegen/src/targets/dart/hybrid/{mod,type_helpers,direct_host}.rs`, `packages/core/codegen/tests/hybrid_direct_dart_runtime_tests.rs`, `packages/core/host-dart/lib/src/{hybrid_ffi,runtime_api,runtime_session}.dart`)**:

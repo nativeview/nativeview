@@ -4,6 +4,7 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate' show Isolate;
 import 'dart:typed_data';
 
 import 'package:nve_host/nve_host.dart';
@@ -15,8 +16,10 @@ typedef StandardPathResolver = String? Function(StandardPathKind kind);
 
 /// Pluggable non-blocking file & directory picker delegate for [DartFilesystemHost].
 ///
-/// Return `null` when the user cancels the dialog; [DartFilesystemHost] translates that cleanly
-/// into `ModStatus.cancelled` (`-6`).
+/// Return `null` when the user dismisses the dialog: per `filesystem.nve.rs`, [DartFilesystemHost]
+/// resolves user-dismissed `pickFiles` to `const <String>[]` (`Ok(vec![])`) and user-dismissed
+/// `saveFile` to `null` (`Ok(None)` / `ModStatus.okNone`), reserving `ModStatus.cancelled` (`-6`)
+/// strictly for programmatic `cancel(requestId)` / pre-cancel tombstones.
 abstract interface class FilePickerDelegate {
   /// Opens a file or directory picker dialog. Returns `null` when cancelled by the user.
   Future<List<String>?> pickFiles(FilePickerOptions options, {int requestId = 0});
@@ -253,9 +256,7 @@ final class DartFilesystemHost extends HybridFilesystemHost {
             return;
           }
           if (paths == null) {
-            completer.completeError(
-              DirectException(ModStatus.cancelled.code, 'user cancelled file picker'),
-            );
+            completer.complete(const <String>[]);
             return;
           }
           completer.complete(List<String>.unmodifiable(paths));
@@ -325,9 +326,7 @@ final class DartFilesystemHost extends HybridFilesystemHost {
             return;
           }
           if (path == null || path.isEmpty) {
-            completer.completeError(
-              DirectException(ModStatus.cancelled.code, 'user cancelled save file dialog'),
-            );
+            completer.complete(null);
             return;
           }
           completer.complete(path);
@@ -390,7 +389,7 @@ final class DartFilesystemHost extends HybridFilesystemHost {
     _requireNonEmptyPath(path);
     final target = File(path);
     final parent = target.parent;
-    final tmp = File('${target.path}.nve-tmp-$pid-${++_atomicTmpCounter}');
+    final tmp = File('${target.path}.nve-tmp-$pid-${Isolate.current.hashCode}-${++_atomicTmpCounter}');
     try {
       if (!parent.existsSync()) {
         parent.createSync(recursive: true);
@@ -434,6 +433,8 @@ final class DartFilesystemHost extends HybridFilesystemHost {
     try {
       if (type == FileSystemEntityType.directory) {
         Directory(path).deleteSync(recursive: recursive);
+      } else if (type == FileSystemEntityType.link) {
+        Link(path).deleteSync();
       } else {
         File(path).deleteSync();
       }

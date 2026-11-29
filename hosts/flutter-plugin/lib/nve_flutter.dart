@@ -17,8 +17,13 @@ export 'package:nve_linking_dart/nve_linking_dart.dart';
 export 'package:nve_secure_store_dart/nve_secure_store_dart.dart';
 export 'package:nve_system_env_dart/nve_system_env_dart.dart' hide TextDirection;
 
+export 'src/adapters/clipboard_adapter.dart';
+export 'src/adapters/common.dart';
+export 'src/adapters/filesystem_adapter.dart';
+export 'src/adapters/haptics_adapter.dart';
+export 'src/adapters/linking_adapter.dart';
+export 'src/adapters/system_env_adapter.dart';
 export 'src/canvas_semantics.dart';
-export 'src/direct_os_adapters.dart';
 export 'src/draw_list_painter.dart';
 export 'src/nve_canvas_controller.dart';
 export 'src/nve_canvas_view.dart';

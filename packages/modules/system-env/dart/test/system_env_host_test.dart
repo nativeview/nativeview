@@ -58,6 +58,28 @@ void main() {
     final cLocale = parsePlatformLocale('C', timezone: 'UTC');
     expect(cLocale.tag, 'en-US');
 
+    final extU = parsePlatformLocale('en-u-ca-gregory', timezone: 'UTC');
+    expect(extU.language, 'en');
+    expect(extU.region, '');
+    expect(extU.tag, 'en-u-ca-gregory');
+
+    final privX = parsePlatformLocale('en-x-us', timezone: 'UTC');
+    expect(privX.language, 'en');
+    expect(privX.region, '');
+
+    final zhTwExt = parsePlatformLocale('zh-Hant-TW-u-ca-roc', timezone: 'UTC');
+    expect(zhTwExt.language, 'zh');
+    expect(zhTwExt.region, 'TW');
+
+    final esLatam = parsePlatformLocale('es-419-u-nu-latn', timezone: 'UTC');
+    expect(esLatam.language, 'es');
+    expect(esLatam.region, '419');
+
+    final dashOnly = parsePlatformLocale('---', timezone: 'UTC');
+    expect(dashOnly.tag, 'en-US');
+    expect(dashOnly.language, 'en');
+    expect(dashOnly.region, 'US');
+
     expect(clampFontScaleX1000(double.nan), 1000);
     expect(clampFontScaleX1000(0.1), 250);
     expect(clampFontScaleX1000(9.0), 5000);

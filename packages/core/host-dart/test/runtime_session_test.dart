@@ -322,6 +322,17 @@ void _v6MeasureFrame0AndHostServices(Check c, RuntimeApi api, RuntimeSession att
   final canonBroadcast = nveSurfaceToken(surfaceId: 0, reloadGen: 99);
   c.eq((canonBroadcast.surfaceId, canonBroadcast.reloadGen), (0, 0), 'nveSurfaceToken canonicalizes broadcast');
   attached.directAsyncDone(999999, ModStatus.cancelled.code);
+  attached.directAsyncDone(999998, ModStatus.ok.code, Uint8List.fromList([1, 2, 3, 4]));
+  c.eq(
+    attached.directEventEmit(0, 0, 0x14, 1, payload: Uint8List.fromList([7, 8, 9])),
+    ModStatus.ok.code,
+    'directEventEmit handles non-empty payload via HybridArena cleanly',
+  );
+  c.eq(
+    attached.directEventEmit(0, 0, 0x14, 1),
+    ModStatus.ok.code,
+    'directEventEmit handles empty payload without allocation cleanly',
+  );
   c.eq(
     directEmitEventBytes(api.directEventSink, canonBroadcast, 0x14, 1, false, Uint8List(0)),
     ModStatus.ok.code,
