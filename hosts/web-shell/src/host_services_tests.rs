@@ -547,4 +547,81 @@ mod suite {
         assert!(holder.lock().unwrap().is_none());
         assert_eq!(async_table.len(), 1);
     }
+
+    #[test]
+    fn web_direct_cancel_async_slot_bails_out_safely_after_target_drop() {
+        use core::ffi::c_void;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use nve_abi::{NveModStatus, SurfaceId, SurfaceToken};
+
+        unsafe extern "C" fn count_cancel(
+            ctx: *mut c_void,
+            _surface: SurfaceToken,
+            _req_id: u64,
+        ) {
+            // SAFETY: Test passes pointer to stack-resident `AtomicUsize`.
+            let counter = unsafe { &*ctx.cast::<AtomicUsize>() };
+            counter.fetch_add(1, Ordering::Relaxed);
+        }
+
+        let clip = Arc::new(WebClipboard::headless());
+        let env_svc = Arc::new(WebSystemEnv::with_initial(
+            ThemeSnapshot::default(),
+            LocaleSnapshot::default(),
+        ));
+        let web_host = WebHostServices::headless(clip, env_svc);
+        let direct_env = web_host.direct_env();
+        let alloc_fn = direct_env.alloc_async_slot.expect("alloc_async_slot");
+        let cancel_fn = direct_env.cancel_async_slot.expect("cancel_async_slot");
+
+        // Live cancel invokes callback exactly once; duplicate cancel returns NotFound.
+        let live_cancels = AtomicUsize::new(0);
+        // SAFETY: `live_cancels` outlives both cancel invocations.
+        let req1 = unsafe {
+            alloc_fn(
+                direct_env.env_ctx,
+                SurfaceToken::new(SurfaceId::ROOT, 1),
+                11,
+                Some(count_cancel),
+                (&live_cancels as *const AtomicUsize).cast_mut().cast(),
+            )
+        };
+        assert_ne!(req1, 0);
+        assert_eq!(
+            // SAFETY: `direct_env.env_ctx` is live.
+            unsafe { cancel_fn(direct_env.env_ctx, req1) },
+            NveModStatus::Ok.as_i32()
+        );
+        assert_eq!(live_cancels.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            // SAFETY: duplicate cancel on same id must return NotFound without re-invoking callback.
+            unsafe { cancel_fn(direct_env.env_ctx, req1) },
+            NveModStatus::NotFound.as_i32()
+        );
+        assert_eq!(live_cancels.load(Ordering::Relaxed), 1);
+
+        // Allocate a second slot, drop `web_host` (draining & freeing target), then call
+        // `cancel_async_slot` with the stale `env_ctx`: must return NotFound without UAF.
+        let drop_cancels = AtomicUsize::new(0);
+        // SAFETY: `drop_cancels` outlives drop + stale cancel probe.
+        let req2 = unsafe {
+            alloc_fn(
+                direct_env.env_ctx,
+                SurfaceToken::new(SurfaceId::ROOT, 1),
+                22,
+                Some(count_cancel),
+                (&drop_cancels as *const AtomicUsize).cast_mut().cast(),
+            )
+        };
+        assert_ne!(req2, 0);
+        drop(web_host);
+        assert_eq!(drop_cancels.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            // SAFETY: `env_ctx` is a generation/table integer ID; stale lookup returns NotFound.
+            unsafe { cancel_fn(direct_env.env_ctx, req2) },
+            NveModStatus::NotFound.as_i32()
+        );
+        assert_eq!(drop_cancels.load(Ordering::Relaxed), 1);
+    }
 }

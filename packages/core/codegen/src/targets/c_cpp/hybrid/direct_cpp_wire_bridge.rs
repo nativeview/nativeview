@@ -30,7 +30,7 @@ pub(super) fn emit_cpp_wire_to_direct_method(
 
     writeln!(
         out,
-        "  static int32_t wire_to_direct_{snake}(const void* raw_ops, NveSurfaceToken surface, uint32_t method_id, const uint8_t* req_ptr, size_t req_len, NveAsyncBytesDone on_done, void* done_ctx) noexcept {{"
+        "  static int32_t wire_to_direct_{snake}(const void* raw_ops, NveSurfaceToken surface, uint64_t request_id, uint32_t method_id, const uint8_t* req_ptr, size_t req_len, NveAsyncBytesDone on_done, void* done_ctx) noexcept {{"
     );
     writeln!(out, "    if (!raw_ops) return NVE_MOD_NULL_HANDLE;");
     writeln!(out, "    if (!nve::host::valid_slice(req_ptr, req_len)) return NVE_MOD_INVALID_ARG;");
@@ -52,7 +52,7 @@ pub(super) fn emit_cpp_wire_to_direct_method(
     writeln!(out, "      return NVE_MOD_OK;");
     writeln!(out, "    }}");
     writeln!(out, "    if (!on_done) return NVE_MOD_INVALID_ARG;");
-    writeln!(out, "    const uint64_t req_id = nve::host::next_wire_bridge_call_id();");
+    writeln!(out, "    const uint64_t req_id = request_id;");
     writeln!(out, "    try {{");
     writeln!(out, "      switch (method_id) {{");
     for method in &m.methods {

@@ -19,6 +19,9 @@ final class GeneratedTest {
         c.that(NveModuleTables.all().length > 0, "capability-module tables are generated");
         for (NveModuleTables.Info t : NveModuleTables.all()) table(c, t.key, t.name, t.words, t.fields());
         c.eq(NveRuntimeAbi.STATUS_OK, 0, "NveRuntimeStatus values are STATUS_*");
+        c.eq(NveAbi.MOD_INVALID_ARG, -4, "NveModStatus.InvalidArg is -4 (not STATUS_INVALID_ARG == +1)");
+        c.that(NveAbi.MOD_INVALID_ARG != NveRuntimeAbi.STATUS_INVALID_ARG,
+                "MOD_INVALID_ARG must remain distinct from STATUS_INVALID_ARG");
         c.eq(NveRuntimeAbi.SIZEOF_NODE_ROW, 32, "NveNodeRow stride");
         c.eq(NveAbi.SIZEOF_EVENT, 64, "NveEvent stride");
         c.eq(NveAbi.EVENT_OFFSET_PAYLOAD, 32, "NveEvent.payload @32");

@@ -93,7 +93,7 @@ pub use sink::{
     wasm_async_done_trampoline, wasm_bytes_sink_trampoline, wasm_direct_alloc, wasm_direct_free,
 };
 pub use sink::{
-    current_wire_call_id, decode_async_opt_payload, decode_async_payload, direct_bool_arg,
+    decode_async_opt_payload, decode_async_payload, direct_bool_arg,
     direct_bytes_arg, direct_call_bytes_sink, direct_call_opt_bytes_sink,
     direct_call_opt_string_err_bytes_sink, direct_call_string_err_bytes_sink,
     direct_check_opt_status, direct_check_status, direct_static_async_done, direct_str_arg,

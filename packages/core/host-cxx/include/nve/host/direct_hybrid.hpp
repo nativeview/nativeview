@@ -272,15 +272,6 @@ inline int32_t push_direct_event(
       sink.sink_ctx, canonicalize_surface_token(target), service_id, event_id, flags, ptr, payload.size());
 }
 
-/// Returns a monotonic non-zero request ID for C++ `wire_to_direct_*` bridge calls.
-[[nodiscard]] inline uint64_t next_wire_bridge_call_id() noexcept {
-  static std::atomic<uint64_t> next_id{1u};
-  for (;;) {
-    const uint64_t id = next_id.fetch_add(1u, std::memory_order_relaxed);
-    if (id != 0u) return id;
-  }
-}
-
 /// Process-wide cancellation-safe `Option<T>` async wire adapter for C++ `wire_to_direct_*`.
 class WireOptionAsyncRegistry final {
  public:
@@ -320,6 +311,10 @@ class WireOptionAsyncRegistry final {
       const std::span<const uint8_t> sp =
           valid_slice(ptr, len) && len > 0u ? std::span<const uint8_t>(ptr, len) : std::span<const uint8_t>{};
       invoke_async_done(entry.on_done, entry.done_ctx, request_id, status, sp);
+      return;
+    }
+    if (status != NVE_MOD_OK) {
+      invoke_async_done(entry.on_done, entry.done_ctx, request_id, NVE_MOD_CODEC, {});
       return;
     }
     if (!valid_slice(ptr, len)) {

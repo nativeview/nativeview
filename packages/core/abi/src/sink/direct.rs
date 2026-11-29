@@ -263,6 +263,7 @@ nve_abi_macros::abi_callbacks! {
     pub type NveDirectWireBridgeFn = unsafe extern "C" fn(
         ops: *const c_void,
         surface: NveSurfaceToken,
+        request_id: u64,
         method_id: u32,
         req_ptr: *const u8,
         req_len: usize,

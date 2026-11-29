@@ -62,8 +62,7 @@ pub use registry::{
     HostOpsLease,
 };
 pub use wire_bridge::{
-    current_wire_call_id, register_direct_wire_bridge, wire_option_async_done_trampoline,
-    DirectWireBridgeRegistry,
+    register_direct_wire_bridge, wire_option_async_done_trampoline, DirectWireBridgeRegistry,
 };
 
 /// Reload-safe 8-byte C-ABI POD token binding a [`SurfaceId`] to its monotonic `reload_gen`.

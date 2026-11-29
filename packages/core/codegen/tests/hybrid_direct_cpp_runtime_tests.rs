@@ -393,15 +393,21 @@ class MockFileDialogHost final : public HybridFileDialogHost {
     std::thread([title, cb = std::move(on_done)]() mutable {
       if (!title.has_value()) {
         cb(NVE_MOD_OK_NONE, std::nullopt);
+      } else if (*title == "BAD_POS") {
+        cb(42, std::string("bad-positive-status"));
+      } else if (*title == "HOLD") {
+        return;
       } else {
         cb(NVE_MOD_OK, std::string("/var/tmp/nve-test/") + *title);
       }
     }).detach();
   }
-  void cancel(NveSurfaceToken, uint64_t) override {
+  void cancel(NveSurfaceToken, uint64_t req_id) override {
+    last_cancelled_id_.store(req_id, std::memory_order_release);
     cancelled_.fetch_add(1, std::memory_order_relaxed);
   }
   std::atomic<int> cancelled_{0};
+  std::atomic<uint64_t> last_cancelled_id_{0};
 };
 
 static void push_events_from_cpp(NveDirectEventSink sink) {
@@ -516,6 +522,94 @@ int main() {
   FileDialogHostRegistration dialog_reg(dialog_host);
   assert(nve_test_rust_calls_cpp_hosts(
              theme_reg.ops(), clip_reg.ops(), dialog_reg.ops(), &push_events_from_cpp) == 0);
+
+  // 3. C++20 `wire_to_direct_file_dialog`: explicit request_id round-trip, cancel, & bad positive status.
+  {
+    struct WireCapture {
+      std::mutex mu;
+      bool done = false;
+      uint64_t req_id = 0;
+      int32_t status = 0;
+      std::vector<uint8_t> payload;
+    };
+    auto on_wire_done = [](void* ctx, uint64_t req_id, int32_t status, const uint8_t* ptr, size_t len) noexcept {
+      auto* cap = static_cast<WireCapture*>(ctx);
+      std::lock_guard<std::mutex> lk(cap->mu);
+      cap->done = true;
+      cap->req_id = req_id;
+      cap->status = status;
+      cap->payload.assign(len ? ptr : nullptr, len ? ptr + len : nullptr);
+    };
+    const NveSurfaceToken surface{9u, 2u};
+
+    // 3a. Async Some(...) round-trip preserves exact explicit request_id.
+    {
+      WireCapture cap;
+      const uint64_t explicit_id = 0xCAFE1234567890ABULL;
+      const std::string title = "wire-ok";
+      std::vector<uint8_t> req(1u + title.size());
+      req[0] = 1u;
+      std::memcpy(req.data() + 1u, title.data(), title.size());
+      const int32_t rc = FileDialogHostRegistration::wire_to_direct_file_dialog(
+          dialog_reg.ops(), surface, explicit_id, NVE_MOD_FILE_DIALOG_METHOD_PICK_FOLDER,
+          req.data(), req.size(), on_wire_done, &cap);
+      assert(rc == NVE_MOD_OK);
+      for (int i = 0; i < 400; ++i) {
+        {
+          std::lock_guard<std::mutex> lk(cap.mu);
+          if (cap.done) break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+      }
+      std::lock_guard<std::mutex> lk(cap.mu);
+      assert(cap.done && cap.req_id == explicit_id && cap.status == NVE_MOD_OK);
+      const std::string expected = "/var/tmp/nve-test/wire-ok";
+      assert(cap.payload.size() == 1u + expected.size() && cap.payload[0] == 1u);
+      assert(std::memcmp(cap.payload.data() + 1u, expected.data(), expected.size()) == 0);
+    }
+
+    // 3b. Unknown positive status (+42) from async op maps to NVE_MOD_CODEC with exact request_id.
+    {
+      WireCapture cap;
+      const uint64_t explicit_id = 0xCAFE56789ABCDEF0ULL;
+      const std::string title = "BAD_POS";
+      std::vector<uint8_t> req(1u + title.size());
+      req[0] = 1u;
+      std::memcpy(req.data() + 1u, title.data(), title.size());
+      const int32_t rc = FileDialogHostRegistration::wire_to_direct_file_dialog(
+          dialog_reg.ops(), surface, explicit_id, NVE_MOD_FILE_DIALOG_METHOD_PICK_FOLDER,
+          req.data(), req.size(), on_wire_done, &cap);
+      assert(rc == NVE_MOD_OK);
+      for (int i = 0; i < 400; ++i) {
+        {
+          std::lock_guard<std::mutex> lk(cap.mu);
+          if (cap.done) break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+      }
+      std::lock_guard<std::mutex> lk(cap.mu);
+      assert(cap.done && cap.req_id == explicit_id && cap.status == NVE_MOD_CODEC);
+      assert(cap.payload.empty());
+    }
+
+    // 3c. Explicit cancel sentinel (method_id == 0) forwards exact cancel_id to MockFileDialogHost::cancel.
+    {
+      WireCapture cap;
+      const uint64_t cancel_id = 0xCAFE999988887777ULL;
+      const std::string title = "HOLD";
+      std::vector<uint8_t> req(1u + title.size());
+      req[0] = 1u;
+      std::memcpy(req.data() + 1u, title.data(), title.size());
+      assert(FileDialogHostRegistration::wire_to_direct_file_dialog(
+                 dialog_reg.ops(), surface, cancel_id, NVE_MOD_FILE_DIALOG_METHOD_PICK_FOLDER,
+                 req.data(), req.size(), on_wire_done, &cap) == NVE_MOD_OK);
+      uint8_t cancel_bytes[8];
+      for (size_t i = 0; i < 8; ++i) cancel_bytes[i] = static_cast<uint8_t>((cancel_id >> (i * 8u)) & 0xFFu);
+      assert(FileDialogHostRegistration::wire_to_direct_file_dialog(
+                 dialog_reg.ops(), surface, cancel_id, 0u, cancel_bytes, 8u, on_wire_done, &cap) == NVE_MOD_OK);
+      assert(dialog_host.last_cancelled_id_.load(std::memory_order_acquire) == cancel_id);
+    }
+  }
 
   std::puts("DIRECT_CPP_E2E_OK");
   return 0;

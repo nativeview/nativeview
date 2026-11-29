@@ -25,10 +25,11 @@ use nve_system_env::generated::wire::WireSystemEnvClient;
 use nve_system_env::{box_system_env_host_ops, NveModSystemEnvHostOps};
 use nve_wire::{
     decode_host_rpc_msg, encode_host_rpc_frame, HostRpcMsg, NveWireKind, NveWirePeerEvent,
-    NveWireRpcHandle, NveWireServer, MAX_HOST_RPC_PAYLOAD_BYTES,
+    NveWireServer, MAX_HOST_RPC_PAYLOAD_BYTES,
 };
 
 const DEFAULT_SYNC_CALL_TIMEOUT: Duration = Duration::from_secs(15);
+const MAX_OUTBOUND_QUEUE: usize = 1024;
 
 enum EventHubTarget {
     Global,
@@ -124,14 +125,16 @@ impl PendingCall {
 }
 
 struct PairTransportInner {
-    rpc_handle: NveWireRpcHandle,
     event_hub: EventHubTarget,
     next_call_id: AtomicU64,
     closed: AtomicBool,
     sync_timeout: Duration,
     peers: Mutex<VecDeque<u32>>,
     pending: Mutex<HashMap<u64, PendingCall>>,
+    outbound: Mutex<VecDeque<(u32, Bytes)>>,
+    outbound_notify: tokio::sync::Notify,
     task: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    outbound_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 impl PairTransportInner {
@@ -152,21 +155,40 @@ impl PairTransportInner {
             .copied()
     }
 
+    /// Enqueues an outbound RPC frame onto the single-consumer bounded FIFO queue so `CallCancel`
+    /// can never overtake an earlier `CallReq` under backpressure.
     fn send_to_peer(&self, peer_id: u32, msg: &HostRpcMsg) -> Result<(), TransportError> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err(TransportError::Cancelled);
+        }
         let encoded = encode_host_rpc_frame(msg, 0)
             .map_err(|e| TransportError::Invalid(format!("host RPC frame encode failed: {e}")))?;
-        let bytes = Bytes::from(encoded);
-        match self.rpc_handle.try_send_to_peer(peer_id, bytes.clone()) {
-            Ok(()) => Ok(()),
-            Err(nve_wire::NveWireTransportError::Backpressure(_)) => {
-                let handle = self.rpc_handle.clone();
-                self.rpc_handle.runtime().spawn(async move {
-                    let _ = handle.send_to_peer(peer_id, bytes).await;
-                });
-                Ok(())
-            }
-            Err(_) => Err(TransportError::Cancelled),
+        let peer_live = self
+            .peers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains(&peer_id);
+        if !peer_live {
+            return Err(TransportError::Cancelled);
         }
+        {
+            let mut q = self.outbound.lock().unwrap_or_else(|e| e.into_inner());
+            if q.len() >= MAX_OUTBOUND_QUEUE {
+                return Err(TransportError::Io(
+                    "remote host RPC outbound queue full".to_owned(),
+                ));
+            }
+            q.push_back((peer_id, Bytes::from(encoded)));
+        }
+        self.outbound_notify.notify_one();
+        Ok(())
+    }
+
+    fn drop_outbound_for_peer(&self, peer_session_id: u32) {
+        self.outbound
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(pid, _)| *pid != peer_session_id);
     }
 
     fn fail_calls_for_peer(&self, peer_session_id: u32) {
@@ -195,7 +217,20 @@ impl PairTransportInner {
 
     fn shutdown(&self) {
         self.closed.store(true, Ordering::Release);
+        self.outbound
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        self.outbound_notify.notify_waiters();
         if let Some(handle) = self.task.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            handle.abort();
+        }
+        if let Some(handle) = self
+            .outbound_task
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+        {
             handle.abort();
         }
         self.peers.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -237,15 +272,44 @@ impl PairByteTransport {
         let mut peer_rx = server.take_peer_events()?;
         let rpc_handle = server.rpc_handle();
         let inner = Arc::new(PairTransportInner {
-            rpc_handle: rpc_handle.clone(),
             event_hub,
             next_call_id: AtomicU64::new(1),
             closed: AtomicBool::new(false),
             sync_timeout,
             peers: Mutex::new(VecDeque::new()),
             pending: Mutex::new(HashMap::new()),
+            outbound: Mutex::new(VecDeque::with_capacity(32)),
+            outbound_notify: tokio::sync::Notify::new(),
             task: Mutex::new(None),
+            outbound_task: Mutex::new(None),
         });
+
+        let out_state = Arc::clone(&inner);
+        let out_rpc = rpc_handle.clone();
+        let out_handle = rpc_handle.runtime().spawn(async move {
+            loop {
+                let next = {
+                    let mut q = out_state.outbound.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(item) = q.pop_front() {
+                        Some(item)
+                    } else if out_state.closed.load(Ordering::Acquire) {
+                        return;
+                    } else {
+                        None
+                    }
+                };
+                match next {
+                    Some((peer_id, bytes)) => {
+                        let _ = out_rpc.send_to_peer(peer_id, bytes).await;
+                    }
+                    None => out_state.outbound_notify.notified().await,
+                }
+            }
+        });
+        *inner
+            .outbound_task
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(out_handle);
 
         let state = Arc::clone(&inner);
         let handle = rpc_handle.runtime().spawn(async move {
@@ -265,9 +329,10 @@ impl PairByteTransport {
                             let mut peers = state.peers.lock().unwrap_or_else(|e| e.into_inner());
                             peers.retain(|&id| id != session_id);
                         }
+                        state.drop_outbound_for_peer(session_id);
                         state.fail_calls_for_peer(session_id);
                     }
-                    NveWirePeerEvent::Frame { frame, .. } => {
+                    NveWirePeerEvent::Frame { session_id, frame } => {
                         let Ok(msg) =
                             decode_host_rpc_msg(&frame.payload, MAX_HOST_RPC_PAYLOAD_BYTES)
                         else {
@@ -282,11 +347,18 @@ impl PairByteTransport {
                                     payload,
                                 },
                             ) => {
-                                let pending = state
-                                    .pending
-                                    .lock()
-                                    .unwrap_or_else(|e| e.into_inner())
-                                    .remove(&call_id);
+                                let pending = {
+                                    let mut map =
+                                        state.pending.lock().unwrap_or_else(|e| e.into_inner());
+                                    if map
+                                        .get(&call_id)
+                                        .is_some_and(|c| c.peer_session_id == session_id)
+                                    {
+                                        map.remove(&call_id)
+                                    } else {
+                                        None
+                                    }
+                                };
                                 if let Some(call) = pending {
                                     let st = NveModStatus::from_i32(status);
                                     let outcome = if st.is_ok() {
@@ -382,14 +454,18 @@ impl ByteTransport for PairByteTransport {
                 Ok(())
             }
             Err(err) => {
-                self.inner
+                let was_pending = self
+                    .inner
                     .pending
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .remove(&call_id);
-                let _ = self
-                    .inner
-                    .send_to_peer(peer_id, &HostRpcMsg::CallCancel { call_id });
+                    .remove(&call_id)
+                    .is_some();
+                if was_pending {
+                    let _ = self
+                        .inner
+                        .send_to_peer(peer_id, &HostRpcMsg::CallCancel { call_id });
+                }
                 Err(err)
             }
         }

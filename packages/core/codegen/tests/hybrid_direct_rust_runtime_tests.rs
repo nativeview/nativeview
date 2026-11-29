@@ -336,10 +336,15 @@ impl ClipboardBackend for MemClipboard {
 struct MemFileDialog {
     cancelled: Mutex<Vec<u64>>,
     held: Mutex<Option<Box<dyn FnOnce(Result<Option<String>, NveModStatus>) + Send>>>,
+    start_barrier: Mutex<Option<(Arc<std::sync::Barrier>, Arc<std::sync::Barrier>)>>,
 }
 impl MemFileDialog {
     fn new() -> Self {
-        Self { cancelled: Mutex::new(Vec::new()), held: Mutex::new(None) }
+        Self {
+            cancelled: Mutex::new(Vec::new()),
+            held: Mutex::new(None),
+            start_barrier: Mutex::new(None),
+        }
     }
 }
 impl FileDialogAsyncBackend for MemFileDialog {
@@ -382,6 +387,15 @@ impl FileDialogAsyncBackend for MemFileDialog {
         if title.as_deref() == Some("hold-active") {
             *self.held.lock().unwrap() = Some(on_done);
             return Some(7003);
+        }
+        if title.as_deref() == Some("race-start-cancel") {
+            let barriers = self.start_barrier.lock().unwrap().take();
+            if let Some((entered, release)) = barriers {
+                entered.wait();
+                release.wait();
+            }
+            *self.held.lock().unwrap() = Some(on_done);
+            return Some(7004);
         }
         on_done(Ok(title.map(|t| format!("/dir/{t}"))));
         None
@@ -597,8 +611,9 @@ fn main() {
     );
     assert_eq!(files_out.lock().unwrap().take().unwrap(), Err(DialogError::InvalidFilter));
 
-    // P2-2: Dropping `on_done` uninvoked (synchronously or on a background thread) must clean up
-    // `active_ids` so `cancel` never sees a leaked backend ID; an active held request DOES map.
+    // P1 #1: Late/duplicate cancels on completed/dropped or unknown IDs must NEVER invoke
+    // `backend.cancel` (preventing ID collisions with another live request), while a live request
+    // translates cleanly and concurrent start-vs-cancel cancels the returned backend ID immediately.
     {
         let raw_ops = dialog_ops.ops();
         let cancel_fn = raw_ops.cancel.unwrap();
@@ -611,8 +626,8 @@ fn main() {
         unsafe { cancel_fn(raw_ops.host_ctx, SurfaceToken::NULL, req_sync) };
         assert_eq!(
             dialog.cancelled.lock().unwrap().pop(),
-            Some(req_sync),
-            "dropped-sync on_done must not leave backend id 7001 in active_ids"
+            None,
+            "late cancel after dropped-sync on_done must NOT call backend.cancel"
         );
 
         let drop_bg_res = Arc::new(Mutex::new(None));
@@ -628,18 +643,66 @@ fn main() {
         unsafe { cancel_fn(raw_ops.host_ctx, SurfaceToken::NULL, req_bg) };
         assert_eq!(
             dialog.cancelled.lock().unwrap().pop(),
-            Some(req_bg),
-            "dropped-bg on_done must clean up backend id 7002 from active_ids"
+            None,
+            "late cancel after dropped-bg on_done must NOT call backend.cancel"
         );
 
         let req_held = dialog_client
             .pick_folder(Some("hold-active".to_owned()), Box::new(|_| {}))
             .unwrap();
+        // Calling cancel with an unknown ID equal to backend ID 7003 must NOT cancel req_held!
+        unsafe { cancel_fn(raw_ops.host_ctx, SurfaceToken::NULL, 7003) };
+        assert_eq!(dialog.cancelled.lock().unwrap().pop(), None);
+
         unsafe { cancel_fn(raw_ops.host_ctx, SurfaceToken::NULL, req_held) };
         assert_eq!(
             dialog.cancelled.lock().unwrap().pop(),
             Some(7003),
             "live pending request must translate to backend id 7003"
+        );
+        // Duplicate cancel on same req_held must be a no-op.
+        unsafe { cancel_fn(raw_ops.host_ctx, SurfaceToken::NULL, req_held) };
+        assert_eq!(dialog.cancelled.lock().unwrap().pop(), None);
+        drop(dialog.held.lock().unwrap().take());
+
+        // Concurrent start-vs-cancel: cancel arrives while `pick_folder` is mid-flight before
+        // returning `Some(7004)` -> `Pending -> Cancelled` must invoke `backend.cancel(7004)`
+        // immediately on return.
+        let entered = Arc::new(std::sync::Barrier::new(2));
+        let release = Arc::new(std::sync::Barrier::new(2));
+        *dialog.start_barrier.lock().unwrap() = Some((Arc::clone(&entered), Arc::clone(&release)));
+        let race_req_id = 987_654_321u64;
+        let ops_addr = raw_ops as *const ds::NveModFileDialogHostOps as usize;
+        let start_thread = std::thread::spawn(move || {
+            let ops_ref = unsafe { &*(ops_addr as *const ds::NveModFileDialogHostOps) };
+            let title = b"race-start-cancel";
+            unsafe extern "C" fn dummy_done(_: *mut c_void, _: u64, _: i32, _: *const u8, _: usize) {}
+            unsafe {
+                (ops_ref.pick_folder.unwrap())(
+                    ops_ref.host_ctx,
+                    SurfaceToken::NULL,
+                    race_req_id,
+                    1,
+                    title.as_ptr(),
+                    title.len(),
+                    Some(dummy_done),
+                    std::ptr::null_mut(),
+                )
+            }
+        });
+        entered.wait();
+        unsafe { cancel_fn(raw_ops.host_ctx, SurfaceToken::NULL, race_req_id) };
+        assert_eq!(
+            dialog.cancelled.lock().unwrap().pop(),
+            None,
+            "cancel while Pending must wait for backend id rather than cancelling raw req_id"
+        );
+        release.wait();
+        assert_eq!(start_thread.join().unwrap(), 0);
+        assert_eq!(
+            dialog.cancelled.lock().unwrap().pop(),
+            Some(7004),
+            "Pending -> Cancelled must cancel returned backend id 7004 on return"
         );
         drop(dialog.held.lock().unwrap().take());
     }

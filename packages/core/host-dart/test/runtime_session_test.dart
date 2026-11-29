@@ -490,6 +490,10 @@ void main() {
   session.dispose();
   c.that(session.isDisposed, 'disposed');
   c.throwsA<StateError>(() => session.tick(0), 'use after dispose');
+  c.throwsA<StateError>(
+      () => session.directEventEmit(0, 0, 1, 1, payload: Uint8List.fromList([1, 2, 3])),
+      'directEventEmit after dispose');
+  c.throwsA<StateError>(() => session.directSurfaceToken(), 'directSurfaceToken after dispose');
   // The kitchen sink has no async work and nothing is paired here, so the runtime never wakes this
   // session: `wakes` stays 0. Wake delivery from pair frames is asserted natively
   // (`packages/core/runtime/tests/pair_integration.rs`).

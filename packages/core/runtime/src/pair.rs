@@ -76,6 +76,7 @@ mod enabled {
 
         pub(crate) fn spawn_parsed(
             validated: ValidatedPairUri,
+            surface_id: SurfaceId,
             wake: Arc<WakeBridge>,
             connected_flag: Arc<AtomicBool>,
         ) -> Result<Self, RuntimeError> {
@@ -97,7 +98,8 @@ mod enabled {
             )
             .map_err(|e| RuntimeError::Io(e.to_string()))?;
 
-            let host_rpc = PairHostRpcBridge::attach(&client, SurfaceToken::new(SurfaceId::ROOT, 1));
+            let token = SurfaceToken::new(surface_id, crate::direct::next_global_reload_gen());
+            let host_rpc = PairHostRpcBridge::attach(&client, token);
             Ok(Self {
                 host_rpc,
                 client,
@@ -254,6 +256,16 @@ mod enabled {
     impl PairReplicaClient {
         /// Connects synchronously to a remote `nve pair` server using [`PairConnectConfig`].
         pub fn connect(config: PairConnectConfig, client_name: &str) -> Result<Self, RuntimeError> {
+            Self::connect_for_surface(config, client_name, SurfaceId::ROOT)
+        }
+
+        /// Connects synchronously for an explicit [`SurfaceId`], allocating a fresh monotonic
+        /// reload generation for its Direct-FFI RPC bridge.
+        pub fn connect_for_surface(
+            config: PairConnectConfig,
+            client_name: &str,
+            surface_id: SurfaceId,
+        ) -> Result<Self, RuntimeError> {
             let uri = config
                 .resolve_uri()
                 .map_err(|e| RuntimeError::Io(format!("invalid pair endpoint '{}': {e}", config.addr)))?;
@@ -264,7 +276,7 @@ mod enabled {
                     .map_err(|e| {
                         RuntimeError::Io(format!("wire pair connect to {} failed: {e}", config.addr))
                     })?;
-            Ok(Self::from_client(client, config.addr))
+            Ok(Self::from_client(client, config.addr, surface_id))
         }
 
         /// Spawns a background reconnecting client (used when initial handshake should not block).
@@ -280,11 +292,16 @@ mod enabled {
             wire_cfg.cert_sha256 = uri.cert_sha256;
             let client = ReconnectingWireClient::spawn(uri, wire_cfg, reconnect, None)
                 .map_err(|e| RuntimeError::Io(format!("wire spawn failed: {e}")))?;
-            Ok(Self::from_client(client, config.addr))
+            Ok(Self::from_client(client, config.addr, SurfaceId::ROOT))
         }
 
-        fn from_client(client: ReconnectingWireClient, endpoint_label: String) -> Self {
-            let host_rpc = PairHostRpcBridge::attach(&client, SurfaceToken::new(SurfaceId::ROOT, 1));
+        fn from_client(
+            client: ReconnectingWireClient,
+            endpoint_label: String,
+            surface_id: SurfaceId,
+        ) -> Self {
+            let token = SurfaceToken::new(surface_id, crate::direct::next_global_reload_gen());
+            let host_rpc = PairHostRpcBridge::attach(&client, token);
             Self {
                 host_rpc,
                 client,
@@ -514,7 +531,7 @@ mod disabled {
     use std::sync::atomic::AtomicBool;
     use std::sync::Arc;
 
-    use nve_abi::{NveRuntimeMetrics, ValidatedEvents};
+    use nve_abi::{NveRuntimeMetrics, SurfaceId, ValidatedEvents};
 
     use super::PairInboundEvent;
     use crate::builder::RuntimeError;
@@ -536,6 +553,7 @@ mod disabled {
 
         pub(crate) fn spawn_parsed(
             _validated: ValidatedPairUri,
+            _surface_id: SurfaceId,
             _wake: Arc<WakeBridge>,
             _connected_flag: Arc<AtomicBool>,
         ) -> Result<Self, RuntimeError> {

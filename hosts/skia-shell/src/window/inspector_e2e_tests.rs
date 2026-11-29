@@ -298,6 +298,9 @@ fn desktop_session_inspector_hidpi_scale2_box_model_and_non_interactive_pick() {
 
 #[test]
 fn skia_host_services_handles_window_set_inspector() {
+    let _lock = super::host_services_tests::DIRECT_REGISTRY_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let services = SkiaHostServices::new();
     services
         .invoke_raw(SERVICE_WINDOW, METHOD_WINDOW_SET_INSPECTOR, &[])

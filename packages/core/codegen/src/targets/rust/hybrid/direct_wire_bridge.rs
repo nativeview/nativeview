@@ -45,6 +45,7 @@ pub(super) fn emit_wire_to_direct_bridge(
     writeln!(out, "pub unsafe extern \"C\" fn wire_to_direct_{snake}(");
     writeln!(out, "    ops: *const ::core::ffi::c_void,");
     writeln!(out, "    surface: nve_abi::SurfaceToken,");
+    writeln!(out, "    request_id: u64,");
     writeln!(out, "    method_id: u32,");
     writeln!(out, "    req_ptr: *const u8,");
     writeln!(out, "    req_len: usize,");
@@ -79,7 +80,7 @@ pub(super) fn emit_wire_to_direct_bridge(
     }
     writeln!(out, "            return nve_abi::NveModStatus::Ok.as_i32();");
     writeln!(out, "        }}");
-    writeln!(out, "        let _nve_req_id = nve_abi::current_wire_call_id();");
+    writeln!(out, "        let _nve_req_id = request_id;");
     if has_async {
         writeln!(out, "        match method_id {{");
         for method in async_methods {

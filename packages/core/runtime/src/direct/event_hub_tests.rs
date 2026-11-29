@@ -101,3 +101,80 @@ fn observer_replays_retained_snapshots_and_receives_live_events_until_removed() 
     hub.emit(SurfaceToken::NULL, svc, 2, 0, b"after-remove");
     assert_eq!(seen.load(Ordering::Relaxed), 2);
 }
+
+#[test]
+fn observer_replay_never_overwrites_newer_concurrent_retained_emit() {
+    use std::sync::{Barrier, Mutex};
+
+    let hub = Arc::new(DirectEventHub::new());
+    let svc = HostServiceId(0x10AA_0004);
+    hub.emit(
+        SurfaceToken::NULL,
+        svc,
+        1,
+        NVE_DIRECT_EVENT_FLAG_RETAINED,
+        &1u32.to_le_bytes(),
+    );
+
+    // Hammer concurrent retained emits (v2..=v200) while 16 observers register and replay;
+    // every observer must see strictly monotonic values and finish on the final version 200.
+    let barrier = Arc::new(Barrier::new(5));
+    let hub_w = Arc::clone(&hub);
+    let b_w = Arc::clone(&barrier);
+    let writer = std::thread::spawn(move || {
+        b_w.wait();
+        for v in 2u32..=200 {
+            hub_w.emit(
+                SurfaceToken::NULL,
+                svc,
+                1,
+                NVE_DIRECT_EVENT_FLAG_RETAINED,
+                &v.to_le_bytes(),
+            );
+        }
+    });
+
+    let mut handles = Vec::new();
+    for _ in 0..4 {
+        let hub_r = Arc::clone(&hub);
+        let b_r = Arc::clone(&barrier);
+        handles.push(std::thread::spawn(move || {
+            b_r.wait();
+            let mut logs = Vec::new();
+            for _ in 0..4 {
+                let history = Arc::new(Mutex::new(Vec::<u32>::new()));
+                let h_cb = Arc::clone(&history);
+                let id = hub_r.add_observer_and_replay_retained(Arc::new(
+                    move |_t, _s, _ev, _f, p| {
+                        let val = u32::from_le_bytes([p[0], p[1], p[2], p[3]]);
+                        let mut g = h_cb.lock().unwrap();
+                        if let Some(&prev) = g.last() {
+                            assert!(
+                                val > prev,
+                                "stale retained snapshot regressed observer: {val} <= {prev}"
+                            );
+                        }
+                        g.push(val);
+                    },
+                ));
+                logs.push((id, history));
+            }
+            logs
+        }));
+    }
+
+    writer.join().expect("writer");
+    for h in handles {
+        let logs = h.join().expect("reader");
+        for (id, history) in logs {
+            let vals = history.lock().unwrap().clone();
+            assert!(!vals.is_empty(), "observer must receive at least one retained snapshot");
+            assert_eq!(
+                vals.last().copied(),
+                Some(200),
+                "observer must end on latest retained version 200 (saw {vals:?})"
+            );
+            assert!(hub.remove_observer(id));
+        }
+    }
+}

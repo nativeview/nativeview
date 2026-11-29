@@ -4,6 +4,7 @@
 pub mod async_slab;
 pub mod event_hub;
 pub mod small_bytes;
+pub mod surface_queue;
 
 use core::ffi::c_void;
 use core::mem::size_of;

@@ -91,8 +91,8 @@ impl PairedHotApp {
 
 impl Drop for PairedHotApp {
     fn drop(&mut self) {
-        self.instance.bind_direct_host(None);
         self.direct_binding.deactivate_and_invalidate();
+        self.instance.bind_direct_host(None);
     }
 }
 

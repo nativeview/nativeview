@@ -219,30 +219,36 @@ impl DirectHostRegistry {
         host_ctx: *const c_void,
         pin: Option<Arc<OwnedOpsPin>>,
     ) -> NveModStatus {
-        let mut guard = self.entries.write().unwrap_or_else(|e| e.into_inner());
-        let entry = RegisteredOps {
-            interface_id,
-            schema_hash,
-            ops,
-            ops_size,
-            host_ctx,
-            pin,
-            lease: Arc::new(RegistryLeaseState::new()),
-        };
-        if let Some(existing) = guard
-            .iter_mut()
-            .find(|e| e.interface_id == interface_id && e.schema_hash == schema_hash)
-        {
-            // Refuse to silently evict a raw foreign ops table with active leases (caller must
-            // call `unregister_and_wait` first so concurrent readers quiesce before replacement).
-            if existing.pin.is_none() && existing.lease.has_active() {
-                return NveModStatus::InvalidArg;
+        let replaced = {
+            let mut guard = self.entries.write().unwrap_or_else(|e| e.into_inner());
+            let entry = RegisteredOps {
+                interface_id,
+                schema_hash,
+                ops,
+                ops_size,
+                host_ctx,
+                pin,
+                lease: Arc::new(RegistryLeaseState::new()),
+            };
+            if let Some(existing) = guard
+                .iter_mut()
+                .find(|e| e.interface_id == interface_id && e.schema_hash == schema_hash)
+            {
+                // Refuse to silently evict a raw foreign ops table with active leases (caller must
+                // call `unregister_and_wait` first so concurrent readers quiesce before replacement).
+                if existing.pin.is_none() && existing.lease.has_active() {
+                    return NveModStatus::InvalidArg;
+                }
+                existing.lease.mark_unregistered();
+                Some(core::mem::replace(existing, entry))
+            } else {
+                guard.push(entry);
+                None
             }
-            existing.lease.mark_unregistered();
-            *existing = entry;
-        } else {
-            guard.push(entry);
-        }
+        };
+        // Drop replaced `RegisteredOps` (and its `OwnedOpsPin` backend) strictly outside the
+        // write lock so a backend `Drop` that inspects `DirectHostRegistry` cannot deadlock.
+        drop(replaced);
         NveModStatus::Ok
     }
 

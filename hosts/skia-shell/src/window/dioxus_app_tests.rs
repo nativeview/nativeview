@@ -11,6 +11,7 @@ use nve_dioxus::{DioxusRuntimeApp, DioxusSurface};
 use nve_engine::{HotPatchMsg, Viewport};
 use nve_host_services::HostServiceProvider;
 
+use super::host_services_tests::DIRECT_REGISTRY_TEST_LOCK;
 use super::{
     DesktopApp, DesktopHostError, DesktopPreviewOptions, DesktopSession, DesktopWindowHost,
     RuntimeAppDesktopBridge,
@@ -19,6 +20,9 @@ use crate::host_services::SkiaHostServices;
 
 #[test]
 fn request_frame_wake_coalesces_bursts_and_preserves_pre_sink_wakes() {
+    let _lock = DIRECT_REGISTRY_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let services = SkiaHostServices::new();
     let wake_calls = Arc::new(AtomicUsize::new(0));
 
@@ -136,6 +140,9 @@ fn dioxus_desktop_app_wakes_on_background_thread_completion_and_renders_update()
     assert!(session.app_mut().app_mut().surface_mut().store().live_nodes().next().is_some());
     assert!(!session.app_mut().poll_async_work());
 
+    let _lock = DIRECT_REGISTRY_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let host_surface = DioxusSurface::new(SurfaceId::ROOT, AsyncDesktopRoot).with_context(gate);
     let host = DesktopWindowHost::new_runtime_app(
         DioxusRuntimeApp::new(host_surface),

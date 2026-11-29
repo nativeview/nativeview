@@ -54,9 +54,14 @@ pub(super) fn emit_box_host_ops(
         "::std::sync::Arc<B>"
     };
     if has_async {
+        writeln!(out, "    enum _NveAsyncSlotState {{");
+        writeln!(out, "        Pending,");
+        writeln!(out, "        Active(u64),");
+        writeln!(out, "        Cancelled,");
+        writeln!(out, "    }}");
         writeln!(out, "    struct _NveBoxedHost<B> {{");
         writeln!(out, "        backend: ::std::sync::Arc<B>,");
-        writeln!(out, "        active_ids: ::std::sync::Mutex<::std::collections::HashMap<u64, u64>>,");
+        writeln!(out, "        active_ids: ::std::sync::Mutex<::std::collections::HashMap<u64, _NveAsyncSlotState>>,");
         writeln!(out, "    }}");
         writeln!(out, "    struct _NveActiveIdGuard<H> {{");
         writeln!(out, "        holder: ::std::sync::Arc<_NveBoxedHost<H>>,");
@@ -126,13 +131,13 @@ pub(super) fn emit_box_host_ops(
         if has_async {
             writeln!(
                 out,
-                "            let _nve_holder = unsafe {{ &*_nve_host_ctx.cast::<::std::sync::Arc<_NveBoxedHost<B>>>() }};"
+                "            let _nve_holder = ::std::sync::Arc::clone(unsafe {{ &*_nve_host_ctx.cast::<::std::sync::Arc<_NveBoxedHost<B>>>() }});"
             );
             writeln!(out, "            let _nve_backend = &_nve_holder.backend;");
         } else {
             writeln!(
                 out,
-                "            let _nve_backend = unsafe {{ &*_nve_host_ctx.cast::<::std::sync::Arc<B>>() }};"
+                "            let _nve_backend = ::std::sync::Arc::clone(unsafe {{ &*_nve_host_ctx.cast::<::std::sync::Arc<B>>() }});"
             );
         }
         let mut args = Vec::new();
@@ -152,24 +157,39 @@ pub(super) fn emit_box_host_ops(
             writeln!(out, "            let ::core::option::Option::Some(_nve_done_fn) = _nve_on_done else {{ return nve_abi::NveModStatus::InvalidArg.as_i32(); }};");
             writeln!(out, "            let (mut _nve_sender, _nve_scope) = nve_abi::DirectAsyncSender::new(_nve_done_fn, _nve_done_ctx, _nve_request_id);");
             writeln!(out, "            let _nve_finished = ::std::sync::Arc::new(::core::sync::atomic::AtomicBool::new(false));");
-            writeln!(out, "            let _nve_id_guard = _NveActiveIdGuard {{ holder: ::std::sync::Arc::clone(_nve_holder), finished: ::std::sync::Arc::clone(&_nve_finished), req_id: _nve_request_id }};");
+            writeln!(out, "            let _nve_id_guard = _NveActiveIdGuard {{ holder: ::std::sync::Arc::clone(&_nve_holder), finished: ::std::sync::Arc::clone(&_nve_finished), req_id: _nve_request_id }};");
             let ret_ty = rust_owned_type(&method.return_type);
             writeln!(out, "            let _nve_cb = ::std::boxed::Box::new(move |_nve_res: {ret_ty}| {{");
             writeln!(out, "                ::core::mem::drop(_nve_id_guard);");
             emit_async_send_result(out, "                ", "_nve_sender", "_nve_res", &ret);
             writeln!(out, "            }});");
             args.push("_nve_cb".to_owned());
+            writeln!(out, "            _nve_holder.active_ids.lock().unwrap_or_else(|e| e.into_inner()).insert(_nve_request_id, _NveAsyncSlotState::Pending);");
             writeln!(out, "            let _nve_call = ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| {{");
             writeln!(
                 out,
-                "                if let ::core::option::Option::Some(_nve_bid) = <B as {pascal}AsyncBackend>::{mn}(_nve_backend.as_ref(), {}) {{",
+                "                let _nve_bid_opt = <B as {pascal}AsyncBackend>::{mn}(_nve_backend.as_ref(), {});",
                 args.join(", ")
             );
+            writeln!(out, "                let _nve_cancel_now: ::core::option::Option<u64> = {{");
             writeln!(out, "                    let mut _nve_m = _nve_holder.active_ids.lock().unwrap_or_else(|e| e.into_inner());");
-            writeln!(out, "                    if !_nve_finished.load(::core::sync::atomic::Ordering::Acquire) {{ _nve_m.insert(_nve_request_id, _nve_bid); }}");
+            writeln!(out, "                    match _nve_bid_opt {{");
+            writeln!(out, "                        ::core::option::Option::Some(_nve_bid) if !_nve_finished.load(::core::sync::atomic::Ordering::Acquire) => {{");
+            writeln!(out, "                            match _nve_m.get_mut(&_nve_request_id) {{");
+            writeln!(out, "                                ::core::option::Option::Some(_nve_slot @ _NveAsyncSlotState::Pending) => {{ *_nve_slot = _NveAsyncSlotState::Active(_nve_bid); ::core::option::Option::None }}");
+            writeln!(out, "                                ::core::option::Option::Some(_NveAsyncSlotState::Cancelled) => {{ _nve_m.remove(&_nve_request_id); ::core::option::Option::Some(_nve_bid) }}");
+            writeln!(out, "                                _ => {{ _nve_m.remove(&_nve_request_id); ::core::option::Option::None }}");
+            writeln!(out, "                            }}");
+            writeln!(out, "                        }}");
+            writeln!(out, "                        _ => {{ _nve_m.remove(&_nve_request_id); ::core::option::Option::None }}");
+            writeln!(out, "                    }}");
+            writeln!(out, "                }};");
+            writeln!(out, "                if let ::core::option::Option::Some(_nve_bid) = _nve_cancel_now {{");
+            writeln!(out, "                    <B as {pascal}AsyncBackend>::cancel(_nve_backend.as_ref(), _nve_bid);");
             writeln!(out, "                }}");
             writeln!(out, "                nve_abi::NveModStatus::Ok.as_i32()");
             writeln!(out, "            }}));");
+            writeln!(out, "            if _nve_call.is_err() {{ _nve_holder.active_ids.lock().unwrap_or_else(|e| e.into_inner()).remove(&_nve_request_id); }}");
             writeln!(out, "            _nve_scope.finish(_nve_call)");
         } else {
             let call = if args.is_empty() {
@@ -201,9 +221,18 @@ pub(super) fn emit_box_host_ops(
         writeln!(out, "    unsafe extern \"C\" fn _nve_op_cancel<B: {trait_bound}>(_nve_host_ctx: *mut ::core::ffi::c_void, _nve_surface: nve_abi::SurfaceToken, _nve_request_id: u64) {{");
         writeln!(out, "        if _nve_host_ctx.is_null() {{ return; }}");
         writeln!(out, "        let _ = ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| {{");
-        writeln!(out, "            let _nve_holder = unsafe {{ &*_nve_host_ctx.cast::<::std::sync::Arc<_NveBoxedHost<B>>>() }};");
-        writeln!(out, "            let _nve_bid = _nve_holder.active_ids.lock().unwrap_or_else(|e| e.into_inner()).remove(&_nve_request_id).unwrap_or(_nve_request_id);");
-        writeln!(out, "            <B as {pascal}AsyncBackend>::cancel(_nve_holder.backend.as_ref(), _nve_bid);");
+        writeln!(out, "            let _nve_holder = ::std::sync::Arc::clone(unsafe {{ &*_nve_host_ctx.cast::<::std::sync::Arc<_NveBoxedHost<B>>>() }});");
+        writeln!(out, "            let _nve_bid_opt: ::core::option::Option<u64> = {{");
+        writeln!(out, "                let mut _nve_m = _nve_holder.active_ids.lock().unwrap_or_else(|e| e.into_inner());");
+        writeln!(out, "                match _nve_m.get_mut(&_nve_request_id) {{");
+        writeln!(out, "                    ::core::option::Option::Some(_nve_slot @ _NveAsyncSlotState::Pending) => {{ *_nve_slot = _NveAsyncSlotState::Cancelled; ::core::option::Option::None }}");
+        writeln!(out, "                    ::core::option::Option::Some(_NveAsyncSlotState::Active(_nve_bid)) => {{ let _nve_id = *_nve_bid; _nve_m.remove(&_nve_request_id); ::core::option::Option::Some(_nve_id) }}");
+        writeln!(out, "                    _ => ::core::option::Option::None,");
+        writeln!(out, "                }}");
+        writeln!(out, "            }};");
+        writeln!(out, "            if let ::core::option::Option::Some(_nve_bid) = _nve_bid_opt {{");
+        writeln!(out, "                <B as {pascal}AsyncBackend>::cancel(_nve_holder.backend.as_ref(), _nve_bid);");
+        writeln!(out, "            }}");
         writeln!(out, "        }}));");
         writeln!(out, "    }}");
     }

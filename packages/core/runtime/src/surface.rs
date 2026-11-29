@@ -228,6 +228,7 @@ impl SurfaceRuntime {
             let _ = self.wake.take_pending();
             let session = PairSession::spawn_parsed(
                 parsed,
+                self.surface_id,
                 Arc::clone(&self.wake),
                 Arc::clone(&self.pair_connected),
             )?;
@@ -256,6 +257,7 @@ impl SurfaceRuntime {
             self.with_write(|inner| {
                 let session = PairSession::spawn_parsed(
                     parsed,
+                    self.surface_id,
                     Arc::clone(&self.wake),
                     Arc::clone(&self.pair_connected),
                 )?;

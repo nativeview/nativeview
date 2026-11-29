@@ -1,5 +1,6 @@
 package dev.nve.host;
 
+import dev.nve.host.generated.NveAbi;
 import dev.nve.host.generated.NveJniFrame;
 import dev.nve.host.generated.NveRuntimeAbi;
 import java.nio.Buffer;
@@ -497,7 +498,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     public int directEventEmit(int surfaceId, int reloadGen, int serviceId, int eventId, int flags, byte[] payload) {
         synchronized (handleLock) {
             final long h = handle;
-            return h == 0L ? NveRuntimeAbi.STATUS_INVALID_ARG
+            return h == 0L ? NveAbi.MOD_INVALID_ARG
                     : NativeRuntime.directEventEmit(h, surfaceId, reloadGen, serviceId, eventId, flags, payload);
         }
     }

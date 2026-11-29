@@ -11,22 +11,28 @@
 //! - Outbound `Tag=4` (`EventPush`): observes [`DirectEventHub::global`] (replaying retained
 //!   snapshots on connect) and forwards events over `NveWireKind::Push`.
 
+#[path = "pair_rpc_outbound.rs"]
+mod outbound;
+
 use core::ffi::c_void;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use bytes::Bytes;
 use nve_abi::{
     sink_bytes, DirectHostRegistry, DirectWireBridgeRegistry, HostOpsKeepAlive, InterfaceId,
     NveModStatus, SurfaceToken,
 };
 use nve_wire::{
-    decode_host_rpc_msg, encode_host_rpc_frame, HostRpcMsg, NveWireKind, ReconnectingWireClient,
-    RpcLaneEvent, RpcLaneSender, MAX_HOST_RPC_PAYLOAD_BYTES,
+    decode_host_rpc_msg, HostRpcMsg, NveWireKind, ReconnectingWireClient, RpcLaneEvent,
+    MAX_HOST_RPC_PAYLOAD_BYTES,
 };
 
+use self::outbound::OutboundFifo;
 use crate::direct::DirectEventHub;
+
+/// Per-driver cap on concurrent device-side host RPCs (prevents unbounded memory growth).
+const MAX_IN_FLIGHT_PER_DRIVER: usize = 256;
 
 static NEXT_DRIVER_ID: AtomicU64 = AtomicU64::new(1);
 static NEXT_INTERNAL_CALL_ID: AtomicU64 = AtomicU64::new(1);
@@ -49,12 +55,27 @@ fn next_internal_call_id() -> u64 {
     }
 }
 
+/// Synchronized lifecycle state preventing races between `shutdown()`, `attach_observer`, and
+/// `handle_call_req`. Canonical lock order: `BridgeLifecycle` -> `in_flight_map()`.
+struct BridgeLifecycle {
+    stopped: bool,
+    observer_id: u64,
+}
+
+impl BridgeLifecycle {
+    fn new() -> Arc<Mutex<Self>> {
+        Arc::new(Mutex::new(Self {
+            stopped: false,
+            observer_id: 0,
+        }))
+    }
+}
+
 struct DeviceInFlightCall {
     driver_id: u64,
     wire_call_id: u64,
     epoch: u64,
-    sender: RpcLaneSender,
-    runtime: tokio::runtime::Handle,
+    outbound: Arc<OutboundFifo>,
     surface: SurfaceToken,
     interface_id: InterfaceId,
     schema_hash: u64,
@@ -69,24 +90,6 @@ unsafe impl Send for DeviceInFlightCall {}
 fn in_flight_map() -> &'static Mutex<HashMap<u64, DeviceInFlightCall>> {
     static MAP: OnceLock<Mutex<HashMap<u64, DeviceInFlightCall>>> = OnceLock::new();
     MAP.get_or_init(|| Mutex::new(HashMap::new()))
-}
-
-fn send_frame_lossless(
-    sender: &RpcLaneSender,
-    runtime: &tokio::runtime::Handle,
-    epoch: u64,
-    msg: &HostRpcMsg,
-) {
-    let Ok(bytes) = encode_host_rpc_frame(msg, 0) else {
-        return;
-    };
-    let buf = Bytes::from(bytes);
-    if sender.try_send(epoch, buf.clone()).is_err() {
-        let s = sender.clone();
-        runtime.spawn(async move {
-            let _ = s.send(epoch, buf).await;
-        });
-    }
 }
 
 unsafe extern "C" fn pair_device_rpc_done(
@@ -105,19 +108,13 @@ unsafe extern "C" fn pair_device_rpc_done(
     };
     // SAFETY: Direct-FFI callee guarantees `(ptr, len)` is valid for reads during this call.
     let (final_status, payload) = match unsafe { sink_bytes(ptr, len) } {
-        Some(bytes) => (status, bytes.to_vec()),
+        Some(bytes) if bytes.len() <= MAX_HOST_RPC_PAYLOAD_BYTES => (status, bytes.to_vec()),
+        Some(_) => (NveModStatus::InvalidArg.as_i32(), Vec::new()),
         None => (NveModStatus::Codec.as_i32(), Vec::new()),
     };
-    send_frame_lossless(
-        &entry.sender,
-        &entry.runtime,
-        entry.epoch,
-        &HostRpcMsg::CallResp {
-            call_id: entry.wire_call_id,
-            status: final_status,
-            payload,
-        },
-    );
+    entry
+        .outbound
+        .enqueue_call_resp(entry.epoch, entry.wire_call_id, final_status, payload);
     // `entry._keep_alive` drops here after the reply has been encoded and queued.
 }
 
@@ -130,22 +127,38 @@ unsafe extern "C" fn noop_done(
 ) {
 }
 
-fn cancel_entry(internal_id: u64, entry: DeviceInFlightCall) {
+fn invoke_cancel_on_bridge(
+    internal_id: u64,
+    interface_id: InterfaceId,
+    schema_hash: u64,
+    ops: *const c_void,
+    surface: SurfaceToken,
+) {
     let cancel_bytes = internal_id.to_le_bytes();
-    // SAFETY: `entry._keep_alive` pins `entry.ops` and its `host_ctx` valid for this call.
+    // SAFETY: Caller pins `ops` and its `host_ctx` via `HostOpsKeepAlive`.
     let _ = unsafe {
         DirectWireBridgeRegistry::global().invoke_with_call_id(
-            0,
-            entry.interface_id,
-            entry.schema_hash,
-            entry.ops,
-            entry.surface,
+            internal_id,
+            interface_id,
+            schema_hash,
+            ops,
+            surface,
             0,
             &cancel_bytes,
             noop_done,
             core::ptr::null_mut(),
         )
     };
+}
+
+fn cancel_entry(internal_id: u64, entry: DeviceInFlightCall) {
+    invoke_cancel_on_bridge(
+        internal_id,
+        entry.interface_id,
+        entry.schema_hash,
+        entry.ops,
+        entry.surface,
+    );
     drop(entry);
 }
 
@@ -169,12 +182,57 @@ fn cancel_matching(predicate: impl Fn(&DeviceInFlightCall) -> bool) {
     }
 }
 
+fn detach_observer(lifecycle: &Mutex<BridgeLifecycle>) {
+    let prev = {
+        let mut lc = lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+        core::mem::replace(&mut lc.observer_id, 0)
+    };
+    if prev != 0 {
+        let _ = DirectEventHub::global().remove_observer(prev);
+    }
+}
+
+fn attach_observer(
+    lifecycle: &Arc<Mutex<BridgeLifecycle>>,
+    surface: SurfaceToken,
+    epoch: u64,
+    outbound: &Arc<OutboundFifo>,
+) {
+    detach_observer(lifecycle);
+    if lifecycle.lock().unwrap_or_else(|e| e.into_inner()).stopped {
+        return;
+    }
+    let out = Arc::clone(outbound);
+    let new_id = DirectEventHub::global().add_observer_and_replay_retained(Arc::new(
+        move |target, service_id, event_id, flags, payload| {
+            // Only forward broadcast events or events targeting this paired surface.
+            if !target.is_null() && target.surface_id != surface.surface_id {
+                return;
+            }
+            out.enqueue_event_push(epoch, service_id.0, event_id, flags, payload);
+        },
+    ));
+    let remove_now = {
+        let mut lc = lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+        if lc.stopped {
+            true
+        } else {
+            let old = core::mem::replace(&mut lc.observer_id, new_id);
+            debug_assert_eq!(old, 0);
+            false
+        }
+    };
+    if remove_now {
+        let _ = DirectEventHub::global().remove_observer(new_id);
+    }
+}
+
 struct CallReqCtx<'a> {
     driver_id: u64,
     epoch: u64,
     surface: SurfaceToken,
-    sender: &'a RpcLaneSender,
-    runtime: &'a tokio::runtime::Handle,
+    lifecycle: &'a Mutex<BridgeLifecycle>,
+    outbound: &'a Arc<OutboundFifo>,
 }
 
 fn handle_call_req(
@@ -188,55 +246,65 @@ fn handle_call_req(
         driver_id,
         epoch,
         surface,
-        sender,
-        runtime,
+        lifecycle,
+        outbound,
     } = *ctx;
     if method_id == 0 {
-        send_frame_lossless(
-            sender,
-            runtime,
-            epoch,
-            &HostRpcMsg::CallResp {
-                call_id,
-                status: NveModStatus::InvalidArg.as_i32(),
-                payload: Vec::new(),
-            },
-        );
+        outbound.enqueue_call_resp(epoch, call_id, NveModStatus::InvalidArg.as_i32(), Vec::new());
         return;
     }
     let interface_id = InterfaceId(service_id);
     let Some((ops, schema_hash, keep_alive)) =
         DirectHostRegistry::global().acquire_by_interface_id(interface_id)
     else {
-        send_frame_lossless(
-            sender,
-            runtime,
-            epoch,
-            &HostRpcMsg::CallResp {
-                call_id,
-                status: NveModStatus::Unsupported.as_i32(),
-                payload: Vec::new(),
-            },
-        );
+        outbound.enqueue_call_resp(epoch, call_id, NveModStatus::Unsupported.as_i32(), Vec::new());
         return;
     };
 
     let internal_id = next_internal_call_id();
-    in_flight_map().lock().unwrap_or_else(|e| e.into_inner()).insert(
-        internal_id,
-        DeviceInFlightCall {
-            driver_id,
-            wire_call_id: call_id,
-            epoch,
-            sender: sender.clone(),
-            runtime: runtime.clone(),
-            surface,
-            interface_id,
-            schema_hash,
-            ops,
-            _keep_alive: keep_alive.clone(),
-        },
-    );
+    // Canonical lock order: `lifecycle` -> `in_flight_map()` so `shutdown()` can never race
+    // insertion and miss an in-flight call.
+    enum InsertOutcome {
+        Inserted,
+        Stopped,
+        CapExceeded,
+    }
+    let outcome = {
+        let lc = lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+        if lc.stopped {
+            InsertOutcome::Stopped
+        } else {
+            let mut map = in_flight_map().lock().unwrap_or_else(|e| e.into_inner());
+            let driver_count = map.values().filter(|e| e.driver_id == driver_id).count();
+            if driver_count >= MAX_IN_FLIGHT_PER_DRIVER {
+                InsertOutcome::CapExceeded
+            } else {
+                map.insert(
+                    internal_id,
+                    DeviceInFlightCall {
+                        driver_id,
+                        wire_call_id: call_id,
+                        epoch,
+                        outbound: Arc::clone(outbound),
+                        surface,
+                        interface_id,
+                        schema_hash,
+                        ops,
+                        _keep_alive: keep_alive.clone(),
+                    },
+                );
+                InsertOutcome::Inserted
+            }
+        }
+    };
+    match outcome {
+        InsertOutcome::Stopped => return,
+        InsertOutcome::CapExceeded => {
+            outbound.enqueue_call_resp(epoch, call_id, NveModStatus::IoError.as_i32(), Vec::new());
+            return;
+        }
+        InsertOutcome::Inserted => {}
+    }
 
     // SAFETY: `keep_alive` pins `ops` and its `host_ctx` for the full synchronous dispatch; if the
     // call continues asynchronously, the `DeviceInFlightCall` entry retains its own `keep_alive`.
@@ -253,7 +321,6 @@ fn handle_call_req(
             core::ptr::null_mut(),
         )
     };
-    drop(keep_alive);
 
     if rc != 0 {
         let removed = in_flight_map()
@@ -261,26 +328,49 @@ fn handle_call_req(
             .unwrap_or_else(|e| e.into_inner())
             .remove(&internal_id);
         if let Some(entry) = removed {
-            send_frame_lossless(
-                &entry.sender,
-                &entry.runtime,
-                entry.epoch,
-                &HostRpcMsg::CallResp {
-                    call_id: entry.wire_call_id,
-                    status: rc,
-                    payload: Vec::new(),
-                },
-            );
+            entry
+                .outbound
+                .enqueue_call_resp(entry.epoch, entry.wire_call_id, rc, Vec::new());
         }
+    } else if lifecycle.lock().unwrap_or_else(|e| e.into_inner()).stopped {
+        // Close the narrow race where `shutdown()` ran while `invoke_with_call_id` was starting an
+        // async op: cancel idempotently while `keep_alive` is still held.
+        let _ = in_flight_map()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&internal_id);
+        invoke_cancel_on_bridge(internal_id, interface_id, schema_hash, ops, surface);
+    }
+    drop(keep_alive);
+}
+
+/// Task-local RAII guard ensuring observer detachment & in-flight cancellation even when the
+/// driver task is aborted at an `.await` point.
+struct TaskCleanupGuard {
+    driver_id: u64,
+    lifecycle: Arc<Mutex<BridgeLifecycle>>,
+    outbound: Arc<OutboundFifo>,
+}
+
+impl Drop for TaskCleanupGuard {
+    fn drop(&mut self) {
+        {
+            let mut lc = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+            lc.stopped = true;
+        }
+        self.outbound.close();
+        detach_observer(&self.lifecycle);
+        cancel_matching(|e| e.driver_id == self.driver_id);
     }
 }
 
 /// RAII handle driving paired-device `Rpc | Push` forwarding for one [`ReconnectingWireClient`].
 pub(crate) struct PairHostRpcBridge {
     driver_id: u64,
-    stopped: Arc<AtomicBool>,
-    observer_id: Arc<AtomicU64>,
+    lifecycle: Arc<Mutex<BridgeLifecycle>>,
+    outbound: Arc<OutboundFifo>,
     task: Option<tokio::task::JoinHandle<()>>,
+    pump_task: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl PairHostRpcBridge {
@@ -288,48 +378,29 @@ impl PairHostRpcBridge {
     pub(crate) fn attach(client: &ReconnectingWireClient, surface: SurfaceToken) -> Option<Self> {
         let mut lane = client.take_rpc_lane()?;
         let driver_id = next_driver_id();
-        let stopped = Arc::new(AtomicBool::new(false));
-        let observer_id = Arc::new(AtomicU64::new(0));
+        let lifecycle = BridgeLifecycle::new();
+        let outbound = OutboundFifo::new();
         let surface = surface.canonicalize();
 
-        let stopped_task = Arc::clone(&stopped);
-        let obs_task = Arc::clone(&observer_id);
-        let runtime = lane.runtime.clone();
-        let sender = lane.sender.clone();
+        let pump_task = lane
+            .runtime
+            .spawn(Arc::clone(&outbound).pump(lane.sender.clone()));
+
+        let lc_task = Arc::clone(&lifecycle);
+        let out_task = Arc::clone(&outbound);
         let task = lane.runtime.spawn(async move {
+            let _cleanup = TaskCleanupGuard {
+                driver_id,
+                lifecycle: Arc::clone(&lc_task),
+                outbound: Arc::clone(&out_task),
+            };
             let mut active_epoch: u64 = 0;
 
-            let attach_observer =
-                |epoch: u64, obs_slot: &AtomicU64, sender: &RpcLaneSender, rt: &tokio::runtime::Handle| {
-                    let prev = obs_slot.swap(0, Ordering::AcqRel);
-                    if prev != 0 {
-                        let _ = DirectEventHub::global().remove_observer(prev);
-                    }
-                    let s = sender.clone();
-                    let r = rt.clone();
-                    let new_id = DirectEventHub::global().add_observer_and_replay_retained(Arc::new(
-                        move |_target, service_id, event_id, flags, payload| {
-                            send_frame_lossless(
-                                &s,
-                                &r,
-                                epoch,
-                                &HostRpcMsg::EventPush {
-                                    service_id: service_id.0,
-                                    event_id,
-                                    flags,
-                                    payload: payload.to_vec(),
-                                },
-                            );
-                        },
-                    ));
-                    obs_slot.store(new_id, Ordering::Release);
-                };
-
-            while !stopped_task.load(Ordering::Acquire) {
+            while !lc_task.lock().unwrap_or_else(|e| e.into_inner()).stopped {
                 let Some(ev) = lane.events.recv().await else {
                     break;
                 };
-                if stopped_task.load(Ordering::Acquire) {
+                if lc_task.lock().unwrap_or_else(|e| e.into_inner()).stopped {
                     break;
                 }
                 match ev {
@@ -337,17 +408,16 @@ impl PairHostRpcBridge {
                         if epoch != active_epoch {
                             if active_epoch != 0 {
                                 let old = active_epoch;
+                                out_task.drop_epoch(old);
                                 cancel_matching(|e| e.driver_id == driver_id && e.epoch == old);
                             }
                             active_epoch = epoch;
-                            attach_observer(epoch, &obs_task, &sender, &runtime);
+                            attach_observer(&lc_task, surface, epoch, &out_task);
                         }
                     }
                     RpcLaneEvent::Disconnected { epoch } => {
-                        let prev = obs_task.swap(0, Ordering::AcqRel);
-                        if prev != 0 {
-                            let _ = DirectEventHub::global().remove_observer(prev);
-                        }
+                        detach_observer(&lc_task);
+                        out_task.drop_epoch(epoch);
                         cancel_matching(|e| e.driver_id == driver_id && e.epoch == epoch);
                         if active_epoch == epoch {
                             active_epoch = 0;
@@ -373,8 +443,8 @@ impl PairHostRpcBridge {
                                         driver_id,
                                         epoch: active_epoch,
                                         surface,
-                                        sender: &sender,
-                                        runtime: &runtime,
+                                        lifecycle: &lc_task,
+                                        outbound: &out_task,
                                     },
                                     call_id,
                                     service_id,
@@ -392,28 +462,30 @@ impl PairHostRpcBridge {
                     }
                 }
             }
-
-            let prev = obs_task.swap(0, Ordering::AcqRel);
-            if prev != 0 {
-                let _ = DirectEventHub::global().remove_observer(prev);
-            }
-            cancel_matching(|e| e.driver_id == driver_id);
         });
 
         Some(Self {
             driver_id,
-            stopped,
-            observer_id,
+            lifecycle,
+            outbound,
             task: Some(task),
+            pump_task: Some(pump_task),
         })
     }
 
     pub(crate) fn shutdown(&mut self) {
-        self.stopped.store(true, Ordering::Release);
+        let obs = {
+            let mut lc = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+            lc.stopped = true;
+            core::mem::replace(&mut lc.observer_id, 0)
+        };
+        self.outbound.close();
         if let Some(task) = self.task.take() {
             task.abort();
         }
-        let obs = self.observer_id.swap(0, Ordering::AcqRel);
+        if let Some(pump) = self.pump_task.take() {
+            pump.abort();
+        }
         if obs != 0 {
             let _ = DirectEventHub::global().remove_observer(obs);
         }

@@ -139,9 +139,16 @@ impl DesktopWindowHost<PairReplicaClient> {
             height: options.height,
             scale_factor: scale,
         };
+        // Register all 6 Direct-FFI OS host ops and seed retained theme/locale snapshots BEFORE
+        // connecting so Frame 1 calls and initial `DirectEventHub` replay see live capabilities.
+        let host_services = SkiaHostServices::new();
         let initial_timeout = pair_config.initial_frame_timeout;
-        let app = PairReplicaClient::connect(pair_config, "nve-skia-shell")
-            .map_err(|e| DesktopHostError::Pairing(e.to_string()))?;
+        let app = PairReplicaClient::connect_for_surface(
+            pair_config,
+            "nve-skia-shell",
+            options.surface_id,
+        )
+        .map_err(|e| DesktopHostError::Pairing(e.to_string()))?;
         let mut session = DesktopSession::new_with_layout(
             app,
             options.surface_id,
@@ -150,6 +157,9 @@ impl DesktopWindowHost<PairReplicaClient> {
             options.show_hud,
             options.layout_engine,
         )?;
+        let _ = session
+            .app_mut()
+            .bind_host_services(Some(Arc::clone(&host_services)));
         let _ = session.notify_viewport_resize();
         session
             .app_mut()
@@ -158,7 +168,11 @@ impl DesktopWindowHost<PairReplicaClient> {
         session.set_status_banner(Some(session.app().remote_status_banner()));
         if options.inspector { session.set_inspector_flags(nve_backend_skia::InspectorFlags::ALL); }
         session.render_and_rasterize()?;
-        Ok(Self::from_primary_session(options, session))
+        Ok(Self::from_primary_session_with_host_services(
+            options,
+            session,
+            host_services,
+        ))
     }
 }
 

@@ -695,6 +695,9 @@ public final class EventsJniTest {
                 c.eq(sf.setIntrinsicSizeInvalidatedListener(null), NveRuntimeAbi.STATUS_OK, "clear intrinsic listener");
             }
 
+            // Closed RuntimeSurface.directEventEmit must return NveModStatus::InvalidArg (-4), not +1 (OkNone).
+            c.eq(closedSurface.directEventEmit(0, 0, 1, 1, 0, null), dev.nve.host.generated.NveAbi.MOD_INVALID_ARG,
+                    "closed directEventEmit returns MOD_INVALID_ARG (-4)");
             // Null-clearing teardown calls on a closed RuntimeSurface must be idempotent no-ops, while non-null throws.
             c.eq(closedSurface.setTextMeasurer(null), NveRuntimeAbi.STATUS_OK, "closed setTextMeasurer(null) is no-op");
             c.eq(closedSurface.setHostCallbackBridge(null), NveRuntimeAbi.STATUS_OK, "closed setHostCallbackBridge(null) is no-op");

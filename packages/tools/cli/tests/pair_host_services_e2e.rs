@@ -236,6 +236,42 @@ fn pair_loopback_forwards_32kib_clipboard_system_env_linking_cancel_and_theme_ev
     haptics_client.selection().expect("remote haptics selection");
     assert_eq!(device_haptics.log().len(), 1);
 
+    // 5b. Oversized reply (> MAX_HOST_RPC_PAYLOAD_BYTES) must return an error CallResp immediately
+    //     instead of silently dropping the response and hanging the caller.
+    {
+        let oversized = "Z".repeat(nve_wire::MAX_HOST_RPC_PAYLOAD_BYTES + 128);
+        device_clip.write_text(&oversized).expect("seed oversized device clipboard");
+        let err = clip_client
+            .read_text()
+            .expect_err("oversized remote reply must fail fast with error CallResp");
+        assert!(
+            matches!(err, NveModStatus::InvalidArg | NveModStatus::Codec),
+            "expected InvalidArg/Codec for oversized reply, got {err:?}"
+        );
+        device_clip.write_text("restored").expect("restore small clipboard");
+        assert_eq!(clip_client.read_text().unwrap().as_deref(), Some("restored"));
+    }
+
+    // 5c. Surface-scoped push events for an unrelated surface must NOT leak onto this paired peer.
+    {
+        let other_surface_theme = ThemeSnapshot {
+            color_scheme: Some(ColorScheme::Dark),
+            contrast: ContrastLevel::High,
+            reduced_motion: true,
+            reduced_transparency: true,
+            accent_rgba: 0xDEAD_BEEF,
+            font_scale_x1000: 1500,
+            scale_factor_x100: 100,
+        };
+        let unrelated_target = SurfaceToken::new(SurfaceId::new(77, 1), 1);
+        assert!(emit_system_env_theme_changed(
+            nve_runtime_direct_event_sink(),
+            unrelated_target,
+            RawThemeSnapshot::from(other_surface_theme),
+        )
+        .is_ok());
+    }
+
     // 6. Remote `theme_changed` retained event push (device `DirectEventHub::global()` -> dev hub).
     let pushed_theme = ThemeSnapshot {
         color_scheme: Some(ColorScheme::Light),
@@ -267,7 +303,12 @@ fn pair_loopback_forwards_32kib_clipboard_system_env_linking_cancel_and_theme_ev
                         && (flags & NVE_DIRECT_EVENT_FLAG_RETAINED) != 0
                         && let Ok(ev) = decode_system_env_theme_changed(payload)
                     {
-                        *slot = Some(ThemeSnapshot::from(ev.snapshot));
+                        let snap = ThemeSnapshot::from(ev.snapshot);
+                        assert_ne!(
+                            snap.accent_rgba, 0xDEAD_BEEF,
+                            "unrelated surface-scoped event must never leak onto paired peer"
+                        );
+                        *slot = Some(snap);
                     }
                     true
                 },

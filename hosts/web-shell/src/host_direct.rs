@@ -407,6 +407,11 @@ unsafe extern "C" fn web_direct_alloc_async_slot(
 
 unsafe extern "C" fn web_direct_cancel_async_slot(env_ctx: *mut c_void, request_id: u64) -> i32 {
     let target_id = env_ctx as usize;
+    // Pin `WebDirectState` (and `self.ops`) before invoking `cancel_fn`; if the target has
+    // already been dropped, bail out so `slot.cancel_ctx` is never dereferenced after free.
+    let Some(_keep_alive) = lookup_target(target_id) else {
+        return NveModStatus::NotFound.as_i32();
+    };
     let removed = {
         let mut map = async_slots_map().lock().unwrap_or_else(|e| e.into_inner());
         if map
@@ -421,8 +426,6 @@ unsafe extern "C" fn web_direct_cancel_async_slot(env_ctx: *mut c_void, request_
     let Some(slot) = removed else {
         return NveModStatus::NotFound.as_i32();
     };
-    // Keep `WebDirectState` (and `self.ops`) alive across `cancel_fn`.
-    let _keep_alive = lookup_target(target_id);
     if let Some(cancel) = slot.cancel_fn {
         // SAFETY: `cancel` / `cancel_ctx` remain valid while `_keep_alive` holds `WebDirectOps`.
         unsafe { cancel(slot.cancel_ctx, slot.surface, request_id) };

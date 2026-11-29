@@ -378,6 +378,7 @@ final class RuntimeSession {
     int flags = 0,
     Uint8List? payload,
   }) {
+    _live;
     final slice = _borrow(payload ?? _emptyBytes);
     _surfaceToken.ref
       ..surfaceId = targetSurfaceId

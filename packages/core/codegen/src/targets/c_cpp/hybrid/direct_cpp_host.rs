@@ -266,10 +266,17 @@ fn emit_cpp_host_thunk(
         let ok_ty = cpp_owned_type(ret.ok_hybrid_type(method));
         writeln!(out, "      if (!on_done) return NVE_MOD_INVALID_ARG;");
         if ok_ty == "void" {
-            writeln!(out, "      auto _cb = [on_done, done_ctx, request_id](int32_t st) {{ nve::host::invoke_async_done(on_done, done_ctx, request_id, st, {{}}); }};");
+            writeln!(out, "      auto _cb = [on_done, done_ctx, request_id](int32_t st) {{");
+            writeln!(out, "        const int32_t _st = (st == NVE_MOD_OK || st < 0) ? st : NVE_MOD_CODEC;");
+            writeln!(out, "        nve::host::invoke_async_done(on_done, done_ctx, request_id, _st, {{}});");
+            writeln!(out, "      }};");
         } else {
             writeln!(out, "      auto _cb = [on_done, done_ctx, request_id](int32_t st, {ok_ty} val) {{");
             writeln!(out, "        if (st < 0) {{ nve::host::invoke_async_done(on_done, done_ctx, request_id, st, {{}}); return; }}");
+            if ret.is_option_ok() {
+                writeln!(out, "        if (st == NVE_MOD_OK_NONE) {{ nve::host::invoke_async_done(on_done, done_ctx, request_id, NVE_MOD_OK_NONE, {{}}); return; }}");
+            }
+            writeln!(out, "        if (st != NVE_MOD_OK) {{ nve::host::invoke_async_done(on_done, done_ctx, request_id, NVE_MOD_CODEC, {{}}); return; }}");
             match &ret.ok {
                 DirectOkKind::Str => writeln!(out, "        nve::host::invoke_async_done(on_done, done_ctx, request_id, NVE_MOD_OK, {{reinterpret_cast<const uint8_t*>(val.data()), val.size()}});"),
                 DirectOkKind::Bytes => writeln!(out, "        nve::host::invoke_async_done(on_done, done_ctx, request_id, NVE_MOD_OK, val);"),

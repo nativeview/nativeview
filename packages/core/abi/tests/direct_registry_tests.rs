@@ -211,3 +211,83 @@ fn foreign_unregister_and_wait_stress_zero_lost_wakeup() {
         drop(ops);
     }
 }
+
+#[test]
+fn replacing_owned_ops_drops_previous_backend_outside_registry_write_lock() {
+    struct ReentrantDropCtx {
+        reg: Arc<DirectHostRegistry>,
+        iid: InterfaceId,
+        hash: u64,
+        saw_new_ptr: Arc<AtomicBool>,
+    }
+    unsafe fn drop_reentrant(ctx: *mut c_void) {
+        // SAFETY: `ctx` was allocated with `Box::into_raw` below.
+        let boxed = unsafe { Box::from_raw(ctx.cast::<ReentrantDropCtx>()) };
+        // Acquiring a read lock on the same registry inside Drop deadlocks if `insert_entry`
+        // drops the previous entry while still holding `self.entries.write()`.
+        let cur = boxed.reg.get_raw(boxed.iid, boxed.hash, size_of::<TestOps>());
+        boxed.saw_new_ptr.store(!cur.is_null(), Ordering::Release);
+    }
+
+    let reg = Arc::new(DirectHostRegistry::new());
+    let iid = InterfaceId(0x20AA_0005);
+    let hash = 0x1357_2468_9ACE_BDF0;
+    let saw_new = Arc::new(AtomicBool::new(false));
+    let ctx1 = Box::into_raw(Box::new(ReentrantDropCtx {
+        reg: Arc::clone(&reg),
+        iid,
+        hash,
+        saw_new_ptr: Arc::clone(&saw_new),
+    }))
+    .cast::<c_void>();
+    // SAFETY: `ctx1` matches `drop_reentrant`.
+    let ops1 = unsafe {
+        OwnedHostOps::new(
+            TestOps {
+                header: DirectOpsHeader {
+                    abi_version: NVE_DIRECT_ABI_VERSION,
+                    struct_size: size_of::<TestOps>() as u32,
+                    interface_id: iid,
+                    reserved: 0,
+                    schema_hash: hash,
+                },
+                host_ctx: ctx1,
+                tag: 1,
+            },
+            iid,
+            hash,
+            ctx1,
+            drop_reentrant,
+        )
+    };
+    assert_eq!(reg.register_owned(&ops1), NveModStatus::Ok);
+    // Drop caller's handle so the registry entry holds the sole `Arc<OwnedOpsPin>` for `ops1`.
+    drop(ops1);
+    // Re-registering must replace `ops1` and drop it AFTER releasing the registry write lock.
+    unsafe fn drop_noop(_: *mut c_void) {}
+    // SAFETY: `ops2` carries a null `host_ctx` and a no-op drop callback.
+    let ops2 = unsafe {
+        OwnedHostOps::new(
+            TestOps {
+                header: DirectOpsHeader {
+                    abi_version: NVE_DIRECT_ABI_VERSION,
+                    struct_size: size_of::<TestOps>() as u32,
+                    interface_id: iid,
+                    reserved: 0,
+                    schema_hash: hash,
+                },
+                host_ctx: core::ptr::null_mut(),
+                tag: 2,
+            },
+            iid,
+            hash,
+            core::ptr::null_mut(),
+            drop_noop,
+        )
+    };
+    assert_eq!(reg.register_owned(&ops2), NveModStatus::Ok);
+    assert!(
+        saw_new.load(Ordering::Acquire),
+        "replaced entry drop must run outside write lock and observe the replacement"
+    );
+}

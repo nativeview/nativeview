@@ -2,9 +2,7 @@
 //! receiver to dispatch inbound wire `CallReq` / `CallCancel` frames to any registered
 //! `NveMod<Name>HostOps` table without linking optional module crates.
 
-use core::cell::Cell;
 use core::ffi::c_void;
-use core::sync::atomic::{AtomicU64, Ordering};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock, RwLock};
 
@@ -26,39 +24,6 @@ struct PendingOptionAdapter {
 // SAFETY: `on_done` is a static C callback and `done_ctx` is a host-synchronized opaque context
 // satisfying the `NveAsyncBytesDone` cross-thread completion contract.
 unsafe impl Send for PendingOptionAdapter {}
-
-thread_local! {
-    static CURRENT_WIRE_CALL_ID: Cell<u64> = const { Cell::new(0) };
-}
-
-static FALLBACK_WIRE_CALL_ID: AtomicU64 = AtomicU64::new(1);
-
-/// Returns the active request ID scoped by [`DirectWireBridgeRegistry::invoke_with_call_id`],
-/// falling back to a monotonic non-zero process ID when a bridge function is invoked directly.
-#[must_use]
-#[inline]
-pub fn current_wire_call_id() -> u64 {
-    let scoped = CURRENT_WIRE_CALL_ID.try_with(Cell::get).unwrap_or(0);
-    if scoped != 0 {
-        return scoped;
-    }
-    loop {
-        let id = FALLBACK_WIRE_CALL_ID.fetch_add(1, Ordering::Relaxed);
-        if id != 0 {
-            return id;
-        }
-    }
-}
-
-struct ScopedCallIdGuard {
-    prev: u64,
-}
-
-impl Drop for ScopedCallIdGuard {
-    fn drop(&mut self) {
-        let _ = CURRENT_WIRE_CALL_ID.try_with(|c| c.set(self.prev));
-    }
-}
 
 /// Process-global registry mapping `(InterfaceId, schema_hash)` to generated `wire_to_direct_<snake>`
 /// bridge functions plus cancellation-safe option-adaptation slots for async direct ops.
@@ -122,7 +87,7 @@ impl DirectWireBridgeRegistry {
             .map(|e| e.bridge_fn)
     }
 
-    /// Invokes a registered bridge function with `call_id` bound into [`current_wire_call_id`].
+    /// Invokes a registered bridge function passing `call_id` explicitly across the C ABI.
     ///
     /// # Safety
     /// `ops`, `req`, `on_done`, and `done_ctx` must satisfy the [`NveDirectWireBridgeFn`] contract.
@@ -142,17 +107,20 @@ impl DirectWireBridgeRegistry {
         let Some(bridge_fn) = self.get(interface_id, schema_hash) else {
             return NveModStatus::Unsupported.as_i32();
         };
-        let prev = CURRENT_WIRE_CALL_ID
-            .try_with(|c| {
-                let old = c.get();
-                c.set(call_id);
-                old
-            })
-            .unwrap_or(0);
-        let _guard = ScopedCallIdGuard { prev };
         let req_ptr = crate::slab_ptr(req);
         // SAFETY: Forwarded caller contract; `req_ptr` is NULL when `req.is_empty()`.
-        unsafe { bridge_fn(ops, surface, method_id, req_ptr, req.len(), on_done, done_ctx) }
+        unsafe {
+            bridge_fn(
+                ops,
+                surface,
+                call_id,
+                method_id,
+                req_ptr,
+                req.len(),
+                on_done,
+                done_ctx,
+            )
+        }
     }
 
     /// Registers a single-shot `Option<T>` wire adaptation callback for an in-flight async
@@ -210,8 +178,7 @@ pub unsafe extern "C" fn wire_option_async_done_trampoline(
     let Some(adapter) = DirectWireBridgeRegistry::global().take_option_adapter(request_id) else {
         return;
     };
-    let st = NveModStatus::from_i32(status);
-    if st.is_ok_none() {
+    if status == NveModStatus::OkNone.as_i32() {
         let none_byte = [0u8; 1];
         // SAFETY: `adapter.on_done` / `adapter.done_ctx` were registered by the caller.
         unsafe {
@@ -225,7 +192,8 @@ pub unsafe extern "C" fn wire_option_async_done_trampoline(
         }
         return;
     }
-    if st.is_err() {
+    if status < 0 {
+        let st = NveModStatus::from_i32(status);
         // SAFETY: Forward error payload (if valid) or empty slice on corrupt pair.
         let bytes = unsafe { sink_bytes(ptr, len) }.unwrap_or(&[]);
         // SAFETY: `adapter.on_done` / `adapter.done_ctx` were registered by the caller and `bytes` is live.
@@ -236,6 +204,20 @@ pub unsafe extern "C" fn wire_option_async_done_trampoline(
                 st.as_i32(),
                 crate::slab_ptr(bytes),
                 bytes.len(),
+            );
+        }
+        return;
+    }
+    if status != NveModStatus::Ok.as_i32() {
+        // Reject any unknown positive status (`> OkNone`) as a protocol/codec violation.
+        // SAFETY: `adapter.on_done` / `adapter.done_ctx` were registered by the caller; `(NULL, 0)` is empty.
+        unsafe {
+            (adapter.on_done)(
+                adapter.done_ctx,
+                request_id,
+                NveModStatus::Codec.as_i32(),
+                core::ptr::null(),
+                0,
             );
         }
         return;
