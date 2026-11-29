@@ -90,7 +90,11 @@ pub fn HighlightedCodeView(
             test_id: "{frame_tid}",
             accessibility_role: "codeblock",
             accessibility_label: title.clone().or_else(|| lang_badge.clone()).unwrap_or_else(|| "Code block".to_string()),
+            // Containing block for the absolutely positioned live status below: without it the
+            // status resolves against the root and escapes `docs-main-scroll`, growing the
+            // document so the whole page scrolls alongside the content pane.
             nve_style: TypedStyle::new()
+                .position_relative()
                 .width_pct(100.0)
                 .min_width_px(0.0)
                 .overflow_mode(Overflow::Hidden)

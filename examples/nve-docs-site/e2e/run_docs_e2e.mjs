@@ -402,6 +402,7 @@ async function run() {
           tocW: toc ? toc.getBoundingClientRect().width : 0,
           hydrated: !!window.__NVE_DOCS__,
           squeezed: ${COLLAPSED_JS}(document),
+          docOverflowY: document.documentElement.scrollHeight - window.innerHeight,
           sidebarScrolls: (() => {
             const s = document.querySelector('[data-testid="docs-sidebar-scroll"]');
             return !!s && s.scrollHeight > s.clientHeight;
@@ -409,6 +410,7 @@ async function run() {
         };
       })()`);
       assert(info.squeezed.length === 0, `SSR ${route}: elements squeezed below their content: ${info.squeezed.join(" | ")}`);
+      assert(info.docOverflowY <= 1, `SSR ${route}: document vertical overflow ${info.docOverflowY}px (page scrolls besides the content pane)`);
       assert(info.sidebarScrolls, `SSR ${route}: desktop sidebar nav must overflow and scroll at 1440x900, not shrink to fit`);
 
       assert(info.hasNav, `SSR ${route}: missing <nav>`);
@@ -853,6 +855,8 @@ async function run() {
     const { cdp: layoutCdp } = await createPageCdp(chrome.debugPort);
     const layoutExpr = `(() => {
       const docOverflow = document.documentElement.scrollWidth - window.innerWidth;
+      // Only the content panes scroll: the document itself must never exceed the viewport.
+      const docOverflowY = document.documentElement.scrollHeight - window.innerHeight;
       const main = document.querySelector('[data-testid="docs-main-scroll"]');
       const mainOverflow = main ? main.scrollWidth - main.clientWidth : 0;
       const cellOverlaps = [];
@@ -913,6 +917,7 @@ async function run() {
       }
       return {
         docOverflow,
+        docOverflowY,
         mainOverflow,
         cellOverlaps,
         textOverflows: textOverflows.slice(0, 8),
@@ -929,6 +934,7 @@ async function run() {
         const res = await layoutCdp.eval(layoutExpr);
         assert(res.mismatches === 0, `${vw}x${vh} ${route}: hydration mismatches=${res.mismatches}`);
         assert(res.docOverflow <= 1, `${vw}x${vh} ${route}: document horizontal overflow ${res.docOverflow}px`);
+        assert(res.docOverflowY <= 1, `${vw}x${vh} ${route}: document vertical overflow ${res.docOverflowY}px (page scrolls besides the content pane)`);
         assert(res.mainOverflow <= 1, `${vw}x${vh} ${route}: main scroll horizontal overflow ${res.mainOverflow}px`);
         assert(res.cellOverlaps.length === 0, `${vw}x${vh} ${route}: overlapping table cells: ${JSON.stringify(res.cellOverlaps)}`);
         assert(res.textOverflows.length === 0, `${vw}x${vh} ${route}: table cell text overflows: ${JSON.stringify(res.textOverflows)}`);
