@@ -120,7 +120,7 @@ const fn drag_event_meta(kind: DragDropEvent) -> (&'static str, bool) {
 
 impl DioxusSurface {
     /// Takes the close request of the last [`Self::dispatch_events`]: a close-request key down
-    /// (`Escape` / `Esc` / `GoBack`, see `ValidatedEvent::is_close_request_key_down`) that reached
+    /// (`nve_abi::CLOSE_REQUEST_KEYS`, see `ValidatedEvent::is_close_request_key_down`) that reached
     /// no listener, or whose listeners neither stopped its propagation (bubbling events) nor
     /// prevented its default. At most one per batch. The runtime routes it to
     /// `LaidOutScene::close_request_target` ([INV:close-request-single-path]); the Web shell

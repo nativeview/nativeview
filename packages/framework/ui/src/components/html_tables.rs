@@ -321,7 +321,7 @@ pub(crate) fn html_popover_table(
 #[cfg(test)]
 mod tests {
     use nve_tables::tables::OverlayLayer;
-    use nve_web_html::PopoverMode;
+    use nve_web_html::{ClosedBy, PopoverMode};
 
     use super::OverlaySpec;
     use crate::positioning::{Placement, PositionOptions};
@@ -346,5 +346,23 @@ mod tests {
         let toast = OverlaySpec::manual_popover(true);
         assert_eq!(toast.html_popover_mode(), PopoverMode::Manual);
         assert!(!toast.options.light_dismiss_on(toast.layer));
+    }
+
+    /// `<dialog closedby>` is a pure function of the modal's flags (no per-component match): the
+    /// browser closes exactly what the runtime would, and a backdrop-only dialog is `none` and
+    /// relies on the light-dismiss emulation.
+    #[test]
+    fn dialog_closed_by_derives_from_overlay_flags() {
+        let cases = [
+            ((true, true), ClosedBy::Any),
+            ((false, true), ClosedBy::CloseRequest),
+            ((true, false), ClosedBy::None),
+            ((false, false), ClosedBy::None),
+        ];
+        for ((backdrop, escape), want) in cases {
+            let spec = OverlaySpec::modal(true, backdrop, escape, Default::default());
+            assert_eq!(spec.html_closed_by(), want, "backdrop={backdrop} escape={escape}");
+            assert_eq!(spec.options.light_dismiss_on(spec.layer), backdrop);
+        }
     }
 }
