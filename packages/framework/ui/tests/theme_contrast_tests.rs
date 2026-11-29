@@ -172,6 +172,14 @@ fn every_component_variant_pairing_is_readable_in_every_preset() {
                 ghost.border_width, ghost.border
             ),
         );
+        let (tab_on, tab_off) = (tab_colors(&t, true, false), tab_colors(&t, false, false));
+        rep.check(
+            (tab_on.border_width - tab_off.border_width).abs() < 1e-6 && tab_off.border_width >= 1.0,
+            format!(
+                "{name} Tab must reserve an equal >=1px border selected/unselected (zero selection jump, Forced Colors outline), got {} vs {}",
+                tab_on.border_width, tab_off.border_width
+            ),
+        );
         rep.check(toast_tone(&t, ToastVariant::Info) == t.status.info, format!("{name} Toast::Info uses status.info"));
     }
     assert!(rep.0.is_empty(), "{} component contrast violations:\n{}", rep.0.len(), rep.0.join("\n"));

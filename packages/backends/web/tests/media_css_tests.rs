@@ -38,19 +38,46 @@ fn base_reset_css_two_tier_forced_colors_and_transparent_border_emission() {
     let base_layer = &NVE_BASE_RESET_CSS[base_layer_start..unlayered_dialog];
     let unlayered = &NVE_BASE_RESET_CSS[unlayered_dialog..];
 
-    // Tier 1 inside `@layer nve-base`: baseline system borders that layered author rules override.
-    assert!(base_layer.contains("@media (forced-colors:active){"));
-    assert!(base_layer.contains("border:1px solid ButtonBorder"));
-    assert!(base_layer.contains("border:1px solid FieldText;background:Field;color:FieldText"));
-    assert!(base_layer.contains("border:1px solid CanvasText;background:Canvas;color:CanvasText"));
+    // Tier 1 inside `@layer nve-base`: system colors only (zero geometry change on toggle).
+    let tier1_start = base_layer
+        .find("@media (forced-colors:active){")
+        .expect("tier-1 forced-colors block");
+    let tier1 = &base_layer[tier1_start..];
+    assert!(tier1.contains("{border-color:ButtonBorder}"));
+    assert!(tier1.contains("{border-color:FieldText;background:Field;color:FieldText}"));
+    assert!(tier1.contains("{border-color:CanvasText;background:Canvas;color:CanvasText}"));
+    // Geometry guard: a border shorthand/width here would add a border to border-less
+    // `[role=button]` wrappers (e.g. the Tooltip trigger) and jump layout when forced colors toggles.
+    for forbidden in ["border:", "border-width", "border-style", "outline:"] {
+        assert!(
+            !tier1.contains(forbidden),
+            "tier-1 forced-colors baseline must not set `{forbidden}` (layout jump on toggle)"
+        );
+    }
 
-    // Tier 2 unlayered: focus ring, disabled GrayText, checked/selected Highlight, dashed LinkText invalid, SVG/canvas.
+    // Tier 2 unlayered: focus ring, checked/selected Highlight, dashed LinkText invalid, disabled GrayText, SVG/canvas.
     assert!(unlayered.contains("@media (forced-colors:active){"));
     assert!(unlayered.contains("outline:2px solid Highlight;outline-offset:2px"));
-    assert!(unlayered.contains("opacity:1!important;color:GrayText;border-color:GrayText"));
-    assert!(unlayered.contains(":where(.nve[role=\"switch\"][aria-checked=\"true\"]) > .nve:first-child{border-color:Highlight}")
-        || unlayered.contains(".nve[role=\"switch\"][aria-checked=\"true\"]) > .nve:first-child{border-color:Highlight}"));
-    assert!(unlayered.contains("border-width:2px;border-style:dashed;border-color:LinkText"));
+    let checked_rule = ":where(.nve[role=\"checkbox\"][aria-checked=\"true\"] > .nve:first-child,.nve[role=\"checkbox\"][aria-checked=\"mixed\"] > .nve:first-child,.nve[role=\"switch\"][aria-checked=\"true\"] > .nve:first-child){border-color:Highlight}";
+    let selected_rule = ":where(.nve[aria-selected=\"true\"],.nve[aria-pressed=\"true\"]){border-color:Highlight}";
+    let invalid_rule = ":where(input.nve[aria-invalid=\"true\"],textarea.nve[aria-invalid=\"true\"]){border-width:2px;border-style:dashed;border-color:LinkText}";
+    let disabled_rule = ":where(button.nve:disabled,input.nve:disabled,textarea.nve:disabled,.nve[aria-disabled=\"true\"],.nve[aria-disabled=\"true\"] .nve,.nve:has(> input.nve:disabled,> textarea.nve:disabled) > .nve){opacity:1!important;color:GrayText;border-color:GrayText}";
+    let checked_pos = unlayered
+        .find(checked_rule)
+        .expect("checked rule with uniform :where() 0,0,0 specificity");
+    let selected_pos = unlayered
+        .find(selected_rule)
+        .expect("selected/pressed rule with uniform :where() 0,0,0 specificity");
+    let invalid_pos = unlayered
+        .find(invalid_rule)
+        .expect("invalid rule with uniform :where() 0,0,0 specificity");
+    let disabled_pos = unlayered
+        .find(disabled_rule)
+        .expect("disabled GrayText rule with uniform :where() 0,0,0 specificity");
+    assert!(
+        disabled_pos > checked_pos && disabled_pos > selected_pos && disabled_pos > invalid_pos,
+        "disabled GrayText rule MUST follow checked/selected/invalid at equal (0,0,0) specificity so disabled controls always render GrayText"
+    );
     assert!(unlayered.contains("dialog.nve::backdrop{background:Canvas;opacity:.75}"));
     assert!(unlayered.contains("svg.nve{forced-color-adjust:auto}"));
     assert!(unlayered.contains("canvas.nve,[data-nve-preserve-color]{forced-color-adjust:none}"));

@@ -529,7 +529,8 @@ impl<A: DesktopApp> DesktopSession<A> {
 
     /// Updates only the logical-to-physical scale factor while preserving the current logical
     /// viewport extent so interim `CursorMoved`, IME, and AccessKit coordinates stay aligned
-    /// between `ScaleFactorChanged` and the OS-applied `Resized` physical extent.
+    /// between `ScaleFactorChanged` and the OS-applied `Resized` physical extent (or the
+    /// `RedrawRequested` fallback reconcile for fixed-physical-size windows).
     pub fn set_scale_factor(&mut self, scale_factor: f32) -> Result<(), DesktopHostError> {
         let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
             scale_factor

@@ -198,7 +198,10 @@ class NveWinHostWindow {
   void destroy_a11y() noexcept;
   void revoke_drop_target() noexcept;
   void open_link(const std::string& href);
-  [[nodiscard]] float dip(int device_px) const noexcept { return static_cast<float>(device_px) / dpi_scale(); }
+  [[nodiscard]] float effective_dpi_scale() const noexcept;
+  [[nodiscard]] float dip(int device_px) const noexcept {
+    return static_cast<float>(device_px) / effective_dpi_scale();
+  }
   [[nodiscard]] RECT outer_rect(int width_dips, int height_dips) const noexcept;
 
   WinHostWindowOptions options_;
@@ -216,9 +219,12 @@ class NveWinHostWindow {
   ID2D1Factory* d2d_factory_ = nullptr;
   ID2D1HwndRenderTarget* render_target_ = nullptr;
   IDropTarget* drop_target_ = nullptr;
+  float active_scale_ = 0.0f;
   bool ole_initialized_ = false;
   bool tracking_leave_ = false;
   bool input_sync_posted_ = false;
+  bool in_dpi_change_ = false;
+  bool syncing_inputs_inline_ = false;
   std::function<bool(uint32_t)> on_close_request_;
   std::function<void(uint32_t)> on_destroy_;
   std::function<void(std::string_view)> on_setting_change_;

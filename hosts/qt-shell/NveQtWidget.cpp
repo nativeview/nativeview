@@ -199,21 +199,47 @@ void NveQtWidget::syncDevicePixelRatio() {
                           static_cast<float>(devicePixelRatioF()));
 }
 
+void NveQtWidget::bindTopLevelWindowScreen() {
+  QWidget* top = window();
+  QWindow* win = top != nullptr ? top->windowHandle() : nullptr;
+  if (win == bound_window_.data()) return;
+  if (screen_conn_) {
+    disconnect(screen_conn_);
+    screen_conn_ = {};
+  }
+  if (window_destroyed_conn_) {
+    disconnect(window_destroyed_conn_);
+    window_destroyed_conn_ = {};
+  }
+  bound_window_ = win;
+  if (win != nullptr) {
+    screen_conn_ = connect(win, &QWindow::screenChanged, this, [this](QScreen*) { syncDevicePixelRatio(); });
+    window_destroyed_conn_ = connect(win, &QObject::destroyed, this, [this]() {
+      screen_conn_ = {};
+      window_destroyed_conn_ = {};
+      bound_window_ = nullptr;
+    });
+  }
+}
+
 bool NveQtWidget::event(QEvent* event) {
+  if (event == nullptr) return false;
   const bool handled = QWidget::event(event);
-  if (event == nullptr) return handled;
 #if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
   if (event->type() == QEvent::DevicePixelRatioChange) {
     syncDevicePixelRatio();
   }
 #else
-  if (event->type() == QEvent::ScreenChangeInternal || event->type() == QEvent::WinIdChange ||
-      event->type() == QEvent::Show) {
-    if (QWindow* win = windowHandle(); win != nullptr && !screen_conn_) {
-      screen_conn_ = connect(win, &QWindow::screenChanged, this, [this](QScreen*) { syncDevicePixelRatio(); });
-      connect(win, &QObject::destroyed, this, [this]() { screen_conn_ = {}; });
-    }
-    syncDevicePixelRatio();
+  switch (event->type()) {
+    case QEvent::ScreenChangeInternal:
+    case QEvent::WinIdChange:
+    case QEvent::Show:
+    case QEvent::ParentChange:
+      bindTopLevelWindowScreen();
+      syncDevicePixelRatio();
+      break;
+    default:
+      break;
   }
 #endif
   return handled;

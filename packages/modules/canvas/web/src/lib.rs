@@ -580,16 +580,11 @@ mod tests {
         assert_eq!(state.upsert(n2, "histogram"), WatcherTransition::None);
         assert_eq!(state.len(), 2);
 
-        // Re-entrant callback depth guard tracks active invocations across remove/clear.
-        state.enter();
-        assert!(state.is_active());
+        // Removing all mounted nodes transitions cleanly back to Disarm on the last node.
         assert_eq!(state.remove(n1), WatcherTransition::None);
         assert!(state.is_armed());
         assert_eq!(state.remove(n2), WatcherTransition::Disarm);
         assert!(!state.is_armed());
-        assert!(state.is_active(), "active depth stays >0 until callback unwinds");
-        state.leave();
-        assert!(!state.is_active());
 
         // Retain prunes disconnected entries and disarms when none remain.
         assert_eq!(state.upsert(n1, "live"), WatcherTransition::Arm);

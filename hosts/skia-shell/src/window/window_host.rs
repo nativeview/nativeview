@@ -394,6 +394,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 self.options.vsync,
             ),
             occluded: false,
+            pending_scale_reconcile: false,
             surface_id,
             handle_id,
             base_title: desc.title,
@@ -526,6 +527,9 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             self.save_frame0_if_configured();
             self.hot_reload.take();
             self.macos_observers.take();
+            for &sid in self.surface_to_window.keys() {
+                self.host_services.remove_surface_scale(sid);
+            }
             self.windows.clear();
             self.surface_to_window.clear();
             event_loop.exit();

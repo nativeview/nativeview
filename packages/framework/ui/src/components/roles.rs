@@ -110,7 +110,9 @@ pub const fn tab_colors(theme: &Theme, selected: bool, focused: bool) -> Control
         ControlColors {
             bg: ColorRgba::TRANSPARENT,
             fg: if focused { theme.text.primary } else { theme.text.secondary },
-            border_width: 0.0,
+            // Same width as the selected tab: selection never shifts layout, and Forced Colors
+            // paints this reserved transparent border with `ButtonBorder`.
+            border_width: 1.0,
             border: ColorRgba::TRANSPARENT,
         }
     };

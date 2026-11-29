@@ -46,6 +46,7 @@ pub struct HeadlessSurfaceWindow<A: DesktopApp> {
     pub handle_id: WindowHandleId,
     pub ime_allowed: bool,
     pub ime_cursor_rect: Option<LayoutRect>,
+    pub pending_scale_reconcile: bool,
 }
 
 impl<K: Eq + Hash + Copy, A: DesktopApp> Default for HeadlessMultiWindowHost<K, A> {
@@ -130,6 +131,7 @@ impl<K: Eq + Hash + Copy, A: DesktopApp> HeadlessMultiWindowHost<K, A> {
                 handle_id,
                 ime_allowed,
                 ime_cursor_rect,
+                pending_scale_reconcile: false,
             },
         );
         let _ = self.flush_window_lifecycle_events();
@@ -159,6 +161,7 @@ impl<K: Eq + Hash + Copy, A: DesktopApp> HeadlessMultiWindowHost<K, A> {
         let Some(win) = self.windows.get_mut(&window_key) else {
             return Ok(false);
         };
+        win.pending_scale_reconcile = false;
         win.session.resize(width_px, height_px, scale_factor)?;
         let handle_id = win.handle_id;
         let cur = self
@@ -207,8 +210,10 @@ impl<K: Eq + Hash + Copy, A: DesktopApp> HeadlessMultiWindowHost<K, A> {
             && ph > 0
             && (pw != prev_phys.0 || ph != prev_phys.1)
         {
+            win.pending_scale_reconcile = false;
             win.session.resize(pw, ph, scale_factor)?;
         } else {
+            win.pending_scale_reconcile = true;
             win.session.set_scale_factor(scale_factor)?;
         }
         let handle_id = win.handle_id;
@@ -233,6 +238,59 @@ impl<K: Eq + Hash + Copy, A: DesktopApp> HeadlessMultiWindowHost<K, A> {
             handle_id,
             WindowRect::new(cur.x, cur.y, vp.width, vp.height),
             scale_factor,
+        );
+        let _ = self.flush_window_lifecycle_events();
+        Ok(true)
+    }
+
+    /// Simulates `WindowEvent::RedrawRequested` reconciling `pending_scale_reconcile` for
+    /// fixed-physical-size windows (maximized/fullscreen/tiled where no `Resized` follows).
+    /// Returns `Ok(true)` when a pending scale reconciliation occurred.
+    pub fn route_redraw_requested(
+        &mut self,
+        window_key: K,
+        actual_physical_size: (u32, u32),
+        scale_factor: f32,
+    ) -> Result<bool, DesktopHostError> {
+        let Some(win) = self.windows.get_mut(&window_key) else {
+            return Ok(false);
+        };
+        if !win.pending_scale_reconcile {
+            return Ok(false);
+        }
+        win.pending_scale_reconcile = false;
+        let (pw, ph) = actual_physical_size;
+        if pw == 0 || ph == 0 {
+            return Ok(false);
+        }
+        let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
+            scale_factor
+        } else {
+            win.session.viewport().scale_factor
+        };
+        win.session.resize(pw, ph, scale)?;
+        let handle_id = win.handle_id;
+        let surface_id = win.surface_id;
+        let token = win.session.direct_surface_token();
+        let vp = win.session.viewport();
+        if let Some(snap) =
+            self.host_services
+                .update_scale_factor_for_surface(surface_id, token, scale)
+            && win.session.dispatch_host_event(&SkiaHostEvent::ThemeChanged(snap))
+        {
+            let _ = win.session.render_and_rasterize();
+        }
+        win.ime_cursor_rect = win.session.ime_cursor_rect_physical();
+        win.ime_allowed = win.ime_cursor_rect.is_some();
+        let cur = self
+            .window_manager
+            .get(handle_id)
+            .map(|w| w.descriptor.bounds)
+            .unwrap_or_default();
+        let _ = self.window_manager.set_bounds_with_scale(
+            handle_id,
+            WindowRect::new(cur.x, cur.y, vp.width, vp.height),
+            scale,
         );
         let _ = self.flush_window_lifecycle_events();
         Ok(true)

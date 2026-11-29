@@ -4,19 +4,78 @@
  *    WITHOUT `prefers-contrast: more`:
  *    - Proves `WebSystemEnv` detects `(forced-colors: active)` and flips cached `ContrastLevel::High`.
  *    - Proves Ghost button, Switch thumb (`borderWidth >= 2px`), Input (normal & `aria-invalid="true"`
- *      dashed `2px`), Checkbox, Dialog, Tooltip, and Tabs keep visible borders/outlines and
- *      disabled controls enforce `opacity == 1`.
- *    - Proves toggling `forced-colors` causes ZERO layout geometry jump (`<= 0.5px`) on Ghost
- *      buttons and Tooltip.
+ *      dashed `2px`), Checkbox, Dialog, Tooltip, and Tabs keep visible borders/outlines,
+ *      `:focus-visible` renders a `>= 2px solid` outline, disabled controls enforce `opacity == 1`,
+ *      and disabled `GrayText` beats checked/selected/invalid state highlights in real Blink cascade.
+ *    - Proves toggling `forced-colors` causes ZERO layout geometry jump (`<= 0.5px`) on both
+ *      Ghost buttons and Tooltip.
  *    - Captures optional QA screenshots for visual inspection.
- * 2. Live Web `<canvas>` DPR transition (`1.5x -> 2.0x`) on Studio Metrics `<canvas>`:
- *    - Proves backing store (`canvas.width` / `canvas.height`) scales live on BOTH CDP
- *      `Emulation.setDeviceMetricsOverride` (`1.5 -> 2.0`) AND synthetic `matchMedia("(resolution: ...)")`
- *      change without resize.
- *    - Proves non-blank vector pixels remain painted after DPR rescale.
+ * 2. Live Web `<canvas>` DPR transitions on Studio Metrics `<canvas>`:
+ *    - Proves backing store (`canvas.width` / `canvas.height`) scales live on BOTH:
+ *      (a) pure `matchMedia("(resolution: <dpr>dppx)")` change (`1.5x -> 2.0x -> 2.5x`) with
+ *          ZERO `resize` events, asserting `canvas_dpr_watcher_counts()[3]` (`mql_fires`) increments
+ *          and stale MQL listeners are detached on re-arm, AND
+ *      (b) real CDP `Emulation.setDeviceMetricsOverride` (`1.5x -> 2.0x`).
+ *    - Proves non-blank vector pixels remain painted after every DPR rescale.
  *    - Proves unmounting `<canvas>` (navigating away from Metrics) disarms and cleans up all
- *      canvas DPR watchers (`tracked_canvases === 0 && armed_systems === 0 && js_watchers === 0`).
+ *      canvas DPR watchers (`tracked_canvases === 0 && armed_systems === 0 && js_watchers === 0`)
+ *      and detaches the final MQL listener.
  */
+
+/**
+ * Focuses the Kitchen Sink Tooltip trigger, waits until the bubble is open AND its anchored
+ * geometry is settled (identical rect over 5 consecutive animation frames, so the async anchor
+ * positioning pass has applied `max-width`/`left`/`top`), measures it, then blurs and waits for close.
+ */
+async function measureOpenTooltip({ cdp, evalJs, waitForCondition }, label) {
+  await evalJs(cdp, `document.querySelector('[data-testid="ks-tooltip-trigger"]')?.focus()`);
+  await waitForCondition(
+    cdp,
+    `Tooltip bubble open (${label})`,
+    () => Boolean(document.querySelector('[data-testid="ks-tooltip-bubble"]')?.matches(":popover-open"))
+  );
+  const measured = await evalJs(
+    cdp,
+    `(async () => {
+      const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
+      const read = () => {
+        const tip = document.querySelector('[data-testid="ks-tooltip-bubble"]');
+        const trigger = document.querySelector('[data-testid="ks-tooltip-trigger"]');
+        if (!tip || !trigger) return null;
+        const r = tip.getBoundingClientRect();
+        const t = trigger.getBoundingClientRect();
+        const cs = getComputedStyle(tip);
+        return {
+          w: r.width,
+          h: r.height,
+          borderTopWidth: parseFloat(cs.borderTopWidth) || 0,
+          borderTopStyle: cs.borderTopStyle,
+          maxWidth: cs.maxWidth,
+          placement: tip.dataset.placement || null,
+          trigger: [t.x, t.y, t.width, t.height].map((v) => +v.toFixed(2)),
+          viewport: [innerWidth, innerHeight, +scrollY.toFixed(2)],
+        };
+      };
+      let prev = null;
+      let stable = 0;
+      for (let i = 0; i < 120 && stable < 5; i++) {
+        await frame();
+        const cur = read();
+        const same = cur && prev && cur.w === prev.w && cur.h === prev.h && cur.maxWidth === prev.maxWidth;
+        stable = same ? stable + 1 : 0;
+        prev = cur;
+      }
+      return prev && { ...prev, settled: stable >= 5 };
+    })()`
+  );
+  await evalJs(cdp, `document.querySelector('[data-testid="ks-tooltip-trigger"]')?.blur()`);
+  await waitForCondition(
+    cdp,
+    `Tooltip bubble closed after blur (${label})`,
+    () => !document.querySelector('[data-testid="ks-tooltip-bubble"]')
+  );
+  return measured;
+}
 
 export async function runForcedColorsBehavioralSuite({
   cdp,
@@ -62,6 +121,28 @@ export async function runForcedColorsBehavioralSuite({
     );
   }
 
+  // Measure Tooltip geometry in normal mode (before forced-colors) to assert zero layout jump.
+  await clickElement(cdp, `document.querySelector('[data-testid="ks-nav-overlays"]')`, "ks-nav-overlays baseline");
+  await waitForCondition(
+    cdp,
+    "Overlays section visible for tooltip baseline",
+    () => Boolean(document.querySelector('[data-testid="ks-tooltip-trigger"]'))
+  );
+  const baselineTooltip = await measureOpenTooltip({ cdp, evalJs, waitForCondition }, "normal mode");
+  if (!baselineTooltip || baselineTooltip.borderTopWidth < 0.9) {
+    throw new Error(
+      `[ForcedColors] Tooltip must reserve >=1px border in normal mode; got ${JSON.stringify(baselineTooltip)}`
+    );
+  }
+
+  // Return to Overview before enabling forced-colors.
+  await clickElement(cdp, `document.querySelector('[data-testid="ks-nav-overview"]')`, "ks-nav-overview");
+  await waitForCondition(
+    cdp,
+    "Overview section visible before enabling forced-colors",
+    () => Boolean(document.querySelector('[data-testid="ks-buttons-card"]'))
+  );
+
   // Enable ONLY `forced-colors: active` (NO `prefers-contrast: more`) via Chrome CDP.
   await cdp.send("Emulation.setEmulatedMedia", {
     features: [{ name: "forced-colors", value: "active" }],
@@ -86,7 +167,17 @@ export async function runForcedColorsBehavioralSuite({
       );
     }
 
-    // Check Overview controls under forced-colors: Ghost button zero-jump + visible border, disabled opacity=1.
+    // Trigger keyboard `:focus-visible` via real Tab key navigation inside Overview buttons card.
+    await evalJs(cdp, `document.querySelector('[data-testid="ks-btn-primary"]')?.focus()`);
+    await pressKey(cdp, { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+    await waitForCondition(
+      cdp,
+      "Keyboard Tab activates :focus-visible under forced-colors",
+      () => Boolean(document.activeElement && document.activeElement.matches(":focus-visible"))
+    );
+
+    // Check Overview controls under forced-colors: Ghost button zero-jump + visible border,
+    // disabled opacity=1, and keyboard `:focus-visible` outline >= 2px solid.
     const fcOverview = await evalJs(
       cdp,
       `(() => {
@@ -95,10 +186,12 @@ export async function runForcedColorsBehavioralSuite({
         const ghost = buttons.find((b) => (b.textContent || '').trim() === 'Ghost');
         const disabled = document.querySelector('[data-testid="ks-btn-disabled"]');
         const primary = document.querySelector('[data-testid="ks-btn-primary"]');
+        const focused = document.activeElement;
         const gr = ghost.getBoundingClientRect();
         const gcs = getComputedStyle(ghost);
         const dcs = getComputedStyle(disabled);
         const pcs = getComputedStyle(primary);
+        const fcs = focused ? getComputedStyle(focused) : null;
         return {
           ghostW: gr.width,
           ghostH: gr.height,
@@ -107,6 +200,9 @@ export async function runForcedColorsBehavioralSuite({
           primaryBorderW: parseFloat(pcs.borderTopWidth) || 0,
           disabledOpacity: parseFloat(dcs.opacity),
           disabledBorderW: parseFloat(dcs.borderTopWidth) || 0,
+          focusVisibleMatched: Boolean(focused && focused.matches(':focus-visible')),
+          focusOutlineW: fcs ? parseFloat(fcs.outlineWidth) || 0 : 0,
+          focusOutlineStyle: fcs ? fcs.outlineStyle : null,
         };
       })()`
     );
@@ -122,15 +218,19 @@ export async function runForcedColorsBehavioralSuite({
       fcOverview.ghostBorderW < 0.9 ||
       fcOverview.ghostBorderStyle !== "solid" ||
       fcOverview.primaryBorderW < 0.9 ||
-      Math.abs(fcOverview.disabledOpacity - 1.0) > 0.01
+      Math.abs(fcOverview.disabledOpacity - 1.0) > 0.01 ||
+      !fcOverview.focusVisibleMatched ||
+      fcOverview.focusOutlineW < 1.9 ||
+      fcOverview.focusOutlineStyle !== "solid"
     ) {
-      throw new Error(`[ForcedColors] Overview button assertions failed: ${JSON.stringify(fcOverview)}`);
+      throw new Error(`[ForcedColors] Overview button/focus-visible assertions failed: ${JSON.stringify(fcOverview)}`);
     }
     if (capturePng && qaDir) {
       await capturePng(cdp, qaDir, "forced-colors-01-overview");
     }
 
-    // Navigate to Forms: verify Input (normal + aria-invalid dashed 2px), Checkbox, and Switch thumb (>= 2px border).
+    // Navigate to Forms: verify Input (normal + aria-invalid dashed 2px), Checkbox, Switch thumb
+    // (>= 2px border), and disabled GrayText precedence over checked/selected/invalid in Blink.
     await clickElement(cdp, `document.querySelector('[data-testid="ks-nav-forms"]')`, "ks-nav-forms");
     await waitForCondition(
       cdp,
@@ -160,6 +260,34 @@ export async function runForcedColorsBehavioralSuite({
         const tcs = getComputedStyle(track);
         const thcs = getComputedStyle(thumb);
         const cbcs = getComputedStyle(cbBox);
+
+        // Verify Tier-2 disabled GrayText beats checked, selected, and invalid in live Blink cascade.
+        const probe = document.createElement('div');
+        probe.style.cssText = 'position:fixed;left:-9999px;top:0;';
+        probe.innerHTML = [
+          '<button class="nve" disabled id="p-dis-btn">D</button>',
+          '<div class="nve" role="switch" aria-checked="true"><div class="nve" id="p-en-sw" style="border:1px solid transparent"></div></div>',
+          '<div class="nve" role="switch" aria-checked="true" aria-disabled="true"><div class="nve" id="p-dis-sw" style="border:1px solid transparent"></div></div>',
+          '<button class="nve" role="tab" aria-selected="true" id="p-en-tab">T</button>',
+          '<button class="nve" role="tab" aria-selected="true" aria-disabled="true" id="p-dis-tab">T</button>',
+          '<input class="nve" aria-invalid="true" id="p-en-inv">',
+          '<input class="nve" aria-invalid="true" disabled id="p-dis-inv">',
+        ].join('');
+        document.body.appendChild(probe);
+        let cascade = null;
+        try {
+          const gray = getComputedStyle(probe.querySelector('#p-dis-btn')).borderTopColor;
+          const enSw = getComputedStyle(probe.querySelector('#p-en-sw')).borderTopColor;
+          const disSw = getComputedStyle(probe.querySelector('#p-dis-sw')).borderTopColor;
+          const enTab = getComputedStyle(probe.querySelector('#p-en-tab')).borderTopColor;
+          const disTab = getComputedStyle(probe.querySelector('#p-dis-tab')).borderTopColor;
+          const enInv = getComputedStyle(probe.querySelector('#p-en-inv')).borderTopColor;
+          const disInv = getComputedStyle(probe.querySelector('#p-dis-inv')).borderTopColor;
+          cascade = { gray, enSw, disSw, enTab, disTab, enInv, disInv };
+        } finally {
+          probe.remove();
+        }
+
         return {
           invalidBorderW: parseFloat(ecs.borderTopWidth) || 0,
           invalidBorderStyle: ecs.borderTopStyle,
@@ -167,6 +295,7 @@ export async function runForcedColorsBehavioralSuite({
           switchTrackBorderW: parseFloat(tcs.borderTopWidth) || 0,
           switchThumbBorderW: parseFloat(thcs.borderTopWidth) || 0,
           checkboxBorderW: parseFloat(cbcs.borderTopWidth) || 0,
+          cascade,
         };
       })()`
     );
@@ -176,21 +305,43 @@ export async function runForcedColorsBehavioralSuite({
       fcForms.validInputBorderW < 0.9 ||
       fcForms.switchTrackBorderW < 0.9 ||
       fcForms.switchThumbBorderW < 1.9 ||
-      fcForms.checkboxBorderW < 0.9
+      fcForms.checkboxBorderW < 0.9 ||
+      !fcForms.cascade ||
+      fcForms.cascade.disSw !== fcForms.cascade.gray ||
+      fcForms.cascade.disSw === fcForms.cascade.enSw ||
+      fcForms.cascade.disTab !== fcForms.cascade.gray ||
+      fcForms.cascade.disTab === fcForms.cascade.enTab ||
+      fcForms.cascade.disInv !== fcForms.cascade.gray ||
+      fcForms.cascade.disInv === fcForms.cascade.enInv
     ) {
-      throw new Error(`[ForcedColors] Forms control assertions failed: ${JSON.stringify(fcForms)}`);
+      throw new Error(`[ForcedColors] Forms/cascade assertions failed: ${JSON.stringify(fcForms)}`);
     }
     if (capturePng && qaDir) {
       await capturePng(cdp, qaDir, "forced-colors-02-forms");
     }
 
-    // Navigate to Overlays: verify open Dialog border & backdrop under forced-colors.
+    // Navigate to Overlays: verify Tooltip zero-jump + border AND open Dialog border under forced-colors.
     await clickElement(cdp, `document.querySelector('[data-testid="ks-nav-overlays"]')`, "ks-nav-overlays");
     await waitForCondition(
       cdp,
       "Overlays section visible under forced-colors",
       () => Boolean(document.querySelector('[data-testid="ks-open-dialog"]'))
     );
+    const fcTooltip = await measureOpenTooltip({ cdp, evalJs, waitForCondition }, "forced-colors");
+    if (
+      !fcTooltip ||
+      !fcTooltip.settled ||
+      !baselineTooltip.settled ||
+      Math.abs(fcTooltip.w - baselineTooltip.w) > 0.5 ||
+      Math.abs(fcTooltip.h - baselineTooltip.h) > 0.5 ||
+      fcTooltip.borderTopWidth < 0.9 ||
+      fcTooltip.borderTopStyle !== "solid"
+    ) {
+      throw new Error(
+        `[ForcedColors] Tooltip zero-jump/border assertion failed: before=${JSON.stringify(baselineTooltip)}, after=${JSON.stringify(fcTooltip)}`
+      );
+    }
+
     await clickElement(cdp, `document.querySelector('[data-testid="ks-open-dialog"]')`, "ks-open-dialog");
     await waitForCondition(
       cdp,
@@ -221,8 +372,47 @@ export async function runForcedColorsBehavioralSuite({
       () => !document.querySelector("dialog.nve[open]")
     );
 
+    // Navigate to Layout: verify Tabs visible borders and selected Tab Highlight distinction.
+    await clickElement(cdp, `document.querySelector('[data-testid="ks-nav-layout"]')`, "ks-nav-layout");
+    await waitForCondition(
+      cdp,
+      "Layout Tabs visible under forced-colors",
+      () => Boolean(document.querySelector('[data-testid="ks-tabs-tab-architecture"]'))
+    );
+    const fcTabs = await evalJs(
+      cdp,
+      `(() => {
+        const selected = document.querySelector('[data-testid="ks-tabs-tab-architecture"]');
+        const list = selected?.closest('[role="tablist"]');
+        const unselected = list ? Array.from(list.querySelectorAll('[role="tab"]')).find((t) => t !== selected) : null;
+        if (!selected || !unselected) return null;
+        const scs = getComputedStyle(selected);
+        const ucs = getComputedStyle(unselected);
+        return {
+          selectedAttr: selected.getAttribute('aria-selected'),
+          selectedBorderW: parseFloat(scs.borderTopWidth) || 0,
+          selectedBorderStyle: scs.borderTopStyle,
+          selectedBorderColor: scs.borderTopColor,
+          unselectedBorderW: parseFloat(ucs.borderTopWidth) || 0,
+          unselectedBorderStyle: ucs.borderTopStyle,
+          unselectedBorderColor: ucs.borderTopColor,
+        };
+      })()`
+    );
+    if (
+      !fcTabs ||
+      fcTabs.selectedAttr !== "true" ||
+      fcTabs.selectedBorderW < 0.9 ||
+      fcTabs.selectedBorderStyle !== "solid" ||
+      fcTabs.unselectedBorderW < 0.9 ||
+      fcTabs.unselectedBorderStyle !== "solid" ||
+      fcTabs.selectedBorderColor === fcTabs.unselectedBorderColor
+    ) {
+      throw new Error(`[ForcedColors] Tabs forced-colors assertion failed: ${JSON.stringify(fcTabs)}`);
+    }
+
     console.log(
-      `    PASS Forced Colors (contrast=High, Ghost 0-jump ${fcOverview.ghostW.toFixed(1)}x${fcOverview.ghostH.toFixed(1)}, Switch thumb border=${fcForms.switchThumbBorderW}px, invalid input=${fcForms.invalidBorderW}px ${fcForms.invalidBorderStyle}, disabled opacity=${fcOverview.disabledOpacity})`
+      `    PASS Forced Colors (contrast=High, Ghost 0-jump ${fcOverview.ghostW.toFixed(1)}x${fcOverview.ghostH.toFixed(1)}, Tooltip 0-jump ${fcTooltip.w.toFixed(1)}x${fcTooltip.h.toFixed(1)}, :focus-visible=${fcOverview.focusOutlineW}px, Tabs distinct Highlight, Switch thumb=${fcForms.switchThumbBorderW}px, invalid=${fcForms.invalidBorderW}px ${fcForms.invalidBorderStyle}, disabled GrayText precedence ok)`
     );
   } finally {
     await cdp.send("Emulation.setEmulatedMedia", { features: [] });
@@ -237,15 +427,33 @@ export async function runCanvasLiveDprSuite({
   capturePng,
   qaDir,
 }) {
-  console.log("  [Slice 1C] Studio <canvas> Live DPR (1.5x -> 2.0x) Re-paint & Zero-Leak Unmount");
+  console.log("  [Slice 1C] Studio <canvas> Live DPR (matchMedia MQL + CDP 1.5x -> 2.0x) & Zero-Leak Unmount");
 
-  // Start at 1.5x fractional DPR and navigate to Studio Metrics view where `<canvas>` mounts.
+  // Start at 1.5x fractional DPR and capture `(resolution: <dpr>dppx)` MediaQueryList instances
+  // created when Studio Metrics mounts `<canvas>` so we can test pure MQL transitions without resize.
   await cdp.send("Emulation.setDeviceMetricsOverride", {
     width: 1280,
     height: 840,
     deviceScaleFactor: 1.5,
     mobile: false,
   });
+
+  await evalJs(
+    cdp,
+    `(() => {
+      if (window.__nveCanvasOrigMatchMedia) return;
+      const orig = window.matchMedia.bind(window);
+      window.__nveCanvasOrigMatchMedia = orig;
+      window.__nveCanvasCapturedMqls = [];
+      window.matchMedia = (q) => {
+        const mql = orig(q);
+        if (typeof q === 'string' && q.includes('dppx')) {
+          window.__nveCanvasCapturedMqls.push({ query: q, mql });
+        }
+        return mql;
+      };
+    })()`
+  );
 
   try {
     await clickElement(cdp, `document.querySelector('[data-testid="nav-metrics"]')`, "nav-metrics");
@@ -299,14 +507,115 @@ export async function runCanvasLiveDprSuite({
     ) {
       throw new Error(`[CanvasDPR] Initial 1.5x canvas paint mismatch: ${JSON.stringify(at15)}`);
     }
-    if (at15.counts && (at15.counts[0] < 1 || at15.counts[1] < 1 || at15.counts[2] < 1)) {
+    if (!at15.counts || at15.counts[0] < 1 || at15.counts[1] < 1 || at15.counts[2] < 1) {
       throw new Error(`[CanvasDPR] Expected active canvas DPR watcher at 1.5x: ${JSON.stringify(at15.counts)}`);
     }
     if (capturePng && qaDir) {
       await capturePng(cdp, qaDir, "canvas-dpr-1.5x");
     }
 
-    // Live DPR transition 1.5x -> 2.0x via CDP override (height +1px so Blink emits resize).
+    // Part A: Pure `matchMedia("(resolution: <dpr>dppx)")` change WITHOUT any `resize` event!
+    // Exercises 1.5x -> 2.0x -> 2.5x re-arming, stale MQL detachment, live backing-store rescale,
+    // and non-blank repaint strictly via `onDprMqlChange` (`counts[3]` increments +2, 0 resizes).
+    const mqlResult = await evalJs(
+      cdp,
+      `(() => {
+        const mod = window.__nveWasmMod;
+        const captured = window.__nveCanvasCapturedMqls || [];
+        const origDprDesc = Object.getOwnPropertyDescriptor(window, 'devicePixelRatio');
+        const setDpr = (v) => Object.defineProperty(window, 'devicePixelRatio', { configurable: true, get: () => v });
+        let resizeEvents = 0;
+        const onWinResize = () => { resizeEvents += 1; };
+        window.addEventListener('resize', onWinResize);
+        const measure = () => {
+          const c = document.querySelector('canvas[data-testid="metrics-sparkline-canvas"]');
+          const r = c.getBoundingClientRect();
+          const img = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+          let nonTransparent = 0;
+          const colors = new Set();
+          for (let i = 0; i < img.length; i += 4) {
+            if (img[i + 3] > 0) {
+              nonTransparent++;
+              if (colors.size < 16) colors.add((img[i] << 16) | (img[i + 1] << 8) | img[i + 2]);
+            }
+          }
+          return { width: c.width, height: c.height, cssW: r.width, cssH: r.height, nonTransparent, distinctColors: colors.size };
+        };
+        try {
+          const startFires = mod.canvas_dpr_watcher_counts()[3];
+          const m0 = captured[0];
+          if (!m0) return { error: 'no dppx MQL captured on Metrics mount' };
+
+          // 1.5x -> 2.0x via MediaQueryListEvent('change') with ZERO resize event.
+          setDpr(2.0);
+          m0.mql.dispatchEvent(new MediaQueryListEvent('change', { matches: false, media: m0.query }));
+          const fires1 = mod.canvas_dpr_watcher_counts()[3] - startFires;
+          const snap20 = measure();
+          const m1 = captured[captured.length - 1];
+
+          // Re-firing stale m0 MUST NOT increment mql_fires (detached by armDpr).
+          m0.mql.dispatchEvent(new MediaQueryListEvent('change', { matches: false, media: m0.query }));
+          const firesAfterStale = mod.canvas_dpr_watcher_counts()[3] - startFires;
+
+          // 2.0x -> 2.5x via freshly re-armed m1 with ZERO resize event.
+          setDpr(2.5);
+          m1.mql.dispatchEvent(new MediaQueryListEvent('change', { matches: false, media: m1.query }));
+          const fires2 = mod.canvas_dpr_watcher_counts()[3] - startFires;
+          const snap25 = measure();
+          const m2 = captured[captured.length - 1];
+
+          // Restore 1.5x cleanly before CDP override step.
+          if (origDprDesc) {
+            Object.defineProperty(window, 'devicePixelRatio', origDprDesc);
+          } else {
+            delete window.devicePixelRatio;
+          }
+          m2.mql.dispatchEvent(new MediaQueryListEvent('change', { matches: false, media: m2.query }));
+          const fires3 = mod.canvas_dpr_watcher_counts()[3] - startFires;
+          const m3 = captured[captured.length - 1];
+
+          return {
+            resizeEvents,
+            q0: m0.query,
+            q1: m1?.query || null,
+            q2: m2?.query || null,
+            q3: m3?.query || null,
+            fires1,
+            firesAfterStale,
+            fires2,
+            fires3,
+            snap20,
+            snap25,
+          };
+        } finally {
+          window.removeEventListener('resize', onWinResize);
+          if (origDprDesc) {
+            Object.defineProperty(window, 'devicePixelRatio', origDprDesc);
+          } else {
+            delete window.devicePixelRatio;
+          }
+        }
+      })()`
+    );
+    if (
+      mqlResult.error ||
+      mqlResult.resizeEvents !== 0 ||
+      mqlResult.q0 !== "(resolution: 1.5dppx)" ||
+      mqlResult.q1 !== "(resolution: 2dppx)" ||
+      mqlResult.q2 !== "(resolution: 2.5dppx)" ||
+      mqlResult.fires1 !== 1 ||
+      mqlResult.firesAfterStale !== 1 ||
+      mqlResult.fires2 !== 2 ||
+      mqlResult.fires3 !== 3 ||
+      Math.abs(mqlResult.snap20.width - Math.round(mqlResult.snap20.cssW * 2.0)) > 4 ||
+      !(mqlResult.snap20.nonTransparent > 100 && mqlResult.snap20.distinctColors >= 2) ||
+      Math.abs(mqlResult.snap25.width - Math.round(mqlResult.snap25.cssW * 2.5)) > 4 ||
+      !(mqlResult.snap25.nonTransparent > 100 && mqlResult.snap25.distinctColors >= 2)
+    ) {
+      throw new Error(`[CanvasDPR] Pure matchMedia DPR re-arming/repaint failed: ${JSON.stringify(mqlResult)}`);
+    }
+
+    // Part B: Real CDP Emulation.setDeviceMetricsOverride 1.5x -> 2.0x (`resize` fallback path).
     await cdp.send("Emulation.setDeviceMetricsOverride", {
       width: 1280,
       height: 841,
@@ -315,7 +624,7 @@ export async function runCanvasLiveDprSuite({
     });
     await waitForCondition(
       cdp,
-      "Studio Metrics <canvas> backing store rescaled live from 1.5x to 2.0x",
+      "Studio Metrics <canvas> backing store rescaled live from 1.5x to 2.0x via CDP override",
       () => {
         const c = document.querySelector('canvas[data-testid="metrics-sparkline-canvas"]');
         if (!c) return false;
@@ -339,7 +648,8 @@ export async function runCanvasLiveDprSuite({
       await capturePng(cdp, qaDir, "canvas-dpr-2.0x");
     }
 
-    // Navigate away from Metrics to unmount `<canvas>` -> zero leaked DPR watchers.
+    // Part C: Navigate away from Metrics to unmount `<canvas>` -> zero leaked DPR watchers and
+    // final MQL listener detached.
     await clickElement(cdp, `document.querySelector('[data-testid="nav-board"]')`, "nav-board");
     await waitForCondition(
       cdp,
@@ -348,20 +658,43 @@ export async function runCanvasLiveDprSuite({
     );
     const afterUnmount = await evalJs(
       cdp,
-      `typeof window.__nveWasmMod?.canvas_dpr_watcher_counts === 'function'
-        ? Array.from(window.__nveWasmMod.canvas_dpr_watcher_counts())
-        : null`
+      `(() => {
+        const mod = window.__nveWasmMod;
+        const countsBefore = Array.from(mod.canvas_dpr_watcher_counts());
+        const captured = window.__nveCanvasCapturedMqls || [];
+        const last = captured[captured.length - 1];
+        if (last) {
+          last.mql.dispatchEvent(new MediaQueryListEvent('change', { matches: false, media: last.query }));
+        }
+        const countsAfter = Array.from(mod.canvas_dpr_watcher_counts());
+        return { countsBefore, countsAfter };
+      })()`
     );
-    if (afterUnmount && (afterUnmount[0] !== 0 || afterUnmount[1] !== 0 || afterUnmount[2] !== 0)) {
+    if (
+      afterUnmount.countsBefore[0] !== 0 ||
+      afterUnmount.countsBefore[1] !== 0 ||
+      afterUnmount.countsBefore[2] !== 0 ||
+      afterUnmount.countsAfter[3] !== afterUnmount.countsBefore[3]
+    ) {
       throw new Error(
-        `[CanvasDPR] Leaked canvas DPR watchers after unmount: ${JSON.stringify(afterUnmount)}`
+        `[CanvasDPR] Leaked canvas DPR watchers or attached MQL after unmount: ${JSON.stringify(afterUnmount)}`
       );
     }
 
     console.log(
-      `    PASS Studio <canvas> live DPR 1.5x (${at15.width}x${at15.height}px, ${at15.nonTransparent}px) -> 2.0x (${at20.width}x${at20.height}px, ${at20.nonTransparent}px) & 0 leaked watchers on unmount`
+      `    PASS Studio <canvas> live DPR (MQL 0-resize 1.5x->2.0x->2.5x fires=+${mqlResult.fires2}, CDP 1.5x ${at15.width}x${at15.height}px -> 2.0x ${at20.width}x${at20.height}px, 0 leaked watchers & detached MQL on unmount)`
     );
   } finally {
+    await evalJs(
+      cdp,
+      `(() => {
+        if (window.__nveCanvasOrigMatchMedia) {
+          window.matchMedia = window.__nveCanvasOrigMatchMedia;
+          delete window.__nveCanvasOrigMatchMedia;
+          delete window.__nveCanvasCapturedMqls;
+        }
+      })()`
+    );
     await cdp.send("Emulation.clearDeviceMetricsOverride");
   }
 }

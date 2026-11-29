@@ -3069,6 +3069,7 @@ dependencies = [
  "nve-backend-web",
  "nve-canvas",
  "nve-engine",
+ "nve-host-services",
  "nve-store",
  "nve-tables",
  "wasm-bindgen",

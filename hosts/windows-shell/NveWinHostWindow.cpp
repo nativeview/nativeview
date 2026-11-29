@@ -180,6 +180,19 @@ class NveWinDropTarget final : public IDropTarget {
   NveWinHost* host_ = nullptr;
 };
 
+/// RAII: sets a re-entrancy flag for one scope and restores its previous value on exit.
+class ScopedFlag {
+ public:
+  explicit ScopedFlag(bool& flag) noexcept : flag_(flag), prev_(flag) { flag_ = true; }
+  ~ScopedFlag() noexcept { flag_ = prev_; }
+  ScopedFlag(const ScopedFlag&) = delete;
+  ScopedFlag& operator=(const ScopedFlag&) = delete;
+
+ private:
+  bool& flag_;
+  bool prev_;
+};
+
 }  // namespace
 
 LPCWSTR system_cursor(uint8_t kind) noexcept {
@@ -351,6 +364,10 @@ float NveWinHostWindow::dpi_scale() const noexcept {
   return dpi > 0u ? static_cast<float>(dpi) / 96.0f : 1.0f;
 }
 
+float NveWinHostWindow::effective_dpi_scale() const noexcept {
+  return (std::isfinite(active_scale_) && active_scale_ > 0.0f) ? active_scale_ : dpi_scale();
+}
+
 bool NveWinHostWindow::save_screenshot_bmp(std::string_view out_bmp_path, std::string* out_error) const {
   const WinHostConfig& c = host_->config();
   const auto size = [&c](float dips) { return static_cast<uint32_t>(std::max(1.0f, std::round(dips * c.scale_factor))); };
@@ -383,7 +400,7 @@ void NveWinHostWindow::on_change() {
   if (hwnd_ == nullptr) return;
   const Rect damage = host_->take_damage();  // only what changed (hover without app changes: nothing)
   if (!damage.empty()) {
-    const float s = dpi_scale();
+    const float s = effective_dpi_scale();
     const RECT r{px(damage.x, s) - 1, px(damage.y, s) - 1, px(damage.right(), s) + 1, px(damage.bottom(), s) + 1};
     ::InvalidateRect(hwnd_, &r, FALSE);
   }
@@ -391,7 +408,7 @@ void NveWinHostWindow::on_change() {
 }
 
 void NveWinHostWindow::schedule_input_sync() {
-  if (hwnd_ == nullptr || input_sync_posted_) return;
+  if (hwnd_ == nullptr || input_sync_posted_ || syncing_inputs_inline_) return;
   input_sync_posted_ = ::PostMessageW(hwnd_, WM_APP_SYNC_INPUTS, 0, 0) != FALSE;
 }
 
@@ -420,7 +437,7 @@ bool NveWinHostWindow::ensure_render_target() {
     render_target_ = nullptr;
     return false;
   }
-  const float dpi = 96.0f * dpi_scale();
+  const float dpi = 96.0f * effective_dpi_scale();
   render_target_->SetDpi(dpi, dpi);
   return true;
 }
@@ -435,7 +452,7 @@ void NveWinHostWindow::discard_render_target() noexcept {
 void NveWinHostWindow::on_paint() {
   PAINTSTRUCT ps{};
   ::BeginPaint(hwnd_, &ps);
-  const float s = dpi_scale();
+  const float s = effective_dpi_scale();
   const Rect dirty{static_cast<float>(ps.rcPaint.left) / s, static_cast<float>(ps.rcPaint.top) / s,
                    static_cast<float>(ps.rcPaint.right - ps.rcPaint.left) / s,
                    static_cast<float>(ps.rcPaint.bottom - ps.rcPaint.top) / s};
@@ -454,18 +471,22 @@ void NveWinHostWindow::sync_surface_size(float scale_override) {
   const LONG w = rc.right - rc.left, h = rc.bottom - rc.top;
   if (w <= 0 || h <= 0) return;  // minimized
   const bool has_override = std::isfinite(scale_override) && scale_override > 0.0f;
-  const float scale = has_override ? scale_override : dpi_scale();
+  const float raw_scale = has_override ? scale_override : dpi_scale();
+  const float scale = (std::isfinite(raw_scale) && raw_scale > 0.0f) ? raw_scale : 1.0f;
+  // Store active scale before notifying host/a11y/inputs so synchronous callbacks never read stale GetDpiForWindow.
+  active_scale_ = scale;
   if (render_target_ != nullptr) {
     (void)render_target_->Resize(D2D1::SizeU(static_cast<UINT32>(w), static_cast<UINT32>(h)));
     const float dpi = 96.0f * scale;
     render_target_->SetDpi(dpi, dpi);
   }
-  host_->set_surface_size(static_cast<float>(w) / scale, static_cast<float>(h) / scale, scale);
   if (has_override) {
-    input_sync_posted_ = false;
+    const ScopedFlag inline_guard(syncing_inputs_inline_);
+    host_->set_surface_size(static_cast<float>(w) / scale, static_cast<float>(h) / scale, scale);
     inputs_.sync(scale);  // rescale native EDIT fonts & placement synchronously on WM_DPICHANGED
     sync_a11y_now();
   } else {
+    host_->set_surface_size(static_cast<float>(w) / scale, static_cast<float>(h) / scale, scale);
     schedule_input_sync();  // fonts and placement follow the DPI scale
   }
   ::InvalidateRect(hwnd_, nullptr, FALSE);
@@ -510,8 +531,8 @@ void NveWinHostWindow::on_key(WPARAM wparam, LPARAM lparam, bool pressed) {
 void NveWinHostWindow::sync_a11y_with_guard(const host::RuntimeSceneGuard& guard) {
   if (a11y_ == nullptr || !nve_a11y_win_is_active(a11y_)) return;
   (void)nve_a11y_win_sync_scene(a11y_, &guard.raw(), &nve_win_scene_resource_lookup,
-                                const_cast<host::RuntimeSceneGuard*>(&guard), host_->focused_node(), dpi_scale(),
-                                options_.title.c_str());
+                                const_cast<host::RuntimeSceneGuard*>(&guard), host_->focused_node(),
+                                effective_dpi_scale(), options_.title.c_str());
 }
 
 void NveWinHostWindow::sync_a11y_now() {
@@ -699,18 +720,24 @@ LRESULT NveWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPA
   switch (msg) {
     case WM_ERASEBKGND: return 1;
     case WM_PAINT: on_paint(); return 0;
-    case WM_SIZE: sync_surface_size(); return 0;
+    case WM_SIZE:
+      if (!in_dpi_change_) sync_surface_size();
+      return 0;
     case WM_DPICHANGED: {
       const UINT new_dpi = static_cast<UINT>(HIWORD(wparam));
       const float new_scale = new_dpi > 0u ? static_cast<float>(new_dpi) / 96.0f : dpi_scale();
-      if (const auto* suggested = reinterpret_cast<const RECT*>(lparam); suggested != nullptr) {
-        const int sw = static_cast<int>(suggested->right - suggested->left);
-        const int sh = static_cast<int>(suggested->bottom - suggested->top);
-        if (sw > 0 && sh > 0) {
-          ::SetWindowPos(hwnd_, nullptr, suggested->left, suggested->top, sw, sh, SWP_NOZORDER | SWP_NOACTIVATE);
+      active_scale_ = new_scale;
+      {
+        const ScopedFlag dpi_guard(in_dpi_change_);
+        if (const auto* suggested = reinterpret_cast<const RECT*>(lparam); suggested != nullptr) {
+          const int sw = static_cast<int>(suggested->right - suggested->left);
+          const int sh = static_cast<int>(suggested->bottom - suggested->top);
+          if (sw > 0 && sh > 0) {
+            ::SetWindowPos(hwnd_, nullptr, suggested->left, suggested->top, sw, sh, SWP_NOZORDER | SWP_NOACTIVATE);
+          }
         }
+        sync_surface_size(new_scale);  // (WM_SIZE may not fire when the pixel size is unchanged)
       }
-      sync_surface_size(new_scale);  // (WM_SIZE may not fire when the pixel size is unchanged)
       if (on_dpi_changed_) on_dpi_changed_(static_cast<uint32_t>(new_dpi));
       return 0;
     }
@@ -733,7 +760,7 @@ LRESULT NveWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPA
     case WM_APP_WAKE: (void)host_->pump(); return 0;
     case WM_APP_SYNC_INPUTS:
       input_sync_posted_ = false;
-      inputs_.sync(dpi_scale());
+      inputs_.sync(effective_dpi_scale());
       return 0;
     case WM_APP_A11Y_ACTION: drain_a11y_actions(); return 0;
     case WM_GETOBJECT:

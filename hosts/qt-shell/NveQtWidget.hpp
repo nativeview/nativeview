@@ -3,7 +3,9 @@
 #include "NveQtHost.hpp"
 #include "NveQtSemantics.hpp"
 
+#include <QPointer>
 #include <QWidget>
+#include <QWindow>
 
 #include <cstdint>
 #include <memory>
@@ -57,7 +59,10 @@ class NveQtWidget : public QWidget, public SemanticsCarrier {
 
  private:
   void syncDevicePixelRatio();
+  void bindTopLevelWindowScreen();
+  QPointer<QWindow> bound_window_;
   QMetaObject::Connection screen_conn_;
+  QMetaObject::Connection window_destroyed_conn_;
   std::unique_ptr<Impl> impl_;
 };
 

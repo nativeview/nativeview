@@ -3,13 +3,16 @@
 //! Arms a single re-arming `matchMedia("(resolution: <dpr>dppx)")` + `resize` DPR-transition
 //! listener per [`CanvasWebSystem`] instance strictly while at least one `<canvas>` is mounted
 //! (zero idle listeners on pages with zero canvases), repaints all connected canvases on DPR
-//! change without holding any `RefCell` borrow across user paint callbacks, and cleans up
-//! deterministically on last-node removal, `reset()`, `dispose()`, or `Drop`.
+//! change without holding any `RefCell` borrow across user paint callbacks, and reuses
+//! [`nve_host_services::ReentrantSlotSlab`] so active JS `Closure` generations are never dropped
+//! while on the call stack even across re-entrant unmount + synchronous remount sequences.
 
 #[cfg(any(target_arch = "wasm32", test))]
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[cfg(any(target_arch = "wasm32", test))]
+use nve_host_services::ReentrantSlotSlab;
 #[cfg(any(target_arch = "wasm32", test))]
 use nve_store::NodeId;
 
@@ -22,7 +25,6 @@ static NEXT_TRACKER_ID: AtomicU64 = AtomicU64::new(1);
 pub(crate) struct DprTrackingState<T> {
     nodes: HashMap<NodeId, T>,
     armed: bool,
-    active_depth: usize,
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
@@ -31,7 +33,6 @@ impl<T> Default for DprTrackingState<T> {
         Self {
             nodes: HashMap::new(),
             armed: false,
-            active_depth: 0,
         }
     }
 }
@@ -93,21 +94,6 @@ impl<T> DprTrackingState<T> {
     }
 
     #[inline]
-    pub(crate) fn is_active(&self) -> bool {
-        self.active_depth > 0
-    }
-
-    #[inline]
-    pub(crate) fn enter(&mut self) {
-        self.active_depth += 1;
-    }
-
-    #[inline]
-    pub(crate) fn leave(&mut self) {
-        self.active_depth = self.active_depth.saturating_sub(1);
-    }
-
-    #[inline]
     pub(crate) fn len(&self) -> usize {
         self.nodes.len()
     }
@@ -116,6 +102,168 @@ impl<T> DprTrackingState<T> {
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&NodeId, &T)> {
         self.nodes.iter()
     }
+}
+
+/// Platform-agnostic coordinator pairing per-system [`DprTrackingState`] with a
+/// [`ReentrantSlotSlab`] for JS listener closures so both `wasm32` and native regression tests
+/// execute the exact same generation-tracked re-entrancy and deferred-reap logic.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) struct DprWatcherCore<M, T, C> {
+    systems: HashMap<u64, (M, DprTrackingState<T>)>,
+    slab: ReentrantSlotSlab<u64, C>,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl<M, T, C> DprWatcherCore<M, T, C> {
+    pub(crate) fn new() -> Self {
+        Self {
+            systems: HashMap::new(),
+            slab: ReentrantSlotSlab::new(),
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn reap_deferred(&mut self) -> Vec<C> {
+        self.slab.reap_deferred()
+    }
+
+    pub(crate) fn upsert(
+        &mut self,
+        system_id: u64,
+        init_meta: impl FnOnce() -> M,
+        update_meta: impl FnOnce(&mut M),
+        node: NodeId,
+        entry: T,
+    ) -> WatcherTransition {
+        let (meta, state) = self
+            .systems
+            .entry(system_id)
+            .or_insert_with(|| (init_meta(), DprTrackingState::default()));
+        update_meta(meta);
+        state.upsert(node, entry)
+    }
+
+    /// Commits a newly armed closure into [`ReentrantSlotSlab`] if `system_id` is still armed;
+    /// otherwise instructs the caller to immediately unwatch and drop the closure outside borrows.
+    #[must_use]
+    pub(crate) fn commit_armed_closure(&mut self, system_id: u64, closure: C) -> (bool, Vec<C>) {
+        if self
+            .systems
+            .get(&system_id)
+            .is_some_and(|(_, state)| state.is_armed())
+        {
+            (false, self.slab.insert(system_id, closure))
+        } else {
+            (true, vec![closure])
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn untrack(&mut self, system_id: u64, node: NodeId) -> (bool, Vec<C>) {
+        let disarmed = self
+            .systems
+            .get_mut(&system_id)
+            .is_some_and(|(_, state)| state.remove(node) == WatcherTransition::Disarm);
+        let evicted = if disarmed {
+            self.slab.remove_or_defer(system_id)
+        } else {
+            Vec::new()
+        };
+        (disarmed, evicted)
+    }
+
+    #[must_use]
+    pub(crate) fn clear_system(&mut self, system_id: u64) -> (bool, Vec<C>) {
+        let disarmed = self
+            .systems
+            .get_mut(&system_id)
+            .is_some_and(|(_, state)| state.clear() == WatcherTransition::Disarm);
+        let evicted = if disarmed {
+            self.slab.remove_or_defer(system_id)
+        } else {
+            Vec::new()
+        };
+        (disarmed, evicted)
+    }
+
+    #[must_use]
+    pub(crate) fn dispose_system(&mut self, system_id: u64) -> Vec<C> {
+        let _ = self.systems.remove(&system_id);
+        self.slab.remove_or_defer(system_id)
+    }
+
+    #[inline]
+    pub(crate) fn enter(&mut self, system_id: u64) {
+        self.slab.enter(system_id);
+    }
+
+    #[inline]
+    pub(crate) fn leave(&mut self, system_id: u64) -> bool {
+        self.slab.leave(system_id, false)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn retain_and_snapshot<S>(
+        &mut self,
+        system_id: u64,
+        keep: impl FnMut(&NodeId, &mut T) -> bool,
+        clone_meta: impl FnOnce(&M) -> M,
+        mut map_entry: impl FnMut(&NodeId, &T) -> S,
+    ) -> RetainSnapshot<M, S, C> {
+        let Some((meta, state)) = self.systems.get_mut(&system_id) else {
+            return RetainSnapshot {
+                disarmed: false,
+                evicted: Vec::new(),
+                snapshot: None,
+            };
+        };
+        if state.retain(keep) == WatcherTransition::Disarm {
+            let evicted = self.slab.remove_or_defer(system_id);
+            return RetainSnapshot {
+                disarmed: true,
+                evicted,
+                snapshot: None,
+            };
+        }
+        let items = state.iter().map(|(n, e)| map_entry(n, e)).collect();
+        RetainSnapshot {
+            disarmed: false,
+            evicted: Vec::new(),
+            snapshot: Some((clone_meta(meta), items)),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn slab_len(&self) -> usize {
+        self.slab.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_armed(&self, system_id: u64) -> bool {
+        self.systems
+            .get(&system_id)
+            .is_some_and(|(_, state)| state.is_armed())
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn counts(&self) -> (usize, usize) {
+        let mut tracked_canvases = 0usize;
+        let mut armed_systems = 0usize;
+        for (_, state) in self.systems.values() {
+            tracked_canvases += state.len();
+            if state.is_armed() {
+                armed_systems += 1;
+            }
+        }
+        (tracked_canvases, armed_systems)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) struct RetainSnapshot<M, S, C> {
+    pub(crate) disarmed: bool,
+    pub(crate) evicted: Vec<C>,
+    pub(crate) snapshot: Option<(M, Vec<S>)>,
 }
 
 /// Snapshot of live canvas DPR watcher counts for leak regression assertions.
@@ -163,14 +311,13 @@ impl Drop for CanvasDprTracker {
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod wasm {
     use std::cell::{Cell, RefCell};
-    use std::collections::HashMap;
 
     use nve_canvas::{DirectCanvasRegistry, DrawList};
     use nve_store::NodeId;
     use wasm_bindgen::closure::Closure;
     use wasm_bindgen::prelude::*;
 
-    use super::{CanvasDprWatcherCounts, DprTrackingState, WatcherTransition};
+    use super::{CanvasDprWatcherCounts, DprWatcherCore, WatcherTransition};
     use crate::painter::{paint_canvas_element, MountedCanvasGeometry};
 
     #[wasm_bindgen(inline_js = "
@@ -280,25 +427,11 @@ pub(crate) mod wasm {
         draw_list: Option<DrawList>,
     }
 
-    struct MountedCanvasSystem {
-        direct: Option<DirectCanvasRegistry>,
-        state: DprTrackingState<MountedCanvasEntry>,
-        on_dpr_change: Option<Closure<dyn FnMut()>>,
-    }
-
-    impl MountedCanvasSystem {
-        fn new(direct: Option<DirectCanvasRegistry>) -> Self {
-            Self {
-                direct,
-                state: DprTrackingState::default(),
-                on_dpr_change: None,
-            }
-        }
-    }
+    type WasmWatcherCore =
+        DprWatcherCore<Option<DirectCanvasRegistry>, MountedCanvasEntry, Closure<dyn FnMut()>>;
 
     thread_local! {
-        static SYSTEMS: RefCell<HashMap<u64, MountedCanvasSystem>> = RefCell::new(HashMap::new());
-        static DEFERRED_CLOSURES: RefCell<Vec<Closure<dyn FnMut()>>> = const { RefCell::new(Vec::new()) };
+        static CORE: RefCell<WasmWatcherCore> = RefCell::new(DprWatcherCore::new());
         static REAP_SCHEDULED: Cell<bool> = const { Cell::new(false) };
         static REAP_CLOSURE: Closure<dyn FnMut()> = Closure::new(|| {
             REAP_SCHEDULED.with(|f| f.set(false));
@@ -307,24 +440,23 @@ pub(crate) mod wasm {
     }
 
     fn reap_deferred_closures() {
-        let evicted = DEFERRED_CLOSURES.with(|d| core::mem::take(&mut *d.borrow_mut()));
+        let evicted = CORE.with(|core| core.borrow_mut().reap_deferred());
         drop(evicted);
     }
 
-    fn defer_closure(cb: Closure<dyn FnMut()>) {
-        DEFERRED_CLOSURES.with(|d| d.borrow_mut().push(cb));
+    fn schedule_deferred_reap() {
         if !REAP_SCHEDULED.with(|f| f.replace(true)) {
             REAP_CLOSURE.with(|reap| nve_web_canvas_schedule_reap(reap.as_ref()));
         }
     }
 
-    fn disarm_system_closure(id: u64, sys: &mut MountedCanvasSystem) {
-        nve_web_canvas_unwatch_dpr(id as f64);
-        if let Some(cb) = sys.on_dpr_change.take() {
-            if sys.state.is_active() {
-                defer_closure(cb);
-            } else {
-                drop(cb);
+    struct ActiveGuard(u64);
+
+    impl Drop for ActiveGuard {
+        fn drop(&mut self) {
+            let needs_reap = CORE.with(|core| core.borrow_mut().leave(self.0));
+            if needs_reap {
+                schedule_deferred_reap();
             }
         }
     }
@@ -343,118 +475,74 @@ pub(crate) mod wasm {
             geometry,
             draw_list,
         };
-        let needs_arm = SYSTEMS.with(|systems| {
-            let mut map = systems.borrow_mut();
-            let sys = map
-                .entry(system_id)
-                .or_insert_with(|| MountedCanvasSystem::new(direct.cloned()));
-            if sys.direct.is_none() && direct.is_some() {
-                sys.direct = direct.cloned();
-            }
-            sys.state.upsert(node, entry) == WatcherTransition::Arm
+        let needs_arm = CORE.with(|core| {
+            core.borrow_mut().upsert(
+                system_id,
+                || direct.cloned(),
+                |slot| {
+                    if slot.is_none() && direct.is_some() {
+                        *slot = direct.cloned();
+                    }
+                },
+                node,
+                entry,
+            ) == WatcherTransition::Arm
         });
         if needs_arm {
             let cb = Closure::<dyn FnMut()>::new(move || repaint_on_dpr_change(system_id));
             nve_web_canvas_watch_dpr(system_id as f64, cb.as_ref());
-            let mut stale_cb = None;
-            SYSTEMS.with(|systems| {
-                let mut map = systems.borrow_mut();
-                if let Some(sys) = map.get_mut(&system_id)
-                    && sys.state.is_armed()
-                {
-                    stale_cb = sys.on_dpr_change.replace(cb);
-                } else {
-                    nve_web_canvas_unwatch_dpr(system_id as f64);
-                    stale_cb = Some(cb);
-                }
-            });
-            drop(stale_cb);
+            let (should_unwatch, evicted) =
+                CORE.with(|core| core.borrow_mut().commit_armed_closure(system_id, cb));
+            if should_unwatch {
+                nve_web_canvas_unwatch_dpr(system_id as f64);
+            }
+            drop(evicted);
         }
     }
 
     pub(crate) fn untrack_canvas(system_id: u64, node: NodeId) {
-        let mut drop_cb = None;
-        SYSTEMS.with(|systems| {
-            let mut map = systems.borrow_mut();
-            let Some(sys) = map.get_mut(&system_id) else {
-                return;
-            };
-            if sys.state.remove(node) == WatcherTransition::Disarm {
-                nve_web_canvas_unwatch_dpr(system_id as f64);
-                if let Some(cb) = sys.on_dpr_change.take() {
-                    if sys.state.is_active() {
-                        defer_closure(cb);
-                    } else {
-                        drop_cb = Some(cb);
-                    }
-                }
-            }
-        });
-        drop(drop_cb);
+        let (disarmed, evicted) = CORE.with(|core| core.borrow_mut().untrack(system_id, node));
+        if disarmed {
+            nve_web_canvas_unwatch_dpr(system_id as f64);
+        }
+        drop(evicted);
     }
 
     pub(crate) fn clear_system(system_id: u64) {
-        let mut drop_cb = None;
-        SYSTEMS.with(|systems| {
-            let mut map = systems.borrow_mut();
-            let Some(sys) = map.get_mut(&system_id) else {
-                return;
-            };
-            if sys.state.clear() == WatcherTransition::Disarm {
-                nve_web_canvas_unwatch_dpr(system_id as f64);
-                if let Some(cb) = sys.on_dpr_change.take() {
-                    if sys.state.is_active() {
-                        defer_closure(cb);
-                    } else {
-                        drop_cb = Some(cb);
-                    }
-                }
-            }
-        });
-        drop(drop_cb);
+        let (disarmed, evicted) = CORE.with(|core| core.borrow_mut().clear_system(system_id));
+        if disarmed {
+            nve_web_canvas_unwatch_dpr(system_id as f64);
+        }
+        drop(evicted);
     }
 
     pub(crate) fn dispose_system(system_id: u64) {
+        let evicted = CORE.with(|core| core.borrow_mut().dispose_system(system_id));
         nve_web_canvas_unwatch_dpr(system_id as f64);
-        let removed = SYSTEMS.with(|systems| systems.borrow_mut().remove(&system_id));
-        if let Some(mut sys) = removed {
-            disarm_system_closure(system_id, &mut sys);
-        }
+        drop(evicted);
     }
 
     fn repaint_on_dpr_change(system_id: u64) {
-        struct ActiveGuard(u64);
-        impl Drop for ActiveGuard {
-            fn drop(&mut self) {
-                SYSTEMS.with(|systems| {
-                    if let Some(sys) = systems.borrow_mut().get_mut(&self.0) {
-                        sys.state.leave();
-                    }
-                });
-            }
-        }
+        CORE.with(|core| core.borrow_mut().enter(system_id));
+        let _guard = ActiveGuard(system_id);
 
-        let snapshot = SYSTEMS.with(|systems| {
-            let mut map = systems.borrow_mut();
-            let sys = map.get_mut(&system_id)?;
-            sys.state.enter();
-            let transition = sys.state.retain(|_, entry| entry.canvas.is_connected());
-            if transition == WatcherTransition::Disarm {
-                disarm_system_closure(system_id, sys);
-                return Some((sys.direct.clone(), Vec::new()));
-            }
-            let items: Vec<(NodeId, web_sys::HtmlCanvasElement, MountedCanvasGeometry, Option<DrawList>)> = sys
-                .state
-                .iter()
-                .map(|(&node, e)| (node, e.canvas.clone(), e.geometry, e.draw_list.clone()))
-                .collect();
-            Some((sys.direct.clone(), items))
+        let retained = CORE.with(|core| {
+            core.borrow_mut().retain_and_snapshot(
+                system_id,
+                |_, entry| entry.canvas.is_connected(),
+                Clone::clone,
+                |&node, e| (node, e.canvas.clone(), e.geometry, e.draw_list.clone()),
+            )
         });
-        let Some((direct, items)) = snapshot else {
+        if retained.disarmed {
+            nve_web_canvas_unwatch_dpr(system_id as f64);
+        }
+        drop(retained.evicted);
+        let Some((direct, items)) = retained.snapshot else {
             return;
         };
-        let _guard = ActiveGuard(system_id);
-        // Paint strictly outside `SYSTEMS` borrow so re-entrant callbacks cannot borrow-panic.
+        // Paint strictly outside `CORE` borrows so re-entrant callbacks cannot borrow-panic
+        // or drop the active `Closure` generation while it is executing on the call stack.
         for (node, canvas, geometry, draw_list) in items {
             if !canvas.is_connected() {
                 continue;
@@ -470,22 +558,12 @@ pub(crate) mod wasm {
     }
 
     pub(crate) fn debug_counts() -> CanvasDprWatcherCounts {
-        SYSTEMS.with(|systems| {
-            let map = systems.borrow();
-            let mut tracked_canvases = 0usize;
-            let mut armed_systems = 0usize;
-            for sys in map.values() {
-                tracked_canvases += sys.state.len();
-                if sys.state.is_armed() {
-                    armed_systems += 1;
-                }
-            }
-            CanvasDprWatcherCounts {
-                tracked_canvases,
-                armed_systems,
-                js_watchers: nve_web_canvas_watcher_count() as usize,
-            }
-        })
+        let (tracked_canvases, armed_systems) = CORE.with(|core| core.borrow().counts());
+        CanvasDprWatcherCounts {
+            tracked_canvases,
+            armed_systems,
+            js_watchers: nve_web_canvas_watcher_count() as usize,
+        }
     }
 
     pub(crate) fn debug_dpr_mql_fire_count() -> u32 {
@@ -514,3 +592,7 @@ pub(crate) fn debug_dpr_mql_fire_count() -> u32 {
         0
     }
 }
+
+#[cfg(test)]
+#[path = "dpr_watcher_tests.rs"]
+mod tests;

@@ -506,3 +506,87 @@ fn multi_window_fractional_hidpi_isolates_siblings_hit_test_ime_a11y_and_svg_cac
     assert!(!outcome.vetoed);
     assert_eq!(services.theme_for_surface(sid_b, 1.0).scale_factor_x100, 200);
 }
+
+#[test]
+fn fixed_physical_size_scale_factor_change_reconciles_viewport_on_redraw_without_resized() {
+    let _lock = DIRECT_REGISTRY_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let (_sys_env, services) = make_services_with_env();
+    let mut host =
+        HeadlessMultiWindowHost::<u32, HiDpiTestApp>::with_host_services(Arc::clone(&services));
+
+    let sid = SurfaceId::from_raw(201).unwrap();
+    let HiDpiFixture {
+        app,
+        press_count: clicks,
+        ..
+    } = HiDpiFixture::new(sid);
+    let session = DesktopSession::new(
+        app,
+        sid,
+        Viewport {
+            width: 1920.0,
+            height: 1080.0,
+            scale_factor: 1.0,
+        },
+        ColorRgba::BLACK,
+        false,
+    );
+    let handle = host
+        .open_window(
+            1,
+            sid,
+            SurfacePresentation::PrimaryWindow(WindowDescriptor::new("Maximized", 1920.0, 1080.0)),
+            session,
+        )
+        .expect("open maximized window");
+    assert_eq!(host.window(1).unwrap().session.physical_size(), (1920, 1080));
+
+    // Case 1: Maximized/fullscreen/tiled window changes display scale 1.0x -> 1.5x with unchanged
+    // physical extent (1920x1080) and NO follow-up `WindowEvent::Resized`.
+    assert!(host
+        .route_scale_factor_changed(1, 1.5, None)
+        .expect("ScaleFactorChanged without physical resize"));
+    assert!(
+        host.window(1).unwrap().pending_scale_reconcile,
+        "unchanged-physical ScaleFactorChanged must arm pending_scale_reconcile"
+    );
+
+    // On RedrawRequested, pending_scale_reconcile reconciles logical viewport to 1920/1.5 x 1080/1.5
+    // = 1280x720 so `viewport * scale == physical_size` with zero clipping or coordinate desync.
+    assert!(host
+        .route_redraw_requested(1, (1920, 1080), 1.5)
+        .expect("RedrawRequested reconciles fixed-physical-size window"));
+    let win = host.window(1).unwrap();
+    assert!(!win.pending_scale_reconcile);
+    assert_eq!(win.session.physical_size(), (1920, 1080));
+    let vp = win.session.viewport();
+    assert!((vp.scale_factor - 1.5).abs() < 1e-4);
+    assert!((vp.width - 1280.0).abs() < 1e-3, "got logical width {}", vp.width);
+    assert!((vp.height - 720.0).abs() < 1e-3, "got logical height {}", vp.height);
+    let wm_bounds = host.window_manager().get(handle).unwrap().descriptor.bounds;
+    assert!((wm_bounds.width - 1280.0).abs() < 1e-3);
+    assert!((wm_bounds.height - 720.0).abs() < 1e-3);
+    assert!(host.route_click(1, 60.0, 20.0).expect("click after reconcile"));
+    assert_eq!(clicks.load(Ordering::Relaxed), 1);
+
+    // A subsequent RedrawRequested MUST be a no-op (zero spurious reflow).
+    assert!(!host
+        .route_redraw_requested(1, (1920, 1080), 1.5)
+        .expect("second RedrawRequested is a no-op"));
+
+    // Case 2: Normal window where OS DOES emit `Resized` before `RedrawRequested` clears
+    // `pending_scale_reconcile` so `RedrawRequested` does zero redundant work.
+    assert!(host
+        .route_scale_factor_changed(1, 2.0, None)
+        .expect("ScaleFactorChanged to 2.0x"));
+    assert!(host.window(1).unwrap().pending_scale_reconcile);
+    assert!(host
+        .route_resize(1, 2560, 1440, 2.0)
+        .expect("Resized clears pending_scale_reconcile"));
+    assert!(!host.window(1).unwrap().pending_scale_reconcile);
+    assert!(!host
+        .route_redraw_requested(1, (2560, 1440), 2.0)
+        .expect("RedrawRequested after Resized does zero redundant reflow"));
+}

@@ -64,26 +64,28 @@ pub const NVE_BASE_RESET_CSS: &str = concat!(
     ":where(tr.nve){display:table-row}",
     ":where(th.nve,td.nve){display:table-cell;vertical-align:top;width:auto}",
     ":where(th.nve){text-align:left}",
-    // Tier-1 Forced Colors defaults inside `@layer nve-base` so layered `.nve-*` 2px focus,
-    // high-contrast, and error borders cleanly override 1px baseline system borders.
+    // Tier-1 Forced Colors defaults inside `@layer nve-base`: system COLORS only, never border
+    // width/style, so toggling forced colors never changes geometry. Components that must stay
+    // outlined reserve their own (transparent) border, which these rules then paint.
     "@media (forced-colors:active){",
-    ":where(button.nve,.nve[role=\"button\"],.nve[role=\"tab\"],.nve[role=\"menuitem\"]){border:1px solid ButtonBorder}",
-    ":where(input.nve,textarea.nve){border:1px solid FieldText;background:Field;color:FieldText}",
-    ":where(dialog.nve,.nve[popover],.nve[role=\"dialog\"],.nve[role=\"tooltip\"],.nve[role=\"menu\"],.nve[role=\"listbox\"]){border:1px solid CanvasText;background:Canvas;color:CanvasText}",
+    ":where(button.nve,.nve[role=\"button\"],.nve[role=\"tab\"],.nve[role=\"menuitem\"]){border-color:ButtonBorder}",
+    ":where(input.nve,textarea.nve){border-color:FieldText;background:Field;color:FieldText}",
+    ":where(dialog.nve,.nve[popover],.nve[role=\"dialog\"],.nve[role=\"tooltip\"],.nve[role=\"menu\"],.nve[role=\"listbox\"]){border-color:CanvasText;background:Canvas;color:CanvasText}",
     "}",
     "}",
     ".nve:is(dialog:not([open]),[popover]:not(:popover-open)){display:none}",
     "dialog.nve::backdrop{background:rgba(15,23,42,.55);backdrop-filter:blur(2px)}",
     ".nve-slot,[data-nve-dsd-host]:not([hidden]){display:contents}[data-nve-dsd-host][hidden]{display:none}",
     "[dir=\"rtl\"] [data-nve-mirror=\"directional\"],[dir=\"rtl\"][data-nve-mirror=\"directional\"]{transform:scaleX(-1)}",
-    // Tier-2 unlayered Forced Colors invariants: focus rings, disabled opacity/GrayText,
-    // checked/selected/pressed state highlights, invalid non-color cues, backdrop, SVG/canvas.
+    // Tier-2 unlayered Forced Colors invariants: focus rings, checked/selected/pressed state
+    // highlights, invalid non-color cues, and disabled opacity/GrayText (all wrapped in `:where()`
+    // with uniform `0,0,0` specificity so disabled `GrayText` always wins over checked/selected/invalid).
     "@media (forced-colors:active){",
     ":where(button.nve,a.nve,input.nve,textarea.nve,.nve[tabindex]):focus-visible{outline:2px solid Highlight;outline-offset:2px}",
-    ":where(button.nve:disabled,input.nve:disabled,textarea.nve:disabled,.nve[aria-disabled=\"true\"]),:where(.nve[aria-disabled=\"true\"]) .nve,:where(.nve:has(> input.nve:disabled,> textarea.nve:disabled)) > .nve{opacity:1!important;color:GrayText;border-color:GrayText}",
-    ":where(.nve[role=\"checkbox\"][aria-checked=\"true\"],.nve[role=\"checkbox\"][aria-checked=\"mixed\"],.nve[role=\"switch\"][aria-checked=\"true\"]) > .nve:first-child{border-color:Highlight}",
+    ":where(.nve[role=\"checkbox\"][aria-checked=\"true\"] > .nve:first-child,.nve[role=\"checkbox\"][aria-checked=\"mixed\"] > .nve:first-child,.nve[role=\"switch\"][aria-checked=\"true\"] > .nve:first-child){border-color:Highlight}",
     ":where(.nve[aria-selected=\"true\"],.nve[aria-pressed=\"true\"]){border-color:Highlight}",
-    ":where(input.nve,textarea.nve)[aria-invalid=\"true\"]{border-width:2px;border-style:dashed;border-color:LinkText}",
+    ":where(input.nve[aria-invalid=\"true\"],textarea.nve[aria-invalid=\"true\"]){border-width:2px;border-style:dashed;border-color:LinkText}",
+    ":where(button.nve:disabled,input.nve:disabled,textarea.nve:disabled,.nve[aria-disabled=\"true\"],.nve[aria-disabled=\"true\"] .nve,.nve:has(> input.nve:disabled,> textarea.nve:disabled) > .nve){opacity:1!important;color:GrayText;border-color:GrayText}",
     "dialog.nve::backdrop{background:Canvas;opacity:.75}",
     "svg.nve{forced-color-adjust:auto}",
     "canvas.nve,[data-nve-preserve-color]{forced-color-adjust:none}",
