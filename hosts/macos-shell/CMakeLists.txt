@@ -111,6 +111,7 @@ foreach(_suite parity hit_test svg top_layer external_drag text_fit)
   target_compile_options(nve_macos_${_suite}_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
   target_link_libraries(nve_macos_${_suite}_test PRIVATE nve_macos_shell_lib)
   add_test(NAME macos_${_suite}_test COMMAND nve_macos_${_suite}_test)
+  nve_host_sanitize(nve_macos_${_suite}_test)  # every suite of this loop, so a new one cannot miss it
 endforeach()
 target_link_libraries(nve_macos_svg_test PRIVATE nve::svg_cxx_fixture)
 
@@ -187,11 +188,6 @@ nve_host_sanitize(
   nve_desktop_menu_apple
   nve_macos_shell
   nve_macos_shell_test
-  nve_macos_parity_test
-  nve_macos_hit_test_test
-  nve_macos_svg_test
-  nve_macos_top_layer_test
-  nve_macos_external_drag_test
   nve_macos_window_manager_test
   nve_macos_native_views_test
   nve_apple_mobile_hints_insets_test
