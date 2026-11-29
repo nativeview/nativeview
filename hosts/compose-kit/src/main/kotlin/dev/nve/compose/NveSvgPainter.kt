@@ -7,13 +7,14 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import dev.nve.host.SvgPicture
 
 /**
  * Paints `nve.res.svg_picture` (`nve.svg`) pictures through the shared [SvgPicture] driver onto
  * Compose [Path]s ([PathFillType.EvenOdd] / [PathFillType.NonZero]) with [DrawScope.drawPath]
- * (fill, then round-capped [Stroke]), scaled into the scope (uniform `xMidYMid meet`). One painter
- * per node reuses its [Path].
+ * (fill, then round-capped [Stroke]), scaled into the scope (uniform `xMidYMid meet`) and clipped to
+ * it like every other host. One painter per node reuses its [Path].
  */
 class NveSvgPainter : SvgPicture.PathCanvas {
     private val path = Path()
@@ -24,9 +25,13 @@ class NveSvgPainter : SvgPicture.PathCanvas {
 
     /** Paints [picture] into the scope's size, recolored by [tint] (packed RGBA); `false` draws nothing. */
     fun draw(scope: DrawScope, picture: ByteArray, tint: Int? = null): Boolean {
-        this.scope = scope
         try {
-            return SvgPicture.draw(picture, scope.size.width, scope.size.height, tint != null, tint ?: 0, this)
+            var drawn = false
+            scope.clipRect(0f, 0f, scope.size.width, scope.size.height) {
+                this@NveSvgPainter.scope = this
+                drawn = SvgPicture.draw(picture, size.width, size.height, tint != null, tint ?: 0, this@NveSvgPainter)
+            }
+            return drawn
         } finally {
             this.scope = null
             path.rewind()

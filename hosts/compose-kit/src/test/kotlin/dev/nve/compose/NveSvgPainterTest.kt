@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.unit.Density
@@ -16,6 +17,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /** [NveSvgPainter] on real Skia pixels with the shared cross-host fixture. */
 @RunWith(RobolectricTestRunner::class)
@@ -43,6 +46,31 @@ class NveSvgPainterTest {
         val (_, doubled) = render(SvgFixture.picture, 200, 200)
         assertEquals("strokes scale with the picture", 0xFF0000FF.toInt(), doubled(50, 117))
         assertEquals(0, doubled(50, 127) ushr 24)
+    }
+
+    @Test
+    fun geometryOutsideTheNodeDoesNotSpill() {
+        // viewBox 0 0 10 10 filled by a square reaching 10 units past every edge, painted into a
+        // 20x20 node inset by 10 px inside a 40x40 bitmap.
+        val b = ByteBuffer.allocate(28 + 4 * 12 + 4 + 20).order(ByteOrder.LITTLE_ENDIAN)
+        b.putInt(6).putInt(0).putInt(0).putFloat(0f).putFloat(0f).putFloat(10f).putFloat(10f)
+        for ((op, x, y) in listOf(Triple(1, -10f, -10f), Triple(2, 20f, -10f), Triple(2, 20f, 20f), Triple(2, -10f, 20f))) {
+            b.putInt(op).putFloat(x).putFloat(y)
+        }
+        b.putInt(5)
+        b.putInt(6).putInt(1).putInt(SvgFixture.packTint(255, 0, 0)).putInt(0).putFloat(0f)
+        val image = ImageBitmap(40, 40)
+        var drawn = false
+        CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(image), Size(40f, 40f)) {
+            inset(10f) { drawn = NveSvgPainter().draw(this, b.array()) }
+        }
+        assertTrue(drawn)
+        val px = image.toPixelMap()
+        assertEquals("inside the node", 0xFFFF0000.toInt(), px[20, 20].toArgb())
+        assertEquals("inside the node edge", 0xFFFF0000.toInt(), px[10, 29].toArgb())
+        for ((x, y) in listOf(5 to 20, 35 to 20, 20 to 5, 20 to 35, 9 to 9, 30 to 30, 0 to 0)) {
+            assertEquals("($x,$y) outside the node stays untouched", 0, px[x, y].toArgb())
+        }
     }
 
     @Test

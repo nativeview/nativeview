@@ -168,7 +168,7 @@ class Painter {
       (void)render_draw_list_to_d2d(rt_, brush_, factory_, to_d2d(content), n.draw_list);
     }
     if (n.svg && !n.svg_picture.empty()) {
-      (void)render_svg_to_d2d(rt_, brush_, factory_, to_d2d(content), n.svg_picture, n.svg_tint);
+      (void)render_svg_to_d2d(rt_, brush_, factory_, cache_, n.id, to_d2d(content), n.svg_picture, n.svg_tint);
     }
     pop_clip(clip, axis);
   }

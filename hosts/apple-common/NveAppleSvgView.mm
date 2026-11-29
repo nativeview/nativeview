@@ -13,48 +13,46 @@ void set_rgba(CGContextRef ctx, svg::SvgColor c, bool fill) noexcept {
   fill ? CGContextSetFillColor(ctx, comps) : CGContextSetStrokeColor(ctx, comps);
 }
 
-/// `nve::svg::draw_picture` backend: one `CGMutablePath` per shape, painted in `viewBox` space
-/// under the context's CTM (so stroke widths scale with the picture like SVG's).
-struct CGPathBackend {
-  CGContextRef ctx;
-  CGMutablePathRef path = CGPathCreateMutable();
+/// The process-wide sRGB color space every fill / stroke color is specified in (never released).
+CGColorSpaceRef srgb() noexcept {
+  static CGColorSpaceRef const space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  return space;
+}
 
-  explicit CGPathBackend(CGContextRef c) noexcept : ctx(c) {}
-  ~CGPathBackend() { CGPathRelease(path); }
-  CGPathBackend(const CGPathBackend&) = delete;
-  CGPathBackend& operator=(const CGPathBackend&) = delete;
+/// `kCGPath*` mode painting `p` in one `CGContextDrawPath`: fill (rule `even_odd`), then stroke.
+CGPathDrawingMode draw_mode(const svg::Paint& p) noexcept {
+  if (!p.fill) return kCGPathStroke;
+  if (p.stroke) return p.even_odd ? kCGPathEOFillStroke : kCGPathFillStroke;
+  return p.even_odd ? kCGPathEOFill : kCGPathFill;
+}
+
+/// `nve::svg::draw_picture` backend: each shape is built directly on the context's current path
+/// in `viewBox` space under the CTM (so stroke widths scale with the picture like SVG's) and
+/// painted by one `CGContextDrawPath`, which also consumes the path. Zero allocations per shape.
+struct CGContextPathBackend {
+  CGContextRef ctx;
 
   void transform(const svg::Transform& t) noexcept {
     CGContextTranslateCTM(ctx, t.tx, t.ty);
     CGContextScaleCTM(ctx, t.scale, t.scale);
+    CGContextBeginPath(ctx);
   }
-  void move_to(float x, float y) noexcept { CGPathMoveToPoint(path, nullptr, x, y); }
-  void line_to(float x, float y) noexcept { CGPathAddLineToPoint(path, nullptr, x, y); }
-  void quad_to(float cx, float cy, float x, float y) noexcept { CGPathAddQuadCurveToPoint(path, nullptr, cx, cy, x, y); }
+  void move_to(float x, float y) noexcept { CGContextMoveToPoint(ctx, x, y); }
+  void line_to(float x, float y) noexcept { CGContextAddLineToPoint(ctx, x, y); }
+  void quad_to(float cx, float cy, float x, float y) noexcept { CGContextAddQuadCurveToPoint(ctx, cx, cy, x, y); }
   void cubic_to(float c1x, float c1y, float c2x, float c2y, float x, float y) noexcept {
-    CGPathAddCurveToPoint(path, nullptr, c1x, c1y, c2x, c2y, x, y);
+    CGContextAddCurveToPoint(ctx, c1x, c1y, c2x, c2y, x, y);
   }
-  void close() noexcept { CGPathCloseSubpath(path); }
+  void close() noexcept { CGContextClosePath(ctx); }
   void paint(const svg::Paint& p) noexcept {
-    if (p.fill) {
-      set_rgba(ctx, *p.fill, true);
-      CGContextAddPath(ctx, path);
-      p.even_odd ? CGContextEOFillPath(ctx) : CGContextFillPath(ctx);
-    }
+    if (p.fill) set_rgba(ctx, *p.fill, true);
     if (p.stroke) {
       set_rgba(ctx, *p.stroke, false);
       CGContextSetLineWidth(ctx, p.stroke_width);
-      CGContextSetLineCap(ctx, kCGLineCapRound);
-      CGContextSetLineJoin(ctx, kCGLineJoinRound);
-      CGContextAddPath(ctx, path);
-      CGContextStrokePath(ctx);
     }
-    reset();
+    CGContextDrawPath(ctx, draw_mode(p));
   }
-  void reset() noexcept {
-    CGPathRelease(path);
-    path = CGPathCreateMutable();
-  }
+  void reset() noexcept { CGContextBeginPath(ctx); }
 };
 
 }  // namespace
@@ -66,13 +64,14 @@ bool render_svg_to_cgcontext(CGContextRef ctx, CGRect bounds, std::span<const ui
   CGContextSetShouldAntialias(ctx, true);
   CGContextClipToRect(ctx, bounds);
   CGContextTranslateCTM(ctx, bounds.origin.x, bounds.origin.y);
-  CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-  CGContextSetFillColorSpace(ctx, space);
-  CGContextSetStrokeColorSpace(ctx, space);
-  CGColorSpaceRelease(space);
-  CGPathBackend backend{ctx};
+  CGContextSetFillColorSpace(ctx, srgb());
+  CGContextSetStrokeColorSpace(ctx, srgb());
+  CGContextSetLineCap(ctx, kCGLineCapRound);
+  CGContextSetLineJoin(ctx, kCGLineJoinRound);
+  CGContextPathBackend backend{ctx};
   const bool drawn = svg::draw_picture(bytes, static_cast<float>(bounds.size.width),
                                        static_cast<float>(bounds.size.height), tint, backend);
+  CGContextBeginPath(ctx);  // the current path is not graphics state: drop an unpainted tail
   CGContextRestoreGState(ctx);
   return drawn;
 }

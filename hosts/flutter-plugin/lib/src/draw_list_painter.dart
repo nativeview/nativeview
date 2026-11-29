@@ -154,6 +154,7 @@ class NveDrawListPainter {
           'Non-finite float in draw-list stream',
         );
       case NveDrawListError.negativeFloat:
+      case NveDrawListError.nonPositiveFloat: // no draw-list field is `FloatConstraint::Positive`
         return const NveDrawListResult.err(
           NveDrawListErrorCode.negativeFloat,
           'Negative radius or stroke width in draw-list stream',

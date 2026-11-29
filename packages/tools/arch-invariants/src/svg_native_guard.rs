@@ -1,102 +1,156 @@
-//! Guard for `[INV:svg-native-every-host]`: every native host draws `nve.svg` with its platform's
-//! own vector path API (never a hand-written rasterizer), replaying the codegen-generated
-//! `nve.res.svg_picture` reader, and wires the `nve.svg` table into its reconciler.
+//! Guard for `[INV:svg-native-every-host]`: every native platform host draws `nve.svg` with its
+//! platform's own vector path API (never a hand-written rasterizer), replaying the
+//! codegen-generated `nve.res.svg_picture` reader, and really calls it: the reconciler binds the
+//! `nve.svg` table and the paint pass calls the renderer. Tokens are matched on comment-free code,
+//! and every `hosts/*` directory is either covered or exempt with a reason.
 
+use std::collections::BTreeSet;
+
+use crate::host_runtimes::decl::strip_comments;
 use crate::{RepoIndex, Violation};
 
-/// One host's svg renderer file and the native path-API, fill-rule, and generated-reader tokens
-/// it must contain.
-struct Renderer {
-    file: &'static str,
-    required: &'static [&'static str],
+/// A file and the tokens its comment-free code must contain.
+pub struct Required {
+    pub file: &'static str,
+    pub tokens: &'static [&'static str],
 }
 
-const RENDERERS: &[Renderer] = &[
-    Renderer {
+/// Native renderers: platform path API, fill rule, and generated-reader tokens.
+pub const RENDERERS: &[Required] = &[
+    Required {
         file: "hosts/apple-common/NveAppleSvgView.mm",
-        required: &["CGPathAddQuadCurveToPoint", "CGPathAddCurveToPoint", "CGContextEOFillPath", "svg::draw_picture"],
+        tokens: &["CGContextAddQuadCurveToPoint", "CGContextAddCurveToPoint", "kCGPathEOFill", "CGContextDrawPath", "svg::draw_picture"],
     },
-    Renderer {
+    Required {
         file: "hosts/swiftui-kit/Sources/NveSwiftUI/NveSvgPictureRenderer.swift",
-        required: &["addQuadCurve", "addCurve", "FillStyle(eoFill:", "NveSvgPicture.streamValidated"],
+        tokens: &["addQuadCurve", "addCurve", "FillStyle(eoFill:", "NveSvgPicture.streamValidated"],
     },
-    Renderer {
+    Required {
         file: "hosts/android-shell/android-app/src/dev/nve/android/NveSvgView.java",
-        required: &["path.quadTo", "path.cubicTo", "Path.FillType.EVEN_ODD", "SvgPicture.draw"],
+        tokens: &["path.quadTo", "path.cubicTo", "Path.FillType.EVEN_ODD", "SvgPicture.draw"],
     },
-    Renderer {
+    Required {
         file: "hosts/compose-kit/src/main/kotlin/dev/nve/compose/NveSvgPainter.kt",
-        required: &["quadraticTo", "cubicTo", "PathFillType.EvenOdd", "SvgPicture.draw"],
+        tokens: &["quadraticTo", "cubicTo", "PathFillType.EvenOdd", "clipRect(", "SvgPicture.draw"],
     },
-    Renderer {
+    Required {
         file: "hosts/flutter-plugin/lib/src/svg_picture_painter.dart",
-        required: &["quadraticBezierTo", "cubicTo", "PathFillType.evenOdd", "NveSvgPicture.streamValidated"],
+        tokens: &["quadraticBezierTo", "cubicTo", "PathFillType.evenOdd", "NveSvgPicture.streamValidated"],
     },
-    Renderer {
+    Required {
         file: "hosts/gtk-shell/NveGtkSvg.cpp",
-        required: &["cairo_curve_to", "CAIRO_FILL_RULE_EVEN_ODD", "svg::draw_picture"],
+        tokens: &["cairo_curve_to", "CAIRO_FILL_RULE_EVEN_ODD", "svg::draw_picture"],
     },
-    Renderer {
+    Required {
         file: "hosts/qt-shell/NveQtSvg.cpp",
-        required: &["QPainterPath", "quadTo", "Qt::OddEvenFill", "svg::draw_picture"],
+        tokens: &["QPainterPath", "quadTo", "Qt::OddEvenFill", "svg::draw_picture"],
     },
-    Renderer {
+    Required {
         file: "hosts/windows-shell/NveWinD2DSvg.cpp",
-        required: &["ID2D1PathGeometry", "AddQuadraticBezier", "D2D1_FILL_MODE_ALTERNATE", "svg::draw_picture"],
+        tokens: &["ID2D1PathGeometry", "AddQuadraticBezier", "D2D1_FILL_MODE_ALTERNATE", "svg::record_picture"],
     },
 ];
 
 /// Shared drivers: each language replays the generated reader instead of parsing the layout.
-const DRIVERS: &[Renderer] = &[
-    Renderer {
+pub const DRIVERS: &[Required] = &[
+    Required {
         file: "packages/modules/svg/cxx/include/nve/svg/svg.hpp",
-        required: &["nve/generated/nve_svg_picture.generated.hpp", "stream_validated"],
+        tokens: &["nve/generated/nve_svg_picture.generated.hpp", "stream_validated"],
     },
-    Renderer {
+    Required {
         file: "packages/core/host-java/src/main/java/dev/nve/host/SvgPicture.java",
-        required: &["dev.nve.host.generated.NveSvgPicture", "NveSvgPicture.streamValidated"],
+        tokens: &["dev.nve.host.generated.NveSvgPicture", "NveSvgPicture.streamValidated"],
     },
 ];
 
-/// Reconciler wiring: the file that detects `nve.svg` rows on each host.
-const WIRING: &[(&str, &str)] = &[
-    ("hosts/apple-common/NveAppleSceneReconciler.mm", "svg.bind("),
-    ("hosts/swiftui-kit/Sources/NveSwiftUI/NveSceneCanvasView.swift", "NveSvgPictureRenderer.draw"),
-    ("packages/core/host-java/src/main/java/dev/nve/host/SceneSemantics.java", "return Kind.SVG"),
-    ("hosts/android-shell/android-app/src/dev/nve/android/NveSceneRenderer.java", "case SVG"),
-    ("hosts/compose-kit/src/main/kotlin/dev/nve/compose/NveSurface.kt", "NveNodeKind.SVG"),
-    ("hosts/flutter-plugin/lib/src/scene_painter.dart", "NveSvgTablePainter()"),
-    ("hosts/gtk-shell/NveGtkHost.cpp", "svg_.bind("),
-    ("hosts/qt-shell/NveQtPaint.hpp", "svg.bind("),
-    ("hosts/windows-shell/NveWinVisualTree.cpp", "svg_.bind("),
+/// Real call sites: the reconciler binds / dispatches `nve.svg` rows and the paint pass calls the
+/// renderer.
+pub const CALL_SITES: &[Required] = &[
+    Required { file: "hosts/apple-common/NveAppleSceneReconciler.mm", tokens: &["svg.bind("] },
+    Required { file: "hosts/ios-shell/RCTNveComponentView.mm", tokens: &["[NveAppleSvgView alloc]"] },
+    Required { file: "hosts/macos-shell/RCTNveMacComponentView.mm", tokens: &["[NveAppleSvgView alloc]"] },
+    Required {
+        file: "hosts/swiftui-kit/Sources/NveSwiftUI/NveSceneCanvasView.swift",
+        tokens: &["NveSvgPictureRenderer.draw("],
+    },
+    Required { file: "packages/core/host-java/src/main/java/dev/nve/host/SceneSemantics.java", tokens: &["return Kind.SVG"] },
+    Required { file: "hosts/android-shell/android-app/src/dev/nve/android/NveSceneRenderer.java", tokens: &["case SVG"] },
+    Required { file: "hosts/compose-kit/src/main/kotlin/dev/nve/compose/NveSurface.kt", tokens: &["NveNodeKind.SVG", "NveSvgPainter()"] },
+    Required { file: "hosts/flutter-plugin/lib/src/scene_painter.dart", tokens: &["NveSvgTablePainter()"] },
+    Required { file: "hosts/gtk-shell/NveGtkHost.cpp", tokens: &["svg_.bind("] },
+    Required { file: "hosts/gtk-shell/NveGtkReconciler.cpp", tokens: &["render_svg_to_cairo("] },
+    Required { file: "hosts/qt-shell/NveQtPaint.hpp", tokens: &["svg.bind("] },
+    Required { file: "hosts/qt-shell/NveQtWidget.cpp", tokens: &["modules_.bind("] },
+    Required { file: "hosts/qt-shell/NveQtQuickItem.cpp", tokens: &["modules_.bind("] },
+    Required { file: "hosts/qt-shell/NveQtPaint.cpp", tokens: &["paint_svg("] },
+    Required { file: "hosts/windows-shell/NveWinVisualTree.cpp", tokens: &["svg_.bind("] },
+    Required { file: "hosts/windows-shell/NveWinD2DRenderer.cpp", tokens: &["render_svg_to_d2d("] },
+];
+
+/// `hosts/*` directories with no native svg renderer of their own, and why.
+pub const EXEMPT_HOSTS: &[(&str, &str)] = &[
+    ("skia-shell", "Rust Skia backend: `nve-svg-skia`'s table system paints, no platform path API"),
+    ("web-shell", "web backend: `nve-svg-web` emits inline DOM `<svg>`, the browser renders it"),
 ];
 
 /// Hand-written rasterization vocabulary that must never appear in a native svg renderer.
 const FORBIDDEN: &[&str] = &["scanline", "subscanline", "coverage_row", "premul_rgba", "rasterize_shape"];
 
 pub fn check_svg_native_every_host(idx: &RepoIndex) -> Vec<Violation> {
+    let hosts: Vec<String> = std::fs::read_dir(idx.root.join("hosts"))
+        .map(|dir| {
+            dir.filter_map(Result::ok)
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    check_sources(|file| idx.read_text(file), &hosts)
+}
+
+/// The guard over any source reader and `hosts/*` directory names (so tests can feed doctored
+/// sources).
+pub fn check_sources(read: impl Fn(&str) -> Option<String>, host_dirs: &[String]) -> Vec<Violation> {
     let mut out = Vec::new();
-    for r in RENDERERS.iter().chain(DRIVERS) {
-        let Some(src) = idx.read_text(r.file) else {
-            out.push(Violation::new(r.file, 0, "", "missing native nve.svg renderer / driver"));
+    for (r, what) in RENDERERS
+        .iter()
+        .chain(DRIVERS)
+        .map(|r| (r, "native nve.svg renderer / driver"))
+        .chain(CALL_SITES.iter().map(|r| (r, "nve.svg call site")))
+    {
+        let Some(src) = read(r.file) else {
+            out.push(Violation::new(r.file, 0, "", format!("missing {what}")));
             continue;
         };
-        for token in r.required {
-            if !src.contains(token) {
-                out.push(Violation::new(r.file, 0, *token, format!("must use `{token}` (native path API)")));
-            }
+        let code = strip_comments(&src);
+        for token in r.tokens.iter().filter(|t| !code.contains(**t)) {
+            out.push(Violation::new(r.file, 0, *token, format!("{what} must contain `{token}` in code (not a comment)")));
         }
-        for (line_no, line) in src.lines().enumerate() {
-            let lower = line.to_ascii_lowercase();
-            if let Some(word) = FORBIDDEN.iter().find(|w| lower.contains(*w)) {
-                out.push(Violation::new(r.file, line_no + 1, line, format!("hand-written rasterizer (`{word}`)")));
+        if what.starts_with("native") {
+            for (line_no, line) in src.lines().enumerate() {
+                let lower = line.to_ascii_lowercase();
+                if let Some(word) = FORBIDDEN.iter().find(|w| lower.contains(*w)) {
+                    out.push(Violation::new(r.file, line_no + 1, line, format!("hand-written rasterizer (`{word}`)")));
+                }
             }
         }
     }
-    for (file, token) in WIRING {
-        if !idx.read_text(file).is_some_and(|src| src.contains(token)) {
-            out.push(Violation::new(*file, 0, *token, format!("nve.svg is not wired (`{token}` missing)")));
+    let covered: BTreeSet<&str> = RENDERERS
+        .iter()
+        .chain(CALL_SITES)
+        .filter_map(|r| r.file.strip_prefix("hosts/")?.split('/').next())
+        .collect();
+    for dir in host_dirs {
+        let exempt = EXEMPT_HOSTS.iter().any(|(d, _)| d == dir);
+        let file = format!("hosts/{dir}");
+        match (covered.contains(dir.as_str()), exempt) {
+            (false, false) => out.push(Violation::new(&file, 0, "", "host neither renders nve.svg natively nor is in EXEMPT_HOSTS")),
+            (true, true) => out.push(Violation::new(&file, 0, "", "host renders nve.svg yet is in EXEMPT_HOSTS")),
+            _ => {}
         }
+    }
+    for (dir, _) in EXEMPT_HOSTS.iter().filter(|(d, _)| !host_dirs.iter().any(|h| h == d)) {
+        out.push(Violation::new(format!("hosts/{dir}"), 0, "", "stale EXEMPT_HOSTS entry: no such host"));
     }
     out
 }

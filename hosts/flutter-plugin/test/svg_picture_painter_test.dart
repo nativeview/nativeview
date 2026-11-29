@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nve_flutter/nve_flutter.dart';
+import 'package:nve_host/nve_svg_picture.generated.dart';
 
 import 'src/test_support.dart';
 
@@ -62,7 +63,52 @@ void main() {
     expect(nveSvgViewBoxTransform(10, -4, 20, 10, 40, 400), (2.0, -20.0, 198.0));
     expect(nveSvgViewBoxTransform(10, -4, 20, 10, 0, 10), isNull);
     expect(nveSvgViewBoxTransform(10, -4, 20, 10, double.nan, 10), isNull);
-    expect(nveSvgViewBoxTransform(0, 0, 0, 0, 48, 48)?.$1, 2.0);
+  });
+
+  test('implicit figures start at the current point; a bare Close paints nothing', () async {
+    // Hand-built (validator-legal, never parser-produced) stream in a `0 0 10 10` viewBox: a
+    // segment at path start and one after `Close` each start an implicit figure at (0, 0), so the
+    // two triangles cover the whole square.
+    final w = BytesBuilder();
+    void u32(int v) => w.add((ByteData(4)..setUint32(0, v, Endian.little)).buffer.asUint8List());
+    void f32(double v) => w.add((ByteData(4)..setFloat32(0, v, Endian.little)).buffer.asUint8List());
+    u32(8);
+    u32(0);
+    u32(0);
+    [0.0, 0.0, 10.0, 10.0].forEach(f32);
+    u32(2); f32(10); f32(0); // LineTo at path start: implicit MoveTo (0, 0)
+    u32(2); f32(10); f32(10);
+    u32(5); // Close: current point back to (0, 0)
+    u32(2); f32(10); f32(10); // LineTo after Close: implicit MoveTo (0, 0), not (10, 10)
+    u32(2); f32(0); f32(10);
+    u32(6); u32(1); u32(0xFF0000FF); u32(0); f32(0);
+    u32(5); // bare Close
+    u32(6); u32(1); u32(0xFF00FF00); u32(0); f32(0);
+    final bytes = w.toBytes();
+    expect(NveSvgPicture.validate(bytes), isNull);
+    var drawn = false;
+    final px = await rasterize(100, 100, (c) => drawn = NveSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 100, 100), bytes));
+    expect(drawn, isTrue);
+    for (final (x, y) in [(80, 20), (20, 80), (50, 50), (95, 5), (5, 95)]) {
+      expect(pixelAt(px, 100, x, y), (255, 0, 0, 255), reason: '($x,$y) must be opaque red');
+    }
+  });
+
+  test('one painter reuses its path across paints', () async {
+    final painter = NveSvgPicturePainter();
+    final bytes = _picture();
+    final first = await rasterize(100, 100, (c) => painter.paint(c, const Rect.fromLTWH(0, 0, 100, 100), bytes));
+    final second = await rasterize(100, 100, (c) => painter.paint(c, const Rect.fromLTWH(0, 0, 100, 100), bytes));
+    _check(first, 100, 'flutter reuse 1');
+    _check(second, 100, 'flutter reuse 2');
+    expect(second, first);
+  });
+
+  test('a zero viewBox extent is rejected as nonPositiveFloat', () {
+    final zeroWidth = Uint8List.fromList(_picture())..setRange(20, 24, [0, 0, 0, 0]);
+    expect(NveSvgPicture.validate(zeroWidth), NveSvgPictureError.nonPositiveFloat);
+    final negZeroHeight = Uint8List.fromList(_picture())..setRange(24, 28, [0, 0, 0, 0x80]);
+    expect(NveSvgPicture.validate(negZeroHeight), NveSvgPictureError.nonPositiveFloat);
   });
 
   test('hostile payloads paint nothing', () async {

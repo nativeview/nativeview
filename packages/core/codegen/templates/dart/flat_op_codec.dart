@@ -14,6 +14,7 @@ enum Nve{{ m.name }}Error {
   unknownOpcode,
   nonFiniteFloat,
   negativeFloat,
+  nonPositiveFloat,
   trailingBytes,
 }
 
@@ -81,9 +82,13 @@ abstract final class Nve{{ m.name }} {
       if (!v.isFinite) {
         return Nve{{ m.name }}Error.nonFiniteFloat;
       }
-{%- if f.kind.is_non_negative() %}
+{%- if f.kind.rejects_negative() %}
       if (v < 0.0) {
         return Nve{{ m.name }}Error.negativeFloat;
+      }
+{%- else if f.kind.rejects_non_positive() %}
+      if (v <= 0.0) {
+        return Nve{{ m.name }}Error.nonPositiveFloat;
       }
 {%- endif %}
     }
@@ -115,9 +120,13 @@ abstract final class Nve{{ m.name }} {
             if (!v.isFinite) {
               return Nve{{ m.name }}Error.nonFiniteFloat;
             }
-{%- if f.kind.is_non_negative() %}
+{%- if f.kind.rejects_negative() %}
             if (v < 0.0) {
               return Nve{{ m.name }}Error.negativeFloat;
+            }
+{%- else if f.kind.rejects_non_positive() %}
+            if (v <= 0.0) {
+              return Nve{{ m.name }}Error.nonPositiveFloat;
             }
 {%- endif %}
           }
@@ -139,9 +148,13 @@ abstract final class Nve{{ m.name }} {
             if (!px.isFinite || !py.isFinite) {
               return Nve{{ m.name }}Error.nonFiniteFloat;
             }
-{%- if ps.coord_non_negative %}
+{%- if ps.coord_kind.rejects_negative() %}
             if (px < 0.0 || py < 0.0) {
               return Nve{{ m.name }}Error.negativeFloat;
+            }
+{%- else if ps.coord_kind.rejects_non_positive() %}
+            if (px <= 0.0 || py <= 0.0) {
+              return Nve{{ m.name }}Error.nonPositiveFloat;
             }
 {%- endif %}
           }

@@ -86,7 +86,9 @@ public final class DrawList {
             case SLICE_LEN_EXCEEDS_LIMIT: return Error.POLYLINE_POINTS_EXCEEDS_LIMIT;
             case UNKNOWN_OPCODE: return Error.UNKNOWN_OPCODE;
             case NON_FINITE_FLOAT: return Error.NON_FINITE_FLOAT;
-            case NEGATIVE_FLOAT: return Error.NEGATIVE_FLOAT;
+            case NEGATIVE_FLOAT:
+            case NON_POSITIVE_FLOAT: // no draw-list field is `FloatConstraint::Positive`
+                return Error.NEGATIVE_FLOAT;
             case TRAILING_BYTES: return Error.TRAILING_BYTES;
             default: throw new AssertionError("unhandled error: " + err);
         }

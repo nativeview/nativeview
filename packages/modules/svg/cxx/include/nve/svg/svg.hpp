@@ -58,13 +58,10 @@ struct Transform {
 };
 
 /// `nve_svg::view_box_transform` (uniform `xMidYMid meet`) into `(0, 0, dst_w, dst_h)`; `nullopt`
-/// when nothing can be drawn.
+/// when nothing can be drawn. `h` is a validated header: a finite `viewBox` with a positive extent.
 [[nodiscard]] inline std::optional<Transform> view_box_transform(const picture::Header& h, float dst_w,
                                                                  float dst_h) noexcept {
-  const float vx = std::isfinite(h.view_box_x) ? h.view_box_x : 0.0f;
-  const float vy = std::isfinite(h.view_box_y) ? h.view_box_y : 0.0f;
-  const float vw = std::isfinite(h.view_box_width) && h.view_box_width > 0.0f ? h.view_box_width : 24.0f;
-  const float vh = std::isfinite(h.view_box_height) && h.view_box_height > 0.0f ? h.view_box_height : 24.0f;
+  const float vx = h.view_box_x, vy = h.view_box_y, vw = h.view_box_width, vh = h.view_box_height;
   if (!std::isfinite(dst_w) || !std::isfinite(dst_h) || dst_w <= 0.0f || dst_h <= 0.0f) return std::nullopt;
   if (vw <= 1e-6f || vh <= 1e-6f) return std::nullopt;
   const float scale = std::fmin(dst_w / vw, dst_h / vh);
@@ -91,6 +88,16 @@ struct Paint {
   const bool strokes = op.stroke_width > 0.0f;
   return Paint{pick(kPaintFill, op.fill), strokes ? pick(kPaintStroke, op.stroke) : std::nullopt,
                op.stroke_width, (op.flags & kPaintEvenOdd) != 0u};
+}
+
+/// `p` (recorded without a tint) recolored by `tint`: equal to `effective_paint(op, tint)` for the
+/// op `p` came from, so hosts that keep recorded shapes across paints apply a tint change without
+/// re-recording.
+[[nodiscard]] constexpr Paint tinted(Paint p, std::optional<uint32_t> tint) noexcept {
+  if (!tint) return p;
+  if (p.fill) p.fill = SvgColor::from_u32(*tint);
+  if (p.stroke) p.stroke = SvgColor::from_u32(*tint);
+  return p;
 }
 
 /// Replays a validated picture onto `backend`, which implements
@@ -166,21 +173,42 @@ struct PictureVisitor {
   }
 };
 
+/// The header of a fully validated picture; `nullopt` for empty or malformed bytes.
+[[nodiscard]] inline std::optional<picture::Header> validated_header(std::span<const uint8_t> bytes) noexcept {
+  if (!picture::validate(bytes).ok()) return std::nullopt;
+  picture::Header header{};
+  (void)picture::decode_header(bytes, header);
+  return header;
+}
+
 /// Validates `bytes`, resolves the target transform and replays every shape onto `backend`
 /// (after `backend.transform(const Transform&)`). Returns `false` (no backend calls) for empty,
 /// malformed, or undrawable pictures.
 template <class Backend>
 bool draw_picture(std::span<const uint8_t> bytes, float dst_w, float dst_h, std::optional<uint32_t> tint,
                   Backend& backend) {
-  if (!picture::validate(bytes).ok()) return false;
-  picture::Header header{};
-  (void)picture::decode_header(bytes, header);
-  const std::optional<Transform> t = view_box_transform(header, dst_w, dst_h);
+  const std::optional<picture::Header> header = validated_header(bytes);
+  if (!header) return false;
+  const std::optional<Transform> t = view_box_transform(*header, dst_w, dst_h);
   if (!t) return false;
   backend.transform(*t);
   PictureVisitor<Backend> visitor{backend, tint};
   picture::stream_validated(bytes, visitor);
   return true;
+}
+
+/// Validates `bytes` and replays every shape onto `backend` in `viewBox` space, with no target
+/// transform: for hosts that keep per-shape geometry across paints and apply
+/// `view_box_transform(header, w, h)` when painting. Returns the header; `nullopt` (no backend
+/// calls) for empty or malformed pictures.
+template <class Backend>
+std::optional<picture::Header> record_picture(std::span<const uint8_t> bytes, std::optional<uint32_t> tint,
+                                              Backend& backend) {
+  const std::optional<picture::Header> header = validated_header(bytes);
+  if (!header) return std::nullopt;
+  PictureVisitor<Backend> visitor{backend, tint};
+  picture::stream_validated(bytes, visitor);
+  return header;
 }
 
 }  // namespace nve::svg

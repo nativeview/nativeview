@@ -82,7 +82,6 @@ final class SvgPictureTest {
                 "svg: transform parity (tall)");
         c.that(!SvgPicture.viewBoxTransform(0f, 0f, 10f, 10f, 0f, 10f, t), "svg: empty target");
         c.that(!SvgPicture.viewBoxTransform(0f, 0f, 10f, 10f, Float.NaN, 10f, t), "svg: NaN target");
-        c.that(SvgPicture.viewBoxTransform(0f, 0f, 0f, 0f, 48f, 48f, t) && t[0] == 2f, "svg: 24x24 fallback");
 
         implicitFigures(c);
         hostile(c, bytes);
@@ -110,7 +109,15 @@ final class SvgPictureTest {
         nan[34] = (byte) 0xC0;
         nan[35] = (byte) 0x7F;
         final byte[] trailing = java.util.Arrays.copyOf(bytes, bytes.length + 4);
-        final byte[][] cases = {new byte[0], java.util.Arrays.copyOf(bytes, bytes.length - 4), unknown, nan, trailing, null};
+        final byte[] zeroWidth = bytes.clone(); // viewBox width (word 5) = +0.0
+        java.util.Arrays.fill(zeroWidth, 20, 24, (byte) 0);
+        final byte[] negZeroHeight = bytes.clone(); // viewBox height (word 6) = -0.0
+        java.util.Arrays.fill(negZeroHeight, 24, 28, (byte) 0);
+        negZeroHeight[27] = (byte) 0x80;
+        c.that(dev.nve.host.generated.NveSvgPicture.validate(zeroWidth)
+                == dev.nve.host.generated.NveSvgPicture.Error.NON_POSITIVE_FLOAT, "svg: zero viewBox extent is NON_POSITIVE_FLOAT");
+        final byte[][] cases = {new byte[0], java.util.Arrays.copyOf(bytes, bytes.length - 4), unknown, nan, trailing,
+            zeroWidth, negZeroHeight, null};
         for (byte[] bad : cases) {
             final Recorder r = new Recorder();
             c.that(!SvgPicture.draw(bad, 10f, 10f, false, 0, r) && r.log.length() == 0, "svg: hostile payload draws nothing");

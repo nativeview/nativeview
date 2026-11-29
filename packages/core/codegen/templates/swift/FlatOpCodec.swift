@@ -8,6 +8,7 @@ public enum Nve{{ m.name }}Error: Error, Equatable, Sendable {
     case unknownOpcode(UInt32)
     case nonFiniteFloat
     case negativeFloat
+    case nonPositiveFloat
     case trailingBytes(Int)
 }
 
@@ -93,8 +94,10 @@ public enum Nve{{ m.name }} {
         do {
             let v = readF32(bytes, at: {{ f.byte_offset }})
             guard v.isFinite else { return .nonFiniteFloat }
-{%- if f.kind.is_non_negative() %}
+{%- if f.kind.rejects_negative() %}
             guard v >= 0 else { return .negativeFloat }
+{%- else if f.kind.rejects_non_positive() %}
+            guard v > 0 else { return .nonPositiveFloat }
 {%- endif %}
         }
 {%- endif %}
@@ -118,8 +121,10 @@ public enum Nve{{ m.name }} {
                 do {
                     let v = readF32(bytes, at: pos + {{ f.byte_offset }})
                     guard v.isFinite else { return .nonFiniteFloat }
-{%- if f.kind.is_non_negative() %}
+{%- if f.kind.rejects_negative() %}
                     guard v >= 0 else { return .negativeFloat }
+{%- else if f.kind.rejects_non_positive() %}
+                    guard v > 0 else { return .nonPositiveFloat }
 {%- endif %}
                 }
 {%- endif %}
@@ -136,8 +141,10 @@ public enum Nve{{ m.name }} {
                     let px = readF32(bytes, at: off)
                     let py = readF32(bytes, at: off + 4)
                     guard px.isFinite, py.isFinite else { return .nonFiniteFloat }
-{%- if ps.coord_non_negative %}
+{%- if ps.coord_kind.rejects_negative() %}
                     guard px >= 0, py >= 0 else { return .negativeFloat }
+{%- else if ps.coord_kind.rejects_non_positive() %}
+                    guard px > 0, py > 0 else { return .nonPositiveFloat }
 {%- endif %}
                 }
                 pos += neededBytes

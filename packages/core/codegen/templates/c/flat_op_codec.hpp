@@ -163,6 +163,7 @@ enum class Error : uint8_t {
   UnknownOpcode,
   NonFiniteFloat,
   NegativeFloat,
+  NonPositiveFloat,
   TrailingBytes,
 };
 
@@ -201,9 +202,13 @@ inline Error decode_header(std::span<const uint8_t> bytes, Header& out_header) n
   if (!std::isfinite(out_header.{{ f.name }})) {
     return Error::NonFiniteFloat;
   }
-{%- if f.kind.is_non_negative() %}
+{%- if f.kind.rejects_negative() %}
   if (out_header.{{ f.name }} < 0.0f) {
     return Error::NegativeFloat;
+  }
+{%- else if f.kind.rejects_non_positive() %}
+  if (out_header.{{ f.name }} <= 0.0f) {
+    return Error::NonPositiveFloat;
   }
 {%- endif %}
 {%- else if f.kind.is_color() %}
@@ -252,9 +257,13 @@ inline DecodeResult validate(std::span<const uint8_t> bytes) noexcept {
           if (!std::isfinite(v)) {
             return DecodeResult{Error::NonFiniteFloat, validated_ops, pos + {{ f.byte_offset }}u + 4u};
           }
-{%- if f.kind.is_non_negative() %}
+{%- if f.kind.rejects_negative() %}
           if (v < 0.0f) {
             return DecodeResult{Error::NegativeFloat, validated_ops, pos + {{ f.byte_offset }}u + 4u};
+          }
+{%- else if f.kind.rejects_non_positive() %}
+          if (v <= 0.0f) {
+            return DecodeResult{Error::NonPositiveFloat, validated_ops, pos + {{ f.byte_offset }}u + 4u};
           }
 {%- endif %}
         }
@@ -277,9 +286,13 @@ inline DecodeResult validate(std::span<const uint8_t> bytes) noexcept {
           if (!std::isfinite(px) || !std::isfinite(py)) {
             return DecodeResult{Error::NonFiniteFloat, validated_ops, pos + static_cast<size_t>(p) * 8u + 8u};
           }
-{%- if ps.coord_non_negative %}
+{%- if ps.coord_kind.rejects_negative() %}
           if (px < 0.0f || py < 0.0f) {
             return DecodeResult{Error::NegativeFloat, validated_ops, pos + static_cast<size_t>(p) * 8u + 8u};
+          }
+{%- else if ps.coord_kind.rejects_non_positive() %}
+          if (px <= 0.0f || py <= 0.0f) {
+            return DecodeResult{Error::NonPositiveFloat, validated_ops, pos + static_cast<size_t>(p) * 8u + 8u};
           }
 {%- endif %}
         }

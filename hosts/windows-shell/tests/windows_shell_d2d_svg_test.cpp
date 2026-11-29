@@ -5,6 +5,7 @@
 
 #include <nve_svg_native_fixture.hpp>
 
+#include <cstring>
 #include <vector>
 
 namespace {
@@ -20,16 +21,24 @@ fixture::Rgba8 straight(uint32_t argb) {
   return {un((argb >> 16u) & 0xFFu), un((argb >> 8u) & 0xFFu), un(argb & 0xFFu), static_cast<uint8_t>(a)};
 }
 
-bool paint(Offscreen& s, std::span<const uint8_t> bytes, std::optional<uint32_t> tint) {
+constexpr uint32_t kNode = 7u;
+
+bool paint(Offscreen& s, D2DPaintCache& cache, std::span<const uint8_t> bytes, std::optional<uint32_t> tint) {
   s.rt->BeginDraw();
   s.rt->Clear(D2D1::ColorF(0.0f, 0.0f, 0.0f, 0.0f));
-  const bool drawn = render_svg_to_d2d(s.rt, s.brush, s.factory,
-                                       D2D1::RectF(0.0f, 0.0f, static_cast<float>(s.w), static_cast<float>(s.h)), bytes, tint);
+  const bool drawn =
+      render_svg_to_d2d(s.rt, s.brush, s.factory, cache, kNode,
+                        D2D1::RectF(0.0f, 0.0f, static_cast<float>(s.w), static_cast<float>(s.h)), bytes, tint);
   D2D1::Matrix3x2F after{};
   s.rt->GetTransform(&after);
   NVE_CHECK(after.IsIdentity());  // transform restored; the pushed clip was popped (EndDraw succeeds)
   NVE_CHECK(SUCCEEDED(s.rt->EndDraw()));
   return drawn;
+}
+
+bool paint(Offscreen& s, std::span<const uint8_t> bytes, std::optional<uint32_t> tint) {
+  D2DPaintCache cache;
+  return paint(s, cache, bytes, tint);
 }
 
 void test_fixture_pixels() {
@@ -60,6 +69,62 @@ void test_fixture_pixels() {
   }
 }
 
+/// Geometry is recorded once per picture: repaints and tint changes reuse it, a new
+/// `content_hash` rebuilds it, a malformed picture drops it, and `prune` drops gone nodes.
+void test_geometry_cache() {
+  const std::vector<uint8_t> bytes = fixture::picture_bytes();
+  const auto sample = [](const Offscreen& s) {
+    return [&s](int x, int y) { return straight(s.pixel(static_cast<UINT>(x), static_cast<UINT>(y))); };
+  };
+  Offscreen s(100, 100);
+  D2DPaintCache cache;
+  NVE_CHECK(paint(s, cache, bytes, std::nullopt));
+  const SvgGeometry* first = cache.svg(s.factory, kNode, bytes);
+  NVE_CHECK(first != nullptr && !first->shapes.empty());
+  const uint64_t first_hash = first->content_hash;
+  ID2D1PathGeometry* const geo = first->shapes.front().geometry.Get();
+  ID2D1StrokeStyle* const round = cache.round_stroke(s.factory);
+  NVE_CHECK(round != nullptr && round == cache.round_stroke(s.factory));
+
+  const fixture::Rgba8 tint{10u, 120u, 200u, 255u};
+  NVE_CHECK(paint(s, cache, bytes, fixture::pack_tint(tint)));  // tint recolors at paint time
+  NVE_CHECK(fixture::check_pixels(sample(s), 0, tint, "d2d cached tint") == 0);
+  NVE_CHECK(paint(s, cache, bytes, std::nullopt));
+  NVE_CHECK(fixture::check_pixels(sample(s), 0, std::nullopt, "d2d cached untinted") == 0);
+  NVE_CHECK(cache.svg(s.factory, kNode, bytes)->shapes.front().geometry.Get() == geo);
+
+  // A republished picture carries a new `content_hash`: the node's geometry is rebuilt.
+  namespace picture = nve::svg::picture;
+  picture::Header head{};
+  NVE_CHECK(picture::decode_header(bytes, head) == picture::Error::Ok);
+  std::vector<uint8_t> republished = bytes;
+  for (size_t at = 0; at + 4u <= republished.size(); at += 4u) {
+    uint32_t word = 0u;
+    std::memcpy(&word, republished.data() + at, 4u);
+    if (word == head.content_hash_lo) {
+      word ^= 1u;
+      std::memcpy(republished.data() + at, &word, 4u);
+      break;
+    }
+  }
+  const SvgGeometry* rebuilt = cache.svg(s.factory, kNode, republished);
+  NVE_CHECK(rebuilt != nullptr && rebuilt->content_hash != first_hash);
+  NVE_CHECK(rebuilt != nullptr && rebuilt->shapes.front().geometry.Get() != geo);
+
+  NVE_CHECK(cache.svg(s.factory, kNode, std::span<const uint8_t>(bytes.data(), bytes.size() - 4u)) == nullptr);
+  NVE_CHECK(!paint(s, cache, std::span<const uint8_t>(bytes.data(), 8u), std::nullopt) && s.pixel(15, 15) == 0u);
+
+  // Held across `prune`, so the rebuilt geometry cannot reuse its address.
+  const Microsoft::WRL::ComPtr<ID2D1PathGeometry> held = cache.svg(s.factory, kNode, bytes)->shapes.front().geometry;
+  NVE_CHECK(cache.svg(s.factory, kNode, bytes)->shapes.front().geometry.Get() == held.Get());
+  const NveWinVisualTree empty;
+  cache.prune(empty);  // node 7 is gone: its geometry is dropped and rebuilt on demand
+  NVE_CHECK(cache.svg(s.factory, kNode, bytes)->shapes.front().geometry.Get() != held.Get());
+}
+
 }  // namespace
 
-void nve_test_win_direct2d_svg() { test_fixture_pixels(); }
+void nve_test_win_direct2d_svg() {
+  test_fixture_pixels();
+  test_geometry_cache();
+}

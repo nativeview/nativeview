@@ -42,17 +42,22 @@ const RESERVED_NAMES: &[&str] = &[
 enum ScalarKind {
     U32,
     ColorRgba,
-    F32Finite,
-    F32NonNegative,
+    F32(FloatConstraint),
 }
 
 impl ScalarKind {
     pub const fn is_float(self) -> bool {
-        matches!(self, Self::F32Finite | Self::F32NonNegative)
+        matches!(self, Self::F32(_))
     }
 
-    pub const fn is_non_negative(self) -> bool {
-        matches!(self, Self::F32NonNegative)
+    /// `FloatConstraint::NonNegative`: readers reject `< 0` with `NegativeFloat`.
+    pub const fn rejects_negative(self) -> bool {
+        matches!(self, Self::F32(FloatConstraint::NonNegative))
+    }
+
+    /// `FloatConstraint::Positive`: readers reject `<= 0` with `NonPositiveFloat`.
+    pub const fn rejects_non_positive(self) -> bool {
+        matches!(self, Self::F32(FloatConstraint::Positive))
     }
 
     pub const fn is_color(self) -> bool {
@@ -63,7 +68,7 @@ impl ScalarKind {
         match self {
             Self::U32 => "uint32_t",
             Self::ColorRgba => "ColorRgba",
-            Self::F32Finite | Self::F32NonNegative => "float",
+            Self::F32(_) => "float",
         }
     }
 
@@ -71,28 +76,28 @@ impl ScalarKind {
         match self {
             Self::U32 => "0u",
             Self::ColorRgba => "",
-            Self::F32Finite | Self::F32NonNegative => "0.0f",
+            Self::F32(_) => "0.0f",
         }
     }
 
     pub const fn java_type(self) -> &'static str {
         match self {
             Self::U32 | Self::ColorRgba => "int",
-            Self::F32Finite | Self::F32NonNegative => "float",
+            Self::F32(_) => "float",
         }
     }
 
     pub const fn swift_type(self) -> &'static str {
         match self {
             Self::U32 | Self::ColorRgba => "UInt32",
-            Self::F32Finite | Self::F32NonNegative => "Float",
+            Self::F32(_) => "Float",
         }
     }
 
     pub const fn dart_type(self) -> &'static str {
         match self {
             Self::U32 | Self::ColorRgba => "int",
-            Self::F32Finite | Self::F32NonNegative => "double",
+            Self::F32(_) => "double",
         }
     }
 
@@ -105,8 +110,7 @@ impl ScalarKind {
         match ty {
             FlatOpFieldType::U32 => Some(Self::U32),
             FlatOpFieldType::ColorRgba => Some(Self::ColorRgba),
-            FlatOpFieldType::F32(FloatConstraint::Finite) => Some(Self::F32Finite),
-            FlatOpFieldType::F32(FloatConstraint::NonNegative) => Some(Self::F32NonNegative),
+            FlatOpFieldType::F32(constraint) => Some(Self::F32(constraint)),
             FlatOpFieldType::Point2Slice { .. } => None,
         }
     }
@@ -138,7 +142,8 @@ struct FlatOpPointSliceField<'a> {
     max_const_screaming: &'a str,
     max_const_pascal: String,
     max_const_camel: String,
-    coord_non_negative: bool,
+    /// `F32` kind of every `(x, y)` coordinate (its `FloatConstraint`).
+    coord_kind: ScalarKind,
 }
 
 /// Deduplicated slice-length bound emitted as a stream constant.
@@ -408,7 +413,6 @@ impl<'a> FlatOpStreamModel<'a> {
                     }
                     Some(_) => {}
                 }
-                let coord_non_negative = matches!(coord_constraint, FloatConstraint::NonNegative);
                 has_point_slice = true;
                 point_slice = Some(FlatOpPointSliceField {
                     name: field.name,
@@ -417,7 +421,7 @@ impl<'a> FlatOpStreamModel<'a> {
                     max_const_screaming: max_const_name,
                     max_const_pascal: screaming_to_pascal(max_const_name),
                     max_const_camel: spell::camel(max_const_name),
-                    coord_non_negative,
+                    coord_kind: ScalarKind::F32(coord_constraint),
                 });
             }
 

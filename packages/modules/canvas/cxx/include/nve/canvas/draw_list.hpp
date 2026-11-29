@@ -70,7 +70,9 @@ constexpr DrawListError map_error(generated::draw_list::Error err) noexcept {
     case E::SliceLenExceedsLimit: return DrawListError::PolylinePointCountExceedsLimit;
     case E::UnknownOpcode: return DrawListError::UnknownOpcode;
     case E::NonFiniteFloat: return DrawListError::NonFiniteFloat;
-    case E::NegativeFloat: return DrawListError::NegativeFloat;
+    case E::NegativeFloat:
+    case E::NonPositiveFloat:  // no draw-list field is `FloatConstraint::Positive`; both are range errors
+      return DrawListError::NegativeFloat;
     case E::TrailingBytes: return DrawListError::TrailingBytes;
   }
   return DrawListError::UnknownOpcode;

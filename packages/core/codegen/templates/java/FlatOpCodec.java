@@ -34,6 +34,7 @@ public final class Nve{{ m.name }} {
         UNKNOWN_OPCODE,
         NON_FINITE_FLOAT,
         NEGATIVE_FLOAT,
+        NON_POSITIVE_FLOAT,
         TRAILING_BYTES,
     }
 
@@ -71,8 +72,10 @@ public final class Nve{{ m.name }} {
 {%- if f.kind.is_float() %}
         final float _h_{{ f.camel }} = f32(buf, offset + {{ f.byte_offset }});
         if (!Float.isFinite(_h_{{ f.camel }})) return Error.NON_FINITE_FLOAT;
-{%- if f.kind.is_non_negative() %}
+{%- if f.kind.rejects_negative() %}
         if (_h_{{ f.camel }} < 0.0f) return Error.NEGATIVE_FLOAT;
+{%- else if f.kind.rejects_non_positive() %}
+        if (_h_{{ f.camel }} <= 0.0f) return Error.NON_POSITIVE_FLOAT;
 {%- endif %}
 {%- endif %}
 {%- endfor %}
@@ -93,8 +96,10 @@ public final class Nve{{ m.name }} {
 {%- if f.kind.is_float() %}
                     final float _f_{{ f.camel }} = f32(buf, pos + {{ f.byte_offset }});
                     if (!Float.isFinite(_f_{{ f.camel }})) return Error.NON_FINITE_FLOAT;
-{%- if f.kind.is_non_negative() %}
+{%- if f.kind.rejects_negative() %}
                     if (_f_{{ f.camel }} < 0.0f) return Error.NEGATIVE_FLOAT;
+{%- else if f.kind.rejects_non_positive() %}
+                    if (_f_{{ f.camel }} <= 0.0f) return Error.NON_POSITIVE_FLOAT;
 {%- endif %}
 {%- endif %}
 {%- endfor %}
@@ -108,8 +113,10 @@ public final class Nve{{ m.name }} {
                         final float px = f32(buf, pos);
                         final float py = f32(buf, pos + 4);
                         if (!Float.isFinite(px) || !Float.isFinite(py)) return Error.NON_FINITE_FLOAT;
-{%- if ps.coord_non_negative %}
+{%- if ps.coord_kind.rejects_negative() %}
                         if (px < 0.0f || py < 0.0f) return Error.NEGATIVE_FLOAT;
+{%- else if ps.coord_kind.rejects_non_positive() %}
+                        if (px <= 0.0f || py <= 0.0f) return Error.NON_POSITIVE_FLOAT;
 {%- endif %}
                     }
 {%- else if op.fixed_bytes > 0 %}

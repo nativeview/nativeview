@@ -33,7 +33,7 @@ final class NveSvgPictureRendererTests: XCTestCase {
     private func render(_ bytes: [UInt8], width: Int, height: Int, tint: UInt32? = nil) throws -> (Int, Int) -> (UInt8, UInt8, UInt8, UInt8) {
         var drawn = false
         let view = Canvas { context, size in
-            drawn = NveSvgPictureRenderer.draw(bytes, into: &context, in: CGRect(origin: .zero, size: size), tint: tint)
+            drawn = NveSvgPictureRenderer.draw(bytes, into: context, in: CGRect(origin: .zero, size: size), tint: tint)
         }
         .frame(width: CGFloat(width), height: CGFloat(height))
         let renderer = ImageRenderer(content: view)
@@ -103,7 +103,40 @@ final class NveSvgPictureRendererTests: XCTestCase {
         XCTAssertEqual(tall?.offsetY, 198)
         XCTAssertNil(NveSvgPictureRenderer.viewBoxTransform(viewBox: vb, width: 0, height: 10))
         XCTAssertNil(NveSvgPictureRenderer.viewBoxTransform(viewBox: vb, width: .nan, height: 10))
-        XCTAssertEqual(NveSvgPictureRenderer.viewBoxTransform(viewBox: (0, 0, 0, 0), width: 48, height: 48)?.scale, 2)
+    }
+
+    /// Hand-built (validator-legal, never parser-produced) stream in a `0 0 10 10` viewBox: a
+    /// segment at path start and one after `Close` each start an implicit figure at the figure start
+    /// `(0, 0)`, so the two triangles cover the whole square; a bare `Close` paints nothing.
+    @MainActor
+    func testImplicitFiguresStartAtTheCurrentPoint() throws {
+        var b: [UInt8] = []
+        func u32(_ v: UInt32) { b += withUnsafeBytes(of: v.littleEndian, Array.init) }
+        func f32(_ v: Float) { u32(v.bitPattern) }
+        u32(8); u32(0); u32(0); [0, 0, 10, 10].forEach(f32)
+        u32(2); f32(10); f32(0)   // LineTo at path start: implicit MoveTo (0, 0)
+        u32(2); f32(10); f32(10)
+        u32(5)                    // Close: current point back to (0, 0)
+        u32(2); f32(10); f32(10)  // LineTo after Close: implicit MoveTo (0, 0), not (10, 10)
+        u32(2); f32(0); f32(10)
+        u32(6); u32(1); u32(0xFF00_00FF); u32(0); f32(0)
+        u32(5)                    // bare Close
+        u32(6); u32(1); u32(0xFF00_FF00); u32(0); f32(0)
+        XCTAssertNil(NveSvgPicture.validate(b))
+        let px = try render(b, width: 100, height: 100)
+        for (x, y) in [(80, 20), (20, 80), (50, 50), (95, 5), (5, 95)] {
+            let p = px(x, y)
+            XCTAssertTrue(p.0 >= 252 && p.1 <= 3 && p.2 <= 3 && p.3 >= 252, "(\(x),\(y)) = \(p), want opaque red")
+        }
+    }
+
+    func testZeroViewBoxExtentIsRejected() throws {
+        var zeroWidth = try picture()
+        zeroWidth.replaceSubrange(20 ..< 24, with: [0, 0, 0, 0])
+        XCTAssertEqual(NveSvgPicture.validate(zeroWidth), .nonPositiveFloat)
+        var negZeroHeight = try picture()
+        negZeroHeight.replaceSubrange(24 ..< 28, with: [0, 0, 0, 0x80])
+        XCTAssertEqual(NveSvgPicture.validate(negZeroHeight), .nonPositiveFloat)
     }
 
     @MainActor
@@ -116,7 +149,7 @@ final class NveSvgPictureRendererTests: XCTestCase {
         for bad in [[], Array(bytes.dropLast(4)), unknownOp, nanCoord, bytes + [0, 0, 0, 0]] {
             var drawn = true
             let view = Canvas { context, size in
-                drawn = NveSvgPictureRenderer.draw(bad, into: &context, in: CGRect(origin: .zero, size: size))
+                drawn = NveSvgPictureRenderer.draw(bad, into: context, in: CGRect(origin: .zero, size: size))
             }.frame(width: 20, height: 20)
             let renderer = ImageRenderer(content: view)
             renderer.scale = 1

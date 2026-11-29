@@ -123,10 +123,6 @@ void test_view_box_transform_parity() {
                               {std::numeric_limits<float>::quiet_NaN(), 1.0f}}) {
     CHECK(!view_box_transform(h, w, hh));
   }
-  // A degenerate (never produced) viewBox falls back to 24x24 exactly like `sanitize_view_box`.
-  picture::Header zero{};
-  const std::optional<Transform> fallback = view_box_transform(zero, 48.0f, 48.0f);
-  CHECK(fallback && same(fallback->scale, 2.0f));
 }
 
 void test_hostile_payloads_draw_nothing() {
@@ -157,6 +153,36 @@ void test_hostile_payloads_draw_nothing() {
   CHECK(!draw_picture(bytes, 0.0f, 100.0f, std::nullopt, r) && r.log.empty());
 }
 
+bool same_color(std::optional<SvgColor> a, std::optional<SvgColor> b) {
+  if (!a || !b) return !a && !b;
+  return a->r == b->r && a->g == b->g && a->b == b->b && a->a == b->a;
+}
+
+/// `record_picture` replays the same shapes as `draw_picture` without a transform, and `tinted`
+/// over an untinted recording equals the tinted paints (hosts keep shapes across tint changes).
+void test_record_then_tint_matches_draw() {
+  const std::vector<uint8_t> bytes = fixture::picture_bytes();
+  const uint32_t tint = 0xFFC8780Au;  // r 10, g 120, b 200, a 255
+  Recorder drawn;
+  CHECK(draw_picture(bytes, 100.0f, 100.0f, tint, drawn));
+  Recorder recorded;
+  recorded.t = Transform{-1.0f, -1.0f, -1.0f};
+  const std::optional<picture::Header> header = record_picture(bytes, std::nullopt, recorded);
+  CHECK(header && header->view_box_width > 0.0f);
+  CHECK(recorded.t.scale == -1.0f);  // no transform call
+  CHECK(recorded.log == drawn.log && recorded.paints.size() == drawn.paints.size() && !drawn.paints.empty());
+  for (size_t i = 0; i < recorded.paints.size() && i < drawn.paints.size(); ++i) {
+    const Paint t = tinted(recorded.paints[i], tint);
+    CHECK(same_color(t.fill, drawn.paints[i].fill) && same_color(t.stroke, drawn.paints[i].stroke));
+    CHECK(t.stroke_width == drawn.paints[i].stroke_width && t.even_odd == drawn.paints[i].even_odd);
+    const Paint plain = tinted(recorded.paints[i], std::nullopt);
+    CHECK(same_color(plain.fill, recorded.paints[i].fill) && same_color(plain.stroke, recorded.paints[i].stroke));
+  }
+  Recorder rejected;
+  CHECK(!record_picture(std::span<const uint8_t>(bytes.data(), bytes.size() - 4u), std::nullopt, rejected) &&
+        rejected.log.empty());
+}
+
 void test_fixture_expectations_parse() {
   const std::vector<fixture::Expectation> e = fixture::expectations();
   CHECK(e.size() >= 10u);
@@ -171,6 +197,7 @@ int main() {
   test_view_box_transform_parity();
   test_hostile_payloads_draw_nothing();
   test_fixture_expectations_parse();
+  test_record_then_tint_matches_draw();
   if (g_failures != 0) {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;

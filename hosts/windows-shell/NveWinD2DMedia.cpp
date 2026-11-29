@@ -125,6 +125,7 @@ void D2DPaintCache::release() noexcept {
   shadows_.clear();
   recorder_brush_.Reset();
   recorder_.Reset();
+  bind_factory(nullptr);
   if (wic_ != nullptr) wic_->Release();
   wic_ = nullptr;
   if (com_) ::CoUninitialize();  // after the last COM object of this initialization
@@ -269,7 +270,9 @@ void D2DPaintCache::prune(const NveWinVisualTree& tree) {
       ++it;
     }
   }
-  std::erase_if(shadows_, [&tree](const auto& entry) { return tree.find(entry.first) == nullptr; });
+  const auto gone = [&tree](const auto& entry) { return tree.find(entry.first) == nullptr; };
+  std::erase_if(shadows_, gone);
+  std::erase_if(svgs_, gone);
 }
 
 // --- Headless screenshots --------------------------------------------------------------------

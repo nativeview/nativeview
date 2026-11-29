@@ -52,11 +52,11 @@ pub const SVG_PICTURE_CODEC_DESC: FlatOpStreamDesc = FlatOpStreamDesc {
         coord("view_box_y"),
         FlatOpFieldDesc {
             name: "view_box_width",
-            ty: FlatOpFieldType::F32(FloatConstraint::NonNegative),
+            ty: FlatOpFieldType::F32(FloatConstraint::Positive),
         },
         FlatOpFieldDesc {
             name: "view_box_height",
-            ty: FlatOpFieldType::F32(FloatConstraint::NonNegative),
+            ty: FlatOpFieldType::F32(FloatConstraint::Positive),
         },
     ],
     scope: None,

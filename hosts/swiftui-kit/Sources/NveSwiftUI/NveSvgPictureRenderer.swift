@@ -14,21 +14,17 @@ public enum NveSvgPictureRenderer {
     public static let paintStroke: UInt32 = 1 << 1
     public static let paintEvenOdd: UInt32 = 1 << 2
 
-    /// `(scale, offsetX, offsetY)` mapping the `viewBox` into `(0, 0, width, height)`; `nil` when
-    /// nothing can be drawn.
+    /// `(scale, offsetX, offsetY)` mapping the `viewBox` (from a validated header: finite, with a
+    /// positive extent) into `(0, 0, width, height)`; `nil` when nothing can be drawn.
     public static func viewBoxTransform(
-        viewBox: (x: Float, y: Float, width: Float, height: Float),
+        viewBox vb: (x: Float, y: Float, width: Float, height: Float),
         width: Float,
         height: Float
     ) -> (scale: Float, offsetX: Float, offsetY: Float)? {
-        let vx = viewBox.x.isFinite ? viewBox.x : 0
-        let vy = viewBox.y.isFinite ? viewBox.y : 0
-        let vw = viewBox.width.isFinite && viewBox.width > 0 ? viewBox.width : 24
-        let vh = viewBox.height.isFinite && viewBox.height > 0 ? viewBox.height : 24
-        guard width.isFinite, height.isFinite, width > 0, height > 0, vw > 1e-6, vh > 1e-6 else { return nil }
-        let scale = min(width / vw, height / vh)
+        guard width.isFinite, height.isFinite, width > 0, height > 0, vb.width > 1e-6, vb.height > 1e-6 else { return nil }
+        let scale = min(width / vb.width, height / vb.height)
         guard scale.isFinite, scale > 0 else { return nil }
-        return (scale, (width - vw * scale) * 0.5 - vx * scale, (height - vh * scale) * 0.5 - vy * scale)
+        return (scale, (width - vb.width * scale) * 0.5 - vb.x * scale, (height - vb.height * scale) * 0.5 - vb.y * scale)
     }
 
     /// Validates `raw` and paints it into `bounds` of `context`, recolored by `tint` (packed
@@ -37,57 +33,33 @@ public enum NveSvgPictureRenderer {
     @discardableResult
     public static func draw(
         _ raw: UnsafeRawBufferPointer,
-        into context: inout GraphicsContext,
+        into context: GraphicsContext,
         in bounds: CGRect,
         tint: UInt32? = nil
     ) -> Bool {
         guard NveSvgPicture.validate(raw) == nil,
               bounds.origin.x.isFinite, bounds.origin.y.isFinite
         else { return false }
-        var header = HeaderSink()
-        NveSvgPicture.streamValidated(raw, into: &header)
-        guard let t = viewBoxTransform(
-            viewBox: header.viewBox, width: Float(bounds.width), height: Float(bounds.height)
-        ) else { return false }
-        var ctx = context
-        ctx.clip(to: Path(bounds))
-        ctx.translateBy(x: bounds.minX + CGFloat(t.offsetX), y: bounds.minY + CGFloat(t.offsetY))
-        ctx.scaleBy(x: CGFloat(t.scale), y: CGFloat(t.scale))
-        var sink = PathSink(ctx: ctx, tint: tint)
+        var sink = PathSink(ctx: context, bounds: bounds, tint: tint)
         NveSvgPicture.streamValidated(raw, into: &sink)
-        return true
+        return sink.drawable
     }
 
     /// Convenience overload for byte arrays.
     @discardableResult
-    public static func draw(_ bytes: [UInt8], into context: inout GraphicsContext, in bounds: CGRect, tint: UInt32? = nil) -> Bool {
-        bytes.withUnsafeBytes { draw($0, into: &context, in: bounds, tint: tint) }
+    public static func draw(_ bytes: [UInt8], into context: GraphicsContext, in bounds: CGRect, tint: UInt32? = nil) -> Bool {
+        bytes.withUnsafeBytes { draw($0, into: context, in: bounds, tint: tint) }
     }
 }
 
-/// Reads only the picture header (`viewBox`); `streamValidated` delivers it before any op.
-private struct HeaderSink: NveSvgPictureSink {
-    var viewBox: (x: Float, y: Float, width: Float, height: Float) = (0, 0, 0, 0)
-
-    mutating func onHeader(
-        contentHashLo: UInt32, contentHashHi: UInt32,
-        viewBoxX: Float, viewBoxY: Float, viewBoxWidth: Float, viewBoxHeight: Float
-    ) {
-        viewBox = (viewBoxX, viewBoxY, viewBoxWidth, viewBoxHeight)
-    }
-    mutating func onMoveTo(x: Float, y: Float) {}
-    mutating func onLineTo(x: Float, y: Float) {}
-    mutating func onQuadTo(cx: Float, cy: Float, x: Float, y: Float) {}
-    mutating func onCubicTo(c1x: Float, c1y: Float, c2x: Float, c2y: Float, x: Float, y: Float) {}
-    mutating func onClose() {}
-    mutating func onPaintPath(flags: UInt32, fill: UInt32, stroke: UInt32, strokeWidth: Float) {}
-}
-
-/// Accumulates one SwiftUI `Path` per shape and paints it on `PaintPath`. Segments outside an open
-/// figure (path start, after `Close`) start at the current point, as SVG defines it.
+/// Maps the `viewBox` into `bounds` on the header (delivered before any op), then accumulates one
+/// SwiftUI `Path` per shape and paints it on `PaintPath`. Segments outside an open figure (path
+/// start, after `Close`) start at the current point, as SVG defines it.
 private struct PathSink: NveSvgPictureSink {
-    let ctx: GraphicsContext
+    var ctx: GraphicsContext
+    let bounds: CGRect
     let tint: UInt32?
+    var drawable = false
     var path = Path()
     var open = false
     var start = CGPoint.zero
@@ -103,7 +75,16 @@ private struct PathSink: NveSvgPictureSink {
     mutating func onHeader(
         contentHashLo: UInt32, contentHashHi: UInt32,
         viewBoxX: Float, viewBoxY: Float, viewBoxWidth: Float, viewBoxHeight: Float
-    ) {}
+    ) {
+        guard let t = NveSvgPictureRenderer.viewBoxTransform(
+            viewBox: (viewBoxX, viewBoxY, viewBoxWidth, viewBoxHeight),
+            width: Float(bounds.width), height: Float(bounds.height)
+        ) else { return }
+        drawable = true
+        ctx.clip(to: Path(bounds))
+        ctx.translateBy(x: bounds.minX + CGFloat(t.offsetX), y: bounds.minY + CGFloat(t.offsetY))
+        ctx.scaleBy(x: CGFloat(t.scale), y: CGFloat(t.scale))
+    }
 
     mutating func onMoveTo(x: Float, y: Float) {
         current = CGPoint(x: CGFloat(x), y: CGFloat(y))
@@ -147,7 +128,7 @@ private struct PathSink: NveSvgPictureSink {
             open = false
             current = .zero
         }
-        guard !path.isEmpty else { return }
+        guard drawable, !path.isEmpty else { return }
         if flags & NveSvgPictureRenderer.paintFill != 0, let c = Self.color(tint ?? fill) {
             ctx.fill(path, with: .color(c), style: FillStyle(eoFill: flags & NveSvgPictureRenderer.paintEvenOdd != 0))
         }

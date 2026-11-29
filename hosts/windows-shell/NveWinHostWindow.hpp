@@ -9,6 +9,7 @@
 #include "NveWinTextInputs.hpp"
 
 #include <nve/canvas/draw_list.hpp>
+#include <nve/svg/svg.hpp>
 #include <windows/NveDesktopMenuWin.hpp>
 
 #include <d2d1_1.h>
@@ -53,6 +54,20 @@ struct WinHostWindowOptions {
 /// released deterministically with it: WIC-decoded bitmaps (bounded LRU, own WIC factory) and
 /// per-node DirectWrite layouts (rebuilt when text / style / box change, dropped with the node).
 /// UI-thread only.
+/// One `nve.svg` shape recorded in `viewBox` space: its geometry (fill mode baked in) and its
+/// untinted paints (`svg::tinted` applies a node's tint when painting).
+struct SvgShape {
+  Microsoft::WRL::ComPtr<ID2D1PathGeometry> geometry;
+  svg::Paint paint;
+};
+
+/// A node's picture as Direct2D geometry, valid for the picture's `content_hash`.
+struct SvgGeometry {
+  uint64_t content_hash = 0u;
+  svg::picture::Header header{};
+  std::vector<SvgShape> shapes;
+};
+
 class D2DPaintCache {
  public:
   D2DPaintCache() = default;
@@ -76,7 +91,14 @@ class D2DPaintCache {
   /// (`NveWinD2DShadow.cpp`).
   void paint_shadows(ID2D1RenderTarget* rt, ID2D1DeviceContext* dc, const WinNodeVisual& n, const Rect& r, float radius,
                      bool inset);
-  /// Drops layouts and shadows of nodes `tree` no longer has.
+  /// Node `node`'s `nve.svg` picture as one `ID2D1PathGeometry` per shape, rebuilt only when the
+  /// picture's `content_hash` changes (tints recolor at paint time; geometry and the round stroke
+  /// style are factory resources, so a render-target change keeps them). `nullptr` for a
+  /// malformed picture.
+  const SvgGeometry* svg(ID2D1Factory* factory, uint32_t node, std::span<const uint8_t> bytes);
+  /// Round-capped, round-joined stroke style of `factory` (SVG `stroke-linecap="round"`).
+  ID2D1StrokeStyle* round_stroke(ID2D1Factory* factory);
+  /// Drops layouts, shadows and svg geometry of nodes `tree` no longer has.
   void prune(const NveWinVisualTree& tree);
   /// Drops everything (the target was lost or is being destroyed).
   void release() noexcept;
@@ -122,6 +144,10 @@ class D2DPaintCache {
   Microsoft::WRL::ComPtr<ID2D1DeviceContext> recorder_;
   Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> recorder_brush_;
   std::unordered_map<uint32_t, NodeShadows> shadows_;
+  ID2D1Factory* svg_factory_ = nullptr;  // owner of `svgs_` and `round_stroke_`
+  std::unordered_map<uint32_t, SvgGeometry> svgs_;
+  Microsoft::WRL::ComPtr<ID2D1StrokeStyle> round_stroke_;
+  void bind_factory(ID2D1Factory* factory) noexcept;
 };
 
 /// Paints all 8 flat `nve.res.draw_list` opcodes into `bounds` (validated first; clip stack
@@ -131,12 +157,13 @@ canvas::DrawListDecodeResult render_draw_list_to_d2d(ID2D1RenderTarget* rt, ID2D
                                                      ID2D1Factory* factory, const D2D1_RECT_F& bounds,
                                                      std::span<const uint8_t> bytes) noexcept;
 
-/// Paints a flat `nve.res.svg_picture` into `bounds` (uniform `xMidYMid meet`, recolored by
-/// `tint`) as one `ID2D1PathGeometry` per shape (`SetFillMode` alternate / winding,
-/// `AddQuadraticBezier` / `AddBezier`) with `FillGeometry` / round-capped `DrawGeometry`.
+/// Paints node `node`'s flat `nve.res.svg_picture` into `bounds` (uniform `xMidYMid meet`,
+/// recolored by `tint`) from `cache`'s per-shape `ID2D1PathGeometry` (`SetFillMode` alternate /
+/// winding, `AddQuadraticBezier` / `AddBezier`) with `FillGeometry` / round-capped `DrawGeometry`.
 /// Malformed or undrawable pictures (or a null `factory`) paint nothing (`false`).
-bool render_svg_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1Factory* factory,
-                       const D2D1_RECT_F& bounds, std::span<const uint8_t> bytes, std::optional<uint32_t> tint) noexcept;
+bool render_svg_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1Factory* factory, D2DPaintCache& cache,
+                       uint32_t node, const D2D1_RECT_F& bounds, std::span<const uint8_t> bytes,
+                       std::optional<uint32_t> tint) noexcept;
 
 /// Paints `tree` (one `BeginDraw` / `EndDraw`) onto any render target: the window's
 /// `ID2D1HwndRenderTarget` or an offscreen `ID2D1DCRenderTarget`. `factory` created `rt`; `cache`

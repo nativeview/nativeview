@@ -69,7 +69,7 @@ public enum NveSceneRenderer {
                 drawCanvas(store: store, scene: t.scene, resource: canvas.resource, in: rect, cornerRadius: radius, into: &ctx)
             } else if let svg = t.svgPicture(i) {
                 if let bytes = store.svgPicture(resource: svg.resource, in: t.scene) {
-                    NveSvgPictureRenderer.draw(bytes, into: &ctx, in: rect, tint: svg.tint)
+                    NveSvgPictureRenderer.draw(bytes, into: ctx, in: rect, tint: svg.tint)
                 }
             } else if let image = t.imageSource(i) {
                 drawImage(

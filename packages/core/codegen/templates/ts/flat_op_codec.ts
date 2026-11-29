@@ -28,6 +28,7 @@ export const Nve{{ m.name }}Error = {
   UnknownOpcode: 'unknown_opcode',
   NonFiniteFloat: 'non_finite_float',
   NegativeFloat: 'negative_float',
+  NonPositiveFloat: 'non_positive_float',
   TrailingBytes: 'trailing_bytes',
 } as const;
 
@@ -64,9 +65,13 @@ function validate{{ m.name }}View(view: DataView): Nve{{ m.name }}Error | null {
     if (!Number.isFinite(v)) {
       return Nve{{ m.name }}Error.NonFiniteFloat;
     }
-{%- if f.kind.is_non_negative() %}
+{%- if f.kind.rejects_negative() %}
     if (v < 0) {
       return Nve{{ m.name }}Error.NegativeFloat;
+    }
+{%- else if f.kind.rejects_non_positive() %}
+    if (v <= 0) {
+      return Nve{{ m.name }}Error.NonPositiveFloat;
     }
 {%- endif %}
   }
@@ -97,9 +102,13 @@ function validate{{ m.name }}View(view: DataView): Nve{{ m.name }}Error | null {
         if (!Number.isFinite(_f_{{ f.camel }})) {
           return Nve{{ m.name }}Error.NonFiniteFloat;
         }
-{%- if f.kind.is_non_negative() %}
+{%- if f.kind.rejects_negative() %}
         if (_f_{{ f.camel }} < 0) {
           return Nve{{ m.name }}Error.NegativeFloat;
+        }
+{%- else if f.kind.rejects_non_positive() %}
+        if (_f_{{ f.camel }} <= 0) {
+          return Nve{{ m.name }}Error.NonPositiveFloat;
         }
 {%- endif %}
 {%- endif %}
@@ -120,9 +129,13 @@ function validate{{ m.name }}View(view: DataView): Nve{{ m.name }}Error | null {
           if (!Number.isFinite(px) || !Number.isFinite(py)) {
             return Nve{{ m.name }}Error.NonFiniteFloat;
           }
-{%- if ps.coord_non_negative %}
+{%- if ps.coord_kind.rejects_negative() %}
           if (px < 0 || py < 0) {
             return Nve{{ m.name }}Error.NegativeFloat;
+          }
+{%- else if ps.coord_kind.rejects_non_positive() %}
+          if (px <= 0 || py <= 0) {
+            return Nve{{ m.name }}Error.NonPositiveFloat;
           }
 {%- endif %}
         }

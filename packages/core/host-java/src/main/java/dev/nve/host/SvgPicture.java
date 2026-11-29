@@ -56,13 +56,10 @@ public final class SvgPicture {
     /**
      * {@code nve_svg::view_box_transform}: {@code {scale, translateX, translateY}} mapping the
      * {@code viewBox} into {@code (0, 0, width, height)} (uniform {@code xMidYMid meet}), written
-     * into {@code out}; {@code false} when nothing can be drawn.
+     * into {@code out}; {@code false} when nothing can be drawn. The {@code viewBox} comes from a
+     * validated header: finite, with a positive extent.
      */
     public static boolean viewBoxTransform(float vx, float vy, float vw, float vh, float width, float height, float[] out) {
-        vx = Float.isFinite(vx) ? vx : 0f;
-        vy = Float.isFinite(vy) ? vy : 0f;
-        vw = Float.isFinite(vw) && vw > 0f ? vw : 24f;
-        vh = Float.isFinite(vh) && vh > 0f ? vh : 24f;
         if (!Float.isFinite(width) || !Float.isFinite(height) || width <= 0f || height <= 0f) return false;
         if (vw <= 1e-6f || vh <= 1e-6f) return false;
         final float scale = Math.min(width / vw, height / vh);

@@ -12,13 +12,10 @@ const int nveSvgPaintFill = 1;
 const int nveSvgPaintStroke = 1 << 1;
 const int nveSvgPaintEvenOdd = 1 << 2;
 
-/// `nve_svg::view_box_transform`: `(scale, dx, dy)` mapping the `viewBox` into `(0, 0, w, h)`
-/// (uniform `xMidYMid meet`); `null` when nothing can be drawn.
+/// `nve_svg::view_box_transform`: `(scale, dx, dy)` mapping the `viewBox` (from a validated header:
+/// finite, with a positive extent) into `(0, 0, w, h)` (uniform `xMidYMid meet`); `null` when
+/// nothing can be drawn.
 (double, double, double)? nveSvgViewBoxTransform(double vx, double vy, double vw, double vh, double w, double h) {
-  vx = vx.isFinite ? vx : 0;
-  vy = vy.isFinite ? vy : 0;
-  vw = vw.isFinite && vw > 0 ? vw : 24;
-  vh = vh.isFinite && vh > 0 ? vh : 24;
   if (!w.isFinite || !h.isFinite || w <= 0 || h <= 0 || vw <= 1e-6 || vh <= 1e-6) return null;
   final scale = (w / vw) < (h / vh) ? w / vw : h / vh;
   if (!scale.isFinite || scale <= 0) return null;
@@ -28,19 +25,20 @@ const int nveSvgPaintEvenOdd = 1 << 2;
 /// Paints `nve.res.svg_picture` bytes (`nve.svg`) through the generated [NveSvgPicture] decoder
 /// onto `dart:ui` [Path]s ([PathFillType.evenOdd] / [PathFillType.nonZero]) and [Canvas.drawPath]
 /// (fill, then round-capped stroke). A tint recolors the paints a shape has, never adds one
-/// (`VectorShape::effective_colors`).
+/// (`VectorShape::effective_colors`). One painter reuses its [Path] and [Paint]s across shapes and
+/// paints.
 final class NveSvgPicturePainter {
-  final Paint _fill = Paint()..style = PaintingStyle.fill;
-  final Paint _stroke = Paint()
-    ..style = PaintingStyle.stroke
-    ..strokeCap = StrokeCap.round
-    ..strokeJoin = StrokeJoin.round;
+  final _PathSink _sink = _PathSink();
 
   /// Paints [bytes] into [rect] of [canvas], recolored by [tint] (packed `r | g << 8 | b << 16 | a << 24`).
   /// Returns `false`, drawing nothing, for empty, malformed, or undrawable pictures.
   bool paint(Canvas canvas, Rect rect, Uint8List bytes, {int? tint}) {
     if (NveSvgPicture.validate(bytes) != null || !rect.left.isFinite || !rect.top.isFinite) return false;
-    final sink = _PathSink(canvas, rect, tint, _fill, _stroke);
+    final sink = _sink
+      ..canvas = canvas
+      ..rect = rect
+      ..tint = tint
+      ..drawable = false;
     NveSvgPicture.streamValidated(bytes, sink);
     if (sink.drawable) canvas.restore();
     return sink.drawable;
@@ -53,14 +51,15 @@ Color _color(int rgba) =>
 /// One [Path] per shape; segments outside an open figure (path start, after `Close`) start at the
 /// current point, as SVG defines it.
 final class _PathSink implements NveSvgPictureSink {
-  _PathSink(this.canvas, this.rect, this.tint, this.fill, this.stroke);
-
-  final Canvas canvas;
-  final Rect rect;
-  final int? tint;
-  final Paint fill;
-  final Paint stroke;
-  Path path = Path();
+  late Canvas canvas;
+  Rect rect = Rect.zero;
+  int? tint;
+  final Paint fill = Paint()..style = PaintingStyle.fill;
+  final Paint stroke = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round;
+  final Path path = Path();
   bool drawable = false;
   bool open = false;
   double startX = 0, startY = 0, curX = 0, curY = 0;
@@ -132,7 +131,7 @@ final class _PathSink implements NveSvgPictureSink {
         ..color = _color(tint ?? strokeRgba)
         ..strokeWidth = strokeWidth);
     }
-    path = Path();
+    path.reset();
     open = false;
     curX = curY = 0;
   }

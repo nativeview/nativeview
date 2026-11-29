@@ -21,6 +21,9 @@ pub enum FloatConstraint {
     /// Rejects `NaN`, `+Inf`, `-Inf`, and strictly negative values (`< 0.0`).
     /// IEEE-754 `-0.0 >= 0.0` is `true` across Rust, C++, Java, Swift, Dart, and JS/TS.
     NonNegative,
+    /// Rejects `NaN`, `+Inf`, `-Inf`, zero (either sign), and negative values (`<= 0.0`), e.g. a
+    /// `viewBox` extent that a reader divides by.
+    Positive,
 }
 
 impl FloatConstraint {
@@ -30,6 +33,7 @@ impl FloatConstraint {
         match self {
             Self::Finite => value.is_finite(),
             Self::NonNegative => value.is_finite() && value >= 0.0,
+            Self::Positive => value.is_finite() && value > 0.0,
         }
     }
 }
@@ -182,6 +186,15 @@ mod tests {
         assert!(!FloatConstraint::NonNegative.check(f32::NAN));
         assert!(!FloatConstraint::NonNegative.check(f32::INFINITY));
         assert!(!FloatConstraint::NonNegative.check(f32::NEG_INFINITY));
+
+        assert!(FloatConstraint::Positive.check(f32::MIN_POSITIVE));
+        assert!(FloatConstraint::Positive.check(f32::from_bits(1)));
+        assert!(FloatConstraint::Positive.check(f32::MAX));
+        assert!(!FloatConstraint::Positive.check(0.0));
+        assert!(!FloatConstraint::Positive.check(-0.0));
+        assert!(!FloatConstraint::Positive.check(-1.0));
+        assert!(!FloatConstraint::Positive.check(f32::NAN));
+        assert!(!FloatConstraint::Positive.check(f32::INFINITY));
     }
 
     #[test]
