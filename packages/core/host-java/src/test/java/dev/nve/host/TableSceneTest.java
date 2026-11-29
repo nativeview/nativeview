@@ -141,7 +141,7 @@ final class TableSceneTest {
 
         final PackedSceneBuilder b = new PackedSceneBuilder(4, 1L, 1).node(2, 1, 0, 0, 10, 10);
         final Key64 key = Key64.of("nve.test.opt");
-        final PackedSceneBuilder.Table tb = b.table(key, 0, 12, true);
+        final PackedTable tb = b.table(key, 0, 12, true);
         // Node 1: all optional fields absent (row words 0).
         tb.row(1);
         // Node 2: all optional fields present + 64-bit values.

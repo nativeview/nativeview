@@ -1,7 +1,7 @@
 /** The frame's imperative per-node table commands (`NveSceneView::commands` + payload bytes), validated once. */
 import { NVE_TABLE_COMMAND_LAYOUT, NVE_TABLE_COMMAND_SIZE } from './generated/nve_abi.generated.ts';
 import { Key64 } from './key64.ts';
-import { SceneError } from './scene_reader.ts';
+import { SceneError } from './scene_slabs.ts';
 import { isIntIn } from './table_reader.ts';
 
 const CMD = NVE_TABLE_COMMAND_LAYOUT;

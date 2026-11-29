@@ -1,5 +1,6 @@
 package dev.nve.host;
 
+import static dev.nve.host.FrameSlabs.*;
 import static dev.nve.host.generated.NveJniFrame.*;
 
 import dev.nve.host.generated.NveAbi;
@@ -7,7 +8,6 @@ import dev.nve.host.generated.NveRuntimeAbi;
 import dev.nve.host.generated.NveSceneFacts;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 
 /**
@@ -235,39 +235,6 @@ public final class SceneReader {
         return facts;
     }
 
-    private static int count(long v, String what) {
-        if (v < 0 || v > Integer.MAX_VALUE) throw new SceneException(SceneException.Kind.MISSING_SLAB, what + " " + v);
-        return (int) v;
-    }
-
-    private static int idSlab(ByteBuffer b, long n, String what) {
-        final int c = count(n, what);
-        requireBytes(b, (long) c * 4, what);
-        return c;
-    }
-
-    private static void requireNodeIndexes(ByteBuffer b, int n, int cap, String what) {
-        final ByteBuffer d = le(b);
-        final int at = base(b);
-        for (int i = 0; i < n; i++) {
-            final int idx = d.getInt(at + i * 4);
-            if (idx <= 0 || idx >= cap) {
-                throw new SceneException(SceneException.Kind.INVALID_NODE, what + " index " + Integer.toUnsignedString(idx));
-            }
-        }
-    }
-
-    /** Unsigned {@code u32}s at {@code offset} of each {@code stride}-byte record are strictly ascending. */
-    private static void requireAscending(ByteBuffer b, int offset, int stride, int n, String what) {
-        final ByteBuffer d = le(b);
-        final int at = base(b) + offset;
-        for (int i = 1; i < n; i++) {
-            if (Integer.compareUnsigned(d.getInt(at + (i - 1) * stride), d.getInt(at + i * stride)) >= 0) {
-                throw new SceneException(SceneException.Kind.INVALID_NODE, what + " are not strictly ascending at " + i);
-            }
-        }
-    }
-
     /**
      * Drops every reference to the frame's native buffers, in this reader and every pooled
      * {@link TableReader} a caller may have retained (call before {@code releaseScene}): any later
@@ -291,23 +258,6 @@ public final class SceneReader {
         for (int t = 0; t < poolUsed; t++) pool[t].detach();
         tableCount = 0;
         java.util.Arrays.fill(bySlot, -1);
-    }
-
-    static void requireBytes(ByteBuffer buf, long count, String what) {
-        if (count < 0) throw new SceneException(SceneException.Kind.MISSING_SLAB, what + " count " + count);
-        if (count == 0) return;
-        if (buf == null || buf.remaining() < count) {
-            throw new SceneException(SceneException.Kind.MISSING_SLAB,
-                    what + " holds " + (buf == null ? "null" : buf.remaining()) + " bytes, need " + count);
-        }
-    }
-
-    static ByteBuffer le(ByteBuffer b) {
-        return b == null ? null : b.order(ByteOrder.LITTLE_ENDIAN);
-    }
-
-    static int base(ByteBuffer b) {
-        return b == null ? 0 : b.position();
     }
 
     public long frameId() {
@@ -497,27 +447,6 @@ public final class SceneReader {
     /** Index of {@code nodeId}'s scroll offset, or {@code -1} when it is not scrolled (O(log n)). */
     public int scrollIndexOf(int nodeId) {
         return indexOfAscending(scroll, scrollBase + NveRuntimeAbi.SCROLL_OFFSET_OFFSET_NODE_ID, SCROLL_SIZE, scrollCount, nodeId);
-    }
-
-    /**
-     * Index of {@code key} among {@code count} strictly ascending (unsigned) {@code u32}s at
-     * {@code base + i * stride} of {@code d}, or {@code -1} (O(log count)); the order was checked
-     * on attach ({@link #requireAscending}).
-     */
-    static int indexOfAscending(ByteBuffer d, int base, int stride, int count, int key) {
-        int lo = 0;
-        int hi = count - 1;
-        while (lo <= hi) {
-            final int mid = (lo + hi) >>> 1;
-            final int c = Integer.compareUnsigned(d.getInt(base + mid * stride), key);
-            if (c == 0) return mid;
-            if (c < 0) {
-                lo = mid + 1;
-            } else {
-                hi = mid - 1;
-            }
-        }
-        return -1;
     }
 
     /** Horizontal visual shift of scroll container {@code nodeId} ({@code 0} when not scrolled). */

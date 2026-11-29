@@ -367,11 +367,11 @@ class NveSceneRendererTest {
 
     @Test
     fun hardwareEnterAndImeActionsSubmitExactlyOnce() {
-        assertTrue(NveSceneRenderer.isSubmit(EditorInfo.IME_ACTION_DONE, null))
-        assertFalse(NveSceneRenderer.isSubmit(EditorInfo.IME_NULL, null))
-        assertTrue(NveSceneRenderer.isSubmit(EditorInfo.IME_NULL, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)))
-        assertFalse("the ACTION_UP half is not a second submit", NveSceneRenderer.isSubmit(EditorInfo.IME_NULL, KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER)))
-        assertFalse(NveSceneRenderer.isSubmit(EditorInfo.IME_NULL, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)))
+        assertTrue(NveTextInputs.isSubmit(EditorInfo.IME_ACTION_DONE, null))
+        assertFalse(NveTextInputs.isSubmit(EditorInfo.IME_NULL, null))
+        assertTrue(NveTextInputs.isSubmit(EditorInfo.IME_NULL, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)))
+        assertFalse("the ACTION_UP half is not a second submit", NveTextInputs.isSubmit(EditorInfo.IME_NULL, KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER)))
+        assertFalse(NveTextInputs.isSubmit(EditorInfo.IME_NULL, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)))
 
         val s = scene(1)
         apply(s)

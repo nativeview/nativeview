@@ -18,10 +18,10 @@ public final class CommandSlab {
 
     /** Validates every payload range against {@code payloadN} bytes and binds both slabs. */
     void attach(ByteBuffer cmds, int n, ByteBuffer payload, int payloadN) {
-        SceneReader.requireBytes(cmds, (long) n * SIZE, "commands");
-        SceneReader.requireBytes(payload, payloadN, "commandBytes");
-        final ByteBuffer c = SceneReader.le(cmds);
-        final int cBase = SceneReader.base(cmds);
+        FrameSlabs.requireBytes(cmds, (long) n * SIZE, "commands");
+        FrameSlabs.requireBytes(payload, payloadN, "commandBytes");
+        final ByteBuffer c = FrameSlabs.le(cmds);
+        final int cBase = FrameSlabs.base(cmds);
         for (int i = 0; i < n; i++) {
             final int at = cBase + i * SIZE;
             final int off = c.getInt(at + NveRuntimeAbi.TABLE_COMMAND_OFFSET_PAYLOAD_OFF);
@@ -34,8 +34,8 @@ public final class CommandSlab {
         commands = c;
         commandsBase = cBase;
         count = n;
-        bytes = SceneReader.le(payload);
-        bytesBase = SceneReader.base(payload);
+        bytes = FrameSlabs.le(payload);
+        bytesBase = FrameSlabs.base(payload);
         bytesLen = payloadN;
     }
 
