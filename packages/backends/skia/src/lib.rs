@@ -287,6 +287,13 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         self.viewport
     }
 
+    /// Sets the `@media` environment; a change re-lays out and fully repaints on the next commit.
+    pub fn set_media_env(&mut self, env: nve_tables::media::MediaEnv) -> bool {
+        let changed = self.layout_tree.set_media_env(env);
+        self.viewport_dirty |= changed;
+        changed
+    }
+
     #[inline]
     pub fn layout_tree(&self) -> &HeadlessBackend<L> {
         &self.layout_tree

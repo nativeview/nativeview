@@ -149,7 +149,7 @@ pub(crate) fn is_node_display_none_effective<L: StoreLayoutEngine>(
         return true;
     }
     let mut patched_display: Option<Display> = None;
-    layout_tree.visit_effective_state_patches(store, id, |pv| {
+    layout_tree.visit_effective_patches(store, id, |pv| {
         if let Some(d) = pv.get_prop(Layout::DISPLAY) {
             patched_display = Some(d);
         }
@@ -177,7 +177,7 @@ pub(crate) fn is_node_display_contents_effective<L: StoreLayoutEngine>(
         return false;
     }
     let mut patched_display: Option<Display> = None;
-    layout_tree.visit_effective_state_patches(store, id, |pv| {
+    layout_tree.visit_effective_patches(store, id, |pv| {
         if let Some(d) = pv.get_prop(Layout::DISPLAY) {
             patched_display = Some(d);
         }
@@ -221,7 +221,7 @@ pub(crate) fn effective_background_fill_res<L: StoreLayoutEngine>(
     id: NodeId,
 ) -> Option<ResourceId> {
     let mut patched_bg_fill: Option<ResourceId> = None;
-    layout_tree.visit_effective_state_patches(store, id, |pv| {
+    layout_tree.visit_effective_patches(store, id, |pv| {
         if let Some(rid) = pv.get_res_id(Visual::BACKGROUND_FILL) {
             patched_bg_fill = Some(rid);
         } else if pv.get_prop(Visual::BACKGROUND).is_some() {
@@ -262,7 +262,7 @@ pub(crate) fn resolve_node_text_style<L: StoreLayoutEngine>(
     let mut font_size_override = false;
     let mut weight_override: Option<u16> = None;
     let mut align_override: Option<TextAlign> = None;
-    layout_tree.visit_effective_state_patches(store, id, |pv| {
+    layout_tree.visit_effective_patches(store, id, |pv| {
         if pv.get_prop(Typography::COLOR).is_some() {
             color_override = true;
         }

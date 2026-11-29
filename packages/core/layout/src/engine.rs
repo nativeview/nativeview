@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 pub use nve_abi::{NveSizeConstraints as SizeConstraints, NveSurfaceMeasure as SurfaceMeasure};
 use nve_engine::{InteractionTracker, LayoutRect, Viewport};
-use nve_store::{ChangeSet, NodeId, NodeStore};
+use nve_store::{ChangeSet, NodeId, NodeStore, RowPatchView};
+use nve_tables::media::MediaEnv;
 
 use crate::{ParagraphStore, ResolvedBoxEdges, TextMeasurer};
 
@@ -121,6 +122,22 @@ pub trait StoreLayoutEngine: Send {
 
     /// Clears all cached layout state.
     fn reset(&mut self);
+
+    /// Sets the `@media` environment (`compute_layout` supplies the viewport size). Returns `true`
+    /// when it changed. Engines without responsive support ignore it.
+    fn set_media_env(&mut self, _env: MediaEnv) -> bool {
+        false
+    }
+
+    /// Visits `id`'s matching `@media` then `@container` rule patches (cascade order) under the
+    /// environment of the last committed pass. Engines without responsive support visit nothing.
+    fn visit_responsive_patches<'a>(
+        &self,
+        _store: &'a NodeStore,
+        _id: NodeId,
+        _f: &mut dyn FnMut(RowPatchView<'a>),
+    ) {
+    }
 }
 
 /// Type alias for a runtime-switchable boxed `NodeStore` layout engine.
@@ -207,6 +224,19 @@ impl<L: StoreLayoutEngine + ?Sized> StoreLayoutEngine for Box<L> {
 
     fn reset(&mut self) {
         (**self).reset();
+    }
+
+    fn set_media_env(&mut self, env: MediaEnv) -> bool {
+        (**self).set_media_env(env)
+    }
+
+    fn visit_responsive_patches<'a>(
+        &self,
+        store: &'a NodeStore,
+        id: NodeId,
+        f: &mut dyn FnMut(RowPatchView<'a>),
+    ) {
+        (**self).visit_responsive_patches(store, id, f);
     }
 }
 

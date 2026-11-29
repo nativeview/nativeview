@@ -206,9 +206,10 @@ pub mod prelude {
         GridLine, GridSingleTrack, GridTrack, GridTrackPlacement, GridTrackUnit, LayoutDirection,
         PositionMode,
     };
+    pub use nve_tables::container::ContainerQuery;
     pub use nve_tables::media::{MediaQuery, ResponsiveRule};
     pub use nve_tables::tables::{
-        AlignSelf, Alignment, Display, DragAcceptMask, DragDrop, DragDropEvent, DropEffect,
+        AlignSelf, Alignment, ContainerType, Display, DragAcceptMask, DragDrop, DragDropEvent, DropEffect,
         FlexWrap, FontStyle, ImageFit, Overflow, OverflowAnchor, OverflowWrap, Overlay,
         OverlayFlags, OverlayLayer, OverlayPlacement, OverscrollBehavior, PointerCaptureMode,
         PointerEvents, Side, TextAlign, TextDecoration, UserSelect, WhiteSpace, WordBreak,

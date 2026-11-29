@@ -5,17 +5,26 @@
 //! rounded rects, and resolved inherited direction/typography arrays.
 
 mod box_edges;
+mod container_layout;
 mod contents;
 mod dry_run;
 mod layout_view;
 mod node_lists;
+pub(crate) mod responsive;
+pub(crate) mod responsive_text;
+mod responsive_sync;
+mod round;
 mod style_view;
+mod style_view_grid;
 mod sync;
 mod transform_cb;
 
+use std::cell::RefCell;
 use std::sync::Arc;
 
 use nve_engine::{InteractionTracker, LayoutRect, Viewport};
+use nve_tables::container::ContainerEnv;
+use nve_tables::media::MediaEnv;
 use nve_tables::tables::{
     Layout as NveLayout, Position as NvePosition, is_display_contents, is_node_display_none,
     is_open_overlay,
@@ -33,9 +42,11 @@ use taffy::style::AvailableSpace;
 use taffy::tree::Cache;
 
 use contents::BoxChildren;
-use dry_run::DryRunScratch;
+use dry_run::{DryRunScratch, InheritView};
 use layout_view::LayoutView;
 use node_lists::NodeLists;
+use responsive::{ContainerStack, committed_container_env, media_signature};
+use responsive_text::{ResponsiveTextEnv, paragraph_env_hash};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct UnroundedBox {
@@ -82,8 +93,41 @@ pub struct TaffyStoreLayout {
     measurer: Arc<dyn TextMeasurer>,
     /// Reusable stack for inheritance walk (`(node_id, parent_rtl, parent_text, ancestor_hidden)`).
     inherit_stack: Vec<(NodeId, bool, ResolvedTextStyle, bool)>,
-    /// Reusable stack for fused rounding + absolute origin accumulation (`(id, px, py, hidden)`).
-    round_stack: Vec<(NodeId, f32, f32, bool)>,
+    /// Reusable stack of the post-layout commit walk ([`round::RoundFrame`]).
+    round_stack: Vec<round::RoundFrame>,
+    /// Active viewport & user-preference media environment for native `@media` evaluation.
+    media_env: MediaEnv,
+    /// Exact per-slot tracking for live `Responsive` and query-container nodes (Patch #19).
+    had_responsive: Vec<bool>,
+    had_container: Vec<bool>,
+    responsive_node_count: u32,
+    container_node_count: u32,
+    counts_dirty: bool,
+    responsive_tree_dirty: bool,
+    /// Some `@media` rule patches `Layout::display` (box children depend on the `MediaEnv`).
+    media_reshapes_boxes: bool,
+    /// [`responsive::media_signature`] of `media_env`, recomputed when either changes.
+    media_signature: u64,
+    media_signature_dirty: bool,
+    /// Per node: dense slot into `resp_memo` (`u32::MAX` = no `Responsive` row), rebuilt with
+    /// the responsive tree.
+    resp_memo_slot: Vec<responsive::RespMemoSlot>,
+    resp_memo: Vec<responsive::RespMemo>,
+    /// Lazy buffers allocated ONLY when `responsive_node_count > 0` / `container_node_count > 0`.
+    subtree_has_responsive: Vec<bool>,
+    has_responsive_typo: Vec<bool>,
+    cached_env_hash: Vec<u64>,
+    /// Per container: its own content-box env (what its descendants query).
+    container_env_by_node: Vec<(u8, ContainerEnv)>,
+    /// Per container: `(padding + border)` widths `(x, y)` recorded by its `PerformLayout`.
+    container_padding_border: Vec<(f32, f32)>,
+    /// Per box: the env its own `@container` rules resolved against in the committed pass.
+    resolved_container_env: Vec<(u8, ContainerEnv)>,
+    para_last_env_hash: Vec<u64>,
+    /// Scratch paragraphs compiled under the live `@container` env while measuring responsive
+    /// typography (the committed store holds the runs of the last committed env).
+    measure_paragraphs: ParagraphStore,
+    resp_order_scratch: Vec<NodeId>,
     /// Set when any structural / direction / typography change requires inheritance propagation.
     inherit_dirty: bool,
     /// Set when any cache entry was invalidated since the last full pass; when clear,
@@ -147,11 +191,100 @@ impl TaffyStoreLayout {
             measurer: Arc::new(HeuristicTextMeasurer),
             inherit_stack: Vec::new(),
             round_stack: Vec::new(),
+            media_env: MediaEnv::default(),
+            had_responsive: Vec::new(),
+            had_container: Vec::new(),
+            responsive_node_count: 0,
+            container_node_count: 0,
+            counts_dirty: true,
+            responsive_tree_dirty: true,
+            media_reshapes_boxes: false,
+            media_signature: 0,
+            media_signature_dirty: true,
+            resp_memo_slot: Vec::new(),
+            resp_memo: Vec::new(),
+            subtree_has_responsive: Vec::new(),
+            has_responsive_typo: Vec::new(),
+            cached_env_hash: Vec::new(),
+            container_env_by_node: Vec::new(),
+            container_padding_border: Vec::new(),
+            resolved_container_env: Vec::new(),
+            para_last_env_hash: Vec::new(),
+            measure_paragraphs: ParagraphStore::new(),
+            resp_order_scratch: Vec::new(),
             inherit_dirty: true,
             layout_dirty: true,
             pass_root: None,
             dry: DryRunScratch::default(),
         }
+    }
+
+    /// Updates the active [`MediaEnv`]; returns `true` when it changed.
+    pub fn set_media_env(&mut self, env: MediaEnv) -> bool {
+        if self.media_env == env {
+            return false;
+        }
+        self.media_env = env;
+        self.media_signature_dirty = true;
+        if self.responsive_node_count > 0 || self.counts_dirty {
+            self.inherit_dirty |= self.media_change_reshapes_boxes();
+            self.layout_dirty = true;
+            self.dry.invalidate();
+        }
+        true
+    }
+
+    /// A `MediaEnv` change re-runs the inheritance walk only when an `@media` rule may flip a
+    /// node into or out of `display: contents` (reshaping box children); responsive typography
+    /// is resolved by measure-time compiles and the post-layout paragraph recompile.
+    #[inline]
+    fn media_change_reshapes_boxes(&self) -> bool {
+        self.counts_dirty || self.responsive_tree_dirty || self.media_reshapes_boxes
+    }
+
+    #[inline]
+    pub fn media_env(&self) -> MediaEnv {
+        self.media_env
+    }
+
+    /// Visits `id`'s matching `@media` then `@container` patches under the last committed pass.
+    pub fn visit_responsive_patches<'a>(
+        &self,
+        store: &'a NodeStore,
+        id: NodeId,
+        f: &mut dyn FnMut(nve_store::RowPatchView<'a>),
+    ) {
+        if self.responsive_node_count == 0 || !store.has::<nve_tables::tables::Responsive>(id) {
+            return;
+        }
+        let cenv = self.resolved_container_env(id);
+        responsive::visit_node_responsive_patches(store, id, &self.media_env, cenv, f);
+    }
+
+    #[inline]
+    pub fn resolved_container_env(&self, id: NodeId) -> ContainerEnv {
+        committed_container_env(&self.resolved_container_env, id)
+    }
+
+    #[inline]
+    pub fn resolved_container_envs(&self) -> Option<&[(u8, ContainerEnv)]> {
+        (self.container_node_count > 0 && !self.resolved_container_env.is_empty())
+            .then_some(self.resolved_container_env.as_slice())
+    }
+
+    #[inline]
+    pub fn layout_generation(&self) -> u64 {
+        self.layout_gen
+    }
+
+    #[inline]
+    pub fn responsive_node_count(&self) -> u32 {
+        self.responsive_node_count
+    }
+
+    #[inline]
+    pub fn container_node_count(&self) -> u32 {
+        self.container_node_count
     }
 
     pub fn set_text_measurer(&mut self, measurer: Arc<dyn TextMeasurer>) {
@@ -186,6 +319,21 @@ impl TaffyStoreLayout {
         self.was_hoisted_overlay.clear();
         self.hoisted_overlays.clear();
         self.has_hoisted_overlays = false;
+        self.had_responsive.clear();
+        self.had_container.clear();
+        self.responsive_node_count = 0;
+        self.container_node_count = 0;
+        self.counts_dirty = true;
+        self.responsive_tree_dirty = true;
+        self.subtree_has_responsive.clear();
+        self.has_responsive_typo.clear();
+        self.cached_env_hash.clear();
+        self.container_env_by_node.clear();
+        self.container_padding_border.clear();
+        self.resolved_container_env.clear();
+        self.para_last_env_hash.clear();
+        self.measure_paragraphs.reset();
+        self.resp_order_scratch.clear();
         self.pass_root = None;
         self.hoisted.reset();
         self.box_children.reset();
@@ -208,6 +356,8 @@ impl TaffyStoreLayout {
             self.was_contents.resize(cap, false);
             self.was_transformed.resize(cap, false);
             self.was_hoisted_overlay.resize(cap, false);
+            self.had_responsive.resize(cap, false);
+            self.had_container.resize(cap, false);
             self.resolved_text.resize(cap, ResolvedTextStyle::default());
         }
         if self.capture_box_edges && self.box_edges.len() < cap {
@@ -216,6 +366,22 @@ impl TaffyStoreLayout {
         self.paragraphs.ensure_capacity(cap);
         self.hoisted.ensure_len(cap);
         self.box_children.ensure_len(cap);
+    }
+
+    pub(super) fn ensure_responsive_buffers(&mut self, cap: usize) {
+        if self.responsive_node_count > 0 && self.cached_env_hash.len() < cap {
+            self.cached_env_hash.resize(cap, 0);
+            self.subtree_has_responsive.resize(cap, false);
+            self.has_responsive_typo.resize(cap, false);
+            self.para_last_env_hash.resize(cap, 0);
+        }
+        if self.container_node_count > 0 && self.container_env_by_node.len() < cap {
+            self.container_env_by_node
+                .resize(cap, (0, ContainerEnv::NONE));
+            self.container_padding_border.resize(cap, (0.0, 0.0));
+            self.resolved_container_env
+                .resize(cap, (0, ContainerEnv::NONE));
+        }
     }
 
     #[inline]
@@ -267,15 +433,33 @@ impl TaffyStoreLayout {
                 // root-pass inputs under the new root would keep the old root's fixed boxes.
                 self.invalidate_all(store);
             }
+            self.media_env.width_pt = viewport.width;
+            self.media_env.height_pt = viewport.height;
+            self.media_signature_dirty = true;
+            if self.responsive_node_count > 0 {
+                self.inherit_dirty |= self.media_change_reshapes_boxes();
+            }
             self.caches[root.index()].clear();
             self.last_viewport = Some(vp_key);
             self.layout_dirty = true;
         }
 
         self.propagate_inheritance(store, root, interaction);
+        let responsive_tree_changed = self.responsive_tree_dirty;
+        self.rebuild_responsive_tree_if_needed(store, root);
+        if self.responsive_node_count > 0 && (responsive_tree_changed || self.media_signature_dirty)
+        {
+            self.media_signature = media_signature(store, &self.media_env);
+            self.media_signature_dirty = false;
+        }
         if !self.layout_dirty {
             // Nothing was invalidated since the last pass: every box and rounded rect is current.
             return false;
+        }
+        self.ensure_responsive_buffers(store.capacity());
+        // Base rows may have changed since the last pass: memoized overlays are per pass.
+        for entry in &mut self.resp_memo {
+            entry.0 = 0;
         }
 
         let mut view = LayoutView {
@@ -284,9 +468,24 @@ impl TaffyStoreLayout {
             root_fills_viewport: true,
             dry_run: false,
             viewport: (viewport.width, viewport.height),
+            media_env: self.media_env,
+            media_signature: self.media_signature,
+            responsive_node_count: self.responsive_node_count,
+            container_node_count: self.container_node_count,
             resolved_rtl: &self.resolved_rtl,
+            resolved_text: &self.resolved_text,
+            subtree_has_responsive: &self.subtree_has_responsive,
+            has_responsive_typo: &self.has_responsive_typo,
             paragraphs: &self.paragraphs,
             caches: &mut self.caches,
+            cached_env_hash: &mut self.cached_env_hash,
+            container_env_by_node: &mut self.container_env_by_node,
+            container_padding_border: &mut self.container_padding_border,
+            container_stack: ContainerStack::default(),
+            in_oof_layout: false,
+            measure_paragraphs: RefCell::new(&mut self.measure_paragraphs),
+            resp_memo_slot: &self.resp_memo_slot,
+            resp_memo: RefCell::new(&mut self.resp_memo),
             cache_gen: None,
             boxes: &mut self.boxes,
             box_edges: self
@@ -308,65 +507,9 @@ impl TaffyStoreLayout {
         );
         self.hoisted.compact_if_fragmented();
 
-        // Fused cumulative rounding + absolute origin accumulation (honoring containing-block
-        // hoisting for `position: absolute` and `position: fixed`).
-        self.layout_gen = self.layout_gen.wrapping_add(1).max(1);
-        let cur_gen = self.layout_gen;
-        self.round_stack.clear();
-        self.round_stack.push((root, 0.0, 0.0, false));
-        while let Some((id, px, py, ancestor_hidden)) = self.round_stack.pop() {
-            if !store.is_live(id) || store.is_inline(id) {
-                continue;
-            }
-            let idx = id.index();
-            // `display: contents` generates no box: a zero rect at the parent origin, which its
-            // children (laid out by Taffy as the parent's) inherit unchanged.
-            let b = if id != root && is_display_contents(store, id) {
-                if self.capture_box_edges && idx < self.box_edges.len() {
-                    self.box_edges[idx] = ResolvedBoxEdges::default();
-                }
-                UnroundedBox::default()
-            } else {
-                self.boxes[idx]
-            };
-            let cx = px + b.x;
-            let cy = py + b.y;
-            let rx = cx.round();
-            let ry = cy.round();
-            let rw = (cx + b.w).round() - rx;
-            let rh = (cy + b.h).round() - ry;
-            self.rects[idx] = LayoutRect {
-                x: rx,
-                y: ry,
-                width: rw,
-                height: rh,
-            };
-            self.rect_gen[idx] = cur_gen;
-            self.node_gens[idx] = id.generation();
-
-            let self_hidden = ancestor_hidden || is_node_display_none(store, id);
-
-            if !self_hidden {
-                for &child in self.hoisted.get(idx).iter().rev() {
-                    if store.is_live(child) {
-                        self.round_stack.push((child, cx, cy, false));
-                    }
-                }
-            }
-            if !store.is_inline_context_root(id) {
-                for &child in store.children(id).iter().rev() {
-                    let child_hoisted = self.has_hoisted_overlays
-                        && self
-                            .was_hoisted_overlay
-                            .get(child.index())
-                            .copied()
-                            .unwrap_or(false);
-                    if child_hoisted || (!self_hidden && is_out_of_flow(store, child)) {
-                        continue;
-                    }
-                    self.round_stack.push((child, cx, cy, self_hidden));
-                }
-            }
+        self.commit_round_pass(store, root);
+        if self.responsive_node_count > 0 {
+            self.sync_committed_responsive_paragraphs(store, interaction);
         }
         if self.capture_box_edges {
             self.box_edges_valid_gen = self.layout_gen;
@@ -376,6 +519,51 @@ impl TaffyStoreLayout {
         self.layout_dirty = false;
         self.pass_root = None;
         true
+    }
+
+    /// Recompiles committed responsive paragraphs whose `(MediaEnv, @container env chain)` changed
+    /// since their last compile, so painted runs match the runs layout measured.
+    fn sync_committed_responsive_paragraphs(
+        &mut self,
+        store: &NodeStore,
+        interaction: Option<&InteractionTracker>,
+    ) {
+        if self.has_responsive_typo.is_empty() {
+            return;
+        }
+        let cenvs = &self.resolved_container_env;
+        let lookup = |n: NodeId| committed_container_env(cenvs, n);
+        let env = ResponsiveTextEnv {
+            media: &self.media_env,
+            container_env_of: &lookup,
+        };
+        for si in 0..self.paragraphs.spans().len() {
+            let pid = self.paragraphs.spans()[si].owner_node_id;
+            let pidx = pid.index();
+            if !self.has_responsive_typo.get(pidx).copied().unwrap_or(false) {
+                continue;
+            }
+            let h = paragraph_env_hash(store, pid, self.media_signature, &lookup);
+            if self.para_last_env_hash[pidx] == h {
+                continue;
+            }
+            self.para_last_env_hash[pidx] = h;
+            let parent = store.parent(pid);
+            let parent_text = parent
+                .and_then(|p| self.resolved_text.get(p.index()).copied())
+                .unwrap_or_default();
+            let parent_rtl = parent
+                .and_then(|p| self.resolved_rtl.get(p.index()).copied())
+                .unwrap_or(false);
+            self.paragraphs.recompile_paragraph(
+                store,
+                pid,
+                parent_text,
+                parent_rtl,
+                interaction,
+                Some(env),
+            );
+        }
     }
 
     /// Measures `root` under `constraints` (or unconstrained intrinsic sizing when `ideal` is
@@ -390,19 +578,29 @@ impl TaffyStoreLayout {
     ) -> SurfaceMeasure {
         let committed_inherit = (!self.inherit_dirty
             && !self.has_hoisted_overlays
+            && !self.counts_dirty
+            && !self.responsive_tree_dirty
+            && !self.media_signature_dirty
             && self.committed_store_rev == Some((store.instance_id(), store.frame()))
             && self.resolved_rtl.len() >= store.capacity()
             && self.last_viewport.is_some_and(|(r, _, _)| r == root))
-        .then_some((
-            self.resolved_rtl.as_slice(),
-            &self.paragraphs,
-            &self.box_children,
-        ));
+        .then_some(InheritView {
+            resolved_rtl: &self.resolved_rtl,
+            resolved_text: &self.resolved_text,
+            paragraphs: &self.paragraphs,
+            box_children: &self.box_children,
+            responsive_node_count: self.responsive_node_count,
+            container_node_count: self.container_node_count,
+            media_signature: self.media_signature,
+            subtree_has_responsive: &self.subtree_has_responsive,
+            has_responsive_typo: &self.has_responsive_typo,
+        });
         self.dry.measure_root(
             store,
             root,
             constraints,
             ideal,
+            self.media_env,
             committed_inherit,
             &*self.measurer,
         )

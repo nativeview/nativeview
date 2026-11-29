@@ -25,7 +25,7 @@ impl<L: StoreLayoutEngine> HeadlessSemanticOracle<'_, L> {
         prop: Prop<T, V>,
     ) -> Option<V> {
         let mut patched = None;
-        self.backend.visit_effective_state_patches(store, id, |pv| {
+        self.backend.visit_effective_patches(store, id, |pv| {
             if let Some(v) = pv.get_prop(prop) {
                 patched = Some(v);
             }

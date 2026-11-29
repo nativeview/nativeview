@@ -5,7 +5,7 @@
 
 use nve_abi::{Dimension, EdgeInsets};
 
-use crate::tables::Display;
+use crate::tables::{ContainerType, Display};
 
 /// Strictly typed CSS `position` mode (`#[repr(u8)]`), aliasing canonical [`crate::tables::Position`].
 pub use crate::tables::Position as PositionMode;
@@ -332,6 +332,7 @@ pub struct LayoutExt {
     pub margin_inline: LogicalInlineEdges,
     pub grid: Option<Box<GridLayout>>,
     pub grid_item: GridItemPlacement,
+    pub container_type: ContainerType,
 }
 
 impl LayoutExt {
@@ -347,6 +348,7 @@ impl LayoutExt {
             && self.margin_inline.is_empty()
             && self.grid.as_deref().is_none_or(GridLayout::is_empty)
             && self.grid_item.is_auto()
+            && self.container_type == ContainerType::Normal
     }
 
     #[inline]

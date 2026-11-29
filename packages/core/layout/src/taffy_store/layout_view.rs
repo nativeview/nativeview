@@ -1,7 +1,11 @@
 //! Taffy tree adapter (`LayoutView`) over disjoint borrows of `NodeStore` and `TaffyStoreLayout`.
 
+use std::cell::RefCell;
+
 use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::{Display as NveDisplay, Layout as NveLayout, is_node_display_none};
+use nve_tables::container::ContainerEnv;
+use nve_tables::media::MediaEnv;
+use nve_tables::tables::Responsive;
 
 use taffy::geometry::{Line, Size};
 use taffy::style::{AvailableSpace, BoxSizing};
@@ -9,17 +13,20 @@ use taffy::tree::{Cache, Layout, LayoutInput, LayoutOutput, RequestedAxis, RunMo
 use taffy::util::ResolveOrZero;
 use taffy::{
     CacheTree, CoreStyle, LayoutContainingBlock, LayoutFlexboxContainer, LayoutGridContainer,
-    LayoutPartialTree, TraversePartialTree, TraverseTree, compute_cached_layout,
-    compute_flexbox_layout, compute_grid_layout, compute_hidden_layout, compute_leaf_layout,
-    compute_oof_layout,
+    LayoutPartialTree, TraversePartialTree, TraverseTree, compute_hidden_layout,
 };
 
-use crate::{ParagraphStore, ResolvedBoxEdges, SizeConstraints, SurfaceMeasure, TextMeasurer};
+use crate::{
+    ParagraphStore, ResolvedBoxEdges, ResolvedTextStyle, SizeConstraints, SurfaceMeasure,
+    TextMeasurer,
+};
 
+use super::UnroundedBox;
 use super::contents::BoxChildren;
 use super::node_lists::NodeLists;
+use super::responsive::{ContainerStack, RespMemo, RespMemoSlot};
+use super::responsive_text::ResponsiveTextEnv;
 use super::style_view::StyleView;
-use super::UnroundedBox;
 
 pub(super) struct LayoutView<'s> {
     pub(super) store: &'s NodeStore,
@@ -27,9 +34,28 @@ pub(super) struct LayoutView<'s> {
     pub(super) root_fills_viewport: bool,
     pub(super) dry_run: bool,
     pub(super) viewport: (f32, f32),
+    pub(super) media_env: MediaEnv,
+    /// [`super::responsive::media_signature`] of `media_env` (`0` without responsive nodes).
+    pub(super) media_signature: u64,
+    pub(super) responsive_node_count: u32,
+    pub(super) container_node_count: u32,
     pub(super) resolved_rtl: &'s [bool],
+    pub(super) resolved_text: &'s [ResolvedTextStyle],
+    pub(super) subtree_has_responsive: &'s [bool],
+    pub(super) has_responsive_typo: &'s [bool],
     pub(super) paragraphs: &'s ParagraphStore,
     pub(super) caches: &'s mut [Cache],
+    pub(super) cached_env_hash: &'s mut [u64],
+    pub(super) container_env_by_node: &'s mut [(u8, ContainerEnv)],
+    pub(super) container_padding_border: &'s mut [(f32, f32)],
+    pub(super) container_stack: ContainerStack,
+    pub(super) in_oof_layout: bool,
+    pub(super) measure_paragraphs: RefCell<&'s mut ParagraphStore>,
+    /// Dense memo slot per node (`u32::MAX` = none) into `resp_memo`.
+    pub(super) resp_memo_slot: &'s [RespMemoSlot],
+    /// Per responsive node: `(env key, resolved overlay)` of this pass (Taffy reads a node's
+    /// style many times per pass; resolving the overlay once per env keeps that O(1)).
+    pub(super) resp_memo: RefCell<&'s mut [RespMemo]>,
     pub(super) cache_gen: Option<(&'s mut [u64], u64)>,
     pub(super) boxes: &'s mut [UnroundedBox],
     pub(super) box_edges: Option<&'s mut [ResolvedBoxEdges]>,
@@ -39,7 +65,7 @@ pub(super) struct LayoutView<'s> {
 }
 
 #[inline(always)]
-fn ix(n: taffy::NodeId) -> usize {
+pub(super) fn ix(n: taffy::NodeId) -> usize {
     u64::from(n) as usize
 }
 
@@ -50,20 +76,27 @@ fn tid_from_nve(id: NodeId) -> taffy::NodeId {
 
 impl<'s> LayoutView<'s> {
     #[inline(always)]
-    fn id_of(&self, n: taffy::NodeId) -> NodeId {
+    pub(super) fn id_of(&self, n: taffy::NodeId) -> NodeId {
         self.store.id_at(ix(n)).unwrap_or(NodeId::NULL)
     }
 
     #[inline(always)]
-    fn style(&self, n: taffy::NodeId) -> StyleView<'s> {
+    pub(super) fn style(&self, n: taffy::NodeId) -> StyleView<'s> {
         let i = ix(n);
+        let id = self.id_of(n);
+        let responsive = if self.responsive_node_count > 0 && self.store.has::<Responsive>(id) {
+            self.resolved_responsive(id)
+        } else {
+            None
+        };
         StyleView {
             store: self.store,
-            id: self.id_of(n),
+            id,
             is_root: i as u32 == self.root_index,
             root_fills_viewport: self.root_fills_viewport,
             viewport: self.viewport,
             rtl: self.resolved_rtl[i],
+            responsive,
         }
     }
 
@@ -113,13 +146,24 @@ impl<'s> LayoutView<'s> {
             let (kw, aw, pw) = axis(min_w, max_w);
             let (kh, ah, ph) = axis(min_h, max_h);
             (
-                Size { width: kw, height: kh },
-                Size { width: aw, height: ah },
-                Size { width: pw, height: ph },
+                Size {
+                    width: kw,
+                    height: kh,
+                },
+                Size {
+                    width: aw,
+                    height: ah,
+                },
+                Size {
+                    width: pw,
+                    height: ph,
+                },
             )
         };
 
-        let make_input = |kd: Size<Option<f32>>, avail: Size<AvailableSpace>, ps: Size<Option<f32>>| LayoutInput {
+        let make_input = |kd: Size<Option<f32>>,
+                          avail: Size<AvailableSpace>,
+                          ps: Size<Option<f32>>| LayoutInput {
             run_mode: RunMode::PerformLayout,
             sizing_mode: SizingMode::InherentSize,
             axis: RequestedAxis::Both,
@@ -135,7 +179,11 @@ impl<'s> LayoutView<'s> {
         let finite_non_neg = |v: f32| if v.is_finite() && v >= 0.0 { v } else { 0.0 };
         let clamp = |v: f32, min_v: f32, max_v: Option<f32>| {
             let f = finite_non_neg(v);
-            if ideal { f } else { max_v.map_or(f, |m| f.min(m)).max(min_v) }
+            if ideal {
+                f
+            } else {
+                max_v.map_or(f, |m| f.min(m)).max(min_v)
+            }
         };
 
         let mut out = self.compute_child_layout(
@@ -145,25 +193,53 @@ impl<'s> LayoutView<'s> {
         if !ideal {
             let raw_w = finite_non_neg(out.size.width);
             let clamped_w = clamp(raw_w, min_w, max_w);
-            let need_w = known_dimensions.width.is_none() && (clamped_w - raw_w).abs() > f32::EPSILON;
+            let need_w =
+                known_dimensions.width.is_none() && (clamped_w - raw_w).abs() > f32::EPSILON;
             let (cur_kw, cur_aw, cur_pw) = if need_w {
                 self.bump_dry_cache_gen();
-                let kd = Size { width: Some(clamped_w), height: known_dimensions.height };
-                let avail = Size { width: AvailableSpace::Definite(clamped_w), height: available_space.height };
-                let ps = Size { width: Some(clamped_w), height: parent_size.height };
+                let kd = Size {
+                    width: Some(clamped_w),
+                    height: known_dimensions.height,
+                };
+                let avail = Size {
+                    width: AvailableSpace::Definite(clamped_w),
+                    height: available_space.height,
+                };
+                let ps = Size {
+                    width: Some(clamped_w),
+                    height: parent_size.height,
+                };
                 out = self.compute_child_layout(tid_from_nve(root), make_input(kd, avail, ps));
-                (Some(clamped_w), AvailableSpace::Definite(clamped_w), Some(clamped_w))
+                (
+                    Some(clamped_w),
+                    AvailableSpace::Definite(clamped_w),
+                    Some(clamped_w),
+                )
             } else {
-                (known_dimensions.width, available_space.width, parent_size.width)
+                (
+                    known_dimensions.width,
+                    available_space.width,
+                    parent_size.width,
+                )
             };
             let raw_h = finite_non_neg(out.size.height);
             let clamped_h = clamp(raw_h, min_h, max_h);
-            let need_h = known_dimensions.height.is_none() && (clamped_h - raw_h).abs() > f32::EPSILON;
+            let need_h =
+                known_dimensions.height.is_none() && (clamped_h - raw_h).abs() > f32::EPSILON;
             if need_h {
                 self.bump_dry_cache_gen();
-                let kd = Size { width: cur_kw, height: Some(clamped_h) };
-                let avail = Size { width: cur_aw, height: AvailableSpace::Definite(clamped_h) };
-                let ps = Size { width: cur_pw, height: Some(clamped_h) };
+                let kd = Size {
+                    width: cur_kw,
+                    height: Some(clamped_h),
+                };
+                let avail = Size {
+                    width: cur_aw,
+                    height: AvailableSpace::Definite(clamped_h),
+                };
+                let ps = Size {
+                    width: cur_pw,
+                    height: Some(clamped_h),
+                };
                 out = self.compute_child_layout(tid_from_nve(root), make_input(kd, avail, ps));
             }
         }
@@ -171,17 +247,25 @@ impl<'s> LayoutView<'s> {
         SurfaceMeasure {
             width: clamp(out.size.width, min_w, max_w),
             height: clamp(out.size.height, min_h, max_h),
-            first_baseline: out.baselines.first.filter(|v| v.is_finite()).unwrap_or(f32::NAN),
-            last_baseline: out.baselines.last.filter(|v| v.is_finite()).unwrap_or(f32::NAN),
+            first_baseline: out
+                .baselines
+                .first
+                .filter(|v| v.is_finite())
+                .unwrap_or(f32::NAN),
+            last_baseline: out
+                .baselines
+                .last
+                .filter(|v| v.is_finite())
+                .unwrap_or(f32::NAN),
         }
     }
 
     #[inline(always)]
-    fn box_children(&self, parent: taffy::NodeId) -> &[NodeId] {
+    pub(super) fn box_children(&self, parent: taffy::NodeId) -> &[NodeId] {
         self.box_children.get(self.store, self.id_of(parent))
     }
 
-    fn measure(
+    pub(super) fn measure(
         &self,
         n: taffy::NodeId,
         known: Size<Option<f32>>,
@@ -214,7 +298,35 @@ impl<'s> LayoutView<'s> {
                 AvailableSpace::MinContent => Some(0.0),
                 AvailableSpace::MaxContent => None,
             });
-        let (mw, mh) = self.measurer.measure_paragraph(&para_view, max_width);
+        let idx = ix(n);
+        let (mw, mh) = if self.responsive_node_count > 0
+            && self.has_responsive_typo.get(idx).copied().unwrap_or(false)
+        {
+            // Compile the paragraph under the live env into scratch: the committed runs carry
+            // the env of the last committed pass, which this (possibly speculative) pass may not.
+            let mut scratch = self.measure_paragraphs.borrow_mut();
+            let parent = self.store.parent(id);
+            let lookup = |nid: NodeId| self.env_seen_by(nid);
+            scratch.recompile_paragraph(
+                self.store,
+                id,
+                parent
+                    .and_then(|p| self.resolved_text.get(p.index()).copied())
+                    .unwrap_or_default(),
+                parent.is_some_and(|p| self.resolved_rtl.get(p.index()).copied().unwrap_or(false)),
+                None,
+                Some(ResponsiveTextEnv {
+                    media: &self.media_env,
+                    container_env_of: &lookup,
+                }),
+            );
+            match scratch.paragraph_view(self.store, id) {
+                Some(view) => self.measurer.measure_paragraph(&view, max_width),
+                None => self.measurer.measure_paragraph(&para_view, max_width),
+            }
+        } else {
+            self.measurer.measure_paragraph(&para_view, max_width)
+        };
         let safe_w = if mw.is_finite() && mw >= 0.0 { mw } else { 0.0 };
         let safe_h = if mh.is_finite() && mh >= 0.0 { mh } else { 0.0 };
         let floor = ratio.unwrap_or(Size::ZERO);
@@ -317,6 +429,14 @@ impl CacheTree for LayoutView<'_> {
         {
             return None;
         }
+        if self.responsive_node_count > 0
+            && self.subtree_has_responsive.get(i).copied().unwrap_or(false)
+        {
+            let h = self.responsive_cache_key(self.id_of(n));
+            if self.cached_env_hash.get(i).copied().unwrap_or(0) != h {
+                return None;
+            }
+        }
         self.caches[i].get(input)
     }
 
@@ -329,6 +449,17 @@ impl CacheTree for LayoutView<'_> {
             self.caches[i].clear();
             gens[i] = *cur;
         }
+        if self.responsive_node_count > 0
+            && self.subtree_has_responsive.get(i).copied().unwrap_or(false)
+        {
+            let h = self.responsive_cache_key(self.id_of(n));
+            if let Some(slot) = self.cached_env_hash.get_mut(i)
+                && *slot != h
+            {
+                self.caches[i].clear();
+                *slot = h;
+            }
+        }
         self.caches[i].store(input, output);
     }
 
@@ -339,6 +470,9 @@ impl CacheTree for LayoutView<'_> {
             gens[i] = 0;
         } else {
             self.caches[i].clear();
+        }
+        if let Some(slot) = self.cached_env_hash.get_mut(i) {
+            *slot = 0;
         }
     }
 }
@@ -399,37 +533,17 @@ impl LayoutPartialTree for LayoutView<'_> {
             self.clear_hoisted_children(n);
             return compute_hidden_layout(self, n);
         }
-        compute_cached_layout(self, n, inputs, |tree, n, inputs| {
-            let id = tree.id_of(n);
-            let display = if is_node_display_none(tree.store, id) {
-                NveDisplay::None
-            } else {
-                tree.store.row::<NveLayout>(id).display()
-            };
-            let has_children = !tree.box_children(n).is_empty();
-            let mut out = match (display, has_children) {
-                (NveDisplay::None, _) => {
-                    tree.clear_hoisted_children(n);
-                    compute_hidden_layout(tree, n)
-                }
-                (NveDisplay::Grid, true) => compute_grid_layout(tree, n, inputs),
-                (_, true) => compute_flexbox_layout(tree, n, inputs),
-                (_, false) => {
-                    tree.clear_hoisted_children(n);
-                    let ro: &Self = tree;
-                    compute_leaf_layout(
-                        inputs,
-                        &ro.style(n),
-                        |_, _| 0.0,
-                        |k, a| ro.measure(n, k, a, inputs.parent_size.width),
-                    )
-                }
-            };
-            if inputs.run_mode == RunMode::PerformLayout && !tree.dry_run {
-                compute_oof_layout(tree, n, &mut out);
-            }
-            out
-        })
+        if self.in_oof_layout && self.container_node_count > 0 {
+            let id = self.id_of(n);
+            let (anc_id, anc_env) = self.find_dom_ancestor_container(id);
+            self.container_stack.push(anc_id, anc_env);
+            self.in_oof_layout = false;
+            let out = self.compute_child_layout_inner(n, inputs);
+            self.in_oof_layout = true;
+            self.container_stack.pop();
+            return out;
+        }
+        self.compute_child_layout_inner(n, inputs)
     }
 }
 

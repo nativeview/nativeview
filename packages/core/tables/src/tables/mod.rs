@@ -28,9 +28,9 @@ pub use interaction::{
     StreamBoundaryMut, StreamBoundaryRef, StreamSlotRole,
 };
 pub use layout::{
-    AlignContent, AlignItems, AlignSelf, BoxSizing, Direction, Display, FlexDirection, FlexWrap,
-    GridItem, GridItemMut, GridItemRef, GridLayout, GridLayoutMut, GridLayoutRef, GridLine,
-    JustifyContent, Layout, LayoutMut, LayoutRef, Position,
+    AlignContent, AlignItems, AlignSelf, BoxSizing, ContainerType, Direction, Display,
+    FlexDirection, FlexWrap, GridItem, GridItemMut, GridItemRef, GridLayout, GridLayoutMut,
+    GridLayoutRef, GridLine, JustifyContent, Layout, LayoutMut, LayoutRef, Position,
 };
 pub use media::{
     Image, ImageFit, ImageMut, ImageRef, InputKind, Link, LinkMut, LinkRef, LinkRel, LinkTarget,
@@ -42,10 +42,11 @@ pub use overlay::{
 };
 pub use resources::{
     AriaRelations, AriaRelationsView, BackgroundFillRes, BackgroundFillView, BoxShadows,
-    BoxShadowsIter, BoxShadowsView, GradientStopsIter, GradientStopsView, GridTracks,
-    GridTracksIter, GridTracksView, ImageSrc, ImageSrcView, ResponsiveRules, ResponsiveRulesIter,
-    ResponsiveRulesView, ShortcutBindings, ShortcutBindingsIter, ShortcutBindingsView, StateRules,
-    StateRulesIter, StateRulesView, MAX_SHORTCUT_BINDINGS,
+    BoxShadowsIter, BoxShadowsView, ContainerRules, ContainerRulesIter, ContainerRulesView,
+    GradientStopsIter, GradientStopsView, GridTracks, GridTracksIter, GridTracksView, ImageSrc,
+    ImageSrcView, ResponsiveRules, ResponsiveRulesIter, ResponsiveRulesView, ShortcutBindings,
+    ShortcutBindingsIter, ShortcutBindingsView, StateRules, StateRulesIter, StateRulesView,
+    MAX_SHORTCUT_BINDINGS,
 };
 pub use shortcuts::{Shortcuts, ShortcutsMut, ShortcutsRef};
 pub use visual::{

@@ -140,6 +140,13 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         changed
     }
 
+    /// Sets the `@media` environment (color scheme, reduced motion, pointer; the viewport size
+    /// comes from [`Self::set_viewport`]). Returns `true` when it changed (the next pass
+    /// re-resolves `@media` / `@container` rules).
+    pub fn set_media_env(&mut self, env: nve_tables::media::MediaEnv) -> bool {
+        self.layout.set_media_env(env)
+    }
+
     #[inline]
     pub fn text_measurer(&self) -> &Arc<dyn TextMeasurer> {
         &self.text_measurer

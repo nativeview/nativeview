@@ -7,6 +7,7 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod client_hints;
+pub mod container;
 pub mod input_hints;
 pub mod interaction;
 pub mod keyboard;
@@ -32,6 +33,11 @@ pub use client_hints::{
 pub use style_layers::{
     dim_to_length, effective_text_color, STYLE_LAYER_ALL, STYLE_LAYER_LAYOUT,
     STYLE_LAYER_TYPOGRAPHY, STYLE_LAYER_VISUAL,
+};
+pub use container::{
+    CONTAINER_FLAG_HAS_MAX_HEIGHT, CONTAINER_FLAG_HAS_MAX_WIDTH, CONTAINER_FLAG_HAS_MIN_HEIGHT,
+    CONTAINER_FLAG_HAS_MIN_WIDTH, ContainerEnv, ContainerQuery, ContainerRule, ContainerRules,
+    ContainerRulesIter, ContainerRulesView,
 };
 pub use input_hints::{AutofillHint, InputMode};
 pub use interaction::{
@@ -71,9 +77,9 @@ pub use snapshots::{
 };
 pub use style_ext::StylePatchExt;
 pub use tables::{
-    Alignment, Display, FlexWrap, Isolation, OPACITY_OPAQUE_THRESHOLD, Overflow, OverflowAnchor,
-    Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, OverscrollBehavior, PointerCaptureMode,
-    PointerEvents, Side, TextAlign, UserSelect, is_translucent_opacity,
+    Alignment, ContainerType, Display, FlexWrap, Isolation, OPACITY_OPAQUE_THRESHOLD, Overflow,
+    OverflowAnchor, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, OverscrollBehavior,
+    PointerCaptureMode, PointerEvents, Side, TextAlign, UserSelect, is_translucent_opacity,
 };
 pub use transform::{affine_concat, affine_inverse_map_point, affine_map_point, Transform2D};
 

@@ -7,6 +7,7 @@ use nve_abi::{ColorRgba, FlexAlign, FlexDirection, FlexJustify};
 use nve_store::{Length, RowPatch};
 use nve_tables::interaction::{CursorKind, InteractionState};
 use nve_tables::layout_ext::GridTrack;
+use nve_tables::container::ContainerQuery;
 use nve_tables::media::MediaQuery;
 use nve_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
 use nve_tables::tables::{
@@ -130,6 +131,13 @@ impl StylePatchExt for PendingStylePatch {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PendingResponsiveRule {
     pub query: MediaQuery,
+    pub patch: PendingStylePatch,
+}
+
+/// Staged `(ContainerQuery, PendingStylePatch)` `@container` rule attached to [`TypedStyle`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingContainerRule {
+    pub query: ContainerQuery,
     pub patch: PendingStylePatch,
 }
 
@@ -385,6 +393,28 @@ impl TypedStyle {
         build: impl FnOnce(PendingStylePatch) -> PendingStylePatch,
     ) -> Self {
         self.at(query, build(PendingStylePatch::new()))
+    }
+
+    // --- `@container` style rules ---
+
+    /// Applies `patch` while the nearest ancestor query container (see
+    /// [`TypedStyle::container_type`]) matches `query`. Never matches without one.
+    #[inline]
+    pub fn at_container(mut self, query: ContainerQuery, patch: impl Into<PendingStylePatch>) -> Self {
+        self.container_rules.push(PendingContainerRule {
+            query,
+            patch: patch.into(),
+        });
+        self
+    }
+
+    #[inline]
+    pub fn at_container_with(
+        self,
+        query: ContainerQuery,
+        build: impl FnOnce(PendingStylePatch) -> PendingStylePatch,
+    ) -> Self {
+        self.at_container(query, build(PendingStylePatch::new()))
     }
 
     #[inline]

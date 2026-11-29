@@ -1,10 +1,11 @@
-//! Zero-serialization `@media` CSS compilation for [`MediaQuery`] visibility (`show_on`) and
+//! Zero-serialization `@media` / `@container` CSS compilation for [`MediaQuery`] visibility (`show_on`) and
 //! table-generic [`RowPatch`] / [`RowPatchView`] responsive style overrides.
 
 use std::fmt::Write as _;
 
 use nve_abi::ColorScheme;
 use nve_tables::media::{MediaPointer, MediaQuery};
+use nve_tables::container::{ContainerQuery, ContainerRulesView};
 use nve_tables::tables::ResponsiveRulesView;
 use nve_store::NodeStore;
 
@@ -114,18 +115,69 @@ pub fn write_negated_media_css_conditions(query: &MediaQuery, out: &mut Vec<Stri
     }
 }
 
-/// One compiled, content-addressed CSS `@media` rule (`@media <condition>{.<class_name>{<decls>}}`).
+/// The conditional at-rule a compiled rule lives in, and its cascade layer: `@container` rules
+/// sit in `nve-cq`, declared after `nve-m`, so they beat `@media` exactly like the native
+/// `base -> @media -> @container -> state` cascade (layer order, not sheet or source order).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ConditionalTier {
+    Media,
+    Container,
+}
+
+impl ConditionalTier {
+    #[inline]
+    pub const fn at_rule(self) -> &'static str {
+        match self {
+            Self::Media => "@media ",
+            Self::Container => "@container ",
+        }
+    }
+
+    #[inline]
+    pub const fn layer(self) -> &'static str {
+        match self {
+            Self::Media => "nve-m",
+            Self::Container => "nve-cq",
+        }
+    }
+
+    #[inline]
+    const fn class_prefix(self) -> &'static str {
+        match self {
+            Self::Media => "nve-m-",
+            Self::Container => "nve-cq-",
+        }
+    }
+}
+
+/// One compiled, content-addressed conditional rule
+/// (`@media|@container <condition>{.<class_name>{<decls>}}`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CompiledMediaRule {
+pub struct CompiledConditionalRule {
+    pub tier: ConditionalTier,
     pub class_name: String,
     pub condition: String,
     pub decls: String,
 }
 
-impl CompiledMediaRule {
-    /// Appends `@media {condition}{.{class_name}{decls}}` into `out`.
+impl CompiledConditionalRule {
+    /// A rule whose class is content-addressed from `(tier, condition, decls)`.
+    pub fn new(tier: ConditionalTier, condition: String, decls: String) -> Self {
+        let class_name = format_content_class(
+            tier.class_prefix(),
+            &[condition.as_bytes(), &[0], decls.as_bytes()],
+        );
+        Self {
+            tier,
+            class_name,
+            condition,
+            decls,
+        }
+    }
+
+    /// Appends `@media|@container {condition}{.{class_name}{decls}}` into `out`.
     pub fn write_css_rule_into(&self, out: &mut String) {
-        out.push_str("@media ");
+        out.push_str(self.tier.at_rule());
         out.push_str(&self.condition);
         out.push_str("{.");
         out.push_str(&self.class_name);
@@ -134,43 +186,83 @@ impl CompiledMediaRule {
         out.push_str("}}");
     }
 
-    /// Formats the complete CSS `@media` rule string.
+    /// Formats the complete conditional rule string.
     pub fn to_css_rule(&self) -> String {
         let mut out = String::with_capacity(
-            self.condition.len() + self.class_name.len() + self.decls.len() + 12,
+            self.condition.len() + self.class_name.len() + self.decls.len() + 16,
         );
         self.write_css_rule_into(&mut out);
         out
     }
 }
 
-/// Formats a deterministic content-addressed class token `nve-m-<8hex>` for `(condition, decls)`.
-pub fn format_media_class(condition: &str, decls: &str) -> String {
-    format_content_class("nve-m-", &[condition.as_bytes(), &[0], decls.as_bytes()])
-}
-
-fn push_unique_media(out: &mut Vec<CompiledMediaRule>, rule: CompiledMediaRule) {
+fn push_unique_media(out: &mut Vec<CompiledConditionalRule>, rule: CompiledConditionalRule) {
     if !out.iter().any(|existing| existing.class_name == rule.class_name) {
         out.push(rule);
     }
 }
 
-fn push_show_on_rules(show_on: Option<MediaQuery>, out: &mut Vec<CompiledMediaRule>) {
+fn push_show_on_rules(show_on: Option<MediaQuery>, out: &mut Vec<CompiledConditionalRule>) {
     if let Some(query) = show_on {
         let mut negated = Vec::new();
         write_negated_media_css_conditions(&query, &mut negated);
         const HIDE_DECL: &str = "display:none!important;";
         for condition in negated {
-            let class_name = format_media_class(&condition, HIDE_DECL);
             push_unique_media(
                 out,
-                CompiledMediaRule {
-                    class_name,
-                    condition,
-                    decls: HIDE_DECL.to_owned(),
-                },
+                CompiledConditionalRule::new(ConditionalTier::Media, condition, HIDE_DECL.to_owned()),
             );
         }
+    }
+}
+
+/// Writes a deterministic CSS `@container` size condition for `query` (half-open
+/// `max-*: {max}.98px` like [`write_media_css_condition`] and the native `ContainerQuery::matches`).
+pub fn write_container_css_condition(query: &ContainerQuery, out: &mut String) -> bool {
+    if !query.is_valid() {
+        return false;
+    }
+    let mut first = true;
+    for (feature, bound, px) in [
+        ("width", "min", query.min_width_opt()),
+        ("width", "max", query.max_width_opt()),
+        ("height", "min", query.min_height_opt()),
+        ("height", "max", query.max_height_opt()),
+    ] {
+        let Some(px) = px else { continue };
+        if !first {
+            out.push_str(" and ");
+        }
+        first = false;
+        let frac = if bound == "max" { ".98" } else { "" };
+        let _ = write!(out, "({bound}-{feature}:{px}{frac}px)");
+    }
+    !first
+}
+
+/// Compiles a zero-copy [`ContainerRulesView`] into content-addressed `@container` rules.
+pub fn compile_node_container_rules_view(
+    rules: ContainerRulesView<'_>,
+    store: Option<&NodeStore>,
+    out: &mut Vec<CompiledConditionalRule>,
+) {
+    for (query, patch) in rules.iter() {
+        if patch.is_empty() {
+            continue;
+        }
+        let mut condition = String::new();
+        if !write_container_css_condition(&query, &mut condition) {
+            continue;
+        }
+        let mut decls = String::new();
+        write_row_patch_view_decls(patch, store, &mut decls);
+        if decls.is_empty() {
+            continue;
+        }
+        push_unique_media(
+            out,
+            CompiledConditionalRule::new(ConditionalTier::Container, condition, decls),
+        );
     }
 }
 
@@ -179,7 +271,7 @@ pub fn compile_node_media_rules_view(
     show_on: Option<MediaQuery>,
     rules: ResponsiveRulesView<'_>,
     store: Option<&NodeStore>,
-    out: &mut Vec<CompiledMediaRule>,
+    out: &mut Vec<CompiledConditionalRule>,
 ) {
     push_show_on_rules(show_on, out);
     for (query, patch) in rules.iter() {
@@ -195,14 +287,9 @@ pub fn compile_node_media_rules_view(
         if decls.is_empty() {
             continue;
         }
-        let class_name = format_media_class(&condition, &decls);
         push_unique_media(
             out,
-            CompiledMediaRule {
-                class_name,
-                condition,
-                decls,
-            },
+            CompiledConditionalRule::new(ConditionalTier::Media, condition, decls),
         );
     }
 }

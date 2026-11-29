@@ -182,8 +182,8 @@ fn inline_flags_and_paragraph_runs_are_deterministic_across_nve2_wire() {
             dec.apply(&mut tx, &wire).expect("decode NVE2");
             tx.commit_into(&mut dst_ch);
         }
-        src_ps.sync_changes(&src, &src_ch, &[], &[], None, false);
-        dst_ps.sync_changes(&dst, &dst_ch, &[], &[], None, false);
+        src_ps.sync_changes(&src, &src_ch, nve_layout::InheritedText::default(), None, false);
+        dst_ps.sync_changes(&dst, &dst_ch, nve_layout::InheritedText::default(), None, false);
         assert_eq!(src.capacity(), dst.capacity());
         for idx in 0..src.capacity() {
             assert_eq!(
@@ -288,7 +288,7 @@ fn bidi_paragraph_hit_test_never_clamps_trailing_whitespace() {
     };
 
     let mut ps = ParagraphStore::new();
-    ps.sync_changes(&store, &changes, &[], &[], None, false);
+    ps.sync_changes(&store, &changes, nve_layout::InheritedText::default(), None, false);
     let view = ps.paragraph_view(&store, para).expect("view");
     let engine = CosmicTextEngine::shared();
 

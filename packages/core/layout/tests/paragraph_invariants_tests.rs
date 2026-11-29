@@ -6,7 +6,7 @@
 //!   char boundaries with live `node_id`s and valid `font_family` ranges.
 
 use nve_engine::Viewport;
-use nve_layout::{paragraph_runs, paragraph_text_str, ParagraphStore, TaffyStoreLayout};
+use nve_layout::{paragraph_runs, paragraph_text_str, InheritedText, ParagraphStore, TaffyStoreLayout};
 use nve_store::wire::{WireDecoder, WireEncoder};
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use nve_tables::tables::{Display, Layout, Link, TextContent, Typography, Visibility, Visual};
@@ -146,8 +146,8 @@ fn inline_wire_determinism_across_box_and_inline_reparenting() {
             dec.apply(&mut tx, &wire_buf).expect("NVE2 decode");
             tx.commit_into(dst_changes);
         }
-        src_paras.sync_changes(src_store, src_changes, &[], &[], None, false);
-        dst_paras.sync_changes(dst_store, dst_changes, &[], &[], None, false);
+        src_paras.sync_changes(src_store, src_changes, InheritedText::default(), None, false);
+        dst_paras.sync_changes(dst_store, dst_changes, InheritedText::default(), None, false);
 
         assert_eq!(src_store.capacity(), dst_store.capacity());
         for idx in 0..src_store.capacity() {
@@ -249,7 +249,7 @@ fn reparenting_container_with_multiple_paragraphs_into_outer_paragraph_unlinks_a
         tx.commit_into(&mut changes);
         (outer, h, cont, c1, c2)
     };
-    paras.sync_changes(&store, &changes, &[], &[], None, false);
+    paras.sync_changes(&store, &changes, InheritedText::default(), None, false);
     assert!(paras.paragraph_of(p1).is_some());
     assert!(paras.paragraph_of(p2).is_some());
     assert_eq!(paras.spans().len(), 3);
@@ -262,7 +262,7 @@ fn reparenting_container_with_multiple_paragraphs_into_outer_paragraph_unlinks_a
         tx.set_children(outer_para, &[container]);
         tx.commit_into(&mut changes);
     }
-    paras.sync_changes(&store, &changes, &[], &[], None, false);
+    paras.sync_changes(&store, &changes, InheritedText::default(), None, false);
     assert!(store.is_inline(container));
     assert!(store.is_inline(p1));
     assert!(store.is_inline(p2));
@@ -293,7 +293,7 @@ fn compile_paragraph_refreshes_relocated_str_arena_offsets_when_hashes_match() {
         tx.commit_into(&mut changes);
         (p, d)
     };
-    paras.sync_changes(&store, &changes, &[], &[], None, false);
+    paras.sync_changes(&store, &changes, InheritedText::default(), None, false);
     assert_eq!(paras.paragraph_text_str(&store, para), Some("a"));
 
     // Within one commit, grow then revert `para`'s text & font_family while letting `decoy`
@@ -308,7 +308,7 @@ fn compile_paragraph_refreshes_relocated_str_arena_offsets_when_hashes_match() {
         tx.edit::<Typography>(para).font_family("Mono");
         tx.commit_into(&mut changes);
     }
-    paras.sync_changes(&store, &changes, &[], &[], None, false);
+    paras.sync_changes(&store, &changes, InheritedText::default(), None, false);
 
     let view = paras.paragraph_view(&store, para).expect("paragraph view");
     assert_eq!(paragraph_text_str(&view), "a");
@@ -398,7 +398,7 @@ fn detaching_parent_text_content_promotes_child_paragraph_and_transitions_deep_g
         tx.commit_into(&mut changes);
         (p, c, g, p2, w, g2)
     };
-    paras.sync_changes(&store, &changes, &[], &[], None, false);
+    paras.sync_changes(&store, &changes, InheritedText::default(), None, false);
     assert!(paras.paragraph_of(p).is_some());
     assert!(paras.paragraph_of(c).is_none());
     assert!(paras.paragraph_of(p2).is_some());
@@ -414,7 +414,7 @@ fn detaching_parent_text_content_promotes_child_paragraph_and_transitions_deep_g
         tx.detach::<TextContent>(p2);
         tx.commit_into(&mut changes);
     }
-    paras.sync_changes(&store, &changes, &[], &[], None, false);
+    paras.sync_changes(&store, &changes, InheritedText::default(), None, false);
 
     assert!(!store.is_inline_context_root(p));
     assert!(!store.is_inline(c));

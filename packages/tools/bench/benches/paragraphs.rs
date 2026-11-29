@@ -78,7 +78,7 @@ fn bench_paragraph_compile_1run_vs_10run(c: &mut Criterion) {
             b.iter_batched(
                 ParagraphStore::new,
                 |mut ps| {
-                    ps.sync_changes(&store, &init_changes, &[], &[], None, false);
+                    ps.sync_changes(&store, &init_changes, nve_layout::InheritedText::default(), None, false);
                     black_box((ps.spans().len(), ps.runs_slab().len(), ps.text_slab().len()))
                 },
                 BatchSize::SmallInput,
@@ -87,7 +87,7 @@ fn bench_paragraph_compile_1run_vs_10run(c: &mut Criterion) {
 
         let (mut store_inc, init_inc, _, target_leaf) = build_paragraphs_store(1_000, runs);
         let mut ps = ParagraphStore::new();
-        ps.sync_changes(&store_inc, &init_inc, &[], &[], None, false);
+        ps.sync_changes(&store_inc, &init_inc, nve_layout::InheritedText::default(), None, false);
         let mut delta = ChangeSet::default();
         let mut tick = 0u32;
         let mut s = String::with_capacity(32);
@@ -102,7 +102,7 @@ fn bench_paragraph_compile_1run_vs_10run(c: &mut Criterion) {
                     tx.edit::<TextContent>(target_leaf).text(&s);
                     tx.commit_into(&mut delta);
                 }
-                ps.sync_changes(&store_inc, &delta, &[], &[], None, false);
+                ps.sync_changes(&store_inc, &delta, nve_layout::InheritedText::default(), None, false);
                 black_box(ps.dirty_layout_paragraphs().len())
             });
         });
@@ -219,7 +219,7 @@ fn bench_paragraph_bidi_hit_test(c: &mut Criterion) {
             p
         };
         let mut ps = ParagraphStore::new();
-        ps.sync_changes(&store, &changes, &[], &[], None, false);
+        ps.sync_changes(&store, &changes, nve_layout::InheritedText::default(), None, false);
         (store, ps, para, box_w)
     };
 

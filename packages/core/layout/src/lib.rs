@@ -28,7 +28,7 @@ pub use measure::{
     HeuristicTextMeasurer, ResolvedFamily, ResolvedTextStyle, TextMeasurer, TextStyle,
     resolve_inherited_text,
 };
-pub use paragraph::ParagraphStore;
+pub use paragraph::{InheritedText, ParagraphStore};
 pub use paragraph_measure::{
     default_measure_paragraph, heuristic_hit_test_paragraph, heuristic_measure_paragraph,
     paragraph_runs, paragraph_text_str, paragraph_wraps, run_font_family, run_line_height_points,
@@ -49,6 +49,7 @@ pub use scene::{
     scroll_axes_allow, visual_snapshot_of,
 };
 pub use taffy_store::TaffyStoreLayout;
+pub use taffy_store::responsive_text::ResponsiveTextEnv;
 
 /// Maximum tree depth any layout, hit-test, or publication walk descends before truncating.
 pub const MAX_TREE_DEPTH: usize = 512;

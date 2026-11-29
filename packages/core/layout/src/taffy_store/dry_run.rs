@@ -4,11 +4,13 @@
 //! completely disjoint from committed layout state so `measure_root` never mutates committed
 //! caches, boxes, rects, hoisted lists, `inherit_dirty`, or `layout_dirty`.
 
+use std::cell::RefCell;
+
 use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::{
-    Direction as NveDirection, Layout as NveLayout, Overlay, is_display_contents,
-};
+use nve_tables::container::ContainerEnv;
+use nve_tables::media::MediaEnv;
 use nve_store::NveTable;
+use nve_tables::tables::{Direction as NveDirection, Layout as NveLayout, Overlay, Responsive};
 use taffy::tree::Cache;
 
 use crate::{
@@ -16,10 +18,27 @@ use crate::{
     resolve_inherited_text,
 };
 
-use super::contents::BoxChildren;
+use super::contents::{BoxChildren, is_effective_display_contents_media};
 use super::layout_view::LayoutView;
+use super::responsive::{ContainerStack, media_signature, node_may_be_container};
+use super::responsive_text::{node_has_own_responsive_typo, paragraph_has_inline_responsive_typo};
 
 const DRY_ROOT_CACHE_SLOTS: usize = 16;
+
+/// Borrowed resolved-inheritance state a dry run lays out against: the committed engine's when
+/// it is current, else the dry run's own.
+#[derive(Clone, Copy)]
+pub(super) struct InheritView<'a> {
+    pub(super) resolved_rtl: &'a [bool],
+    pub(super) resolved_text: &'a [ResolvedTextStyle],
+    pub(super) paragraphs: &'a ParagraphStore,
+    pub(super) box_children: &'a BoxChildren,
+    pub(super) responsive_node_count: u32,
+    pub(super) container_node_count: u32,
+    pub(super) media_signature: u64,
+    pub(super) subtree_has_responsive: &'a [bool],
+    pub(super) has_responsive_typo: &'a [bool],
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct DryMeasureKey {
@@ -29,11 +48,12 @@ struct DryMeasureKey {
     min_h: u32,
     max_w: u32,
     max_h: u32,
+    media_hash: u64,
 }
 
 impl DryMeasureKey {
     #[inline]
-    fn new(root: NodeId, c: SizeConstraints, ideal: bool) -> Self {
+    fn new(root: NodeId, c: SizeConstraints, ideal: bool, media_hash: u64) -> Self {
         Self {
             root,
             ideal,
@@ -41,6 +61,7 @@ impl DryMeasureKey {
             min_h: if ideal { 0 } else { c.min_h.to_bits() },
             max_w: if ideal { 0 } else { c.max_w.to_bits() },
             max_h: if ideal { 0 } else { c.max_h.to_bits() },
+            media_hash,
         }
     }
 }
@@ -70,6 +91,15 @@ pub(super) struct DryRunScratch {
     paragraphs: ParagraphStore,
     box_children: BoxChildren,
     inherit_stack: Vec<(NodeId, bool, ResolvedTextStyle)>,
+    cached_env_hash: Vec<u64>,
+    container_env_by_node: Vec<(u8, ContainerEnv)>,
+    container_padding_border: Vec<(f32, f32)>,
+    subtree_has_responsive: Vec<bool>,
+    has_responsive_typo: Vec<bool>,
+    resp_order: Vec<NodeId>,
+    responsive_node_count: u32,
+    container_node_count: u32,
+    measure_paragraphs: ParagraphStore,
 }
 
 impl DryRunScratch {
@@ -89,6 +119,15 @@ impl DryRunScratch {
         self.paragraphs.reset();
         self.box_children.reset();
         self.inherit_stack.clear();
+        self.cached_env_hash.clear();
+        self.container_env_by_node.clear();
+        self.container_padding_border.clear();
+        self.subtree_has_responsive.clear();
+        self.has_responsive_typo.clear();
+        self.resp_order.clear();
+        self.responsive_node_count = 0;
+        self.container_node_count = 0;
+        self.measure_paragraphs.reset();
     }
 
     #[inline]
@@ -108,7 +147,7 @@ impl DryRunScratch {
         }
     }
 
-    fn populate_inheritance(&mut self, store: &NodeStore, root: NodeId) {
+    fn populate_inheritance(&mut self, store: &NodeStore, root: NodeId, media_env: &MediaEnv) {
         let cap = store.capacity();
         if self.resolved_rtl.len() < cap {
             self.resolved_rtl.resize(cap, false);
@@ -119,6 +158,9 @@ impl DryRunScratch {
         let has_overlays = store
             .table_storage(Overlay::slot())
             .is_some_and(|s| s.row_count > 0);
+        self.responsive_node_count = 0;
+        self.container_node_count = 0;
+        self.resp_order.clear();
         self.inherit_stack.clear();
         self.inherit_stack
             .push((root, false, ResolvedTextStyle::default()));
@@ -127,6 +169,13 @@ impl DryRunScratch {
                 continue;
             }
             let idx = id.index();
+            if store.has::<Responsive>(id) {
+                self.responsive_node_count += 1;
+            }
+            if node_may_be_container(store, id) {
+                self.container_node_count += 1;
+            }
+            self.resp_order.push(id);
             let rtl = if let Some(l) = store.try_row::<NveLayout>(id) {
                 match l.direction() {
                     NveDirection::Inherit => parent_rtl,
@@ -140,21 +189,73 @@ impl DryRunScratch {
             self.resolved_rtl[idx] = rtl;
             self.resolved_text[idx] = text;
             if store.is_inline_context_root(id) {
-                let _ = self
-                    .paragraphs
-                    .sync_inherited_paragraph(store, id, parent_text, parent_rtl, None);
+                if paragraph_has_inline_responsive_typo(store, id) && !store.has::<Responsive>(id) {
+                    self.responsive_node_count += 1;
+                }
+                let _ = self.paragraphs.sync_inherited_paragraph(
+                    store,
+                    id,
+                    parent_text,
+                    parent_rtl,
+                    None,
+                    None,
+                );
                 self.box_children.release(idx);
                 continue;
             }
-            if id != root && is_display_contents(store, id) {
+            if id != root && is_effective_display_contents_media(store, id, Some(media_env)) {
                 self.box_children.release(idx);
             } else {
                 // Exclude open overlays during intrinsic dry-run `measure_root` so floating
                 // dialogs/popovers never inflate intrinsic surface sizing.
-                self.box_children.rebuild(store, id, has_overlays, &[]);
+                self.box_children
+                    .rebuild(store, id, has_overlays, &[], Some(media_env));
             }
             for &child in store.children(id).iter().rev() {
                 self.inherit_stack.push((child, rtl, text));
+            }
+        }
+        if self.responsive_node_count > 0 {
+            if self.subtree_has_responsive.len() < cap {
+                self.subtree_has_responsive.resize(cap, false);
+                self.has_responsive_typo.resize(cap, false);
+            }
+            self.subtree_has_responsive[..cap].fill(false);
+            self.has_responsive_typo[..cap].fill(false);
+            for &id in &self.resp_order {
+                let idx = id.index();
+                let parent_typo = store.parent(id).is_some_and(|p| {
+                    self.has_responsive_typo
+                        .get(p.index())
+                        .copied()
+                        .unwrap_or(false)
+                });
+                let own_typo = if store.is_inline_context_root(id) {
+                    paragraph_has_inline_responsive_typo(store, id)
+                } else {
+                    node_has_own_responsive_typo(store, id)
+                };
+                if parent_typo || own_typo {
+                    self.has_responsive_typo[idx] = true;
+                }
+            }
+            for &id in self.resp_order.iter().rev() {
+                let idx = id.index();
+                let mut any = store.has::<Responsive>(id) || self.has_responsive_typo[idx];
+                if !any && !store.is_inline_context_root(id) {
+                    for &c in store.children(id) {
+                        if self
+                            .subtree_has_responsive
+                            .get(c.index())
+                            .copied()
+                            .unwrap_or(false)
+                        {
+                            any = true;
+                            break;
+                        }
+                    }
+                }
+                self.subtree_has_responsive[idx] = any;
             }
         }
     }
@@ -166,7 +267,8 @@ impl DryRunScratch {
         root: NodeId,
         constraints: SizeConstraints,
         ideal: bool,
-        committed_inherit: Option<(&[bool], &ParagraphStore, &BoxChildren)>,
+        media_env: MediaEnv,
+        committed_inherit: Option<InheritView<'_>>,
         measurer: &dyn TextMeasurer,
     ) -> SurfaceMeasure {
         let empty = SurfaceMeasure {
@@ -183,44 +285,69 @@ impl DryRunScratch {
             self.invalidate();
             self.store_rev = Some(rev);
         }
-        let key = DryMeasureKey::new(root, constraints, ideal);
-        if let Some((_, hit)) = self
-            .root_results
-            .iter()
-            .flatten()
-            .find(|(k, _)| *k == key)
-        {
+        let signature = match committed_inherit {
+            Some(c) => c.media_signature,
+            None => media_signature(store, &media_env),
+        };
+        let key = DryMeasureKey::new(root, constraints, ideal, signature);
+        if let Some((_, hit)) = self.root_results.iter().flatten().find(|(k, _)| *k == key) {
             return *hit;
         }
 
-        self.ensure_caches(store.capacity());
+        let cap = store.capacity();
+        self.ensure_caches(cap);
         if committed_inherit.is_none() {
-            self.populate_inheritance(store, root);
+            self.populate_inheritance(store, root, &media_env);
         }
         let pass_gen = self.next_pass_gen();
-        let (resolved_rtl, paragraphs, box_children) = if let Some(c) = committed_inherit {
-            c
-        } else {
-            (
-                self.resolved_rtl.as_slice(),
-                &self.paragraphs,
-                &self.box_children,
-            )
-        };
+        let inherit = committed_inherit.unwrap_or(InheritView {
+            resolved_rtl: &self.resolved_rtl,
+            resolved_text: &self.resolved_text,
+            paragraphs: &self.paragraphs,
+            box_children: &self.box_children,
+            responsive_node_count: self.responsive_node_count,
+            container_node_count: self.container_node_count,
+            media_signature: signature,
+            subtree_has_responsive: &self.subtree_has_responsive,
+            has_responsive_typo: &self.has_responsive_typo,
+        });
+        if inherit.responsive_node_count > 0 && self.cached_env_hash.len() < cap {
+            self.cached_env_hash.resize(cap, 0);
+        }
+        if inherit.container_node_count > 0 && self.container_env_by_node.len() < cap {
+            self.container_env_by_node
+                .resize(cap, (0, ContainerEnv::NONE));
+            self.container_padding_border.resize(cap, (0.0, 0.0));
+        }
         let mut view = LayoutView {
             store,
             root_index: root.index() as u32,
             root_fills_viewport: false,
             dry_run: true,
             viewport: (0.0, 0.0),
-            resolved_rtl,
-            paragraphs,
+            media_env,
+            media_signature: inherit.media_signature,
+            responsive_node_count: inherit.responsive_node_count,
+            container_node_count: inherit.container_node_count,
+            resolved_rtl: inherit.resolved_rtl,
+            resolved_text: inherit.resolved_text,
+            subtree_has_responsive: inherit.subtree_has_responsive,
+            has_responsive_typo: inherit.has_responsive_typo,
+            paragraphs: inherit.paragraphs,
             caches: &mut self.caches,
+            cached_env_hash: &mut self.cached_env_hash,
+            container_env_by_node: &mut self.container_env_by_node,
+            container_padding_border: &mut self.container_padding_border,
+            container_stack: ContainerStack::default(),
+            in_oof_layout: false,
+            measure_paragraphs: RefCell::new(&mut self.measure_paragraphs),
+            resp_memo_slot: &[],
+            resp_memo: RefCell::new(&mut []),
             cache_gen: Some((&mut self.cache_gen, pass_gen)),
             boxes: &mut [],
             box_edges: None,
             hoisted: None,
-            box_children,
+            box_children: inherit.box_children,
             measurer,
         };
         let measured = view.measure_root_dry_run(root, constraints, ideal);

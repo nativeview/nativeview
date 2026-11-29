@@ -96,8 +96,9 @@ pub fn Row(
 ///
 /// Renders children side-by-side (`Row` + `Wrap`) at normal text scales and automatically reflows
 /// into a vertical `Column` when Dynamic Type reaches `stack_threshold` (default `1.5×`) or when
-/// container/viewport width drops to or below `stack_below_width`, preventing clipping and sibling
-/// overlap at 150%–300% text scaling.
+/// the width available to the row drops to or below `stack_below_width` (a CSS `@container`
+/// query, so it follows split panes and sheets, not the viewport), preventing clipping and
+/// sibling overlap at 150%–300% text scaling.
 #[component]
 pub fn ScaledRow(
     #[props(default = 1.5)] stack_threshold: f32,
@@ -112,15 +113,7 @@ pub fn ScaledRow(
     children: Element,
 ) -> Element {
     let theme = use_theme();
-    let size_class_stacked = stack_below_width.is_some_and(|bp| {
-        let sc = nve_dioxus::traits::use_trait::<nve_dioxus::traits::SizeClass>();
-        match sc {
-            nve_dioxus::traits::SizeClass::Compact => bp >= 600,
-            nve_dioxus::traits::SizeClass::Medium => bp >= 1024,
-            nve_dioxus::traits::SizeClass::Expanded => false,
-        }
-    });
-    let stacked = theme.text_scale >= stack_threshold || size_class_stacked;
+    let stacked = theme.text_scale >= stack_threshold;
     let col_align = stacked_align.unwrap_or(FlexAlign::Stretch);
 
     let mut sb = TypedStyle::new()
@@ -141,8 +134,8 @@ pub fn ScaledRow(
             None => sb.justify_content(FlexJustify::SpaceBetween),
         };
         if let Some(bp) = stack_below_width {
-            sb = sb.at(
-                MediaQuery::max_width(bp),
+            sb = sb.at_container(
+                ContainerQuery::max_width(bp),
                 RowPatch::new()
                     .flex_direction(FlexDirection::Column)
                     .align_items(col_align),
@@ -154,11 +147,23 @@ pub fn ScaledRow(
         sb = sb.padding(p);
     }
 
-    rsx! {
+    let row = rsx! {
         view {
             test_id: test_id,
             nve_style: sb.merge_opt(nve_style.as_ref()),
             {children}
+        }
+    };
+    // `stack_below_width` queries the row's own available width: an `inline-size` container
+    // wrapper supplies it (an element never queries itself), so the row reflows inside split
+    // panes, sheets, and grid cells independently of the viewport.
+    if stack_below_width.is_none() {
+        return row;
+    }
+    rsx! {
+        view {
+            nve_style: TypedStyle::new().width_pct(100.0).min_width_px(0.0).container_inline_size(),
+            {row}
         }
     }
 }

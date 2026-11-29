@@ -182,7 +182,9 @@ fn base_reset_css_keeps_element_defaults_zero_specificity() {
     assert!(!css.contains("}span.nve{"));
     assert!(!css.contains("}a.nve{"));
     assert!(!css.contains("}button.nve{"));
-    assert!(css.starts_with("@layer nve-base,nve-s,nve-m,nve-st0,nve-st1,nve-st2,nve-st3,nve-st4;"));
+    assert!(css.starts_with(
+        "@layer nve-base,nve-s,nve-m,nve-cq,nve-st0,nve-st1,nve-st2,nve-st3,nve-st4;"
+    ));
 
     // A regular `view` with `overflow-x: auto` gets `.nve-sx` (without `.nve-s`) so nested
     // `span.nve` text inside horizontal scrollers is never clamped to `max-width: 100%`.

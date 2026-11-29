@@ -16,8 +16,9 @@ use crate::snapshots::{
     VisualSnapshot,
 };
 use crate::tables::{
-    AlignItems, Direction, Display, FlexWrap, GridItem, GridLayout, Interaction, Isolation,
-    JustifyContent, Layout, Overflow, TextAlign, Transform, Typography, UserSelect, Visual,
+    AlignItems, ContainerType, Direction, Display, FlexWrap, GridItem, GridLayout, Interaction,
+    Isolation, JustifyContent, Layout, Overflow, TextAlign, Transform, Typography, UserSelect,
+    Visual,
 };
 use crate::transform::Transform2D;
 
@@ -277,6 +278,15 @@ pub trait StylePatchExt: Sized {
     }
     #[inline]
     fn display_grid(self) -> Self { self.display(Display::Grid) }
+    #[inline]
+    fn container_type(mut self, ct: ContainerType) -> Self {
+        self.row_patch_mut().set(Layout::CONTAINER_TYPE, ct);
+        self
+    }
+    #[inline]
+    fn container_inline_size(self) -> Self { self.container_type(ContainerType::InlineSize) }
+    #[inline]
+    fn container_size(self) -> Self { self.container_type(ContainerType::Size) }
     #[inline]
     fn cursor(mut self, cursor: CursorKind) -> Self {
         self.row_patch_mut().set(Interaction::CURSOR, cursor);

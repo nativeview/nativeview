@@ -121,6 +121,7 @@ pub(super) const E_COL_GAP: u32 = 1 << 15;
 pub(super) const E_ROW_GAP: u32 = 1 << 16;
 pub(super) const E_GRID_COL_ITEM: u32 = 1 << 17;
 pub(super) const E_GRID_ROW_ITEM: u32 = 1 << 18;
+pub(super) const E_CONTAINER_TYPE: u32 = 1 << 19;
 
 pub(super) const E_PAD_INLINE_ANY: u32 = E_PAD_INLINE_START | E_PAD_INLINE_END;
 pub(super) const E_MAR_INLINE_ANY: u32 = E_MAR_INLINE_START | E_MAR_INLINE_END;
@@ -138,7 +139,8 @@ pub(super) const E_LAYOUT_TABLE_BITS: u32 = E_DISPLAY
     | E_PAD_INLINE_ANY
     | E_MAR_INLINE_ANY
     | E_COL_GAP
-    | E_ROW_GAP;
+    | E_ROW_GAP
+    | E_CONTAINER_TYPE;
 
 // Overflow axis presence bits (`TypedStyle::overflow_axes`).
 pub(super) const OV_X: u8 = 1 << 0;
@@ -261,6 +263,9 @@ impl TypedStyle {
         if !other.responsive.is_empty() {
             self.responsive.extend(other.responsive.iter().cloned());
         }
+        if !other.container_rules.is_empty() {
+            self.container_rules.extend(other.container_rules.iter().cloned());
+        }
         if let Some(v) = other.cursor { self.cursor = Some(v); }
         if let Some(v) = other.capture_mode { self.capture_mode = Some(v); }
         if let Some(v) = other.pointer_events { self.pointer_events = Some(v); }
@@ -309,4 +314,5 @@ fn merge_layout_ext(dst: &mut LayoutExt, src: &LayoutExt, mask: u32) {
     }
     if mask & E_GRID_COL_ITEM != 0 { dst.grid_item.column = src.grid_item.column; }
     if mask & E_GRID_ROW_ITEM != 0 { dst.grid_item.row = src.grid_item.row; }
+    if mask & E_CONTAINER_TYPE != 0 { dst.container_type = src.container_type; }
 }

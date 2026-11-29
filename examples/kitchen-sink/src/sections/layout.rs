@@ -185,15 +185,33 @@ pub fn LayoutSection(handle: AppHandle) -> Element {
                         on_change: move |r: f32| split_ratio.set(r),
                         primary: rsx! {
                             view {
+                                test_id: "ks-cq-pane",
                                 nve_style: TypedStyle::new()
                                     .width_pct(100.0)
                                     .min_width_px(0.0)
                                     .padding(12.0)
                                     .gap(6.0)
                                     .bg(surface_subtle)
-                                    .radius(8.0),
+                                    .radius(8.0)
+                                    .container_inline_size(),
                                 text { nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).font_weight(700).color(text_primary), "Primary Pane" }
                                 text { nve_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).color(text_muted), "Drag or use Left/Right arrows on the divider." }
+                                // `@container`: restyles from the pane's own width, not the viewport.
+                                view {
+                                    test_id: "ks-cq-badge",
+                                    nve_style: TypedStyle::new()
+                                        .padding(6.0)
+                                        .radius(6.0)
+                                        .border(1.0, border)
+                                        .at_container_with(ContainerQuery::min_width(320), |p| p.border(2.0, accent)),
+                                    text { nve_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).color(text_muted), "Wide pane (>= 320px) accents this card" }
+                                }
+                                ScaledRow {
+                                    test_id: Some("ks-cq-row".to_owned()),
+                                    stack_below_width: Some(299),
+                                    text { test_id: "ks-cq-row-label", nve_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).color(text_primary), "Label" }
+                                    text { test_id: "ks-cq-row-value", nve_style: TypedStyle::new().font_size(cap_sz).line_height_ratio(cap_lh).color(text_muted), "Stacks below 300px" }
+                                }
                             }
                         },
                         secondary: rsx! {

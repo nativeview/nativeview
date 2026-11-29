@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use nve_abi::Dimension;
-use nve_store::{Length, NodeId, Rgba, RowPatch, TempResources, Transaction};
+use nve_store::{Length, NodeId, Rgba, RowPatch, TempResources, Transaction, TxCore};
+use nve_tables::container::{ContainerRule, ContainerRules};
 use nve_tables::interaction::StateStyleRule;
 use nve_tables::layout_ext::LayoutDirection;
 use nve_tables::media::ResponsiveRule;
@@ -14,7 +15,8 @@ use nve_tables::tables::{
 };
 
 use super::merge::{
-    E_ASPECT_RATIO, E_COL_GAP, E_DIRECTION, E_DISPLAY, E_FLEX_BASIS, E_GRID_COLS, E_GRID_COL_ITEM,
+    E_ASPECT_RATIO, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY, E_FLEX_BASIS, E_GRID_COLS,
+    E_GRID_COL_ITEM,
     E_GRID_ITEM_ANY, E_GRID_LAYOUT_ANY, E_GRID_ROWS, E_GRID_ROW_ITEM, E_INSET_BOTTOM, E_INSET_LEFT,
     E_INSET_RIGHT, E_INSET_TOP, E_LAYOUT_TABLE_BITS, E_MAR_INLINE_ANY, E_MAR_INLINE_END,
     E_MAR_INLINE_START, E_PAD_INLINE_ANY, E_PAD_INLINE_END, E_PAD_INLINE_START, E_POSITION,
@@ -153,6 +155,9 @@ impl TypedStyle {
                 {
                     row = row.row_gap(Length::points(rg));
                 }
+            }
+            if em & E_CONTAINER_TYPE != 0 {
+                row = row.container_type(ext.container_type);
             }
             let _ = row;
         }
@@ -382,63 +387,64 @@ impl TypedStyle {
             if !self.state_rules.is_empty()
                 && !prev.is_some_and(|p| p.state_rules == self.state_rules)
             {
-                if self.state_rules.iter().any(|r| r.patch.has_pending_resources()) {
-                    tx.with_temp_resources(|scope| {
-                        let rules: Arc<[StateStyleRule]> = self
-                            .state_rules
-                            .iter()
-                            .map(|r| StateStyleRule::new(r.state, lower_pending_patch(&r.patch, scope)))
-                            .collect();
-                        scope
-                            .tx()
-                            .edit::<Interaction>(node)
-                            .state_rules(Some(StateRules(rules)));
-                    });
-                } else {
-                    let rules: Arc<[StateStyleRule]> = self
-                        .state_rules
-                        .iter()
-                        .map(|r| StateStyleRule::new(r.state, r.patch.patch.clone()))
-                        .collect();
-                    tx.edit::<Interaction>(node)
-                        .state_rules(Some(StateRules(rules)));
-                }
+                commit_rules(
+                    tx,
+                    self.state_rules.iter().map(|r| (r.state, &r.patch)),
+                    StateStyleRule::new,
+                    |tx, rules| {
+                        tx.edit::<Interaction>(node).state_rules(Some(StateRules(rules)));
+                    },
+                );
             }
         }
 
-        if self.show_on.is_some() || !self.responsive.is_empty() {
-            if let Some(q) = self.show_on {
-                let (w, env) = pack_media_query(q);
-                tx.edit::<Responsive>(node)
-                    .show_on_widths(w)
-                    .show_on_env(env);
-            }
-            if !self.responsive.is_empty()
-                && !prev.is_some_and(|p| p.responsive == self.responsive)
-            {
-                if self.responsive.iter().any(|r| r.patch.has_pending_resources()) {
-                    tx.with_temp_resources(|scope| {
-                        let rules: Arc<[ResponsiveRule]> = self
-                            .responsive
-                            .iter()
-                            .map(|r| ResponsiveRule::new(r.query, lower_pending_patch(&r.patch, scope)))
-                            .collect();
-                        scope
-                            .tx()
-                            .edit::<Responsive>(node)
-                            .rules(Some(ResponsiveRules(rules)));
-                    });
-                } else {
-                    let rules: Arc<[ResponsiveRule]> = self
-                        .responsive
-                        .iter()
-                        .map(|r| ResponsiveRule::new(r.query, r.patch.patch.clone()))
-                        .collect();
-                    tx.edit::<Responsive>(node)
-                        .rules(Some(ResponsiveRules(rules)));
-                }
-            }
+        if let Some(q) = self.show_on {
+            let (w, env) = pack_media_query(q);
+            tx.edit::<Responsive>(node)
+                .show_on_widths(w)
+                .show_on_env(env);
         }
+        if !self.responsive.is_empty() && !prev.is_some_and(|p| p.responsive == self.responsive) {
+            commit_rules(
+                tx,
+                self.responsive.iter().map(|r| (r.query, &r.patch)),
+                ResponsiveRule::new,
+                |tx, rules| {
+                    tx.edit::<Responsive>(node).rules(Some(ResponsiveRules(rules)));
+                },
+            );
+        }
+        if !self.container_rules.is_empty()
+            && !prev.is_some_and(|p| p.container_rules == self.container_rules)
+        {
+            commit_rules(
+                tx,
+                self.container_rules.iter().map(|r| (r.query, &r.patch)),
+                ContainerRule::new,
+                |tx, rules| {
+                    tx.edit::<Responsive>(node).container_rules(Some(ContainerRules(rules)));
+                },
+            );
+        }
+    }
+}
+
+/// Lowers staged `(condition, patch)` rules into table rules (interning pending resources such as
+/// gradients and grid tracks in a temporary scope only when some patch carries one) and hands
+/// them to `commit`.
+fn commit_rules<'p, Q: Copy + 'p, R>(
+    tx: &mut Transaction<'_>,
+    rules: impl Iterator<Item = (Q, &'p PendingStylePatch)> + Clone,
+    make: impl Fn(Q, RowPatch) -> R,
+    commit: impl FnOnce(&mut TxCore<'_>, Arc<[R]>),
+) {
+    if rules.clone().any(|(_, p)| p.has_pending_resources()) {
+        tx.with_temp_resources(|scope| {
+            let lowered = rules.map(|(q, p)| make(q, lower_pending_patch(p, scope))).collect();
+            commit(&mut scope.tx(), lowered);
+        });
+    } else {
+        commit(tx, rules.map(|(q, p)| make(q, p.patch.clone())).collect());
     }
 }
 

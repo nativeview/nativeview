@@ -17,6 +17,10 @@ use nve_tables::tables::{
 };
 
 use crate::measure::{ResolvedTextStyle, resolve_inherited_text};
+use crate::taffy_store::responsive::{is_node_show_on_hidden, visit_node_responsive_patches};
+use crate::taffy_store::responsive_text::{
+    ResponsiveTextEnv, apply_patch_to_resolved_text_style, responsive_inherited_text,
+};
 use crate::MAX_TREE_DEPTH;
 
 use super::{InlineDfsFrame, ParagraphMeta, ParagraphStore};
@@ -24,6 +28,7 @@ use super::{InlineDfsFrame, ParagraphMeta, ParagraphStore};
 impl ParagraphStore {
     /// Compiles paragraph root `pid` into `spans`/`runs`/`text` and returns `(layout_changed,
     /// paint_changed)`.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn compile_paragraph(
         &mut self,
         store: &NodeStore,
@@ -31,8 +36,14 @@ impl ParagraphStore {
         parent_text: ResolvedTextStyle,
         parent_rtl: bool,
         interaction: Option<&InteractionTracker>,
+        responsive: Option<ResponsiveTextEnv<'_>>,
     ) -> (bool, bool) {
-        let mut root_style = resolve_inherited_text(store, pid, parent_text);
+        let mut root_style = match responsive {
+            Some(env) => responsive_inherited_text(store, pid, parent_text, env),
+            None => resolve_inherited_text(store, pid, parent_text),
+        };
+        // Inline runs resolve `@container` against the paragraph root's nearest container.
+        let run_cenv = responsive.map(|env| (env.container_env_of)(pid));
         let mut root_bg = Rgba::TRANSPARENT;
         let mut root_hidden = false;
         apply_interaction_state_rules(
@@ -131,7 +142,9 @@ impl ParagraphStore {
                     self.owner_paragraph[nidx] = pid;
                     self.was_inline[nidx] = true;
                 }
-                let node_disp_none = frame.display_none || is_node_display_none(store, nid);
+                let node_disp_none = frame.display_none
+                    || is_node_display_none(store, nid)
+                    || responsive.is_some_and(|env| is_node_show_on_hidden(store, nid, env.media));
                 if node_disp_none {
                     for &child in store.children(nid).iter().rev() {
                         self.dfs_stack.push(InlineDfsFrame {
@@ -157,6 +170,17 @@ impl ParagraphStore {
                 }
                 if is_inline_node_interactive(store, nid) {
                     frame.is_interactive = true;
+                }
+                if let (Some(env), Some(cenv)) = (responsive, run_cenv) {
+                    visit_node_responsive_patches(store, nid, env.media, cenv, |pv| {
+                        apply_patch_to_resolved_text_style(pv, &mut frame.style);
+                        if let Some(bg) = pv.get_prop(Visual::BACKGROUND) {
+                            frame.background = bg;
+                        }
+                        if let Some(vis) = pv.get_prop(Visual::VISIBILITY) {
+                            frame.hidden = vis.resolve(frame.hidden);
+                        }
+                    });
                 }
                 apply_interaction_state_rules(
                     store,

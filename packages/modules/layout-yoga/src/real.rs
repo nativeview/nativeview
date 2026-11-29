@@ -228,7 +228,7 @@ impl StoreLayoutEngine for YogaLayoutEngine {
     ) -> (&[NodeId], &[NodeId]) {
         let layout_count = self
             .paragraphs
-            .sync_interaction_dirty(store, interaction, dirty_nodes)
+            .sync_interaction_dirty(store, interaction, dirty_nodes, None)
             .0
             .len();
         for i in 0..layout_count {

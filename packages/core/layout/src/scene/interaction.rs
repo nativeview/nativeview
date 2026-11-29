@@ -8,7 +8,9 @@ use nve_tables::interaction::{
     CursorKind, FocusModality, InteractionState, resolve_cursor_from_view,
     resolve_layout_and_style_from_view, resolve_style_from_view, visit_state_rules_in_cascade,
 };
-use nve_tables::snapshots::{LayoutSnapshot, VisualSnapshot};
+use nve_tables::snapshots::{
+    LayoutSnapshot, VisualSnapshot, apply_patch_view_to_layout, apply_patch_view_to_visual,
+};
 use nve_tables::tables::{
     DragDrop, InputKind, Interaction, Link, PointerCaptureMode, StateRules, StateRulesView,
     TextInput, is_node_display_none, paint_of_box,
@@ -137,20 +139,25 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             .unwrap_or(StateRulesView::EMPTY)
     }
 
-    /// Visits every [`RowPatchView`] of `id`'s state rules matching its current
-    /// [`InteractionState`] in deterministic cascade order (zero allocations up to 16 rules).
-    pub fn visit_effective_state_patches<'a>(
+    /// Visits every [`RowPatchView`] overriding `id`'s base style in cascade order: matching
+    /// `@media`, then `@container` rules (committed layout env), then state rules matching its
+    /// current [`InteractionState`] (zero allocations up to 16 rules).
+    pub fn visit_effective_patches<'a>(
         &self,
         store: &'a NodeStore,
         id: NodeId,
-        f: impl FnMut(RowPatchView<'a>),
+        mut f: impl FnMut(RowPatchView<'a>),
     ) {
+        self.layout.visit_responsive_patches(store, id, &mut f);
         visit_state_rules_in_cascade(self.state_rules_of(store, id), self.interaction.state(id), f);
     }
 
-    /// Resolves the effective [`VisualSnapshot`] for `id` with active pseudo-state rules applied.
+    /// Resolves the effective [`VisualSnapshot`] for `id` with responsive and pseudo-state rules
+    /// applied.
     pub fn effective_visual(&self, store: &NodeStore, id: NodeId) -> VisualSnapshot {
-        let base = visual_snapshot_of(store, id);
+        let mut base = visual_snapshot_of(store, id);
+        self.layout
+            .visit_responsive_patches(store, id, &mut |pv| apply_patch_view_to_visual(pv, &mut base));
         let rules = self.state_rules_of(store, id);
         paint_of_box(
             store,
@@ -165,8 +172,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         store: &NodeStore,
         id: NodeId,
     ) -> (LayoutSnapshot, VisualSnapshot) {
-        let base_l = layout_snapshot_of(store, id);
-        let base_v = visual_snapshot_of(store, id);
+        let mut base_l = layout_snapshot_of(store, id);
+        let mut base_v = visual_snapshot_of(store, id);
+        self.layout.visit_responsive_patches(store, id, &mut |pv| {
+            apply_patch_view_to_layout(pv, &mut base_l);
+            apply_patch_view_to_visual(pv, &mut base_v);
+        });
         let rules = self.state_rules_of(store, id);
         let (layout, visual) =
             resolve_layout_and_style_from_view(&base_l, &base_v, rules, self.interaction.state(id));

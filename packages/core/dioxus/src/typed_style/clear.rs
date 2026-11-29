@@ -4,13 +4,14 @@ use nve_abi::FlexDirection;
 use nve_store::{GridLine, Length, NodeId, Rgba, Transaction};
 use nve_tables::interaction::CursorKind;
 use nve_tables::tables::{
-    AlignItems, AlignSelf, Direction, Display, FlexWrap, GridItem, GridLayout, Image, ImageFit,
+    AlignItems, AlignSelf, ContainerType, Direction, Display, FlexWrap, GridItem, GridLayout, Image, ImageFit,
     Interaction, JustifyContent, Layout, Overflow, OverflowAnchor, OverscrollBehavior,
     PointerCaptureMode, Position, Responsive, Scroll, Transform, Typography, Visual,
 };
 
 use super::merge::{
-    E_ASPECT_RATIO, E_COL_GAP, E_DIRECTION, E_DISPLAY, E_FLEX_BASIS, E_GRID_COLS, E_GRID_COL_ITEM,
+    E_ASPECT_RATIO, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY, E_FLEX_BASIS, E_GRID_COLS,
+    E_GRID_COL_ITEM,
     E_GRID_ITEM_ANY, E_GRID_LAYOUT_ANY, E_GRID_ROWS, E_GRID_ROW_ITEM, E_INSET_BOTTOM, E_INSET_LEFT,
     E_INSET_RIGHT, E_INSET_TOP, E_LAYOUT_TABLE_BITS, E_MAR_INLINE_ANY, E_MAR_INLINE_END,
     E_MAR_INLINE_START, E_PAD_INLINE_ANY, E_PAD_INLINE_END, E_PAD_INLINE_START, E_POSITION,
@@ -107,6 +108,12 @@ impl TypedStyle {
             && tx.store().has::<Responsive>(node)
         {
             tx.edit::<Responsive>(node).rules(None);
+        }
+        if !self.container_rules.is_empty()
+            && next.is_none_or(|n| n.container_rules.is_empty())
+            && tx.store().has::<Responsive>(node)
+        {
+            tx.edit::<Responsive>(node).container_rules(None);
         }
     }
 
@@ -230,6 +237,9 @@ impl TypedStyle {
         }
         if dropped_ext & E_ROW_GAP != 0 && next_lm & L_GAP == 0 {
             row = row.row_gap(Length::ZERO);
+        }
+        if dropped_ext & E_CONTAINER_TYPE != 0 {
+            row = row.container_type(ContainerType::Normal);
         }
         let _ = row;
     }

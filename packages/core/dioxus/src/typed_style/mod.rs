@@ -9,7 +9,8 @@ mod merge;
 mod paint;
 
 pub use builders::{
-    parse_flex_align, parse_flex_direction, parse_flex_justify, PendingResponsiveRule,
+    parse_flex_align, parse_flex_direction, parse_flex_justify, PendingContainerRule,
+    PendingResponsiveRule,
     PendingStateRule, PendingStylePatch,
 };
 
@@ -98,6 +99,7 @@ pub struct TypedStyle {
     pub background_fill: Option<BackgroundFill>,
     pub show_on: Option<MediaQuery>,
     pub responsive: Vec<PendingResponsiveRule>,
+    pub container_rules: Vec<PendingContainerRule>,
     pub cursor: Option<CursorKind>,
     pub capture_mode: Option<PointerCaptureMode>,
     pub pointer_events: Option<PointerEvents>,
@@ -146,6 +148,7 @@ impl TypedStyle {
             background_fill: None,
             show_on: None,
             responsive: Vec::new(),
+            container_rules: Vec::new(),
             cursor: None,
             capture_mode: None,
             pointer_events: None,

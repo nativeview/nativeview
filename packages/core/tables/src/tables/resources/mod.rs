@@ -14,6 +14,7 @@ pub use paint_res::{
     BackgroundFillRes, BackgroundFillView, BoxShadows, BoxShadowsIter, BoxShadowsView,
     GradientStopsIter, GradientStopsView,
 };
+pub use crate::container::{ContainerRules, ContainerRulesIter, ContainerRulesView};
 pub use rules_res::{
     ResponsiveRules, ResponsiveRulesIter, ResponsiveRulesView, StateRules, StateRulesIter,
     StateRulesView,
@@ -31,7 +32,7 @@ use nve_store::{
     write_fixed_str_pack, write_str_words, FlatResource, ValidatedWords,
 };
 
-pub(super) const MAX_ITEMS: usize = 4096;
+pub(crate) const MAX_ITEMS: usize = 4096;
 const MAX_STRING_BYTES: usize = 256 * 1024;
 const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 

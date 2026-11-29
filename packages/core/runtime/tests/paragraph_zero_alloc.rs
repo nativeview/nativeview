@@ -264,7 +264,7 @@ fn dynamic_counter_inside_multi_run_paragraph_allocates_zero_times() {
         tx.commit_into(&mut changes);
         (p, dyn_leaf)
     };
-    ps.sync_changes(&store, &changes, &[], &[], None, false);
+    ps.sync_changes(&store, &changes, nve_layout::InheritedText::default(), None, false);
     let mut buf = StackBuf::<32>::new();
     for i in 1000..1008u32 {
         buf.clear();
@@ -272,7 +272,7 @@ fn dynamic_counter_inside_multi_run_paragraph_allocates_zero_times() {
         let mut tx = store.tx();
         tx.edit::<TextContent>(leaf_direct).text(buf.as_str());
         tx.commit_into(&mut changes);
-        ps.sync_changes(&store, &changes, &[], &[], None, false);
+        ps.sync_changes(&store, &changes, nve_layout::InheritedText::default(), None, false);
     }
     let (_, compile_allocs) = count_allocs(|| {
         for i in 2000..3000u32 {
@@ -281,7 +281,7 @@ fn dynamic_counter_inside_multi_run_paragraph_allocates_zero_times() {
             let mut tx = store.tx();
             tx.edit::<TextContent>(leaf_direct).text(buf.as_str());
             tx.commit_into(&mut changes);
-            ps.sync_changes(&store, &changes, &[], &[], None, false);
+            ps.sync_changes(&store, &changes, nve_layout::InheritedText::default(), None, false);
             black_box(ps.spans().len());
         }
     });

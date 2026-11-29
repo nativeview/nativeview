@@ -6,8 +6,9 @@ use core::fmt::Write as _;
 use nve_abi::num::{write_f32, write_i64, write_u64};
 use nve_abi::{Dimension, EdgeInsets};
 use nve_tables::tables::{
-    AlignContent, AlignItems, AlignSelf, BoxSizing, Direction, Display, FlexDirection, FlexWrap,
-    GridItem, GridLayout, GridLine, GridTracks, JustifyContent, Layout, Position,
+    AlignContent, AlignItems, AlignSelf, BoxSizing, ContainerType, Direction, Display,
+    FlexDirection, FlexWrap, GridItem, GridLayout, GridLine, GridTracks, JustifyContent, Layout,
+    Position,
 };
 use nve_store::{Length, NodeId, NodeStore};
 
@@ -30,7 +31,7 @@ pub use values::{
 /// `display:inline`, `color`, `padding`, and `background-color`, while keeping closed `<dialog>`
 /// and `[popover]` overlays hidden at higher specificity.
 pub const NVE_BASE_RESET_CSS: &str = concat!(
-    "@layer nve-base,nve-s,nve-m,nve-st0,nve-st1,nve-st2,nve-st3,nve-st4;",
+    "@layer nve-base,nve-s,nve-m,nve-cq,nve-st0,nve-st1,nve-st2,nve-st3,nve-st4;",
     "@layer nve-base{",
     "*,*::before,*::after{box-sizing:border-box}",
     ":where(html,body){margin:0;padding:0;min-height:100%}",
@@ -213,6 +214,11 @@ pub fn write_store_node_css(
         }
         if l.box_sizing() == BoxSizing::ContentBox {
             out.push_str("box-sizing:content-box;");
+        }
+        if l.container_type() != ContainerType::Normal {
+            out.push_str("container-type:");
+            out.push_str(l.container_type().keyword());
+            out.push(';');
         }
         match l.direction() {
             Direction::Inherit => {}

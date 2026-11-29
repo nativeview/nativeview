@@ -273,6 +273,11 @@ fn emit_layout_decls(lw: &[Word], lm: &[u32], out: &mut String) {
         out.push_str(Layout::DISPLAY.get(lw).keyword());
         out.push(';');
     }
+    if prop_written(lm, Layout::CONTAINER_TYPE) {
+        out.push_str("container-type:");
+        out.push_str(Layout::CONTAINER_TYPE.get(lw).keyword());
+        out.push(';');
+    }
     if prop_written(lm, Layout::FLEX_BASIS) {
         out.push_str("flex-basis:");
         write_compact_dim(length_to_dim(Layout::FLEX_BASIS.get(lw)), out);

@@ -414,6 +414,6 @@ fn skia_hover_solid_bg_and_explicit_none_clear_base_gradient_and_hostile_40_tabl
     let mut merged = RowPatch::new();
     h_skia
         .layout_tree()
-        .visit_effective_state_patches(&h_rep, hn, |p| merged.merge_view(p));
+        .visit_effective_patches(&h_rep, hn, |p| merged.merge_view(p));
     assert_eq!(merged.table_count(), 40);
 }

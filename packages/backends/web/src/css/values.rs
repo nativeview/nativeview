@@ -10,8 +10,8 @@ use nve_tables::layout_ext::{
 };
 use nve_tables::paint::{normalize_stops, BackgroundFill, GradientStop};
 use nve_tables::tables::{
-    BackgroundFillView, BoxShadow, Display, GridTracksView, ImageFit, InputKind, Overflow,
-    UserSelect,
+    BackgroundFillView, BoxShadow, ContainerType, Display, GridTracksView, ImageFit, InputKind,
+    Overflow, UserSelect,
 };
 use nve_tables::transform::Transform2D;
 
@@ -50,6 +50,7 @@ css_keywords! {
     Overflow {
         Visible => "visible", Hidden => "hidden", Scroll => "scroll", Auto => "auto",
     }
+    ContainerType { Normal => "normal", InlineSize => "inline-size", Size => "size" }
     ImageFit {
         Cover => "cover", Contain => "contain", Fill => "fill", None => "none",
         ScaleDown => "scale-down",

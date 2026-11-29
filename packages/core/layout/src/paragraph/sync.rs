@@ -6,6 +6,9 @@ use nve_engine::InteractionTracker;
 use nve_store::{ChangeSet, NodeStore};
 
 use crate::measure::ResolvedTextStyle;
+use crate::taffy_store::responsive_text::ResponsiveTextEnv;
+
+use super::InheritedText;
 use crate::MAX_TREE_DEPTH;
 
 use super::ParagraphStore;
@@ -175,8 +178,7 @@ impl ParagraphStore {
         &mut self,
         store: &NodeStore,
         changes: &ChangeSet,
-        resolved_text: &[ResolvedTextStyle],
-        resolved_rtl: &[bool],
+        inherited: InheritedText<'_>,
         interaction: Option<&InteractionTracker>,
         defer_compile: bool,
     ) {
@@ -280,11 +282,17 @@ impl ParagraphStore {
                 let (base_text, base_rtl) = self.cached_or_parent_base(
                     store,
                     pid,
-                    resolved_text,
-                    resolved_rtl,
+                    inherited.text,
+                    inherited.rtl,
                 );
-                let (layout_changed, paint_changed) =
-                    self.compile_paragraph(store, pid, base_text, base_rtl, interaction);
+                let (layout_changed, paint_changed) = self.compile_paragraph(
+                    store,
+                    pid,
+                    base_text,
+                    base_rtl,
+                    interaction,
+                    inherited.responsive,
+                );
                 if layout_changed {
                     self.record_layout_dirty(pid);
                 }
@@ -329,6 +337,7 @@ impl ParagraphStore {
         parent_text: ResolvedTextStyle,
         parent_rtl: bool,
         interaction: Option<&InteractionTracker>,
+        responsive: Option<ResponsiveTextEnv<'_>>,
     ) -> (bool, bool) {
         self.ensure_capacity(store.capacity());
         if !store.is_live(pid) || !store.is_inline_context_root(pid) {
@@ -345,8 +354,26 @@ impl ParagraphStore {
             return (false, false);
         }
         self.dirty_stamp[idx] = 0;
+        self.recompile_paragraph(store, pid, parent_text, parent_rtl, interaction, responsive)
+    }
+
+    /// Unconditionally recompiles paragraph root `pid` (e.g. after its responsive environment
+    /// changed). Returns `(layout_changed, paint_changed)`.
+    pub fn recompile_paragraph(
+        &mut self,
+        store: &NodeStore,
+        pid: NodeId,
+        parent_text: ResolvedTextStyle,
+        parent_rtl: bool,
+        interaction: Option<&InteractionTracker>,
+        responsive: Option<ResponsiveTextEnv<'_>>,
+    ) -> (bool, bool) {
+        self.ensure_capacity(store.capacity());
+        if !store.is_live(pid) || !store.is_inline_context_root(pid) {
+            return (false, false);
+        }
         let (layout_changed, paint_changed) =
-            self.compile_paragraph(store, pid, parent_text, parent_rtl, interaction);
+            self.compile_paragraph(store, pid, parent_text, parent_rtl, interaction, responsive);
         if layout_changed {
             self.record_layout_dirty(pid);
         }
@@ -363,6 +390,7 @@ impl ParagraphStore {
         store: &NodeStore,
         interaction: &InteractionTracker,
         dirty_nodes: &[NodeId],
+        responsive: Option<ResponsiveTextEnv<'_>>,
     ) -> (&[NodeId], &[NodeId]) {
         self.ensure_capacity(store.capacity());
         self.dirty_layout_paras.clear();
@@ -392,8 +420,14 @@ impl ParagraphStore {
                 continue;
             };
             let m = self.meta[slot as usize];
-            let (layout_changed, paint_changed) =
-                self.compile_paragraph(store, pid, m.base_style, m.base_rtl, Some(interaction));
+            let (layout_changed, paint_changed) = self.compile_paragraph(
+                store,
+                pid,
+                m.base_style,
+                m.base_rtl,
+                Some(interaction),
+                responsive,
+            );
             if layout_changed {
                 self.record_layout_dirty(pid);
             }

@@ -127,6 +127,11 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
         self.scene.viewport()
     }
 
+    /// See [`nve_layout::LaidOutScene::set_media_env`].
+    pub fn set_media_env(&mut self, env: nve_tables::media::MediaEnv) -> bool {
+        self.scene.set_media_env(env)
+    }
+
     #[inline]
     pub fn surface_id(&self) -> SurfaceId {
         self.surface_id

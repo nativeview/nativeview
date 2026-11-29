@@ -119,6 +119,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             return None;
         }
         let mut base = Self::transform_of_box(store, id);
+        self.layout.visit_responsive_patches(store, id, &mut |pv| {
+            if let Some(tf) = transform_from_patch_view(pv) {
+                base = (!tf.is_identity()).then_some(tf);
+            }
+        });
         let state = self.interaction.state(id);
         if !state.is_empty()
             && let Some(inter) = store.try_row::<Interaction>(id)

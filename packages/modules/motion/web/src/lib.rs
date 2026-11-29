@@ -9,7 +9,7 @@ use std::sync::Mutex;
 use nve_abi::hash::HashMap;
 use nve_abi::num::{write_f32, write_u64};
 use nve_backend_web::css::format_content_class;
-use nve_backend_web::media_css::{format_media_class, CompiledMediaRule};
+use nve_backend_web::media_css::{CompiledConditionalRule, ConditionalTier};
 use nve_backend_web::{ResolvedNodeStyle, WebTableSystem};
 use nve_motion::{EasingCurve, Motion, SpringSpec, TransitionProperty, TransitionSpec, Transitions};
 use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
@@ -138,7 +138,7 @@ fn write_transition_list(specs: impl Iterator<Item = TransitionSpec>, legacy: bo
 pub struct CompiledTransitionRule {
     pub class_name: String,
     pub decls: String,
-    pub reduced_motion_rule: Option<CompiledMediaRule>,
+    pub reduced_motion_rule: Option<CompiledConditionalRule>,
 }
 
 /// Writes `name:<v0>ms,<v1>ms...!important;` with `ms_of` per spec.
@@ -185,11 +185,11 @@ where
             write_ms_list(specs.clone(), "transition-delay", |s| snapped(s, s.delay_ms), &mut buf);
             buf
         };
-        CompiledMediaRule {
-            class_name: format_media_class(REDUCED_MOTION_COND, &rm_decls),
-            condition: REDUCED_MOTION_COND.to_owned(),
-            decls: rm_decls,
-        }
+        CompiledConditionalRule::new(
+            ConditionalTier::Media,
+            REDUCED_MOTION_COND.to_owned(),
+            rm_decls,
+        )
     });
 
     Some(CompiledTransitionRule {

@@ -424,6 +424,31 @@ impl NodeStore {
         )
     }
 
+    /// Zero-copy typed reader over a caller-owned word buffer (e.g. a stack `[Word; N]` overlaid
+    /// with a [`RowPatchView`]). Requires `T` to contain no string words (`T::DESC.str_words == 0`)
+    /// so caller-synthesized words can never index out of `StrArena`.
+    #[inline]
+    pub fn row_from_words<'a, T: NveTable>(&'a self, words: &'a [Word]) -> T::Ref<'a> {
+        assert!(
+            T::DESC.str_words == 0 && words.len() >= T::DESC.words(),
+            "row_from_words requires a string-free table and >= {} words",
+            T::DESC.words()
+        );
+        T::from_row_ref(RowRef::new(words, &self.text, 0))
+    }
+
+    /// Copies the raw words of `T` on `id` (or `T::DESC.defaults` if unattached) into `out`.
+    #[inline]
+    pub fn copy_row_words<T: NveTable>(&self, id: NodeId, out: &mut [Word]) {
+        let n = T::DESC.words();
+        debug_assert!(out.len() >= n);
+        let src = self
+            .get(id)
+            .and_then(|nr| nr.words(T::slot()))
+            .unwrap_or(T::DESC.defaults);
+        out[..n].copy_from_slice(&src[..n]);
+    }
+
     /// Checked UTF-8 text lookup for a detached [`StrSpan`] (`None` if stale or invalid UTF-8).
     #[inline]
     pub fn try_text(&self, span: StrSpan) -> Option<&str> {

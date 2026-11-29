@@ -1,26 +1,24 @@
 //! Zero-copy Taffy `StyleView` implementing `CoreStyle`, Flexbox, Grid, and OOF style traits
 //! directly over `NodeStore` word columns.
 
-use nve_tables::layout_ext::{GridSingleTrack, GridTrack, GridTrackUnit};
+use nve_store::{Length, NodeId, NodeStore};
 use nve_tables::tables::{
     AlignContent as NveAlignContent, AlignItems as NveAlignItems, AlignSelf as NveAlignSelf,
-    BoxSizing as NveBoxSizing, Display as NveDisplay, FlexDirection as NveFlexDirection,
-    FlexWrap as NveFlexWrap, GridItem, GridLayout, GridLine as NveGridLine, GridTracks,
-    GridTracksIter, JustifyContent as NveJustifyContent, Layout as NveLayout,
-    Overflow as NveOverflow, Position as NvePosition, Visual, is_display_contents,
+    BoxSizing as NveBoxSizing, ContainerType, Display as NveDisplay,
+    FlexDirection as NveFlexDirection, FlexWrap as NveFlexWrap, GridLine as NveGridLine,
+    JustifyContent as NveJustifyContent, Layout as NveLayout, Overflow as NveOverflow,
+    Position as NvePosition, Visual,
 };
-use nve_store::{Length, NodeId, NodeStore};
 
-use taffy::geometry::{Line, MinMax, Point, Rect, Size};
+use taffy::geometry::{Line, Point, Rect, Size};
 use taffy::style::{
-    AlignContent, AlignItems, AlignSelf, BoxGenerationMode, BoxSizing, ContainingBlockClaims,
-    CoreStyle, Dimension, Direction, FlexDirection, FlexWrap, FlexboxContainerStyle,
-    FlexboxItemStyle, GenericGridTemplateComponent, GenericRepetition, GridContainerStyle,
-    GridItemStyle, GridPlacement, GridTemplateArea, LengthPercentage, LengthPercentageAuto,
-    MaxTrackSizingFunction, MinTrackSizingFunction, OofItemStyle, Overflow, Position,
-    RepetitionCount, TrackSizingFunction,
+    AlignContent, AlignItems, AlignSelf, BoxGenerationMode, BoxSizing, Contain,
+    ContainingBlockClaims, CoreStyle, Dimension, Direction, FlexDirection, FlexWrap,
+    FlexboxContainerStyle, FlexboxItemStyle, GridPlacement, LengthPercentage, LengthPercentageAuto,
+    Overflow, Position,
 };
 
+use super::responsive::ResolvedResponsiveStyle;
 use super::transform_cb::has_store_transform;
 
 #[derive(Clone, Copy)]
@@ -31,29 +29,72 @@ pub(super) struct StyleView<'a> {
     pub(super) root_fills_viewport: bool,
     pub(super) viewport: (f32, f32),
     pub(super) rtl: bool,
+    pub(super) responsive: Option<ResolvedResponsiveStyle>,
 }
 
 impl<'a> StyleView<'a> {
     #[inline(always)]
-    fn layout(&self) -> nve_tables::tables::LayoutRef<'a> {
-        self.store.row::<NveLayout>(self.id)
+    pub(super) fn layout(&self) -> nve_tables::tables::LayoutRef<'_> {
+        match &self.responsive {
+            Some(r) => self.store.row_from_words::<NveLayout>(&r.layout_words),
+            None => self.store.row::<NveLayout>(self.id),
+        }
     }
 
     #[inline(always)]
-    fn visual(&self) -> nve_tables::tables::VisualRef<'a> {
-        self.store.row::<Visual>(self.id)
+    pub(super) fn is_hidden(&self) -> bool {
+        self.responsive.as_ref().is_some_and(|r| r.show_on_hidden)
+            || self.layout().display() == NveDisplay::None
+            || nve_tables::tables::is_hidden_text_input(self.store, self.id)
+            || nve_tables::tables::is_closed_overlay(self.store, self.id)
     }
 
     #[inline(always)]
     fn is_hoisted_open_overlay(&self) -> bool {
         !self.is_root
             && nve_tables::tables::is_open_overlay(self.store, self.id)
-            && !nve_tables::tables::is_node_display_none(self.store, self.id)
-            && !is_display_contents(self.store, self.id)
+            && !matches!(self.effective_display(), NveDisplay::None | NveDisplay::Contents)
     }
 
     #[inline(always)]
-    fn dim(l: Length) -> Dimension {
+    pub(super) fn effective_display(&self) -> NveDisplay {
+        if self.is_hidden() {
+            NveDisplay::None
+        } else {
+            self.layout().display()
+        }
+    }
+
+    #[inline(always)]
+    pub(super) fn effective_container_type(&self) -> ContainerType {
+        if self.is_hidden() {
+            ContainerType::Normal
+        } else {
+            self.layout().container_type()
+        }
+    }
+
+    #[inline(always)]
+    fn effective_border_width(&self) -> f32 {
+        match &self.responsive {
+            Some(r) => r.border_width,
+            None => self.store.row::<Visual>(self.id).border_width(),
+        }
+    }
+
+    #[inline(always)]
+    fn effective_overflow(&self) -> (NveOverflow, NveOverflow) {
+        match &self.responsive {
+            Some(r) => (r.overflow_x, r.overflow_y),
+            None => {
+                let v = self.store.row::<Visual>(self.id);
+                (v.overflow_x(), v.overflow_y())
+            }
+        }
+    }
+
+    #[inline(always)]
+    pub(super) fn dim(l: Length) -> Dimension {
         if l.is_points() {
             Dimension::length(l.value())
         } else if l.is_percent() {
@@ -64,7 +105,7 @@ impl<'a> StyleView<'a> {
     }
 
     #[inline(always)]
-    fn lpa(l: Length) -> LengthPercentageAuto {
+    pub(super) fn lpa(l: Length) -> LengthPercentageAuto {
         if l.is_points() {
             LengthPercentageAuto::length(l.value())
         } else if l.is_percent() {
@@ -75,7 +116,7 @@ impl<'a> StyleView<'a> {
     }
 
     #[inline(always)]
-    fn lp(l: Length) -> LengthPercentage {
+    pub(super) fn lp(l: Length) -> LengthPercentage {
         if l.is_percent() {
             LengthPercentage::percent(l.value() / 100.0)
         } else if l.is_points() {
@@ -86,7 +127,7 @@ impl<'a> StyleView<'a> {
     }
 
     #[inline(always)]
-    fn placement(start: NveGridLine, end: NveGridLine) -> Line<GridPlacement<String>> {
+    pub(super) fn placement(start: NveGridLine, end: NveGridLine) -> Line<GridPlacement<String>> {
         fn map_line(g: NveGridLine) -> GridPlacement<String> {
             match g {
                 NveGridLine::Auto => GridPlacement::Auto,
@@ -101,148 +142,27 @@ impl<'a> StyleView<'a> {
     }
 }
 
-#[allow(clippy::ptr_arg)]
-fn line_names(v: &Vec<String>) -> core::slice::Iter<'_, String> {
-    v.iter()
-}
-type NoNames<'a> = core::iter::Map<
-    core::slice::Iter<'a, Vec<String>>,
-    fn(&Vec<String>) -> core::slice::Iter<'_, String>,
->;
-const NO_NAMES: &[Vec<String>] = &[];
-
-#[inline]
-fn map_min_unit(u: GridTrackUnit) -> MinTrackSizingFunction {
-    match u {
-        GridTrackUnit::Auto | GridTrackUnit::Fr(_) => MinTrackSizingFunction::auto(),
-        GridTrackUnit::Px(v) => MinTrackSizingFunction::length(v),
-        GridTrackUnit::Percent(v) => MinTrackSizingFunction::percent(v / 100.0),
-        GridTrackUnit::MinContent => MinTrackSizingFunction::min_content(),
-        GridTrackUnit::MaxContent => MinTrackSizingFunction::max_content(),
-    }
-}
-
-#[inline]
-fn map_max_unit(u: GridTrackUnit) -> MaxTrackSizingFunction {
-    match u {
-        GridTrackUnit::Auto => MaxTrackSizingFunction::auto(),
-        GridTrackUnit::Px(v) => MaxTrackSizingFunction::length(v),
-        GridTrackUnit::Percent(v) => MaxTrackSizingFunction::percent(v / 100.0),
-        GridTrackUnit::Fr(v) => MaxTrackSizingFunction::fr(v),
-        GridTrackUnit::MinContent => MaxTrackSizingFunction::min_content(),
-        GridTrackUnit::MaxContent => MaxTrackSizingFunction::max_content(),
-    }
-}
-
-#[inline]
-fn map_single_track(t: GridSingleTrack) -> TrackSizingFunction {
-    match t {
-        GridSingleTrack::Auto => MinMax {
-            min: MinTrackSizingFunction::auto(),
-            max: MaxTrackSizingFunction::auto(),
-        },
-        GridSingleTrack::Px(v) => MinMax {
-            min: MinTrackSizingFunction::length(v),
-            max: MaxTrackSizingFunction::length(v),
-        },
-        GridSingleTrack::Percent(v) => MinMax {
-            min: MinTrackSizingFunction::percent(v / 100.0),
-            max: MaxTrackSizingFunction::percent(v / 100.0),
-        },
-        GridSingleTrack::Fr(v) => MinMax {
-            min: MinTrackSizingFunction::auto(),
-            max: MaxTrackSizingFunction::fr(v),
-        },
-        GridSingleTrack::MinMax(min, max) => MinMax {
-            min: map_min_unit(min),
-            max: map_max_unit(max),
-        },
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(super) struct WordRepetition {
-    count: u16,
-    track: TrackSizingFunction,
-}
-
-impl GenericRepetition for WordRepetition {
-    type CustomIdent = String;
-    type RepetitionTrackList<'a> = core::iter::Once<TrackSizingFunction>;
-    type TemplateLineNames<'a> = NoNames<'a>;
-
-    fn count(&self) -> RepetitionCount {
-        RepetitionCount::Count(self.count)
-    }
-
-    fn tracks(&self) -> Self::RepetitionTrackList<'_> {
-        core::iter::once(self.track)
-    }
-
-    fn lines_names(&self) -> Self::TemplateLineNames<'_> {
-        NO_NAMES
-            .iter()
-            .map(line_names as fn(&Vec<String>) -> core::slice::Iter<'_, String>)
-    }
-}
-
-#[derive(Clone)]
-pub(super) struct GridTrackIter<'a>(GridTracksIter<'a>);
-
-impl Iterator for GridTrackIter<'_> {
-    type Item = GenericGridTemplateComponent<String, WordRepetition>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let t = self.0.next()?;
-        Some(match t {
-            GridTrack::Auto => GenericGridTemplateComponent::Single(MinMax {
-                min: MinTrackSizingFunction::auto(),
-                max: MaxTrackSizingFunction::auto(),
-            }),
-            GridTrack::Px(v) => GenericGridTemplateComponent::Single(MinMax {
-                min: MinTrackSizingFunction::length(v),
-                max: MaxTrackSizingFunction::length(v),
-            }),
-            GridTrack::Percent(v) => GenericGridTemplateComponent::Single(MinMax {
-                min: MinTrackSizingFunction::percent(v / 100.0),
-                max: MaxTrackSizingFunction::percent(v / 100.0),
-            }),
-            GridTrack::Fr(v) => GenericGridTemplateComponent::Single(MinMax {
-                min: MinTrackSizingFunction::auto(),
-                max: MaxTrackSizingFunction::fr(v),
-            }),
-            GridTrack::MinMax(min, max) => GenericGridTemplateComponent::Single(MinMax {
-                min: map_min_unit(min),
-                max: map_max_unit(max),
-            }),
-            GridTrack::Repeat(count, single) => {
-                GenericGridTemplateComponent::Repeat(WordRepetition {
-                    count: count.max(1),
-                    track: map_single_track(single),
-                })
-            }
-        })
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.0.size_hint()
-    }
-}
-
-impl ExactSizeIterator for GridTrackIter<'_> {}
-
 impl CoreStyle for StyleView<'_> {
     type CustomIdent = String;
 
     #[inline]
     fn box_generation_mode(&self) -> BoxGenerationMode {
-        if self.layout().display() == NveDisplay::None
-            || nve_tables::tables::is_hidden_text_input(self.store, self.id)
-            || nve_tables::tables::is_closed_overlay(self.store, self.id)
-        {
+        if self.is_hidden() {
             BoxGenerationMode::None
         } else {
             BoxGenerationMode::Normal
+        }
+    }
+
+    #[inline]
+    fn contain(&self) -> Contain {
+        let ct = self.effective_container_type();
+        if ct != ContainerType::Normal
+            && (self.is_root || self.effective_display() != NveDisplay::Contents)
+        {
+            Contain::LAYOUT
+        } else {
+            Contain::NONE
         }
     }
 
@@ -265,15 +185,15 @@ impl CoreStyle for StyleView<'_> {
 
     #[inline]
     fn overflow(&self) -> Point<Overflow> {
-        let v = self.visual();
+        let (ox, oy) = self.effective_overflow();
         let map = |o: NveOverflow| match o {
             NveOverflow::Visible => Overflow::Visible,
             NveOverflow::Hidden => Overflow::Hidden,
             NveOverflow::Scroll | NveOverflow::Auto => Overflow::Scroll,
         };
         Point {
-            x: map(v.overflow_x()),
-            y: map(v.overflow_y()),
+            x: map(ox),
+            y: map(oy),
         }
     }
 
@@ -294,9 +214,13 @@ impl CoreStyle for StyleView<'_> {
     #[inline]
     fn is_containing_block(&self) -> ContainingBlockClaims {
         let is_open_ov = self.is_hoisted_open_overlay();
-        let has_tf = self.box_generation_mode() != BoxGenerationMode::None
-            && !is_display_contents(self.store, self.id)
-            && has_store_transform(self.store, self.id);
+        let is_contents = !self.is_root && self.effective_display() == NveDisplay::Contents;
+        let has_tf = !self.is_hidden()
+            && !is_contents
+            && match &self.responsive {
+                Some(r) => r.has_transform,
+                None => has_store_transform(self.store, self.id),
+            };
         ContainingBlockClaims {
             absolute: has_tf || is_open_ov || self.position().is_positioned(),
             fixed: has_tf || is_open_ov,
@@ -393,7 +317,7 @@ impl CoreStyle for StyleView<'_> {
 
     #[inline]
     fn border(&self) -> Rect<LengthPercentage> {
-        let bw = self.visual().border_width();
+        let bw = self.effective_border_width();
         if bw > 0.0 && bw.is_finite() {
             Rect::length(bw)
         } else {
@@ -494,108 +418,5 @@ impl FlexboxItemStyle for StyleView<'_> {
             NveAlignSelf::FlexEnd => Some(AlignSelf::FLEX_END),
             NveAlignSelf::Baseline => Some(AlignSelf::BASELINE),
         }
-    }
-}
-
-impl GridContainerStyle for StyleView<'_> {
-    type Repetition<'a>
-        = WordRepetition
-    where
-        Self: 'a;
-    type TemplateTrackList<'a>
-        = GridTrackIter<'a>
-    where
-        Self: 'a;
-    type AutoTrackList<'a>
-        = core::iter::Empty<TrackSizingFunction>
-    where
-        Self: 'a;
-    type TemplateLineNames<'a>
-        = NoNames<'a>
-    where
-        Self: 'a;
-    type GridTemplateAreas<'a>
-        = core::iter::Empty<GridTemplateArea<String>>
-    where
-        Self: 'a;
-
-    fn grid_template_rows(&self) -> Option<Self::TemplateTrackList<'_>> {
-        let g = self.store.try_row::<GridLayout>(self.id)?;
-        let res = self.store.resource::<GridTracks>(g.template_rows())?;
-        (!res.is_empty()).then(|| GridTrackIter(res.iter()))
-    }
-
-    fn grid_template_columns(&self) -> Option<Self::TemplateTrackList<'_>> {
-        let g = self.store.try_row::<GridLayout>(self.id)?;
-        let res = self.store.resource::<GridTracks>(g.template_columns())?;
-        (!res.is_empty()).then(|| GridTrackIter(res.iter()))
-    }
-
-    fn grid_auto_rows(&self) -> Self::AutoTrackList<'_> {
-        core::iter::empty()
-    }
-
-    fn grid_auto_columns(&self) -> Self::AutoTrackList<'_> {
-        core::iter::empty()
-    }
-
-    fn grid_template_areas(&self) -> Option<Self::GridTemplateAreas<'_>> {
-        None
-    }
-
-    fn grid_template_column_names(&self) -> Option<Self::TemplateLineNames<'_>> {
-        None
-    }
-
-    fn grid_template_row_names(&self) -> Option<Self::TemplateLineNames<'_>> {
-        None
-    }
-
-    fn gap(&self) -> Size<LengthPercentage> {
-        FlexboxContainerStyle::gap(self)
-    }
-
-    fn align_content(&self) -> AlignContent {
-        FlexboxContainerStyle::align_content(self)
-    }
-
-    fn justify_content(&self) -> AlignContent {
-        FlexboxContainerStyle::justify_content(self)
-    }
-
-    fn align_items(&self) -> AlignItems {
-        FlexboxContainerStyle::align_items(self)
-    }
-}
-
-impl GridItemStyle for StyleView<'_> {
-    fn grid_row(&self) -> Line<GridPlacement<String>> {
-        self.store
-            .try_row::<GridItem>(self.id)
-            .map_or(Line::auto(), |g| Self::placement(g.row_start(), g.row_end()))
-    }
-
-    fn grid_column(&self) -> Line<GridPlacement<String>> {
-        self.store.try_row::<GridItem>(self.id).map_or(Line::auto(), |g| {
-            Self::placement(g.column_start(), g.column_end())
-        })
-    }
-
-    fn align_self(&self) -> Option<AlignSelf> {
-        FlexboxItemStyle::align_self(self)
-    }
-}
-
-impl OofItemStyle for StyleView<'_> {
-    fn grid_row(&self) -> Line<GridPlacement<String>> {
-        GridItemStyle::grid_row(self)
-    }
-
-    fn grid_column(&self) -> Line<GridPlacement<String>> {
-        GridItemStyle::grid_column(self)
-    }
-
-    fn align_self(&self) -> Option<AlignSelf> {
-        FlexboxItemStyle::align_self(self)
     }
 }

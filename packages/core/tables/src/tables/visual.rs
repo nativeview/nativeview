@@ -2,7 +2,7 @@
 
 use nve_store::{word_flags, Length, NveTable, Res, Rgba, Str, WordEnum};
 
-use super::resources::{BackgroundFillRes, BoxShadows, ResponsiveRules};
+use super::resources::{BackgroundFillRes, BoxShadows, ContainerRules, ResponsiveRules};
 
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
@@ -278,7 +278,7 @@ pub struct Transform {
     pub origin_y: f32,
 }
 
-/// `@media` visibility gate and responsive rule patches.
+/// `@media` visibility gate and responsive `@media` / `@container` rule patches.
 #[derive(NveTable)]
 #[nve_table(name = "nve.responsive", storage = "sparse", flags = "publish")]
 pub struct Responsive {
@@ -288,9 +288,15 @@ pub struct Responsive {
     /// `MediaQuery` bytes 4..8 (`flags | color_scheme << 8 | pointer << 16`).
     #[effect(layout, paint)]
     pub show_on_env: u32,
-    #[effect(layout, paint)]
+    #[effect(layout, paint, composite)]
     pub rules: Res<ResponsiveRules>,
+    #[effect(layout, paint, composite)]
+    pub container_rules: Res<ContainerRules>,
 }
+
+const _: () = {
+    assert!(Responsive::DESC.defaults.len() == 4);
+};
 
 impl Responsive {
     /// Packs a [`crate::media::MediaQuery`] into `(show_on_widths, show_on_env)` words.

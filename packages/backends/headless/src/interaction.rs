@@ -35,13 +35,13 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
     }
 
     #[inline]
-    pub fn visit_effective_state_patches<'a>(
+    pub fn visit_effective_patches<'a>(
         &self,
         store: &'a NodeStore,
         id: NodeId,
         f: impl FnMut(RowPatchView<'a>),
     ) {
-        self.scene.visit_effective_state_patches(store, id, f);
+        self.scene.visit_effective_patches(store, id, f);
     }
 
     #[inline]

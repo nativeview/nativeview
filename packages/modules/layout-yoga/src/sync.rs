@@ -2,7 +2,7 @@
 //! for [`YogaLayoutEngine`].
 
 use nve_engine::InteractionTracker;
-use nve_layout::{MAX_TREE_DEPTH, ResolvedTextStyle, resolve_inherited_text};
+use nve_layout::{InheritedText, MAX_TREE_DEPTH, ResolvedTextStyle, resolve_inherited_text};
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, TableSlot};
 use nve_tables::tables::{
     Direction, Layout, Overlay, Scroll, TextInput, Typography, Visual, is_display_contents,
@@ -212,6 +212,7 @@ impl YogaLayoutEngine {
                     parent_text,
                     parent_rtl,
                     interaction,
+                    None,
                 );
                 if layout_changed {
                     self.mark_paragraph_dirty(id);
@@ -391,11 +392,15 @@ impl YogaLayoutEngine {
             self.overlays_dirty = true;
         }
 
+        // `@media` / `@container` typography needs the canonical `TaffyStoreLayout` engine.
         self.paragraphs.sync_changes(
             store,
             changes,
-            &self.resolved_text,
-            &self.resolved_rtl,
+            InheritedText {
+                text: &self.resolved_text,
+                rtl: &self.resolved_rtl,
+                responsive: None,
+            },
             interaction,
             self.typo_dirty,
         );

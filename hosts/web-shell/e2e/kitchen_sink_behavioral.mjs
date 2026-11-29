@@ -11,6 +11,7 @@ import path from "node:path";
 import { runCoreControlsSuite } from "./core_controls_e2e.mjs";
 import { runDynamicTypeBehavioralSuite } from "./dynamic_type_behavioral.mjs";
 import { runForcedColorsBehavioralSuite } from "./forced_colors_hidpi_e2e.mjs";
+import { runContainerQuerySuite } from "./container_query_e2e.mjs";
 import { runInspectorBehavioralSuite } from "./inspector_behavioral.mjs";
 
 export async function setViewport(cdp, width, height, mobile = false) {
@@ -930,6 +931,8 @@ export async function runKitchenSinkBehavioralSuite({
   if (spAfter.collapsed !== "false" || spAfter.w1 < spInfo.w0 + 60) {
     throw new Error(`SplitPane off-strip drag failed or collapsed on release: before=${spInfo.w0} after=${JSON.stringify(spAfter)}`);
   }
+
+  await runContainerQuerySuite({ cdp, evalJs, waitForCondition, capturePng, qaDir });
 
   // VirtualList controlled scroll: Jump #500 -> wheel -> Jump #0 -> wheel -> repeat Jump #0!
   await clickElement(cdp, findByTestId("ks-vl-jump-500"), "VirtualList Jump #500");

@@ -3,8 +3,50 @@
 //! contents child is replaced, recursively and in document order, by its own children. Contents
 //! nodes are never laid out; the rounding pass passes their parent's origin straight through.
 
-use nve_tables::tables::{is_display_contents, is_node_display_none, is_open_overlay};
 use nve_store::{NodeId, NodeStore};
+use nve_tables::media::MediaEnv;
+use nve_tables::tables::{
+    Display as NveDisplay, Responsive, ResponsiveRules, is_closed_overlay, is_display_contents,
+    is_hidden_text_input, is_node_display_none, is_open_overlay,
+};
+
+#[inline]
+pub(super) fn is_effective_display_contents_media(
+    store: &NodeStore,
+    id: NodeId,
+    media_env: Option<&MediaEnv>,
+) -> bool {
+    let Some(env) = media_env else {
+        return is_display_contents(store, id);
+    };
+    if !store.has::<Responsive>(id) {
+        return is_display_contents(store, id);
+    }
+    if is_hidden_text_input(store, id) || is_closed_overlay(store, id) {
+        return false;
+    }
+    let Some(resp) = store.try_row::<Responsive>(id) else {
+        return is_display_contents(store, id);
+    };
+    if resp.show_on().is_some_and(|q| !q.matches(env)) {
+        return false;
+    }
+    let mut disp = store
+        .try_row::<nve_tables::tables::Layout>(id)
+        .map_or(NveDisplay::Flex, |l| l.display());
+    if !resp.rules().is_none()
+        && let Some(mrules) = store.resource::<ResponsiveRules>(resp.rules())
+    {
+        for (q, pv) in mrules.iter() {
+            if q.matches(env)
+                && let Some(d) = pv.get_prop(nve_tables::tables::Layout::DISPLAY)
+            {
+                disp = d;
+            }
+        }
+    }
+    disp == NveDisplay::Contents
+}
 
 use super::node_lists::NodeLists;
 
@@ -73,13 +115,15 @@ impl BoxChildren {
     }
 
     /// Recomputes `parent`'s box children from the live tree, optionally omitting open overlays
-    /// hoisted to the layout root and appending `extra_children` (hoisted overlays on `root`).
+    /// hoisted to the layout root and appending `extra_children` (hoisted overlays on `root`). With
+    /// `media_env`, `@media` rules that patch `display` decide which children are `contents`.
     pub(super) fn rebuild(
         &mut self,
         store: &NodeStore,
         parent: NodeId,
         exclude_open_overlays: bool,
         extra_children: &[NodeId],
+        media_env: Option<&MediaEnv>,
     ) {
         let idx = parent.index();
         // Paragraph roots are box leaves: their children are inline runs compiled into
@@ -93,7 +137,7 @@ impl BoxChildren {
         let children = store.children(parent);
         let flatten = !extra_children.is_empty()
             || children.iter().any(|&c| {
-                is_display_contents(store, c)
+                is_effective_display_contents_media(store, c, media_env)
                     || store.is_inline(c)
                     || (exclude_open_overlays && Self::is_hoisted_child(store, c))
             });
@@ -115,7 +159,7 @@ impl BoxChildren {
             if store.is_inline(child) {
                 continue;
             }
-            if is_display_contents(store, child) {
+            if is_effective_display_contents_media(store, child, media_env) {
                 if !store.is_inline_context_root(child) {
                     self.stack.extend(store.children(child).iter().rev());
                 }

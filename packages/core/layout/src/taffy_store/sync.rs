@@ -4,14 +4,19 @@
 use nve_abi::table::effect;
 use nve_engine::InteractionTracker;
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
+use nve_tables::container::ContainerEnv;
 use nve_tables::tables::{
-    Direction as NveDirection, Layout as NveLayout, Overlay, TextInput, Transform as TransformTable,
-    Typography, is_display_contents, is_node_display_none, is_open_overlay,
+    Direction as NveDirection, Layout as NveLayout, Overlay, Responsive, TextInput,
+    Transform as TransformTable, Typography, is_display_contents, is_node_display_none,
+    is_open_overlay,
 };
 use taffy::tree::ClearState;
 
-use crate::{ResolvedBoxEdges, ResolvedTextStyle, resolve_inherited_text};
+use crate::{InheritedText, ResolvedBoxEdges, ResolvedTextStyle, resolve_inherited_text};
 
+use super::contents::is_effective_display_contents_media;
+use super::responsive::committed_container_env;
+use super::responsive_text::ResponsiveTextEnv;
 use super::transform_cb::{has_store_transform, subtree_has_out_of_flow};
 use super::{TaffyStoreLayout, UnroundedBox};
 
@@ -75,6 +80,7 @@ impl TaffyStoreLayout {
                 .chain(&td.detached)
                 .any(|&id| !store.is_inline(id))
         });
+        let responsive_changed = changes.table(Responsive::slot()).is_some();
         let box_topology_changed = changes.created.iter().any(|&id| !store.is_inline(id))
             || changes
                 .removed
@@ -89,17 +95,29 @@ impl TaffyStoreLayout {
             || layout_reshaped
             || input_reshaped
             || overlay_reshaped
+            || responsive_changed
         {
             self.inherit_dirty = true;
             self.committed_store_rev = None;
         }
+        if box_topology_changed || responsive_changed {
+            self.responsive_tree_dirty = true;
+        }
 
         // Sync compiled paragraphs (lifting inline edits to owning paragraph roots).
+        let cenvs = &self.resolved_container_env;
+        let lookup = |n: NodeId| committed_container_env(cenvs, n);
         self.paragraphs.sync_changes(
             store,
             changes,
-            &self.resolved_text,
-            &self.resolved_rtl,
+            InheritedText {
+                text: &self.resolved_text,
+                rtl: &self.resolved_rtl,
+                responsive: (self.responsive_node_count > 0).then_some(ResponsiveTextEnv {
+                    media: &self.media_env,
+                    container_env_of: &lookup,
+                }),
+            },
             interaction,
             self.inherit_dirty,
         );
@@ -138,16 +156,38 @@ impl TaffyStoreLayout {
                 self.resolved_rtl[idx] = false;
                 self.was_contents[idx] = false;
                 self.was_transformed[idx] = false;
+                if self.had_responsive[idx] {
+                    self.had_responsive[idx] = false;
+                    self.responsive_node_count = self.responsive_node_count.saturating_sub(1);
+                    self.responsive_tree_dirty = true;
+                }
+                if self.had_container[idx] {
+                    self.had_container[idx] = false;
+                    self.container_node_count = self.container_node_count.saturating_sub(1);
+                    self.responsive_tree_dirty = true;
+                }
+                if idx < self.cached_env_hash.len() {
+                    self.cached_env_hash[idx] = 0;
+                    self.para_last_env_hash[idx] = 0;
+                }
+                if idx < self.container_env_by_node.len() {
+                    self.container_env_by_node[idx] = (0, ContainerEnv::NONE);
+                    self.resolved_container_env[idx] = (0, ContainerEnv::NONE);
+                }
                 self.resolved_text[idx] = ResolvedTextStyle::default();
                 self.hoisted.release(idx);
                 self.box_children.release(idx);
             }
         }
         for &id in &changes.created {
-            if !store.is_live(id) || store.is_inline(id) {
+            if !store.is_live(id) {
                 continue;
             }
             let idx = id.index();
+            self.sync_node_responsive_counters(store, id);
+            if store.is_inline(id) {
+                continue;
+            }
             self.caches[idx].clear();
             self.boxes[idx] = UnroundedBox::default();
             if self.capture_box_edges && idx < self.box_edges.len() {
@@ -159,9 +199,43 @@ impl TaffyStoreLayout {
             self.was_contents[idx] = false;
             self.was_transformed[idx] = has_store_transform(store, id);
             self.was_hoisted_overlay[idx] = false;
+            if idx < self.cached_env_hash.len() {
+                self.cached_env_hash[idx] = 0;
+                self.para_last_env_hash[idx] = 0;
+            }
+            if idx < self.container_env_by_node.len() {
+                self.container_env_by_node[idx] = (0, ContainerEnv::NONE);
+                self.resolved_container_env[idx] = (0, ContainerEnv::NONE);
+            }
             self.hoisted.release(idx);
             self.box_children.release(idx);
             self.mark_dirty(store, id);
+        }
+        if let Some(resp_td) = changes.table(Responsive::slot()) {
+            for &id in resp_td.nodes.iter().chain(&resp_td.detached) {
+                if store.is_live(id) {
+                    self.sync_node_responsive_counters(store, id);
+                    if id.index() < self.para_last_env_hash.len() {
+                        self.para_last_env_hash[id.index()] = 0;
+                    }
+                    if !store.is_inline(id) {
+                        self.mark_dirty(store, id);
+                    }
+                }
+            }
+        }
+        let ct_word_bit = 1u32 << NveLayout::CONTAINER_TYPE.word();
+        if let Some(layout_td) = changes.table(NveLayout::slot()) {
+            for (&id, &m) in layout_td.nodes.iter().zip(&layout_td.masks) {
+                if (m & ct_word_bit) != 0 && store.is_live(id) {
+                    self.sync_node_responsive_counters(store, id);
+                }
+            }
+            for &id in &layout_td.detached {
+                if store.is_live(id) {
+                    self.sync_node_responsive_counters(store, id);
+                }
+            }
         }
         for &id in &changes.children {
             if !store.is_inline(id) && !store.is_inline_context_root(id) {
@@ -225,9 +299,15 @@ impl TaffyStoreLayout {
         interaction: &InteractionTracker,
         dirty_nodes: &[NodeId],
     ) -> (&[NodeId], &[NodeId]) {
+        let cenvs = &self.resolved_container_env;
+        let lookup = |n: NodeId| committed_container_env(cenvs, n);
+        let responsive = (self.responsive_node_count > 0).then_some(ResponsiveTextEnv {
+            media: &self.media_env,
+            container_env_of: &lookup,
+        });
         let layout_count = self
             .paragraphs
-            .sync_interaction_dirty(store, interaction, dirty_nodes)
+            .sync_interaction_dirty(store, interaction, dirty_nodes, responsive)
             .0
             .len();
         if layout_count > 0 {
@@ -258,10 +338,12 @@ impl TaffyStoreLayout {
         self.resolved_rtl.get(id.index()).copied() != Some(rtl)
     }
 
+
     /// A `display` / hidden-input change on `id` reshapes box children only when it flips
     /// whether `id` is `display: contents`.
     fn display_change_reshapes_boxes(&self, store: &NodeStore, id: NodeId) -> bool {
-        is_display_contents(store, id)
+        let media = (self.responsive_node_count > 0).then_some(&self.media_env);
+        is_effective_display_contents_media(store, id, media)
             != self.was_contents.get(id.index()).copied().unwrap_or(false)
     }
 
@@ -281,6 +363,16 @@ impl TaffyStoreLayout {
         self.was_hoisted_overlay.fill(false);
         self.hoisted_overlays.clear();
         self.has_hoisted_overlays = false;
+        self.had_responsive.fill(false);
+        self.had_container.fill(false);
+        self.responsive_node_count = 0;
+        self.container_node_count = 0;
+        self.counts_dirty = true;
+        self.responsive_tree_dirty = true;
+        self.cached_env_hash.fill(0);
+        self.para_last_env_hash.fill(0);
+        self.container_env_by_node.fill((0, ContainerEnv::NONE));
+        self.resolved_container_env.fill((0, ContainerEnv::NONE));
         self.pass_root = None;
         self.dry.invalidate();
         self.inherit_dirty = true;
@@ -363,6 +455,14 @@ impl TaffyStoreLayout {
         self.hoisted_overlays.clear();
 
         let root_hidden = is_node_display_none(store, root);
+        if self.counts_dirty {
+            self.rebuild_responsive_counters(store);
+        }
+        let media_for_contents = if self.responsive_node_count > 0 {
+            Some(self.media_env)
+        } else {
+            None
+        };
         self.inherit_stack.clear();
         self.inherit_stack
             .push((root, false, ResolvedTextStyle::default(), false));
@@ -387,7 +487,8 @@ impl TaffyStoreLayout {
 
             self.node_gens[idx] = id.generation();
             self.resolved_rtl[idx] = rtl;
-            let contents = is_display_contents(store, id);
+            let contents =
+                is_effective_display_contents_media(store, id, media_for_contents.as_ref());
             self.was_contents[idx] = contents;
             self.was_transformed[idx] = has_store_transform(store, id);
             self.resolved_text[idx] = text;
@@ -404,13 +505,22 @@ impl TaffyStoreLayout {
             }
 
             if store.is_inline_context_root(id) {
+                let cenvs = &self.resolved_container_env;
+                let lookup = |n: NodeId| committed_container_env(cenvs, n);
                 let (para_layout_changed, _) = self.paragraphs.sync_inherited_paragraph(
                     store,
                     id,
                     parent_text,
                     parent_rtl,
                     interaction,
+                    (self.responsive_node_count > 0).then_some(ResponsiveTextEnv {
+                        media: &self.media_env,
+                        container_env_of: &lookup,
+                    }),
                 );
+                if idx < self.para_last_env_hash.len() {
+                    self.para_last_env_hash[idx] = 0;
+                }
                 if dir_changed || para_layout_changed {
                     self.mark_dirty(store, id);
                 }
@@ -426,7 +536,13 @@ impl TaffyStoreLayout {
                     self.box_children.release(idx);
                 } else {
                     self.box_children
-                        .rebuild(store, id, has_overlays && !self_hidden, &[]);
+                        .rebuild(
+                        store,
+                        id,
+                        has_overlays && !self_hidden,
+                        &[],
+                        media_for_contents.as_ref(),
+                    );
                 }
             }
 
@@ -441,6 +557,7 @@ impl TaffyStoreLayout {
                 root,
                 has_overlays && !root_hidden,
                 &self.hoisted_overlays,
+                media_for_contents.as_ref(),
             );
         }
         let mut new_hoisted_sig = 0u64;
@@ -458,4 +575,5 @@ impl TaffyStoreLayout {
         self.box_children.compact_if_fragmented();
         self.committed_store_rev = Some((store.instance_id(), store.frame()));
     }
+
 }

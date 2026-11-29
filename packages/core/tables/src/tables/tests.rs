@@ -45,6 +45,10 @@ fn all_core_tables_fit_32_words_and_register_cleanly() {
         nve_abi::table::effect::PAINT
     );
     // Scroll overscroll_behavior_{x,y} and overflow_anchor must pack into Word 2 (PAINT, 0 extra words).
+    // Layout::container_type packs into existing Word 24 (26 words total, 0 extra words).
+    assert_eq!(Layout::DESC.defaults.len(), 26);
+    assert_eq!(Layout::CONTAINER_TYPE.word(), 24);
+    assert_eq!(Responsive::DESC.defaults.len(), 4);
     assert_eq!(Scroll::DESC.defaults.len(), 11);
     let sb_word = Scroll::DESC
         .fields
@@ -81,7 +85,8 @@ fn core_tables_roundtrip_through_nve2_wire() {
         .height(Length::percent(50.0))
         .flex_direction(FlexDirection::Row)
         .align_self(AlignSelf::Center)
-        .padding_inline_logical(true);
+        .padding_inline_logical(true)
+        .container_type(ContainerType::InlineSize);
     tx.edit::<GridLayout>(n)
         .template_columns(Some(GridTracks::new(vec![
             GridTrack::Px(100.0),
@@ -117,7 +122,13 @@ fn core_tables_roundtrip_through_nve2_wire() {
         .rules(Some(ResponsiveRules::new(vec![ResponsiveRule {
             query: MediaQuery::min_width(768),
             patch: RowPatch::new().opacity(0.5),
-        }])));
+        }])))
+        .container_rules(Some(ContainerRules::new(vec![
+            crate::container::ContainerRule::new(
+                crate::container::ContainerQuery::min_width(480),
+                RowPatch::new().opacity(0.8),
+            ),
+        ])));
     tx.edit::<Interaction>(n)
         .listen(InteractionEvent::Press)
         .listen(InteractionEvent::PointerDown)
@@ -177,6 +188,7 @@ fn core_tables_roundtrip_through_nve2_wire() {
     assert_eq!(l.height(), Length::percent(50.0));
     assert_eq!(l.align_self(), AlignSelf::Center);
     assert!(l.padding_inline_logical());
+    assert_eq!(l.container_type(), ContainerType::InlineSize);
 
     let v = dst.try_row::<Visual>(n).unwrap();
     assert_eq!(v.background(), Rgba::rgb(20, 30, 40));
@@ -216,7 +228,7 @@ fn core_tables_roundtrip_through_nve2_wire() {
         )
     );
 
-    // 4. ResponsiveRules exact field equality
+    // 4. ResponsiveRules & ContainerRules exact field equality
     let resp = dst.try_row::<Responsive>(n).unwrap();
     let rrules: Vec<_> = dst
         .resource::<ResponsiveRules>(resp.rules())
@@ -225,6 +237,16 @@ fn core_tables_roundtrip_through_nve2_wire() {
         .map(|(q, p)| (q, p.get_prop(Visual::OPACITY)))
         .collect();
     assert_eq!(rrules, vec![(MediaQuery::min_width(768), Some(0.5))]);
+    let crules: Vec<_> = dst
+        .resource::<ContainerRules>(resp.container_rules())
+        .unwrap()
+        .iter()
+        .map(|(q, p)| (q, p.get_prop(Visual::OPACITY)))
+        .collect();
+    assert_eq!(
+        crules,
+        vec![(crate::container::ContainerQuery::min_width(480), Some(0.8))]
+    );
 
     let typo = dst.try_row::<Typography>(n).unwrap();
     assert!(typo.is_font_size_explicit());

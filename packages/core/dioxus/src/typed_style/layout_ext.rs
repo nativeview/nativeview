@@ -5,11 +5,12 @@ use nve_abi::Dimension;
 use nve_tables::layout_ext::{
     GridTrack, GridTrackPlacement, LayoutDirection, PositionMode,
 };
-use nve_tables::tables::Display;
+use nve_tables::tables::{ContainerType, Display};
 use nve_tables::transform::Transform2D;
 
 use super::merge::{
-    E_ASPECT_RATIO, E_COL_GAP, E_DIRECTION, E_DISPLAY, E_FLEX_BASIS, E_GRID_COLS, E_GRID_COL_ITEM,
+    E_ASPECT_RATIO, E_COL_GAP, E_CONTAINER_TYPE, E_DIRECTION, E_DISPLAY, E_FLEX_BASIS, E_GRID_COLS,
+    E_GRID_COL_ITEM,
     E_GRID_ROWS, E_GRID_ROW_ITEM, E_INSET_BOTTOM, E_INSET_LEFT, E_INSET_RIGHT, E_INSET_TOP,
     E_MAR_INLINE_END, E_MAR_INLINE_START, E_PAD_INLINE_END, E_PAD_INLINE_START, E_POSITION,
     E_ROW_GAP,
@@ -125,6 +126,29 @@ impl TypedStyle {
     #[inline]
     pub fn inset_left_px(self, v: f32) -> Self {
         self.inset_left(Dimension::Points(Self::sanitize(v)))
+    }
+
+    // --- CSS container queries ---
+
+    /// CSS `container-type`: makes this box a query container for its descendants' `@container`
+    /// rules ([`TypedStyle::at_container`]), with size containment on the queried axes.
+    #[inline]
+    pub fn container_type(mut self, container_type: ContainerType) -> Self {
+        self.ext_mut().container_type = container_type;
+        self.layout_ext_mask |= E_CONTAINER_TYPE;
+        self
+    }
+
+    /// `container-type: inline-size` (width queries; height stays content-sized).
+    #[inline]
+    pub fn container_inline_size(self) -> Self {
+        self.container_type(ContainerType::InlineSize)
+    }
+
+    /// `container-type: size` (width + height queries; both axes are size-contained).
+    #[inline]
+    pub fn container_size(self) -> Self {
+        self.container_type(ContainerType::Size)
     }
 
     // --- CSS Grid ---

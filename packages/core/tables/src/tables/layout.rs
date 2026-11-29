@@ -109,6 +109,18 @@ pub enum BoxSizing {
     ContentBox = 1,
 }
 
+/// CSS `container-type` containment mode for `@container` size queries.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
+pub enum ContainerType {
+    #[default]
+    Normal = 0,
+    /// Inline-axis size containment + layout containment (`container-type: inline-size`).
+    InlineSize = 1,
+    /// Dual-axis (inline + block) size containment + layout containment (`container-type: size`).
+    Size = 2,
+}
+
 /// Box geometry of every node (Flexbox / Grid item / absolute position). Dense: every node lays
 /// out, and keeping insets here keeps the layout loop free of presence branches.
 #[derive(NveTable)]
@@ -210,6 +222,9 @@ pub struct Layout {
     /// `margin_left/right` are inline-start/end (flip under RTL).
     #[effect(layout)]
     pub margin_inline_logical: bool,
+    /// CSS `container-type` containment mode (2 bits packed into existing Word 24; 0 extra words).
+    #[effect(layout)]
+    pub container_type: ContainerType,
 }
 
 /// CSS Grid container templates (gaps live in `Layout`).

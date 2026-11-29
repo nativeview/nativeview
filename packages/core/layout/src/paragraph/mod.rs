@@ -12,6 +12,17 @@ use nve_abi::{
 use nve_store::{NodeStore, Rgba, Span, SpanPool};
 
 use crate::measure::ResolvedTextStyle;
+use crate::taffy_store::responsive_text::ResponsiveTextEnv;
+
+/// Resolved inheritance paragraphs compile against: every box's resolved text style and
+/// direction (indexed by node slot; empty = defaults), plus the active responsive environment
+/// (`None` when no `@media` / `@container` rule exists).
+#[derive(Clone, Copy, Default)]
+pub struct InheritedText<'a> {
+    pub text: &'a [ResolvedTextStyle],
+    pub rtl: &'a [bool],
+    pub responsive: Option<ResponsiveTextEnv<'a>>,
+}
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct InlineDfsFrame {

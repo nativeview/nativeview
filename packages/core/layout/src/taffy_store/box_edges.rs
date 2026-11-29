@@ -7,7 +7,8 @@
 use std::sync::Arc;
 
 use nve_engine::{InteractionTracker, LayoutRect, Viewport};
-use nve_store::{ChangeSet, NodeId, NodeStore};
+use nve_store::{ChangeSet, NodeId, NodeStore, RowPatchView};
+use nve_tables::media::MediaEnv;
 
 use crate::{
     ParagraphStore, ResolvedBoxEdges, SizeConstraints, StoreLayoutEngine, SurfaceMeasure,
@@ -152,5 +153,18 @@ impl StoreLayoutEngine for TaffyStoreLayout {
 
     fn reset(&mut self) {
         TaffyStoreLayout::reset(self);
+    }
+
+    fn set_media_env(&mut self, env: MediaEnv) -> bool {
+        TaffyStoreLayout::set_media_env(self, env)
+    }
+
+    fn visit_responsive_patches<'a>(
+        &self,
+        store: &'a NodeStore,
+        id: NodeId,
+        f: &mut dyn FnMut(RowPatchView<'a>),
+    ) {
+        TaffyStoreLayout::visit_responsive_patches(self, store, id, f);
     }
 }

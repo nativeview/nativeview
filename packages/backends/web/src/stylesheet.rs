@@ -12,7 +12,11 @@ use nve_tables::tables::{
 use nve_store::{NodeId, NodeStore};
 
 use crate::css::{format_content_class, write_store_node_css};
-use crate::media_css::{compile_node_media_rules_view, CompiledMediaRule};
+use crate::media_css::{
+    compile_node_container_rules_view, compile_node_media_rules_view, CompiledConditionalRule,
+    ConditionalTier,
+};
+use nve_tables::container::ContainerRules;
 use crate::state_css::{compile_node_state_rules_view, format_cursor_rule, CompiledStateRule};
 use crate::table_system::WebTableRegistry;
 
@@ -41,7 +45,7 @@ pub struct ResolvedNodeStyle {
     pub cursor_rule: Option<(&'static str, &'static str)>,
     /// Plugin class rules (`class`, `decls`) contributed via `WebTableSystem::resolve_style`.
     pub class_rules: Vec<(String, String)>,
-    pub media_rules: Vec<CompiledMediaRule>,
+    pub media_rules: Vec<CompiledConditionalRule>,
     pub state_rules: Vec<CompiledStateRule>,
 }
 
@@ -53,7 +57,7 @@ impl ResolvedNodeStyle {
     }
 
     /// Applies the `@media`-gated rule `rule` to this node.
-    pub fn push_media_rule(&mut self, rule: CompiledMediaRule) {
+    pub fn push_media_rule(&mut self, rule: CompiledConditionalRule) {
         self.push_class(&rule.class_name);
         self.media_rules.push(rule);
     }
@@ -105,7 +109,7 @@ pub struct StyleSheetCache {
     /// Every known structural class (registered, empty-decl, or seeded from SSR hashes); shares
     /// each class allocation with [`Self::structural`].
     pub(crate) structural_known: HashSet<Rc<str>>,
-    pub(crate) media: Vec<CompiledMediaRule>,
+    pub(crate) media: Vec<CompiledConditionalRule>,
     pub(crate) media_seen: HashSet<String>,
     pub(crate) state: [Vec<CompiledStateRule>; STATE_TIER_COUNT],
     pub(crate) state_seen: HashSet<String>,
@@ -201,7 +205,8 @@ impl StyleSheetCache {
         for mr in std::mem::take(&mut resolved.media_rules) {
             if self.media_seen.insert(mr.class_name.clone()) {
                 #[cfg(target_arch = "wasm32")]
-                self.pending_media.push(format!("@layer nve-m{{{}}}", mr.to_css_rule()));
+                self.pending_media
+                    .push(format!("@layer {}{{{}}}", mr.tier.layer(), mr.to_css_rule()));
                 self.media.push(mr);
             }
         }
@@ -243,7 +248,7 @@ impl StyleSheetCache {
 
     /// Serializes all accumulated rules (structural, then `@media`, then ordered state tiers)
     /// into CSS Cascade Layers so SSR `<style data-nve-ssr>` and live `adoptedStyleSheets`
-    /// maintain identical tier ordering (`nve-base < nve-s < nve-m < nve-st0..4`).
+    /// maintain identical tier ordering (`nve-base < nve-s < nve-m < nve-cq < nve-st0..4`).
     pub fn serialize_css(&self) -> (String, Vec<String>) {
         self.serialize_css_since(CssWatermark::default())
     }
@@ -267,10 +272,14 @@ impl StyleSheetCache {
             }
             css.push('}');
         }
-        let media = self.media.get(mark.media..).unwrap_or_default();
-        if !media.is_empty() {
-            css.push_str("@layer nve-m{");
-            for mr in media {
+        let conditional = self.media.get(mark.media..).unwrap_or_default();
+        for tier in [ConditionalTier::Media, ConditionalTier::Container] {
+            let mut rules = conditional.iter().filter(|r| r.tier == tier).peekable();
+            if rules.peek().is_none() {
+                continue;
+            }
+            let _ = write!(css, "@layer {}{{", tier.layer());
+            for mr in rules {
                 mr.write_css_rule_into(&mut css);
                 hashes.push(mr.class_name.clone());
             }
@@ -393,6 +402,9 @@ pub fn resolve_store_node_style(
         };
         let start = out.media_rules.len();
         compile_node_media_rules_view(resp.show_on(), rules_view, Some(store), &mut out.media_rules);
+        if let Some(container_rules) = store.resource::<ContainerRules>(resp.container_rules()) {
+            compile_node_container_rules_view(container_rules, Some(store), &mut out.media_rules);
+        }
         for compiled in &out.media_rules[start..] {
             out.classes.push(' ');
             out.classes.push_str(&compiled.class_name);
