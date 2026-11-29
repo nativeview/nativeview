@@ -3,8 +3,27 @@ import CoreGraphics
 import Foundation
 import NveHost
 import NveHostAbi
+import SwiftUI
 import XCTest
 @testable import NveSwiftUI
+
+private let modalFlags = UInt16(NVE_OVERLAY_FLAG_MODAL | NVE_OVERLAY_FLAG_BACKDROP_SCRIM | NVE_OVERLAY_FLAG_LIGHT_DISMISS)
+
+private func keyOf(_ event: NveSwiftUI.NveEvent?) -> String? {
+    if case let .key(key, _, _, _, _)? = event?.payload { return key }
+    return nil
+}
+
+/// RGBA of `image` at `(x, y)` (top-left origin).
+private func rgba(_ image: CGImage, _ x: Int, _ y: Int) -> [UInt8] {
+    var px = [UInt8](repeating: 0, count: 4)
+    let ctx = CGContext(
+        data: &px, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)!
+    ctx.draw(image, in: CGRect(x: -CGFloat(x), y: -CGFloat(image.height - 1 - y),
+                               width: CGFloat(image.width), height: CGFloat(image.height)))
+    return px
+}
 
 final class NveTopLayerPortalTests: XCTestCase {
     override func setUp() {
@@ -12,7 +31,7 @@ final class NveTopLayerPortalTests: XCTestCase {
         MockRuntime.shared.reset()
     }
 
-    private func makeSceneWithOverlay(flags: UInt16, layer: UInt8) -> (
+    private func makeSceneWithOverlay(flags: UInt16, layer: UInt8, backdropColor: UInt32 = 0x8C2A_170F) -> (
         controller: NveSurfaceController,
         bgInput: NodeId,
         bgScroll: NodeId,
@@ -46,25 +65,29 @@ final class NveTopLayerPortalTests: XCTestCase {
         b.setChildren(clippedCard, [bgInput, overlay])
         b.setChildren(overlay, [overlayScroll])
         b.setChildren(overlayScroll, [overlayInput])
-        b.addOverlay(overlay, rect: CGRect(x: 100, y: 80, width: 200, height: 120), flags: flags, layer: layer)
+        b.addOverlay(overlay, rect: CGRect(x: 100, y: 80, width: 200, height: 120), flags: flags, layer: layer,
+                     backdropColor: backdropColor)
         MockRuntime.shared.scene = b
         let controller = try! NveSurfaceController(getInterface: nil, runtimeApi: MockRuntime.api, textMeasurer: nil)
         controller.store.sync()
         return (controller, bgInput, bgScroll, overlay, overlayInput, overlayScroll)
     }
 
-    func testModalOverlaySuppressesBackgroundInputsA11yScrollAndHandlesEscape() {
-        let modalFlags = UInt16(NVE_OVERLAY_FLAG_MODAL | NVE_OVERLAY_FLAG_BACKDROP_SCRIM | NVE_OVERLAY_FLAG_LIGHT_DISMISS)
+    func testModalOverlayMakesBackgroundInertAndPressesOnTheSharedPolicy() {
         let env = makeSceneWithOverlay(flags: modalFlags, layer: 2)
         let store = env.controller.store
 
-        // 1. Background `paintOrderedChildren` omits the overlay node; modal suppresses background inputs/a11y.
+        // 1. The modal makes the background inert: none of its inputs / a11y elements are mounted.
         let layered = store.layeredSceneOverlays(includeTextInputs: true, includeSelectableText: true)
         XCTAssertTrue(layered.hasModalOverlay)
-        XCTAssertEqual(layered.overlays.count, 1)
+        XCTAssertTrue(layered.capturesHits)
+        XCTAssertEqual(layered.overlayCount, 1)
         XCTAssertTrue(layered.backgroundInputs.isEmpty)
         XCTAssertTrue(layered.backgroundAccessibility.isEmpty)
         XCTAssertEqual(layered.topLayerInputs.map(\.id), [env.overlayInput])
+        XCTAssertEqual(layered.topLayerSkip.inputs, [env.overlayInput])
+        XCTAssertFalse(layered.topLayerAccessibilityLayer.contains { $0.id == env.overlayInput },
+                       "the native field exposes its own accessibility element")
         // Overlay input frame is translated by `(ov.x - base.x, ov.y - base.y) = (90, 70)`.
         XCTAssertEqual(layered.topLayerInputs.first?.frame.origin.x ?? -1, 110, accuracy: 0.5)
         XCTAssertEqual(layered.topLayerInputs.first?.frame.origin.y ?? -1, 90, accuracy: 0.5)
@@ -73,34 +96,80 @@ final class NveTopLayerPortalTests: XCTestCase {
         XCTAssertNil(store.scrollTarget(at: CGPoint(x: 15, y: 15)))
         XCTAssertEqual(store.scrollTarget(at: CGPoint(x: 150, y: 120)), env.overlayScroll)
 
-        // 3. Outside press triggers light-dismiss; inside press passes through.
-        XCTAssertEqual(store.evaluateTopLayerPress(at: CGPoint(x: 15, y: 15)), .dismiss(env.overlay))
-        XCTAssertEqual(store.evaluateTopLayerPress(at: CGPoint(x: 150, y: 120)), .passThrough)
+        // 3. Pointer DOWN outside a light-dismiss modal closes it and swallows the press; inside
+        //    is a normal press.
+        XCTAssertEqual(store.topLayerPress(at: CGPoint(x: 15, y: 15)),
+                       TopLayerPress(outcome: .lightDismiss, target: env.overlay, modalBarrier: true))
+        XCTAssertEqual(store.topLayerPress(at: CGPoint(x: 150, y: 120)), .inside)
 
-        // 4. Escape dispatches custom `"close"` event targeted at the modal overlay.
-        XCTAssertTrue(env.controller.handleEscapeKey())
-        let closed = MockRuntime.shared.dispatched.last?.first
-        XCTAssertEqual(closed?.kind, .custom)
-        XCTAssertEqual(closed?.name, "close")
-        XCTAssertEqual(closed?.nodeId, env.overlay.raw)
+        // 4. The layered sets are built once per frame and reused by every body evaluation.
+        XCTAssertEqual(store.layeredCache?.key.frame, 1)
+        XCTAssertEqual(store.layeredSceneOverlays(includeTextInputs: true, includeSelectableText: true), layered)
+        XCTAssertNotEqual(store.layeredSceneOverlays(includeTextInputs: false, includeSelectableText: false), layered,
+                          "other options rebuild")
+        XCTAssertEqual(store.layeredCache?.key.includeTextInputs, false)
+    }
+
+    func testEscapeIsForwardedAsKeyDownAndNeverClosesInTheHost() {
+        // Without CLOSE_ON_ESCAPE the modal swallows the close request: forwarded, not consumed.
+        let env = makeSceneWithOverlay(flags: modalFlags, layer: 2)
+        XCTAssertFalse(env.controller.forwardCloseRequestKey("Escape"))
+        var sent = MockRuntime.shared.dispatched.last?.first
+        XCTAssertEqual(sent?.kind, .keyDown)
+        XCTAssertEqual(sent?.nodeId, NodeId.root.raw)
+        XCTAssertEqual(keyOf(sent), "Escape")
+
+        // An escapable overlay owns it: consumed, and still only the KeyDown reaches the runtime
+        // (the runtime sends `close`, [INV:close-request-single-path]).
+        let escEnv = makeSceneWithOverlay(flags: modalFlags | UInt16(NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE), layer: 2)
+        XCTAssertEqual(escEnv.controller.store.closeRequestTarget, escEnv.overlay)
+        XCTAssertTrue(escEnv.controller.forwardCloseRequestKey("GoBack"))
+        let batch = MockRuntime.shared.dispatched.last ?? []
+        XCTAssertEqual(batch.count, 1)
+        sent = batch.first
+        XCTAssertEqual(sent?.kind, .keyDown)
+        XCTAssertEqual(keyOf(sent), "GoBack")
+        XCTAssertFalse(MockRuntime.shared.dispatched.joined().contains { $0.name == "close" })
+    }
+
+    @MainActor
+    func testScrimPaintsTheItemBackdropColor() throws {
+        // Opaque blue scrim: rgba(0, 0, 255, 255) packed r | g<<8 | b<<16 | a<<24.
+        let env = makeSceneWithOverlay(flags: modalFlags, layer: 2, backdropColor: 0xFFFF_0000)
+        let store = env.controller.store
+        let canvas = Canvas { ctx, size in NveSceneRenderer.drawTopLayers(store: store, into: &ctx, viewportSize: size) }
+            .frame(width: 400, height: 300)
+        let renderer = ImageRenderer(content: canvas)
+        renderer.scale = 1
+        let cg = try XCTUnwrap(renderer.cgImage)
+        XCTAssertEqual(rgba(cg, 20, 280), [0, 0, 255, 255], "backdrop outside the modal")
+
+        let none = makeSceneWithOverlay(flags: UInt16(NVE_OVERLAY_FLAG_MODAL), layer: 2, backdropColor: 0xFFFF_0000)
+        let noScrim = ImageRenderer(content: Canvas { ctx, size in
+            NveSceneRenderer.drawTopLayers(store: none.controller.store, into: &ctx, viewportSize: size)
+        }.frame(width: 400, height: 300))
+        noScrim.scale = 1
+        XCTAssertEqual(rgba(try XCTUnwrap(noScrim.cgImage), 20, 280)[3], 0, "no BACKDROP_SCRIM, no scrim")
     }
 
     func testAlertModalBlocksWithoutLightDismissAndManualToastPassesThrough() {
         // Alert dialog: MODAL | BACKDROP_SCRIM (no LIGHT_DISMISS).
         let alertFlags = UInt16(NVE_OVERLAY_FLAG_MODAL | NVE_OVERLAY_FLAG_BACKDROP_SCRIM)
         let alertEnv = makeSceneWithOverlay(flags: alertFlags, layer: 2)
-        XCTAssertEqual(alertEnv.controller.store.evaluateTopLayerPress(at: CGPoint(x: 5, y: 5)), .blockedByModal)
+        XCTAssertEqual(alertEnv.controller.store.topLayerPress(at: CGPoint(x: 5, y: 5)),
+                       TopLayerPress(outcome: .blockedByModal, target: nil, modalBarrier: true))
         XCTAssertNil(alertEnv.controller.store.scrollTarget(at: CGPoint(x: 5, y: 5)))
-        XCTAssertEqual(alertEnv.controller.store.topmostDismissibleOverlayId, alertEnv.overlay)
+        XCTAssertNil(alertEnv.controller.store.closeRequestTarget)
 
         // MANUAL toast: flags == 0 -> background inputs/scroll remain active, outside press passes through, Escape ignores.
         let toastEnv = makeSceneWithOverlay(flags: 0, layer: 3)
         let toastLayered = toastEnv.controller.store.layeredSceneOverlays(includeTextInputs: true, includeSelectableText: false)
         XCTAssertFalse(toastLayered.hasModalOverlay)
+        XCTAssertFalse(toastLayered.capturesHits, "a MANUAL toast never takes pointer input outside itself")
         XCTAssertEqual(toastLayered.backgroundInputs.map(\.id), [toastEnv.bgInput])
         XCTAssertEqual(toastLayered.topLayerInputs.map(\.id), [toastEnv.overlayInput])
-        XCTAssertEqual(toastEnv.controller.store.evaluateTopLayerPress(at: CGPoint(x: 5, y: 5)), .passThrough)
+        XCTAssertEqual(toastEnv.controller.store.topLayerPress(at: CGPoint(x: 5, y: 5)), .none)
         XCTAssertEqual(toastEnv.controller.store.scrollTarget(at: CGPoint(x: 15, y: 15)), toastEnv.bgScroll)
-        XCTAssertFalse(toastEnv.controller.handleEscapeKey())
+        XCTAssertFalse(toastEnv.controller.forwardCloseRequestKey("Escape"))
     }
 }

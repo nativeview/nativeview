@@ -29,12 +29,15 @@ struct SceneBuilder {
     var paragraphText: [UInt8] = []
     var overlays: [NveOverlayItem] = []
 
-    mutating func addOverlay(_ id: NodeId, rect: CGRect, flags: UInt16 = 0, layer: UInt8 = 1, anchor: NodeId = .null) {
+    mutating func addOverlay(
+        _ id: NodeId, rect: CGRect, flags: UInt16 = 0, layer: UInt8 = 1, anchor: NodeId = .null,
+        backdropColor: UInt32 = 0x8C2A_170F
+    ) {
         overlays.append(NveOverlayItem(
             node_id: id.raw,
             x: Float(rect.minX), y: Float(rect.minY),
             width: Float(rect.width), height: Float(rect.height),
-            flags: flags, layer: layer, _pad: 0, backdrop_color: 0x8C2A_170F, anchor_node_id: anchor.raw
+            flags: flags, layer: layer, _pad: 0, backdrop_color: backdropColor, anchor_node_id: anchor.raw
         ))
     }
 

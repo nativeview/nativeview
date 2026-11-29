@@ -3,27 +3,11 @@ import CoreGraphics
 import Foundation
 import NveHost
 
-/// Published ABI v9 top-layer overlay descriptor in viewport coordinates.
-public struct NveTopLayerOverlay: Identifiable, Equatable, Sendable {
-    public let id: NodeId
-    public let frame: CGRect
-    public let flags: UInt16
-    public let layer: UInt8
-
-    public init(id: NodeId, frame: CGRect, flags: UInt16, layer: UInt8) {
-        self.id = id
-        self.frame = frame
-        self.flags = flags
-        self.layer = layer
-    }
-
-    public var isModal: Bool { (flags & UInt16(NVE_OVERLAY_FLAG_MODAL)) != 0 }
-    public var hasBackdropScrim: Bool { (flags & UInt16(NVE_OVERLAY_FLAG_BACKDROP_SCRIM)) != 0 }
-    public var lightDismiss: Bool { (flags & UInt16(NVE_OVERLAY_FLAG_LIGHT_DISMISS)) != 0 }
-}
-
-/// Partitioned native overlay & accessibility sets separating background DOM content from
-/// hoisted top-layer overlays so background controls stay inert and never float above scrims.
+/// Native overlay & accessibility sets of one published frame, partitioned into background content
+/// and hoisted top-layer overlays (`NveHost.TopLayerPolicy`): while a modal is open the background
+/// and the overlays below the modal are inert (nothing of them is mounted, so they are
+/// non-targetable, non-focusable and hidden from accessibility) and never float above the scrim.
+/// Built once per frame (`NveSceneStore.layeredSceneOverlays`), so view bodies only read it.
 public struct NveLayeredSceneOverlays: Equatable, Sendable {
     public let backgroundInputs: [NveTextInputDescriptor]
     public let backgroundSelectableTexts: [NveSelectableTextDescriptor]
@@ -31,143 +15,139 @@ public struct NveLayeredSceneOverlays: Equatable, Sendable {
     public let topLayerInputs: [NveTextInputDescriptor]
     public let topLayerSelectableTexts: [NveSelectableTextDescriptor]
     public let topLayerAccessibility: [NveSceneAccessibilityElement]
-    public let overlays: [NveTopLayerOverlay]
+    /// The accessibility elements the canvases expose: those no native input / selectable-text view
+    /// already exposes.
+    public let backgroundAccessibilityLayer: [NveSceneAccessibilityElement]
+    public let topLayerAccessibilityLayer: [NveSceneAccessibilityElement]
+    /// Open overlays (`NveSceneView.overlays`).
+    public let overlayCount: Int
+    public let hasModalOverlay: Bool
+    /// The top-layer canvas takes pointer input: an overlay blocks input below it (modal / scrim)
+    /// or light-dismisses on an outside press.
+    public let capturesHits: Bool
+    /// Ids the canvases skip because a native view draws them (inputs, selectable text) and the
+    /// accessibility elements those native views already expose.
+    public let backgroundSkip: Skip
+    public let topLayerSkip: Skip
 
-    public var hasModalOverlay: Bool { overlays.contains { $0.isModal } }
-    public var topmostDismissibleOverlayId: NodeId? {
-        overlays.last { $0.isModal || $0.lightDismiss }?.id
+    public struct Skip: Equatable, Sendable {
+        public let inputs: Set<NodeId>
+        public let texts: Set<NodeId>
+        public let accessibility: Set<NodeId>
+
+        init(_ inputs: [NveTextInputDescriptor], _ texts: [NveSelectableTextDescriptor]) {
+            self.inputs = Set(inputs.map(\.id))
+            self.texts = Set(texts.map(\.id))
+            accessibility = self.inputs.union(self.texts)
+        }
+    }
+
+    public static let empty = NveLayeredSceneOverlays(
+        background: ([], [], []), topLayer: ([], [], []), overlayCount: 0, hasModalOverlay: false, capturesHits: false)
+
+    init(
+        background: ([NveTextInputDescriptor], [NveSelectableTextDescriptor], [NveSceneAccessibilityElement]),
+        topLayer: ([NveTextInputDescriptor], [NveSelectableTextDescriptor], [NveSceneAccessibilityElement]),
+        overlayCount: Int, hasModalOverlay: Bool, capturesHits: Bool
+    ) {
+        let bgSkip = Skip(background.0, background.1)
+        let topSkip = Skip(topLayer.0, topLayer.1)
+        backgroundInputs = background.0
+        backgroundSelectableTexts = background.1
+        topLayerInputs = topLayer.0
+        topLayerSelectableTexts = topLayer.1
+        backgroundAccessibility = background.2
+        topLayerAccessibility = topLayer.2
+        backgroundAccessibilityLayer = background.2.filter { !bgSkip.accessibility.contains($0.id) }
+        topLayerAccessibilityLayer = topLayer.2.filter { !topSkip.accessibility.contains($0.id) }
+        backgroundSkip = bgSkip
+        topLayerSkip = topSkip
+        self.overlayCount = overlayCount
+        self.hasModalOverlay = hasModalOverlay
+        self.capturesHits = capturesHits
     }
 }
 
-/// Result of evaluating a primary tap/press against active top-layer overlays.
-public enum NveTopLayerPressOutcome: Equatable, Sendable {
-    /// Point hit inside an overlay or passed through non-modal overlays.
-    case passThrough
-    /// Outside press dismissed a `LIGHT_DISMISS` overlay (caller sends non-bubbling `"close"`).
-    case dismiss(NodeId)
-    /// Outside press landed on a modal backdrop without `LIGHT_DISMISS`; background stays blocked.
-    case blockedByModal
+/// Cache key of `NveSceneStore.layeredSceneOverlays`: one build per published frame and options.
+struct NveLayeredSceneKey: Equatable {
+    let epoch: UInt32
+    let frame: UInt64
+    let includeTextInputs: Bool
+    let includeSelectableText: Bool
 }
 
 public extension NveSceneStore {
-    /// Evaluates whether a primary press at `point` triggers top-layer light-dismissal, is blocked
-    /// by a modal backdrop, or passes through to hit-testing.
-    func evaluateTopLayerPress(at point: CGPoint) -> NveTopLayerPressOutcome {
-        withTables { t -> NveTopLayerPressOutcome in
-            for ov in t.scene.overlays.reversed() {
-                let ovId = NodeId(raw: ov.node_id)
-                let ovRect = CGRect(
-                    x: CGFloat(ov.x), y: CGFloat(ov.y),
-                    width: CGFloat(ov.width), height: CGFloat(ov.height)
-                )
-                if ovRect.contains(point) { return .passThrough }
-                let isModal = (ov.flags & UInt16(NVE_OVERLAY_FLAG_MODAL)) != 0
-                let lightDismiss = (ov.flags & UInt16(NVE_OVERLAY_FLAG_LIGHT_DISMISS)) != 0
-                if isModal {
-                    return lightDismiss ? .dismiss(ovId) : .blockedByModal
-                }
-                if lightDismiss {
-                    return .dismiss(ovId)
-                }
-            }
-            return .passThrough
-        } ?? .passThrough
+    /// Primary pointer-DOWN outcome at `point` against the open overlays (`TopLayerPolicy`): the
+    /// caller sends `"close"` to a light-dismiss target and swallows the press on a modal barrier.
+    func topLayerPress(at point: CGPoint) -> TopLayerPress {
+        let hit = hitTest(at: point)
+        return withTables { t in
+            t.scene.topLayer.pressOutcome(
+                x: Float(point.x), y: Float(point.y), hit: hit, tree: SceneTopLayerTree(t.scene))
+        } ?? .none
     }
 
-    var hasOpenModalOverlay: Bool {
-        withTables { t in
-            t.scene.overlays.contains { ($0.flags & UInt16(NVE_OVERLAY_FLAG_MODAL)) != 0 }
-        } ?? false
-    }
+    /// The overlay the runtime closes for an unconsumed close-request key (`nil`: none).
+    var closeRequestTarget: NodeId? { withTables { $0.scene.topLayer.topmostCloseRequestTarget } ?? nil }
 
-    var topmostDismissibleOverlayId: NodeId? {
-        withTables { t -> NodeId? in
-            for ov in t.scene.overlays.reversed() {
-                let isModal = (ov.flags & UInt16(NVE_OVERLAY_FLAG_MODAL)) != 0
-                let lightDismiss = (ov.flags & UInt16(NVE_OVERLAY_FLAG_LIGHT_DISMISS)) != 0
-                if isModal || lightDismiss { return NodeId(raw: ov.node_id) }
-            }
-            return nil
-        } ?? nil
-    }
-
-    /// Collects background and top-layer native overlays (editable inputs, selectable text, and
-    /// accessibility elements) in one `SceneReader.open()` pass, suppressing background layers
-    /// whenever an open modal overlay is active.
-    func layeredSceneOverlays(
-        includeTextInputs: Bool,
-        includeSelectableText: Bool
-    ) -> NveLayeredSceneOverlays {
+    /// Background and top-layer native overlays (editable inputs, selectable text, accessibility
+    /// elements) of the published frame, built in one `SceneReader` pass and cached per frame.
+    func layeredSceneOverlays(includeTextInputs: Bool, includeSelectableText: Bool) -> NveLayeredSceneOverlays {
         withTables { tables in
-            let overlays = tables.scene.overlays.map { ov in
-                NveTopLayerOverlay(
-                    id: NodeId(raw: ov.node_id),
-                    frame: CGRect(x: CGFloat(ov.x), y: CGFloat(ov.y), width: CGFloat(ov.width), height: CGFloat(ov.height)),
-                    flags: ov.flags,
-                    layer: ov.layer
-                )
-            }
-            let modalIndex = overlays.lastIndex { $0.isModal }
-            var bgInputs: [NveTextInputDescriptor] = []
-            var bgSelectable: [NveSelectableTextDescriptor] = []
-            var bgA11y: [NveSceneAccessibilityElement] = []
-            if modalIndex == nil, let root = tables.scene.index(of: .root) {
-                collectSubtreeOverlays(
-                    tables, root: root, translate: .zero,
-                    includeTextInputs: includeTextInputs, includeSelectableText: includeSelectableText,
-                    inputs: &bgInputs, selectable: &bgSelectable, accessibility: &bgA11y
-                )
-            }
-            var topInputs: [NveTextInputDescriptor] = []
-            var topSelectable: [NveSelectableTextDescriptor] = []
-            var topA11y: [NveSceneAccessibilityElement] = []
-            if !overlays.isEmpty {
-                let start = modalIndex ?? 0
-                for ov in overlays[start...] {
-                    guard let idx = tables.scene.index(of: ov.id) else { continue }
-                    let base = tables.rect(idx)
-                    let shift = CGPoint(x: ov.frame.minX - base.minX, y: ov.frame.minY - base.minY)
-                    collectSubtreeOverlays(
-                        tables, root: idx, translate: shift,
-                        includeTextInputs: includeTextInputs, includeSelectableText: includeSelectableText,
-                        inputs: &topInputs, selectable: &topSelectable, accessibility: &topA11y
-                    )
-                }
-            }
-            return NveLayeredSceneOverlays(
-                backgroundInputs: bgInputs,
-                backgroundSelectableTexts: bgSelectable,
-                backgroundAccessibility: bgA11y,
-                topLayerInputs: topInputs,
-                topLayerSelectableTexts: topSelectable,
-                topLayerAccessibility: topA11y,
-                overlays: overlays
-            )
-        } ?? NveLayeredSceneOverlays(
-            backgroundInputs: [], backgroundSelectableTexts: [], backgroundAccessibility: [],
-            topLayerInputs: [], topLayerSelectableTexts: [], topLayerAccessibility: [],
-            overlays: []
-        )
+            let key = NveLayeredSceneKey(
+                epoch: tables.scene.sceneEpoch, frame: tables.scene.frameId,
+                includeTextInputs: includeTextInputs, includeSelectableText: includeSelectableText)
+            if let cached = layeredCache, cached.key == key { return cached.value }
+            let value = buildLayered(tables, includeTextInputs: includeTextInputs, includeSelectableText: includeSelectableText)
+            layeredCache = (key, value)
+            return value
+        } ?? .empty
+    }
+
+    private func buildLayered(
+        _ tables: NveRuntimeTables, includeTextInputs: Bool, includeSelectableText: Bool
+    ) -> NveLayeredSceneOverlays {
+        let policy = tables.scene.topLayer
+        let modalIndex = policy.topmostModalIndex
+        let hasModal = modalIndex < policy.overlays.count
+        var background: ([NveTextInputDescriptor], [NveSelectableTextDescriptor], [NveSceneAccessibilityElement]) =
+            ([], [], [])
+        if !hasModal, let root = tables.scene.index(of: .root) {
+            collectSubtreeOverlays(
+                tables, root: root, translate: .zero,
+                includeTextInputs: includeTextInputs, includeSelectableText: includeSelectableText,
+                inputs: &background.0, selectable: &background.1, accessibility: &background.2)
+        }
+        var top: ([NveTextInputDescriptor], [NveSelectableTextDescriptor], [NveSceneAccessibilityElement]) = ([], [], [])
+        var capturesHits = false
+        // Overlays below the topmost modal are inert like the background content.
+        for i in policy.overlays.indices where !policy.isInert(i) {
+            let ov = policy.overlays[i]
+            capturesHits = capturesHits || ov.blocksInput || ov.lightDismiss
+            guard let idx = tables.scene.index(of: ov.nodeId) else { continue }
+            let base = tables.rect(idx)
+            let shift = CGPoint(x: CGFloat(ov.x) - base.minX, y: CGFloat(ov.y) - base.minY)
+            collectSubtreeOverlays(
+                tables, root: idx, translate: shift,
+                includeTextInputs: includeTextInputs, includeSelectableText: includeSelectableText,
+                inputs: &top.0, selectable: &top.1, accessibility: &top.2)
+        }
+        return NveLayeredSceneOverlays(
+            background: background, topLayer: top, overlayCount: policy.overlays.count,
+            hasModalOverlay: hasModal, capturesHits: capturesHits)
     }
 
     /// Resolves scroll targeting within active top-layer overlays (or blocks background scroll
     /// when a modal/scrim covers `point`). Returns `nil` to fall through to background content.
     internal func topLayerScrollResolution(in t: NveRuntimeTables, at point: CGPoint) -> (handled: Bool, target: NodeId?) {
         for ov in t.scene.overlays.reversed() {
-            let ovId = NodeId(raw: ov.node_id)
-            guard let ovIdx = t.scene.index(of: ovId) else { continue }
-            let ovRect = CGRect(
-                x: CGFloat(ov.x), y: CGFloat(ov.y),
-                width: CGFloat(ov.width), height: CGFloat(ov.height)
-            )
-            if ovRect.contains(point) {
+            guard let ovIdx = t.scene.index(of: ov.nodeId) else { continue }
+            if ov.contains(x: Float(point.x), y: Float(point.y)) {
                 let base = t.rect(ovIdx)
-                let local = CGPoint(x: point.x - ovRect.minX + base.minX, y: point.y - ovRect.minY + base.minY)
+                let local = CGPoint(x: point.x - CGFloat(ov.x) + base.minX, y: point.y - CGFloat(ov.y) + base.minY)
                 return (true, walkScrollTarget(in: t, start: ovIdx, point: local))
             }
-            let isModal = (ov.flags & UInt16(NVE_OVERLAY_FLAG_MODAL)) != 0
-            let hasScrim = (ov.flags & UInt16(NVE_OVERLAY_FLAG_BACKDROP_SCRIM)) != 0
-            if isModal || hasScrim { return (true, nil) }
+            if ov.blocksInput { return (true, nil) }
         }
         return (false, nil)
     }

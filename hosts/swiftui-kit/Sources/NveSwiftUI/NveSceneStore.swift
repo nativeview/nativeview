@@ -48,6 +48,8 @@ public final class NveSceneStore: ObservableObject {
 
     @Published public private(set) var frameId: UInt64 = 0
     @Published public private(set) var imageRevision: UInt64 = 0
+    /// `layeredSceneOverlays` of the last frame it was built for (one build per frame, not per body).
+    var layeredCache: (key: NveLayeredSceneKey, value: NveLayeredSceneOverlays)?
     private let imageWakeBox = ImageWakeBox()
     public private(set) var scrollOffsets: [NodeId: CGPoint] = [:]
     public private(set) var lastDirtyCount = 0

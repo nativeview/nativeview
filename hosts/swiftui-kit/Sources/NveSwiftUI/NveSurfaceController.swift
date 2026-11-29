@@ -264,12 +264,17 @@ public final class NveSurfaceController: ObservableObject {
         pump()
     }
 
-    /// Dispatches `"close"` to the topmost dismissible open overlay, returning `true` when handled.
+    /// Forwards a close-request key (`Escape` / `GoBack`) to the root as a `KeyDown` like any key:
+    /// the runtime closes the topmost escapable overlay when no node consumes it
+    /// ([INV:close-request-single-path]); the host never sends `close` for it. Returns whether the
+    /// key is consumed (an open overlay owns the close request).
     @discardableResult
-    public func handleEscapeKey() -> Bool {
-        guard let target = store.topmostDismissibleOverlayId else { return false }
-        dispatchClose(nodeId: target)
-        return true
+    public func forwardCloseRequestKey(_ key: String) -> Bool {
+        let consumed = store.closeRequestTarget != nil
+        dispatchEvent(NveEvent(
+            surfaceId: surfaceId, nodeId: NodeId.root.raw, timestampUs: NveEvent.nowUs(),
+            kind: .keyDown, payload: .key(key: key)))
+        return consumed
     }
 
     @discardableResult
