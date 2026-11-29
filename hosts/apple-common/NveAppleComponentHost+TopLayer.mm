@@ -69,7 +69,7 @@ NvePlatformView *first_key_view(NvePlatformView *view) {
 @implementation NveAppleComponentHost (TopLayer)
 
 - (BOOL)hasOpenModalOverlay { return [_reconciler topLayer].topmost_modal() != 0u ? YES : NO; }
-- (uint32_t)closeRequestTargetNodeId { return [_reconciler topLayer].topmost_close_request_target(); }
+- (uint32_t)closeRequestTargetNodeId { return [_reconciler topLayer].close_target(); }
 - (nullable NvePlatformView *)contentContainerView { return _reconciler.contentContainerView; }
 - (nullable NvePlatformView *)overlayContainerView { return _reconciler.overlayContainerView; }
 

@@ -30,8 +30,11 @@ private let escape = nveOverlayFlagCloseOnEscape
 private func id(_ raw: UInt32) -> NodeId { NodeId(raw: raw) }
 
 final class TopLayerPolicyTests: XCTestCase {
+    /// The policy over `items` with the facts the runtime publishes for them (the runtime owns
+    /// the derivation; in these fixtures the topmost `modal` item is the modal).
     private func with<R>(_ items: [NveTestOverlayItem], _ body: (TopLayerPolicy<NveTestOverlayItem>) -> R) -> R {
-        items.withUnsafeBufferPointer { body(TopLayerPolicy($0)) }
+        let topmost = items.last { UInt32($0.flags) & modal != 0 }.map { id($0.node_id) }
+        return items.withUnsafeBufferPointer { body(TopLayerPolicy($0, topmostModal: topmost, closeTarget: nil)) }
     }
 
     func testEmptyPolicyClaimsNothing() {
@@ -40,7 +43,7 @@ final class TopLayerPolicyTests: XCTestCase {
             XCTAssertNil(p.topmostModal)
             XCTAssertEqual(p.topmostModalIndex, 0)
             XCTAssertFalse(p.isInert(0))
-            XCTAssertNil(p.topmostCloseRequestTarget)
+            XCTAssertNil(p.closeTarget)
             XCTAssertEqual(p.pressOutcome(x: 1, y: 1, hit: id(9), tree: MapTree()), .none)
         }
     }
@@ -63,18 +66,18 @@ final class TopLayerPolicyTests: XCTestCase {
         }
     }
 
-    func testCloseRequestTargetMatchesTheRuntimeOwnership() {
-        // Front to back: the first modal or CLOSE_ON_ESCAPE overlay owns it.
-        with([item(1, x: 0, y: 0, flags: escape), item(2, x: 0, y: 0, flags: light)]) {
-            XCTAssertEqual($0.topmostCloseRequestTarget, id(1), "a non-escapable popover above does not own it")
+    func testThePolicyReadsThePublishedFactsNeverTheFlags() {
+        // Deliberately not the flag-derived answers: the runtime decides them.
+        let items = [item(1, x: 0, y: 0, flags: modal), item(2, x: 0, y: 0, flags: escape), item(3, x: 0, y: 0, flags: 0)]
+        items.withUnsafeBufferPointer {
+            let p = TopLayerPolicy($0, topmostModal: id(3), closeTarget: id(1))
+            XCTAssertEqual(p.topmostModal, id(3))
+            XCTAssertEqual(p.topmostModalIndex, 2)
+            XCTAssertEqual(p.closeTarget, id(1))
+            XCTAssertEqual((0..<3).map(p.isInert), [true, true, false])
+            XCTAssertEqual(TopLayerPolicy($0, topmostModal: id(9), closeTarget: nil).topmostModalIndex, 3,
+                           "a fact naming no open overlay is no barrier")
         }
-        with([item(1, x: 0, y: 0, flags: escape), item(2, x: 0, y: 0, flags: modal)]) {
-            XCTAssertNil($0.topmostCloseRequestTarget, "a non-escapable modal swallows the request")
-        }
-        with([item(1, x: 0, y: 0, flags: modal | escape), item(2, x: 0, y: 0, flags: escape)]) {
-            XCTAssertEqual($0.topmostCloseRequestTarget, id(2))
-        }
-        with([item(1, x: 0, y: 0, flags: light | scrim)]) { XCTAssertNil($0.topmostCloseRequestTarget) }
         XCTAssertTrue(isCloseRequestKey("Escape") && isCloseRequestKey("GoBack"))
         XCTAssertFalse(isCloseRequestKey("escape") || isCloseRequestKey("Esc") || isCloseRequestKey("Back") || isCloseRequestKey(""))
         XCTAssertEqual(CloseRequestKey.all, [CloseRequestKey.escape, CloseRequestKey.goBack])
@@ -159,7 +162,9 @@ final class TopLayerPolicyTests: XCTestCase {
                 XCTAssertThrowsError(try SceneReader.open(v, expectedSchema: Key64(0xF00D_FACE_C0FF_EE11)))
                 v.overlay_count = 1
                 let s = try SceneReader.open(v, expectedSchema: Key64(0xF00D_FACE_C0FF_EE11))
-                XCTAssertEqual(s.topLayer.topmostModal, NodeId(index: 2, generation: 1))
+                // The policy reads the published facts (this fixture publishes no modal), never flags.
+                XCTAssertEqual(s.topLayer.overlays.count, 1)
+                XCTAssertEqual(s.topLayer.topmostModal?.raw ?? 0, s.facts.topmostModal)
                 let tree = SceneTopLayerTree(s)
                 let root = try XCTUnwrap(s.nodeId(at: 1))
                 XCTAssertTrue(tree.isWithin(NodeId(index: 2, generation: 1), root))

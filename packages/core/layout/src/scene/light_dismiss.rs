@@ -45,7 +45,7 @@ pub struct TopLayerPress {
 impl TopLayerPress {
     /// The overlays to close, front to back (children before the overlays they opened from): every
     /// `light_dismiss` overlay of the decided `overlays` from [`Self::dismiss_from`] up.
-    pub fn dismissed<'a>(&self, overlays: &'a [ResolvedOverlay]) -> impl Iterator<Item = NodeId> + 'a {
+    pub fn light_dismissed<'a>(&self, overlays: &'a [ResolvedOverlay]) -> impl Iterator<Item = NodeId> + 'a {
         let from = if self.outcome == PressOutcome::LightDismiss {
             self.dismiss_from
         } else {

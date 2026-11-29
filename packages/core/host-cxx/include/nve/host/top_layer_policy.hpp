@@ -2,15 +2,18 @@
 // Windows, Apple) reads instead of re-deriving it per host.
 //
 // Input: the open top-layer overlays in back-to-front paint order (`NveSceneView::overlays`,
-// validated by `SceneReader`, which rejects duplicate node ids at ingress). Every query is
-// allocation-free and O(open overlays) (`press_outcome`: plus O(depth) tree walks of `Tree`).
+// validated by `SceneReader`, which rejects duplicate node ids at ingress) and the runtime's
+// published top-layer facts (ABI v12 `close_target` / `topmost_modal`: the runtime decides them,
+// hosts never re-derive them from flags). Every query is allocation-free and O(open overlays)
+// (`press_outcome`: plus O(depth) tree walks of `Tree`). The policy keeps only what needs the
+// press position or the hit node.
 //
 // - `topmost_modal()`: the modal barrier. Content outside it (and outside overlays painted above
 //   it) is inert: non-targetable, non-focusable, hidden from accessibility, never disabled.
-// - `topmost_close_request_target()`: the overlay the runtime closes for an unconsumed `Escape` /
-//   `GoBack` ([INV:close-request-single-path]). Hosts never send `close` for those keys; a host
-//   that must answer synchronously whether it consumed the key (AppKit `cancelOperation:`)
-//   consumes it iff this is non-zero and forwards the `KeyDown` like any other key.
+// - `close_target()`: the overlay the runtime closes for an unconsumed `Escape` / `GoBack`
+//   ([INV:close-request-single-path]). Hosts never send `close` for those keys; a host that must
+//   answer synchronously whether it consumed the key (AppKit `cancelOperation:`) consumes it iff
+//   this is non-zero (`owns_close_request`) and forwards the `KeyDown` like any other key.
 // - `press_outcome(x, y, hit, tree, dismiss)`: primary pointer DOWN light dismiss, the HTML "hide
 //   popovers until" rule of the Rust reference (`nve_layout::top_layer_press`, skia-shell): front
 //   to back the walk stops at the first overlay containing the press (hit node within it, or
@@ -124,11 +127,23 @@ concept TopLayerFocusTree = TopLayerTree<Tree> && requires(const Tree& t, uint32
   { t.is_live(a) } -> std::convertible_to<bool>;
 };
 
+/// The runtime's top-layer scene facts a policy reads (`SceneFacts` minus the per-node states,
+/// so a retained copy never borrows a released frame).
+struct TopLayerFacts {
+  uint32_t topmost_modal = 0u;  ///< the topmost open modal overlay (0: none)
+  uint32_t close_target = 0u;   ///< the overlay an unconsumed close request closes (0: none)
+  [[nodiscard]] static constexpr TopLayerFacts of(const SceneFacts& f) noexcept {
+    return {f.topmost_modal(), f.close_target()};
+  }
+  [[nodiscard]] constexpr bool operator==(const TopLayerFacts&) const noexcept = default;
+};
+
 /// Read-only policy view over open overlays in back-to-front order (see the file docs).
 class TopLayerPolicy {
  public:
   constexpr TopLayerPolicy() noexcept = default;
-  constexpr explicit TopLayerPolicy(std::span<const NveOverlayItem> overlays) noexcept : overlays_(overlays) {}
+  constexpr TopLayerPolicy(std::span<const NveOverlayItem> overlays, TopLayerFacts facts) noexcept
+      : overlays_(overlays), facts_(facts) {}
 
   NVE_BORROWS_VIEWED [[nodiscard]] constexpr std::span<const NveOverlayItem> overlays() const noexcept {
     return overlays_;
@@ -142,39 +157,27 @@ class TopLayerPolicy {
     return nullptr;
   }
 
-  /// Paint index of the topmost modal overlay; `overlays().size()` when none. Overlays below it
-  /// (and all non-overlay content) are inert.
+  /// Paint index of the topmost modal overlay (the `topmost_modal` fact); `overlays().size()`
+  /// when none. Overlays below it (and all non-overlay content) are inert.
   [[nodiscard]] constexpr size_t topmost_modal_index() const noexcept {
-    for (size_t i = overlays_.size(); i-- > 0u;) {
-      if (overlay_is_modal(overlays_[i])) return i;
+    for (size_t i = overlays_.size(); facts_.topmost_modal != 0u && i-- > 0u;) {
+      if (overlays_[i].node_id == facts_.topmost_modal) return i;
     }
     return overlays_.size();
   }
-  [[nodiscard]] constexpr uint32_t topmost_modal() const noexcept {
-    const size_t i = topmost_modal_index();
-    return i < overlays_.size() ? overlays_[i].node_id : 0u;
-  }
+  [[nodiscard]] constexpr uint32_t topmost_modal() const noexcept { return facts_.topmost_modal; }
   /// Overlay `i` sits below the topmost modal (inert like the content); nothing is inert without one.
   [[nodiscard]] constexpr bool is_inert(size_t i) const noexcept {
     const size_t modal = topmost_modal_index();
     return modal < overlays_.size() && i < modal;
   }
 
-  /// The overlay an unconsumed close request closes (front to back, the first modal or
-  /// `CLOSE_ON_ESCAPE` overlay owns it; it closes only with `CLOSE_ON_ESCAPE`), 0 when none.
-  [[nodiscard]] constexpr uint32_t topmost_close_request_target() const noexcept {
-    for (size_t i = overlays_.size(); i-- > 0u;) {
-      const NveOverlayItem& ov = overlays_[i];
-      if (overlay_is_modal(ov) || overlay_close_on_escape(ov)) {
-        return overlay_close_on_escape(ov) ? ov.node_id : 0u;
-      }
-    }
-    return 0u;
-  }
-  /// A pressed `key` is consumed as the close request: a close-request key with an owner
-  /// (`topmost_close_request_target() != 0`). The runtime still receives it as a plain `KeyDown`.
+  /// The overlay an unconsumed close request closes (the `close_target` fact), 0 when none.
+  [[nodiscard]] constexpr uint32_t close_target() const noexcept { return facts_.close_target; }
+  /// A pressed `key` is consumed as the close request: a close-request key while an overlay
+  /// owns it (`close_target() != 0`). The runtime still receives it as a plain `KeyDown`.
   [[nodiscard]] constexpr bool owns_close_request(std::string_view key) const noexcept {
-    return is_close_request_key(key) && topmost_close_request_target() != 0u;
+    return is_close_request_key(key) && facts_.close_target != 0u;
   }
 
   /// Node `node` takes focus and input: everything without a modal, else only the topmost modal
@@ -194,6 +197,7 @@ class TopLayerPolicy {
   template <TopLayerTree Tree, class Dismiss>
   [[nodiscard]] PressResult press_outcome(float x, float y, uint32_t hit, const Tree& tree, Dismiss&& dismiss) const {
     const auto within = [&](uint32_t node) { return hit != 0u && node != 0u && tree.is_within(hit, node); };
+    const size_t modal = topmost_modal_index();
     size_t from = overlays_.size();
     bool barrier = false;
     bool inside = false;
@@ -203,7 +207,7 @@ class TopLayerPolicy {
         inside = true;
         break;
       }
-      if (overlay_is_modal(ov)) {
+      if (i == modal) {
         barrier = true;
         if (overlay_light_dismiss(ov)) from = i;
         break;
@@ -238,6 +242,7 @@ class TopLayerPolicy {
 
  private:
   std::span<const NveOverlayItem> overlays_;
+  TopLayerFacts facts_;
 };
 
 /// What a host does with focus after a sync (`OverlayFocusRestore::settle`).

@@ -58,7 +58,7 @@ fn press(overlays: &[ResolvedOverlay], x: f32, hit: u32) -> (TopLayerPress, Vec<
     let r = top_layer_press(overlays, (hit != 0).then(|| n(hit)), is_within, |ro| {
         x >= ro.origin_x && x <= ro.origin_x + ro.width
     });
-    let dismissed = r.dismissed(overlays).map(|id| id.index()).collect();
+    let dismissed = r.light_dismissed(overlays).map(|id| id.index()).collect();
     (r, dismissed)
 }
 
@@ -109,6 +109,6 @@ fn dismissed_is_empty_unless_light_dismiss() {
     let overlays = [ov(20, LIGHT, 0.0, 0)];
     for outcome in [PressOutcome::None, PressOutcome::Inside, PressOutcome::BlockedByModal] {
         let r = TopLayerPress { outcome, dismiss_from: 0, modal_barrier: false };
-        assert_eq!(r.dismissed(&overlays).count(), 0, "{outcome:?}");
+        assert_eq!(r.light_dismissed(&overlays).count(), 0, "{outcome:?}");
     }
 }

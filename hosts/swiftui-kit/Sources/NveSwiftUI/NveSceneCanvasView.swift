@@ -512,7 +512,7 @@ public struct NveSceneCanvasView: View {
         var dismissed: [NodeId] = []
         let outcome = store.topLayerPress(at: point) { dismissed.append($0) }
         pressSwallowed = outcome.modalBarrier
-        controller.dispatchClose(nodeIds: dismissed)
+        if outcome.outcome == .lightDismiss { controller.dispatchClose(nodeIds: dismissed) }
     }
     #endif
 

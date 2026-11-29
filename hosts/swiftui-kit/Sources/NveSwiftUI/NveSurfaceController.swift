@@ -254,7 +254,7 @@ public final class NveSurfaceController: ObservableObject {
 
     /// Dispatches one non-bubbling (`EventFlags.noBubble`) `"close"` custom event per node, in
     /// order, as one batch (a light dismiss closing nested overlays together). No-op when empty.
-    public func dispatchClose<Nodes: Sequence<NodeId>>(nodeIds: Nodes) {
+    public func dispatchClose(nodeIds: [NodeId]) {
         inboundBatch.clear()
         let timestamp = NveEvent.nowUs()
         for nodeId in nodeIds where !nodeId.isNull {

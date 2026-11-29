@@ -88,8 +88,9 @@ public extension NveSceneStore {
         } ?? .none
     }
 
-    /// The overlay the runtime closes for an unconsumed close-request key (`nil`: none).
-    var closeRequestTarget: NodeId? { withTables { $0.scene.topLayer.topmostCloseRequestTarget } ?? nil }
+    /// The overlay the runtime closes for an unconsumed close-request key (the published
+    /// `close_target` fact; `nil`: none).
+    var closeRequestTarget: NodeId? { withTables { $0.scene.topLayer.closeTarget } ?? nil }
 
     /// Background and top-layer native overlays (editable inputs, selectable text, accessibility
     /// elements) of the published frame, built in one `SceneReader` pass and cached per frame.

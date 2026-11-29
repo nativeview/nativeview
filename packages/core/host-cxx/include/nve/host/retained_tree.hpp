@@ -265,6 +265,7 @@ class RetainedTree {
       }
     }
     overlays_.clear();
+    top_layer_facts_ = {};
     top_layers_.clear();
     prev_top_layers_.clear();
     for (uint32_t i = 0; i < entries_.size(); ++i) {
@@ -303,7 +304,7 @@ class RetainedTree {
   }
 
   /// The shared top-layer policy over the open overlays of the last sync (back to front).
-  [[nodiscard]] TopLayerPolicy top_layer() const noexcept { return TopLayerPolicy(overlays_); }
+  [[nodiscard]] TopLayerPolicy top_layer() const noexcept { return TopLayerPolicy(overlays_, top_layer_facts_); }
 
   /// Geometry-only `move`s of the last sync.
   [[nodiscard]] size_t moved() const noexcept { return moved_; }
@@ -503,6 +504,7 @@ class RetainedTree {
   void sync_top_layers(const SceneReader& scene, Adapter& adapter, bool full) {
     const auto ovs = scene.overlays();
     overlays_.assign(ovs.begin(), ovs.end());
+    top_layer_facts_ = TopLayerFacts::of(scene.facts());
     if constexpr (TopLayerAdapter<Adapter>) {
       top_layers_.clear();
       for (const NveOverlayItem& ov : ovs) top_layers_.push_back(TopLayerEntry<Handle>{find(ov.node_id), ov});
@@ -524,6 +526,7 @@ class RetainedTree {
   std::vector<std::span<const uint32_t>> flat_;
   std::vector<Handle*> kids_;
   std::vector<NveOverlayItem> overlays_;
+  TopLayerFacts top_layer_facts_;  // the last sync's `close_target` / `topmost_modal`
   std::vector<TopLayerEntry<Handle>> top_layers_;
   std::vector<TopLayerEntry<Handle>> prev_top_layers_;
   uint64_t last_frame_ = 0u;

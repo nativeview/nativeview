@@ -201,7 +201,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                 |node, ancestor| is_node_within(store, node, ancestor),
                 |&ro| backend.overlay_contains_point(store, ro, x, y),
             );
-            for node in press.dismissed(overlays) {
+            for node in press.light_dismissed(overlays) {
                 events.push_custom_with_flags(self.surface_id, node, ts, "close", &[], EventFlags::NO_BUBBLE);
             }
         }
