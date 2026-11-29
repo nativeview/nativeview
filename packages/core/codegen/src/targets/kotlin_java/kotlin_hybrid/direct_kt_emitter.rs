@@ -283,7 +283,7 @@ fn emit_kotlin_direct_host(
     writeln!(out);
     writeln!(out, "    internal fun attachNative(ptr: Long) {{ this.nativePtr = ptr }}");
     writeln!(out, "    val opsPointer: Long get() {{ val _p = this.nativePtr; return if (_p == 0L) 0L else {pascal}HostBridge._opsPtr(_p) }}");
-    writeln!(out, "    fun registerWith(regFnPtr: Long, unregFnPtr: Long = 0L): Int = {pascal}HostBridge._registerHost(regFnPtr, unregFnPtr, this.nativePtr)");
+    writeln!(out, "    fun registerWith(regFnPtr: Long, unregFnPtr: Long = 0L, wireRegFnPtr: Long = 0L): Int = {pascal}HostBridge._registerHost(regFnPtr, unregFnPtr, wireRegFnPtr, this.nativePtr)");
     writeln!(out);
     writeln!(out, "    override fun close() {{");
     writeln!(out, "        val _p = synchronized(this) {{ val cur = this.nativePtr; this.nativePtr = 0L; cur }}");
@@ -309,9 +309,9 @@ fn emit_kotlin_direct_host(
     writeln!(out, "        reg.attachNative(nativeCreateHost(reg))");
     writeln!(out, "        return reg");
     writeln!(out, "    }}");
-    writeln!(out, "    fun register(regFnPtr: Long, impl: Hybrid{pascal}Host, unregFnPtr: Long = 0L): {pascal}HostRegistration {{");
+    writeln!(out, "    fun register(regFnPtr: Long, impl: Hybrid{pascal}Host, unregFnPtr: Long = 0L, wireRegFnPtr: Long = 0L): {pascal}HostRegistration {{");
     writeln!(out, "        val reg = create(impl)");
-    writeln!(out, "        val st = reg.registerWith(regFnPtr, unregFnPtr)");
+    writeln!(out, "        val st = reg.registerWith(regFnPtr, unregFnPtr, wireRegFnPtr)");
     writeln!(out, "        if (st < 0) {{ reg.close(); throw WireCodec.DirectException(st, \"failed to register {pascal} host\") }}");
     writeln!(out, "        return reg");
     writeln!(out, "    }}");
@@ -319,14 +319,14 @@ fn emit_kotlin_direct_host(
         emit_kotlin_host_event_fn(out, pascal, ev, spec);
     }
     writeln!(out, "    internal fun _opsPtr(bridgePtr: Long): Long = nativeOpsPtr(bridgePtr)");
-    writeln!(out, "    internal fun _registerHost(regFnPtr: Long, unregFnPtr: Long, bridgePtr: Long): Int = nativeRegisterHost(regFnPtr, unregFnPtr, bridgePtr)");
+    writeln!(out, "    internal fun _registerHost(regFnPtr: Long, unregFnPtr: Long, wireRegFnPtr: Long, bridgePtr: Long): Int = nativeRegisterHost(regFnPtr, unregFnPtr, wireRegFnPtr, bridgePtr)");
     writeln!(out, "    internal fun _destroyHost(bridgePtr: Long) = nativeDestroyHost(bridgePtr)");
     if has_async {
         writeln!(out, "    internal fun _completeAsync(bridgePtr: Long, requestId: Long, status: Int, payload: ByteArray?) = nativeCompleteAsync(bridgePtr, requestId, status, payload)");
     }
     writeln!(out, "    @JvmStatic private external fun nativeCreateHost(reg: {pascal}HostRegistration): Long");
     writeln!(out, "    @JvmStatic private external fun nativeOpsPtr(bridgePtr: Long): Long");
-    writeln!(out, "    @JvmStatic private external fun nativeRegisterHost(regFnPtr: Long, unregFnPtr: Long, bridgePtr: Long): Int");
+    writeln!(out, "    @JvmStatic private external fun nativeRegisterHost(regFnPtr: Long, unregFnPtr: Long, wireRegFnPtr: Long, bridgePtr: Long): Int");
     writeln!(out, "    @JvmStatic private external fun nativeDestroyHost(bridgePtr: Long)");
     if has_async {
         writeln!(out, "    @JvmStatic private external fun nativeCompleteAsync(bridgePtr: Long, requestId: Long, status: Int, payload: ByteArray?)");
@@ -405,7 +405,8 @@ fn emit_kotlin_host_dispatch_method(
         let ok_kt = kotlin_type(ret.ok_hybrid_type(method));
         if ok_kt == "Unit" {
             writeln!(out, "            val _nveCb: (Int) -> Unit = {{ _st ->");
-            writeln!(out, "                {pascal}HostBridge._completeAsync(this.nativePtr, requestId, _st, null)");
+            writeln!(out, "                val _eff = if (_st < 0 || _st == WireCodec.ModStatus.OK.code) _st else WireCodec.ModStatus.CODEC.code");
+            writeln!(out, "                {pascal}HostBridge._completeAsync(this.nativePtr, requestId, _eff, null)");
             writeln!(out, "            }}");
         } else {
             let nullable_ok = if ok_kt.ends_with('?') { ok_kt } else { format!("{ok_kt}?") };
@@ -413,12 +414,24 @@ fn emit_kotlin_host_dispatch_method(
             writeln!(out, "                try {{");
             writeln!(out, "                    if (_st < 0) {{");
             writeln!(out, "                        {pascal}HostBridge._completeAsync(this.nativePtr, requestId, _st, null)");
-            writeln!(out, "                    }} else if (_val == null) {{");
-            writeln!(out, "                        {pascal}HostBridge._completeAsync(this.nativePtr, requestId, WireCodec.ModStatus.OK_NONE.code, null)");
-            writeln!(out, "                    }} else {{");
-            emit_kotlin_ok_bytes(out, "                        ", "_val", &ret.ok, spec, "_nvePay");
-            writeln!(out, "                        {pascal}HostBridge._completeAsync(this.nativePtr, requestId, WireCodec.ModStatus.OK.code, _nvePay)");
-            writeln!(out, "                    }}");
+            if ret.is_option_ok() {
+                writeln!(out, "                    }} else if (_st == WireCodec.ModStatus.OK_NONE.code || (_st == WireCodec.ModStatus.OK.code && _val == null)) {{");
+                writeln!(out, "                        {pascal}HostBridge._completeAsync(this.nativePtr, requestId, WireCodec.ModStatus.OK_NONE.code, null)");
+                writeln!(out, "                    }} else if (_st != WireCodec.ModStatus.OK.code) {{");
+                writeln!(out, "                        {pascal}HostBridge._completeAsync(this.nativePtr, requestId, WireCodec.ModStatus.CODEC.code, null)");
+                writeln!(out, "                    }} else {{");
+                writeln!(out, "                        val _nonNull = _val!!");
+                emit_kotlin_ok_bytes(out, "                        ", "_nonNull", &ret.ok, spec, "_nvePay");
+                writeln!(out, "                        {pascal}HostBridge._completeAsync(this.nativePtr, requestId, WireCodec.ModStatus.OK.code, _nvePay)");
+                writeln!(out, "                    }}");
+            } else {
+                writeln!(out, "                    }} else if (_st != WireCodec.ModStatus.OK.code || _val == null) {{");
+                writeln!(out, "                        {pascal}HostBridge._completeAsync(this.nativePtr, requestId, WireCodec.ModStatus.CODEC.code, null)");
+                writeln!(out, "                    }} else {{");
+                emit_kotlin_ok_bytes(out, "                        ", "_val", &ret.ok, spec, "_nvePay");
+                writeln!(out, "                        {pascal}HostBridge._completeAsync(this.nativePtr, requestId, WireCodec.ModStatus.OK.code, _nvePay)");
+                writeln!(out, "                    }}");
+            }
             writeln!(out, "                }} catch (_: Throwable) {{");
             writeln!(out, "                    {pascal}HostBridge._completeAsync(this.nativePtr, requestId, WireCodec.ModStatus.CODEC.code, null)");
             writeln!(out, "                }}");

@@ -17,6 +17,7 @@ use super::direct_emitter::{
 use super::direct_codec::{
     emit_swift_wire_read, emit_swift_wire_write, swift_wire_write_can_throw,
 };
+use super::direct_swift_wire_bridge::emit_swift_wire_to_direct;
 use super::{swift_label, swift_member};
 
 pub(super) fn emit_swift_direct_host(
@@ -82,11 +83,17 @@ pub(super) fn emit_swift_direct_host(
     writeln!(out, "        if let b = boxPtr {{ Unmanaged<_Box>.fromOpaque(b).release(); boxPtr = nil }}");
     writeln!(out, "    }}");
     writeln!(out, "    public var opsPointer: UnsafePointer<{ops}> {{ UnsafePointer(opsPtr) }}");
-    writeln!(out, "    public func register(with regFn: NveDirectRegisterOpsFn, unregister unregFn: NveDirectUnregisterOpsFn? = nil) -> Int32 {{");
+    writeln!(out, "    public func register(with regFn: NveDirectRegisterOpsFn, unregister unregFn: NveDirectUnregisterOpsFn? = nil, wireRegister wireRegFn: NveDirectRegisterWireBridgeFn? = nil) -> Int32 {{");
     writeln!(out, "        let _rc = regFn({pascal}DirectConstants.serviceId, {pascal}DirectConstants.schemaHash, UnsafeRawPointer(opsPtr), MemoryLayout<{ops}>.stride)");
-    writeln!(out, "        if _rc >= 0 {{ self.unregFn = unregFn; self.isRegistered = true }}");
+    if m.emit_wire {
+        writeln!(out, "        if _rc >= 0 {{ self.unregFn = unregFn; self.isRegistered = true; if let _wf = wireRegFn {{ _ = _wf({pascal}DirectConstants.serviceId, {pascal}DirectConstants.schemaHash, Self.wireToDirect) }} }}");
+    } else {
+        writeln!(out, "        _ = wireRegFn");
+        writeln!(out, "        if _rc >= 0 {{ self.unregFn = unregFn; self.isRegistered = true }}");
+    }
     writeln!(out, "        return _rc");
     writeln!(out, "    }}");
+    emit_swift_wire_to_direct(out, m, spec);
     writeln!(out, "    public func unregister() {{");
     writeln!(out, "        if isRegistered, let _u = unregFn {{ _ = _u({pascal}DirectConstants.serviceId, {pascal}DirectConstants.schemaHash, UnsafeRawPointer(opsPtr)) }}");
     writeln!(out, "        isRegistered = false");

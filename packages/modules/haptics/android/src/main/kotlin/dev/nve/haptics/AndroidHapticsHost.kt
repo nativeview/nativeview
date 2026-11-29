@@ -37,16 +37,23 @@ class AndroidHapticsHost(context: Context) : HybridHapticsHost {
     @Suppress("DEPRECATION")
     private fun playPredefinedOrOneShot(predefinedId: Int, durationMs: Long, amplitude: Int) {
         val vibrator = requireVibrator()
-        when {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
-                vibrator.vibrate(VibrationEffect.createPredefined(predefinedId))
+        try {
+            when {
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> {
+                    vibrator.vibrate(VibrationEffect.createPredefined(predefinedId))
+                }
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.O -> {
+                    vibrator.vibrate(VibrationEffect.createOneShot(durationMs, amplitude))
+                }
+                else -> {
+                    vibrator.vibrate(durationMs)
+                }
             }
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O -> {
-                vibrator.vibrate(VibrationEffect.createOneShot(durationMs, amplitude))
-            }
-            else -> {
-                vibrator.vibrate(durationMs)
-            }
+        } catch (e: SecurityException) {
+            throw WireCodec.DirectException(
+                WireCodec.ModStatus.PERMISSION_DENIED.code,
+                "VIBRATE permission denied: ${e.message}",
+            )
         }
     }
 

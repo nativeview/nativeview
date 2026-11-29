@@ -1,6 +1,7 @@
 package dev.nve.securestore
 
 import android.content.Context
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import dev.nve.host.WireCodec
@@ -8,6 +9,9 @@ import dev.nve.hybrid.HybridSecureStoreHost
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.GeneralSecurityException
 import java.security.KeyStore
 import java.security.MessageDigest
@@ -36,43 +40,54 @@ interface SecureStoreKeyProvider {
 class AndroidKeyStoreProvider(
     private val keyAlias: String = DEFAULT_KEY_ALIAS,
 ) : SecureStoreKeyProvider {
-    override fun getOrCreateAesKey(): SecretKey {
-        val keyStore = try {
-            KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        } catch (e: Throwable) {
-            throw WireCodec.DirectException(
-                WireCodec.ModStatus.UNSUPPORTED.code,
-                "AndroidKeyStore unavailable: ${e.message}",
-            )
-        }
-        val existing = try {
-            keyStore.getKey(keyAlias, null) as? SecretKey
-        } catch (e: Throwable) {
-            throw WireCodec.DirectException(
-                WireCodec.ModStatus.IO_ERROR.code,
-                "AndroidKeyStore key read failed: ${e.message}",
-            )
-        }
-        if (existing != null) return existing
+    @Volatile private var cachedKey: SecretKey? = null
 
-        return try {
-            val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-            val spec = KeyGenParameterSpec.Builder(
-                keyAlias,
-                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
-            )
-                .setKeySize(256)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                .setRandomizedEncryptionRequired(true)
-                .build()
-            generator.init(spec)
-            generator.generateKey()
-        } catch (e: Throwable) {
-            throw WireCodec.DirectException(
-                WireCodec.ModStatus.UNSUPPORTED.code,
-                "AndroidKeyStore key generation failed: ${e.message}",
-            )
+    override fun getOrCreateAesKey(): SecretKey {
+        cachedKey?.let { return it }
+        synchronized(this) {
+            cachedKey?.let { return it }
+            val keyStore = try {
+                KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            } catch (e: Throwable) {
+                throw WireCodec.DirectException(
+                    WireCodec.ModStatus.UNSUPPORTED.code,
+                    "AndroidKeyStore unavailable: ${e.message}",
+                )
+            }
+            val existing = try {
+                keyStore.getKey(keyAlias, null) as? SecretKey
+            } catch (e: Throwable) {
+                throw WireCodec.DirectException(
+                    WireCodec.ModStatus.IO_ERROR.code,
+                    "AndroidKeyStore key read failed: ${e.message}",
+                )
+            }
+            if (existing != null) {
+                cachedKey = existing
+                return existing
+            }
+
+            val created = try {
+                val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+                val spec = KeyGenParameterSpec.Builder(
+                    keyAlias,
+                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+                )
+                    .setKeySize(256)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setRandomizedEncryptionRequired(true)
+                    .build()
+                generator.init(spec)
+                generator.generateKey()
+            } catch (e: Throwable) {
+                throw WireCodec.DirectException(
+                    WireCodec.ModStatus.UNSUPPORTED.code,
+                    "AndroidKeyStore key generation failed: ${e.message}",
+                )
+            }
+            cachedKey = created
+            return created
         }
     }
 
@@ -127,10 +142,20 @@ class AndroidSecureStoreHost(
                     fos.write(envelope)
                     fos.fd.sync()
                 }
-                if (target.exists() && !target.delete()) {
-                    // On POSIX, rename atomically replaces; fallback delete only if needed.
-                }
-                if (!tmp.renameTo(target)) {
+                // Replace atomically WITHOUT unlinking `target` first so a crash or failed rename
+                // never loses the previously committed secret.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    try {
+                        Files.move(
+                            tmp.toPath(),
+                            target.toPath(),
+                            StandardCopyOption.REPLACE_EXISTING,
+                            StandardCopyOption.ATOMIC_MOVE,
+                        )
+                    } catch (_: AtomicMoveNotSupportedException) {
+                        Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                    }
+                } else if (!tmp.renameTo(target)) {
                     throw WireCodec.DirectException(
                         WireCodec.ModStatus.IO_ERROR.code,
                         "atomic secure-store commit failed",
@@ -164,6 +189,12 @@ class AndroidSecureStoreHost(
                 "secure-store service and account must be non-empty",
             )
         }
+        if (service.indexOf('\u0000') >= 0 || account.indexOf('\u0000') >= 0) {
+            throw WireCodec.DirectException(
+                WireCodec.ModStatus.INVALID_ARG.code,
+                "secure-store key must not contain NUL bytes",
+            )
+        }
     }
 
     private fun entryFile(service: String, account: String): File {
@@ -178,8 +209,16 @@ class AndroidSecureStoreHost(
         return File(storeDir, "$hex.bin")
     }
 
-    private fun aadFor(service: String, account: String): ByteArray =
-        "NVSSv1\u0000$service\u0000$account".toByteArray(StandardCharsets.UTF_8)
+    internal fun aadFor(service: String, account: String): ByteArray {
+        val svcBytes = service.toByteArray(StandardCharsets.UTF_8)
+        val accBytes = account.toByteArray(StandardCharsets.UTF_8)
+        val prefix = "NVSSv1:${svcBytes.size}:${accBytes.size}:".toByteArray(StandardCharsets.UTF_8)
+        val out = ByteArray(prefix.size + svcBytes.size + accBytes.size)
+        prefix.copyInto(out, destinationOffset = 0)
+        svcBytes.copyInto(out, destinationOffset = prefix.size)
+        accBytes.copyInto(out, destinationOffset = prefix.size + svcBytes.size)
+        return out
+    }
 
     private fun encryptEnvelope(plaintext: ByteArray, service: String, account: String): ByteArray {
         val key = keyProvider.getOrCreateAesKey()

@@ -11,6 +11,7 @@ import android.os.LocaleList
 import android.os.Vibrator
 import android.provider.Settings
 import android.text.format.DateFormat
+import androidx.activity.ComponentActivity
 import androidx.test.core.app.ApplicationProvider
 import dev.nve.clipboard.AndroidClipboardHost
 import dev.nve.filesystem.AndroidFilesystemHost
@@ -44,6 +45,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -80,6 +82,10 @@ class AndroidDirectOsHostsTest {
         host.clear(0L)
         assertFalse(host.hasText(0L))
         assertNull(host.readText(0L))
+
+        // API 24-27 fallback writes empty plain-text ClipData; `hasText` must still return false.
+        host.writeText(0L, "")
+        assertFalse("empty plain-text clip must report hasText == false", host.hasText(0L))
     }
 
     @Test
@@ -105,9 +111,16 @@ class AndroidDirectOsHostsTest {
         var lastMimes: Array<String>? = null
         var lastSaveName: String? = null
         val delegate = object : DocumentPickerDelegate {
+            var lastSaveMime: String? = null
+            var returnNullNextSingle = false
             override fun launchOpenSingle(mimeTypes: Array<String>, onResult: (Uri?) -> Unit) {
                 lastMimes = mimeTypes
-                onResult(Uri.parse("content://docs/one.png"))
+                if (returnNullNextSingle) {
+                    returnNullNextSingle = false
+                    onResult(null)
+                } else {
+                    onResult(Uri.parse("content://docs/one.png"))
+                }
             }
             override fun launchOpenMultiple(mimeTypes: Array<String>, onResult: (List<Uri>) -> Unit) {
                 lastMimes = mimeTypes
@@ -116,24 +129,36 @@ class AndroidDirectOsHostsTest {
             override fun launchOpenTree(onResult: (Uri?) -> Unit) {
                 onResult(Uri.parse("content://docs/tree"))
             }
-            override fun launchCreateDocument(suggestedName: String, onResult: (Uri?) -> Unit) {
+            override fun launchCreateDocument(suggestedName: String, mimeType: String, onResult: (Uri?) -> Unit) {
                 lastSaveName = suggestedName
+                lastSaveMime = mimeType
                 onResult(Uri.parse("content://docs/created.txt"))
             }
         }
-        val withPicker = AndroidFilesystemHost(app, pickerDelegate = delegate)
+        val withPicker = AndroidFilesystemHost(app, pickerDelegate = delegate, mainExecutor = { it.run() })
 
         var pickedSingle: List<String>? = null
         withPicker.pickFiles(
             0L,
             10L,
-            FilePickerOptions(filters = listOf(FileFilter("Images", listOf("png", ".jpg")))),
+            FilePickerOptions(filters = listOf(FileFilter("Images", listOf("*.png", ".jpg")))),
         ) { st, paths ->
             assertEquals(WireCodec.ModStatus.OK.code, st)
             pickedSingle = paths
         }
         assertEquals(listOf("content://docs/one.png"), pickedSingle)
         assertNotNull(lastMimes)
+
+        // User dismissal of non-optional `pickFiles` must resolve with OK + emptyList() (NOT null!).
+        delegate.returnNullNextSingle = true
+        var dismissedStatus = -999
+        var dismissedPaths: List<String>? = null
+        withPicker.pickFiles(0L, 100L, FilePickerOptions()) { st, paths ->
+            dismissedStatus = st
+            dismissedPaths = paths
+        }
+        assertEquals(WireCodec.ModStatus.OK.code, dismissedStatus)
+        assertEquals(emptyList<String>(), dismissedPaths)
 
         // Cancel in-flight multi-pick before ActivityResult arrives: late result must be ignored.
         var cancelCount = 0
@@ -148,12 +173,27 @@ class AndroidDirectOsHostsTest {
         pendingMultiCb?.invoke(listOf(Uri.parse("content://docs/late.txt")))
         assertEquals("late ActivityResult after cancel must not fire callback twice", 1, cancelCount)
 
+        // Concurrent pickFiles must cancel superseded in-flight request (zero leaked slot).
+        var supersededStatus = 0
+        withPicker.pickFiles(0L, 111L, FilePickerOptions(allowMultiple = true)) { st, _ ->
+            supersededStatus = st
+        }
+        var attachNullStatus = 0
+        withPicker.pickFiles(0L, 112L, FilePickerOptions(allowMultiple = true)) { st, _ ->
+            attachNullStatus = st
+        }
+        assertEquals(WireCodec.ModStatus.CANCELLED.code, supersededStatus)
+        withPicker.attachPicker(null)
+        assertEquals(WireCodec.ModStatus.CANCELLED.code, attachNullStatus)
+        withPicker.attachPicker(delegate)
+
         var savedUri: String? = null
         withPicker.saveFile(0L, 12L, SaveFileOptions(defaultName = "report.csv")) { st, uri ->
             assertEquals(WireCodec.ModStatus.OK.code, st)
             savedUri = uri
         }
         assertEquals("report.csv", lastSaveName)
+        assertEquals("*/*", delegate.lastSaveMime)
         assertEquals("content://docs/created.txt", savedUri)
     }
 
@@ -181,13 +221,23 @@ class AndroidDirectOsHostsTest {
             storeDir = storeDir,
         )
 
-        // Empty key validation -> INVALID_ARG
+        // Empty key & NUL-byte key validation -> INVALID_ARG, plus length-prefixed AAD non-collision.
         try {
             host.set(0L, "", "token", byteArrayOf(1))
             fail("expected INVALID_ARG on empty service")
         } catch (e: WireCodec.DirectException) {
             assertEquals(WireCodec.ModStatus.INVALID_ARG.code, e.statusCode())
         }
+        try {
+            host.set(0L, "svc\u0000bad", "token", byteArrayOf(1))
+            fail("expected INVALID_ARG on NUL byte in service")
+        } catch (e: WireCodec.DirectException) {
+            assertEquals(WireCodec.ModStatus.INVALID_ARG.code, e.statusCode())
+        }
+        assertFalse(
+            "length-prefixed AAD must never collide across shifted NUL boundaries",
+            host.aadFor("a\u0000b", "c").contentEquals(host.aadFor("a", "b\u0000c")),
+        )
 
         val secret = ByteArray(18_432) { i -> ((i * 31 + 9) and 0xFF).toByte() }
         host.set(0L, "svc.alpha", "user1", secret)
@@ -260,11 +310,13 @@ class AndroidDirectOsHostsTest {
         assertTrue(host.canOpenUrl(0L, "https://example.com"))
         assertFalse(host.canOpenUrl(0L, "nve-unregistered-scheme://foo"))
 
-        try {
-            host.canOpenUrl(0L, "not a valid url")
-            fail("expected INVALID_ARG for malformed URL")
-        } catch (e: WireCodec.DirectException) {
-            assertEquals(WireCodec.ModStatus.INVALID_ARG.code, e.statusCode())
+        for (bad in listOf("not a valid url", "https:", "   ", "https://ex\u0007ample.com")) {
+            try {
+                host.canOpenUrl(0L, bad)
+                fail("expected INVALID_ARG for malformed URL: $bad")
+            } catch (e: WireCodec.DirectException) {
+                assertEquals(WireCodec.ModStatus.INVALID_ARG.code, e.statusCode())
+            }
         }
 
         host.openUrl(0L, "https://example.com/docs")
@@ -328,5 +380,20 @@ class AndroidDirectOsHostsTest {
         } catch (e: WireCodec.DirectException) {
             assertEquals(WireCodec.ModStatus.UNSUPPORTED.code, e.statusCode())
         }
+    }
+
+    @Test
+    fun activityLeaseSurvivesOverlappingActivityRecreation() {
+        val c1 = Robolectric.buildActivity(ComponentActivity::class.java).create()
+        val c2 = Robolectric.buildActivity(ComponentActivity::class.java).create()
+        val lease1 = NveAndroidDirectHosts.acquireForActivity(c1.get(), Intent(Intent.ACTION_VIEW, Uri.parse("nve://first")))
+        val lease2 = NveAndroidDirectHosts.acquireForActivity(c2.get(), Intent(Intent.ACTION_VIEW, Uri.parse("nve://second")))
+        assertTrue("overlapping recreation must reuse registered host container", lease1.hosts === lease2.hosts)
+        lease1.close()
+        // Releasing outgoing Activity must leave the shared container active for the new Activity.
+        assertEquals("nve://first", lease2.hosts.linking.initialUrl(0L))
+        lease2.close()
+        c1.destroy()
+        c2.destroy()
     }
 }

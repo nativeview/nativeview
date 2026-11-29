@@ -6,6 +6,7 @@
 #import <AppKit/AppKit.h>
 #import "NveAppleComponentHost.h"
 #import "NveMacOsModules.h"
+#import "NveMacWindowManager.h"
 #import "RCTNveMacComponentView.h"
 
 #include <nve/host/owned_events.hpp>
@@ -73,19 +74,48 @@ int main() {
       CHECK(modules.secureStore().delete_(root_tok, test_svc, "acct"));
       CHECK(!modules.secureStore().delete_(root_tok, test_svc, "acct"));
 
-      // Real NSWorkspace URL check.
-      CHECK(modules.linking().canOpenUrl(root_tok, "https://example.com"));
-      CHECK(!modules.linking().canOpenUrl(root_tok, "nve-unregistered-scheme-12345://open"));
+      // SecureStore rejects embedded NUL bytes via shared `validate_secure_store_key`.
+      bool nul_rejected = false;
+      try {
+        (void)modules.secureStore().get(root_tok, std::string("svc\0bad", 7u), "acct");
+      } catch (const nve::host::DirectError &e) {
+        nul_rejected = (e.code() == NVE_MOD_INVALID_ARG);
+      }
+      CHECK(nul_rejected);
 
-      // Non-blocking async filesystem cancel: queue and immediately cancel before main run-loop drains.
-      bool callback_fired = false;
+      // Clipboard tombstone cancel suppresses subsequent readTextAsync for that request ID.
+      bool clip_cancel_fired = false;
+      modules.clipboard().cancel(root_tok, 999u);
+      modules.clipboard().readTextAsync(
+          root_tok, 999u, [&](int32_t, std::optional<std::string>) { clip_cancel_fired = true; });
+      CHECK(!clip_cancel_fired);
+
+      // Real NSWorkspace URL check + targetless scheme rejection via shared `validate_linking_url`.
+      CHECK(modules.linking().canOpenUrl(root_tok, "  https://example.com  "));
+      CHECK(!modules.linking().canOpenUrl(root_tok, "nve-unregistered-scheme-12345://open"));
+      bool targetless_rejected = false;
+      try {
+        (void)modules.linking().canOpenUrl(root_tok, "https:");
+      } catch (const nve::host::DirectError &e) {
+        targetless_rejected = (e.code() == NVE_MOD_INVALID_ARG);
+      }
+      CHECK(targetless_rejected);
+
+      // Non-blocking async filesystem cancel must resolve the pending callback with NVE_MOD_CANCELLED.
+      int cancel_calls = 0;
+      int32_t cancel_status = 0;
       nve::hybrid::FilePickerOptions opts{};
       opts.title = "Cancel Test";
+      opts.filters.push_back(nve::hybrid::FileFilter{"Images", {"*.png", ".jpg", "webp"}});
       modules.filesystem().pickFiles(
-          root_tok, 777u, opts, [&](int32_t, std::vector<std::string>) { callback_fired = true; });
+          root_tok, 777u, opts, [&](int32_t st, std::vector<std::string>) {
+            ++cancel_calls;
+            cancel_status = st;
+          });
       modules.filesystem().cancel(root_tok, 777u);
       [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.03]];
-      CHECK(!callback_fired);
+      CHECK(cancel_calls == 1);
+      CHECK(cancel_status == NVE_MOD_CANCELLED);
     }
 
     // Load real Direct-FFI cdylib through RCTNveMacComponentView / libnve_runtime.
@@ -186,8 +216,31 @@ int main() {
     CHECK([post_reload containsString:@"accent=123456FF"]);
     CHECK([post_reload containsString:@"theme_ev=1"]);
 
-    // Clean teardown: destroy view first, then unregister OS modules.
+    // Clean teardown: destroy view first, then verify real `NveMacWindowManager` teardown under
+    // active `HostOpsKeepAlive` leases (`closeAllWindows` inside `@autoreleasepool` BEFORE
+    // `unregisterAll()` — proves zero `unregister_and_wait` deadlock!).
     view = nil;
+    @autoreleasepool {
+      NveMacWindowManager *wm = [[NveMacWindowManager alloc] init];
+      RCTNveMacComponentView *winView =
+          [wm openWindowWithSurfaceId:99u title:@"Teardown Lease Test" frame:NSMakeRect(0, 0, 320, 200) present:NO];
+      CHECK(winView != nil);
+      NSError *winErr = nil;
+      CHECK([winView loadNveDylibAtPath:@NVE_TEST_DIRECT_FFI_DYLIB surfaceId:99u error:&winErr]);
+      NSData *exName = [@"exercise_all" dataUsingEncoding:NSUTF8StringEncoding];
+      const uint32_t exWords[1] = {static_cast<uint32_t>(exName.length)};
+      [winView.nveHost dispatchTableEvent:0u
+                                 forTable:NVE_TABLE_CUSTOM
+                                   nodeId:1u
+                                    flags:NVE_EVENT_FLAG_CUSTOM_NAMED
+                                  payload:exWords
+                             payloadCount:1u
+                                    bytes:exName];
+      [winView.nveHost renderFrame];
+      // Close via window manager exactly as `NveMacAppDelegate.applicationWillTerminate:` does.
+      [wm closeAllWindows];
+      wm = nil;
+    }
     modules.unregisterAll();
   }
 

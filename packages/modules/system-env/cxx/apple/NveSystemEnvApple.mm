@@ -2,6 +2,7 @@
 
 #import <Foundation/Foundation.h>
 #import <TargetConditionals.h>
+#import <dispatch/dispatch.h>
 #if TARGET_OS_IPHONE
 #import <UIKit/UIKit.h>
 #else
@@ -68,10 +69,11 @@ static void *const kNveAppearanceKvoContext = const_cast<void *>(static_cast<con
   __weak NveAppleSystemEnvObserver *weakSelf = self;
   NSNotificationCenter *dc = [NSNotificationCenter defaultCenter];
 
+  NSOperationQueue *mainQueue = [NSOperationQueue mainQueue];
   auto addDefault = ^(NSNotificationName name, BOOL isLocale) {
     id<NSObject> tok = [dc addObserverForName:name
                                        object:nil
-                                        queue:nil
+                                        queue:mainQueue
                                    usingBlock:^(NSNotification * _Nonnull note) {
                                      (void)note;
                                      NveAppleSystemEnvObserver *strongSelf = weakSelf;
@@ -99,7 +101,7 @@ static void *const kNveAppearanceKvoContext = const_cast<void *>(static_cast<con
   NSNotificationCenter *wsCenter = [[NSWorkspace sharedWorkspace] notificationCenter];
   id<NSObject> wsTok = [wsCenter addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
                                              object:nil
-                                              queue:nil
+                                              queue:mainQueue
                                          usingBlock:^(NSNotification * _Nonnull note) {
                                            (void)note;
                                            [weakSelf _fireTheme];
@@ -110,7 +112,7 @@ static void *const kNveAppearanceKvoContext = const_cast<void *>(static_cast<con
   for (NSNotificationName name in @[ @"AppleInterfaceThemeChangedNotification", @"AppleColorPreferencesChangedNotification" ]) {
     id<NSObject> dTok = [dist addObserverForName:name
                                           object:nil
-                                           queue:nil
+                                           queue:mainQueue
                                       usingBlock:^(NSNotification * _Nonnull note) {
                                         (void)note;
                                         [weakSelf _fireTheme];
@@ -195,7 +197,7 @@ std::string utf8_from_nsstring(NSString *s) {
   return std::string(static_cast<const char *>(data.bytes), data.length);
 }
 
-nve::hybrid::RawThemeSnapshot read_live_theme() {
+nve::hybrid::RawThemeSnapshot read_live_theme_on_main() {
   @autoreleasepool {
     nve::hybrid::RawThemeSnapshot snap{};
     snap.colorScheme = nve::hybrid::RawColorScheme::Light;
@@ -289,6 +291,17 @@ nve::hybrid::RawThemeSnapshot read_live_theme() {
   }
 }
 
+nve::hybrid::RawThemeSnapshot read_live_theme() {
+  if (NSThread.isMainThread) {
+    return read_live_theme_on_main();
+  }
+  __block nve::hybrid::RawThemeSnapshot snap{};
+  dispatch_sync(dispatch_get_main_queue(), ^{
+    snap = read_live_theme_on_main();
+  });
+  return snap;
+}
+
 nve::hybrid::LocaleSnapshot read_live_locale() {
   @autoreleasepool {
     NSLocale *current = [NSLocale autoupdatingCurrentLocale];
@@ -334,6 +347,7 @@ nve::hybrid::LocaleSnapshot read_live_locale() {
 struct AppleSystemEnvHost::State {
   std::mutex mu;
   NveDirectEventSink sink{nullptr, nullptr};
+  uint64_t observer_gen = 0u;
   NveAppleSystemEnvObserver *observer = nil;
 };
 
@@ -354,9 +368,11 @@ nve::hybrid::LocaleSnapshot AppleSystemEnvHost::getLocale(NveSurfaceToken /*surf
 void AppleSystemEnvHost::startObserving(NveDirectEventSink sink) {
   std::weak_ptr<State> weak_state = state_;
   NveAppleSystemEnvObserver *new_observer = nil;
+  uint64_t gen = 0u;
   {
     std::lock_guard<std::mutex> lock(state_->mu);
     state_->sink = sink;
+    gen = ++state_->observer_gen;
     if (state_->observer == nil) {
       new_observer = [[NveAppleSystemEnvObserver alloc]
           initWithOnTheme:[weak_state]() {
@@ -389,8 +405,20 @@ void AppleSystemEnvHost::startObserving(NveDirectEventSink sink) {
     }
   }
   if (new_observer != nil) {
-    @autoreleasepool {
-      [new_observer start];
+    auto state = state_;
+    auto start_block = ^{
+      @autoreleasepool {
+        {
+          std::lock_guard<std::mutex> lock(state->mu);
+          if (state->observer_gen != gen || state->observer != new_observer) return;
+        }
+        [new_observer start];
+      }
+    };
+    if (NSThread.isMainThread) {
+      start_block();
+    } else {
+      dispatch_async(dispatch_get_main_queue(), start_block);
     }
   }
   if (sink.emit_fn != nullptr) {
@@ -406,12 +434,20 @@ void AppleSystemEnvHost::stopObserving() {
   {
     std::lock_guard<std::mutex> lock(state_->mu);
     state_->sink = NveDirectEventSink{nullptr, nullptr};
+    ++state_->observer_gen;
     old_observer = state_->observer;
     state_->observer = nil;
   }
   if (old_observer != nil) {
-    @autoreleasepool {
-      [old_observer stop];
+    auto stop_block = ^{
+      @autoreleasepool {
+        [old_observer stop];
+      }
+    };
+    if (NSThread.isMainThread) {
+      stop_block();
+    } else {
+      dispatch_async(dispatch_get_main_queue(), stop_block);
     }
   }
 }

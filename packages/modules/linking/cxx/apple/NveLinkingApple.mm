@@ -10,6 +10,9 @@
 #import <CoreServices/CoreServices.h>
 #endif
 
+#include <nve/linking/linking_validate.hpp>
+
+#include <cstdint>
 #include <functional>
 #include <mutex>
 #include <string>
@@ -50,52 +53,6 @@ namespace nve::linking::apple {
 
 namespace {
 
-std::string_view trim_ascii(std::string_view s) noexcept {
-  while (!s.empty() && (s.front() == ' ' || s.front() == '\t' || s.front() == '\r' || s.front() == '\n')) {
-    s.remove_prefix(1u);
-  }
-  while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n')) {
-    s.remove_suffix(1u);
-  }
-  return s;
-}
-
-bool is_ascii_alpha(uint8_t b) noexcept {
-  return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z');
-}
-
-bool is_ascii_alnum(uint8_t b) noexcept {
-  return is_ascii_alpha(b) || (b >= '0' && b <= '9');
-}
-
-std::string_view validate_url(std::string_view raw) {
-  const std::string_view trimmed = trim_ascii(raw);
-  if (trimmed.empty()) {
-    throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "URL must not be empty");
-  }
-  for (char ch : trimmed) {
-    const auto b = static_cast<uint8_t>(ch);
-    if (b < 0x20u || b == 0x7Fu) {
-      throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "URL must not contain ASCII control characters");
-    }
-  }
-  const size_t colon = trimmed.find(':');
-  if (colon == std::string_view::npos || colon == 0u || colon + 1u >= trimmed.size()) {
-    throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "URL must include a scheme");
-  }
-  const std::string_view scheme = trimmed.substr(0u, colon);
-  if (!is_ascii_alpha(static_cast<uint8_t>(scheme[0]))) {
-    throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "invalid URL scheme");
-  }
-  for (char ch : scheme) {
-    const auto b = static_cast<uint8_t>(ch);
-    if (!is_ascii_alnum(b) && b != '+' && b != '-' && b != '.') {
-      throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "invalid URL scheme");
-    }
-  }
-  return trimmed;
-}
-
 NSURL *nsurl_from_validated(std::string_view url) {
   NSString *s = [[NSString alloc] initWithBytes:url.data() length:url.size() encoding:NSUTF8StringEncoding];
   if (s == nil) return nil;
@@ -109,6 +66,7 @@ struct AppleLinkingHost::State {
   std::optional<std::string> initial_url;
   NveDirectEventSink sink{nullptr, nullptr};
 #if !TARGET_OS_IPHONE
+  uint64_t observer_gen = 0u;
   NveAppleGetUrlHandler *apple_event_handler = nil;
 #endif
 };
@@ -120,7 +78,7 @@ AppleLinkingHost::~AppleLinkingHost() {
 }
 
 void AppleLinkingHost::openUrl(NveSurfaceToken /*surface*/, std::string_view url) {
-  const std::string_view validated = validate_url(url);
+  const std::string_view validated = nve::linking_cxx::validate_linking_url(url);
   @autoreleasepool {
     NSURL *ns_url = nsurl_from_validated(validated);
     if (ns_url == nil) {
@@ -148,7 +106,7 @@ void AppleLinkingHost::openUrl(NveSurfaceToken /*surface*/, std::string_view url
 }
 
 bool AppleLinkingHost::canOpenUrl(NveSurfaceToken /*surface*/, std::string_view url) {
-  const std::string_view validated = validate_url(url);
+  const std::string_view validated = nve::linking_cxx::validate_linking_url(url);
   @autoreleasepool {
     NSURL *ns_url = nsurl_from_validated(validated);
     if (ns_url == nil) return false;
@@ -201,11 +159,13 @@ void AppleLinkingHost::startObserving(NveDirectEventSink sink) {
   std::weak_ptr<State> weak_state = state_;
 #if !TARGET_OS_IPHONE
   NveAppleGetUrlHandler *handler = nil;
+  uint64_t gen = 0u;
 #endif
   {
     std::lock_guard<std::mutex> lock(state_->mu);
     state_->sink = sink;
 #if !TARGET_OS_IPHONE
+    gen = ++state_->observer_gen;
     if (state_->apple_event_handler == nil) {
       handler = [[NveAppleGetUrlHandler alloc] initWithCallback:[weak_state](std::string_view incoming) {
         auto st = weak_state.lock();
@@ -224,17 +184,31 @@ void AppleLinkingHost::startObserving(NveDirectEventSink sink) {
         }
       }];
       state_->apple_event_handler = handler;
+    } else {
+      handler = state_->apple_event_handler;
     }
 #endif
   }
 #if !TARGET_OS_IPHONE
   if (handler != nil) {
-    @autoreleasepool {
-      [[NSAppleEventManager sharedAppleEventManager]
-          setEventHandler:handler
-              andSelector:@selector(handleGetURLEvent:withReplyEvent:)
-            forEventClass:kInternetEventClass
-               andEventID:kAEGetURL];
+    auto state = state_;
+    auto install = ^{
+      @autoreleasepool {
+        {
+          std::lock_guard<std::mutex> lock(state->mu);
+          if (state->observer_gen != gen || state->apple_event_handler != handler) return;
+        }
+        [[NSAppleEventManager sharedAppleEventManager]
+            setEventHandler:handler
+                andSelector:@selector(handleGetURLEvent:withReplyEvent:)
+              forEventClass:kInternetEventClass
+                 andEventID:kAEGetURL];
+      }
+    };
+    if (NSThread.isMainThread) {
+      install();
+    } else {
+      dispatch_async(dispatch_get_main_queue(), install);
     }
   }
 #else
@@ -245,21 +219,41 @@ void AppleLinkingHost::startObserving(NveDirectEventSink sink) {
 void AppleLinkingHost::stopObserving() {
 #if !TARGET_OS_IPHONE
   NveAppleGetUrlHandler *old_handler = nil;
+  uint64_t gen = 0u;
 #endif
   {
     std::lock_guard<std::mutex> lock(state_->mu);
     state_->sink = NveDirectEventSink{nullptr, nullptr};
 #if !TARGET_OS_IPHONE
+    gen = ++state_->observer_gen;
     old_handler = state_->apple_event_handler;
     state_->apple_event_handler = nil;
 #endif
   }
 #if !TARGET_OS_IPHONE
   if (old_handler != nil) {
-    @autoreleasepool {
-      [[NSAppleEventManager sharedAppleEventManager]
-          removeEventHandlerForEventClass:kInternetEventClass
-                               andEventID:kAEGetURL];
+    auto state = state_;
+    // Retain `old_handler` until `removeEventHandlerForEventClass:` runs on the main queue and
+    // verify `observer_gen == gen` so a delayed stop cannot wipe out a newer start (zero UAF/ABA).
+    auto remove = ^{
+      @autoreleasepool {
+        bool still_stale = false;
+        {
+          std::lock_guard<std::mutex> lock(state->mu);
+          still_stale = (state->observer_gen == gen);
+        }
+        if (still_stale) {
+          [[NSAppleEventManager sharedAppleEventManager]
+              removeEventHandlerForEventClass:kInternetEventClass
+                                   andEventID:kAEGetURL];
+        }
+        (void)old_handler;
+      }
+    };
+    if (NSThread.isMainThread) {
+      remove();
+    } else {
+      dispatch_async(dispatch_get_main_queue(), remove);
     }
   }
 #endif

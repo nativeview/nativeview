@@ -4,21 +4,14 @@
 #import <Security/Security.h>
 #import <TargetConditionals.h>
 
+#include <nve/secure_store/secure_store_validate.hpp>
+
 #include <cstring>
 #include <string>
 
 namespace nve::secure_store::apple {
 
 namespace {
-
-void validate_key(std::string_view service, std::string_view account) {
-  if (service.empty()) {
-    throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "secure store service must not be empty");
-  }
-  if (account.empty()) {
-    throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "secure store account must not be empty");
-  }
-}
 
 NSString *nsstring_from_utf8(std::string_view sv) {
   NSString *s = [[NSString alloc] initWithBytes:sv.data() length:sv.size() encoding:NSUTF8StringEncoding];
@@ -33,7 +26,11 @@ int32_t map_os_status(OSStatus status) noexcept {
     case errSecItemNotFound:
       return NVE_MOD_NOT_FOUND;
     case errSecAuthFailed:
+    case errSecInteractionNotAllowed:
+    case errSecMissingEntitlement:
       return NVE_MOD_PERMISSION_DENIED;
+    case errSecParam:
+      return NVE_MOD_INVALID_ARG;
     case errSecUserCanceled:
       return NVE_MOD_CANCELLED;
     default:
@@ -51,7 +48,7 @@ int32_t map_os_status(OSStatus status) noexcept {
 
 std::optional<std::vector<uint8_t>> AppleSecureStoreHost::get(
     NveSurfaceToken /*surface*/, std::string_view service, std::string_view account) {
-  validate_key(service, account);
+  nve::secure_store_cxx::validate_secure_store_key(service, account);
   @autoreleasepool {
     NSString *ns_service = nsstring_from_utf8(service);
     NSString *ns_account = nsstring_from_utf8(account);
@@ -90,7 +87,7 @@ void AppleSecureStoreHost::set(
     std::string_view service,
     std::string_view account,
     std::span<const uint8_t> secret) {
-  validate_key(service, account);
+  nve::secure_store_cxx::validate_secure_store_key(service, account);
   @autoreleasepool {
     NSString *ns_service = nsstring_from_utf8(service);
     NSString *ns_account = nsstring_from_utf8(account);
@@ -109,7 +106,7 @@ void AppleSecureStoreHost::set(
         (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
 #endif
 
-    const OSStatus status = SecItemAdd((__bridge CFDictionaryRef)add_attrs, nullptr);
+    OSStatus status = SecItemAdd((__bridge CFDictionaryRef)add_attrs, nullptr);
     if (status == errSecSuccess) {
       return;
     }
@@ -126,6 +123,14 @@ void AppleSecureStoreHost::set(
       if (upd == errSecSuccess) {
         return;
       }
+      // Retry `SecItemAdd` once if a concurrent deleter removed the item between Add and Update.
+      if (upd == errSecItemNotFound) {
+        status = SecItemAdd((__bridge CFDictionaryRef)add_attrs, nullptr);
+        if (status == errSecSuccess) {
+          return;
+        }
+        throw_os_status("SecItemAdd", status);
+      }
       throw_os_status("SecItemUpdate", upd);
     }
     throw_os_status("SecItemAdd", status);
@@ -134,7 +139,7 @@ void AppleSecureStoreHost::set(
 
 bool AppleSecureStoreHost::delete_(
     NveSurfaceToken /*surface*/, std::string_view service, std::string_view account) {
-  validate_key(service, account);
+  nve::secure_store_cxx::validate_secure_store_key(service, account);
   @autoreleasepool {
     NSString *ns_service = nsstring_from_utf8(service);
     NSString *ns_account = nsstring_from_utf8(account);

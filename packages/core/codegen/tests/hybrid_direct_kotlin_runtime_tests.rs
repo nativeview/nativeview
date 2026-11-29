@@ -332,6 +332,7 @@ static jlong g_dialog_bridge_ptr = 0;
 static bool g_throw_in_read_text = false;
 static int g_unreg_calls = 0;
 static int g_reg_calls = 0;
+static int g_wire_reg_calls = 0;
 
 static int32_t mock_reg_ops(uint32_t, uint64_t, const void*, size_t) {
   ++g_reg_calls;
@@ -340,6 +341,11 @@ static int32_t mock_reg_ops(uint32_t, uint64_t, const void*, size_t) {
 static uint32_t mock_unreg_ops(uint32_t, uint64_t, const void*) {
   ++g_unreg_calls;
   return 1u;
+}
+static int32_t mock_reg_wire_bridge(uint32_t, uint64_t, NveDirectWireBridgeFn fn) {
+  assert(fn != nullptr);
+  ++g_wire_reg_calls;
+  return NVE_MOD_OK;
 }
 static int32_t mock_event_sink(void*, NveSurfaceToken, uint32_t, uint32_t, uint32_t, const uint8_t* ptr, size_t len) {
   return nve_test_decode_opt_text_event(ptr, len);
@@ -443,8 +449,9 @@ int main() {
              &env, nullptr,
              reinterpret_cast<jlong>(&mock_reg_ops),
              reinterpret_cast<jlong>(&mock_unreg_ops),
+             reinterpret_cast<jlong>(&mock_reg_wire_bridge),
              clip_b) == NVE_MOD_OK);
-  assert(g_reg_calls == 1);
+  assert(g_reg_calls == 1 && g_wire_reg_calls == 1);
   const auto* clip_ops = reinterpret_cast<const NveModClipboardHostOps*>(
       Java_dev_nve_hybrid_ClipboardHostBridge_nativeOpsPtr(&env, nullptr, clip_b));
   const char* msg = "hello jni host";

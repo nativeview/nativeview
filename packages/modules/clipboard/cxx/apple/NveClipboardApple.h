@@ -2,8 +2,12 @@
 
 #include <nve/clipboard/ClipboardHybridSpec.generated.hpp>
 
+#include <cstdint>
+#include <deque>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <unordered_set>
 
 namespace nve::clipboard::apple {
 
@@ -26,9 +30,13 @@ class AppleClipboardHost final : public nve::hybrid::HybridClipboardHost {
       NveSurfaceToken surface,
       uint64_t request_id,
       std::function<void(int32_t, std::optional<std::string>)> on_done) override;
+  void cancel(NveSurfaceToken surface, uint64_t request_id) override;
 
  private:
   std::optional<std::string> pasteboard_name_;
+  std::mutex cancel_mu_;
+  std::deque<uint64_t> cancel_order_;
+  std::unordered_set<uint64_t> cancelled_;
 };
 
 }  // namespace nve::clipboard::apple

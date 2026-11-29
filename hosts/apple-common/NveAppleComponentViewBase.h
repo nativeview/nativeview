@@ -71,6 +71,8 @@ typedef void (^NveAppleEventHandler)(NSString *eventName, NSDictionary<NSString 
                     surfaceId:(uint32_t)surfaceId
                         error:(NSError *_Nullable *_Nullable)error;
 - (void)disconnectPaired;
+/// Deterministically destroys the underlying `RuntimeSession` and drops all Direct-FFI host leases.
+- (void)teardownNveSession;
 /// Atomically persists the active scene as an ABI v6 `frame0.nve2` file.
 - (BOOL)saveFrame0ToPath:(NSString *)path
               appBuildId:(uint64_t)appBuildId

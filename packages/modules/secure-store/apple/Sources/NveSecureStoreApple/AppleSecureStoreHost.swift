@@ -8,7 +8,8 @@ public final class AppleSecureStoreHost: HybridSecureStoreHost, @unchecked Senda
     public init() {}
 
     private static func validateKey(service: String, account: String) throws {
-        guard !service.isEmpty, !account.isEmpty else {
+        guard !service.isEmpty, !account.isEmpty,
+              !service.utf8.contains(0), !account.utf8.contains(0) else {
             throw DirectError.status(ModStatus.invalidArg.rawValue)
         }
     }
@@ -17,8 +18,10 @@ public final class AppleSecureStoreHost: HybridSecureStoreHost, @unchecked Senda
         switch status {
         case errSecItemNotFound:
             return .status(ModStatus.notFound.rawValue)
-        case errSecAuthFailed:
+        case errSecAuthFailed, errSecInteractionNotAllowed, errSecMissingEntitlement:
             return .status(ModStatus.permissionDenied.rawValue)
+        case errSecParam:
+            return .status(ModStatus.invalidArg.rawValue)
         case errSecUserCanceled:
             return .status(ModStatus.cancelled.rawValue)
         default:
@@ -67,8 +70,14 @@ public final class AppleSecureStoreHost: HybridSecureStoreHost, @unchecked Senda
             ]
             let update: [CFString: Any] = [kSecValueData: data]
             let updStatus = SecItemUpdate(query as CFDictionary, update as CFDictionary)
-            guard updStatus == errSecSuccess else { throw Self.mapStatus(updStatus) }
-            return
+            if updStatus == errSecSuccess { return }
+            // Retry `SecItemAdd` once if a concurrent deleter removed the item between Add and Update.
+            if updStatus == errSecItemNotFound {
+                let retryStatus = SecItemAdd(attrs as CFDictionary, nil)
+                guard retryStatus == errSecSuccess else { throw Self.mapStatus(retryStatus) }
+                return
+            }
+            throw Self.mapStatus(updStatus)
         }
         throw Self.mapStatus(status)
     }

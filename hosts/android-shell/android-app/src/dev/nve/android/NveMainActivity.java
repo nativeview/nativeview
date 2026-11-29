@@ -37,6 +37,10 @@ public final class NveMainActivity extends Activity {
     private static final String TAG = "NveMainActivity";
     static final String EXTRA_PAIR_CONNECT = "pair_connect";
     static final String EXTRA_PAIR_TOKEN = "pair_token";
+    /** Linking Direct-FFI service ID (`LinkingDirectConstants.SERVICE_ID`, pure Java without Kotlin stdlib). */
+    private static final int LINKING_SERVICE_ID = 0x0013;
+    /** Linking `url_received` event ID (`LinkingDirectConstants.EVENT_URL_RECEIVED`). */
+    private static final int LINKING_EVENT_URL_RECEIVED = 1;
 
     static {
         System.loadLibrary("nve_android_shell");
@@ -93,7 +97,19 @@ public final class NveMainActivity extends Activity {
             showError("Failed to start NVE:\n" + what + "\n" + err);
             return;
         }
+        if (pair == null) {
+            forwardDeepLink(getIntent());
+        }
         surface.render();
+    }
+
+    private void forwardDeepLink(Intent intent) {
+        if (surface == null || intent == null) return;
+        final String url = intent.getDataString();
+        if (url != null && !url.isEmpty()) {
+            surface.directEventEmit(
+                    0, 0, LINKING_SERVICE_ID, LINKING_EVENT_URL_RECEIVED, 0, url.getBytes(StandardCharsets.UTF_8));
+        }
     }
 
     /** {@code [uri, token]} from {@code pair_connect} / {@code pair_token} extras or an {@code nve://pair} link. */
@@ -184,11 +200,7 @@ public final class NveMainActivity extends Activity {
             surface.render();
             return;
         }
-        final String url = intent.getDataString();
-        if (url != null && !url.isEmpty()) {
-            // Forward incoming deep-link URL into DirectEventHub (`Linking::url_received`, service 0x13, event 1).
-            surface.directEventEmit(0, 0, 0x0013, 1, 0, url.getBytes(StandardCharsets.UTF_8));
-        }
+        forwardDeepLink(intent);
     }
 
     @Override

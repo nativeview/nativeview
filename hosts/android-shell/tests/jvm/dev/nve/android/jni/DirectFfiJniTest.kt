@@ -43,9 +43,11 @@ fun main(args: Array<String>) {
 
     val regFn = NativeRuntime.registerHostOpsPtr()
     val unregFn = NativeRuntime.unregisterHostOpsPtr()
+    val wireFn = NativeRuntime.registerWireBridgePtr()
     val eventFn = NativeRuntime.directEventEmitPtr()
     require(regFn != 0L, "registerHostOpsPtr must be non-zero")
     require(unregFn != 0L, "unregisterHostOpsPtr must be non-zero")
+    require(wireFn != 0L, "registerWireBridgePtr must be non-zero")
     require(eventFn != 0L, "directEventEmitPtr must be non-zero")
 
     val cancelledRequests = AtomicInteger(0)
@@ -68,7 +70,13 @@ fun main(args: Array<String>) {
     val fsImpl = object : HybridFilesystemHost {
         override fun standardPath(surfaceToken: Long, kind: StandardPathKind): String = "/nve/mock/${kind.name.lowercase()}"
         override fun pickFiles(surfaceToken: Long, requestId: Long, opts: FilePickerOptions, onDone: (Int, List<String>?) -> Unit) {
-            // Deliberately left pending until hot-reload triggers cancel().
+            when (opts.title) {
+                "dismiss" -> onDone(WireCodec.ModStatus.OK.code, emptyList())
+                "null_bug" -> onDone(WireCodec.ModStatus.OK.code, null)
+                else -> {
+                    // Deliberately left pending until hot-reload triggers cancel().
+                }
+            }
         }
         override fun saveFile(surfaceToken: Long, requestId: Long, opts: SaveFileOptions, onDone: (Int, String?) -> Unit) {
             onDone(WireCodec.ModStatus.OK.code, "/nve/mock/saved.txt")
@@ -132,12 +140,12 @@ fun main(args: Array<String>) {
         }
     }
 
-    val clipReg = ClipboardHostBridge.register(regFn, clipImpl, unregFn)
-    val fsReg = FilesystemHostBridge.register(regFn, fsImpl, unregFn)
-    val secReg = SecureStoreHostBridge.register(regFn, secImpl, unregFn)
-    val lnkReg = LinkingHostBridge.register(regFn, lnkImpl, unregFn)
-    val sysReg = SystemEnvHostBridge.register(regFn, sysImpl, unregFn)
-    val hapReg = HapticsHostBridge.register(regFn, hapImpl, unregFn)
+    val clipReg = ClipboardHostBridge.register(regFn, clipImpl, unregFn, wireFn)
+    val fsReg = FilesystemHostBridge.register(regFn, fsImpl, unregFn, wireFn)
+    val secReg = SecureStoreHostBridge.register(regFn, secImpl, unregFn, wireFn)
+    val lnkReg = LinkingHostBridge.register(regFn, lnkImpl, unregFn, wireFn)
+    val sysReg = SystemEnvHostBridge.register(regFn, sysImpl, unregFn, wireFn)
+    val hapReg = HapticsHostBridge.register(regFn, hapImpl, unregFn, wireFn)
 
     try {
         var lastLabel = ""
@@ -186,6 +194,13 @@ fun main(args: Array<String>) {
             require(hapticsCalls.get() == 2, "expected 2 haptics calls, got ${hapticsCalls.get()}")
             require(lastLabel.contains("async=1"), "expected async=1 in label, got: $lastLabel")
             require(lastLabel.contains("async_len=20494"), "expected full 20494-byte async clipboard payload, got: $lastLabel")
+
+            // 1b. Verify non-optional `pick_files` dismissal (OK + empty Vec) vs invalid null guard (CODEC).
+            require(surface.send { it.custom(1, 10L, "test_pick_dismiss", null) } == NveRuntimeAbi.STATUS_OK, "send test_pick_dismiss failed")
+            require(surface.send { it.custom(1, 11L, "test_pick_null_guard", null) } == NveRuntimeAbi.STATUS_OK, "send test_pick_null_guard failed")
+            surface.render()
+            require(lastLabel.contains("pick_dismiss=1"), "pick_files dismissal did not deliver OK empty Vec: $lastLabel")
+            require(lastLabel.contains("pick_null_codec=1"), "pick_files null guard did not deliver CODEC: $lastLabel")
 
             // 2. Push `url_received` and retained `theme_changed` + `locale_changed` via generated bridges.
             val emitUrlRc = LinkingHostBridge.emitUrlReceived(eventFn, 0L, 0L, "nve://android/route?a=1")

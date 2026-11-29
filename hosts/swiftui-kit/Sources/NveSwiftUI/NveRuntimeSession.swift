@@ -94,6 +94,14 @@ public final class NveRuntimeSession {
         return unsafeBitCast(sym, to: GetInterface.self)(NVE_RUNTIME_ABI_VERSION)
     }
 
+    /// The exported `nve_runtime_register_wire_bridge` symbol of a linked `libnve_runtime`, if any.
+    public static func linkedWireBridgeRegisterFn() -> NveDirectRegisterWireBridgeFn? {
+        guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "nve_runtime_register_wire_bridge") else {
+            return nil
+        }
+        return unsafeBitCast(sym, to: NveDirectRegisterWireBridgeFn.self)
+    }
+
     /// `true` when `api` matches this build's ABI version, struct size, schema hash and has every slot.
     public static func isCompatible(_ api: UnsafePointer<NveRuntimeApi>) -> Bool {
         let a = api.pointee
@@ -442,6 +450,11 @@ public final class NveRuntimeSession {
     /// Function pointer unregistering `NveMod<Name>HostOps` tables in `libnve_runtime` v8.
     public var directUnregisterOpsFn: NveDirectUnregisterOpsFn {
         api.pointee.unregister_host_ops
+    }
+
+    /// Optional `nve_runtime_register_wire_bridge` pointer when `libnve_runtime` is linked globally.
+    public var directRegisterWireBridgeFn: NveDirectRegisterWireBridgeFn? {
+        Self.linkedWireBridgeRegisterFn()
     }
 
     /// Non-reloaded direct-FFI push-event sink backed by `api.pointee.direct_event_emit`.

@@ -10,7 +10,11 @@ import UIKit
 
 /// Apple (macOS `NSPasteboard` / iOS `UIPasteboard`) Swift 6 Direct-FFI Clipboard host leaf.
 public final class AppleClipboardHost: HybridClipboardHost, @unchecked Sendable {
+    private static let maxCancelTombstones = 256
     private let pasteboardName: String?
+    private let cancelLock = NSLock()
+    private var cancelled: Set<UInt64> = []
+    private var cancelOrder: [UInt64] = []
 
     /// Creates a clipboard host targeting the system general pasteboard, or a named pasteboard
     /// (for isolated tests) when `pasteboardName` is non-nil.
@@ -81,9 +85,9 @@ public final class AppleClipboardHost: HybridClipboardHost, @unchecked Sendable 
         guard let text = resolvePasteboard().string(forType: .string) else { return false }
         return !text.isEmpty
         #elseif os(iOS)
+        // Use `hasStrings` ONLY on iOS: reading `pb.string` triggers the iOS 16+ "Allow Paste?" prompt.
         let pb = try resolvePasteboard()
-        guard pb.hasStrings, let text = pb.string else { return false }
-        return !text.isEmpty
+        return pb.hasStrings
         #else
         throw DirectError.status(ModStatus.unsupported.rawValue)
         #endif
@@ -106,7 +110,13 @@ public final class AppleClipboardHost: HybridClipboardHost, @unchecked Sendable 
         requestId: UInt64,
         completion: @escaping @Sendable (Result<String?, DirectError>) -> Void
     ) {
-        _ = requestId
+        let alreadyCancelled: Bool = {
+            cancelLock.lock()
+            let dropped = cancelled.remove(requestId) != nil
+            cancelLock.unlock()
+            return dropped
+        }()
+        if alreadyCancelled { return }
         do {
             completion(.success(try readText(surface: surface)))
         } catch let err as DirectError {
@@ -114,5 +124,18 @@ public final class AppleClipboardHost: HybridClipboardHost, @unchecked Sendable 
         } catch {
             completion(.failure(.status(ModStatus.internalError.rawValue)))
         }
+    }
+
+    public func cancel(surface: NveSurfaceToken, requestId: UInt64) {
+        _ = surface
+        cancelLock.lock()
+        if cancelled.insert(requestId).inserted {
+            cancelOrder.append(requestId)
+            while cancelOrder.count > Self.maxCancelTombstones {
+                let oldest = cancelOrder.removeFirst()
+                cancelled.remove(oldest)
+            }
+        }
+        cancelLock.unlock()
     }
 }

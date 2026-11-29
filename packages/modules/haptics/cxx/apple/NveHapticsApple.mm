@@ -13,7 +13,6 @@ namespace nve::haptics::apple {
 
 namespace {
 
-#if TARGET_OS_IPHONE
 void run_on_main(void (^block)(void)) {
   if (NSThread.isMainThread) {
     block();
@@ -21,13 +20,48 @@ void run_on_main(void (^block)(void)) {
     dispatch_async(dispatch_get_main_queue(), block);
   }
 }
+
+#if TARGET_OS_IPHONE
+struct IosHapticCache {
+  UIImpactFeedbackGenerator *light = nil;
+  UIImpactFeedbackGenerator *medium = nil;
+  UIImpactFeedbackGenerator *heavy = nil;
+  UIImpactFeedbackGenerator *soft = nil;
+  UIImpactFeedbackGenerator *rigid = nil;
+  UINotificationFeedbackGenerator *notification = nil;
+  UISelectionFeedbackGenerator *selection = nil;
+
+  static IosHapticCache &main_thread_cache() {
+    static auto *const kCache = new IosHapticCache();
+    if (kCache->light == nil) {
+      kCache->light = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+      kCache->medium = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+      kCache->heavy = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleHeavy];
+      kCache->soft = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleSoft];
+      kCache->rigid = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleRigid];
+      kCache->notification = [[UINotificationFeedbackGenerator alloc] init];
+      kCache->selection = [[UISelectionFeedbackGenerator alloc] init];
+      [kCache->light prepare];
+      [kCache->medium prepare];
+      [kCache->heavy prepare];
+      [kCache->soft prepare];
+      [kCache->rigid prepare];
+      [kCache->notification prepare];
+      [kCache->selection prepare];
+    }
+    return *kCache;
+  }
+};
 #else
 void perform_ns_haptic(NSHapticFeedbackPattern pattern) {
-  id<NSHapticFeedbackPerformer> performer = [NSHapticFeedbackManager defaultPerformer];
-  if (performer == nil) {
-    throw nve::host::DirectError(NVE_MOD_UNSUPPORTED, "NSHapticFeedbackManager unavailable");
-  }
-  [performer performFeedbackPattern:pattern performanceTime:NSHapticFeedbackPerformanceTimeDefault];
+  run_on_main(^{
+    @autoreleasepool {
+      id<NSHapticFeedbackPerformer> performer = [NSHapticFeedbackManager defaultPerformer];
+      if (performer != nil) {
+        [performer performFeedbackPattern:pattern performanceTime:NSHapticFeedbackPerformanceTimeDefault];
+      }
+    }
+  });
 }
 #endif
 
@@ -37,28 +71,28 @@ void AppleHapticsHost::impact(NveSurfaceToken /*surface*/, nve::hybrid::ImpactSt
   @autoreleasepool {
     using nve::hybrid::ImpactStyle;
 #if TARGET_OS_IPHONE
-    UIImpactFeedbackStyle ui_style = UIImpactFeedbackStyleMedium;
-    switch (style) {
-      case ImpactStyle::Light:
-        ui_style = UIImpactFeedbackStyleLight;
-        break;
-      case ImpactStyle::Medium:
-        ui_style = UIImpactFeedbackStyleMedium;
-        break;
-      case ImpactStyle::Heavy:
-        ui_style = UIImpactFeedbackStyleHeavy;
-        break;
-      case ImpactStyle::Soft:
-        ui_style = UIImpactFeedbackStyleSoft;
-        break;
-      case ImpactStyle::Rigid:
-        ui_style = UIImpactFeedbackStyleRigid;
-        break;
-    }
     run_on_main(^{
-      UIImpactFeedbackGenerator *gen = [[UIImpactFeedbackGenerator alloc] initWithStyle:ui_style];
-      [gen prepare];
+      auto &cache = IosHapticCache::main_thread_cache();
+      UIImpactFeedbackGenerator *gen = cache.medium;
+      switch (style) {
+        case ImpactStyle::Light:
+          gen = cache.light;
+          break;
+        case ImpactStyle::Medium:
+          gen = cache.medium;
+          break;
+        case ImpactStyle::Heavy:
+          gen = cache.heavy;
+          break;
+        case ImpactStyle::Soft:
+          gen = cache.soft;
+          break;
+        case ImpactStyle::Rigid:
+          gen = cache.rigid;
+          break;
+      }
       [gen impactOccurred];
+      [gen prepare];
     });
 #else
     NSHapticFeedbackPattern pattern = NSHapticFeedbackPatternLevelChange;
@@ -95,9 +129,9 @@ void AppleHapticsHost::notification(NveSurfaceToken /*surface*/, nve::hybrid::No
         break;
     }
     run_on_main(^{
-      UINotificationFeedbackGenerator *gen = [[UINotificationFeedbackGenerator alloc] init];
-      [gen prepare];
-      [gen notificationOccurred:ui_type];
+      auto &cache = IosHapticCache::main_thread_cache();
+      [cache.notification notificationOccurred:ui_type];
+      [cache.notification prepare];
     });
 #else
     (void)kind;
@@ -110,9 +144,9 @@ void AppleHapticsHost::selection(NveSurfaceToken /*surface*/) {
   @autoreleasepool {
 #if TARGET_OS_IPHONE
     run_on_main(^{
-      UISelectionFeedbackGenerator *gen = [[UISelectionFeedbackGenerator alloc] init];
-      [gen prepare];
-      [gen selectionChanged];
+      auto &cache = IosHapticCache::main_thread_cache();
+      [cache.selection selectionChanged];
+      [cache.selection prepare];
     });
 #else
     perform_ns_haptic(NSHapticFeedbackPatternAlignment);

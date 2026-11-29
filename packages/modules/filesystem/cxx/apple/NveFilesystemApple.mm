@@ -10,6 +10,8 @@
 #import <AppKit/AppKit.h>
 #endif
 
+#include <nve/filesystem/filesystem_helpers.hpp>
+
 #include <functional>
 #include <mutex>
 #include <string>
@@ -77,9 +79,8 @@ NSArray<UTType *> *content_types_from_filters(const std::vector<nve::hybrid::Fil
   NSMutableArray<UTType *> *types = [NSMutableArray array];
   for (const auto &filter : filters) {
     for (const auto &raw_ext : filter.extensions) {
-      std::string_view ext = raw_ext;
-      while (!ext.empty() && ext.front() == '.') ext.remove_prefix(1u);
-      if (ext.empty() || ext == "*") continue;
+      const std::string ext = nve::filesystem_cxx::sanitize_extension(raw_ext);
+      if (ext.empty()) continue;
       UTType *ut = [UTType typeWithFilenameExtension:nsstring_from_sv(ext)];
       if (ut != nil && ![types containsObject:ut]) {
         [types addObject:ut];
@@ -136,6 +137,7 @@ struct AppleFilesystemHost::State {
 #else
     __weak NSSavePanel *panel = nil;
 #endif
+    std::function<void()> on_cancel;
   };
 
   std::mutex mu;
@@ -167,6 +169,15 @@ AppleFilesystemHost::~AppleFilesystemHost() {
       ops.push_back(std::move(kv.second));
     }
     state_->pending.clear();
+  }
+  for (auto &op : ops) {
+    if (op.on_cancel) {
+      auto cb = std::move(op.on_cancel);
+      try {
+        cb();
+      } catch (...) {
+      }
+    }
   }
   if (!ops.empty()) {
     auto shared_ops = std::make_shared<std::vector<State::PendingOp>>(std::move(ops));
@@ -239,12 +250,14 @@ void AppleFilesystemHost::pickFiles(
     const nve::hybrid::FilePickerOptions &opts,
     std::function<void(int32_t, std::vector<std::string>)> on_done) {
   auto state = state_;
-  {
-    std::lock_guard<std::mutex> lock(state->mu);
-    state->pending[request_id] = State::PendingOp{};
-  }
   auto opts_copy = opts;
   auto done = std::make_shared<std::function<void(int32_t, std::vector<std::string>)>>(std::move(on_done));
+  {
+    std::lock_guard<std::mutex> lock(state->mu);
+    State::PendingOp op{};
+    op.on_cancel = [done]() { (*done)(NVE_MOD_CANCELLED, {}); };
+    state->pending[request_id] = std::move(op);
+  }
 
   dispatch_async(dispatch_get_main_queue(), ^{
     @autoreleasepool {
@@ -264,8 +277,11 @@ void AppleFilesystemHost::pickFiles(
         NSArray<UTType *> *filtered = content_types_from_filters(opts_copy.filters);
         types = filtered.count > 0u ? filtered : @[ UTTypeItem ];
       }
+      // Open files with `asCopy:YES` so iOS copies outside-sandbox files into an app-readable temp URL;
+      // directories require `asCopy:NO`.
       UIDocumentPickerViewController *picker =
-          [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:NO];
+          [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types
+                                                                      asCopy:opts_copy.pickDirectories ? NO : YES];
       picker.allowsMultipleSelection = (opts_copy.allowMultiple && !opts_copy.pickDirectories) ? YES : NO;
       if (opts_copy.initialDir.has_value() && !opts_copy.initialDir->empty()) {
         picker.directoryURL = [NSURL fileURLWithPath:nsstring_from_sv(*opts_copy.initialDir) isDirectory:YES];
@@ -336,12 +352,14 @@ void AppleFilesystemHost::saveFile(
     const nve::hybrid::SaveFileOptions &opts,
     std::function<void(int32_t, std::optional<std::string>)> on_done) {
   auto state = state_;
-  {
-    std::lock_guard<std::mutex> lock(state->mu);
-    state->pending[request_id] = State::PendingOp{};
-  }
   auto opts_copy = opts;
   auto done = std::make_shared<std::function<void(int32_t, std::optional<std::string>)>>(std::move(on_done));
+  {
+    std::lock_guard<std::mutex> lock(state->mu);
+    State::PendingOp op{};
+    op.on_cancel = [done]() { (*done)(NVE_MOD_CANCELLED, std::nullopt); };
+    state->pending[request_id] = std::move(op);
+  }
 
   dispatch_async(dispatch_get_main_queue(), ^{
     @autoreleasepool {
@@ -449,6 +467,10 @@ void AppleFilesystemHost::saveFile(
 void AppleFilesystemHost::cancel(NveSurfaceToken /*surface*/, uint64_t request_id) {
   auto op = state_->take_pending(request_id);
   if (!op.has_value()) return;
+  if (op->on_cancel) {
+    auto cb = std::move(op->on_cancel);
+    cb();
+  }
   auto shared_op = std::make_shared<State::PendingOp>(std::move(*op));
   dispatch_async(dispatch_get_main_queue(), ^{
     @autoreleasepool {

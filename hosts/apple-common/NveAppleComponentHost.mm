@@ -68,14 +68,25 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
   return self;
 }
 
-- (void)dealloc {
+- (void)teardownSession {
+  if (_pairRequested) {
+    [self disconnectPaired];
+  }
   // Tear down all mounted views (including opt-in plugin observers/delegates) BEFORE resetting `_session`.
   [_reconciler clearNativeNodeViews];
   // A NULL `set_wake_callback` drains in-flight callbacks; only then may the box die. If clearing
   // fails (e.g. a non-owner thread), the box is leaked rather than freed under a firing worker.
-  if (_wakeCtx != nullptr && _session.clear_wake_callback() == NVE_RUNTIME_OK) CFBridgingRelease(_wakeCtx);
-  // Destroy the runtime (and the app it owns) before unloading the app's code.
-  _session.reset();  // the runtime unloads any module it loaded once the app is destroyed
+  if (_wakeCtx != nullptr && _session.clear_wake_callback() == NVE_RUNTIME_OK) {
+    CFBridgingRelease(_wakeCtx);
+    _wakeCtx = nullptr;
+  }
+  _appAttached = NO;
+  // Destroy the runtime (and the app it owns) before unloading the app's code or unregistering host ops.
+  _session.reset();
+}
+
+- (void)dealloc {
+  [self teardownSession];
 }
 
 - (void)_deferToNextTurn:(void (^)(NveAppleComponentHost *host))block {

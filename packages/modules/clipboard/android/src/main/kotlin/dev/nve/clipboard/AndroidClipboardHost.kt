@@ -31,35 +31,67 @@ class AndroidClipboardHost(
 
     override fun readText(surfaceToken: Long): String? {
         val cm = clipboardManager()
-        val clip = cm.primaryClip ?: return null
+        val clip = try {
+            cm.primaryClip
+        } catch (e: SecurityException) {
+            throw WireCodec.DirectException(
+                WireCodec.ModStatus.PERMISSION_DENIED.code,
+                "clipboard read denied: ${e.message}",
+            )
+        } ?: return null
         if (clip.itemCount <= 0) return null
-        return clip.getItemAt(0).coerceToText(appContext)?.toString()
+        return try {
+            clip.getItemAt(0).coerceToText(appContext)?.toString()
+        } catch (e: SecurityException) {
+            throw WireCodec.DirectException(
+                WireCodec.ModStatus.PERMISSION_DENIED.code,
+                "clipboard text coercion denied: ${e.message}",
+            )
+        }
     }
 
     override fun writeText(surfaceToken: Long, text: String) {
         val cm = clipboardManager()
-        cm.setPrimaryClip(ClipData.newPlainText("nve", text))
+        try {
+            cm.setPrimaryClip(ClipData.newPlainText("nve", text))
+        } catch (e: SecurityException) {
+            throw WireCodec.DirectException(
+                WireCodec.ModStatus.PERMISSION_DENIED.code,
+                "clipboard write denied: ${e.message}",
+            )
+        }
     }
 
     override fun hasText(surfaceToken: Long): Boolean {
         val cm = clipboardManager()
-        if (!cm.hasPrimaryClip()) return false
-        val desc = cm.primaryClipDescription
-        if (desc != null &&
-            (desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) ||
-                desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML))
-        ) {
-            return true
+        val hasClip = try {
+            cm.hasPrimaryClip()
+        } catch (e: SecurityException) {
+            throw WireCodec.DirectException(
+                WireCodec.ModStatus.PERMISSION_DENIED.code,
+                "clipboard query denied: ${e.message}",
+            )
         }
-        return readText(surfaceToken) != null
+        if (!hasClip) return false
+        // Check coerced text is non-empty so API 24-27 `clear()` (which writes an empty plain-text
+        // ClipData) accurately reports `hasText() == false`.
+        val text = readText(surfaceToken)
+        return !text.isNullOrEmpty()
     }
 
     override fun clear(surfaceToken: Long) {
         val cm = clipboardManager()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            cm.clearPrimaryClip()
-        } else {
-            cm.setPrimaryClip(ClipData.newPlainText("", ""))
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                cm.clearPrimaryClip()
+            } else {
+                cm.setPrimaryClip(ClipData.newPlainText("", ""))
+            }
+        } catch (e: SecurityException) {
+            throw WireCodec.DirectException(
+                WireCodec.ModStatus.PERMISSION_DENIED.code,
+                "clipboard clear denied: ${e.message}",
+            )
         }
     }
 

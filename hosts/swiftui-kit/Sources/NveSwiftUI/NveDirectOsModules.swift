@@ -47,13 +47,17 @@ public final class NveDirectOsModules: @unchecked Sendable {
         unregisterAll()
     }
 
-    /// Registers all 6 leaves against `session` and starts linking/system-env push observers.
+    /// Registers all 6 leaves (and `wireToDirect` bridges for `nve pair`) against `session`.
     @discardableResult
-    public func registerAll(on session: NveRuntimeSession) -> Int32 {
+    public func registerAll(
+        on session: NveRuntimeSession,
+        wireRegisterFn: NveDirectRegisterWireBridgeFn? = nil
+    ) -> Int32 {
         registerAll(
             registerFn: session.directRegisterOpsFn,
             unregisterFn: session.directUnregisterOpsFn,
-            eventSink: session.directEventSink
+            eventSink: session.directEventSink,
+            wireRegisterFn: wireRegisterFn ?? session.directRegisterWireBridgeFn
         )
     }
 
@@ -62,15 +66,16 @@ public final class NveDirectOsModules: @unchecked Sendable {
     public func registerAll(
         registerFn: NveDirectRegisterOpsFn,
         unregisterFn: NveDirectUnregisterOpsFn?,
-        eventSink: NveDirectEventSink
+        eventSink: NveDirectEventSink,
+        wireRegisterFn: NveDirectRegisterWireBridgeFn? = NveRuntimeSession.linkedWireBridgeRegisterFn()
     ) -> Int32 {
         let codes: [Int32] = [
-            clipboardReg.register(with: registerFn, unregister: unregisterFn),
-            filesystemReg.register(with: registerFn, unregister: unregisterFn),
-            secureStoreReg.register(with: registerFn, unregister: unregisterFn),
-            linkingReg.register(with: registerFn, unregister: unregisterFn),
-            systemEnvReg.register(with: registerFn, unregister: unregisterFn),
-            hapticsReg.register(with: registerFn, unregister: unregisterFn),
+            clipboardReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
+            filesystemReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
+            secureStoreReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
+            linkingReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
+            systemEnvReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
+            hapticsReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
         ]
         if let err = codes.first(where: { $0 < 0 }) {
             unregisterAll()

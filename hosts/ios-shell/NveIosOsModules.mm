@@ -9,6 +9,7 @@
 #include "NveSecureStoreApple.h"
 #include "NveSystemEnvApple.h"
 
+#include <atomic>
 #include <memory>
 #include <mutex>
 
@@ -33,6 +34,7 @@ struct IosDirectOsBundle {
   nve::hybrid::LinkingHostRegistration linking_reg{linking};
   nve::hybrid::SystemEnvHostRegistration system_env_reg{system_env};
   nve::hybrid::HapticsHostRegistration haptics_reg{haptics};
+  std::atomic<bool> torn_down{false};
 };
 
 std::mutex &bundle_mu() {
@@ -40,64 +42,96 @@ std::mutex &bundle_mu() {
   return mu;
 }
 
-std::unique_ptr<IosDirectOsBundle> &active_bundle() {
-  static std::unique_ptr<IosDirectOsBundle> ptr;
+std::shared_ptr<IosDirectOsBundle> &active_bundle() {
+  static std::shared_ptr<IosDirectOsBundle> ptr;
   return ptr;
+}
+
+std::shared_ptr<IosDirectOsBundle> copy_active_bundle() {
+  std::lock_guard<std::mutex> lock(bundle_mu());
+  return active_bundle();
 }
 
 }  // namespace
 
 bool register_os_modules(const NveRuntimeApi *api) noexcept {
-  if (api == nullptr || api->register_host_ops == nullptr || api->unregister_host_ops == nullptr) {
+  try {
+    if (api == nullptr || api->register_host_ops == nullptr || api->unregister_host_ops == nullptr) {
+      return false;
+    }
+    std::shared_ptr<IosDirectOsBundle> b;
+    {
+      std::lock_guard<std::mutex> lock(bundle_mu());
+      if (active_bundle() != nullptr) return true;
+      b = std::make_shared<IosDirectOsBundle>();
+      const auto reg = api->register_host_ops;
+      const auto unreg = api->unregister_host_ops;
+      const auto wire = &nve_runtime_register_wire_bridge;
+      const bool ok =
+          b->clipboard_reg.register_with(reg, unreg, wire) >= 0 &&
+          b->filesystem_reg.register_with(reg, unreg, wire) >= 0 &&
+          b->secure_store_reg.register_with(reg, unreg, wire) >= 0 &&
+          b->linking_reg.register_with(reg, unreg, wire) >= 0 &&
+          b->system_env_reg.register_with(reg, unreg, wire) >= 0 &&
+          b->haptics_reg.register_with(reg, unreg, wire) >= 0;
+      if (!ok) return false;
+      active_bundle() = b;
+    }
+    // Start observers & push initial retained snapshots strictly outside `bundle_mu()` to prevent
+    // lock-order inversion with runtime/UI callbacks.
+    const NveDirectEventSink sink{nullptr, api->direct_event_emit};
+    b->linking.startObserving(sink);
+    b->system_env.startObserving(sink);
+    if (b->torn_down.load(std::memory_order_acquire)) {
+      b->linking.stopObserving();
+      b->system_env.stopObserving();
+    }
+    return true;
+  } catch (...) {
     return false;
   }
-  std::lock_guard<std::mutex> lock(bundle_mu());
-  if (active_bundle() != nullptr) return true;
-  auto b = std::make_unique<IosDirectOsBundle>();
-  const auto reg = api->register_host_ops;
-  const auto unreg = api->unregister_host_ops;
-  const auto wire = &nve_runtime_register_wire_bridge;
-  const bool ok =
-      b->clipboard_reg.register_with(reg, unreg, wire) >= 0 &&
-      b->filesystem_reg.register_with(reg, unreg, wire) >= 0 &&
-      b->secure_store_reg.register_with(reg, unreg, wire) >= 0 &&
-      b->linking_reg.register_with(reg, unreg, wire) >= 0 &&
-      b->system_env_reg.register_with(reg, unreg, wire) >= 0 &&
-      b->haptics_reg.register_with(reg, unreg, wire) >= 0;
-  if (!ok) return false;
-  const NveDirectEventSink sink{nullptr, api->direct_event_emit};
-  b->linking.startObserving(sink);
-  b->system_env.startObserving(sink);
-  active_bundle() = std::move(b);
-  return true;
 }
 
 void unregister_os_modules() noexcept {
-  std::unique_ptr<IosDirectOsBundle> old;
-  {
-    std::lock_guard<std::mutex> lock(bundle_mu());
-    old = std::move(active_bundle());
-  }
-  if (old) {
-    old->linking.stopObserving();
-    old->system_env.stopObserving();
+  try {
+    std::shared_ptr<IosDirectOsBundle> old;
+    {
+      std::lock_guard<std::mutex> lock(bundle_mu());
+      old = std::move(active_bundle());
+    }
+    if (old) {
+      old->torn_down.store(true, std::memory_order_release);
+      old->linking.stopObserving();
+      old->system_env.stopObserving();
+      old->haptics_reg.unregister();
+      old->system_env_reg.unregister();
+      old->linking_reg.unregister();
+      old->secure_store_reg.unregister();
+      old->filesystem_reg.unregister();
+      old->clipboard_reg.unregister();
+    }
+  } catch (...) {
   }
 }
 
 void notify_incoming_url(NSString *url, NveSurfaceToken target) noexcept {
-  if (url.length == 0u) return;
-  const char *utf8 = url.UTF8String;
-  if (utf8 == nullptr || *utf8 == '\0') return;
-  std::lock_guard<std::mutex> lock(bundle_mu());
-  if (auto &b = active_bundle()) {
-    (void)b->linking.handleIncomingUrl(utf8, target);
+  try {
+    if (url.length == 0u) return;
+    const char *utf8 = url.UTF8String;
+    if (utf8 == nullptr || *utf8 == '\0') return;
+    if (auto b = copy_active_bundle()) {
+      (void)b->linking.handleIncomingUrl(utf8, target);
+    }
+  } catch (...) {
   }
 }
 
 void notify_theme_changed() noexcept {
-  std::lock_guard<std::mutex> lock(bundle_mu());
-  if (auto &b = active_bundle()) {
-    (void)b->system_env.notifyThemeChanged();
+  try {
+    if (auto b = copy_active_bundle()) {
+      (void)b->system_env.notifyThemeChanged();
+    }
+  } catch (...) {
   }
 }
 

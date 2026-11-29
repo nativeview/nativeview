@@ -12,9 +12,10 @@
 //! releasing owned buffers through the peer's `free_bytes`.
 
 mod codec_emitter;
+mod direct_codec;
 mod direct_emitter;
 mod direct_host;
-mod direct_codec;
+mod direct_swift_wire_bridge;
 mod methods_emitter;
 mod types_emitter;
 

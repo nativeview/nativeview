@@ -144,7 +144,7 @@ pub(super) fn swift_direct_async_sig(method: &HybridMethodSpec, with_surface: bo
     format!("func {mname}({})", params.join(", "))
 }
 
-fn swift_c_scalar_type(ty: &HybridType, spec: &HybridFileSpec) -> String {
+pub(super) fn swift_c_scalar_type(ty: &HybridType, spec: &HybridFileSpec) -> String {
     match ty {
         HybridType::Bool => "UInt8".to_owned(),
         HybridType::ModStatus => "Int32".to_owned(),
@@ -154,7 +154,7 @@ fn swift_c_scalar_type(ty: &HybridType, spec: &HybridFileSpec) -> String {
     }
 }
 
-fn swift_c_zero(ty: &HybridType) -> String {
+pub(super) fn swift_c_zero(ty: &HybridType) -> String {
     match ty {
         HybridType::Struct(s) => format!("NveHybrid{s}()"),
         HybridType::F32 | HybridType::F64 => "0.0".to_owned(),
@@ -458,7 +458,7 @@ fn emit_swift_direct_client_method(
     writeln!(out, "    }}");
 }
 
-fn swift_param_encode_throws(ty: &HybridType, spec: &HybridFileSpec) -> bool {
+pub(super) fn swift_param_encode_throws(ty: &HybridType, spec: &HybridFileSpec) -> bool {
     match classify_direct_param(ty, spec) {
         DirectParamKind::Scalar => matches!(ty, HybridType::Struct(_)),
         DirectParamKind::OptPod { inner, .. } => matches!(inner, HybridType::Struct(_)),

@@ -17,6 +17,9 @@ const NveRuntimeApi* linked_runtime_api() noexcept {
 
 }  // namespace
 
+extern "C" int32_t nve_runtime_register_wire_bridge(
+    NveInterfaceId interface_id, uint64_t schema_hash, NveDirectWireBridgeFn bridge_fn);
+
 extern "C" {
 
 JNIEXPORT jlong JNICALL Java_dev_nve_host_NativeRuntime_registerHostOpsPtr(JNIEnv*, jclass) {
@@ -27,6 +30,12 @@ JNIEXPORT jlong JNICALL Java_dev_nve_host_NativeRuntime_registerHostOpsPtr(JNIEn
 JNIEXPORT jlong JNICALL Java_dev_nve_host_NativeRuntime_unregisterHostOpsPtr(JNIEnv*, jclass) {
   const NveRuntimeApi* api = linked_runtime_api();
   return api != nullptr ? reinterpret_cast<jlong>(api->unregister_host_ops) : 0;
+}
+
+JNIEXPORT jlong JNICALL Java_dev_nve_host_NativeRuntime_registerWireBridgePtr(JNIEnv*, jclass) {
+  return linked_runtime_api() != nullptr
+      ? reinterpret_cast<jlong>(&nve_runtime_register_wire_bridge)
+      : 0;
 }
 
 JNIEXPORT jlong JNICALL Java_dev_nve_host_NativeRuntime_directEventEmitPtr(JNIEnv*, jclass) {

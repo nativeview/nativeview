@@ -9,17 +9,31 @@ import AppKit
 import UIKit
 #endif
 
+private func trimAsciiWhitespace(_ raw: String) -> String {
+    let bytes = Array(raw.utf8)
+    var start = 0
+    var end = bytes.count
+    while start < end && (bytes[start] == 0x20 || bytes[start] == 0x09 || bytes[start] == 0x0D || bytes[start] == 0x0A) {
+        start += 1
+    }
+    while end > start && (bytes[end - 1] == 0x20 || bytes[end - 1] == 0x09 || bytes[end - 1] == 0x0D || bytes[end - 1] == 0x0A) {
+        end -= 1
+    }
+    return String(decoding: bytes[start..<end], as: UTF8.self)
+}
+
 private func validateLinkingUrl(_ raw: String) throws -> URL {
-    guard !raw.isEmpty else {
+    let trimmed = trimAsciiWhitespace(raw)
+    guard !trimmed.isEmpty else {
         throw DirectError.status(ModStatus.invalidArg.rawValue)
     }
-    let bytes = Array(raw.utf8)
+    let bytes = Array(trimmed.utf8)
     for b in bytes {
-        if b <= 0x20 || b == 0x7F {
+        if b < 0x20 || b == 0x7F {
             throw DirectError.status(ModStatus.invalidArg.rawValue)
         }
     }
-    guard let colon = bytes.firstIndex(of: UInt8(ascii: ":")), colon > 0 else {
+    guard let colon = bytes.firstIndex(of: UInt8(ascii: ":")), colon > 0, colon + 1 < bytes.count else {
         throw DirectError.status(ModStatus.invalidArg.rawValue)
     }
     let first = bytes[0]
@@ -35,7 +49,7 @@ private func validateLinkingUrl(_ raw: String) throws -> URL {
             throw DirectError.status(ModStatus.invalidArg.rawValue)
         }
     }
-    guard let url = URL(string: raw), let scheme = url.scheme, !scheme.isEmpty else {
+    guard let url = URL(string: trimmed), let scheme = url.scheme, !scheme.isEmpty else {
         throw DirectError.status(ModStatus.invalidArg.rawValue)
     }
     return url
@@ -75,15 +89,24 @@ private final class AppleUrlEventTarget: NSObject, @unchecked Sendable {
 
 /// Native Apple Direct-FFI linking leaf (`NSWorkspace` / `UIApplication` + deep-link push).
 public final class AppleLinkingHost: HybridLinkingHost, @unchecked Sendable {
-    private let lock = NSLock()
-    private var storedInitialUrl: String?
-    private var eventSink = NveDirectEventSink(sink_ctx: nil, emit_fn: nil)
-    #if os(macOS)
-    private var urlTarget: AppleUrlEventTarget?
-    #endif
+    private final class State: @unchecked Sendable {
+        let lock = NSLock()
+        var storedInitialUrl: String?
+        var eventSink = NveDirectEventSink(sink_ctx: nil, emit_fn: nil)
+        #if os(macOS)
+        var observerGen: UInt64 = 0
+        var urlTarget: AppleUrlEventTarget?
+        #endif
+
+        init(initialUrl: String?) {
+            self.storedInitialUrl = initialUrl
+        }
+    }
+
+    private let state: State
 
     public init(initialUrl: String? = nil) {
-        self.storedInitialUrl = initialUrl?.isEmpty == false ? initialUrl : nil
+        self.state = State(initialUrl: initialUrl?.isEmpty == false ? initialUrl : nil)
     }
 
     deinit {
@@ -140,16 +163,16 @@ public final class AppleLinkingHost: HybridLinkingHost, @unchecked Sendable {
     }
 
     public func initialUrl(surface _: NveSurfaceToken) throws -> String? {
-        lock.lock()
-        defer { lock.unlock() }
-        return storedInitialUrl
+        state.lock.lock()
+        defer { state.lock.unlock() }
+        return state.storedInitialUrl
     }
 
     public func setInitialUrl(_ url: String) {
         guard !url.isEmpty else { return }
-        lock.lock()
-        storedInitialUrl = url
-        lock.unlock()
+        state.lock.lock()
+        state.storedInitialUrl = url
+        state.lock.unlock()
     }
 
     @discardableResult
@@ -158,67 +181,86 @@ public final class AppleLinkingHost: HybridLinkingHost, @unchecked Sendable {
         target: NveSurfaceToken = NveSurfaceToken(surface_id: 0, reload_gen: 0)
     ) -> Int32 {
         guard !url.isEmpty else { return ModStatus.invalidArg.rawValue }
-        lock.lock()
-        if storedInitialUrl == nil {
-            storedInitialUrl = url
+        state.lock.lock()
+        if state.storedInitialUrl == nil {
+            state.storedInitialUrl = url
         }
-        let sink = eventSink
-        lock.unlock()
+        let sink = state.eventSink
+        state.lock.unlock()
         guard sink.emit_fn != nil else { return ModStatus.ok.rawValue }
         return LinkingHostRegistration.emitUrlReceived(sink: sink, target: target, url: url)
     }
 
     public func startObserving(sink: NveDirectEventSink) {
+        let st = state
         #if os(macOS)
-        let target = AppleUrlEventTarget { [weak self] incoming in
+        let newTarget = AppleUrlEventTarget { [weak self] incoming in
             _ = self?.handleIncomingUrl(incoming)
         }
         #endif
-        lock.lock()
-        eventSink = sink
+        st.lock.lock()
+        st.eventSink = sink
         #if os(macOS)
-        let hadTarget = urlTarget != nil
-        if !hadTarget {
-            urlTarget = target
+        st.observerGen &+= 1
+        let gen = st.observerGen
+        let activeTarget: AppleUrlEventTarget
+        if let existing = st.urlTarget {
+            activeTarget = existing
+        } else {
+            st.urlTarget = newTarget
+            activeTarget = newTarget
         }
         #endif
-        lock.unlock()
+        st.lock.unlock()
 
         #if os(macOS)
-        if !hadTarget {
-            let install = {
-                NSAppleEventManager.shared().setEventHandler(
-                    target,
-                    andSelector: #selector(AppleUrlEventTarget.handleGetUrlEvent(_:withReplyEvent:)),
-                    forEventClass: AEEventClass(kInternetEventClass),
-                    andEventID: AEEventID(kAEGetURL)
-                )
-            }
-            if Thread.isMainThread {
-                install()
-            } else {
-                DispatchQueue.main.sync(execute: install)
-            }
+        let install: @Sendable () -> Void = {
+            st.lock.lock()
+            let current = (st.observerGen == gen && st.urlTarget === activeTarget)
+            st.lock.unlock()
+            guard current else { return }
+            NSAppleEventManager.shared().setEventHandler(
+                activeTarget,
+                andSelector: #selector(AppleUrlEventTarget.handleGetUrlEvent(_:withReplyEvent:)),
+                forEventClass: AEEventClass(kInternetEventClass),
+                andEventID: AEEventID(kAEGetURL)
+            )
+        }
+        if Thread.isMainThread {
+            install()
+        } else {
+            DispatchQueue.main.async(execute: install)
         }
         #endif
     }
 
     public func stopObserving() {
-        lock.lock()
-        eventSink = NveDirectEventSink(sink_ctx: nil, emit_fn: nil)
+        let st = state
+        st.lock.lock()
+        st.eventSink = NveDirectEventSink(sink_ctx: nil, emit_fn: nil)
         #if os(macOS)
-        let removed = urlTarget != nil
-        urlTarget = nil
+        st.observerGen &+= 1
+        let gen = st.observerGen
+        let oldTarget = st.urlTarget
+        st.urlTarget = nil
         #endif
-        lock.unlock()
+        st.lock.unlock()
 
         #if os(macOS)
-        if removed {
-            let remove = {
-                NSAppleEventManager.shared().removeEventHandler(
-                    forEventClass: AEEventClass(kInternetEventClass),
-                    andEventID: AEEventID(kAEGetURL)
-                )
+        if let oldTarget {
+            // Retain `oldTarget` until removal completes on the main queue and check `observerGen`
+            // so a delayed stop cannot wipe out a newer `startObserving()` handler (zero UAF/ABA).
+            let remove: @Sendable () -> Void = {
+                st.lock.lock()
+                let stillStale = (st.observerGen == gen)
+                st.lock.unlock()
+                if stillStale {
+                    NSAppleEventManager.shared().removeEventHandler(
+                        forEventClass: AEEventClass(kInternetEventClass),
+                        andEventID: AEEventID(kAEGetURL)
+                    )
+                }
+                withExtendedLifetime(oldTarget) {}
             }
             if Thread.isMainThread {
                 remove()

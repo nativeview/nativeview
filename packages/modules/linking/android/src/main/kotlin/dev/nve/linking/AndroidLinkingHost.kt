@@ -51,7 +51,9 @@ class AndroidLinkingHost(
     @Suppress("DEPRECATION")
     override fun canOpenUrl(surfaceToken: Long, url: String): Boolean {
         val parsed = validateUrl(url)
-        val intent = Intent(Intent.ACTION_VIEW, parsed)
+        val intent = Intent(Intent.ACTION_VIEW, parsed).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
+        }
         val pm = context.packageManager ?: return false
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             pm.resolveActivity(intent, PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())) != null
@@ -87,31 +89,44 @@ class AndroidLinkingHost(
     }
 
     companion object {
+        private fun trimAsciiWhitespace(raw: String): String {
+            var start = 0
+            var end = raw.length
+            while (start < end && (raw[start] == ' ' || raw[start] == '\t' || raw[start] == '\r' || raw[start] == '\n')) {
+                start++
+            }
+            while (end > start && (raw[end - 1] == ' ' || raw[end - 1] == '\t' || raw[end - 1] == '\r' || raw[end - 1] == '\n')) {
+                end--
+            }
+            return raw.substring(start, end)
+        }
+
         internal fun validateUrl(raw: String): Uri {
-            if (raw.isEmpty()) {
+            val trimmed = trimAsciiWhitespace(raw)
+            if (trimmed.isEmpty()) {
                 throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "empty URL")
             }
-            for (ch in raw) {
-                if (ch.code <= 0x20 || ch.code == 0x7F) {
-                    throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "URL contains control/space character")
+            for (ch in trimmed) {
+                if (ch.code < 0x20 || ch.code == 0x7F) {
+                    throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "URL contains control character")
                 }
             }
-            val colon = raw.indexOf(':')
-            if (colon <= 0) {
-                throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "URL missing scheme")
+            val colon = trimmed.indexOf(':')
+            if (colon <= 0 || colon + 1 >= trimmed.length) {
+                throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "URL missing scheme or target")
             }
-            val first = raw[0]
+            val first = trimmed[0]
             if (!((first in 'A'..'Z') || (first in 'a'..'z'))) {
                 throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "invalid URL scheme start")
             }
             for (i in 1 until colon) {
-                val c = raw[i]
+                val c = trimmed[i]
                 val ok = (c in 'A'..'Z') || (c in 'a'..'z') || (c in '0'..'9') || c == '+' || c == '-' || c == '.'
                 if (!ok) {
                     throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "invalid URL scheme character")
                 }
             }
-            val uri = Uri.parse(raw)
+            val uri = Uri.parse(trimmed)
             if (uri == null || uri.scheme.isNullOrEmpty()) {
                 throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "unparseable URL")
             }

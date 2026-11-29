@@ -273,7 +273,8 @@
     }
 
     NveAppleComponentHost *host = [NveAppleComponentHost hostForRootView:entry.componentView];
-    [host disconnectPaired];
+    [host teardownSession];
+    entry.window.contentView = nil;
     entry.window.delegate = nil;
     [entry.window close];
     closedIds.push_back(sid);

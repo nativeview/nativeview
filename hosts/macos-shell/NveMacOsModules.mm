@@ -19,38 +19,46 @@ DirectOsModules::~DirectOsModules() {
 }
 
 bool DirectOsModules::registerAll(const NveRuntimeApi *api) noexcept {
-  if (api == nullptr || api->register_host_ops == nullptr || api->unregister_host_ops == nullptr) {
-    return false;
-  }
-  const auto reg = api->register_host_ops;
-  const auto unreg = api->unregister_host_ops;
-  const auto wire = &nve_runtime_register_wire_bridge;
-  const bool ok =
-      clipboard_reg_.register_with(reg, unreg, wire) >= 0 &&
-      filesystem_reg_.register_with(reg, unreg, wire) >= 0 &&
-      secure_store_reg_.register_with(reg, unreg, wire) >= 0 &&
-      linking_reg_.register_with(reg, unreg, wire) >= 0 &&
-      system_env_reg_.register_with(reg, unreg, wire) >= 0 &&
-      haptics_reg_.register_with(reg, unreg, wire) >= 0;
-  if (!ok) {
+  try {
+    if (api == nullptr || api->register_host_ops == nullptr || api->unregister_host_ops == nullptr) {
+      return false;
+    }
+    const auto reg = api->register_host_ops;
+    const auto unreg = api->unregister_host_ops;
+    const auto wire = &nve_runtime_register_wire_bridge;
+    const bool ok =
+        clipboard_reg_.register_with(reg, unreg, wire) >= 0 &&
+        filesystem_reg_.register_with(reg, unreg, wire) >= 0 &&
+        secure_store_reg_.register_with(reg, unreg, wire) >= 0 &&
+        linking_reg_.register_with(reg, unreg, wire) >= 0 &&
+        system_env_reg_.register_with(reg, unreg, wire) >= 0 &&
+        haptics_reg_.register_with(reg, unreg, wire) >= 0;
+    if (!ok) {
+      unregisterAll();
+      return false;
+    }
+    const NveDirectEventSink sink{nullptr, api->direct_event_emit};
+    linking_.startObserving(sink);
+    system_env_.startObserving(sink);
+    return true;
+  } catch (...) {
     unregisterAll();
     return false;
   }
-  const NveDirectEventSink sink{nullptr, api->direct_event_emit};
-  linking_.startObserving(sink);
-  system_env_.startObserving(sink);
-  return true;
 }
 
 void DirectOsModules::unregisterAll() noexcept {
-  linking_.stopObserving();
-  system_env_.stopObserving();
-  haptics_reg_.unregister();
-  system_env_reg_.unregister();
-  linking_reg_.unregister();
-  secure_store_reg_.unregister();
-  filesystem_reg_.unregister();
-  clipboard_reg_.unregister();
+  try {
+    linking_.stopObserving();
+    system_env_.stopObserving();
+    haptics_reg_.unregister();
+    system_env_reg_.unregister();
+    linking_reg_.unregister();
+    secure_store_reg_.unregister();
+    filesystem_reg_.unregister();
+    clipboard_reg_.unregister();
+  } catch (...) {
+  }
 }
 
 }  // namespace nve::macos

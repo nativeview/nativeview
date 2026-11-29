@@ -43,6 +43,11 @@ public final class AppleFilesystemHost: HybridFilesystemHost, @unchecked Sendabl
         var delegate: AnyObject?
         var tempDir: URL?
         #endif
+        var onCancel: (@Sendable () -> Void)?
+
+        init(onCancel: (@Sendable () -> Void)? = nil) {
+            self.onCancel = onCancel
+        }
     }
 
     private let lock = NSLock()
@@ -59,6 +64,11 @@ public final class AppleFilesystemHost: HybridFilesystemHost, @unchecked Sendabl
             return values
         }()
         guard !ops.isEmpty else { return }
+        for op in ops {
+            let cb = op.onCancel
+            op.onCancel = nil
+            cb?()
+        }
         DispatchQueue.main.async {
             for op in ops {
                 #if os(macOS)
@@ -85,13 +95,30 @@ public final class AppleFilesystemHost: HybridFilesystemHost, @unchecked Sendabl
         return out
     }
 
+    private static func sanitizeExtension(_ raw: String) -> String? {
+        var ext = raw.trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
+        if ext.hasPrefix("*.") {
+            ext.removeFirst(2)
+        }
+        while ext.hasPrefix(".") {
+            ext.removeFirst()
+        }
+        guard !ext.isEmpty else { return nil }
+        for b in ext.utf8 {
+            if b <= 0x20 || b == 0x7F || b == UInt8(ascii: "/") || b == UInt8(ascii: "\\")
+                || b == UInt8(ascii: ";") || b == UInt8(ascii: ":") || b == UInt8(ascii: "*")
+                || b == UInt8(ascii: "?") {
+                return nil
+            }
+        }
+        return ext
+    }
+
     private static func contentTypes(from filters: [FileFilter]) -> [UTType] {
         var types: [UTType] = []
         for filter in filters {
             for raw in filter.extensions {
-                var ext = raw
-                while ext.hasPrefix(".") { ext.removeFirst() }
-                if ext.isEmpty || ext == "*" { continue }
+                guard let ext = sanitizeExtension(raw) else { continue }
                 if let ut = UTType(filenameExtension: ext), !types.contains(ut) {
                     types.append(ut)
                 }
@@ -160,7 +187,9 @@ public final class AppleFilesystemHost: HybridFilesystemHost, @unchecked Sendabl
         _ = surface
         #if os(macOS) || os(iOS)
         lock.lock()
-        pending[requestId] = PendingOp()
+        pending[requestId] = PendingOp {
+            completion(.failure(.status(ModStatus.cancelled.rawValue)))
+        }
         lock.unlock()
 
         DispatchQueue.main.async { [weak self] in
@@ -210,7 +239,12 @@ public final class AppleFilesystemHost: HybridFilesystemHost, @unchecked Sendabl
                     let filtered = Self.contentTypes(from: opts.filters)
                     types = filtered.isEmpty ? [.item] : filtered
                 }
-                let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: false)
+                // Open files with `asCopy: true` so iOS copies outside-sandbox files into an app-readable
+                // temp location; directories require `asCopy: false`.
+                let picker = UIDocumentPickerViewController(
+                    forOpeningContentTypes: types,
+                    asCopy: !opts.pickDirectories
+                )
                 picker.allowsMultipleSelection = opts.allowMultiple && !opts.pickDirectories
                 if let dir = opts.initialDir, !dir.isEmpty {
                     picker.directoryURL = URL(fileURLWithPath: dir, isDirectory: true)
@@ -254,7 +288,9 @@ public final class AppleFilesystemHost: HybridFilesystemHost, @unchecked Sendabl
         _ = surface
         #if os(macOS) || os(iOS)
         lock.lock()
-        pending[requestId] = PendingOp()
+        pending[requestId] = PendingOp {
+            completion(.failure(.status(ModStatus.cancelled.rawValue)))
+        }
         lock.unlock()
 
         DispatchQueue.main.async { [weak self] in
@@ -354,6 +390,9 @@ public final class AppleFilesystemHost: HybridFilesystemHost, @unchecked Sendabl
     public func cancel(surface: NveSurfaceToken, requestId: UInt64) {
         _ = surface
         guard let op = takePending(requestId) else { return }
+        let cancelCb = op.onCancel
+        op.onCancel = nil
+        cancelCb?()
         DispatchQueue.main.async {
             #if os(macOS)
             MainActor.assumeIsolated {

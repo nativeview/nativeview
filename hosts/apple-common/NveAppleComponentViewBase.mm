@@ -103,6 +103,7 @@ void update_image_view(NveAppleImageView *view, NvePlatformImage *image, ImageRe
 }
 
 - (void)disconnectPaired { [_nveHost disconnectPaired]; }
+- (void)teardownNveSession { [_nveHost teardownSession]; }
 
 - (NSError *)_nveMissingRuntimeError {
   return [NSError errorWithDomain:[self nveErrorDomain]

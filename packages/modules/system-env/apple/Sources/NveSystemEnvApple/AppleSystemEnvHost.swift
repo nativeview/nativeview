@@ -28,7 +28,9 @@ private func clampU16(_ v: Double, min minVal: UInt16, max maxVal: UInt16) -> UI
 private func currentLocaleSnapshot() -> LocaleSnapshot {
     let locale = Locale.autoupdatingCurrent
     let rawId = locale.identifier.isEmpty ? "en-US" : locale.identifier
-    let bcp47 = rawId.replacingOccurrences(of: "_", with: "-")
+    // Strip ICU keyword suffixes (e.g. `@rg=dezzzz`, `@calendar=gregorian`) for canonical BCP-47.
+    let baseId = rawId.split(separator: "@", maxSplits: 1).first.map(String.init) ?? rawId
+    let bcp47 = (baseId.isEmpty ? "en-US" : baseId).replacingOccurrences(of: "_", with: "-")
     let language = locale.language.languageCode?.identifier ?? "en"
     let region = locale.region?.identifier ?? ""
     let dir: TextDirection = Locale.Language(identifier: bcp47).characterDirection == .rightToLeft ? .rtl : .ltr
@@ -77,14 +79,27 @@ private func readMacThemeSnapshot() -> RawThemeSnapshot {
 #elseif canImport(UIKit) && !os(watchOS)
 @MainActor
 private func readUiKitThemeSnapshot() -> RawThemeSnapshot {
-    let traits = UITraitCollection.current
+    var traits = UITraitCollection.current
+    var displayScale: CGFloat = traits.displayScale
+    for scene in UIApplication.shared.connectedScenes {
+        guard let ws = scene as? UIWindowScene else { continue }
+        for w in ws.windows {
+            if w.isKeyWindow || !w.isHidden {
+                traits = w.traitCollection
+                displayScale = ws.screen.scale
+                if w.isKeyWindow { break }
+            }
+        }
+        if displayScale > 0 { break }
+    }
     let scheme: RawColorScheme
     switch traits.userInterfaceStyle {
     case .dark: scheme = .dark
     case .light: scheme = .light
     default: scheme = .unspecified
     }
-    let contrast: RawContrastLevel = traits.accessibilityContrast == .high ? .high : .standard
+    let isHighContrast = UIAccessibility.isDarkerSystemColorsEnabled || traits.accessibilityContrast == .high
+    let contrast: RawContrastLevel = isHighContrast ? .high : .standard
     let reducedMotion = UIAccessibility.isReduceMotionEnabled
     let reducedTransparency = UIAccessibility.isReduceTransparencyEnabled
 
@@ -97,7 +112,7 @@ private func readUiKitThemeSnapshot() -> RawThemeSnapshot {
 
     let scaled17 = UIFontMetrics.default.scaledValue(for: 17.0, compatibleWith: traits)
     let fontScale = Double(scaled17) / 17.0
-    let displayScale = traits.displayScale > 0 ? Double(traits.displayScale) : 2.0
+    let scaleOut = displayScale > 0 ? Double(displayScale) : 2.0
     return RawThemeSnapshot(
         colorScheme: scheme,
         contrast: contrast,
@@ -105,21 +120,26 @@ private func readUiKitThemeSnapshot() -> RawThemeSnapshot {
         reducedTransparency: reducedTransparency,
         accentRgba: accentRgba,
         fontScaleX1000: clampU16(fontScale * 1000.0, min: 250, max: 5000),
-        scaleFactorX100: clampU16(displayScale * 100.0, min: 50, max: 1000)
+        scaleFactorX100: clampU16(scaleOut * 100.0, min: 50, max: 1000)
     )
 }
 #endif
 
 /// Native Apple Direct-FFI system-environment leaf (`NSAppearance`/`UITraitCollection`, `Locale`, retained push).
 public final class AppleSystemEnvHost: HybridSystemEnvHost, @unchecked Sendable {
-    private let lock = NSLock()
-    private var eventSink = NveDirectEventSink(sink_ctx: nil, emit_fn: nil)
-    private var centerObservers: [NSObjectProtocol] = []
-    #if os(macOS)
-    private var distributedObservers: [NSObjectProtocol] = []
-    private var workspaceObservers: [NSObjectProtocol] = []
-    private var appearanceObservation: NSKeyValueObservation?
-    #endif
+    private final class State: @unchecked Sendable {
+        let lock = NSLock()
+        var eventSink = NveDirectEventSink(sink_ctx: nil, emit_fn: nil)
+        var observerGen: UInt64 = 0
+        var centerObservers: [NSObjectProtocol] = []
+        #if os(macOS)
+        var distributedObservers: [NSObjectProtocol] = []
+        var workspaceObservers: [NSObjectProtocol] = []
+        var appearanceObservation: NSKeyValueObservation?
+        #endif
+    }
+
+    private let state = State()
 
     public init() {}
 
@@ -175,9 +195,9 @@ public final class AppleSystemEnvHost: HybridSystemEnvHost, @unchecked Sendable 
         _ snapshot: RawThemeSnapshot? = nil,
         target: NveSurfaceToken = NveSurfaceToken(surface_id: 0, reload_gen: 0)
     ) -> Int32 {
-        lock.lock()
-        let sink = eventSink
-        lock.unlock()
+        state.lock.lock()
+        let sink = state.eventSink
+        state.lock.unlock()
         guard sink.emit_fn != nil else { return ModStatus.ok.rawValue }
         let snap: RawThemeSnapshot
         if let provided = snapshot {
@@ -195,80 +215,117 @@ public final class AppleSystemEnvHost: HybridSystemEnvHost, @unchecked Sendable 
         _ locale: LocaleSnapshot? = nil,
         target: NveSurfaceToken = NveSurfaceToken(surface_id: 0, reload_gen: 0)
     ) -> Int32 {
-        lock.lock()
-        let sink = eventSink
-        lock.unlock()
+        state.lock.lock()
+        let sink = state.eventSink
+        state.lock.unlock()
         guard sink.emit_fn != nil else { return ModStatus.ok.rawValue }
         let snap = locale ?? currentLocaleSnapshot()
         return SystemEnvHostRegistration.emitLocaleChanged(sink: sink, target: target, locale: snap)
     }
 
+    #if os(macOS)
+    private static func tearDownObservers(
+        center: [NSObjectProtocol],
+        distributed: [NSObjectProtocol],
+        workspace: [NSObjectProtocol],
+        kvo: NSKeyValueObservation?
+    ) {
+        let nc = NotificationCenter.default
+        for obs in center { nc.removeObserver(obs) }
+        let dnc = DistributedNotificationCenter.default()
+        for obs in distributed { dnc.removeObserver(obs) }
+        let wnc = NSWorkspace.shared.notificationCenter
+        for obs in workspace { wnc.removeObserver(obs) }
+        kvo?.invalidate()
+    }
+    #else
+    private static func tearDownObservers(center: [NSObjectProtocol]) {
+        let nc = NotificationCenter.default
+        for obs in center { nc.removeObserver(obs) }
+    }
+    #endif
+
     public func startObserving(sink: NveDirectEventSink) {
         stopObserving()
-        var newCenter: [NSObjectProtocol] = []
-        let nc = NotificationCenter.default
-        newCenter.append(nc.addObserver(forName: NSLocale.currentLocaleDidChangeNotification, object: nil, queue: nil) { [weak self] _ in
-            _ = self?.notifyLocaleChanged()
-        })
-        newCenter.append(nc.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: nil) { [weak self] _ in
-            _ = self?.notifyLocaleChanged()
-        })
+        let st = state
+        st.lock.lock()
+        st.eventSink = sink
+        st.observerGen &+= 1
+        let gen = st.observerGen
+        st.lock.unlock()
 
-        #if os(macOS)
-        var newDist: [NSObjectProtocol] = []
-        let dnc = DistributedNotificationCenter.default()
-        for name in ["AppleInterfaceThemeChangedNotification", "AppleColorPreferencesChangedNotification"] {
-            newDist.append(dnc.addObserver(forName: Notification.Name(name), object: nil, queue: nil) { [weak self] _ in
+        // Bind all notification callbacks to `OperationQueue.main` so AppKit/UIKit theme reads
+        // execute directly on the main thread with zero AB-BA deadlock against `removeObserver`.
+        let install: @Sendable () -> Void = { [weak self] in
+            var newCenter: [NSObjectProtocol] = []
+            let nc = NotificationCenter.default
+            newCenter.append(nc.addObserver(forName: NSLocale.currentLocaleDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+                _ = self?.notifyLocaleChanged()
+            })
+            newCenter.append(nc.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main) { [weak self] _ in
+                _ = self?.notifyLocaleChanged()
+            })
+
+            #if os(macOS)
+            var newDist: [NSObjectProtocol] = []
+            let dnc = DistributedNotificationCenter.default()
+            for name in ["AppleInterfaceThemeChangedNotification", "AppleColorPreferencesChangedNotification"] {
+                newDist.append(dnc.addObserver(forName: Notification.Name(name), object: nil, queue: .main) { [weak self] _ in
+                    _ = self?.notifyThemeChanged()
+                })
+            }
+            var newWs: [NSObjectProtocol] = []
+            let wnc = NSWorkspace.shared.notificationCenter
+            newWs.append(wnc.addObserver(
+                forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
                 _ = self?.notifyThemeChanged()
             })
-        }
-        var newWs: [NSObjectProtocol] = []
-        let wnc = NSWorkspace.shared.notificationCenter
-        newWs.append(wnc.addObserver(
-            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
-            object: nil,
-            queue: nil
-        ) { [weak self] _ in
-            _ = self?.notifyThemeChanged()
-        })
-        let kvo: NSKeyValueObservation? = {
-            if Thread.isMainThread {
-                return MainActor.assumeIsolated {
-                    NSApp?.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
-                        _ = self?.notifyThemeChanged()
-                    }
+            let kvoObj: NSKeyValueObservation? = MainActor.assumeIsolated {
+                NSApp?.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
+                    _ = self?.notifyThemeChanged()
                 }
             }
-            return DispatchQueue.main.sync {
-                MainActor.assumeIsolated {
-                    NSApp?.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
-                        _ = self?.notifyThemeChanged()
-                    }
-                }
+            #elseif canImport(UIKit) && !os(watchOS)
+            for name in [
+                UIAccessibility.reduceMotionStatusDidChangeNotification,
+                UIAccessibility.reduceTransparencyStatusDidChangeNotification,
+                UIAccessibility.darkerSystemColorsStatusDidChangeNotification,
+                UIContentSizeCategory.didChangeNotification,
+            ] {
+                newCenter.append(nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    _ = self?.notifyThemeChanged()
+                })
             }
-        }()
-        #elseif canImport(UIKit) && !os(watchOS)
-        for name in [
-            UIAccessibility.reduceMotionStatusDidChangeNotification,
-            UIAccessibility.reduceTransparencyStatusDidChangeNotification,
-            UIAccessibility.darkerSystemColorsStatusDidChangeNotification,
-            UIContentSizeCategory.didChangeNotification,
-        ] {
-            newCenter.append(nc.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
-                _ = self?.notifyThemeChanged()
-            })
-        }
-        #endif
+            #endif
 
-        lock.lock()
-        eventSink = sink
-        centerObservers = newCenter
-        #if os(macOS)
-        distributedObservers = newDist
-        workspaceObservers = newWs
-        appearanceObservation = kvo
-        #endif
-        lock.unlock()
+            st.lock.lock()
+            let stillCurrent = (st.observerGen == gen)
+            if stillCurrent {
+                st.centerObservers = newCenter
+                #if os(macOS)
+                st.distributedObservers = newDist
+                st.workspaceObservers = newWs
+                st.appearanceObservation = kvoObj
+                #endif
+            }
+            st.lock.unlock()
+
+            if !stillCurrent {
+                #if os(macOS)
+                Self.tearDownObservers(center: newCenter, distributed: newDist, workspace: newWs, kvo: kvoObj)
+                #else
+                Self.tearDownObservers(center: newCenter)
+                #endif
+            }
+        }
+        if Thread.isMainThread {
+            install()
+        } else {
+            DispatchQueue.main.async(execute: install)
+        }
 
         // Seed retained snapshots immediately so newly mounted & hot-reloaded apps receive current state.
         _ = notifyThemeChanged()
@@ -276,34 +333,44 @@ public final class AppleSystemEnvHost: HybridSystemEnvHost, @unchecked Sendable 
     }
 
     public func stopObserving() {
-        lock.lock()
-        eventSink = NveDirectEventSink(sink_ctx: nil, emit_fn: nil)
-        let oldCenter = centerObservers
-        centerObservers.removeAll()
+        let st = state
+        st.lock.lock()
+        st.eventSink = NveDirectEventSink(sink_ctx: nil, emit_fn: nil)
+        st.observerGen &+= 1
+        let oldCenter = st.centerObservers
+        st.centerObservers.removeAll()
         #if os(macOS)
-        let oldDist = distributedObservers
-        distributedObservers.removeAll()
-        let oldWs = workspaceObservers
-        workspaceObservers.removeAll()
-        let oldKvo = appearanceObservation
-        appearanceObservation = nil
+        let oldDist = st.distributedObservers
+        st.distributedObservers.removeAll()
+        let oldWs = st.workspaceObservers
+        st.workspaceObservers.removeAll()
+        let oldKvo = st.appearanceObservation
+        st.appearanceObservation = nil
         #endif
-        lock.unlock()
+        st.lock.unlock()
 
-        let nc = NotificationCenter.default
-        for obs in oldCenter {
-            nc.removeObserver(obs)
-        }
         #if os(macOS)
-        let dnc = DistributedNotificationCenter.default()
-        for obs in oldDist {
-            dnc.removeObserver(obs)
+        guard !oldCenter.isEmpty || !oldDist.isEmpty || !oldWs.isEmpty || oldKvo != nil else { return }
+        if Thread.isMainThread {
+            Self.tearDownObservers(center: oldCenter, distributed: oldDist, workspace: oldWs, kvo: oldKvo)
+        } else {
+            nonisolated(unsafe) let c = oldCenter
+            nonisolated(unsafe) let d = oldDist
+            nonisolated(unsafe) let w = oldWs
+            DispatchQueue.main.async {
+                Self.tearDownObservers(center: c, distributed: d, workspace: w, kvo: oldKvo)
+            }
         }
-        let wnc = NSWorkspace.shared.notificationCenter
-        for obs in oldWs {
-            wnc.removeObserver(obs)
+        #else
+        guard !oldCenter.isEmpty else { return }
+        if Thread.isMainThread {
+            Self.tearDownObservers(center: oldCenter)
+        } else {
+            nonisolated(unsafe) let c = oldCenter
+            DispatchQueue.main.async {
+                Self.tearDownObservers(center: c)
+            }
         }
-        oldKvo?.invalidate()
         #endif
     }
 }

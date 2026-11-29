@@ -102,8 +102,12 @@ void register_opted_in_plugins(RCTNveMacComponentView *rootView) {
 }
 
 - (void)dealloc {
-  [self _unregisterDesktopMenuHost];
   [self _cancelSignalSources];
+  @autoreleasepool {
+    [self.windowManager closeAllWindows];
+    self.windowManager = nil;
+  }
+  [self _unregisterDesktopMenuHost];
   _osModules.reset();
 }
 
@@ -156,7 +160,10 @@ void register_opted_in_plugins(RCTNveMacComponentView *rootView) {
 - (void)applicationWillTerminate:(NSNotification *)notification {
   (void)notification;
   [self _cancelSignalSources];
-  [self.windowManager closeAllWindows];
+  @autoreleasepool {
+    [self.windowManager closeAllWindows];
+    self.windowManager = nil;
+  }
   [self _unregisterDesktopMenuHost];
   _osModules.reset();
 }

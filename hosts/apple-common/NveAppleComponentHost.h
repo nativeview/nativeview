@@ -88,6 +88,9 @@ extern NSErrorUserInfoKey const NveAppleRuntimeStatusErrorKey;
 
 - (nullable NvePlatformView *)nativeViewForNodeId:(uint32_t)nodeId;
 - (uint32_t)nodeIdForNativeView:(NvePlatformView *)view;
+/// Deterministically tears down the attached local/paired `RuntimeSession` and native views
+/// (idempotent; releases all runtime `HostOpsKeepAlive` leases before host OS modules unregister).
+- (void)teardownSession;
 - (void)clearNativeNodeViews;
 - (void)forceResync;
 - (void)syncNativeViewsFromHost;

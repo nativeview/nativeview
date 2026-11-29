@@ -110,6 +110,7 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
 - (instancetype)initWithSurfaceId:(uint32_t)surfaceId;
 - (void)applyPairURL:(NSURL *)url;
 - (void)disconnectPairedIfNeeded;
+- (void)teardownSurface;
 @end
 
 @implementation NveIosRootViewController
@@ -188,6 +189,10 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
 
 - (void)disconnectPairedIfNeeded {
   [self.componentView disconnectPaired];
+}
+
+- (void)teardownSurface {
+  [self.componentView teardownNveSession];
 }
 
 - (void)_connectPairedHost {
@@ -329,15 +334,18 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
 }
 
 - (void)sceneDidDisconnect:(UIScene *)scene {
-  UIViewController *root = self.window.rootViewController;
-  if ([root isKindOfClass:[NveIosRootViewController class]]) {
-    [(NveIosRootViewController *)root disconnectPairedIfNeeded];
+  @autoreleasepool {
+    UIViewController *root = self.window.rootViewController;
+    if ([root isKindOfClass:[NveIosRootViewController class]]) {
+      [(NveIosRootViewController *)root teardownSurface];
+    }
+    self.window.rootViewController = nil;
+    self.window = nil;
   }
   id<UIApplicationDelegate> appDelegate = UIApplication.sharedApplication.delegate;
   if ([appDelegate isKindOfClass:[NveIosAppDelegate class]] && _surfaceId != 0u) {
     [(NveIosAppDelegate *)appDelegate unregisterSceneForSurfaceId:_surfaceId session:scene.session];
   }
-  self.window = nil;
 }
 
 - (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)URLContexts {
@@ -429,17 +437,22 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
 }
 
 - (void)applicationWillTerminate:(UIApplication *)application {
-  for (UIScene *scene in application.connectedScenes) {
-    if (![scene isKindOfClass:[UIWindowScene class]]) {
-      continue;
-    }
-    UIWindowScene *windowScene = (UIWindowScene *)scene;
-    for (UIWindow *window in windowScene.windows) {
-      UIViewController *root = window.rootViewController;
-      if ([root isKindOfClass:[NveIosRootViewController class]]) {
-        [(NveIosRootViewController *)root disconnectPairedIfNeeded];
+  @autoreleasepool {
+    for (UIScene *scene in application.connectedScenes) {
+      if (![scene isKindOfClass:[UIWindowScene class]]) {
+        continue;
+      }
+      UIWindowScene *windowScene = (UIWindowScene *)scene;
+      for (UIWindow *window in windowScene.windows) {
+        UIViewController *root = window.rootViewController;
+        if ([root isKindOfClass:[NveIosRootViewController class]]) {
+          [(NveIosRootViewController *)root teardownSurface];
+        }
+        window.rootViewController = nil;
       }
     }
+    [_activeScenes removeAllObjects];
+    [_sessionSurfaceIds removeAllObjects];
   }
 #if defined(NVE_ENABLE_OS_MODULES) && NVE_ENABLE_OS_MODULES
   nve::ios::unregister_os_modules();

@@ -309,6 +309,9 @@ public final class NativeRuntime {
     /** Function pointer ({@code NveDirectUnregisterOpsFn}) unregistering Direct-FFI host ops tables. */
     public static native long unregisterHostOpsPtr();
 
+    /** Function pointer ({@code NveDirectRegisterWireBridgeFn}) registering Direct-FFI wire bridges for {@code nve pair}. */
+    public static native long registerWireBridgePtr();
+
     /** Function pointer ({@code NveDirectEventSinkFn}) emitting Direct-FFI push events. */
     public static native long directEventEmitPtr();
 

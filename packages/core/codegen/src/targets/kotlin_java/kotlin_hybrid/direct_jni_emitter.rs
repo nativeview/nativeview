@@ -281,13 +281,19 @@ fn emit_jni_direct_host_bridge(
     writeln!(out, "}}");
     writeln!(out);
 
-    writeln!(out, "JNIEXPORT jint JNICALL {cls_jni}_nativeRegisterHost(JNIEnv*, jclass, jlong reg_fn_ptr, jlong unreg_fn_ptr, jlong bridge_ptr) {{");
+    writeln!(out, "JNIEXPORT jint JNICALL {cls_jni}_nativeRegisterHost(JNIEnv*, jclass, jlong reg_fn_ptr, jlong unreg_fn_ptr, jlong wire_reg_fn_ptr, jlong bridge_ptr) {{");
     writeln!(out, "  auto b = {bridge}::lookup(bridge_ptr);");
     writeln!(out, "  auto reg_fn = reinterpret_cast<NveDirectRegisterOpsFn>(reg_fn_ptr);");
     writeln!(out, "  auto unreg_fn = reinterpret_cast<NveDirectUnregisterOpsFn>(unreg_fn_ptr);");
+    writeln!(out, "  auto wire_reg_fn = reinterpret_cast<NveDirectRegisterWireBridgeFn>(wire_reg_fn_ptr);");
     writeln!(out, "  if (!b || !reg_fn) return NVE_MOD_NULL_HANDLE;");
     writeln!(out, "  const int32_t rc = nve_mod_{snake}_register(reg_fn, &b->ops);");
-    writeln!(out, "  if (rc >= 0) {{ b->unreg_fn = unreg_fn; b->registered = true; }}");
+    if m.emit_wire {
+        writeln!(out, "  if (rc >= 0) {{ b->unreg_fn = unreg_fn; b->registered = true; if (wire_reg_fn != nullptr) {{ (void)wire_reg_fn({svc_const}, {hash_const}, &{pascal}HostRegistration::wire_to_direct_{snake}); }} }}");
+    } else {
+        writeln!(out, "  (void)wire_reg_fn;");
+        writeln!(out, "  if (rc >= 0) {{ b->unreg_fn = unreg_fn; b->registered = true; }}");
+    }
     writeln!(out, "  return static_cast<jint>(rc);");
     writeln!(out, "}}");
     writeln!(out);

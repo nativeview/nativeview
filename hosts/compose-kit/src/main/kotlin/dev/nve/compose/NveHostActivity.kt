@@ -26,7 +26,7 @@ import java.util.concurrent.Executor
  */
 open class NveHostActivity : ComponentActivity() {
     private var controller: NveSurfaceController? = null
-    private var directHosts: NveAndroidDirectHosts? = null
+    private var directHosts: NveAndroidDirectHosts.ActivityLease? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -39,7 +39,7 @@ open class NveHostActivity : ComponentActivity() {
         val density = if (metrics.density > 0f) metrics.density else 1f
         val main = Handler(Looper.getMainLooper())
         val host = NativeRuntimeHost(1, metrics.widthPixels / density, metrics.heightPixels / density, density, Executor { main.post(it) })
-        directHosts = NveAndroidDirectHosts.createAndRegister(this, intent)
+        directHosts = NveAndroidDirectHosts.acquireForActivity(this, intent)
         val c = NveSurfaceController(host)
         controller = c
         c.start(
@@ -70,10 +70,12 @@ open class NveHostActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        directHosts?.close()
-        directHosts = null
+        // Destroy the runtime surface FIRST so all `HostOpsKeepAlive` leases drop to 0 before
+        // `directHosts?.close()` unregisters host ops (preventing `unregister_and_wait` deadlock).
         controller?.close()
         controller = null
+        directHosts?.close()
+        directHosts = null
         super.onDestroy()
     }
 

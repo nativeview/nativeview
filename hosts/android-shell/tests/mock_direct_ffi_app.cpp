@@ -41,17 +41,19 @@ struct DirectJniApp {
   uint32_t async_completions = 0u;
   int32_t last_async_status = 0;
   std::string last_async_text;
+  bool pick_dismiss_ok = false;
+  bool pick_null_codec_ok = false;
   std::string state_marker = "v1";
   std::string last_summary;
   nve::host::OwnedEvents emitted;
   nve::host::OwnedEvents drained;
 
   void rebuild_label() {
-    char buf[320];
+    char buf[384];
     std::snprintf(
         buf,
         sizeof(buf),
-        "state=%s theme_ev=%u scheme=%u accent=%08X locale_ev=%u url_ev=%u url=%s async=%u async_len=%zu",
+        "state=%s theme_ev=%u scheme=%u accent=%08X locale_ev=%u url_ev=%u url=%s async=%u async_len=%zu pick_dismiss=%u pick_null_codec=%u",
         state_marker.c_str(),
         theme_events,
         static_cast<unsigned>(last_theme.colorScheme),
@@ -60,7 +62,9 @@ struct DirectJniApp {
         url_events,
         last_url.c_str(),
         async_completions,
-        last_async_text.size());
+        last_async_text.size(),
+        pick_dismiss_ok ? 1u : 0u,
+        pick_null_codec_ok ? 1u : 0u);
     last_summary = buf;
     dirty = true;
   }
@@ -294,6 +298,23 @@ uint32_t dispatch_app(NveAppHandle h, NveEventBatch batch) {
             fs->host_ctx, app->env.surface, req_id, bytes.data(), bytes.size(), app->env.async_done, app->env.env_ctx);
       }
       changed = true;
+    } else if (name == "test_pick_dismiss" || name == "test_pick_null_guard") {
+      const auto* fs = resolve_ops<NveModFilesystemHostOps>(
+          *app, NVE_MOD_FILESYSTEM_SERVICE_ID, NVE_MOD_FILESYSTEM_SCHEMA_HASH);
+      if (fs != nullptr && app->env.alloc_async_slot != nullptr && app->env.async_done != nullptr) {
+        const bool is_dismiss = (name == "test_pick_dismiss");
+        const uint64_t local_id = is_dismiss ? 801u : 802u;
+        const uint64_t req_id = app->env.alloc_async_slot(
+            app->env.env_ctx, app->env.surface, local_id, fs->cancel, fs->host_ctx);
+        nve::hybrid::FilePickerOptions opts{};
+        opts.title = is_dismiss ? "dismiss" : "null_bug";
+        WireWriter w;
+        opts.encode_wire(w);
+        const auto bytes = w.bytes();
+        (void)fs->pick_files(
+            fs->host_ctx, app->env.surface, req_id, bytes.data(), bytes.size(), app->env.async_done, app->env.env_ctx);
+      }
+      changed = true;
     } else if (name == "mark_state") {
       app->state_marker = "reloaded_ok";
       app->rebuild_label();
@@ -339,8 +360,24 @@ void bind_direct_host_app(NveAppHandle h, const NveDirectHostEnv* env) {
 }
 
 uint32_t dispatch_direct_completion_app(
-    NveAppHandle h, uint64_t /*local_req_id*/, int32_t status, const uint8_t* ptr, size_t len) {
+    NveAppHandle h, uint64_t local_req_id, int32_t status, const uint8_t* ptr, size_t len) {
   auto* app = static_cast<DirectJniApp*>(h);
+  if (local_req_id == 801u) {
+    // Non-optional `pick_files` dismissal must deliver `NVE_MOD_OK` with wire-encoded empty Vec (4-byte count 0).
+    if (status == NVE_MOD_OK && ptr != nullptr && len == 4u) {
+      WireReader r(std::span<const uint8_t>(ptr, len));
+      const uint32_t count = r.read_u32();
+      app->pick_dismiss_ok = (count == 0u && r.require_end());
+    }
+    app->rebuild_label();
+    return 1u;
+  }
+  if (local_req_id == 802u) {
+    // Buggy null payload for non-optional `pick_files` must be rejected by the generated Kotlin bridge with CODEC.
+    app->pick_null_codec_ok = (status == NVE_MOD_CODEC);
+    app->rebuild_label();
+    return 1u;
+  }
   app->async_completions += 1u;
   app->last_async_status = status;
   if (ptr != nullptr && len > 0u) {

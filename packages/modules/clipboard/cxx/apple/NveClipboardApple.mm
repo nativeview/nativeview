@@ -58,13 +58,16 @@ AppleClipboardHost::AppleClipboardHost(std::optional<std::string> pasteboard_nam
 
 AppleClipboardHost::~AppleClipboardHost() {
 #if !TARGET_OS_IPHONE
-  if (pasteboard_name_.has_value()) {
-    @autoreleasepool {
-      NSPasteboard *pb = resolve_pasteboard(pasteboard_name_);
-      if (pb != nil) {
-        [pb releaseGlobally];
+  try {
+    if (pasteboard_name_.has_value()) {
+      @autoreleasepool {
+        NSPasteboard *pb = resolve_pasteboard(pasteboard_name_);
+        if (pb != nil) {
+          [pb releaseGlobally];
+        }
       }
     }
+  } catch (...) {
   }
 #endif
 }
@@ -110,9 +113,8 @@ bool AppleClipboardHost::hasText(NveSurfaceToken /*surface*/) {
   @autoreleasepool {
 #if TARGET_OS_IPHONE
     UIPasteboard *pb = resolve_pasteboard(pasteboard_name_);
-    if (pb == nil || !pb.hasStrings) return false;
-    NSString *str = pb.string;
-    return str != nil && str.length > 0u;
+    // Use `hasStrings` ONLY on iOS: reading `pb.string` triggers the iOS 16+ "Allow Paste?" prompt.
+    return pb != nil && pb.hasStrings == YES;
 #else
     NSPasteboard *pb = resolve_pasteboard(pasteboard_name_);
     if (pb == nil) return false;
@@ -138,8 +140,14 @@ void AppleClipboardHost::clear(NveSurfaceToken /*surface*/) {
 
 void AppleClipboardHost::readTextAsync(
     NveSurfaceToken surface,
-    uint64_t /*request_id*/,
+    uint64_t request_id,
     std::function<void(int32_t, std::optional<std::string>)> on_done) {
+  {
+    std::lock_guard<std::mutex> lock(cancel_mu_);
+    if (cancelled_.erase(request_id) > 0u) {
+      return;
+    }
+  }
   try {
     auto value = readText(surface);
     on_done(NVE_MOD_OK, std::move(value));
@@ -149,6 +157,19 @@ void AppleClipboardHost::readTextAsync(
     on_done(NVE_MOD_INTERNAL_ERROR, std::nullopt);
   } catch (...) {
     on_done(NVE_MOD_INTERNAL_ERROR, std::nullopt);
+  }
+}
+
+void AppleClipboardHost::cancel(NveSurfaceToken /*surface*/, uint64_t request_id) {
+  static constexpr size_t kMaxCancelTombstones = 256u;
+  std::lock_guard<std::mutex> lock(cancel_mu_);
+  if (cancelled_.insert(request_id).second) {
+    cancel_order_.push_back(request_id);
+    while (cancel_order_.size() > kMaxCancelTombstones) {
+      const uint64_t oldest = cancel_order_.front();
+      cancel_order_.pop_front();
+      cancelled_.erase(oldest);
+    }
   }
 }
 

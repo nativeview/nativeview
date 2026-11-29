@@ -63,8 +63,14 @@ final class NveDirectOsModulesTests: XCTestCase {
             XCTFail("Expected clipboard async success, got \(String(describing: asyncResult.value))")
         }
 
-        // Tombstone cancel path must suppress late completion.
+        // Tombstone cancel path must suppress subsequent readTextAsync for that requestId.
+        final class FlagBox: @unchecked Sendable { var called = false }
+        let cancelFlag = FlagBox()
         clip.cancel(surface: emptySurface, requestId: 99)
+        clip.readTextAsync(surface: emptySurface, requestId: 99) { _ in
+            cancelFlag.called = true
+        }
+        XCTAssertFalse(cancelFlag.called, "cancelled clipboard readTextAsync must not fire completion")
         try clip.clear(surface: emptySurface)
         XCTAssertFalse(try clip.hasText(surface: emptySurface))
 
@@ -84,11 +90,30 @@ final class NveDirectOsModulesTests: XCTestCase {
             #endif
         }
 
+        // Filesystem cancel must resolve pending callback with ModStatus.cancelled.
+        final class FsCancelBox: @unchecked Sendable {
+            var count = 0
+            var status: Int32 = 0
+        }
+        let fsCancel = FsCancelBox()
+        fs.pickFiles(
+            surface: emptySurface,
+            requestId: 505,
+            opts: FilePickerOptions(filters: [FileFilter(name: "Images", extensions: ["*.png", ".jpg"])])
+        ) { res in
+            fsCancel.count += 1
+            if case .failure(.status(let code)) = res { fsCancel.status = code }
+        }
+        fs.cancel(surface: emptySurface, requestId: 505)
+        XCTAssertEqual(fsCancel.count, 1)
+        XCTAssertEqual(fsCancel.status, ModStatus.cancelled.rawValue)
+
         // 3. SecureStore (real SecItem* Keychain with isolated test service + >18 KiB binary payload)
         let sec = AppleSecureStoreHost()
         let service = "dev.nve.test.swift.\(getpid()).\(UUID().uuidString)"
         let account = "session-key"
         XCTAssertThrowsError(try sec.set(surface: emptySurface, service: "", account: account, secret: [1]))
+        XCTAssertThrowsError(try sec.set(surface: emptySurface, service: "svc\0bad", account: account, secret: [1]))
         let payload = (0 ..< 18_432).map { UInt8(($0 &* 29 &+ 13) & 0xFF) }
         defer { _ = try? sec.delete(surface: emptySurface, service: service, account: account) }
 
@@ -104,10 +129,11 @@ final class NveDirectOsModulesTests: XCTestCase {
         // 4. Linking (real NSWorkspace URL resolution + validation + incoming URL storage)
         let linking = AppleLinkingHost()
         #if os(macOS)
-        XCTAssertTrue(try linking.canOpenUrl(surface: emptySurface, url: "https://example.com"))
+        XCTAssertTrue(try linking.canOpenUrl(surface: emptySurface, url: "  https://example.com  "))
         XCTAssertFalse(try linking.canOpenUrl(surface: emptySurface, url: "nve-bogus-scheme-swift-999://x"))
         #endif
         XCTAssertThrowsError(try linking.canOpenUrl(surface: emptySurface, url: "not a valid url"))
+        XCTAssertThrowsError(try linking.canOpenUrl(surface: emptySurface, url: "https:"))
         XCTAssertNil(try linking.initialUrl(surface: emptySurface))
         _ = linking.handleIncomingUrl("nve://swift/open?k=1")
         XCTAssertEqual(try linking.initialUrl(surface: emptySurface), "nve://swift/open?k=1")
@@ -120,6 +146,7 @@ final class NveDirectOsModulesTests: XCTestCase {
         let locale = try sysEnv.getLocale(surface: emptySurface)
         XCTAssertFalse(locale.language.isEmpty)
         XCTAssertFalse(locale.timezone.isEmpty)
+        XCTAssertFalse(locale.tag.contains("@"), "locale.tag must strip ICU @keywords: \(locale.tag)")
 
         // 6. Haptics (real NSHapticFeedbackManager on macOS)
         let haptics = AppleHapticsHost()
@@ -142,11 +169,13 @@ final class NveDirectOsModulesTests: XCTestCase {
         }
         typealias GetIface = @convention(c) (UInt32) -> UnsafePointer<NveRuntimeApi>?
         let api = try XCTUnwrap(unsafeBitCast(sym, to: GetIface.self)(NVE_RUNTIME_ABI_VERSION))
+        let wireRegSym = try XCTUnwrap(dlsym(lib, "nve_runtime_register_wire_bridge"))
+        let wireRegFn = unsafeBitCast(wireRegSym, to: NveDirectRegisterWireBridgeFn.self)
         let session = try NveRuntimeSession(api: api, surfaceId: 77)
 
         let pbName = "dev.nve.test.swift.live.\(getpid()).\(UUID().uuidString)"
         let modules = NveDirectOsModules(pasteboardName: pbName)
-        XCTAssertEqual(modules.registerAll(on: session), ModStatus.ok.rawValue)
+        XCTAssertEqual(modules.registerAll(on: session, wireRegisterFn: wireRegFn), ModStatus.ok.rawValue)
 
         // Resolve C ops directly back out of `libnve_runtime` v8 registry and invoke across C ABI!
         let rawClip = try XCTUnwrap(session.getHostOps(
@@ -172,6 +201,39 @@ final class NveDirectOsModulesTests: XCTestCase {
         let readRc = clipOps.read_text(clipOps.host_ctx, emptySurface, collectBytesCallback, collectorPtr)
         XCTAssertEqual(readRc, ModStatus.ok.rawValue)
         XCTAssertEqual(String(decoding: collector.data, as: UTF8.self), probe)
+        XCTAssertEqual(clipOps.clear(clipOps.host_ctx, emptySurface), ModStatus.ok.rawValue)
+
+        // Verify Swift 6 generated `ClipboardHostRegistration.wireToDirect` round-trip (`nve pair` path).
+        final class WireReplyBox: @unchecked Sendable {
+            var status: Int32 = -999
+            var bytes: [UInt8] = []
+        }
+        let wireTramp: NveAsyncBytesDone = { ctx, _, st, ptr, len in
+            guard let ctx else { return }
+            let box = Unmanaged<WireReplyBox>.fromOpaque(ctx).takeUnretainedValue()
+            box.status = st
+            box.bytes = (len > 0 && ptr != nil) ? Array(UnsafeBufferPointer(start: ptr!, count: len)) : []
+        }
+        let wireWriteBox = WireReplyBox()
+        let wireProbe = Array("swift-wire-bridge-ok".utf8)
+        let wireWriteRc = wireProbe.withUnsafeBufferPointer { buf in
+            ClipboardHostRegistration.wireToDirect(
+                rawClip, emptySurface, 1, ClipboardDirectConstants.method_writeText,
+                buf.baseAddress, buf.count, wireTramp, Unmanaged.passUnretained(wireWriteBox).toOpaque()
+            )
+        }
+        XCTAssertEqual(wireWriteRc, ModStatus.ok.rawValue)
+        XCTAssertEqual(wireWriteBox.status, ModStatus.ok.rawValue)
+
+        let wireReadBox = WireReplyBox()
+        let wireReadRc = ClipboardHostRegistration.wireToDirect(
+            rawClip, emptySurface, 2, ClipboardDirectConstants.method_readText,
+            nil, 0, wireTramp, Unmanaged.passUnretained(wireReadBox).toOpaque()
+        )
+        XCTAssertEqual(wireReadRc, ModStatus.ok.rawValue)
+        XCTAssertEqual(wireReadBox.status, ModStatus.ok.rawValue)
+        XCTAssertEqual(wireReadBox.bytes.first, 1) // Option::Some framing byte
+        XCTAssertEqual(String(decoding: wireReadBox.bytes.dropFirst(), as: UTF8.self), "swift-wire-bridge-ok")
         XCTAssertEqual(clipOps.clear(clipOps.host_ctx, emptySurface), ModStatus.ok.rawValue)
 
         // Verify all other 5 ops tables resolve from `libnve_runtime` v8.
