@@ -337,6 +337,10 @@ impl StoreLayoutEngine for HostMirrorLayoutEngine {
         self.inner.compute_layout(store, root, viewport)
     }
 
+    fn top_layer(&self) -> &nve_layout::TopLayerIndex {
+        self.inner.top_layer()
+    }
+
     fn layout_of(&self, id: NodeId) -> Option<LayoutRect> {
         self.inner.layout_of(id)
     }
