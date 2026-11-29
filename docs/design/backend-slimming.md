@@ -277,6 +277,12 @@ Each slice lowers the LOC ceilings and removes its `Pending` and fingerprint bas
 
 ---
 
+### Decisions (user, approved)
+
+- The plan is approved. Order: S0, then S1/S2, then the rest as listed in §5, starting after the current fix rounds land.
+- **Q1:** hosts reach the image cache over FFI. The S7 bench (500 images per frame) gates this. If the generated bindings' FFI overhead or introspection is the problem, define our own thin FFI layer in the manner of Expo Modules 2.0's JNI layer (https://expo.dev/blog/expo-modules-2-0-new-jni-layer). Do not fall back to per-host copies.
+- **Q7:** bump the ABI to v11 for the SceneFacts table.
+
 ## 8. Prior art
 
 - **Flutter engine:** the shared `PointerDataPacketConverter` normalises and synthesises pointer sequences once for all embedders. It drops non-finite positions ([flutter#194973](https://github.com/flutter/flutter/pull/194973)) and fixes synthetic button state ([engine#23111](https://github.com/flutter/engine/pull/23111)); see [pointer.dart](https://github.com/flutter/engine/blob/master_archived/lib/ui/pointer.dart). Embedders supply only raw events, so this is the X3/F4 model.
