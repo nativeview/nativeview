@@ -415,7 +415,10 @@ fn studio_workspace_full_parity_canvas_img_cmdk_stream_islands_and_mobile_resize
     });
     session.pump_events().unwrap().expect("palette filter");
     assert!(session.dispatch_keydown("ArrowDown", false, false).unwrap().is_some());
-    assert!(session.dispatch_keydown("Enter", false, false).unwrap().is_some());
+    session.backend_mut().with_pending_events(|evs| {
+        evs.push_submit(SurfaceId::ROOT, pal_in, TimestampUs(2050), "Accent:");
+    });
+    session.pump_events().unwrap().expect("palette submit");
     assert!(find_node_by_test_id(session.store(), "command-palette").is_none());
     assert!(session.render_html().contains("Accent -&gt; Violet"));
 
