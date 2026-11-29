@@ -51,6 +51,8 @@ pub struct YogaLayoutEngine {
     pub(crate) hoisted_overlays: Vec<NodeId>,
     /// Set when `top_layer`'s hoisted set changed, so attachments are reconciled once.
     pub(crate) overlays_dirty: bool,
+    /// Completed hoist re-attachment passes (regression guard against per-frame reconciles).
+    pub(crate) hoist_reconciles: u64,
     /// Reused next-hoisted list, parent resync list, and `sync_children_of` attach list (zero
     /// steady-state allocations).
     pub(crate) overlay_hoist_scratch: Vec<NodeId>,
@@ -108,6 +110,7 @@ impl YogaLayoutEngine {
             top_layer: TopLayerIndex::new(),
             hoisted_overlays: Vec::new(),
             overlays_dirty: true,
+            hoist_reconciles: 0,
             overlay_hoist_scratch: Vec::new(),
             overlay_resync_scratch: Vec::new(),
             attach_scratch: Vec::new(),
@@ -115,6 +118,12 @@ impl YogaLayoutEngine {
             dry_run: false,
             last_pass: None,
         })
+    }
+
+    /// Completed hoist re-attachment passes (runs only when the hoisted set changed).
+    #[inline]
+    pub fn hoist_reconcile_count(&self) -> u64 {
+        self.hoist_reconciles
     }
 
     /// Number of allocated native `YGNodeRef`s (exposed for `[INV:inline-zero-boxes]` tests).

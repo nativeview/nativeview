@@ -95,6 +95,10 @@ mod unavailable_impl {
         ) -> Result<Self, YogaUnavailableError> {
             Err(YogaUnavailableError::new())
         }
+
+        pub fn hoist_reconcile_count(&self) -> u64 {
+            match self._uninhabited {}
+        }
     }
 
     impl StoreLayoutEngine for YogaLayoutEngine {

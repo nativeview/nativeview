@@ -25,5 +25,9 @@ criterion = { workspace = true }
 name = "layout_yoga_bench"
 harness = false
 
+[[bench]]
+name = "overlay_toggle_bench"
+harness = false
+
 [lints]
 workspace = true

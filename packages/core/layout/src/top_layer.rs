@@ -35,8 +35,6 @@ pub struct TopLayerIndex {
     /// Every node whose state is not [`TopLayerState::None`] (resets `states` in O(marked)).
     marked: Vec<(NodeId, TopLayerState)>,
     hoisted: Vec<NodeId>,
-    /// `hoisted` before the last recompute; compared to decide whether `generation` moves.
-    prev_hoisted: Vec<NodeId>,
     /// Nodes whose state changed in the last recompute.
     transitions: Vec<NodeId>,
     /// Position in `hoisted` of the last (topmost) open modal.
@@ -67,7 +65,6 @@ impl TopLayerIndex {
             states: Vec::new(),
             marked: Vec::new(),
             hoisted: Vec::new(),
-            prev_hoisted: Vec::new(),
             transitions: Vec::new(),
             topmost_modal: None,
             generation: 0,
@@ -318,7 +315,8 @@ impl TopLayerIndex {
         self.candidates
             .sort_unstable_by(|a, b| path_of(a).cmp(path_of(b)));
 
-        core::mem::swap(&mut self.hoisted, &mut self.prev_hoisted);
+        let hoisted_changed = self.hoisted.len() != self.candidates.len()
+            || self.hoisted.iter().zip(&self.candidates).any(|(&h, c)| h != c.id);
         self.hoisted.clear();
         self.topmost_modal = None;
         for (i, c) in self.candidates.iter().enumerate() {
@@ -328,7 +326,6 @@ impl TopLayerIndex {
                 self.topmost_modal = Some(i);
             }
         }
-        let hoisted_changed = self.hoisted != self.prev_hoisted;
         if hoisted_changed {
             self.generation = self.generation.wrapping_add(1);
         }

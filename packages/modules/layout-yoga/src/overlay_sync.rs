@@ -20,6 +20,7 @@ impl YogaLayoutEngine {
             return;
         }
         self.overlays_dirty = false;
+        self.hoist_reconciles = self.hoist_reconciles.wrapping_add(1);
         let mut next_hoisted = core::mem::take(&mut self.overlay_hoist_scratch);
         next_hoisted.clear();
         next_hoisted.extend_from_slice(self.top_layer.hoisted());

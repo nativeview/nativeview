@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Top-Layer Portals Round-1 Review: One `TopLayerIndex`, One Commit Pipeline
+
+- **One "hoisted" definition (`nve_layout::TopLayerIndex`)**: owned by every layout engine (`StoreLayoutEngine::top_layer()`, `LaidOutScene::top_layer()`): a dense `#[repr(u8)] TopLayerState { None, Hoisted, Hidden }` column plus the hoisted roots in document (= paint) order, `generation()`, `transitions()`, `topmost_modal()`. A recompute walks only the overlay owners' ancestor chains and sorts by child-index paths (no document DFS); it runs only when the `Overlay` table changed or a `display` / `input_kind` / structural change hits an overlay owner's ancestor chain. Taffy, Yoga, `OverlayState`, runtime `SceneDelta` (fixes absolute local rects published for `display: contents` open overlays), stacking and accessibility read it; `tables::is_overlay_effectively_open`, `nve_layout::{is_overlay_closed, is_subtree_closed_overlay}`, Yoga's O(N) hoist DFS and Taffy's hoisted-list signature hash are deleted.
+- **One modal-inertness rule**: `LaidOutScene::is_inert_under_modal` (background and overlays painted below the topmost modal are inert) drives scroll latching, Skia-shell a11y targets and nve-accessibility's root emission.
+- **Incremental relayout with overlays present**: Taffy no longer runs the full inheritance walk for every `display` / `input_kind` / `OPEN` change once any `Overlay` row exists; a hoisted-set change rebuilds only the transitioned roots' box parents and the root. `measure_root` reuses committed inheritance with hoisted overlays present. Yoga's `sync_children_of` no longer allocates a `Vec` per call and re-attaches hoisted overlays only when the hoisted set changes.
+- **One commit pipeline**: `LaidOutScene::commit_frame` / `commit_frame_with(CommitHooks)` is the only commit entry point (runtime ticks and engine swaps, `HeadlessBackend::commit_with`, Skia via `FrameCommitHooks`); clean ticks no longer force an overlay reconcile, and wheel scrolling re-resolves anchored overlays once on the next commit instead of on every wheel event.
+- **`nve_store::MAX_TREE_DEPTH`** (512) replaces every hard-coded 256 depth bound (`MAX_SEMANTIC_TREE_DEPTH`, a11y `MAX_OVERLAY_ANCESTOR_DEPTH`, skia-shell / Web walks).
+- **Verification**: new `top_layer` unit tests; `overlay_zero_alloc.rs` (Taffy: open/close, structural and leaf-`display` lanes with a closed overlay: `sync_changes` 0 allocations, layout-pass allocations identical across rounds, no inheritance walk / index recompute for open/close and leaf toggles, positive controls) and `yoga_zero_alloc.rs` (same lanes, whole frame 0 allocations, `hoist_reconcile_count` guard). Criterion `overlay_toggle_bench` (1,001-node tree, leaf `display` toggle, loaded M-series): Taffy with 1 closed overlay 132.1 µs → 92.2 µs (= 91.7 µs without overlay); Yoga 372.4 µs → 370.6 µs (Yoga's own layout dominates). `top_layer_index_recompute_1k_4_open` ≈ 350 ns, 0 allocations. Real Yoga suite: only the 3 known `origin/main` failures.
+
 ## Tier-2 Slice 3 — CSS `@container` Size Queries (Web `@container` + Native Single-Pass Taffy Containment)
 
 - **Tables (`nve-tables`)**: `Layout::container_type` (`normal | inline-size | size`) packed into existing word 24 (`Layout` stays 26 words); `ContainerQuery` (12 B `#[repr(C)]`, half-open `< max + 1` like `MediaQuery`, height queries only match `size` containers), `ContainerEnv`, and the `ContainerRules` `FlatResource` on sparse `Responsive::container_rules` (3 → 4 words). Only `core_tables_schema_hash()` changes.
@@ -15,6 +24,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **Verification**: `nve-layout` `container_query_tests` (22: breakpoints at 479.5/480, padding/border/percent-padding content box, zero intrinsic inline size, `size` vs `inline-size` height queries, nearest container, no self-query, `display: none/contents`, fixed-width-wrapper cache, out-of-flow DOM ancestor, grid template switch, typography incl. inheritance through a fixed inner container, committed runs across edits, `@media`-established container, counters after unmount, dry-run `measure_root`, self-sizing torture) + `container_query_zero_alloc` + Criterion `container_query_bench`; Web `container_css_tests` (4k-case CSS ↔ native parity fuzz, layered SSR output, patch emission); Headless `container_query_paint_tests`; live Chrome CDP `container_query_e2e.mjs` (container-only resize reflows `ScaledRow` and the card with zero DOM mutations).
 
 ---
+
 
 ## Tier-2 Slice 1 — Round-1 Review Fixes (4 P1 / 9 P2)
 

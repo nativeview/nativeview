@@ -1,6 +1,7 @@
 //! Criterion benchmarks for ABI v9 top-layer portal hoisting and hit-testing:
 //! - `taffy_root_hoisted_overlay_1k_tree`: compares 0-overlay vs 4-open-overlay full relayout on a
 //!   1,000-node tree (verifying < 2% overhead when zero overlays are present).
+//! - `top_layer_index_recompute_1k_4_open`: one full `TopLayerIndex` recompute (0 allocs).
 //! - `overlay_hit_test_top_layer`: measures top-layer hit-test latency and heap allocations
 //!   (must be 0 allocs/call).
 
@@ -18,7 +19,7 @@ mod native {
     use criterion::{Criterion, criterion_group};
     use nve_abi::InteractionEvent;
     use nve_engine::Viewport;
-    use nve_layout::{LaidOutScene, TaffyStoreLayout};
+    use nve_layout::{LaidOutScene, TaffyStoreLayout, TopLayerIndex};
     use nve_store::{ChangeSet, Length, NodeId, NodeStore};
     use nve_tables::tables::{
         Interaction, Layout, Overflow, Overlay, OverlayFlags, OverlayLayer, Visual,
@@ -110,6 +111,25 @@ mod native {
             });
         });
         group.finish();
+
+        // `TopLayerIndex` full recompute (owner ancestor walks + document-order sort, no DFS)
+        // over the 1,000-node tree with 4 open overlays: 0 allocations once warm.
+        let mut index = TopLayerIndex::new();
+        let _ = index.refresh(&store4, NodeId::ROOT);
+        assert_eq!(index.hoisted().len(), 4);
+        let (_, recompute_allocs) = count_allocs(|| {
+            for _ in 0..100 {
+                index.invalidate();
+                black_box(index.refresh(&store4, NodeId::ROOT));
+            }
+        });
+        assert_eq!(recompute_allocs, 0, "warm TopLayerIndex recompute must not allocate");
+        c.bench_function("top_layer_index_recompute_1k_4_open", |b| {
+            b.iter(|| {
+                index.invalidate();
+                black_box(index.refresh(&store4, NodeId::ROOT))
+            });
+        });
 
         // Hit-test benchmark over 1,000-node tree with 4 open top-layer overlays.
         let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
