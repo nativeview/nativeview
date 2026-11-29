@@ -10,8 +10,8 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
   - **Android emulator / Compose instrumentation CI**: add real emulator / Compose instrumentation runs in CI (JNI/Robolectric/Compose JVM suites already run in `check-all.sh`).
   - Dart / TS wasm32 `SceneReader`s read the row-index layout in tests only: wire them to a wasm32 `libnve_runtime` publisher once one exists (the browser shell lays out in the DOM and publishes no scene).
 
-- [ ] **Direct-First Hybrid FFI, Generic `ByteTransport`, Lock-Free `ServiceSlots` & Host-Service Decoupling (Phases 4D & 5 Slice 2; Phases 1–3, 4A `a0e615d5`, 4B Apple/Android, 4C desktop GTK4/Qt 6/Win32 & 5 Slice 1 landed)**
-  - **Phase 4D — Wire `flutter-plugin` & verify live Windows MSVC**: bind Dart FFI / Flutter OS host implementations in `flutter-plugin` onto the `nve codegen abi` Direct-FFI ops tables (`NveRuntimeApi` v8 `register_host_ops` / `direct_async_done` / `direct_event_emit`), plus run live MSVC `/W4 /WX` verification of `packages/modules/*/cxx/windows` + `hosts/windows-shell` on `samuel-pc`.
+- [ ] **Direct-First Hybrid FFI, Generic `ByteTransport`, Lock-Free `ServiceSlots` & Host-Service Decoupling (Windows MSVC Verification & Phase 5 Slice 2; Phases 1–3, 4A `a0e615d5`, 4B Apple/Android, 4C desktop GTK4/Qt 6/Win32, 4D Flutter/Dart & 5 Slice 1 landed)**
+  - **Live Windows MSVC verification**: run live MSVC `/W4 /WX` verification of `packages/modules/*/cxx/windows` + `hosts/windows-shell` on `samuel-pc`.
   - **Phase 5 Slice 2 — Foreign-language `#[batchable]` command-buffer emitters**: emit typed batch builders, reply tables, and `submitBatch`/`executeBatch` bridges for Swift 6, Kotlin/JVM JNI, TypeScript/WASM32, and Dart FFI on top of landed Slice 1 (`DirectBatchSpec`, `NVE_DIRECT_BATCH_*`, Rust + C11/C++20 batch codegen, `haptics` & `nve-storage` dogfooding).
 
 - [ ] **Track 3B — Native Host Linkage, Hardware Vulkan/D3D12 Verification & OS Parity (Post-Track 1B-2)**

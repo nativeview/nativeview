@@ -622,6 +622,7 @@ void expect(bool cond, String msg) {
 
 final class _DartEdgeHost extends HybridEdgeHostHost {
   final Completer<int> cancelReceived = Completer<int>();
+  int lastRequestId = 0;
 
   @override
   bool? echoOptBool(bool? v) => v;
@@ -632,7 +633,8 @@ final class _DartEdgeHost extends HybridEdgeHostHost {
   }
 
   @override
-  Future<String> runAsyncStr(String tag) {
+  Future<String> runAsyncStr(String tag, {int requestId = 0}) {
+    lastRequestId = requestId;
     return Future<String>.delayed(
       const Duration(milliseconds: 5),
       () => throw const DirectException(-1, 'async \uD800 surrogate'),
@@ -690,6 +692,7 @@ Future<void> main(List<String> args) async {
 
     final asyncStartRc = startAsync(reg.opsPointer, 777);
     expect(asyncStartRc == 0, 'startAsync failed: $asyncStartRc');
+    expect(hostImpl.lastRequestId == 42, 'expected requestId 42, got ${hostImpl.lastRequestId}');
 
     // Wait for background-thread cancel delivered via NativeCallable.listener!
     final gotCancel = await hostImpl.cancelReceived.future.timeout(const Duration(seconds: 5));
@@ -705,6 +708,7 @@ Future<void> main(List<String> args) async {
     expect(st == -1, 'expected async error status -1 despite lone surrogate, got $st');
   } finally {
     reg.close();
+    expect(reg.isClosed, 'expected reg.isClosed after close');
   }
 
   print('DIRECT_DART_EDGE_OK');

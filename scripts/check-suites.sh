@@ -633,6 +633,12 @@ suite_flutter_plugin() {
   local status=0
   # `&&`, not `set -e`: errexit is ignored inside a subshell that is the left side of `||`.
   (cd "$REPO_ROOT/hosts/flutter-plugin" && flutter pub get && flutter analyze --fatal-infos && flutter test) || status=1
+  if [ "$status" -eq 0 ] && command -v dart >/dev/null 2>&1; then
+    local cap
+    for cap in clipboard filesystem haptics linking secure-store system-env; do
+      (cd "$REPO_ROOT/packages/modules/$cap/dart" && (dart pub get --offline || dart pub get) && dart analyze --fatal-infos && dart test) || status=1
+    done
+  fi
   rm -rf "$generated"
   if [ "$FLUTTER_BUILD_EXISTED" -eq 0 ] && [ -d "$FLUTTER_BUILD_DIR" ]; then
     rm -rf "$FLUTTER_BUILD_DIR"

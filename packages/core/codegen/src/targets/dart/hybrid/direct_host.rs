@@ -18,6 +18,33 @@ use super::direct_codec::{
 };
 use super::type_helpers::{dart_direct_method_sig, dart_key64_const, dart_type};
 
+fn dart_direct_host_method_sig(method: &HybridMethodSpec) -> String {
+    if !method.is_async {
+        return dart_direct_method_sig(method);
+    }
+    let mname = dart_ident(&to_camel_case(&method.name));
+    let ok_ty = match &method.return_type {
+        HybridType::Result { ok, .. } => dart_type(ok),
+        other => dart_type(other),
+    };
+    let req_param = async_request_id_param(method);
+    let mut params: Vec<String> = method
+        .params
+        .iter()
+        .map(|p| format!("{} {}", dart_type(&p.ty), dart_ident(&p.name)))
+        .collect();
+    params.push(format!("{{int {req_param} = 0}}"));
+    format!("Future<{ok_ty}> {mname}({})", params.join(", "))
+}
+
+fn async_request_id_param(method: &HybridMethodSpec) -> &'static str {
+    if method.params.iter().any(|p| dart_ident(&p.name) == "requestId") {
+        "directRequestId"
+    } else {
+        "requestId"
+    }
+}
+
 pub(super) fn emit_dart_direct_host_module(
     out: &mut CodeWriter,
     m: &HybridModuleSpec,
@@ -118,11 +145,11 @@ pub(super) fn emit_dart_direct_host_module(
             writeln!(
                 out,
                 "  {} => throw DirectException(ModStatus.unsupported.code, '{} is optional');",
-                dart_direct_method_sig(method),
+                dart_direct_host_method_sig(method),
                 method.name
             );
         } else {
-            writeln!(out, "  {};", dart_direct_method_sig(method));
+            writeln!(out, "  {};", dart_direct_host_method_sig(method));
         }
     }
     if has_async {
@@ -135,10 +162,30 @@ pub(super) fn emit_dart_direct_host_module(
         out,
         "/// Isolate-bound registration of a Dart [Hybrid{pascal}Host] into `NveMod{pascal}HostOps`."
     );
+    writeln!(out, "///");
+    writeln!(
+        out,
+        "/// Sync and async-start thunks use `NativeCallable.isolateLocal` and MUST only be invoked"
+    );
+    writeln!(
+        out,
+        "/// on the owning isolate thread (the isolate driving `libnve_runtime`)."
+    );
+    if has_async {
+        writeln!(
+            out,
+            "/// `cancel` uses `NativeCallable.listener` and is safe from any OS thread."
+        );
+    }
+    writeln!(
+        out,
+        "/// Call [close] on the owning isolate: it unregisters before closing callables and suppresses late completions."
+    );
     writeln!(out, "final class {pascal}HostRegistration {{");
     writeln!(out, "  static const int serviceId = 0x{:08X};", m.interface_id());
     writeln!(out, "  static const Key64 schemaHash = {};", dart_key64_const(m.schema_hash(spec)));
     writeln!(out);
+    writeln!(out, "  final Isolate _ownerIsolate = Isolate.current;");
     writeln!(out, "  final Hybrid{pascal}Host _impl;");
     writeln!(out, "  final ffi.Pointer<NveMod{pascal}HostOps> _ops;");
     for (idx, method) in m.methods.iter().enumerate() {
@@ -147,8 +194,10 @@ pub(super) fn emit_dart_direct_host_module(
     }
     if has_async {
         writeln!(out, "  late final ffi.NativeCallable<NveDirectCancelNative> _cbCancel;");
+        writeln!(out, "  final Map<int, void Function(bool)> _inFlight = <int, void Function(bool)>{{}};");
     }
     writeln!(out, "  NveDirectUnregisterOpsDart? _unregFn;");
+    writeln!(out, "  bool _registered = false;");
     writeln!(out, "  bool _closed = false;");
     writeln!(out);
 
@@ -180,25 +229,50 @@ pub(super) fn emit_dart_direct_host_module(
     writeln!(out);
 
     writeln!(out, "  ffi.Pointer<NveMod{pascal}HostOps> get opsPointer => _ops;");
+    writeln!(out, "  bool get isClosed => _closed;");
+    writeln!(out, "  bool get isRegistered => !_closed && _registered;");
     writeln!(out);
     writeln!(
         out,
         "  int registerWith(NveDirectRegisterOpsDart regFn, {{NveDirectUnregisterOpsDart? unregFn}}) {{"
     );
+    writeln!(out, "    if (Isolate.current != _ownerIsolate) {{");
+    writeln!(
+        out,
+        "      throw StateError('{pascal}HostRegistration.registerWith called from non-owning isolate');"
+    );
+    writeln!(out, "    }}");
     writeln!(out, "    if (_closed) return ModStatus.nullHandle.code;");
     writeln!(
         out,
         "    final rc = regFn(serviceId, schemaHash.toSignedInt(), _ops.cast<ffi.Void>(), ffi.sizeOf<NveMod{pascal}HostOps>());"
     );
-    writeln!(out, "    if (rc == ModStatus.ok.code) _unregFn = unregFn;");
+    writeln!(out, "    if (rc >= 0) {{");
+    writeln!(out, "      _unregFn = unregFn;");
+    writeln!(out, "      _registered = true;");
+    writeln!(out, "    }}");
     writeln!(out, "    return rc;");
     writeln!(out, "  }}");
     writeln!(out);
     writeln!(out, "  void close() {{");
     writeln!(out, "    if (_closed) return;");
+    writeln!(out, "    if (Isolate.current != _ownerIsolate) {{");
+    writeln!(
+        out,
+        "      throw StateError('{pascal}HostRegistration.close called from non-owning isolate');"
+    );
+    writeln!(out, "    }}");
     writeln!(out, "    _closed = true;");
+    writeln!(out, "    _registered = false;");
     writeln!(out, "    final unreg = _unregFn;");
     writeln!(out, "    _unregFn = null;");
+    if has_async {
+        writeln!(out, "    final _pending = _inFlight.values.toList(growable: false);");
+        writeln!(out, "    _inFlight.clear();");
+        writeln!(out, "    for (final _abort in _pending) {{");
+        writeln!(out, "      _abort(unreg != null);");
+        writeln!(out, "    }}");
+    }
     writeln!(out, "    if (unreg != null) {{");
     writeln!(out, "      unreg(serviceId, schemaHash.toSignedInt(), _ops.cast<ffi.Void>());");
     writeln!(out, "    }}");
@@ -220,6 +294,8 @@ pub(super) fn emit_dart_direct_host_module(
             out,
             "  void _thunkCancel(ffi.Pointer<ffi.Void> _, NveSurfaceToken _s, int requestId) {{"
         );
+        writeln!(out, "    if (_closed) return;");
+        writeln!(out, "    _inFlight.remove(requestId);");
         writeln!(out, "    try {{ _impl.cancel(requestId); }} on Object catch (_) {{}}");
         writeln!(out, "  }}");
     }
@@ -282,6 +358,7 @@ fn emit_dart_host_thunk(
     }
 
     writeln!(out, "  int _thunk{idx}({}) {{", params.join(", "));
+    writeln!(out, "    if (_closed) return ModStatus.nullHandle.code;");
     writeln!(out, "    try {{");
     if method.is_async {
         writeln!(out, "      if (_onDone == ffi.nullptr) return ModStatus.invalidArg.code;");
@@ -357,7 +434,7 @@ fn emit_dart_host_thunk(
     }
 
     if method.is_async {
-        emit_dart_host_async_body(out, &mname, &call_args, &ret, spec);
+        emit_dart_host_async_body(out, method, &mname, &call_args, &ret, spec);
     } else {
         emit_dart_host_sync_body(out, &mname, &call_args, &ret, spec);
     }
@@ -477,94 +554,81 @@ fn emit_dart_host_sync_body(
 
 fn emit_dart_host_async_body(
     out: &mut CodeWriter,
+    method: &HybridMethodSpec,
     mname: &str,
     call_args: &[String],
     ret: &DirectReturnSpec,
     spec: &HybridFileSpec,
 ) {
-    let call = format!("_impl.{mname}({})", call_args.join(", "));
+    let req_param = async_request_id_param(method);
+    let mut all_args = call_args.to_vec();
+    all_args.push(format!("{req_param}: _reqId"));
+    let call = format!("_impl.{mname}({})", all_args.join(", "));
     writeln!(out, "      final _doneFn = _onDone.asFunction<NveAsyncBytesDoneDart>();");
-    writeln!(out, "      {call}.then((_res) {{");
-    writeln!(out, "        try {{");
+    writeln!(out, "      var _settled = false;");
+    writeln!(out, "      _inFlight[_reqId] = (bool _notifyNative) {{");
+    writeln!(out, "        if (_settled) return;");
+    writeln!(out, "        _settled = true;");
+    writeln!(out, "        try {{ _impl.cancel(_reqId); }} on Object catch (_) {{}}");
+    writeln!(out, "        if (_notifyNative) {{");
+    writeln!(out, "          try {{ _doneFn(_doneCtx, _reqId, ModStatus.cancelled.code, ffi.nullptr, 0); }} on Object catch (_) {{}}");
+    writeln!(out, "        }}");
+    writeln!(out, "      }};");
+    writeln!(out, "      try {{");
+    writeln!(out, "        {call}.then((_res) {{");
+    writeln!(out, "          _inFlight.remove(_reqId);");
+    writeln!(out, "          if (_closed || _settled) return;");
+    writeln!(out, "          _settled = true;");
+    writeln!(out, "          try {{");
     match &ret.ok {
         DirectOkKind::Void => {
-            writeln!(out, "          _doneFn(_doneCtx, _reqId, ModStatus.ok.code, ffi.nullptr, 0);");
+            writeln!(out, "            _doneFn(_doneCtx, _reqId, ModStatus.ok.code, ffi.nullptr, 0);");
         }
-        DirectOkKind::Str => {
-            writeln!(out, "          HybridArena.using<void>((_a) {{");
-            writeln!(out, "            final _s = _a.strSlice(_res);");
-            writeln!(out, "            _doneFn(_doneCtx, _reqId, ModStatus.ok.code, _s.ptr, _s.len);");
-            writeln!(out, "          }});");
+        DirectOkKind::Str | DirectOkKind::Bytes => {
+            let slice_call = if matches!(ret.ok, DirectOkKind::Str) { "strSlice" } else { "bufferSlice" };
+            writeln!(out, "            HybridArena.using<void>((_a) {{ final _s = _a.{slice_call}(_res); _doneFn(_doneCtx, _reqId, ModStatus.ok.code, _s.ptr, _s.len); }});");
         }
-        DirectOkKind::Bytes => {
-            writeln!(out, "          HybridArena.using<void>((_a) {{");
-            writeln!(out, "            final _b = _a.bufferSlice(_res);");
-            writeln!(out, "            _doneFn(_doneCtx, _reqId, ModStatus.ok.code, _b.ptr, _b.len);");
-            writeln!(out, "          }});");
-        }
-        DirectOkKind::OptStr => {
-            writeln!(out, "          if (_res == null) {{");
-            writeln!(out, "            _doneFn(_doneCtx, _reqId, ModStatus.okNone.code, ffi.nullptr, 0);");
-            writeln!(out, "          }} else {{");
-            writeln!(out, "            HybridArena.using<void>((_a) {{");
-            writeln!(out, "              final _s = _a.strSlice(_res);");
-            writeln!(out, "              _doneFn(_doneCtx, _reqId, ModStatus.ok.code, _s.ptr, _s.len);");
-            writeln!(out, "            }});");
-            writeln!(out, "          }}");
-        }
-        DirectOkKind::OptBytes => {
-            writeln!(out, "          if (_res == null) {{");
-            writeln!(out, "            _doneFn(_doneCtx, _reqId, ModStatus.okNone.code, ffi.nullptr, 0);");
-            writeln!(out, "          }} else {{");
-            writeln!(out, "            HybridArena.using<void>((_a) {{");
-            writeln!(out, "              final _b = _a.bufferSlice(_res);");
-            writeln!(out, "              _doneFn(_doneCtx, _reqId, ModStatus.ok.code, _b.ptr, _b.len);");
-            writeln!(out, "            }});");
-            writeln!(out, "          }}");
+        DirectOkKind::OptStr | DirectOkKind::OptBytes => {
+            let slice_call = if matches!(ret.ok, DirectOkKind::OptStr) { "strSlice" } else { "bufferSlice" };
+            writeln!(out, "            if (_res == null) {{ _doneFn(_doneCtx, _reqId, ModStatus.okNone.code, ffi.nullptr, 0); }} else {{ HybridArena.using<void>((_a) {{ final _s = _a.{slice_call}(_res); _doneFn(_doneCtx, _reqId, ModStatus.ok.code, _s.ptr, _s.len); }}); }}");
         }
         DirectOkKind::Scalar(ty) | DirectOkKind::WireEncoded(ty) => {
-            writeln!(out, "          final _w = WireWriter();");
-            emit_dart_wire_write(out, "          ", "_w", "_res", ty, spec);
-            writeln!(out, "          HybridArena.using<void>((_a) {{");
-            writeln!(out, "            final _b = _a.bufferSlice(_w.toBytes());");
-            writeln!(out, "            _doneFn(_doneCtx, _reqId, ModStatus.ok.code, _b.ptr, _b.len);");
-            writeln!(out, "          }});");
-        }
-        DirectOkKind::OptPod { inner: ty, .. } | DirectOkKind::OptWireEncoded(ty) => {
-            writeln!(out, "          if (_res == null) {{");
-            writeln!(out, "            _doneFn(_doneCtx, _reqId, ModStatus.okNone.code, ffi.nullptr, 0);");
-            writeln!(out, "          }} else {{");
             writeln!(out, "            final _w = WireWriter();");
             emit_dart_wire_write(out, "            ", "_w", "_res", ty, spec);
-            writeln!(out, "            HybridArena.using<void>((_a) {{");
-            writeln!(out, "              final _b = _a.bufferSlice(_w.toBytes());");
-            writeln!(out, "              _doneFn(_doneCtx, _reqId, ModStatus.ok.code, _b.ptr, _b.len);");
-            writeln!(out, "            }});");
-            writeln!(out, "          }}");
+            writeln!(out, "            HybridArena.using<void>((_a) {{ final _b = _a.bufferSlice(_w.toBytes()); _doneFn(_doneCtx, _reqId, ModStatus.ok.code, _b.ptr, _b.len); }});");
+        }
+        DirectOkKind::OptPod { inner: ty, .. } | DirectOkKind::OptWireEncoded(ty) => {
+            writeln!(out, "            if (_res == null) {{");
+            writeln!(out, "              _doneFn(_doneCtx, _reqId, ModStatus.okNone.code, ffi.nullptr, 0);");
+            writeln!(out, "            }} else {{");
+            writeln!(out, "              final _w = WireWriter();");
+            emit_dart_wire_write(out, "              ", "_w", "_res", ty, spec);
+            writeln!(out, "              HybridArena.using<void>((_a) {{ final _b = _a.bufferSlice(_w.toBytes()); _doneFn(_doneCtx, _reqId, ModStatus.ok.code, _b.ptr, _b.len); }});");
+            writeln!(out, "            }}");
         }
     }
-    writeln!(out, "        }} on Object catch (_) {{");
-    writeln!(out, "          _doneFn(_doneCtx, _reqId, ModStatus.codec.code, ffi.nullptr, 0);");
-    writeln!(out, "        }}");
-    writeln!(out, "      }}, onError: (Object _err) {{");
-    writeln!(out, "        if (_err is DirectException) {{");
-    writeln!(out, "          final _code = _err.statusCode < 0 ? _err.statusCode : ModStatus.codec.code;");
+    writeln!(out, "          }} on Object catch (_) {{ _doneFn(_doneCtx, _reqId, ModStatus.codec.code, ffi.nullptr, 0); }}");
+    writeln!(out, "        }}, onError: (Object _err) {{");
+    writeln!(out, "          _inFlight.remove(_reqId);");
+    writeln!(out, "          if (_closed || _settled) return;");
+    writeln!(out, "          _settled = true;");
+    writeln!(out, "          if (_err is DirectException) {{");
+    writeln!(out, "            final _code = _err.statusCode < 0 ? _err.statusCode : ModStatus.codec.code;");
     if ret.err == DirectErrKind::String {
-        writeln!(out, "          try {{");
-        writeln!(out, "            HybridArena.using<void>((_a) {{");
-        writeln!(out, "              final _s = _a.strSlice(_err.message);");
-        writeln!(out, "              _doneFn(_doneCtx, _reqId, _code, _s.ptr, _s.len);");
-        writeln!(out, "            }});");
-        writeln!(out, "          }} on Object catch (_) {{");
-        writeln!(out, "            _doneFn(_doneCtx, _reqId, _code, ffi.nullptr, 0);");
-        writeln!(out, "          }}");
+        writeln!(out, "            try {{ HybridArena.using<void>((_a) {{ final _s = _a.strSlice(_err.message); _doneFn(_doneCtx, _reqId, _code, _s.ptr, _s.len); }}); }} on Object catch (_) {{ _doneFn(_doneCtx, _reqId, _code, ffi.nullptr, 0); }}");
     } else {
-        writeln!(out, "          _doneFn(_doneCtx, _reqId, _code, ffi.nullptr, 0);");
+        writeln!(out, "            _doneFn(_doneCtx, _reqId, _code, ffi.nullptr, 0);");
     }
-    writeln!(out, "        }} else {{");
-    writeln!(out, "          _doneFn(_doneCtx, _reqId, ModStatus.internalError.code, ffi.nullptr, 0);");
-    writeln!(out, "        }}");
-    writeln!(out, "      }});");
+    writeln!(out, "          }} else if (_err is ArgumentError || _err is WireCodecException) {{");
+    writeln!(out, "            _doneFn(_doneCtx, _reqId, ModStatus.invalidArg.code, ffi.nullptr, 0);");
+    writeln!(out, "          }} else {{");
+    writeln!(out, "            _doneFn(_doneCtx, _reqId, ModStatus.internalError.code, ffi.nullptr, 0);");
+    writeln!(out, "          }}");
+    writeln!(out, "        }});");
+    writeln!(out, "      }} on Object {{");
+    writeln!(out, "        _inFlight.remove(_reqId);");
+    writeln!(out, "        rethrow;");
+    writeln!(out, "      }}");
     writeln!(out, "      return ModStatus.ok.code;");
 }
 

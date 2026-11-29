@@ -382,7 +382,7 @@ final class RuntimeSession {
     final slice = _borrow(payload ?? _emptyBytes);
     _surfaceToken.ref
       ..surfaceId = targetSurfaceId
-      ..reloadGen = targetReloadGen;
+      ..reloadGen = targetSurfaceId == 0 ? 0 : targetReloadGen;
     return api.directEventEmit(
       ffi.nullptr,
       _surfaceToken.ref,
@@ -394,10 +394,31 @@ final class RuntimeSession {
     );
   }
 
+  /// Non-reloaded `DirectEventHub` push-event sink for generated `emit*` helpers.
+  NveDirectEventSink get directEventSink {
+    _live;
+    return api.directEventSink;
+  }
+
+  /// Completes an in-flight Direct-FFI async request in `DirectAsyncSlab` (stale/duplicate IDs are no-ops).
+  void directAsyncDone(int requestId, int status, [Uint8List? payload]) {
+    _live;
+    final slice = _borrow(payload ?? _emptyBytes);
+    api.directAsyncDone(ffi.nullptr, requestId, status, slice.ptr, slice.len);
+  }
+
   /// Active attached app's `(surfaceId, reloadGen)` token (`(0, 0)` when detached).
   (int surfaceId, int reloadGen) directSurfaceToken() {
     api.check(api.directSurfaceToken(_live, _surfaceToken), 'direct_surface_token');
     return (_surfaceToken.ref.surfaceId, _surfaceToken.ref.reloadGen);
+  }
+
+  /// Active attached app's canonical `NveSurfaceToken` struct (`(0, 0)` when detached).
+  NveSurfaceToken directSurfaceTokenStruct() {
+    final (sid, gen) = directSurfaceToken();
+    return ffi.Struct.create<NveSurfaceToken>()
+      ..surfaceId = sid
+      ..reloadGen = sid == 0 ? 0 : gen;
   }
 
   bool _found(int status, String what) {

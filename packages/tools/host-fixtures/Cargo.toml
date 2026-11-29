@@ -17,9 +17,15 @@ path = "src/main.rs"
 [dependencies]
 nve-abi = { workspace = true }
 nve-canvas = { workspace = true }
-nve-tables = { workspace = true }
+nve-clipboard = { workspace = true }
 nve-engine = { workspace = true }
+nve-filesystem = { workspace = true }
+nve-haptics = { workspace = true }
+nve-linking = { workspace = true }
+nve-secure-store = { workspace = true }
 nve-store = { workspace = true }
+nve-system-env = { workspace = true }
+nve-tables = { workspace = true }
 
 [lints]
 workspace = true

@@ -7,14 +7,26 @@ version: 0.1.0
 publish_to: none
 
 environment:
-  sdk: ">=3.3.0 <4.0.0"
+  sdk: ">=3.4.0 <4.0.0"
   flutter: ">=3.19.0"
 
 dependencies:
   flutter:
     sdk: flutter
+  nve_clipboard_dart:
+    path: ../../packages/modules/clipboard/dart
+  nve_filesystem_dart:
+    path: ../../packages/modules/filesystem/dart
+  nve_haptics_dart:
+    path: ../../packages/modules/haptics/dart
   nve_host:
     path: ../../packages/core/host-dart
+  nve_linking_dart:
+    path: ../../packages/modules/linking/dart
+  nve_secure_store_dart:
+    path: ../../packages/modules/secure-store/dart
+  nve_system_env_dart:
+    path: ../../packages/modules/system-env/dart
 
 dev_dependencies:
   flutter_test:

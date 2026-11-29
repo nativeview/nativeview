@@ -13,6 +13,12 @@ pub(super) fn spec_needs_dart_ffi(spec: &HybridFileSpec) -> bool {
         || spec_any_type(spec, type_needs_dart_ffi)
 }
 
+pub(super) fn spec_needs_dart_isolate(spec: &HybridFileSpec) -> bool {
+    spec.modules
+        .iter()
+        .any(|m| m.binding == HybridBinding::Direct && m.implementation == crate::schema::hybrid::HybridImpl::Host)
+}
+
 pub(super) fn spec_needs_nve_host_ffi(spec: &HybridFileSpec) -> bool {
     !spec.modules.is_empty() || !spec.views.is_empty()
 }

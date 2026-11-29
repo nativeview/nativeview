@@ -86,6 +86,7 @@ pub fn generate_hybrid_dart(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>,
     }
 
     let import_ffi = spec_needs_dart_ffi(spec);
+    let import_isolate = spec_needs_dart_isolate(spec);
     let import_typed_data = spec_needs_typed_data(spec);
     let import_host_ffi = spec_needs_nve_host_ffi(spec);
 
@@ -106,10 +107,13 @@ pub fn generate_hybrid_dart(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>,
     if import_ffi {
         writeln!(out, "import 'dart:ffi' as ffi;");
     }
+    if import_isolate {
+        writeln!(out, "import 'dart:isolate' show Isolate;");
+    }
     if import_typed_data {
         writeln!(out, "import 'dart:typed_data';");
     }
-    if import_ffi || import_typed_data {
+    if import_ffi || import_isolate || import_typed_data {
         writeln!(out);
     }
     writeln!(out, "import 'package:nve_host/nve_host.dart';");

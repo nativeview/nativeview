@@ -3421,8 +3421,14 @@ version = "0.1.0"
 dependencies = [
  "nve-abi",
  "nve-canvas",
+ "nve-clipboard",
  "nve-engine",
+ "nve-filesystem",
+ "nve-haptics",
+ "nve-linking",
+ "nve-secure-store",
  "nve-store",
+ "nve-system-env",
  "nve-tables",
 ]
 

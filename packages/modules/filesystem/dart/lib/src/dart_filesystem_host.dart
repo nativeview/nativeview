@@ -1,0 +1,461 @@
+/// Dart Direct-First Hybrid FFI Filesystem host leaf (`HybridFilesystemHost`) backed by real
+/// `dart:io` standard path & file/directory APIs plus a pluggable async [FilePickerDelegate].
+library;
+
+import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:nve_host/nve_host.dart';
+
+import 'filesystem_hybrid.generated.dart';
+
+/// Optional platform override resolving well-known directories (e.g. mobile sandbox paths).
+typedef StandardPathResolver = String? Function(StandardPathKind kind);
+
+/// Pluggable non-blocking file & directory picker delegate for [DartFilesystemHost].
+///
+/// Return `null` when the user cancels the dialog; [DartFilesystemHost] translates that cleanly
+/// into `ModStatus.cancelled` (`-6`).
+abstract interface class FilePickerDelegate {
+  /// Opens a file or directory picker dialog. Returns `null` when cancelled by the user.
+  Future<List<String>?> pickFiles(FilePickerOptions options, {int requestId = 0});
+
+  /// Opens a save-file dialog. Returns `null` when cancelled by the user.
+  Future<String?> saveFile(SaveFileOptions options, {int requestId = 0});
+
+  /// Best-effort cancellation hook for an active dialog started with [requestId].
+  void cancel(int requestId);
+}
+
+/// Strips redundant trailing path separators while preserving filesystem roots (`/` or `C:\`).
+String normalizeDirectoryPath(String rawPath) {
+  var out = rawPath.trim();
+  while (out.length > 1) {
+    final last = out.codeUnitAt(out.length - 1);
+    if (last != 0x2F && last != 0x5C) {
+      break;
+    }
+    if (out.length == 3 && out.codeUnitAt(1) == 0x3A) {
+      // Preserve Windows drive roots such as `C:\`.
+      break;
+    }
+    out = out.substring(0, out.length - 1);
+  }
+  return out;
+}
+
+/// Maps a `dart:io` [FileSystemException] onto the closest Direct-FFI [ModStatus].
+ModStatus mapFileSystemExceptionStatus(FileSystemException error) {
+  final code = error.osError?.errorCode;
+  // POSIX ENOENT (2) / Windows ERROR_FILE_NOT_FOUND (2) / ERROR_PATH_NOT_FOUND (3)
+  if (code == 2 || code == 3) {
+    return ModStatus.notFound;
+  }
+  // POSIX EACCES (13) / EPERM (1) / Windows ERROR_ACCESS_DENIED (5)
+  if (code == 1 || code == 5 || code == 13) {
+    return ModStatus.permissionDenied;
+  }
+  return ModStatus.ioError;
+}
+
+/// Resolves [kind] using native OS conventions and `dart:io` environment / `Directory.systemTemp`.
+String resolveNativeStandardPath(
+  StandardPathKind kind, {
+  String? operatingSystem,
+  Map<String, String>? environment,
+  String? tempDirectoryPath,
+}) {
+  final os = operatingSystem ?? Platform.operatingSystem;
+  final env = environment ?? Platform.environment;
+
+  String nonEmptyEnv(String key) => (env[key] ?? '').trim();
+
+  if (kind == StandardPathKind.temp) {
+    final tmp = normalizeDirectoryPath(tempDirectoryPath ?? Directory.systemTemp.path);
+    if (tmp.isEmpty) {
+      throw DirectException(ModStatus.ioError.code, 'temporary directory unavailable');
+    }
+    return tmp;
+  }
+
+  if (os == 'windows') {
+    final localAppData = nonEmptyEnv('LOCALAPPDATA');
+    final appData = nonEmptyEnv('APPDATA');
+    final userProfile = nonEmptyEnv('USERPROFILE');
+    final resolved = switch (kind) {
+      StandardPathKind.data => localAppData.isNotEmpty ? localAppData : appData,
+      StandardPathKind.cache =>
+        localAppData.isNotEmpty ? '$localAppData\\Temp' : (tempDirectoryPath ?? Directory.systemTemp.path),
+      StandardPathKind.config => appData.isNotEmpty ? appData : localAppData,
+      StandardPathKind.documents => userProfile.isNotEmpty ? '$userProfile\\Documents' : '',
+      StandardPathKind.downloads => userProfile.isNotEmpty ? '$userProfile\\Downloads' : '',
+      StandardPathKind.temp => tempDirectoryPath ?? Directory.systemTemp.path,
+    };
+    final clean = normalizeDirectoryPath(resolved);
+    if (clean.isEmpty) {
+      throw DirectException(ModStatus.ioError.code, 'Windows standard path unavailable for ${kind.name}');
+    }
+    return clean;
+  }
+
+  if (os == 'macos') {
+    final home = normalizeDirectoryPath(nonEmptyEnv('HOME'));
+    if (home.isEmpty) {
+      throw DirectException(ModStatus.ioError.code, 'HOME environment variable is unset');
+    }
+    return switch (kind) {
+      StandardPathKind.data => '$home/Library/Application Support',
+      StandardPathKind.cache => '$home/Library/Caches',
+      StandardPathKind.config => '$home/Library/Preferences',
+      StandardPathKind.documents => '$home/Documents',
+      StandardPathKind.downloads => '$home/Downloads',
+      StandardPathKind.temp => normalizeDirectoryPath(tempDirectoryPath ?? Directory.systemTemp.path),
+    };
+  }
+
+  if (os == 'ios') {
+    if (kind == StandardPathKind.downloads) {
+      throw DirectException(ModStatus.unsupported.code, 'iOS does not expose a shared downloads directory');
+    }
+    final home = normalizeDirectoryPath(nonEmptyEnv('HOME'));
+    if (home.isEmpty) {
+      throw DirectException(ModStatus.unsupported.code, 'iOS standard path requires a platform resolver');
+    }
+    return switch (kind) {
+      StandardPathKind.data => '$home/Library/Application Support',
+      StandardPathKind.cache => '$home/Library/Caches',
+      StandardPathKind.config => '$home/Library/Preferences',
+      StandardPathKind.documents => '$home/Documents',
+      StandardPathKind.downloads => throw DirectException(ModStatus.unsupported.code, 'unsupported'),
+      StandardPathKind.temp => normalizeDirectoryPath(tempDirectoryPath ?? Directory.systemTemp.path),
+    };
+  }
+
+  if (os == 'android') {
+    throw DirectException(
+      ModStatus.unsupported.code,
+      'Android standard path ${kind.name} requires a platform resolver',
+    );
+  }
+
+  // Linux & other POSIX systems: follow the XDG Base Directory Specification.
+  final home = normalizeDirectoryPath(nonEmptyEnv('HOME'));
+  String xdgOr(String envKey, String fallbackSuffix) {
+    final explicit = normalizeDirectoryPath(nonEmptyEnv(envKey));
+    if (explicit.isNotEmpty) {
+      return explicit;
+    }
+    if (home.isEmpty) {
+      throw DirectException(ModStatus.ioError.code, 'HOME and $envKey are unset');
+    }
+    return '$home/$fallbackSuffix';
+  }
+
+  return switch (kind) {
+    StandardPathKind.data => xdgOr('XDG_DATA_HOME', '.local/share'),
+    StandardPathKind.cache => xdgOr('XDG_CACHE_HOME', '.cache'),
+    StandardPathKind.config => xdgOr('XDG_CONFIG_HOME', '.config'),
+    StandardPathKind.documents => xdgOr('XDG_DOCUMENTS_DIR', 'Documents'),
+    StandardPathKind.downloads => xdgOr('XDG_DOWNLOAD_DIR', 'Downloads'),
+    StandardPathKind.temp => normalizeDirectoryPath(tempDirectoryPath ?? Directory.systemTemp.path),
+  };
+}
+
+/// Dart Direct-FFI [HybridFilesystemHost] with real `dart:io` paths/files and cancellable pickers.
+final class DartFilesystemHost extends HybridFilesystemHost {
+  DartFilesystemHost({
+    StandardPathResolver? standardPathResolver,
+    FilePickerDelegate? pickerDelegate,
+  })  : _standardPathResolver = standardPathResolver,
+        _pickerDelegate = pickerDelegate;
+
+  static const int _maxCancelTombstones = 256;
+  static int _atomicTmpCounter = 0;
+
+  final StandardPathResolver? _standardPathResolver;
+  FilePickerDelegate? _pickerDelegate;
+  final Map<int, void Function()> _pendingCancels = <int, void Function()>{};
+  final Set<int> _cancelledTombstones = <int>{};
+
+  FilePickerDelegate? get pickerDelegate => _pickerDelegate;
+
+  /// Attaches or detaches (`null`) the interactive file picker delegate.
+  void attachPicker(FilePickerDelegate? delegate) {
+    _pickerDelegate = delegate;
+  }
+
+  /// Number of in-flight async picker operations currently tracked by `requestId`.
+  int get pendingRequestCount => _pendingCancels.length;
+
+  @override
+  String standardPath(StandardPathKind kind) {
+    final override = _standardPathResolver?.call(kind);
+    if (override != null) {
+      final clean = normalizeDirectoryPath(override);
+      if (clean.isEmpty) {
+        throw DirectException(ModStatus.ioError.code, 'standard path resolver returned empty path');
+      }
+      return clean;
+    }
+    return resolveNativeStandardPath(kind);
+  }
+
+  @override
+  Future<List<String>> pickFiles(FilePickerOptions opts, {int requestId = 0}) {
+    final delegate = _pickerDelegate;
+    if (delegate == null) {
+      return Future<List<String>>.error(
+        DirectException(ModStatus.unsupported.code, 'no file picker delegate attached'),
+      );
+    }
+    if (requestId != 0 && _cancelledTombstones.remove(requestId)) {
+      return Future<List<String>>.error(
+        DirectException(ModStatus.cancelled.code, 'file picker request cancelled'),
+      );
+    }
+
+    final completer = Completer<List<String>>();
+    void cancelOp() {
+      try {
+        delegate.cancel(requestId);
+      } on Object catch (_) {}
+      if (!completer.isCompleted) {
+        completer.completeError(
+          DirectException(ModStatus.cancelled.code, 'file picker request cancelled'),
+        );
+      }
+    }
+
+    if (requestId != 0) {
+      _pendingCancels.remove(requestId)?.call();
+      _pendingCancels[requestId] = cancelOp;
+    }
+
+    final Future<List<String>?> op;
+    try {
+      op = delegate.pickFiles(opts, requestId: requestId);
+    } on Object catch (err, st) {
+      if (requestId != 0) {
+        _pendingCancels.remove(requestId);
+      }
+      completer.completeError(_normalizeError(err), st);
+      return completer.future;
+    }
+
+    unawaited(
+      op.then(
+        (paths) {
+          if (requestId != 0 && identical(_pendingCancels[requestId], cancelOp)) {
+            _pendingCancels.remove(requestId);
+          }
+          if (completer.isCompleted) {
+            return;
+          }
+          if (paths == null) {
+            completer.completeError(
+              DirectException(ModStatus.cancelled.code, 'user cancelled file picker'),
+            );
+            return;
+          }
+          completer.complete(List<String>.unmodifiable(paths));
+        },
+        onError: (Object err, StackTrace st) {
+          if (requestId != 0 && identical(_pendingCancels[requestId], cancelOp)) {
+            _pendingCancels.remove(requestId);
+          }
+          if (!completer.isCompleted) {
+            completer.completeError(_normalizeError(err), st);
+          }
+        },
+      ),
+    );
+    return completer.future;
+  }
+
+  @override
+  Future<String?> saveFile(SaveFileOptions opts, {int requestId = 0}) {
+    final delegate = _pickerDelegate;
+    if (delegate == null) {
+      return Future<String?>.error(
+        DirectException(ModStatus.unsupported.code, 'no file picker delegate attached'),
+      );
+    }
+    if (requestId != 0 && _cancelledTombstones.remove(requestId)) {
+      return Future<String?>.error(
+        DirectException(ModStatus.cancelled.code, 'save file request cancelled'),
+      );
+    }
+
+    final completer = Completer<String?>();
+    void cancelOp() {
+      try {
+        delegate.cancel(requestId);
+      } on Object catch (_) {}
+      if (!completer.isCompleted) {
+        completer.completeError(
+          DirectException(ModStatus.cancelled.code, 'save file request cancelled'),
+        );
+      }
+    }
+
+    if (requestId != 0) {
+      _pendingCancels.remove(requestId)?.call();
+      _pendingCancels[requestId] = cancelOp;
+    }
+
+    final Future<String?> op;
+    try {
+      op = delegate.saveFile(opts, requestId: requestId);
+    } on Object catch (err, st) {
+      if (requestId != 0) {
+        _pendingCancels.remove(requestId);
+      }
+      completer.completeError(_normalizeError(err), st);
+      return completer.future;
+    }
+
+    unawaited(
+      op.then(
+        (path) {
+          if (requestId != 0 && identical(_pendingCancels[requestId], cancelOp)) {
+            _pendingCancels.remove(requestId);
+          }
+          if (completer.isCompleted) {
+            return;
+          }
+          if (path == null || path.isEmpty) {
+            completer.completeError(
+              DirectException(ModStatus.cancelled.code, 'user cancelled save file dialog'),
+            );
+            return;
+          }
+          completer.complete(path);
+        },
+        onError: (Object err, StackTrace st) {
+          if (requestId != 0 && identical(_pendingCancels[requestId], cancelOp)) {
+            _pendingCancels.remove(requestId);
+          }
+          if (!completer.isCompleted) {
+            completer.completeError(_normalizeError(err), st);
+          }
+        },
+      ),
+    );
+    return completer.future;
+  }
+
+  @override
+  void cancel(int requestId) {
+    if (requestId == 0) {
+      return;
+    }
+    final active = _pendingCancels.remove(requestId);
+    if (active != null) {
+      active();
+      return;
+    }
+    if (_cancelledTombstones.length >= _maxCancelTombstones) {
+      _cancelledTombstones.remove(_cancelledTombstones.first);
+    }
+    _cancelledTombstones.add(requestId);
+  }
+
+  /// Ensures [path] exists as a directory (creating parent directories recursively).
+  Directory ensureDirectorySync(String path) {
+    _requireNonEmptyPath(path);
+    try {
+      final dir = Directory(path);
+      if (!dir.existsSync()) {
+        dir.createSync(recursive: true);
+      }
+      return dir;
+    } on FileSystemException catch (e) {
+      throw DirectException(mapFileSystemExceptionStatus(e).code, e.message);
+    }
+  }
+
+  /// Reads all bytes from [path] using `dart:io`.
+  Uint8List readFileBytesSync(String path) {
+    _requireNonEmptyPath(path);
+    try {
+      return File(path).readAsBytesSync();
+    } on FileSystemException catch (e) {
+      throw DirectException(mapFileSystemExceptionStatus(e).code, e.message);
+    }
+  }
+
+  /// Atomically writes [bytes] to [path] via a sibling temp file + rename.
+  void writeFileBytesAtomicSync(String path, Uint8List bytes) {
+    _requireNonEmptyPath(path);
+    final target = File(path);
+    final parent = target.parent;
+    final tmp = File('${target.path}.nve-tmp-$pid-${++_atomicTmpCounter}');
+    try {
+      if (!parent.existsSync()) {
+        parent.createSync(recursive: true);
+      }
+      tmp.writeAsBytesSync(bytes, flush: true);
+      tmp.renameSync(target.path);
+    } on FileSystemException catch (e) {
+      if (tmp.existsSync()) {
+        try {
+          tmp.deleteSync();
+        } on Object catch (_) {}
+      }
+      throw DirectException(mapFileSystemExceptionStatus(e).code, e.message);
+    }
+  }
+
+  /// Reports whether a file, directory, or link exists at [path].
+  bool existsSync(String path) {
+    _requireNonEmptyPath(path);
+    return FileSystemEntity.typeSync(path) != FileSystemEntityType.notFound;
+  }
+
+  /// Lists sorted child paths directly inside directory [path].
+  List<String> listDirectorySync(String path) {
+    _requireNonEmptyPath(path);
+    try {
+      final entries = Directory(path).listSync(followLinks: false).map((e) => e.path).toList()..sort();
+      return entries;
+    } on FileSystemException catch (e) {
+      throw DirectException(mapFileSystemExceptionStatus(e).code, e.message);
+    }
+  }
+
+  /// Deletes a file or directory at [path]; returns `false` if already absent.
+  bool deleteEntrySync(String path, {bool recursive = false}) {
+    _requireNonEmptyPath(path);
+    final type = FileSystemEntity.typeSync(path, followLinks: false);
+    if (type == FileSystemEntityType.notFound) {
+      return false;
+    }
+    try {
+      if (type == FileSystemEntityType.directory) {
+        Directory(path).deleteSync(recursive: recursive);
+      } else {
+        File(path).deleteSync();
+      }
+      return true;
+    } on FileSystemException catch (e) {
+      throw DirectException(mapFileSystemExceptionStatus(e).code, e.message);
+    }
+  }
+
+  static void _requireNonEmptyPath(String path) {
+    if (path.isEmpty || path.contains('\u0000')) {
+      throw DirectException(ModStatus.invalidArg.code, 'filesystem path must be non-empty without NUL');
+    }
+  }
+
+  static Object _normalizeError(Object err) {
+    if (err is DirectException) {
+      return err;
+    }
+    if (err is FileSystemException) {
+      return DirectException(mapFileSystemExceptionStatus(err).code, err.message);
+    }
+    return err;
+  }
+}

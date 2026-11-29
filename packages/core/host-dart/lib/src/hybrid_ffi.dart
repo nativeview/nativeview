@@ -671,6 +671,13 @@ String? directTryReadBorrowedUtf8(ffi.Pointer<ffi.Uint8> ptr, int len) {
   return decodeUtf8PreserveBom(bytes);
 }
 
+/// Builds a canonical [NveSurfaceToken] (`surfaceId == 0 => reloadGen = 0`, matching Rust
+/// `SurfaceToken::canonicalize()`). Pass `(0, 0)` to broadcast to all active surfaces.
+NveSurfaceToken nveSurfaceToken({int surfaceId = 0, int reloadGen = 0}) =>
+    ffi.Struct.create<NveSurfaceToken>()
+      ..surfaceId = surfaceId
+      ..reloadGen = surfaceId == 0 ? 0 : reloadGen;
+
 /// Emits an encoded direct-FFI event payload through [sink] with zero allocation on empty payloads.
 int directEmitEventBytes(
   NveDirectEventSink sink,
@@ -685,8 +692,14 @@ int directEmitEventBytes(
   }
   final emitFn = sink.emitFn.asFunction<NveDirectEventSinkDart>();
   final flags = retained ? nveDirectEventFlagRetained : 0;
+  final canonicalTarget = target.surfaceId == 0
+      ? nveSurfaceToken()
+      : nveSurfaceToken(surfaceId: target.surfaceId, reloadGen: target.reloadGen);
+  if (payload.isEmpty) {
+    return emitFn(sink.sinkCtx, canonicalTarget, serviceId, eventId, flags, ffi.nullptr, 0);
+  }
   return HybridArena.using<int>((arena) {
     final slice = arena.bufferSlice(payload);
-    return emitFn(sink.sinkCtx, target, serviceId, eventId, flags, slice.ptr, slice.len);
+    return emitFn(sink.sinkCtx, canonicalTarget, serviceId, eventId, flags, slice.ptr, slice.len);
   });
 }

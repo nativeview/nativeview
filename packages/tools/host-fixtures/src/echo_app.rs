@@ -98,6 +98,8 @@ impl NveApp for EchoApp {
 
 nve_engine::export_nve_app!(EchoApp);
 
+mod direct_os_probe;
+
 #[cfg(test)]
 mod tests {
     use super::*;

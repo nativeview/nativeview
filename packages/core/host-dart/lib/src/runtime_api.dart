@@ -164,6 +164,15 @@ final class RuntimeApi {
   final NveRuntimeDirectEventEmitDart directEventEmit;
   final NveRuntimeDirectSurfaceTokenDart directSurfaceToken;
 
+  /// Non-reloaded `DirectEventHub` push-event sink backed by `vtable.ref.directEventEmit`.
+  NveDirectEventSink get directEventSink => ffi.Struct.create<NveDirectEventSink>()
+    ..sinkCtx = ffi.nullptr
+    ..emitFn = vtable.ref.directEventEmit.cast<ffi.NativeFunction<NveDirectEventSinkNative>>();
+
+  /// Raw C function pointer of `vtable.ref.directAsyncDone` for direct-FFI async completions.
+  ffi.Pointer<ffi.NativeFunction<NveAsyncBytesDoneNative>> get directAsyncDonePtr =>
+      vtable.ref.directAsyncDone.cast<ffi.NativeFunction<NveAsyncBytesDoneNative>>();
+
   /// Thread-local diagnostic text of the last failing call on this thread (`''` when none).
   String lastError() {
     final needed = _lastError(ffi.nullptr, 0);

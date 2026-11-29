@@ -26,6 +26,13 @@ Flutter widget tree
 - **Runtime hooks**: `setProps` forwards host props (`set_props`), `onAppEvent` receives events
   the app emitted (`drain_emitted_events`, drained after every tick), and painters resolve image
   sources and module draw lists through `resources` (`resource_payload`, borrowed per scene read).
+- **Direct-FFI OS modules** (`NveDirectOsModules`): wires all 6 standalone Dart OS module leaves
+  (`packages/modules/{clipboard,filesystem,haptics,linking,secure-store,system-env}/dart`) onto
+  `NveRuntimeApi` v8 (`register_host_ops`, `unregister_host_ops`, `direct_async_done`,
+  `direct_event_emit`), binding Flutter `Clipboard`, `dart:io` + `MethodChannel` file pickers,
+  `HapticFeedback`, `MethodChannel`/`WidgetsBindingObserver` deep links, opt-in OS keychain/keystore
+  delegates (zero plaintext disk fallback), and live `PlatformDispatcher` / `WidgetsBindingObserver`
+  theme & locale snapshots.
 
 ## Quickstart
 
@@ -33,8 +40,13 @@ Flutter widget tree
 final controller = NveCanvasController.open(
   app: ffi.DynamicLibrary.open('libnve_example_kitchen_sink.dylib'),
 );
+final osModules = NveDirectOsModules()..registerOnController(controller);
 // ...
 NveCanvasView(controller: controller);
+// On teardown (owning UI isolate — ALWAYS dispose controllers/sessions BEFORE osModules
+// so attached surfaces release DirectHostRegistry leases before unregister_host_ops):
+// controller.dispose();
+// osModules.dispose();
 ```
 
 See [example/main.dart](example/main.dart).

@@ -313,6 +313,20 @@ void _v6MeasureFrame0AndHostServices(Check c, RuntimeApi api, RuntimeSession att
   attached.pushHostEvent(0x1001, 5, Uint8List.fromList([4, 5]));
   attached.publishHostChannel(12);
   attached.publishHostChannel(12, flags: 1, payload: Uint8List.fromList([6, 7]));
+  c.that(api.directEventSink.emitFn != ffi.nullptr, 'api.directEventSink exposes non-null emitFn');
+  c.that(api.directAsyncDonePtr != ffi.nullptr, 'api.directAsyncDonePtr exposes non-null fn');
+  c.that(attached.directEventSink.emitFn == api.directEventSink.emitFn, 'session.directEventSink matches api');
+  final tok = attached.directSurfaceTokenStruct();
+  final (tokSid, tokGen) = attached.directSurfaceToken();
+  c.eq((tok.surfaceId, tok.reloadGen), (tokSid, tokGen), 'directSurfaceTokenStruct matches directSurfaceToken');
+  final canonBroadcast = nveSurfaceToken(surfaceId: 0, reloadGen: 99);
+  c.eq((canonBroadcast.surfaceId, canonBroadcast.reloadGen), (0, 0), 'nveSurfaceToken canonicalizes broadcast');
+  attached.directAsyncDone(999999, ModStatus.cancelled.code);
+  c.eq(
+    directEmitEventBytes(api.directEventSink, canonBroadcast, 0x14, 1, false, Uint8List(0)),
+    ModStatus.ok.code,
+    'directEmitEventBytes handles empty payload cleanly',
+  );
 }
 
 /// Real app-emitted events across the runtime C ABI: `libnve_host_fixture_app` echoes props as a

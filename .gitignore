@@ -9,6 +9,9 @@ hosts/flutter-plugin/pubspec.lock
 packages/modules/native-views/flutter/.dart_tool/
 packages/modules/native-views/flutter/pubspec.lock
 packages/modules/native-views/flutter/build/
+packages/modules/*/dart/.dart_tool/
+packages/modules/*/dart/pubspec.lock
+packages/modules/*/dart/build/
 packages/modules/*/android/.gradle/
 packages/modules/*/android/build/
 **/*.o
