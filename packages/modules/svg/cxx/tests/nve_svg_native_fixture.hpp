@@ -69,15 +69,16 @@ constexpr uint32_t pack_tint(Rgba8 c) noexcept {
 /// Returns the number of mismatches (tolerance ±3 per channel; untouched means alpha <= 3).
 template <class Sample>
 int check_pixels(Sample&& sample, int offset_x, std::optional<Rgba8> tint, const char* label) {
-  const auto near = [](uint8_t a, uint8_t b) { return (a > b ? a - b : b - a) <= 3; };
+  // Not `near`: <windows.h> defines `near` / `far` as empty macros.
+  const auto within = [](uint8_t a, uint8_t b) { return (a > b ? a - b : b - a) <= 3; };
   int failures = 0;
   for (const Expectation& e : expectations()) {
     const Rgba8 got = sample(e.x + offset_x, e.y);
     Rgba8 want = e.color;
     if (want.a != 0u && tint) want = *tint;
     const bool ok = want.a == 0u ? got.a <= 3u
-                                 : near(got.r, want.r) && near(got.g, want.g) && near(got.b, want.b) &&
-                                       near(got.a, want.a);
+                                 : within(got.r, want.r) && within(got.g, want.g) &&
+                                       within(got.b, want.b) && within(got.a, want.a);
     if (!ok) {
       std::fprintf(stderr, "%s: pixel (%d,%d) = %02x%02x%02x%02x, want %02x%02x%02x%02x\n", label,
                    e.x + offset_x, e.y, got.r, got.g, got.b, got.a, want.r, want.g, want.b, want.a);
