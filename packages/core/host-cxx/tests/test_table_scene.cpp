@@ -35,7 +35,12 @@ NVE_STATIC_ASSERT(offsetof(NveSurfaceMeasure, width) == 0, "NveSurfaceMeasure.wi
 NVE_STATIC_ASSERT(offsetof(NveSurfaceMeasure, height) == 4, "NveSurfaceMeasure.height @4");
 NVE_STATIC_ASSERT(offsetof(NveSurfaceMeasure, first_baseline) == 8, "NveSurfaceMeasure.first_baseline @8");
 NVE_STATIC_ASSERT(offsetof(NveSurfaceMeasure, last_baseline) == 12, "NveSurfaceMeasure.last_baseline @12");
-NVE_STATIC_ASSERT(sizeof(NveOverlayItem) == 24, "NveOverlayItem is 24 bytes");
+NVE_STATIC_ASSERT(sizeof(NveOverlayItem) == 28, "NveOverlayItem is 28 bytes");
+NVE_STATIC_ASSERT(offsetof(NveOverlayItem, backdrop_color) == 24, "NveOverlayItem.backdrop_color @24");
+NVE_STATIC_ASSERT(sizeof(void*) != 8 || offsetof(NveSceneView, top_layer_states) == 216,
+                  "NveSceneView.top_layer_states @216 on 64-bit");
+NVE_STATIC_ASSERT(sizeof(void*) != 4 || offsetof(NveSceneView, top_layer_states) == 148,
+                  "NveSceneView.top_layer_states @148 on 32-bit");
 NVE_STATIC_ASSERT(offsetof(NveOverlayItem, node_id) == 0, "NveOverlayItem.node_id @0");
 NVE_STATIC_ASSERT(offsetof(NveOverlayItem, x) == 4, "NveOverlayItem.x @4");
 NVE_STATIC_ASSERT(offsetof(NveOverlayItem, y) == 8, "NveOverlayItem.y @8");
@@ -221,6 +226,7 @@ void test_hostile_specs_and_views() {
 struct SceneFixture {
   std::vector<NveNodeRow> node_rows = make_node_rows();
   std::vector<NveLayoutRect> rects{{0.f, 0.f, 1.f, 1.f}, {1.f, 1.f, 2.f, 2.f}, {2.f, 2.f, 3.f, 3.f}};
+  std::vector<uint8_t> top_layer_states = std::vector<uint8_t>(3, NVE_TOP_LAYER_STATE_NONE);
   std::string_view text = "h\xC3\xA9" "\xF0\x9F\x9A\x80";  // "hé" + rocket
   std::vector<uint32_t> children{2u, 3u};
   std::vector<uint32_t> dirty{0u, 2u};
@@ -246,6 +252,7 @@ struct SceneFixture {
     v.node_capacity = static_cast<uint32_t>(node_rows.size());
     v.rows = node_rows.data();
     v.rects = rects.data();
+    v.top_layer_states = top_layer_states.data();
     v.text_slab = reinterpret_cast<const uint8_t*>(text.data());
     v.text_slab_len = static_cast<uint32_t>(text.size());
     v.children_slab = children.data();
@@ -608,12 +615,14 @@ void test_scene_reader_and_session_mock() {
       NveLayoutRect{0.0f, 0.0f, 0.0f, 0.0f},
       NveLayoutRect{10.0f, 20.0f, 120.0f, 40.0f},
   };
+  const std::array<uint8_t, 2> top_layer_states = {NVE_TOP_LAYER_STATE_NONE, NVE_TOP_LAYER_STATE_NONE};
   state.view = NveSceneView{};
   state.view.schema_hash = NVE_RUNTIME_SCHEMA_HASH;
   state.view.frame_id = 3u;
   state.view.node_capacity = 2u;
   state.view.rows = rows.data();
   state.view.rects = rects.data();
+  state.view.top_layer_states = top_layer_states.data();
 
   auto noop_i32 = [](NveRuntimeHandle) -> int32_t { return NVE_RUNTIME_OK; };
   NveRuntimeApi mock_api{};
@@ -861,16 +870,20 @@ int main() {
   test_scene_reader_paragraphs();
   test_scene_reader_commands();
   {
-    const SceneFixture fx;
+    SceneFixture fx;
+    fx.top_layer_states[1] = NVE_TOP_LAYER_STATE_HIDDEN;
+    fx.top_layer_states[2] = NVE_TOP_LAYER_STATE_HOISTED;
     const NveOverlayItem good{
         nve::host::make_node_id(2u, 0u),
         40.0f,
         50.0f,
         240.0f,
         120.0f,
-        static_cast<uint16_t>(NVE_OVERLAY_FLAG_MODAL | NVE_OVERLAY_FLAG_BACKDROP_SCRIM),
-        1u,
+        static_cast<uint16_t>(NVE_OVERLAY_FLAG_MODAL | NVE_OVERLAY_FLAG_BACKDROP_SCRIM |
+                              NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE),
+        NVE_OVERLAY_LAYER_MODAL,
         0u,
+        0x8C2A170Fu,  // rgba(15, 23, 42, 140) little-endian RGBA8888
     };
     NveSceneView v = fx.view();
     v.overlay_count = 1u;
@@ -882,7 +895,32 @@ int main() {
       CHECK(scene->overlays().size() == 1u);
       const NveOverlayItem* found = scene->find_overlay(good.node_id);
       CHECK(found != nullptr && found->x == 40.0f && found->width == 240.0f);
+      CHECK(found != nullptr && found->backdrop_color == 0x8C2A170Fu);
+      CHECK(found != nullptr && SceneReader::is_modal(*found) && SceneReader::close_on_escape(*found));
       CHECK(scene->find_overlay(0xDEADu) == nullptr);
+      CHECK(scene->top_layer_state(good.node_id) == NVE_TOP_LAYER_STATE_HOISTED);
+      CHECK(scene->top_layer_state(nve::host::make_node_id(1u, 0u)) == NVE_TOP_LAYER_STATE_HIDDEN);
+      CHECK(scene->top_layer_state(nve::host::make_node_id(0u, 0u)) == NVE_TOP_LAYER_STATE_NONE);
+      CHECK(scene->top_layer_state(nve::host::make_node_id(2u, 9u)) == NVE_TOP_LAYER_STATE_NONE);  // stale gen
+      CHECK(scene->top_layer_state(nve::host::make_node_id(99u, 0u)) == NVE_TOP_LAYER_STATE_NONE);
+    }
+    // `top_layer_states`: NULL slab, out-of-range state, overlay item not hoisted.
+    {
+      NveSceneView bv = v;
+      bv.top_layer_states = nullptr;
+      CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::NullSlab);
+    }
+    {
+      SceneFixture bad_fx = fx;
+      bad_fx.top_layer_states[0] = NVE_TOP_LAYER_STATE_HIDDEN + 1u;
+      NveSceneView bv = bad_fx.view();
+      CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::InvalidTopLayerState);
+      bad_fx.top_layer_states[0] = NVE_TOP_LAYER_STATE_NONE;
+      bad_fx.top_layer_states[2] = NVE_TOP_LAYER_STATE_HIDDEN;
+      bv = bad_fx.view();
+      bv.overlay_count = 1u;
+      bv.overlays = &good;
+      CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::InvalidTopLayerState);
     }
     // NULL / misaligned / dead node / wrong gen / NaN / negative extent / bad layer / bad flags / bad pad
     {
@@ -917,10 +955,13 @@ int main() {
     bad.width = -1.0f;
     reject_item(bad);
     bad = good;
-    bad.layer = 4u;
+    bad.layer = NVE_OVERLAY_LAYER_MAX + 1u;
     reject_item(bad);
     bad = good;
     bad.flags = 0x80u;
+    reject_item(bad);
+    bad = good;
+    bad.flags = static_cast<uint16_t>(NVE_OVERLAY_FLAG_MASK + 1u);  // first unknown bit
     reject_item(bad);
     bad = good;
     bad._pad = 1u;

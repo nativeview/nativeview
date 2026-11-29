@@ -60,7 +60,8 @@ impl<A: DesktopApp> DesktopSession<A> {
             }
             cur = parent;
         }
-        let mut batch = EventBatchBuf::with_capacity(1, 0);
+        let mut batch = std::mem::take(&mut self.event_batch_scratch);
+        batch.clear();
         batch.push_key_down(
             self.surface_id,
             node_id,
@@ -70,7 +71,8 @@ impl<A: DesktopApp> DesktopSession<A> {
             EventFlags::from_modifiers(meta, ctrl, shift, alt, false),
             0,
         );
-        let handled = self.app.dispatch_events(batch.as_validated());
+        let handled = self.dispatch_app_events(batch.as_validated());
+        self.event_batch_scratch = batch;
         if handled {
             self.render_and_rasterize()?;
         }
@@ -119,7 +121,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             flags,
             0,
         );
-        let handled = self.app.dispatch_events(batch.as_validated());
+        let handled = self.dispatch_app_events(batch.as_validated());
         self.event_batch_scratch = batch;
         if handled {
             self.render_and_rasterize()?;
@@ -569,7 +571,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                     );
                 }
                 events.push_submit(self.surface_id, focused_id, ts, &current);
-                if self.app.dispatch_events(events.as_validated()) {
+                if self.dispatch_app_events(events.as_validated()) {
                     self.render_and_rasterize()?;
                     Ok(true)
                 } else {

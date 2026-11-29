@@ -2,7 +2,11 @@
 //! (`<dialog>`, `<details>`, `<summary>`, `<form>`, `[popover]`, invoker commands, `data-*`).
 
 use nve_dioxus::{table_attr_fn, TableAttr};
-use nve_tables::tables::{Overlay, OverlayFlags, OverlayLayer, OverlayPlacement};
+use nve_abi::ColorRgba;
+use nve_store::Rgba;
+use nve_tables::tables::{
+    Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, DEFAULT_OVERLAY_BACKDROP,
+};
 use nve_web_html::{
     ButtonType, ClosedBy, DataAttrList, FormMethod, HtmlDataAttrs, HtmlForm, HtmlFormControl,
     HtmlInvoker, HtmlSemantics, PopoverAction, PopoverMode, SemanticElement,
@@ -20,17 +24,22 @@ pub(crate) struct OverlaySpec {
     pub offset_px: f32,
     pub viewport_padding_px: f32,
     pub options: OverlayFlags,
+    pub backdrop_color: Rgba,
 }
 
 impl OverlaySpec {
-    pub(crate) fn modal(open: bool, close_on_backdrop: bool) -> Self {
+    /// Modal dialog / sheet painting the theme `scrim` behind it. `close_on_escape: false` keeps
+    /// the modal the owner of close requests without closing (`closedby="none"` semantics).
+    pub(crate) fn modal(
+        open: bool,
+        close_on_backdrop: bool,
+        close_on_escape: bool,
+        scrim: ColorRgba,
+    ) -> Self {
         let mut options = OverlayFlags::BACKDROP_SCRIM;
-        if open {
-            options |= OverlayFlags::OPEN;
-        }
-        if close_on_backdrop {
-            options |= OverlayFlags::LIGHT_DISMISS;
-        }
+        options.set(OverlayFlags::OPEN, open);
+        options.set(OverlayFlags::LIGHT_DISMISS, close_on_backdrop);
+        options.set(OverlayFlags::CLOSE_ON_ESCAPE, close_on_escape);
         Self {
             layer: OverlayLayer::Modal,
             anchor_id: String::new(),
@@ -38,9 +47,11 @@ impl OverlaySpec {
             offset_px: 0.0,
             viewport_padding_px: 8.0,
             options,
+            backdrop_color: Rgba(scrim.to_u32()),
         }
     }
 
+    /// Manual (`popover="manual"`) top-layer region: no light dismiss, never a close-request target.
     pub(crate) fn manual_popover(open: bool) -> Self {
         let mut options = OverlayFlags::MANUAL;
         if open {
@@ -53,16 +64,19 @@ impl OverlaySpec {
             offset_px: 0.0,
             viewport_padding_px: 8.0,
             options,
+            backdrop_color: DEFAULT_OVERLAY_BACKDROP,
         }
     }
 
+    /// Anchored popover / menu / listbox / tooltip; closes on an unconsumed close request by
+    /// default (HTML `popover="auto"` / `"hint"` semantics, see [`Self::with_close_on_escape`]).
     pub(crate) fn anchored(
         layer: OverlayLayer,
         anchor_id: String,
         open: bool,
         opts: PositionOptions,
     ) -> Self {
-        let mut options = OverlayFlags::NONE;
+        let mut options = OverlayFlags::CLOSE_ON_ESCAPE;
         if open {
             options |= OverlayFlags::OPEN;
         }
@@ -85,15 +99,22 @@ impl OverlaySpec {
             offset_px: opts.offset,
             viewport_padding_px: opts.viewport_padding,
             options,
+            backdrop_color: DEFAULT_OVERLAY_BACKDROP,
         }
+    }
+
+    /// Whether an unconsumed close request (`Escape` / `GoBack`) closes this overlay.
+    pub(crate) fn with_close_on_escape(mut self, close_on_escape: bool) -> Self {
+        self.options.set(OverlayFlags::CLOSE_ON_ESCAPE, close_on_escape);
+        self
     }
 
     pub(crate) fn with_manual(mut self, manual: bool) -> Self {
         if manual {
-            self.options = OverlayFlags::from_bits_retain(
-                (self.options.bits() & !OverlayFlags::LIGHT_DISMISS.bits())
-                    | OverlayFlags::MANUAL.bits(),
-            );
+            self.options = self
+                .options
+                .difference(OverlayFlags::LIGHT_DISMISS.union(OverlayFlags::CLOSE_ON_ESCAPE))
+                .union(OverlayFlags::MANUAL);
         }
         self
     }
@@ -105,7 +126,8 @@ impl OverlaySpec {
             .placement(self.placement)
             .offset_px(self.offset_px)
             .viewport_padding_px(self.viewport_padding_px)
-            .options(self.options);
+            .options(self.options)
+            .backdrop_color(self.backdrop_color);
     }
 }
 

@@ -286,7 +286,8 @@ fn combobox_headless_e2e_aria_keyboard_tags_and_states() {
                 | nve_tables::tables::OverlayFlags::FLIP
                 | nve_tables::tables::OverlayFlags::SHIFT
                 | nve_tables::tables::OverlayFlags::AUTO_SIZE
-                | nve_tables::tables::OverlayFlags::LIGHT_DISMISS,
+                | nve_tables::tables::OverlayFlags::LIGHT_DISMISS
+                | nve_tables::tables::OverlayFlags::CLOSE_ON_ESCAPE,
         ))
     );
 
@@ -663,7 +664,8 @@ fn bottom_sheet_pointer_drag_snaps_and_dismisses_in_top_layer() {
             String::new(),
             nve_tables::tables::OverlayFlags::OPEN
                 | nve_tables::tables::OverlayFlags::BACKDROP_SCRIM
-                | nve_tables::tables::OverlayFlags::LIGHT_DISMISS,
+                | nve_tables::tables::OverlayFlags::LIGHT_DISMISS
+                | nve_tables::tables::OverlayFlags::CLOSE_ON_ESCAPE,
         ))
     );
     let handle = h.find("sheet-handle");
@@ -719,7 +721,8 @@ fn tooltip_pointer_hover_and_date_range_hover_preview_work() {
             "hover-tip-trigger".to_owned(),
             nve_tables::tables::OverlayFlags::OPEN
                 | nve_tables::tables::OverlayFlags::FLIP
-                | nve_tables::tables::OverlayFlags::SHIFT,
+                | nve_tables::tables::OverlayFlags::SHIFT
+                | nve_tables::tables::OverlayFlags::CLOSE_ON_ESCAPE,
         ))
     );
     h.pointer_event("hover-tip-trigger", nve_abi::InteractionEvent::PointerLeave, 50.0, 50.0, 0, false);

@@ -77,9 +77,7 @@ pub fn Sheet(
     let base_id = use_instance_id("nve-sheet", test_id.as_deref());
     let focus_scope: Option<Signal<FocusScope>> = use_hook(use_focus_scope);
     let cleanup = use_hook(|| Rc::new(RefCell::new(SheetTrapCleanup::default())));
-    let mut trap = use_signal(|| {
-        FocusTrap::from_ids(focusable_ids.iter().cloned()).with_close_on_escape(close_on_escape)
-    });
+    let mut trap = use_signal(|| FocusTrap::from_ids(focusable_ids.iter().cloned()));
     let latch = use_close_latch(open);
 
     let cleanup_drop = Rc::clone(&cleanup);
@@ -291,7 +289,7 @@ pub fn Sheet(
     let sheet_table = super::html_tables::html_dialog_table(
         open,
         closedby.to_owned(),
-        OverlaySpec::modal(open, close_on_backdrop),
+        OverlaySpec::modal(open, close_on_backdrop, close_on_escape, theme.scrim),
         sheet_data,
     );
     let cleanup_key = Rc::clone(&cleanup);
@@ -300,10 +298,6 @@ pub fn Sheet(
     rsx! {
         ModalShortcutScope {
             open,
-            close_on_escape,
-            on_escape: move |()| {
-                let _ = dismiss();
-            },
             view {
             id: "{dialog_id}",
             test_id: "{base_id}",
@@ -324,25 +318,16 @@ pub fn Sheet(
                     return;
                 }
                 let data = ev.data();
-                match data.key.as_str() {
-                    "Escape" | "Esc" if close_on_escape => {
-                        if dismiss() {
-                            ev.stop_propagation();
-                        }
+                if data.key == "Tab"
+                    && let FocusTrapAction::FocusChanged(next_id) =
+                        trap.write().handle_key(&data.key, data.shift)
+                {
+                    ev.stop_propagation();
+                    cleanup_key.borrow_mut().active_focus = Some(next_id.clone());
+                    notify_focus_scope(&next_id);
+                    if let Some(handler) = on_focus_change {
+                        handler.call(Some(next_id));
                     }
-                    "Tab" => {
-                        if let FocusTrapAction::FocusChanged(next_id) =
-                            trap.write().handle_key(&data.key, data.shift)
-                        {
-                            ev.stop_propagation();
-                            cleanup_key.borrow_mut().active_focus = Some(next_id.clone());
-                            notify_focus_scope(&next_id);
-                            if let Some(handler) = on_focus_change {
-                                handler.call(Some(next_id));
-                            }
-                        }
-                    }
-                    _ => {}
                 }
             },
             if has_header {
@@ -479,7 +464,15 @@ mod tests {
             EventFlags::EMPTY,
             27,
         );
+        // The unconsumed `Escape` is a close request the host routes to the sheet's `onclose`.
         assert!(surface.dispatch_events(batch.as_validated()));
+        assert!(surface.take_close_request(), "unconsumed Escape is a close request");
+        let mut close = EventBatchBuf::new();
+        let close_events = headless
+            .scene()
+            .close_request_events(batch.as_validated(), &mut close)
+            .expect("the open sheet owns the close request");
+        assert!(surface.dispatch_events(close_events));
         surface.commit_to(FrameId(2), &mut headless).unwrap();
         assert!(surface.store().find_by_test_id("test-sheet").is_none());
     }

@@ -488,6 +488,14 @@ impl<'a> ValidatedEvent<'a> {
     #[inline(always)] pub fn text_input(&self) -> Option<TextInputEvent> { self.as_event(NVE_TABLE_TEXT_INPUT) }
     #[inline(always)] pub fn scroll_event(&self) -> Option<ScrollEvent> { self.as_event(NVE_TABLE_SCROLL) }
     #[inline(always)] pub fn layout_event(&self) -> Option<LayoutEvent> { self.as_event(NVE_TABLE_LAYOUT) }
+    /// A non-composing `KeyDown` of `Escape` (legacy `Esc`) or W3C `GoBack` (Android Back): left
+    /// unconsumed by every listener it is a close request ([INV:close-request-single-path]).
+    #[inline]
+    pub fn is_close_request_key_down(&self) -> bool {
+        self.interaction() == Some(InteractionEvent::KeyDown)
+            && !self.is_composing()
+            && matches!(self.key(), "Escape" | "Esc" | "GoBack")
+    }
     #[inline(always)] pub const fn is_custom(&self) -> bool { self.raw.table.0 == NVE_TABLE_CUSTOM.0 && self.raw.flags.contains(EventFlags::CUSTOM_NAMED) }
 
     #[inline(always)] pub const fn payload_f32(&self, idx: usize) -> f32 { self.raw.payload_f32(idx) }

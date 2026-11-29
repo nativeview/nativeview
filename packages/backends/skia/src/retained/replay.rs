@@ -15,9 +15,6 @@ use crate::display_list::{for_each_scrollbar_thumb, intersects_clip};
 
 pub(super) const INLINE_DEPTH: usize = 64;
 
-/// Translucent viewport backdrop scrim painted behind modal / `BACKDROP_SCRIM` top-layer overlays.
-pub(crate) const OVERLAY_BACKDROP_SCRIM_COLOR: ColorRgba = ColorRgba::rgba(15, 23, 42, 140);
-
 #[inline]
 pub(super) fn translate_rect(local: LayoutRect, wx: f32, wy: f32) -> LayoutRect {
     LayoutRect {
@@ -240,8 +237,8 @@ pub(super) fn replay_scene_into<S: ReplaySink>(scene: &CompositorScene, sink: &m
 
     for i in 0..scene.stacking.top_layers.len() {
         let tl = scene.stacking.top_layers[i];
-        if tl.has_backdrop_scrim {
-            sink.paint_scrollbar_thumb(root_clip, 0.0, OVERLAY_BACKDROP_SCRIM_COLOR);
+        if let Some(scrim) = tl.backdrop {
+            sink.paint_scrollbar_thumb(root_clip, 0.0, scrim);
         }
         replay_scope_tree(scene, tl.scope, &mut active_clips, &mut stack, sink);
         active_clips.transition_to(scene, ClipScrollIdx::NONE, false, sink);

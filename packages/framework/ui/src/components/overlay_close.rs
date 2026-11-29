@@ -1,6 +1,7 @@
 //! [`CloseLatch`]: reports an overlay's close to `on_open_change(false)` exactly once per open
-//! period, whichever path initiated it: the app (trigger, `Escape`, item selection) or the
-//! browser (a bridged native `close`: light dismiss, `Esc`, `popovertargetaction=hide`).
+//! period, whichever path initiated it: the app (trigger, item selection) or a target-only
+//! `close` (light dismiss, a runtime close request for `Escape` / Back, a bridged browser close,
+//! `popovertargetaction=hide`).
 
 use dioxus_core::{use_hook, EventHandler};
 use dioxus_signals::CopyValue;
@@ -58,7 +59,7 @@ impl CloseLatch {
     }
 
     /// Reports `on_open_change(false)` unless this open period already reported a close in the
-    /// current batch, so a same-batch app close (e.g. `Escape`) plus the bridged native `close`
+    /// current batch, so a same-batch app close (e.g. a trigger press) plus a `close` event
     /// fires once. Returns `true` when this call closed the overlay.
     pub(crate) fn close(self, on_open_change: Option<EventHandler<bool>>) -> bool {
         if !self.is_open() {
@@ -73,14 +74,6 @@ impl CloseLatch {
             handler.call(false);
         }
         true
-    }
-
-    /// `Escape` closes the innermost open overlay only: a consumed key stops propagation so an
-    /// enclosing `Dialog`'s focus trap does not dismiss too.
-    pub(crate) fn close_on_escape(self, ev: &KeyEvent, on_open_change: Option<EventHandler<bool>>) {
-        if matches!(ev.data().key.as_str(), "Escape" | "Esc") && self.close(on_open_change) {
-            ev.stop_propagation();
-        }
     }
 
     /// Trigger toggle: closes through the latch, or requests opening.

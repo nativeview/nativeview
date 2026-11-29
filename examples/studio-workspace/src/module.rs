@@ -443,6 +443,10 @@ impl NveApp for StudioWorkspaceModule {
         handled_host_event || handled_ui
     }
 
+    fn take_close_request(&mut self) -> bool {
+        self.surface.take_close_request()
+    }
+
     fn measure(&mut self, constraints: NveSizeConstraints) -> NveIntrinsicSize {
         let clamp_axis = |min_in: f32, max_in: f32, lo: f32, hi: f32, default: f32| {
             let min_v = min_in.clamp(lo, hi);

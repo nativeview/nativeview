@@ -230,7 +230,9 @@ pub mod dart {
 
     /// Follows value-alias chains (`NodeId`/`NveNodeId` -> `u32`, `NveAppHandle` -> `*mut c_void`)
     /// to their underlying ABI type, stopping at callbacks and aliases emitted as Dart typedefs
-    /// (`keep_aliases`, e.g. `NveRuntimeHandle`).
+    /// (`keep_aliases`, e.g. `NveRuntimeHandle`). Scalar aliases (`NveOverlayFlags` -> `u16`) are
+    /// never kept: `ffi.Struct` fields need annotated `int`s, and a Dart typedef of the same name
+    /// would collide with the table enum class it mirrors.
     fn resolve_alias<'a>(
         spelling: &'a str,
         aliases: &'a [AbiAliasDescriptor],
@@ -242,7 +244,7 @@ pub mod dart {
             let Ok(Ty::Named(name)) = Ty::parse(cur) else {
                 break;
             };
-            if callbacks.contains(&name) || keep_aliases.iter().any(|k| k.name == name) {
+            if callbacks.contains(&name) || keep_aliases.iter().any(|k| k.name == name && is_typedef(k)) {
                 break;
             }
             match aliases
@@ -254,6 +256,11 @@ pub mod dart {
             }
         }
         cur
+    }
+
+    /// `true` when `alias` is emitted as a Dart `typedef` (every non-scalar alias).
+    pub fn is_typedef(alias: &AbiAliasDescriptor) -> bool {
+        !matches!(Ty::parse(alias.target), Ok(Ty::Scalar(_)))
     }
 
     /// `dart:ffi` native type (`ffi.Uint32`, `ffi.Pointer<NveValue>`, `NveStrSlice`,

@@ -302,8 +302,9 @@ public final class PackedSceneBuilder {
         final float height;
         final int flags;
         final int layer;
+        final int backdropColor;
 
-        BuiltOverlay(int nodeIndex, float x, float y, float width, float height, int flags, int layer) {
+        BuiltOverlay(int nodeIndex, float x, float y, float width, float height, int flags, int layer, int backdropColor) {
             this.nodeIndex = nodeIndex;
             this.x = x;
             this.y = y;
@@ -311,12 +312,15 @@ public final class PackedSceneBuilder {
             this.height = height;
             this.flags = flags;
             this.layer = layer;
+            this.backdropColor = backdropColor;
         }
     }
 
     private final List<BuiltCommand> commands = new ArrayList<>();
     private final ByteArrayOutputStream commandBytes = new ByteArrayOutputStream();
     private final List<BuiltOverlay> overlays = new ArrayList<>();
+    /** Closed overlay roots published {@code TOP_LAYER_STATE_HIDDEN}. */
+    private final List<Integer> hiddenOverlays = new ArrayList<>();
     private int[] dirty;
     private int[] moved = new int[0];
     private int[] removed = new int[0];
@@ -486,10 +490,25 @@ public final class PackedSceneBuilder {
         return this;
     }
 
+    /** An open top-layer overlay (published {@code HOISTED}) with the default scrim color. */
     public PackedSceneBuilder overlay(int nodeIndex, float x, float y, float width, float height, int flags, int layer) {
-        overlays.add(new BuiltOverlay(nodeIndex, x, y, width, height, flags, layer));
+        return overlay(nodeIndex, x, y, width, height, flags, layer, DEFAULT_BACKDROP_COLOR);
+    }
+
+    public PackedSceneBuilder overlay(
+            int nodeIndex, float x, float y, float width, float height, int flags, int layer, int backdropColor) {
+        overlays.add(new BuiltOverlay(nodeIndex, x, y, width, height, flags, layer, backdropColor));
         return this;
     }
+
+    /** A closed overlay root (published {@code TOP_LAYER_STATE_HIDDEN}). */
+    public PackedSceneBuilder hiddenOverlay(int nodeIndex) {
+        hiddenOverlays.add(nodeIndex);
+        return this;
+    }
+
+    /** The runtime's default overlay scrim, rgba(15, 23, 42, 140). */
+    public static final int DEFAULT_BACKDROP_COLOR = 15 | 23 << 8 | 42 << 16 | 140 << 24;
 
     public long[] header() {
         final long[] h = new long[HEADER_LEN];
@@ -648,8 +667,13 @@ public final class PackedSceneBuilder {
             ovBuf.putShort(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_FLAGS, (short) o.flags);
             ovBuf.put(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_LAYER, (byte) o.layer);
             ovBuf.put(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_PAD, (byte) 0);
+            ovBuf.putInt(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_BACKDROP_COLOR, o.backdropColor);
         }
         s[S_OVERLAYS] = ovBuf;
+        final ByteBuffer tlBuf = buf(capacity);
+        for (int idx : hiddenOverlays) tlBuf.put(idx, (byte) NveRuntimeAbi.TOP_LAYER_STATE_HIDDEN);
+        for (BuiltOverlay o : overlays) tlBuf.put(o.nodeIndex, (byte) NveRuntimeAbi.TOP_LAYER_STATE_HOISTED);
+        s[S_TOP_LAYER_STATES] = tlBuf;
         for (int t = 0; t < tables.size(); t++) {
             final Table tb = tables.get(t);
             final int at = S_TABLES + t * TABLE_SLAB_STRIDE;

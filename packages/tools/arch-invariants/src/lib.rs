@@ -8,6 +8,7 @@
 pub mod ast_enums;
 pub mod ast_layout;
 pub mod bench;
+pub mod close_request_guard;
 pub mod codegen_53bit;
 pub mod core_controls_guard;
 pub mod dag;

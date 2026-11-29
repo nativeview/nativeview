@@ -34,8 +34,15 @@ struct SceneBuilder {
             node_id: id.raw,
             x: Float(rect.minX), y: Float(rect.minY),
             width: Float(rect.width), height: Float(rect.height),
-            flags: flags, layer: layer, _pad: 0
+            flags: flags, layer: layer, _pad: 0, backdrop_color: 0x8C2A_170F
         ))
+    }
+
+    /// `NveSceneView.top_layer_states` like the runtime publishes: every overlay item's slot hoisted.
+    func topLayerStates() -> [UInt8] {
+        var states = [UInt8](repeating: UInt8(NVE_TOP_LAYER_STATE_NONE), count: rows.count)
+        for ov in overlays { states[NodeId(raw: ov.node_id).index] = UInt8(NVE_TOP_LAYER_STATE_HOISTED) }
+        return states
     }
 
     /// Adds a live node at the next slot and returns its id.
@@ -314,7 +321,7 @@ final class MockRuntime: @unchecked Sendable {
             paragraph_runs: pin(scene.paragraphRuns),
             paragraph_text: pin(scene.paragraphText),
             commands: nil, command_bytes: nil,
-            overlays: pin(scene.overlays), _reserved_ptr: nil)
+            overlays: pin(scene.overlays), top_layer_states: pin(scene.topLayerStates()))
         return view
     }
 

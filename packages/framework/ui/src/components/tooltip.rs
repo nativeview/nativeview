@@ -459,10 +459,14 @@ pub fn Tooltip(
                     let act = delay_state.write_unchecked().on_blur();
                     apply_action(act);
                 },
+                // Widget-internal key policy (WAI-ARIA tooltip pattern): focus stays on the
+                // trigger, so `Escape` there dismisses the tooltip and is consumed — including a
+                // tooltip opened earlier in the same host batch, which the laid-out scene the
+                // runtime close request resolves against does not show yet. An `Escape` anywhere
+                // else reaches the bubble's `onclose` through the runtime close request.
                 onkeydown: move |ev: KeyEvent| {
-                    let data = ev.data();
                     let cur_open = open.unwrap_or_else(|| *internal_open.peek());
-                    if cur_open && matches!(data.key.as_str(), "Escape" | "Esc") {
+                    if cur_open && matches!(ev.data().key.as_str(), "Escape" | "Esc") {
                         ev.stop_propagation();
                         let act = delay_state.write_unchecked().on_escape();
                         apply_action(act);

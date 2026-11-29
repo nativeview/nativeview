@@ -57,7 +57,7 @@ void runRuntimeIngress(Check c) {
   c.eq(batchOffset((b) => b.eventCount = 1), 2 * _ptr, 'NveEventBatch.eventCount');
   c.eq(batchOffset((b) => b.bytesLen = 1), 2 * _ptr + 4, 'NveEventBatch.bytesLen');
   final viewSize = ffi.sizeOf<NveSceneView>();
-  // 80 + 18 pointers is a multiple of 8 on both data models: no tail padding after `_reserved_ptr`.
+  // 80 + 18 pointers is a multiple of 8 on both data models: no tail padding after `top_layer_states`.
   c.eq(viewSize, 80 + 18 * _ptr, 'NveSceneView size (224 on 64-bit, 152 on 32-bit)');
   c.eq(ffi.sizeOf<NveTableCommand>(), nveTableCommandSize, 'NveTableCommand size (24 B)');
   c.eq(ffi.sizeOf<NveOverlayItem>(), nveOverlayItemSize, 'NveOverlayItem size (24 B)');
@@ -93,7 +93,7 @@ void runRuntimeIngress(Check c) {
   c.eq(viewOffset((v) => v.commands = p.cast(), _ptr), 80 + 14 * _ptr, 'commands');
   c.eq(viewOffset((v) => v.commandBytes = p.cast(), _ptr), 80 + 15 * _ptr, 'command_bytes');
   c.eq(viewOffset((v) => v.overlays = p.cast(), _ptr), 80 + 16 * _ptr, 'overlays');
-  c.eq(viewOffset((v) => v.reservedPtr = p.cast(), _ptr), 80 + 17 * _ptr, 'reserved_ptr is last');
+  c.eq(viewOffset((v) => v.topLayerStates = p.cast(), _ptr), 80 + 17 * _ptr, 'top_layer_states is last');
   c.eq(_offsetOf<NveScrollOffset>(12, (s) => s.ref.y = 1, 4), 8, 'NveScrollOffset.y @8');
   int tableOffset(void Function(NveTableView t) write, [int width = 4]) =>
       _offsetOf<NveTableView>(ffi.sizeOf<NveTableView>(), (t) => write(t.ref), width);

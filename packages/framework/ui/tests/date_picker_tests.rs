@@ -227,7 +227,9 @@ fn keyboard_grid_navigation_crosses_boundaries_skips_disabled_and_clamps_bounds(
     assert_eq!(state.handle_grid_key("Enter", false), DatePickerAction::Selected(d(2025, 3, 10)));
     assert!(!state.is_open());
     state.open();
-    assert_eq!(state.handle_grid_key("Escape", false), DatePickerAction::Closed);
+    // `Escape` is a runtime close request (calendar `onclose`), never a grid key.
+    assert_eq!(state.handle_grid_key("Escape", false), DatePickerAction::None);
+    assert_eq!(state.close(), DatePickerAction::Closed);
     assert!(!state.is_open());
 }
 
@@ -292,7 +294,8 @@ fn date_range_reversed_normalization_hover_preview_and_keyboard_selection() {
     assert_eq!(range.handle_grid_key("Enter", false), DateRangeAction::AnchorSet(d(2024, 3, 10)));
     assert_eq!(range.handle_grid_key("ArrowRight", false), DateRangeAction::Focused(d(2024, 3, 11)));
     assert_eq!(range.preview_range(), Some(DateRange::new(d(2024, 3, 10), d(2024, 3, 11))));
-    assert_eq!(range.handle_grid_key("Escape", false), DateRangeAction::Closed);
+    assert_eq!(range.handle_grid_key("Escape", false), DateRangeAction::None);
+    assert_eq!(range.close(), DateRangeAction::Closed);
     assert_eq!(range.anchor(), None);
     // Original committed range preserved on Escape!
     assert_eq!(range.selected(), Some(DateRange::new(d(2024, 3, 10), d(2024, 3, 15))));

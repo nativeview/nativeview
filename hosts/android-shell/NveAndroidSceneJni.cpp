@@ -115,7 +115,8 @@ bool pack(JNIEnv* env, AndroidSurface& s, jlongArray header, jobjectArray slabs)
       set_slab(env, s, slabs, frame::S_PARAGRAPH_TEXT, v.paragraph_text, v.paragraph_text_len) &&
       set_slab(env, s, slabs, frame::S_COMMANDS, r.commands().data(), bytes_of(r.commands())) &&
       set_slab(env, s, slabs, frame::S_COMMAND_BYTES, r.command_bytes().data(), r.command_bytes().size()) &&
-      set_slab(env, s, slabs, frame::S_OVERLAYS, r.overlays().data(), bytes_of(r.overlays()));
+      set_slab(env, s, slabs, frame::S_OVERLAYS, r.overlays().data(), bytes_of(r.overlays())) &&
+      set_slab(env, s, slabs, frame::S_TOP_LAYER_STATES, v.top_layer_states, v.node_capacity);
   if (!slabs_ok) return false;
   for (uint32_t t = 0u; t < v.table_count; ++t) {
     const NveTableView& tv = v.tables[t];

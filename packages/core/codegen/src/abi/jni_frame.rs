@@ -49,6 +49,7 @@ pub const SLABS: &[&str] = &[
     "commands",
     "command_bytes",
     "overlays",
+    "top_layer_states",
 ];
 /// Per-table slabs (`TS_*`), repeated `MAX_TABLES` times after `SLABS`.
 pub const TABLE_SLABS: &[&str] = &["rows", "owners", "dirty_rows", "row_index_dir", "row_index_pages"];

@@ -469,8 +469,8 @@ impl SurfaceRuntime {
         events: ValidatedEvents<'_>,
     ) -> Result<bool, RuntimeError> {
         self.render_if_changed(|inner| {
-            if let Some(app) = inner.app.as_mut() {
-                return Ok(app.dispatch_events(events));
+            if inner.app.is_some() {
+                return Ok(inner.dispatch_app_events(events));
             }
             if let Some(pair) = inner.pair.as_ref() {
                 let _ = pair.send_events(events);

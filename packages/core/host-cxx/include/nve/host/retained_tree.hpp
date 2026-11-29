@@ -85,6 +85,12 @@ struct TopLayerEntry {
   bool has_backdrop_scrim = false;
   bool light_dismiss = false;
   uint8_t layer = 0u;
+  /// `NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE`: hosts forward `Escape` / Back as a `KeyDown`; the runtime
+  /// closes the topmost escapable overlay (never a host-side close).
+  bool close_on_escape = false;
+  /// Scrim color (`NveOverlayItem::backdrop_color`, RGBA8888 `r | g<<8 | b<<16 | a<<24`), painted
+  /// behind modal / scrim overlays.
+  uint32_t backdrop_color = 0u;
 
   [[nodiscard]] bool operator==(const TopLayerEntry&) const noexcept = default;
 };
@@ -594,10 +600,12 @@ class RetainedTree {
               ov.y,
               ov.width,
               ov.height,
-              (ov.flags & NVE_OVERLAY_FLAG_MODAL) != 0u,
+              SceneReader::is_modal(ov),
               (ov.flags & NVE_OVERLAY_FLAG_BACKDROP_SCRIM) != 0u,
               (ov.flags & NVE_OVERLAY_FLAG_LIGHT_DISMISS) != 0u,
               ov.layer,
+              SceneReader::close_on_escape(ov),
+              ov.backdrop_color,
           });
         }
       }

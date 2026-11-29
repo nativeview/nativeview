@@ -93,6 +93,10 @@ impl<S: DioxusAppSpec> NveApp for DioxusSurfaceApp<S> {
         self.surface.dispatch_events(events)
     }
 
+    fn take_close_request(&mut self) -> bool {
+        self.surface.take_close_request()
+    }
+
     fn measure(&mut self, constraints: NveSizeConstraints) -> NveIntrinsicSize {
         S::measure(&mut self.surface, constraints)
     }

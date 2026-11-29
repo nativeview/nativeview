@@ -446,45 +446,85 @@ final class SceneReaderTests: XCTestCase {
 
     func testOverlaysAndValidation() throws {
         var v = nve_test_scene()!.pointee
+        let flags = UInt16(nveOverlayFlagModal | nveOverlayFlagBackdropScrim | nveOverlayFlagCloseOnEscape)
         let good = NveTestOverlayItem(
             node_id: NodeId(index: 2, generation: 1).raw,
             x: 24, y: 36, width: 220, height: 110,
-            flags: overlayFlagModal | overlayFlagBackdropScrim,
-            layer: 2, _pad: 0
+            flags: flags, layer: UInt8(nveOverlayLayerTooltip), _pad: 0,
+            backdrop_color: 0x8C2A_170F
         )
-        try withUnsafePointer(to: good) { ptr in
-            v.overlay_count = 1
-            v.overlays = ptr
-            let s = try SceneReader.open(v, expectedSchema: schema)
-            XCTAssertEqual(s.overlays.count, 1)
-            let ov = try XCTUnwrap(s.overlay(for: NodeId(index: 2, generation: 1)))
-            XCTAssertEqual(ov.x, 24)
-            XCTAssertTrue(ov.isModal && ov.hasBackdropScrim && !ov.lightDismiss)
-            XCTAssertNil(s.overlay(for: NodeId(raw: 0xDEAD)))
+        // Slot 1 hidden (closed overlay root), slot 2 hoisted (the open overlay).
+        let states: [UInt8] = [0, UInt8(nveTopLayerStateHidden), UInt8(nveTopLayerStateHoisted), 0]
+        try states.withUnsafeBufferPointer { sp in
+            v.top_layer_states = sp.baseAddress
+            try withUnsafePointer(to: good) { ptr in
+                v.overlay_count = 1
+                v.overlays = ptr
+                let s = try SceneReader.open(v, expectedSchema: schema)
+                XCTAssertEqual(s.overlays.count, 1)
+                let ov = try XCTUnwrap(s.overlay(for: NodeId(index: 2, generation: 1)))
+                XCTAssertEqual(ov.x, 24)
+                XCTAssertTrue(ov.isModal && ov.hasBackdropScrim && !ov.lightDismiss && ov.closeOnEscape)
+                XCTAssertEqual(ov.backdropColor, 0x8C2A_170F)
+                XCTAssertNil(s.overlay(for: NodeId(raw: 0xDEAD)))
+                XCTAssertEqual(s.topLayerState(for: NodeId(index: 2, generation: 1)), .hoisted)
+                XCTAssertEqual(s.topLayerState(for: NodeId(index: 1, generation: 0)), .hidden)
+                XCTAssertEqual(s.topLayerState(for: NodeId(index: 3, generation: 2)), .none)
+                XCTAssertEqual(s.topLayerState(for: NodeId(index: 2, generation: 9)), .none, "stale generation")
+                XCTAssertEqual(s.topLayerState(for: NodeId(index: 99, generation: 0)), .none, "out of range")
+            }
+
+            // NULL slabs
+            var bv = v
+            bv.overlay_count = 1
+            bv.overlays = nil
+            assertRejects(bv, .nullSlab)
+            bv = v
+            bv.top_layer_states = nil
+            assertRejects(bv, .nullSlab)
+
+            // Dead slot / stale gen / NaN / negative width / bad layer / unknown flag bits / non-zero pad
+            func item(_ id: UInt32, x: Float = 0, width: Float = 10, flags: UInt16 = 0, layer: UInt8 = 1, pad: UInt8 = 0)
+                -> NveTestOverlayItem {
+                NveTestOverlayItem(node_id: id, x: x, y: 0, width: width, height: 10, flags: flags, layer: layer,
+                                   _pad: pad, backdrop_color: 0)
+            }
+            let bads: [NveTestOverlayItem] = [
+                item(NodeId(index: 3, generation: 2).raw),
+                item(NodeId(index: 2, generation: 9).raw),
+                item(good.node_id, x: .nan),
+                item(good.node_id, width: -1),
+                item(good.node_id, layer: UInt8(nveOverlayLayerMax) + 1),
+                item(good.node_id, flags: 0x80),
+                item(good.node_id, flags: UInt16(nveOverlayFlagMask) + 1),
+                item(good.node_id, pad: 1),
+            ]
+            for bad in bads {
+                withUnsafePointer(to: bad) { ptr in
+                    var mv = v
+                    mv.overlay_count = 1
+                    mv.overlays = ptr
+                    assertRejects(mv, .invalidOverlay)
+                }
+            }
         }
 
-        // NULL slab
-        var bv = v
-        bv.overlay_count = 1
-        bv.overlays = nil
-        assertRejects(bv, .nullSlab)
-
-        // Dead slot / stale gen / NaN / negative width / bad layer / bad flags / non-zero pad
-        let bads: [NveTestOverlayItem] = [
-            NveTestOverlayItem(node_id: NodeId(index: 3, generation: 2).raw, x: 0, y: 0, width: 10, height: 10, flags: 0, layer: 1, _pad: 0),
-            NveTestOverlayItem(node_id: NodeId(index: 2, generation: 9).raw, x: 0, y: 0, width: 10, height: 10, flags: 0, layer: 1, _pad: 0),
-            NveTestOverlayItem(node_id: good.node_id, x: .nan, y: 0, width: 10, height: 10, flags: 0, layer: 1, _pad: 0),
-            NveTestOverlayItem(node_id: good.node_id, x: 0, y: 0, width: -1, height: 10, flags: 0, layer: 1, _pad: 0),
-            NveTestOverlayItem(node_id: good.node_id, x: 0, y: 0, width: 10, height: 10, flags: 0, layer: 4, _pad: 0),
-            NveTestOverlayItem(node_id: good.node_id, x: 0, y: 0, width: 10, height: 10, flags: 0x80, layer: 1, _pad: 0),
-            NveTestOverlayItem(node_id: good.node_id, x: 0, y: 0, width: 10, height: 10, flags: 0, layer: 1, _pad: 1),
-        ]
-        for bad in bads {
-            withUnsafePointer(to: bad) { ptr in
+        // An out-of-range state byte, and an overlay item whose slot is not hoisted.
+        let badState: [UInt8] = [0, UInt8(nveTopLayerStateHidden) + 1, UInt8(nveTopLayerStateHoisted), 0]
+        badState.withUnsafeBufferPointer { sp in
+            var mv = v
+            mv.overlay_count = 0
+            mv.top_layer_states = sp.baseAddress
+            assertRejects(mv, .invalidTopLayerState)
+        }
+        let notHoisted: [UInt8] = [0, 0, UInt8(nveTopLayerStateHidden), 0]
+        notHoisted.withUnsafeBufferPointer { sp in
+            withUnsafePointer(to: good) { ptr in
                 var mv = v
                 mv.overlay_count = 1
                 mv.overlays = ptr
-                assertRejects(mv, .invalidOverlay)
+                mv.top_layer_states = sp.baseAddress
+                assertRejects(mv, .invalidTopLayerState)
             }
         }
     }

@@ -266,33 +266,20 @@ impl FocusScope {
 pub enum FocusTrapAction {
     /// Focus moved within the trap to this element ID.
     FocusChanged(String),
-    /// `Escape` dismissed the trap; caller should close the overlay and restore focus if present.
-    Dismiss { restore_focus: Option<String> },
     /// Key was not handled by the trap.
     Ignored,
 }
 
 /// Focus trap for modal overlays (`Dialog`, `Popover`, `DropdownMenu`).
 ///
-/// Traps `Tab` / `Shift+Tab` inside an ordered [`FocusScope`], handles `Escape` dismissal,
-/// and restores the previously focused ID upon deactivation.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Traps `Tab` / `Shift+Tab` inside an ordered [`FocusScope`] and restores the previously
+/// focused ID upon deactivation. `Escape` is not the trap's: an unconsumed `Escape` is a runtime
+/// close request delivered to the overlay's `onclose` ([INV:close-request-single-path]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FocusTrap {
     scope: FocusScope,
     open: bool,
     previous_focus: Option<String>,
-    close_on_escape: bool,
-}
-
-impl Default for FocusTrap {
-    fn default() -> Self {
-        Self {
-            scope: FocusScope::new(),
-            open: false,
-            previous_focus: None,
-            close_on_escape: true,
-        }
-    }
 }
 
 impl FocusTrap {
@@ -301,7 +288,6 @@ impl FocusTrap {
             scope: FocusScope::with_items(items),
             open: false,
             previous_focus: None,
-            close_on_escape: true,
         }
     }
 
@@ -311,11 +297,6 @@ impl FocusTrap {
         S: Into<String>,
     {
         Self::new(ids.into_iter().map(FocusableEntry::new))
-    }
-
-    pub fn with_close_on_escape(mut self, enabled: bool) -> Self {
-        self.close_on_escape = enabled;
-        self
     }
 
     pub fn is_open(&self) -> bool {
@@ -352,7 +333,7 @@ impl FocusTrap {
         self.previous_focus.take()
     }
 
-    /// Processes a keyboard event (`Tab`, `Shift+Tab`, `Escape`) while the trap is open.
+    /// Processes a keyboard event (`Tab`, `Shift+Tab`) while the trap is open.
     pub fn handle_key(&mut self, key: &str, shift: bool) -> FocusTrapAction {
         if !self.open {
             return FocusTrapAction::Ignored;
@@ -368,10 +349,6 @@ impl FocusTrap {
                     Some(id) => FocusTrapAction::FocusChanged(id.to_owned()),
                     None => FocusTrapAction::Ignored,
                 }
-            }
-            "Escape" | "Esc" if self.close_on_escape => {
-                let restore_focus = self.deactivate();
-                FocusTrapAction::Dismiss { restore_focus }
             }
             _ => FocusTrapAction::Ignored,
         }

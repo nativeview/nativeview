@@ -9,7 +9,7 @@ mod staging;
 use std::path::{Path, PathBuf};
 
 use nve_abi::{
-    slab_ptr, HostServiceId, NveAppHandle, NveBufferSlice, NveComponentApi, NveDevApi,
+    slab_ptr, DispatchResult, HostServiceId, NveAppHandle, NveBufferSlice, NveComponentApi, NveDevApi,
     NveDirectHostApi, NveDirectHostEnv, NveGestureDisposition, NveHostApi, NveHostCallbacks,
     NveIntrinsicSize, NveLayoutApi, NveMapEntry, NveSizeConstraints, NveSurfaceApi, SurfaceId,
     ValidatedEvents, NVE_IFACE_COMPONENT, NVE_IFACE_DEV, NVE_IFACE_DIRECT_HOST, NVE_IFACE_HOST,
@@ -64,6 +64,8 @@ pub struct HotAppInstance {
     handle: NveAppHandle,
     surface_id: SurfaceId,
     generation: u64,
+    /// `NVE_DISPATCH_RESULT_CLOSE_REQUEST` of the last `dispatch_events`, until taken.
+    close_request: bool,
 }
 
 impl HotAppInstance {
@@ -129,6 +131,7 @@ impl HotAppInstance {
             handle,
             surface_id,
             generation,
+            close_request: false,
         })
     }
 
@@ -156,10 +159,20 @@ impl HotAppInstance {
         unsafe { (self.surface.render)(self.handle, frame_id).as_slice() }
     }
 
-    /// Forwards a validated zero-copy event batch directly across the C FFI boundary.
+    /// Forwards a validated zero-copy event batch directly across the C FFI boundary; returns
+    /// `NVE_DISPATCH_RESULT_DIRTY` and latches `NVE_DISPATCH_RESULT_CLOSE_REQUEST` for
+    /// [`Self::take_close_request`].
     pub fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
         // SAFETY: `self.handle` is live and `events` stays valid for the synchronous FFI call.
-        unsafe { (self.surface.dispatch_events)(self.handle, events.as_raw_batch()) != 0 }
+        let raw = unsafe { (self.surface.dispatch_events)(self.handle, events.as_raw_batch()) };
+        let result = DispatchResult::from_bits_truncate(raw);
+        self.close_request = result.is_close_request();
+        result.is_dirty()
+    }
+
+    /// Takes the close request of the last [`Self::dispatch_events`].
+    pub fn take_close_request(&mut self) -> bool {
+        std::mem::take(&mut self.close_request)
     }
 
     pub fn measure(&mut self, constraints: NveSizeConstraints) -> Option<NveIntrinsicSize> {

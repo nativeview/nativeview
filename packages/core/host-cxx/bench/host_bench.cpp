@@ -45,6 +45,7 @@ constexpr auto kSparseValue = nve::host::field(1, 0, 32, NVE_FIELD_U32);
 struct Frame {
   std::vector<NveNodeRow> rows;
   std::vector<NveLayoutRect> rects;
+  std::vector<uint8_t> top_layer_states;
   std::vector<uint32_t> children;
   std::vector<uint32_t> dirty;
   std::vector<uint32_t> moved;
@@ -63,6 +64,7 @@ struct Frame {
     const uint32_t capacity = nodes + 2u;  // null slot 0 + root slot 1
     rows.resize(capacity);
     rects.resize(capacity);
+    top_layer_states.assign(capacity, static_cast<uint8_t>(NVE_TOP_LAYER_STATE_NONE));
     table_rows.assign(static_cast<size_t>(capacity) * kTableWords, 0u);
     const uint32_t pages = (capacity + NVE_ROW_INDEX_PAGE_LEN - 1u) / NVE_ROW_INDEX_PAGE_LEN;
     sparse_dir.resize(pages);
@@ -110,6 +112,7 @@ struct Frame {
     view.node_capacity = capacity;
     view.rows = rows.data();
     view.rects = rects.data();
+    view.top_layer_states = top_layer_states.data();
     view.text_slab = reinterpret_cast<const uint8_t*>(text.data());
     view.text_slab_len = static_cast<uint32_t>(text.size());
     view.children_slab = children.data();

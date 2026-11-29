@@ -187,10 +187,19 @@ pub fn should_prevent_default_widget_key(
     }
 }
 
+/// Whether the expanded `Escape` key listener is a widget whose own key policy consumes `Escape`
+/// (WAI-ARIA collapsible listbox `role="combobox"`, or a tooltip trigger owning an open
+/// `role="tooltip"` bubble). Every other overlay closes through the browser's own close request
+/// ([INV:close-request-single-path]), so its `Escape` must keep its default action.
+#[inline]
+pub fn is_escape_owning_widget(role: Option<&str>, owns_open_tooltip: bool) -> bool {
+    role == Some("combobox") || owns_open_tooltip
+}
+
 /// Pure decision determining whether `Escape` should call synchronous `ev.prevent_default()` so
 /// Chromium's post-`keydown` `CloseWatcher` does not ALSO dismiss an enclosing
-/// `<dialog closedby="any">` after a nested `Select`/`Combobox`/`DropdownMenu`/`Tooltip`
-/// handles `Escape` synchronously and closes its own popup.
+/// `<dialog closedby="any">` after a nested `Select` / `Combobox` / `Tooltip` handles `Escape`
+/// synchronously and closes its own popup ([`is_escape_owning_widget`]).
 #[inline]
 pub fn should_prevent_default_escape_for_popup(
     key: &str,
@@ -381,8 +390,8 @@ mod wasm {
 
     use super::{
         ARROW_OWNER_SELECTOR, ArrowAxes, BodyKeyRoute, KeyInterceptors, WebKeyDisposition,
-        WebKeyEventInfo, is_text_like_input_type, should_prevent_default_escape_for_popup,
-        should_prevent_default_widget_key,
+        WebKeyEventInfo, is_escape_owning_widget, is_text_like_input_type,
+        should_prevent_default_escape_for_popup, should_prevent_default_widget_key,
     };
     use crate::events::{
         DomListenerGuard, collect_ancestors, now_us, read_dom_input_value, target_to_element,
@@ -583,19 +592,19 @@ mod wasm {
             let target_role = el.as_ref().and_then(|e| e.get_attribute("role"));
             let key_listener_owns_open_popup = key == "Escape"
                 && key_hit.is_some_and(|(_, key_el)| {
-                    el.as_ref().is_some_and(|target_el| {
-                        let expanded_owner = target_el
-                            .closest("[aria-expanded=\"true\"]")
-                            .ok()
-                            .flatten()
-                            .is_some_and(|exp| r.contains(Some(&exp)) && exp.contains(Some(key_el)));
-                        let open_popover_owner = target_el
-                            .closest("[popover]:popover-open")
-                            .ok()
-                            .flatten()
-                            .is_some_and(|pop| r.contains(Some(&pop)) && pop.contains(Some(key_el)));
-                        expanded_owner || open_popover_owner
-                    })
+                    let owns_open_tooltip = || {
+                        key_el.parent_element().is_some_and(|p| {
+                            p.query_selector(":scope > [role=\"tooltip\"]:popover-open")
+                                .ok()
+                                .flatten()
+                                .is_some()
+                        })
+                    };
+                    key_el.get_attribute("aria-expanded").as_deref() == Some("true")
+                        && is_escape_owning_widget(
+                            key_el.get_attribute("role").as_deref(),
+                            owns_open_tooltip(),
+                        )
                 });
             let widget_prevent = should_prevent_default_widget_key(
                 &key,

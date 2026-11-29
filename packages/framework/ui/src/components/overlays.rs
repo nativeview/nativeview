@@ -50,7 +50,8 @@ pub(crate) fn resolve_anchored_position(
 /// Accessible modal dialog emitting native HTML5 `<dialog closedby="...">` + Invoker Commands
 /// (`<button command="show-modal" commandfor="...">` / `<button command="close" commandfor="...">`)
 /// on Web while preserving native Skia/Headless [`FocusTrap`] (`Tab`/`Shift+Tab` wrap-around +
-/// focus restoration), `Escape` dismissal, and backdrop scrim dismissal.
+/// focus restoration) and backdrop scrim dismissal. `Escape` / Back reaches `onclose` as a
+/// runtime close request when `close_on_escape` ([INV:close-request-single-path]).
 #[component]
 pub fn Dialog(
     open: bool,
@@ -76,9 +77,7 @@ pub fn Dialog(
     let base_id = use_instance_id("nve-dialog", test_id.as_deref());
     let focus_scope: Option<Signal<FocusScope>> = use_hook(use_focus_scope);
     let cleanup = use_hook(|| Rc::new(RefCell::new(DialogTrapCleanup::default())));
-    let mut trap = use_signal(|| {
-        FocusTrap::from_ids(focusable_ids.iter().cloned()).with_close_on_escape(close_on_escape)
-    });
+    let mut trap = use_signal(|| FocusTrap::from_ids(focusable_ids.iter().cloned()));
     let latch = use_close_latch(open);
 
     // Release active focus-trap state if the dialog unmounts while open (Pass-4 P2-1).
@@ -292,7 +291,7 @@ pub fn Dialog(
     let dialog_table = super::html_tables::html_dialog_table(
         open,
         closedby.to_owned(),
-        OverlaySpec::modal(open, close_on_backdrop),
+        OverlaySpec::modal(open, close_on_backdrop, close_on_escape, theme.scrim),
         dialog_data,
     );
     let close_invoker = super::html_tables::html_invoker_table(
@@ -318,10 +317,6 @@ pub fn Dialog(
     let dialog_el = rsx! {
         ModalShortcutScope {
             open,
-            close_on_escape,
-            on_escape: move |()| {
-                let _ = dismiss();
-            },
             view {
             id: "{dialog_id}",
             test_id: "{base_id}",
@@ -343,25 +338,16 @@ pub fn Dialog(
                     return;
                 }
                 let data = ev.data();
-                match data.key.as_str() {
-                    "Escape" | "Esc" if close_on_escape => {
-                        if dismiss() {
-                            ev.stop_propagation();
-                        }
+                if data.key == "Tab"
+                    && let FocusTrapAction::FocusChanged(next_id) =
+                        trap.write().handle_key(&data.key, data.shift)
+                {
+                    ev.stop_propagation();
+                    cleanup_key.borrow_mut().active_focus = Some(next_id.clone());
+                    notify_focus_scope(&next_id);
+                    if let Some(handler) = on_focus_change {
+                        handler.call(Some(next_id));
                     }
-                    "Tab" => {
-                        if let FocusTrapAction::FocusChanged(next_id) =
-                            trap.write().handle_key(&data.key, data.shift)
-                        {
-                            ev.stop_propagation();
-                            cleanup_key.borrow_mut().active_focus = Some(next_id.clone());
-                            notify_focus_scope(&next_id);
-                            if let Some(handler) = on_focus_change {
-                                handler.call(Some(next_id));
-                            }
-                        }
-                    }
-                    _ => {}
                 }
             },
             if let Some(ref heading) = title {
@@ -582,6 +568,7 @@ pub fn Popover(
         popover_mode.to_owned(),
         open,
         OverlaySpec::anchored(OverlayLayer::Popover, trigger_id.clone(), open, resolved_opts)
+            .with_close_on_escape(close_on_escape)
             .with_manual(is_manual_popover),
         popover_data,
     );
@@ -601,15 +588,9 @@ pub fn Popover(
                 nve_style: trigger_style,
                 onpress: move |_| latch.toggle(on_open_change),
                 onkeydown: move |ev: KeyEvent| {
-                    match ev.data().key.as_str() {
-                        "Escape" | "Esc" if close_on_escape => {
-                            latch.close_on_escape(&ev, on_open_change);
-                        }
-                        "Enter" | " " | "Space" => {
-                            ev.stop_propagation();
-                            latch.toggle(on_open_change);
-                        }
-                        _ => {}
+                    if matches!(ev.data().key.as_str(), "Enter" | " " | "Space") {
+                        ev.stop_propagation();
+                        latch.toggle(on_open_change);
                     }
                 },
                 text {
@@ -628,11 +609,6 @@ pub fn Popover(
                     // Native light dismiss / `Esc` / `popovertargetaction=hide` (target-only).
                     onclose: move |_: CustomEvent| {
                         let _ = latch.close(on_open_change);
-                    },
-                    onkeydown: move |ev: KeyEvent| {
-                        if close_on_escape {
-                            latch.close_on_escape(&ev, on_open_change);
-                        }
                     },
                     {children}
                 }

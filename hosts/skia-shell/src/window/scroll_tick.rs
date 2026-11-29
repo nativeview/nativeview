@@ -88,7 +88,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             for &(id, nx, ny, cw, ch) in &scroll_events {
                 batch.push_scroll(self.surface_id, id, ts, nx, ny, cw, ch);
             }
-            if self.app.dispatch_events(batch.as_validated()) {
+            if self.dispatch_app_events(batch.as_validated()) {
                 let _ = self.render_and_rasterize();
                 app_rendered = true;
             }

@@ -1,7 +1,7 @@
 //! Cached scene geometry (`rects`, `scroll_offsets`, `scroll_content`, focus, scale) implementing
 //! [`A11yGeometryProvider`] for [`crate::WinA11yBridge`].
 
-use nve_abi::{NveLayoutRect, NveOverlayItem, NveScrollOffset, NVE_OVERLAY_FLAG_MODAL};
+use nve_abi::{NveLayoutRect, NveOverlayFlags, NveOverlayItem, NveScrollOffset};
 use nve_accessibility::{A11yGeometryProvider, A11yOverlayInfo};
 use nve_engine::LayoutRect;
 use nve_store::{NodeId, NodeStore, NveTable};
@@ -204,7 +204,7 @@ impl A11yGeometryProvider for SceneGeo {
             origin_y: ov.y,
             width: ov.width,
             height: ov.height,
-            is_modal: (ov.flags & NVE_OVERLAY_FLAG_MODAL) != 0,
+            is_modal: ov.flags.contains(NveOverlayFlags::MODAL),
         })
     }
 }

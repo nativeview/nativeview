@@ -85,6 +85,7 @@ typedef struct NveTestOverlayItem {
   uint16_t flags;
   uint8_t layer;
   uint8_t _pad;
+  uint32_t backdrop_color;
 } NveTestOverlayItem;
 
 typedef struct NveTestParagraphSpan {
@@ -139,7 +140,7 @@ typedef struct NveTestSceneView {
   const NveTestTableCommand* commands;
   const uint8_t* command_bytes;
   const NveTestOverlayItem* overlays;
-  const uint8_t* _reserved_ptr;
+  const uint8_t* top_layer_states;
 } NveTestSceneView;
 
 _Static_assert(sizeof(NveTestNodeRow) == 32, "NveNodeRow is 32 bytes");
@@ -149,7 +150,8 @@ _Static_assert(sizeof(NveTestLayoutRect) == 16, "NveLayoutRect is 16 bytes");
 _Static_assert(sizeof(NveTestTextRun) == 48, "NveTextRun is 48 bytes");
 _Static_assert(sizeof(NveTestParagraphSpan) == 32, "NveParagraphSpan is 32 bytes");
 _Static_assert(sizeof(NveTestTableCommand) == 24, "NveTableCommand is 24 bytes");
-_Static_assert(sizeof(NveTestOverlayItem) == 24, "NveOverlayItem is 24 bytes");
+_Static_assert(sizeof(NveTestOverlayItem) == 28, "NveOverlayItem is 28 bytes");
+_Static_assert(offsetof(NveTestOverlayItem, backdrop_color) == 24, "NveOverlayItem.backdrop_color @24");
 _Static_assert(offsetof(NveTestSceneView, table_count) == 36, "NveSceneView.table_count @36");
 _Static_assert(offsetof(NveTestSceneView, scene_epoch) == 44, "NveSceneView.scene_epoch @44");
 _Static_assert(offsetof(NveTestSceneView, dirty_resource_count) == 48, "NveSceneView.dirty_resource_count @48");
@@ -170,7 +172,7 @@ _Static_assert(offsetof(NveTestSceneView, paragraph_text) == 184, "NveSceneView.
 _Static_assert(offsetof(NveTestSceneView, commands) == 192, "NveSceneView.commands @192");
 _Static_assert(offsetof(NveTestSceneView, command_bytes) == 200, "NveSceneView.command_bytes @200");
 _Static_assert(offsetof(NveTestSceneView, overlays) == 208, "NveSceneView.overlays @208");
-_Static_assert(offsetof(NveTestSceneView, _reserved_ptr) == 216, "NveSceneView._reserved_ptr @216");
+_Static_assert(offsetof(NveTestSceneView, top_layer_states) == 216, "NveSceneView.top_layer_states @216");
 _Static_assert(sizeof(NveTestSceneView) == 224, "NveSceneView is 224 bytes");
 _Static_assert(offsetof(NveTestTableView, row_index_dir_len) == 24, "NveTableView.row_index_dir_len @24");
 _Static_assert(offsetof(NveTestTableView, rows) == 32, "NveTableView.rows @32");

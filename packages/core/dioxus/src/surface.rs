@@ -63,6 +63,8 @@ pub struct DioxusSurface {
     pub(crate) vdom: VirtualDom,
     pub(crate) writer: NveMutationWriter,
     pub(crate) event_slots: crate::events::EventSlots,
+    /// Unconsumed close request of the last `dispatch_events` (see [`Self::take_close_request`]).
+    pub(crate) close_request: bool,
     initialized: bool,
     pending_hot_patches: PendingHotPatchQueue,
     signal_registry: Rc<RefCell<SignalRegistry>>,
@@ -106,6 +108,7 @@ impl DioxusSurface {
             vdom,
             writer: NveMutationWriter::new(surface_id),
             event_slots: crate::events::EventSlots::new(),
+            close_request: false,
             initialized: false,
             pending_hot_patches: PendingHotPatchQueue::default(),
             signal_registry,

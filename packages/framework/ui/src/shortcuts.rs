@@ -5,7 +5,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use dioxus_core::{provide_context, try_consume_context, use_drop, use_hook, Element, EventHandler};
+use dioxus_core::{provide_context, try_consume_context, use_drop, use_hook, Element};
 use dioxus_core_macro::{component, Props};
 use dioxus_signals::{ReadableExt, Signal, WritableExt};
 use nve_abi::hash::HashMap;
@@ -265,28 +265,14 @@ pub fn use_shortcut(spec: ShortcutSpec, handler: impl FnMut() + 'static) {
     });
 }
 
-#[component]
-fn ModalEscapeBinding(on_escape: Option<EventHandler<()>>) -> Element {
-    use_shortcut(
-        ShortcutSpec::named(ModFlags::EMPTY, NamedShortcutKey::Escape).allow_in_text_input(),
-        move || {
-            if let Some(handler) = on_escape {
-                handler.call(());
-            }
-        },
-    );
-    rsx! {}
-}
-
 /// Modal shortcut barrier automatically mounted by [`crate::Dialog`], [`crate::Sheet`], and
 /// [`crate::BottomSheet`]: blocks lower-scope shortcuts whenever `open == true` (and never when
-/// closed with `keep_mounted: true`) while optionally wiring `Escape` dismissal.
+/// closed with `keep_mounted: true`). It binds no `Escape`: an unconsumed `Escape` is a runtime
+/// close request delivered to the modal's `onclose` ([INV:close-request-single-path]).
 #[component]
 pub fn ModalShortcutScope(
     open: bool,
     #[props(default = 100)] priority: i16,
-    #[props(default = true)] close_on_escape: bool,
-    #[props(default)] on_escape: Option<EventHandler<()>>,
     children: Element,
 ) -> Element {
     rsx! {
@@ -294,9 +280,6 @@ pub fn ModalShortcutScope(
             priority,
             active: open,
             blocks_lower_scopes: true,
-            if close_on_escape && on_escape.is_some() {
-                ModalEscapeBinding { on_escape }
-            }
             {children}
         }
     }

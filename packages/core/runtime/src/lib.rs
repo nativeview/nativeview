@@ -10,6 +10,7 @@ pub mod app;
 mod app_files;
 pub mod builder;
 pub mod c_api;
+mod close_request;
 mod delta;
 pub mod direct;
 mod hooks;

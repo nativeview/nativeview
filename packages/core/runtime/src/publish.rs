@@ -3,12 +3,12 @@
 
 use nve_abi::table::NVE_ROW_INDEX_PAGE_LEN;
 use nve_abi::{
-    slab_ptr, ArenaOffset, ByteLen, NveNodeRow, NveOverlayItem, NveSceneView, NveScrollOffset,
-    NveTableCommand, NVE_OVERLAY_FLAG_BACKDROP_SCRIM, NVE_OVERLAY_FLAG_LIGHT_DISMISS,
-    NVE_OVERLAY_FLAG_MODAL, NVE_RUNTIME_SCHEMA_HASH,
+    slab_ptr, ArenaOffset, ByteLen, NveNodeRow, NveOverlayFlags, NveOverlayItem, NveSceneView,
+    NveScrollOffset, NveTableCommand, NVE_RUNTIME_SCHEMA_HASH,
 };
 use nve_layout::ScrollOffsets;
 use nve_store::{ChangeSet, NodeStore, TableSlot};
+use nve_tables::tables::TopLayerState;
 
 use crate::builder::Timer;
 use crate::state::{layout_rect_to_abi, PublishedResources, SurfaceState};
@@ -77,6 +77,7 @@ impl SurfaceState {
             || v.command_bytes != slab_ptr(&self.published_command_bytes)
             || v.overlay_count as usize != self.published_overlays.len()
             || v.overlays != slab_ptr(&self.published_overlays)
+            || v.top_layer_states != top_layer_states_ptr(self.scene.top_layer().states(), v.node_capacity as usize)
         {
             return false;
         }
@@ -223,16 +224,11 @@ impl SurfaceState {
 
         self.published_overlays.clear();
         for ro in self.scene.open_overlays() {
-            let mut flags = 0u16;
-            if ro.is_modal {
-                flags |= NVE_OVERLAY_FLAG_MODAL;
-            }
-            if ro.has_backdrop_scrim {
-                flags |= NVE_OVERLAY_FLAG_BACKDROP_SCRIM;
-            }
-            if ro.light_dismiss {
-                flags |= NVE_OVERLAY_FLAG_LIGHT_DISMISS;
-            }
+            let mut flags = NveOverlayFlags::NONE;
+            flags.set(NveOverlayFlags::MODAL, ro.is_modal);
+            flags.set(NveOverlayFlags::BACKDROP_SCRIM, ro.has_backdrop_scrim);
+            flags.set(NveOverlayFlags::LIGHT_DISMISS, ro.light_dismiss);
+            flags.set(NveOverlayFlags::CLOSE_ON_ESCAPE, ro.close_on_escape);
             self.published_overlays.push(NveOverlayItem {
                 node_id: ro.node,
                 x: ro.origin_x,
@@ -240,12 +236,14 @@ impl SurfaceState {
                 width: ro.width,
                 height: ro.height,
                 flags,
-                layer: ro.layer as u8,
+                layer: ro.layer.into(),
                 _pad: 0,
+                backdrop_color: ro.backdrop_color.to_u32(),
             });
         }
 
         let rows_slice = store.node_rows();
+        let top_layer_states = top_layer_states_ptr(self.scene.top_layer().states(), rows_slice.len());
         let text_slab = store.text_slab();
         let children_slab = store.children_slab();
         if let Some(p) = self.scene.paragraphs_mut() {
@@ -300,7 +298,7 @@ impl SurfaceState {
             commands: slab_ptr(&self.published_commands),
             command_bytes: slab_ptr(&self.published_command_bytes),
             overlays: slab_ptr(&self.published_overlays),
-            _reserved_ptr: core::ptr::null(),
+            top_layer_states,
         };
 
         self.published_resources = resources;
@@ -312,4 +310,16 @@ impl SurfaceState {
         }
         self.needs_publish = false;
     }
+}
+
+/// `NveSceneView::top_layer_states`: the layout engine's `TopLayerIndex::states()` column itself
+/// (`#[repr(u8)]` discriminants are the `NVE_TOP_LAYER_STATE_*` values), zero-copy. The index
+/// covers every store slot after each commit; were it ever shorter than `capacity`, the view gets
+/// a null slab that every reader rejects (`NullSlab`) instead of an over-read.
+fn top_layer_states_ptr(states: &[TopLayerState], capacity: usize) -> *const u8 {
+    debug_assert!(states.len() >= capacity, "TopLayerIndex must cover every store slot");
+    if capacity == 0 || states.len() < capacity {
+        return core::ptr::null();
+    }
+    slab_ptr(states).cast::<u8>()
 }

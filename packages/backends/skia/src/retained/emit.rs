@@ -18,8 +18,7 @@ use nve_tables::transform::Transform2D;
 use super::chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
 use super::paragraph_arena::{has_focused_inline_run, is_plain_single_run_paragraph};
 use super::property_tree::{
-    ClipNode, EffectNode, ScrollPropIdx, ScrollPropertyNode, TransformNode, TF_BACKDROP_SCRIM,
-    TF_HAS_TRANSFORM, TF_IS_STICKY, TF_IS_TOP_LAYER, TF_SHOW_SCROLLBARS,
+    ClipNode, EffectNode, ScrollPropIdx, ScrollPropertyNode, TransformNode, TF_HAS_TRANSFORM, TF_IS_STICKY, TF_IS_TOP_LAYER, TF_SHOW_SCROLLBARS,
 };
 use super::sync::SkiaStackingStyleSource;
 use crate::display_list::effective_background_fill_res;
@@ -148,11 +147,8 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
         if has_scroll_table {
             tf_node.flags |= TF_SHOW_SCROLLBARS;
         }
-        if let Some(ro) = resolved_overlay {
+        if resolved_overlay.is_some() {
             tf_node.flags |= TF_IS_TOP_LAYER;
-            if ro.has_backdrop_scrim {
-                tf_node.flags |= TF_BACKDROP_SCRIM;
-            }
         }
 
         clip_node.clips_children = !style_src.is_display_contents(self.store, id)

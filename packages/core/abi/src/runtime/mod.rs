@@ -13,14 +13,16 @@ use nve_abi_macros::{NveAbi, ReprEnum};
 
 use crate::id::{ArenaOffset, ByteLen, NodeId};
 use crate::schema::{
-    concat_abi_slices, hash_abi_descriptor_into, hash_tag_str, AbiCallbackDescriptor,
-    AbiEnumDescriptor, AbiFileDescriptor, AbiRecordDescriptor, AbiVtableDescriptor, NveEnumSchema,
+    concat_abi_slices, hash_abi_descriptor_into, hash_tag_str, AbiAliasDescriptor,
+    AbiCallbackDescriptor,
+    AbiEnumDescriptor, AbiFileDescriptor, AbiRecordDescriptor, AbiVtableDescriptor,
+    NveAliasSchema, NveEnumSchema,
     NveStructSchema, NveVtableSchema,
 };
 use crate::table::NveTableView;
 use crate::value::NveStrSlice;
 
-pub use overlay::NveOverlayItem;
+pub use overlay::{NveOverlayFlags, NveOverlayItem, NveOverlayLayer};
 pub use paragraph::{
     NveParagraphSpan, NveTextParagraphView, NveTextRun, ParagraphRunCount, ParagraphRunIndex,
     TextRunFlags,
@@ -31,7 +33,7 @@ nve_abi_macros::abi_consts! {
     const RUNTIME_CONSTS;
 
     /// Current C ABI version expected by `nve_runtime_get_interface(uint32_t abi_version)`.
-    pub const NVE_RUNTIME_ABI_VERSION: u32 = 9;
+    pub const NVE_RUNTIME_ABI_VERSION: u32 = 10;
     /// Exact byte size of one `NveLayoutRect` record (16 bytes).
     pub const NVE_LAYOUT_RECT_SIZE: usize = 16;
     /// Exact byte size of one `NveNodeRow` record (32 bytes, matching `nve_store::NodeRow`).
@@ -42,14 +44,36 @@ nve_abi_macros::abi_consts! {
     pub const NVE_PARAGRAPH_SPAN_SIZE: usize = 32;
     /// Exact byte size of one `NveTableCommand` record (24 bytes).
     pub const NVE_TABLE_COMMAND_SIZE: usize = 24;
-    /// Exact byte size of one `NveOverlayItem` record (24 bytes).
-    pub const NVE_OVERLAY_ITEM_SIZE: usize = 24;
-    /// `NveOverlayItem::flags`: overlay is modal (blocks background pointer, scroll, focus, and a11y).
+    /// Exact byte size of one `NveOverlayItem` record (28 bytes).
+    pub const NVE_OVERLAY_ITEM_SIZE: usize = 28;
+    /// `NveOverlayItem::flags`: overlay is modal (blocks background pointer, scroll, focus, and
+    /// a11y; owns close requests even without `CLOSE_ON_ESCAPE`).
     pub const NVE_OVERLAY_FLAG_MODAL: u16 = 1 << 0;
-    /// `NveOverlayItem::flags`: paint a viewport backdrop scrim behind this overlay.
+    /// `NveOverlayItem::flags`: paint a viewport scrim of `NveOverlayItem::backdrop_color` behind this overlay.
     pub const NVE_OVERLAY_FLAG_BACKDROP_SCRIM: u16 = 1 << 1;
     /// `NveOverlayItem::flags`: outside/backdrop press emits `Custom { name: "close" }`.
     pub const NVE_OVERLAY_FLAG_LIGHT_DISMISS: u16 = 1 << 2;
+    /// `NveOverlayItem::flags`: an unconsumed close request (`Escape` / `GoBack` key down) emits
+    /// a target-only `Custom { name: "close" }` to this overlay; the runtime routes it, hosts never do.
+    pub const NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE: u16 = 1 << 3;
+    /// Every defined `NveOverlayItem::flags` bit; readers reject any other bit.
+    pub const NVE_OVERLAY_FLAG_MASK: u16 = 0xF;
+    /// `NveOverlayItem::layer`: anchored or manual popover.
+    pub const NVE_OVERLAY_LAYER_POPOVER: u8 = 0;
+    /// `NveOverlayItem::layer`: modal dialog / sheet.
+    pub const NVE_OVERLAY_LAYER_MODAL: u8 = 1;
+    /// `NveOverlayItem::layer`: tooltip (`popover="hint"`).
+    pub const NVE_OVERLAY_LAYER_TOOLTIP: u8 = 2;
+    /// `NveOverlayItem::layer`: menu / listbox.
+    pub const NVE_OVERLAY_LAYER_MENU: u8 = 3;
+    /// Largest valid `NveOverlayItem::layer`; readers reject anything above it.
+    pub const NVE_OVERLAY_LAYER_MAX: u8 = 3;
+    /// `NveSceneView::top_layer_states`: not a top-layer root.
+    pub const NVE_TOP_LAYER_STATE_NONE: u8 = 0;
+    /// `NveSceneView::top_layer_states`: effectively-open top-layer root (listed in `overlays`).
+    pub const NVE_TOP_LAYER_STATE_HOISTED: u8 = 1;
+    /// `NveSceneView::top_layer_states`: closed overlay root; its subtree stays alive but hidden.
+    pub const NVE_TOP_LAYER_STATE_HIDDEN: u8 = 2;
     /// Sentinel value in `NveSceneView::node_to_paragraph` meaning the node is not a paragraph root.
     #[nve_abi(hex)]
     pub const NVE_PARAGRAPH_NONE: u32 = u32::MAX;
@@ -90,11 +114,19 @@ nve_abi_macros::abi_consts! {
 }
 
 nve_abi_macros::abi_aliases! {
-    const RUNTIME_ALIASES;
+    const RUNTIME_HANDLE_ALIASES;
 
     /// Opaque handle to a live `nve-runtime` surface instance.
     pub type NveRuntimeHandle = *mut c_void;
 }
+
+concat_abi_slices!(RUNTIME_ALIASES: [AbiAliasDescriptor] = [
+    RUNTIME_HANDLE_ALIASES,
+    &[
+        <NveOverlayFlags as NveAliasSchema>::SCHEMA,
+        <NveOverlayLayer as NveAliasSchema>::SCHEMA,
+    ],
+]);
 
 nve_abi_macros::abi_callbacks! {
     const RUNTIME_HOOK_CALLBACKS;
@@ -473,8 +505,11 @@ pub struct NveSceneView {
     pub command_bytes: *const u8,
     /// Borrowed slice of `overlay_count` [`NveOverlayItem`] entries in back-to-front paint order.
     pub overlays: *const NveOverlayItem,
-    /// Explicit reserved pointer keeping `NveSceneView`'s pointer count even (zero 32-bit tail padding; null).
-    pub _reserved_ptr: *const u8,
+    /// Borrowed slice of `node_capacity` `NVE_TOP_LAYER_STATE_*` bytes indexed by `NodeId`
+    /// index: `HOISTED` for every effectively-open top-layer root, `HIDDEN` for every closed
+    /// overlay root (hosts keep its subtree alive but hidden), `NONE` otherwise. Hosts read
+    /// top-layer membership in O(1) here instead of walking ancestors.
+    pub top_layer_states: *const u8,
 }
 
 impl Default for NveSceneView {
@@ -515,7 +550,7 @@ impl Default for NveSceneView {
             commands: core::ptr::null(),
             command_bytes: core::ptr::null(),
             overlays: core::ptr::null(),
-            _reserved_ptr: core::ptr::null(),
+            top_layer_states: core::ptr::null(),
         }
     }
 }

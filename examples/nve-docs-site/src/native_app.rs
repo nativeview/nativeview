@@ -68,6 +68,10 @@ impl NveApp for DocsSiteModule {
         self.surface.dispatch_events(events)
     }
 
+    fn take_close_request(&mut self) -> bool {
+        self.surface.take_close_request()
+    }
+
     fn measure(&mut self, constraints: NveSizeConstraints) -> NveIntrinsicSize {
         let w = if constraints.max_w.is_finite() && constraints.max_w > 0.0 {
             constraints.max_w.max(constraints.min_w)

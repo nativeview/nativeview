@@ -3,7 +3,7 @@
 
 use nve_abi::table::{effect, NveTableView};
 use nve_abi::{
-    FrameId, NveHostEventBatchBuilder, NveLayoutRect, NveNodeRow, NveOverlayItem,
+    EventBatchBuf, FrameId, NveHostEventBatchBuilder, NveLayoutRect, NveNodeRow, NveOverlayItem,
     NveRuntimeMetrics, NveSceneView, NveScrollOffset, NveTableCommand,
 };
 use nve_engine::LayoutRect;
@@ -87,6 +87,8 @@ pub(crate) struct SurfaceState {
     pub(crate) metrics: NveRuntimeMetrics,
     pub(crate) host_batch_builder: NveHostEventBatchBuilder,
     pub(crate) direct_drain_scratch: DirectDrainScratch,
+    /// Reused one-event batch carrying a routed close request (`crate::close_request`).
+    pub(crate) close_request_batch: EventBatchBuf,
     pub(crate) direct_reload_gen: u32,
     pub(crate) active_host_owner_tag: u64,
     pub(crate) intrinsic_size_dirty: bool,

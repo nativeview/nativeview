@@ -1,14 +1,18 @@
-//! Runtime ABI v9 top-layer overlay publication tests:
+//! Runtime ABI v10 top-layer overlay publication tests:
 //! - `NveSceneView::overlays` publishes open overlays in back-to-front order with exact viewport
-//!   bounds, flags (`MODAL`, `BACKDROP_SCRIM`, `LIGHT_DISMISS`), and `layer`.
+//!   bounds, typed flags (`MODAL`, `BACKDROP_SCRIM`, `LIGHT_DISMISS`, `CLOSE_ON_ESCAPE`), `layer`
+//!   and the scene's `backdrop_color`.
+//! - `NveSceneView::top_layer_states` is the `TopLayerIndex` column, zero-copy: `HOISTED` open
+//!   roots, `HIDDEN` closed roots, covering every store slot even when nodes are created without
+//!   an overlay change.
 //! - Scroll-before-overlay ordering: `scroll_by` and viewport `resize` immediately re-reconcile
 //!   anchored overlays and republish updated `NveOverlayItem` coordinates.
 //! - `SceneDelta` emits root-relative `local` geometry for open overlays with zero false
 //!   `moved_indices` churn on steady-state frames.
 
 use nve_abi::{
-    NveOverlayItem, NVE_OVERLAY_FLAG_BACKDROP_SCRIM, NVE_OVERLAY_FLAG_LIGHT_DISMISS,
-    NVE_OVERLAY_FLAG_MODAL,
+    ColorRgba, NveOverlayFlags, NveOverlayItem, NveOverlayLayer, NVE_TOP_LAYER_STATE_HIDDEN,
+    NVE_TOP_LAYER_STATE_HOISTED, NVE_TOP_LAYER_STATE_NONE,
 };
 use nve_engine::Viewport;
 use nve_runtime::{RuntimeBuilder, SurfaceRuntime};
@@ -37,6 +41,15 @@ fn read_overlays(rt: &SurfaceRuntime) -> (u64, Vec<NveOverlayItem>, Vec<u32>) {
         unsafe { std::slice::from_raw_parts(v.moved_indices, v.moved_count as usize) }.to_vec()
     };
     (v.frame_id, overlays, moved)
+}
+
+/// `top_layer_states` (exactly `node_capacity` bytes, never null for a non-empty scene).
+fn read_top_layer_states(rt: &SurfaceRuntime) -> Vec<u8> {
+    let guard = rt.acquire_scene().expect("acquire");
+    let v = guard.view();
+    assert!(v.node_capacity > 0 && !v.top_layer_states.is_null());
+    // SAFETY: reader lock held; runtime guarantees `node_capacity` bytes.
+    unsafe { std::slice::from_raw_parts(v.top_layer_states, v.node_capacity as usize) }.to_vec()
 }
 
 #[test]
@@ -102,7 +115,8 @@ fn runtime_publishes_overlays_tracks_scroll_and_resize_and_keeps_delta_stable() 
             .height(Length::points(160.0));
         tx.edit::<Overlay>(dlg)
             .layer(OverlayLayer::Modal)
-            .options(OverlayFlags::OPEN | OverlayFlags::BACKDROP_SCRIM);
+            .options(OverlayFlags::OPEN | OverlayFlags::BACKDROP_SCRIM | OverlayFlags::CLOSE_ON_ESCAPE)
+            .backdrop_color(nve_store::Rgba::new(1, 2, 3, 200));
 
         tx.set_children(scroller, &[spacer, anchor, pop, dlg, filler]);
         tx.set_children(NodeId::ROOT, &[scroller]);
@@ -116,15 +130,27 @@ fn runtime_publishes_overlays_tracks_scroll_and_resize_and_keeps_delta_stable() 
     assert_eq!(ovs0.len(), 2);
     // Modal layer (2) vs Popover layer (1): Popover sorts below Modal in back-to-front order!
     assert_eq!(ovs0[0].node_id, pop);
-    assert_eq!(ovs0[0].layer, OverlayLayer::Popover as u8);
-    assert_eq!(ovs0[0].flags, NVE_OVERLAY_FLAG_LIGHT_DISMISS);
+    assert_eq!(ovs0[0].layer, NveOverlayLayer::POPOVER);
+    assert_eq!(ovs0[0].flags, NveOverlayFlags::LIGHT_DISMISS);
+    assert_eq!(ovs0[0].backdrop_color, ColorRgba::rgba(15, 23, 42, 140).to_u32(), "table default scrim");
     assert!((ovs0[0].y - 140.0).abs() < 0.5, "below anchor (100 + 32 + 8 = 140): {:?}", ovs0[0]);
 
     assert_eq!(ovs0[1].node_id, dlg);
-    assert_eq!(ovs0[1].layer, OverlayLayer::Modal as u8);
+    assert_eq!(ovs0[1].layer, NveOverlayLayer::MODAL);
     assert_eq!(
         ovs0[1].flags,
-        NVE_OVERLAY_FLAG_MODAL | NVE_OVERLAY_FLAG_BACKDROP_SCRIM
+        NveOverlayFlags::MODAL | NveOverlayFlags::BACKDROP_SCRIM | NveOverlayFlags::CLOSE_ON_ESCAPE
+    );
+    assert_eq!(ovs0[1].backdrop_color, ColorRgba::rgba(1, 2, 3, 200).to_u32());
+
+    let states = read_top_layer_states(&rt);
+    assert_eq!(states[pop.index()], NVE_TOP_LAYER_STATE_HOISTED);
+    assert_eq!(states[dlg.index()], NVE_TOP_LAYER_STATE_HOISTED);
+    assert_eq!(states[scroller.index()], NVE_TOP_LAYER_STATE_NONE);
+    assert_eq!(
+        states.iter().filter(|&&s| s != NVE_TOP_LAYER_STATE_NONE).count(),
+        2,
+        "only the two overlay roots carry a state: {states:?}"
     );
     assert!((ovs0[1].width - 400.0).abs() < 0.5);
     assert!((ovs0[1].x - 200.0).abs() < 0.5);
@@ -170,4 +196,44 @@ fn runtime_publishes_overlays_tracks_scroll_and_resize_and_keeps_delta_stable() 
         "modal must resize and re-center on viewport resize: {:?}",
         ovs2[1]
     );
+
+    // Closing the dialog publishes it HIDDEN (hosts keep its subtree, hidden) and drops its item.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Overlay>(dlg).options(OverlayFlags::BACKDROP_SCRIM);
+        tx.commit_into(&mut changes);
+    }
+    buf.clear();
+    enc.encode(&store, &changes, &mut buf);
+    rt.submit_nve2(&buf).expect("close submit");
+    let (_, ovs3, _) = read_overlays(&rt);
+    assert_eq!(ovs3.len(), 1);
+    let states = read_top_layer_states(&rt);
+    assert_eq!(states[dlg.index()], NVE_TOP_LAYER_STATE_HIDDEN);
+    assert_eq!(states[pop.index()], NVE_TOP_LAYER_STATE_HOISTED);
+
+    // Growing the store with plain nodes (no overlay change, no index recompute) still publishes
+    // `node_capacity` readable state bytes.
+    let before = read_top_layer_states(&rt).len();
+    {
+        let mut tx = store.tx();
+        let mut kids = vec![];
+        for _ in 0..(before * 2) {
+            let n = tx.create();
+            tx.edit::<Layout>(n).width(Length::points(1.0)).height(Length::points(1.0));
+            kids.push(n);
+        }
+        let extra = tx.create();
+        tx.set_children(extra, &kids);
+        tx.set_children(NodeId::ROOT, &[scroller, extra]);
+        tx.commit_into(&mut changes);
+    }
+    buf.clear();
+    enc.encode(&store, &changes, &mut buf);
+    rt.submit_nve2(&buf).expect("grow submit");
+    let grown = read_top_layer_states(&rt);
+    assert!(grown.len() > before * 2, "capacity grew: {} -> {}", before, grown.len());
+    assert_eq!(grown[dlg.index()], NVE_TOP_LAYER_STATE_HIDDEN);
+    assert_eq!(grown[pop.index()], NVE_TOP_LAYER_STATE_HOISTED);
+    assert!(grown[before..].iter().all(|&s| s == NVE_TOP_LAYER_STATE_NONE));
 }

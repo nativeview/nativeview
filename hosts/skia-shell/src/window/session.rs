@@ -7,7 +7,6 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use nve_abi::{
     ColorRgba, EventBatchBuf, EventFlags, FrameId, NodeId, SurfaceId, SurfaceToken, TimestampUs,
-    ROOT_NODE_ID,
 };
 use nve_backend_skia::gpu::{
     FrameTelemetry, GpuBackendKind, GpuFramePresenter, GpuSurfaceError, GpuSwapchain,
@@ -112,6 +111,8 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(super) last_animation_tick: Option<Instant>,
     /// Reusable event batch scratch buffer for zero-alloc keydown & focus-recovery dispatch.
     pub(super) event_batch_scratch: EventBatchBuf,
+    /// Reusable batch of a routed close request (`super::app_dispatch`).
+    pub(super) close_request_batch: EventBatchBuf,
     #[cfg(feature = "skia")]
     pub(super) gpu_surface: Option<GpuSurface>,
 }
@@ -218,6 +219,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             last_telemetry: None,
             last_animation_tick: None,
             event_batch_scratch: EventBatchBuf::with_capacity(4, 64),
+            close_request_batch: Self::new_close_request_batch(),
             #[cfg(feature = "skia")]
             gpu_surface: None,
         }
@@ -447,22 +449,6 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.app.direct_surface_token()
     }
 
-    /// Dispatches the current logical viewport dimensions to the mounted app as a `Layout` event
-    /// so responsive layouts (e.g. mobile portrait vs. desktop) react immediately.
-    pub fn notify_viewport_resize(&mut self) -> bool {
-        let mut batch = EventBatchBuf::with_capacity(1, 0);
-        batch.push_layout(
-            self.surface_id,
-            ROOT_NODE_ID,
-            TimestampUs(now_us()),
-            0.0,
-            0.0,
-            self.viewport.width,
-            self.viewport.height,
-        );
-        self.app.dispatch_events(batch.as_validated())
-    }
-
     /// Presents the current retained `CompositorScene` directly through a hardware or offscreen
     /// [`GpuSwapchain`] without touching the CPU software `PixelBuffer`.
     pub fn present_to_swapchain(
@@ -630,7 +616,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                 };
                 batch.push_focus_with_flags(self.surface_id, new_id, ts, flags);
             }
-            let handled = !batch.is_empty() && self.app.dispatch_events(batch.as_validated());
+            let handled = !batch.is_empty() && self.dispatch_app_events(batch.as_validated());
             self.event_batch_scratch = batch;
             if !handled {
                 break;

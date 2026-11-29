@@ -1,7 +1,10 @@
 //! `Overlay` sparse table (`nve.overlay`) plus shared anchor geometry enums
 //! (`OverlayLayer`, `Side`, `Alignment`, `OverlayPlacement`, `OverlayFlags`).
 
-use nve_store::{word_flags, NveTable, Str, WordEnum};
+use nve_store::{word_flags, NveTable, Rgba, Str, WordEnum};
+
+/// Default modal backdrop scrim (`rgba(15, 23, 42, 140)`), matching the Web `::backdrop` fallback.
+pub const DEFAULT_OVERLAY_BACKDROP: Rgba = Rgba::new(15, 23, 42, 140);
 
 /// Semantic top-layer tier of a floating [`Overlay`].
 #[repr(u8)]
@@ -29,6 +32,30 @@ pub enum TopLayerState {
     /// Closed overlay root: its subtree stays alive but hidden.
     Hidden = 2,
 }
+
+// `NveSceneView::top_layer_states` publishes this column as-is: discriminants are the ABI values.
+const _: () = {
+    assert!(TopLayerState::None as u8 == nve_abi::NVE_TOP_LAYER_STATE_NONE);
+    assert!(TopLayerState::Hoisted as u8 == nve_abi::NVE_TOP_LAYER_STATE_HOISTED);
+    assert!(TopLayerState::Hidden as u8 == nve_abi::NVE_TOP_LAYER_STATE_HIDDEN);
+    assert!(size_of::<TopLayerState>() == 1);
+};
+
+impl From<OverlayLayer> for nve_abi::NveOverlayLayer {
+    #[inline(always)]
+    fn from(layer: OverlayLayer) -> Self {
+        Self(layer as u8)
+    }
+}
+
+// The published `NveOverlayLayer` values are exactly this enum's discriminants.
+const _: () = {
+    assert!(OverlayLayer::Popover as u8 == nve_abi::NveOverlayLayer::POPOVER.raw());
+    assert!(OverlayLayer::Modal as u8 == nve_abi::NveOverlayLayer::MODAL.raw());
+    assert!(OverlayLayer::Tooltip as u8 == nve_abi::NveOverlayLayer::TOOLTIP.raw());
+    assert!(OverlayLayer::Menu as u8 == nve_abi::NveOverlayLayer::MENU.raw());
+    assert!(OverlayLayer::Menu as u8 == nve_abi::NveOverlayLayer::MAX.raw());
+};
 
 /// Primary side relative to an anchor rectangle.
 #[repr(u8)]
@@ -172,7 +199,7 @@ impl core::fmt::Display for OverlayPlacement {
 }
 
 word_flags! {
-    /// Floating overlay behavioral flags packed into 7 bits.
+    /// Floating overlay behavioral flags packed into 8 bits.
     pub struct OverlayFlags(u8) {
         const OPEN = 1 << 0;
         const FLIP = 1 << 1;
@@ -183,6 +210,9 @@ word_flags! {
         const MANUAL = 1 << 5;
         /// Outside/backdrop press emits `Custom { name: "close" }` (independent of `BACKDROP_SCRIM`).
         const LIGHT_DISMISS = 1 << 6;
+        /// An unconsumed close request (`Escape` / `GoBack` key down) closes this overlay. A modal
+        /// without it still owns the request, so nothing beneath it closes (`closedby="none"`).
+        const CLOSE_ON_ESCAPE = 1 << 7;
     }
 }
 
@@ -206,6 +236,10 @@ pub struct Overlay {
     pub viewport_padding_px: f32,
     #[effect(realize, layout, paint)]
     pub options: OverlayFlags,
+    /// Backdrop scrim color painted behind the overlay when it has a scrim (theme `scrim` token).
+    #[effect(paint)]
+    #[default(DEFAULT_OVERLAY_BACKDROP)]
+    pub backdrop_color: Rgba,
 }
 
-const _: () = assert!(Overlay::DESC.words() == 6);
+const _: () = assert!(Overlay::DESC.words() == 7);

@@ -443,8 +443,8 @@ impl BottomSheetState {
         }
     }
 
-    /// Accessible keyboard handler for the drag handle (`ArrowUp`, `ArrowDown`, `Home`, `End`,
-    /// `Escape`).
+    /// Accessible keyboard handler for the drag handle (`ArrowUp`, `ArrowDown`, `Home`, `End`).
+    /// `Escape` is a runtime close request reaching the sheet's `onclose`.
     pub fn handle_key(&mut self, key: &str) -> Option<SheetSnapOutcome> {
         if !self.open {
             return None;
@@ -454,10 +454,6 @@ impl BottomSheetState {
             "ArrowDown" => Some(self.snap_prev()),
             "Home" => Some(self.snap_to(0)),
             "End" => Some(self.snap_to(self.detents.len() - 1)),
-            "Escape" | "Esc" if self.dismissible => {
-                self.open = false;
-                Some(SheetSnapOutcome::Dismissed)
-            }
             _ => None,
         }
     }

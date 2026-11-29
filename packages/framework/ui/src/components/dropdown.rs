@@ -1,6 +1,6 @@
 //! Accessible [`DropdownMenu`] with `menu` / `menuitem` ARIA roles, [`RovingFocus`]
 //! vertical arrow/`Home`/`End` navigation skipping disabled items, `Enter` activation,
-//! and `Escape` dismissal.
+//! and `Escape` dismissal (a runtime close request reaching the menu's `onclose`).
 
 use dioxus_core::EventHandler;
 use dioxus_core_macro::Props;
@@ -56,7 +56,6 @@ fn dispatch_menu_key(
     on_open_change: Option<EventHandler<bool>>,
 ) {
     match ev.data().key.as_str() {
-        "Escape" | "Esc" => latch.close_on_escape(ev, on_open_change),
         "Enter" | " " | "Space" if latch.is_open() => {
             ev.stop_propagation();
             let selected = roving.read().active_id().map(str::to_owned);

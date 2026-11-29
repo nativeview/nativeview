@@ -226,7 +226,7 @@ impl NvePluginSlot {
         if let Some(msg) = nve_engine::take_last_ffi_panic() {
             return Err(PluginError::PluginPanicked(msg));
         }
-        Ok(handled != 0)
+        Ok(nve_abi::DispatchResult::from_bits_truncate(handled).is_dirty())
     }
 
     /// Queries intrinsic size via `NVE_IFACE_LAYOUT` if exported.

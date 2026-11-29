@@ -23,7 +23,6 @@ use crate::display_list::{
 };
 use crate::frame_hook::SkiaFrameHooks;
 use crate::image_cache::ImageCache;
-use crate::retained::replay::OVERLAY_BACKDROP_SCRIM_COLOR;
 use crate::retained::sync::SkiaStackingStyleSource;
 use crate::retained::ResolvedChunkText;
 use crate::scroll::compute_scroll_content_size;
@@ -122,11 +121,11 @@ pub(crate) fn rebuild_oracle_display_list<L: StoreLayoutEngine>(
     let tl_count = ctx.plan.top_layers.len();
     for i in 0..tl_count {
         let tl = ctx.plan.top_layers[i];
-        if tl.has_backdrop_scrim {
+        if let Some(color) = tl.backdrop {
             ctx.ops.push(PaintOp::FillRoundedRect {
                 rect: ctx.root_clip,
                 radius: 0.0,
-                color: OVERLAY_BACKDROP_SCRIM_COLOR,
+                color,
             });
         }
         ctx.emit_scope(tl.scope, false);

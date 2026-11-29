@@ -4,8 +4,8 @@ use nve_backend_web::events::{
     should_intercept_anchor_click, WebEventState,
 };
 use nve_backend_web::key_events::{
-    should_prevent_default_escape_for_popup, should_prevent_default_widget_key, ArrowAxes,
-    WebKeyDisposition,
+    is_escape_owning_widget, should_prevent_default_escape_for_popup,
+    should_prevent_default_widget_key, ArrowAxes, WebKeyDisposition,
 };
 use nve_store::{ChangeSet, NodeId, NodeStore};
 use nve_tables::tables::{register_core_tables, ShortcutBindings, Shortcuts};
@@ -240,6 +240,12 @@ fn widget_prevent_default_guards_scroll_and_never_breaks_native_button_or_browse
     assert!(!should_prevent_default_escape_for_popup("Escape", none, false));
     assert!(!should_prevent_default_escape_for_popup("Escape", cmd, true));
     assert!(!should_prevent_default_escape_for_popup("Enter", none, true));
+    // Only widgets whose key policy consumes `Escape` own it; a Popover / DropdownMenu /
+    // DatePicker trigger (`role="button"`) leaves it to the native close request.
+    assert!(is_escape_owning_widget(Some("combobox"), false));
+    assert!(is_escape_owning_widget(None, true));
+    assert!(!is_escape_owning_widget(Some("button"), false));
+    assert!(!is_escape_owning_widget(None, false));
 }
 
 #[test]

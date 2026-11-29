@@ -26,6 +26,7 @@ pub struct UiHarness {
     num_attrs: HashMap<(NodeId, &'static str), String>,
     frame_id: FrameId,
     timestamp_us: u64,
+    close_request_batch: EventBatchBuf,
 }
 
 #[allow(dead_code)]
@@ -46,6 +47,7 @@ impl UiHarness {
             num_attrs: HashMap::new(),
             frame_id: FrameId::ZERO,
             timestamp_us: 0,
+            close_request_batch: EventBatchBuf::new(),
         };
         h.render();
         h
@@ -352,7 +354,7 @@ impl UiHarness {
     pub fn try_custom(&mut self, tid: &str, name: &str, bubbles: bool) -> bool {
         let mut batch = EventBatchBuf::new();
         self.push_custom(&mut batch, tid, name, bubbles);
-        let handled = self.surface.dispatch_events(batch.as_validated());
+        let handled = self.dispatch_events(batch.as_validated());
         self.render();
         handled
     }
@@ -370,9 +372,26 @@ impl UiHarness {
         );
     }
 
+    /// The production dispatch step every host runs: `DioxusSurface::dispatch_events`, then the
+    /// surface's close request routed through `LaidOutScene::close_request_events`
+    /// ([INV:close-request-single-path]). Returns whether either dispatch was handled.
+    pub fn dispatch_events(&mut self, events: nve_abi::ValidatedEvents<'_>) -> bool {
+        let mut handled = self.surface.dispatch_events(events);
+        if self.surface.take_close_request()
+            && let Some(close) = self
+                .backend
+                .scene()
+                .close_request_events(events, &mut self.close_request_batch)
+        {
+            handled |= self.surface.dispatch_events(close);
+            let _ = self.surface.take_close_request();
+        }
+        handled
+    }
+
     /// Dispatches `batch` as ONE host batch, then renders once.
     pub fn dispatch(&mut self, batch: &EventBatchBuf) {
-        assert!(self.surface.dispatch_events(batch.as_validated()));
+        assert!(self.dispatch_events(batch.as_validated()));
         self.render();
     }
 
@@ -381,7 +400,7 @@ impl UiHarness {
         let ts = TimestampUs(self.next_ts());
         let mut batch = EventBatchBuf::new();
         batch.push_focus(SurfaceId::ROOT, id, ts);
-        assert!(self.surface.dispatch_events(batch.as_validated()));
+        assert!(self.dispatch_events(batch.as_validated()));
         self.render();
     }
 
@@ -390,7 +409,7 @@ impl UiHarness {
         let ts = TimestampUs(self.next_ts());
         let mut batch = EventBatchBuf::new();
         batch.push_blur(SurfaceId::ROOT, id, ts);
-        assert!(self.surface.dispatch_events(batch.as_validated()));
+        assert!(self.dispatch_events(batch.as_validated()));
         self.render();
     }
 
@@ -403,7 +422,7 @@ impl UiHarness {
         let ts = TimestampUs(self.next_ts());
         let mut batch = EventBatchBuf::new();
         batch.push_text_change(SurfaceId::ROOT, id, ts, value);
-        assert!(self.surface.dispatch_events(batch.as_validated()));
+        assert!(self.dispatch_events(batch.as_validated()));
         self.render();
     }
 
@@ -412,7 +431,7 @@ impl UiHarness {
         let ts = TimestampUs(self.next_ts());
         let mut batch = EventBatchBuf::new();
         batch.push_submit(SurfaceId::ROOT, id, ts, value);
-        assert!(self.surface.dispatch_events(batch.as_validated()));
+        assert!(self.dispatch_events(batch.as_validated()));
         self.render();
     }
 
@@ -421,7 +440,7 @@ impl UiHarness {
         let ts = TimestampUs(self.next_ts());
         let mut batch = EventBatchBuf::new();
         batch.push_scroll(SurfaceId::ROOT, id, ts, 0.0, y, 800.0, y + 600.0);
-        assert!(self.surface.dispatch_events(batch.as_validated()));
+        assert!(self.dispatch_events(batch.as_validated()));
         self.render();
     }
 
@@ -518,7 +537,7 @@ impl UiHarness {
             NVE_POINTER_TYPE_MOUSE,
             flags,
         );
-        assert!(self.surface.dispatch_events(batch.as_validated()));
+        assert!(self.dispatch_events(batch.as_validated()));
         self.render();
     }
 
@@ -558,7 +577,7 @@ impl UiHarness {
             flags,
             Some((norm_x, norm_y)),
         );
-        assert!(self.surface.dispatch_events(batch.as_validated()));
+        assert!(self.dispatch_events(batch.as_validated()));
         self.render();
     }
 
@@ -576,7 +595,7 @@ impl UiHarness {
             &bytes,
             EventFlags::NO_BUBBLE,
         );
-        assert!(self.surface.dispatch_events(batch.as_validated()));
+        assert!(self.dispatch_events(batch.as_validated()));
         self.render();
     }
 }

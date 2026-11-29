@@ -206,16 +206,19 @@ fn a_reparented_subtree_dirties_its_inheriting_text_descendants() {
 
 /// Never lays out (Taffy's flexbox pass allocates per run): isolates the runtime's own frame
 /// path — decode, commit, inherited-typography walk, delta, publish.
-struct NoLayout;
+/// Lays out nothing, but keeps the engine contract: its `TopLayerIndex` is synced (the runtime
+/// publishes it zero-copy as `top_layer_states`).
+struct NoLayout(nve_layout::TopLayerIndex);
 
 impl StoreLayoutEngine for NoLayout {
     fn name(&self) -> &'static str {
         "none"
     }
-    fn sync_changes(&mut self, _store: &NodeStore, _changes: &ChangeSet) {}
+    fn sync_changes(&mut self, store: &NodeStore, changes: &ChangeSet) {
+        self.0.sync(store, changes, &nve_layout::DisplayEnv::default());
+    }
     fn top_layer(&self) -> &nve_layout::TopLayerIndex {
-        static NO_TOP_LAYER: nve_layout::TopLayerIndex = nve_layout::TopLayerIndex::new();
-        &NO_TOP_LAYER
+        &self.0
     }
     fn compute_layout(&mut self, _store: &NodeStore, _root: NodeId, _viewport: Viewport) -> bool {
         false
@@ -229,7 +232,8 @@ impl StoreLayoutEngine for NoLayout {
 
 #[test]
 fn steady_state_typography_and_reparent_frames_are_zero_alloc() {
-    let (mut rt, mut s, t) = mount_with(RuntimeBuilder::new().layout(Box::new(NoLayout)));
+    let (mut rt, mut s, t) =
+        mount_with(RuntimeBuilder::new().layout(Box::new(NoLayout(nve_layout::TopLayerIndex::new()))));
     let frames: Vec<Vec<u8>> = (0..24u8)
         .map(|i| {
             let tree = &t;

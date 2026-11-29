@@ -58,6 +58,14 @@ pub(crate) fn expect_ident(tokens: &[Tok], pos: &mut usize, desc: &str) -> Resul
 }
 
 pub(crate) fn skip_vis(tokens: &[Tok], pos: &mut usize) {
+    // A `$vis:vis` macro metavariable arrives as one transparent `Delim::None` group (empty for
+    // inherited visibility), e.g. from `define_bitflags!`.
+    if let Some(Tok::Group(Delim::None, inner)) = tokens.get(*pos)
+        && (inner.is_empty() || is_ident(inner, 0, "pub"))
+    {
+        *pos += 1;
+        return;
+    }
     if is_ident(tokens, *pos, "pub") {
         *pos += 1;
         if let Some(Tok::Group(Delim::Paren, inner)) = tokens.get(*pos) {

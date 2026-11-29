@@ -288,7 +288,6 @@ impl DatePickerState {
     /// Handles keyboard navigation inside the open calendar grid.
     pub fn handle_grid_key(&mut self, key: &str, shift: bool) -> DatePickerAction {
         match key {
-            "Escape" | "Esc" => self.close(),
             "Enter" | " " | "Space" => self.select_date(self.focused),
             _ => {
                 let first_dow = ordered_weekdays(&self.locale)[0];

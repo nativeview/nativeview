@@ -7,7 +7,10 @@ import {
   LengthUnit,
   NVE_LAYOUT_RECT_LAYOUT,
   NVE_NODE_ROW_LAYOUT,
+  NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE,
+  NVE_OVERLAY_FLAG_MASK,
   NVE_OVERLAY_ITEM_LAYOUT,
+  NVE_OVERLAY_LAYER_MAX,
   NVE_PARAGRAPH_NONE,
   NVE_PARAGRAPH_SPAN_LAYOUT,
   NVE_PRIMARY_SLOT_NONE,
@@ -18,6 +21,9 @@ import {
   NVE_SCROLL_OFFSET_LAYOUT,
   NVE_TABLE_COMMAND_LAYOUT,
   NVE_TEXT_RUN_LAYOUT,
+  NVE_TOP_LAYER_STATE_HIDDEN as HIDDEN,
+  NVE_TOP_LAYER_STATE_HOISTED as HOISTED,
+  NVE_TOP_LAYER_STATE_NONE as NONE,
   SceneError,
   SceneReader,
   TableReader,
@@ -157,6 +163,7 @@ function linearMemory(tableWords = 6): Frame {
   place('removed', asBytes(words([42])));
   place('scroll', scrollOffsets([[NODE_ID(1, 1), 1.5, -2], [NODE_ID(2, 2), 3, 4]]));
   place('resources', asBytes(words([10, 20])));
+  place('topLayerStates', [0, 0, 0, 0]);
   const denseRows = place('denseRows', asBytes(words([0, 0, 0, 0, 0, 0, ...ROWS, 0, 0, 0, 0, 0, 0])));
   place('denseDirty', asBytes(words([2])));
   const sparseRows = place('sparseRows', asBytes(words([1, 2, 3, 4])));
@@ -189,6 +196,7 @@ function linearMemory(tableWords = 6): Frame {
     [WASM32.textSlab, at.text!], [WASM32.childrenSlab, at.children!], [WASM32.dirtyIndices, at.dirty!],
     [WASM32.removedIds, at.removed!], [WASM32.tables, tables], [WASM32.scrollOffsets, at.scroll!],
     [WASM32.dirtyResources, at.resources!], [WASM32.movedIndices, at.moved!],
+    [WASM32.topLayerStates, at.topLayerStates!],
   ] as const) mem.setUint32(view + off, v, true);
   return { memory, mem, view, at };
 }
@@ -300,15 +308,17 @@ test('wasm32 scene layout offsets are locked', () => {
       WASM32.commands,
       WASM32.commandBytes,
       WASM32.overlays,
+      WASM32.topLayerStates,
     ],
-    [0, 8, 16, 56, 68, 72, 76, 80, 84, 104, 116, 120, 124, 128, 132, 136, 140, 144],
+    [0, 8, 16, 56, 68, 72, 76, 80, 84, 104, 116, 120, 124, 128, 132, 136, 140, 144, 148],
   );
   assert.deepEqual([WASM32.tableView.stride, WASM32.tableView.rows, WASM32.tableView.rowIndexPages], [52, 32, 48]);
   assert.equal(NODE_ROW_BYTES, 32);
   assert.equal(LAYOUT_RECT_BYTES, 16);
   assert.equal(NVE_SCROLL_OFFSET_LAYOUT.size, 12);
   assert.equal(NVE_TABLE_COMMAND_LAYOUT.size, 24);
-  assert.equal(NVE_OVERLAY_ITEM_LAYOUT.size, 24);
+  assert.equal(NVE_OVERLAY_ITEM_LAYOUT.size, 28);
+  assert.equal(NVE_OVERLAY_ITEM_LAYOUT.backdropColor, 24);
   assert.equal(NVE_SCENE_VIEW_LAYOUT.size, 152);
 });
 
@@ -503,6 +513,7 @@ function slabs(over: Partial<SceneSlabs>): SceneSlabs {
     expectedSchema: SCHEMA, schemaHash: SCHEMA, frameId: Key64.ZERO, nodeCapacity: 1,
     rows: new DataView(new ArrayBuffer(NODE_ROW_BYTES)), rects: new DataView(new ArrayBuffer(LAYOUT_RECT_BYTES)),
     textSlab: new Uint8Array(0), childrenSlab: empty, dirtyIndices: empty, removedIds: empty,
+    topLayerStates: new Uint8Array(16), // covers every capacity these fixtures use
     ...over,
   };
 }
@@ -619,6 +630,7 @@ test('multi-run paragraphs and ingress rejections', () => {
     childrenSlab: new DataView(f.memory, f.at.children!, 8),
     dirtyIndices: new DataView(f.memory, f.at.dirty!, 8),
     removedIds: new DataView(f.memory, f.at.removed!, 4),
+    topLayerStates: new Uint8Array(CAP),
     nodeToParagraph: new DataView(n2p.buffer.slice(0)),
     paragraphs: new DataView(spanBuf.slice(0)),
     paragraphRuns: new DataView(runsBuf.slice(0)),
@@ -702,10 +714,12 @@ test('top-layer overlays and ingress rejections', () => {
     childrenSlab: new DataView(f.memory, f.at.children!, 8),
     dirtyIndices: new DataView(f.memory, f.at.dirty!, 8),
     removedIds: new DataView(f.memory, f.at.removed!, 4),
+    // Slot 2 hoisted (the open overlay), slot 3 hidden (a closed overlay root).
+    topLayerStates: Uint8Array.of(NONE, NONE, HOISTED, HIDDEN),
     ...over,
   });
   const mkOverlay = (nid: number, x: number, y: number, w: number, h: number, flags: number, layer: number, pad = 0): DataView => {
-    const d = new DataView(new ArrayBuffer(24));
+    const d = new DataView(new ArrayBuffer(NVE_OVERLAY_ITEM_LAYOUT.size));
     d.setUint32(0, nid, true);
     d.setFloat32(4, x, true);
     d.setFloat32(8, y, true);
@@ -714,15 +728,30 @@ test('top-layer overlays and ingress rejections', () => {
     d.setUint16(20, flags, true);
     d.setUint8(22, layer);
     d.setUint8(23, pad);
+    d.setUint32(NVE_OVERLAY_ITEM_LAYOUT.backdropColor, 0xc8030201, true);
     return d;
   };
-  const s = new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 2), 40, 50, 200, 120, 3, 2) }));
+  const s = new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 2), 40, 50, 200, 120, 3 | NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE, 2) }));
   assert.equal(s.overlayCount, 1);
   const ov = s.overlay(0);
   assert.equal(ov.nodeId, NODE_ID(2, 2));
   assert.equal(ov.x, 40);
   assert.equal(ov.width, 200);
-  assert.ok(ov.isModal && ov.hasBackdropScrim && !ov.lightDismiss);
+  assert.ok(ov.isModal && ov.hasBackdropScrim && !ov.lightDismiss && ov.closeOnEscape);
+  assert.equal(ov.backdropColor, 0xc8030201, 'backdrop color roundtrips unsigned');
+  assert.equal(s.topLayerState(NODE_ID(2, 2)), HOISTED);
+  assert.equal(s.topLayerState(NODE_ID(3, 1)), HIDDEN);
+  assert.equal(s.topLayerState(NODE_ID(1, 1)), NONE);
+  assert.equal(s.topLayerState(NODE_ID(2, 9)), NONE, 'stale generation');
+  assert.equal(s.topLayerState(NODE_ID(99, 0)), NONE, 'out of range');
+  expectScene('missingSlab', () => new SceneReader(mkSlabs({ topLayerStates: new Uint8Array(CAP - 1) })), 'short topLayerStates');
+  expectScene('invalidTopLayerState', () => new SceneReader(mkSlabs({ topLayerStates: Uint8Array.of(0, HIDDEN + 1, 0, 0) })), 'state out of range');
+  expectScene('invalidTopLayerState', () => new SceneReader(mkSlabs({
+    overlays: mkOverlay(NODE_ID(2, 2), 0, 0, 10, 10, 0, 1),
+    topLayerStates: Uint8Array.of(NONE, NONE, HIDDEN, NONE),
+  })), 'overlay not hoisted');
+  expectScene('invalidOverlay', () => new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 2), 0, 0, 10, 10, NVE_OVERLAY_FLAG_MASK + 1, 1) })), 'unknown flag bit');
+  expectScene('invalidOverlay', () => new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 2), 0, 0, 10, 10, 0, NVE_OVERLAY_LAYER_MAX + 1) })), 'layer past max');
   assert.equal(s.findOverlay(NODE_ID(2, 2))?.layer, 2);
   assert.equal(s.findOverlay(0xdead), null);
   assert.throws(() => s.overlay(1), RangeError);

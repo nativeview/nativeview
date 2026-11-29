@@ -457,6 +457,9 @@ fn v6_warm_measure_surface_and_idle_host_router_are_zero_alloc() {
         fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
             self.inner.dispatch_events(events)
         }
+        fn take_close_request(&mut self) -> bool {
+            self.inner.take_close_request()
+        }
         fn direct_store(&self) -> Option<&NodeStore> {
             self.inner.direct_store()
         }

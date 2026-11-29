@@ -13,7 +13,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         &mut self,
         events: &EventBatchBuf,
     ) -> Result<(), DesktopHostError> {
-        if self.app.dispatch_events(events.as_validated()) {
+        if self.dispatch_app_events(events.as_validated()) {
             self.render_and_rasterize()?;
         } else {
             self.rasterize_current();

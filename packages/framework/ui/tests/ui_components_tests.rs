@@ -437,7 +437,8 @@ fn tabs_overlays_dropdown_and_toasts_end_to_end() {
             String::new(),
             nve_tables::tables::OverlayFlags::OPEN
                 | nve_tables::tables::OverlayFlags::BACKDROP_SCRIM
-                | nve_tables::tables::OverlayFlags::LIGHT_DISMISS,
+                | nve_tables::tables::OverlayFlags::LIGHT_DISMISS
+                | nve_tables::tables::OverlayFlags::CLOSE_ON_ESCAPE,
         ))
     );
     assert_eq!(h.raw_str(h.find("confirm-dlg-title"), "id"), Some("confirm-dlg-title"));

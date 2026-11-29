@@ -683,9 +683,23 @@ int main() {
       CHECK(h.rec.layers.size() == 1u);
       if (h.rec.layers.size() == 1u) {
         CHECK(h.rec.layers[0].node_id == 4u && h.rec.layers[0].is_modal && h.rec.layers[0].has_backdrop_scrim &&
-              h.rec.layers[0].light_dismiss);
+              h.rec.layers[0].light_dismiss && !h.rec.layers[0].close_on_escape);
+        CHECK(h.rec.layers[0].backdrop_color == 0x8C2A170Fu);  // default rgba(15, 23, 42, 140)
         CHECK(h.rec.layers[0].width == 200.0f && h.rec.layers[0].x == 100.0f && h.rec.layers[0].y == 100.0f);
         CHECK(h.rec.views[4u].local.x == 100.0f && h.rec.views[4u].local.width == 200.0f);
+      }
+
+      // Escape policy + scrim color flow from the overlay table into the scene item.
+      w.set(4u, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS,
+            static_cast<uint32_t>(NVE_OVERLAY_FLAGS_OPEN | NVE_OVERLAY_FLAGS_BACKDROP_SCRIM |
+                                  NVE_OVERLAY_FLAGS_CLOSE_ON_ESCAPE));
+      w.set(4u, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_BACKDROP_COLOR, 0x80FF0000u);
+      CHECK(h.submit());
+      (void)h.sync();
+      CHECK(h.rec.layers.size() == 1u);
+      if (h.rec.layers.size() == 1u) {
+        CHECK(h.rec.layers[0].close_on_escape && !h.rec.layers[0].light_dismiss);
+        CHECK(h.rec.layers[0].backdrop_color == 0x80FF0000u);
       }
 
       // Close overlay: both overlay root AND inner text input destroyed cleanly!

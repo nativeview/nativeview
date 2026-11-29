@@ -6,6 +6,7 @@ import 'dart:convert' show utf8;
 import 'dart:ffi' as ffi;
 import 'dart:io' show Platform;
 
+import 'generated/nve_abi_const.generated.dart';
 import 'generated/nve_abi_ffi.generated.dart';
 import 'generated/nve_runtime_abi.generated.dart';
 import 'key64.dart';

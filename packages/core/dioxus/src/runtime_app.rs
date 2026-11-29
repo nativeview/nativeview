@@ -281,6 +281,10 @@ impl RuntimeApp for DioxusRuntimeApp {
         self.surface.dispatch_events(events)
     }
 
+    fn take_close_request(&mut self) -> bool {
+        self.surface.take_close_request()
+    }
+
     fn direct_store(&self) -> Option<&NodeStore> {
         Some(self.surface.store())
     }

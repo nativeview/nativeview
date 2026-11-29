@@ -35,6 +35,7 @@ enum class SceneError : uint8_t {
   InvalidParagraph,        ///< paragraph mapping, span, or run partition/font-family slice is malformed
   InvalidCommand,          ///< a table command payload span exceeds `command_bytes_len`
   InvalidOverlay,          ///< an `NveOverlayItem` entry has an invalid node id, non-finite rect, layer, flags, or pad
+  InvalidTopLayerState,    ///< a `top_layer_states` byte exceeds `NVE_TOP_LAYER_STATE_HIDDEN`, or an overlay item is not hoisted
 };
 
 /// Validated zero-copy reader over a borrowed `NveSceneView`.
@@ -228,6 +229,25 @@ class SceneReader {
     return nullptr;
   }
 
+  /// O(1) top-layer state of packed `NodeId` (`NVE_TOP_LAYER_STATE_*`): `HOISTED` for an
+  /// effectively-open top-layer root, `HIDDEN` for a closed overlay root (keep its subtree alive
+  /// but hidden), `NONE` otherwise and for stale / out-of-range ids. Hosts never walk ancestors.
+  [[nodiscard]] uint8_t top_layer_state(uint32_t node_id) const noexcept {
+    const uint32_t idx = node_index(node_id);
+    if (idx >= top_layer_states_.size() || rows_[idx].generation != node_generation(node_id)) {
+      return NVE_TOP_LAYER_STATE_NONE;
+    }
+    return top_layer_states_[idx];
+  }
+
+  /// Overlay `flags` predicates over the generated `NVE_OVERLAY_FLAG_*` bits.
+  [[nodiscard]] static constexpr bool is_modal(const NveOverlayItem& ov) noexcept {
+    return (ov.flags & NVE_OVERLAY_FLAG_MODAL) != 0u;
+  }
+  [[nodiscard]] static constexpr bool close_on_escape(const NveOverlayItem& ov) noexcept {
+    return (ov.flags & NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE) != 0u;
+  }
+
  private:
   explicit SceneReader(const NveSceneView& v) noexcept
       : frame_id_(v.frame_id),
@@ -253,7 +273,8 @@ class SceneReader {
                             : std::string_view()),
         commands_(span_of(v.commands, v.command_count)),
         command_bytes_(span_of(v.command_bytes, v.command_bytes_len)),
-        overlays_(span_of(v.overlays, v.overlay_count)) {}
+        overlays_(span_of(v.overlays, v.overlay_count)),
+        top_layer_states_(span_of(v.top_layer_states, v.node_capacity)) {}
 
   template <class T>
   static std::span<const T> span_of(const T* p, uint32_t count) noexcept {
@@ -290,6 +311,7 @@ class SceneReader {
     if (const SceneError e = check_slab(v->commands, v->command_count); e != SceneError::None) return e;
     if (const SceneError e = check_slab(v->command_bytes, v->command_bytes_len); e != SceneError::None) return e;
     if (const SceneError e = check_slab(v->overlays, v->overlay_count); e != SceneError::None) return e;
+    if (const SceneError e = check_slab(v->top_layer_states, v->node_capacity); e != SceneError::None) return e;
     if (v->text_slab_len > 0u && nve_utf8_valid(v->text_slab, v->text_slab_len) == 0) {
       return SceneError::InvalidUtf8;
     }
@@ -367,8 +389,9 @@ class SceneReader {
         return SceneError::InvalidCommand;
       }
     }
-    constexpr uint16_t kOverlayFlagsMask =
-        NVE_OVERLAY_FLAG_MODAL | NVE_OVERLAY_FLAG_BACKDROP_SCRIM | NVE_OVERLAY_FLAG_LIGHT_DISMISS;
+    for (uint32_t i = 0u; i < v->node_capacity; ++i) {
+      if (v->top_layer_states[i] > NVE_TOP_LAYER_STATE_HIDDEN) return SceneError::InvalidTopLayerState;
+    }
     for (uint32_t i = 0u; i < v->overlay_count; ++i) {
       const NveOverlayItem& ov = v->overlays[i];
       const uint32_t idx = node_index(ov.node_id);
@@ -382,9 +405,10 @@ class SceneReader {
           ov.width < 0.0f || ov.height < 0.0f) {
         return SceneError::InvalidOverlay;
       }
-      if (ov.layer > 3u || ov._pad != 0u || (ov.flags & ~kOverlayFlagsMask) != 0u) {
+      if (ov.layer > NVE_OVERLAY_LAYER_MAX || ov._pad != 0u || (ov.flags & ~NVE_OVERLAY_FLAG_MASK) != 0u) {
         return SceneError::InvalidOverlay;
       }
+      if (v->top_layer_states[idx] != NVE_TOP_LAYER_STATE_HOISTED) return SceneError::InvalidTopLayerState;
     }
     return SceneError::None;
   }
@@ -416,6 +440,7 @@ class SceneReader {
   std::span<const NveTableCommand> commands_;
   std::span<const uint8_t> command_bytes_;
   std::span<const NveOverlayItem> overlays_;
+  std::span<const uint8_t> top_layer_states_;
 };
 
 }  // namespace nve::host

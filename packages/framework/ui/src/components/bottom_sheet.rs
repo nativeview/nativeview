@@ -162,7 +162,7 @@ pub fn BottomSheet(
     let sheet_table = super::html_tables::html_dialog_table(
         open,
         closedby.to_owned(),
-        OverlaySpec::modal(open, dismissible),
+        OverlaySpec::modal(open, dismissible, dismissible, theme.scrim),
         vec![("detent-fraction".to_owned(), format!("{frac:.2}"))],
     );
 
@@ -190,12 +190,6 @@ pub fn BottomSheet(
     rsx! {
         ModalShortcutScope {
             open,
-            close_on_escape: dismissible,
-            on_escape: move |()| {
-                if dismissible {
-                    emit_dismiss();
-                }
-            },
             view {
             id: "{base_id}",
             test_id: "{base_id}",
@@ -208,12 +202,6 @@ pub fn BottomSheet(
             onpress: move |ev: PressEvent| ev.stop_propagation(),
             onclose: move |_: CustomEvent| {
                 if dismissible {
-                    emit_dismiss();
-                }
-            },
-            onkeydown: move |ev: KeyEvent| {
-                if dismissible && matches!(ev.data().key.as_str(), "Escape" | "Esc") {
-                    ev.stop_propagation();
                     emit_dismiss();
                 }
             },

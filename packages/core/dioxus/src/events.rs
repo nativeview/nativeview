@@ -119,10 +119,22 @@ const fn drag_event_meta(kind: DragDropEvent) -> (&'static str, bool) {
 }
 
 impl DioxusSurface {
+    /// Takes the close request of the last [`Self::dispatch_events`]: a close-request key down
+    /// (`Escape` / `Esc` / `GoBack`, see `ValidatedEvent::is_close_request_key_down`) that reached
+    /// no listener, or whose listeners neither stopped its propagation (bubbling events) nor
+    /// prevented its default. At most one per batch. The runtime routes it to
+    /// `LaidOutScene::close_request_target` ([INV:close-request-single-path]); the Web shell
+    /// ignores it because browsers raise native close requests (`<dialog closedby>`, popovers).
+    #[inline]
+    pub fn take_close_request(&mut self) -> bool {
+        std::mem::take(&mut self.close_request)
+    }
+
     /// Routes ingress-validated events (`ValidatedEvents`) straight into Dioxus handlers with zero
     /// deserialization and reused concrete `Rc<T>` slots (0 NVE-side steady-state allocations).
     pub fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
         let mut handled = false;
+        self.close_request = false;
         for ev in events.iter() {
             let node = ev.node();
             match ev.table() {
@@ -241,6 +253,7 @@ impl DioxusSurface {
                         handled = true;
                     }
                     Some(kind) if key_event_name(kind).is_some() => {
+                        let close_key = ev.is_close_request_key_down();
                         if let Some(name) = key_event_name(kind)
                             && let Some(el_id) = self
                                 .writer
@@ -265,10 +278,19 @@ impl DioxusSurface {
                                 d.is_composing = ev.is_composing();
                                 d.in_text_input = ev.in_text_input();
                             });
-                            self.vdom
-                                .runtime()
-                                .handle_event(name, Event::new(data, ev.bubbles()), el_id);
+                            let event = Event::new(data, ev.bubbles());
+                            // A probe clone shares the event's metadata `Rc` (no allocation) and
+                            // drops right after dispatch so the payload slot stays reusable.
+                            let probe = close_key.then(|| event.clone());
+                            self.vdom.runtime().handle_event(name, event, el_id);
+                            if let Some(probe) = probe {
+                                let consumed = (ev.bubbles() && !probe.propagates())
+                                    || !probe.default_action_enabled();
+                                self.close_request |= !consumed;
+                            }
                             handled = true;
+                        } else if close_key {
+                            self.close_request = true;
                         }
                     }
                     _ => {}

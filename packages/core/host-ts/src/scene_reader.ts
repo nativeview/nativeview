@@ -16,10 +16,13 @@ import {
   NVE_NODE_ROW_FLAG_LIVE,
   NVE_NODE_ROW_LAYOUT,
   NVE_OVERLAY_FLAG_BACKDROP_SCRIM,
+  NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE,
   NVE_OVERLAY_FLAG_LIGHT_DISMISS,
+  NVE_OVERLAY_FLAG_MASK,
   NVE_OVERLAY_FLAG_MODAL,
   NVE_OVERLAY_ITEM_LAYOUT,
   NVE_OVERLAY_ITEM_SIZE,
+  NVE_OVERLAY_LAYER_MAX,
   NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
   NVE_PARAGRAPH_NONE,
   NVE_PARAGRAPH_SPAN_LAYOUT,
@@ -30,6 +33,9 @@ import {
   NVE_TABLE_COMMAND_SIZE,
   NVE_TEXT_RUN_LAYOUT,
   NVE_TEXT_RUN_SIZE,
+  NVE_TOP_LAYER_STATE_HIDDEN,
+  NVE_TOP_LAYER_STATE_HOISTED,
+  NVE_TOP_LAYER_STATE_NONE,
 } from './generated/nve_abi.generated.ts';
 import { Key64 } from './key64.ts';
 import { decodeParagraphRuns, decodeParagraphSpan } from './paragraph_slabs.ts';
@@ -51,7 +57,6 @@ const SPAN = NVE_PARAGRAPH_SPAN_LAYOUT;
 const RUN = NVE_TEXT_RUN_LAYOUT;
 const CMD = NVE_TABLE_COMMAND_LAYOUT;
 const OVL = NVE_OVERLAY_ITEM_LAYOUT;
-const OVERLAY_FLAGS_MASK = NVE_OVERLAY_FLAG_MODAL | NVE_OVERLAY_FLAG_BACKDROP_SCRIM | NVE_OVERLAY_FLAG_LIGHT_DISMISS;
 
 /** Byte offsets of `NveTableView` fields inside wasm32 linear memory (pointers are u32). */
 export interface TableViewLayout {
@@ -108,7 +113,7 @@ export interface SceneLayout {
   readonly commands: number;
   readonly commandBytes: number;
   readonly overlays: number;
-  readonly reservedPtr: number;
+  readonly topLayerStates: number;
   readonly tableView: TableViewLayout;
 }
 
@@ -123,6 +128,10 @@ export interface OverlayItem {
   readonly isModal: boolean;
   readonly hasBackdropScrim: boolean;
   readonly lightDismiss: boolean;
+  /** Hosts forward `Escape` / Back as a `KeyDown`; the runtime closes the topmost escapable overlay. */
+  readonly closeOnEscape: boolean;
+  /** Scrim color, RGBA8888 `r | g<<8 | b<<16 | a<<24` (unsigned). */
+  readonly backdropColor: number;
 }
 
 export interface TableCommand {
@@ -140,7 +149,8 @@ export type SceneErrorKind =
   | 'invalidTable'
   | 'invalidParagraph'
   | 'invalidCommand'
-  | 'invalidOverlay';
+  | 'invalidOverlay'
+  | 'invalidTopLayerState';
 
 export class SceneError extends Error {
   readonly kind: SceneErrorKind;
@@ -176,6 +186,8 @@ export interface SceneSlabs {
   readonly commands?: DataView;
   readonly commandBytes?: Uint8Array;
   readonly overlays?: DataView;
+  /** `nodeCapacity` `NVE_TOP_LAYER_STATE_*` bytes indexed by slot. */
+  readonly topLayerStates: Uint8Array;
 }
 
 const EMPTY = new DataView(new ArrayBuffer(0));
@@ -215,6 +227,7 @@ export class SceneReader {
   private readonly paraRuns: DataView;
   private readonly cmds: DataView;
   private readonly ovs: DataView;
+  private readonly topLayer: Uint8Array;
   private readonly bySlot: (TableReader | undefined)[];
 
   /** Wraps per-slab views; throws `SceneError` when the schema, a slab, a range, or a table is invalid. */
@@ -256,6 +269,14 @@ export class SceneReader {
     this.paragraphRunCount = recordCount(this.paraRuns, NVE_TEXT_RUN_SIZE, 'paragraphRuns');
     this.commandCount = recordCount(this.cmds, NVE_TABLE_COMMAND_SIZE, 'commands');
     this.overlayCount = recordCount(this.ovs, NVE_OVERLAY_ITEM_SIZE, 'overlays');
+    if (s.topLayerStates.length < cap) {
+      throw new SceneError('missingSlab', `topLayerStates ${s.topLayerStates.length} < nodeCapacity ${cap}`);
+    }
+    this.topLayer = s.topLayerStates.subarray(0, cap);
+    const badState = this.topLayer.findIndex((state) => state > NVE_TOP_LAYER_STATE_HIDDEN);
+    if (badState >= 0) {
+      throw new SceneError('invalidTopLayerState', `topLayerStates[${badState}] = ${this.topLayer[badState]}`);
+    }
     if (this.paragraphCount > 0 || this.nodeToPara.byteLength > 0) {
       requireRecords(this.nodeToPara, cap, 4, 'nodeToParagraph');
       for (let i = 0; i < cap; i++) {
@@ -354,8 +375,11 @@ export class SceneReader {
       const flags = this.ovs.getUint16(at + OVL.flags, true);
       const layer = this.ovs.getUint8(at + OVL.layer);
       const pad = this.ovs.getUint8(at + OVL.pad);
-      if (layer > 3 || pad !== 0 || (flags & ~OVERLAY_FLAGS_MASK) !== 0) {
+      if (layer > NVE_OVERLAY_LAYER_MAX || pad !== 0 || (flags & ~NVE_OVERLAY_FLAG_MASK) !== 0) {
         throw new SceneError('invalidOverlay', `overlay ${i} invalid flags/layer/pad`);
+      }
+      if (this.topLayer[idx] !== NVE_TOP_LAYER_STATE_HOISTED) {
+        throw new SceneError('invalidTopLayerState', `overlay ${i} node ${nid} not hoisted`);
       }
     }
   }
@@ -423,6 +447,7 @@ export class SceneReader {
     const n2pPtr = field(layout.nodeToParagraph);
     const paraText = slab(field(layout.paragraphText), field(layout.paragraphTextLen), 1, 'paragraphText');
     const cmdBytes = slab(field(layout.commandBytes), field(layout.commandBytesLen), 1, 'commandBytes');
+    const topLayer = slab(field(layout.topLayerStates), cap, 1, 'topLayerStates');
     return new SceneReader({
       expectedSchema,
       schemaHash: schema,
@@ -445,6 +470,7 @@ export class SceneReader {
       commands: slab(field(layout.commands), field(layout.commandCount), NVE_TABLE_COMMAND_SIZE, 'commands'),
       commandBytes: new Uint8Array(cmdBytes.buffer, cmdBytes.byteOffset, cmdBytes.byteLength),
       overlays: slab(field(layout.overlays), field(layout.overlayCount), NVE_OVERLAY_ITEM_SIZE, 'overlays'),
+      topLayerStates: new Uint8Array(topLayer.buffer, topLayer.byteOffset, topLayer.byteLength),
       tables,
     });
   }
@@ -464,7 +490,22 @@ export class SceneReader {
       isModal: (flags & NVE_OVERLAY_FLAG_MODAL) !== 0,
       hasBackdropScrim: (flags & NVE_OVERLAY_FLAG_BACKDROP_SCRIM) !== 0,
       lightDismiss: (flags & NVE_OVERLAY_FLAG_LIGHT_DISMISS) !== 0,
+      closeOnEscape: (flags & NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE) !== 0,
+      backdropColor: this.ovs.getUint32(at + OVL.backdropColor, true),
     };
+  }
+
+  /**
+   * O(1) `NVE_TOP_LAYER_STATE_*` of packed `nodeId`: `HOISTED` for an open top-layer root, `HIDDEN`
+   * for a closed overlay root (keep its subtree alive but hidden), `NONE` otherwise and for stale
+   * or out-of-range ids. Hosts never walk ancestors.
+   */
+  topLayerState(nodeId: number): number {
+    const idx = nodeId & NODE_INDEX_MASK;
+    if (idx >= this.nodeCapacity || this.rows.getUint8(idx * ROW.size + ROW.generation) !== nodeId >>> 24) {
+      return NVE_TOP_LAYER_STATE_NONE;
+    }
+    return this.topLayer[idx] ?? NVE_TOP_LAYER_STATE_NONE;
   }
 
   findOverlay(nodeId: number): OverlayItem | null {

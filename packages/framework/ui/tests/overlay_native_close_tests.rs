@@ -200,11 +200,14 @@ fn dropdown_native_close_syncs_open_and_aria_expanded_inside_dialog() {
     assert_eq!(
         h.text_of("state"),
         "true|true|false|3",
-        "Escape closes only the innermost menu, not the enclosing dialog"
+        "Escape closes only the topmost menu, not the enclosing dialog"
     );
-    // With the menu closed, Escape reaches the dialog's focus trap.
+    // With the menu closed, each close request closes the next topmost overlay: the nested
+    // popover, then the dialog.
     h.keydown("dd-menu", "Escape", false);
-    assert_eq!(h.text_of("state"), "false|true|false|3");
+    assert_eq!(h.text_of("state"), "true|false|false|3");
+    h.keydown("dd-menu", "Escape", false);
+    assert_eq!(h.text_of("state"), "false|false|false|3");
 }
 
 /// A target-only `close` on an `onclose`-less nested overlay reaches nobody; the same event
@@ -299,8 +302,9 @@ fn VetoAndNoHandlerApp() -> Element {
 }
 
 /// A controlled parent that vetoes `on_open_change(false)` (or omits `on_open_change`) keeps
-/// `latch.is_open() == true` after the self-healing render: subsequent `Escape` still stops
-/// propagation, trigger click requests `false` (never `true`), and `RovingFocus` is never reset.
+/// `latch.is_open() == true` after the self-healing render: subsequent target-only `close`s (what
+/// light dismiss and the runtime close request deliver) still report, trigger click requests
+/// `false` (never `true`), and `RovingFocus` is never reset.
 #[test]
 fn close_latch_self_heals_when_parent_vetoes_or_omits_on_open_change() {
     let mut h = UiHarness::new(VetoAndNoHandlerApp);
@@ -310,7 +314,7 @@ fn close_latch_self_heals_when_parent_vetoes_or_omits_on_open_change() {
     h.keydown("veto-dd-item-copy", "ArrowDown", false);
     assert_eq!(h.raw_str(h.find("veto-dd-item-paste"), "tabIndex"), Some("0"));
 
-    h.keydown("veto-dd-menu", "Escape", false);
+    h.custom("veto-dd-menu", "close", false);
     assert_eq!(h.text_of("veto-state"), "0|0|1|0|0|0");
     assert_eq!(
         h.raw_str(h.find("veto-dd-item-paste"), "tabIndex"),
@@ -322,8 +326,8 @@ fn close_latch_self_heals_when_parent_vetoes_or_omits_on_open_change() {
     h.press("unrelated-rerender");
     assert_eq!(h.raw_str(h.find("veto-dd-item-paste"), "tabIndex"), Some("0"));
 
-    // Second Escape must still be handled and stopped (never leaks to outer onkeydown).
-    h.keydown("veto-dd-menu", "Escape", false);
+    // A second close must still be reported.
+    h.custom("veto-dd-menu", "close", false);
     assert_eq!(h.text_of("veto-state"), "1|0|2|0|0|0");
 
     // Clicking the trigger while still open must request `false`, never `true`.
@@ -331,19 +335,20 @@ fn close_latch_self_heals_when_parent_vetoes_or_omits_on_open_change() {
     assert_eq!(h.text_of("veto-state"), "1|0|3|0|0|0");
 
     // Same veto self-healing on Popover.
-    h.keydown("veto-pop-content", "Escape", false);
-    h.keydown("veto-pop-content", "Escape", false);
+    h.custom("veto-pop-content", "close", false);
+    h.custom("veto-pop-content", "close", false);
     h.press("veto-pop-trigger");
     assert_eq!(h.text_of("veto-state"), "1|0|3|0|3|0");
 
-    // `on_open_change: None` must not wedge the latch across consecutive Escapes.
-    h.keydown("none-pop-content", "Escape", false);
-    h.keydown("none-pop-content", "Escape", false);
-    assert_eq!(
-        h.text_of("veto-state"),
-        "1|0|3|0|3|0",
-        "on_open_change: None must keep consuming Escape with stop_propagation()"
-    );
+    // `on_open_change: None` must not wedge the latch across consecutive closes.
+    h.custom("none-pop-content", "close", false);
+    h.custom("none-pop-content", "close", false);
+    assert_eq!(h.text_of("veto-state"), "1|0|3|0|3|0");
+
+    // An `Escape` the overlays never see reaches the outer listener, and its close request goes to
+    // the topmost overlay (the handler-less popover) only: the vetoing parents hear nothing.
+    h.keydown("veto-dd-menu", "Escape", false);
+    assert_eq!(h.text_of("veto-state"), "1|1|3|0|3|0");
 }
 
 #[component]
@@ -413,20 +418,24 @@ fn NestedAndSameBatchDialogApp() -> Element {
 }
 
 /// `Dialog` uses `CloseLatch`: same-batch native `close` + close button (or backdrop) press fires
-/// `on_open_change(false)` and `on_close` once, and `Escape` in a nested `Dialog` stops
-/// propagation so only the inner dialog dismisses.
+/// `on_open_change(false)` and `on_close` once, and each `Escape` closes exactly the topmost open
+/// dialog (back-to-front order), whichever node the key targeted.
 #[test]
-fn dialog_close_latch_dedupes_same_batch_and_nested_escape_dismisses_inner_only() {
+fn dialog_close_latch_dedupes_same_batch_and_escape_closes_topmost_first() {
     let mut h = UiHarness::new(NestedAndSameBatchDialogApp);
     assert_eq!(h.text_of("dlg-state"), "true:0/0|true:0/0|true:0/0");
 
-    // Escape inside nested Dialog dismisses ONLY the inner dialog (outer stays open).
+    // Escape targeting the nested dialog closes the topmost one (the later sibling scrim dialog).
     h.keydown("inner-dlg", "Escape", false);
-    assert_eq!(h.text_of("dlg-state"), "true:0/0|false:1/1|true:0/0");
+    assert_eq!(h.text_of("dlg-state"), "true:0/0|true:0/0|false:1/1");
 
-    // With inner closed, Escape on inner-dlg bubbles to outer-dlg and dismisses outer.
+    // Then the nested inner dialog, never its enclosing outer dialog in the same step.
     h.keydown("inner-dlg", "Escape", false);
-    assert_eq!(h.text_of("dlg-state"), "false:1/1|false:1/1|true:0/0");
+    assert_eq!(h.text_of("dlg-state"), "true:0/0|false:1/1|false:1/1");
+
+    // Then the outer dialog.
+    h.keydown("inner-dlg", "Escape", false);
+    assert_eq!(h.text_of("dlg-state"), "false:1/1|false:1/1|false:1/1");
 
     // Reopen and deliver native `close` + close-button click in ONE batch: fires once.
     h.press("reopen-all");
@@ -434,7 +443,7 @@ fn dialog_close_latch_dedupes_same_batch_and_nested_escape_dismisses_inner_only(
     h.push_custom(&mut batch, "inner-dlg", "close", false);
     h.push_press(&mut batch, "inner-dlg-close");
     h.dispatch(&batch);
-    assert_eq!(h.text_of("dlg-state"), "true:1/1|false:2/2|true:0/0");
+    assert_eq!(h.text_of("dlg-state"), "true:1/1|false:2/2|true:1/1");
 
     // Top-layer scrim Dialog carries `OverlayLayer::Modal` + `OPEN | BACKDROP_SCRIM` (no in-flow
     // backdrop wrapper), and same-batch Escape + native `close` fires once.
@@ -446,14 +455,17 @@ fn dialog_close_latch_dedupes_same_batch_and_nested_escape_dismisses_inner_only(
             String::new(),
             nve_tables::tables::OverlayFlags::OPEN
                 | nve_tables::tables::OverlayFlags::BACKDROP_SCRIM
-                | nve_tables::tables::OverlayFlags::LIGHT_DISMISS,
+                | nve_tables::tables::OverlayFlags::LIGHT_DISMISS
+                | nve_tables::tables::OverlayFlags::CLOSE_ON_ESCAPE,
         ))
     );
+    // A host that ALSO sends a native `close` with the `Escape` in one batch: the runtime close
+    // request hits the same (not yet re-rendered) dialog, and the latch reports once.
     batch.clear();
     h.push_keydown(&mut batch, "scrim-dlg", "Escape", false);
     h.push_custom(&mut batch, "scrim-dlg", "close", false);
     h.dispatch(&batch);
-    assert_eq!(h.text_of("dlg-state"), "true:1/1|false:2/2|false:1/1");
+    assert_eq!(h.text_of("dlg-state"), "true:1/1|false:2/2|false:2/2");
 }
 
 #[component]
@@ -609,22 +621,24 @@ fn dialog_veto_self_heals_preserving_trap_and_focus_scope() {
     assert_eq!(h.raw_str(h.find("vdlg"), "ariaControls"), Some("f2"));
     assert_eq!(h.text_of("vdlg-log"), "true|0|0|f2|f1,f2");
 
+    // `Escape` bubbles to the app's own listener (HTML: `keydown` before `cancel`), then its
+    // close request reaches the dialog's `onclose`.
     h.keydown("vdlg", "Escape", false);
     h.press("vdlg-close");
     h.custom("vdlg", "close", false);
     assert_eq!(h.raw_str(h.find("vdlg"), "ariaControls"), Some("f2"));
-    assert_eq!(h.text_of("vdlg-log"), "true|3|0|f2|f1,f2");
+    assert_eq!(h.text_of("vdlg-log"), "true|3|1|f2|f1,f2");
 
-    // Trap stays at index 1: next Tab moves to "f3" (not "f1"), and another Escape still stops.
+    // Trap stays at index 1: next Tab moves to "f3" (not "f1"), and another Escape still reports.
     h.keydown("vdlg", "Tab", false);
     assert_eq!(h.raw_str(h.find("vdlg"), "ariaControls"), Some("f3"));
-    assert_eq!(h.text_of("vdlg-log"), "true|3|0|f3|f1,f2,f3");
+    assert_eq!(h.text_of("vdlg-log"), "true|3|1|f3|f1,f2,f3");
     h.keydown("vdlg", "Escape", false);
-    assert_eq!(h.text_of("vdlg-log"), "true|4|0|f3|f1,f2,f3");
+    assert_eq!(h.text_of("vdlg-log"), "true|4|2|f3|f1,f2,f3");
 
     // Allowing close deactivates the trap and restores original `previous_focus` once.
     h.press("allow-close");
     h.keydown("vdlg", "Escape", false);
     assert_eq!(h.raw_str(h.find("vdlg"), "ariaControls"), None);
-    assert_eq!(h.text_of("vdlg-log"), "false|5|0|opener|f1,f2,f3,opener");
+    assert_eq!(h.text_of("vdlg-log"), "false|5|3|opener|f1,f2,f3,opener");
 }

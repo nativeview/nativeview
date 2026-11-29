@@ -94,6 +94,13 @@ pub trait NveApp: Sized + 'static {
     /// Processes an ingress-validated event batch (`ValidatedEvents`); returns `true` if re-render is needed.
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool;
 
+    /// Takes the close request of the last [`Self::dispatch_events`]: an `Escape` / `GoBack` key
+    /// down no listener consumed, which the runtime routes to the topmost escapable overlay
+    /// ([INV:close-request-single-path]).
+    fn take_close_request(&mut self) -> bool {
+        false
+    }
+
     /// Intrinsic size measurement for embedded hosts (RN Yoga, Flutter RenderBox, SwiftUI, Compose).
     fn measure(&mut self, constraints: NveSizeConstraints) -> NveIntrinsicSize {
         let w = if constraints.max_w.is_finite() {
@@ -188,7 +195,8 @@ macro_rules! export_nve_app {
         const _: () = {
             use ::std::ffi::c_void;
             use $crate::abi::{
-                FrameId, HostServiceId, InterfaceId, NveAppHandle, NveBufferSlice, NveComponentApi,
+                DispatchResult, FrameId, HostServiceId, InterfaceId, NveAppHandle, NveBufferSlice,
+                NveComponentApi,
                 NveDevApi, NveDirectHostApi, NveDirectHostEnv, NveEventBatch,
                 NveGestureDisposition, NveHostApi, NveHostCallbacks, NveIntrinsicSize,
                 NveLayoutApi, NveMapEntry, NvePropsRef, NveSizeConstraints, NveSurfaceApi,
@@ -251,7 +259,8 @@ macro_rules! export_nve_app {
                     let Ok(events) = (unsafe { ValidatedEvents::try_from_raw(batch) }) else {
                         return 0;
                     };
-                    u32::from(app.dispatch_events(events))
+                    let dirty = app.dispatch_events(events);
+                    DispatchResult::new(dirty, app.take_close_request()).bits()
                 })
             }
 

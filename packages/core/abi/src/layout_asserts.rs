@@ -340,6 +340,7 @@ const _: () = {
     assert!(offset_of!(NveOverlayItem, flags) == 20);
     assert!(offset_of!(NveOverlayItem, layer) == 22);
     assert!(offset_of!(NveOverlayItem, _pad) == 23);
+    assert!(offset_of!(NveOverlayItem, backdrop_color) == 24);
 
     assert!(offset_of!(NveSceneView, command_count) == 68);
     assert!(offset_of!(NveSceneView, command_bytes_len) == 72);
@@ -361,7 +362,7 @@ const _: () = {
     assert!(offset_of!(NveSceneView, commands) == 80 + 14 * PTR_SIZE);
     assert!(offset_of!(NveSceneView, command_bytes) == 80 + 15 * PTR_SIZE);
     assert!(offset_of!(NveSceneView, overlays) == 80 + 16 * PTR_SIZE);
-    assert!(offset_of!(NveSceneView, _reserved_ptr) == 80 + 17 * PTR_SIZE);
+    assert!(offset_of!(NveSceneView, top_layer_states) == 80 + 17 * PTR_SIZE);
     assert!(size_of::<NveSceneView>().is_multiple_of(8));
     assert!(size_of::<NveSceneView>() == 80 + 18 * PTR_SIZE);
     assert!(size_of::<NveScrollOffset>() == 12);

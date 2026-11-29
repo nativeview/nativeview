@@ -90,7 +90,7 @@ fn derive_nve_abi_handles_downstream_struct_union_and_signed_enum() {
 fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     let core = core_abi_descriptor();
     assert_eq!(core.namespace, Some("NveCoreAbi"));
-    assert_eq!(core.consts.len(), 61);
+    assert_eq!(core.consts.len(), 63);
     assert!(core
         .consts
         .iter()
@@ -156,15 +156,15 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
 
     let rt = runtime_abi_descriptor();
     assert_eq!(rt.namespace, Some("NveRuntimeAbi"));
-    assert_eq!(rt.consts.len(), 28);
-    assert_eq!(rt.aliases.len(), 1);
-    assert_eq!(rt.aliases[0].name, "NveRuntimeHandle");
+    assert_eq!(rt.consts.len(), 38);
+    let alias_names: Vec<_> = rt.aliases.iter().map(|a| a.name).collect();
+    assert_eq!(alias_names, ["NveRuntimeHandle", "NveOverlayFlags", "NveOverlayLayer"]);
     assert_eq!(rt.callbacks.len(), 5);
     assert_eq!(rt.enums.len(), 1);
     assert_eq!(rt.records.len(), 12);
     assert!(rt.records.iter().any(|r| matches!(
         r,
-        AbiRecordDescriptor::Struct(s) if s.name == "NveOverlayItem" && s.size == 24
+        AbiRecordDescriptor::Struct(s) if s.name == "NveOverlayItem" && s.size == 28
     )));
     assert_eq!(rt.vtables.len(), 1);
     assert_eq!(rt.vtables[0].name, "NveRuntimeApi");

@@ -6,6 +6,7 @@
 //! export, `SkiaBackend` adds painting, text focus, and motion, and `nve-runtime` adds the
 //! zero-copy `NveSceneView` publisher (the only one) and C ABI.
 
+mod close_request;
 mod commit;
 mod focus_recovery;
 mod hit_test;
@@ -54,7 +55,7 @@ pub use scroll_physics_pool::{
 pub use snapshot::{layout_snapshot_of, length_to_dim, visual_snapshot_of};
 pub use stacking::{
     CS_CLIPS, CS_HAS_SCROLL, CS_IS_STICKY, CS_IS_TOP_LAYER, CS_IS_TRANSFORM, ClipScrollIdx,
-    ClipScrollNode, ItemCount, ItemPaintPhase, SCOPE_HAS_BACKDROP_SCRIM, SCOPE_HAS_SCROLL,
+    ClipScrollNode, ItemCount, ItemPaintPhase, SCOPE_HAS_SCROLL,
     SCOPE_IS_MODAL, SCOPE_IS_STICKY, SCOPE_IS_TOP_LAYER, SceneStackingStyleSource, ScopeIdx,
     ScopeKind, StackingBucket, StackingItem, StackingPlan, StackingScope, StackingStyleSource,
     TopLayerScope, ZOrder, bucket_for_sc_z, classify_node_sc_with_parent_display,

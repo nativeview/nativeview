@@ -55,19 +55,34 @@ templates! {
     CAbi: "c/nve_abi.h" => m: AbiModel<'a>;
     CRuntimeAbi: "c/nve_runtime_abi.h" => m: RuntimeAbiModel<'a>;
     CVectors: "c/hash_vectors.h" => vectors: [HashVector];
-    SwiftAbiConsts: "swift/NveAbiConsts.swift" => m: AbiModel<'a>;
     SwiftVectors: "swift/HashVectors.swift" => vectors: [HashVector];
     JavaAbi: "java/NveAbi.java" => m: AbiModel<'a>;
     JavaRuntimeAbi: "java/NveRuntimeAbi.java" => m: RuntimeAbiModel<'a>;
     JavaJniFrame: "java/NveJniFrame.java" => m: JniFrameModel;
     CxxJniFrame: "c/nve_jni_frame.hpp" => m: JniFrameModel;
     JavaVectors: "java/HashVectors.java" => vectors: [HashVector];
-    DartAbiConst: "dart/nve_abi_const.dart" => m: AbiModel<'a>;
     DartAbiFfi: "dart/nve_abi_ffi.dart" => m: AbiModel<'a>;
     DartRuntimeAbi: "dart/nve_runtime_abi.dart" => m: RuntimeAbiModel<'a>;
     DartVectors: "dart/hash_vectors.dart" => vectors: [HashVector];
     TsTables: "ts/nve_tables.ts" => tables: [TableModel<'a>];
     TsVectors: "ts/hash_vectors.ts" => vectors: [HashVector];
+}
+
+/// `NveAbiConsts.generated.swift`: the Core and runtime scene constants of the pure-Swift reader.
+#[derive(Template)]
+#[template(path = "swift/NveAbiConsts.swift", escape = "none")]
+struct SwiftAbiConsts<'a> {
+    m: &'a AbiModel<'a>,
+    rt: &'a RuntimeAbiModel<'a>,
+}
+
+/// `nve_abi_const.generated.dart`: the web-safe Core and runtime scene constants (the runtime
+/// `SceneReader` runs on Dart-web too, so they never live in the `dart:ffi` runtime file).
+#[derive(Template)]
+#[template(path = "dart/nve_abi_const.dart", escape = "none")]
+struct DartAbiConst<'a> {
+    m: &'a AbiModel<'a>,
+    rt: &'a RuntimeAbiModel<'a>,
 }
 
 /// `nve_abi.generated.ts`: the Core constants and records plus the runtime scene layout
@@ -149,7 +164,7 @@ pub fn generate_abi_files() -> Result<Vec<GeneratedFile>, CodegenError> {
         render_with_cap(&CAbi { m: &m }, C_ABI_HEADER.to_owned(), 48 * 1024)?,
         render(&CRuntimeAbi { m: &runtime }, C_RUNTIME_ABI_HEADER.to_owned())?,
         render(
-            &SwiftAbiConsts { m: &m },
+            &SwiftAbiConsts { m: &m, rt: &runtime },
             format!("{SWIFT}/Sources/NveHost/NveAbiConsts.generated.swift"),
         )?,
         render(
@@ -169,7 +184,7 @@ pub fn generate_abi_files() -> Result<Vec<GeneratedFile>, CodegenError> {
             format!("{CXX}/include/nve/generated/nve_jni_frame.generated.hpp"),
         )?,
         render(
-            &DartAbiConst { m: &m },
+            &DartAbiConst { m: &m, rt: &runtime },
             format!("{DART}/lib/src/generated/nve_abi_const.generated.dart"),
         )?,
         render(

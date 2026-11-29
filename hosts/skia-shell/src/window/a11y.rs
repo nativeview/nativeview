@@ -328,7 +328,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                         .unwrap_or((self.viewport.width, self.viewport.height));
                     batch.push_scroll(self.surface_id, scroll_id, ts, new_x, new_y, cw, ch);
                 }
-                let handled = self.app.dispatch_events(batch.as_validated());
+                let handled = self.dispatch_app_events(batch.as_validated());
                 if handled {
                     self.render_and_rasterize()?;
                 } else {
@@ -400,7 +400,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             cw,
             ch,
         );
-        let handled = self.app.dispatch_events(batch.as_validated());
+        let handled = self.dispatch_app_events(batch.as_validated());
         if handled {
             self.render_and_rasterize()?;
         } else if offset_changed {

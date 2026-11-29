@@ -122,6 +122,9 @@ SceneReader readScene(NveSceneView v) {
     childrenSlab: u32s(v.childrenSlab, v.childrenSlabLen, 'childrenSlab'),
     dirtyIndices: u32s(v.dirtyIndices, v.dirtyCount, 'dirtyIndices'),
     removedIds: u32s(v.removedIds, v.removedCount, 'removedIds'),
+    topLayerStates: cap == 0
+        ? Uint8List(0)
+        : require(v.topLayerStates, cap, 1, 'topLayerStates', align: 1).asTypedList(cap),
     tables: tables,
     scrollOffsets: v.scrollCount == 0
         ? null

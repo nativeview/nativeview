@@ -44,13 +44,13 @@ fn focus_trap_wrap_around_disabled_skipping_and_restore_edge_cases() {
     trap.scope_mut().set_disabled("d", true);
     assert_eq!(trap.active(), Some("b"));
 
-    // Escape dismisses and returns previous focus.
-    assert_eq!(
-        trap.handle_key("Escape", false),
-        FocusTrapAction::Dismiss {
-            restore_focus: Some("trigger-1".into())
-        }
-    );
+    // Escape is a runtime close request, never the trap's: it stays open and focused.
+    assert_eq!(trap.handle_key("Escape", false), FocusTrapAction::Ignored);
+    assert!(trap.is_open());
+    assert_eq!(trap.active(), Some("b"));
+
+    // Deactivation clears focus and returns the previous focus.
+    assert_eq!(trap.deactivate(), Some("trigger-1".into()));
     assert!(!trap.is_open());
     assert_eq!(trap.active(), None);
 
@@ -59,12 +59,6 @@ fn focus_trap_wrap_around_disabled_skipping_and_restore_edge_cases() {
     assert_eq!(empty_trap.activate(None), None);
     assert_eq!(empty_trap.handle_key("Tab", false), FocusTrapAction::Ignored);
     assert_eq!(empty_trap.handle_key("Tab", true), FocusTrapAction::Ignored);
-
-    // close_on_escape = false ignores Escape.
-    let mut sticky = FocusTrap::from_ids(["only"]).with_close_on_escape(false);
-    assert_eq!(sticky.activate(Some("prev".into())), Some("only"));
-    assert_eq!(sticky.handle_key("Escape", false), FocusTrapAction::Ignored);
-    assert_eq!(sticky.deactivate(), Some("prev".into()));
 }
 
 #[test]

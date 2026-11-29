@@ -196,11 +196,6 @@ fn calendar_single_step_nav_range_hover_leave_and_nested_escape_isolation() {
         h.raw_str(h.find("nested-dp-cell-2026-06-17"), "data-focused"),
         Some("false")
     );
-    // Escape on day cell closes ONLY DatePicker, NOT enclosing Dialog!
-    h.keydown("nested-dp-cell-2026-06-16", "Escape", false);
-    assert!(h.maybe_find("nested-dp-dialog").is_none());
-    assert!(h.maybe_find("outer-dlg").is_some(), "Dialog must remain open after DatePicker Escape");
-
     // 3. DateRangePicker: hover BEFORE anchor does not highlight range; Enter sets anchor and stays open!
     h.pointer_event("nested-drp-cell-2026-06-18", InteractionEvent::PointerEnter, 10.0, 10.0, 0, false);
     assert_eq!(
@@ -224,15 +219,23 @@ fn calendar_single_step_nav_range_hover_leave_and_nested_escape_isolation() {
         Some("false"),
         "Leaving calendar grid must clear stale hover preview"
     );
-    // Escape on DateRangePicker grid closes ONLY DateRangePicker, NOT enclosing Dialog!
-    h.keydown("nested-drp-grid", "Escape", false);
+    // Escape closes ONLY the topmost open overlay (the later DateRangePicker), whichever cell it
+    // targeted, and bubbles to the app's own listener first (unconsumed -> close request).
+    h.keydown("nested-dp-cell-2026-06-16", "Escape", false);
     assert!(h.maybe_find("nested-drp-dialog").is_none());
+    assert!(h.maybe_find("nested-dp-dialog").is_some());
     assert!(h.maybe_find("outer-dlg").is_some());
+    assert_eq!(h.text_of("nested-status"), "true|1");
 
-    // 4. Now Escape on closed Combobox bubbles cleanly and closes enclosing Dialog!
+    // The next Escape closes ONLY the DatePicker, NOT the enclosing Dialog.
+    h.keydown("nested-dp-cell-2026-06-16", "Escape", false);
+    assert!(h.maybe_find("nested-dp-dialog").is_none());
+    assert!(h.maybe_find("outer-dlg").is_some(), "Dialog must remain open after DatePicker Escape");
+
+    // 4. Now Escape on closed Combobox is unconsumed and closes the enclosing Dialog.
     h.keydown("nested-cb-input", "Escape", false);
     assert!(h.maybe_find("outer-dlg").is_none());
-    assert_eq!(h.text_of("nested-status"), "false|0");
+    assert_eq!(h.text_of("nested-status"), "false|3");
 }
 
 // ---------------------------------------------------------------------------

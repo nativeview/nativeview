@@ -14,6 +14,13 @@ extension NveTestTableCommand: TableCommandABI {}
 extension NveTestOverlayItem: OverlayItemABI {}
 extension NveTestSceneView: SceneViewABI {}
 
+/// `top_layer_states` of a 4-slot view with no top-layer roots (static: outlives every view).
+nonisolated(unsafe) private let topLayerNone4: UnsafeBufferPointer<UInt8> = {
+    let buf = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: 4)
+    buf.initialize(repeating: UInt8(nveTopLayerStateNone))
+    return UnsafeBufferPointer(buf)
+}()
+
 final class TableSceneTests: XCTestCase {
     private let schema = Key64(0xF00D_FACE_C0FF_EE11)
     // Fixture specs are statically valid; `try!` documents that, and a typo fails loudly.
@@ -375,6 +382,7 @@ final class TableSceneTests: XCTestCase {
                                                     view.frame_id = 1
                                                     view.node_capacity = 4
                                                     view.table_count = 2
+                                                    view.top_layer_states = topLayerNone4.baseAddress
                                                     view.rows = nrp.baseAddress
                                                     view.rects = lrp.baseAddress
                                                     view.tables = tvp.baseAddress

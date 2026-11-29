@@ -269,6 +269,10 @@ impl NveApp for KitchenSinkModule {
         self.surface.dispatch_events(events)
     }
 
+    fn take_close_request(&mut self) -> bool {
+        self.surface.take_close_request()
+    }
+
     fn bind_host(&mut self, callbacks: Option<NveHostCallbacks>) {
         self.host_services.bind(callbacks);
     }

@@ -40,12 +40,27 @@ fn ShortcutTestInner(mut dialog_open: Signal<bool>, open: bool) -> Element {
             Dialog {
                 open,
                 keep_mounted: true,
+                test_id: "sc-modal",
                 title: "Test Modal".to_owned(),
                 on_open_change: move |next| dialog_open.set(next),
                 text { "Modal body" }
             }
         }
     }
+}
+
+fn find_by_test_id(store: &nve_store::NodeStore, tid: &str) -> Option<NodeId> {
+    let mut stack = vec![NodeId::ROOT];
+    while let Some(id) = stack.pop() {
+        if store
+            .try_row::<nve_tables::tables::DebugId>(id)
+            .is_some_and(|d| d.test_id() == tid)
+        {
+            return Some(id);
+        }
+        stack.extend_from_slice(store.children(id));
+    }
+    None
 }
 
 #[test]
@@ -157,7 +172,8 @@ fn shortcut_provider_publishes_store_table_handles_cyrillic_and_respects_keep_mo
     let _ = surface.dispatch_events(batch.as_validated());
     assert_eq!(CMD_K_HITS.load(Ordering::Relaxed), 1, "open modal must block background Cmd+K");
 
-    // 5. Escape closes the open Dialog via ModalShortcutScope -> background Cmd+K works again!
+    // 5. The modal scope binds no Escape: an unbound Escape is a close request, which the runtime
+    // delivers as the dialog's target-only `close` -> background Cmd+K works again!
     batch.clear();
     batch.push_key_down(
         SurfaceId::ROOT,
@@ -167,6 +183,18 @@ fn shortcut_provider_publishes_store_table_handles_cyrillic_and_respects_keep_mo
         "Escape",
         EventFlags::EMPTY,
         27,
+    );
+    assert!(surface.dispatch_events(batch.as_validated()));
+    assert!(surface.take_close_request(), "unbound Escape is a close request");
+    let modal = find_by_test_id(surface.store(), "sc-modal").expect("modal dialog");
+    batch.clear();
+    batch.push_custom_with_flags(
+        SurfaceId::ROOT,
+        modal,
+        TimestampUs(6),
+        "close",
+        &[],
+        EventFlags::NO_BUBBLE,
     );
     assert!(surface.dispatch_events(batch.as_validated()));
     let _ = surface.reconcile(FrameId(3));

@@ -39,7 +39,7 @@ pub use media::{
 };
 pub use overlay::{
     Alignment, Overlay, OverlayFlags, OverlayLayer, OverlayMut, OverlayPlacement, OverlayRef, Side,
-    TopLayerState,
+    TopLayerState, DEFAULT_OVERLAY_BACKDROP,
 };
 pub use resources::{
     AriaRelations, AriaRelationsView, BackgroundFillRes, BackgroundFillView, BoxShadows,

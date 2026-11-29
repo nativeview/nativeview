@@ -6,7 +6,7 @@ public final class SceneException extends RuntimeException {
 
     public enum Kind {
         SCHEMA_MISMATCH, MISSING_SLAB, INVALID_TABLE, INVALID_NODE, INVALID_UTF8, INVALID_PARAGRAPH, INVALID_COMMAND,
-        INVALID_OVERLAY
+        INVALID_OVERLAY, INVALID_TOP_LAYER_STATE
     }
 
     private final Kind kind;

@@ -428,7 +428,8 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
   g.index = index;
   g.id = make_node_id(index, row.generation);
   g.kind = t.kind_of(row.primary_slot);
-  const NveOverlayItem* ov = scene.find_overlay(g.id);
+  const NveOverlayItem* ov =
+      scene.top_layer_state(g.id) == NVE_TOP_LAYER_STATE_HOISTED ? scene.find_overlay(g.id) : nullptr;
   const NveLayoutRect* parent_rect = nullptr;
   if (ov != nullptr) {
     g.parent = 0u;

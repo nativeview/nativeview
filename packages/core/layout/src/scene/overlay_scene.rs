@@ -6,6 +6,7 @@
 //! using reusable zero-alloc dense storage.
 
 use nve_abi::hash::HashMap;
+use nve_abi::ColorRgba;
 use nve_abi::xxh64;
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, TableStorage};
 use nve_tables::tables::{
@@ -39,6 +40,22 @@ pub struct ResolvedOverlay {
     pub is_modal: bool,
     pub has_backdrop_scrim: bool,
     pub light_dismiss: bool,
+    /// Closes on an unconsumed close request (`Overlay::options` `CLOSE_ON_ESCAPE`).
+    pub close_on_escape: bool,
+    /// `Overlay::backdrop_color`; painted only when `has_backdrop_scrim`.
+    pub backdrop_color: ColorRgba,
+}
+
+impl ResolvedOverlay {
+    /// The scrim color painted behind this overlay, or `None` without a backdrop scrim.
+    #[inline]
+    pub const fn backdrop(&self) -> Option<ColorRgba> {
+        if self.has_backdrop_scrim {
+            Some(self.backdrop_color)
+        } else {
+            None
+        }
+    }
 }
 
 /// Reusable zero-allocation top-layer overlay state owned by [`LaidOutScene`].
@@ -341,6 +358,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let light_dismiss = !is_manual
             && (opts.contains(OverlayFlags::LIGHT_DISMISS)
                 || matches!(layer, OverlayLayer::Popover | OverlayLayer::Menu));
+        let close_on_escape = opts.contains(OverlayFlags::CLOSE_ON_ESCAPE);
+        let backdrop_color = ColorRgba::from_u32(ov.backdrop_color().to_word());
         let pad = if ov.viewport_padding_px().is_finite() {
             ov.viewport_padding_px().max(0.0)
         } else {
@@ -409,6 +428,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                     is_modal,
                     has_backdrop_scrim,
                     light_dismiss,
+                    close_on_escape,
+                    backdrop_color,
                 },
                 Some(aid),
             );
@@ -535,6 +556,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 is_modal,
                 has_backdrop_scrim,
                 light_dismiss,
+                close_on_escape,
+                backdrop_color,
             },
             None,
         )

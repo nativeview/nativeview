@@ -4,6 +4,7 @@
 //! Every node/item/scope/clip record is a strictly `Copy` POD stored in flat, capacity-retaining
 //! `Vec`s so rebuilding or in-place z-resorting performs **0 heap allocations** in steady state.
 
+use nve_abi::ColorRgba;
 use nve_store::{NodeId, NodeStore};
 use nve_tables::tables::Display;
 
@@ -199,8 +200,7 @@ impl ClipScrollNode {
 pub const SCOPE_IS_TOP_LAYER: u8 = 1 << 0;
 pub const SCOPE_HAS_SCROLL: u8 = 1 << 1;
 pub const SCOPE_IS_STICKY: u8 = 1 << 2;
-pub const SCOPE_HAS_BACKDROP_SCRIM: u8 = 1 << 3;
-pub const SCOPE_IS_MODAL: u8 = 1 << 4;
+pub const SCOPE_IS_MODAL: u8 = 1 << 3;
 
 /// One ordered entry inside a [`StackingScope`]'s item span (24 B Copy POD).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -265,11 +265,6 @@ impl StackingScope {
     }
 
     #[inline]
-    pub const fn has_backdrop_scrim(self) -> bool {
-        (self.flags & SCOPE_HAS_BACKDROP_SCRIM) != 0
-    }
-
-    #[inline]
     pub const fn is_modal(self) -> bool {
         (self.flags & SCOPE_IS_MODAL) != 0
     }
@@ -281,7 +276,8 @@ pub struct TopLayerScope {
     pub scope: ScopeIdx,
     pub node_id: NodeId,
     pub is_modal: bool,
-    pub has_backdrop_scrim: bool,
+    /// Viewport scrim painted (and hit-blocking) behind this top layer, if any.
+    pub backdrop: Option<ColorRgba>,
 }
 
 const _: () = assert!(std::mem::size_of::<ClipScrollNode>() <= 16);

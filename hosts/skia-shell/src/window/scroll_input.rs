@@ -118,7 +118,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             for &(id, nx, ny, cw, ch) in &listener_events {
                 batch.push_scroll(self.surface_id, id, ts, nx, ny, cw, ch);
             }
-            handled = self.app.dispatch_events(batch.as_validated());
+            handled = self.dispatch_app_events(batch.as_validated());
         }
 
         if handled {

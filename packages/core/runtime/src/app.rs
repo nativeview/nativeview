@@ -2,7 +2,7 @@
 //! framework-agnostic [`RuntimeApp`] contract defined in `nve-engine`.
 
 use nve_abi::{
-    slab_ptr, FrameId, HostServiceId, InterfaceId, NveAppHandle, NveBufferSlice, NveComponentApi,
+    slab_ptr, DispatchResult, FrameId, HostServiceId, InterfaceId, NveAppHandle, NveBufferSlice, NveComponentApi,
     NveDevApi, NveDirectHostApi, NveDirectHostEnv, NveGetInterfaceFn, NveHostApi, NveHostCallbacks,
     NveLayoutApi, NvePropsRef, NveSizeConstraints, NveSurfaceApi, NveSurfaceMeasure, SurfaceId,
     ValidatedEvents, NVE_IFACE_COMPONENT, NVE_IFACE_DEV, NVE_IFACE_DIRECT_HOST, NVE_IFACE_HOST,
@@ -53,6 +53,10 @@ impl<A: NveApp> RuntimeApp for NveAppAdapter<A> {
 
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
         self.app.dispatch_events(events)
+    }
+
+    fn take_close_request(&mut self) -> bool {
+        self.app.take_close_request()
     }
 
     fn apply_hot_patch(&mut self, patch: &HotPatchMsg) -> Result<bool, CapabilityUnsupported> {
@@ -117,6 +121,8 @@ pub struct CAbiAppAdapter {
     host_api: Option<NveHostApi>,
     direct_host_api: Option<NveDirectHostApi>,
     patch_scratch: Vec<u8>,
+    /// `NVE_DISPATCH_RESULT_CLOSE_REQUEST` of the last `dispatch_events`, until taken.
+    close_request: bool,
     /// The staged `cdylib` backing every pointer above; declared last so it unloads only after
     /// `Drop` destroyed the app handle.
     #[cfg(not(target_arch = "wasm32"))]
@@ -202,6 +208,7 @@ impl CAbiAppAdapter {
             host_api,
             direct_host_api,
             patch_scratch: Vec::new(),
+            close_request: false,
             #[cfg(not(target_arch = "wasm32"))]
             module: None,
         })
@@ -244,7 +251,14 @@ impl RuntimeApp for CAbiAppAdapter {
 
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
         // SAFETY: `self.handle` is live and the raw batch borrows `events` for the synchronous call.
-        unsafe { (self.surface_api.dispatch_events)(self.handle, events.as_raw_batch()) != 0 }
+        let raw = unsafe { (self.surface_api.dispatch_events)(self.handle, events.as_raw_batch()) };
+        let result = DispatchResult::from_bits_truncate(raw);
+        self.close_request = result.is_close_request();
+        result.is_dirty()
+    }
+
+    fn take_close_request(&mut self) -> bool {
+        std::mem::take(&mut self.close_request)
     }
 
     fn apply_hot_patch(&mut self, patch: &HotPatchMsg) -> Result<bool, CapabilityUnsupported> {

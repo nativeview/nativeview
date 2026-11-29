@@ -24,7 +24,7 @@ void main() {
     final openOv = b.node(const Rect.fromLTWH(0, 0, 30, 30), parent: clipCard);
     b.attach(overlayShape, openOv);
     b.bits(visualShape, openOv, VisualTable.background, packRgba(0, 200, 0));
-    b.overlay(openOv, const Rect.fromLTWH(40, 40, 30, 30), flags: overlayFlagModal | overlayFlagBackdropScrim);
+    b.overlay(openOv, const Rect.fromLTWH(40, 40, 30, 30), flags: nveOverlayFlagModal | nveOverlayFlagBackdropScrim);
 
     final tree = b.tree();
     final painter = NveScenePainter();
@@ -60,7 +60,7 @@ void main() {
     b.overlay(
       modal,
       const Rect.fromLTWH(60, 60, 80, 60),
-      flags: overlayFlagModal | overlayFlagBackdropScrim | overlayFlagLightDismiss,
+      flags: nveOverlayFlagModal | nveOverlayFlagBackdropScrim | nveOverlayFlagLightDismiss,
     );
 
     // MANUAL toast above modal at (150, 150, 40, 30): flags == 0.
@@ -104,7 +104,7 @@ void main() {
     final root1 = b1.node(const Rect.fromLTWH(0, 0, 200, 200));
     final alert = b1.node(const Rect.fromLTWH(0, 0, 80, 40), parent: root1);
     b1.attach(overlayShape, alert);
-    b1.overlay(alert, const Rect.fromLTWH(60, 60, 80, 40), flags: overlayFlagModal | overlayFlagBackdropScrim);
+    b1.overlay(alert, const Rect.fromLTWH(60, 60, 80, 40), flags: nveOverlayFlagModal | nveOverlayFlagBackdropScrim);
     final t1 = b1.tree();
     expect(t1.evaluateTopLayerPress(const Offset(10, 10)).action, TopLayerPressAction.blockedByModal);
     expect(t1.topmostDismissibleOverlayId, alert);

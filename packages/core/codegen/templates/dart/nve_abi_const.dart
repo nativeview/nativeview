@@ -4,7 +4,7 @@
 import '../key64.dart';
 
 const Key64 nveCoreAbiSchemaHash = Key64({{ m.core_hash.lo_hex() }}, {{ m.core_hash.hi_hex() }});
-{%- for k in m.consts() %}
+{%- for k in m.consts().chain(rt.file.consts.iter()) %}
 {%- if let Some(doc) = k.doc %}
 
 /// {{ spell::one_line(doc) }}

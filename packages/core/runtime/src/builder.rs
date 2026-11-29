@@ -7,7 +7,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use nve_abi::{
-    FrameId, NveHostEventBatchBuilder, NveRuntimeMetrics, NveRuntimeStatus, NveSceneView,
+    EventBatchBuf, FrameId, NveHostEventBatchBuilder, NveRuntimeMetrics, NveRuntimeStatus,
+    NveSceneView,
     SurfaceId, SurfaceToken, NVE_RUNTIME_SCHEMA_HASH,
 };
 use nve_tables::tables::{core_realization_order, register_core_tables};
@@ -269,6 +270,7 @@ impl RuntimeBuilder {
                     metrics: NveRuntimeMetrics::default(),
                     host_batch_builder: NveHostEventBatchBuilder::with_capacity(256),
                     direct_drain_scratch: DirectDrainScratch::default(),
+                    close_request_batch: EventBatchBuf::with_capacity(1, 8),
                     direct_reload_gen,
                     active_host_owner_tag,
                     intrinsic_size_dirty: false,

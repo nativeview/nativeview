@@ -1,9 +1,11 @@
 //! [`HtmlSemanticsWebSystem`]: semantic element tags, `open` / `closedby` / `popover` attributes,
 //! and the native `<dialog>` / `[popover]` top-layer state they drive (see [`crate::overlay`]).
 
+use nve_abi::ColorRgba;
+use nve_backend_web::css::WriteCss;
 use nve_backend_web::html::write_attr as push_attr;
 use nve_backend_web::{WebSystemCommitCtx, WebTableSystem};
-use nve_tables::tables::{Accessibility, Overlay, OverlayFlags};
+use nve_tables::tables::{Accessibility, Overlay, OverlayFlags, OverlayLayer};
 use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
 use nve_web_html::HtmlSemantics;
 
@@ -13,6 +15,20 @@ use crate::overlay;
 /// `WebTableSystem` plugin for [`HtmlSemantics`] (`nve.html.semantics`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct HtmlSemanticsWebSystem;
+
+/// `--nve-backdrop:<color>;` (read by `dialog.nve::backdrop`) for an overlay painting a scrim
+/// (`Modal` layer or `BACKDROP_SCRIM`), from its `Overlay::backdrop_color`.
+fn write_backdrop_css(store: &NodeStore, node: NodeId, out: &mut String) {
+    let Some(ov) = store.try_row::<Overlay>(node) else {
+        return;
+    };
+    if ov.layer() != OverlayLayer::Modal && !ov.options().contains(OverlayFlags::BACKDROP_SCRIM) {
+        return;
+    }
+    out.push_str("--nve-backdrop:");
+    ColorRgba::from_u32(ov.backdrop_color().to_word()).write_css(out);
+    out.push(';');
+}
 
 impl WebTableSystem for HtmlSemanticsWebSystem {
     fn slot(&self) -> TableSlot {
@@ -66,6 +82,10 @@ impl WebTableSystem for HtmlSemanticsWebSystem {
         }
     }
 
+    fn write_inline_css(&self, store: &NodeStore, node: NodeId, out: &mut String) {
+        write_backdrop_css(store, node, out);
+    }
+
     /// `Accessibility::modal` decides `showModal()` vs `show()`, and `Overlay` drives top-layer
     /// open/modal state: editing or detaching either table re-syncs `HtmlSemantics`.
     fn watches_slot(&self, slot: TableSlot) -> bool {
@@ -82,6 +102,9 @@ impl WebTableSystem for HtmlSemanticsWebSystem {
         let Some(row) = store.try_row::<HtmlSemantics>(node) else {
             return;
         };
+        let mut backdrop_css = String::new();
+        write_backdrop_css(store, node, &mut backdrop_css);
+        ctx.set_inline_css(node, backdrop_css);
         // A `<dialog>`'s `open` state is owned by `show()` / `showModal()` / `close()`: toggling
         // the attribute would bypass the top layer (no `:modal`, no backdrop, no inert), and a
         // stale mirrored `open` (e.g. from a retagged `<details open>`) must never be replayed.

@@ -42,6 +42,13 @@ pub trait RuntimeApp {
     /// dirtied state and needs a re-render.
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool;
 
+    /// Takes the close request of the last [`Self::dispatch_events`]: an `Escape` / `GoBack` key
+    /// down no listener consumed. `nve_runtime::SurfaceRuntime` routes it to
+    /// `LaidOutScene::close_request_target` ([INV:close-request-single-path]).
+    fn take_close_request(&mut self) -> bool {
+        false
+    }
+
     /// Borrows the app's authoritative `NodeStore` when running in zero-copy direct mode.
     fn direct_store(&self) -> Option<&NodeStore> {
         None

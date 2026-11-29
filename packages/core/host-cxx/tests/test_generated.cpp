@@ -60,6 +60,7 @@ void test_scene_over_generated_runtime_view() {
                            1u, 0u, 0u, 0u, row.data(), nullptr, nullptr, nullptr, nullptr};
   const std::array<NveNodeRow, 1> rows = {NveNodeRow{}};
   const std::array<NveLayoutRect, 1> rects = {NveLayoutRect{}};
+  const std::array<uint8_t, 1> top_layer_states = {NVE_TOP_LAYER_STATE_NONE};
   const char text[] = "hi";
   NveSceneView view{};
   view.schema_hash = NVE_RUNTIME_SCHEMA_HASH;
@@ -67,6 +68,7 @@ void test_scene_over_generated_runtime_view() {
   view.node_capacity = 1;
   view.rows = rows.data();
   view.rects = rects.data();
+  view.top_layer_states = top_layer_states.data();
   view.text_slab_len = 2;
   view.table_count = 1;
   view.text_slab = reinterpret_cast<const uint8_t*>(text);

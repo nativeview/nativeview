@@ -4132,6 +4132,7 @@ name = "nve-web-html-web"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "nve-abi",
  "nve-backend-web",
  "nve-engine",
  "nve-store",

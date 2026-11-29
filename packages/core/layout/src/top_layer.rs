@@ -100,8 +100,10 @@ impl TopLayerIndex {
         }
     }
 
-    /// Per-node state column indexed by `NodeId::index()` (slots past the end are `None`).
-    /// Published zero-copy; a slot reused by a newer node is corrected at the next commit.
+    /// Per-node state column indexed by `NodeId::index()`. After every [`Self::sync`] /
+    /// [`Self::refresh`] it covers every store slot (`len() >= store.capacity()`); the runtime
+    /// publishes it zero-copy as `NveSceneView::top_layer_states`. A slot reused by a newer node
+    /// is corrected at the next commit.
     #[inline]
     pub fn states(&self) -> &[TopLayerState] {
         &self.states
@@ -219,17 +221,27 @@ impl TopLayerIndex {
             self.needs_rebuild = true;
         }
         self.transitions.clear();
-        self.needs_rebuild && self.recompute(store, env)
+        let changed = self.needs_rebuild && self.recompute(store, env);
+        self.cover_capacity(store.capacity());
+        changed
     }
 
     /// Applies one committed `ChangeSet`, recomputing only when it can change a state. Returns
     /// `true` when [`Self::hoisted`] changed.
     pub fn sync(&mut self, store: &NodeStore, changes: &ChangeSet, env: &DisplayEnv<'_>) -> bool {
         self.transitions.clear();
-        if self.needs_rebuild || self.affected_by(store, changes) {
-            self.recompute(store, env)
-        } else {
-            false
+        let changed = (self.needs_rebuild || self.affected_by(store, changes)) && self.recompute(store, env);
+        self.cover_capacity(store.capacity());
+        changed
+    }
+
+    /// Grows `states` / `slots` with `None` to cover `capacity` slots (allocates only when the
+    /// store grew), so the published column never under-covers the store.
+    #[inline]
+    fn cover_capacity(&mut self, capacity: usize) {
+        if self.states.len() < capacity {
+            self.states.resize(capacity, TopLayerState::None);
+            self.slots.resize(capacity, EMPTY_SLOT);
         }
     }
 

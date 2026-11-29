@@ -82,8 +82,9 @@ final class RuntimeSceneTest {
 
     static void overlays(Check c) {
         final int flags = dev.nve.host.generated.NveRuntimeAbi.OVERLAY_FLAG_MODAL
-                | dev.nve.host.generated.NveRuntimeAbi.OVERLAY_FLAG_BACKDROP_SCRIM;
-        final PackedSceneBuilder b = builder().overlay(2, 40f, 50f, 200f, 120f, flags, 2);
+                | dev.nve.host.generated.NveRuntimeAbi.OVERLAY_FLAG_BACKDROP_SCRIM
+                | dev.nve.host.generated.NveRuntimeAbi.OVERLAY_FLAG_CLOSE_ON_ESCAPE;
+        final PackedSceneBuilder b = builder().overlay(2, 40f, 50f, 200f, 120f, flags, 2, 0xC8030201);
         final SceneReader s = b.attach(new SceneReader());
         c.eq(s.overlayCount(), 1, "overlay count");
         c.eq(s.overlayNodeId(0), child(b), "overlay node id");
@@ -93,6 +94,30 @@ final class RuntimeSceneTest {
         c.that(s.overlayHeight(0) == 120f, "overlay height");
         c.eq(s.overlayFlags(0), flags, "overlay flags");
         c.eq(s.overlayLayer(0), 2, "overlay layer");
+        c.that(s.overlayCloseOnEscape(0), "overlay close on escape");
+        c.eq(s.overlayBackdropColor(0), 0xC8030201, "overlay backdrop color roundtrip");
+        c.eq(s.topLayerState(child(b)), dev.nve.host.generated.NveRuntimeAbi.TOP_LAYER_STATE_HOISTED,
+                "hoisted overlay root");
+        c.eq(s.topLayerState(s.nodeId(1)), dev.nve.host.generated.NveRuntimeAbi.TOP_LAYER_STATE_NONE,
+                "root not a top-layer root");
+        c.eq(s.topLayerState(child(b) + (1 << 24)), dev.nve.host.generated.NveRuntimeAbi.TOP_LAYER_STATE_NONE,
+                "stale generation reads NONE");
+        c.eq(s.topLayerState(0x7FFF), dev.nve.host.generated.NveRuntimeAbi.TOP_LAYER_STATE_NONE, "out of range");
+        final SceneReader hidden = builder().hiddenOverlay(2).attach(new SceneReader());
+        c.eq(hidden.topLayerState(child(b)), dev.nve.host.generated.NveRuntimeAbi.TOP_LAYER_STATE_HIDDEN,
+                "hidden overlay root");
+        c.that(reject(c, b, (h, sl) -> sl[S_TOP_LAYER_STATES] = null, "null top-layer states")
+                == SceneException.Kind.MISSING_SLAB, "null top-layer states kind");
+        c.that(reject(c, b, (h, sl) -> sl[S_TOP_LAYER_STATES].put(1,
+                (byte) (dev.nve.host.generated.NveRuntimeAbi.TOP_LAYER_STATE_HIDDEN + 1)), "state out of range")
+                == SceneException.Kind.INVALID_TOP_LAYER_STATE, "state out of range kind");
+        c.that(reject(c, b, (h, sl) -> sl[S_TOP_LAYER_STATES].put(2,
+                (byte) dev.nve.host.generated.NveRuntimeAbi.TOP_LAYER_STATE_HIDDEN), "overlay not hoisted")
+                == SceneException.Kind.INVALID_TOP_LAYER_STATE, "overlay not hoisted kind");
+        c.that(reject(c, b, (h, sl) -> sl[S_OVERLAYS].putShort(
+                dev.nve.host.generated.NveRuntimeAbi.OVERLAY_ITEM_OFFSET_FLAGS,
+                (short) (dev.nve.host.generated.NveRuntimeAbi.OVERLAY_FLAG_MASK + 1)), "unknown overlay flag")
+                == SceneException.Kind.INVALID_OVERLAY, "unknown overlay flag kind");
         c.eq(s.findOverlayIndex(child(b)), 0, "findOverlayIndex hit");
         c.eq(s.findOverlayIndex(0xDEAD), -1, "findOverlayIndex miss");
         c.throwsA(IndexOutOfBoundsException.class, () -> s.overlayLayer(1), "overlay oob");
@@ -112,7 +137,8 @@ final class RuntimeSceneTest {
                 dev.nve.host.generated.NveRuntimeAbi.OVERLAY_ITEM_OFFSET_WIDTH, -1f), "negative overlay width")
                 == SceneException.Kind.INVALID_OVERLAY, "negative overlay width");
         c.that(reject(c, b, (h, sl) -> sl[S_OVERLAYS].put(
-                dev.nve.host.generated.NveRuntimeAbi.OVERLAY_ITEM_OFFSET_LAYER, (byte) 4), "bad overlay layer")
+                dev.nve.host.generated.NveRuntimeAbi.OVERLAY_ITEM_OFFSET_LAYER,
+                (byte) (dev.nve.host.generated.NveRuntimeAbi.OVERLAY_LAYER_MAX + 1)), "bad overlay layer")
                 == SceneException.Kind.INVALID_OVERLAY, "bad overlay layer");
         c.that(reject(c, b, (h, sl) -> sl[S_OVERLAYS].put(
                 dev.nve.host.generated.NveRuntimeAbi.OVERLAY_ITEM_OFFSET_PAD, (byte) 1), "non-zero overlay pad")

@@ -133,7 +133,8 @@ pub use inspector::{
     DEFAULT_FLASH_TTL, MAX_FLASH_RECTS,
 };
 pub use key_events::{
-    is_text_like_input_type, parse_dom_node_id, should_prevent_default_escape_for_popup, ArrowAxes,
+    is_escape_owning_widget, is_text_like_input_type, parse_dom_node_id,
+    should_prevent_default_escape_for_popup, ArrowAxes,
     InterceptorId, WebKeyDisposition, WebKeyEventInfo, ARROW_OWNER_SELECTOR,
 };
 #[cfg(target_arch = "wasm32")]

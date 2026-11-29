@@ -198,13 +198,6 @@ pub fn DatePicker(
                         if let Some(h) = on_open_change {
                             h.call(matches!(act, DatePickerAction::Opened));
                         }
-                    } else if matches!(d.key.as_str(), "Escape" | "Esc") {
-                        if state.write().close() == DatePickerAction::Closed {
-                            ev.stop_propagation();
-                            if let Some(h) = on_open_change {
-                                h.call(false);
-                            }
-                        }
                     } else {
                         let act = state.write().handle_segment_key(&d.key, d.shift);
                         if act != DatePickerAction::None {
@@ -417,13 +410,6 @@ pub fn DateRangePicker(
                         let act = state.write().toggle();
                         if let Some(h) = on_open_change {
                             h.call(matches!(act, DateRangeAction::Opened));
-                        }
-                    } else if matches!(d.key.as_str(), "Escape" | "Esc")
-                        && state.write().close() == DateRangeAction::Closed
-                    {
-                        ev.stop_propagation();
-                        if let Some(h) = on_open_change {
-                            h.call(false);
                         }
                     }
                 },

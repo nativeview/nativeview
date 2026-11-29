@@ -67,7 +67,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         let handled = if events.is_empty() {
             false
         } else {
-            self.app.dispatch_events(events.as_validated())
+            self.dispatch_app_events(events.as_validated())
         };
         if handled {
             self.render_and_rasterize()?;

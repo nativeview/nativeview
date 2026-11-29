@@ -29,6 +29,44 @@ nve_abi_macros::abi_consts! {
     pub const NVE_ABI_MAGIC: u32 = u32::from_le_bytes(*b"NVE2");
     /// Binary `NVE2` wire protocol version.
     pub const NVE_ABI_VERSION: u32 = 1;
+    /// `NveSurfaceApi::dispatch_events` result bit: app state changed; render a new frame.
+    pub const NVE_DISPATCH_RESULT_DIRTY: u32 = 1 << 0;
+    /// `NveSurfaceApi::dispatch_events` result bit: the batch carried a close request (an
+    /// `Escape` / `GoBack` key down no listener consumed); the runtime routes it to the topmost
+    /// open overlay that owns close requests.
+    pub const NVE_DISPATCH_RESULT_CLOSE_REQUEST: u32 = 1 << 1;
+}
+
+crate::define_bitflags! {
+    /// Typed `NveSurfaceApi::dispatch_events` result (`NVE_DISPATCH_RESULT_*` bits).
+    #[derive(Default)]
+    pub struct DispatchResult(u32) {
+        /// App state changed; render a new frame.
+        const DIRTY = NVE_DISPATCH_RESULT_DIRTY;
+        /// Unconsumed close request ([INV:close-request-single-path]).
+        const CLOSE_REQUEST = NVE_DISPATCH_RESULT_CLOSE_REQUEST;
+    }
+}
+
+impl DispatchResult {
+    /// Encodes one `NveApp` / `RuntimeApp` dispatch outcome.
+    #[inline]
+    pub const fn new(dirty: bool, close_request: bool) -> Self {
+        Self(
+            ((dirty as u32) * NVE_DISPATCH_RESULT_DIRTY)
+                | ((close_request as u32) * NVE_DISPATCH_RESULT_CLOSE_REQUEST),
+        )
+    }
+
+    #[inline]
+    pub const fn is_dirty(self) -> bool {
+        self.contains(Self::DIRTY)
+    }
+
+    #[inline]
+    pub const fn is_close_request(self) -> bool {
+        self.contains(Self::CLOSE_REQUEST)
+    }
 }
 
 pub const NVE_IFACE_SURFACE: InterfaceId = InterfaceId(1);

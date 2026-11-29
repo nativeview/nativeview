@@ -8,8 +8,7 @@ use crate::MAX_TREE_DEPTH;
 use super::ResolvedOverlay;
 use super::stacking::{
     CS_CLIPS, CS_HAS_SCROLL, CS_IS_STICKY, CS_IS_TOP_LAYER, CS_IS_TRANSFORM, ClipScrollIdx,
-    ClipScrollNode, DfsFrame, ItemCount, ItemPaintPhase, SCOPE_HAS_BACKDROP_SCRIM,
-    SCOPE_HAS_SCROLL, SCOPE_IS_MODAL, SCOPE_IS_STICKY, SCOPE_IS_TOP_LAYER, ScopeIdx, ScopeKind,
+    ClipScrollNode, DfsFrame, ItemCount, ItemPaintPhase, SCOPE_HAS_SCROLL, SCOPE_IS_MODAL, SCOPE_IS_STICKY, SCOPE_IS_TOP_LAYER, ScopeIdx, ScopeKind,
     StackingBucket, StackingItem, StackingPlan, StackingScope, TopLayerScope, ZOrder,
 };
 use super::stacking_style::{
@@ -54,7 +53,7 @@ impl StackingPlan {
                     scope,
                     node_id: ro.node,
                     is_modal: ro.is_modal,
-                    has_backdrop_scrim: ro.has_backdrop_scrim,
+                    backdrop: ro.backdrop(),
                 });
             }
         }
@@ -241,13 +240,8 @@ impl StackingPlan {
             let mut scope_flags = 0u8;
             if frame.is_top_layer_root {
                 scope_flags |= SCOPE_IS_TOP_LAYER;
-                if let Some(ro) = top_layer {
-                    if ro.has_backdrop_scrim {
-                        scope_flags |= SCOPE_HAS_BACKDROP_SCRIM;
-                    }
-                    if ro.is_modal {
-                        scope_flags |= SCOPE_IS_MODAL;
-                    }
+                if top_layer.is_some_and(|ro| ro.is_modal) {
+                    scope_flags |= SCOPE_IS_MODAL;
                 }
             }
             if has_scroll {

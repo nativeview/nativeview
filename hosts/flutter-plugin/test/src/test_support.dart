@@ -171,8 +171,8 @@ final class SceneBuilder {
 
   void scrollOffset(int index, double x, double y) => _scroll.add((index, x, y));
 
-  /// Appends an open ABI v9 `NveOverlayItem` for [index] at viewport [rect].
-  void overlay(int index, Rect rect, {int flags = 0, int layer = 1}) {
+  /// Appends an open ABI v10 `NveOverlayItem` for [index] at viewport [rect] (published `HOISTED`).
+  void overlay(int index, Rect rect, {int flags = 0, int layer = 1, int backdropColor = 0x8C2A170F}) {
     final bd = ByteData(16)
       ..setFloat32(0, rect.left, Endian.little)
       ..setFloat32(4, rect.top, Endian.little)
@@ -185,6 +185,7 @@ final class SceneBuilder {
       bd.getUint32(8, Endian.little),
       bd.getUint32(12, Endian.little),
       (flags & 0xFFFF) | ((layer & 0xFF) << 16),
+      backdropColor,
     ]);
   }
 
@@ -262,7 +263,17 @@ final class SceneBuilder {
       paragraphRuns: _paragraphRuns.isEmpty ? null : Uint32List.fromList(_paragraphRuns),
       paragraphText: _paragraphs.isEmpty ? null : _paragraphText.toBytes(),
       overlays: _overlays.isEmpty ? null : Uint32List.fromList(_overlays),
+      topLayerStates: _topLayerStates(cap),
     );
+  }
+
+  /// Like the runtime: every overlay item's slot `HOISTED`, everything else `NONE`.
+  Uint8List _topLayerStates(int cap) {
+    final states = Uint8List(cap);
+    for (var i = 0; i < _overlays.length; i += overlayItemWords) {
+      states[_overlays[i] & nodeIndexMask] = nveTopLayerStateHoisted;
+    }
+    return states;
   }
 
   NveSceneTree tree({Key64 frameId = const Key64(1, 0), int sceneEpoch = 0, List<int> dirtyResources = const []}) =>
