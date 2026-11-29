@@ -64,7 +64,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
   - `swift test` NveHost (`TopLayerPolicyTests`, `SceneReaderTests`) and NveSwiftUI (`NveTopLayerPortalTests`).
   - The macOS suites, including `macos_top_layer_test`.
   - Each host's new top-layer test covers keep-alive identity, item scrim color, inert-not-disabled, focus in / Tab trap / opener restore, Escape forwarded with no host close, backdrop dismiss without a press below, and anchor exclusion.
-- **Commits**: `18b16bf53` (host-cxx policy, keep-alive `RetainedTree`), `d88cc6a4c` (GTK), `b09ed8b1f` (Windows), `307057979` (Qt Widgets + Quick), `6ac533994` (`is_inert`), `db37890d1` (AppKit / UIKit), `95254e6b5` (host-swift + SwiftUI), `e1ba98b40` (ABI v11 anchor exclusion), `22521b44c` (skia-shell resolved anchor), `4f26ab1cf` (round 2: shared focus outcome, active layer, scrim rule), `388991db1` (iOS suite svg include, still-open overlay focus, image-cache decode reference).
+- **Commits**: `18b16bf53` (host-cxx policy, keep-alive `RetainedTree`), `d88cc6a4c` (GTK), `b09ed8b1f` (Windows), `307057979` (Qt Widgets + Quick), `6ac533994` (`is_inert`), `feaa68e7f` (AppKit / UIKit), `bba0151b1` (host-swift + SwiftUI), `f781b4fb5` (ABI v11 anchor exclusion), `89248fdf3` (skia-shell resolved anchor), `9cb38647f` (round 2: shared focus outcome, active layer, scrim rule), `8a02e5ba0` (iOS suite svg include, still-open overlay focus, image-cache decode reference).
 
 ---
 
