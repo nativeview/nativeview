@@ -20,6 +20,42 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **One CPU path**: the CPU fallback presenter, headless and offscreen rendering, screenshots, `SkiaBackend::rasterize*` and the golden suites render on `CpuSkiaSurface` (`surfaces::raster_n32_premul`). `skia-shell` still blits that raster through `softbuffer` when no hardware swapchain exists. Shadow geometry helpers moved to `gpu/shadow_geometry.rs`; `PixelBuffer` moved to the crate root as the readback / blit / golden format.
 - **Tests and benches**: CPU-vs-software parity tests became Skia pixel assertions (text antialiasing and clipping, inset shadows, group opacity, inspector overlays); zero-alloc guards now measure the real frame path (`CpuSkiaSurface::render_scene_cached_with_plugins` on a persistent surface); compositor / inspector benches time Skia CPU replay. The AA-free golden reference matched unchanged.
 - **New guard**: `nve-arch-invariants` `inv_skia_only_rasterizer` rejects a `skia` feature, an optional `skia-safe`, the deleted paths and the software-pipeline symbols.
+
+## Top-Layer Round-1 Review: Native Hosts on One Shared Policy (C++ + Apple)
+
+- **One policy per language**:
+  - `nve/host/top_layer_policy.hpp` (C++) and `NveHost.TopLayerPolicy` (Swift) mirror each other query for query and allocate nothing: topmost modal, inertness, close-request target, pointer-DOWN press outcome (the skia-shell reference), `ModalFocusRestore`, scrim color.
+  - `nve/host/top_layer_scene.hpp` / `SceneTopLayerTree` resolve press containment on the scene tree, not on each toolkit's widget tree.
+  - Both readers reject duplicate overlay ids.
+  - `RetainedTree` reads `top_layer_states` in O(1) and keeps closed overlays alive: they are detached and hidden, so text, scroll and IME state survive a reopen. Only removing the node from the store destroys it.
+- **No host Escape close ([INV:close-request-single-path])**:
+  - GTK, Qt Widgets, Qt Quick, Windows, AppKit / UIKit and SwiftUI forward `Escape` / `GoBack` as a plain `KeyDown`, to the focused node or else the root. The runtime sends `close`.
+  - Hosts that must answer synchronously (AppKit `cancelOperation:`, UIKit `pressesBegan`, SwiftUI `onKeyPress`, Windows `KeyResult::handled`, Qt `accept`) consume the key iff an open overlay owns the close request.
+- **Inert, never disabled**:
+  - Content under the topmost modal, and overlays below it, become non-targetable, non-focusable and hidden from accessibility: GTK `can_target` / `can_focus` plus `GTK_ACCESSIBLE_STATE_HIDDEN`, the Qt `nveInert` property plus accessible `invisible`, the Windows hit barrier plus Tab scope, and the AppKit / UIKit content layer.
+  - Tab is trapped in the modal plus the overlays above it. Focus moves into an opened modal and back to its opener on close.
+  - Fixed on the way: `is_inert` made every overlay inert when no modal was open (`6ac533994`).
+- **Scrim and press**:
+  - Every host paints the item's `backdrop_color`, only with `BACKDROP_SCRIM`. No scrim constants are left in any host.
+  - Light dismiss runs on primary pointer DOWN: a GTK capture gesture, a Qt application event filter, Qt Quick `press()`, Windows `pointer_down`, an AppKit local event monitor, a UIKit recognizer that never recognizes, and SwiftUI `DragGesture.onChanged`.
+  - A modal swallows the press. A non-modal light dismiss lets the press through, except on the overlay's anchor.
+- **Allocation-free hot paths**:
+  - The Apple reconciler mounts overlays through scratch vectors and one `nve::apple::stack_views`, replacing the per-sync `NSMutableArray` / `containsObject` work.
+  - Qt Quick caches its pick order.
+  - SwiftUI builds the layered overlay and accessibility sets and the skip `Set`s once per frame, not once per `body`.
+- **Splits (every touched file under 650 lines)**:
+  - `NveGtkText.cpp`, `NveGtkTopLayer.cpp`, `NveWinFocus.cpp`, `NveWinOverlay.cpp`, `NveQtWidgetTopLayer.cpp`, `NveQtQuickTopLayer.cpp`.
+  - `NveAppleTopLayer.{h,mm}`, `NveAppleComponentHost+TopLayer.mm`, `NveAppleComponentHost+MemoryPressure.mm`.
+  - The macOS `macos_test_support.hpp`, `macos_top_layer_test.mm` and `macos_external_drag_test.mm`.
+- **Verification**:
+  - host-cxx `ctest` 55/55; `nve_gtk_shell_test`; Qt `ctest` 3/3 (Widgets + Quick); `nve_windows_shell_test` (portable core under macOS ASan; Win32 / D2D not run).
+  - `swift test` NveHost (`TopLayerPolicyTests`, `SceneReaderTests`) and NveSwiftUI (`NveTopLayerPortalTests`).
+  - The macOS suites, including `macos_top_layer_test`.
+  - Each host's new top-layer test covers keep-alive identity, item scrim color, inert-not-disabled, focus in / Tab trap / opener restore, Escape forwarded with no host close, backdrop dismiss without a press below, and anchor exclusion.
+- **Commits**: `18b16bf53` (host-cxx policy, keep-alive `RetainedTree`), `d88cc6a4c` (GTK), `b09ed8b1f` (Windows), `307057979` (Qt Widgets + Quick), `6ac533994` (`is_inert`), `ee9ce14b5` (AppKit / UIKit), `eecab7bf1` (host-swift + SwiftUI).
+
+---
+
 ## Tier-2 Slice 3 — `@container` Round-3 Review Remediation (2 P1 / 6 P2)
 
 - **P1 out-of-flow scope**: `NodeStyleFlags` (one byte per slot, replacing `had_responsive` / `had_container`) precomputes `OUT_OF_FLOW` candidacy from the base `position`, any `@media` / `@container` rule and any state rule, kept in sync on `Responsive`, `Layout::position` / `container_type` and `Interaction` changes (dry runs derive their own). `is_out_of_flow_candidate` is O(1) (was an O(rules) scan per read that ignored state rules, so a `:hover { position: absolute }` box under container > wrapper read the root's scope).
