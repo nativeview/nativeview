@@ -434,12 +434,15 @@ public final class NveImageCache: @unchecked Sendable {
         lock.unlock()
 
         decodeQueue.addOperation { [weak self] in
-            guard let self else { return }
-            self.lock.lock()
-            let stillCurrent = self.generation == expectedGen
-            self.runningJobs += 1
-            self.lock.unlock()
+            // No strong reference while decoding: a released cache deallocates at once.
+            let started: Bool? = self.map { c in
+                c.lock.lock(); defer { c.lock.unlock() }
+                c.runningJobs += 1
+                return c.generation == expectedGen
+            }
+            guard let stillCurrent = started else { return }
             let decoded = stillCurrent ? decode(explicitEdge) : nil
+            guard let self else { return }
 
             var repaint = false
             self.lock.lock()

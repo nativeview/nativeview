@@ -395,6 +395,7 @@ suite_ios_simulator_sdk() {
     -std=c++20 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
     -Ipackages/core/host-cxx/include \
     -Ipackages/modules/canvas/cxx/include \
+    -Ipackages/modules/svg/cxx/include \
     -Ihosts/apple-common \
     -Ihosts/ios-shell \
     hosts/apple-common/*.mm \
@@ -405,6 +406,7 @@ suite_ios_simulator_sdk() {
     -DNVE_ENABLE_OS_MODULES=1 -DNVE_ENABLE_NATIVE_VIEWS=1 -DNVE_ENABLE_CAMERA=1 \
     -Ipackages/core/host-cxx/include \
     -Ipackages/modules/canvas/cxx/include \
+    -Ipackages/modules/svg/cxx/include \
     -Ipackages/modules/clipboard/cxx/include \
     -Ipackages/modules/clipboard/cxx/apple \
     -Ipackages/modules/filesystem/cxx/include \
