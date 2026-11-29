@@ -26,6 +26,13 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 ## P1 — UI & OS Capability Maturity (from [ui-maturity-audit.md](./ui-maturity-audit.md))
 
+- [ ] **Tier-1 Core Controls Follow-Ups (Slice C landed)**
+  - `Tabs` (`TabsContext::register_tab`) keeps the render-order roster that broke `RadioGroup` on keyed reorders (Dioxus re-runs moved children in pre-move order; never unregisters): make it data-driven like `RadioGroup` or derive order from the live tree.
+  - Focus event delivery diverges: Web `focusin`/`focusout` reach the nearest ancestor listener, native hosts (`DioxusSurface`, `skia-shell`) only the target. Pick one semantics for all hosts and guard it.
+  - Named `Slider` / `RangeSlider` sync into `FormController` but emit no 0-JS SSR form value (`[INV:slider-no-text-input]` forbids hidden `TextInput` rows): add a non-text form-value primitive for SSR `<form>` submissions.
+  - Live CDP coverage of `Select` `Escape` layering inside `<Dialog closedby="any">` (the `should_prevent_default_escape_for_popup` decision is unit-tested only).
+  - Four crates carry their own `tests/support/counting_alloc.rs` (`nve-ui` borrows `nve-layout`'s via `#[path]`): extract one shared dev-only test-support crate.
+
 - [ ] **Desktop OS Polish Follow-Ups (Frameless Titlebar Drag / Snap Layouts, Linux D-BusMenu & Live Windows Verification)**
   - Live layout inspector (`3ce3a177`), internal + external OS file drag-and-drop (Slice B), and Direct-FFI native menu bars, context menus & system tray (`packages/modules/desktop-menu`, zero GTK3/`muda`/`tray-icon`, Slice C + Round-1 hardening across all 7 desktop/web hosts, incl. async `g_bus_watch_name` + pure GIO `org.kde.StatusNotifierItem` export on GTK4) are landed; remaining work is optional `com.canonical.dbusmenu` export for Linux SNI tray submenus, custom frameless titlebar drag / Windows 11 Snap Layouts, and live Windows Win32 (`samuel-pc`) + Linux desktop runtime verification.
 
