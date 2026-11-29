@@ -672,7 +672,7 @@ void main() {
     final headless = NveDirectOsModules(bindFlutterAdapters: false);
     addTearDown(headless.dispose);
     expect(
-      headless.clipboard.readText,
+      () => headless.clipboard.readText(nveSurfaceToken()),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
     expect(
