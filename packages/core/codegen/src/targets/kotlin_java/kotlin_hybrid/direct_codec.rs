@@ -2,7 +2,9 @@
 
 use crate::naming::to_pascal_case;
 use crate::schema::hybrid::{HybridFileSpec, HybridType};
-use crate::targets::direct_model::{enum_repr, wire_min_bytes};
+use crate::targets::direct_model::{
+    camel_enum_wire_write_method, camel_wire_write_method, enum_repr, wire_min_bytes,
+};
 use crate::writer::CodeWriter;
 
 use super::type_helpers::kotlin_type;
@@ -17,27 +19,15 @@ pub(super) fn emit_kotlin_wire_write(
     spec: &HybridFileSpec,
     depth: usize,
 ) {
+    if let Some(method) = camel_wire_write_method(ty) {
+        writeln!(out, "{indent}{w}.{method}({expr})");
+        return;
+    }
     match ty {
-        HybridType::Bool => writeln!(out, "{indent}{w}.putBool({expr})"),
-        HybridType::U8 => writeln!(out, "{indent}{w}.putU8({expr})"),
-        HybridType::U16 => writeln!(out, "{indent}{w}.putU16({expr})"),
-        HybridType::U32 => writeln!(out, "{indent}{w}.putU32({expr})"),
-        HybridType::I32 | HybridType::ModStatus => writeln!(out, "{indent}{w}.putI32({expr})"),
-        HybridType::U64 | HybridType::Usize => writeln!(out, "{indent}{w}.putU64({expr})"),
-        HybridType::I64 => writeln!(out, "{indent}{w}.putI64({expr})"),
-        HybridType::F32 => writeln!(out, "{indent}{w}.putF32({expr})"),
-        HybridType::F64 => writeln!(out, "{indent}{w}.putF64({expr})"),
         HybridType::Enum(name) => {
-            let method = match enum_repr(spec, name) {
-                "u8" => "putU8",
-                "u16" => "putU16",
-                "i32" => "putI32",
-                _ => "putU32",
-            };
+            let method = camel_enum_wire_write_method(spec, name);
             writeln!(out, "{indent}{w}.{method}({expr}.rawValue)");
         }
-        HybridType::String => writeln!(out, "{indent}{w}.putStr({expr})"),
-        HybridType::Bytes => writeln!(out, "{indent}{w}.putBytes({expr})"),
         HybridType::Struct(_) => writeln!(out, "{indent}{expr}.encodeWire({w})"),
         HybridType::Value => {
             writeln!(out, "{indent}run {{");
@@ -102,11 +92,7 @@ pub(super) fn emit_kotlin_wire_write(
             writeln!(out, "{indent}    }}");
             writeln!(out, "{indent}}}");
         }
-        HybridType::Void
-        | HybridType::Result { .. }
-        | HybridType::ConstPtr(_)
-        | HybridType::MutPtr(_)
-        | HybridType::Handle(_) => {}
+        _ => {}
     }
 }
 

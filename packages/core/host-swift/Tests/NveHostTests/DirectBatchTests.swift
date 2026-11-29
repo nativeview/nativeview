@@ -120,6 +120,20 @@ final class DirectBatchTests: XCTestCase {
         }
         XCTAssertThrowsError(try table.read(badOpcode))
         XCTAssertThrowsError(try BatchReplyTable.parse(replyBytes, batchGen: gen1, expectedReplies: 3))
+        // Zero-copy ArraySlice WireReader with non-zero startIndex + withoutOpIndex()
+        var sw = WireWriter()
+        sw.putU32(0xDEAD_BEEF)
+        sw.putU32(0x1122_3344)
+        try sw.putStr("slice")
+        var sr = WireReader(sw.bytes[4..<sw.bytes.count])
+        XCTAssertEqual(try sr.readU32(), 0x1122_3344)
+        XCTAssertEqual(try sr.readStr(), "slice")
+        try sr.requireEnd()
+        let stripped = BatchError.opFailed(opIndex: 5, status: ModStatus.errMessage.rawValue, detail: "x").withoutOpIndex()
+        XCTAssertNil(stripped.opIndex)
+        XCTAssertEqual(stripped.statusCode, ModStatus.errMessage.rawValue)
+        XCTAssertEqual(stripped.detail, "x")
+
         XCTAssertTrue(isBatchProtocolStatus(ModStatus.codec.rawValue))
         XCTAssertFalse(isBatchProtocolStatus(ModStatus.notFound.rawValue))
     }

@@ -80,6 +80,9 @@ fn emit_kotlin_spec(spec: &HybridFileSpec) -> String {
     writeln!(out, "import dev.nve.host.HybridRuntime.DynamicValue");
     if spec_has_direct_modules(spec) {
         writeln!(out, "import dev.nve.host.WireCodec");
+        if spec.modules.iter().any(|m| crate::targets::batch_model::DirectBatchSpec::from_module(m, spec).is_some()) {
+            writeln!(out, "import dev.nve.host.BatchRuntime");
+        }
         writeln!(out, "import dev.nve.host.generated.NveAbi");
     }
     writeln!(out, "import java.nio.ByteBuffer");

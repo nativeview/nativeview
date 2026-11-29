@@ -80,6 +80,16 @@ void runDirectBatch(Check c) {
   final wb = c.throwsA<BatchException>(() => tbl.read(stale), 'wrongBatch');
   if (wb != null) c.that(wb.wrongBatch, 'wrongBatch flag');
 
+  // putUsize rejects negative values and encodes LE u64
+  final uw = WireWriter();
+  uw.putUsize(0);
+  uw.putUsize(42);
+  final ur = WireReader(uw.toBytes());
+  c.eq(ur.readU64(), 0, 'putUsize 0');
+  c.eq(ur.readU64(), 42, 'putUsize 42');
+  ur.requireEnd();
+  c.throwsA<WireCodecException>(() => uw.putUsize(-1), 'putUsize negative rejected');
+
   c.that(isBatchProtocolStatus(ModStatus.codec.code), 'protocol status true');
   c.that(!isBatchProtocolStatus(ModStatus.notFound.code), 'protocol status false');
 }

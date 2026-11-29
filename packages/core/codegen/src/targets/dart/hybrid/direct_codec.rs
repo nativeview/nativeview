@@ -8,8 +8,8 @@ use crate::schema::hybrid::{
     HybridEventSpec, HybridFileSpec, HybridMethodSpec, HybridModuleSpec, HybridType,
 };
 use crate::targets::direct_model::{
-    DirectParamKind, WirePayloadShape, classify_direct_param, classify_wire_params, enum_repr,
-    wire_min_bytes,
+    DirectParamKind, WirePayloadShape, camel_enum_wire_write_method, camel_wire_write_method,
+    classify_direct_param, classify_wire_params, enum_repr, wire_min_bytes,
 };
 use crate::writer::CodeWriter;
 
@@ -25,28 +25,16 @@ pub(super) fn emit_dart_wire_write(
     ty: &HybridType,
     spec: &HybridFileSpec,
 ) {
+    if let Some(method) = camel_wire_write_method(ty) {
+        writeln!(out, "{indent}{w}.{method}({expr});");
+        return;
+    }
     let d = indent.len();
     match ty {
-        HybridType::Bool => writeln!(out, "{indent}{w}.putBool({expr});"),
-        HybridType::U8 => writeln!(out, "{indent}{w}.putU8({expr});"),
-        HybridType::U16 => writeln!(out, "{indent}{w}.putU16({expr});"),
-        HybridType::U32 => writeln!(out, "{indent}{w}.putU32({expr});"),
-        HybridType::I32 | HybridType::ModStatus => writeln!(out, "{indent}{w}.putI32({expr});"),
-        HybridType::U64 | HybridType::Usize => writeln!(out, "{indent}{w}.putU64({expr});"),
-        HybridType::I64 => writeln!(out, "{indent}{w}.putI64({expr});"),
-        HybridType::F32 => writeln!(out, "{indent}{w}.putF32({expr});"),
-        HybridType::F64 => writeln!(out, "{indent}{w}.putF64({expr});"),
         HybridType::Enum(name) => {
-            let method = match enum_repr(spec, name) {
-                "u8" => "putU8",
-                "u16" => "putU16",
-                "i32" => "putI32",
-                _ => "putU32",
-            };
+            let method = camel_enum_wire_write_method(spec, name);
             writeln!(out, "{indent}{w}.{method}({expr}.rawValue);");
         }
-        HybridType::String => writeln!(out, "{indent}{w}.putStr({expr});"),
-        HybridType::Bytes => writeln!(out, "{indent}{w}.putBytes({expr});"),
         HybridType::Struct(_) => writeln!(out, "{indent}{expr}.encodeWire({w});"),
         HybridType::Value => {
             writeln!(out, "{indent}{{");
@@ -106,11 +94,7 @@ pub(super) fn emit_dart_wire_write(
             writeln!(out, "{indent}  }}");
             writeln!(out, "{indent}}}");
         }
-        HybridType::Void
-        | HybridType::Result { .. }
-        | HybridType::ConstPtr(_)
-        | HybridType::MutPtr(_)
-        | HybridType::Handle(_) => {}
+        _ => {}
     }
 }
 
@@ -173,17 +157,19 @@ pub(super) fn emit_dart_wire_read(
         }
         HybridType::Vec(inner) => {
             let elem_ty = dart_type(inner);
-            let min_elem = wire_min_bytes(inner, spec).max(1);
+            let min_elem = wire_min_bytes(inner, spec);
             writeln!(out, "{indent}{{");
             writeln!(out, "{indent}  final _nveN{d} = {r}.readU32();");
             writeln!(
                 out,
                 "{indent}  if (_nveN{d} > maxWireVecItems) throw WireCodecException('vec length $_nveN{d} exceeds cap', WireCodecErrorKind.lenOverflow);"
             );
-            writeln!(
-                out,
-                "{indent}  if (_nveN{d} > {r}.remaining ~/ {min_elem}) throw WireCodecException('truncated vec: $_nveN{d}', WireCodecErrorKind.truncated);"
-            );
+            if min_elem > 0 {
+                writeln!(
+                    out,
+                    "{indent}  if (_nveN{d} > {r}.remaining ~/ {min_elem}) throw WireCodecException('truncated vec: $_nveN{d}', WireCodecErrorKind.truncated);"
+                );
+            }
             writeln!(out, "{indent}  {r}.enterDepth();");
             writeln!(out, "{indent}  try {{");
             writeln!(out, "{indent}    final _nveList{d} = <{elem_ty}>[];");
@@ -521,5 +507,44 @@ pub(super) fn emit_dart_direct_call_params(
                 args.push(format!("_nveB{pidx}.len"));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_size_vec_omits_min_bytes_truncation_division() {
+        let spec = HybridFileSpec::default();
+        let mut out = CodeWriter::new();
+        emit_dart_wire_read(
+            &mut out,
+            "  ",
+            "_r",
+            "_dst",
+            &HybridType::Vec(Box::new(HybridType::FixedArray {
+                elem: Box::new(HybridType::U8),
+                len: 0,
+            })),
+            &spec,
+        );
+        let zst_code = out.into_string();
+        assert!(zst_code.contains("maxWireVecItems"));
+        assert!(
+            !zst_code.contains("_r.remaining ~/"),
+            "zero-size Vec must not emit remaining ~/ min_elem division:\n{zst_code}"
+        );
+
+        let mut out_u32 = CodeWriter::new();
+        emit_dart_wire_read(
+            &mut out_u32,
+            "  ",
+            "_r",
+            "_dst",
+            &HybridType::Vec(Box::new(HybridType::U32)),
+            &spec,
+        );
+        assert!(out_u32.into_string().contains("_r.remaining ~/ 4"));
     }
 }

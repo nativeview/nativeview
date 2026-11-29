@@ -506,3 +506,33 @@ pub fn mod_c_fn_name(mod_name: &str, fn_name: &str) -> String {
 pub fn mod_host_ops_name(mod_name: &str) -> String {
     format!("NveMod{}HostOps", to_pascal_case(mod_name))
 }
+
+/// Canonical camelCase `WireWriter` scalar/string/bytes method name shared across
+/// Dart, TypeScript, and Kotlin emitters (single source of truth).
+pub fn camel_wire_write_method(ty: &HybridType) -> Option<&'static str> {
+    Some(match ty {
+        HybridType::Bool => "putBool",
+        HybridType::U8 => "putU8",
+        HybridType::U16 => "putU16",
+        HybridType::U32 => "putU32",
+        HybridType::I32 | HybridType::ModStatus => "putI32",
+        HybridType::Usize => "putUsize",
+        HybridType::U64 => "putU64",
+        HybridType::I64 => "putI64",
+        HybridType::F32 => "putF32",
+        HybridType::F64 => "putF64",
+        HybridType::String => "putStr",
+        HybridType::Bytes => "putBytes",
+        _ => return None,
+    })
+}
+
+/// Canonical camelCase `WireWriter` method name for an enum's underlying integer repr.
+pub fn camel_enum_wire_write_method(spec: &HybridFileSpec, name: &str) -> &'static str {
+    match enum_repr(spec, name) {
+        "u8" => "putU8",
+        "u16" => "putU16",
+        "i32" => "putI32",
+        _ => "putU32",
+    }
+}

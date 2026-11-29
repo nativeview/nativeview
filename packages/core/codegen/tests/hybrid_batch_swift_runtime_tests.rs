@@ -360,7 +360,8 @@ final class SwiftMenuHost: HybridDesktopMenuHost, @unchecked Sendable {
         log.append("begin")
         if failNextBegin {
             failNextBegin = false
-            throw DirectError.status(ModStatus.permissionDenied.rawValue)
+            // P2-1: even if beginBatch throws BatchError with opIndex != nil, dispatcher strips to NO_OP_INDEX!
+            throw BatchError.opFailed(opIndex: 3, status: ModStatus.permissionDenied.rawValue, detail: "begin-op")
         }
     }
 
@@ -426,7 +427,8 @@ final class SwiftVaultHost: HybridNoteVaultHost, @unchecked Sendable {
         defer { lock.unlock() }
         lifecycle.append(committed ? "commit" : "rollback")
         if committed && failCommit {
-            throw DirectError.remote("commit failed")
+            // P2-1: endBatch(true) throwing BatchError with opIndex != nil must strip to NO_OP_INDEX!
+            throw BatchError.opFailed(opIndex: 2, status: ModStatus.errMessage.rawValue, detail: "commit failed")
         }
     }
 
@@ -581,6 +583,56 @@ check(try er.readI32() == ModStatus.errMessage.rawValue, "wireToDirect status")
 check(try er.readStr() == "rejected:wirefail", "wireToDirect errStr")
 try er.requireEnd()
 
+// P1-4a: wireToDirect rejects Ok when hostile ops also invokes on_err (Delta 2.1)
+var hostileOps = vaultReg.opsPointer.pointee
+hostileOps.submit_batch = { _, _, _, _, outFailed, onOk, okCtx, onErr, errCtx in
+    outFailed?.pointee = nveDirectBatchNoOpIndex
+    let msg: [UInt8] = [0x41]
+    msg.withUnsafeBufferPointer { b in onErr?(errCtx, b.baseAddress, b.count) }
+    onOk?(okCtx, nil, 0)
+    return ModStatus.ok.rawValue
+}
+let wCapHostileOk = WireCapture()
+let wRcHostileOk: Int32 = withUnsafePointer(to: hostileOps) { opsPtr in
+    wCmds.withUnsafeBufferPointer { b in
+        NoteVaultHostRegistration.wireToDirect(
+            UnsafeRawPointer(opsPtr),
+            NveSurfaceToken(surface_id: 1, reload_gen: 1),
+            3,
+            nveDirectMethodSubmitBatch,
+            b.baseAddress,
+            b.count,
+            wireDone,
+            Unmanaged.passUnretained(wCapHostileOk).toOpaque()
+        )
+    }
+}
+check(wRcHostileOk == ModStatus.codec.rawValue && !wCapHostileOk.called, "P1-4a: Ok+on_err rejected as Codec (got \(wRcHostileOk))")
+
+// P1-4b: wireToDirect rejects invalid UTF-8 on on_err with Codec (never swallows with Ok)
+hostileOps.submit_batch = { _, _, _, _, outFailed, _, _, onErr, errCtx in
+    outFailed?.pointee = 0
+    let badUtf8: [UInt8] = [0xFF, 0xFE]
+    badUtf8.withUnsafeBufferPointer { b in onErr?(errCtx, b.baseAddress, b.count) }
+    return ModStatus.errMessage.rawValue
+}
+let wCapBadUtf8 = WireCapture()
+let wRcBadUtf8: Int32 = withUnsafePointer(to: hostileOps) { opsPtr in
+    wCmds.withUnsafeBufferPointer { b in
+        NoteVaultHostRegistration.wireToDirect(
+            UnsafeRawPointer(opsPtr),
+            NveSurfaceToken(surface_id: 1, reload_gen: 1),
+            4,
+            nveDirectMethodSubmitBatch,
+            b.baseAddress,
+            b.count,
+            wireDone,
+            Unmanaged.passUnretained(wCapBadUtf8).toOpaque()
+        )
+    }
+}
+check(wRcBadUtf8 == ModStatus.codec.rawValue && !wCapBadUtf8.called, "P1-4b: invalid UTF-8 on_err rejected as Codec (got \(wRcBadUtf8))")
+
 // 4. WireCodec lying Vec length (DoS reserve guard) -> immediate truncated without OOM
 var dosW = WireWriter()
 try dosW.putStr("dos")
@@ -663,5 +715,129 @@ fn swift6_batch_bidirectional_adversarial_and_wire_bridge() {
         String::from_utf8_lossy(&run.stderr)
     );
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn swift6_client_protocol_status_with_detail_is_not_op_failed() {
+    if !common::require_tool("swiftc") {
+        return;
+    }
+    const STR_ERR_SPEC: &str = r#"
+#![nve_hybrid_namespace(name = "str_err_batch")]
+
+#[nve_hybrid_module(name = "StrErrBatch", binding = "direct", impl = "rust", interface_id = 0x7712)]
+#[batchable]
+pub trait StrErrBatch {
+    fn ping(&mut self, msg: String) -> Result<(), String>;
+}
+"#;
+    let dir = temp_test_dir("p1_4c");
+    let flags = ["-O"];
+    let host = build_host_swift(&dir, &flags);
+    let spec = parse_hybrid_rust_spec(STR_ERR_SPEC).expect("parse str_err_batch");
+    for target in [HybridTarget::Cpp, HybridTarget::Swift] {
+        generate_hybrid_target(&spec, target)
+            .expect("gen")
+            .write_to_dir(&dir)
+            .expect("write");
+    }
+    let stub_c = dir.join("stub.c");
+    std::fs::write(
+        &stub_c,
+        r#"
+#include <stdint.h>
+#include <stddef.h>
+#include "StrErrBatchHybridAbi.generated.h"
+static int g_dummy = 1;
+uint32_t nve_mod_str_err_batch_abi_version(void) { return NVE_DIRECT_ABI_VERSION; }
+uint64_t nve_mod_str_err_batch_schema_hash(void) { return NVE_MOD_STR_ERR_BATCH_SCHEMA_HASH; }
+NveAppHandle nve_mod_str_err_batch_create(void) { return &g_dummy; }
+void nve_mod_str_err_batch_destroy(NveAppHandle handle) { (void)handle; }
+int32_t nve_mod_str_err_batch_ping(NveAppHandle h, const uint8_t* p, size_t l, NveBytesSink e, void* ec) {
+    (void)h; (void)p; (void)l; (void)e; (void)ec; return 0;
+}
+int32_t nve_mod_str_err_batch_submit_batch(
+    NveAppHandle h, const uint8_t* cmds, size_t len, uint32_t* out_failed_op,
+    NveBytesSink on_err, void* err_ctx
+) {
+    (void)h; (void)cmds; (void)len;
+    if (out_failed_op) *out_failed_op = 0u;
+    const char* msg = "codec detail";
+    if (on_err) on_err(err_ctx, (const uint8_t*)msg, 12u);
+    return NVE_MOD_CODEC;
+}
+"#,
+    )
+    .unwrap();
+    let stub_obj = dir.join("stub.o");
+    let host_cxx_inc = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../host-cxx/include");
+    let cc = Command::new("cc")
+        .args(["-c", "-O2", "-I"])
+        .arg(&dir)
+        .arg("-I")
+        .arg(&host_cxx_inc)
+        .arg(&stub_c)
+        .arg("-o")
+        .arg(&stub_obj)
+        .output()
+        .expect("cc stub");
+    assert!(cc.status.success(), "cc failed: {}", String::from_utf8_lossy(&cc.stderr));
+
+    let main_swift = dir.join("main.swift");
+    std::fs::write(
+        &main_swift,
+        r#"
+import Foundation
+import NveHost
+
+let client = try StrErrBatchDirectClient()
+var b = StrErrBatchBatch()
+b.ping(msg: "hi")
+do {
+    try client.submitBatch(b)
+    fputs("FAIL: expected BatchError.protocolError\n", stderr)
+    exit(1)
+} catch let err {
+    switch err {
+    case .protocolError(let oi, let st, let detail):
+        guard oi == 0 && st == ModStatus.codec.rawValue && detail == "codec detail" else {
+            fputs("FAIL: wrong protocolError payload: \(err)\n", stderr)
+            exit(1)
+        }
+    default:
+        fputs("FAIL: protocol status with detail misclassified as \(err)\n", stderr)
+        exit(1)
+    }
+}
+print("SWIFT6_P1_4C_OK")
+"#,
+    )
+    .unwrap();
+    let exe = dir.join("p1_4c_bin");
+    let mut cmd = Command::new("swiftc");
+    cmd.args(SWIFT_STRICT)
+        .args(flags)
+        .arg("-import-objc-header")
+        .arg(dir.join("StrErrBatchHybridAbi.generated.h"));
+    host.search_args(&mut cmd);
+    cmd.arg(&main_swift)
+        .arg(dir.join("StrErrBatchHybridSpec.generated.swift"))
+        .arg(&stub_obj);
+    host.lib_args(&mut cmd);
+    cmd.arg("-o").arg(&exe);
+    let build = cmd.output().expect("swiftc p1_4c");
+    assert!(
+        build.status.success(),
+        "swiftc p1_4c failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = Command::new(&exe).output().expect("run p1_4c");
+    assert!(
+        run.status.success() && String::from_utf8_lossy(&run.stdout).contains("SWIFT6_P1_4C_OK"),
+        "p1_4c run failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

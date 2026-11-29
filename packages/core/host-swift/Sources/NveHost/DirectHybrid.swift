@@ -259,6 +259,18 @@ public enum BatchError: Error, Equatable, Sendable {
         if case .wrongBatch = self { return true }
         return false
     }
+
+    /// Strips any op-level index for batch-lifecycle failures (`beginBatch`/`endBatch`, Patch D.2).
+    public func withoutOpIndex() -> BatchError {
+        switch self {
+        case .protocolError(_, let status, let detail):
+            return .protocolError(opIndex: nil, status: status, detail: detail)
+        case .opFailed(_, let status, let detail):
+            return .protocolError(opIndex: nil, status: status, detail: detail)
+        case .wrongBatch, .codec, .overflow:
+            return self
+        }
+    }
 }
 
 /// Typed, zero-allocation handle indexing one non-void reply inside a `BatchReplyTable`.
@@ -378,7 +390,7 @@ public struct BatchReplyTable: Sendable {
               Int(end) <= trailerStart else {
             throw .codec("corrupt batch reply offset slot")
         }
-        var reader = WireReader(Array(rawBytes[Int(start)..<Int(end)]))
+        var reader = WireReader(rawBytes[Int(start)..<Int(end)])
         let opcode: UInt16
         do {
             opcode = try reader.readU16()

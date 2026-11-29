@@ -55,21 +55,21 @@ pub(super) fn emit_kotlin_batch_builder(
     writeln!(out, "        writer.clear()");
     writeln!(out, "        opCount = 0");
     writeln!(out, "        expectedReplies = 0");
-    writeln!(out, "        batchGen = WireCodec.nextBatchGen()");
+    writeln!(out, "        batchGen = BatchRuntime.nextBatchGen()");
     writeln!(out, "        encodeErr = WireCodec.ModStatus.OK.code");
-    writeln!(out, "        WireCodec.writeBatchHeader(writer, 0, {pascal}DirectConstants.SCHEMA_HASH)");
+    writeln!(out, "        BatchRuntime.writeBatchHeader(writer, 0, {pascal}DirectConstants.SCHEMA_HASH)");
     writeln!(out, "    }}");
     writeln!(out);
     writeln!(out, "    val isBatchEmpty: Boolean get() = opCount == 0 && encodeErr == WireCodec.ModStatus.OK.code");
     writeln!(out);
     writeln!(out, "    fun batchBytes(): ByteArray {{");
-    writeln!(out, "        if (encodeErr != WireCodec.ModStatus.OK.code) throw WireCodec.BatchException(encodeErr, null, \"batch encode error\", false)");
+    writeln!(out, "        if (encodeErr != WireCodec.ModStatus.OK.code) throw BatchRuntime.BatchException(encodeErr, null, \"batch encode error\", false)");
     writeln!(out, "        if (opCount == 0) return ByteArray(0)");
     writeln!(out, "        return writer.toByteArray()");
     writeln!(out, "    }}");
     writeln!(out);
     writeln!(out, "    internal fun _rawLength(): Int {{");
-    writeln!(out, "        if (encodeErr != WireCodec.ModStatus.OK.code) throw WireCodec.BatchException(encodeErr, null, \"batch encode error\", false)");
+    writeln!(out, "        if (encodeErr != WireCodec.ModStatus.OK.code) throw BatchRuntime.BatchException(encodeErr, null, \"batch encode error\", false)");
     writeln!(out, "        return if (opCount == 0) 0 else writer.size()");
     writeln!(out, "    }}");
     writeln!(out, "    internal fun _rawArray(): ByteArray = writer.backingArray()");
@@ -86,7 +86,7 @@ pub(super) fn emit_kotlin_batch_builder(
             let ok_kt = kotlin_type(bm.ok_ty);
             writeln!(
                 out,
-                "    fun {mname}({}): WireCodec.BatchReplyToken<{ok_kt}> {{",
+                "    fun {mname}({}): BatchRuntime.BatchReplyToken<{ok_kt}> {{",
                 params.join(", ")
             );
             writeln!(out, "        val _ridx = expectedReplies");
@@ -121,7 +121,7 @@ pub(super) fn emit_kotlin_batch_builder(
             writeln!(out, "        }}");
             writeln!(
                 out,
-                "        return WireCodec.BatchReplyToken(_ridx, batchGen, {}, WireCodec.BatchReplyDecoder(::_nveDec{pascal}{mp}))",
+                "        return BatchRuntime.BatchReplyToken(_ridx, batchGen, {}, BatchRuntime.BatchReplyDecoder(::_nveDec{pascal}{mp}))",
                 bm.opcode
             );
             writeln!(out, "    }}");
@@ -172,22 +172,22 @@ pub(super) fn emit_kotlin_direct_client_submit_batch(
     let pascal = to_pascal_case(&batch.module.name);
     let has_str_err = if batch.uses_err_sink() { "true" } else { "false" };
     if batch.has_replies {
-        writeln!(out, "    fun submitBatch(batch: {pascal}Batch): WireCodec.BatchReplyTable {{");
-        writeln!(out, "        if (this.handle == 0L) throw WireCodec.BatchException(WireCodec.ModStatus.NULL_HANDLE.code, null, \"client disposed\", false)");
+        writeln!(out, "    fun submitBatch(batch: {pascal}Batch): BatchRuntime.BatchReplyTable {{");
+        writeln!(out, "        if (this.handle == 0L) throw BatchRuntime.BatchException(WireCodec.ModStatus.NULL_HANDLE.code, null, \"client disposed\", false)");
         writeln!(out, "        val _len = batch._rawLength()");
-        writeln!(out, "        if (_len == 0) return WireCodec.BatchReplyTable.empty(batch.batchGen)");
+        writeln!(out, "        if (_len == 0) return BatchRuntime.BatchReplyTable.empty(batch.batchGen)");
         writeln!(out, "        val _resp = nativeSubmitBatch(this.handle, batch._rawArray(), _len)");
-        writeln!(out, "        val _ok = try {{ WireCodec.decodeBatchFrame(_resp, {has_str_err}) }} catch (e: WireCodec.BatchException) {{ val _oi = e.opIndex(); if (_oi != null && _oi >= batch.opCount) throw WireCodec.BatchException(WireCodec.ModStatus.CODEC.code, null, \"out-of-range failedOp from peer\", false); throw e }}");
-        writeln!(out, "        return WireCodec.BatchReplyTable.parse(_ok, batch.batchGen, batch.expectedReplies)");
+        writeln!(out, "        val _ok = try {{ BatchRuntime.decodeBatchFrame(_resp, {has_str_err}) }} catch (e: BatchRuntime.BatchException) {{ val _oi = e.opIndex(); if (_oi != null && (_oi < 0 || _oi >= batch.opCount)) throw BatchRuntime.BatchException(WireCodec.ModStatus.CODEC.code, null, \"out-of-range failedOp from peer\", false); throw e }}");
+        writeln!(out, "        return BatchRuntime.BatchReplyTable.parse(_ok, batch.batchGen, batch.expectedReplies)");
         writeln!(out, "    }}");
     } else {
         writeln!(out, "    fun submitBatch(batch: {pascal}Batch) {{");
-        writeln!(out, "        if (this.handle == 0L) throw WireCodec.BatchException(WireCodec.ModStatus.NULL_HANDLE.code, null, \"client disposed\", false)");
+        writeln!(out, "        if (this.handle == 0L) throw BatchRuntime.BatchException(WireCodec.ModStatus.NULL_HANDLE.code, null, \"client disposed\", false)");
         writeln!(out, "        val _len = batch._rawLength()");
         writeln!(out, "        if (_len == 0) return");
         writeln!(out, "        val _resp = nativeSubmitBatch(this.handle, batch._rawArray(), _len)");
-        writeln!(out, "        val _ok = try {{ WireCodec.decodeBatchFrame(_resp, {has_str_err}) }} catch (e: WireCodec.BatchException) {{ val _oi = e.opIndex(); if (_oi != null && _oi >= batch.opCount) throw WireCodec.BatchException(WireCodec.ModStatus.CODEC.code, null, \"out-of-range failedOp from peer\", false); throw e }}");
-        writeln!(out, "        if (_ok.isNotEmpty()) throw WireCodec.BatchException(WireCodec.ModStatus.CODEC.code, null, \"unexpected void batch reply\", false)");
+        writeln!(out, "        val _ok = try {{ BatchRuntime.decodeBatchFrame(_resp, {has_str_err}) }} catch (e: BatchRuntime.BatchException) {{ val _oi = e.opIndex(); if (_oi != null && (_oi < 0 || _oi >= batch.opCount)) throw BatchRuntime.BatchException(WireCodec.ModStatus.CODEC.code, null, \"out-of-range failedOp from peer\", false); throw e }}");
+        writeln!(out, "        if (_ok.isNotEmpty()) throw BatchRuntime.BatchException(WireCodec.ModStatus.CODEC.code, null, \"unexpected void batch reply\", false)");
         writeln!(out, "    }}");
     }
     writeln!(out);
@@ -205,36 +205,36 @@ pub(super) fn emit_kotlin_host_batch_interface_methods(
     writeln!(out, "    fun beginBatch(surfaceToken: Long) {{}}");
     writeln!(out, "    fun endBatch(surfaceToken: Long, committed: Boolean) {{}}");
     writeln!(out, "    fun executeBatch(surfaceToken: Long, cmds: ByteArray){ret_suffix} {{");
-    writeln!(out, "        val _hdr = WireCodec.readBatchHeader(cmds, {pascal}DirectConstants.SCHEMA_HASH)");
+    writeln!(out, "        val _hdr = BatchRuntime.readBatchHeader(cmds, {pascal}DirectConstants.SCHEMA_HASH)");
     if batch.has_replies {
         writeln!(out, "        if (_hdr.opCount == 0) return ByteArray(0)");
     } else {
         writeln!(out, "        if (_hdr.opCount == 0) return");
     }
     writeln!(out, "        val _r = _hdr.reader");
-    // Step 2: beginBatch — failure does NOT call endBatch.
+    // Step 2: beginBatch — failure does NOT call endBatch; strip any opIndex per Patch D.2.
     writeln!(out, "        try {{");
     writeln!(out, "            beginBatch(surfaceToken)");
-    writeln!(out, "        }} catch (e: WireCodec.BatchException) {{");
-    writeln!(out, "            throw e");
+    writeln!(out, "        }} catch (e: BatchRuntime.BatchException) {{");
+    writeln!(out, "            throw e.withoutOpIndex()");
     writeln!(out, "        }} catch (e: WireCodec.DirectException) {{");
     writeln!(out, "            val _c = if (e.statusCode() < 0) e.statusCode() else WireCodec.ModStatus.INTERNAL_ERROR.code");
-    writeln!(out, "            throw WireCodec.BatchException(_c, null, e.message ?: \"beginBatch failed\", false)");
+    writeln!(out, "            throw BatchRuntime.BatchException(_c, null, e.message ?: \"beginBatch failed\", false)");
     writeln!(out, "        }} catch (e: Throwable) {{");
     if batch.uses_err_sink() {
-        writeln!(out, "            throw WireCodec.BatchException(WireCodec.ModStatus.ERR_MESSAGE.code, null, e.message ?: \"beginBatch failed\", false)");
+        writeln!(out, "            throw BatchRuntime.BatchException(WireCodec.ModStatus.ERR_MESSAGE.code, null, e.message ?: \"beginBatch failed\", false)");
     } else {
-        writeln!(out, "            throw WireCodec.BatchException(WireCodec.ModStatus.INTERNAL_ERROR.code, null, e.message ?: \"beginBatch failed\", false)");
+        writeln!(out, "            throw BatchRuntime.BatchException(WireCodec.ModStatus.INTERNAL_ERROR.code, null, e.message ?: \"beginBatch failed\", false)");
     }
     writeln!(out, "        }}");
     if batch.has_replies {
-        writeln!(out, "        val _rw = WireCodec.BatchReplyWriter(false)");
+        writeln!(out, "        val _rw = BatchRuntime.BatchReplyWriter(false)");
     }
     // Step 3: separate decode vs execute scopes.
     writeln!(out, "        for (_k in 0 until _hdr.opCount) {{");
     writeln!(out, "            val _opcode: Int = try {{ _r.readU16() }} catch (_: Throwable) {{");
     writeln!(out, "                try {{ endBatch(surfaceToken, false) }} catch (_: Throwable) {{}}");
-    writeln!(out, "                throw WireCodec.BatchException(WireCodec.ModStatus.CODEC.code, _k, \"truncated batch opcode\", false)");
+    writeln!(out, "                throw BatchRuntime.BatchException(WireCodec.ModStatus.CODEC.code, _k, \"truncated batch opcode\", false)");
     writeln!(out, "            }}");
     writeln!(out, "            when (_opcode) {{");
     for bm in &batch.methods {
@@ -252,7 +252,7 @@ pub(super) fn emit_kotlin_host_batch_interface_methods(
             }
             writeln!(out, "                    }} catch (_: Throwable) {{");
             writeln!(out, "                        try {{ endBatch(surfaceToken, false) }} catch (_: Throwable) {{}}");
-            writeln!(out, "                        throw WireCodec.BatchException(WireCodec.ModStatus.CODEC.code, _k, \"batch arg decode failed\", false)");
+            writeln!(out, "                        throw BatchRuntime.BatchException(WireCodec.ModStatus.CODEC.code, _k, \"batch arg decode failed\", false)");
             writeln!(out, "                    }}");
         }
         writeln!(out, "                    try {{");
@@ -260,36 +260,36 @@ pub(super) fn emit_kotlin_host_batch_interface_methods(
         if bm.has_reply {
             writeln!(out, "                        val _res = {call}");
             writeln!(out, "                        try {{");
-            writeln!(out, "                            _rw.writeReply({}, WireCodec.BatchReplyEncoder {{ _w ->", bm.opcode);
+            writeln!(out, "                            _rw.writeReply({}, BatchRuntime.BatchReplyEncoder {{ _w ->", bm.opcode);
             emit_kotlin_wire_write(out, "                                ", "_w", "_res", bm.ok_ty, spec, 0);
             writeln!(out, "                            }})");
             writeln!(out, "                        }} catch (_: Throwable) {{");
             writeln!(out, "                            try {{ endBatch(surfaceToken, false) }} catch (_: Throwable) {{}}");
-            writeln!(out, "                            throw WireCodec.BatchException(WireCodec.ModStatus.CODEC.code, _k, \"batch reply encode failed\", false)");
+            writeln!(out, "                            throw BatchRuntime.BatchException(WireCodec.ModStatus.CODEC.code, _k, \"batch reply encode failed\", false)");
             writeln!(out, "                        }}");
         } else {
             writeln!(out, "                        {call}");
         }
-        writeln!(out, "                    }} catch (e: WireCodec.BatchException) {{");
+        writeln!(out, "                    }} catch (e: BatchRuntime.BatchException) {{");
         writeln!(out, "                        try {{ endBatch(surfaceToken, false) }} catch (_: Throwable) {{}}");
         writeln!(out, "                        throw e");
         writeln!(out, "                    }} catch (e: WireCodec.DirectException) {{");
         writeln!(out, "                        try {{ endBatch(surfaceToken, false) }} catch (_: Throwable) {{}}");
         writeln!(out, "                        val _c = if (e.statusCode() < 0) e.statusCode() else WireCodec.ModStatus.INTERNAL_ERROR.code");
-        writeln!(out, "                        throw WireCodec.BatchException(_c, _k, e.message ?: \"batch op failed\", false)");
+        writeln!(out, "                        throw BatchRuntime.BatchException(_c, _k, e.message ?: \"batch op failed\", false)");
         writeln!(out, "                    }} catch (e: Throwable) {{");
         writeln!(out, "                        try {{ endBatch(surfaceToken, false) }} catch (_: Throwable) {{}}");
         if batch.uses_err_sink() {
-            writeln!(out, "                        throw WireCodec.BatchException(WireCodec.ModStatus.ERR_MESSAGE.code, _k, e.message ?: \"batch op failed\", false)");
+            writeln!(out, "                        throw BatchRuntime.BatchException(WireCodec.ModStatus.ERR_MESSAGE.code, _k, e.message ?: \"batch op failed\", false)");
         } else {
-            writeln!(out, "                        throw WireCodec.BatchException(WireCodec.ModStatus.INTERNAL_ERROR.code, _k, e.message ?: \"batch op failed\", false)");
+            writeln!(out, "                        throw BatchRuntime.BatchException(WireCodec.ModStatus.INTERNAL_ERROR.code, _k, e.message ?: \"batch op failed\", false)");
         }
         writeln!(out, "                    }}");
         writeln!(out, "                }}");
     }
     writeln!(out, "                else -> {{");
     writeln!(out, "                    try {{ endBatch(surfaceToken, false) }} catch (_: Throwable) {{}}");
-    writeln!(out, "                    throw WireCodec.BatchException(WireCodec.ModStatus.CODEC.code, _k, \"unknown batch opcode: $_opcode\", false)");
+    writeln!(out, "                    throw BatchRuntime.BatchException(WireCodec.ModStatus.CODEC.code, _k, \"unknown batch opcode: $_opcode\", false)");
     writeln!(out, "                }}");
     writeln!(out, "            }}");
     writeln!(out, "        }}");
@@ -297,27 +297,27 @@ pub(super) fn emit_kotlin_host_batch_interface_methods(
     writeln!(out, "            _r.requireEnd()");
     writeln!(out, "        }} catch (_: Throwable) {{");
     writeln!(out, "            try {{ endBatch(surfaceToken, false) }} catch (_: Throwable) {{}}");
-    writeln!(out, "            throw WireCodec.BatchException(WireCodec.ModStatus.CODEC.code, null, \"trailing bytes in batch\", false)");
+    writeln!(out, "            throw BatchRuntime.BatchException(WireCodec.ModStatus.CODEC.code, null, \"trailing bytes in batch\", false)");
     writeln!(out, "        }}");
     if batch.has_replies {
         writeln!(out, "        val _outBytes: ByteArray = try {{ _rw.finish() }} catch (_: Throwable) {{");
         writeln!(out, "            try {{ endBatch(surfaceToken, false) }} catch (_: Throwable) {{}}");
-        writeln!(out, "            throw WireCodec.BatchException(WireCodec.ModStatus.CODEC.code, null, \"batch reply finish failed\", false)");
+        writeln!(out, "            throw BatchRuntime.BatchException(WireCodec.ModStatus.CODEC.code, null, \"batch reply finish failed\", false)");
         writeln!(out, "        }}");
     }
-    // Step 4: commit strictly BEFORE returning reply bytes.
+    // Step 4: commit strictly BEFORE returning reply bytes; strip opIndex per Patch D.2.
     writeln!(out, "        try {{");
     writeln!(out, "            endBatch(surfaceToken, true)");
-    writeln!(out, "        }} catch (e: WireCodec.BatchException) {{");
-    writeln!(out, "            throw e");
+    writeln!(out, "        }} catch (e: BatchRuntime.BatchException) {{");
+    writeln!(out, "            throw e.withoutOpIndex()");
     writeln!(out, "        }} catch (e: WireCodec.DirectException) {{");
     writeln!(out, "            val _c = if (e.statusCode() < 0) e.statusCode() else WireCodec.ModStatus.INTERNAL_ERROR.code");
-    writeln!(out, "            throw WireCodec.BatchException(_c, null, e.message ?: \"endBatch failed\", false)");
+    writeln!(out, "            throw BatchRuntime.BatchException(_c, null, e.message ?: \"endBatch failed\", false)");
     writeln!(out, "        }} catch (e: Throwable) {{");
     if batch.uses_err_sink() {
-        writeln!(out, "            throw WireCodec.BatchException(WireCodec.ModStatus.ERR_MESSAGE.code, null, e.message ?: \"endBatch failed\", false)");
+        writeln!(out, "            throw BatchRuntime.BatchException(WireCodec.ModStatus.ERR_MESSAGE.code, null, e.message ?: \"endBatch failed\", false)");
     } else {
-        writeln!(out, "            throw WireCodec.BatchException(WireCodec.ModStatus.INTERNAL_ERROR.code, null, e.message ?: \"endBatch failed\", false)");
+        writeln!(out, "            throw BatchRuntime.BatchException(WireCodec.ModStatus.INTERNAL_ERROR.code, null, e.message ?: \"endBatch failed\", false)");
     }
     writeln!(out, "        }}");
     if batch.has_replies {
@@ -342,26 +342,26 @@ pub(super) fn emit_kotlin_host_dispatch_batch(out: &mut CodeWriter, batch: &Dire
         writeln!(out, "            impl.executeBatch(surfaceToken, cmds)");
         writeln!(out, "            return byteArrayOf(0)");
     }
-    writeln!(out, "        }} catch (e: WireCodec.BatchException) {{");
+    writeln!(out, "        }} catch (e: BatchRuntime.BatchException) {{");
     writeln!(out, "            val _st = if (e.statusCode() < 0) e.statusCode() else WireCodec.ModStatus.INTERNAL_ERROR.code");
     writeln!(out, "            val _fop = e.opIndex() ?: NveAbi.DIRECT_BATCH_NO_OP_INDEX");
     if batch.uses_err_sink() {
-        writeln!(out, "            return WireCodec.encodeBatchErrFrame(_fop, _st, e.message)");
+        writeln!(out, "            return BatchRuntime.encodeBatchErrFrame(_fop, _st, e.message)");
     } else {
-        writeln!(out, "            return WireCodec.encodeBatchErrFrame(_fop, _st, null)");
+        writeln!(out, "            return BatchRuntime.encodeBatchErrFrame(_fop, _st, null)");
     }
     writeln!(out, "        }} catch (e: WireCodec.DirectException) {{");
     writeln!(out, "            val _st = if (e.statusCode() < 0) e.statusCode() else WireCodec.ModStatus.INTERNAL_ERROR.code");
     if batch.uses_err_sink() {
-        writeln!(out, "            return WireCodec.encodeBatchErrFrame(NveAbi.DIRECT_BATCH_NO_OP_INDEX, _st, e.message)");
+        writeln!(out, "            return BatchRuntime.encodeBatchErrFrame(NveAbi.DIRECT_BATCH_NO_OP_INDEX, _st, e.message)");
     } else {
-        writeln!(out, "            return WireCodec.encodeBatchErrFrame(NveAbi.DIRECT_BATCH_NO_OP_INDEX, _st, null)");
+        writeln!(out, "            return BatchRuntime.encodeBatchErrFrame(NveAbi.DIRECT_BATCH_NO_OP_INDEX, _st, null)");
     }
     writeln!(out, "        }} catch (e: Throwable) {{");
     if batch.uses_err_sink() {
-        writeln!(out, "            return WireCodec.encodeBatchErrFrame(NveAbi.DIRECT_BATCH_NO_OP_INDEX, WireCodec.ModStatus.ERR_MESSAGE.code, e.message ?: \"host batch error\")");
+        writeln!(out, "            return BatchRuntime.encodeBatchErrFrame(NveAbi.DIRECT_BATCH_NO_OP_INDEX, WireCodec.ModStatus.ERR_MESSAGE.code, e.message ?: \"host batch error\")");
     } else {
-        writeln!(out, "            return WireCodec.encodeBatchErrFrame(NveAbi.DIRECT_BATCH_NO_OP_INDEX, WireCodec.ModStatus.INTERNAL_ERROR.code, null)");
+        writeln!(out, "            return BatchRuntime.encodeBatchErrFrame(NveAbi.DIRECT_BATCH_NO_OP_INDEX, WireCodec.ModStatus.INTERNAL_ERROR.code, null)");
     }
     writeln!(out, "        }}");
     writeln!(out, "    }}");
@@ -380,13 +380,16 @@ pub(super) fn emit_jni_direct_rust_submit_batch(
         out,
         "JNIEXPORT jbyteArray JNICALL {cls_jni}_nativeSubmitBatch(JNIEnv* env, jclass, jlong handle, jbyteArray cmds_arr, jint cmds_len) {{"
     );
-    writeln!(out, "  auto make_err = [env](uint32_t fop, int32_t st, std::string_view msg = {{}}) -> jbyteArray {{");
+    writeln!(out, "  auto make_err = [env](uint32_t fop, int32_t st, std::optional<std::string_view> msg = std::nullopt) -> jbyteArray {{");
     writeln!(out, "    nve::host::WireWriter ew;");
     writeln!(out, "    ew.put_u8(1u);");
     writeln!(out, "    ew.put_u32(fop);");
     writeln!(out, "    ew.put_i32(st);");
     if batch.uses_err_sink() {
-        writeln!(out, "    if (!msg.empty()) ew.put_str(msg);");
+        writeln!(out, "    if (msg.has_value()) {{");
+        writeln!(out, "      ew.put_str(*msg);");
+        writeln!(out, "      if (!ew.ok()) {{ nve::host::WireWriter fb; fb.put_u8(1u); fb.put_u32(NVE_DIRECT_BATCH_NO_OP_INDEX); fb.put_i32(NVE_MOD_CODEC); return to_jbyte_array(env, fb.bytes()); }}");
+        writeln!(out, "    }}");
     } else {
         writeln!(out, "    (void)msg;");
     }
@@ -438,9 +441,9 @@ pub(super) fn emit_jni_direct_rust_submit_batch(
         writeln!(out, "      if (_ok_sink.called()) return make_err(NVE_DIRECT_BATCH_NO_OP_INDEX, NVE_MOD_CODEC);");
     }
     if batch.uses_err_sink() {
-        writeln!(out, "      std::string _emsg;");
+        writeln!(out, "      std::optional<std::string> _emsg;");
         writeln!(out, "      if (_err_sink.called()) {{ _emsg = _err_sink.take_string(); }}");
-        writeln!(out, "      return make_err(_failed_op, _st, _emsg);");
+        writeln!(out, "      return make_err(_failed_op, _st, _emsg ? std::optional<std::string_view>(*_emsg) : std::nullopt);");
     } else {
         writeln!(out, "      return make_err(_failed_op, _st);");
     }
@@ -460,6 +463,9 @@ pub(super) fn emit_jni_direct_rust_submit_batch(
         writeln!(out, "    static constexpr uint8_t kOk = 0u;");
         writeln!(out, "    return to_jbyte_array(env, {{&kOk, 1u}});");
     }
+    writeln!(out, "  }} catch (const nve::host::DirectError& e) {{");
+    writeln!(out, "    if (env->ExceptionCheck()) env->ExceptionClear();");
+    writeln!(out, "    try {{ return make_err(NVE_DIRECT_BATCH_NO_OP_INDEX, e.code() < 0 ? e.code() : NVE_MOD_CODEC); }} catch (...) {{ return nullptr; }}");
     writeln!(out, "  }} catch (...) {{");
     writeln!(out, "    if (env->ExceptionCheck()) env->ExceptionClear();");
     writeln!(out, "    try {{ return make_err(NVE_DIRECT_BATCH_NO_OP_INDEX, NVE_MOD_INTERNAL_ERROR); }} catch (...) {{ return nullptr; }}");
@@ -529,6 +535,7 @@ pub(super) fn emit_jni_host_submit_batch_thunk(
     writeln!(out, "      std::vector<uint8_t> _heap_r;");
     writeln!(out, "      uint8_t* _rdst = _stack_r;");
     writeln!(out, "      const size_t _rn = static_cast<size_t>(_rlen);");
+    writeln!(out, "      if (_rn > static_cast<size_t>(NVE_DIRECT_BATCH_MAX_BYTES) + 1u) {{ set_failed(NVE_DIRECT_BATCH_NO_OP_INDEX); return NVE_MOD_CODEC; }}");
     writeln!(out, "      if (_rn > sizeof(_stack_r)) {{ _heap_r.resize(_rn); _rdst = _heap_r.data(); }}");
     writeln!(out, "      env->GetByteArrayRegion(_resp.get(), 0, _rlen, reinterpret_cast<jbyte*>(_rdst));");
     writeln!(out, "      if (env->ExceptionCheck()) {{ env->ExceptionClear(); set_failed(NVE_DIRECT_BATCH_NO_OP_INDEX); return NVE_MOD_INTERNAL_ERROR; }}");
@@ -548,12 +555,12 @@ pub(super) fn emit_jni_host_submit_batch_thunk(
     writeln!(out, "        const uint32_t _fop = _er.read_u32();");
     writeln!(out, "        const int32_t _st = _er.read_i32();");
     if batch.uses_err_sink() {
-        writeln!(out, "        std::string_view _emsg;");
+        writeln!(out, "        std::optional<std::string_view> _emsg;");
         writeln!(out, "        if (_er.ok() && _er.remaining() > 0u) {{ _emsg = _er.read_str(); }}");
     }
     writeln!(out, "        if (!_er.require_end() || _st >= 0) {{ set_failed(NVE_DIRECT_BATCH_NO_OP_INDEX); return NVE_MOD_CODEC; }}");
     if batch.uses_err_sink() {
-        writeln!(out, "        if (!_emsg.empty()) {{ (void)nve::host::invoke_str_sink(on_err, err_ctx, _emsg); }}");
+        writeln!(out, "        if (_emsg.has_value()) {{ (void)nve::host::invoke_str_sink(on_err, err_ctx, *_emsg); }}");
     }
     writeln!(out, "        set_failed(_fop);");
     writeln!(out, "        return _st;");

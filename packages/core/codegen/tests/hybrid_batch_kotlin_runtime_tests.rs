@@ -243,7 +243,7 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_nve_hybrid_BatchKotlinMainKt_nativeRu
     return -26;
   }
 
-  // endBatch(true) failure suppresses on_ok completely!
+  // endBatch(true) failure suppresses on_ok completely and strips any opIndex (P2-1)!
   b.resetBatch();
   b.putNote("COMMIT_FAIL", "x");
   (void)b.getNote("COMMIT_FAIL");
@@ -257,6 +257,36 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_nve_hybrid_BatchKotlinMainKt_nativeRu
       &nve::host::BytesSinkCollector::callback, &err3);
   if (rc >= 0 || ok3.called() || fop != NVE_DIRECT_BATCH_NO_OP_INDEX) return -27;
 
+  // P1-6: Empty String error Err("") preserved across Kotlin host -> C++20/Rust (on_err called with len=0)!
+  b.resetBatch();
+  b.putNote("EMPTY_ERR", "");
+  bytes = b.batchBytes();
+  nve::host::BytesSinkCollector ok4;
+  nve::host::BytesSinkCollector err4;
+  fop = 99u;
+  rc = ops->submit_batch(
+      ops->host_ctx, surface, bytes.data(), bytes.size(), &fop,
+      &nve::host::BytesSinkCollector::callback, &ok4,
+      &nve::host::BytesSinkCollector::callback, &err4);
+  if (rc != NVE_MOD_ERR_MESSAGE || fop != 0u || ok4.called() || !err4.called() || !err4.take_string().empty()) {
+    return -28;
+  }
+
+  // P1-3a: Oversized host reply (> NVE_DIRECT_BATCH_MAX_BYTES + 1) rejected with NVE_MOD_CODEC before native resize!
+  b.resetBatch();
+  b.putNote("OVERSIZE_REPLY", "1");
+  bytes = b.batchBytes();
+  nve::host::BytesSinkCollector ok5;
+  nve::host::BytesSinkCollector err5;
+  fop = 99u;
+  rc = ops->submit_batch(
+      ops->host_ctx, surface, bytes.data(), bytes.size(), &fop,
+      &nve::host::BytesSinkCollector::callback, &ok5,
+      &nve::host::BytesSinkCollector::callback, &err5);
+  if (rc != NVE_MOD_CODEC || ok5.called() || fop != NVE_DIRECT_BATCH_NO_OP_INDEX) {
+    return -29;
+  }
+
   return 0;
 }
 "#;
@@ -264,6 +294,7 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_nve_hybrid_BatchKotlinMainKt_nativeRu
 const KOTLIN_BATCH_MAIN_KT: &str = r#"
 package dev.nve.hybrid
 
+import dev.nve.host.BatchRuntime
 import dev.nve.host.WireCodec
 
 fun check(cond: Boolean, msg: String) {
@@ -312,11 +343,25 @@ class KtVaultHost : HybridNoteVaultHost {
 
     override fun endBatch(surfaceToken: Long, committed: Boolean) {
         lifecycle.add(if (committed) "commit" else "rollback")
-        if (committed && failCommit) throw WireCodec.DirectException(WireCodec.ModStatus.ERR_MESSAGE.code, "commit failed")
+        if (committed && failCommit) {
+            // P2-1: throwing BatchException with opIndex != null must strip to NO_OP_INDEX!
+            throw BatchRuntime.BatchException(WireCodec.ModStatus.ERR_MESSAGE.code, 3, "commit failed", false)
+        }
+    }
+
+    override fun executeBatch(surfaceToken: Long, cmds: ByteArray): ByteArray {
+        val marker = "OVERSIZE_REPLY".toByteArray()
+        for (i in 0..(cmds.size - marker.size)) {
+            var m = true
+            for (j in marker.indices) if (cmds[i + j] != marker[j]) { m = false; break }
+            if (m) return ByteArray(16 * 1024 * 1024 + 2)
+        }
+        return super.executeBatch(surfaceToken, cmds)
     }
 
     override fun putNote(surfaceToken: Long, key: String, body: String) {
         if (key == "ERR") throw WireCodec.DirectException(WireCodec.ModStatus.ERR_MESSAGE.code, "rejected:$body")
+        if (key == "EMPTY_ERR") throw WireCodec.DirectException(WireCodec.ModStatus.ERR_MESSAGE.code, "")
         if (key == "COMMIT_FAIL") failCommit = true
         map[key] = body
     }
@@ -380,7 +425,7 @@ fun main(args: Array<String>) {
 
         // Stale token -> wrongBatch
         var wbCaught = false
-        try { rep.read(tBig) } catch (e: WireCodec.BatchException) { wbCaught = e.isWrongBatch() }
+        try { rep.read(tBig) } catch (e: BatchRuntime.BatchException) { wbCaught = e.isWrongBatch() }
         check(wbCaught, "wrongBatch")
 
         // Mid-batch failure at exact op index 1
@@ -391,7 +436,7 @@ fun main(args: Array<String>) {
         var failCaught = false
         try {
             kv.submitBatch(b)
-        } catch (e: WireCodec.BatchException) {
+        } catch (e: BatchRuntime.BatchException) {
             failCaught = (e.statusCode() == WireCodec.ModStatus.NOT_FOUND.code && e.opIndex() == 1)
         }
         check(failCaught, "mid-batch NotFound at opIndex 1")
@@ -672,5 +717,208 @@ fn kotlin_jni_batch_bidirectional_checkjni_and_adversarial() {
         );
     }
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn kotlin_jni_signed_opindex_bad_utf8_and_empty_err_regression() {
+    if !common::require_tool("c++")
+        || !common::require_tool("kotlinc")
+        || !common::require_tool("javac")
+        || !common::require_tool("java")
+    {
+        return;
+    }
+    let Some((jdk_inc, jdk_plat_inc)) = find_jdk_include_dirs() else {
+        return;
+    };
+    const HOSTILE_SPEC: &str = r#"
+#![nve_hybrid_namespace(name = "hostile_kv")]
+
+#[nve_hybrid_module(name = "HostileKv", binding = "direct", impl = "rust", interface_id = 0x7713)]
+#[batchable]
+pub trait HostileKv {
+    fn op(&mut self, mode: u32) -> Result<(), String>;
+}
+"#;
+    let dir = temp_test_dir("p1_2_3_6");
+    let spec = parse_hybrid_rust_spec(HOSTILE_SPEC).expect("parse hostile spec");
+    for target in [HybridTarget::Cpp, HybridTarget::Kotlin] {
+        generate_hybrid_target(&spec, target)
+            .expect("gen")
+            .write_to_dir(&dir)
+            .expect("write");
+    }
+    let stub_cpp = dir.join("hostile_stub.cpp");
+    std::fs::write(
+        &stub_cpp,
+        r#"
+#include <cstdint>
+#include <cstddef>
+#include <vector>
+#include "HostileKvHybridAbi.generated.h"
+static int g_dummy = 1;
+extern "C" {
+uint32_t nve_mod_hostile_kv_abi_version(void) { return NVE_DIRECT_ABI_VERSION; }
+uint64_t nve_mod_hostile_kv_schema_hash(void) { return NVE_MOD_HOSTILE_KV_SCHEMA_HASH; }
+NveAppHandle nve_mod_hostile_kv_create(void) { return &g_dummy; }
+void nve_mod_hostile_kv_destroy(NveAppHandle) {}
+int32_t nve_mod_hostile_kv_op(NveAppHandle, uint32_t, NveBytesSink, void*) { return 0; }
+int32_t nve_mod_hostile_kv_submit_batch(
+    NveAppHandle, const uint8_t* cmds, size_t len, uint32_t* out_failed_op,
+    NveBytesSink on_err, void* err_ctx
+) {
+  // Read mode (u32 at byte offset 18: 16B header + 2B opcode).
+  uint32_t mode = 0;
+  if (len >= 22) {
+    mode = static_cast<uint32_t>(cmds[18])
+         | (static_cast<uint32_t>(cmds[19]) << 8)
+         | (static_cast<uint32_t>(cmds[20]) << 16)
+         | (static_cast<uint32_t>(cmds[21]) << 24);
+  }
+  if (mode == 1u) {
+    // P1-2: signed-negative failedOp (0x8000_0000) must be rejected as CODEC!
+    if (out_failed_op) *out_failed_op = 0x80000000u;
+    if (on_err) on_err(err_ctx, reinterpret_cast<const uint8_t*>("neg"), 3u);
+    return NVE_MOD_ERR_MESSAGE;
+  }
+  if (mode == 2u) {
+    // P1-3b: invalid UTF-8 in on_err must map to NVE_MOD_CODEC (not INTERNAL_ERROR)!
+    if (out_failed_op) *out_failed_op = 0u;
+    const uint8_t bad[2] = {0xFFu, 0xFEu};
+    if (on_err) on_err(err_ctx, bad, 2u);
+    return NVE_MOD_ERR_MESSAGE;
+  }
+  if (mode == 3u) {
+    // P1-6: empty String error Err("") via on_err(nullptr, 0) must preserve ""!
+    if (out_failed_op) *out_failed_op = 0u;
+    if (on_err) on_err(err_ctx, nullptr, 0u);
+    return NVE_MOD_ERR_MESSAGE;
+  }
+  if (mode == 4u) {
+    // P1-3c: >16 MiB error message hits !ew.ok() in make_err -> NVE_MOD_CODEC!
+    if (out_failed_op) *out_failed_op = 0u;
+    std::vector<uint8_t> huge(16u * 1024u * 1024u + 16u, static_cast<uint8_t>('a'));
+    if (on_err) on_err(err_ctx, huge.data(), huge.size());
+    return NVE_MOD_ERR_MESSAGE;
+  }
+  return NVE_MOD_OK;
+}
+}
+"#,
+    )
+    .unwrap();
+    let host_cxx_inc = workspace_root().join("packages/core/host-cxx/include");
+    let dylib = dir.join(format!(
+        "{}hostile_jni.{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_EXTENSION
+    ));
+    let mut cc = Command::new("c++");
+    cc.args(["-std=c++20", "-Wall", "-Wextra", "-Werror", "-fPIC"]);
+    if cfg!(target_os = "macos") { cc.arg("-dynamiclib"); } else { cc.arg("-shared"); }
+    cc.arg(format!("-I{}", jdk_inc.display()))
+        .arg(format!("-I{}", jdk_plat_inc.display()))
+        .arg(format!("-I{}", dir.display()))
+        .arg(format!("-I{}", host_cxx_inc.display()))
+        .arg(dir.join("HostileKvHybridJni.generated.cpp"))
+        .arg(&stub_cpp)
+        .arg("-o")
+        .arg(&dylib);
+    let cc_out = cc.output().expect("compile hostile jni");
+    assert!(cc_out.status.success(), "cc failed:\n{}", String::from_utf8_lossy(&cc_out.stderr));
+
+    let host_classes = dir.join("host-java");
+    let host_sources = walk_ext(&workspace_root().join("packages/core/host-java/src/main"), "java");
+    let jc = Command::new("javac")
+        .args(["--release", "11", "-Xlint:all", "-Werror", "-d"])
+        .arg(&host_classes)
+        .args(&host_sources)
+        .output()
+        .expect("javac");
+    assert!(jc.status.success(), "javac failed:\n{}", String::from_utf8_lossy(&jc.stderr));
+
+    let main_kt = dir.join("HostileMain.kt");
+    std::fs::write(
+        &main_kt,
+        r#"
+package dev.nve.hybrid
+import dev.nve.host.BatchRuntime
+import dev.nve.host.WireCodec
+
+fun check(c: Boolean, m: String) { if (!c) throw AssertionError("FAIL: $m") }
+
+fun main(args: Array<String>) {
+    System.load(args[0])
+    val client = HostileKvDirectClient.create()
+    val b = HostileKvBatch()
+
+    // Mode 1 (P1-2): failedOp = 0x8000_0000 -> CODEC with opIndex == null
+    b.op(1)
+    var ok1 = false
+    try { client.submitBatch(b) } catch (e: BatchRuntime.BatchException) {
+        ok1 = e.statusCode() == WireCodec.ModStatus.CODEC.code && e.opIndex() == null
+    }
+    check(ok1, "P1-2 negative signed failedOp rejected as CODEC")
+
+    // Mode 2 (P1-3b): invalid UTF-8 on_err -> CODEC (NOT INTERNAL_ERROR)
+    b.resetBatch(); b.op(2)
+    var ok2 = false
+    try { client.submitBatch(b) } catch (e: BatchRuntime.BatchException) {
+        ok2 = e.statusCode() == WireCodec.ModStatus.CODEC.code && e.opIndex() == null
+    }
+    check(ok2, "P1-3b invalid UTF-8 on_err maps to CODEC")
+
+    // Mode 3 (P1-6): empty String error Err("") preserved verbatim
+    b.resetBatch(); b.op(3)
+    var ok3 = false
+    try { client.submitBatch(b) } catch (e: BatchRuntime.BatchException) {
+        ok3 = e.statusCode() == WireCodec.ModStatus.ERR_MESSAGE.code && e.opIndex() == 0 && e.message == ""
+    }
+    check(ok3, "P1-6 empty string error preserved")
+
+    // Mode 4 (P1-3c): >16 MiB error string triggers !ew.ok() -> CODEC
+    b.resetBatch(); b.op(4)
+    var ok4 = false
+    try { client.submitBatch(b) } catch (e: BatchRuntime.BatchException) {
+        ok4 = e.statusCode() == WireCodec.ModStatus.CODEC.code && e.opIndex() == null
+    }
+    check(ok4, "P1-3c >16 MiB error message maps to CODEC")
+
+    client.close()
+    println("KOTLIN_P1_2_3_6_OK")
+}
+"#,
+    )
+    .unwrap();
+    let jar = dir.join("hostile.jar");
+    let kc = Command::new("kotlinc")
+        .args(["-Werror", "-jvm-target", "11", "-cp"])
+        .arg(&host_classes)
+        .arg(dir.join("HostileKvHybridSpec.generated.kt"))
+        .arg(&main_kt)
+        .args(["-include-runtime", "-d"])
+        .arg(&jar)
+        .output()
+        .expect("kotlinc");
+    assert!(kc.status.success(), "kotlinc failed:\n{}", String::from_utf8_lossy(&kc.stderr));
+
+    let cp = format!(
+        "{}{}{}",
+        jar.display(),
+        if cfg!(windows) { ";" } else { ":" },
+        host_classes.display()
+    );
+    let run = Command::new("java")
+        .args(["-Xcheck:jni", "-cp", &cp, "dev.nve.hybrid.HostileMainKt"])
+        .arg(&dylib)
+        .output()
+        .expect("java hostile");
+    assert!(
+        run.status.success() && String::from_utf8_lossy(&run.stdout).contains("KOTLIN_P1_2_3_6_OK"),
+        "hostile kotlin run failed:\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

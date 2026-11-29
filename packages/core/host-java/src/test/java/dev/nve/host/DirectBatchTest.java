@@ -39,27 +39,37 @@ final class DirectBatchTest {
         dr.leaveDepth();
         dr.enterDepth();
 
+        // 3b. putUsize rejects negative values and encodes non-negative LE u64
+        final WireCodec.Writer uw = new WireCodec.Writer();
+        uw.putUsize(0L);
+        uw.putUsize(42L);
+        final WireCodec.Reader ur = new WireCodec.Reader(uw.toByteArray());
+        c.eq(ur.readU64(), 0L, "putUsize 0");
+        c.eq(ur.readU64(), 42L, "putUsize 42");
+        ur.requireEnd();
+        c.throwsA(WireCodec.DirectException.class, () -> uw.putUsize(-1L), "putUsize negative rejected");
+
         // 4. Batch header validation
         final long hash = 0x0123456789ABCDEFL;
         final WireCodec.Writer bw = new WireCodec.Writer();
-        WireCodec.writeBatchHeader(bw, 2, hash);
+        BatchRuntime.writeBatchHeader(bw, 2, hash);
         bw.putU16(1);
         bw.putU16(2);
         final byte[] framed = bw.toByteArray();
-        final WireCodec.BatchHeader hdr = WireCodec.readBatchHeader(framed, hash);
+        final BatchRuntime.BatchHeader hdr = BatchRuntime.readBatchHeader(framed, hash);
         c.eq(hdr.opCount, 2, "batch header opCount");
         c.eq(hdr.reader.remaining(), 4, "batch header remaining");
 
-        final WireCodec.BatchHeader emptyHdr = WireCodec.readBatchHeader(new byte[0], hash);
+        final BatchRuntime.BatchHeader emptyHdr = BatchRuntime.readBatchHeader(new byte[0], hash);
         c.eq(emptyHdr.opCount, 0, "empty batch header");
 
         for (int len = 1; len < NveAbi.DIRECT_BATCH_HEADER_SIZE; len++) {
             final byte[] trunc = Arrays.copyOf(framed, len);
-            c.throwsA(WireCodec.BatchException.class, () -> WireCodec.readBatchHeader(trunc, hash), "trunc header " + len);
+            c.throwsA(BatchRuntime.BatchException.class, () -> BatchRuntime.readBatchHeader(trunc, hash), "trunc header " + len);
         }
-        final WireCodec.BatchException mm = c.throwsA(
-            WireCodec.BatchException.class,
-            () -> WireCodec.readBatchHeader(framed, hash ^ 1L),
+        final BatchRuntime.BatchException mm = c.throwsA(
+            BatchRuntime.BatchException.class,
+            () -> BatchRuntime.readBatchHeader(framed, hash ^ 1L),
             "schema mismatch"
         );
         if (mm != null) {
@@ -68,42 +78,54 @@ final class DirectBatchTest {
         }
 
         // 5. Reply writer + sticky failed latch + table + wrongBatch + wire frame round-trip
-        final WireCodec.BatchReplyWriter poisoned = new WireCodec.BatchReplyWriter();
+        final BatchRuntime.BatchReplyWriter poisoned = new BatchRuntime.BatchReplyWriter();
         c.throwsA(RuntimeException.class, () -> poisoned.writeReply(1, out -> {
             throw new IllegalStateException("boom");
         }), "writeReply throws");
-        c.throwsA(WireCodec.BatchException.class, poisoned::finish, "poisoned writer refuses finish");
+        c.throwsA(BatchRuntime.BatchException.class, poisoned::finish, "poisoned writer refuses finish");
 
-        final WireCodec.BatchReplyWriter rw = new WireCodec.BatchReplyWriter();
+        final BatchRuntime.BatchReplyWriter rw = new BatchRuntime.BatchReplyWriter();
         rw.writeReply(1, out -> out.putU32(77));
         rw.writeReply(2, out -> out.putStr("hi"));
         final byte[] replies = rw.finish();
-        final int gen1 = WireCodec.nextBatchGen();
-        final int gen2 = WireCodec.nextBatchGen();
+        final int gen1 = BatchRuntime.nextBatchGen();
+        final int gen2 = BatchRuntime.nextBatchGen();
         c.that(gen1 != 0 && gen1 != gen2, "unique non-zero batchGen");
 
-        final WireCodec.BatchReplyTable tbl = WireCodec.BatchReplyTable.parse(replies, gen1, 2);
-        final WireCodec.BatchReplyToken<Integer> t0 = new WireCodec.BatchReplyToken<>(0, gen1, 1, WireCodec.Reader::readU32);
-        final WireCodec.BatchReplyToken<String> t1 = new WireCodec.BatchReplyToken<>(1, gen1, 2, WireCodec.Reader::readStr);
+        final BatchRuntime.BatchReplyTable tbl = BatchRuntime.BatchReplyTable.parse(replies, gen1, 2);
+        final BatchRuntime.BatchReplyToken<Integer> t0 = new BatchRuntime.BatchReplyToken<>(0, gen1, 1, WireCodec.Reader::readU32);
+        final BatchRuntime.BatchReplyToken<String> t1 = new BatchRuntime.BatchReplyToken<>(1, gen1, 2, WireCodec.Reader::readStr);
         c.eq(tbl.read(t1), "hi", "reply 1");
         c.eq(tbl.get(t0), 77, "reply 0");
 
-        final WireCodec.BatchReplyToken<Integer> stale = new WireCodec.BatchReplyToken<>(0, gen2, 1, WireCodec.Reader::readU32);
-        final WireCodec.BatchException wb = c.throwsA(WireCodec.BatchException.class, () -> tbl.read(stale), "wrongBatch");
+        final BatchRuntime.BatchReplyToken<Integer> stale = new BatchRuntime.BatchReplyToken<>(0, gen2, 1, WireCodec.Reader::readU32);
+        final BatchRuntime.BatchException wb = c.throwsA(BatchRuntime.BatchException.class, () -> tbl.read(stale), "wrongBatch");
         if (wb != null) c.that(wb.isWrongBatch(), "wrongBatch flag");
 
-        final byte[] errFrame = WireCodec.encodeBatchErrFrame(3, -1, "boom");
-        final WireCodec.BatchException dec = c.throwsA(
-            WireCodec.BatchException.class,
-            () -> WireCodec.decodeBatchFrame(errFrame, true),
+        final byte[] errFrame = BatchRuntime.encodeBatchErrFrame(3, -1, "boom");
+        final BatchRuntime.BatchException dec = c.throwsA(
+            BatchRuntime.BatchException.class,
+            () -> BatchRuntime.decodeBatchFrame(errFrame, true),
             "decodeBatchFrame err"
         );
         if (dec != null) {
             c.eq(dec.statusCode(), -1, "errFrame status");
             c.that(dec.opIndex() != null && dec.opIndex() == 3, "errFrame opIndex");
             c.eq(dec.getMessage(), "boom", "errFrame message");
+            c.that(dec.withoutOpIndex().opIndex() == null, "withoutOpIndex strips opIndex");
         }
-        c.that(WireCodec.isBatchProtocolStatus(WireCodec.ModStatus.CODEC.code), "protocol status true");
-        c.that(!WireCodec.isBatchProtocolStatus(WireCodec.ModStatus.NOT_FOUND.code), "protocol status false");
+        final byte[] emptyErrFrame = BatchRuntime.encodeBatchErrFrame(2, -1, "");
+        final BatchRuntime.BatchException emptyDec = c.throwsA(
+            BatchRuntime.BatchException.class,
+            () -> BatchRuntime.decodeBatchFrame(emptyErrFrame, true),
+            "decodeBatchFrame empty err"
+        );
+        if (emptyDec != null) {
+            c.eq(emptyDec.statusCode(), -1, "empty errFrame status");
+            c.that(emptyDec.opIndex() != null && emptyDec.opIndex() == 2, "empty errFrame opIndex");
+            c.eq(emptyDec.getMessage(), "", "empty errFrame message preserved");
+        }
+        c.that(BatchRuntime.isBatchProtocolStatus(WireCodec.ModStatus.CODEC.code), "protocol status true");
+        c.that(!BatchRuntime.isBatchProtocolStatus(WireCodec.ModStatus.NOT_FOUND.code), "protocol status false");
     }
 }

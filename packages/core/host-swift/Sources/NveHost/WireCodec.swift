@@ -119,11 +119,15 @@ public struct WireWriter: Sendable {
 }
 
 public struct WireReader: Sendable {
-    private let data: [UInt8]
+    private let data: ArraySlice<UInt8>
     public private(set) var position: Int = 0
     private var depth: UInt32 = 0
 
     public init(_ data: [UInt8]) {
+        self.data = ArraySlice(data)
+    }
+
+    public init(_ data: ArraySlice<UInt8>) {
         self.data = data
     }
 
@@ -146,14 +150,15 @@ public struct WireReader: Sendable {
 
     public mutating func readExact(_ count: Int) throws(WireCodecError) -> ArraySlice<UInt8> {
         guard count >= 0, count <= remaining else { throw .truncated }
-        let slice = data[position..<(position + count)]
+        let start = data.startIndex + position
+        let slice = data[start..<(start + count)]
         position += count
         return slice
     }
 
     public mutating func readU8() throws(WireCodecError) -> UInt8 {
         guard position < data.count else { throw .truncated }
-        let b = data[position]
+        let b = data[data.startIndex + position]
         position += 1
         return b
     }

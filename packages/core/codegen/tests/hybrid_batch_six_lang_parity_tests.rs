@@ -646,7 +646,8 @@ impl BatchKvHybrid for FastKv {
         Ok(())
     }
     fn get(&mut self, _key: &str) -> Result<Option<Vec<u8>>, NveModStatus> {
-        Ok(None)
+        self.counter = self.counter.wrapping_add(1);
+        Ok(Some(vec![1, 2, 3, 4, 5, 6, 7, 8]))
     }
     fn inc_counter(&mut self, delta: u64) -> u64 {
         self.counter = self.counter.wrapping_add(delta);
@@ -718,7 +719,7 @@ fn six_language_live_boundary_benchmarks() {
         &cdylib,
     );
 
-    println!("\n=== Phase 5 Slice 2 Live Cross-Boundary Benchmarks (BatchKv.put x N, release -O/-O3) ===");
+    println!("\n=== Phase 5 Slice 2 Live Cross-Boundary Benchmarks (BatchKv.put & BatchKv.get reply decode x N, release -O/-O3) ===");
 
     // 1. Swift 6 (-O) -> Rust (-C opt-level=3)
     if common::tool_available("swiftc") {
@@ -734,18 +735,21 @@ import NveHost
 let kv = try BatchKvDirectClient()
 let payload: [UInt8] = [1, 2, 3, 4, 5, 6, 7, 8]
 var batch = BatchKvBatch(capacity: 8192)
+var expectedCounter: UInt64 = 0
+var replyBytes: UInt64 = 0
 for n in [1, 16, 64, 256] {
     let iters = n <= 16 ? 20000 : (n <= 64 ? 8000 : 2000)
-    // Warmup
     for _ in 0..<200 {
         batch.resetBatch()
         for _ in 0..<n { batch.put(key: "item", value: payload) }
         _ = try kv.submitBatch(batch)
+        expectedCounter &+= UInt64(n) * 8
     }
     let t0 = DispatchTime.now().uptimeNanoseconds
     for _ in 0..<iters {
         for _ in 0..<n { try kv.put(key: "item", value: payload) }
     }
+    expectedCounter &+= UInt64(iters) * UInt64(n) * 8
     let indivNs = Double(DispatchTime.now().uptimeNanoseconds - t0) / Double(iters)
 
     let t1 = DispatchTime.now().uptimeNanoseconds
@@ -754,9 +758,43 @@ for n in [1, 16, 64, 256] {
         for _ in 0..<n { batch.put(key: "item", value: payload) }
         _ = try kv.submitBatch(batch)
     }
+    expectedCounter &+= UInt64(iters) * UInt64(n) * 8
     let batchNs = Double(DispatchTime.now().uptimeNanoseconds - t1) / Double(iters)
-    print(String(format: "Swift6->Rust   N=%3d | indiv=%8.0f ns (%6.1f ns/op) | batch=%8.0f ns (%6.1f ns/op) | speedup=%.2fx",
+    print(String(format: "Swift6->Rust    put N=%3d | indiv=%8.0f ns (%6.1f ns/op) | batch=%8.0f ns (%6.1f ns/op) | speedup=%.2fx",
         n, indivNs, indivNs / Double(n), batchNs, batchNs / Double(n), indivNs / batchNs))
+
+    // Reply-decoding benchmark (BatchKv.get -> BatchReplyTable.parse + read every token)
+    let getIters = n <= 16 ? 10000 : (n <= 64 ? 4000 : 1000)
+    let tg0 = DispatchTime.now().uptimeNanoseconds
+    for _ in 0..<getIters {
+        for _ in 0..<n {
+            if let v = try kv.get(key: "item") { replyBytes &+= UInt64(v.count) }
+        }
+    }
+    expectedCounter &+= UInt64(getIters) * UInt64(n)
+    let getIndivNs = Double(DispatchTime.now().uptimeNanoseconds - tg0) / Double(getIters)
+
+    var toks: [BatchReplyToken<[UInt8]?>] = []
+    toks.reserveCapacity(n)
+    let tg1 = DispatchTime.now().uptimeNanoseconds
+    for _ in 0..<getIters {
+        batch.resetBatch()
+        toks.removeAll(keepingCapacity: true)
+        for _ in 0..<n { toks.append(batch.get(key: "item")) }
+        let rep = try kv.submitBatch(batch)
+        for tok in toks {
+            if let v = try rep.read(tok) { replyBytes &+= UInt64(v.count) }
+        }
+    }
+    expectedCounter &+= UInt64(getIters) * UInt64(n)
+    let getBatchNs = Double(DispatchTime.now().uptimeNanoseconds - tg1) / Double(getIters)
+    print(String(format: "Swift6->Rust    get N=%3d | indiv=%8.0f ns (%6.1f ns/op) | batch=%8.0f ns (%6.1f ns/op) | speedup=%.2fx",
+        n, getIndivNs, getIndivNs / Double(n), getBatchNs, getBatchNs / Double(n), getIndivNs / getBatchNs))
+}
+let ping = try kv.nonBatchPing()
+guard ping == UInt32(truncatingIfNeeded: expectedCounter), replyBytes > 0 else {
+    fputs("Swift bench checksum mismatch: ping=\(ping) expected=\(UInt32(truncatingIfNeeded: expectedCounter)) replyBytes=\(replyBytes)\n", stderr)
+    exit(1)
 }
 "#,
         )
@@ -814,11 +852,15 @@ for n in [1, 16, 64, 256] {
             &kt_src,
             r#"
 package dev.nve.hybrid
+import dev.nve.host.BatchRuntime
+
 fun main(args: Array<String>) {
     System.load(args[0])
     val kv = BatchKvDirectClient.create()
     val payload = byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8)
     val batch = BatchKvBatch(8192)
+    var expectedCounter = 0L
+    var replyBytes = 0L
     for (n in intArrayOf(1, 16, 64, 256)) {
         val iters = if (n <= 16) 20000 else if (n <= 64) 8000 else 2000
         for (w in 0 until 2000) {
@@ -826,11 +868,13 @@ fun main(args: Array<String>) {
             for (i in 0 until n) batch.put("item", payload)
             kv.submitBatch(batch)
             kv.put("item", payload)
+            expectedCounter += (n.toLong() + 1L) * 8L
         }
         val t0 = System.nanoTime()
         for (it in 0 until iters) {
             for (i in 0 until n) kv.put("item", payload)
         }
+        expectedCounter += iters.toLong() * n.toLong() * 8L
         val indivNs = (System.nanoTime() - t0).toDouble() / iters.toDouble()
         val t1 = System.nanoTime()
         for (it in 0 until iters) {
@@ -838,9 +882,44 @@ fun main(args: Array<String>) {
             for (i in 0 until n) batch.put("item", payload)
             kv.submitBatch(batch)
         }
+        expectedCounter += iters.toLong() * n.toLong() * 8L
         val batchNs = (System.nanoTime() - t1).toDouble() / iters.toDouble()
-        println(String.format("KotlinJNI->Rust N=%3d | indiv=%8.0f ns (%6.1f ns/op) | batch=%8.0f ns (%6.1f ns/op) | speedup=%.2fx",
+        println(String.format("KotlinJNI->Rust put N=%3d | indiv=%8.0f ns (%6.1f ns/op) | batch=%8.0f ns (%6.1f ns/op) | speedup=%.2fx",
             n, indivNs, indivNs / n, batchNs, batchNs / n, indivNs / batchNs))
+
+        val getIters = if (n <= 16) 10000 else if (n <= 64) 4000 else 1000
+        val toks = ArrayList<BatchRuntime.BatchReplyToken<ByteArray?>>(n)
+        for (w in 0 until 500) {
+            batch.resetBatch()
+            toks.clear()
+            for (i in 0 until n) toks.add(batch.get("item"))
+            val rep = kv.submitBatch(batch)
+            for (tok in toks) { val v = rep.read(tok); if (v != null) replyBytes += v.size }
+            val sv = kv.get("item"); if (sv != null) replyBytes += sv.size
+            expectedCounter += n.toLong() + 1L
+        }
+        val tg0 = System.nanoTime()
+        for (it in 0 until getIters) {
+            for (i in 0 until n) { val v = kv.get("item"); if (v != null) replyBytes += v.size }
+        }
+        expectedCounter += getIters.toLong() * n.toLong()
+        val getIndivNs = (System.nanoTime() - tg0).toDouble() / getIters.toDouble()
+        val tg1 = System.nanoTime()
+        for (it in 0 until getIters) {
+            batch.resetBatch()
+            toks.clear()
+            for (i in 0 until n) toks.add(batch.get("item"))
+            val rep = kv.submitBatch(batch)
+            for (tok in toks) { val v = rep.read(tok); if (v != null) replyBytes += v.size }
+        }
+        expectedCounter += getIters.toLong() * n.toLong()
+        val getBatchNs = (System.nanoTime() - tg1).toDouble() / getIters.toDouble()
+        println(String.format("KotlinJNI->Rust get N=%3d | indiv=%8.0f ns (%6.1f ns/op) | batch=%8.0f ns (%6.1f ns/op) | speedup=%.2fx",
+            n, getIndivNs, getIndivNs / n, getBatchNs, getBatchNs / n, getIndivNs / getBatchNs))
+    }
+    val ping = kv.nonBatchPing()
+    if (ping != expectedCounter.toInt() || replyBytes <= 0L) {
+        throw AssertionError("Kotlin bench checksum mismatch: ping=$ping expected=${expectedCounter.toInt()} replyBytes=$replyBytes")
     }
     kv.close()
 }
@@ -890,6 +969,8 @@ const { instance } = await WebAssembly.instantiate(W.slice(), sinks.imports());
 const kv = new BatchKvDirectWasmClient(instance.exports as unknown as BatchKvDirectWasmExports, sinks);
 const payload = Uint8Array.of(1, 2, 3, 4, 5, 6, 7, 8);
 const batch = new BatchKvBatch(8192);
+let expectedCounter = 0n;
+let replyBytes = 0;
 for (const n of [1, 16, 64, 256]) {
   const iters = n <= 16 ? 10000 : n <= 64 ? 4000 : 1500;
   for (let w = 0; w < 500; w++) {
@@ -897,11 +978,13 @@ for (const n of [1, 16, 64, 256]) {
     for (let i = 0; i < n; i++) batch.put('item', payload);
     kv.submitBatch(batch);
     kv.put('item', payload);
+    expectedCounter += BigInt(n + 1) * 8n;
   }
   const t0 = performance.now();
   for (let it = 0; it < iters; it++) {
     for (let i = 0; i < n; i++) kv.put('item', payload);
   }
+  expectedCounter += BigInt(iters) * BigInt(n) * 8n;
   const indivNs = ((performance.now() - t0) * 1e6) / iters;
   const t1 = performance.now();
   for (let it = 0; it < iters; it++) {
@@ -909,10 +992,46 @@ for (const n of [1, 16, 64, 256]) {
     for (let i = 0; i < n; i++) batch.put('item', payload);
     kv.submitBatch(batch);
   }
+  expectedCounter += BigInt(iters) * BigInt(n) * 8n;
   const batchNs = ((performance.now() - t1) * 1e6) / iters;
   console.log(
-    `TS/WASM32->Rust N=${String(n).padStart(3)} | indiv=${indivNs.toFixed(0).padStart(8)} ns (${(indivNs / n).toFixed(1).padStart(6)} ns/op) | batch=${batchNs.toFixed(0).padStart(8)} ns (${(batchNs / n).toFixed(1).padStart(6)} ns/op) | speedup=${(indivNs / batchNs).toFixed(2)}x`
+    `TS/WASM32->Rust put N=${String(n).padStart(3)} | indiv=${indivNs.toFixed(0).padStart(8)} ns (${(indivNs / n).toFixed(1).padStart(6)} ns/op) | batch=${batchNs.toFixed(0).padStart(8)} ns (${(batchNs / n).toFixed(1).padStart(6)} ns/op) | speedup=${(indivNs / batchNs).toFixed(2)}x`
   );
+
+  const getIters = n <= 16 ? 5000 : n <= 64 ? 2000 : 800;
+  const toks: Array<_nve.BatchReplyToken<Uint8Array | null>> = [];
+  for (let w = 0; w < 200; w++) {
+    batch.resetBatch();
+    toks.length = 0;
+    for (let i = 0; i < n; i++) toks.push(batch.get('item'));
+    const rep = kv.submitBatch(batch);
+    for (let i = 0; i < toks.length; i++) { const v = rep.read(toks[i]!); if (v) replyBytes += v.byteLength; }
+    const sv = kv.get('item'); if (sv) replyBytes += sv.byteLength;
+    expectedCounter += BigInt(n + 1);
+  }
+  const tg0 = performance.now();
+  for (let it = 0; it < getIters; it++) {
+    for (let i = 0; i < n; i++) { const v = kv.get('item'); if (v) replyBytes += v.byteLength; }
+  }
+  expectedCounter += BigInt(getIters) * BigInt(n);
+  const getIndivNs = ((performance.now() - tg0) * 1e6) / getIters;
+  const tg1 = performance.now();
+  for (let it = 0; it < getIters; it++) {
+    batch.resetBatch();
+    toks.length = 0;
+    for (let i = 0; i < n; i++) toks.push(batch.get('item'));
+    const rep = kv.submitBatch(batch);
+    for (let i = 0; i < toks.length; i++) { const v = rep.read(toks[i]!); if (v) replyBytes += v.byteLength; }
+  }
+  expectedCounter += BigInt(getIters) * BigInt(n);
+  const getBatchNs = ((performance.now() - tg1) * 1e6) / getIters;
+  console.log(
+    `TS/WASM32->Rust get N=${String(n).padStart(3)} | indiv=${getIndivNs.toFixed(0).padStart(8)} ns (${(getIndivNs / n).toFixed(1).padStart(6)} ns/op) | batch=${getBatchNs.toFixed(0).padStart(8)} ns (${(getBatchNs / n).toFixed(1).padStart(6)} ns/op) | speedup=${(getIndivNs / getBatchNs).toFixed(2)}x`
+  );
+}
+const ping = kv.nonBatchPing();
+if (ping !== Number(expectedCounter & 0xffff_ffffn) || replyBytes <= 0) {
+  throw new Error(`TS bench checksum mismatch: ping=${ping} expected=${Number(expectedCounter & 0xffff_ffffn)} replyBytes=${replyBytes}`);
 }
 kv.dispose();
 "#,
@@ -937,6 +1056,7 @@ kv.dispose();
             r#"
 import 'dart:ffi' as ffi;
 import 'dart:typed_data';
+import 'package:nve_host/nve_host.dart';
 import 'package:nve_batch_dart_bench/batch_services_hybrid.generated.dart';
 
 void main(List<String> args) {
@@ -944,6 +1064,8 @@ void main(List<String> args) {
   final kv = BatchKvDirectClient.resolve(lib);
   final payload = Uint8List.fromList(<int>[1, 2, 3, 4, 5, 6, 7, 8]);
   final batch = BatchKvBatch(capacity: 8192);
+  var expectedCounter = 0;
+  var replyBytes = 0;
   for (final n in <int>[1, 16, 64, 256]) {
     final iters = n <= 16 ? 10000 : (n <= 64 ? 4000 : 1500);
     for (var w = 0; w < 500; w++) {
@@ -951,12 +1073,14 @@ void main(List<String> args) {
       for (var i = 0; i < n; i++) batch.put('item', payload);
       kv.submitBatch(batch);
       kv.put('item', payload);
+      expectedCounter += (n + 1) * 8;
     }
     final sw0 = Stopwatch()..start();
     for (var it = 0; it < iters; it++) {
       for (var i = 0; i < n; i++) kv.put('item', payload);
     }
     sw0.stop();
+    expectedCounter += iters * n * 8;
     final indivNs = (sw0.elapsedMicroseconds * 1000.0) / iters;
     final sw1 = Stopwatch()..start();
     for (var it = 0; it < iters; it++) {
@@ -965,9 +1089,46 @@ void main(List<String> args) {
       kv.submitBatch(batch);
     }
     sw1.stop();
+    expectedCounter += iters * n * 8;
     final batchNs = (sw1.elapsedMicroseconds * 1000.0) / iters;
     final sp = indivNs / batchNs;
-    print('DartFFI->Rust   N=${n.toString().padLeft(3)} | indiv=${indivNs.toStringAsFixed(0).padLeft(8)} ns (${(indivNs / n).toStringAsFixed(1).padLeft(6)} ns/op) | batch=${batchNs.toStringAsFixed(0).padLeft(8)} ns (${(batchNs / n).toStringAsFixed(1).padLeft(6)} ns/op) | speedup=${sp.toStringAsFixed(2)}x');
+    print('DartFFI->Rust   put N=${n.toString().padLeft(3)} | indiv=${indivNs.toStringAsFixed(0).padLeft(8)} ns (${(indivNs / n).toStringAsFixed(1).padLeft(6)} ns/op) | batch=${batchNs.toStringAsFixed(0).padLeft(8)} ns (${(batchNs / n).toStringAsFixed(1).padLeft(6)} ns/op) | speedup=${sp.toStringAsFixed(2)}x');
+
+    final getIters = n <= 16 ? 5000 : (n <= 64 ? 2000 : 800);
+    final toks = <BatchReplyToken<Uint8List?>>[];
+    for (var w = 0; w < 200; w++) {
+      batch.resetBatch();
+      toks.clear();
+      for (var i = 0; i < n; i++) toks.add(batch.getValue('item'));
+      final rep = kv.submitBatch(batch);
+      for (final tok in toks) { final v = rep.read(tok); if (v != null) replyBytes += v.length; }
+      final sv = kv.getValue('item'); if (sv != null) replyBytes += sv.length;
+      expectedCounter += n + 1;
+    }
+    final swg0 = Stopwatch()..start();
+    for (var it = 0; it < getIters; it++) {
+      for (var i = 0; i < n; i++) { final v = kv.getValue('item'); if (v != null) replyBytes += v.length; }
+    }
+    swg0.stop();
+    expectedCounter += getIters * n;
+    final getIndivNs = (swg0.elapsedMicroseconds * 1000.0) / getIters;
+    final swg1 = Stopwatch()..start();
+    for (var it = 0; it < getIters; it++) {
+      batch.resetBatch();
+      toks.clear();
+      for (var i = 0; i < n; i++) toks.add(batch.getValue('item'));
+      final rep = kv.submitBatch(batch);
+      for (final tok in toks) { final v = rep.read(tok); if (v != null) replyBytes += v.length; }
+    }
+    swg1.stop();
+    expectedCounter += getIters * n;
+    final getBatchNs = (swg1.elapsedMicroseconds * 1000.0) / getIters;
+    final getSp = getIndivNs / getBatchNs;
+    print('DartFFI->Rust   get N=${n.toString().padLeft(3)} | indiv=${getIndivNs.toStringAsFixed(0).padLeft(8)} ns (${(getIndivNs / n).toStringAsFixed(1).padLeft(6)} ns/op) | batch=${getBatchNs.toStringAsFixed(0).padLeft(8)} ns (${(getBatchNs / n).toStringAsFixed(1).padLeft(6)} ns/op) | speedup=${getSp.toStringAsFixed(2)}x');
+  }
+  final ping = kv.nonBatchPing();
+  if (ping != (expectedCounter & 0xFFFFFFFF) || replyBytes <= 0) {
+    throw StateError('Dart bench checksum mismatch: ping=$ping expected=${expectedCounter & 0xFFFFFFFF} replyBytes=$replyBytes');
   }
   kv.dispose();
 }

@@ -217,7 +217,8 @@ const menuHost: HybridDesktopMenuHost = {
     menuLog.push('begin');
     if (failNextMenuBegin) {
       failNextMenuBegin = false;
-      throw new _nve.DirectError(_nve.ModStatus.PermissionDenied, 'begin blocked');
+      // P2-1: even if beginBatch throws BatchError with opIndex != null, dispatcher strips to NO_OP_INDEX!
+      throw new _nve.BatchError(_nve.ModStatus.PermissionDenied, 4, 'begin blocked');
     }
   },
   endBatch(committed) {
@@ -288,11 +289,14 @@ const vaultHost: HybridNoteVaultHost = {
   endBatch(committed) {
     vaultLifecycle.push(committed ? 'commit' : 'rollback');
     if (committed && failVaultCommit) {
-      throw new _nve.DirectError(_nve.ModStatus.ErrMessage, 'commit-boom');
+      // P2-1: endBatch(true) throwing BatchError with opIndex != null must strip to NO_OP_INDEX!
+      throw new _nve.BatchError(_nve.ModStatus.ErrMessage, 2, 'commit-boom');
     }
   },
   putNote(key, body) {
     if (key === 'ERR') throw new _nve.DirectError(_nve.ModStatus.ErrMessage, `rejected:${body}`);
+    if (key === 'EMPTY_ERR') throw new _nve.DirectError(_nve.ModStatus.ErrMessage, '');
+    if (key === 'PLAIN_ERR') throw new Error('plain-ts-boom');
     if (key === 'COMMIT_FAIL') failVaultCommit = true;
     vaultMap.set(key, body);
   },
@@ -331,6 +335,24 @@ expectBatchErr(
   () => vaultClient.submitBatch(vb),
   (e) => e.code === _nve.ModStatus.ErrMessage && e.opIndex === 1 && e.message === 'rejected:nope',
   'vault mid-batch string err',
+);
+
+// P1-6a: Empty String error Err("") preserved across HostWireDispatcher <-> WireClient
+vb.resetBatch();
+vb.putNote('EMPTY_ERR', '');
+expectBatchErr(
+  () => vaultClient.submitBatch(vb),
+  (e) => e.code === _nve.ModStatus.ErrMessage && e.opIndex === 0 && e.message === '',
+  'vault empty string err preserved',
+);
+
+// P1-6b: Plain JS Error on uses_err_sink() module maps to ErrMessage + message
+vb.resetBatch();
+vb.putNote('PLAIN_ERR', '');
+expectBatchErr(
+  () => vaultClient.submitBatch(vb),
+  (e) => e.code === _nve.ModStatus.ErrMessage && e.opIndex === 0 && e.message === 'plain-ts-boom',
+  'vault plain JS error mapped to ErrMessage',
 );
 
 // endBatch(true) failure suppresses reply delivery!

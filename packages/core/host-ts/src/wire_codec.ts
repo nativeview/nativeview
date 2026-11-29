@@ -132,6 +132,21 @@ export class WireWriter {
     this.len += 8;
   }
 
+  /** Encodes a non-negative `usize` as LE `u64`, rejecting negative or non-safe-integer values. */
+  putUsize(v: number | bigint): void {
+    if (typeof v === 'number') {
+      if (!Number.isSafeInteger(v) || v < 0) {
+        throw new WireCodecError('lenOverflow', `invalid usize: ${v}`);
+      }
+      this.putU64(BigInt(v));
+      return;
+    }
+    if (v < 0n || v > 0xffff_ffff_ffff_ffffn) {
+      throw new WireCodecError('lenOverflow', `invalid usize: ${v}`);
+    }
+    this.putU64(v);
+  }
+
   putI64(v: bigint): void {
     this.ensure(8);
     this.view.setBigInt64(this.len, BigInt.asIntN(64, v), true);

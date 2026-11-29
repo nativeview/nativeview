@@ -97,10 +97,30 @@ test('Batch header validation, reply table, wrongBatch, and error framing', () =
     (e: unknown) => e instanceof BatchError && e.wrongBatch === true,
   );
 
+  // putUsize rejects negative, non-integer, and non-safe-integer inputs
+  const uw = new WireWriter();
+  uw.putUsize(0);
+  uw.putUsize(42);
+  uw.putUsize(9007199254740991);
+  const ur = new WireReader(uw.toBytes());
+  assert.equal(ur.readU64(), 0n);
+  assert.equal(ur.readU64(), 42n);
+  assert.equal(ur.readU64(), 9007199254740991n);
+  ur.requireEnd();
+  for (const bad of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => uw.putUsize(bad), WireCodecError);
+  }
+  assert.throws(() => uw.putUsize(-1n), WireCodecError);
+
   const errFrame = encodeWireBatchError(4, ModStatus.ErrMessage, 'fail-4');
   assert.throws(
     () => decodeWireBatchReply(errFrame, true),
     (e: unknown) => e instanceof BatchError && e.code === ModStatus.ErrMessage && e.opIndex === 4 && e.message === 'fail-4',
+  );
+  const emptyErrFrame = encodeWireBatchError(2, ModStatus.ErrMessage, '');
+  assert.throws(
+    () => decodeWireBatchReply(emptyErrFrame, true),
+    (e: unknown) => e instanceof BatchError && e.code === ModStatus.ErrMessage && e.opIndex === 2 && e.message === '',
   );
   assert.equal(isBatchProtocolStatus(ModStatus.Codec), true);
   assert.equal(isBatchProtocolStatus(ModStatus.NotFound), false);

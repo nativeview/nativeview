@@ -161,6 +161,44 @@ pub unsafe extern "C" fn nve_test_run_dart_desktop_menu(
     {
         return -9;
     }
+    // P1-1a: Patch D.1 aliasing — out_failed_op points directly at bytes 0..4 of cmds_ptr!
+    let mut aliased_words = vec![0u32; valid_bytes.len().div_ceil(4)];
+    let aliased_bytes = unsafe {
+        core::slice::from_raw_parts_mut(aliased_words.as_mut_ptr().cast::<u8>(), valid_bytes.len())
+    };
+    aliased_bytes.copy_from_slice(&valid_bytes);
+    if unsafe {
+        sb(
+            raw.host_ctx,
+            surface,
+            aliased_words.as_ptr().cast::<u8>(),
+            valid_bytes.len(),
+            aliased_words.as_mut_ptr(),
+        )
+    } != NveModStatus::Ok.as_i32()
+        || aliased_words[0] != NVE_DIRECT_BATCH_NO_OP_INDEX
+    {
+        return -10;
+    }
+    // P1-1b: null host_ctx rejected with NullHandle.
+    fop = 77;
+    if unsafe { sb(core::ptr::null_mut(), surface, core::ptr::null(), 0, &mut fop) }
+        != NveModStatus::NullHandle.as_i32()
+        || fop != NVE_DIRECT_BATCH_NO_OP_INDEX
+    {
+        return -11;
+    }
+    // P1-1c: cmds_len > 0xFFFF_FFFF rejected with Codec (not InvalidArg).
+    #[cfg(target_pointer_width = "64")]
+    {
+        fop = 77;
+        if unsafe { sb(raw.host_ctx, surface, valid_bytes.as_ptr(), 0x1_0000_0001usize, &mut fop) }
+            != NveModStatus::Codec.as_i32()
+            || fop != NVE_DIRECT_BATCH_NO_OP_INDEX
+        {
+            return -12;
+        }
+    }
     0
 }
 
@@ -244,6 +282,46 @@ pub unsafe extern "C" fn nve_test_run_dart_note_vault(
     if rc >= 0 || ok_called || fop != NVE_DIRECT_BATCH_NO_OP_INDEX {
         return -27;
     }
+
+    // P1-6a: empty String error Err("") preserved across Dart host -> Rust.
+    b.reset_batch();
+    b.put_note("EMPTY_ERR", "");
+    match client.submit_batch(&b) {
+        Err(BatchError::Op { index: 0, error }) if error.is_empty() => {}
+        _ => return -28,
+    }
+
+    // P1-6b: plain Dart exception on uses_err_sink() module maps to ErrMessage + message.
+    b.reset_batch();
+    b.put_note("PLAIN_ERR", "");
+    match client.submit_batch(&b) {
+        Err(BatchError::Op { index: 0, error }) if error.contains("plain-dart-boom") => {}
+        _ => return -29,
+    }
+
+    // P2-1: endBatch(true) throwing BatchException with non-null opIndex must strip opIndex -> NO_OP_INDEX.
+    b.reset_batch();
+    b.put_note("COMMIT_WITH_OP", "x");
+    let _ = b.get_note("COMMIT_WITH_OP");
+    let bytes2 = b.batch_bytes().unwrap();
+    fop = 77;
+    ok_called = false;
+    let rc2 = unsafe {
+        sb(
+            raw.host_ctx,
+            surface,
+            bytes2.as_ptr(),
+            bytes2.len(),
+            &mut fop,
+            Some(on_ok_trap),
+            (&mut ok_called as *mut bool).cast(),
+            None,
+            core::ptr::null_mut(),
+        )
+    };
+    if rc2 >= 0 || ok_called || fop != NVE_DIRECT_BATCH_NO_OP_INDEX {
+        return -30;
+    }
     0
 }
 "#;
@@ -294,17 +372,22 @@ final class _DartMenuHost extends HybridDesktopMenuHost {
 final class _DartVaultHost extends HybridNoteVaultHost {
   final Map<String, String> _notes = <String, String>{};
   bool _failCommit = false;
+  bool _failCommitWithOp = false;
   final List<String> lifecycle = <String>[];
 
   @override
   void beginBatch() {
     _failCommit = false;
+    _failCommitWithOp = false;
     lifecycle.add('begin');
   }
 
   @override
   void endBatch(bool committed) {
     lifecycle.add(committed ? 'commit' : 'rollback');
+    if (committed && _failCommitWithOp) {
+      throw BatchException(ModStatus.errMessage.code, 3, 'commit-with-op');
+    }
     if (committed && _failCommit) {
       throw DirectException(ModStatus.errMessage.code, 'commit failed');
     }
@@ -313,7 +396,10 @@ final class _DartVaultHost extends HybridNoteVaultHost {
   @override
   void putNote(String key, String body) {
     if (key == 'ERR') throw DirectException(ModStatus.errMessage.code, 'rejected:$body');
+    if (key == 'EMPTY_ERR') throw DirectException(ModStatus.errMessage.code, '');
+    if (key == 'PLAIN_ERR') throw StateError('plain-dart-boom');
     if (key == 'COMMIT_FAIL') _failCommit = true;
+    if (key == 'COMMIT_WITH_OP') _failCommitWithOp = true;
     _notes[key] = body;
   }
 

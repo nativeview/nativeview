@@ -223,7 +223,7 @@ pub(super) fn emit_swift_direct_client_submit_batch(
         writeln!(out, "                guard Utf8.isValid(_errSink.bytes) else {{ throw .protocolError(opIndex: nil, status: ModStatus.codec.rawValue, detail: \"invalid UTF-8 in batch error\") }}");
         writeln!(out, "                _detail = String(decoding: _errSink.bytes, as: UTF8.self)");
         writeln!(out, "            }}");
-        writeln!(out, "            if let _idx = _oi, let _msg = _detail {{ throw .opFailed(opIndex: _idx, status: _st, detail: _msg) }}");
+        writeln!(out, "            if let _idx = _oi, let _msg = _detail, !isBatchProtocolStatus(_st) {{ throw .opFailed(opIndex: _idx, status: _st, detail: _msg) }}");
         writeln!(out, "            throw .protocolError(opIndex: _oi, status: _st, detail: _detail)");
     } else {
         writeln!(out, "            if let _idx = _oi, !isBatchProtocolStatus(_st) {{ throw .opFailed(opIndex: _idx, status: _st) }}");
@@ -273,11 +273,11 @@ pub(super) fn emit_swift_host_batch_extension(
         writeln!(out, "        if _opCount == 0 {{ return }}");
     }
     writeln!(out, "        var _r = _r0");
-    // Step 2: beginBatch — failure does NOT call endBatch.
+    // Step 2: beginBatch — failure does NOT call endBatch; strip any opIndex per Patch D.2.
     writeln!(out, "        do {{");
     writeln!(out, "            try beginBatch(surface: surface)");
     writeln!(out, "        }} catch let _be as BatchError {{");
-    writeln!(out, "            throw _be");
+    writeln!(out, "            throw _be.withoutOpIndex()");
     writeln!(out, "        }} catch let _de as DirectError {{");
     emit_swift_map_direct_err(out, "            ", "_de", "nil", batch.uses_err_sink());
     writeln!(out, "        }} catch let _e {{");
@@ -360,11 +360,11 @@ pub(super) fn emit_swift_host_batch_extension(
         writeln!(out, "            throw BatchError.protocolError(opIndex: nil, status: ModStatus.codec.rawValue)");
         writeln!(out, "        }}");
     }
-    // Step 4: commit BEFORE returning reply bytes (thunk calls on_ok strictly after commit).
+    // Step 4: commit BEFORE returning reply bytes (thunk calls on_ok strictly after commit); strip opIndex.
     writeln!(out, "        do {{");
     writeln!(out, "            try endBatch(surface: surface, committed: true)");
     writeln!(out, "        }} catch let _be as BatchError {{");
-    writeln!(out, "            throw _be");
+    writeln!(out, "            throw _be.withoutOpIndex()");
     writeln!(out, "        }} catch let _de as DirectError {{");
     emit_swift_map_direct_err(out, "            ", "_de", "nil", batch.uses_err_sink());
     writeln!(out, "        }} catch let _e {{");
@@ -538,11 +538,17 @@ pub(super) fn emit_swift_wire_batch_case(out: &mut CodeWriter, batch: &DirectBat
     writeln!(out, "                _ew.putU32(_failedOp)");
     writeln!(out, "                _ew.putI32(_st)");
     if batch.uses_err_sink() {
-        writeln!(out, "                if _errSink.called, Utf8.isValid(_errSink.bytes) {{ _ = try? _ew.putStr(String(decoding: _errSink.bytes, as: UTF8.self)) }}");
+        writeln!(out, "                if _errSink.called {{");
+        writeln!(out, "                    guard Utf8.isValid(_errSink.bytes) else {{ return ModStatus.codec.rawValue }}");
+        writeln!(out, "                    do {{ try _ew.putStr(String(decoding: _errSink.bytes, as: UTF8.self)) }} catch {{ return ModStatus.codec.rawValue }}");
+        writeln!(out, "                }}");
     }
     writeln!(out, "                _ew.bytes.withUnsafeBufferPointer {{ _b in _onDone(doneCtx, requestId, ModStatus.ok.rawValue, _b.baseAddress, _b.count) }}");
     writeln!(out, "                return ModStatus.ok.rawValue");
     writeln!(out, "            }}");
+    if batch.uses_err_sink() {
+        writeln!(out, "            if _errSink.called {{ return ModStatus.codec.rawValue }}");
+    }
     writeln!(out, "            if _st != ModStatus.ok.rawValue {{ return ModStatus.codec.rawValue }}");
     if batch.has_replies {
         writeln!(out, "            if !_okSink.called {{ return ModStatus.codec.rawValue }}");

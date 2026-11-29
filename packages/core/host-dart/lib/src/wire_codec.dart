@@ -130,6 +130,14 @@ final class WireWriter {
     putU32(hi);
   }
 
+  /// Encodes a non-negative `usize` as LE `u64`, rejecting negative values.
+  void putUsize(int v) {
+    if (v < 0) {
+      throw WireCodecException('negative usize: $v', WireCodecErrorKind.lenOverflow);
+    }
+    putU64(v);
+  }
+
   void putI64(int v) {
     final bits = BigInt.from(v).toUnsigned(64);
     putU32((bits & BigInt.from(0xFFFFFFFF)).toInt());

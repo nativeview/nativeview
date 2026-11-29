@@ -252,25 +252,29 @@ pub(super) fn emit_ts_direct_wasm_submit_batch(
     args.push("_basePtr".to_owned());
 
     if batch.has_replies {
-        writeln!(out, "      let _okCalled = false; let _okViolated = false; let _okBytes = new Uint8Array(0);");
-        writeln!(out, "      const _okCbId = this.sinks.registerSyncSink((ptr, len) => {{ if (_okCalled) {{ _okViolated = true; return; }} _okCalled = true; try {{ _okBytes = _nve.checkedWasmSlice(this.wasm.memory, ptr, len); }} catch {{ _okViolated = true; }} }});");
+        writeln!(out, "      let _okCalled = false; let _okViolated = false; let _okBytes = new Uint8Array(0); let _okCbId = 0;");
         args.push("_okCbId".to_owned());
     }
     if batch.uses_err_sink() {
-        writeln!(out, "      let _errCalled = false; let _errViolated = false; let _errBytes = new Uint8Array(0);");
-        writeln!(out, "      const _errCbId = this.sinks.registerSyncSink((ptr, len) => {{ if (_errCalled) {{ _errViolated = true; return; }} _errCalled = true; try {{ _errBytes = _nve.checkedWasmSlice(this.wasm.memory, ptr, len); }} catch {{ _errViolated = true; }} }});");
+        writeln!(out, "      let _errCalled = false; let _errViolated = false; let _errBytes = new Uint8Array(0); let _errCbId = 0;");
         args.push("_errCbId".to_owned());
     }
     if batch.has_replies || batch.uses_err_sink() {
         writeln!(out, "      let _st: number;");
         writeln!(out, "      try {{");
+        if batch.has_replies {
+            writeln!(out, "        _okCbId = this.sinks.registerSyncSink((ptr, len) => {{ if (_okCalled) {{ _okViolated = true; return; }} _okCalled = true; try {{ _okBytes = _nve.checkedWasmSlice(this.wasm.memory, ptr, len); }} catch {{ _okViolated = true; }} }});");
+        }
+        if batch.uses_err_sink() {
+            writeln!(out, "        _errCbId = this.sinks.registerSyncSink((ptr, len) => {{ if (_errCalled) {{ _errViolated = true; return; }} _errCalled = true; try {{ _errBytes = _nve.checkedWasmSlice(this.wasm.memory, ptr, len); }} catch {{ _errViolated = true; }} }});");
+        }
         writeln!(out, "        _st = this.wasm.{c_fn}({}) | 0;", args.join(", "));
         writeln!(out, "      }} finally {{");
         if batch.has_replies {
-            writeln!(out, "        this.sinks.removeSyncSink(_okCbId);");
+            writeln!(out, "        if (_okCbId !== 0) this.sinks.removeSyncSink(_okCbId);");
         }
         if batch.uses_err_sink() {
-            writeln!(out, "        this.sinks.removeSyncSink(_errCbId);");
+            writeln!(out, "        if (_errCbId !== 0) this.sinks.removeSyncSink(_errCbId);");
         }
         writeln!(out, "      }}");
     } else {
@@ -300,7 +304,7 @@ pub(super) fn emit_ts_direct_wasm_submit_batch(
     writeln!(out, "        }}");
     if batch.uses_err_sink() {
         writeln!(out, "        let _detail = `direct batch failed (${{_st}})`;");
-        writeln!(out, "        if (_errCalled && _errBytes.byteLength > 0) {{");
+        writeln!(out, "        if (_errCalled) {{");
         writeln!(out, "          try {{ _detail = _nve.decodeUtf8Strict(_errBytes); }} catch {{ throw new _nve.BatchError(_nve.ModStatus.Codec, null, 'invalid UTF-8 in batch error'); }}");
         writeln!(out, "        }}");
         writeln!(out, "        throw new _nve.BatchError(_st, _opIdx, _detail);");
@@ -351,15 +355,20 @@ pub(super) fn emit_ts_host_wire_batch_case(
     let hash_const = mod_schema_hash_const(&m.name);
     let has_str_err = batch.uses_err_sink();
 
-    let emit_map_err = |out: &mut CodeWriter, ind: &str, default_op: &str, call_end_false: bool| {
+    let emit_map_err = |out: &mut CodeWriter, ind: &str, default_op: &str, call_end_false: bool, force_no_op: bool| {
         if call_end_false {
             writeln!(out, "{ind}if (impl.endBatch) {{ try {{ impl.endBatch(false); }} catch {{ /* swallow */ }} }}");
         }
         writeln!(out, "{ind}if (_err instanceof _nve.BatchError) {{");
         writeln!(out, "{ind}  const _st = _err.code < 0 ? _err.code : _nve.ModStatus.Codec;");
-        writeln!(out, "{ind}  const _op = _err.opIndex !== null ? _err.opIndex : {default_op};");
+        let op_expr = if force_no_op {
+            "_nve.NVE_DIRECT_BATCH_NO_OP_INDEX".to_owned()
+        } else {
+            format!("_err.opIndex !== null ? _err.opIndex : {default_op}")
+        };
+        writeln!(out, "{ind}  const _op = {op_expr};");
         if has_str_err {
-            writeln!(out, "{ind}  return _nve.encodeWireBatchError(_op, _st, _err.message || undefined);");
+            writeln!(out, "{ind}  return _nve.encodeWireBatchError(_op, _st, _err.message);");
         } else {
             writeln!(out, "{ind}  return _nve.encodeWireBatchError(_op, _st);");
         }
@@ -367,7 +376,7 @@ pub(super) fn emit_ts_host_wire_batch_case(
         writeln!(out, "{ind}if (_err instanceof _nve.DirectError) {{");
         writeln!(out, "{ind}  const _st = _err.code < 0 ? _err.code : _nve.ModStatus.Codec;");
         if has_str_err {
-            writeln!(out, "{ind}  return _nve.encodeWireBatchError({default_op}, _st, _err.message || undefined);");
+            writeln!(out, "{ind}  return _nve.encodeWireBatchError({default_op}, _st, _err.message);");
         } else {
             writeln!(out, "{ind}  return _nve.encodeWireBatchError({default_op}, _st);");
         }
@@ -375,7 +384,11 @@ pub(super) fn emit_ts_host_wire_batch_case(
         writeln!(out, "{ind}if (_err instanceof _nve.WireCodecError) {{");
         writeln!(out, "{ind}  return _nve.encodeWireBatchError({default_op}, _nve.ModStatus.Codec);");
         writeln!(out, "{ind}}}");
-        writeln!(out, "{ind}return _nve.encodeWireBatchError({default_op}, _nve.ModStatus.InternalError);");
+        if has_str_err {
+            writeln!(out, "{ind}return _nve.encodeWireBatchError({default_op}, _nve.ModStatus.ErrMessage, _err instanceof Error ? _err.message : String(_err));");
+        } else {
+            writeln!(out, "{ind}return _nve.encodeWireBatchError({default_op}, _nve.ModStatus.InternalError);");
+        }
     };
 
     writeln!(out, "      case _nve.NVE_DIRECT_METHOD_SUBMIT_BATCH: {{");
@@ -384,7 +397,7 @@ pub(super) fn emit_ts_host_wire_batch_case(
     writeln!(out, "        try {{");
     writeln!(out, "          _nveHdr = _nve.readBatchHeader(request, {hash_const});");
     writeln!(out, "        }} catch (_err) {{");
-    emit_map_err(out, "          ", "_nve.NVE_DIRECT_BATCH_NO_OP_INDEX", false);
+    emit_map_err(out, "          ", "_nve.NVE_DIRECT_BATCH_NO_OP_INDEX", false, true);
     writeln!(out, "        }}");
     writeln!(out, "        if (_nveHdr.opCount === 0) return new Uint8Array([0]);");
     writeln!(out, "        if (impl.executeBatch) {{");
@@ -403,15 +416,15 @@ pub(super) fn emit_ts_host_wire_batch_case(
         writeln!(out, "            return new Uint8Array([0]);");
     }
     writeln!(out, "          }} catch (_err) {{");
-    emit_map_err(out, "            ", "_nve.NVE_DIRECT_BATCH_NO_OP_INDEX", false);
+    emit_map_err(out, "            ", "_nve.NVE_DIRECT_BATCH_NO_OP_INDEX", false, false);
     writeln!(out, "          }}");
     writeln!(out, "        }}");
-    // Step 2: beginBatch (no endBatch if beginBatch fails).
+    // Step 2: beginBatch (no endBatch if beginBatch fails; strip any opIndex per Patch D.2).
     writeln!(out, "        if (impl.beginBatch) {{");
     writeln!(out, "          try {{");
     writeln!(out, "            impl.beginBatch();");
     writeln!(out, "          }} catch (_err) {{");
-    emit_map_err(out, "            ", "_nve.NVE_DIRECT_BATCH_NO_OP_INDEX", false);
+    emit_map_err(out, "            ", "_nve.NVE_DIRECT_BATCH_NO_OP_INDEX", false, true);
     writeln!(out, "          }}");
     writeln!(out, "        }}");
     // Step 3: decode + execute loop; rollback via endBatch(false) on any failure.
@@ -455,7 +468,7 @@ pub(super) fn emit_ts_host_wire_batch_case(
             writeln!(out, "                impl.{mname}({});", locals.join(", "));
         }
         writeln!(out, "              }} catch (_err) {{");
-        emit_map_err(out, "                ", "_nveIdx", true);
+        emit_map_err(out, "                ", "_nveIdx", true, false);
         writeln!(out, "              }}");
         if bm.has_reply {
             writeln!(out, "              try {{");
@@ -486,12 +499,12 @@ pub(super) fn emit_ts_host_wire_batch_case(
         writeln!(out, "          return _nve.encodeWireBatchError(_nve.NVE_DIRECT_BATCH_NO_OP_INDEX, _nve.ModStatus.Codec);");
         writeln!(out, "        }}");
     }
-    // Step 4: endBatch(true) BEFORE delivering reply frame.
+    // Step 4: endBatch(true) BEFORE delivering reply frame; strip opIndex per Patch D.2.
     writeln!(out, "        if (impl.endBatch) {{");
     writeln!(out, "          try {{");
     writeln!(out, "            impl.endBatch(true);");
     writeln!(out, "          }} catch (_err) {{");
-    emit_map_err(out, "            ", "_nve.NVE_DIRECT_BATCH_NO_OP_INDEX", false);
+    emit_map_err(out, "            ", "_nve.NVE_DIRECT_BATCH_NO_OP_INDEX", false, true);
     writeln!(out, "          }}");
     writeln!(out, "        }}");
     if batch.has_replies {

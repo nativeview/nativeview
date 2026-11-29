@@ -265,17 +265,23 @@ pub(super) fn emit_dart_client_submit_batch_method(
 
     let has_sinks = batch.has_replies || batch.uses_err_sink();
     if batch.has_replies {
-        writeln!(out, "      final _okSink = DirectBytesSink();");
+        writeln!(out, "      DirectBytesSink? _okSinkRef;");
         args.push("_okSink.nativeFunction".to_owned());
         args.push("_okSink.context".to_owned());
     }
     if batch.uses_err_sink() {
-        writeln!(out, "      final _errSink = DirectBytesSink();");
+        writeln!(out, "      DirectBytesSink? _errSinkRef;");
         args.push("_errSink.nativeFunction".to_owned());
         args.push("_errSink.context".to_owned());
     }
     let inner = if has_sinks {
         writeln!(out, "      try {{");
+        if batch.has_replies {
+            writeln!(out, "        final _okSink = _okSinkRef = DirectBytesSink();");
+        }
+        if batch.uses_err_sink() {
+            writeln!(out, "        final _errSink = _errSinkRef = DirectBytesSink();");
+        }
         "        "
     } else {
         "      "
@@ -298,7 +304,7 @@ pub(super) fn emit_dart_client_submit_batch_method(
     writeln!(out, "{inner}  }}");
     if batch.uses_err_sink() {
         writeln!(out, "{inner}  var _msg = 'direct batch failed ($_st)';");
-        writeln!(out, "{inner}  if (_errSink.called && _errSink.bytes.isNotEmpty) {{");
+        writeln!(out, "{inner}  if (_errSink.called) {{");
         writeln!(out, "{inner}    try {{ _msg = _errSink.takeString(); }} on Object {{ throw BatchException(ModStatus.codec.code, null, 'invalid UTF-8 in batch error'); }}");
         writeln!(out, "{inner}  }}");
         writeln!(out, "{inner}  throw BatchException(_st, _opIdx, _msg);");
@@ -320,10 +326,10 @@ pub(super) fn emit_dart_client_submit_batch_method(
     if has_sinks {
         writeln!(out, "      }} finally {{");
         if batch.has_replies {
-            writeln!(out, "        _okSink.close();");
+            writeln!(out, "        _okSinkRef?.close();");
         }
         if batch.uses_err_sink() {
-            writeln!(out, "        _errSink.close();");
+            writeln!(out, "        _errSinkRef?.close();");
         }
         writeln!(out, "      }}");
     }
@@ -393,8 +399,17 @@ pub(super) fn emit_dart_host_batch_methods(
     } else {
         writeln!(out, "    if (_hdr.opCount == 0) return;");
     }
-    // Step 2: beginBatch (failure does NOT invoke endBatch).
-    writeln!(out, "    beginBatch();");
+    // Step 2: beginBatch (failure does NOT invoke endBatch; strip any opIndex per Patch D.2).
+    let plain_status = if batch.uses_err_sink() { "ModStatus.errMessage.code" } else { "ModStatus.internalError.code" };
+    writeln!(out, "    try {{");
+    writeln!(out, "      beginBatch();");
+    writeln!(out, "    }} on BatchException catch (e) {{");
+    writeln!(out, "      throw BatchException(e.statusCode < 0 ? e.statusCode : ModStatus.codec.code, null, e.message);");
+    writeln!(out, "    }} on DirectException catch (e) {{");
+    writeln!(out, "      throw BatchException(e.statusCode < 0 ? e.statusCode : ModStatus.codec.code, null, e.message);");
+    writeln!(out, "    }} on Object catch (e) {{");
+    writeln!(out, "      throw BatchException({plain_status}, null, '$e');");
+    writeln!(out, "    }}");
     // Step 3: decode + execute loop; rollback on any failure.
     writeln!(out, "    final _r = _hdr.reader;");
     if batch.has_replies {
@@ -446,7 +461,7 @@ pub(super) fn emit_dart_host_batch_methods(
         writeln!(out, "            }} on ArgumentError catch (e) {{");
         writeln!(out, "              throw BatchException(ModStatus.invalidArg.code, _i, '$e');");
         writeln!(out, "            }} on Object catch (e) {{");
-        writeln!(out, "              throw BatchException(ModStatus.internalError.code, _i, '$e');");
+        writeln!(out, "              throw BatchException({plain_status}, _i, '$e');");
         writeln!(out, "            }}");
         if bm.has_reply {
             writeln!(out, "            try {{");
@@ -470,9 +485,17 @@ pub(super) fn emit_dart_host_batch_methods(
     if batch.has_replies {
         writeln!(out, "      final _out = _rw.finish();");
     }
-    // Step 4: endBatch(true) BEFORE returning replies; failure skips endBatch(false).
+    // Step 4: endBatch(true) BEFORE returning replies; failure skips endBatch(false) and strips opIndex.
     writeln!(out, "      _committed = true;");
-    writeln!(out, "      endBatch(true);");
+    writeln!(out, "      try {{");
+    writeln!(out, "        endBatch(true);");
+    writeln!(out, "      }} on BatchException catch (e) {{");
+    writeln!(out, "        throw BatchException(e.statusCode < 0 ? e.statusCode : ModStatus.codec.code, null, e.message);");
+    writeln!(out, "      }} on DirectException catch (e) {{");
+    writeln!(out, "        throw BatchException(e.statusCode < 0 ? e.statusCode : ModStatus.codec.code, null, e.message);");
+    writeln!(out, "      }} on Object catch (e) {{");
+    writeln!(out, "        throw BatchException({plain_status}, null, '$e');");
+    writeln!(out, "      }}");
     if batch.has_replies {
         writeln!(out, "      return _out;");
     }
@@ -508,16 +531,21 @@ pub(super) fn emit_dart_host_submit_batch_thunk(
 
     writeln!(out, "  int _thunkSubmitBatch({}) {{", params.join(", "));
     writeln!(out, "    if (_outFailedOp != ffi.nullptr && (_outFailedOp.address & 3) != 0) return ModStatus.invalidArg.code;");
-    writeln!(out, "    void _setFailed(int idx) {{");
-    writeln!(out, "      if (_outFailedOp != ffi.nullptr) _outFailedOp.value = idx;");
-    writeln!(out, "    }}");
-    writeln!(out, "    _setFailed(nveDirectBatchNoOpIndex);");
-    writeln!(out, "    if (_closed) return ModStatus.nullHandle.code;");
-    if batch.has_replies {
-        writeln!(out, "    if (_onOk == ffi.nullptr) return ModStatus.invalidArg.code;");
+    writeln!(out, "    void _setFailed(int idx) {{ if (_outFailedOp != ffi.nullptr) _outFailedOp.value = idx; }}");
+    if batch.uses_err_sink() {
+        writeln!(out, "    void _emitErr(String m) {{");
+        writeln!(out, "      if (_onErr == ffi.nullptr) return;");
+        writeln!(out, "      if (m.isEmpty) {{ _onErr.asFunction<NveBytesSinkDart>()(_errCtx, ffi.nullptr, 0); return; }}");
+        writeln!(out, "      try {{ HybridArena.using<void>((_a) {{ final _s = _a.strSlice(m); _onErr.asFunction<NveBytesSinkDart>()(_errCtx, _s.ptr, _s.len); }}); }} on Object catch (_) {{}}");
+        writeln!(out, "    }}");
     }
-    writeln!(out, "    if (_cmdsLen < 0 || _cmdsLen > 0xFFFFFFFF || (_cmdsLen > 0 && _cmdsPtr == ffi.nullptr)) return ModStatus.invalidArg.code;");
-    writeln!(out, "    if (_cmdsLen > nveDirectBatchMaxBytes) return ModStatus.codec.code;");
+    // Patch D.1: never write _outFailedOp before reading _cmdsPtr (may alias input buffer).
+    writeln!(out, "    if (_closed || _ctx == ffi.nullptr) {{ _setFailed(nveDirectBatchNoOpIndex); return ModStatus.nullHandle.code; }}");
+    if batch.has_replies {
+        writeln!(out, "    if (_onOk == ffi.nullptr) {{ _setFailed(nveDirectBatchNoOpIndex); return ModStatus.invalidArg.code; }}");
+    }
+    writeln!(out, "    if (_cmdsLen != 0 && _cmdsPtr == ffi.nullptr) {{ _setFailed(nveDirectBatchNoOpIndex); return ModStatus.invalidArg.code; }}");
+    writeln!(out, "    if (_cmdsLen < 0 || _cmdsLen > nveDirectBatchMaxBytes) {{ _setFailed(nveDirectBatchNoOpIndex); return ModStatus.codec.code; }}");
     writeln!(out, "    try {{");
     // Zero-copy view into native command buffer for the synchronous duration of this thunk.
     writeln!(out, "      final _cmds = _cmdsLen == 0 ? Uint8List(0) : _cmdsPtr.asTypedList(_cmdsLen);");
@@ -526,11 +554,12 @@ pub(super) fn emit_dart_host_submit_batch_thunk(
     if batch.has_replies {
         writeln!(out, "        _onOk.asFunction<NveBytesSinkDart>()(_okCtx, ffi.nullptr, 0);");
     }
+    writeln!(out, "        _setFailed(nveDirectBatchNoOpIndex);");
     writeln!(out, "        return ModStatus.ok.code;");
     writeln!(out, "      }}");
     if batch.has_replies {
         writeln!(out, "      final _replies = _impl.executeBatch(_cmds);");
-        writeln!(out, "      if (_replies.length > nveDirectBatchMaxBytes) return ModStatus.codec.code;");
+        writeln!(out, "      if (_replies.length > nveDirectBatchMaxBytes) {{ _setFailed(nveDirectBatchNoOpIndex); return ModStatus.codec.code; }}");
         writeln!(out, "      if (_replies.isEmpty) {{");
         writeln!(out, "        _onOk.asFunction<NveBytesSinkDart>()(_okCtx, ffi.nullptr, 0);");
         writeln!(out, "      }} else {{");
@@ -544,21 +573,18 @@ pub(super) fn emit_dart_host_submit_batch_thunk(
     } else {
         writeln!(out, "      _impl.executeBatch(_cmds);");
     }
+    writeln!(out, "      _setFailed(nveDirectBatchNoOpIndex);");
     writeln!(out, "      return ModStatus.ok.code;");
     writeln!(out, "    }} on BatchException catch (e) {{");
     writeln!(out, "      _setFailed(e.opIndex ?? nveDirectBatchNoOpIndex);");
     if batch.uses_err_sink() {
-        writeln!(out, "      if (_onErr != ffi.nullptr && e.message.isNotEmpty) {{");
-        writeln!(out, "        try {{ HybridArena.using<void>((_a) {{ final _s = _a.strSlice(e.message); _onErr.asFunction<NveBytesSinkDart>()(_errCtx, _s.ptr, _s.len); }}); }} on Object catch (_) {{}}");
-        writeln!(out, "      }}");
+        writeln!(out, "      _emitErr(e.message);");
     }
     writeln!(out, "      return e.statusCode < 0 ? e.statusCode : ModStatus.codec.code;");
     writeln!(out, "    }} on DirectException catch (e) {{");
     writeln!(out, "      _setFailed(nveDirectBatchNoOpIndex);");
     if batch.uses_err_sink() {
-        writeln!(out, "      if (_onErr != ffi.nullptr && e.message.isNotEmpty) {{");
-        writeln!(out, "        try {{ HybridArena.using<void>((_a) {{ final _s = _a.strSlice(e.message); _onErr.asFunction<NveBytesSinkDart>()(_errCtx, _s.ptr, _s.len); }}); }} on Object catch (_) {{}}");
-        writeln!(out, "      }}");
+        writeln!(out, "      _emitErr(e.message);");
     }
     writeln!(out, "      return e.statusCode < 0 ? e.statusCode : ModStatus.codec.code;");
     writeln!(out, "    }} on WireCodecException catch (_) {{");
@@ -567,9 +593,17 @@ pub(super) fn emit_dart_host_submit_batch_thunk(
     writeln!(out, "    }} on ArgumentError catch (_) {{");
     writeln!(out, "      _setFailed(nveDirectBatchNoOpIndex);");
     writeln!(out, "      return ModStatus.invalidArg.code;");
-    writeln!(out, "    }} on Object catch (_) {{");
-    writeln!(out, "      _setFailed(nveDirectBatchNoOpIndex);");
-    writeln!(out, "      return ModStatus.internalError.code;");
-    writeln!(out, "    }}");
+    if batch.uses_err_sink() {
+        writeln!(out, "    }} on Object catch (e) {{");
+        writeln!(out, "      _setFailed(nveDirectBatchNoOpIndex);");
+        writeln!(out, "      _emitErr('$e');");
+        writeln!(out, "      return ModStatus.errMessage.code;");
+        writeln!(out, "    }}");
+    } else {
+        writeln!(out, "    }} on Object {{");
+        writeln!(out, "      _setFailed(nveDirectBatchNoOpIndex);");
+        writeln!(out, "      return ModStatus.internalError.code;");
+        writeln!(out, "    }}");
+    }
     writeln!(out, "  }}");
 }
