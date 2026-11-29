@@ -3,6 +3,7 @@
 
 #include <gtk/gtk.h>
 #include <nve/filesystem/FilesystemHybridSpec.generated.hpp>
+#include <nve/os_modules/ui_dispatch_gate.hpp>
 
 #include <memory>
 
@@ -12,11 +13,15 @@ namespace nve::filesystem_gtk {
 /// `GtkFileDialog` with `GCancellable` request cancellation.
 class GtkFilesystemHost final : public nve::hybrid::HybridFilesystemHost {
  public:
-  explicit GtkFilesystemHost(GtkWindow* parent = nullptr);
+  explicit GtkFilesystemHost(
+      GtkWindow* parent = nullptr,
+      std::shared_ptr<nve::os_modules::UiDispatchGate> gate = nullptr);
   ~GtkFilesystemHost() override;
 
   GtkFilesystemHost(const GtkFilesystemHost&) = delete;
   GtkFilesystemHost& operator=(const GtkFilesystemHost&) = delete;
+
+  void set_dispatch_gate(std::shared_ptr<nve::os_modules::UiDispatchGate> gate) noexcept;
 
   /// Updates the transient parent window for dialogs (`nullptr` clears; tracked via `GWeakRef`).
   void set_parent_window(GtkWindow* parent) noexcept;
@@ -37,9 +42,7 @@ class GtkFilesystemHost final : public nve::hybrid::HybridFilesystemHost {
   struct State;  // Opaque; defined in NveFilesystemGtk.cpp.
 
  private:
-  [[nodiscard]] GtkWindow* ref_parent_window() noexcept;
-
-  GWeakRef parent_ref_{};
+  std::shared_ptr<nve::os_modules::UiDispatchGate> gate_;
   std::shared_ptr<State> state_;
 };
 

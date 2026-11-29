@@ -2,6 +2,7 @@
 #pragma once
 
 #include <nve/linking/LinkingHybridSpec.generated.hpp>
+#include <nve/os_modules/ui_dispatch_gate.hpp>
 
 #include <memory>
 #include <mutex>
@@ -16,12 +17,13 @@ namespace nve::linking_qt {
 /// `LinkingHostRegistration::pushUrlReceived`.
 class QtLinkingHost final : public nve::hybrid::HybridLinkingHost {
  public:
-  QtLinkingHost();
+  explicit QtLinkingHost(std::shared_ptr<nve::os_modules::UiDispatchGate> gate = nullptr);
   ~QtLinkingHost() override;
 
   QtLinkingHost(const QtLinkingHost&) = delete;
   QtLinkingHost& operator=(const QtLinkingHost&) = delete;
 
+  void set_dispatch_gate(std::shared_ptr<nve::os_modules::UiDispatchGate> gate) noexcept;
   void set_event_sink(NveDirectEventSink sink, NveSurfaceToken target = NveSurfaceToken{0u, 0u}) noexcept;
   void set_initial_url(std::optional<std::string> url);
 
@@ -39,6 +41,7 @@ class QtLinkingHost final : public nve::hybrid::HybridLinkingHost {
  private:
   class FileOpenFilter;
 
+  std::shared_ptr<nve::os_modules::UiDispatchGate> gate_;
   mutable std::mutex mu_;
   std::optional<std::string> initial_url_;
   NveDirectEventSink event_sink_{nullptr, nullptr};

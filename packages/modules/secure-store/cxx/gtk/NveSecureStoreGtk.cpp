@@ -184,6 +184,37 @@ SearchResult search_items(GDBusConnection* conn, std::string_view service, std::
   return out;
 }
 
+bool is_noop_prompt_path(const char* prompt) noexcept {
+  return prompt == nullptr || prompt[0] == '\0' || std::strcmp(prompt, "/") == 0;
+}
+
+bool try_unlock_object(GDBusConnection* conn, const char* object_path) {
+  if (conn == nullptr || object_path == nullptr || object_path[0] == '\0') return false;
+  GVariantBuilder b;
+  g_variant_builder_init(&b, G_VARIANT_TYPE("ao"));
+  g_variant_builder_add(&b, "o", object_path);
+  ErrorGuard err;
+  VariantGuard unlock_reply(g_dbus_connection_call_sync(
+      conn, kSecretsBus, kSecretsPath, kIfaceService, "Unlock",
+      g_variant_new("(@ao)", g_variant_builder_end(&b)), G_VARIANT_TYPE("(aoo)"),
+      G_DBUS_CALL_FLAGS_NONE, kDbusTimeoutMs, nullptr, &err.err));
+  if (unlock_reply.ptr == nullptr) {
+    throw_dbus_error(err.err, "Secret Service Unlock failed");
+  }
+  GVariantIter* unlocked_it = nullptr;
+  const char* prompt = nullptr;
+  g_variant_get(unlock_reply.ptr, "(ao&o)", &unlocked_it, &prompt);
+  bool unlocked = false;
+  const char* p = nullptr;
+  if (unlocked_it != nullptr) {
+    while (g_variant_iter_loop(unlocked_it, "&o", &p)) {
+      if (p != nullptr && std::strcmp(p, object_path) == 0) unlocked = true;
+    }
+    g_variant_iter_free(unlocked_it);
+  }
+  return unlocked && is_noop_prompt_path(prompt);
+}
+
 }  // namespace
 
 std::optional<std::vector<uint8_t>> GtkSecureStoreHost::get(
@@ -199,27 +230,11 @@ std::optional<std::vector<uint8_t>> GtkSecureStoreHost::get(
     item_path = found.unlocked.front();
   } else if (!found.locked.empty()) {
     // Attempt non-interactive unlock of the locked item.
-    GVariantBuilder b;
-    g_variant_builder_init(&b, G_VARIANT_TYPE("ao"));
-    g_variant_builder_add(&b, "o", found.locked.front().c_str());
-    ErrorGuard err;
-    VariantGuard unlock_reply(g_dbus_connection_call_sync(
-        conn, kSecretsBus, kSecretsPath, kIfaceService, "Unlock",
-        g_variant_new("(@ao)", g_variant_builder_end(&b)), G_VARIANT_TYPE("(aoo)"),
-        G_DBUS_CALL_FLAGS_NONE, kDbusTimeoutMs, nullptr, &err.err));
-    if (unlock_reply.ptr == nullptr) throw_dbus_error(err.err, "Secret Service Unlock failed");
-    GVariantIter* unlocked_it = nullptr;
-    const char* prompt = nullptr;
-    g_variant_get(unlock_reply.ptr, "(ao&o)", &unlocked_it, &prompt);
-    const char* p = nullptr;
-    if (unlocked_it != nullptr) {
-      if (g_variant_iter_loop(unlocked_it, "&o", &p) && p != nullptr) item_path = p;
-      g_variant_iter_free(unlocked_it);
-    }
-    if (item_path.empty()) {
+    if (!try_unlock_object(conn, found.locked.front().c_str())) {
       throw nve::host::DirectError(
           NVE_MOD_PERMISSION_DENIED, "Secret Service keyring is locked and requires interactive unlock");
     }
+    item_path = found.locked.front();
   } else {
     return std::nullopt;
   }
@@ -255,27 +270,49 @@ void GtkSecureStoreHost::set(
   auto* conn = G_DBUS_CONNECTION(conn_guard.ptr);
   SecretSessionGuard session = open_plain_session(conn);
 
-  GVariantBuilder props;
-  g_variant_builder_init(&props, G_VARIANT_TYPE("a{sv}"));
   const std::string label = "nve:" + std::string(service) + "/" + std::string(account);
-  g_variant_builder_add(&props, "{sv}", "org.freedesktop.Secret.Item.Label",
-                        g_variant_new_string(label.c_str()));
-  g_variant_builder_add(&props, "{sv}", "org.freedesktop.Secret.Item.Attributes",
-                        build_attributes_dict(service, account));
+  const auto invoke_create = [&]() -> std::pair<std::string, std::string> {
+    GVariantBuilder props;
+    g_variant_builder_init(&props, G_VARIANT_TYPE("a{sv}"));
+    g_variant_builder_add(&props, "{sv}", "org.freedesktop.Secret.Item.Label",
+                          g_variant_new_string(label.c_str()));
+    g_variant_builder_add(&props, "{sv}", "org.freedesktop.Secret.Item.Attributes",
+                          build_attributes_dict(service, account));
 
-  GVariant* empty_params = g_variant_new_fixed_array(G_VARIANT_TYPE_BYTE, nullptr, 0u, 1u);
-  GVariant* secret_val = g_variant_new_fixed_array(
-      G_VARIANT_TYPE_BYTE, secret.empty() ? nullptr : secret.data(), secret.size(), 1u);
-  GVariant* secret_struct = g_variant_new(
-      "(o@ay@ays)", session.path.c_str(), empty_params, secret_val, "application/octet-stream");
+    GVariant* empty_params = g_variant_new_fixed_array(G_VARIANT_TYPE_BYTE, nullptr, 0u, 1u);
+    GVariant* secret_val = g_variant_new_fixed_array(
+        G_VARIANT_TYPE_BYTE, secret.empty() ? nullptr : secret.data(), secret.size(), 1u);
+    GVariant* secret_struct = g_variant_new(
+        "(o@ay@ays)", session.path.c_str(), empty_params, secret_val, "application/octet-stream");
 
-  ErrorGuard err;
-  VariantGuard reply(g_dbus_connection_call_sync(
-      conn, kSecretsBus, kDefaultCollection, kIfaceCollection, "CreateItem",
-      g_variant_new("(@a{sv}@(oayays)b)", g_variant_builder_end(&props), secret_struct, TRUE),
-      G_VARIANT_TYPE("(oo)"), G_DBUS_CALL_FLAGS_NONE, kDbusTimeoutMs, nullptr, &err.err));
-  if (reply.ptr == nullptr) {
-    throw_dbus_error(err.err, "Secret Service CreateItem failed");
+    ErrorGuard err;
+    VariantGuard reply(g_dbus_connection_call_sync(
+        conn, kSecretsBus, kDefaultCollection, kIfaceCollection, "CreateItem",
+        g_variant_new("(@a{sv}@(oayays)b)", g_variant_builder_end(&props), secret_struct, TRUE),
+        G_VARIANT_TYPE("(oo)"), G_DBUS_CALL_FLAGS_NONE, kDbusTimeoutMs, nullptr, &err.err));
+    if (reply.ptr == nullptr) {
+      throw_dbus_error(err.err, "Secret Service CreateItem failed");
+    }
+    const char* item_path = nullptr;
+    const char* prompt_path = nullptr;
+    g_variant_get(reply.ptr, "(&o&o)", &item_path, &prompt_path);
+    return {item_path ? std::string(item_path) : std::string(),
+            prompt_path ? std::string(prompt_path) : std::string()};
+  };
+
+  auto [item_path, prompt_path] = invoke_create();
+  if (is_noop_prompt_path(item_path.c_str()) || !is_noop_prompt_path(prompt_path.c_str())) {
+    if (!try_unlock_object(conn, kDefaultCollection)) {
+      throw nve::host::DirectError(
+          NVE_MOD_PERMISSION_DENIED,
+          "Secret Service default collection is locked and requires interactive unlock");
+    }
+    std::tie(item_path, prompt_path) = invoke_create();
+    if (is_noop_prompt_path(item_path.c_str()) || !is_noop_prompt_path(prompt_path.c_str())) {
+      throw nve::host::DirectError(
+          NVE_MOD_PERMISSION_DENIED,
+          "Secret Service CreateItem requires interactive unlock prompt");
+    }
   }
 }
 
@@ -285,11 +322,19 @@ bool GtkSecureStoreHost::delete_(
   ObjectGuard conn_guard = connect_session_bus();
   auto* conn = G_DBUS_CONNECTION(conn_guard.ptr);
   const SearchResult found = search_items(conn, service, account);
+  if (found.unlocked.empty() && found.locked.empty()) return false;
+
   std::vector<std::string> targets;
   targets.reserve(found.unlocked.size() + found.locked.size());
   targets.insert(targets.end(), found.unlocked.begin(), found.unlocked.end());
-  targets.insert(targets.end(), found.locked.begin(), found.locked.end());
-  if (targets.empty()) return false;
+  for (const std::string& locked_path : found.locked) {
+    if (!try_unlock_object(conn, locked_path.c_str())) {
+      throw nve::host::DirectError(
+          NVE_MOD_PERMISSION_DENIED,
+          "Secret Service item is locked and requires interactive unlock");
+    }
+    targets.push_back(locked_path);
+  }
 
   bool deleted_any = false;
   for (const std::string& path : targets) {
@@ -299,6 +344,13 @@ bool GtkSecureStoreHost::delete_(
         G_DBUS_CALL_FLAGS_NONE, kDbusTimeoutMs, nullptr, &err.err));
     if (reply.ptr == nullptr) {
       throw_dbus_error(err.err, "Secret Service Item.Delete failed");
+    }
+    const char* prompt_path = nullptr;
+    g_variant_get(reply.ptr, "(&o)", &prompt_path);
+    if (!is_noop_prompt_path(prompt_path)) {
+      throw nve::host::DirectError(
+          NVE_MOD_PERMISSION_DENIED,
+          "Secret Service Item.Delete requires interactive unlock prompt");
     }
     deleted_any = true;
   }

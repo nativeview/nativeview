@@ -26,6 +26,7 @@ struct WinFilesystemHost::State {
   };
 
   std::mutex mu;
+  bool closing = false;
   std::unordered_map<uint64_t, std::shared_ptr<PendingRequest>> pending;
   std::vector<std::thread> finished_workers;
 };
@@ -52,6 +53,7 @@ WinFilesystemHost::~WinFilesystemHost() {
   std::vector<std::shared_ptr<State::PendingRequest>> active;
   {
     std::lock_guard<std::mutex> lock(state_->mu);
+    state_->closing = true;
     active.reserve(state_->pending.size());
     for (auto& [id, req] : state_->pending) {
       (void)id;
@@ -264,8 +266,8 @@ std::string WinFilesystemHost::standardPath(
     NveSurfaceToken /*surface*/, nve::hybrid::StandardPathKind kind) {
   if (kind == nve::hybrid::StandardPathKind::Temp) {
     wchar_t buf[MAX_PATH + 2u]{};
-    const DWORD n = ::GetTempPathW(static_cast<DWORD>(MAX_PATH + 1u), buf);
-    if (n == 0u || n > MAX_PATH) {
+    const DWORD n = ::GetTempPathW(static_cast<DWORD>(MAX_PATH + 2u), buf);
+    if (n == 0u || n > MAX_PATH + 1u) {
       throw nve::host::DirectError(NVE_MOD_IO_ERROR, "Win32 GetTempPathW failed");
     }
     return pwstr_to_utf8(buf);
@@ -297,76 +299,106 @@ void WinFilesystemHost::pickFiles(
   auto req = std::make_shared<State::PendingRequest>();
   const HWND owner = static_cast<HWND>(owner_hwnd_.load(std::memory_order_acquire));
   const auto state = state_;
+  int32_t reject_status = 0;
   {
     std::lock_guard<std::mutex> lock(state_->mu);
-    state_->pending[request_id] = req;
-  }
-
-  req->worker = std::thread([state, req, request_id, owner, opts, cb = std::move(on_done)]() mutable {
-    if (req->cancelled.load(std::memory_order_acquire)) {
-      archive_worker(state, request_id);
-      cb(NVE_MOD_CANCELLED, {});
-      return;
-    }
-    ComStaGuard sta;
-    if (!sta.active) {
-      archive_worker(state, request_id);
-      cb(NVE_MOD_IO_ERROR, {});
-      return;
-    }
-    ComPtr<IFileOpenDialog> dlg;
-    if (FAILED(::CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
-                                  IID_PPV_ARGS(dlg.put()))) ||
-        !dlg) {
-      archive_worker(state, request_id);
-      cb(NVE_MOD_IO_ERROR, {});
-      return;
-    }
-
-    FILEOPENDIALOGOPTIONS flags = 0u;
-    (void)dlg->GetOptions(&flags);
-    flags |= FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR;
-    if (opts.pickDirectories) flags |= FOS_PICKFOLDERS;
-    if (opts.allowMultiple) flags |= FOS_ALLOWMULTISELECT;
-    (void)dlg->SetOptions(flags);
-    apply_common_dialog_options(dlg.get(), opts.title, opts.initialDir, opts.filters, !opts.pickDirectories);
-
-    ComPtr<DialogCancelListener> listener(new DialogCancelListener(req));
-    DWORD cookie = 0u;
-    const bool advised = SUCCEEDED(dlg->Advise(listener.get(), &cookie));
-    const HRESULT hr = dlg->Show(owner);
-    if (advised) (void)dlg->Unadvise(cookie);
-    req->dialog_hwnd.store(nullptr, std::memory_order_release);
-
-    std::vector<std::string> results;
-    int32_t status = NVE_MOD_OK;
-    if (req->cancelled.load(std::memory_order_acquire)) {
-      status = NVE_MOD_CANCELLED;
-    } else if (hr == HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
-      status = NVE_MOD_OK;
-    } else if (FAILED(hr)) {
-      status = NVE_MOD_IO_ERROR;
+    if (state_->closing) {
+      reject_status = NVE_MOD_CANCELLED;
+    } else if (state_->pending.find(request_id) != state_->pending.end()) {
+      reject_status = NVE_MOD_INVALID_ARG;
     } else {
-      ComPtr<IShellItemArray> items;
-      if (SUCCEEDED(dlg->GetResults(items.put())) && items) {
-        DWORD count = 0u;
-        (void)items->GetCount(&count);
-        results.reserve(count);
-        for (DWORD i = 0u; i < count; ++i) {
-          ComPtr<IShellItem> item;
-          if (SUCCEEDED(items->GetItemAt(i, item.put())) && item) {
-            CoTaskMemGuard p;
-            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &p.ptr)) && p.ptr != nullptr) {
-              std::string utf8 = pwstr_to_utf8(p.ptr);
-              if (!utf8.empty()) results.push_back(std::move(utf8));
+      // Insert before spawning and construct `req->worker` strictly while holding `state_->mu` so
+      // neither `archive_worker` nor `~WinFilesystemHost` can observe an uninitialized `std::thread`,
+      // and OOM on map insert never leaves an orphaned joinable thread.
+      try {
+        auto [it, inserted] = state_->pending.emplace(request_id, req);
+        (void)inserted;
+        try {
+          req->worker = std::thread([state, req, request_id, owner, opts, cb = on_done]() mutable {
+          if (req->cancelled.load(std::memory_order_acquire)) {
+            archive_worker(state, request_id);
+            cb(NVE_MOD_CANCELLED, {});
+            return;
+          }
+          ComStaGuard sta;
+          if (!sta.active) {
+            archive_worker(state, request_id);
+            cb(NVE_MOD_IO_ERROR, {});
+            return;
+          }
+          ComPtr<IFileOpenDialog> dlg;
+          if (FAILED(::CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                                        IID_PPV_ARGS(dlg.put()))) ||
+              !dlg) {
+            archive_worker(state, request_id);
+            cb(NVE_MOD_IO_ERROR, {});
+            return;
+          }
+
+          FILEOPENDIALOGOPTIONS flags = 0u;
+          (void)dlg->GetOptions(&flags);
+          flags |= FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR;
+          if (opts.pickDirectories) flags |= FOS_PICKFOLDERS;
+          if (opts.allowMultiple) flags |= FOS_ALLOWMULTISELECT;
+          (void)dlg->SetOptions(flags);
+          apply_common_dialog_options(
+              dlg.get(), opts.title, opts.initialDir, opts.filters, !opts.pickDirectories);
+
+          ComPtr<DialogCancelListener> listener(new DialogCancelListener(req));
+          DWORD cookie = 0u;
+          const bool advised = SUCCEEDED(dlg->Advise(listener.get(), &cookie));
+          if (req->cancelled.load(std::memory_order_acquire)) {
+            if (advised) (void)dlg->Unadvise(cookie);
+            archive_worker(state, request_id);
+            cb(NVE_MOD_CANCELLED, {});
+            return;
+          }
+          const HRESULT hr = dlg->Show(owner);
+          if (advised) (void)dlg->Unadvise(cookie);
+          req->dialog_hwnd.store(nullptr, std::memory_order_release);
+
+          std::vector<std::string> results;
+          int32_t status = NVE_MOD_OK;
+          if (req->cancelled.load(std::memory_order_acquire)) {
+            status = NVE_MOD_CANCELLED;
+          } else if (hr == HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
+            status = NVE_MOD_OK;
+          } else if (FAILED(hr)) {
+            status = NVE_MOD_IO_ERROR;
+          } else {
+            ComPtr<IShellItemArray> items;
+            if (SUCCEEDED(dlg->GetResults(items.put())) && items) {
+              DWORD count = 0u;
+              (void)items->GetCount(&count);
+              results.reserve(count);
+              for (DWORD i = 0u; i < count; ++i) {
+                ComPtr<IShellItem> item;
+                if (SUCCEEDED(items->GetItemAt(i, item.put())) && item) {
+                  CoTaskMemGuard p;
+                  if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &p.ptr)) &&
+                      p.ptr != nullptr) {
+                    std::string utf8 = pwstr_to_utf8(p.ptr);
+                    if (!utf8.empty()) results.push_back(std::move(utf8));
+                  }
+                }
+              }
             }
           }
+          archive_worker(state, request_id);
+          cb(status, std::move(results));
+        });
+        } catch (...) {
+          state_->pending.erase(it);
+          throw;
         }
+      } catch (...) {
+        reject_status = NVE_MOD_IO_ERROR;
       }
     }
-    archive_worker(state, request_id);
-    cb(status, std::move(results));
-  });
+  }
+  if (reject_status != 0) {
+    on_done(reject_status, {});
+  }
 }
 
 void WinFilesystemHost::saveFile(
@@ -378,70 +410,95 @@ void WinFilesystemHost::saveFile(
   auto req = std::make_shared<State::PendingRequest>();
   const HWND owner = static_cast<HWND>(owner_hwnd_.load(std::memory_order_acquire));
   const auto state = state_;
+  int32_t reject_status = 0;
   {
     std::lock_guard<std::mutex> lock(state_->mu);
-    state_->pending[request_id] = req;
-  }
-
-  req->worker = std::thread([state, req, request_id, owner, opts, cb = std::move(on_done)]() mutable {
-    if (req->cancelled.load(std::memory_order_acquire)) {
-      archive_worker(state, request_id);
-      cb(NVE_MOD_CANCELLED, std::nullopt);
-      return;
-    }
-    ComStaGuard sta;
-    if (!sta.active) {
-      archive_worker(state, request_id);
-      cb(NVE_MOD_IO_ERROR, std::nullopt);
-      return;
-    }
-    ComPtr<IFileSaveDialog> dlg;
-    if (FAILED(::CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER,
-                                  IID_PPV_ARGS(dlg.put()))) ||
-        !dlg) {
-      archive_worker(state, request_id);
-      cb(NVE_MOD_IO_ERROR, std::nullopt);
-      return;
-    }
-
-    FILEOPENDIALOGOPTIONS flags = 0u;
-    (void)dlg->GetOptions(&flags);
-    flags |= FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | FOS_OVERWRITEPROMPT;
-    (void)dlg->SetOptions(flags);
-    apply_common_dialog_options(dlg.get(), opts.title, opts.initialDir, opts.filters, true);
-    if (opts.defaultName.has_value() && !opts.defaultName->empty()) {
-      const std::wstring wname = utf8_to_wstring(*opts.defaultName);
-      (void)dlg->SetFileName(wname.c_str());
-    }
-
-    ComPtr<DialogCancelListener> listener(new DialogCancelListener(req));
-    DWORD cookie = 0u;
-    const bool advised = SUCCEEDED(dlg->Advise(listener.get(), &cookie));
-    const HRESULT hr = dlg->Show(owner);
-    if (advised) (void)dlg->Unadvise(cookie);
-    req->dialog_hwnd.store(nullptr, std::memory_order_release);
-
-    std::optional<std::string> out;
-    int32_t status = NVE_MOD_OK;
-    if (req->cancelled.load(std::memory_order_acquire)) {
-      status = NVE_MOD_CANCELLED;
-    } else if (hr == HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
-      status = NVE_MOD_OK;
-    } else if (FAILED(hr)) {
-      status = NVE_MOD_IO_ERROR;
+    if (state_->closing) {
+      reject_status = NVE_MOD_CANCELLED;
+    } else if (state_->pending.find(request_id) != state_->pending.end()) {
+      reject_status = NVE_MOD_INVALID_ARG;
     } else {
-      ComPtr<IShellItem> item;
-      if (SUCCEEDED(dlg->GetResult(item.put())) && item) {
-        CoTaskMemGuard p;
-        if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &p.ptr)) && p.ptr != nullptr) {
-          std::string utf8 = pwstr_to_utf8(p.ptr);
-          if (!utf8.empty()) out = std::move(utf8);
+      try {
+        auto [it, inserted] = state_->pending.emplace(request_id, req);
+        (void)inserted;
+        try {
+          req->worker = std::thread([state, req, request_id, owner, opts, cb = on_done]() mutable {
+            if (req->cancelled.load(std::memory_order_acquire)) {
+              archive_worker(state, request_id);
+              cb(NVE_MOD_CANCELLED, std::nullopt);
+              return;
+            }
+          ComStaGuard sta;
+          if (!sta.active) {
+            archive_worker(state, request_id);
+            cb(NVE_MOD_IO_ERROR, std::nullopt);
+            return;
+          }
+          ComPtr<IFileSaveDialog> dlg;
+          if (FAILED(::CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER,
+                                        IID_PPV_ARGS(dlg.put()))) ||
+              !dlg) {
+            archive_worker(state, request_id);
+            cb(NVE_MOD_IO_ERROR, std::nullopt);
+            return;
+          }
+
+          FILEOPENDIALOGOPTIONS flags = 0u;
+          (void)dlg->GetOptions(&flags);
+          flags |= FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | FOS_OVERWRITEPROMPT;
+          (void)dlg->SetOptions(flags);
+          apply_common_dialog_options(dlg.get(), opts.title, opts.initialDir, opts.filters, true);
+          if (opts.defaultName.has_value() && !opts.defaultName->empty()) {
+            const std::wstring wname = utf8_to_wstring(*opts.defaultName);
+            (void)dlg->SetFileName(wname.c_str());
+          }
+
+          ComPtr<DialogCancelListener> listener(new DialogCancelListener(req));
+          DWORD cookie = 0u;
+          const bool advised = SUCCEEDED(dlg->Advise(listener.get(), &cookie));
+          if (req->cancelled.load(std::memory_order_acquire)) {
+            if (advised) (void)dlg->Unadvise(cookie);
+            archive_worker(state, request_id);
+            cb(NVE_MOD_CANCELLED, std::nullopt);
+            return;
+          }
+          const HRESULT hr = dlg->Show(owner);
+          if (advised) (void)dlg->Unadvise(cookie);
+          req->dialog_hwnd.store(nullptr, std::memory_order_release);
+
+          std::optional<std::string> out;
+          int32_t status = NVE_MOD_OK;
+          if (req->cancelled.load(std::memory_order_acquire)) {
+            status = NVE_MOD_CANCELLED;
+          } else if (hr == HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
+            status = NVE_MOD_OK;
+          } else if (FAILED(hr)) {
+            status = NVE_MOD_IO_ERROR;
+          } else {
+            ComPtr<IShellItem> item;
+            if (SUCCEEDED(dlg->GetResult(item.put())) && item) {
+              CoTaskMemGuard p;
+              if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &p.ptr)) && p.ptr != nullptr) {
+                std::string utf8 = pwstr_to_utf8(p.ptr);
+                if (!utf8.empty()) out = std::move(utf8);
+              }
+            }
+          }
+          archive_worker(state, request_id);
+          cb(status, std::move(out));
+        });
+        } catch (...) {
+          state_->pending.erase(it);
+          throw;
         }
+      } catch (...) {
+        reject_status = NVE_MOD_IO_ERROR;
       }
     }
-    archive_worker(state, request_id);
-    cb(status, std::move(out));
-  });
+  }
+  if (reject_status != 0) {
+    on_done(reject_status, std::nullopt);
+  }
 }
 
 void WinFilesystemHost::cancel(NveSurfaceToken /*surface*/, uint64_t request_id) {

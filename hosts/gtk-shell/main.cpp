@@ -5,7 +5,6 @@
 
 #include <nve/host/demo_counter_app.hpp>
 #include <nve/host/launch_options.hpp>
-#include <nve/linking/linking_validate.hpp>
 
 #if defined(__unix__) || defined(__APPLE__)
 #include <glib-unix.h>
@@ -143,12 +142,6 @@ void print_usage(const char* argv0) {
 
 int main(int argc, char* argv[]) {
   LaunchState s;
-  std::vector<std::string_view> arg_views;
-  arg_views.reserve(static_cast<size_t>(argc > 0 ? argc : 0));
-  for (int i = 0; i < argc; ++i) arg_views.emplace_back(argv[i] != nullptr ? argv[i] : "");
-  if (auto init_url = nve::linking_cxx::extract_initial_url_from_args(arg_views); init_url.has_value()) {
-    s.direct_modules.linking().set_initial_url(std::move(init_url));
-  }
   std::string error;
   switch (nve::host::parse_launch_args(argc, argv, s, &error)) {
     case nve::host::LaunchParse::Help: print_usage(argv[0]); return 0;
@@ -158,11 +151,27 @@ int main(int argc, char* argv[]) {
       return 2;
     case nve::host::LaunchParse::Run: break;
   }
+  if (!s.initial_url.empty()) {
+    s.direct_modules.linking().set_initial_url(s.initial_url);
+  }
   nve::host::resolve_launch_state(s, "nve-gtk-shell-builtin");
 
-  GtkApplication* app = gtk_application_new(
-      "dev.nve.GtkShell",
-      static_cast<GApplicationFlags>(G_APPLICATION_NON_UNIQUE | G_APPLICATION_HANDLES_OPEN));
+  GApplicationFlags app_flags = G_APPLICATION_HANDLES_OPEN;
+#if !defined(__APPLE__)
+  // Use single-instance D-Bus forwarding when a session bus is available so warm deep links
+  // route into the running instance's `GApplication::open`; fall back to non-unique headless.
+  bool has_dbus = false;
+  if (const char* addr = g_getenv("DBUS_SESSION_BUS_ADDRESS"); addr != nullptr && addr[0] != '\0') {
+    has_dbus = true;
+  } else if (const char* rt = g_getenv("XDG_RUNTIME_DIR"); rt != nullptr && rt[0] != '\0') {
+    const std::string bus = std::string(rt) + "/bus";
+    has_dbus = (g_file_test(bus.c_str(), G_FILE_TEST_EXISTS) != FALSE);
+  }
+  if (!has_dbus) {
+    app_flags = static_cast<GApplicationFlags>(app_flags | G_APPLICATION_NON_UNIQUE);
+  }
+#endif
+  GtkApplication* app = gtk_application_new("dev.nve.GtkShell", app_flags);
   s.app = app;
   g_signal_connect(app, "activate", nve::gtk::gtk_detail::to_gcallback(&on_activate), &s);
   g_signal_connect(app, "open", nve::gtk::gtk_detail::to_gcallback(&on_open), &s);
@@ -170,7 +179,14 @@ int main(int argc, char* argv[]) {
   const guint sigint_id = g_unix_signal_add(SIGINT, &on_termination_signal, &s);
   const guint sigterm_id = g_unix_signal_add(SIGTERM, &on_termination_signal, &s);
 #endif
-  const int status = g_application_run(G_APPLICATION(app), 0, nullptr);
+  // Forward only argv[0] + optional deep-link URL to GApplication so NVE flags are never rejected
+  // while both cold and warm D-Bus `GApplication::open` launches deliver `url_received`.
+  std::vector<char*> gapp_argv;
+  gapp_argv.push_back(argc > 0 && argv[0] != nullptr ? argv[0] : const_cast<char*>("nve_gtk_shell"));
+  std::string url_arg = s.initial_url;
+  if (!url_arg.empty()) gapp_argv.push_back(url_arg.data());
+  const int status =
+      g_application_run(G_APPLICATION(app), static_cast<int>(gapp_argv.size()), gapp_argv.data());
 #if defined(__unix__) || defined(__APPLE__)
   for (const guint id : {sigint_id, sigterm_id}) {  // a fired handler already removed itself
     if (g_main_context_find_source_by_id(nullptr, id) != nullptr) g_source_remove(id);

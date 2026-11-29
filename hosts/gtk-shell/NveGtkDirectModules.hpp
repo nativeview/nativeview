@@ -9,6 +9,9 @@
 #include <gtk/NveSecureStoreGtk.hpp>
 #include <gtk/NveSystemEnvGtk.hpp>
 #include <nve/generated/nve_runtime_abi.generated.h>
+#include <nve/os_modules/ui_dispatch_gate.hpp>
+
+#include <memory>
 
 namespace nve::gtk {
 
@@ -16,7 +19,12 @@ namespace nve::gtk {
 /// Must outlive every `NveGtkHost` / `HostSession` whose attached app may hold ops leases.
 class NveGtkDirectModules final {
  public:
-  NveGtkDirectModules() = default;
+  NveGtkDirectModules()
+      : dispatch_gate_(std::make_shared<nve::os_modules::UiDispatchGate>()),
+        clipboard_(nullptr, dispatch_gate_),
+        filesystem_(nullptr, dispatch_gate_),
+        linking_(nullptr, dispatch_gate_),
+        system_env_(dispatch_gate_) {}
   ~NveGtkDirectModules() noexcept { unregister_all(); }
 
   NveGtkDirectModules(const NveGtkDirectModules&) = delete;
@@ -24,6 +32,7 @@ class NveGtkDirectModules final {
 
   bool register_all(const NveRuntimeApi* api, NveDirectRegisterWireBridgeFn wire_reg = nullptr) {
     if (api == nullptr || api->register_host_ops == nullptr) return false;
+    dispatch_gate_->reopen();
     const NveDirectEventSink sink{nullptr, api->direct_event_emit};
     linking_.set_event_sink(sink);
     system_env_.start_watching(sink);
@@ -39,6 +48,9 @@ class NveGtkDirectModules final {
   }
 
   void unregister_all() noexcept {
+    // Signal blocked off-thread UI hops to abort with `NVE_MOD_CANCELLED` BEFORE
+    // `unregister_host_ops()` waits for active leases to drain.
+    dispatch_gate_->close();
     system_env_.stop_watching();
     linking_.set_event_sink(NveDirectEventSink{nullptr, nullptr});
     haptics_reg_.unregister();
@@ -60,8 +72,12 @@ class NveGtkDirectModules final {
   [[nodiscard]] linking_gtk::GtkLinkingHost& linking() noexcept { return linking_; }
   [[nodiscard]] system_env_gtk::GtkSystemEnvHost& system_env() noexcept { return system_env_; }
   [[nodiscard]] haptics_gtk::GtkHapticsHost& haptics() noexcept { return haptics_; }
+  [[nodiscard]] std::shared_ptr<nve::os_modules::UiDispatchGate> dispatch_gate() const noexcept {
+    return dispatch_gate_;
+  }
 
  private:
+  std::shared_ptr<nve::os_modules::UiDispatchGate> dispatch_gate_;
   clipboard_gtk::GtkClipboardHost clipboard_;
   filesystem_gtk::GtkFilesystemHost filesystem_;
   secure_store_gtk::GtkSecureStoreHost secure_store_;

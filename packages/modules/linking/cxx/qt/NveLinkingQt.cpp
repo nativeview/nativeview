@@ -1,6 +1,7 @@
 #include "NveLinkingQt.hpp"
 
 #include <nve/linking/linking_validate.hpp>
+#include <nve/os_modules/ui_dispatch_qt.hpp>
 
 #include <QByteArray>
 #include <QCoreApplication>
@@ -16,9 +17,7 @@ namespace nve::linking_qt::detail {
 bool macos_can_open_url(std::string_view url) noexcept;
 }
 #elif defined(_WIN32)
-#include <nve/host/utf16.hpp>
-#include <windows.h>
-#include <shlwapi.h>
+#include <windows/NveLinkingWinDetail.hpp>
 #elif defined(NVE_LINKING_QT_HAS_GIO)
 #include <gio/gio.h>
 #endif
@@ -52,9 +51,15 @@ class QtLinkingHost::FileOpenFilter final : public QObject {
   QtLinkingHost& owner_;
 };
 
-QtLinkingHost::QtLinkingHost() = default;
+QtLinkingHost::QtLinkingHost(std::shared_ptr<nve::os_modules::UiDispatchGate> gate)
+    : gate_(gate != nullptr ? std::move(gate) : std::make_shared<nve::os_modules::UiDispatchGate>()) {}
 
 QtLinkingHost::~QtLinkingHost() { remove_app_event_filter(); }
+
+void QtLinkingHost::set_dispatch_gate(
+    std::shared_ptr<nve::os_modules::UiDispatchGate> gate) noexcept {
+  if (gate != nullptr) gate_ = std::move(gate);
+}
 
 void QtLinkingHost::set_event_sink(NveDirectEventSink sink, NveSurfaceToken target) noexcept {
   std::lock_guard<std::mutex> lock(mu_);
@@ -116,9 +121,11 @@ void QtLinkingHost::openUrl(NveSurfaceToken /*surface*/, std::string_view url) {
   if (!qurl.isValid()) {
     throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "QUrl failed to parse URL");
   }
-  if (!QDesktopServices::openUrl(qurl)) {
-    throw nve::host::DirectError(NVE_MOD_IO_ERROR, "QDesktopServices::openUrl returned false");
-  }
+  nve::os_modules::run_sync_on_qt_main(gate_, [qurl]() {
+    if (!QDesktopServices::openUrl(qurl)) {
+      throw nve::host::DirectError(NVE_MOD_IO_ERROR, "QDesktopServices::openUrl returned false");
+    }
+  });
 }
 
 bool QtLinkingHost::canOpenUrl(NveSurfaceToken /*surface*/, std::string_view url) {
@@ -129,15 +136,8 @@ bool QtLinkingHost::canOpenUrl(NveSurfaceToken /*surface*/, std::string_view url
   return detail::macos_can_open_url(valid);
 #elif defined(_WIN32)
   if (!nve::linking_cxx::is_win32_safe_open_url(valid)) return false;
-  const std::string_view scheme = nve::linking_cxx::extract_url_scheme(valid);
-  const auto wide_opt = nve::host::utf8_to_utf16(scheme);
-  if (!wide_opt.has_value()) return false;
-  std::wstring wscheme(wide_opt->begin(), wide_opt->end());
-  DWORD cch = 0u;
-  const HRESULT hr = ::AssocQueryStringW(
-      ASSOCF_INIT_IGNOREUNKNOWN | ASSOCF_NOFIXUPS, ASSOCSTR_COMMAND, wscheme.c_str(), L"open",
-      nullptr, &cch);
-  return (hr == S_OK || hr == S_FALSE) && cch > 1u;
+  return nve::linking_win_detail::win32_assoc_has_protocol_handler(
+      nve::linking_cxx::extract_url_scheme(valid));
 #elif defined(NVE_LINKING_QT_HAS_GIO)
   const std::string scheme(nve::linking_cxx::extract_url_scheme(valid));
   GAppInfo* app = g_app_info_get_default_for_uri_scheme(scheme.c_str());

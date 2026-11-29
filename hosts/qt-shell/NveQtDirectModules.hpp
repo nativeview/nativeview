@@ -3,7 +3,10 @@
 #pragma once
 
 #include <nve/generated/nve_runtime_abi.generated.h>
+#include <nve/os_modules/ui_dispatch_gate.hpp>
 #include <qt/NveClipboardQt.hpp>
+
+#include <memory>
 #include <qt/NveFilesystemQt.hpp>
 #include <qt/NveHapticsQt.hpp>
 #include <qt/NveLinkingQt.hpp>
@@ -18,7 +21,12 @@ namespace nve::qt {
 /// Must outlive every `QtHost` / `HostSession` whose attached app may hold ops leases.
 class NveQtDirectModules final {
  public:
-  NveQtDirectModules() = default;
+  NveQtDirectModules()
+      : dispatch_gate_(std::make_shared<nve::os_modules::UiDispatchGate>()),
+        clipboard_(dispatch_gate_),
+        filesystem_(nullptr, dispatch_gate_),
+        linking_(dispatch_gate_),
+        system_env_(dispatch_gate_) {}
   ~NveQtDirectModules() noexcept { unregister_all(); }
 
   NveQtDirectModules(const NveQtDirectModules&) = delete;
@@ -26,6 +34,7 @@ class NveQtDirectModules final {
 
   bool register_all(const NveRuntimeApi* api, NveDirectRegisterWireBridgeFn wire_reg = nullptr) {
     if (api == nullptr || api->register_host_ops == nullptr) return false;
+    dispatch_gate_->reopen();
     const NveDirectEventSink sink{nullptr, api->direct_event_emit};
     linking_.set_event_sink(sink);
     linking_.install_app_event_filter();
@@ -42,6 +51,9 @@ class NveQtDirectModules final {
   }
 
   void unregister_all() noexcept {
+    // Signal blocked off-thread UI hops to abort with `NVE_MOD_CANCELLED` BEFORE
+    // `unregister_host_ops()` waits for active leases to drain.
+    dispatch_gate_->close();
     system_env_.stop_watching();
     linking_.remove_app_event_filter();
     linking_.set_event_sink(NveDirectEventSink{nullptr, nullptr});
@@ -61,8 +73,12 @@ class NveQtDirectModules final {
   [[nodiscard]] linking_qt::QtLinkingHost& linking() noexcept { return linking_; }
   [[nodiscard]] system_env_qt::QtSystemEnvHost& system_env() noexcept { return system_env_; }
   [[nodiscard]] haptics_qt::QtHapticsHost& haptics() noexcept { return haptics_; }
+  [[nodiscard]] std::shared_ptr<nve::os_modules::UiDispatchGate> dispatch_gate() const noexcept {
+    return dispatch_gate_;
+  }
 
  private:
+  std::shared_ptr<nve::os_modules::UiDispatchGate> dispatch_gate_;
   clipboard_qt::QtClipboardHost clipboard_;
   filesystem_qt::QtFilesystemHost filesystem_;
   secure_store_qt::QtSecureStoreHost secure_store_;

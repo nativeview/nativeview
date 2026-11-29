@@ -12,13 +12,18 @@
 #include "gtk_test_helpers.hpp"
 
 #include <nve/filesystem/filesystem_helpers.hpp>
+#include <nve/host/launch_options.hpp>
 #include <nve/linking/linking_validate.hpp>
 #include <nve/secure_store/secure_store_validate.hpp>
 #include <nve/system_env/locale_parser.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <cstdlib>
+#include <cstring>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 extern "C" int32_t nve_runtime_register_wire_bridge(
@@ -141,6 +146,24 @@ void test_gtk_linking_and_system_env(NveGtkDirectModules& mods) {
   // Real GLib `g_app_info_get_default_for_uri_scheme` rejects bogus scheme.
   NVE_CHECK(!mods.linking().canOpenUrl(kSurf, "nve-bogus-scheme-4c-xyz://open"));
 
+  // `openUrl` on an unregistered scheme fails with `NVE_MOD_IO_ERROR` (never silently returns OK).
+  int32_t bogus_open = 0;
+  try {
+    mods.linking().openUrl(kSurf, "nve-bogus-scheme-4c-xyz://open");
+  } catch (const h::DirectError& e) {
+    bogus_open = e.code();
+  }
+  NVE_CHECK(bogus_open == NVE_MOD_IO_ERROR);
+
+  // CLI deep-link URL parsing succeeds via `parse_launch_args`.
+  {
+    h::LaunchOptions lo;
+    std::string parse_err;
+    const char* argv[] = {"nve_gtk_shell", "--width", "700", "nve://open/42"};
+    NVE_CHECK(h::parse_launch_args(4, argv, lo, &parse_err) == h::LaunchParse::Run);
+    NVE_CHECK(lo.width == 700 && lo.initial_url == "nve://open/42");
+  }
+
   // Theme & locale snapshots are structurally valid.
   const hy::RawThemeSnapshot theme = mods.system_env().getTheme(kSurf);
   NVE_CHECK(theme.fontScaleX1000 >= 500u && theme.fontScaleX1000 <= 4000u);
@@ -149,6 +172,166 @@ void test_gtk_linking_and_system_env(NveGtkDirectModules& mods) {
 
   const hy::LocaleSnapshot loc = mods.system_env().getLocale(kSurf);
   NVE_CHECK(!loc.tag.empty() && !loc.language.empty() && !loc.timezone.empty());
+}
+
+void test_gtk_concurrency_cancel_wire_bridge_and_shutdown(NveGtkDirectModules& mods) {
+  // 1. P0 #1 + P1 #2: Concurrent `pickFiles`/`saveFile` cancellation classifies as
+  //    `NVE_MOD_CANCELLED` (not `NVE_MOD_IO_ERROR`), and host teardown suppresses late callbacks.
+  for (uint64_t iter = 0u; iter < 4u; ++iter) {
+    std::atomic<int32_t> pick_st{0};
+    std::atomic<bool> pick_done{false};
+    hy::FilePickerOptions opts{};
+    opts.title = "Cancel Test";
+    const uint64_t req_id = 3000u + iter;
+    mods.filesystem().pickFiles(
+        kSurf, req_id, opts, [&](int32_t st, std::vector<std::string>) {
+          pick_st.store(st, std::memory_order_release);
+          pick_done.store(true, std::memory_order_release);
+        });
+    std::thread canceller([&]() { mods.filesystem().cancel(kSurf, req_id); });
+    canceller.join();
+    for (int i = 0; i < 200 && !pick_done.load(std::memory_order_acquire); ++i) {
+      g_main_context_iteration(nullptr, FALSE);
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    NVE_CHECK(pick_done.load(std::memory_order_acquire));
+    NVE_CHECK(pick_st.load(std::memory_order_acquire) == NVE_MOD_CANCELLED);
+  }
+  {
+    std::atomic<bool> callback_after_destroy{false};
+    {
+      nve::filesystem_gtk::GtkFilesystemHost transient_fs(nullptr, mods.dispatch_gate());
+      hy::SaveFileOptions sopts{};
+      sopts.defaultName = "cancel.txt";
+      transient_fs.saveFile(kSurf, 3100u, sopts, [&](int32_t, std::optional<std::string>) {
+        callback_after_destroy.store(true, std::memory_order_release);
+      });
+    }
+    spin(30);
+    NVE_CHECK(!callback_after_destroy.load(std::memory_order_acquire));
+  }
+
+  // 2. P0 #4: Repeated `GtkSystemEnvHost` start/stop/destroy never UAFs on queued GLib callbacks.
+  {
+    nve::system_env_gtk::GtkSystemEnvHost transient_env(mods.dispatch_gate());
+    const NveDirectEventSink noop_sink{nullptr, nullptr};
+    transient_env.start_watching(noop_sink, NveSurfaceToken{0u, 0u}, false);
+    transient_env.stop_watching();
+    transient_env.start_watching(noop_sink, NveSurfaceToken{0u, 0u}, false);
+  }
+  spin(20);
+
+  // 3. P0 #3 + P1 #6: Off-thread `wire_to_direct_clipboard` (simulating `PairHostRpcBridge`) with
+  //    explicit caller-chosen `request_id`s, lock-only off-thread `getTheme()`, and cancel sentinel.
+  struct WireCapture {
+    std::mutex mu;
+    bool done = false;
+    uint64_t req_id = 0u;
+    int32_t status = -999;
+    std::vector<uint8_t> payload;
+  };
+  const auto on_wire_done = [](void* ctx, uint64_t req_id, int32_t status, const uint8_t* ptr,
+                               size_t len) noexcept {
+    auto* cap = static_cast<WireCapture*>(ctx);
+    std::lock_guard<std::mutex> lock(cap->mu);
+    cap->req_id = req_id;
+    cap->status = status;
+    if (ptr != nullptr && len > 0u) cap->payload.assign(ptr, ptr + len);
+    cap->done = true;
+  };
+
+  // Off-thread `getTheme()` hits lock-only cache without needing main-loop iteration!
+  std::atomic<bool> theme_ok{false};
+  std::thread theme_worker([&]() {
+    const hy::RawThemeSnapshot snap = mods.system_env().getTheme(kSurf);
+    theme_ok.store(snap.accentRgba != 0u && snap.scaleFactorX100 >= 50u, std::memory_order_release);
+  });
+  theme_worker.join();
+  NVE_CHECK(theme_ok.load(std::memory_order_acquire));
+
+  const NveRuntimeApi* api = nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION);
+  const void* cb_ops = api->get_host_ops(
+      NVE_MOD_CLIPBOARD_SERVICE_ID, NVE_MOD_CLIPBOARD_SCHEMA_HASH, sizeof(NveModClipboardHostOps));
+  NVE_CHECK(cb_ops != nullptr);
+
+  WireCapture write_cap, read_cap, async_cap;
+  std::atomic<bool> worker_finished{false};
+  std::thread rpc_worker([&]() {
+    constexpr std::string_view kWireText = "nve-gtk-wire-offthread-4c";
+    const int32_t wrc = hy::ClipboardHostRegistration::wire_to_direct_clipboard(
+        cb_ops, kSurf, 4201u, NVE_MOD_CLIPBOARD_METHOD_WRITE_TEXT,
+        reinterpret_cast<const uint8_t*>(kWireText.data()), kWireText.size(), on_wire_done,
+        &write_cap);
+    NVE_CHECK(wrc == NVE_MOD_OK);
+
+    const int32_t rrc = hy::ClipboardHostRegistration::wire_to_direct_clipboard(
+        cb_ops, kSurf, 4202u, NVE_MOD_CLIPBOARD_METHOD_READ_TEXT, nullptr, 0u, on_wire_done,
+        &read_cap);
+    NVE_CHECK(rrc == NVE_MOD_OK);
+
+    const int32_t arc = hy::ClipboardHostRegistration::wire_to_direct_clipboard(
+        cb_ops, kSurf, 4203u, NVE_MOD_CLIPBOARD_METHOD_READ_TEXT_ASYNC, nullptr, 0u, on_wire_done,
+        &async_cap);
+    NVE_CHECK(arc == NVE_MOD_OK);
+
+    // Explicit `method_id == 0` cancel sentinel with 8-byte LE request_id.
+    uint8_t cancel_buf[8]{};
+    const uint64_t cancel_id = 4299u;
+    std::memcpy(cancel_buf, &cancel_id, 8u);
+    const int32_t crc = hy::ClipboardHostRegistration::wire_to_direct_clipboard(
+        cb_ops, kSurf, 0u, 0u, cancel_buf, sizeof(cancel_buf), nullptr, nullptr);
+    NVE_CHECK(crc == NVE_MOD_OK);
+    worker_finished.store(true, std::memory_order_release);
+  });
+
+  // Pump GLib main context while background RPC worker runs off-thread.
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (std::chrono::steady_clock::now() < deadline) {
+    g_main_context_iteration(nullptr, FALSE);
+    bool all_done = false;
+    {
+      std::lock_guard<std::mutex> l1(write_cap.mu);
+      std::lock_guard<std::mutex> l2(read_cap.mu);
+      std::lock_guard<std::mutex> l3(async_cap.mu);
+      all_done = worker_finished.load(std::memory_order_acquire) && write_cap.done &&
+                 read_cap.done && async_cap.done;
+    }
+    if (all_done) break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  rpc_worker.join();
+  NVE_CHECK(write_cap.done && write_cap.req_id == 4201u && write_cap.status == NVE_MOD_OK);
+  NVE_CHECK(read_cap.done && read_cap.req_id == 4202u && read_cap.status == NVE_MOD_OK);
+  NVE_CHECK(read_cap.payload.size() > 1u && read_cap.payload[0] == 1u);
+  const std::string read_str(
+      reinterpret_cast<const char*>(read_cap.payload.data() + 1u), read_cap.payload.size() - 1u);
+  NVE_CHECK(read_str == "nve-gtk-wire-offthread-4c");
+  NVE_CHECK(async_cap.done && async_cap.req_id == 4203u && async_cap.status == NVE_MOD_OK);
+  NVE_CHECK(async_cap.payload.size() > 1u && async_cap.payload[0] == 1u);
+  const std::string async_str(
+      reinterpret_cast<const char*>(async_cap.payload.data() + 1u), async_cap.payload.size() - 1u);
+  NVE_CHECK(async_str == "nve-gtk-wire-offthread-4c");
+  mods.clipboard().clear(kSurf);
+
+  // 4. P0 #3 shutdown abort: closing `UiDispatchGate` wakes a blocked off-thread sync call with
+  //    `NVE_MOD_CANCELLED` without deadlocking when the UI loop is no longer pumping.
+  {
+    auto gate = std::make_shared<nve::os_modules::UiDispatchGate>();
+    nve::clipboard_gtk::GtkClipboardHost shut_cb(nullptr, gate);
+    std::atomic<int32_t> abort_code{0};
+    std::thread blocked([&]() {
+      try {
+        (void)shut_cb.readText(kSurf);
+      } catch (const h::DirectError& e) {
+        abort_code.store(e.code(), std::memory_order_release);
+      }
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    gate->close();
+    blocked.join();
+    NVE_CHECK(abort_code.load(std::memory_order_acquire) == NVE_MOD_CANCELLED);
+    spin(5);  // flush dropped GSource cleanly under ASan
+  }
 }
 
 void test_gtk_direct_cdylib_e2e_and_teardown() {
@@ -177,6 +360,7 @@ void test_gtk_direct_cdylib_e2e_and_teardown() {
   test_gtk_clipboard_leaf(mods.clipboard());
   test_gtk_filesystem_and_haptics_and_secure_store(mods);
   test_gtk_linking_and_system_env(mods);
+  test_gtk_concurrency_cancel_wire_bridge_and_shutdown(mods);
 
   {
     NveGtkHost host(GtkHostConfig{.surface_id = 41u, .width = 400.0f, .height = 240.0f});

@@ -13,7 +13,6 @@
 
 #include <nve/host/demo_counter_app.hpp>
 #include <nve/host/launch_options.hpp>
-#include <nve/linking/linking_validate.hpp>
 
 #include <QApplication>
 #include <QEvent>
@@ -224,11 +223,8 @@ int main(int argc, char* argv[]) {
 
   // Registered before creating any QtHost window so all HostSession leases release before teardown.
   nve::qt::NveQtDirectModules direct_modules;
-  std::vector<std::string_view> arg_views;
-  arg_views.reserve(static_cast<size_t>(argc > 0 ? argc : 0));
-  for (int i = 0; i < argc; ++i) arg_views.emplace_back(argv[i] != nullptr ? argv[i] : "");
-  if (auto init_url = nve::linking_cxx::extract_initial_url_from_args(arg_views); init_url.has_value()) {
-    direct_modules.linking().set_initial_url(std::move(init_url));
+  if (!o.initial_url.empty()) {
+    direct_modules.linking().set_initial_url(o.initial_url);
   }
   (void)direct_modules.register_all(
       nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION), &nve_runtime_register_wire_bridge);

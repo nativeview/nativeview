@@ -1,6 +1,7 @@
 #include "NveFilesystemQt.hpp"
 
 #include <nve/filesystem/filesystem_helpers.hpp>
+#include <nve/os_modules/ui_dispatch_qt.hpp>
 
 #include <QByteArray>
 #include <QDir>
@@ -49,10 +50,46 @@ std::string qstring_to_utf8(const QString& s) {
   return std::string(utf8.constData(), static_cast<size_t>(utf8.size()));
 }
 
+void untrack_dialog(
+    const std::shared_ptr<QtFilesystemHost::State>& state,
+    uint64_t request_id,
+    const std::shared_ptr<QtFilesystemHost::State::PendingDialog>& expected) {
+  std::lock_guard<std::mutex> lock(state->mu);
+  if (const auto it = state->pending.find(request_id);
+      it != state->pending.end() && it->second == expected) {
+    state->pending.erase(it);
+  }
+}
+
+void reject_entry_on_qt_thread(
+    const std::shared_ptr<nve::os_modules::UiDispatchGate>& gate,
+    std::shared_ptr<QtFilesystemHost::State::PendingDialog> entry,
+    bool delete_later) {
+  nve::os_modules::post_to_qt_main(
+      gate,
+      [entry = std::move(entry), delete_later]() {
+        if (entry->dialog != nullptr) {
+          entry->dialog->reject();
+          if (delete_later && entry->dialog != nullptr) {
+            entry->dialog->deleteLater();
+          }
+        }
+      },
+      []() {});
+}
+
 }  // namespace
 
-QtFilesystemHost::QtFilesystemHost(QWidget* parent) : state_(std::make_shared<State>()) {
+QtFilesystemHost::QtFilesystemHost(
+    QWidget* parent, std::shared_ptr<nve::os_modules::UiDispatchGate> gate)
+    : gate_(gate != nullptr ? std::move(gate) : std::make_shared<nve::os_modules::UiDispatchGate>()),
+      state_(std::make_shared<State>()) {
   state_->parent = parent;
+}
+
+void QtFilesystemHost::set_dispatch_gate(
+    std::shared_ptr<nve::os_modules::UiDispatchGate> gate) noexcept {
+  if (gate != nullptr) gate_ = std::move(gate);
 }
 
 QtFilesystemHost::~QtFilesystemHost() {
@@ -62,17 +99,14 @@ QtFilesystemHost::~QtFilesystemHost() {
     active.reserve(state_->pending.size());
     for (auto& [id, entry] : state_->pending) {
       (void)id;
-      active.push_back(entry);
+      entry->cancelled.store(true, std::memory_order_release);
+      entry->completed.store(true, std::memory_order_release);
+      active.push_back(std::move(entry));
     }
     state_->pending.clear();
   }
-  for (const auto& entry : active) {
-    entry->cancelled.store(true, std::memory_order_release);
-    entry->completed.store(true, std::memory_order_release);
-    if (entry->dialog != nullptr) {
-      entry->dialog->reject();
-      entry->dialog->deleteLater();
-    }
+  for (auto& entry : active) {
+    reject_entry_on_qt_thread(gate_, std::move(entry), true);
   }
 }
 
@@ -115,65 +149,107 @@ void QtFilesystemHost::pickFiles(
     uint64_t request_id,
     const nve::hybrid::FilePickerOptions& opts,
     std::function<void(int32_t, std::vector<std::string>)> on_done) {
-  auto* dialog = new QFileDialog(state_->parent.data());
-  dialog->setAcceptMode(QFileDialog::AcceptOpen);
-  dialog->setWindowModality(Qt::WindowModal);
-  if (opts.title.has_value() && !opts.title->empty()) {
-    dialog->setWindowTitle(
-        QString::fromUtf8(opts.title->data(), static_cast<qsizetype>(opts.title->size())));
-  }
-  if (opts.initialDir.has_value() && !opts.initialDir->empty()) {
-    dialog->setDirectory(QString::fromUtf8(
-        opts.initialDir->data(), static_cast<qsizetype>(opts.initialDir->size())));
-  }
-  if (opts.pickDirectories) {
-    dialog->setFileMode(QFileDialog::Directory);
-    dialog->setOption(QFileDialog::ShowDirsOnly, true);
-  } else if (opts.allowMultiple) {
-    dialog->setFileMode(QFileDialog::ExistingFiles);
-  } else {
-    dialog->setFileMode(QFileDialog::ExistingFile);
-  }
-  if (!opts.pickDirectories && !opts.filters.empty()) {
-    const QStringList qfilters = to_qstring_filters(opts.filters);
-    if (!qfilters.isEmpty()) dialog->setNameFilters(qfilters);
-  }
-
   auto entry = std::make_shared<State::PendingDialog>();
-  entry->dialog = dialog;
+  std::shared_ptr<State::PendingDialog> displaced;
   {
     std::lock_guard<std::mutex> lock(state_->mu);
-    state_->pending[request_id] = entry;
+    auto it = state_->pending.find(request_id);
+    if (it != state_->pending.end()) {
+      displaced = std::move(it->second);
+      it->second = entry;
+    } else {
+      state_->pending.emplace(request_id, entry);
+    }
+  }
+  if (displaced != nullptr) {
+    displaced->cancelled.store(true, std::memory_order_release);
+    reject_entry_on_qt_thread(gate_, std::move(displaced), false);
   }
 
+  auto shared_cb =
+      std::make_shared<std::function<void(int32_t, std::vector<std::string>)>>(std::move(on_done));
   const auto state = state_;
-  QObject::connect(
-      dialog, &QFileDialog::finished, dialog,
-      [state, entry, request_id, dialog, cb = std::move(on_done)](int result) mutable {
-        {
-          std::lock_guard<std::mutex> lock(state->mu);
-          state->pending.erase(request_id);
-        }
-        dialog->deleteLater();
-        if (entry->completed.exchange(true, std::memory_order_acq_rel)) return;
-        if (entry->cancelled.load(std::memory_order_acquire)) {
-          cb(NVE_MOD_CANCELLED, {});
-          return;
-        }
-        if (result != QDialog::Accepted) {
-          cb(NVE_MOD_OK, {});
-          return;
-        }
-        const QStringList selected = dialog->selectedFiles();
-        std::vector<std::string> out;
-        out.reserve(static_cast<size_t>(selected.size()));
-        for (const QString& f : selected) {
-          out.push_back(qstring_to_utf8(f));
-        }
-        cb(NVE_MOD_OK, std::move(out));
-      });
+  auto abort_fn = [state, entry, request_id, shared_cb]() {
+    untrack_dialog(state, request_id, entry);
+    if (!entry->completed.exchange(true, std::memory_order_acq_rel) && *shared_cb) {
+      (*shared_cb)(NVE_MOD_CANCELLED, {});
+    }
+  };
 
-  dialog->open();
+  nve::os_modules::post_to_qt_main(
+      gate_,
+      [state, entry, request_id, opts, shared_cb]() mutable {
+        if (entry->completed.load(std::memory_order_acquire)) return;
+        if (entry->cancelled.load(std::memory_order_acquire)) {
+          untrack_dialog(state, request_id, entry);
+          if (!entry->completed.exchange(true, std::memory_order_acq_rel) && *shared_cb) {
+            (*shared_cb)(NVE_MOD_CANCELLED, {});
+          }
+          return;
+        }
+
+        auto* dialog = new QFileDialog(state->parent.data());
+        dialog->setAcceptMode(QFileDialog::AcceptOpen);
+        dialog->setWindowModality(Qt::WindowModal);
+        if (opts.title.has_value() && !opts.title->empty()) {
+          dialog->setWindowTitle(
+              QString::fromUtf8(opts.title->data(), static_cast<qsizetype>(opts.title->size())));
+        }
+        if (opts.initialDir.has_value() && !opts.initialDir->empty()) {
+          dialog->setDirectory(QString::fromUtf8(
+              opts.initialDir->data(), static_cast<qsizetype>(opts.initialDir->size())));
+        }
+        if (opts.pickDirectories) {
+          dialog->setFileMode(QFileDialog::Directory);
+          dialog->setOption(QFileDialog::ShowDirsOnly, true);
+        } else if (opts.allowMultiple) {
+          dialog->setFileMode(QFileDialog::ExistingFiles);
+        } else {
+          dialog->setFileMode(QFileDialog::ExistingFile);
+        }
+        if (!opts.pickDirectories && !opts.filters.empty()) {
+          const QStringList qfilters = to_qstring_filters(opts.filters);
+          if (!qfilters.isEmpty()) dialog->setNameFilters(qfilters);
+        }
+        entry->dialog = dialog;
+
+        QObject::connect(
+            dialog, &QFileDialog::finished, dialog,
+            [state, entry, request_id, dialog, shared_cb](int result) {
+              untrack_dialog(state, request_id, entry);
+              dialog->deleteLater();
+              if (entry->completed.exchange(true, std::memory_order_acq_rel) || !*shared_cb) return;
+              if (entry->cancelled.load(std::memory_order_acquire)) {
+                (*shared_cb)(NVE_MOD_CANCELLED, {});
+                return;
+              }
+              if (result != QDialog::Accepted) {
+                (*shared_cb)(NVE_MOD_OK, {});
+                return;
+              }
+              const QStringList selected = dialog->selectedFiles();
+              std::vector<std::string> out;
+              out.reserve(static_cast<size_t>(selected.size()));
+              for (const QString& f : selected) {
+                out.push_back(qstring_to_utf8(f));
+              }
+              (*shared_cb)(NVE_MOD_OK, std::move(out));
+            });
+
+        // If the parent QWidget closes and destroys this child dialog without emitting `finished`,
+        // complete cleanly with `NVE_MOD_CANCELLED` instead of leaking the pending request.
+        QObject::connect(
+            dialog, &QObject::destroyed,
+            [state, entry, request_id, shared_cb](QObject*) {
+              untrack_dialog(state, request_id, entry);
+              if (!entry->completed.exchange(true, std::memory_order_acq_rel) && *shared_cb) {
+                (*shared_cb)(NVE_MOD_CANCELLED, {});
+              }
+            });
+
+        dialog->open();
+      },
+      std::move(abort_fn));
 }
 
 void QtFilesystemHost::saveFile(
@@ -181,61 +257,101 @@ void QtFilesystemHost::saveFile(
     uint64_t request_id,
     const nve::hybrid::SaveFileOptions& opts,
     std::function<void(int32_t, std::optional<std::string>)> on_done) {
-  auto* dialog = new QFileDialog(state_->parent.data());
-  dialog->setAcceptMode(QFileDialog::AcceptSave);
-  dialog->setFileMode(QFileDialog::AnyFile);
-  dialog->setWindowModality(Qt::WindowModal);
-  if (opts.title.has_value() && !opts.title->empty()) {
-    dialog->setWindowTitle(
-        QString::fromUtf8(opts.title->data(), static_cast<qsizetype>(opts.title->size())));
-  }
-  if (opts.initialDir.has_value() && !opts.initialDir->empty()) {
-    dialog->setDirectory(QString::fromUtf8(
-        opts.initialDir->data(), static_cast<qsizetype>(opts.initialDir->size())));
-  }
-  if (opts.defaultName.has_value() && !opts.defaultName->empty()) {
-    dialog->selectFile(QString::fromUtf8(
-        opts.defaultName->data(), static_cast<qsizetype>(opts.defaultName->size())));
-  }
-  if (!opts.filters.empty()) {
-    const QStringList qfilters = to_qstring_filters(opts.filters);
-    if (!qfilters.isEmpty()) dialog->setNameFilters(qfilters);
-  }
-
   auto entry = std::make_shared<State::PendingDialog>();
-  entry->dialog = dialog;
+  std::shared_ptr<State::PendingDialog> displaced;
   {
     std::lock_guard<std::mutex> lock(state_->mu);
-    state_->pending[request_id] = entry;
+    auto it = state_->pending.find(request_id);
+    if (it != state_->pending.end()) {
+      displaced = std::move(it->second);
+      it->second = entry;
+    } else {
+      state_->pending.emplace(request_id, entry);
+    }
+  }
+  if (displaced != nullptr) {
+    displaced->cancelled.store(true, std::memory_order_release);
+    reject_entry_on_qt_thread(gate_, std::move(displaced), false);
   }
 
+  auto shared_cb =
+      std::make_shared<std::function<void(int32_t, std::optional<std::string>)>>(std::move(on_done));
   const auto state = state_;
-  QObject::connect(
-      dialog, &QFileDialog::finished, dialog,
-      [state, entry, request_id, dialog, cb = std::move(on_done)](int result) mutable {
-        {
-          std::lock_guard<std::mutex> lock(state->mu);
-          state->pending.erase(request_id);
-        }
-        dialog->deleteLater();
-        if (entry->completed.exchange(true, std::memory_order_acq_rel)) return;
-        if (entry->cancelled.load(std::memory_order_acquire)) {
-          cb(NVE_MOD_CANCELLED, std::nullopt);
-          return;
-        }
-        if (result != QDialog::Accepted) {
-          cb(NVE_MOD_OK, std::nullopt);
-          return;
-        }
-        const QStringList selected = dialog->selectedFiles();
-        if (selected.isEmpty()) {
-          cb(NVE_MOD_OK, std::nullopt);
-          return;
-        }
-        cb(NVE_MOD_OK, qstring_to_utf8(selected.first()));
-      });
+  auto abort_fn = [state, entry, request_id, shared_cb]() {
+    untrack_dialog(state, request_id, entry);
+    if (!entry->completed.exchange(true, std::memory_order_acq_rel) && *shared_cb) {
+      (*shared_cb)(NVE_MOD_CANCELLED, std::nullopt);
+    }
+  };
 
-  dialog->open();
+  nve::os_modules::post_to_qt_main(
+      gate_,
+      [state, entry, request_id, opts, shared_cb]() mutable {
+        if (entry->completed.load(std::memory_order_acquire)) return;
+        if (entry->cancelled.load(std::memory_order_acquire)) {
+          untrack_dialog(state, request_id, entry);
+          if (!entry->completed.exchange(true, std::memory_order_acq_rel) && *shared_cb) {
+            (*shared_cb)(NVE_MOD_CANCELLED, std::nullopt);
+          }
+          return;
+        }
+
+        auto* dialog = new QFileDialog(state->parent.data());
+        dialog->setAcceptMode(QFileDialog::AcceptSave);
+        dialog->setFileMode(QFileDialog::AnyFile);
+        dialog->setWindowModality(Qt::WindowModal);
+        if (opts.title.has_value() && !opts.title->empty()) {
+          dialog->setWindowTitle(
+              QString::fromUtf8(opts.title->data(), static_cast<qsizetype>(opts.title->size())));
+        }
+        if (opts.initialDir.has_value() && !opts.initialDir->empty()) {
+          dialog->setDirectory(QString::fromUtf8(
+              opts.initialDir->data(), static_cast<qsizetype>(opts.initialDir->size())));
+        }
+        if (opts.defaultName.has_value() && !opts.defaultName->empty()) {
+          dialog->selectFile(QString::fromUtf8(
+              opts.defaultName->data(), static_cast<qsizetype>(opts.defaultName->size())));
+        }
+        if (!opts.filters.empty()) {
+          const QStringList qfilters = to_qstring_filters(opts.filters);
+          if (!qfilters.isEmpty()) dialog->setNameFilters(qfilters);
+        }
+        entry->dialog = dialog;
+
+        QObject::connect(
+            dialog, &QFileDialog::finished, dialog,
+            [state, entry, request_id, dialog, shared_cb](int result) {
+              untrack_dialog(state, request_id, entry);
+              dialog->deleteLater();
+              if (entry->completed.exchange(true, std::memory_order_acq_rel) || !*shared_cb) return;
+              if (entry->cancelled.load(std::memory_order_acquire)) {
+                (*shared_cb)(NVE_MOD_CANCELLED, std::nullopt);
+                return;
+              }
+              if (result != QDialog::Accepted) {
+                (*shared_cb)(NVE_MOD_OK, std::nullopt);
+                return;
+              }
+              const QStringList selected = dialog->selectedFiles();
+              if (selected.isEmpty()) {
+                (*shared_cb)(NVE_MOD_OK, std::nullopt);
+                return;
+              }
+              (*shared_cb)(NVE_MOD_OK, qstring_to_utf8(selected.first()));
+            });
+
+        QObject::connect(
+            dialog, &QObject::destroyed,
+            [state, entry, request_id, shared_cb](QObject*) {
+              untrack_dialog(state, request_id, entry);
+              if (!entry->completed.exchange(true, std::memory_order_acq_rel) && *shared_cb) {
+                (*shared_cb)(NVE_MOD_CANCELLED, std::nullopt);
+              }
+            });
+
+        dialog->open();
+      },
+      std::move(abort_fn));
 }
 
 void QtFilesystemHost::cancel(NveSurfaceToken /*surface*/, uint64_t request_id) {
@@ -244,15 +360,13 @@ void QtFilesystemHost::cancel(NveSurfaceToken /*surface*/, uint64_t request_id) 
     std::lock_guard<std::mutex> lock(state_->mu);
     const auto it = state_->pending.find(request_id);
     if (it != state_->pending.end()) {
-      entry = it->second;
+      entry = std::move(it->second);
       state_->pending.erase(it);
     }
   }
   if (entry != nullptr) {
     entry->cancelled.store(true, std::memory_order_release);
-    if (entry->dialog != nullptr) {
-      entry->dialog->reject();
-    }
+    reject_entry_on_qt_thread(gate_, std::move(entry), false);
   }
 }
 

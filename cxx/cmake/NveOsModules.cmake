@@ -90,6 +90,11 @@ function(nve_link_qt_os_modules target)
     enable_language(OBJCXX)
   endif()
   _nve_link_os_module_leaves(${target} qt)
+  # `nve_secure_store_qt` privately links `nve::secure_store_win` on Windows; ensure its objects
+  # receive matching sanitizer flags when `nve_host_sanitize` is active.
+  if(WIN32 AND COMMAND nve_host_sanitize AND TARGET nve_secure_store_win)
+    nve_host_sanitize(nve_secure_store_win)
+  endif()
 endfunction()
 
 function(nve_link_windows_os_modules target)

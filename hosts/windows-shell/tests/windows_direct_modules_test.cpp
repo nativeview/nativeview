@@ -4,11 +4,19 @@
 #include "windows_test_helpers.hpp"
 
 #include <nve/filesystem/filesystem_helpers.hpp>
+#include <nve/host/launch_options.hpp>
 #include <nve/linking/linking_validate.hpp>
 #include <nve/secure_store/secure_store_validate.hpp>
 #include <nve/system_env/locale_parser.hpp>
 
+#if defined(_WIN32)
+#include <windows.h>
+#endif
+
+#include <cstring>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 extern "C" int32_t nve_runtime_register_wire_bridge(
@@ -44,6 +52,16 @@ void test_win_clipboard_utf16_codec_parity() {
   }
   NVE_CHECK(bad_utf8 == NVE_MOD_INVALID_ARG);
 
+  // P2 #4: Embedded NUL in UTF-8 rejected with `NVE_MOD_INVALID_ARG` (matching GTK4).
+  int32_t bad_nul = 0;
+  try {
+    const std::string with_nul("abc\0def", 7u);
+    (void)nve::clipboard_win::encode_cf_unicodetext(with_nul);
+  } catch (const h::DirectError& e) {
+    bad_nul = e.code();
+  }
+  NVE_CHECK(bad_nul == NVE_MOD_INVALID_ARG);
+
   // Unpaired UTF-16 surrogate rejected with `NVE_MOD_CODEC`.
   int32_t bad_surrogate = 0;
   try {
@@ -75,7 +93,19 @@ void test_win_validation_and_helpers_parity(NveWinDirectModules& mods) {
   }
   NVE_CHECK(oversized_code == NVE_MOD_INVALID_ARG);
 
-  // 2. Linking strict Win32 `ShellExecuteW` policy blocks drive letters, file://, javascript:, UNC.
+  // P2 #4: Username exceeding `CRED_MAX_USERNAME_LENGTH` (513) rejected with `NVE_MOD_INVALID_ARG`.
+  int32_t long_user_code = 0;
+  try {
+    const std::string long_acct(nve::secure_store_cxx::kWin32CredMaxUsernameChars + 1u, 'u');
+    const std::vector<uint8_t> small_sec = {'o', 'k'};
+    mods.secure_store().set(kSurf, "svc", long_acct, small_sec);
+  } catch (const h::DirectError& e) {
+    long_user_code = e.code();
+  }
+  NVE_CHECK(long_user_code == NVE_MOD_INVALID_ARG);
+
+  // 2. Linking strict Win32 `ShellExecuteW` policy blocks drive letters, quotes/spaces, high-risk
+  //    schemes (`search:`, `ms-officecmd:`, `ms-appinstaller:`), `file://`, `javascript:`, UNC.
   NVE_CHECK(nve::linking_cxx::is_win32_safe_open_url("https://example.com/path?a=1"));
   NVE_CHECK(nve::linking_cxx::is_win32_safe_open_url("mailto:hello@example.com"));
   NVE_CHECK(nve::linking_cxx::is_win32_safe_open_url("nve://open/doc"));
@@ -83,6 +113,11 @@ void test_win_validation_and_helpers_parity(NveWinDirectModules& mods) {
   NVE_CHECK(!nve::linking_cxx::is_win32_safe_open_url("file:///C:/Windows/win.ini"));
   NVE_CHECK(!nve::linking_cxx::is_win32_safe_open_url("javascript:alert(1)"));
   NVE_CHECK(!nve::linking_cxx::is_win32_safe_open_url("ms-msdt:/id"));
+  NVE_CHECK(!nve::linking_cxx::is_win32_safe_open_url("search:query=secret"));
+  NVE_CHECK(!nve::linking_cxx::is_win32_safe_open_url("ms-officecmd:ofe|u|https://evil"));
+  NVE_CHECK(!nve::linking_cxx::is_win32_safe_open_url("ms-appinstaller:?source=https://evil"));
+  NVE_CHECK(!nve::linking_cxx::is_win32_safe_open_url("https://example.com/\" --arg"));
+  NVE_CHECK(!nve::linking_cxx::is_win32_safe_open_url("https://example.com/with space"));
   NVE_CHECK(!nve::linking_cxx::is_win32_safe_open_url("nve://\\\\evil\\share"));
 
   int32_t blocked_open = 0;
@@ -95,11 +130,23 @@ void test_win_validation_and_helpers_parity(NveWinDirectModules& mods) {
   NVE_CHECK(!mods.linking().canOpenUrl(kSurf, "file:///etc/passwd"));
   NVE_CHECK(!mods.linking().canOpenUrl(kSurf, "javascript:void(0)"));
 
-  // Launch-arg URI extraction skips flags and values, captures deep link.
-  const std::string_view args[] = {
-      "nve_windows_shell.exe", "--width", "800", "--dylib", "app.dll", "nve://win/launch?x=1"};
-  const auto extracted = nve::linking_cxx::extract_initial_url_from_args(args);
-  NVE_CHECK(extracted.has_value() && *extracted == "nve://win/launch?x=1");
+  // P1 #1: `parse_launch_args` accepts positional deep-link URI alongside Windows flags.
+  {
+    h::LaunchOptions lo;
+    std::string shot;
+    std::string parse_err;
+    const h::LaunchExtraFlag extra = [&shot](std::string_view flag, const char* value) {
+      if (flag == "--screenshot" && value != nullptr) {
+        shot = value;
+        return 2;
+      }
+      return 0;
+    };
+    const char* args[] = {"nve_windows_shell.exe", "--width",       "800",
+                          "--screenshot",          "out.bmp",       "nve://win/launch?x=1"};
+    NVE_CHECK(h::parse_launch_args(6, args, lo, &parse_err, extra) == h::LaunchParse::Run);
+    NVE_CHECK(lo.width == 800 && shot == "out.bmp" && lo.initial_url == "nve://win/launch?x=1");
+  }
 
   // 3. Filesystem filter normalization.
   const std::vector<hy::FileFilter> filters = {
@@ -152,9 +199,21 @@ void test_win_live_os_apis(NveWinDirectModules& mods) {
     mods.clipboard().clear(kSurf);
   }
 
-  // Real Win32 Credential Manager round-trip under ephemeral service name.
-  const std::string svc = "dev.nve.win.direct.test";
+  // Real Win32 Credential Manager round-trip under per-PID service name with RAII cleanup.
+  const std::string svc =
+      "dev.nve.win.direct.test." + std::to_string(static_cast<unsigned long>(::GetCurrentProcessId()));
   const std::string acct = "probe";
+  struct CredCleanup {
+    nve::secure_store_win::WinSecureStoreHost& ss;
+    std::string svc;
+    std::string acct;
+    ~CredCleanup() {
+      try {
+        (void)ss.delete_(kSurf, svc, acct);
+      } catch (...) {
+      }
+    }
+  } cleanup{mods.secure_store(), svc, acct};
   const std::vector<uint8_t> sec = {'w', 'i', 'n', '3', '2', 0x00u, 0x42u};
   (void)mods.secure_store().delete_(kSurf, svc, acct);
   mods.secure_store().set(kSurf, svc, acct, sec);
@@ -163,11 +222,63 @@ void test_win_live_os_apis(NveWinDirectModules& mods) {
   NVE_CHECK(mods.secure_store().delete_(kSurf, svc, acct));
   NVE_CHECK(!mods.secure_store().delete_(kSurf, svc, acct));
 
-  // Real Win32 `AssocQueryStringW`.
+  // Real Win32 `AssocQueryStringW` with `ASSOCF_IS_PROTOCOL` rejects non-URL ProgIDs like `txtfile`.
   NVE_CHECK(mods.linking().canOpenUrl(kSurf, "https://example.com"));
+  NVE_CHECK(!mods.linking().canOpenUrl(kSurf, "txtfile:hello"));
   NVE_CHECK(!mods.linking().canOpenUrl(kSurf, "nve-bogus-scheme-4c-xyz://open"));
 }
 #endif
+
+void test_win_wire_bridge_offthread(const NveRuntimeApi* api) {
+  // P1 #6: Verify `wire_to_direct_*` bridge echoes caller `request_id` cleanly across threads.
+  struct WireCapture {
+    std::mutex mu;
+    bool done = false;
+    uint64_t req_id = 0u;
+    int32_t status = -999;
+    std::vector<uint8_t> payload;
+  };
+  const auto on_done = [](void* ctx, uint64_t req_id, int32_t status, const uint8_t* ptr,
+                          size_t len) noexcept {
+    auto* cap = static_cast<WireCapture*>(ctx);
+    std::lock_guard<std::mutex> lock(cap->mu);
+    cap->req_id = req_id;
+    cap->status = status;
+    if (ptr != nullptr && len > 0u) cap->payload.assign(ptr, ptr + len);
+    cap->done = true;
+  };
+
+  const void* sys_ops = api->get_host_ops(
+      NVE_MOD_SYSTEM_ENV_SERVICE_ID, NVE_MOD_SYSTEM_ENV_SCHEMA_HASH, sizeof(NveModSystemEnvHostOps));
+  const void* link_ops = api->get_host_ops(
+      NVE_MOD_LINKING_SERVICE_ID, NVE_MOD_LINKING_SCHEMA_HASH, sizeof(NveModLinkingHostOps));
+  const void* hap_ops = api->get_host_ops(
+      NVE_MOD_HAPTICS_SERVICE_ID, NVE_MOD_HAPTICS_SCHEMA_HASH, sizeof(NveModHapticsHostOps));
+  NVE_CHECK(sys_ops != nullptr && link_ops != nullptr && hap_ops != nullptr);
+
+  WireCapture theme_cap, init_cap;
+  int32_t hap_rc = 0;
+  std::thread worker([&]() {
+    NVE_CHECK(hy::SystemEnvHostRegistration::wire_to_direct_system_env(
+                  sys_ops, kSurf, 8801u, NVE_MOD_SYSTEM_ENV_METHOD_GET_THEME, nullptr, 0u, on_done,
+                  &theme_cap) == NVE_MOD_OK);
+    NVE_CHECK(hy::LinkingHostRegistration::wire_to_direct_linking(
+                  link_ops, kSurf, 8802u, NVE_MOD_LINKING_METHOD_INITIAL_URL, nullptr, 0u, on_done,
+                  &init_cap) == NVE_MOD_OK);
+    hap_rc = hy::HapticsHostRegistration::wire_to_direct_haptics(
+        hap_ops, kSurf, 8803u, NVE_MOD_HAPTICS_METHOD_SELECTION, nullptr, 0u, on_done,
+        &theme_cap);
+  });
+  worker.join();
+
+  NVE_CHECK(theme_cap.done && theme_cap.req_id == 8801u && theme_cap.status == NVE_MOD_OK &&
+            !theme_cap.payload.empty());
+  NVE_CHECK(init_cap.done && init_cap.req_id == 8802u && init_cap.status == NVE_MOD_OK);
+  NVE_CHECK(init_cap.payload.size() > 1u && init_cap.payload[0] == 1u);
+  NVE_CHECK(std::string(reinterpret_cast<const char*>(init_cap.payload.data() + 1u),
+                        init_cap.payload.size() - 1u) == "nve://win/startup");
+  NVE_CHECK(hap_rc == NVE_MOD_UNSUPPORTED);
+}
 
 void test_win_direct_cdylib_e2e_and_teardown() {
   const NveRuntimeApi* api = nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION);
@@ -194,6 +305,7 @@ void test_win_direct_cdylib_e2e_and_teardown() {
                               sizeof(NveModHapticsHostOps)) != nullptr);
 
   test_win_validation_and_helpers_parity(mods);
+  test_win_wire_bridge_offthread(api);
 #if defined(_WIN32)
   test_win_live_os_apis(mods);
 #endif

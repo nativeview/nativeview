@@ -1,12 +1,9 @@
-// Portable URL validation and launch-argument deep-link helpers shared by desktop Linking leaves.
+// Portable URL validation and Win32 scheme policy helpers shared by desktop Linking leaves.
 #pragma once
 
 #include <nve/host/ascii.hpp>
 #include <nve/host/direct_hybrid.hpp>
 
-#include <optional>
-#include <span>
-#include <string>
 #include <string_view>
 
 namespace nve::linking_cxx {
@@ -65,15 +62,23 @@ namespace nve::linking_cxx {
 /// `tel`, and registered custom app deep-link schemes (`nve://...`, `myapp://...`).
 [[nodiscard]] inline bool is_win32_safe_open_url(std::string_view trimmed_url) noexcept {
   if (trimmed_url.empty() || trimmed_url.size() > 8192u) return false;
+  // Reject quotes and ASCII whitespace to prevent `%1` command-line argument injection against
+  // registered Windows protocol handlers invoked via `ShellExecuteW`.
+  for (const char c : trimmed_url) {
+    const auto u = static_cast<unsigned char>(c);
+    if (u <= 0x20u || u == 0x7Fu || c == '"') return false;
+  }
   const std::string_view scheme = extract_url_scheme(trimmed_url);
   if (scheme.size() < 2u) return false;  // rejects drive letters like `C:\cmd.exe`
   const std::string_view rest = trimmed_url.substr(scheme.size() + 1u);
   if (rest.empty()) return false;
 
   static constexpr std::string_view kDeniedSchemes[] = {
-      "file",      "javascript", "vbscript", "data",    "cmd",
-      "shell",     "ms-msdt",    "search-ms", "ms-cxh", "mhtml",
-      "jscript",   "wsh",        "powershell",
+      "file",        "javascript",      "vbscript",      "data",        "cmd",
+      "shell",       "ms-msdt",         "search",        "search-ms",   "ms-cxh",
+      "ms-officecmd","ms-appinstaller", "ms-word",       "ms-excel",    "ms-powerpoint",
+      "ms-access",   "ms-visio",        "ms-project",    "mhtml",       "jscript",
+      "wsh",         "powershell",
   };
   for (const std::string_view denied : kDeniedSchemes) {
     if (nve::host::ascii_iequals(scheme, denied)) return false;
@@ -88,41 +93,6 @@ namespace nve::linking_cxx {
     return rest.size() > 2u && rest[0] == '/' && rest[1] == '/' && rest[2] != '/' && rest[2] != '\\';
   }
   return true;
-}
-
-/// Extracts a launch deep-link URI from command-line arguments (skipping NVE host flags and their
-/// values); returns `std::nullopt` when no valid multi-char-scheme URI argument was passed.
-[[nodiscard]] inline std::optional<std::string> extract_initial_url_from_args(
-    std::span<const std::string_view> args) {
-  static constexpr std::string_view kValueFlags[] = {
-      "--dylib",          "--pair",           "--pair-token", "--pair-transport",
-      "--state",          "--schema-version", "--width",      "--height",
-      "--screenshot",     "--scale",
-  };
-  for (size_t i = 1u; i < args.size(); ++i) {
-    const std::string_view arg = args[i];
-    if (arg.empty()) continue;
-    bool takes_value = false;
-    for (const std::string_view flag : kValueFlags) {
-      if (arg == flag) {
-        takes_value = true;
-        break;
-      }
-    }
-    if (takes_value) {
-      ++i;  // skip flag's value
-      continue;
-    }
-    if (arg.front() == '-') continue;
-    try {
-      const std::string_view valid = validate_linking_url(arg);
-      if (extract_url_scheme(valid).size() >= 2u) {
-        return std::string(valid);
-      }
-    } catch (...) {
-    }
-  }
-  return std::nullopt;
 }
 
 }  // namespace nve::linking_cxx

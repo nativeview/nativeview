@@ -15,6 +15,9 @@ inline constexpr size_t kWin32CredMaxBlobBytes = 2560u;
 /// Windows Credential Manager `CRED_MAX_GENERIC_TARGET_NAME_LENGTH` (`32767` UTF-16 code units).
 inline constexpr size_t kWin32CredMaxTargetChars = 32767u;
 
+/// Windows Credential Manager `CRED_MAX_USERNAME_LENGTH` (`513` UTF-16 code units).
+inline constexpr size_t kWin32CredMaxUsernameChars = 513u;
+
 /// Rejects empty `service`/`account` or embedded NUL bytes with `NVE_MOD_INVALID_ARG`.
 inline void validate_secure_store_key(std::string_view service, std::string_view account) {
   if (service.empty()) {

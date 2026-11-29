@@ -32,6 +32,7 @@ struct LaunchOptions {
   std::string pair_token;
   std::string pair_transport;
   std::string state_path;
+  std::string initial_url;
   uint32_t schema_version = 1u;
   bool no_state = false;
   bool reset_state = false;
@@ -42,7 +43,8 @@ struct LaunchOptions {
 inline constexpr std::string_view kLaunchUsage =
     "[--dylib <app cdylib>] [--pair <nve://|quic://|wt://|ws(s)://...>] [--pair-token <token>]"
     " [--pair-transport <auto|quic|wt|wss|ws>]"
-    " [--state <file>] [--no-state] [--reset-state] [--schema <ver>] [--width W] [--height H]";
+    " [--state <file>] [--no-state] [--reset-state] [--schema <ver>] [--width W] [--height H]"
+    " [<deep-link-url>]";
 inline constexpr std::string_view kLaunchEnvUsage = "Env: NVE_STATE_DISABLE=1, NVE_STATE_PATH=<file>, NVE_RESET_STATE=1";
 
 enum class LaunchParse : uint8_t { Run, Help, Error };
@@ -61,6 +63,36 @@ template <class T>
   if (ec != std::errc() || end != v.data() + v.size() || parsed < min) return false;
   out = parsed;
   return true;
+}
+
+/// Validates a positional launch deep-link URI (RFC 3986 multi-char scheme `>= 2`, non-empty
+/// target, no ASCII control characters, not starting with `-`). Rejects 1-char Windows drive
+/// paths like `C:\foo` and plain unknown tokens.
+[[nodiscard]] inline std::optional<std::string_view> parse_positional_deep_link_url(
+    std::string_view raw) noexcept {
+  while (!raw.empty() &&
+         (raw.front() == ' ' || raw.front() == '\t' || raw.front() == '\r' || raw.front() == '\n')) {
+    raw.remove_prefix(1u);
+  }
+  while (!raw.empty() &&
+         (raw.back() == ' ' || raw.back() == '\t' || raw.back() == '\r' || raw.back() == '\n')) {
+    raw.remove_suffix(1u);
+  }
+  if (raw.empty() || raw.front() == '-') return std::nullopt;
+  for (const char c : raw) {
+    const auto u = static_cast<unsigned char>(c);
+    if (u < 0x20u || u == 0x7Fu) return std::nullopt;
+  }
+  const size_t colon = raw.find(':');
+  if (colon == std::string_view::npos || colon < 2u || colon + 1u >= raw.size()) {
+    return std::nullopt;
+  }
+  if (!ascii_alpha(raw[0])) return std::nullopt;
+  for (size_t i = 1u; i < colon; ++i) {
+    const char c = raw[i];
+    if (!ascii_alnum(c) && c != '+' && c != '-' && c != '.') return std::nullopt;
+  }
+  return raw;
 }
 }  // namespace launch_detail
 
@@ -118,6 +150,12 @@ template <class T>
       ok = number(1, o.height);
     } else if (const int used = extra ? extra(flag, value) : 0; used > 0) {
       i += used - 1;
+    } else if (o.initial_url.empty()) {
+      if (const auto url = launch_detail::parse_positional_deep_link_url(flag); url.has_value()) {
+        o.initial_url.assign(*url);
+      } else {
+        return fail("unknown argument '" + std::string(flag) + "'");
+      }
     } else {
       return fail("unknown argument '" + std::string(flag) + "'");
     }

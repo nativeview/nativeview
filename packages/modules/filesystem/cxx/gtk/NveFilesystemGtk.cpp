@@ -1,6 +1,7 @@
 #include "NveFilesystemGtk.hpp"
 
 #include <nve/filesystem/filesystem_helpers.hpp>
+#include <nve/os_modules/ui_dispatch_gtk.hpp>
 
 #include <atomic>
 #include <mutex>
@@ -11,16 +12,33 @@
 namespace nve::filesystem_gtk {
 
 struct GtkFilesystemHost::State {
-  std::mutex mu;
-  std::unordered_map<uint64_t, GCancellable*> pending;
+  struct PendingDialog {
+    GCancellable* cancellable = nullptr;
+    std::atomic<bool> cancelled{false};
+    std::atomic<bool> completed{false};
 
-  ~State() {
-    for (auto& [id, c] : pending) {
-      (void)id;
-      if (c != nullptr) g_object_unref(c);
+    ~PendingDialog() {
+      if (cancellable != nullptr) g_object_unref(cancellable);
     }
-    pending.clear();
+  };
+
+  explicit State(GtkWindow* parent) { g_weak_ref_init(&parent_ref, parent); }
+
+  ~State() { g_weak_ref_clear(&parent_ref); }
+
+  [[nodiscard]] GtkWindow* ref_parent_window() noexcept {
+    gpointer obj = g_weak_ref_get(&parent_ref);
+    if (obj == nullptr) return nullptr;
+    if (!GTK_IS_WINDOW(obj)) {
+      g_object_unref(obj);
+      return nullptr;
+    }
+    return GTK_WINDOW(obj);
   }
+
+  GWeakRef parent_ref{};
+  std::mutex mu;
+  std::unordered_map<uint64_t, std::shared_ptr<PendingDialog>> pending;
 };
 
 namespace {
@@ -83,17 +101,23 @@ void apply_initial_dir(GtkFileDialog* dialog, const std::optional<std::string>& 
   }
 }
 
-void untrack_request(const std::shared_ptr<GtkFilesystemHost::State>& state, uint64_t request_id) {
-  GCancellable* old = nullptr;
-  {
-    std::lock_guard<std::mutex> lock(state->mu);
-    const auto it = state->pending.find(request_id);
-    if (it != state->pending.end()) {
-      old = it->second;
-      state->pending.erase(it);
-    }
+void untrack_request(
+    const std::shared_ptr<GtkFilesystemHost::State>& state,
+    uint64_t request_id,
+    const std::shared_ptr<GtkFilesystemHost::State::PendingDialog>& expected) {
+  std::lock_guard<std::mutex> lock(state->mu);
+  if (const auto it = state->pending.find(request_id);
+      it != state->pending.end() && it->second == expected) {
+    state->pending.erase(it);
   }
-  if (old != nullptr) g_object_unref(old);
+}
+
+bool is_dialog_cancelled_error(
+    const GError* err, const GtkFilesystemHost::State::PendingDialog& entry) noexcept {
+  if (entry.cancelled.load(std::memory_order_acquire)) return true;
+  if (err == nullptr) return false;
+  return g_error_matches(err, GTK_DIALOG_ERROR, GTK_DIALOG_ERROR_CANCELLED) != FALSE ||
+         g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED) != FALSE;
 }
 
 struct PickCtx {
@@ -101,12 +125,13 @@ struct PickCtx {
   bool allow_multiple = false;
   bool pick_directories = false;
   std::shared_ptr<GtkFilesystemHost::State> state;
+  std::shared_ptr<GtkFilesystemHost::State::PendingDialog> entry;
   std::function<void(int32_t, std::vector<std::string>)> on_done;
 };
 
 void on_pick_dialog_ready(GObject* source, GAsyncResult* res, gpointer user_data) {
   std::unique_ptr<PickCtx> ctx(static_cast<PickCtx*>(user_data));
-  untrack_request(ctx->state, ctx->request_id);
+  untrack_request(ctx->state, ctx->request_id, ctx->entry);
   auto* dialog = GTK_FILE_DIALOG(source);
   GError* err = nullptr;
   std::vector<std::string> paths;
@@ -138,8 +163,13 @@ void on_pick_dialog_ready(GObject* source, GAsyncResult* res, gpointer user_data
     }
   }
 
+  if (ctx->entry->completed.exchange(true, std::memory_order_acq_rel)) {
+    if (err != nullptr) g_error_free(err);
+    return;
+  }
+
   if (err != nullptr) {
-    const bool cancelled = g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED) != FALSE;
+    const bool cancelled = is_dialog_cancelled_error(err, *ctx->entry);
     const bool dismissed = g_error_matches(err, GTK_DIALOG_ERROR, GTK_DIALOG_ERROR_DISMISSED) != FALSE;
     g_error_free(err);
     if (cancelled) {
@@ -157,16 +187,24 @@ void on_pick_dialog_ready(GObject* source, GAsyncResult* res, gpointer user_data
 struct SaveCtx {
   uint64_t request_id = 0u;
   std::shared_ptr<GtkFilesystemHost::State> state;
+  std::shared_ptr<GtkFilesystemHost::State::PendingDialog> entry;
   std::function<void(int32_t, std::optional<std::string>)> on_done;
 };
 
 void on_save_dialog_ready(GObject* source, GAsyncResult* res, gpointer user_data) {
   std::unique_ptr<SaveCtx> ctx(static_cast<SaveCtx*>(user_data));
-  untrack_request(ctx->state, ctx->request_id);
+  untrack_request(ctx->state, ctx->request_id, ctx->entry);
   GError* err = nullptr;
   GFile* f = gtk_file_dialog_save_finish(GTK_FILE_DIALOG(source), res, &err);
+
+  if (ctx->entry->completed.exchange(true, std::memory_order_acq_rel)) {
+    if (f != nullptr) g_object_unref(f);
+    if (err != nullptr) g_error_free(err);
+    return;
+  }
+
   if (err != nullptr) {
-    const bool cancelled = g_error_matches(err, G_IO_ERROR, G_IO_ERROR_CANCELLED) != FALSE;
+    const bool cancelled = is_dialog_cancelled_error(err, *ctx->entry);
     const bool dismissed = g_error_matches(err, GTK_DIALOG_ERROR, GTK_DIALOG_ERROR_DISMISSED) != FALSE;
     g_error_free(err);
     if (f != nullptr) g_object_unref(f);
@@ -192,40 +230,36 @@ void on_save_dialog_ready(GObject* source, GAsyncResult* res, gpointer user_data
 
 }  // namespace
 
-GtkFilesystemHost::GtkFilesystemHost(GtkWindow* parent) : state_(std::make_shared<State>()) {
-  g_weak_ref_init(&parent_ref_, parent);
+GtkFilesystemHost::GtkFilesystemHost(
+    GtkWindow* parent, std::shared_ptr<nve::os_modules::UiDispatchGate> gate)
+    : gate_(gate != nullptr ? std::move(gate) : std::make_shared<nve::os_modules::UiDispatchGate>()),
+      state_(std::make_shared<State>(parent)) {}
+
+void GtkFilesystemHost::set_dispatch_gate(
+    std::shared_ptr<nve::os_modules::UiDispatchGate> gate) noexcept {
+  if (gate != nullptr) gate_ = std::move(gate);
 }
 
 GtkFilesystemHost::~GtkFilesystemHost() {
-  std::vector<GCancellable*> to_cancel;
+  std::vector<std::shared_ptr<State::PendingDialog>> active;
   {
     std::lock_guard<std::mutex> lock(state_->mu);
-    to_cancel.reserve(state_->pending.size());
-    for (auto& [id, c] : state_->pending) {
+    active.reserve(state_->pending.size());
+    for (auto& [id, entry] : state_->pending) {
       (void)id;
-      if (c != nullptr) to_cancel.push_back(c);
+      entry->cancelled.store(true, std::memory_order_release);
+      entry->completed.store(true, std::memory_order_release);
+      active.push_back(std::move(entry));
     }
     state_->pending.clear();
   }
-  for (GCancellable* c : to_cancel) {
-    g_cancellable_cancel(c);
-    g_object_unref(c);
+  for (const auto& entry : active) {
+    nve::os_modules::cancel_g_cancellable_on_gtk_main(gate_, entry->cancellable);
   }
-  g_weak_ref_clear(&parent_ref_);
 }
 
 void GtkFilesystemHost::set_parent_window(GtkWindow* parent) noexcept {
-  g_weak_ref_set(&parent_ref_, parent);
-}
-
-GtkWindow* GtkFilesystemHost::ref_parent_window() noexcept {
-  gpointer obj = g_weak_ref_get(&parent_ref_);
-  if (obj == nullptr) return nullptr;
-  if (!GTK_IS_WINDOW(obj)) {
-    g_object_unref(obj);
-    return nullptr;
-  }
-  return GTK_WINDOW(obj);
+  g_weak_ref_set(&state_->parent_ref, parent);
 }
 
 std::string GtkFilesystemHost::standardPath(
@@ -268,41 +302,80 @@ void GtkFilesystemHost::pickFiles(
     const nve::hybrid::FilePickerOptions& opts,
     std::function<void(int32_t, std::vector<std::string>)> on_done) {
 #if GTK_CHECK_VERSION(4, 10, 0)
-  GtkFileDialog* dialog = gtk_file_dialog_new();
-  gtk_file_dialog_set_modal(dialog, TRUE);
-  if (opts.title.has_value() && !opts.title->empty()) {
-    gtk_file_dialog_set_title(dialog, opts.title->c_str());
-  }
-  apply_initial_dir(dialog, opts.initialDir);
-  if (!opts.pickDirectories) apply_filters(dialog, opts.filters);
-
-  GCancellable* cancellable = g_cancellable_new();
+  auto entry = std::make_shared<State::PendingDialog>();
+  entry->cancellable = g_cancellable_new();
+  std::shared_ptr<State::PendingDialog> displaced;
   {
     std::lock_guard<std::mutex> lock(state_->mu);
-    state_->pending[request_id] = cancellable;  // owns initial ref
+    auto it = state_->pending.find(request_id);
+    if (it != state_->pending.end()) {
+      displaced = std::move(it->second);
+      it->second = entry;
+    } else {
+      state_->pending.emplace(request_id, entry);
+    }
+  }
+  if (displaced != nullptr) {
+    displaced->cancelled.store(true, std::memory_order_release);
+    nve::os_modules::cancel_g_cancellable_on_gtk_main(gate_, displaced->cancellable);
   }
 
-  GtkWindow* parent = ref_parent_window();
-  auto* ctx = new PickCtx{
-      .request_id = request_id,
-      .allow_multiple = opts.allowMultiple,
-      .pick_directories = opts.pickDirectories,
-      .state = state_,
-      .on_done = std::move(on_done),
+  auto shared_cb =
+      std::make_shared<std::function<void(int32_t, std::vector<std::string>)>>(std::move(on_done));
+  const auto state = state_;
+  auto abort_fn = [state, entry, request_id, shared_cb]() {
+    untrack_request(state, request_id, entry);
+    if (!entry->completed.exchange(true, std::memory_order_acq_rel) && *shared_cb) {
+      (*shared_cb)(NVE_MOD_CANCELLED, {});
+    }
   };
 
-  if (opts.pickDirectories && opts.allowMultiple) {
-    gtk_file_dialog_select_multiple_folders(dialog, parent, cancellable, &on_pick_dialog_ready, ctx);
-  } else if (opts.pickDirectories) {
-    gtk_file_dialog_select_folder(dialog, parent, cancellable, &on_pick_dialog_ready, ctx);
-  } else if (opts.allowMultiple) {
-    gtk_file_dialog_open_multiple(dialog, parent, cancellable, &on_pick_dialog_ready, ctx);
-  } else {
-    gtk_file_dialog_open(dialog, parent, cancellable, &on_pick_dialog_ready, ctx);
-  }
+  nve::os_modules::post_to_gtk_main(
+      gate_,
+      [state, entry, request_id, opts, shared_cb]() mutable {
+        if (entry->completed.load(std::memory_order_acquire)) return;
+        if (entry->cancelled.load(std::memory_order_acquire)) {
+          untrack_request(state, request_id, entry);
+          if (!entry->completed.exchange(true, std::memory_order_acq_rel) && *shared_cb) {
+            (*shared_cb)(NVE_MOD_CANCELLED, {});
+          }
+          return;
+        }
+        GtkFileDialog* dialog = gtk_file_dialog_new();
+        gtk_file_dialog_set_modal(dialog, TRUE);
+        if (opts.title.has_value() && !opts.title->empty()) {
+          gtk_file_dialog_set_title(dialog, opts.title->c_str());
+        }
+        apply_initial_dir(dialog, opts.initialDir);
+        if (!opts.pickDirectories) apply_filters(dialog, opts.filters);
 
-  if (parent != nullptr) g_object_unref(parent);
-  g_object_unref(dialog);
+        GtkWindow* parent = state->ref_parent_window();
+        auto* ctx = new PickCtx{
+            .request_id = request_id,
+            .allow_multiple = opts.allowMultiple,
+            .pick_directories = opts.pickDirectories,
+            .state = state,
+            .entry = entry,
+            .on_done = std::move(*shared_cb),
+        };
+        // `entry` stays pinned locally across the GTK call so `entry->cancellable` cannot be freed
+        // even if `cancel()` runs concurrently on another thread.
+        if (opts.pickDirectories && opts.allowMultiple) {
+          gtk_file_dialog_select_multiple_folders(
+              dialog, parent, entry->cancellable, &on_pick_dialog_ready, ctx);
+        } else if (opts.pickDirectories) {
+          gtk_file_dialog_select_folder(
+              dialog, parent, entry->cancellable, &on_pick_dialog_ready, ctx);
+        } else if (opts.allowMultiple) {
+          gtk_file_dialog_open_multiple(
+              dialog, parent, entry->cancellable, &on_pick_dialog_ready, ctx);
+        } else {
+          gtk_file_dialog_open(dialog, parent, entry->cancellable, &on_pick_dialog_ready, ctx);
+        }
+        if (parent != nullptr) g_object_unref(parent);
+        g_object_unref(dialog);
+      },
+      std::move(abort_fn));
 #else
   (void)request_id;
   (void)opts;
@@ -316,33 +389,68 @@ void GtkFilesystemHost::saveFile(
     const nve::hybrid::SaveFileOptions& opts,
     std::function<void(int32_t, std::optional<std::string>)> on_done) {
 #if GTK_CHECK_VERSION(4, 10, 0)
-  GtkFileDialog* dialog = gtk_file_dialog_new();
-  gtk_file_dialog_set_modal(dialog, TRUE);
-  if (opts.title.has_value() && !opts.title->empty()) {
-    gtk_file_dialog_set_title(dialog, opts.title->c_str());
-  }
-  if (opts.defaultName.has_value() && !opts.defaultName->empty()) {
-    gtk_file_dialog_set_initial_name(dialog, opts.defaultName->c_str());
-  }
-  apply_initial_dir(dialog, opts.initialDir);
-  apply_filters(dialog, opts.filters);
-
-  GCancellable* cancellable = g_cancellable_new();
+  auto entry = std::make_shared<State::PendingDialog>();
+  entry->cancellable = g_cancellable_new();
+  std::shared_ptr<State::PendingDialog> displaced;
   {
     std::lock_guard<std::mutex> lock(state_->mu);
-    state_->pending[request_id] = cancellable;
+    auto it = state_->pending.find(request_id);
+    if (it != state_->pending.end()) {
+      displaced = std::move(it->second);
+      it->second = entry;
+    } else {
+      state_->pending.emplace(request_id, entry);
+    }
+  }
+  if (displaced != nullptr) {
+    displaced->cancelled.store(true, std::memory_order_release);
+    nve::os_modules::cancel_g_cancellable_on_gtk_main(gate_, displaced->cancellable);
   }
 
-  GtkWindow* parent = ref_parent_window();
-  auto* ctx = new SaveCtx{
-      .request_id = request_id,
-      .state = state_,
-      .on_done = std::move(on_done),
+  auto shared_cb =
+      std::make_shared<std::function<void(int32_t, std::optional<std::string>)>>(std::move(on_done));
+  const auto state = state_;
+  auto abort_fn = [state, entry, request_id, shared_cb]() {
+    untrack_request(state, request_id, entry);
+    if (!entry->completed.exchange(true, std::memory_order_acq_rel) && *shared_cb) {
+      (*shared_cb)(NVE_MOD_CANCELLED, std::nullopt);
+    }
   };
-  gtk_file_dialog_save(dialog, parent, cancellable, &on_save_dialog_ready, ctx);
 
-  if (parent != nullptr) g_object_unref(parent);
-  g_object_unref(dialog);
+  nve::os_modules::post_to_gtk_main(
+      gate_,
+      [state, entry, request_id, opts, shared_cb]() mutable {
+        if (entry->completed.load(std::memory_order_acquire)) return;
+        if (entry->cancelled.load(std::memory_order_acquire)) {
+          untrack_request(state, request_id, entry);
+          if (!entry->completed.exchange(true, std::memory_order_acq_rel) && *shared_cb) {
+            (*shared_cb)(NVE_MOD_CANCELLED, std::nullopt);
+          }
+          return;
+        }
+        GtkFileDialog* dialog = gtk_file_dialog_new();
+        gtk_file_dialog_set_modal(dialog, TRUE);
+        if (opts.title.has_value() && !opts.title->empty()) {
+          gtk_file_dialog_set_title(dialog, opts.title->c_str());
+        }
+        if (opts.defaultName.has_value() && !opts.defaultName->empty()) {
+          gtk_file_dialog_set_initial_name(dialog, opts.defaultName->c_str());
+        }
+        apply_initial_dir(dialog, opts.initialDir);
+        apply_filters(dialog, opts.filters);
+
+        GtkWindow* parent = state->ref_parent_window();
+        auto* ctx = new SaveCtx{
+            .request_id = request_id,
+            .state = state,
+            .entry = entry,
+            .on_done = std::move(*shared_cb),
+        };
+        gtk_file_dialog_save(dialog, parent, entry->cancellable, &on_save_dialog_ready, ctx);
+        if (parent != nullptr) g_object_unref(parent);
+        g_object_unref(dialog);
+      },
+      std::move(abort_fn));
 #else
   (void)request_id;
   (void)opts;
@@ -351,18 +459,18 @@ void GtkFilesystemHost::saveFile(
 }
 
 void GtkFilesystemHost::cancel(NveSurfaceToken /*surface*/, uint64_t request_id) {
-  GCancellable* cancellable = nullptr;
+  std::shared_ptr<State::PendingDialog> entry;
   {
     std::lock_guard<std::mutex> lock(state_->mu);
     const auto it = state_->pending.find(request_id);
     if (it != state_->pending.end()) {
-      cancellable = it->second;
+      entry = std::move(it->second);
       state_->pending.erase(it);
     }
   }
-  if (cancellable != nullptr) {
-    g_cancellable_cancel(cancellable);
-    g_object_unref(cancellable);
+  if (entry != nullptr) {
+    entry->cancelled.store(true, std::memory_order_release);
+    nve::os_modules::cancel_g_cancellable_on_gtk_main(gate_, entry->cancellable);
   }
 }
 

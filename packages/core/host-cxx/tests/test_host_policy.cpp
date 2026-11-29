@@ -144,6 +144,27 @@ void test_launch_args() {
   CHECK(parse({"--screenshot", "out.bmp", "--width", "5"}, x, nullptr, extra) == LaunchParse::Run);
   CHECK(shot == "out.bmp" && x.width == 5);
   CHECK(parse({"--screenshot"}, x, nullptr, extra) == LaunchParse::Error);
+  // Positional deep-link URLs are accepted once; invalid tokens, 1-char drive prefixes, and duplicates fail.
+  {
+    LaunchOptions dl;
+    CHECK(parse({"nve://open/42"}, dl, &error) == LaunchParse::Run);
+    CHECK(dl.initial_url == "nve://open/42");
+  }
+  {
+    LaunchOptions dl;
+    CHECK(parse({"--width", "800", "--schema", "2", "nve://open/42?a=1"}, dl, &error) == LaunchParse::Run);
+    CHECK(dl.width == 800 && dl.schema_version == 2u && dl.initial_url == "nve://open/42?a=1");
+  }
+  for (const std::vector<const char*>& bad_dl : std::vector<std::vector<const char*>>{
+           {"not-a-url"},
+           {"C:\\Windows\\System32\\cmd.exe"},
+           {"nve://bad\nurl"},
+           {"nve://open/1", "nve://open/2"},
+       }) {
+    LaunchOptions e;
+    error.clear();
+    CHECK(parse(bad_dl, e, &error) == LaunchParse::Error && !error.empty());
+  }
 #if defined(_WIN32)
   // `wmain`: UTF-16 paths survive any code page; lone surrogates are rejected.
   LaunchOptions wo;

@@ -11,6 +11,9 @@
 namespace nve::clipboard_win {
 
 std::vector<char16_t> encode_cf_unicodetext(std::string_view utf8) {
+  if (utf8.find('\0') != std::string_view::npos) {
+    throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "clipboard text must not contain NUL bytes");
+  }
   const std::optional<std::u16string> wide = nve::host::utf8_to_utf16(utf8);
   if (!wide.has_value()) {
     throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "clipboard text is not valid UTF-8");

@@ -13,19 +13,28 @@
 #include "NveQtWidgetInternal.hpp"
 #include "qt_test_helpers.hpp"
 
+#include <nve/host/launch_options.hpp>
+
 #include <QApplication>
 #include <QColor>
 #include <QFileOpenEvent>
+#include <QFont>
 #include <QGuiApplication>
 #include <QPalette>
 #include <QStyleHints>
 #include <QUrl>
+#include <QWidget>
 
 #if defined(__APPLE__)
 #include <unistd.h>
 #endif
 
+#include <atomic>
+#include <chrono>
+#include <cstring>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 extern "C" int32_t nve_runtime_register_wire_bridge(
@@ -102,6 +111,173 @@ void test_qt_filesystem_and_cancel(nve::filesystem_qt::QtFilesystemHost& fs) {
   fs.cancel(kSurf, 502u);
   spin(8);
   NVE_CHECK(save_st == NVE_MOD_CANCELLED);
+
+  // P1 #5: Destroying the parent QWidget while a QFileDialog is open must complete with
+  // `NVE_MOD_CANCELLED` via `QObject::destroyed` instead of hanging forever.
+  {
+    int32_t parent_destroy_st = 0;
+    int call_count = 0;
+    auto* temp_parent = new QWidget();
+    fs.set_parent_widget(temp_parent);
+    fs.pickFiles(kSurf, 503u, popts, [&](int32_t st, std::vector<std::string>) {
+      parent_destroy_st = st;
+      ++call_count;
+    });
+    delete temp_parent;
+    fs.set_parent_widget(nullptr);
+    spin(8);
+    NVE_CHECK(call_count == 1 && parent_destroy_st == NVE_MOD_CANCELLED);
+  }
+}
+
+void test_qt_offthread_wire_bridge_and_shutdown(NveQtDirectModules& mods) {
+  // 1. CLI deep-link parsing with `--quick` extra flag.
+  {
+    h::LaunchOptions lo;
+    bool quick = false;
+    std::string err;
+    const auto quick_flag = [&quick](std::string_view f, const char*) {
+      if (f != "--quick") return 0;
+      quick = true;
+      return 1;
+    };
+    const char* argv[] = {"nve_qt_shell", "--quick", "nve://open/42"};
+    NVE_CHECK(h::parse_launch_args(3, argv, lo, &err, quick_flag) == h::LaunchParse::Run);
+    NVE_CHECK(quick && lo.initial_url == "nve://open/42");
+  }
+
+  // 2. Lock-only off-thread `getTheme()` completes without pumping Qt events.
+  std::atomic<bool> theme_ok{false};
+  std::thread theme_worker([&]() {
+    const hy::RawThemeSnapshot snap = mods.system_env().getTheme(kSurf);
+    theme_ok.store(snap.accentRgba != 0u && snap.scaleFactorX100 >= 50u, std::memory_order_release);
+  });
+  theme_worker.join();
+  NVE_CHECK(theme_ok.load(std::memory_order_acquire));
+
+  // 3. P2 #1: Off-thread macOS haptics safely dispatches to main queue without crashing.
+#if defined(__APPLE__)
+  std::thread hap_worker([&]() { mods.haptics().selection(kSurf); });
+  hap_worker.join();
+#endif
+
+  // 4. P0 #3 + P1 #6: Off-thread `wire_to_direct_clipboard` + off-thread `QtFilesystemHost`
+  //    open/cancel marshal safely onto Qt GUI thread with exact caller `request_id` echo.
+  struct WireCapture {
+    std::mutex mu;
+    bool done = false;
+    uint64_t req_id = 0u;
+    int32_t status = -999;
+    std::vector<uint8_t> payload;
+  };
+  const auto on_wire_done = [](void* ctx, uint64_t req_id, int32_t status, const uint8_t* ptr,
+                               size_t len) noexcept {
+    auto* cap = static_cast<WireCapture*>(ctx);
+    std::lock_guard<std::mutex> lock(cap->mu);
+    cap->req_id = req_id;
+    cap->status = status;
+    if (ptr != nullptr && len > 0u) cap->payload.assign(ptr, ptr + len);
+    cap->done = true;
+  };
+
+  const NveRuntimeApi* api = nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION);
+  const void* cb_ops = api->get_host_ops(
+      NVE_MOD_CLIPBOARD_SERVICE_ID, NVE_MOD_CLIPBOARD_SCHEMA_HASH, sizeof(NveModClipboardHostOps));
+  NVE_CHECK(cb_ops != nullptr);
+
+  WireCapture write_cap, read_cap, async_cap;
+  std::atomic<int32_t> offthread_fs_cancel_st{0};
+  std::atomic<bool> offthread_fs_done{false};
+  std::atomic<bool> worker_finished{false};
+
+  std::thread rpc_worker([&]() {
+    constexpr std::string_view kWireText = "nve-qt-wire-offthread-4c";
+    NVE_CHECK(hy::ClipboardHostRegistration::wire_to_direct_clipboard(
+                  cb_ops, kSurf, 7101u, NVE_MOD_CLIPBOARD_METHOD_WRITE_TEXT,
+                  reinterpret_cast<const uint8_t*>(kWireText.data()), kWireText.size(),
+                  on_wire_done, &write_cap) == NVE_MOD_OK);
+    NVE_CHECK(hy::ClipboardHostRegistration::wire_to_direct_clipboard(
+                  cb_ops, kSurf, 7102u, NVE_MOD_CLIPBOARD_METHOD_READ_TEXT, nullptr, 0u,
+                  on_wire_done, &read_cap) == NVE_MOD_OK);
+    NVE_CHECK(hy::ClipboardHostRegistration::wire_to_direct_clipboard(
+                  cb_ops, kSurf, 7103u, NVE_MOD_CLIPBOARD_METHOD_READ_TEXT_ASYNC, nullptr, 0u,
+                  on_wire_done, &async_cap) == NVE_MOD_OK);
+
+    // Off-thread `pickFiles` + `cancel` (must never touch QWidget off GUI thread).
+    hy::FilePickerOptions popts{};
+    popts.title = "Offthread Qt Picker";
+    mods.filesystem().pickFiles(
+        kSurf, 7104u, popts, [&](int32_t st, std::vector<std::string>) {
+          offthread_fs_cancel_st.store(st, std::memory_order_release);
+          offthread_fs_done.store(true, std::memory_order_release);
+        });
+    mods.filesystem().cancel(kSurf, 7104u);
+    worker_finished.store(true, std::memory_order_release);
+  });
+
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (std::chrono::steady_clock::now() < deadline) {
+    QCoreApplication::processEvents();
+    bool all_done = false;
+    {
+      std::lock_guard<std::mutex> l1(write_cap.mu);
+      std::lock_guard<std::mutex> l2(read_cap.mu);
+      std::lock_guard<std::mutex> l3(async_cap.mu);
+      all_done = worker_finished.load(std::memory_order_acquire) && write_cap.done &&
+                 read_cap.done && async_cap.done && offthread_fs_done.load(std::memory_order_acquire);
+    }
+    if (all_done) break;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  rpc_worker.join();
+  NVE_CHECK(write_cap.done && write_cap.req_id == 7101u && write_cap.status == NVE_MOD_OK);
+  NVE_CHECK(read_cap.done && read_cap.req_id == 7102u && read_cap.status == NVE_MOD_OK);
+  NVE_CHECK(read_cap.payload.size() > 1u && read_cap.payload[0] == 1u);
+  NVE_CHECK(std::string(reinterpret_cast<const char*>(read_cap.payload.data() + 1u),
+                        read_cap.payload.size() - 1u) == "nve-qt-wire-offthread-4c");
+  NVE_CHECK(async_cap.done && async_cap.req_id == 7103u && async_cap.status == NVE_MOD_OK);
+  NVE_CHECK(async_cap.payload.size() > 1u && async_cap.payload[0] == 1u);
+  NVE_CHECK(std::string(reinterpret_cast<const char*>(async_cap.payload.data() + 1u),
+                        async_cap.payload.size() - 1u) == "nve-qt-wire-offthread-4c");
+  NVE_CHECK(offthread_fs_done.load(std::memory_order_acquire) &&
+            offthread_fs_cancel_st.load(std::memory_order_acquire) == NVE_MOD_CANCELLED);
+  mods.clipboard().clear(kSurf);
+
+  // 5. P2 #2: Live `QGuiApplication::setFont` updates `fontScaleX1000`.
+  {
+    const QFont orig_font = QGuiApplication::font();
+    const double base_pt = orig_font.pointSizeF();
+    if (base_pt > 0.0) {
+      QFont scaled_font = orig_font;
+      scaled_font.setPointSizeF(base_pt * 1.5);
+      QGuiApplication::setFont(scaled_font);
+      spin(4);
+      const hy::RawThemeSnapshot scaled_snap = mods.system_env().getTheme(kSurf);
+      QGuiApplication::setFont(orig_font);
+      spin(4);
+      NVE_CHECK(scaled_snap.fontScaleX1000 >= 1400u && scaled_snap.fontScaleX1000 <= 1600u);
+    }
+  }
+
+  // 6. P0 #3 shutdown abort: closing `UiDispatchGate` wakes a blocked off-thread sync call with
+  //    `NVE_MOD_CANCELLED` without deadlocking when the Qt event loop is not running.
+  {
+    auto gate = std::make_shared<nve::os_modules::UiDispatchGate>();
+    nve::clipboard_qt::QtClipboardHost shut_cb(gate);
+    std::atomic<int32_t> abort_code{0};
+    std::thread blocked([&]() {
+      try {
+        (void)shut_cb.readText(kSurf);
+      } catch (const h::DirectError& e) {
+        abort_code.store(e.code(), std::memory_order_release);
+      }
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    gate->close();
+    blocked.join();
+    NVE_CHECK(abort_code.load(std::memory_order_acquire) == NVE_MOD_CANCELLED);
+    spin(4);
+  }
 }
 
 void test_qt_secure_store_linking_and_haptics(NveQtDirectModules& mods) {
@@ -204,6 +380,7 @@ void test_qt_direct_cdylib_retained_events_and_teardown() {
   test_qt_clipboard_leaf(mods.clipboard());
   test_qt_filesystem_and_cancel(mods.filesystem());
   test_qt_secure_store_linking_and_haptics(mods);
+  test_qt_offthread_wire_bridge_and_shutdown(mods);
 
   {
     NveQtWidget widget(QtHostConfig{.surface_id = 42u, .width = 400.0f, .height = 240.0f});

@@ -34,7 +34,9 @@ if(TARGET PkgConfig::GTK4 AND NOT TARGET nve_filesystem_gtk)
   add_library(nve_filesystem_gtk STATIC EXCLUDE_FROM_ALL gtk/NveFilesystemGtk.cpp)
   add_library(nve::filesystem_gtk ALIAS nve_filesystem_gtk)
   set_target_properties(nve_filesystem_gtk PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON AUTOMOC OFF)
-  target_include_directories(nve_filesystem_gtk PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+  target_include_directories(nve_filesystem_gtk PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/include")
   target_compile_options(nve_filesystem_gtk PRIVATE ${_nve_mod_warnings})
   target_link_libraries(nve_filesystem_gtk PUBLIC nve::filesystem_cxx PkgConfig::GTK4)
 endif()
@@ -43,7 +45,9 @@ if(TARGET Qt6::Widgets AND NOT TARGET nve_filesystem_qt)
   add_library(nve_filesystem_qt STATIC EXCLUDE_FROM_ALL qt/NveFilesystemQt.cpp)
   add_library(nve::filesystem_qt ALIAS nve_filesystem_qt)
   set_target_properties(nve_filesystem_qt PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
-  target_include_directories(nve_filesystem_qt PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+  target_include_directories(nve_filesystem_qt PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/include")
   target_compile_definitions(nve_filesystem_qt PRIVATE QT_NO_KEYWORDS)
   target_compile_options(nve_filesystem_qt PRIVATE ${_nve_mod_warnings})
   target_link_libraries(nve_filesystem_qt PUBLIC nve::filesystem_cxx Qt6::Widgets)

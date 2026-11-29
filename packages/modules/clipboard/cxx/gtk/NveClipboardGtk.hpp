@@ -3,6 +3,7 @@
 
 #include <gtk/gtk.h>
 #include <nve/clipboard/ClipboardHybridSpec.generated.hpp>
+#include <nve/os_modules/ui_dispatch_gate.hpp>
 
 #include <memory>
 
@@ -17,11 +18,15 @@ namespace nve::clipboard_gtk {
 /// - `readTextAsync` uses `gdk_clipboard_read_text_async` with `GCancellable` cancellation.
 class GtkClipboardHost final : public nve::hybrid::HybridClipboardHost {
  public:
-  explicit GtkClipboardHost(GdkDisplay* display = nullptr);
+  explicit GtkClipboardHost(
+      GdkDisplay* display = nullptr,
+      std::shared_ptr<nve::os_modules::UiDispatchGate> gate = nullptr);
   ~GtkClipboardHost() override;
 
   GtkClipboardHost(const GtkClipboardHost&) = delete;
   GtkClipboardHost& operator=(const GtkClipboardHost&) = delete;
+
+  void set_dispatch_gate(std::shared_ptr<nve::os_modules::UiDispatchGate> gate) noexcept;
 
   std::optional<std::string> readText(NveSurfaceToken surface) override;
   void writeText(NveSurfaceToken surface, std::string_view text) override;
@@ -39,6 +44,7 @@ class GtkClipboardHost final : public nve::hybrid::HybridClipboardHost {
   [[nodiscard]] GdkClipboard* clipboard() const noexcept;
 
   GdkDisplay* display_ = nullptr;
+  std::shared_ptr<nve::os_modules::UiDispatchGate> gate_;
   std::shared_ptr<State> state_;
 };
 

@@ -4,9 +4,8 @@
 #include <nve/linking/linking_validate.hpp>
 
 #if defined(_WIN32)
-#include <windows.h>
+#include "NveLinkingWinDetail.hpp"
 #include <shellapi.h>
-#include <shlwapi.h>
 #endif
 
 namespace nve::linking_win {
@@ -52,6 +51,7 @@ void WinLinkingHost::openUrl(NveSurfaceToken /*surface*/, std::string_view url) 
     throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "URL is not valid UTF-8");
   }
   const std::wstring wurl(reinterpret_cast<const wchar_t*>(u16->data()), u16->size());
+  nve::linking_win_detail::ScopedComSta com_sta;
   const HINSTANCE rc = ::ShellExecuteW(
       static_cast<HWND>(owner_hwnd_.load(std::memory_order_acquire)), L"open", wurl.c_str(),
       nullptr, nullptr, SW_SHOWNORMAL);
@@ -71,15 +71,8 @@ bool WinLinkingHost::canOpenUrl(NveSurfaceToken /*surface*/, std::string_view ur
     return false;
   }
 #if defined(_WIN32)
-  const std::string_view scheme = nve::linking_cxx::extract_url_scheme(valid);
-  const auto u16 = nve::host::utf8_to_utf16(scheme);
-  if (!u16.has_value()) return false;
-  const std::wstring wscheme(reinterpret_cast<const wchar_t*>(u16->data()), u16->size());
-  DWORD cch = 0u;
-  const HRESULT hr = ::AssocQueryStringW(
-      ASSOCF_INIT_IGNOREUNKNOWN | ASSOCF_NOFIXUPS, ASSOCSTR_COMMAND, wscheme.c_str(), L"open",
-      nullptr, &cch);
-  return (hr == S_OK || hr == S_FALSE) && cch > 1u;
+  return nve::linking_win_detail::win32_assoc_has_protocol_handler(
+      nve::linking_cxx::extract_url_scheme(valid));
 #else
   throw nve::host::DirectError(NVE_MOD_UNSUPPORTED, "Win32 AssocQueryStringW requires Windows");
 #endif

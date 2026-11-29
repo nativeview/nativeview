@@ -60,7 +60,8 @@ CfGuard make_cf_dict(CFIndex cap) {
 [[noreturn]] void throw_os_status(OSStatus status) {
   switch (status) {
     case errSecAuthFailed:
-      throw nve::host::DirectError(NVE_MOD_PERMISSION_DENIED, "Keychain authentication failed");
+    case errSecInteractionNotAllowed:
+      throw nve::host::DirectError(NVE_MOD_PERMISSION_DENIED, "Keychain access denied or locked");
     case errSecUserCanceled:
       throw nve::host::DirectError(NVE_MOD_CANCELLED, "Keychain operation cancelled by user");
     default:

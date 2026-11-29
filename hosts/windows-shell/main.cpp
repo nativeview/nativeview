@@ -7,19 +7,14 @@
 
 #include <nve/host/demo_counter_app.hpp>
 #include <nve/host/launch_options.hpp>
-#include <nve/host/utf16.hpp>
-#include <nve/linking/linking_validate.hpp>
 
 #include <atomic>
 #include <charconv>
 #include <chrono>
 #include <cmath>
-#include <cwchar>
 #include <iostream>
-#include <optional>
 #include <string>
 #include <thread>
-#include <vector>
 
 extern "C" int32_t nve_runtime_register_wire_bridge(
     NveInterfaceId interface_id, uint64_t schema_hash, NveDirectWireBridgeFn bridge_fn);
@@ -36,7 +31,6 @@ using nve::win::NveWinHost;
 struct Options : nve::host::LaunchOptions {
   std::string screenshot_path;
   float scale = 1.0f;  // --screenshot only (a window follows its monitor's DPI)
-  std::optional<std::string> initial_url;
 };
 
 std::atomic<HWND> g_main_window{nullptr};
@@ -91,32 +85,50 @@ void persist(NveWinHost& host, const Options& o, const char* trigger) {
 }
 
 int screenshot(Options& o) {
-  std::string error;
-  const auto host = NveWinHost::create(nve::win::WinHostConfig{.surface_id = 1u,
-                                                               .width = static_cast<float>(o.width),
-                                                               .height = static_cast<float>(o.height),
-                                                               .scale_factor = o.scale},
-                                       &error);
-  if (host == nullptr) {
-    std::cerr << "[nve-windows-shell] " << error << "\n";
-    return 1;
+  // Register Direct-FFI OS modules before creating `host` so apps using `system-env` / `linking`
+  // render identically in `--screenshot` mode and release all leases before unregister.
+  nve::win::NveWinDirectModules direct_modules;
+  if (!o.initial_url.empty()) {
+    direct_modules.linking().set_initial_url(o.initial_url);
   }
-  if (!load_app(*host, o)) return 1;  // a screenshot of a fallback app would be a false result
-  // Paired frames arrive in the background: give the first one a moment.
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-  while (host->is_paired() && host->view_count() == 0u && std::chrono::steady_clock::now() < deadline) {
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    (void)host->pump();
+  (void)direct_modules.register_all(
+      nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION), &nve_runtime_register_wire_bridge);
+
+  int rc = 0;
+  {
+    std::string error;
+    const auto host = NveWinHost::create(nve::win::WinHostConfig{.surface_id = 1u,
+                                                                 .width = static_cast<float>(o.width),
+                                                                 .height = static_cast<float>(o.height),
+                                                                 .scale_factor = o.scale},
+                                         &error);
+    if (host == nullptr) {
+      std::cerr << "[nve-windows-shell] " << error << "\n";
+      rc = 1;
+    } else if (!load_app(*host, o)) {
+      rc = 1;  // a screenshot of a fallback app would be a false result
+    } else {
+      // Paired frames arrive in the background: give the first one a moment.
+      const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+      while (host->is_paired() && host->view_count() == 0u && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        (void)host->pump();
+      }
+      apply_state(*host, o, true);
+      const auto px = [&o](int dips) {
+        return static_cast<uint32_t>(std::max(1.0f, std::round(static_cast<float>(dips) * o.scale)));
+      };
+      if (!nve::win::render_visual_tree_to_bmp(host->visual_tree(), host->text_measurer(), px(o.width),
+                                               px(o.height), o.scale, o.screenshot_path, &error)) {
+        std::cerr << "[nve-windows-shell] screenshot '" << o.screenshot_path << "' failed: " << error << "\n";
+        rc = 1;
+      } else {
+        std::cout << "Rendered " << px(o.width) << "x" << px(o.height) << " to " << o.screenshot_path << "\n";
+      }
+    }
   }
-  apply_state(*host, o, true);
-  const auto px = [&o](int dips) { return static_cast<uint32_t>(std::max(1.0f, std::round(static_cast<float>(dips) * o.scale))); };
-  if (!nve::win::render_visual_tree_to_bmp(host->visual_tree(), host->text_measurer(), px(o.width), px(o.height), o.scale,
-                                           o.screenshot_path, &error)) {
-    std::cerr << "[nve-windows-shell] screenshot '" << o.screenshot_path << "' failed: " << error << "\n";
-    return 1;
-  }
-  std::cout << "Rendered " << px(o.width) << "x" << px(o.height) << " to " << o.screenshot_path << "\n";
-  return 0;
+  direct_modules.unregister_all();
+  return rc;
 }
 
 BOOL WINAPI on_console_ctrl(DWORD) {
@@ -128,7 +140,7 @@ BOOL WINAPI on_console_ctrl(DWORD) {
 int run_window(Options& o) {
   // Declared BEFORE `window` so `window`'s HostSession releases all direct-FFI leases first.
   nve::win::NveWinDirectModules direct_modules;
-  if (o.initial_url.has_value()) {
+  if (!o.initial_url.empty()) {
     direct_modules.linking().set_initial_url(o.initial_url);
   }
   (void)direct_modules.register_all(
@@ -144,6 +156,7 @@ int run_window(Options& o) {
       return 1;
     }
     direct_modules.set_owner_hwnd(window.hwnd());
+    direct_modules.system_env().notify_theme_changed(false);
     window.set_on_setting_change([&direct_modules](std::string_view param) {
       direct_modules.system_env().on_setting_change(param);
     });
@@ -175,22 +188,6 @@ int run_window(Options& o) {
 
 int wmain(int argc, wchar_t* argv[]) {
   Options o;
-  std::vector<std::string> utf8_args;
-  std::vector<std::string_view> arg_views;
-  utf8_args.reserve(static_cast<size_t>(argc > 0 ? argc : 0));
-  arg_views.reserve(static_cast<size_t>(argc > 0 ? argc : 0));
-  for (int i = 0; i < argc; ++i) {
-    if (argv[i] != nullptr) {
-      const size_t len = std::wcslen(argv[i]);
-      const auto u8 = nve::host::utf16_to_utf8(
-          std::u16string_view(reinterpret_cast<const char16_t*>(argv[i]), len));
-      utf8_args.push_back(u8.value_or(std::string{}));
-    } else {
-      utf8_args.emplace_back();
-    }
-    arg_views.emplace_back(utf8_args.back());
-  }
-  o.initial_url = nve::linking_cxx::extract_initial_url_from_args(arg_views);
   const nve::host::LaunchExtraFlag extra = [&o](std::string_view flag, const char* value) {
     if (value == nullptr) return 0;
     if (flag == "--screenshot") {
