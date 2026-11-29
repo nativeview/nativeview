@@ -196,7 +196,11 @@ final class NveImageCacheRegressionTests: XCTestCase {
             }
             weak let probe = cache
             cache = nil
-            XCTAssertNil(probe, "queued decodes capture the cache weakly")
+            // Queued work holds no reference. A running decode holds none while decoding, only for
+            // the instant it starts or publishes a job, so the cache goes away right after that.
+            let deadline = Date().addingTimeInterval(2)
+            while !i.isMultiple(of: 2), probe != nil, Date() < deadline { usleep(1000) }
+            XCTAssertNil(probe, "round \(i): decodes capture the cache weakly")
         }
     }
 

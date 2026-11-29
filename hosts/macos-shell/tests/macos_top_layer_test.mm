@@ -152,17 +152,19 @@ int main() {
     CHECK([host submitNve2Frame:overlay_scene(4u, kModal & ~NVE_OVERLAY_FLAGS_LIGHT_DISMISS, NVE_OVERLAY_LAYER_MODAL)]);
     CHECK([host pressTopLayerAtPoint:CGPointMake(5, 5) hitView:nil]);
 
-    // MANUAL toast: no scrim, nothing inert, presses pass through; the modal closing handed focus
-    // back to its opener.
+    // The overlay turns into a MANUAL toast: no scrim, nothing inert, presses pass through. It is
+    // still open, so focus stays in it.
     CHECK([host submitNve2Frame:overlay_scene(5u, NVE_OVERLAY_FLAGS_OPEN | NVE_OVERLAY_FLAGS_MANUAL,
                                               NVE_OVERLAY_LAYER_POPOVER)]);
     CHECK(!host.hasOpenModalOverlay && overlayCont.subviews.count == 1u && overlayCont.nveActiveSubviewStart == 0u);
-    CHECK(focused(window) == bgField);
+    CHECK(focused(window) == modalField);
     CHECK([overlayCont hitTest:NSMakePoint(2, 2)] == nil && [contentCont hitTest:NSMakePoint(10, 10)] != nil);
     CHECK(![host pressTopLayerAtPoint:CGPointMake(2, 2) hitView:nil] && host.closeRequestTargetNodeId == 0u);
 
-    // Closed: detached, not destroyed; reopening reuses the very same views.
+    // Closed with focus inside: focus returns to its opener. Detached, not destroyed; reopening
+    // reuses the very same views.
     CHECK([host submitNve2Frame:overlay_scene(6u, 0u, NVE_OVERLAY_LAYER_MODAL)]);
+    CHECK(focused(window) == bgField);
     CHECK(overlayCont.subviews.count == 0u && dialog.superview == nil && ![modalField isDescendantOf:view]);
     CHECK([view nativeViewForNodeId:kOverlay] == dialog && [view nativeViewForNodeId:kModalField] == modalField);
     CHECK([host submitNve2Frame:overlay_scene(7u, kModal, NVE_OVERLAY_LAYER_MODAL)]);
