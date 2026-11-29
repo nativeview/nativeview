@@ -138,6 +138,12 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
   - **Observed**: Apps linked against `iPhoneSimulator27.0.sdk` that still create a `UIWindow` in `UIApplicationDelegate` without `UIApplicationSceneManifest` / `UIWindowSceneDelegate` trap immediately on launch inside `UIKitCore`'s `___UIApplicationEvaluateRuntimeIssueForNoSceneLifecycleAdoption_block_invoke` (`EXC_BREAKPOINT` / `SIGTRAP`).
   - **Mitigation**: `hosts/ios-shell/Info.plist` declares `UIApplicationSceneManifest` (`NveIosSceneDelegate`) and `hosts/ios-shell/main.mm` creates the `UIWindow` via `initWithWindowScene:` inside `UIWindowSceneDelegate`'s `scene:willConnectToSession:options:`.
 
+### UIKit / Core Animation (`CAAnimation`)
+
+- **`layer` holds the target value, not what is on screen**
+  - **Observed**: During an animation, `view.layer` (the model layer) already holds the final value. A new animation whose `fromValue` is read from `view.layer` makes an interrupted animation jump to the old target and then animate from there.
+  - **Mitigation**: Read `fromValue` from `view.layer.presentationLayer` (`layer.presentation()` in Swift). Fall back to `layer` when it is `nil`, which happens before the first commit. Then set the model value to the new target. This lets any animation be interrupted without a visible jump. To keep velocity across the interruption, use additive animations or a spring that carries the current velocity.
+
 - **No public Qt blur that works under a plain `QGuiApplication`**
   - **Observed**: `QGraphicsBlurEffect` / `QGraphicsDropShadowEffect` need a `QGraphicsScene`, which segfaults without a `QApplication`, and the Qt Quick host runs embedded in `QGuiApplication` apps. `qt_blurImage` is exported from `QtGui` but no public or private header declares it. `MultiEffect` / `RectangularShadow` (`QtQuick.Effects`) are `QQuickItem`s and cannot interleave with one item's `QSGNode` tree. Measured: `QGraphicsBlurEffect` (`QualityHint`) is about Gaussian with `radius ≈ 2.1 sigma` (1.62 without the hint), and a 400×300 blur costs about 40 ms.
   - **Mitigation**: Box shadows blur through Qt SVG's `feGaussianBlur` (Qt ≥ 6.8, `QtGui` only, the SVG 1.1 three-box Gaussian in device pixels, `stdDeviation = blur / 2` exactly). Only a small rounded-rect mask is blurred, cached per style and stretched as a nine-patch (`hosts/qt-shell/NveQtShadow.cpp`).
