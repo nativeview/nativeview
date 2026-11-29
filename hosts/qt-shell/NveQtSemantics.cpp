@@ -93,6 +93,14 @@ class NveQtAccessibleWidget final : public QAccessibleWidget, public SemanticsIn
 
   const NodeSemantics& accessible_semantics() const override { return carrier_->semantics(); }
 
+  /// Inside a subtree a modal made inert (`kInertProperty` on an ancestor).
+  [[nodiscard]] bool inert() const {
+    for (const QWidget* w = widget(); w != nullptr; w = w->parentWidget()) {
+      if (w->property(kInertProperty).toBool()) return true;
+    }
+    return false;
+  }
+
   QAccessible::Role role() const override { return carrier_->semantics().role; }
 
   QString text(QAccessible::Text t) const override {
@@ -109,7 +117,7 @@ class NveQtAccessibleWidget final : public QAccessibleWidget, public SemanticsIn
     QAccessible::State st = QAccessibleWidget::state();
     const QAccessible::State own = accessible_state(carrier_->semantics());
     st.disabled = st.disabled || own.disabled;
-    st.invisible = st.invisible || own.invisible;
+    st.invisible = st.invisible || own.invisible || inert();
     st.focusable = st.focusable || own.focusable;
     st.checkable = own.checkable;
     st.checked = own.checked;

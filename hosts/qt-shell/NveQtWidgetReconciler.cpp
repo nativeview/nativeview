@@ -75,13 +75,6 @@ Qt::CursorShape cursor_shape(uint8_t cursor) noexcept {
   }
 }
 
-/// Pixel rect of a (sealed) layout rect, rounding edges (not sizes) so adjacent nodes never gap.
-QRect pixel_rect(const NveLayoutRect& r) noexcept {
-  const auto px = [](float v) { return static_cast<int>(std::lround(v)); };
-  const int x0 = px(r.x), y0 = px(r.y);
-  return QRect(x0, y0, std::max(0, px(r.x + r.width) - x0), std::max(0, px(r.y + r.height) - y0));
-}
-
 /// Non-negative px for a style sheet (inputs are sealed by `read_node`).
 qreal css_px(qreal v) noexcept { return std::max(0.0, v); }
 
@@ -157,15 +150,22 @@ void view_focus(QtNodeView* view, bool focused) {
 
 void view_key(QtNodeView* view, NveInteractionEvent kind, const QKeyEvent& event, bool composing) {
   if (view == nullptr || view->sem.disabled) return;
+  // An unaccepted key propagates to the ancestor widgets: the focused descendant view already
+  // forwarded it (the app bubbles it), so an ancestor view never forwards it again.
+  if (const QWidget* fw = view->widget->window()->focusWidget();
+      fw != nullptr && view->widget->isAncestorOf(fw) && node_id_at_or_above(fw) != view->id) {
+    return;
+  }
   const MappedQtKey mapped = map_qt_key(event, composing);
   if (mapped.key.empty()) return;
   const uint32_t bit = host::event_set_bit(kind);
-  uint32_t target = 0u;
+  // A close-request key always reaches the app (the runtime closes the overlay when unconsumed).
+  uint32_t target = kind == NVE_INTERACTION_EVENT_KEY_DOWN && host::is_close_request_key(mapped.key) ? view->id : 0u;
   for (QWidget* w = view->widget; w != nullptr; w = w->parentWidget()) {
     const QVariant prop = w->property(kNodeIdProperty);
     if (!prop.isValid()) continue;
     if (QtNodeView* candidate = view->host->find(static_cast<uint32_t>(prop.toULongLong()))) {
-      if (!candidate->sem.disabled && (candidate->interaction_events & bit) != 0u) {
+      if (!candidate->sem.disabled && (candidate->interaction_events & bit) != 0u && candidate->id != target) {
         target = candidate->id;
         break;
       }
@@ -294,9 +294,7 @@ void NveQtWidget::Impl::Adapter::update_root(const host::NodeData& node) {
 
 void NveQtWidget::Impl::Adapter::destroy(uint32_t, QtNodeView*& v) {
   if (v == nullptr) return;
-  for (TopLayerState& tl : host->top_layers_) {
-    if (tl.view == v) tl.view = nullptr;
-  }
+  host->forget_overlay(v);
   host->scroll_dirty_.erase(v);
   host->restack_.erase(v->content);
   v->content->setProperty(kScrollOwnerProperty, QVariant());  // the widget outlives `v` (`deleteLater`)
@@ -368,143 +366,6 @@ void NveQtWidget::Impl::Adapter::set_children(const host::NodeGeometry&, QtNodeV
   }
   host->restack_.insert(container);
   host->mark_scroll_extent(container);
-}
-
-namespace {
-
-class NveQtScrimWidget final : public QWidget {
- public:
-  explicit NveQtScrimWidget(NveQtWidget::Impl* host) : QWidget(nullptr), host_(host) {
-    setAttribute(Qt::WA_NoSystemBackground, true);
-    setAutoFillBackground(false);
-    setFocusPolicy(Qt::NoFocus);
-  }
-
-  void configure(uint32_t overlay_id, bool paint_scrim, bool light_dismiss, bool blocks_scroll) {
-    const bool repaint = paint_scrim_ != paint_scrim;
-    overlay_id_ = overlay_id;
-    paint_scrim_ = paint_scrim;
-    light_dismiss_ = light_dismiss;
-    blocks_scroll_ = blocks_scroll;
-    if (repaint) update();
-  }
-
- protected:
-  void paintEvent(QPaintEvent*) override {
-    if (!paint_scrim_) return;
-    QPainter p(this);
-    p.fillRect(rect(), QColor(15, 23, 42, 140));
-  }
-
-  void mousePressEvent(QMouseEvent* event) override {
-    if (event->button() == Qt::LeftButton) {
-      event->accept();
-      if (light_dismiss_ && host_ != nullptr && overlay_id_ != 0u) {
-        (void)host_->dispatch_custom(overlay_id_, "close", NVE_EVENT_FLAG_NO_BUBBLE);
-      }
-      return;
-    }
-    event->accept();
-  }
-
-  void wheelEvent(QWheelEvent* event) override {
-    if (blocks_scroll_) {
-      event->accept();
-    } else {
-      event->ignore();
-    }
-  }
-
- private:
-  NveQtWidget::Impl* host_ = nullptr;
-  uint32_t overlay_id_ = 0u;
-  bool paint_scrim_ = false;
-  bool light_dismiss_ = false;
-  bool blocks_scroll_ = false;
-};
-
-}  // namespace
-
-void NveQtWidget::Impl::Adapter::set_top_layers(std::span<const host::TopLayerEntry<QtNodeView*>> entries) {
-  for (const TopLayerState& prev : host->top_layers_) {
-    if (prev.view != nullptr) prev.view->top_layer = false;
-  }
-  host->top_layers_.clear();
-  host->top_layers_.reserve(entries.size());
-  if (host->content_root_ != nullptr) host->content_root_->lower();
-
-  size_t scrim_idx = 0u;
-  bool has_modal = false;
-  const QRect bounds = host->owner_->rect();
-  for (const auto& entry : entries) {
-    QtNodeView* v = entry.handle != nullptr ? *entry.handle : nullptr;
-    if (v == nullptr || v->widget == nullptr) continue;
-    v->top_layer = true;
-    has_modal = has_modal || entry.is_modal;
-    host->top_layers_.push_back(
-        TopLayerState{entry.node_id, v, entry.is_modal, entry.has_backdrop_scrim, entry.light_dismiss, entry.layer});
-
-    if (entry.is_modal || entry.has_backdrop_scrim || entry.light_dismiss) {
-      if (scrim_idx == host->scrim_pool_.size()) {
-        host->scrim_pool_.push_back(new NveQtScrimWidget(host));
-      }
-      auto* scrim = static_cast<NveQtScrimWidget*>(host->scrim_pool_[scrim_idx++]);
-      scrim->configure(entry.node_id, entry.has_backdrop_scrim, entry.light_dismiss,
-                       entry.is_modal || entry.has_backdrop_scrim);
-      if (scrim->parentWidget() != host->owner_) scrim->setParent(host->owner_);
-      scrim->setGeometry(bounds);
-      scrim->show();
-      scrim->raise();
-    }
-
-    if (v->widget->parentWidget() != host->owner_) {
-      v->widget->setParent(host->owner_);
-      if (v->shadow != nullptr) v->shadow->setParent(host->owner_);
-    }
-    const NveLayoutRect ov_rect{entry.x, entry.y, entry.width, entry.height};
-    v->widget->setGeometry(pixel_rect(ov_rect));
-    if (v->scroll != nullptr) v->scroll->setGeometry(0, 0, v->widget->width(), v->widget->height());
-    v->widget->setVisible(v->visible);
-    if (v->shadow != nullptr) {
-      v->shadow->set_shadow(v->visual, QRectF(entry.x, entry.y, entry.width, entry.height));
-      v->shadow->setVisible(v->visible);
-      v->shadow->raise();
-    }
-    v->widget->raise();
-  }
-
-  for (size_t i = scrim_idx; i < host->scrim_pool_.size(); ++i) {
-    host->scrim_pool_[i]->hide();
-    host->scrim_pool_[i]->setParent(nullptr);
-  }
-  host->active_scrim_count_ = scrim_idx;
-  host->has_open_modal_ = has_modal;
-  if (host->content_root_ != nullptr) {
-    host->content_root_->setEnabled(!has_modal);
-    if (has_modal) {
-      if (QWidget* fw = host->owner_->focusWidget(); fw != nullptr && host->content_root_->isAncestorOf(fw)) {
-        fw->clearFocus();
-      }
-    }
-  }
-}
-
-bool NveQtWidget::Impl::handle_escape_key() {
-  for (auto it = top_layers_.rbegin(); it != top_layers_.rend(); ++it) {
-    if (it->is_modal || it->light_dismiss) {
-      (void)dispatch_custom(it->node_id, "close", NVE_EVENT_FLAG_NO_BUBBLE);
-      return true;
-    }
-  }
-  return false;
-}
-
-void NveQtWidget::Impl::resize_layers(const QSize& size) {
-  const QRect bounds(QPoint(0, 0), size);
-  if (content_root_ != nullptr) content_root_->setGeometry(bounds);
-  for (size_t i = 0u; i < active_scrim_count_ && i < scrim_pool_.size(); ++i) {
-    if (scrim_pool_[i] != nullptr) scrim_pool_[i]->setGeometry(bounds);
-  }
 }
 
 // --- Per-kind bindings -------------------------------------------------------------------------

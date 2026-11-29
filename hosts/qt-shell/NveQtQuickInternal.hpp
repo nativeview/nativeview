@@ -97,7 +97,10 @@ struct QuickNodeView {
   // Scene-graph bookkeeping (render side reads; GUI side bumps).
   uint64_t paint_generation = 1u;  // bumped when anything painted changes
   QuickRaster raster;              // `paint_generation` rasterized (GUI thread)
-  bool children_dirty = true;      // child list / paint order changed
+  bool children_dirty = true;      // child list / paint order changed (render side clears)
+  // GUI side: `children` topmost first for picking, re-sorted when `pick_order_dirty`.
+  std::vector<QuickNodeView*> pick_order;
+  bool pick_order_dirty = true;
   int32_t sg_dirty_slot = -1;      // index in `Impl::sg_dirty_`, -1 when not queued
   NodeSG* sg = nullptr;            // owned by the SG tree's index
 
@@ -106,6 +109,12 @@ struct QuickNodeView {
   }
   [[nodiscard]] bool activatable() const noexcept { return !disabled && (wants_press || !href.empty()); }
 };
+
+/// `v`'s child list or its children's paint order changed (scene graph relink + pick order).
+inline void mark_children_dirty(QuickNodeView& v) noexcept {
+  v.children_dirty = true;
+  v.pick_order_dirty = true;
+}
 
 /// Paint order of siblings: z-index, then scene order.
 [[nodiscard]] inline bool paints_before(const QuickNodeView* a, const QuickNodeView* b) noexcept {
@@ -165,6 +174,21 @@ class NveQtQuickItem::Impl final : public QtHost {
   void set_focus(uint32_t id);
   void edit_input(QuickNodeView& v, const QString& text, int caret);
 
+  // --- Top layer (NveQtQuickTopLayer.cpp) ------------------------------------------------------
+  /// Tab / Backtab: next focusable in tab order (positive `tab_index` first, then scene DFS),
+  /// scoped to the topmost top-layer modal plus overlays above it, else to the topmost
+  /// `nve.accessibility.modal`; `true` when handled (a modal owns Tab even without focusables).
+  bool step_tab(bool forward);
+  /// `v` lies under the topmost modal (content or an overlay painted below it): hidden from
+  /// accessibility, never disabled.
+  [[nodiscard]] bool is_inert(const QuickNodeView& v) const noexcept;
+  /// Accessible children of `v`: its scene children; the root also exposes the mounted overlays
+  /// after them (hoisted out of their scene parent, still in the accessibility tree).
+  [[nodiscard]] size_t a11y_child_count(const QuickNodeView& v) const noexcept;
+  [[nodiscard]] QuickNodeView* a11y_child(const QuickNodeView& v, size_t index) const noexcept;
+  /// After a sync: focus back to a closed modal's opener (`restore`), or trapped in the open one.
+  void settle_modal_focus(uint32_t restore);
+
   // --- Accessibility (NveQtQuickAccessible.cpp) ------------------------------------------------
   /// Registered accessible interface of node `id` (created on first use; ROOT = the item's).
   [[nodiscard]] QAccessibleInterface* a11y_node(uint32_t id);
@@ -178,21 +202,17 @@ class NveQtQuickItem::Impl final : public QtHost {
   canvas::CanvasTable canvas_;
   host::RetainedTree<Adapter> tree_;
   Adapter adapter_{this};
-  struct TopLayerState {
-    uint32_t node_id = 0u;
+  /// A mounted open overlay (paint order, bottom -> top): its record and ABI item.
+  struct TopLayerMount {
     QuickNodeView* view = nullptr;
-    float x = 0.0f;
-    float y = 0.0f;
-    float width = 0.0f;
-    float height = 0.0f;
-    bool is_modal = false;
-    bool has_backdrop_scrim = false;
-    bool light_dismiss = false;
-    uint8_t layer = 0u;
+    NveOverlayItem item{};
   };
   QuickNodeView root_;  // the ROOT node: background, semantics, top-level children
-  std::vector<TopLayerState> top_layers_;
+  std::vector<TopLayerMount> top_layers_;
   bool top_layers_dirty_ = false;
+  host::ModalFocusRestore modal_focus_;
+  uint32_t focus_restore_ = 0u;    // opener to refocus after this sync
+  bool settling_focus_ = false;    // `settle_modal_focus` re-entrancy guard
   std::unordered_set<QuickNodeView*> scrollers_;
   std::vector<QuickNodeView*> sg_dirty_;  // records to update next (null: destroyed since queued)
   std::vector<NodeSG*> sg_dead_;          // wrappers of destroyed records (deleted render-side)

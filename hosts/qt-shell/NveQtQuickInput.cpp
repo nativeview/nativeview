@@ -11,18 +11,24 @@
 #include <QMouseEvent>
 #include <QWheelEvent>
 
+#include <nve/host/top_layer_scene.hpp>
+
 #include <algorithm>
 
 namespace nve::qt {
 
 namespace {
 
-/// Children in reverse paint order (topmost first).
-std::vector<QuickNodeView*> topmost_first(const QuickNodeView& v) {
-  std::vector<QuickNodeView*> kids = v.children;
-  std::sort(kids.begin(), kids.end(), paints_before);
-  std::reverse(kids.begin(), kids.end());
-  return kids;
+/// Children in reverse paint order (topmost first): re-sorted only after the child list or a
+/// child's paint order changed (`pick_order_dirty`), never allocated per pick.
+std::span<QuickNodeView* const> topmost_first(QuickNodeView& v) {
+  if (v.pick_order_dirty) {
+    v.pick_order.assign(v.children.begin(), v.children.end());
+    std::sort(v.pick_order.begin(), v.pick_order.end(),
+              [](const QuickNodeView* a, const QuickNodeView* b) { return paints_before(b, a); });
+    v.pick_order_dirty = false;
+  }
+  return v.pick_order;
 }
 
 /// `p` in `parent`'s content coordinates (its box origin, plus its scroll offset).
@@ -71,15 +77,16 @@ Qt::CursorShape cursor_shape(uint8_t cursor) noexcept {
 QuickNodeView* NveQtQuickItem::Impl::pick(QPointF item_pos) {
   for (auto it = top_layers_.rbegin(); it != top_layers_.rend(); ++it) {
     QuickNodeView* ov = it->view;
-    if (ov == nullptr || !ov->visible) continue;
-    const QPointF local = item_pos - QPointF(it->x, it->y);
-    const bool inside = local.x() >= 0.0 && local.y() >= 0.0 && local.x() <= it->width && local.y() <= it->height &&
-                        it->width > 0.0f && it->height > 0.0f;
+    if (!ov->visible) continue;
+    const NveOverlayItem& item = it->item;
+    const QPointF local = item_pos - QPointF(item.x, item.y);
+    const bool inside = host::TopLayerPolicy::contains(item, static_cast<float>(item_pos.x()),
+                                                       static_cast<float>(item_pos.y()));
     if (inside || !ov->clips) {
       if (QuickNodeView* hit = pick_in(*ov, local + ov->scroll)) return hit;
     }
     if (inside) return ov;
-    if (it->is_modal || it->has_backdrop_scrim) return nullptr;
+    if (host::overlay_blocks_input(item)) return nullptr;  // modal barrier / scrim
   }
   return pick_in(root_, item_pos);
 }
@@ -87,26 +94,17 @@ QuickNodeView* NveQtQuickItem::Impl::pick(QPointF item_pos) {
 // --- Pointer -----------------------------------------------------------------------------------
 
 void NveQtQuickItem::Impl::press(QPointF pos) {
-  for (auto it = top_layers_.rbegin(); it != top_layers_.rend(); ++it) {
-    QuickNodeView* ov = it->view;
-    if (ov == nullptr || !ov->visible) continue;
-    const QPointF local = pos - QPointF(it->x, it->y);
-    const bool inside = local.x() >= 0.0 && local.y() >= 0.0 && local.x() <= it->width && local.y() <= it->height &&
-                        it->width > 0.0f && it->height > 0.0f;
-    const bool hit_ov = inside || (!ov->clips && pick_in(*ov, local + ov->scroll) != nullptr);
-    if (hit_ov) break;
-    if (it->is_modal) {
-      pressed_ = 0u;
-      if (it->light_dismiss) (void)dispatch_custom(it->node_id, "close", NVE_EVENT_FLAG_NO_BUBBLE);
-      return;
-    }
-    if (it->light_dismiss) {
-      pressed_ = 0u;
-      (void)dispatch_custom(it->node_id, "close", NVE_EVENT_FLAG_NO_BUBBLE);
-      return;
-    }
-  }
   QuickNodeView* hit = pick(pos);
+  if (!top_layers_.empty()) {
+    const host::PressResult r = host::top_layer_press(session().runtime(), tables_, static_cast<float>(pos.x()),
+                                                      static_cast<float>(pos.y()), hit != nullptr ? hit->id : 0u);
+    if (r.outcome == host::PressOutcome::LightDismiss) (void)dispatch_custom(r.target, "close", NVE_EVENT_FLAG_NO_BUBBLE);
+    if (r.modal_barrier) {
+      pressed_ = 0u;
+      return;
+    }
+    if (r.outcome == host::PressOutcome::LightDismiss) hit = pick(pos);  // the dismiss resynced: press what is below
+  }
   QuickNodeView* focus = nearest(hit, [](const QuickNodeView& v) { return v.focusable; });
   QuickNodeView* target = nearest(hit, [](const QuickNodeView& v) { return v.activatable(); });
   pressed_ = target != nullptr ? target->id : 0u;
@@ -294,12 +292,15 @@ bool NveQtQuickItem::Impl::key(QKeyEvent& event) {
   if (f == nullptr || focused_ == 0u) f = nullptr;
   const bool composing = f != nullptr && f->is_input && f->input.composing;
   const MappedQtKey mapped = map_qt_key(event, composing);
+  const bool owns_close_request = tree_.top_layer().topmost_close_request_target() != 0u;
   bool key_dispatched = false;
   if (!mapped.key.empty()) {
     QuickNodeView* listener =
         f != nullptr ? nearest(f, [](const QuickNodeView& v) { return v.wants(NVE_INTERACTION_EVENT_KEY_DOWN); })
                      : nullptr;
     if (listener == nullptr && root_.wants(NVE_INTERACTION_EVENT_KEY_DOWN)) listener = &root_;
+    // A close-request key always reaches the app (the runtime closes the overlay when unconsumed).
+    if (listener == nullptr && host::is_close_request_key(mapped.key)) listener = f != nullptr ? f : &root_;
     if (listener != nullptr) {
       key_dispatched = dispatch_key(listener->id, NVE_INTERACTION_EVENT_KEY_DOWN, mapped.key, mapped.code,
                                     mapped.flags, mapped.key_code);
@@ -310,76 +311,9 @@ bool NveQtQuickItem::Impl::key(QKeyEvent& event) {
   const int k = event.key();
   // Never hijack Tab/Enter/Space/text edits while an IME composition is active (matches GTK4 & Win32).
   if (composing) return false;
-  const bool no_cmd =
-      (event.modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) == 0;
-  if (k == Qt::Key_Escape && no_cmd) {
-    for (auto it = top_layers_.rbegin(); it != top_layers_.rend(); ++it) {
-      if (it->is_modal || it->light_dismiss) {
-        (void)dispatch_custom(it->node_id, "close", NVE_EVENT_FLAG_NO_BUBBLE);
-        return true;
-      }
-    }
-  }
-  if (k == Qt::Key_Tab || k == Qt::Key_Backtab) {  // focus traversal (positive tab_index, then DFS; modal-scoped)
-    QuickNodeView* modal = nullptr;
-    for (auto it = top_layers_.rbegin(); it != top_layers_.rend(); ++it) {
-      if (it->is_modal && it->view != nullptr && it->view->visible && !it->view->disabled && !it->view->sem.hidden) {
-        modal = it->view;
-        break;
-      }
-    }
-    const auto find_modal = [&](auto&& self, QuickNodeView& cur) -> void {
-      std::vector<QuickNodeView*> kids = cur.children;
-      std::sort(kids.begin(), kids.end(), [](const QuickNodeView* a, const QuickNodeView* b) { return a->order < b->order; });
-      for (QuickNodeView* c : kids) {
-        if (!c->visible || c->disabled || c->sem.hidden) continue;
-        if (c->sem.modal) modal = c;
-        self(self, *c);
-      }
-    };
-    if (modal == nullptr) {
-      for (const TopLayerState& tl : top_layers_) {
-        if (tl.view != nullptr && tl.view->visible && !tl.view->disabled && !tl.view->sem.hidden) {
-          if (tl.view->sem.modal) modal = tl.view;
-          find_modal(find_modal, *tl.view);
-        }
-      }
-    }
-    if (modal == nullptr) find_modal(find_modal, root_);
-
-    std::vector<QuickNodeView*> order;
-    const auto collect_tab = [&](auto&& self, QuickNodeView& cur, bool include_self) -> void {
-      if (include_self) {
-        if (!cur.visible || cur.disabled || cur.sem.hidden) return;
-        if (cur.focusable && !(cur.tab_index.has_value() && *cur.tab_index < 0)) order.push_back(&cur);
-      }
-      std::vector<QuickNodeView*> kids = cur.children;
-      std::sort(kids.begin(), kids.end(), [](const QuickNodeView* a, const QuickNodeView* b) { return a->order < b->order; });
-      for (QuickNodeView* c : kids) self(self, *c, true);
-    };
-    if (modal != nullptr) {
-      collect_tab(collect_tab, *modal, true);
-    } else {
-      collect_tab(collect_tab, root_, false);
-      for (const TopLayerState& tl : top_layers_) {
-        if (tl.view != nullptr) collect_tab(collect_tab, *tl.view, true);
-      }
-    }
-    if (order.empty()) return modal != nullptr || key_dispatched;
-
-    std::stable_sort(order.begin(), order.end(), [](const QuickNodeView* a, const QuickNodeView* b) {
-      const bool a_pos = a->tab_index.has_value() && *a->tab_index > 0;
-      const bool b_pos = b->tab_index.has_value() && *b->tab_index > 0;
-      if (a_pos != b_pos) return a_pos;
-      if (a_pos && *a->tab_index != *b->tab_index) return *a->tab_index < *b->tab_index;
-      return false;
-    });
-    const auto at = std::find(order.begin(), order.end(), f);
-    const ptrdiff_t n = static_cast<ptrdiff_t>(order.size());
-    const ptrdiff_t i = at == order.end() ? (k == Qt::Key_Tab ? -1 : 0) : at - order.begin();
-    set_focus(order[static_cast<size_t>(((i + (k == Qt::Key_Tab ? 1 : -1)) % n + n) % n)]->id);
-    return true;
-  }
+  // Consumed iff a listener took it or an open overlay closes for it (the runtime's request).
+  if (host::is_close_request_key(mapped.key)) return key_dispatched || owns_close_request;
+  if (k == Qt::Key_Tab || k == Qt::Key_Backtab) return step_tab(k == Qt::Key_Tab) || key_dispatched;
   if (f == nullptr) return key_dispatched;
   if (!f->is_input) {
     const bool is_enter = k == Qt::Key_Return || k == Qt::Key_Enter;

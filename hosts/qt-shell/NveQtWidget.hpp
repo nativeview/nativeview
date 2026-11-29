@@ -50,6 +50,10 @@ class NveQtWidget : public QWidget, public SemanticsCarrier {
   [[nodiscard]] QWidget* contentRootWidget() const noexcept;
   [[nodiscard]] bool hasOpenModalOverlay() const noexcept;
   [[nodiscard]] size_t topLayerCount() const noexcept;
+  /// Content under the topmost modal is inert (a11y-hidden, Tab-skipped, input-blocked; never disabled).
+  [[nodiscard]] bool isBackgroundInert() const noexcept;
+  /// Color the `index`-th active scrim paints (`nullopt`: none, or a modal without `BACKDROP_SCRIM`).
+  [[nodiscard]] std::optional<QColor> scrimColorAt(size_t index) const;
 
   [[nodiscard]] const NodeSemantics& semantics() const noexcept override;
   [[nodiscard]] QSize sizeHint() const override;
@@ -61,6 +65,7 @@ class NveQtWidget : public QWidget, public SemanticsCarrier {
   void resizeEvent(QResizeEvent* event) override;
   void paintEvent(QPaintEvent* event) override;
   void keyPressEvent(QKeyEvent* event) override;
+  bool focusNextPrevChild(bool next) override;
 
  private:
   void syncDevicePixelRatio();

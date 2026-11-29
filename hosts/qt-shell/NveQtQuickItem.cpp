@@ -104,7 +104,7 @@ void NveQtQuickItem::Impl::reset_scene_graph() {
   sg_dirty_.clear();
   const auto requeue = [this](QuickNodeView& v) {
     v.sg = nullptr;
-    v.children_dirty = true;
+    mark_children_dirty(v);
     queue_sg(sg_dirty_, v);
   };
   requeue(root_);
@@ -136,18 +136,22 @@ QPointF NveQtQuickItem::Impl::origin_of(const QuickNodeView& v) const {
 void NveQtQuickItem::Impl::clear_views() {
   tree_.clear(adapter_);
   root_.children.clear();
-  root_.children_dirty = true;
+  mark_children_dirty(root_);
   top_layers_.clear();
   top_layers_dirty_ = true;
   scrollers_.clear();
   focused_ = pressed_ = 0u;
+  modal_focus_.clear();
+  focus_restore_ = 0u;
   hovered_.clear();
   mark_dirty(root_);
 }
 
 size_t NveQtQuickItem::Impl::sync_views(const host::RuntimeSceneGuard& scene) {
   canvas_.bind(scene.reader());
+  const uint32_t focused_before = focused_;  // destroy / set_top_layers may clear it
   const size_t touched = tree_.sync(scene.reader(), tables_, adapter_) + tree_.moved();
+  focus_restore_ = modal_focus_.update(tree_.top_layer(), focused_before);
   // Scroll offsets change without dirtying their node: read them every frame.
   for (QuickNodeView* v : scrollers_) {
     const NveScrollOffset off = scene.reader().scroll_offset(v->id);
@@ -165,6 +169,7 @@ size_t NveQtQuickItem::Impl::sync_views(const host::RuntimeSceneGuard& scene) {
 }
 
 void NveQtQuickItem::Impl::after_sync() {
+  settle_modal_focus(std::exchange(focus_restore_, 0u));
   // Programmatic scroll targets, once each: the runtime clamps and publishes the offset.
   std::vector<std::pair<uint32_t, QPointF>> requests;
   for (QuickNodeView* v : scrollers_) {
@@ -230,11 +235,8 @@ void NveQtQuickItem::Impl::Adapter::update_root(const host::NodeData& node) {
 
 void NveQtQuickItem::Impl::Adapter::destroy(uint32_t id, QuickNodeView*& v) {
   if (v == nullptr) return;
-  for (TopLayerState& tl : host->top_layers_) {
-    if (tl.view == v) {
-      tl.view = nullptr;
-      host->top_layers_dirty_ = true;
-    }
+  if (std::erase_if(host->top_layers_, [v](const TopLayerMount& m) { return m.view == v; }) > 0u) {
+    host->top_layers_dirty_ = true;
   }
   host->a11y_node_destroyed(id);
   host->scrollers_.erase(v);
@@ -245,7 +247,7 @@ void NveQtQuickItem::Impl::Adapter::destroy(uint32_t id, QuickNodeView*& v) {
   }
   if (QuickNodeView* parent = v->parent; parent != nullptr) {
     unlink_from_parent(*v);
-    parent->children_dirty = true;
+    mark_children_dirty(*parent);
     host->mark_dirty(*parent);
   }
   if (host->focused_ == id) host->focused_ = 0u;
@@ -269,7 +271,7 @@ void NveQtQuickItem::Impl::Adapter::set_children(const host::NodeGeometry&, Quic
     QuickNodeView* k = *kids[i];
     if (QuickNodeView* previous = k->parent; previous != nullptr && previous != &parent) {
       unlink_from_parent(*k);
-      previous->children_dirty = true;
+      mark_children_dirty(*previous);
       host->mark_dirty(*previous);
     }
     k->parent = &parent;
@@ -277,65 +279,8 @@ void NveQtQuickItem::Impl::Adapter::set_children(const host::NodeGeometry&, Quic
     k->slot = i;
     parent.children.push_back(k);
   }
-  parent.children_dirty = true;
+  mark_children_dirty(parent);
   host->mark_dirty(parent);
-}
-
-void NveQtQuickItem::Impl::Adapter::set_top_layers(std::span<const host::TopLayerEntry<QuickNodeView*>> entries) {
-  for (const TopLayerState& prev : host->top_layers_) {
-    if (prev.view != nullptr) prev.view->top_layer = false;
-  }
-  std::vector<TopLayerState> next;
-  next.reserve(entries.size());
-  bool has_modal = false;
-  for (const auto& e : entries) {
-    QuickNodeView* v = e.handle != nullptr ? *e.handle : nullptr;
-    if (v == nullptr) continue;
-    v->top_layer = true;
-    const QPointF pos(e.x, e.y);
-    if (v->top_layer_pos != pos) {
-      v->top_layer_pos = pos;
-      host->mark_dirty(*v);
-    }
-    has_modal = has_modal || e.is_modal;
-    next.push_back(TopLayerState{
-        e.node_id,
-        v,
-        e.x,
-        e.y,
-        e.width,
-        e.height,
-        e.is_modal,
-        e.has_backdrop_scrim,
-        e.light_dismiss,
-        e.layer,
-    });
-  }
-  bool changed = next.size() != host->top_layers_.size();
-  for (size_t i = 0u; !changed && i < next.size(); ++i) {
-    const auto& a = next[i];
-    const auto& b = host->top_layers_[i];
-    changed = a.node_id != b.node_id || a.view != b.view || a.x != b.x || a.y != b.y || a.width != b.width ||
-              a.height != b.height || a.is_modal != b.is_modal || a.has_backdrop_scrim != b.has_backdrop_scrim ||
-              a.light_dismiss != b.light_dismiss || a.layer != b.layer;
-  }
-  host->top_layers_ = std::move(next);
-  if (changed) {
-    host->top_layers_dirty_ = true;
-    host->scene_changed_ = true;
-    if (!host->tearing_down_) host->schedule_frame();
-  }
-  if (has_modal && host->focused_ != 0u) {
-    const QuickNodeView* cur = host->find(host->focused_);
-    bool in_overlay = false;
-    for (; cur != nullptr && cur != &host->root_; cur = cur->parent) {
-      if (cur->top_layer) {
-        in_overlay = true;
-        break;
-      }
-    }
-    if (!in_overlay) host->focused_ = 0u;
-  }
 }
 
 void NveQtQuickItem::Impl::move_record(QuickNodeView& v, const host::NodeGeometry& node) {
@@ -357,7 +302,7 @@ void NveQtQuickItem::Impl::update_record(QuickNodeView& v, const host::NodeData&
   if (local.size() != v.local.size()) repaint = true;
   v.local = local;
   if (v.parent != nullptr && v.z != node.visual.z_index) {  // paint order of the siblings changed
-    v.parent->children_dirty = true;
+    mark_children_dirty(*v.parent);
     mark_dirty(*v.parent);
   }
   v.z = node.visual.z_index;

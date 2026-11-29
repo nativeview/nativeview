@@ -29,6 +29,21 @@ struct QtNodeView;
 enum class NativeKind : uint32_t { Node, LineEdit, TextEdit, Scroll };
 
 inline constexpr const char* kNodeIdProperty = "nveNodeId";
+
+/// Node id of `w` or its nearest node-view ancestor (0: none).
+[[nodiscard]] inline uint32_t node_id_at_or_above(const QWidget* w) noexcept {
+  for (; w != nullptr; w = w->parentWidget()) {
+    if (const QVariant id = w->property(kNodeIdProperty); id.isValid()) return static_cast<uint32_t>(id.toULongLong());
+  }
+  return 0u;
+}
+
+/// Pixel rect of a (sealed) layout rect, rounding edges (not sizes) so adjacent nodes never gap.
+[[nodiscard]] inline QRect pixel_rect(const NveLayoutRect& r) noexcept {
+  const auto px = [](float v) { return static_cast<int>(std::lround(v)); };
+  const int x0 = px(r.x), y0 = px(r.y);
+  return QRect(x0, y0, std::max(0, px(r.x + r.width) - x0), std::max(0, px(r.y + r.height) - y0));
+}
 /// On a scroll view's content widget: its `QtNodeView*` (as `quintptr`).
 inline constexpr const char* kScrollOwnerProperty = "nveScrollOwner";
 
@@ -240,25 +255,38 @@ class NveQtWidget::Impl final : public QtHost {
   void on_native_scroll(QtNodeView& view);
   void on_text_edited(QtNodeView& view);
   void on_submit(QtNodeView& view);
-  bool handle_escape_key();
+  // Top layer (NveQtWidgetTopLayer.cpp).
+  class PressFilter;
+  void install_top_layer();
+  void teardown_top_layer();
+  /// Primary pointer DOWN at owner `(x, y)` over node `hit`: light dismiss per
+  /// `host::TopLayerPolicy::press_outcome`; `true` when a modal swallows the press.
+  bool press_top_layer(float x, float y, uint32_t hit);
+  /// Drops a destroyed view from the open / previous overlay lists.
+  void forget_overlay(QtNodeView* v) noexcept;
+  /// Marks `w`'s subtree inert (`kInertProperty`: no accessibility, skipped by the modal Tab trap).
+  void set_inert(QWidget* w, bool inert);
+  /// `w` lies outside every inert subtree of the owner.
+  [[nodiscard]] bool in_active_layer(const QWidget* w) const noexcept;
+  [[nodiscard]] uint32_t focused_node() const noexcept;
+  /// Tab / Backtab while a modal is open: cycles focus within the active layer; `false` when no
+  /// modal is open (normal focus chain).
+  bool trap_tab(bool next);
+  /// After a sync: focus back to a closed modal's opener (`restore`), or trapped in the open one.
+  void settle_modal_focus(uint32_t restore);
+  [[nodiscard]] std::optional<QColor> scrim_color(size_t index) const;
   void resize_layers(const QSize& size);
   [[nodiscard]] uint32_t next_drag_session_id() noexcept { return ++drag_session_seq_; }
 
-  struct TopLayerState {
-    uint32_t node_id = 0u;
-    QtNodeView* view = nullptr;
-    bool is_modal = false;
-    bool has_backdrop_scrim = false;
-    bool light_dismiss = false;
-    uint8_t layer = 0u;
-  };
-
   NveQtWidget* owner_;
   QWidget* content_root_ = nullptr;
-  std::vector<TopLayerState> top_layers_;
-  std::vector<QWidget*> scrim_pool_;
+  std::vector<QtNodeView*> open_overlays_;  // mounted overlay roots (last handoff)
+  std::vector<QtNodeView*> prev_overlays_;  // scratch: the handoff before
+  std::vector<QWidget*> scrim_pool_;        // owned `NveQtScrimWidget`s
   size_t active_scrim_count_ = 0u;
-  bool has_open_modal_ = false;
+  std::unique_ptr<QObject> press_filter_;  // a `PressFilter` on the application
+  host::ModalFocusRestore modal_focus_;
+  uint32_t focus_restore_ = 0u;  // opener to refocus after this sync
   host::SceneTables tables_;
   canvas::CanvasTable canvas_;
   host::RetainedTree<Adapter> tree_;

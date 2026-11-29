@@ -318,6 +318,7 @@ void test_live_kitchen_sink_if_configured() {
 }  // namespace
 
 void nve_test_qt_quick_input();
+void nve_test_qt_quick_top_layer();
 void nve_test_qt_quick_media_canvas_a11y();
 
 /// Wrapper ownership and clip shape across orphaning, a dropped scene graph, and radius changes:
@@ -616,6 +617,7 @@ int main(int argc, char** argv) {
   test_queued_wakes_never_outlive_the_item();
   test_live_kitchen_sink_if_configured();
   nve_test_qt_quick_input();
+  nve_test_qt_quick_top_layer();
   nve_test_qt_quick_media_canvas_a11y();
   std::cout << "nve_qt_quick_test: ok\n";
   return 0;

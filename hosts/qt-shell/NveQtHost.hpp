@@ -153,6 +153,8 @@ class QtHost {
   /// Payload of published resource `id` of `kind` (empty when absent); valid only in `sync_views`.
   [[nodiscard]] std::span<const uint8_t> scene_resource(uint32_t id, host::Key64 kind) const noexcept;
   [[nodiscard]] bool syncing() const noexcept { return syncing_; }
+  /// Liveness token: copy it before a call that may destroy this host, check it after.
+  [[nodiscard]] std::shared_ptr<std::atomic<bool>> alive_token() const noexcept { return alive_; }
   /// In `sync_views`: whether a view may keep what it decoded from resource `applied` now that
   /// its node reads `id` (same id, incremental sync, bytes not redefined this frame).
   [[nodiscard]] bool resource_unchanged(uint32_t id, uint32_t applied) const noexcept;

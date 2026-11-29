@@ -44,6 +44,7 @@ add_library(nve_qt_shell_lib STATIC
   NveQtWidget.cpp
   NveQtCustomWidgets.cpp
   NveQtWidgetReconciler.cpp
+  NveQtWidgetTopLayer.cpp
   NveQtWindowManager.hpp
   NveQtWindowManager.cpp
 )
@@ -63,6 +64,7 @@ nve_add_app_module_fixtures(nve_qt_fixture)
 add_executable(nve_qt_shell_test
   tests/qt_shell_test.cpp
   tests/qt_shell_input_scroll_test.cpp
+  tests/qt_widget_top_layer_test.cpp
   tests/qt_shell_a11y_media_test.cpp
   tests/qt_shell_canvas_pair_test.cpp
   tests/qt_window_manager_test.cpp
@@ -92,6 +94,7 @@ if(TARGET Qt6::Quick AND TARGET Qt6::Qml)
     NveQtQuickItem.cpp
     NveQtQuickInput.cpp
     NveQtQuickAccessible.cpp
+    NveQtQuickTopLayer.cpp
     NveQtSGBuilder.cpp
     NveQtQuickRaster.cpp
   )
@@ -103,6 +106,7 @@ if(TARGET Qt6::Quick AND TARGET Qt6::Qml)
   add_executable(nve_qt_quick_test
     tests/qt_quick_test.cpp
     tests/qt_quick_input_test.cpp
+    tests/qt_quick_top_layer_test.cpp
     tests/qt_quick_media_canvas_test.cpp
   )
   target_compile_options(nve_qt_quick_test PRIVATE ${_nve_qt_warnings})

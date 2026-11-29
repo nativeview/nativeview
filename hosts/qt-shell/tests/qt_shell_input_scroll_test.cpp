@@ -499,84 +499,11 @@ void test_external_drag_and_drop() {
 
 }  // namespace
 
-void test_widget_top_layer_portal_reparenting_and_escape() {
-  constexpr uint32_t kClip = 2u, kBgBtn = 3u, kModal = 4u, kModalBtn = 5u, kToast = 6u;
-  ScriptedApp app;
-  h::Nve2Writer& w = app.w;
-  w.create(1u);
-  w.create(kClip);
-  size_node(w, kClip, 100.0f, 60.0f);
-  w.set(kClip, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_OVERFLOW_X, NVE_OVERFLOW_HIDDEN);
-  w.set(kClip, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_OVERFLOW_Y, NVE_OVERFLOW_HIDDEN);
-  w.create(kBgBtn);
-  size_node(w, kBgBtn, 80.0f, 24.0f);
-  subscribe(w, kBgBtn, {NVE_INTERACTION_EVENT_PRESS});
-
-  w.create(kModal);
-  size_node(w, kModal, 200.0f, 120.0f);
-  w.set(kModal, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_LAYER, NVE_OVERLAY_LAYER_MODAL);
-  w.set(kModal, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, 0u);
-  w.create(kModalBtn);
-  size_node(w, kModalBtn, 80.0f, 24.0f);
-  subscribe(w, kModalBtn, {NVE_INTERACTION_EVENT_PRESS});
-  const uint32_t mkids[] = {kModalBtn};
-  w.set_children(kModal, mkids);
-
-  w.create(kToast);
-  size_node(w, kToast, 120.0f, 32.0f);
-  w.set(kToast, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_INSET_LEFT, h::length_points(250.0f));
-  w.set(kToast, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_INSET_TOP, h::length_points(240.0f));
-  w.set(kToast, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_LAYER, NVE_OVERLAY_LAYER_TOOLTIP);
-  w.set(kToast, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, 0u);
-
-  const uint32_t ckids[] = {kBgBtn, kModal, kToast};
-  w.set_children(kClip, ckids);
-  const uint32_t rkids[] = {kClip};
-  w.set_children(1u, rkids);
-
-  NveQtWidget widget(QtHostConfig{.width = 640.0f, .height = 420.0f});
-  NVE_CHECK(widget.host().attach_interface(&ScriptedApp::get_interface));
-  widget.show();
-  NVE_CHECK(widget.nativeWidgetForNodeId(kModal) == nullptr);
-  NVE_CHECK(widget.nativeWidgetForNodeId(kModalBtn) == nullptr);
-  NVE_CHECK(!widget.hasOpenModalOverlay());
-  NVE_CHECK(widget.contentRootWidget()->isEnabled());
-
-  w.set(kModal, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, (1u << 0) | (1u << 1) | (1u << 2) | (1u << 6));
-  w.set(kToast, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, (1u << 0) | (1u << 5));
-  flush(widget.host());
-
-  QWidget* modal_w = widget.nativeWidgetForNodeId(kModal);
-  QWidget* toast_w = widget.nativeWidgetForNodeId(kToast);
-  NVE_CHECK(modal_w != nullptr && toast_w != nullptr);
-  NVE_CHECK(modal_w->parentWidget() == &widget && toast_w->parentWidget() == &widget);
-  NVE_CHECK(widget.hasOpenModalOverlay());
-  NVE_CHECK(!widget.contentRootWidget()->isEnabled());
-
-  // Escape skips MANUAL toast and emits non-bubbling "close" on kModal.
-  app.events.clear();
-  QKeyEvent esc(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
-  QApplication::sendEvent(&widget, &esc);
-  NVE_CHECK(esc.isAccepted() && !app.events.empty());
-  NVE_CHECK(app.events.back().ev.table == NVE_TABLE_CUSTOM && app.events.back().ev.node == kModal &&
-            app.events.back().custom_name() == "close" && (app.events.back().ev.flags & NVE_EVENT_FLAG_NO_BUBBLE) != 0u);
-
-  // Close modal -> restores contentRootWidget enabled state and tears down modal subtree.
-  w.set(kModal, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, 0u);
-  flush(widget.host());
-  NVE_CHECK(widget.nativeWidgetForNodeId(kModal) == nullptr);
-  NVE_CHECK(widget.nativeWidgetForNodeId(kModalBtn) == nullptr);
-  NVE_CHECK(!widget.hasOpenModalOverlay());
-  NVE_CHECK(widget.contentRootWidget()->isEnabled());
-  widget.hide();
-}
-
 void nve_test_qt_input_and_scroll() {
   test_controlled_text_inputs();
   test_scroll_views();
   test_pointer_cursor_links_and_removal();
   test_external_drag_and_drop();
-  test_widget_top_layer_portal_reparenting_and_escape();
 }
 
 #include "qt_shell_input_scroll_test.moc"

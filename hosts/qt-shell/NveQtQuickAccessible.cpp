@@ -35,18 +35,18 @@ class RecordAccessible : public QAccessibleInterface,
 
   int childCount() const override {
     const QuickNodeView* v = record();
-    return v != nullptr ? static_cast<int>(v->children.size()) : 0;
+    return v != nullptr ? static_cast<int>(impl()->a11y_child_count(*v)) : 0;
   }
   QAccessibleInterface* child(int index) const override {
     const QuickNodeView* v = record();
-    if (v == nullptr || index < 0 || index >= static_cast<int>(v->children.size())) return nullptr;
-    return impl()->a11y_node(v->children[static_cast<size_t>(index)]->id);
+    if (v == nullptr || index < 0 || index >= childCount()) return nullptr;
+    return impl()->a11y_node(impl()->a11y_child(*v, static_cast<size_t>(index))->id);
   }
   int indexOfChild(const QAccessibleInterface* child) const override {
     const QuickNodeView* v = record();
     if (v == nullptr || child == nullptr) return -1;
-    for (size_t i = 0; i < v->children.size(); ++i) {
-      if (impl()->a11y_node(v->children[i]->id) == child) return static_cast<int>(i);
+    for (int i = 0; i < childCount(); ++i) {
+      if (this->child(i) == child) return i;
     }
     return -1;
   }
@@ -113,7 +113,7 @@ class RecordAccessible : public QAccessibleInterface,
     const Impl* host = impl();
     const QuickNodeView* v = record();
     if (host != nullptr && v != nullptr && v->id != host::kRootIndex && host->focused_ == v->id) st.focused = true;
-    if (v != nullptr && !v->visible) st.invisible = true;
+    if (v != nullptr && (!v->visible || (host != nullptr && host->is_inert(*v)))) st.invisible = true;
     return st;
   }
 
@@ -175,8 +175,9 @@ class NodeAccessible final : public RecordAccessible {
   QObject* object() const override { return nullptr; }
   QAccessibleInterface* parent() const override {
     const QuickNodeView* v = record();
-    if (v == nullptr || v->parent == nullptr) return nullptr;
-    return impl()->a11y_node(v->parent->id);
+    if (v == nullptr) return nullptr;
+    if (v->top_layer) return impl()->a11y_node(host::kRootIndex);  // a mounted overlay: the root's child
+    return v->parent != nullptr ? impl()->a11y_node(v->parent->id) : nullptr;
   }
   QRect rect() const override {
     const QuickNodeView* v = record();

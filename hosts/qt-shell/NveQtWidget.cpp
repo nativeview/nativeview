@@ -25,20 +25,12 @@ NveQtWidget::Impl::Impl(NveQtWidget* owner, QtHostConfig config) : QtHost(owner,
   content_root_->setGeometry(0, 0, static_cast<int>(std::lround(config.width)),
                              static_cast<int>(std::lround(config.height)));
   content_root_->show();
+  install_top_layer();
 }
 
 NveQtWidget::Impl::~Impl() {
   tearing_down_ = true;
-  for (QWidget* s : scrim_pool_) {
-    if (s != nullptr) {
-      s->hide();
-      s->setParent(nullptr);
-      delete s;
-    }
-  }
-  scrim_pool_.clear();
-  active_scrim_count_ = 0u;
-  top_layers_.clear();
+  teardown_top_layer();
   shutdown();
 }
 
@@ -88,15 +80,9 @@ QAccessibleInterface* NveQtWidget::Impl::active_descendant_for(const QtNodeView&
 }
 
 void NveQtWidget::Impl::clear_views() {
-  tree_.clear(adapter_);
-  top_layers_.clear();
-  for (size_t i = 0u; i < active_scrim_count_ && i < scrim_pool_.size(); ++i) {
-    scrim_pool_[i]->hide();
-    scrim_pool_[i]->setParent(nullptr);
-  }
-  active_scrim_count_ = 0u;
-  has_open_modal_ = false;
-  if (content_root_ != nullptr) content_root_->setEnabled(true);
+  tree_.clear(adapter_);  // hands `set_top_layers` an empty list: scrims and inertness drop
+  modal_focus_.clear();
+  focus_restore_ = 0u;
   restack_.clear();
   scroll_dirty_.clear();
   root_synced_ = false;
@@ -111,13 +97,16 @@ void NveQtWidget::Impl::on_frame0_booted() {
 
 size_t NveQtWidget::Impl::sync_views(const host::RuntimeSceneGuard& scene) {
   canvas_.bind(scene.reader());
+  const uint32_t focused_before = focused_node();  // before hiding a closed overlay moves Qt focus
   const size_t touched = tree_.sync(scene.reader(), tables_, adapter_);
+  focus_restore_ = modal_focus_.update(tree_.top_layer(), focused_before);
   const auto offs = scene.reader().scroll_offsets();
   published_scroll_offsets_.assign(offs.begin(), offs.end());
   return touched;
 }
 
 void NveQtWidget::Impl::after_sync() {
+  settle_modal_focus(std::exchange(focus_restore_, 0u));
   for (QWidget* container : restack_) restack(container);
   restack_.clear();
   const std::vector<QtNodeView*> dirty(scroll_dirty_.begin(), scroll_dirty_.end());
@@ -210,8 +199,12 @@ uint64_t NveQtWidget::reconcileUpdateCount() const noexcept { return impl_->reco
 uint64_t NveQtWidget::reconcileMoveCount() const noexcept { return impl_->reconcile_move_count_; }
 
 QWidget* NveQtWidget::contentRootWidget() const noexcept { return impl_->content_root_; }
-bool NveQtWidget::hasOpenModalOverlay() const noexcept { return impl_->has_open_modal_; }
-size_t NveQtWidget::topLayerCount() const noexcept { return impl_->top_layers_.size(); }
+bool NveQtWidget::hasOpenModalOverlay() const noexcept { return impl_->tree_.top_layer().topmost_modal() != 0u; }
+size_t NveQtWidget::topLayerCount() const noexcept { return impl_->tree_.top_layer().overlays().size(); }
+bool NveQtWidget::isBackgroundInert() const noexcept {
+  return impl_->content_root_->property(kInertProperty).toBool();
+}
+std::optional<QColor> NveQtWidget::scrimColorAt(size_t index) const { return impl_->scrim_color(index); }
 
 const NodeSemantics& NveQtWidget::semantics() const noexcept { return impl_->root_sem_; }
 
@@ -285,13 +278,24 @@ void NveQtWidget::paintEvent(QPaintEvent*) {
 }
 
 void NveQtWidget::keyPressEvent(QKeyEvent* event) {
-  const bool no_cmd =
-      (event->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) == 0;
-  if (event->key() == Qt::Key_Escape && no_cmd && impl_->handle_escape_key()) {
-    event->accept();
-    return;
+  // A close-request key reaches the app like any key (a focused node view already forwarded it
+  // before it propagated here; with none focused, through the root); the runtime closes the
+  // overlay when it is unconsumed. Consumed here iff an open overlay would close for it.
+  const MappedQtKey mapped = map_qt_key(*event);
+  if (host::is_close_request_key(mapped.key)) {
+    const bool owns = impl_->tree_.top_layer().topmost_close_request_target() != 0u;
+    if (impl_->focused_node() == 0u) {
+      (void)impl_->dispatch_key(host::kRootIndex, NVE_INTERACTION_EVENT_KEY_DOWN, mapped.key, mapped.code,
+                                mapped.flags, mapped.key_code);
+    }
+    if (owns) {
+      event->accept();
+      return;
+    }
   }
   QWidget::keyPressEvent(event);
 }
+
+bool NveQtWidget::focusNextPrevChild(bool next) { return impl_->trap_tab(next) || QWidget::focusNextPrevChild(next); }
 
 }  // namespace nve::qt

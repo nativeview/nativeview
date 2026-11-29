@@ -521,107 +521,11 @@ void test_quick_tab_index_modal_trap_root_keys_and_links() {
 
 }  // namespace
 
-void test_quick_top_layer_portal_hit_scroll_modal_and_escape() {
-  constexpr uint32_t kClip = 2u, kScroller = 3u, kTall = 4u, kBgBtn = 5u;
-  constexpr uint32_t kModal = 6u, kModalBtn = 7u, kToast = 8u;
-  ScriptedApp app;
-  h::Nve2Writer& w = app.w;
-  w.create(1u);
-  w.create(kClip);
-  size_node(w, kClip, 100.0f, 60.0f);
-  w.set(kClip, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_OVERFLOW_X, NVE_OVERFLOW_HIDDEN);
-  w.set(kClip, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_OVERFLOW_Y, NVE_OVERFLOW_HIDDEN);
-
-  w.create(kScroller);
-  size_node(w, kScroller, 100.0f, 60.0f);
-  w.set(kScroller, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_AXES, NVE_SCROLL_AXES_VERTICAL);
-  w.create(kTall);
-  size_node(w, kTall, 100.0f, 300.0f);
-  w.create(kBgBtn);
-  size_node(w, kBgBtn, 80.0f, 24.0f);
-  w.set_bool(kBgBtn, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_FOCUSABLE, true);
-  subscribe(w, kBgBtn, {NVE_INTERACTION_EVENT_PRESS});
-  const uint32_t tkids[] = {kBgBtn};
-  w.set_children(kTall, tkids);
-  const uint32_t skids[] = {kTall};
-  w.set_children(kScroller, skids);
-
-  w.create(kModal);
-  size_node(w, kModal, 200.0f, 120.0f);
-  w.set(kModal, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, h::rgba(0, 200, 0));
-  w.set(kModal, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_LAYER, NVE_OVERLAY_LAYER_MODAL);
-  w.set(kModal, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, 0u);
-  w.create(kModalBtn);
-  size_node(w, kModalBtn, 80.0f, 24.0f);
-  w.set_bool(kModalBtn, NVE_TABLE_INTERACTION_DESC, NVE_TABLE_INTERACTION_FOCUSABLE, true);
-  subscribe(w, kModalBtn, {NVE_INTERACTION_EVENT_PRESS});
-  const uint32_t mkids[] = {kModalBtn};
-  w.set_children(kModal, mkids);
-
-  w.create(kToast);
-  size_node(w, kToast, 120.0f, 32.0f);
-  w.set(kToast, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_INSET_LEFT, h::length_points(250.0f));
-  w.set(kToast, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_INSET_TOP, h::length_points(240.0f));
-  w.set(kToast, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_LAYER, NVE_OVERLAY_LAYER_TOOLTIP);
-  w.set(kToast, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, 0u);
-
-  const uint32_t ckids[] = {kScroller, kModal, kToast};
-  w.set_children(kClip, ckids);
-  const uint32_t rkids[] = {kClip};
-  w.set_children(1u, rkids);
-
-  QuickHarness q(QSize(400, 300));
-  ProbeItem& item = *q.item;
-  NVE_CHECK(item.host().attach_interface(&ScriptedApp::get_interface));
-  q.window.requestActivate();
-  item.forceActiveFocus();
-  spin();
-  NVE_CHECK(item.nodeRect(kModal).isEmpty());
-
-  // Open modal + scrim + light-dismiss AND MANUAL toast on top.
-  w.set(kModal, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, (1u << 0) | (1u << 1) | (1u << 2) | (1u << 6));
-  w.set(kToast, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, (1u << 0) | (1u << 5));
-  flush(item.host());
-
-  const QRectF mrect = item.nodeRect(kModal);
-  const QRectF brect = item.nodeRect(kModalBtn);
-  NVE_CHECK(mrect.x() > 90.0 && mrect.y() > 60.0);
-  NVE_CHECK(item.hitTestNode(brect.center(), false) == kModalBtn);
-  NVE_CHECK(item.hitTestNode(QPointF(10.0, 10.0), false) == 0u);
-
-  // Grab frame to exercise RootSG::top_layer_container + scrim + unclipped modal painting.
-  const QImage img = q.grab();
-  NVE_CHECK(!img.isNull());
-  const QColor inside_modal = img.pixelColor(static_cast<int>(mrect.center().x()), static_cast<int>(mrect.center().y()));
-  NVE_CHECK(inside_modal.green() > 150);
-
-  // Backdrop click light-dismisses kModal without pressing kBgBtn.
-  app.events.clear();
-  q.click(QPointF(10.0, 10.0));
-  NVE_CHECK(app.count(NVE_INTERACTION_EVENT_PRESS, kBgBtn) == 0u);
-  NVE_CHECK(!app.events.empty() && app.events.back().ev.table == NVE_TABLE_CUSTOM &&
-            app.events.back().ev.node == kModal && app.events.back().custom_name() == "close");
-
-  // Escape skips MANUAL toast and emits non-bubbling "close" on kModal.
-  app.events.clear();
-  q.key(Qt::Key_Escape);
-  NVE_CHECK(!app.events.empty() && app.events.back().ev.table == NVE_TABLE_CUSTOM &&
-            app.events.back().ev.node == kModal && app.events.back().custom_name() == "close" &&
-            (app.events.back().ev.flags & NVE_EVENT_FLAG_NO_BUBBLE) != 0u);
-
-  // Tab scopes strictly inside top-layer modal.
-  q.key(Qt::Key_Tab);
-  NVE_CHECK(item.focusedNodeId() == kModalBtn);
-  q.key(Qt::Key_Tab);
-  NVE_CHECK(item.focusedNodeId() == kModalBtn);
-}
-
 void nve_test_qt_quick_input() {
   test_pointer_hover_links_and_picking();
   test_wheel_and_programmatic_scroll();
   test_text_inputs_keys_ime_and_focus();
   test_quick_tab_index_modal_trap_root_keys_and_links();
-  test_quick_top_layer_portal_hit_scroll_modal_and_escape();
 }
 
 #include "qt_quick_input_test.moc"

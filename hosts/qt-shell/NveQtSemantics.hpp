@@ -110,6 +110,10 @@ class SemanticsInterfaces : public QAccessibleValueInterface, public QAccessible
   QVariant attributeValue(QAccessible::Attribute key) const override;
 };
 
+/// Dynamic property on a widget whose subtree is inert under an open modal: hidden from
+/// accessibility (never disabled).
+inline constexpr const char* kInertProperty = "nveInert";
+
 /// Installs (once) the accessible-interface factory for `SemanticsCarrier` widgets.
 void install_accessible_factory();
 

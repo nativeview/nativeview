@@ -191,12 +191,6 @@ void NveQtNodeWidget::keyPressEvent(QKeyEvent* event) {
   const QPointer<NveQtNodeWidget> self(this);
   if (view_ != nullptr) view_key(view_, NVE_INTERACTION_EVENT_KEY_DOWN, *event, false);
   if (self.isNull()) return;
-  const bool no_cmd =
-      (event->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) == 0;
-  if (event->key() == Qt::Key_Escape && no_cmd && view_ != nullptr && view_->host->handle_escape_key()) {
-    event->accept();
-    return;
-  }
   const bool activation_key =
       event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter || event->key() == Qt::Key_Space;
   if (activation_key && view_ != nullptr && view_->sem.activatable && !view_->sem.disabled) {
