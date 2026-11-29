@@ -11,8 +11,10 @@
 
 #include <nve/host/owned_events.hpp>
 
+#include <atomic>
 #include <cstdio>
 #include <string>
+#include <thread>
 #include <unistd.h>
 
 static int g_failures = 0;
@@ -116,6 +118,59 @@ int main() {
       [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.03]];
       CHECK(cancel_calls == 1);
       CHECK(cancel_status == NVE_MOD_CANCELLED);
+
+      // Back-to-back off-main `startObserving()` bumps `observer_gen` before the first main-queue
+      // `start_block` runs; the second call must still schedule an idempotent replacement
+      // `[observer start]` rather than stranding the observer unstarted.
+      {
+        struct EnvSinkState {
+          std::atomic<int> locale_events{0};
+        } sink_state;
+        auto emit_cb = +[](void *ctx, NveSurfaceToken, NveHostServiceId service_id,
+                           uint32_t event_id, uint32_t, const uint8_t *, size_t) -> int32_t {
+          auto *st = static_cast<EnvSinkState *>(ctx);
+          if (service_id == NVE_MOD_SYSTEM_ENV_SERVICE_ID &&
+              event_id == NVE_MOD_SYSTEM_ENV_EVENT_LOCALE_CHANGED) {
+            st->locale_events.fetch_add(1, std::memory_order_relaxed);
+          }
+          return NVE_MOD_OK;
+        };
+        const NveDirectEventSink empty_sink{nullptr, nullptr};
+        const NveDirectEventSink test_sink{&sink_state, emit_cb};
+        nve::system_env::apple::AppleSystemEnvHost isolated_env;
+        std::atomic<bool> bg_done{false};
+        std::thread bg([&] {
+          // Call 1 creates the observer and queues `start_block(gen=1)` without `dispatch_sync`.
+          isolated_env.startObserving(empty_sink);
+          // Call 2 bumps `gen=2` and installs `test_sink` before the main queue has drained
+          // `start_block(gen=1)`, then awaits `read_live_theme()` on the main queue.
+          isolated_env.startObserving(test_sink);
+          bg_done.store(true, std::memory_order_release);
+        });
+        // Hold the main queue paused until Call 2 has published `test_sink` (and `gen=2`),
+        // guaranteeing `start_block(gen=1)` sees the stale generation and aborts.
+        while (isolated_env.notifyLocaleChanged() != NVE_MOD_OK) {
+          std::this_thread::yield();
+        }
+        // Pump the main run loop so `start_block(gen=1)` (aborts), `start_block(gen=2)` (starts
+        // the observer), and Call 2's `dispatch_sync` theme read all execute in FIFO order.
+        while (!bg_done.load(std::memory_order_acquire)) {
+          [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
+        }
+        bg.join();
+        [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+        sink_state.locale_events.store(0, std::memory_order_relaxed);
+        [[NSNotificationCenter defaultCenter] postNotificationName:NSCurrentLocaleDidChangeNotification
+                                                            object:nil];
+        [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.03]];
+        CHECK(sink_state.locale_events.load(std::memory_order_relaxed) == 1);
+        isolated_env.stopObserving();
+        [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+        [[NSNotificationCenter defaultCenter] postNotificationName:NSCurrentLocaleDidChangeNotification
+                                                            object:nil];
+        [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+        CHECK(sink_state.locale_events.load(std::memory_order_relaxed) == 1);
+      }
     }
 
     // Load real Direct-FFI cdylib through RCTNveMacComponentView / libnve_runtime.

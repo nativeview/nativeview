@@ -198,6 +198,123 @@ class AndroidDirectOsHostsTest {
     }
 
     @Test
+    fun filesystemHostAttachPickerSwapClearsPreviousAndReReadsOnMainExecutor() {
+        class RecordingPicker : DocumentPickerDelegate {
+            var launchCount = 0
+            var clearCallbacksCount = 0
+            var pendingMultiCb: ((List<Uri>) -> Unit)? = null
+            var pendingCreateCb: ((Uri?) -> Unit)? = null
+
+            override fun launchOpenSingle(mimeTypes: Array<String>, onResult: (Uri?) -> Unit) {
+                launchCount += 1
+            }
+
+            override fun launchOpenMultiple(mimeTypes: Array<String>, onResult: (List<Uri>) -> Unit) {
+                launchCount += 1
+                pendingMultiCb = onResult
+            }
+
+            override fun launchOpenTree(onResult: (Uri?) -> Unit) {
+                launchCount += 1
+            }
+
+            override fun launchCreateDocument(suggestedName: String, mimeType: String, onResult: (Uri?) -> Unit) {
+                launchCount += 1
+                pendingCreateCb = onResult
+            }
+
+            override fun clearCallbacks() {
+                clearCallbacksCount += 1
+                pendingMultiCb = null
+                pendingCreateCb = null
+            }
+        }
+
+        // 1. Replacing `picker1` with `picker2` (Activity recreation) clears `picker1` callbacks
+        //    and cancels any in-flight picker request; re-attaching the same instance is a no-op.
+        val picker1 = RecordingPicker()
+        val picker2 = RecordingPicker()
+        val host = AndroidFilesystemHost(app, pickerDelegate = picker1, mainExecutor = { it.run() })
+
+        var req1Calls = 0
+        var req1Status = 0
+        host.pickFiles(0L, 201L, FilePickerOptions(allowMultiple = true)) { st, _ ->
+            req1Calls += 1
+            req1Status = st
+        }
+        val staleCb = picker1.pendingMultiCb
+        assertNotNull(staleCb)
+
+        host.attachPicker(picker2)
+        assertEquals(1, picker1.clearCallbacksCount)
+        assertEquals(0, picker2.clearCallbacksCount)
+        assertEquals(1, req1Calls)
+        assertEquals(WireCodec.ModStatus.CANCELLED.code, req1Status)
+        staleCb?.invoke(listOf(Uri.parse("content://docs/stale.txt")))
+        assertEquals("stale callback after picker swap must not fire twice", 1, req1Calls)
+
+        // Same-instance `attachPicker(picker2)` (e.g. `releaseActivity` falling back to the
+        // surviving foreground Activity) must NOT disturb an active request on `picker2`.
+        var req2Calls = 0
+        var req2Status = 0
+        var req2Paths: List<String>? = null
+        host.pickFiles(0L, 202L, FilePickerOptions(allowMultiple = true)) { st, paths ->
+            req2Calls += 1
+            req2Status = st
+            req2Paths = paths
+        }
+        host.attachPicker(picker2)
+        assertEquals(0, picker2.clearCallbacksCount)
+        assertEquals(0, req2Calls)
+        picker2.pendingMultiCb?.invoke(listOf(Uri.parse("content://docs/survived.txt")))
+        assertEquals(1, req2Calls)
+        assertEquals(WireCodec.ModStatus.OK.code, req2Status)
+        assertEquals(listOf("content://docs/survived.txt"), req2Paths)
+
+        // 2. Deferred main-looper execution: swapping or detaching before the queued runnable runs
+        //    must cancel cleanly and NEVER launch the stale picker delegate.
+        val mainQueue = ArrayDeque<Runnable>()
+        val deferredPicker1 = RecordingPicker()
+        val deferredPicker2 = RecordingPicker()
+        val deferredHost = AndroidFilesystemHost(
+            app,
+            pickerDelegate = deferredPicker1,
+            mainExecutor = { mainQueue.addLast(it) },
+        )
+
+        var deferredPickCalls = 0
+        var deferredPickStatus = 0
+        deferredHost.pickFiles(0L, 301L, FilePickerOptions(allowMultiple = true)) { st, _ ->
+            deferredPickCalls += 1
+            deferredPickStatus = st
+        }
+        assertEquals(0, deferredPicker1.launchCount)
+        deferredHost.attachPicker(deferredPicker2)
+        assertEquals(1, deferredPicker1.clearCallbacksCount)
+        assertEquals(1, deferredPickCalls)
+        assertEquals(WireCodec.ModStatus.CANCELLED.code, deferredPickStatus)
+        while (mainQueue.isNotEmpty()) mainQueue.removeFirst().run()
+        assertEquals("stale pickFiles runnable must not launch picker1", 0, deferredPicker1.launchCount)
+        assertEquals("stale pickFiles runnable must not launch picker2", 0, deferredPicker2.launchCount)
+        assertEquals(1, deferredPickCalls)
+
+        var deferredSaveCalls = 0
+        var deferredSaveStatus = 0
+        deferredHost.saveFile(0L, 302L, SaveFileOptions(defaultName = "draft.txt")) { st, _ ->
+            deferredSaveCalls += 1
+            deferredSaveStatus = st
+        }
+        assertEquals(0, deferredPicker2.launchCount)
+        deferredHost.attachPicker(null)
+        assertEquals(1, deferredPicker2.clearCallbacksCount)
+        assertEquals(1, deferredSaveCalls)
+        assertEquals(WireCodec.ModStatus.CANCELLED.code, deferredSaveStatus)
+        while (mainQueue.isNotEmpty()) mainQueue.removeFirst().run()
+        assertEquals("detached saveFile runnable must not launch picker2", 0, deferredPicker2.launchCount)
+        assertEquals(1, deferredSaveCalls)
+    }
+
+    @Test
     fun secureStoreHonestWhenKeystoreAbsentAndAes256GcmTamperProofWithKey() {
         // 1. Default AndroidKeyStoreProvider on Robolectric JVM (no AndroidKeyStore) must fail honestly with UNSUPPORTED.
         val prodHost = AndroidSecureStoreHost(app)

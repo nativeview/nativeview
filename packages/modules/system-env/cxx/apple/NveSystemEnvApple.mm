@@ -367,14 +367,14 @@ nve::hybrid::LocaleSnapshot AppleSystemEnvHost::getLocale(NveSurfaceToken /*surf
 
 void AppleSystemEnvHost::startObserving(NveDirectEventSink sink) {
   std::weak_ptr<State> weak_state = state_;
-  NveAppleSystemEnvObserver *new_observer = nil;
+  NveAppleSystemEnvObserver *observer = nil;
   uint64_t gen = 0u;
   {
     std::lock_guard<std::mutex> lock(state_->mu);
     state_->sink = sink;
     gen = ++state_->observer_gen;
     if (state_->observer == nil) {
-      new_observer = [[NveAppleSystemEnvObserver alloc]
+      observer = [[NveAppleSystemEnvObserver alloc]
           initWithOnTheme:[weak_state]() {
             auto st = weak_state.lock();
             if (!st) return;
@@ -401,18 +401,22 @@ void AppleSystemEnvHost::startObserving(NveDirectEventSink sink) {
                   cur, NveSurfaceToken{0u, 0u}, read_live_locale());
             }
           }];
-      state_->observer = new_observer;
+      state_->observer = observer;
+    } else {
+      // Reuse the existing observer and still schedule an idempotent `[observer start]` for the
+      // bumped `observer_gen` so back-to-back off-main calls cannot strand it unstarted.
+      observer = state_->observer;
     }
   }
-  if (new_observer != nil) {
+  if (observer != nil) {
     auto state = state_;
     auto start_block = ^{
       @autoreleasepool {
         {
           std::lock_guard<std::mutex> lock(state->mu);
-          if (state->observer_gen != gen || state->observer != new_observer) return;
+          if (state->observer_gen != gen || state->observer != observer) return;
         }
-        [new_observer start];
+        [observer start];
       }
     };
     if (NSThread.isMainThread) {

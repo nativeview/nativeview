@@ -48,10 +48,10 @@ private class CreateDocumentWithMimeContract : ActivityResultContract<Pair<Strin
  * `STARTED`), bridging Android's Activity Result API cleanly without blocking the UI thread.
  */
 class ActivityDocumentPickerDelegate(activity: ComponentActivity) : DocumentPickerDelegate {
-    private var singleCb: ((Uri?) -> Unit)? = null
-    private var multiCb: ((List<Uri>) -> Unit)? = null
-    private var treeCb: ((Uri?) -> Unit)? = null
-    private var createCb: ((Uri?) -> Unit)? = null
+    @Volatile private var singleCb: ((Uri?) -> Unit)? = null
+    @Volatile private var multiCb: ((List<Uri>) -> Unit)? = null
+    @Volatile private var treeCb: ((Uri?) -> Unit)? = null
+    @Volatile private var createCb: ((Uri?) -> Unit)? = null
 
     private val openSingleLauncher: ActivityResultLauncher<Array<String>> =
         activity.registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -114,7 +114,7 @@ class ActivityDocumentPickerDelegate(activity: ComponentActivity) : DocumentPick
  */
 class AndroidFilesystemHost(
     context: Context,
-    @Volatile private var pickerDelegate: DocumentPickerDelegate? = null,
+    private var pickerDelegate: DocumentPickerDelegate? = null,
     private val mainExecutor: Executor = defaultMainExecutor(),
 ) : HybridFilesystemHost {
     private val appContext: Context = context.applicationContext ?: context
@@ -125,19 +125,18 @@ class AndroidFilesystemHost(
         val prevDelegate: DocumentPickerDelegate?
         val toCancel: List<() -> Unit>
         synchronized(lock) {
+            if (pickerDelegate === delegate) return
             prevDelegate = pickerDelegate
             pickerDelegate = delegate
-            if (delegate == null) {
+            if (prevDelegate != null) {
                 toCancel = activeCancel.values.toList()
                 activeCancel.clear()
             } else {
                 toCancel = emptyList()
             }
         }
-        if (delegate == null) {
-            prevDelegate?.clearCallbacks()
-            for (cb in toCancel) cb()
-        }
+        prevDelegate?.clearCallbacks()
+        for (cb in toCancel) cb()
     }
 
     override fun standardPath(surfaceToken: Long, kind: StandardPathKind): String {
@@ -162,57 +161,79 @@ class AndroidFilesystemHost(
         return dir.absolutePath
     }
 
+    private fun <T> runPickerRequest(
+        requestId: Long,
+        onDone: (Int, T?) -> Unit,
+        launch: (DocumentPickerDelegate, (Int, T?) -> Unit) -> Unit,
+    ) {
+        val finish: (Int, T?) -> Unit = { status, value ->
+            val owned = synchronized(lock) { activeCancel.remove(requestId) != null }
+            if (owned) onDone(status, value)
+        }
+        // Only one SAF system picker can be active at a time; cancel any superseded in-flight
+        // request cleanly so no pending slot leaks in `activeCancel` or `DirectAsyncSlab`.
+        val superseded: List<() -> Unit>
+        val hasPicker: Boolean
+        synchronized(lock) {
+            if (pickerDelegate == null) {
+                hasPicker = false
+                superseded = emptyList()
+            } else {
+                hasPicker = true
+                superseded = activeCancel.values.toList()
+                activeCancel.clear()
+                activeCancel[requestId] = { onDone(WireCodec.ModStatus.CANCELLED.code, null) }
+            }
+        }
+        if (!hasPicker) {
+            onDone(WireCodec.ModStatus.UNSUPPORTED.code, null)
+            return
+        }
+        for (cb in superseded) cb()
+
+        mainExecutor.execute {
+            val activePicker = synchronized(lock) {
+                if (!activeCancel.containsKey(requestId)) return@execute
+                pickerDelegate
+            }
+            if (activePicker == null) {
+                finish(WireCodec.ModStatus.UNSUPPORTED.code, null)
+                return@execute
+            }
+            try {
+                launch(activePicker, finish)
+            } catch (_: Throwable) {
+                finish(WireCodec.ModStatus.IO_ERROR.code, null)
+            }
+        }
+    }
+
     override fun pickFiles(
         surfaceToken: Long,
         requestId: Long,
         opts: FilePickerOptions,
         onDone: (Int, List<String>?) -> Unit,
     ) {
-        val picker = pickerDelegate
-        if (picker == null) {
-            onDone(WireCodec.ModStatus.UNSUPPORTED.code, null)
-            return
-        }
-        val finish: (Int, List<String>?) -> Unit = { status, paths ->
-            val owned = synchronized(lock) { activeCancel.remove(requestId) != null }
-            if (owned) onDone(status, paths)
-        }
-        // Only one SAF system picker can be active at a time; cancel any superseded in-flight
-        // request cleanly so no pending slot leaks in `activeCancel` or `DirectAsyncSlab`.
-        val superseded: List<() -> Unit>
-        synchronized(lock) {
-            superseded = activeCancel.values.toList()
-            activeCancel.clear()
-            activeCancel[requestId] = { onDone(WireCodec.ModStatus.CANCELLED.code, null) }
-        }
-        for (cb in superseded) cb()
-
-        mainExecutor.execute {
-            val active = synchronized(lock) { activeCancel.containsKey(requestId) }
-            if (!active) return@execute
-            try {
-                // `pick_files` returns `Result<Vec<String>, NveModStatus>` (non-optional), so user
-                // dismissal MUST complete with `Ok(emptyList())` rather than `null`.
-                if (opts.pickDirectories) {
-                    picker.launchOpenTree { uri ->
+        runPickerRequest(requestId, onDone) { picker, finish ->
+            // `pick_files` returns `Result<Vec<String>, NveModStatus>` (non-optional), so user
+            // dismissal MUST complete with `Ok(emptyList())` rather than `null`.
+            if (opts.pickDirectories) {
+                picker.launchOpenTree { uri ->
+                    val paths = if (uri == null) emptyList() else listOf(uri.toString())
+                    finish(WireCodec.ModStatus.OK.code, paths)
+                }
+            } else {
+                val mimes = mimeTypesFor(opts.filters)
+                if (opts.allowMultiple) {
+                    picker.launchOpenMultiple(mimes) { uris ->
+                        finish(WireCodec.ModStatus.OK.code, uris.map { it.toString() })
+                    }
+                } else {
+                    picker.launchOpenSingle(mimes) { uri ->
                         val paths = if (uri == null) emptyList() else listOf(uri.toString())
                         finish(WireCodec.ModStatus.OK.code, paths)
                     }
-                } else {
-                    val mimes = mimeTypesFor(opts.filters)
-                    if (opts.allowMultiple) {
-                        picker.launchOpenMultiple(mimes) { uris ->
-                            finish(WireCodec.ModStatus.OK.code, uris.map { it.toString() })
-                        }
-                    } else {
-                        picker.launchOpenSingle(mimes) { uri ->
-                            val paths = if (uri == null) emptyList() else listOf(uri.toString())
-                            finish(WireCodec.ModStatus.OK.code, paths)
-                        }
-                    }
                 }
-            } catch (_: Throwable) {
-                finish(WireCodec.ModStatus.IO_ERROR.code, null)
             }
         }
     }
@@ -223,35 +244,12 @@ class AndroidFilesystemHost(
         opts: SaveFileOptions,
         onDone: (Int, String?) -> Unit,
     ) {
-        val picker = pickerDelegate
-        if (picker == null) {
-            onDone(WireCodec.ModStatus.UNSUPPORTED.code, null)
-            return
-        }
-        val finish: (Int, String?) -> Unit = { status, path ->
-            val owned = synchronized(lock) { activeCancel.remove(requestId) != null }
-            if (owned) onDone(status, path)
-        }
-        val superseded: List<() -> Unit>
-        synchronized(lock) {
-            superseded = activeCancel.values.toList()
-            activeCancel.clear()
-            activeCancel[requestId] = { onDone(WireCodec.ModStatus.CANCELLED.code, null) }
-        }
-        for (cb in superseded) cb()
-
-        mainExecutor.execute {
-            val active = synchronized(lock) { activeCancel.containsKey(requestId) }
-            if (!active) return@execute
-            try {
-                val suggested = opts.defaultName?.takeIf { it.isNotBlank() } ?: "untitled"
-                val mimes = mimeTypesFor(opts.filters)
-                val mime = if (mimes.size == 1) mimes[0] else "*/*"
-                picker.launchCreateDocument(suggested, mime) { uri ->
-                    finish(WireCodec.ModStatus.OK.code, uri?.toString())
-                }
-            } catch (_: Throwable) {
-                finish(WireCodec.ModStatus.IO_ERROR.code, null)
+        runPickerRequest(requestId, onDone) { picker, finish ->
+            val suggested = opts.defaultName?.takeIf { it.isNotBlank() } ?: "untitled"
+            val mimes = mimeTypesFor(opts.filters)
+            val mime = if (mimes.size == 1) mimes[0] else "*/*"
+            picker.launchCreateDocument(suggested, mime) { uri ->
+                finish(WireCodec.ModStatus.OK.code, uri?.toString())
             }
         }
     }
