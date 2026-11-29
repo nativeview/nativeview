@@ -43,23 +43,18 @@ final class NveTreeWalk {
   }
 }
 
-/// How a pointer press interacts with open top-layer overlays.
-enum TopLayerPressAction { passThrough, dismiss, blockedByModal }
-
 final class NveSceneTree {
   NveSceneTree(this.s)
       : visual = s.findTable(VisualTable.key),
         layout = s.findTable(LayoutTable.key),
         scroll = s.findTable(ScrollTable.key),
-        interaction = s.findTable(InteractionTable.key),
-        overlay = s.findTable(OverlayTable.key);
+        interaction = s.findTable(InteractionTable.key);
 
   final SceneReader s;
   final TableReader? visual;
   final TableReader? layout;
   final TableReader? scroll;
   final TableReader? interaction;
-  final TableReader? overlay;
 
   /// Root slot index, or `-1` before the first published frame.
   int get root => s.indexOf(rootNodeId);
@@ -77,27 +72,16 @@ final class NveSceneTree {
     return Offset(x, y);
   }
 
-  /// On-screen rect of [index]: its published rect minus every ancestor's scroll shift, stopping
-  /// at any open top-layer overlay root so hoisted subtrees resolve in viewport coordinates.
+  /// On-screen rect of [index]: its published rect minus every ancestor's scroll shift, re-based
+  /// onto the viewport origin of the open top-layer root it is hoisted under.
   Rect visualRect(int index) {
-    var shift = Offset.zero;
-    var cur = index;
-    for (var depth = 0; cur > 0 && depth < s.nodeCapacity; depth++) {
-      if (s.findOverlay(s.nodeId(cur)) case final ov?) {
-        final base = rectOf(cur);
-        return rectOf(index).shift(Offset(ov.x - base.left, ov.y - base.top) - shift);
-      }
-      final p = s.indexOf(s.parentId(cur));
-      if (p <= 0 || p == cur) break;
-      shift += scrollShift(p);
-      cur = p;
-    }
-    return rectOf(index).shift(-shift);
+    final ov = s.overlays..resolveVisualOffset(index);
+    return rectOf(index).shift(Offset(ov.visualDx, ov.visualDy));
   }
 
-  /// `true` when [index] carries an `Overlay` table (open overlays render in Pass 2; closed
-  /// overlays are omitted everywhere).
-  bool hasOverlay(int index) => s.rowOf(overlay, index) >= 0;
+  /// `true` when [index] is a top-layer root: open overlays paint in their own pass; closed ones
+  /// (`HIDDEN`) stay alive in the runtime but are omitted from paint, hit-testing, and semantics.
+  bool isTopLayerRoot(int index) => s.overlays.topLayerState(s.nodeId(index)) != nveTopLayerStateNone;
 
   bool isDisplayNone(int index) {
     final row = s.rowOf(layout, index);
@@ -135,7 +119,7 @@ final class NveSceneTree {
     var anyZ = false;
     for (final id in ids) {
       final i = s.indexOf(id);
-      if (i > 0 && !s.isInline(i) && !hasOverlay(i)) {
+      if (i > 0 && !s.isInline(i) && !isTopLayerRoot(i)) {
         out.add(i);
         anyZ = anyZ || zIndex(i) != 0;
       }
@@ -161,19 +145,14 @@ final class NveSceneTree {
   /// shifts, and reverse paint order.
   int? deepestAt(Offset point, bool Function(int index) accept, {NveTreeWalk? walk}) {
     final w = this.walk(walk);
-    final ovCount = s.overlayCount;
-    for (var k = ovCount - 1; k >= 0; k--) {
-      final ov = s.overlayAt(k);
-      final ovIdx = s.indexOf(ov.nodeId);
-      if (ovIdx <= 0) continue;
-      final base = rectOf(ovIdx);
-      final ovShift = Offset(base.left - ov.x, base.top - ov.y);
-      final hit = _deepestAt(w, ovIdx, point, ovShift, accept);
+    final ov = s.overlays;
+    for (var k = ov.count - 1; k >= 0; k--) {
+      final ovIdx = s.indexOf(ov.nodeId(k));
+      final hit = _deepestAt(w, ovIdx, point, _hoistShift(ovIdx, k), accept);
       if (hit != null) {
         return hit;
       }
-      final ovRect = Rect.fromLTWH(ov.x, ov.y, ov.width, ov.height);
-      if (ovRect.contains(point) || ov.isModal || ov.hasBackdropScrim) {
+      if (_overlayRect(k).contains(point) || ov.isModal(k) || ov.hasBackdropScrim(k)) {
         return null;
       }
     }
@@ -181,67 +160,41 @@ final class NveSceneTree {
     return r < 0 ? null : _deepestAt(w, r, point, Offset.zero, accept);
   }
 
-  bool _containsOverlayHit(NveTreeWalk w, OverlayItem ov, Offset point) {
-    if (Rect.fromLTWH(ov.x, ov.y, ov.width, ov.height).contains(point)) {
-      return true;
+  /// Outcome of a primary pointer DOWN at [point] against the open overlays (the shared
+  /// [OverlaySlab.pressOutcome] policy; the hit root comes from this tree's top-layer hit test)
+  /// and the overlay it names (`0` for [OverlayPress.none]).
+  (OverlayPress, int) topLayerPress(Offset point, {NveTreeWalk? walk}) {
+    final ov = s.overlays;
+    if (ov.count == 0) {
+      return (OverlayPress.none, 0);
     }
-    final ovIdx = s.indexOf(ov.nodeId);
-    if (ovIdx <= 0) return false;
-    final base = rectOf(ovIdx);
-    return _deepestAt(w, ovIdx, point, Offset(base.left - ov.x, base.top - ov.y), (_) => true) != null;
-  }
-
-  /// Evaluates a pointer press at [point] against open top-layer overlays (top -> bottom).
-  ({TopLayerPressAction action, int? nodeId}) evaluateTopLayerPress(Offset point, {NveTreeWalk? walk}) {
-    final ovCount = s.overlayCount;
-    if (ovCount == 0) {
-      return (action: TopLayerPressAction.passThrough, nodeId: null);
-    }
-    final w = this.walk(walk);
-    for (var k = ovCount - 1; k >= 0; k--) {
-      final ov = s.overlayAt(k);
-      if (_containsOverlayHit(w, ov, point)) {
-        return (action: TopLayerPressAction.passThrough, nodeId: null);
-      }
-      if (ov.isModal) {
-        return ov.lightDismiss
-            ? (action: TopLayerPressAction.dismiss, nodeId: ov.nodeId)
-            : (action: TopLayerPressAction.blockedByModal, nodeId: ov.nodeId);
-      }
-      if (ov.lightDismiss) {
-        return (action: TopLayerPressAction.dismiss, nodeId: ov.nodeId);
-      }
-    }
-    return (action: TopLayerPressAction.passThrough, nodeId: null);
+    final hit = deepestAt(point, (_) => true, walk: walk);
+    final outcome = ov.pressOutcome(point.dx, point.dy, hit == null ? 0 : ov.topLayerRootOf(s.nodeId(hit)));
+    return (outcome, ov.pressTarget);
   }
 
   /// `true` when [point] lands on a modal or scrim backdrop that blocks background scroll.
   bool isBlockedByModalBackdrop(Offset point, {NveTreeWalk? walk}) {
-    final ovCount = s.overlayCount;
-    if (ovCount == 0) return false;
-    final w = this.walk(walk);
-    for (var k = ovCount - 1; k >= 0; k--) {
-      final ov = s.overlayAt(k);
-      if (_containsOverlayHit(w, ov, point)) {
+    final ov = s.overlays;
+    for (var k = ov.count - 1; k >= 0; k--) {
+      final ovIdx = s.indexOf(ov.nodeId(k));
+      if (_overlayRect(k).contains(point) ||
+          _deepestAt(this.walk(walk), ovIdx, point, _hoistShift(ovIdx, k), (_) => true) != null) {
         return false;
       }
-      if (ov.isModal || ov.hasBackdropScrim) {
+      if (ov.isModal(k) || ov.hasBackdropScrim(k)) {
         return true;
       }
     }
     return false;
   }
 
-  /// Raw `NodeId` of the topmost Escape-dismissible open overlay (modal or light-dismiss; never
-  /// `MANUAL` toasts), or `null` when none.
-  int? get topmostDismissibleOverlayId {
-    for (var k = s.overlayCount - 1; k >= 0; k--) {
-      final ov = s.overlayAt(k);
-      if (ov.isModal || ov.lightDismiss) {
-        return ov.nodeId;
-      }
-    }
-    return null;
+  /// Offset from open overlay `k`'s viewport box to its root [ovIdx]'s published rect.
+  Offset _hoistShift(int ovIdx, int k) => Offset(s.x(ovIdx) - s.overlays.x(k), s.y(ovIdx) - s.overlays.y(k));
+
+  Rect _overlayRect(int k) {
+    final ov = s.overlays;
+    return Rect.fromLTWH(ov.x(k), ov.y(k), ov.width(k), ov.height(k));
   }
 
   int? _deepestAt(NveTreeWalk w, int index, Offset point, Offset shift, bool Function(int index) accept) {

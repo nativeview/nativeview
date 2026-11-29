@@ -235,20 +235,29 @@ class NveCanvasController extends ChangeNotifier {
         RuntimeEvent.custom(nodeId, 'close', flags: nveEventFlagNoBubble, timestampUs: _nowUs()),
       ]);
 
-  /// Dismisses the topmost Escape-dismissible open overlay (modal or light-dismiss; never
-  /// `MANUAL` toasts) with a non-bubbling `"close"` event. Returns `true` when handled.
-  bool handleEscapeKey() {
-    if (isDisposed) return false;
-    final target = withTree((t) => t.topmostDismissibleOverlayId);
-    if (target == null) return false;
-    dispatchClose(target);
-    return true;
+  /// The overlay the runtime closes for an unconsumed `Escape` / `GoBack` key down in the latest
+  /// published frame (`0`: none), [OverlaySlab.topmostCloseRequestTarget]. Drives the synchronous
+  /// "consume Back?" answers ([PopScope.canPop], [KeyEventResult]).
+  ValueListenable<int> get closeRequestTarget => _closeRequestTarget;
+  final ValueNotifier<int> _closeRequestTarget = ValueNotifier<int>(0);
+
+  /// Forwards close-request key [key] (`Escape`, `GoBack`) as a `KeyDown` to the root; the
+  /// runtime turns an unconsumed one into the overlay's `close` ([INV:close-request-single-path]:
+  /// hosts never send `close` for these keys). Returns whether the host consumes the key: iff an
+  /// open overlay owns the request; otherwise the platform keeps its default (pop the route).
+  bool forwardCloseRequestKey(String key, {String code = ''}) {
+    if (isDisposed) {
+      return false;
+    }
+    final owned = _closeRequestTarget.value != 0;
+    dispatch([RuntimeEvent.key(NveInteractionEvent.keyDown, rootNodeId, key, code, timestampUs: _nowUs())]);
+    return owned;
   }
 
-  /// Evaluates a pointer press at [point] against open top-layer overlays.
-  ({TopLayerPressAction action, int? nodeId}) evaluateTopLayerPress(Offset point) => isDisposed
-      ? (action: TopLayerPressAction.passThrough, nodeId: null)
-      : withTree((t) => t.evaluateTopLayerPress(point, walk: _walk));
+  /// Outcome of a primary pointer DOWN at [point] against the open top-layer overlays, and the
+  /// overlay it names (`0` for [OverlayPress.none]).
+  (OverlayPress, int) topLayerPress(Offset point) =>
+      isDisposed ? (OverlayPress.none, 0) : withTree((t) => t.topLayerPress(point, walk: _walk));
 
   /// `true` when [point] lands on a modal or scrim backdrop that blocks background scrolling.
   bool isBlockedByModalBackdrop(Offset point) => !isDisposed && withTree((t) => t.isBlockedByModalBackdrop(point, walk: _walk));
@@ -299,6 +308,7 @@ class NveCanvasController extends ChangeNotifier {
       // A throwing app-event listener must not hide the published frame from painting.
       if (published && !isDisposed) {
         _frames++;
+        _closeRequestTarget.value = withTree((t) => t.s.overlays.topmostCloseRequestTarget());
         notifyListeners();
       }
     }
@@ -323,6 +333,7 @@ class NveCanvasController extends ChangeNotifier {
   @override
   void dispose() {
     session.dispose();
+    _closeRequestTarget.dispose();
     super.dispose();
   }
 }

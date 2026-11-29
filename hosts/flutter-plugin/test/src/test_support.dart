@@ -167,7 +167,14 @@ final class SceneBuilder {
   }
 
   /// Attaches [shape] to [index] with its defaults only.
-  void attach(TableShape shape, int index) => _row(shape, index);
+  void attach(TableShape shape, int index) {
+    _row(shape, index);
+    if (identical(shape, overlayShape)) {
+      _overlayRoots.add(index);
+    }
+  }
+
+  final List<int> _overlayRoots = <int>[];
 
   void scrollOffset(int index, double x, double y) => _scroll.add((index, x, y));
 
@@ -269,9 +276,13 @@ final class SceneBuilder {
     );
   }
 
-  /// Like the runtime: every overlay item's slot `HOISTED`, everything else `NONE`.
+  /// Like the runtime: every overlay item's slot `HOISTED`, every other `Overlay` root `HIDDEN`
+  /// (closed: alive but omitted), everything else `NONE`.
   Uint8List _topLayerStates(int cap) {
     final states = Uint8List(cap);
+    for (final root in _overlayRoots) {
+      states[root] = nveTopLayerStateHidden;
+    }
     for (var i = 0; i < _overlays.length; i += overlayItemWords) {
       states[_overlays[i] & nodeIndexMask] = nveTopLayerStateHoisted;
     }
