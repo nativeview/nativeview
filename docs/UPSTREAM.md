@@ -138,6 +138,13 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
   - **Observed**: Apps linked against `iPhoneSimulator27.0.sdk` that still create a `UIWindow` in `UIApplicationDelegate` without `UIApplicationSceneManifest` / `UIWindowSceneDelegate` trap immediately on launch inside `UIKitCore`'s `___UIApplicationEvaluateRuntimeIssueForNoSceneLifecycleAdoption_block_invoke` (`EXC_BREAKPOINT` / `SIGTRAP`).
   - **Mitigation**: `hosts/ios-shell/Info.plist` declares `UIApplicationSceneManifest` (`NveIosSceneDelegate`) and `hosts/ios-shell/main.mm` creates the `UIWindow` via `initWithWindowScene:` inside `UIWindowSceneDelegate`'s `scene:willConnectToSession:options:`.
 
+- **No public Qt blur that works under a plain `QGuiApplication`**
+  - **Observed**: `QGraphicsBlurEffect` / `QGraphicsDropShadowEffect` need a `QGraphicsScene`, which segfaults without a `QApplication`, and the Qt Quick host runs embedded in `QGuiApplication` apps. `qt_blurImage` is exported from `QtGui` but no public or private header declares it. `MultiEffect` / `RectangularShadow` (`QtQuick.Effects`) are `QQuickItem`s and cannot interleave with one item's `QSGNode` tree. Measured: `QGraphicsBlurEffect` (`QualityHint`) is about Gaussian with `radius ≈ 2.1 sigma` (1.62 without the hint), and a 400×300 blur costs about 40 ms.
+  - **Mitigation**: Box shadows blur through Qt SVG's `feGaussianBlur` (Qt ≥ 6.7, `QtGui` only, the SVG 1.1 three-box Gaussian in device pixels, `stdDeviation = blur / 2` exactly). Only a small rounded-rect mask is blurred, cached per style and stretched as a nine-patch (`hosts/qt-shell/NveQtShadow.cpp`).
+- **Qt SVG `feGaussianBlur` ignores `edgeMode`, and the edge of the filter region reads as transparent**
+  - **Observed**: Coverage falls off toward the edges of the filter region, and the summed-area window may drop the first row and column (`qsvgfilter.cpp`, Qt 6.12).
+  - **Mitigation**: Masks keep a 3-sigma transparent margin inside the filter region, so no content reaches its edges.
+
 ### Windows 11 (`afd.sys`) + MSVC `19.51` + Cargo `1.100.0`
 
 - **`afd.sys` `SO_RCVTIMEO` UDP datagram drops & `WSAECONNRESET` bounces**
@@ -152,6 +159,9 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 - **MSVC `mspdbsrv.exe` `C1090` RPC failure on concurrent Ninja `/Zi /FS` builds**
   - **Observed**: Running two independent Ninja MSVC builds concurrently in the same session can fail with `C1090` (`0x0000071A` / `0x000006BA`) when one build exits while another writes PDBs.
   - **Mitigation**: Serialize MSVC Ninja builds or use `/Z7` / `Release` without shared PDBs.
+- **Direct2D effects need an `ID2D1DeviceContext`: legacy render targets reach it only through `QueryInterface`**
+  - **Observed**: `ID2D1HwndRenderTarget`, `ID2D1DCRenderTarget` and WIC targets have no `CreateEffect` / `DrawImage`. On Windows 8+ they implement `ID2D1DeviceContext` through `QueryInterface`. One report on a compatibility layer (not Windows itself) has the call fail with `E_NOINTERFACE` (`Univers4craft/winlux#1085`). Effect color properties take straight-alpha `D2D1_VECTOR_4F`. `Composite` input 0 is the destination. The Gaussian standard deviation ends at 250 DIPs.
+  - **Mitigation**: `paint_visual_tree_d2d` queries for `ID2D1DeviceContext` once per frame and paints no shadows without it. `test_shadow_effect_pixels` fails if the query fails. Shadow shapes are recorded into command lists by a second context on the same `ID2D1Device` (no `SetTarget` while layers are pushed). Not yet verified live (`samuel-pc` offline).
 - **Windows `core.autocrlf = true` vs LF-only generated ABI drift checks**
   - **Observed**: Checking out generated `.h`/`.dart`/`.java`/`.ts` ABI bindings with CRLF on Windows trips byte-for-byte drift checks against LF generator output.
   - **Mitigation**: `packages/core/codegen/tests/{codegen_tests,hybrid_codegen_tests}.rs` and `packages/tools/cli/src/codegen.rs` normalize `\r\n` to `\n` before comparison.

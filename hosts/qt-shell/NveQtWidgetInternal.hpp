@@ -105,7 +105,6 @@ class NveQtNodeWidget final : public QWidget, public SemanticsCarrier {
 
   QtNodeView* view_;
   NodePaint paint_;
-  ShadowCache inset_cache_;  // the blurred inset shadows, re-rasterized only when they change
   bool pressed_ = false;
 };
 
@@ -124,7 +123,6 @@ class NveQtShadowWidget final : public QWidget {
  private:
   BoxVisual visual_;
   QRectF box_;  // in parent coordinates
-  ShadowCache cache_;  // the blurred shadows, re-rasterized only when they change
 };
 
 /// Single-line text input (IME-aware: composition is never clobbered or dispatched mid-preedit).

@@ -136,7 +136,7 @@ void NveQtNodeWidget::resizeEvent(QResizeEvent* event) {
 
 void NveQtNodeWidget::paintEvent(QPaintEvent*) {
   QPainter p(this);
-  paint_node(p, QRectF(rect()), paint_, &inset_cache_);
+  paint_node(p, QRectF(rect()), paint_);
 }
 
 void NveQtNodeWidget::mousePressEvent(QMouseEvent* event) {
@@ -323,7 +323,7 @@ void NveQtShadowWidget::set_shadow(const BoxVisual& visual, const QRectF& box) {
 
 void NveQtShadowWidget::paintEvent(QPaintEvent*) {
   QPainter p(this);
-  cache_.paint(p, box_.translated(-QPointF(pos())), visual_.radius, visual_.shadows, false);
+  paint_outer_shadows(p, box_.translated(-QPointF(pos())), visual_.radius, visual_.shadows);
 }
 
 // --- Text inputs -------------------------------------------------------------------------------

@@ -535,6 +535,7 @@ void test_live_kitchen_sink_if_configured() {
 
 void nve_test_qt_input_and_scroll();
 void nve_test_qt_widget_top_layer();
+void nve_test_qt_shadows();
 void nve_test_qt_a11y_and_media();
 void nve_test_qt_canvas_and_pair();
 void nve_test_qt_window_manager();
@@ -626,6 +627,7 @@ int main(int argc, char** argv) {
   test_shadow_alignment_and_fast_paths();
   nve_test_qt_input_and_scroll();
   nve_test_qt_widget_top_layer();
+  nve_test_qt_shadows();
   nve_test_qt_a11y_and_media();
   nve_test_qt_canvas_and_pair();
   nve_test_qt_window_manager();

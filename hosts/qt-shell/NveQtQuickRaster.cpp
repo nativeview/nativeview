@@ -69,7 +69,7 @@ void NveQtQuickItem::Impl::rasterize(QuickNodeView& v, qreal dpr) {
   r.solid = false;
   const bool focused = focused_ == v.id;
   r.painted = raster(size, dpr, [&](QPainter& p) {
-    paint_node(p, QRectF(QPointF(), size), v.paint, nullptr);  // the raster is the cache
+    paint_node(p, QRectF(QPointF(), size), v.paint);  // the raster is the cache
     if (v.is_input) paint_input(p, QRectF(QPointF(), size), v, focused);
   });
   switch (v.paint.content) {

@@ -145,6 +145,13 @@ struct BoxShadow {
   friend bool operator==(const BoxShadow&, const BoxShadow&) noexcept = default;
 };
 
+/// CSS Backgrounds 3 `box-shadow`: the blur radius is twice the standard deviation of the
+/// Gaussian that blurs the shadow's edge (`sigma = blur * kBoxShadowSigmaPerBlur`).
+inline constexpr float kBoxShadowSigmaPerBlur = 0.5f;
+/// How far a blur spreads a shadow's edge outwards: 3 sigma (the coverage left beyond is
+/// below 0.14 %), the bound every host paints and damages.
+inline constexpr float kBoxShadowExtentPerBlur = 3.0f * kBoxShadowSigmaPerBlur;
+
 [[nodiscard]] inline std::optional<std::vector<BoxShadow>> decode_box_shadows(std::span<const uint8_t> bytes) {
   if ((bytes.size() & 3u) != 0u) return std::nullopt;
   detail::ResourceCursor r(bytes);

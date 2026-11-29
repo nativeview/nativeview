@@ -11,8 +11,9 @@
 #include <nve/canvas/draw_list.hpp>
 #include <windows/NveDesktopMenuWin.hpp>
 
-#include <d2d1.h>
+#include <d2d1_1.h>
 #include <windows.h>
+#include <wrl/client.h>
 
 #include <atomic>
 #include <cstdint>
@@ -70,7 +71,11 @@ class D2DPaintCache {
   /// Cached solid color brush owned by `rt` for `rgba` scaled by `alpha` (reused across repaints;
   /// evicted cleanly on target change or `release()`).
   ID2D1SolidColorBrush* solid_brush(ID2D1RenderTarget* rt, uint32_t rgba, float alpha = 1.0f);
-  /// Drops layouts of nodes `tree` no longer has.
+  /// Paints node `n`'s outer (or `inset`) box shadows around (into) its box `r` rounded by
+  /// `radius` on `dc`, `rt`'s device context, through Direct2D effects (`NveWinD2DShadow.cpp`).
+  void paint_shadows(ID2D1RenderTarget* rt, ID2D1DeviceContext* dc, const WinNodeVisual& n, const Rect& r, float radius,
+                     bool inset);
+  /// Drops layouts and shadows of nodes `tree` no longer has.
   void prune(const NveWinVisualTree& tree);
   /// Drops everything (the target was lost or is being destroyed).
   void release() noexcept;
@@ -88,8 +93,19 @@ class D2DPaintCache {
     float width = 0.0f;
     float height = 0.0f;
   };
+  /// Effect graphs of one node's shadows for its box size, radius and shadows (box origin at 0, 0).
+  struct NodeShadows {
+    float width = -1.0f;
+    float height = -1.0f;
+    float radius = 0.0f;
+    std::vector<host::BoxShadow> shadows;
+    std::vector<Microsoft::WRL::ComPtr<ID2D1Effect>> outer;  // in `shadows` order (painted reversed)
+    std::vector<Microsoft::WRL::ComPtr<ID2D1Effect>> inset;
+  };
   void bind_target(ID2D1RenderTarget* rt) noexcept;
   ID2D1Bitmap* decode(ID2D1RenderTarget* rt, const WinImageSource& src);
+  /// A second context on `dc`'s device that records shadow shapes into command lists.
+  ID2D1DeviceContext* recorder(ID2D1DeviceContext* dc);
 
   ID2D1RenderTarget* target_ = nullptr;  // the bitmaps' owner
   IWICImagingFactory* wic_ = nullptr;
@@ -98,6 +114,9 @@ class D2DPaintCache {
   std::list<std::string> lru_;  // most recent first
   std::unordered_map<uint32_t, Layout> layouts_;
   std::unordered_map<uint32_t, ID2D1SolidColorBrush*> run_brushes_;
+  Microsoft::WRL::ComPtr<ID2D1DeviceContext> recorder_;
+  Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> recorder_brush_;
+  std::unordered_map<uint32_t, NodeShadows> shadows_;
 };
 
 /// Paints all 8 flat `nve.res.draw_list` opcodes into `bounds` (validated first; clip stack

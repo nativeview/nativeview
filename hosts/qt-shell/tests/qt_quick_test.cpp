@@ -472,21 +472,20 @@ void test_shadow_bounds() {
   NVE_CHECK(std::abs(huge.image.width() / huge.scale - 100000.0) < 50.0);  // same logical size
   NVE_CHECK(shadow_canvas(QSizeF(0.0, 50.0), 2.0).image.isNull() && shadow_canvas(QSizeF(10.0, 10.0), NAN).image.isNull());
 
-  // Fractional box through `ShadowCache`: 1:1 mapping prevents shadow bleeding back into the box.
+  // Fractional box: the shadow never bleeds back into the box.
   {
     const h::BoxShadow hard[] = {{0.0f, 10.0f, 0.0f, 0.0f, h::rgba(0, 0, 0, 255), false}};
     QImage t(32, 48, QImage::Format_ARGB32_Premultiplied);
     t.fill(Qt::white);
     {
       QPainter p(&t);
-      ShadowCache cache;
-      cache.paint(p, QRectF(10.0, 10.0, 10.1, 10.1), 0.0, hard, false);
+      paint_outer_shadows(p, QRectF(10.0, 10.0, 10.1, 10.1), 0.0, hard);
     }
     NVE_CHECK(t.pixelColor(15, 19).red() == 255);  // inside box (y=19 < 20.1): must stay untouched
     NVE_CHECK(t.pixelColor(15, 25).red() == 0);    // below box: shadow painted at exact 1:1 offset
   }
 
-  // Inset `ShadowCache::paint(..., /*inset=*/true)` clips to `rounded_path(box, radius)` so
+  // `paint_inset_shadows` clips to `rounded_path(box, radius)` so
   // `ceil`-padded fractional canvases (incl. fractional origin & `radius > 0`) and clamped
   // 100000x10 canvases never bleed outside `box`, and restores the caller's prior clip state.
   {
@@ -500,13 +499,17 @@ void test_shadow_bounds() {
       {
         QPainter p(&t);
         p.setClipRect(outer_clip);
-        ShadowCache cache;
-        cache.paint(p, box, radius, inset_solid, true);
+        paint_inset_shadows(p, box, radius, inset_solid);
         // Clip state must be restored to `outer_clip` (never left clipped to `box`).
         NVE_CHECK(p.hasClipping() && p.clipBoundingRect() == outer_clip);
       }
-      QPainterPath shape;
+      // The clip is antialiased (like the rounded background): only its one-device-pixel fringe
+      // may paint beyond `box`.
+      QPainterPath shape, fringe;
       if (radius > 0.0) shape.addRoundedRect(box, radius, radius); else shape.addRect(box);
+      const qreal px1 = 1.0 / dpr;
+      fringe.addRoundedRect(box.adjusted(-px1, -px1, px1, px1), radius > 0.0 ? radius + px1 : 0.0,
+                            radius > 0.0 ? radius + px1 : 0.0);
       int inside_dark = 0, outside_painted = 0;
       for (int py = 0; py < t.height(); ++py) {
         const qreal ly = (py + 0.5) / dpr;
@@ -515,7 +518,7 @@ void test_shadow_bounds() {
           const bool painted = t.pixelColor(px, py) != Qt::white;
           if (shape.contains(QPointF(lx, ly))) {
             if (painted) ++inside_dark;
-          } else if (painted) {
+          } else if (painted && !fringe.contains(QPointF(lx, ly))) {
             ++outside_painted;
           }
         }
@@ -526,8 +529,7 @@ void test_shadow_bounds() {
       {
         QPainter p(&t);
         p.setClipRect(outer_clip);
-        ShadowCache cache;
-        cache.paint(p, box, radius, inset_solid, true);
+        paint_inset_shadows(p, box, radius, inset_solid);
         p.fillRect(QRectF(2.0, 2.0, 4.0, 4.0), Qt::blue);
       }
       NVE_CHECK(t.pixelColor(static_cast<int>(3.0 * dpr), static_cast<int>(3.0 * dpr)) == Qt::blue);
@@ -573,27 +575,24 @@ void test_shadow_bounds() {
     NVE_CHECK(view->raster.shadow_rect == QRectF(0.0, 0.0, 11.0, 21.0));
   }
 
-  // Boxes up to 100000px wide with a big blur paint, bounded, through the widget cache (0), the
-  // plain outer path (1) and the inset path (2): the spread shadow darkens below the box (outer)
+  // Boxes up to 100000px wide with a big blur paint, bounded, through the outer path (1) and the
+  // inset path (2): the spread shadow darkens below the box (outer)
   // or inside it (inset); outer shadows never paint inside a box their raster resolves.
   const h::BoxShadow big[] = {{0.0f, 0.0f, 200.0f, 50.0f, h::rgba(0, 0, 0), false},
                               {0.0f, 0.0f, 200.0f, 50.0f, h::rgba(0, 0, 0), true}};
   for (const double width : {100.0, 5000.0, 100000.0}) {
-    for (int mode = 0; mode < 3; ++mode) {
+    for (int mode = 1; mode < 3; ++mode) {
       QImage t(64, 64, QImage::Format_ARGB32_Premultiplied);
       t.fill(Qt::white);
       {
         QPainter p(&t);
         const QRectF box(32.0 - width / 2.0, 0.0, width, 20.0);
-        if (mode == 0) {
-          ShadowCache cache;
-          cache.paint(p, box, 0.0, big, false);
-        } else if (mode == 1) {
+        if (mode == 1) {
           paint_outer_shadows(p, box, 0.0, big);
         } else {
           BoxVisual inset;
           inset.shadows.assign(std::begin(big), std::end(big));
-          paint_box_background(p, box, inset, nullptr);
+          paint_box_background(p, box, inset);
         }
       }
       const int below = t.pixelColor(32, 40).red(), inside = t.pixelColor(32, 10).red();

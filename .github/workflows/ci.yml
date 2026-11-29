@@ -61,10 +61,15 @@ jobs:
             ninja-build \
             pkg-config \
             libgtk-4-dev \
-            qt6-base-dev \
-            qt6-declarative-dev \
             xvfb \
             default-jdk
+
+      # Qt >= 6.7 (Qt SVG filter effects blur the Qt host's box shadows); Ubuntu 24.04 ships 6.4.
+      - name: Install Qt 6.8 LTS (qtbase + qtdeclarative + qtsvg)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.*'
+          cache: true
 
       - name: Build and test Rust workspace + Skia shell + WASM check
         run: |

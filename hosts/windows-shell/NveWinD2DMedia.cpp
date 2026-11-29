@@ -122,6 +122,9 @@ void D2DPaintCache::release() noexcept {
   run_brushes_.clear();
   for (auto& [id, l] : layouts_) l.layout->Release();
   layouts_.clear();
+  shadows_.clear();
+  recorder_brush_.Reset();
+  recorder_.Reset();
   if (wic_ != nullptr) wic_->Release();
   wic_ = nullptr;
   if (com_) ::CoUninitialize();  // after the last COM object of this initialization
@@ -138,6 +141,9 @@ void D2DPaintCache::bind_target(ID2D1RenderTarget* rt) noexcept {
     if (br != nullptr) br->Release();
   }
   run_brushes_.clear();
+  shadows_.clear();  // effects and command lists belong to the target's device
+  recorder_brush_.Reset();
+  recorder_.Reset();
   target_ = rt;
 }
 
@@ -263,6 +269,7 @@ void D2DPaintCache::prune(const NveWinVisualTree& tree) {
       ++it;
     }
   }
+  std::erase_if(shadows_, [&tree](const auto& entry) { return tree.find(entry.first) == nullptr; });
 }
 
 // --- Headless screenshots --------------------------------------------------------------------

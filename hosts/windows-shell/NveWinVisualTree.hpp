@@ -210,14 +210,8 @@ struct ImagePlacement {
 };
 [[nodiscard]] std::optional<ImagePlacement> place_image(uint8_t fit, const Rect& dst, float iw, float ih) noexcept;
 
-/// Stepped approximation of an outer box shadow: concentric rounded rects drawn back to front,
-/// each with `alpha` times the shadow colour's alpha.
-struct ShadowPass {
-  Rect rect;
-  float radius = 0.0f;
-  float alpha = 1.0f;
-};
-[[nodiscard]] std::vector<ShadowPass> outer_shadow_passes(const host::BoxShadow& s, const Rect& box, float radius);
+/// How far `shadows`' outer shadows paint beyond their box (offset, spread, 3 sigma of blur).
+[[nodiscard]] float shadow_reach(std::span<const host::BoxShadow> shadows) noexcept;
 
 class NveWinVisualTree {
  public:

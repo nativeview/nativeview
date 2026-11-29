@@ -8,16 +8,20 @@ namespace {
 
 Rect rect_of(const NveLayoutRect& r) noexcept { return Rect{r.x, r.y, r.width, r.height}; }
 
-/// How far a node's outer shadows paint beyond its rect.
+}  // namespace
+
 float shadow_reach(std::span<const host::BoxShadow> shadows) noexcept {
   float reach = 0.0f;
   for (const host::BoxShadow& s : shadows) {
-    if (!s.inset) {
-      reach = std::max(reach, std::max(std::fabs(s.offset_x), std::fabs(s.offset_y)) + s.spread_radius + s.blur_radius);
+    if (!s.inset && (s.color >> 24u) != 0u) {
+      reach = std::max(reach, std::max(std::fabs(s.offset_x), std::fabs(s.offset_y)) + s.spread_radius +
+                                  s.blur_radius * host::kBoxShadowExtentPerBlur);
     }
   }
   return reach;
 }
+
+namespace {
 
 }  // namespace
 
@@ -111,30 +115,6 @@ std::optional<ImagePlacement> place_image(uint8_t fit, const Rect& dst, float iw
       return ImagePlacement{dst, Rect{(iw - w) * 0.5f, (ih - h) * 0.5f, w, h}};
     }
   }
-}
-
-std::vector<ShadowPass> outer_shadow_passes(const host::BoxShadow& s, const Rect& box, float radius) {
-  std::vector<ShadowPass> out;
-  if (s.inset || (s.color >> 24u) == 0u || box.empty()) return out;
-  Rect base = box.inflate(s.spread_radius);
-  base.x += s.offset_x;
-  base.y += s.offset_y;
-  const float r = std::max(0.0f, radius + s.spread_radius);
-  const float blur = s.blur_radius;
-  if (blur < 0.5f) {
-    if (!base.empty()) out.push_back(ShadowPass{base, r, 1.0f});
-    return out;
-  }
-  // Pass k (largest first) spans the edge +-blur; alpha 1/(n-k+1) makes the composited coverage
-  // a linear ramp from 0 (outer edge + blur) to 1 (edge - blur), ~ the CSS Gaussian (sigma = blur/2).
-  const int n = std::clamp(static_cast<int>(std::ceil(blur / 2.0f)), 2, 8);
-  for (int k = 1; k <= n; ++k) {
-    const float e = blur * (1.0f - 2.0f * (static_cast<float>(k) - 0.5f) / static_cast<float>(n));
-    const Rect pass = base.inflate(e);
-    if (pass.empty()) continue;
-    out.push_back(ShadowPass{pass, std::max(0.0f, r + e), 1.0f / static_cast<float>(n - k + 1)});
-  }
-  return out;
 }
 
 // --- NveWinVisualTree ------------------------------------------------------------------------

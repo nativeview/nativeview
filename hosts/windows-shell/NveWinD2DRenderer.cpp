@@ -36,9 +36,9 @@ struct Pushed {
 /// painted area meets it draw (all are still traversed: children may overflow their parents).
 class Painter {
  public:
-  Painter(ID2D1RenderTarget* rt, ID2D1Factory* factory, ID2D1SolidColorBrush* brush, const DirectWriteTextMeasurer& text,
-          D2DPaintCache& cache, const Rect* dirty) noexcept
-      : rt_(rt), factory_(factory), brush_(brush), text_(text), cache_(cache), dirty_(dirty) {}
+  Painter(ID2D1RenderTarget* rt, ID2D1DeviceContext* dc, ID2D1Factory* factory, ID2D1SolidColorBrush* brush,
+          const DirectWriteTextMeasurer& text, D2DPaintCache& cache, const Rect* dirty) noexcept
+      : rt_(rt), dc_(dc), factory_(factory), brush_(brush), text_(text), cache_(cache), dirty_(dirty) {}
 
   Pushed enter(const WinNodeVisual& n, const PaintFrame& f) {
     Pushed p;
@@ -46,13 +46,9 @@ class Painter {
     if (n.visual.opacity < 0.999f) p.group = push_layer(nullptr, n.visual.opacity, nullptr);
     const float radius = corner_radius(n, r);
     if (f.visible && !r.empty() && (dirty_ == nullptr || dirty_->intersects(r.inflate(n.shadow_reach)))) {
-      for (const host::BoxShadow& s : n.shadows) {
-        if (!s.inset) outer_shadow(s, r, radius);
-      }
+      cache_.paint_shadows(rt_, dc_, n, r, radius, false);
       if ((n.visual.background >> 24u) != 0u) fill(r, radius, n.visual.background, 1.0f);
-      for (const host::BoxShadow& s : n.shadows) {
-        if (s.inset) inset_shadow(s, r, radius);
-      }
+      cache_.paint_shadows(rt_, dc_, n, r, radius, true);
       // Content draws in the content box (inside border and padding), clipped to the box.
       const Rect content{r.x + n.content.x, r.y + n.content.y, n.content.width, n.content.height};
       if (!n.image.empty() || (n.canvas && !n.draw_list.empty())) media(n, r, content, radius);
@@ -151,48 +147,6 @@ class Painter {
     }
   }
 
-  void outer_shadow(const host::BoxShadow& s, const Rect& r, float radius) {
-    for (const ShadowPass& pass : outer_shadow_passes(s, r, radius)) fill(pass.rect, pass.radius, s.color, pass.alpha);
-  }
-
-  /// Inside the (rounded) box, everything outside the offset / shrunk "hole" in the shadow
-  /// colour; the blur reuses the outer passes' coverage ramp with the regions complemented.
-  void inset_shadow(const host::BoxShadow& s, const Rect& r, float radius) {
-    if ((s.color >> 24u) == 0u || factory_ == nullptr) return;
-    host::BoxShadow hole = s;
-    hole.inset = false;
-    hole.spread_radius = -s.spread_radius;
-    const std::vector<ShadowPass> passes = outer_shadow_passes(hole, r, radius);
-    if (passes.empty()) {  // the spread swallowed the hole: the whole box is shadow
-      fill(r, radius, s.color, 1.0f);
-      return;
-    }
-    Layer clip;
-    bool axis = false;
-    if (!push_clip(r, radius, clip, axis)) return;  // never paint the ring unclipped
-    const Rect outside = r.inflate(std::fabs(s.offset_x) + std::fabs(s.offset_y) + std::fabs(s.spread_radius) + s.blur_radius + 1.0f);
-    for (size_t k = 0; k < passes.size(); ++k) {
-      const ShadowPass& h = passes[passes.size() - 1u - k];  // smallest hole covers the most
-      ID2D1RectangleGeometry* outer = nullptr;
-      ID2D1Geometry* inner = rounded(h.rect, h.radius);
-      ID2D1PathGeometry* ring = nullptr;
-      ID2D1GeometrySink* sink = nullptr;
-      if (inner != nullptr && SUCCEEDED(factory_->CreateRectangleGeometry(to_d2d(outside), &outer)) &&
-          SUCCEEDED(factory_->CreatePathGeometry(&ring)) && SUCCEEDED(ring->Open(&sink))) {
-        const HRESULT combined = outer->CombineWithGeometry(inner, D2D1_COMBINE_MODE_EXCLUDE, nullptr, sink);
-        if (SUCCEEDED(sink->Close()) && SUCCEEDED(combined)) {
-          brush_->SetColor(to_d2d(s.color, passes[k].alpha));
-          rt_->FillGeometry(ring, brush_);
-        }
-      }
-      for (IUnknown* u : {static_cast<IUnknown*>(sink), static_cast<IUnknown*>(ring), static_cast<IUnknown*>(inner),
-                          static_cast<IUnknown*>(outer)}) {
-        if (u != nullptr) u->Release();
-      }
-    }
-    pop_clip(clip, axis);
-  }
-
   /// Image and canvas content placed in `content`, clipped to the node's (rounded) box `r`.
   void media(const WinNodeVisual& n, const Rect& r, const Rect& content, float radius) {
     Layer clip;
@@ -286,6 +240,7 @@ class Painter {
   }
 
   ID2D1RenderTarget* rt_;
+  ID2D1DeviceContext* dc_;  // `rt_`'s Direct2D 1.1 face (effects); null before Windows 8
   ID2D1Factory* factory_;
   ID2D1SolidColorBrush* brush_;
   const DirectWriteTextMeasurer& text_;
@@ -403,7 +358,9 @@ HRESULT paint_visual_tree_d2d(ID2D1RenderTarget* rt, ID2D1Factory* factory, cons
     const COLORREF c = ::GetSysColor(COLOR_WINDOW);
     rt->Clear(D2D1::ColorF(GetRValue(c) / 255.0f, GetGValue(c) / 255.0f, GetBValue(c) / 255.0f, 1.0f));
   }
-  Painter painter(rt, factory, brush, text, cache, dirty);
+  Microsoft::WRL::ComPtr<ID2D1DeviceContext> dc;  // every render target is one since Windows 8
+  (void)rt->QueryInterface(IID_PPV_ARGS(&dc));
+  Painter painter(rt, dc.Get(), factory, brush, text, cache, dirty);
   tree.walk(painter);
   for (const NveOverlayItem& ov : tree.top_layer().overlays()) {
     if (host::overlay_has_scrim(ov) && (ov.backdrop_color >> 24u) != 0u) {

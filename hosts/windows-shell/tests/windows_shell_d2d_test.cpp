@@ -290,6 +290,53 @@ void test_scene_pixels() {
   NVE_CHECK(s.pixel(30, 30) == 0xFFFF0000u && s.pixel(61, 30) == 0xFF0000FFu);
 }
 
+/// Blurred shadows through the Direct2D effect graphs match the CSS Gaussian (sigma = blur / 2):
+/// the coverage of the blurred box is the product of two erf ramps per axis. Outer shadows never
+/// paint under their (transparent) box; inset shadows never paint outside theirs. A repaint from
+/// the cached graphs is pixel-identical.
+void test_shadow_effect_pixels() {
+  ScriptedApp app;
+  h::Nve2Writer& w = app.w;
+  w.create(1u);
+  w.set(1u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, h::rgba(255, 255, 255));
+  place(w, 2u, 30.0f, 30.0f, 60.0f, 40.0f);  // transparent box, outer blur 20
+  const h::BoxShadow outer{0.0f, 0.0f, 20.0f, 0.0f, h::rgba(0, 0, 0), false};
+  w.define_resource(50u, h::kBoxShadowsKind, h::encode_box_shadows(std::span(&outer, 1u)));
+  w.set(2u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BOX_SHADOWS, 50u);
+  place(w, 3u, 110.0f, 30.0f, 60.0f, 60.0f);  // inset blur 20
+  const h::BoxShadow inset{0.0f, 0.0f, 20.0f, 0.0f, h::rgba(0, 0, 0), true};
+  w.define_resource(51u, h::kBoxShadowsKind, h::encode_box_shadows(std::span(&inset, 1u)));
+  w.set(3u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BOX_SHADOWS, 51u);
+  const uint32_t kids[] = {2u, 3u};
+  w.set_children(1u, kids);
+  const auto host_owner = make_host(WinHostConfig{.width = 200.0f, .height = 120.0f});
+  NveWinHost& host = *host_owner;
+  NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  Offscreen s(200u, 120u);
+  NVE_CHECK(SUCCEEDED(paint_visual_tree_d2d(s.rt, s.factory, host.visual_tree(), host.text_measurer(), s.cache)));
+  constexpr double kSigma = 10.0;
+  const auto cover = [](double p, double lo, double hi) {  // a blurred [lo, hi] span at pixel center p
+    const auto phi = [](double z) { return 0.5 * std::erfc(-z / (kSigma * std::sqrt(2.0))); };
+    return phi(p - lo) - phi(p - hi);
+  };
+  const auto expect = [&](UINT x, UINT y, double alpha) {  // black shadow over white: 255 * (1 - alpha)
+    const double want = 255.0 * (1.0 - alpha), got = static_cast<double>(s.pixel(x, y) & 0xFFu);
+    NVE_CHECK(std::abs(got - want) <= 12.0);
+  };
+  for (const UINT x : {2u, 10u, 20u, 25u, 29u}) {
+    expect(x, 50u, cover(x + 0.5, 30.0, 90.0) * cover(50.5, 30.0, 70.0));
+  }
+  expect(60u, 22u, cover(60.5, 30.0, 90.0) * cover(22.5, 30.0, 70.0));  // above the box
+  NVE_CHECK(s.pixel(31, 31) == 0xFFFFFFFFu && s.pixel(60, 50) == 0xFFFFFFFFu);  // never under the box
+  for (const UINT x : {110u, 115u, 120u, 130u, 140u}) {
+    expect(x, 60u, 1.0 - cover(x + 0.5, 110.0, 170.0) * cover(60.5, 30.0, 90.0));
+  }
+  NVE_CHECK(s.pixel(108, 60) == 0xFFFFFFFFu && s.pixel(140, 92) == 0xFFFFFFFFu);  // never outside the box
+  const uint32_t edge = s.pixel(29, 50), ring = s.pixel(112, 60);
+  NVE_CHECK(SUCCEEDED(paint_visual_tree_d2d(s.rt, s.factory, host.visual_tree(), host.text_measurer(), s.cache)));
+  NVE_CHECK(s.pixel(29, 50) == edge && s.pixel(112, 60) == ring);  // cached graphs repaint identically
+}
+
 void test_paint_cache_images() {
   Offscreen s(4u, 4u);
   WinImageSource url;
@@ -633,6 +680,7 @@ void nve_test_win_direct2d() {
   test_directwrite_measurer();
   test_draw_list_pixels();
   test_scene_pixels();
+  test_shadow_effect_pixels();
   test_paint_cache_images();
   test_screenshot_bmp();
   test_window_inputs_and_wakes();

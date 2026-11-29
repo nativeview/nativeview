@@ -14,14 +14,15 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # Unified prefixes first, then the split Homebrew kegs (qtbase + qtdeclarative). Qt6 resolves
 # components next to Qt6Config.cmake only, so split kegs also go on its additional-prefix list.
 foreach(_nve_qt_hint IN ITEMS
-    "/opt/homebrew/opt/qt" "/opt/homebrew/opt/qtbase" "/opt/homebrew/opt/qtdeclarative"
-    "/usr/local/opt/qt" "/usr/local/opt/qtbase" "/usr/local/opt/qtdeclarative")
+    "/opt/homebrew/opt/qt" "/opt/homebrew/opt/qtbase" "/opt/homebrew/opt/qtdeclarative" "/opt/homebrew/opt/qtsvg"
+    "/usr/local/opt/qt" "/usr/local/opt/qtbase" "/usr/local/opt/qtdeclarative" "/usr/local/opt/qtsvg")
   if(EXISTS "${_nve_qt_hint}")
     list(APPEND CMAKE_PREFIX_PATH "${_nve_qt_hint}")
     list(APPEND QT_ADDITIONAL_PACKAGES_PREFIX_PATH "${_nve_qt_hint}")
   endif()
 endforeach()
-find_package(Qt6 REQUIRED COMPONENTS Widgets OPTIONAL_COMPONENTS Quick Qml)
+# 6.7: Qt SVG filter effects (`feGaussianBlur` blurs box shadows, `NveQtShadow.cpp`).
+find_package(Qt6 6.7 REQUIRED COMPONENTS Widgets Svg OPTIONAL_COMPONENTS Quick Qml)
 
 # `nve::host_cxx` + `nve::runtime` (libnve_runtime) + `nve::canvas_cxx` + app-module fixtures.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveHostStack.cmake")
@@ -39,6 +40,7 @@ add_library(nve_qt_shell_lib STATIC
   NveQtImageCache.cpp
   NveQtPaint.cpp
   NveQtSemantics.cpp
+  NveQtShadow.cpp
   NveQtText.cpp
   NveQtWidget.hpp
   NveQtWidget.cpp
@@ -50,7 +52,7 @@ add_library(nve_qt_shell_lib STATIC
 )
 target_include_directories(nve_qt_shell_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(nve_qt_shell_lib PRIVATE ${_nve_qt_warnings})
-target_link_libraries(nve_qt_shell_lib PUBLIC nve::host_cxx nve::runtime nve::canvas_cxx Qt6::Widgets)
+target_link_libraries(nve_qt_shell_lib PUBLIC nve::host_cxx nve::runtime nve::canvas_cxx Qt6::Widgets Qt6::Svg)
 nve_link_qt_os_modules(nve_qt_shell_lib)
 
 add_executable(nve_qt_shell main.cpp)
@@ -65,6 +67,7 @@ add_executable(nve_qt_shell_test
   tests/qt_shell_test.cpp
   tests/qt_shell_input_scroll_test.cpp
   tests/qt_widget_top_layer_test.cpp
+  tests/qt_shadow_test.cpp
   tests/qt_shell_a11y_media_test.cpp
   tests/qt_shell_canvas_pair_test.cpp
   tests/qt_window_manager_test.cpp

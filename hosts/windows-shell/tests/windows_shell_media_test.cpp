@@ -64,17 +64,13 @@ void test_pure_helpers() {
   NVE_CHECK(!place_image(NVE_IMAGE_FIT_COVER, Rect{}, 20.0f, 20.0f));
   NVE_CHECK(!place_image(NVE_IMAGE_FIT_COVER, box, 0.0f, 20.0f) && !place_image(NVE_IMAGE_FIT_COVER, box, NAN, 1.0f));
 
-  // Shadow passes: a hard shadow is one offset pass; a blurred one ramps outwards, the
-  // composited alphas (1/n .. 1) reach full colour at the innermost pass; inset / clear: none.
-  const Rect card{0.0f, 0.0f, 40.0f, 20.0f};
-  const auto hard = outer_shadow_passes(h::BoxShadow{2.0f, 3.0f, 0.0f, 1.0f, h::rgba(0, 0, 0, 128), false}, card, 4.0f);
-  NVE_CHECK(hard.size() == 1u && (hard[0].rect == Rect{1.0f, 2.0f, 42.0f, 22.0f}) && hard[0].radius == 5.0f);
-  const auto soft = outer_shadow_passes(h::BoxShadow{0.0f, 4.0f, 8.0f, 0.0f, h::rgba(0, 0, 0, 255), false}, card, 0.0f);
-  NVE_CHECK(soft.size() == 4u && soft.front().rect.width > soft.back().rect.width);
-  NVE_CHECK(approx(soft.front().rect.x, -6.0, 0.01) && approx(soft.back().alpha, 1.0, 1e-6) &&
-            approx(soft.front().alpha, 0.25, 1e-6));
-  NVE_CHECK(outer_shadow_passes(h::BoxShadow{0, 0, 4, 0, h::rgba(0, 0, 0), true}, card, 0.0f).empty());
-  NVE_CHECK(outer_shadow_passes(h::BoxShadow{0, 0, 4, 0, h::rgba(0, 0, 0, 0), false}, card, 0.0f).empty());
+  // Shadow damage reach: offset + spread + 3 sigma of blur (sigma = blur / 2), outer and painting
+  // shadows only (inset and clear ones never reach beyond the box).
+  const h::BoxShadow hard{2.0f, 3.0f, 0.0f, 1.0f, h::rgba(0, 0, 0, 128), false};
+  const h::BoxShadow soft{0.0f, 4.0f, 8.0f, 0.0f, h::rgba(0, 0, 0, 255), false};
+  NVE_CHECK(approx(shadow_reach(std::span(&hard, 1u)), 4.0, 1e-6) && approx(shadow_reach(std::span(&soft, 1u)), 16.0, 1e-6));
+  const h::BoxShadow quiet[] = {{0, 0, 40, 0, h::rgba(0, 0, 0), true}, {0, 0, 40, 9, h::rgba(0, 0, 0, 0), false}, soft};
+  NVE_CHECK(approx(shadow_reach(quiet), 16.0, 1e-6) && shadow_reach({}) == 0.0f);
 }
 
 void test_scene_inputs_and_pointer() {

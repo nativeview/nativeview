@@ -130,9 +130,10 @@ if(WIN32)
     NveWinTextInputs.cpp
     NveWinD2DRenderer.cpp
     NveWinD2DMedia.cpp
+    NveWinD2DShadow.cpp
   )
   target_compile_definitions(nve_windows_shell_lib PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
-  target_link_libraries(nve_windows_shell_lib PUBLIC d2d1 dwrite windowscodecs ole32 oleaut32 user32 gdi32 comctl32
+  target_link_libraries(nve_windows_shell_lib PUBLIC d2d1 dxguid dwrite windowscodecs ole32 oleaut32 user32 gdi32 comctl32
                                                      shell32 shlwapi crypt32 imm32 uiautomationcore
                                                      nve_accessibility_windows)
 endif()
