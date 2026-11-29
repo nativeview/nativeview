@@ -368,3 +368,53 @@ fn service_window_insets_reach_mounted_studio_store_and_survive_try_restore_stat
     assert_eq!(restored_store_traits.peek::<SafeAreaInsets>().top, 54.0);
     assert_eq!(restored_store_traits.peek::<SafeAreaInsets>().bottom, 34.0);
 }
+
+#[test]
+fn direct_event_subscriber_on_theme_changed_does_not_short_circuit_studio_env_apply() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use nve_interop::traits::TextScale;
+
+    register_studio_tables();
+    let mut module = common::headless_module(SurfaceId::ROOT);
+    let _ = module.render(FrameId(1));
+
+    // Register a DirectEventBus subscriber on EVENT_THEME_CHANGED so `surface.dispatch_direct_event`
+    // returns `true` — StudioWorkspaceModule MUST still run `apply_env_report` (no `||` short-circuit)!
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_cb = Arc::clone(&hits);
+    let _sub = module.surface().direct_events().subscribe(
+        NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+        EVENT_THEME_CHANGED,
+        move |_| {
+            hits_cb.fetch_add(1, Ordering::AcqRel);
+        },
+    );
+
+    let light_hc = ThemeSnapshot {
+        color_scheme: Some(ColorScheme::Light),
+        contrast: ContrastLevel::High,
+        reduced_motion: true,
+        reduced_transparency: false,
+        accent_rgba: 0x2563_EBFF,
+        font_scale_x1000: 1500,
+        scale_factor_x100: 200,
+    }
+    .to_repr_c_bytes();
+    assert!(module.dispatch_direct_event(
+        NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+        EVENT_THEME_CHANGED,
+        NVE_DIRECT_EVENT_FLAG_RETAINED,
+        &light_hc,
+    ));
+    assert_eq!(hits.load(Ordering::Acquire), 1);
+
+    let traits = module.surface().traits();
+    assert_eq!(
+        traits.peek::<ColorScheme>(),
+        ColorScheme::Light,
+        "apply_env_report must still update ColorScheme when a DirectEventBus subscriber handles EVENT_THEME_CHANGED"
+    );
+    assert!(traits.peek::<HighContrast>());
+    assert!(traits.peek::<ReducedMotion>());
+    assert!((traits.peek::<TextScale>() - 1.5).abs() < 1e-4);
+}

@@ -322,7 +322,8 @@ impl NveApp for KitchenSinkModule {
             && event_id == EVENT_THEME_CHANGED
             && let Ok(ev) = decode_system_env_theme_changed(payload)
         {
-            return surface_handled || self.apply_os_theme(ThemeSnapshot::from(ev.snapshot));
+            let theme_updated = self.apply_os_theme(ThemeSnapshot::from(ev.snapshot));
+            return surface_handled || theme_updated;
         }
         if service_id == NVE_MOD_DESKTOP_MENU_SERVICE_ID
             && let Some(ev) = DesktopMenuEvent::read_direct(event_id, payload)

@@ -581,7 +581,8 @@ impl NveApp for StudioWorkspaceModule {
             }
             return surface_handled || mutated;
         }
-        surface_handled || self.apply_env_report(report)
+        let env_applied = self.apply_env_report(report);
+        surface_handled || env_applied
     }
 }
 

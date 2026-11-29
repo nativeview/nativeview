@@ -107,7 +107,7 @@ impl<S: DioxusAppSpec> NveApp for DioxusSurfaceApp<S> {
 
     fn snapshot_state(&mut self) -> &[u8] {
         self.state_scratch.clear();
-        if self.surface.signal_registry().is_empty() {
+        if !self.surface.has_snapshot_signals() {
             return &[];
         }
         if let Ok(bytes) = self.surface.snapshot_signals() {

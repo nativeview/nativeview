@@ -1,213 +1,12 @@
-//! Reactive `NVE_IFACE_DIRECT_HOST = 6` handle ([`DirectHostHandle`]), retained-only
-//! re-entrancy-safe push-event bus ([`DirectEventBus`]), and ergonomic Dioxus hooks
-//! (`use_direct_host`, `use_direct_event`) owned by [`crate::DioxusSurface`].
-//!
-//! # Invariants
-//! - **Live handle, never frozen**: [`DirectHostHandle`] stores `Rc<Cell<Option<NveDirectHostEnv>>>`
-//!   plus a shared `Arc<LocalAsyncTable>` and reactive binding revision in `ScopeId::ROOT`.
-//!   Components read live binding state (`handle.env()`) across bind/unbind/rebind cycles without
-//!   ever freezing a stale `NveDirectHostEnv`.
-//! - **Retained-only tick-0 cache**: [`DirectEventBus`] caches latest payloads *strictly* when
-//!   `(flags & NVE_DIRECT_EVENT_FLAG_RETAINED) != 0` (e.g. `system-env` theme/locale snapshots
-//!   delivered before tick-0 mount). Non-retained events carry zero pre-subscription ring.
-//! - **Zero `BorrowMutError` & zero steady-state allocs**: [`DirectEventBus::dispatch`] snapshots
-//!   matching subscriber `Rc` handles into a reusable scratch `Vec`, drops its `RefCell` borrow
-//!   before invoking callbacks, and updates existing retained buffers in place (`clear` +
-//!   `extend_from_slice`), guaranteeing zero heap allocations in steady state and full safety
-//!   under re-entrant subscribe, unsubscribe, or nested dispatch.
+//! Root-scoped, re-entrancy-safe, retained-only push-event bus ([`DirectEventBus`]) and
+//! Dioxus hooks (`use_direct_event`, `use_direct_event_bus`) for `NVE_IFACE_DIRECT_HOST = 6`.
 
 use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::rc::Rc;
-use std::sync::Arc;
 
-use dioxus_core::{
-    provide_context, try_consume_context, use_drop, use_hook, ReactiveContext, ScopeId,
-};
-use dioxus_signals::{ReadableExt, Signal, WritableExt};
-use nve_abi::{
-    HostServiceId, LocalAsyncTable, NveDirectHostEnv, NVE_DIRECT_EVENT_FLAG_RETAINED,
-};
-
-#[inline]
-fn same_direct_env(a: Option<NveDirectHostEnv>, b: Option<NveDirectHostEnv>) -> bool {
-    match (a, b) {
-        (None, None) => true,
-        (Some(x), Some(y)) => {
-            x.abi_version == y.abi_version
-                && x.struct_size == y.struct_size
-                && x.surface == y.surface
-                && core::ptr::eq(x.env_ctx, y.env_ctx)
-                && x.get_host_ops.map(|f| f as usize) == y.get_host_ops.map(|f| f as usize)
-                && x.alloc_async_slot.map(|f| f as usize) == y.alloc_async_slot.map(|f| f as usize)
-                && x.cancel_async_slot.map(|f| f as usize)
-                    == y.cancel_async_slot.map(|f| f as usize)
-                && x.async_done.map(|f| f as usize) == y.async_done.map(|f| f as usize)
-                && x.wake.map(|f| f as usize) == y.wake.map(|f| f as usize)
-        }
-        _ => false,
-    }
-}
-
-/// Root-scoped reactive handle to the surface's active `NVE_IFACE_DIRECT_HOST = 6` binding
-/// (`Option<NveDirectHostEnv>`) and app-local async continuation table ([`LocalAsyncTable`]).
-///
-/// Provided once in `ScopeId::ROOT` by [`crate::DioxusSurface`] and read by components via
-/// [`use_direct_host`]. Reading [`Self::env`] or [`Self::is_bound`] during component render
-/// subscribes only to bind/unbind/rebind transitions without re-rendering on unrelated updates.
-#[derive(Clone)]
-pub struct DirectHostHandle {
-    env: Rc<Cell<Option<NveDirectHostEnv>>>,
-    local_async: Arc<LocalAsyncTable>,
-    binding_rev: Rc<Cell<u64>>,
-    rev_signal: Option<Signal<u64>>,
-}
-
-impl PartialEq for DirectHostHandle {
-    #[inline]
-    fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.env, &other.env) && Arc::ptr_eq(&self.local_async, &other.local_async)
-    }
-}
-
-impl fmt::Debug for DirectHostHandle {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let env = self.env.get();
-        f.debug_struct("DirectHostHandle")
-            .field("bound", &env.is_some())
-            .field("surface", &env.map(|e| e.surface))
-            .field("pending_async", &self.local_async.len())
-            .finish()
-    }
-}
-
-impl DirectHostHandle {
-    /// Creates a new root-scoped handle anchored to `owner_scope` (called inside `ScopeId::ROOT`).
-    pub(crate) fn new_in_scope(owner_scope: ScopeId) -> Self {
-        Self {
-            env: Rc::new(Cell::new(None)),
-            local_async: Arc::new(LocalAsyncTable::new()),
-            binding_rev: Rc::new(Cell::new(0)),
-            rev_signal: Some(Signal::new_in_scope(0, owner_scope)),
-        }
-    }
-
-    /// Creates a detached, permanently unbound handle (used as a safe fallback when
-    /// [`use_direct_host`] runs outside a [`crate::DioxusSurface`]).
-    #[must_use]
-    pub fn unbound() -> Self {
-        Self {
-            env: Rc::new(Cell::new(None)),
-            local_async: Arc::new(LocalAsyncTable::new()),
-            binding_rev: Rc::new(Cell::new(0)),
-            rev_signal: None,
-        }
-    }
-
-    #[inline]
-    fn track_reactive(&self) {
-        if let Some(sig) = self.rev_signal
-            && ReactiveContext::current().is_some()
-        {
-            let _ = *sig.read();
-        }
-    }
-
-    /// Returns the currently bound [`NveDirectHostEnv`], subscribing the active Dioxus component
-    /// (when called during render) to bind/unbind/rebind transitions.
-    #[inline]
-    pub fn env(&self) -> Option<NveDirectHostEnv> {
-        self.track_reactive();
-        self.env.get()
-    }
-
-    /// Returns the currently bound [`NveDirectHostEnv`] without subscribing the active component.
-    #[inline]
-    pub fn peek_env(&self) -> Option<NveDirectHostEnv> {
-        self.env.get()
-    }
-
-    /// Returns `true` when `NVE_IFACE_DIRECT_HOST = 6` is currently bound (reactively tracked
-    /// during component render).
-    #[inline]
-    pub fn is_bound(&self) -> bool {
-        self.env().is_some()
-    }
-
-    /// Monotonic revision incremented on every bind, unbind, or rebind transition.
-    #[inline]
-    pub fn binding_revision(&self) -> u64 {
-        self.track_reactive();
-        self.binding_rev.get()
-    }
-
-    /// Shared app-local [`LocalAsyncTable`] for generated `Direct<Name>Client::from_env` calls.
-    #[inline]
-    pub fn local_async(&self) -> &Arc<LocalAsyncTable> {
-        &self.local_async
-    }
-
-    /// Triggers the host runtime's coalesced wake callback if a direct host is currently bound.
-    #[inline]
-    pub fn wake(&self) {
-        if let Some(env) = self.env.get()
-            && let Some(wake_fn) = env.wake
-        {
-            // SAFETY: `env` stays live until the host unbinds via `bind_direct_host(None)`.
-            unsafe { wake_fn(env.env_ctx) };
-        }
-    }
-
-    /// Updates the live binding inside `ScopeId::ROOT`, clearing pending `LocalAsyncTable`
-    /// continuations strictly *after* setting `env` to `None` whenever unbinding or switching to a
-    /// different host generation. Returns `true` when the binding changed.
-    pub(crate) fn bind_in_root_scope(&self, next: Option<NveDirectHostEnv>) -> bool {
-        let prev = self.env.get();
-        if same_direct_env(prev, next) {
-            if next.is_none() && !self.local_async.is_empty() {
-                self.local_async.clear();
-            }
-            return false;
-        }
-        // Clear `env` BEFORE dropping pending continuations so any continuation `Drop` impl
-        // observes `env() == None` and cannot issue a new Direct-FFI call against a dying host.
-        if prev.is_some() {
-            self.env.set(None);
-            self.local_async.clear();
-        }
-        self.env.set(next);
-        let next_rev = self.binding_rev.get().wrapping_add(1);
-        self.binding_rev.set(next_rev);
-        if let Some(mut sig) = self.rev_signal {
-            sig.set(next_rev);
-        }
-        true
-    }
-
-    /// Completes one pending async continuation inside `ScopeId::ROOT`.
-    #[inline]
-    pub(crate) fn complete_in_root_scope(
-        &self,
-        local_req_id: u64,
-        status: i32,
-        payload: &[u8],
-    ) -> bool {
-        self.local_async.complete(local_req_id, status, payload)
-    }
-
-    /// Clears `env` and drops all pending continuations inside `ScopeId::ROOT` prior to
-    /// `VirtualDom` teardown (never touches `binding_rev` on a dying surface).
-    pub(crate) fn unbind_for_drop(&self) {
-        self.env.set(None);
-        self.local_async.clear();
-    }
-
-    /// Copies the live [`NveDirectHostEnv`] from `prev` onto a freshly constructed replacement
-    /// surface before mount (each surface retains its own isolated [`LocalAsyncTable`]).
-    pub(crate) fn inherit_env_from(&self, prev: &Self) {
-        self.env.set(prev.env.get());
-    }
-}
+use dioxus_core::{try_consume_context, use_drop, use_hook};
+use nve_abi::{HostServiceId, NVE_DIRECT_EVENT_FLAG_RETAINED};
 
 type DirectEventCallback = Box<dyn FnMut(&[u8])>;
 
@@ -216,7 +15,17 @@ struct SubscriberSlot {
     service_id: HostServiceId,
     event_id: u32,
     active: Cell<bool>,
-    callback: RefCell<DirectEventCallback>,
+    callback: RefCell<Option<DirectEventCallback>>,
+}
+
+impl SubscriberSlot {
+    #[inline]
+    fn take_callback(&self) -> Option<DirectEventCallback> {
+        self.callback
+            .try_borrow_mut()
+            .ok()
+            .and_then(|mut cb| cb.take())
+    }
 }
 
 struct RetainedDirectEvent {
@@ -285,13 +94,23 @@ pub struct DirectEventSubscription {
 
 impl DirectEventSubscription {
     /// Replaces the stored callback closure without re-firing retained snapshot delivery.
+    ///
+    /// No-op if the subscription has already been deactivated (for example, by
+    /// [`crate::DioxusSurface`] teardown).
     pub fn replace_callback<F>(&self, callback: F)
     where
         F: FnMut(&[u8]) + 'static,
     {
-        if let Ok(mut cb) = self.slot.callback.try_borrow_mut() {
-            *cb = Box::new(callback);
+        if !self.slot.active.get() {
+            return;
         }
+        let prev = {
+            let Ok(mut cb) = self.slot.callback.try_borrow_mut() else {
+                return;
+            };
+            cb.replace(Box::new(callback))
+        };
+        drop(prev);
     }
 
     #[inline]
@@ -302,7 +121,9 @@ impl DirectEventSubscription {
 
 impl Drop for DirectEventSubscription {
     fn drop(&mut self) {
-        self.bus.unsubscribe(self.slot.id);
+        self.slot.active.set(false);
+        let _ = self.bus.unsubscribe(self.slot.id);
+        drop(self.slot.take_callback());
     }
 }
 
@@ -324,7 +145,8 @@ impl DirectEventBus {
     /// If a retained snapshot (`NVE_DIRECT_EVENT_FLAG_RETAINED`) already exists for
     /// `(service_id, event_id)`, `callback` is invoked immediately strictly *outside* the bus's
     /// internal `RefCell` borrow so the callback may safely subscribe/unsubscribe or dispatch
-    /// re-entrantly.
+    /// re-entrantly. If `callback` unwinds during retained delivery, the subscription is
+    /// automatically unsubscribed instead of leaking into the bus.
     pub fn subscribe<F>(
         &self,
         service_id: HostServiceId,
@@ -343,7 +165,7 @@ impl DirectEventBus {
                 service_id,
                 event_id,
                 active: Cell::new(true),
-                callback: RefCell::new(Box::new(callback)),
+                callback: RefCell::new(Some(Box::new(callback))),
             });
             guard.subscribers.push(Rc::clone(&slot));
             let retained = guard
@@ -353,22 +175,34 @@ impl DirectEventBus {
                 .map(|r| r.payload.clone());
             (slot, retained)
         };
-        if let Some(bytes) = retained_payload
-            && slot.active.get()
-            && let Ok(mut cb) = slot.callback.try_borrow_mut()
-        {
-            cb(&bytes);
-        }
-        DirectEventSubscription {
+        // Construct RAII guard BEFORE invoking retained callback so unwind cleans up `slot`.
+        let sub = DirectEventSubscription {
             bus: self.clone(),
             slot,
+        };
+        if let Some(bytes) = retained_payload
+            && sub.slot.active.get()
+        {
+            {
+                if let Ok(mut cb_slot) = sub.slot.callback.try_borrow_mut()
+                    && let Some(cb) = cb_slot.as_mut()
+                {
+                    cb(&bytes);
+                }
+            }
+            if !sub.slot.active.get() {
+                drop(sub.slot.take_callback());
+            }
         }
+        sub
     }
 
     /// Unsubscribes the handler with `subscription_id`. Returns `true` if it was active.
     pub fn unsubscribe(&self, subscription_id: u64) -> bool {
         let removed = {
-            let mut guard = self.inner.borrow_mut();
+            let Ok(mut guard) = self.inner.try_borrow_mut() else {
+                return false;
+            };
             let Some(pos) = guard
                 .subscribers
                 .iter()
@@ -380,7 +214,10 @@ impl DirectEventBus {
             slot.active.set(false);
             slot
         };
-        // Drop `removed` outside the `RefCell` borrow in case its closure's `Drop` touches the bus.
+        // Drop the stored closure eagerly outside the bus borrow so external handles cannot retain
+        // Signal-capturing closures after unsubscribing. If self-unsubscribing mid-callback, the
+        // callback borrow is active and the dispatch/subscribe frame clears it on return.
+        drop(removed.take_callback());
         drop(removed);
         true
     }
@@ -437,9 +274,21 @@ impl DirectEventBus {
             if !sub.active.get() {
                 continue;
             }
-            if let Ok(mut cb) = sub.callback.try_borrow_mut() {
-                cb(payload);
+            let invoked = {
+                if let Ok(mut cb_slot) = sub.callback.try_borrow_mut()
+                    && let Some(cb) = cb_slot.as_mut()
+                {
+                    cb(payload);
+                    true
+                } else {
+                    false
+                }
+            };
+            if invoked {
                 delivered = true;
+                if !sub.active.get() {
+                    drop(sub.take_callback());
+                }
             }
         }
         // Clear cloned `Rc`s strictly BEFORE re-borrowing `self.inner` so any unsubscribed
@@ -502,38 +351,28 @@ impl DirectEventBus {
         }
     }
 
-    /// Deactivates and drops all subscribers and retained snapshots outside the `RefCell` borrow
-    /// (called inside `ScopeId::ROOT` when [`crate::DioxusSurface`] drops).
+    /// Deactivates and drops all subscribers, their callback closures, and retained snapshots
+    /// outside the `RefCell` borrow (called inside `ScopeId::ROOT` when [`crate::DioxusSurface`]
+    /// drops).
     pub(crate) fn clear_all(&self) {
         let drained = {
-            let mut guard = self.inner.borrow_mut();
+            let Ok(mut guard) = self.inner.try_borrow_mut() else {
+                return;
+            };
             guard.retained.clear();
             for sub in &guard.subscribers {
                 sub.active.set(false);
             }
             std::mem::take(&mut guard.subscribers)
         };
+        // Eagerly clear each slot's callback even if external `DirectEventSubscription` handles
+        // outlive `DioxusSurface`, ensuring Signal-capturing / `.dylib` closures drop inside
+        // `ScopeId::ROOT` before `VirtualDom` teardown and before `dlclose`.
+        for sub in &drained {
+            drop(sub.take_callback());
+        }
         drop(drained);
     }
-}
-
-/// Provides [`DirectHostHandle`] and [`DirectEventBus`] into the current scope (`ScopeId::ROOT`).
-pub(crate) fn provide_root_direct_host(handle: DirectHostHandle, bus: DirectEventBus) {
-    provide_context(handle);
-    provide_context(bus);
-}
-
-/// Returns the surface's root [`DirectHostHandle`], or `None` when called outside a
-/// [`crate::DioxusSurface`].
-#[inline]
-pub fn try_use_direct_host() -> Option<DirectHostHandle> {
-    try_consume_context::<DirectHostHandle>()
-}
-
-/// Returns the surface's live [`DirectHostHandle`] (falling back to a detached unbound handle when
-/// rendered in a standalone `VirtualDom` without [`crate::DioxusSurface`]).
-pub fn use_direct_host() -> DirectHostHandle {
-    use_hook(|| try_consume_context::<DirectHostHandle>().unwrap_or_else(DirectHostHandle::unbound))
 }
 
 /// Returns the surface's root [`DirectEventBus`], or `None` when called outside a

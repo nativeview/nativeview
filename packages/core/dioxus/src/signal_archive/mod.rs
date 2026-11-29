@@ -26,14 +26,19 @@
 //!   `slot_id: u64`, and (for `Upsert`) `tag: u8` + value payload.
 
 mod codec;
+mod handle;
 mod registry;
 mod signal_codec;
 #[cfg(test)]
 mod tests;
 
 pub use codec::{SignalArchive, SignalDelta, SignalDeltaOp, SignalTableSnapshot};
-pub(crate) use registry::provide_root_signal_registry;
-pub use registry::{use_signal_registry, HydrationReport, SignalRegistry, SignalRegistryHandle};
+pub(crate) use handle::provide_root_signal_registry;
+pub use handle::{
+    use_register_signal, use_register_slot, use_signal_registry, SignalRegistration,
+    SignalRegistrationId, SignalRegistryHandle, SignalSlotId,
+};
+pub use registry::{HydrationReport, SignalRegistry};
 pub use signal_codec::{BinValueSlot, SignalCodec};
 
 use std::fmt;

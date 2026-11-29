@@ -329,7 +329,7 @@ impl RuntimeApp for DioxusRuntimeApp {
 
     fn snapshot_state(&mut self) -> Result<&[u8], CapabilityUnsupported> {
         self.state_scratch.clear();
-        if self.surface.signal_registry().is_empty() {
+        if !self.surface.has_snapshot_signals() {
             self.last_state_error = None;
             return Ok(&[]);
         }

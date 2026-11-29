@@ -209,6 +209,7 @@ impl SessionApp {
     }
 
     /// Delivers one Direct-FFI async completion (`NVE_IFACE_DIRECT_HOST = 6`) to the hosted app.
+    #[cfg(feature = "web-host-services")]
     #[cfg_attr(
         all(
             target_arch = "wasm32",

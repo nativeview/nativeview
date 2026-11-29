@@ -1,16 +1,14 @@
 //! App/surface-scoped `SignalRegistry` for registration, snapshotting, atomic `StateFile`
 //! persistence, and schema-safe cold hydration.
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::rc::Rc;
 
-use dioxus_core::{provide_context, try_consume_context};
 use dioxus_signals::{ReadableExt, Signal, WritableExt};
 use nve_abi::hash::HashSet;
 use nve_engine::{StateFile, StateSaveOutcome};
 
 use super::codec::{SignalArchive, SignalTableSnapshot};
+use super::handle::{SignalRegistrationId, SignalSlotId};
 use super::signal_codec::SignalCodec;
 use super::{reconcile_signal_entry, signal_slot_id, SignalArchiveError, SignalValue};
 use nve_interop::reconcile::DivergenceKind;
@@ -31,8 +29,9 @@ pub struct HydrationReport {
     pub source_schema_version: u32,
 }
 
-struct RegisteredSlot {
+pub(super) struct RegisteredSlot {
     slot_id: u64,
+    registration_id: SignalRegistrationId,
     component_path: String,
     signal_name: String,
     read: Box<dyn Fn() -> SignalValue>,
@@ -43,6 +42,7 @@ struct RegisteredSlot {
 /// full & incremental snapshotting, WAL delta streaming, and schema-tolerant cold hydration.
 pub struct SignalRegistry {
     schema_version: u32,
+    next_registration_id: SignalRegistrationId,
     slots: BTreeMap<u64, RegisteredSlot>,
     last_persisted: SignalTableSnapshot,
     pending_hydration: Option<SignalTableSnapshot>,
@@ -58,10 +58,18 @@ impl SignalRegistry {
     pub fn new(schema_version: u32) -> Self {
         Self {
             schema_version,
+            next_registration_id: SignalRegistrationId::INITIAL,
             slots: BTreeMap::new(),
             last_persisted: SignalTableSnapshot::new(schema_version),
             pending_hydration: None,
         }
+    }
+
+    #[inline]
+    fn alloc_registration_id(&mut self) -> SignalRegistrationId {
+        let id = self.next_registration_id;
+        self.next_registration_id = id.next();
+        id
     }
 
     #[inline]
@@ -103,7 +111,7 @@ impl SignalRegistry {
         self.pending_hydration = None;
     }
 
-    fn take_pending_value(&mut self, slot_id: u64) -> Option<SignalValue> {
+    pub(super) fn take_pending_value(&mut self, slot_id: u64) -> Option<SignalValue> {
         let val = self.pending_hydration.as_mut()?.remove(slot_id);
         if self
             .pending_hydration
@@ -115,17 +123,19 @@ impl SignalRegistry {
         val
     }
 
-    fn insert_slot_inner<T: SignalCodec + 'static>(
+    pub(super) fn insert_slot_inner<T: SignalCodec + 'static>(
         &mut self,
         slot_id: u64,
         component_path: String,
         signal_name: String,
         read: impl Fn() -> T + 'static,
         write: impl Fn(T) + 'static,
-        update_baseline: bool,
-    ) {
+        baseline_val: Option<SignalValue>,
+    ) -> (SignalRegistrationId, Option<RegisteredSlot>) {
+        let registration_id = self.alloc_registration_id();
         let entry = RegisteredSlot {
             slot_id,
+            registration_id,
             component_path,
             signal_name,
             read: Box::new(move || read().to_signal_value()),
@@ -138,10 +148,11 @@ impl SignalRegistry {
                 }
             }),
         };
-        if update_baseline {
-            self.last_persisted.set(slot_id, (entry.read)());
+        if let Some(val) = baseline_val {
+            self.last_persisted.set(slot_id, val);
         }
-        self.slots.insert(slot_id, entry);
+        let replaced = self.slots.insert(slot_id, entry);
+        (registration_id, replaced)
     }
 
     /// Registers a typed signal backed by custom getter/setter closures.
@@ -168,19 +179,21 @@ impl SignalRegistry {
         } else {
             false
         };
-        self.insert_slot_inner(
+        let baseline_val = hydrated.then(|| read().to_signal_value());
+        let (_, replaced) = self.insert_slot_inner(
             slot_id,
             component_path,
             signal_name,
             read,
             write,
-            hydrated,
+            baseline_val,
         );
+        drop(replaced);
         slot_id
     }
 
     /// Registers a live `dioxus_signals::Signal<T>` directly for snapshot/WAL persistence and
-    /// schema-safe cold hydration.
+    /// schema-safe cold hydration without creating a reactive render subscription.
     pub fn register_signal<T: SignalCodec + Clone + 'static>(
         &mut self,
         component_path: impl Into<String>,
@@ -190,7 +203,7 @@ impl SignalRegistry {
         self.register_slot(
             component_path,
             signal_name,
-            move || signal.cloned(),
+            move || signal.peek().clone(),
             move |val| {
                 let mut sig = signal;
                 sig.set(val);
@@ -206,6 +219,24 @@ impl SignalRegistry {
     /// Unregisters a slot directly by its deterministic `slot_id`.
     pub fn unregister_id(&mut self, slot_id: u64) -> bool {
         self.slots.remove(&slot_id).is_some()
+    }
+
+    /// Removes and returns `slot_id` strictly when its active `registration_id` matches.
+    pub(super) fn take_registration(
+        &mut self,
+        slot_id: SignalSlotId,
+        registration_id: SignalRegistrationId,
+    ) -> Option<RegisteredSlot> {
+        let raw_slot = slot_id.raw();
+        if self
+            .slots
+            .get(&raw_slot)
+            .is_some_and(|slot| slot.registration_id == registration_id)
+        {
+            self.slots.remove(&raw_slot)
+        } else {
+            None
+        }
     }
 
     /// Returns `(slot_id, component_path, signal_name)` for all registered slots.
@@ -228,6 +259,34 @@ impl SignalRegistry {
     /// Encodes a full `NVE_SIG1` snapshot of all registered signals for [`StateFile`].
     pub fn encode_full(&self) -> Result<Vec<u8>, SignalArchiveError> {
         self.capture().encode()
+    }
+
+    /// Captures all currently registered signals overlaid on top of any unconsumed pre-mount
+    /// `pending_hydration` entries so a host snapshot before tick-0 mount preserves restored state.
+    pub fn capture_including_pending(&self) -> SignalTableSnapshot {
+        let schema_version = if self.slots.is_empty() {
+            self.pending_hydration
+                .as_ref()
+                .map_or(self.schema_version, SignalTableSnapshot::schema_version)
+        } else {
+            self.schema_version
+        };
+        let mut snap = SignalTableSnapshot::new(schema_version);
+        if let Some(ref pending) = self.pending_hydration {
+            for (slot_id, value) in pending.iter() {
+                snap.set(slot_id, value.clone());
+            }
+        }
+        for (&slot_id, entry) in &self.slots {
+            snap.set(slot_id, (entry.read)());
+        }
+        snap
+    }
+
+    /// Encodes a full `NVE_SIG1` snapshot including any unconsumed pre-mount `pending_hydration`
+    /// slots (used by [`crate::DioxusSurface::snapshot_signals`]).
+    pub fn encode_full_including_pending(&self) -> Result<Vec<u8>, SignalArchiveError> {
+        self.capture_including_pending().encode()
     }
 
     /// Captures current signal state and marks it as the clean baseline for future incremental diffs.
@@ -391,130 +450,3 @@ impl SignalRegistry {
     }
 }
 
-/// Root-scoped shared handle to [`crate::DioxusSurface`]'s [`SignalRegistry`], provisioned once
-/// in `ScopeId::ROOT` so mounting components can register persisted slots, hydrate from pre-mount
-/// `restore_state` snapshots, and unregister cleanly on `use_drop`.
-#[derive(Clone)]
-pub struct SignalRegistryHandle {
-    inner: Rc<RefCell<SignalRegistry>>,
-}
-
-impl PartialEq for SignalRegistryHandle {
-    #[inline]
-    fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.inner, &other.inner)
-    }
-}
-
-impl SignalRegistryHandle {
-    pub(crate) fn from_shared(inner: Rc<RefCell<SignalRegistry>>) -> Self {
-        Self { inner }
-    }
-
-    /// Registers a typed signal slot, hydrating immediately (strictly outside the `RefCell`
-    /// borrow) if a matching pre-mount snapshot entry is pending.
-    pub fn register_slot<T: SignalCodec + 'static>(
-        &self,
-        component_path: impl Into<String>,
-        signal_name: impl Into<String>,
-        read: impl Fn() -> T + 'static,
-        write: impl Fn(T) + 'static,
-    ) -> u64 {
-        let component_path = component_path.into();
-        let signal_name = signal_name.into();
-        let slot_id = signal_slot_id(&component_path, &signal_name);
-        let pending_val = self.inner.borrow_mut().take_pending_value(slot_id);
-        let hydrated = if let Some(ref val) = pending_val {
-            if let Some(decoded) = T::from_signal_value(val) {
-                write(decoded);
-                true
-            } else {
-                false
-            }
-        } else {
-            false
-        };
-        self.inner.borrow_mut().insert_slot_inner(
-            slot_id,
-            component_path,
-            signal_name,
-            read,
-            write,
-            hydrated,
-        );
-        slot_id
-    }
-
-    /// Registers a live `dioxus_signals::Signal<T>`, immediately hydrating it from any matching
-    /// pending pre-mount snapshot entry.
-    pub fn register_signal<T: SignalCodec + Clone + 'static>(
-        &self,
-        component_path: impl Into<String>,
-        signal_name: impl Into<String>,
-        signal: Signal<T>,
-    ) -> u64 {
-        self.register_slot(
-            component_path,
-            signal_name,
-            move || signal.cloned(),
-            move |val| {
-                let mut sig = signal;
-                sig.set(val);
-            },
-        )
-    }
-
-    #[inline]
-    pub fn unregister(&self, component_path: &str, signal_name: &str) -> bool {
-        self.inner
-            .borrow_mut()
-            .unregister(component_path, signal_name)
-    }
-
-    #[inline]
-    pub fn unregister_id(&self, slot_id: u64) -> bool {
-        self.inner.borrow_mut().unregister_id(slot_id)
-    }
-
-    #[inline]
-    pub fn len(&self) -> usize {
-        self.inner.borrow().len()
-    }
-
-    #[inline]
-    pub fn is_empty(&self) -> bool {
-        self.inner.borrow().is_empty()
-    }
-
-    #[inline]
-    pub fn has_pending_hydration(&self) -> bool {
-        self.inner.borrow().has_pending_hydration()
-    }
-
-    #[inline]
-    pub fn clear_pending_hydration(&self) {
-        self.inner.borrow_mut().clear_pending_hydration();
-    }
-
-    pub fn with_registry<R>(&self, f: impl FnOnce(&SignalRegistry) -> R) -> R {
-        let guard = self.inner.borrow();
-        f(&guard)
-    }
-
-    pub fn with_registry_mut<R>(&self, f: impl FnOnce(&mut SignalRegistry) -> R) -> R {
-        let mut guard = self.inner.borrow_mut();
-        f(&mut guard)
-    }
-}
-
-/// Provides [`SignalRegistryHandle`] into the active scope (`ScopeId::ROOT`).
-pub(crate) fn provide_root_signal_registry(handle: SignalRegistryHandle) {
-    provide_context(handle);
-}
-
-/// Consumes the surface's root [`SignalRegistryHandle`] from Dioxus context, if mounted inside a
-/// [`crate::DioxusSurface`].
-#[inline]
-pub fn use_signal_registry() -> Option<SignalRegistryHandle> {
-    try_consume_context::<SignalRegistryHandle>()
-}

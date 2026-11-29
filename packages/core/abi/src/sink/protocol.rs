@@ -317,16 +317,20 @@ pub fn decode_async_opt_payload<T, E>(
     decode(bytes).map(Some)
 }
 
+/// Process-wide monotonic generator for `LocalAsyncTable` request IDs so multiple
+/// `LocalAsyncTable` instances within the same app or `.dylib` (e.g., `DioxusSurface` +
+/// app-level host services, or rebuilt surfaces) never emit colliding `local_req_id` values.
+static NEXT_LOCAL_REQ_ID: AtomicU64 = AtomicU64::new(1);
+
 /// Callback stored strictly inside a reloaded app `.dylib` (never handed to non-reloaded host code).
 pub type LocalAsyncCallback = Box<dyn FnOnce(i32, &[u8]) + Send>;
 
-/// App-local async continuation table keyed by monotonic `local_req_id: u64`.
+/// App-local async continuation table keyed by process-wide monotonic `local_req_id: u64`.
 ///
 /// Kept strictly inside the app / `.dylib` instance and dropped inside `destroy` BEFORE `dlclose`,
 /// so non-reloaded host code (`DirectAsyncSlab`) never holds a `.dylib` closure or code pointer.
 #[derive(Default)]
 pub struct LocalAsyncTable {
-    next_id: AtomicU64,
     pending: Mutex<HashMap<u64, LocalAsyncCallback>>,
     slab_to_local: Mutex<HashMap<u64, u64>>,
 }
@@ -335,16 +339,15 @@ impl LocalAsyncTable {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            next_id: AtomicU64::new(1),
             pending: Mutex::new(HashMap::new()),
             slab_to_local: Mutex::new(HashMap::new()),
         }
     }
 
-    /// Inserts `callback` and returns a non-zero `local_req_id`.
+    /// Inserts `callback` and returns a globally unique, non-zero `local_req_id`.
     pub fn insert(&self, callback: LocalAsyncCallback) -> u64 {
         let id = loop {
-            let v = self.next_id.fetch_add(1, Ordering::Relaxed);
+            let v = NEXT_LOCAL_REQ_ID.fetch_add(1, Ordering::Relaxed);
             if v != 0 {
                 break v;
             }
@@ -419,6 +422,19 @@ impl LocalAsyncTable {
         }
     }
 
+    /// Drains and returns all runtime `slab_req_id`s currently bound to pending continuations so
+    /// callers can invoke `NveDirectHostEnv::cancel_async_slot` strictly outside table locks.
+    pub fn drain_slab_ids(&self) -> Vec<u64> {
+        let mut guard = self
+            .slab_to_local
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if guard.is_empty() {
+            return Vec::new();
+        }
+        guard.drain().map(|(slab_id, _)| slab_id).collect()
+    }
+
     /// Drops all pending continuations (invoked during app teardown before `dlclose`).
     pub fn clear(&self) {
         self.slab_to_local
@@ -479,4 +495,35 @@ pub fn read_fixed_array<T, const N: usize>(
     Ok(unsafe {
         core::ptr::read((&arr.arr as *const [core::mem::MaybeUninit<T>; N]).cast::<[T; N]>())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LocalAsyncTable;
+
+    #[test]
+    fn local_async_table_allocates_disjoint_ids_across_instances_and_drains_slab_ids() {
+        let a = LocalAsyncTable::new();
+        let b = LocalAsyncTable::default();
+        let id1 = a.insert(Box::new(|_, _| {}));
+        let id2 = b.insert(Box::new(|_, _| {}));
+        let id3 = a.insert(Box::new(|_, _| {}));
+        assert_ne!(id1, 0);
+        assert_ne!(id2, 0);
+        assert_ne!(id3, 0);
+        assert_ne!(id1, id2);
+        assert_ne!(id2, id3);
+        assert_ne!(id1, id3);
+
+        a.bind_slab_id(id1, 101);
+        a.bind_slab_id(id3, 303);
+        a.bind_slab_id(id1, 0);
+        let mut drained = a.drain_slab_ids();
+        drained.sort_unstable();
+        assert_eq!(drained, vec![101, 303]);
+        assert!(a.drain_slab_ids().is_empty());
+        assert_eq!(a.len(), 2);
+        a.clear();
+        assert!(a.is_empty());
+    }
 }

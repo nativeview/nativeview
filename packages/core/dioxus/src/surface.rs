@@ -343,12 +343,22 @@ impl DioxusSurface {
         SignalRegistryHandle::from_shared(Rc::clone(&self.signal_registry))
     }
 
-    /// Encodes all signals registered on this surface into a binary `NVE_SIG1` archive inside
+    /// Returns `true` when this surface has registered signal slots or unconsumed pre-mount
+    /// hydration entries awaiting tick-0 mount.
+    #[inline]
+    pub fn has_snapshot_signals(&self) -> bool {
+        let reg = self.signal_registry.borrow();
+        !reg.is_empty() || reg.has_pending_hydration()
+    }
+
+    /// Encodes all signals registered on this surface (preserving any unconsumed pre-mount
+    /// hydration entries if called before initial mount) into a binary `NVE_SIG1` archive inside
     /// `ScopeId::ROOT` so live `dioxus_signals::Signal<T>` readers never panic with `NoCurrentRuntime`.
     pub fn snapshot_signals(&self) -> Result<Vec<u8>, SignalArchiveError> {
         let registry = Rc::clone(&self.signal_registry);
-        self.vdom
-            .in_scope(ScopeId::ROOT, || registry.borrow().encode_full())
+        self.vdom.in_scope(ScopeId::ROOT, || {
+            registry.borrow().encode_full_including_pending()
+        })
     }
 
     /// Hydrates registered signals on this surface from a binary `NVE_SIG1` archive inside

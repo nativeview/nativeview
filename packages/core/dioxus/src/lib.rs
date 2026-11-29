@@ -82,10 +82,11 @@ pub use direct_host::{
 pub use nve_app::{DioxusAppSpec, DioxusSurfaceApp};
 pub use runtime_app::{DioxusRuntimeApp, HostEventEmitter, HostProps};
 pub use signal_archive::{
-    reconcile_signal_entry, signal_slot_id, use_signal_registry, BinValueSlot, HydrationReport,
-    SignalArchive, SignalArchiveError, SignalCodec, SignalDelta, SignalDeltaOp, SignalRegistry,
-    SignalRegistryHandle, SignalTableSnapshot, SignalValue, SignalValueTag,
-    NVE_SIGNAL_ARCHIVE_MAGIC, NVE_SIGNAL_ARCHIVE_VERSION, NVE_SIGNAL_DELTA_MAGIC,
+    reconcile_signal_entry, signal_slot_id, use_register_signal, use_register_slot,
+    use_signal_registry, BinValueSlot, HydrationReport, SignalArchive, SignalArchiveError,
+    SignalCodec, SignalDelta, SignalDeltaOp, SignalRegistration, SignalRegistrationId,
+    SignalRegistry, SignalRegistryHandle, SignalSlotId, SignalTableSnapshot, SignalValue,
+    SignalValueTag, NVE_SIGNAL_ARCHIVE_MAGIC, NVE_SIGNAL_ARCHIVE_VERSION, NVE_SIGNAL_DELTA_MAGIC,
 };
 pub use stream_slot::{
     NveStreamSlot, NveStreamSlotProps, StreamSlotRole, SuspenseSlot, SuspenseSlotProps,
@@ -165,7 +166,10 @@ pub mod prelude {
         try_use_direct_event_bus, try_use_direct_host, use_direct_event, use_direct_event_bus,
         use_direct_host, DirectEventBus, DirectEventSubscription, DirectHostHandle,
     };
-    pub use crate::signal_archive::{use_signal_registry, SignalRegistryHandle};
+    pub use crate::signal_archive::{
+        use_register_signal, use_register_slot, use_signal_registry, SignalRegistration,
+        SignalRegistrationId, SignalRegistryHandle, SignalSlotId,
+    };
     pub use crate::{BlurEvent, BlurEventData, CustomEvent, CustomEventData, DioxusSurface};
     pub use dioxus_core;
     pub use dioxus_core::{

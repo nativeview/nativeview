@@ -772,3 +772,74 @@ fn theme_changed_font_scale_x1000_drives_kitchen_sink_typography_and_sanitizes_z
     let sz_zero = module.surface().store().row::<Typography>(val_node_zero).font_size();
     assert!((sz_zero - 15.0).abs() < 0.01, "expected sanitized 15px body, got {sz_zero}");
 }
+
+#[test]
+fn direct_event_subscriber_on_theme_changed_does_not_short_circuit_kitchen_sink_os_theme_apply() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use nve_abi::{ColorScheme, ContrastLevel, NVE_DIRECT_EVENT_FLAG_RETAINED};
+    use nve_system_env::{ThemeSnapshot, EVENT_THEME_CHANGED, NVE_MOD_SYSTEM_ENV_SERVICE_ID};
+    use nve_tables::tables::{Typography, Visual};
+
+    let mut module = KitchenSinkModule::create(SurfaceId::ROOT);
+    let mut headless = HeadlessBackend::new();
+    headless.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 1280.0,
+            height: 840.0,
+            scale_factor: 1.0,
+        },
+    );
+    module.commit_to(FrameId(1), &mut headless).expect("frame 1");
+
+    let dark_bg = module
+        .surface()
+        .store()
+        .row::<Visual>(find_node_by_test_id(module.surface().store(), "kitchen-sink-root"))
+        .background();
+
+    // Register a DirectEventBus subscriber on EVENT_THEME_CHANGED so `surface.dispatch_direct_event`
+    // returns `true` — KitchenSinkModule MUST still run `apply_os_theme` (no `||` short-circuit)!
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_cb = Arc::clone(&hits);
+    let _sub = module.surface().direct_events().subscribe(
+        NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+        EVENT_THEME_CHANGED,
+        move |_| {
+            hits_cb.fetch_add(1, Ordering::AcqRel);
+        },
+    );
+
+    let light_2x = ThemeSnapshot {
+        color_scheme: Some(ColorScheme::Light),
+        contrast: ContrastLevel::Standard,
+        font_scale_x1000: 2000,
+        ..ThemeSnapshot::default()
+    }
+    .to_repr_c_bytes();
+    assert!(module.dispatch_direct_event(
+        NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+        EVENT_THEME_CHANGED,
+        NVE_DIRECT_EVENT_FLAG_RETAINED,
+        &light_2x,
+    ));
+    assert_eq!(hits.load(Ordering::Acquire), 1);
+
+    module.commit_to(FrameId(2), &mut headless).expect("frame 2");
+    let light_bg = module
+        .surface()
+        .store()
+        .row::<Visual>(find_node_by_test_id(module.surface().store(), "kitchen-sink-root"))
+        .background();
+    assert_ne!(
+        light_bg, dark_bg,
+        "apply_os_theme must still retheme root background when a DirectEventBus subscriber handles EVENT_THEME_CHANGED"
+    );
+    let val_node = find_node_by_test_id(module.surface().store(), "ks-scaled-row-value");
+    let sz_2x = module.surface().store().row::<Typography>(val_node).font_size();
+    assert!(
+        (sz_2x - 30.0).abs() < 0.01,
+        "apply_os_theme must still update TextScale to 2.0x (30px), got {sz_2x}"
+    );
+}
