@@ -24,7 +24,7 @@ pub use data_uri::{
     decode_base64, decode_encoded_bytes_scaled, decode_image_uri, decode_image_uri_scaled,
     peek_image_dimensions,
 };
-pub use clock::{ImageCacheClock, ManualClock, MonotonicClock};
+pub use clock::{ManualClock, MonotonicClock};
 pub use lru::ImageCache;
 pub use nve_layout::image_place::{
     compute_decode_bucket, compute_image_placement, compute_image_placement_scaled,

@@ -12,7 +12,7 @@ use super::cache_state::{
     BestBucketLookup, CacheState, ImageCacheCore, RegisteredSource, FAILED_MAX_ENTRIES,
     META_MAX_BYTES, META_MAX_ENTRIES, REGISTERED_SOURCE_MAX_BYTES, REGISTERED_SOURCE_MAX_ENTRIES,
 };
-use super::clock::ImageCacheClock;
+use super::clock::ManualClock;
 use super::data_uri::decode_image_uri;
 use nve_layout::image_place::bucket_from_bit_index;
 use super::png::decode_png;
@@ -109,7 +109,7 @@ impl ImageCache {
     /// Replaces the clock of the failed-decode backoff ([`nve_abi::image::FAILED_DECODE_RETRY_MS`])
     /// and of the wake that retries a failed image when it ends; tests inject a
     /// [`super::ManualClock`] and advance it instead of sleeping.
-    pub fn set_clock(&self, clock: Arc<dyn ImageCacheClock>) {
+    pub fn set_manual_clock(&self, clock: Arc<ManualClock>) {
         self.core.pool.set_clock(&self.core, clock);
     }
 

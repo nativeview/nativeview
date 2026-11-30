@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 /// Callback a clock runs whenever its time jumps (see [`ImageCacheClock::on_advance`]).
 pub type ClockListener = Arc<dyn Fn() + Send + Sync>;
 
-pub trait ImageCacheClock: Send + Sync + std::fmt::Debug {
+pub(crate) trait ImageCacheClock: Send + Sync + std::fmt::Debug {
     /// Monotonic time since an arbitrary fixed origin.
     fn now(&self) -> Duration;
 
@@ -21,6 +21,7 @@ pub trait ImageCacheClock: Send + Sync + std::fmt::Debug {
     }
 
     /// Registers `listener` to run after every explicit advance (real clocks never advance).
+    #[allow(dead_code)]
     fn on_advance(&self, _listener: ClockListener) {}
 }
 

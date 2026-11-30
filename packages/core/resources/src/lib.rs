@@ -1,5 +1,7 @@
 //! Shared resource cache, bounded LRU image state machine, pure-Rust fallback decoders,
-//! X5 [`ResourceLoader`] extension point, and X9 inbound C ABI (`nve_image_cache_*`).
+//! pluggable [`ImageDecodeHook`], and X9 inbound C ABI (`nve_image_cache_*`).
+
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -7,7 +9,7 @@ pub mod c_api;
 pub mod image;
 pub mod loader;
 
-pub use loader::{register_resource_loader, ResourceLoader};
+pub use loader::{register_image_decoder, ImageDecodeHook};
 
 /// Strict monotonically ordered OS memory-pressure severity levels.
 #[repr(u8)]

@@ -3,24 +3,20 @@ name = "nve-resources"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Shared resource cache, bounded LRU image state machine, pure-Rust PNG/data-URI decoders, X5 ResourceLoader, and X9 inbound C ABI."
-
-[features]
-default = ["decode"]
-decode = []
+description = "Shared resource cache, bounded LRU image state machine, pure-Rust PNG/data-URI decoders, pluggable ImageDecodeHook, and X9 inbound C ABI."
 
 [dependencies]
-base64 = "0.22"
+base64 = { workspace = true }
 flate2 = "1"
 nve-abi = { workspace = true }
 nve-codec = { workspace = true }
-nve-engine = { workspace = true }
 nve-layout = { workspace = true }
 nve-store = { workspace = true }
 nve-tables = { workspace = true }
 
 [dev-dependencies]
 criterion = { workspace = true }
+nve-engine = { workspace = true }
 nve-test-support = { workspace = true }
 
 [[bench]]
