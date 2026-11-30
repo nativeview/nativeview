@@ -49,6 +49,12 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 - **Upstream**: kunobi-ninja/kache#1420, fixed by PR #1425 (first released in v1.0.0, 2026-10-05). Related: #1853 (replayed paths outside `OUT_DIR` that no longer exist), #1688 (dep-info naming the storing worktree's target dir, cosmetic).
 - **Mitigation**: build scripts declare `rerun-if-changed` paths relative to the package and write no absolute path into `OUT_DIR` (`include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../…"))`); `examples/nve-docs-site/tests/build_script_outputs.rs` locks both. Upgrade kache to ≥ 1.0.0. Escape hatches for one build: `KACHE_BUILD_SCRIPT_CACHE=0` (build-script run cache only; it has no config-file key), `KACHE_DISABLED=1`, or bypass the wrapper with `RUSTC_WRAPPER= cargo …` / `CARGO_BUILD_RUSTC_WRAPPER= cargo …`.
 
+### kache: workspace crates replayed from another worktree, hangs and incremental sweeps under load
+
+- **Observed (2026-11-29)**: in a fresh scratch `CARGO_TARGET_DIR`, kache served `nve-codegen` compiled in another worktree, so `nve codegen abi --check` "verified" with a binary lacking newly added Askama templates. Under heavy parallel load kache hung and swept `incremental.kache-auto` dirs under running builds.
+- **Upstream**: kunobi-ninja/kache#2073 (daemon hangs/fails compiles under load, open), #1635 (adaptive incremental dirs), PR #1491 (incremental sweep vs. live builds).
+- **Mitigation**: `nve-codegen`'s `build.rs` embeds the bytes of every template into the same compilation as the Askama code, and `nve codegen abi` fails via `verify_embedded_templates` when they differ from the checkout's `templates/` (changed / not embedded / removed). Per-worktree `CARGO_TARGET_DIR` and `BUILD_ROOT` ([iteration-speed.md](iteration-speed.md#local-acceleration-configuration)). Reliable escape hatch: `RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo …`.
+
 ### Robolectric native graphics (`robolectric 4.14.1`, `@GraphicsMode(NATIVE)`, macOS arm64)
 
 - **Symptom**: the test JVM aborts (exit 134, test shown as `SKIPPED`) with `JniConstants F … Class not found: java/nio/FloatBuffer` (or `ShortBuffer`) when the first native image decode runs on background threads, e.g. the bitmap cache's decode pool.

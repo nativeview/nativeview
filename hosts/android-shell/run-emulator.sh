@@ -198,7 +198,7 @@ echo "==> [1/5] Cross-compiling Rust crate '$APP_PKG' (aarch64-linux-android)...
   cargo build -p "$APP_PKG" --target aarch64-linux-android
 )
 
-APP_SO="$REPO_ROOT/target/aarch64-linux-android/debug/$APP_LIB_NAME"
+APP_SO="${CARGO_TARGET_DIR:-$REPO_ROOT/target}/aarch64-linux-android/debug/$APP_LIB_NAME"
 if [[ ! -f "$APP_SO" ]]; then
   echo "error: expected Rust cdylib not found at $APP_SO" >&2
   exit 1

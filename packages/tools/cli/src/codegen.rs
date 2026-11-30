@@ -202,7 +202,24 @@ fn discovered_specs(out_root: &Path) -> Result<Vec<nve_codegen::DirectSpec>, Str
 }
 
 pub(crate) fn run_codegen_abi(out_root: &Path, check: bool) -> Result<Vec<PathBuf>, String> {
+    if let Some(templates) = checkout_codegen_templates(out_root) {
+        nve_codegen::verify_embedded_templates(&templates).map_err(|e| e.to_string())?;
+    }
     write_or_check_generated(&abi_generated_files(out_root)?, out_root, check, "cargo nve codegen abi")
+}
+
+const CODEGEN_TEMPLATES_REL: &str = "packages/core/codegen/templates";
+
+/// The `nve-codegen` templates of the checkout codegen runs for: the nearest ancestor of `out_root`,
+/// else of the working directory, that holds them. `None` outside an NVE checkout (nothing on disk
+/// a build could be stale against). Never `CARGO_MANIFEST_DIR`: a cached build of another checkout
+/// carries that checkout's path.
+fn checkout_codegen_templates(out_root: &Path) -> Option<PathBuf> {
+    let cwd = std::env::current_dir().ok();
+    [std::path::absolute(out_root).ok(), cwd]
+        .into_iter()
+        .flatten()
+        .find_map(|start| start.ancestors().map(|dir| dir.join(CODEGEN_TEMPLATES_REL)).find(|t| t.is_dir()))
 }
 
 /// The registry of every file `nve codegen abi` owns: core/runtime ABI, tables, JNI, codecs,
@@ -365,6 +382,17 @@ pub(crate) fn cmd_codegen(action: CodegenAction) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codegen_templates_come_from_the_checkout_not_the_build() {
+        let repo_templates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..").join(CODEGEN_TEMPLATES_REL);
+        let same = |found: Option<PathBuf>| found.unwrap().canonicalize().unwrap() == repo_templates.canonicalize().unwrap();
+        // Out root inside the checkout (any depth), relative or absolute.
+        assert!(same(checkout_codegen_templates(Path::new("."))));
+        assert!(same(checkout_codegen_templates(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"))));
+        // Out root outside any checkout: the working directory's checkout (cargo test runs in it).
+        assert!(same(checkout_codegen_templates(&std::env::temp_dir().join("nve-no-checkout"))));
+    }
 
     #[test]
     fn codegen_target_parsers_and_abi_hybrid_end_to_end() {

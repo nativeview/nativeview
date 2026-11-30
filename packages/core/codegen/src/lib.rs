@@ -20,6 +20,7 @@
 
 pub mod abi;
 pub mod direct_specs;
+pub mod embedded_templates;
 pub mod error;
 pub mod frontend;
 pub mod naming;
@@ -38,6 +39,7 @@ pub use abi::java_host::generate_java_host_files;
 pub use abi::policy::{PolicySymbol, generate_policy_files, policy_container, policy_langs, policy_read_symbols};
 pub use direct_specs::{DirectSpec, ModuleLeaf, discover_direct_specs, discover_direct_specs_in, generate_direct_spec_host_files};
 pub use abi::top_layer_vectors::{PressVector, TopLayerVectors, generate_top_layer_vector_files};
+pub use embedded_templates::{TemplateDrift, verify_embedded_templates};
 pub use error::CodegenError;
 pub use frontend::{
     parse_hybrid_rust_spec, parse_hybrid_rust_spec_file, parse_rn_spec, parse_rn_spec_file,

@@ -1,6 +1,10 @@
 # shellcheck shell=bash
 # Toolchain detection helpers and `suite_*` definitions for `scripts/check-all.sh` (sourced; it
-# owns `REPO_ROOT`, `BUILD_ROOT`, `OS_NAME`, `CMAKE_GEN_ARGS`, the dylib paths, and `run_suite`).
+# owns `REPO_ROOT`, `BUILD_ROOT`, `OS_NAME`, `CMAKE_GEN_ARGS`, `CARGO_TARGET_ROOT`, the dylib paths,
+# and `run_suite`).
+
+# shellcheck source=scripts/cmake-configure.sh
+source "$REPO_ROOT/scripts/cmake-configure.sh"
 
 has_cmake() {
   command -v cmake >/dev/null 2>&1
@@ -297,7 +301,7 @@ suite_rust_wasip2() {
   cargo clippy --locked -p nve-http-wasip2 -p nve-example-issues-wasip2 --target wasm32-wasip2 -- -D warnings
   cargo build --locked -p nve-example-issues-wasip2 --target wasm32-wasip2
 
-  local wasm_component="$REPO_ROOT/target/wasm32-wasip2/debug/nve_example_issues_wasip2.wasm"
+  local wasm_component="$CARGO_TARGET_ROOT/wasm32-wasip2/debug/nve_example_issues_wasip2.wasm"
   if [ ! -f "$wasm_component" ]; then
     echo "error: expected WASI P2 component at $wasm_component" >&2
     return 1
@@ -361,7 +365,7 @@ suite_native_modules() {
   [ "$OS_NAME" = "Darwin" ] && mods+=(camera/apple)
   for mod in "${mods[@]}"; do
     dir="$BUILD_ROOT/modules/$mod"
-    cmake -S "$REPO_ROOT/packages/modules/$mod" -B "$dir" ${CMAKE_GEN_ARGS[@]+"${CMAKE_GEN_ARGS[@]}"} \
+    cmake_configure "$REPO_ROOT/packages/modules/$mod" "$dir" ${CMAKE_GEN_ARGS[@]+"${CMAKE_GEN_ARGS[@]}"} \
       -DNVE_HOST_CXX_BUILD_TESTS=OFF "${san[@]}"
     cmake --build "$dir"
     ctest --test-dir "$dir" --output-on-failure
@@ -370,7 +374,7 @@ suite_native_modules() {
 
 suite_macos_appkit() {
   local build_dir="$BUILD_ROOT/macos-shell"
-  cmake -S "$REPO_ROOT/hosts/macos-shell" -B "$build_dir" \
+  cmake_configure "$REPO_ROOT/hosts/macos-shell" "$build_dir" \
     ${CMAKE_GEN_ARGS[@]+"${CMAKE_GEN_ARGS[@]}"}
   cmake --build "$build_dir"
   if otool -L "$build_dir/nve_macos_shell" | grep -E 'WebKit|AVFoundation|CoreMedia'; then
@@ -455,7 +459,7 @@ run_desktop_host_ctest() {
   local name="$1"
   shift
   local build_dir="$BUILD_ROOT/$name"
-  cmake -S "$REPO_ROOT/hosts/$name" -B "$build_dir" \
+  cmake_configure "$REPO_ROOT/hosts/$name" "$build_dir" \
     ${CMAKE_GEN_ARGS[@]+"${CMAKE_GEN_ARGS[@]}"}
   cmake --build "$build_dir"
   (cd "$REPO_ROOT" && cargo build --locked -p nve-example-kitchen-sink)
@@ -475,7 +479,7 @@ suite_windows_host() {
 # modules, tests): GCC-only diagnostics the MSVC job never reports. Compile + link only.
 suite_windows_mingw_cross() {
   local build_dir="$BUILD_ROOT/windows-shell-mingw"
-  cmake -S "$REPO_ROOT/hosts/windows-shell" -B "$build_dir" -G Ninja \
+  cmake_configure "$REPO_ROOT/hosts/windows-shell" "$build_dir" -G Ninja \
     -DCMAKE_TOOLCHAIN_FILE="$REPO_ROOT/cxx/cmake/toolchains/mingw-w64-x86_64.cmake"
   cmake --build "$build_dir"
 }
@@ -495,7 +499,7 @@ suite_gtk4_host() {
 
 suite_android_jni_host() {
   local build_dir="$BUILD_ROOT/android-shell"
-  JAVA_HOME="$DETECTED_JAVA_HOME" cmake -S "$REPO_ROOT/hosts/android-shell" -B "$build_dir" \
+  JAVA_HOME="$DETECTED_JAVA_HOME" cmake_configure "$REPO_ROOT/hosts/android-shell" "$build_dir" \
     ${CMAKE_GEN_ARGS[@]+"${CMAKE_GEN_ARGS[@]}"}
   cmake --build "$build_dir"
   JAVA_HOME="$DETECTED_JAVA_HOME" ctest --test-dir "$build_dir" --output-on-failure

@@ -57,22 +57,20 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# Where cargo writes: a per-worktree `CARGO_TARGET_DIR` (docs/iteration-speed.md) or `<repo>/target`.
+CARGO_TARGET_ROOT="${CARGO_TARGET_DIR:-$REPO_ROOT/target}"
 case "$OS_NAME" in
   Darwin)
-    KITCHEN_SINK_DYLIB="$REPO_ROOT/target/debug/libnve_example_kitchen_sink.dylib"
-    STUDIO_DYLIB="$REPO_ROOT/target/debug/libnve_studio_workspace.dylib"
-    ;;
-  Linux)
-    KITCHEN_SINK_DYLIB="$REPO_ROOT/target/debug/libnve_example_kitchen_sink.so"
-    STUDIO_DYLIB="$REPO_ROOT/target/debug/libnve_studio_workspace.so"
+    KITCHEN_SINK_DYLIB="$CARGO_TARGET_ROOT/debug/libnve_example_kitchen_sink.dylib"
+    STUDIO_DYLIB="$CARGO_TARGET_ROOT/debug/libnve_studio_workspace.dylib"
     ;;
   MINGW*|MSYS*|CYGWIN*)
-    KITCHEN_SINK_DYLIB="$REPO_ROOT/target/debug/nve_example_kitchen_sink.dll"
-    STUDIO_DYLIB="$REPO_ROOT/target/debug/nve_studio_workspace.dll"
+    KITCHEN_SINK_DYLIB="$CARGO_TARGET_ROOT/debug/nve_example_kitchen_sink.dll"
+    STUDIO_DYLIB="$CARGO_TARGET_ROOT/debug/nve_studio_workspace.dll"
     ;;
   *)
-    KITCHEN_SINK_DYLIB="$REPO_ROOT/target/debug/libnve_example_kitchen_sink.so"
-    STUDIO_DYLIB="$REPO_ROOT/target/debug/libnve_studio_workspace.so"
+    KITCHEN_SINK_DYLIB="$CARGO_TARGET_ROOT/debug/libnve_example_kitchen_sink.so"
+    STUDIO_DYLIB="$CARGO_TARGET_ROOT/debug/libnve_studio_workspace.so"
     ;;
 esac
 

@@ -9,6 +9,9 @@ HOST_RT_ROOT="${REPO_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 
 HOST_RUNTIME_SUITES="cxx swift java dart ts"
 
+# shellcheck source=scripts/cmake-configure.sh
+source "$(dirname "${BASH_SOURCE[0]}")/cmake-configure.sh"
+
 # Prints the first binary suite `$1` needs that is not on PATH (status 0), or nothing (status 1).
 host_runtime_missing_tool() {
   local tool
@@ -57,7 +60,7 @@ suite_host_cxx() {
   local dir="$BUILD_ROOT/host-cxx"
   local gen=()
   command -v ninja >/dev/null 2>&1 && gen=(-G Ninja)
-  cmake -S "$HOST_RT_ROOT/packages/core/host-cxx" -B "$dir" ${gen[@]+"${gen[@]}"} -DCMAKE_BUILD_TYPE=Debug -DNVE_HOST_CXX_WITH_RUNTIME=ON
+  cmake_configure "$HOST_RT_ROOT/packages/core/host-cxx" "$dir" ${gen[@]+"${gen[@]}"} -DCMAKE_BUILD_TYPE=Debug -DNVE_HOST_CXX_WITH_RUNTIME=ON
   cmake --build "$dir"
   ctest --test-dir "$dir" --output-on-failure
 }
