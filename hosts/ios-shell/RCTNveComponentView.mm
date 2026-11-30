@@ -6,6 +6,7 @@
 #import "NveAppleKeyboardObserver.h"
 #import "NveAppleNodePress.h"
 #import "NveAppleTextInputHints.h"
+#import "NveAppleTextLayout.h"
 
 #include <nve/generated/nve_tables.generated.h>
 
@@ -15,9 +16,10 @@
 using nve::apple::NodeKind;
 using nve::apple::NodeView;
 
-/// Non-selectable label drawing its attributed text through `nve::apple::draw_attributed_text`
-/// (the zero-inset TextKit layout `native_paragraph_measure` sized it with, CSS half-leading
-/// included) instead of `UILabel`'s own layout; also paints `NVE_TEXT_DECORATION_OVERLINE`.
+/// Non-selectable label drawing its attributed text through `NveAppleTextLayout` (the zero-inset
+/// TextKit layout `native_paragraph_measure` sized it with, CSS baselines included) at its top-left
+/// instead of `UILabel`'s own vertically centered layout; also paints `NVE_TEXT_DECORATION_OVERLINE`
+/// on its top edge.
 @interface NveIosLabelView : UILabel
 /// The node's `max_lines` (`0` = unlimited), as `native_paragraph_measure` sees it.
 @property (nonatomic, assign) uint32_t nveMaxLines;
@@ -25,16 +27,26 @@ using nve::apple::NodeView;
 @property (nonatomic, strong, nullable) UIColor *nveOverlineColor;
 @end
 
-@implementation NveIosLabelView
+@implementation NveIosLabelView {
+  NveAppleTextLayout *_layout;  // the last drawn layout, reused while text, width, and line cap hold
+}
+
 - (void)drawTextInRect:(CGRect)rect {
-  if (self.attributedText != nil) nve::apple::draw_attributed_text(self.attributedText, self.bounds, self.nveMaxLines);
-  if (self.nveOverline && self.text.length > 0 && rect.size.width > 0.0) {
+  (void)rect;
+  NSAttributedString *text = self.attributedText;
+  const CGFloat width = self.bounds.size.width;
+  if (text.length == 0u || width <= 0.0) return;
+  if (_layout == nil || ![_layout isLayoutOfText:text width:width maxLines:self.nveMaxLines]) {
+    _layout = [[NveAppleTextLayout alloc] initWithText:text width:width maxLines:self.nveMaxLines];
+  }
+  [_layout drawAtPoint:CGPointZero];
+  if (self.nveOverline) {
     CGContextRef ctx = UIGraphicsGetCurrentContext();
     if (ctx != nullptr) {
-      UIColor *col = self.nveOverlineColor ?: self.textColor ?: UIColor.labelColor;
+      UIColor *col = self.nveOverlineColor ?: UIColor.labelColor;
       CGContextSaveGState(ctx);
       CGContextSetFillColorWithColor(ctx, col.CGColor);
-      CGContextFillRect(ctx, CGRectMake(rect.origin.x, rect.origin.y + 0.5, rect.size.width, 1.0));
+      CGContextFillRect(ctx, CGRectMake(0.0, 0.0, width, 1.0));
       CGContextRestoreGState(ctx);
     }
   }
@@ -250,17 +262,11 @@ using nve::apple::NodeView;
     nve::apple::update_image_view((NveAppleImageView *)view, image, node.image_fit, node.style.border_radius);
     view.tintColor = (node.image_tint_rgba >> 24u) != 0u ? nve::apple::color_from_rgba(node.image_tint_rgba) : nil;
   } else if ([view isKindOfClass:[UILabel class]]) {
+    // The label draws its attributed string (font, color, alignment, wrap mode, line height all in
+    // its attributes) through `NveAppleTextLayout`; `UILabel`'s font / color / alignment setters
+    // would only rewrite that string on every update.
     UILabel *label = (UILabel *)view;
     const nve::apple::TextSpec spec = nve::apple::text_spec_from_style(node.style);
-    const bool singleLineNoWrap = node.style.white_space == NVE_WHITE_SPACE_NO_WRAP;
-    label.textColor = color;
-    label.font = font;
-    label.lineBreakMode = nve::apple::line_break_mode_for(spec, false);
-    label.numberOfLines = singleLineNoWrap ? 1 : static_cast<NSInteger>(node.style.max_lines);
-    label.textAlignment = node.style.text_align == NVE_TEXT_ALIGN_CENTER ? NSTextAlignmentCenter
-                          : (node.style.text_align == NVE_TEXT_ALIGN_RIGHT || node.style.text_align == NVE_TEXT_ALIGN_END)
-                              ? NSTextAlignmentRight
-                              : NSTextAlignmentNatural;
     if ([label isKindOfClass:[NveIosLabelView class]]) {
       NveIosLabelView *lbl = (NveIosLabelView *)label;
       if (lbl.nveMaxLines != node.style.max_lines) {

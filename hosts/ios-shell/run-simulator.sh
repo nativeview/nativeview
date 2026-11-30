@@ -302,6 +302,7 @@ done
   -framework QuartzCore \
   -framework CoreGraphics \
   -framework CoreText \
+  -framework ImageIO \
   -framework Security \
   -framework CoreFoundation \
   ${EXTRA_FRAMEWORKS[@]+"${EXTRA_FRAMEWORKS[@]}"} \
