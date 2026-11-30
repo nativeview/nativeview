@@ -62,6 +62,8 @@ mod pair_tests;
 #[cfg(test)]
 mod pointer_focus_tests;
 #[cfg(test)]
+mod top_layer_press_tests;
+#[cfg(test)]
 mod recovery_tests;
 #[cfg(test)]
 mod pointer_norm_tests;

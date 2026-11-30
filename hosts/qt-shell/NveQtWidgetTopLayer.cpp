@@ -104,10 +104,7 @@ void NveQtWidget::Impl::teardown_top_layer() {
 }
 
 bool NveQtWidget::Impl::press_top_layer(float x, float y, uint32_t hit) {
-  if (syncing()) return false;
-  const host::PressResult r = host::top_layer_press(session().runtime(), x, y, hit);
-  if (r.outcome == host::PressOutcome::LightDismiss) (void)dispatch_custom(r.target, "close", NVE_EVENT_FLAG_NO_BUBBLE);
-  return r.modal_barrier;
+  return press_top_layer_at(x, y, hit).modal_barrier;
 }
 
 void NveQtWidget::Impl::Adapter::set_top_layers(std::span<const host::TopLayerEntry<QtNodeView*>> entries) {

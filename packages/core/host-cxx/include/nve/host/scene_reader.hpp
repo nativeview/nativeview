@@ -227,7 +227,9 @@ class SceneReader {
 
   /// The shared top-layer policy over `overlays()` (`find`, topmost modal / close-request target,
   /// pointer-down light-dismiss).
-  [[nodiscard]] TopLayerPolicy top_layer() const noexcept { return TopLayerPolicy(overlays_); }
+  [[nodiscard]] TopLayerPolicy top_layer() const noexcept {
+    return TopLayerPolicy(overlays_, TopLayerFacts::of(facts_));
+  }
 
   /// The frame's validated scene facts (`close_target()`, `topmost_modal()`, ...).
   [[nodiscard]] const SceneFacts& facts() const noexcept { return facts_; }

@@ -105,6 +105,17 @@ void test_scene_facts(const SceneFixture& fx, const NveOverlayItem& open) {
   rejects(hidden, SceneError::InvalidTopLayerState, [](NveSceneView&) {});
 }
 
+/// The policy over `ovs` with the facts the runtime publishes for them (the runtime owns the
+/// derivation, `nve-runtime` `close_request.rs` / `overlay_publish.rs` pin it): in these
+/// fixtures the topmost `kModal` item is the modal and `close_target` is given.
+TopLayerPolicy policy(std::span<const NveOverlayItem> ovs, uint32_t close_target = 0u) {
+  uint32_t modal = 0u;
+  for (const NveOverlayItem& ov : ovs) {
+    if ((ov.flags & kModal) != 0u) modal = ov.node_id;
+  }
+  return TopLayerPolicy(ovs, TopLayerFacts{modal, close_target});
+}
+
 void test_scene_reader_overlays() {
   SceneFixture fx;
   fx.facts.top_layer_states[1] = NVE_TOP_LAYER_STATE_HIDDEN;
@@ -227,33 +238,21 @@ void test_scene_reader_overlays() {
 }
 
 void test_topmost_tables() {
-  struct Row {
-    std::vector<NveOverlayItem> overlays;
-    uint32_t modal;
-    uint32_t close_target;
-  };
-  const Row rows[] = {
-      {{}, 0u, 0u},
-      {{item(1u, kEsc)}, 0u, 1u},
-      {{item(1u, kLight)}, 0u, 0u},                         // light-dismiss alone never owns Escape
-      {{item(1u, kModal | kEsc), item(2u, kLight)}, 1u, 1u},  // non-owners above are skipped
-      {{item(1u, kEsc), item(2u, kModal)}, 2u, 0u},          // closedby="none" modal swallows it
-      {{item(1u, kModal), item(2u, kEsc)}, 1u, 2u},
-      {{item(1u, kModal | kEsc), item(2u, kModal | kScrim)}, 2u, 0u},
-  };
-  for (const Row& r : rows) {
-    const TopLayerPolicy p(r.overlays);
-    CHECK(p.topmost_modal() == r.modal);
-    CHECK(p.topmost_close_request_target() == r.close_target);
-  }
+  // The policy reads the runtime's facts, never the flags: the modal / close target are whatever
+  // the scene published (here deliberately not the flag-derived ones).
   const NveOverlayItem three[] = {item(1u, kLight), item(2u, kModal), item(3u, 0u)};
-  const TopLayerPolicy p(three);
+  const TopLayerPolicy facts_only(three, TopLayerFacts{3u, 1u});
+  CHECK(facts_only.topmost_modal() == 3u && facts_only.topmost_modal_index() == 2u && facts_only.close_target() == 1u);
+  CHECK(facts_only.is_inert(1u) && !facts_only.is_inert(2u));
+  // A fact naming no open overlay is no barrier.
+  CHECK(TopLayerPolicy(three, TopLayerFacts{9u, 0u}).topmost_modal_index() == 3u);
+  const TopLayerPolicy p = policy(three);
   CHECK(p.topmost_modal_index() == 1u && p.is_inert(0u) && !p.is_inert(1u) && !p.is_inert(2u));
   CHECK(p.find(3u) == &three[2] && p.find(9u) == nullptr);
-  CHECK(TopLayerPolicy().topmost_modal_index() == 0u && !TopLayerPolicy().is_inert(0u));
+  CHECK(policy({}).topmost_modal_index() == 0u && !policy({}).is_inert(0u));
   // Without a modal nothing is inert (the index is past the end then, never a barrier).
   const NveOverlayItem plain[] = {item(1u, kLight), item(2u, kScrim), item(3u, 0u)};
-  const TopLayerPolicy np(plain);
+  const TopLayerPolicy np = policy(plain);
   CHECK(np.topmost_modal() == 0u && !np.is_inert(0u) && !np.is_inert(1u) && !np.is_inert(2u));
   CHECK(overlay_blocks_input(item(1u, kScrim)) && overlay_blocks_input(item(1u, kModal)) &&
         !overlay_blocks_input(item(1u, kLight | kEsc)));
@@ -284,6 +283,8 @@ struct FakeTree {
   }
 };
 
+/// The rule table of the Rust reference (`nve-layout` `light_dismiss_tests.rs`): the backmost
+/// light-dismiss overlay outside the press and every light-dismiss overlay above it close.
 void test_press_outcome_table() {
   using O = PressOutcome;
   struct Row {
@@ -292,32 +293,55 @@ void test_press_outcome_table() {
     float x;
     uint32_t hit;
     PressResult expect;
+    std::vector<uint32_t> dismissed;  // front to back
   };
+  const NveOverlayItem menu = item(20u, kLight, 0.0f, 3u);
+  const NveOverlayItem submenu = item(10u, kLight, 100.0f, 21u);
   const Row rows[] = {
-      {"no overlays", {}, 50.0f, 2u, {}},
-      {"inside by tree (overflowing child)", {item(10u, kLight)}, 50.0f, 11u, {O::Inside, 0u, false}},
-      {"inside by rect (no hit node)", {item(10u, kLight)}, 5.0f, 0u, {O::Inside, 0u, false}},
-      {"modal blocks", {item(10u, kModal)}, 50.0f, 2u, {O::BlockedByModal, 0u, true}},
-      {"modal light-dismiss closes and blocks", {item(10u, kModal | kLight)}, 50.0f, 0u, {O::LightDismiss, 10u, true}},
-      {"popover light-dismiss lets the press through", {item(10u, kLight)}, 50.0f, 2u, {O::LightDismiss, 10u, false}},
-      {"press on the anchor never dismisses", {item(20u, kLight, 100.0f, 3u)}, 50.0f, 4u, {}},
+      {"no overlays", {}, 50.0f, 2u, {}, {}},
+      {"inside by tree (overflowing child)", {item(10u, kLight)}, 50.0f, 11u, {O::Inside, 0u, false}, {}},
+      {"inside by rect (no hit node)", {item(10u, kLight)}, 5.0f, 0u, {O::Inside, 0u, false}, {}},
+      {"modal blocks", {item(10u, kModal)}, 50.0f, 2u, {O::BlockedByModal, 0u, true}, {}},
+      {"modal light-dismiss closes and blocks", {item(10u, kModal | kLight)}, 50.0f, 0u, {O::LightDismiss, 10u, true},
+       {10u}},
+      {"popover light-dismiss lets the press through", {item(10u, kLight)}, 50.0f, 2u, {O::LightDismiss, 10u, false},
+       {10u}},
+      {"press on the anchor keeps its overlay", {item(20u, kLight, 100.0f, 3u)}, 50.0f, 4u, {O::Inside, 0u, false}, {}},
       {"a press beside the anchor dismisses", {item(20u, kLight, 100.0f, 3u)}, 50.0f, 2u,
-       {O::LightDismiss, 20u, false}},
-      {"anchor exclusion is per overlay", {item(10u, kLight, 100.0f)}, 50.0f, 4u, {O::LightDismiss, 10u, false}},
-      {"plain overlay is skipped", {item(10u, kLight), item(20u, 0u, 100.0f)}, 50.0f, 2u, {O::LightDismiss, 10u, false}},
-      {"only the topmost light-dismiss closes", {item(10u, kLight), item(20u, kLight, 100.0f, 3u)}, 50.0f, 2u,
-       {O::LightDismiss, 20u, false}},
+       {O::LightDismiss, 20u, false}, {20u}},
+      {"unanchored: no anchor exclusion", {item(10u, kLight, 100.0f)}, 50.0f, 4u, {O::LightDismiss, 10u, false}, {10u}},
+      {"plain overlay is skipped and stays", {item(10u, kLight), item(20u, 0u, 100.0f)}, 50.0f, 2u,
+       {O::LightDismiss, 10u, false}, {10u}},
+      {"outside menu and submenu: both, front to back", {menu, submenu}, 50.0f, 2u, {O::LightDismiss, 20u, false},
+       {10u, 20u}},
+      {"inside the menu: the submenu only", {menu, submenu}, 5.0f, 0u, {O::LightDismiss, 10u, false}, {10u}},
+      {"on the submenu's anchor item: nothing", {menu, submenu}, 50.0f, 21u, {O::Inside, 0u, false}, {}},
+      {"on the menu's anchor: the submenu only", {menu, submenu}, 50.0f, 4u, {O::LightDismiss, 10u, false}, {10u}},
+      {"manual overlay containing the press stops the walk", {menu, item(30u, 0u, 40.0f), submenu}, 45.0f, 0u,
+       {O::LightDismiss, 10u, false}, {10u}},
       {"modal barrier shields lower overlays", {item(10u, kLight), item(20u, kModal, 100.0f)}, 50.0f, 2u,
-       {O::BlockedByModal, 0u, true}},
+       {O::BlockedByModal, 0u, true}, {}},
+      {"popover above a modal closes, the press stays blocked", {item(30u, kModal, 200.0f), submenu}, 50.0f, 2u,
+       {O::LightDismiss, 10u, true}, {10u}},
+      {"backdrop closes a light-dismiss modal and its nested popover", {item(30u, kModal | kLight, 200.0f), submenu},
+       50.0f, 0u, {O::LightDismiss, 30u, true}, {10u, 30u}},
+      {"inert anchor under the modal is no anchor", {item(30u, kModal, 200.0f), item(20u, kLight, 100.0f, 3u)}, 50.0f,
+       4u, {O::LightDismiss, 20u, true}, {20u}},
+      {"active anchor inside the modal keeps its popover", {item(20u, kModal, 200.0f), submenu}, 50.0f, 21u,
+       {O::Inside, 0u, false}, {}},
       {"inside an upper overlay stops", {item(10u, kModal), item(20u, kLight, 100.0f)}, 105.0f, 0u,
-       {O::Inside, 0u, false}},
+       {O::Inside, 0u, false}, {}},
       {"empty overlay box never contains", {NveOverlayItem{10u, 0, 0, 0, 0, kLight, 0u, 0u, 0u, 0u}}, 0.0f, 0u,
-       {O::LightDismiss, 10u, false}},
+       {O::LightDismiss, 10u, false}, {10u}},
   };
   for (const Row& r : rows) {
-    const PressResult got = TopLayerPolicy(r.overlays).press_outcome(r.x, 5.0f, r.hit, FakeTree{});
-    if (!(got == r.expect)) fprintf(stderr, "press_outcome row failed: %s\n", r.name);
-    CHECK(got == r.expect);
+    std::vector<uint32_t> dismissed;
+    const PressResult got = policy(r.overlays).press_outcome(r.x, 5.0f, r.hit, FakeTree{},
+                                                                     [&](uint32_t id) { dismissed.push_back(id); });
+    const bool ok = got == r.expect && dismissed == r.dismissed &&
+                    policy(r.overlays).press_outcome(r.x, 5.0f, r.hit, FakeTree{}) == r.expect;
+    if (!ok) fprintf(stderr, "press_outcome row failed: %s\n", r.name);
+    CHECK(ok);
   }
 }
 
@@ -348,8 +372,8 @@ struct FocusTree {
 /// One sync: `update` with the focus before it, then `settle` with the focus after it.
 OverlayFocusStep sync(OverlayFocusRestore& m, std::span<const NveOverlayItem> ovs, uint32_t before, uint32_t after,
                     const FocusTree& tree = {}) {
-  m.update(TopLayerPolicy(ovs), before);
-  return m.settle(TopLayerPolicy(ovs), after, tree);
+  m.update(policy(ovs), before);
+  return m.settle(policy(ovs), after, tree);
 }
 
 void test_modal_focus_restore() {
@@ -358,15 +382,15 @@ void test_modal_focus_restore() {
   constexpr OverlayFocusStep keep{}, trap{A::Trap, 0u}, blur{A::Blur, 0u};
   const NveOverlayItem open_a[] = {a}, nested[] = {a, b}, a_pop[] = {a, pop}, open_c[] = {c}, only_pop[] = {pop};
   // Active layer: everything without a modal; the topmost modal and overlays above it with one.
-  CHECK(TopLayerPolicy(only_pop).in_active_layer(5u, FocusTree{}));
-  CHECK(TopLayerPolicy(a_pop).in_active_layer(31u, FocusTree{}) && TopLayerPolicy(a_pop).in_active_layer(11u, FocusTree{}));
-  CHECK(!TopLayerPolicy(a_pop).in_active_layer(5u, FocusTree{}) && !TopLayerPolicy(a_pop).in_active_layer(0u, FocusTree{}));
-  CHECK(!TopLayerPolicy(nested).in_active_layer(11u, FocusTree{}) && TopLayerPolicy(nested).in_active_layer(21u, FocusTree{}));
+  CHECK(policy(only_pop).in_active_layer(5u, FocusTree{}));
+  CHECK(policy(a_pop).in_active_layer(31u, FocusTree{}) && policy(a_pop).in_active_layer(11u, FocusTree{}));
+  CHECK(!policy(a_pop).in_active_layer(5u, FocusTree{}) && !policy(a_pop).in_active_layer(0u, FocusTree{}));
+  CHECK(!policy(nested).in_active_layer(11u, FocusTree{}) && policy(nested).in_active_layer(21u, FocusTree{}));
   // The close request is owned (consumed) only with an owner and only for close-request keys.
   const NveOverlayItem esc[] = {item(10u, kModal | kEsc)};
-  CHECK(TopLayerPolicy(esc).owns_close_request("Escape") && TopLayerPolicy(esc).owns_close_request("GoBack"));
-  CHECK(!TopLayerPolicy(esc).owns_close_request("Enter") && !TopLayerPolicy(open_a).owns_close_request("Escape"));
-  CHECK(!TopLayerPolicy().owns_close_request("Escape"));
+  CHECK(policy(esc, 10u).owns_close_request("Escape") && policy(esc, 10u).owns_close_request("GoBack"));
+  CHECK(!policy(esc, 10u).owns_close_request("Enter") && !policy(open_a).owns_close_request("Escape"));
+  CHECK(!policy({}).owns_close_request("Escape"));
   static_assert(is_close_request_key(CLOSE_KEY_ESCAPE) && is_close_request_key("GoBack"));
   static_assert(!is_close_request_key("Esc") && !is_close_request_key("escape") && !is_close_request_key(""));
   OverlayFocusRestore m;
@@ -406,9 +430,9 @@ void test_modal_focus_restore() {
   CHECK(sync(m, open_a, 5u, 11u) == keep && sync(m, nested, 11u, 21u) == keep);
   CHECK(sync(m, {}, 21u, 21u) == (OverlayFocusStep{A::Restore, 5u}));
   // Re-entrant syncs before one settle: the focus before the first one counts.
-  m.update(TopLayerPolicy(open_a), 5u);
-  m.update(TopLayerPolicy(open_a), 11u);
-  CHECK(m.opener() == 5u && m.settle(TopLayerPolicy(open_a), 11u, FocusTree{}) == keep);
+  m.update(policy(open_a), 5u);
+  m.update(policy(open_a), 11u);
+  CHECK(m.opener() == 5u && m.settle(policy(open_a), 11u, FocusTree{}) == keep);
   // A removed focused node with no modal is blurred.
   m.clear();
   CHECK(sync(m, {}, 5u, 5u, FocusTree{5u}) == blur);

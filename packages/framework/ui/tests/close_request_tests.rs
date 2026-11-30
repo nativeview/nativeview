@@ -265,3 +265,30 @@ fn consumed_escape_is_never_a_close_request() {
     let _ = key(&mut h, "plain", "Escape", EventFlags::EMPTY);
     assert_eq!(h.text_of("state"), "false|1");
 }
+
+/// Close-request granularity is the host batch (one native key event per batch on every host):
+/// a batch whose keys include an unconsumed close key routes ONE request, wherever the consumed
+/// ones sit in it. One request per unconsumed key would route every request against the same
+/// pre-dispatch scene, so the second would target the overlay the first already closes.
+#[test]
+fn a_batch_with_an_unconsumed_close_key_routes_one_request_in_any_order() {
+    for order in [["plain", "prevents"], ["prevents", "plain"]] {
+        let mut h = UiHarness::new(ConsumedEscapeApp);
+        let _ = key(&mut h, "plain", "Escape", EventFlags::EMPTY); // spend the app shortcut
+        assert_eq!(h.text_of("state"), "true|1");
+        let mut batch = EventBatchBuf::new();
+        for tid in order {
+            h.push_keydown(&mut batch, tid, "Escape", false);
+        }
+        h.dispatch(&batch);
+        assert_eq!(h.text_of("state"), "false|1", "{order:?}");
+    }
+    // Only consumed keys in the batch: no request.
+    let mut h = UiHarness::new(ConsumedEscapeApp);
+    let _ = key(&mut h, "plain", "Escape", EventFlags::EMPTY);
+    let mut batch = EventBatchBuf::new();
+    h.push_keydown(&mut batch, "prevents", "Escape", false);
+    h.push_keydown(&mut batch, "stops", "Escape", false);
+    h.dispatch(&batch);
+    assert_eq!(h.text_of("state"), "true|1");
+}

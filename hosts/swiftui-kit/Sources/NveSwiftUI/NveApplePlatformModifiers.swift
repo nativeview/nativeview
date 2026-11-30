@@ -75,9 +75,10 @@ public struct NveAppleDeviceProfile: Equatable, Sendable {
 
 // MARK: - tvOS Siri Remote Direct KeyDown Mapping
 
-/// Siri Remote / Apple TV command mapped directly to typed `NveEventKind.keyDown` events.
+/// Siri Remote / Apple TV command mapped directly to typed `NveEventKind.keyDown` events. The Menu
+/// (exit) button is no command: it is the `GoBack` close request (`nveTvRemoteControls`).
 public enum NveTvRemoteCommand: Equatable, Hashable, Sendable {
-    case up, down, left, right, select, playPause, exit
+    case up, down, left, right, select, playPause
 
     public var keyName: String {
         switch self {
@@ -87,7 +88,6 @@ public enum NveTvRemoteCommand: Equatable, Hashable, Sendable {
         case .right: return "ArrowRight"
         case .select: return "Select"
         case .playPause: return "MediaPlayPause"
-        case .exit: return "Back"
         }
     }
 
@@ -200,13 +200,16 @@ private struct NveWatchCrownScrollModifier: ViewModifier {
 #endif
 
 public extension View {
-    /// Attaches tvOS Siri Remote directional, play/pause, exit commands, and optional 5% overscan.
+    /// Attaches tvOS Siri Remote directional and play/pause commands, the Menu button, and optional
+    /// 5% overscan. Menu is the close request: `onCloseRequest` (forward `GoBack`) is non-nil only
+    /// while an open overlay owns it; otherwise Menu stays unhandled and tvOS leaves the app.
     @ViewBuilder
     func nveTvRemoteControls(
         surfaceId: UInt32,
         nodeId: UInt32 = 1,
         applyTitleSafeOverscan: Bool = false,
         overscanRatio: CGFloat = NveTvOverscanInsets.defaultRatio,
+        onCloseRequest: (() -> Void)?,
         onEvent: @escaping (NveEvent) -> Void
     ) -> some View {
         #if os(tvOS)
@@ -226,9 +229,7 @@ public extension View {
             .onPlayPauseCommand {
                 onEvent(NveTvRemoteCommand.playPause.makeKeyDownEvent(surfaceId: surfaceId, nodeId: nodeId))
             }
-            .onExitCommand {
-                onEvent(NveTvRemoteCommand.exit.makeKeyDownEvent(surfaceId: surfaceId, nodeId: nodeId))
-            }
+            .onExitCommand(perform: onCloseRequest)
         if applyTitleSafeOverscan {
             GeometryReader { proxy in
                 wired.padding(NveTvOverscanInsets.forViewport(size: proxy.size, ratio: overscanRatio).edgeInsets)

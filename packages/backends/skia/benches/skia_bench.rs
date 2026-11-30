@@ -306,6 +306,58 @@ mod native {
         });
     }
 
+    /// A `:hover` pseudo-state flip on one of 500 cards: a paint-only patch repaints the card,
+    /// a `position` box patch re-runs layout and (today) resyncs the whole retained scene
+    /// (`InteractionChange::relayout` -> `sync_full_scene`). The gap is the cost a subtree-scoped
+    /// resync would remove (docs/BACKLOG.md).
+    fn bench_hover_state_patch_500_nodes(c: &mut Criterion) {
+        use nve_backend_skia::{InteractionState, StateStyleRule};
+        use nve_store::RowPatch;
+        use nve_tables::tables::{Interaction, Position, StateRules};
+
+        let mut paint = RowPatch::new();
+        paint.set(Visual::BACKGROUND, Rgba::rgb(220, 38, 38));
+        let mut layout = RowPatch::new();
+        layout.set(Layout::POSITION, Position::Absolute);
+        for (name, patch) in [
+            ("skia_hover_paint_patch_500_nodes", paint),
+            ("skia_hover_layout_patch_full_resync_500_nodes", layout),
+        ] {
+            let mut store = NodeStore::new();
+            let mut changes = ChangeSet::default();
+            {
+                let mut tx = store.tx();
+                let rules = StateRules::new(vec![StateStyleRule::new(InteractionState::HOVER, patch)]);
+                let nodes: Vec<NodeId> = (0..500)
+                    .map(|i| {
+                        let mut nm = tx.spawn();
+                        nm.edit::<Layout>().width(Length::points(120.0)).height(Length::points(24.0));
+                        nm.edit::<Visual>().background(Rgba::rgb(30, 41, 59));
+                        if i == 0 {
+                            nm.edit::<Interaction>().state_rules(Some(rules.clone()));
+                        }
+                        nm.id()
+                    })
+                    .collect();
+                tx.set_children(NodeId::ROOT, &nodes);
+                tx.commit_into(&mut changes);
+            }
+            let mut backend = SkiaBackend::new();
+            backend.set_viewport(
+                SurfaceId::ROOT,
+                Viewport { width: 400.0, height: 12_000.0, scale_factor: 1.0 },
+            );
+            backend.commit(&store, &changes).expect("commit 500 nodes");
+            c.bench_function(name, |b| {
+                b.iter(|| {
+                    let enter = backend.pointer_move(&store, black_box(10.0), black_box(10.0));
+                    let leave = backend.pointer_move(&store, black_box(390.0), black_box(11_990.0));
+                    black_box((enter, leave))
+                });
+            });
+        }
+    }
+
     fn bench_golden_diff_720p(c: &mut Criterion) {
         use nve_backend_skia::golden::{diff_pixel_buffers, GoldenDiffConfig, MaskRegion};
 
@@ -357,6 +409,7 @@ mod native {
         benches,
         bench_skia_backend,
         bench_hit_test_drop_zone_1000_nodes,
+        bench_hover_state_patch_500_nodes,
         bench_golden_diff_720p
     );
 }

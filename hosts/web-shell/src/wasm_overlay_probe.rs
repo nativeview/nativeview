@@ -1,9 +1,9 @@
 //! E2E-only (`issues-probes`) live probe of a real `nve-ui` [`Dialog`] mounted through Dioxus:
 //! a TRUSTED backdrop click (CDP `Input.dispatchMouseEvent`, driven by `run_e2e.mjs`) closes the
 //! native modal `<dialog>`, the bridged `close` event drives `on_open_change(false)` into app
-//! state, and reopening re-enters `:modal`. The `closedby="any"` fallback is proven with
-//! SYNTHETIC clicks (never a native light dismiss) after `run_e2e.mjs` deletes
-//! `HTMLDialogElement.prototype.closedBy`, observed through the fallback's close counter.
+//! state, and reopening re-enters `:modal`. The emulated `closedby="any"` light dismiss is proven
+//! with SYNTHETIC primary `pointerdown`s (never a native light dismiss) after `run_e2e.mjs` deletes
+//! `HTMLDialogElement.prototype.closedBy`, observed through the emulation's close counter.
 
 use std::cell::RefCell;
 
@@ -22,12 +22,19 @@ use crate::wasm_dom_probe::{check, query, report};
 export function nve_probe_overlay_click(el, x, y) {
   el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: x, clientY: y }));
 }
+export function nve_probe_overlay_press(el, x, y) {
+  el.dispatchEvent(new PointerEvent('pointerdown', {
+    bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y,
+    button: 0, buttons: 1, isPrimary: true, pointerType: 'mouse',
+  }));
+}
 export function nve_probe_supports_closedby() {
   return 'closedBy' in HTMLDialogElement.prototype;
 }
 ")]
 extern "C" {
     fn nve_probe_overlay_click(el: &web_sys::Element, x: f64, y: f64);
+    fn nve_probe_overlay_press(el: &web_sys::Element, x: f64, y: f64);
     fn nve_probe_supports_closedby() -> bool;
 }
 
@@ -164,9 +171,9 @@ pub fn nve_probe_dialog_after_backdrop_click() -> String {
     }))
 }
 
-/// Synthetic (untrusted) clicks on the open `<dialog>`: an in-box click never closes it; a
-/// backdrop-corner click closes it through the `closedby="any"` fallback exactly when native
-/// `closedBy` is unsupported (fallback counter +1), else the fallback stays passive.
+/// Synthetic (untrusted) primary `pointerdown`s on the open `<dialog>`: an in-box press never
+/// closes it; a backdrop-corner press closes it through the emulated light dismiss exactly when
+/// native `closedBy` is unsupported (counter +1), else the emulation stays passive.
 #[wasm_bindgen]
 pub fn nve_probe_dialog_synthetic_backdrop() -> String {
     report(with_probe(|probe| {
@@ -180,30 +187,34 @@ pub fn nve_probe_dialog_synthetic_backdrop() -> String {
             "Dialog renders closedby=\"any\"",
         )?;
         let native = nve_probe_supports_closedby();
-        let before = nve_web_html_web::backdrop_fallback_close_count();
+        let before = nve_web_html_web::emulated_light_dismiss_count();
         let r = dialog.get_bounding_client_rect();
         let (cx, cy) = (r.left() + r.width() / 2.0, r.top() + r.height() / 2.0);
-        nve_probe_overlay_click(&dialog, cx, cy);
+        nve_probe_overlay_press(&dialog, cx, cy);
         check(
             dialog.has_attribute("open")
-                && nve_web_html_web::backdrop_fallback_close_count() == before,
-            "an in-box click must keep the dialog open",
+                && nve_web_html_web::emulated_light_dismiss_count() == before,
+            "an in-box press must keep the dialog open",
         )?;
-        nve_probe_overlay_click(&dialog, 4.0, 4.0);
-        let closes = nve_web_html_web::backdrop_fallback_close_count() - before;
+        check(
+            dialog.has_attribute("data-nve-light-dismiss") != native,
+            "the dialog is marked for emulation exactly when native closedBy is missing",
+        )?;
+        nve_probe_overlay_press(&dialog, 4.0, 4.0);
+        let closes = nve_web_html_web::emulated_light_dismiss_count() - before;
         if native {
             check(
                 dialog.has_attribute("open") && closes == 0,
-                "native closedBy: the fallback must stay passive",
+                "native closedBy: the emulation must stay passive",
             )?;
         } else {
             check(
                 !dialog.has_attribute("open") && closes == 1,
-                &format!("no native closedBy: the fallback must close once (closes={closes})"),
+                &format!("no native closedBy: the emulation must close once (closes={closes})"),
             )?;
         }
         Ok(format!(
-            "synthetic backdrop: native={native}, fallback closes={closes}"
+            "synthetic backdrop: native={native}, emulated closes={closes}"
         ))
     }))
 }

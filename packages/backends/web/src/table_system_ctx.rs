@@ -7,53 +7,6 @@ use nve_store::{EventBatchBuf, NodeId, TableSlot};
 use crate::table_system::WebStoreRenderer;
 use crate::table_system::WebTableRegistry;
 
-/// Click hook returned by [`super::WebTableSystem::click_interceptor`]; `true` consumes the click.
-#[cfg(target_arch = "wasm32")]
-pub type ClickInterceptor = fn(&web_sys::MouseEvent) -> bool;
-
-/// Registry click hooks mirrored into the root event delegator, refreshed per registry revision.
-#[cfg(target_arch = "wasm32")]
-#[derive(Default)]
-pub(crate) struct ClickInterceptors {
-    revision: u32,
-    hooks: Vec<ClickInterceptor>,
-}
-
-#[cfg(target_arch = "wasm32")]
-impl ClickInterceptors {
-    pub(crate) fn refresh(&mut self, registry: &WebTableRegistry) {
-        if self.revision != registry.revision() {
-            self.revision = registry.revision();
-            self.hooks.clear();
-            self.hooks
-                .extend(registry.iter().iter().filter_map(|sys| sys.click_interceptor()));
-        }
-    }
-
-    /// Whether no plugin click hooks are registered.
-    pub(crate) fn is_empty(&self) -> bool {
-        self.hooks.is_empty()
-    }
-
-    /// Runs every hook in priority order without holding a `RefCell` borrow across user code, so
-    /// a synchronously re-entrant hook cannot trigger `BorrowMutError` in `refresh()`.
-    pub(crate) fn try_consume(
-        cell: &std::cell::RefCell<Self>,
-        ev: &web_sys::MouseEvent,
-    ) -> bool {
-        let len = cell.borrow().hooks.len();
-        for i in 0..len {
-            let Some(&hook) = cell.borrow().hooks.get(i) else {
-                break;
-            };
-            if hook(ev) {
-                return true;
-            }
-        }
-        false
-    }
-}
-
 /// Whether placing `cid` via a non-state-preserving insert into a connected parent needs a
 /// connected-sync subtree walk. Childless newly created leaves already committed in Step 4 (where
 /// plugins call `request_connected_sync` when needed) and have no pre-existing descendants.

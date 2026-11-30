@@ -154,12 +154,6 @@ const WinNodeVisual* NveWinVisualTree::find(uint32_t id) const noexcept {
   return const_cast<NveWinVisualTree*>(this)->find_mut(id);
 }
 
-host::PressResult NveWinVisualTree::press_top_layer(const host::RuntimeSession& runtime, float x, float y) {
-  if (top_layer().empty()) return {};
-  const WinNodeVisual* hit = hit_test(x, y);
-  return host::top_layer_press(runtime, x, y, hit != nullptr ? hit->id : 0u);
-}
-
 WinNodeVisual* NveWinVisualTree::find_mut(uint32_t id) noexcept {
   Adapter::Handle* h = tree_.find(id);
   return h != nullptr ? h->get() : nullptr;

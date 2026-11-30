@@ -42,6 +42,7 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
     let mut sheet_detent_label = use_signal(|| "Half (50%)".to_owned());
     let mut clipped_popover_open = use_signal(|| false);
     let mut sticky_popover_open = use_signal(|| false);
+    let mut sticky_dialog_open = use_signal(|| false);
     let mut clipped_dialog_open = use_signal(|| false);
 
     let text_primary = theme.text.primary;
@@ -472,6 +473,32 @@ pub fn OverlaysSection(handle: AppHandle) -> Element {
                             text {
                                 nve_style: TypedStyle::new().font_size(ui_sz).line_height_ratio(ui_lh).color(text_muted),
                                 "close_on_escape: false. Escape passes to the overlay beneath; an outside press still dismisses it."
+                            }
+                        }
+                    }
+                    Button {
+                        test_id: Some("ks-sticky-dialog-trigger".to_owned()),
+                        variant: ButtonVariant::Outline,
+                        size: ButtonSize::Sm,
+                        on_press: move |_| sticky_dialog_open.set(true),
+                        text { "Sticky Dialog" }
+                    }
+                    Dialog {
+                        test_id: Some("ks-sticky-dialog".to_owned()),
+                        open: sticky_dialog_open(),
+                        close_on_escape: false,
+                        close_on_backdrop: true,
+                        title: Some("Ignores Escape".to_owned()),
+                        description: Some("close_on_escape: false, close_on_backdrop: true. Escape keeps it open; a backdrop press closes it on every host.".to_owned()),
+                        on_open_change: move |next: bool| sticky_dialog_open.set(next),
+                        view {
+                            nve_style: TypedStyle::new().flex_row().padding_top(8.0),
+                            Button {
+                                test_id: Some("ks-sticky-dialog-close".to_owned()),
+                                variant: ButtonVariant::Secondary,
+                                size: ButtonSize::Sm,
+                                on_press: move |_| sticky_dialog_open.set(false),
+                                text { "Close" }
                             }
                         }
                     }

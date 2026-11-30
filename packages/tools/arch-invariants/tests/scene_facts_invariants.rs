@@ -6,8 +6,11 @@ use nve_abi::SceneFact;
 use nve_arch_invariants::repo_index;
 use nve_codegen::generate_abi_files;
 
+/// How one host language spells the accessor id of fact `name`.
+type Spelling = fn(&str) -> String;
+
 /// The generated fact file of each host language and how it spells fact `name`.
-const READERS: [(&str, fn(&str) -> String); 5] = [
+const READERS: [(&str, Spelling); 5] = [
     ("packages/core/host-cxx/include/nve/generated/nve_scene_facts.generated.hpp", |n| {
         format!("SCENE_FACT_{}_ID", n.to_ascii_uppercase())
     }),

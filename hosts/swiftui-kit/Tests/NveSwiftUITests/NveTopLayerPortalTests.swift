@@ -130,6 +130,12 @@ final class NveTopLayerPortalTests: XCTestCase {
         XCTAssertEqual(sent?.kind, .keyDown)
         XCTAssertEqual(keyOf(sent), "GoBack")
         XCTAssertFalse(MockRuntime.shared.dispatched.joined().contains { $0.name == "close" })
+
+        // Only close-request keys are consumed, even while an overlay owns the request (tvOS
+        // Menu forwards `GoBack`; a legacy `Back` is no close request).
+        XCTAssertFalse(escEnv.controller.forwardCloseRequestKey("Back"))
+        XCTAssertFalse(escEnv.controller.forwardCloseRequestKey("Enter"))
+        XCTAssertEqual(keyOf(MockRuntime.shared.dispatched.last?.first), "Enter", "still forwarded as a KeyDown")
     }
 
     @MainActor

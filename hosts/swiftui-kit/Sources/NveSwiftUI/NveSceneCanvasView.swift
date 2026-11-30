@@ -387,7 +387,10 @@ public struct NveSceneCanvasView: View {
                 .onChange(of: geo.size) { controller.resize($0, scale: displayScale) }
                 .onChange(of: displayScale) { controller.resize(geo.size, scale: $0) }
         })
-        .nveTvRemoteControls(surfaceId: controller.surfaceId) { controller.dispatchEvent($0) }
+        .nveTvRemoteControls(
+            surfaceId: controller.surfaceId,
+            onCloseRequest: store.closeRequestTarget != nil ? { controller.forwardCloseRequestKey("GoBack") } : nil
+        ) { controller.dispatchEvent($0) }
         .nveWatchCrownScroll { dy in
             if let target = store.scrollTarget(at: CGPoint(x: 1, y: 1)) { scroll(target, by: CGVector(dx: 0, dy: dy)) }
         }
@@ -501,13 +504,15 @@ public struct NveSceneCanvasView: View {
             }
     }
 
-    /// Pointer DOWN against the top layer (`TopLayerPolicy.pressOutcome`): light-dismiss closes the
-    /// overlay; a modal barrier swallows the whole press, a non-modal dismiss lets it through.
+    /// Pointer DOWN against the top layer (`TopLayerPolicy.pressOutcome`): every light-dismissed
+    /// overlay closes in one batch; a modal barrier swallows the whole press, a non-modal dismiss
+    /// lets it through.
     private func beginPress(at point: CGPoint) {
         pressBegan = true
-        let outcome = store.topLayerPress(at: point)
+        var dismissed: [NodeId] = []
+        let outcome = store.topLayerPress(at: point) { dismissed.append($0) }
         pressSwallowed = outcome.modalBarrier
-        if outcome.outcome == .lightDismiss, let target = outcome.target { controller.dispatchClose(nodeId: target) }
+        if outcome.outcome == .lightDismiss { controller.dispatchClose(nodeIds: dismissed) }
     }
     #endif
 

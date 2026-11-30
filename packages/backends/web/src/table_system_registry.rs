@@ -8,8 +8,6 @@ use nve_store::{NodeId, NodeStore, TableSlot};
 
 use super::WebSystemCommitCtx;
 use crate::stylesheet::ResolvedNodeStyle;
-#[cfg(target_arch = "wasm32")]
-use super::ctx::ClickInterceptor;
 
 /// Uniform capability plugin trait for Web DOM + SSR (implemented by `nve-*-web` and 3P modules).
 pub trait WebTableSystem: Send + Sync + 'static {
@@ -98,19 +96,13 @@ pub trait WebTableSystem: Send + Sync + 'static {
     fn native_event_bridges(&self) -> &'static [crate::native_events::NativeEventBridge] {
         &[]
     }
-
-    /// Root-delegator click hook consulted before `Press` dispatch; `true` consumes the click.
-    #[cfg(target_arch = "wasm32")]
-    fn click_interceptor(&self) -> Option<ClickInterceptor> {
-        None
-    }
 }
 
 /// Ordered registry of [`WebTableSystem`] plugins installed on a web renderer.
 #[derive(Default)]
 pub struct WebTableRegistry {
     pub(super) systems: Vec<Arc<dyn WebTableSystem>>,
-    /// Bumped on every [`Self::register`] so live mirrors (click hooks) refresh lazily.
+    /// Bumped on every [`Self::register`] so live mirrors (native event bridges) refresh lazily.
     revision: u32,
 }
 

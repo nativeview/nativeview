@@ -161,7 +161,13 @@ pub const HOST_SOURCE_EXTS: [&str; 11] = [".rs", ".mm", ".m", ".cpp", ".hpp", ".
 
 /// Host-side close-target derivations the runtime's `close_target` / `topmost_modal` scene facts
 /// replaced; reintroducing one re-derives policy from overlay flags.
-pub const REMOVED_HOST_DERIVATIONS: [&str; 3] = ["topmostDismissible", "handleBackOrEscape", "handleEscapeKey"];
+pub const REMOVED_HOST_DERIVATIONS: [&str; 5] = [
+    "topmostDismissible",
+    "handleBackOrEscape",
+    "handleEscapeKey",
+    "topmostCloseRequestTarget",
+    "topmost_close_request_target",
+];
 
 /// Lines (the send's own included) within which a `close` send must show its light-dismiss gate.
 const GATE_WINDOW: usize = 12;
@@ -181,6 +187,7 @@ fn is_comment(line: &str) -> bool {
 }
 
 /// `LightDismiss` / `LIGHT_DISMISS` / `lightDismiss` / `light_dismiss`.
+#[expect(clippy::disallowed_methods, reason = "cold source-scan lint, not a runtime path")]
 fn names_light_dismiss(line: &str) -> bool {
     line.to_ascii_lowercase().replace('_', "").contains("lightdismiss")
 }

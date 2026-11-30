@@ -347,6 +347,14 @@ bool QtHost::dispatch_custom(uint32_t node_id, std::string_view name, uint32_t f
   return changed;
 }
 
+host::PressResult QtHost::press_top_layer_at(float x, float y, uint32_t hit) {
+  if (syncing_) return {};
+  const auto alive = alive_;
+  const host::PressResult r = session_->press_top_layer(x, y, hit);
+  if (r.outcome == host::PressOutcome::LightDismiss && alive->load(std::memory_order_acquire)) (void)sync();
+  return r;
+}
+
 bool QtHost::dispatch_text_change(uint32_t node_id, std::string_view text) {
   if (syncing_) return false;
   const auto alive = alive_;

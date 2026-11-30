@@ -187,52 +187,22 @@ impl<A: DesktopApp> DesktopSession<A> {
             .hit_test_interaction(self.replica.store(), x, y)
             .or_else(|| self.replica.backend().hit_test(self.replica.store(), x, y));
 
-        // Top-layer overlay dismissal on primary pointer down outside the topmost open overlay:
-        // - Geometric (transform-aware) containment prevents false dismissal on non-interactive
-        //   padding/gaps inside a `Modal`, `Popover`, `Menu`, or `Combobox` listbox.
-        // - Light-dismissing a `Popover`/`Menu` breaks immediately so an enclosing `Modal` is not
-        //   also dismissed on the same pointerdown.
+        // Top-layer light dismiss on primary pointer DOWN (`nve_layout::top_layer_press`, the rule
+        // every host shares): the backmost light-dismiss overlay outside the press and every one
+        // above it close in this batch, front to back. Containment is transform-aware, so
+        // non-interactive padding inside an overlay never dismisses it.
         {
             let store = self.replica.store();
             let backend = self.replica.backend();
-            let scene = backend.layout_tree().scene();
-            for &ro in scene.open_overlays().iter().rev() {
-                let inside_overlay = hit.is_some_and(|h| is_node_within(store, h, ro.node))
-                    || backend.overlay_contains_point(store, ro, x, y);
-                if inside_overlay {
-                    break;
-                }
-                if ro.is_modal {
-                    if ro.light_dismiss {
-                        events.push_custom_with_flags(
-                            self.surface_id,
-                            ro.node,
-                            ts,
-                            "close",
-                            &[],
-                            EventFlags::NO_BUBBLE,
-                        );
-                    }
-                    break;
-                }
-                if ro.light_dismiss {
-                    // The runtime-resolved anchor (`ResolvedOverlay::anchor`, ABI v11
-                    // `anchor_node_id`): a press on it never light-dismisses its own overlay.
-                    let on_anchor = ro.anchor != NodeId::NULL
-                        && (hit.is_some_and(|h| is_node_within(store, h, ro.anchor))
-                            || backend.anchor_contains_point(store, ro.anchor, x, y));
-                    if !on_anchor {
-                        events.push_custom_with_flags(
-                            self.surface_id,
-                            ro.node,
-                            ts,
-                            "close",
-                            &[],
-                            EventFlags::NO_BUBBLE,
-                        );
-                    }
-                    break;
-                }
+            let overlays = backend.layout_tree().scene().open_overlays();
+            let press = nve_layout::top_layer_press(
+                overlays,
+                hit,
+                |node, ancestor| is_node_within(store, node, ancestor),
+                |&ro| backend.overlay_contains_point(store, ro, x, y),
+            );
+            for node in press.light_dismissed(overlays) {
+                events.push_custom_with_flags(self.surface_id, node, ts, "close", &[], EventFlags::NO_BUBBLE);
             }
         }
 

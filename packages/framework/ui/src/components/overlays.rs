@@ -179,12 +179,6 @@ pub fn Dialog(
     let close_btn_id = format!("{base_id}-close");
     let title_id = title.as_ref().map(|_| format!("{base_id}-title"));
     let desc_id = description.as_ref().map(|_| format!("{base_id}-description"));
-    let closedby = match (close_on_backdrop, close_on_escape) {
-        (true, true) => "any",
-        (false, true) => "closerequest",
-        _ => "none",
-    };
-
     let trigger_style = with_pressable_states(
         TypedStyle::new()
             .flex_shrink(0.0)
@@ -290,7 +284,6 @@ pub fn Dialog(
     }
     let dialog_table = super::html_tables::html_dialog_table(
         open,
-        closedby.to_owned(),
         OverlaySpec::modal(open, close_on_backdrop, close_on_escape, theme.scrim),
         dialog_data,
     );

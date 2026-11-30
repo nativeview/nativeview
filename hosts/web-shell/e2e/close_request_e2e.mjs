@@ -9,6 +9,10 @@
  *    `popover="manual"`: a real `Escape` keeps it open.
  * 3. Its outside press still light-dismisses it (Web overlay runtime, `data-nve-light-dismiss`),
  *    and a press on its own trigger closes it exactly once (no dismiss-then-reopen).
+ * 4. A backdrop-but-not-Escape `Dialog` (`ks-sticky-dialog`) renders `closedby="none"` derived from
+ *    its flags (`OverlaySpec::html_closed_by`): a real `Escape` keeps it open, a real backdrop
+ *    press closes it through the emulated light dismiss (as on every native host), and the app
+ *    state followed (its trigger reopens it).
  */
 
 const ESCAPE = { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 };
@@ -99,4 +103,30 @@ export async function runCloseRequestSuite({ cdp, evalJs, waitForCondition, clic
   await clickElement(cdp, q("ks-sticky-popover-trigger"), "close sticky popover");
   await waitForCondition(cdp, "sticky popover closed", `() => !${isOpen("ks-sticky-popover-content")}`);
   console.log("    PASS non-escapable Popover light-dismisses on an outside press, toggles once on its trigger");
+
+  // 4. Backdrop-but-not-Escape Dialog.
+  const dlg = q("ks-sticky-dialog");
+  const dlgOpen = `Boolean(${dlg}?.open)`;
+  const openDialog = async () => {
+    await clickElement(cdp, q("ks-sticky-dialog-trigger"), "open sticky dialog");
+    await waitForCondition(cdp, "sticky dialog open", `() => ${dlgOpen} && ${dlg}.matches(':modal')`);
+  };
+  await openDialog();
+  const attrs = await evalJs(cdp, `[${dlg}.getAttribute('closedby'), ${dlg}.hasAttribute('data-nve-light-dismiss')]`);
+  if (attrs[0] !== "none" || attrs[1] !== true) {
+    throw new Error(`sticky dialog closedby="${attrs[0]}", data-nve-light-dismiss=${attrs[1]}`);
+  }
+  await escape();
+  await settle();
+  if (!(await evalJs(cdp, dlgOpen))) throw new Error("Escape closed the non-escapable dialog");
+  const corner = await evalJs(cdp, `(() => { const r = ${dlg}.getBoundingClientRect(); return { x: Math.max(2, r.left / 2), y: Math.max(2, r.top / 2) }; })()`);
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await cdp.send("Input.dispatchMouseEvent", { type, x: corner.x, y: corner.y, button: "left", clickCount: 1 });
+  }
+  await waitForCondition(cdp, "backdrop press closes sticky dialog", `() => !${dlgOpen}`);
+  await settle();
+  await openDialog();  // the app saw the close: its trigger opens it again
+  await clickElement(cdp, q("ks-sticky-dialog-close"), "close sticky dialog");
+  await waitForCondition(cdp, "sticky dialog closed", `() => !${dlgOpen}`);
+  console.log("    PASS backdrop-only Dialog (closedby=none + emulated light dismiss) ignores Escape, closes on the backdrop");
 }

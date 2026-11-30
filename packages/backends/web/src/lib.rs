@@ -174,8 +174,6 @@ pub use table_system::{
     is_safe_custom_tag, is_safe_web_attr, is_safe_web_url, RealizedWebNode, WebStoreRenderer,
     WebSystemCommitCtx, WebTableRegistry, WebTableSystem,
 };
-#[cfg(target_arch = "wasm32")]
-pub use table_system::ClickInterceptor;
 pub use visual_viewport::{
     effective_bottom_inset, keyboard_insets_from_visual_viewport, KEYBOARD_INSETS_EVENT_NAME,
     VISUAL_VIEWPORT_KEYBOARD_THRESHOLD_PX,
@@ -213,8 +211,6 @@ pub struct WebBackend {
     pub(crate) delegated_events: Option<events::RootEventDelegator>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) dropped_files: Rc<RefCell<drag_state::DroppedFileLru<web_sys::File>>>,
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) click_interceptors: Rc<RefCell<table_system::ClickInterceptors>>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) native_event_bridges: native_events::NativeEventBridges,
     #[cfg(target_arch = "wasm32")]
@@ -287,8 +283,6 @@ impl WebBackend {
             delegated_events: None,
             #[cfg(target_arch = "wasm32")]
             dropped_files: Rc::new(RefCell::new(drag_state::DroppedFileLru::new())),
-            #[cfg(target_arch = "wasm32")]
-            click_interceptors: Rc::default(),
             #[cfg(target_arch = "wasm32")]
             native_event_bridges: native_events::NativeEventBridges::default(),
             #[cfg(target_arch = "wasm32")]
@@ -514,13 +508,10 @@ impl WebBackend {
     }
 
     /// Re-attaches / detaches lazily delegated DOM listeners against the current subscriptions
-    /// and registered click / key interceptors (no-op off `wasm32` or before mount).
+    /// and registered key interceptors (no-op off `wasm32` or before mount).
     fn sync_dom_listeners(&mut self) {
         #[cfg(target_arch = "wasm32")]
         if let Some(ref mut delegator) = self.delegated_events {
-            if let Ok(mut hooks) = self.click_interceptors.try_borrow_mut() {
-                hooks.refresh(self.renderer.registry());
-            }
             delegator.sync_listeners(&self.event_state.borrow(), &self.live_elements);
         }
     }

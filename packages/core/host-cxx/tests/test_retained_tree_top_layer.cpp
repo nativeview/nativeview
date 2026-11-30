@@ -80,7 +80,7 @@ void test_keep_alive_close_and_reopen() {
     CHECK(it.width == 200.0f && it.x == 100.0f && it.y == 100.0f);
     CHECK(h.rec.views[4u].local.x == 100.0f && h.rec.views[4u].local.width == 200.0f);
   }
-  CHECK(h.tree.top_layer().topmost_modal() == 4u && h.tree.top_layer().topmost_close_request_target() == 0u);
+  CHECK(h.tree.top_layer().topmost_modal() == 4u && h.tree.top_layer().close_target() == 0u);
 
   // Escape policy and the scene's scrim color flow from the overlay table into the item.
   set_options(h.w, 4u, NVE_OVERLAY_FLAGS_OPEN | NVE_OVERLAY_FLAGS_BACKDROP_SCRIM | NVE_OVERLAY_FLAGS_CLOSE_ON_ESCAPE);
@@ -93,7 +93,7 @@ void test_keep_alive_close_and_reopen() {
     CHECK(overlay_close_on_escape(h.rec.layers[0].item) && !overlay_light_dismiss(h.rec.layers[0].item));
     CHECK(h.rec.layers[0].item.backdrop_color == 0x80FF0000u);
   }
-  CHECK(h.tree.top_layer().topmost_close_request_target() == 4u);
+  CHECK(h.tree.top_layer().close_target() == 4u);  // the published fact, mirrored by the sync
 
   // An unrelated change leaves the top layer alone.
   h.w.set(3u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, length_points(31.0f));
@@ -156,7 +156,7 @@ void test_scene_tree_anchor_and_press() {
   const NveOverlayItem& ov = policy.overlays()[0];
   CHECK(ov.anchor_node_id == 3u);  // the runtime resolved `anchor_id = "trigger"`
   const float out_x = ov.x + ov.width + 20.0f;
-  CHECK(policy.press_outcome(out_x, ov.y, 3u, tree) == PressResult{});  // on the anchor
+  CHECK(policy.press_outcome(out_x, ov.y, 3u, tree) == (PressResult{PressOutcome::Inside, 0u, false}));  // anchor
   CHECK(policy.press_outcome(out_x, ov.y, 2u, tree) == (PressResult{PressOutcome::LightDismiss, 4u, false}));
   CHECK(policy.press_outcome(out_x, ov.y, 5u, tree).outcome == PressOutcome::Inside);
   CHECK(policy.press_outcome(ov.x + 1.0f, ov.y + 1.0f, 0u, tree).outcome == PressOutcome::Inside);

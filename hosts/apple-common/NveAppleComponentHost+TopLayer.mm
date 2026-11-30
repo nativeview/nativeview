@@ -69,7 +69,7 @@ NvePlatformView *first_key_view(NvePlatformView *view) {
 @implementation NveAppleComponentHost (TopLayer)
 
 - (BOOL)hasOpenModalOverlay { return [_reconciler topLayer].topmost_modal() != 0u ? YES : NO; }
-- (uint32_t)closeRequestTargetNodeId { return [_reconciler topLayer].topmost_close_request_target(); }
+- (uint32_t)closeRequestTargetNodeId { return [_reconciler topLayer].close_target(); }
 - (nullable NvePlatformView *)contentContainerView { return _reconciler.contentContainerView; }
 - (nullable NvePlatformView *)overlayContainerView { return _reconciler.overlayContainerView; }
 
@@ -165,9 +165,11 @@ NvePlatformView *first_key_view(NvePlatformView *view) {
 
 - (BOOL)pressTopLayerAtPoint:(CGPoint)point hitView:(nullable NvePlatformView *)hitView {
   if (_reconciling || [_reconciler topLayer].empty()) return NO;
-  const nve::host::PressResult r = nve::host::top_layer_press(
-      _session, static_cast<float>(point.x), static_cast<float>(point.y), [self _nodeIdAtOrAbove:hitView]);
-  if (r.outcome == nve::host::PressOutcome::LightDismiss) [self dispatchCustomEvent:@"close" onNodeId:r.target];
+  nve::host::OwnedEvents closes;
+  const nve::host::PressResult r =
+      nve::host::top_layer_press(_session, static_cast<float>(point.x), static_cast<float>(point.y),
+                                 [self _nodeIdAtOrAbove:hitView], closes, _surfaceId, nve::apple::current_timestamp_us());
+  if (!closes.empty()) [self _dispatchBatch:closes.batch()];  // every light-dismissed overlay, one batch
   return r.modal_barrier ? YES : NO;
 }
 

@@ -48,6 +48,16 @@ struct SceneBuilder {
         return states
     }
 
+    /// The `topmost_modal` / `close_target` facts like the runtime publishes them
+    /// (`LaidOutScene::close_request_target`): front to back, the first modal or `CLOSE_ON_ESCAPE`
+    /// overlay owns the close request and closes only with `CLOSE_ON_ESCAPE`.
+    func topLayerFacts() -> (topmostModal: UInt32, closeTarget: UInt32) {
+        let isModal = { (ov: NveOverlayItem) in UInt32(ov.flags) & UInt32(NVE_OVERLAY_FLAG_MODAL) != 0 }
+        let escapes = { (ov: NveOverlayItem) in UInt32(ov.flags) & UInt32(NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE) != 0 }
+        let owner = overlays.last { isModal($0) || escapes($0) }
+        return (overlays.last(where: isModal)?.node_id ?? 0, owner.flatMap { escapes($0) ? $0.node_id : nil } ?? 0)
+    }
+
     /// Adds a live node at the next slot and returns its id.
     @discardableResult
     mutating func node(parent: NodeId = .null, rect: CGRect = .zero, generation: UInt8 = 0) -> NodeId {
@@ -309,6 +319,7 @@ final class MockRuntime: @unchecked Sendable {
         let scrollOffsets = scroll.keys.sorted().map { NveScrollOffset(node_id: $0, x: scroll[$0]!.0, y: scroll[$0]!.1) }
         facts = SceneFactsTable(nodeCapacity: scene.rows.count) { NveSceneFact(fact_id: $0, stride: $1, count: $2, data: $3) }
         for (slot, state) in scene.topLayerStates().enumerated() { facts.topLayerStates[slot] = state }
+        (facts.topmostModal, facts.closeTarget) = scene.topLayerFacts()
         view = NveSceneView(
             schema_hash: schema, frame_id: frameId, node_capacity: UInt32(scene.rows.count),
             dirty_count: UInt32(dirty.count), removed_count: UInt32(removed.count),

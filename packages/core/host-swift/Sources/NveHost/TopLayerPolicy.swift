@@ -3,20 +3,25 @@
 // re-deriving it per host. Same semantics as the C++ header, query for query.
 //
 // Input: the open top-layer overlays in back-to-front paint order (`SceneReader.overlays`,
-// validated at ingress, duplicate node ids rejected). Every query is allocation-free and
-// O(open overlays) (`pressOutcome`: plus O(depth) `TopLayerTree` walks).
+// validated at ingress, duplicate node ids rejected) and the runtime's published top-layer facts
+// (ABI v12 `closeTarget` / `topmostModal`: the runtime decides them, hosts never re-derive them
+// from flags). Every query is allocation-free and O(open overlays) (`pressOutcome`: plus O(depth)
+// `TopLayerTree` walks). The policy keeps only what needs the press position or the hit node.
 //
 // - `topmostModal`: the modal barrier. Content outside it (and outside overlays painted above it)
 //   is inert: non-targetable, non-focusable, hidden from accessibility, never disabled.
-// - `topmostCloseRequestTarget`: the overlay the runtime closes for an unconsumed `Escape` /
-//   `GoBack` ([INV:close-request-single-path]). Hosts never send `close` for those keys; a host
-//   that must answer synchronously whether it consumed the key consumes it iff this is non-nil and
-//   forwards the `KeyDown` like any other key.
-// - `pressOutcome(at:hit:tree:)`: primary pointer DOWN light-dismiss, exactly the skia-shell
-//   reference: front to back, a press inside an overlay (hit node within it, or inside its rect)
-//   stops; a modal stops (closing itself when `LIGHT_DISMISS`, blocking the press either way); a
-//   non-modal `LIGHT_DISMISS` overlay closes unless the press is on its anchor and lets the press
-//   through; any other overlay is skipped.
+// - `closeTarget`: the overlay the runtime closes for an unconsumed `Escape` / `GoBack`
+//   ([INV:close-request-single-path]). Hosts never send `close` for those keys; a host that must
+//   answer synchronously whether it consumed the key consumes it iff this is non-nil and forwards
+//   the `KeyDown` like any other key.
+// - `pressOutcome(x:y:hit:tree:dismiss:)`: primary pointer DOWN light dismiss, the HTML "hide
+//   popovers until" rule of the Rust reference (`nve_layout::top_layer_press`, skia-shell): front
+//   to back the walk stops at the first overlay containing the press (hit node within it, or inside
+//   its rect), at the first `LIGHT_DISMISS` overlay whose active anchor holds the hit node (an
+//   anchor made inert by a modal is no anchor), and at the first modal (the barrier). The backmost
+//   `LIGHT_DISMISS` overlay it passed and every `LIGHT_DISMISS` overlay above it close in one batch
+//   (`dismiss`, front to back): outside a menu and its submenu closes both, inside the menu only
+//   the submenu. Any other overlay is skipped and stays.
 
 public extension OverlayItemABI {
     /// The overlay blocks input to everything painted below it (modal barrier or backdrop scrim).
@@ -48,16 +53,16 @@ public struct TopLayerPress: Equatable, Sendable {
     public enum Outcome: Equatable, Sendable {
         /// No overlay claims the press: normal hit-testing.
         case none
-        /// Inside an open overlay: normal hit-testing.
+        /// Inside an open overlay (or on an active anchor): normal hit-testing.
         case inside
-        /// Dispatch a non-bubbling `close` to `target`.
+        /// Dispatch a non-bubbling `close` to every dismissed overlay, one batch.
         case lightDismiss
         /// Outside a modal without `LIGHT_DISMISS`: the press is swallowed.
         case blockedByModal
     }
 
     public let outcome: Outcome
-    /// `.lightDismiss`: the overlay to close.
+    /// `.lightDismiss`: the backmost overlay to close.
     public let target: NodeId?
     /// The press must not reach anything below (a modal stopped it).
     public let modalBarrier: Bool
@@ -81,8 +86,16 @@ public protocol TopLayerTree {
 /// Read-only policy view over open overlays in back-to-front order (see the file docs).
 public struct TopLayerPolicy<Item: OverlayItemABI> {
     public let overlays: UnsafeBufferPointer<Item>
+    /// The `topmost_modal` fact (`nil`: none).
+    public let topmostModal: NodeId?
+    /// The `close_target` fact: the overlay an unconsumed close request closes (`nil`: none).
+    public let closeTarget: NodeId?
 
-    public init(_ overlays: UnsafeBufferPointer<Item>) { self.overlays = overlays }
+    public init(_ overlays: UnsafeBufferPointer<Item>, topmostModal: NodeId?, closeTarget: NodeId?) {
+        self.overlays = overlays
+        self.topmostModal = topmostModal
+        self.closeTarget = closeTarget
+    }
 
     public var isEmpty: Bool { overlays.isEmpty }
 
@@ -91,13 +104,11 @@ public struct TopLayerPolicy<Item: OverlayItemABI> {
         return nil
     }
 
-    /// Paint index of the topmost modal overlay; `overlays.count` when none. Overlays below it
-    /// (and all non-overlay content) are inert.
-    public var topmostModalIndex: Int { overlays.lastIndex { $0.isModal } ?? overlays.count }
-
-    public var topmostModal: NodeId? {
-        let i = topmostModalIndex
-        return i < overlays.count ? overlays[i].nodeId : nil
+    /// Paint index of the topmost modal overlay (the `topmostModal` fact); `overlays.count` when
+    /// none. Overlays below it (and all non-overlay content) are inert.
+    public var topmostModalIndex: Int {
+        guard let modal = topmostModal else { return overlays.count }
+        return overlays.lastIndex { $0.node_id == modal.raw } ?? overlays.count
     }
 
     /// Overlay `i` sits below the topmost modal (inert like the content); nothing is inert without one.
@@ -106,32 +117,49 @@ public struct TopLayerPolicy<Item: OverlayItemABI> {
         return modal < overlays.count && i < modal
     }
 
-    /// The overlay an unconsumed close request closes (front to back, the first modal or
-    /// `CLOSE_ON_ESCAPE` overlay owns it; it closes only with `CLOSE_ON_ESCAPE`), `nil` when none.
-    public var topmostCloseRequestTarget: NodeId? {
-        for ov in overlays.reversed() where ov.isModal || ov.closeOnEscape {
-            return ov.closeOnEscape ? ov.nodeId : nil
-        }
-        return nil
+    /// Node `node` takes focus and input: everything without a modal, else only the topmost modal
+    /// and the overlays above it (a popover opened inside the modal included).
+    public func inActiveLayer<Tree: TopLayerTree>(_ node: NodeId, tree: Tree) -> Bool {
+        let modal = topmostModalIndex
+        guard modal < overlays.count else { return true }
+        return overlays[modal...].contains { tree.isWithin(node, $0.nodeId) }
     }
 
-    /// Primary pointer-down outcome at viewport `(x, y)` over native hit node `hit` (`nil`: none).
-    public func pressOutcome<Tree: TopLayerTree>(x: Float, y: Float, hit: NodeId?, tree: Tree) -> TopLayerPress {
-        for ov in overlays.reversed() {
-            let id = ov.nodeId
-            if let hit, tree.isWithin(hit, id) { return .inside }
-            if ov.contains(x: x, y: y) { return .inside }
-            if ov.isModal {
-                return ov.lightDismiss
-                    ? TopLayerPress(outcome: .lightDismiss, target: id, modalBarrier: true)
-                    : TopLayerPress(outcome: .blockedByModal, target: nil, modalBarrier: true)
+    /// Primary pointer-down outcome at viewport `(x, y)` over native hit node `hit` (`nil`: none);
+    /// `dismiss` receives every overlay to close, front to back (see the file docs).
+    public func pressOutcome<Tree: TopLayerTree>(
+        x: Float, y: Float, hit: NodeId?, tree: Tree, dismiss: (NodeId) -> Void = { _ in }
+    ) -> TopLayerPress {
+        func within(_ raw: UInt32) -> Bool { raw != 0 && hit.map { tree.isWithin($0, NodeId(raw: raw)) } ?? false }
+        let modal = topmostModalIndex
+        var from = overlays.count
+        var barrier = false
+        var inside = false
+        for i in overlays.indices.reversed() {
+            let ov = overlays[i]
+            if within(ov.node_id) || ov.contains(x: x, y: y) {
+                inside = true
+                break
+            }
+            if i == modal {
+                barrier = true
+                if ov.lightDismiss { from = i }
+                break
             }
             if ov.lightDismiss {
-                if let hit, ov.anchor_node_id != 0, tree.isWithin(hit, NodeId(raw: ov.anchor_node_id)) { return .none }
-                return TopLayerPress(outcome: .lightDismiss, target: id, modalBarrier: false)
+                if within(ov.anchor_node_id), let hit, inActiveLayer(hit, tree: tree) {
+                    inside = true
+                    break
+                }
+                from = i
             }
         }
-        return .none
+        guard from < overlays.count else {
+            return TopLayerPress(outcome: barrier ? .blockedByModal : inside ? .inside : .none, target: nil,
+                                 modalBarrier: barrier)
+        }
+        for i in (from..<overlays.count).reversed() where overlays[i].lightDismiss { dismiss(overlays[i].nodeId) }
+        return TopLayerPress(outcome: .lightDismiss, target: overlays[from].nodeId, modalBarrier: barrier)
     }
 
     /// `true` when no two overlays share a node id (O(n^2) over the few open overlays).
@@ -143,9 +171,20 @@ public struct TopLayerPolicy<Item: OverlayItemABI> {
     }
 }
 
+fileprivate extension NodeId {
+    /// A published node-id fact (`0`: none).
+    init?(nonZero raw: UInt32) {
+        guard raw != 0 else { return nil }
+        self.init(raw: raw)
+    }
+}
+
 public extension SceneReader {
     /// The top-layer policy over this scene's open overlays.
-    var topLayer: TopLayerPolicy<View.OverlayItem> { TopLayerPolicy(overlays) }
+    var topLayer: TopLayerPolicy<View.OverlayItem> {
+        TopLayerPolicy(overlays, topmostModal: NodeId(nonZero: facts.topmostModal),
+                       closeTarget: NodeId(nonZero: facts.closeTarget))
+    }
 }
 
 /// Scene-tree containment over a validated scene (generation-checked, bounded parent walks).
