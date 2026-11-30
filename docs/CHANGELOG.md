@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## `box_kinds` Review Follow-ups: Targeted Re-resolution, Hoisted-Only Skips
+
+- **Perf**: `SceneDelta::record` re-resolves a kind only for created / touched nodes and the `Responsive` / `Interaction` row owners when `responsive_epoch` / `interaction_epoch` moved (full pass only after a reset), instead of every slot per relayout. `box_kinds_bench` (10k nodes, runtime `publish_us`, median, before → after, back-to-back at load ≈ 26–38): plain relayout 219–284 µs → 84 µs, responsive-stable 382–586 µs → 84 µs, responsive-flip (1,000 kinds change) 291–477 µs → 269 µs. `record` makes zero allocations on every path (`delta_tests.rs`, `CountingAlloc`) and takes `&LaidOutScene` (no `too_many_arguments`).
+- **Hoisting**: only a `HOISTED` root leaves its DOM parent's native children (host-cxx, Java, Android, Compose); closed and ancestor-hidden open overlays stay nested and hidden. The runtime lists a node whose hoisting flips plus its parent in `dirty`, so hosts relink through the ordinary dirty path. Qt Widgets no longer orphans a re-adopted overlay.
+- **Guard**: `[INV:host-effective-display]` also catches Rust `row::<Layout>(..).display()` and `Layout::DISPLAY`.
+- **Placement**: `PackedSceneBuilder` / `PackedTable` moved to host-java `src/testFixtures`; `HOST_PROD_LOC` host-java 5,503 → 4,804.
+- **Evidence**: runtime kind-flip (responsive epoch, `StateRules`), hoist-transition and Yoga parity tests (real Yoga via `NVE_REQUIRE_YOGA=1`); `suite_host_cxx` 57/57, GTK 1/1, Qt 3/3, host-java 4,978 checks, compose-kit green.
+
 ## `nve.svg`: CSS `currentColor` Tint and Compile-Time Icon Baking
 
 - **Tint is CSS `color`**: `VectorShape.fill/stroke` are `Option<Paint>` (`Paint::Color(ColorRgba)` | `Paint::CurrentColor { alpha }`); a node `tint` reaches only `currentColor` paints and keeps their `fill-opacity` / `stroke-opacity` (`Paint::resolve`: `rgb = tint.rgb`, `a = (tint.a * alpha + 127) / 255`), fixed colors never change, and a tint still never adds a paint. Untinted `currentColor` is opaque black (CSS's initial `color`). The markup parser keeps a `currentColor` paint tintable only while no element of the document sets `color` (the nearer `color` wins, root `<svg color>` included); `from_paths` / `from_stroked_paths` icon helpers paint `currentColor`.
