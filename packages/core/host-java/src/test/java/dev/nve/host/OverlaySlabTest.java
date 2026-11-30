@@ -81,7 +81,11 @@ final class OverlaySlabTest {
 
     static SceneReader open(Ov... ovs) {
         final PackedSceneBuilder b = scene();
-        for (Ov o : ovs) b.overlay(o.slot, o.x, o.y, o.w, o.h, o.flags, 0, 0x8C2A170F, o.anchor);
+        for (Ov o : ovs) {
+            b.overlay(o.slot, o.x, o.y, o.w, o.h, o.flags, 0, 0x8C2A170F, o.anchor);
+            // The runtime publishes the topmost MODAL-flagged overlay as the topmost_modal fact.
+            if ((o.flags & MODAL) != 0) b.topmostModal(o.slot);
+        }
         return b.attach(new SceneReader());
     }
 
@@ -127,7 +131,7 @@ final class OverlaySlabTest {
             };
             final int[] dismissed = new int[v.overlays.length];
             final int[] n = {0};
-            final long press = OverlaySlab.press(items, v.overlays.length, v.x, v.y, v.hit, tree, id -> dismissed[n[0]++] = id);
+            final long press = OverlaySlab.press(items, v.overlays.length, v.topmostModal, v.x, v.y, v.hit, tree, id -> dismissed[n[0]++] = id);
             c.eq(OverlaySlab.pressKind(press), v.outcome, v.name);
             c.eq(OverlaySlab.pressTarget(press), v.until, v.name + " until");
             c.that(OverlaySlab.pressBarrier(press) == v.modalBarrier, v.name + " barrier");

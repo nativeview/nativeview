@@ -203,7 +203,7 @@ export class SceneReader {
     ascending(this.scroll, this.scrollCount, SCROLL.size, 'scroll offset node ids');
     ascending(this.resources, this.dirtyResourceCount, 4, 'dirty resource ids');
     this.commands = new CommandSlab(s.commands ?? EMPTY, s.commandBytes ?? EMPTY_BYTES);
-    this.overlays = new OverlaySlab(this, s.overlays ?? EMPTY, this.facts.topLayerStates);
+    this.overlays = new OverlaySlab(this, s.overlays ?? EMPTY, this.facts.topLayerStates, this.facts.topmostModal);
     // The close target and the topmost modal are open overlays (liveness checked by resolve).
     this.requireHoisted(this.facts.closeTarget, 'close target');
     this.requireHoisted(this.facts.topmostModal, 'topmost modal');

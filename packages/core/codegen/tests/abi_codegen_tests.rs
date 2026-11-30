@@ -217,7 +217,6 @@ fn top_layer_vectors_spell_every_float_and_reject_unescapable_text() {
         y: 0.0,
         hit: nve_abi::NodeId::NULL,
         topmost_modal: nve_abi::NodeId::NULL,
-        close_target: nve_abi::NodeId::NULL,
         outcome: "LightDismiss".into(),
         modal_barrier: false,
         until: nve_abi::NodeId::new(3, 0),

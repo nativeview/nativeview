@@ -90,7 +90,12 @@ function open(ovs: readonly Ov[], states?: Uint8Array): SceneReader {
     removedIds: new DataView(new ArrayBuffer(0)),
     scrollOffsets: scroll,
     overlays: items,
-    facts: sceneFactEntries({ topLayerStates: tl, boxKinds: new Uint8Array(tl.length) }),
+    // The runtime publishes the topmost MODAL-flagged overlay as the `topmost_modal` fact.
+    facts: sceneFactEntries({
+      topLayerStates: tl,
+      boxKinds: new Uint8Array(tl.length),
+      topmostModal: ovs.findLast((o) => (o[1] & MODAL) !== 0)?.[0] ?? 0,
+    }),
   });
 }
 
@@ -120,7 +125,7 @@ test('every generated conformance vector matches the Rust reference', () => {
       },
     };
     const dismissed: number[] = [];
-    const got = topLayerPress(items, v.x, v.y, v.hit, tree, (id) => dismissed.push(id));
+    const got = topLayerPress(items, v.topmostModal, v.x, v.y, v.hit, tree, (id) => dismissed.push(id));
     assert.deepEqual(got, { outcome: v.outcome, target: v.until, modalBarrier: v.modalBarrier }, v.name);
     assert.deepEqual(dismissed, v.dismissed, v.name);
   }

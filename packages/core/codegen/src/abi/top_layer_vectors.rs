@@ -33,9 +33,8 @@ pub struct PressVector {
     pub y: f32,
     /// Hit node (`NULL`: none).
     pub hit: NodeId,
-    /// `topmost_modal` / `close_target` scene facts (`NULL`: none).
+    /// The `topmost_modal` scene fact input (`NULL`: none), authoritative over the MODAL flags.
     pub topmost_modal: NodeId,
-    pub close_target: NodeId,
     /// `PressOutcome` variant name (`LightDismiss`).
     pub outcome: String,
     pub modal_barrier: bool,

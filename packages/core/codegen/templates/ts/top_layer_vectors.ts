@@ -25,8 +25,8 @@ export interface TopLayerPressVector {
   readonly x: number;
   readonly y: number;
   readonly hit: number;
+  /** The `topmost_modal` fact input, authoritative over the MODAL flags. */
   readonly topmostModal: number;
-  readonly closeTarget: number;
   readonly outcome: OverlayPress;
   readonly modalBarrier: boolean;
   readonly until: number;
@@ -44,7 +44,7 @@ const item = (node: number, x: number, y: number, width: number, height: number,
 
 export const TOP_LAYER_PRESS_VECTORS: readonly TopLayerPressVector[] = [
 {%- for c in cases %}
-  { name: '{{ c.v.name }}', tree: {{ c.v.tree }}, overlays: [{% for o in c.items %}item({{ o.node.raw() }}, {{ o.x.ts() }}, {{ o.y.ts() }}, {{ o.width.ts() }}, {{ o.height.ts() }}, {{ o.flags }}, {{ o.layer }}, {{ o.color_hex() }}, {{ o.anchor.raw() }}), {% endfor %}], x: {{ c.x.ts() }}, y: {{ c.y.ts() }}, hit: {{ c.v.hit.raw() }}, topmostModal: {{ c.v.topmost_modal.raw() }}, closeTarget: {{ c.v.close_target.raw() }}, outcome: OverlayPress.{{ c.camel }}, modalBarrier: {{ c.v.modal_barrier }}, until: {{ c.v.until.raw() }}, dismissed: [{% for d in c.v.dismissed %}{{ d.raw() }}, {% endfor %}] },
+  { name: '{{ c.v.name }}', tree: {{ c.v.tree }}, overlays: [{% for o in c.items %}item({{ o.node.raw() }}, {{ o.x.ts() }}, {{ o.y.ts() }}, {{ o.width.ts() }}, {{ o.height.ts() }}, {{ o.flags }}, {{ o.layer }}, {{ o.color_hex() }}, {{ o.anchor.raw() }}), {% endfor %}], x: {{ c.x.ts() }}, y: {{ c.y.ts() }}, hit: {{ c.v.hit.raw() }}, topmostModal: {{ c.v.topmost_modal.raw() }}, outcome: OverlayPress.{{ c.camel }}, modalBarrier: {{ c.v.modal_barrier }}, until: {{ c.v.until.raw() }}, dismissed: [{% for d in c.v.dismissed %}{{ d.raw() }}, {% endfor %}] },
 {%- endfor %}
 ];
 

@@ -21,10 +21,22 @@
 //!
 //! Anchors are matched by node containment of the hit node (as the DOM's `anchor.contains(target)`),
 //! never by the anchor's box: a box test claims presses on content painted over the anchor.
+//!
+//! The host contract around the walk (every host follows it):
+//! - **Modal**: only the `topmost_modal` scene fact is the modal of the walk. The overlay MODAL
+//!   flags are never scanned for it; the fact is authoritative.
+//! - **Hit node**: the *deepest painted* node at the press point (the node whose box is topmost
+//!   in paint order), never the topmost *interactive* node: an interactive ancestor can lie
+//!   outside the overlay that paints the pressed content (a popover hangs under its anchor). One
+//!   hit test per press feeds this walk, press focus and the pointer-down dispatch.
+//! - **After the walk**: the host sends the [`TopLayerPress::light_dismissed`] closes first, then
+//!   continues the press normally (hit test, press focus, `PointerDown`) unless
+//!   [`TopLayerPress::modal_barrier`]: a light-dismissing press is not swallowed (HTML: the click
+//!   that closes a popover still reaches what it lands on).
 
 use nve_store::NodeId;
 
-use super::{ResolvedOverlay, topmost_modal_index};
+use super::ResolvedOverlay;
 
 /// What a primary pointer DOWN does to the open top layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,27 +138,28 @@ pub fn hide_popovers_until(
 }
 
 /// Decides a primary pointer DOWN against the open `overlays` (back-to-front paint order; see the
-/// module docs). `hit` is the host's hit node, `is_within(node, ancestor)` inclusive tree
-/// containment, and `contains(overlay)` the (transform-aware) point-in-overlay-box test.
-/// Allocation-free; O(open overlays) plus O(depth) containment walks.
+/// module docs). `topmost_modal` is the `topmost_modal` scene fact (`None`, or a node that is not
+/// open: no modal), `hit` the deepest painted node at the press, `is_within(node, ancestor)`
+/// inclusive tree containment, and `contains(overlay)` the (transform-aware) point-in-overlay-box
+/// test. Allocation-free; O(open overlays) plus O(depth) containment walks.
 pub fn top_layer_press(
     overlays: &[ResolvedOverlay],
+    topmost_modal: Option<NodeId>,
     hit: Option<NodeId>,
     is_within: impl Fn(NodeId, NodeId) -> bool,
     contains: impl Fn(&ResolvedOverlay) -> bool,
 ) -> TopLayerPress {
+    let modal = topmost_modal.and_then(|m| overlays.iter().rposition(|ro| ro.node == m));
     let within = |node: NodeId| !node.is_null() && hit.is_some_and(|h| is_within(h, node));
     // The hit takes input: no modal, or it lies within the topmost modal or an overlay above it.
-    let hit_active = || match topmost_modal_index(overlays) {
-        None => true,
-        Some(modal) => overlays[modal..].iter().any(|ro| within(ro.node)),
-    };
-    hide_popovers_until(overlays.iter().map(|ro| {
+    let hit_active = || modal.is_none_or(|m| overlays[m..].iter().any(|ro| within(ro.node)));
+    hide_popovers_until(overlays.iter().enumerate().map(|(i, ro)| {
+        let is_modal = modal == Some(i);
         PressedOverlay {
             inside: within(ro.node) || contains(ro),
-            on_anchor: ro.light_dismiss && !ro.is_modal && within(ro.anchor) && hit_active(),
+            on_anchor: ro.light_dismiss && !is_modal && within(ro.anchor) && hit_active(),
             light_dismiss: ro.light_dismiss,
-            modal: ro.is_modal,
+            modal: is_modal,
         }
     }))
 }

@@ -24,6 +24,8 @@ fn conformance_cases_cover_the_drift_prone_scenarios() {
         "scrim without modal",
         "non-finite press",
         "far edge",
+        "fact names no modal",
+        "fact names an unflagged overlay",
     ] {
         assert!(
             cases.iter().any(|c| c.name.contains(topic)),

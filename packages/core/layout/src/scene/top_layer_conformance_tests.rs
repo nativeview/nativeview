@@ -37,6 +37,23 @@ fn cases_are_well_formed_and_cover_every_outcome() {
     assert!(barrier_dismiss && multi, "a dismiss behind a modal barrier and a three-level batch");
 }
 
+/// The vectors catch a port that derives the topmost modal from the MODAL flags instead of
+/// reading the `topmost_modal` fact: several cases decide differently under the derived modal.
+#[test]
+fn fact_cases_tell_the_fact_from_the_flags() {
+    let cases = press_cases();
+    let diverging: Vec<_> = cases
+        .iter()
+        .filter(|c| {
+            let derived = super::PressCase { topmost_modal: c.published_topmost_modal(), ..(*c).clone() };
+            derived.evaluate() != c.evaluate()
+        })
+        .map(|c| c.name)
+        .collect();
+    assert!(diverging.len() >= 4, "fact-vs-flags cases: {diverging:?}");
+    assert!(diverging.iter().all(|n| n.starts_with("fact ")), "only the `fact …` cases set the fact apart: {diverging:?}");
+}
+
 #[test]
 fn close_key_probes_include_both_keys_and_near_misses() {
     let hits: Vec<_> = CLOSE_KEY_PROBES.iter().filter(|k| nve_abi::is_close_request_key(k)).collect();

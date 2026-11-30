@@ -12,11 +12,12 @@ import java.util.function.IntConsumer;
  * their {@code top_layer_states} scene fact, validated once on attach, plus the one overlay check
  * that needs the host's hit node: the pointer-press outcome ({@link #press}), the HTML "hide
  * popovers until" rule of the Rust reference {@code nve_layout::hide_popovers_until}, pinned by
- * the generated conformance vectors ([INV:top-layer-policy-conformance]). The close-request
- * target is the runtime's {@code close_target} scene fact ({@link SceneReader#facts()}), never
- * derived here.
+ * the generated conformance vectors ([INV:top-layer-policy-conformance]). The topmost modal and
+ * the close-request target are the runtime's {@code topmost_modal} / {@code close_target} scene
+ * facts ({@link SceneReader#facts()}), never derived from the overlay flags here.
  *
- * <p>Items are copied into reused owned memory together with the scene tree's parent links (only
+ * <p>Items are copied into reused owned memory together with the {@code topmost_modal} fact and the
+ * scene tree's parent links (only
  * while an overlay is open), so the items and {@link #pressOutcome} stay valid after the reader
  * detaches, until it attaches the next frame: hosts answer input that arrives between frames. Only
  * {@link #topLayerState} reads the live frame. Every read is allocation-free.
@@ -37,6 +38,8 @@ public final class OverlaySlab implements TopLayerTree {
     private final SceneReader scene;
     private ByteBuffer items = ByteBuffer.allocate(0).order(ByteOrder.LITTLE_ENDIAN);
     private int count;
+    /** The captured {@code topmost_modal} fact ({@code 0}: none). */
+    private int topmostModal;
     /** Captured live node id per slot ({@code 0}: dead) and its parent id, while overlays are open. */
     private int[] treeIds = new int[0];
     private int[] treeParents = new int[0];
@@ -111,6 +114,7 @@ public final class OverlaySlab implements TopLayerTree {
         }
         for (int b = 0; b < n * ITEM; b += 4) items.putInt(b, pending.getInt(pendingBase + b));
         count = n;
+        topmostModal = states.topmostModal();
         pending = null;
         if (n == 0) return;
         if (treeIds.length < capacity) {
@@ -134,7 +138,7 @@ public final class OverlaySlab implements TopLayerTree {
     /** Forgets the captured frame too (a rejected frame shows nothing). */
     void clear() {
         detach();
-        count = 0;
+        count = topmostModal = 0;
     }
 
     private static void invalid(int i, String why) {
@@ -261,17 +265,20 @@ public final class OverlaySlab implements TopLayerTree {
     }
 
     /**
-     * {@link #press} over the captured items and tree: the outcome of a primary pointer DOWN at
-     * viewport {@code (x, y)} on hit node {@code hit} ({@code 0}: none). Stateless.
+     * {@link #press} over the captured items, {@code topmost_modal} fact and tree: the outcome of a
+     * primary pointer DOWN at viewport {@code (x, y)} on hit node {@code hit} ({@code 0}: none).
+     * Stateless.
      */
     public long pressOutcome(float x, float y, int hit, IntConsumer dismiss) {
-        return press(items, count, x, y, hit, this, dismiss);
+        return press(items, count, topmostModal, x, y, hit, this, dismiss);
     }
 
     /**
      * The "hide popovers until" outcome of a primary pointer DOWN at viewport {@code (x, y)} on
-     * hit node {@code hit} ({@code 0}: none) over {@code count} little-endian {@code NveOverlayItem}s
-     * at {@code items[0..)} (back to front). Only light-dismiss overlays and the topmost modal take
+     * hit node {@code hit} ({@code 0}: none; the deepest painted node) over {@code count}
+     * little-endian {@code NveOverlayItem}s at {@code items[0..)} (back to front), with the
+     * {@code topmost_modal} fact {@code topmostModal} ({@code 0}, or a node not open: none; the
+     * MODAL flags are never read). Only light-dismiss overlays and the topmost modal take
      * part; a manual overlay never stops the walk and never closes, but a press inside it lands in
      * an open overlay ({@link #PRESS_INSIDE} when nothing closes, never blocked by the modal below
      * it). The walk stops at the first overlay taking part that contains the press (hit within it,
@@ -281,8 +288,9 @@ public final class OverlaySlab implements TopLayerTree {
      * | kind}: read with {@link #pressKind}, {@link #pressTarget} (the backmost overlay closed) and
      * {@link #pressBarrier}.
      */
-    public static long press(ByteBuffer items, int count, float x, float y, int hit, TopLayerTree tree, IntConsumer dismiss) {
-        final int modal = topmostModal(items, count);
+    public static long press(
+            ByteBuffer items, int count, int topmostModal, float x, float y, int hit, TopLayerTree tree, IntConsumer dismiss) {
+        final int modal = indexOf(items, count, topmostModal);
         int from = count;
         boolean barrier = false;
         boolean inside = false;
@@ -343,10 +351,10 @@ public final class OverlaySlab implements TopLayerTree {
         return hit != 0 && node != 0 && tree.isWithin(hit, node);
     }
 
-    /** Paint index of the topmost modal item, {@code count} when none. */
-    private static int topmostModal(ByteBuffer items, int count) {
-        for (int i = count - 1; i >= 0; i--) {
-            if ((items.getShort(i * ITEM + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_FLAGS) & NveRuntimeAbi.OVERLAY_FLAG_MODAL) != 0) return i;
+    /** Paint index of item {@code nodeId} (the {@code topmost_modal} fact), {@code count} when none. */
+    private static int indexOf(ByteBuffer items, int count, int nodeId) {
+        for (int i = count - 1; nodeId != 0 && i >= 0; i--) {
+            if (items.getInt(i * ITEM + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_NODE_ID) == nodeId) return i;
         }
         return count;
     }

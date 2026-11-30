@@ -1,9 +1,13 @@
 //! Conformance cases of the top-layer pointer-down and close-key policy
 //! ([INV:top-layer-policy-conformance]). `nve codegen abi` evaluates every case with the reference
-//! ([`top_layer_press`], [`topmost_modal_index`], [`close_request_owner`],
-//! [`nve_abi::is_close_request_key`]) and emits the inputs plus the computed verdicts as
-//! `.generated.` vectors that the C++, Swift, Java, Dart and TS host suites run against their
-//! ports. Only the inputs are written here; every expected outcome is computed.
+//! ([`top_layer_press`], [`nve_abi::is_close_request_key`]) and emits the inputs plus the computed
+//! verdicts as `.generated.` vectors that the C++, Swift, Java, Dart and TS host suites run against
+//! their ports. Only the inputs are written here; every expected outcome is computed.
+//!
+//! The `topmost_modal` scene fact is an *input* of every case (by default the one the runtime
+//! publishes, [`topmost_modal_index`] over the flags). The `fact …` cases set it apart from the
+//! overlay MODAL flags, so a port that derives the modal from the flags instead of reading the
+//! fact fails them.
 //!
 //! The shared tree (generation-0 ids unless noted; overlays hang under their scene parent):
 //!
@@ -23,9 +27,7 @@ use nve_abi::ColorRgba;
 use nve_store::NodeId;
 use nve_tables::tables::{OverlayLayer, OverlayPlacement};
 
-use super::{
-    PressOutcome, ResolvedOverlay, TopLayerPress, close_request_owner, top_layer_press, topmost_modal_index,
-};
+use super::{PressOutcome, ResolvedOverlay, TopLayerPress, top_layer_press, topmost_modal_index};
 
 /// Keys probed against `nve_abi::is_close_request_key` (exact, case-sensitive W3C `key` values).
 pub const CLOSE_KEY_PROBES: &[&str] = &[
@@ -39,6 +41,8 @@ pub struct PressCase {
     /// `(node, parent)` pairs; `NodeId::NULL` parents a root.
     pub tree: &'static [(NodeId, NodeId)],
     pub overlays: Vec<ResolvedOverlay>,
+    /// The `topmost_modal` scene fact (`NULL`: none), authoritative over the MODAL flags.
+    pub topmost_modal: NodeId,
     /// Viewport press point.
     pub x: f32,
     pub y: f32,
@@ -54,10 +58,6 @@ pub struct PressVerdict {
     pub until: NodeId,
     /// Every overlay to close, front to back, duplicate-free.
     pub dismissed: Vec<NodeId>,
-    /// The `topmost_modal` scene fact (`NULL`: none).
-    pub topmost_modal: NodeId,
-    /// The `close_target` scene fact (`NULL`: none).
-    pub close_target: NodeId,
 }
 
 impl PressCase {
@@ -79,11 +79,17 @@ impl PressCase {
         false
     }
 
+    /// The fact the runtime would publish for [`Self::overlays`] (the MODAL flags' topmost).
+    pub fn published_topmost_modal(&self) -> NodeId {
+        topmost_modal_index(&self.overlays).map_or(NodeId::NULL, |i| self.overlays[i].node)
+    }
+
     /// Runs the reference over this case.
     pub fn evaluate(&self) -> PressVerdict {
         let hit = (!self.hit.is_null()).then_some(self.hit);
         let press = top_layer_press(
             &self.overlays,
+            (!self.topmost_modal.is_null()).then_some(self.topmost_modal),
             hit,
             |n, a| self.is_within(n, a),
             |ro| ro.box_contains(self.x, self.y),
@@ -96,8 +102,6 @@ impl PressCase {
             press,
             until,
             dismissed: press.light_dismissed(&self.overlays).collect(),
-            topmost_modal: topmost_modal_index(&self.overlays).map_or(NodeId::NULL, |i| self.overlays[i].node),
-            close_target: close_request_owner(&self.overlays).unwrap_or(NodeId::NULL),
         }
     }
 }
@@ -182,16 +186,40 @@ fn popover(anchor: NodeId) -> ResolvedOverlay {
 
 /// Every conformance case (see the module docs for the tree).
 pub fn press_cases() -> Vec<PressCase> {
-    let case = |name, overlays: Vec<ResolvedOverlay>, (x, y): (f32, f32), hit: NodeId| PressCase {
+    // `fact_case` sets the `topmost_modal` fact apart from the flags; `case` publishes the runtime's.
+    let fact_case = |name, overlays: Vec<ResolvedOverlay>, topmost_modal, (x, y): (f32, f32), hit| PressCase {
         name,
         tree: TREE,
         overlays,
+        topmost_modal,
         x,
         y,
         hit,
     };
+    let case = |name, overlays: Vec<ResolvedOverlay>, at: (f32, f32), hit: NodeId| {
+        let mut c = fact_case(name, overlays, NULL, at, hit);
+        c.topmost_modal = c.published_topmost_modal();
+        c
+    };
+    let second_modal = || ov(60, (700.0, 100.0, 100.0, 100.0), MODAL | SCRIM, NULL);
     let out = (900.0, 900.0);
     vec![
+        fact_case("fact names no modal: a flagged modal is no barrier", vec![dialog(ESCAPE)], NULL, out, n(2)),
+        fact_case(
+            "fact names the lower of two flagged modals: a press in it is inside",
+            vec![dialog(ESCAPE), second_modal()],
+            n(40),
+            (500.0, 250.0),
+            n(41),
+        ),
+        fact_case("fact names an unflagged overlay: it is the barrier", vec![menu(), toast()], n(50), out, n(2)),
+        fact_case(
+            "fact names no open overlay: no modal",
+            vec![menu(), dialog(ESCAPE)],
+            n(60),
+            (50.0, 150.0),
+            n(12),
+        ),
         case("empty stack", vec![], (10.0, 10.0), n(3)),
         case("empty stack, no hit", vec![], out, NULL),
         case("inside the popover box, no hit node", vec![popover(n(3))], (50.0, 150.0), NULL),
@@ -256,12 +284,7 @@ pub fn press_cases() -> Vec<PressCase> {
         ),
         case("overlays below the modal are inert", vec![menu(), dialog(ESCAPE)], out, n(2)),
         case("inside an overlay below the modal: blocked", vec![menu(), dialog(ESCAPE)], (50.0, 150.0), n(12)),
-        case(
-            "two modals: a press in the lower one is blocked",
-            vec![dialog(ESCAPE), ov(60, (700.0, 100.0, 100.0, 100.0), MODAL | SCRIM, NULL)],
-            (500.0, 250.0),
-            n(41),
-        ),
+        case("two modals: a press in the lower one is blocked", vec![dialog(ESCAPE), second_modal()], (500.0, 250.0), n(41)),
         case(
             "manual toast above a modal: a press on it is no barrier",
             vec![dialog(ESCAPE), toast()],

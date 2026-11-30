@@ -57,7 +57,9 @@ export interface TopLayerTree {
 
 /**
  * The "hide popovers until" outcome of a primary pointer DOWN at viewport `(x, y)` on hit node
- * `hit` (`0`: none) over the little-endian `NveOverlayItem`s of `items` (back to front). Only
+ * `hit` (`0`: none; the deepest painted node) over the little-endian `NveOverlayItem`s of `items`
+ * (back to front), with the `topmost_modal` fact `topmostModal` (`0`, or a node not open: none;
+ * the MODAL flags are never read). Only
  * light-dismiss overlays and the topmost modal take part; a manual overlay never stops the walk
  * and never closes, but a press inside it lands in an open overlay (`inside` when nothing closes,
  * never blocked by the modal below it). The walk stops at the first overlay taking part that
@@ -67,6 +69,7 @@ export interface TopLayerTree {
  */
 export function topLayerPress(
   items: DataView,
+  topmostModal: number,
   x: number,
   y: number,
   hit: number,
@@ -78,8 +81,8 @@ export function topLayerPress(
   const flags = (i: number): number => items.getUint16(i * OVL.size + OVL.flags, true);
   const within = (n: number): boolean => hit !== 0 && n !== 0 && tree.isWithin(hit, n);
   let modal = count;
-  for (let i = count - 1; i >= 0; i--) {
-    if ((flags(i) & NVE_OVERLAY_FLAG_MODAL) !== 0) {
+  for (let i = count - 1; topmostModal !== 0 && i >= 0; i--) {
+    if (node(i) === topmostModal >>> 0) {
       modal = i;
       break;
     }
@@ -139,13 +142,16 @@ export class OverlaySlab implements TopLayerTree {
   private readonly treeIds: Uint32Array;
   private readonly treeParents: Uint32Array;
   private readonly scene: SceneReader;
+  /** The `topmost_modal` fact the press reads (`0`: none), captured with the items. */
+  private readonly topmostModal: number;
 
   /**
    * Validates `items` against `scene`'s rows and its `top_layer_states` scene fact (`states`,
    * already validated by `resolveSceneFacts`); throws `SceneError` on the first invalid entry.
    */
-  constructor(scene: SceneReader, items: DataView, states: Uint8Array) {
+  constructor(scene: SceneReader, items: DataView, states: Uint8Array, topmostModal: number) {
     this.scene = scene;
+    this.topmostModal = topmostModal;
     const cap = scene.nodeCapacity;
     if (items.byteLength % NVE_OVERLAY_ITEM_SIZE !== 0) {
       throw new SceneError('missingSlab', `overlays ${items.byteLength} B is not a multiple of ${NVE_OVERLAY_ITEM_SIZE}`);
@@ -289,8 +295,8 @@ export class OverlaySlab implements TopLayerTree {
     return false;
   }
 
-  /** {@link topLayerPress} over the captured items and tree; stateless. */
+  /** {@link topLayerPress} over the captured items, `topmost_modal` fact and tree; stateless. */
   pressOutcome(x: number, y: number, hit: number, dismiss?: (nodeId: number) => void): TopLayerPress {
-    return topLayerPress(this.items, x, y, hit >>> 0, this, dismiss);
+    return topLayerPress(this.items, this.topmostModal, x, y, hit >>> 0, this, dismiss);
   }
 }

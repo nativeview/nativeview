@@ -13,8 +13,8 @@ struct TopLayerPressVector {
     let y: Float
     /// Hit node (0: none).
     let hit: UInt32
+    /// The `topmost_modal` fact input, authoritative over the MODAL flags.
     let topmostModal: UInt32
-    let closeTarget: UInt32
     let outcome: TopLayerPress.Outcome
     let modalBarrier: Bool
     /// The backmost overlay closed (0: none).
@@ -40,7 +40,7 @@ let topLayerPressVectors: [TopLayerPressVector] = [
     TopLayerPressVector(
         name: "{{ c.v.name }}", tree: {{ c.v.tree }},
         overlays: [{% for o in c.items %}item({{ o.node.raw() }}, {{ o.x.swift() }}, {{ o.y.swift() }}, {{ o.width.swift() }}, {{ o.height.swift() }}, {{ o.flags }}, {{ o.layer }}, {{ o.color_hex() }}, {{ o.anchor.raw() }}), {% endfor %}],
-        x: {{ c.x.swift() }}, y: {{ c.y.swift() }}, hit: {{ c.v.hit.raw() }}, topmostModal: {{ c.v.topmost_modal.raw() }}, closeTarget: {{ c.v.close_target.raw() }},
+        x: {{ c.x.swift() }}, y: {{ c.y.swift() }}, hit: {{ c.v.hit.raw() }}, topmostModal: {{ c.v.topmost_modal.raw() }},
         outcome: .{{ c.camel }}, modalBarrier: {{ c.v.modal_barrier }}, until: {{ c.v.until.raw() }},
         dismissed: [{% for d in c.v.dismissed %}{{ d.raw() }}, {% endfor %}]),
 {%- endfor %}

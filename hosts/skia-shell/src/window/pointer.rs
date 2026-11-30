@@ -194,9 +194,11 @@ impl<A: DesktopApp> DesktopSession<A> {
         {
             let store = self.replica.store();
             let backend = self.replica.backend();
-            let overlays = backend.layout_tree().scene().open_overlays();
+            let scene = backend.layout_tree().scene();
+            let overlays = scene.open_overlays();
             let press = nve_layout::top_layer_press(
                 overlays,
+                scene.topmost_modal(),
                 hit,
                 |node, ancestor| is_node_within(store, node, ancestor),
                 |&ro| backend.overlay_contains_point(store, ro, x, y),

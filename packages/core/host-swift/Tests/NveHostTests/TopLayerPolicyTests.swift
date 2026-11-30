@@ -89,7 +89,7 @@ final class TopLayerPolicyTests: XCTestCase {
             let tree = MapTree(parent: topLayerTrees[v.tree])
             v.overlays.withUnsafeBufferPointer { items in
                 let p = TopLayerPolicy(items, topmostModal: v.topmostModal == 0 ? nil : id(v.topmostModal),
-                                       closeTarget: v.closeTarget == 0 ? nil : id(v.closeTarget))
+                                       closeTarget: nil)
                 var got: [UInt32] = []
                 let r = p.pressOutcome(x: v.x, y: v.y, hit: v.hit == 0 ? nil : id(v.hit), tree: tree) { got.append($0.raw) }
                 let expect = TopLayerPress(outcome: v.outcome, target: v.until == 0 ? nil : id(v.until),

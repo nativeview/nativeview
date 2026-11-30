@@ -68,7 +68,11 @@ SceneReader _open(List<_Ov> ovs, {Uint8List? states, Uint32List? items}) {
     removedIds: Uint32List(0),
     scrollOffsets: scroll,
     overlays: words,
-    facts: sceneFactEntries(topLayerStates: tl, boxKinds: Uint8List(tl.length)),
+    // The runtime publishes the topmost MODAL-flagged overlay as the `topmost_modal` fact.
+    facts: sceneFactEntries(
+        topLayerStates: tl,
+        boxKinds: Uint8List(tl.length),
+        topmostModal: ovs.lastWhere((o) => o.$2 & _modal != 0, orElse: () => (0, 0, 0, 0, 0, 0, 0)).$1),
   );
 }
 
@@ -106,7 +110,7 @@ void _vectors(Check c) {
       words[b + 7] = o.anchor;
     }
     final dismissed = <int>[];
-    final got = topLayerPress(words, v.x, v.y, v.hit, _VectorTree(topLayerTrees[v.tree]), dismissed.add);
+    final got = topLayerPress(words, v.topmostModal, v.x, v.y, v.hit, _VectorTree(topLayerTrees[v.tree]), dismissed.add);
     c.eq(got, (outcome: v.outcome, target: v.until, modalBarrier: v.modalBarrier), v.name);
     c.eq(dismissed.join(','), v.dismissed.join(','), '${v.name} dismissed');
   }

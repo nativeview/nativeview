@@ -18,6 +18,7 @@ struct TreeEdge {
 };
 
 /// One pointer-down case: inputs and the reference verdict (`dismissed` front to back).
+/// `topmost_modal` is the fact input, authoritative over the overlay MODAL flags.
 struct PressVector {
   const char* name;
   std::span<const TreeEdge> tree;
@@ -25,7 +26,7 @@ struct PressVector {
   float x;
   float y;
   uint32_t hit;
-  TopLayerFacts facts;
+  uint32_t topmost_modal;
   PressResult expect;
   std::span<const uint32_t> dismissed;
 };
@@ -58,7 +59,7 @@ inline constexpr uint32_t kDismissed{{ loop.index0 }}[] = {
 
 inline const PressVector kPressVectors[] = {
 {%- for c in cases %}
-    {"{{ c.v.name }}", kTree{{ c.v.tree }}, {% if c.items.is_empty() %}{}{% else %}kOverlays{{ loop.index0 }}{% endif %}, {{ c.x.c() }}, {{ c.y.c() }}, {{ c.v.hit.raw() }}u, TopLayerFacts{{ "{" }}{{ c.v.topmost_modal.raw() }}u, {{ c.v.close_target.raw() }}u}, PressResult{PressOutcome::{{ c.v.outcome }}, {{ c.v.until.raw() }}u, {{ c.v.modal_barrier }}}, {% if c.v.dismissed.is_empty() %}{}{% else %}kDismissed{{ loop.index0 }}{% endif %}},
+    {"{{ c.v.name }}", kTree{{ c.v.tree }}, {% if c.items.is_empty() %}{}{% else %}kOverlays{{ loop.index0 }}{% endif %}, {{ c.x.c() }}, {{ c.y.c() }}, {{ c.v.hit.raw() }}u, {{ c.v.topmost_modal.raw() }}u, PressResult{PressOutcome::{{ c.v.outcome }}, {{ c.v.until.raw() }}u, {{ c.v.modal_barrier }}}, {% if c.v.dismissed.is_empty() %}{}{% else %}kDismissed{{ loop.index0 }}{% endif %}},
 {%- endfor %}
 };
 

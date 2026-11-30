@@ -55,7 +55,8 @@ fn press(overlays: &[ResolvedOverlay], x: f32, hit: u32) -> (TopLayerPress, Vec<
         }
         false
     };
-    let r = top_layer_press(overlays, (hit != 0).then(|| n(hit)), is_within, |ro| {
+    let modal = crate::scene::topmost_modal_index(overlays).map(|i| overlays[i].node);
+    let r = top_layer_press(overlays, modal, (hit != 0).then(|| n(hit)), is_within, |ro| {
         x >= ro.origin_x && x <= ro.origin_x + ro.width
     });
     let dismissed = r.light_dismissed(overlays).map(|id| id.index()).collect();

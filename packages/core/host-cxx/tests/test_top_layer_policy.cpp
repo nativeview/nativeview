@@ -289,12 +289,11 @@ struct VectorTree {
 /// reference computed, with and without a `dismiss` sink, plus the close-key probes.
 void test_conformance_vectors() {
   for (const auto& v : top_layer_vectors::kPressVectors) {
-    const TopLayerPolicy p(v.overlays, v.facts);
+    const TopLayerPolicy p(v.overlays, TopLayerFacts{v.topmost_modal, 0u});
     std::vector<uint32_t> dismissed;
     const PressResult got = p.press_outcome(v.x, v.y, v.hit, VectorTree{v.tree}, [&](uint32_t id) { dismissed.push_back(id); });
     const bool ok = got == v.expect && std::equal(dismissed.begin(), dismissed.end(), v.dismissed.begin(), v.dismissed.end()) &&
-                    p.press_outcome(v.x, v.y, v.hit, VectorTree{v.tree}) == v.expect &&
-                    p.topmost_modal() == v.facts.topmost_modal;
+                    p.press_outcome(v.x, v.y, v.hit, VectorTree{v.tree}) == v.expect;
     if (!ok) fprintf(stderr, "conformance vector failed: %s\n", v.name);
     CHECK(ok);
   }

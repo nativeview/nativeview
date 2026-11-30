@@ -21,7 +21,7 @@ final class TopLayerItem {
 /// One pointer-down case: inputs and the reference verdict (`dismissed` front to back).
 final class TopLayerPressVector {
   const TopLayerPressVector(this.name, this.tree, this.overlays, this.x, this.y, this.hit, this.topmostModal,
-      this.closeTarget, this.outcome, this.modalBarrier, this.until, this.dismissed);
+      this.outcome, this.modalBarrier, this.until, this.dismissed);
 
   final String name;
   /// Index into [topLayerTrees].
@@ -30,8 +30,8 @@ final class TopLayerPressVector {
   final double x;
   final double y;
   final int hit;
+  /// The `topmost_modal` fact input, authoritative over the MODAL flags.
   final int topmostModal;
-  final int closeTarget;
   final OverlayPress outcome;
   final bool modalBarrier;
   final int until;
@@ -48,7 +48,7 @@ const List<Map<int, int>> topLayerTrees = [
 const List<TopLayerPressVector> topLayerPressVectors = [
 {%- for c in cases %}
   TopLayerPressVector('{{ c.v.name }}', {{ c.v.tree }}, [{% for o in c.items %}TopLayerItem({{ o.node.raw() }}, {{ o.x.dart() }}, {{ o.y.dart() }}, {{ o.width.dart() }}, {{ o.height.dart() }}, {{ o.flags }}, {{ o.layer }}, {{ o.color_hex() }}, {{ o.anchor.raw() }}), {% endfor %}],
-      {{ c.x.dart() }}, {{ c.y.dart() }}, {{ c.v.hit.raw() }}, {{ c.v.topmost_modal.raw() }}, {{ c.v.close_target.raw() }}, OverlayPress.{{ c.camel }}, {{ c.v.modal_barrier }}, {{ c.v.until.raw() }}, [{% for d in c.v.dismissed %}{{ d.raw() }}, {% endfor %}]),
+      {{ c.x.dart() }}, {{ c.y.dart() }}, {{ c.v.hit.raw() }}, {{ c.v.topmost_modal.raw() }}, OverlayPress.{{ c.camel }}, {{ c.v.modal_barrier }}, {{ c.v.until.raw() }}, [{% for d in c.v.dismissed %}{{ d.raw() }}, {% endfor %}]),
 {%- endfor %}
 ];
 

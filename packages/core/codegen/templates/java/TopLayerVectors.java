@@ -41,15 +41,15 @@ public final class TopLayerVectors {
         public final float x;
         public final float y;
         public final int hit;
+        /** The {@code topmost_modal} fact input, authoritative over the MODAL flags. */
         public final int topmostModal;
-        public final int closeTarget;
         /** {@code OverlaySlab.PRESS_*}. */
         public final int outcome;
         public final boolean modalBarrier;
         public final int until;
         public final int[] dismissed;
 
-        Press(String name, int[] tree, Item[] overlays, float x, float y, int hit, int topmostModal, int closeTarget,
+        Press(String name, int[] tree, Item[] overlays, float x, float y, int hit, int topmostModal,
                 int outcome, boolean modalBarrier, int until, int[] dismissed) {
             this.name = name;
             this.tree = tree;
@@ -58,7 +58,6 @@ public final class TopLayerVectors {
             this.y = y;
             this.hit = hit;
             this.topmostModal = topmostModal;
-            this.closeTarget = closeTarget;
             this.outcome = outcome;
             this.modalBarrier = modalBarrier;
             this.until = until;
@@ -72,7 +71,7 @@ public final class TopLayerVectors {
     private static final Press[] PRESS = {
 {%- for c in cases %}
         new Press("{{ c.v.name }}", TREE_{{ c.v.tree }}, new Item[] { {% for o in c.items %}new Item({{ o.node.raw() }}, {{ o.x.java() }}, {{ o.y.java() }}, {{ o.width.java() }}, {{ o.height.java() }}, {{ o.flags }}, {{ o.layer }}, {{ o.color_hex() }}, {{ o.anchor.raw() }}), {% endfor %}},
-                {{ c.x.java() }}, {{ c.y.java() }}, {{ c.v.hit.raw() }}, {{ c.v.topmost_modal.raw() }}, {{ c.v.close_target.raw() }}, OverlaySlab.PRESS_{{ c.screaming }}, {{ c.v.modal_barrier }}, {{ c.v.until.raw() }},
+                {{ c.x.java() }}, {{ c.y.java() }}, {{ c.v.hit.raw() }}, {{ c.v.topmost_modal.raw() }}, OverlaySlab.PRESS_{{ c.screaming }}, {{ c.v.modal_barrier }}, {{ c.v.until.raw() }},
                 new int[] { {% for d in c.v.dismissed %}{{ d.raw() }}, {% endfor %}}),
 {%- endfor %}
     };
