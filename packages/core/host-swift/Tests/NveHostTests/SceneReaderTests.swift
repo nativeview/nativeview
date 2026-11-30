@@ -469,7 +469,7 @@ final class SceneReaderTests: XCTestCase {
             XCTAssertEqual(s.overlays.count, 1)
             let item = try XCTUnwrap(s.overlay(for: NodeId(index: 2, generation: 1)))
             XCTAssertEqual(item.x, 24)
-            XCTAssertTrue(item.isModal && item.hasBackdropScrim && !item.lightDismiss && item.closeOnEscape)
+            XCTAssertTrue(item.isModal && item.hasBackdropScrim && !item.lightDismiss && UInt32(item.flags) & nveOverlayFlagCloseOnEscape != 0)
             XCTAssertEqual(item.backdropColor, 0x8C2A_170F)
             XCTAssertEqual(item.anchor_node_id, NodeId(index: 1, generation: 0).raw)
             XCTAssertNil(s.overlay(for: NodeId(raw: 0xDEAD)))

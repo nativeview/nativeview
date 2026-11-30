@@ -15,13 +15,16 @@
 //   answer synchronously whether it consumed the key (AppKit `cancelOperation:`) consumes it iff
 //   this is non-zero (`owns_close_request`) and forwards the `KeyDown` like any other key.
 // - `press_outcome(x, y, hit, tree, dismiss)`: primary pointer DOWN light dismiss, the HTML "hide
-//   popovers until" rule of the Rust reference (`nve_layout::top_layer_press`, skia-shell): front
-//   to back the walk stops at the first overlay containing the press (hit node within it, or
-//   inside its rect), at the first `LIGHT_DISMISS` overlay whose active anchor holds the hit node
-//   (an anchor made inert by a modal is no anchor), and at the first modal (the barrier). The
-//   backmost `LIGHT_DISMISS` overlay it passed and every `LIGHT_DISMISS` overlay above it close
-//   in one batch (`dismiss`, front to back): outside a menu and its submenu closes both, inside
-//   the menu only the submenu. Any other overlay is skipped and stays.
+//   popovers until" rule of the Rust reference (`nve_layout::hide_popovers_until`), pinned by the
+//   generated conformance vectors ([INV:top-layer-policy-conformance]). Only `LIGHT_DISMISS`
+//   overlays and the topmost modal take part; any other overlay (a manual toast) never stops the
+//   walk and never closes, but a press inside it lands in an open overlay (`Inside` when nothing
+//   closes; never blocked by the modal below it). Front to back the walk stops at the first
+//   overlay taking part that contains the press (hit node within it, or inside its rect), at the
+//   first `LIGHT_DISMISS` overlay whose active anchor holds the hit node (an anchor made inert by
+//   a modal is no anchor), and at the topmost modal (the barrier). The backmost `LIGHT_DISMISS`
+//   overlay it passed and every `LIGHT_DISMISS` overlay above it close in one batch (`dismiss`,
+//   front to back): outside a menu and its submenu closes both, inside the menu only the submenu.
 #pragma once
 
 #include <algorithm>
@@ -56,9 +59,6 @@ namespace nve::host {
 }
 [[nodiscard]] constexpr bool overlay_light_dismiss(const NveOverlayItem& ov) noexcept {
   return (ov.flags & NVE_OVERLAY_FLAG_LIGHT_DISMISS) != 0u;
-}
-[[nodiscard]] constexpr bool overlay_close_on_escape(const NveOverlayItem& ov) noexcept {
-  return (ov.flags & NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE) != 0u;
 }
 /// The overlay blocks input to everything painted below it (modal barrier or backdrop scrim).
 [[nodiscard]] constexpr bool overlay_blocks_input(const NveOverlayItem& ov) noexcept {
@@ -203,22 +203,25 @@ class TopLayerPolicy {
     bool inside = false;
     for (size_t i = overlays_.size(); i-- > 0u;) {
       const NveOverlayItem& ov = overlays_[i];
-      if (within(ov.node_id) || contains(ov, x, y)) {
+      const bool contained = within(ov.node_id) || contains(ov, x, y);
+      if (i != modal && !overlay_light_dismiss(ov)) {
+        inside = inside || contained;  // a manual overlay: takes no part, stops nothing
+        continue;
+      }
+      if (contained) {
         inside = true;
         break;
       }
       if (i == modal) {
-        barrier = true;
+        barrier = !inside;  // a press inside an overlay above the modal is in the active layer
         if (overlay_light_dismiss(ov)) from = i;
         break;
       }
-      if (overlay_light_dismiss(ov)) {
-        if (within(ov.anchor_node_id) && in_active_layer(hit, tree)) {
-          inside = true;
-          break;
-        }
-        from = i;
+      if (within(ov.anchor_node_id) && in_active_layer(hit, tree)) {
+        inside = true;
+        break;
       }
+      from = i;
     }
     if (from == overlays_.size()) {
       return {barrier ? PressOutcome::BlockedByModal : inside ? PressOutcome::Inside : PressOutcome::None, 0u, barrier};

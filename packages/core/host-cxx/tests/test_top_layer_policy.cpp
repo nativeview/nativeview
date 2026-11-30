@@ -1,8 +1,12 @@
 // C++20 suite: the shared top-layer contract every C++ host reads: the `NveOverlayItem` /
 // `NveSceneFact` ABI (layout locked against the Rust `offset_of!` values), `SceneReader`
 // overlay and scene-fact validation (duplicate ids included), and `TopLayerPolicy` / `OverlayFocusRestore` tables
-// (topmost modal, close-request owner, pointer-down light-dismiss, opener focus restore).
+// (topmost modal, close-request owner, opener focus restore) and the generated pointer-down /
+// close-key conformance vectors.
+#include <algorithm>
 #include <cmath>
+#include <iterator>
+#include <span>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -11,6 +15,7 @@
 #include "nve/host/top_layer_policy.hpp"
 #include "check.h"
 #include "scene_fixture.hpp"
+#include "top_layer_vectors.generated.hpp"
 
 NVE_STATIC_ASSERT(sizeof(NveOverlayItem) == 32, "NveOverlayItem is 32 bytes");
 NVE_STATIC_ASSERT(offsetof(NveOverlayItem, anchor_node_id) == 28, "NveOverlayItem.anchor_node_id @28");
@@ -145,7 +150,7 @@ void test_scene_reader_overlays() {
     CHECK(found != nullptr && found->x == 40.0f && found->width == 240.0f);
     CHECK(found != nullptr && found->backdrop_color == 0x8C2A170Fu);
     CHECK(found != nullptr && found->anchor_node_id == nve::host::make_node_id(1u, 0u));
-    CHECK(found != nullptr && overlay_is_modal(*found) && overlay_close_on_escape(*found));
+    CHECK(found != nullptr && overlay_is_modal(*found) && (found->flags & NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE) != 0u);
     CHECK(scene->top_layer().find(0xDEADu) == nullptr);
     CHECK(scene->top_layer_state(good.node_id) == NVE_TOP_LAYER_STATE_HOISTED);
     CHECK(scene->top_layer_state(nve::host::make_node_id(1u, 0u)) == NVE_TOP_LAYER_STATE_HIDDEN);
@@ -263,84 +268,40 @@ void test_topmost_tables() {
   CHECK(!ScrimColor::of(NveOverlayItem{1u, 0, 0, 0, 0, kScrim, 0u, 0u, 0x002A170Fu, 0u}).painted());
 }
 
-/// ROOT(1) -> content(2) -> anchor(3) -> label(4); overlay 10 -> 11; overlay 20 (anchored to 3).
-struct FakeTree {
-  [[nodiscard]] static uint32_t parent(uint32_t n) noexcept {
-    switch (n) {
-      case 2u: case 10u: case 20u: return 1u;
-      case 3u: return 2u;
-      case 4u: return 3u;
-      case 11u: return 10u;
-      case 21u: return 20u;
-      default: return 0u;
+/// Parent-table tree of one generated vector.
+struct VectorTree {
+  std::span<const top_layer_vectors::TreeEdge> edges;
+  [[nodiscard]] uint32_t parent(uint32_t n) const noexcept {
+    for (const auto& e : edges) {
+      if (e.node == n) return e.parent;
     }
+    return 0u;
   }
   [[nodiscard]] bool is_within(uint32_t node, uint32_t ancestor) const noexcept {
-    for (uint32_t n = node; n != 0u; n = parent(n)) {
-      if (n == ancestor) return true;
+    for (size_t hops = 0u; node != 0u && hops <= edges.size(); ++hops, node = parent(node)) {
+      if (node == ancestor) return true;
     }
     return false;
   }
 };
 
-/// The rule table of the Rust reference (`nve-layout` `light_dismiss_tests.rs`): the backmost
-/// light-dismiss overlay outside the press and every light-dismiss overlay above it close.
-void test_press_outcome_table() {
-  using O = PressOutcome;
-  struct Row {
-    const char* name;
-    std::vector<NveOverlayItem> overlays;
-    float x;
-    uint32_t hit;
-    PressResult expect;
-    std::vector<uint32_t> dismissed;  // front to back
-  };
-  const NveOverlayItem menu = item(20u, kLight, 0.0f, 3u);
-  const NveOverlayItem submenu = item(10u, kLight, 100.0f, 21u);
-  const Row rows[] = {
-      {"no overlays", {}, 50.0f, 2u, {}, {}},
-      {"inside by tree (overflowing child)", {item(10u, kLight)}, 50.0f, 11u, {O::Inside, 0u, false}, {}},
-      {"inside by rect (no hit node)", {item(10u, kLight)}, 5.0f, 0u, {O::Inside, 0u, false}, {}},
-      {"modal blocks", {item(10u, kModal)}, 50.0f, 2u, {O::BlockedByModal, 0u, true}, {}},
-      {"modal light-dismiss closes and blocks", {item(10u, kModal | kLight)}, 50.0f, 0u, {O::LightDismiss, 10u, true},
-       {10u}},
-      {"popover light-dismiss lets the press through", {item(10u, kLight)}, 50.0f, 2u, {O::LightDismiss, 10u, false},
-       {10u}},
-      {"press on the anchor keeps its overlay", {item(20u, kLight, 100.0f, 3u)}, 50.0f, 4u, {O::Inside, 0u, false}, {}},
-      {"a press beside the anchor dismisses", {item(20u, kLight, 100.0f, 3u)}, 50.0f, 2u,
-       {O::LightDismiss, 20u, false}, {20u}},
-      {"unanchored: no anchor exclusion", {item(10u, kLight, 100.0f)}, 50.0f, 4u, {O::LightDismiss, 10u, false}, {10u}},
-      {"plain overlay is skipped and stays", {item(10u, kLight), item(20u, 0u, 100.0f)}, 50.0f, 2u,
-       {O::LightDismiss, 10u, false}, {10u}},
-      {"outside menu and submenu: both, front to back", {menu, submenu}, 50.0f, 2u, {O::LightDismiss, 20u, false},
-       {10u, 20u}},
-      {"inside the menu: the submenu only", {menu, submenu}, 5.0f, 0u, {O::LightDismiss, 10u, false}, {10u}},
-      {"on the submenu's anchor item: nothing", {menu, submenu}, 50.0f, 21u, {O::Inside, 0u, false}, {}},
-      {"on the menu's anchor: the submenu only", {menu, submenu}, 50.0f, 4u, {O::LightDismiss, 10u, false}, {10u}},
-      {"manual overlay containing the press stops the walk", {menu, item(30u, 0u, 40.0f), submenu}, 45.0f, 0u,
-       {O::LightDismiss, 10u, false}, {10u}},
-      {"modal barrier shields lower overlays", {item(10u, kLight), item(20u, kModal, 100.0f)}, 50.0f, 2u,
-       {O::BlockedByModal, 0u, true}, {}},
-      {"popover above a modal closes, the press stays blocked", {item(30u, kModal, 200.0f), submenu}, 50.0f, 2u,
-       {O::LightDismiss, 10u, true}, {10u}},
-      {"backdrop closes a light-dismiss modal and its nested popover", {item(30u, kModal | kLight, 200.0f), submenu},
-       50.0f, 0u, {O::LightDismiss, 30u, true}, {10u, 30u}},
-      {"inert anchor under the modal is no anchor", {item(30u, kModal, 200.0f), item(20u, kLight, 100.0f, 3u)}, 50.0f,
-       4u, {O::LightDismiss, 20u, true}, {20u}},
-      {"active anchor inside the modal keeps its popover", {item(20u, kModal, 200.0f), submenu}, 50.0f, 21u,
-       {O::Inside, 0u, false}, {}},
-      {"inside an upper overlay stops", {item(10u, kModal), item(20u, kLight, 100.0f)}, 105.0f, 0u,
-       {O::Inside, 0u, false}, {}},
-      {"empty overlay box never contains", {NveOverlayItem{10u, 0, 0, 0, 0, kLight, 0u, 0u, 0u, 0u}}, 0.0f, 0u,
-       {O::LightDismiss, 10u, false}, {10u}},
-  };
-  for (const Row& r : rows) {
+/// Every generated conformance vector ([INV:top-layer-policy-conformance]): the verdicts the Rust
+/// reference computed, with and without a `dismiss` sink, plus the close-key probes.
+void test_conformance_vectors() {
+  for (const auto& v : top_layer_vectors::kPressVectors) {
+    const TopLayerPolicy p(v.overlays, v.facts);
     std::vector<uint32_t> dismissed;
-    const PressResult got = policy(r.overlays).press_outcome(r.x, 5.0f, r.hit, FakeTree{},
-                                                                     [&](uint32_t id) { dismissed.push_back(id); });
-    const bool ok = got == r.expect && dismissed == r.dismissed &&
-                    policy(r.overlays).press_outcome(r.x, 5.0f, r.hit, FakeTree{}) == r.expect;
-    if (!ok) fprintf(stderr, "press_outcome row failed: %s\n", r.name);
+    const PressResult got = p.press_outcome(v.x, v.y, v.hit, VectorTree{v.tree}, [&](uint32_t id) { dismissed.push_back(id); });
+    const bool ok = got == v.expect && std::equal(dismissed.begin(), dismissed.end(), v.dismissed.begin(), v.dismissed.end()) &&
+                    p.press_outcome(v.x, v.y, v.hit, VectorTree{v.tree}) == v.expect &&
+                    p.topmost_modal() == v.facts.topmost_modal;
+    if (!ok) fprintf(stderr, "conformance vector failed: %s\n", v.name);
+    CHECK(ok);
+  }
+  CHECK(std::size(top_layer_vectors::kPressVectors) >= 40u);
+  for (const auto& k : top_layer_vectors::kCloseKeyVectors) {
+    const bool ok = is_close_request_key(k.key) == k.is_close_key;
+    if (!ok) fprintf(stderr, "close-key vector failed: '%.*s'\n", static_cast<int>(k.key.size()), k.key.data());
     CHECK(ok);
   }
 }
@@ -391,8 +352,6 @@ void test_modal_focus_restore() {
   CHECK(policy(esc, 10u).owns_close_request("Escape") && policy(esc, 10u).owns_close_request("GoBack"));
   CHECK(!policy(esc, 10u).owns_close_request("Enter") && !policy(open_a).owns_close_request("Escape"));
   CHECK(!policy({}).owns_close_request("Escape"));
-  static_assert(is_close_request_key(CLOSE_KEY_ESCAPE) && is_close_request_key("GoBack"));
-  static_assert(!is_close_request_key("Esc") && !is_close_request_key("escape") && !is_close_request_key(""));
   OverlayFocusRestore m;
   // No modal: focus is left alone (content, a popover, or none).
   CHECK(sync(m, {}, 5u, 5u) == keep && sync(m, {}, 0u, 0u) == keep && sync(m, only_pop, 5u, 31u) == keep);
@@ -443,7 +402,7 @@ void test_modal_focus_restore() {
 int main() {
   test_scene_reader_overlays();
   test_topmost_tables();
-  test_press_outcome_table();
+  test_conformance_vectors();
   test_modal_focus_restore();
   if (g_failures != 0) {
     fprintf(stderr, "nve_host_top_layer_policy_test: %d failure(s)\n", g_failures);

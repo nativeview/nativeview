@@ -15,13 +15,16 @@
 //   answer synchronously whether it consumed the key consumes it iff this is non-nil and forwards
 //   the `KeyDown` like any other key.
 // - `pressOutcome(x:y:hit:tree:dismiss:)`: primary pointer DOWN light dismiss, the HTML "hide
-//   popovers until" rule of the Rust reference (`nve_layout::top_layer_press`, skia-shell): front
-//   to back the walk stops at the first overlay containing the press (hit node within it, or inside
-//   its rect), at the first `LIGHT_DISMISS` overlay whose active anchor holds the hit node (an
-//   anchor made inert by a modal is no anchor), and at the first modal (the barrier). The backmost
-//   `LIGHT_DISMISS` overlay it passed and every `LIGHT_DISMISS` overlay above it close in one batch
-//   (`dismiss`, front to back): outside a menu and its submenu closes both, inside the menu only
-//   the submenu. Any other overlay is skipped and stays.
+//   popovers until" rule of the Rust reference (`nve_layout::hide_popovers_until`), pinned by the
+//   generated conformance vectors ([INV:top-layer-policy-conformance]). Only `LIGHT_DISMISS`
+//   overlays and the topmost modal take part; any other overlay (a manual toast) never stops the
+//   walk and never closes, but a press inside it lands in an open overlay (`.inside` when nothing
+//   closes; never blocked by the modal below it). Front to back the walk stops at the first
+//   overlay taking part that contains the press (hit node within it, or inside its rect), at the
+//   first `LIGHT_DISMISS` overlay whose active anchor holds the hit node (an anchor made inert by
+//   a modal is no anchor), and at the topmost modal (the barrier). The backmost `LIGHT_DISMISS`
+//   overlay it passed and every `LIGHT_DISMISS` overlay above it close in one batch (`dismiss`,
+//   front to back): outside a menu and its submenu closes both, inside the menu only the submenu.
 
 public extension OverlayItemABI {
     /// The overlay blocks input to everything painted below it (modal barrier or backdrop scrim).
@@ -137,22 +140,25 @@ public struct TopLayerPolicy<Item: OverlayItemABI> {
         var inside = false
         for i in overlays.indices.reversed() {
             let ov = overlays[i]
-            if within(ov.node_id) || ov.contains(x: x, y: y) {
+            let contained = within(ov.node_id) || ov.contains(x: x, y: y)
+            if i != modal && !ov.lightDismiss {
+                inside = inside || contained  // a manual overlay: takes no part, stops nothing
+                continue
+            }
+            if contained {
                 inside = true
                 break
             }
             if i == modal {
-                barrier = true
+                barrier = !inside  // a press inside an overlay above the modal is in the active layer
                 if ov.lightDismiss { from = i }
                 break
             }
-            if ov.lightDismiss {
-                if within(ov.anchor_node_id), let hit, inActiveLayer(hit, tree: tree) {
-                    inside = true
-                    break
-                }
-                from = i
+            if within(ov.anchor_node_id), let hit, inActiveLayer(hit, tree: tree) {
+                inside = true
+                break
             }
+            from = i
         }
         guard from < overlays.count else {
             return TopLayerPress(outcome: barrier ? .blockedByModal : inside ? .inside : .none, target: nil,

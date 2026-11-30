@@ -45,8 +45,8 @@ struct SceneTopLayerTree {
 };
 
 /// Primary pointer-down outcome at viewport `(x, y)` over native hit node `hit` against the
-/// runtime's current scene. `closes` is cleared, then holds one non-bubbling `close` per
-/// light-dismissed overlay (front to back, stamped `surface` / `ts`): dispatch it as one batch
+/// runtime's current scene. `closes` is cleared, then holds one non-bubbling `close` per overlay a
+/// `PressOutcome::LightDismiss` closes (front to back, stamped `surface` / `ts`): dispatch it as one batch
 /// once the scene is released. `None` without a scene or overlays. Allocation-free once `closes`
 /// has grown.
 [[nodiscard]] inline PressResult top_layer_press(const RuntimeSession& runtime, float x, float y, uint32_t hit,

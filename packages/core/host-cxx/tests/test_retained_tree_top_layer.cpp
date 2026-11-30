@@ -75,7 +75,7 @@ void test_keep_alive_close_and_reopen() {
   if (h.rec.layers.size() == 1u) {
     const NveOverlayItem& it = h.rec.layers[0].item;
     CHECK(it.node_id == 4u && *h.rec.layers[0].handle == &h.rec.views[4u]);
-    CHECK(overlay_is_modal(it) && overlay_has_scrim(it) && overlay_light_dismiss(it) && !overlay_close_on_escape(it));
+    CHECK(overlay_is_modal(it) && overlay_has_scrim(it) && overlay_light_dismiss(it) && (it.flags & NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE) == 0u);
     CHECK(it.backdrop_color == 0x8C2A170Fu);  // the table default, rgba(15, 23, 42, 140)
     CHECK(it.width == 200.0f && it.x == 100.0f && it.y == 100.0f);
     CHECK(h.rec.views[4u].local.x == 100.0f && h.rec.views[4u].local.width == 200.0f);
@@ -90,7 +90,7 @@ void test_keep_alive_close_and_reopen() {
   (void)h.sync();
   CHECK(h.rec.top_layer_calls == calls + 1 && h.rec.layers.size() == 1u);
   if (h.rec.layers.size() == 1u) {
-    CHECK(overlay_close_on_escape(h.rec.layers[0].item) && !overlay_light_dismiss(h.rec.layers[0].item));
+    CHECK((h.rec.layers[0].item.flags & NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE) != 0u && !overlay_light_dismiss(h.rec.layers[0].item));
     CHECK(h.rec.layers[0].item.backdrop_color == 0x80FF0000u);
   }
   CHECK(h.tree.top_layer().close_target() == 4u);  // the published fact, mirrored by the sync

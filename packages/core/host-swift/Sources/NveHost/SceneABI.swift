@@ -85,8 +85,6 @@ public extension OverlayItemABI {
     var isModal: Bool { UInt32(flags) & nveOverlayFlagModal != 0 }
     var hasBackdropScrim: Bool { UInt32(flags) & nveOverlayFlagBackdropScrim != 0 }
     var lightDismiss: Bool { UInt32(flags) & nveOverlayFlagLightDismiss != 0 }
-    /// Hosts forward `Escape` / Back as a `KeyDown`; the runtime closes the topmost escapable overlay.
-    var closeOnEscape: Bool { UInt32(flags) & nveOverlayFlagCloseOnEscape != 0 }
     /// Scrim color, RGBA8888 `r | g<<8 | b<<16 | a<<24`.
     var backdropColor: UInt32 { backdrop_color }
 }
