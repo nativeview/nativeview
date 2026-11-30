@@ -174,6 +174,11 @@ fn growth_scan_reads_git_history() {
     assert_eq!(keys, ["BACKEND_PROD_LOC packages/backends/skia"], "uncommitted growth against base == HEAD");
     assert!(note.is_some_and(|n| n.contains("only uncommitted edits")));
 
+    let host = format!("{PLACEMENT}/host_loc.rs");
+    let renamed = commit(root, &[(&ratchet, &loc(11)), (&host, "pub const HOST_PROD_LOC: &[LocCeiling] = &[(\"hosts/qt-shell\", 5)];\n")], "rename");
+    let (keys, ..) = growth_keys_of(scan_growth(root, inputs(&justified, Some(&renamed))));
+    assert_eq!(keys, ["HOST_PROD_LOC (new table)"], "a table absent at the base (new or renamed) is growth");
+
     let missing = scan_growth(root, inputs("0123456789012345678901234567890123456789", None));
     assert!(matches!(missing, GrowthScan::Skipped { required: true, .. }), "{missing:?}");
 }

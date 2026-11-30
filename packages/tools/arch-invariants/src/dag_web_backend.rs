@@ -5,7 +5,7 @@ use syn::visit::{self, Visit};
 
 use crate::{is_cfg_test_attr, line_at, RepoIndex, Violation};
 
-pub fn scan_web_backend_new_auto_reg(idx: &RepoIndex) -> Vec<Violation> {
+pub fn check_web_backend_new_auto_reg(idx: &RepoIndex) -> Vec<Violation> {
     let web_files = idx.rs_files_under("packages/backends/web/src");
     assert!(
         !web_files.is_empty(),

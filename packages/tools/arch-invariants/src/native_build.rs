@@ -12,7 +12,7 @@ use guppy::graph::{BuildTargetId, PackageGraph};
 use guppy::PackageId;
 
 use crate::dag::{rel_manifest, workspace_rel_dir};
-use crate::{rel_path, walk_files_no_symlinks, RepoIndex, Violation};
+use crate::{RepoIndex, Violation};
 
 /// Build-script crates that compile or link native C/C++ sources.
 pub const NATIVE_BUILD_CRATES: &[&str] = &["cc", "cmake", "cxx-build", "bindgen", "autocxx-build"];
@@ -179,16 +179,12 @@ pub fn check_core_zero_native_cxx(idx: &RepoIndex) -> Vec<Violation> {
         let mut build_scripts: BTreeSet<String> = BTreeSet::new();
         for target in pkg.build_targets() {
             if matches!(target.id(), BuildTargetId::BuildScript) {
-                let rel = rel_path(&idx.root, target.path().as_std_path());
-                build_scripts.insert(rel);
+                build_scripts.insert(idx.graph_rel(target.path().as_std_path()));
             }
         }
 
-        let mut files = Vec::new();
-        walk_files_no_symlinks(&idx.root.join(&dir), &mut files);
         let mut visited: BTreeSet<String> = BTreeSet::new();
-        for path in files {
-            let rel = rel_path(&idx.root, &path);
+        for rel in idx.files_under(&dir) {
             visited.insert(rel.clone());
             let is_build = build_scripts.contains(&rel)
                 || Path::new(&rel).file_name().and_then(|n| n.to_str()) == Some("build.rs");

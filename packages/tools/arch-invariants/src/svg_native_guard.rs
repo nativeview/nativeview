@@ -97,15 +97,7 @@ pub const EXEMPT_HOSTS: &[(&str, &str)] = &[
 const FORBIDDEN: &[&str] = &["scanline", "subscanline", "coverage_row", "premul_rgba", "rasterize_shape"];
 
 pub fn check_svg_native_every_host(idx: &RepoIndex) -> Vec<Violation> {
-    let hosts: Vec<String> = std::fs::read_dir(idx.root.join("hosts"))
-        .map(|dir| {
-            dir.filter_map(Result::ok)
-                .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-                .map(|e| e.file_name().to_string_lossy().into_owned())
-                .collect()
-        })
-        .unwrap_or_default();
-    check_sources(|file| idx.read_text(file), &hosts)
+    check_sources(|file| idx.read_text(file), &idx.dirs_in("hosts"))
 }
 
 /// The guard over any source reader and `hosts/*` directory names (so tests can feed doctored

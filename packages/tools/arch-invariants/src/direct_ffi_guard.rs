@@ -16,10 +16,7 @@ use std::collections::BTreeSet;
 use nve_codegen::direct_specs::MODULES_DIR;
 
 use crate::persistence_guard::contains_ident_word;
-use crate::{
-    DOC_EXCLUDES, RepoIndex, Violation, is_binary_ext, is_self_invariant_file, rel_path,
-    walk_files_no_symlinks,
-};
+use crate::{CODEGEN_FIXTURES_DIR, DOC_EXCLUDES, RepoIndex, Violation, is_binary_ext, is_self_invariant_file};
 
 /// Retired legacy OS service IDs replaced by generated `NVE_MOD_<CAP>_SERVICE_ID` Direct-FFI specs.
 pub const BANNED_LEGACY_OS_SERVICE_IDS: &[&str] = &[
@@ -95,7 +92,7 @@ pub fn check_no_legacy_os_service_ids(idx: &RepoIndex) -> Vec<Violation> {
 /// cache plumbing (`[INV:no-oversized-retry-cache]`).
 pub fn check_no_oversized_retry_cache(idx: &RepoIndex) -> Vec<Violation> {
     let mut violations = Vec::new();
-    if idx.root.join(RETIRED_WIRE_TRANSPORT_PATH).exists() {
+    if idx.exists(RETIRED_WIRE_TRANSPORT_PATH) {
         violations.push(Violation::new(
             RETIRED_WIRE_TRANSPORT_PATH,
             1,
@@ -165,16 +162,18 @@ pub fn check_discovered_direct_specs(
     violations
 }
 
-/// Every `.nve.rs` spec under `packages/modules` is discovered by `nve codegen abi`, with its
-/// module's Swift target metadata (`[INV:direct-ffi-specs-discovered]`).
+/// Every `.nve.rs` spec in the repository (tracked anywhere, or new under `packages/`), except the
+/// codegen test fixtures, is discovered by `nve codegen abi` with its module's Swift target
+/// metadata: a spec outside `packages/modules/<cap>/spec/` gets no host bindings
+/// (`[INV:direct-ffi-specs-discovered]`).
 pub fn check_direct_ffi_specs_discovered(idx: &RepoIndex) -> Vec<Violation> {
-    let modules_dir = idx.root.join(MODULES_DIR);
-    let mut all = Vec::new();
-    walk_files_no_symlinks(&modules_dir, &mut all);
-    let disk: BTreeSet<String> =
-        all.iter().map(|p| rel_path(&idx.root, p)).filter(|rel| rel.ends_with(".nve.rs")).collect();
+    let disk: BTreeSet<String> = idx
+        .live_files(&["packages"])
+        .into_iter()
+        .filter(|rel| rel.ends_with(".nve.rs") && !rel.starts_with(CODEGEN_FIXTURES_DIR))
+        .collect();
     assert!(!disk.is_empty(), "direct-ffi spec scanner must find >= 1 packages/modules/**/*.nve.rs file");
-    check_discovered_direct_specs(&disk, nve_codegen::discover_direct_specs(&idx.root))
+    check_discovered_direct_specs(&disk, nve_codegen::discover_direct_specs(&idx.fs_root))
 }
 
 /// Phase 5 `#[batchable]` ABI constants required in `nve_abi::CORE_CONSTS`.
@@ -326,19 +325,8 @@ pub fn check_direct_batch_zero_alloc_and_parity(idx: &RepoIndex) -> Vec<Violatio
     }
 
     // 3. Parse and generate Rust + C11 for every `packages/modules/*/spec/*.nve.rs` spec.
-    let modules_dir = idx.root.join("packages/modules");
-    let mut spec_paths = Vec::new();
-    if modules_dir.exists() {
-        let mut all = Vec::new();
-        walk_files_no_symlinks(&modules_dir, &mut all);
-        for p in all {
-            let rel = rel_path(&idx.root, &p);
-            if rel.ends_with(".nve.rs") && rel.contains("/spec/") {
-                spec_paths.push(rel);
-            }
-        }
-    }
-    spec_paths.sort();
+    let spec_paths: Vec<String> =
+        idx.files_under(MODULES_DIR).into_iter().filter(|rel| rel.ends_with(".nve.rs") && rel.contains("/spec/")).collect();
     let mut batchable_specs = 0usize;
     let mut non_batchable_specs = 0usize;
     for rel in &spec_paths {

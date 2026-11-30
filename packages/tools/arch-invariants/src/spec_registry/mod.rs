@@ -13,14 +13,15 @@ mod ast_scan;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::{rel_path, walk_files_no_symlinks, RepoIndex, Violation};
+use crate::{RepoIndex, Violation};
 
 pub use ast_scan::extract_test_invariant_guards;
 
 pub const SPEC_DOCS: &[&str] = &["AGENTS.md", "docs/BACKLOG.md", "docs/architecture.md"];
 
-const NON_GUARD_TEST_FILES: &[&str] = &[
-    "packages/tools/arch-invariants/tests/unit_tests.rs",
+/// Files (or directories, ending in `/`) whose `[INV:...]` tags are synthetic test inputs.
+const NON_GUARD_TEST_PATHS: &[&str] = &[
+    "packages/tools/arch-invariants/tests/unit_tests/",
     "packages/tools/arch-invariants/tests/rpc_server_purity_tests.rs",
     "packages/tools/arch-invariants/tests/spec_registry_tests.rs",
     "packages/tools/arch-invariants/src/spec_registry/mod.rs",
@@ -82,7 +83,7 @@ pub fn check_repo_spec_invariants(idx: &RepoIndex) -> SpecCoverageReport {
         "packages/tools/arch-invariants/src",
     ] {
         for rel in idx.rs_files_under(dir) {
-            if NON_GUARD_TEST_FILES.contains(&rel.as_str()) {
+            if NON_GUARD_TEST_PATHS.iter().any(|p| rel.starts_with(p)) {
                 continue;
             }
             if let Some(content) = idx.read_text(&rel) {
@@ -91,26 +92,17 @@ pub fn check_repo_spec_invariants(idx: &RepoIndex) -> SpecCoverageReport {
         }
     }
 
-    let ast_grep_rules = collect_yaml_files(&idx.root, "lints/ast-grep/rules");
-    let ast_grep_tests = collect_yaml_files(&idx.root, "lints/ast-grep/tests");
+    let ast_grep_rules = collect_yaml_files(idx, "lints/ast-grep/rules");
+    let ast_grep_tests = collect_yaml_files(idx, "lints/ast-grep/tests");
 
     check_spec_invariant_coverage(&spec_docs, &guard_sources, &ast_grep_rules, &ast_grep_tests)
 }
 
-fn collect_yaml_files(root: &std::path::Path, dir: &str) -> Vec<(String, String)> {
-    let target = root.join(dir);
-    if !target.exists() {
-        return Vec::new();
-    }
-    let mut paths = Vec::new();
-    walk_files_no_symlinks(&target, &mut paths);
-    paths
+fn collect_yaml_files(idx: &RepoIndex, dir: &str) -> Vec<(String, String)> {
+    idx.files_under(dir)
         .into_iter()
-        .filter(|p| matches!(p.extension().and_then(|e| e.to_str()), Some("yml" | "yaml")))
-        .filter_map(|p| {
-            let rel = rel_path(root, &p);
-            std::fs::read_to_string(&p).ok().map(|text| (rel, text))
-        })
+        .filter(|rel| rel.ends_with(".yml") || rel.ends_with(".yaml"))
+        .filter_map(|rel| Some((rel.clone(), idx.read_text(&rel)?)))
         .collect()
 }
 

@@ -10,6 +10,7 @@ use nve_arch_invariants::placement::backend_tree::scan_backend_tree;
 use nve_arch_invariants::placement::capability_names::{capability_tokens, check_capability_names, scan_backend_name_hits};
 use nve_arch_invariants::placement::Slice;
 use nve_arch_invariants::rust_modules::{conventional_roots, declared_files, DeclaredFile, RustFileKind, RustFileKinds};
+use nve_arch_invariants::DiskTree;
 
 use super::reasons;
 
@@ -30,6 +31,10 @@ impl Fixture {
 
     pub fn root(&self) -> &Path {
         &self.0
+    }
+
+    pub fn tree(&self) -> DiskTree {
+        DiskTree(self.0.clone())
     }
 }
 
@@ -69,8 +74,8 @@ fn fixture_tree_classifies_by_module_tree() {
         ],
     );
     let files = ["packages/backends/fake/src/lib.rs"];
-    let kinds = RustFileKinds::build(fx.root(), &conventional_roots("packages/backends/fake", files.into_iter()));
-    let tree = scan_backend_tree(fx.root(), &kinds);
+    let kinds = RustFileKinds::build(&fx.tree(), &conventional_roots("packages/backends/fake", files.into_iter()));
+    let tree = scan_backend_tree(&fx.tree(), &kinds);
     let kind = |f: &str| tree.files.get(&format!("{SRC}{f}")).map(|f| f.kind);
     assert_eq!(kind("plain_tests.rs"), Some(RustFileKind::Production));
     assert_eq!(kind("lib_tests.rs"), Some(RustFileKind::Test));
@@ -96,7 +101,7 @@ fn fixture_tree_classifies_by_module_tree() {
     assert!(at("pending/", "grew past its ceiling"), "a Pending directory cannot grow: {:?}", reasons(&v));
 
     let tokens = capability_tokens(&["tv".to_string()]);
-    let hits = scan_backend_name_hits(fx.root(), &tree, &tokens);
+    let hits = scan_backend_name_hits(&fx.tree(), &tree, &tokens);
     let names: Vec<&str> = hits.iter().map(|h| h.name.as_str()).collect();
     assert!(names.contains(&"image_cache_evict"), "production test-named files are name-checked: {names:?}");
     assert!(!names.contains(&"tv_check") && !names.contains(&"golden_check"), "test files are not: {names:?}");

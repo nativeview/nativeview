@@ -11,7 +11,9 @@
 //! swift_target = "Nve<Pascal>Apple"
 //! ```
 //!
-//! A spec whose module lacks that key fails discovery with a message naming the file.
+//! A spec whose module lacks that key fails discovery with a message naming the file, and two
+//! specs with one stem fail it too: their C/C++ headers would collide under `nve/<stem>/` on the
+//! shared include path.
 
 use std::path::{Path, PathBuf};
 
@@ -122,7 +124,20 @@ pub fn discover_direct_specs(repo_root: &Path) -> Result<Vec<DirectSpec>, Codege
             out.push(DirectSpec { spec_rel, path: spec, cap_dir, stem, swift_target });
         }
     }
-    Ok(out)
+    unique_stems(out)
+}
+
+/// Rejects two specs with one stem (`nve/<stem>/` include directories would collide).
+fn unique_stems(specs: Vec<DirectSpec>) -> Result<Vec<DirectSpec>, CodegenError> {
+    for (i, spec) in specs.iter().enumerate() {
+        if let Some(first) = specs[..i].iter().find(|s| s.stem == spec.stem) {
+            return Err(CodegenError::validation(format!(
+                "{} and {} share the spec stem `{}`: their headers would collide under `nve/{}/`; rename one",
+                first.spec_rel, spec.spec_rel, spec.stem, spec.stem
+            )));
+        }
+    }
+    Ok(specs)
 }
 
 /// The host languages a Direct-FFI spec's bindings are generated for (Rust is built in-crate).
@@ -141,7 +156,7 @@ pub fn discover_direct_specs_in(roots: &[&Path]) -> Result<Vec<DirectSpec>, Code
         }
     }
     out.sort_by(|a, b| a.spec_rel.cmp(&b.spec_rel));
-    Ok(out)
+    unique_stems(out)
 }
 
 /// The C/C++, Swift, Kotlin + JNI, TypeScript and Dart bindings of every spec in `specs`, at
@@ -204,7 +219,7 @@ mod tests {
         assert_eq!(s.leaf_dir(ModuleLeaf::AppleSources), "packages/modules/secure-store/apple/Sources/NveSecureStoreApple");
         assert_eq!(s.path, root.join(&s.spec_rel));
         assert!(discover_direct_specs(&root.join("absent")).expect("no modules dir").is_empty());
-        let overlay = fixture("overlay", &[("secure-store", &["secure_store.nve.rs"], META), ("beta", &["b.nve.rs"], &META.replace("SecureStore", "Beta"))]);
+        let overlay = fixture("overlay", &[("secure-store", &["secure_store.nve.rs"], META), ("beta", &["beta.nve.rs"], &META.replace("SecureStore", "Beta"))]);
         let merged = discover_direct_specs_in(&[&overlay, &root]).expect("merge");
         let rels: Vec<&str> = merged.iter().map(|s| s.spec_rel.as_str()).collect();
         assert_eq!(rels.len(), 4, "{rels:?}");
@@ -226,5 +241,22 @@ mod tests {
         assert!(err.contains("packages/modules/haptics/spec/haptics.nve.rs") && err.contains("swift_target"), "{err}");
         assert!(error("invalid", &META.replace("NveSecureStoreApple", "nve-haptics")).contains("PascalCase"));
         assert!(!error("broken", "[package").is_empty(), "unparsable manifest");
+    }
+
+    #[test]
+    fn duplicate_spec_stems_fail_naming_both() {
+        let root = fixture("dup", &[("alpha", &["shared.nve.rs"], &META.replace("SecureStore", "Alpha")), ("beta", &["shared.nve.rs"], &META.replace("SecureStore", "Beta"))]);
+        let err = discover_direct_specs(&root).expect_err("duplicate stem").to_string();
+        assert!(
+            err.contains("packages/modules/alpha/spec/shared.nve.rs") && err.contains("packages/modules/beta/spec/shared.nve.rs") && err.contains("nve/shared/"),
+            "{err}"
+        );
+        let other = fixture("dup-overlay", &[("gamma", &["shared.nve.rs"], &META.replace("SecureStore", "Gamma"))]);
+        let alone = fixture("dup-alone", &[("alpha", &["shared.nve.rs"], &META.replace("SecureStore", "Alpha"))]);
+        let err = discover_direct_specs_in(&[&other, &alone]).expect_err("duplicate stem across roots").to_string();
+        assert!(err.contains("share the spec stem `shared`"), "{err}");
+        for dir in [root, other, alone] {
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 }

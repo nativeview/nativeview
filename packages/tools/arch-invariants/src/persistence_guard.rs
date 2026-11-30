@@ -2,12 +2,11 @@
 //! retired `mmap_arena`, `reloc_scene`, `nve_snapshot`, `instant_boot`, `mmap_snapshot`, and
 //! `/reloc/` persistence code across the repository.
 
-use std::collections::BTreeSet;
 
-use crate::{
-    DOC_EXCLUDES, RepoIndex, Violation, is_binary_ext, is_self_invariant_file, rel_path,
-    walk_files_no_symlinks,
-};
+use crate::{DOC_EXCLUDES, RepoIndex, Violation, is_binary_ext, is_self_invariant_file};
+
+/// Live workspace trees the banned-path and banned-symbol guards scan beyond tracked files.
+pub const LIVE_TREES: &[&str] = &["packages", "hosts", "cxx", "examples"];
 
 /// Legacy persistence / mmap-reloc path tokens permanently retired in Track 1B-2 Slice 2A-2.
 pub const BANNED_LEGACY_PERSISTENCE_PATH_TOKENS: &[&str] = &[
@@ -132,22 +131,7 @@ pub fn check_banned_legacy_persistence_symbols(idx: &RepoIndex) -> Vec<Violation
 /// `mmap_snapshot`, or `/reloc/` paths across tracked files and live workspace trees
 /// (`packages/`, `hosts/`, `cxx/`, `examples/`).
 pub fn check_banned_legacy_persistence_paths(idx: &RepoIndex) -> Vec<Violation> {
-    let mut seen = BTreeSet::new();
-    for rel in &idx.tracked {
-        if idx.root.join(rel).exists() {
-            seen.insert(rel.clone());
-        }
-    }
-    for dir in ["packages", "hosts", "cxx", "examples"] {
-        let root_dir = idx.root.join(dir);
-        if root_dir.exists() {
-            let mut files = Vec::new();
-            walk_files_no_symlinks(&root_dir, &mut files);
-            for path in files {
-                seen.insert(rel_path(&idx.root, &path));
-            }
-        }
-    }
+    let seen = idx.live_files(LIVE_TREES);
     assert!(
         !seen.is_empty(),
         "banned legacy persistence scanner must scan > 0 files"

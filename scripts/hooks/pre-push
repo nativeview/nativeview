@@ -1,38 +1,6 @@
 #!/bin/sh
-# Pre-push gates for pushes to `main`. Enable once per clone: scripts/land-check.sh install
-# (core.hooksPath = scripts/hooks). Git's ref lines arrive once on stdin; every gate gets a copy.
-#
-# 1. Placement growth guard (arch-invariants `placement::growth`): compares the placement tables of
-#    the pushed commit with the remote `main` it replaces, and requires a
-#    `Placement-Growth: <TABLE> <key>: <reason>` trailer for every growth in between.
-# 2. Landing gate (`scripts/land-check.sh hook`): `cargo check --workspace --all-targets` and the
-#    consumer suites of changed shared host paths, on the exact pushed commit.
-set -eu
-zero=0000000000000000000000000000000000000000
-
-placement_growth() {
-  status=0
-  while read -r local_ref local_sha remote_ref remote_sha; do
-    [ "$remote_ref" = "refs/heads/main" ] || continue
-    [ "$local_sha" = "$zero" ] && continue # deleting main: nothing to compare
-    if [ "$remote_sha" = "$zero" ]; then
-      base="$(git rev-parse "$local_sha~1")"
-    elif git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
-      base="$remote_sha"
-    else
-      echo "pre-push: remote main $remote_sha is not in this clone; fetch and rebase first" >&2
-      return 1
-    fi
-    echo "pre-push: placement growth $base..$local_sha" >&2
-    NVE_PLACEMENT_BASE="$base" NVE_PLACEMENT_HEAD="$local_sha" \
-      cargo test --locked --quiet -p nve-arch-invariants --test placement -- growth::placement_tables_only_shrink \
-      || status=1
-  done
-  return "$status"
-}
-
-refs="$(cat)"
-failed=0
-printf '%s\n' "$refs" | placement_growth || failed=1
-printf '%s\n' "$refs" | "$(git rev-parse --show-toplevel)/scripts/land-check.sh" hook "$@" || failed=1
-exit "$failed"
+# Pre-push gate for pushes to `main`. Enable once per clone: scripts/land-check.sh install
+# (core.hooksPath = scripts/hooks). `scripts/land-check.sh hook` checks the exact pushed commit in
+# its snapshot worktree: `cargo check --workspace --all-targets`, the placement growth guard against
+# the remote `main` it replaces, and the consumer suites of changed shared host paths.
+exec "$(git rev-parse --show-toplevel)/scripts/land-check.sh" hook "$@"

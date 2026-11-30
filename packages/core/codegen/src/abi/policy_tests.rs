@@ -91,9 +91,13 @@ fn renders_core_java_with_table_accessor() {
         /// Core.
         pub policy CORE = "core-thing" in PolicyHome::Core, consumers [PolicyConsumer { lang: PolicyLang::Java, path: "j/" }];
         /// Cap `<= 3e9`.
-        pub const LIMIT: u32 = 3_000_000_000;
+        pub const LIMIT: u64 = 3_000_000_000;
         /// Steps.
         pub const STEPS: [u8; 2] = [1, 2];
+        /// Small, but a `u64`.
+        pub const WIDE_STEPS: [u64; 2] = [3, 4];
+        /// A size.
+        pub const BYTES_CAP: usize = 7;
     }
     let files = generate_policy_files(&[&CORE], &[]).expect("render");
     assert_eq!(files.len(), 1);
@@ -104,6 +108,9 @@ fn renders_core_java_with_table_accessor() {
     assert!(java.contains("     * Cap {@code <= 3e9}.\n     */\n    public static final long LIMIT = 3000000000L;\n"));
     assert!(java.contains("    private static final int[] STEPS = {1, 2};\n    /** Number of entries of {@link #steps(int)}. */\n    public static final int STEPS_COUNT = 2;\n"));
     assert!(java.contains("    public static int steps(int index) {\n        return STEPS[index];\n    }\n"));
+    assert!(java.contains("    private static final long[] WIDE_STEPS = {3, 4};\n"), "the Rust type, not the value, picks `long`");
+    assert!(java.contains("    public static long wideSteps(int index) {\n        return WIDE_STEPS[index];\n    }\n"));
+    assert!(java.contains("    public static final int BYTES_CAP = 7;\n"));
     let symbols = policy_read_symbols(&CORE, PolicyLang::Java);
     assert_eq!(symbols[0].member, "LIMIT");
     assert_eq!(symbols[1].member, "steps", "Java reads tables through the accessor");
@@ -144,6 +151,59 @@ fn rejects_what_a_target_cannot_hold() {
     reject(&Policy { consumers: consumer(PolicyLang::TypeScript), ..huge }, &[spec()], "2^53");
     let wide = one(PolicyValue::Int { ty: "u64", value: u64::MAX });
     reject(&Policy { consumers: consumer(PolicyLang::C), ..wide }, &[spec()], "signed 64-bit");
-    let big_java = one(PolicyValue::Table { elem: "u64", values: &[1 << 31] });
-    reject(&Policy { consumers: consumer(PolicyLang::Java), home: PolicyHome::Core, ..big_java }, &[], "Java table");
+    let big_int = |value: PolicyValue, lang: PolicyLang| {
+        let consumers: &'static [PolicyConsumer] = Box::leak(Box::new([PolicyConsumer { lang, path: "x/" }]));
+        Policy { consumers, home: PolicyHome::Module("sample"), ..one(value) }
+    };
+    const INT_MAX: u64 = i32::MAX as u64;
+    for lang in [PolicyLang::Kotlin, PolicyLang::Java] {
+        let home = if lang == PolicyLang::Java { PolicyHome::Core } else { PolicyHome::Module("sample") };
+        for value in [PolicyValue::Table { elem: "u32", values: &[INT_MAX + 1] }, PolicyValue::Int { ty: "u32", value: INT_MAX + 1 }] {
+            reject(&Policy { home, ..big_int(value, lang) }, &[spec()], "renders as a Java / Kotlin `int`");
+        }
+        let fits = Policy { home, ..big_int(PolicyValue::Table { elem: "u32", values: &[INT_MAX] }, lang) };
+        assert!(generate_policy_files(&[&fits], &[spec()]).is_ok(), "i32::MAX fits a {lang:?} int");
+        let wide = Policy { home, ..big_int(PolicyValue::Table { elem: "u64", values: &[INT_MAX + 1] }, lang) };
+        assert!(generate_policy_files(&[&wide], &[spec()]).is_ok(), "a u64 table is {lang:?} long");
+    }
+}
+
+#[test]
+fn kotlin_long_tables_and_scalars_follow_the_rust_type() {
+    let files = generate_policy_files(&[&SAMPLE], &[spec()]).expect("render");
+    assert!(file(&files, ".kt").contains("    const val MAX_ITEMS: Int = 16\n"), "usize is an Int");
+    nve_abi::nve_policy! {
+        /// Wide.
+        pub policy WIDE = "wide-thing" in PolicyHome::Module("sample"), consumers [PolicyConsumer { lang: PolicyLang::Kotlin, path: "k/" }];
+        /// Small values, `u64` type.
+        pub const SMALL_WIDE: [u64; 2] = [1, 2];
+        /// Small `u64`.
+        pub const ONE: u64 = 1;
+    }
+    let files = generate_policy_files(&[&WIDE], &[spec()]).expect("render");
+    let kotlin = file(&files, ".kt");
+    assert!(kotlin.contains("    val SMALL_WIDE: List<Long> = listOf(1L, 2L)\n"), "{kotlin}");
+    assert!(kotlin.contains("    const val ONE: Long = 1L\n"), "{kotlin}");
+}
+
+#[test]
+fn rejects_colliding_generated_names() {
+    let c_only: &'static [PolicyConsumer] = &[PolicyConsumer { lang: PolicyLang::C, path: "c/" }];
+    let policy = |family: &'static str, constants: &'static [PolicyConstant]| Policy { family, consumers: c_only, constants, ..SAMPLE };
+    let table = |name: &'static str| PolicyConstant { name, doc: "", value: PolicyValue::Table { elem: "u16", values: &[1] } };
+    let int = |name: &'static str| PolicyConstant { name, doc: "", value: PolicyValue::Int { ty: "u16", value: 1 } };
+    let err = |policies: &[&Policy]| generate_policy_files(policies, &[spec()]).expect_err("collision").to_string();
+
+    let count_clash = policy("count-clash", Box::leak(Box::new([table("FOO"), int("FOO_COUNT")])));
+    assert!(err(&[&count_clash]).contains("`NVE_FOO_COUNT` is declared twice"), "{}", err(&[&count_clash]));
+    let a = policy("first-family", Box::leak(Box::new([int("SHARED")])));
+    let b = policy("second-family", Box::leak(Box::new([int("SHARED")])));
+    assert!(err(&[&a, &b]).contains("C macro `NVE_SHARED` collides with nve_policy `first-family`"), "{}", err(&[&a, &b]));
+    let core_name = nve_abi::schema::core_abi_descriptor().consts[0].name;
+    let core = policy("core-clash", Box::leak(Box::new([int(core_name.strip_prefix("NVE_").expect("core consts are NVE_ prefixed"))])));
+    assert!(err(&[&core]).contains("collides with nve_abi::CORE_CONSTS"), "{}", err(&[&core]));
+
+    let no_c: &'static [PolicyConsumer] = &[PolicyConsumer { lang: PolicyLang::Swift, path: "s/" }];
+    let b_swift = Policy { consumers: no_c, ..b };
+    assert!(generate_policy_files(&[&a, &b_swift], &[spec()]).is_ok(), "without a C consumer no macro exists to collide");
 }

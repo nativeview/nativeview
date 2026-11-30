@@ -265,6 +265,11 @@ debug = 1
 opt-level = 2
 debug = 0
 
+# The repository guards scan every source file (`syn` parses, regexes): unoptimized they take
+# minutes per full run, and the scaffold round trip runs the whole registry several times.
+[profile.dev.package.nve-arch-invariants]
+opt-level = 2
+
 # Native release profile: cross-crate LTO with `panic = "unwind"` preserved so
 # `export_nve_app!` FFI boundaries can isolate Rust panics via `catch_unwind`.
 [profile.release]

@@ -8,10 +8,8 @@
 //! reaches are [`RustFileKind::Unreached`]; callers decide how strict to be.
 
 use std::collections::{BTreeSet, VecDeque};
-use std::fs;
-use std::path::Path;
 
-use crate::is_cfg_test_attr;
+use crate::{is_cfg_test_attr, SourceTree};
 
 /// How rustc reaches a Rust file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,8 +35,8 @@ pub struct RustFileKinds {
 }
 
 impl RustFileKinds {
-    /// Walks every root's module tree under `root` (a repository or fixture directory).
-    pub fn build(root: &Path, roots: &[CrateRoot]) -> Self {
+    /// Walks every root's module tree in `tree` (a repository, overlay or fixture directory).
+    pub fn build(tree: &dyn SourceTree, roots: &[CrateRoot]) -> Self {
         let mut kinds = Self::default();
         let mut queue: VecDeque<(String, bool, bool)> =
             roots.iter().map(|r| (normalize(&r.rel), r.test, true)).collect();
@@ -47,9 +45,9 @@ impl RustFileKinds {
             if !set.insert(rel.clone()) {
                 continue;
             }
-            let Ok(text) = fs::read_to_string(root.join(&rel)) else { continue };
+            let Some(text) = tree.read_text(&rel) else { continue };
             let Ok(ast) = syn::parse_file(&text) else { continue };
-            let exists = |p: &str| root.join(p).is_file();
+            let exists = |p: &str| tree.is_file(p);
             for child in declared_files(&rel, mod_rs, &ast.items, &exists) {
                 queue.push_back((child.rel, test || child.test, child.mod_rs));
             }
@@ -165,11 +163,11 @@ pub fn crate_roots(idx: &crate::RepoIndex) -> Vec<CrateRoot> {
     let mut workspace_dirs = BTreeSet::new();
     for pkg in idx.graph.workspace().iter() {
         if let Some(dir) = pkg.manifest_path().parent() {
-            workspace_dirs.insert(crate::rel_path(&idx.root, dir.as_std_path()));
+            workspace_dirs.insert(idx.graph_rel(dir.as_std_path()));
         }
         for target in pkg.build_targets() {
             let test = matches!(target.id(), BuildTargetId::Test(_) | BuildTargetId::Benchmark(_));
-            roots.insert(CrateRoot { rel: crate::rel_path(&idx.root, target.path().as_std_path()), test });
+            roots.insert(CrateRoot { rel: idx.graph_rel(target.path().as_std_path()), test });
         }
     }
     for manifest in idx.tracked.iter().filter(|r| r.ends_with("/Cargo.toml") || *r == "Cargo.toml") {

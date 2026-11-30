@@ -1,0 +1,29 @@
+//! Positive & negative unit tests for `nve-arch-invariants` scanners (`guppy` DAG, `syn` AST,
+//! `#[cfg(test)]` soundness, per-node `downcast_ref`, Dart/TypeScript 53-bit, and multi-file benches).
+//! Split by topic into the files below, each under `[INV:max-650-lines]`.
+
+use guppy::graph::PackageGraph;
+use nve_arch_invariants::{
+    ast_enums, ast_layout, bench, codegen_53bit, dag, examples_dag, hot_path, hygiene,
+    is_cfg_test_attr, native_build, purity,
+};
+
+mod ast;
+mod example_deps;
+mod graph;
+mod layout_and_specs;
+mod repr_enums;
+mod scanners;
+
+fn lib_target(name: &str, dir: &str) -> String {
+    format!(
+        r#"[{{"kind":["lib"],"crate_types":["lib"],"name":"{name}","src_path":"{dir}/src/lib.rs","edition":"2021","doc":true,"doctest":true,"test":true}}]"#
+    )
+}
+
+fn proc_macro_target(name: &str, dir: &str) -> String {
+    format!(
+        r#"[{{"kind":["proc-macro"],"crate_types":["proc-macro"],"name":"{name}","src_path":"{dir}/src/lib.rs","edition":"2021","doc":true,"doctest":true,"test":true}}]"#
+    )
+}
+

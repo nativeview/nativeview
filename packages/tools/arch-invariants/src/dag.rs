@@ -14,7 +14,7 @@ use crate::Violation;
 #[path = "dag_web_backend.rs"]
 mod web_backend;
 
-pub use web_backend::{scan_web_backend_ast, scan_web_backend_new_auto_reg};
+pub use web_backend::{scan_web_backend_ast, check_web_backend_new_auto_reg};
 
 pub const BANNED_PLATFORM_CRATES: &[&str] = &["web-sys", "js-sys", "wasm-bindgen", "skia-safe"];
 

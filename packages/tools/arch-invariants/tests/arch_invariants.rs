@@ -1,11 +1,11 @@
 //! Workspace architectural invariant suite: crate DAG boundaries and cross-file `syn` AST checks
-//! (see `tests/unit_tests.rs` for synthetic positive/negative unit tests).
+//! (see `tests/unit_tests/` for synthetic positive/negative unit tests).
 
 use std::collections::BTreeSet;
 
 use nve_arch_invariants::{
     assert_no_violations, assert_staged_ratchet, ast_enums, ast_layout, dag, examples_dag,
-    find_files_named, is_self_invariant_file, native_build, rel_path,
+    is_self_invariant_file, native_build,
     repo_index, rpc_dag, Stage, Violation,
 };
 
@@ -18,10 +18,10 @@ use nve_arch_invariants::{
 fn no_sdk_library_crates_in_hosts_and_zero_packages_to_hosts_deps() {
     let idx = repo_index();
     let approved: BTreeSet<&str> = dag::APPROVED_HOST_CARGO_TOMLS.iter().copied().collect();
-    let mut violations: Vec<Violation> = find_files_named(&idx.root.join("hosts"), "Cargo.toml")
+    let mut violations: Vec<Violation> = idx
+        .files_under("hosts")
         .into_iter()
-        .map(|p| rel_path(&idx.root, &p))
-        .filter(|rel| !approved.contains(rel.as_str()))
+        .filter(|rel| rel.ends_with("/Cargo.toml") && !approved.contains(rel.as_str()))
         .map(|rel| {
             Violation::new(
                 &rel,
@@ -64,7 +64,7 @@ fn core_backends_modules_zero_serde_json_and_zero_module_deps() {
     let idx = repo_index();
     let mut violations = dag::check_zero_serde_json(&idx.graph);
     violations.extend(dag::check_core_backend_module_deps(&idx.graph));
-    violations.extend(dag::scan_web_backend_new_auto_reg(idx));
+    violations.extend(dag::check_web_backend_new_auto_reg(idx));
     assert_no_violations(
         "Zero runtime serde_json, zero core/backend -> modules deps, zero WebBackend::new auto-reg",
         &violations,

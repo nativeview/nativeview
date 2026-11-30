@@ -1,13 +1,15 @@
 //! `[INV:host-policy-single-source]`, part (c): every listed consumer of an `nve_policy!` family
-//! reads every symbol `nve codegen abi` generates for it.
+//! mentions every symbol `nve codegen abi` generates for it.
 //!
 //! A [`nve_abi::policy::PolicyConsumer`] names a language and a path prefix. Its production files
 //! of that language (comments and strings blanked by the shared [`crate::source_lexer`], generated
 //! files excluded) must mention each symbol of [`nve_codegen::policy_read_symbols`] (`NVE_NAME`
 //! for C, `Nve<Family>Policy.member` elsewhere) at least once. A consumer that keeps its own value
-//! instead, or applies no such policy at all, fails: either way the hosts diverge. Known gaps are
-//! central [`POLICY_READ_GAPS`] rows with the slice that closes them; a row whose symbol is read
-//! (or whose consumer / constant no longer exists) is stale.
+//! instead, or applies no such policy at all, fails: either way the hosts diverge. The check is
+//! lexical: a qualified mention in code counts, whether or not the value reaches the logic, and a
+//! Java `import static` of the member plus a bare use does not (consumers qualify the read). Known
+//! gaps are central [`POLICY_READ_GAPS`] rows with the slice that closes them; a row whose symbol
+//! is mentioned (or whose consumer / constant no longer exists) is stale.
 
 use std::collections::BTreeSet;
 
@@ -79,7 +81,7 @@ pub fn check_policy_reads(policies: &[&Policy], gaps: &[PolicyReadGap], sources:
                 let gap = gaps.iter().position(|g| g.consumer == consumer.path && g.name == symbol.constant);
                 let spelled = symbol.container.as_ref().map_or_else(|| symbol.member.clone(), |c| format!("{c}.{}", symbol.member));
                 match (read, gap) {
-                    (true, Some(_)) => v.push(Violation::new(consumer.path, 0, symbol.constant, format!("`{spelled}` is read now: delete the stale POLICY_READ_GAPS row"))),
+                    (true, Some(_)) => v.push(Violation::new(consumer.path, 0, symbol.constant, format!("`{spelled}` is mentioned now: delete the stale POLICY_READ_GAPS row"))),
                     (true, None) => {}
                     (false, Some(i)) => {
                         live_gaps.insert(i);
@@ -88,7 +90,7 @@ pub fn check_policy_reads(policies: &[&Policy], gaps: &[PolicyReadGap], sources:
                         consumer.path,
                         0,
                         symbol.constant,
-                        format!("`{}` consumer never reads the generated `{spelled}`: read it instead of a local value (or apply the policy)", policy.family),
+                        format!("`{}` consumer never mentions the generated `{spelled}` (qualified) in code: read it instead of a local value (or apply the policy)", policy.family),
                     )),
                 }
             }

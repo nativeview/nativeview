@@ -9,20 +9,20 @@ mod lexer;
 use std::collections::{BTreeMap, BTreeSet};
 
 use nve_arch_invariants::placement::backend_allowlist::{check_backend_submodules, BackendSubmodule, SubmoduleKind, BACKEND_SUBMODULES};
-use nve_arch_invariants::placement::backend_tree::{scan_backend_tree, BackendTree};
+use nve_arch_invariants::placement::backend_tree::BackendTree;
 use nve_arch_invariants::placement::capability_names::{
-    capability_tokens, check_capability_names, file_hits, module_dirs, scan_backend_name_hits, CAPABILITY_NAME_EXCEPTIONS,
+    capability_tokens, check_capability_names, file_hits, module_dirs, CAPABILITY_NAME_EXCEPTIONS,
 };
 use nve_arch_invariants::placement::host_policy::{check_policy_families, scan_policy_sources, POLICY_FAMILIES, POLICY_FAMILY_BASELINE};
 use nve_arch_invariants::placement::loc_ratchet::{
-    backend_units, check_loc_ceilings, check_unit_extensions, host_units, measure_units, BACKEND_PROD_LOC, HOST_PROD_LOC, LOC_SLACK,
+    check_loc_ceilings, LOC_SLACK,
 };
 use nve_arch_invariants::placement::policy_constants::{
     check_policy_constants, constant_hits, scan_host_language_sources, POLICY_CONSTANT_EXCEPTIONS,
 };
 use nve_arch_invariants::placement::policy_reads::{check_policy_reads, scan_policy_consumer_sources, POLICY_READ_GAPS};
 use nve_cli::policy_registry::POLICIES;
-use nve_arch_invariants::placement::{identifier_words, Slice};
+use nve_arch_invariants::placement::{identifier_words, live, Slice};
 use nve_arch_invariants::rust_modules::RustFileKinds;
 use nve_arch_invariants::source_files::{is_production_source, production_loc, unknown_ext};
 use nve_arch_invariants::source_lexer::{strip_path, Strip};
@@ -30,11 +30,11 @@ use nve_arch_invariants::{assert_no_violations, repo_index, Violation};
 
 fn live_tree() -> &'static BackendTree {
     static TREE: std::sync::OnceLock<BackendTree> = std::sync::OnceLock::new();
-    TREE.get_or_init(|| scan_backend_tree(&repo_index().root, repo_index().rust_file_kinds()))
+    TREE.get_or_init(|| live::backend_tree(repo_index()))
 }
 
 fn live_tokens() -> Vec<Vec<String>> {
-    capability_tokens(&module_dirs(&repo_index().root))
+    live::live_tokens(repo_index())
 }
 
 pub fn reasons(v: &[Violation]) -> Vec<String> {
@@ -47,8 +47,7 @@ pub fn reasons(v: &[Violation]) -> Vec<String> {
 #[test]
 fn backend_submodules_are_allowlisted() {
     assert_eq!(live_tree().crates, BTreeSet::from(["headless".into(), "skia".into(), "web".into()]), "backend crates come from the directories");
-    let v = check_backend_submodules(BACKEND_SUBMODULES, live_tree(), &live_tokens());
-    assert_no_violations("[INV:backend-submodule-allowlist]", &v);
+    assert_no_violations("[INV:backend-submodule-allowlist]", &live::check_backend_allowlist(repo_index()));
 }
 
 /// [INV:backend-submodule-allowlist] mutation: a new top-level file, a vanished path, a Pending
@@ -56,7 +55,7 @@ fn backend_submodules_are_allowlisted() {
 #[test]
 fn backend_allowlist_rejects_drift() {
     let tokens = live_tokens();
-    let mut tree = scan_backend_tree(&repo_index().root, repo_index().rust_file_kinds());
+    let mut tree = live::backend_tree(repo_index());
     tree.entries.insert(("skia".into(), "image_cache2.rs".into()));
     let v = check_backend_submodules(BACKEND_SUBMODULES, &tree, &tokens);
     assert!(
@@ -86,9 +85,7 @@ fn backends_hold_no_capability_names() {
     let tokens = live_tokens();
     assert!(tokens.contains(&vec!["image".to_string(), "cache".to_string()]));
     assert!(tokens.contains(&vec!["haptics".to_string()]), "module directories must be tokens");
-    let hits = scan_backend_name_hits(&repo_index().root, live_tree(), &tokens);
-    let v = check_capability_names(&hits, BACKEND_SUBMODULES, CAPABILITY_NAME_EXCEPTIONS);
-    assert_no_violations("[INV:backend-no-capability-names]", &v);
+    assert_no_violations("[INV:backend-no-capability-names]", &live::check_backend_capability_names(repo_index()));
 }
 
 /// [INV:backend-no-capability-names] mutation: every item kind at any visibility and depth is
@@ -128,7 +125,7 @@ fn capability_names_reject_drift() {
     let v = check_capability_names(&hits, BACKEND_SUBMODULES, CAPABILITY_NAME_EXCEPTIONS);
     assert!(v.iter().any(|v| v.snippet == "PrivateGamepadHelper"), "[INV:backend-no-capability-names] private items fail: {:?}", reasons(&v));
 
-    let mut dirs = module_dirs(&repo_index().root);
+    let mut dirs = module_dirs(repo_index());
     dirs.push("speech-synthesis".into());
     let ast: syn::File = syn::parse_quote! { pub trait SpeechSynthesisVoice {} };
     assert_eq!(file_hits(&capability_tokens(&dirs), "packages/backends/web/src/x.rs", &ast).len(), 1);
@@ -145,22 +142,14 @@ fn measured(units: &[(&str, usize)]) -> BTreeMap<String, usize> {
 /// `[ceiling - 250, ceiling]`, and every file extension in a backend is classified.
 #[test]
 fn backend_prod_loc_within_ratchet() {
-    let idx = repo_index();
-    let units = backend_units(idx);
-    let mut v = check_loc_ceilings("BACKEND_PROD_LOC", BACKEND_PROD_LOC, &measure_units(idx, &units));
-    v.extend(check_unit_extensions(idx, &units));
-    assert_no_violations("[INV:backend-prod-loc-ratchet]", &v);
+    assert_no_violations("[INV:backend-prod-loc-ratchet]", &live::check_backend_prod_loc(repo_index()));
 }
 
 /// [INV:host-prod-loc-ratchet] production LOC per host (`hosts/*`, `packages/core/host-*`), every
 /// language, stays within `[ceiling - 250, ceiling]`, and every file extension is classified.
 #[test]
 fn host_prod_loc_within_ratchet() {
-    let idx = repo_index();
-    let units = host_units(idx);
-    let mut v = check_loc_ceilings("HOST_PROD_LOC", HOST_PROD_LOC, &measure_units(idx, &units));
-    v.extend(check_unit_extensions(idx, &units));
-    assert_no_violations("[INV:host-prod-loc-ratchet]", &v);
+    assert_no_violations("[INV:host-prod-loc-ratchet]", &live::check_host_prod_loc(repo_index()));
 }
 
 /// [INV:backend-prod-loc-ratchet] [INV:host-prod-loc-ratchet] mutation: a one-line bump, a shrink
@@ -225,24 +214,21 @@ fn production_loc_excludes_tests_comments_and_generated() {
 /// deep-link queue, image fit) match only their owner and the per-file counted baseline.
 #[test]
 fn host_policy_families_single_source() {
-    let v = check_policy_families(POLICY_FAMILIES, POLICY_FAMILY_BASELINE, &scan_policy_sources(repo_index()));
-    assert_no_violations("[INV:host-policy-single-source] families", &v);
+    assert_no_violations("[INV:host-policy-single-source] families", &live::check_host_policy_families(repo_index()));
 }
 
 /// [INV:host-policy-single-source] no host language hand-copies a manifest policy constant
 /// outside the central reviewed, counted exceptions.
 #[test]
 fn host_policy_constants_single_source() {
-    let v = check_policy_constants(POLICIES, POLICY_CONSTANT_EXCEPTIONS, &scan_host_language_sources(repo_index()));
-    assert_no_violations("[INV:host-policy-single-source] constants", &v);
+    assert_no_violations("[INV:host-policy-single-source] constants", &live::check_host_policy_constants(repo_index(), POLICIES));
 }
 
-/// [INV:host-policy-single-source] every listed consumer of an `nve_policy!` family reads every
+/// [INV:host-policy-single-source] every listed consumer of an `nve_policy!` family mentions every
 /// generated symbol of it, outside the central counted gaps.
 #[test]
 fn host_policy_consumers_read_every_symbol() {
-    let v = check_policy_reads(POLICIES, POLICY_READ_GAPS, &scan_policy_consumer_sources(repo_index(), POLICIES));
-    assert_no_violations("[INV:host-policy-single-source] consumer reads", &v);
+    assert_no_violations("[INV:host-policy-single-source] consumer reads", &live::check_host_policy_reads(repo_index(), POLICIES));
 }
 
 /// [INV:host-policy-single-source] mutation: a consumer that swaps a generated read for a local

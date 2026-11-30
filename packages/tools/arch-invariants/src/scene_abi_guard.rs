@@ -3,13 +3,10 @@
 //! no C++ Fabric shadow-tree bridge. Bans the retired 64-byte per-node scene records, the legacy
 //! readers / runtime-prefixed names, and every `cxx/nve-fabric-bridge` path or reference.
 
-use std::collections::BTreeSet;
 
 use crate::persistence_guard::{contains_ident_word, path_contains_norm_token};
-use crate::{
-    DOC_EXCLUDES, RepoIndex, Violation, is_binary_ext, is_self_invariant_file, rel_path,
-    walk_files_no_symlinks,
-};
+use crate::persistence_guard::LIVE_TREES;
+use crate::{DOC_EXCLUDES, RepoIndex, Violation, is_binary_ext, is_self_invariant_file};
 
 /// Identifiers of the retired legacy scene ABI and bridge C API.
 pub const RETIRED_SCENE_SYMBOLS: &[&str] = &[
@@ -135,23 +132,7 @@ pub const RETIRED_SINGLE_RUN_TEXT_ABI_SYMBOLS: &[&str] = &[
 /// Scans every tracked file and live workspace tree (`packages/`, `hosts/`, `cxx/`, `examples/`)
 /// for retired single-run text ABI symbols (`[INV:no-legacy-single-run-text-abi]`).
 pub fn check_no_legacy_single_run_text_abi(idx: &RepoIndex) -> Vec<Violation> {
-    let mut seen = BTreeSet::new();
-    for rel in &idx.tracked {
-        if idx.root.join(rel).exists() {
-            seen.insert(rel.clone());
-        }
-    }
-    for dir in ["packages", "hosts", "cxx", "examples"] {
-        let root_dir = idx.root.join(dir);
-        if root_dir.exists() {
-            let mut files = Vec::new();
-            walk_files_no_symlinks(&root_dir, &mut files);
-            for path in files {
-                seen.insert(rel_path(&idx.root, &path));
-            }
-        }
-    }
-
+    let seen = idx.live_files(LIVE_TREES);
     let mut violations = Vec::new();
     let mut scanned = 0usize;
     for rel in &seen {
@@ -189,22 +170,7 @@ pub fn check_no_legacy_single_run_text_abi(idx: &RepoIndex) -> Vec<Violation> {
 /// Scans every tracked file and live workspace tree (`packages/`, `hosts/`, `cxx/`, `examples/`)
 /// for retired scene / bridge paths and references.
 pub fn check_single_scene_abi(idx: &RepoIndex) -> Vec<Violation> {
-    let mut seen = BTreeSet::new();
-    for rel in &idx.tracked {
-        if idx.root.join(rel).exists() {
-            seen.insert(rel.clone());
-        }
-    }
-    for dir in ["packages", "hosts", "cxx", "examples"] {
-        let root_dir = idx.root.join(dir);
-        if root_dir.exists() {
-            let mut files = Vec::new();
-            walk_files_no_symlinks(&root_dir, &mut files);
-            for path in files {
-                seen.insert(rel_path(&idx.root, &path));
-            }
-        }
-    }
+    let seen = idx.live_files(LIVE_TREES);
 
     let mut violations = Vec::new();
     let mut scanned = 0usize;

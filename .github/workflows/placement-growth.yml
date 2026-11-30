@@ -38,9 +38,22 @@ jobs:
         env:
           BEFORE: ${{ github.event.before }}
         run: |
-          # A new branch has no `before` (all zeros): compare with the parent commit.
+          # A new branch has no `before` (all zeros): compare with the parent commit. After a force
+          # push `before` may be unreachable from the new tip: fetch it, else fall back to the
+          # merge-base with it, else the parent commit (with a warning: the range is then narrower).
           if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
             BEFORE="$(git rev-parse HEAD~1)"
+          elif ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            git fetch --no-tags origin "$BEFORE" || true
+            if ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+              echo "::warning::push base $BEFORE is gone (force push); comparing with HEAD~1 only"
+              BEFORE="$(git rev-parse HEAD~1)"
+            fi
+          fi
+          if ! git merge-base --is-ancestor "$BEFORE" HEAD; then
+            BASE="$(git merge-base "$BEFORE" HEAD || git rev-parse HEAD~1)"
+            echo "::warning::push base $BEFORE is not an ancestor of $GITHUB_SHA (force push); comparing with $BASE"
+            BEFORE="$BASE"
           fi
           NVE_PLACEMENT_BASE="$BEFORE" NVE_PLACEMENT_HEAD="$GITHUB_SHA" \
             cargo test --locked -p nve-arch-invariants --test placement -- growth::

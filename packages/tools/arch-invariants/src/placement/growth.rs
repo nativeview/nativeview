@@ -14,16 +14,18 @@
 //! tables (capability tokens), a removed row. Both sides are parsed from
 //! source with `syn`, so the comparison needs no build of the base. A table is looked up by its
 //! constant name in every `placement/*.rs` file at the base, so moving it between files is no
-//! free pass; it is new only when no file at the base has it. A size absent at the base (a
-//! column added later) is not compared.
+//! free pass. A table no file at the base has (new, or renamed, which would otherwise restart
+//! from nothing) is itself growth: `Placement-Growth: <CONSTANT> (new table): <reason>`. A size
+//! absent at the base (a column added later) is not compared.
 //!
 //! **Where it runs.** Every change lands directly on `main`, after which `merge-base HEAD
 //! origin/main == HEAD`, so a plain local run sees only uncommitted edits (and says so). The
 //! committed range is checked by:
-//! - the tracked `scripts/hooks/pre-push` hook (`git config core.hooksPath scripts/hooks`): base
-//!   = the remote `main`, head = the pushed commit (`NVE_PLACEMENT_BASE` / `NVE_PLACEMENT_HEAD`);
+//! - the landing gate `scripts/land-check.sh` (the tracked `pre-push` hook runs it for pushes to
+//!   `main`): in its snapshot of the pushed commit, base = the remote `main` it replaces
+//!   (`NVE_PLACEMENT_BASE` / `NVE_PLACEMENT_HEAD`);
 //! - `.github/workflows/placement-growth.yml` on every push to `main`: base = the push's
-//!   `before` commit (`HEAD~1` for a new branch);
+//!   `before` commit (fetched when missing; the merge-base or `HEAD~1` with a warning otherwise);
 //! - the CI Linux job on pull requests: base = the PR base commit.
 //!
 //! Without `NVE_PLACEMENT_BASE` the base is `git merge-base HEAD origin/main`; the head is the
@@ -176,6 +178,9 @@ pub struct Growth {
     pub key: String,
     pub what: String,
 }
+
+/// The row key of a whole table absent at the base.
+pub const NEW_TABLE: &str = "(new table)";
 
 /// How `head` grew against `base` for table `t`.
 pub fn table_growth(t: &RatchetTable, base: &BTreeMap<String, Row>, head: &BTreeMap<String, Row>) -> Vec<Growth> {
@@ -335,12 +340,20 @@ pub fn scan_growth(root: &Path, inputs: GrowthInputs) -> GrowthScan {
     let head_tables = head.as_ref().map(|_| tables_at(root, &head_commit));
     let mut growths = Vec::new();
     for t in RATCHET_TABLES {
-        let Some(base_rows) = base_tables.get(t.constant).and_then(|s| table_rows(s, t)) else { continue };
         let head_src = match &head_tables {
             Some(tables) => tables.get(t.constant).cloned().unwrap_or_default(),
             None => std::fs::read_to_string(root.join(t.file)).unwrap_or_default(),
         };
-        growths.extend(table_growth(t, &base_rows, &table_rows(&head_src, t).unwrap_or_default()));
+        let head_rows = table_rows(&head_src, t);
+        match base_tables.get(t.constant).and_then(|s| table_rows(s, t)) {
+            Some(base_rows) => growths.extend(table_growth(t, &base_rows, &head_rows.unwrap_or_default())),
+            None if head_rows.is_some() => growths.push(Growth {
+                file: t.file,
+                key: format!("{} {NEW_TABLE}", t.constant),
+                what: "table absent at the base (new, or renamed)".into(),
+            }),
+            None => {}
+        }
     }
     let mut justifications = trailer_justifications(root, &format!("{base}..{head_commit}"));
     justifications.extend(inputs.extra_justifications);

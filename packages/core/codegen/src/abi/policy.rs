@@ -10,9 +10,13 @@
 //! | Swift | `Nve<Family>Policy.generated.swift` | `Nve<Family>Policy.maxItems` | `[Int]` |
 //! | Java | `dev/nve/host/generated/Nve<Family>Policy.java` | `Nve<Family>Policy.NAME` | `maxItems(index)`, `NAME_COUNT` |
 //! | Kotlin | `Nve<Family>Policy.generated.kt` | `Nve<Family>Policy.NAME` | `List<Int>` |
+//!
+//! Java and Kotlin integers follow the Rust type, never the value: `u64` is `long` / `Long`,
+//! every other type (`usize` included, a size) is `int` / `Int` and must hold its value.
 //! | TypeScript | `nve_<family>_policy.generated.ts` | `Nve<Family>Policy.maxItems` | `readonly number[]` |
 //! | Dart | `nve_<family>_policy.generated.dart` | `Nve<Family>Policy.maxItems` | `List<int>` |
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use nve_abi::policy::{Policy, PolicyConstant, PolicyHome, PolicyLang, PolicyValue};
@@ -63,8 +67,31 @@ pub fn policy_read_symbols(policy: &Policy, lang: PolicyLang) -> Vec<PolicySymbo
 
 const UNSIGNED: &[&str] = &["u8", "u16", "u32", "u64", "usize"];
 
+/// The Rust type of a constant (a table's element type).
+fn rust_ty(c: &PolicyConstant) -> &'static str {
+    match c.value {
+        PolicyValue::Int { ty, .. } => ty,
+        PolicyValue::Table { elem, .. } => elem,
+    }
+}
+
+/// `u64` renders as a Java / Kotlin `long`; every other type as `int`.
+fn jvm_long(c: &PolicyConstant) -> bool {
+    rust_ty(c) == "u64"
+}
+
+/// The `NVE_<NAME>` (and, for a table, `NVE_<NAME>_COUNT`) names a constant renders in C; Java
+/// fields are the same names without the prefix.
+fn c_names(c: &PolicyConstant) -> Vec<String> {
+    let mut names = vec![format!("NVE_{}", c.name)];
+    if matches!(c.value, PolicyValue::Table { .. }) {
+        names.push(format!("NVE_{}_COUNT", c.name));
+    }
+    names
+}
+
 /// Values every target can represent: unsigned Rust types, tables of fixed-width elements, and
-/// magnitudes within the target's integer (Java `int` tables, TypeScript's 2^53).
+/// magnitudes within the target's integer (Java / Kotlin `int`, TypeScript's 2^53).
 fn validate(policy: &Policy, langs: &[PolicyLang]) -> Result<(), CodegenError> {
     let fail = |c: &PolicyConstant, why: &str| Err(CodegenError::validation(format!("nve_policy `{}` constant `{}`: {why}", policy.family, c.name)));
     let kebab = policy.family.split('-').all(|w| !w.is_empty() && w.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()));
@@ -86,8 +113,9 @@ fn validate(policy: &Policy, langs: &[PolicyLang]) -> Result<(), CodegenError> {
         if matches!(c.value, PolicyValue::Table { .. }) && ty == "usize" && langs.contains(&PolicyLang::C) {
             return fail(c, "a C table needs a fixed-width element type, not usize");
         }
-        if matches!(c.value, PolicyValue::Table { .. }) && langs.contains(&PolicyLang::Java) && max > i32::MAX as u64 {
-            return fail(c, "a Java table holds `int` entries (<= i32::MAX)");
+        let jvm = langs.iter().any(|l| matches!(l, PolicyLang::Java | PolicyLang::Kotlin));
+        if jvm && !jvm_long(c) && max > i32::MAX as u64 {
+            return fail(c, &format!("a `{ty}` renders as a Java / Kotlin `int` (<= i32::MAX); declare it `u64` for `long`"));
         }
         if langs.contains(&PolicyLang::TypeScript) && max > (1 << 53) {
             return fail(c, "TypeScript numbers are exact only up to 2^53");
@@ -224,18 +252,18 @@ fn render_java(p: &Policy) -> String {
     let _ = writeln!(o, "public final class {container} {{\n    private {container}() {{}}");
     for c in p.constants {
         o.push('\n');
+        let (ty, suffix) = if jvm_long(c) { ("long", "L") } else { ("int", "") };
         match c.value {
             PolicyValue::Int { value, .. } => {
                 javadoc(&mut o, "    ", c.doc);
-                let (ty, suffix) = if value > i32::MAX as u64 { ("long", "L") } else { ("int", "") };
                 let _ = writeln!(o, "    public static final {ty} {} = {value}{suffix};", c.name);
             }
             PolicyValue::Table { values, .. } => {
-                let _ = writeln!(o, "    private static final int[] {} = {{{}}};", c.name, list(values));
+                let _ = writeln!(o, "    private static final {ty}[] {} = {{{}}};", c.name, list(values));
                 let _ = writeln!(o, "    /** Number of entries of {{@link #{}(int)}}. */", camel(c.name));
                 let _ = writeln!(o, "    public static final int {}_COUNT = {};", c.name, values.len());
                 javadoc(&mut o, "    ", c.doc);
-                let _ = writeln!(o, "    public static int {}(int index) {{\n        return {}[index];\n    }}", camel(c.name), c.name);
+                let _ = writeln!(o, "    public static {ty} {}(int index) {{\n        return {}[index];\n    }}", camel(c.name), c.name);
             }
         }
     }
@@ -249,10 +277,13 @@ fn render_kotlin(p: &Policy) -> String {
     let _ = writeln!(o, "object {} {{", policy_container(p));
     for c in p.constants {
         block_doc(&mut o, "    ", "/**", c.doc);
+        let (ty, suffix) = if jvm_long(c) { ("Long", "L") } else { ("Int", "") };
         let _ = match c.value {
-            PolicyValue::Int { value, .. } if value > i32::MAX as u64 => writeln!(o, "    const val {}: Long = {value}L", c.name),
-            PolicyValue::Int { value, .. } => writeln!(o, "    const val {}: Int = {value}", c.name),
-            PolicyValue::Table { values, .. } => writeln!(o, "    val {}: List<Int> = listOf({})", c.name, list(values)),
+            PolicyValue::Int { value, .. } => writeln!(o, "    const val {}: {ty} = {value}{suffix}", c.name),
+            PolicyValue::Table { values, .. } => {
+                let items: Vec<String> = values.iter().map(|v| format!("{v}{suffix}")).collect();
+                writeln!(o, "    val {}: List<{ty}> = listOf({})", c.name, items.join(", "))
+            }
         };
     }
     o.push_str("}\n");
@@ -293,12 +324,26 @@ fn render_dart(p: &Policy) -> String {
 /// discovered `specs` of their module.
 pub fn generate_policy_files(policies: &[&Policy], specs: &[DirectSpec]) -> Result<Vec<GeneratedFile>, CodegenError> {
     let mut out = Vec::new();
+    // Global C macro names: the core ABI's, then every C-consuming policy's.
+    let mut c_owners: BTreeMap<String, String> =
+        nve_abi::schema::core_abi_descriptor().consts.iter().map(|c| (c.name.to_owned(), "nve_abi::CORE_CONSTS".to_owned())).collect();
     for (i, p) in policies.iter().enumerate() {
         if policies[..i].iter().any(|q| q.family == p.family) {
             return Err(CodegenError::validation(format!("nve_policy family `{}` is registered twice", p.family)));
         }
         let langs = policy_langs(p);
         validate(p, &langs)?;
+        let mut own = BTreeSet::new();
+        for name in p.constants.iter().flat_map(c_names) {
+            if !own.insert(name.clone()) {
+                return Err(CodegenError::validation(format!("nve_policy `{}`: `{name}` is declared twice (a constant and a table count?)", p.family)));
+            }
+            if langs.contains(&PolicyLang::C)
+                && let Some(owner) = c_owners.insert(name.clone(), format!("nve_policy `{}`", p.family))
+            {
+                return Err(CodegenError::validation(format!("nve_policy `{}`: C macro `{name}` collides with {owner}", p.family)));
+            }
+        }
         for lang in langs {
             let content = match lang {
                 PolicyLang::C => render_c(p),

@@ -445,7 +445,7 @@ pub fn check_codegen_hygiene_and_dart_53bit(idx: &RepoIndex) -> Vec<Violation> {
     assert!(scanned > 0, "codegen hygiene scanner must scan > 0 target files");
 
     for &legacy_path in LEGACY_CODEGEN_PATHS {
-        if idx.root.join(legacy_path).exists() {
+        if idx.exists(legacy_path) {
             violations.push(Violation::new(
                 legacy_path,
                 1,

@@ -20,6 +20,7 @@ pub mod extension_points;
 pub mod state_border_guard;
 pub mod examples_dag;
 pub mod gpu_drop_order_guard;
+pub mod guards;
 pub mod host_runtimes;
 pub mod handle_hygiene;
 pub mod hot_path;
@@ -35,20 +36,17 @@ pub mod source_lexer;
 pub mod svg_native_guard;
 pub mod native_build;
 pub mod purity;
+pub mod repo_index;
 pub mod rpc_dag;
 pub mod spec_registry;
 pub mod sync_layout;
 pub mod theme_hygiene;
 pub mod ui_focus_guard;
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::{OnceLock, RwLock};
 
-use guppy::graph::PackageGraph;
-use guppy::MetadataCommand;
+pub use repo_index::{repo_index, DiskTree, RepoIndex, SourceTree};
 
 /// Documentation files legitimately citing historical acronyms or retired buzzwords.
 pub const DOC_EXCLUDES: &[&str] = &[
@@ -157,114 +155,6 @@ pub struct ParsedRustFile {
     pub ast: syn::File,
 }
 
-pub struct RepoIndex {
-    pub root: PathBuf,
-    pub tracked: Vec<String>,
-    pub graph: PackageGraph,
-    text_cache: RwLock<BTreeMap<String, Option<String>>>,
-    rust_kinds: OnceLock<rust_modules::RustFileKinds>,
-}
-
-impl RepoIndex {
-    fn build() -> Self {
-        let root = repo_root();
-        let tracked = git_tracked_files(&root);
-        let mut cmd = MetadataCommand::new();
-        cmd.current_dir(&root)
-            .other_options(["--offline", "--locked"]);
-        let graph = PackageGraph::from_command(&mut cmd)
-            .expect("guppy failed to load workspace cargo metadata");
-        Self {
-            root,
-            tracked,
-            graph,
-            text_cache: RwLock::new(BTreeMap::new()),
-            rust_kinds: OnceLock::new(),
-        }
-    }
-
-    /// Production vs test Rust files by the workspace module trees ([`rust_modules`]).
-    pub fn rust_file_kinds(&self) -> &rust_modules::RustFileKinds {
-        self.rust_kinds
-            .get_or_init(|| rust_modules::RustFileKinds::build(&self.root, &rust_modules::crate_roots(self)))
-    }
-
-    /// [`source_files::is_production_source`] over this repository's module trees.
-    pub fn is_production_source(&self, rel: &str) -> bool {
-        source_files::is_production_source(self.rust_file_kinds(), rel)
-    }
-
-    /// [`source_files::is_test_tooling`] over this repository's module trees: Rust test-ness by
-    /// the module tree, never by file name.
-    pub fn is_test_tooling(&self, rel: &str) -> bool {
-        source_files::is_test_tooling(self.rust_file_kinds(), rel)
-    }
-
-    pub fn read_text(&self, rel: &str) -> Option<String> {
-        if let Ok(guard) = self.text_cache.read()
-            && let Some(cached) = guard.get(rel)
-        {
-            return cached.clone();
-        }
-        let val = fs::read_to_string(self.root.join(rel)).ok();
-        if let Ok(mut guard) = self.text_cache.write() {
-            guard.insert(rel.to_string(), val.clone());
-        }
-        val
-    }
-
-    pub fn parse_rust(&self, rel: &str) -> Option<ParsedRustFile> {
-        let raw = self.read_text(rel)?;
-        let ast = syn::parse_file(&raw)
-            .map_err(|e| {
-                format!(
-                    "{rel}:{}:{}: {e}",
-                    e.span().start().line,
-                    e.span().start().column
-                )
-            })
-            .expect("workspace Rust file must parse with syn");
-        Some(ParsedRustFile { raw, ast })
-    }
-
-    pub fn parse_rust_if_contains(&self, rel: &str, needle: &str) -> Option<ParsedRustFile> {
-        let raw = self.read_text(rel)?;
-        if !raw.contains(needle) {
-            return None;
-        }
-        let ast = syn::parse_file(&raw)
-            .map_err(|e| {
-                format!(
-                    "{rel}:{}:{}: {e}",
-                    e.span().start().line,
-                    e.span().start().column
-                )
-            })
-            .expect("workspace Rust file must parse with syn");
-        Some(ParsedRustFile { raw, ast })
-    }
-
-    pub fn rs_files_under(&self, dir_prefix: &str) -> Vec<String> {
-        let target_dir = self.root.join(dir_prefix.trim_end_matches('/'));
-        if !target_dir.exists() {
-            return Vec::new();
-        }
-        let mut all = Vec::new();
-        walk_files_no_symlinks(&target_dir, &mut all);
-        all.into_iter()
-            .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("rs"))
-            .map(|p| rel_path(&self.root, &p))
-            .filter(|rel| !is_nve_spec_rs(rel))
-            .collect()
-    }
-}
-
-static REPO_INDEX: OnceLock<RepoIndex> = OnceLock::new();
-
-pub fn repo_index() -> &'static RepoIndex {
-    REPO_INDEX.get_or_init(RepoIndex::build)
-}
-
 pub fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
@@ -286,9 +176,11 @@ pub fn rel_path(root: &Path, path: &Path) -> String {
 /// Files ending in `.nve.rs` anywhere else (e.g. under `src/`) are NOT excluded from workspace
 /// Rust scanners and are additionally rejected by [`hygiene::check_nve_spec_rs_locations`].
 pub fn is_nve_spec_rs(rel: &str) -> bool {
-    rel.ends_with(".nve.rs")
-        && (rel.contains("/spec/") || rel.starts_with("packages/core/codegen/tests/fixtures/"))
+    rel.ends_with(".nve.rs") && (rel.contains("/spec/") || rel.starts_with(CODEGEN_FIXTURES_DIR))
 }
+
+/// Codegen test fixtures: `.nve.rs` specs that are inputs of codegen tests, never module specs.
+pub const CODEGEN_FIXTURES_DIR: &str = "packages/core/codegen/tests/fixtures/";
 
 pub fn is_self_invariant_file(rel: &str) -> bool {
     rel.starts_with("packages/tools/arch-invariants/") || rel.starts_with("lints/ast-grep/")
@@ -310,14 +202,6 @@ pub fn line_at(src: &str, line_1based: usize) -> &str {
     src.lines()
         .nth(line_1based.saturating_sub(1))
         .unwrap_or("")
-}
-
-pub fn find_files_named(dir: &Path, filename: &str) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    walk_files_no_symlinks(dir, &mut out);
-    out.into_iter()
-        .filter(|p| p.file_name().and_then(|n| n.to_str()) == Some(filename))
-        .collect()
 }
 
 pub fn assert_no_violations(invariant: &str, violations: &[Violation]) {
@@ -405,24 +289,6 @@ pub fn assert_staged_ratchet(
             );
         }
     }
-}
-
-fn git_tracked_files(root: &Path) -> Vec<String> {
-    let out = Command::new("git")
-        .arg("ls-files")
-        .arg("-z")
-        .current_dir(root)
-        .output()
-        .expect("git ls-files failed");
-    assert!(out.status.success(), "git ls-files exited non-zero");
-    let mut files: Vec<String> = out
-        .stdout
-        .split(|&b| b == 0)
-        .filter(|s| !s.is_empty())
-        .map(|s| String::from_utf8_lossy(s).replace('\\', "/"))
-        .collect();
-    files.sort();
-    files
 }
 
 pub fn walk_files_no_symlinks(dir: &Path, out: &mut Vec<PathBuf>) {

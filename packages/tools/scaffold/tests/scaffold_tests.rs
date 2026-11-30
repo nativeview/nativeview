@@ -106,3 +106,59 @@ fn shared_file_edits_insert_sorted_and_writes_never_overwrite() {
     let again = p.write(&dir).expect_err("second write must refuse to overwrite");
     assert_eq!(again.kind(), std::io::ErrorKind::AlreadyExists);
 }
+
+/// Every file under `dir` with its content (directories as `<dir>/`), to compare whole trees.
+fn snapshot(dir: &Path) -> Vec<(String, Option<Vec<u8>>)> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for entry in fs::read_dir(&d).expect("read dir").flatten() {
+            let path = entry.path();
+            let rel = path.strip_prefix(dir).expect("under dir").to_string_lossy().into_owned();
+            if path.is_dir() {
+                out.push((format!("{rel}/"), None));
+                stack.push(path);
+            } else {
+                out.push((rel, Some(fs::read(&path).expect("read"))));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Failure injection with real file-system errors: a failing replace of the last edited file
+/// (a directory stands where it goes) and a failing create (a file stands where a module
+/// directory goes) each leave the tree byte-identical, the other edit restored and every created
+/// file and directory gone.
+#[test]
+fn a_failing_write_rolls_everything_back() {
+    let p = plan("probe-cap", &[Leaf::Web], false).expect("plan");
+    let edits: Vec<&str> = p.files.iter().filter(|f| f.edits_existing).map(|f| f.rel.as_str()).collect();
+    assert!(edits.len() >= 2, "the plan edits several shared files: {edits:?}");
+    let seeded = |name: &str| {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+        let _ = fs::remove_dir_all(&dir);
+        for rel in &edits {
+            let path = dir.join(rel);
+            fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+            fs::write(&path, format!("original {rel}\n")).expect("seed");
+        }
+        dir
+    };
+
+    let dir = seeded("scaffold-rollback-replace");
+    let last = dir.join(edits[edits.len() - 1]);
+    fs::remove_file(&last).expect("unseed");
+    fs::create_dir_all(last.join("blocker")).expect("a non-empty directory where the edit goes");
+    let before = snapshot(&dir);
+    p.write(&dir).expect_err("renaming over a non-empty directory fails");
+    assert_eq!(snapshot(&dir), before, "a failed replace restores the earlier edits and removes every new file");
+
+    let dir = seeded("scaffold-rollback-create");
+    fs::create_dir_all(dir.join("packages/modules/probe-cap")).expect("module dir");
+    fs::write(dir.join("packages/modules/probe-cap/web"), "a file where the web leaf directory goes").expect("blocker");
+    let before = snapshot(&dir);
+    p.write(&dir).expect_err("creating under a file fails");
+    assert_eq!(snapshot(&dir), before, "a failed create removes the files and directories created before it");
+}

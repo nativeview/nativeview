@@ -3,7 +3,6 @@
 //! hook enforcement, and the monotonic 650-line production `.rs` ratchet across `packages/` + `hosts/`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 pub use crate::persistence_guard::{
     BANNED_LEGACY_PERSISTENCE_PATH_TOKENS, BANNED_LEGACY_PERSISTENCE_SYMBOLS,
@@ -12,8 +11,8 @@ pub use crate::persistence_guard::{
 };
 use crate::source_files::cfg_test_line_ranges;
 use crate::{
-    DOC_EXCLUDES, RepoIndex, Violation, find_files_named, is_binary_ext, is_cfg_test_attr,
-    is_nve_spec_rs, is_self_invariant_file, rel_path,
+    DOC_EXCLUDES, RepoIndex, Violation, is_binary_ext, is_cfg_test_attr, is_nve_spec_rs,
+    is_self_invariant_file,
 };
 
 pub const MAX_PROD_LINES: usize = 650;
@@ -172,7 +171,7 @@ pub fn misnamed_generated_banner<'a>(rel: &str, content: &'a str) -> Option<(usi
     })?;
     let in_java_gen = rel.contains("dev/nve/host/generated/");
     let has_dot_gen =
-        Path::new(rel).file_name().and_then(|n| n.to_str()).is_some_and(|n| n.contains(".generated."));
+        std::path::Path::new(rel).file_name().and_then(|n| n.to_str()).is_some_and(|n| n.contains(".generated."));
     (!in_java_gen && !has_dot_gen).then_some((i + 1, line))
 }
 
@@ -301,27 +300,26 @@ pub fn detect_personal_endpoint_or_path(line: &str, is_test_or_doc: bool) -> Opt
 /// Checks every `packages/**` crate has `README.md` (>= 5 non-empty lines) and checks whether
 /// every library crate's `src/lib.rs` includes `doc = include_str!("../README.md")` under `doctest`.
 pub fn check_crate_readmes_and_doctest_hooks(idx: &RepoIndex) -> (Vec<Violation>, Vec<Violation>) {
-    let manifests = find_files_named(&idx.root.join("packages"), "Cargo.toml");
+    let manifests: Vec<String> = idx.files_under("packages").into_iter().filter(|r| r.ends_with("/Cargo.toml")).collect();
     assert!(!manifests.is_empty(), "expected crates under packages/");
     let mut v_readme = Vec::new();
     let mut v_doctest = Vec::new();
-    for manifest in manifests {
-        let crate_dir = manifest.parent().expect("Cargo.toml has parent dir");
-        let (readme, doctest) = crate_readme_and_doctest_hook(&idx.root, crate_dir, |rel| idx.read_text(rel));
+    for manifest in &manifests {
+        let crate_dir = manifest.trim_end_matches("/Cargo.toml");
+        let (readme, doctest) = crate_readme_and_doctest_hook(crate_dir, |rel| idx.read_text(rel));
         v_readme.extend(readme);
         v_doctest.extend(doctest);
     }
     (v_readme, v_doctest)
 }
 
-/// The README (>= 5 non-empty lines) and `src/lib.rs` doctest-hook rules for one crate directory
-/// under `root`, reading repository-relative files through `read`.
+/// The README (>= 5 non-empty lines) and `src/lib.rs` doctest-hook rules for one repository-relative
+/// crate directory, reading repository-relative files through `read`.
 pub fn crate_readme_and_doctest_hook(
-    root: &Path,
-    crate_dir: &Path,
+    crate_dir: &str,
     read: impl Fn(&str) -> Option<String>,
 ) -> (Option<Violation>, Option<Violation>) {
-    let rel = rel_path(root, &crate_dir.join("README.md"));
+    let rel = format!("{crate_dir}/README.md");
     let readme = match read(&rel) {
         None => Some(Violation::new(rel, 0, "", "Every workspace crate under packages/ must have a factual README.md")),
         Some(content) => {
@@ -331,7 +329,7 @@ pub fn crate_readme_and_doctest_hook(
             })
         }
     };
-    let lib_rel = rel_path(root, &crate_dir.join("src/lib.rs"));
+    let lib_rel = format!("{crate_dir}/src/lib.rs");
     let doctest = read(&lib_rel).and_then(|src| {
         let has_hook = syn::parse_file(&src).is_ok_and(|ast| has_readme_doctest_attr(&ast));
         (!has_hook).then(|| {

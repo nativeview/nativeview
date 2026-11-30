@@ -3,7 +3,9 @@
 # tree, in one persistent snapshot worktree with its own warm `target/` (`<git-common-dir>/nve-land-check`,
 # serialized by a lock), then runs:
 #   1. `cargo check --locked --workspace --all-targets` (every crate, example and test target);
-#   2. the build-only (compile + link, no tests) consumer suites of every changed shared host path (`consumers-of`), skipping
+#   2. the placement growth guard (arch-invariants `placement::growth`) over <base>..<commit>: every
+#      placement table growth needs a `Placement-Growth: <TABLE> <key>: <reason>` commit trailer;
+#   3. the build-only (compile + link, no tests) consumer suites of every changed shared host path (`consumers-of`), skipping
 #      (and naming) those this machine cannot build.
 #
 # Usage:
@@ -168,11 +170,25 @@ land_print_plan() {
   printf 'land-check: commit %s, base %s\n' "$(git rev-parse --short "$2")" "${1:+$(git rev-parse --short "$1")}"
   [ -n "$1" ] || printf '  no base: every consumer suite\n'
   printf '  cargo check --locked --workspace --all-targets\n'
+  printf '  placement growth %s..%s\n' "$(land_growth_base "$1" "$2" | cut -c1-9)" "$(git rev-parse --short "$2")"
   printf '  consumer suites:%s\n' "${LAND_RUN:- none}"
   if [ -n "$LAND_SKIP" ]; then
     printf '  skipped (not buildable here):\n'
     printf '%s' "$LAND_SKIP" | sed 's/^/    /'
   fi
+}
+
+# Base of the placement growth range: the landing base, else the commit's parent (a new `main`).
+land_growth_base() {
+  if [ -n "$1" ]; then printf '%s\n' "$1"; else git rev-parse -q --verify "$2~1^{commit}"; fi
+}
+
+# The placement growth guard over `<base>..<commit>` in the current (snapshot) tree.
+land_placement_growth() {
+  local base
+  base="$(land_growth_base "$LAND_BASE" "$LAND_COMMIT")" || { echo "root commit: no placement growth base"; return 0; }
+  NVE_PLACEMENT_BASE="$base" NVE_PLACEMENT_HEAD="$LAND_COMMIT" \
+    cargo test --locked -q -p nve-arch-invariants --test placement -- --exact growth::placement_tables_only_shrink
 }
 
 # Holds `$1` (a directory lock) for this process; steals it from a dead holder.
@@ -249,6 +265,8 @@ land_run() {
 
   printf '\n== cargo check --workspace --all-targets ==\n'
   cargo check --locked --workspace --all-targets || { status=1; failed="$failed cargo-check"; }
+  printf '\n== placement growth ==\n'
+  land_placement_growth || { status=1; failed="$failed placement-growth"; }
   if [ -n "$LAND_RUN" ]; then
     printf '\n== codegen abi ==\n'
     cargo run --locked -q -p nve-cli -- codegen abi >/dev/null || { status=1; failed="$failed codegen"; }

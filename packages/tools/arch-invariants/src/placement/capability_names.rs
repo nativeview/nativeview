@@ -12,8 +12,6 @@
 //! slice that retires it, if any); a grown or shrunk count and stale exceptions fail.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
-use std::path::Path;
 
 use syn::visit::Visit;
 
@@ -22,7 +20,7 @@ use super::backend_tree::BackendTree;
 use super::{count_violation, identifier_words, matching_token, why_violations, Slice};
 use crate::is_cfg_test_attr;
 use crate::rust_modules::RustFileKind;
-use crate::Violation;
+use crate::{SourceTree, Violation};
 
 /// Capability tokens that are not (yet) module directory names.
 pub const STATIC_TOKENS: &[&str] = &[
@@ -84,15 +82,8 @@ pub fn capability_tokens(module_dirs: &[String]) -> Vec<Vec<String>> {
 }
 
 /// Directory names under `packages/modules/`.
-pub fn module_dirs(root: &Path) -> Vec<String> {
-    let Ok(dir) = fs::read_dir(root.join("packages/modules")) else { return Vec::new() };
-    let mut out: Vec<String> = dir
-        .flatten()
-        .filter(|e| e.path().is_dir())
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .collect();
-    out.sort();
-    out
+pub fn module_dirs(source: &dyn SourceTree) -> Vec<String> {
+    source.dirs_in("packages/modules")
 }
 
 /// Capability-named path components and items of one backend source file.
@@ -194,14 +185,14 @@ impl<'ast> Visit<'ast> for ItemNames {
 }
 
 /// Every capability-named hit in the backend files of `tree` that are not test code, read from
-/// `root`.
-pub fn scan_backend_name_hits(root: &Path, tree: &BackendTree, tokens: &[Vec<String>]) -> BTreeSet<NameHit> {
+/// `source`.
+pub fn scan_backend_name_hits(source: &dyn SourceTree, tree: &BackendTree, tokens: &[Vec<String>]) -> BTreeSet<NameHit> {
     let mut hits = BTreeSet::new();
     for (rel, f) in &tree.files {
         if f.kind == RustFileKind::Test {
             continue;
         }
-        let Ok(text) = fs::read_to_string(root.join(rel)) else { continue };
+        let Some(text) = source.read_text(rel) else { continue };
         let Ok(ast) = syn::parse_file(&text) else { continue };
         hits.extend(file_hits(tokens, rel, &ast));
     }

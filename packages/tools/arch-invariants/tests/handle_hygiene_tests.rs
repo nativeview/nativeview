@@ -1,6 +1,6 @@
 //! Unit tests for typed domain handle hygiene (`NodeId`/`SurfaceId` privacy & repr locks,
 //! `StoreNodeId` removal, and bare/wrapped primitive handle parameter scanning), split out of
-//! `unit_tests.rs` to stay under `[INV:max-650-lines]`.
+//! `unit_tests/` to stay under `[INV:max-650-lines]`.
 
 use nve_arch_invariants::ast_layout;
 

@@ -7,10 +7,9 @@ mod names;
 mod template;
 mod templates;
 mod workspace;
+mod write;
 
 use std::fmt;
-use std::fs;
-use std::io::{self, Write as _};
 use std::path::Path;
 use std::str::FromStr;
 
@@ -128,26 +127,6 @@ impl ModulePlan {
         let mut out = vec![format!("nve-{}", self.name.kebab)];
         out.extend(self.request.leaves.iter().filter(|l| l.is_rust()).map(|l| format!("nve-{}-{l}", self.name.kebab)));
         out
-    }
-
-    /// Writes the plan under `root`. New files are created exclusively: when any of them exists,
-    /// nothing is written.
-    pub fn write(&self, root: &Path) -> io::Result<()> {
-        if let Some(taken) = self.files.iter().find(|f| !f.edits_existing && root.join(&f.rel).exists()) {
-            return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("{} already exists", taken.rel)));
-        }
-        for file in &self.files {
-            let path = root.join(&file.rel);
-            if let Some(dir) = path.parent() {
-                fs::create_dir_all(dir)?;
-            }
-            if file.edits_existing {
-                fs::write(&path, &file.content)?;
-            } else {
-                fs::OpenOptions::new().write(true).create_new(true).open(&path)?.write_all(file.content.as_bytes())?;
-            }
-        }
-        Ok(())
     }
 }
 
