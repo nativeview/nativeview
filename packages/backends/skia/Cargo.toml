@@ -37,6 +37,7 @@ nve-engine = { workspace = true }
 nve-store = { workspace = true }
 nve-backend-headless = { workspace = true }
 nve-layout = { workspace = true }
+nve-resources = { workspace = true }
 cosmic-text = { workspace = true }
 unicode-segmentation = { workspace = true }
 base64 = { workspace = true }

@@ -10,6 +10,7 @@ members = [
     "packages/core/tables",
     "packages/core/engine",
     "packages/core/layout",
+    "packages/core/resources",
     "packages/core/runtime",
     "packages/core/dioxus-macros",
     "packages/core/dioxus",
@@ -129,6 +130,7 @@ nve-abi-macros = { version = "0.1.0", path = "packages/core/abi-macros" }
 nve-tables = { version = "0.1.0", path = "packages/core/tables" }
 nve-engine = { version = "0.1.0", path = "packages/core/engine" }
 nve-layout = { version = "0.1.0", path = "packages/core/layout" }
+nve-resources = { version = "0.1.0", path = "packages/core/resources" }
 nve-runtime = { version = "0.1.0", path = "packages/core/runtime" }
 nve-dioxus-macros = { version = "0.1.0", path = "packages/core/dioxus-macros" }
 nve-dioxus = { version = "0.1.0", path = "packages/core/dioxus" }

@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Backend Slimming S7a: `nve-store::lru`, `nve-layout::image_place`, `nve-resources`, X5 `ResourceLoader`, X9 C ABI & Q1 Bench
+
+- **Extracted `slab_lru` → `nve-store::lru`** (`d97b7f5d8`): moved `SlabLru` + tests out of `nve-backend-skia` into `packages/core/store/src/lru.rs`, updated `skia` and `svg/skia`, removed `Pending(S7)` for `skia/slab_lru.rs`.
+- **Extracted `image_cache/placement.rs` → `nve-layout::image_place`** (`976f3173d`): moved quantized decode-bucket selection and `ImageFit` placement math into `packages/core/layout/src/image_place.rs`.
+- **Created `packages/core/resources` (`nve-resources`)**: moved the bounded LRU `ImageCache` state machine, worker, pure-Rust PNG + `data:` URI decoders (`decode` feature), `MemoryPressureLevel`, and deterministic tests out of `nve-backend-skia`; declared X5 `ResourceLoader` and X9 inbound C ABI (`nve_image_cache_{create,destroy,lookup,deliver,fail,trim}`).
+- **Q1 500-image/frame FFI benchmark gate**: `q1_image_cache_ffi_500_hits_per_frame` = **22.9 µs** (`[22.517 µs 22.902 µs 23.285 µs]`, **4.4× faster** than the ≤ 0.1 ms gate).
+- **Placement**: removed `Pending(S7)` for `skia/image_cache/` and `skia/src/image_cache/lru.rs` from `POLICY_FAMILY_BASELINE`; lowered `packages/backends/skia` LOC ceiling (`21_866 → 17_918`, **−3,948 LOC**).
+
+---
+
 ## Backend Slimming S6: Unified Frame Clock & Bitmask Frame-Tick Registry
 
 - **Core (`nve_engine::ext::frame`)**: moved `pub trait FrameTickHook` into `nve_engine::ext::frame` (enforced by `[INV:extension-point-has-consumers]` with 2 non-test production consumers: `nve-motion::MotionRuntimeTickHook` and `nve-backend-skia::SkiaFrameTickAdapter`); added `FrameClock` (wasm32-safe `step_at` + native `step`, shared `clamp_dt_s` with 100 ms `MAX_DT_S` clamp used by `SurfaceRuntime::tick_shared` and `skia-shell`), `FrameWaker` (`Arc<AtomicU64>`), and `FrameTickRegistry` (slot-indexed `u64` active bitmask + `overflow_active: Vec<bool>` for `> 64` parity).

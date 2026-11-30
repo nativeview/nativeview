@@ -218,7 +218,7 @@ pub fn image_key_hash(src: &str, bucket_px: u16) -> ImageKeyHash {
 
 /// Formats a zero-allocation deterministic content-addressed key for inline `ImageSrc::EncodedBytes`
 /// into caller-provided stack buffer `buf` (`"nve-res://enc/<16-hex>-<len>"`).
-pub(crate) fn format_encoded_bytes_key<'a>(bytes: &[u8], buf: &'a mut [u8; 48]) -> &'a str {
+pub fn format_encoded_bytes_key<'a>(bytes: &[u8], buf: &'a mut [u8; 48]) -> &'a str {
     use std::io::Write;
     let hash = xxh64(bytes, 0);
     let mut cur = std::io::Cursor::new(&mut buf[..]);
@@ -227,11 +227,9 @@ pub(crate) fn format_encoded_bytes_key<'a>(bytes: &[u8], buf: &'a mut [u8; 48]) 
     std::str::from_utf8(&buf[..len]).unwrap_or("nve-res://enc/0")
 }
 
-#[cfg(test)]
 static SHARED_IMAGE_CACHE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-#[cfg(test)]
-pub(crate) fn lock_shared_image_cache() -> std::sync::MutexGuard<'static, ()> {
+pub fn lock_shared_image_cache() -> std::sync::MutexGuard<'static, ()> {
     SHARED_IMAGE_CACHE_TEST_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner())

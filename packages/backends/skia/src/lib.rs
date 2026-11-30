@@ -15,7 +15,7 @@ pub mod font;
 pub mod frame_hook;
 pub mod gpu;
 mod hit_test;
-pub mod image_cache;
+pub use nve_resources::image as image_cache;
 pub mod inspector;
 mod interaction;
 mod paint_op;

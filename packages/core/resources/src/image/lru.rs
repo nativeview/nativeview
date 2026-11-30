@@ -22,7 +22,7 @@ use super::{
     ImageDecodeError, ImageSlot, ImageSlotHandle, DEFAULT_MAX_CACHE_BYTES,
     DEFAULT_MAX_CACHE_ENTRIES, MAX_IMAGE_CACHE_SLOTS,
 };
-use crate::gpu::MemoryPressureLevel;
+use crate::MemoryPressureLevel;
 use nve_store::lru::{IdentityU64BuildHasher, SlabLru};
 
 /// Thread-safe bounded quantized LRU cache for decoded images with lazy async worker pool.

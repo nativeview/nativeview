@@ -69,7 +69,6 @@ pub const POLICY_FAMILY_BASELINE: &[FamilyCopy] = &[
     copy("image-cache", "hosts/qt-shell/NveQtImageCache.hpp", 1, Slice::S7),
     copy("image-cache", "hosts/swiftui-kit/Sources/NveSwiftUI/NveImageCache.swift", 1, Slice::S7),
     copy("image-cache", "hosts/swiftui-kit/Sources/NveSwiftUI/NveImageLru.swift", 1, Slice::S7),
-    copy("image-cache", "packages/backends/skia/src/image_cache/lru.rs", 1, Slice::S7),
     copy("image-cache", "packages/core/host-android/src/main/java/dev/nve/android/NveBitmapCache.java", 1, Slice::S7),
     copy("deep-link-queue", "packages/modules/linking/apple/Sources/NveLinkingApple/AppleLinkingHost.swift", 2, Slice::S8),
     copy("deep-link-queue", "packages/modules/linking/cxx/android/NveLinkingAndroid.cpp", 1, Slice::S8),
