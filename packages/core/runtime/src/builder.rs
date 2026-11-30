@@ -226,7 +226,7 @@ impl RuntimeBuilder {
         // Even the never-published first view carries every scene fact (boxed: the pointers
         // survive moving the runtime).
         let mut published_facts = crate::scene_facts::PublishedFacts::new();
-        let (facts, fact_count) = published_facts.publish(None, 0);
+        let (facts, fact_count) = published_facts.publish(None, true, 0);
 
         SurfaceRuntime {
             surface_id: self.surface_id,
