@@ -4,7 +4,7 @@ use nve_backend_web::events::{
     should_intercept_anchor_click, WebEventState,
 };
 use nve_backend_web::key_events::{
-    should_prevent_default_escape, should_prevent_default_widget_key, ArrowAxes,
+    should_prevent_default_close_key, should_prevent_default_widget_key, ArrowAxes,
 };
 use nve_store::{ChangeSet, NodeId, NodeStore};
 use nve_tables::tables::{register_core_tables, ShortcutBindings, Shortcuts};
@@ -233,14 +233,19 @@ fn widget_prevent_default_guards_scroll_and_never_breaks_native_button_or_browse
     // <dialog>; an unconsumed (close request), undispatched or IME-composing one keeps its
     // native default.
     let (consumed, unconsumed, undispatched) = (Some(false), Some(true), None);
-    assert!(should_prevent_default_escape("Escape", none, consumed));
-    assert!(should_prevent_default_escape("GoBack", none, consumed));
-    assert!(!should_prevent_default_escape("Esc", none, consumed));
-    assert!(!should_prevent_default_escape("Escape", none, unconsumed));
-    assert!(!should_prevent_default_escape("Escape", none, undispatched));
-    assert!(!should_prevent_default_escape("Escape", cmd, consumed));
-    assert!(!should_prevent_default_escape("Escape", EventFlags::COMPOSING, consumed));
-    assert!(!should_prevent_default_escape("Enter", none, consumed));
+    assert!(should_prevent_default_close_key("Escape", false, none, consumed));
+    assert!(should_prevent_default_close_key("GoBack", false, none, consumed));
+    assert!(!should_prevent_default_close_key("Esc", false, none, consumed));
+    assert!(!should_prevent_default_close_key("Escape", false, none, unconsumed));
+    assert!(!should_prevent_default_close_key("Escape", false, none, undispatched));
+    assert!(!should_prevent_default_close_key("Escape", false, cmd, consumed));
+    assert!(!should_prevent_default_close_key("Escape", false, EventFlags::COMPOSING, consumed));
+    assert!(!should_prevent_default_close_key("Enter", false, none, consumed));
+    // A key a hook marked as its platform's close request (a TV remote's vendor Back) follows
+    // the same rule, so a consumed one never also navigates browser history.
+    assert!(should_prevent_default_close_key("XF86Back", true, none, consumed));
+    assert!(!should_prevent_default_close_key("XF86Back", true, none, unconsumed));
+    assert!(!should_prevent_default_close_key("Unidentified", true, cmd, consumed));
 }
 
 #[test]

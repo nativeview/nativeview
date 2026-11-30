@@ -1,8 +1,11 @@
 //! Direct typed keyboard/pointer/input event routing, CJK IME composition guards, and
 //! refcounted lazy single-root `wasm32` DOM event delegation backed by [`SurfaceEventTracker`].
 
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
 use nve_abi::hash::HashMap;
-use nve_abi::{EventFlags, EventId, InteractionEvent, NodeId};
+use nve_abi::{EventBatchBuf, EventFlags, EventId, InteractionEvent, NodeId, SurfaceId, TimestampUs};
 use nve_tables::tables::{
     DragDrop, Interaction, Layout, Link, PointerCaptureMode, Scroll, ShortcutBindings, Shortcuts,
     TextInput,
@@ -12,13 +15,8 @@ use nve_store::{ChangeSet, HasEvents, NodeStore, NveTable, SurfaceEventTracker, 
 
 use crate::drag_state::DragNodeMeta;
 pub use crate::input_attrs::{ImeCompositionGuard, InputSyncTracker, IME_PROCESS_KEY_CODE};
+use crate::RenderCallback;
 
-#[cfg(target_arch = "wasm32")]
-use std::cell::RefCell;
-#[cfg(target_arch = "wasm32")]
-use std::rc::Rc;
-#[cfg(target_arch = "wasm32")]
-use nve_abi::TimestampUs;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::closure::Closure;
 #[cfg(target_arch = "wasm32")]
@@ -26,8 +24,29 @@ use wasm_bindgen::JsCast;
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) use crate::events_dom::RootEventDelegator;
-#[cfg(target_arch = "wasm32")]
-use crate::RenderCallback;
+
+/// Shared event-queue handles a live DOM listener (or a synthetic key down) pushes into.
+#[derive(Clone)]
+pub(crate) struct EventSinks {
+    pub(crate) surface_id: Rc<Cell<SurfaceId>>,
+    pub(crate) events: Rc<RefCell<EventBatchBuf>>,
+    pub(crate) state: Rc<RefCell<WebEventState>>,
+    pub(crate) on_event: Rc<RefCell<Option<RenderCallback>>>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) native_sweeps: Rc<RefCell<crate::native_events::NativeEventSweeps>>,
+}
+
+impl EventSinks {
+    /// Queues one key down for the app and notifies the host, which dispatches it synchronously
+    /// and reports back ([`crate::WebBackend::report_key_unconsumed`]): `Some(true)` when the app
+    /// left it unconsumed, `None` when the host reported nothing.
+    pub(crate) fn dispatch_key_down(&self, ts: TimestampUs, target: NodeId, key: &str, code: &str, flags: EventFlags, key_code: u32) -> Option<bool> {
+        self.state.borrow_mut().app_key_unconsumed = None;
+        self.events.borrow_mut().push_key_down(self.surface_id.get(), target, ts, key, code, flags, key_code);
+        notify_event(&self.on_event);
+        self.state.borrow_mut().app_key_unconsumed.take()
+    }
+}
 
 /// Dense node-kind flag: node carries a [`TextInput`] table.
 pub const NODE_KIND_INPUT: u8 = 1 << 0;
@@ -580,7 +599,6 @@ impl Drop for DomListenerGuard {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
 pub(crate) fn notify_event(on_event: &Rc<RefCell<Option<RenderCallback>>>) {
     let cb = on_event.borrow().clone();
     if let Some(cb) = cb {

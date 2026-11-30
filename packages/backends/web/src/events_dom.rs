@@ -1,7 +1,8 @@
 //! Lazy refcounted `wasm32` DOM root event delegation driven by [`SurfaceEventTracker`]
-//! (`nve_store::SurfaceEventTracker`), plus the shared [`EventSinks`] every live listener pushes into.
+//! (`nve_store::SurfaceEventTracker`), plus the DOM side of the [`EventSinks`] every live
+//! listener pushes into.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use nve_abi::{
@@ -23,19 +24,9 @@ use crate::input_attrs::{
     web_composition_update, ImeCompositionGuard, InputSyncTracker,
 };
 use crate::key_events::{parse_dom_node_id, WebKeyHooks};
-use crate::native_events::NativeEventSweeps;
 use crate::pointer_dom::ActivePointerCapture;
-use crate::RenderCallback;
 
-/// Shared event-queue handles a live DOM listener pushes into.
-#[derive(Clone)]
-pub(crate) struct EventSinks {
-    pub(crate) surface_id: Rc<Cell<SurfaceId>>,
-    pub(crate) events: Rc<RefCell<EventBatchBuf>>,
-    pub(crate) state: Rc<RefCell<WebEventState>>,
-    pub(crate) on_event: Rc<RefCell<Option<RenderCallback>>>,
-    pub(crate) native_sweeps: Rc<RefCell<NativeEventSweeps>>,
-}
+pub(crate) use crate::events::EventSinks;
 
 impl EventSinks {
     /// Pushes events through `push(queue, surface, now)`, then notifies the host. The queue

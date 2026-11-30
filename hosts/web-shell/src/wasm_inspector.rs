@@ -83,13 +83,11 @@ pub(crate) fn install_inspector_hooks(
         if ev.repeat() || ev.is_composing() {
             return;
         }
-        let key = ev.key();
-        let is_f12 = key == "F12" && !ev.ctrl_key() && !ev.meta_key() && !ev.alt_key();
-        let is_mod_shift_i = (ev.meta_key() || ev.ctrl_key())
-            && ev.shift_key()
-            && !ev.alt_key()
-            && key.eq_ignore_ascii_case("i");
-        if (!is_f12 && !is_mod_shift_i) || event_belongs_to_other_surface(&ev, &root) {
+        let modifiers =
+            nve_abi::EventFlags::from_modifiers(ev.meta_key(), ev.ctrl_key(), ev.shift_key(), ev.alt_key(), false);
+        if !InspectorFlags::is_toggle_shortcut(&ev.key(), &ev.code(), modifiers)
+            || event_belongs_to_other_surface(&ev, &root)
+        {
             return;
         }
         if let Some(session_rc) = weak_key.upgrade()

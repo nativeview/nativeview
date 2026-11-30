@@ -98,8 +98,7 @@ use nve_abi::hash::HashMap;
 use nve_abi::NodeId;
 use nve_abi::{EventBatchBuf, SurfaceId};
 use nve_engine::ext::input::{
-    DefaultAction, DefaultActionChain, Disposition, InputHookId, InputInterceptor,
-    InterceptorChain, KEY_DOWN,
+    DefaultAction, Disposition, InputHookId, InputInterceptor, KEY_DOWN,
 };
 use nve_tables::keyboard::KeyboardInsets;
 use nve_engine::{BackendApplyStats, BackendError, StoreBackend, Viewport};
@@ -135,8 +134,8 @@ pub use inspector::{
     DEFAULT_FLASH_TTL, MAX_FLASH_RECTS,
 };
 pub use key_events::{
-    is_text_like_input_type, parse_dom_node_id, should_prevent_default_escape, ArrowAxes,
-    KeyDownReplay, WebKeyContext, ARROW_OWNER_SELECTOR,
+    is_text_like_input_type, parse_dom_node_id, should_prevent_default_close_key, ArrowAxes,
+    WebKeyContext, WebKeyDispatcher, WebKeyDown, ARROW_OWNER_SELECTOR,
 };
 #[cfg(target_arch = "wasm32")]
 pub use native_events::{NativeEventBridge, NativeEventMap, NativeEventSweep};
@@ -326,13 +325,13 @@ impl WebBackend {
     }
 
     /// Shared event-queue handles for listeners pushing into this backend.
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) fn event_sinks(&self) -> events_dom::EventSinks {
-        events_dom::EventSinks {
+    pub(crate) fn event_sinks(&self) -> events::EventSinks {
+        events::EventSinks {
             surface_id: Rc::clone(&self.surface_id),
             events: Rc::clone(&self.pending_events),
             state: Rc::clone(&self.event_state),
             on_event: Rc::clone(&self.on_event),
+            #[cfg(target_arch = "wasm32")]
             native_sweeps: Rc::clone(&self.native_event_bridges.sweeps),
         }
     }
@@ -408,22 +407,18 @@ impl WebBackend {
         removed
     }
 
-    /// Replays one key down through the key hooks in the live listener's order: interceptors,
-    /// then (when none consumed it and the app did not, `!app_consumed`) default actions. No
-    /// borrow is held while a hook runs. Zero allocations once warm.
-    pub fn replay_key_down(&self, key: &KeyDownReplay<'_>, app_consumed: bool) -> Disposition {
-        let mut batch = std::mem::take(&mut *self.key_hooks.replay.borrow_mut());
-        key.write(&mut batch);
-        let mut cx = key.cx.clone();
-        let disposition = batch.as_validated().get(0).map_or(Disposition::PassThrough, |ev| {
-            let intercepted = InterceptorChain::intercept_shared(&self.key_hooks.interceptors, &ev, &mut cx);
-            if intercepted.is_consumed() || app_consumed {
-                return intercepted;
-            }
-            DefaultActionChain::run_default_shared(&self.key_hooks.default_actions, &ev, &mut cx)
-        });
-        *self.key_hooks.replay.borrow_mut() = batch;
-        disposition
+    /// Runs one key down through the key hooks in the live listener's order (the same code):
+    /// interceptors, then `app` unless one consumed it (`Some(unconsumed)`, `None`: unreported),
+    /// then default actions unless the app consumed it (a consumed close key prevents the
+    /// default). Zero allocations once warm.
+    pub fn run_key_down(&self, key: &WebKeyDown<'_>, app: impl FnOnce() -> Option<bool>) -> Disposition {
+        self.key_hooks.run(self.surface_id.get(), key, app)
+    }
+
+    /// A handle that sends synthetic key downs through the hooks and the app (see
+    /// [`WebKeyDispatcher`]); it does not keep this backend's hooks alive.
+    pub fn key_dispatcher(&self) -> WebKeyDispatcher {
+        WebKeyDispatcher { hooks: Rc::downgrade(&self.key_hooks), sinks: self.event_sinks() }
     }
 
     /// Element this backend is mounted into (`None` before mount).

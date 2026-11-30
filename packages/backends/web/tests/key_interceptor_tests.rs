@@ -1,12 +1,13 @@
 //! Public key-hook API (`nve_engine::ext::input` on the Web): interceptor / default-action ids
-//! and removal, the live listener's order replayed headlessly ([`WebBackend::replay_key_down`]),
+//! and removal, the live listener's order run headlessly ([`WebBackend::run_key_down`], the same
+//! `WebKeyHooks::run` the listener and [`nve_backend_web::WebKeyDispatcher`] take),
 //! and the per-role arrow ownership table that spatial navigation defers to.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use nve_abi::ValidatedEvent;
-use nve_backend_web::{ArrowAxes, KeyDownReplay, WebBackend, WebKeyContext};
+use nve_backend_web::{ArrowAxes, WebKeyDown, WebBackend, WebKeyContext};
 use nve_engine::ext::input::{DefaultAction, Disposition, InputInterceptor};
 use nve_store::NodeId;
 
@@ -48,11 +49,11 @@ fn removed_interceptors_stop_running_and_ids_are_single_use() {
     let seen = Seen::default();
     let ids = ["first", "second"].map(|name| backend.add_key_interceptor(hook(name, Disposition::PassThrough, &seen)));
     assert_ne!(ids[0], ids[1]);
-    let key = KeyDownReplay::new("ArrowDown", "ArrowDown", 40);
-    assert_eq!(backend.replay_key_down(&key, true), Disposition::PassThrough);
+    let key = WebKeyDown::new("ArrowDown", "ArrowDown", 40);
+    assert_eq!(backend.run_key_down(&key, || Some(false)), Disposition::Consumed, "the app consumed it");
     assert!(backend.remove_key_interceptor(ids[0]));
     assert!(!backend.remove_key_interceptor(ids[0]));
-    assert_eq!(backend.replay_key_down(&key, true), Disposition::PassThrough);
+    assert_eq!(backend.run_key_down(&key, || Some(true)), Disposition::PassThrough);
     let names: Vec<_> = seen.borrow().iter().map(|(n, k, _)| (*n, k.clone())).collect();
     assert_eq!(
         names,
@@ -67,15 +68,19 @@ fn default_actions_run_only_on_keys_nobody_consumed() {
     let interceptor = backend.add_key_interceptor(hook("interceptor", Disposition::PassThrough, &seen));
     let first = backend.add_key_default_action(hook("default", Disposition::PassThrough, &seen));
     backend.add_key_default_action(hook("closer", Disposition::ConsumedPreventDefault, &seen));
-    let key = KeyDownReplay {
+    let key = WebKeyDown {
         cx: WebKeyContext { is_multiline_input: true, ..WebKeyContext::default() },
         target_node: Some(NodeId::new(3, 0)),
-        ..KeyDownReplay::new("GoBack", "", 0)
+        ..WebKeyDown::new("GoBack", "", 0)
     };
 
-    assert_eq!(backend.replay_key_down(&key, true), Disposition::PassThrough, "app consumed it");
+    assert_eq!(
+        backend.run_key_down(&key, || Some(false)),
+        Disposition::ConsumedPreventDefault,
+        "the app consumed a close key: no browser default"
+    );
     assert_eq!(seen.borrow().len(), 1);
-    assert_eq!(backend.replay_key_down(&key, false), Disposition::ConsumedPreventDefault);
+    assert_eq!(backend.run_key_down(&key, || Some(true)), Disposition::ConsumedPreventDefault);
     assert_eq!(
         *seen.borrow(),
         [
@@ -90,7 +95,7 @@ fn default_actions_run_only_on_keys_nobody_consumed() {
     seen.borrow_mut().clear();
     backend.remove_key_interceptor(interceptor);
     backend.add_key_interceptor(hook("swallow", Disposition::Consumed, &seen));
-    assert_eq!(backend.replay_key_down(&key, false), Disposition::Consumed, "intercepted keys never reach default actions");
+    assert_eq!(backend.run_key_down(&key, || Some(true)), Disposition::Consumed, "intercepted keys never reach default actions");
     assert!(backend.remove_key_default_action(first));
     assert!(!backend.remove_key_default_action(first));
     assert_eq!(seen.borrow().len(), 1, "only the swallowing interceptor ran");
@@ -113,24 +118,24 @@ fn replay_events_carry_every_listener_fact() {
         }
     }
     backend.add_key_interceptor(Facts(Rc::clone(&facts)));
-    let key = KeyDownReplay {
+    let key = WebKeyDown {
         modifiers: nve_abi::EventFlags::MOD_SHIFT,
         repeat: true,
         is_composing: true,
         in_text_input: true,
         target_node: Some(NodeId::new(7, 1)),
         timestamp_us: 42,
-        ..KeyDownReplay::new("Enter", "NumpadEnter", 13)
+        ..WebKeyDown::new("Enter", "NumpadEnter", 13)
     };
-    assert!(backend.replay_key_down(&key, false).is_consumed());
+    assert!(backend.run_key_down(&key, || Some(true)).is_consumed());
     assert_eq!(
         facts.borrow_mut().take(),
         Some(("Enter".into(), "NumpadEnter".into(), 13, true, true, true, true, NodeId::new(7, 1), 42))
     );
-    backend.replay_key_down(&KeyDownReplay::new("a", "", 65), false);
+    backend.run_key_down(&WebKeyDown::new("a", "", 65), || Some(true));
     let untargeted = facts.borrow_mut().take().expect("ran");
     assert_eq!((untargeted.3, untargeted.4, untargeted.7), (false, false, NodeId::NULL));
-    assert_eq!(KeyDownReplay::new("a", "", 65).cx.owned_arrows, ArrowAxes::NONE);
+    assert_eq!(WebKeyDown::new("a", "", 65).cx.owned_arrows, ArrowAxes::NONE);
 }
 
 #[test]

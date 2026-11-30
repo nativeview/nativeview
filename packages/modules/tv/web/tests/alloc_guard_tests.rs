@@ -1,8 +1,8 @@
-//! Zero-heap guards for `nve-tv-web` (its key hooks through `WebBackend::replay_key_down`, on warm spatial nav and
+//! Zero-heap guards for `nve-tv-web` (its key hooks through `WebBackend::run_key_down`, on warm spatial nav and
 //! Tizen/webOS remote action dispatch), counted per thread so parallel tests never skew results.
 
 
-use nve_backend_web::{KeyDownReplay, WebBackend};
+use nve_backend_web::{WebKeyDown, WebBackend};
 use nve_engine::ext::input::Disposition;
 use nve_tv::{NodeId, SpatialFocusGroupId, SpatialFocusNode, SpatialRect, WebTvPlatform};
 use nve_tv_web::{WebTvConfig, WebTvController};
@@ -40,15 +40,15 @@ fn warm_controller_spatial_and_tizen_webos_dispatch_allocate_nothing() {
 
     // Warm up per-group memory slots before measuring the 0-alloc steady state.
     for info in [
-        KeyDownReplay::new("ArrowRight", "ArrowRight", 39),
-        KeyDownReplay::new("ArrowDown", "ArrowDown", 40),
-        KeyDownReplay::new("ArrowDown", "ArrowDown", 40),
-        KeyDownReplay::new("ArrowDown", "ArrowDown", 40),
-        KeyDownReplay::new("ArrowDown", "ArrowDown", 40),
-        KeyDownReplay::new("ArrowDown", "ArrowDown", 40),
+        WebKeyDown::new("ArrowRight", "ArrowRight", 39),
+        WebKeyDown::new("ArrowDown", "ArrowDown", 40),
+        WebKeyDown::new("ArrowDown", "ArrowDown", 40),
+        WebKeyDown::new("ArrowDown", "ArrowDown", 40),
+        WebKeyDown::new("ArrowDown", "ArrowDown", 40),
+        WebKeyDown::new("ArrowDown", "ArrowDown", 40),
     ] {
         assert_eq!(
-            tizen_backend.replay_key_down(&info, false),
+            tizen_backend.run_key_down(&info, || Some(true)),
             Disposition::ConsumedPreventDefault
         );
     }
@@ -61,23 +61,23 @@ fn warm_controller_spatial_and_tizen_webos_dispatch_allocate_nothing() {
     webos_tv.set_action_handler(|_, _| true);
 
     let tizen_keys = [
-        KeyDownReplay::new("ArrowRight", "ArrowRight", 39),
-        KeyDownReplay::new("ArrowRight", "ArrowRight", 39),
-        KeyDownReplay::new("ArrowDown", "ArrowDown", 40),
-        KeyDownReplay::new("ArrowLeft", "ArrowLeft", 37),
-        KeyDownReplay::new("ArrowUp", "ArrowUp", 38),
-        KeyDownReplay::new("ArrowDown", "ArrowDown", 40),
-        KeyDownReplay::new("Unidentified", "", 10009),
-        KeyDownReplay::new("Unidentified", "", 10252),
-        KeyDownReplay::new("Unidentified", "", 415),
-        KeyDownReplay::new("Unidentified", "", 403),
-        KeyDownReplay::new("Unidentified", "", 10182),
+        WebKeyDown::new("ArrowRight", "ArrowRight", 39),
+        WebKeyDown::new("ArrowRight", "ArrowRight", 39),
+        WebKeyDown::new("ArrowDown", "ArrowDown", 40),
+        WebKeyDown::new("ArrowLeft", "ArrowLeft", 37),
+        WebKeyDown::new("ArrowUp", "ArrowUp", 38),
+        WebKeyDown::new("ArrowDown", "ArrowDown", 40),
+        WebKeyDown::new("Unidentified", "", 10009),
+        WebKeyDown::new("Unidentified", "", 10252),
+        WebKeyDown::new("Unidentified", "", 415),
+        WebKeyDown::new("Unidentified", "", 403),
+        WebKeyDown::new("Unidentified", "", 10182),
     ];
     let webos_keys = [
-        KeyDownReplay::new("Unidentified", "", 461),
-        KeyDownReplay::new("PageUp", "PageUp", 33),
-        KeyDownReplay::new("PageDown", "PageDown", 34),
-        KeyDownReplay::new("Unidentified", "", 457),
+        WebKeyDown::new("Unidentified", "", 461),
+        WebKeyDown::new("PageUp", "PageUp", 33),
+        WebKeyDown::new("PageDown", "PageDown", 34),
+        WebKeyDown::new("Unidentified", "", 457),
     ];
 
     let ((consumed, moves), allocs) = count_allocs(|| {
@@ -86,7 +86,7 @@ fn warm_controller_spatial_and_tizen_webos_dispatch_allocate_nothing() {
         let mut last_focus = tizen_tv.with_engine(|e| e.focused()).flatten();
         for _ in 0..200 {
             for info in &tizen_keys {
-                if tizen_backend.replay_key_down(info, false) == Disposition::ConsumedPreventDefault {
+                if tizen_backend.run_key_down(info, || Some(true)) == Disposition::ConsumedPreventDefault {
                     count += 1;
                 }
                 let next_focus = tizen_tv.with_engine(|e| e.focused()).flatten();
@@ -96,7 +96,7 @@ fn warm_controller_spatial_and_tizen_webos_dispatch_allocate_nothing() {
                 }
             }
             for info in &webos_keys {
-                if webos_backend.replay_key_down(info, false) == Disposition::ConsumedPreventDefault {
+                if webos_backend.run_key_down(info, || Some(true)) == Disposition::ConsumedPreventDefault {
                     count += 1;
                 }
             }

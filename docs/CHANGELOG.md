@@ -4,6 +4,27 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Backend Slimming S3 Review: App-First Close Keys, One Web Key Order, Precise Consumer Guard
+
+- **P1**: a consumed TV vendor Back (Tizen `10009`, `XF86Back`, `BrowserBack`, Xbox `GamepadB`, `GoBack`) keeps `preventDefault()` like `Escape`: the `nve-tv-web` interceptor marks `WebKeyContext::close_request`, and `should_prevent_default_close_key` (was `should_prevent_default_escape`) applies to every marked key; an unhandled Back keeps the browser default. The live Web key path allocates nothing per key (no `EventBatchBuf` per key down, `surface_root` is a shared `Rc<Element>`); `key_hooks_alloc_tests` proves 0 allocs through interceptors, app and default actions.
+- **One key order**: `WebKeyHooks::run` is the only "interceptors → app → default actions" implementation, used by the DOM listener, `WebKeyDispatcher::key_down` (synthetic keys) and `WebBackend::run_key_down` (replaces `replay_key_down`; `KeyDownReplay` → `WebKeyDown`). Gamepad `B` sends a synthetic `GoBack` through it, so the app hears it first.
+- **Close routing**: the funnel splits a batch after every close key (`ValidatedEvents::split_at`), so the routed `close` follows the unconsumed one; no ABI change.
+- **Guards**: `[INV:extension-point-has-consumers]` resolves trait paths through `use` / renames / globs / absolute paths and ignores the declaring crate; static built-ins (`CloseRequestAction`) count. `REPO_GUARDS` names guards by full path and a module-tree walk fails on unregistered `pub fn check_*` (found `check_unit_extensions`, renamed `unknown_unit_extensions`). Scaffold round trip compares violations without lines.
+- **skia-shell**: shared re-entrant `Rc<RefCell<InterceptorChain>>`; the key down is encoded once; inspector shortcut moved to `nve_layout::InspectorFlags::is_toggle_shortcut` (also web-shell). LOC ceilings: skia-shell 9,348 → 9,297, Web backend 15,928 → 15,917, web-shell 7,021 → 7,019. `land-check.sh run` runs the LOC ratchets in the snapshot.
+- **Benches** (criterion medians of 3 interleaved rounds, load 60–90, so ±30% noise; A = `0f0eb9b87` pre-S3, B = this change, C = S3 HEAD `37bcfc44c`):
+
+  | Bench | Before | After |
+  |---|---|---|
+  | runtime `input_dispatch/keys_64` | 394 ns (A) | 499 ns |
+  | runtime `input_dispatch/pointer_moves_64` | 5.76 µs (A) | 7.21 µs |
+  | runtime `input_dispatch/escape_close_request` | 150 ns (A) | 120 ns |
+  | `tv_web_controller_4_step_nav_200_nodes` | 7.45 µs (A) | 10.2 µs |
+  | `tv_web_controller_tizen_remote_4_keys` | 483 ns (A, interceptors only) | 1.82 µs (full app-first order; best round 476 ns) |
+  | `web_key_interceptors_empty` | 35.1 ns (C) | 2.5 ns |
+  | `web_key_interceptors_2_pass_through` | 40.2 ns (C) | 37.5 ns |
+
+  Round-to-round spread exceeds the A/B gaps (e.g. `pointer_moves_64` B 5.6–19.9 µs); re-measure on an idle machine before reading the runtime / TV rows as regressions.
+
 ## Top-Layer Re-Check 2: Runtime Press Hit in Flutter, Unknown Hits, One Focusability Rule, Paired Orphan Repeats
 
 Commits are named by title (SHAs change with every rebase before landing): *fix(top-layer): Flutter press hit from the runtime; unknown hits skip the policy; orphan repeats start a press* and *fix(focus): one focusability rule (inert, visibility) for engine focus and the focusable fact; gated re-resolve*. Rebased over S4's scene-fact registry, the input gate lives in its `Derived` source: every derived column re-derives only on a store commit or when its `DeriveInputs` move.

@@ -23,7 +23,7 @@ pub type LocCeiling = (&'static str, usize);
 pub const BACKEND_PROD_LOC: &[LocCeiling] = &[
     ("packages/backends/headless", 501),
     ("packages/backends/skia", 21_748),
-    ("packages/backends/web", 15_928),
+    ("packages/backends/web", 15_917),
 ];
 
 pub const HOST_PROD_LOC: &[LocCeiling] = &[
@@ -35,9 +35,9 @@ pub const HOST_PROD_LOC: &[LocCeiling] = &[
     ("hosts/ios-shell", 1_105),
     ("hosts/macos-shell", 1_639),
     ("hosts/qt-shell", 6_474),
-    ("hosts/skia-shell", 9_348),
+    ("hosts/skia-shell", 9_297),
     ("hosts/swiftui-kit", 8_635),
-    ("hosts/web-shell", 7_021),
+    ("hosts/web-shell", 7_019),
     ("hosts/windows-shell", 5_478),
     ("packages/core/host-android", 441),
     ("packages/core/host-cxx", 7_363),
@@ -67,7 +67,7 @@ fn unit_of<'a>(units: &'a [String], rel: &str) -> Option<&'a String> {
 }
 
 /// Tracked files under `units` whose extension is neither code nor a reviewed non-code kind.
-pub fn check_unit_extensions(idx: &RepoIndex, units: &[String]) -> Vec<Violation> {
+pub fn unknown_unit_extensions(idx: &RepoIndex, units: &[String]) -> Vec<Violation> {
     idx.tracked
         .iter()
         .filter(|rel| unit_of(units, rel).is_some())

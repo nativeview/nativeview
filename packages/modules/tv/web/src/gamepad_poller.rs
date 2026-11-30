@@ -5,7 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
-use nve_tv::{GamepadFrame, GamepadRepeater, RemoteInput};
+use nve_tv::{GamepadFrame, GamepadRepeater, RemoteAction, RemoteInput};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
@@ -209,10 +209,9 @@ fn tick(state: &LoopState, now_ms: f64) {
             if !state.running.get() {
                 break;
             }
-            if !input.repeat && crate::dom::active_text_input().blurs_on(input.action) {
-                // Gamepad `B` inside a focused text control blurs it first (closing the OSK),
-                // matching keyboard / TV remote Back.
-                crate::dom::blur_active();
+            if input.action == RemoteAction::Back {
+                // Back goes app-first like a remote's Back key (and blurs a text control first).
+                let _ = controller.press_back_button(input.repeat, input.timestamp_us);
                 continue;
             }
             // DOM focus moves with every input: re-read it so a second input in the same frame

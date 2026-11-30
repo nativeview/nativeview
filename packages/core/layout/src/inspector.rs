@@ -47,6 +47,16 @@ impl InspectorFlags {
             | Self::PICKER_MODE.0,
     );
 
+    /// The inspector toggle shortcut every host binds (devtools convention): `F12`, or
+    /// `Cmd/Ctrl+Shift+I` (by key or physical `KeyI`), without `Alt`.
+    #[inline]
+    pub fn is_toggle_shortcut(key: &str, code: &str, modifiers: nve_abi::EventFlags) -> bool {
+        let command = modifiers.meta() || modifiers.ctrl();
+        !modifiers.alt()
+            && ((key == "F12" && !command)
+                || (command && modifiers.shift() && (key.eq_ignore_ascii_case("i") || code == "KeyI")))
+    }
+
     #[inline]
     pub const fn from_bits_truncate(bits: u8) -> Self {
         Self(bits & Self::ALL.0)

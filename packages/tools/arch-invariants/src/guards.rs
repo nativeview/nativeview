@@ -8,12 +8,11 @@
 
 use nve_abi::policy::Policy;
 
-use crate::placement::live;
 use crate::{
     ast_enums, bench, close_request_guard, core_controls_guard, dag, direct_ffi_guard, drag_drop_guard, dynamic_type_guard,
     effective_display_guard, examples_dag, extension_points, gpu_drop_order_guard, host_runtimes, hot_path, hygiene, inline_style_keys,
-    native_build, persistence_guard, purity, rpc_dag, scene_abi_guard, scene_facts_guard, skia_native_guard, spec_registry, state_border_guard,
-    svg_native_guard, theme_hygiene, ui_focus_guard, RepoIndex, Violation,
+    native_build, persistence_guard, placement, purity, rpc_dag, scene_abi_guard, scene_facts_guard, skia_native_guard, spec_registry,
+    state_border_guard, svg_native_guard, theme_hygiene, ui_focus_guard, RepoIndex, Violation,
 };
 
 /// Registry inputs the guard crate cannot name itself (the `nve_policy!` registry lives in
@@ -131,13 +130,13 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx theme_hygiene::check_solid_only_as_fill,
     idx theme_hygiene::check_no_theme_tree_scraping,
     idx ui_focus_guard::check_ui_controls_no_focus_signal_hack,
-    idx live::check_backend_allowlist,
-    idx live::check_backend_capability_names,
-    idx live::check_backend_prod_loc,
-    idx live::check_host_prod_loc,
-    idx live::check_host_policy_families,
-    policies live::check_host_policy_constants,
-    policies live::check_host_policy_reads,
+    idx placement::live::check_backend_allowlist,
+    idx placement::live::check_backend_capability_names,
+    idx placement::live::check_backend_prod_loc,
+    idx placement::live::check_host_prod_loc,
+    idx placement::live::check_host_policy_families,
+    policies placement::live::check_host_policy_constants,
+    policies placement::live::check_host_policy_reads,
     graph dag::check_packages_to_hosts_deps,
     graph dag::check_no_memmap2_dep,
     graph dag::check_desktop_zero_gtk3_muda_tray_icon,
@@ -165,31 +164,5 @@ pub fn run_repo_guards(idx: &RepoIndex, inputs: &GuardInputs) -> Vec<(&'static s
 }
 
 #[cfg(test)]
-mod tests {
-    use std::collections::BTreeSet;
-
-    use super::REPO_GUARDS;
-
-    /// Every `pub fn check_*(… &RepoIndex …)` or `(… &PackageGraph)` guard is registered, so a new
-    /// guard reaches the scaffold round trip without anyone remembering to add it.
-    #[test]
-    fn every_repo_guard_is_registered() {
-        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        let mut files = Vec::new();
-        crate::walk_files_no_symlinks(&src, &mut files);
-        let guard_fn = regex::Regex::new(
-            r"pub fn (check_\w+)\s*\(\s*\w+\s*:\s*&(?:RepoIndex|PackageGraph)\s*(?:,\s*\w+\s*:\s*&\[&Policy\]\s*)?,?\s*\)",
-        )
-        .expect("regex");
-        let defined: BTreeSet<String> = files
-            .iter()
-            .filter_map(|p| std::fs::read_to_string(p).ok())
-            .flat_map(|text| guard_fn.captures_iter(&text).map(|c| c[1].to_string()).collect::<Vec<_>>())
-            .collect();
-        let registered: BTreeSet<String> =
-            REPO_GUARDS.iter().map(|g| g.name.rsplit("::").next().unwrap_or(g.name).trim().to_string()).collect();
-        let missing: Vec<&String> = defined.difference(&registered).collect();
-        assert!(missing.is_empty(), "register these guards in REPO_GUARDS (src/guards.rs): {missing:?}");
-        assert!(defined.len() >= 60, "guard scan found only {} guards: is the pattern stale?", defined.len());
-    }
-}
+#[path = "guards_tests.rs"]
+mod tests;

@@ -11,7 +11,9 @@
 //! [`CloseRequestAction`] is the built-in, statically ordered `DefaultAction` #0 of every host
 //! that owns a scene; they dispatch through [`LaidOutScene::dispatch_routing_close_request`] (or
 //! its fallible twin): the one funnel that dispatches a batch, then runs #0 on the close key the
-//! dispatch reported unconsumed.
+//! dispatch reported unconsumed. The app reports a close request as one bit
+//! (`DispatchResult::CLOSE_REQUEST`, the C ABI), so the funnel cuts the batch after every close
+//! key: each part holds at most one, as its last event, and the bit names that key.
 
 use std::convert::Infallible;
 
@@ -49,11 +51,13 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         close_request_owner(self.open_overlays())
     }
 
-    /// Dispatches `events` through `dispatch`; when it reports a close request, runs
-    /// [`CloseRequestAction`] on the batch's last close key and dispatches its `close` through
-    /// `dispatch` too (that dispatch's own close request is ignored: a `close` is no close key).
-    /// `batch` is the host's reused close batch. Returns whether either dispatch dirtied app
-    /// state. Zero steady-state allocations.
+    /// Dispatches `events` through `dispatch`, cut after every close key (a batch without one is
+    /// one dispatch); when a part reports a close request, its close key is unconsumed. Then
+    /// runs [`CloseRequestAction`] on the last unconsumed close key and dispatches its `close`
+    /// through `dispatch` too (that dispatch's own close request is ignored: a `close` is no
+    /// close key). One `close` per call: the scene is not laid out again in between, so a second
+    /// would hit the same overlay. `batch` is the host's reused close batch. Returns whether any
+    /// dispatch dirtied app state. Zero steady-state allocations.
     #[inline]
     pub fn dispatch_routing_close_request(
         &self,
@@ -75,10 +79,24 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         batch: &mut EventBatchBuf,
         mut dispatch: impl FnMut(ValidatedEvents<'_>) -> Result<DispatchResult, E>,
     ) -> Result<bool, E> {
-        let result = dispatch(events)?;
-        let mut dirty = result.is_dirty();
-        if result.is_close_request()
-            && let Some(trigger) = events.iter().filter(ValidatedEvent::is_close_request_key_down).last()
+        let (mut dirty, mut trigger, mut rest) = (false, None, events);
+        loop {
+            let end = rest.iter().position(|ev| ev.is_close_request_key_down()).map_or(rest.len(), |i| i + 1);
+            let (part, tail) = rest.split_at(end);
+            let result = dispatch(part)?;
+            dirty |= result.is_dirty();
+            if result.is_close_request()
+                && let Some(key) = end.checked_sub(1).and_then(|last| part.get(last))
+                && key.is_close_request_key_down()
+            {
+                trigger = Some(key);
+            }
+            if tail.is_empty() {
+                break;
+            }
+            rest = tail;
+        }
+        if let Some(trigger) = trigger
             && CloseRequestAction(self).run(&trigger, batch).is_consumed()
         {
             dirty |= dispatch(batch.as_validated())?.is_dirty();

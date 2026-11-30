@@ -16,7 +16,7 @@ Web TV D-Pad / remote / gamepad controller (`packages/modules/tv/web`, leaf back
 - **Lifecycle**: `install` hands the backend a strong handle; action handlers should capture `WebTvController::downgrade()`. `uninstall` removes the interceptor, gamepad poller, and handler. No `RefCell` borrow is held across DOM focus / click events or app code, so `focusin` listeners and handlers may re-enter the controller.
 
 ```rust
-use nve_backend_web::{KeyDownReplay, WebBackend};
+use nve_backend_web::{WebKeyDown, WebBackend};
 use nve_engine::ext::input::Disposition;
 use nve_tv::{NodeId, RemoteAction, SpatialFocusNode, SpatialRect, WebTvPlatform};
 use nve_tv_web::{WebTvConfig, WebTvController};
@@ -35,7 +35,7 @@ tv.with_engine(|engine| {
 });
 
 // Replays a key the app's `KeyDown` did not consume.
-let press = |key, key_code| backend.replay_key_down(&KeyDownReplay::new(key, "", key_code), false);
+let press = |key, key_code| backend.run_key_down(&WebKeyDown::new(key, "", key_code), || Some(true));
 assert_eq!(press("ArrowRight", 39), Disposition::ConsumedPreventDefault);
 assert_eq!(tv.with_engine(|e| e.focused()).flatten(), Some(NodeId::new(1, 0)));
 // Tizen Back arrives as legacy keyCode 10009; the app's `KeyDown` left it to the action handler.

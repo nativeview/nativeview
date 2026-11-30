@@ -75,7 +75,7 @@ mod native {
     /// one-key batch too (the live listener builds it only when a hook is registered).
     fn bench_web_key_interceptors(c: &mut Criterion) {
         use nve_abi::ValidatedEvent;
-        use nve_backend_web::{KeyDownReplay, WebKeyContext};
+        use nve_backend_web::{WebKeyDown, WebKeyContext};
         use nve_engine::ext::input::{Disposition, InputInterceptor};
 
         struct PassThrough;
@@ -87,15 +87,15 @@ mod native {
         }
 
         let mut backend = WebBackend::new();
-        let key = KeyDownReplay::new("ArrowDown", "ArrowDown", 40);
+        let key = WebKeyDown::new("ArrowDown", "ArrowDown", 40);
         c.bench_function("web_key_interceptors_empty", |b| {
-            b.iter(|| black_box(backend.replay_key_down(black_box(&key), true)));
+            b.iter(|| black_box(backend.run_key_down(black_box(&key), || Some(false))));
         });
         for _ in 0..2 {
             backend.add_key_interceptor(PassThrough);
         }
         c.bench_function("web_key_interceptors_2_pass_through", |b| {
-            b.iter(|| black_box(backend.replay_key_down(black_box(&key), true)));
+            b.iter(|| black_box(backend.run_key_down(black_box(&key), || Some(false))));
         });
     }
 

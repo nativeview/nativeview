@@ -6,7 +6,7 @@
 
 nve_test_support::install_counting_allocator!();
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use nve_test_support::count_allocs;
@@ -21,6 +21,10 @@ use nve_tables::tables::{Layout, Overlay, OverlayFlags, OverlayLayer};
 struct Log {
     closes: Mutex<Vec<(NodeId, EventFlags)>>,
     close_count: AtomicUsize,
+    /// Timestamps of the routed `close` events (the triggering close key's).
+    close_times: Mutex<Vec<u64>>,
+    /// Timestamp of a close key the app consumes (a listener closed its own popup); 0: none.
+    consume_at: AtomicU64,
 }
 
 struct CloseApp {
@@ -46,10 +50,12 @@ impl RuntimeApp for CloseApp {
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
         let mut changed = false;
         for ev in events.iter() {
-            self.close_request |= self.report && ev.is_close_request_key_down();
+            let consumed = ev.timestamp().0 == self.log.consume_at.load(Ordering::Relaxed);
+            self.close_request |= self.report && ev.is_close_request_key_down() && !consumed;
             if ev.is_custom() && ev.custom_name() == "close" {
                 self.log.close_count.fetch_add(1, Ordering::Relaxed);
                 if self.close_on_request {
+                    self.log.close_times.lock().expect("close log").push(ev.timestamp().0);
                     self.log.closes.lock().expect("close log").push((ev.node(), ev.flags()));
                     self.changes = ChangeSet::default();
                     let mut tx = self.store.tx();
@@ -201,6 +207,31 @@ fn non_escapable_modal_on_top_swallows_the_request() {
     let (mut rt, log, dialog, _) = mount(OverlayFlags::OPEN, OverlayLayer::Popover, true, true);
     assert!(dispatch(&mut rt, &key_batch("Escape", EventFlags::EMPTY)));
     assert_eq!(closes(&log).iter().map(|c| c.0).collect::<Vec<_>>(), [dialog]);
+}
+
+/// The routed `close` names the unconsumed close key (its timestamp), not the batch's last
+/// close key: a consumed key before or after it changes nothing.
+#[test]
+fn the_close_follows_the_unconsumed_close_key_of_a_batch() {
+    let escapable = OverlayFlags::OPEN | OverlayFlags::CLOSE_ON_ESCAPE;
+    for (consumed, unconsumed) in [(7, 8), (8, 7)] {
+        let (mut rt, log, _, popover) = mount(escapable, OverlayLayer::Popover, true, true);
+        log.consume_at.store(consumed, Ordering::Relaxed);
+        let mut batch = EventBatchBuf::with_capacity(3, 32);
+        for ts in [7, 8] {
+            batch.push_key_down(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(ts), "Escape", "Escape", EventFlags::EMPTY, 0);
+        }
+        batch.push_key_down(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(9), "a", "KeyA", EventFlags::EMPTY, 0);
+        assert!(dispatch(&mut rt, &batch));
+        assert_eq!(*log.close_times.lock().expect("close log"), [unconsumed], "consumed key at {consumed}");
+        assert_eq!(closes(&log).iter().map(|c| c.0).collect::<Vec<_>>(), [popover], "one close per batch");
+
+        // Both consumed: nothing closes.
+        let (mut rt, log, ..) = mount(escapable, OverlayLayer::Popover, true, true);
+        log.consume_at.store(7, Ordering::Relaxed);
+        assert!(!dispatch(&mut rt, &key_batch("Escape", EventFlags::EMPTY)));
+        assert_eq!(log.close_count.load(Ordering::Relaxed), 0);
+    }
 }
 
 #[test]

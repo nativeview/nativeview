@@ -1,10 +1,10 @@
-//! `WebTvController` key decisions through `WebBackend::replay_key_down` (native: nodes are
+//! `WebTvController` key decisions through `WebBackend::run_key_down` (native: nodes are
 //! registered through `with_engine` instead of DOM rect collection).
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nve_backend_web::{ArrowAxes, KeyDownReplay, WebBackend, WebKeyContext};
+use nve_backend_web::{ArrowAxes, WebKeyDown, WebBackend, WebKeyContext};
 use nve_abi::EventBatchBuf;
 use nve_engine::ext::input::{Disposition, InputInterceptor};
 use nve_tv::{NodeId, RemoteAction, SpatialFocusNode, SpatialRect, WebTvPlatform};
@@ -17,15 +17,15 @@ fn n(index: u32) -> NodeId {
     NodeId::new(index, 0)
 }
 
-fn key(key: &str, key_code: u32) -> KeyDownReplay<'_> {
-    KeyDownReplay::new(key, "", key_code)
+fn key(key: &str, key_code: u32) -> WebKeyDown<'_> {
+    WebKeyDown::new(key, "", key_code)
 }
 
-fn held(key: &str, key_code: u32, timestamp_us: u64) -> KeyDownReplay<'_> {
-    KeyDownReplay {
+fn held(key: &str, key_code: u32, timestamp_us: u64) -> WebKeyDown<'_> {
+    WebKeyDown {
         repeat: true,
         timestamp_us,
-        ..KeyDownReplay::new(key, "", key_code)
+        ..WebKeyDown::new(key, "", key_code)
     }
 }
 
@@ -67,17 +67,17 @@ fn record(tv: &WebTvController, handled: &'static [RemoteAction]) -> Calls {
 #[test]
 fn directional_keys_move_focus_and_prevent_default_even_when_blocked() {
     let (backend, tv) = setup(WebTvPlatform::Standard);
-    assert_eq!(backend.replay_key_down(&key("ArrowRight", 39), false), CONSUMED);
+    assert_eq!(backend.run_key_down(&key("ArrowRight", 39), || Some(true)), CONSUMED);
     assert_eq!(focused(&tv), Some(n(1)), "first move initializes focus");
-    assert_eq!(backend.replay_key_down(&key("ArrowRight", 39), false), CONSUMED);
-    assert_eq!(backend.replay_key_down(&key("ArrowRight", 39), false), CONSUMED);
+    assert_eq!(backend.run_key_down(&key("ArrowRight", 39), || Some(true)), CONSUMED);
+    assert_eq!(backend.run_key_down(&key("ArrowRight", 39), || Some(true)), CONSUMED);
     assert_eq!(focused(&tv), Some(n(3)));
     assert_eq!(
-        backend.replay_key_down(&key("ArrowRight", 39), false),
+        backend.run_key_down(&key("ArrowRight", 39), || Some(true)),
         CONSUMED,
         "edge still eats the key"
     );
-    assert_eq!(backend.replay_key_down(&key("ArrowUp", 38), false), CONSUMED);
+    assert_eq!(backend.run_key_down(&key("ArrowUp", 38), || Some(true)), CONSUMED);
     assert_eq!(focused(&tv), Some(n(3)));
 }
 
@@ -85,9 +85,9 @@ fn directional_keys_move_focus_and_prevent_default_even_when_blocked() {
 fn pages_without_focusables_keep_native_arrow_scrolling_and_its_repeats() {
     let mut backend = WebBackend::new();
     let _tv = WebTvController::install(&mut backend, WebTvConfig::detect());
-    assert_eq!(backend.replay_key_down(&key("ArrowDown", 40), false), PASS);
+    assert_eq!(backend.run_key_down(&key("ArrowDown", 40), || Some(true)), PASS);
     assert_eq!(
-        backend.replay_key_down(&held("ArrowDown", 40, 10), false),
+        backend.run_key_down(&held("ArrowDown", 40, 10), || Some(true)),
         PASS,
         "throttled repeat too"
     );
@@ -96,11 +96,11 @@ fn pages_without_focusables_keep_native_arrow_scrolling_and_its_repeats() {
 #[test]
 fn dom_focus_target_resyncs_engine_focus_before_moving() {
     let (backend, tv) = setup(WebTvPlatform::Standard);
-    let info = KeyDownReplay {
+    let info = WebKeyDown {
         target_node: Some(n(3)),
         ..key("ArrowLeft", 37)
     };
-    assert_eq!(backend.replay_key_down(&info, false), CONSUMED);
+    assert_eq!(backend.run_key_down(&info, || Some(true)), CONSUMED);
     assert_eq!(
         focused(&tv),
         Some(n(2)),
@@ -112,7 +112,7 @@ fn dom_focus_target_resyncs_engine_focus_before_moving() {
 fn vendor_legacy_codes_are_resolved_per_platform() {
     let (backend, tv) = setup(WebTvPlatform::AndroidTv);
     assert_eq!(
-        backend.replay_key_down(&key("Unidentified", 22), false),
+        backend.run_key_down(&key("Unidentified", 22), || Some(true)),
         CONSUMED,
         "DPAD_RIGHT"
     );
@@ -156,7 +156,7 @@ fn vendor_legacy_codes_are_resolved_per_platform() {
         ("Unidentified", 457),
         ("Unidentified", 10182),
     ] {
-        assert_eq!(backend.replay_key_down(&key(k, code), false), CONSUMED, "Tizen {code}");
+        assert_eq!(backend.run_key_down(&key(k, code), || Some(true)), CONSUMED, "Tizen {code}");
     }
     assert_eq!(
         calls.borrow().iter().map(|(a, _)| *a).collect::<Vec<_>>(),
@@ -180,11 +180,11 @@ fn vendor_legacy_codes_are_resolved_per_platform() {
     );
     // Tizen 10009 Back inside a text control blurs it first without reaching the app handler.
     let before = calls.borrow().len();
-    let tizen_back_in_input = KeyDownReplay {
+    let tizen_back_in_input = WebKeyDown {
         in_text_input: true,
         ..key("Unidentified", 10009)
     };
-    assert_eq!(backend.replay_key_down(&tizen_back_in_input, false), CONSUMED);
+    assert_eq!(backend.run_key_down(&tizen_back_in_input, || Some(true)), CONSUMED);
     assert_eq!(calls.borrow().len(), before);
     assert_eq!(tv.platform(), WebTvPlatform::Tizen);
 
@@ -222,7 +222,7 @@ fn vendor_legacy_codes_are_resolved_per_platform() {
         ("PageDown", 34),
         ("Unidentified", 457),
     ] {
-        assert_eq!(backend.replay_key_down(&key(k, code), false), CONSUMED, "webOS {code}");
+        assert_eq!(backend.run_key_down(&key(k, code), || Some(true)), CONSUMED, "webOS {code}");
     }
     assert_eq!(
         calls.borrow().iter().map(|(a, _)| *a).collect::<Vec<_>>(),
@@ -244,19 +244,19 @@ fn vendor_legacy_codes_are_resolved_per_platform() {
     );
     // webOS 461 Back inside a text input also blurs first without colliding with normal typing.
     let before = calls.borrow().len();
-    let webos_back_in_input = KeyDownReplay {
+    let webos_back_in_input = WebKeyDown {
         in_text_input: true,
         ..key("Unidentified", 461)
     };
-    assert_eq!(backend.replay_key_down(&webos_back_in_input, false), CONSUMED);
+    assert_eq!(backend.run_key_down(&webos_back_in_input, || Some(true)), CONSUMED);
     assert_eq!(calls.borrow().len(), before);
     assert_eq!(
-        backend.replay_key_down(
-            &KeyDownReplay {
+        backend.run_key_down(
+            &WebKeyDown {
                 in_text_input: true,
                 ..key("a", 65)
             },
-            false
+            || Some(true)
         ),
         PASS
     );
@@ -267,103 +267,103 @@ fn vendor_legacy_codes_are_resolved_per_platform() {
 fn text_inputs_ime_and_shortcuts_pass_through_and_back_releases_the_input() {
     let (backend, tv) = setup(WebTvPlatform::Standard);
     let calls = record(&tv, &[RemoteAction::Back]);
-    let caret = KeyDownReplay {
+    let caret = WebKeyDown {
         in_text_input: true,
         ..key("ArrowLeft", 37)
     };
-    assert_eq!(backend.replay_key_down(&caret, false), PASS);
-    let mut escape_up = KeyDownReplay {
+    assert_eq!(backend.run_key_down(&caret, || Some(true)), PASS);
+    let mut escape_up = WebKeyDown {
         in_text_input: true,
         ..key("ArrowDown", 40)
     };
     assert_eq!(
-        backend.replay_key_down(&escape_up, false),
+        backend.run_key_down(&escape_up, || Some(true)),
         CONSUMED,
         "single-line vertical escape"
     );
     escape_up.cx.is_multiline_input = true;
     assert_eq!(
-        backend.replay_key_down(&escape_up, false),
+        backend.run_key_down(&escape_up, || Some(true)),
         PASS,
         "textarea keeps every arrow"
     );
-    let composing = KeyDownReplay {
+    let composing = WebKeyDown {
         is_composing: true,
         ..key("ArrowDown", 229)
     };
-    assert_eq!(backend.replay_key_down(&composing, false), PASS);
-    let shortcut = KeyDownReplay {
+    assert_eq!(backend.run_key_down(&composing, || Some(true)), PASS);
+    let shortcut = WebKeyDown {
         modifiers: nve_abi::EventFlags::MOD_CTRL,
         ..key("ArrowRight", 39)
     };
-    assert_eq!(backend.replay_key_down(&shortcut, false), PASS);
-    assert_eq!(backend.replay_key_down(&key("a", 65), false), PASS);
+    assert_eq!(backend.run_key_down(&shortcut, || Some(true)), PASS);
+    assert_eq!(backend.run_key_down(&key("a", 65), || Some(true)), PASS);
     assert_eq!(focused(&tv), Some(n(1)), "only the escape key moved focus");
     // Back inside a text control blurs it first; the app only sees the next Back.
-    let back_in_input = KeyDownReplay {
+    let back_in_input = WebKeyDown {
         in_text_input: true,
         ..key("Escape", 27)
     };
-    assert_eq!(backend.replay_key_down(&back_in_input, false), CONSUMED);
+    assert_eq!(backend.run_key_down(&back_in_input, || Some(true)), CONSUMED);
     assert!(
         calls.borrow().is_empty(),
         "the blur press never reaches the app"
     );
     assert_eq!(
-        backend.replay_key_down(&held("Escape", 27, 50_000), false),
+        backend.run_key_down(&held("Escape", 27, 50_000), || Some(true)),
         CONSUMED,
         "its repeat too"
     );
-    assert_eq!(backend.replay_key_down(&key("Escape", 27), false), CONSUMED);
+    assert_eq!(backend.run_key_down(&key("Escape", 27), || Some(true)), CONSUMED);
     assert_eq!(*calls.borrow(), [(RemoteAction::Back, Some(n(1)))]);
 }
 
 #[test]
 fn widgets_that_own_arrows_receive_them_on_their_axes() {
     let (backend, tv) = setup(WebTvPlatform::Standard);
-    assert_eq!(backend.replay_key_down(&key("ArrowRight", 39), false), CONSUMED);
-    let in_tablist = |k, code| KeyDownReplay {
+    assert_eq!(backend.run_key_down(&key("ArrowRight", 39), || Some(true)), CONSUMED);
+    let in_tablist = |k, code| WebKeyDown {
         cx: WebKeyContext { owned_arrows: ArrowAxes::HORIZONTAL, ..WebKeyContext::default() },
         target_node: Some(n(1)),
         ..key(k, code)
     };
     assert_eq!(
-        backend.replay_key_down(&in_tablist("ArrowRight", 39), false),
+        backend.run_key_down(&in_tablist("ArrowRight", 39), || Some(true)),
         PASS,
         "tab switching"
     );
-    let repeat = KeyDownReplay {
+    let repeat = WebKeyDown {
         repeat: true,
         timestamp_us: 10,
         ..in_tablist("ArrowRight", 39)
     };
     assert_eq!(
-        backend.replay_key_down(&repeat, false),
+        backend.run_key_down(&repeat, || Some(true)),
         PASS,
         "held arrow keeps reaching the widget"
     );
     assert_eq!(focused(&tv), Some(n(1)));
     assert_eq!(
-        backend.replay_key_down(&in_tablist("ArrowDown", 40), false),
+        backend.run_key_down(&in_tablist("ArrowDown", 40), || Some(true)),
         CONSUMED,
         "leave vertically"
     );
-    let opted_out = KeyDownReplay {
+    let opted_out = WebKeyDown {
         cx: WebKeyContext { owned_arrows: ArrowAxes::BOTH, ..WebKeyContext::default() },
         ..key("ArrowUp", 38)
     };
     assert_eq!(
-        backend.replay_key_down(&opted_out, false),
+        backend.run_key_down(&opted_out, || Some(true)),
         PASS,
         "data-nve-spatial-nav=off"
     );
     // Non-arrow TV keys inside such widgets are still TV keys.
-    let enter = KeyDownReplay {
+    let enter = WebKeyDown {
         cx: WebKeyContext { owned_arrows: ArrowAxes::BOTH, ..WebKeyContext::default() },
         ..key("MediaPlayPause", 179)
     };
     let calls = record(&tv, &[RemoteAction::PlayPause]);
-    assert_eq!(backend.replay_key_down(&enter, false), CONSUMED);
+    assert_eq!(backend.run_key_down(&enter, || Some(true)), CONSUMED);
     assert_eq!(calls.borrow().len(), 1);
 }
 
@@ -371,7 +371,7 @@ fn widgets_that_own_arrows_receive_them_on_their_axes() {
 fn unhandled_actions_pass_through_and_handlers_reenter_the_controller() {
     let (backend, tv) = setup(WebTvPlatform::Standard);
     assert_eq!(
-        backend.replay_key_down(&key("MediaPlayPause", 179), false),
+        backend.run_key_down(&key("MediaPlayPause", 179), || Some(true)),
         PASS,
         "no handler"
     );
@@ -386,18 +386,18 @@ fn unhandled_actions_pass_through_and_handlers_reenter_the_controller() {
         let engine_focus = tv.with_engine(|e| e.focused()).flatten();
         let nested = (action == RemoteAction::ColorGreen).then(|| {
             let mut batch = EventBatchBuf::new();
-            key("ArrowRight", 39).write(&mut batch);
+            key("ArrowRight", 39).write(nve_abi::SurfaceId::ROOT, &mut batch);
             let ev = batch.as_validated().get(0).expect("key down");
             InputInterceptor::intercept(&mut tv.clone(), &ev, &mut WebKeyContext::default())
         });
         log.borrow_mut().push((action, node, engine_focus, nested));
         action == RemoteAction::ColorRed
     });
-    assert_eq!(backend.replay_key_down(&key("ArrowRight", 39), false), CONSUMED);
-    assert_eq!(backend.replay_key_down(&key("ColorF0Red", 403), false), CONSUMED);
-    assert_eq!(backend.replay_key_down(&key("ColorF1Green", 404), false), PASS);
+    assert_eq!(backend.run_key_down(&key("ArrowRight", 39), || Some(true)), CONSUMED);
+    assert_eq!(backend.run_key_down(&key("ColorF0Red", 403), || Some(true)), CONSUMED);
+    assert_eq!(backend.run_key_down(&key("ColorF1Green", 404), || Some(true)), PASS);
     // Natively there is no DOM element to activate: Select passes through.
-    assert_eq!(backend.replay_key_down(&key("Enter", 13), false), PASS);
+    assert_eq!(backend.run_key_down(&key("Enter", 13), || Some(true)), PASS);
     assert_eq!(
         *calls.borrow(),
         [
@@ -429,8 +429,8 @@ fn handlers_replaced_or_cleared_while_running_are_never_restored() {
         }
         true
     });
-    assert_eq!(backend.replay_key_down(&key("Info", 457), false), CONSUMED);
-    assert_eq!(backend.replay_key_down(&key("Info", 457), false), CONSUMED);
+    assert_eq!(backend.run_key_down(&key("Info", 457), || Some(true)), CONSUMED);
+    assert_eq!(backend.run_key_down(&key("Info", 457), || Some(true)), CONSUMED);
     assert_eq!(
         *calls.borrow(),
         [
@@ -445,9 +445,9 @@ fn handlers_replaced_or_cleared_while_running_are_never_restored() {
             .inspect(WebTvController::clear_action_handler)
             .is_some()
     });
-    assert_eq!(backend.replay_key_down(&key("Guide", 458), false), CONSUMED);
+    assert_eq!(backend.run_key_down(&key("Guide", 458), || Some(true)), CONSUMED);
     assert_eq!(
-        backend.replay_key_down(&key("Guide", 458), false),
+        backend.run_key_down(&key("Guide", 458), || Some(true)),
         PASS,
         "cleared from inside itself"
     );
@@ -458,43 +458,43 @@ fn handlers_replaced_or_cleared_while_running_are_never_restored() {
 #[test]
 fn held_keys_repeat_only_for_auto_repeating_actions_and_mirror_their_first_press() {
     let (backend, tv) = setup(WebTvPlatform::Standard);
-    assert_eq!(backend.replay_key_down(&key("ArrowRight", 39), false), CONSUMED);
+    assert_eq!(backend.run_key_down(&key("ArrowRight", 39), || Some(true)), CONSUMED);
     assert_eq!(
-        backend.replay_key_down(&held("ArrowRight", 39, 40_000), false),
+        backend.run_key_down(&held("ArrowRight", 39, 40_000), || Some(true)),
         CONSUMED,
         "throttled, eaten"
     );
     assert_eq!(focused(&tv), Some(n(1)));
     assert_eq!(
-        backend.replay_key_down(&held("ArrowRight", 39, 140_000), false),
+        backend.run_key_down(&held("ArrowRight", 39, 140_000), || Some(true)),
         CONSUMED
     );
     assert_eq!(focused(&tv), Some(n(2)));
 
     let calls = record(&tv, &[RemoteAction::Back, RemoteAction::ChannelUp]);
     // Handled Back: one dispatch, its OS repeats consumed but never re-dispatched.
-    assert_eq!(backend.replay_key_down(&key("GoBack", 0), false), CONSUMED);
+    assert_eq!(backend.run_key_down(&key("GoBack", 0), || Some(true)), CONSUMED);
     for t in [200_000, 400_000, 600_000] {
-        assert_eq!(backend.replay_key_down(&held("GoBack", 0, t), false), CONSUMED);
+        assert_eq!(backend.run_key_down(&held("GoBack", 0, t), || Some(true)), CONSUMED);
     }
     // Unhandled Enter / PlayPause: the first press passes, so do its repeats (native behavior).
-    assert_eq!(backend.replay_key_down(&key("MediaPlayPause", 179), false), PASS);
+    assert_eq!(backend.run_key_down(&key("MediaPlayPause", 179), || Some(true)), PASS);
     assert_eq!(
-        backend.replay_key_down(&held("MediaPlayPause", 179, 700_000), false),
+        backend.run_key_down(&held("MediaPlayPause", 179, 700_000), || Some(true)),
         PASS
     );
     // Channel zapping auto-repeats through the handler at the throttle rate.
-    let zap_press = KeyDownReplay {
+    let zap_press = WebKeyDown {
         timestamp_us: 800_000,
         ..key("ChannelUp", 427)
     };
-    assert_eq!(backend.replay_key_down(&zap_press, false), CONSUMED);
+    assert_eq!(backend.run_key_down(&zap_press, || Some(true)), CONSUMED);
     assert_eq!(
-        backend.replay_key_down(&held("ChannelUp", 427, 810_000), false),
+        backend.run_key_down(&held("ChannelUp", 427, 810_000), || Some(true)),
         CONSUMED
     );
     assert_eq!(
-        backend.replay_key_down(&held("ChannelUp", 427, 950_000), false),
+        backend.run_key_down(&held("ChannelUp", 427, 950_000), || Some(true)),
         CONSUMED
     );
     let back = (RemoteAction::Back, Some(n(2)));
@@ -508,10 +508,10 @@ fn held_keys_repeat_only_for_auto_repeating_actions_and_mirror_their_first_press
     // RemoteAction::Exit must not auto-repeat either.
     let (tizen_backend, tizen_tv) = setup(WebTvPlatform::Tizen);
     let exit_calls = record(&tizen_tv, &[RemoteAction::Exit]);
-    assert_eq!(tizen_backend.replay_key_down(&key("Unidentified", 10182), false), CONSUMED);
+    assert_eq!(tizen_backend.run_key_down(&key("Unidentified", 10182), || Some(true)), CONSUMED);
     for t in [200_000, 400_000, 600_000] {
         assert_eq!(
-            tizen_backend.replay_key_down(&held("Unidentified", 10182, t), false),
+            tizen_backend.run_key_down(&held("Unidentified", 10182, t), || Some(true)),
             CONSUMED,
             "held Exit repeat is suppressed and mirrors the handled press"
         );
@@ -541,12 +541,12 @@ fn earlier_interceptors_win_and_later_ones_see_pass_through_keys() {
         ));
     });
     assert_eq!(
-        backend.replay_key_down(&key("ArrowLeft", 37), false),
+        backend.run_key_down(&key("ArrowLeft", 37), || Some(true)),
         Disposition::Consumed
     );
     assert_eq!(focused(&tv), None, "the TV controller never saw ArrowLeft");
     assert_eq!(
-        backend.replay_key_down(&key("GamepadDPadDown", 204), false),
+        backend.run_key_down(&key("GamepadDPadDown", 204), || Some(true)),
         CONSUMED
     );
     assert_eq!(focused(&tv), Some(n(7)));
@@ -579,7 +579,7 @@ fn controllers_never_leak_through_their_handler_and_uninstall_releases_everythin
     let probe = tv.downgrade();
     tv.uninstall(&mut backend);
     assert_eq!(
-        backend.replay_key_down(&key("ArrowRight", 39), false),
+        backend.run_key_down(&key("ArrowRight", 39), || Some(true)),
         PASS,
         "interceptor removed"
     );
@@ -643,18 +643,78 @@ fn back_runs_after_the_app_keydown_and_only_when_the_app_left_it_unconsumed() {
     let (backend, tv) = setup(WebTvPlatform::Tizen);
     let calls = record(&tv, &[RemoteAction::Back]);
     // HTML CloseWatcher order: the app's `KeyDown` handler consumed Back (e.g. a combobox
-    // closed its own popup), so neither overlays nor the action handler see it.
-    for back in [key("GoBack", 0), key("Escape", 27), key("Unidentified", 10009)] {
-        assert_eq!(backend.replay_key_down(&back, true), PASS, "{}", back.key);
+    // closed its own popup), so neither overlays nor the action handler see it, and the
+    // browser's own default (`Escape`: CloseWatcher; vendor Back: history navigation, Edge on
+    // Xbox included) is suppressed.
+    for back in [
+        key("GoBack", 0),
+        key("Escape", 27),
+        key("Unidentified", 10009),
+        key("XF86Back", 0),
+        key("BrowserBack", 166),
+    ] {
+        assert_eq!(backend.run_key_down(&back, || Some(false)), CONSUMED, "{}", back.key);
     }
+    let (xbox, _xbox_tv) = setup(WebTvPlatform::Xbox);
+    assert_eq!(xbox.run_key_down(&key("GamepadB", 196), || Some(false)), CONSUMED);
     assert!(calls.borrow().is_empty());
+    // A consumed non-Back key keeps its default; an unconsumed Back nobody handles keeps the
+    // browser's (history navigation for a vendor Back).
+    assert_eq!(backend.run_key_down(&key("a", 65), || Some(false)), Disposition::Consumed);
+    tv.clear_action_handler();
+    assert_eq!(backend.run_key_down(&key("XF86Back", 0), || Some(true)), PASS);
+    let calls = record(&tv, &[RemoteAction::Back]);
     // Unconsumed: the default action routes it to the handler.
-    assert_eq!(backend.replay_key_down(&key("Unidentified", 10009), false), CONSUMED);
+    assert_eq!(backend.run_key_down(&key("Unidentified", 10009), || Some(true)), CONSUMED);
     assert_eq!(calls.borrow().len(), 1);
     // Releasing a focused text control stays a pre-dispatch interception: the app never sees it.
-    let back_in_input = KeyDownReplay { in_text_input: true, ..key("Unidentified", 10009) };
-    assert_eq!(backend.replay_key_down(&back_in_input, true), CONSUMED);
+    let back_in_input = WebKeyDown { in_text_input: true, ..key("Unidentified", 10009) };
+    assert_eq!(backend.run_key_down(&back_in_input, || Some(false)), CONSUMED);
     assert_eq!(calls.borrow().len(), 1);
     // Non-Back actions still run before the app's `KeyDown`, whatever the app would do.
-    assert_eq!(backend.replay_key_down(&key("ArrowRight", 39), true), CONSUMED);
+    assert_eq!(backend.run_key_down(&key("ArrowRight", 39), || Some(false)), CONSUMED);
+}
+
+/// Gamepad `B` (no `keydown`) takes the keyboard Back's path as a synthetic `KeyDown("GoBack")`:
+/// the app's `KeyDown` first, the TV default action (overlay / action handler) only when the app
+/// left it unconsumed.
+#[test]
+fn gamepad_back_reaches_the_app_first_like_a_remote_back() {
+    let backend = Rc::new(RefCell::new(WebBackend::new()));
+    let tv = WebTvController::install(
+        &mut backend.borrow_mut(),
+        WebTvConfig::for_platform(WebTvPlatform::Standard),
+    );
+    register_row(&tv);
+    let order = Rc::new(RefCell::new(Vec::<String>::new()));
+    let app_consumes = Rc::new(std::cell::Cell::new(false));
+    let (weak, log, consumes) = (Rc::downgrade(&backend), Rc::clone(&order), Rc::clone(&app_consumes));
+    backend.borrow_mut().set_on_event(move || {
+        let backend = weak.upgrade().expect("backend");
+        let keys: Vec<String> = backend.borrow_mut().with_pending_events(|batch| {
+            let keys = batch.as_validated().iter().map(|ev| format!("app {}", ev.key())).collect();
+            batch.clear();
+            keys
+        });
+        log.borrow_mut().extend(keys);
+        backend.borrow().report_key_unconsumed(!consumes.get());
+    });
+    let log = Rc::clone(&order);
+    tv.set_action_handler(move |action, _| {
+        log.borrow_mut().push(format!("handler {action:?}"));
+        true
+    });
+
+    assert_eq!(tv.press_back_button(false, 5), CONSUMED);
+    assert_eq!(*order.borrow(), ["app GoBack", "handler Back"]);
+
+    order.borrow_mut().clear();
+    app_consumes.set(true);
+    assert_eq!(tv.press_back_button(false, 6), CONSUMED, "the app consumed it");
+    assert_eq!(*order.borrow(), ["app GoBack"], "the action handler never sees a consumed Back");
+
+    tv.uninstall(&mut backend.borrow_mut());
+    order.borrow_mut().clear();
+    assert_eq!(tv.press_back_button(false, 7), PASS, "uninstalled: no key path");
+    assert!(order.borrow().is_empty());
 }

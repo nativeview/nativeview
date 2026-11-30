@@ -7,7 +7,10 @@
 //! and `preventDefault()`. Other actions go to the app's [`TvActionHandler`]; an unhandled
 //! Select activates the focused element. Back runs after the app's `KeyDown` and only when the
 //! app did not consume it (HTML CloseWatcher order): it dismisses the topmost open overlay
-//! first.
+//! first. Every Back key is a close request ([`WebKeyContext::close_request`]): one the app
+//! consumed suppresses the browser default (history navigation), like `Escape`. A gamepad's `B`
+//! takes the same path as a synthetic `KeyDown("GoBack")`
+//! ([`WebTvController::press_back_button`]).
 //!
 //! DOM attributes understood on `wasm32`:
 //! - `data-nve-focus-group="<name>"` on a container: per-group focus memory (shelves, rails).
@@ -22,8 +25,8 @@
 //! code (the action handler) runs, so `focusin` listeners and handlers may use the controller.
 //!
 //! Off `wasm32` the DOM steps are no-ops, so the decision logic is natively testable: register
-//! nodes through [`WebTvController::with_engine`] and replay keys with
-//! [`WebBackend::replay_key_down`].
+//! nodes through [`WebTvController::with_engine`] and run keys with
+//! [`WebBackend::run_key_down`].
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
@@ -40,12 +43,14 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
 use nve_abi::ValidatedEvent;
-use nve_backend_web::{WebBackend, WebKeyContext};
+use nve_backend_web::{WebBackend, WebKeyContext, WebKeyDispatcher, WebKeyDown};
 use nve_engine::ext::input::{DefaultAction, Disposition, InputHookId, InputInterceptor};
 use nve_tv::{
     DEFAULT_REPEAT_INTERVAL_US, FocusOutcome, NodeId, RemoteAction, RemoteInput,
     SpatialFocusEngine, TextInputContext, WebKeyInput, WebTvPlatform, map_web_tv_key,
 };
+
+pub use rules::SelectActivation;
 
 /// App callback for non-directional actions; return `true` when handled (consumes the key).
 /// Capture a [`WeakWebTvController`], never a [`WebTvController`], to avoid an `Rc` cycle.
@@ -81,57 +86,6 @@ impl WebTvConfig {
     }
 }
 
-/// How a Select activates the focused element.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SelectActivation {
-    /// The browser activates the focused native control (`Enter` on a focused link, button,
-    /// summary, or submit/button input): return [`Disposition::Consumed`] so
-    /// the browser fires its single native `click` without also dispatching a duplicate Dioxus
-    /// `KeyDown("Enter")`.
-    Native,
-    /// Pass `Enter` all the way through ([`Disposition::PassThrough`]) so an expanded
-    /// composite button (`<button aria-expanded="true">`, e.g. an open `DropdownMenu` trigger)
-    /// receives `KeyDown("Enter")` to select its active item.
-    PassThrough,
-    /// Dispatch a synthetic `click()` (remote OK keys, gamepad A, non-native focusables, and
-    /// elements that do not hold DOM focus) and return
-    /// [`Disposition::ConsumedPreventDefault`].
-    SyntheticClick,
-    /// Open a native `<select>` picker (`showPicker()`).
-    ShowPicker,
-}
-
-impl SelectActivation {
-    /// `tag_name` is the uppercase DOM tag; `input_type` the `<input type>` (else empty);
-    /// `holds_dom_focus` whether the element is `document.activeElement` (only then does the
-    /// browser's own Enter activation reach it); `aria_expanded` whether `aria-expanded="true"`.
-    pub fn for_target(
-        key: &str,
-        tag_name: &str,
-        input_type: &str,
-        holds_dom_focus: bool,
-        aria_expanded: bool,
-    ) -> Self {
-        let enter_activates = match tag_name {
-            "SELECT" => return Self::ShowPicker,
-            "A" | "BUTTON" | "SUMMARY" => true,
-            "INPUT" => ["submit", "reset", "button", "image"]
-                .iter()
-                .any(|t| input_type.eq_ignore_ascii_case(t)),
-            _ => false,
-        };
-        if key == "Enter" && enter_activates && holds_dom_focus {
-            if aria_expanded && tag_name == "BUTTON" {
-                Self::PassThrough
-            } else {
-                Self::Native
-            }
-        } else {
-            Self::SyntheticClick
-        }
-    }
-}
-
 struct TvState {
     engine: SpatialFocusEngine,
     #[cfg(target_arch = "wasm32")]
@@ -155,6 +109,8 @@ struct Inner {
     owned_actions: Cell<u64>,
     /// The key interceptor and default action registered by [`WebTvController::install`].
     hooks: Cell<Option<(InputHookId, InputHookId)>>,
+    /// The backend's key path for synthetic key downs (gamepad `B`), set by `install`.
+    keys: RefCell<Option<WebKeyDispatcher>>,
     #[cfg(target_arch = "wasm32")]
     gamepad: RefCell<Option<gamepad_poller::GamepadPoller>>,
 }
@@ -192,6 +148,7 @@ impl WebTvController {
                 handler: RefCell::default(),
                 owned_actions: Cell::new(0),
                 hooks: Cell::new(None),
+                keys: RefCell::new(None),
                 #[cfg(target_arch = "wasm32")]
                 gamepad: RefCell::new(None),
             }),
@@ -213,6 +170,7 @@ impl WebTvController {
         let interceptor = backend.add_key_interceptor(controller.clone());
         let default_action = backend.add_key_default_action(controller.clone());
         controller.inner.hooks.set(Some((interceptor, default_action)));
+        *controller.inner.keys.borrow_mut() = Some(backend.key_dispatcher());
         if config.register_platform_keys {
             platform::register_platform_keys(config.platform);
         }
@@ -229,8 +187,18 @@ impl WebTvController {
             backend.remove_key_interceptor(interceptor);
             backend.remove_key_default_action(default_action);
         }
+        let keys = self.inner.keys.try_borrow_mut().ok().and_then(|mut k| k.take());
+        drop(keys);
         self.disable_gamepad();
         self.clear_action_handler();
+    }
+
+    /// A Back button without a `keydown` (gamepad `B`): a synthetic `KeyDown("GoBack")` through
+    /// the backend's key path, so the app sees it first and overlays / the action handler only
+    /// get it unconsumed, exactly like a remote's Back (inside a text control it blurs it).
+    /// [`Disposition::PassThrough`] before [`Self::install`] / after [`Self::uninstall`].
+    pub fn press_back_button(&self, repeat: bool, timestamp_us: u64) -> Disposition {
+        self.inner.press_back_button(repeat, timestamp_us)
     }
 
     pub fn downgrade(&self) -> WeakWebTvController {
@@ -363,6 +331,8 @@ impl InputInterceptor<WebKeyContext> for WebTvController {
             return self.inner.settle(action, Disposition::ConsumedPreventDefault);
         }
         if action == RemoteAction::Back {
+            // The app goes first: a vendor Back it consumes must not also navigate history.
+            cx.close_request = true;
             return Disposition::PassThrough;
         }
         self.route(action, ev)
@@ -381,6 +351,27 @@ impl DefaultAction<WebKeyContext> for WebTvController {
 }
 
 impl Inner {
+    fn press_back_button(&self, repeat: bool, timestamp_us: u64) -> Disposition {
+        let Some(keys) = self.keys.try_borrow().ok().and_then(|k| k.clone()) else {
+            return Disposition::PassThrough;
+        };
+        #[cfg(target_arch = "wasm32")]
+        let (text_input, target_node) = (dom::active_text_input(), dom::active_node());
+        #[cfg(not(target_arch = "wasm32"))]
+        let (text_input, target_node) = (TextInputContext::None, None);
+        keys.key_down(&WebKeyDown {
+            repeat,
+            in_text_input: text_input != TextInputContext::None,
+            target_node,
+            timestamp_us,
+            cx: WebKeyContext {
+                is_multiline_input: text_input == TextInputContext::MultiLine,
+                ..WebKeyContext::default()
+            },
+            ..WebKeyDown::new(nve_abi::CLOSE_KEY_GO_BACK, "", 0)
+        })
+    }
+
     /// Routes one normalized input. `hint` is the node holding DOM focus; `key` the originating
     /// `KeyboardEvent.key` (`""` for gamepads).
     fn dispatch(&self, input: RemoteInput, hint: Option<NodeId>, key: &str) -> Disposition {

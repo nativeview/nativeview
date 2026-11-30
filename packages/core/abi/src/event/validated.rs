@@ -406,6 +406,18 @@ impl<'a> ValidatedEvents<'a> {
         })
     }
 
+    /// The events before `mid` and from `mid` on (clamped to the length): zero-copy views that
+    /// stay validated (each event's bytes range still lies in the shared byte slab).
+    #[inline]
+    pub fn split_at(&self, mid: usize) -> (Self, Self) {
+        let mid = mid.min(self.len());
+        let (head, tail) = match self.events {
+            EventSlice::Aligned(s) => (EventSlice::Aligned(&s[..mid]), EventSlice::Aligned(&s[mid..])),
+            EventSlice::Foreign(s) => (EventSlice::Foreign(&s[..mid]), EventSlice::Foreign(&s[mid..])),
+        };
+        (Self { events: head, bytes: self.bytes }, Self { events: tail, bytes: self.bytes })
+    }
+
     #[inline]
     pub const fn iter(&self) -> ValidatedEventsIter<'a> {
         ValidatedEventsIter {

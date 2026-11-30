@@ -198,3 +198,54 @@ impl BackDialogDismissFacts<'_> {
         }
     }
 }
+
+/// How a Select activates the focused element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectActivation {
+    /// The browser activates the focused native control (`Enter` on a focused link, button,
+    /// summary, or submit/button input): return `Disposition::Consumed` so
+    /// the browser fires its single native `click` without also dispatching a duplicate Dioxus
+    /// `KeyDown("Enter")`.
+    Native,
+    /// Pass `Enter` all the way through (`Disposition::PassThrough`) so an expanded
+    /// composite button (`<button aria-expanded="true">`, e.g. an open `DropdownMenu` trigger)
+    /// receives `KeyDown("Enter")` to select its active item.
+    PassThrough,
+    /// Dispatch a synthetic `click()` (remote OK keys, gamepad A, non-native focusables, and
+    /// elements that do not hold DOM focus) and return
+    /// `Disposition::ConsumedPreventDefault`.
+    SyntheticClick,
+    /// Open a native `<select>` picker (`showPicker()`).
+    ShowPicker,
+}
+
+impl SelectActivation {
+    /// `tag_name` is the uppercase DOM tag; `input_type` the `<input type>` (else empty);
+    /// `holds_dom_focus` whether the element is `document.activeElement` (only then does the
+    /// browser's own Enter activation reach it); `aria_expanded` whether `aria-expanded="true"`.
+    pub fn for_target(
+        key: &str,
+        tag_name: &str,
+        input_type: &str,
+        holds_dom_focus: bool,
+        aria_expanded: bool,
+    ) -> Self {
+        let enter_activates = match tag_name {
+            "SELECT" => return Self::ShowPicker,
+            "A" | "BUTTON" | "SUMMARY" => true,
+            "INPUT" => ["submit", "reset", "button", "image"]
+                .iter()
+                .any(|t| input_type.eq_ignore_ascii_case(t)),
+            _ => false,
+        };
+        if key == "Enter" && enter_activates && holds_dom_focus {
+            if aria_expanded && tag_name == "BUTTON" {
+                Self::PassThrough
+            } else {
+                Self::Native
+            }
+        } else {
+            Self::SyntheticClick
+        }
+    }
+}

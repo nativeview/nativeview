@@ -94,15 +94,6 @@ impl<A: DesktopApp> DesktopSession<A> {
         composing: bool,
         in_text_input: bool,
     ) -> Result<bool, DesktopHostError> {
-        if key.is_empty() && code.is_empty() {
-            return Ok(false);
-        }
-        let node_id = match self.replica.backend().focused_node() {
-            Some(focused) if self.replica.store().is_live(focused) => {
-                find_keydown_target_from(self.replica.store(), focused)
-            }
-            _ => ROOT_NODE_ID,
-        };
         let mut flags = EventFlags::from_modifiers(meta, ctrl, shift, alt, repeat);
         if composing {
             flags |= EventFlags::COMPOSING;
@@ -111,17 +102,31 @@ impl<A: DesktopApp> DesktopSession<A> {
             flags |= EventFlags::IN_TEXT_INPUT;
         }
         let mut batch = std::mem::take(&mut self.event_batch_scratch);
+        self.write_key_down(&mut batch, key, code, flags);
+        self.dispatch_key_down(batch)
+    }
+
+    /// Writes one key down targeting the focused node's nearest key listener (or `ROOT`) into
+    /// `batch` (cleared first).
+    fn write_key_down(&self, batch: &mut EventBatchBuf, key: &str, code: &str, flags: EventFlags) {
+        let node_id = match self.replica.backend().focused_node() {
+            Some(focused) if self.replica.store().is_live(focused) => {
+                find_keydown_target_from(self.replica.store(), focused)
+            }
+            _ => ROOT_NODE_ID,
+        };
         batch.clear();
-        batch.push_key_down(
-            self.surface_id,
-            node_id,
-            TimestampUs(now_us()),
-            key,
-            code,
-            flags,
-            0,
-        );
-        let handled = self.dispatch_app_events(batch.as_validated());
+        batch.push_key_down(self.surface_id, node_id, TimestampUs(now_us()), key, code, flags, 0);
+    }
+
+    /// Dispatches the key down [`Self::write_key_down`] wrote (none without a key or code) and
+    /// renders when it was handled; `batch` becomes the scratch batch again.
+    fn dispatch_key_down(&mut self, batch: EventBatchBuf) -> Result<bool, DesktopHostError> {
+        let handled = batch
+            .as_validated()
+            .get(0)
+            .is_some_and(|ev| !(ev.key().is_empty() && ev.code().is_empty()))
+            && self.dispatch_app_events(batch.as_validated());
         self.event_batch_scratch = batch;
         if handled {
             self.render_and_rasterize()?;
@@ -239,54 +244,30 @@ impl<A: DesktopApp> DesktopSession<A> {
         let code = winit_physical_key_code(physical);
         let ime_composing = self.replica.backend().focus_state().ime_preedit.is_some();
 
-        let mut route_flags = EventFlags::from_modifiers(meta, ctrl, shift, alt, is_repeat);
+        let mut flags = EventFlags::from_modifiers(meta, ctrl, shift, alt, is_repeat);
         if ime_composing {
-            route_flags |= EventFlags::COMPOSING;
+            flags |= EventFlags::COMPOSING;
         }
-        if let Some(routed) =
-            self.intercept_key_down(winit_key_str(key).unwrap_or(""), code, route_flags)
-        {
-            return routed;
-        }
-
-        let Some(focused_id) = self
+        // One key down: the interceptors read it, and the app gets it when they pass it on and
+        // no text control is focused (one encode, one clock read, as without interceptors).
+        let mut batch = std::mem::take(&mut self.event_batch_scratch);
+        self.write_key_down(&mut batch, winit_key_str(key).unwrap_or(""), code, flags);
+        let routed = batch.as_validated().get(0).and_then(|ev| self.intercept_key_down(&ev));
+        let focused_text = self
             .replica
             .backend()
             .focused_node()
-            .filter(|&id| {
-                self.replica
-                    .backend()
-                    .is_text_input(self.replica.store(), id)
-            })
-        else {
-            return if let Some(key_str) = winit_key_str(key) {
-                self.handle_keydown_ex(
-                    key_str,
-                    code,
-                    meta,
-                    ctrl,
-                    shift,
-                    alt,
-                    is_repeat,
-                    ime_composing,
-                    false,
-                )
-            } else if !code.is_empty() {
-                self.handle_keydown_ex(
-                    "",
-                    code,
-                    meta,
-                    ctrl,
-                    shift,
-                    alt,
-                    is_repeat,
-                    ime_composing,
-                    false,
-                )
-            } else {
-                Ok(false)
+            .filter(|&id| self.replica.backend().is_text_input(self.replica.store(), id));
+        let Some(focused_id) = focused_text.filter(|_| routed.is_none()) else {
+            return match routed {
+                Some(routed) => {
+                    self.event_batch_scratch = batch;
+                    routed
+                }
+                None => self.dispatch_key_down(batch),
             };
         };
+        self.event_batch_scratch = batch;
 
         let sid = focused_id;
         let current = self

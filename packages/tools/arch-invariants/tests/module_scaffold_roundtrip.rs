@@ -48,15 +48,21 @@ fn guard_inputs() -> GuardInputs<'static> {
     GuardInputs { policies: POLICIES }
 }
 
-fn rendered((guard, v): (&str, nve_arch_invariants::Violation)) -> String {
+fn rendered((guard, v): &(&str, nve_arch_invariants::Violation)) -> String {
     format!("{guard}: {}:{}: {} [{}]", v.path, v.line, v.reason, v.snippet)
+}
+
+/// A violation's identity across trees: guard, path and message, never the line (an overlay
+/// that shifts lines must not turn a known violation into a new one).
+fn identity((guard, v): &(&str, nve_arch_invariants::Violation)) -> (String, String, String) {
+    ((*guard).to_owned(), v.path.clone(), v.reason.clone())
 }
 
 /// Violations the live tree already has (each also fails its own invariant test): the overlay is
 /// judged only on what it adds.
-fn live_violations() -> &'static BTreeSet<String> {
-    static LIVE: OnceLock<BTreeSet<String>> = OnceLock::new();
-    LIVE.get_or_init(|| run_repo_guards(repo_index(), &guard_inputs()).into_iter().map(rendered).collect())
+fn live_violations() -> &'static BTreeSet<(String, String, String)> {
+    static LIVE: OnceLock<BTreeSet<(String, String, String)>> = OnceLock::new();
+    LIVE.get_or_init(|| run_repo_guards(repo_index(), &guard_inputs()).iter().map(identity).collect())
 }
 
 /// The working tree with `files` laid over it.
@@ -70,7 +76,11 @@ fn plan_overlay(plan: &ModulePlan, name: &str) -> RepoIndex {
 
 /// What every registered guard reports on `idx` beyond the live tree.
 fn added_violations(idx: &RepoIndex) -> Vec<String> {
-    run_repo_guards(idx, &guard_inputs()).into_iter().map(rendered).filter(|v| !live_violations().contains(v)).collect()
+    run_repo_guards(idx, &guard_inputs())
+        .iter()
+        .filter(|v| !live_violations().contains(&identity(v)))
+        .map(rendered)
+        .collect()
 }
 
 /// The scaffold's own promises no repository guard states: it writes only inside its module,
