@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Hosts Hide on the Effective Display: `box_kinds` Scene Fact (`4378544b4`)
+
+- **Bug**: the live kitchen-sink tests failed on GTK (`gtk_shell_test.cpp:452`) and Qt (`qt_shell_test.cpp:513`). The kitchen sink's `show_on(max_width(899))` mobile section strip `ks-mobile-nav` is `display: none` at 1280 px, but native hosts kept it mounted as visible 0x0 widgets. GTK even painted it at natural size, because a 0 size request maps to -1, and every C++ / Swift / Java / Dart host exposed it to accessibility. The bisect over first-parent `main` found **`d965f3170`** (@container queries) as the first bad commit: it made native layout honour `show_on`, but hosts still read only the raw `nve.layout.display` base row.
+- **Fact**: the runtime publishes `box_kinds` (`NVE_BOX_KIND_{BOX,CONTENTS,NONE}` per node slot). It holds each node's own effective display from `StyleCascade::effective_box` (`show_on`, `@media`, `@container`, state rules, closed overlay, hidden input) and is engine-agnostic. It is per node, like CSS's computed value: a hidden root's native view hides its subtree, and kept-alive closed overlays keep their subtree's kinds without view churn. A flip lists the node in `dirty_indices`. Codegen emits it for all five readers.
+- **Hosts**: C++ `SceneReader::box_kind` drives `is_display_none` / `is_display_contents` (GTK, Qt Widgets / Quick, Windows, Apple). Swift `isDisplayNone`, Java `SceneSemantics.displayNone` (Android, Compose) and Flutter `isDisplayNone` read the fact. `gtk_shell_test` filters on effective visibility (`gtk_widget_is_visible`, matching Qt's `isVisibleTo`).
+- **Guard** `[INV:host-effective-display]`: no production host source reads the raw layout display column.
+- **Evidence**: `box_kinds_publish.rs` covers a `show_on` flip on resize, the dirty listing, all kinds and per-node descendants. GTK, Qt, host cxx / java / ts / dart / swift and SwiftUI kit pass.
+
 ## Backend Slimming S0 Review: Placement Guards Without Bypasses
 
 - **Module-tree test classification** (`rust_modules`): Rust test-ness comes from how rustc reaches a file (crate roots from cargo metadata, `mod` / `#[path]` / inline-dir / `include!` resolution, `#[cfg(test)]` propagation), never from its name. A `gpu/pool_tests.rs` behind a plain `mod` is production at any depth: counted, name-checked and size-capped (the 650-line cap uses it too). Every backend `src/` file must be reached (orphans fail).
