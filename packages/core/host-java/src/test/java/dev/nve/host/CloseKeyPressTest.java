@@ -25,8 +25,11 @@ final class CloseKeyPressTest {
         c.eq(p.up(CLOSE_KEY_ESCAPE), CONSUMED, "UP follows the DOWN although the overlay closed");
         c.eq(p.up(CLOSE_KEY_ESCAPE), DROPPED, "a lone UP is dropped");
         final CloseKeyPress orphan = new CloseKeyPress();
-        c.that(!orphan.down(CLOSE_KEY_GO_BACK, true, 7), "orphan repeat not consumed");
-        c.eq(orphan.up(CLOSE_KEY_GO_BACK), DROPPED, "a press whose first DOWN went elsewhere");
+        c.that(orphan.down(CLOSE_KEY_GO_BACK, true, 7), "an orphan repeat starts the press");
+        c.that(orphan.down(CLOSE_KEY_GO_BACK, true, 0), "later repeats follow it");
+        c.eq(orphan.up(CLOSE_KEY_GO_BACK), CONSUMED, "its UP is paired with it");
+        c.that(!orphan.down(CLOSE_KEY_ESCAPE, true, 0), "an unowned orphan repeat");
+        c.eq(orphan.up(CLOSE_KEY_ESCAPE), FORWARD, "its UP is forwarded");
         c.that(!p.down("Enter", false, 7), "Enter is no close key");
         c.eq(p.up("Enter"), FORWARD, "other keys pass through");
         c.that(p.down(CLOSE_KEY_GO_BACK, false, 7), "GoBack DOWN");

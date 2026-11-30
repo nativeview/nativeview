@@ -130,7 +130,7 @@ class FakeRuntimeHost(var scene: TestScene) : NveRuntimeHost {
         return NveRuntimeAbi.STATUS_OK
     }
 
-    override fun pressHit(xDp: Float, yDp: Float): Int = 0
+    override fun pressHit(xDp: Float, yDp: Float): Long = 0L
 
     override fun setProps(binMap: ByteArray, outChanged: BooleanArray?): Int {
         if (setPropsStatus != NveRuntimeAbi.STATUS_OK) return setPropsStatus

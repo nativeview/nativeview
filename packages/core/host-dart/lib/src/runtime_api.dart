@@ -49,6 +49,7 @@ final class RuntimeApi {
         tick = vtable.ref.tick.asFunction(),
         dispatchEvents = vtable.ref.dispatchEvents.asFunction(),
         hitTest = vtable.ref.hitTest.asFunction(),
+        hitTestPainted = vtable.ref.hitTestPainted.asFunction(),
         scrollBy = vtable.ref.scrollBy.asFunction(),
         sceneAcquire = vtable.ref.sceneAcquire.asFunction(),
         sceneRelease = vtable.ref.sceneRelease.asFunction(),
@@ -141,6 +142,7 @@ final class RuntimeApi {
   final NveRuntimeTickDart tick;
   final NveRuntimeDispatchEventsDart dispatchEvents;
   final NveRuntimeHitTestDart hitTest;
+  final NveRuntimeHitTestPaintedDart hitTestPainted;
   final NveRuntimeScrollByDart scrollBy;
   final NveRuntimeSceneAcquireDart sceneAcquire;
   final NveRuntimeSceneReleaseDart sceneRelease;

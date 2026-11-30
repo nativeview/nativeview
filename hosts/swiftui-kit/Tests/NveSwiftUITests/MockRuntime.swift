@@ -242,6 +242,8 @@ final class MockRuntime: @unchecked Sendable {
     var failNextWith: Int32?
     var lastError = ""
     var hitResult: UInt32 = 0
+    /// Status `hit_test_painted` returns (`0`: OK).
+    var paintedHitStatus: Int32 = 0
     var scroll: [UInt32: (Float, Float)] = [:]
     var resources: [UInt32: [UInt8]] = [:]
     var resourceKinds: [UInt32: UInt64] = [:]
@@ -293,7 +295,7 @@ final class MockRuntime: @unchecked Sendable {
         let fresh = MockRuntime()
         scene = fresh.scene
         frameId = 1; removed = []; dirty = []; schema = NVE_RUNTIME_SCHEMA_HASH; tickChanged = true
-        failNextWith = nil; lastError = ""; hitResult = 0; scroll = [:]; resources = [:]; resourceKinds = [:]; sceneEpoch = 0; dirtyResources = []
+        failNextWith = nil; lastError = ""; hitResult = 0; paintedHitStatus = 0; scroll = [:]; resources = [:]; resourceKinds = [:]; sceneEpoch = 0; dirtyResources = []
         state = []; emitted = EventBatchBuilder()
         creates = 0; destroys = 0; acquires = 0; releases = 0; ticks = 0; attaches = 0; detaches = 0; loads = []
         propCounts = []; dispatched = []; viewports = []; pairedUri = ""; paired = false; restored = []; patches = []
@@ -607,7 +609,10 @@ final class MockRuntime: @unchecked Sendable {
             outToken.pointee = NveSurfaceToken(surface_id: 1, reload_gen: 1)
             return Int32(NVE_RUNTIME_OK.rawValue)
         }
-        a.hit_test_painted = { _, _, _, out in out?.pointee = MockRuntime.shared.hitResult; return 0 }
+        a.hit_test_painted = { _, _, _, out in
+            out?.pointee = MockRuntime.shared.hitResult
+            return MockRuntime.shared.paintedHitStatus
+        }
         let p = UnsafeMutablePointer<NveRuntimeApi>.allocate(capacity: 1)
         p.initialize(to: a)
         return UnsafePointer(p)

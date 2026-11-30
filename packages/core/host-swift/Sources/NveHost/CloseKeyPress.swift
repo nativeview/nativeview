@@ -1,6 +1,8 @@
 /// The in-flight presses of the close-request keys (`isCloseRequestKey`,
 /// [INV:close-request-single-path]): whether a host consumes each press and whether its UP is
-/// forwarded at all. Every first DOWN of a close key starts a press; whether it is consumed is
+/// forwarded at all. Every first DOWN of a close key starts a press, and so does a repeat with no
+/// press in flight (its first DOWN went elsewhere: the repeat is the press's first DOWN here, its
+/// UP is paired with it); whether it is consumed is
 /// decided there, from the `close_target` scene fact, and kept for its repeats and its UP (the
 /// overlay is closed by the time the UP arrives). An UP without a recorded DOWN (its DOWN went
 /// elsewhere, or a platform already synthesized the whole press, as AppKit's `cancelOperation:`
@@ -28,7 +30,7 @@ public struct CloseKeyPress: Sendable {
     /// A DOWN of `key`; `closeTarget` is the last frame's fact (`0`: none). Returns whether it is consumed.
     public mutating func down(_ key: String, repeat isRepeat: Bool, closeTarget: UInt32) -> Bool {
         let b = Self.bit(key)
-        if b != 0, !isRepeat {
+        if b != 0, !isRepeat || inFlight & b == 0 {
             inFlight |= b
             consumed = closeTarget != 0 ? consumed | b : consumed & ~b
         }

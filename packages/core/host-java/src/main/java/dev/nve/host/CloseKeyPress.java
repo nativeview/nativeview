@@ -5,7 +5,9 @@ import dev.nve.host.generated.NveSceneFacts;
 /**
  * The in-flight presses of the close-request keys ({@link NveSceneFacts#isCloseRequestKey},
  * [INV:close-request-single-path]): whether a host consumes each press and whether its UP is
- * forwarded at all. Every first DOWN of a close key starts a press; whether it is consumed is
+ * forwarded at all. Every first DOWN of a close key starts a press, and so does a repeat with no
+ * press in flight (its first DOWN went elsewhere: the repeat is the press's first DOWN here, its UP
+ * is paired with it); whether it is consumed is
  * decided there, from the {@code close_target} scene fact, and kept for its repeats and its UP (the
  * overlay is closed by the time the UP arrives). An UP without a recorded DOWN (its DOWN went
  * elsewhere, or the platform already synthesized the whole press) is dropped: never forwarded,
@@ -30,7 +32,7 @@ public final class CloseKeyPress {
     /** A DOWN of {@code key}; {@code closeTarget} is the last frame's fact. Returns whether it is consumed. */
     public boolean down(String key, boolean repeat, int closeTarget) {
         final int b = bit(key);
-        if (b != 0 && !repeat) {
+        if (b != 0 && (!repeat || (inFlight & b) == 0)) {
             inFlight |= b;
             consumed = closeTarget != 0 ? consumed | b : consumed & ~b;
         }

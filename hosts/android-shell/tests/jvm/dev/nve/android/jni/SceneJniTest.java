@@ -550,7 +550,7 @@ public final class SceneJniTest {
      */
     static void reentrancy(Expect c, Fixtures fx, RuntimeSurface surface) throws Exception {
         final SceneReader[] seen = new SceneReader[1];
-        final int[] statuses = new int[3];
+        final long[] statuses = new long[3];
         final boolean[] threw = new boolean[1];
         final int[] renders = new int[1];
         surface.setFrameConsumer((s, sf) -> {
@@ -567,7 +567,8 @@ public final class SceneJniTest {
         });
         c.eq(surface.setViewport(320f, 600f, 1f), 0, "viewport for re-entrancy");
         c.that(surface.render(), "frame delivered");
-        c.that(statuses[0] == 0 && statuses[1] == 0 && statuses[2] == 0, "in-frame send / scroll deferred, hit test inert");
+        c.that(statuses[0] == 0 && statuses[1] == 0, "in-frame send / scroll deferred");
+        c.that(statuses[2] == dev.nve.host.FrameHost.PRESS_HIT_UNKNOWN, "in-frame press hit is unknown, not 'nothing hit'");
         c.that(threw[0], "structural call inside onFrame throws");
         c.eq(seen[0].nodeCapacity(), 0, "reader detached after the frame");
         c.throwsAny(() -> seen[0].x(1), "detached reader refuses reads");

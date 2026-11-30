@@ -164,6 +164,10 @@ final class OverlaySlabTest {
         c.eq(closed[0], ids.nodeId(N), "the popover above the modal closes");
         c.that(OverlaySlab.pressBarrier(press), "the modal still blocks");
         c.eq(OverlaySlab.pressKind(d.pressOutcome(155f, 155f, ids.nodeId(5), id -> {})), PRESS_INSIDE, "hit by tree");
+        closed[0] = 0;
+        final long unknown = d.pressOutcome(5f, 5f, FrameHost.PRESS_HIT_UNKNOWN, id -> closed[0] = id);
+        c.that(OverlaySlab.pressKind(unknown) == OverlaySlab.PRESS_NONE && !OverlaySlab.pressBarrier(unknown) && closed[0] == 0,
+                "an unknown hit skips the policy: nothing closes, nothing blocks");
         c.eq(d.topLayerState(ids.nodeId(M)), TOP_LAYER_STATE_NONE, "states need the live frame");
     }
 

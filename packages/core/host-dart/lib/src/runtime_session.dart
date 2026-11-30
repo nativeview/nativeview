@@ -24,6 +24,8 @@ import 'value_tree.dart' show NveValueTree;
 
 export 'scene_view_ffi.dart' show readScene;
 
+part 'runtime_session_host.dart';
+
 /// Snapshot of `NveRuntimeMetrics`.
 final class RuntimeMetrics {
   const RuntimeMetrics({
@@ -336,119 +338,6 @@ final class RuntimeSession {
   bool bootFrame0Bytes(Uint8List envelope, {int appBuildId = 0, int envHash = 0}) =>
       _found(api.bootFrame0Bytes(_live, _borrow(envelope), appBuildId, envHash), 'boot_frame0_bytes');
 
-  /// Installs or clears (`ffi.nullptr`) the host's `NVE_IFACE_HOST = 5` callback table.
-  void setHostCallbacks(ffi.Pointer<NveHostCallbacks> callbacks) =>
-      api.check(api.setHostCallbacks(_live, callbacks), 'set_host_callbacks');
-
-  static final Uint8List _emptyBytes = Uint8List(0);
-
-  /// Completes an asynchronous `Pending` host request and triggers the runtime wake callback.
-  void completeHostRequest(int requestId, int status, [Uint8List? payload]) => api.check(
-        api.completeHostRequest(_live, requestId, status, _borrow(payload ?? _emptyBytes)),
-        'complete_host_request',
-      );
-
-  /// Enqueues an unsolicited host push event and triggers the runtime wake callback.
-  void pushHostEvent(int serviceId, int eventId, [Uint8List? payload]) => api.check(
-        api.pushHostEvent(_live, serviceId, eventId, _borrow(payload ?? _emptyBytes)),
-        'push_host_event',
-      );
-
-  /// Enqueues an inbound host channel message and triggers the runtime wake callback.
-  void publishHostChannel(int channelId, {int flags = 0, Uint8List? payload}) => api.check(
-        api.publishHostChannel(_live, channelId, flags, _borrow(payload ?? _emptyBytes)),
-        'publish_host_channel',
-      );
-
-  /// Registers a `NveMod<Name>HostOps` table in the non-reloaded global direct host registry.
-  int registerHostOps(int interfaceId, int schemaHash, ffi.Pointer<ffi.Void> ops, int opsSize) =>
-      api.registerHostOps(interfaceId, schemaHash, ops, opsSize);
-
-  /// Unregisters a previously registered `NveMod<Name>HostOps` table (drains active leases).
-  bool unregisterHostOps(int interfaceId, int schemaHash, ffi.Pointer<ffi.Void> ops) =>
-      api.unregisterHostOps(interfaceId, schemaHash, ops) != 0;
-
-  /// Looks up a registered `NveMod<Name>HostOps` pointer (`ffi.nullptr` when absent).
-  ffi.Pointer<ffi.Void> getHostOps(int interfaceId, int schemaHash, int expectedSize) =>
-      api.getHostOps(interfaceId, schemaHash, expectedSize);
-
-  /// Emits a Direct-FFI push event into `DirectEventHub` (pass `(0, 0)` target to broadcast).
-  ///
-  /// Uses a scoped [HybridArena] (and zero allocation when [payload] is empty) so re-entrant
-  /// calls from synchronous Direct-FFI host callbacks never alias this session's shared scratch
-  /// buffer.
-  int directEventEmit(
-    int targetSurfaceId,
-    int targetReloadGen,
-    int serviceId,
-    int eventId, {
-    int flags = 0,
-    Uint8List? payload,
-  }) {
-    _live;
-    final token = nveSurfaceToken(surfaceId: targetSurfaceId, reloadGen: targetReloadGen);
-    if (payload == null || payload.isEmpty) {
-      return api.directEventEmit(
-        ffi.nullptr,
-        token,
-        serviceId,
-        eventId,
-        flags,
-        ffi.nullptr,
-        0,
-      );
-    }
-    return HybridArena.using<int>((arena) {
-      final slice = arena.bufferSlice(payload);
-      return api.directEventEmit(
-        ffi.nullptr,
-        token,
-        serviceId,
-        eventId,
-        flags,
-        slice.ptr,
-        slice.len,
-      );
-    });
-  }
-
-  /// Non-reloaded `DirectEventHub` push-event sink for generated `emit*` helpers.
-  NveDirectEventSink get directEventSink {
-    _live;
-    return api.directEventSink;
-  }
-
-  /// Completes an in-flight Direct-FFI async request in `DirectAsyncSlab` (stale/duplicate IDs are no-ops).
-  ///
-  /// Uses a scoped [HybridArena] (and zero allocation when [payload] is empty) so re-entrant
-  /// calls from synchronous Direct-FFI host callbacks never alias this session's shared scratch
-  /// buffer.
-  void directAsyncDone(int requestId, int status, [Uint8List? payload]) {
-    _live;
-    if (payload == null || payload.isEmpty) {
-      api.directAsyncDone(ffi.nullptr, requestId, status, ffi.nullptr, 0);
-      return;
-    }
-    HybridArena.using<void>((arena) {
-      final slice = arena.bufferSlice(payload);
-      api.directAsyncDone(ffi.nullptr, requestId, status, slice.ptr, slice.len);
-    });
-  }
-
-  /// Active attached app's `(surfaceId, reloadGen)` token (`(0, 0)` when detached).
-  (int surfaceId, int reloadGen) directSurfaceToken() {
-    api.check(api.directSurfaceToken(_live, _surfaceToken), 'direct_surface_token');
-    return (_surfaceToken.ref.surfaceId, _surfaceToken.ref.reloadGen);
-  }
-
-  /// Active attached app's canonical `NveSurfaceToken` struct (`(0, 0)` when detached).
-  NveSurfaceToken directSurfaceTokenStruct() {
-    final (sid, gen) = directSurfaceToken();
-    return ffi.Struct.create<NveSurfaceToken>()
-      ..surfaceId = sid
-      ..reloadGen = sid == 0 ? 0 : gen;
-  }
-
   bool _found(int status, String what) {
     if (status == NveRuntimeStatus.notFound.code) {
       return false;
@@ -521,6 +410,15 @@ final class RuntimeSession {
     api.check(api.hitTest(_live, x, y, _outU32), 'hit_test');
     final id = _outU32.value;
     return id == 0 ? null : id;
+  }
+
+  /// Raw `NodeId` of the deepest painted node under `(x, y)` (`0`: none): the press hit of the
+  /// top-layer policy and press focus (the `nve_layout::top_layer_press` host contract; it honors
+  /// `pointer-events: none`, `visibility: hidden`, transforms, clips and paragraph runs). Throws
+  /// [RuntimeException] when the runtime cannot answer (e.g. `busy` inside [withScene]).
+  int hitTestPainted(double x, double y) {
+    api.check(api.hitTestPainted(_live, x, y, _outU32), 'hit_test_painted');
+    return _outU32.value;
   }
 
   /// Scrolls container [nodeId] by `(dx, dy)`; returns its clamped offset.

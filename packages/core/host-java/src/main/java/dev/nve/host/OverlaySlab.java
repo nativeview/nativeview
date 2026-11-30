@@ -266,11 +266,14 @@ public final class OverlaySlab implements TopLayerTree {
 
     /**
      * {@link #press} over the captured items, {@code topmost_modal} fact and tree: the outcome of a
-     * primary pointer DOWN at viewport {@code (x, y)} on hit node {@code hit} ({@code 0}: none).
-     * Stateless.
+     * primary pointer DOWN at viewport {@code (x, y)} on press hit {@code hit} ({@link
+     * FrameHost#pressHit}: an unsigned raw id, {@code 0}: nothing painted). An unknown hit
+     * ({@link FrameHost#PRESS_HIT_UNKNOWN}) skips the policy: {@link #PRESS_NONE}, nothing
+     * dismissed. Stateless.
      */
-    public long pressOutcome(float x, float y, int hit, IntConsumer dismiss) {
-        return press(items, count, topmostModal, x, y, hit, this, dismiss);
+    public long pressOutcome(float x, float y, long hit, IntConsumer dismiss) {
+        if (hit < 0) return PRESS_NONE;
+        return press(items, count, topmostModal, x, y, (int) hit, this, dismiss);
     }
 
     /**

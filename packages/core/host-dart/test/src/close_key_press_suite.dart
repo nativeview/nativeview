@@ -5,9 +5,9 @@ import 'check.dart';
 /// [CloseKeyPress]: consumption is decided on the first DOWN and kept for repeats and the UP; an UP
 /// without a recorded DOWN is dropped (the same cases as the C++, Java and Swift suites).
 void runCloseKeyPress(Check c) {
-  const forward = (forward: true, consumed: false);
-  const consumed = (forward: true, consumed: true);
-  const dropped = (forward: false, consumed: false);
+  const forward = closeKeyUpForward;
+  const consumed = closeKeyUpForward | closeKeyUpConsumed;
+  const dropped = 0;
   final p = CloseKeyPress();
   c.that(!p.down(closeKeyEscape, repeat: false, closeTarget: 0), 'no close target: not consumed');
   c.eq(p.up(closeKeyEscape), forward, "an unconsumed press's UP is still forwarded");
@@ -16,8 +16,11 @@ void runCloseKeyPress(Check c) {
   c.eq(p.up(closeKeyEscape), consumed, 'UP follows the DOWN although the overlay closed');
   c.eq(p.up(closeKeyEscape), dropped, 'a lone UP is dropped');
   final orphan = CloseKeyPress();
-  c.that(!orphan.down(closeKeyGoBack, repeat: true, closeTarget: 7), 'orphan repeat not consumed');
-  c.eq(orphan.up(closeKeyGoBack), dropped, 'a press whose first DOWN went elsewhere');
+  c.that(orphan.down(closeKeyGoBack, repeat: true, closeTarget: 7), 'an orphan repeat starts the press');
+  c.that(orphan.down(closeKeyGoBack, repeat: true, closeTarget: 0), 'later repeats follow it');
+  c.eq(orphan.up(closeKeyGoBack), consumed, 'its UP is paired with it');
+  c.that(!orphan.down(closeKeyEscape, repeat: true, closeTarget: 0), 'an unowned orphan repeat');
+  c.eq(orphan.up(closeKeyEscape), forward, 'its UP is forwarded');
   c.that(!p.down('Enter', repeat: false, closeTarget: 7), 'Enter is no close key');
   c.eq(p.up('Enter'), forward, 'other keys pass through');
   c.that(p.down(closeKeyGoBack, repeat: false, closeTarget: 7), 'GoBack DOWN');

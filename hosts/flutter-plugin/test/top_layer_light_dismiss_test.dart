@@ -55,23 +55,32 @@ void main() {
     });
     expect(popover, isNot(0), reason: 'the trigger opened a light-dismiss popover');
 
-    // A visible focusable node outside every open overlay whose center paints it (no modal open).
-    final (target, at) = c.withTree((t) {
-      final ov = t.s.overlays;
-      for (var i = 1; i < t.s.nodeCapacity; i++) {
-        if (!t.s.isLive(i) || t.s.facts.focusableAt(i) == 0 || t.s.nodeId(i) == trigger) continue;
-        final center = t.visualRect(i).center;
-        if (!(Offset.zero & liveSurface).contains(center)) continue;
-        final hit = t.pressHit(center);
-        var outside = true;
-        for (var k = 0; k < ov.count && outside; k++) {
-          outside = !ov.isWithin(hit, ov.nodeId(k)) && !Rect.fromLTWH(ov.x(k), ov.y(k), ov.width(k), ov.height(k)).contains(center) &&
-              !ov.isWithin(hit, ov.anchorNodeId(k));
+    // A visible focusable node outside every open overlay whose center the runtime's press hit
+    // focuses (no modal open).
+    final candidates = c.withTree((t) => [
+          for (var i = 1; i < t.s.nodeCapacity; i++)
+            if (t.s.isLive(i) && t.s.facts.focusableAt(i) != 0 && t.s.nodeId(i) != trigger)
+              (t.s.nodeId(i), t.visualRect(i).center),
+        ]);
+    var (target, at) = (0, Offset.zero);
+    for (final (id, center) in candidates) {
+      if (!(Offset.zero & liveSurface).contains(center)) continue;
+      final hit = c.pressHit(center)!;
+      final ok = c.withTree((t) {
+        final ov = t.s.overlays;
+        for (var k = 0; k < ov.count; k++) {
+          if (ov.isWithin(hit, ov.nodeId(k)) || Rect.fromLTWH(ov.x(k), ov.y(k), ov.width(k), ov.height(k)).contains(center) ||
+              ov.isWithin(hit, ov.anchorNodeId(k))) {
+            return false;
+          }
         }
-        if (outside && t.s.pressFocusTarget(hit, 0) == t.s.nodeId(i)) return (t.s.nodeId(i), center);
+        return t.s.pressFocusTarget(hit, 0) == id;
+      });
+      if (ok) {
+        (target, at) = (id, center);
+        break;
       }
-      return (0, Offset.zero);
-    });
+    }
     expect(target, isNot(0), reason: 'a focusable press target outside the popover');
 
     seen.clear();

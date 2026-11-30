@@ -82,7 +82,10 @@ public extension NveSceneStore {
     /// in one batch once this returns) and the caller swallows the press on a modal barrier.
     func topLayerPress(at point: CGPoint, dismiss: (NodeId) -> Void = { _ in }) -> TopLayerPress {
         // The press hit is the deepest painted node (the `nve_layout::top_layer_press` contract).
-        let hit = (try? session.hitTestPainted(point)).flatMap { $0.isNull ? nil : $0 }
+        // When the runtime cannot answer, the hit is unknown, never "nothing hit": the policy is
+        // skipped instead of light-dismissing every overlay.
+        guard let painted = try? session.hitTestPainted(point) else { return .none }
+        let hit = painted.isNull ? nil : painted
         return withTables { t in
             t.scene.topLayer.pressOutcome(
                 x: Float(point.x), y: Float(point.y), hit: hit, tree: SceneTopLayerTree(t.scene), dismiss: dismiss)

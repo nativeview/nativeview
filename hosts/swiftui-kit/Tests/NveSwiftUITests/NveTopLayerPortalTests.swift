@@ -102,6 +102,10 @@ final class NveTopLayerPortalTests: XCTestCase {
         XCTAssertEqual(store.topLayerPress(at: CGPoint(x: 15, y: 15)),
                        TopLayerPress(outcome: .lightDismiss, target: env.overlay, modalBarrier: true))
         XCTAssertEqual(store.topLayerPress(at: CGPoint(x: 150, y: 120)), .inside)
+        //    An unknown hit (the runtime cannot answer) skips the policy: nothing closes.
+        MockRuntime.shared.paintedHitStatus = Int32(bitPattern: NVE_RUNTIME_BUSY.rawValue)
+        XCTAssertEqual(store.topLayerPress(at: CGPoint(x: 15, y: 15)), .none)
+        MockRuntime.shared.paintedHitStatus = 0
 
         // 4. The layered sets are built once per frame and reused by every body evaluation.
         XCTAssertEqual(store.layeredCache?.key.frame, 1)

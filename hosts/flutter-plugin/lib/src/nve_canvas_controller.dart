@@ -287,10 +287,10 @@ class NveCanvasController extends ChangeNotifier {
       consumed = _closeKeys.down(key, repeat: repeat, closeTarget: _closeRequestTarget.value);
     } else {
       final up = _closeKeys.up(key);
-      if (!up.forward) {
+      if (up & closeKeyUpForward == 0) {
         return false; // an UP without a recorded DOWN is dropped
       }
-      consumed = up.consumed;
+      consumed = up & closeKeyUpConsumed != 0;
     }
     final target = focusedNodeId;
     dispatch([
@@ -309,15 +309,27 @@ class NveCanvasController extends ChangeNotifier {
     return consumed;
   }
 
-  /// The press hit node at [point] (raw `NodeId`, `0`: none): the deepest painted node, hit-tested
-  /// once per press and fed to both [topLayerPress] and [focusOnPress].
-  int pressHit(Offset point) => isDisposed ? 0 : withTree((t) => t.pressHit(point, walk: _walk));
+  /// The press hit at [point]: the runtime's deepest painted node (raw `NodeId`, `0`: nothing
+  /// painted; `hit_test_painted`, which honors `pointer-events`, `visibility`, transforms, clips
+  /// and paragraph runs), hit-tested once per press and fed to both [topLayerPress] and
+  /// [focusOnPress]. `null` when unknown (disposed, or the runtime could not answer): the caller
+  /// skips the press policy instead of treating the press as outside every overlay.
+  int? pressHit(Offset point) {
+    if (isDisposed) {
+      return null;
+    }
+    try {
+      return session.hitTestPainted(point.dx, point.dy);
+    } on RuntimeException {
+      return null;
+    }
+  }
 
   /// Outcome of a primary pointer DOWN at [point] on press hit [hit] against the open top-layer
   /// overlays; [dismiss] receives every overlay a light dismiss closes, front to back.
   TopLayerPress topLayerPress(Offset point, int hit, [void Function(int nodeId)? dismiss]) => isDisposed
       ? (outcome: OverlayPress.none, target: 0, modalBarrier: false)
-      : withTree((t) => t.topLayerPress(point, hit: hit, dismiss: dismiss));
+      : withTree((t) => t.topLayerPress(point, hit, dismiss));
 
   /// `true` when [point] lands on a modal or scrim backdrop that blocks background scrolling.
   bool isBlockedByModalBackdrop(Offset point) => !isDisposed && withTree((t) => t.isBlockedByModalBackdrop(point, walk: _walk));

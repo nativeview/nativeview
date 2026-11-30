@@ -25,7 +25,10 @@ void test_decided_on_first_down_and_lone_ups_dropped() {
   CHECK(p.up(CLOSE_KEY_ESCAPE) == kConsumed);       // the UP too, although the overlay closed
   CHECK(p.up(CLOSE_KEY_ESCAPE) == kDropped);        // a lone UP (keyUp: after cancelOperation:) is dropped
   CloseKeyPress orphan;
-  CHECK(!orphan.down(CLOSE_KEY_GO_BACK, true, 7u) && orphan.up(CLOSE_KEY_GO_BACK) == kDropped);
+  // An orphan repeat (its first DOWN went elsewhere) starts the press; its UP is paired with it.
+  CHECK(orphan.down(CLOSE_KEY_GO_BACK, true, 7u) && orphan.down(CLOSE_KEY_GO_BACK, true, 0u));
+  CHECK(orphan.up(CLOSE_KEY_GO_BACK) == kConsumed);
+  CHECK(!orphan.down(CLOSE_KEY_ESCAPE, true, 0u) && orphan.up(CLOSE_KEY_ESCAPE) == kForward);
   CHECK(!p.down("Enter", false, 7u) && p.up("Enter") == kForward);  // other keys pass through
   CHECK(p.down(CLOSE_KEY_GO_BACK, false, 7u) && p.up(CLOSE_KEY_ESCAPE) == kDropped && p.up(CLOSE_KEY_GO_BACK) == kConsumed);
   CHECK(!p.down(CLOSE_KEY_ESCAPE, false, 0u) && p.down(CLOSE_KEY_GO_BACK, false, 7u));  // two keys in flight

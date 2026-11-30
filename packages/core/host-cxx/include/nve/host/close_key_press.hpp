@@ -1,6 +1,8 @@
 // The in-flight presses of the close-request keys (`is_close_request_key`,
 // [INV:close-request-single-path]): whether a host consumes each press and whether its UP is
-// forwarded at all. Every first DOWN of a close key starts a press; whether it is consumed is
+// forwarded at all. Every first DOWN of a close key starts a press, and so does a repeat with no
+// press in flight (its first DOWN went elsewhere: the repeat is the press's first DOWN here, its
+// UP is paired with it); whether it is consumed is
 // decided there, from the `close_target` scene fact, and kept for its repeats and its UP (the
 // overlay is closed by the time the UP arrives). An UP without a recorded DOWN (its DOWN went
 // elsewhere, or a platform already synthesized the whole press, as AppKit's `cancelOperation:`
@@ -27,7 +29,7 @@ class CloseKeyPress {
   /// A DOWN of `key`; `close_target` is the last frame's fact (0: none). Returns whether it is consumed.
   [[nodiscard]] constexpr bool down(std::string_view key, bool repeat, uint32_t close_target) noexcept {
     const uint8_t b = bit(key);
-    if (b != 0u && !repeat) {
+    if (b != 0u && (!repeat || (in_flight_ & b) == 0u)) {
       in_flight_ |= b;
       consumed_ = close_target != 0u ? static_cast<uint8_t>(consumed_ | b) : static_cast<uint8_t>(consumed_ & ~b);
     }

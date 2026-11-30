@@ -150,8 +150,9 @@ class RenderNveCanvas extends RenderBox {
   final NveCanvasSemanticsAssembler _semantics = NveCanvasSemanticsAssembler();
   final Map<int, _Gesture> _gestures = <int, _Gesture>{};
 
-  /// Scratch for the overlays one press light-dismisses (reused: no per-press allocation).
+  /// Scratch for the overlays one press light-dismisses, and its sink (both reused per press).
   final List<int> _dismissed = <int>[];
+  late final void Function(int) _dismiss = _dismissed.add;
 
   NveCanvasController get controller => _controller;
   set controller(NveCanvasController value) {
@@ -280,18 +281,21 @@ class RenderNveCanvas extends RenderBox {
         // deepest-painted hit feeds the top-layer policy and press focus. Like every host (the
         // `nve_layout::top_layer_press` contract): the closes go first, then the press continues
         // (focus, `pointerDown`) unless a modal stopped it, so a dismissing press is not swallowed.
+        // An unknown hit (the runtime could not answer) skips the policy and press focus rather
+        // than reading as "outside every overlay".
         final primary = buttons == kPrimaryButton && _gestures.isEmpty;
-        final pressHit = c.pressHit(p);
-        _dismissed.clear();
-        final press = c.topLayerPress(p, pressHit, _dismissed.add);
-        if (primary && press.outcome == OverlayPress.lightDismiss) {
-          c.dispatchClose(_dismissed);
-        }
-        if (press.modalBarrier) {
-          return;
-        }
-        if (primary) {
-          c.focusOnPress(pressHit);
+        if (c.pressHit(p) case final pressHit?) {
+          _dismissed.clear();
+          final press = c.topLayerPress(p, pressHit, _dismiss);
+          if (primary && press.outcome == OverlayPress.lightDismiss) {
+            c.dispatchClose(_dismissed);
+          }
+          if (press.modalBarrier) {
+            return;
+          }
+          if (primary) {
+            c.focusOnPress(pressHit);
+          }
         }
         final g = _gestures[pointer] = _Gesture(c.hitTest(p), c.scrollableAt(p), p, primary: primary);
         if (g.target case final target?) {

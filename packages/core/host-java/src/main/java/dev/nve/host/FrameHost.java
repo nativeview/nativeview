@@ -23,11 +23,19 @@ public interface FrameHost extends EventSink {
     boolean dispatchesSynchronously();
 
     /**
-     * The deepest painted raw {@code NodeId} at surface point {@code (x, y)} (logical points), or
-     * {@code 0}: the press hit of the top-layer press policy ({@link OverlaySlab#pressOutcome}; the
+     * {@link #pressHit}: the runtime could not answer (inside a frame, a failed call, a closed
+     * surface). {@link OverlaySlab#pressOutcome} then skips the press policy: an unknown hit is
+     * never "outside every overlay".
+     */
+    long PRESS_HIT_UNKNOWN = -1L;
+
+    /**
+     * The deepest painted raw {@code NodeId} at surface point {@code (x, y)} (logical points),
+     * unsigned ({@code 0}: nothing painted), or {@link #PRESS_HIT_UNKNOWN}: the press hit of the
+     * top-layer press policy ({@link OverlaySlab#pressOutcome}; the
      * {@code nve_layout::top_layer_press} host contract).
      */
-    int pressHit(float x, float y);
+    long pressHit(float x, float y);
 
     /** Syncs the runtime scroll offset of {@code nodeId} after a native scroll; a {@code STATUS_*} code. */
     int scrollBy(int nodeId, float dx, float dy);

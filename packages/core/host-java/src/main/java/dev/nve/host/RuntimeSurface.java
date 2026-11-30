@@ -453,12 +453,14 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         return st;
     }
 
-    /** Deepest painted raw {@code NodeId} at {@code (x, y)} (the press hit), or {@code 0} (also inside a frame). */
+    /** Deepest painted raw {@code NodeId} at {@code (x, y)} (the press hit), or {@link #PRESS_HIT_UNKNOWN} (inside a frame, failed, closed). */
     @Override
-    public int pressHit(float x, float y) {
-        if (handle == 0L || inFrame) return 0;
+    public long pressHit(float x, float y) {
+        if (handle == 0L || inFrame) return PRESS_HIT_UNKNOWN;
         out[0] = 0;
-        return NativeRuntime.hitTestPainted(handle, x, y, out) == NveRuntimeAbi.STATUS_OK ? out[0] : 0;
+        return NativeRuntime.hitTestPainted(handle, x, y, out) == NveRuntimeAbi.STATUS_OK
+                ? Integer.toUnsignedLong(out[0])
+                : PRESS_HIT_UNKNOWN;
     }
 
     /** Syncs the runtime's scroll offset of {@code nodeId} (hit testing, app scroll state); deferred inside {@code onFrame}. */

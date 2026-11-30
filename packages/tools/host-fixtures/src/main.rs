@@ -6,7 +6,10 @@
 //! removal), `showcase_3.nve2` (a new image source recycling the freed logo id, the canvas draw
 //! list moved to an ephemeral resource), `showcase_4.nve2` (that ephemeral draw list rewritten
 //! in place: same id, new bytes), `hot_v1.nve2` / `hot_v2.nve2` (hot-reload generations), and
-//! `showcase.ids` (`name=value` lines: raw node ids and resource ids).
+//! `showcase.ids` (`name=value` lines: raw node ids and resource ids), and
+//! `top_layer_press.nve2` / `top_layer_press.ids` (see [`top_layer_press`]).
+
+mod top_layer_press;
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -193,6 +196,20 @@ fn run(dir: PathBuf) -> Result<(), String> {
     );
     write(&dir, "showcase.ids", out.as_bytes())?;
 
+    let mut tlp = Source::new();
+    let mut ids = None;
+    let frame = tlp.frame(|tx| ids = Some(top_layer_press::keyframe(tx)));
+    write(&dir, "top_layer_press.nve2", &frame)?;
+    let t = ids.ok_or("top_layer_press produced no ids")?;
+    let ids = format!(
+        "anchor={}\npopover={}\nbutton={}\ntoast={}\n",
+        t.anchor.raw(),
+        t.popover.raw(),
+        t.button.raw(),
+        t.toast.raw()
+    );
+    write(&dir, "top_layer_press.ids", ids.as_bytes())?;
+
     for (name, label) in [("hot_v1.nve2", "generation one"), ("hot_v2.nve2", "generation two")] {
         let mut hot = Source::new();
         write(&dir, name, &hot.frame(|tx| hot_frame(tx, label)))?;
@@ -242,11 +259,15 @@ mod tests {
         }
 
         let ids = std::fs::read_to_string(dir.join("showcase.ids")).expect("read showcase.ids");
+        let tlp = std::fs::read_to_string(dir.join("top_layer_press.ids")).expect("read top_layer_press.ids");
+        for key in ["anchor=", "popover=", "button=", "toast="] {
+            assert!(tlp.contains(key), "top_layer_press.ids missing {key}");
+        }
         for key in ["column=", "title=", "button=", "logo_res=", "canvas_eph_res="] {
             assert!(ids.contains(key), "showcase.ids missing {key}");
         }
 
-        for name in ["hot_v1.nve2", "hot_v2.nve2"] {
+        for name in ["hot_v1.nve2", "hot_v2.nve2", "top_layer_press.nve2"] {
             let bytes = std::fs::read(dir.join(name)).expect("read hot frame");
             let mut hot_replica = NodeStore::replica();
             let mut hot_dec = WireDecoder::default();

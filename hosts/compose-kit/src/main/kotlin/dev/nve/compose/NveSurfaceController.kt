@@ -85,8 +85,11 @@ interface NveRuntimeHost : AutoCloseable, EventSink {
 
     fun scrollBy(nodeId: Int, dxDp: Float, dyDp: Float): Int
 
-    /** Deepest painted raw `NodeId` at surface point ([xDp], [yDp]), or `0`: the top-layer press hit. */
-    fun pressHit(xDp: Float, yDp: Float): Int
+    /**
+     * Deepest painted raw `NodeId` at surface point ([xDp], [yDp]) (unsigned, `0`: nothing painted),
+     * or [dev.nve.host.FrameHost.PRESS_HIT_UNKNOWN]: the top-layer press hit.
+     */
+    fun pressHit(xDp: Float, yDp: Float): Long
 
     /**
      * Forwards embedding-host props encoded as a single `BinWriter` `NveBinValue` map. When
@@ -178,7 +181,7 @@ class NativeRuntimeHost(surfaceId: Int, widthDp: Float, heightDp: Float, density
 
     override fun scrollBy(nodeId: Int, dxDp: Float, dyDp: Float): Int = surface.scrollBy(nodeId, dxDp, dyDp)
 
-    override fun pressHit(xDp: Float, yDp: Float): Int = surface.pressHit(xDp, yDp)
+    override fun pressHit(xDp: Float, yDp: Float): Long = surface.pressHit(xDp, yDp)
 
     override fun setProps(binMap: ByteArray, outChanged: BooleanArray?): Int = surface.setProps(binMap, outChanged)
 
