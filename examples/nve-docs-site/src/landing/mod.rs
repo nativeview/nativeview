@@ -168,7 +168,7 @@ pub(crate) fn SiteFooter() -> Element {
             &[
                 ("CLI Reference", "/docs/reference/cli", false),
                 ("Benchmarks & Profiling", "/docs/reference/benchmarks", false),
-                ("Live NVE Studio", "/examples/studio/", true),
+                ("Live NVE Studio", "/examples/studio", false),
                 ("GitHub Repository ↗", GITHUB_REPO_URL, true),
             ],
         ),

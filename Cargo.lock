@@ -3303,6 +3303,7 @@ dependencies = [
  "nve-dioxus",
  "nve-docs",
  "nve-engine",
+ "nve-example-kitchen-sink",
  "nve-host-services",
  "nve-interop",
  "nve-island",
@@ -3310,6 +3311,7 @@ dependencies = [
  "nve-mdx",
  "nve-router",
  "nve-store",
+ "nve-studio-workspace",
  "nve-system-env",
  "nve-system-env-web",
  "nve-tables",
@@ -3595,6 +3597,7 @@ dependencies = [
 name = "nve-island"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "nve-store",
 ]
 
@@ -3602,6 +3605,7 @@ dependencies = [
 name = "nve-island-web"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "js-sys",
  "nve-backend-web",
  "nve-island",
@@ -3669,6 +3673,7 @@ dependencies = [
  "criterion",
  "nve-codec",
  "nve-hash",
+ "nve-island",
  "nve-test-support",
 ]
 
@@ -4350,6 +4355,7 @@ dependencies = [
  "nve-host-services",
  "nve-http-web",
  "nve-interop",
+ "nve-island",
  "nve-linking",
  "nve-linking-web",
  "nve-motion-web",

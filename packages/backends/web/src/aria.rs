@@ -82,6 +82,17 @@ pub const ALL_ACCESSIBILITY_ATTRS: [&str; 25] = [
 pub fn visit_accessibility_attrs(
     store: &NodeStore,
     id: NodeId,
+    emit: impl FnMut(&'static str, &str),
+) {
+    visit_aria_attrs_scoped(store, id, None, emit);
+}
+
+/// Visits every present WAI-ARIA attribute for `id`, prefixing the 4 [`AriaRelations`] IDREF
+/// attributes with `id_scope` when `Some` ([INV:web-multi-surface-isolation]).
+pub fn visit_aria_attrs_scoped(
+    store: &NodeStore,
+    id: NodeId,
+    id_scope: Option<&str>,
     mut emit: impl FnMut(&'static str, &str),
 ) {
     let Some(a11y) = store.try_row::<Accessibility>(id) else {
@@ -196,7 +207,8 @@ pub fn visit_accessibility_attrs(
             ("aria-activedescendant", rel.active_descendant()),
         ] {
             if !val.is_empty() {
-                emit(attr, val);
+                let scoped = crate::document_host::scope::scope_idref_list(id_scope, val);
+                emit(attr, &scoped);
             }
         }
     }
@@ -209,9 +221,10 @@ pub(crate) fn sync_accessibility_dom_attrs(
     store: &NodeStore,
     id: NodeId,
     el: &web_sys::Element,
+    id_scope: Option<&str>,
 ) {
     let mut present_mask: u32 = 0;
-    visit_accessibility_attrs(store, id, |name, val| {
+    visit_aria_attrs_scoped(store, id, id_scope, |name, val| {
         if let Some(idx) = ALL_ACCESSIBILITY_ATTRS.iter().position(|&a| a == name) {
             present_mask |= 1u32 << idx;
         }

@@ -46,24 +46,25 @@ pub fn pre_hydration_replay_script_tag(mount_id: &str, scope: ReplayScope) -> St
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
         .take(64)
         .collect();
-    let keys = match scope {
-        ReplayScope::Page => "[K,e=>R(e,I(G(e))||1,1)],",
-        ReplayScope::Island => "",
-    };
-    let body_keys = match scope {
-        ReplayScope::Page => ",[K,e=>!e.__n&&R(e,1),W]",
-        ReplayScope::Island => "",
+    let (key_vars, key_handler, keys, body_keys) = match scope {
+        ReplayScope::Page => (
+            "W=window,K='keydown',",
+            "R=(e,n,f)=>{let{key:k,metaKey:m,ctrlKey:c}=e;\
+             (m||c||k=='Escape'||f&&k=='Enter')&&(e.__n=1,(m||c)&&/^k$/i.test(k)&&e.preventDefault(),\
+             P({k:'k',id:n,key:k,m,c,sh:e.shiftKey,a:e.altKey}))},",
+            "[K,e=>R(e,I(G(e))||1,1)],",
+            ",[K,e=>!e.__n&&R(e,1),W]",
+        ),
+        ReplayScope::Island => ("", "", "", ""),
     };
     format!(
         concat!(
             "<script data-nve-replay>",
-            "(()=>{{let W=window,D=document,a=D.getElementById('{id}'),q=[],d=0,K='keydown';if(a){{",
+            "(()=>{{let {key_vars}D=document,a=D.getElementById('{id}'),q=[],d=0;if(a){{",
             "let G=e=>(e=e.composedPath?.()[0]||e.target)?.closest?e:e?.parentElement,",
             "I=t=>(t=t?.closest('[data-nve-id]'))&&a.contains(t.getRootNode().host||t)?+t.dataset.nveId:0,",
             "P=o=>!d&&q.length<64&&(o.t=Date.now(),q.push(o)),",
-            "R=(e,n,f)=>{{let{{key:k,metaKey:m,ctrlKey:c}}=e;",
-            "(m||c||k=='Escape'||f&&k=='Enter')&&(e.__n=1,(m||c)&&/^k$/i.test(k)&&e.preventDefault(),",
-            "P({{k:'k',id:n,key:k,m,c,sh:e.shiftKey,a:e.altKey}}))}},",
+            "{key_handler}",
             "L=[['click',e=>{{let t=G(e),h=t?.closest('a[href]')?.getAttribute('href').trim(),n=I(t);",
             "(!h||h=='#')&&n&&P({{k:'p',id:n,x:e.clientX||0,y:e.clientY||0}})}}],",
             "{keys}",
@@ -75,6 +76,8 @@ pub fn pre_hydration_replay_script_tag(mount_id: &str, scope: ReplayScope) -> St
             "</script>"
         ),
         id = id,
+        key_vars = key_vars,
+        key_handler = key_handler,
         keys = keys,
         body_keys = body_keys,
     )

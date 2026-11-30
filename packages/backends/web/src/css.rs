@@ -204,6 +204,17 @@ pub fn write_store_node_css(
     include_compositor: bool,
     out: &mut String,
 ) {
+    write_store_node_css_scoped(store, id, include_compositor, None, out);
+}
+
+/// Same as [`write_store_node_css`], applying `id_scope` to CSS Anchor Positioning names.
+pub fn write_store_node_css_scoped(
+    store: &NodeStore,
+    id: NodeId,
+    include_compositor: bool,
+    id_scope: Option<&str>,
+    out: &mut String,
+) {
     if let Some(l) = store.try_row::<Layout>(id) {
         if l.display() != Display::Flex {
             out.push_str("display:");
@@ -459,5 +470,5 @@ pub fn write_store_node_css(
     }
 
     paint::write_visual_and_typography_css(store, id, include_compositor, out);
-    crate::overlay_anchor::write_overlay_anchor_css(store, id, out);
+    crate::overlay_anchor::write_overlay_anchor_css_scoped(store, id, id_scope, out);
 }

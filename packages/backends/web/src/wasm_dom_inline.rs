@@ -38,6 +38,7 @@ impl WebBackend {
         if is_void_html_tag(tag)
             || store.has::<TextInput>(id)
             || self.renderer.plugin_inner_html(id).is_some()
+            || self.renderer.registry().owns_children(store, id)
         {
             return;
         }

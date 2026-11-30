@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Coordinated Web Islands 5-Lens Review Hardening, Frame-0 SSR & Live E2E
+
+- **Per-document coordination & event/focus ownership (`packages/backends/web/src/document_host/`)**: split `document_host` into `mod.rs`, `keys.rs`, `cascade.rs`, `wasm.rs`, and `scope.rs` (registered in `BACKEND_SUBMODULES`). `dispatch_key` routes strictly via `plan_key_route` over snapshotted live registrations with re-entrancy guards (`RunningGuard` + `DEFERRED_KEY_CLOSURES`), `KEY_UNCONSUMED_PREVENT_ESCAPE` is deleted, and `owned_target` / `find_owned_by_id` guard focus recovery, pointer/drag/focus/click listeners, `nve-web-html-web` overlays, and `hosts/web-shell` inspector shortcuts. `sync_own_text_node` skips `owns_children` nodes so host style updates never wipe nested islands.
+- **Multi-surface isolation & single-source island spec (`packages/modules/island`, `packages/modules/island/web`, `hosts/web-shell`)**: `data-nve-scope` prefixes DOM `id`s, WAI-ARIA IDREFs, and CSS `--nve-a-*` anchor names (`document_host/scope.rs`). Collapsed `HydrateTrigger` and `HydrateStrategy` into `nve_island::IslandTrigger` (lowering `cross_file_enums_converters_and_match_tables` ceiling `60 -> 58`), unified `IslandConfig` (percent-encoded sync URLs), `island_storage_key`, canonical `SessionApp::schema_version_for_slug`, and permanent-teardown `IslandState` + `WebBackend::detach_dom()` / `set_suspended()`. Host theme propagation uses `CHANNEL_ID_THEME` with 12-byte `ThemeSnapshot::to_repr_c_bytes()`, preserving browser reduced-motion/transparency/scale/accent fields across both `WebHostRuntimeGuard` and `AppearanceListener`.
+- **Docs-site content-hashed island staging, Frame-0 SSR & Chromium E2E (`examples/nve-docs-site`)**: reads `pkg/<slug>/manifest.json` and stages only `<hash>/` into `examples/_islands/<slug>/<hash>/` (zero legacy `_runtime/`), emits cold Frame-0 SSR + `<style data-nve-ssr>` + `ReplayScope::Island` for `/examples/studio` and `/examples/kitchen-sink`, keys custom pages by `active_route`, upgrades toolbar controls to semantic `<a href>` / `<button>`, and adds fatal-on-failure headless Chromium E2E coverage for Frame-0 SSR, child-first key arbitration, live `CHANNEL_ID_THEME` propagation, suspend/resume + reload persistence, and SPA switch isolation.
+- **Architectural guards**: added active `[INV:web-document-host]`, `[INV:web-key-arbitration-child-first]`, `[INV:web-surface-event-ownership]`, and `[INV:web-multi-surface-isolation]` guards (`packages/tools/arch-invariants/tests/web_multi_surface_invariants.rs`) plus `README.md` doctests and Criterion benches for `nve-island` and `nve-island-web`.
+
+---
+
 ## Backend Slimming S7a: `nve-store::lru`, `nve-layout::image_place`, `nve-resources`, X5 `ResourceLoader`, X9 C ABI & Q1 Bench
 
 - **Extracted `slab_lru` → `nve-store::lru`** (`d97b7f5d8`): moved `SlabLru` + tests out of `nve-backend-skia` into `packages/core/store/src/lru.rs`, updated `skia` and `svg/skia`, removed `Pending(S7)` for `skia/slab_lru.rs`.

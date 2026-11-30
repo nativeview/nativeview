@@ -1,11 +1,14 @@
-//! Pluggable `hosts/web-shell` WASM example bundle discovery, dynamic `cdylib` Frame-0 SSG
-//! prerendering, and NVE Portal Bar wrapper emission for `/examples/studio/` and
-//! `/examples/kitchen-sink/`.
+//! Pluggable `hosts/web-shell` WASM island bundle discovery and content-hashed staging for
+//! `/examples/studio` and `/examples/kitchen-sink`.
+//!
+//! Reads `pkg/<slug>/manifest.json` (`{"js":"<hash>/nve_web_shell.js",...}`) and stages ONLY that
+//! slug's `<hash>/` directory into `examples/_islands/<slug>/<hash>/` (zero duplicate copies, zero
+//! `_runtime/` directory).
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ExampleAppSpec {
@@ -18,9 +21,11 @@ pub(crate) const EXAMPLE_APPS: [ExampleAppSpec; 2] = [
 ];
 
 #[derive(Debug, Clone)]
-pub(crate) enum DiscoveredBundle {
-    PerApp { app_dir: PathBuf, shared_root: PathBuf },
-    Unified { root_dir: PathBuf },
+enum DiscoveredBundle {
+    /// Content-hashed bundle from `hosts/web-shell/build.sh` (`<slug_dir>/manifest.json`).
+    Manifest { slug_dir: PathBuf },
+    /// Pre-staged unhashed per-app directory containing `nve_web_shell.js`.
+    Direct { app_dir: PathBuf },
     Fallback,
 }
 
@@ -28,22 +33,23 @@ pub(crate) enum DiscoveredBundle {
 pub(crate) struct ExamplesStageSummary {
     pub studio_mode: &'static str,
     pub kitchen_sink_mode: &'static str,
-    pub pages_emitted: usize,
+    /// Relative module URLs (`slug -> "examples/_islands/<slug>/<hash>/nve_web_shell.js"`).
+    pub island_srcs: BTreeMap<String, String>,
 }
 
-/// Discover, stage, and wrap `/examples/studio/` and `/examples/kitchen-sink/` in the NVE Portal Bar.
+/// Discovers and stages ONLY each slug's content-hashed island directory into
+/// `<out_dir>/examples/_islands/<slug>/<hash>/` and returns the resolved module paths.
 pub(crate) fn stage_example_apps(
     repo_root: &Path,
     target_dir: &Path,
     out_dir: &Path,
-    base_path: &str,
     web_shell_dist: Option<&Path>,
     with_examples: bool,
     skip_wasm: bool,
 ) -> Result<ExamplesStageSummary, String> {
     let mut resolved = resolve_all_bundles(repo_root, web_shell_dist, skip_wasm);
-    let missing = |resolved: &[(ExampleAppSpec, DiscoveredBundle)]| -> Vec<&'static str> {
-        resolved
+    let missing = |items: &[(ExampleAppSpec, DiscoveredBundle)]| -> Vec<&'static str> {
+        items
             .iter()
             .filter(|(_, b)| matches!(b, DiscoveredBundle::Fallback))
             .map(|(s, _)| s.slug)
@@ -63,35 +69,44 @@ pub(crate) fn stage_example_apps(
         ));
     }
 
-    let mut staged_unified = false;
-    let runtime_dir = out_dir.join("examples").join("_runtime");
     let islands_dir = out_dir.join("examples").join("_islands");
     let mut summary = ExamplesStageSummary::default();
-    let _ = base_path;
 
     for (spec, bundle) in resolved {
         let island_out = islands_dir.join(spec.slug);
+        if island_out.exists() {
+            fs::remove_dir_all(&island_out)
+                .map_err(|e| format!("failed to clean {}: {e}", island_out.display()))?;
+        }
         let mode_label = match bundle {
-            DiscoveredBundle::PerApp {
-                app_dir,
-                shared_root,
-            } => {
-                copy_dir_recursive(&app_dir, &island_out)?;
-                copy_top_level_shared_assets(&shared_root, &island_out)?;
-                "per-app"
+            DiscoveredBundle::Manifest { slug_dir } => {
+                let js_rel = parse_manifest_js(&slug_dir.join("manifest.json"))?;
+                let (hash_dir, _) = js_rel.split_once('/').ok_or_else(|| {
+                    format!(
+                        "manifest {} js entry '{js_rel}' must be '<hash>/<entry>.js'",
+                        slug_dir.join("manifest.json").display()
+                    )
+                })?;
+                if hash_dir.is_empty() || hash_dir.contains("..") {
+                    return Err(format!("invalid manifest hash dir '{hash_dir}'"));
+                }
+                let src_hash = slug_dir.join(hash_dir);
+                if !src_hash.is_dir() {
+                    return Err(format!(
+                        "manifest {} points to missing dir {}",
+                        slug_dir.join("manifest.json").display(),
+                        src_hash.display()
+                    ));
+                }
+                copy_dir_recursive(&src_hash, &island_out.join(hash_dir))?;
+                summary
+                    .island_srcs
+                    .insert(spec.slug.to_string(), hash_dir.to_string());
+                "hashed"
             }
-            DiscoveredBundle::Unified { root_dir } => {
-                if !staged_unified {
-                    stage_unified_runtime(&root_dir, &runtime_dir)?;
-                    staged_unified = true;
-                }
-                let pkg_src = root_dir.join("pkg");
-                if pkg_src.is_dir() {
-                    copy_dir_recursive(&pkg_src, &island_out)?;
-                } else {
-                    copy_dir_recursive(&root_dir, &island_out)?;
-                }
-                "unified"
+            DiscoveredBundle::Direct { app_dir } => {
+                copy_dir_recursive(&app_dir, &island_out)?;
+                "direct"
             }
             DiscoveredBundle::Fallback => "fallback",
         };
@@ -104,6 +119,18 @@ pub(crate) fn stage_example_apps(
     }
 
     Ok(summary)
+}
+
+fn parse_manifest_js(manifest_path: &Path) -> Result<String, String> {
+    let raw = fs::read_to_string(manifest_path)
+        .map_err(|e| format!("failed to read {}: {e}", manifest_path.display()))?;
+    let val: serde_json::Value = serde_json::from_str(&raw)
+        .map_err(|e| format!("invalid JSON in {}: {e}", manifest_path.display()))?;
+    val.get("js")
+        .and_then(serde_json::Value::as_str)
+        .map(|s| s.trim_start_matches('/').to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| format!("manifest {} missing string \"js\" field", manifest_path.display()))
 }
 
 fn resolve_all_bundles(
@@ -131,68 +158,25 @@ fn resolve_all_bundles(
 
     EXAMPLE_APPS
         .into_iter()
-        .map(|spec| {
-            let bundle = discover_for_app(&candidates, spec.slug);
-            (spec, bundle)
-        })
+        .map(|spec| (spec, discover_for_app(&candidates, spec.slug)))
         .collect()
 }
 
 fn discover_for_app(candidates: &[PathBuf], slug: &str) -> DiscoveredBundle {
     for dir in candidates {
-        let per_app = dir.join(slug);
-        if is_per_app_bundle_dir(&per_app) {
-            return DiscoveredBundle::PerApp {
-                app_dir: per_app,
-                shared_root: dir.clone(),
-            };
+        for slug_dir in [dir.join("pkg").join(slug), dir.join(slug)] {
+            if slug_dir.join("manifest.json").is_file() {
+                return DiscoveredBundle::Manifest { slug_dir };
+            }
         }
     }
     for dir in candidates {
-        if is_unified_bundle_dir(dir, slug) {
-            return DiscoveredBundle::Unified {
-                root_dir: dir.clone(),
-            };
+        let app_dir = dir.join(slug);
+        if app_dir.join("nve_web_shell.js").is_file() {
+            return DiscoveredBundle::Direct { app_dir };
         }
     }
     DiscoveredBundle::Fallback
-}
-
-fn is_per_app_bundle_dir(dir: &Path) -> bool {
-    if !dir.is_dir() {
-        return false;
-    }
-    let has_index = dir.join("index.html").is_file();
-    let has_pkg = dir.join("pkg").is_dir() && dir_has_wasm_or_js(&dir.join("pkg"));
-    let has_direct_wasm = dir_has_wasm_or_js(dir);
-    has_index && (has_pkg || has_direct_wasm)
-}
-
-fn is_unified_bundle_dir(dir: &Path, slug: &str) -> bool {
-    dir.join("index.html").is_file() && dir.join("pkg").join(slug).join("manifest.json").is_file()
-}
-
-fn dir_has_wasm_or_js(dir: &Path) -> bool {
-    dir_has_wasm_or_js_depth(dir, 2)
-}
-
-fn dir_has_wasm_or_js_depth(dir: &Path, max_depth: usize) -> bool {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return false;
-    };
-    entries.flatten().any(|entry| {
-        let p = entry.path();
-        if p.is_file() {
-            matches!(
-                p.extension().and_then(|e| e.to_str()),
-                Some("wasm" | "js" | "mjs")
-            )
-        } else if p.is_dir() && max_depth > 1 {
-            dir_has_wasm_or_js_depth(&p, max_depth - 1)
-        } else {
-            false
-        }
-    })
 }
 
 fn run_web_shell_build(repo_root: &Path, target_dir: &Path) -> Result<(), String> {
@@ -225,78 +209,6 @@ fn run_web_shell_build(repo_root: &Path, target_dir: &Path) -> Result<(), String
     Ok(())
 }
 
-fn stage_unified_runtime(root_dir: &Path, runtime_dir: &Path) -> Result<(), String> {
-    if runtime_dir.exists() {
-        fs::remove_dir_all(runtime_dir)
-            .map_err(|e| format!("failed to clean {}: {e}", runtime_dir.display()))?;
-    }
-    fs::create_dir_all(runtime_dir)
-        .map_err(|e| format!("failed to create {}: {e}", runtime_dir.display()))?;
-
-    let src_index = root_dir.join("index.html");
-    let dst_index = runtime_dir.join("index.html");
-    fs::copy(&src_index, &dst_index).map_err(|e| {
-        format!(
-            "failed to copy {} -> {}: {e}",
-            src_index.display(),
-            dst_index.display()
-        )
-    })?;
-
-    let src_pkg = root_dir.join("pkg");
-    if src_pkg.is_dir() {
-        copy_pkg_runtime_dir(&src_pkg, &runtime_dir.join("pkg"))?;
-    }
-    copy_top_level_shared_assets(root_dir, runtime_dir)?;
-    Ok(())
-}
-
-fn copy_pkg_runtime_dir(src_pkg: &Path, dst_pkg: &Path) -> Result<(), String> {
-    fs::create_dir_all(dst_pkg)
-        .map_err(|e| format!("failed to create {}: {e}", dst_pkg.display()))?;
-    let entries = fs::read_dir(src_pkg)
-        .map_err(|e| format!("failed to read {}: {e}", src_pkg.display()))?;
-    for entry in entries {
-        let entry = entry.map_err(|e| format!("failed to iterate {}: {e}", src_pkg.display()))?;
-        let path = entry.path();
-        let name = entry.file_name();
-        if path.is_dir() && name == "dev" {
-            continue;
-        }
-        let target = dst_pkg.join(&name);
-        if path.is_dir() {
-            copy_dir_recursive(&path, &target)?;
-        } else if path.is_file() {
-            fs::copy(&path, &target).map_err(|e| {
-                format!("failed to copy {} -> {}: {e}", path.display(), target.display())
-            })?;
-        }
-    }
-    Ok(())
-}
-
-fn copy_top_level_shared_assets(src_dir: &Path, dst_dir: &Path) -> Result<(), String> {
-    let Ok(entries) = fs::read_dir(src_dir) else {
-        return Ok(());
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !path.is_file() {
-            continue;
-        }
-        let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
-            continue;
-        };
-        if matches!(ext, "js" | "mjs" | "css" | "wasm") {
-            let dest = dst_dir.join(entry.file_name());
-            fs::copy(&path, &dest).map_err(|e| {
-                format!("failed to copy {} -> {}: {e}", path.display(), dest.display())
-            })?;
-        }
-    }
-    Ok(())
-}
-
 fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     fs::create_dir_all(dst).map_err(|e| format!("failed to create {}: {e}", dst.display()))?;
     let entries = fs::read_dir(src).map_err(|e| format!("failed to read {}: {e}", src.display()))?;
@@ -314,74 +226,4 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-pub(crate) fn parse_cdylib_artifact_from_json(
-    stdout: &[u8],
-    lib_name: &str,
-    suffix: &str,
-) -> Result<PathBuf, String> {
-    let normalized = lib_name.replace('-', "_");
-    let mut found: Option<PathBuf> = None;
-    for line in stdout.split(|&b| b == b'\n') {
-        if line.is_empty() {
-            continue;
-        }
-        let Ok(msg) = serde_json::from_slice::<serde_json::Value>(line) else {
-            continue;
-        };
-        if msg.get("reason").and_then(serde_json::Value::as_str) != Some("compiler-artifact") {
-            continue;
-        }
-        let matches_target = msg
-            .pointer("/target/name")
-            .and_then(serde_json::Value::as_str)
-            .is_some_and(|n| n.replace('-', "_") == normalized);
-        if !matches_target {
-            continue;
-        }
-        let is_cdylib = msg
-            .pointer("/target/crate_types")
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|a| a.iter().any(|v| v.as_str() == Some("cdylib")))
-            || msg
-                .pointer("/target/kind")
-                .and_then(serde_json::Value::as_array)
-                .is_some_and(|a| a.iter().any(|v| v.as_str() == Some("cdylib")));
-        if !is_cdylib {
-            continue;
-        }
-        if let Some(files) = msg.get("filenames").and_then(serde_json::Value::as_array) {
-            for f in files.iter().filter_map(serde_json::Value::as_str) {
-                if f.ends_with(suffix) {
-                    found = Some(PathBuf::from(f));
-                }
-            }
-        }
-    }
-    found.ok_or_else(|| {
-        format!("cargo JSON output contained no `cdylib` artifact ending with '{suffix}' for '{lib_name}'")
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parse_cdylib_artifact_from_json_handles_custom_target_and_windows_import_libs() {
-        let json = br#"
-{"reason":"compiler-artifact","target":{"kind":["cdylib"],"crate_types":["cdylib"],"name":"nve_studio_workspace"},"filenames":["/t/aarch64-apple-darwin/debug/libnve_studio_workspace.dylib"]}
-{"reason":"compiler-artifact","target":{"kind":["cdylib"],"crate_types":["cdylib"],"name":"nve_example_kitchen_sink"},"filenames":["C:\\t\\x86_64-pc-windows-msvc\\debug\\nve_example_kitchen_sink.dll.lib","C:\\t\\x86_64-pc-windows-msvc\\debug\\nve_example_kitchen_sink.dll"]}
-"#;
-        assert_eq!(
-            parse_cdylib_artifact_from_json(json, "nve-studio-workspace", ".dylib").unwrap(),
-            PathBuf::from("/t/aarch64-apple-darwin/debug/libnve_studio_workspace.dylib")
-        );
-        assert_eq!(
-            parse_cdylib_artifact_from_json(json, "nve_example_kitchen_sink", ".dll").unwrap(),
-            PathBuf::from(r"C:\t\x86_64-pc-windows-msvc\debug\nve_example_kitchen_sink.dll")
-        );
-        assert!(parse_cdylib_artifact_from_json(json, "missing", ".dylib").is_err());
-    }
 }

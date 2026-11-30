@@ -1,7 +1,7 @@
 //! Fenced directive (`:::` container and `::` sub-item) parser for `nve-mdx`.
 
 use crate::ast::{
-    Block, CalloutKind, CardItem, DirectiveBlock, HydrateStrategy, StepItem, TabItem,
+    Block, CalloutKind, CardItem, DirectiveBlock, IslandTrigger, StepItem, TabItem,
 };
 use crate::mdx_tag::parse_directive_attrs;
 use crate::parser::ParseCtx;
@@ -225,7 +225,7 @@ fn build_directive(
                 .unwrap_or_else(|| format!("demo-{line_no}"));
             let hydrate = attrs
                 .get("hydrate")
-                .map_or(HydrateStrategy::Visible, |s| HydrateStrategy::parse(s));
+                .map_or(IslandTrigger::Visible, |s| IslandTrigger::parse_or(s, IslandTrigger::Visible));
             let height = attrs.get("height").and_then(|s| s.parse::<u32>().ok());
             let title = attrs.get("title").cloned();
             let blocks = ctx.parse_lines(body, body_base_line, depth + 1);

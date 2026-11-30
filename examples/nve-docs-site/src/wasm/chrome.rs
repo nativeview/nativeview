@@ -63,15 +63,24 @@ pub(super) fn sync_document_theme(mode: ThemeMode, theme: &Theme) {
         );
         let _ = body.set_attribute("style", &style);
     }
-    let high_contrast = matches!(
-        theme.polarity,
-        nve_ui::Polarity::HighContrastDark | nve_ui::Polarity::HighContrastLight
-    );
-    nve_backend_web::document_host::publish_channel(
-        &doc,
-        1,
-        &[u8::from(theme.is_dark()), u8::from(high_contrast)],
-    );
+    let snap = nve_system_env::ThemeSnapshot {
+        color_scheme: Some(if theme.is_dark() {
+            nve_system_env::ColorScheme::Dark
+        } else {
+            nve_system_env::ColorScheme::Light
+        }),
+        contrast: if matches!(
+            theme.polarity,
+            nve_ui::Polarity::HighContrastDark | nve_ui::Polarity::HighContrastLight
+        ) {
+            nve_system_env::ContrastLevel::High
+        } else {
+            nve_system_env::ContrastLevel::Standard
+        },
+        ..nve_system_env::ThemeSnapshot::default()
+    };
+    let wire = snap.to_repr_c_bytes();
+    nve_backend_web::document_host::publish_channel(&doc, nve_interop::CHANNEL_ID_THEME, &wire);
 }
 
 /// Drops the SSR node overrides once the client paints every node itself.

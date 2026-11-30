@@ -321,6 +321,20 @@ impl WebKeyDispatcher {
     }
 }
 
+/// Disposition a surface reports to the document key dispatcher for one routed key:
+/// [`crate::document_host::KEY_CONSUMED`] when a hook or the app consumed it, or when anything on
+/// the way (a shortcut, a widget key rule, Enter-submit) called `preventDefault()`; the route then
+/// stops and enclosing surfaces never see the key. Otherwise it bubbles
+/// ([`crate::document_host::KEY_UNCONSUMED`]) ([INV:web-key-arbitration-child-first]).
+#[inline]
+pub fn routed_key_disposition(disposition: Disposition, default_prevented: bool) -> u8 {
+    if disposition.is_consumed() || default_prevented {
+        crate::document_host::KEY_CONSUMED
+    } else {
+        crate::document_host::KEY_UNCONSUMED
+    }
+}
+
 /// Unregisters `id` from `chain`; the hook drops after the borrow ends.
 pub(crate) fn remove_hook<T: ?Sized>(chain: &RefCell<InputChain<T>>, id: InputHookId) -> bool {
     let removed = chain.borrow_mut().remove(id);
@@ -348,18 +362,15 @@ pub(crate) use wasm::attach_keydown;
 
 #[cfg(target_arch = "wasm32")]
 mod wasm {
-    use std::cell::RefCell;
     use std::rc::Rc;
 
     use nve_abi::{EventFlags, InteractionEvent, NodeId, TextInputEvent, TimestampUs};
     use nve_tables::tables::{Interaction, TextInput};
     use wasm_bindgen::JsCast;
-    use wasm_bindgen::JsValue;
-    use wasm_bindgen::closure::Closure;
 
     use super::{
         ARROW_OWNER_SELECTOR, ArrowAxes, WebKeyContext, WebKeyDown, WebKeyHooks,
-        is_text_like_input_type, should_prevent_default_widget_key,
+        is_text_like_input_type, routed_key_disposition, should_prevent_default_widget_key,
     };
     use crate::document_host::{KeySurfaceRegistration, register_key_surface};
     use crate::events::{collect_ancestors, now_us, read_dom_input_value};
@@ -409,12 +420,9 @@ mod wasm {
         let ime = Rc::clone(ime);
         let hooks = Rc::clone(hooks);
         let surface = Rc::new(root.clone());
-        let cb = Closure::<crate::document_host::KeyHandler>::new(
-            move |ke: web_sys::KeyboardEvent, target: JsValue, _bubbled: bool| {
-                handle_routed_key(&surface, &sinks, &ime, &hooks, &ke, target.dyn_into().ok())
-            },
-        );
-        register_key_surface(root, cb)
+        register_key_surface(root, move |ke, target, _bubbled| {
+            handle_routed_key(&surface, &sinks, &ime, &hooks, &ke, target.dyn_into().ok())
+        })
     }
 
     fn handle_routed_key(
@@ -464,9 +472,8 @@ mod wasm {
         });
         if disposition.prevents_default() {
             ke.prevent_default();
-            return crate::document_host::KEY_CONSUMED;
         }
-        crate::document_host::KEY_UNCONSUMED
+        routed_key_disposition(disposition, ke.default_prevented())
     }
 
     /// The app's part of a live key down: Enter-submit on a text `<input>`, the shortcut /

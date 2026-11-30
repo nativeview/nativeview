@@ -63,14 +63,13 @@ mod live {
 export function nve_supports_dialog_closedby() {
   return typeof HTMLDialogElement !== 'undefined' && 'closedBy' in HTMLDialogElement.prototype;
 }
-export function nve_sync_popover_state(el, open, anchorId) {
+export function nve_sync_popover_state(el, open, sourceEl) {
   if (!el || !el.isConnected) return;
   try {
     if (open && typeof el.showPopover === 'function' && !el.matches(':popover-open')) {
-      const src = anchorId ? document.getElementById(anchorId) : null;
-      if (src) {
+      if (sourceEl) {
         try {
-          el.showPopover({ source: src });
+          el.showPopover({ source: sourceEl });
           return;
         } catch (_) {}
       }
@@ -86,8 +85,31 @@ export function nve_toggle_event_closed(ev) {
 ")]
     extern "C" {
         fn nve_supports_dialog_closedby() -> bool;
-        fn nve_sync_popover_state(el: &web_sys::Element, open: bool, anchor_id: &str);
+        fn nve_sync_popover_state(
+            el: &web_sys::Element,
+            open: bool,
+            source_el: Option<&web_sys::Element>,
+        );
         fn nve_toggle_event_closed(ev: &web_sys::Event) -> bool;
+    }
+
+    /// Resolves `raw_id` within `overlay_el`'s owning `[data-nve-root]` (applying `data-nve-scope`
+    /// if set and skipping nested mount roots), falling back to `document.getElementById` only when
+    /// `overlay_el` is outside any NVE mount root.
+    fn find_scoped_in_surface(overlay_el: &web_sys::Element, raw_id: &str) -> Option<web_sys::Element> {
+        if raw_id.is_empty() {
+            return None;
+        }
+        if let Some(root) = overlay_el
+            .closest(nve_backend_web::document_host::MOUNT_ROOT_SELECTOR)
+            .ok()
+            .flatten()
+        {
+            let scope = root.get_attribute(nve_backend_web::document_host::MOUNT_ROOT_SCOPE_ATTR);
+            let effective = nve_backend_web::id_scope::scope_dom_id(scope.as_deref(), raw_id);
+            return nve_backend_web::find_owned_by_id(&root, &effective);
+        }
+        overlay_el.owner_document()?.get_element_by_id(raw_id)
     }
 
     /// Marks an overlay whose outside press the runtime emulates (see the module docs); the value
@@ -159,7 +181,7 @@ export function nve_toggle_event_closed(ev) {
         }
         TOP_LAYER.with(|cell| {
             for o in &mut cell.borrow_mut().open {
-                if !o.reported && !is_open(&o.el) && root.contains(Some(&o.el)) {
+                if !o.reported && !is_open(&o.el) && nve_backend_web::owned_target(&o.el, root) {
                     o.reported = true;
                     report(&o.el, CLOSE_EVENT, false);
                 }
@@ -217,7 +239,10 @@ export function nve_toggle_event_closed(ev) {
                 .is_some_and(|ov| ov.options().light_dismiss_on(ov.layer()));
             // `popover="auto"` light-dismisses natively; a light-dismiss `manual` one is emulated.
             let emulated = light_dismiss && row.popover() == Some(PopoverMode::Manual);
-            nve_sync_popover_state(el, want_open, anchor_id);
+            let anchor_el = want_open
+                .then(|| find_scoped_in_surface(el, anchor_id))
+                .flatten();
+            nve_sync_popover_state(el, want_open, anchor_el.as_ref());
             let mode = OpenMode { light_dismiss, modal: false, emulated };
             track(el, want_open.then_some(mode), anchor_id);
             if want_open {
@@ -273,16 +298,30 @@ export function nve_toggle_event_closed(ev) {
         if !super::should_restore_focus_from_active(active_tag.as_deref(), active_inside) {
             return;
         }
-        let target = doc.get_element_by_id(&target_id).or_else(|| {
-            if target_id
+        let mount_root = overlay_el
+            .closest(nve_backend_web::document_host::MOUNT_ROOT_SELECTOR)
+            .ok()
+            .flatten();
+        let target = find_scoped_in_surface(overlay_el, &target_id).or_else(|| {
+            if !target_id
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
             {
-                doc.query_selector(&format!("[data-testid=\"{target_id}\"]"))
-                    .ok()
-                    .flatten()
-            } else {
+                return None;
+            }
+            let sel = format!("[data-testid=\"{target_id}\"]");
+            if let Some(ref root) = mount_root {
+                let list = root.query_selector_all(&sel).ok()?;
+                for i in 0..list.length() {
+                    if let Some(el) = list.item(i).and_then(|n| n.dyn_into::<web_sys::Element>().ok())
+                        && nve_backend_web::owned_target(&el, root)
+                    {
+                        return Some(el);
+                    }
+                }
                 None
+            } else {
+                doc.query_selector(&sel).ok().flatten()
             }
         });
         if let Some(html_el) = target.and_then(|e| e.dyn_into::<web_sys::HtmlElement>().ok()) {
@@ -311,7 +350,7 @@ export function nve_toggle_event_closed(ev) {
             let was_opened = popover_was_opened(el);
             let active_was_inside = focus_within(el);
             if was_opened {
-                nve_sync_popover_state(el, false, "");
+                nve_sync_popover_state(el, false, None);
                 let _ = el.remove_attribute("data-nve-opened");
                 restore_overlay_focus(el, active_was_inside);
             }
@@ -500,7 +539,6 @@ export function nve_toggle_event_closed(ev) {
             return;
         };
         let point = (f64::from(ev.client_x()), f64::from(ev.client_y()));
-        let doc = target.owner_document();
         let dismissed: Vec<web_sys::Element> = TOP_LAYER.with(|cell| {
             let tl = cell.borrow();
             let pressed = tl.open.iter().map(|o| {
@@ -510,9 +548,7 @@ export function nve_toggle_event_closed(ev) {
                 }
                 let on_anchor = o.mode.light_dismiss
                     && !o.anchor_id.is_empty()
-                    && doc
-                        .as_ref()
-                        .and_then(|d| d.get_element_by_id(&o.anchor_id))
+                    && find_scoped_in_surface(&o.el, &o.anchor_id)
                         .is_some_and(|a| a.contains(Some(&target)));
                 PressedOverlay {
                     inside: contains_press(&o.el, &target, point),
@@ -537,7 +573,7 @@ export function nve_toggle_event_closed(ev) {
             if let Some(dialog) = el.dyn_ref::<web_sys::HtmlDialogElement>() {
                 dialog.close();
             } else {
-                nve_sync_popover_state(&el, false, "");
+                nve_sync_popover_state(&el, false, None);
             }
             EMULATED_DISMISSES.with(|n| n.set(n.get() + 1));
         }

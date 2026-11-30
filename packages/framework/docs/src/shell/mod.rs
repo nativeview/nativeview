@@ -15,7 +15,7 @@ pub use toc::{DocsToc, DocsTocMobile};
 use nve_abi::EdgeInsets;
 use nve_dioxus::prelude::*;
 use nve_ui::{
-    use_shortcut, ModFlags, NamedShortcutKey, PhysicalKeyCode, Separator, ShortcutProvider,
+    use_is_apple_platform, use_shortcut, ModFlags, PhysicalKeyCode, Separator, ShortcutProvider,
     ShortcutSpec, ThemeProvider,
 };
 
@@ -24,28 +24,28 @@ use crate::state::use_docs_state;
 
 #[component]
 fn DocsGlobalShortcuts() -> Element {
-    let mut state = use_docs_state();
+    let state = use_docs_state();
+    let alt_mod = if use_is_apple_platform() {
+        ModFlags::CTRL
+    } else {
+        ModFlags::META
+    };
+    let toggle = move || {
+        let mut st = state;
+        let currently_open = st.read().search_open;
+        if currently_open {
+            st.write().close_search();
+        } else {
+            st.write().open_search();
+        }
+    };
     use_shortcut(
         ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK).allow_in_text_input(),
-        move || {
-            let currently_open = state.read().search_open;
-            if currently_open {
-                state.write().close_search();
-            } else {
-                state.write().open_search();
-            }
-        },
+        toggle,
     );
     use_shortcut(
-        ShortcutSpec::named(ModFlags::EMPTY, NamedShortcutKey::Escape).allow_in_text_input(),
-        move || {
-            let mut s = state.write();
-            if s.search_open {
-                s.close_search();
-            } else if s.mobile_drawer_open {
-                s.set_mobile_drawer(false);
-            }
-        },
+        ShortcutSpec::physical(alt_mod, PhysicalKeyCode::KeyK).allow_in_text_input(),
+        toggle,
     );
     rsx! {}
 }
@@ -134,6 +134,7 @@ pub fn DocsShell() -> Element {
 
                     if let Some(render_custom) = custom_page {
                         scrollview {
+                            key: "custom-{active_route}",
                             test_id: "docs-custom-scroll",
                             accessibility_role: "main",
                             nve_style: TypedStyle::new()

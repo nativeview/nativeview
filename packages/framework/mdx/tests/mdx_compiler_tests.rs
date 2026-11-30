@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use nve_mdx::{
     Block, CalloutKind, CompileOptions, ComponentRegistry, ComponentSchema, DiagnosticKind,
-    DirectiveBlock, HydrateStrategy, Inline, NavNode, PropSchema, PropType, PropValue,
+    DirectiveBlock, Inline, IslandTrigger, NavNode, PropSchema, PropType, PropValue,
     SEARCH_INDEX_MAGIC, SEARCH_INDEX_VERSION, SearchIndex, SearchIndexError, SiteCodegenOptions,
     SiteSource, TableAlign,
     TokenKind, compile_document, compile_site, compile_site_with_validation,
@@ -238,7 +238,7 @@ Inside **paired** tag!
                     ..
                 } => {
                     assert_eq!(id, "counter-demo");
-                    assert_eq!(*hydrate, HydrateStrategy::Interaction);
+                    assert_eq!(*hydrate, IslandTrigger::Interaction);
                     assert_eq!(*height, Some(320));
                     seen_demo = true;
                 }

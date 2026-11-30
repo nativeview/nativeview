@@ -30,6 +30,16 @@ pub struct SsrOutput {
     pub root_hash: u64,
 }
 
+impl SsrOutput {
+    /// Serializes this output's `<style data-nve-ssr[ nonce] data-nve-hashes="...">...</style>`
+    /// tag with `</style` breakout escaping (reused by embedded island Frame-0 SSR).
+    pub fn style_tag(&self, nonce: Option<&str>) -> String {
+        let mut out = String::with_capacity(self.style_css.len() + 96);
+        push_ssr_style_tag(self, nonce, &mut out);
+        out
+    }
+}
+
 /// Options for [`WebBackend::render_ssr_document`] standalone HTML5 document emission.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SsrDocumentOptions {
@@ -122,6 +132,7 @@ impl WebBackend {
     pub fn render_ssr(&self, store: &NodeStore) -> SsrOutput {
         let root_hash = self.compute_ssr_tree_hash(store);
         let mut sheet = StyleSheetCache::new();
+        sheet.set_id_scope(self.id_scope.clone());
         let mut html = String::with_capacity(1024);
         // Infallible: streaming-slot validation only runs with a `StreamShellState`.
         let _ = self.emit_ssr_node(store, NodeId::ROOT, root_hash, &mut sheet, &mut html, None);
@@ -238,7 +249,7 @@ impl WebBackend {
         }
 
         // Core table attributes: DebugId, StreamBoundary, Link, Image, TextInput, Accessibility, Interaction
-        write_core_ssr_attrs(store, id, tag, out);
+        write_core_ssr_attrs(store, id, tag, self.id_scope.as_deref(), out);
 
         // Plugin attributes (`WebTableRegistry`)
         for sys in self.renderer.registry().iter() {

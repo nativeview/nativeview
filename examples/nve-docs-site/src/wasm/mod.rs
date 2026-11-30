@@ -362,8 +362,15 @@ impl DocsWebController {
 
 /// Progressively hydrate the SSR-rendered `nve-docs-site` DOM inside `#<container_id>`.
 #[wasm_bindgen]
-pub fn hydrate_docs_app(container_id: &str, base_path: &str) -> Result<DocsWebController, JsValue> {
+pub fn hydrate_docs_app(
+    container_id: &str,
+    base_path: &str,
+    island_srcs: Option<String>,
+) -> Result<DocsWebController, JsValue> {
     install_panic_hook();
+    if let Some(ref srcs) = island_srcs {
+        crate::landing::island_page::parse_and_set_island_srcs(srcs);
+    }
 
     let window = web_sys::window().ok_or_else(|| JsValue::from_str("missing window"))?;
     let document = window
@@ -511,9 +518,7 @@ pub fn hydrate_docs_app(container_id: &str, base_path: &str) -> Result<DocsWebCo
                     ev.button(),
                     link_target.as_deref(),
                 );
-            if let Some(route) = intercepted
-                && !route.as_str().starts_with("/examples/")
-            {
+            if intercepted.is_some() {
                 ev.prevent_default();
             }
         },

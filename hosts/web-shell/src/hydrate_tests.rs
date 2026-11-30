@@ -1,4 +1,4 @@
-//! Unit tests for Progressive & Island DOM Hydration (`HydrateTrigger`,
+//! Unit tests for Progressive & Island DOM Hydration (`IslandTrigger`,
 //! `IslandHydrationScheduler`, event capture + replay, and Studio Workspace SSR byte reduction).
 
 use nve_tables::TestIdExt;
@@ -15,31 +15,31 @@ use nve_store::{ChangeSet, NodeStore};
 use nve_studio_workspace::{STUDIO_SNAPSHOT_SCHEMA_VERSION, WORKSPACE_SNAPSHOT_MAGIC};
 use nve_web_html::{register_web_html_tables, HtmlDataAttrs};
 
-use crate::hydrate::{CapturedInteraction, HydrateTrigger, IslandHydrationScheduler};
+use crate::hydrate::{CapturedInteraction, IslandHydrationScheduler, IslandTrigger};
 use crate::session::WebAppSession;
 
 #[test]
 fn hydrate_trigger_parses_all_modes_and_aliases() {
-    assert_eq!(HydrateTrigger::parse("load"), Some(HydrateTrigger::Load));
-    assert_eq!(HydrateTrigger::parse("EAGER"), Some(HydrateTrigger::Load));
+    assert_eq!(IslandTrigger::parse("load"), Some(IslandTrigger::Load));
+    assert_eq!(IslandTrigger::parse("EAGER"), Some(IslandTrigger::Load));
     assert_eq!(
-        HydrateTrigger::parse("visible"),
-        Some(HydrateTrigger::Visible)
+        IslandTrigger::parse("visible"),
+        Some(IslandTrigger::Visible)
     );
     assert_eq!(
-        HydrateTrigger::parse("viewport"),
-        Some(HydrateTrigger::Visible)
+        IslandTrigger::parse("viewport"),
+        Some(IslandTrigger::Visible)
     );
     assert_eq!(
-        HydrateTrigger::parse("interaction"),
-        Some(HydrateTrigger::Interaction)
+        IslandTrigger::parse("interaction"),
+        Some(IslandTrigger::Interaction)
     );
     assert_eq!(
-        HydrateTrigger::parse("event"),
-        Some(HydrateTrigger::Interaction)
+        IslandTrigger::parse("event"),
+        Some(IslandTrigger::Interaction)
     );
-    assert_eq!(HydrateTrigger::parse("idle"), Some(HydrateTrigger::Idle));
-    assert_eq!(HydrateTrigger::parse("unknown"), None);
+    assert_eq!(IslandTrigger::parse("idle"), Some(IslandTrigger::Idle));
+    assert_eq!(IslandTrigger::parse("unknown"), None);
 }
 
 #[test]

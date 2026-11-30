@@ -11,7 +11,7 @@ use nve_tables::tables::{
 };
 use nve_store::{NodeId, NodeStore};
 
-use crate::css::{format_content_class, write_store_node_css};
+use crate::css::{format_content_class, write_store_node_css_scoped};
 use crate::media_css::{
     compile_node_container_rules_view, compile_node_media_rules_view, CompiledConditionalRule,
     ConditionalTier, ConditionalTierCss,
@@ -104,6 +104,8 @@ impl ResolvedNodeStyle {
 /// Content-addressed CSS stylesheet cache shared between SSR and live `wasm32` DOM.
 #[derive(Default)]
 pub struct StyleSheetCache {
+    /// Optional per-surface ID/anchor scope (`data-nve-scope` on non-root island mounts).
+    pub(crate) id_scope: Option<String>,
     /// Structural `(class, decls)` rules with non-empty decls in registration order, so
     /// [`Self::serialize_css_since`] can emit only rules added after a [`CssWatermark`].
     pub(crate) structural: Vec<(Rc<str>, String)>,
@@ -125,6 +127,11 @@ pub struct StyleSheetCache {
 impl StyleSheetCache {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Sets the surface's optional CSS anchor-name scope (`None` for the root page surface).
+    pub fn set_id_scope(&mut self, scope: Option<String>) {
+        self.id_scope = scope.filter(|s| !s.trim().is_empty());
     }
 
     pub fn clear(&mut self) {
@@ -180,9 +187,15 @@ impl StyleSheetCache {
         systems: &WebTableRegistry,
     ) -> ResolvedNodeStyle {
         let allow_new = self.rule_count() < MAX_DYNAMIC_RULES;
-        let mut resolved = resolve_store_node_style(store, id, systems, allow_new, |cls| {
-            self.knows_structural(cls)
-        });
+        let id_scope = self.id_scope.as_deref();
+        let mut resolved = resolve_store_node_style_scoped(
+            store,
+            id,
+            systems,
+            allow_new,
+            id_scope,
+            |cls| self.knows_structural(cls),
+        );
         if let Some((cls, decls)) = resolved.structural_rule.take() {
             self.register_structural(&cls, decls);
         }
@@ -306,6 +319,18 @@ pub fn resolve_store_node_style(
     allow_new: bool,
     has_rule: impl Fn(&str) -> bool,
 ) -> ResolvedNodeStyle {
+    resolve_store_node_style_scoped(store, id, systems, allow_new, None, has_rule)
+}
+
+/// Same as [`resolve_store_node_style`], applying `id_scope` to CSS Anchor Positioning names.
+pub fn resolve_store_node_style_scoped(
+    store: &NodeStore,
+    id: NodeId,
+    systems: &WebTableRegistry,
+    allow_new: bool,
+    id_scope: Option<&str>,
+    has_rule: impl Fn(&str) -> bool,
+) -> ResolvedNodeStyle {
     let mut out = ResolvedNodeStyle::default();
     if id == NodeId::ROOT {
         out.classes.push_str("nve nve-r");
@@ -353,7 +378,7 @@ pub fn resolve_store_node_style(
     }
 
     let mut decls = String::new();
-    write_store_node_css(store, id, false, &mut decls);
+    write_store_node_css_scoped(store, id, false, id_scope, &mut decls);
     if !decls.is_empty() {
         let cls = format_content_class("n", &[decls.as_bytes()]);
         if allow_new || has_rule(&cls) {

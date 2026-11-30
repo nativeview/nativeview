@@ -1,13 +1,17 @@
 //! Web leaf of the island module: [`IslandWebSystem`] renders an [`Island`] node as a host `<div>`
-//! wrapping the island's own mount root (`<div data-nve-root id=instance>`) and, in the browser,
-//! loads the island's ES module per [`nve_island::IslandTrigger`] and drives its lifecycle
-//! (mount, suspend/resume, reset in place on a generation bump, unmount on removal).
+//! wrapping the island's own mount root (`<div data-nve-root id=instance data-nve-scope=instance>`)
+//! and, in the browser, loads the island's ES module per [`nve_island::IslandTrigger`] and drives
+//! its lifecycle (mount, suspend/resume, reset in place on a generation bump, unmount on removal).
 //!
 //! The host renderer never pairs, reconciles or removes anything below the node
 //! ([`WebTableSystem::owns_children`]); the island module hydrates its server-rendered Frame-0
 //! inside the mount root and coordinates with the host through the document host
 //! (`nve_backend_web::document_host`): shared cascade, child-first keys, channels.
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+
+#[cfg(target_arch = "wasm32")]
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 use nve_backend_web::html::write_attr;
@@ -18,22 +22,38 @@ use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
 #[cfg(target_arch = "wasm32")]
 mod loader;
 
+#[cfg(target_arch = "wasm32")]
+static NEXT_OWNER_ID: AtomicU32 = AtomicU32::new(1);
+
 /// Server-side Frame-0 renderer: `(app, instance) -> HTML` placed inside the mount root (the
 /// island's SSR markup, its `<style data-nve-ssr>` and replay script). Only native SSG/SSR hosts
 /// link one; the browser keeps whatever the server rendered.
 pub type IslandFrame0 = Arc<dyn Fn(&str, &str) -> Option<String> + Send + Sync>;
 
 /// `WebTableSystem` plugin for [`Island`] (`nve.island`).
-#[derive(Default, Clone)]
+///
+/// Browser instance state lives solely in `document.__nveHost.islands` (keyed by `instance` and
+/// tagged with this host's `owner_id` so `reset()` only tears down this host's islands).
+#[derive(Clone)]
 pub struct IslandWebSystem {
     frame0: Option<IslandFrame0>,
     #[cfg(target_arch = "wasm32")]
-    mounted: Arc<std::sync::Mutex<std::collections::HashMap<NodeId, String>>>,
+    owner_id: u32,
+}
+
+impl Default for IslandWebSystem {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl IslandWebSystem {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            frame0: None,
+            #[cfg(target_arch = "wasm32")]
+            owner_id: NEXT_OWNER_ID.fetch_add(1, Ordering::Relaxed),
+        }
     }
 
     /// Renders each island's Frame-0 into SSR output through `frame0`.
@@ -69,7 +89,7 @@ impl WebTableSystem for IslandWebSystem {
         let Some(row) = store.try_row::<Island>(node) else {
             return;
         };
-        write_attr("data-nve-island", row.app(), out);
+        write_attr("data-nve-island-host", row.app(), out);
         write_attr("data-nve-trigger", row.trigger().as_str(), out);
     }
 
@@ -100,18 +120,8 @@ impl WebTableSystem for IslandWebSystem {
         let Some(row) = store.try_row::<Island>(node) else {
             return;
         };
-        if let Ok(mut mounted) = self.mounted.lock() {
-            match mounted.get(&node) {
-                Some(id) if id == row.instance() => {}
-                previous => {
-                    if let Some(old) = previous {
-                        loader::unmount(old);
-                    }
-                    mounted.insert(node, row.instance().to_owned());
-                }
-            }
-        }
         loader::sync(
+            self.owner_id,
             el,
             row.app(),
             row.src(),
@@ -124,27 +134,24 @@ impl WebTableSystem for IslandWebSystem {
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn remove_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, node: NodeId) {
-        if let Some(id) = self.mounted.lock().ok().and_then(|mut m| m.remove(&node)) {
-            loader::unmount(&id);
+    fn remove_node(&self, ctx: &mut WebSystemCommitCtx<'_>, _node: NodeId) {
+        if let Some(el) = ctx.live_element {
+            loader::unmount_el(el);
         }
     }
 
     #[cfg(target_arch = "wasm32")]
     fn reset(&self) {
-        if let Ok(mut mounted) = self.mounted.lock() {
-            for (_, id) in mounted.drain() {
-                loader::unmount(&id);
-            }
-        }
+        loader::reset_owner(self.owner_id);
     }
 }
 
-/// Opens the island's mount root: `<div data-nve-root id=… data-nve-app=…>` (no `data-nve-id`,
-/// so the host's hydration never adopts it).
+/// Opens the island's mount root: `<div data-nve-root id=… data-nve-scope=… data-nve-app=…>`
+/// (no `data-nve-id`, so the host's hydration never adopts it).
 pub fn write_mount_root(app: &str, instance: &str, out: &mut String) {
     out.push_str("<div data-nve-root");
     write_attr("id", instance, out);
+    write_attr(nve_backend_web::document_host::MOUNT_ROOT_SCOPE_ATTR, instance, out);
     write_attr("data-nve-app", app, out);
     out.push('>');
 }
@@ -183,12 +190,12 @@ mod tests {
         register_island_systems(web.renderer_mut().registry_mut(), system);
         let html = web.render_ssr(&store).html;
         assert!(
-            html.contains("data-nve-island=\"kitchen-sink\" data-nve-trigger=\"visible\""),
+            html.contains("data-nve-island-host=\"kitchen-sink\" data-nve-trigger=\"visible\""),
             "{html}"
         );
         assert!(
             html.contains(
-                "<div data-nve-root id=\"island-&quot;ks\" data-nve-app=\"kitchen-sink\"><p data-nve-id=\"1\">kitchen-sink@island-\"ks</p></div>"
+                "<div data-nve-root id=\"island-&quot;ks\" data-nve-scope=\"island-&quot;ks\" data-nve-app=\"kitchen-sink\"><p data-nve-id=\"1\">kitchen-sink@island-\"ks</p></div>"
             ),
             "{html}"
         );

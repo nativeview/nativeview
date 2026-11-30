@@ -103,6 +103,7 @@ pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
     glue(WEB, "aria.rs", "emits ARIA attributes for SSR and the live DOM without optional modules"),
     render(WEB, "css/", "CSS emission for the core visual and layout tables"),
     render(WEB, "css.rs", "CSS module root: declaration builders shared by SSR and live DOM"),
+    glue(WEB, "document_host/", "per-document stylesheet cascade, key routing, id scoping and typed byte channels"),
     glue(WEB, "dom_move.rs", "state-preserving DOM moves through ParentNode.moveBefore"),
     glue(WEB, "drag_dom.rs", "DOM drag-and-drop listeners attached lazily per drag node"),
     glue(WEB, "drag_dom_targets.rs", "DOM drop-target hit resolution for the drag listeners"),

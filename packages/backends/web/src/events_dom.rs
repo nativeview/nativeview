@@ -131,6 +131,8 @@ pub(crate) struct RootEventDelegator {
     drag_move: Option<DomListenerGuard>,
     /// Lazy `dragenter` + `dragover` + `dragleave` + `drop` (attached iff drop zones/listeners exist).
     drop_target: Option<[DomListenerGuard; 4]>,
+    /// When suspended, key surface registration is detached so keys route cleanly to enclosing hosts.
+    suspended: bool,
 }
 
 /// Attaches `$make` on `false -> true` of `$want`, drops (detaches) it on `true -> false`.
@@ -169,7 +171,21 @@ impl RootEventDelegator {
             drag_source: None,
             drag_move: None,
             drop_target: None,
+            suspended: false,
         }
+    }
+
+    pub(crate) fn set_suspended(
+        &mut self,
+        suspended: bool,
+        st: &WebEventState,
+        live_elements: &nve_abi::hash::HashMap<NodeId, web_sys::Element>,
+    ) {
+        if self.suspended == suspended {
+            return;
+        }
+        self.suspended = suspended;
+        self.sync_listeners(st, live_elements);
     }
 
     #[inline]
@@ -225,10 +241,11 @@ impl RootEventDelegator {
         let want_scroll = st.tracker.has_active_of::<Scroll>(ScrollEvent::Scroll);
         let want_submit =
             st.tracker.has_active_of::<TextInput>(TextInputEvent::Submit) || st.input_count > 0;
-        let want_keydown = st.tracker.has_active_of::<Interaction>(InteractionEvent::KeyDown)
-            || !st.active_shortcuts.is_empty()
-            || want_submit
-            || !self.key_hooks.is_empty();
+        let want_keydown = !self.suspended
+            && (st.tracker.has_active_of::<Interaction>(InteractionEvent::KeyDown)
+                || !st.active_shortcuts.is_empty()
+                || want_submit
+                || !self.key_hooks.is_empty());
         let want_pointer_core = st.capture_count > 0
             || st.tracker.has_active_of::<Interaction>(InteractionEvent::PointerDown)
             || st.tracker.has_active_of::<Interaction>(InteractionEvent::PointerUp)
@@ -354,9 +371,8 @@ impl RootEventDelegator {
         self.on_root("click", false, move |ev| {
             let Some(me) = ev.dyn_ref::<web_sys::MouseEvent>() else { return };
             let Some(el) = target_to_element(ev.target()) else { return };
-            if !crate::events::owned_target(&el, &r) {
-                return;
-            }
+            // `collect_ancestors` stops at any nested `[data-nve-root]` and returns empty for
+            // unowned targets, so one walk handles both surface ownership and ancestor collection.
             let chain = collect_ancestors(&el, &r);
             let Some((id, press_el)) =
                 sinks.find(&chain, |st, id| st.listens::<Interaction>(id, InteractionEvent::Press))
@@ -484,6 +500,9 @@ impl RootEventDelegator {
         let sinks = self.sinks.clone();
         self.on_root("focusin", false, move |ev| {
             let Some(el) = target_to_element(ev.target()) else { return };
+            if !crate::events::owned_target(&el, &r) {
+                return;
+            }
             // Before the listener lookup below: a swept close may unmount listeners.
             sinks.flush_native_changes();
             let chain = collect_ancestors(&el, &r);
@@ -507,6 +526,9 @@ impl RootEventDelegator {
         let ime = Rc::clone(&self.ime);
         self.on_root("focusout", false, move |ev| {
             let Some(el) = target_to_element(ev.target()) else { return };
+            if !crate::events::owned_target(&el, &r) {
+                return;
+            }
             sinks.flush_native_changes();
             let chain = collect_ancestors(&el, &r);
             let blur_id = sinks

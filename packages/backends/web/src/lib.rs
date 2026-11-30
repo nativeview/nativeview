@@ -105,8 +105,14 @@ use nve_tables::keyboard::KeyboardInsets;
 use nve_engine::{BackendApplyStats, BackendError, StoreBackend, Viewport};
 use nve_store::{ChangeSet, NodeStore};
 
-pub use aria::{visit_accessibility_attrs, ALL_ACCESSIBILITY_ATTRS};
-pub use css::{canonical_f32_bits, write_compositor_css, write_store_node_css, NVE_BASE_RESET_CSS};
+pub use aria::{
+    visit_accessibility_attrs, visit_aria_attrs_scoped, ALL_ACCESSIBILITY_ATTRS,
+};
+pub use css::{
+    canonical_f32_bits, write_compositor_css, write_store_node_css, write_store_node_css_scoped,
+    NVE_BASE_RESET_CSS,
+};
+pub use document_host::scope as id_scope;
 pub use event_replay::{
     drain_valid_pre_hydration_events, pre_hydration_replay_script_tag, push_pre_hydration_event,
     CapturedPreHydrationEvent, ReplayScope, REPLAY_SCRIPT_MAX_BYTES,
@@ -126,6 +132,8 @@ pub use events::{
     should_intercept_anchor_click, ImeCompositionGuard, InputSyncTracker, WebEventState,
     NODE_KIND_CAPTURE_PRIMARY, NODE_KIND_DISABLED, NODE_KIND_INPUT, NODE_KIND_LINK,
 };
+#[cfg(target_arch = "wasm32")]
+pub use events::{find_owned_by_id, owned_target};
 pub use html::push_attr_escaped;
 #[cfg(feature = "ssr")]
 pub use html::{
@@ -189,6 +197,7 @@ pub use visual_viewport::{
 pub struct WebBackend {
     pub(crate) surface_id: Rc<Cell<SurfaceId>>,
     pub(crate) viewport: Viewport,
+    pub(crate) id_scope: Option<String>,
     pub(crate) renderer: WebStoreRenderer,
     pub(crate) stylesheet: StyleSheetCache,
     pub(crate) pending_events: Rc<RefCell<EventBatchBuf>>,
@@ -261,6 +270,7 @@ impl WebBackend {
         Self {
             surface_id: Rc::new(Cell::new(SurfaceId::ROOT)),
             viewport: Viewport::default(),
+            id_scope: None,
             renderer: WebStoreRenderer::new(),
             stylesheet: StyleSheetCache::new(),
             pending_events: Rc::new(RefCell::new(EventBatchBuf::new())),
@@ -321,6 +331,25 @@ impl WebBackend {
             inspector_on_close: None,
             inspector: None,
         }
+    }
+
+    /// Sets the surface's optional DOM `id` / ARIA IDREF / CSS anchor scope prefix (`None` on
+    /// root page surfaces; `Some(instance)` on islands so SSR and hydrated DOM match bit-for-bit).
+    pub fn with_id_scope(mut self, scope: impl Into<String>) -> Self {
+        let s = scope.into();
+        self.set_id_scope((!s.trim().is_empty()).then_some(s));
+        self
+    }
+
+    pub fn set_id_scope(&mut self, scope: Option<String>) {
+        let norm = scope.filter(|s| !s.trim().is_empty());
+        self.stylesheet.set_id_scope(norm.clone());
+        self.id_scope = norm;
+    }
+
+    #[inline]
+    pub fn id_scope(&self) -> Option<&str> {
+        self.id_scope.as_deref()
     }
 
     #[inline]
@@ -426,97 +455,51 @@ impl WebBackend {
         WebKeyDispatcher { hooks: Rc::downgrade(&self.key_hooks), sinks: self.event_sinks() }
     }
 
-    /// Element this backend is mounted into (`None` before mount).
     #[cfg(target_arch = "wasm32")]
     #[inline]
-    pub fn mount_root(&self) -> Option<&web_sys::Element> {
-        self.mount_root.as_ref()
-    }
-
-    /// Returns the sandboxed browser `File` registered under `handle_id`, promoting it in the LRU.
+    pub fn mount_root(&self) -> Option<&web_sys::Element> { self.mount_root.as_ref() }
     #[cfg(target_arch = "wasm32")]
     pub fn dropped_file(&self, handle_id: u64) -> Option<web_sys::File> {
         self.dropped_files.borrow_mut().get(handle_id).cloned()
     }
-
-    /// Starts an async `File.arrayBuffer()` read for a dropped file handle (`Promise<ArrayBuffer>`).
     #[cfg(target_arch = "wasm32")]
     pub fn read_dropped_file(&self, handle_id: u64) -> Option<js_sys::Promise> {
         let file = self.dropped_file(handle_id)?;
-        let blob: &web_sys::Blob = file.as_ref();
-        Some(blob.array_buffer())
+        Some(AsRef::<web_sys::Blob>::as_ref(&file).array_buffer())
     }
-
-    /// Number of currently cached dropped browser `File` handles (bounded to `MAX_DROPPED_FILES`).
     #[cfg(target_arch = "wasm32")]
     #[inline]
-    pub fn dropped_file_count(&self) -> usize {
-        self.dropped_files.borrow().len()
-    }
-
-    /// Returns `true` when lazy drag-source DOM listeners (`dragstart`/`dragend`/`drag`) are attached.
+    pub fn dropped_file_count(&self) -> usize { self.dropped_files.borrow().len() }
     #[cfg(target_arch = "wasm32")]
     #[inline]
     pub fn has_drag_source_listeners(&self) -> bool {
-        self.delegated_events
-            .as_ref()
-            .is_some_and(events_dom::RootEventDelegator::has_drag_source_listeners)
+        self.delegated_events.as_ref().is_some_and(events_dom::RootEventDelegator::has_drag_source_listeners)
     }
-
-    /// Returns `true` when lazy drop-target DOM listeners (`dragenter`/`dragover`/`dragleave`/`drop`) are attached.
     #[cfg(target_arch = "wasm32")]
     #[inline]
     pub fn has_drop_target_listeners(&self) -> bool {
-        self.delegated_events
-            .as_ref()
-            .is_some_and(events_dom::RootEventDelegator::has_drop_target_listeners)
+        self.delegated_events.as_ref().is_some_and(events_dom::RootEventDelegator::has_drop_target_listeners)
     }
-
     #[inline]
-    pub fn renderer(&self) -> &WebStoreRenderer {
-        &self.renderer
-    }
-
+    pub fn renderer(&self) -> &WebStoreRenderer { &self.renderer }
     #[inline]
-    pub fn renderer_mut(&mut self) -> &mut WebStoreRenderer {
-        &mut self.renderer
-    }
-
+    pub fn renderer_mut(&mut self) -> &mut WebStoreRenderer { &mut self.renderer }
     #[inline]
-    pub fn stylesheet(&self) -> &StyleSheetCache {
-        &self.stylesheet
-    }
-
+    pub fn stylesheet(&self) -> &StyleSheetCache { &self.stylesheet }
     #[inline]
-    pub fn viewport(&self) -> Viewport {
-        self.viewport
-    }
-
+    pub fn viewport(&self) -> Viewport { self.viewport }
     #[inline]
-    pub fn surface_id(&self) -> SurfaceId {
-        self.surface_id.get()
-    }
-
+    pub fn surface_id(&self) -> SurfaceId { self.surface_id.get() }
     #[inline]
-    pub fn ime_guard(&self) -> &ImeCompositionGuard {
-        &self.ime_guard
-    }
-
-    /// Mutably accesses the pending [`EventBatchBuf`] queue (for hosts/tests injecting events).
+    pub fn ime_guard(&self) -> &ImeCompositionGuard { &self.ime_guard }
     #[inline]
     pub fn with_pending_events<R>(&mut self, f: impl FnOnce(&mut EventBatchBuf) -> R) -> R {
         f(&mut self.pending_events.borrow_mut())
     }
-
     #[inline]
-    pub fn composite_fast_lane_hits(&self) -> u64 {
-        self.renderer.composite_fast_lane_hits
-    }
-
+    pub fn composite_fast_lane_hits(&self) -> u64 { self.renderer.composite_fast_lane_hits }
     #[inline]
-    pub fn full_style_rebuilds(&self) -> u64 {
-        self.renderer.full_style_rebuilds
-    }
+    pub fn full_style_rebuilds(&self) -> u64 { self.renderer.full_style_rebuilds }
 
     fn warm_stylesheet(&mut self, store: &NodeStore, changes: &ChangeSet) {
         for &id in &changes.created {

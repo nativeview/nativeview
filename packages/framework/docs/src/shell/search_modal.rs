@@ -3,8 +3,8 @@
 use nve_abi::{ColorRgba, Dimension};
 use nve_dioxus::prelude::*;
 use nve_ui::{
-    accent_indicator, use_shortcut, with_input_states, with_pressable_states, Dialog, ModFlags,
-    PhysicalKeyCode, Separator, ShortcutSpec,
+    accent_indicator, use_is_apple_platform, use_shortcut, with_input_states,
+    with_pressable_states, Dialog, ModFlags, PhysicalKeyCode, Separator, ShortcutSpec,
 };
 
 use crate::search_helpers::search_match_segments;
@@ -13,8 +13,19 @@ use crate::state::{navigate_to_target, use_docs_state};
 #[component]
 fn SearchModalShortcuts() -> Element {
     let mut state = use_docs_state();
+    let alt_mod = if use_is_apple_platform() {
+        ModFlags::CTRL
+    } else {
+        ModFlags::META
+    };
     use_shortcut(
         ShortcutSpec::physical(ModFlags::PRIMARY, PhysicalKeyCode::KeyK).allow_in_text_input(),
+        move || {
+            state.write().close_search();
+        },
+    );
+    use_shortcut(
+        ShortcutSpec::physical(alt_mod, PhysicalKeyCode::KeyK).allow_in_text_input(),
         move || {
             state.write().close_search();
         },

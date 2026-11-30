@@ -93,18 +93,22 @@ fn active_node_in_surface(
     mount_root: &web_sys::Element,
 ) -> Option<(NodeId, web_sys::Element)> {
     let active = doc.active_element()?;
-    if is_body_or_html(&active) || !mount_root.contains(Some(&active)) {
+    if is_body_or_html(&active) || !crate::events::owned_target(&active, mount_root) {
         return None;
     }
     let mut cur = Some(active.clone());
     while let Some(el) = cur {
+        let is_root = el.is_same_node(Some(mount_root));
+        if !is_root && el.has_attribute(crate::document_host::MOUNT_ROOT_ATTR) {
+            return None;
+        }
         if let Some(id) = el
             .get_attribute("data-nve-id")
             .and_then(|raw| parse_dom_node_id(&raw))
         {
             return Some((id, el));
         }
-        if el.is_same_node(Some(mount_root)) {
+        if is_root {
             break;
         }
         cur = el.parent_element();

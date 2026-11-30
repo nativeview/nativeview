@@ -186,38 +186,7 @@ impl CalloutKind {
     }
 }
 
-/// Hydration strategy for `:::demo` interactive islands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HydrateStrategy {
-    Visible,
-    Interaction,
-    Load,
-    Idle,
-}
-
-impl HydrateStrategy {
-    pub fn parse(raw: &str) -> Self {
-        let s = raw.trim();
-        if s.eq_ignore_ascii_case("interaction") {
-            Self::Interaction
-        } else if s.eq_ignore_ascii_case("load") {
-            Self::Load
-        } else if s.eq_ignore_ascii_case("idle") {
-            Self::Idle
-        } else {
-            Self::Visible
-        }
-    }
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Visible => "visible",
-            Self::Interaction => "interaction",
-            Self::Load => "load",
-            Self::Idle => "idle",
-        }
-    }
-}
+pub use nve_island::IslandTrigger;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TabItem {
@@ -266,7 +235,7 @@ pub enum DirectiveBlock {
     },
     Demo {
         id: String,
-        hydrate: HydrateStrategy,
+        hydrate: IslandTrigger,
         height: Option<u32>,
         title: Option<String>,
         blocks: Vec<Block>,

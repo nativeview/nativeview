@@ -3,20 +3,91 @@
 //! through `NveApp::dispatch_host_events` at boot and on every OS change, so embedded apps follow
 //! the four OS polarities like native hosts do.
 
-#[cfg(not(feature = "web-host-services"))]
-use nve_abi::{ColorScheme, ContrastLevel};
-use nve_abi::NVE_DIRECT_EVENT_FLAG_RETAINED;
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
+
+use nve_abi::{ColorScheme, ContrastLevel, NVE_DIRECT_EVENT_FLAG_RETAINED};
 use nve_system_env::{
     RawThemeSnapshot, SystemEnvThemeChangedEvent, ThemeSnapshot, EVENT_THEME_CHANGED,
     NVE_MOD_SYSTEM_ENV_SERVICE_ID,
 };
-#[cfg(not(feature = "web-host-services"))]
 use wasm_bindgen::closure::Closure;
 #[cfg(not(feature = "web-host-services"))]
 use wasm_bindgen::JsCast;
 use wasm_bindgen::JsValue;
 
 use crate::session::WebAppSession;
+
+/// Host-supplied `(color_scheme, contrast)` override delivered over `CHANNEL_ID_THEME`.
+pub(crate) type HostThemeOverride = Rc<Cell<Option<(Option<ColorScheme>, ContrastLevel)>>>;
+
+/// Applies `override_slot` onto any drained `EVENT_THEME_CHANGED` Direct-FFI events so live OS
+/// media-query changes preserve the host's chosen polarity and contrast while updating other fields.
+#[cfg(feature = "web-host-services")]
+pub(crate) fn apply_host_theme_override_to_events(
+    services: &crate::host_services::WebHostServices,
+    override_slot: &HostThemeOverride,
+    evs: &mut [crate::host_direct::WebDirectEvent],
+) {
+    let Some((scheme, contrast)) = override_slot.get() else {
+        return;
+    };
+    for ev in evs.iter_mut() {
+        if ev.service_id == NVE_MOD_SYSTEM_ENV_SERVICE_ID
+            && ev.event_id == EVENT_THEME_CHANGED
+            && let Ok(mut snap) = ThemeSnapshot::from_repr_c_bytes(&ev.payload)
+        {
+            snap.color_scheme = scheme;
+            snap.contrast = contrast;
+            services.system_env().set_theme(snap);
+            ev.payload.clear();
+            ev.payload.extend_from_slice(&snap.to_repr_c_bytes());
+        }
+    }
+}
+
+/// Subscribes this surface to `document.__nveHost` `CHANNEL_ID_THEME` (`12`-byte `ThemeSnapshot`),
+/// merging only `(color_scheme, contrast)` onto the current browser snapshot so reduced-motion,
+/// reduced-transparency, font scale, DPR, and accent stay intact.
+pub(crate) fn subscribe_host_theme_channel(
+    window: &web_sys::Window,
+    session: Weak<RefCell<WebAppSession>>,
+    theme_override: HostThemeOverride,
+    #[cfg(feature = "web-host-services")] web_host: std::sync::Arc<
+        crate::host_services::WebHostServices,
+    >,
+) -> Option<nve_backend_web::document_host::ChannelSubscription> {
+    let doc = window.document()?;
+    #[cfg(not(feature = "web-host-services"))]
+    let window_for_theme = window.clone();
+    let cb = Closure::<nve_backend_web::document_host::ChannelHandler>::new(
+        move |bytes: js_sys::Uint8Array| {
+            let raw = bytes.to_vec();
+            let Ok(incoming) = ThemeSnapshot::from_repr_c_bytes(&raw) else {
+                return;
+            };
+            theme_override.set(Some((incoming.color_scheme, incoming.contrast)));
+            #[cfg(feature = "web-host-services")]
+            let mut merged = web_host.system_env().current_theme();
+            #[cfg(not(feature = "web-host-services"))]
+            let mut merged = browser_theme_snapshot(&window_for_theme);
+            merged.color_scheme = incoming.color_scheme;
+            merged.contrast = incoming.contrast;
+            #[cfg(feature = "web-host-services")]
+            web_host.system_env().set_theme(merged);
+            if let Some(session) = session.upgrade()
+                && let Ok(mut guard) = session.try_borrow_mut()
+            {
+                dispatch_appearance(&mut guard, merged);
+            }
+        },
+    );
+    Some(nve_backend_web::document_host::subscribe_channel(
+        &doc,
+        nve_interop::CHANNEL_ID_THEME,
+        cb,
+    ))
+}
 
 #[cfg(not(feature = "web-host-services"))]
 const DARK_QUERY: &str = "(prefers-color-scheme: dark)";

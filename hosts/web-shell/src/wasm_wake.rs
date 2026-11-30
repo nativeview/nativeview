@@ -160,6 +160,12 @@ pub(crate) struct AsyncWakeHandle {
 }
 
 impl AsyncWakeHandle {
+    /// Schedules an async wakeup tick (used on island resume so tasks woken while suspended run).
+    #[inline]
+    pub(crate) fn wake(&self) {
+        self.waker.wake_by_ref();
+    }
+
     /// Pumps DOM events and any spawned async work inside one direct-pump window so task-spawning
     /// clicks never allocate a wasted microtask closure before synchronous draining.
     pub(crate) fn run_event_pump(&self, guard: &mut crate::session::WebAppSession) -> bool {

@@ -74,6 +74,17 @@ impl SessionApp {
         }
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn schema_version_for_slug(slug: &str) -> Option<u32> {
+        match slug {
+            #[cfg(feature = "app-studio")]
+            "studio" => Some(STUDIO_SNAPSHOT_SCHEMA_VERSION),
+            #[cfg(feature = "app-kitchen-sink")]
+            "kitchen-sink" => Some(KITCHEN_SINK_STATE_VERSION),
+            _ => None,
+        }
+    }
+
     pub(crate) fn commit_to_timed<B: StoreBackend>(
         &mut self,
         frame_id: FrameId,

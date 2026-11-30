@@ -45,6 +45,8 @@ pub(crate) mod wake_sched;
 #[cfg(target_arch = "wasm32")]
 pub mod wasm_api;
 #[cfg(target_arch = "wasm32")]
+mod wasm_controller;
+#[cfg(target_arch = "wasm32")]
 pub mod wasm_island;
 #[cfg(target_arch = "wasm32")]
 mod wasm_drag;
@@ -83,7 +85,7 @@ mod wasm_appearance;
 
 #[cfg(feature = "web-host-services")]
 pub use host_services::WebHostServices;
-pub use hydrate::{CapturedInteraction, HydrateTrigger, IslandHydrationScheduler, IslandSpec};
+pub use hydrate::{CapturedInteraction, IslandHydrationScheduler, IslandSpec, IslandTrigger};
 
 /// Plugin set for dev sessions rendering arbitrary remote apps (pairing, probes): `nve-web-html`,
 /// canvas, and motion. App sessions register their family's shared set

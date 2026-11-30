@@ -43,11 +43,18 @@ pub(crate) fn effective_tab_index(
 /// Emits shared core HTML attributes (`DebugId`, `StreamBoundary`, `Link`, `Image`, `TextInput`,
 /// `Interaction`, `Accessibility`) for a single `NodeStore` node, used by both
 /// [`crate::WebBackend::render_ssr`] and [`WebStoreRenderer::render_ssr`].
-pub(crate) fn write_core_ssr_attrs(store: &NodeStore, id: NodeId, tag: &str, out: &mut String) {
+pub(crate) fn write_core_ssr_attrs(
+    store: &NodeStore,
+    id: NodeId,
+    tag: &str,
+    id_scope: Option<&str>,
+    out: &mut String,
+) {
     if let Some(dbg) = store.try_row::<DebugId>(id) {
         let id_s = dbg.id();
         if !id_s.is_empty() {
-            write_attr("id", id_s, out);
+            let scoped = crate::document_host::scope::scope_dom_id(id_scope, id_s);
+            write_attr("id", &scoped, out);
         }
         let tid = dbg.test_id();
         if !tid.is_empty() {
@@ -192,7 +199,9 @@ pub(crate) fn write_core_ssr_attrs(store: &NodeStore, id: NodeId, tag: &str, out
         write_attr("data-nve-overlay", state, out);
     }
     if id != NodeId::ROOT {
-        crate::aria::visit_accessibility_attrs(store, id, |name, val| write_attr(name, val, out));
+        crate::aria::visit_aria_attrs_scoped(store, id, id_scope, |name, val| {
+            write_attr(name, val, out)
+        });
     }
 }
 
@@ -213,7 +222,7 @@ impl WebStoreRenderer {
         out.push_str(tag);
         let _ = write!(out, " data-nve-id=\"{}\"", node.raw());
 
-        write_core_ssr_attrs(store, node, tag, out);
+        write_core_ssr_attrs(store, node, tag, None, out);
 
         // Inline style (core Visual/Transform + plugin inline CSS)
         let mut style = String::new();
