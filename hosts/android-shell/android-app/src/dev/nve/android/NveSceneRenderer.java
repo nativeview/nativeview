@@ -221,10 +221,10 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
     private void showScroll(NveViewNode n) {
         final View outer = n.view;
         if (n.axes == NveTables.Values.ScrollAxes.BOTH) {
-            outer.scrollTo(0, px(n.scrollY));
-            ((ViewGroup) outer).getChildAt(0).scrollTo(px(n.scrollX), 0);
+            outer.scrollTo(0, NveViewStyle.px(n.scrollY, density));
+            ((ViewGroup) outer).getChildAt(0).scrollTo(NveViewStyle.px(n.scrollX, density), 0);
         } else {
-            outer.scrollTo(px(n.scrollX), px(n.scrollY));
+            outer.scrollTo(NveViewStyle.px(n.scrollX, density), NveViewStyle.px(n.scrollY, density));
         }
     }
 
@@ -244,7 +244,7 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
 
     /** Drops every view and binding (a new scene epoch, or the activity going away). */
     void clear() {
-        for (NveViewNode n : nodes.values()) detach(n.view);
+        for (NveViewNode n : nodes.values()) NveViewStyle.detach(n.view);
         nodes.clear();
         byView.clear();
         overlayLayer.clear();
@@ -296,7 +296,7 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         byView.remove(n.view);
         scrolled.remove(n);
         resources.unbind(n);
-        detach(n.view);
+        NveViewStyle.detach(n.view);
     }
 
     private static int parentIndex(SceneReader s, int i) {
@@ -504,7 +504,7 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         for (int k = 0; k < desired.size(); k++) {
             final View v = desired.get(k);
             if (k < host.getChildCount() && host.getChildAt(k) == v) continue;
-            detach(v);
+            NveViewStyle.detach(v);
             host.addView(v, Math.min(k, host.getChildCount()));
         }
         while (host.getChildCount() > desired.size()) host.removeViewAt(host.getChildCount() - 1);
@@ -547,10 +547,10 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         final ViewGroup.LayoutParams current = n.view.getLayoutParams();
         final FrameLayout.LayoutParams lp = current instanceof FrameLayout.LayoutParams
                 ? (FrameLayout.LayoutParams) current : new FrameLayout.LayoutParams(0, 0);
-        lp.width = px(w);
-        lp.height = px(h);
-        lp.leftMargin = px(x);
-        lp.topMargin = px(y);
+        lp.width = NveViewStyle.px(w, density);
+        lp.height = NveViewStyle.px(h, density);
+        lp.leftMargin = NveViewStyle.px(x, density);
+        lp.topMargin = NveViewStyle.px(y, density);
         lp.gravity = Gravity.TOP | Gravity.START;
         n.view.setLayoutParams(lp);
     }
@@ -583,19 +583,12 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
             bottom = Math.max(bottom, SceneSemantics.finite(s.y(c) - s.y(i) + s.height(c), 0f));
         }
         final ViewGroup.LayoutParams lp = n.content.getLayoutParams();
-        if (lp == null || (lp.width == px(right) && lp.height == px(bottom))) return;
-        lp.width = px(right);
-        lp.height = px(bottom);
+        final int rw = NveViewStyle.px(right, density);
+        final int bh = NveViewStyle.px(bottom, density);
+        if (lp == null || (lp.width == rw && lp.height == bh)) return;
+        lp.width = rw;
+        lp.height = bh;
         n.content.setLayoutParams(lp);
-    }
-
-    private int px(float dp) {
-        return Float.isFinite(dp) ? Math.round(dp * density) : 0;
-    }
-
-    private static void detach(View v) {
-        final ViewParent p = v.getParent();
-        if (p instanceof ViewGroup) ((ViewGroup) p).removeView(v);
     }
 
     static long now() {

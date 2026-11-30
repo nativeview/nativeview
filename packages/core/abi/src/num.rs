@@ -50,6 +50,16 @@ pub const MAX_STYLE_SCALAR: f32 = 1e7;
 pub const fn is_valid_style_scalar(v: f32) -> bool {
     v.is_finite() && v >= -MAX_STYLE_SCALAR && v <= MAX_STYLE_SCALAR
 }
+
+/// Returns `v` when finite and positive, otherwise `0.0` (collapsing negatives, `-0.0`, NaN, and ±inf).
+#[inline(always)]
+pub const fn finite_non_neg_f32(v: f32) -> f32 {
+    if v.is_finite() && v > 0.0 {
+        v
+    } else {
+        0.0
+    }
+}
 const SCALE: f64 = 1000.0;
 /// Largest scaled magnitude: integers up to 2^53 are exact in binary64 (and in JS numbers).
 const MAX_SCALED: f64 = 9_007_199_254_740_992.0;

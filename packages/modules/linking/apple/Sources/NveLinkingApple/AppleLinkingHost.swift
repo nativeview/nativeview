@@ -110,28 +110,13 @@ public final class AppleLinkingHost: HybridLinkingHost, @unchecked Sendable {
     public func openUrl(surface _: NveSurfaceToken, url: String) throws {
         let parsed = try parsedUrl(url)
         #if os(macOS)
-        let ok: Bool
-        if Thread.isMainThread {
-            ok = NSWorkspace.shared.open(parsed)
-        } else {
-            ok = DispatchQueue.main.sync {
-                NSWorkspace.shared.open(parsed)
-            }
-        }
+        let ok = runOnMain { NSWorkspace.shared.open(parsed) }
         if !ok {
             throw DirectError.status(ModStatus.ioError.rawValue)
         }
         #elseif canImport(UIKit) && !os(watchOS)
-        if Thread.isMainThread {
-            MainActor.assumeIsolated {
-                UIApplication.shared.open(parsed, options: [:], completionHandler: nil)
-            }
-        } else {
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    UIApplication.shared.open(parsed, options: [:], completionHandler: nil)
-                }
-            }
+        runOnMainAsync {
+            UIApplication.shared.open(parsed, options: [:], completionHandler: nil)
         }
         #else
         _ = parsed
@@ -144,12 +129,7 @@ public final class AppleLinkingHost: HybridLinkingHost, @unchecked Sendable {
         #if os(macOS)
         return NSWorkspace.shared.urlForApplication(toOpen: parsed) != nil
         #elseif canImport(UIKit) && !os(watchOS)
-        if Thread.isMainThread {
-            return MainActor.assumeIsolated { uiApplicationCanOpenUrl(parsed) }
-        }
-        return DispatchQueue.main.sync {
-            MainActor.assumeIsolated { uiApplicationCanOpenUrl(parsed) }
-        }
+        return runOnMain { uiApplicationCanOpenUrl(parsed) }
         #else
         _ = parsed
         return false

@@ -303,3 +303,31 @@ fn stack_formatters_reuse_dirty_buffer_across_extremes() {
         assert_eq!(format_f64(&mut buf, v), want, "{v:e}");
     }
 }
+
+#[test]
+fn finite_non_neg_f32_and_hex_nibble_cover_edges() {
+    assert_eq!(finite_non_neg_f32(12.5), 12.5);
+    assert_eq!(finite_non_neg_f32(f32::MIN_POSITIVE), f32::MIN_POSITIVE);
+    assert_eq!(finite_non_neg_f32(f32::MAX), f32::MAX);
+    for bad in [0.0, -0.0, -1.0, -f32::MIN_POSITIVE, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert_eq!(finite_non_neg_f32(bad).to_bits(), 0);
+    }
+    for (b, want) in [
+        (b'0', Some(0)),
+        (b'9', Some(9)),
+        (b'a', Some(10)),
+        (b'f', Some(15)),
+        (b'A', Some(10)),
+        (b'F', Some(15)),
+        (b'/', None),
+        (b':', None),
+        (b'@', None),
+        (b'G', None),
+        (b'`', None),
+        (b'g', None),
+        (0, None),
+        (255, None),
+    ] {
+        assert_eq!(crate::hex_nibble(b), want, "byte {b:#x}");
+    }
+}

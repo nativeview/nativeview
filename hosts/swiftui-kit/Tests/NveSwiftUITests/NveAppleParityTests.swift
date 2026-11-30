@@ -23,10 +23,6 @@ private struct SampleParityProps: Equatable, NveDirectEncodable {
     }
 }
 
-private func packRgba(_ r: UInt8, _ g: UInt8, _ b: UInt8, _ a: UInt8 = 255) -> UInt32 {
-    UInt32(r) | (UInt32(g) << 8) | (UInt32(b) << 16) | (UInt32(a) << 24)
-}
-
 private func encodeDrawListWords(_ words: [UInt32]) -> [UInt8] {
     var out: [UInt8] = []
     out.reserveCapacity(words.count * 4)

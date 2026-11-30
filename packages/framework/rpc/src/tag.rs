@@ -96,12 +96,7 @@ impl Tag64 {
         }
         let mut val = 0u64;
         for b in trimmed.bytes() {
-            let nibble = match b {
-                b'0'..=b'9' => (b - b'0') as u64,
-                b'a'..=b'f' => (b - b'a' + 10) as u64,
-                b'A'..=b'F' => (b - b'A' + 10) as u64,
-                _ => return None,
-            };
+            let nibble = u64::from(nve_codec::hex_nibble(b)?);
             val = (val << 4) | nibble;
         }
         Some(Self(val))

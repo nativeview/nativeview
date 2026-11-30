@@ -14,7 +14,7 @@ use nve_store::NodeStore;
 use nve_tables::tables::{DragAcceptMask, DragDrop, DropEffect, TextContent};
 use winit::keyboard::ModifiersState;
 
-use super::pointer_helpers::is_subtree_disabled;
+use nve_engine::focus_query::is_subtree_disabled;
 use super::session::{now_us, DesktopSession};
 use super::{DesktopApp, DesktopHostError};
 

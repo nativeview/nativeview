@@ -67,7 +67,7 @@ pub use scroll_physics::{
 pub use scroll_physics_pool::{
     ActiveScrollEntry, MAX_ACTIVE_SCROLL_ENTRIES, ScrollPhysicsPool, ScrollTimestampMs,
 };
-pub use snapshot::{layout_snapshot_of, length_to_dim, visual_snapshot_of};
+pub use snapshot::{layout_snapshot_of, visual_snapshot_of};
 pub use stacking::{
     CS_CLIPS, CS_HAS_SCROLL, CS_IS_STICKY, CS_IS_TOP_LAYER, CS_IS_TRANSFORM, ClipScrollIdx,
     ClipScrollNode, ItemCount, ItemPaintPhase, SCOPE_HAS_SCROLL,

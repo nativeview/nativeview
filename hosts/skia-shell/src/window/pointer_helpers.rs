@@ -43,28 +43,8 @@ pub(super) fn pointer_flags(mods: ModifiersState, button: u8, extra: EventFlags)
         .with_pointer_button(button)
 }
 
-pub(super) fn is_subtree_disabled(store: &NodeStore, start: NodeId) -> bool {
-    let mut cur = start;
-    for _ in 0..nve_layout::MAX_TREE_DEPTH {
-        if store
-            .try_row::<Interaction>(cur)
-            .is_some_and(|i| i.disabled())
-        {
-            return true;
-        }
-        let Some(parent) = store.parent(cur) else {
-            break;
-        };
-        if parent == cur {
-            break;
-        }
-        cur = parent;
-    }
-    false
-}
-
 pub(super) fn find_capture_target(store: &NodeStore, start: NodeId) -> Option<NodeId> {
-    if is_subtree_disabled(store, start) {
+    if nve_engine::focus_query::is_subtree_disabled(store, start) {
         return None;
     }
     let mut cur = start;

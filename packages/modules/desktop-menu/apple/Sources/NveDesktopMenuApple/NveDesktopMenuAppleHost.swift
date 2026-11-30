@@ -51,13 +51,7 @@ public final class NveDesktopMenuAppleHost: HybridDesktopMenuHost, @unchecked Se
             self.activePopups.removeAll()
             performMacTeardown(td)
         }
-        if Thread.isMainThread {
-            MainActor.assumeIsolated(runTeardown)
-        } else {
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated(runTeardown)
-            }
-        }
+        runOnMainAsync(runTeardown)
         #endif
     }
 
@@ -78,13 +72,7 @@ public final class NveDesktopMenuAppleHost: HybridDesktopMenuHost, @unchecked Se
         trayItems.removeAll()
         activePopups.removeAll()
         if td.appMenu != nil || !td.statusItems.isEmpty || !td.popups.isEmpty {
-            if Thread.isMainThread {
-                MainActor.assumeIsolated { performMacTeardown(td) }
-            } else {
-                DispatchQueue.main.async {
-                    MainActor.assumeIsolated { performMacTeardown(td) }
-                }
-            }
+            runOnMainAsync { performMacTeardown(td) }
         }
         #endif
     }
@@ -435,13 +423,5 @@ public final class NveDesktopMenuAppleHost: HybridDesktopMenuHost, @unchecked Se
         return (root, byId)
     }
 
-    private func runOnMain<R: Sendable>(_ body: @MainActor () throws -> R) rethrows -> R {
-        if Thread.isMainThread {
-            return try MainActor.assumeIsolated(body)
-        }
-        return try DispatchQueue.main.sync {
-            try MainActor.assumeIsolated(body)
-        }
-    }
     #endif
 }

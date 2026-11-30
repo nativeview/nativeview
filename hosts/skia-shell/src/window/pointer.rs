@@ -11,9 +11,11 @@ use winit::keyboard::ModifiersState;
 
 use super::input::press_focus_at;
 pub(super) use super::pointer_helpers::mouse_button_code;
+use nve_engine::focus_query::is_subtree_disabled;
+
 use super::pointer_helpers::{
     button_mask, find_capture_target, has_ancestor_listener, has_direct_listener, is_node_within,
-    is_subtree_disabled, pointer_flags,
+    pointer_flags,
 };
 use super::session::{now_us, DesktopSession};
 use super::{DesktopApp, DesktopHostError};

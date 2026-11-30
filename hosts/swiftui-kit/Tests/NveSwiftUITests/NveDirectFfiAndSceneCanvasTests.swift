@@ -44,10 +44,6 @@ private func readDirectValue(_ value: NveValue) -> NveBinValue {
     }
 }
 
-private func packRgba(_ r: UInt8, _ g: UInt8, _ b: UInt8, _ a: UInt8 = 255) -> UInt32 {
-    UInt32(r) | (UInt32(g) << 8) | (UInt32(b) << 16) | (UInt32(a) << 24)
-}
-
 private enum SampleQuality: UInt32, Equatable {
     case auto = 0
     case uhd4k = 11

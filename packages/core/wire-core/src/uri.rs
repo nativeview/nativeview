@@ -115,21 +115,13 @@ pub fn parse_cert_hash_hex(hex: &str) -> Result<[u8; 32], NveWireError> {
     }
     let mut out = [0u8; 32];
     for i in 0..32 {
-        let hi = decode_hex_nibble(cleaned[i * 2])?;
-        let lo = decode_hex_nibble(cleaned[i * 2 + 1])?;
+        let hi = nve_codec::hex_nibble(cleaned[i * 2])
+            .ok_or(NveWireError::InvalidPayload("invalid hex character in cert_hash"))?;
+        let lo = nve_codec::hex_nibble(cleaned[i * 2 + 1])
+            .ok_or(NveWireError::InvalidPayload("invalid hex character in cert_hash"))?;
         out[i] = (hi << 4) | lo;
     }
     Ok(out)
-}
-
-#[inline]
-fn decode_hex_nibble(b: u8) -> Result<u8, NveWireError> {
-    match b {
-        b'0'..=b'9' => Ok(b - b'0'),
-        b'a'..=b'f' => Ok(b - b'a' + 10),
-        b'A'..=b'F' => Ok(b - b'A' + 10),
-        _ => Err(NveWireError::InvalidPayload("invalid hex character in cert_hash")),
-    }
 }
 
 /// Formats a canonical `nve://pair?...` URI containing QUIC port, WSS port, Bearer token, and cert hash.

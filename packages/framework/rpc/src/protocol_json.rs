@@ -230,12 +230,7 @@ impl<'a> JsonScanner<'a> {
         let slice = self.bytes.get(self.pos..self.pos + 4)?;
         let mut val = 0u16;
         for &b in slice {
-            let d = match b {
-                b'0'..=b'9' => (b - b'0') as u16,
-                b'a'..=b'f' => (b - b'a' + 10) as u16,
-                b'A'..=b'F' => (b - b'A' + 10) as u16,
-                _ => return None,
-            };
+            let d = u16::from(nve_codec::hex_nibble(b)?);
             val = (val << 4) | d;
         }
         self.pos += 4;

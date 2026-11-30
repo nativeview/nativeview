@@ -44,7 +44,9 @@ pub use event::{
     NVE_TABLE_TEXT_INPUT, target_local_norm,
 };
 pub use nve_abi_macros::{EventEnum, NveAbi, ReprEnum};
+pub use num::finite_non_neg_f32;
 pub use nve_codec as codec;
+pub use nve_codec::hex_nibble;
 pub use nve_hash::{const_id, xxh64, Key64, Xxh64Hasher};
 
 pub use ffi::{

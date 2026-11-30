@@ -2,7 +2,6 @@ package dev.nve.host;
 
 import dev.nve.host.generated.NveAbi;
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 
 /**
  * Reusable zero-copy reader over one published word table ({@code NveTableView}) in direct buffers.
@@ -68,19 +67,19 @@ public final class TableReader {
         this.words = words;
         this.rowCount = rowCount;
         this.dirtyCount = dirtyCount;
-        this.rows = le(rows);
-        this.rowsBase = base(rows);
+        this.rows = FrameSlabs.le(rows);
+        this.rowsBase = FrameSlabs.base(rows);
         // An empty table is dense whatever its owners buffer (Rust publishes a dangling pointer
         // for an empty `Vec`), like C++ `is_sparse()`.
-        this.owners = rowCount > 0 ? le(owners) : null;
-        this.ownersBase = rowCount > 0 ? base(owners) : 0;
-        this.dirtyRows = le(dirtyRows);
-        this.dirtyBase = base(dirtyRows);
-        this.indexDir = le(rowIndexDir);
-        this.indexDirBase = base(rowIndexDir);
+        this.owners = rowCount > 0 ? FrameSlabs.le(owners) : null;
+        this.ownersBase = rowCount > 0 ? FrameSlabs.base(owners) : 0;
+        this.dirtyRows = FrameSlabs.le(dirtyRows);
+        this.dirtyBase = FrameSlabs.base(dirtyRows);
+        this.indexDir = FrameSlabs.le(rowIndexDir);
+        this.indexDirBase = FrameSlabs.base(rowIndexDir);
         this.indexDirLen = rowIndexDirLen;
-        this.indexPages = le(rowIndexPages);
-        this.indexPagesBase = base(rowIndexPages);
+        this.indexPages = FrameSlabs.le(rowIndexPages);
+        this.indexPagesBase = FrameSlabs.base(rowIndexPages);
         this.indexPageCount = rowIndexPageCount;
         return this;
     }
@@ -106,14 +105,6 @@ public final class TableReader {
         if (buf.remaining() / 4 < count) {
             throw new IllegalArgumentException(what + " holds " + buf.remaining() / 4 + " words, need " + count);
         }
-    }
-
-    private static ByteBuffer le(ByteBuffer b) {
-        return b == null ? null : b.order(ByteOrder.LITTLE_ENDIAN);
-    }
-
-    private static int base(ByteBuffer b) {
-        return b == null ? 0 : b.position();
     }
 
     public Key64 key() {

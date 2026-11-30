@@ -88,28 +88,12 @@ public final class AppleHapticsHost: HybridHapticsHost, @unchecked Sendable {
         case .medium: pattern = .generic
         case .heavy, .rigid: pattern = .levelChange
         }
-        if Thread.isMainThread {
-            MainActor.assumeIsolated {
-                NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
-            }
-        } else {
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
-                }
-            }
+        runOnMainAsync {
+            NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
         }
         #elseif os(iOS)
-        if Thread.isMainThread {
-            MainActor.assumeIsolated {
-                ensureGenerators().impact(style)
-            }
-        } else {
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    self.ensureGenerators().impact(style)
-                }
-            }
+        runOnMainAsync {
+            self.ensureGenerators().impact(style)
         }
         #elseif os(watchOS)
         let wk: WKHapticType = (style == .heavy || style == .rigid) ? .directionUp : .click
@@ -123,28 +107,12 @@ public final class AppleHapticsHost: HybridHapticsHost, @unchecked Sendable {
     public func notification(surface _: NveSurfaceToken, kind: NotificationHaptic) throws {
         #if os(macOS)
         let pattern: NSHapticFeedbackManager.FeedbackPattern = (kind == .error) ? .levelChange : .generic
-        if Thread.isMainThread {
-            MainActor.assumeIsolated {
-                NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
-            }
-        } else {
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
-                }
-            }
+        runOnMainAsync {
+            NSHapticFeedbackManager.defaultPerformer.perform(pattern, performanceTime: .now)
         }
         #elseif os(iOS)
-        if Thread.isMainThread {
-            MainActor.assumeIsolated {
-                ensureGenerators().notify(kind)
-            }
-        } else {
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    self.ensureGenerators().notify(kind)
-                }
-            }
+        runOnMainAsync {
+            self.ensureGenerators().notify(kind)
         }
         #elseif os(watchOS)
         let wk: WKHapticType
@@ -162,28 +130,12 @@ public final class AppleHapticsHost: HybridHapticsHost, @unchecked Sendable {
 
     public func selection(surface _: NveSurfaceToken) throws {
         #if os(macOS)
-        if Thread.isMainThread {
-            MainActor.assumeIsolated {
-                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-            }
-        } else {
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-                }
-            }
+        runOnMainAsync {
+            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
         }
         #elseif os(iOS)
-        if Thread.isMainThread {
-            MainActor.assumeIsolated {
-                ensureGenerators().select()
-            }
-        } else {
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    self.ensureGenerators().select()
-                }
-            }
+        runOnMainAsync {
+            self.ensureGenerators().select()
         }
         #elseif os(watchOS)
         WKInterfaceDevice.current().play(.click)

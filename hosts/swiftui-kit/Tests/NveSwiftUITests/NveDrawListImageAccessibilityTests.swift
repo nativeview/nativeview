@@ -12,10 +12,6 @@ import XCTest
 import AppKit
 #endif
 
-private func packRgba(_ r: UInt8, _ g: UInt8, _ b: UInt8, _ a: UInt8 = 255) -> UInt32 {
-    UInt32(r) | (UInt32(g) << 8) | (UInt32(b) << 16) | (UInt32(a) << 24)
-}
-
 /// Minimal flat `nve.res.draw_list` `u32`-word builder matching `packages/modules/canvas/src/flat.rs`.
 private struct DrawListBuilder {
     private var words: [UInt32] = [0]

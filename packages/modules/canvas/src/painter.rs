@@ -2,7 +2,7 @@
 //! [`GuardedPainter`] enforcing one canonical sanitization + `MAX_CLIP_DEPTH = 64` + RAII `Drop`
 //! clip-unwind contract across `DrawListRecorder`, Skia, and Web.
 
-use nve_abi::ColorRgba;
+use nve_abi::{finite_non_neg_f32, ColorRgba};
 
 use crate::desc::ClipDepthTracker;
 use crate::polyline::{PolylineBacking, PolylinePoints};
@@ -265,15 +265,6 @@ fn all_finite_4(a: f32, b: f32, c: f32, d: f32) -> bool {
     a.is_finite() && b.is_finite() && c.is_finite() && d.is_finite()
 }
 
-#[inline(always)]
-pub(crate) fn sanitize_non_negative(v: f32) -> f32 {
-    if v.is_finite() && v > 0.0 {
-        v
-    } else {
-        0.0
-    }
-}
-
 impl<S: CanvasSink> CanvasPainter for GuardedPainter<S> {
     #[inline]
     fn clear(&mut self, color: ColorRgba) {
@@ -302,7 +293,7 @@ impl<S: CanvasSink> CanvasPainter for GuardedPainter<S> {
         if !all_finite_4(x, y, w, h) || w <= 0.0 || h <= 0.0 {
             return;
         }
-        let r = sanitize_non_negative(radius).min(w * 0.5).min(h * 0.5);
+        let r = finite_non_neg_f32(radius).min(w * 0.5).min(h * 0.5);
         self.sink.fill_rounded_rect(x, y, w, h, r, color);
     }
 

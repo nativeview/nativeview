@@ -19,7 +19,7 @@ use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 use super::hit_test_helpers::{bubble_dom_ancestors, paragraph_content_insets};
 use super::hit_test_walk::PlanHitWalk;
 use super::stacking::{SceneStackingStyleSource, StackingPlan};
-use super::{LaidOutScene, length_to_dim};
+use super::LaidOutScene;
 
 impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Nearest ancestor of `id` that generates a box (skips `display: contents` ancestors).
@@ -103,10 +103,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             height: self.viewport.height,
         });
         let insets = nve_tables::layout_ext::PositionInsets {
-            top: length_to_dim(top),
-            right: length_to_dim(right),
-            bottom: length_to_dim(bottom),
-            left: length_to_dim(left),
+            top: top.to_dimension(),
+            right: right.to_dimension(),
+            bottom: bottom.to_dimension(),
+            left: left.to_dimension(),
         };
         compute_sticky_offset(
             (node_rect.x, node_rect.y, node_rect.width, node_rect.height),

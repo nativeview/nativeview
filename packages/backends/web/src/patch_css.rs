@@ -2,7 +2,7 @@
 
 use crate::css::{Keyword, WriteCss};
 use nve_abi::num::{write_i64, write_u64};
-use nve_abi::{ColorRgba, Dimension, EdgeInsets};
+use nve_abi::{ColorRgba, EdgeInsets};
 use nve_tables::tables::{
     AlignItems, BackgroundFillRes, Direction, FlexDirection, FlexWrap, GridItem, GridLayout,
     GridTracks, Interaction, Isolation, JustifyContent, Layout, TextAlign, Transform, Typography,
@@ -10,24 +10,12 @@ use nve_tables::tables::{
 };
 use nve_tables::transform::Transform2D;
 use nve_store::{
-    prop_written, GridLine, Length, NodeStore, NveTable, ResourceId, RowPatchView, Word,
+    prop_written, GridLine, NodeStore, NveTable, ResourceId, RowPatchView, Word,
 };
 
 use crate::css::{
     canonical_f32, write_compact_dim, write_compact_edges, write_compact_num,
-
 };
-
-#[inline]
-fn length_to_dim(l: Length) -> Dimension {
-    if l.is_points() {
-        Dimension::Points(l.value())
-    } else if l.is_percent() {
-        Dimension::Percent(l.value())
-    } else {
-        Dimension::Auto
-    }
-}
 
 fn write_override_edges(prop: &str, e: EdgeInsets, out: &mut String) {
     let t = canonical_f32(e.top);
@@ -151,7 +139,7 @@ fn emit_layout_decls(lw: &[Word], lm: &[u32], out: &mut String) {
     ] {
         if prop_written(lm, prop) {
             out.push_str(prop_name);
-            write_compact_dim(length_to_dim(prop.get(lw)), out);
+            write_compact_dim(prop.get(lw).to_dimension(), out);
             out.push(';');
         }
     }
@@ -280,7 +268,7 @@ fn emit_layout_decls(lw: &[Word], lm: &[u32], out: &mut String) {
     }
     if prop_written(lm, Layout::FLEX_BASIS) {
         out.push_str("flex-basis:");
-        write_compact_dim(length_to_dim(Layout::FLEX_BASIS.get(lw)), out);
+        write_compact_dim(Layout::FLEX_BASIS.get(lw).to_dimension(), out);
         out.push(';');
     }
     if prop_written(lm, Layout::ASPECT_RATIO)
@@ -305,7 +293,7 @@ fn emit_layout_decls(lw: &[Word], lm: &[u32], out: &mut String) {
     ] {
         if prop_written(lm, prop) {
             out.push_str(prop_name);
-            write_compact_dim(length_to_dim(prop.get(lw)), out);
+            write_compact_dim(prop.get(lw).to_dimension(), out);
             out.push(';');
         }
     }
