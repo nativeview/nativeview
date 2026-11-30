@@ -1,0 +1,211 @@
+"""Regression tests for scripts/land-check.sh (path → suite mapping, pre-push ref handling, lock, snapshot)."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parent.parent / "land-check.sh"
+BASH = "/bin/bash"
+ZERO = "0" * 40
+CXX = "host-cxx native-modules macos-shell ios-sim windows-shell windows-mingw qt-shell gtk-shell android-shell"
+SWIFT = "host-swift swiftui-kit"
+
+
+def _bash(body: str, cwd: Path | None = None, stdin: str = "", env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    """Runs `body` with land-check.sh sourced (its functions, not its CLI)."""
+    return subprocess.run(
+        [BASH, "-c", f'source "{SCRIPT}"\n{body}'],
+        cwd=cwd, input=stdin, capture_output=True, text=True, env=env, timeout=60, check=False,
+    )
+
+
+def _git(cwd: Path, *args: str) -> str:
+    env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+           "GIT_COMMITTER_EMAIL": "t@t"}
+    return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, env=env,
+                          check=True).stdout.strip()
+
+
+def _commit(repo: Path, rel: str, content: str) -> str:
+    path = repo / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", rel)
+    return _git(repo, "rev-parse", "HEAD")
+
+
+class ConsumersOfTest(unittest.TestCase):
+    def consumers(self, *paths: str) -> list[str]:
+        out = subprocess.run([BASH, str(SCRIPT), "consumers-of", *paths], capture_output=True, text=True,
+                             timeout=30, check=True)
+        return out.stdout.split()
+
+    def test_shared_host_paths(self) -> None:
+        # 18b16bf53: a host-cxx type change must build apple-common's consumer (macos-shell).
+        self.assertEqual(self.consumers("packages/core/host-cxx/include/nve/host/top_layer_scene.hpp"), CXX.split())
+        self.assertEqual(self.consumers("hosts/apple-common/NveAppleTopLayer.mm"), ["macos-shell", "ios-sim"])
+        self.assertEqual(self.consumers("packages/core/host-swift/Sources/NveHost/Scene.swift"), SWIFT.split())
+        self.assertEqual(self.consumers("cxx/cmake/NveRuntime.cmake"), CXX.split())
+
+    def test_generated_abi_sources_reach_every_cxx_and_swift_host(self) -> None:
+        for path in ("packages/core/abi/src/lib.rs", "packages/core/codegen/src/main.rs",
+                     "packages/modules/haptics/spec/haptics.nve.rs"):
+            self.assertEqual(self.consumers(path), f"{CXX} {SWIFT}".split(), path)
+
+    def test_module_native_sources(self) -> None:
+        self.assertEqual(self.consumers("packages/modules/camera/apple/NveCamera.mm"), CXX.split())
+        self.assertEqual(self.consumers("packages/modules/canvas/cxx/include/x.hpp"), CXX.split())
+        self.assertEqual(self.consumers("packages/modules/canvas/src/lib.rs"), [])
+
+    def test_single_hosts(self) -> None:
+        self.assertEqual(self.consumers("hosts/windows-shell/src/a.cpp"), ["windows-shell", "windows-mingw"])
+        self.assertEqual(self.consumers("hosts/ios-shell/x.mm"), ["ios-sim"])
+        self.assertEqual(self.consumers("hosts/swiftui-kit/Package.swift"), ["swiftui-kit"])
+        self.assertEqual(self.consumers("hosts/android-shell/CMakeLists.txt"), ["android-shell"])
+
+    def test_rust_docs_and_prefix_lookalikes_have_no_consumers(self) -> None:
+        self.assertEqual(self.consumers("docs/BACKLOG.md", "packages/core/engine/src/lib.rs",
+                                        "packages/core/host-cxx-notes.md", "hosts/apple-commonx/a.mm",
+                                        "examples/studio-workspace/tests/studio_layout_tests.rs"), [])
+
+    def test_deduplicated_in_run_order_and_spaces_in_paths(self) -> None:
+        self.assertEqual(self.consumers("hosts/swiftui-kit/a b.swift", "hosts/macos-shell/x y.mm",
+                                        "hosts/apple-common/z.mm", "hosts/ios-shell/q.mm"),
+                         ["macos-shell", "ios-sim", "swiftui-kit"])
+        self.assertEqual(self.consumers(), [])
+
+
+class SuiteMissingTest(unittest.TestCase):
+    def missing(self, suite: str, path: str, os_name: str = "Darwin") -> str:
+        body = (f'REPO_ROOT="{SCRIPT.parent.parent}"; land_source_suites; OS_NAME={os_name}; PATH="{path}"; '
+                f'land_suite_missing {suite} || printf OK')
+        return _bash(body).stdout
+
+    def test_reports_missing_tools(self) -> None:
+        empty = tempfile.mkdtemp()
+        self.assertEqual(self.missing("host-swift", empty), "swift not found")
+        self.assertEqual(self.missing("windows-shell", empty), "cmake not found")
+        self.assertEqual(self.missing("host-cxx", empty), "cmake not found")
+        self.assertEqual(self.missing("macos-shell", empty, "Linux"), "requires macOS")
+        self.assertEqual(self.missing("ios-sim", empty, "Linux"), "requires macOS")
+        self.assertIn("windows-shell builds it", self.missing("windows-mingw", empty, "MINGW64_NT-10.0"))
+        self.assertEqual(self.missing("nope", empty), "unknown suite nope")
+
+
+class GitRepoTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name).resolve()
+        self.repo = self.tmp / "repo"
+        self.repo.mkdir()
+        _git(self.repo, "init", "-q", "-b", "main")
+        self.c1 = _commit(self.repo, "docs/a.md", "1")
+        self.c2 = _commit(self.repo, "hosts/apple-common/x.mm", "2")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+
+class HookTest(GitRepoTest):
+    """`land_hook` with `land_run` stubbed: which pushes are checked, and against which base."""
+
+    def hook(self, stdin: str, run_status: int = 0) -> subprocess.CompletedProcess[str]:
+        body = f'land_run() {{ echo "RUN $1 base=$2"; return {run_status}; }}\nland_hook origin'
+        return _bash(body, cwd=self.repo, stdin=stdin)
+
+    def test_only_main_is_checked(self) -> None:
+        out = self.hook(f"refs/heads/x {self.c2} refs/heads/feature {ZERO}\n"
+                        f"refs/tags/v1 {self.c2} refs/tags/v1 {ZERO}\n")
+        self.assertEqual(out.returncode, 0)
+        self.assertEqual(out.stdout, "")
+
+    def test_known_remote_tip_is_the_base(self) -> None:
+        out = self.hook(f"refs/heads/main {self.c2} refs/heads/main {self.c1}\n")
+        self.assertEqual(out.stdout.strip(), f"RUN {self.c2} base={self.c1}")
+
+    def test_unknown_remote_tip_falls_back_to_tracking_merge_base(self) -> None:
+        _git(self.repo, "update-ref", "refs/remotes/origin/main", self.c1)
+        out = self.hook(f"HEAD {self.c2} refs/heads/main {'1' * 40}\n")
+        self.assertEqual(out.stdout.strip(), f"RUN {self.c2} base={self.c1}")
+
+    def test_new_main_without_tracking_ref_checks_everything(self) -> None:
+        out = self.hook(f"refs/heads/main {self.c2} refs/heads/main {ZERO}\n")
+        self.assertEqual(out.stdout.strip(), f"RUN {self.c2} base=")
+
+    def test_deletion_and_noop_pushes_are_skipped(self) -> None:
+        out = self.hook(f"(delete) {ZERO} refs/heads/main {self.c1}\n"
+                        f"refs/heads/main {self.c1} refs/heads/main {self.c1}\n")
+        self.assertEqual(out.stdout, "")
+
+    def test_failure_refuses_the_push(self) -> None:
+        out = self.hook(f"refs/heads/main {self.c2} refs/heads/main {self.c1}\n", run_status=1)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("push to main refused", out.stderr)
+
+    def test_plan_selects_changed_consumers(self) -> None:
+        body = (f'REPO_ROOT="{SCRIPT.parent.parent}"; land_source_suites; OS_NAME=Darwin\n'
+                f'land_suite_missing() {{ [ "$1" = ios-sim ] && printf "no sdk"; }}\n'
+                f'land_plan {self.c1} {self.c2}; printf "run=[%s]\\nskip=[%s]" "$LAND_RUN" "$LAND_SKIP"')
+        self.assertEqual(_bash(body, cwd=self.repo).stdout, "run=[ macos-shell]\nskip=[ios-sim: no sdk\n]")
+        body = body.replace(f"land_plan {self.c1}", "land_plan ''")
+        self.assertIn("run=[ host-cxx native-modules macos-shell windows-shell", _bash(body, cwd=self.repo).stdout)
+
+
+class SnapshotAndLockTest(GitRepoTest):
+    def test_snapshot_follows_the_commit_and_ignores_inherited_git_dir(self) -> None:
+        snap = self.tmp / "snap"
+        other = self.tmp / "other"
+        other.mkdir()
+        _git(other, "init", "-q")
+        (other / "keep.txt").write_text("dirty")
+        # A hook inherits GIT_DIR; sourcing land-check.sh must drop it before `git -C <snapshot>`.
+        env = {**os.environ, "GIT_DIR": str(other / ".git"), "GIT_WORK_TREE": str(other)}
+        out = _bash(f'land_snapshot "{snap}" {self.c1} && land_snapshot "{snap}" {self.c2}', cwd=self.repo, env=env)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(_git(snap, "rev-parse", "HEAD"), self.c2)
+        self.assertTrue((snap / "hosts/apple-common/x.mm").exists())
+        self.assertEqual((other / "keep.txt").read_text(), "dirty")
+        # Tracked edits in the snapshot are discarded; a broken snapshot is recreated.
+        (snap / "docs/a.md").write_text("edited")
+        _bash(f'land_snapshot "{snap}" {self.c2}', cwd=self.repo)
+        self.assertEqual((snap / "docs/a.md").read_text(), "1")
+        (snap / ".git").unlink()
+        out = _bash(f'land_snapshot "{snap}" {self.c1}', cwd=self.repo)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn("recreating", out.stderr)
+        self.assertEqual(_git(snap, "rev-parse", "HEAD"), self.c1)
+
+    def test_lock_steals_from_dead_holder(self) -> None:
+        lock = self.tmp / "lock"
+        lock.mkdir()
+        dead = subprocess.run([BASH, "-c", "echo $$"], capture_output=True, text=True, check=True).stdout.strip()
+        (lock / "pid").write_text(dead)
+        out = _bash(f'land_lock "{lock}" && cat "{lock}/pid" && echo " $$"')
+        pid, shell = out.stdout.split()
+        self.assertEqual(pid, shell)
+        self.assertIn("stale lock", out.stderr)
+
+    def test_lock_steals_old_pidless_lock_and_waits_for_live_holder(self) -> None:
+        lock = self.tmp / "lock"
+        lock.mkdir()
+        os.utime(lock, (0, 0))
+        self.assertEqual(_bash(f'land_lock "{lock}"').returncode, 0)
+        holder = subprocess.Popen(["sleep", "30"])
+        try:
+            (lock / "pid").write_text(str(holder.pid))
+            with self.assertRaises(subprocess.TimeoutExpired):
+                subprocess.run([BASH, "-c", f'source "{SCRIPT}"; land_lock "{lock}"'], capture_output=True,
+                               timeout=3, check=False)
+        finally:
+            holder.kill()
+            holder.wait()
+        self.assertEqual(_bash(f'land_lock "{lock}"').returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
