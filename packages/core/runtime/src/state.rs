@@ -410,11 +410,10 @@ impl RuntimeInner {
                 tx.commit_into(&mut state.hook_changes);
                 req
             };
-            // A hook that asked for a refresh or wrote this tick (a running animation) needs the
-            // next tick too; wake-driven hosts would otherwise stall after one frame. Only mark
-            // `needs_publish` when the hook actually mutated the store (zero-change hooks must not
-            // spin full scene publications/repaints).
-            needs_follow_up_wake |= hook_requested || !state.hook_changes.is_empty();
+            // A hook that asked for a refresh, wrote this tick, or was woken concurrently needs
+            // the next tick too; wake-driven hosts would otherwise stall after one frame.
+            needs_follow_up_wake |=
+                hook_requested || !state.hook_changes.is_empty() || state.tick_hooks.has_pending_wakes();
             if !state.hook_changes.is_empty() {
                 Self::record_changes(
                     &mut state.merged_changes,

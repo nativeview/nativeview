@@ -397,18 +397,3 @@ fn node_targets<L: StoreLayoutEngine>(
             .unwrap_or(Transform2D::IDENTITY),
     }
 }
-
-/// Adapts any [`SkiaFrameHook`] to [`nve_engine::ext::frame::FrameTickHook`] so Skia hooks can
-/// participate in the shared runtime frame-tick registry.
-pub struct SkiaFrameTickAdapter<H: SkiaFrameHook>(pub H);
-
-impl<H: SkiaFrameHook> nve_engine::ext::frame::FrameTickHook for SkiaFrameTickAdapter<H> {
-    #[inline]
-    fn is_active(&self) -> bool {
-        self.0.needs_next_frame()
-    }
-
-    fn tick(&mut self, _tx: &mut nve_store::Transaction<'_>, dt_s: f32) -> bool {
-        self.0.advance(dt_s) || self.0.needs_next_frame()
-    }
-}

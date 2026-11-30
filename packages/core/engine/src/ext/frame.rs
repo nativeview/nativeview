@@ -1,4 +1,4 @@
-//! Shared frame clock, [`FrameTickHook`] extension point, and slot-indexed [`FrameTickRegistry`].
+//! Shared frame clock, [`FrameWaker`], and slot-indexed [`FrameTickRegistry`].
 //!
 //! - [`FrameClock`] owns wall-clock `dt_s` computation and the [`MAX_DT_S`] (100 ms) clamp so
 //!   hosts and the runtime share one clamp. On `wasm32`, use [`FrameClock::step_at`] with a
@@ -7,12 +7,14 @@
 //!   plus an atomic [`FrameWaker`] for external wakeups: when every participant is idle, the
 //!   per-frame check is one load and one branch with zero allocations and zero `Transaction` setup.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
 
 use nve_store::Transaction;
+
+pub use crate::runtime_app::FrameTickHook;
 
 /// Maximum wall-clock delta forwarded to per-frame participants (100 ms).
 pub const MAX_DT_S: f32 = 0.1;
@@ -20,36 +22,11 @@ pub const MAX_DT_S: f32 = 0.1;
 /// Clamps `dt_s` to `0.0..=MAX_DT_S` (non-finite or negative values become `0.0`).
 #[inline]
 pub fn clamp_dt_s(dt_s: f32) -> f32 {
-    if dt_s.is_finite() && dt_s >= 0.0 {
+    if dt_s.is_finite() && dt_s > 0.0 {
         dt_s.min(MAX_DT_S)
     } else {
         0.0
     }
-}
-
-/// Generic per-frame mutation hook run inside `nve_runtime::SurfaceRuntime::tick`.
-///
-/// Optional subsystems (such as `packages/modules/motion` or physics/scroll springs) plug into
-/// `nve-runtime` via this trait so core stays strictly decoupled from every module. All mutations
-/// go through the runtime-owned `Transaction` so every table/layout/visual change is committed
-/// into a reusable `ChangeSet`, fed into `LaidOutScene::commit`, and published with accurate
-/// `dirty_indices`, `NveTableView::dirty_rows`, and `frame_id`.
-pub trait FrameTickHook: Send {
-    /// Returns `true` when this hook has pending work after registration or a store commit.
-    ///
-    /// Defaults to `true` for stateless hooks. After [`Self::tick`] runs, a hook stays active for
-    /// the next frame only when `tick` returns `true`; returning `false` clears its active bit
-    /// until a store commit (`refresh_active`) or [`FrameWaker`] wakes it again.
-    #[inline]
-    fn is_active(&self) -> bool {
-        true
-    }
-
-    /// Advances time by `dt_s` seconds, reading `tx.store()` and writing any mutations into `tx`.
-    /// Returns `true` if a scene refresh is requested even when no store words changed. A tick
-    /// that returns `true` or writes anything wakes the host for another tick; an idle hook
-    /// returns `false` and writes nothing, so the host can sleep.
-    fn tick(&mut self, tx: &mut Transaction<'_>, dt_s: f32) -> bool;
 }
 
 /// Wall-clock delta timer shared by `SurfaceRuntime` and desktop hosts (`skia-shell`).
@@ -90,17 +67,21 @@ impl FrameClock {
     }
 
     /// Deterministic/portable version of [`Self::step`] taking a monotonic timestamp in seconds
-    /// (works on `wasm32-unknown-unknown` and in unit tests).
+    /// (works on `wasm32-unknown-unknown` and in unit tests). Non-finite timestamps are ignored
+    /// without corrupting the stored baseline.
     #[inline]
     pub fn step_at(&mut self, active: bool, now_s: f64) -> Option<f32> {
         if !active {
             self.reset();
             return None;
         }
+        if !now_s.is_finite() {
+            return Some(0.0);
+        }
         let dt_s = self
             .last_now_s
             .replace(now_s)
-            .map_or(0.0, |prev| clamp_dt_s((now_s - prev) as f32));
+            .map_or(0.0, |prev| (now_s - prev).clamp(0.0, f64::from(MAX_DT_S)) as f32);
         Some(dt_s)
     }
 
@@ -116,23 +97,50 @@ impl FrameClock {
 }
 
 /// Thread-safe handle to wake one or all slots of a [`FrameTickRegistry`] from outside `tick()`.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct FrameWaker {
     woken_mask: Arc<AtomicU64>,
+    woken_overflow: Arc<AtomicBool>,
+    on_wake: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
+impl std::fmt::Debug for FrameWaker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FrameWaker")
+            .field("woken_mask", &self.woken_mask.load(Ordering::Relaxed))
+            .field("woken_overflow", &self.woken_overflow.load(Ordering::Relaxed))
+            .finish()
+    }
 }
 
 impl FrameWaker {
-    /// Marks `slot` as active for the next tick. Slots `>= 64` wake all overflow slots.
-    #[inline]
-    pub fn wake_slot(&self, slot: usize) {
-        let bit = if slot < 64 { 1u64 << slot } else { u64::MAX };
-        self.woken_mask.fetch_or(bit, Ordering::Release);
+    /// Attaches a host wake callback (e.g. `WakeBridge::trigger`) invoked on every wake.
+    pub fn with_on_wake(mut self, cb: Arc<dyn Fn() + Send + Sync>) -> Self {
+        self.on_wake = Some(cb);
+        self
     }
 
-    /// Marks every registered slot as active for the next tick.
+    /// Marks `slot` as active for the next tick. Slots `>= 64` wake overflow slots only.
+    #[inline]
+    pub fn wake_slot(&self, slot: usize) {
+        if slot < 64 {
+            self.woken_mask.fetch_or(1u64 << slot, Ordering::Release);
+        } else {
+            self.woken_overflow.store(true, Ordering::Release);
+        }
+        if let Some(cb) = &self.on_wake {
+            cb();
+        }
+    }
+
+    /// Marks every registered slot (both `< 64` and overflow) as active for the next tick.
     #[inline]
     pub fn wake_all(&self) {
         self.woken_mask.store(u64::MAX, Ordering::Release);
+        self.woken_overflow.store(true, Ordering::Release);
+        if let Some(cb) = &self.on_wake {
+            cb();
+        }
     }
 }
 
@@ -143,8 +151,10 @@ pub struct FrameTickRegistry {
     active_mask: u64,
     /// Per-slot active flags for overflow slots (`idx >= 64`); empty unless `hooks.len() > 64`.
     overflow_active: Vec<bool>,
-    /// External wakeups from [`FrameWaker`], drained on `has_active()` / `tick_active()`.
+    /// External wakeups for slots `0..64` from [`FrameWaker`].
     woken_mask: Arc<AtomicU64>,
+    /// External wakeups for overflow slots `>= 64` from [`FrameWaker`].
+    woken_overflow: Arc<AtomicBool>,
 }
 
 impl Default for FrameTickRegistry {
@@ -162,6 +172,7 @@ impl FrameTickRegistry {
             active_mask: 0,
             overflow_active: Vec::new(),
             woken_mask: Arc::new(AtomicU64::new(0)),
+            woken_overflow: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -187,6 +198,7 @@ impl FrameTickRegistry {
             active_mask,
             overflow_active,
             woken_mask: Arc::new(AtomicU64::new(0)),
+            woken_overflow: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -195,6 +207,8 @@ impl FrameTickRegistry {
     pub fn waker(&self) -> FrameWaker {
         FrameWaker {
             woken_mask: Arc::clone(&self.woken_mask),
+            woken_overflow: Arc::clone(&self.woken_overflow),
+            on_wake: None,
         }
     }
 
@@ -237,27 +251,34 @@ impl FrameTickRegistry {
                 (1u64 << self.hooks.len()) - 1
             };
             self.active_mask |= woken & valid_mask;
-            if woken == u64::MAX && !self.overflow_active.is_empty() {
-                self.overflow_active.fill(true);
-            }
         }
+        if self.woken_overflow.swap(false, Ordering::AcqRel) && !self.overflow_active.is_empty() {
+            self.overflow_active.fill(true);
+        }
+    }
+
+    /// Returns `true` if a [`FrameWaker`] woke a slot since the last drain.
+    #[inline]
+    pub fn has_pending_wakes(&self) -> bool {
+        self.woken_mask.load(Ordering::Acquire) != 0
+            || self.woken_overflow.load(Ordering::Acquire)
     }
 
     /// Returns `true` if any participant is active. Costs one load and one branch when idle.
     #[inline]
     pub fn has_active(&mut self) -> bool {
-        if self.woken_mask.load(Ordering::Acquire) != 0 {
+        if self.has_pending_wakes() {
             self.drain_woken();
         }
         self.active_mask != 0 || self.overflow_active.iter().any(|&a| a)
     }
 
-    /// Refreshes the active bitmask from every registered hook's [`FrameTickHook::is_active`].
-    /// Call after external store mutations that may wake a previously idle participant.
+    /// Refreshes the active bitmask from every registered hook's [`FrameTickHook::is_active`]
+    /// (sticky OR so previously woken slots stay active) and returns whether any slot is active.
     #[inline]
-    pub fn refresh_active(&mut self) {
+    pub fn refresh_active(&mut self) -> bool {
         if self.hooks.is_empty() {
-            return;
+            return false;
         }
         let mut mask = 0u64;
         for (idx, hook) in self.hooks.iter().enumerate() {
@@ -267,16 +288,19 @@ impl FrameTickRegistry {
                     mask |= 1u64 << idx;
                 }
             } else {
-                self.overflow_active[idx - 64] = active;
+                self.overflow_active[idx - 64] |= active;
             }
         }
         self.active_mask |= mask;
+        self.active_mask != 0 || self.overflow_active.iter().any(|&a| a)
     }
 
-    /// Ticks only active participants, clearing each slot's bit once its `tick()` returns `false`.
-    /// Returns `true` if any hook requested a refresh.
+    /// Ticks only active participants, keeping each slot active while `tick()` returns `true` OR
+    /// `hook.is_active()` returns `true`. Returns `true` if any hook requested a refresh.
     pub fn tick_active(&mut self, tx: &mut Transaction<'_>, dt_s: f32) -> bool {
-        if self.woken_mask.load(Ordering::Acquire) != 0 {
+        if self.woken_mask.load(Ordering::Acquire) != 0
+            || self.woken_overflow.load(Ordering::Acquire)
+        {
             self.drain_woken();
         }
         let mut requested = false;
@@ -367,15 +391,36 @@ mod tests {
     }
 
     #[test]
-    fn frame_clock_clamps_and_resets_when_idle() {
+    fn clamp_dt_s_handles_edge_cases() {
+        assert_eq!(clamp_dt_s(f32::NAN), 0.0);
+        assert_eq!(clamp_dt_s(f32::INFINITY), 0.0);
+        assert_eq!(clamp_dt_s(f32::NEG_INFINITY), 0.0);
+        assert_eq!(clamp_dt_s(-0.0), 0.0);
+        assert_eq!(clamp_dt_s(-1.0), 0.0);
+        assert_eq!(clamp_dt_s(0.016), 0.016);
+        assert_eq!(clamp_dt_s(1.5), MAX_DT_S);
+    }
+
+    #[test]
+    fn frame_clock_clamps_and_handles_non_finite() {
         let mut clock = FrameClock::new();
         assert_eq!(clock.step_at(false, 1.0), None);
         assert_eq!(clock.step_at(true, 1.0), Some(0.0));
+        // Non-finite timestamp does not corrupt baseline.
+        assert_eq!(clock.step_at(true, f64::NAN), Some(0.0));
         assert!((clock.step_at(true, 1.016).unwrap() - 0.016).abs() < 1e-5);
-        // Large jump (> 100 ms) is clamped to MAX_DT_S.
-        assert_eq!(clock.step_at(true, 5.0), Some(MAX_DT_S));
+        // Huge f64 delta clamps cleanly to MAX_DT_S.
+        assert_eq!(clock.step_at(true, 1e300), Some(MAX_DT_S));
         assert_eq!(clock.step_at(false, 5.1), None);
         assert_eq!(clock.step_at(true, 5.2), Some(0.0));
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            assert_eq!(clock.step(false), None);
+            assert_eq!(clock.step(true), Some(0.0));
+            let dt = clock.step(true).unwrap();
+            assert!((0.0..=MAX_DT_S).contains(&dt));
+        }
     }
 
     #[test]
@@ -397,9 +442,8 @@ mod tests {
         }
         assert_eq!(idle_ticks.load(Ordering::Relaxed), 0, "idle hook must be skipped");
 
-        // Reactivate via refresh_active() after external state change.
         idle_rem.store(2, Ordering::Relaxed);
-        reg.refresh_active();
+        assert!(reg.refresh_active());
         assert!(reg.has_active());
         {
             let mut tx = store.tx();
@@ -410,10 +454,14 @@ mod tests {
         }
         assert_eq!(idle_ticks.load(Ordering::Relaxed), 2);
 
-        // Reactivate via FrameWaker.
-        let waker = reg.waker();
+        let woke_count = Arc::new(AtomicU32::new(0));
+        let woke_cb = Arc::clone(&woke_count);
+        let waker = reg.waker().with_on_wake(Arc::new(move || {
+            woke_cb.fetch_add(1, Ordering::Relaxed);
+        }));
         idle_rem.store(1, Ordering::Relaxed);
         waker.wake_slot(slot0);
+        assert_eq!(woke_count.load(Ordering::Relaxed), 1);
         assert!(reg.has_active());
         {
             let mut tx = store.tx();
@@ -441,13 +489,14 @@ mod tests {
     }
 
     #[test]
-    fn overflow_slots_have_full_dispatch_parity() {
+    fn overflow_slots_have_full_dispatch_and_sticky_refresh_parity() {
         let mut store = NodeStore::new();
         let mut reg = FrameTickRegistry::new();
+        let low_ticks = Arc::new(AtomicU32::new(0));
         for _ in 0..64 {
             reg.push(Box::new(CountingHook {
                 remaining: Arc::new(AtomicU32::new(0)),
-                ticks: Arc::new(AtomicU32::new(0)),
+                ticks: Arc::clone(&low_ticks),
             }));
         }
         let ticks = Arc::new(AtomicU32::new(0));
@@ -456,17 +505,19 @@ mod tests {
         }));
         assert_eq!(slot, 64);
         assert!(!active);
+        // Waking overflow slot does NOT wake low slots 0..64.
         reg.waker().wake_slot(slot);
         assert!(reg.has_active());
+        // Sticky refresh_active() must not clear the woken overflow slot.
+        assert!(reg.refresh_active());
         {
             let mut tx = store.tx();
-            // First tick returns true even though is_active() == false; must stay scheduled.
             assert!(reg.tick_active(&mut tx, 1.0 / 60.0));
             assert!(reg.has_active());
-            // Second tick returns false; clears overflow_active.
             assert!(!reg.tick_active(&mut tx, 1.0 / 60.0));
             assert!(!reg.has_active());
         }
         assert_eq!(ticks.load(Ordering::Relaxed), 2);
+        assert_eq!(low_ticks.load(Ordering::Relaxed), 0, "overflow wake must not wake low slots");
     }
 }
