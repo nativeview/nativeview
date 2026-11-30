@@ -43,7 +43,15 @@ enum class SceneFactError : uint8_t {
   Value,
 };
 
+/// One validated fact slab: `count * stride` bytes (`{nullptr, 0}` for an empty per-node fact).
+struct SceneFactBytes {
+  const uint8_t* data = nullptr;
+  uint32_t len = 0u;
+};
+
 struct SceneFacts {
+  /// Every fact's validated slab, by `SCENE_FACT_IDS` index (what the JNI frame hands Java).
+  SceneFactBytes slabs[{{ m.facts.len() }}]{};
 {%- for f in m.facts %}
 {%- if f.per_node %}
   const uint8_t* {{ f.name }}_data = nullptr;
@@ -64,6 +72,11 @@ struct SceneFacts {
 {%- endif %}
 {%- endfor %}
 
+  /// Fact `index`'s validated slab (`SCENE_FACT_IDS` order; `{nullptr, 0}` out of range).
+  [[nodiscard]] SceneFactBytes bytes(size_t index) const noexcept {
+    return index < {{ m.facts.len() }}u ? slabs[index] : SceneFactBytes{};
+  }
+
   /// Resolves `v.facts` into `out`; `is_live(node_id)` answers whether a non-zero `NodeId` is live
   /// in `v`. `out` is only meaningful when this returns `SceneFactError::None`.
   template <class IsLive>
@@ -80,6 +93,7 @@ struct SceneFacts {
           seen |= 1u << {{ f.bit }}u;
           if (f.stride != {{ f.stride }}u || f.count != {% if f.per_node %}v.node_capacity{% else %}1u{% endif %}) return SceneFactError::Shape;
           if (f.count != 0u && f.data == nullptr) return SceneFactError::NullData;
+          out.slabs[{{ f.bit }}] = SceneFactBytes{f.count != 0u ? f.data : nullptr, f.stride * f.count};
 {%- if f.node_id %}
           uint32_t id = 0u;
           std::memcpy(&id, f.data, sizeof id);
@@ -138,20 +152,6 @@ struct SceneFactsTable {
     v.fact_count = {{ m.facts.len() }}u;
   }
 };
-
-/// The bytes of fact `id` in `v` (`{nullptr, 0}` when absent): what the JNI frame hands Java.
-struct SceneFactBytes {
-  const uint8_t* data = nullptr;
-  uint32_t len = 0u;
-};
-[[nodiscard]] inline SceneFactBytes scene_fact_bytes(const NveSceneView& v, uint64_t id) noexcept {
-  if (v.facts == nullptr || v.fact_count > NVE_SCENE_FACT_MAX) return {};
-  for (uint32_t i = 0u; i < v.fact_count; ++i) {
-    const NveSceneFact& f = v.facts[i];
-    if (f.fact_id == id && f.data != nullptr) return {f.data, f.stride * f.count};
-  }
-  return {};
-}
 
 /// Close-request keys (`nve_abi::CLOSE_REQUEST_KEYS`): the W3C keys whose unconsumed,
 /// non-composing, non-repeat `KeyDown` the runtime turns into a close request for the

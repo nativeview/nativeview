@@ -63,7 +63,8 @@ fn read_facts(rt: &SurfaceRuntime) -> Facts {
     let ids: Vec<u64> = table.iter().map(|e| e.fact_id.0).collect();
     assert_eq!(ids, SceneFact::ALL.map(SceneFact::id), "one entry per fact, in registry order");
     // The Rust reader validates each entry's stride and per-shape count like every host reader.
-    let bytes = |fact: SceneFact| guard.fact(fact).expect("every registered fact is published").to_vec();
+    let facts = guard.facts().expect("valid fact table");
+    let bytes = |fact: SceneFact| facts.bytes(fact).to_vec();
     let scalar = |fact| u32::from_le_bytes(bytes(fact).try_into().expect("u32"));
     Facts {
         states: bytes(SceneFact::TopLayerStates),

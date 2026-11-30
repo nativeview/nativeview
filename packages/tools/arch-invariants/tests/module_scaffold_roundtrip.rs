@@ -185,6 +185,16 @@ fn scaffolded_scene_facts_pass_every_repository_guard() {
                 violations.push(format!("{}: does not parse: {e}", f.rel));
             }
         }
+        if matches!(shape, FactShape::PerNode { .. }) {
+            // A per-node fact is derived into the publisher's zero-filled, full-capacity buffer:
+            // never an empty or short column (`scene_facts_published.rs` reads every fact back).
+            let publisher = &plan.files.iter().find(|f| f.rel == scene_facts_guard::PUBLISHER).expect("publisher").content;
+            for needle in [format!("FactSource::Derived(fill_{name})"), format!("fn fill_{name}("), "out.resize(capacity, 0);".into()] {
+                if !publisher.contains(&needle) {
+                    violations.push(format!("per-node publisher lacks `{needle}`"));
+                }
+            }
+        }
         let stub = plan.files.iter().find(|f| !f.edits_existing).expect("derivation stub");
         if idx.rust_file_kinds().kind(&stub.rel) == RustFileKind::Unreached || !idx.is_production_source(&stub.rel) {
             violations.push(format!("{}: not production code reached from nve-layout", stub.rel));

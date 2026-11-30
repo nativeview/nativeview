@@ -1,38 +1,226 @@
-//! The Rust `SceneReader` of `NveSceneView::facts` ([INV:scene-facts-registered]): the same
-//! ingress validation the generated host readers apply (identity, stride, element count per
-//! shape, non-null data), so Rust consumers never index the table or hand-compute offsets.
+//! The Rust `SceneReader` of `NveSceneView::facts` ([INV:scene-facts-registered]), with the
+//! generated host resolvers' semantics: the table is resolved once per acquired view and rejected
+//! as a whole on a bad table (`fact_count > NVE_SCENE_FACT_MAX`, null table), an unknown or
+//! duplicate id, a missing fact, a `stride` / `count` other than the registered shape, null data,
+//! or an element out of range (a per-node `u8` above its maximum, a scalar node id whose index is
+//! outside the view's `node_capacity`; node liveness is not re-checked). Reads are O(1) after.
 //! Zero allocations.
 
-use nve_abi::{NodeId, SceneFact, SceneFactShape};
+use nve_abi::{NodeId, NveSceneView, SceneFact, SceneFactElem, SceneFactShape, NVE_SCENE_FACT_MAX};
 
 use crate::surface::SceneReadGuard;
 
-impl SceneReadGuard<'_> {
-    /// `fact`'s published bytes (`count * stride`), or `None` when the table does not carry it
-    /// in its registered shape (an empty per-node slab of a zero-capacity frame included).
-    pub fn fact(&self, fact: SceneFact) -> Option<&[u8]> {
-        let v = self.view();
-        if v.facts.is_null() || v.fact_count as usize > nve_abi::NVE_SCENE_FACT_MAX as usize {
-            return None;
+const FACTS: usize = SceneFact::ALL.len();
+
+/// Why a published fact table was rejected (the generated host resolvers' `SceneFactError`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SceneFactError {
+    /// `fact_count > NVE_SCENE_FACT_MAX`, or a non-empty table at null.
+    Table,
+    /// An entry whose `fact_id` no registered fact has.
+    Unknown,
+    /// Two entries for one fact.
+    Duplicate,
+    /// A registered fact without an entry.
+    Missing,
+    /// `stride` or `count` other than the fact's.
+    Shape,
+    /// `count > 0` at null `data`.
+    NullData,
+    /// An element out of the fact's range.
+    Value,
+}
+
+/// A resolved table: each fact's validated `(data, byte length)`, indexed by its `ALL` position.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ResolvedFacts([(*const u8, usize); FACTS]);
+
+impl ResolvedFacts {
+    /// Validates `v`'s fact table.
+    ///
+    /// # Safety
+    /// `v`'s `facts` table and every entry's `data` must be readable (the reader lock is held).
+    pub(crate) unsafe fn resolve(v: &NveSceneView) -> Result<Self, SceneFactError> {
+        if v.fact_count > NVE_SCENE_FACT_MAX || (v.fact_count != 0 && v.facts.is_null()) {
+            return Err(SceneFactError::Table);
         }
-        // SAFETY: the guard holds the scene reader lock; the runtime publishes `fact_count`
-        // entries at `facts` until `scene_release`.
-        let table = unsafe { core::slice::from_raw_parts(v.facts, v.fact_count as usize) };
-        let entry = table.iter().find(|e| e.fact_id.0 == fact.id())?;
-        let count = match fact.shape() {
-            SceneFactShape::PerNode => v.node_capacity,
-            SceneFactShape::Scalar => 1,
+        let table = if v.fact_count == 0 {
+            &[][..]
+        } else {
+            // SAFETY: non-null, `fact_count <= NVE_SCENE_FACT_MAX` entries published until release.
+            unsafe { core::slice::from_raw_parts(v.facts, v.fact_count as usize) }
         };
-        if entry.stride != fact.elem().stride() || entry.count != count || count == 0 || entry.data.is_null() {
-            return None;
+        let mut out = [(core::ptr::null(), 0usize); FACTS];
+        let mut seen = 0u32;
+        for entry in table {
+            let fact = SceneFact::ALL.into_iter().find(|f| f.id() == entry.fact_id.0).ok_or(SceneFactError::Unknown)?;
+            let slot = fact as usize;
+            if seen & (1 << slot) != 0 {
+                return Err(SceneFactError::Duplicate);
+            }
+            seen |= 1 << slot;
+            let count = match fact.shape() {
+                SceneFactShape::PerNode => v.node_capacity,
+                SceneFactShape::Scalar => 1,
+            };
+            if entry.stride != fact.elem().stride() || entry.count != count {
+                return Err(SceneFactError::Shape);
+            }
+            if entry.count == 0 {
+                continue;
+            }
+            if entry.data.is_null() {
+                return Err(SceneFactError::NullData);
+            }
+            let len = (entry.count * entry.stride) as usize;
+            // SAFETY: a validated entry borrows `count * stride` bytes until release.
+            let bytes = unsafe { core::slice::from_raw_parts(entry.data, len) };
+            let in_range = match fact.elem() {
+                SceneFactElem::U8 { max } => bytes.iter().all(|&b| b <= max),
+                SceneFactElem::NodeId => {
+                    let raw = u32::from_le_bytes(bytes.try_into().map_err(|_| SceneFactError::Shape)?);
+                    raw == 0 || NodeId::from_raw(raw).is_some_and(|id| id.index() < v.node_capacity as usize)
+                }
+            };
+            if !in_range {
+                return Err(SceneFactError::Value);
+            }
+            out[slot] = (entry.data, len);
         }
-        // SAFETY: as above; a validated entry borrows `count * stride` bytes until release.
-        Some(unsafe { core::slice::from_raw_parts(entry.data, (entry.count * entry.stride) as usize) })
+        if seen != (1u32 << FACTS) - 1 {
+            return Err(SceneFactError::Missing);
+        }
+        Ok(Self(out))
+    }
+}
+
+/// The validated fact table of one acquired view (borrowed from its [`SceneReadGuard`]).
+#[derive(Debug, Clone, Copy)]
+pub struct SceneFacts<'g> {
+    resolved: &'g ResolvedFacts,
+}
+
+impl<'g> SceneFacts<'g> {
+    /// `fact`'s bytes (`count * stride`; empty for a per-node fact of a zero-capacity view).
+    #[inline]
+    pub fn bytes(&self, fact: SceneFact) -> &'g [u8] {
+        let (data, len) = self.resolved.0[fact as usize];
+        if len == 0 {
+            return &[];
+        }
+        // SAFETY: resolved from the guard's view; the guard (lock) outlives `'g`.
+        unsafe { core::slice::from_raw_parts(data, len) }
     }
 
-    /// A scalar node-id fact (`None`: not published, or `0`).
-    pub fn fact_node(&self, fact: SceneFact) -> Option<NodeId> {
-        let bytes: [u8; 4] = self.fact(fact)?.try_into().ok()?;
+    /// A scalar node-id fact (`None`: `0`, no node).
+    #[inline]
+    pub fn node(&self, fact: SceneFact) -> Option<NodeId> {
+        let bytes: [u8; 4] = self.bytes(fact).try_into().ok()?;
         NodeId::from_raw(u32::from_le_bytes(bytes))
+    }
+}
+
+impl SceneReadGuard<'_> {
+    /// This view's fact table, resolved once at acquire (`Err`: the table was rejected).
+    #[inline]
+    pub fn facts(&self) -> Result<SceneFacts<'_>, SceneFactError> {
+        self.resolved_facts().as_ref().map(|resolved| SceneFacts { resolved }).map_err(|e| *e)
+    }
+}
+
+const _: () = {
+    assert!(FACTS <= 32, "the `seen` bitmask holds every fact");
+    let mut i = 0;
+    while i < FACTS {
+        assert!(SceneFact::ALL[i] as usize == i);
+        i += 1;
+    }
+};
+
+#[cfg(test)]
+mod tests {
+    use nve_abi::{NveSceneFact, NveSceneView, SceneFact, SceneFactElem, SceneFactShape};
+
+    use super::{ResolvedFacts, SceneFactError, SceneFacts, FACTS};
+
+    const CAPACITY: u32 = 4;
+
+    /// A valid table over `CAPACITY` slots: per-node bytes `0`, scalar node ids `0`.
+    struct Fixture {
+        per_node: [u8; CAPACITY as usize],
+        scalar: [u8; 4],
+        table: Vec<NveSceneFact>,
+    }
+
+    impl Fixture {
+        fn new() -> Box<Self> {
+            let mut f = Box::new(Self { per_node: [0; CAPACITY as usize], scalar: [0; 4], table: Vec::new() });
+            let (per_node, scalar) = (f.per_node.as_ptr(), f.scalar.as_ptr());
+            f.table = SceneFact::ALL
+                .iter()
+                .map(|&fact| match fact.shape() {
+                    SceneFactShape::PerNode => fact.entry(CAPACITY, per_node),
+                    SceneFactShape::Scalar => fact.entry(1, scalar),
+                })
+                .collect();
+            f
+        }
+
+        fn resolve(&self) -> Result<ResolvedFacts, SceneFactError> {
+            let view = NveSceneView {
+                facts: self.table.as_ptr(),
+                fact_count: self.table.len() as u32,
+                node_capacity: CAPACITY,
+                ..NveSceneView::default()
+            };
+            // SAFETY: every entry borrows `self`'s buffers, alive for the call.
+            unsafe { ResolvedFacts::resolve(&view) }
+        }
+    }
+
+    fn per_node_slot() -> usize {
+        SceneFact::ALL.iter().position(|f| f.shape() == SceneFactShape::PerNode).expect("a per-node fact")
+    }
+
+    fn scalar_slot() -> usize {
+        SceneFact::ALL.iter().position(|f| f.elem() == SceneFactElem::NodeId).expect("a node-id fact")
+    }
+
+    #[test]
+    fn a_valid_table_resolves_and_reads_in_constant_time() {
+        let f = Fixture::new();
+        let resolved = f.resolve().expect("valid");
+        let facts = SceneFacts { resolved: &resolved };
+        for fact in SceneFact::ALL {
+            let len = facts.bytes(fact).len();
+            assert_eq!(len, if fact.shape() == SceneFactShape::PerNode { CAPACITY as usize } else { 4 }, "{fact:?}");
+        }
+        assert_eq!(facts.node(SceneFact::ALL[scalar_slot()]), None, "0 is no node");
+        assert!(FACTS <= nve_abi::NVE_SCENE_FACT_MAX as usize);
+    }
+
+    #[test]
+    fn every_table_defect_rejects_the_whole_table() {
+        /// A named edit of a valid fixture and the error it must produce.
+        type Defect = (&'static str, fn(&mut Fixture), SceneFactError);
+        let defects: [Defect; 8] = [
+            ("unknown id", |f| f.table[0].fact_id.0 ^= 1, SceneFactError::Unknown),
+            ("duplicate", |f| f.table[1] = f.table[0], SceneFactError::Duplicate),
+            ("missing", |f| f.table.truncate(f.table.len() - 1), SceneFactError::Missing),
+            ("wrong stride", |f| f.table[per_node_slot()].stride = 2, SceneFactError::Shape),
+            ("wrong count", |f| f.table[per_node_slot()].count = CAPACITY - 1, SceneFactError::Shape),
+            ("null data", |f| f.table[per_node_slot()].data = core::ptr::null(), SceneFactError::NullData),
+            ("u8 above its maximum", |f| f.per_node[2] = u8::MAX, SceneFactError::Value),
+            ("node id outside the view", |f| f.scalar = (CAPACITY + 7).to_le_bytes(), SceneFactError::Value),
+        ];
+        for (name, defect, expected) in defects {
+            let mut f = Fixture::new();
+            defect(&mut f);
+            assert_eq!(f.resolve().err(), Some(expected), "{name}");
+        }
+        let mut f = Fixture::new();
+        let first = f.table[0];
+        f.table.extend((0..nve_abi::NVE_SCENE_FACT_MAX).map(|_| first));
+        assert_eq!(f.resolve().err(), Some(SceneFactError::Table), "too many entries");
     }
 }

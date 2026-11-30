@@ -229,12 +229,17 @@ void test_tab_index_order_and_modal_trap() {
 
   // Empty modal traps & consumes Tab without escaping to background buttons.
   w.create(kModal);
-  w.set_bool(kModal, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_MODAL, true);
+  // An open modal overlay: the runtime publishes it as the `topmost_modal` fact (the only modal scope).
+  w.set(kModal, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_LAYER, NVE_OVERLAY_LAYER_MODAL);
+  w.set(kModal, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, NVE_OVERLAY_FLAGS_OPEN);
   const uint32_t with_empty_modal[] = {kBtnA, kBtnB, kSkip, kModal};
   w.set_children(1u, with_empty_modal);
   flush(host);
+  // Opening the modal takes focus off the inert background; Tab is consumed and never leaves it.
+  const uint32_t modal_focus = host.focused_node_id();
+  NVE_CHECK(modal_focus != kBtnA && modal_focus != kBtnB);
   NVE_CHECK(host.handle_gdk_key(true, GDK_KEY_Tab, 0u, static_cast<GdkModifierType>(0)));
-  NVE_CHECK(host.focused_node_id() == kBtnB);
+  NVE_CHECK(host.focused_node_id() == modal_focus);
 
   // Populated modal scopes Tab strictly inside the modal subtree.
   w.create(kModalBtn);

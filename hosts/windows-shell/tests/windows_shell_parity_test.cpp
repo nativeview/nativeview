@@ -135,18 +135,23 @@ void test_keyboard_focus_tab_modal_and_activation() {
   // Modal dialog traps Tab traversal inside the modal subtree (including an empty modal).
   w.create(kModal);
   sized(w, kModal, 240.0f, 160.0f);
-  w.set_bool(kModal, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_MODAL, true);
+  // An open modal overlay: the runtime publishes it as the `topmost_modal` fact (the only modal scope).
+  w.set(kModal, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_LAYER, NVE_OVERLAY_LAYER_MODAL);
+  w.set(kModal, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, NVE_OVERLAY_FLAGS_OPEN);
   const uint32_t with_empty_modal[] = {kBtnA, kBtnB, kLink, kInput, kModal};
   w.set_children(1u, with_empty_modal);
   flush(host);
+  // Tab is consumed and never reaches a background control while the empty modal is open.
+  const uint32_t modal_focus = host.focused_node();
   const KeyResult empty_tab = host.handle_key(true, "Tab", "Tab", 0u, 9u);
-  NVE_CHECK(empty_tab.handled && host.focused_node() == kBtnA);
+  NVE_CHECK(empty_tab.handled && host.focused_node() == modal_focus);
+  NVE_CHECK(modal_focus != kBtnB && modal_focus != kLink && modal_focus != kInput);
 
   make_btn(kModalBtn, 0, false);
   const uint32_t modal_kids[] = {kModalBtn};
   w.set_children(kModal, modal_kids);
   flush(host);
-  NVE_CHECK(host.visual_tree().find(kModal) != nullptr && host.visual_tree().find(kModal)->modal);
+  NVE_CHECK(host.visual_tree().find(kModal) != nullptr && host.visual_tree().find(kModal)->is_top_layer);
   NVE_CHECK(host.step_tab_focus(false) == kModalBtn);
   NVE_CHECK(host.step_tab_focus(false) == kModalBtn);
   NVE_CHECK(host.step_tab_focus(true) == kModalBtn);

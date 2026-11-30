@@ -156,14 +156,15 @@ fn bench_runtime(c: &mut Criterion) {
         });
     });
 
-    // A host's per-frame fact read: resolve every fact through the validating reader, walk both
-    // per-node columns and read both scalars.
+    // A host's per-frame fact read: acquire (which resolves and validates the whole table once),
+    // walk both per-node columns and read both scalars.
     group.bench_function("scene_facts_read_400_nodes", |b| {
-        let guard = rt.acquire_scene().expect("acquire");
         b.iter(|| {
-            let hoisted = guard.fact(SceneFact::TopLayerStates).map_or(0, |s| s.iter().filter(|&&s| s != 0).count());
-            let boxes = guard.fact(SceneFact::BoxKinds).map_or(0, |k| k.iter().filter(|&&k| k == 0).count());
-            black_box((hoisted, boxes, guard.fact_node(SceneFact::CloseTarget), guard.fact_node(SceneFact::TopmostModal)))
+            let guard = rt.acquire_scene().expect("acquire");
+            let facts = guard.facts().expect("valid fact table");
+            let hoisted = facts.bytes(SceneFact::TopLayerStates).iter().filter(|&&s| s != 0).count();
+            let boxes = facts.bytes(SceneFact::BoxKinds).iter().filter(|&&k| k == 0).count();
+            black_box((hoisted, boxes, facts.node(SceneFact::CloseTarget), facts.node(SceneFact::TopmostModal)))
         });
     });
 

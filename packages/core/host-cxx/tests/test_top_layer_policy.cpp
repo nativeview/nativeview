@@ -84,24 +84,45 @@ void test_scene_facts(const SceneFixture& fx, const NveOverlayItem& open) {
   };
   rejects(fx, SceneError::InvalidSceneFact, [](NveSceneView& v) { v.fact_count -= 1u; });  // missing
   rejects(fx, SceneError::InvalidSceneFact, [](NveSceneView& v) { v.fact_count = NVE_SCENE_FACT_MAX + 1u; });
+  // A copy of the whole table (`fact_count` entries) with one entry edited.
+  const auto edited = [](NveSceneView& v, auto&& edit) {
+    static NveSceneFact copy[NVE_SCENE_FACT_MAX];
+    for (uint32_t i = 0u; i < v.fact_count; ++i) copy[i] = v.facts[i];
+    edit(copy);
+    v.facts = copy;
+  };
   rejects(fx, SceneError::InvalidSceneFact, [&](NveSceneView& v) {
-    static NveSceneFact twice[3];
-    for (uint32_t i = 0u; i < 3u; ++i) twice[i] = v.facts[i];
-    twice[2] = twice[1];  // duplicate close_target, topmost_modal missing
-    v.facts = twice;
+    edited(v, [](NveSceneFact* t) { t[2] = t[1]; });  // duplicate close_target, topmost_modal missing
   });
   rejects(fx, SceneError::InvalidSceneFact, [&](NveSceneView& v) {
-    static NveSceneFact unknown[3];
-    for (uint32_t i = 0u; i < 3u; ++i) unknown[i] = v.facts[i];
-    unknown[1].fact_id ^= 1u;
-    v.facts = unknown;
+    edited(v, [](NveSceneFact* t) { t[1].fact_id ^= 1u; });  // unknown id
   });
   rejects(fx, SceneError::InvalidSceneFact, [&](NveSceneView& v) {
-    static NveSceneFact shape[3];
-    for (uint32_t i = 0u; i < 3u; ++i) shape[i] = v.facts[i];
-    shape[0].count -= 1u;  // per-node fact shorter than node_capacity
-    v.facts = shape;
+    edited(v, [](NveSceneFact* t) { t[0].count -= 1u; });  // per-node fact shorter than node_capacity
   });
+  rejects(fx, SceneError::InvalidSceneFact, [&](NveSceneView& v) {
+    edited(v, [](NveSceneFact* t) { t[1].stride = 1u; });  // a node-id fact read as bytes
+  });
+  rejects(fx, SceneError::InvalidSceneFact, [&](NveSceneView& v) {
+    edited(v, [](NveSceneFact* t) { t[0].stride = 4u; t[0].count /= 4u; });  // same byte length, wrong stride
+  });
+  {
+    // `bytes(i)` hands out exactly each validated slab (the JNI frame's fact slabs).
+    SceneFixture f = fx;
+    f.facts.close_target = open.node_id;
+    NveSceneView v = f.view();
+    v.overlay_count = 1u;
+    v.overlays = &open;
+    const auto scene = SceneReader::open(&v, kSchema, &err);
+    CHECK(scene.has_value());
+    if (scene) {
+      for (size_t i = 0u; i < std::size(SCENE_FACT_IDS); ++i) {
+        const SceneFactBytes b = scene->facts().bytes(i);
+        CHECK(b.data == v.facts[i].data && b.len == v.facts[i].stride * v.facts[i].count);
+      }
+      CHECK(scene->facts().bytes(std::size(SCENE_FACT_IDS)).data == nullptr);
+    }
+  }
   SceneFixture dead = fx;
   dead.facts.close_target = make_node_id(2u, 9u);  // stale generation
   rejects(dead, SceneError::InvalidSceneFact, [](NveSceneView&) {});

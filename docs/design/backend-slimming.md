@@ -186,7 +186,7 @@ Live code changed the plan in five places:
 - **Facts:** `top_layer_states` (per node `u8`), `close_target` and `topmost_modal` (scalar `NodeId`), `box_kinds` (per node `u8`, landed in `58fd09d14`) and `focusable` (per node `u8`, max 1, `8ba00086c`), all registry entries before S4 finished. The table itself, ABI v12 and the five generated readers had landed with the portals round; S4 finished the registry, scaffolding, guard and measurements.
 - **No `backdrop_color` fact.** The scrim color belongs to one open overlay item (`NveOverlayItem::backdrop_color` with `BACKDROP_SCRIM`), like `anchor_node_id`; a per-node fact would be a sparse copy and a scalar one a copy of the topmost item. F6 hosts read the item field.
 - **Append-only registry:** `scene_facts!` declares the enum, `ALL` and the specs from one entry list, and the identity derives from the name, so a new fact is one appended block. The runtime derives every fact in one `source` match that publishing and the drift check share (before: two matches): a borrowed live column, a scalar, or a column derived into a grow-only buffer the publisher owns.
-- **Rust reader:** `SceneReadGuard::fact` / `fact_node` (the sixth reader; Rust hosts that own a `LaidOutScene` read it directly and need none).
+- **Rust reader:** `SceneReadGuard::facts()`, resolved once at acquire with the host resolvers' rules (the sixth reader; Rust hosts that own a `LaidOutScene` read it directly and need none).
 
 ### 3.3 Scaffolding: `nve new module`
 

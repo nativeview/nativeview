@@ -1,8 +1,9 @@
 //! `[INV:scene-facts-registered]` over sources (so it also judges scaffold overlays): every scene
 //! fact is declared once in the `scene_facts!` registry, the runtime derives each one in exactly
 //! one arm of its `source` match (no wildcard), nothing else spells a fact identity (no
-//! `"nve.fact.*"` string outside the registry, no fact-id literal in a hand-written host source),
-//! `NveSceneView` grows no `_reserved` field, and every hand-written host `SceneReader` validates
+//! `nve.fact.*` string literal outside the registry in any language, no fact-id literal in a
+//! hand-written host source), `NveSceneView`'s field set is pinned (a new slab pointer needs a
+//! reasoned row), and every hand-written host `SceneReader` validates
 //! the table through its generated resolver. The generated accessors themselves are checked
 //! against `nve codegen abi` in `tests/scene_facts_invariants.rs`.
 
@@ -11,6 +12,7 @@ use std::collections::BTreeSet;
 use proc_macro2::{TokenStream, TokenTree};
 use syn::visit::{self, Visit};
 
+use crate::source_lexer::{self, Strip};
 use crate::{line_at, RepoIndex, Violation};
 
 pub const REGISTRY: &str = "packages/core/abi/src/runtime/scene_facts.rs";
@@ -28,6 +30,38 @@ pub const RESOLVER_CALLS: [(&str, &str); 5] = [
 
 /// Trees that may spell `"nve.fact.*"`: the registry's docs and codegen's templates, and this guard.
 const FACT_STRING_ALLOWED: [&str; 3] = ["docs/", "packages/core/codegen/templates/", "packages/tools/arch-invariants/"];
+
+/// `NveSceneView`'s scalar fields (counts, lengths, identity): pinned, so the view cannot grow a
+/// per-frame answer outside the fact table.
+pub const SCENE_VIEW_SCALARS: [&str; 19] = [
+    "schema_hash", "frame_id", "node_capacity", "dirty_count", "removed_count", "text_slab_len",
+    "children_slab_len", "table_count", "scroll_count", "scene_epoch", "dirty_resource_count", "moved_count",
+    "paragraph_count", "paragraph_run_count", "paragraph_text_len", "command_count", "command_bytes_len",
+    "overlay_count", "fact_count",
+];
+
+/// `NveSceneView`'s borrowed slabs and why each is a view field rather than a [`SceneFact`]
+/// (`nve_abi::SceneFact`): a new pointer needs a row here, a per-frame fact goes in the registry.
+pub const SCENE_VIEW_POINTERS: [(&str, &str); 18] = [
+    ("rows", "the node rows every reader walks (the scene itself)"),
+    ("rects", "layout rects, one per node row"),
+    ("text_slab", "text bytes the rows reference by offset"),
+    ("children_slab", "child lists the rows reference by offset"),
+    ("dirty_indices", "this frame's delta, variable length"),
+    ("removed_ids", "this frame's delta, variable length"),
+    ("tables", "per-table column views (module tables)"),
+    ("scroll_offsets", "sparse scroll state, variable length"),
+    ("dirty_resources", "this frame's resource delta, variable length"),
+    ("moved_indices", "this frame's delta, variable length"),
+    ("node_to_paragraph", "paragraph index per node slot, part of the paragraph slabs"),
+    ("paragraphs", "paragraph spans, variable length"),
+    ("paragraph_runs", "text runs, variable length"),
+    ("paragraph_text", "paragraph bytes, variable length"),
+    ("commands", "table commands, variable length"),
+    ("command_bytes", "command payload bytes, variable length"),
+    ("overlays", "one record per open overlay item, not per node slot"),
+    ("facts", "the scene-fact table itself"),
+];
 
 /// Host source trees whose hand-written files must never spell a fact id.
 const HOST_TREES: [&str; 2] = ["hosts/", "packages/core/host-"];
@@ -205,6 +239,55 @@ pub fn host_fact_literal_violations(rel: &str, text: &str, entries: &[Registered
     v
 }
 
+/// Lines of `rel` where a string literal (any language, any quote form the lexer knows: raw,
+/// triple-quoted, template, backtick) spells `nve.fact.`; comments and docs are ignored.
+pub fn fact_identity_literal_lines(rel: &str, text: &str) -> Vec<usize> {
+    let (Some(code), Some(bare)) = (
+        source_lexer::strip_path(rel, text, Strip::Comments),
+        source_lexer::strip_path(rel, text, Strip::CommentsAndStrings),
+    ) else {
+        return Vec::new();
+    };
+    code.match_indices("nve.fact.")
+        .filter(|&(at, _)| bare.as_bytes()[at] == b' ')
+        .map(|(at, _)| code[..at].bytes().filter(|&b| b == b'\n').count() + 1)
+        .collect()
+}
+
+/// `NveSceneView` fields outside the pinned [`SCENE_VIEW_SCALARS`] / [`SCENE_VIEW_POINTERS`]
+/// sets, pointer fields without a reason row, and stale rows.
+pub fn scene_view_violations(ast: &syn::File) -> Vec<String> {
+    let Some(fields) = ast.items.iter().find_map(|item| match item {
+        syn::Item::Struct(s) if s.ident == "NveSceneView" => Some(&s.fields),
+        _ => None,
+    }) else {
+        return vec!["no `NveSceneView` struct".into()];
+    };
+    let mut v = Vec::new();
+    let mut seen = BTreeSet::new();
+    for field in fields {
+        let Some(name) = field.ident.as_ref().map(ToString::to_string) else { continue };
+        let pointer = matches!(field.ty, syn::Type::Ptr(_));
+        let pinned = if pointer {
+            SCENE_VIEW_POINTERS.iter().any(|(p, _)| *p == name)
+        } else {
+            SCENE_VIEW_SCALARS.contains(&name.as_str())
+        };
+        if !pinned {
+            v.push(format!(
+                "`NveSceneView::{name}` is not pinned: a per-frame host answer is a `SceneFact`; a new slab pointer needs a `SCENE_VIEW_POINTERS` row with its reason"
+            ));
+        }
+        seen.insert(name);
+    }
+    for name in SCENE_VIEW_SCALARS.iter().copied().chain(SCENE_VIEW_POINTERS.iter().map(|(p, _)| *p)) {
+        if !seen.contains(name) {
+            v.push(format!("stale pinned `NveSceneView` field `{name}`: delete its row"));
+        }
+    }
+    v
+}
+
 fn is_hand_written_host_source(rel: &str) -> bool {
     HOST_TREES.iter().any(|t| rel.starts_with(t))
         && rel.rsplit_once('.').is_some_and(|(_, ext)| HOST_EXTS.contains(&ext))
@@ -227,8 +310,9 @@ pub fn check_scene_facts_registered(idx: &RepoIndex) -> Vec<Violation> {
         Some(publisher) => v.extend(publisher_violations(&publisher.ast, &entries).into_iter().map(|r| at(PUBLISHER, r))),
         None => v.push(at(PUBLISHER, "the runtime fact publisher is missing".into())),
     }
-    if idx.read_text(SCENE_VIEW).is_some_and(|t| t.contains("_reserved")) {
-        v.push(at(SCENE_VIEW, "new per-frame host facts are `SceneFact`s, never `_reserved` view fields".into()));
+    match idx.parse_rust(SCENE_VIEW) {
+        Some(view) => v.extend(scene_view_violations(&view.ast).into_iter().map(|r| at(SCENE_VIEW, r))),
+        None => v.push(at(SCENE_VIEW, "`NveSceneView` is missing".into())),
     }
     for (reader, call) in RESOLVER_CALLS {
         if !idx.read_text(reader).is_some_and(|t| t.contains(call)) {
@@ -240,8 +324,15 @@ pub fn check_scene_facts_registered(idx: &RepoIndex) -> Vec<Violation> {
             continue;
         }
         let Some(text) = idx.read_text(rel) else { continue };
-        if text.contains("\"nve.fact.") {
-            v.push(at(rel, format!("fact identity spelled outside {REGISTRY}")));
+        if text.contains("nve.fact.") {
+            for line in fact_identity_literal_lines(rel, &text) {
+                v.push(Violation::new(
+                    rel,
+                    line,
+                    line_at(&text, line),
+                    format!("[INV:scene-facts-registered] fact identity spelled in a string outside {REGISTRY}"),
+                ));
+            }
         }
         if is_hand_written_host_source(rel) {
             v.extend(host_fact_literal_violations(rel, &text, &entries));

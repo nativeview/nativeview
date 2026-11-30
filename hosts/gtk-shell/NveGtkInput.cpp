@@ -29,22 +29,6 @@ void collect_tab_order(GtkWidget* container, std::vector<GtkNodeView*>& out) {
   }
 }
 
-GtkNodeView* find_topmost_modal(GtkWidget* container) {
-  GtkNodeView* found = nullptr;
-  for (GtkWidget* c = gtk_widget_get_first_child(container); c != nullptr; c = gtk_widget_get_next_sibling(c)) {
-    if (!gtk_widget_get_visible(c)) continue;
-    auto* v = static_cast<GtkNodeView*>(g_object_get_data(G_OBJECT(c), kViewKey));
-    if (v != nullptr) {
-      if (v->sem.hidden || v->sem.disabled) continue;
-      if (v->sem.modal) found = v;
-      if (v->content != nullptr) {
-        if (GtkNodeView* nested = find_topmost_modal(v->content)) found = nested;
-      }
-    }
-  }
-  return found;
-}
-
 void open_link_widget(GtkWidget* widget, const std::string& href) {
   if (!host::openable_link(href)) return;
 #if GTK_CHECK_VERSION(4, 10, 0)
@@ -486,12 +470,9 @@ bool NveGtkHost::set_focused_node(uint32_t node_id) {
 }
 
 bool NveGtkHost::step_tab_focus(bool reverse) {
-  GtkNodeView* modal = nullptr;
-  if (GtkNodeView* const* top = tree_.find(tree_.top_layer().topmost_modal()); top != nullptr) {
-    if (!(*top)->sem.disabled && !(*top)->sem.hidden) modal = *top;
-  }
-  if (modal == nullptr && top_layer_fixed_ != nullptr) modal = find_topmost_modal(top_layer_fixed_);
-  if (modal == nullptr) modal = find_topmost_modal(root_widget_);
+  // The runtime's `topmost_modal` fact is the inert root; the host never re-derives it.
+  GtkNodeView* const* top = tree_.find(tree_.top_layer().topmost_modal());
+  GtkNodeView* modal = top != nullptr ? *top : nullptr;
   std::vector<GtkNodeView*> raw;
   if (modal != nullptr) {
     if (!modal->sem.disabled && !modal->sem.hidden) {

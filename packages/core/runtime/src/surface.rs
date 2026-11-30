@@ -28,12 +28,21 @@ use crate::wake::{WakeBridge, WakeCallback};
 pub struct SceneReadGuard<'a> {
     runtime: &'a SurfaceRuntime,
     view: NveSceneView,
+    /// `view`'s fact table, resolved once at acquire.
+    facts: Result<crate::scene_fact_reader::ResolvedFacts, crate::scene_fact_reader::SceneFactError>,
 }
 
 impl<'a> SceneReadGuard<'a> {
     #[inline]
     pub fn view(&self) -> &NveSceneView {
         &self.view
+    }
+
+    #[inline]
+    pub(crate) fn resolved_facts(
+        &self,
+    ) -> &Result<crate::scene_fact_reader::ResolvedFacts, crate::scene_fact_reader::SceneFactError> {
+        &self.facts
     }
 
     /// Kind and canonical payload bytes of published resource `id` (`None` when stale).
@@ -571,10 +580,9 @@ impl SurfaceRuntime {
         }
         // SAFETY: Reader lock held until `SceneReadGuard` drops.
         let view = unsafe { &*self.inner.get() }.state.published_view;
-        Ok(SceneReadGuard {
-            runtime: self,
-            view,
-        })
+        // SAFETY: the reader lock is held, so every published table and slab is readable.
+        let facts = unsafe { crate::scene_fact_reader::ResolvedFacts::resolve(&view) };
+        Ok(SceneReadGuard { runtime: self, view, facts })
     }
 
     /// Kind and canonical payload of `id` in the store `published_view` borrows.

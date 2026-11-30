@@ -41,5 +41,6 @@ pub use hooks::IntrinsicSizeCallback;
 pub use host_router::RuntimeHostRouter;
 #[cfg(all(feature = "wire", not(target_arch = "wasm32")))]
 pub use pair::PairReplicaClient;
+pub use scene_fact_reader::{SceneFactError, SceneFacts};
 pub use surface::{SceneReadGuard, SurfaceRuntime};
 pub use wake::{WakeBridge, WakeCallback, WakeToken};

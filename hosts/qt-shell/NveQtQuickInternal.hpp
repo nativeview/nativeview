@@ -176,8 +176,8 @@ class NveQtQuickItem::Impl final : public QtHost {
 
   // --- Top layer (NveQtQuickTopLayer.cpp) ------------------------------------------------------
   /// Tab / Backtab: next focusable in tab order (positive `tab_index` first, then scene DFS),
-  /// scoped to the topmost top-layer modal plus overlays above it, else to the topmost
-  /// `nve.accessibility.modal`; `true` when handled (a modal owns Tab even without focusables).
+  /// scoped to the runtime's `topmost_modal` fact plus the overlays above it; `true` when handled
+  /// (a modal owns Tab even without focusables).
   bool step_tab(bool forward);
   /// `v` lies under the topmost modal (content or an overlay painted below it): hidden from
   /// accessibility, never disabled.

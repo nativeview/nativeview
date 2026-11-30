@@ -1,6 +1,6 @@
 // Keyboard and focus of `NveWinHost`: key dispatch (`Escape` / `GoBack` are plain keys; the
 // runtime owns the close request), Enter / Space activation, logical focus, and Tab traversal
-// scoped to the topmost top-layer modal (plus overlays above it) or `nve.accessibility.modal`.
+// scoped to the runtime's `topmost_modal` fact (plus the overlays above it).
 #include "NveWinHost.hpp"
 
 #include <nve/host/urls.hpp>
@@ -32,20 +32,6 @@ struct TabEntry {
   int16_t tab_index = 0;
   size_t order = 0u;
 };
-
-void find_topmost_modal(const NveWinVisualTree& tree, std::span<const uint32_t> ids, bool visible,
-                        uint32_t& modal_root) noexcept {
-  for (const uint32_t id : ids) {
-    const WinNodeVisual* v = tree.find(id);
-    if (v == nullptr || v->display_none || v->interaction.disabled) continue;
-    const bool v_vis = v->visual.visibility == NVE_VISIBILITY_HIDDEN    ? false
-                       : v->visual.visibility == NVE_VISIBILITY_VISIBLE ? true
-                                                                        : visible;
-    if (!v_vis || v->visual.opacity <= 0.001f) continue;
-    if (v->modal) modal_root = id;
-    find_topmost_modal(tree, v->children, v_vis, modal_root);
-  }
-}
 
 void collect_tab_candidates(const NveWinVisualTree& tree, std::span<const uint32_t> ids, bool visible,
                             std::vector<TabEntry>& out) {
@@ -118,31 +104,19 @@ uint32_t NveWinHost::step_tab_focus(bool reverse) { return step_tab_focus_inner(
 
 uint32_t NveWinHost::step_tab_focus_inner(bool reverse, bool* modal_trapped) {
   if (modal_trapped != nullptr) *modal_trapped = false;
-  // Scope traversal to the topmost top-layer modal and the overlays above it; without one, to the
-  // topmost visible `nve.accessibility.modal` subtree when one is mounted.
+  // Scope traversal to the runtime's `topmost_modal` fact and the overlays above it; the host
+  // never re-derives the inert root.
   const host::TopLayerPolicy policy = tree_.top_layer();
   const auto overlays = policy.overlays();
   const size_t first_active = policy.topmost_modal_index();
-  uint32_t modal_root = first_active < overlays.size() ? overlays[first_active].node_id : 0u;
-  if (modal_root == 0u) {
-    for (const NveOverlayItem& ov : overlays) {
-      const uint32_t single[] = {ov.node_id};
-      find_topmost_modal(tree_, single, true, modal_root);
-    }
-  }
-  if (modal_root == 0u) {
-    find_topmost_modal(tree_, tree_.root_children(), true, modal_root);
-  }
+  const bool modal_open = first_active < overlays.size();
 
   std::vector<TabEntry> candidates;
-  if (first_active < overlays.size()) {
+  if (modal_open) {
     for (size_t i = first_active; i < overlays.size(); ++i) {
       const uint32_t single[] = {overlays[i].node_id};
       collect_tab_candidates(tree_, single, true, candidates);
     }
-  } else if (modal_root != 0u) {
-    const uint32_t single[] = {modal_root};
-    collect_tab_candidates(tree_, single, true, candidates);
   } else {
     collect_tab_candidates(tree_, tree_.root_children(), true, candidates);
     for (const NveOverlayItem& ov : overlays) {
@@ -151,7 +125,7 @@ uint32_t NveWinHost::step_tab_focus_inner(bool reverse, bool* modal_trapped) {
     }
   }
   if (candidates.empty()) {
-    if (modal_root != 0u && modal_trapped != nullptr) *modal_trapped = true;
+    if (modal_open && modal_trapped != nullptr) *modal_trapped = true;
     return 0u;
   }
 

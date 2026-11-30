@@ -136,6 +136,12 @@ final class RuntimeSceneTest {
                 == SceneException.Kind.INVALID_SCENE_FACT, "short topmost modal kind");
         c.that(reject(c, b, (h, sl) -> sl[S_FACT_TOP_LAYER_STATES] = null, "null top-layer states")
                 == SceneException.Kind.INVALID_SCENE_FACT, "null top-layer states kind");
+        // A per-node column of the wrong stride (4 bytes per slot) is a byte-length mismatch.
+        c.that(reject(c, b, (h, sl) -> sl[S_FACT_BOX_KINDS] =
+                java.nio.ByteBuffer.allocateDirect(sl[S_FACT_BOX_KINDS].remaining() * 4), "box kinds stride 4")
+                == SceneException.Kind.INVALID_SCENE_FACT, "box kinds stride 4 kind");
+        c.that(reject(c, b, (h, sl) -> sl[S_FACT_FOCUSABLE].put(1, (byte) 2), "focusable above its max")
+                == SceneException.Kind.INVALID_SCENE_FACT, "focusable above its max kind");
         c.that(reject(c, b, (h, sl) -> sl[S_FACT_TOP_LAYER_STATES].put(1,
                 (byte) (dev.nve.host.generated.NveRuntimeAbi.TOP_LAYER_STATE_HIDDEN + 1)), "state out of range")
                 == SceneException.Kind.INVALID_SCENE_FACT, "state out of range kind");

@@ -62,17 +62,6 @@ bool NveQtQuickItem::Impl::step_tab(bool forward) {
     return std::pair{begin, tab_kids_.size()};
   };
   const auto skipped = [](const QuickNodeView& v) { return !v.visible || v.disabled || v.sem.hidden; };
-  QuickNodeView* modal = nullptr;  // `nve.accessibility.modal` scope when no top-layer modal is open
-  const auto find_modal = [&](auto&& self, const QuickNodeView& cur) -> void {
-    const auto [begin, end] = push_children(cur);
-    for (size_t i = begin; i < end; ++i) {
-      QuickNodeView* c = tab_kids_[i];
-      if (skipped(*c)) continue;
-      if (c->sem.modal) modal = c;
-      self(self, *c);
-    }
-    tab_kids_.resize(begin);
-  };
   const auto collect_tab = [&](auto&& self, QuickNodeView& cur, bool include_self) -> void {
     if (include_self) {
       if (skipped(cur)) return;
@@ -90,21 +79,11 @@ bool NveQtQuickItem::Impl::step_tab(bool forward) {
   if (top_layer_modal) {
     for (size_t i = first_active; i < top_layers_.size(); ++i) collect_tab(collect_tab, *top_layers_[i].view, true);
   } else {
-    for (const TopLayerMount& m : top_layers_) {
-      if (!skipped(*m.view)) {
-        if (m.view->sem.modal) modal = m.view;
-        find_modal(find_modal, *m.view);
-      }
-    }
-    if (modal == nullptr) find_modal(find_modal, root_);
-    if (modal != nullptr) {
-      collect_tab(collect_tab, *modal, true);
-    } else {
-      collect_tab(collect_tab, root_, false);
-      for (const TopLayerMount& m : top_layers_) collect_tab(collect_tab, *m.view, true);
-    }
+    collect_tab(collect_tab, root_, false);
+    for (const TopLayerMount& m : top_layers_) collect_tab(collect_tab, *m.view, true);
   }
-  if (tab_stops_.empty()) return top_layer_modal || modal != nullptr;
+  // The runtime's `topmost_modal` fact (through `TopLayerPolicy`) is the only modal scope.
+  if (tab_stops_.empty()) return top_layer_modal;
   std::sort(tab_stops_.begin(), tab_stops_.end(),
             [](const TabStop& a, const TabStop& b) { return a.key != b.key ? a.key < b.key : a.seq < b.seq; });
   const QuickNodeView* f = find(focused_);

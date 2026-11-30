@@ -115,12 +115,26 @@ pub fn plan_scene_fact(repo_root: &Path, request: &SceneFactRequest) -> Result<S
     );
     let registry = append_in_block(&registry, REGISTRY, REGISTRY_OPEN, &block)?;
 
-    let source = match request.shape {
-        FactShape::Scalar => format!("FactSource::Scalar(scene.{name}())"),
-        FactShape::PerNode { .. } => format!("FactSource::PerNode(scene.{name}())"),
+    // A scalar comes straight from the scene; a per-node column is derived into the publisher's
+    // own buffer, zero-filled to the store's capacity first, so it is always a full column
+    // (`count == node_capacity`) every reader accepts.
+    let (arm, fill) = match request.shape {
+        FactShape::Scalar => (format!("FactSource::Scalar(scene.{name}())"), String::new()),
+        FactShape::PerNode { .. } => (
+            format!("FactSource::Derived(fill_{name})"),
+            format!(
+                "\n/// The `{name}` fact over `capacity` slots (`nve new scene-fact`): every slot starts at `0`, then\n\
+                 /// `LaidOutScene::{name}` writes the slots it knows.\n\
+                 fn fill_{name}(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize) {{\n\
+                 \x20   out.clear();\n\
+                 \x20   out.resize(capacity, 0);\n\
+                 \x20   frame.scene.{name}(out);\n\
+                 }}\n"
+            ),
+        ),
     };
-    let arm = format!("        SceneFact::{variant} => {source},\n");
-    let publisher = append_in_block(&read(repo_root, PUBLISHER)?, PUBLISHER, SOURCE_OPEN, &arm)?;
+    let arm = format!("        SceneFact::{variant} => {arm},\n");
+    let publisher = append_in_block(&read(repo_root, PUBLISHER)?, PUBLISHER, SOURCE_OPEN, &arm)? + &fill;
 
     let scene_mod = read(repo_root, SCENE_MOD)?;
     let at = scene_mod
@@ -129,29 +143,38 @@ pub fn plan_scene_fact(repo_root: &Path, request: &SceneFactRequest) -> Result<S
         + SCENE_MOD_ANCHOR.len();
     let scene_mod = format!("{}mod fact_{name};\n{}", &scene_mod[..at], &scene_mod[at..]);
 
-    let (returns, body) = match request.shape {
-        FactShape::Scalar => ("Option<NodeId>", "None"),
-        FactShape::PerNode { .. } => ("&[u8]", "&[]"),
+    let (import, signature, body, contract) = match request.shape {
+        FactShape::Scalar => (
+            "use nve_store::NodeId;\n\n",
+            format!("pub fn {name}(&self) -> Option<NodeId>"),
+            "None",
+            "The runtime publishes it every frame (`None`: `0`, no node).".to_string(),
+        ),
+        FactShape::PerNode { max } => (
+            "",
+            format!("pub fn {name}(&self, slots: &mut [u8])"),
+            "let _ = slots;",
+            format!(
+                "Write `slots[index]` (`0..={max}`) for node slot `index`; the runtime zero-fills every\n\
+                 \x20   /// slot first and publishes the full column every frame."
+            ),
+        ),
     };
     let stub = format!(
         "//! The `{name}` scene fact ([INV:scene-facts-registered]): {doc}\n\
          \n\
-         use nve_store::NodeId;\n\
-         \n\
-         use super::LaidOutScene;\n\
+         {import}use super::LaidOutScene;\n\
          use crate::StoreLayoutEngine;\n\
          \n\
          impl<L: StoreLayoutEngine> LaidOutScene<L> {{\n\
          \x20   /// {doc}\n\
          \x20   ///\n\
-         \x20   /// Derive it from this frame's scene: the runtime publishes the value every frame (an\n\
-         \x20   /// empty per-node column publishes an empty slab every reader rejects).\n\
-         \x20   pub fn {name}(&self) -> {returns} {{\n\
+         \x20   /// Derive it from this frame's scene. {contract}\n\
+         \x20   {signature} {{\n\
          \x20       {body}\n\
          \x20   }}\n\
          }}\n"
     );
-    let stub = if matches!(request.shape, FactShape::PerNode { .. }) { stub.replace("use nve_store::NodeId;\n\n", "") } else { stub };
 
     Ok(SceneFactPlan {
         request: request.clone(),

@@ -34,7 +34,7 @@ fn viewport(width: f32) -> Viewport {
 fn read(rt: &SurfaceRuntime) -> (Vec<u8>, Vec<u32>) {
     let guard = rt.acquire_scene().expect("acquire");
     let v = guard.view();
-    let kinds = guard.fact(SceneFact::BoxKinds).expect("box_kinds published").to_vec();
+    let kinds = guard.facts().expect("valid fact table").bytes(SceneFact::BoxKinds).to_vec();
     assert_eq!(kinds.len(), v.node_capacity as usize);
     let dirty = if v.dirty_count == 0 {
         Vec::new()

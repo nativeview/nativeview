@@ -148,16 +148,8 @@ impl<A: DesktopApp> DesktopSession<A> {
     }
 
     pub(super) fn handle_tab_focus(&mut self, reverse: bool) -> Result<bool, DesktopHostError> {
-        let scope_root = self
-            .replica
-            .backend()
-            .layout_tree()
-            .scene()
-            .open_overlays()
-            .iter()
-            .rev()
-            .find(|ro| ro.is_modal)
-            .map_or(NodeId::ROOT, |ro| ro.node);
+        // The scene's topmost modal (what the runtime publishes as the `topmost_modal` fact).
+        let scope_root = self.replica.backend().layout_tree().scene().topmost_modal().unwrap_or(NodeId::ROOT);
         let order = collect_tab_order(self.replica.backend(), self.replica.store(), scope_root);
         if order.is_empty() {
             return Ok(false);

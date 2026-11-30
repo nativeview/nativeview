@@ -497,14 +497,19 @@ void test_quick_tab_index_modal_trap_root_keys_and_links() {
   // Empty modal traps and consumes Tab without escaping to background buttons.
   w.create(kModal);
   size_node(w, kModal, 180.0f, 120.0f);
-  w.set_bool(kModal, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_MODAL, true);
+  // An open modal overlay: the runtime publishes it as the `topmost_modal` fact (the only modal scope).
+  w.set(kModal, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_LAYER, NVE_OVERLAY_LAYER_MODAL);
+  w.set(kModal, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, NVE_OVERLAY_FLAGS_OPEN);
   const uint32_t with_modal[] = {kBtnA, kBtnB, kSkip, kLink, kModal};
   w.set_children(1u, with_modal);
   flush(item.host());
+  // Opening the modal takes focus off the inert background; Tab is consumed and never leaves it.
+  const uint32_t modal_focus = item.focusedNodeId();
+  NVE_CHECK(modal_focus != kBtnA && modal_focus != kBtnB && modal_focus != kLink);
   QKeyEvent tab_empty(QEvent::KeyPress, Qt::Key_Tab, Qt::NoModifier);
   tab_empty.setAccepted(false);
   QCoreApplication::sendEvent(&item, &tab_empty);
-  NVE_CHECK(tab_empty.isAccepted() && item.focusedNodeId() == kLink);
+  NVE_CHECK(tab_empty.isAccepted() && item.focusedNodeId() == modal_focus);
 
   // Populated modal scopes Tab strictly inside the modal subtree.
   w.create(kModalBtn);

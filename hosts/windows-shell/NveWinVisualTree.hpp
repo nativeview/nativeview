@@ -153,7 +153,6 @@ struct WinNodeVisual {
   uint8_t drag_accept = 0u;   // `NVE_DRAG_ACCEPT_MASK_*` bits
   uint8_t drop_effect = 0u;   // `NVE_DROP_EFFECT_*`
   uint32_t layout_events = 0u;  // `NVE_LAYOUT_EVENT_SET_*` bits
-  bool modal = false;           // `nve.accessibility.modal` (scopes Tab traversal)
   bool display_none = false;    // `Display::None` or closed `Overlay` (`!OverlayFlags::OPEN`)
   bool is_top_layer = false;    // open top-layer overlay root (hoisted out of DOM parent)
   std::string href;

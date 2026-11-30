@@ -125,3 +125,41 @@ fn scene_fact_guard_mutations() {
     assert_eq!(host(format!("val x = f0x{id:x}")), 0, "inside an identifier");
     assert_eq!(host("val x = SceneFacts.alphaId".into()), 0, "a generated accessor");
 }
+
+/// Mutation test for [INV:scene-facts-registered]: a fact identity in a string literal is caught
+/// in every quote form the lexer knows (double, single, backtick template, Kotlin / Swift / Dart
+/// triple-quoted, Swift and Rust raw), while comments and docs never are.
+#[test]
+fn fact_identity_literals_in_every_quote_form() {
+    let caught = |rel: &str, src: &str| scene_facts_guard::fact_identity_literal_lines(rel, src);
+    assert_eq!(caught("hosts/a/x.ts", "const a = 1;\nconst id = \"nve.fact.close_target\";"), [2], "double quote");
+    assert_eq!(caught("hosts/a/x.ts", "const id = 'nve.fact.close_target';"), [1], "single quote");
+    assert_eq!(caught("hosts/a/x.ts", "const id = `nve.fact.${name}`;"), [1], "template literal");
+    assert_eq!(caught("hosts/a/X.kt", "val id = \"\"\"\nnve.fact.close_target\"\"\""), [2], "Kotlin raw");
+    assert_eq!(caught("hosts/a/X.swift", "let id = #\"nve.fact.close_target\"#"), [1], "Swift raw");
+    assert_eq!(caught("hosts/a/x.dart", "final id = r'nve.fact.close_target';"), [1], "Dart raw");
+    assert_eq!(caught("hosts/a/x.rs", "const ID: &str = r#\"nve.fact.close_target\"#;"), [1], "Rust raw");
+    assert_eq!(caught("hosts/a/x.cpp", "auto id = R\"(nve.fact.close_target)\";"), [1], "C++ raw");
+    assert!(caught("hosts/a/x.ts", "// reads nve.fact.close_target\n/* nve.fact.x */ const a = 1;").is_empty(), "comments");
+    assert!(caught("hosts/a/x.rs", "/// `const_id(\"nve.fact.<name>\")`\nfn f() {}").is_empty(), "doc comment");
+    assert!(caught("docs/x.md", "\"nve.fact.close_target\"").is_empty(), "no lexer for prose");
+}
+
+/// Mutation test for [INV:scene-facts-registered]: `NveSceneView`'s field set is pinned; an
+/// unpinned slab pointer, an unpinned scalar (a `_reserved` word included) and a stale pinned row
+/// are each caught, while the pinned set itself is clean.
+#[test]
+fn scene_view_field_set_is_pinned() {
+    let view = |extra: &str, drop: &str| {
+        let mut fields: Vec<String> = scene_facts_guard::SCENE_VIEW_SCALARS.iter().map(|f| format!("pub {f}: u32,")).collect();
+        fields.extend(scene_facts_guard::SCENE_VIEW_POINTERS.iter().map(|(f, _)| format!("pub {f}: *const u8,")));
+        fields.retain(|f| !drop.is_empty() && !f.starts_with(&format!("pub {drop}:")) || drop.is_empty());
+        parse(&format!("#[repr(C)] pub struct NveSceneView {{ {} {extra} }}", fields.join(" ")))
+    };
+    assert!(scene_facts_guard::scene_view_violations(&view("", "")).is_empty());
+    assert_eq!(scene_facts_guard::scene_view_violations(&view("pub focus_ring: *const u8,", "")).len(), 1, "new pointer");
+    assert_eq!(scene_facts_guard::scene_view_violations(&view("pub _reserved: u32,", "")).len(), 1, "reserved word");
+    assert_eq!(scene_facts_guard::scene_view_violations(&view("pub close_target: u32,", "")).len(), 1, "a fact as a field");
+    assert_eq!(scene_facts_guard::scene_view_violations(&view("", "overlays")).len(), 1, "stale row");
+    assert_eq!(scene_facts_guard::scene_view_violations(&parse("struct Other;")).len(), 1, "no view");
+}

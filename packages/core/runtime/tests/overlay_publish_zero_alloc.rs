@@ -106,12 +106,13 @@ fn runtime_overlay_publish_and_hit_test_are_zero_alloc() {
             assert_eq!(guard.view().overlay_count, 1);
             black_box(guard.view().frame_id);
             // Scene facts publish with every frame and read back through the validating reader.
-            let states = guard.fact(SceneFact::TopLayerStates).expect("top_layer_states");
-            assert_eq!(states[overlay_node.index()], NVE_TOP_LAYER_STATE_HOISTED);
+            let facts = guard.facts().expect("valid fact table");
+            assert_eq!(facts.bytes(SceneFact::TopLayerStates)[overlay_node.index()], NVE_TOP_LAYER_STATE_HOISTED);
             black_box((
-                guard.fact(SceneFact::BoxKinds).map(<[u8]>::len),
-                guard.fact_node(SceneFact::CloseTarget),
-                guard.fact_node(SceneFact::TopmostModal),
+                facts.bytes(SceneFact::BoxKinds).len(),
+                facts.bytes(SceneFact::Focusable).len(),
+                facts.node(SceneFact::CloseTarget),
+                facts.node(SceneFact::TopmostModal),
             ));
             drop(guard);
             let hit_center = rt.hit_test(400.0, 300.0).expect("hit center");

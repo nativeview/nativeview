@@ -118,9 +118,10 @@ bool pack(JNIEnv* env, AndroidSurface& s, jlongArray header, jobjectArray slabs)
       set_slab(env, s, slabs, frame::S_COMMAND_BYTES, r.command_bytes().data(), r.command_bytes().size()) &&
       set_slab(env, s, slabs, frame::S_OVERLAYS, r.overlays().data(), bytes_of(r.overlays()));
   if (!slabs_ok) return false;
-  // Fact `i` (resolved by id; `SceneReader::open` validated the table) is slab `S_FACTS + i`.
+  // Fact `i` is slab `S_FACTS + i`: the slab `SceneFacts::resolve` validated when
+  // `SceneReader::open` accepted the frame (a rejected table never reaches `pack`).
   for (size_t i = 0u; i < std::size(nve::host::SCENE_FACT_IDS); ++i) {
-    const nve::host::SceneFactBytes b = nve::host::scene_fact_bytes(v, nve::host::SCENE_FACT_IDS[i]);
+    const nve::host::SceneFactBytes b = r.facts().bytes(i);
     if (!set_slab(env, s, slabs, frame::S_FACTS + i, b.data, b.len)) return false;
   }
   for (uint32_t t = 0u; t < v.table_count; ++t) {

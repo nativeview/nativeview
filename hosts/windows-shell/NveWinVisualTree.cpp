@@ -428,7 +428,6 @@ void NveWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& nod
   v.drag_accept = node.drag_drop.accept;
   v.drop_effect = node.drag_drop.drop_effect;
   v.layout_events = node.layout_events;
-  v.modal = node.a11y.modal;
   v.href.assign(node.href);
   v.synced = true;
 }

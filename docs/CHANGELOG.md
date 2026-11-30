@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Backend Slimming S4 Review: Hosts Read Only the Modal Fact, Full-Column Scaffold, Resolve-Once Readers
+
+- **Hosts never re-derive the inert root**: GTK (`find_topmost_modal` + both fallbacks), Windows (`find_topmost_modal` over `nve.accessibility.modal` subtrees, the `WinNodeVisual::modal` field) and Qt Quick (`find_modal`) scoped Tab to a hand-found modal whenever the `topmost_modal` fact named none; skia-shell scanned `open_overlays()` for `is_modal`. All four now read only the fact (`TopLayerPolicy` / `LaidOutScene::topmost_modal`). Their Tab-trap tests open a real modal overlay instead of an `nve.accessibility.modal` subtree. Remaining host flag reads (`isModal` in Flutter `scene_tree.dart` and Compose `NveSurface.kt`) only paint / block one overlay item's own scrim: per-item rendering, not a derived scope.
+- **Scaffolded per-node facts publish a full column**: `nve new scene-fact --shape per-node:<max>` now writes `FactSource::Derived(fill_<name>)`, a publisher-owned column zero-filled to `node_capacity` that `LaidOutScene::<name>(&self, slots: &mut [u8])` writes into (the old `&[]` stub panicked the debug assert and published `count = 0` in release). `runtime/tests/scene_facts_published.rs` reads every registered fact back through the validating reader on the first view, a plain tree, a modal and a grown store, so a short column fails `nve-runtime`'s tests; the scaffold round trip asserts the derived arm.
+- **Guard**: fact identities in string literals of any language and quote form (double / single / template / triple-quoted / raw; comments ignored) via the source lexer; `NveSceneView`'s field set is pinned (`SCENE_VIEW_SCALARS`, `SCENE_VIEW_POINTERS` with a reason per slab), replacing the `_reserved` text check; mutation-tested.
+- **Readers**: `SceneReadGuard::facts()` resolves the table once at acquire with the generated resolvers' rules (`SceneFactError::{Table, Unknown, Duplicate, Missing, Shape, NullData, Value}`) and reads in O(1). C++ `SceneFacts` records every validated slab (`bytes(i)`); the JNI frame packs those (`scene_fact_bytes`, which re-scanned the raw table without checks, is deleted). Tests: Rust defect matrix (8 kinds), C++ wrong stride (scalar and per-node) next to duplicate / unknown / short, the table copies now cover every entry, Java wrong-stride column and `focusable` out of range.
+- **BACKLOG**: `fill_focusable` is O(capacity) per dirty publish; gate it on dirtiness once a large-tree bench shows it.
+
+---
+
 ## Skia Plugin Picture Cache, Verified and Finished
 
 Commit: *fix(skia): finish the plugin picture cache (removed nodes, isolation, path bytes, CSS borders)* (`d0f7c3311`). Runs the gates skipped when `c9a3f914e` + `23b2625c5` landed [INV:plugins-native-skia] [INV:skia-only-rasterizer].
