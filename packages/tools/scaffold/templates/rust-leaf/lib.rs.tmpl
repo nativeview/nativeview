@@ -1,0 +1,35 @@
+//! {{Leaf}} leaf of `nve-{{cap}}`: renders the `nve.{{snake}}` table through [`{{system}}`].
+
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+
+{{#leaf_skia}}
+use nve_backend_skia::{PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
+use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
+{{/leaf_skia}}
+{{^leaf_skia}}
+use nve_backend_web::{WebTableRegistry, WebTableSystem};
+use nve_store::{NveTable, TableSlot};
+{{/leaf_skia}}
+use nve_{{snake}}::{{pascal}};
+
+/// [`{{system}}`] of the [`{{pascal}}`] table.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct {{pascal}}{{Leaf}}System;
+
+impl {{system}} for {{pascal}}{{Leaf}}System {
+    fn slot(&self) -> TableSlot {
+        {{pascal}}::slot()
+    }
+{{#leaf_skia}}
+
+    /// Draws nothing yet: returns `false` ("nothing drawn") for every node.
+    fn paint(&self, _store: &NodeStore, _node: NodeId, _target: &PluginCanvas<'_>) -> bool {
+        false
+    }
+{{/leaf_skia}}
+}
+
+/// Installs the `{{cap}}` {{leaf}} leaf on a renderer's table registry.
+pub fn register(registry: &mut {{registry}}) {
+    registry.register({{pascal}}{{Leaf}}System);
+}

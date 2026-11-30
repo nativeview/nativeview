@@ -3,8 +3,6 @@
 
 use nve_abi::ColorRgba;
 use nve_engine::LayoutRect;
-#[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
-use skia_safe::gpu::DirectContext;
 use skia_safe::{
     Canvas, ClipOp, FontMgr, Paint, PaintStyle, RRect, Rect,
 };

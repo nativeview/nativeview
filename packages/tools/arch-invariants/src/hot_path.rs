@@ -5,7 +5,7 @@ use syn::visit::{self, Visit};
 use syn::{ExprCall, ExprMacro, ExprMethodCall, ImplItemFn, ItemFn, ItemMod, Macro};
 
 use crate::{
-    is_binary_ext, is_cfg_test_attr, is_self_invariant_file, is_test_or_bench_rs, line_at,
+    is_binary_ext, is_cfg_test_attr, is_self_invariant_file, line_at,
     RepoIndex, Violation, DOC_EXCLUDES,
 };
 
@@ -49,7 +49,7 @@ pub fn check_hot_path_perf_and_utf8(idx: &RepoIndex) -> Vec<Violation> {
     }
 
     for rel in idx.rs_files_under("packages/core/store/src") {
-        if is_test_or_bench_rs(&rel) || EXISTING_HOT_PATH_FILES.contains(&rel.as_str()) {
+        if idx.is_test_tooling(&rel) || EXISTING_HOT_PATH_FILES.contains(&rel.as_str()) {
             continue;
         }
         let Some(parsed) = idx.parse_rust(&rel) else {
@@ -317,7 +317,7 @@ pub fn check_zero_per_node_downcast_ref(idx: &RepoIndex) -> Vec<Violation> {
     let mut violations = Vec::new();
     let mut scanned = 0usize;
     for rel in idx.rs_files_under("packages") {
-        if is_test_or_bench_rs(&rel)
+        if idx.is_test_tooling(&rel)
             || is_self_invariant_file(&rel)
             || !is_per_node_downcast_scope(&rel)
         {

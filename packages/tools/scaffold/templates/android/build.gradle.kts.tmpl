@@ -1,0 +1,29 @@
+plugins {
+    id("com.android.library") version "8.8.2"
+    id("org.jetbrains.kotlin.android") version "2.1.10"
+}
+
+// The generated `dev.nve.hybrid.Hybrid{{pascal}}Host` (`nve codegen abi`) needs the static Java
+// host runtime (`dev.nve.host`).
+val nveRepoRoot = projectDir.resolve("../../../..").canonicalFile
+
+android {
+    namespace = "dev.nve.{{flat}}"
+    compileSdk = 35
+
+    defaultConfig {
+        minSdk = 24
+        consumerProguardFiles("consumer-rules.pro")
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+
+    sourceSets.getByName("main").java.srcDir(nveRepoRoot.resolve("packages/core/host-java/src/main/java"))
+}

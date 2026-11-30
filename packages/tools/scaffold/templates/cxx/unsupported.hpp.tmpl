@@ -1,0 +1,14 @@
+// Honest "unsupported" {{pascal}} host for platforms without the capability.
+#pragma once
+
+#include <nve/{{snake}}/{{pascal}}HybridSpec.generated.hpp>
+
+namespace nve::{{snake}}_cxx {
+
+/// `Hybrid{{pascal}}Host` reporting the capability as unsupported.
+class Unsupported{{pascal}}Host final : public nve::hybrid::Hybrid{{pascal}}Host {
+ public:
+  bool isSupported(NveSurfaceToken /*surface*/) override { return false; }
+};
+
+}  // namespace nve::{{snake}}_cxx

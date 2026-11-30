@@ -13,7 +13,7 @@ use syn::{Attribute, Fields, ImplItem, Item, Type};
 use crate::ast_layout::{has_attr_list_ident, last_type_ident};
 use crate::codegen_53bit;
 use crate::{
-    is_binary_ext, is_cfg_test_attr, is_self_invariant_file, is_test_or_bench_rs, line_at,
+    is_binary_ext, is_cfg_test_attr, is_self_invariant_file, line_at,
     RepoIndex, Violation, DOC_EXCLUDES,
 };
 
@@ -415,7 +415,7 @@ pub fn check_codegen_hygiene_and_dart_53bit(idx: &RepoIndex) -> Vec<Violation> {
     let mut scanned = 0usize;
 
     for rel in idx.rs_files_under("packages/core/codegen/src/targets") {
-        if is_test_or_bench_rs(&rel) {
+        if idx.is_test_tooling(&rel) {
             continue;
         }
         let Some(src) = idx.read_text(&rel) else {

@@ -1,0 +1,21 @@
+//! Criterion micro-benchmark for `nve-{{cap}}-{{leaf}}`: the registry lookup of its table system.
+
+#[cfg(target_arch = "wasm32")]
+fn main() {}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn main() {
+    use std::hint::black_box;
+
+    use nve_backend_{{leaf}}::{{registry}};
+    use nve_store::NveTable;
+    use nve_{{snake}}::{{pascal}};
+
+    let mut registry = {{registry}}::new();
+    nve_{{snake}}_{{leaf}}::register(&mut registry);
+    let mut c = criterion::Criterion::default().configure_from_args();
+    c.bench_function("{{snake}}_{{leaf}}_system_lookup", |b| {
+        b.iter(|| registry.get(black_box({{pascal}}::slot())).is_some());
+    });
+    c.final_summary();
+}

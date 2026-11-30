@@ -1,0 +1,24 @@
+[package]
+name = "nve-{{cap}}-{{leaf}}"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "{{Leaf}} leaf of nve-{{cap}}: renders the nve.{{snake}} table through {{system}}"
+
+[dependencies]
+nve-{{backend}} = { workspace = true }
+nve-{{cap}} = { workspace = true }
+nve-store = { workspace = true }
+
+[dev-dependencies]
+nve-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "{{snake}}_{{leaf}}_bench"
+harness = false
+
+[lints]
+workspace = true

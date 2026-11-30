@@ -138,7 +138,7 @@ pub fn check_single_counting_allocator(idx: &RepoIndex) -> Vec<Violation> {
         for line in impls {
             violations.push(Violation::new(&rel, line, "impl GlobalAlloc", "a second GlobalAlloc impl: use nve_test_support::install_counting_allocator!() and its measure_* helpers"));
         }
-        if crate::is_test_or_bench_rs(&rel) {
+        if idx.is_test_tooling(&rel) {
             for line in installs {
                 violations.push(Violation::new(&rel, line, "#[global_allocator]", "test and bench binaries install the shared allocator via nve_test_support::install_counting_allocator!()"));
             }

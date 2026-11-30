@@ -193,6 +193,12 @@ impl RepoIndex {
         source_files::is_production_source(self.rust_file_kinds(), rel)
     }
 
+    /// [`source_files::is_test_tooling`] over this repository's module trees: Rust test-ness by
+    /// the module tree, never by file name.
+    pub fn is_test_tooling(&self, rel: &str) -> bool {
+        source_files::is_test_tooling(self.rust_file_kinds(), rel)
+    }
+
     pub fn read_text(&self, rel: &str) -> Option<String> {
         if let Ok(guard) = self.text_cache.read()
             && let Some(cached) = guard.get(rel)
@@ -285,19 +291,6 @@ pub fn is_nve_spec_rs(rel: &str) -> bool {
 
 pub fn is_self_invariant_file(rel: &str) -> bool {
     rel.starts_with("packages/tools/arch-invariants/") || rel.starts_with("lints/ast-grep/")
-}
-
-pub fn is_test_or_bench_rs(rel: &str) -> bool {
-    let fname = Path::new(rel)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("");
-    rel.contains("/tests/")
-        || rel.contains("/benches/")
-        || fname == "tests.rs"
-        || fname == "test.rs"
-        || fname.ends_with("_tests.rs")
-        || fname.starts_with("tests_")
 }
 
 pub fn is_binary_ext(rel: &str) -> bool {

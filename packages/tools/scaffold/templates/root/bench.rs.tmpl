@@ -1,0 +1,34 @@
+//! Criterion micro-benchmarks for `nve-{{cap}}`.
+
+#[cfg(target_arch = "wasm32")]
+fn main() {}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "../tests/support/mod.rs"]
+mod support;
+
+#[cfg(not(target_arch = "wasm32"))]
+fn main() {
+    use std::hint::black_box;
+
+{{#table}}
+    use nve_{{snake}}::{{pascal}};
+{{/table}}
+{{#direct}}
+    use nve_{{snake}}::{{pascal}}Backend as _;
+{{/direct}}
+
+    let mut c = criterion::Criterion::default().configure_from_args();
+{{#table}}
+    let (store, node) = support::store_with_row(7);
+    c.bench_function("{{snake}}_row_read", |b| {
+        b.iter(|| store.try_row::<{{pascal}}>(black_box(node)).map(|row| row.value()));
+    });
+{{/table}}
+{{#direct}}
+    let ops = support::host_ops();
+    let client = support::client(&ops);
+    c.bench_function("{{snake}}_direct_is_supported", |b| b.iter(|| black_box(&client).is_supported()));
+{{/direct}}
+    c.final_summary();
+}

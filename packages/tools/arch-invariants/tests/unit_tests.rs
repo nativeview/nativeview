@@ -1543,14 +1543,11 @@ fn unit_nve_spec_rs_files_are_excluded_from_prod_walkers_while_regular_rs_are_ch
         !nve_arch_invariants::is_nve_spec_rs("packages/core/abi/src/sneaky.nve.rs"),
         "core/src/*.nve.rs must NEVER be excluded from workspace scanners"
     );
-    assert!(!ast_enums::is_workspace_prod_rs_path(
-        "packages/modules/system-env/spec/system_env.nve.rs"
-    ));
-    assert!(ast_enums::is_workspace_prod_rs_path(
-        "packages/modules/system-env/src/lib.rs"
-    ));
+    let idx = nve_arch_invariants::repo_index();
+    assert!(!ast_enums::is_workspace_prod_rs_path(idx, "packages/modules/system-env/spec/system_env.nve.rs"));
+    assert!(ast_enums::is_workspace_prod_rs_path(idx, "packages/modules/system-env/src/lib.rs"));
     assert!(
-        ast_enums::is_workspace_prod_rs_path("packages/modules/system-env/src/bypass.nve.rs"),
+        ast_enums::is_workspace_prod_rs_path(idx, "packages/modules/system-env/src/bypass.nve.rs"),
         "src/*.nve.rs must remain scanned as a production Rust file"
     );
     assert!(!hygiene::is_misplaced_nve_spec_rs(

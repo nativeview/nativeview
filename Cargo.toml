@@ -45,6 +45,7 @@ members = [
     "packages/tools/bench",
     "packages/tools/golden",
     "packages/tools/test-support",
+    "packages/tools/scaffold",
     "packages/modules/accessibility",
     "packages/modules/accessibility/windows",
     "packages/modules/blur",
@@ -52,18 +53,30 @@ members = [
     "packages/modules/camera",
     "packages/modules/camera/web",
     "packages/modules/canvas",
-    "packages/modules/canvas/web",
     "packages/modules/canvas/skia",
+    "packages/modules/canvas/web",
     "packages/modules/clipboard",
     "packages/modules/clipboard/web",
     "packages/modules/desktop-menu",
     "packages/modules/desktop-menu/web",
+    "packages/modules/filesystem",
+    "packages/modules/haptics",
+    "packages/modules/haptics/web",
+    "packages/modules/layout-yoga",
+    "packages/modules/linking",
+    "packages/modules/linking/web",
     "packages/modules/motion",
-    "packages/modules/motion/web",
     "packages/modules/motion/skia",
+    "packages/modules/motion/web",
+    "packages/modules/secure-store",
+    "packages/modules/storage",
     "packages/modules/svg",
-    "packages/modules/svg/web",
     "packages/modules/svg/skia",
+    "packages/modules/svg/web",
+    "packages/modules/system-env",
+    "packages/modules/system-env/web",
+    "packages/modules/tv",
+    "packages/modules/tv/web",
     "packages/modules/video",
     "packages/modules/video/web",
     "packages/modules/web-element",
@@ -72,18 +85,6 @@ members = [
     "packages/modules/web-html/web",
     "packages/modules/webview",
     "packages/modules/webview/web",
-    "packages/modules/filesystem",
-    "packages/modules/haptics",
-    "packages/modules/haptics/web",
-    "packages/modules/layout-yoga",
-    "packages/modules/linking",
-    "packages/modules/linking/web",
-    "packages/modules/secure-store",
-    "packages/modules/storage",
-    "packages/modules/system-env",
-    "packages/modules/system-env/web",
-    "packages/modules/tv",
-    "packages/modules/tv/web",
     "examples/kitchen-sink",
     "examples/studio-workspace",
     "examples/studio-workspace/server",
@@ -115,6 +116,7 @@ panic = "deny"
 [workspace.dependencies]
 nve-golden = { version = "0.1.0", path = "packages/tools/golden" }
 nve-test-support = { version = "0.1.0", path = "packages/tools/test-support" }
+nve-scaffold = { version = "0.1.0", path = "packages/tools/scaffold" }
 nve-hash = { version = "0.1.0", path = "packages/core/hash" }
 nve-timer = { version = "0.1.0", path = "packages/framework/timer" }
 nve-codec = { version = "0.1.0", path = "packages/core/codec" }
@@ -125,7 +127,6 @@ nve-tables = { version = "0.1.0", path = "packages/core/tables" }
 nve-engine = { version = "0.1.0", path = "packages/core/engine" }
 nve-layout = { version = "0.1.0", path = "packages/core/layout" }
 nve-runtime = { version = "0.1.0", path = "packages/core/runtime" }
-nve-layout-yoga = { version = "0.1.0", path = "packages/modules/layout-yoga" }
 nve-dioxus-macros = { version = "0.1.0", path = "packages/core/dioxus-macros" }
 nve-dioxus = { version = "0.1.0", path = "packages/core/dioxus" }
 nve-codegen = { version = "0.1.0", path = "packages/core/codegen" }
@@ -161,18 +162,29 @@ nve-blur-web = { version = "0.1.0", path = "packages/modules/blur/web" }
 nve-camera = { version = "0.1.0", path = "packages/modules/camera" }
 nve-camera-web = { version = "0.1.0", path = "packages/modules/camera/web" }
 nve-canvas = { version = "0.1.0", path = "packages/modules/canvas" }
-nve-canvas-web = { version = "0.1.0", path = "packages/modules/canvas/web" }
 nve-canvas-skia = { version = "0.1.0", path = "packages/modules/canvas/skia" }
+nve-canvas-web = { version = "0.1.0", path = "packages/modules/canvas/web" }
 nve-clipboard = { version = "0.1.0", path = "packages/modules/clipboard" }
 nve-clipboard-web = { version = "0.1.0", path = "packages/modules/clipboard/web" }
 nve-desktop-menu = { version = "0.1.0", path = "packages/modules/desktop-menu" }
 nve-desktop-menu-web = { version = "0.1.0", path = "packages/modules/desktop-menu/web" }
+nve-filesystem = { version = "0.1.0", path = "packages/modules/filesystem" }
+nve-haptics = { version = "0.1.0", path = "packages/modules/haptics" }
+nve-haptics-web = { version = "0.1.0", path = "packages/modules/haptics/web" }
+nve-layout-yoga = { version = "0.1.0", path = "packages/modules/layout-yoga" }
+nve-linking = { version = "0.1.0", path = "packages/modules/linking" }
+nve-linking-web = { version = "0.1.0", path = "packages/modules/linking/web" }
 nve-motion = { version = "0.1.0", path = "packages/modules/motion" }
-nve-motion-web = { version = "0.1.0", path = "packages/modules/motion/web" }
 nve-motion-skia = { version = "0.1.0", path = "packages/modules/motion/skia" }
+nve-motion-web = { version = "0.1.0", path = "packages/modules/motion/web" }
+nve-secure-store = { version = "0.1.0", path = "packages/modules/secure-store" }
 nve-svg = { version = "0.1.0", path = "packages/modules/svg" }
-nve-svg-web = { version = "0.1.0", path = "packages/modules/svg/web" }
 nve-svg-skia = { version = "0.1.0", path = "packages/modules/svg/skia" }
+nve-svg-web = { version = "0.1.0", path = "packages/modules/svg/web" }
+nve-system-env = { version = "0.1.0", path = "packages/modules/system-env" }
+nve-system-env-web = { version = "0.1.0", path = "packages/modules/system-env/web" }
+nve-tv = { version = "0.1.0", path = "packages/modules/tv" }
+nve-tv-web = { version = "0.1.0", path = "packages/modules/tv/web" }
 nve-video = { version = "0.1.0", path = "packages/modules/video" }
 nve-video-web = { version = "0.1.0", path = "packages/modules/video/web" }
 nve-web-element = { version = "0.1.0", path = "packages/modules/web-element" }
@@ -181,16 +193,6 @@ nve-web-html = { version = "0.1.0", path = "packages/modules/web-html" }
 nve-web-html-web = { version = "0.1.0", path = "packages/modules/web-html/web" }
 nve-webview = { version = "0.1.0", path = "packages/modules/webview" }
 nve-webview-web = { version = "0.1.0", path = "packages/modules/webview/web" }
-nve-filesystem = { version = "0.1.0", path = "packages/modules/filesystem" }
-nve-secure-store = { version = "0.1.0", path = "packages/modules/secure-store" }
-nve-linking = { version = "0.1.0", path = "packages/modules/linking" }
-nve-linking-web = { version = "0.1.0", path = "packages/modules/linking/web" }
-nve-system-env = { version = "0.1.0", path = "packages/modules/system-env" }
-nve-system-env-web = { version = "0.1.0", path = "packages/modules/system-env/web" }
-nve-haptics = { version = "0.1.0", path = "packages/modules/haptics" }
-nve-haptics-web = { version = "0.1.0", path = "packages/modules/haptics/web" }
-nve-tv = { version = "0.1.0", path = "packages/modules/tv" }
-nve-tv-web = { version = "0.1.0", path = "packages/modules/tv/web" }
 nve-example-kitchen-sink = { version = "0.1.0", path = "examples/kitchen-sink", default-features = false }
 nve-studio-workspace = { version = "0.1.0", path = "examples/studio-workspace", default-features = false }
 nve-example-issues-api = { version = "0.1.0", path = "examples/fullstack-issues/api" }

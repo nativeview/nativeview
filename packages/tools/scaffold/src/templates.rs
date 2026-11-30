@@ -1,0 +1,122 @@
+//! The embedded template set: which files each module part writes.
+
+use crate::names::CapName;
+use crate::template::{render, render_line, Context};
+use crate::{Leaf, ModuleRequest, PlannedFile, ScaffoldError};
+
+/// When a template is part of the module.
+#[derive(Clone, Copy)]
+enum Part {
+    /// Always: the spec-only root crate.
+    Root,
+    /// `--spec direct`.
+    DirectSpec,
+    /// Once per Rust leaf (`web`, `skia`), rendered with that leaf's variables.
+    RustLeaf,
+    /// The C module map of the generated C ABI header, shared by the `apple` and `cxx` leaves.
+    AbiModuleMap,
+    /// One host-language leaf.
+    Host(Leaf),
+}
+
+struct Template {
+    part: Part,
+    /// Repository-relative path, itself a template.
+    path: &'static str,
+    body: &'static str,
+}
+
+macro_rules! templates {
+    ($($part:expr => $path:literal : $file:literal,)*) => {
+        &[$(Template { part: $part, path: $path, body: include_str!(concat!("../templates/", $file)) },)*]
+    };
+}
+
+const TEMPLATES: &[Template] = templates! {
+    Part::Root => "{{module}}/Cargo.toml": "root/Cargo.toml.tmpl",
+    Part::Root => "{{module}}/README.md": "root/README.md.tmpl",
+    Part::Root => "{{module}}/src/lib.rs": "root/lib.rs.tmpl",
+    Part::Root => "{{module}}/tests/support/mod.rs": "root/support.rs.tmpl",
+    Part::Root => "{{module}}/tests/zero_alloc.rs": "root/zero_alloc.rs.tmpl",
+    Part::Root => "{{module}}/benches/{{snake}}_bench.rs": "root/bench.rs.tmpl",
+    Part::DirectSpec => "{{module}}/build.rs": "root/build.rs.tmpl",
+    Part::DirectSpec => "{{module}}/spec/{{snake}}.nve.rs": "root/spec.nve.rs.tmpl",
+    Part::RustLeaf => "{{module}}/{{leaf}}/Cargo.toml": "rust-leaf/Cargo.toml.tmpl",
+    Part::RustLeaf => "{{module}}/{{leaf}}/README.md": "rust-leaf/README.md.tmpl",
+    Part::RustLeaf => "{{module}}/{{leaf}}/src/lib.rs": "rust-leaf/lib.rs.tmpl",
+    Part::RustLeaf => "{{module}}/{{leaf}}/tests/{{snake}}_{{leaf}}_tests.rs": "rust-leaf/tests.rs.tmpl",
+    Part::RustLeaf => "{{module}}/{{leaf}}/benches/{{snake}}_{{leaf}}_bench.rs": "rust-leaf/bench.rs.tmpl",
+    Part::AbiModuleMap => "{{module}}/cxx/include/module.modulemap": "cxx/module.modulemap.tmpl",
+    Part::Host(Leaf::Apple) => "{{module}}/Package.swift": "apple/Package.swift.tmpl",
+    Part::Host(Leaf::Apple) => "{{module}}/apple/Sources/{{pascal}}HybridAbi/abi.c": "apple/abi.c.tmpl",
+    Part::Host(Leaf::Apple) => "{{module}}/apple/Sources/{{pascal}}HybridAbi/include/module.modulemap": "apple/module.modulemap.tmpl",
+    Part::Host(Leaf::Apple) => "{{module}}/apple/Sources/Nve{{pascal}}Apple/Apple{{pascal}}Host.swift": "apple/Host.swift.tmpl",
+    Part::Host(Leaf::Android) => "{{module}}/android/build.gradle.kts": "android/build.gradle.kts.tmpl",
+    Part::Host(Leaf::Android) => "{{module}}/android/settings.gradle.kts": "android/settings.gradle.kts.tmpl",
+    Part::Host(Leaf::Android) => "{{module}}/android/gradle.properties": "android/gradle.properties.tmpl",
+    Part::Host(Leaf::Android) => "{{module}}/android/consumer-rules.pro": "android/consumer-rules.pro.tmpl",
+    Part::Host(Leaf::Android) => "{{module}}/android/.gitignore": "android/gitignore.tmpl",
+    Part::Host(Leaf::Android) => "{{module}}/android/src/main/kotlin/dev/nve/{{flat}}/Android{{pascal}}Host.kt": "android/Host.kt.tmpl",
+    Part::Host(Leaf::Cxx) => "{{module}}/cxx/CMakeLists.txt": "cxx/CMakeLists.txt.tmpl",
+    Part::Host(Leaf::Cxx) => "{{module}}/cxx/include/nve/{{snake}}/unsupported_{{snake}}.hpp": "cxx/unsupported.hpp.tmpl",
+    Part::Host(Leaf::Dart) => "{{module}}/dart/pubspec.yaml": "dart/pubspec.yaml.tmpl",
+    Part::Host(Leaf::Dart) => "{{module}}/dart/analysis_options.yaml": "dart/analysis_options.yaml.tmpl",
+    Part::Host(Leaf::Dart) => "{{module}}/dart/lib/nve_{{snake}}_dart.dart": "dart/library.dart.tmpl",
+    Part::Host(Leaf::Dart) => "{{module}}/dart/lib/src/dart_{{snake}}_host.dart": "dart/host.dart.tmpl",
+    Part::Host(Leaf::Dart) => "{{module}}/dart/test/{{snake}}_host_test.dart": "dart/host_test.dart.tmpl",
+};
+
+/// Per-Rust-leaf variables: `(leaf, Leaf, backend crate, registry, system trait)`.
+const fn rust_leaf_vars(leaf: Leaf) -> [&'static str; 5] {
+    match leaf {
+        Leaf::Skia => ["skia", "Skia", "backend-skia", "SkiaTableRegistry", "SkiaTableSystem"],
+        _ => ["web", "Web", "backend-web", "WebTableRegistry", "WebTableSystem"],
+    }
+}
+
+/// Renders every new file of the module.
+pub fn render_module(name: &CapName, req: &ModuleRequest, interface_id: Option<u16>) -> Result<Vec<PlannedFile>, ScaffoldError> {
+    let module = format!("packages/modules/{}", name.kebab);
+    let iid = interface_id.map(|id| format!("0x{id:04X}")).unwrap_or_default();
+    let leaf_list = if req.leaves.is_empty() {
+        "None yet: `nve codegen abi` generates the host bindings of the spec.".to_string()
+    } else {
+        req.leaves.iter().map(|l| format!("`{l}/`")).collect::<Vec<_>>().join(", ")
+    };
+    let has = |l: Leaf| req.leaves.contains(&l);
+    let base_vars = [
+        ("module", module.as_str()),
+        ("cap", name.kebab.as_str()),
+        ("snake", name.snake.as_str()),
+        ("pascal", name.pascal.as_str()),
+        ("upper", name.upper.as_str()),
+        ("flat", name.flat.as_str()),
+        ("summary", req.summary.as_str()),
+        ("iid", iid.as_str()),
+        ("leaf_list", leaf_list.as_str()),
+    ];
+    let base_flags = [("table", req.has_table()), ("direct", req.direct_spec), ("web", has(Leaf::Web)), ("skia", has(Leaf::Skia))];
+
+    let mut files = Vec::new();
+    for t in TEMPLATES {
+        let instances: Vec<Option<Leaf>> = match t.part {
+            Part::Root => vec![None],
+            Part::DirectSpec => if req.direct_spec { vec![None] } else { vec![] },
+            Part::RustLeaf => req.leaves.iter().copied().filter(|l| l.is_rust()).map(Some).collect(),
+            Part::AbiModuleMap => if has(Leaf::Apple) || has(Leaf::Cxx) { vec![None] } else { vec![] },
+            Part::Host(leaf) => if has(leaf) { vec![None] } else { vec![] },
+        };
+        for leaf in instances {
+            let [leaf_dir, leaf_pascal, backend, registry, system] = rust_leaf_vars(leaf.unwrap_or(Leaf::Web));
+            let mut vars = base_vars.to_vec();
+            vars.extend([("leaf", leaf_dir), ("Leaf", leaf_pascal), ("backend", backend), ("registry", registry), ("system", system)]);
+            let mut flags = base_flags.to_vec();
+            flags.push(("leaf_skia", leaf == Some(Leaf::Skia)));
+            let ctx = Context { vars: &vars, flags: &flags };
+            let rel = render_line(t.path, t.path, &ctx)?;
+            let content = render(t.path, t.body, &ctx)?;
+            files.push(PlannedFile { rel, content, edits_existing: false });
+        }
+    }
+    Ok(files)
+}

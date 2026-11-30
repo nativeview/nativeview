@@ -14,7 +14,7 @@
 
 use syn::visit::{self, Visit};
 
-use crate::{is_cfg_test_attr, is_test_or_bench_rs, line_at, RepoIndex, Violation};
+use crate::{is_cfg_test_attr, line_at, RepoIndex, Violation};
 
 const UI_COMPONENTS_DIR: &str = "packages/framework/ui/src/components";
 
@@ -226,7 +226,7 @@ pub fn check_dynamic_type_no_fixed_text_height(idx: &RepoIndex) -> Vec<Violation
         "expected production component sources under {UI_COMPONENTS_DIR}"
     );
     for rel in files {
-        if is_test_or_bench_rs(&rel) {
+        if idx.is_test_tooling(&rel) {
             continue;
         }
         if let Some(parsed) = idx.parse_rust(&rel) {

@@ -1,0 +1,19 @@
+# `nve-{{cap}}-{{leaf}}`
+
+{{Leaf}} leaf of `nve-{{cap}}` ({{summary}}).
+
+## Key Public API
+
+- `{{pascal}}{{Leaf}}System`: the `{{system}}` of the `nve.{{snake}}` table.
+- `register(&mut {{registry}})`: installs it on a renderer's table registry.
+
+## Dependency Invariants
+
+- Depends only on `nve-{{backend}}`, `nve-{{cap}}` and `nve-store`.
+- Never depended on by `packages/core/*` or `packages/backends/*`.
+
+## Verification
+
+```bash
+cargo test -p nve-{{cap}}-{{leaf}}
+```

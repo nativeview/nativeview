@@ -28,6 +28,8 @@ nve-engine = { workspace = true }
 nve-layout = { workspace = true }
 nve-layout-yoga = { workspace = true }
 nve-ui = { workspace = true }
+nve-scaffold = { workspace = true }
+toml = "1"
 
 [lints]
 workspace = true

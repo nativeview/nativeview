@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use nve_arch_invariants::{
     assert_no_violations, assert_staged_ratchet, ast_enums, ast_layout, dag, examples_dag,
-    find_files_named, is_self_invariant_file, is_test_or_bench_rs, native_build, rel_path,
+    find_files_named, is_self_invariant_file, native_build, rel_path,
     repo_index, rpc_dag, Stage, Violation,
 };
 
@@ -192,7 +192,7 @@ fn cross_file_repr_c_abi_layout_asserts_and_cache_line_locks() {
     let collect = |prefix: &str| {
         idx.rs_files_under(prefix)
             .into_iter()
-            .filter(|r| !is_test_or_bench_rs(r))
+            .filter(|r| !idx.is_test_tooling(r))
             .filter_map(|r| idx.parse_rust(&r).map(|p| (r, p)))
             .collect::<Vec<_>>()
     };
@@ -217,7 +217,7 @@ fn sync_repr_c_layout_and_cache_line_locks() {
     let sync_owned: Vec<_> = idx
         .rs_files_under("packages/framework/sync/src")
         .into_iter()
-        .filter(|r| !is_test_or_bench_rs(r))
+        .filter(|r| !idx.is_test_tooling(r))
         .filter_map(|r| idx.parse_rust(&r).map(|p| (r, p)))
         .collect();
     assert!(
@@ -276,7 +276,7 @@ fn bare_primitive_domain_fields_in_core_and_module_roots() {
         if dir.starts_with("packages/core/") {
             core_crates_scanned += 1;
             for rel in idx.rs_files_under(&format!("{dir}/src")) {
-                if is_test_or_bench_rs(&rel) {
+                if idx.is_test_tooling(&rel) {
                     continue;
                 }
                 if let Some(parsed) = idx.parse_rust(&rel) {
@@ -318,7 +318,7 @@ fn bare_primitive_domain_fields_in_core_and_module_roots() {
         };
         if dir.starts_with("packages/modules/") && dir.matches('/').count() == 2 {
             for rel in idx.rs_files_under(&format!("{dir}/src")) {
-                if !is_test_or_bench_rs(&rel)
+                if !idx.is_test_tooling(&rel)
                     && let Some(parsed) = idx.parse_rust(&rel)
                 {
                     ast_layout::scan_bare_primitive_domain_fields(

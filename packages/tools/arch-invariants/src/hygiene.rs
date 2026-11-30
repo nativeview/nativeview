@@ -13,7 +13,7 @@ pub use crate::persistence_guard::{
 use crate::source_files::cfg_test_line_ranges;
 use crate::{
     DOC_EXCLUDES, RepoIndex, Violation, find_files_named, is_binary_ext, is_cfg_test_attr,
-    is_nve_spec_rs, is_self_invariant_file, is_test_or_bench_rs, rel_path,
+    is_nve_spec_rs, is_self_invariant_file, rel_path,
 };
 
 pub const MAX_PROD_LINES: usize = 650;
@@ -216,7 +216,7 @@ pub fn check_personal_endpoints_or_paths(idx: &RepoIndex) -> Vec<Violation> {
         {
             continue;
         }
-        let is_test_or_doc = is_test_or_bench_rs(rel)
+        let is_test_or_doc = idx.is_test_tooling(rel)
             || rel.contains("/tests/")
             || rel.contains("examples/")
             || rel.ends_with(".md")
@@ -305,48 +305,45 @@ pub fn check_crate_readmes_and_doctest_hooks(idx: &RepoIndex) -> (Vec<Violation>
     assert!(!manifests.is_empty(), "expected crates under packages/");
     let mut v_readme = Vec::new();
     let mut v_doctest = Vec::new();
-
     for manifest in manifests {
         let crate_dir = manifest.parent().expect("Cargo.toml has parent dir");
-        let readme = crate_dir.join("README.md");
-        let rel = rel_path(&idx.root, &readme);
-        match idx.read_text(&rel) {
-            None => v_readme.push(Violation::new(
-                rel,
-                0,
-                "",
-                "Every workspace crate under packages/ must have a factual README.md",
-            )),
-            Some(content) => {
-                let non_empty = content.lines().filter(|l| !l.trim().is_empty()).count();
-                if non_empty < 5 {
-                    v_readme.push(Violation::new(
-                        rel,
-                        1,
-                        format!("{non_empty} non-empty lines"),
-                        "Crate README.md must have >= 5 non-empty lines",
-                    ));
-                }
-            }
-        }
-
-        let lib_rs = crate_dir.join("src/lib.rs");
-        if lib_rs.is_file() {
-            let lib_rel = rel_path(&idx.root, &lib_rs);
-            let has_hook = idx
-                .parse_rust(&lib_rel)
-                .is_some_and(|parsed| has_readme_doctest_attr(&parsed.ast));
-            if !has_hook {
-                v_doctest.push(Violation::new(
-                    lib_rel,
-                    1,
-                    "missing #![cfg_attr(doctest, doc = include_str!(\"../README.md\"))]",
-                    "Every `packages/**` library crate must wire README.md into rustdoc doctests",
-                ));
-            }
-        }
+        let (readme, doctest) = crate_readme_and_doctest_hook(&idx.root, crate_dir, |rel| idx.read_text(rel));
+        v_readme.extend(readme);
+        v_doctest.extend(doctest);
     }
     (v_readme, v_doctest)
+}
+
+/// The README (>= 5 non-empty lines) and `src/lib.rs` doctest-hook rules for one crate directory
+/// under `root`, reading repository-relative files through `read`.
+pub fn crate_readme_and_doctest_hook(
+    root: &Path,
+    crate_dir: &Path,
+    read: impl Fn(&str) -> Option<String>,
+) -> (Option<Violation>, Option<Violation>) {
+    let rel = rel_path(root, &crate_dir.join("README.md"));
+    let readme = match read(&rel) {
+        None => Some(Violation::new(rel, 0, "", "Every workspace crate under packages/ must have a factual README.md")),
+        Some(content) => {
+            let non_empty = content.lines().filter(|l| !l.trim().is_empty()).count();
+            (non_empty < 5).then(|| {
+                Violation::new(rel, 1, format!("{non_empty} non-empty lines"), "Crate README.md must have >= 5 non-empty lines")
+            })
+        }
+    };
+    let lib_rel = rel_path(root, &crate_dir.join("src/lib.rs"));
+    let doctest = read(&lib_rel).and_then(|src| {
+        let has_hook = syn::parse_file(&src).is_ok_and(|ast| has_readme_doctest_attr(&ast));
+        (!has_hook).then(|| {
+            Violation::new(
+                lib_rel,
+                1,
+                "missing #![cfg_attr(doctest, doc = include_str!(\"../README.md\"))]",
+                "Every `packages/**` library crate must wire README.md into rustdoc doctests",
+            )
+        })
+    });
+    (readme, doctest)
 }
 
 fn cfg_meta_mentions_doctest(meta: &syn::Meta) -> bool {

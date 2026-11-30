@@ -351,7 +351,6 @@ fn opacity_wrapped_plugin_without_plugins_preserves_siblings_and_skips_plugin_dr
 #[test]
 fn gpu_to_cpu_context_switch_evicts_gpu_images_and_plugins() {
     use std::sync::atomic::AtomicU32;
-    use nve_abi::EventBatchBuf;
     use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
     use nve_tables::tables::Layout;
     use objc2::rc::Retained;
@@ -398,7 +397,6 @@ fn gpu_to_cpu_context_switch_evicts_gpu_images_and_plugins() {
 
     let mut registry = SkiaTableRegistry::new();
     registry.register(CountingPluginSystem { calls: Arc::new(AtomicU32::new(0)) });
-    let mut events = EventBatchBuf::new();
 
     let dl = DisplayList {
         ops: vec![

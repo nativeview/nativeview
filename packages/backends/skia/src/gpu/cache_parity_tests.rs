@@ -274,7 +274,7 @@ fn verify_hardware_gpu_parity_and_warm_cache(
     mut sw: GpuSwapchain,
 ) -> (GpuSwapchain, PixelBuffer, ParityFixture) {
     assert_eq!(sw.kind(), backend);
-    let mut fx = setup_parity_fixture(img_key, ColorRgba::rgb(250, 204, 21));
+    let fx = setup_parity_fixture(img_key, ColorRgba::rgb(250, 204, 21));
 
     let mut cpu = CpuSkiaSurface::new(360, 250).unwrap();
     cpu.render_cached_with_plugins(
@@ -403,7 +403,7 @@ fn metal_vs_cpu_skia_whole_frame_parity_gpu_cache_and_context_switch_abandon() {
         ..Default::default()
     };
     let metal_sw = GpuSwapchain::new_offscreen(cfg).expect("macOS Metal swapchain");
-    let (metal_sw, _buf, mut fx) = verify_hardware_gpu_parity_and_warm_cache(
+    let (metal_sw, _buf, fx) = verify_hardware_gpu_parity_and_warm_cache(
         "Metal",
         GpuBackendKind::Metal,
         "nve-test://4b-metal-parity-img",

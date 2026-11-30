@@ -1,0 +1,44 @@
+//! Fixtures shared by the `nve-{{cap}}` tests and benchmarks.
+{{#table}}
+
+use nve_store::{ChangeSet, NodeId, NodeStore};
+use nve_{{snake}}::{{pascal}};
+
+/// A store holding one node whose `{{pascal}}` row has `value`.
+pub fn store_with_row(value: u32) -> (NodeStore, NodeId) {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+    tx.edit::<{{pascal}}>(node).value(value);
+    let mut changes = ChangeSet::default();
+    tx.commit_into(&mut changes);
+    (store, node)
+}
+{{/table}}
+{{#direct}}
+
+use std::sync::Arc;
+
+use nve_abi::{NveModStatus, OwnedHostOps, SurfaceToken};
+use nve_{{snake}}::{box_{{snake}}_host_ops, Direct{{pascal}}Client, NveMod{{pascal}}HostOps, {{pascal}}Backend};
+
+/// An in-process host that supports the capability.
+pub struct SupportedHost;
+
+impl {{pascal}}Backend for SupportedHost {
+    fn is_supported(&self) -> Result<bool, NveModStatus> {
+        Ok(true)
+    }
+}
+
+/// [`SupportedHost`] behind the Direct-FFI host ops a native host would register.
+pub fn host_ops() -> OwnedHostOps<NveMod{{pascal}}HostOps> {
+    box_{{snake}}_host_ops(Arc::new(SupportedHost))
+}
+
+/// A Direct-FFI client over `ops`.
+pub fn client(ops: &OwnedHostOps<NveMod{{pascal}}HostOps>) -> Direct{{pascal}}Client {
+    Direct{{pascal}}Client::from_owned_ops(ops, SurfaceToken::NULL).expect("valid host ops")
+}
+{{/direct}}

@@ -3,7 +3,7 @@
 
 use nve_arch_invariants::{
     assert_no_violations, assert_staged_ratchet, ast_layout, bench, dag, hot_path, hygiene,
-    inline_style_keys, is_self_invariant_file, is_test_or_bench_rs, purity, repo_index,
+    inline_style_keys, is_self_invariant_file, purity, repo_index,
     scene_abi_guard, spec_registry, theme_hygiene, ui_focus_guard, Stage, Violation,
 };
 
@@ -127,7 +127,7 @@ fn table_hygiene_platform_purity_and_codegen_53bit() {
     let mut v_purity = Vec::new();
 
     for rel in idx.rs_files_under("packages") {
-        if is_test_or_bench_rs(&rel) || is_self_invariant_file(&rel) {
+        if idx.is_test_tooling(&rel) || is_self_invariant_file(&rel) {
             continue;
         }
         let Some(parsed) = idx.parse_rust(&rel) else {

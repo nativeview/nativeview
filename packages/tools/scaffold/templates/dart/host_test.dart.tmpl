@@ -1,0 +1,10 @@
+import 'package:nve_{{snake}}_dart/nve_{{snake}}_dart.dart';
+import 'package:nve_host/nve_host_ffi.dart';
+import 'package:test/test.dart';
+
+void main() {
+  test('Dart{{pascal}}Host reports the capability as unsupported', () {
+    final surface = nveSurfaceToken(surfaceId: 1, reloadGen: 1);
+    expect(Dart{{pascal}}Host().isSupported(surface), isFalse);
+  });
+}

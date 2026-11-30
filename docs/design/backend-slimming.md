@@ -175,7 +175,7 @@ Rules for every extension point:
 
 `cargo run -p nve-cli -- new module <cap> --leaves web,skia,apple,android,cxx,dart [--spec direct] [--ext input,paint,resource,facts,cascade]`
 
-This lives in `packages/tools/cli/src/scaffold/` as templates embedded with `include_str!`. It writes:
+This lives in `packages/tools/scaffold/` (`nve-scaffold`, shared by `nve-cli` and the roundtrip guard so the guard never builds the CLI) as templates embedded with `include_str!`. It writes:
 
 1. `packages/modules/<cap>/` root crate: spec-only, zero backend deps, with README and doctest hook.
 2. `spec/<cap>.nve.rs` when `--spec direct` is passed.
@@ -193,7 +193,7 @@ Registration needs zero edits:
 - `BUILTIN_DIRECT_SPECS` is **deleted**. `nve codegen abi` discovers `packages/modules/*/spec/*.nve.rs` and reads the Swift target from `[package.metadata.nve] swift_target` in the root `Cargo.toml`. [INV:direct-ffi-specs-registered-in-codegen] then becomes true by construction; that guard turns into a metadata-presence check.
 - Companion: `nve new scene-fact <name> --stride <n>` adds the X8 registry entry, all 5 reader accessors (generated) and a layout `const assert`.
 
-Anti-rot: `scaffold_roundtrip` in arch-invariants generates a throwaway module into `target/scaffold-probe/` and runs `cargo check` and `codegen abi --check` on it [INV:module-scaffold-roundtrip].
+Anti-rot: `arch-invariants/tests/module_scaffold_roundtrip.rs` renders a table module and a Direct-FFI module with every leaf into `target/tmp/scaffold-probe/` [INV:module-scaffold-roundtrip]. The default test checks them structurally (parse, size, README / doctest, bench and alloc guards, module tree, placement fingerprints, sorted workspace edits) in a few seconds; the ignored one (full `check-all`) runs Clippy `-D warnings` and the tests of the generated crates in a probe workspace whose dependencies point at the real crates (shared `target/`, ~1.5 min warm) plus `codegen abi` / `--check` on it.
 
 Target: a new module is green under `check-all --quick` within about 5 minutes of the command.
 
@@ -212,7 +212,7 @@ They go in a new `packages/tools/arch-invariants/src/placement/` with `{mod, bac
 | **[INV:host-policy-single-source]** | (1) **Constant detector:** `nve_abi::policy::MANIFEST` (const array emitted by `#[nve_policy]`) lists `(name, value)`. A light lexer (strips comments and strings) over Swift/Kotlin/Java/C/C++/ObjC/Dart/TS in hosts, `host-*` and module leaves flags any literal equal to a *distinctive* manifest value (not in `{0,1,2,4,8,16,32,64,100,255,256,1000,1024}`), and any `ident = literal` where the normalised identifier shares ≥ 2 stems with a manifest name, unless the line references the generated symbol. (2) **Family fingerprints:** `POLICY_FAMILIES = [{family:"image-cache", owner:"packages/core/resources", pattern:r"class\s+\w*(ImageCache\|BitmapCache\|ImageLru)"}, {family:"close-request", pattern:r"handleEscapeKey\|handleBackOrEscape\|keyCode\s*==\s*53"}, {family:"deep-link-queue", pattern:r"PendingUrl\w*\|IncomingUrls"}, {family:"image-fit", pattern:r"(?i)objectFit\|ImageFit\s*\.\s*(cover\|contain)"}, …]`. A match outside `owner` + generated files + `NO_FFI_TARGETS` fails. | Today's matches start as a baseline list with `slice` ids, and the list may only shrink. No inline silencing comments; exceptions live centrally with reasons. |
 | **[INV:extension-point-has-consumers]** | Every `pub trait` under `nve-engine::ext`, `nve-runtime::ext`, `nve-resources`, `nve-abi::scene_facts`, plus `SkiaTableSystem`, `WebTableSystem` and `PaintLayer`, has ≥ 2 non-test impls or registrations in the workspace. | `syn` scan over `RepoIndex`. |
 | **[INV:scene-facts-registered]** | Every `NveSceneFact` id is declared once as an `nve_abi::SceneFact` variant, and all 5 readers expose a generated accessor. No new `_reserved_*` pointer reuse in `NveSceneView`. | Landed (ABI v12): `arch-invariants/tests/scene_facts_invariants.rs` (codegen parity per language, ids only in the registry, exhaustive runtime publish). |
-| **[INV:module-scaffold-roundtrip]** | §3.3. | `#[test]`, `--ignored` in quick mode, run in full `check-all`. |
+| **[INV:module-scaffold-roundtrip]** | §3.3. | Landed (S2): `arch-invariants/tests/module_scaffold_roundtrip.rs`; structural test always, build/lint/test/codegen test `#[ignore]`d and run by full `check-all`. |
 | (existing) `check_core_backend_module_deps` | Unchanged: direction only. | Complemented, not replaced. |
 
 ---

@@ -1,0 +1,8 @@
+package dev.nve.{{flat}}
+
+import dev.nve.hybrid.Hybrid{{pascal}}Host
+
+/** Android Direct-FFI `{{cap}}` leaf: the generated [Hybrid{{pascal}}Host] (`nve codegen abi`). */
+class Android{{pascal}}Host : Hybrid{{pascal}}Host {
+    override fun isSupported(surfaceToken: Long): Boolean = false
+}

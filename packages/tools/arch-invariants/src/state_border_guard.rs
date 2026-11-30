@@ -26,7 +26,7 @@ use quote::ToTokens;
 use syn::visit::{self, Visit};
 
 use crate::dynamic_type_guard::{literal_f64, unwrap_expr};
-use crate::{is_cfg_test_attr, is_test_or_bench_rs, line_at, RepoIndex, Violation};
+use crate::{is_cfg_test_attr, line_at, RepoIndex, Violation};
 
 const UI_COMPONENTS_DIR: &str = "packages/framework/ui/src/components";
 /// Identifiers of theme-level and per-instance configuration (not interaction-state) conditions.
@@ -286,7 +286,7 @@ pub fn check_ui_state_invariant_border_width(idx: &RepoIndex) -> Vec<Violation> 
     assert!(!files.is_empty(), "expected production component sources under {UI_COMPONENTS_DIR}");
     let mut violations = Vec::new();
     for rel in files {
-        if is_test_or_bench_rs(&rel) {
+        if idx.is_test_tooling(&rel) {
             continue;
         }
         if let Some(parsed) = idx.parse_rust(&rel) {

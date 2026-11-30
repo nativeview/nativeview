@@ -17,7 +17,7 @@
 
 use syn::visit::{self, Visit};
 
-use crate::{is_cfg_test_attr, is_test_or_bench_rs, line_at, RepoIndex, Violation};
+use crate::{is_cfg_test_attr, line_at, RepoIndex, Violation};
 
 const AUDITED_DIR: &str = "packages/framework/ui/src";
 
@@ -80,7 +80,7 @@ pub fn check_close_request_single_path(idx: &RepoIndex) -> Vec<Violation> {
     assert!(!files.is_empty(), "expected nve-ui sources under {AUDITED_DIR}");
     let mut violations = Vec::new();
     for rel in files {
-        if is_test_or_bench_rs(&rel) || WIDGET_KEY_POLICY_FILES.contains(&rel.as_str()) {
+        if idx.is_test_tooling(&rel) || WIDGET_KEY_POLICY_FILES.contains(&rel.as_str()) {
             continue;
         }
         if let Some(parsed) = idx.parse_rust(&rel) {

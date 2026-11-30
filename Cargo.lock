@@ -2928,6 +2928,7 @@ dependencies = [
  "nve-layout",
  "nve-layout-yoga",
  "nve-linking",
+ "nve-scaffold",
  "nve-store",
  "nve-tables",
  "nve-test-support",
@@ -2936,6 +2937,7 @@ dependencies = [
  "quote",
  "regex",
  "syn 2.0.119",
+ "toml",
 ]
 
 [[package]]
@@ -3143,6 +3145,7 @@ dependencies = [
  "nve-linking",
  "nve-mdx",
  "nve-runtime",
+ "nve-scaffold",
  "nve-secure-store",
  "nve-store",
  "nve-svg",
@@ -3788,6 +3791,10 @@ dependencies = [
  "nve-wire",
  "tokio",
 ]
+
+[[package]]
+name = "nve-scaffold"
+version = "0.1.0"
 
 [[package]]
 name = "nve-secure-store"

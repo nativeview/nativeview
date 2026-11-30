@@ -1,0 +1,36 @@
+[package]
+name = "nve-{{cap}}"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "{{summary}}"
+{{#direct}}
+
+# `nve codegen abi` discovers `spec/{{snake}}.nve.rs` and emits the Swift bindings into this target.
+[package.metadata.nve]
+swift_target = "Nve{{pascal}}Apple"
+{{/direct}}
+
+[dependencies]
+nve-abi = { workspace = true }
+{{#table}}
+nve-store = { workspace = true }
+{{/table}}
+{{#direct}}
+
+[build-dependencies]
+nve-codegen = { workspace = true }
+{{/direct}}
+
+[dev-dependencies]
+nve-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "{{snake}}_bench"
+harness = false
+
+[lints]
+workspace = true

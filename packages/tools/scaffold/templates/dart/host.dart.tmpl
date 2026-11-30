@@ -1,0 +1,12 @@
+/// Dart Direct-FFI `{{cap}}` leaf: the generated [Hybrid{{pascal}}Host] (`nve codegen abi`).
+library;
+
+import 'package:nve_host/nve_host_ffi.dart' show NveSurfaceToken;
+
+import '{{snake}}_hybrid.generated.dart';
+
+/// [Hybrid{{pascal}}Host] reporting the capability as unsupported.
+final class Dart{{pascal}}Host extends Hybrid{{pascal}}Host {
+  @override
+  bool isSupported(NveSurfaceToken surface) => false;
+}

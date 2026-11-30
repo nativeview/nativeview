@@ -9,6 +9,7 @@
 //! - `nve build`     — builds Apple Tier-3 staticlib targets (`tvos`, `visionos`, `watchos`) and `.xcframework` bundles.
 //! - `nve codegen`   — bi-directional RN <-> NVE + Flutter/SwiftUI/Compose/Web component code generation.
 //! - `nve docs`      — validates, statically builds (SSR + WASM), and serves NVE documentation sites.
+//! - `nve new`       — scaffolds a capability module (`nve new module <cap>`).
 //! - `nve prerender` — pre-bakes a Frame-0 `frame0.nve2` keyframe for any native NVE `cdylib` app (`--dylib`, `--package`, or `--manifest-path`).
 
 mod bench;
@@ -20,6 +21,7 @@ mod codegen_top_layer;
 mod dev;
 mod docs;
 mod doctor;
+mod new;
 mod pair;
 mod prerender;
 mod rsx_diff;
@@ -34,6 +36,7 @@ use crate::build::BuildOptions;
 use crate::codegen::CodegenAction;
 use crate::dev::DevOptions;
 use crate::docs::DocsAction;
+use crate::new::NewAction;
 use crate::pair::PairOptions;
 use crate::prerender::PrerenderOptions;
 
@@ -172,6 +175,11 @@ pub(crate) enum Commands {
         #[command(subcommand)]
         action: DocsAction,
     },
+    /// Scaffold new workspace pieces (`nve new module <cap>`).
+    New {
+        #[command(subcommand)]
+        action: NewAction,
+    },
     /// Pre-bake a Frame-0 `frame0.nve2` keyframe for any native NVE `cdylib` app.
     Prerender {
         /// Direct path to an already-built NVE app `cdylib` exporting `nve_get_interface`.
@@ -292,6 +300,7 @@ fn main() {
         }),
         Commands::Codegen { action } => codegen::cmd_codegen(action),
         Commands::Docs { action } => docs::cmd_docs(action),
+        Commands::New { action } => new::cmd_new(action),
         Commands::Prerender {
             dylib,
             package,

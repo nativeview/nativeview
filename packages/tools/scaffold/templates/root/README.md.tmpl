@@ -1,0 +1,35 @@
+# `nve-{{cap}}`
+
+{{summary}}. Spec-only root crate of `packages/modules/{{cap}}`: it declares what the leaves
+implement and depends on no backend or host.
+
+## Key Public API
+
+{{#table}}
+- `{{pascal}}`: the `nve.{{snake}}` node table the Rust leaves render.
+{{/table}}
+{{#direct}}
+- `spec/{{snake}}.nve.rs`: the Direct-FFI host interface (`interface_id = {{iid}}`); `build.rs`
+  generates `generated::{{pascal}}Backend`, `Direct{{pascal}}Client` and `box_{{snake}}_host_ops`,
+  and `nve codegen abi` generates the host bindings the language leaves implement.
+{{/direct}}
+
+## Leaves
+
+{{leaf_list}}
+
+## Dependency Invariants
+
+{{#table}}
+- **Depends on**: `nve-abi`, `nve-store`.
+{{/table}}
+{{^table}}
+- **Depends on**: `nve-abi`.
+{{/table}}
+- **Must NOT depend on**: `nve-backend-*`, `web-sys`, `skia-safe`, `dioxus*`, or `hosts/*`.
+
+## Verification
+
+```bash
+cargo test -p nve-{{cap}}
+```

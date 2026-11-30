@@ -2,7 +2,7 @@
 //! (`ServiceSlots`, no legacy OS service ids, no oversized retry cache).
 
 use nve_arch_invariants::{
-    assert_no_violations, dag, direct_ffi_guard, host_runtimes, is_test_or_bench_rs, repo_index,
+    assert_no_violations, dag, direct_ffi_guard, host_runtimes, repo_index,
     Violation,
 };
 
@@ -69,7 +69,7 @@ fn service_slots_stay_single_binary_only() {
     let mut scanned = 0usize;
     let mut violations = Vec::new();
     for rel in files {
-        if is_test_or_bench_rs(&rel) {
+        if idx.is_test_tooling(&rel) {
             continue;
         }
         let Some(parsed) = idx.parse_rust(&rel) else {

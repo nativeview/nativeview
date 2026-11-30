@@ -25,6 +25,10 @@ Iteration speed is a hard architectural invariant of `native-view-engine`, not a
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo run --locked -p nve-cli -- codegen abi --check
+
+# New capability module: render, then the roundtrip guard (structural ~3 s; ignored full ~1.5 min warm)
+cargo run -p nve-cli -- new module ambient-light --summary "Ambient light readings" --leaves web,skia,apple,android,cxx,dart --spec direct
+cargo test --locked -p nve-arch-invariants --test module_scaffold_roundtrip -- --include-ignored
 cargo bench --workspace
 cargo nve bench
 

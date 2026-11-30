@@ -19,7 +19,7 @@ use syn::spanned::Spanned;
 
 use crate::rust_modules::{RustFileKind, RustFileKinds};
 use crate::source_lexer::{strip_path, Strip};
-use crate::{is_cfg_test_attr, is_test_or_bench_rs};
+use crate::is_cfg_test_attr;
 
 /// Source-code extensions: counted by the LOC ratchets and scanned by the policy guards.
 pub const CODE_EXTS: &[&str] = &[
@@ -67,7 +67,9 @@ pub fn is_test_tooling(rust: &RustFileKinds, rel: &str) -> bool {
         return match rust.kind(rel) {
             RustFileKind::Production => false,
             RustFileKind::Test => true,
-            RustFileKind::Unreached => !(rel.starts_with("src/") || rel.contains("/src/")) && is_test_or_bench_rs(rel),
+            // Unreached outside `src/`: fixtures and harness inputs (`tests/ui/*.rs`, codegen
+            // fixtures, specs) that no crate compiles as production.
+            RustFileKind::Unreached => !(rel.starts_with("src/") || rel.contains("/src/")),
         };
     }
     let mut parts = rel.split('/');

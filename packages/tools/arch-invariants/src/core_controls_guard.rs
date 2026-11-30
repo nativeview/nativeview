@@ -16,7 +16,7 @@
 //! `rsx!` bodies are token streams `syn` cannot see into, so these guards scan comment-stripped
 //! source lines of non-test component files.
 
-use crate::{is_test_or_bench_rs, RepoIndex, Violation};
+use crate::{RepoIndex, Violation};
 
 const COMPONENTS_DIR: &str = "packages/framework/ui/src/components";
 const FORM_SYNC_FILE: &str = "packages/framework/ui/src/components/form_view.rs";
@@ -64,7 +64,7 @@ fn component_sources(idx: &RepoIndex) -> Vec<(String, String)> {
     assert!(!files.is_empty(), "expected component sources under {COMPONENTS_DIR}");
     files
         .into_iter()
-        .filter(|rel| !is_test_or_bench_rs(rel))
+        .filter(|rel| !idx.is_test_tooling(rel))
         .filter_map(|rel| idx.read_text(&rel).map(|src| (rel, src)))
         .collect()
 }

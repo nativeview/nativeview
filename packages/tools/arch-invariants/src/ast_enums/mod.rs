@@ -28,7 +28,7 @@ mod tests_regressions;
 use std::sync::OnceLock;
 
 use crate::{
-    is_cfg_test_attr, is_nve_spec_rs, is_self_invariant_file, is_test_or_bench_rs, ParsedRustFile,
+    is_cfg_test_attr, is_self_invariant_file, ParsedRustFile,
     RepoIndex,
 };
 
@@ -59,13 +59,10 @@ static WORKSPACE_PROD_INDEX: OnceLock<Vec<(String, Option<String>)>> = OnceLock:
 static WORKSPACE_MATCH_SITES: OnceLock<Vec<MatchSite>> = OnceLock::new();
 
 /// True if `rel` is a production Rust source file eligible for cross-file AST enum checks
-/// (excluding tests, benches, `arch-invariants`, generated files, and `.nve.rs` codegen specs).
-pub fn is_workspace_prod_rs_path(rel: &str) -> bool {
-    rel.ends_with(".rs")
-        && !is_nve_spec_rs(rel)
-        && !is_test_or_bench_rs(rel)
-        && !is_self_invariant_file(rel)
-        && !rel.contains(".generated.")
+/// (excluding test tooling by the module tree, `arch-invariants`, generated files, and `.nve.rs`
+/// codegen specs, which no crate root reaches).
+pub fn is_workspace_prod_rs_path(idx: &RepoIndex, rel: &str) -> bool {
+    rel.ends_with(".rs") && idx.is_production_source(rel) && !is_self_invariant_file(rel)
 }
 
 fn workspace_prod_paths(idx: &RepoIndex) -> &'static [(String, Option<String>)] {
@@ -92,7 +89,7 @@ fn workspace_prod_paths(idx: &RepoIndex) -> &'static [(String, Option<String>)] 
 
         paths
             .into_iter()
-            .filter(|rel| is_workspace_prod_rs_path(rel))
+            .filter(|rel| is_workspace_prod_rs_path(idx, rel))
             .map(|rel| {
                 let crate_name = pkg_prefixes
                     .iter()

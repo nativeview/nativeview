@@ -200,6 +200,10 @@ detect_java_home() {
 suite_arch_invariants() {
   cd "$REPO_ROOT"
   cargo test --locked -p nve-arch-invariants
+  # [INV:module-scaffold-roundtrip]: build, lint and test the `nve new module` output (~1.5 min warm).
+  if [ "${QUICK_MODE:-0}" -eq 0 ]; then
+    cargo test --locked -p nve-arch-invariants --test module_scaffold_roundtrip -- --ignored
+  fi
 }
 
 suite_ast_grep() {

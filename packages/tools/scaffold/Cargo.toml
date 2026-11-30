@@ -1,0 +1,10 @@
+[package]
+name = "nve-scaffold"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "`nve new module`: renders a capability module (spec root crate, Rust and host-language leaves) from embedded templates"
+
+[lints]
+workspace = true

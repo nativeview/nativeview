@@ -1,0 +1,12 @@
+import CNveAbi
+import NveHost
+import NveHostAbi
+
+/// Apple Direct-FFI `{{cap}}` leaf: the generated `Hybrid{{pascal}}Host` (`nve codegen abi`).
+public final class Apple{{pascal}}Host: Hybrid{{pascal}}Host {
+    public init() {}
+
+    public func isSupported(surface _: NveSurfaceToken) throws -> Bool {
+        false
+    }
+}

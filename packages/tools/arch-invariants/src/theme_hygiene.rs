@@ -2,7 +2,7 @@
 //! tokens only, a tone's `solid` is only ever a fill, and themed hosts read the mounted theme mode
 //! directly instead of scraping the rendered tree.
 
-use crate::{is_test_or_bench_rs, RepoIndex, Violation};
+use crate::{RepoIndex, Violation};
 
 /// Source roots whose colors must all come from `nve_ui::Theme`.
 pub const THEMED_SOURCE_DIRS: &[&str] = &[
@@ -28,7 +28,7 @@ fn themed_sources(idx: &RepoIndex) -> Vec<(String, String)> {
     THEMED_SOURCE_DIRS
         .iter()
         .flat_map(|dir| idx.rs_files_under(dir))
-        .filter(|rel| !is_test_or_bench_rs(rel))
+        .filter(|rel| !idx.is_test_tooling(rel))
         .filter_map(|rel| idx.read_text(&rel).map(|text| (rel, text)))
         .collect()
 }
