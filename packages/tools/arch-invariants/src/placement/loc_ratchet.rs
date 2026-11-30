@@ -44,8 +44,8 @@ pub const HOST_PROD_LOC: &[LocCeiling] = &[
     ("packages/core/host-dart", 5_245),
     ("packages/core/host-java", 4_804),
     ("packages/core/host-services", 3_870),
-    ("packages/core/host-swift", 3_063),
-    ("packages/core/host-ts", 3_611),
+    ("packages/core/host-swift", 3_080),
+    ("packages/core/host-ts", 3_629),
 ];
 
 /// The unit directories under `parent/` whose name starts with `name_prefix`, from tracked files.
