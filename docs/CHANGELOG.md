@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Backend Slimming S0/S1 Review 2: The Growth Guard Runs Where Changes Land
+
+- **Growth guard on `main`**: changes land directly on `main`, where `merge-base HEAD origin/main == HEAD`, so the guard compared nothing. Now a tracked `scripts/hooks/pre-push` (`git config core.hooksPath scripts/hooks`) checks remote `main`..pushed commit (`NVE_PLACEMENT_BASE` / new `NVE_PLACEMENT_HEAD`), and `.github/workflows/placement-growth.yml` checks every push to `main` (`before`..`sha`, `HEAD~1` for a new branch). A local run with base == HEAD says it compared only uncommitted edits.
+- **No silent skips**: a skip fails when `NVE_PLACEMENT_BASE` is set or `CI` is truthy; the shallow macOS / Windows jobs exclude that one test explicitly. Tables are found by constant name in any `placement/*.rs` at the base (moving one is no free pass); only real trailers count (`%(trailers:key=Placement-Growth,valueonly)`). `GrowthInputs` makes the scan testable against temp git repositories.
+- **Lexer**: `.h` lexes as C++; Kotlin raw strings close on the last three quotes of a run; Kotlin / Swift backtick identifiers; Swift `/…/` and `#/…/#` regex literals. The backend scan classifies with the shared `RepoIndex::rust_file_kinds` (cargo-metadata crate roots).
+- **S1 fixes**: `measure_process_allocs` panics on an overlapping window (an `AtomicBool` claimed by compare-exchange, released by a drop guard on unwind); `assert_golden!` passes the calling crate's compile-time `option_env!("CARGO_TARGET_TMPDIR")` into `GoldenArtifactDir::resolve(target_tmpdir)` (Cargo never sets it at run time). The duplicate `cargo test -p nve-golden -p nve-backend-skia -p nve-skia-shell` runs are gone: the golden guard now checks that every `tests/goldens/` crate is a workspace member run by `cargo test --workspace --exclude nve-arch-invariants`.
+
 ## Backend Slimming S2a: Discovered Direct-FFI Specs and One `nve_policy!` Generator
 
 - **No spec registration list**: `BUILTIN_DIRECT_SPECS` is deleted. `nve codegen abi` discovers every `packages/modules/*/spec/*.nve.rs` (`nve_codegen::discover_direct_specs`), takes `<cap>` / `<stem>` from the path and the Swift target from the module's `[package.metadata.nve] swift_target` (added to all 8 spec modules; a spec without it fails codegen naming the file). An out-of-tree `--out` workspace (the scaffold probe) overlays the checkout's specs (`discover_direct_specs_in`), so `[INV:module-scaffold-roundtrip]` sees its new module without any registration edit. The module-leaf layout (`DirectSpec::leaf_dir`) moved into `nve-codegen` and is shared by spec bindings and module-homed policies. `[INV:direct-ffi-specs-registered-in-codegen]` (which parsed `codegen.rs` with `syn`) became `[INV:direct-ffi-specs-discovered]`: the guard's own walk of `packages/modules/**/*.nve.rs` must equal the shared discovery fn's output.
@@ -113,7 +120,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ## Backend Slimming S0: Deny-by-Default Placement Guards (Ratchet Mode)
 
-- **Guards** (`packages/tools/arch-invariants/src/placement/`, tests in `tests/placement_invariants.rs`):
+- **Guards** (`packages/tools/arch-invariants/src/placement/`, tests in the `placement` test target, `tests/placement/`):
   - [INV:backend-submodule-allowlist]: `BACKEND_SUBMODULES` lists all 81 top-level `src` entries of the 3 backends with a kind (`Rendering` / `PlatformGlue` / `ExtensionInfra` / `Pending{slice, target}`) and a ≥ 24-char reason. Unknown, stale and undeclared `*_tests.rs` entries fail; `PENDING_CEILING = 16`.
   - [INV:backend-no-capability-names]: tokens derive from `packages/modules/*` (new modules extend the ban) plus 8 static tokens; whole-word matching over directories, files, inline `mod`s and `pub` types. 6 central exceptions (1 retired by S10).
   - [INV:backend-prod-loc-ratchet] / [INV:host-prod-loc-ratchet]: production LOC, every language, through the new shared `source_files` classifier (also used by the 650-line cap). Over the ceiling or > 250 below it fails.

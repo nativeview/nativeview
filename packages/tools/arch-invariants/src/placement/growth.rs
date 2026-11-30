@@ -1,23 +1,36 @@
 //! Shrink-only, mechanically: every placement table is compared with its own source at the base
-//! commit, and growth fails unless a commit since the base (or, for an uncommitted run, the
-//! `NVE_PLACEMENT_GROWTH` environment variable) justifies it with a trailer
+//! commit, and growth fails unless a commit trailer since the base (or, for an uncommitted run,
+//! the `NVE_PLACEMENT_GROWTH` environment variable, `;`-separated) justifies it:
 //!
 //! ```text
 //! Placement-Growth: <CONSTANT> <row key>: <reason of at least 24 characters>
 //! ```
 //!
+//! Only real git trailers count (the last paragraph of a commit message, read with
+//! `%(trailers:key=Placement-Growth,valueonly)`), never a line quoted in a body.
+//!
 //! Growth is a new row, a row whose grade changed (an allowlist kind, an exception made
 //! permanent), a raised size (LOC ceiling, Pending `loc`, baseline count), or, for grow-only
 //! tables (capability tokens), a removed row. Both sides are parsed from
-//! source with `syn`, so the comparison needs no build of the base. The working tree is the head,
-//! so an uncommitted change is checked too.
+//! source with `syn`, so the comparison needs no build of the base. A table is looked up by its
+//! constant name in every `placement/*.rs` file at the base, so moving it between files is no
+//! free pass; it is new only when no file at the base has it. A size absent at the base (a
+//! column added later) is not compared.
 //!
-//! The base is `NVE_PLACEMENT_BASE` when set (CI sets the pull request's base commit), else
-//! `git merge-base HEAD origin/main`. Outside a git checkout, without `origin/main`, or when the
-//! base commit is not fetched (shallow clone), the check is skipped with a note: CI's Linux job
-//! checks out full history so it never skips there. A table or row absent at the base is new and
-//! compared from the next commit on; a size absent at the base (a column added later) is not
-//! compared.
+//! **Where it runs.** Every change lands directly on `main`, after which `merge-base HEAD
+//! origin/main == HEAD`, so a plain local run sees only uncommitted edits (and says so). The
+//! committed range is checked by:
+//! - the tracked `scripts/hooks/pre-push` hook (`git config core.hooksPath scripts/hooks`): base
+//!   = the remote `main`, head = the pushed commit (`NVE_PLACEMENT_BASE` / `NVE_PLACEMENT_HEAD`);
+//! - `.github/workflows/placement-growth.yml` on every push to `main`: base = the push's
+//!   `before` commit (`HEAD~1` for a new branch);
+//! - the CI Linux job on pull requests: base = the PR base commit.
+//!
+//! Without `NVE_PLACEMENT_BASE` the base is `git merge-base HEAD origin/main`; the head is the
+//! working tree unless `NVE_PLACEMENT_HEAD` names a commit. A missing git checkout, `origin/main`
+//! or base commit skips the check with a note, and the skip is a failure when
+//! `NVE_PLACEMENT_BASE` is set or `CI` is truthy (the macOS and Windows CI jobs, shallow clones,
+//! exclude the test instead).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -47,7 +60,7 @@ pub struct Row {
 pub enum Direction {
     /// Rows may be deleted, sizes lowered.
     ShrinkOnly,
-    /// Rows may be added (bans, manifest entries), never removed.
+    /// Rows may be added (bans), never removed.
     GrowOnly,
 }
 
@@ -214,16 +227,14 @@ pub fn check_growth(growths: &[Growth], justifications: &[String]) -> Vec<Violat
         .collect()
 }
 
-/// `Placement-Growth:` trailer values from `text` (commit messages or the environment variable).
-pub fn trailers(text: &str) -> Vec<String> {
-    text.lines().filter_map(|l| l.trim().strip_prefix("Placement-Growth:")).map(|v| v.trim().to_string()).collect()
-}
-
 /// The comparison against git, or why it was skipped.
 #[derive(Debug)]
 pub enum GrowthScan {
-    Skipped(String),
-    Checked { base: String, growths: Vec<Growth>, justifications: Vec<String> },
+    /// Nothing to compare with. `required`: the caller asked for a comparison (an explicit base
+    /// or CI), so the skip itself is a failure.
+    Skipped { reason: String, required: bool },
+    /// `note` says what the comparison could not see (base == head: only uncommitted edits).
+    Checked { base: String, note: Option<String>, growths: Vec<Growth>, justifications: Vec<String> },
 }
 
 fn git(root: &Path, args: &[&str]) -> Option<String> {
@@ -231,28 +242,110 @@ fn git(root: &Path, args: &[&str]) -> Option<String> {
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// Compares every [`RATCHET_TABLES`] entry in the working tree of `root` with the base commit.
-pub fn scan_growth(root: &Path) -> GrowthScan {
-    let base = match std::env::var("NVE_PLACEMENT_BASE").ok().filter(|b| !b.trim().is_empty()) {
-        Some(b) => b.trim().to_string(),
-        None => match git(root, &["merge-base", "HEAD", "origin/main"]) {
-            Some(b) => b.trim().to_string(),
-            None => return GrowthScan::Skipped("no git checkout or no origin/main to compare with".into()),
-        },
-    };
-    if git(root, &["cat-file", "-e", &format!("{base}^{{commit}}")]).is_none() {
-        return GrowthScan::Skipped(format!("base commit {base} is not in this clone (shallow fetch?)"));
+fn env_var(name: &str) -> Option<String> {
+    std::env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+}
+
+fn rev(root: &Path, rev: &str) -> Option<String> {
+    git(root, &["rev-parse", "--verify", "--quiet", &format!("{rev}^{{commit}}")]).map(|s| s.trim().to_string())
+}
+
+/// `Placement-Growth` trailer values of the commits in `range` (real trailers only).
+pub fn trailer_justifications(root: &Path, range: &str) -> Vec<String> {
+    git(root, &["log", "--format=%(trailers:key=Placement-Growth,valueonly,unfold)", range])
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+/// Every [`RATCHET_TABLES`] constant's source file at `commit`, found by constant name in any
+/// `.rs` file of the placement directory.
+fn tables_at(root: &Path, commit: &str) -> BTreeMap<&'static str, String> {
+    let dir = RATCHET_TABLES[0].file.rsplit_once('/').map_or("", |(d, _)| d);
+    let files = git(root, &["ls-tree", "--name-only", &format!("{commit}:{dir}")]).unwrap_or_default();
+    let sources: Vec<String> = files
+        .lines()
+        .filter(|f| f.ends_with(".rs"))
+        .filter_map(|f| git(root, &["show", &format!("{commit}:{dir}/{f}")]))
+        .collect();
+    RATCHET_TABLES
+        .iter()
+        .filter_map(|t| {
+            let src = sources.iter().find(|s| table_rows(s, t).is_some())?;
+            Some((t.constant, src.clone()))
+        })
+        .collect()
+}
+
+/// What to compare: [`GrowthInputs::from_env`] in the guard, explicit values in tests.
+#[derive(Clone, Debug, Default)]
+pub struct GrowthInputs {
+    /// Base commit; `None`: `git merge-base HEAD origin/main`.
+    pub base: Option<String>,
+    /// Head commit; `None`: the working tree (trailers up to `HEAD`).
+    pub head: Option<String>,
+    /// A skip is a failure.
+    pub required: bool,
+    /// Justifications beyond the commit trailers (uncommitted runs).
+    pub extra_justifications: Vec<String>,
+}
+
+impl GrowthInputs {
+    /// `NVE_PLACEMENT_BASE`, `NVE_PLACEMENT_HEAD`, `NVE_PLACEMENT_GROWTH` (`;`-separated) and `CI`.
+    pub fn from_env() -> Self {
+        let base = env_var("NVE_PLACEMENT_BASE");
+        let ci = env_var("CI").is_some_and(|v| !matches!(v.as_str(), "0" | "false"));
+        Self {
+            required: base.is_some() || ci,
+            base,
+            head: env_var("NVE_PLACEMENT_HEAD"),
+            extra_justifications: std::env::var("NVE_PLACEMENT_GROWTH")
+                .unwrap_or_default()
+                .split([';', '\n'])
+                .map(str::trim)
+                .filter(|j| !j.is_empty())
+                .map(String::from)
+                .collect(),
+        }
     }
+}
+
+/// Compares every [`RATCHET_TABLES`] entry at the head with the base commit.
+pub fn scan_growth(root: &Path, inputs: GrowthInputs) -> GrowthScan {
+    let skip = |reason: String| GrowthScan::Skipped { reason, required: inputs.required };
+    let base = match inputs.base.or_else(|| git(root, &["merge-base", "HEAD", "origin/main"]).map(|b| b.trim().to_string())) {
+        Some(b) => b,
+        None => return skip("no git checkout or no origin/main to compare with".into()),
+    };
+    let Some(base) = rev(root, &base) else {
+        return skip(format!("base commit {base} is not in this clone (shallow fetch?)"));
+    };
+    let head = inputs.head;
+    let head_commit = match &head {
+        Some(h) => match rev(root, h) {
+            Some(c) => c,
+            None => return skip(format!("head commit {h} is not in this clone")),
+        },
+        None => rev(root, "HEAD").unwrap_or_default(),
+    };
+    let base_tables = tables_at(root, &base);
+    let head_tables = head.as_ref().map(|_| tables_at(root, &head_commit));
     let mut growths = Vec::new();
     for t in RATCHET_TABLES {
-        let Some(base_src) = git(root, &["show", &format!("{base}:{}", t.file)]) else { continue };
-        let Some(base_rows) = table_rows(&base_src, t) else { continue };
-        let head_src = std::fs::read_to_string(root.join(t.file)).unwrap_or_default();
-        let head_rows = table_rows(&head_src, t).unwrap_or_default();
-        growths.extend(table_growth(t, &base_rows, &head_rows));
+        let Some(base_rows) = base_tables.get(t.constant).and_then(|s| table_rows(s, t)) else { continue };
+        let head_src = match &head_tables {
+            Some(tables) => tables.get(t.constant).cloned().unwrap_or_default(),
+            None => std::fs::read_to_string(root.join(t.file)).unwrap_or_default(),
+        };
+        growths.extend(table_growth(t, &base_rows, &table_rows(&head_src, t).unwrap_or_default()));
     }
-    let mut justifications = trailers(&git(root, &["log", "--format=%B", &format!("{base}..HEAD")]).unwrap_or_default());
-    let env = std::env::var("NVE_PLACEMENT_GROWTH").unwrap_or_default();
-    justifications.extend(env.split([';', '\n']).map(str::trim).filter(|j| !j.is_empty()).map(String::from));
-    GrowthScan::Checked { base, growths, justifications }
+    let mut justifications = trailer_justifications(root, &format!("{base}..{head_commit}"));
+    justifications.extend(inputs.extra_justifications);
+    let note = (base == head_commit).then(|| {
+        format!("base {base} is the head commit: only uncommitted edits were compared; committed growth is checked by scripts/hooks/pre-push and CI")
+    });
+    GrowthScan::Checked { base, note, growths, justifications }
 }

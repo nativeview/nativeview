@@ -186,19 +186,35 @@ pub fn count_allocs<R>(f: impl FnOnce() -> R) -> (R, usize) {
     (out, stats.allocs)
 }
 
-/// Runs `f` and returns its result with what **every** thread allocated meanwhile. Concurrent
-/// windows (parallel tests) share the counters, so callers serialize them.
+/// Closes the process window, also when the measured closure unwinds.
+struct ProcessWindow;
+
+impl Drop for ProcessWindow {
+    fn drop(&mut self) {
+        PROCESS_WINDOW.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Runs `f` and returns its result with what **every** thread allocated meanwhile.
+///
+/// # Panics
+/// When another process window is open (a nested call, or a parallel test): both would share
+/// one set of counters and report each other's allocations.
 #[track_caller]
 pub fn measure_process_allocs<R>(f: impl FnOnce() -> R) -> (R, AllocStats) {
     assert_installed();
+    assert!(
+        PROCESS_WINDOW.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_ok(),
+        "measure_process_allocs windows overlap: serialize them (one test, or one thread)"
+    );
+    let window = ProcessWindow;
     PROCESS_ALLOCS.store(0, Ordering::SeqCst);
     PROCESS_BYTES.store(0, Ordering::SeqCst);
     PROCESS_LIVE.store(0, Ordering::SeqCst);
     PROCESS_PEAK.store(0, Ordering::SeqCst);
     PROCESS_LARGEST.store(0, Ordering::SeqCst);
-    PROCESS_WINDOW.store(true, Ordering::SeqCst);
     let out = f();
-    PROCESS_WINDOW.store(false, Ordering::SeqCst);
+    drop(window);
     let stats = AllocStats {
         allocs: PROCESS_ALLOCS.load(Ordering::SeqCst),
         bytes: PROCESS_BYTES.load(Ordering::SeqCst),

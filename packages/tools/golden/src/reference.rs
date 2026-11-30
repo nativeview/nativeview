@@ -118,21 +118,27 @@ pub fn check_golden_file(
 }
 
 /// Test assertion over [`check_golden_file`] using [`GoldenFileMode::from_env`] and
-/// [`GoldenArtifactDir::resolve`]: panics on a mismatch (naming the written artifacts) or a
-/// missing reference.
+/// [`GoldenArtifactDir::resolve`] with the calling crate's compile-time `target_tmpdir` (see
+/// [`crate::assert_golden!`]): panics on a mismatch (naming the written artifacts) or a missing
+/// reference.
 #[track_caller]
 #[expect(
     clippy::panic,
     reason = "golden assertion helper: failing the test is its contract"
 )]
-pub fn assert_golden_file(reference: &Path, actual: RgbaView<'_>, config: &GoldenDiffConfig) {
+pub fn assert_golden_file(
+    reference: &Path,
+    actual: RgbaView<'_>,
+    config: &GoldenDiffConfig,
+    target_tmpdir: Option<&str>,
+) {
     let outcome = GoldenFileMode::from_env().and_then(|mode| {
         check_golden_file(
             reference,
             actual,
             config,
             mode,
-            &GoldenArtifactDir::resolve()?,
+            &GoldenArtifactDir::resolve(target_tmpdir)?,
         )
     });
     match outcome {

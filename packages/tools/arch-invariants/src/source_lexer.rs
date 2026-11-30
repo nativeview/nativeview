@@ -7,10 +7,14 @@
 //! language uses [`Lang`]-specific rules: nested block comments (Swift, Kotlin, Dart), triple-quoted
 //! strings (Swift, Kotlin, Java, Dart, C#), raw strings (C++ `R"d(…)d"`, Swift `#"…"#`, Dart
 //! `r"…"`, C# `@"…"`), interpolations lexed as code (`\(…)`, `${…}`, C# `{…}`), JS template
-//! literals and regex literals, and C++ digit separators (`1'000`).
+//! literals, JS and Swift regex literals (`/…/`, Swift `#/…/#`), Kotlin / Swift backtick
+//! identifiers, Kotlin raw strings closing on the last three of a quote run, and C++ digit
+//! separators (`1'000`). `.h` headers lex as C++ (a superset for these rules).
 //!
-//! Known limit: a non-Rust string that is never closed ends at its line (escaped newlines aside),
-//! so one malformed literal cannot desynchronise the rest of a file.
+//! Known limits: a non-Rust string that is never closed ends at its line (escaped newlines aside),
+//! so one malformed literal cannot desynchronise the rest of a file; a `/` regex literal is told
+//! from division by the previous code token, as JS engines do (a regex after `)` reads as
+//! division).
 
 use std::str::FromStr;
 
@@ -45,8 +49,8 @@ impl Lang {
     pub fn of_ext(ext: &str) -> Option<Self> {
         Some(match ext {
             "rs" => Self::Rust,
-            "c" | "h" | "m" => Self::C,
-            "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" | "inl" | "ipp" | "mm" => Self::Cpp,
+            "c" | "m" => Self::C,
+            "h" | "cc" | "cpp" | "cxx" | "hpp" | "hh" | "hxx" | "inl" | "ipp" | "mm" => Self::Cpp,
             "swift" => Self::Swift,
             "kt" | "kts" => Self::Kotlin,
             "java" => Self::Java,
@@ -249,6 +253,10 @@ impl Lexer<'_> {
                 self.blank(n);
             } else if c == b'/' && self.at(1) == Some(b'*') {
                 self.block_comment();
+            } else if c == b'`' && matches!(self.lang, Lang::Kotlin | Lang::Swift) {
+                // A backtick identifier (`` `it's` ``) is code, whatever it contains.
+                let n = self.b[self.i + 1..].iter().position(|&c| c == b'`' || c == b'\n').map_or(1, |p| p + 2);
+                self.keep(n);
             } else if let Some(s) = self.string_start() {
                 self.string(s);
             } else {
@@ -299,6 +307,10 @@ impl Lexer<'_> {
                 Some(Str { multiline: true, ..Str::plain(b'`', true, Interp::Dollar) })
             }
             b'/' if lang == Lang::Script && self.regex_allowed() => {
+                Some(Str { regex: true, ..Str::plain(b'/', true, Interp::None) })
+            }
+            // Swift bare regex literals cannot start with a space (that is division).
+            b'/' if lang == Lang::Swift && self.regex_allowed() && self.at(1).is_some_and(|c| !c.is_ascii_whitespace()) => {
                 Some(Str { regex: true, ..Str::plain(b'/', true, Interp::None) })
             }
             b'#' if lang == Lang::Swift => self.swift_raw(),
@@ -363,11 +375,18 @@ impl Lexer<'_> {
 
     fn swift_raw(&mut self) -> Option<Str> {
         let hashes = self.b[self.i..].iter().take_while(|&&c| c == b'#').count();
-        if self.b.get(self.i + hashes) != Some(&b'"') {
-            return None;
+        match self.b.get(self.i + hashes) {
+            Some(b'"') => {
+                self.literal(hashes);
+                Some(Str { hashes, ..self.quoted(b'"', true, Interp::SwiftParen) })
+            }
+            // Extended regex literal `#/ … /#`: may span lines, closes on `/` plus the hashes.
+            Some(b'/') => {
+                self.literal(hashes);
+                Some(Str { hashes, regex: true, multiline: true, ..Str::plain(b'/', true, Interp::None) })
+            }
+            _ => None,
         }
-        self.literal(hashes);
-        Some(Str { hashes, ..self.quoted(b'"', true, Interp::SwiftParen) })
     }
 
     fn cpp_raw(&mut self) -> Option<Str> {
@@ -419,8 +438,8 @@ impl Lexer<'_> {
                     in_class = true;
                 } else if c == b']' {
                     in_class = false;
-                } else if c == b'/' && !in_class {
-                    self.literal(1);
+                } else if c == b'/' && !in_class && self.closes(&s) {
+                    self.literal(1 + s.hashes);
                     return;
                 }
                 self.literal(1);
@@ -431,7 +450,13 @@ impl Lexer<'_> {
                 continue;
             }
             if s.raw_close.is_none() && self.closes(&s) {
-                self.literal(s.quotes + s.hashes);
+                // Kotlin raw strings close on the last three quotes of a run (`""""` ends `"` + `"""`).
+                let run = if self.lang == Lang::Kotlin && s.quotes == 3 {
+                    self.b[self.i..].iter().take_while(|&&c| c == b'"').count()
+                } else {
+                    s.quotes
+                };
+                self.literal(run + s.hashes);
                 return;
             }
             if let Some(close) = &s.raw_close

@@ -75,4 +75,15 @@ fn other_threads_are_isolated_unless_a_process_window_is_open() {
     assert!(stats.largest >= 1 << 20, "{stats:?}");
     assert!(stats.peak_live_bytes >= 1 << 20, "{stats:?}");
     assert!(stats.allocs >= 1);
+
+    // Windows share one set of counters: an overlapping one panics, and the outer window still
+    // closes when its closure unwinds, so the next window opens normally. (Kept in this one test:
+    // a parallel test with its own window would be the very overlap this rejects.)
+    let nested = std::panic::catch_unwind(|| measure_process_allocs(|| measure_process_allocs(|| ())));
+    let message = nested.expect_err("a nested window must panic");
+    #[expect(clippy::disallowed_methods, reason = "a panic payload is a type-erased boundary")]
+    let message = message.downcast_ref::<&str>().copied().unwrap_or_default();
+    assert!(message.contains("windows overlap"), "{message}");
+    let ((), after) = measure_process_allocs(|| ());
+    assert_eq!(after.allocs, 0, "{after:?}");
 }

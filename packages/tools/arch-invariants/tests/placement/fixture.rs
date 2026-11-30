@@ -9,16 +9,17 @@ use nve_arch_invariants::placement::backend_allowlist::{check_backend_submodules
 use nve_arch_invariants::placement::backend_tree::scan_backend_tree;
 use nve_arch_invariants::placement::capability_names::{capability_tokens, check_capability_names, scan_backend_name_hits};
 use nve_arch_invariants::placement::Slice;
-use nve_arch_invariants::rust_modules::{declared_files, DeclaredFile, RustFileKind};
+use nve_arch_invariants::rust_modules::{conventional_roots, declared_files, DeclaredFile, RustFileKind, RustFileKinds};
 
 use super::reasons;
 
-struct Fixture(PathBuf);
+pub struct Fixture(PathBuf);
 
 impl Fixture {
-    fn new(name: &str, files: &[(&str, &str)]) -> Self {
+    pub fn new(name: &str, files: &[(&str, &str)]) -> Self {
         let dir = std::env::temp_dir().join(format!("nve-placement-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create fixture root");
         for (rel, text) in files {
             let path = dir.join(rel);
             fs::create_dir_all(path.parent().expect("file has a parent")).expect("create fixture dir");
@@ -27,7 +28,7 @@ impl Fixture {
         Self(dir)
     }
 
-    fn root(&self) -> &Path {
+    pub fn root(&self) -> &Path {
         &self.0
     }
 }
@@ -67,7 +68,9 @@ fn fixture_tree_classifies_by_module_tree() {
             ("packages/backends/fake/src/pending/a.rs", "fn a() {}\nfn b() {}\n"),
         ],
     );
-    let tree = scan_backend_tree(fx.root());
+    let files = ["packages/backends/fake/src/lib.rs"];
+    let kinds = RustFileKinds::build(fx.root(), &conventional_roots("packages/backends/fake", files.into_iter()));
+    let tree = scan_backend_tree(fx.root(), &kinds);
     let kind = |f: &str| tree.files.get(&format!("{SRC}{f}")).map(|f| f.kind);
     assert_eq!(kind("plain_tests.rs"), Some(RustFileKind::Production));
     assert_eq!(kind("lib_tests.rs"), Some(RustFileKind::Test));

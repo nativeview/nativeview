@@ -1,9 +1,8 @@
 //! Zero-allocation heap-guard suite for `nve-i18n` hot paths.
 //!
-//! Installs a per-thread `CountingAlloc` (`#[global_allocator]`) with an explicit
-//! positive probe verifying that real `Box`/`Vec` allocations are observed and that
-//! sibling threads never pollute the current thread's counter, then enforces strict
-//! zero-allocation invariants on:
+//! Installs the shared `nve_test_support` counting allocator, probes that it counts this thread's
+//! `Box`/`Vec` allocations and none of a sibling thread's, then enforces strict zero-allocation
+//! invariants on:
 //! - BCP-47 locale parsing (simple tags and `-u-` Unicode extensions)
 //! - Locale ancestry matching (`parent`, `best_match`)
 //! - CLDR v45+ cardinal/ordinal plural selection

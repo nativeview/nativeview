@@ -1,0 +1,25 @@
+#!/bin/sh
+# Placement growth guard (arch-invariants `placement::growth`) for pushes to `main`: compares the
+# placement tables of the pushed commit with the remote `main` it replaces, and requires a
+# `Placement-Growth: <TABLE> <key>: <reason>` trailer for every growth in between.
+# Enable once per clone: git config core.hooksPath scripts/hooks
+set -eu
+zero=0000000000000000000000000000000000000000
+status=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ "$remote_ref" = "refs/heads/main" ] || continue
+  [ "$local_sha" = "$zero" ] && continue # deleting main: nothing to compare
+  if [ "$remote_sha" = "$zero" ]; then
+    base="$(git rev-parse "$local_sha~1")"
+  elif git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+    base="$remote_sha"
+  else
+    echo "pre-push: remote main $remote_sha is not in this clone; fetch and rebase first" >&2
+    exit 1
+  fi
+  echo "pre-push: placement growth $base..$local_sha" >&2
+  NVE_PLACEMENT_BASE="$base" NVE_PLACEMENT_HEAD="$local_sha" \
+    cargo test --locked --quiet -p nve-arch-invariants --test placement -- growth::placement_tables_only_shrink \
+    || status=1
+done
+exit "$status"

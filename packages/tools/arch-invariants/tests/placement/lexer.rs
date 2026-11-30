@@ -32,6 +32,12 @@ fn quote_literals_cannot_hide_a_family_copy() {
         ("hosts/swiftui-kit/a.swift", "let s = \"\"\"\n \" \\(x[\"k\"]) \"\n\"\"\"\nclass FooImageCache {}\n"),
         ("hosts/swiftui-kit/a.swift", "let s = #\"a \" b\"#\nclass FooImageCache {}\n"),
         ("hosts/compose-kit/a.kt", "val s = \"${m[\"k\"]}\"\nval t = \"\"\"\"x\"\"\"\nclass FooImageCache\n"),
+        ("hosts/compose-kit/a.kt", "val t = \"\"\"x\"\"\"\"\nclass FooImageCache\n"),
+        ("hosts/compose-kit/a.kt", "fun `it's a test`() {}\nclass FooImageCache\n"),
+        ("hosts/swiftui-kit/a.swift", "let r = /[\"']+/\nclass FooImageCache {}\n"),
+        ("hosts/swiftui-kit/a.swift", "let r = #/\n  \" /\n/#\nclass FooImageCache {}\n"),
+        ("hosts/swiftui-kit/a.swift", "func `it's`() {}\nclass FooImageCache {}\n"),
+        ("hosts/qt-shell/a.h", "auto r = R\"x(\")\" )x\";\nint n = 1'000;\nclass FooImageCache {};\n"),
         ("hosts/flutter-plugin/a.dart", "final s = r'\\';\nfinal t = '''it's''';\nclass FooImageCache {}\n"),
         ("hosts/web-shell/a.ts", "const s = `a ${f(\"`\")} b`;\nconst r = /[\"'`]/g;\nclass FooImageCache {}\n"),
         ("hosts/x/a.cs", "var s = @\"a \"\" b\";\nvar t = $\"{d[\"k\"]}\";\nclass FooImageCache {}\n"),
@@ -61,6 +67,9 @@ fn non_rust_comments_strings_and_interpolations() {
     assert_eq!(words(Lang::Kotlin, "val s = \"x ${f(\"y\")} z\"; w"), ["val", "s", "f", "w"]);
     assert_eq!(words(Lang::Script, "let a = b / c; let r = /x\\/y/; d"), ["let", "a", "b", "c", "let", "r", "d"]);
     assert_eq!(words(Lang::Script, "return /\"/.test(s); e"), ["return", "test", "s", "e"]);
+    assert_eq!(words(Lang::Swift, "let q = a / b / c; d"), ["let", "q", "a", "b", "c", "d"], "Swift division is not a regex");
+    assert_eq!(words(Lang::Swift, "let q = x(/ab/); d"), ["let", "q", "x", "d"]);
+    assert_eq!(words(Lang::Kotlin, "val s = \"\"\"a\"\"\"\"\"; d"), ["val", "s", "d"], "a quote run ends the raw string at its end");
     assert_eq!(words(Lang::Cpp, "auto s = u8R\"d(a \" b)d\"; e"), ["auto", "s", "e"]);
     assert_eq!(words(Lang::C, "char *s = \"unterminated\nint e;"), ["char", "s", "int", "e"], "an unclosed string ends at its line");
     assert_eq!(words(Lang::C, "a = \"x\\\ny\"; b"), ["a", "b"], "an escaped newline continues the string");

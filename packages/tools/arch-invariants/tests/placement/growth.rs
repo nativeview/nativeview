@@ -1,10 +1,14 @@
 //! Shrink-only tables, compared with their source at the base commit.
 
+use std::path::Path;
+use std::process::Command;
+
 use nve_arch_invariants::placement::growth::{
-    check_growth, scan_growth, table_growth, table_rows, trailers, GrowthScan, RATCHET_TABLES,
+    check_growth, scan_growth, table_growth, table_rows, trailer_justifications, GrowthInputs, GrowthScan, RATCHET_TABLES,
 };
 use nve_arch_invariants::{assert_no_violations, repo_index};
 
+use super::fixture::Fixture;
 use super::reasons;
 
 fn growth_keys(constant: &str, base: &str, head: &str) -> Vec<String> {
@@ -18,9 +22,15 @@ fn growth_keys(constant: &str, base: &str, head: &str) -> Vec<String> {
 /// `Placement-Growth` justification.
 #[test]
 fn placement_tables_only_shrink() {
-    match scan_growth(&repo_index().root) {
-        GrowthScan::Skipped(why) => eprintln!("placement growth check skipped: {why}"),
-        GrowthScan::Checked { base, growths, justifications } => {
+    match scan_growth(&repo_index().root, GrowthInputs::from_env()) {
+        GrowthScan::Skipped { reason, required } => {
+            assert!(!required, "placement growth check could not run although NVE_PLACEMENT_BASE or CI asks for it: {reason}");
+            eprintln!("placement growth check skipped: {reason}");
+        }
+        GrowthScan::Checked { base, note, growths, justifications } => {
+            if let Some(note) = note {
+                eprintln!("placement growth check: {note}");
+            }
             let v = check_growth(&growths, &justifications);
             assert_no_violations(&format!("placement tables are shrink-only against {base}"), &v);
         }
@@ -83,8 +93,87 @@ fn growth_is_detected_and_needs_a_justification() {
     let growths = table_growth(t, &table_rows(&loc("1"), t).expect("rows"), &table_rows(&loc("2"), t).expect("rows"));
     let v = check_growth(&growths, &[]);
     assert!(v.iter().any(|v| v.reason.contains("Placement-Growth: BACKEND_PROD_LOC packages/backends/skia: <reason>")), "{:?}", reasons(&v));
-    let msg = "fix: x\n\nbody\n\nPlacement-Growth: BACKEND_PROD_LOC packages/backends/skia: the GPU presenter gains Vulkan video import\n";
-    assert!(check_growth(&growths, &trailers(msg)).is_empty(), "a trailer naming the row justifies it");
-    assert!(!check_growth(&growths, &trailers("Placement-Growth: BACKEND_PROD_LOC packages/backends/skia: short")).is_empty(), "a reason needs >= 24 characters");
-    assert!(!check_growth(&growths, &trailers("Placement-Growth: BACKEND_PROD_LOC packages/backends/web: the GPU presenter gains video import")).is_empty(), "the key must match");
+    let j = |s: &str| vec![s.to_string()];
+    assert!(check_growth(&growths, &j("BACKEND_PROD_LOC packages/backends/skia: the GPU presenter gains Vulkan video import")).is_empty(), "a justification naming the row");
+    assert!(!check_growth(&growths, &j("BACKEND_PROD_LOC packages/backends/skia: short")).is_empty(), "a reason needs >= 24 characters");
+    assert!(!check_growth(&growths, &j("BACKEND_PROD_LOC packages/backends/web: the GPU presenter gains video import")).is_empty(), "the key must match");
+}
+
+const PLACEMENT: &str = "packages/tools/arch-invariants/src/placement";
+
+fn git(root: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+        .args(args)
+        .current_dir(root)
+        .output()
+        .expect("git runs");
+    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn commit(root: &Path, files: &[(&str, &str)], message: &str) -> String {
+    for (rel, text) in files {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        std::fs::write(path, text).expect("write");
+    }
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-q", "-m", message]);
+    git(root, &["rev-parse", "HEAD"])
+}
+
+fn loc(n: u32) -> String {
+    format!("pub const BACKEND_PROD_LOC: &[LocCeiling] = &[(\"packages/backends/skia\", {n})];\n")
+}
+
+fn inputs(base: &str, head: Option<&str>) -> GrowthInputs {
+    GrowthInputs { base: Some(base.into()), head: head.map(String::from), required: true, extra_justifications: Vec::new() }
+}
+
+fn growth_keys_of(scan: GrowthScan) -> (Vec<String>, Vec<String>, Option<String>) {
+    let checked = match scan {
+        GrowthScan::Checked { growths, justifications, note, .. } => Some((growths.into_iter().map(|g| g.key).collect(), justifications, note)),
+        GrowthScan::Skipped { .. } => None,
+    };
+    checked.expect("expected a comparison, not a skip")
+}
+
+/// Mutation through git: a table moved to another file is still compared; only real trailers of
+/// the range justify (a body line does not); an explicit head commit ignores the working tree;
+/// base == head says so; a missing base is a required skip.
+#[test]
+fn growth_scan_reads_git_history() {
+    let fx = Fixture::new("growth-git", &[]);
+    let root = fx.root();
+    git(root, &["init", "-q", "-b", "main"]);
+    let base = commit(root, &[(&format!("{PLACEMENT}/old_place.rs"), &loc(10))], "base");
+
+    let ratchet = format!("{PLACEMENT}/loc_ratchet.rs");
+    std::fs::remove_file(root.join(PLACEMENT).join("old_place.rs")).expect("move");
+    let body_only = "move and raise\n\nPlacement-Growth: BACKEND_PROD_LOC packages/backends/skia: quoted in a body, not a trailer\n\nmore body";
+    let raised = commit(root, &[(&ratchet, &loc(11))], body_only);
+    let (keys, just, note) = growth_keys_of(scan_growth(root, inputs(&base, Some(&raised))));
+    assert_eq!(keys, ["BACKEND_PROD_LOC packages/backends/skia"], "a moved table is compared by constant name");
+    assert!(just.is_empty(), "a body line is no trailer: {just:?}");
+    assert!(note.is_none());
+
+    let trailer = "justify\n\nPlacement-Growth: BACKEND_PROD_LOC packages/backends/skia: the presenter gains Vulkan video import";
+    let justified = commit(root, &[("README", "x")], trailer);
+    assert_eq!(
+        trailer_justifications(root, &format!("{base}..{justified}")),
+        ["BACKEND_PROD_LOC packages/backends/skia: the presenter gains Vulkan video import"]
+    );
+    let GrowthScan::Checked { growths, justifications, .. } = scan_growth(root, inputs(&base, Some(&justified))) else { panic!("compared") };
+    assert!(check_growth(&growths, &justifications).is_empty(), "{:?}", reasons(&check_growth(&growths, &justifications)));
+
+    std::fs::write(root.join(&ratchet), loc(99)).expect("dirty");
+    let (keys, ..) = growth_keys_of(scan_growth(root, inputs(&base, Some(&raised))));
+    assert!(keys.iter().all(|k| !k.contains("99")), "an explicit head ignores the working tree");
+    let (keys, _, note) = growth_keys_of(scan_growth(root, inputs(&justified, None)));
+    assert_eq!(keys, ["BACKEND_PROD_LOC packages/backends/skia"], "uncommitted growth against base == HEAD");
+    assert!(note.is_some_and(|n| n.contains("only uncommitted edits")));
+
+    let missing = scan_growth(root, inputs("0123456789012345678901234567890123456789", None));
+    assert!(matches!(missing, GrowthScan::Skipped { required: true, .. }), "{missing:?}");
 }

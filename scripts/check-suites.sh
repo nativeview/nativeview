@@ -242,7 +242,8 @@ suite_rust_workspace() {
 
 suite_skia_desktop_shell() {
   cd "$REPO_ROOT"
-  cargo test -p nve-golden -p nve-backend-skia -p nve-skia-shell
+  # Golden suites (nve-golden, nve-backend-skia, nve-skia-shell) run in the workspace suite's
+  # `cargo test --workspace --exclude nve-arch-invariants`.
   cargo run -p nve-skia-shell -- --help >/dev/null
 }
 

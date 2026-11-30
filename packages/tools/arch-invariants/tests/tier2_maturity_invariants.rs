@@ -68,8 +68,23 @@ fn golden_diff_artifacts_stay_out_of_tracked_tree() {
         );
     }
 
-    // Checked-in references only guard anything if the suites actually run them.
-    const GOLDEN_SUITE: &str = "cargo test -p nve-golden -p nve-backend-skia -p nve-skia-shell";
+    // Checked-in references only guard anything if the suites actually run them: every crate with
+    // `tests/goldens/` is a workspace member (so `cargo test --workspace` runs its golden tests,
+    // nve-arch-invariants being the only exclusion), and the suites run that workspace test.
+    let members: Vec<String> = idx
+        .graph
+        .workspace()
+        .iter()
+        .filter_map(|p| Some(nve_arch_invariants::rel_path(&idx.root, p.manifest_path().parent()?.as_std_path())))
+        .collect();
+    for rel in idx.tracked.iter().filter(|rel| rel.contains("/tests/goldens/")) {
+        let krate = &rel[..rel.find("/tests/goldens/").unwrap_or(0)];
+        assert!(
+            members.iter().any(|m| m == krate) && krate != "packages/tools/arch-invariants",
+            "[INV:golden-artifacts-out-of-tree] {krate} holds golden references but is not run by `cargo test --workspace --exclude nve-arch-invariants`"
+        );
+    }
+    const GOLDEN_SUITE: &str = "cargo test --workspace --exclude nve-arch-invariants";
     for (path, min_runs) in [
         (".github/workflows/ci.yml", 3),
         ("scripts/check-suites.sh", 1),

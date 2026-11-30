@@ -30,7 +30,7 @@ use nve_arch_invariants::{assert_no_violations, repo_index, Violation};
 
 fn live_tree() -> &'static BackendTree {
     static TREE: std::sync::OnceLock<BackendTree> = std::sync::OnceLock::new();
-    TREE.get_or_init(|| scan_backend_tree(&repo_index().root))
+    TREE.get_or_init(|| scan_backend_tree(&repo_index().root, repo_index().rust_file_kinds()))
 }
 
 fn live_tokens() -> Vec<Vec<String>> {
@@ -56,7 +56,7 @@ fn backend_submodules_are_allowlisted() {
 #[test]
 fn backend_allowlist_rejects_drift() {
     let tokens = live_tokens();
-    let mut tree = scan_backend_tree(&repo_index().root);
+    let mut tree = scan_backend_tree(&repo_index().root, repo_index().rust_file_kinds());
     tree.entries.insert(("skia".into(), "image_cache2.rs".into()));
     let v = check_backend_submodules(BACKEND_SUBMODULES, &tree, &tokens);
     assert!(

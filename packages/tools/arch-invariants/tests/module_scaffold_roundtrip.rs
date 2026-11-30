@@ -21,7 +21,7 @@ use nve_cli::policy_registry::POLICIES;
 use nve_arch_invariants::rust_modules::{conventional_roots, RustFileKind, RustFileKinds};
 use nve_arch_invariants::source_files::{code_ext, is_production_source, unknown_ext};
 use nve_arch_invariants::source_lexer::{strip_path, Strip};
-use nve_arch_invariants::repo_root;
+use nve_arch_invariants::{repo_index, repo_root};
 use nve_scaffold::{plan_module, Leaf, ModulePlan, ModuleRequest};
 
 const MAX_LINES: usize = 650;
@@ -164,7 +164,7 @@ fn structural_violations(plan: &ModulePlan) -> Vec<String> {
     }
     let root = repo_root();
     let probe_tokens = vec![identifier_words(&plan.name.kebab)];
-    for hit in scan_backend_name_hits(&root, &scan_backend_tree(&root), &probe_tokens) {
+    for hit in scan_backend_name_hits(&root, &scan_backend_tree(&root, repo_index().rust_file_kinds()), &probe_tokens) {
         v.push(format!("{}: backend name `{}` would hold the new capability token", hit.path, hit.name));
     }
     v

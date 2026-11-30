@@ -49,6 +49,18 @@ fn artifact_dir_rejects_in_tree_paths_and_writes_only_on_failure() {
     }
     assert!(GoldenArtifactDir::new(ws_root.join("target/nve-golden-dir-check")).is_ok());
 
+    // The calling crate's compile-time `CARGO_TARGET_TMPDIR` (what `assert_golden!` passes) wins
+    // over the system temp dir; Cargo never sets it at run time.
+    if std::env::var_os("NVE_GOLDEN_DIFF_DIR").is_none() {
+        let tmpdir = env!("CARGO_TARGET_TMPDIR");
+        assert!(std::env::var_os("CARGO_TARGET_TMPDIR").is_none(), "only a compile-time variable");
+        let dir = GoldenArtifactDir::resolve(Some(tmpdir)).expect("target tmpdir accepted");
+        assert!(dir.path().ends_with("nve-golden-diffs") && dir.path().starts_with(std::fs::canonicalize(tmpdir).expect("tmpdir")));
+        let fallback = GoldenArtifactDir::resolve(None).expect("temp dir accepted");
+        assert!(fallback.path().ends_with("nve-golden-diffs") && !fallback.path().starts_with(std::fs::canonicalize(tmpdir).expect("tmpdir")));
+        assert_eq!(GoldenArtifactDir::resolve(Some("")).expect("empty is unset"), fallback);
+    }
+
     let tmp = scratch("artifacts");
     let dir = GoldenArtifactDir::new(&tmp).expect("temp dir accepted");
     let a = RgbaImage::new(8, 8, [10, 20, 30, 255]);

@@ -42,6 +42,8 @@ macro_rules! assert_golden {
                 .join(concat!($name, ".png")),
             $actual,
             &$config,
+            // Compile-time only: Cargo sets it for integration tests, never at run time.
+            option_env!("CARGO_TARGET_TMPDIR"),
         )
     };
 }
