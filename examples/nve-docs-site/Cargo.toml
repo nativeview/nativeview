@@ -27,6 +27,8 @@ nve-canvas-web = { workspace = true }
 nve-store = { workspace = true }
 nve-web-html = { workspace = true }
 nve-web-html-web = { workspace = true }
+nve-island = { workspace = true }
+nve-island-web = { workspace = true }
 nve-interop = { version = "0.1.0", path = "../../packages/core/interop", default-features = false, features = ["crdt"] }
 nve-mdx = { workspace = true }
 nve-router = { workspace = true }

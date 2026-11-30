@@ -63,6 +63,15 @@ pub(super) fn sync_document_theme(mode: ThemeMode, theme: &Theme) {
         );
         let _ = body.set_attribute("style", &style);
     }
+    let high_contrast = matches!(
+        theme.polarity,
+        nve_ui::Polarity::HighContrastDark | nve_ui::Polarity::HighContrastLight
+    );
+    nve_backend_web::document_host::publish_channel(
+        &doc,
+        1,
+        &[u8::from(theme.is_dark()), u8::from(high_contrast)],
+    );
 }
 
 /// Drops the SSR node overrides once the client paints every node itself.

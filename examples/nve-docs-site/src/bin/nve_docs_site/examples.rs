@@ -4,43 +4,17 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
-use nve_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs, ROOT_NODE_ID};
-use nve_backend_web::{
-    inject_ssg_with_scripts_into_shell_html, SsrOutput, WebBackend,
-    PRE_HYDRATION_REPLAY_SCRIPT_TAG, WEB_SHELL_SNAPSHOT_BOOT_SCRIPT_TAG,
-};
-use nve_engine::loader::HotAppInstance;
-use nve_engine::{StoreBackend, StoreWireReplica, Viewport};
-use nve_tables::tables::{core_realization_order, register_core_tables};
-
-use crate::portal::render_portal_wrapper_html;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct ExampleAppSpec {
     pub slug: &'static str,
-    pub package: &'static str,
-    pub lib_name: &'static str,
-    pub title: &'static str,
-    pub description: &'static str,
 }
 
 pub(crate) const EXAMPLE_APPS: [ExampleAppSpec; 2] = [
-    ExampleAppSpec {
-        slug: "studio",
-        package: "nve-studio-workspace",
-        lib_name: "nve_studio_workspace",
-        title: "Aether Workspace + NVE Studio",
-        description: "Multi-pane workspace, 100k Fenwick VirtualList, X-Ray inspector, and NveCrdtDelta CRDTs in WASM.",
-    },
-    ExampleAppSpec {
-        slug: "kitchen-sink",
-        package: "nve-example-kitchen-sink",
-        lib_name: "nve_example_kitchen_sink",
-        title: "NVE Kitchen Sink Gallery",
-        description: "Interactive showcase of every nve-ui component, theme/density/i18n switching, Canvas draw lists, and ErrorBoundary recovery.",
-    },
+    ExampleAppSpec { slug: "studio" },
+    ExampleAppSpec { slug: "kitchen-sink" },
 ];
 
 #[derive(Debug, Clone)]
@@ -91,57 +65,37 @@ pub(crate) fn stage_example_apps(
 
     let mut staged_unified = false;
     let runtime_dir = out_dir.join("examples").join("_runtime");
+    let islands_dir = out_dir.join("examples").join("_islands");
     let mut summary = ExamplesStageSummary::default();
+    let _ = base_path;
 
     for (spec, bundle) in resolved {
-        let app_out = out_dir.join("examples").join(spec.slug);
-        fs::create_dir_all(&app_out)
-            .map_err(|e| format!("failed to create {}: {e}", app_out.display()))?;
-
-        let (mode_label, iframe_src) = match bundle {
+        let island_out = islands_dir.join(spec.slug);
+        let mode_label = match bundle {
             DiscoveredBundle::PerApp {
                 app_dir,
                 shared_root,
             } => {
-                let inner_dir = app_out.join("app");
-                copy_dir_recursive(&app_dir, &inner_dir)?;
-                copy_top_level_shared_assets(&shared_root, &app_out)?;
-                let app_index = inner_dir.join("index.html");
-                inject_embed_topbar_hider(&app_index)?;
-                inject_cold_ssr_and_bootstrap(repo_root, target_dir, &app_index, spec)?;
-                ("per-app", Some("./app/index.html?ws=off&embed=1".to_string()))
+                copy_dir_recursive(&app_dir, &island_out)?;
+                copy_top_level_shared_assets(&shared_root, &island_out)?;
+                "per-app"
             }
             DiscoveredBundle::Unified { root_dir } => {
                 if !staged_unified {
                     stage_unified_runtime(&root_dir, &runtime_dir)?;
                     staged_unified = true;
                 }
-                let app_html_name = format!("{}.html", spec.slug);
-                let app_html_path = runtime_dir.join(&app_html_name);
-                fs::copy(runtime_dir.join("index.html"), &app_html_path).map_err(|e| {
-                    format!(
-                        "failed to stage cold-SSR entry {}: {e}",
-                        app_html_path.display()
-                    )
-                })?;
-                inject_cold_ssr_and_bootstrap(repo_root, target_dir, &app_html_path, spec)?;
-                (
-                    "unified",
-                    Some(format!(
-                        "../_runtime/{app_html_name}?app={}&ws=off&embed=1",
-                        spec.slug
-                    )),
-                )
+                let pkg_src = root_dir.join("pkg");
+                if pkg_src.is_dir() {
+                    copy_dir_recursive(&pkg_src, &island_out)?;
+                } else {
+                    copy_dir_recursive(&root_dir, &island_out)?;
+                }
+                "unified"
             }
-            DiscoveredBundle::Fallback => ("fallback", None),
+            DiscoveredBundle::Fallback => "fallback",
         };
 
-        let wrapper_html =
-            render_portal_wrapper_html(spec, base_path, iframe_src.as_deref(), mode_label);
-        fs::write(app_out.join("index.html"), wrapper_html)
-            .map_err(|e| format!("failed to write {}/index.html: {e}", app_out.display()))?;
-
-        summary.pages_emitted += 1;
         if spec.slug == "studio" {
             summary.studio_mode = mode_label;
         } else if spec.slug == "kitchen-sink" {
@@ -288,7 +242,6 @@ fn stage_unified_runtime(root_dir: &Path, runtime_dir: &Path) -> Result<(), Stri
             dst_index.display()
         )
     })?;
-    inject_embed_topbar_hider(&dst_index)?;
 
     let src_pkg = root_dir.join("pkg");
     if src_pkg.is_dir() {
@@ -363,36 +316,6 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn inject_embed_topbar_hider(index_path: &Path) -> Result<(), String> {
-    if !index_path.is_file() {
-        return Ok(());
-    }
-    let html = fs::read_to_string(index_path)
-        .map_err(|e| format!("failed to read {}: {e}", index_path.display()))?;
-    if html.contains("data-nve-embed-helper") {
-        return Ok(());
-    }
-    let snippet = concat!(
-        "<script data-nve-embed-helper>",
-        "if(new URLSearchParams(location.search).get('embed')==='1'){",
-        "const s=document.createElement('style');",
-        "s.textContent='.topbar{display:none!important;}';",
-        "document.head.appendChild(s);",
-        "}",
-        "</script>"
-    );
-    let patched = if let Some(idx) = html.find("</head>") {
-        format!("{}{snippet}{}", &html[..idx], &html[idx..])
-    } else {
-        format!("{snippet}{html}")
-    };
-    fs::write(index_path, patched)
-        .map_err(|e| format!("failed to write {}: {e}", index_path.display()))
-}
-
-/// Extracts the authoritative `cdylib` artifact path ending with `suffix` from
-/// `cargo build --message-format=json-render-diagnostics` stdout (handles `CARGO_BUILD_TARGET`
-/// and `[build] target` without hardcoding `target/debug/<lib>`).
 pub(crate) fn parse_cdylib_artifact_from_json(
     stdout: &[u8],
     lib_name: &str,
@@ -439,137 +362,6 @@ pub(crate) fn parse_cdylib_artifact_from_json(
     found.ok_or_else(|| {
         format!("cargo JSON output contained no `cdylib` artifact ending with '{suffix}' for '{lib_name}'")
     })
-}
-
-fn resolve_or_build_example_cdylib(
-    repo_root: &Path,
-    target_dir: &Path,
-    package: &str,
-    lib_name: &str,
-) -> Result<PathBuf, String> {
-    let mut cmd = Command::new("cargo");
-    cmd.current_dir(repo_root)
-        .env("CARGO_TARGET_DIR", target_dir)
-        .arg("build");
-    if repo_root.join("Cargo.lock").is_file() {
-        cmd.arg("--locked");
-    }
-    cmd.args([
-        "-p",
-        package,
-        "--lib",
-        "--message-format=json-render-diagnostics",
-    ])
-    .stdout(Stdio::piped())
-    .stderr(Stdio::inherit());
-
-    let out = cmd
-        .output()
-        .map_err(|e| format!("failed to build example cdylib '{package}': {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "`cargo build -p {package} --lib` failed with {}",
-            out.status
-        ));
-    }
-    let path = parse_cdylib_artifact_from_json(&out.stdout, lib_name, std::env::consts::DLL_SUFFIX)?;
-    if path.is_file() {
-        Ok(path)
-    } else {
-        Err(format!(
-            "built '{package}' but Cargo-reported cdylib '{}' does not exist",
-            path.display()
-        ))
-    }
-}
-
-/// Pre-renders default Frame-0 SSG HTML + Option 5 CSS for an example app by loading its
-/// compiled `cdylib` via [`HotAppInstance`] (zero compile-time dependency on example crates).
-fn render_example_default_ssr(
-    repo_root: &Path,
-    target_dir: &Path,
-    spec: ExampleAppSpec,
-) -> Result<SsrOutput, String> {
-    let dylib_path =
-        resolve_or_build_example_cdylib(repo_root, target_dir, spec.package, spec.lib_name)?;
-    register_core_tables();
-    let mut app = HotAppInstance::load(&dylib_path, SurfaceId::ROOT, 1, None).map_err(|e| {
-        format!(
-            "failed to load {} cdylib '{}': {e}",
-            spec.slug,
-            dylib_path.display()
-        )
-    })?;
-    let vp = Viewport {
-        width: 1280.0,
-        height: 800.0,
-        scale_factor: 1.0,
-    };
-    let mut layout_ev = EventBatchBuf::with_capacity(1, 0);
-    layout_ev.push_layout(
-        SurfaceId::ROOT,
-        ROOT_NODE_ID,
-        TimestampUs::ZERO,
-        0.0,
-        0.0,
-        vp.width,
-        vp.height,
-    );
-    let _ = app.dispatch_events(layout_ev.as_validated());
-
-    let mut web = WebBackend::new();
-    nve_docs_site::register_web_systems(web.table_registry_mut());
-    web.set_viewport(SurfaceId::ROOT, vp);
-    let mut replica = StoreWireReplica::new(web, core_realization_order());
-    let frame = app.render(FrameId(1));
-    if frame.is_empty() {
-        return Err(format!(
-            "example '{}' cdylib '{}' rendered an empty Frame-0 payload",
-            spec.slug,
-            dylib_path.display()
-        ));
-    }
-    replica.submit_nve2_frame(frame).map_err(|e| {
-        format!(
-            "failed to prerender Frame-0 SSG for example '{}': {e}",
-            spec.slug
-        )
-    })?;
-    Ok(replica.backend().render_ssr(replica.store()))
-}
-
-fn inject_cold_ssr_and_bootstrap(
-    repo_root: &Path,
-    target_dir: &Path,
-    index_path: &Path,
-    spec: ExampleAppSpec,
-) -> Result<(), String> {
-    if !index_path.is_file() {
-        return Ok(());
-    }
-    let html = fs::read_to_string(index_path)
-        .map_err(|e| format!("failed to read {}: {e}", index_path.display()))?;
-    let scripts = format!("{WEB_SHELL_SNAPSHOT_BOOT_SCRIPT_TAG}\n{PRE_HYDRATION_REPLAY_SCRIPT_TAG}");
-    let ssr = render_example_default_ssr(repo_root, target_dir, spec)?;
-    let patched = inject_ssg_with_scripts_into_shell_html(&html, "app", &ssr, &scripts);
-    fs::write(index_path, patched)
-        .map_err(|e| format!("failed to write {}: {e}", index_path.display()))
-}
-
-pub(crate) fn join_base(base_path: &str, path: &str) -> String {
-    let b = base_path.trim().trim_matches('/');
-    let p = path.trim().trim_start_matches('/');
-    if b.is_empty() {
-        if p.is_empty() {
-            "/".to_string()
-        } else {
-            format!("/{p}")
-        }
-    } else if p.is_empty() {
-        format!("/{b}/")
-    } else {
-        format!("/{b}/{p}")
-    }
 }
 
 #[cfg(test)]

@@ -6,6 +6,7 @@ pub mod benchmarks_data;
 pub mod bento;
 pub mod examples;
 pub mod hero;
+pub mod island_page;
 pub mod progression;
 
 use std::sync::{Arc, OnceLock};
@@ -25,6 +26,12 @@ pub fn nve_site_custom_pages() -> Arc<CustomPageRegistry> {
         let mut reg = CustomPageRegistry::new();
         reg.register("/", || rsx! { LandingPage {} });
         reg.register("/examples", || rsx! { ExamplesGalleryPage {} });
+        reg.register("/examples/studio", || {
+            rsx! { island_page::ExampleIslandPage { slug: "studio" } }
+        });
+        reg.register("/examples/kitchen-sink", || {
+            rsx! { island_page::ExampleIslandPage { slug: "kitchen-sink" } }
+        });
         Arc::new(reg)
     }))
 }

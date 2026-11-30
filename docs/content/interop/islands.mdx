@@ -55,9 +55,20 @@ Binary pub/sub and retained shared-state bus connecting Rust surfaces and native
 - **Publish to 8 subscribers:** **66.69 ns**
 - **Publish to 64 subscribers:** **385.82 ns**
 
-## Foreign Framework `<Island>` Runtime (Backlog)
+## Unified `<Island>` Architecture (`nve-island` & `DocumentHost`)
 
-Opt-in foreign-framework `<Island>` mounting (React Native, Flutter `FlutterEngineGroup`, SwiftUI, and Jetpack Compose view/GPU-texture handoff) is tracked as an open backlog item in `docs/BACKLOG.md` until real cross-runtime compositor bridges are implemented and verified end-to-end.
+An **island** is an independently built, lazily loaded application mounted into a host NVE surface's node — whether it is another NVE bundle (`hosts/web-shell`) or a foreign-framework bundle.
+
+- **Pure-spec table (`packages/modules/island`)**: The sparse `nve.island` table (`Island` / `IslandProps`) declares `app`, `src` (ES module URL), `instance` (unique mount root id and persistence namespace), `config`, `trigger` (`IslandTrigger::{Load, Visible, Idle, Interaction}`), `generation` (bump to reset in place), and `suspended` (`LifecycleState::Paused`).
+- **Web realization (`packages/modules/island/web`)**: `IslandWebSystem` owns its mount root's children (`owns_children` keeps the host reconciler and hydration out of the island's DOM subtree), wraps server-rendered Frame-0 HTML inside `<div id="{instance}" data-nve-root data-nve-app="{app}" data-nve-trigger="{trigger}">`, and lazily imports `src` on trigger via `document.__nveHost.islands`.
+- **Module contract**: Any island ES module exports a default `init()` (memoized per URL so multiple instances share one WASM module) and `mount_island(mountId, config)` returning a controller with `suspend()`, `resume()`, `reset()`, and `unmount()`.
+- **Per-document coordination (`nve-backend-web::document_host`)**: Host and islands coordinate through `document.__nveHost` (protocol `DOCUMENT_HOST_PROTOCOL`, plain JS values and typed byte channels, zero JSON):
+  - **Single stylesheet cascade**: Content-addressed rules are inserted once per document across all surfaces.
+  - **Child-first key arbitration**: One `window` `keydown` listener walks from the innermost surface containing the target (or last focus owner) up through enclosing surfaces until one consumes the key.
+  - **Surface event ownership**: Pointer, input, focus, drag, and scroll walks stop at `[data-nve-root]`, so a host never sees a nested island's nodes.
+  - **Retained typed channels**: Host pages publish binary snapshots (such as theme on `CHANNEL_ID_THEME = 1`) and islands subscribe without coupling runtimes.
+
+Native cross-runtime foreign-framework compositor bridges (React Native, Flutter `FlutterEngineGroup`, SwiftUI, and Jetpack Compose view/GPU-texture handoff) remain tracked in `docs/BACKLOG.md`.
 
 ## Panic-Isolated Plugin Host (`NvePluginHost`)
 

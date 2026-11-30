@@ -11,8 +11,6 @@ mod build;
 mod check;
 #[cfg(not(target_arch = "wasm32"))]
 mod examples;
-#[cfg(not(target_arch = "wasm32"))]
-mod portal;
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}

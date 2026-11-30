@@ -16,11 +16,21 @@ pub mod ssr;
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;
 
-/// The docs site's web table plugins (`nve-web-html` + canvas), shared by its SSR/SSG builders and
-/// browser hydration.
+/// The docs site's web table plugins (`nve-web-html`, canvas, and island), shared by its SSR/SSG
+/// builders and browser hydration.
 pub fn register_web_systems(registry: &mut nve_backend_web::WebTableRegistry) {
+    register_web_systems_with_island(registry, nve_island_web::IslandWebSystem::new());
+}
+
+/// Same as [`register_web_systems`], with a custom [`nve_island_web::IslandWebSystem`] (e.g.
+/// `with_frame0(...)` during static SSG builds).
+pub fn register_web_systems_with_island(
+    registry: &mut nve_backend_web::WebTableRegistry,
+    island: nve_island_web::IslandWebSystem,
+) {
     nve_web_html_web::register_web_html_systems(registry);
     registry.register(nve_canvas_web::CanvasWebSystem::new());
+    nve_island_web::register_island_systems(registry, island);
 }
 
 use std::sync::Arc;

@@ -150,7 +150,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     let mut pages_emitted = 0usize;
     let body_scripts = has_wasm.then(|| hydration_bootstrap_script(&base_path));
 
-    let custom_ssr_routes: [(&str, &str, &str); 2] = [
+    let custom_ssr_routes: [(&str, &str, &str); 4] = [
         (
             "/",
             "Native View Engine — Native-speed UI in Rust",
@@ -160,6 +160,16 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
             "/examples",
             "Interactive Examples & Live Playgrounds — Native View Engine",
             "Launch lazy-loaded WebAssembly apps (Aether Workspace + NVE Studio, Kitchen Sink) and explore 5 live embedded docs playgrounds.",
+        ),
+        (
+            "/examples/studio",
+            "Aether Workspace + NVE Studio — Native View Engine",
+            "Multi-pane workspace, 100k Fenwick VirtualList, X-Ray inspector, and NveCrdtDelta CRDTs in WASM.",
+        ),
+        (
+            "/examples/kitchen-sink",
+            "NVE Kitchen Sink Gallery — Native View Engine",
+            "Interactive showcase of every nve-ui component, theme/density/i18n switching, Canvas draw lists, and ErrorBoundary recovery.",
         ),
     ];
 

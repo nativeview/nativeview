@@ -784,7 +784,7 @@ async function run() {
         new Promise((_, rej) => setTimeout(() => rej(new Error(`Timed out intercepting nve_docs_site.js for ${label}`)), 8000)),
       ]);
       await rCdp.waitFor(
-        `typeof window.__nveReplayDrain === "function" && !!document.querySelector('[data-testid="docs-mobile-menu-toggle"]')`,
+        `typeof document.__nveHost?.replay?.app === "function" && !!document.querySelector('[data-testid="docs-mobile-menu-toggle"]')`,
         8000,
         `${label} SSR DOM & replay script ready`
       );
@@ -952,71 +952,98 @@ async function run() {
     await runPass2Scenarios({ createPageCdp, debugPort: chrome.debugPort, origin, shotsDir, path, assert });
     await runThemeScenarios({ createPageCdp, debugPort: chrome.debugPort, origin, shotsDir, path, assert });
 
-    console.log("==> [4/5] Verifying lazy-loaded live WASM example apps (/examples/studio/ & /examples/kitchen-sink/)...");
+    console.log("==> [4/5] Verifying coordinated NVE Islands (/examples/studio/ & /examples/kitchen-sink/)...");
     const { cdp: exCdp } = await createPageCdp(chrome.debugPort);
     await exCdp.setViewport(1440, 900, false, 1);
 
     await exCdp.navigate(`${origin}/examples/studio/`);
+    await exCdp.waitFor(
+      `!!document.querySelector('[data-testid="example-island-page"]') && !!document.getElementById("island-studio")`,
+      10000,
+      "Studio island host render"
+    );
     const studioMeta = await exCdp.eval(`({
       hasBack: !!document.querySelector('[data-testid="portal-back-examples"]'),
-      hasDocs: !!document.querySelector('[data-testid="portal-docs-link"]'),
-      hasFrame: !!document.getElementById("nve-example-frame"),
-      mode: document.querySelector(".portal-shell")?.dataset?.bundleMode || "",
+      hasSwitchKs: !!document.querySelector('[data-testid="portal-switch-kitchen-sink"]'),
+      hasSuspend: !!document.querySelector('[data-testid="portal-suspend-btn"]'),
+      hasReset: !!document.querySelector('[data-testid="portal-reset-btn"]'),
+      iframeCount: document.querySelectorAll("iframe").length,
+      islandState: document.getElementById("island-studio")?.dataset?.nveIslandState || "",
     })`);
-    assert(studioMeta.hasBack && studioMeta.hasDocs, "Portal Bar missing navigation links on /examples/studio/");
+    assert(studioMeta.iframeCount === 0, "Expected zero <iframe> elements on /examples/studio/");
+    assert(studioMeta.hasBack && studioMeta.hasSwitchKs && studioMeta.hasSuspend && studioMeta.hasReset, "Island toolbar missing controls on /examples/studio/");
 
-    if (studioMeta.hasFrame) {
+    if (studioMeta.islandState !== "failed") {
       await exCdp.waitFor(
         `(() => {
-          const f = document.getElementById("nve-example-frame");
-          const txt = f?.contentDocument?.body?.innerText || "";
-          return txt.includes("AETHER");
+          const root = document.getElementById("island-studio");
+          return root?.dataset?.nveIslandState === "mounted" && (root.innerText || "").includes("AETHER");
         })()`,
         15000,
-        "Studio WASM AETHER render"
+        "Studio Island AETHER render"
       );
+      const hostCount = await exCdp.eval(`document.__nveHost?.surfaces?.length || 0`);
+      assert(hostCount >= 2, `Expected >= 2 coordinated surfaces in document.__nveHost, got ${hostCount}`);
       await new Promise((r) => setTimeout(r, 250));
       await exCdp.capturePng(path.join(shotsDir, "example-studio-live.png"));
-      console.log(`    ✓ /examples/studio/ live WASM booted (mode=${studioMeta.mode}, rendered AETHER, example-studio-live.png captured)`);
+      console.log(`    ✓ /examples/studio/ coordinated Island mounted (surfaces=${hostCount}, zero iframes, example-studio-live.png captured)`);
 
-      // Switch to Kitchen Sink via Portal Bar link and verify Count: 0 -> 1
-      await exCdp.navigate(`${origin}/examples/kitchen-sink/`);
+      // SPA switch to Kitchen Sink via toolbar tab (no page reload)
+      await exCdp.eval(`document.querySelector('[data-testid="portal-switch-kitchen-sink"]').click()`);
       await exCdp.waitFor(
         `(() => {
-          const f = document.getElementById("nve-example-frame");
-          const txt = f?.contentDocument?.body?.innerText || "";
-          return txt.includes("NVE Kitchen Sink") && txt.includes("Count: 0");
+          const root = document.getElementById("island-kitchen-sink");
+          const txt = root?.innerText || "";
+          return root?.dataset?.nveIslandState === "mounted" && txt.includes("NVE Kitchen Sink") && txt.includes("Count: 0");
         })()`,
         15000,
-        "Kitchen Sink WASM Count: 0 render"
+        "Kitchen Sink Island SPA switch + Count: 0 render"
       );
       await exCdp.eval(`(() => {
-        const doc = document.getElementById("nve-example-frame").contentDocument;
-        const btn = doc.querySelector('[data-testid="ks-counter-inc"]')
-          || Array.from(doc.querySelectorAll("#app [data-nve-id]")).find((el) => el.textContent && el.textContent.trim() === "Increment +");
+        const root = document.getElementById("island-kitchen-sink");
+        const btn = root.querySelector('[data-testid="ks-counter-inc"]')
+          || Array.from(root.querySelectorAll("[data-nve-id]")).find((el) => el.textContent && el.textContent.trim() === "Increment +");
         if (!btn) throw new Error("Kitchen Sink Increment + button not found");
         btn.click();
       })()`);
       await exCdp.waitFor(
-        `(() => {
-          const f = document.getElementById("nve-example-frame");
-          const txt = f?.contentDocument?.body?.innerText || "";
-          return txt.includes("Count: 1");
-        })()`,
+        `(document.getElementById("island-kitchen-sink")?.innerText || "").includes("Count: 1")`,
         5000,
-        "Kitchen Sink WASM increment Count: 0 -> 1"
+        "Kitchen Sink Island increment Count: 0 -> 1"
       );
-      console.log("    ✓ /examples/kitchen-sink/ live WASM booted and incremented Count: 0 -> 1");
 
-      const collapsedExpr = `${COLLAPSED_JS}(document.getElementById("nve-example-frame").contentDocument)`;
+      // Suspend -> Resume preserves live state (Count: 1)
+      await exCdp.eval(`document.querySelector('[data-testid="portal-suspend-btn"]').click()`);
+      await exCdp.waitFor(
+        `document.getElementById("island-kitchen-sink")?.dataset?.nveIslandState === "paused"`,
+        5000,
+        "Kitchen Sink Island paused"
+      );
+      await exCdp.eval(`document.querySelector('[data-testid="portal-suspend-btn"]').click()`);
+      await exCdp.waitFor(
+        `document.getElementById("island-kitchen-sink")?.dataset?.nveIslandState === "resumed" && (document.getElementById("island-kitchen-sink")?.innerText || "").includes("Count: 1")`,
+        5000,
+        "Kitchen Sink Island resumed with Count: 1 intact"
+      );
+
+      // Reset in place clears state back to Count: 0
+      await exCdp.eval(`document.querySelector('[data-testid="portal-reset-btn"]').click()`);
+      await exCdp.waitFor(
+        `(document.getElementById("island-kitchen-sink")?.innerText || "").includes("Count: 0")`,
+        5000,
+        "Kitchen Sink Island reset Count: 1 -> 0"
+      );
+      console.log("    ✓ /examples/kitchen-sink/ Island SPA switch, Count: 0->1, Suspend/Resume state preservation, and Reset verified");
+
+      const collapsedExpr = `${COLLAPSED_JS}(document)`;
       for (const slug of ["studio", "kitchen-sink"]) {
         for (const [vw, vh, mob] of [[1440, 900, false], [390, 844, true]]) {
           await exCdp.setViewport(vw, vh, mob, mob ? 2 : 1);
           await exCdp.navigate(`${origin}/examples/${slug}/`);
           await exCdp.waitFor(
-            `(document.getElementById("nve-example-frame")?.contentDocument?.querySelectorAll("#app .nve").length || 0) > 20`,
+            `(document.getElementById("island-${slug}")?.querySelectorAll(".nve").length || 0) > 20`,
             15000,
-            `${slug} ${vw}px live render`
+            `${slug} ${vw}px live island render`
           );
           await new Promise((r) => setTimeout(r, 300));
           const collapsed = await exCdp.eval(collapsedExpr);
