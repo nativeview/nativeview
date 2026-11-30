@@ -3826,6 +3826,7 @@ dependencies = [
  "nve-engine",
  "nve-host-services",
  "nve-layout",
+ "nve-resources",
  "nve-store",
  "nve-tables",
  "nve-test-support",

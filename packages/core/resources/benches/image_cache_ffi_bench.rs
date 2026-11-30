@@ -13,7 +13,8 @@ fn bench_image_cache_ffi_500(c: &mut Criterion) {
     let urls: Vec<String> = (0..500)
         .map(|i| format!("https://cdn.example.com/assets/photo_{i:04}.webp"))
         .collect();
-    let cache = nve_image_cache_create(1024, 256 * 1024 * 1024, None, std::ptr::null_mut());
+    // SAFETY: `evict_cb` is `None`.
+    let cache = unsafe { nve_image_cache_create(1024, 256 * 1024 * 1024, None, std::ptr::null_mut()) };
     let mut out = NveImageLookupResult::default();
     for (i, u) in urls.iter().enumerate() {
         let b = u.as_bytes();
@@ -30,6 +31,7 @@ fn bench_image_cache_ffi_500(c: &mut Criterion) {
                 256,
                 256 * 256 * 4,
                 i + 1,
+                0,
             );
         }
     }
