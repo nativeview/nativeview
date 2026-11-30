@@ -166,6 +166,45 @@ class HookTest(GitRepoTest):
         self.assertIn("run=[ host-cxx native-modules macos-shell windows-shell", _bash(body, cwd=self.repo).stdout)
 
 
+class PrePushHookTest(GitRepoTest):
+    """`scripts/hooks/pre-push` feeds the same ref lines to the placement guard and the landing gate."""
+
+    HOOK = SCRIPT.parent / "hooks" / "pre-push"
+
+    def push(self, stdin: str, cargo_status: int = 0, land_status: int = 0) -> subprocess.CompletedProcess[str]:
+        (self.repo / "scripts").mkdir(exist_ok=True)
+        land = self.repo / "scripts" / "land-check.sh"
+        land.write_text(f'#!/bin/sh\necho "land $*"; sed "s/^/land-ref /"; exit {land_status}\n')
+        land.chmod(0o755)
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        cargo = bin_dir / "cargo"
+        cargo.write_text(f'#!/bin/sh\necho "cargo $NVE_PLACEMENT_BASE..$NVE_PLACEMENT_HEAD"; exit {cargo_status}\n')
+        cargo.chmod(0o755)
+        env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+        return subprocess.run([str(self.HOOK), "origin", "git@x:y.git"], cwd=self.repo, input=stdin,
+                              capture_output=True, text=True, env=env, timeout=30, check=False)
+
+    def test_both_gates_get_the_refs(self) -> None:
+        line = f"refs/heads/main {self.c2} refs/heads/main {self.c1}"
+        out = self.push(line + "\n")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout.splitlines(),
+                         [f"cargo {self.c1}..{self.c2}", "land hook origin git@x:y.git", f"land-ref {line}"])
+
+    def test_either_gate_refuses_the_push_and_both_run(self) -> None:
+        line = f"refs/heads/main {self.c2} refs/heads/main {self.c1}\n"
+        out = self.push(line, cargo_status=1)
+        self.assertEqual(out.returncode, 1)
+        self.assertIn("land hook", out.stdout)
+        self.assertEqual(self.push(line, land_status=1).returncode, 1)
+
+    def test_other_branches_skip_the_placement_guard(self) -> None:
+        out = self.push(f"refs/heads/x {self.c2} refs/heads/x {ZERO}\n")
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertNotIn("cargo", out.stdout)
+
+
 class SnapshotAndLockTest(GitRepoTest):
     def test_snapshot_follows_the_commit_and_ignores_inherited_git_dir(self) -> None:
         snap = self.tmp / "snap"

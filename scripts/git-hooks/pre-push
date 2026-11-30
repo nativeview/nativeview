@@ -1,4 +1,0 @@
-#!/usr/bin/env bash
-# Installed by `scripts/land-check.sh install` (core.hooksPath = scripts/git-hooks).
-# A push to main must pass `scripts/land-check.sh` on the exact pushed commit.
-exec "$(git rev-parse --show-toplevel)/scripts/land-check.sh" hook "$@"

@@ -13,7 +13,7 @@
 #   scripts/land-check.sh consumers-of <path>...    print the consumer suites of repo-relative paths
 #   scripts/land-check.sh hook <remote> <url>       `pre-push` mode: reads git's ref lines on stdin and
 #                                                   checks a push to refs/heads/main
-#   scripts/land-check.sh install                   git config core.hooksPath scripts/git-hooks
+#   scripts/land-check.sh install                   git config core.hooksPath scripts/hooks
 
 # Hooks run with GIT_DIR & co. set; left in place they would point `git -C <snapshot>` at the pusher's
 # worktree (a `checkout -f` there would discard its edits).
@@ -293,7 +293,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     plan) land_prepare "$@" ;;
     consumers-of) land_consumers_of "$@" ;;
     hook) land_hook "${1:-origin}" ;;
-    install) git config core.hooksPath scripts/git-hooks && echo "core.hooksPath = scripts/git-hooks" ;;
+    install) git config core.hooksPath scripts/hooks && echo "core.hooksPath = scripts/hooks" ;;
     *)
       sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//' >&2
       exit 2

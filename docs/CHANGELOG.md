@@ -21,9 +21,9 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 ## Landing Gate: `scripts/land-check.sh` Pre-Push Hook
 
 - **Why**: 842ec0b9 broke `studio_layout_tests.rs` and 18b16bf53 broke `nve_macos_shell_lib` on `main`; both pushes were verified only with targeted crate / C++ host checks.
-- **Gate**: the tracked `scripts/git-hooks/pre-push` (`core.hooksPath`, `scripts/land-check.sh install`) checks every push to `main` on the exact pushed commit, in one lock-serialized snapshot worktree `<git-common-dir>/nve-land-check` with its own warm `target/`: `cargo check --locked --workspace --all-targets`, then `codegen abi` and the build-only consumer suites of the changed paths (`consumers-of`: host-cxx, native-modules, macos-shell, ios-sim, windows-shell, windows-mingw, qt-shell, gtk-shell, android-shell, host-swift, swiftui-kit). Suites this machine cannot build are named and skipped.
+- **Gate**: the tracked `scripts/hooks/pre-push` (`core.hooksPath = scripts/hooks`, `scripts/land-check.sh install`; it also runs the placement growth guard, both fed the same ref lines) checks every push to `main` on the exact pushed commit, in one lock-serialized snapshot worktree `<git-common-dir>/nve-land-check` with its own warm `target/`: `cargo check --locked --workspace --all-targets`, then `codegen abi` and the build-only consumer suites of the changed paths (`consumers-of`: host-cxx, native-modules, macos-shell, ios-sim, windows-shell, windows-mingw, qt-shell, gtk-shell, android-shell, host-swift, swiftui-kit). Suites this machine cannot build are named and skipped.
 - **Shared**: `cmake_build_host` in `check-suites.sh` builds a CMake host for both the test suites and the gate.
-- **Evidence**: `scripts/tests/test_land_check.py` (17 tests: path mapping incl. lookalike prefixes and spaces, ref filtering and base selection, inherited `GIT_DIR`, broken snapshot recovery, stale / live locks).
+- **Evidence**: `scripts/tests/test_land_check.py` (21 tests: path mapping incl. lookalike prefixes and spaces, ref filtering and base selection, inherited `GIT_DIR`, broken snapshot recovery, stale / live locks, the combined pre-push hook, never reading past the CLI dispatch).
 
 ## Backend Slimming S2b: `nve new module` Scaffolding and `[INV:module-scaffold-roundtrip]`
 
