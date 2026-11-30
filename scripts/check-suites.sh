@@ -373,11 +373,19 @@ suite_native_modules() {
   done
 }
 
+# Configures and builds the CMake project `$REPO_ROOT/$1` in `$BUILD_ROOT/$2`; further args go to the
+# configure step. Shared by the test suites here and the build-only consumer checks of
+# `scripts/land-check.sh`.
+cmake_build_host() {
+  local src="$REPO_ROOT/$1" build_dir="$BUILD_ROOT/$2"
+  shift 2
+  cmake_configure "$src" "$build_dir" ${CMAKE_GEN_ARGS[@]+"${CMAKE_GEN_ARGS[@]}"} "$@"
+  cmake --build "$build_dir"
+}
+
 suite_macos_appkit() {
   local build_dir="$BUILD_ROOT/macos-shell"
-  cmake_configure "$REPO_ROOT/hosts/macos-shell" "$build_dir" \
-    ${CMAKE_GEN_ARGS[@]+"${CMAKE_GEN_ARGS[@]}"}
-  cmake --build "$build_dir"
+  cmake_build_host hosts/macos-shell macos-shell
   if otool -L "$build_dir/nve_macos_shell" | grep -E 'WebKit|AVFoundation|CoreMedia'; then
     echo "error: default nve_macos_shell unexpectedly linked optional module frameworks" >&2
     return 1
@@ -460,9 +468,7 @@ run_desktop_host_ctest() {
   local name="$1"
   shift
   local build_dir="$BUILD_ROOT/$name"
-  cmake_configure "$REPO_ROOT/hosts/$name" "$build_dir" \
-    ${CMAKE_GEN_ARGS[@]+"${CMAKE_GEN_ARGS[@]}"}
-  cmake --build "$build_dir"
+  cmake_build_host "hosts/$name" "$name"
   (cd "$REPO_ROOT" && cargo build --locked -p nve-example-kitchen-sink)
   if [ ! -f "$KITCHEN_SINK_DYLIB" ]; then
     echo "error: expected kitchen-sink dylib at $KITCHEN_SINK_DYLIB" >&2
@@ -477,12 +483,11 @@ suite_windows_host() {
 }
 
 # GCC `-Wall -Wextra -Werror` build of every Windows host target (Direct2D renderer, UIA, OS
-# modules, tests): GCC-only diagnostics the MSVC job never reports. Compile + link only.
+# modules, tests): GCC-only diagnostics the MSVC job never reports. Compile + link only (callers
+# require ninja, so `CMAKE_GEN_ARGS` selects it).
 suite_windows_mingw_cross() {
-  local build_dir="$BUILD_ROOT/windows-shell-mingw"
-  cmake_configure "$REPO_ROOT/hosts/windows-shell" "$build_dir" -G Ninja \
+  cmake_build_host hosts/windows-shell windows-shell-mingw \
     -DCMAKE_TOOLCHAIN_FILE="$REPO_ROOT/cxx/cmake/toolchains/mingw-w64-x86_64.cmake"
-  cmake --build "$build_dir"
 }
 
 suite_qt6_host() {
@@ -500,9 +505,7 @@ suite_gtk4_host() {
 
 suite_android_jni_host() {
   local build_dir="$BUILD_ROOT/android-shell"
-  JAVA_HOME="$DETECTED_JAVA_HOME" cmake_configure "$REPO_ROOT/hosts/android-shell" "$build_dir" \
-    ${CMAKE_GEN_ARGS[@]+"${CMAKE_GEN_ARGS[@]}"}
-  cmake --build "$build_dir"
+  JAVA_HOME="$DETECTED_JAVA_HOME" cmake_build_host hosts/android-shell android-shell
   JAVA_HOME="$DETECTED_JAVA_HOME" ctest --test-dir "$build_dir" --output-on-failure
 }
 
