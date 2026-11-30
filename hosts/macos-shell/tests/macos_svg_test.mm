@@ -177,7 +177,7 @@ void test_live_mount() {
   CHECK([host.nveHost submitNve2Frame:[NSData dataWithBytes:raw2.data() length:raw2.size()]]);
   CHECK(view.redrawCount == 1u);
 
-  // Tint set (opacity restored): one redraw, every painted pixel recolored.
+  // Tint set (opacity restored): one redraw; `currentColor` pixels take the tint, fixed ones stay.
   const uint32_t tint = fixture::tint();
   Nve2FrameBuilder f3(3u);
   f3.patch(kSvgSlot, 2u, set_field(row, NVE_TABLE_SVG_TINT, tint), row);

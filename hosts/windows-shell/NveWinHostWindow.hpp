@@ -92,7 +92,7 @@ class D2DPaintCache {
   void paint_shadows(ID2D1RenderTarget* rt, ID2D1DeviceContext* dc, const WinNodeVisual& n, const Rect& r, float radius,
                      bool inset);
   /// Node `node`'s `nve.svg` picture as one `ID2D1PathGeometry` per shape, rebuilt only when the
-  /// picture's `content_hash` changes (tints recolor at paint time; geometry and the round stroke
+  /// picture's `content_hash` changes (tints resolve `currentColor` at paint time; geometry and the round stroke
   /// style are factory resources, so a render-target change keeps them). `nullptr` for a
   /// malformed picture.
   const SvgGeometry* svg(ID2D1Factory* factory, uint32_t node, std::span<const uint8_t> bytes);
@@ -158,7 +158,7 @@ canvas::DrawListDecodeResult render_draw_list_to_d2d(ID2D1RenderTarget* rt, ID2D
                                                      std::span<const uint8_t> bytes) noexcept;
 
 /// Paints node `node`'s flat `nve.res.svg_picture` into `bounds` (uniform `xMidYMid meet`,
-/// recolored by `tint`) from `cache`'s per-shape `ID2D1PathGeometry` (`SetFillMode` alternate /
+/// `tint` = CSS `color` of `currentColor` paints) from `cache`'s per-shape `ID2D1PathGeometry` (`SetFillMode` alternate /
 /// winding, `AddQuadraticBezier` / `AddBezier`) with `FillGeometry` / round-capped `DrawGeometry`.
 /// Malformed or undrawable pictures (or a null `factory`) paint nothing (`false`).
 bool render_svg_to_d2d(ID2D1RenderTarget* rt, ID2D1SolidColorBrush* brush, ID2D1Factory* factory, D2DPaintCache& cache,

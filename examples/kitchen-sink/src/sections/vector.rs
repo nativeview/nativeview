@@ -47,11 +47,12 @@ struct Pictures {
 /// content-hashed pictures (clones share their shapes, so prop and writer comparisons are O(1)).
 static PICTURES: LazyLock<Pictures> = LazyLock::new(|| {
     // Lucide icons (ISC, `assets/icons/LICENSE`), baked verbatim from their upstream files.
+    let (settings, heart) = (svg_picture!("assets/icons/settings.svg"), svg_picture!("assets/icons/heart.svg"));
     let icons = [
         ("house", svg_picture!("assets/icons/house.svg")),
         ("search", svg_picture!("assets/icons/search.svg")),
-        ("settings", svg_picture!("assets/icons/settings.svg")),
-        ("heart", svg_picture!("assets/icons/heart.svg")),
+        ("settings", settings.clone()),
+        ("heart", heart.clone()),
         ("bell", svg_picture!("assets/icons/bell.svg")),
         ("sun", svg_picture!("assets/icons/sun.svg")),
         ("moon", svg_picture!("assets/icons/moon.svg")),
@@ -59,7 +60,6 @@ static PICTURES: LazyLock<Pictures> = LazyLock::new(|| {
         ("circle-check", svg_picture!("assets/icons/circle-check.svg")),
         ("arrow-right", svg_picture!("assets/icons/arrow-right.svg")),
     ];
-    let (heart, settings) = (icons[3].1.clone(), icons[2].1.clone());
     Pictures {
         icons,
         heart,

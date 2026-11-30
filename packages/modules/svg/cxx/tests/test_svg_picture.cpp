@@ -84,7 +84,8 @@ void test_fixture_call_stream() {
 void test_resolve_paint_rounding() {
   const auto with_alpha = [](uint8_t a) { return SvgColor::from_u32(uint32_t{a} << 24u); };
   for (const auto& [tint_a, alpha, want] : {std::array<uint32_t, 3>{204u, 153u, 122u}, {255u, 153u, 153u},
-                                            {204u, 255u, 204u}, {255u, 0u, 0u}, {0u, 255u, 0u}, {128u, 128u, 64u}}) {
+                                            {204u, 255u, 204u}, {255u, 0u, 0u}, {0u, 255u, 0u}, {128u, 128u, 64u},
+                                            {128u, 129u, 65u}, {3u, 128u, 2u}, {254u, 1u, 1u}}) {
     const uint32_t tint = 0x00C06020u | (tint_a << 24u);
     const SvgColor got = resolve_paint(with_alpha(static_cast<uint8_t>(alpha)), true, tint);
     CHECK(got.to_u32() == ((tint & 0x00FFFFFFu) | (want << 24u)));

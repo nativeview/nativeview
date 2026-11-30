@@ -85,7 +85,7 @@ void main() {
   });
 
   test('nveSvgResolvePaint matches nve_svg::Paint::resolve', () {
-    for (final (tintA, alpha, want) in [(204, 153, 122), (255, 153, 153), (204, 255, 204), (255, 0, 0), (0, 255, 0), (128, 128, 64)]) {
+    for (final (tintA, alpha, want) in [(204, 153, 122), (255, 153, 153), (204, 255, 204), (255, 0, 0), (0, 255, 0), (128, 128, 64), (128, 129, 65), (3, 128, 2), (254, 1, 1)]) {
       final tint = 0x00C06020 | tintA << 24;
       expect(nveSvgResolvePaint(alpha << 24, currentColor: true, tint: tint), 0x00C06020 | want << 24);
       expect(nveSvgResolvePaint(0xFF | alpha << 24, currentColor: false, tint: tint), 0xFF | alpha << 24);

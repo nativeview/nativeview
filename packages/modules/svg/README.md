@@ -23,8 +23,8 @@ draws with its platform path API).
   `fill`/`stroke`/`stroke-width`/`fill-rule`/`*-opacity`/`color`/`transform`/`style`). Anything
   that would render differently than written (gradients, `opacity`, dashes, clips, masks, text,
   `<use>`, non-round caps/joins, non-`meet` aspect ratios) is an `SvgMarkupError`, never a silent
-  approximation. A `currentColor` paint stays tintable unless an element of the document sets
-  `color` (the nearer `color` wins, as in CSS).
+  approximation. A `currentColor` paint stays tintable unless the element itself or one of its
+  ancestors sets `color` (the nearest `color` wins, as in CSS; `inherit` keeps the parent's).
 - `SvgPicture::new(view_box, shapes)` / `VectorShape::{filled, stroked}` / `parse_svg_path_data`
   build pictures in code. Path data covers every SVG command; arcs become cubic Béziers.
 - Pictures render `xMidYMid meet` into the node box; strokes use round caps and joins.

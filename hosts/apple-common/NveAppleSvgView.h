@@ -24,8 +24,8 @@ NS_ASSUME_NONNULL_END
 #ifdef __cplusplus
 namespace nve::apple {
 
-/// Paints a flat `nve.res.svg_picture` into `bounds` of `ctx` (uniform `xMidYMid meet`), recolored
-/// by `tint`. Malformed or undrawable payloads make zero CoreGraphics calls and return `false`.
+/// Paints a flat `nve.res.svg_picture` into `bounds` of `ctx` (`xMidYMid meet`; `tint` = CSS `color`
+/// of `currentColor` paints). Malformed or undrawable payloads make zero CG calls, return `false`.
 bool render_svg_to_cgcontext(CGContextRef _Nullable ctx, CGRect bounds, std::span<const uint8_t> bytes,
                              std::optional<uint32_t> tint) noexcept;
 

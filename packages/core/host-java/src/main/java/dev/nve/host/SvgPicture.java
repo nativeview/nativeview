@@ -90,7 +90,8 @@ public final class SvgPicture {
 
     /**
      * Validates {@code buf[offset .. offset + length)} and replays it onto {@code canvas} for a
-     * {@code width x height} target, recolored by {@code tintRgba} when {@code hasTint}.
+     * {@code width x height} target; {@code tintRgba} (when {@code hasTint}) is the CSS {@code color}
+     * of its {@code currentColor} paints ({@link #resolvePaint}).
      * Returns {@code false}, without a single canvas call, for malformed or undrawable pictures.
      */
     public static boolean draw(ByteBuffer buf, int offset, int length, float width, float height,

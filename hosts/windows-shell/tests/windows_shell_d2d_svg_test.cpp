@@ -89,7 +89,7 @@ void test_geometry_cache() {
   NVE_CHECK(round != nullptr && round == cache.round_stroke(s.factory));
 
   const uint32_t tint = fixture::tint();
-  NVE_CHECK(paint(s, cache, bytes, tint));  // tint recolors at paint time
+  NVE_CHECK(paint(s, cache, bytes, tint));  // the cached shapes resolve `currentColor` at paint time
   NVE_CHECK(fixture::check_pixels(sample(s), 0, true, "d2d cached tint") == 0);
   NVE_CHECK(paint(s, cache, bytes, std::nullopt));
   NVE_CHECK(fixture::check_pixels(sample(s), 0, false, "d2d cached untinted") == 0);

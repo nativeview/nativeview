@@ -37,8 +37,9 @@ public enum NveSvgPictureRenderer {
         return (scale, (width - vb.width * scale) * 0.5 - vb.x * scale, (height - vb.height * scale) * 0.5 - vb.y * scale)
     }
 
-    /// Validates `raw` and paints it into `bounds` of `context`, recolored by `tint` (packed
-    /// `r | g << 8 | b << 16 | a << 24`). Returns `false` (nothing drawn) for empty, malformed, or
+    /// Validates `raw` and paints it into `bounds` of `context`; `tint` (packed
+    /// `r | g << 8 | b << 16 | a << 24`) is the CSS `color` of its `currentColor` paints
+    /// (`resolvePaint`). Returns `false` (nothing drawn) for empty, malformed, or
     /// undrawable pictures.
     @discardableResult
     public static func draw(

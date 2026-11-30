@@ -69,7 +69,7 @@ final class SvgPictureTest {
                 "FFFFF0000e-;FCC2060C0n-;-S7A2060C0@4.0;F99FF8000n-;FFFFF00FFn-;FFF00A0A0nSCC2060C0@2.0;",
                 "svg: tint reaches only currentColor paints, keeping their opacity");
         c.that(SvgPicture.argb(0x80332211) == 0x80112233, "svg: rgba -> argb");
-        final int[][] rounding = {{204, 153, 122}, {255, 153, 153}, {204, 255, 204}, {255, 0, 0}, {0, 255, 0}, {128, 128, 64}};
+        final int[][] rounding = {{204, 153, 122}, {255, 153, 153}, {204, 255, 204}, {255, 0, 0}, {0, 255, 0}, {128, 128, 64}, {128, 129, 65}, {3, 128, 2}, {254, 1, 1}};
         for (int[] v : rounding) {
             final int tint = 0x00C06020 | (v[0] << 24);
             c.that(SvgPicture.resolvePaint(v[1] << 24, true, true, tint) == (0x00C06020 | (v[2] << 24)),

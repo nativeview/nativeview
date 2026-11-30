@@ -23,7 +23,7 @@ class NveSvgPainter : SvgPicture.PathCanvas {
     private var tx = 0f
     private var ty = 0f
 
-    /** Paints [picture] into the scope's size, recolored by [tint] (packed RGBA); `false` draws nothing. */
+    /** Paints [picture] into the scope's size; [tint] (packed RGBA) is the CSS `color` of its `currentColor` paints; `false` draws nothing. */
     fun draw(scope: DrawScope, picture: ByteArray, tint: Int? = null): Boolean {
         try {
             var drawn = false

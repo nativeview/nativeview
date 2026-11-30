@@ -12,7 +12,7 @@
 //! `<metadata>`, unreferenced `<defs>`) and foreign-namespace attributes are skipped.
 //!
 //! Paints follow CSS: a node `tint` is the `color` the picture inherits, so it reaches exactly the
-//! `currentColor` paints whose `color` no element of the document sets ([`Paint::CurrentColor`],
+//! `currentColor` paints whose `color` neither the element nor an ancestor sets ([`Paint::CurrentColor`],
 //! opaque black untinted, keeping their `fill-opacity` / `stroke-opacity`). Fixed colors, and
 //! `currentColor` under an authored `color`, are fixed [`Paint::Color`]s a tint never changes.
 
@@ -180,6 +180,16 @@ impl Style {
     }
 
     fn apply(&mut self, n: Node<'_, '_>, name: &str, value: &str, in_css: bool) -> Result<(), SvgMarkupError> {
+        // Every paint property here inherits, so `inherit` (and `color: currentColor`, whose computed
+        // value is the inherited `color`) keeps the parent's value.
+        const INHERITED: [&str; 9] = [
+            "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "fill-rule", "fill-opacity",
+            "stroke-opacity", "color",
+        ];
+        let v = value.trim();
+        if INHERITED.contains(&name) && (v == "inherit" || (name == "color" && v.eq_ignore_ascii_case("currentColor"))) {
+            return Ok(());
+        }
         match name {
             "fill" => self.fill = paint(name, value)?,
             "stroke" => self.stroke = paint(name, value)?,
@@ -228,6 +238,8 @@ impl Style {
         Ok(())
     }
 
+    /// The opacity rounds into the paint's alpha here and a tint rounds once more in
+    /// [`Paint::resolve`]: at most 1 LSB off a single CSS rounding, never visible.
     fn resolve(&self, p: PaintValue, opacity: f32) -> Option<Paint> {
         let scaled = |a: u8| (f32::from(a) * opacity).round() as u8;
         Some(match (p, self.color) {

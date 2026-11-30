@@ -117,7 +117,8 @@ canvas::DrawListDecodeResult render_draw_list_to_cairo(cairo_t* cr, double width
                                                        std::span<const uint8_t> bytes) noexcept;
 
 /// Paints a flat `nve.res.svg_picture` into `width x height` of `cr` with cairo paths (uniform
-/// `xMidYMid meet`, recolored by `tint`); malformed or undrawable pictures paint nothing (`false`).
+/// `xMidYMid meet`; `tint` is the CSS `color` of `currentColor` paints); malformed or undrawable
+/// pictures paint nothing (`false`).
 bool render_svg_to_cairo(cairo_t* cr, double width, double height, std::span<const uint8_t> bytes,
                          std::optional<uint32_t> tint) noexcept;
 

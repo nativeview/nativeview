@@ -108,8 +108,9 @@ mod tests {
         assert_eq!((fixed.resolve(None), fixed.resolve(Some(tint))), (ColorRgba::rgba(255, 128, 0, 153), ColorRgba::rgba(255, 128, 0, 153)));
         assert_eq!(Paint::CURRENT_COLOR.resolve(None), ColorRgba::BLACK);
         assert_eq!(Paint::CURRENT_COLOR.resolve(Some(tint)), tint);
-        // `(tint.a * alpha + 127) / 255`, exact at both ends.
-        for (tint_a, alpha, want) in [(204, 153, 122), (255, 153, 153), (204, 255, 204), (255, 0, 0), (0, 255, 0), (128, 128, 64)] {
+        // `(tint.a * alpha + 127) / 255` (round to nearest, exact at both ends). The host drivers
+        // repeat these vectors; the last three tell rounding from truncation.
+        for (tint_a, alpha, want) in [(204, 153, 122), (255, 153, 153), (204, 255, 204), (255, 0, 0), (0, 255, 0), (128, 128, 64), (128, 129, 65), (3, 128, 2), (254, 1, 1)] {
             let got = Paint::CurrentColor { alpha }.resolve(Some(ColorRgba { a: tint_a, ..tint }));
             assert_eq!(got, ColorRgba { a: want, ..tint }, "tint.a {tint_a} alpha {alpha}");
         }
@@ -118,6 +119,18 @@ mod tests {
         assert_eq!(shape.effective_colors(Some(tint)), (Some(ColorRgba { a: 122, ..tint }), Some(ColorRgba::rgb(1, 2, 3))));
         let line = VectorShape::stroked(vec![VectorPathCmd::Close], Paint::CURRENT_COLOR, 1.0);
         assert_eq!(line.effective_colors(Some(tint)), (None, Some(tint)), "a tint never adds a fill");
+    }
+
+    #[test]
+    fn current_color_alpha_is_the_nearest_product_for_every_input() {
+        // `t * a / 255` is never exactly half-way (255 is odd), so nearest is unambiguous.
+        for tint_a in 0..=255u8 {
+            for alpha in 0..=255u8 {
+                let want = (f64::from(tint_a) * f64::from(alpha) / 255.0).round() as u8;
+                let got = Paint::CurrentColor { alpha }.resolve(Some(ColorRgba::rgba(1, 2, 3, tint_a)));
+                assert_eq!(got.a, want, "tint.a {tint_a} alpha {alpha}");
+            }
+        }
     }
 
     #[test]

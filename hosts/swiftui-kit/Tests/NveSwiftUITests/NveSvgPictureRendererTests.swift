@@ -105,7 +105,7 @@ final class NveSvgPictureRendererTests: XCTestCase {
 
     func testResolvePaintMatchesRust() {
         // `nve_svg::Paint::resolve`: `(tint.a * alpha + 127) / 255`, exact at both ends.
-        for (tintA, alpha, want) in [(204, 153, 122), (255, 153, 153), (204, 255, 204), (255, 0, 0), (0, 255, 0), (128, 128, 64)] as [(UInt32, UInt32, UInt32)] {
+        for (tintA, alpha, want) in [(204, 153, 122), (255, 153, 153), (204, 255, 204), (255, 0, 0), (0, 255, 0), (128, 128, 64), (128, 129, 65), (3, 128, 2), (254, 1, 1)] as [(UInt32, UInt32, UInt32)] {
             let tint = 0x00C0_6020 | tintA << 24
             XCTAssertEqual(NveSvgPictureRenderer.resolvePaint(alpha << 24, currentColor: true, tint: tint), 0x00C0_6020 | want << 24)
             XCTAssertEqual(NveSvgPictureRenderer.resolvePaint(0x0000_00FF | alpha << 24, currentColor: false, tint: tint), 0x0000_00FF | alpha << 24)

@@ -152,7 +152,7 @@ struct NodeView {
   uint32_t canvas_draw_list{0u};
   uint32_t canvas_generation{0u};
   uint32_t svg_picture{0u};               // `nve.svg` picture resource id
-  std::optional<uint32_t> svg_tint;       // packed RGBA recoloring every painted shape
+  std::optional<uint32_t> svg_tint;       // packed RGBA: the CSS `color` of `currentColor` paints
   uint8_t scroll_axes{NVE_SCROLL_AXES_VERTICAL};
   uint8_t scrollbars{NVE_SCROLLBARS_AUTO};
   uint8_t overscroll_behavior_x{NVE_OVERSCROLL_BEHAVIOR_AUTO};

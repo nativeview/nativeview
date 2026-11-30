@@ -112,6 +112,9 @@ fn current_color_takes_the_tint_only_where_no_color_is_authored() {
               <path d="M0 0H4V4Z" fill="#00f" fill-opacity=".5" stroke="currentColor" stroke-opacity="25%"/>
               <path d="M0 0H4V4Z" style="fill: currentColor"/>
               <path d="M0 0H4V4Z" fill="currentColor" color="#0f0"/>
+              <path d="M0 0H4V4Z" fill="currentColor"/>
+              <g color="#00f"><path d="M0 0H4V4Z" fill="currentColor" color="inherit" fill-opacity="inherit"/></g>
+              <g fill="currentColor"><path d="M0 0H4V4Z" fill="inherit" style="color: currentColor"/></g>
             </g>"##,
     )
     .expect("valid");
@@ -120,6 +123,9 @@ fn current_color_takes_the_tint_only_where_no_color_is_authored() {
     assert_eq!((s[1].fill, s[1].stroke), (fixed(ColorRgba::rgba(0, 0, 255, 128)), Some(Paint::CurrentColor { alpha: 64 })));
     assert_eq!(s[2].fill, Some(Paint::CURRENT_COLOR));
     assert_eq!(s[3].fill, fixed(ColorRgba::rgb(0, 255, 0)), "an element's own `color` wins over the tint");
+    assert_eq!(s[4].fill, Some(Paint::CURRENT_COLOR), "a sibling's `color` never reaches it");
+    assert_eq!(s[5].fill, fixed(ColorRgba::rgb(0, 0, 255)), "`inherit` keeps the ancestor's `color`");
+    assert_eq!(s[6].fill, Some(Paint::CURRENT_COLOR), "`inherit` fill, `color: currentColor` keep the tint");
     // A `color` on the root `<svg>` is authored too: nothing is left for the tint.
     let rooted = SvgPicture::from_markup(&format!(r#"<svg {NS} viewBox="0 0 4 4" color="red"><path d="M0 0H4V4Z" fill="currentColor"/></svg>"#))
         .expect("valid");
@@ -286,7 +292,7 @@ fn everything_that_would_render_differently_is_rejected() {
     invalid(r#"<path d="M0 0H1V1Z" fill-rule="odd"/>"#, "fill-rule");
     invalid(r#"<circle r="1em"/>"#, "r");
     invalid(r#"<polygon points="1 1 x 2"/>"#, "points");
-    invalid(r#"<g color="currentColor"/>"#, "color");
+    invalid(r#"<g color="none"/>"#, "color");
     invalid(r#"<path d="M0 0H1V1Z" style="fill"/>"#, "style");
     let root = |svg: &str| SvgPicture::from_markup(svg).expect_err(svg);
     assert_eq!(root(&format!(r#"<svg {NS}/>"#)), E::MissingViewBox);

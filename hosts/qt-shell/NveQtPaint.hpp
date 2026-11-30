@@ -73,7 +73,8 @@ canvas::DrawListDecodeResult paint_draw_list(QPainter& p, const QRectF& bounds, 
 
 /// Paints a flat `nve.res.svg_picture` into `bounds` with `QPainterPath`s (`fillPath` with
 /// `Qt::OddEvenFill` / `Qt::WindingFill`, round-capped `strokePath`), uniform `xMidYMid meet`,
-/// recolored by `tint`; malformed or undrawable pictures paint nothing (`false`).
+/// `tint` is the CSS `color` of `currentColor` paints; malformed or undrawable pictures paint
+/// nothing (`false`).
 bool paint_svg(QPainter& p, const QRectF& bounds, std::span<const uint8_t> bytes, std::optional<uint32_t> tint);
 
 /// Capability-module tables a node's content can come from, bound once per sync.
