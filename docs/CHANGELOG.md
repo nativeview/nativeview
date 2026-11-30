@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Browser-Closed Overlays Reach the App Before the Next Focus Change (Kitchen Sink Tooltip Flake) (`5da6ceb1e`)
+
+- **Bug**: "tooltip describes the focused button" failed about 2 in 5 runs under load. The press on the trigger opens the tooltip at `mousedown`, and its `pointerup` light-dismisses the `popover="hint"` bubble. Chromium fires the `toggle` in a later task. When the test's `blur(); focus()` task ran first, the app kept the tooltip open (the pointer still rests on the trigger) and treated the focus as a no-op. The late `close` then closed it for good. Real users hit the same race by pressing a trigger and tabbing away and back quickly.
+- **Fix (Web)**: the native-close sweep (`EventSinks::flush_native_changes`) now runs at the start of the root `focusin` / `focusout` listeners as well as key downs. A close seen at a focus change always happened before it: pointer focus comes at `mousedown`, before the light dismiss, and a hidden popover restores focus only after it closed. Pointer input still never sweeps.
+- **Evidence**: a new deterministic `core_controls_e2e` step re-hovers the trigger, then runs `hidePopover(); blur(); focus()` in one task. It fails on the unfixed build at 1x and 4x throttle and passes with the fix. `NVE_E2E_ONLY=kitchen-sink` passed 5/5 at load average 62–115 and 3/3 at the new `NVE_E2E_CPU_THROTTLE=4` (CDP `Emulation.setCPUThrottlingRate`). `close-requests` is green.
+
 ## Closed Modals Release Shortcuts Before the Next Render (Kitchen Sink `Primary+KeyK` Flake)
 
 - **Bug**: "Closed keep_mounted modal no longer blocks background Primary+KeyK" failed about 1 in 5 runs under load. Two causes. (1) Web: Chromium fires `<dialog>` `close` at the next animation frame (`HTMLDialogElement::ScheduleCloseEvent` → `EnqueueAnimationFrameEvent`). After `Escape` the dialog was closed and focus restored, but the app had not been told, so the next `Primary+K` hit the still-armed modal barrier. (2) All hosts: `ModalShortcutScope` updated the registry's `active` flag only at render. A close earlier in the same host batch, or in a C ABI `dispatch_events` not yet rendered by `tick`, left the barrier blocking. This dates from the shortcut registry, before the top-layer work.
