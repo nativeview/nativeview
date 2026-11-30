@@ -1,0 +1,296 @@
+//! Placement guards of the backend-slimming plan (`docs/design/backend-slimming.md` §4): the live
+//! repository passes each one, and mutation tests prove each fails on the drift it exists to
+//! stop, through the same scanners (synthetic inputs, mutated tables, temp-dir fixture trees).
+
+mod fixture;
+mod growth;
+mod lexer;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use nve_arch_invariants::placement::backend_allowlist::{check_backend_submodules, BackendSubmodule, SubmoduleKind, BACKEND_SUBMODULES};
+use nve_arch_invariants::placement::backend_tree::{scan_backend_tree, BackendTree};
+use nve_arch_invariants::placement::capability_names::{
+    capability_tokens, check_capability_names, file_hits, module_dirs, scan_backend_name_hits, CAPABILITY_NAME_EXCEPTIONS,
+};
+use nve_arch_invariants::placement::host_policy::{check_policy_families, scan_policy_sources, POLICY_FAMILIES, POLICY_FAMILY_BASELINE};
+use nve_arch_invariants::placement::loc_ratchet::{
+    backend_units, check_loc_ceilings, check_unit_extensions, host_units, measure_units, BACKEND_PROD_LOC, HOST_PROD_LOC, LOC_SLACK,
+};
+use nve_arch_invariants::placement::policy_constants::{
+    check_policy_constants, constant_hits, scan_host_language_sources, MANIFEST, POLICY_CONSTANT_EXCEPTIONS,
+};
+use nve_arch_invariants::placement::{identifier_words, Slice};
+use nve_arch_invariants::rust_modules::RustFileKinds;
+use nve_arch_invariants::source_files::{is_production_source, production_loc, unknown_ext};
+use nve_arch_invariants::source_lexer::{strip_path, Strip};
+use nve_arch_invariants::{assert_no_violations, repo_index, Violation};
+
+fn live_tree() -> &'static BackendTree {
+    static TREE: std::sync::OnceLock<BackendTree> = std::sync::OnceLock::new();
+    TREE.get_or_init(|| scan_backend_tree(&repo_index().root))
+}
+
+fn live_tokens() -> Vec<Vec<String>> {
+    capability_tokens(&module_dirs(&repo_index().root))
+}
+
+pub fn reasons(v: &[Violation]) -> Vec<String> {
+    v.iter().map(|v| format!("{}: {} [{}]", v.path, v.reason, v.snippet)).collect()
+}
+
+/// [INV:backend-submodule-allowlist] every top-level backend `src/` entry is allowlisted with a
+/// kind and a >= 24-character reason naming no capability; every Rust file is reached by the
+/// module tree; Pending entries stay within their LOC ceilings; stale entries fail.
+#[test]
+fn backend_submodules_are_allowlisted() {
+    assert_eq!(live_tree().crates, BTreeSet::from(["headless".into(), "skia".into(), "web".into()]), "backend crates come from the directories");
+    let v = check_backend_submodules(BACKEND_SUBMODULES, live_tree(), &live_tokens());
+    assert_no_violations("[INV:backend-submodule-allowlist]", &v);
+}
+
+/// [INV:backend-submodule-allowlist] mutation: a new top-level file, a vanished path, a Pending
+/// entry over its ceiling (mutated table), and a glue `why` naming a capability each fail.
+#[test]
+fn backend_allowlist_rejects_drift() {
+    let tokens = live_tokens();
+    let mut tree = scan_backend_tree(&repo_index().root);
+    tree.entries.insert(("skia".into(), "image_cache2.rs".into()));
+    let v = check_backend_submodules(BACKEND_SUBMODULES, &tree, &tokens);
+    assert!(
+        v.iter().any(|v| v.path.ends_with("skia/src/image_cache2.rs") && v.reason.contains("unknown backend submodule")),
+        "[INV:backend-submodule-allowlist] a dummy image_cache2.rs must fail: {:?}",
+        reasons(&v)
+    );
+    tree.entries.remove(&("skia".into(), "image_cache2.rs".into()));
+    tree.entries.remove(&("skia".into(), "slab_lru.rs".into()));
+    let v = check_backend_submodules(BACKEND_SUBMODULES, &tree, &tokens);
+    assert!(v.iter().any(|v| v.path.ends_with("slab_lru.rs") && v.reason.contains("stale")), "{:?}", reasons(&v));
+
+    let mut table: Vec<BackendSubmodule> = BACKEND_SUBMODULES.to_vec();
+    let lru = table.iter_mut().find(|e| e.path == "slab_lru.rs").expect("slab_lru.rs is Pending");
+    let SubmoduleKind::Pending { loc, .. } = &mut lru.kind else { panic!("slab_lru.rs must be Pending") };
+    *loc -= 1;
+    table.push(BackendSubmodule { krate: "web", path: "probe.rs", kind: SubmoduleKind::PlatformGlue, why: "binds the image cache to the DOM" });
+    let v = check_backend_submodules(&table, live_tree(), &tokens);
+    assert!(v.iter().any(|v| v.path.ends_with("slab_lru.rs") && v.reason.contains("grew past its ceiling")), "{:?}", reasons(&v));
+    assert!(v.iter().any(|v| v.reason.contains("names capability token `image_cache`")), "{:?}", reasons(&v));
+}
+
+/// [INV:backend-no-capability-names] no backend directory, file or item of any kind and
+/// visibility is named after a capability, outside Pending entries and reviewed exceptions.
+#[test]
+fn backends_hold_no_capability_names() {
+    let tokens = live_tokens();
+    assert!(tokens.contains(&vec!["image".to_string(), "cache".to_string()]));
+    assert!(tokens.contains(&vec!["haptics".to_string()]), "module directories must be tokens");
+    let hits = scan_backend_name_hits(&repo_index().root, live_tree(), &tokens);
+    let v = check_capability_names(&hits, BACKEND_SUBMODULES, CAPABILITY_NAME_EXCEPTIONS);
+    assert_no_violations("[INV:backend-no-capability-names]", &v);
+}
+
+/// [INV:backend-no-capability-names] mutation: every item kind at any visibility and depth is
+/// checked; `#[cfg(test)]` items are not; words match whole (`retained` holds no `tv`).
+#[test]
+fn capability_names_reject_drift() {
+    let tokens = live_tokens();
+    let ast: syn::File = syn::parse_quote! {
+        pub struct HapticsEngine;
+        pub(crate) enum ImageCacheState { Idle }
+        struct PrivateGamepadHelper;
+        fn inspector_overlay() { fn nested_golden() {} }
+        const LRU_SLOTS: usize = 1;
+        static TV_REMOTE: u8 = 0;
+        type GoldenRows = u8;
+        macro_rules! deep_link_probe { () => {} }
+        impl Foo { fn haptics_tick(&self) {} const CANVAS_MAX: u8 = 0; }
+        trait Bar { fn storage_key(&self); }
+        extern "C" { fn nve_clipboard_read(); }
+        #[cfg(test)] mod golden_probe { pub struct GoldenThing; }
+        #[cfg(test)] fn golden_helper() {}
+        pub struct RetainedTvLikeName;
+        fn retained_paint() {}
+    };
+    let rel = "packages/backends/skia/src/retained/image_cache2.rs";
+    let hits: BTreeSet<_> = file_hits(&tokens, rel, &ast).into_iter().collect();
+    let names: BTreeSet<&str> = hits.iter().map(|h| h.name.as_str()).collect();
+    assert_eq!(
+        names,
+        BTreeSet::from([
+            "HapticsEngine", "ImageCacheState", "PrivateGamepadHelper", "inspector_overlay", "nested_golden", "LRU_SLOTS",
+            "TV_REMOTE", "GoldenRows", "deep_link_probe", "haptics_tick", "CANVAS_MAX", "storage_key", "nve_clipboard_read",
+            "RetainedTvLikeName", "image_cache2",
+        ]),
+        "every named item kind is checked; cfg(test) items are not"
+    );
+    let v = check_capability_names(&hits, BACKEND_SUBMODULES, CAPABILITY_NAME_EXCEPTIONS);
+    assert!(v.iter().any(|v| v.snippet == "PrivateGamepadHelper"), "[INV:backend-no-capability-names] private items fail: {:?}", reasons(&v));
+
+    let mut dirs = module_dirs(&repo_index().root);
+    dirs.push("speech-synthesis".into());
+    let ast: syn::File = syn::parse_quote! { pub trait SpeechSynthesisVoice {} };
+    assert_eq!(file_hits(&capability_tokens(&dirs), "packages/backends/web/src/x.rs", &ast).len(), 1);
+
+    let stale = check_capability_names(&BTreeSet::new(), BACKEND_SUBMODULES, CAPABILITY_NAME_EXCEPTIONS);
+    assert_eq!(stale.len(), CAPABILITY_NAME_EXCEPTIONS.len(), "unused exceptions fail as stale");
+}
+
+fn measured(units: &[(&str, usize)]) -> BTreeMap<String, usize> {
+    units.iter().map(|&(u, n)| (u.to_string(), n)).collect()
+}
+
+/// [INV:backend-prod-loc-ratchet] production LOC per backend crate stays within
+/// `[ceiling - 250, ceiling]`, and every file extension in a backend is classified.
+#[test]
+fn backend_prod_loc_within_ratchet() {
+    let idx = repo_index();
+    let units = backend_units(idx);
+    let mut v = check_loc_ceilings("BACKEND_PROD_LOC", BACKEND_PROD_LOC, &measure_units(idx, &units));
+    v.extend(check_unit_extensions(idx, &units));
+    assert_no_violations("[INV:backend-prod-loc-ratchet]", &v);
+}
+
+/// [INV:host-prod-loc-ratchet] production LOC per host (`hosts/*`, `packages/core/host-*`), every
+/// language, stays within `[ceiling - 250, ceiling]`, and every file extension is classified.
+#[test]
+fn host_prod_loc_within_ratchet() {
+    let idx = repo_index();
+    let units = host_units(idx);
+    let mut v = check_loc_ceilings("HOST_PROD_LOC", HOST_PROD_LOC, &measure_units(idx, &units));
+    v.extend(check_unit_extensions(idx, &units));
+    assert_no_violations("[INV:host-prod-loc-ratchet]", &v);
+}
+
+/// [INV:backend-prod-loc-ratchet] [INV:host-prod-loc-ratchet] mutation: a one-line bump, a shrink
+/// past the slack, an unknown unit and a vanished unit each fail.
+#[test]
+fn loc_ratchet_rejects_drift() {
+    let table = &[("packages/backends/skia", 1_000)];
+    assert!(check_loc_ceilings("T", table, &measured(&[("packages/backends/skia", 1_000)])).is_empty());
+    assert!(check_loc_ceilings("T", table, &measured(&[("packages/backends/skia", 1_000 - LOC_SLACK)])).is_empty());
+    let bump = check_loc_ceilings("T", table, &measured(&[("packages/backends/skia", 1_001)]));
+    assert!(bump.iter().any(|v| v.reason.contains("grew past its ceiling")), "[INV:backend-prod-loc-ratchet] a LOC bump must fail: {:?}", reasons(&bump));
+    let shrink = check_loc_ceilings("T", table, &measured(&[("packages/backends/skia", 999 - LOC_SLACK)]));
+    assert!(shrink.iter().any(|v| v.reason.contains("lower T")), "{:?}", reasons(&shrink));
+    let unknown = check_loc_ceilings("T", table, &measured(&[("packages/backends/skia", 1_000), ("hosts/new-shell", 5)]));
+    assert!(unknown.iter().any(|v| v.path == "hosts/new-shell"), "{:?}", reasons(&unknown));
+    let gone = check_loc_ceilings("T", table, &measured(&[]));
+    assert!(gone.iter().any(|v| v.reason.contains("stale")), "{:?}", reasons(&gone));
+}
+
+/// [INV:host-prod-loc-ratchet] counting: tests, benches, e2e, generated files, Gradle scripts and
+/// `#[cfg(test)]` bodies are not production; examples and every code language are; comments and
+/// blank lines are not lines; an unknown extension is reported.
+#[test]
+fn production_loc_excludes_tests_comments_and_generated() {
+    let rust = RustFileKinds::default();
+    for rel in [
+        "hosts/qt-shell/NveQtHost.cpp",
+        "hosts/qt-shell/NveQtHost.cxx",
+        "hosts/qt-shell/a.inl",
+        "hosts/swiftui-kit/Sources/NveSwiftUI/X.swift",
+        "packages/core/host-dart/lib/a.dart",
+        "packages/core/host-ts/src/a.mts",
+        "hosts/web-shell/src/a.cjs",
+        "hosts/flutter-plugin/example/lib/main.dart",
+        "hosts/skia-shell/src/window/input_tests.rs",
+    ] {
+        assert!(is_production_source(&rust, rel), "{rel}");
+    }
+    for rel in [
+        "hosts/qt-shell/tests/a.cpp",
+        "hosts/swiftui-kit/Tests/NveSwiftUITests/A.swift",
+        "hosts/web-shell/e2e/run_e2e.mjs",
+        "packages/core/host-dart/test/a_test.dart",
+        "hosts/compose-kit/src/test/kotlin/A.kt",
+        "hosts/compose-kit/build.gradle.kts",
+        "packages/core/host-cxx/include/nve/x.generated.hpp",
+        "packages/core/host-java/src/main/java/dev/nve/host/generated/A.java",
+        "hosts/skia-shell/tests/input_tests.rs",
+        "hosts/qt-shell/CMakeLists.txt",
+    ] {
+        assert!(!is_production_source(&rust, rel), "{rel}");
+    }
+    assert_eq!(unknown_ext("hosts/x/a.zig"), Some("zig"));
+    assert_eq!(unknown_ext("hosts/x/a.md"), None);
+    let src = "/// doc\nfn a() {}\n\n// note\n#[cfg(test)]\nmod tests {\n    fn b() {}\n}\nfn c() { /* x */ }\n/* block\n   comment */\n";
+    assert_eq!(production_loc("x.rs", src), 2);
+    assert_eq!(production_loc("x.swift", src), 6, "Swift has no cfg(test): only comments and blanks drop");
+    assert_eq!(production_loc("x.rs", "#![cfg(test)]\nfn a() {}\n"), 0);
+}
+
+/// [INV:host-policy-single-source] policy-family fingerprints (image cache, Escape/Back close,
+/// deep-link queue, image fit) match only their owner and the per-file counted baseline.
+#[test]
+fn host_policy_families_single_source() {
+    let v = check_policy_families(POLICY_FAMILIES, POLICY_FAMILY_BASELINE, &scan_policy_sources(repo_index()));
+    assert_no_violations("[INV:host-policy-single-source] families", &v);
+}
+
+/// [INV:host-policy-single-source] no host language hand-copies a manifest policy constant
+/// outside the central reviewed, counted exceptions.
+#[test]
+fn host_policy_constants_single_source() {
+    let v = check_policy_constants(MANIFEST, POLICY_CONSTANT_EXCEPTIONS, &scan_host_language_sources(repo_index()));
+    assert_no_violations("[INV:host-policy-single-source] constants", &v);
+}
+
+pub fn stripped(rel: &str, text: &str) -> Vec<(String, String)> {
+    vec![(rel.to_string(), strip_path(rel, text, Strip::CommentsAndStrings).expect("known language"))]
+}
+
+/// [INV:host-policy-single-source] mutation: a new image-cache class, a second copy in a
+/// baselined file, a copied or drifted constant and a copied bucket table fail; comments, strings
+/// and generated reads do not.
+#[test]
+fn host_policy_rejects_copies() {
+    let class = stripped("hosts/gtk-shell/NveGtkImageCache.hpp", "class NveGtkImageCache final {\n};\n");
+    let v = check_policy_families(POLICY_FAMILIES, &[], &class);
+    assert!(
+        v.iter().any(|v| v.reason.contains("`image-cache`") && v.line == 1),
+        "[INV:host-policy-single-source] a new image-cache class must fail: {:?}",
+        reasons(&v)
+    );
+    let quiet = stripped("hosts/gtk-shell/A.cpp", "// class OldImageCache\nauto s = \"class XImageCache\";\n");
+    assert!(check_policy_families(POLICY_FAMILIES, &[], &quiet).is_empty());
+    let owner = stripped("packages/modules/linking/src/queue.rs", "struct PendingUrlQueue;\n");
+    assert!(check_policy_families(POLICY_FAMILIES, &[], &owner).is_empty(), "the owner may define it");
+    let stale = check_policy_families(POLICY_FAMILIES, POLICY_FAMILY_BASELINE, &[]);
+    assert_eq!(stale.len(), POLICY_FAMILY_BASELINE.len(), "a baseline row whose copy is gone fails");
+
+    let row = POLICY_FAMILY_BASELINE.iter().find(|c| c.family == "image-cache").expect("an image-cache row");
+    let live = scan_policy_sources(repo_index());
+    let (_, text) = live.iter().find(|(r, _)| r == row.path).expect("baselined file is scanned");
+    let grown = vec![(row.path.to_string(), format!("{text}\nclass NveSecondImageCache {{}};\n"))];
+    let v = check_policy_families(POLICY_FAMILIES, &[*row], &grown);
+    assert!(v.iter().any(|v| v.reason.contains("hand copy")), "a second copy in a baselined file fails: {:?}", reasons(&v));
+
+    let hits = |text: &str| constant_hits(MANIFEST, &strip_path("a.swift", text, Strip::CommentsAndStrings).expect("swift"));
+    assert_eq!(hits("static let maxUrlBytes = 8192\n"), [("MAX_URL_BYTES", 1)]);
+    assert_eq!(hits("static let maxUrlBytes = 4096 // drifted\n"), [("MAX_URL_BYTES", 1)]);
+    assert_eq!(hits("let kMaxPendingUrls: Int = 16\n"), [("MAX_PENDING_URLS", 1)]);
+    assert_eq!(hits("let failedDecodeRetryMs = 2000\n"), [("FAILED_DECODE_RETRY_MS", 1)]);
+    assert_eq!(hits("let buckets = [96, 192, 384, 768]\n"), [("IMAGE_DECODE_BUCKETS", 1)]);
+    assert!(hits("let retry = NveImageCachePolicy.failedDecodeRetryMs / 1000\n").is_empty());
+    assert!(hits("// maxUrlBytes = 8192\nlet s = \"maxUrlBytes = 8192\"\n").is_empty());
+    assert!(hits("let kClipboardRetryDelayMs = 5\nlet pendingJobs = 0\nlet maxShadow = 4096\n").is_empty());
+    assert!(hits("cache(64, 32 * 1024 * 1024)\n").is_empty(), "common values are no bucket table");
+
+    let copied = stripped("hosts/flutter-plugin/lib/src/a.dart", "const int maxLinkingUrlBytes = 8 * 1024;\n");
+    let v = check_policy_constants(MANIFEST, POLICY_CONSTANT_EXCEPTIONS, &copied);
+    assert!(v.iter().any(|v| v.reason.contains("MAX_URL_BYTES")), "[INV:host-policy-single-source] a hand-copied constant must fail: {:?}", reasons(&v));
+
+    let e = POLICY_CONSTANT_EXCEPTIONS.iter().find(|e| e.retired_by == Some(Slice::S8) && e.path.ends_with(".dart")).expect("a Dart row");
+    let (_, text) = scan_host_language_sources(repo_index()).into_iter().find(|(r, _)| r == e.path).expect("excepted file is scanned");
+    let grown = vec![(e.path.to_string(), format!("{text}\nconst int maxPendingUrls2 = 16;\nconst int maxUrlBytes2 = 8192;\n"))];
+    let v = check_policy_constants(MANIFEST, &[*e], &grown);
+    assert!(v.iter().any(|v| v.snippet.contains("matches, baseline")), "an extra copy in an excepted file fails: {:?}", reasons(&v));
+}
+
+#[test]
+fn identifier_words_split_every_convention() {
+    assert_eq!(identifier_words("SVGPathImageCache"), ["svg", "path", "image", "cache"]);
+    assert_eq!(identifier_words("desktop-menu"), ["desktop", "menu"]);
+    assert_eq!(identifier_words("image_cache2"), ["image", "cache", "2"]);
+    assert_eq!(identifier_words("kMaxUrlBytes"), ["k", "max", "url", "bytes"]);
+}

@@ -1,15 +1,17 @@
 //! `[INV:backend-prod-loc-ratchet]` and `[INV:host-prod-loc-ratchet]`: production LOC per backend
 //! crate and per host (`hosts/*`, `packages/core/host-*`), every language, counted by
-//! [`crate::source_files`] (tests, benches, e2e, `#[cfg(test)]` bodies and `.generated.` files
-//! excluded).
+//! [`crate::source_files`]: non-blank lines once comments are stripped; tests, benches, e2e,
+//! `#[cfg(test)]` bodies, Gradle scripts and `.generated.` files excluded. Every file extension
+//! under a unit is code or a reviewed non-code kind, so a new language cannot go uncounted.
 //!
 //! A drift alarm, never a target: a unit over its ceiling fails, and a unit more than
 //! [`LOC_SLACK`] below its ceiling fails too, so the commit that shrinks it lowers the ceiling.
-//! Every unit on disk must have a ceiling and every ceiling a unit.
+//! Every unit on disk must have a ceiling and every ceiling a unit; a raised ceiling needs a
+//! `Placement-Growth` justification ([`super::growth`]).
 
 use std::collections::BTreeMap;
 
-use crate::source_files::{is_production_source, production_loc};
+use crate::source_files::{production_loc, unknown_ext};
 use crate::{RepoIndex, Violation};
 
 /// How far below its ceiling a unit may sit before the ceiling must be lowered.
@@ -19,31 +21,31 @@ pub const LOC_SLACK: usize = 250;
 pub type LocCeiling = (&'static str, usize);
 
 pub const BACKEND_PROD_LOC: &[LocCeiling] = &[
-    ("packages/backends/headless", 605),
-    ("packages/backends/skia", 25_763),
-    ("packages/backends/web", 18_508),
+    ("packages/backends/headless", 501),
+    ("packages/backends/skia", 21_750),
+    ("packages/backends/web", 15_892),
 ];
 
 pub const HOST_PROD_LOC: &[LocCeiling] = &[
-    ("hosts/android-shell", 5_011),
-    ("hosts/apple-common", 7_770),
-    ("hosts/compose-kit", 3_111),
-    ("hosts/flutter-plugin", 4_179),
-    ("hosts/gtk-shell", 4_666),
-    ("hosts/ios-shell", 1_240),
-    ("hosts/macos-shell", 1_810),
-    ("hosts/qt-shell", 7_833),
-    ("hosts/skia-shell", 10_473),
-    ("hosts/swiftui-kit", 10_114),
-    ("hosts/web-shell", 10_207),
-    ("hosts/windows-shell", 6_418),
-    ("packages/core/host-android", 564),
-    ("packages/core/host-cxx", 9_368),
-    ("packages/core/host-dart", 6_658),
-    ("packages/core/host-java", 7_433),
-    ("packages/core/host-services", 4_903),
-    ("packages/core/host-swift", 3_966),
-    ("packages/core/host-ts", 4_568),
+    ("hosts/android-shell", 4_234),
+    ("hosts/apple-common", 6_332),
+    ("hosts/compose-kit", 2_551),
+    ("hosts/flutter-plugin", 3_472),
+    ("hosts/gtk-shell", 4_006),
+    ("hosts/ios-shell", 1_072),
+    ("hosts/macos-shell", 1_557),
+    ("hosts/qt-shell", 6_473),
+    ("hosts/skia-shell", 9_257),
+    ("hosts/swiftui-kit", 8_615),
+    ("hosts/web-shell", 8_522),
+    ("hosts/windows-shell", 5_478),
+    ("packages/core/host-android", 441),
+    ("packages/core/host-cxx", 7_349),
+    ("packages/core/host-dart", 5_245),
+    ("packages/core/host-java", 5_492),
+    ("packages/core/host-services", 3_870),
+    ("packages/core/host-swift", 3_063),
+    ("packages/core/host-ts", 3_611),
 ];
 
 /// The unit directories under `parent/` whose name starts with `name_prefix`, from tracked files.
@@ -60,16 +62,30 @@ pub fn units_under(idx: &RepoIndex, parent: &str, name_prefix: &str) -> Vec<Stri
     units
 }
 
+fn unit_of<'a>(units: &'a [String], rel: &str) -> Option<&'a String> {
+    units.iter().find(|u| rel.starts_with(u.as_str()) && rel[u.len()..].starts_with('/'))
+}
+
+/// Tracked files under `units` whose extension is neither code nor a reviewed non-code kind.
+pub fn check_unit_extensions(idx: &RepoIndex, units: &[String]) -> Vec<Violation> {
+    idx.tracked
+        .iter()
+        .filter(|rel| unit_of(units, rel).is_some())
+        .filter_map(|rel| {
+            let ext = unknown_ext(rel)?;
+            Some(Violation::new(rel, 0, ext, format!("unknown file extension `.{ext}`: add it to source_files::CODE_EXTS (and source_lexer::Lang) when it is source code, else to NON_CODE_EXTS")))
+        })
+        .collect()
+}
+
 /// Production LOC of each unit, over tracked files read from the working tree.
 pub fn measure_units(idx: &RepoIndex, units: &[String]) -> BTreeMap<String, usize> {
     let mut out: BTreeMap<String, usize> = units.iter().map(|u| (u.clone(), 0)).collect();
     for rel in &idx.tracked {
-        if !is_production_source(rel) {
+        let Some(unit) = unit_of(units, rel) else { continue };
+        if !idx.is_production_source(rel) {
             continue;
         }
-        let Some(unit) = units.iter().find(|u| rel.starts_with(u.as_str()) && rel[u.len()..].starts_with('/')) else {
-            continue;
-        };
         let Some(content) = idx.read_text(rel) else { continue };
         *out.entry(unit.clone()).or_default() += production_loc(rel, &content);
     }
@@ -88,6 +104,27 @@ pub fn host_units(idx: &RepoIndex) -> Vec<String> {
     units
 }
 
+/// One ceiling: over it fails; more than `slack` under it fails until `what` is lowered.
+pub fn ceiling_violation(at: &str, loc: usize, ceiling: usize, slack: usize, what: &str) -> Option<Violation> {
+    if loc > ceiling {
+        Some(Violation::new(
+            at,
+            0,
+            format!("{loc} production LOC > ceiling {ceiling}"),
+            "production LOC grew past its ceiling: move capability logic into a module leaf or core, or raise the ceiling with a `Placement-Growth` commit trailer",
+        ))
+    } else if loc + slack < ceiling {
+        Some(Violation::new(
+            at,
+            0,
+            format!("{loc} production LOC, ceiling {ceiling}"),
+            format!("more than {slack} LOC below its ceiling: lower {what} to {loc} in the same commit"),
+        ))
+    } else {
+        None
+    }
+}
+
 /// The ratchet over `measured` (`unit → LOC`).
 pub fn check_loc_ceilings(
     table_name: &str,
@@ -100,21 +137,7 @@ pub fn check_loc_ceilings(
             v.push(Violation::new(unit, 0, "", format!("stale {table_name} entry: the unit is gone, delete it")));
             continue;
         };
-        if loc > ceiling {
-            v.push(Violation::new(
-                unit,
-                0,
-                format!("{loc} production LOC > ceiling {ceiling}"),
-                "production LOC grew past its ceiling: move capability logic into a module leaf or core, or justify raising the ceiling in the commit body",
-            ));
-        } else if loc + LOC_SLACK < ceiling {
-            v.push(Violation::new(
-                unit,
-                0,
-                format!("{loc} production LOC, ceiling {ceiling}"),
-                format!("more than {LOC_SLACK} LOC below its ceiling: lower {table_name} for this unit to {loc} in the same commit"),
-            ));
-        }
+        v.extend(ceiling_violation(unit, loc, ceiling, LOC_SLACK, &format!("{table_name} for this unit")));
     }
     for (unit, loc) in measured {
         if !ceilings.iter().any(|&(u, _)| u == unit) {

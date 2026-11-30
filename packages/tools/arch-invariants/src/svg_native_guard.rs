@@ -6,7 +6,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::host_runtimes::decl::strip_comments;
+use crate::source_lexer::{strip_path, Strip};
 use crate::{RepoIndex, Violation};
 
 /// A file and the tokens its comment-free code must contain.
@@ -122,7 +122,7 @@ pub fn check_sources(read: impl Fn(&str) -> Option<String>, host_dirs: &[String]
             out.push(Violation::new(r.file, 0, "", format!("missing {what}")));
             continue;
         };
-        let code = strip_comments(&src);
+        let code = strip_path(r.file, &src, Strip::Comments).unwrap_or(src.clone());
         for token in r.tokens.iter().filter(|t| !code.contains(**t)) {
             out.push(Violation::new(r.file, 0, *token, format!("{what} must contain `{token}` in code (not a comment)")));
         }

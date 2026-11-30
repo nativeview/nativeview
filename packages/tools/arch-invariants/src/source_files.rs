@@ -1,35 +1,59 @@
 //! Language-aware production-source classification and line counting, shared by the 650-line
-//! production file cap ([`crate::hygiene::check_production_file_sizes`]) and the placement LOC
-//! ratchets ([`crate::placement::loc_ratchet`]).
+//! production file cap ([`crate::hygiene::check_production_file_sizes`]) and the placement guards
+//! ([`crate::placement`]).
 //!
-//! A file is production source when it has a code extension, is not generated (`.generated.`, or
-//! the gitignored generated Java package), and is not test / bench / e2e / example tooling. Rust
-//! uses [`is_test_or_bench_rs`]; other languages use their directory conventions (`tests/`,
-//! `test/`, `Tests/`, `androidTest/`, `e2e/`, `bench/`, `example/`) plus `_test.` / `_tests.` /
-//! `.test.` / `.spec.` file names.
+//! A file is production source when it has a [`CODE_EXTS`] extension, is not generated
+//! (`.generated.`, or the gitignored generated Java package), is not a Gradle build script, and is
+//! not test / bench / e2e tooling. Rust test-ness comes from the module tree
+//! ([`crate::rust_modules`]): a file is test code only when rustc reaches it solely through
+//! `#[cfg(test)]` modules or test / bench targets; an unreached file inside a `src/` directory
+//! counts as production. Other languages use directory conventions ([`TEST_DIRS`]) plus `_test.` /
+//! `_tests.` / `.test.` / `.spec.` file names.
+//!
+//! Every extension under a scanned unit is either code or a [`NON_CODE_EXTS`] entry, so a new
+//! source language fails loudly instead of going uncounted.
 
 use std::path::Path;
 
 use syn::spanned::Spanned;
 
+use crate::rust_modules::{RustFileKind, RustFileKinds};
+use crate::source_lexer::{strip_path, Strip};
 use crate::{is_cfg_test_attr, is_test_or_bench_rs};
 
-/// Source-code extensions counted by the LOC ratchets (build scripts, manifests and docs are not).
+/// Source-code extensions: counted by the LOC ratchets and scanned by the policy guards.
 pub const CODE_EXTS: &[&str] = &[
-    "rs", "swift", "kt", "java", "c", "cc", "cpp", "h", "hpp", "m", "mm", "dart", "ts", "tsx",
-    "mjs", "js", "qml",
+    "rs", "swift", "kt", "kts", "java", "c", "cc", "cpp", "cxx", "h", "hh", "hpp", "hxx", "inl", "ipp",
+    "m", "mm", "dart", "ts", "tsx", "mts", "cts", "js", "mjs", "cjs", "jsx", "qml", "cs",
 ];
 
-const TEST_DIRS: &[&str] = &[
-    "tests", "test", "Tests", "androidTest", "e2e", "bench", "benches", "example", "examples",
+/// Reviewed extensions that are not production source: docs, data, manifests, assets and build
+/// or CI tooling scripts. Any other extension under a scanned unit fails.
+pub const NON_CODE_EXTS: &[&str] = &[
+    "md", "json", "txt", "toml", "lock", "gitignore", "yaml", "yml", "xml", "plist", "properties",
+    "modulemap", "pro", "png", "jar", "html", "css", "svg", "sh", "bat", "py", "gradle", "cmake",
+    "in", "entitlements", "xcconfig", "pbxproj", "storyboard", "xcscheme", "arb", "ttf",
 ];
+
+/// Test tooling directories of the non-Rust languages.
+pub const TEST_DIRS: &[&str] = &["tests", "test", "Tests", "androidTest", "e2e", "bench", "benches"];
 
 const TEST_NAME_MARKERS: &[&str] = &["_test.", "_tests.", ".test.", ".spec."];
 
+fn ext(rel: &str) -> Option<&str> {
+    Path::new(rel).extension()?.to_str()
+}
+
 /// The code extension of `rel`, if it has one of [`CODE_EXTS`].
 pub fn code_ext(rel: &str) -> Option<&'static str> {
-    let ext = Path::new(rel).extension()?.to_str()?;
+    let ext = ext(rel)?;
     CODE_EXTS.iter().copied().find(|&e| e == ext)
+}
+
+/// An extension that is neither code nor a reviewed non-code kind (extensionless files are not
+/// source in any scanned language).
+pub fn unknown_ext(rel: &str) -> Option<&str> {
+    ext(rel).filter(|e| !CODE_EXTS.contains(e) && !NON_CODE_EXTS.contains(e))
 }
 
 /// Generated output: `*.generated.*` files and the generated Java package.
@@ -37,42 +61,48 @@ pub fn is_generated_source(rel: &str) -> bool {
     rel.contains(".generated.") || rel.contains("/dev/nve/host/generated/")
 }
 
-/// Test, bench, e2e or example tooling in any language.
-pub fn is_test_tooling(rel: &str) -> bool {
+/// Test, bench or e2e tooling in any language.
+pub fn is_test_tooling(rust: &RustFileKinds, rel: &str) -> bool {
     if rel.ends_with(".rs") {
-        return is_test_or_bench_rs(rel);
+        return match rust.kind(rel) {
+            RustFileKind::Production => false,
+            RustFileKind::Test => true,
+            RustFileKind::Unreached => !(rel.starts_with("src/") || rel.contains("/src/")) && is_test_or_bench_rs(rel),
+        };
     }
     let mut parts = rel.split('/');
     let file = parts.next_back().unwrap_or("");
     parts.any(|dir| TEST_DIRS.contains(&dir)) || TEST_NAME_MARKERS.iter().any(|m| file.contains(m))
 }
 
-/// Production source code: a code extension, not generated, not test tooling.
-pub fn is_production_source(rel: &str) -> bool {
-    code_ext(rel).is_some() && !is_generated_source(rel) && !is_test_tooling(rel)
+/// Production source code: a code extension, not generated, not a build script, not test tooling.
+pub fn is_production_source(rust: &RustFileKinds, rel: &str) -> bool {
+    code_ext(rel).is_some() && !is_generated_source(rel) && !rel.ends_with(".gradle.kts") && !is_test_tooling(rust, rel)
 }
 
-/// Production lines of `content`: every line, minus `#[cfg(test)]` item bodies in Rust files.
+/// Production lines of `content`: non-blank lines once comments are stripped, minus
+/// `#[cfg(test)]` items in Rust files.
 ///
 /// # Panics
 /// When a Rust file does not parse with `syn` (every workspace Rust file must).
 pub fn production_loc(rel: &str, content: &str) -> usize {
-    let total = content.lines().count();
-    if !rel.ends_with(".rs") || !content.contains("cfg(test)") {
-        return total;
-    }
-    let ast = syn::parse_file(content).unwrap_or_else(|e| {
-        let at = e.span().start();
-        #[expect(clippy::panic, reason = "workspace Rust files must parse")]
-        {
-            panic!("{rel}:{}:{}: {e}", at.line, at.column)
-        }
-    });
-    let test_lines: usize = cfg_test_line_ranges(&ast.items)
-        .iter()
-        .map(|&(start, end)| end + 1 - start)
-        .sum();
-    total.saturating_sub(test_lines)
+    let code = strip_path(rel, content, Strip::Comments).unwrap_or_else(|| content.to_string());
+    let test_ranges = if rel.ends_with(".rs") && content.contains("cfg(") {
+        let ast = syn::parse_file(content).unwrap_or_else(|e| {
+            let at = e.span().start();
+            #[expect(clippy::panic, reason = "workspace Rust files must parse")]
+            {
+                panic!("{rel}:{}:{}: {e}", at.line, at.column)
+            }
+        });
+        if is_cfg_test_attr(&ast.attrs) { vec![(1, usize::MAX)] } else { cfg_test_line_ranges(&ast.items) }
+    } else {
+        Vec::new()
+    };
+    code.lines()
+        .enumerate()
+        .filter(|(i, line)| !line.trim().is_empty() && !test_ranges.iter().any(|&(s, e)| (s..=e).contains(&(i + 1))))
+        .count()
 }
 
 /// 1-based inclusive line ranges of `#[cfg(test)]` items, descending into inline modules.
@@ -98,6 +128,7 @@ pub fn item_attrs(item: &syn::Item) -> Option<&[syn::Attribute]> {
         syn::Item::Fn(f) => &f.attrs,
         syn::Item::Struct(s) => &s.attrs,
         syn::Item::Enum(e) => &e.attrs,
+        syn::Item::Union(u) => &u.attrs,
         syn::Item::Trait(t) => &t.attrs,
         syn::Item::Macro(m) => &m.attrs,
         syn::Item::Type(t) => &t.attrs,

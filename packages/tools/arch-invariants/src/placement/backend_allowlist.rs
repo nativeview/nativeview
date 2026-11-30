@@ -2,19 +2,25 @@
 //! `packages/backends/*` crate is listed in [`BACKEND_SUBMODULES`] with its kind and a reason.
 //! Unknown entries fail, so a new backend file is a reviewed decision, never the default.
 //!
-//! `*_tests.rs` / `tests.rs` are exempt only when a top-level file declares them as a
-//! `#[cfg(test)] mod`. [`SubmoduleKind::Pending`] marks code the plan moves out; their count is
-//! held by [`PENDING_CEILING`], which may only decrease, and an entry whose path is gone must be
-//! deleted (as must any stale entry).
+//! The allowlist is top-level only: a listed directory admits any file inside it, so the crate
+//! LOC ratchet bounds growth in Rendering / PlatformGlue directories, and every
+//! [`SubmoduleKind::Pending`] entry (file or directory) carries its own production-LOC ceiling,
+//! so code that is about to move out cannot grow meanwhile. Below the top level the tree is still
+//! checked file by file: every Rust file under `src/` must be reached by the module tree (no
+//! orphans), and a `*_tests.rs` / `tests.rs` is test code only when rustc reaches it solely
+//! through `#[cfg(test)]` modules ([`crate::rust_modules`]); otherwise it is production, counted
+//! and name-checked like any file.
+//!
+//! A non-Pending `why` may not name a capability token. Stale entries fail; growth of the table
+//! (a new row, a reclassified row, a raised Pending ceiling) is caught by [`super::growth`].
 
 use std::collections::BTreeSet;
-use std::fs;
-use std::path::Path;
 
-use super::{Backend, MIN_WHY_CHARS, Slice};
-use crate::{is_cfg_test_attr, Violation};
-
-use Backend::{Headless, Skia, Web};
+use super::backend_tree::{under, BackendTree};
+use super::loc_ratchet::ceiling_violation;
+use super::{backend_src, why_violations, Slice};
+use crate::rust_modules::RustFileKind;
+use crate::Violation;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SubmoduleKind {
@@ -24,243 +30,183 @@ pub enum SubmoduleKind {
     PlatformGlue,
     /// A seam modules plug into (`SkiaTableSystem`, `WebTableSystem`, crate roots).
     ExtensionInfra,
-    /// Policy or tooling the plan moves to `target` in `slice`.
-    Pending { slice: Slice, target: &'static str },
+    /// Policy or tooling the plan moves to `target` in `slice`; `loc` caps its production LOC.
+    Pending { slice: Slice, target: &'static str, loc: usize },
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct BackendSubmodule {
-    pub krate: Backend,
+    /// Directory name under `packages/backends/`.
+    pub krate: &'static str,
     /// `name.rs` for a file, `name/` for a directory, relative to the crate's `src/`.
     pub path: &'static str,
     pub kind: SubmoduleKind,
     pub why: &'static str,
 }
 
-const fn render(krate: Backend, path: &'static str, why: &'static str) -> BackendSubmodule {
+const HEADLESS: &str = "headless";
+const SKIA: &str = "skia";
+const WEB: &str = "web";
+
+const fn render(krate: &'static str, path: &'static str, why: &'static str) -> BackendSubmodule {
     BackendSubmodule { krate, path, kind: SubmoduleKind::Rendering, why }
 }
-const fn glue(krate: Backend, path: &'static str, why: &'static str) -> BackendSubmodule {
+const fn glue(krate: &'static str, path: &'static str, why: &'static str) -> BackendSubmodule {
     BackendSubmodule { krate, path, kind: SubmoduleKind::PlatformGlue, why }
 }
-const fn infra(krate: Backend, path: &'static str, why: &'static str) -> BackendSubmodule {
+const fn infra(krate: &'static str, path: &'static str, why: &'static str) -> BackendSubmodule {
     BackendSubmodule { krate, path, kind: SubmoduleKind::ExtensionInfra, why }
 }
 const fn pending(
-    krate: Backend,
+    krate: &'static str,
     path: &'static str,
     slice: Slice,
     target: &'static str,
+    loc: usize,
     why: &'static str,
 ) -> BackendSubmodule {
-    BackendSubmodule { krate, path, kind: SubmoduleKind::Pending { slice, target }, why }
+    BackendSubmodule { krate, path, kind: SubmoduleKind::Pending { slice, target, loc }, why }
 }
 
-/// Number of [`SubmoduleKind::Pending`] entries. May only decrease.
-pub const PENDING_CEILING: usize = 13;
+/// How far below its ceiling a Pending entry may shrink before the ceiling must follow.
+pub const PENDING_LOC_SLACK: usize = 25;
 
 /// The allowlist. Sorted by crate, then path.
 pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
-    render(Headless, "commit.rs", "StoreBackend commit, diff and lifecycle of the headless renderer"),
-    glue(Headless, "hit_test.rs", "forwards hit-test geometry to nve_layout::LaidOutScene"),
-    glue(Headless, "interaction.rs", "forwards pseudo-state and cursor queries to LaidOutScene"),
-    infra(Headless, "lib.rs", "crate root: the generic headless StoreBackend over any layout engine"),
-    glue(Headless, "semantics.rs", "exposes the live SemanticTree through the scene style cascade"),
-    render(Skia, "display_list.rs", "builds the flat display list the Skia raster and GPU paths replay"),
-    pending(Skia, "focus.rs", Slice::S12, "nve-engine::editing", "caret, selection and IME state are editing policy, not rendering"),
-    render(Skia, "font.rs", "embedded bitmap fallback font for headless text rendering"),
-    pending(Skia, "frame_hook.rs", Slice::S6, "nve-runtime::ext::frame", "frame clock participants belong to the runtime, skia keeps an adapter"),
-    render(Skia, "gpu/", "Metal, Vulkan, D3D12 and Ganesh presenters with context-loss handling"),
-    glue(Skia, "hit_test.rs", "thin hit-test delegate to nve_layout::LaidOutScene geometry"),
-    pending(Skia, "image_cache/", Slice::S7, "nve-resources", "image cache state machine and decoders are shared policy for every host"),
-    pending(Skia, "inspector.rs", Slice::S10, "packages/modules/inspector/skia", "the layout inspector is an optional capability behind PaintLayer"),
-    pending(Skia, "inspector_build.rs", Slice::S10, "packages/modules/inspector/skia", "inspector tree building moves with the inspector module"),
-    pending(Skia, "interaction.rs", Slice::S11, "nve-layout::interaction", "pseudo-state and capture ownership are platform-agnostic layout state"),
-    infra(Skia, "lib.rs", "crate root: module tree, renderer API and SkiaTableSystem wiring"),
-    render(Skia, "paint_op.rs", "flat paint operations shared by the software and GPU paths"),
-    render(Skia, "pixel_buffer.rs", "pixel image read back from Skia surfaces for presenters and tests"),
-    render(Skia, "retained/", "retained compositor: layer sync, damage tracking and replay"),
-    glue(Skia, "scroll.rs", "scroll offsets as thin delegates to LaidOutScene scroll geometry"),
-    glue(Skia, "scroll_physics.rs", "momentum and overscroll stepping for the Skia scroll containers"),
-    pending(Skia, "slab_lru.rs", Slice::S7, "nve-store::lru", "a generic slab LRU container used by gpu, text and image caches"),
-    infra(Skia, "table_system.rs", "SkiaTableSystem: the paint seam module leaves register into"),
-    render(Skia, "text.rs", "text run painting and decoration emission for the display list"),
-    pending(Skia, "text_bidi.rs", Slice::S12, "nve-engine::editing", "BiDi caret navigation is editing policy over a TextGeometry trait"),
-    render(Skia, "text_cache.rs", "text shaping cache keys, entries and the shared layout_text helper"),
-    pending(Skia, "text_grapheme.rs", Slice::S12, "nve-engine::editing", "grapheme caret stepping is editing policy over a TextGeometry trait"),
-    render(Skia, "text_input.rs", "TextInput display-list emission: placeholder, masking, caret paint"),
-    render(Skia, "text_paragraph/", "cosmic-text paragraph shaping and line layout glue"),
-    glue(Web, "aria.rs", "emits ARIA attributes for SSR and the live DOM without optional modules"),
-    render(Web, "css/", "CSS emission for the core visual and layout tables"),
-    render(Web, "css.rs", "CSS module root: declaration builders shared by SSR and live DOM"),
-    glue(Web, "dom_move.rs", "state-preserving DOM moves through ParentNode.moveBefore"),
-    glue(Web, "drag_dom.rs", "DOM drag-and-drop listeners attached lazily per drag node"),
-    glue(Web, "drag_dom_targets.rs", "DOM drop-target hit resolution for the drag listeners"),
-    pending(Web, "drag_state.rs", Slice::S9, "nve-engine::drag", "drag accept mask and enter/leave diffing are platform-agnostic policy"),
-    glue(Web, "event_replay.rs", "pre-hydration event capture and atomic replay into the runtime"),
-    glue(Web, "events.rs", "maps DOM events onto validated engine interaction events"),
-    glue(Web, "events_dom.rs", "wasm32 DOM event listener registration and dispatch"),
-    glue(Web, "focus_recovery.rs", "applies nve_engine focus recovery results to the live DOM"),
-    render(Web, "html.rs", "HTML escaping and serialization shared by SSR and the table systems"),
-    glue(Web, "hydrate.rs", "hydration entry: adopts server-rendered DOM into the live store"),
-    glue(Web, "hydrate_native.rs", "native-side hydration planning used by SSR round-trip tests"),
-    glue(Web, "hydrate_native_parse.rs", "arena-backed HTML and declarative shadow DOM parser for hydration"),
-    glue(Web, "hydrate_wasm.rs", "wasm32 hydration against the live document"),
-    glue(Web, "input_attrs.rs", "DOM input attribute sync with the IME composition guard"),
-    pending(Web, "inspector.rs", Slice::S10, "packages/modules/inspector/web", "the layout inspector is an optional capability behind DomOverlayLayer"),
-    pending(Web, "inspector_dom.rs", Slice::S10, "packages/modules/inspector/web", "inspector DOM overlay moves with the inspector module"),
-    pending(Web, "inspector_dom_view.rs", Slice::S10, "packages/modules/inspector/web", "inspector DOM view moves with the inspector module"),
-    glue(Web, "key_events.rs", "DOM keydown listener and preventDefault guard; policy moves in S3"),
-    render(Web, "layout_ext_css.rs", "CSS emission and structural hashing for layout extensions"),
-    infra(Web, "lib.rs", "crate root: WebStoreRenderer and the WebTableSystem wiring"),
-    render(Web, "media_css.rs", "@media and @container rule emission for responsive styles"),
-    glue(Web, "microtask.rs", "re-entrant-safe browser microtask queue for DOM flushes"),
-    glue(Web, "native_events.rs", "bridges plugin-declared native DOM events into the runtime"),
-    glue(Web, "overlay_anchor.rs", "CSS anchor positioning with a cross-browser fallback"),
-    render(Web, "patch_css.rs", "CSS declaration emission for table-generic row patches"),
-    glue(Web, "pointer_dom.rs", "DOM pointer listeners and target-local coordinate reads"),
-    render(Web, "sanitize.rs", "sanitizes URLs, custom tags and attributes before emission"),
-    glue(Web, "scroll_dom.rs", "DOM scroll listeners and scroll offset synchronization"),
-    glue(Web, "snapshot.rs", "instant snapshot and state restore of the live document"),
-    render(Web, "ssg.rs", "static site generation over the SSR renderer"),
-    render(Web, "ssr.rs", "server-side rendering of the store to HTML"),
-    render(Web, "ssr_stream.rs", "streaming SSR chunk emission"),
-    render(Web, "ssr_variants.rs", "appearance variants emitted by static SSR"),
-    render(Web, "state_css.rs", "pseudo-state rule emission (:hover, :focus-visible, ...)"),
-    render(Web, "streaming.rs", "declarative shadow DOM slot streaming and live updates"),
-    render(Web, "stylesheet.rs", "stylesheet assembly and rule deduplication"),
-    glue(Web, "stylesheet_wasm.rs", "mounts and flushes constructable stylesheets on wasm32"),
-    infra(Web, "table_system.rs", "WebTableSystem: the DOM seam module leaves register into"),
-    infra(Web, "table_system_ctx.rs", "per-commit context handed to WebTableSystem hooks"),
-    infra(Web, "table_system_registry.rs", "ordered WebTableSystem registry and tag resolution"),
-    infra(Web, "table_system_ssr.rs", "SSR rendering path of the WebTableSystem registry"),
-    glue(Web, "visual_viewport.rs", "visualViewport soft-keyboard inset tracking"),
-    glue(Web, "wasm_dom.rs", "wasm32 DOM reconciliation of store commits"),
-    glue(Web, "wasm_dom_anchors.rs", "wasm32 overlay anchor-target ownership reconciliation"),
-    glue(Web, "wasm_dom_inline.rs", "wasm32 inline paragraph text node reconciliation"),
+    render(HEADLESS, "commit.rs", "StoreBackend commit, diff and lifecycle of the headless renderer"),
+    glue(HEADLESS, "hit_test.rs", "forwards hit-test geometry to nve_layout::LaidOutScene"),
+    glue(HEADLESS, "interaction.rs", "forwards pseudo-state and cursor queries to LaidOutScene"),
+    infra(HEADLESS, "lib.rs", "crate root: the generic headless StoreBackend over any layout engine"),
+    glue(HEADLESS, "semantics.rs", "exposes the live SemanticTree through the scene style cascade"),
+    render(SKIA, "display_list.rs", "builds the flat display list the Skia raster and GPU paths replay"),
+    pending(SKIA, "focus.rs", Slice::S12, "nve-engine::editing", 416, "caret, selection and IME state are editing policy, not rendering"),
+    render(SKIA, "font.rs", "embedded bitmap fallback font for headless text rendering"),
+    pending(SKIA, "frame_hook.rs", Slice::S6, "nve-runtime::ext::frame", 302, "frame clock participants belong to the runtime, skia keeps an adapter"),
+    render(SKIA, "gpu/", "Metal, Vulkan, D3D12 and Ganesh presenters with context-loss handling"),
+    glue(SKIA, "hit_test.rs", "thin hit-test delegate to nve_layout::LaidOutScene geometry"),
+    pending(SKIA, "image_cache/", Slice::S7, "nve-resources", 3429, "image cache state machine and decoders are shared policy for every host"),
+    pending(SKIA, "inspector.rs", Slice::S10, "packages/modules/inspector/skia", 410, "the layout inspector is an optional capability behind PaintLayer"),
+    pending(SKIA, "inspector_build.rs", Slice::S10, "packages/modules/inspector/skia", 387, "inspector tree building moves with the inspector module"),
+    pending(SKIA, "interaction.rs", Slice::S11, "nve-layout::interaction", 170, "pseudo-state and capture ownership are platform-agnostic layout state"),
+    infra(SKIA, "lib.rs", "crate root: module tree, renderer API and SkiaTableSystem wiring"),
+    render(SKIA, "paint_op.rs", "flat paint operations shared by the software and GPU paths"),
+    render(SKIA, "pixel_buffer.rs", "pixel image read back from Skia surfaces for presenters and tests"),
+    render(SKIA, "retained/", "retained compositor: layer sync, damage tracking and replay"),
+    glue(SKIA, "scroll.rs", "scroll offsets as thin delegates to LaidOutScene scroll geometry"),
+    glue(SKIA, "scroll_physics.rs", "momentum and overscroll stepping for the Skia scroll containers"),
+    pending(SKIA, "slab_lru.rs", Slice::S7, "nve-store::lru", 498, "a generic slab LRU container used by gpu, text and image caches"),
+    infra(SKIA, "table_system.rs", "SkiaTableSystem: the paint seam module leaves register into"),
+    render(SKIA, "text.rs", "text run painting and decoration emission for the display list"),
+    pending(SKIA, "text_bidi.rs", Slice::S12, "nve-engine::editing", 326, "BiDi caret navigation is editing policy over a TextGeometry trait"),
+    render(SKIA, "text_cache.rs", "text shaping cache keys, entries and the shared layout_text helper"),
+    pending(SKIA, "text_grapheme.rs", Slice::S12, "nve-engine::editing", 132, "grapheme caret stepping is editing policy over a TextGeometry trait"),
+    render(SKIA, "text_input.rs", "TextInput display-list emission: placeholder, masking, caret paint"),
+    render(SKIA, "text_paragraph/", "cosmic-text paragraph shaping and line layout glue"),
+    glue(WEB, "aria.rs", "emits ARIA attributes for SSR and the live DOM without optional modules"),
+    render(WEB, "css/", "CSS emission for the core visual and layout tables"),
+    render(WEB, "css.rs", "CSS module root: declaration builders shared by SSR and live DOM"),
+    glue(WEB, "dom_move.rs", "state-preserving DOM moves through ParentNode.moveBefore"),
+    glue(WEB, "drag_dom.rs", "DOM drag-and-drop listeners attached lazily per drag node"),
+    glue(WEB, "drag_dom_targets.rs", "DOM drop-target hit resolution for the drag listeners"),
+    pending(WEB, "drag_state.rs", Slice::S9, "nve-engine::drag", 339, "drag accept mask and enter/leave diffing are platform-agnostic policy"),
+    glue(WEB, "event_replay.rs", "pre-hydration event capture and atomic replay into the runtime"),
+    glue(WEB, "events.rs", "maps DOM events onto validated engine interaction events"),
+    glue(WEB, "events_dom.rs", "wasm32 DOM event listener registration and dispatch"),
+    glue(WEB, "focus_recovery.rs", "applies nve_engine focus recovery results to the live DOM"),
+    render(WEB, "html.rs", "HTML escaping and serialization shared by SSR and the table systems"),
+    glue(WEB, "hydrate.rs", "hydration entry: adopts server-rendered DOM into the live store"),
+    glue(WEB, "hydrate_native.rs", "native-side hydration planning used by SSR round-trip tests"),
+    glue(WEB, "hydrate_native_parse.rs", "arena-backed HTML and declarative shadow DOM parser for hydration"),
+    glue(WEB, "hydrate_wasm.rs", "wasm32 hydration against the live document"),
+    glue(WEB, "input_attrs.rs", "DOM input attribute sync with the IME composition guard"),
+    pending(WEB, "inspector.rs", Slice::S10, "packages/modules/inspector/web", 273, "the layout inspector is an optional capability behind DomOverlayLayer"),
+    pending(WEB, "inspector_dom.rs", Slice::S10, "packages/modules/inspector/web", 561, "inspector DOM overlay moves with the inspector module"),
+    pending(WEB, "inspector_dom_view.rs", Slice::S10, "packages/modules/inspector/web", 583, "inspector DOM view moves with the inspector module"),
+    glue(WEB, "key_events.rs", "DOM keydown listener and preventDefault guard; policy moves in S3"),
+    render(WEB, "layout_ext_css.rs", "CSS emission and structural hashing for layout extensions"),
+    infra(WEB, "lib.rs", "crate root: WebStoreRenderer and the WebTableSystem wiring"),
+    render(WEB, "media_css.rs", "@media and @container rule emission for responsive styles"),
+    glue(WEB, "microtask.rs", "re-entrant-safe browser microtask queue for DOM flushes"),
+    glue(WEB, "native_events.rs", "bridges plugin-declared native DOM events into the runtime"),
+    glue(WEB, "overlay_anchor.rs", "CSS anchor positioning with a cross-browser fallback"),
+    render(WEB, "patch_css.rs", "CSS declaration emission for table-generic row patches"),
+    glue(WEB, "pointer_dom.rs", "DOM pointer listeners and target-local coordinate reads"),
+    render(WEB, "sanitize.rs", "sanitizes URLs, custom tags and attributes before emission"),
+    glue(WEB, "scroll_dom.rs", "DOM scroll listeners and scroll offset synchronization"),
+    glue(WEB, "snapshot.rs", "instant snapshot and state restore of the live document"),
+    render(WEB, "ssg.rs", "static site generation over the SSR renderer"),
+    render(WEB, "ssr.rs", "server-side rendering of the store to HTML"),
+    render(WEB, "ssr_stream.rs", "streaming SSR chunk emission"),
+    render(WEB, "ssr_variants.rs", "appearance variants emitted by static SSR"),
+    render(WEB, "state_css.rs", "pseudo-state rule emission (:hover, :focus-visible, ...)"),
+    render(WEB, "streaming.rs", "declarative shadow DOM slot streaming and live updates"),
+    render(WEB, "stylesheet.rs", "stylesheet assembly and rule deduplication"),
+    glue(WEB, "stylesheet_wasm.rs", "mounts and flushes constructable stylesheets on wasm32"),
+    infra(WEB, "table_system.rs", "WebTableSystem: the DOM seam module leaves register into"),
+    infra(WEB, "table_system_ctx.rs", "per-commit context handed to WebTableSystem hooks"),
+    infra(WEB, "table_system_registry.rs", "ordered WebTableSystem registry and tag resolution"),
+    infra(WEB, "table_system_ssr.rs", "SSR rendering path of the WebTableSystem registry"),
+    glue(WEB, "visual_viewport.rs", "visualViewport soft-keyboard inset tracking"),
+    glue(WEB, "wasm_dom.rs", "wasm32 DOM reconciliation of store commits"),
+    glue(WEB, "wasm_dom_anchors.rs", "wasm32 overlay anchor-target ownership reconciliation"),
+    glue(WEB, "wasm_dom_inline.rs", "wasm32 inline paragraph text node reconciliation"),
 ];
 
-/// The live top-level `src/` entries of every backend.
-#[derive(Debug, Default)]
-pub struct BackendTree {
-    /// `(crate, "name.rs" | "name/")`.
-    pub entries: BTreeSet<(Backend, String)>,
-    /// Top-level files a top-level `src` file declares as `#[cfg(test)] mod`.
-    pub cfg_test_files: BTreeSet<(Backend, String)>,
-}
-
-/// Reads the top-level `src/` entries of every `packages/backends/*` crate from the file system
-/// (untracked files included, so a new file fails before it is committed).
-pub fn scan_backend_tree(root: &Path) -> BackendTree {
-    let mut tree = BackendTree::default();
-    for krate in Backend::ALL {
-        let src = root.join(krate.src_prefix());
-        let Ok(dir) = fs::read_dir(&src) else { continue };
-        for entry in dir.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let path = entry.path();
-            if path.is_dir() {
-                tree.entries.insert((krate, format!("{name}/")));
-            } else if name.ends_with(".rs") {
-                if let Ok(text) = fs::read_to_string(&path)
-                    && let Ok(ast) = syn::parse_file(&text)
-                {
-                    for file in cfg_test_mod_files(&ast.items) {
-                        tree.cfg_test_files.insert((krate, file));
-                    }
-                }
-                tree.entries.insert((krate, name));
-            }
-        }
-    }
-    tree
-}
-
-/// File names of `#[cfg(test)] mod x;` declarations (`x.rs`, or the `#[path]` file name).
-pub fn cfg_test_mod_files(items: &[syn::Item]) -> Vec<String> {
-    let mut out = Vec::new();
-    for item in items {
-        let syn::Item::Mod(m) = item else { continue };
-        if m.content.is_some() || !is_cfg_test_attr(&m.attrs) {
-            continue;
-        }
-        let path_attr = m.attrs.iter().find_map(|a| {
-            let syn::Meta::NameValue(nv) = &a.meta else { return None };
-            let syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) = &nv.value else {
-                return None;
-            };
-            nv.path.is_ident("path").then(|| s.value())
-        });
-        out.push(match path_attr {
-            Some(p) => p.rsplit('/').next().unwrap_or(&p).to_string(),
-            None => format!("{}.rs", m.ident),
-        });
-    }
-    out
+fn display(krate: &str, path: &str) -> String {
+    format!("{}{path}", backend_src(krate))
 }
 
 fn is_test_named(path: &str) -> bool {
-    path == "tests.rs" || path.ends_with("_tests.rs")
+    let file = path.rsplit('/').next().unwrap_or(path);
+    file == "tests.rs" || file.ends_with("_tests.rs")
 }
 
-fn display(krate: Backend, path: &str) -> String {
-    format!("{}{path}", krate.src_prefix())
-}
-
-/// The allowlist check over `tree`.
-pub fn check_backend_submodules(
-    table: &[BackendSubmodule],
-    tree: &BackendTree,
-    pending_ceiling: usize,
-) -> Vec<Violation> {
+/// The allowlist check over `tree`; `tokens` are the capability tokens a non-Pending `why` may
+/// not name.
+pub fn check_backend_submodules(table: &[BackendSubmodule], tree: &BackendTree, tokens: &[Vec<String>]) -> Vec<Violation> {
     let mut v = Vec::new();
     let mut listed = BTreeSet::new();
     for e in table {
         let at = display(e.krate, e.path);
-        if !listed.insert((e.krate, e.path.to_string())) {
+        if !listed.insert((e.krate.to_string(), e.path.to_string())) {
             v.push(Violation::new(&at, 0, "", "duplicate BACKEND_SUBMODULES entry"));
         }
-        if e.why.trim().chars().count() < MIN_WHY_CHARS {
-            v.push(Violation::new(&at, 0, e.why, "`why` must justify the entry in >= 24 characters"));
-        }
-        if !tree.entries.contains(&(e.krate, e.path.to_string())) {
-            v.push(Violation::new(&at, 0, "", "stale BACKEND_SUBMODULES entry: the path is gone, delete the entry (and lower PENDING_CEILING for a Pending one)"));
+        let pending = matches!(e.kind, SubmoduleKind::Pending { .. });
+        v.extend(why_violations(&at, e.path, e.why, (!pending).then_some(tokens)));
+        if !tree.entries.contains(&(e.krate.to_string(), e.path.to_string())) {
+            v.push(Violation::new(&at, 0, "", "stale BACKEND_SUBMODULES entry: the path is gone, delete the entry"));
+        } else if let SubmoduleKind::Pending { loc: ceiling, .. } = e.kind {
+            let loc = tree.production_loc_under(&at);
+            v.extend(ceiling_violation(&at, loc, ceiling, PENDING_LOC_SLACK, "this Pending BACKEND_SUBMODULES entry's loc"));
         }
     }
     for (krate, path) in &tree.entries {
-        if listed.contains(&(*krate, path.clone())) {
+        if listed.contains(&(krate.clone(), path.clone())) {
             continue;
         }
-        if is_test_named(path) && tree.cfg_test_files.contains(&(*krate, path.clone())) {
+        let at = display(krate, path);
+        if is_test_named(path) && tree.files.get(&at).is_some_and(|f| f.kind == RustFileKind::Test) {
             continue;
         }
         let reason = if is_test_named(path) {
-            "test-named backend file is not declared as a `#[cfg(test)] mod` by its parent"
+            "test-named backend file is production: rustc reaches it through a module that is not `#[cfg(test)]`"
         } else {
             "unknown backend submodule: backends hold only rendering and platform glue. Put capability logic in a module leaf behind an extension point, or add a reviewed BACKEND_SUBMODULES entry"
         };
-        v.push(Violation::new(display(*krate, path), 0, "", reason));
+        v.push(Violation::new(at, 0, "", reason));
     }
-    let pending = table
-        .iter()
-        .filter(|e| matches!(e.kind, SubmoduleKind::Pending { .. }))
-        .count();
-    if pending != pending_ceiling {
-        let reason = if pending > pending_ceiling {
-            format!("{pending} Pending entries exceed PENDING_CEILING {pending_ceiling}: the ceiling may only decrease")
-        } else {
-            format!("{pending} Pending entries are below PENDING_CEILING {pending_ceiling}: lower the ceiling in the same commit")
-        };
-        v.push(Violation::new("packages/tools/arch-invariants/src/placement/backend_allowlist.rs", 0, "", reason));
+    for (rel, f) in &tree.files {
+        if f.kind == RustFileKind::Unreached {
+            v.push(Violation::new(rel, 0, "", "backend Rust file no `mod` declaration reaches: delete it or declare it, so the guards see what rustc compiles"));
+        }
     }
     v
 }
 
 /// The `Pending` entry whose file or directory contains `rel` (a repository-relative path).
 pub fn pending_entry_for(table: &[BackendSubmodule], rel: &str) -> Option<BackendSubmodule> {
-    table.iter().copied().find(|e| {
-        let full = display(e.krate, e.path);
-        matches!(e.kind, SubmoduleKind::Pending { .. })
-            && (rel == full || (full.ends_with('/') && rel.starts_with(&full)))
-    })
+    table
+        .iter()
+        .copied()
+        .find(|e| matches!(e.kind, SubmoduleKind::Pending { .. }) && under(rel, &display(e.krate, e.path)))
 }

@@ -26,6 +26,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # Full history: the placement growth guard compares its tables with the PR base commit and
+          # reads `Placement-Growth:` trailers from the commits since (arch-invariants `placement::growth`).
+          fetch-depth: 0
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -48,6 +52,9 @@ jobs:
         uses: taiki-e/install-action@cargo-deny
 
       - name: Run L2 hybrid lints (arch-invariants + ast-grep + cargo-deny)
+        env:
+          # Empty outside pull requests: the guard falls back to `git merge-base HEAD origin/main`.
+          NVE_PLACEMENT_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           cargo test --locked -p nve-arch-invariants
           npm install -g @ast-grep/cli@0.51.3

@@ -15,8 +15,13 @@
 //!
 //! A line that reads the generated symbol shares its stems on the right side, so it never matches
 //! as a definition. Each line reports its best-matching constant once. Accepted hits are central
-//! [`POLICY_CONSTANT_EXCEPTIONS`] with reasons (and the slice that deletes the copy, if any); there
-//! is no inline silencing.
+//! [`POLICY_CONSTANT_EXCEPTIONS`] keyed on `(path, constant, count)` with reasons (and the slice
+//! that deletes the copy, if any): more hits than the row fail, fewer must lower it. There is no
+//! inline silencing.
+//!
+//! **Honest limit:** the stem match is name-based, so a copy under an unrelated name with a
+//! common value passes. S2's `#[nve_policy]` manifest plus a check that every host reads every
+//! manifest symbol is the real fix.
 
 use std::collections::BTreeSet;
 
@@ -26,9 +31,9 @@ use nve_abi::image::{
 };
 use nve_linking::contract::{MAX_PENDING_URLS, MAX_URL_BYTES};
 
-use super::host_policy::strip_comments_and_strings;
-use super::{identifier_words, Slice, MIN_WHY_CHARS};
-use crate::source_files::{code_ext, is_production_source};
+use super::host_policy::scan_stripped_sources;
+use super::{count_violation, identifier_words, why_violations, Slice};
+use crate::source_files::code_ext;
 use crate::{RepoIndex, Violation};
 
 #[derive(Clone, Copy, Debug)]
@@ -88,28 +93,31 @@ pub struct PolicyConstantException {
     pub path: &'static str,
     /// The manifest constant it resembles.
     pub name: &'static str,
+    /// Lines of `path` that resemble it.
+    pub count: usize,
     pub retired_by: Option<Slice>,
     pub why: &'static str,
 }
 
-const fn copy(path: &'static str, name: &'static str, slice: Slice, why: &'static str) -> PolicyConstantException {
-    PolicyConstantException { path, name, retired_by: Some(slice), why }
+const fn copy(path: &'static str, name: &'static str, count: usize, slice: Slice, why: &'static str) -> PolicyConstantException {
+    PolicyConstantException { path, name, count, retired_by: Some(slice), why }
 }
 
 pub const POLICY_CONSTANT_EXCEPTIONS: &[PolicyConstantException] = &[
-    copy("packages/core/host-cxx/include/nve/host/urls.hpp", "MAX_URL_BYTES", Slice::S8, "openable_link hand-copies the 8 KiB deep-link URL cap"),
+    copy("packages/core/host-cxx/include/nve/host/urls.hpp", "MAX_URL_BYTES", 1, Slice::S8, "openable_link hand-copies the 8 KiB deep-link URL cap"),
     PolicyConstantException {
         path: "packages/core/host-java/src/main/java/dev/nve/host/ImageSource.java",
         name: "MAX_URL_BYTES",
+        count: 1,
         retired_by: None,
         why: "256 KiB cap on image source URLs (data URIs), unrelated to the deep-link cap",
     },
-    copy("packages/modules/linking/apple/Sources/NveLinkingApple/AppleLinkingHost.swift", "MAX_PENDING_URLS", Slice::S8, "Swift deep-link queue copy; S8 moves the queue behind the Rust inbound C ABI"),
-    copy("packages/modules/linking/apple/Sources/NveLinkingApple/AppleLinkingHost.swift", "MAX_URL_BYTES", Slice::S8, "Swift deep-link validator copy; S8 moves it behind the Rust inbound C ABI"),
-    copy("packages/modules/linking/cxx/include/nve/linking/linking_validate.hpp", "MAX_PENDING_URLS", Slice::S8, "C++ deep-link queue copy; S8 moves the queue behind the Rust inbound C ABI"),
-    copy("packages/modules/linking/cxx/include/nve/linking/linking_validate.hpp", "MAX_URL_BYTES", Slice::S8, "C++ deep-link validator copy; S8 moves it behind the Rust inbound C ABI"),
-    copy("packages/modules/linking/dart/lib/src/dart_linking_host.dart", "MAX_PENDING_URLS", Slice::S8, "Dart queue copy; S8 keeps it only for Flutter web, which cannot FFI"),
-    copy("packages/modules/linking/dart/lib/src/dart_linking_host.dart", "MAX_URL_BYTES", Slice::S8, "Dart validator copy; S8 keeps it only for Flutter web, which cannot FFI"),
+    copy("packages/modules/linking/apple/Sources/NveLinkingApple/AppleLinkingHost.swift", "MAX_PENDING_URLS", 1, Slice::S8, "Swift deep-link queue copy; S8 moves the queue behind the Rust inbound C ABI"),
+    copy("packages/modules/linking/apple/Sources/NveLinkingApple/AppleLinkingHost.swift", "MAX_URL_BYTES", 1, Slice::S8, "Swift deep-link validator copy; S8 moves it behind the Rust inbound C ABI"),
+    copy("packages/modules/linking/cxx/include/nve/linking/linking_validate.hpp", "MAX_PENDING_URLS", 1, Slice::S8, "C++ deep-link queue copy; S8 moves the queue behind the Rust inbound C ABI"),
+    copy("packages/modules/linking/cxx/include/nve/linking/linking_validate.hpp", "MAX_URL_BYTES", 1, Slice::S8, "C++ deep-link validator copy; S8 moves it behind the Rust inbound C ABI"),
+    copy("packages/modules/linking/dart/lib/src/dart_linking_host.dart", "MAX_PENDING_URLS", 1, Slice::S8, "Dart queue copy; S8 keeps it only for Flutter web, which cannot FFI"),
+    copy("packages/modules/linking/dart/lib/src/dart_linking_host.dart", "MAX_URL_BYTES", 1, Slice::S8, "Dart validator copy; S8 keeps it only for Flutter web, which cannot FFI"),
 ];
 
 fn stem(word: &str) -> String {
@@ -233,18 +241,11 @@ pub fn constant_hits(manifest: &[PolicyConstant], stripped: &str) -> Vec<(&'stat
 
 /// Stripped production sources of the non-Rust host languages.
 pub fn scan_host_language_sources(idx: &RepoIndex) -> Vec<(String, String)> {
-    idx.tracked
-        .iter()
-        .filter(|rel| {
-            ["hosts/", "packages/core/host-", "packages/modules/"].iter().any(|r| rel.starts_with(r))
-                && is_production_source(rel)
-                && code_ext(rel) != Some("rs")
-        })
-        .filter_map(|rel| Some((rel.clone(), strip_comments_and_strings(rel, &idx.read_text(rel)?))))
-        .collect()
+    scan_stripped_sources(idx, &["hosts/", "packages/core/host-", "packages/modules/"], |rel| code_ext(rel) != Some("rs"))
 }
 
-/// Every unexcepted hit fails; every unused or unjustified exception fails.
+/// Every unexcepted hit fails; an excepted `(path, constant)` must hit exactly its row's count;
+/// every unused or unjustified exception fails.
 pub fn check_policy_constants(
     manifest: &[PolicyConstant],
     exceptions: &[PolicyConstantException],
@@ -253,23 +254,26 @@ pub fn check_policy_constants(
     let mut v = Vec::new();
     let mut used = BTreeSet::new();
     for (rel, text) in sources {
+        let reason = |name: &str| format!("hand-copied policy constant resembling `{name}`: read the generated constant instead");
+        let mut counts: Vec<(usize, usize)> = Vec::new();
         for (name, line) in constant_hits(manifest, text) {
             if let Some(i) = exceptions.iter().position(|e| e.path == rel && e.name == name) {
-                used.insert(i);
+                match counts.iter_mut().find(|(j, _)| *j == i) {
+                    Some((_, n)) => *n += 1,
+                    None => counts.push((i, 1)),
+                }
                 continue;
             }
-            v.push(Violation::new(
-                rel,
-                line,
-                crate::line_at(text, line),
-                format!("hand-copied policy constant resembling `{name}`: read the generated constant instead"),
-            ));
+            v.push(Violation::new(rel, line, crate::line_at(text, line), reason(name)));
+        }
+        for (i, n) in counts {
+            used.insert(i);
+            let e = &exceptions[i];
+            v.extend(count_violation(rel, e.name, n, e.count, "POLICY_CONSTANT_EXCEPTIONS", || reason(e.name)));
         }
     }
     for (i, e) in exceptions.iter().enumerate() {
-        if e.why.trim().chars().count() < MIN_WHY_CHARS {
-            v.push(Violation::new(e.path, 0, e.name, "exception `why` must be >= 24 characters"));
-        }
+        v.extend(why_violations(e.path, e.name, e.why, None));
         if !used.contains(&i) {
             v.push(Violation::new(e.path, 0, e.name, "stale POLICY_CONSTANT_EXCEPTIONS entry: delete it"));
         }

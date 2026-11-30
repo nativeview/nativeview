@@ -3,7 +3,7 @@
 
 use nve_arch_invariants::host_runtimes::decl::{
     Syntax, block, check_block, code_block, contains_hex_token, declarations, declared_values,
-    forbidden_identifiers, strip_comments, strip_strings,
+    forbidden_identifiers, strip_comments,
 };
 
 fn set(entries: &[(&str, i64)]) -> Vec<(String, i64)> {
@@ -243,8 +243,8 @@ fn forbidden_identifiers_respect_boundaries_comments_and_strings() {
         Vec::<String>::new()
     );
     assert_eq!(
-        strip_strings("a(\"b \\\" c\") + 'd\\'e' + f"),
-        "a(\"\") + '' + f"
+        forbidden_identifiers("a(\"take \\\" take\") + 'take\\'take' + f", &["take", "f"]),
+        vec!["f"]
     );
 }
 
@@ -270,13 +270,13 @@ fn comments_cannot_spoof_or_truncate_a_block() {
         "{body}"
     );
     // `/*/` opens a comment; its `*/` is searched after the opener.
-    assert_eq!(strip_comments("a /*/ still comment */ b"), "a   b");
+    assert_eq!(strip_comments("a /*/ still comment */ b"), "a                      b");
     assert_eq!(
         declarations("{ /*/ X = 1 */ Y = 2 }", Syntax::Assign),
         set(&[("Y", 2)])
     );
     // A block comment separates tokens instead of fusing them.
-    assert_eq!(strip_comments("x/*c*/y"), "x y");
+    assert_eq!(strip_comments("x/*c*/y"), "x     y");
     assert_eq!(
         declarations("{ MAX/*c*/= 4 }", Syntax::Assign),
         set(&[("MAX", 4)])

@@ -25,9 +25,11 @@ pub mod hygiene;
 pub mod inline_style_keys;
 pub mod persistence_guard;
 pub mod placement;
+pub mod rust_modules;
 pub mod scene_abi_guard;
 pub mod skia_native_guard;
 pub mod source_files;
+pub mod source_lexer;
 pub mod svg_native_guard;
 pub mod native_build;
 pub mod purity;
@@ -158,6 +160,7 @@ pub struct RepoIndex {
     pub tracked: Vec<String>,
     pub graph: PackageGraph,
     text_cache: RwLock<BTreeMap<String, Option<String>>>,
+    rust_kinds: OnceLock<rust_modules::RustFileKinds>,
 }
 
 impl RepoIndex {
@@ -174,7 +177,19 @@ impl RepoIndex {
             tracked,
             graph,
             text_cache: RwLock::new(BTreeMap::new()),
+            rust_kinds: OnceLock::new(),
         }
+    }
+
+    /// Production vs test Rust files by the workspace module trees ([`rust_modules`]).
+    pub fn rust_file_kinds(&self) -> &rust_modules::RustFileKinds {
+        self.rust_kinds
+            .get_or_init(|| rust_modules::RustFileKinds::build(&self.root, &rust_modules::crate_roots(self)))
+    }
+
+    /// [`source_files::is_production_source`] over this repository's module trees.
+    pub fn is_production_source(&self, rel: &str) -> bool {
+        source_files::is_production_source(self.rust_file_kinds(), rel)
     }
 
     pub fn read_text(&self, rel: &str) -> Option<String> {

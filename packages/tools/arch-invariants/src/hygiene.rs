@@ -10,7 +10,7 @@ pub use crate::persistence_guard::{
     check_banned_legacy_persistence_paths, check_banned_legacy_persistence_symbols,
     detect_banned_legacy_persistence_symbol, is_banned_legacy_persistence_path,
 };
-use crate::source_files::{cfg_test_line_ranges, is_production_source};
+use crate::source_files::cfg_test_line_ranges;
 use crate::{
     DOC_EXCLUDES, RepoIndex, Violation, find_files_named, is_binary_ext, is_cfg_test_attr,
     is_nve_spec_rs, is_self_invariant_file, is_test_or_bench_rs, rel_path,
@@ -415,7 +415,7 @@ pub fn check_production_file_sizes(idx: &RepoIndex) -> Vec<Violation> {
     );
 
     for rel in rs_files {
-        if !is_production_source(&rel) {
+        if !idx.is_production_source(&rel) {
             continue;
         }
         let Some(content) = idx.read_text(&rel) else {
