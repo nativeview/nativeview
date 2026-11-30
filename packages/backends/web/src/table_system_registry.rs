@@ -96,6 +96,13 @@ pub trait WebTableSystem: Send + Sync + 'static {
     fn native_event_bridges(&self) -> &'static [crate::native_events::NativeEventBridge] {
         &[]
     }
+
+    /// Reports native changes whose [`Self::native_event_bridges`] event the browser has not
+    /// fired yet, ahead of every key down ([`crate::NativeEventSweep`]).
+    #[cfg(target_arch = "wasm32")]
+    fn native_event_sweep(&self) -> Option<crate::native_events::NativeEventSweep> {
+        None
+    }
 }
 
 /// Ordered registry of [`WebTableSystem`] plugins installed on a web renderer.

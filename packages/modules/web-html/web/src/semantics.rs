@@ -170,4 +170,9 @@ impl WebTableSystem for HtmlSemanticsWebSystem {
     fn native_event_bridges(&self) -> &'static [nve_backend_web::NativeEventBridge] {
         &overlay::CLOSE_BRIDGES
     }
+
+    #[cfg(target_arch = "wasm32")]
+    fn native_event_sweep(&self) -> Option<nve_backend_web::NativeEventSweep> {
+        Some(overlay::sweep_native_closes)
+    }
 }

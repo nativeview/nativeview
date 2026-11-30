@@ -258,7 +258,7 @@ export async function runKitchenSinkBehavioralSuite({
     `(document.querySelector('[data-testid="ks-shortcut-status"]')?.textContent || '').trim()`
   );
   if (blockedStatus !== "cmdk=1 slash=1") {
-    throw new Error(`Open ModalShortcutScope must block background Primary+KeyK, got ${blockedStatus}`);
+    throw new Error(`Open modal shortcut barrier must block background Primary+KeyK, got ${blockedStatus}`);
   }
   await pressKey(cdp, { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   await waitForCondition(
@@ -275,6 +275,40 @@ export async function runKitchenSinkBehavioralSuite({
     "Closed keep_mounted modal no longer blocks background Primary+KeyK",
     () => (document.querySelector('[data-testid="ks-shortcut-status"]')?.textContent || "").trim() === "cmdk=2 slash=1"
   );
+
+  // A browser close the app has not heard of yet (Chromium fires `<dialog>` `close` only at the
+  // next animation frame) must not block the next shortcut: close natively and press Primary+K
+  // in ONE task, before that frame, deterministically.
+  await clickElement(cdp, findByTestId("ks-shortcut-modal-open"), "Reopen scoped shortcut modal");
+  await waitForCondition(
+    cdp,
+    "Scoped shortcut modal reopened",
+    () => Boolean(document.querySelector('[data-testid="ks-shortcut-modal"]')?.open)
+  );
+  const sameTaskStatus = await evalJs(
+    cdp,
+    `(() => {
+      const dlg = document.querySelector('[data-testid="ks-shortcut-modal"]');
+      dlg.close();
+      const apple = ${primaryMod === 4};
+      (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', {
+        key: 'k', code: 'KeyK', keyCode: 75, metaKey: apple, ctrlKey: !apple,
+        bubbles: true, cancelable: true,
+      }));
+      return (document.querySelector('[data-testid="ks-shortcut-status"]')?.textContent || '').trim();
+    })()`
+  );
+  if (sameTaskStatus !== "cmdk=3 slash=1") {
+    throw new Error(`Natively closed modal must release Primary+KeyK before its close event, got ${sameTaskStatus}`);
+  }
+  await new Promise((r) => setTimeout(r, 100));
+  const afterCloseEvent = await evalJs(
+    cdp,
+    `(document.querySelector('[data-testid="ks-shortcut-status"]')?.textContent || '').trim()`
+  );
+  if (afterCloseEvent !== "cmdk=3 slash=1") {
+    throw new Error(`The late native close event must not change shortcut state, got ${afterCloseEvent}`);
+  }
 
   // =========================================================================
   // 2. Forms: live ARIA parity (aria-labelledby, aria-describedby, aria-checked)

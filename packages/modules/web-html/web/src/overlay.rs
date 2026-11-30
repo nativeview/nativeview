@@ -5,6 +5,12 @@
 //! bridges (`<dialog>` `close`, `[popover]` `toggle` to `closed`) reported to the app as
 //! `Custom { name: "close" }` events.
 //!
+//! Close sweep: the browser closes an overlay (close watcher, light dismiss) before its DOM event
+//! fires; Chromium fires a `<dialog>` `close` only at the next animation frame. Until then the
+//! element is closed and focus restored while the app still holds it open, so the backend runs
+//! [`sweep_native_closes`] ahead of every key down: each tracked overlay the browser closed
+//! reports its `close` there or through its bridge, whichever comes first, exactly once.
+//!
 //! Emulated light dismiss (`data-nve-light-dismiss`): a light-dismiss overlay whose HTML mode has
 //! no browser light dismiss — a non-escapable popover (`popover="manual"`, no close watcher), a
 //! backdrop-but-not-Escape `<dialog closedby="none">`, or a `closedby="any"` dialog in a browser
@@ -32,7 +38,9 @@ impl ClientRect {
 #[cfg(target_arch = "wasm32")]
 pub use live::emulated_light_dismiss_count;
 #[cfg(target_arch = "wasm32")]
-pub(crate) use live::{CLOSE_BRIDGES, cleanup_removed_overlay, sync_overlay_state};
+pub(crate) use live::{
+    CLOSE_BRIDGES, cleanup_removed_overlay, sweep_native_closes, sync_overlay_state,
+};
 
 #[cfg(target_arch = "wasm32")]
 mod live {
@@ -110,7 +118,7 @@ export function nve_toggle_event_closed(ev) {
     fn dialog_closed(_ev: &web_sys::Event, el: &web_sys::Element) -> Option<&'static str> {
         el.dyn_ref::<web_sys::HtmlDialogElement>()
             .filter(|d| !d.open())
-            .map(|_| CLOSE_EVENT)
+            .and_then(|_| take_unreported_close(el))
     }
 
     /// `[popover]` `toggle` to `closed` (light dismiss, `Esc`, `popovertargetaction=hide`); a
@@ -119,12 +127,60 @@ export function nve_toggle_event_closed(ev) {
         (el.has_attribute("popover")
             && nve_toggle_event_closed(ev)
             && !el.matches(":popover-open").unwrap_or(false))
-        .then_some(CLOSE_EVENT)
+        .then(|| take_unreported_close(el))
+        .flatten()
+    }
+
+    /// The bridged close of `el`, unless [`sweep_native_closes`] already reported it; a tracked
+    /// overlay counts as reported from here on. An untracked element (an app-driven `close()`
+    /// echo, an invoker-opened dialog) always reports: the app's `CloseLatch` drops echoes.
+    fn take_unreported_close(el: &web_sys::Element) -> Option<&'static str> {
+        TOP_LAYER.with(|cell| match cell.borrow_mut().open.iter_mut().find(|o| &o.el == el) {
+            Some(o) if o.reported => None,
+            Some(o) => {
+                o.reported = true;
+                Some(CLOSE_EVENT)
+            }
+            None => Some(CLOSE_EVENT),
+        })
+    }
+
+    /// [`nve_backend_web::NativeEventSweep`]: reports `close` for every tracked overlay inside
+    /// `root` the browser closed whose close is not reported yet (see the module docs). Skipped
+    /// while the app's own sync opens or closes overlays ([`app_sync`]): those closes are the
+    /// app's, and the focus moves they cause run listeners that sweep. Allocation-free.
+    pub(crate) fn sweep_native_closes(
+        root: &web_sys::Element,
+        report: &mut dyn FnMut(&web_sys::Element, &'static str, bool),
+    ) {
+        if APP_SYNC.get() {
+            return;
+        }
+        TOP_LAYER.with(|cell| {
+            for o in &mut cell.borrow_mut().open {
+                if !o.reported && !is_open(&o.el) && root.contains(Some(&o.el)) {
+                    o.reported = true;
+                    report(&o.el, CLOSE_EVENT, false);
+                }
+            }
+        });
+    }
+
+    /// Runs `f` as the app's own top-layer sync ([`sweep_native_closes`] stays quiet).
+    fn app_sync<R>(f: impl FnOnce() -> R) -> R {
+        let outer = APP_SYNC.replace(true);
+        let out = f();
+        APP_SYNC.set(outer);
+        out
     }
 
     /// Applies `node`'s `HtmlSemantics` + `Overlay` open/modal state to its live `<dialog>` /
     /// `[popover]` element.
     pub(crate) fn sync_overlay_state(store: &NodeStore, node: NodeId, el: &web_sys::Element) {
+        app_sync(|| apply_overlay_state(store, node, el));
+    }
+
+    fn apply_overlay_state(store: &NodeStore, node: NodeId, el: &web_sys::Element) {
         let Some(row) = store.try_row::<HtmlSemantics>(node) else {
             return;
         };
@@ -235,6 +291,10 @@ export function nve_toggle_event_closed(ev) {
 
     /// Closes an open `<dialog>` or `[popover]` and restores focus before its DOM node unmounts.
     pub(crate) fn cleanup_removed_overlay(el: &web_sys::Element) {
+        app_sync(|| close_removed_overlay(el));
+    }
+
+    fn close_removed_overlay(el: &web_sys::Element) {
         track(el, None, "");
         if let Some(dialog) = el.dyn_ref::<web_sys::HtmlDialogElement>() {
             let was_opened = dialog.open() || dialog.has_attribute("data-nve-opened");
@@ -311,6 +371,9 @@ export function nve_toggle_event_closed(ev) {
         el: web_sys::Element,
         anchor_id: String,
         mode: OpenMode,
+        /// Its close reached the app (or there is none to report: the sync left it natively
+        /// closed, e.g. disconnected), so neither the sweep nor its bridge reports another.
+        reported: bool,
     }
 
     type PointerListener = Closure<dyn Fn(web_sys::PointerEvent)>;
@@ -324,6 +387,7 @@ export function nve_toggle_event_closed(ev) {
 
     thread_local! {
         static TOP_LAYER: RefCell<TopLayer> = RefCell::default();
+        static APP_SYNC: Cell<bool> = const { Cell::new(false) };
         static EMULATED_DISMISSES: Cell<u32> = const { Cell::new(0) };
     }
 
@@ -347,6 +411,7 @@ export function nve_toggle_event_closed(ev) {
                 (Some(i), Some(mode)) => {
                     let o = &mut tl.open[i];
                     o.mode = mode;
+                    o.reported = !is_open(el);
                     if o.anchor_id != anchor_id {
                         anchor_id.clone_into(&mut o.anchor_id);
                     }
@@ -355,6 +420,7 @@ export function nve_toggle_event_closed(ev) {
                     el: el.clone(),
                     anchor_id: anchor_id.to_owned(),
                     mode,
+                    reported: !is_open(el),
                 }),
                 (Some(i), None) => {
                     tl.open.remove(i);

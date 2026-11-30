@@ -3,16 +3,15 @@
 //! named custom (`NVE_TABLE_CUSTOM`) events, without the backend knowing any element semantics.
 
 #[cfg(target_arch = "wasm32")]
-use nve_abi::EventFlags;
+use std::{cell::RefCell, rc::Rc};
+
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::closure::Closure;
 
 #[cfg(target_arch = "wasm32")]
-use crate::events::{target_to_element, DomListenerGuard};
+use crate::events::{notify_event, target_to_element, DomListenerGuard};
 #[cfg(target_arch = "wasm32")]
 use crate::events_dom::EventSinks;
-#[cfg(target_arch = "wasm32")]
-use crate::key_events::parse_dom_node_id;
 #[cfg(target_arch = "wasm32")]
 use crate::table_system::WebTableRegistry;
 
@@ -63,6 +62,23 @@ pub(crate) fn match_bridge_entry<M: Copy>(
 #[cfg(target_arch = "wasm32")]
 pub type NativeEventMap = fn(&web_sys::Event, &web_sys::Element) -> Option<&'static str>;
 
+/// Reports, through `report(element, custom_name, bubbles)`, native state changes the browser
+/// already applied to elements inside `root` whose bridged DOM event is still queued (Chromium
+/// fires a `<dialog>` `close` only at the next animation frame), so a key down dispatched
+/// meanwhile sees them ([`EventSinks::flush_native_changes`]). Each change is reported once, by the sweep or by its [`NativeEventBridge`].
+#[cfg(target_arch = "wasm32")]
+pub type NativeEventSweep =
+    fn(&web_sys::Element, &mut dyn FnMut(&web_sys::Element, &'static str, bool));
+
+/// The mount root and the registry's [`NativeEventSweep`]s [`EventSinks`] runs ahead of a key
+/// down, refreshed with the bridges.
+#[cfg(target_arch = "wasm32")]
+#[derive(Default)]
+pub(crate) struct NativeEventSweeps {
+    pub(crate) root: Option<web_sys::Element>,
+    pub(crate) sweeps: Vec<NativeEventSweep>,
+}
+
 /// One native DOM event a [`crate::WebTableSystem`] bridges into the event queue as a named
 /// custom event.
 #[cfg(target_arch = "wasm32")]
@@ -77,12 +93,14 @@ pub struct NativeEventBridge {
     pub map: NativeEventMap,
 }
 
-/// Mount-root listeners mirroring the registry's bridges, rebuilt per registry revision.
+/// Mount-root listeners mirroring the registry's bridges, and the sweeps shared with every
+/// [`EventSinks`], rebuilt per registry revision.
 #[cfg(target_arch = "wasm32")]
 #[derive(Default)]
 pub(crate) struct NativeEventBridges {
     revision: Option<u32>,
     listeners: Vec<DomListenerGuard>,
+    pub(crate) sweeps: Rc<RefCell<NativeEventSweeps>>,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -92,7 +110,8 @@ impl NativeEventBridges {
         self.revision != Some(registry.revision())
     }
 
-    /// Re-attaches one listener per distinct `(event, capture)` declared by `registry`.
+    /// Re-attaches one listener per distinct `(event, capture)` declared by `registry` and
+    /// reinstalls its sweeps.
     pub(crate) fn refresh(
         &mut self,
         registry: &WebTableRegistry,
@@ -100,6 +119,14 @@ impl NativeEventBridges {
         sinks: &EventSinks,
     ) {
         self.revision = Some(registry.revision());
+        {
+            let mut sweeps = self.sweeps.borrow_mut();
+            sweeps.root = Some(root.clone());
+            sweeps.sweeps.clear();
+            sweeps
+                .sweeps
+                .extend(registry.iter().iter().filter_map(|sys| sys.native_event_sweep()));
+        }
         // Dropping the previous set detaches its listeners.
         self.listeners.clear();
         let groups = group_native_bridges(
@@ -116,11 +143,9 @@ impl NativeEventBridges {
     }
 }
 
-/// Pushes the named custom event at the event target's own node (target-only via
-/// [`EventFlags::NO_BUBBLE`] when `!bubbles`), only when the target IS an NVE node: a nested
-/// non-NVE element's close must not reach an ancestor overlay. `Fn` (not `FnMut`): a listener
-/// re-entered by a synchronous synthetic event dispatched from app code must not hit
-/// wasm-bindgen's recursive-borrow abort.
+/// Queues the named custom event at the event target ([`EventSinks::queue_bridged`]) and
+/// notifies the host. `Fn` (not `FnMut`): a listener re-entered by a synchronous synthetic
+/// event dispatched from app code must not hit wasm-bindgen's recursive-borrow abort.
 #[cfg(target_arch = "wasm32")]
 fn bridge_listener(
     root: web_sys::Element,
@@ -131,17 +156,11 @@ fn bridge_listener(
         let Some(el) = target_to_element(ev.target()).filter(|el| root.contains(Some(el))) else {
             return;
         };
-        let Some((name, bubbles)) = match_bridge_entry(&entries, |map| map(&ev, &el)) else {
-            return;
-        };
-        let Some(node_id) = el
-            .get_attribute("data-nve-id")
-            .and_then(|raw| parse_dom_node_id(&raw))
-        else {
-            return;
-        };
-        let flags = EventFlags::EMPTY.with_bubbles(bubbles);
-        sinks.emit(|q, sid, ts| q.push_custom_with_flags(sid, node_id, ts, name, &[], flags));
+        if let Some((name, bubbles)) = match_bridge_entry(&entries, |map| map(&ev, &el))
+            && sinks.queue_bridged(&el, name, bubbles)
+        {
+            notify_event(&sinks.on_event);
+        }
     })
 }
 

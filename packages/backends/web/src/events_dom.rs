@@ -5,7 +5,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use nve_abi::{
-    EventBatchBuf, InteractionEvent, NodeId, ScrollEvent, SurfaceId, TextInputEvent, TimestampUs,
+    EventBatchBuf, EventFlags, InteractionEvent, NodeId, ScrollEvent, SurfaceId, TextInputEvent,
+    TimestampUs,
 };
 use nve_tables::tables::{Interaction, Scroll, TextInput};
 use nve_store::NveTable;
@@ -21,7 +22,8 @@ use crate::input_attrs::{
     web_composition_cancel_on_blur, web_composition_end, web_composition_start,
     web_composition_update, ImeCompositionGuard, InputSyncTracker,
 };
-use crate::key_events::WebKeyHooks;
+use crate::key_events::{parse_dom_node_id, WebKeyHooks};
+use crate::native_events::NativeEventSweeps;
 use crate::pointer_dom::ActivePointerCapture;
 use crate::RenderCallback;
 
@@ -32,6 +34,7 @@ pub(crate) struct EventSinks {
     pub(crate) events: Rc<RefCell<EventBatchBuf>>,
     pub(crate) state: Rc<RefCell<WebEventState>>,
     pub(crate) on_event: Rc<RefCell<Option<RenderCallback>>>,
+    pub(crate) native_sweeps: Rc<RefCell<NativeEventSweeps>>,
 }
 
 impl EventSinks {
@@ -40,6 +43,49 @@ impl EventSinks {
     pub(crate) fn emit(&self, push: impl FnOnce(&mut EventBatchBuf, SurfaceId, TimestampUs)) {
         push(&mut self.events.borrow_mut(), self.surface_id.get(), now_us());
         notify_event(&self.on_event);
+    }
+
+    /// Delivers the native changes the browser already applied but has not fired the bridged
+    /// DOM event for yet ([`crate::NativeEventSweep`]), in their own host dispatch and render, so
+    /// the key down about to be handled (and its `preventDefault()` decisions, which read the
+    /// committed `Shortcuts`) sees them. Key downs only: a change seen there always happened in
+    /// an earlier task (close watchers act after the key down), while a pointer's light dismiss
+    /// and its `click` share one task and must reach the app in DOM order (a trigger press that
+    /// also light-dismissed its popover closes it, never reopens it). Pointer input is
+    /// hit-tested against the live DOM anyway. Allocation-free when nothing changed.
+    pub(crate) fn flush_native_changes(&self) {
+        let mut queued = false;
+        {
+            let sweeps = self.native_sweeps.borrow();
+            let Some(root) = sweeps.root.as_ref() else {
+                return;
+            };
+            for sweep in &sweeps.sweeps {
+                sweep(root, &mut |el, name, bubbles| {
+                    queued |= self.queue_bridged(el, name, bubbles);
+                });
+            }
+        }
+        if queued {
+            notify_event(&self.on_event);
+        }
+    }
+
+    /// Queues the bridged custom event `name` at `el`'s own node (target-only unless
+    /// `bubbles`), when `el` IS an NVE node: a non-NVE element's change never reaches an
+    /// ancestor. Returns whether it queued.
+    pub(crate) fn queue_bridged(&self, el: &web_sys::Element, name: &str, bubbles: bool) -> bool {
+        let Some(node) = el
+            .get_attribute("data-nve-id")
+            .and_then(|raw| parse_dom_node_id(&raw))
+        else {
+            return false;
+        };
+        let (surface, flags) = (self.surface_id.get(), EventFlags::EMPTY.with_bubbles(bubbles));
+        self.events
+            .borrow_mut()
+            .push_custom_with_flags(surface, node, now_us(), name, &[], flags);
+        true
     }
 
     /// First node of `chain` (innermost first) satisfying `pred`; the state borrow ends on return.

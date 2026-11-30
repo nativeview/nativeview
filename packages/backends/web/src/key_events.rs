@@ -416,6 +416,8 @@ mod wasm {
             {
                 return;
             }
+            // Before any decision below reads app state (`Shortcuts`, listeners).
+            sinks.flush_native_changes();
             let chain = el
                 .as_ref()
                 .filter(|_| inside)

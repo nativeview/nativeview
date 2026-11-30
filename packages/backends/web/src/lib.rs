@@ -139,7 +139,7 @@ pub use key_events::{
     KeyDownReplay, WebKeyContext, ARROW_OWNER_SELECTOR,
 };
 #[cfg(target_arch = "wasm32")]
-pub use native_events::{NativeEventBridge, NativeEventMap};
+pub use native_events::{NativeEventBridge, NativeEventMap, NativeEventSweep};
 #[cfg(all(feature = "ssr", target_arch = "wasm32"))]
 pub use snapshot::BrowserLocalStorage;
 #[cfg(feature = "ssr")]
@@ -333,6 +333,7 @@ impl WebBackend {
             events: Rc::clone(&self.pending_events),
             state: Rc::clone(&self.event_state),
             on_event: Rc::clone(&self.on_event),
+            native_sweeps: Rc::clone(&self.native_event_bridges.sweeps),
         }
     }
 
