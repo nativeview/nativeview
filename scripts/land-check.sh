@@ -281,6 +281,9 @@ land_hook() {
   return 0
 }
 
+# Bash reads a script as it runs it: a long gate run outlives edits to this file (a commit,
+# rebase or checkout in the pushing worktree), so the dispatch below must `exit` inside the one
+# compound command bash has already parsed, never read on past `fi` into the rewritten file.
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   set -uo pipefail
   cmd="${1:-}"
@@ -296,4 +299,5 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
       exit 2
       ;;
   esac
+  exit
 fi

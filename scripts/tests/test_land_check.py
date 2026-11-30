@@ -73,6 +73,16 @@ class ConsumersOfTest(unittest.TestCase):
                                         "packages/core/host-cxx-notes.md", "hosts/apple-commonx/a.mm",
                                         "examples/studio-workspace/tests/studio_layout_tests.rs"), [])
 
+    def test_cli_never_reads_past_its_dispatch(self) -> None:
+        # A gate run outlives edits to the script; bash must not read on into the rewritten file.
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / "land-check.sh"
+            copy.write_text(SCRIPT.read_text() + "\necho READ_PAST_DISPATCH\nexit 7\n")
+            for args, status in ((["consumers-of", "hosts/ios-shell/a.mm"], 0), (["bogus"], 2)):
+                out = subprocess.run([BASH, str(copy), *args], capture_output=True, text=True, timeout=30, check=False)
+                self.assertNotIn("READ_PAST_DISPATCH", out.stdout + out.stderr, args)
+                self.assertEqual(out.returncode, status, args)
+
     def test_deduplicated_in_run_order_and_spaces_in_paths(self) -> None:
         self.assertEqual(self.consumers("hosts/swiftui-kit/a b.swift", "hosts/macos-shell/x y.mm",
                                         "hosts/apple-common/z.mm", "hosts/ios-shell/q.mm"),
