@@ -5,6 +5,9 @@
 //!   (0 allocs), incl. a 10,000-child parent holding two of the hoisted roots.
 //! - `overlay_hit_test_top_layer`: measures top-layer hit-test latency and heap allocations
 //!   (must be 0 allocs/call).
+//! - `hide_popovers_until_*`: the light-dismiss walk over 8 nested menus under a manual toast,
+//!   worst case (press outside: full walk, all 8 dismissed) and best case (inside the topmost
+//!   menu); 0 allocs/call.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -20,7 +23,10 @@ mod native {
     use criterion::{Criterion, criterion_group};
     use nve_abi::InteractionEvent;
     use nve_engine::Viewport;
-    use nve_layout::{DisplayEnv, LaidOutScene, TaffyStoreLayout, TopLayerIndex};
+    use nve_layout::{
+        DisplayEnv, LaidOutScene, PressOutcome, PressedOverlay, TaffyStoreLayout, TopLayerIndex,
+        hide_popovers_until,
+    };
     use nve_store::{ChangeSet, Length, NodeId, NodeStore};
     use nve_tables::tables::{
         Interaction, Layout, Overflow, Overlay, OverlayFlags, OverlayLayer, Visual,
@@ -211,6 +217,27 @@ mod native {
             b.iter(|| black_box(scene.hit_test(&store_ht, black_box(10.0), black_box(10.0))));
         });
         hit_group.finish();
+
+        // Light-dismiss walk: 8 nested light-dismiss menus (back to front), a manual toast on top.
+        let menu = PressedOverlay { inside: false, on_anchor: false, light_dismiss: true, modal: false };
+        let toast = PressedOverlay { light_dismiss: false, ..menu };
+        let outside: Vec<PressedOverlay> = std::iter::repeat_n(menu, 8).chain([toast]).collect();
+        let mut in_top = outside.clone();
+        in_top[7].inside = true;
+        let walk = |views: &[PressedOverlay]| hide_popovers_until(views.iter().copied());
+        assert_eq!(walk(&outside).outcome, PressOutcome::LightDismiss);
+        assert_eq!(walk(&outside).dismiss_from, 0);
+        assert_eq!(walk(&in_top).outcome, PressOutcome::Inside);
+        let (_, walk_allocs) = count_allocs(|| {
+            for _ in 0..1000 {
+                black_box(walk(black_box(&outside)));
+            }
+        });
+        assert_eq!(walk_allocs, 0, "hide_popovers_until must not allocate");
+        let mut press_group = c.benchmark_group("hide_popovers_until");
+        press_group.bench_function("8_menus_toast_press_outside", |b| b.iter(|| black_box(walk(black_box(&outside)))));
+        press_group.bench_function("8_menus_toast_press_in_top_menu", |b| b.iter(|| black_box(walk(black_box(&in_top)))));
+        press_group.finish();
     }
 
     criterion_group!(benches, bench_overlay_portals);
