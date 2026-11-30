@@ -13,7 +13,7 @@ use nve_store::{NodeId, NodeStore, Rgba};
 use skia_safe::{Canvas, ClipOp, Matrix, Paint, Picture, PictureRecorder, Rect};
 
 use super::renderer_cache::{MAX_SKIA_PLUGIN_BYTES, MAX_SKIA_PLUGINS};
-use crate::slab_lru::{FastBuildHasher, SlabLru};
+use nve_store::lru::{FastBuildHasher, SlabLru};
 use crate::table_system::{
     PluginCanvas, RemovedNodeCursor, RemovedNodeLog, SkiaTableRegistry, retained_picture_bytes,
 };

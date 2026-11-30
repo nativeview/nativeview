@@ -10,7 +10,7 @@
 use std::sync::{Arc, Mutex, OnceLock};
 
 use nve_abi::ColorRgba;
-use nve_backend_skia::slab_lru::{FastBuildHasher, SlabLru};
+use nve_store::lru::{FastBuildHasher, SlabLru};
 use nve_backend_skia::{
     MemoryPressureLevel, PluginCanvas, SkiaTableSystem, retained_picture_bytes,
 };

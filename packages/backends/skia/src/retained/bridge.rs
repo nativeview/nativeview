@@ -9,7 +9,7 @@ use nve_store::{ChangeSet, NodeStore, TableStorage};
 
 use super::emit::SceneSyncEnv;
 use super::{CompositorScene, SceneDirtyKind};
-use crate::slab_lru::FastBuildHasher;
+use nve_store::lru::FastBuildHasher;
 use crate::table_system::SkiaTableRegistry;
 use crate::{DisplayList, SkiaBackend};
 

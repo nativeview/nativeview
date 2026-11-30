@@ -94,7 +94,6 @@ pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
     render(SKIA, "retained/", "retained compositor: layer sync, damage tracking and replay"),
     glue(SKIA, "scroll.rs", "scroll offsets as thin delegates to LaidOutScene scroll geometry"),
     glue(SKIA, "scroll_physics.rs", "momentum and overscroll stepping for the Skia scroll containers"),
-    pending(SKIA, "slab_lru.rs", Slice::S7, "nve-store::lru", 498, "a generic slab LRU container used by gpu, text and image caches"),
     infra(SKIA, "table_system.rs", "SkiaTableSystem: the paint seam module leaves register into"),
     render(SKIA, "text.rs", "text run painting and decoration emission for the display list"),
     pending(SKIA, "text_bidi.rs", Slice::S12, "nve-engine::editing", 326, "BiDi caret navigation is editing policy over a TextGeometry trait"),

@@ -13,7 +13,7 @@ use super::skia_primitives::{draw_bitmap_text_skia, draw_border_rrect, rect_is_v
 use super::skia_renderer::to_skia_color;
 use super::text_blob::{resolve_typeface, BaseTypefaceEntry};
 use crate::retained::paragraph_arena::SceneParagraph;
-use crate::slab_lru::{FastBuildHasher, IdentityU64BuildHasher, SlabLru};
+use nve_store::lru::{FastBuildHasher, IdentityU64BuildHasher, SlabLru};
 use crate::text::CosmicTextEngine;
 use crate::text_cache::{canonical_f32, sanitize_font_size, sanitize_font_weight};
 use crate::text_paragraph::{effective_paragraph_align, SkiaShapedParagraph};

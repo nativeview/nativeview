@@ -22,7 +22,7 @@ use crate::display_list::{
     is_node_display_contents_effective, is_subtree_display_none_effective,
     resolve_node_text_style,
 };
-use crate::slab_lru::FastBuildHasher;
+use nve_store::lru::FastBuildHasher;
 
 impl CompositorScene {
     /// Updates top-layer overlay positions after scroll, `DebugId`, or `Transform` changes, and

@@ -11,7 +11,7 @@ use super::{
     image_key_hash_from_src_hash, DecodeGeneration, DecodedImage, ImageKeyHash, ImageSlot,
     ImageSlotHandle,
 };
-use crate::slab_lru::{IdentityU64BuildHasher, SlabLru};
+use nve_store::lru::{IdentityU64BuildHasher, SlabLru};
 
 /// Bounded source retention cap for legacy [`super::ImageCache::register_png_bytes`] (`16 MiB` / `64`).
 pub(crate) const REGISTERED_SOURCE_MAX_ENTRIES: usize = 64;

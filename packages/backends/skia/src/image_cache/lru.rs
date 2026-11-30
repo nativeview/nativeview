@@ -1,4 +1,4 @@
-//! Thread-safe quantized bounded LRU image cache backed by [`crate::slab_lru::SlabLru`] with
+//! Thread-safe quantized bounded LRU image cache backed by [`nve_store::lru::SlabLru`] with
 //! O(1) zero-allocation touch, lock-free per-slot handle validation, CLOCK second-chance recency,
 //! bounded lazy async decoding, generation-fenced memory pressure trimming, and bounded
 //! `register_png_bytes` source retention.
@@ -23,7 +23,7 @@ use super::{
     DEFAULT_MAX_CACHE_ENTRIES, MAX_IMAGE_CACHE_SLOTS,
 };
 use crate::gpu::MemoryPressureLevel;
-use crate::slab_lru::{IdentityU64BuildHasher, SlabLru};
+use nve_store::lru::{IdentityU64BuildHasher, SlabLru};
 
 /// Thread-safe bounded quantized LRU cache for decoded images with lazy async worker pool.
 #[derive(Debug)]

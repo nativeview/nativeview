@@ -11,7 +11,7 @@ mod native {
 
     use criterion::{criterion_group, Criterion};
     use nve_abi::{ColorRgba, SurfaceId};
-    use nve_backend_skia::slab_lru::{IdentityU64BuildHasher, SlabLru};
+    use nve_store::lru::{IdentityU64BuildHasher, SlabLru};
     use nve_backend_skia::{decode_image_uri, SkiaBackend};
     use nve_engine::{StoreBackend, Viewport};
     use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};

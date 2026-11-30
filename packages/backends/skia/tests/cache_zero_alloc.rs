@@ -5,7 +5,7 @@
 use std::hint::black_box;
 use std::sync::Mutex;
 
-use nve_backend_skia::slab_lru::{IdentityU64BuildHasher, SlabLru};
+use nve_store::lru::{IdentityU64BuildHasher, SlabLru};
 
 use nve_test_support::count_allocs;
 nve_test_support::install_counting_allocator!();

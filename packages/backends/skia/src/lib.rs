@@ -23,7 +23,6 @@ mod pixel_buffer;
 pub mod retained;
 mod scroll;
 mod scroll_physics;
-pub mod slab_lru;
 pub mod table_system;
 pub mod text;
 pub mod text_bidi;
@@ -453,7 +452,7 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
             let changed_res_set = (total_res_changed > 4).then(|| {
                 let mut set = std::collections::HashSet::with_capacity_and_hasher(
                     total_res_changed,
-                    crate::slab_lru::FastBuildHasher,
+                    nve_store::lru::FastBuildHasher,
                 );
                 set.extend(changes.resources_defined.iter().copied());
                 set.extend(changes.resources_released.iter().copied());

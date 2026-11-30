@@ -9,7 +9,7 @@ use cosmic_text::{Attrs, Family, FontSystem, Weight};
 use nve_layout::{TextMeasurer, TextStyle};
 
 use crate::font::BitmapFontTextMeasurer;
-use crate::slab_lru::{IdentityU64BuildHasher, SlabLru};
+use nve_store::lru::{IdentityU64BuildHasher, SlabLru};
 use crate::text_cache::{
     canonical_f32, hash_measure_key, layout_text, line_height_for, sanitize_font_size,
     sanitize_font_weight,

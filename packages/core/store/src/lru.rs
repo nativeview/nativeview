@@ -605,5 +605,5 @@ where
 }
 
 #[cfg(test)]
-#[path = "slab_lru_tests.rs"]
+#[path = "lru_tests.rs"]
 mod tests;

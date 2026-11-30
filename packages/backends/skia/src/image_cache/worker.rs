@@ -13,7 +13,7 @@ use super::cache_state::ImageCacheCore;
 use super::clock::{ImageCacheClock, MonotonicClock};
 use super::data_uri::{decode_bytes_with_fit, decode_image_uri_with_fit};
 use super::{DecodeGeneration, ImageKeyHash};
-use crate::slab_lru::IdentityU64BuildHasher;
+use nve_store::lru::IdentityU64BuildHasher;
 
 /// Maximum pending off-thread decode requests; when full, the oldest `frame_epoch` request
 /// (queued or incoming) is dropped, so scrolling back immediately re-enqueues it.

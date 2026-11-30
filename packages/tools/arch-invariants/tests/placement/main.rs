@@ -64,17 +64,17 @@ fn backend_allowlist_rejects_drift() {
         reasons(&v)
     );
     tree.entries.remove(&("skia".into(), "image_cache2.rs".into()));
-    tree.entries.remove(&("skia".into(), "slab_lru.rs".into()));
+    tree.entries.remove(&("skia".into(), "focus.rs".into()));
     let v = check_backend_submodules(BACKEND_SUBMODULES, &tree, &tokens);
-    assert!(v.iter().any(|v| v.path.ends_with("slab_lru.rs") && v.reason.contains("stale")), "{:?}", reasons(&v));
+    assert!(v.iter().any(|v| v.path.ends_with("focus.rs") && v.reason.contains("stale")), "{:?}", reasons(&v));
 
     let mut table: Vec<BackendSubmodule> = BACKEND_SUBMODULES.to_vec();
-    let lru = table.iter_mut().find(|e| e.path == "slab_lru.rs").expect("slab_lru.rs is Pending");
-    let SubmoduleKind::Pending { loc, .. } = &mut lru.kind else { panic!("slab_lru.rs must be Pending") };
+    let lru = table.iter_mut().find(|e| e.path == "focus.rs").expect("focus.rs is Pending");
+    let SubmoduleKind::Pending { loc, .. } = &mut lru.kind else { panic!("focus.rs must be Pending") };
     *loc -= 1;
     table.push(BackendSubmodule { krate: "web", path: "probe.rs", kind: SubmoduleKind::PlatformGlue, why: "binds the image cache to the DOM" });
     let v = check_backend_submodules(&table, live_tree(), &tokens);
-    assert!(v.iter().any(|v| v.path.ends_with("slab_lru.rs") && v.reason.contains("grew past its ceiling")), "{:?}", reasons(&v));
+    assert!(v.iter().any(|v| v.path.ends_with("focus.rs") && v.reason.contains("grew past its ceiling")), "{:?}", reasons(&v));
     assert!(v.iter().any(|v| v.reason.contains("names capability token `image_cache`")), "{:?}", reasons(&v));
 }
 
