@@ -24,7 +24,7 @@ pub mod validate;
 
 pub use ast::{
     Block, CalloutKind, CardItem, CodeBlock, CompiledPage, CompiledSite, ComponentNode,
-    ComponentProp, DirectiveBlock, Frontmatter, HydrateStrategy, Inline, ListItem, LiveBlock,
+    ComponentProp, DirectiveBlock, Frontmatter, Inline, IslandTrigger, ListItem, LiveBlock,
     PropValue, SlugGenerator, SourcePos, StepItem, TabItem, TableAlign, TocHeading,
     normalize_route, slugify,
 };

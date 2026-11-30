@@ -17,7 +17,7 @@ use crate::drag_state::{
     build_internal_drag_payload, drop_effect_web_str, parse_uri_list, resolve_matched_drop_effect,
     NVE_INTERNAL_DRAG_MIME,
 };
-use crate::events::{collect_ancestors, target_to_element, DomListenerGuard};
+use crate::events::{collect_ancestors, owned_target, target_to_element, DomListenerGuard};
 use crate::events_dom::EventSinks;
 
 /// Attaches `dragenter`, `dragover`, `dragleave`, and `drop` on `root` lazily.
@@ -44,7 +44,9 @@ fn attach_dragenter(
     let drag = drag.clone();
     on_root(root, "dragenter", move |ev| {
         let Some(de) = ev.dyn_ref::<web_sys::DragEvent>() else { return };
-        let Some(el) = target_to_element(ev.target()) else { return };
+        let Some(el) = target_to_element(ev.target()).filter(|el| owned_target(el, &r)) else {
+            return;
+        };
         let chain = collect_ancestors(&el, &r);
         let (types_owned, has_files, dt_count) = de
             .data_transfer()
@@ -142,7 +144,9 @@ fn attach_dragover(
     let drag = drag.clone();
     on_root(root, "dragover", move |ev| {
         let Some(de) = ev.dyn_ref::<web_sys::DragEvent>() else { return };
-        let Some(el) = target_to_element(ev.target()) else { return };
+        let Some(el) = target_to_element(ev.target()).filter(|el| owned_target(el, &r)) else {
+            return;
+        };
         let chain = collect_ancestors(&el, &r);
         let (types_owned, has_files, dt_count) = de
             .data_transfer()
@@ -242,8 +246,11 @@ fn attach_dragleave(
     let drag = drag.clone();
     on_root(root, "dragleave", move |ev| {
         let Some(de) = ev.dyn_ref::<web_sys::DragEvent>() else { return };
+        if !target_to_element(ev.target()).is_some_and(|el| owned_target(&el, &r)) {
+            return;
+        }
         let keep_ids: Vec<NodeId> = if let Some(rel_el) = target_to_element(de.related_target())
-            && r.contains(Some(&rel_el))
+            && owned_target(&rel_el, &r)
         {
             collect_ancestors(&rel_el, &r)
                 .into_iter()
@@ -321,8 +328,10 @@ fn attach_drop(
     let drag = drag.clone();
     on_root(root, "drop", move |ev| {
         let Some(de) = ev.dyn_ref::<web_sys::DragEvent>() else { return };
+        let Some(el) = target_to_element(ev.target()).filter(|el| owned_target(el, &r)) else {
+            return;
+        };
         drag.clear_entered_attrs();
-        let Some(el) = target_to_element(ev.target()) else { return };
         let chain = collect_ancestors(&el, &r);
         let (types_owned, has_files, _) = de
             .data_transfer()

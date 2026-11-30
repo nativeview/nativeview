@@ -62,6 +62,8 @@ members = [
     "packages/modules/filesystem",
     "packages/modules/haptics",
     "packages/modules/haptics/web",
+    "packages/modules/island",
+    "packages/modules/island/web",
     "packages/modules/layout-yoga",
     "packages/modules/linking",
     "packages/modules/linking/web",
@@ -84,8 +86,6 @@ members = [
     "packages/modules/web-element/web",
     "packages/modules/web-html",
     "packages/modules/web-html/web",
-    "packages/modules/island",
-    "packages/modules/island/web",
     "packages/modules/webview",
     "packages/modules/webview/web",
     "examples/kitchen-sink",
@@ -174,6 +174,8 @@ nve-desktop-menu-web = { version = "0.1.0", path = "packages/modules/desktop-men
 nve-filesystem = { version = "0.1.0", path = "packages/modules/filesystem" }
 nve-haptics = { version = "0.1.0", path = "packages/modules/haptics" }
 nve-haptics-web = { version = "0.1.0", path = "packages/modules/haptics/web" }
+nve-island = { version = "0.1.0", path = "packages/modules/island" }
+nve-island-web = { version = "0.1.0", path = "packages/modules/island/web" }
 nve-layout-yoga = { version = "0.1.0", path = "packages/modules/layout-yoga" }
 nve-linking = { version = "0.1.0", path = "packages/modules/linking" }
 nve-linking-web = { version = "0.1.0", path = "packages/modules/linking/web" }
@@ -195,8 +197,6 @@ nve-web-element = { version = "0.1.0", path = "packages/modules/web-element" }
 nve-web-element-web = { version = "0.1.0", path = "packages/modules/web-element/web" }
 nve-web-html = { version = "0.1.0", path = "packages/modules/web-html" }
 nve-web-html-web = { version = "0.1.0", path = "packages/modules/web-html/web" }
-nve-island = { version = "0.1.0", path = "packages/modules/island" }
-nve-island-web = { version = "0.1.0", path = "packages/modules/island/web" }
 nve-webview = { version = "0.1.0", path = "packages/modules/webview" }
 nve-webview-web = { version = "0.1.0", path = "packages/modules/webview/web" }
 nve-example-kitchen-sink = { version = "0.1.0", path = "examples/kitchen-sink", default-features = false }

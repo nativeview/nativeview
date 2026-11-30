@@ -47,23 +47,19 @@ pub(crate) fn fixed_dims(w: f32, h: f32) -> TypedStyle {
         .flex_shrink(0.0)
 }
 
-/// Minimum width + fixed height (non-shrinking) dimensions for compact pill buttons.
+/// Minimum width + minimum height (non-shrinking, content-expanding) dimensions for compact pill buttons.
 #[inline]
 pub(crate) fn min_w_dims(min_w: f32, h: f32) -> TypedStyle {
     TypedStyle::new()
         .min_width_px(min_w)
-        .height_px(h)
         .min_height_px(h)
         .flex_shrink(0.0)
 }
 
-/// Minimum width + fixed height (non-shrinking) dimensions for compact badges.
+/// Minimum width + minimum height (non-shrinking, content-expanding) dimensions for compact badges.
 #[inline]
 pub(crate) fn badge_dims(min_w: f32, h: f32) -> TypedStyle {
-    TypedStyle::new()
-        .min_width_px(min_w)
-        .height_px(h)
-        .flex_shrink(0.0)
+    min_w_dims(min_w, h)
 }
 
 /// Flex-1 + fixed height dimensions for segmented/equal-width controls.

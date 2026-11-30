@@ -1,4 +1,4 @@
-//! Cross-target Progressive & Island DOM Hydration Protocol (`HydrateTrigger`,
+//! Cross-target Progressive & Island DOM Hydration Protocol (`IslandTrigger`,
 //! `IslandSpec`, `CapturedInteraction`, and `IslandHydrationScheduler`).
 //!
 //! Browser `wasm32` bindings live in `wasm_hydrate.rs`.
@@ -6,6 +6,7 @@
 use nve_abi::hash::HashMap;
 
 use nve_abi::NodeId;
+pub use nve_island::IslandTrigger;
 use nve_store::NodeStore;
 use nve_web_html::HtmlDataAttrs;
 
@@ -13,61 +14,16 @@ use nve_web_html::HtmlDataAttrs;
 #[path = "hydrate_tests.rs"]
 mod hydrate_tests;
 
-/// Scheduling trigger controlling when an SSR `<Island>` hydrates its interactive runtime.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum HydrateTrigger {
-    /// Hydrate immediately on initial page load.
-    Load,
-    /// Hydrate lazily when scrolled into the viewport via `IntersectionObserver`.
-    Visible,
-    /// Hydrate on first user interaction (`click`/`focusin`/`keydown`) and replay the event.
-    Interaction,
-    /// Hydrate during browser idle time (`requestIdleCallback`, with `setTimeout` fallback).
-    Idle,
-}
-
-impl HydrateTrigger {
-    pub fn parse(raw: &str) -> Option<Self> {
-        let s = raw.trim();
-        if s.eq_ignore_ascii_case("load")
-            || s.eq_ignore_ascii_case("eager")
-            || s.eq_ignore_ascii_case("immediate")
-        {
-            Some(Self::Load)
-        } else if s.eq_ignore_ascii_case("visible") || s.eq_ignore_ascii_case("viewport") {
-            Some(Self::Visible)
-        } else if s.eq_ignore_ascii_case("interaction")
-            || s.eq_ignore_ascii_case("interact")
-            || s.eq_ignore_ascii_case("event")
-        {
-            Some(Self::Interaction)
-        } else if s.eq_ignore_ascii_case("idle") {
-            Some(Self::Idle)
-        } else {
-            None
-        }
-    }
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Load => "load",
-            Self::Visible => "visible",
-            Self::Interaction => "interaction",
-            Self::Idle => "idle",
-        }
-    }
-}
-
 /// Metadata describing one SSR island discovered in the DOM or mirror tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IslandSpec {
     pub island_id: String,
     pub node_id: NodeId,
-    pub trigger: HydrateTrigger,
+    pub trigger: IslandTrigger,
     pub hydrated: bool,
 }
 
-/// Captured user interaction recorded on an unhydrated `HydrateTrigger::Interaction` island
+/// Captured user interaction recorded on an unhydrated `IslandTrigger::Interaction` island
 /// so it can be replayed cleanly immediately after hydration completes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CapturedInteraction {
@@ -94,9 +50,9 @@ impl IslandHydrationScheduler {
     }
 
     /// Discovers every node stamped with `data-nve-island` in `store` (deterministic `NodeId`
-    /// order), parsing `data-nve-hydrate` (defaulting to [`HydrateTrigger::Load`]).
+    /// order), parsing `data-nve-hydrate` (defaulting to [`IslandTrigger::Load`]).
     pub fn discover_from_store(store: &NodeStore) -> Self {
-        let mut discovered: Vec<(NodeId, String, HydrateTrigger)> = Vec::new();
+        let mut discovered: Vec<(NodeId, String, IslandTrigger)> = Vec::new();
         for node_id in store.live_nodes() {
             let Some(attrs) = store.try_row::<HtmlDataAttrs>(node_id) else {
                 continue;
@@ -105,7 +61,7 @@ impl IslandHydrationScheduler {
                 continue;
             };
             let mut island_id: Option<&str> = None;
-            let mut trigger = HydrateTrigger::Load;
+            let mut trigger = IslandTrigger::Load;
             for (k, v) in list.iter() {
                 match k {
                     "data-nve-island" | "nve-island" => {
@@ -115,7 +71,7 @@ impl IslandHydrationScheduler {
                         }
                     }
                     "data-nve-hydrate" | "nve-hydrate" => {
-                        if let Some(parsed) = HydrateTrigger::parse(v) {
+                        if let Some(parsed) = IslandTrigger::parse(v) {
                             trigger = parsed;
                         }
                     }
@@ -140,7 +96,7 @@ impl IslandHydrationScheduler {
         &mut self,
         island_id: impl Into<String>,
         node_id: NodeId,
-        trigger: HydrateTrigger,
+        trigger: IslandTrigger,
     ) {
         let island_id = island_id.into();
         if let Some(&idx) = self.by_id.get(&island_id) {
@@ -176,11 +132,11 @@ impl IslandHydrationScheduler {
         self.islands.iter().filter(|i| !i.hydrated).count()
     }
 
-    /// Hydrates all pending [`HydrateTrigger::Load`] islands and returns their IDs.
+    /// Hydrates all pending [`IslandTrigger::Load`] islands and returns their IDs.
     pub fn on_load(&mut self) -> Vec<String> {
         let mut ready = Vec::new();
         for spec in &mut self.islands {
-            if !spec.hydrated && spec.trigger == HydrateTrigger::Load {
+            if !spec.hydrated && spec.trigger == IslandTrigger::Load {
                 spec.hydrated = true;
                 ready.push(spec.island_id.clone());
             }
@@ -188,13 +144,13 @@ impl IslandHydrationScheduler {
         ready
     }
 
-    /// Marks a pending [`HydrateTrigger::Visible`] island hydrated when it intersects the viewport.
+    /// Marks a pending [`IslandTrigger::Visible`] island hydrated when it intersects the viewport.
     pub fn on_visible(&mut self, island_id: &str) -> bool {
         let Some(&idx) = self.by_id.get(island_id) else {
             return false;
         };
         let spec = &mut self.islands[idx];
-        if spec.hydrated || spec.trigger != HydrateTrigger::Visible {
+        if spec.hydrated || spec.trigger != IslandTrigger::Visible {
             return false;
         }
         spec.hydrated = true;
@@ -216,7 +172,7 @@ impl IslandHydrationScheduler {
         true
     }
 
-    /// Captures the first interaction on a pending [`HydrateTrigger::Interaction`] island, marks
+    /// Captures the first interaction on a pending [`IslandTrigger::Interaction`] island, marks
     /// it hydrated, and returns all queued interactions (including this one) for immediate replay.
     pub fn on_interaction(
         &mut self,
@@ -224,7 +180,7 @@ impl IslandHydrationScheduler {
     ) -> Option<Vec<CapturedInteraction>> {
         let &idx = self.by_id.get(&interaction.island_id)?;
         let spec = &mut self.islands[idx];
-        if spec.hydrated || spec.trigger != HydrateTrigger::Interaction {
+        if spec.hydrated || spec.trigger != IslandTrigger::Interaction {
             return None;
         }
         spec.hydrated = true;
@@ -236,11 +192,11 @@ impl IslandHydrationScheduler {
         Some(queue)
     }
 
-    /// Hydrates all pending [`HydrateTrigger::Idle`] islands and returns their IDs.
+    /// Hydrates all pending [`IslandTrigger::Idle`] islands and returns their IDs.
     pub fn on_idle(&mut self) -> Vec<String> {
         let mut ready = Vec::new();
         for spec in &mut self.islands {
-            if !spec.hydrated && spec.trigger == HydrateTrigger::Idle {
+            if !spec.hydrated && spec.trigger == IslandTrigger::Idle {
                 spec.hydrated = true;
                 ready.push(spec.island_id.clone());
             }

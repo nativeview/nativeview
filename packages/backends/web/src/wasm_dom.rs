@@ -31,11 +31,41 @@ impl WebBackend {
         }
         let mut backend = Self::new();
         let _ = container.set_attribute(crate::document_host::MOUNT_ROOT_ATTR, "");
+        if let Some(scope) = container
+            .get_attribute(crate::document_host::MOUNT_ROOT_SCOPE_ATTR)
+            .filter(|s| !s.trim().is_empty())
+        {
+            backend.set_id_scope(Some(scope));
+        }
         let delegator = RootEventDelegator::attach(container.clone(), &backend);
         backend.delegated_events = Some(delegator);
         backend.mount_root = Some(container);
         backend.attach_visual_viewport_listener();
         backend
+    }
+
+    /// Immediately tears down all root DOM listeners, key surface registration, native event
+    /// bridges, visual-viewport listeners, and overlay fallback observers for surface unmount.
+    pub fn detach_dom(&mut self) {
+        self.delegated_events = None;
+        self.native_event_bridges = crate::native_events::NativeEventBridges::default();
+        self.visual_viewport_tracker = None;
+        self.overlay_anchors.clear();
+        self.overlay_anchor_targets.clear();
+        self.pending_events.borrow_mut().clear();
+        self.live_elements.clear();
+        self.mount_root = None;
+    }
+
+    /// Pauses or resumes this surface's key-dispatcher registration (when suspended, keys bypass
+    /// this surface and route directly to any enclosing surface).
+    pub fn set_suspended(&mut self, suspended: bool) {
+        if suspended {
+            self.pending_events.borrow_mut().clear();
+        }
+        if let Some(ref mut delegator) = self.delegated_events {
+            delegator.set_suspended(suspended, &self.event_state.borrow(), &self.live_elements);
+        }
     }
 
     pub(crate) fn clear_live_dom(&mut self) {
@@ -395,7 +425,8 @@ impl WebBackend {
         let dom_id = dbg.map_or("", |d| d.id());
         // An adopted mount container (`<div id="app" data-nve-id="1">`) keeps its host `id`.
         if !dom_id.is_empty() || id != NodeId::ROOT || self.mount_root.as_ref() != Some(el) {
-            set_or_remove_attr(el, "id", dom_id);
+            let scoped = crate::document_host::scope::scope_dom_id(self.id_scope(), dom_id);
+            set_or_remove_attr(el, "id", &scoped);
         }
         set_or_remove_attr(el, "data-testid", dbg.map_or("", |d| d.test_id()));
         set_or_remove_attr(el, "slot", dbg.map_or("", |d| d.slot()));
@@ -544,7 +575,7 @@ impl WebBackend {
             let _ = el.remove_attribute("draggable");
         }
         if id != NodeId::ROOT {
-            crate::aria::sync_accessibility_dom_attrs(store, id, el);
+            crate::aria::sync_accessibility_dom_attrs(store, id, el, self.id_scope());
         }
         self.sync_requested_scroll(store, id, el, true);
         if let Some(doc) = el.owner_document() {

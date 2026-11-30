@@ -17,5 +17,12 @@ web-sys = { workspace = true, features = ["Element", "Document"] }
 [dev-dependencies]
 nve-backend-web = { workspace = true, features = ["ssr"] }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "island_web_bench"
+harness = false
+
 [lints]
 workspace = true

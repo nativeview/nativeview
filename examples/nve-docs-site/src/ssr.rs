@@ -68,15 +68,26 @@ impl DocsSsr {
     }
 }
 
-fn web_backend() -> WebBackend {
+fn web_backend(island_frame0: Option<nve_island_web::IslandFrame0>) -> WebBackend {
     let mut backend = WebBackend::new();
-    crate::register_web_systems(backend.table_registry_mut());
+    let island = match island_frame0 {
+        Some(f) => nve_island_web::IslandWebSystem::new().with_frame0(f),
+        None => nve_island_web::IslandWebSystem::new(),
+    };
+    crate::register_web_systems_with_island(backend.table_registry_mut(), island);
     backend
 }
 
-fn render(host: &DocsHost, site: &Arc<CompiledSite>, route: &str, base_path: &str, viewport: DocsViewport) -> Result<(DioxusSurface, WebBackend), String> {
+fn render(
+    host: &DocsHost,
+    site: &Arc<CompiledSite>,
+    route: &str,
+    base_path: &str,
+    viewport: DocsViewport,
+    island_frame0: Option<nve_island_web::IslandFrame0>,
+) -> Result<(DioxusSurface, WebBackend), String> {
     let mut surface = host.mount(SurfaceId::ROOT, Arc::clone(site), route, base_path, viewport);
-    let mut backend = web_backend();
+    let mut backend = web_backend(island_frame0);
     surface.commit_to(FrameId(1), &mut backend).map_err(|e| format!("docs SSR commit for '{route}': {e}"))?;
     Ok((surface, backend))
 }
@@ -88,12 +99,23 @@ fn os_host(appearance: Appearance) -> DocsHost {
 
 /// Renders `route` of `site` for static output: base page plus appearance `<head>` markup.
 pub fn render_docs_ssr(site: &Arc<CompiledSite>, route: &str, base_path: &str, viewport: DocsViewport) -> Result<DocsSsr, String> {
-    let (surface, backend) = render(&os_host(BASE), site, route, base_path, viewport)?;
+    render_docs_ssr_with_island(site, route, base_path, viewport, None)
+}
+
+/// Renders `route` of `site` with an optional island Frame-0 SSR renderer (`IslandFrame0`).
+pub fn render_docs_ssr_with_island(
+    site: &Arc<CompiledSite>,
+    route: &str,
+    base_path: &str,
+    viewport: DocsViewport,
+    island_frame0: Option<nve_island_web::IslandFrame0>,
+) -> Result<DocsSsr, String> {
+    let (surface, backend) = render(&os_host(BASE), site, route, base_path, viewport, island_frame0)?;
     let mut nodes = String::new();
     let mut chrome = String::new();
     write_chrome(&mut chrome, "html", BASE);
     for appearance in VARIANTS {
-        let (variant, _) = render(&os_host(appearance), site, route, base_path, viewport)?;
+        let (variant, _) = render(&os_host(appearance), site, route, base_path, viewport, None)?;
         let rules = ssr_style_overrides(surface.store(), variant.store()).map_err(|e| format!("docs SSR '{route}': {e}"))?;
         let scope = format!("html[data-nve-appearance=\"{}\"]", appearance_token(appearance));
         write_scoped_overrides(&rules, &scope, &mut nodes);
@@ -108,7 +130,7 @@ pub fn render_docs_ssr(site: &Arc<CompiledSite>, route: &str, base_path: &str, v
 
 /// Renders the base appearance of an embedded route (tests and tooling).
 pub fn render_nve_docs_ssr(route: &str, base_path: &str, viewport: DocsViewport) -> Result<SsrOutput, String> {
-    let (surface, backend) = render(&os_host(BASE), &embedded_compiled_site(), route, base_path, viewport)?;
+    let (surface, backend) = render(&os_host(BASE), &embedded_compiled_site(), route, base_path, viewport, None)?;
     Ok(backend.render_ssr(surface.store()))
 }
 
@@ -161,7 +183,7 @@ fn theme_color_metas() -> String {
 pub fn appearance_overrides(route: &str, appearance: Appearance) -> Result<Vec<SsrStyleOverride>, String> {
     let site = embedded_compiled_site();
     let viewport = DocsViewport::desktop_default();
-    let (base, _) = render(&os_host(BASE), &site, route, "", viewport)?;
-    let (variant, _) = render(&os_host(appearance), &site, route, "", viewport)?;
+    let (base, _) = render(&os_host(BASE), &site, route, "", viewport, None)?;
+    let (variant, _) = render(&os_host(appearance), &site, route, "", viewport, None)?;
     ssr_style_overrides(base.store(), variant.store()).map_err(|e| e.to_string())
 }

@@ -55,14 +55,12 @@ pub fn apply_overlay_and_inline_style(
 
 /// Sanitizes an arbitrary DOM `id` into a valid CSS `<dashed-ident>` (`--nve-a-<ident>`).
 pub fn write_anchor_ident(raw_id: &str, out: &mut String) {
-    out.push_str("--nve-a-");
-    for ch in raw_id.chars().take(64) {
-        if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
-            out.push(ch);
-        } else {
-            out.push('_');
-        }
-    }
+    crate::document_host::scope::write_scoped_anchor_ident(None, raw_id, out);
+}
+
+/// Sanitizes `raw_id` into a surface-scoped CSS `<dashed-ident>` (`--nve-a-[<scope>--]<ident>`).
+pub fn write_anchor_ident_scoped(id_scope: Option<&str>, raw_id: &str, out: &mut String) {
+    crate::document_host::scope::write_scoped_anchor_ident(id_scope, raw_id, out);
 }
 
 /// Maps [`OverlayPlacement`] to its exact CSS Anchor Positioning `position-area` value.
@@ -117,11 +115,22 @@ pub fn is_referenced_overlay_anchor(store: &NodeStore, dom_id: &str) -> bool {
 /// `position-anchor`, `position-area`, `position-try-fallbacks`, anchor-facing offset margin, or
 /// closed hiding on [`Overlay`] nodes).
 pub fn write_overlay_anchor_css(store: &NodeStore, id: NodeId, out: &mut String) {
+    write_overlay_anchor_css_scoped(store, id, None, out);
+}
+
+/// Same as [`write_overlay_anchor_css`], prefixing anchor names with `id_scope` when `Some` so
+/// sibling/nested surfaces never collide even in browsers lacking `anchor-scope`.
+pub fn write_overlay_anchor_css_scoped(
+    store: &NodeStore,
+    id: NodeId,
+    id_scope: Option<&str>,
+    out: &mut String,
+) {
     if let Some(dbg) = store.try_row::<DebugId>(id) {
         let dom_id = dbg.id();
         if is_referenced_overlay_anchor(store, dom_id) {
             out.push_str("anchor-name:");
-            write_anchor_ident(dom_id, out);
+            write_anchor_ident_scoped(id_scope, dom_id, out);
             out.push(';');
         }
     }
@@ -137,7 +146,7 @@ pub fn write_overlay_anchor_css(store: &NodeStore, id: NodeId, out: &mut String)
     let anchor_id = ov.anchor_id();
     if !anchor_id.is_empty() {
         out.push_str("position-anchor:");
-        write_anchor_ident(anchor_id, out);
+        write_anchor_ident_scoped(id_scope, anchor_id, out);
         out.push_str(";position-area:");
         out.push_str(css_position_area(ov.placement()));
         out.push(';');
@@ -465,20 +474,14 @@ export function nve_supports_css_anchor() {
         }
     }
 
-    /// Resolves the anchor `id` inside the overlay's own mount root, never across islands that
-    /// reuse the same author ids ([INV:web-multi-surface-isolation]).
+    /// Resolves the anchor `id` inside the overlay's own mount root, skipping nested
+    /// `[data-nve-root]` descendants and applying `data-nve-scope` if present
+    /// ([INV:web-multi-surface-isolation]).
     fn scoped_anchor(overlay: &web_sys::Element, id: &str) -> Option<web_sys::Element> {
         let root = overlay.closest(crate::document_host::MOUNT_ROOT_SELECTOR).ok()??;
-        let mut sel = String::with_capacity(id.len() + 8);
-        sel.push_str("[id=\"");
-        for ch in id.chars() {
-            if matches!(ch, '"' | '\\') {
-                sel.push('\\');
-            }
-            sel.push(ch);
-        }
-        sel.push_str("\"]");
-        root.query_selector(&sel).ok()?
+        let scope = root.get_attribute(crate::document_host::MOUNT_ROOT_SCOPE_ATTR);
+        let effective = crate::document_host::scope::scope_dom_id(scope.as_deref(), id);
+        crate::events::find_owned_by_id(&root, &effective)
     }
 
     /// Three-phase batched fallback pass eliminating read-after-write layout thrashing across

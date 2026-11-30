@@ -19,7 +19,7 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
-use crate::hydrate::{CapturedInteraction, HydrateTrigger, IslandHydrationScheduler};
+use crate::hydrate::{CapturedInteraction, IslandHydrationScheduler, IslandTrigger};
 #[cfg(any(feature = "app-studio", feature = "app-kitchen-sink"))]
 use crate::session::{WebAppSession, DEFAULT_SURFACE_ID};
 #[cfg(any(feature = "app-studio", feature = "app-kitchen-sink"))]
@@ -351,7 +351,7 @@ fn attach_interaction_trap(
                 nve_dispatch_hydrated_event(
                     &island_el,
                     &island_id,
-                    HydrateTrigger::Interaction.as_str(),
+                    IslandTrigger::Interaction.as_str(),
                 );
                 if let Some(tgt) = target_el {
                     for rep in replays {
@@ -477,8 +477,8 @@ impl ProgressiveIslandHost {
                 .unwrap_or(NodeId::NULL);
             let trigger = el
                 .get_attribute("data-nve-hydrate")
-                .and_then(|s| HydrateTrigger::parse(&s))
-                .unwrap_or(HydrateTrigger::Load);
+                .and_then(|s| IslandTrigger::parse(&s))
+                .unwrap_or(IslandTrigger::Load);
 
             scheduler
                 .borrow_mut()
@@ -488,10 +488,10 @@ impl ProgressiveIslandHost {
                 .insert(island_id.clone(), el.clone());
 
             match trigger {
-                HydrateTrigger::Load => {}
-                HydrateTrigger::Visible => visible_els.push(el),
-                HydrateTrigger::Interaction => interaction_els.push((island_id, el)),
-                HydrateTrigger::Idle => has_idle = true,
+                IslandTrigger::Load => {}
+                IslandTrigger::Visible => visible_els.push(el),
+                IslandTrigger::Interaction => interaction_els.push((island_id, el)),
+                IslandTrigger::Idle => has_idle = true,
             }
         }
 
@@ -499,7 +499,7 @@ impl ProgressiveIslandHost {
         for id in loaded_ids {
             let el = island_elements.borrow().get(&id).cloned();
             if let Some(el) = el {
-                nve_dispatch_hydrated_event(&el, &id, HydrateTrigger::Load.as_str());
+                nve_dispatch_hydrated_event(&el, &id, IslandTrigger::Load.as_str());
             }
         }
 
@@ -516,7 +516,7 @@ impl ProgressiveIslandHost {
                             nve_dispatch_hydrated_event(
                                 &target,
                                 &id,
-                                HydrateTrigger::Visible.as_str(),
+                                IslandTrigger::Visible.as_str(),
                             );
                         }
                     }
@@ -554,7 +554,7 @@ impl ProgressiveIslandHost {
                 for id in idle_ids {
                     let el = els_idle.borrow().get(&id).cloned();
                     if let Some(el) = el {
-                        nve_dispatch_hydrated_event(&el, &id, HydrateTrigger::Idle.as_str());
+                        nve_dispatch_hydrated_event(&el, &id, IslandTrigger::Idle.as_str());
                     }
                 }
             });

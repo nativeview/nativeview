@@ -11,21 +11,21 @@ use nve_engine::Viewport;
 #[cfg(feature = "multi-window")]
 use nve_interop::WindowHandleId;
 use wasm_bindgen::prelude::*;
-use crate::wasm_hydrate::SsrRenderResult;
+pub use crate::wasm_controller::WebAppController;
 #[cfg(feature = "dev")]
 use crate::wasm_hotreload::{connect_hot_reload, HotReloadSocket};
 #[cfg(feature = "web-host-services")]
 use crate::host_services::{wasm_drain::WebHostRuntimeGuard, WebHostServices};
 use crate::session::{WebAppSession, DEFAULT_SURFACE_ID};
-use crate::wasm_appearance::dispatch_appearance;
+use crate::wasm_appearance::{
+    dispatch_appearance, subscribe_host_theme_channel, HostThemeOverride,
+};
 #[cfg(not(feature = "web-host-services"))]
 use crate::wasm_appearance::{
     browser_theme_snapshot, install_appearance_listener, AppearanceListener,
 };
 #[cfg(feature = "multi-window")]
-use crate::wasm_popup::{
-    popup_window_for_surface, register_mounted_surface_window, unregister_surface_window,
-};
+use crate::wasm_popup::{popup_window_for_surface, register_mounted_surface_window};
 use crate::wasm_snapshot::{
     clear_persisted_snapshot, load_persisted_state, query_has_reset, query_has_ssr_demo,
     query_has_sync, SnapshotPersistenceGuard, SnapshotTrigger,
@@ -43,11 +43,11 @@ extern "C" {
     pub(crate) fn nve_extract_binary_message(data: &JsValue) -> Vec<u8>;
 }
 
-struct ActiveShell {
+pub(crate) struct ActiveShell {
     generation: u64,
     suspended: Rc<Cell<bool>>,
     #[cfg(feature = "multi-window")]
-    window_handle: Option<WindowHandleId>,
+    pub(crate) window_handle: Option<WindowHandleId>,
     session: Rc<RefCell<WebAppSession>>,
     snapshot_trigger: Option<SnapshotTrigger>,
     #[cfg(feature = "dev")]
@@ -65,10 +65,11 @@ struct ActiveShell {
     tv_state: Option<crate::wasm_tv::TvHandle>,
 }
 
-fn teardown_active_shell(shell: ActiveShell) {
+pub(crate) fn teardown_active_shell(shell: ActiveShell) {
     #[cfg(feature = "app-kitchen-sink")]
     crate::wasm_tv::teardown_tv(&shell.tv_state);
     if let Ok(mut guard) = shell.session.try_borrow_mut() {
+        guard.backend_mut().detach_dom();
         guard.unbind_host();
     } else {
         // Re-entrant teardown while `session` is mutably borrowed on the call stack: schedule a
@@ -196,153 +197,18 @@ pub(crate) fn with_active_host_guard<R>(
     ACTIVE_SHELLS.with(|shells| shells.borrow().get(&surface_id).map(|a| f(&a._host_guard)))
 }
 
-#[wasm_bindgen]
-pub struct WebAppController {
-    app_name: &'static str,
-    mount_id: String,
+pub(crate) fn remove_active_shell_if_generation(
     surface_id: SurfaceId,
     generation: u64,
-    restored_from_snapshot: bool,
-    suspended: Rc<Cell<bool>>,
-    pub(crate) session: Rc<RefCell<WebAppSession>>,
-    snapshot_trigger: Option<SnapshotTrigger>,
-    #[cfg(feature = "app-kitchen-sink")]
-    pub(crate) tv_state: Option<crate::wasm_tv::TvHandle>,
-}
-
-#[wasm_bindgen]
-impl WebAppController {
-    #[wasm_bindgen(getter)]
-    pub fn app_name(&self) -> String { self.app_name.to_string() }
-
-    #[wasm_bindgen(getter)]
-    pub fn mount_id(&self) -> String { self.mount_id.clone() }
-
-    #[wasm_bindgen(getter)]
-    pub fn surface_id(&self) -> u32 { self.surface_id.raw() }
-
-    pub fn node_count(&self) -> usize { self.session.borrow().node_count() }
-
-    pub fn render_html(&self) -> String { self.session.borrow().render_html() }
-
-    pub fn render_ssr_bundle(&self) -> SsrRenderResult {
-        SsrRenderResult::from_output(self.session.borrow().render_ssr())
-    }
-
-    pub fn is_hydrated(&self) -> bool {
-        self.session.borrow().backend().hydration_report().hydrated
-    }
-
-    pub fn hydration_mismatch_count(&self) -> usize {
-        self.session.borrow().backend().hydration_report().mismatches.len()
-    }
-
-    /// `node:expected->actual` per mismatch (`<missing>` = no SSR element, empty expected =
-    /// excess SSR element under `node`), for diagnosing a failed hydration.
-    pub fn hydration_mismatch_details(&self) -> String {
-        let session = self.session.borrow();
-        let report = session.backend().hydration_report();
-        let mut out = String::new();
-        for m in &report.mismatches {
-            let _ = std::fmt::Write::write_fmt(
-                &mut out,
-                format_args!("{}:{}->{} ", m.node_id.raw(), m.expected_tag, m.actual_tag),
-            );
+) -> Option<ActiveShell> {
+    ACTIVE_SHELLS.with(|shells| {
+        let mut map = shells.borrow_mut();
+        if map.get(&surface_id).is_some_and(|a| a.generation == generation) {
+            map.remove(&surface_id)
+        } else {
+            None
         }
-        out
-    }
-
-    pub fn hydration_adopted_count(&self) -> usize {
-        self.session.borrow().backend().hydration_report().adopted_nodes as usize
-    }
-
-    pub fn hydration_replaced_count(&self) -> usize {
-        self.session.borrow().backend().hydration_report().replaced_nodes as usize
-    }
-
-    pub fn hydration_seeded_rules(&self) -> usize {
-        self.session.borrow().backend().hydration_report().reused_css_rules as usize
-    }
-
-    pub fn stylesheet_rule_count(&self) -> usize {
-        self.session.borrow().backend().stylesheet().rule_count()
-    }
-
-    pub fn hydration_replayed_events(&self) -> usize {
-        self.session.borrow().backend().hydration_report().replayed_events as usize
-    }
-
-    pub fn hydration_reconciled_dirty_controls(&self) -> usize {
-        self.session.borrow().backend().hydration_report().reconciled_dirty_controls as usize
-    }
-    pub fn restored_from_snapshot(&self) -> bool { self.restored_from_snapshot }
-    pub fn save_snapshot_now(&self) -> bool {
-        self.snapshot_trigger.as_ref().is_some_and(|t| t.flush_now(true))
-    }
-    pub fn clear_snapshot(&self) {
-        if let Some(t) = self.snapshot_trigger.as_ref() { t.clear(); }
-    }
-    pub fn keyboard_inset_height(&self) -> f32 { self.session.borrow().backend().keyboard_insets().height }
-    pub fn keyboard_visible(&self) -> bool { self.session.borrow().backend().keyboard_insets().visible() }
-
-    pub fn dispatch_viewport_resize(&self, width: f32, height: f32) -> Result<bool, JsValue> {
-        let scale_factor = web_sys::window()
-            .map(|w| w.device_pixel_ratio() as f32)
-            .filter(|d| d.is_finite() && *d > 0.0)
-            .unwrap_or(1.0);
-        self.session
-            .borrow_mut()
-            .resize_viewport(Viewport { width, height, scale_factor })
-            .map(|timing| timing.is_some())
-            .map_err(|e| JsValue::from_str(&format!("viewport resize failed: {e}")))
-    }
-
-    pub fn dispatch_keydown(&self, key: &str, meta: bool, ctrl: bool) -> Result<bool, JsValue> {
-        let changed = self
-            .session
-            .borrow_mut()
-            .dispatch_keydown(key, meta, ctrl)
-            .map(|timing| timing.is_some())
-            .map_err(|e| JsValue::from_str(&format!("keydown dispatch failed: {e}")))?;
-        if changed && let Some(t) = self.snapshot_trigger.as_ref() {
-            t.schedule_debounced();
-        }
-        Ok(changed)
-    }
-
-    pub fn set_suspended(&self, paused: bool) {
-        let was = self.suspended.replace(paused);
-        if was && !paused && let Ok(mut guard) = self.session.try_borrow_mut() {
-            let _ = guard.pump_events();
-        }
-    }
-
-    pub fn unmount(&self) {
-        let removed = ACTIVE_SHELLS.with(|shells| {
-            let mut map = shells.borrow_mut();
-            if map.get(&self.surface_id).is_some_and(|a| a.generation == self.generation) {
-                map.remove(&self.surface_id)
-            } else {
-                None
-            }
-        });
-        if let Some(shell) = removed {
-            #[cfg(feature = "multi-window")]
-            if let Some(handle) = shell.window_handle {
-                unregister_surface_window(handle);
-            }
-            teardown_active_shell(shell);
-            if let Some(el) = web_sys::window()
-                .and_then(|w| w.document())
-                .and_then(|d| d.get_element_by_id(&self.mount_id))
-            {
-                el.set_text_content(None);
-            }
-            if self.surface_id == DEFAULT_SURFACE_ID && active_shell_count() == 0 {
-                set_hud_status("offline", "Unmounted");
-            }
-        }
-    }
+    })
 }
 
 pub(crate) fn set_hud_status(state: &str, text: &str) {
@@ -457,10 +323,9 @@ where
         scale_factor: 1.0,
     };
     let mut session_val = build_session(surface_id, WebBackend::new(), deferred_vp);
-    let storage_key = session_val.app_slug().map(|slug| match island_instance {
-        Some(inst) => format!("{slug}:{inst}"),
-        None => slug.to_string(),
-    });
+    let storage_key = session_val
+        .app_slug()
+        .map(|slug| nve_island::island_storage_key(slug, island_instance));
     let restored_from_snapshot = if let Some(ref key) = storage_key {
         let schema_version = session_val.schema_version();
         let restored = if is_reset {
@@ -508,9 +373,13 @@ where
         host
     };
     let session = Rc::new(RefCell::new(session_val));
+    let host_theme_override: HostThemeOverride = Rc::new(Cell::new(None));
     #[cfg(feature = "web-host-services")]
-    let host_guard =
-        WebHostRuntimeGuard::install(std::sync::Arc::clone(&web_host), Rc::downgrade(&session));
+    let host_guard = WebHostRuntimeGuard::install(
+        std::sync::Arc::clone(&web_host),
+        Rc::downgrade(&session),
+        Rc::clone(&host_theme_override),
+    );
     if let Some(hook) = mount_hook {
         hook(&MountedSurface {
             session: &session,
@@ -543,17 +412,19 @@ where
     let suspended = Rc::new(Cell::new(false));
     let async_wake = WebAsyncWakeGuard::new(surface_id, generation);
     let wake_for_events = async_wake.handle();
+    let wake_for_ctrl = async_wake.handle();
 
     let session_for_events = Rc::downgrade(&session);
     let trigger_for_events = snapshot_trigger.clone();
     let suspended_for_events = Rc::clone(&suspended);
     session.borrow_mut().backend_mut().set_on_event(move || {
-        if suspended_for_events.get() {
-            return;
-        }
         if let Some(session_for_events) = session_for_events.upgrade()
             && let Ok(mut guard) = session_for_events.try_borrow_mut()
         {
+            if suspended_for_events.get() {
+                guard.backend_mut().with_pending_events(|q| q.clear());
+                return;
+            }
             let rendered = wake_for_events.run_event_pump(&mut guard);
             if rendered && let Some(t) = trigger_for_events.as_ref() {
                 t.schedule_debounced();
@@ -587,7 +458,12 @@ where
     #[cfg(not(feature = "web-host-services"))]
     let appearance_listener = {
         let session_for_appearance = Rc::downgrade(&session);
-        install_appearance_listener(&window, move |theme| {
+        let theme_override = Rc::clone(&host_theme_override);
+        install_appearance_listener(&window, move |mut theme| {
+            if let Some((scheme, contrast)) = theme_override.get() {
+                theme.color_scheme = scheme;
+                theme.contrast = contrast;
+            }
             if let Some(session) = session_for_appearance.upgrade()
                 && let Ok(mut guard) = session.try_borrow_mut()
             {
@@ -596,11 +472,19 @@ where
         })
     };
 
-    let inspector_shortcut =
-        crate::wasm_inspector::install_inspector_hooks(&window, &container, &session);
+    let inspector_shortcut = crate::wasm_inspector::install_inspector_hooks(
+        &window,
+        &container,
+        &session,
+        Rc::clone(&suspended),
+    );
 
     let session_for_resize = Rc::downgrade(&session);
+    let suspended_for_resize = Rc::clone(&suspended);
     let resize_listener = install_resize_listener(&window, container_for_resize, move |next_vp| {
+        if suspended_for_resize.get() {
+            return;
+        }
         if let Some(session_for_resize) = session_for_resize.upgrade()
             && let Ok(mut guard) = session_for_resize.try_borrow_mut()
             && let Err(err) = guard.resize_viewport(next_vp)
@@ -633,36 +517,13 @@ where
 
     // Swap out any replaced ActiveShell and drop it OUTSIDE the `ACTIVE_SHELLS` borrow so
     // re-entrant listener/guard teardown can never trigger a `RefCell` `BorrowMutError`.
-    let theme_channel = window.document().map(|doc| {
-        let session_for_theme = Rc::downgrade(&session);
-        let cb = Closure::<nve_backend_web::document_host::ChannelHandler>::new(
-            move |bytes: js_sys::Uint8Array| {
-                let raw = bytes.to_vec();
-                if raw.len() >= 2
-                    && let Some(session) = session_for_theme.upgrade()
-                    && let Ok(mut guard) = session.try_borrow_mut()
-                {
-                    let is_dark = raw[0] != 0;
-                    let high_contrast = raw[1] != 0;
-                    let snap = nve_system_env::ThemeSnapshot {
-                        color_scheme: Some(if is_dark {
-                            nve_system_env::ColorScheme::Dark
-                        } else {
-                            nve_system_env::ColorScheme::Light
-                        }),
-                        contrast: if high_contrast {
-                            nve_system_env::ContrastLevel::High
-                        } else {
-                            nve_system_env::ContrastLevel::Standard
-                        },
-                        ..nve_system_env::ThemeSnapshot::default()
-                    };
-                    dispatch_appearance(&mut guard, snap);
-                }
-            },
-        );
-        nve_backend_web::document_host::subscribe_channel(&doc, 1, cb)
-    });
+    let theme_channel = subscribe_host_theme_channel(
+        &window,
+        Rc::downgrade(&session),
+        Rc::clone(&host_theme_override),
+        #[cfg(feature = "web-host-services")]
+        std::sync::Arc::clone(&web_host),
+    );
 
     let replaced = ACTIVE_SHELLS.with(|shells| {
         let mut map = shells.borrow_mut();
@@ -705,6 +566,7 @@ where
         generation,
         restored_from_snapshot,
         suspended,
+        async_wake: wake_for_ctrl,
         session,
         snapshot_trigger,
         #[cfg(feature = "app-kitchen-sink")]

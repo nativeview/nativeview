@@ -6,7 +6,7 @@ use std::sync::Arc;
 use dioxus_core_macro::Props;
 use nve_abi::ColorRgba;
 use nve_dioxus::prelude::*;
-use nve_mdx::{Block, HydrateStrategy, highlight_code};
+use nve_mdx::{Block, IslandTrigger, highlight_code};
 use nve_ui::{Separator, TabList, TabPanel, TabTrigger, TabsRoot};
 
 use crate::registry::PlaygroundRenderer;
@@ -32,7 +32,7 @@ fn PlaygroundHost(render: PlaygroundRenderProp) -> Element {
 #[component]
 pub fn LiveDemoView(
     id: String,
-    hydrate: HydrateStrategy,
+    hydrate: IslandTrigger,
     height: Option<u32>,
     title: Option<String>,
     code_override: Option<String>,

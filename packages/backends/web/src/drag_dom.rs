@@ -17,7 +17,9 @@ use crate::drag_state::{
     build_internal_drag_payload, data_transfer_matches_accept, drag_enter_leave_metas,
     effect_allowed_web_str, plan_drag_hover_transition, DroppedFileLru, NVE_INTERNAL_DRAG_MIME,
 };
-use crate::events::{collect_ancestors, target_to_element, DomListenerGuard, WebEventState};
+use crate::events::{
+    collect_ancestors, owned_target, target_to_element, DomListenerGuard, WebEventState,
+};
 use crate::events_dom::EventSinks;
 
 pub(crate) use crate::drag_dom_targets::attach_drop_targets;
@@ -287,10 +289,14 @@ pub(crate) fn attach_drag_move(
     sinks: &EventSinks,
     drag: &DragDomState,
 ) -> DomListenerGuard {
+    let r = root.clone();
     let sinks = sinks.clone();
     let drag = drag.clone();
     on_root(root, "drag", move |ev| {
         let Some(de) = ev.dyn_ref::<web_sys::DragEvent>() else { return };
+        if !target_to_element(ev.target()).is_some_and(|el| owned_target(&el, &r)) {
+            return;
+        }
         let Some((session_id, source_node, drop_effect)) = drag
             .active
             .borrow()
@@ -332,7 +338,9 @@ fn attach_dragstart(
     let drag = drag.clone();
     on_root(root, "dragstart", move |ev| {
         let Some(de) = ev.dyn_ref::<web_sys::DragEvent>() else { return };
-        let Some(el) = target_to_element(ev.target()) else { return };
+        let Some(el) = target_to_element(ev.target()).filter(|el| owned_target(el, &r)) else {
+            return;
+        };
         let chain = collect_ancestors(&el, &r);
         let (picked, blocked_disabled) = {
             let st = sinks.state.borrow();
@@ -421,12 +429,14 @@ fn attach_dragend(
     let drag = drag.clone();
     on_root(root, "dragend", move |ev| {
         let Some(de) = ev.dyn_ref::<web_sys::DragEvent>() else { return };
+        let Some(el) = target_to_element(ev.target()).filter(|el| owned_target(el, &r)) else {
+            return;
+        };
         drag.clear_entered_attrs();
         let active = drag.active.borrow_mut().take();
         let (session_id, source_node, dropped_inside) = match active {
             Some(a) => (a.session_id, a.source_node, a.dropped_inside),
             None => {
-                let Some(el) = target_to_element(ev.target()) else { return };
                 let chain = collect_ancestors(&el, &r);
                 let Some(&(id, _)) = chain.first() else { return };
                 (DragSessionId(drag.session_seq.get()), id, false)

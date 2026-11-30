@@ -4,7 +4,7 @@
 use dioxus_core_macro::Props;
 use nve_dioxus::prelude::*;
 use nve_mdx::{
-    Block, CalloutKind, CardItem, ComponentNode, HydrateStrategy, PropValue, StepItem, TabItem,
+    Block, CalloutKind, CardItem, ComponentNode, IslandTrigger, PropValue, StepItem, TabItem,
 };
 
 use crate::render::blocks::BlocksView;
@@ -128,8 +128,8 @@ pub fn ComponentBlockView(comp: ComponentNode, scope_key: String) -> Element {
             let id = prop_str(&comp, "id").unwrap_or("demo").to_string();
             let title = prop_str(&comp, "title").map(str::to_string);
             let hydrate = prop_str(&comp, "hydrate")
-                .map(HydrateStrategy::parse)
-                .unwrap_or(HydrateStrategy::Visible);
+                .and_then(IslandTrigger::parse)
+                .unwrap_or(IslandTrigger::Visible);
             let height = prop_int(&comp, "height").and_then(|v| u32::try_from(v).ok());
             let code_override = prop_str(&comp, "code").map(str::to_string);
             rsx! {

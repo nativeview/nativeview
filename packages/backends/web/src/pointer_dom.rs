@@ -16,7 +16,7 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
 use crate::events::{
-    collect_ancestors, find_capture_target_in_chain, resolve_pointerdown_dispatch,
+    collect_ancestors, find_capture_target_in_chain, owned_target, resolve_pointerdown_dispatch,
     target_to_element, DomListenerGuard,
 };
 use crate::events_dom::EventSinks;
@@ -196,14 +196,15 @@ fn attach_pointerdown(
     let capture = Rc::clone(active_capture);
     on_root(root, "pointerdown", move |ev| {
         let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
+        let Some(el) = target_to_element(ev.target()).filter(|el| owned_target(el, &r)) else {
+            return;
+        };
         let existing_cap = capture
             .borrow()
             .as_ref()
             .filter(|c| c.pointer_id == pe.pointer_id())
             .map(|c| c.node_id);
-        let chain = target_to_element(ev.target())
-            .map(|el| collect_ancestors(&el, &r))
-            .unwrap_or_default();
+        let chain = collect_ancestors(&el, &r);
 
         let mut captured = false;
         if pe.button() == 0 && !chain.is_empty() {
@@ -273,6 +274,9 @@ fn attach_pointermove(
     let capture = Rc::clone(active_capture);
     on_root(root, "pointermove", move |ev| {
         let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
+        let Some(el) = target_to_element(ev.target()).filter(|el| owned_target(el, &r)) else {
+            return;
+        };
         let (x, y) = (pe.client_x() as f32, pe.client_y() as f32);
         let cap_info = capture
             .borrow()
@@ -297,7 +301,6 @@ fn attach_pointermove(
             {
                 return;
             }
-            let Some(el) = target_to_element(ev.target()) else { return };
             let chain = collect_ancestors(&el, &r);
             let Some(&(leaf_id, _)) = chain.first() else { return };
             let listens = sinks
@@ -333,6 +336,9 @@ fn attach_pointerup(
     let capture = Rc::clone(active_capture);
     on_root(root, "pointerup", move |ev| {
         let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
+        let Some(el) = target_to_element(ev.target()).filter(|el| owned_target(el, &r)) else {
+            return;
+        };
         let (x, y) = (pe.client_x() as f32, pe.client_y() as f32);
         let release_primary = pe.button() == 0 || pe.buttons() == 0;
         let cap_info = {
@@ -361,7 +367,6 @@ fn attach_pointerup(
             }
             (cap_id, EventFlags::CAPTURE | EventFlags::NO_BUBBLE, norm)
         } else {
-            let Some(el) = target_to_element(ev.target()) else { return };
             let chain = collect_ancestors(&el, &r);
             let Some(&(leaf_id, _)) = chain.first() else { return };
             let listens = sinks
@@ -397,6 +402,9 @@ fn attach_pointercancel(
     let capture = Rc::clone(active_capture);
     on_root(root, "pointercancel", move |ev| {
         let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
+        let Some(el) = target_to_element(ev.target()).filter(|el| owned_target(el, &r)) else {
+            return;
+        };
         let cap_target = {
             let mut slot = capture.borrow_mut();
             if slot.as_ref().is_some_and(|c| c.pointer_id == pe.pointer_id()) {
@@ -415,7 +423,6 @@ fn attach_pointercancel(
             }
             (cap_id, EventFlags::CAPTURE | EventFlags::NO_BUBBLE)
         } else {
-            let Some(el) = target_to_element(ev.target()) else { return };
             let chain = collect_ancestors(&el, &r);
             let Some(&(leaf_id, _)) = chain.first() else { return };
             let listens = sinks
@@ -454,10 +461,14 @@ fn attach_lostpointercapture(
     sinks: &EventSinks,
     active_capture: &Rc<RefCell<Option<ActivePointerCapture>>>,
 ) -> DomListenerGuard {
+    let r = root.clone();
     let sinks = sinks.clone();
     let capture = Rc::clone(active_capture);
     on_root(root, "lostpointercapture", move |ev| {
         let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
+        if !target_to_element(ev.target()).is_some_and(|el| owned_target(&el, &r)) {
+            return;
+        }
         let cap_id = {
             let mut slot = capture.borrow_mut();
             if slot.as_ref().is_some_and(|c| c.pointer_id == pe.pointer_id()) {
@@ -505,7 +516,9 @@ fn attach_pointerover(
     let entered = Rc::clone(entered_chain);
     on_root(root, "pointerover", move |ev| {
         let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
-        let Some(el) = target_to_element(ev.target()) else { return };
+        let Some(el) = target_to_element(ev.target()).filter(|el| owned_target(el, &r)) else {
+            return;
+        };
         let next_ancestors = collect_ancestors(&el, &r);
         let (to_leave, to_enter) = {
             let mut prev = entered.borrow_mut();
@@ -581,8 +594,11 @@ fn attach_pointerout(
     let entered = Rc::clone(entered_chain);
     on_root(root, "pointerout", move |ev| {
         let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
+        if !target_to_element(ev.target()).is_some_and(|el| owned_target(&el, &r)) {
+            return;
+        }
         if let Some(rel_el) = target_to_element(pe.related_target())
-            && r.contains(Some(&rel_el))
+            && owned_target(&rel_el, &r)
         {
             return;
         }

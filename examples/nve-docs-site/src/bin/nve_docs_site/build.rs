@@ -7,18 +7,21 @@ use std::ffi::OsStr;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::Arc;
 
-use nve_backend_web::SsrDocumentOptions;
+use nve_abi::{EventBatchBuf, FrameId, ROOT_NODE_ID, SurfaceId, TimestampUs};
+use nve_backend_web::{
+    ReplayScope, SsrDocumentOptions, WebBackend, pre_hydration_replay_script_tag,
+};
 use nve_docs::DocsViewport;
+use nve_engine::{NveApp, StoreBackend, Viewport};
+use nve_island_web::IslandFrame0;
 use nve_mdx::{CompiledSite, SEARCH_INDEX_FILE_NAME};
 use nve_ui::{AppBrand, ColorHex, Polarity, Theme};
 
 use crate::check::validate_content_dir;
-use crate::examples::{
-    EXAMPLE_APPS, ExamplesStageSummary, parse_cdylib_artifact_from_json, stage_example_apps,
-};
+use crate::examples::{EXAMPLE_APPS, ExamplesStageSummary, stage_example_apps};
+use crate::wasm_bundle::build_wasm_hydration_bundle;
 
 /// Build configuration for `nve-docs-site build`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,6 +119,19 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     fs::create_dir_all(&opts.out)
         .map_err(|e| format!("failed to create output dir {}: {e}", opts.out.display()))?;
 
+    // 0. Stage lazy-loaded content-hashed WASM island bundles FIRST so SSR pages and the browser
+    // hydration bootstrap share the exact hashed module URLs.
+    let examples = stage_example_apps(
+        &repo_root,
+        &target_dir,
+        &opts.out,
+        opts.web_shell_dist.as_deref(),
+        opts.with_examples,
+        opts.skip_wasm,
+    )?;
+    nve_docs_site::set_island_module_srcs(examples.island_srcs.clone());
+    let encoded_island_srcs = nve_docs_site::encode_island_srcs(&examples.island_srcs);
+
     let (wasm_raw_bytes, wasm_gzip_bytes) = if opts.skip_wasm {
         (None, None)
     } else {
@@ -126,6 +142,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     let site = Arc::new(report.site);
     let site_cfg = nve_docs_site::nve_docs_site_config(&base_path);
     let has_wasm = !opts.skip_wasm;
+    let island_frame0 = build_island_frame0(has_wasm);
 
     // 1. Emit binary full-text search index.
     let search_bytes = site
@@ -148,7 +165,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     let mut total_html_bytes = 0usize;
     let mut total_css_bytes = 0usize;
     let mut pages_emitted = 0usize;
-    let body_scripts = has_wasm.then(|| hydration_bootstrap_script(&base_path));
+    let body_scripts = has_wasm.then(|| hydration_bootstrap_script(&base_path, &encoded_island_srcs));
 
     let custom_ssr_routes: [(&str, &str, &str); 4] = [
         (
@@ -184,6 +201,7 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
             Some(desc),
             &head_chrome,
             body_scripts.as_deref(),
+            Some(Arc::clone(&island_frame0)),
         )?;
         total_html_bytes += html_len;
         total_css_bytes += css_len;
@@ -204,25 +222,14 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
             desc,
             &head_chrome,
             body_scripts.as_deref(),
+            None,
         )?;
         total_html_bytes += html_len;
         total_css_bytes += css_len;
         pages_emitted += 1;
     }
 
-    // 5. Stage lazy-loaded live WASM example apps (/examples/studio/ and /examples/kitchen-sink/).
-    let examples = stage_example_apps(
-        &repo_root,
-        &target_dir,
-        &opts.out,
-        &base_path,
-        opts.web_shell_dist.as_deref(),
-        opts.with_examples,
-        opts.skip_wasm,
-    )?;
-    pages_emitted += examples.pages_emitted;
-
-    // 6. Emit 404.html fallback (hydrates client-side for GitHub Pages SPA routes).
+    // 5. Emit 404.html fallback (hydrates client-side for GitHub Pages SPA routes).
     let not_found_html =
         render_404_page(&site, &base_path, &site_url, &head_chrome, body_scripts.as_deref())?;
     fs::write(opts.out.join("404.html"), &not_found_html)
@@ -242,6 +249,60 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     Ok(summary)
 }
 
+fn build_island_frame0(enable_replay: bool) -> IslandFrame0 {
+    Arc::new(move |app: &str, instance: &str| {
+        let vp = Viewport {
+            width: 1280.0,
+            height: 800.0,
+            scale_factor: 1.0,
+        };
+        let mut backend = WebBackend::new().with_id_scope(instance);
+        let ssr = match app {
+            "studio" => {
+                let services = Arc::new(nve_studio_workspace::StudioHostServices::new());
+                let mut module = nve_studio_workspace::StudioWorkspaceModule::with_services(
+                    SurfaceId::ROOT,
+                    services,
+                );
+                let mut layout_ev = EventBatchBuf::with_capacity(1, 0);
+                layout_ev.push_layout(
+                    SurfaceId::ROOT,
+                    ROOT_NODE_ID,
+                    TimestampUs::ZERO,
+                    0.0,
+                    0.0,
+                    vp.width,
+                    vp.height,
+                );
+                let _ = module.dispatch_events(layout_ev.as_validated());
+                nve_studio_workspace::register_web_systems(backend.table_registry_mut());
+                backend.set_viewport(SurfaceId::ROOT, vp);
+                module.commit_to_timed(FrameId(1), &mut backend).ok()?;
+                backend.render_ssr(module.surface().store())
+            }
+            "kitchen-sink" => {
+                let mut module =
+                    nve_example_kitchen_sink::KitchenSinkModule::create(SurfaceId::ROOT);
+                nve_example_kitchen_sink::register_web_systems(backend.table_registry_mut());
+                backend.set_viewport(SurfaceId::ROOT, vp);
+                module.commit_to_timed(FrameId(1), &mut backend).ok()?;
+                backend.render_ssr(module.surface().store())
+            }
+            _ => return None,
+        };
+        let mut out = String::with_capacity(ssr.style_css.len() + ssr.html.len() + 512);
+        out.push_str(&ssr.style_tag(None));
+        out.push_str(&ssr.html);
+        if enable_replay {
+            out.push_str(&pre_hydration_replay_script_tag(
+                instance,
+                ReplayScope::Island,
+            ));
+        }
+        Some(out)
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn emit_ssr_page(
     site: &Arc<CompiledSite>,
@@ -253,9 +314,15 @@ fn emit_ssr_page(
     description: Option<&str>,
     head_chrome: &str,
     body_scripts: Option<&str>,
+    island_frame0: Option<IslandFrame0>,
 ) -> Result<(usize, usize), String> {
-    let ssr =
-        nve_docs_site::render_docs_ssr(site, public_route, base_path, DocsViewport::desktop_default())?;
+    let ssr = nve_docs_site::render_docs_ssr_with_island(
+        site,
+        public_route,
+        base_path,
+        DocsViewport::desktop_default(),
+        island_frame0,
+    )?;
     let ssr_preview = ssr.output();
     let css_bytes = ssr_preview.base_css.len() + ssr_preview.style_css.len() + ssr.head.len();
 
@@ -372,20 +439,21 @@ fn escape_xml(raw: &str) -> String {
         .replace('\'', "&apos;")
 }
 
-fn hydration_bootstrap_script(base_path: &str) -> String {
+fn hydration_bootstrap_script(base_path: &str, encoded_island_srcs: &str) -> String {
     let assets_prefix = if base_path.is_empty() {
         "/assets".to_string()
     } else {
         format!("{base_path}/assets")
     };
     let escaped_base = base_path.replace('\\', "\\\\").replace('"', "\\\"");
+    let escaped_srcs = encoded_island_srcs.replace('\\', "\\\\").replace('"', "\\\"");
     format!(
         "<script type=\"module\">\n\
          import init, {{ hydrate_docs_app }} from \"{assets_prefix}/nve_docs_site.js\";\n\
          (async () => {{\n\
            try {{\n\
              await init();\n\
-             const controller = hydrate_docs_app(\"app\", \"{escaped_base}\");\n\
+             const controller = hydrate_docs_app(\"app\", \"{escaped_base}\", \"{escaped_srcs}\");\n\
              window.__NVE_DOCS__ = controller;\n\
              window.dispatchEvent(new CustomEvent(\"nve:docs-hydrated\", {{ detail: {{ adopted: controller.adopted_nodes, mismatches: controller.mismatches, replayed_events: controller.replayed_events, reconciled_dirty_controls: controller.reconciled_dirty_controls }} }}));\n\
            }} catch (err) {{\n\
@@ -473,107 +541,6 @@ fn resolve_target_dir(repo_root: &Path, explicit: Option<&Path>) -> PathBuf {
     let cwd = env::current_dir().unwrap_or_else(|_| repo_root.to_path_buf());
     let env_target = env::var_os("CARGO_TARGET_DIR");
     resolve_target_dir_with_env(repo_root, &cwd, explicit, env_target.as_deref())
-}
-
-fn build_wasm_hydration_bundle(
-    repo_root: &Path,
-    target_dir: &Path,
-    out_dir: &Path,
-) -> Result<(usize, Option<usize>), String> {
-    println!("==> Compiling nve-docs-site (wasm32-unknown-unknown, wasm-release)...");
-    let out = Command::new("cargo")
-        .current_dir(repo_root)
-        .env("CARGO_TARGET_DIR", target_dir)
-        .args([
-            "rustc",
-            "--locked",
-            "-p",
-            "nve-docs-site",
-            "--lib",
-            "--crate-type",
-            "cdylib",
-            "--no-default-features",
-            "--target",
-            "wasm32-unknown-unknown",
-            "--profile",
-            "wasm-release",
-            "--message-format=json-render-diagnostics",
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .output()
-        .map_err(|e| format!("failed to invoke cargo for wasm32 build: {e}"))?;
-    if !out.status.success() {
-        return Err(format!("cargo wasm32 build failed with status {}", out.status));
-    }
-
-    let wasm_input = parse_cdylib_artifact_from_json(&out.stdout, "nve_docs_site", ".wasm")?;
-    if !wasm_input.is_file() {
-        return Err(format!(
-            "expected compiled WASM artifact at {}",
-            wasm_input.display()
-        ));
-    }
-
-    let assets_dir = out_dir.join("assets");
-    fs::create_dir_all(&assets_dir)
-        .map_err(|e| format!("failed to create {}: {e}", assets_dir.display()))?;
-
-    let wasm_bindgen = env::var("WASM_BINDGEN").unwrap_or_else(|_| "wasm-bindgen".to_string());
-    println!(
-        "==> Running {wasm_bindgen} --target web -> {}",
-        assets_dir.display()
-    );
-    let bg_status = Command::new(&wasm_bindgen)
-        .args(["--target", "web", "--no-typescript", "--out-dir"])
-        .arg(&assets_dir)
-        .arg(&wasm_input)
-        .status()
-        .map_err(|e| {
-            format!(
-                "failed to run '{wasm_bindgen}' (install with `cargo install wasm-bindgen-cli`): {e}"
-            )
-        })?;
-    if !bg_status.success() {
-        return Err(format!("wasm-bindgen failed with status {bg_status}"));
-    }
-
-    let wasm_out = assets_dir.join("nve_docs_site_bg.wasm");
-    let wasm_opt = env::var("WASM_OPT").unwrap_or_else(|_| "wasm-opt".to_string());
-    let opt_tmp = assets_dir.join("nve_docs_site_bg.opt.wasm");
-    if let Ok(opt_status) = Command::new(&wasm_opt)
-        .args([
-            "-Oz",
-            "--enable-bulk-memory",
-            "--enable-nontrapping-float-to-int",
-            "--enable-sign-ext",
-            "--enable-mutable-globals",
-        ])
-        .arg(&wasm_out)
-        .arg("-o")
-        .arg(&opt_tmp)
-        .status()
-    {
-        if opt_status.success() && opt_tmp.is_file() {
-            let _ = fs::rename(&opt_tmp, &wasm_out);
-        } else {
-            let _ = fs::remove_file(&opt_tmp);
-        }
-    }
-
-    let raw_bytes = fs::metadata(&wasm_out)
-        .map_err(|e| format!("failed to stat {}: {e}", wasm_out.display()))?
-        .len() as usize;
-
-    let gzip_bytes = Command::new("gzip")
-        .args(["-9", "-c"])
-        .arg(&wasm_out)
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| o.stdout.len());
-
-    Ok((raw_bytes, gzip_bytes))
 }
 
 #[cfg(test)]

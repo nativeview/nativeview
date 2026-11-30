@@ -55,7 +55,7 @@ async function realClick(cdp, selector) {
   });
 }
 
-async function realKey(cdp, { key, code, keyCode = 0, modifiers = 0 }) {
+export async function realKey(cdp, { key, code, keyCode = 0, modifiers = 0 }) {
   await cdp.send("Input.dispatchKeyEvent", {
     type: "rawKeyDown",
     key,

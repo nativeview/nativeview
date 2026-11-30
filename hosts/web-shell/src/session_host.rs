@@ -30,6 +30,7 @@ pub(crate) fn defer_session_unbind_host(
     let owner_key = std::rc::Rc::as_ptr(&session) as usize;
     let task = move || {
         let unbound = if let Ok(mut guard) = session.try_borrow_mut() {
+            guard.backend_mut().detach_dom();
             guard.unbind_host();
             true
         } else {

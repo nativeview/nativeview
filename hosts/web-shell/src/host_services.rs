@@ -449,6 +449,7 @@ pub(crate) mod wasm_drain {
         pub(crate) fn install(
             services: Arc<WebHostServices>,
             session: Weak<RefCell<WebAppSession>>,
+            host_theme_override: crate::wasm_appearance::HostThemeOverride,
         ) -> Self {
             let active = Rc::new(Cell::new(true));
             let scheduled = Rc::new(Cell::new(false));
@@ -470,6 +471,7 @@ pub(crate) mod wasm_drain {
             let builder_for_wake = Rc::clone(&batch_builder);
             let comps_for_wake = Rc::clone(&direct_completions);
             let events_for_wake = Rc::clone(&direct_events);
+            let theme_override_for_wake = Rc::clone(&host_theme_override);
 
             let schedule_drain = move |use_macrotask: bool| {
                 if !active_for_wake.get() || scheduled_for_wake.replace(true) {
@@ -482,6 +484,7 @@ pub(crate) mod wasm_drain {
                 let builder_inner = Rc::clone(&builder_for_wake);
                 let comps_inner = Rc::clone(&comps_for_wake);
                 let events_inner = Rc::clone(&events_for_wake);
+                let theme_override_inner = Rc::clone(&theme_override_for_wake);
                 let session_inner = session.clone();
                 let run = move || {
                     scheduled_inner.set(false);
@@ -522,6 +525,11 @@ pub(crate) mod wasm_drain {
                             comps.clear();
                             evs.clear();
                             if services_inner.drain_direct_into(&mut comps, &mut evs) > 0 {
+                                crate::wasm_appearance::apply_host_theme_override_to_events(
+                                    &services_inner,
+                                    &theme_override_inner,
+                                    &mut evs,
+                                );
                                 let _ = guard.dispatch_direct_items(&comps, &evs);
                             }
                             drop(evs);

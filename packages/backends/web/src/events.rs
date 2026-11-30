@@ -536,16 +536,8 @@ pub(crate) fn target_to_element(target: Option<web_sys::EventTarget>) -> Option<
     }
 }
 
-/// True when `el` is inside `root` and no nested `[data-nve-root]` sits between `el` and `root`.
-/// Every root listener checks ownership through this helper (or [`collect_ancestors`]) so a parent
-/// surface never handles events targeting a nested island ([INV:web-surface-event-ownership]).
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn owned_target(el: &web_sys::Element, root: &web_sys::Element) -> bool {
-    el.closest(crate::document_host::MOUNT_ROOT_SELECTOR)
-        .ok()
-        .flatten()
-        .is_some_and(|nearest| nearest.is_same_node(Some(root)))
-}
+pub use crate::document_host::{find_owned_by_id, owned_target};
 
 /// `data-nve-id` chain from `start` up to the surface mount `root`, innermost first. Empty when
 /// `start` lies inside a nested surface (the walk meets another mount root first) or outside

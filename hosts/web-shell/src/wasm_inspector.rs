@@ -1,7 +1,7 @@
 //! Browser `wasm32` Visual Layout Inspector controller methods, `F12` / `Cmd|Ctrl+Shift+I`
 //! surface-scoped keyboard shortcut, and deferred HUD-close teardown for [`WebAppController`].
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use nve_backend_web::microtask::enqueue_microtask;
@@ -33,7 +33,7 @@ fn event_belongs_to_other_surface(
     mount_root: &web_sys::Element,
 ) -> bool {
     let other_root = |el: web_sys::Element| {
-        el.closest("[data-nve-live=\"1\"]")
+        el.closest(nve_backend_web::document_host::MOUNT_ROOT_SELECTOR)
             .ok()
             .flatten()
             .is_some_and(|root| root != *mount_root)
@@ -59,6 +59,7 @@ pub(crate) fn install_inspector_hooks(
     window: &web_sys::Window,
     mount_root: &web_sys::Element,
     session: &Rc<RefCell<WebAppSession>>,
+    suspended: Rc<Cell<bool>>,
 ) -> Option<InspectorShortcutGuard> {
     let weak_close = Rc::downgrade(session);
     let owner_key = Rc::as_ptr(session) as usize;
@@ -80,7 +81,7 @@ pub(crate) fn install_inspector_hooks(
     let weak_key = Rc::downgrade(session);
     let root = mount_root.clone();
     let cb = Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(move |ev: web_sys::KeyboardEvent| {
-        if ev.repeat() || ev.is_composing() {
+        if suspended.get() || ev.repeat() || ev.is_composing() {
             return;
         }
         let modifiers =

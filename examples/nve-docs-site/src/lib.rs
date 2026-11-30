@@ -41,8 +41,11 @@ use nve_docs::{DocsViewport, PlaygroundRegistry};
 use nve_mdx::CompiledSite;
 
 pub use host::{DocsHost, THEME_MODE_STORAGE_KEY};
+pub use landing::island_page::{
+    encode_island_srcs, parse_and_set_island_srcs, resolve_island_src, set_island_module_srcs,
+};
 pub use landing::nve_site_custom_pages;
-pub use ssr::{DocsSsr, render_docs_ssr, render_nve_docs_ssr};
+pub use ssr::{DocsSsr, render_docs_ssr, render_docs_ssr_with_island, render_nve_docs_ssr};
 pub use native_app::DocsSiteModule;
 pub use playgrounds::{build_playground_registry, nve_docs_playground_registry};
 pub use site::{
