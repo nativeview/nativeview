@@ -38,7 +38,7 @@ void test_svg_nodes() {
   flush(host);
   NVE_CHECK(host.visual_tree().find(kSvg) == view && view->redraw_count == 1u);
   // Tint: one redraw with the tint.
-  const uint32_t tint = fixture::pack_tint({200u, 30u, 90u, 255u});
+  const uint32_t tint = fixture::tint();
   w.set(kSvg, NVE_TABLE_SVG_DESC, NVE_TABLE_SVG_TINT, tint);
   flush(host);
   NVE_CHECK(view->redraw_count == 2u && view->svg_tint == tint);

@@ -52,9 +52,11 @@ final class SvgPictureTest {
         final byte[] bytes = fixture();
         final Recorder r = new Recorder();
         c.that(SvgPicture.draw(bytes, 100f, 100f, false, 0, r), "svg: fixture draws");
-        c.eq(r.log.toString(), "MLLLZMLLLZ|MLLLZMLLLZ|ML|MQZ|MCZ|MLLZ_", "svg: native call stream");
+        c.eq(r.log.toString(), "MLLLZMLLLZ|MLLLZMLLLZ|ML|MQZ|MCZ|MLLZ_MLLLZ|", "svg: native call stream");
+        // Untinted `currentColor` paints are black at their opacity.
         c.eq(r.paints.toString(),
-                "FFFFF0000e-;FFF00FF00n-;-SFF0000FF@4.0;FFFFF8000n-;FFFFF00FFn-;", "svg: paints (ARGB, fill rule, stroke)");
+                "FFFFF0000e-;FFF000000n-;-S99000000@4.0;F99FF8000n-;FFFFF00FFn-;FFF00A0A0nSFF000000@2.0;",
+                "svg: paints (ARGB, fill rule, stroke)");
         c.that(r.scale == 1f && r.tx == 0f && r.ty == 0f, "svg: identity transform at 100x100");
 
         final Recorder wide = new Recorder();
@@ -62,10 +64,19 @@ final class SvgPictureTest {
         c.that(wide.scale == 1f && wide.tx == 50f && wide.ty == 0f, "svg: meet centers at +50");
 
         final Recorder tinted = new Recorder();
-        SvgPicture.draw(bytes, 100f, 100f, true, 0xFFC8780A, tinted);  // rgba(10, 120, 200, 255)
+        SvgPicture.draw(bytes, 100f, 100f, true, 0xCCC06020, tinted);  // the fixture tint rgba(32, 96, 192, 204)
         c.eq(tinted.paints.toString(),
-                "FFF0A78C8e-;FFF0A78C8n-;-SFF0A78C8@4.0;FFF0A78C8n-;FFF0A78C8n-;", "svg: tint recolors existing paints only");
+                "FFFFF0000e-;FCC2060C0n-;-S7A2060C0@4.0;F99FF8000n-;FFFFF00FFn-;FFF00A0A0nSCC2060C0@2.0;",
+                "svg: tint reaches only currentColor paints, keeping their opacity");
         c.that(SvgPicture.argb(0x80332211) == 0x80112233, "svg: rgba -> argb");
+        final int[][] rounding = {{204, 153, 122}, {255, 153, 153}, {204, 255, 204}, {255, 0, 0}, {0, 255, 0}, {128, 128, 64}};
+        for (int[] v : rounding) {
+            final int tint = 0x00C06020 | (v[0] << 24);
+            c.that(SvgPicture.resolvePaint(v[1] << 24, true, true, tint) == (0x00C06020 | (v[2] << 24)),
+                    "svg: resolvePaint " + v[0] + " x " + v[1]);
+            c.that(SvgPicture.resolvePaint(0xFF | (v[1] << 24), false, true, tint) == (0xFF | (v[1] << 24)), "svg: fixed stays");
+        }
+        c.that(SvgPicture.resolvePaint(77 << 24, true, false, 0) == 77 << 24, "svg: untinted currentColor");
 
         // Any byte order and a sub-range of a larger buffer read identically.
         final ByteBuffer big = ByteBuffer.allocate(bytes.length + 8).order(ByteOrder.BIG_ENDIAN);

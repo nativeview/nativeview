@@ -90,6 +90,7 @@ pub(crate) fn push_arc(
 }
 
 /// Appends a closed axis-aligned ellipse (`MoveTo` at its rightmost point, two half arcs, `Close`).
+#[cfg(feature = "markup")]
 pub(crate) fn push_ellipse(out: &mut Vec<VectorPathCmd>, cx: f32, cy: f32, rx: f32, ry: f32) {
     let right = (cx + rx, cy);
     let left = (cx - rx, cy);

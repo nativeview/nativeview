@@ -13,7 +13,7 @@ use nve_dioxus::DioxusSurface;
 use nve_engine::{LayoutRect, StoreBackend, Viewport};
 use nve_example_kitchen_sink::create_surface;
 use nve_store::{NodeId, Rgba};
-use nve_svg::{FillRule, Svg, SvgPicture};
+use nve_svg::{FillRule, Paint, Svg, SvgPicture};
 use nve_svg_skia::SvgSkiaSystem;
 use nve_svg_web::SvgWebSystem;
 use nve_tables::TestIdExt;
@@ -99,6 +99,9 @@ fn every_svg_test_id() -> Vec<(String, f32, f32)> {
     for tone in ["accent", "success", "warning", "danger", "info"] {
         ids.push((format!("ks-svg-tone-heart-{tone}"), 28.0, 28.0));
     }
+    for tone in ["text", "accent", "success"] {
+        ids.push((format!("ks-svg-mixed-{tone}"), 40.0, 40.0));
+    }
     ids.extend([("ks-svg-tint-own".into(), 120.0, 80.0), ("ks-svg-tint-accent".into(), 120.0, 80.0)]);
     for rule in ["nonzero", "evenodd"] {
         ids.push((format!("ks-svg-star-{rule}"), 72.0, 72.0));
@@ -124,7 +127,7 @@ fn every_svg_node_realizes_a_parsed_picture_at_its_size() {
     assert!(g.app.store().get_by_test_id("ks-svg-icon-house").is_err(), "section mounts lazily");
     g.press("ks-nav-vector");
     let ids = every_svg_test_id();
-    assert_eq!(ids.len(), 33);
+    assert_eq!(ids.len(), 36);
     for (id, w, h) in &ids {
         let (pic, _, rect) = g.svg(id);
         assert!(pic.shapes.iter().all(|s| !s.path.is_empty()) && !pic.shapes.is_empty(), "{id}: empty picture");
@@ -175,6 +178,35 @@ fn theme_tones_drive_icon_tints_and_untinted_pictures_keep_their_colors() {
     // Theme toggle flips the theme-text tint (Dark <-> Light).
     g.press("ks-theme-toggle");
     assert_ne!(tint_of(&g, "ks-svg-icon-house"), Some(text_tint));
+}
+
+#[test]
+fn tint_reaches_only_current_color_paints() {
+    let mut g = Gallery::new();
+    g.press("ks-nav-vector");
+    let html = g.web.render_html(g.app.store());
+    let (pic, ..) = g.svg("ks-svg-mixed-accent");
+    let paints: Vec<_> = pic.shapes.iter().map(|s| (s.fill, s.stroke)).collect();
+    assert_eq!(
+        paints,
+        [
+            (None, Some(Paint::CURRENT_COLOR)),
+            (Some(Paint::CurrentColor { alpha: 64 }), Some(Paint::CURRENT_COLOR)),
+            (Some(Paint::Color(ColorRgba::rgb(0xef, 0x44, 0x44))), None),
+        ]
+    );
+    for tone in ["text", "accent", "success"] {
+        let (_, tint, _) = g.svg(&format!("ks-svg-mixed-{tone}"));
+        let ColorRgba { r, g: gr, b, .. } = tint.expect("tinted").into();
+        let svg = inline_svg(&html, &format!("ks-svg-mixed-{tone}"));
+        assert_eq!(svg.matches(&format!("stroke=\"#{r:02x}{gr:02x}{b:02x}\"")).count(), 2, "{tone} outline: {svg}");
+        assert!(svg.contains(&format!("fill=\"rgba({r},{gr},{b},0.25")), "{tone} body keeps its opacity: {svg}");
+        assert!(svg.contains("fill=\"#ef4444\""), "{tone}: the fixed badge stays red: {svg}");
+    }
+    // A picture without currentColor ignores the tint: same web output as untinted.
+    let own = inline_svg(&html, "ks-svg-tint-own");
+    let tinted = inline_svg(&html, "ks-svg-tint-accent");
+    assert_eq!(own[own.find('>').unwrap_or(0)..], tinted[tinted.find('>').unwrap_or(0)..]);
 }
 
 #[test]

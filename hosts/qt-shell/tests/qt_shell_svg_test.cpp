@@ -34,15 +34,17 @@ void test_qpainter_fixture() {
   bool drawn = false;
   const QImage square = paint(bytes, 100, 100, std::nullopt, &drawn);
   const auto at = [](const QImage& img) { return [&img](int x, int y) { return rgba8(img.pixelColor(x, y)); }; };
-  NVE_CHECK(drawn && fixture::check_pixels(at(square), 0, std::nullopt, "qpainter 100x100") == 0);
+  NVE_CHECK(drawn && fixture::check_pixels(at(square), 0, false, "qpainter 100x100") == 0);
   const QImage wide = paint(bytes, 200, 100, std::nullopt);
-  NVE_CHECK(fixture::check_pixels(at(wide), 50, std::nullopt, "qpainter 200x100") == 0);
+  NVE_CHECK(fixture::check_pixels(at(wide), 50, false, "qpainter 200x100") == 0);
   NVE_CHECK(wide.pixelColor(20, 20).alpha() == 0 && wide.pixelColor(180, 20).alpha() == 0);
-  const fixture::Rgba8 tint{10u, 120u, 200u, 255u};
-  const QImage tinted = paint(bytes, 100, 100, fixture::pack_tint(tint));
-  NVE_CHECK(fixture::check_pixels(at(tinted), 0, tint, "qpainter tint") == 0);
+  const uint32_t tint = fixture::tint();
+  const QImage tinted = paint(bytes, 100, 100, tint);
+  NVE_CHECK(fixture::check_pixels(at(tinted), 0, true, "qpainter tint") == 0);
   const QImage doubled = paint(bytes, 200, 200, std::nullopt);
-  NVE_CHECK(doubled.pixelColor(50, 117) == QColor(0, 0, 255) && doubled.pixelColor(50, 127).alpha() == 0);
+  // The untinted `currentColor` stroke: black at 60 % (alpha 153).
+  NVE_CHECK(fixture::near_rgba8(rgba8(doubled.pixelColor(50, 117)), {0u, 0u, 0u, 153u}));
+  NVE_CHECK(doubled.pixelColor(50, 127).alpha() == 0);
 
   std::vector<uint8_t> unknown = bytes;
   unknown[28] = 77u;
@@ -75,19 +77,19 @@ void test_svg_nodes() {
   NVE_CHECK(widget.canvasRedrawCountForNodeId(kSvg) == 1u);
   const QImage img = render(node);
   const auto at = [](const QImage& i) { return [&i](int x, int y) { return rgba8(i.pixelColor(x, y)); }; };
-  NVE_CHECK(fixture::check_pixels(at(img), 0, std::nullopt, "qt widget") == 0);
+  NVE_CHECK(fixture::check_pixels(at(img), 0, false, "qt widget") == 0);
 
   // Unrelated change: no redraw.
   w.set(kSvg, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_PADDING_LEFT, h::length_points(0.0f));
   flush(host);
   NVE_CHECK(widget.canvasRedrawCountForNodeId(kSvg) == 1u);
   // Tint: one redraw, painted in the tint.
-  const fixture::Rgba8 tint{200u, 30u, 90u, 255u};
-  w.set(kSvg, NVE_TABLE_SVG_DESC, NVE_TABLE_SVG_TINT, fixture::pack_tint(tint));
+  const uint32_t tint = fixture::tint();
+  w.set(kSvg, NVE_TABLE_SVG_DESC, NVE_TABLE_SVG_TINT, tint);
   flush(host);
   NVE_CHECK(widget.canvasRedrawCountForNodeId(kSvg) == 2u);
   const QImage tinted = render(node);
-  NVE_CHECK(fixture::check_pixels(at(tinted), 0, tint, "qt widget tint") == 0);
+  NVE_CHECK(fixture::check_pixels(at(tinted), 0, true, "qt widget tint") == 0);
   // Same id republished with malformed bytes: one redraw, nothing painted.
   std::vector<uint8_t> broken = bytes;
   broken[28] = 99u;

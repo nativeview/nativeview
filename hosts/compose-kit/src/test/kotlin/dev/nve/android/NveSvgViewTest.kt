@@ -59,8 +59,8 @@ class NveSvgViewTest {
         view.setPicture(ByteBuffer.wrap(SvgFixture.picture))
         SvgFixture.check("android 100x100", pixel = sample(view, 100, 100))
         SvgFixture.check("android 200x100", offsetX = 50, pixel = sample(view, 200, 100))
-        view.setTint(true, SvgFixture.packTint(10, 120, 200))
-        SvgFixture.check("android tint", tintArgb = 0xFF0A78C8.toInt(), pixel = sample(view, 100, 100))
+        view.setTint(true, SvgFixture.tint)
+        SvgFixture.check("android tint", tinted = true, pixel = sample(view, 100, 100))
         view.setPicture(ByteBuffer.wrap(SvgFixture.picture.copyOf().also { it[28] = 77 }))
         assertEquals("a malformed picture paints nothing", 0, sample(view, 100, 100)(15, 15))
     }
@@ -85,8 +85,8 @@ class NveSvgViewTest {
         assertTrue("an nve.svg row realizes NveSvgView", view is NveSvgView)
         SvgFixture.check("renderer", pixel = sample(view!!, 100, 100))
 
-        renderer.apply(scene(2, SvgFixture.packTint(200, 30, 90)).also { it.dirty = intArrayOf(2) }.reader(), host)
-        SvgFixture.check("renderer tint", tintArgb = 0xFFC81E5A.toInt(), pixel = sample(view, 100, 100))
+        renderer.apply(scene(2, SvgFixture.tint).also { it.dirty = intArrayOf(2) }.reader(), host)
+        SvgFixture.check("renderer tint", tinted = true, pixel = sample(view, 100, 100))
 
         val calls = host.calls.size
         host.bytes[12] = ByteBuffer.wrap(SvgFixture.picture.copyOf().also { it[28] = 77 })

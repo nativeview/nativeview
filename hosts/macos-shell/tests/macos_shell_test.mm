@@ -488,15 +488,16 @@ int main() {
       };
       check_fit("initial");
       if (std::strcmp(env, "NVE_TEST_KITCHEN_SINK_DYLIB") == 0) {
-        // Vector Graphics section: 33 `nve.svg` nodes (10 icons, 5 tones, 2 tint, 4 fill-rule,
-        // 3 curves, 6 sizes, 3 meet boxes), each a CoreGraphics view holding its picture bytes.
+        // Vector Graphics section: 36 `nve.svg` nodes (10 icons, 5 tones, 3 mixed, 2 tint,
+        // 4 fill-rule, 3 curves, 6 sizes, 3 meet boxes), each a CoreGraphics view holding its
+        // picture bytes.
         CHECK([real applyPropsDictionary:@{@"section" : @"vector"}]);
         NSArray *svgs = @[];
-        for (int i = 0; i < 200 && svgs.count < 33u; ++i) {
+        for (int i = 0; i < 200 && svgs.count < 36u; ++i) {
           [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
           svgs = views_of_class(real, [NveAppleSvgView class]);
         }
-        CHECK(svgs.count == 33u);
+        CHECK(svgs.count == 36u);
         NSUInteger icons = 0, meetWide = 0;
         for (NveAppleSvgView *svg in svgs) {
           CHECK(svg.hasDrawList && svg.drawListData.length > 16u && svg.redrawCount >= 1u);
@@ -505,6 +506,13 @@ int main() {
         }
         CHECK(icons == 11u && meetWide == 1u);  // 10 icons + the 24 pt size tile
         check_fit("vector");
+        // Opt-in QA snapshot (same `NVE_KS_QA_DIR` as the web E2E), drawn in-process.
+        if (const char *qa = std::getenv("NVE_KS_QA_DIR"); qa != nullptr && *qa != '\0') {
+          NSBitmapImageRep *rep = [real bitmapImageRepForCachingDisplayInRect:real.bounds];
+          [real cacheDisplayInRect:real.bounds toBitmapImageRep:rep];
+          NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+          CHECK([png writeToFile:[@(qa) stringByAppendingPathComponent:@"macos-vector.png"] atomically:YES]);
+        }
         std::printf("  kitchen-sink vector section: %lu NveAppleSvgView\n", static_cast<unsigned long>(svgs.count));
         // Edge-to-edge hosts (iOS) report the system bars as safe-area insets; the shell keeps its
         // text out of them (its toolbar's background still bleeds under the status bar).

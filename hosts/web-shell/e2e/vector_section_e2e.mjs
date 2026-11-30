@@ -21,11 +21,20 @@ export async function runVectorSectionSuite({ cdp, evalJs, waitForCondition, cli
       return { count: svgs.length, bad, icon: size('ks-svg-icon-house'), wide: size('ks-svg-meet-wide'), s64: size('ks-svg-size-64'),
                evenodd: document.querySelectorAll('[data-testid="ks-svg-star-evenodd"] path[fill-rule="evenodd"]').length,
                nonzero: document.querySelectorAll('[data-testid="ks-svg-star-nonzero"] path[fill-rule]').length,
-               stroke: document.querySelector('[data-testid="ks-svg-icon-house"] path').getAttribute('stroke') };
+               stroke: document.querySelector('[data-testid="ks-svg-icon-house"] path').getAttribute('stroke'),
+               mixed: ['text', 'accent', 'success'].map((t) => [...document.querySelectorAll('[data-testid="ks-svg-mixed-' + t + '"] path')]
+                 .map((p) => [p.getAttribute('fill'), p.getAttribute('stroke')])) };
     })()`
   );
-  if (report.count !== 33 || report.bad.length > 0) {
-    throw new Error(`Vector section: expected 33 painted inline <svg>, got ${JSON.stringify(report)}`);
+  if (report.count !== 36 || report.bad.length > 0) {
+    throw new Error(`Vector section: expected 36 painted inline <svg>, got ${JSON.stringify(report)}`);
+  }
+  // Mixed paints: the tint reaches the currentColor outline and 25 % body, never the red badge.
+  const badges = report.mixed.map((paths) => paths.filter(([fill]) => fill === "#ef4444").length);
+  const outlines = new Set(report.mixed.map((paths) => paths[0][1]));
+  const bodies = report.mixed.map((paths) => paths[1][0]);
+  if (`${badges}` !== "1,1,1" || outlines.size !== 3 || !bodies.every((f) => /^rgba\(\d+,\d+,\d+,0\.25\d*\)$/.test(f))) {
+    throw new Error(`Vector section: currentColor vs fixed paints wrong ${JSON.stringify(report.mixed)}`);
   }
   if (`${report.icon}` !== "24,24" || `${report.wide}` !== "168,56" || `${report.s64}` !== "64,64" || report.evenodd !== 1 || report.nonzero !== 0) {
     throw new Error(`Vector section: wrong svg geometry or fill rule ${JSON.stringify(report)}`);

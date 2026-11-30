@@ -7,6 +7,8 @@
 //! op = MoveTo x y | LineTo x y | QuadTo cx cy x y | CubicTo c1x c1y c2x c2y x y | Close
 //!    | PaintPath flags fill_rgba stroke_rgba stroke_width   (paints and resets the current path)
 //! ```
+//! A `currentColor` paint ([`Paint::CurrentColor`]) sets its `*_CURRENT_COLOR` flag and stores its
+//! untinted color (`rgb == 0`, `a` = its opacity), so untinted hosts draw every word as is.
 //! `content_hash` is XXH64 over every word after it, so it is a faithful picture identity.
 
 use std::sync::Arc;
@@ -16,10 +18,11 @@ use nve_store::{FlatResource, ValidatedWords};
 
 use crate::desc::{
     op_payload_words, ALL_PAINT_FLAGS, OP_CLOSE, OP_CUBIC_TO, OP_LINE_TO, OP_MOVE_TO,
-    OP_PAINT_PATH, OP_QUAD_TO, PAINT_EVEN_ODD, PAINT_FILL, PAINT_STROKE, SVG_PICTURE_CODEC_DESC,
+    OP_PAINT_PATH, OP_QUAD_TO, PAINT_EVEN_ODD, PAINT_FILL, PAINT_FILL_CURRENT_COLOR, PAINT_STROKE,
+    PAINT_STROKE_CURRENT_COLOR, SVG_PICTURE_CODEC_DESC,
 };
 use crate::picture::{
-    view_box_transform, write_shape_into, write_view_box_into, FillRule, SvgPicture,
+    view_box_transform, write_shape_into, write_view_box_into, FillRule, Paint, SvgPicture,
     VectorPathCmd, VectorShape,
 };
 use crate::{MAX_SVG_CMDS, MAX_SVG_OPS, MAX_SVG_SHAPES};
@@ -114,8 +117,8 @@ impl<'a> SvgPictureView<'a> {
 /// Zero-copy view of one [`crate::VectorShape`] (its path commands and closing `PaintPath`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VectorShapeView<'a> {
-    fill: Option<ColorRgba>,
-    stroke: Option<ColorRgba>,
+    fill: Option<Paint>,
+    stroke: Option<Paint>,
     stroke_width: f32,
     fill_rule: FillRule,
     cmd_count: usize,
@@ -124,12 +127,12 @@ pub struct VectorShapeView<'a> {
 
 impl<'a> VectorShapeView<'a> {
     #[inline(always)]
-    pub const fn fill(self) -> Option<ColorRgba> {
+    pub const fn fill(self) -> Option<Paint> {
         self.fill
     }
 
     #[inline(always)]
-    pub const fn stroke(self) -> Option<ColorRgba> {
+    pub const fn stroke(self) -> Option<Paint> {
         self.stroke
     }
 
@@ -151,10 +154,7 @@ impl<'a> VectorShapeView<'a> {
     /// Resolves effective `(fill, stroke)` under an optional icon `tint` (see
     /// [`VectorShape::effective_colors`]).
     #[inline(always)]
-    pub const fn effective_colors(
-        self,
-        tint: Option<ColorRgba>,
-    ) -> (Option<ColorRgba>, Option<ColorRgba>) {
+    pub fn effective_colors(self, tint: Option<ColorRgba>) -> (Option<ColorRgba>, Option<ColorRgba>) {
         crate::picture::effective_colors(self.fill, self.stroke, tint)
     }
 
@@ -188,8 +188,8 @@ impl<'a> Iterator for VectorShapesIter<'a> {
                 self.pos = next;
                 let flags = paint[0];
                 return Some(VectorShapeView {
-                    fill: (flags & PAINT_FILL != 0).then(|| ColorRgba::from_u32(paint[1])),
-                    stroke: (flags & PAINT_STROKE != 0).then(|| ColorRgba::from_u32(paint[2])),
+                    fill: PaintSlot::FILL.decode(flags, paint[1]),
+                    stroke: PaintSlot::STROKE.decode(flags, paint[2]),
                     stroke_width: f32::from_bits(paint[3]),
                     fill_rule: if flags & PAINT_EVEN_ODD != 0 {
                         FillRule::EvenOdd
@@ -235,6 +235,48 @@ impl Iterator for VectorPathCmdsIter<'_> {
     }
 }
 
+/// Where one optional [`Paint`] of a `PaintPath` lives: its presence flag, its `currentColor`
+/// flag, and its color word.
+#[derive(Clone, Copy)]
+struct PaintSlot {
+    present: u32,
+    current_color: u32,
+}
+
+impl PaintSlot {
+    const FILL: Self = Self { present: PAINT_FILL, current_color: PAINT_FILL_CURRENT_COLOR };
+    const STROKE: Self = Self { present: PAINT_STROKE, current_color: PAINT_STROKE_CURRENT_COLOR };
+
+    /// `(flags, word)`: the slot's flags and the paint's untinted color.
+    #[inline]
+    fn encode(self, paint: Option<Paint>) -> (u32, u32) {
+        paint.map_or((0, 0), |p| {
+            let current = if p.is_current_color() { self.current_color } else { 0 };
+            (self.present | current, p.resolve(None).to_u32())
+        })
+    }
+
+    #[inline]
+    fn decode(self, flags: u32, word: u32) -> Option<Paint> {
+        let color = ColorRgba::from_u32(word);
+        (flags & self.present != 0).then_some(if flags & self.current_color != 0 {
+            Paint::CurrentColor { alpha: color.a }
+        } else {
+            Paint::Color(color)
+        })
+    }
+
+    /// Canonical: an absent paint is all zero, a `currentColor` word carries only alpha.
+    #[inline]
+    const fn is_canonical(self, flags: u32, word: u32) -> bool {
+        if flags & self.present == 0 {
+            flags & self.current_color == 0 && word == 0
+        } else {
+            flags & self.current_color == 0 || word & 0x00FF_FFFF == 0
+        }
+    }
+}
+
 /// Streams the hashed body words (`viewBox`, then every shape's commands and `PaintPath`) of a
 /// picture into `sink`: the single encoder behind both [`FlatResource::write_words`] and
 /// [`compute_svg_content_hash`].
@@ -259,20 +301,13 @@ fn emit_body_words(
             let arity = op_payload_words(tag).unwrap_or(0);
             coords[..arity].iter().for_each(|c| sink(c.to_bits()));
         }
-        let mut flags = 0u32;
-        if shape.fill.is_some() {
-            flags |= PAINT_FILL;
-        }
-        if shape.stroke.is_some() {
-            flags |= PAINT_STROKE;
-        }
-        if shape.fill_rule == FillRule::EvenOdd {
-            flags |= PAINT_EVEN_ODD;
-        }
+        let (fill_flags, fill) = PaintSlot::FILL.encode(shape.fill);
+        let (stroke_flags, stroke) = PaintSlot::STROKE.encode(shape.stroke);
+        let even_odd = if shape.fill_rule == FillRule::EvenOdd { PAINT_EVEN_ODD } else { 0 };
         sink(OP_PAINT_PATH);
-        sink(flags);
-        sink(shape.fill.map_or(0, ColorRgba::to_u32));
-        sink(shape.stroke.map_or(0, ColorRgba::to_u32));
+        sink(fill_flags | stroke_flags | even_odd);
+        sink(fill);
+        sink(stroke);
         sink(shape.stroke_width.to_bits());
     }
 }
@@ -282,6 +317,15 @@ pub fn compute_svg_content_hash(view_box: (f32, f32, f32, f32), shapes: &[Vector
     let mut h = Xxh64Hasher::new(0);
     emit_body_words(view_box, shapes, &mut |w| h.update_u32(w));
     h.digest()
+}
+
+impl SvgPicture {
+    /// Materializes a picture from canonical flat words (e.g. the `static` words
+    /// `nve_svg_macros::svg_picture!` bakes from an SVG file at compile time); `None` when they
+    /// fail [`FlatResource::validate`].
+    pub fn from_words(words: &[u32]) -> Option<Self> {
+        ValidatedWords::<Self>::try_new(words).map(|w| Self::view(w).to_owned())
+    }
 }
 
 impl FlatResource for SvgPicture {
@@ -339,8 +383,8 @@ impl FlatResource for SvgPicture {
                 shapes += 1;
                 cmds = 0;
                 if flags & !ALL_PAINT_FLAGS != 0
-                    || (flags & PAINT_FILL == 0 && fill != 0)
-                    || (flags & PAINT_STROKE == 0 && stroke != 0)
+                    || !PaintSlot::FILL.is_canonical(flags, fill)
+                    || !PaintSlot::STROKE.is_canonical(flags, stroke)
                     || !(width.is_finite() && width >= 0.0)
                     || shapes > MAX_SVG_SHAPES
                 {

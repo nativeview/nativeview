@@ -19,7 +19,15 @@ pub const PAINT_FILL: u32 = 1 << 0;
 pub const PAINT_STROKE: u32 = 1 << 1;
 /// `PaintPath.flags`: fill with the even-odd rule (non-zero otherwise).
 pub const PAINT_EVEN_ODD: u32 = 1 << 2;
-pub(crate) const ALL_PAINT_FLAGS: u32 = PAINT_FILL | PAINT_STROKE | PAINT_EVEN_ODD;
+/// `PaintPath.flags`: the fill is `currentColor` (requires [`PAINT_FILL`]); `fill` then holds its
+/// untinted color, opaque black at the paint's opacity (`rgb == 0`), and a node tint paints
+/// `tint.rgb` at `(tint.a * fill.a + 127) / 255`.
+pub const PAINT_FILL_CURRENT_COLOR: u32 = 1 << 3;
+/// `PaintPath.flags`: the stroke is `currentColor` (requires [`PAINT_STROKE`]); as
+/// [`PAINT_FILL_CURRENT_COLOR`] for `stroke`.
+pub const PAINT_STROKE_CURRENT_COLOR: u32 = 1 << 4;
+pub(crate) const ALL_PAINT_FLAGS: u32 =
+    PAINT_FILL | PAINT_STROKE | PAINT_EVEN_ODD | PAINT_FILL_CURRENT_COLOR | PAINT_STROKE_CURRENT_COLOR;
 
 const fn coord(name: &'static str) -> FlatOpFieldDesc {
     FlatOpFieldDesc {
@@ -32,7 +40,8 @@ const fn coord(name: &'static str) -> FlatOpFieldDesc {
 ///
 /// The header carries the picture identity (`content_hash`, XXH64 over every word after it) and
 /// its `viewBox`. Path commands accumulate one path; `PaintPath` paints it (fill and/or stroke per
-/// `flags`) and starts the next one. Every native host replays this stream onto its own vector
+/// `flags`) and starts the next one. Only `currentColor` paints take a node tint; fixed colors
+/// never change. Every native host replays this stream onto its own vector
 /// path API (CoreGraphics, SwiftUI, android.graphics, Compose, dart:ui, cairo, Qt, Direct2D).
 pub const SVG_PICTURE_CODEC_DESC: FlatOpStreamDesc = FlatOpStreamDesc {
     name: "SvgPicture",

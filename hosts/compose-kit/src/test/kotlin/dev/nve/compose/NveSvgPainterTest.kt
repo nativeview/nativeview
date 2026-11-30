@@ -44,7 +44,10 @@ class NveSvgPainterTest {
         SvgFixture.check("compose 200x100", offsetX = 50, pixel = wide)
         assertEquals("letterbox stays empty", 0, wide(20, 20) ushr 24)
         val (_, doubled) = render(SvgFixture.picture, 200, 200)
-        assertEquals("strokes scale with the picture", 0xFF0000FF.toInt(), doubled(50, 117))
+        // Strokes scale with the picture; the untinted `currentColor` stroke is black at 60 %.
+        val stroke = doubled(50, 117)
+        assertEquals("black stroke", 0, stroke and 0xFFFFFF)
+        assertTrue("stroke alpha ${stroke ushr 24}", kotlin.math.abs((stroke ushr 24) - 153) <= 3)
         assertEquals(0, doubled(50, 127) ushr 24)
     }
 
@@ -74,9 +77,9 @@ class NveSvgPainterTest {
     }
 
     @Test
-    fun tintRecolorsOnlyExistingPaints() {
-        val (_, px) = render(SvgFixture.picture, 100, 100, SvgFixture.packTint(10, 120, 200))
-        SvgFixture.check("compose tint", tintArgb = 0xFF0A78C8.toInt(), pixel = px)
+    fun tintReachesOnlyCurrentColorPaints() {
+        val (_, px) = render(SvgFixture.picture, 100, 100, SvgFixture.tint)
+        SvgFixture.check("compose tint", tinted = true, pixel = px)
     }
 
     @Test

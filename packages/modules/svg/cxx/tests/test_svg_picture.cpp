@@ -2,6 +2,7 @@
 // exact native call stream (curves, fill rules, strokes, tint, unpainted/empty shapes), the
 // `view_box_transform` parity with `nve_svg::view_box_transform`, and that every
 // hostile payload is rejected before a single backend call.
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -53,25 +54,43 @@ void test_fixture_call_stream() {
   const std::vector<uint8_t> bytes = fixture::picture_bytes();
   Recorder r;
   CHECK(draw_picture(bytes, 100.0f, 100.0f, std::nullopt, r));
-  // Two rings, open stroke, quad cap, cubic cap, unpainted triangle; the empty path emits nothing.
-  CHECK(r.log == "MLLLZMLLLZ|MLLLZMLLLZ|ML|MQZ|MCZ|MLLZ_");
-  CHECK(r.paints.size() == 5u && r.resets == 1);
-  if (r.paints.size() != 5u) return;
+  // Two rings, open stroke, quad cap, cubic cap, unpainted triangle, the empty path (emits
+  // nothing), and the filled + stroked square.
+  CHECK(r.log == "MLLLZMLLLZ|MLLLZMLLLZ|ML|MQZ|MCZ|MLLZ_MLLLZ|");
+  CHECK(r.paints.size() == 6u && r.resets == 1);
+  if (r.paints.size() != 6u) return;
   CHECK(r.paints[0].even_odd && !r.paints[1].even_odd);
-  CHECK(r.paints[0].fill && r.paints[0].fill->r == 255u && !r.paints[0].stroke);
-  CHECK(!r.paints[2].fill && r.paints[2].stroke && r.paints[2].stroke->b == 255u);
+  CHECK(r.paints[0].fill && r.paints[0].fill->r == 255u && !r.paints[0].stroke && !r.paints[0].fill_current_color);
+  // Untinted `currentColor` is black at its opacity.
+  CHECK(r.paints[1].fill_current_color && r.paints[1].fill->to_u32() == 0xFF000000u);
+  CHECK(!r.paints[2].fill && r.paints[2].stroke_current_color && r.paints[2].stroke->to_u32() == 0x99000000u);
   CHECK(r.paints[2].stroke_width == 4.0f);
   CHECK(same(r.t.scale, 1.0f) && same(r.t.tx, 0.0f) && same(r.t.ty, 0.0f));
 
-  // Tint recolors existing paints only.
+  // A tint reaches only `currentColor` paints, keeps their opacity, and never adds a paint.
   Recorder tinted;
-  const uint32_t tint = fixture::pack_tint({10u, 20u, 30u, 255u});
+  const uint32_t tint = fixture::tint();
+  CHECK(tint == 0xCCC06020u);
   CHECK(draw_picture(bytes, 100.0f, 100.0f, tint, tinted));
-  for (const Paint& p : tinted.paints) {
-    if (p.fill) CHECK(p.fill->to_u32() == tint);
-    if (p.stroke) CHECK(p.stroke->to_u32() == tint);
+  CHECK(tinted.paints.size() == 6u && !tinted.paints[2].fill && !tinted.paints[0].stroke);
+  if (tinted.paints.size() != 6u) return;
+  for (size_t i : {0u, 3u, 4u}) CHECK(tinted.paints[i].fill->to_u32() == r.paints[i].fill->to_u32());
+  CHECK(tinted.paints[1].fill->to_u32() == tint);
+  CHECK(tinted.paints[2].stroke->to_u32() == ((tint & 0x00FFFFFFu) | (122u << 24u)));  // (204 * 153 + 127) / 255
+  CHECK(tinted.paints[5].fill->to_u32() == r.paints[5].fill->to_u32() && tinted.paints[5].stroke->to_u32() == tint);
+}
+
+/// `resolve_paint` is `nve_svg::Paint::resolve`, exact at both ends of the opacity product.
+void test_resolve_paint_rounding() {
+  const auto with_alpha = [](uint8_t a) { return SvgColor::from_u32(uint32_t{a} << 24u); };
+  for (const auto& [tint_a, alpha, want] : {std::array<uint32_t, 3>{204u, 153u, 122u}, {255u, 153u, 153u},
+                                            {204u, 255u, 204u}, {255u, 0u, 0u}, {0u, 255u, 0u}, {128u, 128u, 64u}}) {
+    const uint32_t tint = 0x00C06020u | (tint_a << 24u);
+    const SvgColor got = resolve_paint(with_alpha(static_cast<uint8_t>(alpha)), true, tint);
+    CHECK(got.to_u32() == ((tint & 0x00FFFFFFu) | (want << 24u)));
+    CHECK(resolve_paint(with_alpha(static_cast<uint8_t>(alpha)), false, tint).a == alpha);
   }
-  CHECK(tinted.paints.size() == 5u && !tinted.paints[2].fill && !tinted.paints[0].stroke);
+  CHECK(resolve_paint(with_alpha(77u), true, std::nullopt).to_u32() == 77u << 24u);
 }
 
 /// Hand-built (validator-legal, never parser-produced) streams: segments without a figure get an
@@ -184,15 +203,19 @@ void test_record_then_tint_matches_draw() {
 }
 
 void test_fixture_expectations_parse() {
-  const std::vector<fixture::Expectation> e = fixture::expectations();
-  CHECK(e.size() >= 10u);
-  CHECK(e[0].x == 15 && e[0].y == 15 && e[0].color.r == 255u && e[0].color.a == 255u);
+  const fixture::Expectations e = fixture::expectations();
+  CHECK(e.tint == 0xCCC06020u && e.pixels.size() >= 16u);
+  if (e.pixels.empty()) return;
+  const fixture::Expectation& first = e.pixels[0];
+  CHECK(first.x == 15 && first.y == 15 && first.untinted.r == 255u && first.untinted.a == 255u);
+  CHECK(first.tinted.r == 255u && first.tinted.a == 255u);
 }
 
 }  // namespace
 
 int main() {
   test_fixture_call_stream();
+  test_resolve_paint_rounding();
   test_implicit_figures();
   test_view_box_transform_parity();
   test_hostile_payloads_draw_nothing();

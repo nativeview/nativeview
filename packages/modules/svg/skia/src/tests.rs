@@ -167,3 +167,49 @@ fn empty_pictures_and_empty_targets_draw_nothing_while_zero_view_box_falls_back_
         );
     }
 }
+
+/// The shared cross-host fixture (`packages/modules/svg/tests/fixtures`): Skia paints the pixels
+/// every native host paints, untinted and under the fixture tint (which reaches only
+/// `currentColor` paints).
+#[test]
+fn skia_paints_the_shared_native_fixture() {
+    use nve_store::{FlatResource, ValidatedWords};
+    use skia_safe::{AlphaType, ColorType, ImageInfo};
+
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/fixtures/");
+    let bytes = std::fs::read(format!("{dir}native_paint.svgpic")).expect("fixture picture");
+    let words: Vec<u32> = bytes.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect();
+    let view = SvgPicture::view(ValidatedWords::try_new(&words).expect("valid fixture"));
+    let expect = std::fs::read_to_string(format!("{dir}native_paint.expect")).expect("fixture pixels");
+    let mut lines = expect.lines().filter(|l| !l.is_empty() && !l.starts_with('#'));
+    let rgba = |hex: &str| u32::from_str_radix(hex, 16).expect("RRGGBBAA").to_be_bytes();
+    let [r, g, b, a] = rgba(lines.next().and_then(|l| l.strip_prefix("tint ")).expect("tint line"));
+    let tint = ColorRgba::rgba(r, g, b, a);
+    let pixels: Vec<(usize, usize, [u8; 4], [u8; 4])> = lines
+        .map(|l| {
+            let f: Vec<&str> = l.split_whitespace().collect();
+            (f[0].parse().expect("x"), f[1].parse().expect("y"), rgba(f[2]), rgba(f[3]))
+        })
+        .collect();
+    assert!(pixels.len() >= 16);
+
+    for (label, tinted) in [("untinted", None), ("tinted", Some(tint))] {
+        let recorded = record_svg_picture(view, tinted).expect("records");
+        let mut surface = surfaces::raster_n32_premul((100, 100)).expect("raster");
+        surface.canvas().clear(Color::TRANSPARENT);
+        surface.canvas().draw_picture(&recorded, None, None);
+        let info = ImageInfo::new((100, 100), ColorType::RGBA8888, AlphaType::Unpremul, None);
+        let mut px = vec![0u8; 100 * 100 * 4];
+        assert!(surface.read_pixels(&info, &mut px, 400, (0, 0)));
+        for &(x, y, untinted, tinted_want) in &pixels {
+            let want = if tinted.is_some() { tinted_want } else { untinted };
+            let got = &px[(y * 100 + x) * 4..][..4];
+            let ok = if want[3] == 0 {
+                got[3] <= 3
+            } else {
+                got.iter().zip(want).all(|(&g, w)| g.abs_diff(w) <= 3)
+            };
+            assert!(ok, "{label} ({x},{y}) = {got:02x?}, want {want:02x?}");
+        }
+    }
+}

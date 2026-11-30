@@ -3,9 +3,14 @@
 
 use nve_store::FlatResource;
 use nve_svg::{
-    ColorRgba, FillRule, SvgMarkupError, SvgPicture, VectorPathCmd, VectorShape, MAX_SVG_MARKUP_BYTES,
-    MAX_SVG_PATH_COMMANDS, MAX_SVG_PATH_INPUT_BYTES,
+    ColorRgba, FillRule, Paint, SvgMarkupError, SvgPicture, VectorPathCmd, VectorShape,
+    MAX_SVG_MARKUP_BYTES, MAX_SVG_PATH_COMMANDS, MAX_SVG_PATH_INPUT_BYTES,
 };
+
+/// A fixed (never tinted) paint.
+fn fixed(c: ColorRgba) -> Option<Paint> {
+    Some(Paint::Color(c))
+}
 
 /// Lucide `house` (ISC), verbatim.
 const LUCIDE_HOUSE: &str = r#"<svg
@@ -55,7 +60,7 @@ fn lucide_icon_parses_with_root_inherited_stroke_and_current_color() {
     assert_eq!(pic.view_box, (0.0, 0.0, 24.0, 24.0));
     assert_eq!(pic.shapes.len(), 2);
     for s in pic.shapes.iter() {
-        assert_eq!((s.fill, s.stroke, s.stroke_width), (None, Some(ColorRgba::BLACK), 2.0));
+        assert_eq!((s.fill, s.stroke, s.stroke_width), (None, Some(Paint::CURRENT_COLOR), 2.0));
     }
     // Door: `a1 1 0 0 0-1-1` is a single quarter cubic ending exactly at (14, 12).
     let door = &pic.shapes[0].path;
@@ -81,21 +86,53 @@ fn inheritance_style_attribute_color_and_opacity() {
     )
     .expect("valid");
     let s = &pic.shapes;
-    assert_eq!((s[0].fill, s[0].stroke, s[0].stroke_width), (Some(ColorRgba::rgb(255, 0, 0)), Some(ColorRgba::rgb(0, 0, 255)), 3.0));
-    assert_eq!(s[1].fill, Some(ColorRgba::rgba(0, 255, 0, 128)));
-    assert_eq!((s[2].fill, s[2].stroke, s[2].stroke_width), (None, Some(ColorRgba::rgba(0, 255, 0, 136)), 1.5));
-    assert_eq!((s[3].fill, s[3].stroke, s[3].fill_rule), (Some(ColorRgba::rgba(10, 20, 30, 64)), None, FillRule::EvenOdd));
-    // SVG defaults: black fill, no stroke, nonzero.
+    assert_eq!((s[0].fill, s[0].stroke, s[0].stroke_width), (fixed(ColorRgba::rgb(255, 0, 0)), fixed(ColorRgba::rgb(0, 0, 255)), 3.0));
+    // `currentColor` under an authored `color` is that fixed color (CSS: the nearer `color` wins).
+    assert_eq!(s[1].fill, fixed(ColorRgba::rgba(0, 255, 0, 128)));
+    assert_eq!((s[2].fill, s[2].stroke, s[2].stroke_width), (None, fixed(ColorRgba::rgba(0, 255, 0, 136)), 1.5));
+    assert_eq!((s[3].fill, s[3].stroke, s[3].fill_rule), (fixed(ColorRgba::rgba(10, 20, 30, 64)), None, FillRule::EvenOdd));
+    // SVG defaults: black fill (a fixed color: CSS never recolors it), no stroke, nonzero.
     let d = one(r#"<path d="M0 0H4V4Z"/>"#);
-    assert_eq!((d.fill, d.stroke, d.fill_rule), (Some(ColorRgba::BLACK), None, FillRule::NonZero));
+    assert_eq!((d.fill, d.stroke, d.fill_rule), (fixed(ColorRgba::BLACK), None, FillRule::NonZero));
     // Named, short-hex-with-alpha, transparent.
-    assert_eq!(one(r#"<path d="M0 0H1V1Z" fill="Orange"/>"#).fill, Some(ColorRgba::rgb(255, 165, 0)));
-    assert_eq!(one(r##"<path d="M0 0H1V1Z" fill="#1238"/>"##).fill, Some(ColorRgba::rgba(0x11, 0x22, 0x33, 0x88)));
-    assert_eq!(one(r#"<path d="M0 0H1V1Z" fill="transparent"/>"#).fill, Some(ColorRgba::TRANSPARENT));
+    assert_eq!(one(r#"<path d="M0 0H1V1Z" fill="Orange"/>"#).fill, fixed(ColorRgba::rgb(255, 165, 0)));
+    assert_eq!(one(r##"<path d="M0 0H1V1Z" fill="#1238"/>"##).fill, fixed(ColorRgba::rgba(0x11, 0x22, 0x33, 0x88)));
+    assert_eq!(one(r#"<path d="M0 0H1V1Z" fill="transparent"/>"#).fill, fixed(ColorRgba::TRANSPARENT));
     // The full CSS named-color table, case-insensitive.
     for (name, rgb) in [("DarkGray", (169, 169, 169)), ("rebeccapurple", (102, 51, 153)), ("purple", (128, 0, 128)), ("olive", (128, 128, 0))] {
-        assert_eq!(one(&format!(r#"<path d="M0 0H1V1Z" fill="{name}"/>"#)).fill, Some(ColorRgba::rgb(rgb.0, rgb.1, rgb.2)), "{name}");
+        assert_eq!(one(&format!(r#"<path d="M0 0H1V1Z" fill="{name}"/>"#)).fill, fixed(ColorRgba::rgb(rgb.0, rgb.1, rgb.2)), "{name}");
     }
+}
+
+#[test]
+fn current_color_takes_the_tint_only_where_no_color_is_authored() {
+    let pic = parse(
+        r##"<g stroke-linejoin="round" stroke-linecap="round">
+              <path d="M0 0H4V4Z" fill="currentColor" fill-opacity=".6" stroke="#f80" stroke-width="2"/>
+              <path d="M0 0H4V4Z" fill="#00f" fill-opacity=".5" stroke="currentColor" stroke-opacity="25%"/>
+              <path d="M0 0H4V4Z" style="fill: currentColor"/>
+              <path d="M0 0H4V4Z" fill="currentColor" color="#0f0"/>
+            </g>"##,
+    )
+    .expect("valid");
+    let s = &pic.shapes;
+    assert_eq!((s[0].fill, s[0].stroke), (Some(Paint::CurrentColor { alpha: 153 }), fixed(ColorRgba::rgb(255, 136, 0))));
+    assert_eq!((s[1].fill, s[1].stroke), (fixed(ColorRgba::rgba(0, 0, 255, 128)), Some(Paint::CurrentColor { alpha: 64 })));
+    assert_eq!(s[2].fill, Some(Paint::CURRENT_COLOR));
+    assert_eq!(s[3].fill, fixed(ColorRgba::rgb(0, 255, 0)), "an element's own `color` wins over the tint");
+    // A `color` on the root `<svg>` is authored too: nothing is left for the tint.
+    let rooted = SvgPicture::from_markup(&format!(r#"<svg {NS} viewBox="0 0 4 4" color="red"><path d="M0 0H4V4Z" fill="currentColor"/></svg>"#))
+        .expect("valid");
+    assert_eq!(rooted.shapes[0].fill, fixed(ColorRgba::rgb(255, 0, 0)));
+
+    // Untinted `currentColor` is CSS's initial `color` (opaque black) at its opacity; a tint
+    // replaces it and keeps the opacity, fixed colors stay.
+    let tint = ColorRgba::rgb(1, 2, 3);
+    assert_eq!(s[0].effective_colors(None), (Some(ColorRgba::rgba(0, 0, 0, 153)), Some(ColorRgba::rgb(255, 136, 0))));
+    assert_eq!(s[0].effective_colors(Some(tint)), (Some(ColorRgba::rgba(1, 2, 3, 153)), Some(ColorRgba::rgb(255, 136, 0))));
+    assert_eq!(s[1].effective_colors(Some(tint)), (Some(ColorRgba::rgba(0, 0, 255, 128)), Some(ColorRgba::rgba(1, 2, 3, 64))));
+    let html = pic.to_inline_svg_html(4.0, 4.0, Some(tint));
+    assert!(html.contains(r#"fill="rgba(1,2,3,0.6)""#) && html.contains(r##"stroke="#ff8800""##), "{html}");
 }
 
 #[test]

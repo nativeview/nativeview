@@ -2,27 +2,34 @@
 //!
 //! Pure-spec root crate with zero backend dependencies: defines [`Svg`] (`#[derive(NveTable)]`),
 //! [`SvgPicture`] (`nve_store::FlatResource`, wire layout [`SVG_PICTURE_CODEC_DESC`]), the path
-//! data parser (arcs become cubics), the static icon markup parser
-//! ([`SvgPicture::from_markup`]), and the deterministic inline SVG formatter.
+//! data parser (arcs become cubics), the static icon markup parser (`SvgPicture::from_markup`,
+//! feature `markup`; apps bake icon files at compile time with `nve_svg_macros::svg_picture!`
+//! instead, so their bundles never link an XML parser), and the deterministic inline SVG
+//! formatter.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 mod arc;
 mod desc;
 mod flat;
+#[cfg(feature = "markup")]
 mod markup;
 pub mod path_parser;
 mod picture;
 
+#[cfg(feature = "markup")]
 pub use markup::{SvgMarkupError, MAX_SVG_MARKUP_BYTES};
 
-pub use desc::{PAINT_EVEN_ODD, PAINT_FILL, PAINT_STROKE, SVG_PICTURE_CODEC_DESC};
+pub use desc::{
+    PAINT_EVEN_ODD, PAINT_FILL, PAINT_FILL_CURRENT_COLOR, PAINT_STROKE, PAINT_STROKE_CURRENT_COLOR,
+    SVG_PICTURE_CODEC_DESC,
+};
 pub use flat::{
     compute_svg_content_hash, SvgPictureView, VectorPathCmdsIter, VectorShapeView,
     VectorShapesIter,
 };
 pub use picture::{
-    parse_svg_path_data, view_box_transform, write_path_data_into, FillRule, SvgPicture,
+    parse_svg_path_data, view_box_transform, write_path_data_into, FillRule, Paint, SvgPicture,
     VectorPathCmd, VectorShape, MAX_SVG_PATH_COMMANDS, MAX_SVG_PATH_INPUT_BYTES,
 };
 
@@ -35,8 +42,9 @@ use nve_store::{NodeId, NveTable, Res, Rgba, Transaction};
 pub struct Svg {
     #[effect(realize, paint)]
     pub picture: Res<SvgPicture>,
-    /// Recolors every fill and stroke the picture has (`None` = the picture's own colors); bind
-    /// a theme color here for `currentColor`-style icons.
+    /// The CSS `color` the picture inherits: it paints exactly its `currentColor` paints
+    /// ([`Paint::CurrentColor`], keeping their opacity); fixed colors never change. `None` draws
+    /// `currentColor` as opaque black (CSS's initial `color`). Bind a theme color here.
     #[effect(paint)]
     pub tint: Option<Rgba>,
     /// Mirror horizontally under RTL layouts (`[dir=rtl]`).
@@ -87,7 +95,29 @@ mod tests {
             names,
             [("MoveTo", 1), ("LineTo", 2), ("QuadTo", 3), ("CubicTo", 4), ("Close", 5), ("PaintPath", 6)]
         );
-        assert_eq!((PAINT_FILL, PAINT_STROKE, PAINT_EVEN_ODD), (1, 2, 4));
+        assert_eq!(
+            (PAINT_FILL, PAINT_STROKE, PAINT_EVEN_ODD, PAINT_FILL_CURRENT_COLOR, PAINT_STROKE_CURRENT_COLOR),
+            (1, 2, 4, 8, 16)
+        );
+    }
+
+    #[test]
+    fn tint_reaches_only_current_color_and_keeps_its_opacity() {
+        let tint = ColorRgba::rgba(32, 96, 192, 204);
+        let fixed = Paint::Color(ColorRgba::rgba(255, 128, 0, 153));
+        assert_eq!((fixed.resolve(None), fixed.resolve(Some(tint))), (ColorRgba::rgba(255, 128, 0, 153), ColorRgba::rgba(255, 128, 0, 153)));
+        assert_eq!(Paint::CURRENT_COLOR.resolve(None), ColorRgba::BLACK);
+        assert_eq!(Paint::CURRENT_COLOR.resolve(Some(tint)), tint);
+        // `(tint.a * alpha + 127) / 255`, exact at both ends.
+        for (tint_a, alpha, want) in [(204, 153, 122), (255, 153, 153), (204, 255, 204), (255, 0, 0), (0, 255, 0), (128, 128, 64)] {
+            let got = Paint::CurrentColor { alpha }.resolve(Some(ColorRgba { a: tint_a, ..tint }));
+            assert_eq!(got, ColorRgba { a: want, ..tint }, "tint.a {tint_a} alpha {alpha}");
+        }
+        let shape = VectorShape::filled(vec![VectorPathCmd::Close], Paint::CurrentColor { alpha: 153 })
+            .with_stroke(ColorRgba::rgb(1, 2, 3), 1.0);
+        assert_eq!(shape.effective_colors(Some(tint)), (Some(ColorRgba { a: 122, ..tint }), Some(ColorRgba::rgb(1, 2, 3))));
+        let line = VectorShape::stroked(vec![VectorPathCmd::Close], Paint::CURRENT_COLOR, 1.0);
+        assert_eq!(line.effective_colors(Some(tint)), (None, Some(tint)), "a tint never adds a fill");
     }
 
     #[test]
@@ -134,8 +164,8 @@ mod tests {
                         VectorPathCmd::CubicTo(28.0, 20.0, 32.0, 12.0, 48.0, 36.0),
                         VectorPathCmd::Close,
                     ]),
-                    fill: Some(ColorRgba::rgba(10, 20, 30, 200)),
-                    stroke: Some(ColorRgba::rgb(255, 128, 0)),
+                    fill: Some(Paint::Color(ColorRgba::rgba(10, 20, 30, 200))),
+                    stroke: Some(Paint::CurrentColor { alpha: 128 }),
                     stroke_width: 2.5,
                     fill_rule: FillRule::EvenOdd,
                 },
@@ -261,17 +291,24 @@ mod tests {
         // First shape: MoveTo(3) LineTo(3) QuadTo(5) CubicTo(7) Close(1) = 19 words after the header.
         let paint = 7 + 19;
         assert_eq!(words[paint], 6, "PaintPath opcode");
+        assert_eq!(words[paint + 1], PAINT_FILL | PAINT_STROKE | PAINT_STROKE_CURRENT_COLOR | PAINT_EVEN_ODD);
+        assert_eq!(words[paint + 3], 128 << 24, "currentColor stores its untinted color: black at its opacity");
+        let second_paint = words.len() - 5;
         for (word, value) in [
             (paint + 1, words[paint + 1] | 1 << 5),
             (paint + 1, 0),
             (7, 77),
             (paint + 4, (-1.0f32).to_bits()),
+            // A `currentColor` word carries only alpha; the flag needs its paint.
+            (paint + 1, words[paint + 1] | PAINT_FILL_CURRENT_COLOR),
+            (paint + 3, words[paint + 3] | 1),
+            (second_paint + 1, PAINT_STROKE_CURRENT_COLOR),
+            (second_paint + 1, PAINT_FILL_CURRENT_COLOR),
         ] {
             let mut bad = words.clone();
             bad[word] = value;
             assert!(!SvgPicture::validate(&rehash(bad)), "word {word} = {value:#x} must fail");
         }
-        let second_paint = words.len() - 5;
         assert_eq!(words[second_paint], 6);
         let mut unpainted = words[..second_paint].to_vec();
         unpainted[0] -= 1;
