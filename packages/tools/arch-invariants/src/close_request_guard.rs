@@ -261,11 +261,14 @@ pub fn check_host_close_sends(idx: &RepoIndex) -> Vec<Violation> {
 #[expect(clippy::disallowed_methods, reason = "cold source-scan lint, not a runtime path")]
 fn is_physical_code_value(line: &str, at: usize) -> bool {
     let before = line[..at].trim_end();
-    before.trim_start().starts_with("KeyCode::")
-        || before
-            .to_ascii_lowercase()
-            .strip_suffix(['=', ':'])
-            .is_some_and(|b| b.trim_end().ends_with("code"))
+    // The assigned name is exactly the identifier `code` (`code`, `.code`, `"code"`), never a
+    // longer one ending in it (`keyCode`, `keycode`, `scancode`).
+    let is_code_field = || {
+        let name = before.strip_suffix(['=', ':'])?.trim_end().trim_end_matches(['"', '\'']);
+        let rest = name.strip_suffix("code")?;
+        Some(!rest.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_'))
+    };
+    before.trim_start().starts_with("KeyCode::") || is_code_field().unwrap_or(false)
 }
 
 /// Reports, in host source `raw`, every close-request key spelled as a string literal
@@ -380,6 +383,7 @@ mod tests {
             out.key = nve::host::CLOSE_KEY_ESCAPE; out.code = "Escape";
             KeyCode::Escape => "Escape",
             c.forwardCloseKey(closeKeyEscape, code: 'Escape', down: true);
+            {"code": "Escape", code ="GoBack"}
             // Escape ("Escape") is forwarded as a key.
             let _ = ("Escaped", "Esc", "goBack", "Back");
             "#,
@@ -392,9 +396,10 @@ mod tests {
             if (key == 'Escape' || key == "GoBack") {}
             case VK_ESCAPE: out.key = "Escape"; out.code = "Escape"; return out;
             NamedKey::Escape => Some("Escape"),
+            ev.keyCode = "Escape"; m(keycode: 'GoBack'); scancode = "Escape"; Code = "Escape";
             "#,
         );
-        assert_eq!(bad.len(), 6, "{bad:?}");
+        assert_eq!(bad.len(), 10, "{bad:?}");
         assert!(bad.iter().all(|v| v.reason.contains("[INV:close-request-single-path]")));
     }
 
