@@ -29,11 +29,6 @@ using nve::linking_cxx::PendingUrlQueue;
 
 namespace {
 
-void constants_match_contract() {
-  CHECK(nve::linking_cxx::kMaxPendingUrls == contract::kMaxPendingUrls);
-  CHECK(nve::linking_cxx::kMaxUrlBytes == contract::kMaxUrlBytes);
-}
-
 void validation_vectors() {
   size_t i = 0;
   for (const auto& v : contract::kValidationVectors) {
@@ -102,7 +97,7 @@ void overflow_under_contention() {
   std::thread consumer([&] {
     for (;;) {
       const bool finished = done.load(std::memory_order_acquire);
-      if (q.size() > nve::linking_cxx::kMaxPendingUrls) over_cap.store(true);
+      if (q.size() > NVE_MAX_PENDING_URLS) over_cap.store(true);
       while (auto url = q.take(1u)) record(*url);
       if (finished) break;
       std::this_thread::yield();
@@ -184,7 +179,6 @@ void enqueue_before_emit() {
 }  // namespace
 
 int main() {
-  constants_match_contract();
   validation_vectors();
   queue_script();
   overflow_under_contention();

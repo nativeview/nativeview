@@ -16,7 +16,8 @@ use nve_arch_invariants::placement::backend_tree::scan_backend_tree;
 use nve_arch_invariants::placement::capability_names::scan_backend_name_hits;
 use nve_arch_invariants::placement::host_policy::{family_matches, POLICY_FAMILIES};
 use nve_arch_invariants::placement::identifier_words;
-use nve_arch_invariants::placement::policy_constants::{constant_hits, MANIFEST};
+use nve_arch_invariants::placement::policy_constants::constant_hits;
+use nve_cli::policy_registry::POLICIES;
 use nve_arch_invariants::rust_modules::{conventional_roots, RustFileKind, RustFileKinds};
 use nve_arch_invariants::source_files::{code_ext, is_production_source, unknown_ext};
 use nve_arch_invariants::source_lexer::{strip_path, Strip};
@@ -157,7 +158,7 @@ fn structural_violations(plan: &ModulePlan) -> Vec<String> {
         v.push(format!("{rel}: hand copy of the `{family}` policy family"));
     }
     for (rel, text) in sources.iter().filter(|(r, _)| !r.ends_with(".rs")) {
-        for (name, line) in constant_hits(MANIFEST, text) {
+        for (name, line) in constant_hits(POLICIES, text) {
             v.push(format!("{rel}:{line}: suspected copy of policy constant `{name}`"));
         }
     }

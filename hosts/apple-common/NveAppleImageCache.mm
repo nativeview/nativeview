@@ -3,7 +3,7 @@
 
 #import <dispatch/dispatch.h>
 
-#include <nve/generated/nve_image_cache.generated.h>
+#include <nve/generated/nve_image_cache_policy.generated.h>
 
 #include <algorithm>
 #include <cmath>

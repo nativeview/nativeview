@@ -1,10 +1,9 @@
 //! `[INV:host-policy-single-source]`, part (b): hand-copied policy constants in host languages.
 //!
-//! [`MANIFEST`] lists the policy values `nve codegen abi` already emits for every host (image
-//! cache policy from `nve_abi::image`, the deep-link contract from `nve_linking::contract`); it
-//! reads the Rust constants, so it never drifts. S2's `#[nve_policy]` generator replaces it with
-//! the generated manifest. Over the comment- and string-stripped production code of every
-//! non-Rust host language, a line is flagged when:
+//! The manifest is every constant of the registered `nve_policy!` families (`nve_abi::policy`,
+//! registered in `nve_cli::policy_registry::POLICIES`, the list `nve codegen abi` renders), so
+//! it never drifts from what hosts get generated. Over the comment- and string-stripped
+//! production code of every non-Rust host language, a line is flagged when:
 //!
 //! 1. **value**: it holds a distinctive manifest value (not in [`COMMON_VALUES`]) and an
 //!    identifier sharing a distinctive stem with that constant's name;
@@ -20,55 +19,17 @@
 //! inline silencing.
 //!
 //! **Honest limit:** the stem match is name-based, so a copy under an unrelated name with a
-//! common value passes. S2's `#[nve_policy]` manifest plus a check that every host reads every
-//! manifest symbol is the real fix.
+//! common value passes. [`super::policy_reads`] closes that for the listed consumers: each must
+//! read every generated symbol of its policy.
 
 use std::collections::BTreeSet;
 
-use nve_abi::image::{
-    FAILED_DECODE_RETRY_MS, IMAGE_DECODE_BUCKETS, MAX_PENDING_DECODE_JOBS,
-    SMALL_ICON_NATURAL_THRESHOLD_PX, SYNC_INLINE_DECODE_MAX_BYTES,
-};
-use nve_linking::contract::{MAX_PENDING_URLS, MAX_URL_BYTES};
+use nve_abi::policy::{Policy, PolicyConstant, PolicyValue};
 
 use super::host_policy::scan_stripped_sources;
 use super::{count_violation, identifier_words, why_violations, Slice};
 use crate::source_files::code_ext;
 use crate::{RepoIndex, Violation};
-
-#[derive(Clone, Copy, Debug)]
-pub enum PolicyValue {
-    Int(u64),
-    Table(&'static [u64]),
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct PolicyConstant {
-    /// The Rust source-of-truth name (`SCREAMING_SNAKE`).
-    pub name: &'static str,
-    pub value: PolicyValue,
-}
-
-const DECODE_BUCKETS: [u64; IMAGE_DECODE_BUCKETS.len()] = {
-    let mut out = [0; IMAGE_DECODE_BUCKETS.len()];
-    let mut i = 0;
-    while i < out.len() {
-        out[i] = IMAGE_DECODE_BUCKETS[i] as u64;
-        i += 1;
-    }
-    out
-};
-
-/// The policy values every host gets from codegen.
-pub const MANIFEST: &[PolicyConstant] = &[
-    PolicyConstant { name: "IMAGE_DECODE_BUCKETS", value: PolicyValue::Table(&DECODE_BUCKETS) },
-    PolicyConstant { name: "SMALL_ICON_NATURAL_THRESHOLD_PX", value: PolicyValue::Int(SMALL_ICON_NATURAL_THRESHOLD_PX as u64) },
-    PolicyConstant { name: "SYNC_INLINE_DECODE_MAX_BYTES", value: PolicyValue::Int(SYNC_INLINE_DECODE_MAX_BYTES as u64) },
-    PolicyConstant { name: "MAX_PENDING_DECODE_JOBS", value: PolicyValue::Int(MAX_PENDING_DECODE_JOBS as u64) },
-    PolicyConstant { name: "FAILED_DECODE_RETRY_MS", value: PolicyValue::Int(FAILED_DECODE_RETRY_MS as u64) },
-    PolicyConstant { name: "MAX_PENDING_URLS", value: PolicyValue::Int(MAX_PENDING_URLS as u64) },
-    PolicyConstant { name: "MAX_URL_BYTES", value: PolicyValue::Int(MAX_URL_BYTES as u64) },
-];
 
 /// Values too common to identify a policy on their own.
 pub const COMMON_VALUES: &[u64] = &[0, 1, 2, 4, 8, 16, 32, 64, 100, 255, 256, 1000, 1024];
@@ -112,12 +73,6 @@ pub const POLICY_CONSTANT_EXCEPTIONS: &[PolicyConstantException] = &[
         retired_by: None,
         why: "256 KiB cap on image source URLs (data URIs), unrelated to the deep-link cap",
     },
-    copy("packages/modules/linking/apple/Sources/NveLinkingApple/AppleLinkingHost.swift", "MAX_PENDING_URLS", 1, Slice::S8, "Swift deep-link queue copy; S8 moves the queue behind the Rust inbound C ABI"),
-    copy("packages/modules/linking/apple/Sources/NveLinkingApple/AppleLinkingHost.swift", "MAX_URL_BYTES", 1, Slice::S8, "Swift deep-link validator copy; S8 moves it behind the Rust inbound C ABI"),
-    copy("packages/modules/linking/cxx/include/nve/linking/linking_validate.hpp", "MAX_PENDING_URLS", 1, Slice::S8, "C++ deep-link queue copy; S8 moves the queue behind the Rust inbound C ABI"),
-    copy("packages/modules/linking/cxx/include/nve/linking/linking_validate.hpp", "MAX_URL_BYTES", 1, Slice::S8, "C++ deep-link validator copy; S8 moves it behind the Rust inbound C ABI"),
-    copy("packages/modules/linking/dart/lib/src/dart_linking_host.dart", "MAX_PENDING_URLS", 1, Slice::S8, "Dart queue copy; S8 keeps it only for Flutter web, which cannot FFI"),
-    copy("packages/modules/linking/dart/lib/src/dart_linking_host.dart", "MAX_URL_BYTES", 1, Slice::S8, "Dart validator copy; S8 keeps it only for Flutter web, which cannot FFI"),
 ];
 
 fn stem(word: &str) -> String {
@@ -195,9 +150,10 @@ fn name_match(ident_stems: &BTreeSet<String>, all: &BTreeSet<String>, dist: &BTr
 }
 
 /// `(manifest name, line)` of every suspected copy in one stripped file, best match per line.
-pub fn constant_hits(manifest: &[PolicyConstant], stripped: &str) -> Vec<(&'static str, usize)> {
-    let named: Vec<(&PolicyConstant, BTreeSet<String>, BTreeSet<String>)> = manifest
+pub fn constant_hits(policies: &[&Policy], stripped: &str) -> Vec<(&'static str, usize)> {
+    let named: Vec<(&PolicyConstant, BTreeSet<String>, BTreeSet<String>)> = policies
         .iter()
+        .flat_map(|p| p.constants)
         .map(|c| {
             let all = stems(c.name);
             let dist = distinctive(&all);
@@ -220,8 +176,8 @@ pub fn constant_hits(manifest: &[PolicyConstant], stripped: &str) -> Vec<(&'stat
         let mut best: Option<(&'static str, usize)> = None;
         for (c, all, dist) in &named {
             let value_score = match c.value {
-                PolicyValue::Int(v) => usize::from(!COMMON_VALUES.contains(&v) && ints.contains(&v) && !line_stems.is_disjoint(dist)),
-                PolicyValue::Table(t) => {
+                PolicyValue::Int { value: v, .. } => usize::from(!COMMON_VALUES.contains(&v) && ints.contains(&v) && !line_stems.is_disjoint(dist)),
+                PolicyValue::Table { values: t, .. } => {
                     let distinct: BTreeSet<_> = ints.iter().filter(|v| t.contains(v) && !COMMON_VALUES.contains(v)).collect();
                     usize::from(distinct.len() >= 3)
                 }
@@ -247,7 +203,7 @@ pub fn scan_host_language_sources(idx: &RepoIndex) -> Vec<(String, String)> {
 /// Every unexcepted hit fails; an excepted `(path, constant)` must hit exactly its row's count;
 /// every unused or unjustified exception fails.
 pub fn check_policy_constants(
-    manifest: &[PolicyConstant],
+    policies: &[&Policy],
     exceptions: &[PolicyConstantException],
     sources: &[(String, String)],
 ) -> Vec<Violation> {
@@ -256,7 +212,7 @@ pub fn check_policy_constants(
     for (rel, text) in sources {
         let reason = |name: &str| format!("hand-copied policy constant resembling `{name}`: read the generated constant instead");
         let mut counts: Vec<(usize, usize)> = Vec::new();
-        for (name, line) in constant_hits(manifest, text) {
+        for (name, line) in constant_hits(policies, text) {
             if let Some(i) = exceptions.iter().position(|e| e.path == rel && e.name == name) {
                 match counts.iter_mut().find(|(j, _)| *j == i) {
                     Some((_, n)) => *n += 1,

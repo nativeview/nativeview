@@ -4,16 +4,16 @@
 //! - `[INV:no-oversized-retry-cache]`: bans re-introduction of the retired 4 KiB
 //!   `OversizedRetryCache` / `dispatch_ffi_invoke_with_cache` / `HostServiceByteTransport` /
 //!   `CallbackRetryIds` / `dispatch_wire_to_reply` retry plumbing and `wire_transport.rs`.
-//! - `[INV:direct-ffi-specs-registered-in-codegen]`: parses `BUILTIN_DIRECT_SPECS` in
-//!   `packages/tools/cli/src/codegen.rs` via `syn` and requires every
-//!   `packages/modules/*/spec/*.nve.rs` spec to be registered in `nve codegen abi`.
+//! - `[INV:direct-ffi-specs-discovered]`: every `.nve.rs` spec under `packages/modules` is found
+//!   by `nve codegen abi`'s own discovery (`nve_codegen::discover_direct_specs`, no registration
+//!   list) with its module's `[package.metadata.nve] swift_target`.
 //! - `[INV:direct-batch-zero-alloc-and-parity]`: enforces Phase 5 `#[batchable]` ABI constants,
 //!   Rust/C11 layout-lock parity on batchable specs, zero `submit_batch` overhead on non-batchable
 //!   specs, non-overlap with `FlatOpStreamDesc`, and positive-controlled `CountingAlloc` batch guards.
 
 use std::collections::BTreeSet;
 
-use syn::{Expr, Item, Lit};
+use nve_codegen::direct_specs::MODULES_DIR;
 
 use crate::persistence_guard::contains_ident_word;
 use crate::{
@@ -42,7 +42,6 @@ pub const BANNED_OVERSIZED_RETRY_SYMBOLS: &[&str] = &[
 ];
 
 const RETIRED_WIRE_TRANSPORT_PATH: &str = "packages/core/host-services/src/wire_transport.rs";
-const CLI_CODEGEN_PATH: &str = "packages/tools/cli/src/codegen.rs";
 
 /// Returns the first matched retired OS service ID appearing as an identifier word in `line`.
 pub fn detect_legacy_os_service_id(line: &str) -> Option<&'static str> {
@@ -131,114 +130,51 @@ pub fn check_no_oversized_retry_cache(idx: &RepoIndex) -> Vec<Violation> {
     violations
 }
 
-/// Extracts every `spec_rel: "..."` string literal from `const BUILTIN_DIRECT_SPECS` via `syn`.
-pub fn extract_registered_direct_specs(codegen_src: &str) -> Result<BTreeSet<String>, String> {
-    let ast = syn::parse_file(codegen_src).map_err(|e| format!("parse codegen.rs: {e}"))?;
-    for item in ast.items {
-        let Item::Const(c) = item else {
-            continue;
-        };
-        if c.ident != "BUILTIN_DIRECT_SPECS" {
-            continue;
+/// Compares the `.nve.rs` files the guard's own walk found (`disk`) with what `nve codegen abi`'s
+/// discovery (`nve_codegen::discover_direct_specs`) produced: a spec discovery misses (wrong
+/// location) or cannot resolve (no `[package.metadata.nve] swift_target`) would get no host
+/// bindings (`[INV:direct-ffi-specs-discovered]`).
+pub fn check_discovered_direct_specs(
+    disk: &BTreeSet<String>,
+    discovered: Result<Vec<nve_codegen::DirectSpec>, nve_codegen::CodegenError>,
+) -> Vec<Violation> {
+    let discovered = match discovered {
+        Ok(specs) => specs,
+        Err(e) => {
+            return vec![Violation::new(
+                MODULES_DIR,
+                0,
+                "discover_direct_specs",
+                format!("`nve codegen abi` cannot discover the module specs: {e} ([INV:direct-ffi-specs-discovered])"),
+            )];
         }
-        let inner = match c.expr.as_ref() {
-            Expr::Reference(r) => r.expr.as_ref(),
-            other => other,
-        };
-        let Expr::Array(arr) = inner else {
-            return Err("BUILTIN_DIRECT_SPECS must be a slice/array literal".to_owned());
-        };
-        let mut specs = BTreeSet::new();
-        for elem in &arr.elems {
-            let Expr::Struct(st) = elem else {
-                return Err("BUILTIN_DIRECT_SPECS element must be a struct literal".to_owned());
-            };
-            let mut found = None;
-            for field in &st.fields {
-                let syn::Member::Named(ident) = &field.member else {
-                    continue;
-                };
-                if ident == "spec_rel"
-                    && let Expr::Lit(lit) = &field.expr
-                    && let Lit::Str(s) = &lit.lit
-                {
-                    found = Some(s.value());
-                }
-            }
-            let Some(path) = found else {
-                return Err(
-                    "BUILTIN_DIRECT_SPECS entry missing string literal `spec_rel`".to_owned(),
-                );
-            };
-            specs.insert(path);
-        }
-        return Ok(specs);
-    }
-    Err("missing `const BUILTIN_DIRECT_SPECS` in packages/tools/cli/src/codegen.rs".to_owned())
-}
-
-/// Verifies every `packages/modules/*/spec/*.nve.rs` spec on disk is registered in
-/// `BUILTIN_DIRECT_SPECS` inside `packages/tools/cli/src/codegen.rs` and vice versa
-/// (`[INV:direct-ffi-specs-registered-in-codegen]`).
-pub fn check_direct_ffi_specs_registered_in_codegen(idx: &RepoIndex) -> Vec<Violation> {
+    };
+    let found: BTreeSet<&str> = discovered.iter().map(|s| s.spec_rel.as_str()).collect();
     let mut violations = Vec::new();
-    let Some(codegen_src) = idx.read_text(CLI_CODEGEN_PATH) else {
+    for spec in disk.iter().filter(|s| !found.contains(s.as_str())) {
         violations.push(Violation::new(
-            CLI_CODEGEN_PATH,
+            spec,
             1,
-            CLI_CODEGEN_PATH,
-            "missing CLI codegen file containing BUILTIN_DIRECT_SPECS",
+            spec,
+            "`.nve.rs` spec outside `packages/modules/<cap>/spec/`: `nve codegen abi` never discovers it ([INV:direct-ffi-specs-discovered])",
         ));
-        return violations;
-    };
-    let registered = match extract_registered_direct_specs(&codegen_src) {
-        Ok(set) => set,
-        Err(reason) => {
-            violations.push(Violation::new(CLI_CODEGEN_PATH, 1, "BUILTIN_DIRECT_SPECS", reason));
-            return violations;
-        }
-    };
-
-    let modules_dir = idx.root.join("packages/modules");
-    let mut disk_specs = BTreeSet::new();
-    if modules_dir.exists() {
-        let mut all = Vec::new();
-        walk_files_no_symlinks(&modules_dir, &mut all);
-        for p in all {
-            let rel = rel_path(&idx.root, &p);
-            if rel.ends_with(".nve.rs") && rel.contains("/spec/") {
-                disk_specs.insert(rel);
-            }
-        }
     }
-    assert!(
-        !disk_specs.is_empty(),
-        "direct-ffi spec scanner must discover >= 1 packages/modules/*/spec/*.nve.rs file"
-    );
-
-    for spec in &disk_specs {
-        if !registered.contains(spec) {
-            violations.push(Violation::new(
-                spec,
-                1,
-                spec,
-                "Module `.nve.rs` spec is missing from `BUILTIN_DIRECT_SPECS` in `packages/tools/cli/src/codegen.rs` ([INV:direct-ffi-specs-registered-in-codegen])",
-            ));
-        }
-    }
-    for spec in &registered {
-        if !disk_specs.contains(spec) {
-            violations.push(Violation::new(
-                CLI_CODEGEN_PATH,
-                1,
-                spec,
-                format!(
-                    "`BUILTIN_DIRECT_SPECS` references non-existent module spec `{spec}` ([INV:direct-ffi-specs-registered-in-codegen])"
-                ),
-            ));
-        }
+    for &spec in found.iter().filter(|s| !disk.contains(**s)) {
+        violations.push(Violation::new(spec, 1, spec, "discovered spec is not a file on disk ([INV:direct-ffi-specs-discovered])"));
     }
     violations
+}
+
+/// Every `.nve.rs` spec under `packages/modules` is discovered by `nve codegen abi`, with its
+/// module's Swift target metadata (`[INV:direct-ffi-specs-discovered]`).
+pub fn check_direct_ffi_specs_discovered(idx: &RepoIndex) -> Vec<Violation> {
+    let modules_dir = idx.root.join(MODULES_DIR);
+    let mut all = Vec::new();
+    walk_files_no_symlinks(&modules_dir, &mut all);
+    let disk: BTreeSet<String> =
+        all.iter().map(|p| rel_path(&idx.root, p)).filter(|rel| rel.ends_with(".nve.rs")).collect();
+    assert!(!disk.is_empty(), "direct-ffi spec scanner must find >= 1 packages/modules/**/*.nve.rs file");
+    check_discovered_direct_specs(&disk, nve_codegen::discover_direct_specs(&idx.root))
 }
 
 /// Phase 5 `#[batchable]` ABI constants required in `nve_abi::CORE_CONSTS`.

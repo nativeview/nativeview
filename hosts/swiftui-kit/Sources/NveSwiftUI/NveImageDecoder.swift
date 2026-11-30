@@ -137,7 +137,7 @@ public enum NveImageDecoder {
     public static let maxRawRgbaBytes: Int = 64 * 1024 * 1024
     public static let smallIconNaturalThresholdPx: Int = NveImageCachePolicy.smallIconNaturalThresholdPx
     public static let syncInlineDecodeMaxBytes: Int = NveImageCachePolicy.syncInlineDecodeMaxBytes
-    public static let decodeBuckets: [Int] = NveImageCachePolicy.decodeBuckets
+    public static let decodeBuckets: [Int] = NveImageCachePolicy.imageDecodeBuckets
 
     /// Rounds `px` up to the nearest half-octave bucket (`0` means natural/uncapped resolution).
     public static func quantizeBucket(_ px: Int) -> Int {

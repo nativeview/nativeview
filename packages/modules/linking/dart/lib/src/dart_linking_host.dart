@@ -9,12 +9,7 @@ import 'package:nve_host/nve_host.dart';
 import 'package:nve_host/nve_host_ffi.dart';
 
 import 'linking_hybrid.generated.dart';
-
-/// Maximum number of queued deep links (`nve_linking::contract::MAX_PENDING_URLS`).
-const int maxPendingLinkingUrls = 16;
-
-/// Maximum accepted URL length in UTF-8 bytes (`nve_linking::contract::MAX_URL_BYTES`).
-const int maxLinkingUrlBytes = 8 * 1024;
+import 'nve_deep_link_policy.generated.dart';
 
 /// Schemes refused by [validateLinkingUrl] when `denyDangerousSchemes` is enabled.
 const Set<String> deniedLinkingSchemes = <String>{
@@ -66,7 +61,7 @@ String? contractValidateLinkingUrl(String raw) {
   while (end > start && _isTrimByte(bytes[end - 1])) {
     end--;
   }
-  if (start == end || end - start > maxLinkingUrlBytes) return null;
+  if (start == end || end - start > NveDeepLinkPolicy.maxUrlBytes) return null;
   var colon = -1;
   for (var i = start; i < end; i++) {
     final b = bytes[i];
@@ -146,7 +141,7 @@ final class PendingUrlQueue {
   }
 
   void _append(int target, String url) {
-    if (_entries.length >= maxPendingLinkingUrls) _entries.removeAt(0);
+    if (_entries.length >= NveDeepLinkPolicy.maxPendingUrls) _entries.removeAt(0);
     _entries.add((target, url));
   }
 

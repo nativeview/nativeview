@@ -18,8 +18,10 @@ use nve_arch_invariants::placement::loc_ratchet::{
     backend_units, check_loc_ceilings, check_unit_extensions, host_units, measure_units, BACKEND_PROD_LOC, HOST_PROD_LOC, LOC_SLACK,
 };
 use nve_arch_invariants::placement::policy_constants::{
-    check_policy_constants, constant_hits, scan_host_language_sources, MANIFEST, POLICY_CONSTANT_EXCEPTIONS,
+    check_policy_constants, constant_hits, scan_host_language_sources, POLICY_CONSTANT_EXCEPTIONS,
 };
+use nve_arch_invariants::placement::policy_reads::{check_policy_reads, scan_policy_consumer_sources, POLICY_READ_GAPS};
+use nve_cli::policy_registry::POLICIES;
 use nve_arch_invariants::placement::{identifier_words, Slice};
 use nve_arch_invariants::rust_modules::RustFileKinds;
 use nve_arch_invariants::source_files::{is_production_source, production_loc, unknown_ext};
@@ -231,8 +233,48 @@ fn host_policy_families_single_source() {
 /// outside the central reviewed, counted exceptions.
 #[test]
 fn host_policy_constants_single_source() {
-    let v = check_policy_constants(MANIFEST, POLICY_CONSTANT_EXCEPTIONS, &scan_host_language_sources(repo_index()));
+    let v = check_policy_constants(POLICIES, POLICY_CONSTANT_EXCEPTIONS, &scan_host_language_sources(repo_index()));
     assert_no_violations("[INV:host-policy-single-source] constants", &v);
+}
+
+/// [INV:host-policy-single-source] every listed consumer of an `nve_policy!` family reads every
+/// generated symbol of it, outside the central counted gaps.
+#[test]
+fn host_policy_consumers_read_every_symbol() {
+    let v = check_policy_reads(POLICIES, POLICY_READ_GAPS, &scan_policy_consumer_sources(repo_index(), POLICIES));
+    assert_no_violations("[INV:host-policy-single-source] consumer reads", &v);
+}
+
+/// [INV:host-policy-single-source] mutation: a consumer that swaps a generated read for a local
+/// value fails, a read inside a comment or string does not count, a closed gap is stale, and a
+/// consumer without sources fails.
+#[test]
+fn host_policy_reads_reject_unread_symbols() {
+    let live = scan_policy_consumer_sources(repo_index(), POLICIES);
+    assert!(check_policy_reads(POLICIES, POLICY_READ_GAPS, &live).is_empty());
+    let swift = "packages/modules/linking/apple/Sources/NveLinkingApple/AppleLinkingHost.swift";
+    let (_, text) = live.iter().find(|(r, _)| r == swift).expect("Swift linking leaf is a consumer source");
+    let local = text.replace("NveDeepLinkPolicy.maxUrlBytes", "maxUrlBytes");
+    assert_ne!(&local, text, "the leaf reads the generated cap");
+    let mutated: Vec<(String, String)> = live.iter().map(|(r, t)| (r.clone(), if r == swift { local.clone() } else { t.clone() })).collect();
+    let v = check_policy_reads(POLICIES, POLICY_READ_GAPS, &mutated);
+    assert!(
+        v.len() == 1 && v[0].snippet == "MAX_URL_BYTES" && v[0].reason.contains("NveDeepLinkPolicy.maxUrlBytes"),
+        "[INV:host-policy-single-source] an unread symbol must fail: {:?}",
+        reasons(&v)
+    );
+    let commented = strip_path(swift, &format!("{local}\n// NveDeepLinkPolicy.maxUrlBytes\nlet s = \"NveDeepLinkPolicy.maxUrlBytes\"\n"), Strip::CommentsAndStrings).expect("swift");
+    let mutated: Vec<(String, String)> = live.iter().map(|(r, t)| (r.clone(), if r == swift { commented.clone() } else { t.clone() })).collect();
+    assert_eq!(check_policy_reads(POLICIES, POLICY_READ_GAPS, &mutated).len(), 1, "comments and strings are no read");
+
+    let gap = POLICY_READ_GAPS[0];
+    let closed: Vec<(String, String)> = live.iter().map(|(r, t)| (r.clone(), if r.starts_with(gap.consumer) && r.ends_with(".java") { format!("{t}\nint x = NveImageCachePolicy.{};\n", gap.name) } else { t.clone() })).collect();
+    let v = check_policy_reads(POLICIES, POLICY_READ_GAPS, &closed);
+    assert!(v.iter().any(|v| v.reason.contains("stale POLICY_READ_GAPS")), "a closed gap is stale: {:?}", reasons(&v));
+    let v = check_policy_reads(POLICIES, &[], &live);
+    assert_eq!(v.len(), POLICY_READ_GAPS.len(), "every gap row is a real unread symbol: {:?}", reasons(&v));
+    let v = check_policy_reads(POLICIES, POLICY_READ_GAPS, &[]);
+    assert!(v.iter().any(|v| v.reason.contains("no Swift production source")), "{:?}", reasons(&v));
 }
 
 pub fn stripped(rel: &str, text: &str) -> Vec<(String, String)> {
@@ -265,7 +307,7 @@ fn host_policy_rejects_copies() {
     let v = check_policy_families(POLICY_FAMILIES, &[*row], &grown);
     assert!(v.iter().any(|v| v.reason.contains("hand copy")), "a second copy in a baselined file fails: {:?}", reasons(&v));
 
-    let hits = |text: &str| constant_hits(MANIFEST, &strip_path("a.swift", text, Strip::CommentsAndStrings).expect("swift"));
+    let hits = |text: &str| constant_hits(POLICIES, &strip_path("a.swift", text, Strip::CommentsAndStrings).expect("swift"));
     assert_eq!(hits("static let maxUrlBytes = 8192\n"), [("MAX_URL_BYTES", 1)]);
     assert_eq!(hits("static let maxUrlBytes = 4096 // drifted\n"), [("MAX_URL_BYTES", 1)]);
     assert_eq!(hits("let kMaxPendingUrls: Int = 16\n"), [("MAX_PENDING_URLS", 1)]);
@@ -277,13 +319,13 @@ fn host_policy_rejects_copies() {
     assert!(hits("cache(64, 32 * 1024 * 1024)\n").is_empty(), "common values are no bucket table");
 
     let copied = stripped("hosts/flutter-plugin/lib/src/a.dart", "const int maxLinkingUrlBytes = 8 * 1024;\n");
-    let v = check_policy_constants(MANIFEST, POLICY_CONSTANT_EXCEPTIONS, &copied);
+    let v = check_policy_constants(POLICIES, POLICY_CONSTANT_EXCEPTIONS, &copied);
     assert!(v.iter().any(|v| v.reason.contains("MAX_URL_BYTES")), "[INV:host-policy-single-source] a hand-copied constant must fail: {:?}", reasons(&v));
 
-    let e = POLICY_CONSTANT_EXCEPTIONS.iter().find(|e| e.retired_by == Some(Slice::S8) && e.path.ends_with(".dart")).expect("a Dart row");
+    let e = POLICY_CONSTANT_EXCEPTIONS.iter().find(|e| e.retired_by == Some(Slice::S8)).expect("a retiring row");
     let (_, text) = scan_host_language_sources(repo_index()).into_iter().find(|(r, _)| r == e.path).expect("excepted file is scanned");
-    let grown = vec![(e.path.to_string(), format!("{text}\nconst int maxPendingUrls2 = 16;\nconst int maxUrlBytes2 = 8192;\n"))];
-    let v = check_policy_constants(MANIFEST, &[*e], &grown);
+    let grown = vec![(e.path.to_string(), format!("{text}\ninline constexpr size_t kMaxUrlBytes2 = 8192u;\n"))];
+    let v = check_policy_constants(POLICIES, &[*e], &grown);
     assert!(v.iter().any(|v| v.snippet.contains("matches, baseline")), "an extra copy in an excepted file fails: {:?}", reasons(&v));
 }
 

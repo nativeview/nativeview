@@ -188,125 +188,17 @@ fn module_table_headers() -> Result<Vec<nve_codegen::GeneratedFile>, nve_codegen
     ])
 }
 
-/// Declarative Direct-First `.nve.rs` capability specs registered with `nve codegen abi`.
-///
-/// Parsed directly from disk via `nve_codegen::parse_hybrid_rust_spec_file` (zero Cargo coupling
-/// from `nve-cli` or `packages/core/*` to optional module crates for ABI codegen).
-pub(crate) struct DirectSpecTarget {
-    pub(crate) spec_rel: &'static str,
-    pub(crate) cap_dir: &'static str,
-    pub(crate) stem: &'static str,
-    pub(crate) swift_target: &'static str,
-}
-
-pub(crate) const BUILTIN_DIRECT_SPECS: &[DirectSpecTarget] = &[
-    DirectSpecTarget {
-        spec_rel: "packages/modules/clipboard/spec/clipboard.nve.rs",
-        cap_dir: "clipboard",
-        stem: "clipboard",
-        swift_target: "NveClipboardApple",
-    },
-    DirectSpecTarget {
-        spec_rel: "packages/modules/filesystem/spec/filesystem.nve.rs",
-        cap_dir: "filesystem",
-        stem: "filesystem",
-        swift_target: "NveFilesystemApple",
-    },
-    DirectSpecTarget {
-        spec_rel: "packages/modules/secure-store/spec/secure_store.nve.rs",
-        cap_dir: "secure-store",
-        stem: "secure_store",
-        swift_target: "NveSecureStoreApple",
-    },
-    DirectSpecTarget {
-        spec_rel: "packages/modules/linking/spec/linking.nve.rs",
-        cap_dir: "linking",
-        stem: "linking",
-        swift_target: "NveLinkingApple",
-    },
-    DirectSpecTarget {
-        spec_rel: "packages/modules/system-env/spec/system_env.nve.rs",
-        cap_dir: "system-env",
-        stem: "system_env",
-        swift_target: "NveSystemEnvApple",
-    },
-    DirectSpecTarget {
-        spec_rel: "packages/modules/haptics/spec/haptics.nve.rs",
-        cap_dir: "haptics",
-        stem: "haptics",
-        swift_target: "NveHapticsApple",
-    },
-    DirectSpecTarget {
-        spec_rel: "packages/modules/desktop-menu/spec/desktop_menu.nve.rs",
-        cap_dir: "desktop-menu",
-        stem: "desktop_menu",
-        swift_target: "NveDesktopMenuApple",
-    },
-    DirectSpecTarget {
-        spec_rel: "packages/modules/storage/spec/storage.nve.rs",
-        cap_dir: "storage",
-        stem: "storage",
-        swift_target: "NveStorageApple",
-    },
-];
-
-fn direct_spec_host_files(out_root: &Path) -> Result<Vec<nve_codegen::GeneratedFile>, String> {
-    const HOST_TARGETS: &[HybridTarget] = &[
-        HybridTarget::Cpp,
-        HybridTarget::Swift,
-        HybridTarget::Kotlin,
-        HybridTarget::TypeScript,
-        HybridTarget::Dart,
-    ];
-    let fallback_repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
-    let mut out = Vec::with_capacity(BUILTIN_DIRECT_SPECS.len() * 7);
-
-    for entry in BUILTIN_DIRECT_SPECS {
-        let local_spec = out_root.join(entry.spec_rel);
-        let spec_path = if local_spec.is_file() {
-            local_spec
-        } else {
-            fallback_repo_root.join(entry.spec_rel)
-        };
-        let spec = nve_codegen::parse_hybrid_rust_spec_file(&spec_path)
-            .map_err(|e| format!("direct spec parse failed for {}: {e}", spec_path.display()))?;
-        let bundles = nve_codegen::generate_hybrid_all(&spec, HOST_TARGETS)
-            .map_err(|e| format!("direct spec codegen failed for {}: {e}", spec_path.display()))?;
-
-        let mod_root = format!("packages/modules/{}", entry.cap_dir);
-        for bundle in bundles {
-            for file in bundle.files {
-                let relative_path = match bundle.target {
-                    HybridTarget::Cpp => {
-                        format!("{mod_root}/cxx/include/nve/{}/{}", entry.stem, file.relative_path)
-                    }
-                    HybridTarget::Swift => {
-                        format!("{mod_root}/apple/Sources/{}/{}", entry.swift_target, file.relative_path)
-                    }
-                    HybridTarget::Kotlin => {
-                        if file.relative_path.ends_with(".kt") {
-                            format!("{mod_root}/android/src/main/kotlin/dev/nve/hybrid/{}", file.relative_path)
-                        } else {
-                            format!("{mod_root}/android/jni/{}", file.relative_path)
-                        }
-                    }
-                    HybridTarget::TypeScript => {
-                        format!("{mod_root}/web/ts/{}", file.relative_path)
-                    }
-                    HybridTarget::Dart => {
-                        format!("{mod_root}/dart/lib/src/{}", file.relative_path)
-                    }
-                    HybridTarget::Rust => continue,
-                };
-                out.push(nve_codegen::GeneratedFile {
-                    relative_path,
-                    content: file.content,
-                });
-            }
-        }
+/// The module specs `nve codegen abi` renders: this source checkout's, overlaid by `out_root`'s
+/// when `--out` names another Cargo workspace (e.g. the scaffold probe, which holds only its
+/// new module).
+fn discovered_specs(out_root: &Path) -> Result<Vec<nve_codegen::DirectSpec>, String> {
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let mut roots = Vec::with_capacity(2);
+    if out_root.join("Cargo.toml").is_file() {
+        roots.push(out_root);
     }
-
-    Ok(out)
+    roots.push(checkout.as_path());
+    nve_codegen::discover_direct_specs_in(&roots).map_err(|e| format!("Direct-FFI spec discovery failed: {e}"))
 }
 
 pub(crate) fn run_codegen_abi(out_root: &Path, check: bool) -> Result<Vec<PathBuf>, String> {
@@ -314,7 +206,8 @@ pub(crate) fn run_codegen_abi(out_root: &Path, check: bool) -> Result<Vec<PathBu
 }
 
 /// The registry of every file `nve codegen abi` owns: core/runtime ABI, tables, JNI, codecs,
-/// vectors, image policy, every [`BUILTIN_DIRECT_SPECS`] host binding and the linking contract.
+/// vectors, every registered `nve_policy!` family, the host bindings of every discovered
+/// `packages/modules/*/spec/*.nve.rs` and the linking contract vectors.
 pub(crate) fn abi_generated_files(out_root: &Path) -> Result<Vec<nve_codegen::GeneratedFile>, String> {
     use nve_tables::tables::CORE_TABLE_DESCS;
     let mut files = nve_codegen::generate_all_abi_files(CORE_TABLE_DESCS)
@@ -332,12 +225,19 @@ pub(crate) fn abi_generated_files(out_root: &Path) -> Result<Vec<nve_codegen::Ge
         nve_codegen::generate_flat_op_codec_files(&nve_svg::SVG_PICTURE_CODEC_DESC)
             .map_err(|e| format!("SvgPicture flat-op codec codegen failed: {e}"))?,
     );
-    files.extend(nve_codegen::generate_image_cache_policy_files());
     files.extend(
         nve_codegen::generate_top_layer_vector_files(&crate::codegen_top_layer::top_layer_vectors())
             .map_err(|e| format!("top-layer vector codegen failed: {e}"))?,
     );
-    files.extend(direct_spec_host_files(out_root)?);
+    let specs = discovered_specs(out_root)?;
+    files.extend(
+        nve_codegen::generate_policy_files(nve_cli::policy_registry::POLICIES, &specs)
+            .map_err(|e| format!("nve_policy codegen failed: {e}"))?,
+    );
+    files.extend(
+        nve_codegen::generate_direct_spec_host_files(&specs)
+            .map_err(|e| format!("Direct-FFI spec codegen failed: {e}"))?,
+    );
     files.extend(crate::codegen_linking_contract::linking_contract_files());
     Ok(files)
 }
@@ -508,7 +408,9 @@ mod tests {
         assert_eq!(written.iter().cloned().collect::<std::collections::BTreeSet<_>>(), expected);
         assert_eq!(written.len(), expected.len());
         assert!(written.iter().all(|p| p.is_file()), "every registered file is written");
-        for spec in BUILTIN_DIRECT_SPECS {
+        let specs = discovered_specs(&tmp).expect("discover specs");
+        assert!(specs.len() >= 8, "every built-in module spec is discovered: {specs:?}");
+        for spec in &specs {
             let per_spec = registry
                 .iter()
                 .filter(|f| f.relative_path.starts_with(&format!("packages/modules/{}/", spec.cap_dir)))
@@ -525,7 +427,11 @@ mod tests {
         }
         assert!(tmp.join("packages/core/host-swift/Sources/NveHost/NveModuleTables.generated.swift").exists());
         assert!(tmp.join("packages/core/host-swift/Sources/NveHost/NveImageCachePolicy.generated.swift").exists());
-        assert!(tmp.join("packages/core/host-cxx/include/nve/generated/nve_image_cache.generated.h").exists());
+        assert!(tmp.join("packages/core/host-cxx/include/nve/generated/nve_image_cache_policy.generated.h").exists());
+        assert!(tmp.join("packages/core/host-java/src/main/java/dev/nve/host/generated/NveImageCachePolicy.java").exists());
+        assert!(tmp.join("packages/modules/linking/cxx/include/nve/linking/nve_deep_link_policy.generated.h").exists());
+        assert!(tmp.join("packages/modules/linking/apple/Sources/NveLinkingApple/NveDeepLinkPolicy.generated.swift").exists());
+        assert!(tmp.join("packages/modules/linking/dart/lib/src/nve_deep_link_policy.generated.dart").exists());
         assert!(tmp.join("packages/modules/desktop-menu/cxx/include/nve/desktop_menu/DesktopMenuHybridAbi.generated.h").exists());
         assert!(tmp.join("packages/modules/desktop-menu/cxx/include/nve/desktop_menu/DesktopMenuHybridSpec.generated.hpp").exists());
         assert!(tmp.join("packages/modules/desktop-menu/apple/Sources/NveDesktopMenuApple/DesktopMenuHybridSpec.generated.swift").exists());

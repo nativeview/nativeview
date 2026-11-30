@@ -1,10 +1,13 @@
 //! Positive and negative unit tests for the Direct-First Hybrid FFI invariant guards
 //! (`[INV:no-legacy-os-service-ids]`, `[INV:no-oversized-retry-cache]`,
-//! `[INV:direct-ffi-specs-registered-in-codegen]`).
+//! `[INV:direct-ffi-specs-discovered]`).
+
+use std::collections::BTreeSet;
 
 use nve_arch_invariants::direct_ffi_guard::{
-    detect_legacy_os_service_id, detect_oversized_retry_symbol, extract_registered_direct_specs,
+    check_discovered_direct_specs, detect_legacy_os_service_id, detect_oversized_retry_symbol,
 };
+use nve_codegen::{CodegenError, DirectSpec};
 
 #[test]
 fn detects_banned_legacy_os_service_ids_as_whole_identifiers_only() {
@@ -59,34 +62,30 @@ fn detects_banned_oversized_retry_symbols_as_whole_identifiers_only() {
     assert_eq!(detect_oversized_retry_symbol("PairByteTransport"), None);
 }
 
+/// [INV:direct-ffi-specs-discovered] mutation: a spec discovery misses, a discovered path that is
+/// not on disk, and a discovery error (missing `swift_target` metadata) each fail.
 #[test]
-fn extracts_builtin_direct_specs_from_syn_ast_and_rejects_malformed_defs() {
-    let valid = r#"
-        pub(crate) const BUILTIN_DIRECT_SPECS: &[DirectSpecTarget] = &[
-            DirectSpecTarget {
-                spec_rel: "packages/modules/clipboard/spec/clipboard.nve.rs",
-                cap_dir: "clipboard",
-                stem: "clipboard",
-                swift_target: "NveClipboardApple",
-            },
-            DirectSpecTarget {
-                spec_rel: "packages/modules/haptics/spec/haptics.nve.rs",
-                cap_dir: "haptics",
-                stem: "haptics",
-                swift_target: "NveHapticsApple",
-            },
-        ];
-    "#;
-    let specs = extract_registered_direct_specs(valid).expect("valid BUILTIN_DIRECT_SPECS");
-    assert_eq!(specs.len(), 2);
-    assert!(specs.contains("packages/modules/clipboard/spec/clipboard.nve.rs"));
-    assert!(specs.contains("packages/modules/haptics/spec/haptics.nve.rs"));
+fn discovered_direct_specs_must_match_disk() {
+    let spec = |rel: &str| DirectSpec {
+        spec_rel: rel.into(),
+        path: rel.into(),
+        cap_dir: "clipboard".into(),
+        stem: "clipboard".into(),
+        swift_target: "NveClipboardApple".into(),
+    };
+    let ok = "packages/modules/clipboard/spec/clipboard.nve.rs";
+    let stray = "packages/modules/clipboard/apple/clipboard.nve.rs";
+    let disk: BTreeSet<String> = [ok.to_owned()].into();
+    assert!(check_discovered_direct_specs(&disk, Ok(vec![spec(ok)])).is_empty());
 
-    assert!(extract_registered_direct_specs("const OTHER: usize = 1;").is_err());
-    assert!(
-        extract_registered_direct_specs(
-            "const BUILTIN_DIRECT_SPECS: &[DirectSpecTarget] = &[DirectSpecTarget { cap_dir: \"a\" }];"
-        )
-        .is_err()
-    );
+    let with_stray: BTreeSet<String> = [ok.to_owned(), stray.to_owned()].into();
+    let v = check_discovered_direct_specs(&with_stray, Ok(vec![spec(ok)]));
+    assert!(v.len() == 1 && v[0].path == stray && v[0].reason.contains("never discovers"), "{v:?}");
+
+    let v = check_discovered_direct_specs(&BTreeSet::new(), Ok(vec![spec(ok)]));
+    assert!(v.len() == 1 && v[0].reason.contains("not a file"), "{v:?}");
+
+    let missing = CodegenError::validation("packages/modules/x/spec/x.nve.rs: no `swift_target`");
+    let v = check_discovered_direct_specs(&disk, Err(missing));
+    assert!(v.len() == 1 && v[0].reason.contains("swift_target"), "{v:?}");
 }

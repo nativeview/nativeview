@@ -8,13 +8,18 @@
 //! - [`targets`]: Output-language code emitters (`c_cpp`, `rust`, `swift`, `kotlin_java`, `dart`,
 //!   `typescript`) plus unified multi-target dispatchers.
 //!
+//! - [`direct_specs`]: discovery of the `packages/modules/*/spec/*.nve.rs` Direct-FFI specs and
+//!   their module-leaf layout.
+//!
 //! Dependencies: `nve-abi` / `nve-hash` (ABI descriptors, XXH64), `serde` derives on the IR,
-//! `askama` (templates), and `syn` / `proc-macro2` (the hybrid spec frontend). Reading specs
+//! `askama` (templates), `syn` / `proc-macro2` (the hybrid spec frontend) and `toml` (module
+//! `[package.metadata.nve]` for spec discovery). Reading specs
 //! from JSON files is the CLI's job (`nve-cli`), so this crate never links `serde_json`.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod abi;
+pub mod direct_specs;
 pub mod error;
 pub mod frontend;
 pub mod naming;
@@ -29,8 +34,9 @@ pub use abi::{
     generate_flat_op_codec_files, generate_hash_vector_files, generate_module_table_header,
     generate_swift_module_tables, generate_table_files,
 };
-pub use abi::image_cache::generate_image_cache_policy_files;
 pub use abi::java_host::generate_java_host_files;
+pub use abi::policy::{PolicySymbol, generate_policy_files, policy_container, policy_langs, policy_read_symbols};
+pub use direct_specs::{DirectSpec, ModuleLeaf, discover_direct_specs, discover_direct_specs_in, generate_direct_spec_host_files};
 pub use abi::top_layer_vectors::{PressVector, TopLayerVectors, generate_top_layer_vector_files};
 pub use error::CodegenError;
 pub use frontend::{

@@ -16,6 +16,8 @@ serde = { workspace = true }
 # Hybrid `.rs` spec frontend (`frontend/hybrid_spec`).
 proc-macro2 = { workspace = true }
 syn = { workspace = true }
+# `[package.metadata.nve]` of module manifests (Direct-FFI spec discovery).
+toml = { workspace = true }
 
 [dev-dependencies]
 nve-test-support = { workspace = true }

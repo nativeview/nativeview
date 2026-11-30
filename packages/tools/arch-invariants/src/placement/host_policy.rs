@@ -10,9 +10,8 @@
 //! matches, and a `'"'` cannot desynchronise the rest of a file).
 //!
 //! **Honest limit:** fingerprints are names. A copy written under a new name (`class
-//! NvePictureStore` instead of `NveImageCache`) passes. The real fix is S2: `#[nve_policy]`
-//! generates every shared constant and API symbol, and a check that every host reads every
-//! manifest symbol turns "did not copy the name" into "uses the single source".
+//! NvePictureStore` instead of `NveImageCache`) passes. [`super::policy_reads`] closes that for
+//! generated constants: every listed consumer must read every `nve_policy!` symbol.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -148,7 +147,7 @@ pub fn check_policy_families(
     for ((family, rel), (count, line)) in family_matches(families, sources) {
         seen.insert((family, rel.clone()));
         let owner = families.iter().find(|f| f.family == family).map_or("", |f| f.owner);
-        let copy_reason = || format!("hand copy of the `{family}` policy family: consume it from {owner} through a scene fact, Direct-FFI or generated #[nve_policy] constants");
+        let copy_reason = || format!("hand copy of the `{family}` policy family: consume it from {owner} through a scene fact, Direct-FFI or generated nve_policy! constants");
         match baseline.iter().find(|c| c.family == family && c.path == rel) {
             None => v.push(Violation::new(&rel, line, "", copy_reason())),
             Some(c) => v.extend(count_violation(&rel, family, count, c.count, "POLICY_FAMILY_BASELINE", copy_reason)),

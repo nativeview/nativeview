@@ -1,10 +1,12 @@
 // The `nve_linking::contract` deep-link contract for every C++/ObjC++/JNI Linking leaf: URL
 // validation, the bounded per-surface pending queue, and the Win32 scheme policy. Conformance is
-// checked against the generated `linking_contract_vectors.generated.hpp`.
+// checked against the generated `linking_contract_vectors.generated.hpp`; the caps are the
+// generated `deep-link` policy.
 #pragma once
 
 #include <nve/host/ascii.hpp>
 #include <nve/host/direct_hybrid.hpp>
+#include <nve/linking/nve_deep_link_policy.generated.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -17,8 +19,6 @@
 
 namespace nve::linking_cxx {
 
-inline constexpr size_t kMaxPendingUrls = 16u;
-inline constexpr size_t kMaxUrlBytes = 8u * 1024u;
 inline constexpr uint32_t kBroadcastSurface = 0u;
 
 [[nodiscard]] constexpr bool is_trim_byte(char c) noexcept {
@@ -37,7 +37,7 @@ inline constexpr uint32_t kBroadcastSurface = 0u;
   while (!url.empty() && is_trim_byte(url.front())) url.remove_prefix(1u);
   while (!url.empty() && is_trim_byte(url.back())) url.remove_suffix(1u);
   if (url.empty()) return fail("URL must not be empty");
-  if (url.size() > kMaxUrlBytes) return fail("URL exceeds 8 KiB");
+  if (url.size() > NVE_MAX_URL_BYTES) return fail("URL exceeds 8 KiB");
   for (const char c : url) {
     const auto u = static_cast<unsigned char>(c);
     if (u <= 0x20u || u == 0x7Fu) return fail("URL must not contain whitespace or ASCII control characters");
@@ -132,7 +132,7 @@ class PendingUrlQueue {
           if (e.target == target && e.url == *url) return true;
         }
       }
-      if (entries_.size() >= kMaxPendingUrls) entries_.pop_front();
+      if (entries_.size() >= NVE_MAX_PENDING_URLS) entries_.pop_front();
       entries_.push_back(Entry{target, std::string(*url)});
       return true;
     } catch (...) {
@@ -155,7 +155,7 @@ class PendingUrlQueue {
 /// UNC/backslash injection, and malformed `http(s)` authorities while allowing `http(s)`, `mailto`,
 /// `tel`, and registered custom app deep-link schemes (`nve://...`, `myapp://...`).
 [[nodiscard]] inline bool is_win32_safe_open_url(std::string_view trimmed_url) noexcept {
-  if (trimmed_url.empty() || trimmed_url.size() > kMaxUrlBytes) return false;
+  if (trimmed_url.empty() || trimmed_url.size() > NVE_MAX_URL_BYTES) return false;
   // Reject quotes and ASCII whitespace to prevent `%1` command-line argument injection against
   // registered Windows protocol handlers invoked via `ShellExecuteW`.
   for (const char c : trimmed_url) {

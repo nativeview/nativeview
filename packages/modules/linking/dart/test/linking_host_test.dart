@@ -35,8 +35,6 @@ typedef _TakePendingUrlDart = int Function(
 
 void main() {
   test('contract validation vectors', () {
-    expect(maxPendingLinkingUrls, contractMaxPendingUrls);
-    expect(maxLinkingUrlBytes, contractMaxUrlBytes);
     for (final (i, (input, expected)) in validationVectors.indexed) {
       expect(contractValidateLinkingUrl(input), expected, reason: 'validation vector $i');
     }

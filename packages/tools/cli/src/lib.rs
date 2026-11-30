@@ -1,5 +1,7 @@
-//! Reusable library exports for `nve-cli` (currently exposing remote `nve pair` host-capability
-//! [`pair_host`] forwarding for integration and E2E testing).
+//! Reusable library exports for `nve-cli`: remote `nve pair` host-capability [`pair_host`]
+//! forwarding for integration and E2E testing, and the [`policy_registry`] of `nve_policy!`
+//! families `nve codegen abi` renders (shared with `nve-arch-invariants`).
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod pair_host;
+pub mod policy_registry;

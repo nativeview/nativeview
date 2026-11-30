@@ -8,7 +8,7 @@
 //!
 //! Growth is a new row, a row whose grade changed (an allowlist kind, an exception made
 //! permanent), a raised size (LOC ceiling, Pending `loc`, baseline count), or, for grow-only
-//! tables (capability tokens, the policy manifest), a removed row. Both sides are parsed from
+//! tables (capability tokens), a removed row. Both sides are parsed from
 //! source with `syn`, so the comparison needs no build of the base. The working tree is the head,
 //! so an uncommitted change is checked too.
 //!
@@ -101,7 +101,7 @@ pub const RATCHET_TABLES: &[RatchetTable] = &[
     table("packages/tools/arch-invariants/src/placement/loc_ratchet.rs", "HOST_PROD_LOC", Direction::ShrinkOnly, first_str_row),
     table("packages/tools/arch-invariants/src/placement/host_policy.rs", "POLICY_FAMILY_BASELINE", Direction::ShrinkOnly, pair_row),
     table("packages/tools/arch-invariants/src/placement/policy_constants.rs", "POLICY_CONSTANT_EXCEPTIONS", Direction::ShrinkOnly, pair_row),
-    table("packages/tools/arch-invariants/src/placement/policy_constants.rs", "MANIFEST", Direction::GrowOnly, first_str_row),
+    table("packages/tools/arch-invariants/src/placement/policy_reads.rs", "POLICY_READ_GAPS", Direction::ShrinkOnly, pair_row),
 ];
 
 fn atoms(expr: &syn::Expr, out: &mut Vec<Atom>) {

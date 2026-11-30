@@ -6,11 +6,6 @@ import XCTest
 /// The Swift leaf against the generated `nve_linking::contract` conformance vectors, plus the
 /// enqueue-before-emit ordering of `AppleLinkingHost.handleIncomingUrl`.
 final class LinkingContractTests: XCTestCase {
-    func testConstantsMatchContract() {
-        XCTAssertEqual(maxPendingUrls, LinkingContract.maxPendingUrls)
-        XCTAssertEqual(maxUrlBytes, LinkingContract.maxUrlBytes)
-    }
-
     func testValidationVectors() {
         for (i, (input, expected)) in LinkingContract.validationVectors.enumerated() {
             XCTAssertEqual(validateLinkingUrl(input), expected, "validation vector \(i)")

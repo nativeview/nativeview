@@ -117,14 +117,14 @@ fn no_oversized_retry_cache() {
     );
 }
 
-/// Enforces [INV:direct-ffi-specs-registered-in-codegen]: every `packages/modules/*/spec/*.nve.rs`
-/// capability spec must be registered in `BUILTIN_DIRECT_SPECS` inside `nve codegen abi`.
+/// Enforces [INV:direct-ffi-specs-discovered]: every `.nve.rs` capability spec under
+/// `packages/modules` is found by `nve codegen abi`'s discovery, with its Swift target metadata.
 #[test]
-fn direct_ffi_specs_registered_in_codegen() {
+fn direct_ffi_specs_discovered() {
     let idx = repo_index();
     assert_no_violations(
-        "Every module `.nve.rs` spec is registered in `BUILTIN_DIRECT_SPECS` (`nve codegen abi`)",
-        &direct_ffi_guard::check_direct_ffi_specs_registered_in_codegen(idx),
+        "Every module `.nve.rs` spec is discovered by `nve codegen abi`",
+        &direct_ffi_guard::check_direct_ffi_specs_discovered(idx),
     );
 }
 

@@ -16,12 +16,21 @@
 
 use std::collections::VecDeque;
 
+use nve_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
 use nve_host_services::ServiceError;
 
-/// Maximum number of queued deep links; a full queue evicts its oldest entry.
-pub const MAX_PENDING_URLS: usize = 16;
-/// Maximum accepted URL length in UTF-8 bytes (after trimming).
-pub const MAX_URL_BYTES: usize = 8 * 1024;
+nve_abi::nve_policy! {
+    /// Incoming deep-link queue and validation caps (`nve_linking::contract`).
+    pub policy DEEP_LINK_POLICY = "deep-link" in PolicyHome::Module("linking"), consumers [
+        PolicyConsumer { lang: PolicyLang::C, path: "packages/modules/linking/cxx/include/" },
+        PolicyConsumer { lang: PolicyLang::Swift, path: "packages/modules/linking/apple/Sources/" },
+        PolicyConsumer { lang: PolicyLang::Dart, path: "packages/modules/linking/dart/lib/" },
+    ];
+    /// Maximum number of queued deep links; a full queue evicts its oldest entry.
+    pub const MAX_PENDING_URLS: usize = 16;
+    /// Maximum accepted URL length in UTF-8 bytes (after trimming).
+    pub const MAX_URL_BYTES: usize = 8 * 1024;
+}
 /// Target surface id addressing every surface.
 pub const BROADCAST_SURFACE: u32 = 0;
 

@@ -128,8 +128,8 @@ public final class NveBitmapCache {
 
     static int quantizeBucket(int px) {
         if (px <= 0) return 0;
-        for (int i = 0; i < NveImageCachePolicy.DECODE_BUCKET_COUNT; i++) {
-            final int b = NveImageCachePolicy.decodeBucket(i);
+        for (int i = 0; i < NveImageCachePolicy.IMAGE_DECODE_BUCKETS_COUNT; i++) {
+            final int b = NveImageCachePolicy.imageDecodeBuckets(i);
             if (px <= b) return b;
         }
         return 0;

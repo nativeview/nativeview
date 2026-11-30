@@ -9,11 +9,6 @@ import AppKit
 import UIKit
 #endif
 
-/// Maximum number of queued deep links (`nve_linking::contract::MAX_PENDING_URLS`).
-let maxPendingUrls = 16
-/// Maximum accepted URL length in UTF-8 bytes (`nve_linking::contract::MAX_URL_BYTES`).
-let maxUrlBytes = 8 * 1024
-
 private func isTrimByte(_ b: UInt8) -> Bool {
     b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0C || b == 0x0D
 }
@@ -31,7 +26,7 @@ func validateLinkingUrl(_ raw: String) -> String? {
     while start < end && isTrimByte(bytes[start]) { start += 1 }
     while end > start && isTrimByte(bytes[end - 1]) { end -= 1 }
     let url = bytes[start..<end]
-    guard !url.isEmpty, url.count <= maxUrlBytes, url.allSatisfy({ $0 > 0x20 && $0 != 0x7F }) else { return nil }
+    guard !url.isEmpty, url.count <= NveDeepLinkPolicy.maxUrlBytes, url.allSatisfy({ $0 > 0x20 && $0 != 0x7F }) else { return nil }
     guard let colon = url.firstIndex(of: 0x3A), colon > start, colon + 1 < end, isAsciiAlpha(url[start]) else { return nil }
     let schemeOk = url[(start + 1)..<colon].allSatisfy {
         isAsciiAlpha($0) || ($0 >= 0x30 && $0 <= 0x39) || $0 == 0x2B || $0 == 0x2D || $0 == 0x2E
@@ -63,7 +58,7 @@ final class PendingUrlQueue {
     }
 
     private func append(_ url: String, target: UInt32) {
-        if entries.count >= maxPendingUrls { entries.removeFirst() }
+        if entries.count >= NveDeepLinkPolicy.maxPendingUrls { entries.removeFirst() }
         entries.append((target, url))
     }
 

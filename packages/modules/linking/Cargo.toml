@@ -24,3 +24,7 @@ nve-test-support = { workspace = true }
 
 [lints]
 workspace = true
+
+# `nve codegen abi` writes the Swift bindings of `spec/*.nve.rs` into `apple/Sources/<swift_target>`.
+[package.metadata.nve]
+swift_target = "NveLinkingApple"

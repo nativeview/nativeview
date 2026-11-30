@@ -19,6 +19,7 @@ pub mod id;
 pub mod image;
 mod layout_asserts;
 pub mod num;
+pub mod policy;
 pub mod runtime;
 pub mod schema;
 pub mod sink;
