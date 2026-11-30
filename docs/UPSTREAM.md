@@ -112,6 +112,9 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 - **`NSTextFieldCell` pads its text by a private, alignment-dependent inset**
   - **Observed**: A borderless wrapping label lays out its text 2 pt in from each side, but 4 pt per side when the paragraph is centered (`cellSize` = text width + 4 pt left / right / natural / justified, + 8 pt centered; independent of font and size). A measurer adding a fixed 4 pt made every centered label (buttons, badges) wrap its last word or glyph onto a hidden second line: "Compac", "Dange", "en-".
   - **Mitigation**: `NveLabelCell` (`hosts/macos-shell/NveMacLabelField.mm`) sizes and draws on `NveAppleTextLayout`, and selects through its own field editor on the same container and baselines, (`hosts/apple-common`), the zero-inset TextKit layout `native_paragraph_measure` and the hit test use; `macos_text_fit_test` asserts no ink outside the measured box.
+- **An unbezeled `NSTextField` lays text out 2 pt inside its cell's drawing rect, and the field editor ignores `drawingRectForBounds:`**
+  - **Observed**: `drawingRectForBounds:` reports no horizontal inset for a borderless, unbezeled cell, yet glyphs (drawn and edited) start 2 pt further in (the text field line fragment padding); a cell overriding `drawingRectForBounds:` draws there, but `editWithFrame:` / `selectWithFrame:` place the field editor from the frame they are given.
+  - **Mitigation**: `NveInputCell` (`hosts/macos-shell/NveMacInputField.mm`) widens the CSS content box by that padding (`kTextFieldLinePadding`) and shifts the editor's frame by its drawing rect's offset from the stock one; `macos_text_fit_test` pins drawn and edited glyphs to the CSS content box.
 
 ### TextKit / Core Animation (macOS + iOS)
 

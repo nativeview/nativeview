@@ -478,6 +478,9 @@ struct NveAppleAdapter {
       h.view.frame = local;
       nve::apple::apply_corner_radius(h.view.layer, h.border_radius, local.size);
     }
+    if (h.kind == NodeKind::TextInput && [h.view conformsToProtocol:@protocol(NveContentBoxView)]) {
+      [(id<NveContentBoxView>)h.view setNveContentBox:cg_rect(g.content)];
+    }
     queue_scroll(h);
     if (g.parent != 0u) {
       if (AppleView *parent = tree->find(g.parent)) queue_scroll(*parent);

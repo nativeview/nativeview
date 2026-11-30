@@ -16,6 +16,13 @@ typedef UIColor NvePlatformColor;
 typedef UIFont NvePlatformFont;
 #endif
 
+/// A view that lays its content (input text) out in its node's CSS content box (border + padding)
+/// rather than its frame (the border box): the reconciler hands it the box, relative to the view's
+/// bounds, on every update and geometry-only move (percent padding follows the parent's width).
+@protocol NveContentBoxView
+- (void)setNveContentBox:(CGRect)contentBox;
+@end
+
 #import "NveAppleImageCache.h"
 #import "NveAppleValueBridge.h"
 

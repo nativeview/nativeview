@@ -4,6 +4,7 @@
 
 #import <AppKit/AppKit.h>
 #import "NveAppleComponentHost.h"
+#import "NveMacInputField.h"
 #import "NveMacLabelField.h"
 #import "RCTNveMacComponentView.h"
 
@@ -15,6 +16,7 @@
 #include <nve/host/drag_events.hpp>
 #include <nve/host/host_session.hpp>
 #include <nve/host/nve2_builder.hpp>
+#include <nve/host/nve2_writer.hpp>
 
 #include <array>
 #include <cmath>
@@ -154,6 +156,12 @@ inline NSData *core_table_scene() {
   std::array<uint32_t, NVE_TABLE_TEXT_INPUT_WORDS> input{};
   std::copy(std::begin(NVE_TABLE_TEXT_INPUT_DEFAULTS), std::end(NVE_TABLE_TEXT_INPUT_DEFAULTS), input.begin());
   b.patch(slot(NVE_TABLE_TEXT_INPUT_KEY), 2u, set_field(input, NVE_TABLE_TEXT_INPUT_SECURE, 1u), input);
+  std::array<uint32_t, NVE_TABLE_LAYOUT_WORDS> padded{};  // CSS padding: the input's content box
+  std::copy(std::begin(NVE_TABLE_LAYOUT_DEFAULTS), std::end(NVE_TABLE_LAYOUT_DEFAULTS), padded.begin());
+  b.patch(slot(NVE_TABLE_LAYOUT_KEY), 2u,
+          set_field(padded, NVE_TABLE_LAYOUT_PADDING_LEFT, nve::host::length_points(12.0f)) |
+              set_field(padded, NVE_TABLE_LAYOUT_PADDING_TOP, nve::host::length_points(8.0f)),
+          padded);
   b.set_string(slot(NVE_TABLE_TEXT_INPUT_KEY), 2u, NVE_TABLE_TEXT_INPUT_VALUE.word, "hunter2");
   b.set_string(slot(NVE_TABLE_TEXT_INPUT_KEY), 2u, NVE_TABLE_TEXT_INPUT_PLACEHOLDER.word, "Password");
   std::array<uint32_t, NVE_TABLE_IMAGE_WORDS> img{};

@@ -3,6 +3,7 @@
 #import "NveAppleSvgView.h"
 #import "NveAppleComponentHost.h"
 #import "NveAppleNodePress.h"
+#import "NveMacInputField.h"
 #import "NveMacLabelField.h"
 
 #include <nve/generated/nve_tables.generated.h>
@@ -248,12 +249,8 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
       return image;
     }
     case NodeKind::TextInput: {
-      NSTextField *input = node.semantics.secure_text_entry ? [[NSSecureTextField alloc] initWithFrame:NSZeroRect]
-                                                            : [[NSTextField alloc] initWithFrame:NSZeroRect];
-      input.editable = YES;
-      input.bezeled = YES;
+      NSTextField *input = nve::apple::make_input_field(node.semantics.secure_text_entry);
       input.delegate = self;
-      input.wantsLayer = YES;
       return input;
     }
     case NodeKind::Scroll: {

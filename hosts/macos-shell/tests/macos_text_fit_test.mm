@@ -5,6 +5,7 @@
 // spacing x wrap modes x widths, plus mixed-weight runs and `max_lines`. Fixed line heights place
 // glyphs as CSS does: half the leading above, half below (a button's label is vertically centered).
 #include "macos_test_support.hpp"
+#import "NveMacInputField.h"
 #import "NveMacLabelField.h"
 #import "NveAppleSupport.h"
 
@@ -295,6 +296,78 @@ void check_editor_matches_cell(const char *what, const NveTextParagraphView &pv,
   [window close];
 }
 
+/// `view` rendered into a bitmap at `kScale`, its bounds only (`ink_lines(rep, 0.0)` coordinates).
+NSBitmapImageRep *render_view(NSView *view) {
+  const NSSize size = view.bounds.size;
+  NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr
+                                                                  pixelsWide:static_cast<NSInteger>(size.width) * kScale
+                                                                  pixelsHigh:static_cast<NSInteger>(size.height) * kScale
+                                                               bitsPerSample:8
+                                                             samplesPerPixel:4
+                                                                    hasAlpha:YES
+                                                                    isPlanar:NO
+                                                              colorSpaceName:NSDeviceRGBColorSpace
+                                                                 bytesPerRow:0
+                                                                bitsPerPixel:0];
+  rep.size = size;
+  [view cacheDisplayInRect:view.bounds toBitmapImageRep:rep];
+  return rep;
+}
+
+/// A text input draws its value where a web `<input>` does: from the content box's left edge (CSS
+/// border + padding), the line's content area vertically centered in the content box; editing
+/// (the field editor) keeps it there. `content` is relative to the field's bounds.
+void check_input_text_in_content_box(float size, NSRect frame, NSRect content) {
+  NSTextField *input = nve::apple::make_input_field(false);
+  NSFont *font = nve::apple::platform_font(size, 400u, false);
+  input.font = font;
+  input.textColor = NSColor.blackColor;
+  input.stringValue = @"HHH";
+  nve::apple::NodeSemantics sem{};  // a single-line input, as the host configures it
+  nve::apple::apply_text_input_props(input, "HHH", sem, true);
+  NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, frame.size.width + 40.0, frame.size.height + 40.0)
+                                                 styleMask:NSWindowStyleMaskTitled  // can take focus
+                                                   backing:NSBackingStoreBuffered
+                                                     defer:NO];
+  window.releasedWhenClosed = NO;
+  window.contentView = [[NSView alloc] initWithFrame:window.contentView.bounds];
+  input.frame = NSOffsetRect(frame, 20.0, 20.0);
+  [window.contentView addSubview:input];
+  [(id<NveContentBoxView>)input setNveContentBox:content];
+  // The secure variant lays out the same rect.
+  NSTextField *secure = nve::apple::make_input_field(true);
+  secure.font = font;
+  nve::apple::apply_text_input_props(secure, "HHH", sem, true);
+  [(id<NveContentBoxView>)secure setNveContentBox:content];
+  const NSRect bounds = NSMakeRect(0, 0, frame.size.width, frame.size.height);
+  CHECK(NSEqualRects([secure.cell drawingRectForBounds:bounds], [input.cell drawingRectForBounds:bounds]));
+  const CGFloat baseline = NSMidY(content) - (font.ascender - font.descender) * 0.5 + font.ascender;
+  const auto placed = [&](const char *state, const std::vector<InkBox> &ink) {
+    const bool ok = ink.size() == 1u && ink[0].left >= NSMinX(content) && ink[0].left <= NSMinX(content) + 1.5 &&
+                    std::fabs(ink[0].bottom - baseline) <= 0.75 && std::fabs(ink[0].top - (baseline - font.capHeight)) <= 0.75;
+    if (!ok) {
+      std::fprintf(stderr, "  input text off its content box (%s, %.0fpt, box %.0f,%.0f %.0fx%.0f): %zu line(s)", state,
+                   size, NSMinX(content), NSMinY(content), content.size.width, content.size.height, ink.size());
+      if (!ink.empty()) {
+        std::fprintf(stderr, " ink x %.2f.. y %.2f..%.2f, CSS x %.2f cap top %.2f baseline %.2f", ink[0].left, ink[0].top,
+                     ink[0].bottom, NSMinX(content), baseline - font.capHeight, baseline);
+      }
+      std::fprintf(stderr, "\n");
+    }
+    CHECK(ok);
+  };
+  placed("drawn", ink_lines(render_view(input), 0.0));
+  CHECK([window makeFirstResponder:input]);
+  [input selectText:nil];  // what becoming first responder does in a key window
+  NSTextView *editor = (NSTextView *)input.currentEditor;
+  CHECK([editor isKindOfClass:[NSTextView class]]);
+  editor.insertionPointColor = NSColor.clearColor;
+  editor.selectedRange = NSMakeRange(3u, 0u);
+  placed("editing", ink_lines(render_view(input), 0.0));
+  [window makeFirstResponder:nil];
+  [window close];
+}
+
 }  // namespace
 
 int main() {
@@ -390,6 +463,14 @@ int main() {
       const NveTextRun mixed[2] = {h_run(0u, 2u, 13.0f, 400u, lh * 1.5f), h_run(2u, 1u, 26.0f, 800u, lh * 1.5f)};
       check_editor_matches_cell("mixed sizes", paragraph("H H", mixed, 2u, NVE_TEXT_ALIGN_LEFT, NVE_WHITE_SPACE_NORMAL),
                                 INFINITY);
+      cases += 3;
+    }
+
+    // Text inputs: border 1 + padding (12, 8) as `nve_ui::Input`, a taller box, no padding at all.
+    for (const float size : {13.0f, 15.0f, 20.0f}) {
+      check_input_text_in_content_box(size, NSMakeRect(0, 0, 220, 44), NSMakeRect(13, 9, 194, 26));
+      check_input_text_in_content_box(size, NSMakeRect(0, 0, 220, 64), NSMakeRect(13, 9, 194, 46));
+      check_input_text_in_content_box(size, NSMakeRect(0, 0, 220, 30), NSMakeRect(0, 0, 220, 30));
       cases += 3;
     }
 

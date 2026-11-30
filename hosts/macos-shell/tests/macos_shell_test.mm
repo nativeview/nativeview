@@ -113,6 +113,12 @@ int main() {
     CHECK([input isKindOfClass:[NSSecureTextField class]]);
     CHECK([((NSTextField *)input).stringValue isEqualToString:@"hunter2"]);
     CHECK([((NSTextField *)input).placeholderString isEqualToString:@"Password"]);
+    // Its text lays out in the CSS content box (padding 12 left, 8 top), not the border box.
+    CHECK([input isKindOfClass:[NveSecureInputTextField class]]);
+    const CGRect inputContent = ((NveSecureInputTextField *)input).nveContentBox;
+    CHECK(near(inputContent.origin.x, 12.0) && near(inputContent.origin.y, 8.0) &&
+          near(inputContent.size.width, input.bounds.size.width - 12.0) &&
+          near(inputContent.size.height, input.bounds.size.height - 8.0));
     NSView *image = [scene nativeViewForNodeId:3u];
     CHECK([image isKindOfClass:[NveAppleImageView class]] && ((NveAppleImageView *)image).image != nil);
     NSColor *tint = [((NveAppleImageView *)image).contentTintColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];

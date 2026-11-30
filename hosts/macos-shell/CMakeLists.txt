@@ -52,6 +52,7 @@ add_library(nve_macos_shell_lib STATIC
   "${NVE_APPLE_COMMON_DIR}/NveAppleComponentHost+Session.mm"
   "${NVE_APPLE_COMMON_DIR}/NveAppleComponentHost+TopLayer.mm"
   "${NVE_APPLE_COMMON_DIR}/NveAppleComponentViewBase.mm"
+  NveMacInputField.mm
   NveMacLabelField.mm
   NveMacWindowManager.mm
   RCTNveMacComponentView.mm
