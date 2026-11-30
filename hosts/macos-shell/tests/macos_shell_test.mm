@@ -445,6 +445,19 @@ int main() {
       CHECK(((NveAppleImageView *)[v4 nativeViewForNodeId:2u]).image == nil);
     }
 
+    // 7b. The root's style paints on the host view: its radius follows the host's size (CSS
+    //     scales `radius.full` down to half the shorter side; above that CA draws nothing).
+    {
+      RCTNveMacComponentView *pill = make_view();
+      CHECK([pill.nveHost submitNve2Frame:rounded_root_scene()]);
+      CHECK(near(pill.layer.cornerRadius, 150.0) && pill.layer.backgroundColor != nil);
+      [pill setFrameSize:NSMakeSize(200, 80)];
+      CHECK(near(pill.layer.cornerRadius, 40.0));
+      [pill setFrameSize:NSMakeSize(600, 500)];
+      CHECK(near(pill.layer.cornerRadius, 250.0));
+      CHECK(oversized_corner_radii(pill) == 0u);
+    }
+
     // 8. Pairing errors surface the runtime's diagnostics.
     CHECK(![scene connectPairedEndpoint:@"" token:@"" surfaceId:1u error:&err] && err.localizedDescription.length > 0);
     CHECK(!scene.isPaired);

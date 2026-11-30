@@ -7,6 +7,11 @@
 
 @implementation NveLabelCell {
   NveAppleTextLayout *_layout;  // the last drawn layout, reused while text, width, and line cap hold
+  // This cell's field editor (built on first selection): the text storage owns the TextKit 1
+  // stack the text view draws, which references it weakly; the layout manager's delegate is weak.
+  NSTextStorage *_editorStorage;
+  NSTextView *_editor;
+  NveCssLineBaselines *_editorBaselines;
 }
 
 - (uint32_t)nveMaxLines {
@@ -39,37 +44,25 @@
   [[self nveLayoutForWidth:cellFrame.size.width] drawAtPoint:cellFrame.origin];
 }
 
-/// The field editor lays text out as plain TextKit: its own `lineFragmentPadding` on each side and
-/// fixed line heights anchored at the bottom. Outsetting its frame by that padding and lifting it
-/// by the layout's first-line lift keeps selected text where `drawInteriorWithFrame:` drew it.
-- (NSRect)nveEditorFrame:(NSRect)rect editor:(NSText *)editor {
-  const CGFloat pad =
-      [editor isKindOfClass:[NSTextView class]] ? ((NSTextView *)editor).textContainer.lineFragmentPadding : 0.0;
-  NSRect frame = NSInsetRect(rect, -pad, 0.0);
-  frame.origin.y -= [self nveLayoutForWidth:rect.size.width].firstLineLift;
-  return frame;
-}
-
-- (void)selectWithFrame:(NSRect)rect
-                 inView:(NSView *)controlView
-                 editor:(NSText *)textObj
-               delegate:(id)delegate
-                  start:(NSInteger)selStart
-                 length:(NSInteger)selLength {
-  [super selectWithFrame:[self nveEditorFrame:rect editor:textObj]
-                  inView:controlView
-                  editor:textObj
-                delegate:delegate
-                   start:selStart
-                  length:selLength];
-}
-
-- (void)editWithFrame:(NSRect)rect
-               inView:(NSView *)controlView
-               editor:(NSText *)textObj
-             delegate:(id)delegate
-                event:(NSEvent *)event {
-  [super editWithFrame:[self nveEditorFrame:rect editor:textObj] inView:controlView editor:textObj delegate:delegate event:event];
+/// The window's shared field editor lays text out as plain TextKit (line fragment padding, bottom-
+/// anchored fixed line heights, every line), so selected text would jump and lose its line cap.
+/// This cell's own editor lays it out on the container and baselines `drawInteriorWithFrame:` uses.
+- (NSTextView *)fieldEditorForView:(NSView *)controlView {
+  if (_editor == nil) {
+    _editorStorage = [[NSTextStorage alloc] init];
+    NSLayoutManager *layout = [[NSLayoutManager alloc] init];
+    _editorBaselines = [[NveCssLineBaselines alloc] init];
+    layout.delegate = _editorBaselines;
+    NSTextContainer *container =
+        [[NSTextContainer alloc] initWithSize:NSMakeSize(controlView.bounds.size.width, CGFLOAT_MAX)];
+    container.widthTracksTextView = YES;
+    [layout addTextContainer:container];
+    [_editorStorage addLayoutManager:layout];
+    _editor = [[NSTextView alloc] initWithFrame:controlView.bounds textContainer:container];
+    _editor.fieldEditor = YES;
+  }
+  nve::apple::configure_css_text_container(_editor.textContainer, self.nveMaxLines);
+  return _editor;
 }
 
 @end
@@ -90,6 +83,7 @@
     self.lineBreakMode = NSLineBreakByWordWrapping;
     self.cell.wraps = YES;
     self.cell.scrollable = NO;
+    self.allowsEditingTextAttributes = YES;  // the field editor shows the attributed runs, not `font`
     self.wantsLayer = YES;
   }
   return self;

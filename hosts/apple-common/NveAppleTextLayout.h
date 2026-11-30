@@ -6,13 +6,24 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/// `NSLayoutManagerDelegate` putting each fixed-height line's (`minimumLineHeight ==
+/// maximumLineHeight`) baseline where CSS does (CSS 2.1 §10.8.1 half-leading, from the fonts
+/// TextKit actually set on that line, fallbacks included) instead of TextKit's bottom-anchored one;
+/// line rects are unchanged. Layout managers hold delegates weakly: the owner keeps it alive.
+@interface NveCssLineBaselines : NSObject <NSLayoutManagerDelegate>
+@end
+
+namespace nve::apple {
+
+/// Zero `lineFragmentPadding` (CSS text starts at the content edge) and, for `max_lines > 0`, at
+/// most that many lines, the last one ending in an ellipsis as `-webkit-line-clamp` does.
+void configure_css_text_container(NSTextContainer *container, uint32_t max_lines);
+
+}  // namespace nve::apple
+
 /// One zero-inset TextKit layout of an attributed string at a box width: the single geometry Apple
-/// hosts draw, hit-test, and place the field editor with (`native_paragraph_measure` sizes the box
-/// with the same TextKit line breaking). Each fixed-height line (`minimumLineHeight ==
-/// maximumLineHeight`) gets its baseline where CSS puts it (CSS 2.1 §10.8.1 half-leading, from the
-/// fonts TextKit actually set on that line, fallbacks included) instead of TextKit's bottom-anchored
-/// one; line rects, and so the measured size, are unchanged. `max_lines > 0` caps the lines and
-/// ends the last one with an ellipsis, as `-webkit-line-clamp` does.
+/// hosts measure (`native_paragraph_measure`), draw, and hit-test with, on
+/// `configure_css_text_container` and `NveCssLineBaselines`.
 @interface NveAppleTextLayout : NSObject
 
 - (instancetype)initWithText:(NSAttributedString *)text width:(CGFloat)width maxLines:(uint32_t)maxLines;
@@ -34,10 +45,6 @@ NS_ASSUME_NONNULL_BEGIN
 /// UTF-16 index of the character whose glyph box holds `point` (layout coordinates, top-left
 /// origin), or `NSNotFound` outside every glyph (between lines, past a line's end, trailing spaces).
 - (NSUInteger)characterIndexAtPoint:(CGPoint)point;
-
-/// How far this layout lifts its first line's glyphs above TextKit's default placement (what a
-/// plain TextKit view, e.g. the field editor, would draw), in points.
-@property (nonatomic, readonly) CGFloat firstLineLift;
 
 @end
 

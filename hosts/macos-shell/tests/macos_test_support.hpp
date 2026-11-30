@@ -189,6 +189,24 @@ inline NSData *core_table_scene() {
   return [NSData dataWithBytes:frame.data() length:frame.size()];
 }
 
+/// ROOT(1) as a `radius.full` pill (`border-radius: 999`, filled) around one empty child.
+inline NSData *rounded_root_scene() {
+  Nve2FrameBuilder b;
+  b.declare_core_tables().create_nodes({1u, 2u});
+  std::array<uint32_t, NVE_TABLE_VISUAL_WORDS> visual{};
+  std::copy(std::begin(NVE_TABLE_VISUAL_DEFAULTS), std::end(NVE_TABLE_VISUAL_DEFAULTS), visual.begin());
+  const float radius = 999.0f;
+  uint32_t radius_bits = 0u;
+  std::memcpy(&radius_bits, &radius, sizeof radius_bits);
+  b.patch(Nve2FrameBuilder::core_slot(Key64{NVE_TABLE_VISUAL_KEY}), 1u,
+          set_field(visual, NVE_TABLE_VISUAL_BORDER_RADIUS, radius_bits) |
+              set_field(visual, NVE_TABLE_VISUAL_BACKGROUND, 0xFF2060F0u),
+          visual);
+  b.set_children(1u, {2u});
+  const std::vector<uint8_t> frame = b.finish();
+  return [NSData dataWithBytes:frame.data() length:frame.size()];
+}
+
 /// Typography cascade scene. Keyframe: ROOT(1) -> parent(2, Typography 30pt) -> [mid(3) -> leaf(4),
 /// recycled leaf `5 | 1 << 24`]; `revision` 2 changes the parent to 20pt and dirties `mid`'s
 /// Visual (a dirty non-typography child between the change and `leaf`); revision 3 detaches the

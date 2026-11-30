@@ -4,6 +4,11 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Apple Hosts: Selection, Root Radius, and Open Label Items
+
+- **Selected labels keep their layout**: a selectable label handed its text to the window's shared field editor, plain TextKit that showed every line past `max_lines`, anchored fixed line heights at the bottom, and (once labels stopped setting the field-level `font`) drew the cell's default 13 pt font. `NveLabelCell` now returns its own field editor (`fieldEditorForView:`) on the same container (`configure_css_text_container`: zero padding, line cap, ellipsis) and baselines (`NveCssLineBaselines`, split out of `NveAppleTextLayout`) the cell draws with, and the field shows its attributed runs (`allowsEditingTextAttributes`). `macos_text_fit_test` compares the selected label's ink lines with the cell's (wrapped + centered, `max_lines 2`, mixed sizes); the shared editor fails all 6 cases.
+- **Root radius follows the host size**: `macos_shell_test` pins a `radius.full` root re-clamped at 400x300, 200x80, and 600x500 (a resize moves the root, which re-runs `update_root` on the new bounds).
+
 ## Backend Slimming S0/S1 Review 2: The Growth Guard Runs Where Changes Land
 
 - **Growth guard on `main`**: changes land directly on `main`, where `merge-base HEAD origin/main == HEAD`, so the guard compared nothing. Now a tracked `scripts/hooks/pre-push` (`git config core.hooksPath scripts/hooks`) checks remote `main`..pushed commit (`NVE_PLACEMENT_BASE` / new `NVE_PLACEMENT_HEAD`), and `.github/workflows/placement-growth.yml` checks every push to `main` (`before`..`sha`, `HEAD~1` for a new branch). A local run with base == HEAD says it compared only uncommitted edits.

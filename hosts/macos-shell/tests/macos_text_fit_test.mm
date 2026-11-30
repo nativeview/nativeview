@@ -133,9 +133,9 @@ struct InkBox {
   CGFloat left = INFINITY, right = -INFINITY, top = INFINITY, bottom = -INFINITY;
 };
 
-/// One band of inked rows per line of `H`s: `top` is the cap top, `bottom` the baseline.
-std::vector<InkBox> ink_lines(NveLabelTextField *label, Measured box) {
-  NSBitmapImageRep *rep = render_unclipped(label, box);
+/// One band of inked rows per line of `H`s in `rep` (at `kScale`, its box `margin` points in from
+/// the top-left): `top` is the cap top, `bottom` the baseline, in points from the box's top-left.
+std::vector<InkBox> ink_lines(NSBitmapImageRep *rep, CGFloat margin) {
   const Ink ink(rep);
   std::vector<InkBox> lines;
   bool inLine = false;
@@ -146,13 +146,13 @@ std::vector<InkBox> ink_lines(NveLabelTextField *label, Measured box) {
       if (left < 0) left = x;
       right = x;
     }
-    const CGFloat row = static_cast<CGFloat>(y) / kScale - kMargin;
+    const CGFloat row = static_cast<CGFloat>(y) / kScale - margin;
     if (left >= 0) {
       if (!inLine) lines.push_back(InkBox{INFINITY, -INFINITY, row, row});
       inLine = true;
       InkBox &line = lines.back();
-      line.left = std::min(line.left, static_cast<CGFloat>(left) / kScale - kMargin);
-      line.right = std::max(line.right, static_cast<CGFloat>(right + 1) / kScale - kMargin);
+      line.left = std::min(line.left, static_cast<CGFloat>(left) / kScale - margin);
+      line.right = std::max(line.right, static_cast<CGFloat>(right + 1) / kScale - margin);
       line.bottom = row + 1.0 / kScale;
     } else {
       inLine = false;
@@ -160,6 +160,8 @@ std::vector<InkBox> ink_lines(NveLabelTextField *label, Measured box) {
   }
   return lines;
 }
+
+std::vector<InkBox> ink_lines(NveLabelTextField *label, Measured box) { return ink_lines(render_unclipped(label, box), kMargin); }
 
 NveLabelTextField *mounted_label(const NveTextParagraphView &pv, Measured box) {
   NveLabelTextField *label = [[NveLabelTextField alloc] initWithFrame:NSMakeRect(0, 0, box.width, box.height)];
@@ -233,6 +235,64 @@ void check_hit_matches_ink(uint8_t align, float size, float line_height, float b
                  ink.bottom, center, gap, above);
   }
   CHECK(center && gap && above);
+}
+
+/// A selectable label's text stays put when selection starts: with the field editor drawing it
+/// (empty selection, so no highlight), the label shows the same lines, as many (`max_lines`
+/// included), at the same places, as its cell drew before.
+void check_editor_matches_cell(const char *what, const NveTextParagraphView &pv, float max_width) {
+  const Measured box = measure(pv, max_width);
+  NveLabelTextField *label = mounted_label(pv, box);
+  label.selectable = YES;
+  NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, box.width + 40.0, box.height + 40.0)
+                                                 styleMask:NSWindowStyleMaskTitled  // can take focus
+                                                   backing:NSBackingStoreBuffered
+                                                     defer:NO];
+  window.releasedWhenClosed = NO;
+  NSView *content = [[NSView alloc] initWithFrame:window.contentView.bounds];
+  window.contentView = content;
+  label.frame = NSMakeRect(20.0, 20.0, box.width, box.height);
+  [content addSubview:label];
+  const auto render = [&] {
+    [window.contentView layoutSubtreeIfNeeded];
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:nullptr
+                                                                    pixelsWide:static_cast<NSInteger>(std::ceil(box.width)) * kScale
+                                                                    pixelsHigh:static_cast<NSInteger>(std::ceil(box.height)) * kScale
+                                                                 bitsPerSample:8
+                                                               samplesPerPixel:4
+                                                                      hasAlpha:YES
+                                                                      isPlanar:NO
+                                                                colorSpaceName:NSDeviceRGBColorSpace
+                                                                   bytesPerRow:0
+                                                                  bitsPerPixel:0];
+    rep.size = NSMakeSize(std::ceil(box.width), std::ceil(box.height));
+    [label cacheDisplayInRect:label.bounds toBitmapImageRep:rep];
+    return ink_lines(rep, 0.0);
+  };
+  const std::vector<InkBox> cell = render();
+  CHECK([window makeFirstResponder:label]);
+  [label selectText:nil];  // what becoming first responder does in a key window
+  NSText *editor = label.currentEditor;
+  CHECK(editor != nil);
+  editor.selectedRange = NSMakeRange(0u, 0u);
+  const std::vector<InkBox> edited = render();
+  bool same = editor != nil && cell.size() == edited.size() && !cell.empty();
+  for (size_t i = 0; same && i < cell.size(); ++i) {
+    same = std::fabs(cell[i].top - edited[i].top) <= 0.5 && std::fabs(cell[i].bottom - edited[i].bottom) <= 0.5 &&
+           std::fabs(cell[i].left - edited[i].left) <= 0.5 && std::fabs(cell[i].right - edited[i].right) <= 0.5;
+  }
+  if (!same) {
+    std::fprintf(stderr, "  field editor moved text: %s: cell %zu line(s), editor %zu line(s)\n", what, cell.size(),
+                 edited.size());
+    for (size_t i = 0; i < std::max(cell.size(), edited.size()); ++i) {
+      const InkBox c = i < cell.size() ? cell[i] : InkBox{}, e = i < edited.size() ? edited[i] : InkBox{};
+      std::fprintf(stderr, "    line %zu: cell x %.1f..%.1f y %.1f..%.1f  editor x %.1f..%.1f y %.1f..%.1f\n", i,
+                   c.left, c.right, c.top, c.bottom, e.left, e.right, e.top, e.bottom);
+    }
+  }
+  CHECK(same);
+  [window makeFirstResponder:nil];
+  [window close];
 }
 
 }  // namespace
@@ -317,6 +377,20 @@ int main() {
         check_hit_matches_ink(align, 15.0f, 15.0f * ratio, 120.0f);
         cases += 1;
       }
+    }
+
+    // Selecting a label hands its text to the field editor without moving or uncapping it.
+    for (const float ratio : {1.2f, 2.4f}) {
+      const float lh = std::round(15.0f * ratio * 2.0f) / 2.0f;
+      const NveTextRun run = h_run(0u, 7u, 15.0f, 600u, lh);
+      NveTextParagraphView pv = paragraph("H H H H", &run, 1u, NVE_TEXT_ALIGN_CENTER, NVE_WHITE_SPACE_NORMAL);
+      check_editor_matches_cell("wrapped, centered", pv, 0.0f);
+      pv.max_lines = 2u;
+      check_editor_matches_cell("max_lines 2", pv, 0.0f);
+      const NveTextRun mixed[2] = {h_run(0u, 2u, 13.0f, 400u, lh * 1.5f), h_run(2u, 1u, 26.0f, 800u, lh * 1.5f)};
+      check_editor_matches_cell("mixed sizes", paragraph("H H", mixed, 2u, NVE_TEXT_ALIGN_LEFT, NVE_WHITE_SPACE_NORMAL),
+                                INFINITY);
+      cases += 3;
     }
 
     std::printf("macos_text_fit_test: %s (%d case(s), %d failure(s))\n", g_failures == 0 ? "ok" : "FAILED", cases,

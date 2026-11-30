@@ -19,9 +19,10 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, strong, nullable) NSColor *nveOverlineColor;
 @end
 
-/// `NSTextFieldCell` without its private text insets (2pt per side, 4pt when centered): sizes,
-/// draws, and places the field editor on the zero-inset layout the measurer uses (one cached
-/// `NveAppleTextLayout` per cell).
+/// `NSTextFieldCell` without its private text insets (2pt per side, 4pt when centered): sizes and
+/// draws on the zero-inset layout the measurer uses (one cached `NveAppleTextLayout` per cell), and
+/// selects through its own field editor on the same container and CSS baselines, so selected text
+/// stays put and keeps its `max_lines` cap.
 @interface NveLabelCell : NSTextFieldCell
 @end
 

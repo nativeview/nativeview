@@ -14,14 +14,22 @@ CGFloat fixed_line_height(NSParagraphStyle *para) {
 
 }  // namespace
 
-@interface NveAppleTextLayout () <NSLayoutManagerDelegate>
-@end
+namespace nve::apple {
+
+void configure_css_text_container(NSTextContainer *container, uint32_t max_lines) {
+  container.lineFragmentPadding = 0.0;
+  container.maximumNumberOfLines = static_cast<NSUInteger>(max_lines);
+  // Truncation applies to the last line only; without a cap, lines wrap as their paragraph says.
+  container.lineBreakMode = max_lines > 0u ? NSLineBreakByTruncatingTail : NSLineBreakByWordWrapping;
+}
+
+}  // namespace nve::apple
 
 @implementation NveAppleTextLayout {
   NSTextStorage *_storage;  // owns `_layout`, which only references it weakly
   NSLayoutManager *_layout;
   NSTextContainer *_container;
-  BOOL _sawFirstLine;
+  NveCssLineBaselines *_baselines;  // `_layout`'s (weak) delegate
 }
 
 - (instancetype)initWithText:(NSAttributedString *)text width:(CGFloat)width maxLines:(uint32_t)maxLines {
@@ -31,13 +39,10 @@ CGFloat fixed_line_height(NSParagraphStyle *para) {
     _maxLines = maxLines;
     _storage = [[NSTextStorage alloc] initWithAttributedString:_text];
     _layout = [[NSLayoutManager alloc] init];
-    _layout.delegate = self;
+    _baselines = [[NveCssLineBaselines alloc] init];
+    _layout.delegate = _baselines;
     _container = [[NSTextContainer alloc] initWithSize:CGSizeMake(width, CGFLOAT_MAX)];
-    _container.lineFragmentPadding = 0.0;
-    if (maxLines > 0u) {
-      _container.maximumNumberOfLines = static_cast<NSUInteger>(maxLines);
-      _container.lineBreakMode = NSLineBreakByTruncatingTail;  // applies to the last line only
-    }
+    nve::apple::configure_css_text_container(_container, maxLines);
     [_layout addTextContainer:_container];
     [_storage addLayoutManager:_layout];
     [_layout ensureLayoutForTextContainer:_container];
@@ -81,7 +86,9 @@ CGFloat fixed_line_height(NSParagraphStyle *para) {
   return index;
 }
 
-#pragma mark - NSLayoutManagerDelegate
+@end
+
+@implementation NveCssLineBaselines
 
 - (BOOL)layoutManager:(NSLayoutManager *)layoutManager
     shouldSetLineFragmentRect:(inout CGRect *)lineFragmentRect
@@ -92,16 +99,17 @@ CGFloat fixed_line_height(NSParagraphStyle *para) {
   (void)lineFragmentRect;
   (void)lineFragmentUsedRect;
   (void)textContainer;
+  NSTextStorage *storage = layoutManager.textStorage;
   const NSRange chars = [layoutManager characterRangeForGlyphRange:glyphRange actualGlyphRange:nullptr];
-  if (chars.length == 0u) return NO;
+  if (storage == nil || chars.length == 0u || NSMaxRange(chars) > storage.length) return NO;
   // TextKit lays the line out with the paragraph style at its first character.
   const CGFloat height =
-      fixed_line_height([_storage attribute:NSParagraphStyleAttributeName atIndex:chars.location effectiveRange:nullptr]);
+      fixed_line_height([storage attribute:NSParagraphStyleAttributeName atIndex:chars.location effectiveRange:nullptr]);
   if (height <= 0.0) return NO;
   // CSS: every inline box puts half its leading above its content area; the line's baseline sits
   // below the tallest such top (all of this line's runs share the line height).
   __block CGFloat baseline = 0.0;
-  [_storage enumerateAttribute:NSFontAttributeName
+  [storage enumerateAttribute:NSFontAttributeName
                        inRange:chars
                        options:0
                     usingBlock:^(NvePlatformFont *font, NSRange, BOOL *) {
@@ -110,10 +118,6 @@ CGFloat fixed_line_height(NSParagraphStyle *para) {
                       baseline = std::max(baseline, (height - content) * 0.5 + font.ascender);
                     }];
   if (baseline <= 0.0) return NO;
-  if (!_sawFirstLine) {
-    _sawFirstLine = YES;
-    _firstLineLift = *baselineOffset - baseline;
-  }
   *baselineOffset = baseline;
   return YES;
 }
