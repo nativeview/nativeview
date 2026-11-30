@@ -112,7 +112,7 @@ public typealias NveSvgTable = NveModuleTables.Svg
 /// The published core and built-in module tables of one borrowed scene, read through `NveTables`.
 public struct NveRuntimeTables {
     public let scene: NveScene
-    public let layout, visual, typography, text, image, scroll, accessibility, textInput, link, interaction, overlay, canvas, svg: TableReader?
+    public let layout, visual, typography, text, image, scroll, accessibility, textInput, link, interaction, canvas, svg: TableReader?
 
     public init(scene: NveScene) {
         self.scene = scene
@@ -126,7 +126,6 @@ public struct NveRuntimeTables {
         textInput = scene.table(key: NveTables.TextInput.key)
         link = scene.table(key: NveTables.Link.key)
         interaction = scene.table(key: NveTables.Interaction.key)
-        overlay = scene.table(key: NveTables.Overlay.key)
         canvas = scene.table(key: NveCanvasTable.key)
         svg = scene.table(key: NveSvgTable.key)
     }
@@ -217,7 +216,12 @@ public struct NveRuntimeTables {
     public func isImage(_ i: Int) -> Bool { row(image, i) != nil }
     public func isLink(_ i: Int) -> Bool { row(link, i) != nil }
     public func isCanvas(_ i: Int) -> Bool { row(canvas, i) != nil }
-    public func hasOverlay(_ i: Int) -> Bool { row(overlay, i) != nil }
+    /// In the top layer this frame (`top_layer_states == HOISTED`): the portal paints it, so it
+    /// leaves its parent's children. A closed or non-hoisted overlay root stays nested (hidden
+    /// through `box_kinds`); the runtime dirties the node and its parent when hoisting flips.
+    public func isHoisted(_ i: Int) -> Bool {
+        scene.nodeId(at: i).map { scene.topLayerState(for: $0) == .hoisted } ?? false
+    }
     public func isInteractive(_ i: Int) -> Bool { row(interaction, i) != nil || isLink(i) }
 
     public func isDisabled(_ i: Int) -> Bool {
@@ -398,7 +402,7 @@ public struct NveRuntimeTables {
         var needsSort = false
         var lastZ: Int32 = .min
         for raw in ids {
-            guard let c = scene.index(of: NodeId(raw: raw)), !scene.isInline(c), !hasOverlay(c) else { continue }
+            guard let c = scene.index(of: NodeId(raw: raw)), !scene.isInline(c), !isHoisted(c) else { continue }
             let z = zIndex(c)
             needsSort = needsSort || z < lastZ
             lastZ = max(lastZ, z)

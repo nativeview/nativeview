@@ -542,6 +542,11 @@ final class NveRuntimeHostTests: XCTestCase {
             XCTAssertEqual(t.visibility(hiddenLayout.index), .hidden)
             XCTAssertTrue(t.isDisplayNone(closedOverlay.index))
             XCTAssertEqual(t.visibility(closedOverlay.index), .hidden)
+            // Only the hoisted overlay leaves its parent's children (the portal paints it); the
+            // closed overlay root stays nested, hidden through `box_kinds`.
+            XCTAssertTrue(t.isHoisted(openOverlay.index))
+            XCTAssertFalse(t.isHoisted(closedOverlay.index))
+            XCTAssertEqual(t.paintOrderedChildren(root.index), [hiddenLayout.index, closedOverlay.index])
             XCTAssertFalse(t.isDisplayNone(openOverlay.index))
             XCTAssertNotEqual(t.visibility(openOverlay.index), .hidden)
         }
