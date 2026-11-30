@@ -169,14 +169,17 @@ int main() {
     CHECK([overlayCont hitTest:NSMakePoint(2, 2)] == nil && [contentCont hitTest:NSMakePoint(10, 10)] != nil);
     CHECK(![host pressTopLayerAtPoint:CGPointMake(2, 2) hitView:nil] && host.closeRequestTargetNodeId == 0u);
 
-    // Closed with focus inside: focus returns to its opener. Detached, not destroyed; reopening
-    // reuses the very same views.
+    // Closed with focus inside: focus returns to its opener. Only a HOISTED root leaves its DOM
+    // parent (`f66c51918`): the closed dialog leaves the top layer and stays nested in the content,
+    // hidden through its `NONE` box kind (`layer.opacity` 0), not destroyed; reopening reuses the
+    // very same views.
     CHECK([host submitNve2Frame:overlay_scene(6u, 0u, NVE_OVERLAY_LAYER_MODAL)]);
     CHECK(focused(window) == bgField);
-    CHECK(overlayCont.subviews.count == 0u && dialog.superview == nil && ![modalField isDescendantOf:view]);
+    CHECK(overlayCont.subviews.count == 0u && dialog.superview != nil && ![dialog isDescendantOf:overlayCont]);
+    CHECK([modalField isDescendantOf:view] && dialog.layer.opacity == 0.0f);
     CHECK([view nativeViewForNodeId:kOverlay] == dialog && [view nativeViewForNodeId:kModalField] == modalField);
     CHECK([host submitNve2Frame:overlay_scene(7u, kModal, NVE_OVERLAY_LAYER_MODAL)]);
-    CHECK([view nativeViewForNodeId:kOverlay] == dialog && dialog.superview == overlayCont);
+    CHECK([view nativeViewForNodeId:kOverlay] == dialog && dialog.superview == overlayCont && dialog.layer.opacity > 0.0f);
     CHECK([modalField isDescendantOf:overlayCont] && !modalField.isHiddenOrHasHiddenAncestor);
     CHECK([view nativeViewForNodeId:kModalField] == modalField && [modalField.stringValue isEqualToString:@"draft"]);
 
