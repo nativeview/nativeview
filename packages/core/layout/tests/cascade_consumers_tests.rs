@@ -344,6 +344,7 @@ fn stacking_plan_build_visits_the_cascade_once_per_node() {
         StyleCascade {
             responsive: &counting,
             interaction: None,
+            inert: None,
         },
         |_, base| base,
     );

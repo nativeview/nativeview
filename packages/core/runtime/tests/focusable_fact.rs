@@ -1,14 +1,16 @@
 //! The `focusable` scene fact (`SceneFact::Focusable`) is `nve_engine::is_focusable_node` per
-//! slot, republished every frame: a node stops being focusable when it is hidden by a
-//! `display: none` ancestor, disabled through an ancestor, inside a closed overlay, removed, or
-//! loses its focus affordance; hosts that own focus read only this fact.
+//! slot (the rule engine focus moves read too): a node stops being focusable when it is hidden by
+//! a `display: none` ancestor, disabled through an ancestor, inside a closed overlay, inert under
+//! the topmost modal, `visibility: hidden` (CSS-inherited, an explicit `visible` overrides it),
+//! removed, or loses its focus affordance; hosts that own focus read only this fact. A frame that
+//! commits nothing republishes the same answers.
 
 use nve_abi::{SceneFact, SceneFactShape};
 use nve_engine::Viewport;
 use nve_runtime::{RuntimeBuilder, SurfaceRuntime};
 use nve_store::wire::WireEncoder;
 use nve_store::{ChangeSet, Length, NodeId, NodeStore};
-use nve_tables::tables::{Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer};
+use nve_tables::tables::{Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, Visibility, Visual};
 
 fn focusable_fact(rt: &SurfaceRuntime) -> Vec<u8> {
     let guard = rt.acquire_scene().expect("acquire");
@@ -91,4 +93,34 @@ fn focusable_fact_follows_display_disabled_closed_overlays_and_removal() {
     let f = focusable_fact(&h.rt);
     assert_eq!((at(&f, hidden_btn), at(&f, disabled_btn), at(&f, overlay_btn)), (1, 1, 1));
     assert_eq!((at(&f, button), at(&f, tab)), (0, 0), "lost affordance; removed slot");
+
+    // The open overlay turns modal: everything outside it is inert, its own content is not.
+    {
+        let mut tx = h.store.tx();
+        tx.edit::<Interaction>(button).focusable(true);
+        tx.edit::<Overlay>(overlay).layer(OverlayLayer::Modal);
+        tx.commit_into(&mut h.changes);
+    }
+    h.submit();
+    let f = focusable_fact(&h.rt);
+    assert_eq!((at(&f, button), at(&f, hidden_btn), at(&f, disabled_btn)), (0, 0, 0), "inert under the modal");
+    assert_eq!(at(&f, overlay_btn), 1, "inside the topmost modal");
+    // A frame that commits nothing keeps the answers.
+    h.submit();
+    assert_eq!(focusable_fact(&h.rt), f, "nothing changed");
+
+    // Back to a popover; `visibility: hidden` hides a subtree, an explicit `visible` child shows.
+    {
+        let mut tx = h.store.tx();
+        tx.edit::<Overlay>(overlay).layer(OverlayLayer::Popover);
+        tx.edit::<Visual>(disabled_box).visibility(Visibility::Hidden);
+        tx.edit::<Visual>(hidden_box).visibility(Visibility::Hidden);
+        tx.edit::<Visual>(hidden_btn).visibility(Visibility::Visible);
+        tx.edit::<Visual>(button).visibility(Visibility::Hidden);
+        tx.commit_into(&mut h.changes);
+    }
+    h.submit();
+    let f = focusable_fact(&h.rt);
+    assert_eq!((at(&f, button), at(&f, disabled_btn)), (0, 0), "visibility: hidden, itself and inherited");
+    assert_eq!((at(&f, hidden_btn), at(&f, overlay_btn)), (1, 1), "explicit visible under a hidden parent");
 }

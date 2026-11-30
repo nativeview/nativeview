@@ -41,6 +41,7 @@ impl<'a> DisplayEnv<'a> {
         StyleCascade {
             responsive: self,
             interaction: self.interaction,
+            inert: None,
         }
     }
 

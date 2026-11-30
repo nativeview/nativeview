@@ -109,6 +109,7 @@ impl<'s> LayoutView<'s> {
         let effective = StyleCascade {
             responsive: &NoResponsivePatches,
             interaction: self.interaction,
+            inert: None,
         }
         .apply_state(self.store, id, base);
         StyleView {

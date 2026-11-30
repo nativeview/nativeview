@@ -20,6 +20,7 @@ impl SurfaceState {
         self.committed_store = 0;
         self.invalidate_published_view();
         self.delta.reset();
+        self.published_facts.reset_derived();
         self.scene.reset();
     }
 
@@ -39,7 +40,7 @@ impl SurfaceState {
     /// Clears all borrowed pointers in `published_view` and `published_tables` so an early error,
     /// app detach/swap, or unwind can never expose dangling pointers to `scene_acquire`.
     pub(crate) fn invalidate_published_view(&mut self) {
-        let (facts, fact_count) = self.published_facts.publish(None, 0);
+        let (facts, fact_count) = self.published_facts.publish(None, true, 0);
         self.published_view = NveSceneView {
             schema_hash: NVE_RUNTIME_SCHEMA_HASH,
             frame_id: self.frame_id.raw(),
@@ -231,7 +232,7 @@ impl SurfaceState {
 
         let rows_slice = store.node_rows();
         let frame = crate::scene_facts::FactFrame { scene: &self.scene, store, box_kinds: &self.delta.box_kinds };
-        let (facts, fact_count) = self.published_facts.publish(Some(frame), rows_slice.len());
+        let (facts, fact_count) = self.published_facts.publish(Some(frame), !changes.is_empty(), rows_slice.len());
         let text_slab = store.text_slab();
         let children_slab = store.children_slab();
         if let Some(p) = self.scene.paragraphs_mut() {

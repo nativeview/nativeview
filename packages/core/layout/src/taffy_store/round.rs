@@ -51,6 +51,7 @@ impl TaffyStoreLayout {
         StyleCascade {
             responsive,
             interaction,
+            inert: None,
         }
         .effective_box(store, id)
     }

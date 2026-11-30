@@ -205,6 +205,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         StyleCascade {
             responsive: &self.layout,
             interaction: Some(&self.interaction),
+            inert: Some(&self.overlays),
         }
     }
 

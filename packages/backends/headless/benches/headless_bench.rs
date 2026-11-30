@@ -140,6 +140,7 @@ mod native {
             let style = SceneStackingStyleSource::new(nve_layout::StyleCascade {
                     responsive: &nve_layout::NoResponsivePatches,
                     interaction: Some(&interaction),
+                    inert: None,
                 }, |_, base| base);
             let mut plan = StackingPlan::default();
             plan.build(&store, &[], &style);

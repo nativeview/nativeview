@@ -19,6 +19,7 @@ use nve_tables::tables::{
 use nve_tables::transform::Transform2D;
 
 use crate::StoreLayoutEngine;
+use crate::scene::OverlayState;
 
 /// Responsive (`@media` / `@container`) patches of one node under a layout engine's committed
 /// environment, in cascade order.
@@ -57,6 +58,9 @@ pub struct StyleCascade<'a, R: ResponsivePatches + ?Sized = dyn ResponsivePatche
     pub responsive: &'a R,
     /// Live pseudo-state; `None` resolves without state rules.
     pub interaction: Option<&'a InteractionTracker>,
+    /// The scene's overlay resolution, for modal inertness ([`SemanticStyleOracle::is_inert`]);
+    /// `None` (layout-internal cascades) treats nothing as inert.
+    pub inert: Option<&'a OverlayState>,
 }
 
 impl<R: ResponsivePatches + ?Sized> Clone for StyleCascade<'_, R> {
@@ -265,6 +269,11 @@ impl<R: ResponsivePatches + ?Sized> SemanticStyleOracle for StyleCascade<'_, R> 
                 .try_row::<Visual>(id)
                 .map_or(Visibility::Inherit, |v| v.visibility())
         })
+    }
+
+    #[inline]
+    fn is_inert(&self, store: &NodeStore, id: NodeId) -> bool {
+        self.inert.is_some_and(|o| o.is_inert_under_modal(store, id))
     }
 
     #[inline]

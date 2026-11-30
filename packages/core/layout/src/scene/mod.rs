@@ -11,6 +11,7 @@ mod commit;
 mod focus_recovery;
 mod hit_test;
 mod hit_test_helpers;
+mod hit_test_walk;
 mod interaction;
 mod light_dismiss;
 mod overlay_geometry;
@@ -107,6 +108,7 @@ pub(crate) fn cascade_of<'a, L: StoreLayoutEngine>(
     StyleCascade {
         responsive: layout,
         interaction: Some(interaction),
+        inert: None,
     }
 }
 

@@ -61,11 +61,7 @@ pub fn is_within_subtree(store: &NodeStore, node: NodeId, ancestor: NodeId) -> b
 
 /// Writes the ancestor-or-self chain of `id` (self first, bounded by
 /// [`MAX_TREE_DEPTH`]) into `chain` and returns its length.
-fn ancestor_chain(
-    store: &NodeStore,
-    id: NodeId,
-    chain: &mut [NodeId; MAX_TREE_DEPTH],
-) -> usize {
+fn ancestor_chain(store: &NodeStore, id: NodeId, chain: &mut [NodeId; MAX_TREE_DEPTH]) -> usize {
     let mut len = 0;
     any_ancestor_or_self(store, id, |nid| {
         chain[len] = nid;
@@ -250,6 +246,13 @@ pub trait SemanticStyleOracle {
             .is_some_and(|i| i.disabled())
     }
 
+    /// Inert under the topmost modal (HTML modal-dialog `inert`: neither focusable nor
+    /// targetable). Oracles without the scene's overlay resolution answer `false`.
+    #[inline]
+    fn is_inert(&self, _store: &NodeStore, _id: NodeId) -> bool {
+        false
+    }
+
     /// Whether `id` or any ancestor is [`Self::is_display_none`].
     #[inline]
     fn is_subtree_display_none(&self, store: &NodeStore, id: NodeId) -> bool {
@@ -298,7 +301,7 @@ pub fn is_subtree_pruned<O: SemanticStyleOracle>(
 
 /// Resolves CSS-inherited [`Visibility`] for `id` in O(depth) with zero allocations.
 #[inline]
-pub fn resolve_effective_visibility_hidden<O: SemanticStyleOracle>(
+pub fn resolve_effective_visibility_hidden<O: SemanticStyleOracle + ?Sized>(
     store: &NodeStore,
     oracle: &O,
     id: NodeId,

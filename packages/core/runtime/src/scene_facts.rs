@@ -3,8 +3,10 @@
 //! and the published view's drift check both read it, so every registered fact is published every
 //! frame and an unpublished fact cannot exist. Scalar facts live in a boxed array whose address
 //! never moves with the surface, so the table's borrowed pointers stay valid until the next
-//! publish. Derived per-node columns (`focusable`) are owned and grow-only: zero per-frame
-//! allocations once the store stops growing.
+//! publish. Derived per-node columns (`focusable`) are owned and grow-only (zero per-frame
+//! allocations once the store stops growing) and re-derived only when their inputs change
+//! ([`DeriveInputs`] or a store commit): scrolling, animation and relayout of a stable scene
+//! republish them untouched.
 
 use nve_abi::{slab_ptr, NodeId, NveSceneFact, SceneFact, SceneFactShape};
 use nve_layout::{DynLayoutEngine, LaidOutScene};
@@ -23,6 +25,36 @@ pub(crate) struct FactFrame<'a> {
 
 /// Fills an owned per-node column over `capacity` slots from one frame.
 type DeriveColumn = fn(&mut Vec<u8>, FactFrame<'_>, usize);
+
+/// Everything besides a store commit a derived column may read: the store instance, its
+/// capacity, both cascade epochs and the topmost modal.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct DeriveInputs {
+    store: u64,
+    capacity: usize,
+    responsive_epoch: u64,
+    interaction_epoch: u64,
+    topmost_modal: Option<NodeId>,
+}
+
+impl DeriveInputs {
+    fn of(frame: FactFrame<'_>, capacity: usize) -> Self {
+        Self {
+            store: frame.store.instance_id(),
+            capacity,
+            responsive_epoch: frame.scene.responsive_epoch(),
+            interaction_epoch: frame.scene.interaction_epoch(),
+            topmost_modal: frame.scene.topmost_modal(),
+        }
+    }
+}
+
+/// An owned derived column and the inputs it reflects (`None`: never derived, or reset).
+#[derive(Default)]
+struct DerivedColumn {
+    column: Vec<u8>,
+    inputs: Option<DeriveInputs>,
+}
 
 /// Where a fact's value comes from this frame.
 enum FactSource<'a> {
@@ -59,7 +91,7 @@ pub(crate) struct PublishedFacts {
     table: Box<[NveSceneFact; FACTS]>,
     scalars: Box<[u32; FACTS]>,
     /// One grow-only buffer per fact slot (empty, unallocated, for every non-derived fact).
-    derived: [Vec<u8>; FACTS],
+    derived: [DerivedColumn; FACTS],
 }
 
 impl PublishedFacts {
@@ -67,21 +99,38 @@ impl PublishedFacts {
         Self {
             table: Box::new([NveSceneFact::default(); FACTS]),
             scalars: Box::new([0; FACTS]),
-            derived: core::array::from_fn(|_| Vec::new()),
+            derived: core::array::from_fn(|_| DerivedColumn::default()),
         }
     }
 
+    /// Forgets what every derived column reflects (a new scene epoch): the next publish
+    /// re-derives them.
+    pub(crate) fn reset_derived(&mut self) {
+        self.derived.iter_mut().for_each(|d| d.inputs = None);
+    }
+
     /// Rewrites every fact from `frame` for a store of `capacity` node slots (`None`: the empty
-    /// view of an invalidated, zero-capacity frame, which still carries every fact); returns the
-    /// table pointer and entry count for `NveSceneView::{facts, fact_count}`.
-    pub(crate) fn publish(&mut self, frame: Option<FactFrame<'_>>, capacity: usize) -> (*const NveSceneFact, u32) {
+    /// view of an invalidated, zero-capacity frame, which still carries every fact); `committed`:
+    /// the frame's store commit changed anything (derived columns re-derive). Returns the table
+    /// pointer and entry count for `NveSceneView::{facts, fact_count}`.
+    pub(crate) fn publish(
+        &mut self,
+        frame: Option<FactFrame<'_>>,
+        committed: bool,
+        capacity: usize,
+    ) -> (*const NveSceneFact, u32) {
         for (slot, fact) in SceneFact::ALL.into_iter().enumerate() {
             self.table[slot] = match frame.map(|frame| (frame, source(fact, frame))) {
                 Some((_, FactSource::Scalar(node))) => self.scalar(slot, fact, node),
                 Some((_, FactSource::PerNode(column))) => per_node(fact, column, capacity),
                 Some((frame, FactSource::Derived(derive))) => {
-                    derive(&mut self.derived[slot], frame, capacity);
-                    per_node(fact, &self.derived[slot], capacity)
+                    let d = &mut self.derived[slot];
+                    let inputs = DeriveInputs::of(frame, capacity);
+                    if committed || d.inputs != Some(inputs) {
+                        d.inputs = Some(inputs);
+                        derive(&mut d.column, frame, capacity);
+                    }
+                    per_node(fact, &d.column, capacity)
                 }
                 None if fact.shape() == SceneFactShape::Scalar => self.scalar(slot, fact, None),
                 None => fact.entry(0, core::ptr::null()),
@@ -125,16 +174,15 @@ fn per_node_slab(column: &[u8], capacity: usize) -> (*const u8, usize) {
     (slab_ptr(column), capacity)
 }
 
-/// The `focusable` fact over `capacity` slots: `nve_engine::is_focusable_node` under the scene's
-/// cascaded style (`display` from `@media` / `@container` / state rules). The cheap self test
-/// runs first, so the O(depth) ancestor checks only run for the few self-focusable nodes.
+/// The `focusable` fact over `capacity` slots: `nve_engine::is_focusable_node` (the one rule
+/// engine focus moves read too) under the scene's cascade, once per slot. Focusability folds
+/// subtree inputs (an ancestor's `display: none`, `disabled`, `visibility: hidden`, a closed
+/// overlay, modal inertness), so a change re-derives every slot.
 fn fill_focusable(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize) {
     out.clear();
     out.resize(capacity, 0);
     let (store, oracle) = (frame.store, frame.scene.style_cascade());
     for (index, f) in out.iter_mut().enumerate() {
-        *f = store.id_at(index).is_some_and(|id| {
-            nve_engine::is_focusable_self(store, id) && nve_engine::is_focusable_node(store, &oracle, id)
-        }) as u8;
+        *f = store.id_at(index).is_some_and(|id| nve_engine::is_focusable_node(store, &oracle, id)) as u8;
     }
 }

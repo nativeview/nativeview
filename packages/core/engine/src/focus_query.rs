@@ -2,10 +2,10 @@
 
 use nve_abi::NodeId;
 use nve_store::NodeStore;
+use nve_tables::semantics::{SemanticStyleOracle, resolve_effective_visibility_hidden};
 pub use nve_tables::semantics::{
     is_open_modal, is_subtree_closed_overlay, is_within_subtree, topmost_open_modal,
 };
-use nve_tables::semantics::SemanticStyleOracle;
 use nve_tables::tables::{
     Accessibility, AriaRole, InputKind, Interaction, Link, Overlay, OverlayFlags, TextInput,
 };
@@ -68,20 +68,24 @@ pub fn press_focus_target<O: SemanticStyleOracle + ?Sized>(
     None
 }
 
-/// Returns `true` when `id` is live, displayed (per `oracle`: cascaded `@media` / `@container` /
-/// state `display` on native scenes, static rows where the platform applies CSS), enabled,
-/// inside no closed overlay, and focusable.
+/// Returns `true` when `id` is live and focusable itself ([`is_focusable_self`], tested first: it
+/// is O(1) and rejects almost every node), displayed (per `oracle`: cascaded `@media` /
+/// `@container` / state `display` on native scenes, static rows where the platform applies CSS),
+/// enabled, inside no closed overlay, not `visibility: hidden` (CSS-inherited) and not inert under
+/// the topmost modal ([`SemanticStyleOracle::is_inert`]). The one focusability rule: engine focus
+/// moves and the runtime's `focusable` scene fact both read it.
 #[inline]
 pub fn is_focusable_node<O: SemanticStyleOracle + ?Sized>(
     store: &NodeStore,
     oracle: &O,
     id: NodeId,
 ) -> bool {
-    store.is_live(id)
+    is_focusable_self(store, id)
         && !oracle.is_subtree_display_none(store, id)
         && !is_subtree_closed_overlay(store, id)
         && !is_subtree_disabled(store, id)
-        && is_focusable_self(store, id)
+        && !resolve_effective_visibility_hidden(store, oracle, id)
+        && !oracle.is_inert(store, id)
 }
 
 /// Whether live `id` is itself a focus target (text entry, link, `focusable`, a `tab_index` or
