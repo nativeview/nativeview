@@ -525,6 +525,10 @@ async function main() {
     );
     assert(hadClosedBy === true, "Chrome must support native HTMLDialogElement.closedBy");
     try {
+      // Browser support is read when an overlay opens (a real browser never gains or loses
+      // `closedBy` at runtime), so open a fresh Dialog under the emulated old browser.
+      await evalJs(cdp, "window.__nveProbeMod.nve_probe_dialog_unmount()");
+      await probeCall("nve_probe_dialog_mount");
       await probeCall("nve_probe_dialog_synthetic_backdrop");
       await runTask();
       await probeCall("nve_probe_dialog_after_backdrop_click");

@@ -2,8 +2,9 @@
 //! a TRUSTED backdrop click (CDP `Input.dispatchMouseEvent`, driven by `run_e2e.mjs`) closes the
 //! native modal `<dialog>`, the bridged `close` event drives `on_open_change(false)` into app
 //! state, and reopening re-enters `:modal`. The emulated `closedby="any"` light dismiss is proven
-//! with SYNTHETIC primary `pointerdown`s (never a native light dismiss) after `run_e2e.mjs` deletes
-//! `HTMLDialogElement.prototype.closedBy`, observed through the emulation's close counter.
+//! with SYNTHETIC primary `pointerdown`s (never a native light dismiss) on a Dialog mounted after
+//! `run_e2e.mjs` deletes `HTMLDialogElement.prototype.closedBy` (support is read when an overlay
+//! opens), observed through the emulation's close counter.
 
 use std::cell::RefCell;
 

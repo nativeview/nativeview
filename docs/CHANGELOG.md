@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Fullstack E2E Suite 7 Green Again: Close-Bridge and `closedBy` Fallback Probes
+
+- **Close bridge**: `nve_probe_close_bridge_finish` required `pump_events()` to render a frame for an `onclose`-less popover's bridged `close`, contradicting the target-only contract (no listener, no change, no frame; `onclose_less_nested_overlay_close_never_reaches_enclosing_dialog`). The probe now proves delivery by peeking the queued event (exactly one target-only `close` on the popover's node) and expects no frame. `close_bridge_session_tests.rs` pins the `WebAppSession::pump_events` contract natively (no listener → `None`; own `onclose` → frame; target-only never reaches the ancestor; bubbling control).
+- **`closedBy` fallback**: the E2E deleted `HTMLDialogElement.prototype.closedBy` while the probe Dialog was already open, but support is read when an overlay opens, so the open dialog never became emulated. It now mounts a fresh Dialog under the emulated old browser.
+- Both failures predate S3 (`d406ff8ca`, `dbf622955`; reproduced on `0f0eb9b87`); the second was masked by the first. All 9 live Chrome suites pass, including the live `WebTvController` step.
+
 ## Backend Slimming S3: Shared Input Extension Points (`nve_engine::ext::input`)
 
 - **One hook shape, one registry**: `InputInterceptor<Cx>` (before the app's dispatch) and `DefaultAction<Cx>` (on an event the app did not consume) are `fn(&mut self, &ValidatedEvent, &mut Cx) -> Disposition { PassThrough, Consumed, ConsumedPreventDefault }`; `InputChain` holds either (registration order = priority, an `InputKinds` mask per entry, `InputHookId`s, `run` and re-entrant `run_shared`). Empty chain: one branch; dispatch: 0 allocations (`engine/tests/input_chain_alloc_tests.rs`). `WebKeyDisposition` (`PreventDefaultContinue` had no producer, `ConsumedAllowDefault` is `Consumed`), `WebKeyEventInfo`, `InterceptorId` and the Web-private registry are deleted.

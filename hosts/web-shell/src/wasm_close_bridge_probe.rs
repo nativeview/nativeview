@@ -14,8 +14,8 @@
 //!    - Raw `WebBackend`: both NVE closes arrive target-only (`bubbles == false`,
 //!      `NVE_EVENT_FLAG_NO_BUBBLE`), the non-NVE popover emits zero events, and the store stays
 //!      open (the bridge never writes app state).
-//!    - Dioxus `Dialog`: pumping the nested `onclose`-less popover's target-only `close` leaves
-//!      the enclosing `Dialog` open and `:modal`.
+//!    - Dioxus `Dialog`: the nested `onclose`-less popover's `close` is queued target-only for its
+//!      own node; pumping it renders nothing and leaves the enclosing `Dialog` open and `:modal`.
 
 use std::cell::RefCell;
 
@@ -266,17 +266,33 @@ pub fn nve_probe_close_bridge_finish() -> String {
             "the bridge never writes app state",
         )?;
 
-        // Pumping the nested `onclose`-less popover's target-only `close` must actually process
-        // the bridged event (`Some(_)`) without reopening the bare popover or closing `Dialog`.
+        // The nested `onclose`-less popover's close is bridged target-only to its own node;
+        // pumping it reaches no listener, so nothing changes and no frame renders
+        // (`close_bridge_session_tests` pins that `pump_events` contract natively).
+        let bare = query(&armed.nested_host, "[data-testid=\"cb-bare-popover\"]")?;
+        let bare_id = bare
+            .get_attribute("data-nve-id")
+            .and_then(|raw| nve_backend_web::parse_dom_node_id(&raw))
+            .ok_or("bare popover has no data-nve-id")?;
+        let queued: Vec<_> = armed.nested_session.backend_mut().with_pending_events(|q| {
+            q.as_validated()
+                .iter()
+                .filter(|ev| ev.is_custom())
+                .map(|ev| (ev.node(), ev.custom_name().to_owned(), ev.bubbles()))
+                .collect()
+        });
+        check(
+            queued == [(bare_id, "close".to_owned(), false)],
+            &format!("nested bare popover close must be bridged target-only, got {queued:?}"),
+        )?;
         let pumped = armed
             .nested_session
             .pump_events()
             .map_err(|e| format!("nested pump: {e:?}"))?;
         check(
-            pumped.is_some(),
-            "nested bare popover close event must reach nested_session.pump_events()",
+            pumped.is_none(),
+            "an onclose-less popover's close must change nothing (no frame)",
         )?;
-        let bare = query(&armed.nested_host, "[data-testid=\"cb-bare-popover\"]")?;
         check(
             !matches(&bare, ":popover-open"),
             "nested bare popover must remain closed after pump_events()",

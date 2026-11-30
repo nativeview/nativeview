@@ -30,6 +30,8 @@ pub mod session;
 pub use nve_example_issues_client::register_web_systems as register_issues_web_systems;
 #[cfg(test)]
 pub(crate) mod tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod close_bridge_session_tests;
 #[cfg(any(
     all(test, not(target_arch = "wasm32")),
     all(target_arch = "wasm32", feature = "app-issues")
