@@ -101,6 +101,12 @@ class TestScene(capacity: Int = 16, var frameId: Long = 1L, var epoch: Int = 0) 
     }
 
     /** The `close_target` / `topmost_modal` scene facts (node indices, `0`: none). */
+    /** The `box_kinds` fact of node `index` (`NveRuntimeAbi.BOX_KIND_*`). */
+    fun boxKind(index: Int, kind: Int): TestScene {
+        builder.boxKind(index, kind)
+        return this
+    }
+
     fun facts(closeTarget: Int, topmostModal: Int): TestScene {
         builder.closeTarget(closeTarget).topmostModal(topmostModal)
         return this

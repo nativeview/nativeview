@@ -89,10 +89,12 @@ class NveSceneRendererTest : RendererTestBase() {
             .also { it.set(it.table(NveTables.Overlay.KEY, NveTables.Overlay.WORDS), 4, NveTables.Overlay.OPTIONS, 0) }
         val closed = tree(1L).hiddenOverlay(4)
         apply(closed)
-        // Keep-alive: a closed overlay's subtree is realized but detached (never in the content tree).
+        // Keep-alive: a closed overlay's subtree is realized, nested in its scene parent and GONE.
         val dialogView = renderer.viewOf(closed.id(4))!!
         val childView = renderer.viewOf(closed.id(5))!!
-        assertEquals(null, dialogView.parent)
+        val cardView = renderer.viewOf(closed.id(2))!!
+        assertSame(cardView, dialogView.parent)
+        assertEquals(View.GONE, dialogView.visibility)
         assertSame(dialogView, childView.parent)
         assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO, renderer.contentRoot().importantForAccessibility)
 
@@ -101,7 +103,7 @@ class NveSceneRendererTest : RendererTestBase() {
             dev.nve.host.generated.NveRuntimeAbi.OVERLAY_FLAG_LIGHT_DISMISS
         val opened = tree(2L).overlay(4, 40f, 60f, 200f, 120f, modalFlags, 1).facts(closeTarget = 4, topmostModal = 4)
         opened.set(opened.table(NveTables.Overlay.KEY, NveTables.Overlay.WORDS), 4, NveTables.Overlay.OPTIONS, 1 or 2 or 4 or 64)
-        opened.dirty = intArrayOf(4)
+        opened.dirty = intArrayOf(2, 4)  // the runtime dirties a node and its parent when it (un)hoists
         apply(opened)
 
         assertSame("the same dialog view reopens (keep-alive)", dialogView, renderer.viewOf(opened.id(4)))
@@ -147,16 +149,51 @@ class NveSceneRendererTest : RendererTestBase() {
         assertEquals(opened.id(4), r.node(0))
         assertTrue((r.flags(0) and dev.nve.host.generated.NveAbi.EVENT_FLAG_NO_BUBBLE) != 0)
 
-        // Closing keeps the dialog views alive but detached and restores contentRoot a11y + focus.
+        // Closing keeps the dialog views alive, nested back in the card and GONE, and restores
+        // contentRoot a11y + focus.
         val closed2 = tree(3L).hiddenOverlay(4)
-        closed2.dirty = intArrayOf(4)
+        closed2.dirty = intArrayOf(2, 4)
         apply(closed2)
         assertSame(dialogView, renderer.viewOf(closed2.id(4)))
-        assertEquals(null, dialogView.parent)
+        assertSame(cardView, dialogView.parent)
+        assertEquals(View.GONE, dialogView.visibility)
         assertEquals(0, renderer.overlayRoot().childCount)
         assertEquals(0, renderer.closeTarget())
         assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO, renderer.contentRoot().importantForAccessibility)
         assertEquals(ViewGroup.FOCUS_AFTER_DESCENDANTS, renderer.contentRoot().descendantFocusability)
+    }
+
+    /**
+     * An open overlay whose grandparent turns `display: none` is not hoisted: it nests in its
+     * (clean) scene parent, hidden with the grandparent, instead of being attached nowhere, and
+     * returns to the top layer when the grandparent shows again. The runtime lists the grandparent
+     * (its kind flipped) plus the overlay and its parent (its hoisting flipped) in `dirty`.
+     */
+    @Test
+    fun anUnhoistedOpenOverlayNestsInItsParentUntilHoistedAgain() {
+        fun tree(frame: Long, cardHidden: Boolean) = TestScene(capacity = 8, frameId = frame)
+            .node(1, 0, 0f, 0f, 400f, 300f)
+            .node(2, 1, 0f, 0f, 100f, 50f)
+            .node(3, 2, 0f, 0f, 80f, 40f)
+            .node(4, 3, 0f, 0f, 200f, 120f)
+            .node(5, 4, 10f, 10f, 180f, 30f)
+            .also { it.set(it.table(NveTables.Overlay.KEY, NveTables.Overlay.WORDS), 4, NveTables.Overlay.OPTIONS, 1) }
+            .also { if (cardHidden) it.boxKind(2, dev.nve.host.generated.NveRuntimeAbi.BOX_KIND_NONE) else it.overlay(4, 40f, 60f, 200f, 120f) }
+        apply(tree(1L, cardHidden = false))
+        val dialogView = renderer.viewOf(tree(1L, false).id(4))!!
+        val cardView = renderer.viewOf(tree(1L, false).id(2))!!
+        val parentView = renderer.viewOf(tree(1L, false).id(3))!!
+        assertSame(renderer.overlayRoot(), dialogView.parent)
+
+        apply(tree(2L, cardHidden = true).also { it.dirty = intArrayOf(2, 3, 4) })
+        assertSame("un-hoisted: nested in its clean parent", parentView, dialogView.parent)
+        assertEquals(View.GONE, cardView.visibility)
+        assertEquals(0, renderer.overlayRoot().childCount)
+
+        apply(tree(3L, cardHidden = false).also { it.dirty = intArrayOf(2, 3, 4) })
+        assertSame("hoisted again", renderer.overlayRoot(), dialogView.parent)
+        assertSame("the same view throughout", dialogView, renderer.viewOf(tree(3L, false).id(4)))
+        assertEquals(0, (parentView as ViewGroup).childCount)
     }
 
     @Test

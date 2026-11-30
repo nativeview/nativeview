@@ -1,9 +1,10 @@
-// Live `libnve_runtime` tests of `RetainedTree`'s top layer: an overlay row is never a child of
-// its scene parent; open overlays reach `set_top_layers` back to front with their published item
-// (rect, flags, scrim color); a closed overlay keeps its realized subtree (keep-alive: the same
-// views, text and state survive close / reopen, never destroyed by a close); removing the node
-// destroys it; and `SceneTopLayerTree` resolves scene containment, with the published
-// `anchor_node_id`, for the shared pointer-down policy.
+// Live `libnve_runtime` tests of `RetainedTree`'s top layer: only a hoisted top-layer root leaves
+// its scene parent (a closed overlay, or an open one a `display: none` ancestor keeps out of the
+// top layer, stays nested and hidden); open overlays reach `set_top_layers` back to front with
+// their published item (rect, flags, scrim color); a closed overlay keeps its realized subtree
+// (keep-alive: the same views, text and state survive close / reopen, never destroyed by a
+// close); removing the node destroys it; and `SceneTopLayerTree` resolves scene containment, with
+// the published `anchor_node_id`, for the shared pointer-down policy.
 #include <cstdio>
 #include <span>
 #include <vector>
@@ -58,9 +59,9 @@ void test_keep_alive_close_and_reopen() {
   mount(h);
   CHECK(h.submit());
   (void)h.sync();
-  // Closed: realized (keep-alive) but mounted nowhere: neither in its parent nor in the top layer.
+  // Closed: realized (keep-alive), nested in its parent and hidden, not in the top layer.
   CHECK(h.rec.views.count(4u) == 1u && h.rec.views.count(5u) == 1u);
-  CHECK(h.rec.views[2u].children == std::vector<uint32_t>{3u});
+  CHECK((h.rec.views[2u].children == std::vector<uint32_t>{3u, 4u}) && h.rec.views[4u].hidden);
   CHECK(h.rec.views[4u].children == std::vector<uint32_t>{5u});
   CHECK(h.rec.layers.empty() && h.tree.top_layer().empty());
   const int creates = h.rec.creates;
@@ -70,7 +71,7 @@ void test_keep_alive_close_and_reopen() {
   CHECK(h.submit());
   (void)h.sync();
   CHECK(h.rec.creates == creates);  // the same views, mounted
-  CHECK(h.rec.views[2u].children == std::vector<uint32_t>{3u});
+  CHECK(h.rec.views[2u].children == std::vector<uint32_t>{3u} && !h.rec.views[4u].hidden);
   CHECK(h.rec.layers.size() == 1u);
   if (h.rec.layers.size() == 1u) {
     const NveOverlayItem& it = h.rec.layers[0].item;
@@ -109,7 +110,7 @@ void test_keep_alive_close_and_reopen() {
   CHECK(h.rec.layers.empty() && h.tree.top_layer().empty());
   CHECK(h.rec.destroys == destroys && h.rec.creates == creates);
   CHECK(h.rec.views.count(4u) == 1u && h.rec.views[5u].value == "hello");
-  CHECK(h.rec.views[2u].children == std::vector<uint32_t>{3u});
+  CHECK((h.rec.views[2u].children == std::vector<uint32_t>{3u, 4u}) && h.rec.views[4u].hidden);
 
   // Edits while closed still reach the kept-alive views.
   h.w.set_str(5u, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "edited");
@@ -122,6 +123,7 @@ void test_keep_alive_close_and_reopen() {
   CHECK(h.submit());
   (void)h.sync();
   CHECK(h.rec.creates == creates && h.rec.layers.size() == 1u && h.rec.views[5u].value == "edited");
+  CHECK(h.rec.views[2u].children == std::vector<uint32_t>{3u});
 
   // Unmounting the overlay in the store destroys it.
   h.w.remove(4u);
@@ -130,6 +132,34 @@ void test_keep_alive_close_and_reopen() {
   CHECK(h.submit());
   (void)h.sync();
   CHECK(h.rec.views.count(4u) == 0u && h.rec.views.count(5u) == 0u && h.rec.layers.empty());
+}
+
+/// An open overlay under a `display: none` ancestor is not hoisted: it nests in its scene parent
+/// (hidden with it) instead of being attached nowhere, and returns to the top layer when the
+/// ancestor shows again, although the overlay itself never changed.
+void test_unhoisted_open_overlay_nests_in_its_parent() {
+  Harness h;
+  CHECK(h.host != nullptr);
+  if (!h.host) return;
+  mount(h);
+  set_options(h.w, 4u, NVE_OVERLAY_FLAGS_OPEN);
+  CHECK(h.submit());
+  (void)h.sync();
+  CHECK(h.rec.layers.size() == 1u && h.rec.views[2u].children == std::vector<uint32_t>{3u});
+  const int creates = h.rec.creates;
+
+  h.w.set(2u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_DISPLAY, NVE_DISPLAY_NONE);
+  CHECK(h.submit());
+  (void)h.sync();
+  CHECK(h.rec.layers.empty() && h.tree.top_layer().empty());
+  CHECK((h.rec.views[2u].children == std::vector<uint32_t>{3u, 4u}) && h.rec.views[2u].hidden);
+  CHECK(h.rec.views[4u].children == std::vector<uint32_t>{5u});
+
+  h.w.set(2u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_DISPLAY, NVE_DISPLAY_FLEX);
+  CHECK(h.submit());
+  (void)h.sync();
+  CHECK(h.rec.layers.size() == 1u && h.rec.views[2u].children == std::vector<uint32_t>{3u});
+  CHECK(h.rec.creates == creates);  // the same views throughout
 }
 
 void test_scene_tree_anchor_and_press() {
@@ -166,6 +196,7 @@ void test_scene_tree_anchor_and_press() {
 
 int main() {
   test_keep_alive_close_and_reopen();
+  test_unhoisted_open_overlay_nests_in_its_parent();
   test_scene_tree_anchor_and_press();
   if (g_failures != 0) {
     fprintf(stderr, "nve_host_retained_tree_top_layer_test: %d failure(s)\n", g_failures);

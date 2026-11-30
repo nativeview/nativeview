@@ -1,6 +1,7 @@
 // Top layer of `NveGtkHost` over the shared `host::TopLayerPolicy` (no host-side copy of it):
-// - open overlays are reparented into `top_layer_fixed_` back to front; a closed overlay's view is
-//   detached, its subtree kept alive (`RetainedTree` keep-alive);
+// - open overlays are reparented into `top_layer_fixed_` back to front; a closed (or un-hoisted)
+//   overlay's view nests back under its scene parent, hidden by its `NONE` box kind, its subtree
+//   kept alive (`RetainedTree` keep-alive);
 // - a pooled scrim sits behind every modal / `BACKDROP_SCRIM` overlay: it blocks pointer and wheel
 //   input below and paints the item's `backdrop_color` when `BACKDROP_SCRIM` is set;
 // - light-dismiss runs on primary pointer DOWN from a capture-phase gesture on the host widget

@@ -49,10 +49,11 @@ void test_top_layer_contract() {
   GtkWidget* window = present(host, 640, 420);
   flush(host);
 
-  // Closed: realized (keep-alive) but mounted nowhere.
+  // Closed: realized (keep-alive), nested in its scene parent and hidden.
   GtkWidget* modal_w = host.widget_for_node_id(S::kModal);
   GtkWidget* field_w = host.widget_for_node_id(S::kField);
-  NVE_CHECK(modal_w != nullptr && field_w != nullptr && gtk_widget_get_parent(modal_w) == nullptr);
+  NVE_CHECK(modal_w != nullptr && field_w != nullptr && gtk_widget_get_parent(modal_w) != nullptr);
+  NVE_CHECK(!gtk_widget_is_visible(modal_w) && !gtk_widget_is_visible(field_w));
   NVE_CHECK(!host.has_open_modal_overlay() && interactive(host.viewport_widget()));
   NVE_CHECK(host.set_focused_node(S::kTrigger));
 
@@ -88,10 +89,12 @@ void test_top_layer_contract() {
   NVE_CHECK(host.press_top_layer(630.0f, 410.0f));  // the backdrop corner
   NVE_CHECK(app.close_count(S::kModal) == 1u && app.count(NVE_INTERACTION_EVENT_PRESS) == 0u);
 
-  // Close: view kept alive and detached, background interactive again, focus back to the opener.
+  // Close: view kept alive, nested in its scene parent and hidden, background interactive again,
+  // focus back to the opener.
   S::set_modal(app.w, 0u);
   flush(host);
-  NVE_CHECK(host.widget_for_node_id(S::kModal) == modal_w && gtk_widget_get_parent(modal_w) == nullptr);
+  NVE_CHECK(host.widget_for_node_id(S::kModal) == modal_w && gtk_widget_get_parent(modal_w) != nullptr);
+  NVE_CHECK(gtk_widget_get_parent(modal_w) != host.overlay_layer_widget() && !gtk_widget_is_visible(modal_w));
   NVE_CHECK(host.widget_for_node_id(S::kField) == field_w);
   NVE_CHECK(!host.has_open_modal_overlay() && !host.is_background_inert() && interactive(host.viewport_widget()));
   NVE_CHECK(host.focused_node_id() == S::kTrigger);

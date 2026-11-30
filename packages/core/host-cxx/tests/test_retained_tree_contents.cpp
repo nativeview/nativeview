@@ -219,7 +219,8 @@ void test_root_and_display_none_are_never_contents() {
 
 /// A top-layer overlay whose content sits inside a `display: contents` wrapper: the content is
 /// realized under the overlay's view (the walk passes through the view-less wrapper) and kept
-/// alive across close / reopen; the overlay is never a child of its scene parent.
+/// alive across close / reopen; the overlay leaves its scene parent only while hoisted (closed, it
+/// nests there hidden).
 void test_overlay_content_inside_contents_opens_and_closes_cleanly() {
   Harness h;
   CHECK(h.host != nullptr);
@@ -240,7 +241,7 @@ void test_overlay_content_inside_contents_opens_and_closes_cleanly() {
   (void)h.sync();
   auto& v = h.rec.views;
   CHECK(v.count(3u) == 1u && v.count(4u) == 0u && v[3u].children == (Ids{5u, 6u}));
-  CHECK(v[2u].children.empty() && h.tree.size() == 4u);
+  CHECK(v[2u].children == (Ids{3u}) && v[3u].hidden && h.tree.size() == 4u);
   const int creates = h.rec.creates;
   for (int round = 0; round < 2; ++round) {
     w.set(3u, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, NVE_OVERLAY_FLAGS_OPEN);
@@ -252,7 +253,7 @@ void test_overlay_content_inside_contents_opens_and_closes_cleanly() {
     w.set(3u, NVE_TABLE_OVERLAY_DESC, NVE_TABLE_OVERLAY_OPTIONS, 0u);
     CHECK(h.submit());
     (void)h.sync();
-    CHECK(v.count(3u) == 1u && v[3u].children == (Ids{5u, 6u}) && v[2u].children.empty());
+    CHECK(v.count(3u) == 1u && v[3u].children == (Ids{5u, 6u}) && v[2u].children == (Ids{3u}) && v[3u].hidden);
     CHECK(h.tree.size() == 4u && h.rec.creates == creates && h.rec.destroys == 0);  // kept alive
   }
 }

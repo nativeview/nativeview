@@ -36,6 +36,14 @@ QAccessibleInterface* a11y_find(QAccessibleInterface* at, const QString& name) {
   return nullptr;
 }
 
+// Hidden from assistive technology: the node or one of its ancestors is `invisible`.
+bool a11y_hidden(QAccessibleInterface* at) {
+  for (; at != nullptr; at = at->parent()) {
+    if (at->state().invisible) return true;
+  }
+  return false;
+}
+
 void test_quick_top_layer_contract() {
   ScriptedApp app;
   S::mount(app.w);
@@ -89,13 +97,14 @@ void test_quick_top_layer_contract() {
   q.click(QPointF(630.0, 410.0));
   NVE_CHECK(app.close_count(S::kModal) == 1u && app.count(NVE_INTERACTION_EVENT_PRESS) == 0u);
 
-  // Close: kept alive (unmounted), content live again, focus back to the opener; reopen reuses it.
+  // Close: kept alive (nested in its parent, hidden and out of the accessibility tree), content
+  // live again, focus back to the opener; reopen reuses it.
   S::set_modal(app.w, 0u);
   flush(item.host());
   spin();
   NVE_CHECK(item.focusedNodeId() == S::kTrigger && item.hitTestNode(QPointF(10.0, 10.0), false) == S::kTrigger);
   NVE_CHECK(!a11y_find(root, QStringLiteral("Open"))->state().invisible);
-  NVE_CHECK(a11y_find(root, QStringLiteral("Confirm")) == nullptr);
+  NVE_CHECK(a11y_hidden(a11y_find(root, QStringLiteral("Confirm"))));
   S::set_modal(app.w, S::kModalOpen);
   flush(item.host());
   NVE_CHECK(item.hitTestNode(item.nodeRect(S::kModalBtn).center(), false) == S::kModalBtn);

@@ -55,12 +55,12 @@ void test_widget_top_layer_contract() {
   widget.show();
   spin();
 
-  // Closed: realized (keep-alive) but mounted nowhere.
+  // Closed: realized (keep-alive), nested in its scene parent and hidden.
   QWidget* modal_w = widget.nativeWidgetForNodeId(S::kModal);
   QWidget* field_w = widget.nativeWidgetForNodeId(S::kField);
   QWidget* trigger_w = widget.nativeWidgetForNodeId(S::kTrigger);
   NVE_CHECK(modal_w != nullptr && field_w != nullptr && trigger_w != nullptr);
-  NVE_CHECK(modal_w->parentWidget() == nullptr && !modal_w->isVisible());
+  NVE_CHECK(modal_w->parentWidget() != nullptr && modal_w->parentWidget() != &widget && !modal_w->isVisible());
   NVE_CHECK(!widget.hasOpenModalOverlay() && !widget.isBackgroundInert());
   trigger_w->setFocus(Qt::OtherFocusReason);
   NVE_CHECK(widget.focusWidget() == trigger_w);
@@ -99,11 +99,13 @@ void test_widget_top_layer_contract() {
   press_at(widget, QPointF(630.0, 410.0));  // the backdrop corner
   NVE_CHECK(app.close_count(S::kModal) == 1u && app.count(NVE_INTERACTION_EVENT_PRESS) == 0u);
 
-  // Close: kept alive and unparented, content interactive again, focus back on the opener.
+  // Close: kept alive, nested in its scene parent and hidden, content interactive again, focus
+  // back on the opener.
   S::set_modal(app.w, 0u);
   flush(widget.host());
   spin();
-  NVE_CHECK(widget.nativeWidgetForNodeId(S::kModal) == modal_w && modal_w->parentWidget() == nullptr);
+  NVE_CHECK(widget.nativeWidgetForNodeId(S::kModal) == modal_w && modal_w->parentWidget() != nullptr);
+  NVE_CHECK(modal_w->parentWidget() != &widget && !modal_w->isVisible());
   NVE_CHECK(widget.nativeWidgetForNodeId(S::kField) == field_w);
   NVE_CHECK(static_cast<QLineEdit*>(field_w)->text() == QStringLiteral("draft"));
   NVE_CHECK(!widget.hasOpenModalOverlay() && !widget.isBackgroundInert() && !a11y_invisible(trigger_w));

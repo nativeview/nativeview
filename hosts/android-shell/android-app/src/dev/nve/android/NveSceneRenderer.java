@@ -493,7 +493,7 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
             for (int k = 0; k < s.childCount(i); k++) {
                 final int cid = s.childId(i, k);
                 final int cIdx = s.resolve(cid);
-                if (cIdx < 0 || s.isInline(cIdx) || SceneSemantics.hasOverlay(s, tables, cIdx)) continue;
+                if (cIdx < 0 || s.isInline(cIdx) || SceneSemantics.isHoisted(s, cIdx)) continue;
                 final NveViewNode child = nodes.get(cid);
                 if (child != null) desired.add(child.view);
             }
@@ -522,9 +522,10 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
     private void place(SceneReader s, int i, boolean forcePlace) {
         if (i == SceneSemantics.ROOT_INDEX || !s.isLive(i) || s.isInline(i)) return;
         final int nodeId = s.nodeId(i);
-        // Overlay roots: NveOverlayLayer places the open ones at their viewport bounds; a closed
-        // (HIDDEN) one stays realized but detached, so reopening shows the same views and state.
-        if (SceneSemantics.hasOverlay(s, tables, i)) return;
+        // Hoisted roots: NveOverlayLayer places them at their viewport bounds. A closed (or
+        // un-hoisted) one stays realized, nested in its parent and GONE, so reopening shows the
+        // same views and state.
+        if (SceneSemantics.isHoisted(s, i)) return;
         final NveViewNode n = nodes.get(nodeId);
         if (n == null) return;
         final int parentIndex = parentIndex(s, i);

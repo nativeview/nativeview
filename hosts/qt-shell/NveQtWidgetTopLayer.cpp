@@ -145,11 +145,14 @@ void NveQtWidget::Impl::Adapter::set_top_layers(std::span<const host::TopLayerEn
     v->widget->raise();
     host->set_inert(v->widget, policy.is_inert(i));
   }
-  // Closed overlays: hidden and unparented, their subtree kept alive for reopening.
+  // Overlays that left the top layer keep their subtree alive for reopening. `set_children` ran
+  // first and re-nested them (hidden by their `NONE` box kind) under their scene parent; one no
+  // parent adopted (removed from the tree) is hidden and unparented.
   for (QtNodeView* prev : host->prev_overlays_) {
     if (std::find(host->open_overlays_.begin(), host->open_overlays_.end(), prev) != host->open_overlays_.end()) continue;
     prev->top_layer = false;
     host->set_inert(prev->widget, false);
+    if (prev->widget->parentWidget() != host->owner_) continue;
     if (prev->shadow != nullptr) {
       prev->shadow->hide();
       prev->shadow->setParent(nullptr);

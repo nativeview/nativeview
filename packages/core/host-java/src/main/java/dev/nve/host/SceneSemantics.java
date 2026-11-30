@@ -62,7 +62,7 @@ public final class SceneSemantics {
         return index >= 0 && s.facts().boxKindsAt(index) == NveRuntimeAbi.BOX_KIND_NONE;
     }
 
-    /** True when {@code index} carries an {@code nve.overlay} table row (hoisted out of DOM parent). */
+    /** True when {@code index} carries an {@code nve.overlay} table row. */
     public static boolean hasOverlay(SceneReader s, Tables t, int index) {
         return t.overlay != null && s.rowOf(t.overlay, index) >= 0;
     }
@@ -74,8 +74,16 @@ public final class SceneSemantics {
      * state. O(1) through {@code top_layer_states}; descendants inherit the hiding natively.
      */
     public static boolean isHiddenOverlayRoot(SceneReader s, Tables t, int index) {
-        return hasOverlay(s, t, index)
-                && s.overlays().topLayerState(s.nodeId(index)) != NveRuntimeAbi.TOP_LAYER_STATE_HOISTED;
+        return hasOverlay(s, t, index) && !isHoisted(s, index);
+    }
+
+    /**
+     * True when {@code index} is a hoisted top-layer root this frame: the one node that leaves its
+     * scene parent's children (rendered in the top layer instead). A closed overlay, or an open one
+     * a {@code display: none} ancestor keeps out of the top layer, stays nested and hidden.
+     */
+    public static boolean isHoisted(SceneReader s, int index) {
+        return s.overlays().topLayerState(s.nodeId(index)) == NveRuntimeAbi.TOP_LAYER_STATE_HOISTED;
     }
 
     public static Kind kindOf(SceneReader s, Tables t, int index) {

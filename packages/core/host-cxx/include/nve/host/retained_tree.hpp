@@ -486,6 +486,9 @@ class RetainedTree {
   }
 
   /// Hands live node `i`'s child views to the adapter (`relink_` may name dead or recycled slots).
+  /// Only hoisted top-layer roots leave their parent: a closed overlay, or an open one an
+  /// ancestor's `display: none` keeps out of the top layer, stays nested (hidden with it). The
+  /// runtime dirties a node and its parent when its hoisting flips, so the parent relinks here.
   void sync_children(const SceneReader& scene, const SceneTables& tables, Adapter& adapter, uint32_t i) {
     Entry& e = entries_[i];
     if (!e.live || !scene.is_live(i) || scene.is_inline(i)) return;
@@ -493,7 +496,7 @@ class RetainedTree {
     if (!g || g->id != e.id) return;
     kids_.clear();
     for_each_box_child(scene, i, [&](uint32_t child) {
-      if (tables.overlay.has(node_index(child))) return;  // hoisted into the top layer
+      if (scene.top_layer_state(child) == NVE_TOP_LAYER_STATE_HOISTED) return;  // in the top layer
       if (Handle* h = find(child)) kids_.push_back(h);
     });
     adapter.set_children(*g, i == kRootIndex ? nullptr : &e.handle, std::span<Handle* const>(kids_));

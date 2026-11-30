@@ -33,10 +33,12 @@ class NveTopLayerPortalComposeTest {
         val state = capture(closed, noResources)
         assertNotNull(state[closed.id(2)])
         assertNotNull(state[closed.id(3)])
-        assertEquals(listOf(closed.id(3)), state.at(closed.id(2)).children)
-        // Keep-alive: the closed subtree is captured, but no parent lists it and no overlay renders it.
+        assertEquals(listOf(closed.id(3), closed.id(4)), state.at(closed.id(2)).children)
+        // Keep-alive: the closed subtree is captured, nested in its parent but invisible (its box
+        // kind is NONE), and no overlay renders it.
         val keptDialog = state.at(closed.id(4))
         assertEquals(listOf(closed.id(5)), keptDialog.children)
+        assertFalse(keptDialog.box.visible)
         assertTrue(state.overlays.isEmpty())
         assertEquals(0, state.topmostModal)
         assertEquals(0, state.closeTarget)
@@ -55,10 +57,10 @@ class NveTopLayerPortalComposeTest {
             .facts(closeTarget = 4, topmostModal = 4)
         val ovTable2 = open.table(NveTables.Overlay.KEY, NveTables.Overlay.WORDS)
         open.set(ovTable2, 4, NveTables.Overlay.OPTIONS, 1 or 2 or 4 or 64)
-        open.dirty = intArrayOf(4)
+        open.dirty = intArrayOf(2, 4)  // the runtime dirties a node and its parent when it (un)hoists
         capture(open, noResources, state)
 
-        assertEquals(listOf(open.id(3)), state.at(open.id(2)).children, "DOM parent still omits overlay")
+        assertEquals(listOf(open.id(3)), state.at(open.id(2)).children, "the hoisted overlay leaves its DOM parent")
         assertNotNull(state[open.id(4)], "open overlay realized")
         assertNotNull(state[open.id(5)], "open overlay descendant kept from the closed frame")
         assertEquals(1, state.overlays.size)
@@ -92,11 +94,16 @@ class NveTopLayerPortalComposeTest {
         val ovTable4 = closedAgain.table(NveTables.Overlay.KEY, NveTables.Overlay.WORDS)
         closedAgain.set(ovTable4, 4, NveTables.Overlay.OPTIONS, 0)
         closedAgain.hiddenOverlay(4)
-        closedAgain.dirty = intArrayOf(4)
+        closedAgain.dirty = intArrayOf(2, 4)
         capture(closedAgain, noResources, state)
         assertNotNull(state[closedAgain.id(4)], "closed overlay kept alive")
         assertNotNull(state[closedAgain.id(5)], "closed overlay descendant kept alive")
-        assertEquals(listOf(closedAgain.id(3)), state.at(closedAgain.id(2)).children, "never a parent's child")
+        assertEquals(
+            listOf(closedAgain.id(3), closedAgain.id(4)),
+            state.at(closedAgain.id(2)).children,
+            "closed again: nested back in its parent (invisible)",
+        )
+        assertFalse(state.at(closedAgain.id(4)).box.visible)
         assertTrue(state.overlays.isEmpty())
         assertEquals(0, state.topmostModal)
     }

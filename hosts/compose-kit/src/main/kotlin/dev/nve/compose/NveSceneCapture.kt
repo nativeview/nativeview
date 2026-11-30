@@ -56,9 +56,9 @@ object NveSceneCapture {
                 )
             }
         }
-        // Closed (HIDDEN) overlay subtrees stay captured (keep-alive): overlay roots are never a
-        // parent's child (`children`) and only the hoisted ones in `overlays` render, so reopening
-        // shows the same nodes without a rebuild.
+        // Closed (HIDDEN) overlay subtrees stay captured (keep-alive): only hoisted roots leave
+        // their parent's `children` (rendered from `overlays`); a closed or un-hoisted one stays
+        // nested and invisible, so reopening shows the same nodes without a rebuild.
         if (chained) {
             for (k in 0 until s.removedCount()) into.remove(s.removedId(k))
             val rebuilt = HashSet<Int>(s.dirtyCount() + s.movedCount())
@@ -142,7 +142,7 @@ object NveSceneCapture {
         for (k in 0 until count) {
             val id = s.childId(i, k)
             val c = s.resolve(id)
-            if (c > 0 && !s.isInline(c) && !SceneSemantics.hasOverlay(s, t, c)) out.add(id)
+            if (c > 0 && !s.isInline(c) && !SceneSemantics.isHoisted(s, c)) out.add(id)
         }
         return out
     }
