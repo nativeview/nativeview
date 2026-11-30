@@ -11,6 +11,7 @@ public final class HostTestMain {
         TableSceneTest.run(c);
         RuntimeSceneTest.run(c);
         OverlaySlabTest.run(c);
+        CloseKeyPressTest.run(c);
         EventRingTest.run(c);
         GeneratedTest.run(c);
         HostTextTest.run(c);

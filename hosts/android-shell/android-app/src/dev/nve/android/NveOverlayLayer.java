@@ -195,11 +195,12 @@ final class NveOverlayLayer {
     }
 
     /**
-     * The overlay root: it resolves every primary pointer DOWN once against the open overlays
+     * The overlay root: it resolves every gesture's first DOWN once against the open overlays
      * ({@link OverlaySlab#pressOutcome}, the Skia shell rule) before any child sees it:
      * <ul>
-     *   <li>light dismiss: sends {@code close} to the target; a dismissed modal swallows the
-     *       gesture, a dismissed popover lets it reach what lies beneath;</li>
+     *   <li>light dismiss: a primary press ({@link #isPrimaryPress}) sends {@code close} to the
+     *       target; a modal swallows the gesture either way, a popover lets it reach what lies
+     *       beneath;</li>
      *   <li>blocked by a modal: the whole gesture is swallowed (nothing beneath scrolls);</li>
      *   <li>inside an overlay: its views get the gesture, which never falls through to the content
      *       beneath;</li>
@@ -230,17 +231,29 @@ final class NveOverlayLayer {
             if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) {
                 blocking = inside = false;
                 final OverlaySlab ov = overlays;
-                if (ov != null && ov.count() > 0) resolve(ov, ov.pressOutcome(ev.getX() / density, ev.getY() / density, 0));
+                if (ov != null && ov.count() > 0) {
+                    resolve(ov, ov.pressOutcome(ev.getX() / density, ev.getY() / density, 0), isPrimaryPress(ev));
+                }
             }
             if (blocking) return true;
             return super.dispatchTouchEvent(ev) || inside;
         }
 
-        private void resolve(OverlaySlab ov, long press) {
+        /**
+         * Whether gesture-starting {@code ACTION_DOWN} {@code ev} is a primary press (W3C
+         * {@code isPrimary} with button 0, the Rust / Web rule): later fingers arrive as
+         * {@code ACTION_POINTER_DOWN}, so only the button state is checked: none (touch, stylus tip)
+         * or the primary mouse button alone, never a secondary / tertiary / stylus-barrel button.
+         */
+        static boolean isPrimaryPress(MotionEvent ev) {
+            return (ev.getButtonState() & ~MotionEvent.BUTTON_PRIMARY) == 0;
+        }
+
+        private void resolve(OverlaySlab ov, long press, boolean primary) {
             final int target = OverlaySlab.pressTarget(press);
             switch (OverlaySlab.pressKind(press)) {
                 case OverlaySlab.PRESS_LIGHT_DISMISS:
-                    surface.send(r -> r.custom(target, NveSceneRenderer.now(), "close", null, NveAbi.EVENT_FLAG_NO_BUBBLE));
+                    if (primary) surface.send(r -> r.custom(target, NveSceneRenderer.now(), "close", null, NveAbi.EVENT_FLAG_NO_BUBBLE));
                     blocking = ov.isModal(ov.find(target));
                     break;
                 case OverlaySlab.PRESS_BLOCKED_BY_MODAL:

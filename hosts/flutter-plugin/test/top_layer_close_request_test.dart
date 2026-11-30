@@ -1,6 +1,8 @@
 // Close requests on the live runtime + kitchen sink ([INV:close-request-single-path]): `Escape` and
-// system Back are forwarded as a root `KeyDown`; the runtime closes the overlay that owns the
-// request; the host consumes the key iff the `close_target` scene fact is non-zero and never sends `close`.
+// system Back are forwarded as plain key DOWN + UP to the focused node (else the root); the runtime
+// closes the overlay that owns the request; the host consumes the press iff the `close_target`
+// scene fact was non-zero at its first DOWN and never sends `close`.
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -36,6 +38,10 @@ void main() {
   });
 
   Iterable<String> keyDowns() => seen.where((e) => e.interaction == NveInteractionEvent.keyDown).map((e) => e.key);
+  Iterable<String> keyUps() => seen.where((e) => e.interaction == NveInteractionEvent.keyUp).map((e) => e.key);
+  Iterable<int> keyTargets() => seen
+      .where((e) => e.interaction == NveInteractionEvent.keyDown || e.interaction == NveInteractionEvent.keyUp)
+      .map((e) => e.nodeId);
   bool sentClose() => seen.any((e) => e.isCustom && e.name == 'close');
 
   Future<void> openModal(WidgetTester tester) async {
@@ -53,6 +59,8 @@ void main() {
     seen.clear();
     expect(await tester.sendKeyEvent(LogicalKeyboardKey.escape), isFalse, reason: 'nothing open: not consumed');
     expect(keyDowns(), ['Escape'], reason: 'still forwarded to the app');
+    expect(keyUps(), ['Escape'], reason: 'paired with its UP');
+    expect(keyTargets(), everyElement(rootNodeId), reason: 'nothing focused: the root');
 
     await openModal(tester);
     final modal = c.closeRequestTarget.value;
@@ -82,6 +90,7 @@ void main() {
     await navigator.currentState!.maybePop(); // what `WidgetsApp.didPopRoute` does for system Back
     await settle(tester, c);
     expect(keyDowns(), ['GoBack'], reason: 'blocked pop forwards GoBack');
+    expect(keyUps(), ['GoBack'], reason: 'as a whole press');
     expect(sentClose(), isFalse);
     expect(c.closeRequestTarget.value, 0, reason: 'the runtime closed the modal');
     expect(find.byType(NveCanvasView), findsOneWidget, reason: 'the route stayed');
@@ -91,5 +100,45 @@ void main() {
     await tester.pumpAndSettle();
     expect(keyDowns(), isEmpty, reason: 'nothing open: the system handles Back');
     expect(find.byType(NveCanvasView), findsNothing, reason: 'the route popped');
+  });
+
+  testWidgets('a primary press focuses its node, which then gets the close keys first', (tester) async {
+    await tester.pumpWidget(liveHost(c, autofocus: true));
+    await settle(tester, c);
+    await openModal(tester);
+    final button = _byTestId(c, 'ks-shortcut-modal-close');
+    expect(button, isNot(0), reason: 'the modal mounts its close button');
+    final at = c.withTree((t) => t.visualRect(t.s.indexOf(button))).center;
+
+    // A secondary press neither focuses nor dismisses.
+    seen.clear();
+    final secondary = await tester.startGesture(at, kind: PointerDeviceKind.mouse, buttons: kSecondaryMouseButton);
+    await secondary.up();
+    await settle(tester, c);
+    expect(c.focusedNodeId, 0, reason: 'only a primary press moves focus');
+    expect(seen.where((e) => e.interaction == NveInteractionEvent.focus), isEmpty);
+    expect(seen.where((e) => e.interaction == NveInteractionEvent.press), isEmpty, reason: 'a click is button 0 only');
+    expect(c.closeRequestTarget.value, isNot(0), reason: 'the modal stays open');
+
+    // A primary DOWN focuses the button (cancelled: no press, the modal stays open).
+    final press = await tester.startGesture(at);
+    await press.cancel();
+    await settle(tester, c);
+    expect(c.focusedNodeId, button, reason: 'the nearest focusable ancestor-or-self of the hit');
+    expect(seen.where((e) => e.interaction == NveInteractionEvent.focus).map((e) => e.nodeId), [button]);
+    expect(c.closeRequestTarget.value, isNot(0));
+
+    // Escape DOWN reaches the focused button, not the root; the press stays consumed through its
+    // UP although the DOWN closed the modal, whose hidden button no longer holds focus.
+    seen.clear();
+    expect(await tester.sendKeyDownEvent(LogicalKeyboardKey.escape), isTrue);
+    await settle(tester, c);
+    expect(c.closeRequestTarget.value, 0, reason: 'the runtime closed the modal on the unconsumed DOWN');
+    expect(await tester.sendKeyUpEvent(LogicalKeyboardKey.escape), isTrue, reason: 'the UP follows its DOWN');
+    expect(keyDowns(), ['Escape']);
+    expect(keyUps(), ['Escape']);
+    expect(keyTargets(), [button, rootNodeId]);
+    expect(c.focusedNodeId, 0, reason: 'a node in a closed overlay cannot hold focus');
+    expect(sentClose(), isFalse);
   });
 }

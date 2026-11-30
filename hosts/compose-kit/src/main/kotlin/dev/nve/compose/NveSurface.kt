@@ -54,8 +54,14 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.input.pointer.isPrimaryPressed
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -162,21 +168,19 @@ fun NveSurface(
                 awaitPointerEventScope {
                     while (true) {
                         val ev = awaitPointerEvent(PointerEventPass.Initial)
-                        if (ev.type != PointerEventType.Press) continue
-                        val p = ev.changes.firstOrNull { it.changedToDown() } ?: continue
+                        val p = ev.primaryPressDown() ?: continue
                         controller.pressTopLayer(p.position.x / densityValue, p.position.y / densityValue)
                     }
                 }
             }
-            // `Escape` reaches the runtime as a plain key; it is consumed iff it closes an overlay.
+            // `Escape` reaches the runtime as a plain key; the press is consumed iff its first DOWN
+            // found an overlay owning the close request.
             .onPreviewKeyEvent { ev ->
                 if (ev.key != Key.Escape || (ev.type != KeyEventType.KeyDown && ev.type != KeyEventType.KeyUp)) {
                     return@onPreviewKeyEvent false
                 }
                 val down = ev.type == KeyEventType.KeyDown
-                val consume = scene.closeTarget != 0
                 controller.forwardCloseKey(KeyEvent.KEYCODE_ESCAPE, down, repeat = down && ev.nativeKeyEvent.repeatCount > 0)
-                consume
             }
             .nveLayer(root)
             .nveBox(root),
@@ -509,4 +513,17 @@ private fun Modifier.nveSemantics(node: NveNode, visible: Boolean): Modifier {
             NveTables.Values.AriaRole.HEADING -> heading()
         }
     }
+}
+
+/**
+ * The DOWN of a primary press in this event (W3C `isPrimary` with button 0, the Rust / Web light
+ * dismiss rule), else `null`: the first pointer of a gesture (no other pointer is already down)
+ * with no secondary, tertiary or stylus-barrel button, and a mouse only with its primary button.
+ */
+internal fun PointerEvent.primaryPressDown(): PointerInputChange? {
+    if (type != PointerEventType.Press) return null
+    val p = changes.singleOrNull { it.changedToDown() } ?: return null
+    if (changes.any { it.id != p.id && it.pressed }) return null
+    if (buttons.isSecondaryPressed || buttons.isTertiaryPressed) return null
+    return p.takeIf { it.type != PointerType.Mouse || buttons.isPrimaryPressed }
 }

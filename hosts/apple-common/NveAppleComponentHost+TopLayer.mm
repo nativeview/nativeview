@@ -150,16 +150,26 @@ NvePlatformView *first_key_view(NvePlatformView *view) {
   _settlingFocus = NO;
 }
 
-- (BOOL)forwardCloseRequestKey:(NSString *)key {
+- (BOOL)forwardCloseKey:(NSString *)key down:(BOOL)down repeat:(BOOL)repeat {
   const char *utf8 = key.UTF8String;
   if (utf8 == nullptr || !nve::host::is_close_request_key(utf8)) return NO;
-  const BOOL consumed = [_reconciler topLayer].owns_close_request(utf8) ? YES : NO;
+  const std::string_view k{utf8};
+  const bool consumed =
+      down ? _closeKeyPress.down(k, repeat, [_reconciler topLayer].close_target()) : _closeKeyPress.up(k);
   const uint32_t focused = [self _focusedNodeId];
   const uint32_t target = focused != 0u ? focused : nve::host::kRootIndex;
   nve::host::OwnedEvents evs;
-  if (evs.push_key(_surfaceId, target, nve::apple::current_timestamp_us(), NVE_INTERACTION_EVENT_KEY_DOWN, utf8)) {
+  if (evs.push_key(_surfaceId, target, nve::apple::current_timestamp_us(),
+                   down ? NVE_INTERACTION_EVENT_KEY_DOWN : NVE_INTERACTION_EVENT_KEY_UP, k, {},
+                   repeat ? NVE_EVENT_FLAG_MOD_REPEAT : 0u)) {
     [self _dispatchBatch:evs.batch()];
   }
+  return consumed ? YES : NO;
+}
+
+- (BOOL)forwardCloseKeyPress:(NSString *)key {
+  const BOOL consumed = [self forwardCloseKey:key down:YES repeat:NO];
+  [self forwardCloseKey:key down:NO repeat:NO];
   return consumed;
 }
 

@@ -290,13 +290,15 @@ public extension View {
         #endif
     }
 
-    /// Forwards hardware Escape to the runtime as a `KeyDown` (`forward` returns whether it is
-    /// consumed: an open overlay owns the close request) on platforms with SwiftUI `onKeyPress`.
+    /// Forwards every hardware Escape DOWN, repeat and UP to the runtime (`forward(down, repeat)`
+    /// returns whether it is consumed) on platforms with SwiftUI `onKeyPress`.
     @ViewBuilder
-    func nveCloseRequestKey(_ forward: @escaping (String) -> Bool) -> some View {
+    func nveCloseRequestKey(_ forward: @escaping (_ down: Bool, _ isRepeat: Bool) -> Bool) -> some View {
         #if os(macOS) || os(iOS) || os(tvOS) || os(visionOS)
         if #available(macOS 14.0, iOS 17.0, tvOS 17.0, visionOS 1.0, *) {
-            self.onKeyPress(.escape) { forward("Escape") ? .handled : .ignored }
+            self.onKeyPress(.escape, phases: .all) { press in
+                forward(press.phase != .up, press.phase == .repeat) ? .handled : .ignored
+            }
         } else {
             self
         }

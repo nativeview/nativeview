@@ -9,6 +9,7 @@ import dev.nve.host.generated.NveRuntimeAbi
 import dev.nve.host.generated.NveSceneFacts
 import dev.nve.host.generated.NveTables
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -132,6 +133,29 @@ class NveTopLayerPortalComposeTest {
         assertEquals("close", close.customName(0))
         assertEquals(open4(), close.node(0))
         assertTrue((close.flags(0) and NveAbi.EVENT_FLAG_NO_BUBBLE) != 0)
+    }
+
+    @Test
+    fun aCloseKeyPressIsConsumedAsItsFirstDownDecided() {
+        val sent = ArrayList<ByteArray>()
+        var open = true
+        var frame = 0L
+        val ctrl = NveSurfaceController(fakeHost(sent) {
+            frame++
+            if (open) modalScene() else TestScene(capacity = 8, frameId = frame).node(1, 0, 0f, 0f, 400f, 300f)
+        })
+        ctrl.render()
+        assertTrue(ctrl.forwardCloseKey(KeyEvent.KEYCODE_ESCAPE, down = true), "an owned DOWN is consumed")
+        open = false // the runtime closed the overlay on that DOWN
+        ctrl.render()
+        assertEquals(0, ctrl.scene.closeTarget)
+        assertTrue(ctrl.forwardCloseKey(KeyEvent.KEYCODE_ESCAPE, down = false), "its UP follows the DOWN, not the current fact")
+        assertFalse(ctrl.forwardCloseKey(KeyEvent.KEYCODE_ESCAPE, down = false), "a lone UP is not consumed")
+        open = true
+        ctrl.render()
+        assertEquals(open4(), ctrl.scene.closeTarget)
+        assertFalse(ctrl.forwardCloseKey(KeyEvent.KEYCODE_ESCAPE, down = false), "nor while an overlay is open: its DOWN went elsewhere")
+        assertEquals(4, sent.size, "every DOWN and UP still reaches the runtime")
     }
 
     @Test

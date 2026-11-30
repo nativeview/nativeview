@@ -5,6 +5,9 @@ import android.os.Build;
 import android.view.KeyEvent;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
+import dev.nve.host.AndroidKeys;
+import dev.nve.host.CloseKeyPress;
+import dev.nve.host.generated.NveSceneFacts;
 
 /**
  * Back as a close request on the runtime's {@code close_target} scene fact
@@ -31,8 +34,7 @@ final class NveBackCloseRequest {
     private final Object callback;
     private final OnBackInvokedDispatcher dispatcher;
     private boolean registered;
-    /** The close key whose in-flight press is consumed (decided on its DOWN), else 0. */
-    private int consumedKey;
+    private final CloseKeyPress press = new CloseKeyPress();
 
     NveBackCloseRequest(Activity activity, KeySink sink) {
         this.sink = sink;
@@ -61,7 +63,7 @@ final class NveBackCloseRequest {
 
     /** Whether {@code keyCode} is a close key ({@link #onCloseKey} handles it). */
     static boolean isCloseKey(int keyCode) {
-        return keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_ESCAPE;
+        return NveSceneFacts.isCloseRequestKey(AndroidKeys.key(keyCode, 0));
     }
 
     /**
@@ -70,11 +72,12 @@ final class NveBackCloseRequest {
      */
     boolean onCloseKey(KeyEvent event, int closeTarget, int flags) {
         final int action = event.getAction();
+        if (action != KeyEvent.ACTION_DOWN && action != KeyEvent.ACTION_UP) return false;
         final int code = event.getKeyCode();
-        if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) consumedKey = closeTarget != 0 ? code : 0;
-        final boolean consume = consumedKey == code;
-        if (action == KeyEvent.ACTION_DOWN || action == KeyEvent.ACTION_UP) sink.key(action == KeyEvent.ACTION_DOWN, code, flags);
-        if (action == KeyEvent.ACTION_UP && consume) consumedKey = 0;
+        final String key = AndroidKeys.key(code, 0);
+        final boolean down = action == KeyEvent.ACTION_DOWN;
+        final boolean consume = down ? press.down(key, event.getRepeatCount() > 0, closeTarget) : press.up(key);
+        sink.key(down, code, flags);
         return consume;
     }
 

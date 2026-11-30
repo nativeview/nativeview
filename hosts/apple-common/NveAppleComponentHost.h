@@ -114,10 +114,15 @@ extern NSErrorUserInfoKey const NveAppleRuntimeStatusErrorKey;
 - (BOOL)hasOpenModalOverlay;
 /// The overlay the runtime closes for an unconsumed `Escape` / `GoBack` (0: none).
 - (uint32_t)closeRequestTargetNodeId;
-/// Forwards a close-request key (`Escape` / `GoBack`) as a `KeyDown` to the focused node, else the
-/// root, like any key: the runtime sends `close` ([INV:close-request-single-path]). Returns
-/// whether the key is consumed (an open overlay owns the close request).
-- (BOOL)forwardCloseRequestKey:(NSString *)key;
+/// Forwards a DOWN (`down`; `repeat` for auto-repeat) or UP of close-request key `key` (`Escape` /
+/// `GoBack`) as a plain key to the focused node, else the root, like any key: the runtime sends
+/// `close` for an unconsumed first DOWN ([INV:close-request-single-path]). Returns whether the
+/// event is consumed: decided on the press's first DOWN (an open overlay owns the close request)
+/// and kept for its repeats and UP. Other keys are not forwarded and never consumed.
+- (BOOL)forwardCloseKey:(NSString *)key down:(BOOL)down repeat:(BOOL)repeat;
+/// One whole press of `key` (DOWN then UP), for platform actions without key events
+/// (`cancelOperation:`); returns whether it is consumed.
+- (BOOL)forwardCloseKeyPress:(NSString *)key;
 /// Primary pointer DOWN at viewport `point` (root-view space) over `hitView`: light-dismisses per
 /// the shared top-layer policy; returns YES when a modal barrier swallows the press.
 - (BOOL)pressTopLayerAtPoint:(CGPoint)point hitView:(nullable NvePlatformView *)hitView;

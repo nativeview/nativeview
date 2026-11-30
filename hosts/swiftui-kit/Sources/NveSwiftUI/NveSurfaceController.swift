@@ -229,7 +229,10 @@ public final class NveSurfaceController: ObservableObject {
     public func dispatchEvents(_ events: [NveEvent]) -> Bool {
         guard !events.isEmpty else { return false }
         inboundBatch.clear()
-        for event in events { inboundBatch.push(event) }
+        for event in events {
+            trackFocus(event)
+            inboundBatch.push(event)
+        }
         guard let changed = try? inboundBatch.withRawBatch({ try session.dispatch($0) }) else { return false }
         pump()
         return changed
@@ -268,16 +271,44 @@ public final class NveSurfaceController: ObservableObject {
         pump()
     }
 
-    /// Forwards a close-request key (`Escape` / `GoBack`) to the root as a `KeyDown` like any key:
-    /// the runtime closes the topmost escapable overlay when no node consumes it
-    /// ([INV:close-request-single-path]); the host never sends `close` for it. Returns whether the
-    /// key is consumed: a close-request key while an open overlay owns the close request.
+    /// The focused node (raw `NodeId`, `0`: none), tracked from the `focus` / `blur` events this
+    /// surface dispatches (its native controls report them).
+    public private(set) var focusedNodeId: UInt32 = 0
+    private var closeKeyPress = CloseKeyPress()
+
+    private func trackFocus(_ event: NveEvent) {
+        switch event.kind {
+        case .focus: focusedNodeId = event.nodeId
+        case .blur where event.nodeId == focusedNodeId: focusedNodeId = 0
+        default: break
+        }
+    }
+
+    /// Forwards a DOWN (`down`; `isRepeat` for auto-repeat) or UP of key `key` as a plain key event
+    /// to the focused node, else the root, so a focused control that handles it sees it first; the
+    /// runtime closes the topmost escapable overlay when no node consumes a close-request key's
+    /// first DOWN ([INV:close-request-single-path]); the host never sends `close` for it. Returns
+    /// whether the event is consumed: decided on a close-request key's first DOWN from the
+    /// `close_target` fact and kept for its repeats and UP (`CloseKeyPress`).
     @discardableResult
-    public func forwardCloseRequestKey(_ key: String) -> Bool {
-        let consumed = isCloseRequestKey(key) && store.closeRequestTarget != nil
+    public func forwardCloseKey(_ key: String, down: Bool, repeat isRepeat: Bool = false) -> Bool {
+        let consumed = down
+            ? closeKeyPress.down(key, repeat: isRepeat, closeTarget: store.closeRequestTarget?.raw ?? 0)
+            : closeKeyPress.up(key)
+        let target = focusedNodeId != 0 ? focusedNodeId : NodeId.root.raw
+        let modifiers = isRepeat ? UInt8(truncatingIfNeeded: EventFlags.modRepeat.rawValue) : 0
         dispatchEvent(NveEvent(
-            surfaceId: surfaceId, nodeId: NodeId.root.raw, timestampUs: NveEvent.nowUs(),
-            kind: .keyDown, payload: .key(key: key)))
+            surfaceId: surfaceId, nodeId: target, timestampUs: NveEvent.nowUs(),
+            kind: down ? .keyDown : .keyUp, payload: .key(key: key, modifiers: modifiers)))
+        return consumed
+    }
+
+    /// One whole press of `key` (DOWN then UP) for platform actions without key events (tvOS
+    /// Menu); returns whether it is consumed.
+    @discardableResult
+    public func forwardCloseKeyPress(_ key: String) -> Bool {
+        let consumed = forwardCloseKey(key, down: true)
+        forwardCloseKey(key, down: false)
         return consumed
     }
 

@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.LocalDensity
 import dev.nve.host.BinCodecException
 import dev.nve.host.BinReader
 import dev.nve.host.BinWriter
+import dev.nve.host.CloseKeyPress
 import dev.nve.host.EventRingReader
 import dev.nve.host.FrameHost
 import dev.nve.host.NativeRuntime
@@ -418,15 +419,20 @@ class NveSurfaceController(private val host: NveRuntimeHost) : AutoCloseable {
     /**
      * Forwards Android key [code] (`KEYCODE_BACK` / `KEYCODE_ESCAPE`) as its plain W3C key event
      * (`GoBack` / `Escape`, [AndroidKeys]) to the focused node. The runtime closes the
-     * `close_target` overlay itself; hosts never send `close` for it.
+     * `close_target` overlay itself; hosts never send `close` for it. Returns whether the host
+     * consumes the event: decided on the press's first DOWN from the `close_target` fact and
+     * kept for its repeats and UP ([CloseKeyPress]).
      */
-    fun forwardCloseKey(code: Int, down: Boolean, repeat: Boolean = false): Int {
+    fun forwardCloseKey(code: Int, down: Boolean, repeat: Boolean = false): Boolean {
         val kind = if (down) NveAbi.INTERACTION_EVENT_KEY_DOWN else NveAbi.INTERACTION_EVENT_KEY_UP
         val key = AndroidKeys.key(code, 0)
+        val consumed = if (down) closeKeyPress.down(key, repeat, scene.closeTarget) else closeKeyPress.up(key)
         val flags = if (repeat) NveAbi.EVENT_FLAG_MOD_REPEAT else 0
         val node = focusedNodeId
-        return host.send { it.key(kind, node, now(), key, AndroidKeys.code(code), flags, code) }
+        host.send { it.key(kind, node, now(), key, AndroidKeys.code(code), flags, code) }
+        return consumed
     }
+    private val closeKeyPress = CloseKeyPress()
 
     /**
      * Resolves a primary press at surface [xDp], [yDp] on pointer DOWN against the open overlays

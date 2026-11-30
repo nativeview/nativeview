@@ -5,6 +5,7 @@
 library;
 
 export 'src/bin_codec.dart';
+export 'src/close_key_press.dart';
 export 'src/direct_hybrid.dart';
 export 'src/event_batch.dart';
 export 'src/generated/nve_abi_const.generated.dart';
@@ -12,6 +13,7 @@ export 'src/generated/nve_tables.generated.dart';
 export 'src/generated/scene_facts.generated.dart';
 export 'src/hybrid_runtime.dart';
 export 'src/key64.dart' show Key64;
+export 'src/press_focus.dart';
 export 'src/scene_reader.dart';
 export 'src/table_reader.dart';
 export 'src/utf8.dart' show decodeUtf8PreserveBom, encodeUtf8Strict, isValidUtf8, utf8EncodedLength;

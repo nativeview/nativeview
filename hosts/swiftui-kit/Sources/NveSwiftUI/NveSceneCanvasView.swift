@@ -389,12 +389,12 @@ public struct NveSceneCanvasView: View {
         })
         .nveTvRemoteControls(
             surfaceId: controller.surfaceId,
-            onCloseRequest: store.closeRequestTarget != nil ? { controller.forwardCloseRequestKey("GoBack") } : nil
+            onCloseRequest: store.closeRequestTarget != nil ? { controller.forwardCloseKeyPress(CloseRequestKey.goBack) } : nil
         ) { controller.dispatchEvent($0) }
         .nveWatchCrownScroll { dy in
             if let target = store.scrollTarget(at: CGPoint(x: 1, y: 1)) { scroll(target, by: CGVector(dx: 0, dy: dy)) }
         }
-        .nveCloseRequestKey { controller.forwardCloseRequestKey($0) }
+        .nveCloseRequestKey { controller.forwardCloseKey(CloseRequestKey.escape, down: $0, repeat: $1) }
         .accessibilityElement(children: .contain)
     }
 

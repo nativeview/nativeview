@@ -30,10 +30,11 @@ class NveCanvasView extends StatefulWidget {
   State<NveCanvasView> createState() => _NveCanvasViewState();
 }
 
-/// Close requests ([INV:close-request-single-path]): `Escape` and system Back are forwarded as a
-/// `KeyDown` and the runtime closes the overlay that owns them; the host only answers the
-/// platform's synchronous "consumed?" question with [NveCanvasController.closeRequestTarget]
-/// (Back pops the route iff no open overlay owns the request).
+/// Close requests ([INV:close-request-single-path]): `Escape` and system Back are forwarded as
+/// plain key DOWN + UP to the focused node and the runtime closes the overlay that owns them; the
+/// host only answers the platform's synchronous "consumed?" question from
+/// [NveCanvasController.closeRequestTarget] (Back pops the route iff no open overlay owns the
+/// request).
 class _NveCanvasViewState extends State<NveCanvasView> {
   final FocusNode _focus = FocusNode(debugLabel: 'NveCanvasView');
 
@@ -43,12 +44,15 @@ class _NveCanvasViewState extends State<NveCanvasView> {
     super.dispose();
   }
 
-  KeyEventResult _onKey(FocusNode node, KeyEvent event) =>
-      event is KeyDownEvent &&
-              event.logicalKey == LogicalKeyboardKey.escape &&
-              widget.controller.forwardCloseRequestKey(closeKeyEscape, code: 'Escape')
-          ? KeyEventResult.handled
-          : KeyEventResult.ignored;
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event.logicalKey != LogicalKeyboardKey.escape) {
+      return KeyEventResult.ignored;
+    }
+    final c = widget.controller;
+    final consumed = c.forwardCloseKey(closeKeyEscape,
+        code: 'Escape', down: event is! KeyUpEvent, repeat: event is KeyRepeatEvent);
+    return consumed ? KeyEventResult.handled : KeyEventResult.ignored;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -59,7 +63,7 @@ class _NveCanvasViewState extends State<NveCanvasView> {
         canPop: target == 0,
         onPopInvokedWithResult: (didPop, _) {
           if (!didPop) {
-            c.forwardCloseRequestKey(closeKeyGoBack, code: 'BrowserBack');
+            c.forwardCloseKeyPress(closeKeyGoBack, code: 'BrowserBack');
           }
         },
         child: child!,
@@ -105,11 +109,14 @@ class _NveCanvasSurface extends LeafRenderObjectWidget {
 }
 
 final class _Gesture {
-  _Gesture(this.target, this.scroller, this.start);
+  _Gesture(this.target, this.scroller, this.start, {this.primary = false});
 
   final int? target;
   final int? scroller;
   final Offset start;
+
+  /// Started as a primary press: only it ends in a `Press` (a click is button 0 only).
+  final bool primary;
   bool dragging = false;
 }
 
@@ -265,17 +272,28 @@ class RenderNveCanvas extends RenderBox {
         _gestures.remove(pointer);
       case PointerDownEvent(:final pointer, :final buttons):
         focusNode?.requestFocus();
-        // Light dismiss happens on the primary DOWN (Skia / Web parity); the dismissing press and
-        // a press blocked by a modal barrier reach nothing beneath.
+        // Light dismiss and focus move only on a primary press (W3C `isPrimary` with button 0, the
+        // Skia / Web rule): the first pointer of a gesture with the primary button alone. The
+        // dismissing press and any press blocked by a modal barrier reach nothing beneath.
+        final primary = buttons == kPrimaryButton && _gestures.isEmpty;
         switch (c.topLayerPress(p)) {
           case (OverlayPress.lightDismiss, final target):
-            c.dispatchClose(target);
-            return;
+            if (primary) {
+              c.dispatchClose(target);
+              return;
+            }
+            if (c.isBlockedByModalBackdrop(p)) {
+              return;
+            }
           case (OverlayPress.blockedByModal, _):
             return;
           default:
         }
-        final g = _gestures[pointer] = _Gesture(c.hitTest(p), c.scrollableAt(p), p);
+        final hit = c.hitTest(p);
+        if (primary) {
+          c.focusOnPress(hit);
+        }
+        final g = _gestures[pointer] = _Gesture(hit, c.scrollableAt(p), p, primary: primary);
         if (g.target case final target?) {
           c.dispatch([
             RuntimeEvent.pointer(NveInteractionEvent.pointerDown, target, p.dx, p.dy,
@@ -303,7 +321,7 @@ class RenderNveCanvas extends RenderBox {
         }
         c.dispatch([
           RuntimeEvent.pointer(NveInteractionEvent.pointerUp, target, p.dx, p.dy, timestampUs: ts),
-          if (!g.dragging && c.hitTest(p) == target) RuntimeEvent.press(target, p.dx, p.dy, timestampUs: ts),
+          if (g.primary && !g.dragging && c.hitTest(p) == target) RuntimeEvent.press(target, p.dx, p.dy, timestampUs: ts),
         ]);
       case PointerCancelEvent(:final pointer):
         final g = _gestures.remove(pointer);

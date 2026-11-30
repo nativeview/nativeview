@@ -2,6 +2,7 @@
 
 #import "NveAppleComponentHost.h"
 
+#include <nve/host/close_key_press.hpp>
 #include <nve/host/controlled_text.hpp>
 #include <nve/host/host_session.hpp>
 #include <nve/host/top_layer_policy.hpp>
@@ -41,6 +42,8 @@ NS_ASSUME_NONNULL_BEGIN
   NveAppleSceneReconciler *_reconciler;
   nve::host::RuntimeSession _session;
   uint32_t _surfaceId;
+  /// The in-flight close-key press's consumption, decided on its first DOWN.
+  nve::host::CloseKeyPress _closeKeyPress;
   BOOL _appAttached;
   BOOL _pairRequested;
   BOOL _hasReplayedFrame0;

@@ -3,6 +3,8 @@
 // trapped there by Tab, handed back to its opener on close, Escape forwarded (consumed iff an
 // overlay owns the close request) and never a host `close`, pointer-DOWN light dismiss vs modal
 // barrier vs MANUAL toast pass-through, and keep-alive across close / reopen.
+#include <nve/generated/nve_scene_facts.generated.hpp>
+
 #include "macos_test_support.hpp"
 
 #import "NveAppleTopLayer.h"
@@ -140,13 +142,19 @@ int main() {
     CHECK([host pressTopLayerAtPoint:CGPointMake(5, 5) hitView:nil]);
     CHECK(![host pressTopLayerAtPoint:CGPointMake(100, 100) hitView:modalField]);
 
-    // Escape: a non-escapable modal owns nothing (not consumed); an escapable one consumes it.
-    // Either way only a `KeyDown` reaches the runtime: the host never sends `close`.
-    CHECK(![host forwardCloseRequestKey:@"Escape"]);
+    // Escape: a non-escapable modal owns nothing (not consumed); an escapable one consumes the
+    // press, its UP included. Either way only plain keys reach the runtime: the host never sends
+    // `close`.
+    NSString *const esc = @(nve::host::CLOSE_KEY_ESCAPE.data());
+    NSString *const back = @(nve::host::CLOSE_KEY_GO_BACK.data());
+    CHECK(![host forwardCloseKey:esc down:YES repeat:NO] && ![host forwardCloseKey:esc down:NO repeat:NO]);
     CHECK([host submitNve2Frame:overlay_scene(3u, kModal | NVE_OVERLAY_FLAGS_CLOSE_ON_ESCAPE, NVE_OVERLAY_LAYER_MODAL)]);
     CHECK(host.closeRequestTargetNodeId == kOverlay);
-    CHECK([host forwardCloseRequestKey:@"Escape"] && [host forwardCloseRequestKey:@"GoBack"]);
-    CHECK(![host forwardCloseRequestKey:@"Enter"]);
+    CHECK(![host forwardCloseKey:esc down:NO repeat:NO]);  // a lone UP: its DOWN went elsewhere
+    CHECK([host forwardCloseKey:esc down:YES repeat:NO] && [host forwardCloseKey:esc down:YES repeat:YES]);
+    CHECK([host forwardCloseKey:esc down:NO repeat:NO] && ![host forwardCloseKey:esc down:NO repeat:NO]);
+    CHECK([host forwardCloseKeyPress:back]);
+    CHECK(![host forwardCloseKey:@"Enter" down:YES repeat:NO]);
 
     // An alert modal (no light dismiss) still swallows outside presses.
     CHECK([host submitNve2Frame:overlay_scene(4u, kModal & ~NVE_OVERLAY_FLAGS_LIGHT_DISMISS, NVE_OVERLAY_LAYER_MODAL)]);

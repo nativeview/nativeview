@@ -110,32 +110,53 @@ final class NveTopLayerPortalTests: XCTestCase {
         XCTAssertEqual(store.layeredCache?.key.includeTextInputs, false)
     }
 
-    func testEscapeIsForwardedAsKeyDownAndNeverClosesInTheHost() {
+    func testCloseKeysAreForwardedAsDownAndUpToTheFocusedNodeAndNeverCloseInTheHost() {
+        let esc = CloseRequestKey.escape
+        var mark = 0
+        let sent = { Array(MockRuntime.shared.dispatched.dropFirst(mark).joined()) }
         // Without CLOSE_ON_ESCAPE the modal swallows the close request: forwarded, not consumed.
         let env = makeSceneWithOverlay(flags: modalFlags, layer: 2)
-        XCTAssertFalse(env.controller.forwardCloseRequestKey("Escape"))
-        var sent = MockRuntime.shared.dispatched.last?.first
-        XCTAssertEqual(sent?.kind, .keyDown)
-        XCTAssertEqual(sent?.nodeId, NodeId.root.raw)
-        XCTAssertEqual(keyOf(sent), "Escape")
+        XCTAssertFalse(env.controller.forwardCloseKey(esc, down: true))
+        XCTAssertFalse(env.controller.forwardCloseKey(esc, down: false))
+        XCTAssertEqual(sent().suffix(2).map(\.kind), [.keyDown, .keyUp])
+        XCTAssertEqual(sent().suffix(2).map(\.nodeId), [NodeId.root.raw, NodeId.root.raw], "nothing focused: the root")
 
-        // An escapable overlay owns it: consumed, and still only the KeyDown reaches the runtime
-        // (the runtime sends `close`, [INV:close-request-single-path]).
+        // An escapable overlay owns it: the press is consumed, DOWN to UP; the runtime sends
+        // `close` ([INV:close-request-single-path]).
         let escEnv = makeSceneWithOverlay(flags: modalFlags | UInt16(NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE), layer: 2)
         XCTAssertEqual(escEnv.controller.store.closeRequestTarget, escEnv.overlay)
-        XCTAssertTrue(escEnv.controller.forwardCloseRequestKey("GoBack"))
-        let batch = MockRuntime.shared.dispatched.last ?? []
-        XCTAssertEqual(batch.count, 1)
-        sent = batch.first
-        XCTAssertEqual(sent?.kind, .keyDown)
-        XCTAssertEqual(keyOf(sent), "GoBack")
-        XCTAssertFalse(MockRuntime.shared.dispatched.joined().contains { $0.name == "close" })
+        mark = MockRuntime.shared.dispatched.count
+        XCTAssertTrue(escEnv.controller.forwardCloseKeyPress(CloseRequestKey.goBack))
+        XCTAssertEqual(sent().map(\.kind), [.keyDown, .keyUp])
+        XCTAssertEqual(sent().map(keyOf), [CloseRequestKey.goBack, CloseRequestKey.goBack])
+        XCTAssertFalse(sent().contains { $0.name == "close" })
+
+        // A focused control (its native input reported `focus`) gets the keys first; repeats keep
+        // the first DOWN's answer and are flagged; a lone UP is never consumed.
+        let input = escEnv.overlayInput.raw
+        escEnv.controller.dispatchEvent(NveEvent(surfaceId: escEnv.controller.surfaceId, nodeId: input,
+                                                 timestampUs: NveEvent.nowUs(), kind: .focus))
+        XCTAssertEqual(escEnv.controller.focusedNodeId, input)
+        mark = MockRuntime.shared.dispatched.count
+        XCTAssertTrue(escEnv.controller.forwardCloseKey(esc, down: true))
+        XCTAssertTrue(escEnv.controller.forwardCloseKey(esc, down: true, repeat: true))
+        XCTAssertTrue(escEnv.controller.forwardCloseKey(esc, down: false))
+        XCTAssertFalse(escEnv.controller.forwardCloseKey(esc, down: false), "a lone UP")
+        XCTAssertEqual(sent().map(\.nodeId), Array(repeating: input, count: 4))
+        if case let .key(_, _, modifiers, _, _) = sent()[1].payload {
+            XCTAssertNotEqual(UInt32(modifiers) & EventFlags.modRepeat.rawValue, 0, "auto-repeat flagged")
+        } else {
+            XCTFail("repeat is a key event")
+        }
+        escEnv.controller.dispatchEvent(NveEvent(surfaceId: escEnv.controller.surfaceId, nodeId: input,
+                                                 timestampUs: NveEvent.nowUs(), kind: .blur))
+        XCTAssertEqual(escEnv.controller.focusedNodeId, 0, "blur clears focus")
 
         // Only close-request keys are consumed, even while an overlay owns the request (tvOS
         // Menu forwards `GoBack`; a legacy `Back` is no close request).
-        XCTAssertFalse(escEnv.controller.forwardCloseRequestKey("Back"))
-        XCTAssertFalse(escEnv.controller.forwardCloseRequestKey("Enter"))
-        XCTAssertEqual(keyOf(MockRuntime.shared.dispatched.last?.first), "Enter", "still forwarded as a KeyDown")
+        XCTAssertFalse(escEnv.controller.forwardCloseKey("Back", down: true))
+        XCTAssertFalse(escEnv.controller.forwardCloseKey("Enter", down: true))
+        XCTAssertEqual(keyOf(MockRuntime.shared.dispatched.last?.first), "Enter", "still forwarded")
     }
 
     @MainActor
@@ -176,6 +197,6 @@ final class NveTopLayerPortalTests: XCTestCase {
         XCTAssertEqual(toastLayered.topLayerInputs.map(\.id), [toastEnv.overlayInput])
         XCTAssertEqual(toastEnv.controller.store.topLayerPress(at: CGPoint(x: 5, y: 5)), .none)
         XCTAssertEqual(toastEnv.controller.store.scrollTarget(at: CGPoint(x: 15, y: 15)), toastEnv.bgScroll)
-        XCTAssertFalse(toastEnv.controller.forwardCloseRequestKey("Escape"))
+        XCTAssertFalse(toastEnv.controller.forwardCloseKey(CloseRequestKey.escape, down: true))
     }
 }

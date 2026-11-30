@@ -2,6 +2,16 @@
 #import "NveAppleComponentHost.h"
 #import "NveAppleNodePress.h"
 
+#include <nve/generated/nve_scene_facts.generated.hpp>
+
+/// The generated close-request key `Escape` ([INV:close-request-single-path]: never spelled here).
+static NSString *NveEscapeKey() {
+  static NSString *const key = [[NSString alloc] initWithBytes:nve::host::CLOSE_KEY_ESCAPE.data()
+                                                        length:nve::host::CLOSE_KEY_ESCAPE.size()
+                                                      encoding:NSUTF8StringEncoding];
+  return key;
+}
+
 @implementation NveAppleNodePressRecognizer
 @end
 
@@ -125,19 +135,27 @@ void update_image_view(NveAppleImageView *view, NvePlatformImage *image, ImageRe
   }
 }
 
-/// Escape: forwarded to the runtime as a `KeyDown` like any key (the runtime closes the topmost
-/// escapable overlay); consumed iff an open overlay owns the close request.
+/// Escape: its DOWN, repeats and UP are forwarded to the runtime as plain keys to the focused node
+/// (the runtime closes the topmost escapable overlay); the press is consumed iff an open overlay
+/// owned the close request at its first DOWN, otherwise it keeps its AppKit meaning.
+static constexpr unsigned short kEscapeKeyCode = 53u;  // kVK_Escape
+
 - (void)keyDown:(NSEvent *)event {
-  constexpr unsigned short kEscapeKeyCode = 53u;  // kVK_Escape
   if (event.keyCode == kEscapeKeyCode) {
-    [self cancelOperation:self];
+    if (![_nveHost forwardCloseKey:NveEscapeKey() down:YES repeat:event.ARepeat]) [super cancelOperation:self];
     return;
   }
   [super keyDown:event];
 }
 
+- (void)keyUp:(NSEvent *)event {
+  if (event.keyCode == kEscapeKeyCode && [_nveHost forwardCloseKey:NveEscapeKey() down:NO repeat:NO]) return;
+  [super keyUp:event];
+}
+
+/// `cancelOperation:` without an Escape key event (Cmd-. or a responder-chain action): one whole press.
 - (void)cancelOperation:(id)sender {
-  if (![_nveHost forwardCloseRequestKey:@"Escape"]) [super cancelOperation:sender];
+  if (![_nveHost forwardCloseKeyPress:NveEscapeKey()]) [super cancelOperation:sender];
 }
 #else
 - (void)_nveDisplayScaleDidChange {
@@ -172,16 +190,29 @@ void update_image_view(NveAppleImageView *view, NvePlatformImage *image, ImageRe
   [self propagateBoundsToNveHost];
 }
 
-- (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
+/// Hardware Escape: DOWN on `pressesBegan`, UP on `pressesEnded` / `pressesCancelled`, forwarded as
+/// plain keys to the focused node; consumed iff an open overlay owned the close request at the DOWN.
+- (BOOL)_nveForwardEscapeIn:(NSSet<UIPress *> *)presses down:(BOOL)down {
   if (@available(iOS 13.4, *)) {
     for (UIPress *press in presses) {
-      if (press.key != nil && press.key.keyCode == UIKeyboardHIDUsageKeyboardEscape &&
-          [_nveHost forwardCloseRequestKey:@"Escape"]) {
-        return;
+      if (press.key != nil && press.key.keyCode == UIKeyboardHIDUsageKeyboardEscape) {
+        return [_nveHost forwardCloseKey:NveEscapeKey() down:down repeat:NO];
       }
     }
   }
-  [super pressesBegan:presses withEvent:event];
+  return NO;
+}
+
+- (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
+  if (![self _nveForwardEscapeIn:presses down:YES]) [super pressesBegan:presses withEvent:event];
+}
+
+- (void)pressesEnded:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
+  if (![self _nveForwardEscapeIn:presses down:NO]) [super pressesEnded:presses withEvent:event];
+}
+
+- (void)pressesCancelled:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
+  if (![self _nveForwardEscapeIn:presses down:NO]) [super pressesCancelled:presses withEvent:event];
 }
 #endif
 

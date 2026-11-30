@@ -241,17 +241,60 @@ class NveCanvasController extends ChangeNotifier {
   ValueListenable<int> get closeRequestTarget => _closeRequestTarget;
   final ValueNotifier<int> _closeRequestTarget = ValueNotifier<int>(0);
 
-  /// Forwards close-request key [key] (`Escape`, `GoBack`) as a `KeyDown` to the root; the
-  /// runtime turns an unconsumed one into the overlay's `close` ([INV:close-request-single-path]:
-  /// hosts never send `close` for these keys). Returns whether the host consumes the key: iff an
-  /// open overlay owns the request; otherwise the platform keeps its default (pop the route).
-  bool forwardCloseRequestKey(String key, {String code = ''}) {
+  /// The focused node (raw `NodeId`), `0` when none. The canvas owns focus: a primary press moves
+  /// it ([focusOnPress]) and the runtime hears it as `Focus` / `Blur`.
+  int get focusedNodeId => _focused != 0 && withTree((t) => t.s.isFocusable(_focused)) ? _focused : 0;
+  int _focused = 0;
+
+  /// Moves focus for a primary press on raw [hit] (`null`: nothing hit) by the engine's press-focus
+  /// rule ([PressFocus.pressFocusTarget]), sending `Blur` / `Focus` on a change.
+  void focusOnPress(int? hit) {
+    if (isDisposed) {
+      return;
+    }
+    final current = focusedNodeId;
+    final next = hit == null ? 0 : withTree((t) => t.s.pressFocusTarget(hit, current));
+    if (next == current) {
+      return;
+    }
+    _focused = next;
+    final ts = _nowUs();
+    dispatch([
+      if (current != 0) RuntimeEvent.focus(current, focused: false, timestampUs: ts),
+      if (next != 0) RuntimeEvent.focus(next, timestampUs: ts),
+    ]);
+  }
+
+  final CloseKeyPress _closeKeys = CloseKeyPress();
+
+  /// Forwards a DOWN ([down]; [repeat] for auto-repeat) or UP of close-request key [key] (`Escape`,
+  /// `GoBack`) as a plain key to the focused node, else the root, so a focused widget that
+  /// handles it sees it first; the runtime turns an unconsumed first DOWN into the overlay's
+  /// `close` ([INV:close-request-single-path]: hosts never send `close` for these keys). Returns
+  /// whether the host consumes the event: decided on the press's first DOWN from
+  /// [closeRequestTarget] and kept for its repeats and UP ([CloseKeyPress]); otherwise the
+  /// platform keeps its default (pop the route).
+  bool forwardCloseKey(String key, {String code = '', required bool down, bool repeat = false}) {
     if (isDisposed) {
       return false;
     }
-    final owned = _closeRequestTarget.value != 0;
-    dispatch([RuntimeEvent.key(NveInteractionEvent.keyDown, rootNodeId, key, code, timestampUs: _nowUs())]);
-    return owned;
+    final consumed =
+        down ? _closeKeys.down(key, repeat: repeat, closeTarget: _closeRequestTarget.value) : _closeKeys.up(key);
+    final target = focusedNodeId;
+    dispatch([
+      RuntimeEvent.key(down ? NveInteractionEvent.keyDown : NveInteractionEvent.keyUp, target != 0 ? target : rootNodeId,
+          key, code,
+          modifiers: repeat ? nveEventFlagModRepeat : 0, timestampUs: _nowUs()),
+    ]);
+    return consumed;
+  }
+
+  /// One whole press of [key] (DOWN then UP), for platform actions without key events (system
+  /// Back); returns whether it is consumed.
+  bool forwardCloseKeyPress(String key, {String code = ''}) {
+    final consumed = forwardCloseKey(key, code: code, down: true);
+    forwardCloseKey(key, code: code, down: false);
+    return consumed;
   }
 
   /// Outcome of a primary pointer DOWN at [point] against the open top-layer overlays, and the
