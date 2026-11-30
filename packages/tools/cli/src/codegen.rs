@@ -188,11 +188,11 @@ fn module_table_headers() -> Result<Vec<nve_codegen::GeneratedFile>, nve_codegen
     ])
 }
 
-/// The module specs `nve codegen abi` renders: this source checkout's, overlaid by `out_root`'s
+/// The module specs `nve codegen abi` renders: the [`nve_checkout`]'s, overlaid by `out_root`'s
 /// when `--out` names another Cargo workspace (e.g. the scaffold probe, which holds only its
 /// new module).
 fn discovered_specs(out_root: &Path) -> Result<Vec<nve_codegen::DirectSpec>, String> {
-    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let checkout = nve_checkout(out_root)?;
     let mut roots = Vec::with_capacity(2);
     if out_root.join("Cargo.toml").is_file() {
         roots.push(out_root);
@@ -202,24 +202,33 @@ fn discovered_specs(out_root: &Path) -> Result<Vec<nve_codegen::DirectSpec>, Str
 }
 
 pub(crate) fn run_codegen_abi(out_root: &Path, check: bool) -> Result<Vec<PathBuf>, String> {
-    if let Some(templates) = checkout_codegen_templates(out_root) {
-        nve_codegen::verify_embedded_templates(&templates).map_err(|e| e.to_string())?;
-    }
+    let templates = nve_checkout(out_root)?.join(CODEGEN_TEMPLATES_REL);
+    nve_codegen::verify_embedded_templates(&templates).map_err(|e| e.to_string())?;
     write_or_check_generated(&abi_generated_files(out_root)?, out_root, check, "cargo nve codegen abi")
 }
 
+/// Marks the root of an NVE source checkout.
 const CODEGEN_TEMPLATES_REL: &str = "packages/core/codegen/templates";
 
-/// The `nve-codegen` templates of the checkout codegen runs for: the nearest ancestor of `out_root`,
-/// else of the working directory, that holds them. `None` outside an NVE checkout (nothing on disk
-/// a build could be stale against). Never `CARGO_MANIFEST_DIR`: a cached build of another checkout
-/// carries that checkout's path.
-fn checkout_codegen_templates(out_root: &Path) -> Option<PathBuf> {
-    let cwd = std::env::current_dir().ok();
-    [std::path::absolute(out_root).ok(), cwd]
+/// The NVE checkout `nve codegen abi` runs for: the nearest ancestor of `out_root`, else of the
+/// working directory, that holds the `nve-codegen` templates. Its templates and module specs are
+/// the sources codegen reads. Never `CARGO_MANIFEST_DIR`: a cached build of another worktree
+/// carries that worktree's path, and reading its templates or specs would silently render (and
+/// `--check`) the other worktree's files.
+fn nve_checkout(out_root: &Path) -> Result<PathBuf, String> {
+    let starts = [std::path::absolute(out_root).ok(), std::env::current_dir().ok()];
+    find_nve_checkout(starts.iter().flatten()).ok_or_else(|| {
+        format!(
+            "nve codegen abi runs inside an NVE checkout: no {CODEGEN_TEMPLATES_REL} above --out {} or the working directory",
+            out_root.display()
+        )
+    })
+}
+
+fn find_nve_checkout<'a>(starts: impl IntoIterator<Item = &'a PathBuf>) -> Option<PathBuf> {
+    starts
         .into_iter()
-        .flatten()
-        .find_map(|start| start.ancestors().map(|dir| dir.join(CODEGEN_TEMPLATES_REL)).find(|t| t.is_dir()))
+        .find_map(|start| start.ancestors().find(|dir| dir.join(CODEGEN_TEMPLATES_REL).is_dir()).map(Path::to_path_buf))
 }
 
 /// The registry of every file `nve codegen abi` owns: core/runtime ABI, tables, JNI, codecs,
@@ -384,14 +393,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn codegen_templates_come_from_the_checkout_not_the_build() {
-        let repo_templates = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..").join(CODEGEN_TEMPLATES_REL);
-        let same = |found: Option<PathBuf>| found.unwrap().canonicalize().unwrap() == repo_templates.canonicalize().unwrap();
+    fn codegen_reads_the_checkout_of_out_or_cwd_not_the_build() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..").canonicalize().unwrap();
+        let same = |found: Result<PathBuf, String>| found.unwrap().canonicalize().unwrap() == repo;
         // Out root inside the checkout (any depth), relative or absolute.
-        assert!(same(checkout_codegen_templates(Path::new("."))));
-        assert!(same(checkout_codegen_templates(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"))));
+        assert!(same(nve_checkout(Path::new("."))));
+        assert!(same(nve_checkout(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"))));
         // Out root outside any checkout: the working directory's checkout (cargo test runs in it).
-        assert!(same(checkout_codegen_templates(&std::env::temp_dir().join("nve-no-checkout"))));
+        assert!(same(nve_checkout(&std::env::temp_dir().join("nve-no-checkout"))));
+
+        // Another checkout (a replayed build's own would be this repo): its specs, not this repo's.
+        let other = std::env::temp_dir().join(format!("nve_cli_other_checkout_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&other);
+        std::fs::create_dir_all(other.join(CODEGEN_TEMPLATES_REL)).unwrap();
+        let out = other.join("packages/core/host-cxx");
+        std::fs::create_dir_all(&out).unwrap();
+        assert_eq!(nve_checkout(&out).unwrap(), other);
+        assert_eq!(discovered_specs(&out).unwrap(), [], "the other checkout has no module specs");
+        // The out root wins over the working directory; no start inside a checkout is an error.
+        assert_eq!(find_nve_checkout([&out, &repo]), Some(other.clone()));
+        let outside = std::env::temp_dir().join("nve-no-checkout");
+        assert_eq!(find_nve_checkout([&outside, &std::env::temp_dir()]), None);
+        std::fs::remove_dir_all(&other).unwrap();
     }
 
     #[test]
