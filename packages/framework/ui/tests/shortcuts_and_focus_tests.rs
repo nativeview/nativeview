@@ -186,6 +186,8 @@ fn shortcut_provider_publishes_store_table_handles_cyrillic_and_respects_keep_mo
     );
     assert!(surface.dispatch_events(batch.as_validated()));
     assert!(surface.take_close_request(), "unbound Escape is a close request");
+    assert!(surface.take_unconsumed_key(), "an unbound key down is unconsumed (Web default actions)");
+    assert!(!surface.take_unconsumed_key(), "taking resets it");
     let modal = find_by_test_id(surface.store(), "sc-modal").expect("modal dialog");
     batch.clear();
     batch.push_custom_with_flags(
@@ -197,6 +199,7 @@ fn shortcut_provider_publishes_store_table_handles_cyrillic_and_respects_keep_mo
         EventFlags::NO_BUBBLE,
     );
     assert!(surface.dispatch_events(batch.as_validated()));
+    assert!(!surface.take_unconsumed_key(), "a batch without key downs reports nothing unconsumed");
     let _ = surface.reconcile(FrameId(3));
 
     batch.clear();

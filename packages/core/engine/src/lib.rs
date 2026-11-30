@@ -5,13 +5,13 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod app;
+pub mod ext;
 pub mod focus;
 pub mod focus_query;
 pub mod hotreload;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod loader;
 pub mod persistence;
-pub mod pointer_norm;
 pub mod profiler;
 pub mod runtime_app;
 pub mod store_backend;
@@ -33,7 +33,6 @@ pub use focus::{
     FocusAnchor, FocusRecoveryResult,
 };
 pub use focus_query::press_focus_target;
-pub use pointer_norm::{annotate_pointer_norms, needs_pointer_norms, pointer_norm_owner};
 pub use tracker::InteractionTracker;
 
 pub use hotreload::{

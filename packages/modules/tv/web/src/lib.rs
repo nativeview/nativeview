@@ -1,10 +1,13 @@
 //! Web TV D-Pad / remote / gamepad controller for `nve-backend-web` (`nve-tv-web`).
 //!
-//! [`WebTvController::install`] registers one generic key interceptor on a
-//! [`WebBackend`]. Each TV key is normalized by [`nve_tv::map_web_tv_key`]; directional keys
-//! collect `[data-nve-id]` focusable rects just in time (no per-frame DOM polling), move spatial
-//! focus, focus + scroll the target into view, and `preventDefault()`. Other actions go to the
-//! app's [`TvActionHandler`]; an unhandled Select activates the focused element.
+//! [`WebTvController::install`] registers the controller on a [`WebBackend`] as a key
+//! interceptor and a key default action (`nve_engine::ext::input`). Each TV key is normalized
+//! by [`nve_tv::map_web_tv_key`]; directional keys collect `[data-nve-id]` focusable rects just
+//! in time (no per-frame DOM polling), move spatial focus, focus + scroll the target into view,
+//! and `preventDefault()`. Other actions go to the app's [`TvActionHandler`]; an unhandled
+//! Select activates the focused element. Back runs after the app's `KeyDown` and only when the
+//! app did not consume it (HTML CloseWatcher order): it dismisses the topmost open overlay
+//! first.
 //!
 //! DOM attributes understood on `wasm32`:
 //! - `data-nve-focus-group="<name>"` on a container: per-group focus memory (shelves, rails).
@@ -19,7 +22,8 @@
 //! code (the action handler) runs, so `focusin` listeners and handlers may use the controller.
 //!
 //! Off `wasm32` the DOM steps are no-ops, so the decision logic is natively testable: register
-//! nodes through [`WebTvController::with_engine`] and feed [`WebKeyEventInfo`]s.
+//! nodes through [`WebTvController::with_engine`] and replay keys with
+//! [`WebBackend::replay_key_down`].
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
@@ -35,7 +39,9 @@ pub mod rules;
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
-use nve_backend_web::{InterceptorId, WebBackend, WebKeyDisposition, WebKeyEventInfo};
+use nve_abi::ValidatedEvent;
+use nve_backend_web::{WebBackend, WebKeyContext};
+use nve_engine::ext::input::{DefaultAction, Disposition, InputHookId, InputInterceptor};
 use nve_tv::{
     DEFAULT_REPEAT_INTERVAL_US, FocusOutcome, NodeId, RemoteAction, RemoteInput,
     SpatialFocusEngine, TextInputContext, WebKeyInput, WebTvPlatform, map_web_tv_key,
@@ -79,17 +85,17 @@ impl WebTvConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectActivation {
     /// The browser activates the focused native control (`Enter` on a focused link, button,
-    /// summary, or submit/button input): return [`WebKeyDisposition::ConsumedAllowDefault`] so
+    /// summary, or submit/button input): return [`Disposition::Consumed`] so
     /// the browser fires its single native `click` without also dispatching a duplicate Dioxus
     /// `KeyDown("Enter")`.
     Native,
-    /// Pass `Enter` all the way through ([`WebKeyDisposition::PassThrough`]) so an expanded
+    /// Pass `Enter` all the way through ([`Disposition::PassThrough`]) so an expanded
     /// composite button (`<button aria-expanded="true">`, e.g. an open `DropdownMenu` trigger)
     /// receives `KeyDown("Enter")` to select its active item.
     PassThrough,
     /// Dispatch a synthetic `click()` (remote OK keys, gamepad A, non-native focusables, and
     /// elements that do not hold DOM focus) and return
-    /// [`WebKeyDisposition::ConsumedPreventDefault`].
+    /// [`Disposition::ConsumedPreventDefault`].
     SyntheticClick,
     /// Open a native `<select>` picker (`showPicker()`).
     ShowPicker,
@@ -147,7 +153,8 @@ struct Inner {
     /// Bit per [`RemoteAction::code`]: the last dispatched press of that action was consumed,
     /// so its dropped auto-repeats are consumed too (unhandled keys' repeats pass through).
     owned_actions: Cell<u64>,
-    interceptor: Cell<Option<InterceptorId>>,
+    /// The key interceptor and default action registered by [`WebTvController::install`].
+    hooks: Cell<Option<(InputHookId, InputHookId)>>,
     #[cfg(target_arch = "wasm32")]
     gamepad: RefCell<Option<gamepad_poller::GamepadPoller>>,
 }
@@ -184,7 +191,7 @@ impl WebTvController {
                 }),
                 handler: RefCell::default(),
                 owned_actions: Cell::new(0),
-                interceptor: Cell::new(None),
+                hooks: Cell::new(None),
                 #[cfg(target_arch = "wasm32")]
                 gamepad: RefCell::new(None),
             }),
@@ -203,9 +210,9 @@ impl WebTvController {
         ) {
             st.dom.set_root(root);
         }
-        let hook = controller.clone();
-        let id = backend.add_key_interceptor(move |info| hook.handle_key(info));
-        controller.inner.interceptor.set(Some(id));
+        let interceptor = backend.add_key_interceptor(controller.clone());
+        let default_action = backend.add_key_default_action(controller.clone());
+        controller.inner.hooks.set(Some((interceptor, default_action)));
         if config.register_platform_keys {
             platform::register_platform_keys(config.platform);
         }
@@ -218,8 +225,9 @@ impl WebTvController {
     /// Removes the key interceptor from `backend` and releases the gamepad poller and action
     /// handler (breaking every reference the controller holds).
     pub fn uninstall(&self, backend: &mut WebBackend) {
-        if let Some(id) = self.inner.interceptor.take() {
-            backend.remove_key_interceptor(id);
+        if let Some((interceptor, default_action)) = self.inner.hooks.take() {
+            backend.remove_key_interceptor(interceptor);
+            backend.remove_key_default_action(default_action);
         }
         self.disable_gamepad();
         self.clear_action_handler();
@@ -298,65 +306,95 @@ impl WebTvController {
         }
     }
 
-    /// The key interceptor: normalizes `info` and dispatches TV actions.
-    pub fn handle_key(&self, info: &WebKeyEventInfo<'_>) -> WebKeyDisposition {
-        let text_input = TextInputContext::from_flags(info.in_text_input, info.is_multiline_input);
+    /// The TV action of a key down (`None`: not a TV key); binds the key's surface root.
+    fn action_of(&self, ev: &ValidatedEvent<'_>, cx: &WebKeyContext) -> Option<(RemoteAction, TextInputContext)> {
+        let text_input = TextInputContext::from_flags(ev.in_text_input(), cx.is_multiline_input);
         let input = WebKeyInput {
-            key: info.key,
-            code: info.code,
-            key_code: info.key_code,
-            is_composing: info.is_composing,
-            command_modifier: info.has_command_modifier(),
+            key: ev.key(),
+            code: ev.code(),
+            key_code: ev.key_code(),
+            is_composing: ev.is_composing(),
+            command_modifier: ev.meta() || ev.ctrl() || ev.alt(),
             text_input,
         };
-        let Some(action) = map_web_tv_key(self.inner.platform, &input) else {
-            return WebKeyDisposition::PassThrough;
-        };
+        let action = map_web_tv_key(self.inner.platform, &input)?;
         #[cfg(target_arch = "wasm32")]
-        if let (Some(root), Ok(mut st)) = (info.surface_root, self.inner.state.try_borrow_mut()) {
+        if let (Some(root), Ok(mut st)) = (cx.surface_root.as_ref(), self.inner.state.try_borrow_mut()) {
             st.dom.set_root(root);
         }
-        let inner = &self.inner;
+        Some((action, text_input))
+    }
+
+    /// Routes `action` through spatial focus, overlays and the action handler.
+    fn route(&self, action: RemoteAction, ev: &ValidatedEvent<'_>) -> Disposition {
+        let input = RemoteInput {
+            action,
+            repeat: ev.repeat(),
+            timestamp_us: ev.timestamp().0,
+        };
+        let node = ev.node();
+        self.inner.dispatch(input, (!node.is_null()).then_some(node), ev.key())
+    }
+}
+
+/// Before the app's `KeyDown`: directional keys move spatial focus (arrows a focused widget owns
+/// pass through), Back / Escape first releases a focused text control, and Select, media,
+/// digit, color and exit keys reach the action handler. Back waits for the app
+/// ([`DefaultAction`]).
+impl InputInterceptor<WebKeyContext> for WebTvController {
+    fn intercept(&mut self, ev: &ValidatedEvent<'_>, cx: &mut WebKeyContext) -> Disposition {
+        let Some((action, text_input)) = self.action_of(ev, cx) else {
+            return Disposition::PassThrough;
+        };
         if let Some(direction) = action.direction() {
             let owned = if direction.is_horizontal() {
-                info.owned_arrows.owns_horizontal()
+                cx.owned_arrows.owns_horizontal()
             } else {
-                info.owned_arrows.owns_vertical()
+                cx.owned_arrows.owns_vertical()
             };
             if owned {
-                return inner.settle(action, WebKeyDisposition::PassThrough);
+                return self.inner.settle(action, Disposition::PassThrough);
             }
         }
-        if text_input.blurs_on(action) && !info.repeat {
+        if text_input.blurs_on(action) && !ev.repeat() {
             // Back / Escape first releases the text control (closing the on-screen keyboard).
             #[cfg(target_arch = "wasm32")]
             dom::blur_active();
-            return inner.settle(action, WebKeyDisposition::ConsumedPreventDefault);
+            return self.inner.settle(action, Disposition::ConsumedPreventDefault);
         }
-        let input = RemoteInput {
-            action,
-            repeat: info.repeat,
-            timestamp_us: info.timestamp_us,
-        };
-        inner.dispatch(input, info.target_node, info.key)
+        if action == RemoteAction::Back {
+            return Disposition::PassThrough;
+        }
+        self.route(action, ev)
+    }
+}
+
+/// A Back the app's `KeyDown` did not consume (HTML CloseWatcher order): it dismisses the
+/// topmost open overlay, else reaches the action handler, else exits to the platform.
+impl DefaultAction<WebKeyContext> for WebTvController {
+    fn run(&mut self, ev: &ValidatedEvent<'_>, cx: &mut WebKeyContext) -> Disposition {
+        match self.action_of(ev, cx) {
+            Some((RemoteAction::Back, _)) => self.route(RemoteAction::Back, ev),
+            _ => Disposition::PassThrough,
+        }
     }
 }
 
 impl Inner {
     /// Routes one normalized input. `hint` is the node holding DOM focus; `key` the originating
     /// `KeyboardEvent.key` (`""` for gamepads).
-    fn dispatch(&self, input: RemoteInput, hint: Option<NodeId>, key: &str) -> WebKeyDisposition {
+    fn dispatch(&self, input: RemoteInput, hint: Option<NodeId>, key: &str) -> Disposition {
         let action = input.action;
         let Ok(mut guard) = self.state.try_borrow_mut() else {
-            return WebKeyDisposition::PassThrough;
+            return Disposition::PassThrough;
         };
         let st = &mut *guard;
         if !st.engine.would_admit(&input) {
             // A dropped repeat (checked before any layout read) mirrors its fresh press.
             return if self.owned_actions.get() & action_bit(action) != 0 {
-                WebKeyDisposition::ConsumedPreventDefault
+                Disposition::ConsumedPreventDefault
             } else {
-                WebKeyDisposition::PassThrough
+                Disposition::PassThrough
             };
         }
         if action.direction().is_some() {
@@ -368,7 +406,7 @@ impl Inner {
             }
             if st.engine.is_empty() {
                 drop(guard);
-                return self.settle(action, WebKeyDisposition::PassThrough);
+                return self.settle(action, Disposition::PassThrough);
             }
         }
         if let Some(node) = hint
@@ -399,10 +437,10 @@ impl Inner {
                     // Focus did not stick (element became inert / hidden): keep the old focus.
                     self.restore_focus(previous);
                 }
-                WebKeyDisposition::ConsumedPreventDefault
+                Disposition::ConsumedPreventDefault
             }
             FocusOutcome::Blocked | FocusOutcome::Throttled => {
-                WebKeyDisposition::ConsumedPreventDefault
+                Disposition::ConsumedPreventDefault
             }
             FocusOutcome::Action(action) => self.dispatch_action(action, focused, key, target),
         };
@@ -421,11 +459,11 @@ impl Inner {
     }
 
     /// Records whether `action` was consumed (its dropped repeats follow suit).
-    fn settle(&self, action: RemoteAction, disposition: WebKeyDisposition) -> WebKeyDisposition {
+    fn settle(&self, action: RemoteAction, disposition: Disposition) -> Disposition {
         let bit = action_bit(action);
         let owned = self.owned_actions.get();
         self.owned_actions
-            .set(if disposition == WebKeyDisposition::PassThrough {
+            .set(if disposition == Disposition::PassThrough {
                 owned & !bit
             } else {
                 owned | bit
@@ -439,7 +477,7 @@ impl Inner {
         focused: Option<NodeId>,
         key: &str,
         target: Option<E>,
-    ) -> WebKeyDisposition {
+    ) -> Disposition {
         #[cfg(target_arch = "wasm32")]
         let on_back_overlay = dom::handle_back_overlay;
         #[cfg(not(target_arch = "wasm32"))]
@@ -462,49 +500,49 @@ impl Inner {
         target: Option<E>,
         on_back_overlay: impl FnOnce(&str) -> rules::BackOverlayOutcome,
         on_exit_platform: impl FnOnce(WebTvPlatform) -> bool,
-    ) -> WebKeyDisposition {
+    ) -> Disposition {
         if action == RemoteAction::Back {
             match on_back_overlay(key) {
                 rules::BackOverlayOutcome::NoOverlay => {}
                 rules::BackOverlayOutcome::Dismissed => {
-                    return WebKeyDisposition::ConsumedPreventDefault;
+                    return Disposition::ConsumedPreventDefault;
                 }
                 rules::BackOverlayOutcome::DeferNativeEscape => {
-                    return WebKeyDisposition::PassThrough;
+                    return Disposition::PassThrough;
                 }
                 rules::BackOverlayOutcome::BlockedByModal => {
                     return if rules::should_synthetically_dismiss_back(key) {
-                        WebKeyDisposition::ConsumedPreventDefault
+                        Disposition::ConsumedPreventDefault
                     } else {
-                        WebKeyDisposition::PassThrough
+                        Disposition::PassThrough
                     };
                 }
             }
         }
         if self.call_handler(action, focused) {
-            return WebKeyDisposition::ConsumedPreventDefault;
+            return Disposition::ConsumedPreventDefault;
         }
         if action == RemoteAction::Exit {
             return if on_exit_platform(self.platform) {
-                WebKeyDisposition::ConsumedPreventDefault
+                Disposition::ConsumedPreventDefault
             } else {
-                WebKeyDisposition::PassThrough
+                Disposition::PassThrough
             };
         }
         let (RemoteAction::Select, Some(el)) = (action, target) else {
-            return WebKeyDisposition::PassThrough;
+            return Disposition::PassThrough;
         };
         match el.activation(key) {
-            SelectActivation::Native => WebKeyDisposition::ConsumedAllowDefault,
-            SelectActivation::PassThrough => WebKeyDisposition::PassThrough,
+            SelectActivation::Native => Disposition::Consumed,
+            SelectActivation::PassThrough => Disposition::PassThrough,
             SelectActivation::SyntheticClick => {
                 el.click();
-                WebKeyDisposition::ConsumedPreventDefault
+                Disposition::ConsumedPreventDefault
             }
             SelectActivation::ShowPicker if el.show_picker() => {
-                WebKeyDisposition::ConsumedPreventDefault
+                Disposition::ConsumedPreventDefault
             }
-            SelectActivation::ShowPicker => WebKeyDisposition::PassThrough,
+            SelectActivation::ShowPicker => Disposition::PassThrough,
         }
     }
 

@@ -9,7 +9,7 @@ mod native {
     use std::hint::black_box;
 
     use criterion::{criterion_group, Criterion};
-    use nve_backend_web::{WebBackend, WebKeyEventInfo};
+    use nve_backend_web::{WebBackend, KeyDownReplay};
     use nve_tv::{NodeId, SpatialFocusNode, SpatialRect, WebTvPlatform};
     use nve_tv_web::rules::{absent_pad_slots, ActivationFacts, FocusableFacts, TrapFacts};
     use nve_tv_web::{SelectActivation, WebTvConfig, WebTvController};
@@ -104,17 +104,17 @@ mod native {
         })
         .expect("engine is free");
 
-        let right = WebKeyEventInfo::new("ArrowRight", "ArrowRight", 39);
-        let left = WebKeyEventInfo::new("ArrowLeft", "ArrowLeft", 37);
-        let down = WebKeyEventInfo::new("ArrowDown", "ArrowDown", 40);
-        let up = WebKeyEventInfo::new("ArrowUp", "ArrowUp", 38);
+        let right = KeyDownReplay::new("ArrowRight", "ArrowRight", 39);
+        let left = KeyDownReplay::new("ArrowLeft", "ArrowLeft", 37);
+        let down = KeyDownReplay::new("ArrowDown", "ArrowDown", 40);
+        let up = KeyDownReplay::new("ArrowUp", "ArrowUp", 38);
 
         c.bench_function("tv_web_controller_4_step_nav_200_nodes", |b| {
             b.iter(|| {
-                let d1 = backend.intercept_key(black_box(&right));
-                let d2 = backend.intercept_key(black_box(&down));
-                let d3 = backend.intercept_key(black_box(&left));
-                let d4 = backend.intercept_key(black_box(&up));
+                let d1 = backend.replay_key_down(black_box(&right), false);
+                let d2 = backend.replay_key_down(black_box(&down), false);
+                let d3 = backend.replay_key_down(black_box(&left), false);
+                let d4 = backend.replay_key_down(black_box(&up), false);
                 black_box((d1, d2, d3, d4))
             });
         });
@@ -126,17 +126,17 @@ mod native {
         );
         tizen_tv.set_action_handler(|_, _| true);
         let tizen_keys = [
-            WebKeyEventInfo::new("Unidentified", "", 10009),
-            WebKeyEventInfo::new("Unidentified", "", 10252),
-            WebKeyEventInfo::new("Unidentified", "", 403),
-            WebKeyEventInfo::new("Unidentified", "", 10182),
+            KeyDownReplay::new("Unidentified", "", 10009),
+            KeyDownReplay::new("Unidentified", "", 10252),
+            KeyDownReplay::new("Unidentified", "", 403),
+            KeyDownReplay::new("Unidentified", "", 10182),
         ];
         c.bench_function("tv_web_controller_tizen_remote_4_keys", |b| {
             b.iter(|| {
                 let mut consumed = 0usize;
                 for info in &tizen_keys {
-                    if tizen_backend.intercept_key(black_box(info))
-                        == nve_backend_web::WebKeyDisposition::ConsumedPreventDefault
+                    if tizen_backend.replay_key_down(black_box(info), false)
+                        == nve_engine::ext::input::Disposition::ConsumedPreventDefault
                     {
                         consumed += 1;
                     }

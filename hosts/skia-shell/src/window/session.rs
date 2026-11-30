@@ -110,6 +110,11 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(super) event_batch_scratch: EventBatchBuf,
     /// Reusable batch of a routed close request (`super::app_dispatch`).
     pub(super) close_request_batch: EventBatchBuf,
+    /// Pre-dispatch key interceptors (`super::key_routing`), their one-key batch and the
+    /// consuming interceptor's result.
+    pub(super) key_interceptors: super::key_routing::ShellKeyInterceptors<A>,
+    pub(super) key_route_batch: EventBatchBuf,
+    pub(super) key_route: super::key_routing::KeyRouteResult,
     pub(super) gpu_surface: Option<GpuSurface>,
 }
 
@@ -216,6 +221,9 @@ impl<A: DesktopApp> DesktopSession<A> {
             last_animation_tick: None,
             event_batch_scratch: EventBatchBuf::with_capacity(4, 64),
             close_request_batch: Self::new_close_request_batch(),
+            key_interceptors: Self::shell_key_interceptors(),
+            key_route_batch: EventBatchBuf::with_capacity(1, 16),
+            key_route: Ok(true),
             gpu_surface: None,
         }
     }

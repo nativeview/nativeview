@@ -3,22 +3,44 @@
 //!
 //! Walking the [`crate::TopLayerIndex::hoisted`] roots front-to-back (reverse paint order, the
 //! published `NveOverlayItem` order) with their resolved flags, the first overlay that is modal
-//! or has `CLOSE_ON_ESCAPE` owns the
-//! request. It receives a target-only `Custom { name: "close" }` only when it has
-//! `CLOSE_ON_ESCAPE`; a non-escapable modal (`closedby="none"`) swallows the request, so nothing
-//! beneath it closes — HTML close-watcher semantics.
+//! or has `CLOSE_ON_ESCAPE` owns the request. It receives a target-only
+//! `Custom { name: "close" }` only when it has `CLOSE_ON_ESCAPE`; a non-escapable modal
+//! (`closedby="none"`) swallows the request, so nothing beneath it closes — HTML close-watcher
+//! semantics.
 //!
-//! Every host that owns a scene dispatches through [`LaidOutScene::dispatch_routing_close_request`]
-//! (or its fallible twin): the one funnel that dispatches a batch, then routes the close request
-//! the dispatch reported.
+//! [`CloseRequestAction`] is the built-in, statically ordered `DefaultAction` #0 of every host
+//! that owns a scene; they dispatch through [`LaidOutScene::dispatch_routing_close_request`] (or
+//! its fallible twin): the one funnel that dispatches a batch, then runs #0 on the close key the
+//! dispatch reported unconsumed.
 
 use std::convert::Infallible;
 
 use nve_abi::DispatchResult;
-use nve_store::{EventBatchBuf, EventFlags, NodeId, ValidatedEvents};
+use nve_engine::ext::input::{DefaultAction, Disposition};
+use nve_store::{EventBatchBuf, EventFlags, NodeId, ValidatedEvent, ValidatedEvents};
 
 use super::{LaidOutScene, close_request_owner};
 use crate::StoreLayoutEngine;
+
+/// Built-in default action #0: an unconsumed close-request key down writes one target-only
+/// `close` to [`LaidOutScene::close_request_target`] into the context batch (cleared first) and
+/// is consumed; anything else passes through. Zero allocations once the batch holds one custom
+/// event.
+pub struct CloseRequestAction<'s, L: StoreLayoutEngine>(pub &'s LaidOutScene<L>);
+
+impl<L: StoreLayoutEngine> DefaultAction<EventBatchBuf> for CloseRequestAction<'_, L> {
+    fn run(&mut self, ev: &ValidatedEvent<'_>, out: &mut EventBatchBuf) -> Disposition {
+        out.clear();
+        if !ev.is_close_request_key_down() {
+            return Disposition::PassThrough;
+        }
+        let Some(target) = self.0.close_request_target() else {
+            return Disposition::PassThrough;
+        };
+        out.push_custom_with_flags(ev.surface(), target, ev.timestamp(), "close", &[], EventFlags::NO_BUBBLE);
+        Disposition::Consumed
+    }
+}
 
 impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// The overlay an unconsumed close request closes (see the module docs). O(open overlays).
@@ -27,10 +49,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         close_request_owner(self.open_overlays())
     }
 
-    /// Dispatches `events` through `dispatch`; when it reports a close request, dispatches one
-    /// target-only `close` to [`Self::close_request_target`] through `dispatch` too (its own
-    /// close request is ignored: a `close` is no close key). `batch` is the host's reused close
-    /// batch. Returns whether either dispatch dirtied app state. Zero steady-state allocations.
+    /// Dispatches `events` through `dispatch`; when it reports a close request, runs
+    /// [`CloseRequestAction`] on the batch's last close key and dispatches its `close` through
+    /// `dispatch` too (that dispatch's own close request is ignored: a `close` is no close key).
+    /// `batch` is the host's reused close batch. Returns whether either dispatch dirtied app
+    /// state. Zero steady-state allocations.
     #[inline]
     pub fn dispatch_routing_close_request(
         &self,
@@ -55,32 +78,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let result = dispatch(events)?;
         let mut dirty = result.is_dirty();
         if result.is_close_request()
-            && let Some(close) = self.close_request_events(events, batch)
+            && let Some(trigger) = events.iter().filter(ValidatedEvent::is_close_request_key_down).last()
+            && CloseRequestAction(self).run(&trigger, batch).is_consumed()
         {
-            dirty |= dispatch(close)?.is_dirty();
+            dirty |= dispatch(batch.as_validated())?.is_dirty();
         }
         Ok(dirty)
-    }
-
-    /// One target-only `close` to [`Self::close_request_target`], stamped with the surface and
-    /// timestamp of `trigger`'s last event, written into the reused `batch`. `None` when no open
-    /// overlay closes. Zero allocations once `batch` holds one custom event.
-    fn close_request_events<'b>(
-        &self,
-        trigger: ValidatedEvents<'_>,
-        batch: &'b mut EventBatchBuf,
-    ) -> Option<ValidatedEvents<'b>> {
-        batch.clear();
-        let target = self.close_request_target()?;
-        let last = trigger.iter().last()?;
-        batch.push_custom_with_flags(
-            last.surface(),
-            target,
-            last.timestamp(),
-            "close",
-            &[],
-            EventFlags::NO_BUBBLE,
-        );
-        Some(batch.as_validated())
     }
 }

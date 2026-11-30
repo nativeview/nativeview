@@ -15,6 +15,7 @@ mod interaction;
 mod light_dismiss;
 mod overlay_geometry;
 mod overlay_scene;
+mod pointer_geometry;
 mod resolved_overlay;
 pub mod top_layer_conformance;
 mod scroll;
@@ -48,7 +49,9 @@ use crate::{
     TaffyStoreLayout, TextMeasurer, TopLayerIndex,
 };
 
+pub use close_request::CloseRequestAction;
 pub use commit::{CommitHooks, CommitOutcome, NoCommitHooks};
+pub use pointer_geometry::SceneGeometry;
 pub use interaction::InteractionChange;
 pub use hit_test_helpers::paragraph_content_insets;
 pub use light_dismiss::{PressOutcome, PressedOverlay, TopLayerPress, hide_popovers_until, top_layer_press};

@@ -4179,6 +4179,7 @@ dependencies = [
  "js-sys",
  "nve-abi",
  "nve-backend-web",
+ "nve-engine",
  "nve-hash",
  "nve-test-support",
  "nve-tv",

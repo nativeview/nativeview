@@ -40,6 +40,10 @@ harness = false
 name = "box_kinds_bench"
 harness = false
 
+[[bench]]
+name = "input_dispatch_bench"
+harness = false
+
 [dev-dependencies]
 nve-test-support = { workspace = true }
 

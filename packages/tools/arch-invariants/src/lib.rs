@@ -16,6 +16,7 @@ pub mod direct_ffi_guard;
 pub mod drag_drop_guard;
 pub mod dynamic_type_guard;
 pub mod effective_display_guard;
+pub mod extension_points;
 pub mod state_border_guard;
 pub mod examples_dag;
 pub mod gpu_drop_order_guard;

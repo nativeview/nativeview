@@ -17,6 +17,7 @@ mod ime;
 pub mod input;
 mod inspector;
 mod key_code;
+mod key_routing;
 mod keyboard;
 mod macos_observers;
 pub mod multi_window;

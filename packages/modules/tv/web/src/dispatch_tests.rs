@@ -5,7 +5,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use nve_backend_web::WebKeyDisposition;
+use nve_engine::ext::input::Disposition;
 use nve_tv::{NodeId, RemoteAction, WebTvPlatform};
 
 use crate::rules::BackOverlayOutcome;
@@ -63,7 +63,7 @@ fn select_activation_dispositions_match_contract() {
             |_| BackOverlayOutcome::NoOverlay,
             |_| false,
         ),
-        WebKeyDisposition::ConsumedAllowDefault
+        Disposition::Consumed
     );
     assert_eq!(native.clicks.get(), 0, "native button relies on browser click");
 
@@ -77,7 +77,7 @@ fn select_activation_dispositions_match_contract() {
             |_| BackOverlayOutcome::NoOverlay,
             |_| false,
         ),
-        WebKeyDisposition::PassThrough
+        Disposition::PassThrough
     );
     assert_eq!(expanded.clicks.get(), 0);
 
@@ -91,7 +91,7 @@ fn select_activation_dispositions_match_contract() {
             |_| BackOverlayOutcome::NoOverlay,
             |_| false,
         ),
-        WebKeyDisposition::ConsumedPreventDefault
+        Disposition::ConsumedPreventDefault
     );
     assert_eq!(synthetic.clicks.get(), 1);
 
@@ -105,7 +105,7 @@ fn select_activation_dispositions_match_contract() {
             |_| BackOverlayOutcome::NoOverlay,
             |_| false,
         ),
-        WebKeyDisposition::ConsumedPreventDefault
+        Disposition::ConsumedPreventDefault
     );
     assert_eq!(picker_ok.picker_calls.get(), 1);
 
@@ -122,13 +122,13 @@ fn select_activation_dispositions_match_contract() {
             |_| BackOverlayOutcome::NoOverlay,
             |_| false,
         ),
-        WebKeyDisposition::PassThrough
+        Disposition::PassThrough
     );
     assert_eq!(picker_fail.picker_calls.get(), 1);
 }
 
 #[test]
-fn back_overlay_precedence_runs_before_app_handler() {
+fn back_overlay_precedence_runs_before_the_action_handler() {
     let tv = WebTvController::new(WebTvConfig::for_platform(WebTvPlatform::Tizen));
     let handler_calls = Rc::new(Cell::new(0usize));
     let calls = Rc::clone(&handler_calls);
@@ -146,7 +146,7 @@ fn back_overlay_precedence_runs_before_app_handler() {
             |_| BackOverlayOutcome::Dismissed,
             |_| false,
         ),
-        WebKeyDisposition::ConsumedPreventDefault
+        Disposition::ConsumedPreventDefault
     );
     assert_eq!(handler_calls.get(), 0, "dismissed overlay skips app Back");
 
@@ -159,7 +159,7 @@ fn back_overlay_precedence_runs_before_app_handler() {
             |_| BackOverlayOutcome::DeferNativeEscape,
             |_| false,
         ),
-        WebKeyDisposition::PassThrough
+        Disposition::PassThrough
     );
     assert_eq!(handler_calls.get(), 0, "native Escape overlay skips app Back");
 
@@ -173,7 +173,7 @@ fn back_overlay_precedence_runs_before_app_handler() {
             |_| BackOverlayOutcome::BlockedByModal,
             |_| false,
         ),
-        WebKeyDisposition::ConsumedPreventDefault
+        Disposition::ConsumedPreventDefault
     );
     assert_eq!(
         tv.inner.dispatch_action_with::<&MockTarget>(
@@ -184,7 +184,7 @@ fn back_overlay_precedence_runs_before_app_handler() {
             |_| BackOverlayOutcome::BlockedByModal,
             |_| false,
         ),
-        WebKeyDisposition::PassThrough
+        Disposition::PassThrough
     );
     assert_eq!(handler_calls.get(), 0, "blocked modal never pops app routes");
 
@@ -198,7 +198,7 @@ fn back_overlay_precedence_runs_before_app_handler() {
             |_| BackOverlayOutcome::NoOverlay,
             |_| false,
         ),
-        WebKeyDisposition::ConsumedPreventDefault
+        Disposition::ConsumedPreventDefault
     );
     assert_eq!(handler_calls.get(), 1);
 }
@@ -219,7 +219,7 @@ fn unhandled_exit_falls_back_to_platform_exit() {
                 true
             },
         ),
-        WebKeyDisposition::ConsumedPreventDefault
+        Disposition::ConsumedPreventDefault
     );
     assert_eq!(exited_platform.get(), Some(WebTvPlatform::Tizen));
 
@@ -233,7 +233,7 @@ fn unhandled_exit_falls_back_to_platform_exit() {
             |_| BackOverlayOutcome::NoOverlay,
             |_| false,
         ),
-        WebKeyDisposition::PassThrough
+        Disposition::PassThrough
     );
 
     // An app Exit handler wins over the platform fallback.
@@ -259,7 +259,7 @@ fn unhandled_exit_falls_back_to_platform_exit() {
                 true
             },
         ),
-        WebKeyDisposition::ConsumedPreventDefault
+        Disposition::ConsumedPreventDefault
     );
     assert!(app_handled.get());
     assert!(!fallback_called.get());

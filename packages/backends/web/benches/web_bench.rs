@@ -71,7 +71,35 @@ mod native {
         });
     }
 
-    criterion_group!(benches, bench_web_ssr_and_snapshot);
+    /// Key hooks: empty (one branch) vs two pass-through interceptors; the replay writes the
+    /// one-key batch too (the live listener builds it only when a hook is registered).
+    fn bench_web_key_interceptors(c: &mut Criterion) {
+        use nve_abi::ValidatedEvent;
+        use nve_backend_web::{KeyDownReplay, WebKeyContext};
+        use nve_engine::ext::input::{Disposition, InputInterceptor};
+
+        struct PassThrough;
+        impl InputInterceptor<WebKeyContext> for PassThrough {
+            fn intercept(&mut self, ev: &ValidatedEvent<'_>, _: &mut WebKeyContext) -> Disposition {
+                black_box(ev.key_code());
+                Disposition::PassThrough
+            }
+        }
+
+        let mut backend = WebBackend::new();
+        let key = KeyDownReplay::new("ArrowDown", "ArrowDown", 40);
+        c.bench_function("web_key_interceptors_empty", |b| {
+            b.iter(|| black_box(backend.replay_key_down(black_box(&key), true)));
+        });
+        for _ in 0..2 {
+            backend.add_key_interceptor(PassThrough);
+        }
+        c.bench_function("web_key_interceptors_2_pass_through", |b| {
+            b.iter(|| black_box(backend.replay_key_down(black_box(&key), true)));
+        });
+    }
+
+    criterion_group!(benches, bench_web_ssr_and_snapshot, bench_web_key_interceptors);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

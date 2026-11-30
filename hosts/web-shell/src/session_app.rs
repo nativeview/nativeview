@@ -134,14 +134,15 @@ impl SessionApp {
         }
     }
 
-    pub(crate) fn take_close_request(&mut self) -> bool {
+    /// `DioxusSurface::take_unconsumed_key` of the hosted app.
+    pub(crate) fn take_unconsumed_key(&mut self) -> bool {
         match self {
             #[cfg(any(not(target_arch = "wasm32"), feature = "app-issues"))]
-            Self::Dioxus(surface, _) => surface.take_close_request(),
+            Self::Dioxus(surface, _) => surface.take_unconsumed_key(),
             #[cfg(feature = "app-studio")]
-            Self::Studio(module) => module.take_close_request(),
+            Self::Studio(module) => module.surface_mut().take_unconsumed_key(),
             #[cfg(feature = "app-kitchen-sink")]
-            Self::KitchenSink(module) => module.take_close_request(),
+            Self::KitchenSink(module) => module.surface_mut().take_unconsumed_key(),
         }
     }
 

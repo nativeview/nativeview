@@ -1,0 +1,167 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use nve_abi::{
+    EventBatchBuf, EventFlags, InteractionEvent, NVE_POINTER_TYPE_MOUSE, NodeId, SurfaceId,
+    TimestampUs,
+};
+
+use super::*;
+
+type Log = Rc<RefCell<Vec<&'static str>>>;
+
+struct Probe {
+    name: &'static str,
+    disposition: Disposition,
+    log: Log,
+}
+
+impl InputInterceptor<u32> for Probe {
+    fn intercept(&mut self, ev: &ValidatedEvent<'_>, cx: &mut u32) -> Disposition {
+        assert_eq!(ev.key(), "a");
+        *cx += 1;
+        self.log.borrow_mut().push(self.name);
+        self.disposition
+    }
+}
+
+fn probe(name: &'static str, disposition: Disposition, log: &Log) -> Box<Probe> {
+    Box::new(Probe { name, disposition, log: Rc::clone(log) })
+}
+
+fn key_down() -> EventBatchBuf {
+    let mut buf = EventBatchBuf::new();
+    buf.push_key_down(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(1), "a", "KeyA", EventFlags::EMPTY, 65);
+    buf
+}
+
+const KEYS: InputKinds = KEY_DOWN;
+
+#[test]
+fn registration_order_is_priority_and_the_first_consumer_stops_dispatch() {
+    let log = Log::default();
+    let mut chain = InterceptorChain::<u32>::new();
+    chain.push(KEYS, probe("first", Disposition::PassThrough, &log));
+    chain.push(KEYS, probe("second", Disposition::Consumed, &log));
+    chain.push(KEYS, probe("third", Disposition::ConsumedPreventDefault, &log));
+    let buf = key_down();
+    let ev = buf.as_validated().get(0).expect("event");
+    let mut calls = 0;
+    assert_eq!(chain.intercept(&ev, &mut calls), Disposition::Consumed);
+    assert_eq!(*log.borrow(), ["first", "second"]);
+    assert_eq!(calls, 2, "the context reaches every called hook");
+}
+
+#[test]
+fn kind_mask_skips_hooks_and_non_interaction_events_reach_none() {
+    let log = Log::default();
+    let mut chain = InterceptorChain::<u32>::new();
+    let pointer = InputKinds::from_raw(1 << InteractionEvent::PointerDown as u32);
+    chain.push(pointer, probe("pointer", Disposition::Consumed, &log));
+    chain.push(KEYS, probe("key", Disposition::PassThrough, &log));
+    let buf = key_down();
+    let ev = buf.as_validated().get(0).expect("event");
+    assert_eq!(chain.intercept(&ev, &mut 0), Disposition::PassThrough);
+    assert_eq!(*log.borrow(), ["key"]);
+
+    let mut text = EventBatchBuf::new();
+    text.push_submit(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(1), "x");
+    let ev = text.as_validated().get(0).expect("event");
+    chain.push(InputKinds::ALL, probe("all", Disposition::Consumed, &log));
+    assert_eq!(chain.intercept(&ev, &mut 0), Disposition::PassThrough);
+    assert_eq!(log.borrow().len(), 1, "text-input events carry no interaction kind");
+
+    let mut moves = EventBatchBuf::new();
+    moves.push_pointer_ex(
+        SurfaceId::ROOT, NodeId::ROOT, TimestampUs(1), InteractionEvent::PointerMove, 0.0, 0.0, 1,
+        0, NVE_POINTER_TYPE_MOUSE, EventFlags::EMPTY,
+    );
+    let ev = moves.as_validated().get(0).expect("event");
+    let mut chain = InterceptorChain::<u32>::new();
+    chain.push(pointer, probe("down only", Disposition::Consumed, &log));
+    assert_eq!(chain.intercept(&ev, &mut 0), Disposition::PassThrough);
+}
+
+#[test]
+fn remove_unregisters_and_unknown_ids_are_none() {
+    let log = Log::default();
+    let mut chain = InterceptorChain::<u32>::new();
+    let a = chain.push(KEYS, probe("a", Disposition::Consumed, &log));
+    let b = chain.push(KEYS, probe("b", Disposition::Consumed, &log));
+    assert!(a < b);
+    assert!(matches!(chain.remove(a), Some(Some(_))));
+    assert!(chain.remove(a).is_none());
+    let buf = key_down();
+    let ev = buf.as_validated().get(0).expect("event");
+    assert!(chain.intercept(&ev, &mut 0).is_consumed());
+    assert_eq!(*log.borrow(), ["b"]);
+    assert_eq!(chain.len(), 1);
+}
+
+/// A hook that removes itself, registers a successor and re-dispatches while it runs.
+struct Reentrant {
+    chain: Rc<RefCell<DefaultActionChain<u32>>>,
+    me: Rc<RefCell<Option<InputHookId>>>,
+    log: Log,
+}
+
+impl DefaultAction<u32> for Reentrant {
+    fn run(&mut self, ev: &ValidatedEvent<'_>, cx: &mut u32) -> Disposition {
+        self.log.borrow_mut().push("reentrant");
+        let me = self.me.borrow_mut().take().expect("registered");
+        assert!(matches!(self.chain.borrow_mut().remove(me), Some(None)), "running: slot empty");
+        self.chain.borrow_mut().push(KEYS, Box::new(Tail(Rc::clone(&self.log))));
+        let nested = DefaultActionChain::run_default_shared(&self.chain, ev, cx);
+        assert_eq!(nested, Disposition::ConsumedPreventDefault, "nested dispatch skips the running hook");
+        Disposition::PassThrough
+    }
+}
+
+struct Tail(Log);
+
+impl DefaultAction<u32> for Tail {
+    fn run(&mut self, _: &ValidatedEvent<'_>, _: &mut u32) -> Disposition {
+        self.0.borrow_mut().push("tail");
+        Disposition::ConsumedPreventDefault
+    }
+}
+
+#[test]
+fn shared_dispatch_is_reentrant() {
+    let log = Log::default();
+    let chain = Rc::new(RefCell::new(DefaultActionChain::<u32>::new()));
+    let me = Rc::new(RefCell::new(None));
+    let hook = Reentrant { chain: Rc::clone(&chain), me: Rc::clone(&me), log: Rc::clone(&log) };
+    *me.borrow_mut() = Some(chain.borrow_mut().push(KEYS, Box::new(hook)));
+    let buf = key_down();
+    let ev = buf.as_validated().get(0).expect("event");
+    let outcome = DefaultActionChain::run_default_shared(&chain, &ev, &mut 0);
+    assert_eq!(outcome, Disposition::ConsumedPreventDefault, "the hook added meanwhile runs after it");
+    assert_eq!(*log.borrow(), ["reentrant", "tail", "tail"]);
+    assert_eq!(chain.borrow().len(), 1, "the self-removed hook is gone");
+}
+
+#[test]
+fn disposition_predicates() {
+    assert!(!Disposition::PassThrough.is_consumed());
+    assert!(Disposition::Consumed.is_consumed() && !Disposition::Consumed.prevents_default());
+    assert!(Disposition::ConsumedPreventDefault.prevents_default());
+    assert_eq!(Disposition::default(), Disposition::PassThrough);
+}
+
+struct Boxes;
+
+impl PointerGeometry for Boxes {
+    fn local_rect(&self, node: NodeId) -> Option<crate::LayoutRect> {
+        (node == NodeId::ROOT).then_some(crate::LayoutRect { x: 10.0, y: 20.0, width: 100.0, height: 50.0 })
+    }
+}
+
+#[test]
+fn local_norm_reads_the_geometry_box() {
+    assert_eq!(local_norm(&Boxes, NodeId::ROOT, 60.0, 45.0), Some((0.5, 0.5)));
+    assert_eq!(local_norm(&Boxes, NodeId::ROOT, 210.0, 20.0), Some((2.0, 0.0)), "outside drags extrapolate");
+    assert_eq!(local_norm(&Boxes, NodeId::new(9, 0), 0.0, 0.0), None);
+    let dyn_geometry: &dyn PointerGeometry = &Boxes;
+    assert_eq!(local_norm(dyn_geometry, NodeId::ROOT, 10.0, 20.0), Some((0.0, 0.0)));
+}

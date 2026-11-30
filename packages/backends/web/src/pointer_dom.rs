@@ -9,6 +9,8 @@ use nve_abi::{
     EventFlags, InteractionEvent, NodeId, NVE_POINTER_TYPE_MOUSE, NVE_POINTER_TYPE_PEN,
     NVE_POINTER_TYPE_TOUCH,
 };
+use nve_engine::ext::input::{local_norm, PointerGeometry};
+use nve_engine::LayoutRect;
 use nve_tables::tables::Interaction;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
@@ -21,24 +23,21 @@ use crate::events_dom::EventSinks;
 
 /// Active declarative pointer capture with cached capture-owner bounding rect.
 ///
-/// The rect is measured once on `pointerdown` so 120 Hz `pointermove` triggers 0 layout reflows,
-/// while capture-phase `window` `scroll` and `resize` guards lazily clear the cache so mid-drag
-/// scrolling or resizing re-measures cleanly on the next pointer sample and detaches on drop.
-type CachedClientRect = (f32, f32, f32, f32);
-
+/// The rect is measured once, on the capturing `pointerdown`'s norm, so 120 Hz `pointermove`
+/// triggers 0 layout reflows, while capture-phase `window` `scroll` and `resize` guards lazily
+/// clear the cache so mid-drag scrolling or resizing re-measures cleanly on the next pointer
+/// sample and detaches on drop.
 pub(crate) struct ActivePointerCapture {
     pub(crate) pointer_id: i32,
     pub(crate) node_id: NodeId,
     pub(crate) element: web_sys::Element,
-    rect: Rc<Cell<Option<CachedClientRect>>>,
+    rect: Rc<Cell<Option<LayoutRect>>>,
     _invalidation_guards: Vec<DomListenerGuard>,
 }
 
 impl ActivePointerCapture {
     fn new(pointer_id: i32, node_id: NodeId, element: web_sys::Element) -> Self {
-        let r = element.get_bounding_client_rect();
-        let initial = (r.left() as f32, r.top() as f32, r.width() as f32, r.height() as f32);
-        let rect = Rc::new(Cell::new(Some(initial)));
+        let rect = Rc::new(Cell::new(None));
         let mut guards = Vec::new();
         if let Some(win) = web_sys::window() {
             let win_target: web_sys::EventTarget = win.into();
@@ -65,17 +64,29 @@ impl ActivePointerCapture {
     }
 
     fn norm_for(&self, x: f32, y: f32) -> Option<(f32, f32)> {
-        let (l, t, w, h) = match self.rect.get() {
-            Some(cached) => cached,
-            None => {
-                let r = self.element.get_bounding_client_rect();
-                let fresh =
-                    (r.left() as f32, r.top() as f32, r.width() as f32, r.height() as f32);
-                self.rect.set(Some(fresh));
-                fresh
-            }
+        local_norm(self, self.node_id, x, y)
+    }
+}
+
+/// The capture owner's DOM box (X3): the cached client rect, re-measured after a scroll or
+/// resize invalidated it. Only the capture owner has a box here.
+impl PointerGeometry for ActivePointerCapture {
+    fn local_rect(&self, node: NodeId) -> Option<LayoutRect> {
+        if node != self.node_id {
+            return None;
+        }
+        if let Some(cached) = self.rect.get() {
+            return Some(cached);
+        }
+        let r = self.element.get_bounding_client_rect();
+        let fresh = LayoutRect {
+            x: r.left() as f32,
+            y: r.top() as f32,
+            width: r.width() as f32,
+            height: r.height() as f32,
         };
-        nve_abi::target_local_norm(l, t, w, h, x, y)
+        self.rect.set(Some(fresh));
+        Some(fresh)
     }
 }
 

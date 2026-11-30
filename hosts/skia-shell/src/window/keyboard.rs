@@ -142,7 +142,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.handle_keydown_ex(key, "", meta, ctrl, shift, alt, false, false, false)
     }
 
-    fn handle_tab_focus(&mut self, reverse: bool) -> Result<bool, DesktopHostError> {
+    pub(super) fn handle_tab_focus(&mut self, reverse: bool) -> Result<bool, DesktopHostError> {
         let scope_root = self
             .replica
             .backend()
@@ -239,35 +239,14 @@ impl<A: DesktopApp> DesktopSession<A> {
         let code = winit_physical_key_code(physical);
         let ime_composing = self.replica.backend().focus_state().ime_preedit.is_some();
 
-        let is_inspector_toggle = (matches!(key, Key::Named(NamedKey::F12)) && !meta && !ctrl && !alt)
-            || ((meta || ctrl)
-                && shift
-                && !alt
-                && (matches!(key, Key::Character(s) if s.eq_ignore_ascii_case("i"))
-                    || code == "KeyI"));
-        if is_inspector_toggle {
-            if is_repeat || ime_composing {
-                return Ok(false);
-            }
-            let _ = self.toggle_inspector();
-            return Ok(true);
+        let mut route_flags = EventFlags::from_modifiers(meta, ctrl, shift, alt, is_repeat);
+        if ime_composing {
+            route_flags |= EventFlags::COMPOSING;
         }
-        if matches!(key, Key::Named(NamedKey::Escape))
-            && !is_repeat
-            && !ime_composing
+        if let Some(routed) =
+            self.intercept_key_down(winit_key_str(key).unwrap_or(""), code, route_flags)
         {
-            if self.cancel_active_drag()? {
-                return Ok(true);
-            }
-            if self.inspector_escape() {
-                return Ok(true);
-            }
-        }
-
-        if matches!(key, Key::Named(NamedKey::Tab)) && !meta && !ctrl && !alt
-            && self.handle_tab_focus(shift)?
-        {
-            return Ok(true);
+            return routed;
         }
 
         let Some(focused_id) = self

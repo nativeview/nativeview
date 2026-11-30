@@ -97,6 +97,10 @@ use nve_abi::hash::HashMap;
 #[cfg(target_arch = "wasm32")]
 use nve_abi::NodeId;
 use nve_abi::{EventBatchBuf, SurfaceId};
+use nve_engine::ext::input::{
+    DefaultAction, DefaultActionChain, Disposition, InputHookId, InputInterceptor,
+    InterceptorChain, KEY_DOWN,
+};
 use nve_tables::keyboard::KeyboardInsets;
 use nve_engine::{BackendApplyStats, BackendError, StoreBackend, Viewport};
 use nve_store::{ChangeSet, NodeStore};
@@ -132,7 +136,7 @@ pub use inspector::{
 };
 pub use key_events::{
     is_text_like_input_type, parse_dom_node_id, should_prevent_default_escape, ArrowAxes,
-    InterceptorId, WebKeyDisposition, WebKeyEventInfo, ARROW_OWNER_SELECTOR,
+    KeyDownReplay, WebKeyContext, ARROW_OWNER_SELECTOR,
 };
 #[cfg(target_arch = "wasm32")]
 pub use native_events::{NativeEventBridge, NativeEventMap};
@@ -190,7 +194,7 @@ pub struct WebBackend {
     pub(crate) keyboard_insets: Rc<Cell<KeyboardInsets>>,
     pub(crate) on_keyboard_insets: Rc<RefCell<Option<visual_viewport::KeyboardInsetsCallback>>>,
     pub(crate) on_event: Rc<RefCell<Option<RenderCallback>>>,
-    pub(crate) key_interceptors: Rc<RefCell<key_events::KeyInterceptors>>,
+    pub(crate) key_hooks: Rc<key_events::WebKeyHooks>,
     #[cfg(feature = "hydrate")]
     pub(crate) hydration_report: HydrationReport,
     #[cfg(feature = "hydrate")]
@@ -262,7 +266,7 @@ impl WebBackend {
             keyboard_insets: Rc::new(Cell::new(KeyboardInsets::default())),
             on_keyboard_insets: Rc::new(RefCell::new(None)),
             on_event: Rc::new(RefCell::new(None)),
-            key_interceptors: Rc::default(),
+            key_hooks: Rc::default(),
             #[cfg(feature = "hydrate")]
             hydration_report: HydrationReport::default(),
             #[cfg(feature = "hydrate")]
@@ -352,12 +356,13 @@ impl WebBackend {
         &mut self.renderer.events
     }
 
-    /// Reports the app's close request (`take_close_request`) for the batch just dispatched.
-    /// Hosts call it right after dispatching the events drained in the [`Self::set_on_event`]
-    /// callback, so the still running DOM `keydown` listener decides `Escape`'s
-    /// `preventDefault()` from it; the browser itself raises the native close request.
-    pub fn report_close_request(&self, close_request: bool) {
-        self.event_state.borrow_mut().app_close_request = Some(close_request);
+    /// Reports whether the app left the key down of the batch just dispatched unconsumed
+    /// (`DioxusSurface::take_unconsumed_key`). Hosts call it right after dispatching the events
+    /// drained in the [`Self::set_on_event`] callback, so the still running DOM `keydown`
+    /// listener decides `Escape`'s `preventDefault()` and runs the key default actions from it;
+    /// the browser itself raises the native close request.
+    pub fn report_key_unconsumed(&self, unconsumed: bool) {
+        self.event_state.borrow_mut().app_key_unconsumed = Some(unconsumed);
     }
 
     /// Registers a callback invoked when asynchronous browser events are queued.
@@ -366,30 +371,58 @@ impl WebBackend {
     }
 
     /// Registers a `keydown` interceptor. Interceptors run in registration order after IME
-    /// suppression and surface scoping, before Enter-submit and the default `KeyDown` event; the
-    /// first non-[`WebKeyDisposition::PassThrough`] result stops dispatch.
-    pub fn add_key_interceptor<F>(&mut self, interceptor: F) -> InterceptorId
-    where
-        F: FnMut(&WebKeyEventInfo<'_>) -> WebKeyDisposition + 'static,
-    {
-        let id = self.key_interceptors.borrow_mut().push(Box::new(interceptor));
+    /// suppression and surface scoping, before Enter-submit and the app's `KeyDown`; the first
+    /// consuming one stops dispatch.
+    pub fn add_key_interceptor(
+        &mut self,
+        interceptor: impl InputInterceptor<WebKeyContext> + 'static,
+    ) -> InputHookId {
+        let id = self.key_hooks.interceptors.borrow_mut().push(KEY_DOWN, Box::new(interceptor));
         self.sync_dom_listeners();
         id
     }
 
-    /// Unregisters an interceptor (also from inside a running one); returns `false` when unknown.
-    pub fn remove_key_interceptor(&mut self, id: InterceptorId) -> bool {
-        // Bind first: the interceptor (and whatever it owns) drops after the borrow ends.
-        let removed = self.key_interceptors.borrow_mut().remove(id);
+    /// Registers a `keydown` default action: they run in registration order on a key down the
+    /// app did not consume (HTML CloseWatcher order); the first consuming one stops.
+    pub fn add_key_default_action(
+        &mut self,
+        action: impl DefaultAction<WebKeyContext> + 'static,
+    ) -> InputHookId {
+        let id = self.key_hooks.default_actions.borrow_mut().push(KEY_DOWN, Box::new(action));
         self.sync_dom_listeners();
-        removed.is_some()
+        id
     }
 
-    /// Runs the registered key interceptors for `info` (the live listener's path; also used for
-    /// headless replay). No borrow is held while an interceptor runs: a nested call from inside
-    /// one skips the interceptors already running.
-    pub fn intercept_key(&self, info: &WebKeyEventInfo<'_>) -> WebKeyDisposition {
-        key_events::KeyInterceptors::try_dispatch(&self.key_interceptors, info)
+    /// Unregisters an interceptor (also from inside a running one); `false` when unknown.
+    pub fn remove_key_interceptor(&mut self, id: InputHookId) -> bool {
+        let removed = key_events::remove_hook(&self.key_hooks.interceptors, id);
+        self.sync_dom_listeners();
+        removed
+    }
+
+    /// Unregisters a default action (also from inside a running one); `false` when unknown.
+    pub fn remove_key_default_action(&mut self, id: InputHookId) -> bool {
+        let removed = key_events::remove_hook(&self.key_hooks.default_actions, id);
+        self.sync_dom_listeners();
+        removed
+    }
+
+    /// Replays one key down through the key hooks in the live listener's order: interceptors,
+    /// then (when none consumed it and the app did not, `!app_consumed`) default actions. No
+    /// borrow is held while a hook runs. Zero allocations once warm.
+    pub fn replay_key_down(&self, key: &KeyDownReplay<'_>, app_consumed: bool) -> Disposition {
+        let mut batch = std::mem::take(&mut *self.key_hooks.replay.borrow_mut());
+        key.write(&mut batch);
+        let mut cx = key.cx.clone();
+        let disposition = batch.as_validated().get(0).map_or(Disposition::PassThrough, |ev| {
+            let intercepted = InterceptorChain::intercept_shared(&self.key_hooks.interceptors, &ev, &mut cx);
+            if intercepted.is_consumed() || app_consumed {
+                return intercepted;
+            }
+            DefaultActionChain::run_default_shared(&self.key_hooks.default_actions, &ev, &mut cx)
+        });
+        *self.key_hooks.replay.borrow_mut() = batch;
+        disposition
     }
 
     /// Element this backend is mounted into (`None` before mount).

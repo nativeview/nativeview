@@ -452,12 +452,12 @@ impl WebAppSession {
         })
     }
 
-    /// Dispatches into the app and reports its close request to the backend. The browser raises
-    /// the native close request itself; the report only decides whether a still running DOM
-    /// `keydown` prevents `Escape`'s default.
+    /// Dispatches into the app and reports whether it consumed the key down to the backend. The
+    /// browser raises the native close request itself; the report decides whether a still
+    /// running DOM `keydown` prevents `Escape`'s default and runs the key default actions.
     fn dispatch_app_events(&mut self, events: nve_abi::ValidatedEvents<'_>) -> bool {
         let changed = self.app.dispatch_events(events);
-        self.backend.report_close_request(self.app.take_close_request());
+        self.backend.report_key_unconsumed(self.app.take_unconsumed_key());
         changed
     }
 

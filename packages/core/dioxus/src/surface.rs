@@ -65,6 +65,9 @@ pub struct DioxusSurface {
     pub(crate) event_slots: crate::events::EventSlots,
     /// Unconsumed close request of the last `dispatch_events` (see [`Self::take_close_request`]).
     pub(crate) close_request: bool,
+    /// Whether the last key down of the last `dispatch_events` went unconsumed (see
+    /// [`Self::take_unconsumed_key`]).
+    pub(crate) unconsumed_key: bool,
     initialized: bool,
     pending_hot_patches: PendingHotPatchQueue,
     signal_registry: Rc<RefCell<SignalRegistry>>,
@@ -109,6 +112,7 @@ impl DioxusSurface {
             writer: NveMutationWriter::new(surface_id),
             event_slots: crate::events::EventSlots::new(),
             close_request: false,
+            unconsumed_key: false,
             initialized: false,
             pending_hot_patches: PendingHotPatchQueue::default(),
             signal_registry,

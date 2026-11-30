@@ -181,7 +181,7 @@ impl DocsWebSession {
             return Ok(());
         }
         let changed = self.surface.dispatch_events(drained.as_validated());
-        self.backend.report_close_request(self.surface.take_close_request());
+        self.backend.report_key_unconsumed(self.surface.take_unconsumed_key());
         if changed {
             self.render_next_frame()?;
             self.sync_browser_chrome(true);

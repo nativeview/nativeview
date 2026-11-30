@@ -1,66 +1,14 @@
-//! Generic `keydown` interception hook (TV remotes, game pads, app-level key routing) and the
-//! surface-scoped `wasm32` keydown listener that feeds it before the default `KeyDown` event.
-//!
-//! The backend knows nothing about TV semantics: capability modules (e.g. `nve-tv-web`) register
-//! interceptors via [`crate::WebBackend::add_key_interceptor`].
+//! The surface-scoped `wasm32` keydown listener: DOM facts in, one `KeyDown` out, around the
+//! generic key hooks of `nve_engine::ext::input` that capability modules register
+//! ([`crate::WebBackend::add_key_interceptor`] before the app's `KeyDown`,
+//! [`crate::WebBackend::add_key_default_action`] after one the app did not consume), plus the
+//! widget / `Escape` `preventDefault()` rules.
 
 use std::cell::RefCell;
 
-use nve_abi::EventFlags;
+use nve_abi::{EventBatchBuf, EventFlags, SurfaceId, TimestampUs};
+use nve_engine::ext::input::{DefaultActionChain, InputChain, InputHookId, InterceptorChain};
 use nve_store::NodeId;
-
-/// Borrowed view of one surface-scoped `keydown`, after IME suppression.
-#[derive(Debug, Clone, Copy)]
-pub struct WebKeyEventInfo<'a> {
-    pub key: &'a str,
-    pub code: &'a str,
-    pub key_code: u32,
-    /// Modifier bits (`EventFlags::MOD_*`).
-    pub modifiers: EventFlags,
-    pub repeat: bool,
-    pub is_composing: bool,
-    /// Target is a text-editing control (`<input>` text-like, `<textarea>`, contenteditable).
-    pub in_text_input: bool,
-    /// Target is a multi-line text control (`<textarea>`, contenteditable).
-    pub is_multiline_input: bool,
-    /// Arrow axes the focused widget handles itself (see [`ArrowAxes::of_widget`]).
-    pub owned_arrows: ArrowAxes,
-    /// Nearest `data-nve-id` ancestor of the event target (never [`NodeId::NULL`]).
-    pub target_node: Option<NodeId>,
-    /// `performance.now()` in microseconds.
-    pub timestamp_us: u64,
-    /// Mount root of the surface this key is scoped to.
-    #[cfg(target_arch = "wasm32")]
-    pub surface_root: Option<&'a web_sys::Element>,
-}
-
-impl<'a> WebKeyEventInfo<'a> {
-    /// A plain press with no modifiers, target, or text context on every target (headless replay
-    /// and tests; set the remaining fields with struct-update syntax).
-    pub const fn new(key: &'a str, code: &'a str, key_code: u32) -> Self {
-        Self {
-            key,
-            code,
-            key_code,
-            modifiers: EventFlags::EMPTY,
-            repeat: false,
-            is_composing: false,
-            in_text_input: false,
-            is_multiline_input: false,
-            owned_arrows: ArrowAxes::NONE,
-            target_node: None,
-            timestamp_us: 0,
-            #[cfg(target_arch = "wasm32")]
-            surface_root: None,
-        }
-    }
-
-    /// Ctrl, Meta, or Alt held: the key is an application / OS shortcut.
-    #[inline]
-    pub const fn has_command_modifier(&self) -> bool {
-        self.modifiers.meta() || self.modifiers.ctrl() || self.modifiers.alt()
-    }
-}
 
 /// Arrow-key axes a focused composite widget consumes itself (WAI-ARIA keyboard models), so
 /// spatial navigation must let them through.
@@ -188,138 +136,122 @@ pub fn should_prevent_default_widget_key(
 }
 
 /// Pure decision determining whether `Escape` calls `ev.prevent_default()`: exactly when the app
-/// dispatched the keydown and raised no close request ([INV:close-request-single-path]), i.e. a
-/// handler consumed it (a nested `Select` / `Combobox` / `Tooltip` closed its own popup), so
-/// Chromium's post-`keydown` `CloseWatcher` does not ALSO dismiss an enclosing
-/// `<dialog closedby="any">`. An unconsumed `Escape` (`Some(true)`), an undispatched one (`None`)
-/// and an IME-composing one keep their native default action.
+/// dispatched the keydown and consumed it ([INV:close-request-single-path]: an unconsumed close
+/// key is the close request), i.e. a handler closed its own popup (a nested `Select` /
+/// `Combobox` / `Tooltip`), so Chromium's post-`keydown` `CloseWatcher` does not ALSO dismiss an
+/// enclosing `<dialog closedby="any">`. An unconsumed `Escape` (`Some(true)`), an undispatched
+/// one (`None`) and an IME-composing one keep their native default action.
 #[inline]
 pub fn should_prevent_default_escape(
     key: &str,
     modifiers: EventFlags,
-    app_close_request: Option<bool>,
+    app_key_unconsumed: Option<bool>,
 ) -> bool {
     nve_abi::is_close_request_key(key)
         && !modifiers.meta()
         && !modifiers.ctrl()
         && !modifiers.alt()
         && !modifiers.is_composing()
-        && app_close_request == Some(false)
+        && app_key_unconsumed == Some(false)
 }
 
-/// What an interceptor did with a key.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum WebKeyDisposition {
-    /// Not handled: later interceptors and the default `KeyDown` event run.
-    #[default]
-    PassThrough,
-    /// Prevent browser default action while allowing later interceptors and `KeyDown` to run.
-    PreventDefaultContinue,
-    /// Handled: stop dispatch and call `preventDefault()`.
-    ConsumedPreventDefault,
-    /// Handled: stop dispatch but keep the browser default action.
-    ConsumedAllowDefault,
-}
-
-/// Handle of a registered key interceptor (for [`crate::WebBackend::remove_key_interceptor`]).
-#[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct InterceptorId(u64);
-
-pub(crate) type KeyInterceptor = Box<dyn FnMut(&WebKeyEventInfo<'_>) -> WebKeyDisposition>;
-
-/// Interceptors in registration order (ascending id).
-#[derive(Default)]
-pub(crate) struct KeyInterceptors {
-    next_id: u64,
-    /// `None` while that interceptor runs.
-    hooks: Vec<(InterceptorId, Option<KeyInterceptor>)>,
-}
-
-impl KeyInterceptors {
+/// Host facts about one surface-scoped DOM `keydown` that its `ValidatedEvent` (key, code,
+/// modifiers, repeat, composing, `in_text_input`, target node, timestamp) does not carry.
+#[derive(Debug, Clone, Default)]
+pub struct WebKeyContext {
+    /// Target is a multi-line text control (`<textarea>`, contenteditable).
+    pub is_multiline_input: bool,
+    /// Arrow axes the focused widget handles itself (see [`ArrowAxes::of_widget`]).
+    pub owned_arrows: ArrowAxes,
+    /// Mount root of the surface this key is scoped to.
     #[cfg(target_arch = "wasm32")]
-    #[inline]
+    pub surface_root: Option<web_sys::Element>,
+}
+
+/// One headless `keydown` replayed through the key hooks outside a browser (tests, benches,
+/// recorded input): the facts the live listener gathers from the DOM.
+#[derive(Debug, Clone, Default)]
+pub struct KeyDownReplay<'a> {
+    pub key: &'a str,
+    pub code: &'a str,
+    pub key_code: u32,
+    /// Modifier bits (`EventFlags::MOD_*`).
+    pub modifiers: EventFlags,
+    pub repeat: bool,
+    pub is_composing: bool,
+    /// Target is a text-editing control (`<input>` text-like, `<textarea>`, contenteditable).
+    pub in_text_input: bool,
+    /// Nearest `data-nve-id` ancestor of the target (the focused node).
+    pub target_node: Option<NodeId>,
+    pub timestamp_us: u64,
+    pub cx: WebKeyContext,
+}
+
+impl<'a> KeyDownReplay<'a> {
+    /// A plain, untargeted press (set the rest with struct-update syntax).
+    pub fn new(key: &'a str, code: &'a str, key_code: u32) -> Self {
+        Self { key, code, key_code, ..Self::default() }
+    }
+
+    /// Writes the key down the hooks see into `out` (cleared first), as the live listener does.
+    pub fn write(&self, out: &mut EventBatchBuf) {
+        let mut flags = self.modifiers;
+        for (on, flag) in [
+            (self.repeat, EventFlags::MOD_REPEAT),
+            (self.is_composing, EventFlags::COMPOSING),
+            (self.in_text_input, EventFlags::IN_TEXT_INPUT),
+        ] {
+            if on {
+                flags |= flag;
+            }
+        }
+        out.clear();
+        out.push_key_down(
+            SurfaceId::ROOT,
+            self.target_node.unwrap_or(NodeId::NULL),
+            TimestampUs(self.timestamp_us),
+            self.key,
+            self.code,
+            flags,
+            self.key_code,
+        );
+    }
+}
+
+/// The surface's key hooks (`nve_engine::ext::input`): interceptors run before the app's
+/// `KeyDown`, default actions after one the app did not consume. Registration order is priority.
+pub(crate) struct WebKeyHooks {
+    pub(crate) interceptors: RefCell<InterceptorChain<WebKeyContext>>,
+    pub(crate) default_actions: RefCell<DefaultActionChain<WebKeyContext>>,
+    /// The reused one-key batch of [`crate::WebBackend::replay_key_down`], sized for W3C key
+    /// and code names so replays never allocate.
+    pub(crate) replay: RefCell<EventBatchBuf>,
+}
+
+impl Default for WebKeyHooks {
+    fn default() -> Self {
+        Self {
+            interceptors: RefCell::default(),
+            default_actions: RefCell::default(),
+            replay: RefCell::new(EventBatchBuf::with_capacity(1, 64)),
+        }
+    }
+}
+
+impl WebKeyHooks {
+    /// Whether no hook is registered (a chain borrowed by a running hook counts as non-empty).
+    #[cfg(target_arch = "wasm32")]
     pub(crate) fn is_empty(&self) -> bool {
-        self.hooks.is_empty()
+        let empty = |chain: Result<bool, _>| chain.unwrap_or(false);
+        empty(self.interceptors.try_borrow().map(|c| c.is_empty()))
+            && empty(self.default_actions.try_borrow().map(|c| c.is_empty()))
     }
+}
 
-    pub(crate) fn push(&mut self, hook: KeyInterceptor) -> InterceptorId {
-        let id = InterceptorId(self.next_id);
-        self.next_id += 1;
-        self.hooks.push((id, Some(hook)));
-        id
-    }
-
-    /// Unregisters `id`; returns the interceptor (`None` when unknown, or while it runs: it is
-    /// then dropped once it returns).
-    pub(crate) fn remove(&mut self, id: InterceptorId) -> Option<Option<KeyInterceptor>> {
-        let pos = self.hooks.binary_search_by_key(&id, |(i, _)| *i).ok()?;
-        Some(self.hooks.remove(pos).1)
-    }
-
-    /// Runs interceptors in order until one consumes the key. No borrow of `cell` is held while
-    /// an interceptor runs, so interceptors may add / remove interceptors or dispatch again; a
-    /// nested dispatch skips the interceptors already running, and interceptors added meanwhile
-    /// run after the current one.
-    pub(crate) fn try_dispatch(
-        cell: &RefCell<Self>,
-        info: &WebKeyEventInfo<'_>,
-    ) -> WebKeyDisposition {
-        let mut after = None;
-        let mut prevent_default = false;
-        loop {
-            let next = cell
-                .try_borrow_mut()
-                .ok()
-                .and_then(|mut s| s.take_next(after));
-            let Some((id, mut hook)) = next else {
-                return if prevent_default {
-                    WebKeyDisposition::PreventDefaultContinue
-                } else {
-                    WebKeyDisposition::PassThrough
-                };
-            };
-            let disposition = hook(info);
-            let removed = match cell.try_borrow_mut() {
-                Ok(mut s) => s.restore(id, hook),
-                Err(_) => Some(hook),
-            };
-            // A self-removed interceptor drops here, outside any borrow.
-            drop(removed);
-            match disposition {
-                WebKeyDisposition::PassThrough => {}
-                WebKeyDisposition::PreventDefaultContinue => {
-                    prevent_default = true;
-                }
-                WebKeyDisposition::ConsumedPreventDefault
-                | WebKeyDisposition::ConsumedAllowDefault => {
-                    return disposition;
-                }
-            }
-            after = Some(id);
-        }
-    }
-
-    fn take_next(
-        &mut self,
-        after: Option<InterceptorId>,
-    ) -> Option<(InterceptorId, KeyInterceptor)> {
-        let start = after.map_or(0, |a| self.hooks.partition_point(|(id, _)| *id <= a));
-        self.hooks[start..]
-            .iter_mut()
-            .find_map(|(id, slot)| Some((*id, slot.take()?)))
-    }
-
-    /// Puts a ran interceptor back; hands it back when it was removed meanwhile.
-    fn restore(&mut self, id: InterceptorId, hook: KeyInterceptor) -> Option<KeyInterceptor> {
-        match self.hooks.binary_search_by_key(&id, |(i, _)| *i) {
-            Ok(pos) if self.hooks[pos].1.is_none() => {
-                self.hooks[pos].1 = Some(hook);
-                None
-            }
-            _ => Some(hook),
-        }
-    }
+/// Unregisters `id` from `chain`; the hook drops after the borrow ends.
+pub(crate) fn remove_hook<T: ?Sized>(chain: &RefCell<InputChain<T>>, id: InputHookId) -> bool {
+    let removed = chain.borrow_mut().remove(id);
+    removed.is_some()
 }
 
 /// Returns `true` for `<input type>` values that edit text with a caret (or, for `range`, consume
@@ -377,15 +309,15 @@ mod wasm {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use nve_abi::{EventFlags, InteractionEvent, NodeId, TextInputEvent};
+    use nve_abi::{EventBatchBuf, EventFlags, InteractionEvent, NodeId, TextInputEvent};
+    use nve_engine::ext::input::{DefaultActionChain, InterceptorChain};
     use nve_tables::tables::{Interaction, TextInput};
     use wasm_bindgen::JsCast;
     use wasm_bindgen::closure::Closure;
 
     use super::{
-        ARROW_OWNER_SELECTOR, ArrowAxes, BodyKeyRoute, KeyInterceptors, WebKeyDisposition,
-        WebKeyEventInfo, is_text_like_input_type, should_prevent_default_escape,
-        should_prevent_default_widget_key,
+        ARROW_OWNER_SELECTOR, ArrowAxes, BodyKeyRoute, WebKeyContext, WebKeyHooks,
+        is_text_like_input_type, should_prevent_default_escape, should_prevent_default_widget_key,
     };
     use crate::events::{
         DomListenerGuard, collect_ancestors, now_us, read_dom_input_value, target_to_element,
@@ -440,14 +372,15 @@ mod wasm {
     }
 
     /// Keydown on `window` (global shortcuts like Cmd+K / Escape reach ROOT even with nothing
-    /// focused), scoped to this surface, then key interceptors, then Enter-submit / default
-    /// `KeyDown`. Keys aimed at `<body>` go to one surface only ([`BodyKeyRoute`]); the returned
-    /// root `focusin` guard claims that routing whenever focus enters this surface.
+    /// focused), scoped to this surface, then key interceptors, then Enter-submit / the app's
+    /// `KeyDown`, then default actions when the app did not consume it. Keys aimed at `<body>`
+    /// go to one surface only ([`BodyKeyRoute`]); the returned root `focusin` guard claims that
+    /// routing whenever focus enters this surface.
     pub(crate) fn attach_keydown(
         root: &web_sys::Element,
         sinks: &EventSinks,
         ime: &Rc<ImeCompositionGuard>,
-        interceptors: &Rc<RefCell<KeyInterceptors>>,
+        hooks: &Rc<WebKeyHooks>,
     ) -> [DomListenerGuard; 2] {
         // Owned by these listeners: dropping them (detach / unmount) releases body-key routing.
         let surface = Rc::new(root.clone());
@@ -460,7 +393,7 @@ mod wasm {
 
         let sinks = sinks.clone();
         let ime = Rc::clone(ime);
-        let interceptors = Rc::clone(interceptors);
+        let hooks = Rc::clone(hooks);
         let key_target: web_sys::EventTarget =
             web_sys::window().map_or_else(|| root.clone().into(), Into::into);
         let cb = Closure::<dyn Fn(web_sys::Event)>::new(move |ev: web_sys::Event| {
@@ -503,30 +436,34 @@ mod wasm {
             let (in_text_input, is_multiline_input) =
                 el.as_ref().map_or((false, false), text_input_kind);
             let target_owned_arrows = el.as_ref().map_or(ArrowAxes::NONE, owned_arrows);
-            let mut interceptor_prevent_default = false;
-            if in_this_surface {
-                let info = WebKeyEventInfo {
-                    modifiers: flags,
-                    repeat: ke.repeat(),
-                    is_composing: ke.is_composing(),
-                    in_text_input,
+            if ke.is_composing() {
+                flags = flags.union(EventFlags::COMPOSING);
+            }
+            if in_text_input {
+                flags = flags.union(EventFlags::IN_TEXT_INPUT);
+            }
+            // The hooks' view of this key: its target (the focused node), only built when a
+            // hook is registered.
+            let mut hook_key = (in_this_surface && !hooks.is_empty()).then(|| {
+                let mut buf = EventBatchBuf::with_capacity(1, key.len() + code.len());
+                let target = chain.first().map_or(NodeId::NULL, |&(id, _)| id);
+                buf.push_key_down(sinks.surface_id.get(), target, now_us(), &key, &code, flags, ke.key_code());
+                let cx = WebKeyContext {
                     is_multiline_input,
                     owned_arrows: target_owned_arrows,
-                    target_node: chain.first().map(|&(id, _)| id),
-                    timestamp_us: now_us().0,
-                    surface_root: Some(r),
-                    ..WebKeyEventInfo::new(&key, &code, ke.key_code())
+                    surface_root: Some(r.clone()),
                 };
-                match KeyInterceptors::try_dispatch(&interceptors, &info) {
-                    WebKeyDisposition::PassThrough => {}
-                    WebKeyDisposition::PreventDefaultContinue => {
-                        interceptor_prevent_default = true;
-                    }
-                    WebKeyDisposition::ConsumedPreventDefault => {
-                        ev.prevent_default();
-                        return;
-                    }
-                    WebKeyDisposition::ConsumedAllowDefault => return,
+                (buf, cx)
+            });
+            if let Some((buf, cx)) = hook_key.as_mut()
+                && let Some(key_ev) = buf.as_validated().get(0)
+            {
+                let disposition = InterceptorChain::intercept_shared(&hooks.interceptors, &key_ev, cx);
+                if disposition.prevents_default() {
+                    ev.prevent_default();
+                }
+                if disposition.is_consumed() {
+                    return;
                 }
             }
 
@@ -594,26 +531,30 @@ mod wasm {
                 target_owned_arrows,
                 key_hit.is_some(),
             );
-            if interceptor_prevent_default || shortcut_prevent || widget_prevent {
+            if shortcut_prevent || widget_prevent {
                 ev.prevent_default();
             }
             let target_id = key_hit
                 .or_else(|| chain.first())
                 .map_or(NodeId::ROOT, |&(id, _)| id);
-            if ke.is_composing() {
-                flags = flags.union(EventFlags::COMPOSING);
-            }
-            if in_text_input {
-                flags = flags.union(EventFlags::IN_TEXT_INPUT);
-            }
             let key_code = ke.key_code();
-            sinks.state.borrow_mut().app_close_request = None;
-            // The host dispatches synchronously inside `emit` and reports the close request back.
+            sinks.state.borrow_mut().app_key_unconsumed = None;
+            // The host dispatches synchronously inside `emit` and reports back whether the app
+            // consumed the key.
             sinks.emit(|q, sid, ts| {
                 q.push_key_down(sid, target_id, ts, &key, &code, flags, key_code);
             });
-            let close_request = sinks.state.borrow_mut().app_close_request.take();
-            if should_prevent_default_escape(&key, flags, close_request) {
+            let unconsumed = sinks.state.borrow_mut().app_key_unconsumed.take();
+            if should_prevent_default_escape(&key, flags, unconsumed) {
+                ev.prevent_default();
+            }
+            // A host that reports nothing (`None`) leaves every key to the default actions.
+            if unconsumed != Some(false)
+                && let Some((buf, cx)) = hook_key.as_mut()
+                && let Some(key_ev) = buf.as_validated().get(0)
+                && DefaultActionChain::run_default_shared(&hooks.default_actions, &key_ev, cx)
+                    .prevents_default()
+            {
                 ev.prevent_default();
             }
         });

@@ -52,10 +52,10 @@ pub struct WebEventState {
     /// Cached active declarative shortcut rules synced from `Shortcuts` rows for synchronous Web `preventDefault()`.
     pub active_shortcuts: Vec<PackedShortcutRule>,
     pub platform_key_style: PlatformKeyStyle,
-    /// The app's close request for the keydown being delivered, reported by the host right after
-    /// its synchronous dispatch ([`crate::WebBackend::report_close_request`]) and read back inside
-    /// the same DOM `keydown` callback (`None`: not dispatched).
-    pub app_close_request: Option<bool>,
+    /// Whether the app left the keydown being delivered unconsumed, reported by the host right
+    /// after its synchronous dispatch ([`crate::WebBackend::report_key_unconsumed`]) and read
+    /// back inside the same DOM `keydown` callback (`None`: not dispatched).
+    pub app_key_unconsumed: Option<bool>,
 }
 
 impl Default for WebEventState {
@@ -83,7 +83,7 @@ impl WebEventState {
             drop_target_count: 0,
             active_shortcuts: Vec::new(),
             platform_key_style: detect_platform_key_style(),
-            app_close_request: None,
+            app_key_unconsumed: None,
         }
     }
 

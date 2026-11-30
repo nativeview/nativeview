@@ -5,7 +5,6 @@ use nve_backend_web::events::{
 };
 use nve_backend_web::key_events::{
     should_prevent_default_escape, should_prevent_default_widget_key, ArrowAxes,
-    WebKeyDisposition,
 };
 use nve_store::{ChangeSet, NodeId, NodeStore};
 use nve_tables::tables::{register_core_tables, ShortcutBindings, Shortcuts};
@@ -229,13 +228,7 @@ fn widget_prevent_default_guards_scroll_and_never_breaks_native_button_or_browse
         true
     ));
 
-    // 7. WebKeyDisposition::PreventDefaultContinue variant exists and is distinct.
-    assert_ne!(
-        WebKeyDisposition::PreventDefaultContinue,
-        WebKeyDisposition::PassThrough
-    );
-
-    // 8. Escape preventDefault follows the app's close request: a consumed Escape (no close
+    // 7. Escape preventDefault follows the app's close request: a consumed Escape (no close
     // request: a nested popup closed) stops Chromium's CloseWatcher from closing an enclosing
     // <dialog>; an unconsumed (close request), undispatched or IME-composing one keeps its
     // native default.

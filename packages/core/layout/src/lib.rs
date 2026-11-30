@@ -37,7 +37,7 @@ pub use paragraph_measure::{
     run_text_slice, sanitize_run_font_size, single_run_text_style,
 };
 pub use scene::{
-    ActiveScrollAxis, ActiveScrollEntry, AxisPhase, CS_CLIPS, CS_HAS_SCROLL, CS_IS_STICKY,
+    ActiveScrollAxis, ActiveScrollEntry, AxisPhase, CloseRequestAction, SceneGeometry, CS_CLIPS, CS_HAS_SCROLL, CS_IS_STICKY,
     CS_IS_TOP_LAYER, CS_IS_TRANSFORM, ClipScrollIdx, ClipScrollNode, CommitHooks, CommitOutcome, InteractionChange,
     ItemCount, ItemPaintPhase, LaidOutScene, MAX_ACTIVE_SCROLL_ENTRIES, NoCommitHooks,
     OverlayState, PressOutcome, ResolvedOverlay, SCOPE_HAS_SCROLL, SCOPE_IS_MODAL, SCOPE_IS_STICKY, SCOPE_IS_TOP_LAYER, SceneStackingStyleSource, ScopeIdx, ScopeKind,

@@ -122,7 +122,7 @@ pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
     pending(WEB, "inspector.rs", Slice::S10, "packages/modules/inspector/web", 273, "the layout inspector is an optional capability behind DomOverlayLayer"),
     pending(WEB, "inspector_dom.rs", Slice::S10, "packages/modules/inspector/web", 561, "inspector DOM overlay moves with the inspector module"),
     pending(WEB, "inspector_dom_view.rs", Slice::S10, "packages/modules/inspector/web", 583, "inspector DOM view moves with the inspector module"),
-    glue(WEB, "key_events.rs", "DOM keydown listener and preventDefault guard; policy moves in S3"),
+    glue(WEB, "key_events.rs", "DOM keydown listener and preventDefault guard around the generic nve-engine key hooks"),
     render(WEB, "layout_ext_css.rs", "CSS emission and structural hashing for layout extensions"),
     infra(WEB, "lib.rs", "crate root: WebStoreRenderer and the WebTableSystem wiring"),
     render(WEB, "media_css.rs", "@media and @container rule emission for responsive styles"),

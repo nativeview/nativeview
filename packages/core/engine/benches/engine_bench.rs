@@ -83,7 +83,38 @@ mod native {
         });
     }
 
-    criterion_group!(benches, bench_persistence);
+    /// `InputChain` dispatch on one key down: empty (one branch), two pass-through interceptors
+    /// through `&mut` and through the re-entrant shared cell (the Web registry's path).
+    fn bench_input_chain(c: &mut Criterion) {
+        use std::cell::RefCell;
+
+        use nve_abi::{EventBatchBuf, EventFlags, SurfaceId, TimestampUs, ValidatedEvent};
+        use nve_engine::ext::input::{Disposition, InputInterceptor, InterceptorChain, KEY_DOWN};
+
+        struct PassThrough;
+        impl InputInterceptor<()> for PassThrough {
+            fn intercept(&mut self, ev: &ValidatedEvent<'_>, _: &mut ()) -> Disposition {
+                black_box(ev.key_code());
+                Disposition::PassThrough
+            }
+        }
+
+        let mut buf = EventBatchBuf::new();
+        buf.push_key_down(SurfaceId::ROOT, NodeId::ROOT, TimestampUs(1), "ArrowDown", "ArrowDown", EventFlags::EMPTY, 40);
+        let ev = buf.as_validated().get(0).expect("key down");
+        let mut empty = InterceptorChain::<()>::new();
+        c.bench_function("input_chain_empty", |b| b.iter(|| black_box(empty.intercept(black_box(&ev), &mut ()))));
+        let mut two = InterceptorChain::<()>::new();
+        two.push(KEY_DOWN, Box::new(PassThrough));
+        two.push(KEY_DOWN, Box::new(PassThrough));
+        c.bench_function("input_chain_2_pass_through", |b| b.iter(|| black_box(two.intercept(black_box(&ev), &mut ()))));
+        let shared = RefCell::new(two);
+        c.bench_function("input_chain_2_pass_through_shared", |b| {
+            b.iter(|| black_box(InterceptorChain::intercept_shared(&shared, black_box(&ev), &mut ())))
+        });
+    }
+
+    criterion_group!(benches, bench_persistence, bench_input_chain);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

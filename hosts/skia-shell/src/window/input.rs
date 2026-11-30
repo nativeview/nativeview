@@ -6,6 +6,8 @@ use std::time::{Duration, Instant};
 
 use nve_abi::{EventBatchBuf, EventFlags, NodeId, TextInputEvent, TimestampUs};
 use nve_backend_skia::{FocusModality, InteractionState};
+use nve_engine::ext::input::{annotate_pointer_norms, PointerGeometry};
+use nve_engine::LayoutRect;
 use nve_store::NodeStore;
 
 use super::session::{now_us, DesktopSession, ShellSkiaBackend};
@@ -16,6 +18,21 @@ pub(super) use super::text_edit::{
     sanitize_pasted_single_line,
 };
 use super::{DesktopApp, DesktopHostError};
+
+/// Skia's [`PointerGeometry`]: live visual rects (scroll, transforms and running animations
+/// applied), the layout box when a node has none.
+struct SkiaPointerGeometry<'a> {
+    store: &'a NodeStore,
+    backend: &'a ShellSkiaBackend,
+}
+
+impl PointerGeometry for SkiaPointerGeometry<'_> {
+    fn local_rect(&self, node: NodeId) -> Option<LayoutRect> {
+        self.backend
+            .visual_rect_of(self.store, node)
+            .or_else(|| self.backend.layout_tree().layout_of(node))
+    }
+}
 
 const MULTI_CLICK_MAX_INTERVAL: Duration = Duration::from_millis(400);
 const MULTI_CLICK_MAX_DIST_SQ: f32 = 36.0; // 6.0 logical px
@@ -58,15 +75,8 @@ impl<A: DesktopApp> DesktopSession<A> {
         if events.is_empty() && !visual_changed {
             return Ok(false);
         }
-        // Shared capture-owner norms against Skia's live visual rects (scroll, transforms and
-        // running animations applied).
         let (store, backend) = (self.replica.store(), self.replica.backend());
-        nve_engine::annotate_pointer_norms(store, events, |id| {
-            backend
-                .visual_rect_of(store, id)
-                .or_else(|| backend.layout_tree().layout_of(id))
-                .map(|r| (r.x, r.y, r.width, r.height))
-        });
+        annotate_pointer_norms(store, events, &SkiaPointerGeometry { store, backend });
         let handled = if events.is_empty() {
             false
         } else {

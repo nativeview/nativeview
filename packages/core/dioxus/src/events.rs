@@ -130,11 +130,21 @@ impl DioxusSurface {
         std::mem::take(&mut self.close_request)
     }
 
+    /// Takes whether the last key down of the last [`Self::dispatch_events`] went unconsumed
+    /// (reached no listener, or none stopped its propagation or prevented its default): the Web
+    /// host's `Escape` `preventDefault()` and key default actions (`nve_engine::ext::input`)
+    /// read it. A batch without key downs reports `false`.
+    #[inline]
+    pub fn take_unconsumed_key(&mut self) -> bool {
+        std::mem::take(&mut self.unconsumed_key)
+    }
+
     /// Routes ingress-validated events (`ValidatedEvents`) straight into Dioxus handlers with zero
     /// deserialization and reused concrete `Rc<T>` slots (0 NVE-side steady-state allocations).
     pub fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
         let mut handled = false;
         self.close_request = false;
+        self.unconsumed_key = false;
         for ev in events.iter() {
             let node = ev.node();
             match ev.table() {
@@ -254,6 +264,7 @@ impl DioxusSurface {
                     }
                     Some(kind) if key_event_name(kind).is_some() => {
                         let close_key = ev.is_close_request_key_down();
+                        let key_down = kind == InteractionEvent::KeyDown;
                         if let Some(name) = key_event_name(kind)
                             && let Some(el_id) = self
                                 .writer
@@ -281,16 +292,18 @@ impl DioxusSurface {
                             let event = Event::new(data, ev.bubbles());
                             // A probe clone shares the event's metadata `Rc` (no allocation) and
                             // drops right after dispatch so the payload slot stays reusable.
-                            let probe = close_key.then(|| event.clone());
+                            let probe = key_down.then(|| event.clone());
                             self.vdom.runtime().handle_event(name, event, el_id);
                             if let Some(probe) = probe {
                                 let consumed = (ev.bubbles() && !probe.propagates())
                                     || !probe.default_action_enabled();
-                                self.close_request |= !consumed;
+                                self.unconsumed_key = !consumed;
+                                self.close_request |= close_key && !consumed;
                             }
                             handled = true;
-                        } else if close_key {
-                            self.close_request = true;
+                        } else if key_down {
+                            self.unconsumed_key = true;
+                            self.close_request |= close_key;
                         }
                     }
                     _ => {}
