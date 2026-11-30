@@ -3,7 +3,7 @@
 # tree, in one persistent snapshot worktree with its own warm `target/` (`<git-common-dir>/nve-land-check`,
 # serialized by a lock), then runs:
 #   1. `cargo check --locked --workspace --all-targets` (every crate, example and test target);
-#   2. the build-only consumer suites of every changed shared host path (`consumers-of`), skipping
+#   2. the build-only (compile + link, no tests) consumer suites of every changed shared host path (`consumers-of`), skipping
 #      (and naming) those this machine cannot build.
 #
 # Usage:
@@ -91,11 +91,11 @@ land_suite_missing() {
   return 1
 }
 
-# Builds (and for the two small runtime/codec suites, tests) consumer suite `$1` of `$REPO_ROOT`.
+# Builds (compile + link; `check-all.sh` runs the tests) consumer suite `$1` of `$REPO_ROOT`.
 land_run_suite() {
   case "$1" in
-    host-cxx) suite_host_cxx ;;
-    native-modules) suite_native_modules ;;
+    host-cxx) cmake_build_host packages/core/host-cxx host-cxx -DCMAKE_BUILD_TYPE=Debug -DNVE_HOST_CXX_WITH_RUNTIME=ON ;;
+    native-modules) build_native_modules ;;
     macos-shell) cmake_build_host hosts/macos-shell macos-shell ;;
     ios-sim) suite_ios_simulator_sdk ;;
     windows-shell | qt-shell | gtk-shell) cmake_build_host "hosts/$1" "$1" ;;

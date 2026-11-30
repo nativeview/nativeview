@@ -352,8 +352,13 @@ suite_python_tests() {
 
 # Header-only native-view codecs + the camera module's C++ codec (and, on macOS, its AppKit
 # adapter) under AddressSanitizer / UBSan.
-suite_native_modules() {
-  local san=(-DCMAKE_BUILD_TYPE=Debug)
+native_modules() {
+  echo native-views/cxx camera/cxx
+  [ "$OS_NAME" != "Darwin" ] || echo camera/apple
+}
+
+build_native_modules() {
+  local san=(-DCMAKE_BUILD_TYPE=Debug) mod
   case "$OS_NAME" in
     MINGW*|MSYS*|CYGWIN*) ;;
     *)
@@ -362,14 +367,16 @@ suite_native_modules() {
         "-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined")
       ;;
   esac
-  local mods=(native-views/cxx camera/cxx) mod dir
-  [ "$OS_NAME" = "Darwin" ] && mods+=(camera/apple)
-  for mod in "${mods[@]}"; do
-    dir="$BUILD_ROOT/modules/$mod"
-    cmake_configure "$REPO_ROOT/packages/modules/$mod" "$dir" ${CMAKE_GEN_ARGS[@]+"${CMAKE_GEN_ARGS[@]}"} \
-      -DNVE_HOST_CXX_BUILD_TESTS=OFF "${san[@]}"
-    cmake --build "$dir"
-    ctest --test-dir "$dir" --output-on-failure
+  for mod in $(native_modules); do
+    cmake_build_host "packages/modules/$mod" "modules/$mod" -DNVE_HOST_CXX_BUILD_TESTS=OFF "${san[@]}"
+  done
+}
+
+suite_native_modules() {
+  local mod
+  build_native_modules
+  for mod in $(native_modules); do
+    ctest --test-dir "$BUILD_ROOT/modules/$mod" --output-on-failure
   done
 }
 
