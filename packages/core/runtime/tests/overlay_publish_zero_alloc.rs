@@ -1,11 +1,12 @@
-//! Positive-controlled `CountingAlloc` zero-allocation guard for ABI v9 `NveSceneView::overlays`
-//! publication and top-layer `hit_test` inside `SurfaceRuntime`.
+//! Positive-controlled `CountingAlloc` zero-allocation guard for `NveSceneView::overlays` and
+//! `NveSceneView::facts` publication (read back through `SceneReadGuard::fact`) and top-layer
+//! `hit_test` inside `SurfaceRuntime`.
 
 nve_test_support::install_counting_allocator!();
 
 use std::hint::black_box;
 
-use nve_abi::InteractionEvent;
+use nve_abi::{InteractionEvent, SceneFact, NVE_TOP_LAYER_STATE_HOISTED};
 use nve_engine::Viewport;
 use nve_runtime::RuntimeBuilder;
 use nve_store::wire::WireEncoder;
@@ -104,6 +105,14 @@ fn runtime_overlay_publish_and_hit_test_are_zero_alloc() {
             let guard = rt.acquire_scene().expect("acquire");
             assert_eq!(guard.view().overlay_count, 1);
             black_box(guard.view().frame_id);
+            // Scene facts publish with every frame and read back through the validating reader.
+            let states = guard.fact(SceneFact::TopLayerStates).expect("top_layer_states");
+            assert_eq!(states[overlay_node.index()], NVE_TOP_LAYER_STATE_HOISTED);
+            black_box((
+                guard.fact(SceneFact::BoxKinds).map(<[u8]>::len),
+                guard.fact_node(SceneFact::CloseTarget),
+                guard.fact_node(SceneFact::TopmostModal),
+            ));
             drop(guard);
             let hit_center = rt.hit_test(400.0, 300.0).expect("hit center");
             let hit_bg = rt.hit_test(10.0, 10.0).expect("hit backdrop");

@@ -1,9 +1,11 @@
 //! `nve new module <cap>`: renders a capability module from embedded templates
-//! ([INV:module-scaffold-roundtrip]).
+//! ([INV:module-scaffold-roundtrip]); `nve new scene-fact <name>`: declares a scene fact
+//! ([INV:scene-facts-registered]).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 mod names;
+mod scene_fact;
 mod template;
 mod templates;
 mod workspace;
@@ -14,6 +16,7 @@ use std::path::Path;
 use std::str::FromStr;
 
 pub use names::CapName;
+pub use scene_fact::{plan_scene_fact, FactShape, SceneFactPlan, SceneFactRequest};
 
 /// One leaf of a capability module.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

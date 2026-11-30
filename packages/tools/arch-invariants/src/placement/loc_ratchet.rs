@@ -37,7 +37,7 @@ pub const HOST_PROD_LOC: &[LocCeiling] = &[
     ("hosts/qt-shell", 6_474),
     ("hosts/skia-shell", 9_348),
     ("hosts/swiftui-kit", 8_634),
-    ("hosts/web-shell", 8_537),
+    ("hosts/web-shell", 7_021),
     ("hosts/windows-shell", 5_478),
     ("packages/core/host-android", 441),
     ("packages/core/host-cxx", 7_363),

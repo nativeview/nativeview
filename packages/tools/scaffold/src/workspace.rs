@@ -11,7 +11,7 @@ const MODULES_PREFIX: &str = "packages/modules/";
 const AUDIT: &str = "docs/quality-audit.md";
 const AUDIT_TABLE: &str = "### Remaining & Deleted Module Crates";
 
-fn read(repo_root: &Path, rel: &str) -> Result<String, ScaffoldError> {
+pub(crate) fn read(repo_root: &Path, rel: &str) -> Result<String, ScaffoldError> {
     fs::read_to_string(repo_root.join(rel)).map_err(|e| ScaffoldError(format!("read {rel}: {e}")))
 }
 

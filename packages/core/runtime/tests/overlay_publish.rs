@@ -60,17 +60,10 @@ fn read_facts(rt: &SurfaceRuntime) -> Facts {
     assert!(v.node_capacity > 0 && !v.facts.is_null());
     // SAFETY: reader lock held; runtime guarantees `fact_count` entries.
     let table = unsafe { std::slice::from_raw_parts(v.facts, v.fact_count as usize) };
-    let bytes = |fact: SceneFact| -> Vec<u8> {
-        let e = table[SceneFact::ALL.iter().position(|&f| f == fact).expect("registered")];
-        let count = match fact.shape() {
-            SceneFactShape::PerNode => v.node_capacity,
-            SceneFactShape::Scalar => 1,
-        };
-        assert_eq!((e.fact_id.0, e.stride, e.count), (fact.id(), fact.elem().stride(), count), "{fact:?}");
-        assert!(!e.data.is_null(), "{fact:?}");
-        // SAFETY: reader lock held; runtime guarantees `count * stride` bytes.
-        unsafe { std::slice::from_raw_parts(e.data, (e.count * e.stride) as usize) }.to_vec()
-    };
+    let ids: Vec<u64> = table.iter().map(|e| e.fact_id.0).collect();
+    assert_eq!(ids, SceneFact::ALL.map(SceneFact::id), "one entry per fact, in registry order");
+    // The Rust reader validates each entry's stride and per-shape count like every host reader.
+    let bytes = |fact: SceneFact| guard.fact(fact).expect("every registered fact is published").to_vec();
     let scalar = |fact| u32::from_le_bytes(bytes(fact).try_into().expect("u32"));
     Facts {
         states: bytes(SceneFact::TopLayerStates),

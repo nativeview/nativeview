@@ -34,12 +34,8 @@ fn viewport(width: f32) -> Viewport {
 fn read(rt: &SurfaceRuntime) -> (Vec<u8>, Vec<u32>) {
     let guard = rt.acquire_scene().expect("acquire");
     let v = guard.view();
-    // SAFETY: reader lock held; runtime guarantees `fact_count` entries.
-    let table = unsafe { std::slice::from_raw_parts(v.facts, v.fact_count as usize) };
-    let e = table[SceneFact::ALL.iter().position(|&f| f == SceneFact::BoxKinds).expect("registered")];
-    assert_eq!((e.fact_id.0, e.stride, e.count), (SceneFact::BoxKinds.id(), 1, v.node_capacity));
-    // SAFETY: reader lock held; a per-node u8 fact borrows `node_capacity` bytes.
-    let kinds = unsafe { std::slice::from_raw_parts(e.data, e.count as usize) }.to_vec();
+    let kinds = guard.fact(SceneFact::BoxKinds).expect("box_kinds published").to_vec();
+    assert_eq!(kinds.len(), v.node_capacity as usize);
     let dirty = if v.dirty_count == 0 {
         Vec::new()
     } else {

@@ -1,4 +1,5 @@
-//! All-or-nothing writing of a [`ModulePlan`]: a failure at any step leaves the tree as it was.
+//! All-or-nothing writing of a [`ModulePlan`] or [`SceneFactPlan`]: a failure at any step leaves
+//! the tree as it was.
 //!
 //! New files are created exclusively (never overwriting), each existing file is replaced by a
 //! complete sibling temp file renamed over it (never left half-written), and on any error every
@@ -8,7 +9,7 @@ use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
-use crate::ModulePlan;
+use crate::{ModulePlan, PlannedFile, SceneFactPlan};
 
 /// What a write did so far, undone in reverse on failure.
 #[derive(Default)]
@@ -88,39 +89,54 @@ impl Journal {
 }
 
 impl ModulePlan {
-    /// Writes the plan under `root`, all or nothing. New files are created exclusively: when any
-    /// of them exists, nothing is written.
+    /// Writes the plan under `root`, all or nothing ([`write_files`]).
     ///
     /// # Errors
     /// A taken path or any I/O failure; the tree is then restored.
     pub fn write(&self, root: &Path) -> io::Result<()> {
-        if let Some(taken) = self.files.iter().find(|f| !f.edits_existing && root.join(&f.rel).exists()) {
-            return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("{} already exists", taken.rel)));
-        }
-        let mut journal = Journal::default();
-        match self.write_steps(root, &mut journal) {
-            Ok(()) => Ok(()),
-            Err(e) => {
-                journal.roll_back();
-                Err(e)
-            }
-        }
+        write_files(root, &self.files)
     }
+}
 
-    fn write_steps(&self, root: &Path, journal: &mut Journal) -> io::Result<()> {
-        let mut staged = Vec::new();
-        for file in &self.files {
-            let path = root.join(&file.rel);
-            journal.create_dirs(path.parent().unwrap_or(root))?;
-            if file.edits_existing {
-                staged.push((journal.stage(&path, &file.content)?, path));
-            } else {
-                journal.create_new(&path, &file.content)?;
-            }
-        }
-        for (temp, path) in &staged {
-            journal.replace(temp, path)?;
-        }
-        Ok(())
+impl SceneFactPlan {
+    /// Writes the plan under `root`, all or nothing ([`write_files`]).
+    ///
+    /// # Errors
+    /// A taken path or any I/O failure; the tree is then restored.
+    pub fn write(&self, root: &Path) -> io::Result<()> {
+        write_files(root, &self.files)
     }
+}
+
+/// Writes `files` under `root`, all or nothing. New files are created exclusively: when any of
+/// them exists, nothing is written.
+fn write_files(root: &Path, files: &[PlannedFile]) -> io::Result<()> {
+    if let Some(taken) = files.iter().find(|f| !f.edits_existing && root.join(&f.rel).exists()) {
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("{} already exists", taken.rel)));
+    }
+    let mut journal = Journal::default();
+    match write_steps(root, files, &mut journal) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            journal.roll_back();
+            Err(e)
+        }
+    }
+}
+
+fn write_steps(root: &Path, files: &[PlannedFile], journal: &mut Journal) -> io::Result<()> {
+    let mut staged = Vec::new();
+    for file in files {
+        let path = root.join(&file.rel);
+        journal.create_dirs(path.parent().unwrap_or(root))?;
+        if file.edits_existing {
+            staged.push((journal.stage(&path, &file.content)?, path));
+        } else {
+            journal.create_new(&path, &file.content)?;
+        }
+    }
+    for (temp, path) in &staged {
+        journal.replace(temp, path)?;
+    }
+    Ok(())
 }

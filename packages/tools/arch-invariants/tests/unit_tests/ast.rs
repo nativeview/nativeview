@@ -33,6 +33,15 @@ fn unit_cfg_test_attr_soundness_rejects_any_not_and_test_utils() {
     assert!(!is_cfg_test_attr(&parse_attrs(
         "#[cfg(all(any(test, unix), feature = \"foo\"))] fn f() {}"
     )));
+    // `TEST_ONLY_FEATURES` gate test code like `test` itself, alone or in an `all(..)`.
+    assert!(is_cfg_test_attr(&parse_attrs("#[cfg(feature = \"issues-probes\")] fn f() {}")));
+    assert!(is_cfg_test_attr(&parse_attrs(
+        "#[cfg(all(target_arch = \"wasm32\", feature = \"issues-probes\"))] fn f() {}"
+    )));
+    assert!(!is_cfg_test_attr(&parse_attrs(
+        "#[cfg(any(target_arch = \"wasm32\", feature = \"issues-probes\"))] fn f() {}"
+    )));
+    assert!(!is_cfg_test_attr(&parse_attrs("#[cfg(not(feature = \"issues-probes\"))] fn f() {}")));
 }
 
 

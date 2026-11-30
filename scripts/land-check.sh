@@ -311,7 +311,15 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     plan) land_prepare "$@" ;;
     consumers-of) land_consumers_of "$@" ;;
     hook) land_hook "${1:-origin}" ;;
-    install) git config core.hooksPath scripts/hooks && echo "core.hooksPath = scripts/hooks" ;;
+    install)
+      git config core.hooksPath scripts/hooks && echo "core.hooksPath = scripts/hooks"
+      # The pre-push gate holds the push's SSH connection open for minutes: keep it alive, unless
+      # the user configured their own SSH command.
+      if [ -z "$(git config core.sshCommand)" ]; then
+        git config core.sshCommand "ssh -o ServerAliveInterval=20 -o ServerAliveCountMax=6" &&
+          echo "core.sshCommand = $(git config core.sshCommand)"
+      fi
+      ;;
     *)
       sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//' >&2
       exit 2

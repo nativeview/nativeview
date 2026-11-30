@@ -82,8 +82,7 @@ impl SurfaceState {
             || !self.published_facts.matches(
                 v.facts,
                 v.fact_count,
-                &self.scene,
-                &self.delta.box_kinds,
+                crate::scene_facts::FactFrame { scene: &self.scene, store, box_kinds: &self.delta.box_kinds },
                 v.node_capacity as usize,
             )
         {

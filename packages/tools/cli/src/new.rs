@@ -1,10 +1,10 @@
-//! `nve new module <cap>`: scaffolds a capability module through `nve-scaffold`.
+//! `nve new module <cap>` / `nve new scene-fact <name>`: scaffolds through `nve-scaffold`.
 
 use std::path::PathBuf;
 use std::process::exit;
 
 use clap::{Subcommand, ValueEnum};
-use nve_scaffold::{Leaf, ModuleRequest};
+use nve_scaffold::{FactShape, Leaf, ModuleRequest, PlannedFile, SceneFactRequest};
 
 #[derive(Subcommand)]
 pub(crate) enum NewAction {
@@ -27,6 +27,22 @@ pub(crate) enum NewAction {
         #[arg(long, default_value = ".")]
         root: PathBuf,
     },
+    /// Declare a scene fact ([INV:scene-facts-registered]): a `scene_facts!` registry entry, its
+    /// arm in the runtime publisher's `source` match and a derivation stub on `LaidOutScene`; host
+    /// accessors come from `nve codegen abi`.
+    SceneFact {
+        /// Snake-case fact name (`focus_root`).
+        name: String,
+        /// `scalar` (one node id) or `per-node:<max>` (one `u8` `0..=max` per node slot).
+        #[arg(long)]
+        shape: FactShape,
+        /// One-line host-facing description.
+        #[arg(long)]
+        doc: String,
+        /// Repository root to scaffold into.
+        #[arg(long, default_value = ".")]
+        root: PathBuf,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -36,7 +52,33 @@ pub(crate) enum SpecKind {
 }
 
 pub(crate) fn cmd_new(action: NewAction) {
-    let NewAction::Module { cap, summary, leaves, spec, root } = action;
+    match action {
+        NewAction::Module { cap, summary, leaves, spec, root } => new_module(cap, summary, leaves, spec, root),
+        NewAction::SceneFact { name, shape, doc, root } => new_scene_fact(SceneFactRequest { name, shape, doc }, root),
+    }
+}
+
+fn report(files: &[PlannedFile]) {
+    for file in files {
+        println!("{} {}", if file.edits_existing { "edited " } else { "created" }, file.rel);
+    }
+}
+
+fn new_scene_fact(request: SceneFactRequest, root: PathBuf) {
+    let plan = nve_scaffold::plan_scene_fact(&root, &request).unwrap_or_else(|e| {
+        eprintln!("nve new scene-fact: {e}");
+        exit(2);
+    });
+    if let Err(e) = plan.write(&root) {
+        eprintln!("nve new scene-fact: write failed: {e}");
+        exit(1);
+    }
+    report(&plan.files);
+    println!("\nnext: derive `LaidOutScene::{}` in packages/core/layout/src/scene/fact_{}.rs", request.name, request.name);
+    println!("      cargo run -p nve-cli -- codegen abi   # accessors in every host SceneReader");
+}
+
+fn new_module(cap: String, summary: String, leaves: Vec<Leaf>, spec: Option<SpecKind>, root: PathBuf) {
     let request = ModuleRequest::new(&cap, &summary, leaves, matches!(spec, Some(SpecKind::Direct)));
     let plan = match nve_scaffold::plan_module(&root, &request) {
         Ok(plan) => plan,
@@ -49,9 +91,7 @@ pub(crate) fn cmd_new(action: NewAction) {
         eprintln!("nve new module: write failed: {e}");
         exit(1);
     }
-    for file in &plan.files {
-        println!("{} {}", if file.edits_existing { "edited " } else { "created" }, file.rel);
-    }
+    report(&plan.files);
     let packages: Vec<String> = plan.crate_names().iter().map(|c| format!("-p {c}")).collect();
     println!("\nnext: cargo test {}", packages.join(" "));
     if request.direct_spec {

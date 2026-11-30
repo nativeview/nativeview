@@ -30,6 +30,7 @@ pub mod persistence_guard;
 pub mod placement;
 pub mod rust_modules;
 pub mod scene_abi_guard;
+pub mod scene_facts_guard;
 pub mod skia_native_guard;
 pub mod source_files;
 pub mod source_lexer;
@@ -138,9 +139,21 @@ pub fn is_cfg_test_attr(attrs: &[syn::Attribute]) -> bool {
     })
 }
 
+/// Cargo features that only enable test code (live probes driven by an E2E harness, never
+/// shipped): a `#[cfg(feature = "…")]` route gated by one counts as test code in every guard,
+/// exactly like `#[cfg(test)]`.
+pub const TEST_ONLY_FEATURES: &[&str] = &[
+    // `hosts/web-shell`: the `wasm_*_probe` modules `examples/fullstack-issues/e2e` calls.
+    "issues-probes",
+];
+
 fn cfg_meta_is_test_only(meta: &syn::Meta) -> bool {
     match meta {
         syn::Meta::Path(p) => p.is_ident("test"),
+        syn::Meta::NameValue(nv) if nv.path.is_ident("feature") => matches!(
+            &nv.value,
+            syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(s), .. }) if TEST_ONLY_FEATURES.contains(&s.value().as_str())
+        ),
         syn::Meta::List(list) if list.path.is_ident("all") => list
             .parse_args_with(
                 syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,

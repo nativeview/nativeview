@@ -17,7 +17,8 @@ use nve_arch_invariants::guards::{run_repo_guards, GuardInputs, REPO_GUARDS};
 use nve_arch_invariants::rust_modules::RustFileKind;
 use nve_arch_invariants::{repo_index, repo_root, RepoIndex};
 use nve_cli::policy_registry::POLICIES;
-use nve_scaffold::{plan_module, Leaf, ModulePlan, ModuleRequest};
+use nve_arch_invariants::scene_facts_guard;
+use nve_scaffold::{plan_module, plan_scene_fact, FactShape, Leaf, ModulePlan, ModuleRequest, SceneFactRequest};
 
 /// The two shapes: a table module rendered by Rust leaves, and a Direct-FFI module with every leaf.
 fn probe_plans() -> Vec<ModulePlan> {
@@ -154,6 +155,64 @@ fn scaffolded_modules_pass_every_repository_guard() {
         assert_eq!(swift_target, expected.as_deref(), "[INV:module-scaffold-roundtrip] [package.metadata.nve] swift_target");
     }
     eprintln!("[INV:module-scaffold-roundtrip] {} guards on both shapes: {:.2?}", REPO_GUARDS.len(), start.elapsed());
+}
+
+/// Enforces [INV:module-scaffold-roundtrip] and [INV:scene-facts-registered] for
+/// `nve new scene-fact`: both shapes, laid over the working tree, add no violation to any registered
+/// guard (the scene-fact guard among them: one registry entry, one publisher arm), every edited or
+/// created Rust file parses, the derivation stub is production code reached from `nve-layout`, and
+/// a taken or malformed name is refused.
+#[test]
+fn scaffolded_scene_facts_pass_every_repository_guard() {
+    let root = repo_root();
+    for (name, shape) in [("scaffold_probe_root", FactShape::Scalar), ("scaffold_probe_kinds", FactShape::PerNode { max: 3 })] {
+        let request = SceneFactRequest { name: name.into(), shape, doc: "Scaffold probe fact.".into() };
+        let plan = plan_scene_fact(&root, &request).expect("[INV:scene-facts-registered] plan");
+        let idx = overlay(name, plan.files.iter().map(|f| (f.rel.clone(), f.content.clone())));
+        let mut violations = added_violations(&idx);
+        for f in plan.files.iter().filter(|f| f.rel.ends_with(".rs")) {
+            if let Err(e) = syn::parse_file(&f.content) {
+                violations.push(format!("{}: does not parse: {e}", f.rel));
+            }
+        }
+        let stub = plan.files.iter().find(|f| !f.edits_existing).expect("derivation stub");
+        if idx.rust_file_kinds().kind(&stub.rel) == RustFileKind::Unreached || !idx.is_production_source(&stub.rel) {
+            violations.push(format!("{}: not production code reached from nve-layout", stub.rel));
+        }
+        let registry = idx.parse_rust(scene_facts_guard::REGISTRY).expect("overlaid registry");
+        let entries = scene_facts_guard::registry_entries(&registry.ast).expect("entries");
+        if entries.last().map(|e| (e.variant.as_str(), e.name.as_str())) != Some((plan.variant.as_str(), name)) {
+            violations.push(format!("the registry does not end with {}: {entries:?}", plan.variant));
+        }
+        assert!(violations.is_empty(), "[INV:scene-facts-registered] {name}:\n  {}", violations.join("\n  "));
+    }
+    let taken = SceneFactRequest { name: "close_target".into(), shape: FactShape::Scalar, doc: "Taken.".into() };
+    assert!(plan_scene_fact(&root, &taken).is_err(), "[INV:scene-facts-registered] a registered name is refused");
+    for bad in ["CloseTarget", "_x", "x__y", "9x", ""] {
+        let request = SceneFactRequest { name: bad.into(), shape: FactShape::Scalar, doc: "Bad.".into() };
+        assert!(plan_scene_fact(&root, &request).is_err(), "`{bad}` is no snake_case fact name");
+    }
+}
+
+/// [INV:scene-facts-registered] mutation: a scaffolded fact whose publisher arm is dropped fails the
+/// scene-fact guard on the overlay.
+#[test]
+fn overlay_guards_catch_an_unpublished_scene_fact() {
+    let request = SceneFactRequest { name: "scaffold_probe_lost".into(), shape: FactShape::Scalar, doc: "Lost.".into() };
+    let plan = plan_scene_fact(&repo_root(), &request).expect("plan");
+    let files = plan.files.iter().map(|f| {
+        let content = if f.rel == scene_facts_guard::PUBLISHER {
+            f.content.lines().filter(|l| !l.contains("ScaffoldProbeLost")).collect::<Vec<_>>().join("\n")
+        } else {
+            f.content.clone()
+        };
+        (f.rel.clone(), content)
+    });
+    let v = added_violations(&overlay("lost", files));
+    assert!(
+        v.iter().any(|x| x.starts_with("scene_facts_guard::check_scene_facts_registered") && x.contains("ScaffoldProbeLost")),
+        "scene-fact guard: {v:#?}"
+    );
 }
 
 /// [INV:module-scaffold-roundtrip] mutation: the registry really sees the overlay. A scaffold whose

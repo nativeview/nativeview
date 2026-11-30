@@ -68,33 +68,88 @@ impl SceneFactElem {
     }
 }
 
-/// Every published scene fact. Variant order is the order of `NveSceneView::facts`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SceneFact {
+/// Declares the registry: the [`SceneFact`] enum (declaration order = table order), its
+/// [`SceneFact::ALL`] list and one [`SceneFactSpec`] per variant, the identity derived from the
+/// name. `nve new scene-fact <name>` appends one entry; nothing else spells a fact.
+macro_rules! scene_facts {
+    ($(
+        $(#[$meta:meta])*
+        $variant:ident { name: $name:literal, shape: $shape:ident, elem: $($elem:ident)::+ $({ $($field:ident: $value:expr),* })?, doc: $doc:literal, }
+    ),* $(,)?) => {
+        /// Every published scene fact. Variant order is the order of `NveSceneView::facts`.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum SceneFact {
+            $($(#[$meta])* $variant,)*
+        }
+
+        impl SceneFact {
+            /// Every fact, in table order.
+            pub const ALL: [Self; [$(Self::$variant),*].len()] = [$(Self::$variant),*];
+
+            /// Per-variant declarations, indexed by discriminant (checked against `ALL` below).
+            const SPECS: [SceneFactSpec; Self::ALL.len()] = [$(
+                SceneFactSpec {
+                    name: $name,
+                    id: const_id(concat!("nve.fact.", $name)),
+                    shape: SceneFactShape::$shape,
+                    elem: SceneFactElem::$($elem)::+ $({ $($field: $value),* })?,
+                    doc: $doc,
+                },
+            )*];
+        }
+    };
+}
+
+scene_facts! {
     /// Per node: `NVE_TOP_LAYER_STATE_*`. `HOISTED` for every effectively-open top-layer root,
     /// `HIDDEN` for every closed overlay root (hosts keep its subtree alive but hidden), `NONE`
     /// otherwise: top-layer membership in O(1), never an ancestor walk.
-    TopLayerStates,
+    TopLayerStates {
+        name: "top_layer_states",
+        shape: PerNode,
+        elem: U8 { max: NVE_TOP_LAYER_STATE_HIDDEN },
+        doc: "NVE_TOP_LAYER_STATE_* of node slot `index`: HOISTED open top-layer root, HIDDEN closed overlay root (alive, hidden), else NONE.",
+    },
     /// The open overlay the runtime closes for an unconsumed `Escape` / `GoBack` key down
     /// (`LaidOutScene::close_request_target`), or `0`. A host that must answer "will you consume
     /// Back?" before dispatch (Android predictive back, AppKit `cancelOperation:`, Flutter
     /// `PopScope.canPop`, Compose `BackHandler`) consumes iff this is non-zero and forwards the key.
-    CloseTarget,
+    CloseTarget {
+        name: "close_target",
+        shape: Scalar,
+        elem: NodeId,
+        doc: "Overlay the runtime closes for an unconsumed Escape / GoBack key down, or 0: consume Back iff non-zero, and forward the key.",
+    },
     /// The topmost open modal overlay (`LaidOutScene::topmost_modal`), or `0`: the inert root.
     /// Everything outside it and outside the overlays painted above it is inert (not targetable,
     /// not focusable, hidden from accessibility; never disabled).
-    TopmostModal,
+    TopmostModal {
+        name: "topmost_modal",
+        shape: Scalar,
+        elem: NodeId,
+        doc: "Topmost open modal overlay, or 0: everything outside it and the overlays above it is inert (never disabled).",
+    },
     /// Per node: `NVE_BOX_KIND_*`, the node's own effective `display` under the runtime's full
     /// style cascade (`show_on`, `@media`, `@container`, state rules, closed overlay, hidden
     /// input), like CSS's computed value (not inherited: a hidden root's native view hides its
     /// subtree): `BOX`, `CONTENTS` (no box, children attach to the nearest box ancestor) or `NONE`.
     /// Hosts hide on it; the raw `nve.layout.display` column is only the base row.
-    BoxKinds,
+    BoxKinds {
+        name: "box_kinds",
+        shape: PerNode,
+        elem: U8 { max: NVE_BOX_KIND_NONE },
+        doc: "NVE_BOX_KIND_* of node slot `index`: its own effective display under the full cascade (show_on, @media, @container, state rules): BOX, CONTENTS (no box, children attach to the nearest box ancestor) or NONE (display:none; its native view hides the subtree).",
+    },
     /// Per node: `1` when the node can hold focus (`nve_engine::is_focusable_node`: live, shown
     /// — no `display: none` ancestor-or-self under the cascaded style —, enabled, in no closed
     /// overlay, and focusable itself), else `0`. Hosts that own focus (canvas hosts) walk press
     /// focus and validate the focused node against it instead of re-deriving the rule.
-    Focusable,
+    Focusable {
+        name: "focusable",
+        shape: PerNode,
+        elem: U8 { max: 1 },
+        doc: "1 when node slot `index` can hold focus (live, shown, enabled, in no closed overlay, focusable itself), else 0.",
+    },
 }
 
 /// Everything the registry declares about one fact: hosts, codegen and the schema hash read it.
@@ -111,49 +166,6 @@ pub struct SceneFactSpec {
 }
 
 impl SceneFact {
-    /// Every fact, in table order.
-    pub const ALL: [Self; 5] =
-        [Self::TopLayerStates, Self::CloseTarget, Self::TopmostModal, Self::BoxKinds, Self::Focusable];
-
-    /// Per-variant declarations, indexed by discriminant (checked against `ALL` below).
-    const SPECS: [SceneFactSpec; 5] = [
-        SceneFactSpec {
-            name: "top_layer_states",
-            id: const_id("nve.fact.top_layer_states"),
-            shape: SceneFactShape::PerNode,
-            elem: SceneFactElem::U8 { max: NVE_TOP_LAYER_STATE_HIDDEN },
-            doc: "NVE_TOP_LAYER_STATE_* of node slot `index`: HOISTED open top-layer root, HIDDEN closed overlay root (alive, hidden), else NONE.",
-        },
-        SceneFactSpec {
-            name: "close_target",
-            id: const_id("nve.fact.close_target"),
-            shape: SceneFactShape::Scalar,
-            elem: SceneFactElem::NodeId,
-            doc: "Overlay the runtime closes for an unconsumed Escape / GoBack key down, or 0: consume Back iff non-zero, and forward the key.",
-        },
-        SceneFactSpec {
-            name: "topmost_modal",
-            id: const_id("nve.fact.topmost_modal"),
-            shape: SceneFactShape::Scalar,
-            elem: SceneFactElem::NodeId,
-            doc: "Topmost open modal overlay, or 0: everything outside it and the overlays above it is inert (never disabled).",
-        },
-        SceneFactSpec {
-            name: "box_kinds",
-            id: const_id("nve.fact.box_kinds"),
-            shape: SceneFactShape::PerNode,
-            elem: SceneFactElem::U8 { max: NVE_BOX_KIND_NONE },
-            doc: "NVE_BOX_KIND_* of node slot `index`: its own effective display under the full cascade (show_on, @media, @container, state rules): BOX, CONTENTS (no box, children attach to the nearest box ancestor) or NONE (display:none; its native view hides the subtree).",
-        },
-        SceneFactSpec {
-            name: "focusable",
-            id: const_id("nve.fact.focusable"),
-            shape: SceneFactShape::PerNode,
-            elem: SceneFactElem::U8 { max: 1 },
-            doc: "1 when node slot `index` can hold focus (live, shown, enabled, in no closed overlay, focusable itself), else 0.",
-        },
-    ];
-
     /// The fact's declaration.
     pub const fn spec(self) -> SceneFactSpec {
         Self::SPECS[self as usize]

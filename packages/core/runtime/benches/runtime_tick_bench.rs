@@ -5,7 +5,7 @@ use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use nve_abi::{
-    FrameId, HostServiceId, InteractionEvent, NveHostEventBatchRef,
+    FrameId, HostServiceId, InteractionEvent, NveHostEventBatchRef, SceneFact,
     NVE_EVENT_WINDOW_KEYBOARD_INSETS, NVE_KEYBOARD_INSET_FLAG_VISIBLE, SERVICE_WINDOW,
 };
 use nve_tables::tables::{
@@ -153,6 +153,17 @@ fn bench_runtime(c: &mut Criterion) {
             rt.submit_nve2(black_box(payload)).expect("dirty submit");
             let guard = rt.acquire_scene().expect("acquire");
             black_box((guard.view().frame_id, guard.view().dirty_count));
+        });
+    });
+
+    // A host's per-frame fact read: resolve every fact through the validating reader, walk both
+    // per-node columns and read both scalars.
+    group.bench_function("scene_facts_read_400_nodes", |b| {
+        let guard = rt.acquire_scene().expect("acquire");
+        b.iter(|| {
+            let hoisted = guard.fact(SceneFact::TopLayerStates).map_or(0, |s| s.iter().filter(|&&s| s != 0).count());
+            let boxes = guard.fact(SceneFact::BoxKinds).map_or(0, |k| k.iter().filter(|&&k| k == 0).count());
+            black_box((hoisted, boxes, guard.fact_node(SceneFact::CloseTarget), guard.fact_node(SceneFact::TopmostModal)))
         });
     });
 
