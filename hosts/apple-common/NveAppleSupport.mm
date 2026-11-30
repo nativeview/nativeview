@@ -1,4 +1,5 @@
 #import "NveAppleSupport.h"
+#import "NveAppleTextLayout.h"
 
 #import <CoreText/CoreText.h>
 
@@ -160,107 +161,13 @@ NSTextAlignment text_alignment_for(uint32_t align, uint8_t base_direction = NVE_
   }
 }
 
-/// TextKit's natural descent of `font` below the baseline, rounded as TextKit rounds it (the
-/// height of an unstyled line minus its baseline), cached per font.
-CGFloat textkit_descent(NvePlatformFont *font) {
-  static NSCache<NvePlatformFont *, NSNumber *> *const cache = [[NSCache alloc] init];
-  if (NSNumber *hit = [cache objectForKey:font]) return hit.doubleValue;
-  NSTextStorage *storage = [[NSTextStorage alloc] initWithString:@"H" attributes:@{NSFontAttributeName : font}];
-  NSLayoutManager *lm = [[NSLayoutManager alloc] init];
-  NSTextContainer *tc = [[NSTextContainer alloc] initWithSize:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)];
-  tc.lineFragmentPadding = 0.0;
-  [lm addTextContainer:tc];
-  [storage addLayoutManager:lm];
-  const CGRect line = [lm lineFragmentRectForGlyphAtIndex:0u effectiveRange:nullptr];
-  const CGFloat descent = line.size.height - [lm locationForGlyphAtIndex:0u].y;
-  [cache setObject:@(descent) forKey:font];
-  return descent;
-}
-
-/// CSS half-leading (CSS 2.1 §10.8.1) of `text`'s fixed line heights (`minimumLineHeight ==
-/// maximumLineHeight`): how far TextKit's glyphs sit below CSS's. TextKit anchors a fixed-height
-/// line's glyphs at its bottom (baseline = height - natural descent: all extra leading above, so a
-/// button's label sits low), CSS gives each inline box half its leading above and half below. Every
-/// line of the paragraph is off by the same amount, so drawing shifts the whole layout by it; the
-/// line boxes (and so the measured size) already agree. Negative when the line height is below the
-/// font's content height (CSS overflows such glyphs evenly, TextKit only above).
-CGFloat half_leading_lift(NSAttributedString *text) {
-  __block CGFloat line_height = 0.0, descent = 0.0, css_baseline = 0.0;
-  [text enumerateAttributesInRange:NSMakeRange(0u, text.length)
-                           options:0
-                        usingBlock:^(NSDictionary<NSAttributedStringKey, id> *attrs, NSRange, BOOL *) {
-                          NvePlatformFont *font = attrs[NSFontAttributeName];
-                          if (font == nil) return;
-                          NSParagraphStyle *para = attrs[NSParagraphStyleAttributeName];
-                          const CGFloat fixed = para != nil && para.maximumLineHeight > 0.0 &&
-                                                        para.minimumLineHeight == para.maximumLineHeight
-                                                    ? para.maximumLineHeight
-                                                    : 0.0;
-                          const CGFloat content = font.ascender - font.descender;
-                          line_height = std::max(line_height, fixed);
-                          descent = std::max(descent, textkit_descent(font));
-                          css_baseline = std::max(css_baseline, ((fixed > 0.0 ? fixed : content) - content) * 0.5 + font.ascender);
-                        }];
-  return line_height > 0.0 ? (line_height - descent) - css_baseline : 0.0;
-}
-
-constexpr NSStringDrawingOptions kTextDrawingOptions =
-    NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading;
-
-/// `max_lines` layout: a zero-padding TextKit stack whose container honors the line cap and the
-/// first paragraph's break mode (`NSStringDrawing` has no line cap). Returns the storage: it owns
-/// the layout manager, which only references it weakly.
-NSTextStorage *capped_layout(NSAttributedString *text, CGFloat limit, uint32_t max_lines) {
-  NSTextStorage *storage = [[NSTextStorage alloc] initWithAttributedString:text];
-  NSLayoutManager *lm = [[NSLayoutManager alloc] init];
-  NSTextContainer *tc = [[NSTextContainer alloc] initWithSize:CGSizeMake(limit, CGFLOAT_MAX)];
-  tc.lineFragmentPadding = 0.0;
-  tc.maximumNumberOfLines = static_cast<NSUInteger>(max_lines);
-  if (text.length > 0u) {
-    NSParagraphStyle *para = [text attribute:NSParagraphStyleAttributeName atIndex:0u effectiveRange:nil];
-    if (para != nil) tc.lineBreakMode = para.lineBreakMode;
-  }
-  [lm addTextContainer:tc];
-  [storage addLayoutManager:lm];
-  [lm ensureLayoutForTextContainer:tc];
-  return storage;
-}
-
 }  // namespace
 
 CGSize attributed_text_size(NSAttributedString *text, CGFloat limit, uint32_t max_lines) {
-  if (max_lines > 0u) {
-    NSTextStorage *storage = capped_layout(text, limit, max_lines);
-    NSLayoutManager *lm = storage.layoutManagers.firstObject;
-    return [lm usedRectForTextContainer:lm.textContainers.firstObject].size;
-  }
-#if TARGET_OS_OSX
-  return [text boundingRectWithSize:NSMakeSize(limit, CGFLOAT_MAX) options:kTextDrawingOptions].size;
-#else
-  return [text boundingRectWithSize:CGSizeMake(limit, CGFLOAT_MAX) options:kTextDrawingOptions context:nil].size;
-#endif
-}
-
-void draw_attributed_text(NSAttributedString *text, CGRect rect, uint32_t max_lines) {
-  if (text.length == 0u || rect.size.width <= 0.0) return;
-  // Laid out like `attributed_text_size` (unbounded height): a line past `rect` still draws, so the
-  // view's bounds clip it visibly instead of NSStringDrawing silently dropping it. Glyphs sit at
-  // CSS's half-leading position (top-left origin: lifting = smaller y).
-  rect.origin.y -= half_leading_lift(text);
-  rect.size.height = CGFLOAT_MAX;
-  if (max_lines > 0u) {
-    NSTextStorage *storage = capped_layout(text, rect.size.width, max_lines);
-    NSLayoutManager *lm = storage.layoutManagers.firstObject;
-    const NSRange glyphs = [lm glyphRangeForTextContainer:lm.textContainers.firstObject];
-    [lm drawBackgroundForGlyphRange:glyphs atPoint:rect.origin];
-    [lm drawGlyphsForGlyphRange:glyphs atPoint:rect.origin];
-    return;
-  }
-#if TARGET_OS_OSX
-  [text drawWithRect:rect options:kTextDrawingOptions];
-#else
-  [text drawWithRect:rect options:kTextDrawingOptions context:nil];
-#endif
+  // The very layout labels draw: `NSStringDrawing` (`boundingRect`, about half the cost for long
+  // text) breaks justified lines differently at a width equal to their own, so a box measured
+  // with it can wrap a word when drawn.
+  return [[NveAppleTextLayout alloc] initWithText:text width:limit maxLines:max_lines].size;
 }
 
 uint64_t current_timestamp_us() noexcept {
@@ -562,85 +469,25 @@ uint32_t native_paragraph_hit_test(void *ctx, const NveTextParagraphView *para, 
     NSMutableAttributedString *attrStr = build_paragraph_attributed_string(*para, wrap, box_width, NO, &ranges);
     if (attrStr.length == 0u || ranges.empty()) return 0u;
 
-    CTFramesetterRef framesetter = CTFramesetterCreateWithAttributedString((__bridge CFAttributedStringRef)attrStr);
-    if (framesetter == nullptr) return 0u;
-    const CGFloat constraintW =
-        (wrap != host::TextWrap::None && std::isfinite(box_width) && box_width > 0.0f) ? static_cast<CGFloat>(box_width)
-                                                                                       : CGFLOAT_MAX;
-    const CGSize suggested = CTFramesetterSuggestFrameSizeWithConstraints(
-        framesetter, CFRangeMake(0, 0), nullptr, CGSizeMake(constraintW, CGFLOAT_MAX), nullptr);
-    const CGFloat frameW = std::max<CGFloat>(constraintW < 1e6 ? constraintW : suggested.width + 4.0, 1.0);
-    const CGFloat frameH = std::max<CGFloat>(suggested.height + 4.0, 1.0);
-    CGPathRef path = CGPathCreateWithRect(CGRectMake(0.0, 0.0, frameW, frameH), nullptr);
-    CTFrameRef frame = CTFramesetterCreateFrame(framesetter, CFRangeMake(0, 0), path, nullptr);
-    uint32_t hit = 0u;
-    if (frame != nullptr) {
-      CFArrayRef lines = CTFrameGetLines(frame);
-      const CFIndex totalCount = CFArrayGetCount(lines);
-      const CFIndex count = (para->max_lines > 0u)
-          ? std::min<CFIndex>(totalCount, static_cast<CFIndex>(para->max_lines))
-          : totalCount;
-      if (count > 0) {
-        std::vector<CGPoint> origins(static_cast<size_t>(count));
-        CTFrameGetLineOrigins(frame, CFRangeMake(0, count), origins.data());
-        const CGFloat ctY = frameH - static_cast<CGFloat>(y);
-        for (CFIndex i = 0; i < count; ++i) {
-          CTLineRef line = static_cast<CTLineRef>(CFArrayGetValueAtIndex(lines, i));
-          CGFloat ascent = 0.0, descent = 0.0, leading = 0.0;
-          const double lineWidth = CTLineGetTypographicBounds(line, &ascent, &descent, &leading);
-          const double trailingWs = CTLineGetTrailingWhitespaceWidth(line);
-          const double inkWidth = std::max(0.0, lineWidth - trailingWs);
-          const CGFloat originX = origins[static_cast<size_t>(i)].x;
-          const CGFloat originY = origins[static_cast<size_t>(i)].y;
-          if (ctY > originY + ascent || ctY < originY - descent) continue;
-          const double relX = static_cast<double>(x) - static_cast<double>(originX);
-          if (relX < 0.0 || relX >= inkWidth) break;  // outside ink bounds / trailing whitespace: miss
-          // Walk visual CoreText glyph runs directly so LTR, RTL, and mixed BiDi clicks map to the
-          // exact glyph under `relX` without `CTLineGetStringIndexForPosition` RTL off-by-one shifts.
-          CFArrayRef glyphRuns = CTLineGetGlyphRuns(line);
-          const CFIndex runCount = glyphRuns != nullptr ? CFArrayGetCount(glyphRuns) : 0;
-          CFIndex idx = kCFNotFound;
-          for (CFIndex r = 0; r < runCount && idx == kCFNotFound; ++r) {
-            CTRunRef run = static_cast<CTRunRef>(CFArrayGetValueAtIndex(glyphRuns, r));
-            const CFIndex glyphCount = CTRunGetGlyphCount(run);
-            if (glyphCount <= 0) continue;
-            std::vector<CGPoint> positions(static_cast<size_t>(glyphCount));
-            std::vector<CGSize> advances(static_cast<size_t>(glyphCount));
-            std::vector<CFIndex> indices(static_cast<size_t>(glyphCount));
-            CTRunGetPositions(run, CFRangeMake(0, glyphCount), positions.data());
-            CTRunGetAdvances(run, CFRangeMake(0, glyphCount), advances.data());
-            CTRunGetStringIndices(run, CFRangeMake(0, glyphCount), indices.data());
-            for (CFIndex g = 0; g < glyphCount; ++g) {
-              const double gx0 = static_cast<double>(positions[static_cast<size_t>(g)].x);
-              const double gx1 = gx0 + static_cast<double>(advances[static_cast<size_t>(g)].width);
-              if (relX >= gx0 && relX < gx1) {
-                idx = indices[static_cast<size_t>(g)];
-                break;
-              }
-            }
-          }
-          if (idx == kCFNotFound || idx < 0) break;
-          const NSUInteger u16 = static_cast<NSUInteger>(idx);
-          for (const RunUtf16Range &r : ranges) {
-            if (u16 >= r.start && u16 < r.end) {
-              hit = r.hidden ? 0u : r.node_id;
-              break;
-            }
-          }
-          break;
-        }
-      }
-      CFRelease(frame);
+    // The drawn layout: the label's box width (alignment included, whatever the wrap mode), or the
+    // text's own width when the caller has none.
+    const CGFloat width = std::isfinite(box_width) && box_width > 0.0f
+                              ? static_cast<CGFloat>(box_width)
+                              : std::ceil(attributed_text_size(attrStr, CGFLOAT_MAX, para->max_lines).width);
+    NveAppleTextLayout *layout = [[NveAppleTextLayout alloc] initWithText:attrStr width:width maxLines:para->max_lines];
+    const NSUInteger u16 = [layout characterIndexAtPoint:CGPointMake(x, y)];
+    if (u16 == NSNotFound) return 0u;
+    for (const RunUtf16Range &r : ranges) {
+      if (u16 >= r.start && u16 < r.end) return r.hidden ? 0u : r.node_id;
     }
-    CGPathRelease(path);
-    CFRelease(framesetter);
-    return hit;
+    return 0u;
   }
 }
 
 void apply_corner_radius(CALayer *layer, float border_radius, CGSize box) {
-  const CGFloat radius = std::min(static_cast<CGFloat>(border_radius), std::min(box.width, box.height) * 0.5);
-  if (layer != nil && layer.cornerRadius != radius) layer.cornerRadius = std::max<CGFloat>(radius, 0.0);
+  // `std::fmax` drops a NaN radius to 0; the comparison then skips redundant layer writes.
+  const CGFloat radius = std::fmax(0.0, std::fmin(static_cast<CGFloat>(border_radius), std::fmin(box.width, box.height) * 0.5));
+  if (layer != nil && layer.cornerRadius != radius) layer.cornerRadius = radius;
 }
 
 void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box) {

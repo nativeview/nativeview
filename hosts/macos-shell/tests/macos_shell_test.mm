@@ -25,8 +25,7 @@ int main() {
     CHECK(near(card.layer.cornerRadius, 12.0));
     CHECK(card.layer.backgroundColor != nil);
     CHECK(near(button.frame.origin.x, 16.0) && near(button.frame.size.height, 44.0));  // card padding, relative frame
-    NSTextField *title = (NSTextField *)[view nativeViewForNodeId:DemoApp::kTitle];
-    CHECK(near(title.font.pointSize, 18.0));  // inherited typography from the card
+    CHECK(near(font_size(view, DemoApp::kTitle), 18.0));  // inherited typography from the card
     CHECK(button.gestureRecognizers.count == 1u && card.gestureRecognizers.count == 0u);
     CGSize rootSize = CGSizeZero;
     CHECK([view nativeViewForNodeId:1u] == nil);  // the root's style paints on the host view itself
@@ -39,7 +38,8 @@ int main() {
     // Inherited typography: only the card's row changes, its text descendants restyle too.
     CHECK([view applyPropsDictionary:@{@"accent" : @(0xFF00FF00u)}]);
     for (const uint32_t inherits : {DemoApp::kTitle, DemoApp::kLabel}) {
-      NSColor *c = [((NSTextField *)[view nativeViewForNodeId:inherits]).textColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+      NSColor *c = [label_attribute(view, inherits, NSForegroundColorAttributeName)
+          colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
       CHECK(c != nil && near(c.greenComponent, 1.0) && near(c.redComponent, 0.0));
     }
     [view simulatePressOnNodeId:DemoApp::kButton atPoint:CGPointMake(4, 4)];

@@ -1,14 +1,26 @@
 #import "NveMacLabelField.h"
 #import "NveAppleNodePress.h"
 #import "NveAppleSupport.h"
+#import "NveAppleTextLayout.h"
 
 #include <cmath>
 
-@implementation NveLabelCell
+@implementation NveLabelCell {
+  NveAppleTextLayout *_layout;  // the last drawn layout, reused while text, width, and line cap hold
+}
 
 - (uint32_t)nveMaxLines {
   NSView *control = self.controlView;
   return [control isKindOfClass:[NveLabelTextField class]] ? ((NveLabelTextField *)control).nveMaxLines : 0u;
+}
+
+- (NveAppleTextLayout *)nveLayoutForWidth:(CGFloat)width {
+  NSAttributedString *text = self.attributedStringValue;
+  const uint32_t maxLines = self.nveMaxLines;
+  if (_layout == nil || ![_layout isLayoutOfText:text width:width maxLines:maxLines]) {
+    _layout = [[NveAppleTextLayout alloc] initWithText:text width:width maxLines:maxLines];
+  }
+  return _layout;
 }
 
 - (NSRect)titleRectForBounds:(NSRect)rect {
@@ -23,15 +35,19 @@
 - (void)drawInteriorWithFrame:(NSRect)cellFrame inView:(NSView *)controlView {
   // While selected, the field editor draws the text over this cell.
   if ([controlView isKindOfClass:[NSControl class]] && ((NSControl *)controlView).currentEditor != nil) return;
-  nve::apple::draw_attributed_text(self.attributedStringValue, cellFrame, self.nveMaxLines);
+  if (self.attributedStringValue.length == 0u || cellFrame.size.width <= 0.0) return;
+  [[self nveLayoutForWidth:cellFrame.size.width] drawAtPoint:cellFrame.origin];
 }
 
-/// The field editor pads its lines by its own `lineFragmentPadding`; outsetting its frame by that
-/// padding keeps selected text exactly where `drawInteriorWithFrame:` drew it.
-static NSRect editor_frame(NSRect rect, NSText *editor) {
+/// The field editor lays text out as plain TextKit: its own `lineFragmentPadding` on each side and
+/// fixed line heights anchored at the bottom. Outsetting its frame by that padding and lifting it
+/// by the layout's first-line lift keeps selected text where `drawInteriorWithFrame:` drew it.
+- (NSRect)nveEditorFrame:(NSRect)rect editor:(NSText *)editor {
   const CGFloat pad =
       [editor isKindOfClass:[NSTextView class]] ? ((NSTextView *)editor).textContainer.lineFragmentPadding : 0.0;
-  return NSInsetRect(rect, -pad, 0.0);
+  NSRect frame = NSInsetRect(rect, -pad, 0.0);
+  frame.origin.y -= [self nveLayoutForWidth:rect.size.width].firstLineLift;
+  return frame;
 }
 
 - (void)selectWithFrame:(NSRect)rect
@@ -40,7 +56,7 @@ static NSRect editor_frame(NSRect rect, NSText *editor) {
                delegate:(id)delegate
                   start:(NSInteger)selStart
                  length:(NSInteger)selLength {
-  [super selectWithFrame:editor_frame(rect, textObj)
+  [super selectWithFrame:[self nveEditorFrame:rect editor:textObj]
                   inView:controlView
                   editor:textObj
                 delegate:delegate
@@ -53,7 +69,7 @@ static NSRect editor_frame(NSRect rect, NSText *editor) {
                editor:(NSText *)textObj
              delegate:(id)delegate
                 event:(NSEvent *)event {
-  [super editWithFrame:editor_frame(rect, textObj) inView:controlView editor:textObj delegate:delegate event:event];
+  [super editWithFrame:[self nveEditorFrame:rect editor:textObj] inView:controlView editor:textObj delegate:delegate event:event];
 }
 
 @end
@@ -93,7 +109,7 @@ static NSRect editor_frame(NSRect rect, NSText *editor) {
 - (void)drawRect:(NSRect)dirtyRect {
   [super drawRect:dirtyRect];
   if (self.nveOverline && self.stringValue.length > 0 && self.bounds.size.width > 0.0) {
-    NSColor *col = self.nveOverlineColor ?: self.textColor ?: NSColor.labelColor;
+    NSColor *col = self.nveOverlineColor ?: NSColor.labelColor;
     [col setFill];
     // Pixel-aligned 1 pt stroke on the top edge (view is flipped) across the zero-inset text box:
     // a half-point offset smears it over two device rows at 1x and leaves device row 0 empty at 2x.

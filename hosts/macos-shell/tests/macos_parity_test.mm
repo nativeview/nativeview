@@ -14,6 +14,7 @@
 #import <AppKit/AppKit.h>
 #import "NveAppleCanvasView.h"
 #import "NveAppleComponentHost.h"
+#import "NveMacLabelField.h"
 #import "RCTNveMacComponentView.h"
 
 #include "NveAppleDemoApp.hpp"
@@ -341,12 +342,13 @@ void test_typography_parity() {
 
   RCTNveMacComponentView *tview = make_view();
   CHECK([tview.nveHost submitNve2Frame:[NSData dataWithBytes:tframe.data() length:tframe.size()]]);
-  NSTextField *lbl = (NSTextField *)[tview nativeViewForNodeId:2u];
-  CHECK([lbl isKindOfClass:[NSTextField class]]);
-  CHECK([lbl.font.familyName isEqualToString:@"Menlo"]);
-  CHECK((lbl.font.fontDescriptor.symbolicTraits & NSFontDescriptorTraitBold) != 0u);
-  CHECK(lbl.maximumNumberOfLines == 2);
+  NveLabelTextField *lbl = (NveLabelTextField *)[tview nativeViewForNodeId:2u];
+  CHECK([lbl isKindOfClass:[NveLabelTextField class]]);
+  CHECK(lbl.nveMaxLines == 2u);
   NSDictionary<NSAttributedStringKey, id> *attrs = [lbl.attributedStringValue attributesAtIndex:0 effectiveRange:nullptr];
+  NSFont *lblFont = attrs[NSFontAttributeName];
+  CHECK([lblFont.familyName isEqualToString:@"Menlo"]);
+  CHECK((lblFont.fontDescriptor.symbolicTraits & NSFontDescriptorTraitBold) != 0u);
   CHECK(near([attrs[NSKernAttributeName] doubleValue], 4.0));
   NSParagraphStyle *ps = attrs[NSParagraphStyleAttributeName];
   CHECK(ps != nil && near(ps.minimumLineHeight, 36.0));
@@ -362,7 +364,8 @@ void test_typography_parity() {
   // `white_space: pre` must NOT force single-line mode or 1-line cap!
   NSTextField *preLbl = (NSTextField *)[tview nativeViewForNodeId:3u];
   CHECK([preLbl isKindOfClass:[NSTextField class]]);
-  CHECK(!preLbl.usesSingleLineMode && preLbl.maximumNumberOfLines == 0);
+  CHECK(!preLbl.usesSingleLineMode && [preLbl isKindOfClass:[NveLabelTextField class]] &&
+        ((NveLabelTextField *)preLbl).nveMaxLines == 0u);
   CHECK(preLbl.frame.size.height > 40.0);  // 3 lines tall, not collapsed to 1 line
 
   // Mixed LTR + RTL BiDi hit-test: clicking the right half of the first RTL glyph MUST hit the

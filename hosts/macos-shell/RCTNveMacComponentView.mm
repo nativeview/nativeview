@@ -323,23 +323,18 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
       field.textColor = color;
       field.font = font;
     } else {
+      // A label draws its attributed string (font, color, alignment, wrap mode, line height all in
+      // its attributes) through `NveLabelCell`; field-level font / color / alignment setters would
+      // only rewrite that string on every update. Wrapping still steers the field editor.
       const nve::apple::TextSpec spec = nve::apple::text_spec_from_style(node.style);
       const bool singleLineNoWrap = node.style.white_space == NVE_WHITE_SPACE_NO_WRAP;
       const bool preservePre = node.style.white_space == NVE_WHITE_SPACE_PRE;
       field.usesSingleLineMode = singleLineNoWrap ? YES : NO;
       field.cell.wraps = (singleLineNoWrap || preservePre) ? NO : YES;
-      field.lineBreakMode = nve::apple::line_break_mode_for(spec, false);
-      field.maximumNumberOfLines = singleLineNoWrap ? 1 : static_cast<NSInteger>(node.style.max_lines);
-      field.alignment = node.style.text_align == NVE_TEXT_ALIGN_CENTER ? NSTextAlignmentCenter
-                        : (node.style.text_align == NVE_TEXT_ALIGN_RIGHT || node.style.text_align == NVE_TEXT_ALIGN_END)
-                            ? NSTextAlignmentRight
-                            : NSTextAlignmentLeft;
       field.selectable = (node.style.user_select == NVE_USER_SELECT_TEXT ||
                           node.style.user_select == NVE_USER_SELECT_ALL)
                              ? YES
                              : NO;
-      field.textColor = color;
-      field.font = font;
       if ([field isKindOfClass:[NveLabelTextField class]]) {
         NveLabelTextField *lbl = (NveLabelTextField *)field;
         lbl.nveMaxLines = node.style.max_lines;

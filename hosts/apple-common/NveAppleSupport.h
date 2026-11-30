@@ -221,26 +221,21 @@ NSAttributedString *_Nonnull attributed_text(std::string_view text, const TextSp
 NSAttributedString * _Nullable attributed_string_for_paragraph(const NveTextParagraphView &para);
 
 /// Zero-inset TextKit size of `text` laid out within `limit` points per line (`max_lines > 0` caps
-/// the lines through `NSLayoutManager`); unrounded. The one layout both `native_paragraph_measure`
-/// and `draw_attributed_text` use, so a label drawn in its measured box never wraps or clips.
+/// the lines); unrounded. The used size of the `NveAppleTextLayout` labels draw and hit-test with,
+/// so a label drawn in its measured box never wraps or clips.
 CGSize attributed_text_size(NSAttributedString *_Nonnull text, CGFloat limit, uint32_t max_lines);
-
-/// Draws `text` at `rect`'s origin (top-left in flipped views) with `attributed_text_size`'s layout
-/// at `rect.size.width` (height unbounded, as measured), without any cell or line-fragment inset,
-/// glyphs at their CSS half-leading position within fixed line heights.
-void draw_attributed_text(NSAttributedString *_Nonnull text, CGRect rect, uint32_t max_lines);
 
 /// `NveRuntimeMeasureParagraphFn` for runtime layout: builds an attributed string from
 /// `NveTextParagraphView`'s runs with per-run fonts (`font_family`, size, CSS weight, italic via
-/// `platform_font`), kerning, line heights, `max_lines` (`NSLayoutManager`), and CSS wrap rules
-/// (`nve::host::text_wrap` / `min_content_wrap`), sized by `attributed_text_size` (no insets: native
-/// labels draw through `draw_attributed_text` / zero-padding `UILabel`).
+/// `platform_font`), kerning, line heights, `max_lines`, and CSS wrap rules
+/// (`nve::host::text_wrap` / `min_content_wrap`), sized by `attributed_text_size` (no insets).
 void native_paragraph_measure(void *_Nullable ctx, const NveTextParagraphView *_Nonnull para,
                               float max_width, float *_Nonnull out_width, float *_Nonnull out_height);
 
 /// `NveRuntimeHitTestParagraphFn` for runtime hit-testing: resolves `(x, y)` (paragraph-local)
-/// to the owning inline run's `NodeId` via CoreText line hit-testing, skipping `HIDDEN` runs and
-/// returning `0` on trailing whitespace or outside ink bounds.
+/// to the owning inline run's `NodeId` on the drawn `NveAppleTextLayout` at `box_width` (visual
+/// glyph boxes, so BiDi lines hit the glyph under the point; CSS baselines), skipping `HIDDEN` runs
+/// and returning `0` on whitespace, between lines, or outside the glyphs' content area.
 uint32_t native_paragraph_hit_test(void *_Nullable ctx, const NveTextParagraphView *_Nonnull para,
                                    float box_width, float x, float y);
 

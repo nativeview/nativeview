@@ -7,9 +7,9 @@
 NS_ASSUME_NONNULL_BEGIN
 
 /// `NodeKind::Text` label: a non-editable `NSTextField` (selection via the field editor,
-/// static-text accessibility) whose `NveLabelCell` sizes and draws its attributed string through
-/// `nve::apple::attributed_text_size` / `draw_attributed_text` — the zero-inset TextKit layout the
-/// runtime's paragraph measurer uses — so text always fits the box layout measured for it.
+/// static-text accessibility) whose `NveLabelCell` sizes its attributed string with
+/// `nve::apple::attributed_text_size` (as the runtime's paragraph measurer does) and draws it
+/// through `NveAppleTextLayout` (same line breaks, CSS baselines), so text fits its measured box.
 /// Passes mouse hit-testing through to interactive ancestors unless selectable or pressable, and
 /// paints `NVE_TEXT_DECORATION_OVERLINE` when enabled.
 @interface NveLabelTextField : NSTextField
@@ -20,7 +20,8 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 /// `NSTextFieldCell` without its private text insets (2pt per side, 4pt when centered): sizes,
-/// draws, and places the field editor on the same zero-inset layout the measurer uses.
+/// draws, and places the field editor on the zero-inset layout the measurer uses (one cached
+/// `NveAppleTextLayout` per cell).
 @interface NveLabelCell : NSTextFieldCell
 @end
 

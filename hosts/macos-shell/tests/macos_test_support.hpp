@@ -4,6 +4,7 @@
 
 #import <AppKit/AppKit.h>
 #import "NveAppleComponentHost.h"
+#import "NveMacLabelField.h"
 #import "RCTNveMacComponentView.h"
 
 #include "NveAppleDemoApp.hpp"
@@ -234,9 +235,17 @@ inline NSData *rewritten_image_scene() {
   return [NSData dataWithBytes:frame.data() length:frame.size()];
 }
 
-inline CGFloat font_size(RCTNveMacComponentView *view, uint32_t node) {
+/// The attribute `key` a label draws its first character with (labels draw their attributed
+/// string; field-level `font` / `textColor` are not set).
+inline id label_attribute(RCTNveMacComponentView *view, uint32_t node, NSAttributedStringKey key) {
   NSView *v = [view nativeViewForNodeId:node];
-  return [v isKindOfClass:[NSTextField class]] ? ((NSTextField *)v).font.pointSize : -1.0;
+  if (![v isKindOfClass:[NSTextField class]] || ((NSTextField *)v).attributedStringValue.length == 0u) return nil;
+  return [((NSTextField *)v).attributedStringValue attribute:key atIndex:0u effectiveRange:nullptr];
+}
+
+inline CGFloat font_size(RCTNveMacComponentView *view, uint32_t node) {
+  NSFont *font = label_attribute(view, node, NSFontAttributeName);
+  return font != nil ? font.pointSize : -1.0;
 }
 
 /// Visible labels whose laid-out frame is too small for the text the cell draws (a wrapped word
@@ -247,7 +256,8 @@ inline NSArray<NSString *> *clipped_labels(NSView *root) {
     if (field.editable || field.hiddenOrHasHiddenAncestor) continue;
     const NSSize box = field.bounds.size;
     if (field.stringValue.length == 0u || box.width <= 0.0 || box.height <= 0.0) continue;
-    if (field.maximumNumberOfLines != 0 || field.lineBreakMode == NSLineBreakByTruncatingTail) continue;
+    // A `max_lines` label truncates on purpose; nowrap labels (buttons, badges, pills) are checked.
+    if ([field isKindOfClass:[NveLabelTextField class]] && ((NveLabelTextField *)field).nveMaxLines > 0u) continue;
     const NSSize need = field.cell.wraps ? [field.cell cellSizeForBounds:NSMakeRect(0, 0, box.width, CGFLOAT_MAX)]
                                          : field.cell.cellSize;
     if (need.width > box.width + 0.5 || need.height > box.height + 0.5) {

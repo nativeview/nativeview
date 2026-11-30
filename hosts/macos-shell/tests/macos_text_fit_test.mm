@@ -84,48 +84,6 @@ int ink_outside(NveLabelTextField *label, Measured box, float font_size) {
   return outside;
 }
 
-/// A fixed line height places an `H` as CSS does (CSS 2.1 §10.8.1 half-leading): its baseline at
-/// `(line_height - (ascent + descent)) / 2 + ascent` and its cap top `capHeight` above, within half
-/// a device pixel plus antialiasing; the measured box is the line height.
-void check_half_leading(float size, uint16_t weight, float line_height) {
-  NveTextRun run{};
-  run.text_len = 1u;
-  run.color = 0xFF000000u;
-  run.font_size = size;
-  run.font_weight = weight;
-  run.line_height = line_height;
-  run.line_height_unit = NVE_LINE_HEIGHT_POINTS;
-  NveTextParagraphView pv{};
-  pv.text = NveStrSlice{reinterpret_cast<const uint8_t *>("H"), 1u};
-  pv.runs = &run;
-  pv.run_count = 1u;
-  const Measured box = measure(pv, INFINITY);
-  CHECK(box.height == std::ceil(line_height));
-  NveLabelTextField *label = [[NveLabelTextField alloc] initWithFrame:NSMakeRect(0, 0, box.width, box.height)];
-  label.attributedStringValue = nve::apple::attributed_string_for_paragraph(pv);
-  NSBitmapImageRep *rep = render_unclipped(label, box);
-  const Ink ink(rep);
-  NSInteger top = -1, bottom = -1;
-  for (NSInteger y = 0; y < ink.height; ++y) {
-    for (NSInteger x = 0; x < ink.width; ++x) {
-      if (!ink.at(x, y)) continue;
-      if (top < 0) top = y;
-      bottom = y;
-      break;
-    }
-  }
-  NSFont *font = nve::apple::platform_font(size, weight, false);
-  const CGFloat baseline = (line_height - (font.ascender - font.descender)) * 0.5 + font.ascender;
-  const CGFloat inkTop = static_cast<CGFloat>(top) / kScale - kMargin;
-  const CGFloat inkBaseline = static_cast<CGFloat>(bottom + 1) / kScale - kMargin;
-  const bool placed = std::fabs(inkBaseline - baseline) <= 0.75 && std::fabs(inkTop - (baseline - font.capHeight)) <= 0.75;
-  if (!placed) {
-    std::fprintf(stderr, "  off-center: %.0fpt w%u line-height %.1f: ink %.2f..%.2f, CSS cap top %.2f baseline %.2f\n", size,
-                 weight, line_height, inkTop, inkBaseline, baseline - font.capHeight, baseline);
-  }
-  CHECK(placed);
-}
-
 /// Mounts `pv` exactly as the host does (`attributed_string_for_paragraph` into an
 /// `NveLabelTextField` sized to the measured box) and checks it draws nothing outside the box.
 void check_fits(const NveTextParagraphView &pv, float max_width, const char *what) {
@@ -168,6 +126,113 @@ NveTextParagraphView paragraph(std::string_view text, const NveTextRun *runs, ui
   pv.text_align = align;
   pv.white_space = white_space;
   return pv;
+}
+
+/// Ink extent of a rendered box in points from its top-left (`render_unclipped` coordinates).
+struct InkBox {
+  CGFloat left = INFINITY, right = -INFINITY, top = INFINITY, bottom = -INFINITY;
+};
+
+/// One band of inked rows per line of `H`s: `top` is the cap top, `bottom` the baseline.
+std::vector<InkBox> ink_lines(NveLabelTextField *label, Measured box) {
+  NSBitmapImageRep *rep = render_unclipped(label, box);
+  const Ink ink(rep);
+  std::vector<InkBox> lines;
+  bool inLine = false;
+  for (NSInteger y = 0; y <= ink.height; ++y) {
+    NSInteger left = -1, right = -1;
+    for (NSInteger x = 0; y < ink.height && x < ink.width; ++x) {
+      if (!ink.at(x, y)) continue;
+      if (left < 0) left = x;
+      right = x;
+    }
+    const CGFloat row = static_cast<CGFloat>(y) / kScale - kMargin;
+    if (left >= 0) {
+      if (!inLine) lines.push_back(InkBox{INFINITY, -INFINITY, row, row});
+      inLine = true;
+      InkBox &line = lines.back();
+      line.left = std::min(line.left, static_cast<CGFloat>(left) / kScale - kMargin);
+      line.right = std::max(line.right, static_cast<CGFloat>(right + 1) / kScale - kMargin);
+      line.bottom = row + 1.0 / kScale;
+    } else {
+      inLine = false;
+    }
+  }
+  return lines;
+}
+
+NveLabelTextField *mounted_label(const NveTextParagraphView &pv, Measured box) {
+  NveLabelTextField *label = [[NveLabelTextField alloc] initWithFrame:NSMakeRect(0, 0, box.width, box.height)];
+  label.nveMaxLines = pv.max_lines;
+  label.attributedStringValue = nve::apple::attributed_string_for_paragraph(pv);
+  return label;
+}
+
+NveTextRun h_run(uint32_t offset, uint32_t length, float size, uint16_t weight, float line_height) {
+  NveTextRun run = run_for(std::string_view{}, size, weight, 0.0f);
+  run.text_off = offset;
+  run.text_len = length;
+  run.line_height = line_height;
+  run.line_height_unit = NVE_LINE_HEIGHT_POINTS;
+  run.node_id = 7u + offset;
+  return run;
+}
+
+/// Each line of an `H`-only paragraph sits where CSS puts it (CSS 2.1 §10.8.1 half-leading): line
+/// `i`'s baseline at `i * line_height` + the largest `(line_height - (ascent + descent)) / 2 +
+/// ascent` among its fonts, the cap top `capHeight` above, within half a device pixel plus
+/// antialiasing (`check_cap_top = false` when the last line ends in an ellipsis). The measured box
+/// holds exactly `lines` line heights.
+void check_lines(const char *what, const NveTextParagraphView &pv, float max_width, size_t lines, bool check_cap_top = true) {
+  const Measured box = measure(pv, max_width);
+  const CGFloat height = pv.runs[0].line_height;
+  CHECK(box.height == std::ceil(height * static_cast<CGFloat>(lines)));
+  CGFloat baseline = 0.0, cap = 0.0;
+  for (uint32_t i = 0; i < pv.run_count; ++i) {
+    NSFont *font = nve::apple::platform_font(pv.runs[i].font_size, pv.runs[i].font_weight, false);
+    baseline = std::max(baseline, (height - (font.ascender - font.descender)) * 0.5 + font.ascender);
+    cap = std::max(cap, font.capHeight);
+  }
+  const std::vector<InkBox> drawn = ink_lines(mounted_label(pv, box), box);
+  bool placed = drawn.size() == lines;
+  for (size_t i = 0; placed && i < lines; ++i) {
+    const CGFloat expected = static_cast<CGFloat>(i) * height + baseline;
+    placed = std::fabs(drawn[i].bottom - expected) <= 0.75 &&
+             (!check_cap_top || (i + 1 < lines) || std::fabs(drawn[i].top - (expected - cap)) <= 0.75);
+    if (!placed) {
+      std::fprintf(stderr, "  off-center: %s line %zu: ink %.2f..%.2f, CSS cap top %.2f baseline %.2f\n", what, i,
+                   drawn[i].top, drawn[i].bottom, expected - cap, expected);
+    }
+  }
+  if (drawn.size() != lines) std::fprintf(stderr, "  %s: %zu ink lines, expected %zu\n", what, drawn.size(), lines);
+  CHECK(placed);
+}
+
+/// The runtime's hit test agrees with the drawn ink of a lone `H` in a `box_width` box: the glyph's
+/// center hits its run; the alignment gap beside it and the half-leading above it miss.
+void check_hit_matches_ink(uint8_t align, float size, float line_height, float box_width) {
+  const NveTextRun run = h_run(0u, 1u, size, 600u, line_height);
+  NveTextParagraphView pv = paragraph("H", &run, 1u, align, NVE_WHITE_SPACE_NO_WRAP);
+  const Measured box{box_width, measure(pv, INFINITY).height};
+  const std::vector<InkBox> drawn = ink_lines(mounted_label(pv, box), box);
+  CHECK(drawn.size() == 1u);
+  if (drawn.size() != 1u) return;
+  const InkBox ink = drawn[0];
+  const auto hit = [&](CGFloat x, CGFloat y) {
+    return nve::apple::native_paragraph_hit_test(nullptr, &pv, box_width, static_cast<float>(x), static_cast<float>(y));
+  };
+  const CGFloat midY = (ink.top + ink.bottom) * 0.5;
+  const bool center = hit((ink.left + ink.right) * 0.5, midY) == run.node_id;
+  const bool gap = ink.left < 3.0 || hit(ink.left * 0.5, midY) == 0u;
+  NSFont *font = nve::apple::platform_font(size, 600u, false);
+  const CGFloat contentTop = ink.bottom - font.ascender;  // CSS inline box top
+  const bool above = contentTop < 2.0 || hit((ink.left + ink.right) * 0.5, contentTop * 0.5) == 0u;
+  if (!(center && gap && above)) {
+    std::fprintf(stderr, "  hit-test vs ink: align%u %.0fpt line-height %.1f box %.0f: ink x %.2f..%.2f y %.2f..%.2f "
+                 "center %d gap %d above %d\n", align, size, line_height, box_width, ink.left, ink.right, ink.top,
+                 ink.bottom, center, gap, above);
+  }
+  CHECK(center && gap && above);
 }
 
 }  // namespace
@@ -219,10 +284,38 @@ int main() {
       cases += 5;
     }
 
+    // Fixed line heights: one line per size x weight x ratio (0.9 overflows its line box evenly).
     for (const float size : {11.0f, 13.0f, 15.0f, 20.0f, 32.0f}) {
       for (const uint16_t weight : {400u, 600u, 800u}) {
-        for (const float ratio : {0.9f, 1.2f, 1.5f, 2.0f, 3.0f}) check_half_leading(size, weight, std::round(size * ratio * 2.0f) / 2.0f);
-        cases += 5;
+        for (const float ratio : {0.9f, 1.2f, 1.5f, 2.0f, 3.0f}) {
+          const NveTextRun run = h_run(0u, 1u, size, weight, std::round(size * ratio * 2.0f) / 2.0f);
+          check_lines("one H", paragraph("H", &run, 1u, NVE_TEXT_ALIGN_LEFT, NVE_WHITE_SPACE_NORMAL), INFINITY, 1u);
+          cases += 1;
+        }
+      }
+    }
+    // Every line of a paragraph, soft-wrapped and hard-broken, also capped by `max_lines`.
+    for (const float ratio : {1.2f, 2.0f, 3.0f}) {
+      const float lh = std::round(15.0f * ratio * 2.0f) / 2.0f;
+      const NveTextRun run = h_run(0u, 5u, 15.0f, 600u, lh);
+      NveTextParagraphView wrapped = paragraph("H H H", &run, 1u, NVE_TEXT_ALIGN_CENTER, NVE_WHITE_SPACE_NORMAL);
+      check_lines("soft-wrapped", wrapped, 0.0f, 3u);  // min-content: one H per line
+      check_lines("hard-broken", paragraph("H\nH\nH", &run, 1u, NVE_TEXT_ALIGN_LEFT, NVE_WHITE_SPACE_PRE), INFINITY, 3u);
+      wrapped.max_lines = 2u;
+      check_lines("max_lines 2", wrapped, 0.0f, 2u, false);
+      cases += 3;
+    }
+    // Mixed sizes on one line share one CSS baseline.
+    {
+      const NveTextRun mixed[2] = {h_run(0u, 2u, 13.0f, 400u, 40.0f), h_run(2u, 1u, 26.0f, 800u, 40.0f)};
+      check_lines("mixed sizes", paragraph("H H", mixed, 2u, NVE_TEXT_ALIGN_LEFT, NVE_WHITE_SPACE_NORMAL), INFINITY, 1u);
+      cases += 1;
+    }
+    // Hit-testing agrees with the drawn ink: alignment within a wider box, lifted fixed lines.
+    for (const uint8_t align : {uint8_t{NVE_TEXT_ALIGN_LEFT}, uint8_t{NVE_TEXT_ALIGN_CENTER}, uint8_t{NVE_TEXT_ALIGN_RIGHT}}) {
+      for (const float ratio : {1.2f, 3.0f}) {
+        check_hit_matches_ink(align, 15.0f, 15.0f * ratio, 120.0f);
+        cases += 1;
       }
     }
 
