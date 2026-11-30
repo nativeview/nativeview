@@ -11,7 +11,8 @@ use nve_layout::{DynLayoutEngine, LaidOutScene};
 use nve_store::wire::WireDecoder;
 use nve_store::{ChangeSet, NodeStore, RealizationOrder, ResourceStore};
 
-use crate::app::{AppFrame, FrameTickHook, RuntimeApp};
+use nve_engine::ext::frame::FrameTickRegistry;
+use crate::app::{AppFrame, RuntimeApp};
 use crate::builder::{RuntimeError, Timer};
 use crate::delta::SceneDelta;
 use crate::direct::{DirectDrainScratch, DirectSurfaceBinding};
@@ -63,7 +64,7 @@ pub(crate) struct SurfaceState {
     pub(crate) merged_changes: ChangeSet,
     pub(crate) empty_changes: ChangeSet,
     pub(crate) scene: LaidOutScene<DynLayoutEngine>,
-    pub(crate) tick_hooks: Vec<Box<dyn FrameTickHook>>,
+    pub(crate) tick_hooks: FrameTickRegistry,
     /// Published rects and dirty / moved / removed sets.
     pub(crate) delta: SceneDelta,
     pub(crate) published_tables: Vec<NveTableView>,
@@ -398,16 +399,17 @@ impl RuntimeInner {
         let mut needs_follow_up_wake =
             (self.state.needs_render && self.app.is_some()) || pair_follow_up || host_follow_up;
 
-        if !self.state.tick_hooks.is_empty() {
+        if has_changes {
+            self.state.tick_hooks.refresh_active();
+        }
+        if self.state.tick_hooks.has_active() {
             let (store, state) = self.split_store_mut_and_state();
-            let mut hook_requested = false;
-            {
+            let hook_requested = {
                 let mut tx = store.tx();
-                for hook in &mut state.tick_hooks {
-                    hook_requested |= hook.tick(&mut tx, dt_s);
-                }
+                let req = state.tick_hooks.tick_active(&mut tx, dt_s);
                 tx.commit_into(&mut state.hook_changes);
-            }
+                req
+            };
             // A hook that asked for a refresh or wrote this tick (a running animation) needs the
             // next tick too; wake-driven hosts would otherwise stall after one frame. Only mark
             // `needs_publish` when the hook actually mutated the store (zero-change hooks must not

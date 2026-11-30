@@ -105,7 +105,7 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(super) a11y_needs_full_sync: bool,
     pub(super) last_telemetry: Option<FrameTelemetry>,
     /// Wall-clock instant of the previous animation tick (`None` while idle).
-    pub(super) last_animation_tick: Option<Instant>,
+    pub(super) frame_clock: nve_engine::ext::frame::FrameClock,
     /// Reusable event batch scratch buffer for zero-alloc keydown & focus-recovery dispatch.
     pub(super) event_batch_scratch: EventBatchBuf,
     /// Reusable batch of a routed close request (`super::app_dispatch`).
@@ -216,7 +216,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             a11y_dirty_nodes: Vec::new(),
             a11y_needs_full_sync: false,
             last_telemetry: None,
-            last_animation_tick: None,
+            frame_clock: nve_engine::ext::frame::FrameClock::new(),
             event_batch_scratch: EventBatchBuf::with_capacity(4, 64),
             close_request_batch: Self::new_close_request_batch(),
             key_interceptors: Self::shell_key_interceptors(),

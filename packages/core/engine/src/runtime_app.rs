@@ -165,6 +165,13 @@ pub trait RuntimeApp {
 /// into a reusable `ChangeSet`, fed into `LaidOutScene::commit`, and published with accurate
 /// `dirty_indices`, `NveTableView::dirty_rows`, and `frame_id`.
 pub trait FrameTickHook: Send {
+    /// Returns `false` when this hook is idle so the runtime can skip `tick` via its active
+    /// bitmask (one load + one branch). Defaults to `true` for stateless/always-on hooks.
+    #[inline]
+    fn is_active(&self) -> bool {
+        true
+    }
+
     /// Advances time by `dt_s` seconds, reading `tx.store()` and writing any mutations into `tx`.
     /// Returns `true` if a scene refresh is requested even when no store words changed. A tick
     /// that returns `true` or writes anything wakes the host for another tick; an idle hook

@@ -2,8 +2,6 @@
 //! [`DesktopSession`], dispatching `ScrollEvent::Scroll` mid-fling only when clamped offsets move
 //! on listening containers and settling to 0% idle CPU when complete.
 
-use std::time::Instant;
-
 use nve_abi::{EventBatchBuf, ScrollEvent, TimestampUs};
 use nve_tables::tables::Scroll;
 
@@ -24,21 +22,15 @@ impl<A: DesktopApp> DesktopSession<A> {
     }
 
     pub(crate) fn tick_animations_for_a11y(&mut self, track_a11y: bool) -> bool {
-        if !self.replica.backend().needs_next_frame() {
-            self.last_animation_tick = None;
+        let Some(dt_s) = self.frame_clock.step(self.replica.backend().needs_next_frame()) else {
             return false;
-        }
-        let now = Instant::now();
-        let dt_s = self
-            .last_animation_tick
-            .replace(now)
-            .map_or(0.0, |prev| now.duration_since(prev).as_secs_f32().min(0.1));
+        };
         self.tick_animations_with_dt(dt_s, track_a11y)
     }
 
     fn tick_animations_with_dt(&mut self, dt_s: f32, track_a11y: bool) -> bool {
         if !self.replica.backend().needs_next_frame() {
-            self.last_animation_tick = None;
+            self.frame_clock.reset();
             return false;
         }
         let (frame_animating, needs_full, scroll_animating, scroll_visual, scroll_events) = {
@@ -101,7 +93,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         let still_animating =
             frame_animating || scroll_animating || self.replica.backend().needs_next_frame();
         if !still_animating {
-            self.last_animation_tick = None;
+            self.frame_clock.reset();
         }
         still_animating
     }

@@ -81,7 +81,7 @@ pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
     render(SKIA, "display_list.rs", "builds the flat display list the Skia raster and GPU paths replay"),
     pending(SKIA, "focus.rs", Slice::S12, "nve-engine::editing", 416, "caret, selection and IME state are editing policy, not rendering"),
     render(SKIA, "font.rs", "embedded bitmap fallback font for headless text rendering"),
-    pending(SKIA, "frame_hook.rs", Slice::S6, "nve-runtime::ext::frame", 302, "frame clock participants belong to the runtime, skia keeps an adapter"),
+    infra(SKIA, "frame_hook.rs", "SkiaFrameHook paint-override adapter onto the shared frame clock"),
     render(SKIA, "gpu/", "Metal, Vulkan, D3D12 and Ganesh presenters with context-loss handling"),
     glue(SKIA, "hit_test.rs", "thin hit-test delegate to nve_layout::LaidOutScene geometry"),
     pending(SKIA, "image_cache/", Slice::S7, "nve-resources", 3429, "image cache state machine and decoders are shared policy for every host"),

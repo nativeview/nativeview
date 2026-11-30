@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Backend Slimming S6: Unified Frame Clock & Bitmask Frame-Tick Registry
+
+- **Core (`nve_engine::ext::frame`)**: added `FrameClock` (shared wall-clock `dt_s` timer with 100 ms `MAX_DT_S` clamp and idle reset) and `FrameTickRegistry` (slot-indexed `u64` active bitmask over `FrameTickHook`, with `FrameTickHook::is_active()` defaulting to `true`). When all participants are idle, `SurfaceRuntime::tick` skips transaction creation and hook iteration in one load + branch (`has_active()`).
+- **`skia-shell`**: replaced `DesktopSession::last_animation_tick` + manual `0.1` clamp in `scroll_tick.rs` with `nve_engine::ext::frame::FrameClock`.
+- **Motion driver dedupe**: deleted the unused `MotionRuntimeTickHook` (`packages/modules/motion/src/tick_hook.rs`), keeping `nve-motion-skia::MotionDriver` as the single live motion driver.
+- **Placement**: reclassified `packages/backends/skia/src/frame_hook.rs` from `Pending(S6)` to `ExtensionInfra` (Skia paint-override adapter onto the shared frame clock) and deleted `Slice::S6`.
+
+---
+
 ## Backend Slimming S5: Single Close-Request & Modal Path Across All Hosts
 
 - **Native hosts (9 of 9)**: Apple (`apple-common` / `macos-shell` / `ios-shell`), `swiftui-kit`, `android-shell`, `compose-kit`, `flutter-plugin`, `gtk-shell`, `qt-shell`, `windows-shell`, and `skia-shell` all consume only the runtime's `close_target` and `topmost_modal` scene facts (the last four hand-derived modal fallbacks in GTK, Windows, Qt Quick, and skia-shell were deleted in `0bfbc91d1`). Recount vs the plan's "8 host Escape/Back paths": **9 native hosts** forward close keys to the runtime using `close_target` (Compose `NveSurface.kt` `BackHandler(enabled = scene.closeTarget != 0)` only forwards `KEYCODE_BACK` as `GoBack`, zero policy duplication).
