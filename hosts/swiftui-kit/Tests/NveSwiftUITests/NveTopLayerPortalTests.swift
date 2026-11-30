@@ -67,6 +67,7 @@ final class NveTopLayerPortalTests: XCTestCase {
         b.setChildren(overlayScroll, [overlayInput])
         b.addOverlay(overlay, rect: CGRect(x: 100, y: 80, width: 200, height: 120), flags: flags, layer: layer,
                      backdropColor: backdropColor)
+        b.focusable = [bgInput.raw, overlayInput.raw]
         MockRuntime.shared.scene = b
         let controller = try! NveSurfaceController(getInterface: nil, runtimeApi: MockRuntime.api, textMeasurer: nil)
         controller.store.sync()
@@ -142,7 +143,7 @@ final class NveTopLayerPortalTests: XCTestCase {
         XCTAssertTrue(escEnv.controller.forwardCloseKey(esc, down: true, repeat: true))
         XCTAssertTrue(escEnv.controller.forwardCloseKey(esc, down: false))
         XCTAssertFalse(escEnv.controller.forwardCloseKey(esc, down: false), "a lone UP")
-        XCTAssertEqual(sent().map(\.nodeId), Array(repeating: input, count: 4))
+        XCTAssertEqual(sent().map(\.nodeId), Array(repeating: input, count: 3), "the lone UP is dropped")
         if case let .key(_, _, modifiers, _, _) = sent()[1].payload {
             XCTAssertNotEqual(UInt32(modifiers) & EventFlags.modRepeat.rawValue, 0, "auto-repeat flagged")
         } else {
@@ -151,6 +152,19 @@ final class NveTopLayerPortalTests: XCTestCase {
         escEnv.controller.dispatchEvent(NveEvent(surfaceId: escEnv.controller.surfaceId, nodeId: input,
                                                  timestampUs: NveEvent.nowUs(), kind: .blur))
         XCTAssertEqual(escEnv.controller.focusedNodeId, 0, "blur clears focus")
+
+        // A focused node that stops being focusable without a `blur` (removed, hidden, disabled,
+        // closed) is dropped on the next frame: close keys go to the root, never a stale target.
+        escEnv.controller.dispatchEvent(NveEvent(surfaceId: escEnv.controller.surfaceId, nodeId: input,
+                                                 timestampUs: NveEvent.nowUs(), kind: .focus))
+        XCTAssertEqual(escEnv.controller.focusedNodeId, input)
+        MockRuntime.shared.scene.focusable.remove(input)
+        MockRuntime.shared.frameId += 1
+        escEnv.controller.pump()
+        XCTAssertEqual(escEnv.controller.focusedNodeId, 0, "the focusable fact dropped the stale target")
+        mark = MockRuntime.shared.dispatched.count
+        XCTAssertTrue(escEnv.controller.forwardCloseKeyPress(CloseRequestKey.escape))
+        XCTAssertEqual(sent().map(\.nodeId), [NodeId.root.raw, NodeId.root.raw])
 
         // Only close-request keys are consumed, even while an overlay owns the request (tvOS
         // Menu forwards `GoBack`; a legacy `Back` is no close request).

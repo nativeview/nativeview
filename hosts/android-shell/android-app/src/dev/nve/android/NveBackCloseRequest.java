@@ -75,10 +75,14 @@ final class NveBackCloseRequest {
         if (action != KeyEvent.ACTION_DOWN && action != KeyEvent.ACTION_UP) return false;
         final int code = event.getKeyCode();
         final String key = AndroidKeys.key(code, 0);
-        final boolean down = action == KeyEvent.ACTION_DOWN;
-        final boolean consume = down ? press.down(key, event.getRepeatCount() > 0, closeTarget) : press.up(key);
-        sink.key(down, code, flags);
-        return consume;
+        if (action == KeyEvent.ACTION_DOWN) {
+            final boolean consume = press.down(key, event.getRepeatCount() > 0, closeTarget);
+            sink.key(true, code, flags);
+            return consume;
+        }
+        final int up = press.up(key);  // an UP without a recorded DOWN is dropped
+        if ((up & CloseKeyPress.UP_FORWARD) != 0) sink.key(false, code, flags);
+        return (up & CloseKeyPress.UP_CONSUMED) != 0;
     }
 
     /** Drops the callback (activity teardown). */

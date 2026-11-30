@@ -191,6 +191,13 @@ public final class NveRuntimeSession {
         return NodeId(raw: raw)
     }
 
+    /// Deepest painted node at `point` (`.null` when none): the press hit of the top-layer policy.
+    public func hitTestPainted(_ point: CGPoint) throws -> NodeId {
+        var raw: UInt32 = 0
+        try check(api.pointee.hit_test_painted(handle, Float(point.x), Float(point.y), &raw))
+        return NodeId(raw: raw)
+    }
+
     /// Scrolls `node` by a delta (zero queries) and returns the clamped absolute offset.
     @discardableResult
     public func scroll(_ node: NodeId, by delta: CGVector) throws -> CGPoint {

@@ -110,6 +110,7 @@ final class SceneReader {
     Uint32List? commands,
     Uint8List? commandBytes,
     Uint32List? overlays,
+    TopLayerTreeScratch? treeScratch,
   })  : _rows = rows,
         movedIndices = movedIndices ?? Uint32List(0),
         dirtyResources = dirtyResources ?? Uint32List(0),
@@ -238,7 +239,8 @@ final class SceneReader {
       throw SceneException(SceneErrorKind.invalidSceneFact, e.toString());
     }
     this.commands = CommandSlab(commands ?? Uint32List(0), commandBytes ?? Uint8List(0));
-    this.overlays = OverlaySlab(this, overlays ?? Uint32List(0), this.facts.topLayerStates, this.facts.topmostModal);
+    this.overlays =
+        OverlaySlab(this, overlays ?? Uint32List(0), this.facts.topLayerStates, this.facts.topmostModal, treeScratch);
     // The close target and the topmost modal are open overlays (liveness checked by resolve).
     _requireHoisted(this.facts.closeTarget, 'close target');
     _requireHoisted(this.facts.topmostModal, 'topmost modal');

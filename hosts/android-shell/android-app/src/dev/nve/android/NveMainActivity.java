@@ -21,6 +21,7 @@ import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import dev.nve.host.AndroidKeys;
+import dev.nve.host.KeySend;
 import dev.nve.linking.ActivityLinking;
 import dev.nve.host.RuntimeSurface;
 import dev.nve.host.generated.NveAbi;
@@ -86,7 +87,7 @@ public final class NveMainActivity extends Activity {
         });
         surface.setTextMeasurer(new NveTextMeasurer());
         insetsBridge = new NveWindowInsetsBridge(root, density, (serviceId, eventId, payload) -> {
-            if (surface != null) surface.pushHostEvent(serviceId, eventId, payload);
+            if (surface != null) surface.hostIngress().pushHostEvent(serviceId, eventId, payload);
         });
         insetsBridge.attach();
 
@@ -157,9 +158,11 @@ public final class NveMainActivity extends Activity {
         final int kind = down ? NveAbi.INTERACTION_EVENT_KEY_DOWN : NveAbi.INTERACTION_EVENT_KEY_UP;
         final String key = AndroidKeys.key(code, unicodeChar);
         final String physical = AndroidKeys.code(code);
-        final int node = renderer.nodeIdOf(getCurrentFocus());
-        surface.send(r -> r.key(kind, node, NveSceneRenderer.now(), key, physical, flags, code));
+        keySend.send(surface, kind, renderer.nodeIdOf(getCurrentFocus()), NveSceneRenderer.now(), key, physical, flags, code);
     }
+
+    /** Reused key writer: no capturing lambda per key. */
+    private final KeySend keySend = new KeySend();
 
     /** `NVE_EVENT_FLAG_MOD_*`: meta, ctrl, alt, shift, repeat. */
     private static int modifiers(KeyEvent e) {

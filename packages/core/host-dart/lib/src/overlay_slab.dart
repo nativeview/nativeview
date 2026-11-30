@@ -7,8 +7,10 @@
 /// are read by index, never decoded into objects.
 ///
 /// The items and, while an overlay is open, the scene tree's parent links are copied at
-/// construction, so [OverlaySlab.pressOutcome] / [OverlaySlab.isWithin] stay valid after the
-/// zero-copy frame is released (`RuntimeSession.withScene`). [OverlaySlab.topLayerState] and
+/// construction (the links into a grow-only [TopLayerTreeScratch] a session reuses for every
+/// frame), so [OverlaySlab.pressOutcome] / [OverlaySlab.isWithin] stay valid after the zero-copy
+/// frame is released (`RuntimeSession.withScene`), until the next slab built over the same
+/// scratch. [OverlaySlab.topLayerState] and
 /// [OverlaySlab.resolveVisualOffset] read the frame and are valid only while it is.
 library;
 
@@ -126,11 +128,21 @@ TopLayerPress topLayerPress(Uint32List items, int topmostModal, double x, double
   return (outcome: OverlayPress.lightDismiss, target: node(from), modalBarrier: barrier);
 }
 
+/// Grow-only buffers for an [OverlaySlab]'s scene-tree capture (live node id and parent id per
+/// slot), reused across one session's frames: no per-frame `nodeCapacity` allocation while an
+/// overlay is open. A slab captured into it is valid until the next slab captured into it.
+final class TopLayerTreeScratch {
+  Uint32List _ids = Uint32List(0);
+  Uint32List _parents = Uint32List(0);
+}
+
 final class OverlaySlab implements TopLayerTree {
   /// Validates [overlays] (whole `NveOverlayItem` words) against [scene]'s rows and its
   /// `top_layer_states` scene fact (already validated by `SceneFacts.resolve`); throws
-  /// [SceneException] on the first invalid entry.
-  OverlaySlab(this._scene, Uint32List overlays, Uint8List topLayerStates, this._topmostModal)
+  /// [SceneException] on the first invalid entry. The tree capture goes into [treeScratch]
+  /// (a fresh one when `null`).
+  OverlaySlab(this._scene, Uint32List overlays, Uint8List topLayerStates, this._topmostModal,
+      [TopLayerTreeScratch? treeScratch])
       : _items = overlays.isEmpty ? overlays : Uint32List.fromList(overlays),
         _states = topLayerStates {
     if (overlays.length % overlayItemWords != 0) {
@@ -163,12 +175,18 @@ final class OverlaySlab implements TopLayerTree {
       }
     }
     if (count > 0) {
-      _treeIds = Uint32List(cap);
-      _treeParents = Uint32List(cap);
-      for (var i = 1; i < cap; i++) {
-        if (!_scene.isLive(i)) continue;
-        _treeIds[i] = _scene.nodeId(i);
-        _treeParents[i] = _scene.parentId(i);
+      final s = treeScratch ?? TopLayerTreeScratch();
+      if (s._ids.length < cap) {
+        s._ids = Uint32List(cap);
+        s._parents = Uint32List(cap);
+      }
+      _treeIds = s._ids;
+      _treeParents = s._parents;
+      _treeLen = cap;
+      for (var i = 0; i < cap; i++) {
+        final live = i > 0 && _scene.isLive(i);
+        _treeIds[i] = live ? _scene.nodeId(i) : 0;
+        _treeParents[i] = live ? _scene.parentId(i) : 0;
       }
     }
   }
@@ -184,6 +202,9 @@ final class OverlaySlab implements TopLayerTree {
   /// Captured live node id per slot (`0`: dead) and its parent id, while an overlay is open.
   Uint32List _treeIds = Uint32List(0);
   Uint32List _treeParents = Uint32List(0);
+
+  /// Slots of the capture (the scratch may be longer, from a bigger earlier frame).
+  int _treeLen = 0;
 
   static Never _invalid(int i, String why) => throw SceneException(SceneErrorKind.invalidOverlay, 'overlay $i $why');
 
@@ -255,9 +276,9 @@ final class OverlaySlab implements TopLayerTree {
   @override
   bool isWithin(int node, int ancestor) {
     var cur = node;
-    for (var depth = 0; cur != 0 && depth <= _treeIds.length; depth++) {
+    for (var depth = 0; cur != 0 && depth <= _treeLen; depth++) {
       final idx = cur & 0xFFFFFF;
-      if (idx >= _treeIds.length || _treeIds[idx] != cur) return false;
+      if (idx >= _treeLen || _treeIds[idx] != cur) return false;
       if (cur == ancestor) return true;
       cur = _treeParents[idx];
     }

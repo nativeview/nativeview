@@ -8,14 +8,11 @@ import java.nio.ByteBuffer;
  * {@code libnve_runtime}; renderer suites implement it with fakes, so renderers never depend on
  * the native surface itself.
  */
-public interface FrameHost {
+public interface FrameHost extends EventSink {
     /** Writes one or more events into the surface's ring. */
     interface EventWriter {
         void write(EventRingWriter ring);
     }
-
-    /** Dispatches the events {@code writer} writes (deferred while a frame is consumed); a {@code STATUS_*} code. */
-    int send(EventWriter writer);
 
     /**
      * {@code true} while a local app runs: {@link #send} (outside a frame) returns only after the
@@ -26,10 +23,11 @@ public interface FrameHost {
     boolean dispatchesSynchronously();
 
     /**
-     * Topmost interactive raw {@code NodeId} at surface point {@code (x, y)} (logical points), or
-     * {@code 0}: the hit node of the top-layer press policy ({@link OverlaySlab#pressOutcome}).
+     * The deepest painted raw {@code NodeId} at surface point {@code (x, y)} (logical points), or
+     * {@code 0}: the press hit of the top-layer press policy ({@link OverlaySlab#pressOutcome}; the
+     * {@code nve_layout::top_layer_press} host contract).
      */
-    int hitTest(float x, float y);
+    int pressHit(float x, float y);
 
     /** Syncs the runtime scroll offset of {@code nodeId} after a native scroll; a {@code STATUS_*} code. */
     int scrollBy(int nodeId, float dx, float dy);

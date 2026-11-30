@@ -258,7 +258,6 @@ pub fn check_host_close_sends(idx: &RepoIndex) -> Vec<Violation> {
 /// Whether the quoted literal starting at byte `at` of `line` is a physical-key `code` value
 /// (`code = "Escape"`, `code: 'Escape'`, a `KeyCode::Escape => "Escape"` table arm): W3C
 /// `KeyboardEvent.code` shares the name `Escape` with the key value but is no close-request key.
-#[expect(clippy::disallowed_methods, reason = "cold source-scan lint, not a runtime path")]
 fn is_physical_code_value(line: &str, at: usize) -> bool {
     let before = line[..at].trim_end();
     // The assigned name is exactly the identifier `code` (`code`, `.code`, `"code"`), never a

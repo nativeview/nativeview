@@ -16,12 +16,16 @@ import androidx.compose.ui.platform.LocalDensity
 import dev.nve.host.BinCodecException
 import dev.nve.host.BinReader
 import dev.nve.host.BinWriter
+import dev.nve.host.CloseBatch
 import dev.nve.host.CloseKeyPress
 import dev.nve.host.EventRingReader
+import dev.nve.host.EventSink
 import dev.nve.host.FrameHost
+import dev.nve.host.KeySend
 import dev.nve.host.NativeRuntime
 import dev.nve.host.OverlaySlab
 import dev.nve.host.RuntimeSurface
+import dev.nve.host.SurfaceMeasure
 import dev.nve.host.SceneReader
 import dev.nve.host.generated.NveAbi
 import dev.nve.host.generated.NveRuntimeAbi
@@ -57,7 +61,7 @@ sealed interface NveSource {
 }
 
 /** The runtime behind a [NveSurfaceController]: [NativeRuntimeHost] in apps, fakes in JVM tests. */
-interface NveRuntimeHost : AutoCloseable {
+interface NveRuntimeHost : AutoCloseable, EventSink {
     /** Receives every new frame while it is acquired (resources readable only during the call). */
     fun setFrameListener(listener: (SceneReader, NveResourceLookup) -> Unit)
 
@@ -77,12 +81,12 @@ interface NveRuntimeHost : AutoCloseable {
      * Writes events with [write] and dispatches them (rendering a changed frame); inside a frame
      * callback the batch is deferred until the frame is released.
      */
-    fun send(write: FrameHost.EventWriter): Int
+    override fun send(write: FrameHost.EventWriter): Int
 
     fun scrollBy(nodeId: Int, dxDp: Float, dyDp: Float): Int
 
-    /** Topmost interactive raw `NodeId` at surface point ([xDp], [yDp]), or `0`. */
-    fun hitTest(xDp: Float, yDp: Float): Int
+    /** Deepest painted raw `NodeId` at surface point ([xDp], [yDp]), or `0`: the top-layer press hit. */
+    fun pressHit(xDp: Float, yDp: Float): Int
 
     /**
      * Forwards embedding-host props encoded as a single `BinWriter` `NveBinValue` map. When
@@ -123,7 +127,7 @@ interface NveRuntimeHost : AutoCloseable {
         maxWidthDp: Float,
         maxHeightDp: Float,
         flags: Int = NveRuntimeAbi.MEASURE_FLAG_DRY_RUN,
-    ): RuntimeSurface.SurfaceMeasure?
+    ): SurfaceMeasure?
 
     fun setIntrinsicSizeInvalidatedListener(listener: Runnable?): Int
 
@@ -174,7 +178,7 @@ class NativeRuntimeHost(surfaceId: Int, widthDp: Float, heightDp: Float, density
 
     override fun scrollBy(nodeId: Int, dxDp: Float, dyDp: Float): Int = surface.scrollBy(nodeId, dxDp, dyDp)
 
-    override fun hitTest(xDp: Float, yDp: Float): Int = surface.hitTest(xDp, yDp)
+    override fun pressHit(xDp: Float, yDp: Float): Int = surface.pressHit(xDp, yDp)
 
     override fun setProps(binMap: ByteArray, outChanged: BooleanArray?): Int = surface.setProps(binMap, outChanged)
 
@@ -208,7 +212,7 @@ class NativeRuntimeHost(surfaceId: Int, widthDp: Float, heightDp: Float, density
         maxWidthDp: Float,
         maxHeightDp: Float,
         flags: Int,
-    ): RuntimeSurface.SurfaceMeasure? = surface.measureSurface(minWidthDp, minHeightDp, maxWidthDp, maxHeightDp, flags)
+    ): SurfaceMeasure? = surface.measureSurface(minWidthDp, minHeightDp, maxWidthDp, maxHeightDp, flags)
 
     override fun setIntrinsicSizeInvalidatedListener(listener: Runnable?): Int =
         surface.setIntrinsicSizeInvalidatedListener(listener)
@@ -216,13 +220,13 @@ class NativeRuntimeHost(surfaceId: Int, widthDp: Float, heightDp: Float, density
     override fun setHostCallbackBridge(bridge: NveHostBridge?): Int = surface.setHostCallbackBridge(bridge)
 
     override fun completeHostRequest(requestId: Long, hostStatus: Int, payload: ByteArray?): Int =
-        surface.completeHostRequest(requestId, hostStatus, payload)
+        surface.hostIngress().completeHostRequest(requestId, hostStatus, payload)
 
     override fun pushHostEvent(serviceId: Int, eventId: Int, payload: ByteArray?): Int =
-        surface.pushHostEvent(serviceId, eventId, payload)
+        surface.hostIngress().pushHostEvent(serviceId, eventId, payload)
 
     override fun publishHostChannel(channelId: Int, flags: Int, payload: ByteArray?): Int =
-        surface.publishHostChannel(channelId, flags, payload)
+        surface.hostIngress().publishHostChannel(channelId, flags, payload)
 
     override val dispatchIsSynchronous: Boolean get() = surface.dispatchesSynchronously()
 
@@ -420,9 +424,9 @@ class NveSurfaceController(private val host: NveRuntimeHost) : AutoCloseable {
      * [count] of [nodeIds], front to back, in one batch.
      */
     fun dispatchClose(nodeIds: IntArray, count: Int = nodeIds.size): Int {
-        if (count == 0) return NveRuntimeAbi.STATUS_OK
-        val ts = now()
-        return host.send { w -> for (i in 0 until count) w.custom(nodeIds[i], ts, "close", null, NveAbi.EVENT_FLAG_NO_BUBBLE) }
+        closes.clear()
+        for (i in 0 until count) closes.accept(nodeIds[i])
+        return closes.send(host, now())
     }
 
     /**
@@ -435,32 +439,35 @@ class NveSurfaceController(private val host: NveRuntimeHost) : AutoCloseable {
     fun forwardCloseKey(code: Int, down: Boolean, repeat: Boolean = false): Boolean {
         val kind = if (down) NveAbi.INTERACTION_EVENT_KEY_DOWN else NveAbi.INTERACTION_EVENT_KEY_UP
         val key = AndroidKeys.key(code, 0)
-        val consumed = if (down) closeKeyPress.down(key, repeat, scene.closeTarget) else closeKeyPress.up(key)
+        val consumed: Boolean
+        if (down) {
+            consumed = closeKeyPress.down(key, repeat, scene.closeTarget)
+        } else {
+            val up = closeKeyPress.up(key)
+            if (up and CloseKeyPress.UP_FORWARD == 0) return false // an UP without a recorded DOWN is dropped
+            consumed = up and CloseKeyPress.UP_CONSUMED != 0
+        }
         val flags = if (repeat) NveAbi.EVENT_FLAG_MOD_REPEAT else 0
-        val node = focusedNodeId
-        host.send { it.key(kind, node, now(), key, AndroidKeys.code(code), flags, code) }
+        keySend.send(host, kind, focusedNodeId, now(), key, AndroidKeys.code(code), flags, code)
         return consumed
     }
     private val closeKeyPress = CloseKeyPress()
+    private val keySend = KeySend()
 
     /**
      * Resolves a primary press at surface [xDp], [yDp] on pointer DOWN against the open overlays
-     * with the shared [OverlaySlab.pressOutcome] on the runtime's hit node (the "hide popovers
+     * with the shared [OverlaySlab.pressOutcome] on the runtime's press hit (the deepest painted node) (the "hide popovers
      * until" rule, anchor exclusion included): a light dismiss sends `close` to every dismissed
      * overlay in one batch. The modal barrier itself is the modal scrim, which swallows the gesture.
      */
     fun pressTopLayer(xDp: Float, yDp: Float) {
         val slab = scene.overlaySlab ?: return
-        dismissedCount = 0
-        val press = slab.pressOutcome(xDp, yDp, host.hitTest(xDp, yDp), collectDismissed)
-        if (OverlaySlab.pressKind(press) == OverlaySlab.PRESS_LIGHT_DISMISS) dispatchClose(dismissed, dismissedCount)
+        closes.clear()
+        val press = slab.pressOutcome(xDp, yDp, host.pressHit(xDp, yDp), closes)
+        if (OverlaySlab.pressKind(press) == OverlaySlab.PRESS_LIGHT_DISMISS) closes.send(host, now())
     }
-    private var dismissed = IntArray(4)
-    private var dismissedCount = 0
-    private val collectDismissed = java.util.function.IntConsumer { id ->
-        if (dismissedCount == dismissed.size) dismissed = dismissed.copyOf(2 * dismissedCount)
-        dismissed[dismissedCount++] = id
-    }
+    /** The overlays one press (or [dispatchClose]) closes, front to back (reused). */
+    private val closes = CloseBatch()
     private var focusedNodeId = 0
 
     /** Encodes a `BinWriter` payload and sends a named `nve.custom` event to the runtime. */
@@ -545,7 +552,7 @@ class NveSurfaceController(private val host: NveRuntimeHost) : AutoCloseable {
         maxWidthDp: Float = Float.POSITIVE_INFINITY,
         maxHeightDp: Float = Float.POSITIVE_INFINITY,
         flags: Int = NveRuntimeAbi.MEASURE_FLAG_DRY_RUN,
-    ): RuntimeSurface.SurfaceMeasure? =
+    ): SurfaceMeasure? =
         host.measureSurface(minWidthDp, minHeightDp, maxWidthDp, maxHeightDp, flags)
 
     fun setIntrinsicSizeInvalidatedListener(listener: Runnable?): Int {

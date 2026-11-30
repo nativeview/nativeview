@@ -375,6 +375,12 @@ class RuntimeSession {
     return static_cast<NveRuntimeStatus>(api_->hit_test(handle_, x, y, out_node_id));
   }
 
+  /// The deepest painted node at `(x, y)`: the press hit of the top-layer policy.
+  [[nodiscard]] NveRuntimeStatus hit_test_painted(float x, float y, uint32_t* out_node_id) const noexcept {
+    if (!valid()) return NVE_RUNTIME_INVALID_ARG;
+    return static_cast<NveRuntimeStatus>(api_->hit_test_painted(handle_, x, y, out_node_id));
+  }
+
   [[nodiscard]] NveRuntimeStatus scroll_by(uint32_t node_id, float dx, float dy,
                                            float* out_x = nullptr,
                                            float* out_y = nullptr) noexcept {

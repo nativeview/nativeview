@@ -8,7 +8,7 @@ import dev.nve.host.EventRingWriter
 import dev.nve.host.FrameHost
 import dev.nve.host.HybridRuntime
 import dev.nve.host.NativeRuntime
-import dev.nve.host.RuntimeSurface
+import dev.nve.host.SurfaceMeasure
 import dev.nve.host.SceneReader
 import dev.nve.host.generated.NveAbi
 import dev.nve.host.generated.NveRuntimeAbi
@@ -45,7 +45,7 @@ class FakeRuntimeHost(var scene: TestScene) : NveRuntimeHost {
     var savedStateFiles = HashMap<String, Pair<Int, ByteArray>>()
     var savedFrame0Files = HashMap<String, Pair<Long, Long>>()
     var bootedFrame0Bytes: ByteArray? = null
-    var measuredResult: RuntimeSurface.SurfaceMeasure? = RuntimeSurface.SurfaceMeasure(120f, 44f, 32f, 32f)
+    var measuredResult: SurfaceMeasure? = SurfaceMeasure(120f, 44f, 32f, 32f)
     var lastMeasureConstraints: FloatArray? = null
     var lastMeasureFlags: Int = 0
     var intrinsicListener: Runnable? = null
@@ -130,7 +130,7 @@ class FakeRuntimeHost(var scene: TestScene) : NveRuntimeHost {
         return NveRuntimeAbi.STATUS_OK
     }
 
-    override fun hitTest(xDp: Float, yDp: Float): Int = 0
+    override fun pressHit(xDp: Float, yDp: Float): Int = 0
 
     override fun setProps(binMap: ByteArray, outChanged: BooleanArray?): Int {
         if (setPropsStatus != NveRuntimeAbi.STATUS_OK) return setPropsStatus
@@ -197,7 +197,7 @@ class FakeRuntimeHost(var scene: TestScene) : NveRuntimeHost {
         maxWidthDp: Float,
         maxHeightDp: Float,
         flags: Int,
-    ): RuntimeSurface.SurfaceMeasure? {
+    ): SurfaceMeasure? {
         lastMeasureConstraints = floatArrayOf(minWidthDp, minHeightDp, maxWidthDp, maxHeightDp)
         lastMeasureFlags = flags
         return measuredResult

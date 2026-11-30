@@ -184,7 +184,7 @@ fun main(args: Array<String>) {
             }
 
             require(surface.attachApp(appSoPath, false) == NveRuntimeAbi.STATUS_OK, "attachApp failed: ${surface.lastError()}")
-            require(surface.directSurfaceTokenPacked() != 0L, "directSurfaceTokenPacked must be non-zero after attach")
+            require(surface.hostIngress().directSurfaceTokenPacked() != 0L, "directSurfaceTokenPacked must be non-zero after attach")
             surface.render()
             require(lastLabel.contains("launch_n=1 launch=nve://launch/home "), "cold-start URL not drained on bind: $lastLabel")
 

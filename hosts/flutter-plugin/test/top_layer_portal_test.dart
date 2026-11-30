@@ -138,6 +138,7 @@ void main() {
     final alert = b1.node(const Rect.fromLTWH(0, 0, 80, 40), parent: root1);
     b1.attach(overlayShape, alert);
     b1.overlay(alert, const Rect.fromLTWH(60, 60, 80, 40), flags: nveOverlayFlagModal | nveOverlayFlagBackdropScrim);
+    b1.topmostModal = alert; // the fact the runtime publishes; the press never reads the MODAL flag
     final t1 = b1.tree();
     expect(t1.topLayerPress(const Offset(10, 10)), (outcome: OverlayPress.blockedByModal, target: 0, modalBarrier: true));
 

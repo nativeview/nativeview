@@ -3,10 +3,8 @@ package dev.nve.host;
 import dev.nve.host.generated.NveAbi;
 import dev.nve.host.generated.NveJniFrame;
 import dev.nve.host.generated.NveRuntimeAbi;
-import java.nio.Buffer;
 import java.nio.BufferOverflowException;
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.util.Arrays;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -17,8 +15,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * coalescing onto the owner thread.
  *
  * <p>Use it on its owner thread only (the thread that constructs it; Android: the main thread),
- * except {@link #isPaired}, {@link #completeHostRequest}, {@link #pushHostEvent}, and
- * {@link #publishHostChannel}, which any thread may call without racing {@link #close}. The wake
+ * except {@link #isPaired} and its {@link #hostIngress} ({@link HostIngress}), which any thread
+ * may call without racing {@link #close}. The wake
  * listener may fire on any thread; it posts at most one pending {@link #render} to
  * {@code ownerThread}.
  *
@@ -51,33 +49,8 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         void onEmittedEvents(byte[] nvevBatch);
     }
 
-    /** Measured surface dimensions and optional baselines returned by {@link #measureSurface}. */
-    public static final class SurfaceMeasure {
-        public final float width;
-        public final float height;
-        public final float firstBaseline;
-        public final float lastBaseline;
-
-        public SurfaceMeasure(float width, float height, float firstBaseline, float lastBaseline) {
-            this.width = width;
-            this.height = height;
-            this.firstBaseline = firstBaseline;
-            this.lastBaseline = lastBaseline;
-        }
-
-        public boolean hasFirstBaseline() {
-            return !Float.isNaN(firstBaseline);
-        }
-
-        public boolean hasLastBaseline() {
-            return !Float.isNaN(lastBaseline);
-        }
-    }
-
     static final int INITIAL_RING_BYTES = 64 * 1024;
     static final int MAX_RING_BYTES = 16 * 1024 * 1024;
-    /** Largest direct scratch buffer retained on the surface across calls (oversized spikes are one-shot). */
-    static final int MAX_RETAINED_SCRATCH_BYTES = 64 * 1024;
     /** Frames one {@link #render} delivers back to back before posting the rest (UI fairness). */
     static final int MAX_FRAMES_PER_RENDER = 4;
     /** Upper bound of the {@code dt} passed to {@code tick} (a long pause is not one huge step). */
@@ -92,14 +65,15 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     private final Thread owner = Thread.currentThread();
     private final AtomicBoolean renderPosted = new AtomicBoolean();
     /** Guards {@link #handle} between {@link #close} and cross-thread safe runtime queries/ingress. */
-    private final Object handleLock = new Object();
+    final Object handleLock = new Object();
+    private final HostIngress hostIngress = new HostIngress(this);
     private final int[] out = new int[1];
     private final long[] kind = new long[1];
     private final float[] scrollOut = new float[2];
     private final float[] measureOut = new float[4];
     private EventRingWriter ring;
-    private ByteBuffer scratchDirect;
-    private volatile long handle;
+    private final DirectScratch scratch = new DirectScratch();
+    volatile long handle;
     private FrameConsumer consumer;
     private EmittedEventConsumer emittedEventConsumer;
     /** Cached per app attach: skips per-frame JNI drain when no attached app exports `NVE_IFACE_COMPONENT`. */
@@ -236,37 +210,6 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     }
 
     /**
-     * Copies {@code bytes} into the owner-thread reusable direct scratch buffer ({@code null} for
-     * empty). Oversized spikes ({@code > MAX_RETAINED_SCRATCH_BYTES}) use a one-shot direct buffer
-     * so the retained off-heap scratch stays bounded.
-     */
-    private ByteBuffer toScratchDirect(byte[] bytes) {
-        if (bytes == null || bytes.length == 0) {
-            if (scratchDirect != null && scratchDirect.capacity() > MAX_RETAINED_SCRATCH_BYTES) {
-                scratchDirect = null;
-            }
-            return null;
-        }
-        if (bytes.length > MAX_RETAINED_SCRATCH_BYTES) {
-            if (scratchDirect != null && scratchDirect.capacity() > MAX_RETAINED_SCRATCH_BYTES) {
-                scratchDirect = null;
-            }
-            return HybridRuntime.directBuffer(bytes);
-        }
-        if (scratchDirect == null || scratchDirect.capacity() < bytes.length
-                || scratchDirect.capacity() > MAX_RETAINED_SCRATCH_BYTES) {
-            int cap = 256;
-            while (cap < bytes.length && cap < MAX_RETAINED_SCRATCH_BYTES) cap *= 2;
-            if (cap < bytes.length) cap = bytes.length;
-            scratchDirect = ByteBuffer.allocateDirect(cap).order(ByteOrder.LITTLE_ENDIAN);
-        }
-        ((Buffer) scratchDirect).clear();
-        scratchDirect.put(bytes);
-        ((Buffer) scratchDirect).flip();
-        return scratchDirect;
-    }
-
-    /**
      * Forwards embedding-host props encoded as a single {@link BinWriter} {@code NveBinValue} map
      * (direct buffer {@code [0..length)}). When {@code outChanged} is non-null with length {@code >= 1},
      * {@code outChanged[0]} receives whether the app reported a change.
@@ -293,7 +236,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     public int setProps(byte[] binMap, boolean[] outChanged) {
         structural("setProps");
         final int len = binMap == null ? 0 : binMap.length;
-        return setProps(toScratchDirect(binMap), len, outChanged);
+        return setProps(scratch.of(binMap), len, outChanged);
     }
 
     /** Forwards embedding-host props encoded as a single {@link BinWriter} {@code NveBinValue} map. */
@@ -325,7 +268,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     public int restoreState(byte[] state) {
         structural("restoreState");
         final int len = state == null ? 0 : state.length;
-        return restoreState(toScratchDirect(state), len);
+        return restoreState(scratch.of(state), len);
     }
 
     public int saveStateFile(String path, int schemaVersion) {
@@ -361,7 +304,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     public int bootFrame0Bytes(byte[] envelope, long appBuildId, long envHash) {
         structural("bootFrame0Bytes");
         final int len = envelope == null ? 0 : envelope.length;
-        return bootFrame0Bytes(toScratchDirect(envelope), len, appBuildId, envHash);
+        return bootFrame0Bytes(scratch.of(envelope), len, appBuildId, envHash);
     }
 
     /**
@@ -390,7 +333,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     public int applyHotPatch(byte[] patch, boolean[] outChanged) {
         structural("applyHotPatch");
         final int len = patch == null ? 0 : patch.length;
-        return applyHotPatch(toScratchDirect(patch), len, outChanged);
+        return applyHotPatch(scratch.of(patch), len, outChanged);
     }
 
     /** Applies a binary hot patch; sets {@code needsFrame} when changed. */
@@ -421,94 +364,16 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         return NativeRuntime.setIntrinsicSizeInvalidatedListener(handle, listener);
     }
 
+    /** The cross-thread host ingress (callable from any thread, never racing {@link #close}). */
+    public HostIngress hostIngress() {
+        return hostIngress;
+    }
+
     /** Installs ({@code null} removes; idempotent no-op when closed) the {@code NVE_IFACE_HOST = 5} callback bridge. */
     public int setHostCallbackBridge(NativeRuntime.HostCallbackBridge bridge) {
         if (isClosedClearing(bridge)) return NveRuntimeAbi.STATUS_OK;
         structural("setHostCallbackBridge");
         return NativeRuntime.setHostCallbackBridge(handle, bridge);
-    }
-
-    /** Cross-thread safe: completes a {@code PENDING} host request (direct buffer {@code [0..length)}) without racing {@link #close}. */
-    public int completeHostRequest(long requestId, int hostStatus, ByteBuffer payload, int length) {
-        synchronized (handleLock) {
-            final long h = handle;
-            return h == 0L ? NveRuntimeAbi.STATUS_INVALID_ARG
-                    : NativeRuntime.completeHostRequest(h, requestId, hostStatus, payload, length);
-        }
-    }
-
-    /** Cross-thread safe: completes a {@code PENDING} host request without racing {@link #close} (zero off-heap allocation). */
-    public int completeHostRequest(long requestId, int hostStatus, byte[] payload) {
-        synchronized (handleLock) {
-            final long h = handle;
-            return h == 0L ? NveRuntimeAbi.STATUS_INVALID_ARG
-                    : NativeRuntime.completeHostRequest(h, requestId, hostStatus, payload);
-        }
-    }
-
-    /** Cross-thread safe: pushes an unsolicited host event (direct buffer {@code [0..length)}) without racing {@link #close}. */
-    public int pushHostEvent(int serviceId, int eventId, ByteBuffer payload, int length) {
-        synchronized (handleLock) {
-            final long h = handle;
-            return h == 0L ? NveRuntimeAbi.STATUS_INVALID_ARG
-                    : NativeRuntime.pushHostEvent(h, serviceId, eventId, payload, length);
-        }
-    }
-
-    /** Cross-thread safe: pushes an unsolicited host event without racing {@link #close} (zero off-heap allocation). */
-    public int pushHostEvent(int serviceId, int eventId, byte[] payload) {
-        synchronized (handleLock) {
-            final long h = handle;
-            return h == 0L ? NveRuntimeAbi.STATUS_INVALID_ARG
-                    : NativeRuntime.pushHostEvent(h, serviceId, eventId, payload);
-        }
-    }
-
-    /** Cross-thread safe: publishes an inbound host channel message (direct buffer {@code [0..length)}) without racing {@link #close}. */
-    public int publishHostChannel(int channelId, int flags, ByteBuffer payload, int length) {
-        synchronized (handleLock) {
-            final long h = handle;
-            return h == 0L ? NveRuntimeAbi.STATUS_INVALID_ARG
-                    : NativeRuntime.publishHostChannel(h, channelId, flags, payload, length);
-        }
-    }
-
-    /** Cross-thread safe: publishes an inbound host channel message without racing {@link #close} (zero off-heap allocation). */
-    public int publishHostChannel(int channelId, int flags, byte[] payload) {
-        synchronized (handleLock) {
-            final long h = handle;
-            return h == 0L ? NveRuntimeAbi.STATUS_INVALID_ARG
-                    : NativeRuntime.publishHostChannel(h, channelId, flags, payload);
-        }
-    }
-
-    /**
-     * Reads the active attached app's Direct-FFI {@code (surface_id, reload_gen)} token into
-     * {@code outToken[0..2)} ({@code [0, 0]} when detached).
-     */
-    public int directSurfaceToken(int[] outToken) {
-        synchronized (handleLock) {
-            final long h = handle;
-            return h == 0L ? NveRuntimeAbi.STATUS_INVALID_ARG
-                    : NativeRuntime.directSurfaceToken(h, outToken);
-        }
-    }
-
-    /** Cross-thread safe: emits a Direct-FFI push event into {@code DirectEventHub}. */
-    public int directEventEmit(int surfaceId, int reloadGen, int serviceId, int eventId, int flags, byte[] payload) {
-        synchronized (handleLock) {
-            final long h = handle;
-            return h == 0L ? NveAbi.MOD_INVALID_ARG
-                    : NativeRuntime.directEventEmit(h, surfaceId, reloadGen, serviceId, eventId, flags, payload);
-        }
-    }
-
-    /** Cross-thread safe: packed Direct-FFI surface token ({@code 0L} when closed/detached). */
-    public long directSurfaceTokenPacked() {
-        synchronized (handleLock) {
-            final long h = handle;
-            return h == 0L ? 0L : NativeRuntime.directSurfaceTokenPacked(h);
-        }
     }
 
     private void drainEmittedIfListening() {
@@ -588,12 +453,12 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         return st;
     }
 
-    /** Topmost interactive raw {@code NodeId} at {@code (x, y)}, or {@code 0} (also inside a frame). */
+    /** Deepest painted raw {@code NodeId} at {@code (x, y)} (the press hit), or {@code 0} (also inside a frame). */
     @Override
-    public int hitTest(float x, float y) {
+    public int pressHit(float x, float y) {
         if (handle == 0L || inFrame) return 0;
         out[0] = 0;
-        return NativeRuntime.hitTest(handle, x, y, out) == NveRuntimeAbi.STATUS_OK ? out[0] : 0;
+        return NativeRuntime.hitTestPainted(handle, x, y, out) == NveRuntimeAbi.STATUS_OK ? out[0] : 0;
     }
 
     /** Syncs the runtime's scroll offset of {@code nodeId} (hit testing, app scroll state); deferred inside {@code onFrame}. */

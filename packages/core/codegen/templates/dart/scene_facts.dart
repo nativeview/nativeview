@@ -121,21 +121,29 @@ final class SceneFacts {
 }
 
 /// The table entries of the given facts, in registry order (fixtures and mock transports): the
-/// inverse of [SceneFacts.resolve]. Scalar facts default to `0`.
+/// inverse of [SceneFacts.resolve]. Scalar facts default to `0`; an omitted per-node fact is all
+/// zeros over [nodeCapacity] slots (default: the length of the first per-node fact given).
 List<SceneFactEntry> sceneFactEntries({
+  int? nodeCapacity,
 {%- for f in m.facts %}
 {%- if f.per_node %}
-  required Uint8List {{ f.camel() }},
+  Uint8List? {{ f.camel() }},
 {%- else %}
   int {{ f.camel() }} = 0,
 {%- endif %}
 {%- endfor %}
 }) {
   Uint8List u32(int v) => Uint8List(4)..buffer.asByteData().setUint32(0, v, Endian.little);
+  final cap = nodeCapacity ?? [{% for f in m.facts %}{% if f.per_node %}{{ f.camel() }}, {% endif %}{% endfor %}].nonNulls.firstOrNull?.length ?? 0;
+{%- for f in m.facts %}
+{%- if f.per_node %}
+  final {{ f.camel() }}Bytes = {{ f.camel() }} ?? Uint8List(cap);
+{%- endif %}
+{%- endfor %}
   return <SceneFactEntry>[
 {%- for f in m.facts %}
 {%- if f.per_node %}
-    SceneFactEntry(sceneFact{{ f.pascal() }}IdLo, sceneFact{{ f.pascal() }}IdHi, {{ f.stride }}, {{ f.camel() }}.length, {{ f.camel() }}),
+    SceneFactEntry(sceneFact{{ f.pascal() }}IdLo, sceneFact{{ f.pascal() }}IdHi, {{ f.stride }}, {{ f.camel() }}Bytes.length, {{ f.camel() }}Bytes),
 {%- else %}
     SceneFactEntry(sceneFact{{ f.pascal() }}IdLo, sceneFact{{ f.pascal() }}IdHi, {{ f.stride }}, 1, u32({{ f.camel() }})),
 {%- endif %}

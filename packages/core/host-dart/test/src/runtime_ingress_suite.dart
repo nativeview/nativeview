@@ -150,7 +150,8 @@ void runRuntimeIngress(Check c) {
   c.eq(apiOffset((a) => a.measureSurface = p.cast()), 16 + 28 * _ptr, 'api.measure_surface is slot 28');
   c.eq(apiOffset((a) => a.publishHostChannel = p.cast()), 16 + 36 * _ptr, 'api.publish_host_channel is slot 36');
   c.eq(apiOffset((a) => a.registerHostOps = p.cast()), 16 + 37 * _ptr, 'api.register_host_ops is slot 37');
-  c.eq(apiOffset((a) => a.directSurfaceToken = p.cast()), 16 + (nveRuntimeApiSlotCount - 1) * _ptr, 'api.direct_surface_token is last');
+  c.eq(apiOffset((a) => a.directSurfaceToken = p.cast()), 16 + (nveRuntimeApiSlotCount - 2) * _ptr, 'api.direct_surface_token');
+  c.eq(apiOffset((a) => a.hitTestPainted = p.cast()), 16 + (nveRuntimeApiSlotCount - 1) * _ptr, 'api.hit_test_painted is last');
   final api = NativeHeap.zeroed<NveRuntimeApi>(apiSize);
   try {
     c.eq(runtimeApiSlotsComplete(ffi.nullptr), false, 'NULL vtable is incomplete');

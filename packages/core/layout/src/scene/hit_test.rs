@@ -191,6 +191,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.hit_test_where(store, x, y, |id| Self::is_event_target(store, id))
     }
 
+    /// The deepest painted node at `(x, y)`, unfiltered: the press hit of [`super::top_layer_press`].
+    pub fn hit_test_painted(&self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
+        self.hit_test_where(store, x, y, |_| true)
+    }
+
     /// Hit-tests `(x, y)` in reverse CSS 2.1 Appendix E paint order for the deepest scroll
     /// container (`Scroll` row).
     pub fn hit_test_scroll_container(

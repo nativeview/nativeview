@@ -83,7 +83,7 @@ fn emit_compose_kotlin(spec: &NveExportSpec) -> String {
     if has_dynamic {
         writeln!(out, "import dev.nve.host.HybridRuntime");
     }
-    writeln!(out, "import dev.nve.host.RuntimeSurface");
+    writeln!(out, "import dev.nve.host.SurfaceMeasure");
     writeln!(out, "import dev.nve.host.generated.NveRuntimeAbi");
     writeln!(out, "import java.util.concurrent.Executor");
     writeln!(out);
@@ -134,7 +134,7 @@ fn emit_kotlin_controller(out: &mut CodeWriter, spec: &NveExportSpec, snake: &st
     );
     writeln!(
         out,
-        "    ): RuntimeSurface.SurfaceMeasure? = inner.measureSurface(minWidthDp, minHeightDp, maxWidthDp, maxHeightDp, flags)"
+        "    ): SurfaceMeasure? = inner.measureSurface(minWidthDp, minHeightDp, maxWidthDp, maxHeightDp, flags)"
     );
     for cmd in &spec.commands {
         let mname = kotlin_ident(&cmd.name);

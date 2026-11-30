@@ -180,7 +180,10 @@ impl<A: DesktopApp> DesktopSession<A> {
 
         let prev_focus = self.replica.backend().focused_node();
         let had_preedit = self.replica.backend().focus_state().ime_preedit.is_some();
-        let next_focus = press_focus_at(self.replica.store(), self.replica.backend(), x, y);
+        // One press hit, the deepest painted node (the `nve_layout::top_layer_press` host
+        // contract), feeds press focus and the top-layer press.
+        let press_hit = self.replica.backend().hit_test_any(self.replica.store(), x, y);
+        let next_focus = press_focus_at(self.replica.store(), self.replica.backend(), press_hit);
         let hit = self
             .replica
             .backend()
@@ -199,7 +202,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             let press = nve_layout::top_layer_press(
                 overlays,
                 scene.topmost_modal(),
-                hit,
+                press_hit,
                 |node, ancestor| is_node_within(store, node, ancestor),
                 |&ro| backend.overlay_contains_point(store, ro, x, y),
             );

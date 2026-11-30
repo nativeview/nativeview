@@ -21,6 +21,9 @@ const _Ov _nested = (_n, _ld, 150, 150, 20, 20, 0);
 const _Ov _toast = (_t, 0, 350, 0, 50, 50, 0);
 
 /// The same scene as the Java `OverlaySlabTest` and the TS `overlay_slab.test.ts`.
+/// Every fixture frame captures into one scratch, as a session's frames do (grow-only reuse).
+final _treeScratch = TopLayerTreeScratch();
+
 SceneReader _open(List<_Ov> ovs, {Uint8List? states, Uint32List? items}) {
   const cap = 9;
   final rows = Uint32List(cap * nodeRowWords);
@@ -68,6 +71,7 @@ SceneReader _open(List<_Ov> ovs, {Uint8List? states, Uint32List? items}) {
     removedIds: Uint32List(0),
     scrollOffsets: scroll,
     overlays: words,
+    treeScratch: _treeScratch,
     // The runtime publishes the topmost MODAL-flagged overlay as the `topmost_modal` fact.
     facts: sceneFactEntries(
         topLayerStates: tl,

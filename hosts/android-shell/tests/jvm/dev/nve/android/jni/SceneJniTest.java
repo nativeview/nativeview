@@ -461,12 +461,12 @@ public final class SceneJniTest {
         final float by = s.y(bi) + s.height(bi) / 2f;
         final int sc = s.resolve(fx.id("scroll"));
         scene.release();
-        c.eq(NativeRuntime.hitTest(h, bx, by, out), 0, "hit test status");
+        c.eq(NativeRuntime.hitTestPainted(h, bx, by, out), 0, "hit test status");
         c.eq(out[0], fx.id("button"), "hit test finds the pressable button");
         out[0] = -1;
-        c.eq(NativeRuntime.hitTest(h, -500f, -500f, out), 0, "a miss is not an error");
+        c.eq(NativeRuntime.hitTestPainted(h, -500f, -500f, out), 0, "a miss is not an error");
         c.eq(out[0], 0, "hit test outside");
-        c.eq(NativeRuntime.hitTest(h, Float.NaN, 1f, out), 0, "NaN hit test is a miss");
+        c.eq(NativeRuntime.hitTestPainted(h, Float.NaN, 1f, out), 0, "NaN hit test is a miss");
         c.eq(out[0], 0, "NaN hit test finds nothing");
         final float[] xy = new float[2];
         c.eq(NativeRuntime.scrollBy(h, fx.id("scroll"), 0f, 30f, xy), 0, "scroll");
@@ -557,7 +557,7 @@ public final class SceneJniTest {
             seen[0] = s;
             statuses[0] = sf.send(r -> r.focus(fx.id("input"), 2L));
             statuses[1] = sf.scrollBy(fx.id("scroll"), 0f, 10f);
-            statuses[2] = sf.hitTest(1f, 1f);
+            statuses[2] = sf.pressHit(1f, 1f);
             try {
                 sf.setViewport(10f, 10f, 1f);
             } catch (IllegalStateException e) {
@@ -600,7 +600,7 @@ public final class SceneJniTest {
             c.eq(surface.setViewport(300f, 600f, 1f), 0, "surface viewport");
             c.that(surface.render(), "viewport change redelivers");
             c.eq(surface.send(r -> r.press(fx.id("button"), 1L, 1f, 1f)), 0, "send");
-            c.that(surface.hitTest(-1f, -1f) == 0, "surface hit test");
+            c.that(surface.pressHit(-1f, -1f) == 0, "surface hit test");
             reentrancy(c, fx, surface);
         }
     }

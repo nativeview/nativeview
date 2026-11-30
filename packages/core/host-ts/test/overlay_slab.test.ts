@@ -20,6 +20,7 @@ import {
   isCloseRequestKey,
   topLayerPress,
   SceneReader,
+  TopLayerTreeScratch,
   sceneFactEntries,
 } from '../src/index.ts';
 
@@ -45,7 +46,7 @@ const TOAST: Ov = [T, 0, 350, 0, 50, 50, 0];
 let lastItems = new DataView(new ArrayBuffer(0));
 
 /** The same scene as the Java `OverlaySlabTest` and the Dart `overlay_slab_suite`. */
-function open(ovs: readonly Ov[], states?: Uint8Array): SceneReader {
+function open(ovs: readonly Ov[], states?: Uint8Array, treeScratch?: TopLayerTreeScratch): SceneReader {
   const rows = new DataView(new ArrayBuffer(CAP * ROW.size));
   const rects = new DataView(new ArrayBuffer(CAP * RECT.size));
   const node = (i: number, parent: number, x: number, y: number, w: number, h: number): void => {
@@ -91,13 +92,21 @@ function open(ovs: readonly Ov[], states?: Uint8Array): SceneReader {
     scrollOffsets: scroll,
     overlays: items,
     // The runtime publishes the topmost MODAL-flagged overlay as the `topmost_modal` fact.
-    facts: sceneFactEntries({
-      topLayerStates: tl,
-      boxKinds: new Uint8Array(tl.length),
-      topmostModal: ovs.findLast((o) => (o[1] & MODAL) !== 0)?.[0] ?? 0,
-    }),
-  });
+    facts: sceneFactEntries({ topLayerStates: tl, topmostModal: ovs.findLast((o) => (o[1] & MODAL) !== 0)?.[0] ?? 0 }),
+  }, treeScratch);
 }
+
+test('a reused tree scratch is captured into, never reallocated, frame after frame', () => {
+  const scratch = new TopLayerTreeScratch();
+  assert.ok(open([MOD, NESTED], undefined, scratch).overlays.isWithin(N, M));
+  const ids = scratch.ids;
+  assert.equal(ids.length, CAP, 'grown once to the frame capacity');
+  const next = open([POP], undefined, scratch).overlays;
+  assert.equal(scratch.ids, ids, 'the next frame reuses the same buffers');
+  assert.ok(next.isWithin(N, M) && !next.isWithin(M, N), 'the capture is the new frame');
+  assert.equal(open([], undefined, scratch).overlays.isWithin(N, M), false, 'no overlay open: nothing captured');
+  assert.equal(scratch.ids, ids);
+});
 
 test('every generated conformance vector matches the Rust reference', () => {
   assert.ok(TOP_LAYER_PRESS_VECTORS.length >= 40);

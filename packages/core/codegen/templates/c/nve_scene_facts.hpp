@@ -104,8 +104,9 @@ struct SceneFacts {
 };
 
 /// Owns one frame's fact table for a host-side producer (mock runtimes, tests, benches): set the
-/// fields (per-node facts sized to `node_capacity`), then `bind` the view. Keep it alive and
-/// unmoved while the view is read.
+/// fields (per-node facts sized to `node_capacity`; one left empty is zero-filled to the size of
+/// the largest per-node fact by `bind`), then `bind` the view. Keep it alive and unmoved while the
+/// view is read.
 struct SceneFactsTable {
 {%- for f in m.facts %}
 {%- if f.per_node %}
@@ -116,7 +117,14 @@ struct SceneFactsTable {
 {%- endfor %}
   NveSceneFact entries[{{ m.facts.len() }}]{};
 
-  void bind(NveSceneView& v) noexcept {
+  void bind(NveSceneView& v) {
+    size_t capacity = 0u;
+{%- for f in m.facts %}{% if f.per_node %}
+    if ({{ f.name }}.size() > capacity) capacity = {{ f.name }}.size();
+{%- endif %}{% endfor %}
+{%- for f in m.facts %}{% if f.per_node %}
+    if ({{ f.name }}.empty()) {{ f.name }}.assign(capacity, 0u);
+{%- endif %}{% endfor %}
 {%- for f in m.facts %}
 {%- if f.per_node %}
     entries[{{ f.bit }}] = NveSceneFact{SCENE_FACT_{{ f.screaming() }}_ID, {{ f.stride }}u, static_cast<uint32_t>({{ f.name }}.size()),

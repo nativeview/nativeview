@@ -36,6 +36,9 @@ struct SceneBuilder {
         boxKinds[id.index] = UInt8(kind)
     }
 
+    /// Raw ids the `focusable` scene fact marks (the runtime computes it; fixtures declare it).
+    var focusable: Set<UInt32> = []
+
     mutating func addOverlay(
         _ id: NodeId, rect: CGRect, flags: UInt16 = 0, layer: UInt8 = 1, anchor: NodeId = .null,
         backdropColor: UInt32 = 0x8C2A_170F
@@ -328,6 +331,7 @@ final class MockRuntime: @unchecked Sendable {
         for (slot, state) in scene.topLayerStates().enumerated() { facts.topLayerStates[slot] = state }
         for (slot, kind) in scene.boxKinds { facts.boxKinds[slot] = kind }
         (facts.topmostModal, facts.closeTarget) = scene.topLayerFacts()
+        for id in scene.focusable { facts.focusable[NodeId(raw: id).index] = 1 }
         view = NveSceneView(
             schema_hash: schema, frame_id: frameId, node_capacity: UInt32(scene.rows.count),
             dirty_count: UInt32(dirty.count), removed_count: UInt32(removed.count),
@@ -603,6 +607,7 @@ final class MockRuntime: @unchecked Sendable {
             outToken.pointee = NveSurfaceToken(surface_id: 1, reload_gen: 1)
             return Int32(NVE_RUNTIME_OK.rawValue)
         }
+        a.hit_test_painted = { _, _, _, out in out?.pointee = MockRuntime.shared.hitResult; return 0 }
         let p = UnsafeMutablePointer<NveRuntimeApi>.allocate(capacity: 1)
         p.initialize(to: a)
         return UnsafePointer(p)

@@ -27,7 +27,7 @@ import { CommandSlab } from './command_slab.ts';
 import { SceneFactError, resolveSceneFacts } from './generated/scene_facts.generated.ts';
 import type { SceneFacts } from './generated/scene_facts.generated.ts';
 import { Key64 } from './key64.ts';
-import { OverlaySlab } from './overlay_slab.ts';
+import { OverlaySlab, type TopLayerTreeScratch } from './overlay_slab.ts';
 import { decodeParagraphRuns, decodeParagraphSpan } from './paragraph_slabs.ts';
 import type { ParagraphSpan, TextRun } from './paragraph_slabs.ts';
 import type { SceneLayout } from './scene_layout.ts';
@@ -97,7 +97,8 @@ export class SceneReader {
   private readonly bySlot: (TableReader | undefined)[];
 
   /** Wraps per-slab views; throws `SceneError` when the schema, a slab, a range, or a table is invalid. */
-  constructor(s: SceneSlabs) {
+  /** `treeScratch`: the reused overlay tree capture (see {@link TopLayerTreeScratch}). */
+  constructor(s: SceneSlabs, treeScratch?: TopLayerTreeScratch) {
     if (!s.schemaHash.equals(s.expectedSchema)) {
       throw new SceneError('schemaMismatch', `expected ${s.expectedSchema}, got ${s.schemaHash}`);
     }
@@ -203,7 +204,7 @@ export class SceneReader {
     ascending(this.scroll, this.scrollCount, SCROLL.size, 'scroll offset node ids');
     ascending(this.resources, this.dirtyResourceCount, 4, 'dirty resource ids');
     this.commands = new CommandSlab(s.commands ?? EMPTY, s.commandBytes ?? EMPTY_BYTES);
-    this.overlays = new OverlaySlab(this, s.overlays ?? EMPTY, this.facts.topLayerStates, this.facts.topmostModal);
+    this.overlays = new OverlaySlab(this, s.overlays ?? EMPTY, this.facts.topLayerStates, this.facts.topmostModal, treeScratch);
     // The close target and the topmost modal are open overlays (liveness checked by resolve).
     this.requireHoisted(this.facts.closeTarget, 'close target');
     this.requireHoisted(this.facts.topmostModal, 'topmost modal');
@@ -216,8 +217,14 @@ export class SceneReader {
   }
 
   /** Reads the `NveSceneView` at `viewPtr` inside wasm32 linear memory (zero copy). */
-  static fromLinearMemory(memory: ArrayBuffer, viewPtr: number, layout: SceneLayout, expectedSchema: Key64): SceneReader {
-    return new SceneReader(sceneSlabsFromLinearMemory(memory, viewPtr, layout, expectedSchema));
+  static fromLinearMemory(
+    memory: ArrayBuffer,
+    viewPtr: number,
+    layout: SceneLayout,
+    expectedSchema: Key64,
+    treeScratch?: TopLayerTreeScratch,
+  ): SceneReader {
+    return new SceneReader(sceneSlabsFromLinearMemory(memory, viewPtr, layout, expectedSchema), treeScratch);
   }
 
   // ---- node rows -----------------------------------------------------------------------------

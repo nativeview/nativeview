@@ -257,6 +257,15 @@ pub struct NveRuntimeApi {
         handle: NveRuntimeHandle,
         out_token: *mut NveSurfaceToken,
     ) -> i32,
+    /// Owner thread; writes the deepest painted node at viewport `(x, y)` (no listener filter;
+    /// `NodeId::NULL`: none) into `out_node_id`: the press hit every host feeds the top-layer press
+    /// policy and press focus (`nve_layout::top_layer_press`). `hit_test` stays the event target.
+    pub hit_test_painted: unsafe extern "C" fn(
+        handle: NveRuntimeHandle,
+        x: f32,
+        y: f32,
+        out_node_id: *mut NodeId,
+    ) -> i32,
 }
 
 nve_abi_macros::abi_callbacks! {

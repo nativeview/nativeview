@@ -90,6 +90,11 @@ pub enum SceneFact {
     /// subtree): `BOX`, `CONTENTS` (no box, children attach to the nearest box ancestor) or `NONE`.
     /// Hosts hide on it; the raw `nve.layout.display` column is only the base row.
     BoxKinds,
+    /// Per node: `1` when the node can hold focus (`nve_engine::is_focusable_node`: live, shown
+    /// — no `display: none` ancestor-or-self under the cascaded style —, enabled, in no closed
+    /// overlay, and focusable itself), else `0`. Hosts that own focus (canvas hosts) walk press
+    /// focus and validate the focused node against it instead of re-deriving the rule.
+    Focusable,
 }
 
 /// Everything the registry declares about one fact: hosts, codegen and the schema hash read it.
@@ -107,10 +112,11 @@ pub struct SceneFactSpec {
 
 impl SceneFact {
     /// Every fact, in table order.
-    pub const ALL: [Self; 4] = [Self::TopLayerStates, Self::CloseTarget, Self::TopmostModal, Self::BoxKinds];
+    pub const ALL: [Self; 5] =
+        [Self::TopLayerStates, Self::CloseTarget, Self::TopmostModal, Self::BoxKinds, Self::Focusable];
 
     /// Per-variant declarations, indexed by discriminant (checked against `ALL` below).
-    const SPECS: [SceneFactSpec; 4] = [
+    const SPECS: [SceneFactSpec; 5] = [
         SceneFactSpec {
             name: "top_layer_states",
             id: const_id("nve.fact.top_layer_states"),
@@ -138,6 +144,13 @@ impl SceneFact {
             shape: SceneFactShape::PerNode,
             elem: SceneFactElem::U8 { max: NVE_BOX_KIND_NONE },
             doc: "NVE_BOX_KIND_* of node slot `index`: its own effective display under the full cascade (show_on, @media, @container, state rules): BOX, CONTENTS (no box, children attach to the nearest box ancestor) or NONE (display:none; its native view hides the subtree).",
+        },
+        SceneFactSpec {
+            name: "focusable",
+            id: const_id("nve.fact.focusable"),
+            shape: SceneFactShape::PerNode,
+            elem: SceneFactElem::U8 { max: 1 },
+            doc: "1 when node slot `index` can hold focus (live, shown, enabled, in no closed overlay, focusable itself), else 0.",
         },
     ];
 

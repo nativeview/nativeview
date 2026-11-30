@@ -36,7 +36,7 @@ class NveSvgViewTest {
         override fun send(writer: FrameHost.EventWriter): Int = 0
         override fun dispatchesSynchronously(): Boolean = false
         override fun scrollBy(nodeId: Int, dx: Float, dy: Float): Int = 0
-        override fun hitTest(x: Float, y: Float): Int = 0
+        override fun pressHit(x: Float, y: Float): Int = 0
         override fun resource(id: Int): ByteBuffer? {
             calls.add(id)
             kind = kinds[id] ?: Key64.ZERO

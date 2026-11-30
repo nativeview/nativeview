@@ -1,0 +1,94 @@
+//! The `focusable` scene fact (`SceneFact::Focusable`) is `nve_engine::is_focusable_node` per
+//! slot, republished every frame: a node stops being focusable when it is hidden by a
+//! `display: none` ancestor, disabled through an ancestor, inside a closed overlay, removed, or
+//! loses its focus affordance; hosts that own focus read only this fact.
+
+use nve_abi::{SceneFact, SceneFactShape};
+use nve_engine::Viewport;
+use nve_runtime::{RuntimeBuilder, SurfaceRuntime};
+use nve_store::wire::WireEncoder;
+use nve_store::{ChangeSet, Length, NodeId, NodeStore};
+use nve_tables::tables::{Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer};
+
+fn focusable_fact(rt: &SurfaceRuntime) -> Vec<u8> {
+    let guard = rt.acquire_scene().expect("acquire");
+    let v = guard.view();
+    // SAFETY: reader lock held; runtime guarantees `fact_count` entries.
+    let table = unsafe { std::slice::from_raw_parts(v.facts, v.fact_count as usize) };
+    let fact = SceneFact::Focusable;
+    assert_eq!(fact.shape(), SceneFactShape::PerNode);
+    let e = table[SceneFact::ALL.iter().position(|&f| f == fact).expect("registered")];
+    assert_eq!((e.fact_id.0, e.stride, e.count), (fact.id(), 1, v.node_capacity));
+    // SAFETY: reader lock held; runtime guarantees `count` bytes.
+    unsafe { std::slice::from_raw_parts(e.data, e.count as usize) }.to_vec()
+}
+
+struct Harness {
+    rt: SurfaceRuntime,
+    store: NodeStore,
+    changes: ChangeSet,
+    enc: WireEncoder,
+    buf: Vec<u8>,
+}
+
+impl Harness {
+    fn submit(&mut self) {
+        self.buf.clear();
+        self.enc.encode(&self.store, &self.changes, &mut self.buf);
+        self.rt.submit_nve2(&self.buf).expect("submit");
+    }
+}
+
+#[test]
+fn focusable_fact_follows_display_disabled_closed_overlays_and_removal() {
+    let rt = RuntimeBuilder::new()
+        .viewport(Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 })
+        .build();
+    let mut h = Harness { rt, store: NodeStore::new(), changes: ChangeSet::default(), enc: WireEncoder::default(), buf: Vec::new() };
+    let [plain, button, hidden_box, hidden_btn, disabled_box, disabled_btn, overlay, overlay_btn, tab] = {
+        let mut tx = h.store.tx();
+        let ids: [NodeId; 9] = std::array::from_fn(|_| tx.create());
+        let [plain, button, hidden_box, hidden_btn, disabled_box, disabled_btn, overlay, overlay_btn, tab] = ids;
+        for id in ids {
+            tx.edit::<Layout>(id).width(Length::points(20.0)).height(Length::points(20.0));
+        }
+        for btn in [button, hidden_btn, disabled_btn, overlay_btn] {
+            tx.edit::<Interaction>(btn).focusable(true);
+        }
+        tx.edit::<Interaction>(tab).tab_index(Some(0));
+        tx.edit::<Layout>(hidden_box).display(Display::None);
+        tx.edit::<Interaction>(disabled_box).disabled(true);
+        tx.edit::<Overlay>(overlay).layer(OverlayLayer::Popover).options(OverlayFlags::empty());
+        tx.set_children(hidden_box, &[hidden_btn]);
+        tx.set_children(disabled_box, &[disabled_btn]);
+        tx.set_children(overlay, &[overlay_btn]);
+        tx.set_children(NodeId::ROOT, &[plain, button, hidden_box, disabled_box, overlay, tab]);
+        tx.commit_into(&mut h.changes);
+        ids
+    };
+    h.submit();
+    let f = focusable_fact(&h.rt);
+    let at = |f: &[u8], id: NodeId| f[id.index()];
+    assert_eq!((at(&f, button), at(&f, tab)), (1, 1), "focusable itself and a tab_index");
+    assert_eq!(at(&f, plain), 0, "no focus affordance");
+    assert_eq!(at(&f, hidden_btn), 0, "inside a display: none subtree");
+    assert_eq!(at(&f, disabled_btn), 0, "inside a disabled subtree");
+    assert_eq!(at(&f, overlay_btn), 0, "inside a closed overlay");
+    assert_eq!(at(&f, NodeId::ROOT), 0);
+    assert_eq!(f.iter().filter(|&&b| b != 0).count(), 2, "{f:?}");
+
+    // Show, enable and open everything; drop the button's affordance; remove the tab stop.
+    {
+        let mut tx = h.store.tx();
+        tx.edit::<Layout>(hidden_box).display(Display::Flex);
+        tx.edit::<Interaction>(disabled_box).disabled(false);
+        tx.edit::<Overlay>(overlay).options(OverlayFlags::OPEN);
+        tx.edit::<Interaction>(button).focusable(false);
+        tx.remove(tab);
+        tx.commit_into(&mut h.changes);
+    }
+    h.submit();
+    let f = focusable_fact(&h.rt);
+    assert_eq!((at(&f, hidden_btn), at(&f, disabled_btn), at(&f, overlay_btn)), (1, 1, 1));
+    assert_eq!((at(&f, button), at(&f, tab)), (0, 0), "lost affordance; removed slot");
+}

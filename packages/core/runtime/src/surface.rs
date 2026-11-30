@@ -491,6 +491,16 @@ impl SurfaceRuntime {
         Ok(inner.state.scene.hit_test(inner.active_store(), x, y))
     }
 
+    /// The deepest painted node at `(x, y)`: the press hit of the top-layer policy.
+    pub fn hit_test_painted(&self, x: f32, y: f32) -> Result<Option<NodeId>, RuntimeError> {
+        self.check_not_poisoned()?;
+        self.check_owner_thread()?;
+        let _guard = self.lock.hit_read_guard().ok_or(RuntimeError::SceneBusy)?;
+        // SAFETY: as `hit_test`: owner-thread affinity and `_guard` serialize `stacking_cache`.
+        let inner = unsafe { &*self.inner.get() };
+        Ok(inner.state.scene.hit_test_painted(inner.active_store(), x, y))
+    }
+
     pub fn hit_test_interaction(&self, x: f32, y: f32) -> Result<Option<NodeId>, RuntimeError> {
         self.check_not_poisoned()?;
         self.check_owner_thread()?;

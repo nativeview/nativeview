@@ -1,8 +1,11 @@
-// Whether a host consumes the press of a close-request key (`is_close_request_key`,
-// [INV:close-request-single-path]). The answer is decided once, on the press's first DOWN, from the
-// `close_target` scene fact, and kept for its repeats and its UP: the overlay is closed by the time
-// the UP arrives, so the UP of a consumed press is still consumed and a lone UP (its DOWN went
-// elsewhere) never is. The host forwards every DOWN and UP as a plain key itself.
+// The in-flight presses of the close-request keys (`is_close_request_key`,
+// [INV:close-request-single-path]): whether a host consumes each press and whether its UP is
+// forwarded at all. Every first DOWN of a close key starts a press; whether it is consumed is
+// decided there, from the `close_target` scene fact, and kept for its repeats and its UP (the
+// overlay is closed by the time the UP arrives). An UP without a recorded DOWN (its DOWN went
+// elsewhere, or a platform already synthesized the whole press, as AppKit's `cancelOperation:`
+// does before the real `keyUp:`) is dropped: never forwarded, never consumed. Other keys pass
+// through untracked. The host forwards every DOWN, and every UP this answers `forward` for.
 #pragma once
 
 #include <cstdint>
@@ -14,30 +17,46 @@ namespace nve::host {
 
 class CloseKeyPress {
  public:
+  /// The verdict on one UP.
+  struct Up {
+    bool forward = true;    ///< forward the UP (its DOWN was recorded, or it is no close key)
+    bool consumed = false;  ///< the host consumes the UP (its press was consumed)
+    constexpr bool operator==(const Up&) const noexcept = default;
+  };
+
   /// A DOWN of `key`; `close_target` is the last frame's fact (0: none). Returns whether it is consumed.
   [[nodiscard]] constexpr bool down(std::string_view key, bool repeat, uint32_t close_target) noexcept {
-    if (!repeat) consumed_ = close_target != 0u ? canonical(key) : std::string_view{};
-    return !consumed_.empty() && key == consumed_;
+    const uint8_t b = bit(key);
+    if (b != 0u && !repeat) {
+      in_flight_ |= b;
+      consumed_ = close_target != 0u ? static_cast<uint8_t>(consumed_ | b) : static_cast<uint8_t>(consumed_ & ~b);
+    }
+    return (in_flight_ & consumed_ & b) != 0u;
   }
 
-  /// The UP of `key`: consumed iff its DOWN was.
-  [[nodiscard]] constexpr bool up(std::string_view key) noexcept {
-    if (consumed_.empty() || key != consumed_) return false;
-    consumed_ = {};
-    return true;
+  /// The UP of `key`: forwarded iff its DOWN was recorded (or it is no close key), consumed iff its
+  /// press was.
+  [[nodiscard]] constexpr Up up(std::string_view key) noexcept {
+    const uint8_t b = bit(key);
+    if (b == 0u) return {true, false};
+    if ((in_flight_ & b) == 0u) return {false, false};
+    const Up verdict{true, (consumed_ & b) != 0u};
+    in_flight_ = static_cast<uint8_t>(in_flight_ & ~b);
+    consumed_ = static_cast<uint8_t>(consumed_ & ~b);
+    return verdict;
   }
 
  private:
-  /// The generated constant equal to `key` (static storage, never the caller's buffer), else empty.
-  static constexpr std::string_view canonical(std::string_view key) noexcept {
-    for (const std::string_view k : CLOSE_REQUEST_KEYS) {
-      if (k == key) return k;
+  /// Bit `i` for `CLOSE_REQUEST_KEYS[i]`, 0 for any other key.
+  static constexpr uint8_t bit(std::string_view key) noexcept {
+    for (uint8_t i = 0u; i < std::size(CLOSE_REQUEST_KEYS); ++i) {
+      if (CLOSE_REQUEST_KEYS[i] == key) return static_cast<uint8_t>(1u << i);
     }
-    return {};
+    return 0u;
   }
 
-  /// The close key whose in-flight press is consumed, else empty.
-  std::string_view consumed_;
+  uint8_t in_flight_ = 0u;
+  uint8_t consumed_ = 0u;
 };
 
 }  // namespace nve::host

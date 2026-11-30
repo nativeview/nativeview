@@ -192,6 +192,10 @@ void test_scene_reader_and_session_mock() {
     *out = NveSurfaceToken{1u, 7u};
     return NVE_RUNTIME_OK;
   };
+  mock_api.hit_test_painted = [](NveRuntimeHandle, float, float, uint32_t* out) -> int32_t {
+    *out = 1u;
+    return NVE_RUNTIME_OK;
+  };
 
   {
     auto sess = nve::host::RuntimeSession::create(&mock_api);

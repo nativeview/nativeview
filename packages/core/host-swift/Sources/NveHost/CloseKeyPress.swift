@@ -1,24 +1,50 @@
-/// Whether a host consumes the press of a close-request key (`isCloseRequestKey`,
-/// [INV:close-request-single-path]). The answer is decided once, on the press's first DOWN, from
-/// the `close_target` scene fact, and kept for its repeats and its UP: the overlay is closed by the
-/// time the UP arrives, so the UP of a consumed press is still consumed and a lone UP (its DOWN went
-/// elsewhere) never is. The host forwards every DOWN and UP as a plain key itself.
+/// The in-flight presses of the close-request keys (`isCloseRequestKey`,
+/// [INV:close-request-single-path]): whether a host consumes each press and whether its UP is
+/// forwarded at all. Every first DOWN of a close key starts a press; whether it is consumed is
+/// decided there, from the `close_target` scene fact, and kept for its repeats and its UP (the
+/// overlay is closed by the time the UP arrives). An UP without a recorded DOWN (its DOWN went
+/// elsewhere, or a platform already synthesized the whole press, as AppKit's `cancelOperation:`
+/// does before the real `keyUp:`) is dropped: never forwarded, never consumed. Other keys pass
+/// through untracked. The host forwards every DOWN, and every UP this answers `forward` for.
 public struct CloseKeyPress: Sendable {
-    /// The close key whose in-flight press is consumed, else `nil`.
-    private var consumed: String?
+    /// The verdict on one UP.
+    public struct Up: Equatable, Sendable {
+        /// Forward the UP to the runtime (its DOWN was recorded, or it is no close key).
+        public let forward: Bool
+        /// The host consumes the UP (its press was consumed).
+        public let consumed: Bool
+    }
+
+    /// Bit `i`: the press of `CloseRequestKey.all[i]` is in flight / consumed.
+    private var inFlight: UInt8 = 0
+    private var consumed: UInt8 = 0
 
     public init() {}
 
-    /// A DOWN of `key`; `closeTarget` is the last frame's fact (`0`: none). Returns whether it is consumed.
-    public mutating func down(_ key: String, repeat isRepeat: Bool, closeTarget: UInt32) -> Bool {
-        if !isRepeat { consumed = closeTarget != 0 && isCloseRequestKey(key) ? key : nil }
-        return key == consumed
+    private static func bit(_ key: String) -> UInt8 {
+        CloseRequestKey.all.firstIndex(of: key).map { 1 << $0 } ?? 0
     }
 
-    /// The UP of `key`: consumed iff its DOWN was.
-    public mutating func up(_ key: String) -> Bool {
-        guard key == consumed else { return false }
-        consumed = nil
-        return true
+    /// A DOWN of `key`; `closeTarget` is the last frame's fact (`0`: none). Returns whether it is consumed.
+    public mutating func down(_ key: String, repeat isRepeat: Bool, closeTarget: UInt32) -> Bool {
+        let b = Self.bit(key)
+        if b != 0, !isRepeat {
+            inFlight |= b
+            consumed = closeTarget != 0 ? consumed | b : consumed & ~b
+        }
+        return inFlight & consumed & b != 0
+    }
+
+    /// The UP of `key`: forwarded iff its DOWN was recorded (or it is no close key), consumed iff
+    /// its press was.
+    public mutating func up(_ key: String) -> Up {
+        let b = Self.bit(key)
+        guard b != 0 else { return Up(forward: true, consumed: false) }
+        guard inFlight & b != 0 else { return Up(forward: false, consumed: false) }
+        defer {
+            inFlight &= ~b
+            consumed &= ~b
+        }
+        return Up(forward: true, consumed: consumed & b != 0)
     }
 }

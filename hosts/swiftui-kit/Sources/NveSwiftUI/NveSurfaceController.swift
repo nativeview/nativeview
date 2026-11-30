@@ -272,7 +272,9 @@ public final class NveSurfaceController: ObservableObject {
     }
 
     /// The focused node (raw `NodeId`, `0`: none), tracked from the `focus` / `blur` events this
-    /// surface dispatches (its native controls report them).
+    /// surface dispatches (its native controls report them) and validated against every frame's
+    /// `focusable` fact: a node removed, hidden, disabled or closed without a `blur` drops it, so
+    /// close keys go to the root instead of a stale target.
     public private(set) var focusedNodeId: UInt32 = 0
     private var closeKeyPress = CloseKeyPress()
 
@@ -292,9 +294,14 @@ public final class NveSurfaceController: ObservableObject {
     /// `close_target` fact and kept for its repeats and UP (`CloseKeyPress`).
     @discardableResult
     public func forwardCloseKey(_ key: String, down: Bool, repeat isRepeat: Bool = false) -> Bool {
-        let consumed = down
-            ? closeKeyPress.down(key, repeat: isRepeat, closeTarget: store.closeRequestTarget?.raw ?? 0)
-            : closeKeyPress.up(key)
+        let consumed: Bool
+        if down {
+            consumed = closeKeyPress.down(key, repeat: isRepeat, closeTarget: store.closeRequestTarget?.raw ?? 0)
+        } else {
+            let up = closeKeyPress.up(key)
+            guard up.forward else { return false }  // an UP without a recorded DOWN is dropped
+            consumed = up.consumed
+        }
         let target = focusedNodeId != 0 ? focusedNodeId : NodeId.root.raw
         let modifiers = isRepeat ? UInt8(truncatingIfNeeded: EventFlags.modRepeat.rawValue) : 0
         dispatchEvent(NveEvent(
@@ -400,7 +407,10 @@ public final class NveSurfaceController: ObservableObject {
         let now = CACurrentMediaTime()
         let dt = lastTick == 0 ? 0 : Float(min(now - lastTick, 0.25))
         lastTick = now
-        if (try? session.tick(dt: dt)) == true { store.sync() }
+        if (try? session.tick(dt: dt)) == true {
+            store.sync()
+            if focusedNodeId != 0, !store.isFocusable(focusedNodeId) { focusedNodeId = 0 }
+        }
         isPaired = session.isPaired
         // Always drain: undrained events would pile up in the runtime while nobody listens.
         guard let batch = try? session.drainEmittedEvents(), batch.event_count > 0, let onEvent,

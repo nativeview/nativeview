@@ -162,7 +162,7 @@ class NveTopLayerPortalComposeTest {
         ctrl.render()
         assertEquals(open4(), ctrl.scene.closeTarget)
         assertFalse(ctrl.forwardCloseKey(KeyEvent.KEYCODE_ESCAPE, down = false), "nor while an overlay is open: its DOWN went elsewhere")
-        assertEquals(4, sent.size, "every DOWN and UP still reaches the runtime")
+        assertEquals(2, sent.size, "the press's DOWN and UP reach the runtime; the lone UPs are dropped")
     }
 
     @Test
@@ -233,7 +233,7 @@ class NveTopLayerPortalComposeTest {
                 return NveRuntimeAbi.STATUS_OK
             }
             override fun scrollBy(nodeId: Int, dxDp: Float, dyDp: Float): Int = NveRuntimeAbi.STATUS_OK
-            override fun hitTest(xDp: Float, yDp: Float): Int = hit()
+            override fun pressHit(xDp: Float, yDp: Float): Int = hit()
             override fun setProps(binMap: ByteArray, outChanged: BooleanArray?): Int = NveRuntimeAbi.STATUS_OK
             override fun drainEmittedEvents(): ByteArray? = null
             override fun snapshotState(): ByteArray? = null
@@ -247,7 +247,7 @@ class NveTopLayerPortalComposeTest {
             override fun applyHotPatch(patch: ByteArray, outChanged: BooleanArray?): Int = NveRuntimeAbi.STATUS_OK
             override fun measureSurface(
                 minWidthDp: Float, minHeightDp: Float, maxWidthDp: Float, maxHeightDp: Float, flags: Int,
-            ): dev.nve.host.RuntimeSurface.SurfaceMeasure? = null
+            ): dev.nve.host.SurfaceMeasure? = null
             override fun setIntrinsicSizeInvalidatedListener(listener: Runnable?): Int = NveRuntimeAbi.STATUS_OK
             override fun setHostCallbackBridge(bridge: NveHostBridge?): Int = NveRuntimeAbi.STATUS_OK
             override fun completeHostRequest(requestId: Long, hostStatus: Int, payload: ByteArray?): Int = NveRuntimeAbi.STATUS_OK

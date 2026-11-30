@@ -164,8 +164,8 @@ public final class NativeRuntime {
      */
     public static native int dispatchEvents(long handle, ByteBuffer ring, int length, int[] outChanged);
 
-    /** Topmost interactive raw {@code NodeId} at {@code (x, y)} logical points into {@code outNodeId[0]} ({@code 0} = none). */
-    public static native int hitTest(long handle, float x, float y, int[] outNodeId);
+    /** Deepest painted raw {@code NodeId} at {@code (x, y)} logical points into {@code outNodeId[0]} ({@code 0} = none). */
+    public static native int hitTestPainted(long handle, float x, float y, int[] outNodeId);
 
     /** Scrolls {@code nodeId} by {@code (dx, dy)}; writes the clamped offset to {@code outXY} when non-null. */
     public static native int scrollBy(long handle, int nodeId, float dx, float dy, float[] outXY);

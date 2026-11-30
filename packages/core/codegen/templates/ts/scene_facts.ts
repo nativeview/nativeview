@@ -89,11 +89,15 @@ export function resolveSceneFacts(
   return { {% for f in m.facts %}{{ f.camel() }}{% if !loop.last %}, {% endif %}{% endfor %} };
 }
 
-/** Input of {@link sceneFactEntries}: per-node facts are required, scalar ones default to `0`. */
+/**
+ * Input of {@link sceneFactEntries}: scalar facts default to `0`; an omitted per-node fact is all
+ * zeros over `nodeCapacity` slots (default: the length of the first per-node fact given).
+ */
 export interface SceneFactsInit {
+  readonly nodeCapacity?: number;
 {%- for f in m.facts %}
 {%- if f.per_node %}
-  readonly {{ f.camel() }}: Uint8Array;
+  readonly {{ f.camel() }}?: Uint8Array;
 {%- else %}
   readonly {{ f.camel() }}?: number;
 {%- endif %}
@@ -107,10 +111,12 @@ export function sceneFactEntries(facts: SceneFactsInit): SceneFactEntry[] {
     new DataView(out.buffer).setUint32(0, v >>> 0, true);
     return out;
   };
+  const cap = facts.nodeCapacity ?? [{% for f in m.facts %}{% if f.per_node %}facts.{{ f.camel() }}, {% endif %}{% endfor %}].find((b) => b !== undefined)?.length ?? 0;
+  const perNode = (b: Uint8Array | undefined): Uint8Array => b ?? new Uint8Array(cap);
   return [
 {%- for f in m.facts %}
 {%- if f.per_node %}
-    { idLo: SCENE_FACT_{{ f.screaming() }}_ID[0], idHi: SCENE_FACT_{{ f.screaming() }}_ID[1], stride: {{ f.stride }}, count: facts.{{ f.camel() }}.length, data: facts.{{ f.camel() }} },
+    { idLo: SCENE_FACT_{{ f.screaming() }}_ID[0], idHi: SCENE_FACT_{{ f.screaming() }}_ID[1], stride: {{ f.stride }}, count: perNode(facts.{{ f.camel() }}).length, data: perNode(facts.{{ f.camel() }}) },
 {%- else %}
     { idLo: SCENE_FACT_{{ f.screaming() }}_ID[0], idHi: SCENE_FACT_{{ f.screaming() }}_ID[1], stride: {{ f.stride }}, count: 1, data: u32(facts.{{ f.camel() }} ?? 0) },
 {%- endif %}

@@ -8,6 +8,7 @@ import dev.nve.host.EventRingWriter;
 import dev.nve.host.HybridRuntime;
 import dev.nve.host.NativeRuntime;
 import dev.nve.host.RuntimeSurface;
+import dev.nve.host.SurfaceMeasure;
 import dev.nve.host.SceneReader;
 import dev.nve.host.TableReader;
 import dev.nve.host.generated.NveAbi;
@@ -403,16 +404,16 @@ public final class EventsJniTest {
                         "measureSurface respects [min,max] bounds");
                 c.that(rawMeasure[2] != 999f && rawMeasure[3] != 999f,
                         "measureSurface overwrites baseline slots");
-                final RuntimeSurface.SurfaceMeasure dry = sf.measureSurface(
+                final SurfaceMeasure dry = sf.measureSurface(
                         0f, 0f, 200f, 400f, NveRuntimeAbi.MEASURE_FLAG_DRY_RUN);
                 c.that(dry != null && dry.width == rawMeasure[0] && dry.height == rawMeasure[1]
                         && Float.floatToIntBits(dry.firstBaseline) == Float.floatToIntBits(rawMeasure[2])
                         && Float.floatToIntBits(dry.lastBaseline) == Float.floatToIntBits(rawMeasure[3]),
                         "SurfaceMeasure wrapper mirrors JNI measureSurface output");
-                final RuntimeSurface.SurfaceMeasure finiteBase = new RuntimeSurface.SurfaceMeasure(100f, 40f, 12f, 34f);
+                final SurfaceMeasure finiteBase = new SurfaceMeasure(100f, 40f, 12f, 34f);
                 c.that(finiteBase.hasFirstBaseline() && finiteBase.hasLastBaseline(),
                         "SurfaceMeasure finite baselines report true");
-                final RuntimeSurface.SurfaceMeasure ideal = sf.measureSurface(
+                final SurfaceMeasure ideal = sf.measureSurface(
                         0f, 0f, Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY,
                         NveRuntimeAbi.MEASURE_FLAG_DRY_RUN | NveRuntimeAbi.MEASURE_FLAG_IDEAL);
                 c.that(ideal != null && Float.isFinite(ideal.width) && Float.isFinite(ideal.height),
@@ -429,7 +430,7 @@ public final class EventsJniTest {
                     c.eq(layoutSf.setViewport(300f, 600f, 1f), NveRuntimeAbi.STATUS_OK, "resize layout-only app");
                     c.that(layoutSf.render(), "render layout-only app (2nd, cached unsupported)");
                     c.eq(layoutSf.lastError(), "", "lastError stays empty after render without NVE_IFACE_COMPONENT (2nd)");
-                    final RuntimeSurface.SurfaceMeasure custom = layoutSf.measureSurface(
+                    final SurfaceMeasure custom = layoutSf.measureSurface(
                             0f, 0f, 500f, 500f, NveRuntimeAbi.MEASURE_FLAG_DRY_RUN);
                     c.that(custom != null && custom.width == 123.5f && custom.height == 45.25f,
                             "NVE_IFACE_LAYOUT measureSurface returns app dimensions");
@@ -650,12 +651,12 @@ public final class EventsJniTest {
                 Arrays.fill(largePayload, (byte) 0x5A);
                 final int[] workerStatuses = new int[5];
                 final Thread worker = new Thread(() -> {
-                    workerStatuses[0] = sf.completeHostRequest(
+                    workerStatuses[0] = sf.hostIngress().completeHostRequest(
                             pendingReqId.get(), HybridRuntime.HostStatus.OK.code, "async-ok".getBytes(StandardCharsets.UTF_8));
-                    workerStatuses[1] = sf.pushHostEvent(0x0014, 7, new byte[] {9, 9});
-                    workerStatuses[2] = sf.publishHostChannel(42, 1, largePayload);
-                    workerStatuses[3] = sf.pushHostEvent(0x0014, 8, (byte[]) null);
-                    workerStatuses[4] = sf.publishHostChannel(43, 0, new byte[0]);
+                    workerStatuses[1] = sf.hostIngress().pushHostEvent(0x0014, 7, new byte[] {9, 9});
+                    workerStatuses[2] = sf.hostIngress().publishHostChannel(42, 1, largePayload);
+                    workerStatuses[3] = sf.hostIngress().pushHostEvent(0x0014, 8, (byte[]) null);
+                    workerStatuses[4] = sf.hostIngress().publishHostChannel(43, 0, new byte[0]);
                 });
                 worker.start();
                 worker.join();
@@ -698,7 +699,7 @@ public final class EventsJniTest {
             }
 
             // Closed RuntimeSurface.directEventEmit must return NveModStatus::InvalidArg (-4), not +1 (OkNone).
-            c.eq(closedSurface.directEventEmit(0, 0, 1, 1, 0, null), dev.nve.host.generated.NveAbi.MOD_INVALID_ARG,
+            c.eq(closedSurface.hostIngress().directEventEmit(0, 0, 1, 1, 0, null), dev.nve.host.generated.NveAbi.MOD_INVALID_ARG,
                     "closed directEventEmit returns MOD_INVALID_ARG (-4)");
             // Null-clearing teardown calls on a closed RuntimeSurface must be idempotent no-ops, while non-null throws.
             c.eq(closedSurface.setTextMeasurer(null), NveRuntimeAbi.STATUS_OK, "closed setTextMeasurer(null) is no-op");
@@ -736,9 +737,9 @@ public final class EventsJniTest {
             }
             // If `close()` held `handleLock` while clearing callbacks, these would AB-BA deadlock!
             holder[0].isPaired();
-            holder[0].completeHostRequest(1L, HybridRuntime.HostStatus.OK.code, new byte[] {1});
-            holder[0].pushHostEvent(0x0010, 1, new byte[] {2});
-            holder[0].publishHostChannel(1, 0, new byte[] {3});
+            holder[0].hostIngress().completeHostRequest(1L, HybridRuntime.HostStatus.OK.code, new byte[] {1});
+            holder[0].hostIngress().pushHostEvent(0x0010, 1, new byte[] {2});
+            holder[0].hostIngress().publishHostChannel(1, 0, new byte[] {3});
             callbackSawHandleLockCalls.set(true);
         });
         holder[0] = sf;

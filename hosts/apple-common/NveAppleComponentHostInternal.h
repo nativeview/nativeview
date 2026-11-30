@@ -4,6 +4,7 @@
 
 #include <nve/host/close_key_press.hpp>
 #include <nve/host/controlled_text.hpp>
+#include <nve/host/owned_events.hpp>
 #include <nve/host/host_session.hpp>
 #include <nve/host/top_layer_policy.hpp>
 
@@ -44,6 +45,9 @@ NS_ASSUME_NONNULL_BEGIN
   uint32_t _surfaceId;
   /// The in-flight close-key press's consumption, decided on its first DOWN.
   nve::host::CloseKeyPress _closeKeyPress;
+  /// Reused event batches of a forwarded key and of one press's light-dismiss closes.
+  nve::host::OwnedEvents _keyEvents;
+  nve::host::OwnedEvents _pressCloses;
   BOOL _appAttached;
   BOOL _pairRequested;
   BOOL _hasReplayedFrame0;

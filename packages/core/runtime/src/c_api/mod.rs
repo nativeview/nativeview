@@ -288,6 +288,21 @@ unsafe extern "C" fn rt_hit_test(
     })
 }
 
+unsafe extern "C" fn rt_hit_test_painted(
+    handle: NveRuntimeHandle,
+    x: f32,
+    y: f32,
+    out_node_id: *mut NodeId,
+) -> i32 {
+    with_runtime("nve_runtime::hit_test_painted", handle, |rt| {
+        let out = required(out_node_id, "null out_node_id")?;
+        let hit = rt.hit_test_painted(x, y)?;
+        // SAFETY: `out` is a non-null caller out slot.
+        unsafe { out.write(hit.unwrap_or(NodeId::NULL)) };
+        Ok(())
+    })
+}
+
 unsafe extern "C" fn rt_scroll_by(
     handle: NveRuntimeHandle,
     node_id: NodeId,
@@ -453,6 +468,7 @@ static RUNTIME_API: NveRuntimeApi = NveRuntimeApi {
     direct_async_done: crate::direct::nve_runtime_direct_async_done,
     direct_event_emit: crate::direct::nve_runtime_direct_event_emit,
     direct_surface_token: host::rt_direct_surface_token,
+    hit_test_painted: rt_hit_test_painted,
 };
 
 /// Single exported C ABI entry point for `libnve_runtime`.

@@ -159,17 +159,19 @@ final class NveSceneTree {
     return r < 0 ? null : _deepestAt(w, r, point, Offset.zero, accept);
   }
 
-  /// Outcome of a primary pointer DOWN at [point] against the open overlays (the shared
-  /// [OverlaySlab.pressOutcome] policy on this tree's hit node); [dismiss] receives every overlay
-  /// a light dismiss closes, front to back.
-  TopLayerPress topLayerPress(Offset point, {NveTreeWalk? walk, void Function(int nodeId)? dismiss}) {
-    final ov = s.overlays;
-    if (ov.count == 0) {
-      return (outcome: OverlayPress.none, target: 0, modalBarrier: false);
-    }
+  /// The press hit node (raw `NodeId`, `0`: none) at [point]: the deepest painted node, the one
+  /// hit a press feeds to the top-layer policy and to press focus (the `nve_layout::top_layer_press`
+  /// host contract).
+  int pressHit(Offset point, {NveTreeWalk? walk}) {
     final hit = deepestAt(point, (_) => true, walk: walk);
-    return ov.pressOutcome(point.dx, point.dy, hit == null ? 0 : s.nodeId(hit), dismiss);
+    return hit == null ? 0 : s.nodeId(hit);
   }
+
+  /// Outcome of a primary pointer DOWN at [point] on press hit [hit] (default: [pressHit])
+  /// against the open overlays (the shared [OverlaySlab.pressOutcome] policy); [dismiss] receives
+  /// every overlay a light dismiss closes, front to back.
+  TopLayerPress topLayerPress(Offset point, {int? hit, NveTreeWalk? walk, void Function(int nodeId)? dismiss}) =>
+      s.overlays.pressOutcome(point.dx, point.dy, hit ?? pressHit(point, walk: walk), dismiss);
 
   /// `true` when [point] lands on a modal or scrim backdrop that blocks background scroll.
   bool isBlockedByModalBackdrop(Offset point, {NveTreeWalk? walk}) {

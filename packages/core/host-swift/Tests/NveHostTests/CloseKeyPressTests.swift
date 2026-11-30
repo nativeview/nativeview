@@ -1,27 +1,36 @@
 import XCTest
 @testable import NveHost
 
-/// `CloseKeyPress`: consumption is decided on the first DOWN and kept for repeats and the UP (the
-/// same cases as the Java `CloseKeyPressTest` and the Dart suite).
+/// `CloseKeyPress`: consumption is decided on the first DOWN and kept for repeats and the UP; an UP
+/// without a recorded DOWN is dropped (the same cases as the C++, Java and Dart suites).
 final class CloseKeyPressTests: XCTestCase {
-    func testConsumptionIsDecidedOnTheFirstDownAndKeptThroughTheUp() {
+    private let fwd = CloseKeyPress.Up(forward: true, consumed: false)
+    private let eaten = CloseKeyPress.Up(forward: true, consumed: true)
+    private let dropped = CloseKeyPress.Up(forward: false, consumed: false)
+
+    func testConsumptionIsDecidedOnTheFirstDownAndLoneUpsAreDropped() {
         let esc = CloseRequestKey.escape, back = CloseRequestKey.goBack
         var p = CloseKeyPress()
         XCTAssertFalse(p.down(esc, repeat: false, closeTarget: 0), "no close target")
-        XCTAssertFalse(p.up(esc))
+        XCTAssertEqual(p.up(esc), fwd, "an unconsumed press's UP is still forwarded")
         XCTAssertTrue(p.down(esc, repeat: false, closeTarget: 7), "owned DOWN")
         XCTAssertTrue(p.down(esc, repeat: true, closeTarget: 0), "repeat follows the first DOWN, not the current fact")
-        XCTAssertTrue(p.up(esc), "UP follows the DOWN although the overlay closed")
-        XCTAssertFalse(p.up(esc), "a lone UP is never consumed")
+        XCTAssertEqual(p.up(esc), eaten, "UP follows the DOWN although the overlay closed")
+        XCTAssertEqual(p.up(esc), dropped, "a lone UP (AppKit's keyUp: after cancelOperation:) is dropped")
         var orphan = CloseKeyPress()
         XCTAssertFalse(orphan.down(back, repeat: true, closeTarget: 7), "orphan repeat")
+        XCTAssertEqual(orphan.up(back), dropped, "a press whose first DOWN went elsewhere")
         XCTAssertFalse(p.down("Enter", repeat: false, closeTarget: 7), "Enter is no close key")
-        XCTAssertFalse(p.up("Enter"))
+        XCTAssertEqual(p.up("Enter"), fwd, "other keys pass through")
         XCTAssertTrue(p.down(back, repeat: false, closeTarget: 7))
-        XCTAssertFalse(p.up(esc), "UP matches its own key")
-        XCTAssertTrue(p.up(back))
+        XCTAssertEqual(p.up(esc), dropped, "UP matches its own key")
+        XCTAssertEqual(p.up(back), eaten)
+        XCTAssertFalse(p.down(esc, repeat: false, closeTarget: 0))
+        XCTAssertTrue(p.down(back, repeat: false, closeTarget: 7), "two keys in flight at once")
+        XCTAssertEqual(p.up(esc), fwd)
+        XCTAssertEqual(p.up(back), eaten)
         XCTAssertTrue(p.down(esc, repeat: false, closeTarget: 7))
         XCTAssertFalse(p.down(esc, repeat: false, closeTarget: 0), "re-decided per press")
-        XCTAssertFalse(p.up(esc))
+        XCTAssertEqual(p.up(esc), fwd)
     }
 }

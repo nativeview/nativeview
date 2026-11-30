@@ -231,8 +231,8 @@ impl SurfaceState {
             .extend(self.scene.open_overlays().iter().map(|ro| ro.overlay_item()));
 
         let rows_slice = store.node_rows();
-        let (facts, fact_count) =
-            self.published_facts.publish(Some((&self.scene, &self.delta.box_kinds)), rows_slice.len());
+        let frame = crate::scene_facts::FactFrame { scene: &self.scene, store, box_kinds: &self.delta.box_kinds };
+        let (facts, fact_count) = self.published_facts.publish(Some(frame), rows_slice.len());
         let text_slab = store.text_slab();
         let children_slab = store.children_slab();
         if let Some(p) = self.scene.paragraphs_mut() {

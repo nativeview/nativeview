@@ -216,13 +216,14 @@ JNIEXPORT jint JNICALL Java_dev_nve_host_NativeRuntime_tick(JNIEnv* env, jclass,
   return status_of(*s, st);
 }
 
-JNIEXPORT jint JNICALL Java_dev_nve_host_NativeRuntime_hitTest(JNIEnv* env, jclass, jlong handle, jfloat x, jfloat y,
+JNIEXPORT jint JNICALL Java_dev_nve_host_NativeRuntime_hitTestPainted(JNIEnv* env, jclass, jlong handle, jfloat x, jfloat y,
                                                               jintArray out_node) {
   AndroidSurface* s = owned_surface(handle);
   if (s == nullptr) return NVE_RUNTIME_INVALID_ARG;
   release_scene(*s);
   uint32_t node = 0u;
-  NveRuntimeStatus st = std::isfinite(x) && std::isfinite(y) ? s->session.hit_test(x, y, &node) : NVE_RUNTIME_NOT_FOUND;
+  NveRuntimeStatus st =
+      std::isfinite(x) && std::isfinite(y) ? s->session.hit_test_painted(x, y, &node) : NVE_RUNTIME_NOT_FOUND;
   if (st == NVE_RUNTIME_NOT_FOUND) {
     node = 0u;  // a miss is not an error
     st = NVE_RUNTIME_OK;

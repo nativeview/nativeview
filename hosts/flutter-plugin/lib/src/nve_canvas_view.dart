@@ -150,6 +150,9 @@ class RenderNveCanvas extends RenderBox {
   final NveCanvasSemanticsAssembler _semantics = NveCanvasSemanticsAssembler();
   final Map<int, _Gesture> _gestures = <int, _Gesture>{};
 
+  /// Scratch for the overlays one press light-dismisses (reused: no per-press allocation).
+  final List<int> _dismissed = <int>[];
+
   NveCanvasController get controller => _controller;
   set controller(NveCanvasController value) {
     if (identical(value, _controller)) {
@@ -273,29 +276,24 @@ class RenderNveCanvas extends RenderBox {
       case PointerDownEvent(:final pointer, :final buttons):
         focusNode?.requestFocus();
         // Light dismiss and focus move only on a primary press (W3C `isPrimary` with button 0, the
-        // Skia / Web rule): the first pointer of a gesture with the primary button alone. The
-        // dismissing press and any press behind a modal barrier reach nothing beneath.
+        // Skia / Web rule): the first pointer of a gesture with the primary button alone. One
+        // deepest-painted hit feeds the top-layer policy and press focus. Like every host (the
+        // `nve_layout::top_layer_press` contract): the closes go first, then the press continues
+        // (focus, `pointerDown`) unless a modal stopped it, so a dismissing press is not swallowed.
         final primary = buttons == kPrimaryButton && _gestures.isEmpty;
-        final dismissed = <int>[];
-        final press = c.topLayerPress(p, dismissed.add);
-        switch (press.outcome) {
-          case OverlayPress.lightDismiss:
-            if (primary) {
-              c.dispatchClose(dismissed);
-              return;
-            }
-            if (press.modalBarrier) {
-              return;
-            }
-          case OverlayPress.blockedByModal:
-            return;
-          default:
+        final pressHit = c.pressHit(p);
+        _dismissed.clear();
+        final press = c.topLayerPress(p, pressHit, _dismissed.add);
+        if (primary && press.outcome == OverlayPress.lightDismiss) {
+          c.dispatchClose(_dismissed);
         }
-        final hit = c.hitTest(p);
+        if (press.modalBarrier) {
+          return;
+        }
         if (primary) {
-          c.focusOnPress(hit);
+          c.focusOnPress(pressHit);
         }
-        final g = _gestures[pointer] = _Gesture(hit, c.scrollableAt(p), p, primary: primary);
+        final g = _gestures[pointer] = _Gesture(c.hitTest(p), c.scrollableAt(p), p, primary: primary);
         if (g.target case final target?) {
           c.dispatch([
             RuntimeEvent.pointer(NveInteractionEvent.pointerDown, target, p.dx, p.dy,

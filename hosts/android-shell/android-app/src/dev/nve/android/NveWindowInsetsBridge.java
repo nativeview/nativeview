@@ -22,7 +22,7 @@ import java.util.List;
 /**
  * Pure Android SDK (zero AndroidX, {@code minSdk 24}) observer that forwards live
  * {@code KeyboardInsets} (8B LE) and {@code SafeAreaInsets} (16B LE) directly into
- * {@code RuntimeSurface.pushHostEvent(NVE_SERVICE_WINDOW, ...)} using pre-allocated byte buffers
+ * {@code RuntimeSurface.hostIngress().pushHostEvent(NVE_SERVICE_WINDOW, ...)} using pre-allocated byte buffers
  * with deduplication (zero steady-state allocations on 120Hz IME animation frames).
  */
 final class NveWindowInsetsBridge {

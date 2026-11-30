@@ -439,6 +439,6 @@ const _: () = {
     assert!(size_of::<NveSceneView>() == 232);
     assert!(size_of::<NveSceneFact>() == 24);
     assert!(align_of::<NveSceneView>() == 8);
-    assert!(size_of::<crate::runtime::NveRuntimeApi>() == 16 + 43 * 8);
+    assert!(size_of::<crate::runtime::NveRuntimeApi>() == 16 + 44 * 8);
     assert!(align_of::<crate::runtime::NveRuntimeApi>() == 8);
 };

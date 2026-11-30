@@ -154,15 +154,23 @@ NvePlatformView *first_key_view(NvePlatformView *view) {
   const char *utf8 = key.UTF8String;
   if (utf8 == nullptr || !nve::host::is_close_request_key(utf8)) return NO;
   const std::string_view k{utf8};
-  const bool consumed =
-      down ? _closeKeyPress.down(k, repeat, [_reconciler topLayer].close_target()) : _closeKeyPress.up(k);
+  bool consumed = false;
+  if (down) {
+    consumed = _closeKeyPress.down(k, repeat, [_reconciler topLayer].close_target());
+  } else {
+    // AppKit's field editor turns Escape into `cancelOperation:` (a whole DOWN + UP) before the
+    // real `keyUp:` arrives: that UP has no recorded DOWN and is dropped.
+    const nve::host::CloseKeyPress::Up up = _closeKeyPress.up(k);
+    if (!up.forward) return NO;
+    consumed = up.consumed;
+  }
   const uint32_t focused = [self _focusedNodeId];
   const uint32_t target = focused != 0u ? focused : nve::host::kRootIndex;
-  nve::host::OwnedEvents evs;
-  if (evs.push_key(_surfaceId, target, nve::apple::current_timestamp_us(),
-                   down ? NVE_INTERACTION_EVENT_KEY_DOWN : NVE_INTERACTION_EVENT_KEY_UP, k, {},
-                   repeat ? NVE_EVENT_FLAG_MOD_REPEAT : 0u)) {
-    [self _dispatchBatch:evs.batch()];
+  _keyEvents.clear();  // reused: no per-key allocation
+  if (_keyEvents.push_key(_surfaceId, target, nve::apple::current_timestamp_us(),
+                          down ? NVE_INTERACTION_EVENT_KEY_DOWN : NVE_INTERACTION_EVENT_KEY_UP, k, {},
+                          repeat ? NVE_EVENT_FLAG_MOD_REPEAT : 0u)) {
+    [self _dispatchBatch:_keyEvents.batch()];
   }
   return consumed ? YES : NO;
 }
@@ -175,11 +183,10 @@ NvePlatformView *first_key_view(NvePlatformView *view) {
 
 - (BOOL)pressTopLayerAtPoint:(CGPoint)point hitView:(nullable NvePlatformView *)hitView {
   if (_reconciling || [_reconciler topLayer].empty()) return NO;
-  nve::host::OwnedEvents closes;
   const nve::host::PressResult r =
       nve::host::top_layer_press(_session, static_cast<float>(point.x), static_cast<float>(point.y),
-                                 [self _nodeIdAtOrAbove:hitView], closes, _surfaceId, nve::apple::current_timestamp_us());
-  if (!closes.empty()) [self _dispatchBatch:closes.batch()];  // every light-dismissed overlay, one batch
+                                 [self _nodeIdAtOrAbove:hitView], _pressCloses, _surfaceId, nve::apple::current_timestamp_us());
+  if (!_pressCloses.empty()) [self _dispatchBatch:_pressCloses.batch()];  // every light-dismissed overlay, one batch
   return r.modal_barrier ? YES : NO;
 }
 

@@ -89,7 +89,7 @@ pub(crate) fn emit_android_view_manager_kt(spec: &NveExportSpec) -> String {
     }
     writeln!(out, "import dev.nve.host.BinWriter");
     writeln!(out, "import dev.nve.host.EventRingReader");
-    writeln!(out, "import dev.nve.host.RuntimeSurface");
+    writeln!(out, "import dev.nve.host.SurfaceMeasure");
     writeln!(out, "import dev.nve.host.generated.NveAbi");
     writeln!(out, "import dev.nve.host.generated.NveRuntimeAbi");
     writeln!(out, "import java.util.concurrent.Executor");
@@ -215,7 +215,7 @@ fn emit_host_view(out: &mut CodeWriter, name: &str, snake: &str) {
     );
     writeln!(
         out,
-        "    ): RuntimeSurface.SurfaceMeasure? = controller?.measureSurface(minWidthDp, minHeightDp, maxWidthDp, maxHeightDp, flags)"
+        "    ): SurfaceMeasure? = controller?.measureSurface(minWidthDp, minHeightDp, maxWidthDp, maxHeightDp, flags)"
     );
     writeln!(out);
     writeln!(out, "    fun dispose() {{");
@@ -317,7 +317,7 @@ fn emit_view_manager(
     );
     writeln!(
         out,
-        "    ): RuntimeSurface.SurfaceMeasure? = _view.measureSurface(minWidthDp, minHeightDp, maxWidthDp, maxHeightDp, flags)"
+        "    ): SurfaceMeasure? = _view.measureSurface(minWidthDp, minHeightDp, maxWidthDp, maxHeightDp, flags)"
     );
 
     // Typed @ReactProp setters eagerly encoding binary `NveBinValue` bytes (zero captured bridge refs, zero closures)

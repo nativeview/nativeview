@@ -42,16 +42,13 @@ pub(super) fn is_focusable(backend: &ShellSkiaBackend, store: &NodeStore, id: No
     nve_engine::is_focusable_node(store, &backend.layout_tree().scene().style_cascade(), id)
 }
 
-/// Focus target of a primary press at `(x, y)` ([`nve_engine::press_focus_target`]).
+/// Focus target of a primary press on press hit `hit` (the deepest painted node;
+/// [`nve_engine::press_focus_target`]).
 pub(super) fn press_focus_at(
     store: &NodeStore,
     backend: &ShellSkiaBackend,
-    x: f32,
-    y: f32,
+    hit: Option<NodeId>,
 ) -> Option<NodeId> {
-    let hit = backend
-        .hit_test_interaction(store, x, y)
-        .or_else(|| backend.hit_test(store, x, y));
     nve_engine::press_focus_target(
         store,
         &backend.layout_tree().scene().style_cascade(),

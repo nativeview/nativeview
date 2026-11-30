@@ -7,8 +7,10 @@
  * runtime scene facts (`SceneReader.facts`), never derived here. Items are read by index, never
  * decoded into objects.
  *
- * The items and, while an overlay is open, the scene tree's parent links are a snapshot:
- * `pressOutcome` / `isWithin` stay valid after the frame's linear memory is reused.
+ * The items and, while an overlay is open, the scene tree's parent links are a snapshot (the links
+ * in a grow-only {@link TopLayerTreeScratch} a host reuses for every frame): `pressOutcome` /
+ * `isWithin` stay valid after the frame's linear memory is reused, until the next slab captured
+ * into the same scratch.
  * `topLayerState` reads the frame and is valid only while it is.
  */
 import {
@@ -134,6 +136,16 @@ export function topLayerPress(
 let seen = new Uint32Array(0);
 let stamp = 0;
 
+/**
+ * Grow-only buffers for an {@link OverlaySlab}'s scene-tree capture (live node id and parent id per
+ * slot), reused across a host's frames: no per-frame `nodeCapacity` allocation while an overlay is
+ * open. A slab captured into it is valid until the next slab captured into it.
+ */
+export class TopLayerTreeScratch {
+  ids = new Uint32Array(0);
+  parents = new Uint32Array(0);
+}
+
 export class OverlaySlab implements TopLayerTree {
   readonly count: number;
   private readonly items: DataView;
@@ -141,6 +153,8 @@ export class OverlaySlab implements TopLayerTree {
   /** Captured live node id per slot (`0`: dead) and its parent id, while an overlay is open. */
   private readonly treeIds: Uint32Array;
   private readonly treeParents: Uint32Array;
+  /** Slots of the capture (the scratch may be longer, from a bigger earlier frame). */
+  private readonly treeLen: number;
   private readonly scene: SceneReader;
   /** The `topmost_modal` fact the press reads (`0`: none), captured with the items. */
   private readonly topmostModal: number;
@@ -148,8 +162,9 @@ export class OverlaySlab implements TopLayerTree {
   /**
    * Validates `items` against `scene`'s rows and its `top_layer_states` scene fact (`states`,
    * already validated by `resolveSceneFacts`); throws `SceneError` on the first invalid entry.
+   * The tree capture goes into `treeScratch` (a fresh one when omitted).
    */
-  constructor(scene: SceneReader, items: DataView, states: Uint8Array, topmostModal: number) {
+  constructor(scene: SceneReader, items: DataView, states: Uint8Array, topmostModal: number, treeScratch = new TopLayerTreeScratch()) {
     this.scene = scene;
     this.topmostModal = topmostModal;
     const cap = scene.nodeCapacity;
@@ -191,13 +206,17 @@ export class OverlaySlab implements TopLayerTree {
       }
     }
     this.items = this.count === 0 ? items : new DataView(items.buffer.slice(items.byteOffset, items.byteOffset + items.byteLength));
-    const slots = this.count === 0 ? 0 : cap;
-    this.treeIds = new Uint32Array(slots);
-    this.treeParents = new Uint32Array(slots);
-    for (let i = 1; i < slots; i++) {
-      if (!scene.isLive(i)) continue;
-      this.treeIds[i] = scene.nodeId(i);
-      this.treeParents[i] = scene.parentId(i);
+    this.treeLen = this.count === 0 ? 0 : cap;
+    if (treeScratch.ids.length < this.treeLen) {
+      treeScratch.ids = new Uint32Array(this.treeLen);
+      treeScratch.parents = new Uint32Array(this.treeLen);
+    }
+    this.treeIds = treeScratch.ids;
+    this.treeParents = treeScratch.parents;
+    for (let i = 0; i < this.treeLen; i++) {
+      const live = i > 0 && scene.isLive(i);
+      this.treeIds[i] = live ? scene.nodeId(i) : 0;
+      this.treeParents[i] = live ? scene.parentId(i) : 0;
     }
   }
 
@@ -286,9 +305,9 @@ export class OverlaySlab implements TopLayerTree {
   /** Inclusive containment over the captured tree (valid after the frame is reused). O(depth). */
   isWithin(node: number, ancestor: number): boolean {
     let cur = node >>> 0;
-    for (let depth = 0; cur !== 0 && depth <= this.treeIds.length; depth++) {
+    for (let depth = 0; cur !== 0 && depth <= this.treeLen; depth++) {
       const idx = cur & 0xffffff;
-      if (idx >= this.treeIds.length || this.treeIds[idx] !== cur) return false;
+      if (idx >= this.treeLen || this.treeIds[idx] !== cur) return false;
       if (cur === ancestor >>> 0) return true;
       cur = this.treeParents[idx]!;
     }

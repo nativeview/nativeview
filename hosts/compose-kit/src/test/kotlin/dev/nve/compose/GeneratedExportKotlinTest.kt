@@ -41,7 +41,7 @@ import dev.nve.host.BinTag
 import dev.nve.host.BinWriter
 import dev.nve.host.EventRingWriter
 import dev.nve.host.HybridRuntime
-import dev.nve.host.RuntimeSurface
+import dev.nve.host.SurfaceMeasure
 import dev.nve.host.generated.NveAbi
 import dev.nve.host.generated.NveRuntimeAbi
 import dev.nve.host.generated.NveTables
@@ -251,7 +251,7 @@ class GeneratedExportKotlinTest {
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
         val reactContext = ThemedReactContext(activity)
         val host = FakeRuntimeHost(simpleScene()).apply { throwOnClosedStructural = true }
-        host.measuredResult = RuntimeSurface.SurfaceMeasure(180f, 64f, Float.NaN, Float.NaN)
+        host.measuredResult = SurfaceMeasure(180f, 64f, Float.NaN, Float.NaN)
         val controller = NveSurfaceController(host)
         val manager = NveCounterCardViewManager()
         val view = NveCounterCardHostView(reactContext).apply { id = 77 }

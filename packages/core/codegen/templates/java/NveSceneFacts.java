@@ -109,16 +109,21 @@ public final class NveSceneFacts {
     public static final String CLOSE_KEY_{{ k.screaming() }} = "{{ k.value }}";
 {%- endfor %}
 
-    /** Whether {@code key} is a close-request key (exact, case-sensitive). */
-    public static boolean isCloseRequestKey(String key) {
-        if (key == null) return false;
+    /** Index of close-request key {@code key} in registry order (exact, case-sensitive), else {@code -1}. */
+    public static int closeRequestKeyIndex(String key) {
+        if (key == null) return -1;
         switch (key) {
 {%- for k in m.close_keys %}
             case CLOSE_KEY_{{ k.screaming() }}:
+                return {{ loop.index0 }};
 {%- endfor %}
-                return true;
             default:
-                return false;
+                return -1;
         }
+    }
+
+    /** Whether {@code key} is a close-request key (exact, case-sensitive). */
+    public static boolean isCloseRequestKey(String key) {
+        return closeRequestKeyIndex(key) >= 0;
     }
 }

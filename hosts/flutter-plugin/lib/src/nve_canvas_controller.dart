@@ -244,18 +244,20 @@ class NveCanvasController extends ChangeNotifier {
   final ValueNotifier<int> _closeRequestTarget = ValueNotifier<int>(0);
 
   /// The focused node (raw `NodeId`), `0` when none. The canvas owns focus: a primary press moves
-  /// it ([focusOnPress]) and the runtime hears it as `Focus` / `Blur`.
-  int get focusedNodeId => _focused != 0 && withTree((t) => t.s.isFocusable(_focused)) ? _focused : 0;
+  /// it ([focusOnPress]) and the runtime hears it as `Focus` / `Blur`. Every published frame
+  /// validates it against the runtime's `focusable` fact: a node removed, hidden, disabled or
+  /// closed drops it (keys then go to the root).
+  int get focusedNodeId => _focused;
   int _focused = 0;
 
-  /// Moves focus for a primary press on raw [hit] (`null`: nothing hit) by the engine's press-focus
-  /// rule ([PressFocus.pressFocusTarget]), sending `Blur` / `Focus` on a change.
-  void focusOnPress(int? hit) {
+  /// Moves focus for a primary press on raw press hit [hit] ([pressHit]; `0`: nothing hit) by the
+  /// engine's press-focus rule ([PressFocus.pressFocusTarget]), sending `Blur` / `Focus` on a change.
+  void focusOnPress(int hit) {
     if (isDisposed) {
       return;
     }
     final current = focusedNodeId;
-    final next = hit == null ? 0 : withTree((t) => t.s.pressFocusTarget(hit, current));
+    final next = hit == 0 ? 0 : withTree((t) => t.s.pressFocusTarget(hit, current));
     if (next == current) {
       return;
     }
@@ -280,8 +282,16 @@ class NveCanvasController extends ChangeNotifier {
     if (isDisposed) {
       return false;
     }
-    final consumed =
-        down ? _closeKeys.down(key, repeat: repeat, closeTarget: _closeRequestTarget.value) : _closeKeys.up(key);
+    final bool consumed;
+    if (down) {
+      consumed = _closeKeys.down(key, repeat: repeat, closeTarget: _closeRequestTarget.value);
+    } else {
+      final up = _closeKeys.up(key);
+      if (!up.forward) {
+        return false; // an UP without a recorded DOWN is dropped
+      }
+      consumed = up.consumed;
+    }
     final target = focusedNodeId;
     dispatch([
       RuntimeEvent.key(down ? NveInteractionEvent.keyDown : NveInteractionEvent.keyUp, target != 0 ? target : rootNodeId,
@@ -299,11 +309,15 @@ class NveCanvasController extends ChangeNotifier {
     return consumed;
   }
 
-  /// Outcome of a primary pointer DOWN at [point] against the open top-layer overlays; [dismiss]
-  /// receives every overlay a light dismiss closes, front to back.
-  TopLayerPress topLayerPress(Offset point, [void Function(int nodeId)? dismiss]) => isDisposed
+  /// The press hit node at [point] (raw `NodeId`, `0`: none): the deepest painted node, hit-tested
+  /// once per press and fed to both [topLayerPress] and [focusOnPress].
+  int pressHit(Offset point) => isDisposed ? 0 : withTree((t) => t.pressHit(point, walk: _walk));
+
+  /// Outcome of a primary pointer DOWN at [point] on press hit [hit] against the open top-layer
+  /// overlays; [dismiss] receives every overlay a light dismiss closes, front to back.
+  TopLayerPress topLayerPress(Offset point, int hit, [void Function(int nodeId)? dismiss]) => isDisposed
       ? (outcome: OverlayPress.none, target: 0, modalBarrier: false)
-      : withTree((t) => t.topLayerPress(point, walk: _walk, dismiss: dismiss));
+      : withTree((t) => t.topLayerPress(point, hit: hit, dismiss: dismiss));
 
   /// `true` when [point] lands on a modal or scrim backdrop that blocks background scrolling.
   bool isBlockedByModalBackdrop(Offset point) => !isDisposed && withTree((t) => t.isBlockedByModalBackdrop(point, walk: _walk));
@@ -355,6 +369,9 @@ class NveCanvasController extends ChangeNotifier {
       if (published && !isDisposed) {
         _frames++;
         _closeRequestTarget.value = withTree((t) => t.s.facts.closeTarget);
+        if (_focused != 0 && !withTree((t) => t.s.isFocusable(_focused))) {
+          _focused = 0;
+        }
         notifyListeners();
       }
     }
