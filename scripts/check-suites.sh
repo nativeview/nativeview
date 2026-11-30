@@ -368,7 +368,7 @@ build_native_modules() {
       ;;
   esac
   for mod in $(native_modules); do
-    cmake_build_host "packages/modules/$mod" "modules/$mod" -DNVE_HOST_CXX_BUILD_TESTS=OFF "${san[@]}"
+    cmake_build_host "packages/modules/$mod" "modules/$mod" -DNVE_HOST_CXX_BUILD_TESTS=OFF "${san[@]}" || return 1
   done
 }
 
@@ -382,12 +382,12 @@ suite_native_modules() {
 
 # Configures and builds the CMake project `$REPO_ROOT/$1` in `$BUILD_ROOT/$2`; further args go to the
 # configure step. Shared by the test suites here and the build-only consumer checks of
-# `scripts/land-check.sh`.
+# `scripts/land-check.sh`. Steps chain with `&&`: errexit is off when a caller is a condition.
 cmake_build_host() {
   local src="$REPO_ROOT/$1" build_dir="$BUILD_ROOT/$2"
   shift 2
-  cmake_configure "$src" "$build_dir" ${CMAKE_GEN_ARGS[@]+"${CMAKE_GEN_ARGS[@]}"} "$@"
-  cmake --build "$build_dir"
+  cmake_configure "$src" "$build_dir" ${CMAKE_GEN_ARGS[@]+"${CMAKE_GEN_ARGS[@]}"} "$@" &&
+    cmake --build "$build_dir"
 }
 
 suite_macos_appkit() {
@@ -410,10 +410,24 @@ suite_macos_appkit() {
     ctest --test-dir "$build_dir" --output-on-failure
 }
 
+# `clang++` for the iOS Simulator SDK with each `.mm` argument in its own process, all in parallel
+# (one driver checks its inputs one after another), on half the cores; the other arguments are the
+# flags.
+ios_sim_clang_each() {
+  local arg flags=() sources=()
+  for arg in "$@"; do
+    case "$arg" in *.mm) sources+=("$arg") ;; *) flags+=("$arg") ;; esac
+  done
+  printf '%s\0' ${sources[@]+"${sources[@]}"} |
+    xargs -0 -n 1 -P "$(( ($(sysctl -n hw.ncpu) + 1) / 2 ))" \
+      xcrun --sdk iphonesimulator clang++ ${flags[@]+"${flags[@]}"}
+}
+
+# Steps chain with `&&`: errexit is off when a caller is a condition.
 suite_ios_simulator_sdk() {
-  cd "$REPO_ROOT"
+  cd "$REPO_ROOT" || return 1
   # 1. Default build (zero optional module includes / defines — proves zero coupling in apple-common).
-  xcrun --sdk iphonesimulator clang++ \
+  ios_sim_clang_each \
     -std=c++20 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
     -Ipackages/core/host-cxx/include \
     -Ipackages/modules/canvas/cxx/include \
@@ -421,9 +435,9 @@ suite_ios_simulator_sdk() {
     -Ihosts/apple-common \
     -Ihosts/ios-shell \
     hosts/apple-common/*.mm \
-    hosts/ios-shell/*.mm
+    hosts/ios-shell/*.mm &&
   # 2. Full Direct-FFI OS modules + opt-in native views & camera build.
-  xcrun --sdk iphonesimulator clang++ \
+  ios_sim_clang_each \
     -std=c++20 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
     -DNVE_ENABLE_OS_MODULES=1 -DNVE_ENABLE_NATIVE_VIEWS=1 -DNVE_ENABLE_CAMERA=1 \
     -Ipackages/core/host-cxx/include \

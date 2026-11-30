@@ -14,6 +14,7 @@ mod graph;
 mod layout_and_specs;
 mod repr_enums;
 mod scanners;
+mod tracked_files;
 
 fn lib_target(name: &str, dir: &str) -> String {
     format!(

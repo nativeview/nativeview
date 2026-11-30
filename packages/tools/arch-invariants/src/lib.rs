@@ -217,10 +217,20 @@ pub fn line_at(src: &str, line_1based: usize) -> &str {
         .unwrap_or("")
 }
 
+/// Panics with [`violations_report`] unless `violations` is empty.
 pub fn assert_no_violations(invariant: &str, violations: &[Violation]) {
     if violations.is_empty() {
         return;
     }
+    let msg = violations_report(invariant, violations);
+    #[expect(clippy::panic, reason = "architectural invariant assertion failure")]
+    {
+        panic!("{msg}");
+    }
+}
+
+/// The failure message of `invariant`: up to 60 violations with their snippets.
+pub fn violations_report(invariant: &str, violations: &[Violation]) -> String {
     let mut msg = format!(
         "\nArchitectural invariant violated: {invariant} ({} violation(s)):\n",
         violations.len()
@@ -241,10 +251,7 @@ pub fn assert_no_violations(invariant: &str, violations: &[Violation]) {
             violations.len() - 60
         ));
     }
-    #[expect(clippy::panic, reason = "architectural invariant assertion failure")]
-    {
-        panic!("{msg}");
-    }
+    msg
 }
 
 /// Enforces a shrink-only monotonic ratchet on a staged architectural invariant:

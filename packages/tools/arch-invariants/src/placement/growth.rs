@@ -318,6 +318,27 @@ impl GrowthInputs {
     }
 }
 
+/// The guard's verdict on [`scan_growth`]: the invariant title and its violations. A skip is a
+/// violation when the inputs require the check, else a note on stderr.
+pub fn growth_violations(root: &Path, inputs: GrowthInputs) -> (String, Vec<Violation>) {
+    match scan_growth(root, inputs) {
+        GrowthScan::Skipped { reason, required: true } => (
+            "placement growth".into(),
+            vec![Violation::new(".", 0, "", format!("the check could not run although NVE_PLACEMENT_BASE or CI asks for it: {reason}"))],
+        ),
+        GrowthScan::Skipped { reason, required: false } => {
+            eprintln!("placement growth check skipped: {reason}");
+            ("placement growth".into(), Vec::new())
+        }
+        GrowthScan::Checked { base, note, growths, justifications } => {
+            if let Some(note) = note {
+                eprintln!("placement growth check: {note}");
+            }
+            (format!("placement tables are shrink-only against {base}"), check_growth(&growths, &justifications))
+        }
+    }
+}
+
 /// Compares every [`RATCHET_TABLES`] entry at the head with the base commit.
 pub fn scan_growth(root: &Path, inputs: GrowthInputs) -> GrowthScan {
     let skip = |reason: String| GrowthScan::Skipped { reason, required: inputs.required };

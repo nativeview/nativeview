@@ -3,11 +3,14 @@
 # tree, in one persistent snapshot worktree with its own warm `target/` (`<git-common-dir>/nve-land-check`,
 # serialized by a lock), then runs:
 #   1. `cargo check --locked --workspace --all-targets` (every crate, example and test target);
-#   2. the placement guards: growth (arch-invariants `placement::growth`) over <base>..<commit>
+#   2. the source guards (arch-invariants bin `land-guards`): placement growth over <base>..<commit>
 #      (every placement table growth needs a `Placement-Growth: <TABLE> <key>: <reason>` commit
-#      trailer) and the backend / host production LOC ratchets on the pushed tree;
-#   3. the build-only (compile + link, no tests) consumer suites of every changed shared host path (`consumers-of`), skipping
-#      (and naming) those this machine cannot build.
+#      trailer) and the backend / host production LOC ratchets;
+#   3. the build-only (compile + link, no tests) consumer suites of every changed shared host path
+#      (`consumers-of`), skipping (and naming) those this machine cannot build.
+# A hook run gives up as soon as the remote `main` moves (the server would refuse the push
+# anyway): while it waits for the lock, once it holds it, and after a pass.
+# Every phase's wall time is printed at the end.
 #
 # Usage:
 #   scripts/land-check.sh run [<commit> [<base>]]   check <commit> (default HEAD); changed paths are
@@ -110,6 +113,12 @@ land_run_suite() {
   esac
 }
 
+# `land_run_suite` in a subshell with errexit, so a suite stops at its first failing step.
+land_strict_suite() (
+  set -euo pipefail
+  land_run_suite "$1"
+)
+
 land_swift_build() {
   swift build --build-tests --package-path "$REPO_ROOT/$1" --scratch-path "$BUILD_ROOT/$2" \
     -Xswiftc -warnings-as-errors
@@ -171,7 +180,7 @@ land_print_plan() {
   printf 'land-check: commit %s, base %s\n' "$(git rev-parse --short "$2")" "${1:+$(git rev-parse --short "$1")}"
   [ -n "$1" ] || printf '  no base: every consumer suite\n'
   printf '  cargo check --locked --workspace --all-targets\n'
-  printf '  placement growth %s..%s + LOC ratchets\n' "$(land_growth_base "$1" "$2" | cut -c1-9)" "$(git rev-parse --short "$2")"
+  printf '  source guards: placement growth %s..%s, LOC ratchets\n' "$(land_growth_base "$1" "$2" | cut -c1-9)" "$(git rev-parse --short "$2")"
   printf '  consumer suites:%s\n' "${LAND_RUN:- none}"
   if [ -n "$LAND_SKIP" ]; then
     printf '  skipped (not buildable here):\n'
@@ -184,24 +193,45 @@ land_growth_base() {
   if [ -n "$1" ]; then printf '%s\n' "$1"; else git rev-parse -q --verify "$2~1^{commit}"; fi
 }
 
-# The placement growth guard over `<base>..<commit>` plus the backend / host production LOC
-# ratchets, in the current (snapshot) tree: one test binary, one run.
-land_placement() {
-  local base ratchets="backend_prod_loc_within_ratchet host_prod_loc_within_ratchet"
-  base="$(land_growth_base "$LAND_BASE" "$LAND_COMMIT")" || {
+# The source guards (`nve-arch-invariants` bin `land-guards`: placement growth over
+# `<base>..<commit>`, backend / host production LOC ratchets) in the current (snapshot) tree.
+land_source_guards() {
+  local base range=()
+  if base="$(land_growth_base "$LAND_BASE" "$LAND_COMMIT")"; then
+    range=("NVE_PLACEMENT_BASE=$base" "NVE_PLACEMENT_HEAD=$LAND_COMMIT")
+  else
     echo "root commit: no placement growth base"
-    # shellcheck disable=SC2086
-    cargo test --locked -q -p nve-arch-invariants --test placement -- --exact $ratchets
-    return
-  }
-  # shellcheck disable=SC2086
-  NVE_PLACEMENT_BASE="$base" NVE_PLACEMENT_HEAD="$LAND_COMMIT" \
-    cargo test --locked -q -p nve-arch-invariants --test placement -- --exact growth::placement_tables_only_shrink $ratchets
+  fi
+  env ${range[@]+"${range[@]}"} cargo run --locked -q -p nve-arch-invariants --bin land-guards
 }
 
-# Holds `$1` (a directory lock) for this process; steals it from a dead holder.
+land_codegen_abi() {
+  cargo run --locked -q -p nve-cli -- codegen abi >/dev/null
+}
+
+# Prints the remote `main` (status 0) when a hook run's push can no longer land: the remote moved
+# off `LAND_REMOTE_SHA`, and the server updates the ref only from the old value the push started
+# with, so it refuses the push whatever the gate says. Status 1 outside the hook or when the
+# remote is unreachable (no verdict: the push itself decides). The probe never prompts (an SSH
+# agent that confirms each use would ask every 30 s) and gives up connecting after 10 s.
+land_main_moved() {
+  local now
+  [ -n "${LAND_REMOTE:-}" ] || return 1
+  now="$(GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=10" GIT_TERMINAL_PROMPT=0 \
+    git ls-remote "$LAND_REMOTE" refs/heads/main 2>/dev/null | cut -f1)"
+  [ -n "$now" ] && [ "$now" != "$LAND_REMOTE_SHA" ] || return 1
+  printf '%s\n' "$now"
+}
+
+land_refuse_moved() {
+  echo "land-check: $LAND_REMOTE main moved to ${1:0:9} since this push started; the push cannot land." >&2
+  echo "  git fetch $LAND_REMOTE && git rebase $LAND_REMOTE/main, then push again" >&2
+}
+
+# Holds `$1` (a directory lock) for this process; steals it from a dead holder. While waiting it
+# gives up as soon as the push can no longer land (`land_main_moved`, every 30 s).
 land_lock() {
-  local lock="$1" owner said=0
+  local lock="$1" owner said=0 waited=0 moved
   while ! mkdir "$lock" 2>/dev/null; do
     owner="$(cat "$lock/pid" 2>/dev/null || true)"
     if { [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; } \
@@ -213,6 +243,11 @@ land_lock() {
     [ "$said" -eq 1 ] || echo "land-check: waiting for the land check of pid ${owner:-?} ($lock)" >&2
     said=1
     sleep 2
+    waited=$((waited + 2))
+    if [ $((waited % 30)) -eq 0 ] && moved="$(land_main_moved)"; then
+      land_refuse_moved "$moved"
+      return 1
+    fi
   done
   echo "$$" >"$lock/pid"
 }
@@ -247,17 +282,37 @@ land_prepare() {
   land_print_plan "$LAND_BASE" "$LAND_COMMIT"
 }
 
+# Runs `$2...` as gate phase `$1`: prints its header, records `<phase> <seconds> <ok|FAIL>` in
+# LAND_TIMES and, on failure, the phase in LAND_FAILED.
+land_phase() {
+  local name="$1" start rc
+  shift
+  printf '\n== %s ==\n' "$name"
+  start=$SECONDS
+  "$@"
+  rc=$?
+  LAND_TIMES="$LAND_TIMES$(printf '  %-16s %5ds  %s' "$name" $((SECONDS - start)) "$([ "$rc" -eq 0 ] && echo ok || echo FAIL)")"$'\n'
+  [ "$rc" -eq 0 ] || LAND_FAILED="$LAND_FAILED $name"
+  return "$rc"
+}
+
 land_run() {
-  local common snap lock status=0 suite failed=""
+  local common snap lock suite moved
   land_prepare "$@" || return 2
 
   common="$(cd "$(git rev-parse --git-common-dir)" && pwd)"
   snap="$common/nve-land-check"
   lock="$common/nve-land-check.lock"
-  land_lock "$lock"
+  LAND_TIMES=""
+  LAND_FAILED=""
+  land_phase lock-wait land_lock "$lock" || return 1
   # shellcheck disable=SC2064
   trap "rm -rf '$lock'" EXIT
-  land_snapshot "$snap" "$LAND_COMMIT" || return 1
+  if moved="$(land_main_moved)"; then
+    land_refuse_moved "$moved"
+    return 1
+  fi
+  land_phase snapshot land_snapshot "$snap" "$LAND_COMMIT" || return 1
 
   # Everything below builds the pushed tree, with its own suite definitions and warm caches.
   REPO_ROOT="$snap"
@@ -266,43 +321,51 @@ land_run() {
   # No compiler cache wrapper: kache replays build-script runs and crates across checkouts
   # (docs/UPSTREAM.md), and a first gate run had build scripts SIGKILLed under it. The gate must
   # prove the pushed tree builds; the snapshot's own persistent target dir keeps it warm.
-  export RUSTC_WRAPPER="" CARGO_BUILD_RUSTC_WRAPPER=""
+  # Incremental pinned on (cargo's dev default; a pusher's exported `CARGO_INCREMENTAL=0` would
+  # otherwise leak in): a check after an `nve-abi` edit takes 26 s instead of 61 s.
+  export RUSTC_WRAPPER="" CARGO_BUILD_RUSTC_WRAPPER="" CARGO_INCREMENTAL=1
   mkdir -p "$BUILD_ROOT"
   land_source_suites
   cd "$REPO_ROOT" || return 1
 
-  printf '\n== cargo check --workspace --all-targets ==\n'
-  cargo check --locked --workspace --all-targets || { status=1; failed="$failed cargo-check"; }
-  printf '\n== placement growth + LOC ratchets ==\n'
-  land_placement || { status=1; failed="$failed placement"; }
+  land_phase cargo-check cargo check --locked --workspace --all-targets
+  land_phase source-guards land_source_guards
   if [ -n "$LAND_RUN" ]; then
-    printf '\n== codegen abi ==\n'
-    cargo run --locked -q -p nve-cli -- codegen abi >/dev/null || { status=1; failed="$failed codegen"; }
+    land_phase codegen-abi land_codegen_abi
   fi
   for suite in $LAND_RUN; do
-    printf '\n== %s ==\n' "$suite"
-    (set -euo pipefail; land_run_suite "$suite") || { status=1; failed="$failed $suite"; }
+    land_phase "$suite" land_strict_suite "$suite"
   done
+  printf '\nland-check phases:\n%s' "$LAND_TIMES"
 
-  if [ "$status" -eq 0 ]; then
-    printf '\nland-check: PASS%s\n' "${LAND_SKIP:+ (some suites skipped, see above)}"
-  else
-    printf '\nland-check: FAIL:%s\n' "$failed" >&2
+  if [ -n "$LAND_FAILED" ]; then
+    printf '\nland-check: FAIL:%s\n' "$LAND_FAILED" >&2
+    return 1
   fi
-  return "$status"
+  printf '\nland-check: PASS%s\n' "${LAND_SKIP:+ (some suites skipped, see above)}"
+  if moved="$(land_main_moved)"; then
+    land_refuse_moved "$moved"
+    return 1
+  fi
 }
 
 # `pre-push`: stdin lines are `<local ref> <local sha> <remote ref> <remote sha>`.
 land_hook() {
-  local remote="$1" local_sha remote_ref remote_sha
+  local remote="$1" local_sha remote_ref remote_sha rc
+  # A push lands only with commit trailers as growth justifications.
+  unset NVE_PLACEMENT_GROWTH
   while read -r _ local_sha remote_ref remote_sha; do
     [ "$remote_ref" = "refs/heads/main" ] || continue
     [ "$local_sha" != "$LAND_ZERO_SHA" ] || continue  # deleting main: nothing to build
     [ "$local_sha" != "$remote_sha" ] || continue
-    land_run "$local_sha" "$(land_push_base "$local_sha" "$remote" "$remote_sha")" </dev/null || {
+    # Not the left side of `||`: errexit would be off in every suite below it.
+    LAND_REMOTE="$remote" LAND_REMOTE_SHA="$remote_sha" \
+      land_run "$local_sha" "$(land_push_base "$local_sha" "$remote" "$remote_sha")" </dev/null
+    rc=$?
+    if [ "$rc" -ne 0 ]; then
       echo "land-check: push to main refused; fix the failures above (git push --no-verify bypasses it)" >&2
       return 1
-    }
+    fi
   done
   return 0
 }

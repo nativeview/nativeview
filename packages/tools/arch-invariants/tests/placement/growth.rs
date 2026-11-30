@@ -4,7 +4,8 @@ use std::path::Path;
 use std::process::Command;
 
 use nve_arch_invariants::placement::growth::{
-    check_growth, scan_growth, table_growth, table_rows, trailer_justifications, GrowthInputs, GrowthScan, RATCHET_TABLES,
+    check_growth, growth_violations, scan_growth, table_growth, table_rows, trailer_justifications, GrowthInputs, GrowthScan,
+    RATCHET_TABLES,
 };
 use nve_arch_invariants::{assert_no_violations, repo_index};
 
@@ -22,19 +23,8 @@ fn growth_keys(constant: &str, base: &str, head: &str) -> Vec<String> {
 /// `Placement-Growth` justification.
 #[test]
 fn placement_tables_only_shrink() {
-    match scan_growth(&repo_index().root, GrowthInputs::from_env()) {
-        GrowthScan::Skipped { reason, required } => {
-            assert!(!required, "placement growth check could not run although NVE_PLACEMENT_BASE or CI asks for it: {reason}");
-            eprintln!("placement growth check skipped: {reason}");
-        }
-        GrowthScan::Checked { base, note, growths, justifications } => {
-            if let Some(note) = note {
-                eprintln!("placement growth check: {note}");
-            }
-            let v = check_growth(&growths, &justifications);
-            assert_no_violations(&format!("placement tables are shrink-only against {base}"), &v);
-        }
-    }
+    let (title, v) = growth_violations(&repo_index().root, GrowthInputs::from_env());
+    assert_no_violations(&title, &v);
 }
 
 /// Every ratcheted table exists in today's source (a renamed constant would silently skip).

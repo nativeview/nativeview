@@ -301,7 +301,9 @@ fn link(target: &Path, at: &Path) {
     made.expect("symlink into the working tree");
 }
 
-fn git_tracked_files(root: &Path) -> Vec<String> {
+/// Tracked paths under `root`, sorted, each once: `git ls-files` lists an unmerged path once per
+/// conflict stage, which would count its lines several times during a conflicted rebase.
+pub fn git_tracked_files(root: &Path) -> Vec<String> {
     let out = Command::new("git").arg("ls-files").arg("-z").current_dir(root).output().expect("git ls-files failed");
     assert!(out.status.success(), "git ls-files exited non-zero");
     let mut files: Vec<String> = out
@@ -311,5 +313,6 @@ fn git_tracked_files(root: &Path) -> Vec<String> {
         .map(|s| String::from_utf8_lossy(s).replace('\\', "/"))
         .collect();
     files.sort();
+    files.dedup();
     files
 }

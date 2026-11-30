@@ -4,6 +4,20 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Landing Gate Speed: Slim Source Guards, Fail-Fast on Moved `main`, ccache, Parallel iOS Syntax Check
+
+The pre-push gate (`scripts/land-check.sh hook`) took 12–17 min per push at load 46–80, and passing pushes were still rejected because `main` moved meanwhile. Every check stays; the gate still builds exactly the pushed commit.
+
+- **Source guards as a bin**: placement growth plus the backend / host production LOC ratchets run as `nve-arch-invariants --bin land-guards` (lib fns `growth_violations`, `violations_report`, also used by the `placement` tests) instead of `cargo test --test placement`, whose test target links every dev-dependency (nve-cli, all backends, UI kit). Cold 121 s → 58 s; after an `abi` edit 42 s → 12 s; after a `skia-shell` edit 21 s → 7 s.
+- **Fail fast**: a hook run reads remote `main` (`git ls-remote`, BatchMode, 10 s connect timeout) every 30 s while it waits for the gate lock, after taking it and after a pass, and gives up once `main` moved: the server updates `main` only from the value the push started with. Before, a push queued 15+ min behind other gates and then built 10+ min for a push that could not land.
+- **ccache** for every CMake suite (`cmake_configure` sets `CMAKE_<LANG>_COMPILER_LAUNCHER`; drops a cached launcher when ccache is missing). Cold → warm ccache: host-cxx 81 → 24 s, macos-shell 54 → 3 s, qt-shell 48 → 3 s, native-modules 33 → 2 s, host-swift 13 → 3 s.
+- **ios-sim** runs one `clang++ -fsyntax-only` per `.mm` on half the cores: 67 s → 15 s (10 s in the last run).
+- **Phase table** (`land-check phases:`) at the end of every run; `CARGO_INCREMENTAL=1` pinned so the pusher's environment cannot turn incremental off in the snapshot (abi edit: 26 s vs 61 s).
+- **Soundness fixes from review**: `land_run` is no longer the left side of `||` in hook mode (errexit was off in every suite, so a failing first ios-sim group or CMake configure could pass); `cmake_build_host` and `suite_ios_simulator_sdk` chain steps with `&&`; a pusher's `NVE_PLACEMENT_GROWTH` no longer applies to pushes (trailers only). `RepoIndex` lists an unmerged path once (`git ls-files` printed one line per conflict stage: the web backend counted 17,811 instead of 15,915 lines during a conflicted rebase), with a unit test on a real conflicted merge.
+- **Totals** (whole gate without lock wait, all 11 consumer suites, load 50–65): 710 s with a cold ccache, 380 s warm (cargo check 188–214 s is now the largest phase).
+
+---
+
 ## Backend Slimming S3 Review: App-First Close Keys, One Web Key Order, Precise Consumer Guard
 
 - **P1**: a consumed TV vendor Back (Tizen `10009`, `XF86Back`, `BrowserBack`, Xbox `GamepadB`, `GoBack`) keeps `preventDefault()` like `Escape`: the `nve-tv-web` interceptor marks `WebKeyContext::close_request`, and `should_prevent_default_close_key` (was `should_prevent_default_escape`) applies to every marked key; an unhandled Back keeps the browser default. The live Web key path allocates nothing per key (no `EventBatchBuf` per key down, `surface_root` is a shared `Rc<Element>`); `key_hooks_alloc_tests` proves 0 allocs through interceptors, app and default actions.
