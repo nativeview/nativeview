@@ -1,7 +1,6 @@
 //! Thread-local `CountingAlloc` zero-allocation, surgical re-render isolation, and hot-reload
 //! replay guards for canonical `SERVICE_WINDOW` `KeyboardInsets` / `SafeAreaInsets` push events.
 
-use std::alloc::{GlobalAlloc, Layout as AllocLayout, System};
 use std::cell::Cell;
 
 use nve_abi::{
@@ -10,56 +9,12 @@ use nve_abi::{
     NVE_KEYBOARD_INSET_FLAG_VISIBLE, SERVICE_WINDOW,
 };
 use nve_dioxus::prelude::*;
+use nve_test_support::count_allocs;
 use nve_dioxus::DioxusRuntimeApp;
 use nve_engine::{RuntimeApp, Viewport};
 use nve_runtime::RuntimeBuilder;
 
-struct CountingAlloc;
-
-thread_local! {
-    static TRACK_THREAD: Cell<bool> = const { Cell::new(false) };
-    static THREAD_ALLOCS: Cell<usize> = const { Cell::new(0) };
-}
-
-// SAFETY: Delegates directly to `System` allocator while counting allocations only on the active thread.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: AllocLayout) -> *mut u8 {
-        TRACK_THREAD.with(|active| {
-            if active.get() {
-                THREAD_ALLOCS.with(|c| c.set(c.get() + 1));
-            }
-        });
-        // SAFETY: Forwards exact layout to `System::alloc`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: AllocLayout) {
-        // SAFETY: Forwards exact pointer and layout to `System::dealloc`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: AllocLayout, new_size: usize) -> *mut u8 {
-        TRACK_THREAD.with(|active| {
-            if active.get() {
-                THREAD_ALLOCS.with(|c| c.set(c.get() + 1));
-            }
-        });
-        // SAFETY: Forwards exact arguments to `System::realloc`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static ALLOC: CountingAlloc = CountingAlloc;
-
-fn measure_allocs<R>(f: impl FnOnce() -> R) -> (usize, R) {
-    THREAD_ALLOCS.with(|c| c.set(0));
-    TRACK_THREAD.with(|a| a.set(true));
-    let out = f();
-    TRACK_THREAD.with(|a| a.set(false));
-    let count = THREAD_ALLOCS.with(Cell::get);
-    (count, out)
-}
+nve_test_support::install_counting_allocator!();
 
 #[inline]
 fn encode_keyboard_insets(height: f32, duration_ms: u16, flags: u16) -> [u8; 8] {
@@ -163,7 +118,7 @@ fn new_test_runtime() -> nve_runtime::SurfaceRuntime {
 
 #[test]
 fn counting_alloc_positive_probe_detects_heap_allocation() {
-    let (allocs, len) = measure_allocs(|| {
+    let (len, allocs) = count_allocs(|| {
         let mut v = Vec::with_capacity(64);
         v.push(42u8);
         std::hint::black_box(v).len()
@@ -181,7 +136,7 @@ fn steady_state_window_insets_zero_alloc_and_zero_sibling_rerenders() {
     let mut unsub_app = DioxusRuntimeApp::new(DioxusSurface::new(SurfaceId::ROOT, UnsubscribedApp));
     let _ = unsub_app.render_frame(nve_abi::FrameId(1));
     let mut builder = NveHostEventBatchBuilder::with_capacity(128);
-    let (unsub_allocs, unsub_changed) = measure_allocs(|| {
+    let (unsub_changed, unsub_allocs) = count_allocs(|| {
         let mut changed = 0usize;
         for step in 0..120u32 {
             let h = 120.0 + (step as f32) * 2.0;
@@ -230,7 +185,7 @@ fn steady_state_window_insets_zero_alloc_and_zero_sibling_rerenders() {
     }
 
     const DIOXUS_UNBOUNDED_SEND_ALLOCS_PER_SUBSCRIBER: usize = 1;
-    let (dispatch_allocs, changed_count) = measure_allocs(|| {
+    let (changed_count, dispatch_allocs) = count_allocs(|| {
         let mut changed = 0usize;
         for step in 0..120u32 {
             let h = 120.0 + (step as f32) * 2.0;
@@ -254,7 +209,7 @@ fn steady_state_window_insets_zero_alloc_and_zero_sibling_rerenders() {
 
     // Duplicate payload must neither allocate nor dirty the trait signal.
     let dup_payload = encode_keyboard_insets(120.0 + 119.0 * 2.0, 0, NVE_KEYBOARD_INSET_FLAG_VISIBLE as u16);
-    let (dup_allocs, dup_changed) = measure_allocs(|| {
+    let (dup_changed, dup_allocs) = count_allocs(|| {
         builder.clear();
         builder
             .push_push(SERVICE_WINDOW, NVE_EVENT_WINDOW_KEYBOARD_INSETS, &dup_payload)
@@ -292,7 +247,7 @@ fn steady_state_window_insets_zero_alloc_and_zero_sibling_rerenders() {
     assert_eq!(f32::from_bits(LAST_KB_HEIGHT_BITS.with(Cell::get)), 180.0);
 
     // 120 consecutive coalesced `push_host_event` calls on `SurfaceRuntime` must allocate 0 bytes.
-    let (push_allocs, ()) = measure_allocs(|| {
+    let ((), push_allocs) = count_allocs(|| {
         for step in 1..=120u32 {
             let h = 180.0 + step as f32;
             let payload = encode_keyboard_insets(h, 0, NVE_KEYBOARD_INSET_FLAG_VISIBLE as u16);

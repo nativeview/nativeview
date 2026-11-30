@@ -11,9 +11,8 @@ use nve_runtime::{RuntimeBuilder, SurfaceRuntime};
 use nve_store::wire::WireEncoder;
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, Transaction};
 
-#[path = "support/counting_alloc.rs"]
-mod counting_alloc;
-use counting_alloc::count_allocs;
+nve_test_support::install_counting_allocator!();
+use nve_test_support::count_allocs;
 
 struct Session {
     store: NodeStore,

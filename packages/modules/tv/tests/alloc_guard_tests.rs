@@ -2,9 +2,6 @@
 //! the result: every `map_web_tv_key` call and every warm `move_focus` / `handle_input` on a
 //! 200-node grid performs exactly 0 allocations.
 
-use core::alloc::{GlobalAlloc, Layout};
-use std::alloc::System;
-use std::cell::Cell;
 
 use nve_tv::{
     FocusDirection, FocusOutcome, GamepadFrame, GamepadRepeater, NodeId, RemoteAction, RemoteInput,
@@ -12,45 +9,8 @@ use nve_tv::{
     WebKeyInput, WebTvPlatform, map_web_tv_key,
 };
 
-struct CountingAlloc;
-
-thread_local! {
-    static THREAD_ALLOCS: Cell<usize> = const { Cell::new(0) };
-}
-
-fn record_alloc() {
-    let _ = THREAD_ALLOCS.try_with(|n| n.set(n.get() + 1));
-}
-
-// SAFETY: every method forwards unchanged arguments to `System`, which upholds the `GlobalAlloc`
-// contract; the thread-local counter is const-initialized and never allocates.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        record_alloc();
-        // SAFETY: `layout` is forwarded unchanged from our caller to `System`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: `ptr`/`layout` come from a prior `System` allocation per the caller contract.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        record_alloc();
-        // SAFETY: `ptr`/`layout` come from a prior `System` allocation per the caller contract.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-fn allocations<R>(f: impl FnOnce() -> R) -> (usize, R) {
-    let before = THREAD_ALLOCS.with(Cell::get);
-    let out = f();
-    (THREAD_ALLOCS.with(Cell::get) - before, out)
-}
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 /// 20 x 10 grid in 2 groups with one explicit override per row.
 fn grid_200() -> SpatialFocusEngine {
@@ -71,7 +31,7 @@ fn grid_200() -> SpatialFocusEngine {
 
 #[test]
 fn counter_observes_allocations_on_this_thread() {
-    let (allocs, v) = allocations(|| Vec::<u64>::with_capacity(4));
+    let (v, allocs) = count_allocs(|| Vec::<u64>::with_capacity(4));
     assert_eq!((allocs, v.capacity()), (1, 4), "guard must not pass vacuously");
 }
 
@@ -88,7 +48,7 @@ fn warm_move_focus_and_handle_input_allocate_nothing() {
         FocusDirection::Left,
         FocusDirection::Up,
     ];
-    let (allocs, moved) = allocations(|| {
+    let (moved, allocs) = count_allocs(|| {
         let mut moved = 0usize;
         for step in 0..2_000usize {
             moved += usize::from(engine.move_focus(path[step % 4]).is_some());
@@ -142,7 +102,7 @@ fn map_web_tv_key_allocates_nothing_across_all_tiers_and_platforms() {
         ("ArrowUp", "ArrowUp", 38, TextInputContext::MultiLine),
         ("é", "KeyE", 69, TextInputContext::SingleLine),
     ];
-    let (allocs, mapped) = allocations(|| {
+    let (mapped, allocs) = count_allocs(|| {
         let mut mapped = 0usize;
         for platform in platforms {
             for &(key, code, key_code, text_input) in &inputs {
@@ -168,7 +128,7 @@ fn map_web_tv_key_allocates_nothing_across_all_tiers_and_platforms() {
 #[test]
 fn gamepad_repeater_and_user_agent_detection_allocate_nothing() {
     let mut pad = GamepadRepeater::new();
-    let (allocs, emitted) = allocations(|| {
+    let (emitted, allocs) = count_allocs(|| {
         let mut emitted = 0usize;
         for frame in 0..600u64 {
             let pressed = if frame % 100 < 60 { 1 << 15 } else { 0 };
@@ -205,7 +165,7 @@ fn warm_replace_nodes_snapshots_with_override_and_wrap_hits_allocate_nothing() {
         let _ = engine.move_focus(FocusDirection::Down);
     }
     let id = |index: u32| NodeId::new(index, 3);
-    let (allocs, (overrides, wraps, moved)) = allocations(|| {
+    let ((overrides, wraps, moved), allocs) = count_allocs(|| {
         let (mut overrides, mut wraps, mut moved) = (0usize, 0usize, 0usize);
         for step in 0..500u32 {
             // The just-in-time DOM path: a fresh layout snapshot before every move.

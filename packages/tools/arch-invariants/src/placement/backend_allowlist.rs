@@ -57,7 +57,7 @@ const fn pending(
 }
 
 /// Number of [`SubmoduleKind::Pending`] entries. May only decrease.
-pub const PENDING_CEILING: usize = 16;
+pub const PENDING_CEILING: usize = 13;
 
 /// The allowlist. Sorted by crate, then path.
 pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
@@ -70,7 +70,6 @@ pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
     pending(Skia, "focus.rs", Slice::S12, "nve-engine::editing", "caret, selection and IME state are editing policy, not rendering"),
     render(Skia, "font.rs", "embedded bitmap fallback font for headless text rendering"),
     pending(Skia, "frame_hook.rs", Slice::S6, "nve-runtime::ext::frame", "frame clock participants belong to the runtime, skia keeps an adapter"),
-    pending(Skia, "golden/", Slice::S1, "packages/tools/golden", "golden pixel diffing is test tooling shared by every renderer"),
     render(Skia, "gpu/", "Metal, Vulkan, D3D12 and Ganesh presenters with context-loss handling"),
     glue(Skia, "hit_test.rs", "thin hit-test delegate to nve_layout::LaidOutScene geometry"),
     pending(Skia, "image_cache/", Slice::S7, "nve-resources", "image cache state machine and decoders are shared policy for every host"),
@@ -78,7 +77,6 @@ pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
     pending(Skia, "inspector_build.rs", Slice::S10, "packages/modules/inspector/skia", "inspector tree building moves with the inspector module"),
     pending(Skia, "interaction.rs", Slice::S11, "nve-layout::interaction", "pseudo-state and capture ownership are platform-agnostic layout state"),
     infra(Skia, "lib.rs", "crate root: module tree, renderer API and SkiaTableSystem wiring"),
-    pending(Skia, "oracle_display_list.rs", Slice::S1, "packages/backends/skia/tests/support", "cfg(test) oracle belongs in test support, not in src"),
     render(Skia, "paint_op.rs", "flat paint operations shared by the software and GPU paths"),
     render(Skia, "pixel_buffer.rs", "pixel image read back from Skia surfaces for presenters and tests"),
     render(Skia, "retained/", "retained compositor: layer sync, damage tracking and replay"),
@@ -123,7 +121,6 @@ pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
     glue(Web, "pointer_dom.rs", "DOM pointer listeners and target-local coordinate reads"),
     render(Web, "sanitize.rs", "sanitizes URLs, custom tags and attributes before emission"),
     glue(Web, "scroll_dom.rs", "DOM scroll listeners and scroll offset synchronization"),
-    pending(Web, "select_parity.rs", Slice::S1, "nve-test-support::web_fixtures", "select parity fixtures are test tooling, not renderer code"),
     glue(Web, "snapshot.rs", "instant snapshot and state restore of the live document"),
     render(Web, "ssg.rs", "static site generation over the SSR renderer"),
     render(Web, "ssr.rs", "server-side rendering of the store to HTML"),

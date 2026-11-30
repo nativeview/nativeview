@@ -2,10 +2,7 @@
 //! bit-identical post-recovery pixels, live Metal Ganesh recovery, and `CountingAlloc` zero-alloc
 //! steady-state guards (`[INV:bench-and-alloc-guards]`).
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 use std::hint::black_box;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use nve_backend_skia::gpu::d3d12::{
@@ -17,49 +14,10 @@ use nve_backend_skia::gpu::{
     GpuBackendKind, GpuContextLossReason, GpuSurfaceError, MemoryPressureLevel,
 };
 
-struct CountingAlloc;
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
-thread_local! {
-    static COUNTING: Cell<bool> = const { Cell::new(false) };
-}
-static ALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
 static SERIAL_TEST: Mutex<()> = Mutex::new(());
-
-// SAFETY: Delegates directly to `System` allocator without panicking during TLS teardown.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if COUNTING.try_with(Cell::get).unwrap_or(false) {
-            ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-        }
-        // SAFETY: Forwards valid `GlobalAlloc::alloc` layout directly to `System`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: Forwards pointer and layout previously allocated by `System`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        if COUNTING.try_with(Cell::get).unwrap_or(false) {
-            ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-        }
-        // SAFETY: Forwards pointer, layout, and new size previously allocated by `System`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-fn count_allocs<R>(f: impl FnOnce() -> R) -> (R, usize) {
-    ALLOC_COUNT.store(0, Ordering::SeqCst);
-    let _ = COUNTING.try_with(|c| c.set(true));
-    let out = f();
-    let _ = COUNTING.try_with(|c| c.set(false));
-    let count = ALLOC_COUNT.load(Ordering::SeqCst);
-    (out, count)
-}
 
 #[test]
 fn counting_alloc_probe_detects_real_heap_allocation() {

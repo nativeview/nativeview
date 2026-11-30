@@ -19,43 +19,7 @@ use nve_rpc::{
 };
 
 #[cfg(not(target_arch = "wasm32"))]
-mod alloc_guard {
-    use std::alloc::{GlobalAlloc, Layout, System};
-    use std::cell::Cell;
-
-    struct CountingAlloc;
-
-    thread_local! {
-        static THREAD_ALLOCS: Cell<usize> = const { Cell::new(0) };
-    }
-
-    // SAFETY: Delegates directly to `std::alloc::System` while incrementing a thread-local counter.
-    unsafe impl GlobalAlloc for CountingAlloc {
-        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-            let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().saturating_add(1)));
-            // SAFETY: Forwards caller-validated `layout` to the global `System` allocator.
-            unsafe { System.alloc(layout) }
-        }
-
-        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-            // SAFETY: Forwards caller-validated `(ptr, layout)` allocated by `System`.
-            unsafe { System.dealloc(ptr, layout) }
-        }
-    }
-
-    #[global_allocator]
-    static GLOBAL: CountingAlloc = CountingAlloc;
-
-    pub fn count_allocs<R>(f: impl FnOnce() -> R) -> (R, usize) {
-        let before = THREAD_ALLOCS.with(Cell::get);
-        let out = f();
-        let after = THREAD_ALLOCS.with(Cell::get);
-        (out, after.saturating_sub(before))
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub use alloc_guard::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 pub fn block_on<F: Future>(fut: F) -> F::Output {
     let mut fut = std::pin::pin!(fut);

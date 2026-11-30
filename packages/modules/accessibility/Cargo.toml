@@ -17,6 +17,7 @@ nve-engine = { workspace = true }
 accesskit = { workspace = true }
 
 [dev-dependencies]
+nve-test-support = { workspace = true }
 nve-layout = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

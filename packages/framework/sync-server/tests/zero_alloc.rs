@@ -2,8 +2,6 @@
 //!
 //! Run with `cargo test --locked -p nve-sync-server --test zero_alloc -- --test-threads=1`.
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 
 use nve_backend_web::WebBackend;
 use nve_store::{ChangeSet, NodeId, NodeStore};
@@ -16,42 +14,8 @@ use nve_sync_server::{
 };
 use nve_tables::tables::{StreamBoundary, StreamSlotRole, TextContent};
 
-struct CountingAlloc;
-
-thread_local! {
-    static THREAD_ALLOCS: Cell<usize> = const { Cell::new(0) };
-}
-
-// SAFETY: Delegates directly to `std::alloc::System` while incrementing a per-thread counter so
-// parallel test threads never interfere with each other's zero-allocation assertions.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().saturating_add(1)));
-        // SAFETY: Forwarded straight to `System::alloc`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: Forwarded straight to `System::dealloc`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().saturating_add(1)));
-        // SAFETY: Forwarded straight to `System::realloc`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-fn count_allocs<R>(f: impl FnOnce() -> R) -> (R, usize) {
-    let before = THREAD_ALLOCS.with(Cell::get);
-    let out = f();
-    let after = THREAD_ALLOCS.with(Cell::get);
-    (out, after.saturating_sub(before))
-}
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 #[test]
 fn counting_alloc_detects_heap_allocations() {

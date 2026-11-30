@@ -3,8 +3,6 @@
 //! Enforces that 1,000 warm `:drag-over` enter/leave transitions updating declarative `StateRules`
 //! perform **0 heap allocations**.
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 use std::hint::black_box;
 
 use nve_abi::SurfaceId;
@@ -16,55 +14,12 @@ use nve_tables::tables::{
     DragAcceptMask, DragDrop, Interaction, Layout as LayoutTable, StateRules, Visual,
 };
 
-struct CountingAlloc;
-
-thread_local! {
-    static TRACK_THREAD: Cell<bool> = const { Cell::new(false) };
-    static THREAD_ALLOCS: Cell<usize> = const { Cell::new(0) };
-}
-
-// SAFETY: Delegates directly to `System`, counting allocations only on the tracked thread.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let _ = TRACK_THREAD.try_with(|flag| {
-            if flag.get() {
-                let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-            }
-        });
-        // SAFETY: Forwards the caller's layout contract directly to `System::alloc`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: Forwards the caller's pointer and layout directly to `System::dealloc`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let _ = TRACK_THREAD.try_with(|flag| {
-            if flag.get() {
-                let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-            }
-        });
-        // SAFETY: Forwards the caller's pointer, layout, and new size directly to `System::realloc`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-fn count_thread_allocs<R>(f: impl FnOnce() -> R) -> (usize, R) {
-    THREAD_ALLOCS.with(|c| c.set(0));
-    TRACK_THREAD.with(|flag| flag.set(true));
-    let out = f();
-    TRACK_THREAD.with(|flag| flag.set(false));
-    (THREAD_ALLOCS.with(Cell::get), out)
-}
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 #[test]
 fn set_drag_over_with_state_rules_zero_alloc_guard() {
-    let (probe_allocs, probe_len) = count_thread_allocs(|| {
+    let (probe_len, probe_allocs) = count_allocs(|| {
         let v = black_box(vec![0x5Au8; 64]);
         v.len()
     });
@@ -124,7 +79,7 @@ fn set_drag_over_with_state_rules_zero_alloc_guard() {
     assert!(backend.set_drag_over(&store, Some(zone_transparent)));
     assert!(backend.set_drag_over(&store, None));
 
-    let (allocs, changes_seen) = count_thread_allocs(|| {
+    let (changes_seen, allocs) = count_allocs(|| {
         let mut changed = 0usize;
         for i in 0..1_000u32 {
             let target = match i % 4 {

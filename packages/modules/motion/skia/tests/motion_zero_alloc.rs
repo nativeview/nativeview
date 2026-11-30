@@ -2,10 +2,7 @@
 //! `CompositorScene` runs steady-state 120 Hz `opacity` + `transform` ticks AND live retarget
 //! commits with ZERO Rust heap allocations and ZERO chunk re-emissions.
 
-use std::alloc::{GlobalAlloc, Layout as AllocLayout, System};
-use std::cell::Cell;
 use std::hint::black_box;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use nve_abi::SurfaceId;
@@ -17,61 +14,15 @@ use nve_motion_skia::MotionDriver;
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use nve_tables::tables::{Layout, Transform, Visual};
 
-struct CountingAlloc;
+use nve_test_support::{AllocStats, measure_allocs};
+nve_test_support::install_counting_allocator!();
 
-thread_local! {
-    static COUNTING: Cell<bool> = const { Cell::new(false) };
-}
-static ALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
-static ALLOC_BYTES: AtomicUsize = AtomicUsize::new(0);
 static SERIAL_TEST: Mutex<()> = Mutex::new(());
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-// SAFETY: Delegates directly to `std::alloc::System`; `try_with` isolates per-thread counting
-// without ever panicking during TLS teardown inside `GlobalAlloc`.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: AllocLayout) -> *mut u8 {
-        if COUNTING.try_with(Cell::get).unwrap_or(false) {
-            ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-            ALLOC_BYTES.fetch_add(layout.size(), Ordering::Relaxed);
-        }
-        // SAFETY: `layout` satisfies `GlobalAlloc::alloc` preconditions from the caller.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: AllocLayout) {
-        // SAFETY: `ptr` and `layout` were returned by `System.alloc` via this allocator.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: AllocLayout, new_size: usize) -> *mut u8 {
-        if COUNTING.try_with(Cell::get).unwrap_or(false) {
-            ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-            ALLOC_BYTES.fetch_add(new_size, Ordering::Relaxed);
-        }
-        // SAFETY: `ptr`, `layout`, and `new_size` satisfy `GlobalAlloc::realloc` preconditions.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-fn measure_allocs<F: FnOnce()>(f: F) -> (usize, usize) {
-    ALLOC_COUNT.store(0, Ordering::SeqCst);
-    ALLOC_BYTES.store(0, Ordering::SeqCst);
-    let _ = COUNTING.try_with(|c| c.set(true));
-    f();
-    let _ = COUNTING.try_with(|c| c.set(false));
-    (
-        ALLOC_COUNT.load(Ordering::SeqCst),
-        ALLOC_BYTES.load(Ordering::SeqCst),
-    )
-}
 
 #[test]
 fn counting_alloc_probe_detects_real_heap_allocation() {
     let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
-    let (allocs, bytes) = measure_allocs(|| {
+    let ((), AllocStats { allocs, bytes, .. }) = measure_allocs(|| {
         let v: Vec<u8> = black_box(vec![7u8; 256]);
         black_box(v);
     });
@@ -181,7 +132,7 @@ fn motion_driver_compositor_120hz_composite_ticks_and_retargets_are_zero_alloc()
     let mut prev_op = start_op;
     let mut prev_tx = start_tx;
     let mut monotonic = true;
-    let (tick_allocs, tick_bytes) = measure_allocs(|| {
+    let ((), AllocStats { allocs: tick_allocs, bytes: tick_bytes, .. }) = measure_allocs(|| {
         for _ in 0..30 {
             let active = backend.advance_animations(&store, 1.0 / 120.0);
             assert!(active);
@@ -233,7 +184,7 @@ fn motion_driver_compositor_120hz_composite_ticks_and_retargets_are_zero_alloc()
         backend.commit(&store, &changes).expect("warmup retarget");
     }
     let emitted_before_retarget = backend.scene().stats().chunks_emitted;
-    let (retarget_allocs, retarget_bytes) = measure_allocs(|| {
+    let ((), AllocStats { allocs: retarget_allocs, bytes: retarget_bytes, .. }) = measure_allocs(|| {
         for step in 0..16u32 {
             let mut tx = store.tx();
             tx.edit::<Visual>(target_a)
@@ -256,7 +207,7 @@ fn motion_driver_compositor_120hz_composite_ticks_and_retargets_are_zero_alloc()
     );
 
     // Reduced-motion snap completes cleanly with 0 allocs and puts display link to sleep.
-    let (rm_allocs, rm_bytes) = measure_allocs(|| {
+    let ((), AllocStats { allocs: rm_allocs, bytes: rm_bytes, .. }) = measure_allocs(|| {
         backend.set_reduced_motion(&store, true);
     });
     assert_eq!(

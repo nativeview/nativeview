@@ -5,8 +5,7 @@
 
 #![cfg(not(target_arch = "wasm32"))]
 
-#[path = "support/counting_alloc.rs"]
-mod counting_alloc;
+nve_test_support::install_counting_allocator!();
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -236,7 +235,7 @@ fn frame0_boot_table_layout_parity_and_responsive_viewports() {
 
 #[test]
 fn frame0_boot_counting_alloc_o1_guard_1k_vs_20k() {
-    counting_alloc::assert_counts_only_this_thread();
+    nve_test_support::assert_counts_only_this_thread();
 
     let store_1k = build_flat_n_nodes(1_000);
     let store_20k = build_flat_n_nodes(20_000);
@@ -264,7 +263,7 @@ fn frame0_boot_counting_alloc_o1_guard_1k_vs_20k() {
         );
         let mut replica = StoreWireReplica::new(backend, core_realization_order());
         let mut scratch = Vec::with_capacity(4 * 1024 * 1024);
-        let (live, allocs) = counting_alloc::count_allocs(|| {
+        let (live, allocs) = nve_test_support::count_allocs(|| {
             let (footer, _) =
                 Frame0File::boot_into_replica_with_buf(path, meta, &mut scratch, &mut replica)
                     .expect("boot frame0");

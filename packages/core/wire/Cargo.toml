@@ -32,6 +32,7 @@ getrandom = { workspace = true, optional = true }
 crossbeam-channel = { workspace = true }
 
 [dev-dependencies]
+nve-test-support = { workspace = true }
 nve-abi = { workspace = true }
 nve-tables = { workspace = true }
 nve-store = { workspace = true }

@@ -1,7 +1,6 @@
 //! `CountingAlloc` zero-allocation synchronous C-ABI bridge guard + canonical `NveHostEventBatch`
 //! ingestion, exactly-once `Pending` resolution across unbind/reload/drop, and drop-ordering tests.
 
-use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -18,41 +17,8 @@ use nve_host_services::{
 };
 use nve_interop::NveChannelBus;
 
-struct CountingAlloc;
-
-thread_local! {
-    static TRACK_THREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static THREAD_ALLOCS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-// SAFETY: Delegates directly to `System` while counting heap allocations on the tracked thread.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let _ = TRACK_THREAD.try_with(|flag| {
-            if flag.get() {
-                let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get() + 1));
-            }
-        });
-        // SAFETY: Forwarded unchanged to the global `System` allocator.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: `ptr` and `layout` came from `System::alloc`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-fn count_thread_allocs<F: FnOnce()>(f: F) -> usize {
-    THREAD_ALLOCS.with(|c| c.set(0));
-    TRACK_THREAD.with(|flag| flag.set(true));
-    f();
-    TRACK_THREAD.with(|flag| flag.set(false));
-    THREAD_ALLOCS.with(|c| c.get())
-}
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 struct InlineSyncHandler;
 
@@ -119,7 +85,7 @@ fn sync_host_callback_bridge_and_stack_batch_encode_are_zero_alloc() {
     let ffi = FfiHostServices::with_callbacks(bridge.callbacks());
 
     let req = b"zero-alloc-c-abi-payload";
-    let allocs = count_thread_allocs(|| {
+    let ((), allocs) = count_allocs(|| {
         for _ in 0..32 {
             let resp = ffi
                 .invoke_sync(TEST_SVC_ECHO, 1, req)
@@ -455,7 +421,7 @@ fn drain_batch_into_reused_builder_performs_zero_heap_allocs() {
     assert_eq!(sink.drain_batch_into(&mut builder).unwrap(), 8);
 
     // Steady-state empty-payload complete + drain_batch_into into pre-sized builder = 0 heap allocs.
-    let allocs = count_thread_allocs(|| {
+    let ((), allocs) = count_allocs(|| {
         assert!(sink.register_in_flight(100, TEST_SVC_ECHO, 1));
         assert!(sink.complete_ok(100, Vec::new()));
         builder.clear();
@@ -525,7 +491,7 @@ fn sync_roundtrip_stays_zero_alloc_with_pending_requests_live_and_single_shot_bu
     assert_eq!(ffi.pending_request_count(), 2);
 
     let req = b"sync-while-pending-live";
-    let allocs = count_thread_allocs(|| {
+    let ((), allocs) = count_allocs(|| {
         for _ in 0..16 {
             let out = ffi.invoke_sync(TEST_SVC_ECHO, 1, req).expect("sync ok");
             assert!(out.is_inline());
@@ -635,7 +601,7 @@ fn completion_sink_caps_depth_and_byte_budget_and_request_table_rejects_dup_and_
 
 #[test]
 fn counting_alloc_positive_probe_detects_heap_allocations() {
-    let allocs = count_thread_allocs(|| {
+    let ((), allocs) = count_allocs(|| {
         let v = std::hint::black_box(vec![0xABu8; 64]);
         assert_eq!(v.len(), 64);
     });
@@ -801,7 +767,7 @@ fn multi_window_broadcasts_owner_zero_isolation_and_zero_alloc_owner_drain() {
         .expect("sibling");
     assert!(sink.complete_ok(sib, Vec::new()));
 
-    let allocs = count_thread_allocs(|| {
+    let ((), allocs) = count_allocs(|| {
         for i in 1..=8u64 {
             let id = sink
                 .register_in_flight_for_owner(1, i, TEST_SVC_ECHO, 1)

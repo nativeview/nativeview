@@ -238,9 +238,9 @@ fn nveq_v2_round_trips_all_four_kinds_sanitizes_errors_and_respects_grace() {
     // 7. Zero heap allocations on cached reads for BOTH hydrated Ok and hydrated Errors!
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let (_, ok_allocs) = crate::count_allocs(|| cli.read::<GetItem>(c_ok));
-        let (_, dom_allocs) = crate::count_allocs(|| cli.read::<GetItem>(c_dom));
-        let (_, proto_allocs) = crate::count_allocs(|| cli.read::<GetItem>(c_500));
+        let (_, ok_allocs) = nve_test_support::count_allocs(|| cli.read::<GetItem>(c_ok));
+        let (_, dom_allocs) = nve_test_support::count_allocs(|| cli.read::<GetItem>(c_dom));
+        let (_, proto_allocs) = nve_test_support::count_allocs(|| cli.read::<GetItem>(c_500));
         assert_eq!(ok_allocs, 0, "cached hydrated Ok read must allocate 0 times");
         assert_eq!(dom_allocs, 0, "cached hydrated DomainErr read must allocate 0 times");
         assert_eq!(

@@ -9,8 +9,6 @@ mod raw_rpc_hook_tests;
 
 use core::future::Future;
 use core::task::{Context, Poll, Waker};
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 
 use http::HeaderMap;
 use nve_rpc::{procedures, DomainStatus, FieldErrors, FormDecode, FormPairs, RpcStatus, Tag64};
@@ -30,35 +28,7 @@ pub(crate) fn block_on<F: Future>(fut: F) -> F::Output {
     ready.expect("sans-I/O test future unexpectedly yielded Poll::Pending")
 }
 
-struct CountingAlloc;
-
-thread_local! {
-    static THREAD_ALLOCS: Cell<usize> = const { Cell::new(0) };
-}
-
-// SAFETY: Delegates directly to `std::alloc::System` while incrementing a thread-local counter.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().saturating_add(1)));
-        // SAFETY: Forwards caller-validated `layout` to the global `System` allocator.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: Forwards caller-validated `(ptr, layout)` allocated by `System`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-pub(crate) fn count_allocs<R>(f: impl FnOnce() -> R) -> (R, usize) {
-    let before = THREAD_ALLOCS.with(Cell::get);
-    let out = f();
-    let after = THREAD_ALLOCS.with(Cell::get);
-    (out, after.saturating_sub(before))
-}
+nve_test_support::install_counting_allocator!();
 
 #[derive(Clone, Debug, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
 #[cbor(map)]

@@ -2,8 +2,6 @@
 //! [`ServiceHandle`] and [`nve_codec::ByteTransport`] + [`nve_codec::with_stack_writer`],
 //! plus snapshot isolation, refcount/drop accounting, and concurrency tests.
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -21,51 +19,8 @@ use nve_host_services::{
 
 const TEST_SERVICE: u32 = 0x1001;
 
-struct CountingAlloc;
-
-thread_local! {
-    static TRACK_THREAD: Cell<bool> = const { Cell::new(false) };
-    static THREAD_ALLOCS: Cell<usize> = const { Cell::new(0) };
-}
-
-// SAFETY: Delegates directly to `System` while counting heap allocations only on the tracked thread.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let _ = TRACK_THREAD.try_with(|flag| {
-            if flag.get() {
-                let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-            }
-        });
-        // SAFETY: Forwarded unchanged to `System::alloc`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: Forwarded unchanged to `System::dealloc`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let _ = TRACK_THREAD.try_with(|flag| {
-            if flag.get() {
-                let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-            }
-        });
-        // SAFETY: Forwarded unchanged to `System::realloc`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-fn count_thread_allocs<R>(f: impl FnOnce() -> R) -> (usize, R) {
-    THREAD_ALLOCS.with(|c| c.set(0));
-    TRACK_THREAD.with(|flag| flag.set(true));
-    let out = f();
-    TRACK_THREAD.with(|flag| flag.set(false));
-    (THREAD_ALLOCS.with(Cell::get), out)
-}
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 trait TestBackend: Send + Sync {
     fn compute(&self, x: u64) -> u64;
@@ -111,7 +66,7 @@ impl OtherBackend for StaticOther {
 
 #[test]
 fn positive_control_probe_detects_allocations() {
-    let (allocs, len) = count_thread_allocs(|| {
+    let (len, allocs) = count_allocs(|| {
         let v = std::hint::black_box(vec![0xCDu8; 64]);
         v.len()
     });
@@ -148,7 +103,7 @@ fn service_slots_get_and_handle_perform_zero_allocs_and_zero_refcount_bumps() {
 
     let count_before = Arc::strong_count(&backend);
 
-    let (allocs, total) = count_thread_allocs(|| {
+    let (total, allocs) = count_allocs(|| {
         let mut acc = 0u64;
         for i in 0..1024u64 {
             let svc = slots
@@ -215,7 +170,7 @@ fn byte_transport_call_sync_with_stack_writer_fast_path_performs_zero_allocs() {
 
     let transport: &dyn ByteTransport = &InlineEchoTransport;
 
-    let (allocs, acc) = count_thread_allocs(|| {
+    let (acc, allocs) = count_allocs(|| {
         let mut sum = 0u64;
         for i in 0..64u64 {
             let decoded: u64 = try_with_stack_writer::<512, _, TransportError>(
@@ -253,7 +208,7 @@ fn byte_transport_call_sync_with_stack_writer_fast_path_performs_zero_allocs() {
     );
 
     // Overflowing stack capacity spills cleanly and succeeds.
-    let (spill_allocs, len) = count_thread_allocs(|| {
+    let (len, spill_allocs) = count_allocs(|| {
         with_stack_writer::<16, _>(
             |w| w.write_str("payload-exceeding-16-bytes-triggers-heap-spill"),
             |bytes| bytes.len(),
@@ -276,7 +231,7 @@ fn byte_transport_call_sync_with_stack_writer_fast_path_performs_zero_allocs() {
             async_hit_c.store(bytes.len(), Ordering::SeqCst);
         }
     });
-    let (async_inline_allocs, ()) = count_thread_allocs(|| {
+    let ((), async_inline_allocs) = count_allocs(|| {
         transport.call_async(TEST_SERVICE, 1, b"async-inline-zero-alloc", zero_alloc_cb);
     });
     assert_eq!(async_hit.load(Ordering::SeqCst), b"async-inline-zero-alloc".len());
@@ -361,7 +316,7 @@ fn ffi_host_services_pending_cancel_unbind_errors_single_shot_and_zero_leak() {
         invoke: Some(always_ok_invoke),
         channel_publish: None,
     });
-    let (ok_sync_allocs, ()) = count_thread_allocs(|| {
+    let ((), ok_sync_allocs) = count_allocs(|| {
         for _ in 0..32 {
             let res = raw_ok_ffi.invoke_sync(TEST_SERVICE, 1, &[]).unwrap();
             assert_eq!(res.as_slice(), b"pong");

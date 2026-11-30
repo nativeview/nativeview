@@ -1,8 +1,6 @@
 //! Per-thread `CountingAlloc` zero-allocation guard for `nve-haptics` across
 //! `ServiceSlots`, Direct C-ABI (`DirectHapticsClient`), and Zero-Waste Wire dispatch.
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 use std::hint::black_box;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -17,61 +15,8 @@ use nve_haptics::{
 };
 use nve_host_services::{ServiceError, ServiceSlotsBuilder};
 
-struct CountingAlloc;
-
-thread_local! {
-    static TRACK_THREAD: Cell<bool> = const { Cell::new(false) };
-    static THREAD_ALLOCS: Cell<usize> = const { Cell::new(0) };
-}
-
-// SAFETY: Delegates directly to `System` while counting all allocation entrypoints on the tracked thread.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let _ = TRACK_THREAD.try_with(|flag| {
-            if flag.get() {
-                let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get() + 1));
-            }
-        });
-        // SAFETY: Forwarded unchanged to `System`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        let _ = TRACK_THREAD.try_with(|flag| {
-            if flag.get() {
-                let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get() + 1));
-            }
-        });
-        // SAFETY: Forwarded unchanged to `System`.
-        unsafe { System.alloc_zeroed(layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let _ = TRACK_THREAD.try_with(|flag| {
-            if flag.get() {
-                let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get() + 1));
-            }
-        });
-        // SAFETY: Forwarded unchanged to `System`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: `ptr` and `layout` came from `System::alloc`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-fn count_thread_allocs<F: FnOnce() -> R, R>(f: F) -> (R, usize) {
-    THREAD_ALLOCS.with(|c| c.set(0));
-    TRACK_THREAD.with(|flag| flag.set(true));
-    let out = f();
-    TRACK_THREAD.with(|flag| flag.set(false));
-    (out, THREAD_ALLOCS.with(|c| c.get()))
-}
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 #[derive(Default)]
 struct NoAllocHaptics {
@@ -140,7 +85,7 @@ impl ByteTransport for InlineWireTransport {
 
 #[test]
 fn haptics_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
-    let (_, probe) = count_thread_allocs(|| black_box(Box::new(1u8)));
+    let (_, probe) = count_allocs(|| black_box(Box::new(1u8)));
     assert!(
         probe >= 1,
         "CountingAlloc positive control must observe >= 1 allocation"
@@ -155,7 +100,7 @@ fn haptics_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
         .expect("valid host ops");
     let wire = WireHapticsClient::new(InlineWireTransport(GenAdapter(backend)));
 
-    let (_, allocs) = count_thread_allocs(|| {
+    let (_, allocs) = count_allocs(|| {
         for _ in 0..64 {
             let svc = slots.get::<dyn HapticsBackend>().unwrap();
             svc.impact(black_box(ImpactStyle::Medium)).unwrap();
@@ -181,7 +126,7 @@ fn haptics_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
     );
 
     // 2. 64-op void-only stack batch (16 + 64 * 3 = 208 B <= 256 B) across Direct & Wire: 0 allocs
-    let (_, batch_stack_allocs) = count_thread_allocs(|| {
+    let (_, batch_stack_allocs) = count_allocs(|| {
         direct
             .batch(|b| {
                 for _ in 0..64 {
@@ -207,7 +152,7 @@ fn haptics_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
         reusable.impact(ImpactStyle::Heavy);
     }
     direct.submit_batch(&reusable).unwrap();
-    let (_, reuse_allocs) = count_thread_allocs(|| {
+    let (_, reuse_allocs) = count_allocs(|| {
         reusable.reset_batch();
         for _ in 0..256 {
             reusable.impact(black_box(ImpactStyle::Soft));
@@ -221,7 +166,7 @@ fn haptics_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
     );
 
     // 4. Spill proof: 1-shot stack batch > 256 B spills with exact 1 heap allocation
-    let (_, spill_allocs) = count_thread_allocs(|| {
+    let (_, spill_allocs) = count_allocs(|| {
         direct
             .batch(|b| {
                 for _ in 0..128 {

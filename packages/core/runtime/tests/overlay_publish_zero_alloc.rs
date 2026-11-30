@@ -1,8 +1,7 @@
 //! Positive-controlled `CountingAlloc` zero-allocation guard for ABI v9 `NveSceneView::overlays`
 //! publication and top-layer `hit_test` inside `SurfaceRuntime`.
 
-#[path = "support/counting_alloc.rs"]
-mod counting_alloc;
+nve_test_support::install_counting_allocator!();
 
 use std::hint::black_box;
 
@@ -16,7 +15,7 @@ use nve_tables::tables::{
     core_realization_order,
 };
 
-use counting_alloc::count_allocs;
+use nve_test_support::count_allocs;
 
 #[test]
 fn runtime_overlay_publish_and_hit_test_are_zero_alloc() {

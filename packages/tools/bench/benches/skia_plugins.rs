@@ -5,10 +5,7 @@
 //! sequence (backing scale cycling `1.0..3.0` every frame). Rust heap allocations per frame are
 //! printed once per case (`allocs/frame`); Skia's own C++ allocations are not counted.
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 use std::hint::black_box;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion};
 use nve_abi::{ColorRgba, SurfaceId};
@@ -21,39 +18,8 @@ use nve_svg::{FillRule, Svg, SvgPicture, VectorPathCmd, VectorShape};
 use nve_svg_skia::SvgSkiaSystem;
 use nve_tables::tables::{FlexWrap, Layout as LayoutTable};
 
-struct CountingAlloc;
-
-thread_local! {
-    static COUNTING: Cell<bool> = const { Cell::new(false) };
-}
-static ALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
-
-// SAFETY: Delegates directly to `System`; the thread-local flag only gates counting.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if COUNTING.try_with(Cell::get).unwrap_or(false) {
-            ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-        }
-        // SAFETY: Forwards a valid layout to `System`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: `ptr` was allocated by `System` with `layout`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        if COUNTING.try_with(Cell::get).unwrap_or(false) {
-            ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-        }
-        // SAFETY: `ptr` was allocated by `System` with `layout`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 const ALLOC_SAMPLE_FRAMES: usize = 16;
 const ZOOM_SCALES: [f32; 5] = [1.0, 1.5, 2.0, 2.5, 3.0];
@@ -135,13 +101,12 @@ impl Fixture {
 
 fn report_allocs(label: &str, fixture: &mut Fixture, mut frame: impl FnMut(&mut Fixture)) {
     frame(fixture);
-    ALLOC_COUNT.store(0, Ordering::SeqCst);
-    COUNTING.with(|c| c.set(true));
-    for _ in 0..ALLOC_SAMPLE_FRAMES {
-        frame(fixture);
-    }
-    COUNTING.with(|c| c.set(false));
-    let per_frame = ALLOC_COUNT.load(Ordering::SeqCst) as f64 / ALLOC_SAMPLE_FRAMES as f64;
+    let ((), allocs) = count_allocs(|| {
+        for _ in 0..ALLOC_SAMPLE_FRAMES {
+            frame(fixture);
+        }
+    });
+    let per_frame = allocs as f64 / ALLOC_SAMPLE_FRAMES as f64;
     eprintln!("allocs/frame {label}: {per_frame:.1}");
 }
 

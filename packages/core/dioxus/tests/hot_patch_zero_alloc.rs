@@ -1,5 +1,5 @@
 //! Zero-allocation `CountingAlloc` integration tests for Tier-1 binary `RowPatch` hot reload:
-//! - Uses thread-local `support/counting_alloc.rs` with positive + isolation probes.
+//! - Uses the shared `nve_test_support` counting allocator with positive + isolation probes.
 //! - Patches an un-tagged (`test_id: None`) `rsx!` element via `(template_key, node_path)` with
 //!   0 heap allocations on BOTH `apply_hot_patch_now` AND the queued `apply_hot_patch` path,
 //!   leaving identical sibling nodes untouched.
@@ -8,10 +8,9 @@
 //! - Verifies depth > 8 anchors after a dynamic `for` sibling resolve to the exact target node
 //!   (no silent wrong-node patching when nesting exceeds 8 levels).
 
-#[path = "support/counting_alloc.rs"]
-mod counting_alloc;
+nve_test_support::install_counting_allocator!();
 
-use counting_alloc::count_allocs;
+use nve_test_support::count_allocs;
 use nve_abi::{FrameId, SurfaceId};
 use nve_dioxus::prelude::*;
 use nve_engine::{hot_patch_template_key, HotPatchMsg};
@@ -123,7 +122,7 @@ fn first_text_in(store: &NodeStore, root: NodeId) -> Option<String> {
 
 #[test]
 fn counting_alloc_probe_fires_on_this_thread_only() {
-    counting_alloc::assert_counts_only_this_thread();
+    nve_test_support::assert_counts_only_this_thread();
 }
 
 #[test]

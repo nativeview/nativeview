@@ -36,5 +36,8 @@ nve-web-html-web = { workspace = true }
 name = "ssr_bench"
 harness = false
 
+[dev-dependencies]
+nve-test-support = { workspace = true }
+
 [lints]
 workspace = true

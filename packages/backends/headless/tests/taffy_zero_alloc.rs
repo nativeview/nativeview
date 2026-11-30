@@ -1,10 +1,9 @@
 //! Verifies ZERO steady-state heap allocations across `TaffyStoreLayout::sync_changes` +
 //! `TaffyStoreLayout::compute_layout` + `HeadlessBackend::commit` using a counting global allocator.
 
-#[path = "support/counting_alloc.rs"]
-mod counting_alloc;
+nve_test_support::install_counting_allocator!();
 
-use counting_alloc::count_allocs;
+use nve_test_support::count_allocs;
 use nve_backend_headless::HeadlessBackend;
 use nve_layout::TaffyStoreLayout;
 use nve_tables::tables::{
@@ -15,7 +14,7 @@ use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, SurfaceId};
 
 #[test]
 fn counting_alloc_probe_fires_on_this_thread_only() {
-    counting_alloc::assert_counts_only_this_thread();
+    nve_test_support::assert_counts_only_this_thread();
 }
 
 #[test]

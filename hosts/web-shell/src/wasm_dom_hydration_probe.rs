@@ -2,7 +2,7 @@
 //! base-value parity (`SELECT_BASE_CASES`) and container-as-root hydration
 //! (`<div id="app" data-nve-id="1">` adopted vs `<main data-nve-id="1">` demoted).
 
-use nve_backend_web::select_parity::SELECT_BASE_CASES;
+use nve_test_support::web_fixtures::SELECT_BASE_CASES;
 use nve_backend_web::{WebBackend, WebTableSystem};
 use nve_store::{NodeId, NodeStore, NveTable, TableSlot, Transaction};
 use nve_tables::tables::{TextContent, TextInput};

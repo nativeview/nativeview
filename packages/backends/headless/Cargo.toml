@@ -22,5 +22,8 @@ harness = false
 name = "frame0_boot"
 harness = false
 
+[dev-dependencies]
+nve-test-support = { workspace = true }
+
 [lints]
 workspace = true

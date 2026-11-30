@@ -13,8 +13,7 @@
 fn main() {}
 
 #[cfg(not(target_arch = "wasm32"))]
-#[path = "../tests/support/counting_alloc.rs"]
-mod counting_alloc;
+nve_test_support::install_counting_allocator!();
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
@@ -33,7 +32,7 @@ mod native {
         core_realization_order,
     };
 
-    use crate::counting_alloc::count_allocs;
+    use nve_test_support::count_allocs;
 
     const VIEWPORT: Viewport = Viewport {
         width: 1280.0,
@@ -245,7 +244,7 @@ mod native {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
-    counting_alloc::assert_counts_only_this_thread();
+    nve_test_support::assert_counts_only_this_thread();
     native::benches();
     criterion::Criterion::default()
         .configure_from_args()

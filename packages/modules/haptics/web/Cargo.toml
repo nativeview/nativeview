@@ -20,5 +20,8 @@ criterion = { workspace = true }
 name = "haptics_web_bench"
 harness = false
 
+[dev-dependencies]
+nve-test-support = { workspace = true }
+
 [lints]
 workspace = true

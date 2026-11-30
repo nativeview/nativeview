@@ -3,8 +3,8 @@
 //! `> 512 B` heap-spill exact-1-allocation proofs.
 //!
 //! Compiles `direct_services.nve.rs` -> `direct_services_hybrid.generated.rs` with `rustc -O` and
-//! executes a standalone binary with `#[global_allocator] CountingAlloc` so measurements observe
-//! real optimized release codegen with zero test-harness allocator noise.
+//! executes a standalone binary that installs `nve_test_support`'s counting global allocator, so
+//! measurements observe real optimized release codegen with zero test-harness allocator noise.
 
 mod common;
 
@@ -28,8 +28,6 @@ fn temp_test_dir(tag: &str) -> PathBuf {
 }
 
 const ALLOC_GUARD_MAIN_RS: &str = r#"
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 use std::hint::black_box;
 
 use direct_services::{
@@ -43,41 +41,9 @@ use direct_services::{
 };
 use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
 use nve_abi::{NveModStatus, SurfaceId, SurfaceToken};
+use nve_test_support::count_allocs;
 
-struct CountingAlloc;
-
-thread_local! {
-    static ALLOCS: Cell<usize> = const { Cell::new(0) };
-}
-
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let _ = ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-        unsafe { System.alloc(layout) }
-    }
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        let _ = ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-        unsafe { System.alloc_zeroed(layout) }
-    }
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        unsafe { System.dealloc(ptr, layout) }
-    }
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let _ = ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-#[inline]
-fn count_allocs<R>(f: impl FnOnce() -> R) -> (R, usize) {
-    let before = ALLOCS.with(Cell::get);
-    let out = f();
-    let after = ALLOCS.with(Cell::get);
-    (out, after.wrapping_sub(before))
-}
+nve_test_support::install_counting_allocator!();
 
 struct ZeroAllocTheme;
 impl SystemThemeBackend for ZeroAllocTheme {
@@ -250,7 +216,10 @@ fn direct_ffi_and_zero_waste_wire_hot_paths_are_zero_alloc_with_exact_spill() {
     rustc.build(
         &dir,
         &["--crate-type=bin", "-C", "opt-level=2"],
-        &[("direct_services", rlib.as_path())],
+        &[
+            ("direct_services", rlib.as_path()),
+            ("nve_test_support", rustc.dependency_rlib("nve_test_support").as_path()),
+        ],
         &main_rs,
         &exe,
     );
@@ -266,8 +235,6 @@ fn direct_ffi_and_zero_waste_wire_hot_paths_are_zero_alloc_with_exact_spill() {
 }
 
 const ALLOC_GUARD_BATCH_MAIN_RS: &str = r#"
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 use std::hint::black_box;
 use std::sync::Arc;
 
@@ -282,41 +249,9 @@ use batch_services::{
 };
 use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
 use nve_abi::{SurfaceId, SurfaceToken};
+use nve_test_support::count_allocs;
 
-struct CountingAlloc;
-
-thread_local! {
-    static ALLOCS: Cell<usize> = const { Cell::new(0) };
-}
-
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let _ = ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-        unsafe { System.alloc(layout) }
-    }
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        let _ = ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-        unsafe { System.alloc_zeroed(layout) }
-    }
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        unsafe { System.dealloc(ptr, layout) }
-    }
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let _ = ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-#[inline]
-fn count_allocs<R>(f: impl FnOnce() -> R) -> (R, usize) {
-    let before = ALLOCS.with(Cell::get);
-    let out = f();
-    let after = ALLOCS.with(Cell::get);
-    (out, after.wrapping_sub(before))
-}
+nve_test_support::install_counting_allocator!();
 
 struct ZeroAllocMenu;
 impl DesktopMenuBackend for ZeroAllocMenu {
@@ -542,7 +477,10 @@ fn direct_batch_hot_paths_are_zero_alloc_with_exact_spill() {
     rustc.build(
         &dir,
         &["--crate-type=bin", "-C", "opt-level=2"],
-        &[("batch_services", rlib.as_path())],
+        &[
+            ("batch_services", rlib.as_path()),
+            ("nve_test_support", rustc.dependency_rlib("nve_test_support").as_path()),
+        ],
         &main_rs,
         &exe,
     );

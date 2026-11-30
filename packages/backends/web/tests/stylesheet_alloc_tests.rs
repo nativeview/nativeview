@@ -3,62 +3,14 @@
 //! many rules the cache holds (one shared class allocation, declarations moved in), and an
 //! already-known cursor class registers with zero allocations.
 
-use core::alloc::{GlobalAlloc, Layout};
-use core::cell::Cell;
-use std::alloc::System;
-
 use nve_backend_web::{StyleSheetCache, WebTableRegistry};
 use nve_backend_web::state_css::format_cursor_rule;
 use nve_tables::CursorKind;
 use nve_tables::tables::{Interaction, Visual};
 use nve_store::{ChangeSet, NodeId, NodeStore, Rgba};
 
-struct CountingAlloc;
-
-// Per-thread allocation counter (const-initialized so `try_with` never allocates or re-enters).
-// Isolates each test from the `libtest` runner and sibling test threads.
-thread_local! {
-    static ALLOC_COUNT: Cell<usize> = const { Cell::new(0) };
-}
-
-#[inline]
-fn bump_alloc_count() {
-    let _ = ALLOC_COUNT.try_with(|c| c.set(c.get().wrapping_add(1)));
-}
-
-#[inline]
-fn thread_alloc_count() -> usize {
-    ALLOC_COUNT.with(Cell::get)
-}
-
-// SAFETY: every method forwards unchanged arguments to `System`, which upholds the `GlobalAlloc` contract.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        bump_alloc_count();
-        // SAFETY: `layout` is forwarded unchanged from our caller to `System`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        bump_alloc_count();
-        // SAFETY: `layout` is forwarded unchanged from our caller to `System`.
-        unsafe { System.alloc_zeroed(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: `ptr`/`layout` come from a prior `System` allocation per the caller contract.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        bump_alloc_count();
-        // SAFETY: `ptr`/`layout` come from a prior `System` allocation per the caller contract.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 const PROBES: u32 = 8;
 
@@ -66,42 +18,9 @@ fn rgb(i: u32) -> Rgba {
     Rgba::rgb((i % 251) as u8, (i / 251 % 251) as u8, 7)
 }
 
-fn allocations(f: impl FnOnce()) -> usize {
-    let before = thread_alloc_count();
-    f();
-    thread_alloc_count().wrapping_sub(before)
-}
-
 #[test]
 fn counting_alloc_observes_allocations_on_this_thread_only() {
-    let own = allocations(|| drop(std::hint::black_box(vec![1u8; 64])));
-    assert!(
-        own >= 1,
-        "CountingAlloc must observe allocations on the current thread"
-    );
-
-    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
-    let (done_tx, done_rx) = std::sync::mpsc::channel();
-    let worker = std::thread::spawn(move || {
-        let _ = ready_tx.send(());
-        for _ in 0..64 {
-            drop(std::hint::black_box(vec![3u8; 128]));
-        }
-        let _ = done_tx.send(());
-    });
-    ready_rx.recv().unwrap();
-    let start = thread_alloc_count();
-    // Wait without allocating on this thread.
-    while done_rx.try_recv().is_err() {
-        std::thread::yield_now();
-    }
-    let end = thread_alloc_count();
-    worker.join().unwrap();
-    assert_eq!(
-        end.wrapping_sub(start),
-        0,
-        "background allocations must not pollute this thread"
-    );
+    nve_test_support::assert_counts_only_this_thread();
 }
 
 /// Per-probe `(new rule, known twin)` allocation counts after `prior` distinct rules.
@@ -133,8 +52,8 @@ fn registration_costs(prior: u32) -> Vec<(usize, usize)> {
     probes
         .iter()
         .map(|&(fresh, twin)| {
-            let new_rule = allocations(|| drop(cache.resolve_node(&store, fresh, &systems)));
-            let known = allocations(|| drop(cache.resolve_node(&store, twin, &systems)));
+            let ((), new_rule) = count_allocs(|| drop(cache.resolve_node(&store, fresh, &systems)));
+            let ((), known) = count_allocs(|| drop(cache.resolve_node(&store, twin, &systems)));
             (new_rule, known)
         })
         .collect()
@@ -188,7 +107,7 @@ fn known_cursor_class_registers_with_zero_allocations() {
     };
     let mut cache = StyleSheetCache::new();
     let systems = WebTableRegistry::new();
-    let first_cost = allocations(|| drop(cache.resolve_node(&store, first, &systems)));
+    let ((), first_cost) = count_allocs(|| drop(cache.resolve_node(&store, first, &systems)));
     let rules = cache.rule_count();
     let Some((cls, _)) = format_cursor_rule(CursorKind::Pointer) else {
         unreachable!("Pointer has a cursor rule");
@@ -198,13 +117,13 @@ fn known_cursor_class_registers_with_zero_allocations() {
     // Independent baseline outside the cursor-registration branch: resolve a sibling node with
     // `CursorKind::Auto` (never enters `cursor_rule`) plus the exact `classes` string push, so
     // dropping `&& !self.knows_structural(cls)` in `resolve_node` reliably fails this guard.
-    let independent_baseline = allocations(|| {
+    let ((), independent_baseline) = count_allocs(|| {
         let mut res = cache.resolve_node(&store, auto_node, &systems);
         res.classes.push(' ');
         res.classes.push_str(cls);
         drop(res);
     });
-    let twin_cost = allocations(|| drop(cache.resolve_node(&store, twin, &systems)));
+    let ((), twin_cost) = count_allocs(|| drop(cache.resolve_node(&store, twin, &systems)));
     assert!(
         twin_cost < first_cost,
         "known cursor twin ({twin_cost}) must allocate strictly less than first registration ({first_cost})"

@@ -43,6 +43,8 @@ members = [
     "packages/tools/host-fixtures",
     "packages/tools/arch-invariants",
     "packages/tools/bench",
+    "packages/tools/golden",
+    "packages/tools/test-support",
     "packages/modules/accessibility",
     "packages/modules/accessibility/windows",
     "packages/modules/blur",
@@ -111,6 +113,8 @@ unwrap_used = "deny"
 panic = "deny"
 
 [workspace.dependencies]
+nve-golden = { version = "0.1.0", path = "packages/tools/golden" }
+nve-test-support = { version = "0.1.0", path = "packages/tools/test-support" }
 nve-hash = { version = "0.1.0", path = "packages/core/hash" }
 nve-timer = { version = "0.1.0", path = "packages/framework/timer" }
 nve-codec = { version = "0.1.0", path = "packages/core/codec" }

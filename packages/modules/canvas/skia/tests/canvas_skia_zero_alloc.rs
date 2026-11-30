@@ -1,8 +1,6 @@
 //! Thread-local `CountingAlloc` zero-allocation hot-path guards and plugin picture cache tests
 //! for `nve-canvas-skia` ([INV:plugins-native-skia]).
 
-use std::alloc::{GlobalAlloc, Layout as AllocLayout, System};
-use std::cell::Cell;
 use std::hint::black_box;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -17,48 +15,15 @@ use nve_engine::{StoreBackend, Viewport};
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use nve_tables::tables::Layout;
 
-thread_local! {
-    static THREAD_ALLOCS: Cell<usize> = const { Cell::new(0) };
-}
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 static SERIAL_TEST: Mutex<()> = Mutex::new(());
-
-struct CountingAlloc;
-
-// SAFETY: Delegates directly to `std::alloc::System` while counting per-thread allocations.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: AllocLayout) -> *mut u8 {
-        let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-        // SAFETY: Preconditions upheld by caller and delegated to `System`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: AllocLayout) {
-        // SAFETY: Preconditions upheld by caller and delegated to `System`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: AllocLayout, new_size: usize) -> *mut u8 {
-        let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-        // SAFETY: Preconditions upheld by caller and delegated to `System`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-fn measure_allocs<R>(f: impl FnOnce() -> R) -> (usize, R) {
-    let before = THREAD_ALLOCS.with(Cell::get);
-    let r = f();
-    let after = THREAD_ALLOCS.with(Cell::get);
-    (after.wrapping_sub(before), r)
-}
 
 #[test]
 fn counting_alloc_probe_detects_real_heap_allocation() {
     let _guard = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
-    let (probe_allocs, probe_box) = measure_allocs(|| Box::new(black_box([1u64; 16])));
+    let (probe_box, probe_allocs) = count_allocs(|| Box::new(black_box([1u64; 16])));
     black_box(&probe_box);
     assert!(
         probe_allocs >= 1,
@@ -81,7 +46,7 @@ fn skia_canvas_painter_all_8_ops_allocate_zero() {
     // Warm Skia-side lazy state (paint, path builder) once outside the measured window.
     drop(SkiaCanvasPainter::new(&target));
 
-    let (allocs, ()) = measure_allocs(|| {
+    let ((), allocs) = count_allocs(|| {
         for _ in 0..16 {
             let (mut p, _) = SkiaCanvasPainter::new(&target);
             p.clear(ColorRgba::BLACK);
@@ -183,7 +148,7 @@ fn recorded_draw_list_replay_through_canvas_skia_system_allocates_zero() {
     let mut surface = CpuSkiaSurface::new(32, 32).expect("cpu surface");
     let target = PluginCanvas::new(surface.canvas(), 32.0, 32.0, Rgba::WHITE);
     assert!(sys.paint(&store, node, &target));
-    let (allocs, ()) = measure_allocs(|| {
+    let ((), allocs) = count_allocs(|| {
         for _ in 0..16 {
             assert!(sys.paint(black_box(&store), node, &target));
         }
@@ -261,7 +226,7 @@ fn direct_mode_120hz_invalidate_record_and_replay_allocates_zero() {
         render(&mut backend, &store, &mut buf);
     }
 
-    let (allocs, ()) = measure_allocs(|| {
+    let ((), allocs) = count_allocs(|| {
         for f in 3..63u32 {
             frame.store(f, Ordering::Relaxed);
             {

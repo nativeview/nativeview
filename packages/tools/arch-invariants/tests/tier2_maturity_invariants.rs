@@ -4,7 +4,7 @@
 //! - `[INV:golden-artifacts-out-of-tree]`
 
 use nve_arch_invariants::repo_index;
-use nve_backend_skia::golden::GoldenArtifactDir;
+use nve_golden::GoldenArtifactDir;
 
 /// Enforces [INV:semantic-query-a11y-parity]: AccessKit roles are a projection of the canonical
 /// `nve_tables::semantics` resolution, never a second implicit-role lookup.
@@ -69,7 +69,7 @@ fn golden_diff_artifacts_stay_out_of_tracked_tree() {
     }
 
     // Checked-in references only guard anything if the suites actually run them.
-    const GOLDEN_SUITE: &str = "cargo test -p nve-backend-skia -p nve-skia-shell";
+    const GOLDEN_SUITE: &str = "cargo test -p nve-golden -p nve-backend-skia -p nve-skia-shell";
     for (path, min_runs) in [
         (".github/workflows/ci.yml", 3),
         ("scripts/check-suites.sh", 1),

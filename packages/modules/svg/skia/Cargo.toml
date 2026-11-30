@@ -14,6 +14,7 @@ skia-safe = { workspace = true }
 [dev-dependencies]
 nve-tables = { workspace = true }
 nve-engine = { workspace = true }
+nve-golden = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

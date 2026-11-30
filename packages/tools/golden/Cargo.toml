@@ -1,0 +1,21 @@
+[package]
+name = "nve-golden"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Renderer-agnostic golden pixel diffing over RGBA views, checked-in PNG references and out-of-tree failure artifacts"
+
+[dependencies]
+png = "0.18"
+
+[dev-dependencies]
+criterion = { workspace = true }
+nve-test-support = { workspace = true }
+
+[[bench]]
+name = "golden_bench"
+harness = false
+
+[lints]
+workspace = true

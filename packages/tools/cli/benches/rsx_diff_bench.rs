@@ -6,13 +6,12 @@
 //! Guards (the bench aborts otherwise): every scenario classifies as expected, stays within its
 //! allocation-count and allocated-byte budget, and every 5k-line median is `< 10 ms`.
 
-use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
+use nve_test_support::measure_process_allocs;
 
 #[allow(
     dead_code,
@@ -35,35 +34,7 @@ use fixture::{replace_last, synthetic_rsx_source};
 use rsx_diff::DiffOutcome;
 use rsx_diff::cache::Baseline;
 
-struct CountingAlloc;
-
-static ALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
-static ALLOC_BYTES: AtomicUsize = AtomicUsize::new(0);
-
-// SAFETY: Delegates directly to `std::alloc::System` while incrementing atomic counters.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-        ALLOC_BYTES.fetch_add(layout.size(), Ordering::Relaxed);
-        // SAFETY: Caller upholds `GlobalAlloc::alloc` preconditions; delegated to `System`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: Caller upholds `GlobalAlloc::dealloc` preconditions; delegated to `System`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-        ALLOC_BYTES.fetch_add(new_size, Ordering::Relaxed);
-        // SAFETY: Caller upholds `GlobalAlloc::realloc` preconditions; delegated to `System`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
+nve_test_support::install_counting_allocator!();
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Expect {
@@ -181,19 +152,6 @@ fn diff(baseline: &mut Baseline, s: &Scenario) -> DiffOutcome {
         .0
 }
 
-fn measure(f: impl FnOnce() -> DiffOutcome) -> (DiffOutcome, Budget) {
-    let (count, bytes) = (
-        ALLOC_COUNT.load(Ordering::SeqCst),
-        ALLOC_BYTES.load(Ordering::SeqCst),
-    );
-    let outcome = f();
-    let used = (
-        ALLOC_COUNT.load(Ordering::SeqCst) - count,
-        ALLOC_BYTES.load(Ordering::SeqCst) - bytes,
-    );
-    (outcome, used)
-}
-
 fn median(mut run: impl FnMut() -> Duration) -> Duration {
     let mut samples: Vec<Duration> = (0..50).map(|_| run()).collect();
     samples.sort_unstable();
@@ -203,12 +161,11 @@ fn median(mut run: impl FnMut() -> Duration) -> Duration {
 /// Classification, allocation and latency guards, printed as a summary table.
 fn verify_and_report(scenarios: &[Scenario]) {
     // Positive probe: prove `CountingAlloc` observes global heap allocations in this binary.
-    let sanity_before = ALLOC_COUNT.load(Ordering::SeqCst);
-    let probe = black_box(vec![1u8; 64]);
-    black_box(probe.as_ptr());
-    drop(probe);
-    let sanity = ALLOC_COUNT.load(Ordering::SeqCst) - sanity_before;
-    assert!(sanity > 0, "CountingAlloc did not observe heap allocation");
+    let ((), sanity) = measure_process_allocs(|| {
+        let probe = black_box(vec![1u8; 64]);
+        black_box(probe.as_ptr());
+    });
+    assert!(sanity.allocs > 0, "CountingAlloc did not observe heap allocation");
 
     println!(
         "{:<34} {:>6} {:>12} {:>14} {:>12} {:>14} {:>10} {:>10}",
@@ -224,10 +181,10 @@ fn verify_and_report(scenarios: &[Scenario]) {
     for s in scenarios {
         let (cold_outcome, cold) = {
             let mut baseline = Baseline::new(s.old.clone());
-            measure(|| diff(&mut baseline, s))
+            measure_process_allocs(|| diff(&mut baseline, s))
         };
         let mut baseline = warm_baseline(s);
-        let (warm_outcome, warm) = measure(|| diff(&mut baseline, s));
+        let (warm_outcome, warm) = measure_process_allocs(|| diff(&mut baseline, s));
         assert_eq!(
             classify(&cold_outcome),
             s.expect,
@@ -255,20 +212,20 @@ fn verify_and_report(scenarios: &[Scenario]) {
             "{:<34} {:>6} {:>12} {:>14} {:>12} {:>14} {:>10.1?} {:>10.1?}",
             s.name,
             format!("{:?}", s.expect),
-            cold.0,
-            cold.1,
-            warm.0,
-            warm.1,
+            cold.allocs,
+            cold.bytes,
+            warm.allocs,
+            warm.bytes,
             cold_median,
             warm_median
         );
         for (path, used, budget) in [("cold", cold, s.cold), ("warm", warm, s.warm)] {
             assert!(
-                used.0 <= budget.0 && used.1 <= budget.1,
+                used.allocs <= budget.0 && used.bytes <= budget.1,
                 "{} {path}: {} allocs / {} B exceed the budget of {} allocs / {} B",
                 s.name,
-                used.0,
-                used.1,
+                used.allocs,
+                used.bytes,
                 budget.0,
                 budget.1
             );
@@ -308,29 +265,20 @@ fn bench_rsx_diff(c: &mut Criterion) {
         _ => None,
     }
     .expect("expected Tier1Patch for multi_edit_last");
-    let (encoded, enc_allocs) = {
-        let c0 = ALLOC_COUNT.load(Ordering::SeqCst);
-        let b0 = ALLOC_BYTES.load(Ordering::SeqCst);
-        let msgs = sample_patch
+    let (encoded, enc_allocs) = measure_process_allocs(|| {
+        sample_patch
             .to_template_patches("bench.rs", 2)
-            .expect("RowPatch word encode");
-        (
-            msgs,
-            (
-                ALLOC_COUNT.load(Ordering::SeqCst) - c0,
-                ALLOC_BYTES.load(Ordering::SeqCst) - b0,
-            ),
-        )
-    };
+            .expect("RowPatch word encode")
+    });
     assert!(
-        !encoded.is_empty() && enc_allocs.0 <= 24 && enc_allocs.1 <= 4096,
+        !encoded.is_empty() && enc_allocs.allocs <= 24 && enc_allocs.bytes <= 4096,
         "RowPatch word encode budget exceeded: {} allocs / {} B",
-        enc_allocs.0,
-        enc_allocs.1
+        enc_allocs.allocs,
+        enc_allocs.bytes
     );
     println!(
         "{:<34} {:>6} {:>12} {:>14}",
-        "row_patch_encode/multi_edit", "Tier1", enc_allocs.0, enc_allocs.1
+        "row_patch_encode/multi_edit", "Tier1", enc_allocs.allocs, enc_allocs.bytes
     );
     group.bench_function("row_patch_encode/multi_edit", |b| {
         b.iter(|| {

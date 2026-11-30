@@ -33,6 +33,7 @@ wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = ["Navigator", "Performance", "Storage", "Window"] }
 
 [dev-dependencies]
+nve-test-support = { workspace = true }
 nve-backend-headless = { workspace = true }
 nve-backend-web = { workspace = true }
 nve-tables = { workspace = true }

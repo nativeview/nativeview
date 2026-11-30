@@ -4,8 +4,6 @@
 //! `ImageFit` placement, `ImageSrc::EncodedBytes` re-hydration after `Critical` trim, and
 //! `SkiaTableRegistry::trim_memory` propagation.
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 use std::hint::black_box;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -23,91 +21,17 @@ use nve_tables::tables::ImageFit;
 mod png_fixtures;
 use png_fixtures::make_split_png;
 
-struct CountingAlloc;
+use nve_test_support::{AllocStats, measure_allocs};
+nve_test_support::install_counting_allocator!();
 
-thread_local! {
-    static COUNTING: Cell<bool> = const { Cell::new(false) };
-}
-static ALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
-static LIVE_BYTES: AtomicUsize = AtomicUsize::new(0);
-static PEAK_BYTES: AtomicUsize = AtomicUsize::new(0);
 static SERIAL_TEST: Mutex<()> = Mutex::new(());
-
-#[inline]
-fn track_live_add(bytes: usize) {
-    let cur = LIVE_BYTES.fetch_add(bytes, Ordering::Relaxed) + bytes;
-    let mut peak = PEAK_BYTES.load(Ordering::Relaxed);
-    while cur > peak {
-        match PEAK_BYTES.compare_exchange_weak(peak, cur, Ordering::Relaxed, Ordering::Relaxed) {
-            Ok(_) => break,
-            Err(actual) => peak = actual,
-        }
-    }
-}
-
-#[inline]
-fn track_live_sub(bytes: usize) {
-    let _ = LIVE_BYTES.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |cur| {
-        Some(cur.saturating_sub(bytes))
-    });
-}
-
-// SAFETY: Delegates directly to `std::alloc::System`; `try_with` prevents TLS teardown panics.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if COUNTING.try_with(Cell::get).unwrap_or(false) {
-            ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-            track_live_add(layout.size());
-        }
-        // SAFETY: Forwards valid layout to `System`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        if COUNTING.try_with(Cell::get).unwrap_or(false) {
-            track_live_sub(layout.size());
-        }
-        // SAFETY: Forwards pointer and layout previously allocated by `System`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        if COUNTING.try_with(Cell::get).unwrap_or(false) {
-            ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-            if new_size >= layout.size() {
-                track_live_add(new_size - layout.size());
-            } else {
-                track_live_sub(layout.size() - new_size);
-            }
-        }
-        // SAFETY: Forwards valid args to `System`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-fn measure_allocs<R>(f: impl FnOnce() -> R) -> (R, usize, usize) {
-    ALLOC_COUNT.store(0, Ordering::SeqCst);
-    LIVE_BYTES.store(0, Ordering::SeqCst);
-    PEAK_BYTES.store(0, Ordering::SeqCst);
-    let _ = COUNTING.try_with(|c| c.set(true));
-    let out = f();
-    let _ = COUNTING.try_with(|c| c.set(false));
-    (
-        out,
-        ALLOC_COUNT.load(Ordering::SeqCst),
-        PEAK_BYTES.load(Ordering::SeqCst),
-    )
-}
 
 #[test]
 fn streaming_png_downscale_4000x3000_peak_ram_under_256_kib() {
     let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
     let png_4k = make_split_png(4000, 3000, false);
 
-    let (decoded, _allocs, peak_bytes) =
+    let (decoded, AllocStats { peak_live_bytes: peak_bytes, .. }) =
         measure_allocs(|| decode_png_scaled(&png_4k, Some(128)).expect("streaming 4K->128 decode"));
 
     assert_eq!(decoded.width(), 128);
@@ -141,7 +65,7 @@ fn adam7_bounded_memory_box_filter_and_point_sample_oom_guard() {
     let adam7_png = make_split_png(1024, 1024, true);
 
     // <= 256x256 downscale uses bounded box-filter accumulator (<= 1.25 MiB).
-    let (small, _, small_peak) =
+    let (small, AllocStats { peak_live_bytes: small_peak, .. }) =
         measure_allocs(|| decode_png_scaled(&adam7_png, Some(128)).expect("Adam7->128"));
     assert_eq!((small.width(), small.height()), (128, 128));
     assert_eq!((small.natural_width(), small.natural_height()), (1024, 1024));
@@ -150,7 +74,7 @@ fn adam7_bounded_memory_box_filter_and_point_sample_oom_guard() {
     assert_eq!(&small.rgba()[(64 * 128 + 112) * 4..(64 * 128 + 112) * 4 + 4], &[20, 40, 240, 255]);
 
     // > 256x256 downscale uses exact-center point sampling directly into RGBA (never 5*u32/px OOM).
-    let (medium, _, med_peak) =
+    let (medium, AllocStats { peak_live_bytes: med_peak, .. }) =
         measure_allocs(|| decode_png_scaled(&adam7_png, Some(512)).expect("Adam7->512"));
     assert_eq!((medium.width(), medium.height()), (512, 512));
     assert_eq!((medium.natural_width(), medium.natural_height()), (1024, 1024));
@@ -203,7 +127,7 @@ fn quantization_hysteresis_zero_resize_thrash_and_placeholder_upgrade() {
     };
 
     // Lock-free handle fast path allocates 0 times.
-    let (ok, allocs, _) = measure_allocs(|| {
+    let (ok, AllocStats { allocs, .. }) = measure_allocs(|| {
         let mut live = true;
         for _ in 0..128 {
             live &= black_box(cache.is_handle_live(handle_128) && handle_128.satisfies(128));

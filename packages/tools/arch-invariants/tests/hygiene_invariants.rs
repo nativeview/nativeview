@@ -185,8 +185,12 @@ fn benchmarks_and_counting_alloc_coverage() {
         &report.all_crate_benches,
     );
     assert_no_violations(
-        "All packages/{core,backends,framework}/* crates ship GlobalAlloc/CountingAlloc guards",
+        "All packages/{core,backends,framework}/* crates ship allocation guards",
         &report.alloc_guards,
+    );
+    assert_no_violations(
+        "One counting allocator: nve_test_support::CountingAlloc ([INV:bench-and-alloc-guards])",
+        &bench::check_single_counting_allocator(idx),
     );
 }
 

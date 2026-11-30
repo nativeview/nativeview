@@ -4,13 +4,12 @@
 //! that owns close requests, in the same `dispatch_events` call, with zero steady-state
 //! allocations.
 
-#[path = "support/counting_alloc.rs"]
-mod counting_alloc;
+nve_test_support::install_counting_allocator!();
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use counting_alloc::count_allocs;
+use nve_test_support::count_allocs;
 use nve_abi::{EventBatchBuf, EventFlags, FrameId, SurfaceId, TimestampUs, ValidatedEvents};
 use nve_engine::Viewport;
 use nve_runtime::{AppFrame, RuntimeApp, RuntimeBuilder, SurfaceRuntime};

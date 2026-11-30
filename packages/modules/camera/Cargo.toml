@@ -18,6 +18,7 @@ nve-store = { workspace = true }
 serde = { workspace = true, optional = true }
 
 [dev-dependencies]
+nve-test-support = { workspace = true }
 nve-abi = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

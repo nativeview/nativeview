@@ -3,8 +3,6 @@
 //! application, steady-state `RowPatch` transactions, `effective_text_color`, and flat
 //! `NodeStore` resource view iteration.
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 use std::hint::black_box;
 
 use nve_abi::ColorRgba;
@@ -21,41 +19,8 @@ use nve_tables::{
     LayoutSnapshot, StylePatchExt, Transform2D, VisualSnapshot,
 };
 
-thread_local! {
-    static THREAD_ALLOCS: Cell<usize> = const { Cell::new(0) };
-}
-
-struct CountingAlloc;
-
-// SAFETY: Delegates directly to `std::alloc::System` while counting per-thread allocations.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-        // SAFETY: Preconditions upheld by caller and delegated to `System`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: Preconditions upheld by caller and delegated to `System`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-        // SAFETY: Preconditions upheld by caller and delegated to `System`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-fn measure_allocs<R>(f: impl FnOnce() -> R) -> (usize, R) {
-    let before = THREAD_ALLOCS.with(Cell::get);
-    let r = f();
-    let after = THREAD_ALLOCS.with(Cell::get);
-    (after.wrapping_sub(before), r)
-}
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 #[test]
 fn transforms_gradients_patch_views_and_row_patches_allocate_zero_bytes() {
@@ -141,7 +106,7 @@ fn transforms_gradients_patch_views_and_row_patches_allocate_zero_bytes() {
         tx.commit_into(&mut changes);
     }
 
-    let (allocs, (acc, bg_stops_seen)) = measure_allocs(|| {
+    let ((acc, bg_stops_seen), allocs) = count_allocs(|| {
         let mut sum = 0u64;
         let mut bg_stops = 0usize;
         for step in 0..32 {
@@ -229,7 +194,7 @@ fn visit_by_role_2000_nodes_with_aria_labelledby_allocates_zero_bytes() {
     register_core_tables();
 
     // Positive control probe: prove CountingAlloc catches real heap allocations.
-    let (probe_allocs, _) = measure_allocs(|| black_box(vec![42u8; 64]));
+    let (_, probe_allocs) = count_allocs(|| black_box(vec![42u8; 64]));
     assert!(
         probe_allocs >= 1,
         "CountingAlloc positive control probe must record real allocations"
@@ -280,7 +245,7 @@ fn visit_by_role_2000_nodes_with_aria_labelledby_allocates_zero_bytes() {
     });
     assert_eq!(warmed, Some(target_btn));
 
-    let (allocs, matched) = measure_allocs(|| {
+    let (matched, allocs) = count_allocs(|| {
         let mut found = None;
         for _ in 0..8 {
             found = None;

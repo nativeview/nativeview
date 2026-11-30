@@ -6,8 +6,9 @@ use nve_rpc::{
     CborCodec, CborLimits, CodecError, FieldErrors, FormDecode, FormPairs, RpcCodec, Tag64,
     TagSink, DEFAULT_MAX_FORM_FIELDS,
 };
+use nve_test_support::count_allocs;
 
-use crate::{count_allocs, IssueV1, IssueV2};
+use crate::{IssueV1, IssueV2};
 
 #[test]
 fn cbor_schema_evolution_handles_mobile_version_skew() {

@@ -1,0 +1,10 @@
+[package]
+name = "nve-test-support"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Shared test tooling: the thread-local counting global allocator and cross-backend fixtures"
+
+[lints]
+workspace = true

@@ -2,10 +2,9 @@
 //! `TypedStyle` and numeric standalone attributes (`Float` / `Int`) must write straight into the
 //! `NodeStore` word tables without touching the heap.
 
-#[path = "support/counting_alloc.rs"]
-mod counting_alloc;
+nve_test_support::install_counting_allocator!();
 
-use counting_alloc::count_allocs;
+use nve_test_support::count_allocs;
 use dioxus_core::{
     AttributeValue, ElementId, IntoAttributeValue, Template, TemplateNode, WriteMutations,
 };
@@ -57,7 +56,7 @@ impl Frame {
 
 #[test]
 fn counting_alloc_probe_fires_on_this_thread_only() {
-    counting_alloc::assert_counts_only_this_thread();
+    nve_test_support::assert_counts_only_this_thread();
 }
 
 #[test]

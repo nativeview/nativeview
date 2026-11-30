@@ -7,7 +7,6 @@
 
 use core::ffi::c_void;
 use core::mem::{align_of, offset_of, size_of};
-use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -19,56 +18,13 @@ use nve_abi::sink::{
     AsyncBytesDoneGuard, BytesSinkError, NveBytesSink, SurfaceToken,
 };
 
-struct CountingAlloc;
-
-thread_local! {
-    static TRACK_THREAD: Cell<bool> = const { Cell::new(false) };
-    static THREAD_ALLOCS: Cell<usize> = const { Cell::new(0) };
-}
-
-// SAFETY: Delegates directly to `System`, counting allocations only on the tracked thread.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let _ = TRACK_THREAD.try_with(|flag| {
-            if flag.get() {
-                let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-            }
-        });
-        // SAFETY: Preconditions upheld by caller and forwarded to `System::alloc`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: Preconditions upheld by caller and forwarded to `System::dealloc`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let _ = TRACK_THREAD.try_with(|flag| {
-            if flag.get() {
-                let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-            }
-        });
-        // SAFETY: Preconditions upheld by caller and forwarded to `System::realloc`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-fn count_thread_allocs<R>(f: impl FnOnce() -> R) -> (usize, R) {
-    THREAD_ALLOCS.with(|c| c.set(0));
-    TRACK_THREAD.with(|flag| flag.set(true));
-    let out = f();
-    TRACK_THREAD.with(|flag| flag.set(false));
-    (THREAD_ALLOCS.with(Cell::get), out)
-}
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 #[test]
 fn with_bytes_sink_zero_alloc_guard_with_positive_probe() {
     // Positive control probe: prove CountingAlloc detects real heap allocations on this thread.
-    let (probe_allocs, probe_len) = count_thread_allocs(|| {
+    let (probe_len, probe_allocs) = count_allocs(|| {
         let v = std::hint::black_box(vec![0x5Au8; 64]);
         v.len()
     });
@@ -89,7 +45,7 @@ fn with_bytes_sink_zero_alloc_guard_with_positive_probe() {
     });
 
     let payload = b"direct-ffi-zero-alloc-bytes";
-    let (allocs, checksum) = count_thread_allocs(|| {
+    let (checksum, allocs) = count_allocs(|| {
         let mut sum = 0usize;
         for _ in 0..256 {
             let res = with_bytes_sink(

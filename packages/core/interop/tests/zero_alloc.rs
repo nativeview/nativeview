@@ -1,7 +1,5 @@
 //! Thread-local `CountingAlloc` zero-allocation steady-state guards for `nve-interop`.
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 use std::hint::black_box;
 
 use nve_abi::{SurfaceId, TimestampUs};
@@ -11,42 +9,8 @@ use nve_interop::{
     ThemeContext,
 };
 
-struct CountingAlloc;
-
-thread_local! {
-    static THREAD_ALLOCS: Cell<usize> = const { Cell::new(0) };
-}
-
-#[global_allocator]
-static ALLOC: CountingAlloc = CountingAlloc;
-
-// SAFETY: Delegates directly to `System` while incrementing a thread-local counter via `try_with`
-// so concurrent test threads never race or panic during TLS teardown.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-        // SAFETY: Forwards exact `layout` to the global `System` allocator.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: Forwards exact `(ptr, layout)` previously allocated by `System`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-        // SAFETY: Forwards exact realloc parameters to `System`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-fn measure_allocs<R>(f: impl FnOnce() -> R) -> (usize, R) {
-    THREAD_ALLOCS.with(|c| c.set(0));
-    let out = f();
-    let count = THREAD_ALLOCS.with(Cell::get);
-    (count, out)
-}
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 #[test]
 fn surface_orchestrator_lookups_reparent_and_pointer_arbitration_zero_alloc_steady_state() {
@@ -99,7 +63,7 @@ fn surface_orchestrator_lookups_reparent_and_pointer_arbitration_zero_alloc_stea
     let mut chain_buf = [SurfaceId::NULL; SurfaceOrchestrator::INLINE_ANCESTOR_CAP];
 
     // 1. Hot SurfaceOrchestrator reads + stack ancestor walk must perform 0 allocations.
-    let (read_allocs, checksum) = measure_allocs(|| {
+    let (checksum, read_allocs) = count_allocs(|| {
         let mut acc = 0usize;
         for _ in 0..200 {
             for &sid in &ids {
@@ -124,7 +88,7 @@ fn surface_orchestrator_lookups_reparent_and_pointer_arbitration_zero_alloc_stea
     );
 
     // 2. InteropRuntime::arbitrate_pointer on the 8-deep leaf must claim `leaf` with 0 allocations.
-    let (arb_allocs, winner) = measure_allocs(|| {
+    let (winner, arb_allocs) = count_allocs(|| {
         let mut last = None;
         for step in 0..100u64 {
             let down = runtime
@@ -180,7 +144,7 @@ fn surface_orchestrator_lookups_reparent_and_pointer_arbitration_zero_alloc_stea
     );
 
     // 3. Cycle-rejection path in `reparent` must walk ancestors with 0 heap allocations.
-    let (reparent_allocs, reparent_res) = measure_allocs(|| {
+    let (reparent_res, reparent_allocs) = count_allocs(|| {
         runtime.reparent_surface(black_box(root), Some(black_box(leaf)))
     });
     assert_eq!(
@@ -254,7 +218,7 @@ fn inline_ancestor_cap_boundary_zero_alloc_at_32_and_heap_fallback_above_32() {
 
     // At depth == cap (32): ancestor_chain_into fits inline AND arbitrate_pointer does 0 allocs.
     let mut buf = [SurfaceId::NULL; SurfaceOrchestrator::INLINE_ANCESTOR_CAP];
-    let (cap_allocs, (len, move_winner)) = measure_allocs(|| {
+    let ((len, move_winner), cap_allocs) = count_allocs(|| {
         let len = runtime
             .surfaces()
             .ancestor_chain_into(black_box(at_cap), &mut buf)
@@ -404,12 +368,12 @@ fn environment_update_pruning_and_override_child_zero_alloc_steady_state() {
     let _ = orch.drain_events();
 
     // Positive probe ensures CountingAlloc actively detects heap allocations.
-    let (probe_allocs, _) = measure_allocs(|| black_box(vec![1u8; 64]));
+    let (_, probe_allocs) = count_allocs(|| black_box(vec![1u8; 64]));
     assert!(probe_allocs >= 1, "CountingAlloc positive probe must detect allocation");
 
     // 1. Unchanged-root update_environment performs 0 heap allocations.
     let unchanged_root_env = root_env.clone();
-    let (root_noop_allocs, root_upd) = measure_allocs(|| {
+    let (root_upd, root_noop_allocs) = count_allocs(|| {
         orch.update_environment(black_box(root), unchanged_root_env)
             .unwrap()
     });
@@ -420,23 +384,23 @@ fn environment_update_pruning_and_override_child_zero_alloc_steady_state() {
     );
 
     // 2. Unchanged override-child update_environment & set_theme/set_scale_factor perform 0 heap allocations.
-    let (child_noop_allocs, child_upd) =
-        measure_allocs(|| orch.update_environment(black_box(ov_child), ov_child_env).unwrap());
+    let (child_upd, child_noop_allocs) =
+        count_allocs(|| orch.update_environment(black_box(ov_child), ov_child_env).unwrap());
     assert!(child_upd.is_empty());
     assert_eq!(
         child_noop_allocs, 0,
         "unchanged override-child update_environment must perform 0 allocations (saw {child_noop_allocs})"
     );
     let same_rich_theme = rich_theme.clone();
-    let (theme_noop_allocs, theme_upd) =
-        measure_allocs(|| orch.set_theme(black_box(ov_child), same_rich_theme).unwrap());
+    let (theme_upd, theme_noop_allocs) =
+        count_allocs(|| orch.set_theme(black_box(ov_child), same_rich_theme).unwrap());
     assert!(theme_upd.is_empty());
     assert_eq!(
         theme_noop_allocs, 0,
         "no-op set_theme on override child must perform 0 allocations (saw {theme_noop_allocs})"
     );
-    let (scale_noop_allocs, scale_upd) =
-        measure_allocs(|| orch.set_scale_factor(black_box(root), 1.0).unwrap());
+    let (scale_upd, scale_noop_allocs) =
+        count_allocs(|| orch.set_scale_factor(black_box(root), 1.0).unwrap());
     assert!(scale_upd.is_empty());
     assert_eq!(
         scale_noop_allocs, 0,
@@ -453,10 +417,10 @@ fn environment_update_pruning_and_override_child_zero_alloc_steady_state() {
     let _ = solo.set_scale_factor(solo_root, 1.0).unwrap();
     let _ = solo.drain_events();
 
-    let (solo_allocs, solo_upd) =
-        measure_allocs(|| solo.set_scale_factor(black_box(solo_root), 2.5).unwrap());
-    let (pruned_allocs, pruned_upd) =
-        measure_allocs(|| orch.set_scale_factor(black_box(root), 2.5).unwrap());
+    let (solo_upd, solo_allocs) =
+        count_allocs(|| solo.set_scale_factor(black_box(solo_root), 2.5).unwrap());
+    let (pruned_upd, pruned_allocs) =
+        count_allocs(|| orch.set_scale_factor(black_box(root), 2.5).unwrap());
     assert_eq!(solo_upd, vec![solo_root]);
     assert_eq!(pruned_upd, vec![root]);
     assert_eq!(
@@ -482,10 +446,10 @@ fn rga_list_warm_reads_zero_alloc() {
     list.delete(list.visible_ids()[64]);
 
     // Positive control probe ensures CountingAlloc observes real allocations.
-    let (probe_allocs, _) = measure_allocs(|| black_box(vec![0u8; 32]));
+    let (_, probe_allocs) = count_allocs(|| black_box(vec![0u8; 32]));
     assert!(probe_allocs >= 1, "CountingAlloc positive probe must detect allocation");
 
-    let (read_allocs, sum) = measure_allocs(|| {
+    let (sum, read_allocs) = count_allocs(|| {
         let mut acc = 0u64;
         for _ in 0..200 {
             let ids = black_box(list.visible_ids());

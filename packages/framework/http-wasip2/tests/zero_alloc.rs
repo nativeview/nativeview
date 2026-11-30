@@ -4,9 +4,7 @@
 
 #![cfg(not(target_arch = "wasm32"))]
 
-use core::alloc::{GlobalAlloc, Layout};
 use core::cell::Cell;
-use std::alloc::System;
 use std::hint::black_box;
 use std::sync::Mutex;
 
@@ -16,60 +14,10 @@ use nve_http_wasip2::{
     WasiOutgoingResponse, WasiOutputStream, WasiResponseOutparam, WasiStreamError,
 };
 
-struct CountingAlloc;
-
-thread_local! {
-    static ALLOC_COUNT: Cell<usize> = const { Cell::new(0) };
-}
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
-
-#[inline]
-fn bump_alloc_count() {
-    let _ = ALLOC_COUNT.try_with(|c| c.set(c.get().wrapping_add(1)));
-}
-
-#[inline]
-fn thread_alloc_count() -> usize {
-    ALLOC_COUNT.with(Cell::get)
-}
-
-#[inline]
-fn measure_allocs<T>(f: impl FnOnce() -> T) -> (T, usize) {
-    let before = thread_alloc_count();
-    let out = f();
-    let after = thread_alloc_count();
-    (out, after.wrapping_sub(before))
-}
-
-// SAFETY: Every allocation method forwards unchanged arguments to `System`, upholding `GlobalAlloc`.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        bump_alloc_count();
-        // SAFETY: `layout` is forwarded unchanged to `System`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        bump_alloc_count();
-        // SAFETY: `layout` is forwarded unchanged to `System`.
-        unsafe { System.alloc_zeroed(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: `ptr`/`layout` came from a prior `System` allocation.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        bump_alloc_count();
-        // SAFETY: `ptr`/`layout` came from a prior `System` allocation.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
 
 struct NoopStream;
 impl WasiOutputStream for NoopStream {
@@ -124,7 +72,7 @@ impl WasiResponseOutparam for CountingOutparam<'_> {
 fn counting_alloc_positive_probe() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
-    let (buf, allocs) = measure_allocs(|| black_box(vec![1u8; 64]));
+    let (buf, allocs) = count_allocs(|| black_box(vec![1u8; 64]));
     drop(buf);
     assert!(
         allocs >= 1,
@@ -139,7 +87,7 @@ fn block_on_ready_fast_path_and_ready_pollables_are_zero_alloc() {
     // Warm TLS slots once before measuring steady-state zero-alloc behavior.
     let _ = block_on(async { 1usize });
 
-    let (result, allocs) = measure_allocs(|| {
+    let (result, allocs) = count_allocs(|| {
         block_on(async {
             wait_pollable(Pollable::ready_now())
                 .await
@@ -173,7 +121,7 @@ fn two_pollable_reactor_dispatch_is_zero_alloc_in_steady_state() {
     let p1 = Pollable::after_polls(1);
     let p2 = Pollable::after_polls(3);
 
-    let (race, allocs) = measure_allocs(|| {
+    let (race, allocs) = count_allocs(|| {
         block_on(async move {
             wait_either_pollable(p1, p2)
                 .await
@@ -194,7 +142,7 @@ fn standard_method_translation_and_outparam_guard_are_zero_alloc() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let sets = Cell::new(0usize);
 
-    let (total_len, allocs) = measure_allocs(|| {
+    let (total_len, allocs) = count_allocs(|| {
         let cfg = black_box(WasiHttpConfig::new().with_max_header_count(64));
         let m1 = wasi_method_to_http(black_box(WasiMethod::Standard(http::Method::POST)))
             .expect("POST");

@@ -1,6 +1,4 @@
 use nve_tables::semantics::StaticSemanticOracle;
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 
 use nve_abi::NodeId;
 use nve_engine::{
@@ -14,49 +12,8 @@ use nve_tables::tables::{
     Overlay, OverlayFlags, OverlayLayer, TextInput,
 };
 
-struct CountingAlloc;
-
-thread_local! {
-    static TRACK_THREAD: Cell<bool> = const { Cell::new(false) };
-    static THREAD_ALLOCS: Cell<usize> = const { Cell::new(0) };
-}
-
-// SAFETY: Delegates directly to `System` while counting allocations on the opted-in test thread.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let _ = TRACK_THREAD.try_with(|flag| {
-            if flag.get() {
-                let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-            }
-        });
-        // SAFETY: Forwards `layout` directly to the system allocator.
-        unsafe { System.alloc(layout) }
-    }
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: Forwards pointer and layout back to `System::dealloc`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let _ = TRACK_THREAD.try_with(|flag| {
-            if flag.get() {
-                let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-            }
-        });
-        // SAFETY: Forwards valid `System` allocation arguments to `System::realloc`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-fn count_thread_allocs<R>(f: impl FnOnce() -> R) -> (usize, R) {
-    THREAD_ALLOCS.with(|c| c.set(0));
-    TRACK_THREAD.with(|flag| flag.set(true));
-    let out = f();
-    TRACK_THREAD.with(|flag| flag.set(false));
-    (THREAD_ALLOCS.with(Cell::get), out)
-}
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 #[test]
 fn focus_recovery_handles_wrapper_rows_last_item_disable_display_none_modals_roving_and_zero_alloc() {
@@ -95,7 +52,7 @@ fn focus_recovery_handles_wrapper_rows_last_item_disable_display_none_modals_rov
         tx.remove(rows[1]);
         tx.commit_into(&mut changes);
     }
-    let (allocs, res) = count_thread_allocs(|| {
+    let (res, allocs) = count_allocs(|| {
         resolve_focus_recovery(&store, &StaticSemanticOracle, &mut anchor, FocusModality::Keyboard, None, None, &mut scratch)
     });
     assert_eq!(allocs, 0, "resolve_focus_recovery must perform 0 heap allocations in steady state");
@@ -289,7 +246,7 @@ fn focus_recovery_handles_wrapper_rows_last_item_disable_display_none_modals_rov
         InteractionState::FOCUS | InteractionState::FOCUS_VISIBLE
     );
     tracker.record_input_modality(FocusModality::Keyboard);
-    let (t_allocs, _) = count_thread_allocs(|| {
+    let (_, t_allocs) = count_allocs(|| {
         for _ in 0..200 {
             let _ = tracker.set_focus_ex(Some(btns[0]), FocusModality::Programmatic, false);
             let _ = tracker.set_focus_ex(Some(tab0), FocusModality::Programmatic, false);
@@ -365,7 +322,7 @@ fn nested_keep_mounted_modals_and_atomic_modal_swap_preserve_return_stack_zero_a
         tx.edit::<Overlay>(modal_b).options(OverlayFlags::OPEN);
         tx.commit_into(&mut changes);
     }
-    let (allocs_open_b, r) = count_thread_allocs(|| {
+    let (r, allocs_open_b) = count_allocs(|| {
         resolve_focus_recovery(&store, &StaticSemanticOracle, &mut anchor, FocusModality::Keyboard, Some(a_btn2), None, &mut scratch)
     });
     assert_eq!(allocs_open_b, 0);
@@ -377,7 +334,7 @@ fn nested_keep_mounted_modals_and_atomic_modal_swap_preserve_return_stack_zero_a
         tx.edit::<Overlay>(modal_b).options(OverlayFlags::EMPTY);
         tx.commit_into(&mut changes);
     }
-    let (allocs_close_b, r) = count_thread_allocs(|| {
+    let (r, allocs_close_b) = count_allocs(|| {
         resolve_focus_recovery(&store, &StaticSemanticOracle, &mut anchor, FocusModality::Keyboard, Some(b_btn1), None, &mut scratch)
     });
     assert_eq!(allocs_close_b, 0);
@@ -499,7 +456,7 @@ fn downward_nested_modal_close_with_focus_already_in_outer_modal_does_not_fall_t
         tx.edit::<Overlay>(modal_b).options(OverlayFlags::EMPTY);
         tx.commit_into(&mut changes);
     }
-    let (allocs_a, r_a) = count_thread_allocs(|| {
+    let (r_a, allocs_a) = count_allocs(|| {
         resolve_focus_recovery(&store, &StaticSemanticOracle, &mut anchor, FocusModality::Keyboard, None, None, &mut scratch)
     });
     assert_eq!(allocs_a, 0);
@@ -536,7 +493,7 @@ fn downward_nested_modal_close_with_focus_already_in_outer_modal_does_not_fall_t
             tx.edit::<Interaction>(a_btn3).tab_index(Some(0));
             tx.commit_into(&mut changes);
         }
-        let (allocs_b, r_b) = count_thread_allocs(|| {
+        let (r_b, allocs_b) = count_allocs(|| {
             resolve_focus_recovery(&store, &StaticSemanticOracle, &mut anchor, FocusModality::Keyboard, current, None, &mut scratch)
         });
         assert_eq!(allocs_b, 0);

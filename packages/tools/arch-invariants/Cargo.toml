@@ -19,6 +19,8 @@ regex = "1"
 syn = { workspace = true, features = ["visit"] }
 
 [dev-dependencies]
+nve-test-support = { workspace = true }
+nve-golden = { workspace = true }
 nve-backend-skia = { workspace = true }
 nve-backend-web = { workspace = true }
 nve-dioxus = { workspace = true }

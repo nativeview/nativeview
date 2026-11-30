@@ -5,8 +5,6 @@
 //! - `SyncDoc::read_lww_scalar` & `SyncDoc::drain_dirty_slots`
 //! - Warm `RgaList` reads (`SyncDoc::read_rga_visible_ids` & `RgaList::visible_ids`)
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 use std::hint::black_box;
 
 use nve_interop::crdt::RgaList;
@@ -29,46 +27,12 @@ struct CachedCard {
 
 impl_sync_value_cbor!(CachedCard);
 
-struct CountingAlloc;
-
-thread_local! {
-    static THREAD_ALLOCS: Cell<usize> = const { Cell::new(0) };
-}
-
-#[global_allocator]
-static ALLOC: CountingAlloc = CountingAlloc;
-
-// SAFETY: Delegates directly to `System` while tracking per-thread allocation counts via
-// `try_with` so thread teardown or concurrent threads never panic or race.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-        // SAFETY: Forwards exact `layout` to `System`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: Forwards exact `(ptr, layout)` previously allocated by `System`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-        // SAFETY: Forwards exact realloc parameters to `System`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-fn measure_allocs<R>(f: impl FnOnce() -> R) -> (usize, R) {
-    THREAD_ALLOCS.with(|c| c.set(0));
-    let out = f();
-    let count = THREAD_ALLOCS.with(Cell::get);
-    (count, out)
-}
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 #[test]
 fn counting_alloc_positive_probe_observes_heap_alloc() {
-    let (allocs, v) = measure_allocs(|| black_box(vec![42u8; 64]));
+    let (v, allocs) = count_allocs(|| black_box(vec![42u8; 64]));
     assert!(
         allocs >= 1 && v.len() == 64,
         "positive probe must observe >= 1 allocation (saw {allocs})"
@@ -96,10 +60,10 @@ fn presence_frame_encode_and_decode_zero_alloc() {
     let mut single_buf = [0u8; PRESENCE_SINGLE_UPDATE_BUF_LEN];
 
     // Positive probe in this test too so running single test proves allocator is wired.
-    let (probe, _) = measure_allocs(|| black_box(vec![1u8; 16]));
+    let (_, probe) = count_allocs(|| black_box(vec![1u8; 16]));
     assert!(probe >= 1);
 
-    let (allocs, acc) = measure_allocs(|| {
+    let (acc, allocs) = count_allocs(|| {
         let mut checksum = 0usize;
         for _ in 0..200 {
             let n = encode_presence_frame_into(
@@ -166,7 +130,7 @@ fn presence_table_ingest_flush_and_throttler_zero_alloc() {
         .poll_flush_into(room, PeerId::new(1), 1_000, &mut out_buf)
         .expect("warm throttler");
 
-    let (allocs, total_frames) = measure_allocs(|| {
+    let (total_frames, allocs) = count_allocs(|| {
         let mut frames = 0usize;
         for step in 2..=120u32 {
             let now = 1_000 + u64::from(step) * 33;
@@ -232,7 +196,7 @@ fn sync_doc_lww_read_dirty_drain_and_rga_warm_read_zero_alloc() {
     let _ = doc.set_lww(k_num, &101u64, 1_001).expect("warm overwrite");
     doc.drain_dirty_slots(&mut dirty_scratch);
 
-    let (allocs, acc) = measure_allocs(|| {
+    let (acc, allocs) = count_allocs(|| {
         let mut sum = 0u64;
         for step in 0..200u64 {
             let _ = doc
@@ -283,7 +247,7 @@ fn presence_table_256_peers_full_256b_meta_and_sync_doc_cached_shared_and_remote
         .flush_dirty_frames_into(room, 1_000, &mut scratch)
         .expect("warm 256x256 flush");
 
-    let (p_allocs, total_frames) = measure_allocs(|| {
+    let (total_frames, p_allocs) = count_allocs(|| {
         let mut frames = 0usize;
         for step in 2..=12u32 {
             let now = 1_000 + u64::from(step) * 33;
@@ -350,7 +314,7 @@ fn presence_table_256_peers_full_256b_meta_and_sync_doc_cached_shared_and_remote
     let mut dirty = Vec::with_capacity(8);
     doc.drain_dirty_slots(&mut dirty);
 
-    let (doc_allocs, acc) = measure_allocs(|| {
+    let (acc, doc_allocs) = count_allocs(|| {
         let mut total = 0u64;
         for seq in 2..=200u64 {
             let cached = doc

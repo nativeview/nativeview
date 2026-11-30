@@ -10,14 +10,12 @@
 //!
 //! Run with `--test-threads=1`.
 
-#[allow(dead_code)]
-#[path = "support/counting_alloc.rs"]
-mod counting_alloc;
+nve_test_support::install_counting_allocator!();
 #[allow(dead_code)]
 #[path = "support/hoisted_tree.rs"]
 mod hoisted_tree;
 
-use counting_alloc::count_allocs;
+use nve_test_support::count_allocs;
 use hoisted_tree::{build_hoisted_tree, commit_paint_frame, VIEWPORT};
 use nve_engine::Viewport;
 use nve_layout::{InspectorHeatTracker, SceneDirtyKind, TaffyStoreLayout};

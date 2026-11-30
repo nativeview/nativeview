@@ -6,11 +6,9 @@
 //! scales, so no pixel has fractional coverage and the references hold on every OS.
 
 use nve_abi::{ColorRgba, SurfaceId};
-use nve_backend_skia::golden::GoldenDiffConfig;
-use nve_backend_skia::{
-    CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend, assert_golden,
-};
+use nve_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend};
 use nve_engine::{StoreBackend, Viewport};
+use nve_golden::{GoldenDiffConfig, RgbaImage, assert_golden};
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use nve_svg::{Svg, SvgPicture};
 use nve_svg_skia::SvgSkiaSystem;
@@ -21,7 +19,7 @@ const H: f32 = 32.0;
 /// A 24x24 frame (outer square clockwise, inner square counter-clockwise: a `nonzero` hole).
 const FRAME: &str = "M0 0 H24 V24 H0 Z M6 6 V18 H18 V6 Z";
 
-fn render(scale: f32) -> PixelBuffer {
+fn render(scale: f32) -> RgbaImage {
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     {
@@ -79,18 +77,18 @@ fn render(scale: f32) -> PixelBuffer {
         3,
         "@{scale}x anti-aliased pixels crept in: {colors:?}"
     );
-    buf
+    RgbaImage::from_rgba(pw, ph, buf.to_rgba8()).expect("tight RGBA")
 }
 
 #[test]
 fn svg_frames_match_goldens_at_1x() {
     let buf = render(1.0);
     // Ring pixels carry the tint, the `nonzero` hole shows the backdrop.
-    assert_eq!(buf.get_rgb(6, 6), Some((239, 68, 68)));
-    assert_eq!(buf.get_rgb(16, 16), Some((15, 23, 42)));
+    assert_eq!(buf.pixel(6, 6), Some([239, 68, 68, 255]));
+    assert_eq!(buf.pixel(16, 16), Some([15, 23, 42, 255]));
     assert_golden!(
         "svg_frames_80x32",
-        buf,
+        buf.view(),
         GoldenDiffConfig::cross_os_perceptual()
     );
 }
@@ -98,11 +96,11 @@ fn svg_frames_match_goldens_at_1x() {
 #[test]
 fn svg_frames_match_goldens_at_2x() {
     let buf = render(2.0);
-    assert_eq!(buf.get_rgb(12, 12), Some((239, 68, 68)));
-    assert_eq!(buf.get_rgb(32, 32), Some((15, 23, 42)));
+    assert_eq!(buf.pixel(12, 12), Some([239, 68, 68, 255]));
+    assert_eq!(buf.pixel(32, 32), Some([15, 23, 42, 255]));
     assert_golden!(
         "svg_frames_160x64",
-        buf,
+        buf.view(),
         GoldenDiffConfig::cross_os_perceptual()
     );
 }

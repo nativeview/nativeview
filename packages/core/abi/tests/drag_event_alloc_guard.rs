@@ -3,8 +3,6 @@
 //! Enforces that 1,000 warm cycles of pushing, validating (`ValidatedEvents::try_from_raw`), and
 //! reading hot drag events perform **0 heap allocations** and write **0 bytes** into the event arena.
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 use std::hint::black_box;
 
 use nve_abi::{
@@ -12,56 +10,13 @@ use nve_abi::{
     EventFlags, NodeId, SurfaceId, TimestampUs, ValidatedEvents, NVE_DROP_EFFECT_COPY,
 };
 
-struct CountingAlloc;
-
-thread_local! {
-    static TRACK_THREAD: Cell<bool> = const { Cell::new(false) };
-    static THREAD_ALLOCS: Cell<usize> = const { Cell::new(0) };
-}
-
-// SAFETY: Delegates directly to `System`, counting allocations only on the tracked thread.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let _ = TRACK_THREAD.try_with(|flag| {
-            if flag.get() {
-                let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-            }
-        });
-        // SAFETY: Forwards the caller's layout contract directly to `System::alloc`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: Forwards the caller's pointer and layout directly to `System::dealloc`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let _ = TRACK_THREAD.try_with(|flag| {
-            if flag.get() {
-                let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-            }
-        });
-        // SAFETY: Forwards the caller's pointer, layout, and new size directly to `System::realloc`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-fn count_thread_allocs<R>(f: impl FnOnce() -> R) -> (usize, R) {
-    THREAD_ALLOCS.with(|c| c.set(0));
-    TRACK_THREAD.with(|flag| flag.set(true));
-    let out = f();
-    TRACK_THREAD.with(|flag| flag.set(false));
-    (THREAD_ALLOCS.with(Cell::get), out)
-}
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 #[test]
 fn hot_drag_move_over_leave_zero_alloc_and_zero_arena_bytes() {
     // Positive control probe: prove CountingAlloc catches real heap allocations.
-    let (probe_allocs, probe_len) = count_thread_allocs(|| {
+    let (probe_len, probe_allocs) = count_allocs(|| {
         let v = black_box(vec![0xABu8; 64]);
         v.len()
     });
@@ -87,7 +42,7 @@ fn hot_drag_move_over_leave_zero_alloc_and_zero_arena_bytes() {
     batch.push_drag_leave(SurfaceId::ROOT, dst, TimestampUs(3), 14.0, 24.0, meta, EventFlags::NO_BUBBLE);
     assert_eq!(batch.as_raw_batch().bytes_len.raw(), 0);
 
-    let (allocs, (total_events, total_arena_bytes)) = count_thread_allocs(|| {
+    let ((total_events, total_arena_bytes), allocs) = count_allocs(|| {
         let mut count = 0usize;
         let mut arena_bytes = 0usize;
         for i in 0..1_000u32 {

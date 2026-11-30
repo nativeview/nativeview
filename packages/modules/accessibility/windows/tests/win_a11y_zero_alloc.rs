@@ -4,9 +4,7 @@
 //!   allocations (including with `scroll_offsets` and `AriaRelations` present).
 
 use core::ffi::c_char;
-use std::alloc::{GlobalAlloc, Layout as AllocLayout, System};
 use std::hint::black_box;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use nve_abi::{NveLayoutRect, NveSceneView, NveScrollOffset};
@@ -19,51 +17,15 @@ use nve_tables::tables::{
     core_realization_order, Accessibility, AriaRelations, AriaRole, DebugId, Scroll, ScrollAxes,
 };
 
-struct CountingAlloc;
+use nve_test_support::{AllocStats, measure_process_allocs};
+nve_test_support::install_counting_allocator!();
 
-static RECORDING: AtomicBool = AtomicBool::new(false);
-static ALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
 static SERIAL_TEST: Mutex<()> = Mutex::new(());
-
-// SAFETY: delegates directly to `System` global allocator and tracks allocation count atomically.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: AllocLayout) -> *mut u8 {
-        if RECORDING.load(Ordering::Relaxed) {
-            ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-        }
-        // SAFETY: delegated directly to the OS `System` allocator with identical layout.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: AllocLayout) {
-        // SAFETY: delegated directly to `System::dealloc`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: AllocLayout, new_size: usize) -> *mut u8 {
-        if RECORDING.load(Ordering::Relaxed) {
-            ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-        }
-        // SAFETY: delegated directly to `System::realloc`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-fn measure_allocs(f: impl FnOnce()) -> usize {
-    ALLOC_COUNT.store(0, Ordering::SeqCst);
-    RECORDING.store(true, Ordering::SeqCst);
-    f();
-    RECORDING.store(false, Ordering::SeqCst);
-    ALLOC_COUNT.load(Ordering::SeqCst)
-}
 
 #[test]
 fn counting_alloc_positive_probe() {
     let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
-    let allocs = measure_allocs(|| {
+    let ((), AllocStats { allocs, .. }) = measure_process_allocs(|| {
         let v: Vec<u8> = black_box(vec![3u8; 64]);
         black_box(v);
     });
@@ -138,7 +100,7 @@ fn inactive_and_unchanged_scene_sync_and_c_abi_allocate_zero_times() {
     };
 
     let mut inactive = WinA11yBridge::new();
-    let inactive_allocs = measure_allocs(|| {
+    let ((), AllocStats { allocs: inactive_allocs, .. }) = measure_process_allocs(|| {
         for _ in 0..50 {
             // SAFETY: `scene` references live local slices for this call.
             let upd = unsafe {
@@ -159,7 +121,7 @@ fn inactive_and_unchanged_scene_sync_and_c_abi_allocate_zero_times() {
     let initial = unsafe { active.sync_scene(&scene, &NoopResources, focus.raw(), 1.0, "ZeroAlloc") };
     assert!(initial.is_some());
 
-    let unchanged_allocs = measure_allocs(|| {
+    let ((), AllocStats { allocs: unchanged_allocs, .. }) = measure_process_allocs(|| {
         for _ in 0..50 {
             // SAFETY: `scene` references live local slices for this call.
             let upd = unsafe {
@@ -182,7 +144,7 @@ fn inactive_and_unchanged_scene_sync_and_c_abi_allocate_zero_times() {
     // SAFETY: portable test handle creation.
     let handle = unsafe { nve_a11y_win_create(core::ptr::null_mut(), 1, None, core::ptr::null_mut()) };
     assert!(!handle.is_null());
-    let ffi_inactive_allocs = measure_allocs(|| {
+    let ((), AllocStats { allocs: ffi_inactive_allocs, .. }) = measure_process_allocs(|| {
         for _ in 0..50 {
             // SAFETY: `handle` and `scene` are live.
             let r = unsafe {
@@ -214,7 +176,7 @@ fn inactive_and_unchanged_scene_sync_and_c_abi_allocate_zero_times() {
             title.as_ptr().cast::<c_char>(),
         );
     }
-    let ffi_unchanged_allocs = measure_allocs(|| {
+    let ((), AllocStats { allocs: ffi_unchanged_allocs, .. }) = measure_process_allocs(|| {
         for _ in 0..50 {
             // SAFETY: `handle` and `scene` are live.
             let r = unsafe {

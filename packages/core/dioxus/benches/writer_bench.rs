@@ -6,8 +6,7 @@
 fn main() {}
 
 #[cfg(not(target_arch = "wasm32"))]
-#[path = "../tests/support/counting_alloc.rs"]
-mod counting_alloc;
+nve_test_support::install_counting_allocator!();
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "../tests/support/writer_list.rs"]
 mod writer_list;
@@ -21,7 +20,7 @@ mod native {
     use nve_abi::SurfaceId;
     use nve_dioxus::NveMutationWriter;
 
-    use crate::counting_alloc::count_allocs;
+    use nve_test_support::count_allocs;
     use crate::writer_list::{
         ITEMS, Values, all_side_tables_attributes, changed_attributes, keyed_reorder, mount_list,
         remove_and_reinstantiate, same_value_attributes, store_changed, values,
@@ -103,7 +102,7 @@ mod native {
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
     // The per-frame allocation counts below are only meaningful if the counter is thread-scoped.
-    counting_alloc::assert_counts_only_this_thread();
+    nve_test_support::assert_counts_only_this_thread();
     native::benches();
     criterion::Criterion::default()
         .configure_from_args()

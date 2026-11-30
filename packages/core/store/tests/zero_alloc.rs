@@ -4,8 +4,6 @@
 //! multi-reads, `StrArena::str`, `publish_table_views`, and `NVE2` `WireEncoder::encode` +
 //! `WireDecoder::apply` into reused buffers.
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 
 use nve_store::wire::{WireDecoder, WireEncoder};
 use nve_store::{
@@ -14,66 +12,12 @@ use nve_store::{
     SurfaceId, TimestampUs, ValidatedWords, WordEnum,
 };
 
-thread_local! {
-    static COUNTING: Cell<bool> = const { Cell::new(false) };
-    static THREAD_ALLOCS: Cell<usize> = const { Cell::new(0) };
-}
-
-struct CountingAlloc;
-
-#[inline]
-fn record_alloc() {
-    let _ = COUNTING.try_with(|active| {
-        if active.get() {
-            let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get() + 1));
-        }
-    });
-}
-
-// SAFETY: Delegates directly to `std::alloc::System` while incrementing a thread-local counter.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        record_alloc();
-        // SAFETY: Caller upholds `GlobalAlloc::alloc` preconditions; delegated to `System`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: Caller upholds `GlobalAlloc::dealloc` preconditions; delegated to `System`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        record_alloc();
-        // SAFETY: Caller upholds `GlobalAlloc::realloc` preconditions; delegated to `System`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-struct CountingGuard;
-
-impl Drop for CountingGuard {
-    fn drop(&mut self) {
-        let _ = COUNTING.try_with(|a| a.set(false));
-    }
-}
-
-fn measure_allocs<R>(f: impl FnOnce() -> R) -> (usize, R) {
-    THREAD_ALLOCS.with(|c| c.set(0));
-    COUNTING.with(|a| a.set(true));
-    let _guard = CountingGuard;
-    let r = f();
-    drop(_guard);
-    let count = THREAD_ALLOCS.with(Cell::get);
-    (count, r)
-}
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 #[test]
 fn counting_alloc_positive_probe_detects_heap_allocation() {
-    let (allocs, v) = measure_allocs(|| {
+    let (v, allocs) = count_allocs(|| {
         let mut buf = Vec::<u32>::with_capacity(std::hint::black_box(64));
         buf.push(std::hint::black_box(1));
         std::hint::black_box(buf)
@@ -274,7 +218,7 @@ fn steady_state_hot_paths_perform_zero_heap_allocations() {
     store.publish_table_views(&changes, &mut table_views, &mut dirty_scratch);
 
     // 1. Steady-state scalar, OptWord, WideOpt, Wide64, GridLine & string mutations.
-    let (allocs_mutate, ()) = measure_allocs(|| {
+    let ((), allocs_mutate) = count_allocs(|| {
         let mut tx = store.tx();
         for (idx, &n) in nodes.iter().enumerate() {
             let mut nm = tx.node_mut(n).unwrap();
@@ -296,7 +240,7 @@ fn steady_state_hot_paths_perform_zero_heap_allocations() {
     assert_eq!(allocs_mutate, 0, "steady-state tx mutate + commit_into must allocate 0 bytes");
 
     // 2. Steady-state NodeRef multi-reads covering OptWord, WideOpt, Wide64, GridLine, &str.
-    let (allocs_read, sum) = measure_allocs(|| {
+    let (sum, allocs_read) = count_allocs(|| {
         let mut acc = 0u64;
         for &n in &nodes {
             let nr = store.get(n).unwrap();
@@ -321,7 +265,7 @@ fn steady_state_hot_paths_perform_zero_heap_allocations() {
     );
 
     // 3. Steady-state publish_table_views into reused buffers.
-    let (allocs_pub, ()) = measure_allocs(|| {
+    let ((), allocs_pub) = count_allocs(|| {
         store.publish_table_views(&changes, &mut table_views, &mut dirty_scratch);
     });
     assert_eq!(allocs_pub, 0, "publish_table_views must allocate 0 bytes");
@@ -354,7 +298,7 @@ fn steady_state_hot_paths_perform_zero_heap_allocations() {
         rtx.commit_into(&mut rep_changes);
     }
 
-    let (allocs_wire, ()) = measure_allocs(|| {
+    let ((), allocs_wire) = count_allocs(|| {
         let mut tx = store.tx();
         tx.set(nodes[0], BenchBox::OPACITY, 0.77);
         tx.set(nodes[0], BenchBox::OPT_TINT, None);
@@ -379,7 +323,7 @@ fn steady_state_hot_paths_perform_zero_heap_allocations() {
 
     // 5. Steady-state set_children reorder + subtree remove + commit_into.
     let reordered = [sub_c1, sub_c2];
-    let (allocs_tree, ()) = measure_allocs(|| {
+    let ((), allocs_tree) = count_allocs(|| {
         let mut tx = store.tx();
         tx.set_children(sub_root, &reordered);
         tx.remove(sub_root);
@@ -404,7 +348,7 @@ fn steady_state_hot_paths_perform_zero_heap_allocations() {
         }
         tx.commit_into(&mut changes);
     }
-    let (allocs_inherit, resolved_sum) = measure_allocs(|| {
+    let (resolved_sum, allocs_inherit) = count_allocs(|| {
         let root_r = ResolvedRow::<BenchTypo>::root(&store);
         let p_r = ResolvedRow::<BenchTypo>::resolve(&store, nodes[0], &root_r);
         let mut acc = 0u64;
@@ -451,7 +395,7 @@ fn steady_state_hot_paths_perform_zero_heap_allocations() {
         });
         tx.commit_into(&mut changes);
     }
-    let (allocs_flat_res, flat_acc) = measure_allocs(|| {
+    let (flat_acc, allocs_flat_res) = count_allocs(|| {
         // Dedup hit via `blob_with` on a second node.
         let mut tx = store.tx();
         tx.edit::<BenchLabel>(nodes[1]).blob_with(|out| {
@@ -535,7 +479,7 @@ fn steady_state_hot_paths_perform_zero_heap_allocations() {
         assert!(replica.resource::<RowPatch>(pid).is_some());
         (pid, child_id)
     };
-    let (allocs_wire_get, get_acc) = measure_allocs(|| {
+    let (get_acc, allocs_wire_get) = count_allocs(|| {
         let mut acc = 0usize;
         for _ in 0..100 {
             acc += replica.resource::<RowPatch>(wire_blob_id).unwrap().table_count();
@@ -549,7 +493,7 @@ fn steady_state_hot_paths_perform_zero_heap_allocations() {
     );
 
     // Up to 8 temporary handles stay inline in `TempResources` (dedup hits on a warm store).
-    let (allocs_temp, ()) = measure_allocs(|| {
+    let ((), allocs_temp) = count_allocs(|| {
         let mut tx = store.tx();
         tx.with_temp_resources(|res| {
             for _ in 0..8 {
@@ -560,7 +504,7 @@ fn steady_state_hot_paths_perform_zero_heap_allocations() {
     });
     assert_eq!(allocs_temp, 0, "TempResources with <= 8 temporaries must allocate 0 bytes");
 
-    let (allocs_apply_patch, ()) = measure_allocs(|| {
+    let ((), allocs_apply_patch) = count_allocs(|| {
         let mut tx = store.tx();
         tx.apply_row_patch(nodes[0], nested_pv);
         tx.commit_into(&mut changes);
@@ -570,7 +514,7 @@ fn steady_state_hot_paths_perform_zero_heap_allocations() {
         "steady-state tx.apply_row_patch must allocate 0 bytes"
     );
 
-    let (allocs_wire_topo, wire_len) = measure_allocs(|| {
+    let (wire_len, allocs_wire_topo) = count_allocs(|| {
         {
             let mut tx = store.tx();
             tx.edit::<BenchLabel>(nodes[3]).patch_res_ephemeral_with(|out| {
@@ -608,7 +552,7 @@ fn steady_state_hot_paths_perform_zero_heap_allocations() {
         tx.commit_into(&mut changes);
         tracker.sync(&store, &changes, |_, _, _| {});
     }
-    let (allocs_events, ev_transitions) = measure_allocs(|| {
+    let (ev_transitions, allocs_events) = count_allocs(|| {
         let mut t_count = 0usize;
         let mut tx = store.tx();
         tx.edit::<BenchEvents>(nodes[0]).listen(BenchEvent::Hover);

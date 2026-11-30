@@ -33,6 +33,8 @@ mod oracle_edge_tests;
 #[cfg(test)]
 mod oracle_lifecycle_tests;
 #[cfg(test)]
+mod oracle_display_list;
+#[cfg(test)]
 mod oracle_tests;
 
 use nve_abi::table::effect;

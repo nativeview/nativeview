@@ -31,5 +31,8 @@ harness = false
 name = "container_query_bench"
 harness = false
 
+[dev-dependencies]
+nve-test-support = { workspace = true }
+
 [lints]
 workspace = true

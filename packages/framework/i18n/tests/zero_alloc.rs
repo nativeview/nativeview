@@ -11,9 +11,6 @@
 //! - Pre-parsed ICU `MessagePattern::format_into` into a reusable buffer
 //! - Warm cached `NativeI18nBackend` (`CoreFoundation` on Apple) & `BuiltinI18nBackend` formatting
 
-use core::alloc::{GlobalAlloc, Layout};
-use core::cell::Cell;
-use std::alloc::System;
 use std::hint::black_box;
 
 use nve_i18n::{
@@ -22,98 +19,26 @@ use nve_i18n::{
     PluralOperands, TimeStyle, Weekday, parse_message, plural_category, plural_category_for_int,
 };
 
-struct CountingAlloc;
-
-thread_local! {
-    static ALLOC_COUNT: Cell<usize> = const { Cell::new(0) };
-}
-
-#[inline]
-fn bump_alloc_count() {
-    let _ = ALLOC_COUNT.try_with(|c| c.set(c.get().wrapping_add(1)));
-}
-
-#[inline]
-fn thread_alloc_count() -> usize {
-    ALLOC_COUNT.with(Cell::get)
-}
-
-#[inline]
-fn measure_allocs<T>(f: impl FnOnce() -> T) -> (T, usize) {
-    let before = thread_alloc_count();
-    let out = f();
-    let after = thread_alloc_count();
-    (out, after.wrapping_sub(before))
-}
-
-// SAFETY: Every method forwards unchanged arguments to `System`, upholding `GlobalAlloc`.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        bump_alloc_count();
-        // SAFETY: `layout` is forwarded unchanged to `System`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        bump_alloc_count();
-        // SAFETY: `layout` is forwarded unchanged to `System`.
-        unsafe { System.alloc_zeroed(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: `ptr`/`layout` came from a prior `System` allocation.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        bump_alloc_count();
-        // SAFETY: `ptr`/`layout` came from a prior `System` allocation.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 #[test]
 fn counting_alloc_positive_probe_and_thread_isolation() {
-    let (boxed, box_allocs) = measure_allocs(|| black_box(Box::new([42u8; 64])));
+    let (boxed, box_allocs) = count_allocs(|| black_box(Box::new([42u8; 64])));
     drop(boxed);
     assert!(
         box_allocs >= 1,
         "positive probe failed: Box allocation must increment CountingAlloc (got {box_allocs})"
     );
 
-    let (vec_val, vec_allocs) = measure_allocs(|| black_box(vec![7u8; 128]));
+    let (vec_val, vec_allocs) = count_allocs(|| black_box(vec![7u8; 128]));
     drop(vec_val);
     assert!(
         vec_allocs >= 1,
         "positive probe failed: Vec allocation must increment CountingAlloc (got {vec_allocs})"
     );
 
-    // Confirm sibling thread allocations never leak into this thread's counter.
-    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
-    let (done_tx, done_rx) = std::sync::mpsc::channel();
-    let worker = std::thread::spawn(move || {
-        ready_tx.send(()).unwrap();
-        for _ in 0..64 {
-            let v = black_box(vec![1u8; 128]);
-            drop(v);
-        }
-        done_tx.send(()).unwrap();
-    });
-    ready_rx.recv().unwrap();
-    let start = thread_alloc_count();
-    while done_rx.try_recv().is_err() {
-        std::thread::yield_now();
-    }
-    let end = thread_alloc_count();
-    worker.join().unwrap();
-    assert_eq!(
-        end.wrapping_sub(start),
-        0,
-        "background thread allocations must not pollute this thread's counter"
-    );
+    nve_test_support::assert_counts_only_this_thread();
 }
 
 #[test]
@@ -124,7 +49,7 @@ fn bcp47_locale_parsing_and_matching_are_zero_alloc() {
         LocaleId::parse("de-DE").unwrap(),
     ];
 
-    let ((en, zh, ext, matched), allocs) = measure_allocs(|| {
+    let ((en, zh, ext, matched), allocs) = count_allocs(|| {
         let en = LocaleId::parse(black_box("en-us")).unwrap();
         let zh = LocaleId::parse(black_box("ZH_hans_cn")).unwrap();
         let ext =
@@ -165,7 +90,7 @@ fn cldr_plural_selection_and_catalog_lookup_are_zero_alloc() {
         .insert(LocaleId::parse("zh-Hans").unwrap(), "greeting", "你好，{name}！")
         .unwrap();
 
-    let ((cats, hit_a, hit_b), allocs) = measure_allocs(|| {
+    let ((cats, hit_a, hit_b), allocs) = count_allocs(|| {
         let c1 = plural_category_for_int(black_box(&en), PluralKind::Cardinal, 1);
         let c2 = plural_category_for_int(black_box(&ar), PluralKind::Cardinal, 15);
         let c3 = plural_category(
@@ -243,7 +168,7 @@ fn message_format_into_and_warm_cached_formatting_are_zero_alloc() {
     }
 
     // Builtin `format_into` with plural + `#` integer formatting -> 0 heap allocs.
-    let ((), builtin_allocs) = measure_allocs(|| {
+    let ((), builtin_allocs) = count_allocs(|| {
         out.clear();
         pat.format_into_with_backend(
             &BuiltinI18nBackend,
@@ -262,7 +187,7 @@ fn message_format_into_and_warm_cached_formatting_are_zero_alloc() {
     // Unconditional zero-alloc checks on ALL platforms (`pat.format_into` with `Int`,
     // `format_integer_into`, `first_day_of_week` including `-u-fw-*` short-circuit).
     let en_fw = LocaleId::parse("en-US-u-fw-mon").unwrap();
-    let ((first_dow, override_dow), uncond_allocs) = measure_allocs(|| {
+    let ((first_dow, override_dow), uncond_allocs) = count_allocs(|| {
         out.clear();
         pat.format_into(
             black_box(&en),
@@ -288,7 +213,7 @@ fn message_format_into_and_warm_cached_formatting_are_zero_alloc() {
     // via intermediate Rust `String`s).
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     {
-        let ((), apple_allocs) = measure_allocs(|| {
+        let ((), apple_allocs) = count_allocs(|| {
             out.clear();
             NativeI18nBackend.format_number_into(black_box(&en), 1234.56, opts, &mut out);
             out.clear();

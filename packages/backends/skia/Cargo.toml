@@ -88,6 +88,10 @@ windows = { version = "0.62.0", optional = true, features = [
     "Win32_Graphics_Dxgi_Common",
 ] }
 
+[dev-dependencies]
+nve-test-support = { workspace = true }
+nve-golden = { workspace = true }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
 

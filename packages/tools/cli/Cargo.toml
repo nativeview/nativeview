@@ -48,6 +48,7 @@ nve-backend-web = { workspace = true }
 nve-mdx = { workspace = true }
 
 [dev-dependencies]
+nve-test-support = { workspace = true }
 criterion = { workspace = true }
 
 [[bench]]

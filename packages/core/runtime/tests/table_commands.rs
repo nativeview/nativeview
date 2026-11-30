@@ -13,9 +13,8 @@ use nve_engine::Viewport;
 use nve_runtime::{AppFrame, RuntimeApp, RuntimeBuilder};
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
 
-#[path = "support/counting_alloc.rs"]
-mod counting_alloc;
-use counting_alloc::count_allocs;
+nve_test_support::install_counting_allocator!();
+use nve_test_support::count_allocs;
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
 

@@ -1,8 +1,7 @@
 //! Positive-controlled `CountingAlloc` zero-allocation guards for ABI v9 top-layer portal
 //! layout, overlay reconciliation on scroll/transform, stacking plan rebuild, and hit-testing.
 
-#[path = "support/counting_alloc.rs"]
-mod counting_alloc;
+nve_test_support::install_counting_allocator!();
 
 use std::hint::black_box;
 
@@ -15,7 +14,7 @@ use nve_tables::tables::{
     ScrollAxes, Transform, Visual, core_realization_order,
 };
 
-use counting_alloc::{assert_counts_only_this_thread, count_allocs};
+use nve_test_support::{assert_counts_only_this_thread, count_allocs};
 
 const VP: Viewport = Viewport {
     width: 800.0,

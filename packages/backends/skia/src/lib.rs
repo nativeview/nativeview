@@ -13,7 +13,6 @@ mod display_list;
 mod focus;
 pub mod font;
 pub mod frame_hook;
-pub mod golden;
 pub mod gpu;
 mod hit_test;
 pub mod image_cache;
@@ -33,7 +32,6 @@ pub mod text_grapheme;
 mod text_input;
 pub mod text_paragraph;
 
-#[cfg(test)] mod oracle_display_list;
 #[cfg(test)] mod tests;
 #[cfg(test)] mod text_bidi_tests;
 #[cfg(test)] mod text_tests;
@@ -332,24 +330,6 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             .overlay_contains_point_with_transform(store, ro, x, y, |id, base| {
                 self.frame_hooks.resolve_transform(id, base)
             })
-    }
-
-    /// Compiles a fresh ground-truth [`DisplayList`] directly from `store` (test oracle only).
-    #[cfg(test)]
-    pub(crate) fn rebuild_display_list(&mut self, store: &NodeStore) -> &DisplayList {
-        oracle_display_list::rebuild_oracle_display_list(
-            store,
-            &self.layout_tree,
-            &self.focus,
-            &self.frame_hooks,
-            &self.table_registry,
-            &self.plugin_epochs,
-            self.base_plugin_epoch,
-            self.viewport,
-            self.text_engine.as_ref(),
-            &mut self.display_list.ops,
-        );
-        &self.display_list
     }
 
     #[inline]

@@ -1,5 +1,5 @@
-//! Shared `<select>` base-value parity table (test / probe fixture, not runtime API): the
-//! headless parser (unit test) and live Chrome hydration (`issues-probes` E2E) must both derive
+//! Shared `<select>` base-value parity table: the Web backend's headless hydration parser (unit
+//! test) and live Chrome hydration (`issues-probes` E2E) must both derive
 //! `expected` as the SSR base value of each case. Overflow/trailing-garbage `size` expectations
 //! were verified against Chrome.
 

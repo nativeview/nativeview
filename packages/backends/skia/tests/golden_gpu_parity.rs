@@ -2,11 +2,13 @@
 //! RGBA alpha readback & deterministic golden diff parity tests.
 
 use nve_abi::ColorRgba;
-use nve_backend_skia::golden::{
-    GoldenDiffConfig, decode_png_to_pixel_buffer, diff_pixel_buffers, encode_pixel_buffer_rgba_png,
-};
 use nve_backend_skia::{CpuSkiaSurface, DisplayList, GpuSurfaceBackend, PaintOp, PixelBuffer};
 use nve_engine::LayoutRect;
+use nve_golden::{decode_png, encode_png};
+
+#[path = "support/golden.rs"]
+mod golden_support;
+use golden_support::rgba;
 
 fn build_alpha_preservation_display_list() -> DisplayList {
     DisplayList {
@@ -133,17 +135,16 @@ fn cpu_skia_surface_preserves_rgba_alpha_and_golden_png_roundtrip() {
     assert_eq!(fb.get_rgb(128, 48), Some((16, 185, 129)));
 
     // Lossless RGBA PNG round-trip.
-    let png = encode_pixel_buffer_rgba_png(&fb).expect("encode RGBA PNG");
-    let decoded = decode_png_to_pixel_buffer(&png).expect("decode RGBA PNG");
-    let rep = diff_pixel_buffers(&fb, &decoded, &GoldenDiffConfig::strict(), None)
-        .expect("strict roundtrip diff");
-    assert!(rep.passed, "RGBA PNG roundtrip must be exact: {rep:?}");
+    let image = rgba(&fb);
+    let decoded = decode_png(&encode_png(image.view()).expect("encode RGBA PNG")).expect("decode");
+    assert_eq!(decoded, image, "RGBA PNG roundtrip must be exact");
 }
 
 #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
 #[test]
 fn metal_gpu_preserves_rgba_alpha_and_matches_cpu_skia_golden_parity() {
     use nve_backend_skia::gpu::{GpuBackendKind, GpuSurface, GpuSurfaceConfig};
+    use nve_golden::{GoldenDiffConfig, diff_rgba};
 
     let make_metal = |w: u32, h: u32| {
         let surface = GpuSurface::new(GpuSurfaceConfig {
@@ -188,9 +189,9 @@ fn metal_gpu_preserves_rgba_alpha_and_matches_cpu_skia_golden_parity() {
     );
     assert_eq!(metal_alpha_fb.get_alpha(128, 48), Some(255));
 
-    let alpha_rep = diff_pixel_buffers(
-        &cpu_alpha_fb,
-        &metal_alpha_fb,
+    let alpha_rep = diff_rgba(
+        rgba(&cpu_alpha_fb).view(),
+        rgba(&metal_alpha_fb).view(),
         &GoldenDiffConfig::strict().with_max_channel_delta(1),
         None,
     )
@@ -223,9 +224,9 @@ fn metal_gpu_preserves_rgba_alpha_and_matches_cpu_skia_golden_parity() {
     // Ganesh and the CPU rasterizer compute different coverage for a couple of rounded-corner
     // anti-aliasing pixels that the 3x3 AA detector cannot classify (measured: 2 px at the
     // yellow card's bottom-left corner), so this parity check opts into an explicit 4 px budget.
-    let rich_rep = diff_pixel_buffers(
-        &cpu_rich_fb,
-        &metal_rich_fb,
+    let rich_rep = diff_rgba(
+        rgba(&cpu_rich_fb).view(),
+        rgba(&metal_rich_fb).view(),
         &GoldenDiffConfig::cross_os_perceptual().with_max_mismatch_pixels(4),
         None,
     )

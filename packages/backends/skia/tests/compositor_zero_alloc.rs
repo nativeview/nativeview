@@ -5,10 +5,7 @@
 //!
 //! Run with `--test-threads=1` so the global allocator counter observes only this test's thread.
 
-use std::alloc::{GlobalAlloc, Layout as AllocLayout, System};
-use std::cell::Cell;
 use std::hint::black_box;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use nve_abi::{ColorRgba, EventSet, InteractionEvent, SurfaceId};
@@ -59,49 +56,10 @@ impl RasterFrame {
     }
 }
 
-struct CountingAlloc;
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
-thread_local! {
-    static COUNTING: Cell<bool> = const { Cell::new(false) };
-}
-static ALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
 static SERIAL_TEST: Mutex<()> = Mutex::new(());
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-// SAFETY: Delegates directly to the system allocator; `try_with` isolates per-thread counting
-// without ever panicking during TLS teardown inside `GlobalAlloc`.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: AllocLayout) -> *mut u8 {
-        if COUNTING.try_with(Cell::get).unwrap_or(false) {
-            ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-        }
-        // SAFETY: Delegates directly to the system allocator with caller-provided layout.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: AllocLayout) {
-        // SAFETY: Delegates directly to the system allocator for a pointer allocated by `System`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: AllocLayout, new_size: usize) -> *mut u8 {
-        if COUNTING.try_with(Cell::get).unwrap_or(false) {
-            ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-        }
-        // SAFETY: Delegates directly to the system allocator with caller-provided invariants.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-fn measure_allocs<F: FnOnce()>(f: F) -> usize {
-    ALLOC_COUNT.store(0, Ordering::SeqCst);
-    let _ = COUNTING.try_with(|c| c.set(true));
-    f();
-    let _ = COUNTING.try_with(|c| c.set(false));
-    ALLOC_COUNT.load(Ordering::SeqCst)
-}
 
 /// Lightweight local `SkiaFrameHook` driving composite-only (`opacity` + `transform`) animations
 /// without depending on `nve-motion`.
@@ -258,7 +216,7 @@ fn build_1000_node_rich_scroll_scene() -> (
 #[test]
 fn counting_alloc_probe_detects_real_heap_allocation() {
     let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
-    let allocs = measure_allocs(|| {
+    let ((), allocs) = count_allocs(|| {
         let v: Vec<u8> = black_box(vec![42u8; 128]);
         black_box(v);
     });
@@ -278,7 +236,7 @@ fn scroll_120hz_fast_path_and_skia_replay_zero_allocs() {
     let emitted_before = backend.scene().stats().chunks_emitted;
     let fast_before = backend.scene().stats().scroll_fast_paths;
 
-    let allocs = measure_allocs(|| {
+    let ((), allocs) = count_allocs(|| {
         for step in 1..=10u32 {
             backend.set_scroll_offset(&store, scroll, 0.0, (step as f32) * 32.0);
             frame.render(&mut backend, &store);
@@ -312,7 +270,7 @@ fn composite_only_opacity_transform_and_hook_node_commit_zero_allocs() {
     let emitted_before = backend.scene().stats().chunks_emitted;
     let comp_before = backend.scene().stats().composite_fast_paths;
 
-    let allocs = measure_allocs(|| {
+    let ((), allocs) = count_allocs(|| {
         for step in 1..=10u32 {
             let mut tx = store.tx();
             tx.edit::<Visual>(target).opacity(0.5 + (step as f32) * 0.04);
@@ -360,7 +318,7 @@ fn composite_only_z_index_reorder_1000_nodes_zero_allocs() {
     let emitted_before = backend.scene().stats().chunks_emitted;
     let items_len_before = backend.scene().ordered_items_len();
 
-    let allocs = measure_allocs(|| {
+    let ((), allocs) = count_allocs(|| {
         for step in 1..=10i32 {
             let mut tx = store.tx();
             tx.edit::<Visual>(target).z_index(Some(if step % 2 == 0 { 5 } else { -1 }));
@@ -402,7 +360,7 @@ fn advance_animations_opacity_and_transform_120hz_zero_allocs() {
     let emitted_before = backend.scene().stats().chunks_emitted;
     let op_before = backend.scene().effect_for_node(anim_node).expect("live").opacity;
 
-    let allocs = measure_allocs(|| {
+    let ((), allocs) = count_allocs(|| {
         for _ in 0..10 {
             assert!(backend.advance_animations(&store, 1.0 / 120.0));
             frame.render(&mut backend, &store);
@@ -547,7 +505,7 @@ fn warm_retained_scene_replay_covers_text_image_gradient_shadows_and_plugin_zero
     backend.set_scroll_offset(&store, scroll, 0.0, 4.0);
     frame.render(&mut backend, &store);
     let pixels_before = frame.buf.pixels().to_vec();
-    let raster_allocs = measure_allocs(|| {
+    let ((), raster_allocs) = count_allocs(|| {
         for step in 1..=4u32 {
             backend.set_scroll_offset(&store, scroll, 0.0, (step as f32) * 8.0);
             frame.render(&mut backend, &store);
@@ -573,7 +531,7 @@ fn warm_retained_scene_replay_covers_text_image_gradient_shadows_and_plugin_zero
                 .expect("cold rich skia scene");
         }
         surface.reset_cache_stats();
-        let skia_allocs = measure_allocs(|| {
+        let ((), skia_allocs) = count_allocs(|| {
             for step in 1..=5u32 {
                 backend.set_scroll_offset(&store, scroll, 0.0, (step as f32) * 6.0);
                 let (scene, reg) = backend.scene_paint_parts();
@@ -623,7 +581,7 @@ fn skia_cpu_scene_warm_scroll_replay_zero_rust_allocs() {
         .expect("readback before");
     let fast_before = backend.scene().stats().scroll_fast_paths;
 
-    let allocs = measure_allocs(|| {
+    let ((), allocs) = count_allocs(|| {
         for step in 1..=5u32 {
             backend.set_scroll_offset(&store, scroll, 0.0, (step as f32) * 40.0);
             surface
@@ -680,7 +638,7 @@ fn composite_sc_flip_and_skia_hit_test_1000_nodes_zero_allocs() {
 
     let emitted_before = backend.scene().stats().chunks_emitted;
     let mut all_hit = true;
-    let allocs = measure_allocs(|| {
+    let ((), allocs) = count_allocs(|| {
         for step in 0..10u32 {
             let mut tx = store.tx();
             if step % 2 == 0 {

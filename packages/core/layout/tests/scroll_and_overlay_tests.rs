@@ -4,8 +4,6 @@
 //! 3. Top-layer `reconcile_overlays`, clipped-ancestor escape, modal backdrop hit-blocking, and
 //!    ancestor `CursorKind` inheritance (including disabled `Pointer` -> `NotAllowed`).
 
-use std::alloc::{GlobalAlloc, Layout as AllocLayout, System};
-use std::cell::Cell;
 
 use nve_abi::{EventSet, InteractionEvent};
 use nve_engine::Viewport;
@@ -16,56 +14,13 @@ use nve_layout::{LaidOutScene, TaffyStoreLayout};
 use nve_tables::semantics::is_subtree_closed_overlay;
 use nve_store::{ChangeSet, Length, NodeId, NodeStore};
 use nve_tables::interaction::CursorKind;
+use nve_test_support::count_allocs;
 use nve_tables::tables::{
     DebugId, FlexDirection, Interaction, Layout, Overflow, Overlay, OverlayFlags, OverlayLayer,
     OverlayPlacement, Position, Scroll, Transform, Visual, register_core_tables,
 };
 
-struct CountingAlloc;
-
-thread_local! {
-    static THREAD_ALLOCS: Cell<usize> = const { Cell::new(0) };
-}
-
-#[inline(always)]
-fn bump() {
-    let _ = THREAD_ALLOCS.try_with(|n| n.set(n.get().wrapping_add(1)));
-}
-
-// SAFETY: Delegates verbatim to `std::alloc::System` while bumping a thread-local counter.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: AllocLayout) -> *mut u8 {
-        bump();
-        // SAFETY: Caller upholds `GlobalAlloc::alloc` preconditions; delegated to `System`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: AllocLayout) -> *mut u8 {
-        bump();
-        // SAFETY: Caller upholds `GlobalAlloc::alloc_zeroed` preconditions; delegated to `System`.
-        unsafe { System.alloc_zeroed(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: AllocLayout) {
-        // SAFETY: Caller upholds `GlobalAlloc::dealloc` preconditions; delegated to `System`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: AllocLayout, new_size: usize) -> *mut u8 {
-        bump();
-        // SAFETY: Caller upholds `GlobalAlloc::realloc` preconditions; delegated to `System`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-fn count_allocs<R>(f: impl FnOnce() -> R) -> (R, usize) {
-    let before = THREAD_ALLOCS.with(Cell::get);
-    let out = f();
-    (out, THREAD_ALLOCS.with(Cell::get).wrapping_sub(before))
-}
+nve_test_support::install_counting_allocator!();
 
 #[test]
 fn requested_scroll_seq_supports_repeat_jump_to_zero_preserves_user_scroll_and_is_zero_alloc() {

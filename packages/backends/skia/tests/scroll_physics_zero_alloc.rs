@@ -2,10 +2,7 @@
 //! `SkiaBackend::{apply_scroll_chain, step_scroll_physics}` + `CompositorScene::update_scroll`
 //! perform **0 heap allocations** in steady state across 120 Hz momentum & rubber-band spring ticks.
 
-use std::alloc::{GlobalAlloc, Layout as AllocLayout, System};
-use std::cell::Cell;
 use std::hint::black_box;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use nve_abi::SurfaceId;
 use nve_backend_skia::SkiaBackend;
@@ -14,51 +11,12 @@ use nve_layout::{ScrollInputKind, ScrollPhysicsProfile, ScrollTouchPhase};
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use nve_tables::tables::{FlexDirection, Layout, Position, Scroll, ScrollAxes, Visual};
 
-struct CountingAlloc;
-
-thread_local! {
-    static COUNTING: Cell<bool> = const { Cell::new(false) };
-}
-static ALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-// SAFETY: Delegates directly to `System`; `try_with` guards against TLS teardown panics.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: AllocLayout) -> *mut u8 {
-        if COUNTING.try_with(Cell::get).unwrap_or(false) {
-            ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-        }
-        // SAFETY: Forwarding unchanged `layout` to the global `System` allocator.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: AllocLayout) {
-        // SAFETY: Caller guarantees `ptr`/`layout` came from `System.alloc`/`realloc`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: AllocLayout, new_size: usize) -> *mut u8 {
-        if COUNTING.try_with(Cell::get).unwrap_or(false) {
-            ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-        }
-        // SAFETY: Caller guarantees `ptr`/`layout`/`new_size` uphold `GlobalAlloc::realloc` invariants.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-fn measure_allocs<F: FnOnce()>(f: F) -> usize {
-    ALLOC_COUNT.store(0, Ordering::SeqCst);
-    let _ = COUNTING.try_with(|c| c.set(true));
-    f();
-    let _ = COUNTING.try_with(|c| c.set(false));
-    ALLOC_COUNT.load(Ordering::SeqCst)
-}
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 #[test]
 fn skia_scroll_physics_and_compositor_update_are_zero_alloc_steady_state() {
-    let probe = measure_allocs(|| {
+    let ((), probe) = count_allocs(|| {
         black_box(vec![1u8; 64]);
     });
     assert!(probe > 0);
@@ -150,7 +108,7 @@ fn skia_scroll_physics_and_compositor_update_are_zero_alloc_steady_state() {
     }
 
     // Measure steady-state drag + release + 120 Hz momentum/impact/rubber-band settle + compositor patch.
-    let allocs = measure_allocs(|| {
+    let ((), allocs) = count_allocs(|| {
         let _ = backend.set_scroll_offset(&store, scroller, 0.0, 200.0);
         let _ = backend.apply_scroll_chain(
             &store,

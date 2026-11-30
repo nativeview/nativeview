@@ -6,7 +6,7 @@
 
 use nve_abi::{ColorRgba, NodeId};
 use nve_backend_headless::HeadlessBackend;
-use nve_engine::{LayoutRect, Viewport};
+use nve_engine::LayoutRect;
 use nve_layout::{
     ClipScrollIdx, ItemPaintPhase, ScopeIdx, ScopeKind, StackingBucket, StackingItem, StackingPlan,
     StoreLayoutEngine,
@@ -29,7 +29,7 @@ use crate::scroll::compute_scroll_content_size;
 use crate::table_system::SkiaTableRegistry;
 use crate::text::CosmicTextEngine;
 use crate::text_input::emit_text_input_ops;
-use crate::{PaintOp, TextFocusState};
+use crate::{DisplayList, PaintOp, SkiaBackend, TextFocusState};
 
 struct OracleCtx<'a, L: StoreLayoutEngine> {
     store: &'a NodeStore,
@@ -58,78 +58,75 @@ struct OracleClipEntry {
     empty_clip: bool,
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn rebuild_oracle_display_list<L: StoreLayoutEngine>(
-    store: &NodeStore,
-    layout_tree: &HeadlessBackend<L>,
-    focus: &TextFocusState,
-    frame_hooks: &SkiaFrameHooks,
-    table_registry: &SkiaTableRegistry,
-    plugin_epochs: &[u64],
-    base_plugin_epoch: u64,
-    viewport: Viewport,
-    text_engine: &CosmicTextEngine,
-    ops: &mut Vec<PaintOp>,
-) {
-    ops.clear();
-    if !store.is_live(NodeId::ROOT) {
-        return;
-    }
-
-    let style_src = SkiaStackingStyleSource::new(layout_tree, frame_hooks);
-    let mut plan = StackingPlan::default();
-    plan.build(store, layout_tree.scene().open_overlays(), &style_src);
-
-    let mut resolved_text = vec![ResolvedChunkText::default(); store.capacity()];
-    resolve_tree_typography(store, layout_tree, frame_hooks, NodeId::ROOT, None, &mut resolved_text, true);
-    for ro in layout_tree.scene().open_overlays() {
-        if store.is_live(ro.node) && !is_node_display_none_effective(store, layout_tree, ro.node) {
-            resolve_tree_typography(store, layout_tree, frame_hooks, ro.node, None, &mut resolved_text, false);
+impl<L: StoreLayoutEngine> SkiaBackend<L> {
+    /// Compiles a fresh ground-truth [`DisplayList`] directly from `store`.
+    pub(crate) fn rebuild_display_list(&mut self, store: &NodeStore) -> &DisplayList {
+        let mut ops = std::mem::take(&mut self.display_list.ops);
+        ops.clear();
+        if store.is_live(NodeId::ROOT) {
+            self.emit_oracle(store, &mut ops);
         }
+        self.display_list.ops = ops;
+        &self.display_list
     }
 
-    let root_clip = LayoutRect {
-        x: 0.0,
-        y: 0.0,
-        width: viewport.width.max(1.0),
-        height: viewport.height.max(1.0),
-    };
+    fn emit_oracle(&self, store: &NodeStore, ops: &mut Vec<PaintOp>) {
+        let (layout_tree, frame_hooks, viewport) = (&self.layout_tree, &self.frame_hooks, self.viewport);
+        let style_src = SkiaStackingStyleSource::new(layout_tree, frame_hooks);
+        let mut plan = StackingPlan::default();
+        plan.build(store, layout_tree.scene().open_overlays(), &style_src);
 
-    let mut ctx = OracleCtx {
-        store,
-        layout_tree,
-        focus,
-        frame_hooks,
-        table_registry,
-        plugin_epochs,
-        base_plugin_epoch,
-        scale_factor: viewport.scale_factor,
-        text_engine,
-        plan,
-        resolved_text,
-        ops,
-        depth_markers: Vec::with_capacity(32),
-        clips: Vec::with_capacity(32),
-        root_clip,
-    };
-
-    if let Some(root_scope) = ctx.plan.root {
-        ctx.emit_scope(root_scope, false);
-        ctx.transition_clips(ClipScrollIdx::NONE, false);
-    }
-
-    let tl_count = ctx.plan.top_layers.len();
-    for i in 0..tl_count {
-        let tl = ctx.plan.top_layers[i];
-        if let Some(color) = tl.backdrop {
-            ctx.ops.push(PaintOp::FillRoundedRect {
-                rect: ctx.root_clip,
-                radius: 0.0,
-                color,
-            });
+        let mut resolved_text = vec![ResolvedChunkText::default(); store.capacity()];
+        resolve_tree_typography(store, layout_tree, frame_hooks, NodeId::ROOT, None, &mut resolved_text, true);
+        for ro in layout_tree.scene().open_overlays() {
+            if store.is_live(ro.node) && !is_node_display_none_effective(store, layout_tree, ro.node) {
+                resolve_tree_typography(store, layout_tree, frame_hooks, ro.node, None, &mut resolved_text, false);
+            }
         }
-        ctx.emit_scope(tl.scope, false);
-        ctx.transition_clips(ClipScrollIdx::NONE, false);
+
+        let root_clip = LayoutRect {
+            x: 0.0,
+            y: 0.0,
+            width: viewport.width.max(1.0),
+            height: viewport.height.max(1.0),
+        };
+
+        let mut ctx = OracleCtx {
+            store,
+            layout_tree,
+            focus: &self.focus,
+            frame_hooks,
+            table_registry: &self.table_registry,
+            plugin_epochs: &self.plugin_epochs,
+            base_plugin_epoch: self.base_plugin_epoch,
+            scale_factor: viewport.scale_factor,
+            text_engine: &self.text_engine,
+            plan,
+            resolved_text,
+            ops,
+            depth_markers: Vec::with_capacity(32),
+            clips: Vec::with_capacity(32),
+            root_clip,
+        };
+
+        if let Some(root_scope) = ctx.plan.root {
+            ctx.emit_scope(root_scope, false);
+            ctx.transition_clips(ClipScrollIdx::NONE, false);
+        }
+
+        let tl_count = ctx.plan.top_layers.len();
+        for i in 0..tl_count {
+            let tl = ctx.plan.top_layers[i];
+            if let Some(color) = tl.backdrop {
+                ctx.ops.push(PaintOp::FillRoundedRect {
+                    rect: ctx.root_clip,
+                    radius: 0.0,
+                    color,
+                });
+            }
+            ctx.emit_scope(tl.scope, false);
+            ctx.transition_clips(ClipScrollIdx::NONE, false);
+        }
     }
 }
 

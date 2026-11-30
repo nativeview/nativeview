@@ -1,4 +1,6 @@
-//! Per-crate benchmark (`[[bench]]`) and heap-allocation (`GlobalAlloc`/`CountingAlloc`) coverage.
+//! Per-crate benchmark (`[[bench]]`) and heap-allocation guard coverage: every guarded crate
+//! installs the one shared `nve_test_support::CountingAlloc`, and no other counting allocator
+//! exists.
 
 use std::collections::BTreeMap;
 
@@ -87,6 +89,64 @@ pub fn check_existing_benchmarks_not_stubs(idx: &RepoIndex) -> Vec<Violation> {
         .collect()
 }
 
+/// The only file that may implement `GlobalAlloc`.
+pub const COUNTING_ALLOC_HOME: &str = "packages/tools/test-support/src/alloc.rs";
+
+/// `impl GlobalAlloc for ..` anywhere but [`COUNTING_ALLOC_HOME`], and `#[global_allocator]` in a
+/// test or bench file (which must use `nve_test_support::install_counting_allocator!()`).
+/// Production allocators (e.g. the web shell's `talc`) stay allowed.
+/// Lines of `impl GlobalAlloc for ..` and of `#[global_allocator]` statics in `src`.
+pub fn allocator_items(src: &str) -> Option<(Vec<usize>, Vec<usize>)> {
+    #[derive(Default)]
+    struct Scan {
+        impls: Vec<usize>,
+        installs: Vec<usize>,
+    }
+    impl<'ast> Visit<'ast> for Scan {
+        fn visit_item_impl(&mut self, node: &'ast syn::ItemImpl) {
+            if let Some((_, path, _)) = &node.trait_
+                && path.segments.last().is_some_and(|s| s.ident == "GlobalAlloc")
+            {
+                self.impls.push(node.impl_token.span.start().line);
+            }
+            visit::visit_item_impl(self, node);
+        }
+        fn visit_item_static(&mut self, node: &'ast syn::ItemStatic) {
+            if node.attrs.iter().any(|a| a.path().is_ident("global_allocator")) {
+                self.installs.push(node.static_token.span.start().line);
+            }
+            visit::visit_item_static(self, node);
+        }
+    }
+    let mut scan = Scan::default();
+    scan.visit_file(&syn::parse_file(src).ok()?);
+    Some((scan.impls, scan.installs))
+}
+
+/// `impl GlobalAlloc for ..` anywhere but [`COUNTING_ALLOC_HOME`], and `#[global_allocator]` in a
+/// test or bench file (which must use `nve_test_support::install_counting_allocator!()`).
+/// Production allocators (e.g. the web shell's `talc`) stay allowed.
+pub fn check_single_counting_allocator(idx: &RepoIndex) -> Vec<Violation> {
+    let mut violations = Vec::new();
+    for rel in ["packages", "hosts", "examples"].into_iter().flat_map(|root| idx.rs_files_under(root)) {
+        if rel == COUNTING_ALLOC_HOME {
+            continue;
+        }
+        let Some((impls, installs)) = idx.read_text(&rel).and_then(|src| allocator_items(&src)) else {
+            continue;
+        };
+        for line in impls {
+            violations.push(Violation::new(&rel, line, "impl GlobalAlloc", "a second GlobalAlloc impl: use nve_test_support::install_counting_allocator!() and its measure_* helpers"));
+        }
+        if crate::is_test_or_bench_rs(&rel) {
+            for line in installs {
+                violations.push(Violation::new(&rel, line, "#[global_allocator]", "test and bench binaries install the shared allocator via nve_test_support::install_counting_allocator!()"));
+            }
+        }
+    }
+    violations
+}
+
 pub struct BenchAllocReport {
     pub active_nodestore: Vec<Violation>,
     pub core_backend_benches: Vec<Violation>,
@@ -150,10 +210,8 @@ pub fn check_crate_benchmarks_and_alloc_guards(idx: &RepoIndex) -> BenchAllocRep
         if in_alloc_scope {
             let has_alloc = ["tests", "benches"].iter().any(|sub| {
                 idx.rs_files_under(&format!("{dir}/{sub}")).iter().any(|rel| {
-                    idx.read_text(rel).is_some_and(|src| {
-                        file_contains_ident(&src, "GlobalAlloc")
-                            || file_contains_ident(&src, "CountingAlloc")
-                    })
+                    idx.read_text(rel)
+                        .is_some_and(|src| file_contains_ident(&src, "install_counting_allocator"))
                 })
             });
             if !has_alloc {
@@ -161,7 +219,7 @@ pub fn check_crate_benchmarks_and_alloc_guards(idx: &RepoIndex) -> BenchAllocRep
                     &manifest,
                     1,
                     &dir,
-                    "Crate under packages/{core,backends,framework}/* must ship a `GlobalAlloc`/`CountingAlloc` guard",
+                    "Crate under packages/{core,backends,framework}/* must ship an allocation guard (`nve_test_support::install_counting_allocator!()`)",
                 );
                 if matches!(
                     dir.as_str(),
@@ -177,4 +235,17 @@ pub fn check_crate_benchmarks_and_alloc_guards(idx: &RepoIndex) -> BenchAllocRep
         }
     }
     report
+}
+
+#[cfg(test)]
+mod single_allocator_tests {
+    use super::allocator_items;
+
+    #[test]
+    fn finds_impls_and_installs_but_not_mentions() {
+        let src = "// impl GlobalAlloc for Fake\nconst S: &str = \"#[global_allocator]\";\nstruct A;\nmod m {\n    unsafe impl std::alloc::GlobalAlloc for super::A {}\n}\n#[global_allocator]\nstatic G: A = A;\n";
+        assert_eq!(allocator_items(src), Some((vec![5], vec![8])));
+        assert_eq!(allocator_items("nve_test_support::install_counting_allocator!();"), Some((vec![], vec![])));
+        assert_eq!(allocator_items("fn ("), None);
+    }
 }

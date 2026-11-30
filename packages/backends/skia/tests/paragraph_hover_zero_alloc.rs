@@ -2,9 +2,7 @@
 //! hovering into and out of an inline `a { href }` inside a 10-run rich paragraph performs
 //! **0 heap allocations**, **0 layout passes**, and repaints strictly **1 paragraph chunk**.
 
-use std::alloc::{GlobalAlloc, Layout as AllocLayout, System};
 use std::hint::black_box;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use nve_abi::SurfaceId;
@@ -16,51 +14,15 @@ use nve_tables::tables::{
     Interaction, Layout, Link, StateRules, TextContent, TextDecoration, Typography,
 };
 
-struct CountingAlloc;
+use nve_test_support::{AllocStats, measure_process_allocs};
+nve_test_support::install_counting_allocator!();
 
-static RECORDING: AtomicBool = AtomicBool::new(false);
-static ALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
 static SERIAL_TEST: Mutex<()> = Mutex::new(());
-
-// SAFETY: Delegates directly to `System` global allocator while bumping a lock-free counter.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: AllocLayout) -> *mut u8 {
-        if RECORDING.load(Ordering::Relaxed) {
-            ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-        }
-        // SAFETY: Delegates to `System::alloc`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: AllocLayout) {
-        // SAFETY: Delegates to `System::dealloc`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: AllocLayout, new_size: usize) -> *mut u8 {
-        if RECORDING.load(Ordering::Relaxed) {
-            ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-        }
-        // SAFETY: Delegates to `System::realloc`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-fn measure_allocs(f: impl FnOnce()) -> usize {
-    ALLOC_COUNT.store(0, Ordering::SeqCst);
-    RECORDING.store(true, Ordering::SeqCst);
-    f();
-    RECORDING.store(false, Ordering::SeqCst);
-    ALLOC_COUNT.load(Ordering::SeqCst)
-}
 
 #[test]
 fn counting_alloc_positive_probe() {
     let _guard = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
-    let allocs = measure_allocs(|| {
+    let ((), AllocStats { allocs, .. }) = measure_process_allocs(|| {
         let v = black_box(vec![9u8; 64]);
         black_box(v);
     });
@@ -140,7 +102,7 @@ fn inline_link_hover_toggle_is_zero_alloc_zero_relayout_single_chunk() {
     assert_eq!(backend.current_cursor(&store), CursorKind::Default);
 
     let stats_before = backend.scene().stats();
-    let allocs = measure_allocs(|| {
+    let ((), AllocStats { allocs, .. }) = measure_process_allocs(|| {
         for _ in 0..100 {
             let enter_dirty = backend.pointer_move(&store, link_x, link_y);
             black_box(enter_dirty);

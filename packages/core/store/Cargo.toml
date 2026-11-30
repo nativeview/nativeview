@@ -19,5 +19,8 @@ trybuild = { workspace = true }
 name = "store_bench"
 harness = false
 
+[dev-dependencies]
+nve-test-support = { workspace = true }
+
 [lints]
 workspace = true

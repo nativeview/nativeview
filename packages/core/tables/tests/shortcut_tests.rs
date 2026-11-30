@@ -1,5 +1,3 @@
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 use std::hint::black_box;
 
 use nve_store::wire::{WireDecoder, WireEncoder};
@@ -13,49 +11,8 @@ use nve_tables::{
     ShortcutSpec,
 };
 
-struct CountingAlloc;
-
-thread_local! {
-    static TRACK_THREAD: Cell<bool> = const { Cell::new(false) };
-    static THREAD_ALLOCS: Cell<usize> = const { Cell::new(0) };
-}
-
-// SAFETY: Delegates directly to `System`, counting allocations only on the tracked thread.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let _ = TRACK_THREAD.try_with(|flag| {
-            if flag.get() {
-                let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-            }
-        });
-        // SAFETY: Forwards `layout` directly to the system allocator.
-        unsafe { System.alloc(layout) }
-    }
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: Forwards the allocation pointer and layout back to `System`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let _ = TRACK_THREAD.try_with(|flag| {
-            if flag.get() {
-                let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-            }
-        });
-        // SAFETY: Forwards valid `System` allocation arguments to `System::realloc`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-fn count_thread_allocs<R>(f: impl FnOnce() -> R) -> (usize, R) {
-    THREAD_ALLOCS.with(|c| c.set(0));
-    TRACK_THREAD.with(|flag| flag.set(true));
-    let out = f();
-    TRACK_THREAD.with(|flag| flag.set(false));
-    (THREAD_ALLOCS.with(Cell::get), out)
-}
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 #[test]
 fn resolve_focus_visible_matrix_matches_w3c_semantics() {
@@ -230,14 +187,14 @@ fn shortcut_resolve_and_collect_are_strictly_zero_allocation() {
     let mut scratch = Vec::with_capacity(32);
 
     // Positive control probe: prove CountingAlloc catches real heap allocations.
-    let (probe_allocs, _) = count_thread_allocs(|| black_box(vec![1u8; 64]).len());
+    let (_, probe_allocs) = count_allocs(|| black_box(vec![1u8; 64]).len());
     assert!(probe_allocs >= 1, "positive control must detect >= 1 allocation");
 
     // Warm up once, then measure 1,000 resolutions + collect_active_packed.
     assert!(reg.resolve(&hit, PlatformKeyStyle::Apple).is_some());
     reg.collect_active_packed(&mut scratch);
 
-    let (allocs, hits) = count_thread_allocs(|| {
+    let (hits, allocs) = count_allocs(|| {
         let mut h = 0usize;
         for _ in 0..1000 {
             h += usize::from(reg.resolve(black_box(&hit), PlatformKeyStyle::Apple).is_some());

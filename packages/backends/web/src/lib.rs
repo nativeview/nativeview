@@ -40,8 +40,6 @@ pub mod key_events;
 pub mod layout_ext_css;
 pub mod media_css;
 pub mod overlay_anchor;
-#[cfg(all(feature = "hydrate", any(test, feature = "parity-fixtures")))]
-pub mod select_parity;
 #[cfg(target_arch = "wasm32")]
 pub mod microtask;
 #[cfg(target_arch = "wasm32")]

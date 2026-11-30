@@ -2,17 +2,16 @@
 //! siblings walk in DOM order, mixed ones sort `(z, index)` keys in a stack buffer (≤ 64
 //! siblings) or in scratch kept by the backend across queries (warmed once).
 
-#[path = "support/counting_alloc.rs"]
-mod counting_alloc;
+nve_test_support::install_counting_allocator!();
 #[path = "support/z_siblings.rs"]
 mod z_siblings;
 
-use counting_alloc::count_allocs;
+use nve_test_support::count_allocs;
 use z_siblings::ZSiblings;
 
 #[test]
 fn counting_alloc_probe_fires_on_this_thread_only() {
-    counting_alloc::assert_counts_only_this_thread();
+    nve_test_support::assert_counts_only_this_thread();
 }
 
 #[test]

@@ -1,0 +1,11 @@
+//! Shared, dev-only test tooling: the one counting global allocator ([`alloc`]) and cross-backend
+//! fixtures ([`web_fixtures`]).
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+
+pub mod alloc;
+pub mod web_fixtures;
+
+pub use alloc::{
+    AllocStats, CountingAlloc, assert_counts_only_this_thread, count_allocs, measure_allocs,
+    measure_process_allocs,
+};

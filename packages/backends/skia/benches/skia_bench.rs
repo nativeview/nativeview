@@ -11,7 +11,6 @@ mod native {
 
     use criterion::{criterion_group, Criterion};
     use nve_abi::{ColorRgba, SurfaceId};
-    use nve_backend_skia::PixelBuffer;
     use nve_backend_skia::slab_lru::{IdentityU64BuildHasher, SlabLru};
     use nve_backend_skia::{decode_image_uri, SkiaBackend};
     use nve_engine::{StoreBackend, Viewport};
@@ -358,59 +357,11 @@ mod native {
         }
     }
 
-    fn bench_golden_diff_720p(c: &mut Criterion) {
-        use nve_backend_skia::golden::{diff_pixel_buffers, GoldenDiffConfig, MaskRegion};
-
-        let (w, h) = (1280u32, 720u32);
-        let mut expected = PixelBuffer::new_transparent_rgba(w, h);
-        expected.fill_rect_rgba(0, 0, 640, 720, ColorRgba::rgba(15, 23, 42, 255));
-        expected.fill_rect_rgba(640, 0, 1280, 720, ColorRgba::rgba(241, 245, 249, 255));
-        let strict_actual = expected.clone();
-
-        let strict_cfg = GoldenDiffConfig::strict();
-        c.bench_function("golden_diff_720p_strict", |b| {
-            b.iter(|| {
-                let rep = diff_pixel_buffers(
-                    black_box(&expected),
-                    black_box(&strict_actual),
-                    black_box(&strict_cfg),
-                    None,
-                )
-                .expect("strict 720p diff");
-                black_box(rep.mismatched_pixels)
-            });
-        });
-
-        let mut aa_actual = expected.clone();
-        for y in 0..h {
-            aa_actual.set_rgba(640, y, 128, 134, 146, 255);
-        }
-        aa_actual.fill_rect_rgba(16, 16, 176, 48, ColorRgba::rgba(255, 120, 40, 200));
-        aa_actual.fill_rect_rgba(1100, 660, 1260, 704, ColorRgba::rgba(56, 189, 248, 180));
-
-        let yiq_cfg = GoldenDiffConfig::cross_os_perceptual()
-            .with_mask(MaskRegion::new(16, 16, 160, 32))
-            .with_mask(MaskRegion::new(1100, 660, 160, 44));
-        c.bench_function("golden_diff_720p_yiq_aa_2_masks", |b| {
-            b.iter(|| {
-                let rep = diff_pixel_buffers(
-                    black_box(&expected),
-                    black_box(&aa_actual),
-                    black_box(&yiq_cfg),
-                    None,
-                )
-                .expect("yiq aa 720p diff");
-                black_box((rep.mismatched_pixels, rep.aa_ignored_pixels))
-            });
-        });
-    }
-
     criterion_group!(
         benches,
         bench_skia_backend,
         bench_hit_test_drop_zone_1000_nodes,
-        bench_hover_state_patch_500_nodes,
-        bench_golden_diff_720p
+        bench_hover_state_patch_500_nodes
     );
 }
 

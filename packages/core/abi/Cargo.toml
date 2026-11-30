@@ -25,5 +25,8 @@ name = "abi_bench"
 harness = false
 required-features = ["wire"]
 
+[dev-dependencies]
+nve-test-support = { workspace = true }
+
 [lints]
 workspace = true

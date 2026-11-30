@@ -16,5 +16,8 @@ criterion = { workspace = true }
 name = "tables_bench"
 harness = false
 
+[dev-dependencies]
+nve-test-support = { workspace = true }
+
 [lints]
 workspace = true

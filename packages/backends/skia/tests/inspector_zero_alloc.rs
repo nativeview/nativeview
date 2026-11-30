@@ -8,10 +8,7 @@
 //!
 //! Run with `--test-threads=1`.
 
-use std::alloc::{GlobalAlloc, Layout as AllocLayout, System};
-use std::cell::Cell;
 use std::hint::black_box;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use nve_abi::SurfaceId;
@@ -20,48 +17,10 @@ use nve_engine::{StoreBackend, Viewport};
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use nve_tables::tables::{FlexDirection, Layout, Position, Visual};
 
-struct CountingAlloc;
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
-thread_local! {
-    static COUNTING: Cell<bool> = const { Cell::new(false) };
-}
-static ALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
 static SERIAL_TEST: Mutex<()> = Mutex::new(());
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-// SAFETY: Delegates directly to `System`; `try_with` guards against TLS teardown panics.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: AllocLayout) -> *mut u8 {
-        if COUNTING.try_with(Cell::get).unwrap_or(false) {
-            ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-        }
-        // SAFETY: Forwards the caller's validated `GlobalAlloc::alloc` contract to `System`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: AllocLayout) {
-        // SAFETY: Forwards the caller's validated `GlobalAlloc::dealloc` contract to `System`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: AllocLayout, new_size: usize) -> *mut u8 {
-        if COUNTING.try_with(Cell::get).unwrap_or(false) {
-            ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-        }
-        // SAFETY: Forwards the caller's validated `GlobalAlloc::realloc` contract to `System`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-fn measure_allocs<F: FnOnce()>(f: F) -> usize {
-    ALLOC_COUNT.store(0, Ordering::SeqCst);
-    let _ = COUNTING.try_with(|c| c.set(true));
-    f();
-    let _ = COUNTING.try_with(|c| c.set(false));
-    ALLOC_COUNT.load(Ordering::SeqCst)
-}
 
 fn build_1k_scene() -> (NodeStore, ChangeSet, SkiaBackend, Vec<NodeId>) {
     let mut store = NodeStore::new();
@@ -134,7 +93,7 @@ fn inspector_disabled_zero_allocs_and_8b_pointer_footprint() {
         backend.commit(&store, &changes).expect("warm commit");
     }
 
-    let allocs = measure_allocs(|| {
+    let ((), allocs) = count_allocs(|| {
         for frame in 0..40u32 {
             let mut tx = store.tx();
             tx.edit::<Visual>(nodes[0])
@@ -176,7 +135,7 @@ fn inspector_enabled_steady_state_64_flashes_zero_allocs() {
         assert!(!ov.labels.is_empty(), "expected HUD + tooltip + SC labels");
     }
 
-    let allocs = measure_allocs(|| {
+    let ((), allocs) = count_allocs(|| {
         for frame in 3..15u8 {
             let mut tx = store.tx();
             for (i, &n) in nodes.iter().take(64).enumerate() {

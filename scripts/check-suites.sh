@@ -234,7 +234,7 @@ suite_rust_workspace() {
 
 suite_skia_desktop_shell() {
   cd "$REPO_ROOT"
-  cargo test -p nve-backend-skia -p nve-skia-shell
+  cargo test -p nve-golden -p nve-backend-skia -p nve-skia-shell
   cargo run -p nve-skia-shell -- --help >/dev/null
 }
 

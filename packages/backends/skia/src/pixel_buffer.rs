@@ -118,6 +118,18 @@ impl PixelBuffer {
         Some(buf)
     }
 
+    /// Tight straight-alpha `RGBA8888` bytes (`width * height * 4`), the inverse of
+    /// [`Self::from_rgba8`]; buffers without an alpha plane read as opaque.
+    pub fn to_rgba8(&self) -> Vec<u8> {
+        let alpha = self.has_alpha.then_some(self.alpha.as_slice());
+        let mut out = Vec::with_capacity(self.pixels.len() * 4);
+        for (idx, &px) in self.pixels.iter().enumerate() {
+            let (r, g, b) = Self::unpack_rgb(px);
+            out.extend_from_slice(&[r, g, b, alpha.map_or(255, |a| a[idx])]);
+        }
+        out
+    }
+
     /// Returns `true` when this buffer tracks per-pixel alpha (isolated offscreen RGBA surface).
     #[inline]
     pub const fn has_alpha(&self) -> bool {

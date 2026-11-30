@@ -9,9 +9,6 @@ fn main() {}
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    use core::alloc::{GlobalAlloc, Layout};
-    use core::sync::atomic::{AtomicUsize, Ordering};
-    use std::alloc::System;
     use std::hint::black_box;
 
     use criterion::{criterion_group, BatchSize, Criterion, Throughput};
@@ -20,45 +17,12 @@ mod native {
         block_on, handle_exchange, translate_request_parts, WasiHttpConfig, WasiMethod,
     };
     use nve_rpc::{procedures, CborCodec, RpcCodec, CONTENT_TYPE_CBOR};
+    use nve_test_support::{measure_process_allocs, AllocStats};
     use nve_server::{
         AnonymousAuth, CorsPolicy, CsrfPolicy, Cx, RpcRegistry, Server, ServerConfig,
     };
 
-    struct BenchAlloc;
-    static BENCH_ALLOCS: AtomicUsize = AtomicUsize::new(0);
-    static BENCH_BYTES: AtomicUsize = AtomicUsize::new(0);
-
-    // SAFETY: Forwards every allocation call directly to `System` while tracking call/byte counts.
-    unsafe impl GlobalAlloc for BenchAlloc {
-        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-            BENCH_ALLOCS.fetch_add(1, Ordering::Relaxed);
-            BENCH_BYTES.fetch_add(layout.size(), Ordering::Relaxed);
-            // SAFETY: `layout` is forwarded unchanged to `System`.
-            unsafe { System.alloc(layout) }
-        }
-
-        unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-            BENCH_ALLOCS.fetch_add(1, Ordering::Relaxed);
-            BENCH_BYTES.fetch_add(layout.size(), Ordering::Relaxed);
-            // SAFETY: `layout` is forwarded unchanged to `System`.
-            unsafe { System.alloc_zeroed(layout) }
-        }
-
-        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-            // SAFETY: `ptr`/`layout` came from a prior `System` allocation.
-            unsafe { System.dealloc(ptr, layout) }
-        }
-
-        unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-            BENCH_ALLOCS.fetch_add(1, Ordering::Relaxed);
-            BENCH_BYTES.fetch_add(new_size, Ordering::Relaxed);
-            // SAFETY: `ptr`/`layout` came from a prior `System` allocation.
-            unsafe { System.realloc(ptr, layout, new_size) }
-        }
-    }
-
-    #[global_allocator]
-    static GLOBAL: BenchAlloc = BenchAlloc;
+    nve_test_support::install_counting_allocator!();
 
     procedures! {
         query BenchPing = "bench.v1.Wasi/Ping" (u64) -> u64, ();
@@ -84,11 +48,7 @@ mod native {
     }
 
     fn measure_one(label: &str, f: impl FnOnce()) {
-        let a0 = BENCH_ALLOCS.load(Ordering::Relaxed);
-        let b0 = BENCH_BYTES.load(Ordering::Relaxed);
-        f();
-        let allocs = BENCH_ALLOCS.load(Ordering::Relaxed).saturating_sub(a0);
-        let bytes = BENCH_BYTES.load(Ordering::Relaxed).saturating_sub(b0);
+        let ((), AllocStats { allocs, bytes, .. }) = measure_process_allocs(f);
         eprintln!("[nve-http-wasip2 bench] {label}: allocs={allocs}, bytes={bytes}");
     }
 

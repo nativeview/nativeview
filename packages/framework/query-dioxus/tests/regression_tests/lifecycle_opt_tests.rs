@@ -16,10 +16,11 @@ use nve_query::{ManualClock, QueryClientConfig, QueryOptions, Shared};
 use nve_query_dioxus::prelude::*;
 use nve_query_dioxus::DioxusQueryBridge;
 use nve_rpc::Tag64;
+use nve_test_support::count_allocs;
 use nve_ui::prelude::*;
 
 use crate::{
-    count_allocs, new_web_backend, pump_settled, render_once, GetItem, Item,
+    new_web_backend, pump_settled, render_once, GetItem, Item,
     NoopFlagWaker, RegTransport, RenameItem, RenameItemInput,
 };
 

@@ -20,6 +20,7 @@ dioxus-core = { workspace = true }
 dioxus-signals = { workspace = true }
 
 [dev-dependencies]
+nve-test-support = { workspace = true }
 criterion = { workspace = true }
 nve-backend-headless = { workspace = true }
 nve-layout = { workspace = true }

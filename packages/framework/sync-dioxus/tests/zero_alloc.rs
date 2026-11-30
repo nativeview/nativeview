@@ -5,9 +5,7 @@
 //!   = 0 heap allocations
 //! - Warm `UseSyncedState::get` (`Shared<T>` cache hit) & `UseSyncedCounter::value` = 0 allocs
 
-use core::alloc::{GlobalAlloc, Layout};
-use core::cell::{Cell, RefCell};
-use std::alloc::System;
+use core::cell::RefCell;
 use std::hint::black_box;
 use std::rc::Rc;
 
@@ -26,51 +24,12 @@ use nve_sync_dioxus::{
     UseSyncedState,
 };
 
-struct CountingAlloc;
-
-thread_local! {
-    static THREAD_ALLOCS: Cell<usize> = const { Cell::new(0) };
-}
-
-#[global_allocator]
-static ALLOC: CountingAlloc = CountingAlloc;
-
-// SAFETY: Delegates directly to `System` while tracking per-thread allocation counts.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-        // SAFETY: Forwards exact `layout` to `System`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-        // SAFETY: Forwards exact `layout` to `System`.
-        unsafe { System.alloc_zeroed(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: Forwards exact `(ptr, layout)` previously allocated by `System`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-        // SAFETY: Forwards exact realloc parameters to `System`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-fn measure_allocs<R>(f: impl FnOnce() -> R) -> (usize, R) {
-    THREAD_ALLOCS.with(|c| c.set(0));
-    let out = f();
-    let count = THREAD_ALLOCS.with(Cell::get);
-    (count, out)
-}
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 #[test]
 fn counting_alloc_positive_probe_observes_heap_alloc() {
-    let (allocs, v) = measure_allocs(|| black_box(vec![7u8; 64]));
+    let (v, allocs) = count_allocs(|| black_box(vec![7u8; 64]));
     assert!(allocs >= 1 && v.len() == 64, "positive probe saw {allocs}");
 }
 
@@ -202,12 +161,12 @@ fn flush_dirty_slots_and_throttled_set_cursor_hot_path_are_zero_alloc() {
     });
 
     // Positive probe in this test too.
-    let (probe, _) = measure_allocs(|| black_box(vec![1u8; 32]));
+    let (_, probe) = count_allocs(|| black_box(vec![1u8; 32]));
     assert!(probe >= 1);
 
     // 1a. Quiet `flush_dirty_slots` across 256 live slots = 0 total heap allocations!
-    let (quiet_allocs, quiet_updated) = vdom.in_runtime(|| {
-        measure_allocs(|| {
+    let (quiet_updated, quiet_allocs) = vdom.in_runtime(|| {
+        count_allocs(|| {
             let mut total = 0usize;
             for _ in 0..100 {
                 total += bridge.flush_dirty_slots();
@@ -223,8 +182,8 @@ fn flush_dirty_slots_and_throttled_set_cursor_hot_path_are_zero_alloc() {
 
     // 1b. Dirty `flush_dirty_slots` on an unsubscribed live slot signal (1 dirty among 256 live
     //     slots) = 0 total heap allocations (proves zero bridge/runtime/SyncDoc allocations)!
-    let (unsub_flush_allocs, unsub_total) = vdom.in_runtime(|| {
-        measure_allocs(|| {
+    let (unsub_total, unsub_flush_allocs) = vdom.in_runtime(|| {
+        count_allocs(|| {
             let mut total = 0usize;
             for step in 1..=100u64 {
                 room.with_doc_mut(|doc| {
@@ -249,15 +208,15 @@ fn flush_dirty_slots_and_throttled_set_cursor_hot_path_are_zero_alloc() {
 
     // 1c. Dirty `flush_dirty_slots` on a subscribed live slot signal (1 dirty among 256 live slots)
     //     adds EXACTLY 0 bridge allocations on top of dioxus-signals' own `Signal::set`!
-    let (raw_sig_allocs, _) = vdom.in_runtime(|| {
-        measure_allocs(|| {
+    let (_, raw_sig_allocs) = vdom.in_runtime(|| {
+        count_allocs(|| {
             for step in 3..=102u32 {
                 raw_sig.set(black_box(step));
             }
         })
     });
-    let (sub_flush_allocs, sub_total) = vdom.in_runtime(|| {
-        measure_allocs(|| {
+    let (sub_total, sub_flush_allocs) = vdom.in_runtime(|| {
+        count_allocs(|| {
             let mut total = 0usize;
             for step in 1..=100u64 {
                 room.with_doc_mut(|doc| {
@@ -282,8 +241,8 @@ fn flush_dirty_slots_and_throttled_set_cursor_hot_path_are_zero_alloc() {
 
     // 2a. Throttled `presence.set_cursor(x, y)` + `poll_presence_into` + remote cursor ingest
     //     (without subscriber signal notify) = 0 total heap allocations!
-    let (cursor_io_allocs, emitted) = vdom.in_runtime(|| {
-        measure_allocs(|| {
+    let (emitted, cursor_io_allocs) = vdom.in_runtime(|| {
+        count_allocs(|| {
             let mut bytes_written = 0usize;
             for step in 2..=120u32 {
                 let now = 20_000 + u64::from(step) * 16; // 60 Hz pointer moves, 30 Hz throttled emit
@@ -328,8 +287,8 @@ fn flush_dirty_slots_and_throttled_set_cursor_hot_path_are_zero_alloc() {
     vdom.in_runtime(|| {
         let _ = bridge.flush_dirty_slots();
     });
-    let (cursor_flush_allocs, cursor_flushed) = vdom.in_runtime(|| {
-        measure_allocs(|| {
+    let (cursor_flushed, cursor_flush_allocs) = vdom.in_runtime(|| {
+        count_allocs(|| {
             let mut total = 0usize;
             for step in 200..300u32 {
                 let now = 30_000 + u64::from(step) * 33;
@@ -367,7 +326,7 @@ fn flush_dirty_slots_and_throttled_set_cursor_hot_path_are_zero_alloc() {
     vdom.in_runtime(|| {
         // Prime cached `Shared<u64>` once after the loop writes above.
         let _ = state_handle.get();
-        let (read_allocs, acc) = measure_allocs(|| {
+        let (acc, read_allocs) = count_allocs(|| {
             let mut sum = 0u64;
             for _ in 0..200 {
                 sum = sum.wrapping_add(*state_handle.get());

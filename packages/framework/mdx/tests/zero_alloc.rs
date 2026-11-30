@@ -1,8 +1,5 @@
 //! Zero-allocation heap-guard and scoring-equivalence suite for `nve-mdx` search queries.
 
-use core::alloc::{GlobalAlloc, Layout};
-use core::cell::Cell;
-use std::alloc::System;
 use std::hint::black_box;
 use std::sync::Mutex;
 
@@ -10,60 +7,10 @@ use nve_mdx::{
     CompileOptions, SearchHitRef, SearchIndex, SearchQueryScratch, SiteSource, compile_site,
 };
 
-struct CountingAlloc;
-
-thread_local! {
-    static ALLOC_COUNT: Cell<usize> = const { Cell::new(0) };
-}
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
-
-#[inline]
-fn bump_alloc_count() {
-    let _ = ALLOC_COUNT.try_with(|c| c.set(c.get().wrapping_add(1)));
-}
-
-#[inline]
-fn thread_alloc_count() -> usize {
-    ALLOC_COUNT.with(Cell::get)
-}
-
-#[inline]
-fn measure_allocs<T>(f: impl FnOnce() -> T) -> (T, usize) {
-    let before = thread_alloc_count();
-    let out = f();
-    let after = thread_alloc_count();
-    (out, after.wrapping_sub(before))
-}
-
-// SAFETY: Every allocation method forwards unchanged arguments to `System`, upholding `GlobalAlloc`.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        bump_alloc_count();
-        // SAFETY: `layout` is forwarded unchanged to `System`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        bump_alloc_count();
-        // SAFETY: `layout` is forwarded unchanged to `System`.
-        unsafe { System.alloc_zeroed(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: `ptr`/`layout` came from a prior `System` allocation.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        bump_alloc_count();
-        // SAFETY: `ptr`/`layout` came from a prior `System` allocation.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
 
 fn build_corpus() -> SearchIndex {
     let mut src = SiteSource::new();
@@ -106,14 +53,14 @@ fn build_corpus() -> SearchIndex {
 fn counting_alloc_positive_probe() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
-    let (nonzero, allocs) = measure_allocs(|| black_box(vec![1u8; 64]));
+    let (nonzero, allocs) = count_allocs(|| black_box(vec![1u8; 64]));
     drop(nonzero);
     assert!(
         allocs >= 1,
         "positive probe failed: Vec allocation must increment CountingAlloc (got {allocs})"
     );
 
-    let (zeroed, zeroed_allocs) = measure_allocs(|| black_box(vec![0u8; 64]));
+    let (zeroed, zeroed_allocs) = count_allocs(|| black_box(vec![0u8; 64]));
     drop(zeroed);
     assert!(
         zeroed_allocs >= 1,
@@ -149,7 +96,7 @@ fn query_refs_into_is_zero_alloc_in_steady_state() {
         index.query_refs_into(q, 25, &mut scratch, &mut hits);
     }
 
-    let (total_hits, allocs) = measure_allocs(|| {
+    let (total_hits, allocs) = count_allocs(|| {
         let mut total = 0usize;
         for q in black_box(queries) {
             index.query_refs_into(black_box(q), 25, &mut scratch, &mut hits);

@@ -3,12 +3,11 @@
 //! template re-instantiation from a warm `NodeStore` slot pool, all driven through
 //! `dioxus_core::WriteMutations`.
 
-#[path = "support/counting_alloc.rs"]
-mod counting_alloc;
+nve_test_support::install_counting_allocator!();
 #[path = "support/writer_list.rs"]
 mod writer_list;
 
-use counting_alloc::count_allocs;
+use nve_test_support::count_allocs;
 use nve_abi::SurfaceId;
 use nve_tables::tables::{Layout, Visual};
 use nve_dioxus::NveMutationWriter;
@@ -86,7 +85,7 @@ pub fn assert_item_subtree(writer: &NveMutationWriter, k: usize, pick: usize) {
 
 #[test]
 fn counting_alloc_probe_fires_on_this_thread_only() {
-    counting_alloc::assert_counts_only_this_thread();
+    nve_test_support::assert_counts_only_this_thread();
 }
 
 /// Runs `frame` over monotonic frame numbers from `from`: warm-up (four list cycles) grows every

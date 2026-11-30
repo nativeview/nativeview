@@ -2,9 +2,7 @@
 //! **0** heap allocations when inactive AND **0** heap allocations on `Visual::opacity`-only
 //! 120 Hz `COMPOSITE` animation frames (with positive `CountingAlloc` probe).
 
-use std::alloc::{GlobalAlloc, Layout as AllocLayout, System};
 use std::hint::black_box;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use nve_accessibility::{A11yGeometryProvider, AccessKitTreeBridge};
@@ -12,46 +10,10 @@ use nve_engine::LayoutRect;
 use nve_store::{ChangeSet, NodeId, NodeStore};
 use nve_tables::tables::{Accessibility, AriaRole, Visual};
 
-struct CountingAlloc;
+use nve_test_support::{AllocStats, measure_process_allocs};
+nve_test_support::install_counting_allocator!();
 
-static RECORDING: AtomicBool = AtomicBool::new(false);
-static ALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
 static SERIAL_TEST: Mutex<()> = Mutex::new(());
-
-// SAFETY: delegates directly to `System` global allocator and bumps a lock-free counter.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: AllocLayout) -> *mut u8 {
-        if RECORDING.load(Ordering::Relaxed) {
-            ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-        }
-        // SAFETY: delegated directly to the OS `System` allocator with identical layout.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: AllocLayout) {
-        // SAFETY: delegated directly to `System::dealloc` for memory allocated by `System`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: AllocLayout, new_size: usize) -> *mut u8 {
-        if RECORDING.load(Ordering::Relaxed) {
-            ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-        }
-        // SAFETY: delegated directly to `System::realloc`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-fn measure_allocs(f: impl FnOnce()) -> usize {
-    ALLOC_COUNT.store(0, Ordering::SeqCst);
-    RECORDING.store(true, Ordering::SeqCst);
-    f();
-    RECORDING.store(false, Ordering::SeqCst);
-    ALLOC_COUNT.load(Ordering::SeqCst)
-}
 
 struct DummyGeo;
 impl A11yGeometryProvider for DummyGeo {
@@ -68,7 +30,7 @@ impl A11yGeometryProvider for DummyGeo {
 #[test]
 fn counting_alloc_positive_probe() {
     let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
-    let allocs = measure_allocs(|| {
+    let ((), AllocStats { allocs, .. }) = measure_process_allocs(|| {
         let v: Vec<u8> = black_box(vec![7u8; 64]);
         black_box(v);
     });
@@ -97,7 +59,7 @@ fn inactive_and_composite_only_frames_allocate_zero_times() {
 
     let geo = DummyGeo;
     let mut inactive = AccessKitTreeBridge::new();
-    let inactive_allocs = measure_allocs(|| {
+    let ((), AllocStats { allocs: inactive_allocs, .. }) = measure_process_allocs(|| {
         for _ in 0..32 {
             assert!(inactive.sync_changes(&store, &changes, &geo, "Demo", false).is_none());
         }
@@ -115,7 +77,7 @@ fn inactive_and_composite_only_frames_allocate_zero_times() {
     }
     assert!(active.sync_changes(&store, &changes, &geo, "Demo", false).is_none());
 
-    let composite_allocs = measure_allocs(|| {
+    let ((), AllocStats { allocs: composite_allocs, .. }) = measure_process_allocs(|| {
         for step in 1..=32u32 {
             let mut tx = store.tx();
             tx.edit::<Visual>(target).opacity(0.5 + (step as f32) * 0.01);

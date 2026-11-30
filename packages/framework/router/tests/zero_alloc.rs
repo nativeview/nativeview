@@ -1,8 +1,5 @@
 //! Zero-allocation heap-guard suite for `nve-router` hot paths.
 
-use core::alloc::{GlobalAlloc, Layout};
-use core::cell::Cell;
-use std::alloc::System;
 use std::borrow::Cow;
 use std::hint::black_box;
 use std::sync::Mutex;
@@ -12,73 +9,23 @@ use nve_router::{
     percent_encode_into, split_uri, NavDecodeError, NavPacketRef, NavigationAction, RawQueryIter,
 };
 
-struct CountingAlloc;
-
-thread_local! {
-    static ALLOC_COUNT: Cell<usize> = const { Cell::new(0) };
-}
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
-
-#[inline]
-fn bump_alloc_count() {
-    let _ = ALLOC_COUNT.try_with(|c| c.set(c.get().wrapping_add(1)));
-}
-
-#[inline]
-fn thread_alloc_count() -> usize {
-    ALLOC_COUNT.with(Cell::get)
-}
-
-#[inline]
-fn measure_allocs<T>(f: impl FnOnce() -> T) -> (T, usize) {
-    let before = thread_alloc_count();
-    let out = f();
-    let after = thread_alloc_count();
-    (out, after.wrapping_sub(before))
-}
-
-// SAFETY: Every allocation method forwards unchanged arguments to `System`, upholding `GlobalAlloc`.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        bump_alloc_count();
-        // SAFETY: `layout` is forwarded unchanged to `System`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        bump_alloc_count();
-        // SAFETY: `layout` is forwarded unchanged to `System`.
-        unsafe { System.alloc_zeroed(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: `ptr`/`layout` came from a prior `System` allocation.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        bump_alloc_count();
-        // SAFETY: `ptr`/`layout` came from a prior `System` allocation.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
 
 #[test]
 fn counting_alloc_positive_probe() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
-    let (nonzero, allocs) = measure_allocs(|| black_box(vec![1u8; 64]));
+    let (nonzero, allocs) = count_allocs(|| black_box(vec![1u8; 64]));
     drop(nonzero);
     assert!(
         allocs >= 1,
         "positive probe failed: Vec allocation must increment CountingAlloc (got {allocs})"
     );
 
-    let (zeroed, zeroed_allocs) = measure_allocs(|| black_box(vec![0u8; 64]));
+    let (zeroed, zeroed_allocs) = count_allocs(|| black_box(vec![0u8; 64]));
     drop(zeroed);
     assert!(
         zeroed_allocs >= 1,
@@ -105,7 +52,7 @@ fn nav_packet_encode_into_and_decode_ref_are_zero_alloc_in_steady_state() {
     // Warm buffer once.
     encode_nav_packet_into(pkt, &mut wire).unwrap();
 
-    let ((decoded_depth, decoded_uri_len, decoded_tab_len, bad_err), allocs) = measure_allocs(|| {
+    let ((decoded_depth, decoded_uri_len, decoded_tab_len, bad_err), allocs) = count_allocs(|| {
         wire.clear();
         encode_nav_packet_into(black_box(pkt), &mut wire).expect("encode_nav_packet_into");
         let rt = decode_nav_packet_ref(black_box(&wire)).expect("decode_nav_packet_ref");
@@ -141,7 +88,7 @@ fn split_uri_raw_query_iter_and_percent_codecs_are_zero_alloc() {
     percent_encode_into(needs_escape, &mut enc_buf);
 
     let ((pair_count, enc_borrowed, dec_borrowed, enc_into_len, unres_ok), allocs) =
-        measure_allocs(|| {
+        count_allocs(|| {
             let parts = split_uri(black_box(uri));
             assert_eq!(parts.path, "/issues/42");
             assert_eq!(parts.raw_query, Some("tab=comments&&flag&p=3&tag=rust"));

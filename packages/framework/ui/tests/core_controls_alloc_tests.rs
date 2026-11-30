@@ -3,12 +3,11 @@
 //! stepping / formatting-free comparisons, Unicode typeahead push + match over a warmed buffer,
 //! radio navigation, the `Select` keyboard map, and the steady-state form sync comparison.
 
-#[path = "../../../core/layout/tests/support/counting_alloc.rs"]
-mod counting_alloc;
+nve_test_support::install_counting_allocator!();
 
 use std::hint::black_box;
 
-use counting_alloc::{assert_counts_only_this_thread, count_allocs};
+use nve_test_support::{assert_counts_only_this_thread, count_allocs};
 use nve_ui::form_draft::FormController;
 use nve_ui::{
     enabled_index_of, parse_slider_key, radio_nav_index, radio_tab_stop, ListOption, SelectAction,

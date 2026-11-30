@@ -1,67 +1,16 @@
 //! Thread-local `CountingAlloc` zero-allocation guard for steady-state `DioxusSurface::dispatch_events`.
 
 use nve_tables::TestIdExt;
-use std::alloc::{GlobalAlloc, Layout as AllocLayout, System};
-use std::cell::Cell;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use nve_abi::{EventBatchBuf, EventFlags, FrameId, SurfaceId, TimestampUs};
 use nve_dioxus::prelude::*;
+use nve_test_support::count_allocs;
 
-struct CountingAlloc;
-
-thread_local! {
-    static TRACK_THREAD: Cell<bool> = const { Cell::new(false) };
-    static THREAD_ALLOCS: Cell<usize> = const { Cell::new(0) };
-}
-
-static GLOBAL_PROBE_HITS: AtomicUsize = AtomicUsize::new(0);
-
-// SAFETY: Delegates directly to `System` allocator while counting allocations only on the active thread.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: AllocLayout) -> *mut u8 {
-        TRACK_THREAD.with(|active| {
-            if active.get() {
-                THREAD_ALLOCS.with(|c| c.set(c.get() + 1));
-                GLOBAL_PROBE_HITS.fetch_add(1, Ordering::Relaxed);
-            }
-        });
-        // SAFETY: Forwards exact layout to `System::alloc`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: AllocLayout) {
-        // SAFETY: Forwards exact pointer and layout to `System::dealloc`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: AllocLayout, new_size: usize) -> *mut u8 {
-        TRACK_THREAD.with(|active| {
-            if active.get() {
-                THREAD_ALLOCS.with(|c| c.set(c.get() + 1));
-                GLOBAL_PROBE_HITS.fetch_add(1, Ordering::Relaxed);
-            }
-        });
-        // SAFETY: Forwards exact arguments to `System::realloc`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static ALLOC: CountingAlloc = CountingAlloc;
-
-fn measure_allocs<R>(f: impl FnOnce() -> R) -> (usize, R) {
-    THREAD_ALLOCS.with(|c| c.set(0));
-    TRACK_THREAD.with(|a| a.set(true));
-    let out = f();
-    TRACK_THREAD.with(|a| a.set(false));
-    let count = THREAD_ALLOCS.with(Cell::get);
-    (count, out)
-}
+nve_test_support::install_counting_allocator!();
 
 #[test]
 fn counting_alloc_positive_probe_detects_heap_allocation() {
-    let (allocs, len) = measure_allocs(|| {
+    let (len, allocs) = count_allocs(|| {
         let mut v = Vec::with_capacity(64);
         v.push(42u8);
         std::hint::black_box(v).len()
@@ -129,7 +78,7 @@ fn steady_state_dioxus_dispatch_events_reuses_slots_without_growing_allocs() {
     };
 
     // NVE-side work (EventSlots `Rc` boxes + `String` capacities) adds 0 allocations.
-    let (allocs_1, handled_1) = measure_allocs(|| run_batch("Enter", "hello"));
+    let (handled_1, allocs_1) = count_allocs(|| run_batch("Enter", "hello"));
     assert!(handled_1);
     assert_eq!(
         allocs_1,
@@ -138,11 +87,11 @@ fn steady_state_dioxus_dispatch_events_reuses_slots_without_growing_allocs() {
     );
 
     // Payload size within warmed capacity does not change the count (String reuse).
-    let (allocs_long, _) = measure_allocs(|| run_batch("ArrowRight", "hello steady state"));
+    let (_, allocs_long) = count_allocs(|| run_batch("ArrowRight", "hello steady state"));
     assert_eq!(allocs_long, allocs_1, "payload strings must reuse warmed capacity");
 
     // Cost is linear in events, never growing with dispatch history.
-    let (allocs_20, _) = measure_allocs(|| {
+    let (_, allocs_20) = count_allocs(|| {
         for _ in 0..20 {
             run_batch("Enter", "hello");
         }

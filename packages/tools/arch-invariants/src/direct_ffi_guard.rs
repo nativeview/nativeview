@@ -501,15 +501,15 @@ pub fn check_direct_batch_zero_alloc_and_parity(idx: &RepoIndex) -> Vec<Violatio
     for (rel, required_tokens) in [
         (
             "packages/core/codegen/tests/direct_alloc_guards.rs",
-            &["GlobalAlloc", "Box::new", "direct_batch_hot_paths_are_zero_alloc_with_exact_spill"][..],
+            &["install_counting_allocator", "Box::new", "direct_batch_hot_paths_are_zero_alloc_with_exact_spill"][..],
         ),
         (
             "packages/modules/haptics/tests/zero_alloc.rs",
-            &["GlobalAlloc", "Box::new", "batch"][..],
+            &["install_counting_allocator", "Box::new", "batch"][..],
         ),
         (
             "packages/modules/storage/tests/zero_alloc.rs",
-            &["GlobalAlloc", "Box::new", "batch"][..],
+            &["install_counting_allocator", "Box::new", "batch"][..],
         ),
     ] {
         match idx.read_text(rel) {

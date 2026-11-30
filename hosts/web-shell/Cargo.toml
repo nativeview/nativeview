@@ -49,7 +49,7 @@ app-issues = [
 # Opt-in browser E2E probes for `FetchTransport`, cross-origin CORS, native overlays (a real
 # `nve-ui` `Dialog`), hydration parity, and a live `nve-tv-web` D-Pad controller (excluded from
 # production `app-issues`).
-issues-probes = ["app-issues", "dep:nve-ui", "dep:dioxus-core-macro", "dep:nve-tv-web", "nve-backend-web/parity-fixtures"]
+issues-probes = ["app-issues", "dep:nve-ui", "dep:dioxus-core-macro", "dep:nve-tv-web", "dep:nve-test-support"]
 # `nve dev` Tier-1/2 hot-reload WebSocket (binary NVE_HOT_PATCH), the `NveWebHost` NveWireFrame pairing client
 # and the semantic-style hydration probe used by the E2E suite.
 dev = ["dep:nve-canvas", "dep:nve-canvas-web", "web-host-services"]
@@ -90,6 +90,7 @@ dioxus-core-macro = { workspace = true, optional = true }
 nve-ui = { workspace = true, optional = true }
 nve-tv = { workspace = true, optional = true }
 nve-tv-web = { workspace = true, optional = true }
+nve-test-support = { workspace = true, optional = true }
 nve-rpc = { workspace = true, optional = true }
 nve-query = { workspace = true, optional = true }
 nve-http-web = { workspace = true, optional = true }

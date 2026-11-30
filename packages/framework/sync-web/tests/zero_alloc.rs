@@ -7,9 +7,6 @@
 //! - `WireStreamDeframer::push_chunk` aligned fast-path
 //! - `ReconnectBackoff::next_delay_ms`
 
-use core::alloc::{GlobalAlloc, Layout};
-use core::cell::Cell;
-use std::alloc::System;
 use std::hint::black_box;
 
 use nve_sync::{
@@ -25,51 +22,12 @@ use nve_wire_core::{
     NveWireKind, DEFAULT_WIRE_SCHEMA_VERSION, NVE_WIRE_CAP_DATAGRAMS, NVE_WIRE_FLAG_DATAGRAM,
 };
 
-struct CountingAlloc;
-
-thread_local! {
-    static THREAD_ALLOCS: Cell<usize> = const { Cell::new(0) };
-}
-
-#[global_allocator]
-static ALLOC: CountingAlloc = CountingAlloc;
-
-// SAFETY: Delegates directly to `System` while tracking per-thread allocation counts.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-        // SAFETY: Forwards exact `layout` to `System`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-        // SAFETY: Forwards exact `layout` to `System`.
-        unsafe { System.alloc_zeroed(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: Forwards exact `(ptr, layout)` previously allocated by `System`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-        // SAFETY: Forwards exact realloc parameters to `System`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-fn measure_allocs<R>(f: impl FnOnce() -> R) -> (usize, R) {
-    THREAD_ALLOCS.with(|c| c.set(0));
-    let out = f();
-    let count = THREAD_ALLOCS.with(Cell::get);
-    (count, out)
-}
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 #[test]
 fn counting_alloc_positive_probe() {
-    let (allocs, v) = measure_allocs(|| black_box(vec![9u8; 64]));
+    let (v, allocs) = count_allocs(|| black_box(vec![9u8; 64]));
     assert!(allocs >= 1 && v.len() == 64, "positive probe saw {allocs}");
 }
 
@@ -169,10 +127,10 @@ fn web_sync_driver_presence_datagram_encode_decode_and_dispatch_are_zero_alloc()
     let mut backoff = ReconnectBackoff::new(250, 30_000, 42);
 
     // Positive probe in this test too.
-    let (probe, _) = measure_allocs(|| black_box(vec![1u8; 16]));
+    let (_, probe) = count_allocs(|| black_box(vec![1u8; 16]));
     assert!(probe >= 1);
 
-    let (allocs, acc) = measure_allocs(|| {
+    let (acc, allocs) = count_allocs(|| {
         let mut total = 0usize;
         for step in 2..=200u32 {
             let now = 2_000 + u64::from(step) * 33;
@@ -271,7 +229,7 @@ fn web_sync_driver_presence_datagram_encode_decode_and_dispatch_are_zero_alloc()
     for _ in 0..32 {
         client.enqueue_digest();
     }
-    let (drain_allocs, drained_bytes) = measure_allocs(|| {
+    let (drained_bytes, drain_allocs) = count_allocs(|| {
         let mut bytes = 0usize;
         let sent = driver
             .drain_outbound_sync(&mut client, |wire| {

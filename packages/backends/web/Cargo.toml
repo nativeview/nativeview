@@ -8,8 +8,6 @@ license.workspace = true
 default = ["ssr", "hydrate"]
 ssr = []
 hydrate = ["ssr", "dep:nve-interop"]
-# `select_parity::SELECT_BASE_CASES`: shared test / live-probe fixture, not runtime API.
-parity-fixtures = ["hydrate"]
 
 [dependencies]
 nve-abi = { workspace = true }
@@ -66,6 +64,7 @@ web-sys = { workspace = true, features = [
 
 [dev-dependencies]
 nve-rpc = { workspace = true }
+nve-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

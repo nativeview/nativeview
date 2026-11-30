@@ -1520,6 +1520,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
+name = "fdeflate"
+version = "0.3.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1e6853b52649d4ac5c0bd02320cddc5ba956bdb407c4b75a2c6b75bf51500f8c"
+dependencies = [
+ "simd-adler32",
+]
+
+[[package]]
 name = "fiat-crypto"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1554,7 +1563,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
 dependencies = [
  "crc32fast",
- "miniz_oxide",
+ "miniz_oxide 0.9.1",
  "zlib-rs",
 ]
 
@@ -2683,6 +2692,16 @@ checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
 
 [[package]]
 name = "miniz_oxide"
+version = "0.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1fa76a2c86f704bdb222d66965fb3d63269ce38518b83cb0575fca855ebb6316"
+dependencies = [
+ "adler2",
+ "simd-adler32",
+]
+
+[[package]]
+name = "miniz_oxide"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
@@ -2851,6 +2870,7 @@ dependencies = [
  "nve-abi-macros",
  "nve-codec",
  "nve-hash",
+ "nve-test-support",
  "rustc-hash",
  "serde",
  "trybuild",
@@ -2872,6 +2892,7 @@ dependencies = [
  "nve-layout",
  "nve-store",
  "nve-tables",
+ "nve-test-support",
 ]
 
 [[package]]
@@ -2888,6 +2909,7 @@ dependencies = [
  "nve-hash",
  "nve-store",
  "nve-tables",
+ "nve-test-support",
 ]
 
 [[package]]
@@ -2901,12 +2923,14 @@ dependencies = [
  "nve-codegen",
  "nve-dioxus",
  "nve-engine",
+ "nve-golden",
  "nve-hash",
  "nve-layout",
  "nve-layout-yoga",
  "nve-linking",
  "nve-store",
  "nve-tables",
+ "nve-test-support",
  "nve-ui",
  "proc-macro2",
  "quote",
@@ -2924,6 +2948,7 @@ dependencies = [
  "nve-layout",
  "nve-store",
  "nve-tables",
+ "nve-test-support",
 ]
 
 [[package]]
@@ -2939,9 +2964,11 @@ dependencies = [
  "nve-backend-headless",
  "nve-codec",
  "nve-engine",
+ "nve-golden",
  "nve-layout",
  "nve-store",
  "nve-tables",
+ "nve-test-support",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-core-foundation",
@@ -2970,6 +2997,7 @@ dependencies = [
  "nve-rpc",
  "nve-store",
  "nve-tables",
+ "nve-test-support",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -2999,6 +3027,7 @@ dependencies = [
  "nve-svg",
  "nve-svg-skia",
  "nve-tables",
+ "nve-test-support",
  "serde",
  "serde_json",
 ]
@@ -3030,6 +3059,7 @@ dependencies = [
  "nve-abi",
  "nve-codec",
  "nve-store",
+ "nve-test-support",
  "serde",
 ]
 
@@ -3052,6 +3082,7 @@ dependencies = [
  "nve-codec",
  "nve-hash",
  "nve-store",
+ "nve-test-support",
 ]
 
 [[package]]
@@ -3065,6 +3096,7 @@ dependencies = [
  "nve-engine",
  "nve-store",
  "nve-tables",
+ "nve-test-support",
  "skia-safe",
 ]
 
@@ -3116,6 +3148,7 @@ dependencies = [
  "nve-svg",
  "nve-system-env",
  "nve-tables",
+ "nve-test-support",
  "nve-video",
  "nve-webview",
  "nve-wire",
@@ -3132,6 +3165,7 @@ dependencies = [
  "nve-abi",
  "nve-codegen",
  "nve-host-services",
+ "nve-test-support",
 ]
 
 [[package]]
@@ -3142,6 +3176,7 @@ dependencies = [
  "nve-abi",
  "nve-clipboard",
  "nve-host-services",
+ "nve-test-support",
  "wasm-bindgen",
 ]
 
@@ -3151,6 +3186,7 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "nve-abi-macros",
+ "nve-test-support",
 ]
 
 [[package]]
@@ -3164,6 +3200,7 @@ dependencies = [
  "nve-hash",
  "nve-host-services",
  "nve-tables",
+ "nve-test-support",
  "proc-macro2",
  "serde",
  "serde_json",
@@ -3178,6 +3215,7 @@ dependencies = [
  "nve-abi",
  "nve-codegen",
  "nve-host-services",
+ "nve-test-support",
 ]
 
 [[package]]
@@ -3207,6 +3245,7 @@ dependencies = [
  "nve-runtime",
  "nve-store",
  "nve-tables",
+ "nve-test-support",
 ]
 
 [[package]]
@@ -3233,6 +3272,7 @@ dependencies = [
  "nve-store",
  "nve-system-env",
  "nve-tables",
+ "nve-test-support",
  "nve-ui",
  "nve-web-html",
  "nve-web-html-web",
@@ -3285,6 +3325,7 @@ dependencies = [
  "nve-codec",
  "nve-store",
  "nve-tables",
+ "nve-test-support",
  "serde",
  "serde_json",
 ]
@@ -3402,6 +3443,16 @@ dependencies = [
  "nve-abi",
  "nve-codegen",
  "nve-host-services",
+ "nve-test-support",
+]
+
+[[package]]
+name = "nve-golden"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-test-support",
+ "png",
 ]
 
 [[package]]
@@ -3412,6 +3463,7 @@ dependencies = [
  "nve-abi",
  "nve-codegen",
  "nve-host-services",
+ "nve-test-support",
 ]
 
 [[package]]
@@ -3422,6 +3474,7 @@ dependencies = [
  "nve-abi",
  "nve-haptics",
  "nve-host-services",
+ "nve-test-support",
  "wasm-bindgen",
 ]
 
@@ -3430,6 +3483,7 @@ name = "nve-hash"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "nve-test-support",
 ]
 
 [[package]]
@@ -3457,6 +3511,7 @@ dependencies = [
  "nve-abi",
  "nve-codec",
  "nve-interop",
+ "nve-test-support",
 ]
 
 [[package]]
@@ -3473,6 +3528,7 @@ dependencies = [
  "minicbor",
  "nve-rpc",
  "nve-server",
+ "nve-test-support",
  "tokio",
  "tower-service",
 ]
@@ -3487,6 +3543,7 @@ dependencies = [
  "minicbor",
  "nve-rpc",
  "nve-server",
+ "nve-test-support",
  "wasip2",
 ]
 
@@ -3499,6 +3556,7 @@ dependencies = [
  "js-sys",
  "nve-query",
  "nve-rpc",
+ "nve-test-support",
  "wasm-bindgen",
 ]
 
@@ -3507,6 +3565,7 @@ name = "nve-i18n"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "nve-test-support",
  "wasm-bindgen",
 ]
 
@@ -3520,6 +3579,7 @@ dependencies = [
  "nve-engine",
  "nve-store",
  "nve-tables",
+ "nve-test-support",
  "serde",
 ]
 
@@ -3532,6 +3592,7 @@ dependencies = [
  "nve-engine",
  "nve-store",
  "nve-tables",
+ "nve-test-support",
  "taffy",
 ]
 
@@ -3547,6 +3608,7 @@ dependencies = [
  "nve-layout",
  "nve-store",
  "nve-tables",
+ "nve-test-support",
 ]
 
 [[package]]
@@ -3557,6 +3619,7 @@ dependencies = [
  "nve-abi",
  "nve-codegen",
  "nve-host-services",
+ "nve-test-support",
 ]
 
 [[package]]
@@ -3567,6 +3630,7 @@ dependencies = [
  "nve-abi",
  "nve-host-services",
  "nve-linking",
+ "nve-test-support",
  "wasm-bindgen",
 ]
 
@@ -3577,6 +3641,7 @@ dependencies = [
  "criterion",
  "nve-codec",
  "nve-hash",
+ "nve-test-support",
 ]
 
 [[package]]
@@ -3588,6 +3653,7 @@ dependencies = [
  "nve-engine",
  "nve-store",
  "nve-tables",
+ "nve-test-support",
 ]
 
 [[package]]
@@ -3601,6 +3667,7 @@ dependencies = [
  "nve-motion",
  "nve-store",
  "nve-tables",
+ "nve-test-support",
 ]
 
 [[package]]
@@ -3625,6 +3692,7 @@ dependencies = [
  "nve-codec",
  "nve-hash",
  "nve-rpc",
+ "nve-test-support",
 ]
 
 [[package]]
@@ -3644,6 +3712,7 @@ dependencies = [
  "nve-rpc",
  "nve-store",
  "nve-tables",
+ "nve-test-support",
  "nve-timer",
  "nve-ui",
  "nve-web-html-web",
@@ -3664,6 +3733,7 @@ dependencies = [
  "nve-interop",
  "nve-store",
  "nve-tables",
+ "nve-test-support",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -3677,6 +3747,7 @@ dependencies = [
  "minicbor",
  "nve-codec",
  "nve-hash",
+ "nve-test-support",
  "serde",
  "serde_json",
 ]
@@ -3695,6 +3766,7 @@ dependencies = [
  "nve-query",
  "nve-rpc",
  "nve-server",
+ "nve-test-support",
  "nve-wire",
  "nve-wire-core",
  "tokio",
@@ -3712,6 +3784,7 @@ dependencies = [
  "nve-layout",
  "nve-store",
  "nve-tables",
+ "nve-test-support",
  "nve-wire",
  "tokio",
 ]
@@ -3724,6 +3797,7 @@ dependencies = [
  "nve-abi",
  "nve-codegen",
  "nve-host-services",
+ "nve-test-support",
 ]
 
 [[package]]
@@ -3735,6 +3809,7 @@ dependencies = [
  "http",
  "minicbor",
  "nve-rpc",
+ "nve-test-support",
 ]
 
 [[package]]
@@ -3798,6 +3873,7 @@ dependencies = [
  "nve-server",
  "nve-store",
  "nve-tables",
+ "nve-test-support",
  "nve-web-html",
  "nve-web-html-web",
  "tokio",
@@ -3812,6 +3888,7 @@ dependencies = [
  "nve-codec",
  "nve-codegen",
  "nve-hash",
+ "nve-test-support",
 ]
 
 [[package]]
@@ -3822,6 +3899,7 @@ dependencies = [
  "nve-abi",
  "nve-abi-macros",
  "nve-hash",
+ "nve-test-support",
  "rustc-hash",
  "trybuild",
 ]
@@ -3886,6 +3964,7 @@ dependencies = [
  "nve-sync-web",
  "nve-system-env",
  "nve-tables",
+ "nve-test-support",
  "nve-ui",
  "nve-web-html",
  "nve-web-html-web",
@@ -3914,6 +3993,7 @@ dependencies = [
  "nve-abi",
  "nve-backend-skia",
  "nve-engine",
+ "nve-golden",
  "nve-store",
  "nve-svg",
  "nve-tables",
@@ -3941,6 +4021,7 @@ dependencies = [
  "nve-codec",
  "nve-hash",
  "nve-interop",
+ "nve-test-support",
  "nve-wire-core",
 ]
 
@@ -3959,6 +4040,7 @@ dependencies = [
  "nve-store",
  "nve-sync",
  "nve-tables",
+ "nve-test-support",
  "nve-web-html-web",
 ]
 
@@ -3991,6 +4073,7 @@ dependencies = [
  "nve-sync",
  "nve-sync-dioxus",
  "nve-tables",
+ "nve-test-support",
  "nve-wire",
  "nve-wire-core",
  "tokio",
@@ -4006,6 +4089,7 @@ dependencies = [
  "js-sys",
  "nve-sync",
  "nve-sync-dioxus",
+ "nve-test-support",
  "nve-wire-core",
  "wasm-bindgen",
  "web-sys",
@@ -4019,6 +4103,7 @@ dependencies = [
  "nve-abi",
  "nve-codegen",
  "nve-host-services",
+ "nve-test-support",
 ]
 
 [[package]]
@@ -4029,6 +4114,7 @@ dependencies = [
  "nve-abi",
  "nve-host-services",
  "nve-system-env",
+ "nve-test-support",
  "wasm-bindgen",
 ]
 
@@ -4040,7 +4126,12 @@ dependencies = [
  "nve-abi",
  "nve-codec",
  "nve-store",
+ "nve-test-support",
 ]
+
+[[package]]
+name = "nve-test-support"
+version = "0.1.0"
 
 [[package]]
 name = "nve-timer"
@@ -4048,6 +4139,7 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "js-sys",
+ "nve-test-support",
  "wasm-bindgen",
 ]
 
@@ -4057,6 +4149,7 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "nve-store",
+ "nve-test-support",
 ]
 
 [[package]]
@@ -4068,6 +4161,7 @@ dependencies = [
  "nve-abi",
  "nve-backend-web",
  "nve-hash",
+ "nve-test-support",
  "nve-tv",
  "wasm-bindgen",
  "web-sys",
@@ -4095,6 +4189,7 @@ dependencies = [
  "nve-rpc",
  "nve-store",
  "nve-tables",
+ "nve-test-support",
  "nve-timer",
  "nve-tv",
  "nve-web-html",
@@ -4207,6 +4302,7 @@ dependencies = [
  "nve-system-env",
  "nve-system-env-web",
  "nve-tables",
+ "nve-test-support",
  "nve-timer",
  "nve-tv",
  "nve-tv-web",
@@ -4254,6 +4350,7 @@ dependencies = [
  "nve-abi",
  "nve-store",
  "nve-tables",
+ "nve-test-support",
  "nve-wire-core",
  "quinn",
  "rcgen",
@@ -4273,6 +4370,7 @@ dependencies = [
  "criterion",
  "nve-abi",
  "nve-codec",
+ "nve-test-support",
 ]
 
 [[package]]
@@ -4852,6 +4950,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "51bae2ac328883f7acdfea3d66a7c35751187f870bc81f94563733a154d7a670"
 dependencies = [
  "plotters-backend",
+]
+
+[[package]]
+name = "png"
+version = "0.18.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "60769b8b31b2a9f263dae2776c37b1b28ae246943cf719eb6946a1db05128a61"
+dependencies = [
+ "bitflags 2.13.2",
+ "crc32fast",
+ "fdeflate",
+ "flate2",
+ "miniz_oxide 0.8.9",
 ]
 
 [[package]]

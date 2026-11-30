@@ -108,7 +108,7 @@ fn active_tag_refcounts_deltas_coalescing_and_callback_tokens() {
     // Zero-alloc steady-state guard on snapshot_active_tags_into & drain_tag_deltas.
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let (_, allocs) = crate::count_allocs(|| {
+        let (_, allocs) = nve_test_support::count_allocs(|| {
             let _ = client.snapshot_active_tags_into(&mut snap);
             client.drain_tag_deltas(&mut added, &mut removed);
         });

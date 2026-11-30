@@ -3,8 +3,7 @@
 
 #![cfg(not(target_arch = "wasm32"))]
 
-#[path = "support/counting_alloc.rs"]
-mod counting_alloc;
+nve_test_support::install_counting_allocator!();
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -57,7 +56,7 @@ fn steady_direct_app() -> Element {
 #[test]
 fn steady_state_direct_event_dispatch_performs_zero_heap_allocations() {
     // Positive control + cross-thread isolation probe.
-    counting_alloc::assert_counts_only_this_thread();
+    nve_test_support::assert_counts_only_this_thread();
 
     let counters = SteadyCounters {
         non_retained_hits: Rc::new(Cell::new(0)),
@@ -84,7 +83,7 @@ fn steady_state_direct_event_dispatch_performs_zero_heap_allocations() {
     counters.total_bytes.set(0);
 
     // 1. 1,000 non-retained dispatches to 3 subscribers -> 0 heap allocations.
-    let (delivered_nr, allocs_nr) = counting_alloc::count_allocs(|| {
+    let (delivered_nr, allocs_nr) = nve_test_support::count_allocs(|| {
         let mut count = 0usize;
         for _ in 0..1_000 {
             if app.dispatch_direct_event(SVC_LINKING, 1, 0, b"myapp://orders/99") {
@@ -101,7 +100,7 @@ fn steady_state_direct_event_dispatch_performs_zero_heap_allocations() {
     );
 
     // 2. 1,000 retained dispatches updating existing snapshot in place -> 0 heap allocations.
-    let (delivered_ret, allocs_ret) = counting_alloc::count_allocs(|| {
+    let (delivered_ret, allocs_ret) = nve_test_support::count_allocs(|| {
         let mut count = 0usize;
         for _ in 0..1_000 {
             if app.dispatch_direct_event(
@@ -123,7 +122,7 @@ fn steady_state_direct_event_dispatch_performs_zero_heap_allocations() {
     );
 
     // 3. 1,000 dispatches with 0 matching subscribers -> 0 heap allocations.
-    let (delivered_unsub, allocs_unsub) = counting_alloc::count_allocs(|| {
+    let (delivered_unsub, allocs_unsub) = nve_test_support::count_allocs(|| {
         let mut count = 0usize;
         for _ in 0..1_000 {
             if app.dispatch_direct_event(SVC_UNSUBSCRIBED, 7, 0, b"ignored") {
@@ -139,7 +138,7 @@ fn steady_state_direct_event_dispatch_performs_zero_heap_allocations() {
     );
 
     // 4. Direct `DioxusSurface::dispatch_direct_event` (used by `NveApp` / `cdylib` path) -> 0 allocs.
-    let (delivered_surface, allocs_surface) = counting_alloc::count_allocs(|| {
+    let (delivered_surface, allocs_surface) = nve_test_support::count_allocs(|| {
         let mut count = 0usize;
         for _ in 0..500 {
             if app

@@ -1,8 +1,7 @@
 //! Strict `CountingAlloc` zero-allocation guards (`[INV:bench-and-alloc-guards]`) for Tier-1
 //! scroll chaining, closed-form scroll physics stepping, and Layer-1 scroll anchoring.
 
-#[path = "support/counting_alloc.rs"]
-mod counting_alloc;
+nve_test_support::install_counting_allocator!();
 
 use std::hint::black_box;
 
@@ -15,7 +14,7 @@ use nve_tables::tables::{
     FlexDirection, Layout, OverscrollBehavior, Scroll, ScrollAxes, register_core_tables,
 };
 
-use counting_alloc::{assert_counts_only_this_thread, count_allocs};
+use nve_test_support::{assert_counts_only_this_thread, count_allocs};
 
 fn build_nested_3_scrollers() -> (NodeStore, LaidOutScene, [NodeId; 3]) {
     register_core_tables();

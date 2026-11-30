@@ -508,20 +508,21 @@ fn random_interleaving_property_invariants_and_zero_alloc_hot_paths() {
             )
             .unwrap();
 
-        let (snap, read_allocs) = crate::count_allocs(|| client.read::<GetItem>(h));
+        let (snap, read_allocs) = nve_test_support::count_allocs(|| client.read::<GetItem>(h));
         assert_eq!(snap.data.as_ref().unwrap().id, 7);
         assert_eq!(read_allocs, 0, "cache-hit read::<P> must allocate 0 times");
 
         let tags = [Tag64::keyed("item", 7)];
         let mut active_scratch = Vec::with_capacity(8);
-        let (_, inv_allocs) =
-            crate::count_allocs(|| client.invalidate_tags_into(&tags, &mut active_scratch));
+        let (_, inv_allocs) = nve_test_support::count_allocs(|| {
+            client.invalidate_tags_into(&tags, &mut active_scratch)
+        });
         assert_eq!(active_scratch, vec![h]);
         assert_eq!(inv_allocs, 0);
 
         let mut dirty_buf = Vec::with_capacity(8);
         let (_, drain_allocs) =
-            crate::count_allocs(|| client.drain_dirty_slots(&mut dirty_buf));
+            nve_test_support::count_allocs(|| client.drain_dirty_slots(&mut dirty_buf));
         assert!(!dirty_buf.is_empty());
         assert_eq!(drain_allocs, 0);
     }

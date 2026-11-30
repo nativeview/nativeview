@@ -1,8 +1,6 @@
 //! Positive-controlled `CountingAlloc` zero-allocation guards for `nve-storage` `StorageBatch`
 //! (verifying 0 framing/lookup/reply-writer allocations on stack & reusable batches).
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 use std::sync::Mutex;
 use std::hint::black_box;
 
@@ -11,61 +9,8 @@ use nve_abi::BatchReplyTable;
 use nve_storage::generated::wire::{dispatch_storage_wire, WireStorageClient};
 use nve_storage::{DirectStorageEngine, StorageBatch, StorageHybrid};
 
-struct CountingAlloc;
-
-thread_local! {
-    static TRACK_THREAD: Cell<bool> = const { Cell::new(false) };
-    static THREAD_ALLOCS: Cell<usize> = const { Cell::new(0) };
-}
-
-// SAFETY: Delegates directly to `System` while counting all allocation entrypoints on the tracked thread.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let _ = TRACK_THREAD.try_with(|flag| {
-            if flag.get() {
-                let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get() + 1));
-            }
-        });
-        // SAFETY: Forwarded unchanged to `System`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        let _ = TRACK_THREAD.try_with(|flag| {
-            if flag.get() {
-                let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get() + 1));
-            }
-        });
-        // SAFETY: Forwarded unchanged to `System`.
-        unsafe { System.alloc_zeroed(layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let _ = TRACK_THREAD.try_with(|flag| {
-            if flag.get() {
-                let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get() + 1));
-            }
-        });
-        // SAFETY: Forwarded unchanged to `System`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: `ptr` and `layout` came from `System::alloc`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-fn count_thread_allocs<F: FnOnce() -> R, R>(f: F) -> (R, usize) {
-    THREAD_ALLOCS.with(|c| c.set(0));
-    TRACK_THREAD.with(|flag| flag.set(true));
-    let out = f();
-    TRACK_THREAD.with(|flag| flag.set(false));
-    (out, THREAD_ALLOCS.with(|c| c.get()))
-}
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 struct InlineStorageTransport(Mutex<DirectStorageEngine>);
 
@@ -95,7 +40,7 @@ impl ByteTransport for InlineStorageTransport {
 #[test]
 fn storage_batch_framing_lookup_and_reply_writer_are_zero_alloc() {
     // Positive control probe
-    let (_, probe) = count_thread_allocs(|| black_box(Box::new(1u8)));
+    let (_, probe) = count_allocs(|| black_box(Box::new(1u8)));
     assert!(probe >= 1, "CountingAlloc positive control must observe >= 1 alloc");
 
     let mut engine = DirectStorageEngine::in_memory();
@@ -110,7 +55,7 @@ fn storage_batch_framing_lookup_and_reply_writer_are_zero_alloc() {
     let _t_del = b.delete("ns", b"missing");
     let cmds = b.batch_bytes().unwrap();
 
-    let (reply_len, callee_allocs) = count_thread_allocs(|| {
+    let (reply_len, callee_allocs) = count_allocs(|| {
         let mut len = 0usize;
         engine
             .execute_batch(black_box(cmds), &mut |replies| {
@@ -133,7 +78,7 @@ fn storage_batch_framing_lookup_and_reply_writer_are_zero_alloc() {
     // Warm std::sync::Mutex's one-time macOS os_unfair_lock LazyBox before measuring WireStorageClient.
     drop(transport.0.lock().expect("warm mutex"));
     let client = WireStorageClient::new(transport);
-    let (_, wire_allocs) = count_thread_allocs(|| {
+    let (_, wire_allocs) = count_allocs(|| {
         for _ in 0..16 {
             let (m1, m2, d1) = client
                 .batch_with(
@@ -160,7 +105,7 @@ fn storage_batch_framing_lookup_and_reply_writer_are_zero_alloc() {
     //    only the returned owned Vec<u8> values allocate on read (1 alloc per Some(64 B)).
     let mut reusable = StorageBatch::with_capacity(512);
     let _ = reusable.get("ns", b"hit");
-    let (_, reuse_encode_allocs) = count_thread_allocs(|| {
+    let (_, reuse_encode_allocs) = count_allocs(|| {
         reusable.reset_batch();
         for _ in 0..4 {
             let _ = reusable.get(black_box("ns"), black_box(b"hit"));

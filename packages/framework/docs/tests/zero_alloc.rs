@@ -1,9 +1,6 @@
 #![cfg(not(target_arch = "wasm32"))]
 //! Zero-allocation heap-guard suite for `nve-docs` hot paths.
 
-use core::alloc::{GlobalAlloc, Layout};
-use core::cell::Cell;
-use std::alloc::System;
 use std::hint::black_box;
 use std::sync::{Arc, Mutex};
 
@@ -21,60 +18,10 @@ use nve_mdx::{
 use nve_system_env::{ColorScheme, ThemeSnapshot};
 use nve_ui::{Appearance, ThemeMode};
 
-struct CountingAlloc;
-
-thread_local! {
-    static ALLOC_COUNT: Cell<usize> = const { Cell::new(0) };
-}
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
-
-#[inline]
-fn bump_alloc_count() {
-    let _ = ALLOC_COUNT.try_with(|c| c.set(c.get().wrapping_add(1)));
-}
-
-#[inline]
-fn thread_alloc_count() -> usize {
-    ALLOC_COUNT.with(Cell::get)
-}
-
-#[inline]
-fn measure_allocs<T>(f: impl FnOnce() -> T) -> (T, usize) {
-    let before = thread_alloc_count();
-    let out = f();
-    let after = thread_alloc_count();
-    (out, after.wrapping_sub(before))
-}
-
-// SAFETY: Every allocation method forwards unchanged arguments to `System`, upholding `GlobalAlloc`.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        bump_alloc_count();
-        // SAFETY: `layout` is forwarded unchanged to `System`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        bump_alloc_count();
-        // SAFETY: `layout` is forwarded unchanged to `System`.
-        unsafe { System.alloc_zeroed(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: `ptr`/`layout` came from a prior `System` allocation.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        bump_alloc_count();
-        // SAFETY: `ptr`/`layout` came from a prior `System` allocation.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
 
 fn dummy_demo() -> Element {
     rsx! { view {} }
@@ -84,7 +31,7 @@ fn dummy_demo() -> Element {
 fn counting_alloc_positive_probe() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
-    let (nonzero, allocs) = measure_allocs(|| black_box(vec![1u8; 64]));
+    let (nonzero, allocs) = count_allocs(|| black_box(vec![1u8; 64]));
     drop(nonzero);
     assert!(
         allocs >= 1,
@@ -136,7 +83,7 @@ fn theme_resolution_syntax_tokens_and_callout_tones_are_zero_alloc() {
         CalloutKind::Note,
     ];
 
-    let (checksum, allocs) = measure_allocs(|| {
+    let (checksum, allocs) = count_allocs(|| {
         let mut acc = 0u64;
         for mode in [ThemeMode::System, ThemeMode::Light, ThemeMode::Dark] {
             cell.set(mode);
@@ -200,7 +147,7 @@ fn docs_state_viewport_search_cursor_and_registry_lookups_are_zero_alloc() {
         DocsViewport::desktop_default(),
     );
 
-    let (ok, allocs) = measure_allocs(|| {
+    let (ok, allocs) = count_allocs(|| {
         state.set_viewport(390.0, 844.0);
         let mobile_label = state.viewport.mode_label();
         state.set_viewport(1280.0, 800.0);
@@ -280,7 +227,7 @@ fn query_search_into_scroll_spy_and_match_segments_are_zero_alloc() {
     state.query_search_into("button", 8, &mut hits);
     search_match_segments("Interactive Button & Tabs Guide", "button tabs", &mut segments);
 
-    let (summary, allocs) = measure_allocs(|| {
+    let (summary, allocs) = count_allocs(|| {
         let mut total_hits = 0usize;
         let mut total_segs = 0usize;
         let mut active_len = 0usize;

@@ -1,7 +1,5 @@
 //! `CountingAlloc` guard: steady-state `MotionClock` ticks and lookups allocate nothing.
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 
 use nve_abi::NodeId;
 use nve_engine::FrameTickHook;
@@ -11,44 +9,12 @@ use nve_motion::{
 use nve_store::{ChangeSet, Length, NodeStore};
 use nve_tables::tables::{register_core_tables, Layout as NveLayout, Visual};
 
-struct CountingAlloc;
-
-thread_local! {
-    static ALLOCS: Cell<usize> = const { Cell::new(0) };
-}
-
-// SAFETY: delegates to `System`, only counting calls on the current thread.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        ALLOCS.with(|c| c.set(c.get() + 1));
-        // SAFETY: forwarded verbatim from the caller's contract.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: forwarded verbatim from the caller's contract.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        ALLOCS.with(|c| c.set(c.get() + 1));
-        // SAFETY: forwarded verbatim from the caller's contract.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-fn allocs_during<R>(f: impl FnOnce() -> R) -> (usize, R) {
-    let before = ALLOCS.with(Cell::get);
-    let out = f();
-    (ALLOCS.with(Cell::get) - before, out)
-}
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 #[test]
 fn steady_state_ticks_and_retargets_allocate_nothing() {
-    let (probe, _) = allocs_during(|| std::hint::black_box(Vec::<u8>::with_capacity(8)));
+    let (_, probe) = count_allocs(|| std::hint::black_box(Vec::<u8>::with_capacity(8)));
     assert!(probe >= 1, "the counting allocator observes allocations");
 
     let mut clock = MotionClock::new();
@@ -58,7 +24,7 @@ fn steady_state_ticks_and_retargets_allocate_nothing() {
         clock.animate_transition((node, TransitionProperty::Transform), TransitionSpec::all(10_000), 0.0, 1.0);
     }
     let key = MotionKey::from((NodeId::new(7, 0), TransitionProperty::Opacity));
-    let (allocs, completions) = allocs_during(|| {
+    let (completions, allocs) = count_allocs(|| {
         let mut completions = 0;
         for _ in 0..120 {
             clock.tick_with(1.0 / 120.0, |_| completions += 1);
@@ -75,7 +41,7 @@ fn steady_state_ticks_and_retargets_allocate_nothing() {
 #[test]
 fn motion_runtime_tick_hook_idle_and_active_are_zero_alloc() {
     register_core_tables();
-    let (probe, _) = allocs_during(|| std::hint::black_box(Vec::<u8>::with_capacity(8)));
+    let (_, probe) = count_allocs(|| std::hint::black_box(Vec::<u8>::with_capacity(8)));
     assert!(probe >= 1, "CountingAlloc must observe allocations");
 
     let mut store = NodeStore::new();
@@ -109,7 +75,7 @@ fn motion_runtime_tick_hook_idle_and_active_are_zero_alloc() {
     }
 
     // 1. Idle `MotionRuntimeTickHook` = 0 allocs.
-    let (idle_allocs, _) = allocs_during(|| {
+    let (_, idle_allocs) = count_allocs(|| {
         for _ in 0..32 {
             let mut tx = store.tx();
             assert!(!hook.tick(&mut tx, 1.0 / 60.0));
@@ -137,7 +103,7 @@ fn motion_runtime_tick_hook_idle_and_active_are_zero_alloc() {
         assert!(!changes.is_empty());
     }
 
-    let (active_allocs, steps) = allocs_during(|| {
+    let (steps, active_allocs) = count_allocs(|| {
         let mut steps = 0usize;
         for _ in 0..32 {
             let mut tx = store.tx();

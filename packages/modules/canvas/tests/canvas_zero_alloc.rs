@@ -6,8 +6,6 @@
 //! - `GuardedPainter` NaN/Inf polyline splitting
 //! - `paint_sparkline` stack-buffered painting (up to 256 samples)
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 use std::hint::black_box;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -20,43 +18,10 @@ use nve_canvas::{
 };
 use nve_store::{ChangeSet, FlatResource, NodeId, NodeStore, ValidatedWords};
 
-thread_local! {
-    static THREAD_ALLOCS: Cell<usize> = const { Cell::new(0) };
-}
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 static SERIAL_TEST: Mutex<()> = Mutex::new(());
-
-struct CountingAlloc;
-
-// SAFETY: Delegates directly to `std::alloc::System` while counting per-thread allocations.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-        // SAFETY: Preconditions upheld by caller and delegated to `System`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: Preconditions upheld by caller and delegated to `System`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-        // SAFETY: Preconditions upheld by caller and delegated to `System`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-fn measure_allocs<R>(f: impl FnOnce() -> R) -> (usize, R) {
-    let before = THREAD_ALLOCS.with(Cell::get);
-    let r = f();
-    let after = THREAD_ALLOCS.with(Cell::get);
-    (after.wrapping_sub(before), r)
-}
 
 #[derive(Default)]
 struct CountingSink {
@@ -138,7 +103,7 @@ impl CanvasSink for CountingSink {
 #[test]
 fn counting_alloc_probe_detects_real_heap_allocation() {
     let _guard = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
-    let (probe_allocs, probe_vec) = measure_allocs(|| {
+    let (probe_vec, probe_allocs) = count_allocs(|| {
         let mut v = Vec::with_capacity(64);
         v.push(black_box(42u32));
         v
@@ -209,7 +174,7 @@ fn draw_list_validate_and_view_ops_allocate_zero_bytes() {
     let mut bad_words = words.clone();
     bad_words[4] = f32::NAN.to_bits();
 
-    let (allocs, (validated_count, ops_seen, pts_seen)) = measure_allocs(|| {
+    let ((validated_count, ops_seen, pts_seen), allocs) = count_allocs(|| {
         let mut valid_hits = 0usize;
         let mut ops = 0usize;
         let mut pts = 0usize;
@@ -314,7 +279,7 @@ fn draw_list_view_replay_into_guarded_sink_allocates_zero() {
     let vw = ValidatedWords::<DrawList>::try_new(&words).expect("valid draw list");
     let view = DrawList::view(vw);
 
-    let (allocs, sink) = measure_allocs(|| {
+    let (sink, allocs) = count_allocs(|| {
         let mut sink = CountingSink::default();
         for _ in 0..32 {
             let mut painter = GuardedPainter::new(&mut sink);
@@ -359,7 +324,7 @@ fn direct_registry_paint_and_invalidate_allocate_zero() {
     }
 
     let size = CanvasPaintSize::new(320.0, 180.0);
-    let (allocs, sink) = measure_allocs(|| {
+    let (sink, allocs) = count_allocs(|| {
         let mut sink = CountingSink::default();
         for i in 0..120u32 {
             frame.store(i, Ordering::Relaxed);
@@ -397,7 +362,7 @@ fn guarded_painter_nan_polyline_split_allocates_zero() {
         (15.0, 16.0),
     ];
 
-    let (allocs, sink) = measure_allocs(|| {
+    let (sink, allocs) = count_allocs(|| {
         let mut sink = CountingSink::default();
         for _ in 0..64 {
             let mut painter = GuardedPainter::new(&mut sink);
@@ -423,7 +388,7 @@ fn paint_sparkline_stack_buffer_allocates_zero() {
         };
     }
 
-    let (allocs, sink) = measure_allocs(|| {
+    let (sink, allocs) = count_allocs(|| {
         let mut sink = CountingSink::default();
         for _ in 0..32 {
             let mut painter = GuardedPainter::new(&mut sink);
@@ -508,7 +473,7 @@ fn record_into_words_ephemeral_with_allocates_zero_when_warm() {
         tx.commit_into(&mut changes);
     }
 
-    let (allocs, ()) = measure_allocs(|| {
+    let ((), allocs) = count_allocs(|| {
         for gen_num in 3..63u32 {
             let mut tx = store.tx();
             tx.edit::<nve_canvas::Canvas>(node)

@@ -5,13 +5,11 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::Path;
 
-use crate::PixelBuffer;
-
-use super::artifacts::{
-    GoldenArtifactDir, GoldenFailureArtifacts, compare_golden, decode_png_to_pixel_buffer,
-    encode_pixel_buffer_rgba_png,
-};
-use super::diff::{GoldenDiffConfig, GoldenDiffError, GoldenDiffReport, diff_pixel_buffers};
+use crate::artifacts::{GoldenArtifactDir, GoldenFailureArtifacts, compare_golden};
+use crate::config::{GoldenDiffConfig, GoldenDiffError, GoldenDiffReport};
+use crate::diff::diff_rgba;
+use crate::image::RgbaView;
+use crate::png_codec::{decode_png, encode_png};
 
 /// Environment variable that switches [`assert_golden_file`] into bless mode when set to `1`.
 pub const UPDATE_GOLDENS_ENV: &str = "NVE_UPDATE_GOLDENS";
@@ -65,7 +63,7 @@ pub enum GoldenFileOutcome {
 /// [`GoldenFileMode::Bless`]). A mismatch writes failure artifacts to `artifacts`.
 pub fn check_golden_file(
     reference: &Path,
-    actual: &PixelBuffer,
+    actual: RgbaView<'_>,
     config: &GoldenDiffConfig,
     mode: GoldenFileMode,
     artifacts: &GoldenArtifactDir,
@@ -83,10 +81,10 @@ pub fn check_golden_file(
         // An undecodable (corrupt / truncated) reference is a difference: blessing repairs it.
         if let Some(expected) = reference_bytes
             .as_deref()
-            .and_then(|bytes| decode_png_to_pixel_buffer(bytes).ok())
+            .and_then(|bytes| decode_png(bytes).ok())
             && (expected.width(), expected.height()) == (actual.width(), actual.height())
         {
-            let report = diff_pixel_buffers(&expected, actual, config, None)?;
+            let report = diff_rgba(expected.view(), actual, config, None)?;
             if report.passed {
                 return Ok(GoldenFileOutcome::Matched(report));
             }
@@ -94,14 +92,14 @@ pub fn check_golden_file(
         if let Some(dir) = reference.parent() {
             fs::create_dir_all(dir).map_err(|e| io_err("create dir for", e))?;
         }
-        fs::write(reference, encode_pixel_buffer_rgba_png(actual)?)
+        fs::write(reference, encode_png(actual)?)
             .map_err(|e| io_err("write", e))?;
         return Ok(GoldenFileOutcome::Blessed);
     }
     let Some(reference_bytes) = reference_bytes else {
         return Err(GoldenDiffError::MissingReference(reference.to_path_buf()));
     };
-    let expected = decode_png_to_pixel_buffer(&reference_bytes)?;
+    let expected = decode_png(&reference_bytes)?;
     let case = reference
         .file_stem()
         .and_then(|s| s.to_str())
@@ -109,7 +107,7 @@ pub fn check_golden_file(
     match compare_golden(
         "reference",
         case,
-        &expected,
+        expected.view(),
         actual,
         config,
         Some(artifacts),
@@ -127,7 +125,7 @@ pub fn check_golden_file(
     clippy::panic,
     reason = "golden assertion helper: failing the test is its contract"
 )]
-pub fn assert_golden_file(reference: &Path, actual: &PixelBuffer, config: &GoldenDiffConfig) {
+pub fn assert_golden_file(reference: &Path, actual: RgbaView<'_>, config: &GoldenDiffConfig) {
     let outcome = GoldenFileMode::from_env().and_then(|mode| {
         check_golden_file(
             reference,
@@ -149,19 +147,4 @@ pub fn assert_golden_file(reference: &Path, actual: &PixelBuffer, config: &Golde
         ),
         Err(err) => panic!("golden check failed: {err}"),
     }
-}
-
-/// Asserts a render against `<calling crate>/tests/goldens/<name>.png` (see
-/// [`assert_golden_file`]): `assert_golden!("card", buffer, GoldenDiffConfig::strict())`.
-#[macro_export]
-macro_rules! assert_golden {
-    ($name:literal, $actual:expr, $config:expr $(,)?) => {
-        $crate::golden::assert_golden_file(
-            &::std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/goldens")
-                .join(concat!($name, ".png")),
-            &$actual,
-            &$config,
-        )
-    };
 }

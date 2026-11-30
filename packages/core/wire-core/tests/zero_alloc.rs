@@ -1,8 +1,5 @@
 //! Zero-allocation heap-guard suite for `nve-wire-core` hot paths.
 
-use core::alloc::{GlobalAlloc, Layout};
-use core::cell::Cell;
-use std::alloc::System;
 use std::hint::black_box;
 use std::sync::Mutex;
 
@@ -12,73 +9,23 @@ use nve_wire_core::{
     DEFAULT_MAX_WIRE_FRAME_BYTES, NVE_WIRE_FLAG_XXH64, NVE_WIRE_HEADER_SIZE,
 };
 
-struct CountingAlloc;
-
-thread_local! {
-    static ALLOC_COUNT: Cell<usize> = const { Cell::new(0) };
-}
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
-
-#[inline]
-fn bump_alloc_count() {
-    let _ = ALLOC_COUNT.try_with(|c| c.set(c.get().wrapping_add(1)));
-}
-
-#[inline]
-fn thread_alloc_count() -> usize {
-    ALLOC_COUNT.with(Cell::get)
-}
-
-#[inline]
-fn measure_allocs<T>(f: impl FnOnce() -> T) -> (T, usize) {
-    let before = thread_alloc_count();
-    let out = f();
-    let after = thread_alloc_count();
-    (out, after.wrapping_sub(before))
-}
-
-// SAFETY: Every allocation method forwards unchanged arguments to `System`, upholding `GlobalAlloc`.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        bump_alloc_count();
-        // SAFETY: `layout` is forwarded unchanged to `System`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        bump_alloc_count();
-        // SAFETY: `layout` is forwarded unchanged to `System`.
-        unsafe { System.alloc_zeroed(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: `ptr`/`layout` came from a prior `System` allocation.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        bump_alloc_count();
-        // SAFETY: `ptr`/`layout` came from a prior `System` allocation.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
 
 #[test]
 fn counting_alloc_positive_probe() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
-    let (nonzero, allocs) = measure_allocs(|| black_box(vec![1u8; 64]));
+    let (nonzero, allocs) = count_allocs(|| black_box(vec![1u8; 64]));
     drop(nonzero);
     assert!(
         allocs >= 1,
         "positive probe failed: Vec allocation must increment CountingAlloc (got {allocs})"
     );
 
-    let (zeroed, zeroed_allocs) = measure_allocs(|| black_box(vec![0u8; 64]));
+    let (zeroed, zeroed_allocs) = count_allocs(|| black_box(vec![0u8; 64]));
     drop(zeroed);
     assert!(
         zeroed_allocs >= 1,
@@ -106,7 +53,7 @@ fn wire_header_and_frame_encode_decode_are_zero_alloc_in_steady_state() {
     let mut corrupted = scratch.clone();
     corrupted[NVE_WIRE_HEADER_SIZE + 5] ^= 0x01;
 
-    let ((hdr_rt, dec_checked_len, dec_unchecked_len, bad_ck), allocs) = measure_allocs(|| {
+    let ((hdr_rt, dec_checked_len, dec_unchecked_len, bad_ck), allocs) = count_allocs(|| {
         let raw_hdr = black_box(&header).to_bytes();
         let hdr_rt = NveWireHeader::decode(black_box(&raw_hdr), DEFAULT_MAX_WIRE_FRAME_BYTES)
             .expect("valid header");
@@ -157,7 +104,7 @@ fn cert_hash_parse_constant_time_eq_and_handshake_views_are_zero_alloc() {
         schema_version: 2,
         server_capabilities: 0x0F,
     };
-    let ((h1, h2, bad_len, eq_ok, eq_neq, eq_len, ack_rt), allocs) = measure_allocs(|| {
+    let ((h1, h2, bad_len, eq_ok, eq_neq, eq_len, ack_rt), allocs) = count_allocs(|| {
         let h1 = parse_cert_hash_hex(black_box(&plain_hex)).expect("plain hex");
         let h2 = parse_cert_hash_hex(black_box(colon_hex)).expect("colon hex");
         let bad_len = parse_cert_hash_hex(black_box("abcd")).is_err();

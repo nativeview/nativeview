@@ -52,6 +52,30 @@ impl Rustc {
         );
     }
 
+    /// The newest `lib<crate_name>-*.rlib` Cargo built into the dependency directories: a
+    /// dev-dependency of this crate, so it exists for the running test profile.
+    #[allow(dead_code)]
+    pub fn dependency_rlib(&self, crate_name: &str) -> PathBuf {
+        let prefix = format!("lib{crate_name}-");
+        let newest = self
+            .dep_dirs
+            .iter()
+            .flat_map(|dir| std::fs::read_dir(dir).into_iter().flatten().flatten())
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with(&prefix) && n.ends_with(".rlib"))
+            })
+            .max_by_key(|path| {
+                std::fs::metadata(path)
+                    .and_then(|m| m.modified())
+                    .unwrap_or(SystemTime::UNIX_EPOCH)
+            });
+        assert!(newest.is_some(), "{prefix}*.rlib must exist in {:?}", self.dep_dirs);
+        newest.expect("asserted above")
+    }
+
     /// Builds `src` as the rlib `lib<crate_name>.rlib` in `work_dir` and returns its path.
     pub fn build_lib(&self, work_dir: &Path, crate_name: &str, src: &Path) -> PathBuf {
         let rlib = work_dir.join(format!("lib{crate_name}.rlib"));

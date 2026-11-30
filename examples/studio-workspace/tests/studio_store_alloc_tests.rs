@@ -3,8 +3,6 @@
 //! collections compared by pointer, drafts in their own domains), and resolving a view's style
 //! (theme table lookup, X-Ray overlay, metrics, author and status tones) never allocates.
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 use std::ffi::c_void;
 use std::hint::black_box;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -31,56 +29,12 @@ use nve_studio_workspace::{
 use nve_system_env::{ColorScheme, ContrastLevel};
 use nve_ui::Appearance;
 
-thread_local! {
-    static TRACKING: Cell<bool> = const { Cell::new(false) };
-    static ALLOCS: Cell<usize> = const { Cell::new(0) };
-}
-
-struct CountingAlloc;
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-fn record() {
-    // `try_with` keeps allocation during thread teardown safe.
-    let _ = TRACKING.try_with(|t| {
-        if t.get() {
-            let _ = ALLOCS.try_with(|a| a.set(a.get() + 1));
-        }
-    });
-}
-
-// SAFETY: Delegates directly to `std::alloc::System`; only a thread-local counter is touched.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        record();
-        // SAFETY: Caller upholds `GlobalAlloc::alloc` preconditions; delegated to `System`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        record();
-        // SAFETY: Caller upholds `GlobalAlloc::realloc` preconditions; delegated to `System`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: Caller upholds `GlobalAlloc::dealloc` preconditions; delegated to `System`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-}
-
-fn allocs_during<R>(f: impl FnOnce() -> R) -> (usize, R) {
-    ALLOCS.with(|a| a.set(0));
-    TRACKING.with(|t| t.set(true));
-    let out = f();
-    TRACKING.with(|t| t.set(false));
-    (ALLOCS.with(Cell::get), out)
-}
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 #[test]
 fn counting_allocator_detects_allocations() {
-    let (allocs, b) = allocs_during(|| black_box(Box::new(1u8)));
+    let (b, allocs) = count_allocs(|| black_box(Box::new(1u8)));
     drop(b);
     assert!(
         allocs > 0,
@@ -107,8 +61,8 @@ fn channel_keystroke(messages: usize) -> (usize, DomainMask) {
         .expect("mounted Studio store");
     // Warm-up: the first keystroke sizes the draft buffers.
     surface.in_root_scope(|| store.update(|st| st.set_channel_draft(ChannelKind::Design, "a")));
-    let (allocs, ((), mask)) = surface.in_root_scope(|| {
-        allocs_during(|| store.update_masked(|st| st.set_channel_draft(ChannelKind::Design, "ab")))
+    let (((), mask), allocs) = surface.in_root_scope(|| {
+        count_allocs(|| store.update_masked(|st| st.set_channel_draft(ChannelKind::Design, "ab")))
     });
     (allocs, mask)
 }
@@ -143,7 +97,7 @@ fn resolving_a_view_style_never_allocates() {
         xray: true,
         ..StudioConfig::default()
     };
-    let (allocs, ()) = allocs_during(|| {
+    let ((), allocs) = count_allocs(|| {
         for (scheme, contrast) in polarities {
             for accent in AccentTheme::ALL {
                 let theme = black_box(studio_theme(
@@ -242,7 +196,7 @@ fn direct_haptics_batch_and_direct_event_dispatch_zero_alloc() {
     assert_eq!(haptics.selections.load(Ordering::Relaxed), 1);
     assert_eq!(haptics.notifications.load(Ordering::Relaxed), 1);
 
-    let (haptic_allocs, ()) = allocs_during(|| {
+    let ((), haptic_allocs) = count_allocs(|| {
         direct_host::haptic_confirm_batch(Some(surface.direct_host()), None);
         direct_host::haptic_selection(Some(surface.direct_host()), None);
         direct_host::haptic_impact(Some(surface.direct_host()), None, ImpactStyle::Light);
@@ -275,7 +229,7 @@ fn direct_haptics_batch_and_direct_event_dispatch_zero_alloc() {
         NVE_DIRECT_EVENT_FLAG_RETAINED,
         &payload,
     ));
-    let (bus_allocs, handled) = allocs_during(|| {
+    let (handled, bus_allocs) = count_allocs(|| {
         let a = surface.dispatch_direct_event(custom_svc, 1, 0, &payload);
         let b = surface.dispatch_direct_event(
             custom_svc,

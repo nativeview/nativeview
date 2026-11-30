@@ -11,54 +11,12 @@
 //! per-field validation churn (more allocations for the same output) does. Absolute counts used
 //! to fail on every ABI addition. Byte totals count every buffer growth (ceiling 5x the output).
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 
 use nve_codegen::{generate_all_abi_files, generate_c_abi_header, generate_table_files};
 use nve_tables::tables::CORE_TABLE_DESCS;
 
-struct CountingAlloc;
-
-thread_local! {
-    static ALLOCS: Cell<usize> = const { Cell::new(0) };
-    static BYTES: Cell<usize> = const { Cell::new(0) };
-}
-
-fn record(size: usize) {
-    let _ = ALLOCS.try_with(|c| c.set(c.get() + 1));
-    let _ = BYTES.try_with(|c| c.set(c.get() + size));
-}
-
-// SAFETY: forwards every call unchanged to `System`; the counters are `const`-initialized
-// thread-locals, so recording never allocates or re-enters the allocator.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        record(layout.size());
-        // SAFETY: same contract as the caller's.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: same contract as the caller's.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        record(new_size);
-        // SAFETY: same contract as the caller's.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-/// `(allocations, bytes)` made by `f` on this thread.
-fn counted<T>(f: impl FnOnce() -> T) -> (usize, usize, T) {
-    let (a0, b0) = (ALLOCS.with(Cell::get), BYTES.with(Cell::get));
-    let out = f();
-    (ALLOCS.with(Cell::get) - a0, BYTES.with(Cell::get) - b0, out)
-}
+use nve_test_support::{AllocStats, measure_allocs};
+nve_test_support::install_counting_allocator!();
 
 /// At least `min_bytes_per_alloc` output bytes per heap allocation.
 fn assert_density(what: &str, allocs: usize, out: usize, min_bytes_per_alloc: usize) {
@@ -73,7 +31,7 @@ fn assert_density(what: &str, allocs: usize, out: usize, min_bytes_per_alloc: us
 #[test]
 fn c_abi_header_allocation_ceiling() {
     let _ = generate_c_abi_header(); // warm one-time statics
-    let (allocs, bytes, header) = counted(generate_c_abi_header);
+    let (header, AllocStats { allocs, bytes, .. }) = measure_allocs(generate_c_abi_header);
     let header = header.expect("C header");
     eprintln!(
         "generate_c_abi_header: {allocs} allocations, {bytes} bytes for {} output bytes",
@@ -89,7 +47,8 @@ fn c_abi_header_allocation_ceiling() {
 
 #[test]
 fn table_files_allocation_ceiling() {
-    let (allocs, bytes, files) = counted(|| generate_table_files(CORE_TABLE_DESCS));
+    let (files, AllocStats { allocs, bytes, .. }) =
+        measure_allocs(|| generate_table_files(CORE_TABLE_DESCS));
     let out: usize = files.expect("tables").iter().map(|f| f.content.len()).sum();
     eprintln!(
         "generate_table_files(17 core): {allocs} allocations, {bytes} bytes for {out} output bytes"
@@ -104,7 +63,8 @@ fn table_files_allocation_ceiling() {
 
 #[test]
 fn every_host_file_allocation_ceiling() {
-    let (allocs, bytes, files) = counted(|| generate_all_abi_files(CORE_TABLE_DESCS));
+    let (files, AllocStats { allocs, bytes, .. }) =
+        measure_allocs(|| generate_all_abi_files(CORE_TABLE_DESCS));
     let out: usize = files
         .expect("all files")
         .iter()

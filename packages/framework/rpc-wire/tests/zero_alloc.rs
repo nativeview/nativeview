@@ -3,9 +3,6 @@
 //! Run with `--test-threads=1` for deterministic single-thread accounting:
 //! `cargo test --locked -p nve-rpc-wire --test zero_alloc -- --test-threads=1`
 
-use core::alloc::{GlobalAlloc, Layout};
-use core::cell::Cell;
-use std::alloc::System;
 use std::hint::black_box;
 use std::sync::Mutex;
 
@@ -17,73 +14,23 @@ use nve_rpc_wire::wire_codec::{
     RpcMessageView, RpcReplyView,
 };
 
-struct CountingAlloc;
-
-thread_local! {
-    static ALLOC_COUNT: Cell<usize> = const { Cell::new(0) };
-}
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
-
-#[inline]
-fn bump_alloc_count() {
-    let _ = ALLOC_COUNT.try_with(|c| c.set(c.get().wrapping_add(1)));
-}
-
-#[inline]
-fn thread_alloc_count() -> usize {
-    ALLOC_COUNT.with(Cell::get)
-}
-
-#[inline]
-fn measure_allocs<T>(f: impl FnOnce() -> T) -> (T, usize) {
-    let before = thread_alloc_count();
-    let out = f();
-    let after = thread_alloc_count();
-    (out, after.wrapping_sub(before))
-}
-
-// SAFETY: Every GlobalAlloc method forwards unchanged arguments to `System`.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        bump_alloc_count();
-        // SAFETY: `layout` is forwarded unchanged to `System`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        bump_alloc_count();
-        // SAFETY: `layout` is forwarded unchanged to `System`.
-        unsafe { System.alloc_zeroed(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: `ptr`/`layout` came from a prior `System` allocation.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        bump_alloc_count();
-        // SAFETY: `ptr`/`layout` came from a prior `System` allocation.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
 
 #[test]
 fn counting_alloc_positive_probes() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
 
-    let (nonzero, allocs) = measure_allocs(|| black_box(vec![1u8; 64]));
+    let (nonzero, allocs) = count_allocs(|| black_box(vec![1u8; 64]));
     drop(nonzero);
     assert!(
         allocs >= 1,
         "positive probe failed: Vec allocation must increment CountingAlloc (got {allocs})"
     );
 
-    let (zeroed, zeroed_allocs) = measure_allocs(|| black_box(vec![0u8; 64]));
+    let (zeroed, zeroed_allocs) = count_allocs(|| black_box(vec![0u8; 64]));
     drop(zeroed);
     assert!(
         zeroed_allocs >= 1,
@@ -117,7 +64,7 @@ fn rpc_call_reply_cancel_codec_is_zero_alloc_in_steady_state() {
     encode_rpc_reply_into(1, 200, ReplyKind::Ok, &tags, false, body, &mut payload_buf)
         .expect("warm reply");
 
-    let (checksum, allocs) = measure_allocs(|| {
+    let (checksum, allocs) = count_allocs(|| {
         let mut acc = 0u64;
 
         encode_rpc_call_into(
@@ -192,7 +139,7 @@ fn push_subscribe_sync_invalidate_codec_is_zero_alloc_in_steady_state() {
     encode_push_sync_into(99, 12, false, &tags, &mut payload_buf).expect("warm sync");
     frame_push_payload_into(1, &payload_buf, &mut frame_buf).expect("warm push frame");
 
-    let (sum, allocs) = measure_allocs(|| {
+    let (sum, allocs) = count_allocs(|| {
         let mut acc = 0u64;
 
         encode_push_subscribe_into(&tags, &mut payload_buf).expect("encode sub");
@@ -274,7 +221,7 @@ fn hub_collect_targets_into_is_zero_alloc_in_steady_state() {
     assert_eq!(targets.len(), 255);
     let _ = hub.publish(&shared_tags, false, Some(1));
 
-    let (count, allocs) = measure_allocs(|| {
+    let (count, allocs) = count_allocs(|| {
         hub.collect_targets_into(black_box(&shared_tags), false, Some(1), &mut targets);
         targets.len()
     });
@@ -285,7 +232,7 @@ fn hub_collect_targets_into_is_zero_alloc_in_steady_state() {
     assert_eq!(count, 255);
 
     let (pub_summary, pub_allocs) =
-        measure_allocs(|| hub.publish(black_box(&shared_tags), false, Some(1)));
+        count_allocs(|| hub.publish(black_box(&shared_tags), false, Some(1)));
     assert_eq!(
         pub_allocs, 0,
         "TagInvalidationHub::publish steady-state ring + scratch target collection must perform 0 heap allocs, did {pub_allocs}"

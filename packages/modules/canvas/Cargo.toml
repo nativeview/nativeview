@@ -17,5 +17,8 @@ criterion = { workspace = true }
 name = "canvas_dispatch_bench"
 harness = false
 
+[dev-dependencies]
+nve-test-support = { workspace = true }
+
 [lints]
 workspace = true

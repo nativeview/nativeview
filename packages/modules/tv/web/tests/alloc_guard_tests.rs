@@ -1,57 +1,17 @@
 //! Zero-heap guards for `nve-tv-web` (`WebTvController::handle_key` on warm spatial nav and
 //! Tizen/webOS remote action dispatch), counted per thread so parallel tests never skew results.
 
-use core::alloc::{GlobalAlloc, Layout};
-use std::alloc::System;
-use std::cell::Cell;
 
 use nve_backend_web::{WebBackend, WebKeyDisposition, WebKeyEventInfo};
 use nve_tv::{NodeId, SpatialFocusGroupId, SpatialFocusNode, SpatialRect, WebTvPlatform};
 use nve_tv_web::{WebTvConfig, WebTvController};
 
-struct CountingAlloc;
-
-thread_local! {
-    static THREAD_ALLOCS: Cell<usize> = const { Cell::new(0) };
-}
-
-fn record_alloc() {
-    let _ = THREAD_ALLOCS.try_with(|n| n.set(n.get() + 1));
-}
-
-// SAFETY: forwards unchanged arguments to `System`, upholding `GlobalAlloc`; counter is
-// const-initialized thread-local state and never allocates.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        record_alloc();
-        // SAFETY: forwarded unchanged from caller to `System`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: `ptr`/`layout` originate from `System::alloc`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        record_alloc();
-        // SAFETY: `ptr`/`layout` originate from `System::alloc`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-fn allocations<R>(f: impl FnOnce() -> R) -> (usize, R) {
-    let before = THREAD_ALLOCS.with(Cell::get);
-    let out = f();
-    (THREAD_ALLOCS.with(Cell::get) - before, out)
-}
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 #[test]
 fn counter_observes_allocations_on_this_thread() {
-    let (allocs, v) = allocations(|| Vec::<u64>::with_capacity(4));
+    let (v, allocs) = count_allocs(|| Vec::<u64>::with_capacity(4));
     assert_eq!((allocs, v.capacity()), (1, 4));
 }
 
@@ -119,7 +79,7 @@ fn warm_controller_spatial_and_tizen_webos_dispatch_allocate_nothing() {
         WebKeyEventInfo::new("Unidentified", "", 457),
     ];
 
-    let (allocs, (consumed, moves)) = allocations(|| {
+    let ((consumed, moves), allocs) = count_allocs(|| {
         let mut count = 0usize;
         let mut moved = 0usize;
         let mut last_focus = tizen_tv.with_engine(|e| e.focused()).flatten();

@@ -1,85 +1,22 @@
 //! Zero-allocation performance guards for `RowHeights`, `VirtualListState`, and real mounted
-//! `VirtualList` (`DioxusSurface` + `HeadlessBackend`) using a custom `#[global_allocator]`
-//! (`CountingAlloc`) tracking both allocation count and allocated bytes.
+//! `VirtualList` (`DioxusSurface` + `HeadlessBackend`) using `nve_test_support`'s process-wide
+//! `measure_process_allocs` (allocation count and allocated bytes).
 //!
 //! All checks execute sequentially inside a single `#[test]` entry point so no concurrent libtest
 //! worker threads can introduce spurious allocations into the global counters.
 
 mod common;
 
-use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use common::UiHarness;
 use nve_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs};
 use nve_dioxus::prelude::*;
 use nve_ui::prelude::*;
 
-struct CountingAlloc;
-
-static TRACKING: AtomicBool = AtomicBool::new(false);
-static ALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
-static REALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
-static ALLOC_BYTES: AtomicUsize = AtomicUsize::new(0);
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-// SAFETY: Delegates directly to `std::alloc::System` while recording allocation metrics in lock-free atomics.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if TRACKING.load(Ordering::Relaxed) {
-            ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-            ALLOC_BYTES.fetch_add(layout.size(), Ordering::Relaxed);
-        }
-        // SAFETY: Caller upholds `GlobalAlloc::alloc` preconditions; delegated to `System`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        if TRACKING.load(Ordering::Relaxed) {
-            ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-            ALLOC_BYTES.fetch_add(layout.size(), Ordering::Relaxed);
-        }
-        // SAFETY: Caller upholds `GlobalAlloc::alloc_zeroed` preconditions; delegated to `System`.
-        unsafe { System.alloc_zeroed(layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        if TRACKING.load(Ordering::Relaxed) {
-            REALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-            ALLOC_BYTES.fetch_add(new_size, Ordering::Relaxed);
-        }
-        // SAFETY: Caller upholds `GlobalAlloc::realloc` preconditions; delegated to `System`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: Caller upholds `GlobalAlloc::dealloc` preconditions; delegated to `System`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-struct AllocStats {
-    allocs: usize,
-    bytes: usize,
-}
-
-fn measure_allocs<R>(f: impl FnOnce() -> R) -> (AllocStats, R) {
-    ALLOC_COUNT.store(0, Ordering::SeqCst);
-    REALLOC_COUNT.store(0, Ordering::SeqCst);
-    ALLOC_BYTES.store(0, Ordering::SeqCst);
-    TRACKING.store(true, Ordering::SeqCst);
-    let out = f();
-    TRACKING.store(false, Ordering::SeqCst);
-    let stats = AllocStats {
-        allocs: ALLOC_COUNT.load(Ordering::SeqCst) + REALLOC_COUNT.load(Ordering::SeqCst),
-        bytes: ALLOC_BYTES.load(Ordering::SeqCst),
-    };
-    (stats, out)
-}
+use nve_test_support::measure_process_allocs;
+nve_test_support::install_counting_allocator!();
 
 static LAST_LIVE_MUTATE_ALLOCS: AtomicUsize = AtomicUsize::new(usize::MAX);
 static LAST_LIVE_MUTATE_BYTES: AtomicUsize = AtomicUsize::new(usize::MAX);
@@ -127,8 +64,8 @@ fn Live100kVirtualListApp() -> Element {
                         // RowHeights::set_row_height call itself so we prove:
                         // (a) `guard.set_row_height(...)` allocates strictly (0, 0) — zero COW!
                         // (b) `heights.write()` subscriber wakeup stays tiny O(1) (< 4 KiB).
-                        let (notify_stats, mut guard) = measure_allocs(|| heights.write());
-                        let (mutate_stats, ok) = measure_allocs(|| {
+                        let (mut guard, notify_stats) = measure_process_allocs(|| heights.write());
+                        let (ok, mutate_stats) = measure_process_allocs(|| {
                             guard.set_row_height(50_000, 76)
                         });
                         drop(guard);
@@ -183,7 +120,7 @@ fn Live100kVirtualListApp() -> Element {
 #[test]
 fn virtual_list_zero_allocation_guards() {
     // 0. Sanity check: verify CountingAlloc genuinely observes heap allocations and byte counts.
-    let (sanity, _) = measure_allocs(|| {
+    let (_, sanity) = measure_process_allocs(|| {
         let v = black_box(Vec::<u32>::with_capacity(64));
         drop(v);
     });
@@ -199,7 +136,7 @@ fn virtual_list_zero_allocation_guards() {
 
     // 1. 0 heap allocations & 0 bytes for RowHeights::slice(), VirtualListState::slice(),
     //    scroll_to_index(), handle_key(), and VirtualListState::clone() on 100k variable rows.
-    let (slice_stats, checksum) = measure_allocs(|| {
+    let (checksum, slice_stats) = measure_process_allocs(|| {
         let mut acc = 0usize;
         let edge_offsets = [
             0.0f64,
@@ -263,7 +200,7 @@ fn virtual_list_zero_allocation_guards() {
     //    promotion, uniquely owned set_row_height() performs 0 heap allocations with exact
     //    expected revision bump count.
     let mut promo = RowHeights::uniform(N, 44);
-    let (uniform_noop, _) = measure_allocs(|| {
+    let (_, uniform_noop) = measure_process_allocs(|| {
         assert!(promo.set_row_height(50_000, 44));
         assert!(!promo.set_row_height(N, 88));
         assert!(!promo.is_variable());
@@ -278,7 +215,7 @@ fn virtual_list_zero_allocation_guards() {
     assert!(promo.set_row_height(50_000, 92));
     assert!(promo.is_variable());
 
-    let (update_stats, (actual_rev_changes, expected_rev_changes)) = measure_allocs(|| {
+    let ((actual_rev_changes, expected_rev_changes), update_stats) = measure_process_allocs(|| {
         let mut actual_changes = 0usize;
         let mut expected_changes = 0usize;
         for step in 0..1_000usize {
@@ -316,7 +253,7 @@ fn virtual_list_zero_allocation_guards() {
     let uniform_100k = RowHeights::uniform(N, 44);
     let mut render_var = VirtualListState::new(var_heights.clone(), 600.0, 3);
     let render_uni = VirtualListState::new(uniform_100k.clone(), 600.0, 3);
-    let (render_sync_stats, sum_h) = measure_allocs(|| {
+    let (sum_h, render_sync_stats) = measure_process_allocs(|| {
         let mut acc_h = 0u64;
         for frame in 0..10_000usize {
             let inc_v = black_box(var_heights.clone());
@@ -348,7 +285,7 @@ fn virtual_list_zero_allocation_guards() {
     let mut shared = var_heights.clone();
     let shared_rev = shared.revision();
     let existing_h = shared.row_height(12_345);
-    let (shared_noop, _) = measure_allocs(|| {
+    let (_, shared_noop) = measure_process_allocs(|| {
         assert!(shared.set_row_height(12_345, existing_h));
         assert!(!shared.set_row_height(N, 99));
     });
@@ -397,7 +334,7 @@ fn virtual_list_zero_allocation_guards() {
         800.0,
         4_400.0,
     );
-    let (scroll_100_stats, _) = measure_allocs(|| {
+    let (_, scroll_100_stats) = measure_process_allocs(|| {
         assert!(harness_100.surface.dispatch_events(scroll_100_buf.as_validated()));
         harness_100
             .surface
@@ -416,7 +353,7 @@ fn virtual_list_zero_allocation_guards() {
         800.0,
         5_000_000.0,
     );
-    let (scroll_100k_stats, _) = measure_allocs(|| {
+    let (_, scroll_100k_stats) = measure_process_allocs(|| {
         assert!(harness.surface.dispatch_events(scroll_100k_buf.as_validated()));
         harness
             .surface
@@ -453,7 +390,7 @@ fn virtual_list_zero_allocation_guards() {
     // Controlled programmatic scroll_seq jumps (Jump #500 -> user scroll -> Jump #0 -> repeat Jump #0)
     // must advance `Scroll::requested_scroll_seq` monotonically without remounting and keep
     // allocations strictly O(viewport) across 100k rows.
-    let (jump_stats, _) = measure_allocs(|| harness.press("jump-500"));
+    let (_, jump_stats) = measure_process_allocs(|| harness.press("jump-500"));
     assert!(
         jump_stats.bytes < 256 * 1024,
         "100k VirtualList Jump #500 must stay O(viewport), got {jump_stats:?}"

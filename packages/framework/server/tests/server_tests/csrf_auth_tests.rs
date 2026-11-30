@@ -9,8 +9,9 @@ use nve_server::{
     build_session_cookie, extract_cookie_value, extract_credential, validate_same_origin_redirect,
     AnonymousAuth, AuthCredential, AuthResolver, CsrfPolicy, Cx, RpcRegistry, Server, ServerConfig,
 };
+use nve_test_support::count_allocs;
 
-use crate::{block_on, count_allocs, CookieFirstBuggyAuth, Ping, Rename, RenameReq, RenameRes};
+use crate::{block_on, CookieFirstBuggyAuth, Ping, Rename, RenameReq, RenameRes};
 
 #[test]
 fn csrf_policy_matrix_fails_closed_including_duplicate_headers_and_normalization() {

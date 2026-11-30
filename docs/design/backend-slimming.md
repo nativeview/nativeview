@@ -61,7 +61,7 @@ LOC is production, excluding test files.
 | `interaction.rs` | 221 | **b** | `nve-layout::interaction` (pseudo-state, capture owner) | coordinate with StyleCascade (state layer) |
 | `inspector.rs`, `inspector_build.rs`, `raster/{inspector,hud}.rs`, `gpu/skia_inspector.rs` | 1,239 | **c** | `packages/modules/inspector/skia` (`nve-inspector-skia`) via `PaintLayer` | keeps the "8 B / 1 branch when off" property |
 | `golden/` | 1,136 | **d** | `packages/tools/golden` (`nve-golden`, dev-dependency only) over a `RgbaView{w,h,stride,&[u8]}` | reusable by macOS parity bitmaps and web CDP screenshots |
-| `oracle_display_list.rs` | 645 | **d** | `packages/backends/skia/tests/support/` | already `#[cfg(test)]` |
+| `oracle_display_list.rs` | 645 | **d** | `src/retained/oracle_display_list.rs`, a `#[cfg(test)]` child of its only user (S1: `tests/support` would have made ~12 crate-private items public) | already `#[cfg(test)]` |
 
 Skia after the moves: about **23.4k** (−8.3k).
 

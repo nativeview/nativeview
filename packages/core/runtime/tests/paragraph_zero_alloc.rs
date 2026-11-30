@@ -21,9 +21,8 @@ use nve_runtime::{AppFrame, RuntimeApp, RuntimeBuilder};
 use nve_store::{ChangeSet, Length, NodeStore, Rgba};
 use nve_tables::tables::{Layout, TextContent, Typography};
 
-#[path = "support/counting_alloc.rs"]
-mod counting_alloc;
-use counting_alloc::count_allocs;
+nve_test_support::install_counting_allocator!();
+use nve_test_support::count_allocs;
 
 struct StackBuf<const N: usize> {
     buf: [u8; N],

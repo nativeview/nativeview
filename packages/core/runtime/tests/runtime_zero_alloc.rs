@@ -23,9 +23,8 @@ use nve_runtime::{
 use nve_store::wire::WireEncoder;
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, Rgba, Transaction};
 
-#[path = "support/counting_alloc.rs"]
-mod counting_alloc;
-use counting_alloc::count_allocs;
+nve_test_support::install_counting_allocator!();
+use nve_test_support::count_allocs;
 
 #[test]
 fn counting_alloc_positive_and_thread_isolation_probe() {

@@ -1,13 +1,12 @@
-//! Out-of-tree golden failure artifact writer (`[INV:golden-artifacts-out-of-tree]`) and RGBA PNG
-//! helpers over [`crate::image_cache::{decode_png, encode_rgba_png}`].
+//! Out-of-tree golden failure artifact writer (`[INV:golden-artifacts-out-of-tree]`).
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use crate::image_cache::{decode_png, encode_rgba_png};
-use crate::PixelBuffer;
-
-use super::diff::{GoldenDiffConfig, GoldenDiffError, GoldenDiffReport, diff_pixel_buffers};
+use crate::config::{GoldenDiffConfig, GoldenDiffError, GoldenDiffReport};
+use crate::diff::diff_rgba;
+use crate::image::{RgbaImage, RgbaView};
+use crate::png_codec::encode_png;
 
 /// Paths written on a failed golden comparison (`<suite>_<case>.{expected,actual,diff}.png`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,85 +106,46 @@ impl GoldenArtifactDir {
         &self,
         suite: &str,
         case: &str,
-        expected: &PixelBuffer,
-        actual: &PixelBuffer,
-        diff: Option<&PixelBuffer>,
+        expected: RgbaView<'_>,
+        actual: RgbaView<'_>,
+        diff: Option<RgbaView<'_>>,
     ) -> Result<GoldenFailureArtifacts, GoldenDiffError> {
         fs::create_dir_all(&self.root).map_err(|e| {
             GoldenDiffError::Io(format!("create_dir_all {}: {e}", self.root.display()))
         })?;
         let prefix = format!("{}_{}", sanitize_slug(suite), sanitize_slug(case));
-        let expected_png = self.root.join(format!("{prefix}.expected.png"));
-        let actual_png = self.root.join(format!("{prefix}.actual.png"));
-
-        let exp_bytes = encode_pixel_buffer_rgba_png(expected)?;
-        let act_bytes = encode_pixel_buffer_rgba_png(actual)?;
-        fs::write(&expected_png, exp_bytes)
-            .map_err(|e| GoldenDiffError::Io(format!("write {}: {e}", expected_png.display())))?;
-        fs::write(&actual_png, act_bytes)
-            .map_err(|e| GoldenDiffError::Io(format!("write {}: {e}", actual_png.display())))?;
-
-        let diff_png = if let Some(diff_buf) = diff {
-            let p = self.root.join(format!("{prefix}.diff.png"));
-            let diff_bytes = encode_pixel_buffer_rgba_png(diff_buf)?;
-            fs::write(&p, diff_bytes)
-                .map_err(|e| GoldenDiffError::Io(format!("write {}: {e}", p.display())))?;
-            Some(p)
-        } else {
-            None
+        let write = |kind: &str, image: RgbaView<'_>| {
+            let path = self.root.join(format!("{prefix}.{kind}.png"));
+            fs::write(&path, encode_png(image)?)
+                .map_err(|e| GoldenDiffError::Io(format!("write {}: {e}", path.display())))?;
+            Ok::<_, GoldenDiffError>(path)
         };
-
         Ok(GoldenFailureArtifacts {
-            expected_png,
-            actual_png,
-            diff_png,
+            expected_png: write("expected", expected)?,
+            actual_png: write("actual", actual)?,
+            diff_png: diff.map(|d| write("diff", d)).transpose()?,
         })
     }
 }
 
-/// Encodes a [`PixelBuffer`] as a straight-alpha RFC 2083 RGBA PNG, treating `has_alpha == false`
-/// buffers as opaque (`alpha = 255`) without indexing an empty alpha slice.
-pub fn encode_pixel_buffer_rgba_png(buf: &PixelBuffer) -> Result<Vec<u8>, GoldenDiffError> {
-    let mut rgba = Vec::with_capacity(
-        (buf.width() as usize)
-            .saturating_mul(buf.height() as usize)
-            .saturating_mul(4),
-    );
-    let alpha = buf.alpha();
-    for (idx, &px) in buf.pixels().iter().enumerate() {
-        let (r, g, b) = PixelBuffer::unpack_rgb(px);
-        let a = alpha.map_or(255, |al| al[idx]);
-        rgba.extend_from_slice(&[r, g, b, a]);
-    }
-    encode_rgba_png(buf.width(), buf.height(), &rgba)
-        .map_err(|e| GoldenDiffError::PngEncode(e.to_string()))
-}
-
-/// Decodes RFC 2083 PNG bytes into an alpha-tracking (`has_alpha() == true`) [`PixelBuffer`].
-pub fn decode_png_to_pixel_buffer(bytes: &[u8]) -> Result<PixelBuffer, GoldenDiffError> {
-    let decoded = decode_png(bytes).map_err(|e| GoldenDiffError::PngDecode(e.to_string()))?;
-    PixelBuffer::from_rgba8(decoded.width(), decoded.height(), decoded.rgba())
-        .ok_or_else(|| GoldenDiffError::PngDecode("decoded RGBA length mismatch".to_string()))
-}
-
 /// Compares `expected` against `actual` under `config` without panicking; when `!report.passed`
-/// and `artifacts` is `Some`, paints a diff buffer and writes failure PNGs to `artifacts`.
+/// and `artifacts` is `Some`, paints a diff image and writes failure PNGs to `artifacts`.
 pub fn compare_golden(
     suite: &str,
     case: &str,
-    expected: &PixelBuffer,
-    actual: &PixelBuffer,
+    expected: RgbaView<'_>,
+    actual: RgbaView<'_>,
     config: &GoldenDiffConfig,
     artifacts: Option<&GoldenArtifactDir>,
 ) -> Result<(GoldenDiffReport, Option<GoldenFailureArtifacts>), GoldenDiffError> {
-    let report = diff_pixel_buffers(expected, actual, config, None)?;
+    let report = diff_rgba(expected, actual, config, None)?;
     if report.passed {
         return Ok((report, None));
     }
     let written = if let Some(dir) = artifacts {
-        let mut diff_buf = PixelBuffer::new_transparent_rgba(expected.width(), expected.height());
-        let _ = diff_pixel_buffers(expected, actual, config, Some(&mut diff_buf))?;
-        Some(dir.write_failure_artifacts(suite, case, expected, actual, Some(&diff_buf))?)
+        let mut diff = RgbaImage::new(expected.width(), expected.height(), [0; 4]);
+        diff_rgba(expected, actual, config, Some(&mut diff))?;
+        Some(dir.write_failure_artifacts(suite, case, expected, actual, Some(diff.view()))?)
     } else {
         None
     };

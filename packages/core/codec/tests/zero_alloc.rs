@@ -2,8 +2,6 @@
 //! `ByteWriter` + `ByteReader` + `#[derive(NveCodec)]` encode/decode round-trips, thread-local
 //! allocator isolation under background allocation noise, and bounded zero-byte DoS budgets.
 
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -13,41 +11,8 @@ use nve_codec::{
     DEFAULT_MAX_ITEMS,
 };
 
-thread_local! {
-    static THREAD_ALLOCS: Cell<usize> = const { Cell::new(0) };
-}
-
-struct CountingAlloc;
-
-// SAFETY: Delegates directly to `std::alloc::System` while counting allocations per thread.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-        // SAFETY: Preconditions upheld by caller and delegated to `System`.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: Preconditions upheld by caller and delegated to `System`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().wrapping_add(1)));
-        // SAFETY: Preconditions upheld by caller and delegated to `System`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
-
-fn measure_allocs<R>(f: impl FnOnce() -> R) -> (usize, R) {
-    let before = THREAD_ALLOCS.with(Cell::get);
-    let r = f();
-    let after = THREAD_ALLOCS.with(Cell::get);
-    (after.wrapping_sub(before), r)
-}
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, NveCodec)]
@@ -93,7 +58,7 @@ fn steady_state_reused_codec_allocates_zero_bytes_under_background_alloc_noise()
     hdr.encode(&mut writer).unwrap();
     writer.write_str("nve-steady-state").unwrap();
 
-    let (allocs, decoded) = measure_allocs(|| {
+    let (decoded, allocs) = count_allocs(|| {
         let mut last = hdr;
         for i in 0..128u64 {
             writer.clear();
@@ -124,12 +89,12 @@ fn steady_state_reused_codec_allocates_zero_bytes_under_background_alloc_noise()
 fn adversarial_lying_lengths_allocate_zero_bytes_and_bound_zst_amplification() {
     // 1. Lying length with MIN_ENCODED_BYTES > 0 (Vec<u32>): 0 heap allocations on rejection.
     let lying_u32 = 65_536u32.to_le_bytes();
-    let (allocs_u32, res_u32) = measure_allocs(|| Vec::<u32>::decode_exact(&lying_u32));
+    let (res_u32, allocs_u32) = count_allocs(|| Vec::<u32>::decode_exact(&lying_u32));
     assert!(matches!(res_u32, Err(CodecError::Truncated { .. })));
     assert_eq!(allocs_u32, 0, "lying Vec<u32> length must allocate 0 bytes");
 
     // 2. Lying length when caller passes min_elem_bytes == 0: 0 heap allocations on rejection.
-    let (allocs_zero_min, res_zero_min) = measure_allocs(|| {
+    let (res_zero_min, allocs_zero_min) = count_allocs(|| {
         let mut r = ByteReader::new(&lying_u32);
         r.read_vec(DEFAULT_MAX_ITEMS, 0, ByteReader::read_u32)
     });
@@ -137,7 +102,7 @@ fn adversarial_lying_lengths_allocate_zero_bytes_and_bound_zst_amplification() {
     assert_eq!(allocs_zero_min, 0, "lying read_vec(min=0) must allocate 0 bytes");
 
     // 3. Lying Vec<()> claiming 65_536 ZST elements in 4 bytes: rejected in O(1) with 0 allocs.
-    let (allocs_zst, res_zst) = measure_allocs(|| Vec::<()>::decode_exact(&lying_u32));
+    let (res_zst, allocs_zst) = count_allocs(|| Vec::<()>::decode_exact(&lying_u32));
     assert!(matches!(res_zst, Err(CodecError::LenOverflow { .. })));
     assert_eq!(allocs_zst, 0, "lying Vec<()> must allocate 0 bytes");
 
@@ -183,7 +148,7 @@ fn adversarial_lying_lengths_allocate_zero_bytes_and_bound_zst_amplification() {
 #[test]
 fn counting_alloc_positive_probe_and_stack_writer_byte_transport_zero_alloc() {
     // Positive control probe: prove CountingAlloc catches real heap allocations.
-    let (probe_allocs, _) = measure_allocs(|| {
+    let (_, probe_allocs) = count_allocs(|| {
         let v = std::hint::black_box(vec![1u8; 64]);
         v.len()
     });
@@ -218,7 +183,7 @@ fn counting_alloc_positive_probe_and_stack_writer_byte_transport_zero_alloc() {
 
     let transport = InlineEcho;
 
-    let (fast_allocs, sum) = measure_allocs(|| {
+    let (sum, fast_allocs) = count_allocs(|| {
         let mut acc = 0u64;
         for i in 0..128u32 {
             let decoded: u64 = try_with_stack_writer::<512, _, TransportError>(
@@ -266,7 +231,7 @@ fn counting_alloc_positive_probe_and_stack_writer_byte_transport_zero_alloc() {
     );
 
     // Overflow spills cleanly to Vec<u8> (verified by observing >= 1 allocation).
-    let (spill_allocs, spilled_len) = measure_allocs(|| {
+    let (spilled_len, spill_allocs) = count_allocs(|| {
         with_stack_writer::<16, _>(
             |w| {
                 w.write_str("this-payload-exceeds-sixteen-bytes-and-spills-to-heap")

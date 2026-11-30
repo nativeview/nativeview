@@ -7,8 +7,7 @@ use core::convert::Infallible;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 use core::time::Duration;
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
+use core::task::Waker;
 
 use axum::routing::get;
 use axum::Router;
@@ -33,28 +32,8 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 
-struct CountingAlloc;
-
-thread_local! {
-    static THREAD_ALLOCS: Cell<usize> = const { Cell::new(0) };
-}
-
-// SAFETY: Delegates directly to `std::alloc::System` while incrementing a thread-local counter.
-unsafe impl GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let _ = THREAD_ALLOCS.try_with(|c| c.set(c.get().saturating_add(1)));
-        // SAFETY: Forwards caller-validated `layout` to the global `System` allocator.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: Forwards caller-validated `(ptr, layout)` allocated by `System`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 /// Unknown-size multi-frame body proving streaming per-frame byte enforcement.
 struct ChunkedBody {
@@ -438,29 +417,24 @@ async fn graceful_shutdown_closes_idle_keep_alive_connection_cleanly() {
 
 #[tokio::test]
 async fn collect_body_limited_zero_allocs_on_single_frame_and_size_hint_reject() {
+    // Both in-memory bodies complete on their first poll, so one poll measures the whole call.
+    fn poll_once<F: Future>(fut: F) -> Poll<F::Output> {
+        core::pin::pin!(fut).poll(&mut Context::from_waker(Waker::noop()))
+    }
+
     // 1. Oversized size_hint rejection: 0 heap allocations.
     let payload = Bytes::from_static(&[1u8; 2048]);
-    let before = THREAD_ALLOCS.with(Cell::get);
-    let res = collect_body_limited(Full::new(payload), 1024).await;
-    let after = THREAD_ALLOCS.with(Cell::get);
-    assert_eq!(res, Err(BodyReadError::TooLarge { limit: 1024 }));
-    assert_eq!(
-        after.saturating_sub(before),
-        0,
-        "oversized size_hint rejection must allocate 0 times"
-    );
+    let (res, allocs) = count_allocs(|| poll_once(collect_body_limited(Full::new(payload), 1024)));
+    assert_eq!(res, Poll::Ready(Err(BodyReadError::TooLarge { limit: 1024 })));
+    assert_eq!(allocs, 0, "oversized size_hint rejection must allocate 0 times");
 
     // 2. Single-frame happy path: 0 heap allocations (no wasted BytesMut).
     let single = Bytes::from_static(b"hello single frame");
-    let before_ok = THREAD_ALLOCS.with(Cell::get);
-    let ok = collect_body_limited(Full::new(single.clone()), 1024)
-        .await
-        .unwrap();
-    let after_ok = THREAD_ALLOCS.with(Cell::get);
-    assert_eq!(ok, single);
+    let body = Full::new(single.clone());
+    let (ok, allocs) = count_allocs(|| poll_once(collect_body_limited(body, 1024)));
+    assert_eq!(ok, Poll::Ready(Ok(single)));
     assert_eq!(
-        after_ok.saturating_sub(before_ok),
-        0,
+        allocs, 0,
         "single-frame collect_body_limited happy path must allocate 0 times"
     );
 

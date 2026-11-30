@@ -14,6 +14,7 @@ dioxus-signals = { workspace = true }
 dioxus-core-macro = { workspace = true }
 
 [dev-dependencies]
+nve-test-support = { workspace = true }
 minicbor = { workspace = true }
 nve-abi = { workspace = true }
 nve-backend-web = { workspace = true }

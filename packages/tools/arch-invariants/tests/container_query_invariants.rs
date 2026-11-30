@@ -3,12 +3,11 @@
 //! - `[INV:container-query-zero-alloc-layout]`
 //! - `[INV:single-style-cascade]`
 
-#[path = "../../../core/layout/tests/support/counting_alloc.rs"]
-mod counting_alloc;
+nve_test_support::install_counting_allocator!();
 #[path = "../../../core/layout/tests/support/cq_harness.rs"]
 mod cq_harness;
 
-use counting_alloc::count_allocs;
+use nve_test_support::count_allocs;
 use cq_harness::{Harness, Leaves, VIEWPORT, build_card_grid, resize_column};
 use nve_arch_invariants::repo_index;
 use nve_engine::Viewport;
@@ -95,7 +94,7 @@ fn container_only_resize_allocs(containers: bool, leaves: Leaves) -> Vec<usize> 
 /// full stimulus x fixture matrix.)
 #[test]
 fn container_query_layout_adds_zero_allocations() {
-    counting_alloc::assert_counts_only_this_thread();
+    nve_test_support::assert_counts_only_this_thread();
     let plain = container_only_resize_allocs(false, Leaves::Unqueried);
     assert_eq!(
         container_only_resize_allocs(true, Leaves::Identical),
@@ -177,7 +176,7 @@ fn scene_consumers_read_style_only_through_the_cascade() {
         ("packages/backends/skia/src/retained/sync_dirty.rs", 1),
         // BACKLOG (base-row style bypasses): box shadows, paragraph insets, overlay insets,
         // scroll-axis overflow, text-input padding.
-        ("packages/backends/skia/src/oracle_display_list.rs", 1),
+        ("packages/backends/skia/src/retained/oracle_display_list.rs", 1),
         ("packages/backends/skia/src/retained/emit.rs", 1),
         ("packages/backends/skia/src/retained/paragraph_arena.rs", 1),
         ("packages/core/layout/src/scene/hit_test_helpers.rs", 2),

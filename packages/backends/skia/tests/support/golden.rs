@@ -1,0 +1,9 @@
+//! `PixelBuffer` readbacks as `nve-golden` images.
+
+use nve_backend_skia::PixelBuffer;
+use nve_golden::RgbaImage;
+
+/// The straight-alpha RGBA image of `buf` (opaque when it has no alpha plane).
+pub fn rgba(buf: &PixelBuffer) -> RgbaImage {
+    RgbaImage::from_rgba(buf.width(), buf.height(), buf.to_rgba8()).expect("tight RGBA")
+}

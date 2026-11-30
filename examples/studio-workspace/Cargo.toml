@@ -52,6 +52,7 @@ nve-sync-web = { workspace = true }
 web-sys = { workspace = true, features = ["Window", "Location", "Crypto"] }
 
 [dev-dependencies]
+nve-test-support = { workspace = true }
 nve-backend-headless = { workspace = true }
 nve-layout = { workspace = true }
 nve-backend-skia = { workspace = true }

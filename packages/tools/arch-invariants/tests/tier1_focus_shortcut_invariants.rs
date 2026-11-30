@@ -2,8 +2,6 @@
 //! store-backed declarative keyboard shortcuts, and Web `preventDefault()` discipline.
 
 use nve_tables::semantics::StaticSemanticOracle;
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use nve_abi::{EventBatchBuf, EventFlags, FrameId, NodeId, SurfaceId, TimestampUs};
@@ -25,65 +23,13 @@ use nve_tables::{
 };
 use nve_ui::{use_shortcut, ShortcutProvider};
 
-struct ThreadCountingAlloc;
-
-thread_local! {
-    static TRACK_THREAD: Cell<bool> = const { Cell::new(false) };
-    static THREAD_ALLOCS: Cell<usize> = const { Cell::new(0) };
-}
-
-#[global_allocator]
-static ALLOC: ThreadCountingAlloc = ThreadCountingAlloc;
-
-// SAFETY: Delegates directly to `System` while counting allocations on the opted-in test thread.
-unsafe impl GlobalAlloc for ThreadCountingAlloc {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        TRACK_THREAD.with(|active| {
-            if active.get() {
-                THREAD_ALLOCS.with(|c| c.set(c.get() + 1));
-            }
-        });
-        // SAFETY: Forwards `layout` directly to the system allocator.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: Forwards pointer and layout back to `System::dealloc`.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        TRACK_THREAD.with(|active| {
-            if active.get() {
-                THREAD_ALLOCS.with(|c| c.set(c.get() + 1));
-            }
-        });
-        // SAFETY: Forwards valid `System` allocation arguments to `System::realloc`.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-fn measure_allocs<R>(f: impl FnOnce() -> R) -> (R, usize) {
-    THREAD_ALLOCS.with(|c| c.set(0));
-    TRACK_THREAD.with(|active| active.set(true));
-    let out = f();
-    TRACK_THREAD.with(|active| active.set(false));
-    let count = THREAD_ALLOCS.with(|c| c.get());
-    (out, count)
-}
-
-fn assert_allocator_probe_active() {
-    let (_, probe_allocs) = measure_allocs(|| std::hint::black_box(vec![1u8, 2, 3, 4]));
-    assert!(
-        probe_allocs >= 1,
-        "ThreadCountingAlloc positive control probe must record heap allocations"
-    );
-}
+use nve_test_support::count_allocs;
+nve_test_support::install_counting_allocator!();
 
 /// Enforces [INV:focus-unmount-recovery].
 #[test]
 fn focus_unmount_recovery_is_deterministic_zero_alloc_and_post_overlay() {
-    assert_allocator_probe_active();
+    nve_test_support::assert_counts_only_this_thread();
     register_core_tables();
 
     let mut store = NodeStore::new();
@@ -122,7 +68,7 @@ fn focus_unmount_recovery_is_deterministic_zero_alloc_and_post_overlay() {
         tx.commit_into(&mut changes);
     }
 
-    let (res, allocs) = measure_allocs(|| {
+    let (res, allocs) = count_allocs(|| {
         resolve_focus_recovery(
             &store,
             &StaticSemanticOracle,
@@ -148,7 +94,7 @@ fn focus_unmount_recovery_is_deterministic_zero_alloc_and_post_overlay() {
     );
 
     // Re-snapshot on b2 and verify 0 steady-state allocs during unchanged check.
-    let (steady, steady_allocs) = measure_allocs(|| {
+    let (steady, steady_allocs) = count_allocs(|| {
         snapshot_focus_anchor(
             &store,
             &StaticSemanticOracle,
@@ -217,7 +163,7 @@ fn focus_unmount_recovery_is_deterministic_zero_alloc_and_post_overlay() {
 /// Enforces [INV:focus-visible-modality].
 #[test]
 fn focus_visible_modality_matches_w3c_matrix_with_zero_allocs() {
-    assert_allocator_probe_active();
+    nve_test_support::assert_counts_only_this_thread();
 
     // Pointer focus on a button omits :focus-visible; pointer focus on text entry shows it;
     // keyboard focus always shows it; programmatic focus inherits last input modality.
@@ -254,7 +200,7 @@ fn focus_visible_modality_matches_w3c_matrix_with_zero_allocs() {
     tracker.set_focus_ex(Some(btn), FocusModality::Pointer, false);
     tracker.set_focus_ex(Some(input), FocusModality::Keyboard, true);
 
-    let (_, allocs) = measure_allocs(|| {
+    let (_, allocs) = count_allocs(|| {
         for _ in 0..100 {
             tracker.record_input_modality(FocusModality::Pointer);
             tracker.set_focus_ex(Some(btn), FocusModality::Pointer, false);
@@ -298,7 +244,7 @@ fn InvShortcutChild() -> Element {
 /// Enforces [INV:shortcut-zero-alloc-dispatch].
 #[test]
 fn shortcut_registry_and_surface_dispatch_satisfy_alloc_and_table_invariants() {
-    assert_allocator_probe_active();
+    nve_test_support::assert_counts_only_this_thread();
     register_core_tables();
 
     assert!(
@@ -326,7 +272,7 @@ fn shortcut_registry_and_surface_dispatch_satisfy_alloc_and_table_invariants() {
         ..Default::default()
     };
 
-    let (hit, reg_allocs) = measure_allocs(|| {
+    let (hit, reg_allocs) = count_allocs(|| {
         let mut out = None;
         for _ in 0..100 {
             out = registry.resolve(&input, PlatformKeyStyle::Apple);
@@ -359,7 +305,7 @@ fn shortcut_registry_and_surface_dispatch_satisfy_alloc_and_table_invariants() {
     assert!(surface.dispatch_events(batch.as_validated()));
     assert_eq!(INV_SHORTCUT_HITS.load(Ordering::Relaxed), 1);
 
-    let (handled, dispatch_allocs) = measure_allocs(|| surface.dispatch_events(batch.as_validated()));
+    let (handled, dispatch_allocs) = count_allocs(|| surface.dispatch_events(batch.as_validated()));
     assert!(handled);
     assert_eq!(INV_SHORTCUT_HITS.load(Ordering::Relaxed), 2);
     assert!(

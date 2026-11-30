@@ -52,5 +52,8 @@ name = "http_hyper_bench"
 harness = false
 required-features = ["server", "client"]
 
+[dev-dependencies]
+nve-test-support = { workspace = true }
+
 [lints]
 workspace = true
