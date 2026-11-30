@@ -275,6 +275,29 @@ export async function runCoreControlsSuite({ cdp, evalJs, waitForCondition, clic
     `() => (${q("ks-tooltip-copy-btn")}?.getAttribute('aria-describedby') || '').split(' ').includes('ks-tooltip-copy-bubble')
       && document.getElementById('ks-tooltip-copy-bubble')?.getAttribute('role') === 'tooltip'`
   );
+  // A browser close the app has not heard of yet (Chromium fires `[popover]` `toggle` in a later
+  // task, as after the press's light dismiss above) must reach the app before a focus change:
+  // close natively and refocus in ONE task, before `toggle` fires, deterministically. Hovering
+  // the trigger first keeps the app's tooltip open across the `blur` (as after the press, when the
+  // pointer still rests on the button), so only the native close can close it.
+  const copyBtn = await rect("ks-tooltip-copy-btn");
+  await mouseAt("mouseMoved", 1, 1, 0);
+  await mouseAt("mouseMoved", copyBtn.x + copyBtn.w / 2, copyBtn.y + copyBtn.h / 2, 0);
+  const describedNow = `(${q("ks-tooltip-copy-btn")}?.getAttribute('aria-describedby') || '').split(' ').includes('ks-tooltip-copy-bubble')
+    && ${isOpen("ks-tooltip-copy-bubble")}`;
+  const sameTask = await evalJs(
+    cdp,
+    `(() => {
+      document.getElementById('ks-tooltip-copy-bubble').hidePopover();
+      const b = ${q("ks-tooltip-copy-btn")};
+      b.blur();
+      b.focus();
+      return ${describedNow};
+    })()`
+  );
+  if (!sameTask) throw new Error("Natively closed tooltip must reopen on the refocus in the same task");
+  await new Promise((r) => setTimeout(r, 100));
+  if (!(await evalJs(cdp, describedNow))) throw new Error("The late native toggle must not close the refocused tooltip");
   await key("Escape");
   await waitForCondition(
     cdp,

@@ -6,9 +6,10 @@
 //! `Custom { name: "close" }` events.
 //!
 //! Close sweep: the browser closes an overlay (close watcher, light dismiss) before its DOM event
-//! fires; Chromium fires a `<dialog>` `close` only at the next animation frame. Until then the
-//! element is closed and focus restored while the app still holds it open, so the backend runs
-//! [`sweep_native_closes`] ahead of every key down: each tracked overlay the browser closed
+//! fires; Chromium fires a `<dialog>` `close` only at the next animation frame and a `[popover]`
+//! `toggle` in a later task. Until then the element is closed and focus restored while the app
+//! still holds it open, so the backend runs [`sweep_native_closes`] ahead of every key down and
+//! focus change: each tracked overlay the browser closed
 //! reports its `close` there or through its bridge, whichever comes first, exactly once.
 //!
 //! Emulated light dismiss (`data-nve-light-dismiss`): a light-dismiss overlay whose HTML mode has

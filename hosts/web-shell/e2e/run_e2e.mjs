@@ -772,6 +772,10 @@ async function main() {
     // A wasm panic's stack is mostly wasm frames: V8's default 10-frame limit cuts off the JS
     // caller that crossed into Rust, which is the frame that explains the panic.
     await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: "Error.stackTraceLimit = 200;" });
+    // `NVE_E2E_CPU_THROTTLE=<rate>` slows the page's main thread by `rate`x, reproducing loaded-machine
+    // task interleavings (late DOM events, missed frames) on an idle one.
+    const cpuThrottle = Number(process.env.NVE_E2E_CPU_THROTTLE || 1);
+    if (cpuThrottle > 1) await cdp.send("Emulation.setCPUThrottlingRate", { rate: cpuThrottle });
     await cdp.send("Emulation.setDeviceMetricsOverride", {
       width: 1280,
       height: 800,

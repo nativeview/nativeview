@@ -47,11 +47,15 @@ impl EventSinks {
 
     /// Delivers the native changes the browser already applied but has not fired the bridged
     /// DOM event for yet ([`crate::NativeEventSweep`]), in their own host dispatch and render, so
-    /// the key down about to be handled (and its `preventDefault()` decisions, which read the
-    /// committed `Shortcuts`) sees them. Key downs only: a change seen there always happened in
-    /// an earlier task (close watchers act after the key down), while a pointer's light dismiss
+    /// the key down or focus change about to be handled sees them: a key down's
+    /// `preventDefault()` decisions read the committed `Shortcuts`, and a focus change reopening
+    /// a light-dismissed `[popover]` (whose `toggle` Chromium fires in a later task) must not be
+    /// undone by that late close. A change seen at a key down always happened in an earlier task
+    /// (close watchers act after it); one seen at a focus change happened before it (the
+    /// pointer's focus comes at `mousedown`, before `pointerup`'s light dismiss; a hidden
+    /// popover restores focus after closing). Never at pointer input: a pointer's light dismiss
     /// and its `click` share one task and must reach the app in DOM order (a trigger press that
-    /// also light-dismissed its popover closes it, never reopens it). Pointer input is
+    /// also light-dismissed its popover closes it, never reopens it), and pointer input is
     /// hit-tested against the live DOM anyway. Allocation-free when nothing changed.
     pub(crate) fn flush_native_changes(&self) {
         let mut queued = false;
@@ -485,6 +489,8 @@ impl RootEventDelegator {
         let sinks = self.sinks.clone();
         self.on_root("focusin", false, move |ev| {
             let Some(el) = target_to_element(ev.target()) else { return };
+            // Before the listener lookup below: a swept close may unmount listeners.
+            sinks.flush_native_changes();
             let chain = collect_ancestors(&el, &r);
             if let Some(&(id, _)) =
                 sinks.find(&chain, |st, id| st.listens::<Interaction>(id, InteractionEvent::Focus))
@@ -506,6 +512,7 @@ impl RootEventDelegator {
         let ime = Rc::clone(&self.ime);
         self.on_root("focusout", false, move |ev| {
             let Some(el) = target_to_element(ev.target()) else { return };
+            sinks.flush_native_changes();
             let chain = collect_ancestors(&el, &r);
             let blur_id = sinks
                 .find(&chain, |st, id| st.listens::<Interaction>(id, InteractionEvent::Blur))

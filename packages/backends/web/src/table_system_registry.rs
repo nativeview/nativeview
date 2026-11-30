@@ -98,7 +98,7 @@ pub trait WebTableSystem: Send + Sync + 'static {
     }
 
     /// Reports native changes whose [`Self::native_event_bridges`] event the browser has not
-    /// fired yet, ahead of every key down ([`crate::NativeEventSweep`]).
+    /// fired yet, ahead of every key down and focus change ([`crate::NativeEventSweep`]).
     #[cfg(target_arch = "wasm32")]
     fn native_event_sweep(&self) -> Option<crate::native_events::NativeEventSweep> {
         None

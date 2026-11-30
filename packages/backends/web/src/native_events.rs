@@ -64,8 +64,10 @@ pub type NativeEventMap = fn(&web_sys::Event, &web_sys::Element) -> Option<&'sta
 
 /// Reports, through `report(element, custom_name, bubbles)`, native state changes the browser
 /// already applied to elements inside `root` whose bridged DOM event is still queued (Chromium
-/// fires a `<dialog>` `close` only at the next animation frame), so a key down dispatched
-/// meanwhile sees them ([`EventSinks::flush_native_changes`]). Each change is reported once, by the sweep or by its [`NativeEventBridge`].
+/// fires a `<dialog>` `close` only at the next animation frame, a `[popover]` `toggle` in a later
+/// task), so a key down or focus change dispatched meanwhile sees them
+/// ([`EventSinks::flush_native_changes`]). Each change is reported once, by the sweep or by its
+/// [`NativeEventBridge`].
 #[cfg(target_arch = "wasm32")]
 pub type NativeEventSweep =
     fn(&web_sys::Element, &mut dyn FnMut(&web_sys::Element, &'static str, bool));
