@@ -8,7 +8,7 @@ import { runCloseRequestSuite } from "./close_request_e2e.mjs";
 import { runContainerQuerySuite } from "./container_query_e2e.mjs";
 import { runCoreControlsSuite } from "./core_controls_e2e.mjs";
 import { runForcedColorsBehavioralSuite } from "./forced_colors_e2e.mjs";
-import { setViewport } from "./kitchen_sink_behavioral.mjs";
+import { runKitchenSinkBehavioralSuite, setViewport } from "./kitchen_sink_behavioral.mjs";
 import { runVectorSectionSuite } from "./vector_section_e2e.mjs";
 
 const KITCHEN_SINK_READY = () => window.__nveController?.app_name === "KitchenSinkApp";
@@ -21,6 +21,7 @@ const navigate = (ctx, testId, label) =>
   ctx.clickElement(ctx.cdp, `document.querySelector('#app [data-testid="${testId}"]')`, label);
 
 const ONLY_SUITES = {
+  "kitchen-sink": { ...KITCHEN_SINK, run: (ctx) => runKitchenSinkBehavioralSuite(ctx) },
   "core-controls": {
     ...KITCHEN_SINK,
     async run(ctx) {

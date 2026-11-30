@@ -13,8 +13,10 @@ use crate::html::is_void_html_tag;
 use crate::wasm_dom::create_dom_element;
 use crate::WebBackend;
 
+/// `classList.contains`: valid on every `Element`. `Element::class_name` is not: on an SVG
+/// element `className` is an `SVGAnimatedString`, which wasm-bindgen cannot read as a string.
 pub(crate) fn has_css_class(el: &web_sys::Element, cls: &str) -> bool {
-    el.class_name().split_ascii_whitespace().any(|c| c == cls)
+    el.class_list().contains(cls)
 }
 
 impl WebBackend {

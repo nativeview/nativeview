@@ -769,6 +769,9 @@ async function main() {
     await cdp.send("Page.enable");
     await cdp.send("Runtime.enable");
     await cdp.send("Log.enable");
+    // A wasm panic's stack is mostly wasm frames: V8's default 10-frame limit cuts off the JS
+    // caller that crossed into Rust, which is the frame that explains the panic.
+    await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: "Error.stackTraceLimit = 200;" });
     await cdp.send("Emulation.setDeviceMetricsOverride", {
       width: 1280,
       height: 800,

@@ -32,6 +32,7 @@ web-sys = { workspace = true, features = [
     "DataTransferItem",
     "DataTransferItemList",
     "DomRect",
+    "DomTokenList",
     "DragEvent",
     "File",
     "FileList",

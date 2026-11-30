@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Web: Inline Resync Reads Classes Through `classList` (Vector Section Crash)
+
+- **Bug**: opening the Kitchen Sink Vector section panicked the dev wasm (`__wbindgen_realloc: assertion failed: old_size > 0`), so `run_e2e.mjs` timed out at "Vector section mounted" since the section landed (`ebe049076`). `wasm_dom_inline::has_css_class` read `Element::class_name()`; on an `<svg>` `className` is an `SVGAnimatedString`, which wasm-bindgen cannot marshal as a string. It now calls `classList.contains`, valid on every element and copy-free.
+- **E2E tooling**: the runner sets `Error.stackTraceLimit = 200` on every document, so a wasm panic's trace reaches the JS caller (V8's default 10 frames stopped inside the panic machinery). New focused suite `NVE_E2E_ONLY=kitchen-sink` runs the whole Kitchen Sink behavioral suite.
+- **Evidence**: `NVE_E2E_ONLY=vector` fails at `ebe049076` and `d89d42b70`, passes with the fix; full run passes through Kitchen Sink, TV, Studio, pair and SSR (remaining failure: the pre-existing Studio cold-SSG `sync-keychain-status` hydration mismatch). The reported Kitchen Sink tooltip-hover failure did not reproduce: 9/9 focused runs green (5 under load 47–69).
+
 ## Fullstack E2E Suite 7 Green Again: Close-Bridge and `closedBy` Fallback Probes
 
 - **Close bridge**: `nve_probe_close_bridge_finish` required `pump_events()` to render a frame for an `onclose`-less popover's bridged `close`, contradicting the target-only contract (no listener, no change, no frame; `onclose_less_nested_overlay_close_never_reaches_enclosing_dialog`). The probe now proves delivery by peeking the queued event (exactly one target-only `close` on the popover's node) and expects no frame. `close_bridge_session_tests.rs` pins the `WebAppSession::pump_events` contract natively (no listener → `None`; own `onclose` → frame; target-only never reaches the ancestor; bubbling control).
