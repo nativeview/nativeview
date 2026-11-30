@@ -37,11 +37,6 @@ pub const POLICY_FAMILIES: &[PolicyFamily] = &[
         pattern: r"\b(class|struct)\s+\w*(ImageCache|BitmapCache|ImageLru)\b",
     },
     PolicyFamily {
-        family: "close-request",
-        owner: "packages/core/runtime/",
-        pattern: r"\b(handleEscapeKey|handleBackOrEscape|BackHandler|OnBackPressedCallback)\b|keyCode\s*==\s*53\b",
-    },
-    PolicyFamily {
         family: "deep-link-queue",
         owner: "packages/modules/linking/src/",
         pattern: r"\b(PendingUrl\w*|IncomingUrls)\b",
@@ -76,7 +71,6 @@ pub const POLICY_FAMILY_BASELINE: &[FamilyCopy] = &[
     copy("image-cache", "hosts/swiftui-kit/Sources/NveSwiftUI/NveImageLru.swift", 1, Slice::S7),
     copy("image-cache", "packages/backends/skia/src/image_cache/lru.rs", 1, Slice::S7),
     copy("image-cache", "packages/core/host-android/src/main/java/dev/nve/android/NveBitmapCache.java", 1, Slice::S7),
-    copy("close-request", "hosts/compose-kit/src/main/kotlin/dev/nve/compose/NveSurface.kt", 2, Slice::S5),
     copy("deep-link-queue", "packages/modules/linking/apple/Sources/NveLinkingApple/AppleLinkingHost.swift", 2, Slice::S8),
     copy("deep-link-queue", "packages/modules/linking/cxx/android/NveLinkingAndroid.cpp", 1, Slice::S8),
     copy("deep-link-queue", "packages/modules/linking/cxx/apple/NveLinkingApple.h", 1, Slice::S8),

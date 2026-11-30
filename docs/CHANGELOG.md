@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Backend Slimming S5: Single Close-Request & Modal Path Across All Hosts
+
+- **Native hosts (9 of 9)**: Apple (`apple-common` / `macos-shell` / `ios-shell`), `swiftui-kit`, `android-shell`, `compose-kit`, `flutter-plugin`, `gtk-shell`, `qt-shell`, `windows-shell`, and `skia-shell` all consume only the runtime's `close_target` and `topmost_modal` scene facts (the last four hand-derived modal fallbacks in GTK, Windows, Qt Quick, and skia-shell were deleted in `0bfbc91d1`). Recount vs the plan's "8 host Escape/Back paths": **9 native hosts** forward close keys to the runtime using `close_target` (Compose `NveSurface.kt` `BackHandler(enabled = scene.closeTarget != 0)` only forwards `KEYCODE_BACK` as `GoBack`, zero policy duplication).
+- **Web (`web-shell` / `packages/backends/web`)**: platform-native `CloseWatcher` / `<dialog closedby="any">` / `[popover="auto"]` is the intended path — `should_prevent_default_close_key` suppresses the browser default iff the app consumed the close key, and browser-closed overlays are flushed to the app before the next key down or focus change (`4dd998d03`, `5da6ceb1e`), with zero duplicated close-target decision.
+- **Placement**: removed the retired `close-request` policy family, the `hosts/compose-kit/.../NveSurface.kt` S5 baseline row, and `Slice::S5` from `nve-arch-invariants` (superseded by the stronger AST guard `[INV:close-request-single-path]`).
+
+---
+
 ## Backend Slimming S4 Review: Hosts Read Only the Modal Fact, Full-Column Scaffold, Resolve-Once Readers
 
 - **Hosts never re-derive the inert root**: GTK (`find_topmost_modal` + both fallbacks), Windows (`find_topmost_modal` over `nve.accessibility.modal` subtrees, the `WinNodeVisual::modal` field) and Qt Quick (`find_modal`) scoped Tab to a hand-found modal whenever the `topmost_modal` fact named none; skia-shell scanned `open_overlays()` for `is_modal`. All four now read only the fact (`TopLayerPolicy` / `LaidOutScene::topmost_modal`). Their Tab-trap tests open a real modal overlay instead of an `nve.accessibility.modal` subtree. Remaining host flag reads (`isModal` in Flutter `scene_tree.dart` and Compose `NveSurface.kt`) only paint / block one overlay item's own scrim: per-item rendering, not a derived scope.
