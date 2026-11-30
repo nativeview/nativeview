@@ -152,20 +152,15 @@ int main() {
       NSView *outerDoc = [[NSView alloc] initWithFrame:NSMakeRect(0.0, 0.0, 200.0, 800.0)];
       outerSv.documentView = outerDoc;
       [outerSv.contentView scrollToPoint:NSMakePoint(0.0, 100.0)];
-      NSView *innerSv = [scene nveCreateNativeViewForNode:nve::apple::NodeView{
-          .node_id = 99u,
-          .kind = nve::apple::NodeKind::Scroll,
-          .scroll_axes = NVE_SCROLL_AXES_VERTICAL,
-          .overscroll_behavior_y = NVE_OVERSCROLL_BEHAVIOR_CONTAIN,
-      }];
+      nve::apple::NodeView scrollNode{};
+      scrollNode.node_id = 99u;
+      scrollNode.kind = nve::apple::NodeKind::Scroll;
+      scrollNode.scroll_axes = NVE_SCROLL_AXES_VERTICAL;
+      scrollNode.overscroll_behavior_y = NVE_OVERSCROLL_BEHAVIOR_CONTAIN;
+      NSView *innerSv = [scene nveCreateNativeViewForNode:scrollNode];
       innerSv.frame = NSMakeRect(0.0, 0.0, 200.0, 120.0);
       [scene nveUpdateNativeView:innerSv
-                         forNode:nve::apple::NodeView{
-                             .node_id = 99u,
-                             .kind = nve::apple::NodeKind::Scroll,
-                             .scroll_axes = NVE_SCROLL_AXES_VERTICAL,
-                             .overscroll_behavior_y = NVE_OVERSCROLL_BEHAVIOR_CONTAIN,
-                         }
+                         forNode:scrollNode
                            image:nil];
       [scene nveUpdateScrollView:innerSv contentSize:CGSizeMake(200.0, 400.0)];
       [outerDoc addSubview:innerSv];
