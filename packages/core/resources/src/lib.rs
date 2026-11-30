@@ -33,6 +33,22 @@ impl MemoryPressureLevel {
             Self::Critical => "critical",
         }
     }
+
+    /// Target retained byte budget for a cache with `max_bytes` capacity under this pressure level.
+    #[inline]
+    pub const fn trim_target_bytes(self, max_bytes: usize) -> usize {
+        match self {
+            Self::Moderate => max_bytes / 2,
+            Self::Background => {
+                if cfg!(target_os = "ios") {
+                    0
+                } else {
+                    max_bytes / 4
+                }
+            }
+            Self::Critical => 0,
+        }
+    }
 }
 
 impl std::fmt::Display for MemoryPressureLevel {

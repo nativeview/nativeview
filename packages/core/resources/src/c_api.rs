@@ -99,23 +99,13 @@ unsafe impl Send for NveImageCache {}
 // SAFETY: all mutable state is guarded by `Mutex`.
 unsafe impl Sync for NveImageCache {}
 
-#[inline]
-fn trim_target_bytes(level: MemoryPressureLevel, max_bytes: usize) -> usize {
-    match level {
-        MemoryPressureLevel::Moderate => max_bytes / 2,
-        MemoryPressureLevel::Background => {
-            if cfg!(target_os = "ios") {
-                0
-            } else {
-                max_bytes / 4
-            }
-        }
-        MemoryPressureLevel::Critical => 0,
-    }
-}
-
 impl NveImageCache {
-    pub fn new(
+    /// Creates a new [`NveImageCache`].
+    ///
+    /// # Safety
+    /// If `evict_cb` is `Some`, `evict_ctx` must remain valid until `self` is dropped and
+    /// `evict_cb` must be thread-safe and non-reentrant with `drop`.
+    pub unsafe fn new(
         max_entries: usize,
         max_bytes: usize,
         evict_cb: Option<NveImageEvictCb>,
@@ -339,7 +329,7 @@ impl NveImageCache {
         let mut evicted = Vec::new();
         {
             let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-            let target = trim_target_bytes(level, inner.lru.max_bytes());
+            let target = level.trim_target_bytes(inner.lru.max_bytes());
             inner.lru.trim_to_bytes_with_evict(target, |_, _, old| {
                 evicted.push(old.user_handle);
             });
@@ -398,7 +388,8 @@ pub unsafe extern "C" fn nve_image_cache_create(
         } else {
             max_bytes
         };
-        Box::into_raw(Box::new(NveImageCache::new(entries, bytes, evict_cb, evict_ctx)))
+        // SAFETY: caller upholds `evict_cb` / `evict_ctx` safety contract.
+        Box::into_raw(Box::new(unsafe { NveImageCache::new(entries, bytes, evict_cb, evict_ctx) }))
     }))
     .unwrap_or(std::ptr::null_mut())
 }

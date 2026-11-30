@@ -1,15 +1,13 @@
-// Bounded-LRU `QImage` cache for `nve.res.image_src` resources: `data:image/...;base64,` URLs,
-// `file://` and absolute-path URLs, and inline encoded image bytes (keyed by content hash).
+// Thin `QImage` host adapter backed by the shared Rust `nve_image_cache_*` C ABI (`nve-resources`).
 #pragma once
 
 #include <nve/host/core_resources.hpp>
+#include <nve/host/image_cache_abi.h>
 
 #include <QImage>
 
+#include <cstddef>
 #include <cstdint>
-#include <list>
-#include <string>
-#include <unordered_map>
 
 namespace nve::qt {
 
@@ -19,23 +17,24 @@ namespace nve::qt {
 class NveQtImageCache {
  public:
   explicit NveQtImageCache(size_t max_entries = 64u);
+  ~NveQtImageCache();
+
+  NveQtImageCache(const NveQtImageCache&) = delete;
+  NveQtImageCache& operator=(const NveQtImageCache&) = delete;
 
   /// Cached decode of `src` (implicitly shared; null when undecodable, which is not cached).
   [[nodiscard]] QImage get(const host::ImageSource& src);
 
   void clear();
-  [[nodiscard]] size_t size() const noexcept { return entries_.size(); }
+  [[nodiscard]] size_t size() const noexcept { return size_; }
   [[nodiscard]] uint64_t hits() const noexcept { return hits_; }
   [[nodiscard]] uint64_t misses() const noexcept { return misses_; }
 
  private:
-  struct Entry {
-    QImage image;
-    std::list<std::string>::iterator lru;
-  };
-  size_t max_entries_;
-  std::list<std::string> lru_;
-  std::unordered_map<std::string, Entry> entries_;
+  static void evict_entry(uintptr_t user_handle, void* ctx);
+
+  NveImageCache* cache_ = nullptr;
+  size_t size_ = 0u;
   uint64_t hits_ = 0u;
   uint64_t misses_ = 0u;
 };

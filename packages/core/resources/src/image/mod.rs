@@ -471,7 +471,7 @@ impl fmt::Display for ImageDecodeError {
 
 impl std::error::Error for ImageDecodeError {}
 
-pub(crate) fn checked_rgba_len(width: u32, height: u32) -> Result<usize, ImageDecodeError> {
+pub fn checked_rgba_len(width: u32, height: u32) -> Result<usize, ImageDecodeError> {
     if width == 0 || height == 0 || width > MAX_IMAGE_DIMENSION || height > MAX_IMAGE_DIMENSION {
         return Err(ImageDecodeError::DimensionsOutOfBounds { width, height });
     }
