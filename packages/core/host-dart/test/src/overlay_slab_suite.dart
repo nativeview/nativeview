@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:nve_host/nve_host.dart';
 
 import 'check.dart';
+import 'top_layer_vectors.generated.dart';
 
 const Key64 _schema = Key64(0x54181C0E, 0x9CA6E2D1);
 
@@ -16,10 +17,8 @@ typedef _Ov = (int slot, int flags, double x, double y, double w, double h, int 
 
 const _Ov _pop = (_p, _ld, 10, 40, 100, 100, 2);
 const _Ov _mod = (_m, _modal | _coe, 100, 100, 200, 200, 0);
-const _Ov _modLd = (_m, _modal | _ld, 100, 100, 200, 200, 0);
 const _Ov _nested = (_n, _ld, 150, 150, 20, 20, 0);
 const _Ov _toast = (_t, 0, 350, 0, 50, 50, 0);
-const _Ov _scrolledAnchor = (_p, _ld, 200, 0, 50, 50, 8);
 
 /// The same scene as the Java `OverlaySlabTest` and the TS `overlay_slab.test.ts`.
 SceneReader _open(List<_Ov> ovs, {Uint8List? states, Uint32List? items}) {
@@ -73,44 +72,69 @@ SceneReader _open(List<_Ov> ovs, {Uint8List? states, Uint32List? items}) {
   );
 }
 
-void runOverlaySlab(Check c) {
-  // (name, overlays, x, y, hit root, outcome, target)
-  final cases = <(String, List<_Ov>, double, double, int, OverlayPress, int)>[
-    ('no overlays', [], 5, 5, 0, OverlayPress.none, 0),
-    ('inside the popover box', [_pop], 20, 50, 0, OverlayPress.inside, _p),
-    ('outside closes the popover', [_pop], 300, 380, 0, OverlayPress.lightDismiss, _p),
-    ('the anchor never light-dismisses', [_pop], 20, 15, 0, OverlayPress.none, 0),
-    ('hit in the subtree beyond the box', [_pop], 300, 380, _p, OverlayPress.inside, _p),
-    ('modal blocks without light dismiss', [_mod], 5, 5, 0, OverlayPress.blockedByModal, _m),
-    ('light-dismiss modal closes', [_modLd], 5, 5, 0, OverlayPress.lightDismiss, _m),
-    ('inside the modal', [_mod], 150, 120, _m, OverlayPress.inside, _m),
-    ('modal body closes its nested popover', [_mod, _nested], 120, 120, _m, OverlayPress.lightDismiss, _n),
-    ('nested popover hit', [_mod, _nested], 155, 155, _n, OverlayPress.inside, _n),
-    ('a nested hit is inside the enclosing modal', [_nested, _mod], 5, 5, _n, OverlayPress.inside, _m),
-    ('manual toast is skipped', [_pop, _toast], 300, 380, 0, OverlayPress.lightDismiss, _p),
-    ('inside the manual toast', [_pop, _toast], 360, 10, _t, OverlayPress.inside, _t),
-    ('popover above the modal closes first', [_mod, _pop], 5, 390, 0, OverlayPress.lightDismiss, _p),
-    ('scrolled anchor at its viewport box', [_scrolledAnchor], 5, 275, 0, OverlayPress.none, 0),
-    ("scrolled anchor's unscrolled box closes", [_scrolledAnchor], 5, 325, 0, OverlayPress.lightDismiss, _p),
-  ];
-  for (final (name, ovs, x, y, hit, outcome, target) in cases) {
-    final o = _open(ovs).overlays;
-    c.eq(o.pressOutcome(x, y, hit), (outcome, target), name);
+/// Parent-map tree of one generated vector.
+final class _VectorTree implements TopLayerTree {
+  _VectorTree(this.parents);
+
+  final Map<int, int> parents;
+
+  @override
+  bool isWithin(int node, int ancestor) {
+    var cur = node;
+    for (var hops = 0; cur != 0 && hops <= parents.length; hops++) {
+      if (cur == ancestor) return true;
+      cur = parents[cur] ?? 0;
+    }
+    return false;
   }
+}
+
+/// Every generated conformance vector ([INV:top-layer-policy-conformance]): the verdicts the Rust
+/// reference computed, plus the close-key probes.
+void _vectors(Check c) {
+  c.that(topLayerPressVectors.length >= 40, 'conformance vector count');
+  for (final v in topLayerPressVectors) {
+    final words = Uint32List(v.overlays.length * overlayItemWords);
+    final f = Float32List.sublistView(words);
+    for (var k = 0; k < v.overlays.length; k++) {
+      final o = v.overlays[k];
+      final b = k * overlayItemWords;
+      words[b] = o.node;
+      f.setAll(b + 1, [o.x, o.y, o.width, o.height]);
+      words[b + 5] = o.flags | o.layer << 16;
+      words[b + 6] = o.color;
+      words[b + 7] = o.anchor;
+    }
+    final dismissed = <int>[];
+    final got = topLayerPress(words, v.x, v.y, v.hit, _VectorTree(topLayerTrees[v.tree]), dismissed.add);
+    c.eq(got, (outcome: v.outcome, target: v.until, modalBarrier: v.modalBarrier), v.name);
+    c.eq(dismissed.join(','), v.dismissed.join(','), '${v.name} dismissed');
+  }
+  for (final (key, isClose) in closeKeyVectors) {
+    c.eq(isCloseRequestKey(key), isClose, "close key '$key'");
+  }
+}
+
+void runOverlaySlab(Check c) {
+  _vectors(c);
 
   final o = _open([_pop, _mod, _toast]).overlays;
   c.eq(o.find(_t), 2, 'find');
   c.eq(o.find(0), -1, 'find null');
   c.eq(o.backdropArgb(0), 0x8C0F172A, 'RGBA8888 -> ARGB');
-  c.eq(o.topLayerRootOf(5), _m, "a nested node's root is the modal");
-  c.eq(_open([_pop]).overlays.topLayerRootOf(8), 0, 'not in the top layer');
 
   // The slab is a snapshot: clobbering the frame's overlay memory changes nothing.
-  final frame = Uint32List(overlayItemWords);
-  final snap = _open([_mod], items: frame).overlays;
+  final frame = Uint32List(2 * overlayItemWords);
+  final snap = _open([_mod, _nested], items: frame).overlays;
   frame.fillRange(0, frame.length, 0xFFFFFFFF);
   c.eq(snap.nodeId(0), _m, 'items were copied');
-  c.eq(snap.pressOutcome(5, 5, 0), (OverlayPress.blockedByModal, _m), 'press survives the frame');
+  c.that(snap.isWithin(_n, _m) && snap.isWithin(_m, _m) && !snap.isWithin(_m, _n) && !snap.isWithin(2, _m), 'tree');
+  c.that(!snap.isWithin(_n | 1 << 24, _m) && !snap.isWithin(99, 1), 'stale or out of range');
+  final closed = <int>[];
+  c.eq(snap.pressOutcome(5, 5, 2, closed.add), (outcome: OverlayPress.lightDismiss, target: _n, modalBarrier: true),
+      'press survives the frame');
+  c.eq(closed.join(','), '$_n', 'the popover above the modal closes, the modal blocks');
+  c.eq(snap.pressOutcome(155, 155, _n).outcome, OverlayPress.inside, 'hit by tree');
 
   final hidden = _open([(_m, _modal, 0, 0, 1, 1, 0)],
       states: Uint8List(9)..[_m] = nveTopLayerStateHoisted..[_p] = nveTopLayerStateHidden).overlays;

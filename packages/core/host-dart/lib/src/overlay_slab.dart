@@ -1,15 +1,15 @@
 /// The frame's top-layer overlays (`NveSceneView::overlays`, back to front) and
 /// their `top_layer_states` scene fact, validated once, plus the one overlay check that needs the
-/// host's hit test: the pointer-press outcome (light dismiss with anchor exclusion, modal barrier)
-/// of the Skia shell reference. The topmost modal and the close-request target are runtime scene
-/// facts ([SceneReader.facts]), never derived here. Items are read by index, never decoded into
-/// objects.
+/// host's hit node: the pointer-press outcome ([topLayerPress]), the HTML "hide popovers until"
+/// rule of the Rust reference `nve_layout::hide_popovers_until`, pinned by the generated
+/// conformance vectors ([INV:top-layer-policy-conformance]). The topmost modal and the
+/// close-request target are runtime scene facts ([SceneReader.facts]), never derived here. Items
+/// are read by index, never decoded into objects.
 ///
-/// The items and the derived press inputs (each overlay's enclosing open overlay, its anchor's
-/// viewport box) are copied at construction, so [OverlaySlab.pressOutcome] stays valid after the
-/// zero-copy frame is released (`RuntimeSession.withScene`). [OverlaySlab.topLayerState],
-/// [OverlaySlab.topLayerRootOf], and [OverlaySlab.resolveVisualOffset] read the frame and are valid
-/// only while it is.
+/// The items and, while an overlay is open, the scene tree's parent links are copied at
+/// construction, so [OverlaySlab.pressOutcome] / [OverlaySlab.isWithin] stay valid after the
+/// zero-copy frame is released (`RuntimeSession.withScene`). [OverlaySlab.topLayerState] and
+/// [OverlaySlab.resolveVisualOffset] read the frame and are valid only while it is.
 library;
 
 import 'dart:typed_data';
@@ -17,7 +17,6 @@ import 'dart:typed_data';
 import 'generated/nve_abi_const.generated.dart'
     show
         nveOverlayFlagBackdropScrim,
-        nveOverlayFlagCloseOnEscape,
         nveOverlayFlagLightDismiss,
         nveOverlayFlagMask,
         nveOverlayFlagModal,
@@ -34,22 +33,98 @@ const int overlayItemWords = nveOverlayItemSize ~/ 4;
 // backdrop_color, anchor_node_id.
 const int _wNode = 0, _wX = 1, _wY = 2, _wW = 3, _wH = 4, _wBits = 5, _wColor = 6, _wAnchor = 7;
 
-/// Outcome of [OverlaySlab.pressOutcome].
+/// Outcome kind of [topLayerPress].
 enum OverlayPress {
   /// No open overlay reacts; the press reaches the scene.
   none,
 
-  /// The press lands inside the overlay [OverlaySlab.pressOutcome] names.
+  /// The press lands inside an open overlay or on an active anchor.
   inside,
 
-  /// Send `close` to the overlay [OverlaySlab.pressOutcome] names.
+  /// Send `close` to every dismissed overlay, one batch.
   lightDismiss,
 
-  /// The modal [OverlaySlab.pressOutcome] names blocks the press (no close).
+  /// Outside a modal without light dismiss: the press is swallowed.
   blockedByModal,
 }
 
-final class OverlaySlab {
+/// The decision of [topLayerPress]: `target` is the backmost overlay a light dismiss closes (`0`
+/// otherwise); `modalBarrier` means the press must not reach anything below (a modal stopped it).
+typedef TopLayerPress = ({OverlayPress outcome, int target, bool modalBarrier});
+
+/// Inclusive scene-tree containment: [isWithin] is `true` when `node` is `ancestor` or lies within
+/// its subtree.
+abstract interface class TopLayerTree {
+  bool isWithin(int node, int ancestor);
+}
+
+/// The "hide popovers until" outcome of a primary pointer DOWN at viewport `(x, y)` on hit node
+/// [hit] (`0`: none) over the `NveOverlayItem` words of [items] (back to front). Only
+/// light-dismiss overlays and the topmost modal take part; a manual overlay never stops the walk
+/// and never closes, but a press inside it lands in an open overlay (`inside` when nothing closes,
+/// never blocked by the modal below it). The walk stops at the first overlay taking part that
+/// contains the press (hit within it, or inside its box), at the first light-dismiss overlay whose
+/// active anchor holds the hit (an anchor made inert by a modal is no anchor), and at the topmost
+/// modal. [dismiss] receives every overlay to close, front to back.
+TopLayerPress topLayerPress(Uint32List items, double x, double y, int hit, TopLayerTree tree,
+    [void Function(int nodeId)? dismiss]) {
+  final f = Float32List.sublistView(items);
+  final count = items.length ~/ overlayItemWords;
+  int flags(int i) => items[i * overlayItemWords + _wBits] & 0xFFFF;
+  int node(int i) => items[i * overlayItemWords + _wNode];
+  bool within(int n) => hit != 0 && n != 0 && tree.isWithin(hit, n);
+  var modal = count;
+  for (var i = count - 1; i >= 0; i--) {
+    if (flags(i) & nveOverlayFlagModal != 0) {
+      modal = i;
+      break;
+    }
+  }
+  bool hitActive() {
+    for (var i = modal; i < count; i++) {
+      if (within(node(i))) return true;
+    }
+    return modal == count;
+  }
+
+  var from = count;
+  var barrier = false;
+  var inside = false;
+  for (var i = count - 1; i >= 0; i--) {
+    final b = i * overlayItemWords;
+    final light = flags(i) & nveOverlayFlagLightDismiss != 0;
+    final rx = f[b + _wX], ry = f[b + _wY], w = f[b + _wW], h = f[b + _wH];
+    final contained = within(node(i)) || (w > 0 && h > 0 && x >= rx && y >= ry && x <= rx + w && y <= ry + h);
+    if (i != modal && !light) {
+      inside = inside || contained;
+      continue;
+    }
+    if (contained) {
+      inside = true;
+      break;
+    }
+    if (i == modal) {
+      barrier = !inside;
+      if (light) from = i;
+      break;
+    }
+    if (within(items[b + _wAnchor]) && hitActive()) {
+      inside = true;
+      break;
+    }
+    from = i;
+  }
+  if (from == count) {
+    final outcome = barrier ? OverlayPress.blockedByModal : (inside ? OverlayPress.inside : OverlayPress.none);
+    return (outcome: outcome, target: 0, modalBarrier: barrier);
+  }
+  for (var i = count - 1; i >= from; i--) {
+    if (flags(i) & nveOverlayFlagLightDismiss != 0) dismiss?.call(node(i));
+  }
+  return (outcome: OverlayPress.lightDismiss, target: node(from), modalBarrier: barrier);
+}
+
+final class OverlaySlab implements TopLayerTree {
   /// Validates [overlays] (whole `NveOverlayItem` words) against [scene]'s rows and its
   /// `top_layer_states` scene fact (already validated by `SceneFacts.resolve`); throws
   /// [SceneException] on the first invalid entry.
@@ -85,13 +160,25 @@ final class OverlaySlab {
         throw SceneException(SceneErrorKind.invalidTopLayerState, 'overlay $i node $nid not hoisted');
       }
     }
-    _derive();
+    if (count > 0) {
+      _treeIds = Uint32List(cap);
+      _treeParents = Uint32List(cap);
+      for (var i = 1; i < cap; i++) {
+        if (!_scene.isLive(i)) continue;
+        _treeIds[i] = _scene.nodeId(i);
+        _treeParents[i] = _scene.parentId(i);
+      }
+    }
   }
 
   final SceneReader _scene;
   final Uint32List _items;
   late final Float32List _itemsF = Float32List.sublistView(_items);
   final Uint8List _states;
+
+  /// Captured live node id per slot (`0`: dead) and its parent id, while an overlay is open.
+  Uint32List _treeIds = Uint32List(0);
+  Uint32List _treeParents = Uint32List(0);
 
   static Never _invalid(int i, String why) => throw SceneException(SceneErrorKind.invalidOverlay, 'overlay $i $why');
 
@@ -134,9 +221,6 @@ final class OverlaySlab {
   bool hasBackdropScrim(int i) => flags(i) & nveOverlayFlagBackdropScrim != 0;
   bool lightDismiss(int i) => flags(i) & nveOverlayFlagLightDismiss != 0;
 
-  /// Takes close requests (hosts forward `Escape` / Back as a key; the runtime closes).
-  bool closeOnEscape(int i) => flags(i) & nveOverlayFlagCloseOnEscape != 0;
-
   int _at(int i) {
     if (i < 0 || i >= count) throw RangeError('overlay $i outside $count');
     return i * overlayItemWords;
@@ -162,78 +246,22 @@ final class OverlaySlab {
     return index <= 0 ? nveTopLayerStateNone : _states[index];
   }
 
-  /// The open top-layer root whose subtree holds [nodeId] (itself when it is one), or `0`: the
-  /// `hitRoot` of [pressOutcome] for a host that hit-tests the scene. O(depth).
-  int topLayerRootOf(int nodeId) {
-    var cur = nodeId;
-    for (var depth = 0; cur != 0 && depth < _scene.nodeCapacity; depth++) {
-      final index = _scene.indexOf(cur);
-      if (index <= 0) return 0;
-      if (_states[index] == nveTopLayerStateHoisted) return cur;
-      cur = _scene.parentId(index);
-    }
-    return 0;
-  }
-
-  /// Outcome of a primary pointer DOWN at viewport `(x, y)` and the overlay it names (`0` for
-  /// [OverlayPress.none]); [hitRoot] is the open top-layer root whose subtree the host's hit test
-  /// landed in (`0`: none or unknown, e.g. a scrim was hit; see [topLayerRootOf]). Front to back:
-  /// inside an overlay (the hit is in its subtree, nested open overlays included, or its box
-  /// contains the point) ends the walk; a modal closes when light-dismissable and otherwise
-  /// blocks; a light-dismiss overlay closes unless the point is on its anchor's viewport box;
-  /// manual overlays let the press through. Stateless.
-  (OverlayPress, int) pressOutcome(double x, double y, int hitRoot) {
-    final hit = find(hitRoot);
-    for (var i = count - 1; i >= 0; i--) {
-      if (_encloses(i, hit) || _contains(this.x(i), this.y(i), width(i), height(i), x, y)) {
-        return (OverlayPress.inside, nodeId(i));
-      }
-      final f = flags(i);
-      final dismiss = f & nveOverlayFlagLightDismiss != 0;
-      if (f & nveOverlayFlagModal != 0) {
-        return (dismiss ? OverlayPress.lightDismiss : OverlayPress.blockedByModal, nodeId(i));
-      }
-      if (dismiss) {
-        final a = 4 * i;
-        if (!_contains(_anchorBox[a], _anchorBox[a + 1], _anchorBox[a + 2], _anchorBox[a + 3], x, y)) {
-          return (OverlayPress.lightDismiss, nodeId(i));
-        }
-        break;
-      }
-    }
-    return (OverlayPress.none, 0);
-  }
-
-  /// Index of the open overlay enclosing overlay `i`, or `-1`; and each overlay's anchor viewport
-  /// box `(x, y, w, h)` (`w < 0`: unanchored). Derived once at construction.
-  late final Int32List _parentOverlay = Int32List(count);
-  late final Float32List _anchorBox = Float32List(4 * count);
-
-  void _derive() {
-    for (var i = 0; i < count; i++) {
-      final parent = _scene.parentId(_scene.indexOf(nodeId(i)));
-      _parentOverlay[i] = parent == 0 ? -1 : find(topLayerRootOf(parent));
-      _anchorBox[4 * i + 2] = -1;
-      final anchor = _scene.indexOf(anchorNodeId(i));
-      if (anchor > 0) {
-        resolveVisualOffset(anchor);
-        _anchorBox
-          ..[4 * i] = _scene.x(anchor) + visualDx
-          ..[4 * i + 1] = _scene.y(anchor) + visualDy
-          ..[4 * i + 2] = _scene.width(anchor) < 0 ? 0 : _scene.width(anchor)
-          ..[4 * i + 3] = _scene.height(anchor) < 0 ? 0 : _scene.height(anchor);
-      }
-    }
-  }
-
-  /// Overlay [outer] is overlay [inner] or encloses it through nested open overlays.
-  bool _encloses(int outer, int inner) {
-    for (var k = inner, depth = 0; k >= 0 && depth <= count; depth++) {
-      if (k == outer) return true;
-      k = _parentOverlay[k];
+  /// Inclusive containment over the captured tree (valid after the frame is released). O(depth).
+  @override
+  bool isWithin(int node, int ancestor) {
+    var cur = node;
+    for (var depth = 0; cur != 0 && depth <= _treeIds.length; depth++) {
+      final idx = cur & 0xFFFFFF;
+      if (idx >= _treeIds.length || _treeIds[idx] != cur) return false;
+      if (cur == ancestor) return true;
+      cur = _treeParents[idx];
     }
     return false;
   }
+
+  /// [topLayerPress] over the captured items and tree; stateless.
+  TopLayerPress pressOutcome(double x, double y, int hit, [void Function(int nodeId)? dismiss]) =>
+      topLayerPress(_items, x, y, hit, this, dismiss);
 
   /// Viewport-space offset of live slot [index]'s published (pre-scroll) rect: minus every
   /// scrolled ancestor's shift, re-based onto the published origin of the open top-layer root it
@@ -263,7 +291,4 @@ final class OverlaySlab {
 
   /// Output of [resolveVisualOffset].
   double visualDx = 0, visualDy = 0;
-
-  static bool _contains(double rx, double ry, double rw, double rh, double x, double y) =>
-      rw >= 0 && x >= rx && y >= ry && x < rx + rw && y < ry + rh;
 }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { CLOSE_KEY_VECTORS, TOP_LAYER_PRESS_VECTORS, TOP_LAYER_TREES } from './top_layer_vectors.generated.ts';
 import {
   Key64,
   NVE_LAYOUT_RECT_LAYOUT as RECT,
@@ -16,6 +17,8 @@ import {
   NVE_TOP_LAYER_STATE_NONE as NONE,
   OverlayPress,
   SceneError,
+  isCloseRequestKey,
+  topLayerPress,
   SceneReader,
   sceneFactEntries,
 } from '../src/index.ts';
@@ -35,10 +38,8 @@ type Ov = readonly [slot: number, flags: number, x: number, y: number, w: number
 
 const POP: Ov = [P, LD, 10, 40, 100, 100, 2];
 const MOD: Ov = [M, MODAL | COE, 100, 100, 200, 200, 0];
-const MOD_LD: Ov = [M, MODAL | LD, 100, 100, 200, 200, 0];
 const NESTED: Ov = [N, LD, 150, 150, 20, 20, 0];
 const TOAST: Ov = [T, 0, 350, 0, 50, 50, 0];
-const SCROLLED_ANCHOR: Ov = [P, LD, 200, 0, 50, 50, 8];
 
 /** The overlay slab bytes of the last `open` (the frame memory a host would see reused). */
 let lastItems = new DataView(new ArrayBuffer(0));
@@ -93,45 +94,57 @@ function open(ovs: readonly Ov[], states?: Uint8Array): SceneReader {
   });
 }
 
-test('pressOutcome matches the Skia shell reference', () => {
-  const cases: [string, Ov[], number, number, number, OverlayPress, number][] = [
-    ['no overlays', [], 5, 5, 0, OverlayPress.none, 0],
-    ['inside the popover box', [POP], 20, 50, 0, OverlayPress.inside, P],
-    ['outside closes the popover', [POP], 300, 380, 0, OverlayPress.lightDismiss, P],
-    ['the anchor never light-dismisses', [POP], 20, 15, 0, OverlayPress.none, 0],
-    ['hit in the subtree beyond the box', [POP], 300, 380, P, OverlayPress.inside, P],
-    ['modal blocks without light dismiss', [MOD], 5, 5, 0, OverlayPress.blockedByModal, M],
-    ['light-dismiss modal closes', [MOD_LD], 5, 5, 0, OverlayPress.lightDismiss, M],
-    ['inside the modal', [MOD], 150, 120, M, OverlayPress.inside, M],
-    ['modal body closes its nested popover', [MOD, NESTED], 120, 120, M, OverlayPress.lightDismiss, N],
-    ['nested popover hit', [MOD, NESTED], 155, 155, N, OverlayPress.inside, N],
-    ['a nested hit is inside the enclosing modal', [NESTED, MOD], 5, 5, N, OverlayPress.inside, M],
-    ['manual toast is skipped', [POP, TOAST], 300, 380, 0, OverlayPress.lightDismiss, P],
-    ['inside the manual toast', [POP, TOAST], 360, 10, T, OverlayPress.inside, T],
-    ['popover above the modal closes first', [MOD, POP], 5, 390, 0, OverlayPress.lightDismiss, P],
-    ['scrolled anchor at its viewport box', [SCROLLED_ANCHOR], 5, 275, 0, OverlayPress.none, 0],
-    ["scrolled anchor's unscrolled box closes", [SCROLLED_ANCHOR], 5, 325, 0, OverlayPress.lightDismiss, P],
-  ];
-  for (const [name, ovs, x, y, hit, outcome, target] of cases) {
-    const o = open(ovs).overlays;
-    assert.deepEqual(o.pressOutcome(x, y, hit), [outcome, target], name);
+test('every generated conformance vector matches the Rust reference', () => {
+  assert.ok(TOP_LAYER_PRESS_VECTORS.length >= 40);
+  for (const v of TOP_LAYER_PRESS_VECTORS) {
+    const items = new DataView(new ArrayBuffer(v.overlays.length * OVL.size));
+    v.overlays.forEach((o, k) => {
+      const at = k * OVL.size;
+      items.setUint32(at + OVL.nodeId, o.node, true);
+      items.setFloat32(at + OVL.x, o.x, true);
+      items.setFloat32(at + OVL.y, o.y, true);
+      items.setFloat32(at + OVL.width, o.width, true);
+      items.setFloat32(at + OVL.height, o.height, true);
+      items.setUint16(at + OVL.flags, o.flags, true);
+      items.setUint8(at + OVL.layer, o.layer);
+      items.setUint32(at + OVL.backdropColor, o.color, true);
+      items.setUint32(at + OVL.anchorNodeId, o.anchor, true);
+    });
+    const parents = TOP_LAYER_TREES[v.tree]!;
+    const tree = {
+      isWithin(node: number, ancestor: number): boolean {
+        for (let cur = node, hops = 0; cur !== 0 && hops <= parents.size; hops++, cur = parents.get(cur) ?? 0) {
+          if (cur === ancestor) return true;
+        }
+        return false;
+      },
+    };
+    const dismissed: number[] = [];
+    const got = topLayerPress(items, v.x, v.y, v.hit, tree, (id) => dismissed.push(id));
+    assert.deepEqual(got, { outcome: v.outcome, target: v.until, modalBarrier: v.modalBarrier }, v.name);
+    assert.deepEqual(dismissed, v.dismissed, v.name);
   }
+  for (const [key, isClose] of CLOSE_KEY_VECTORS) assert.equal(isCloseRequestKey(key), isClose, `close key '${key}'`);
 });
 
-test('find and top-layer roots', () => {
+test('find', () => {
   const o = open([POP, MOD, TOAST]).overlays;
   assert.equal(o.find(T), 2);
   assert.equal(o.find(0), -1);
-  assert.equal(o.topLayerRootOf(5), M, "a nested node's root is the modal");
-  assert.equal(open([POP]).overlays.topLayerRootOf(8), 0, 'not in the top layer');
 });
 
-test('the policy is a snapshot that survives the frame memory being reused', () => {
-  const o = open([MOD]).overlays;
+test('the items and tree are a snapshot that survives the frame memory being reused', () => {
+  const s = open([MOD, NESTED]);
+  const o = s.overlays;
   new Uint8Array(lastItems.buffer).fill(0xff);
   assert.equal(o.nodeId(0), M, 'items were copied');
-  assert.deepEqual(o.pressOutcome(5, 5, 0), [OverlayPress.blockedByModal, M]);
-  assert.deepEqual(o.pressOutcome(150, 150, 0), [OverlayPress.inside, M]);
+  assert.ok(o.isWithin(N, M) && o.isWithin(M, M) && !o.isWithin(M, N) && !o.isWithin(2, M), 'captured tree');
+  assert.ok(!o.isWithin(N | (1 << 24), M) && !o.isWithin(99, 1), 'stale or out of range');
+  const dismissed: number[] = [];
+  assert.deepEqual(o.pressOutcome(5, 5, 2, (id) => dismissed.push(id)), { outcome: OverlayPress.lightDismiss, target: N, modalBarrier: true });
+  assert.deepEqual(dismissed, [N], 'the popover above the modal closes, the modal blocks');
+  assert.equal(o.pressOutcome(155, 155, N).outcome, OverlayPress.inside, 'hit by tree');
+  assert.equal(open([TOAST]).overlays.pressOutcome(5, 5, 0).outcome, OverlayPress.none);
 });
 
 test('top-layer states and validation', () => {

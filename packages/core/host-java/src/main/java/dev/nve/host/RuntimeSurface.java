@@ -588,7 +588,8 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         return st;
     }
 
-    /** Topmost interactive raw {@code NodeId} at {@code (x, y)}, or {@code 0}. */
+    /** Topmost interactive raw {@code NodeId} at {@code (x, y)}, or {@code 0} (also inside a frame). */
+    @Override
     public int hitTest(float x, float y) {
         if (handle == 0L || inFrame) return 0;
         out[0] = 0;

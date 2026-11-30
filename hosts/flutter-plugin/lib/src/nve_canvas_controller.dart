@@ -230,10 +230,12 @@ class NveCanvasController extends ChangeNotifier {
         return i == null ? null : t.s.nodeId(i);
       });
 
-  /// Dispatches a non-bubbling `"close"` custom event to overlay [nodeId].
-  void dispatchClose(int nodeId) => dispatch([
-        RuntimeEvent.custom(nodeId, 'close', flags: nveEventFlagNoBubble, timestampUs: _nowUs()),
-      ]);
+  /// Dispatches a non-bubbling `"close"` custom event to every overlay of [nodeIds] (front to
+  /// back), in one batch.
+  void dispatchClose(List<int> nodeIds) {
+    final ts = _nowUs();
+    dispatch([for (final id in nodeIds) RuntimeEvent.custom(id, 'close', flags: nveEventFlagNoBubble, timestampUs: ts)]);
+  }
 
   /// The runtime's `close_target` scene fact of the latest published frame: the overlay an
   /// unconsumed `Escape` / `GoBack` key down closes (`0`: none). Drives the synchronous "consume
@@ -297,10 +299,11 @@ class NveCanvasController extends ChangeNotifier {
     return consumed;
   }
 
-  /// Outcome of a primary pointer DOWN at [point] against the open top-layer overlays, and the
-  /// overlay it names (`0` for [OverlayPress.none]).
-  (OverlayPress, int) topLayerPress(Offset point) =>
-      isDisposed ? (OverlayPress.none, 0) : withTree((t) => t.topLayerPress(point, walk: _walk));
+  /// Outcome of a primary pointer DOWN at [point] against the open top-layer overlays; [dismiss]
+  /// receives every overlay a light dismiss closes, front to back.
+  TopLayerPress topLayerPress(Offset point, [void Function(int nodeId)? dismiss]) => isDisposed
+      ? (outcome: OverlayPress.none, target: 0, modalBarrier: false)
+      : withTree((t) => t.topLayerPress(point, walk: _walk, dismiss: dismiss));
 
   /// `true` when [point] lands on a modal or scrim backdrop that blocks background scrolling.
   bool isBlockedByModalBackdrop(Offset point) => !isDisposed && withTree((t) => t.isBlockedByModalBackdrop(point, walk: _walk));

@@ -1,18 +1,18 @@
 /**
  * The frame's top-layer overlays (`NveSceneView::overlays`, back to front) and their
  * `top_layer_states` scene fact, validated once, plus the one overlay check that needs the host's
- * hit test: the pointer-press outcome (light dismiss with anchor exclusion, modal barrier) of the
- * Skia shell reference. The topmost modal and the close-request target are runtime scene facts
- * (`SceneReader.facts`), never derived here. Items are read by index, never decoded into objects.
+ * hit node: the pointer-press outcome ({@link topLayerPress}), the HTML "hide popovers until" rule
+ * of the Rust reference `nve_layout::hide_popovers_until`, pinned by the generated conformance
+ * vectors ([INV:top-layer-policy-conformance]). The topmost modal and the close-request target are
+ * runtime scene facts (`SceneReader.facts`), never derived here. Items are read by index, never
+ * decoded into objects.
  *
- * The items and the derived press inputs (each overlay's enclosing open overlay, its anchor's
- * viewport box) are a snapshot: `pressOutcome` stays valid after the frame's linear memory is
- * reused. `topLayerState` / `topLayerRootOf` read the
- * frame and are valid only while it is.
+ * The items and, while an overlay is open, the scene tree's parent links are a snapshot:
+ * `pressOutcome` / `isWithin` stay valid after the frame's linear memory is reused.
+ * `topLayerState` reads the frame and is valid only while it is.
  */
 import {
   NVE_OVERLAY_FLAG_BACKDROP_SCRIM,
-  NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE,
   NVE_OVERLAY_FLAG_LIGHT_DISMISS,
   NVE_OVERLAY_FLAG_MASK,
   NVE_OVERLAY_FLAG_MODAL,
@@ -28,31 +28,116 @@ import { isIntIn } from './table_reader.ts';
 
 const OVL = NVE_OVERLAY_ITEM_LAYOUT;
 
-/** Outcome of {@link OverlaySlab.pressOutcome}. */
+/** Outcome kind of {@link topLayerPress}. */
 export const OverlayPress = {
   /** No open overlay reacts; the press reaches the scene. */
   none: 0,
-  /** The press lands inside the overlay `pressOutcome` names. */
+  /** The press lands inside an open overlay or on an active anchor. */
   inside: 1,
-  /** Send `close` to the overlay `pressOutcome` names. */
+  /** Send `close` to every dismissed overlay, one batch. */
   lightDismiss: 2,
-  /** The modal `pressOutcome` names blocks the press (no close). */
+  /** Outside a modal without light dismiss: the press is swallowed. */
   blockedByModal: 3,
 } as const;
 export type OverlayPress = (typeof OverlayPress)[keyof typeof OverlayPress];
 
-const NO_PRESS: readonly [OverlayPress, number] = [OverlayPress.none, 0];
+/** The decision of {@link topLayerPress}. */
+export interface TopLayerPress {
+  readonly outcome: OverlayPress;
+  /** `lightDismiss`: the backmost overlay closed; else `0`. */
+  readonly target: number;
+  /** The press must not reach anything below (a modal stopped it). */
+  readonly modalBarrier: boolean;
+}
+
+/** Inclusive scene-tree containment: `node` is `ancestor` or lies within its subtree. */
+export interface TopLayerTree {
+  isWithin(node: number, ancestor: number): boolean;
+}
+
+/**
+ * The "hide popovers until" outcome of a primary pointer DOWN at viewport `(x, y)` on hit node
+ * `hit` (`0`: none) over the little-endian `NveOverlayItem`s of `items` (back to front). Only
+ * light-dismiss overlays and the topmost modal take part; a manual overlay never stops the walk
+ * and never closes, but a press inside it lands in an open overlay (`inside` when nothing closes,
+ * never blocked by the modal below it). The walk stops at the first overlay taking part that
+ * contains the press (hit within it, or inside its box), at the first light-dismiss overlay whose
+ * active anchor holds the hit (an anchor made inert by a modal is no anchor), and at the topmost
+ * modal. `dismiss` receives every overlay to close, front to back.
+ */
+export function topLayerPress(
+  items: DataView,
+  x: number,
+  y: number,
+  hit: number,
+  tree: TopLayerTree,
+  dismiss: (nodeId: number) => void = () => {},
+): TopLayerPress {
+  const count = items.byteLength / OVL.size;
+  const node = (i: number): number => items.getUint32(i * OVL.size + OVL.nodeId, true);
+  const flags = (i: number): number => items.getUint16(i * OVL.size + OVL.flags, true);
+  const within = (n: number): boolean => hit !== 0 && n !== 0 && tree.isWithin(hit, n);
+  let modal = count;
+  for (let i = count - 1; i >= 0; i--) {
+    if ((flags(i) & NVE_OVERLAY_FLAG_MODAL) !== 0) {
+      modal = i;
+      break;
+    }
+  }
+  const hitActive = (): boolean => {
+    for (let i = modal; i < count; i++) if (within(node(i))) return true;
+    return modal === count;
+  };
+  let from = count;
+  let barrier = false;
+  let inside = false;
+  for (let i = count - 1; i >= 0; i--) {
+    const at = i * OVL.size;
+    const light = (flags(i) & NVE_OVERLAY_FLAG_LIGHT_DISMISS) !== 0;
+    const w = items.getFloat32(at + OVL.width, true);
+    const h = items.getFloat32(at + OVL.height, true);
+    const rx = items.getFloat32(at + OVL.x, true);
+    const ry = items.getFloat32(at + OVL.y, true);
+    const contained = within(node(i)) || (w > 0 && h > 0 && x >= rx && y >= ry && x <= rx + w && y <= ry + h);
+    if (i !== modal && !light) {
+      inside ||= contained;
+      continue;
+    }
+    if (contained) {
+      inside = true;
+      break;
+    }
+    if (i === modal) {
+      barrier = !inside;
+      if (light) from = i;
+      break;
+    }
+    if (within(items.getUint32(at + OVL.anchorNodeId, true)) && hitActive()) {
+      inside = true;
+      break;
+    }
+    from = i;
+  }
+  if (from === count) {
+    return { outcome: barrier ? OverlayPress.blockedByModal : inside ? OverlayPress.inside : OverlayPress.none, target: 0, modalBarrier: barrier };
+  }
+  for (let i = count - 1; i >= from; i--) {
+    if ((flags(i) & NVE_OVERLAY_FLAG_LIGHT_DISMISS) !== 0) dismiss(node(i));
+  }
+  return { outcome: OverlayPress.lightDismiss, target: node(from), modalBarrier: barrier };
+}
 
 /** Per-slot validation stamps shared by every slab: rejects duplicate ids in O(n) without clearing. */
 let seen = new Uint32Array(0);
 let stamp = 0;
 
-export class OverlaySlab {
+export class OverlaySlab implements TopLayerTree {
   readonly count: number;
   private readonly items: DataView;
   private readonly states: Uint8Array;
-  private readonly parentOverlay: Int32Array;
-  private readonly anchorBox: Float32Array;
+  /** Captured live node id per slot (`0`: dead) and its parent id, while an overlay is open. */
+  private readonly treeIds: Uint32Array;
+  private readonly treeParents: Uint32Array;
   private readonly scene: SceneReader;
 
   /**
@@ -100,9 +185,14 @@ export class OverlaySlab {
       }
     }
     this.items = this.count === 0 ? items : new DataView(items.buffer.slice(items.byteOffset, items.byteOffset + items.byteLength));
-    this.parentOverlay = new Int32Array(this.count);
-    this.anchorBox = new Float32Array(4 * this.count);
-    this.derive();
+    const slots = this.count === 0 ? 0 : cap;
+    this.treeIds = new Uint32Array(slots);
+    this.treeParents = new Uint32Array(slots);
+    for (let i = 1; i < slots; i++) {
+      if (!scene.isLive(i)) continue;
+      this.treeIds[i] = scene.nodeId(i);
+      this.treeParents[i] = scene.parentId(i);
+    }
   }
 
   // ---- items (back to front) ---------------------------------------------------------------
@@ -160,11 +250,6 @@ export class OverlaySlab {
     return (this.flags(i) & NVE_OVERLAY_FLAG_LIGHT_DISMISS) !== 0;
   }
 
-  /** Takes close requests (hosts forward `Escape` / Back as a key; the runtime closes). */
-  closeOnEscape(i: number): boolean {
-    return (this.flags(i) & NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE) !== 0;
-  }
-
   private at(i: number): number {
     if (!isIntIn(i, 0, this.count - 1)) throw new RangeError(`overlay ${i} outside ${this.count}`);
     return i * OVL.size;
@@ -192,104 +277,20 @@ export class OverlaySlab {
     return idx <= 0 ? NVE_TOP_LAYER_STATE_NONE : (this.states[idx] ?? NVE_TOP_LAYER_STATE_NONE);
   }
 
-  /**
-   * The open top-layer root whose subtree holds `nodeId` (itself when it is one), or `0`: the
-   * `hitRoot` of {@link pressOutcome} for a host that hit-tests the scene. O(depth).
-   */
-  topLayerRootOf(nodeId: number): number {
-    let cur = nodeId >>> 0;
-    for (let depth = 0; cur !== 0 && depth < this.scene.nodeCapacity; depth++) {
-      const idx = this.scene.indexOf(cur);
-      if (idx <= 0) return 0;
-      if (this.states[idx] === NVE_TOP_LAYER_STATE_HOISTED) return cur;
-      cur = this.scene.parentId(idx);
-    }
-    return 0;
-  }
-
-  /**
-   * Outcome of a primary pointer DOWN at viewport `(x, y)` and the overlay it names (`0` for
-   * `none`); `hitRoot` is the open top-layer root whose subtree the host's hit test landed in (`0`:
-   * none or unknown; see {@link topLayerRootOf}). Front to back: inside an overlay (the hit is in its
-   * subtree, nested open overlays included, or its box contains the point) ends the walk; a modal
-   * closes when light-dismissable and otherwise blocks; a light-dismiss overlay closes unless the
-   * point is on its anchor's viewport box; manual overlays let the press through. Stateless; reads
-   * only this snapshot, so it stays valid after the frame is released.
-   */
-  pressOutcome(x: number, y: number, hitRoot: number): readonly [OverlayPress, number] {
-    const hit = this.find(hitRoot);
-    for (let i = this.count - 1; i >= 0; i--) {
-      if (this.encloses(i, hit) || contains(this.x(i), this.y(i), this.width(i), this.height(i), x, y)) {
-        return [OverlayPress.inside, this.nodeId(i)];
-      }
-      const f = this.flags(i);
-      const dismiss = (f & NVE_OVERLAY_FLAG_LIGHT_DISMISS) !== 0;
-      if ((f & NVE_OVERLAY_FLAG_MODAL) !== 0) {
-        return [dismiss ? OverlayPress.lightDismiss : OverlayPress.blockedByModal, this.nodeId(i)];
-      }
-      if (dismiss) {
-        const a = 4 * i;
-        const box = this.anchorBox;
-        if (!contains(box[a]!, box[a + 1]!, box[a + 2]!, box[a + 3]!, x, y)) return [OverlayPress.lightDismiss, this.nodeId(i)];
-        break;
-      }
-    }
-    return NO_PRESS;
-  }
-
-  /** Overlay `outer` is overlay `inner` or encloses it through nested open overlays. */
-  private encloses(outer: number, inner: number): boolean {
-    for (let k = inner, depth = 0; k >= 0 && depth <= this.count; depth++) {
-      if (k === outer) return true;
-      k = this.parentOverlay[k]!;
+  /** Inclusive containment over the captured tree (valid after the frame is reused). O(depth). */
+  isWithin(node: number, ancestor: number): boolean {
+    let cur = node >>> 0;
+    for (let depth = 0; cur !== 0 && depth <= this.treeIds.length; depth++) {
+      const idx = cur & 0xffffff;
+      if (idx >= this.treeIds.length || this.treeIds[idx] !== cur) return false;
+      if (cur === ancestor >>> 0) return true;
+      cur = this.treeParents[idx]!;
     }
     return false;
   }
 
-  /** Derives each overlay's enclosing open overlay and its anchor's viewport box from the frame. */
-  private derive(): void {
-    for (let i = 0; i < this.count; i++) {
-      const parent = this.scene.parentId(this.scene.indexOf(this.nodeId(i)));
-      this.parentOverlay[i] = parent === 0 ? -1 : this.find(this.topLayerRootOf(parent));
-      this.anchorBox[4 * i + 2] = -1;
-      const anchor = this.scene.indexOf(this.anchorNodeId(i));
-      if (anchor > 0) {
-        const [rx, ry, rw, rh] = this.scene.rect(anchor);
-        const [dx, dy] = this.visualOffset(anchor);
-        this.anchorBox.set([rx + dx, ry + dy, Math.max(rw, 0), Math.max(rh, 0)], 4 * i);
-      }
-    }
+  /** {@link topLayerPress} over the captured items and tree; stateless. */
+  pressOutcome(x: number, y: number, hit: number, dismiss?: (nodeId: number) => void): TopLayerPress {
+    return topLayerPress(this.items, x, y, hit >>> 0, this, dismiss);
   }
-
-  /**
-   * Viewport-space offset of live slot `index`'s published (pre-scroll) rect: minus every scrolled
-   * ancestor's shift, re-based onto the published origin of the open top-layer root it is hoisted
-   * under.
-   */
-  visualOffset(index: number): [number, number] {
-    let dx = 0;
-    let dy = 0;
-    for (let cur = index, depth = 0; cur > 0 && depth < this.scene.nodeCapacity; depth++) {
-      if (cur !== index) {
-        const [sx, sy] = this.scene.scrollShift(cur);
-        dx -= sx;
-        dy -= sy;
-      }
-      const k = this.states[cur] === NVE_TOP_LAYER_STATE_HOISTED ? this.find(this.scene.nodeId(cur)) : -1;
-      if (k >= 0) {
-        const [bx, by] = this.scene.rect(cur);
-        dx += this.x(k) - bx;
-        dy += this.y(k) - by;
-        break;
-      }
-      const p = this.scene.indexOf(this.scene.parentId(cur));
-      if (p <= 0 || p === cur) break;
-      cur = p;
-    }
-    return [dx, dy];
-  }
-}
-
-function contains(rx: number, ry: number, rw: number, rh: number, x: number, y: number): boolean {
-  return rw >= 0 && x >= rx && y >= ry && x < rx + rw && y < ry + rh;
 }

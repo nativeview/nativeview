@@ -274,18 +274,20 @@ class RenderNveCanvas extends RenderBox {
         focusNode?.requestFocus();
         // Light dismiss and focus move only on a primary press (W3C `isPrimary` with button 0, the
         // Skia / Web rule): the first pointer of a gesture with the primary button alone. The
-        // dismissing press and any press blocked by a modal barrier reach nothing beneath.
+        // dismissing press and any press behind a modal barrier reach nothing beneath.
         final primary = buttons == kPrimaryButton && _gestures.isEmpty;
-        switch (c.topLayerPress(p)) {
-          case (OverlayPress.lightDismiss, final target):
+        final dismissed = <int>[];
+        final press = c.topLayerPress(p, dismissed.add);
+        switch (press.outcome) {
+          case OverlayPress.lightDismiss:
             if (primary) {
-              c.dispatchClose(target);
+              c.dispatchClose(dismissed);
               return;
             }
-            if (c.isBlockedByModalBackdrop(p)) {
+            if (press.modalBarrier) {
               return;
             }
-          case (OverlayPress.blockedByModal, _):
+          case OverlayPress.blockedByModal:
             return;
           default:
         }

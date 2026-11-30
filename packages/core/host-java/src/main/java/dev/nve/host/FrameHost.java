@@ -25,6 +25,12 @@ public interface FrameHost {
      */
     boolean dispatchesSynchronously();
 
+    /**
+     * Topmost interactive raw {@code NodeId} at surface point {@code (x, y)} (logical points), or
+     * {@code 0}: the hit node of the top-layer press policy ({@link OverlaySlab#pressOutcome}).
+     */
+    int hitTest(float x, float y);
+
     /** Syncs the runtime scroll offset of {@code nodeId} after a native scroll; a {@code STATUS_*} code. */
     int scrollBy(int nodeId, float dx, float dy);
 

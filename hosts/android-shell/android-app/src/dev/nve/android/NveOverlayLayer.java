@@ -16,6 +16,7 @@ import dev.nve.host.generated.NveAbi;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.IntConsumer;
 
 /**
  * Manages the persistent bottom {@code contentRoot} and top {@code overlayRoot} layers inside the
@@ -196,11 +197,12 @@ final class NveOverlayLayer {
 
     /**
      * The overlay root: it resolves every gesture's first DOWN once against the open overlays
-     * ({@link OverlaySlab#pressOutcome}, the Skia shell rule) before any child sees it:
+     * ({@link OverlaySlab#pressOutcome} on the runtime's hit node, the shared "hide popovers
+     * until" rule) before any child sees it:
      * <ul>
-     *   <li>light dismiss: a primary press ({@link #isPrimaryPress}) sends {@code close} to the
-     *       target; a modal swallows the gesture either way, a popover lets it reach what lies
-     *       beneath;</li>
+     *   <li>light dismiss: a primary press ({@link #isPrimaryPress}) sends {@code close} to every
+     *       dismissed overlay in one batch; behind a modal barrier the gesture is swallowed either
+     *       way, otherwise it reaches what lies beneath;</li>
      *   <li>blocked by a modal: the whole gesture is swallowed (nothing beneath scrolls);</li>
      *   <li>inside an overlay: its views get the gesture, which never falls through to the content
      *       beneath;</li>
@@ -215,6 +217,13 @@ final class NveOverlayLayer {
         private boolean blocking;
         /** The current gesture started inside an overlay: consumed even when no view handles it. */
         private boolean inside;
+        /** Overlays the current press light-dismisses, front to back (reused). */
+        private int[] dismissed = new int[4];
+        private int dismissedCount;
+        private final IntConsumer collect = id -> {
+            if (dismissedCount == dismissed.length) dismissed = java.util.Arrays.copyOf(dismissed, 2 * dismissedCount);
+            dismissed[dismissedCount++] = id;
+        };
 
         PressLayer(Context context) {
             super(context);
@@ -232,7 +241,10 @@ final class NveOverlayLayer {
                 blocking = inside = false;
                 final OverlaySlab ov = overlays;
                 if (ov != null && ov.count() > 0) {
-                    resolve(ov, ov.pressOutcome(ev.getX() / density, ev.getY() / density, 0), isPrimaryPress(ev));
+                    final float x = ev.getX() / density;
+                    final float y = ev.getY() / density;
+                    dismissedCount = 0;
+                    resolve(ov.pressOutcome(x, y, surface.hitTest(x, y), collect), isPrimaryPress(ev));
                 }
             }
             if (blocking) return true;
@@ -249,12 +261,18 @@ final class NveOverlayLayer {
             return (ev.getButtonState() & ~MotionEvent.BUTTON_PRIMARY) == 0;
         }
 
-        private void resolve(OverlaySlab ov, long press, boolean primary) {
-            final int target = OverlaySlab.pressTarget(press);
+        private void resolve(long press, boolean primary) {
             switch (OverlaySlab.pressKind(press)) {
                 case OverlaySlab.PRESS_LIGHT_DISMISS:
-                    if (primary) surface.send(r -> r.custom(target, NveSceneRenderer.now(), "close", null, NveAbi.EVENT_FLAG_NO_BUBBLE));
-                    blocking = ov.isModal(ov.find(target));
+                    final int[] ids = dismissed;
+                    final int n = dismissedCount;
+                    if (primary) {
+                        surface.send(r -> {
+                            final long ts = NveSceneRenderer.now();
+                            for (int i = 0; i < n; i++) r.custom(ids[i], ts, "close", null, NveAbi.EVENT_FLAG_NO_BUBBLE);
+                        });
+                    }
+                    blocking = OverlaySlab.pressBarrier(press);
                     break;
                 case OverlaySlab.PRESS_BLOCKED_BY_MODAL:
                     blocking = true;

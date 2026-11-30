@@ -5,39 +5,41 @@ import dev.nve.host.generated.NveSceneFacts;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.function.IntConsumer;
 
 /**
  * The frame's top-layer overlays ({@code NveSceneView::overlays}, back to front) and
  * their {@code top_layer_states} scene fact, validated once on attach, plus the one overlay check
- * that needs the host's hit test: the pointer-press outcome (light dismiss with anchor exclusion,
- * modal barrier) of the Skia shell reference. The topmost modal and the close-request target are
- * runtime scene facts ({@link SceneReader#facts()}), never derived here.
+ * that needs the host's hit node: the pointer-press outcome ({@link #press}), the HTML "hide
+ * popovers until" rule of the Rust reference {@code nve_layout::hide_popovers_until}, pinned by
+ * the generated conformance vectors ([INV:top-layer-policy-conformance]). The close-request
+ * target is the runtime's {@code close_target} scene fact ({@link SceneReader#facts()}), never
+ * derived here.
  *
- * <p>Items are copied into reused owned memory together with what the policy derives from the
- * scene (each overlay's enclosing open overlay, its anchor's viewport box), so the items and the
- * policy stay valid after the reader detaches, until it attaches the next frame: hosts answer
- * input that arrives between frames. Only {@link #topLayerState} and {@link #topLayerRootOf} read
- * the live frame. Every read is allocation-free.
+ * <p>Items are copied into reused owned memory together with the scene tree's parent links (only
+ * while an overlay is open), so the items and {@link #pressOutcome} stay valid after the reader
+ * detaches, until it attaches the next frame: hosts answer input that arrives between frames. Only
+ * {@link #topLayerState} reads the live frame. Every read is allocation-free.
  */
-public final class OverlaySlab {
+public final class OverlaySlab implements TopLayerTree {
     /** {@link #pressKind}: no open overlay reacts (the press reaches the scene). */
     public static final int PRESS_NONE = 0;
-    /** {@link #pressKind}: the press lands inside overlay {@link #pressTarget}. */
+    /** {@link #pressKind}: the press lands inside an open overlay or on an active anchor. */
     public static final int PRESS_INSIDE = 1;
-    /** {@link #pressKind}: send {@code close} to overlay {@link #pressTarget}. */
+    /** {@link #pressKind}: send {@code close} to every dismissed overlay, one batch. */
     public static final int PRESS_LIGHT_DISMISS = 2;
-    /** {@link #pressKind}: modal {@link #pressTarget} blocks the press (no close). */
+    /** {@link #pressKind}: outside a modal without light dismiss: the press is swallowed. */
     public static final int PRESS_BLOCKED_BY_MODAL = 3;
 
     private static final int ITEM = NveRuntimeAbi.SIZEOF_OVERLAY_ITEM;
+    private static final long BARRIER = 1L << 8;
 
     private final SceneReader scene;
     private ByteBuffer items = ByteBuffer.allocate(0).order(ByteOrder.LITTLE_ENDIAN);
     private int count;
-    /** Index of the open overlay enclosing overlay {@code i} in the scene tree, or {@code -1}. */
-    private int[] parentOverlay = new int[0];
-    /** Viewport box {@code (x, y, w, h)} of overlay {@code i}'s anchor; {@code w < 0} when unanchored. */
-    private float[] anchorBox = new float[0];
+    /** Captured live node id per slot ({@code 0}: dead) and its parent id, while overlays are open. */
+    private int[] treeIds = new int[0];
+    private int[] treeParents = new int[0];
     /** The attached frame's validated scene facts ({@code top_layer_states}); null when detached. */
     private NveSceneFacts states;
     private int capacity;
@@ -101,23 +103,24 @@ public final class OverlaySlab {
         pendingCount = n;
     }
 
-    /** Copies the validated items and derives the policy inputs once every scene slab is bound. */
+    /** Copies the validated items, and the tree links {@link #isWithin} needs while one is open. */
     void capture() {
         final int n = pendingCount;
         if (items.capacity() < n * ITEM) {
             items = ByteBuffer.allocate(Math.max(n * ITEM, items.capacity() * 2)).order(ByteOrder.LITTLE_ENDIAN);
-            parentOverlay = new int[items.capacity() / ITEM];
-            anchorBox = new float[4 * parentOverlay.length];
         }
         for (int b = 0; b < n * ITEM; b += 4) items.putInt(b, pending.getInt(pendingBase + b));
         count = n;
         pending = null;
-        for (int i = 0; i < n; i++) {
-            final int parentIdx = scene.resolve(scene.parent(SceneReader.indexOf(nodeId(i))));
-            parentOverlay[i] = parentIdx > 0 ? find(topLayerRootOf(scene.nodeId(parentIdx))) : -1;
-            final int anchor = anchorNodeId(i);
-            anchorBox[4 * i + 2] = -1f;
-            if (anchor != 0) resolveViewportBox(SceneReader.indexOf(anchor), 4 * i);
+        if (n == 0) return;
+        if (treeIds.length < capacity) {
+            treeIds = new int[capacity];
+            treeParents = new int[capacity];
+        }
+        for (int i = 0; i < treeIds.length; i++) {
+            final boolean live = i > 0 && i < capacity && scene.isLive(i);
+            treeIds[i] = live ? scene.nodeId(i) : 0;
+            treeParents[i] = live ? scene.parent(i) : 0;
         }
     }
 
@@ -144,35 +147,6 @@ public final class OverlaySlab {
         final int at = rowsBase + idx * NveRuntimeAbi.SIZEOF_NODE_ROW;
         return (rows.get(at + NveRuntimeAbi.NODE_ROW_OFFSET_FLAGS) & NveRuntimeAbi.NODE_ROW_FLAG_LIVE) != 0
                 && (rows.get(at + NveRuntimeAbi.NODE_ROW_OFFSET_GENERATION) & 0xFF) == SceneReader.generationOf(nodeId);
-    }
-
-    /**
-     * Writes live slot {@code index}'s viewport box into {@code anchorBox[at..at+4)}: its unscrolled
-     * layout rect minus every scrolled ancestor's offset, re-based onto the published origin of
-     * the open top-layer root it is hoisted under.
-     */
-    private void resolveViewportBox(int index, int at) {
-        float dx = 0f;
-        float dy = 0f;
-        for (int cur = index, depth = 0; cur > 0 && depth < capacity; depth++) {
-            final int id = scene.nodeId(cur);
-            if (cur != index) {
-                dx -= scene.scrollX(id);
-                dy -= scene.scrollY(id);
-            }
-            final int k = states.topLayerStatesAt(cur) == NveRuntimeAbi.TOP_LAYER_STATE_HOISTED ? find(id) : -1;
-            if (k >= 0) {
-                dx += x(k) - scene.x(cur);
-                dy += y(k) - scene.y(cur);
-                break;
-            }
-            final int parent = scene.parent(cur);
-            cur = parent == 0 ? 0 : scene.resolve(parent);
-        }
-        anchorBox[at] = scene.x(index) + dx;
-        anchorBox[at + 1] = scene.y(index) + dy;
-        anchorBox[at + 2] = Math.max(0f, scene.width(index));
-        anchorBox[at + 3] = Math.max(0f, scene.height(index));
     }
 
     // ---- items (back to front) ---------------------------------------------------------------
@@ -240,11 +214,6 @@ public final class OverlaySlab {
         return (flags(i) & NveRuntimeAbi.OVERLAY_FLAG_LIGHT_DISMISS) != 0;
     }
 
-    /** Takes close requests (hosts forward {@code Escape} / Back as a key; the runtime closes). */
-    public boolean closeOnEscape(int i) {
-        return (flags(i) & NveRuntimeAbi.OVERLAY_FLAG_CLOSE_ON_ESCAPE) != 0;
-    }
-
     private int at(int i, int offset) {
         if (i < 0 || i >= count) throw new IndexOutOfBoundsException("overlay " + i + " of " + count);
         return i * ITEM + offset;
@@ -276,77 +245,127 @@ public final class OverlaySlab {
     }
 
     /**
-     * The open top-layer root whose subtree holds {@code nodeId} in the attached frame (itself
-     * when it is one), or {@code 0}: the {@code hitRoot} of {@link #pressOutcome} for a host that
-     * hit-tests the scene itself. O(depth).
+     * Inclusive containment over the captured tree (valid after detach, like the items): stale or
+     * dead ids contain nothing. O(depth).
      */
-    public int topLayerRootOf(int nodeId) {
-        int cur = nodeId;
-        for (int depth = 0; cur != 0 && depth < capacity; depth++) {
-            if (topLayerState(cur) == NveRuntimeAbi.TOP_LAYER_STATE_HOISTED) return cur;
-            final int idx = scene.resolve(cur);
-            if (idx <= 0) return 0;
-            cur = scene.parent(idx);
-        }
-        return 0;
-    }
-
-    /**
-     * Outcome of a primary pointer DOWN at viewport {@code (x, y)}, packed as
-     * {@code target << 32 | kind} (read with {@link #pressKind} / {@link #pressTarget}; target
-     * {@code 0} for {@link #PRESS_NONE}). {@code hitRoot} is the open top-layer root whose subtree
-     * the host's hit test landed in ({@code 0}: none or unknown, e.g. a scrim was hit). Front to
-     * back: inside an overlay (the hit is in its subtree, nested open overlays included, or its box
-     * contains the point) ends the walk; a modal closes when light-dismissable and otherwise
-     * blocks; a light-dismiss overlay closes unless the point is on its anchor; manual overlays let
-     * the press through. Stateless: concurrent or interleaved presses never see each other.
-     *
-     * <p>This is the only overlay policy hosts evaluate: which overlay is modal and which one a
-     * close request reaches are the runtime's {@code topmost_modal} / {@code close_target} scene
-     * facts ({@link SceneReader#facts()}).
-     */
-    public long pressOutcome(float x, float y, int hitRoot) {
-        final int hit = find(hitRoot);
-        for (int i = count - 1; i >= 0; i--) {
-            if (encloses(i, hit) || contains(x(i), y(i), width(i), height(i), x, y)) return press(PRESS_INSIDE, i);
-            final int f = flags(i);
-            final boolean dismiss = (f & NveRuntimeAbi.OVERLAY_FLAG_LIGHT_DISMISS) != 0;
-            if ((f & NveRuntimeAbi.OVERLAY_FLAG_MODAL) != 0) return press(dismiss ? PRESS_LIGHT_DISMISS : PRESS_BLOCKED_BY_MODAL, i);
-            if (dismiss) {
-                final int a = 4 * i;
-                if (!contains(anchorBox[a], anchorBox[a + 1], anchorBox[a + 2], anchorBox[a + 3], x, y)) {
-                    return press(PRESS_LIGHT_DISMISS, i);
-                }
-                break;
-            }
-        }
-        return PRESS_NONE;
-    }
-
-    /** {@code PRESS_*} kind of a {@link #pressOutcome} result. */
-    public static int pressKind(long press) {
-        return (int) press;
-    }
-
-    /** Overlay node id a {@link #pressOutcome} result names ({@code 0} for {@link #PRESS_NONE}). */
-    public static int pressTarget(long press) {
-        return (int) (press >>> 32);
-    }
-
-    private long press(int kind, int i) {
-        return ((long) nodeId(i) << 32) | kind;
-    }
-
-    /** Overlay {@code outer} is overlay {@code inner} or encloses it through nested open overlays. */
-    private boolean encloses(int outer, int inner) {
-        for (int k = inner, depth = 0; k >= 0 && depth <= count; depth++) {
-            if (k == outer) return true;
-            k = parentOverlay[k];
+    @Override
+    public boolean isWithin(int node, int ancestor) {
+        int cur = node;
+        for (int depth = 0; cur != 0 && depth <= treeIds.length; depth++) {
+            final int idx = SceneReader.indexOf(cur);
+            if (idx >= treeIds.length || treeIds[idx] != cur) return false;
+            if (cur == ancestor) return true;
+            cur = treeParents[idx];
         }
         return false;
     }
 
-    private static boolean contains(float rx, float ry, float rw, float rh, float x, float y) {
-        return rw >= 0f && x >= rx && y >= ry && x < rx + rw && y < ry + rh;
+    /**
+     * {@link #press} over the captured items and tree: the outcome of a primary pointer DOWN at
+     * viewport {@code (x, y)} on hit node {@code hit} ({@code 0}: none). Stateless.
+     */
+    public long pressOutcome(float x, float y, int hit, IntConsumer dismiss) {
+        return press(items, count, x, y, hit, this, dismiss);
+    }
+
+    /**
+     * The "hide popovers until" outcome of a primary pointer DOWN at viewport {@code (x, y)} on
+     * hit node {@code hit} ({@code 0}: none) over {@code count} little-endian {@code NveOverlayItem}s
+     * at {@code items[0..)} (back to front). Only light-dismiss overlays and the topmost modal take
+     * part; a manual overlay never stops the walk and never closes, but a press inside it lands in
+     * an open overlay ({@link #PRESS_INSIDE} when nothing closes, never blocked by the modal below
+     * it). The walk stops at the first overlay taking part that contains the press (hit within it,
+     * or inside its box), at the first light-dismiss overlay whose active anchor holds the hit (an
+     * anchor made inert by a modal is no anchor), and at the topmost modal. {@code dismiss}
+     * receives every overlay to close, front to back. Packed as {@code target << 32 | barrier << 8
+     * | kind}: read with {@link #pressKind}, {@link #pressTarget} (the backmost overlay closed) and
+     * {@link #pressBarrier}.
+     */
+    public static long press(ByteBuffer items, int count, float x, float y, int hit, TopLayerTree tree, IntConsumer dismiss) {
+        final int modal = topmostModal(items, count);
+        int from = count;
+        boolean barrier = false;
+        boolean inside = false;
+        for (int i = count - 1; i >= 0; i--) {
+            final int at = i * ITEM;
+            final int flags = items.getShort(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_FLAGS) & 0xFFFF;
+            final boolean light = (flags & NveRuntimeAbi.OVERLAY_FLAG_LIGHT_DISMISS) != 0;
+            final boolean contained = within(tree, hit, items.getInt(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_NODE_ID))
+                    || contains(items, at, x, y);
+            if (i != modal && !light) {
+                inside |= contained;
+                continue;
+            }
+            if (contained) {
+                inside = true;
+                break;
+            }
+            if (i == modal) {
+                barrier = !inside;
+                if (light) from = i;
+                break;
+            }
+            if (within(tree, hit, items.getInt(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_ANCHOR_NODE_ID))
+                    && inActiveLayer(items, count, modal, hit, tree)) {
+                inside = true;
+                break;
+            }
+            from = i;
+        }
+        final long flag = barrier ? BARRIER : 0L;
+        if (from == count) return flag | (barrier ? PRESS_BLOCKED_BY_MODAL : inside ? PRESS_INSIDE : PRESS_NONE);
+        for (int i = count - 1; i >= from; i--) {
+            final int at = i * ITEM;
+            if ((items.getShort(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_FLAGS) & NveRuntimeAbi.OVERLAY_FLAG_LIGHT_DISMISS) != 0) {
+                dismiss.accept(items.getInt(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_NODE_ID));
+            }
+        }
+        final long target = items.getInt(from * ITEM + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_NODE_ID) & 0xFFFFFFFFL;
+        return (target << 32) | flag | PRESS_LIGHT_DISMISS;
+    }
+
+    /** {@code PRESS_*} kind of a {@link #press} result. */
+    public static int pressKind(long press) {
+        return (int) press & 0xFF;
+    }
+
+    /** The backmost overlay a {@link #PRESS_LIGHT_DISMISS} closes ({@code 0} otherwise). */
+    public static int pressTarget(long press) {
+        return (int) (press >>> 32);
+    }
+
+    /** The press must not reach anything below (a modal stopped it). */
+    public static boolean pressBarrier(long press) {
+        return (press & BARRIER) != 0L;
+    }
+
+    private static boolean within(TopLayerTree tree, int hit, int node) {
+        return hit != 0 && node != 0 && tree.isWithin(hit, node);
+    }
+
+    /** Paint index of the topmost modal item, {@code count} when none. */
+    private static int topmostModal(ByteBuffer items, int count) {
+        for (int i = count - 1; i >= 0; i--) {
+            if ((items.getShort(i * ITEM + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_FLAGS) & NveRuntimeAbi.OVERLAY_FLAG_MODAL) != 0) return i;
+        }
+        return count;
+    }
+
+    /** {@code hit} takes input: no modal, or it lies within the topmost modal or an overlay above it. */
+    private static boolean inActiveLayer(ByteBuffer items, int count, int modal, int hit, TopLayerTree tree) {
+        if (modal == count) return true;
+        for (int i = modal; i < count; i++) {
+            if (within(tree, hit, items.getInt(i * ITEM + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_NODE_ID))) return true;
+        }
+        return false;
+    }
+
+    /** Inclusive containment of {@code (x, y)} in item {@code at}'s non-empty box (NaN never contains). */
+    private static boolean contains(ByteBuffer items, int at, float x, float y) {
+        final float rx = items.getFloat(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_X);
+        final float ry = items.getFloat(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_Y);
+        final float rw = items.getFloat(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_WIDTH);
+        final float rh = items.getFloat(at + NveRuntimeAbi.OVERLAY_ITEM_OFFSET_HEIGHT);
+        return rw > 0f && rh > 0f && x >= rx && y >= ry && x <= rx + rw && y <= ry + rh;
     }
 }

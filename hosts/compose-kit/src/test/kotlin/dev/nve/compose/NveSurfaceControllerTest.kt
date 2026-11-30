@@ -130,6 +130,8 @@ class FakeRuntimeHost(var scene: TestScene) : NveRuntimeHost {
         return NveRuntimeAbi.STATUS_OK
     }
 
+    override fun hitTest(xDp: Float, yDp: Float): Int = 0
+
     override fun setProps(binMap: ByteArray, outChanged: BooleanArray?): Int {
         if (setPropsStatus != NveRuntimeAbi.STATUS_OK) return setPropsStatus
         propsHistory.add(binMap.copyOf())

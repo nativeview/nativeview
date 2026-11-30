@@ -160,13 +160,16 @@ pub fn check_close_request_forwarding(idx: &RepoIndex) -> Vec<Violation> {
 pub const HOST_SOURCE_EXTS: [&str; 11] = [".rs", ".mm", ".m", ".cpp", ".hpp", ".h", ".kt", ".java", ".dart", ".swift", ".ts"];
 
 /// Host-side close-target derivations the runtime's `close_target` / `topmost_modal` scene facts
-/// replaced; reintroducing one re-derives policy from overlay flags.
-pub const REMOVED_HOST_DERIVATIONS: [&str; 5] = [
+/// replaced; reintroducing one re-derives policy from overlay flags. The per-item
+/// `CLOSE_ON_ESCAPE` accessors are gone from every host runtime for the same reason.
+pub const REMOVED_HOST_DERIVATIONS: [&str; 7] = [
     "topmostDismissible",
     "handleBackOrEscape",
     "handleEscapeKey",
     "topmostCloseRequestTarget",
     "topmost_close_request_target",
+    "overlay_close_on_escape",
+    "closeOnEscape",
 ];
 
 /// Lines (the send's own included) within which a `close` send must show its light-dismiss gate.
@@ -229,12 +232,13 @@ pub fn scan_host_close_sends(rel: &str, raw: &str, out: &mut Vec<Violation>) {
     }
 }
 
-/// Runs `scan` over every tracked non-test, non-generated host source under `hosts/`.
-fn scan_host_sources(idx: &RepoIndex, scan: fn(&str, &str, &mut Vec<Violation>)) -> Vec<Violation> {
+/// Runs `scan` over every tracked non-test host source under the `roots` prefixes (tracked files
+/// only, so the gitignored `.generated.` ones never count).
+fn scan_host_sources(idx: &RepoIndex, roots: &[&str], scan: fn(&str, &str, &mut Vec<Violation>)) -> Vec<Violation> {
     let files: Vec<&String> = idx
         .tracked
         .iter()
-        .filter(|p| p.starts_with("hosts/") && HOST_SOURCE_EXTS.iter().any(|e| p.ends_with(e)) && !is_host_test_path(p))
+        .filter(|p| roots.iter().any(|r| p.starts_with(r)) && HOST_SOURCE_EXTS.iter().any(|e| p.ends_with(e)) && !is_host_test_path(p))
         .collect();
     assert!(files.iter().any(|p| p.ends_with(".kt")) && files.iter().any(|p| p.ends_with(".dart")), "host sources missing");
     let mut violations = Vec::new();
@@ -248,7 +252,7 @@ fn scan_host_sources(idx: &RepoIndex, scan: fn(&str, &str, &mut Vec<Violation>))
 
 /// Every tracked non-test host source under `hosts/` (see [`scan_host_close_sends`]).
 pub fn check_host_close_sends(idx: &RepoIndex) -> Vec<Violation> {
-    scan_host_sources(idx, scan_host_close_sends)
+    scan_host_sources(idx, &["hosts/", "packages/core/host-"], scan_host_close_sends)
 }
 
 /// Whether the quoted literal starting at byte `at` of `line` is a physical-key `code` value
@@ -295,9 +299,11 @@ pub fn scan_host_close_key_literals(rel: &str, raw: &str, out: &mut Vec<Violatio
     }
 }
 
-/// Every tracked non-test host source under `hosts/` (see [`scan_host_close_key_literals`]).
+/// Every tracked non-test host source under `hosts/` (see [`scan_host_close_key_literals`]). The
+/// host runtimes are exempt: their key tables also spell W3C physical `code` values
+/// (`AndroidKeys.code`), and their close-key constants are generated.
 pub fn check_host_close_key_literals(idx: &RepoIndex) -> Vec<Violation> {
-    scan_host_sources(idx, scan_host_close_key_literals)
+    scan_host_sources(idx, &["hosts/"], scan_host_close_key_literals)
 }
 
 #[cfg(test)]

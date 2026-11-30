@@ -161,15 +161,15 @@ final class NveSceneTree {
   }
 
   /// Outcome of a primary pointer DOWN at [point] against the open overlays (the shared
-  /// [OverlaySlab.pressOutcome] policy; the hit root comes from this tree's top-layer hit test)
-  /// and the overlay it names (`0` for [OverlayPress.none]).
-  (OverlayPress, int) topLayerPress(Offset point, {NveTreeWalk? walk}) {
+  /// [OverlaySlab.pressOutcome] policy on this tree's hit node); [dismiss] receives every overlay
+  /// a light dismiss closes, front to back.
+  TopLayerPress topLayerPress(Offset point, {NveTreeWalk? walk, void Function(int nodeId)? dismiss}) {
     final ov = s.overlays;
     if (ov.count == 0) {
-      return (OverlayPress.none, 0);
+      return (outcome: OverlayPress.none, target: 0, modalBarrier: false);
     }
     final hit = deepestAt(point, (_) => true, walk: walk);
-    return ov.pressOutcome(point.dx, point.dy, hit == null ? 0 : ov.topLayerRootOf(s.nodeId(hit)));
+    return ov.pressOutcome(point.dx, point.dy, hit == null ? 0 : s.nodeId(hit), dismiss);
   }
 
   /// `true` when [point] lands on a modal or scrim backdrop that blocks background scroll.

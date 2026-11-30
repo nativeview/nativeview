@@ -1,9 +1,17 @@
 package dev.nve.host;
 
-import static dev.nve.host.OverlaySlab.PRESS_BLOCKED_BY_MODAL;
 import static dev.nve.host.OverlaySlab.PRESS_INSIDE;
 import static dev.nve.host.OverlaySlab.PRESS_LIGHT_DISMISS;
-import static dev.nve.host.OverlaySlab.PRESS_NONE;
+import static dev.nve.host.generated.NveRuntimeAbi.OVERLAY_ITEM_OFFSET_ANCHOR_NODE_ID;
+import static dev.nve.host.generated.NveRuntimeAbi.OVERLAY_ITEM_OFFSET_BACKDROP_COLOR;
+import static dev.nve.host.generated.NveRuntimeAbi.OVERLAY_ITEM_OFFSET_FLAGS;
+import static dev.nve.host.generated.NveRuntimeAbi.OVERLAY_ITEM_OFFSET_HEIGHT;
+import static dev.nve.host.generated.NveRuntimeAbi.OVERLAY_ITEM_OFFSET_LAYER;
+import static dev.nve.host.generated.NveRuntimeAbi.OVERLAY_ITEM_OFFSET_NODE_ID;
+import static dev.nve.host.generated.NveRuntimeAbi.OVERLAY_ITEM_OFFSET_WIDTH;
+import static dev.nve.host.generated.NveRuntimeAbi.OVERLAY_ITEM_OFFSET_X;
+import static dev.nve.host.generated.NveRuntimeAbi.OVERLAY_ITEM_OFFSET_Y;
+import static dev.nve.host.generated.NveRuntimeAbi.SIZEOF_OVERLAY_ITEM;
 import static dev.nve.host.generated.NveRuntimeAbi.OVERLAY_FLAG_CLOSE_ON_ESCAPE;
 import static dev.nve.host.generated.NveRuntimeAbi.OVERLAY_FLAG_LIGHT_DISMISS;
 import static dev.nve.host.generated.NveRuntimeAbi.OVERLAY_FLAG_MODAL;
@@ -11,9 +19,16 @@ import static dev.nve.host.generated.NveRuntimeAbi.TOP_LAYER_STATE_HIDDEN;
 import static dev.nve.host.generated.NveRuntimeAbi.TOP_LAYER_STATE_HOISTED;
 import static dev.nve.host.generated.NveRuntimeAbi.TOP_LAYER_STATE_NONE;
 
+import dev.nve.host.generated.NveSceneFacts;
+import dev.nve.host.generated.TopLayerVectors;
+
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.Arrays;
+
 /**
- * {@link OverlaySlab}: validation, the snapshot that survives detach, and the table-driven
- * press outcomes of the Skia shell reference (the same cases as the Dart and TS suites).
+ * {@link OverlaySlab}: validation, the snapshot (items and tree) that survives detach, and the
+ * generated top-layer conformance vectors of the Rust reference.
  */
 final class OverlaySlabTest {
     private OverlaySlabTest() {}
@@ -62,7 +77,7 @@ final class OverlaySlabTest {
     static final Ov MOD_LD = new Ov(M, MODAL | LD, 100, 100, 200, 200, 0);
     static final Ov NESTED = new Ov(N, LD, 150, 150, 20, 20, 0);
     static final Ov TOAST = new Ov(T, 0, 350, 0, 50, 50, 0);
-    static final Ov SCROLLED_ANCHOR = new Ov(P, LD, 200, 0, 50, 50, 8);
+    static final int ITEM = SIZEOF_OVERLAY_ITEM;
 
     static SceneReader open(Ov... ovs) {
         final PackedSceneBuilder b = scene();
@@ -71,41 +86,56 @@ final class OverlaySlabTest {
     }
 
     static void run(Check c) {
-        press(c);
+        vectors(c);
         policy(c);
         validation(c);
     }
 
-    /** {name, overlays, x, y, hit-root slot, expected outcome, expected target slot}. */
-    static void press(Check c) {
-        final Object[][] cases = {
-            {"no overlays", new Ov[] {}, 5f, 5f, 0, PRESS_NONE, 0},
-            {"inside the popover box", new Ov[] {POP}, 20f, 50f, 0, PRESS_INSIDE, P},
-            {"outside closes the popover", new Ov[] {POP}, 300f, 380f, 0, PRESS_LIGHT_DISMISS, P},
-            {"the anchor never light-dismisses", new Ov[] {POP}, 20f, 15f, 0, PRESS_NONE, 0},
-            {"hit in the subtree beyond the box", new Ov[] {POP}, 300f, 380f, P, PRESS_INSIDE, P},
-            {"modal blocks without light dismiss", new Ov[] {MOD}, 5f, 5f, 0, PRESS_BLOCKED_BY_MODAL, M},
-            {"light-dismiss modal closes", new Ov[] {MOD_LD}, 5f, 5f, 0, PRESS_LIGHT_DISMISS, M},
-            {"inside the modal", new Ov[] {MOD}, 150f, 120f, M, PRESS_INSIDE, M},
-            {"modal body closes its nested popover", new Ov[] {MOD, NESTED}, 120f, 120f, M, PRESS_LIGHT_DISMISS, N},
-            {"nested popover hit", new Ov[] {MOD, NESTED}, 155f, 155f, N, PRESS_INSIDE, N},
-            {"a nested hit is inside the enclosing modal", new Ov[] {NESTED, MOD}, 5f, 5f, N, PRESS_INSIDE, M},
-            {"manual toast is skipped", new Ov[] {POP, TOAST}, 300f, 380f, 0, PRESS_LIGHT_DISMISS, P},
-            {"inside the manual toast", new Ov[] {POP, TOAST}, 360f, 10f, T, PRESS_INSIDE, T},
-            {"popover above the modal closes first", new Ov[] {MOD, POP}, 5f, 390f, 0, PRESS_LIGHT_DISMISS, P},
-            {"scrolled anchor at its viewport box", new Ov[] {SCROLLED_ANCHOR}, 5f, 275f, 0, PRESS_NONE, 0},
-            {"scrolled anchor's unscrolled box closes", new Ov[] {SCROLLED_ANCHOR}, 5f, 325f, 0, PRESS_LIGHT_DISMISS, P},
-        };
-        final PackedSceneBuilder ids = scene();
-        for (Object[] k : cases) {
-            final String name = (String) k[0];
-            final SceneReader s = open((Ov[]) k[1]);
-            final int hit = (int) k[4];
-            final OverlaySlab o = s.overlays();
-            final long press = o.pressOutcome((float) k[2], (float) k[3], hit == 0 ? 0 : ids.nodeId(hit));
-            c.eq(OverlaySlab.pressKind(press), (int) k[5], name);
-            final int target = (int) k[6];
-            c.eq(OverlaySlab.pressTarget(press), target == 0 ? 0 : ids.nodeId(target), name + " target");
+    /**
+     * Every generated conformance vector ([INV:top-layer-policy-conformance]) through
+     * {@link OverlaySlab#press}: the verdicts the Rust reference computed, plus the close keys.
+     */
+    static void vectors(Check c) {
+        final TopLayerVectors.Press[] all = TopLayerVectors.press();
+        c.that(all.length >= 40, "conformance vector count");
+        for (TopLayerVectors.Press v : all) {
+            final ByteBuffer items = ByteBuffer.allocate(v.overlays.length * ITEM).order(ByteOrder.LITTLE_ENDIAN);
+            for (int i = 0; i < v.overlays.length; i++) {
+                final TopLayerVectors.Item o = v.overlays[i];
+                final int at = i * ITEM;
+                items.putInt(at + OVERLAY_ITEM_OFFSET_NODE_ID, o.node)
+                        .putFloat(at + OVERLAY_ITEM_OFFSET_X, o.x)
+                        .putFloat(at + OVERLAY_ITEM_OFFSET_Y, o.y)
+                        .putFloat(at + OVERLAY_ITEM_OFFSET_WIDTH, o.width)
+                        .putFloat(at + OVERLAY_ITEM_OFFSET_HEIGHT, o.height)
+                        .putShort(at + OVERLAY_ITEM_OFFSET_FLAGS, (short) o.flags)
+                        .put(at + OVERLAY_ITEM_OFFSET_LAYER, (byte) o.layer)
+                        .putInt(at + OVERLAY_ITEM_OFFSET_BACKDROP_COLOR, o.color)
+                        .putInt(at + OVERLAY_ITEM_OFFSET_ANCHOR_NODE_ID, o.anchor);
+            }
+            final TopLayerTree tree = (node, ancestor) -> {
+                int cur = node;
+                for (int hops = 0; cur != 0 && hops <= v.tree.length / 2; hops++) {
+                    if (cur == ancestor) return true;
+                    int parent = 0;
+                    for (int k = 0; k < v.tree.length; k += 2) {
+                        if (v.tree[k] == cur) parent = v.tree[k + 1];
+                    }
+                    cur = parent;
+                }
+                return false;
+            };
+            final int[] dismissed = new int[v.overlays.length];
+            final int[] n = {0};
+            final long press = OverlaySlab.press(items, v.overlays.length, v.x, v.y, v.hit, tree, id -> dismissed[n[0]++] = id);
+            c.eq(OverlaySlab.pressKind(press), v.outcome, v.name);
+            c.eq(OverlaySlab.pressTarget(press), v.until, v.name + " until");
+            c.that(OverlaySlab.pressBarrier(press) == v.modalBarrier, v.name + " barrier");
+            c.that(Arrays.equals(Arrays.copyOf(dismissed, n[0]), v.dismissed), v.name + " dismissed " + Arrays.toString(Arrays.copyOf(dismissed, n[0])));
+        }
+        final String[] keys = TopLayerVectors.closeKeys();
+        for (int i = 0; i < keys.length; i++) {
+            c.that(NveSceneFacts.isCloseRequestKey(keys[i]) == TopLayerVectors.isCloseKey(i), "close key '" + keys[i] + "'");
         }
     }
 
@@ -115,17 +145,22 @@ final class OverlaySlabTest {
         c.eq(o.find(ids.nodeId(T)), 2, "find");
         c.eq(o.find(0), -1, "find null");
         c.eq(o.backdropArgb(0), 0x8C0F172A, "RGBA8888 -> ARGB");
-        c.eq(o.topLayerRootOf(ids.nodeId(5)), ids.nodeId(M), "nested node's root is the modal");
-        c.eq(open(POP).overlays().topLayerRootOf(ids.nodeId(8)), 0, "not in the top layer");
 
-        // Items and policy survive detach (input between frames); live-frame reads do not.
-        final SceneReader s = open(MOD);
+        // Items, tree and press survive detach (input between frames); live-frame reads do not.
+        final SceneReader s = open(MOD, NESTED);
         s.detach();
-        c.eq(s.overlays().count(), 1, "items survive detach");
-        final long press = s.overlays().pressOutcome(5f, 5f, 0);
-        c.eq(OverlaySlab.pressKind(press), PRESS_BLOCKED_BY_MODAL, "press survives detach");
-        c.eq(OverlaySlab.pressTarget(press), ids.nodeId(M), "press target survives detach");
-        c.eq(s.overlays().topLayerState(ids.nodeId(M)), TOP_LAYER_STATE_NONE, "states need the live frame");
+        final OverlaySlab d = s.overlays();
+        c.eq(d.count(), 2, "items survive detach");
+        c.that(d.isWithin(ids.nodeId(5), ids.nodeId(M)) && d.isWithin(ids.nodeId(M), ids.nodeId(M)), "captured tree");
+        c.that(!d.isWithin(ids.nodeId(M), ids.nodeId(5)) && !d.isWithin(ids.nodeId(2), ids.nodeId(M)), "not within");
+        c.that(!d.isWithin(ids.nodeId(5) + (1 << 24), ids.nodeId(M)) && !d.isWithin(99, ids.nodeId(1)), "stale or out of range");
+        final int[] closed = {0};
+        final long press = d.pressOutcome(5f, 5f, ids.nodeId(2), id -> closed[0] = id);
+        c.eq(OverlaySlab.pressKind(press), PRESS_LIGHT_DISMISS, "press survives detach");
+        c.eq(closed[0], ids.nodeId(N), "the popover above the modal closes");
+        c.that(OverlaySlab.pressBarrier(press), "the modal still blocks");
+        c.eq(OverlaySlab.pressKind(d.pressOutcome(155f, 155f, ids.nodeId(5), id -> {})), PRESS_INSIDE, "hit by tree");
+        c.eq(d.topLayerState(ids.nodeId(M)), TOP_LAYER_STATE_NONE, "states need the live frame");
     }
 
     static void validation(Check c) {

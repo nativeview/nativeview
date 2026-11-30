@@ -402,7 +402,7 @@ void runRuntimeScene(Check c) {
   c.eq(ov.width(0), 200.0, 'overlay width');
   c.eq(ov.height(0), 120.0, 'overlay height');
   c.eq(ov.layer(0), 2, 'overlay layer');
-  c.that(ov.isModal(0) && ov.hasBackdropScrim(0) && !ov.lightDismiss(0) && ov.closeOnEscape(0), 'overlay flags');
+  c.that(ov.isModal(0) && ov.hasBackdropScrim(0) && !ov.lightDismiss(0) && ov.flags(0) & nveOverlayFlagCloseOnEscape != 0, 'overlay flags');
   c.eq(ov.backdropColor(0), 0xC8030201, 'overlay backdrop color roundtrip');
   c.eq(ov.anchorNodeId(0), 0, 'unanchored overlay');
   c.throwsA<RangeError>(() => ov.nodeId(1), 'overlay index out of range');

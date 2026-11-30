@@ -69,9 +69,9 @@ void main() {
     b.attach(overlayShape, pop);
     b.overlay(pop, const Rect.fromLTWH(10, 40, 60, 40), flags: nveOverlayFlagLightDismiss, layer: 0, anchor: anchor);
     final t = b.tree();
-    expect(t.topLayerPress(const Offset(20, 20)).$1, OverlayPress.none, reason: 'the anchor toggles the popover itself');
-    expect(t.topLayerPress(const Offset(30, 50)).$1, OverlayPress.inside);
-    expect(t.topLayerPress(const Offset(150, 150)), (OverlayPress.lightDismiss, pop));
+    expect(t.topLayerPress(const Offset(20, 20)).outcome, OverlayPress.inside, reason: 'the anchor toggles the popover itself');
+    expect(t.topLayerPress(const Offset(30, 50)).outcome, OverlayPress.inside);
+    expect(t.topLayerPress(const Offset(150, 150)), (outcome: OverlayPress.lightDismiss, target: pop, modalBarrier: false));
   });
 
   test('top-layer hit-testing, scroll isolation, light-dismiss, alert modal, manual toast, and semantics', () {
@@ -117,11 +117,12 @@ void main() {
     expect(tree.isBlockedByModalBackdrop(const Offset(80, 80)), isFalse);
 
     // Pressing on backdrop passes through MANUAL toast and light-dismisses the modal below it.
-    expect(tree.topLayerPress(const Offset(15, 15)), (OverlayPress.lightDismiss, modal));
+    expect(tree.topLayerPress(const Offset(15, 15)), (outcome: OverlayPress.lightDismiss, target: modal, modalBarrier: true));
 
-    // Pressing inside the modal or toast reaches them without dismissing.
-    expect(tree.topLayerPress(const Offset(80, 75)), (OverlayPress.inside, modal));
-    expect(tree.topLayerPress(const Offset(160, 160)), (OverlayPress.inside, toast));
+    // Pressing inside the modal reaches it; a manual toast takes no part in light dismiss (HTML
+    // `closedby="any"`): a press on it still closes the modal, and the toast is no barrier.
+    expect(tree.topLayerPress(const Offset(80, 75)).outcome, OverlayPress.inside);
+    expect(tree.topLayerPress(const Offset(160, 160)), (outcome: OverlayPress.lightDismiss, target: modal, modalBarrier: false));
 
     // Semantics omits background button behind modal, exposes modal + toast above it.
     final sem = NveCanvasSemanticsAssembler().build(tree, const Rect.fromLTWH(0, 0, 200, 200), (_, __) {});
@@ -138,7 +139,7 @@ void main() {
     b1.attach(overlayShape, alert);
     b1.overlay(alert, const Rect.fromLTWH(60, 60, 80, 40), flags: nveOverlayFlagModal | nveOverlayFlagBackdropScrim);
     final t1 = b1.tree();
-    expect(t1.topLayerPress(const Offset(10, 10)), (OverlayPress.blockedByModal, alert));
+    expect(t1.topLayerPress(const Offset(10, 10)), (outcome: OverlayPress.blockedByModal, target: 0, modalBarrier: true));
 
     // MANUAL toast alone: non-blocking, not Escape-dismissible, background scroll still reachable.
     final b2 = SceneBuilder();
@@ -149,7 +150,7 @@ void main() {
     b2.attach(overlayShape, toast);
     b2.overlay(toast, const Rect.fromLTWH(150, 170, 40, 20), flags: 0, layer: 0);
     final t2 = b2.tree();
-    expect(t2.topLayerPress(const Offset(10, 10)), (OverlayPress.none, 0));
+    expect(t2.topLayerPress(const Offset(10, 10)), (outcome: OverlayPress.none, target: 0, modalBarrier: false));
     expect(t2.isBlockedByModalBackdrop(const Offset(10, 10)), isFalse);
     expect(t2.deepestAt(const Offset(10, 10), t2.isScrollContainer), scroller2);
   });

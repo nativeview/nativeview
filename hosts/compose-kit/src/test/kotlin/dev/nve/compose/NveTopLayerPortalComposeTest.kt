@@ -159,10 +159,11 @@ class NveTopLayerPortalComposeTest {
     }
 
     @Test
-    fun lightDismissSkipsTheAnchorAndManualOverlaysPassThrough() {
+    fun lightDismissSkipsTheAnchorAndManualOverlaysNeverStopIt() {
         val sent = ArrayList<ByteArray>()
         // Manual toast (2) on top of an anchored light-dismiss popover (4, anchor 3).
-        val ctrl = NveSurfaceController(fakeHost(sent) {
+        var hit = 0
+        val ctrl = NveSurfaceController(fakeHost(sent, { hit }) {
             TestScene(capacity = 8, frameId = 1L)
                 .node(1, 0, 0f, 0f, 400f, 300f)
                 .node(2, 1, 0f, 0f, 50f, 20f)
@@ -175,13 +176,16 @@ class NveTopLayerPortalComposeTest {
         ctrl.render()
         assertEquals(0, ctrl.scene.topmostModal)
         sent.clear()
+        hit = (1 shl 24) or 3
         ctrl.pressTopLayer(10f, 10f)
-        assertTrue(sent.isEmpty(), "a press on the anchor (0, 0, 80, 20) never light-dismisses (the anchor toggles)")
+        assertTrue(sent.isEmpty(), "a press on the anchor's node never light-dismisses (the anchor toggles)")
+        hit = (1 shl 24) or 2
         ctrl.pressTopLayer(310f, 255f)
-        assertTrue(sent.isEmpty(), "a press inside the manual toast stops the walk")
-        ctrl.pressTopLayer(10f, 200f)
-        assertEquals(1, sent.size, "press outside, off the anchor, below a manual toast closes the popover")
+        assertEquals(1, sent.size, "a press inside the manual toast never stops the walk: the popover closes")
         assertEquals((1 shl 24) or 4, EventRingReader().attach(sent[0]).node(0))
+        hit = 0
+        ctrl.pressTopLayer(10f, 200f)
+        assertEquals(2, sent.size, "press outside, off the anchor, closes the popover")
     }
 
     private fun open4() = (1 shl 24) or 4
@@ -197,7 +201,11 @@ class NveTopLayerPortalComposeTest {
         )
         .facts(closeTarget = 4, topmostModal = 4)
 
-    private fun fakeHost(sent: MutableList<ByteArray>, scene: () -> TestScene = ::modalScene): NveRuntimeHost =
+    private fun fakeHost(
+        sent: MutableList<ByteArray>,
+        hit: () -> Int = { 0 },
+        scene: () -> TestScene = ::modalScene,
+    ): NveRuntimeHost =
         object : NveRuntimeHost {
             private var listener: ((dev.nve.host.SceneReader, NveResourceLookup) -> Unit)? = null
             override fun setFrameListener(listener: (dev.nve.host.SceneReader, NveResourceLookup) -> Unit) {
@@ -218,6 +226,7 @@ class NveTopLayerPortalComposeTest {
                 return NveRuntimeAbi.STATUS_OK
             }
             override fun scrollBy(nodeId: Int, dxDp: Float, dyDp: Float): Int = NveRuntimeAbi.STATUS_OK
+            override fun hitTest(xDp: Float, yDp: Float): Int = hit()
             override fun setProps(binMap: ByteArray, outChanged: BooleanArray?): Int = NveRuntimeAbi.STATUS_OK
             override fun drainEmittedEvents(): ByteArray? = null
             override fun snapshotState(): ByteArray? = null

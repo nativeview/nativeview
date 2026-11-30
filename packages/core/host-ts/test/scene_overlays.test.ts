@@ -71,7 +71,7 @@ test('top-layer overlays and ingress rejections', () => {
   assert.equal(ov.width(0), 200);
   assert.equal(ov.height(0), 120);
   assert.equal(ov.layer(0), 2);
-  assert.ok(ov.isModal(0) && ov.hasBackdropScrim(0) && !ov.lightDismiss(0) && ov.closeOnEscape(0));
+  assert.ok(ov.isModal(0) && ov.hasBackdropScrim(0) && !ov.lightDismiss(0) && (ov.flags(0) & NVE_OVERLAY_FLAG_CLOSE_ON_ESCAPE) !== 0);
   assert.equal(ov.backdropColor(0), 0xc8030201, 'backdrop color roundtrips unsigned');
   assert.equal(ov.topLayerState(NODE_ID(2, 2)), HOISTED);
   assert.equal(ov.topLayerState(NODE_ID(3, 1)), HIDDEN);

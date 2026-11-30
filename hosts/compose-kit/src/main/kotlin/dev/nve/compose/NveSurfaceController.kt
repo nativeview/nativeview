@@ -81,6 +81,9 @@ interface NveRuntimeHost : AutoCloseable {
 
     fun scrollBy(nodeId: Int, dxDp: Float, dyDp: Float): Int
 
+    /** Topmost interactive raw `NodeId` at surface point ([xDp], [yDp]), or `0`. */
+    fun hitTest(xDp: Float, yDp: Float): Int
+
     /**
      * Forwards embedding-host props encoded as a single `BinWriter` `NveBinValue` map. When
      * [outChanged] is non-null (length >= 1), `outChanged[0]` receives whether the app changed.
@@ -170,6 +173,8 @@ class NativeRuntimeHost(surfaceId: Int, widthDp: Float, heightDp: Float, density
     override fun send(write: FrameHost.EventWriter): Int = surface.send(write)
 
     override fun scrollBy(nodeId: Int, dxDp: Float, dyDp: Float): Int = surface.scrollBy(nodeId, dxDp, dyDp)
+
+    override fun hitTest(xDp: Float, yDp: Float): Int = surface.hitTest(xDp, yDp)
 
     override fun setProps(binMap: ByteArray, outChanged: BooleanArray?): Int = surface.setProps(binMap, outChanged)
 
@@ -410,10 +415,14 @@ class NveSurfaceController(private val host: NveRuntimeHost) : AutoCloseable {
     fun dispatchCustom(name: String, payload: ByteArray? = null, nodeId: Int = 0): Int =
         host.send { it.custom(nodeId, now(), name, payload) }
 
-    /** Dispatches a non-bubbling (`EVENT_FLAG_NO_BUBBLE`) `"close"` custom event to [nodeId]. */
-    fun dispatchClose(nodeId: Int): Int {
-        if (nodeId == 0) return NveRuntimeAbi.STATUS_OK
-        return host.send { it.custom(nodeId, now(), "close", null, NveAbi.EVENT_FLAG_NO_BUBBLE) }
+    /**
+     * Dispatches a non-bubbling (`EVENT_FLAG_NO_BUBBLE`) `"close"` custom event to the first
+     * [count] of [nodeIds], front to back, in one batch.
+     */
+    fun dispatchClose(nodeIds: IntArray, count: Int = nodeIds.size): Int {
+        if (count == 0) return NveRuntimeAbi.STATUS_OK
+        val ts = now()
+        return host.send { w -> for (i in 0 until count) w.custom(nodeIds[i], ts, "close", null, NveAbi.EVENT_FLAG_NO_BUBBLE) }
     }
 
     /**
@@ -436,13 +445,21 @@ class NveSurfaceController(private val host: NveRuntimeHost) : AutoCloseable {
 
     /**
      * Resolves a primary press at surface [xDp], [yDp] on pointer DOWN against the open overlays
-     * with the shared [OverlaySlab.pressOutcome] (the Skia shell rule, anchor exclusion included):
-     * a light dismiss sends `close` to its overlay. The modal barrier itself is the modal scrim,
-     * which swallows the gesture.
+     * with the shared [OverlaySlab.pressOutcome] on the runtime's hit node (the "hide popovers
+     * until" rule, anchor exclusion included): a light dismiss sends `close` to every dismissed
+     * overlay in one batch. The modal barrier itself is the modal scrim, which swallows the gesture.
      */
     fun pressTopLayer(xDp: Float, yDp: Float) {
-        val press = scene.overlaySlab?.pressOutcome(xDp, yDp, 0) ?: return
-        if (OverlaySlab.pressKind(press) == OverlaySlab.PRESS_LIGHT_DISMISS) dispatchClose(OverlaySlab.pressTarget(press))
+        val slab = scene.overlaySlab ?: return
+        dismissedCount = 0
+        val press = slab.pressOutcome(xDp, yDp, host.hitTest(xDp, yDp), collectDismissed)
+        if (OverlaySlab.pressKind(press) == OverlaySlab.PRESS_LIGHT_DISMISS) dispatchClose(dismissed, dismissedCount)
+    }
+    private var dismissed = IntArray(4)
+    private var dismissedCount = 0
+    private val collectDismissed = java.util.function.IntConsumer { id ->
+        if (dismissedCount == dismissed.size) dismissed = dismissed.copyOf(2 * dismissedCount)
+        dismissed[dismissedCount++] = id
     }
     private var focusedNodeId = 0
 

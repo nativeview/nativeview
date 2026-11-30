@@ -5,6 +5,7 @@ import static dev.nve.host.generated.NveJniFrame.*;
 import dev.nve.host.generated.NveSceneFacts;
 import dev.nve.host.generated.NveTables;
 import java.nio.ByteBuffer;
+import java.util.function.IntConsumer;
 
 /** {@link SceneReader} over packed frames from {@link PackedSceneBuilder} (the JNI layout). */
 final class RuntimeSceneTest {
@@ -95,7 +96,7 @@ final class RuntimeSceneTest {
         c.that(s.overlays().height(0) == 120f, "overlay height");
         c.eq(s.overlays().flags(0), flags, "overlay flags");
         c.eq(s.overlays().layer(0), 2, "overlay layer");
-        c.that(s.overlays().closeOnEscape(0), "overlay close on escape");
+        c.that((s.overlays().flags(0) & dev.nve.host.generated.NveRuntimeAbi.OVERLAY_FLAG_CLOSE_ON_ESCAPE) != 0, "overlay close on escape");
         c.eq(s.overlays().backdropColor(0), 0xC8030201, "overlay backdrop color roundtrip");
         c.eq(s.overlays().anchorNodeId(0), s.nodeId(1), "overlay anchor node id");
         c.that(reject(c, b, (h, sl) -> sl[S_OVERLAYS].putInt(
@@ -458,6 +459,7 @@ final class RuntimeSceneTest {
         final ByteBuffer[] slabs = b.slabs();
         s.attach(h, slabs);
         final int[] sink = new int[1];
+        final IntConsumer noDismiss = id -> sink[0] += id;
         final long bytes = Alloc.bytes(() -> {
             for (int frame = 0; frame < 64; frame++) {
                 s.attach(h, slabs);
@@ -469,9 +471,9 @@ final class RuntimeSceneTest {
                 }
                 for (int m = 0; m < s.movedCount(); m++) sink[0] += s.movedIndex(m);
                 final OverlaySlab o = s.overlays();
-                sink[0] += o.topLayerState(child(b)) + o.topLayerRootOf(child(b));
+                sink[0] += o.topLayerState(child(b));
                 s.detach();
-                sink[0] += (int) o.pressOutcome(50f, 50f, 0) + s.facts().closeTarget() + s.facts().topmostModal();
+                sink[0] += (int) o.pressOutcome(50f, 50f, child(b), noDismiss) + s.facts().closeTarget() + s.facts().topmostModal();
             }
         });
         c.eq(bytes, 0, "steady-state packed attach + O(1) reads + overlay policy + detach allocate nothing");

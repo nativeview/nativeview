@@ -40,6 +40,7 @@ internal class FakeFrameHost : FrameHost {
     override fun dispatchesSynchronously(): Boolean = synchronous
 
     override fun scrollBy(nodeId: Int, dx: Float, dy: Float): Int = 0
+    override fun hitTest(x: Float, y: Float): Int = 0
 
     override fun resource(id: Int): ByteBuffer? {
         resourceCalls.add(id)
