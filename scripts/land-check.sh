@@ -239,6 +239,10 @@ land_run() {
   REPO_ROOT="$snap"
   BUILD_ROOT="$snap/target/land-check"
   export CARGO_TARGET_DIR="$snap/target"
+  # No compiler cache wrapper: kache replays build-script runs and crates across checkouts
+  # (docs/UPSTREAM.md), and a first gate run had build scripts SIGKILLed under it. The gate must
+  # prove the pushed tree builds; the snapshot's own persistent target dir keeps it warm.
+  export RUSTC_WRAPPER="" CARGO_BUILD_RUSTC_WRAPPER=""
   mkdir -p "$BUILD_ROOT"
   land_source_suites
   cd "$REPO_ROOT" || return 1
