@@ -7,6 +7,8 @@ use dioxus_core::{use_hook, EventHandler};
 use dioxus_signals::CopyValue;
 use nve_dioxus::prelude::*;
 
+use crate::shortcuts::{use_modal_shortcut_barrier, ModalShortcutBarrier};
+
 /// Latched open state of an overlay, synchronized with its `open` prop on every render.
 ///
 /// Prop transitions (`was_open` -> `opened` / `closed`) are tracked separately from same-batch
@@ -18,6 +20,8 @@ pub(crate) struct CloseLatch {
     was_open: CopyValue<bool>,
     close_pending: CopyValue<bool>,
     reconcile_tick: Signal<u32>,
+    /// A modal's shortcut barrier ([`use_modal_close_latch`]), released by [`Self::close`].
+    barrier: Option<ModalShortcutBarrier>,
     /// `true` on the render where the `open` prop transitioned from `false` to `true`.
     pub(crate) opened: bool,
     /// `true` on the render where the `open` prop transitioned from `true` to `false`.
@@ -46,9 +50,18 @@ pub(crate) fn use_close_latch(open: bool) -> CloseLatch {
         was_open,
         close_pending,
         reconcile_tick,
+        barrier: None,
         opened: open && !prev_open,
         closed: !open && prev_open,
     }
+}
+
+/// [`use_close_latch`] for a modal: also mounts its [`ModalShortcutBarrier`] over the calling
+/// component's subtree, released by [`CloseLatch::close`] as the close is reported.
+pub(crate) fn use_modal_close_latch(open: bool) -> CloseLatch {
+    let mut latch = use_close_latch(open);
+    latch.barrier = Some(use_modal_shortcut_barrier(open));
+    latch
 }
 
 impl CloseLatch {
@@ -68,6 +81,9 @@ impl CloseLatch {
         let mut close_pending = self.close_pending;
         let mut reconcile_tick = self.reconcile_tick;
         close_pending.set(true);
+        if let Some(barrier) = self.barrier {
+            barrier.release();
+        }
         let next = reconcile_tick.peek().wrapping_add(1);
         reconcile_tick.set(next);
         if let Some(handler) = on_open_change {

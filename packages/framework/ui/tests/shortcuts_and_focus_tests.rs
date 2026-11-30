@@ -140,7 +140,7 @@ fn shortcut_provider_publishes_store_table_handles_cyrillic_and_respects_keep_mo
     assert!(surface.dispatch_events(batch.as_validated()));
     assert_eq!(SLASH_HITS.load(Ordering::Relaxed), 1);
 
-    // 4. Open keep_mounted Dialog via Cmd+O -> ModalShortcutScope blocks background Cmd+K!
+    // 4. Open keep_mounted Dialog via Cmd+O -> its modal shortcut barrier blocks background Cmd+K!
     batch.clear();
     batch.push_key_down(
         SurfaceId::ROOT,

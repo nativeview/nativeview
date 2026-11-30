@@ -15,8 +15,7 @@ use nve_dioxus::prelude::*;
 use crate::components::html_tables::OverlaySpec;
 use crate::components::interactive::{use_instance_id, with_pressable_states};
 use crate::components::layout::Separator;
-use crate::components::overlay_close::use_close_latch;
-use crate::shortcuts::ModalShortcutScope;
+use crate::components::overlay_close::use_modal_close_latch;
 use crate::focus::{
     current_focused_id, notify_focus_scope, use_focus_scope, FocusScope, FocusTrap,
     FocusTrapAction, FocusableEntry,
@@ -78,7 +77,7 @@ pub fn Sheet(
     let focus_scope: Option<Signal<FocusScope>> = use_hook(use_focus_scope);
     let cleanup = use_hook(|| Rc::new(RefCell::new(SheetTrapCleanup::default())));
     let mut trap = use_signal(|| FocusTrap::from_ids(focusable_ids.iter().cloned()));
-    let latch = use_close_latch(open);
+    let latch = use_modal_close_latch(open);
 
     let cleanup_drop = Rc::clone(&cleanup);
     use_drop(move || {
@@ -289,8 +288,6 @@ pub fn Sheet(
     let has_header = title.is_some() || close_label.is_some();
 
     rsx! {
-        ModalShortcutScope {
-            open,
             view {
             id: "{dialog_id}",
             test_id: "{base_id}",
@@ -366,7 +363,6 @@ pub fn Sheet(
                 nve_style: scroll_style,
                 {children}
             }
-        }
         }
     }
 }

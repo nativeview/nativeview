@@ -83,7 +83,7 @@ pub use positioning::{
 };
 pub use shortcuts::{
     detect_platform_key_style, use_is_apple_platform, use_platform_key_style, use_shortcut,
-    KeyMatchKind, KeyTrigger, ModFlags, ModalShortcutScope, NamedShortcutKey, PackedShortcutRule,
+    KeyMatchKind, KeyTrigger, ModFlags, NamedShortcutKey, PackedShortcutRule,
     PhysicalKeyCode, PlatformKeyStyle, ShortcutHint, ShortcutId, ShortcutInput,
     ShortcutInputPolicy, ShortcutProvider, ShortcutRegistry, ShortcutScope, ShortcutScopeId,
     ShortcutSpec,
@@ -160,7 +160,7 @@ pub mod prelude {
     };
     pub use crate::shortcuts::{
         use_is_apple_platform, use_platform_key_style, use_shortcut, KeyTrigger, ModFlags,
-        ModalShortcutScope, NamedShortcutKey, PhysicalKeyCode, PlatformKeyStyle, ShortcutHint,
+        NamedShortcutKey, PhysicalKeyCode, PlatformKeyStyle, ShortcutHint,
         ShortcutInputPolicy, ShortcutProvider, ShortcutScope, ShortcutSpec,
     };
     #[cfg(feature = "spatial-focus")]

@@ -1,5 +1,5 @@
 //! Store-backed declarative keyboard shortcut registry UI primitives:
-//! [`ShortcutProvider`], [`ShortcutScope`], [`ModalShortcutScope`], [`use_shortcut`],
+//! [`ShortcutProvider`], [`ShortcutScope`], the modal [`ModalShortcutBarrier`], [`use_shortcut`],
 //! [`ShortcutHint`], and [`use_platform_key_style`] / [`use_is_apple_platform`].
 
 use std::cell::RefCell;
@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use dioxus_core::{provide_context, try_consume_context, use_drop, use_hook, Element};
 use dioxus_core_macro::{component, Props};
-use dioxus_signals::{ReadableExt, Signal, WritableExt};
+use dioxus_signals::{CopyValue, ReadableExt, Signal, WritableExt};
 use nve_abi::hash::HashMap;
 use nve_dioxus::prelude::*;
 use nve_dioxus::table_attr_fn;
@@ -181,41 +181,56 @@ pub fn ShortcutScope(
     #[props(default = false)] blocks_lower_scopes: bool,
     children: Element,
 ) -> Element {
-    let ctx = use_hook(try_consume_context::<ShortcutContext>);
-    let scope_id = use_hook(|| {
-        let c = ctx.as_ref()?;
-        let id = c
+    let _ = use_registered_scope(priority, active, blocks_lower_scopes);
+    rsx! { {children} }
+}
+
+/// A scope registered in the nearest [`ShortcutProvider`].
+#[derive(Clone)]
+struct RegisteredScope {
+    ctx: ShortcutContext,
+    id: ShortcutScopeId,
+}
+
+/// Registers a scope in the nearest [`ShortcutProvider`] once, provides it to the calling
+/// component's descendants ([`use_shortcut`]), re-applies `(priority, active,
+/// blocks_lower_scopes)` on every render and pops it on drop. `None` outside a provider.
+fn use_registered_scope(
+    priority: i16,
+    active: bool,
+    blocks_lower_scopes: bool,
+) -> Option<RegisteredScope> {
+    let scope = use_hook(|| {
+        let ctx = try_consume_context::<ShortcutContext>()?;
+        let id = ctx
             .manager
             .borrow_mut()
             .registry
             .push_scope(priority, active, blocks_lower_scopes);
         provide_context(ActiveShortcutScope(id));
-        bump_revision(c.revision);
-        Some(id)
+        bump_revision(ctx.revision);
+        Some(RegisteredScope { ctx, id })
     });
-
-    if let (Some(c), Some(id)) = (&ctx, scope_id) {
-        let changed = c.manager.borrow_mut().registry.update_scope(
-            id,
+    if let Some(s) = &scope {
+        let changed = s.ctx.manager.borrow_mut().registry.update_scope(
+            s.id,
             priority,
             active,
             blocks_lower_scopes,
         );
         if changed {
-            bump_revision(c.revision);
+            bump_revision(s.ctx.revision);
         }
     }
-
-    let drop_ctx = ctx.clone();
+    let drop_scope = scope.clone();
     use_drop(move || {
-        if let (Some(c), Some(id)) = (drop_ctx, scope_id)
-            && c.manager.borrow_mut().registry.pop_scope(id)
+        if let Some(s) = drop_scope
+            && s.ctx.manager.borrow_mut().registry.pop_scope(s.id)
         {
-            bump_revision(c.revision);
+            bump_revision(s.ctx.revision);
         }
     });
-
-    rsx! { {children} }
+    scope
 }
 
 /// Registers a declarative keyboard shortcut in the nearest [`ShortcutScope`] (or
@@ -265,22 +280,32 @@ pub fn use_shortcut(spec: ShortcutSpec, handler: impl FnMut() + 'static) {
     });
 }
 
-/// Modal shortcut barrier automatically mounted by [`crate::Dialog`], [`crate::Sheet`], and
-/// [`crate::BottomSheet`]: blocks lower-scope shortcuts whenever `open == true` (and never when
-/// closed with `keep_mounted: true`). It binds no `Escape`: an unconsumed `Escape` is a runtime
-/// close request delivered to the modal's `onclose` ([INV:close-request-single-path]).
-#[component]
-pub fn ModalShortcutScope(
-    open: bool,
-    #[props(default = 100)] priority: i16,
-    children: Element,
-) -> Element {
-    rsx! {
-        ShortcutScope {
-            priority,
-            active: open,
-            blocks_lower_scopes: true,
-            {children}
+/// Dispatch priority of a [`ModalShortcutBarrier`], above app scopes.
+const MODAL_BARRIER_PRIORITY: i16 = 100;
+
+/// Modal shortcut barrier of [`crate::Dialog`], [`crate::Sheet`] and [`crate::BottomSheet`],
+/// mounted through `use_modal_close_latch`: a scope of the modal's subtree that blocks lower-scope
+/// shortcuts while the modal is open (never while closed with `keep_mounted: true`). It binds no
+/// `Escape`: an unconsumed `Escape` is a runtime close request delivered to the modal's `onclose`
+/// ([INV:close-request-single-path]).
+#[derive(Clone, Copy)]
+pub(crate) struct ModalShortcutBarrier(CopyValue<Option<RegisteredScope>>);
+
+/// Mounts the calling modal's [`ModalShortcutBarrier`], active while `open`.
+pub(crate) fn use_modal_shortcut_barrier(open: bool) -> ModalShortcutBarrier {
+    let scope = use_registered_scope(MODAL_BARRIER_PRIORITY, open, true);
+    ModalShortcutBarrier(use_hook(|| CopyValue::new(scope)))
+}
+
+impl ModalShortcutBarrier {
+    /// Releases the barrier the moment the modal reports its close, so input dispatched before
+    /// the next render (later in the same host batch, or in a host dispatch not rendered yet)
+    /// reaches lower scopes. The next render re-applies `open`: a vetoed close re-arms it.
+    pub(crate) fn release(self) {
+        if let Some(s) = self.0.peek().as_ref()
+            && s.ctx.manager.borrow_mut().registry.set_scope_active(s.id, false)
+        {
+            bump_revision(s.ctx.revision);
         }
     }
 }

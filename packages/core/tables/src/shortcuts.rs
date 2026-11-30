@@ -520,6 +520,17 @@ impl ShortcutRegistry {
         true
     }
 
+    /// Sets only a scope's `active` flag (a modal closing between renders). Returns `true` if
+    /// changed. Dispatch order is unaffected, so no re-sort.
+    pub fn set_scope_active(&mut self, id: ShortcutScopeId, active: bool) -> bool {
+        let Some(scope) = self.scopes.iter_mut().find(|s| s.id == id) else {
+            return false;
+        };
+        let changed = scope.active != active;
+        scope.active = active;
+        changed
+    }
+
     /// Removes a scope and all bindings registered inside it.
     pub fn pop_scope(&mut self, id: ShortcutScopeId) -> bool {
         let Some(idx) = self.scopes.iter().position(|s| s.id == id) else {

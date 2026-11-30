@@ -13,7 +13,7 @@ use nve_tables::tables::OverlayLayer;
 pub use crate::components::dropdown::{DropdownMenu, MenuItem};
 use crate::components::html_tables::OverlaySpec;
 use crate::components::interactive::{use_instance_id, with_pressable_states};
-use crate::components::overlay_close::use_close_latch;
+use crate::components::overlay_close::{use_close_latch, use_modal_close_latch};
 pub use crate::components::tooltip::Tooltip;
 use crate::focus::{
     current_focused_id, notify_focus_scope, use_focus_scope, FocusScope, FocusTrap,
@@ -22,7 +22,6 @@ use crate::focus::{
 use crate::positioning::{
     compute_overlay_position, ComputedPosition, PositionOptions, Rect, Size, Viewport,
 };
-use crate::shortcuts::ModalShortcutScope;
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::{use_theme, Layer};
 
@@ -78,7 +77,7 @@ pub fn Dialog(
     let focus_scope: Option<Signal<FocusScope>> = use_hook(use_focus_scope);
     let cleanup = use_hook(|| Rc::new(RefCell::new(DialogTrapCleanup::default())));
     let mut trap = use_signal(|| FocusTrap::from_ids(focusable_ids.iter().cloned()));
-    let latch = use_close_latch(open);
+    let latch = use_modal_close_latch(open);
 
     // Release active focus-trap state if the dialog unmounts while open (Pass-4 P2-1).
     let cleanup_drop = Rc::clone(&cleanup);
@@ -308,8 +307,6 @@ pub fn Dialog(
     let cleanup_key = Rc::clone(&cleanup);
 
     let dialog_el = rsx! {
-        ModalShortcutScope {
-            open,
             view {
             id: "{dialog_id}",
             test_id: "{base_id}",
@@ -376,7 +373,6 @@ pub fn Dialog(
                     }
                 }
             }
-        }
         }
     };
 
