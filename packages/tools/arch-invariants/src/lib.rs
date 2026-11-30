@@ -14,6 +14,7 @@ pub mod core_controls_guard;
 pub mod dag;
 pub mod direct_ffi_guard;
 pub mod drag_drop_guard;
+pub mod dup_functions;
 pub mod dynamic_type_guard;
 pub mod effective_display_guard;
 pub mod extension_points;
@@ -137,6 +138,17 @@ pub fn is_cfg_test_attr(attrs: &[syn::Attribute]) -> bool {
                 .parse_args::<syn::Meta>()
                 .is_ok_and(|meta| cfg_meta_is_test_only(&meta))
     })
+}
+
+/// [`is_cfg_test_attr`] for the tokens inside one `#[…]` (e.g. `cfg(test)`), for scanners that
+/// walk `proc_macro2` tokens instead of a `syn` tree.
+pub fn is_cfg_test_attr_tokens(tokens: proc_macro2::TokenStream) -> bool {
+    match syn::parse2::<syn::Meta>(tokens) {
+        Ok(syn::Meta::List(list)) if list.path.is_ident("cfg") => {
+            list.parse_args::<syn::Meta>().is_ok_and(|meta| cfg_meta_is_test_only(&meta))
+        }
+        _ => false,
+    }
 }
 
 /// Cargo features that only enable test code (live probes driven by an E2E harness, never

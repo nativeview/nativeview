@@ -1,9 +1,11 @@
-//! One line- and byte-preserving source lexer for every language the guards scan.
+//! One source lexer for every language the guards scan.
 //!
-//! [`strip`] blanks comments (and, in [`Strip::CommentsAndStrings`], string / char / regex
-//! literals) to spaces, keeping every newline and every byte offset, so a match offset in the
-//! output is a line number in the input. Rust is tokenized with `proc_macro2` (char literals,
-//! lifetimes, raw / byte / C strings and nested comments exactly as rustc lexes them); every other
+//! [`lex_spans`] reports the comment and literal byte ranges of a text (everything else is code);
+//! [`strip`] blanks them to spaces (literals only in [`Strip::CommentsAndStrings`]), keeping every
+//! newline and every byte offset, so a match offset in the output is a line number in the input,
+//! and token-level scanners ([`crate::dup_functions`]) read the same spans. Rust is tokenized with
+//! `proc_macro2` (char literals, lifetimes, raw / byte / C strings and nested comments exactly as
+//! rustc lexes them; comments are the non-blank gaps between tokens); every other
 //! language uses [`Lang`]-specific rules: nested block comments (Swift, Kotlin, Dart), triple-quoted
 //! strings (Swift, Kotlin, Java, Dart, C#), raw strings (C++ `R"d(…)d"`, Swift `#"…"#`, Dart
 //! `r"…"`, C# `@"…"`), interpolations lexed as code (`\(…)`, `${…}`, C# `{…}`), JS template
@@ -18,7 +20,7 @@
 
 use std::str::FromStr;
 
-use proc_macro2::{Delimiter, LineColumn, TokenStream, TokenTree};
+use proc_macro2::{Delimiter, TokenStream, TokenTree};
 
 /// What [`strip`] blanks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,23 +77,53 @@ impl Lang {
     }
 }
 
-/// `text` with comments (and literals, per `what`) blanked; same length, same newlines.
+/// What a [`LexSpan`] covers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SpanKind {
+    Comment,
+    /// A string / char / regex literal (an interpolation inside one is code between two spans).
+    Literal,
+}
+
+/// A comment or literal byte range `start..end` of a source text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LexSpan {
+    pub kind: SpanKind,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// The comment and literal spans of `text`: sorted, disjoint, adjacent pieces of one kind merged.
+/// Every byte outside them is code (or whitespace).
 ///
 /// # Panics
 /// When a Rust file does not lex (every workspace Rust file must).
-pub fn strip(lang: Lang, text: &str, what: Strip) -> String {
-    let strings = what == Strip::CommentsAndStrings;
+pub fn lex_spans(lang: Lang, text: &str) -> Vec<LexSpan> {
     if lang == Lang::Rust {
-        return strip_rust(text, strings).unwrap_or_else(|e| {
+        return rust_spans(text).unwrap_or_else(|e| {
             #[expect(clippy::panic, reason = "workspace Rust files must lex")]
             {
                 panic!("Rust source does not lex: {e}")
             }
         });
     }
-    let mut lx = Lexer { b: text.as_bytes(), i: 0, out: Vec::with_capacity(text.len()), lang, strings };
+    let mut lx = Lexer { b: text.as_bytes(), i: 0, spans: Vec::new(), last_code: None, lang };
     lx.code(None);
-    String::from_utf8(lx.out).unwrap_or_default()
+    lx.spans
+}
+
+/// `text` with comments (and literals, per `what`) blanked; same length, same newlines.
+///
+/// # Panics
+/// When a Rust file does not lex (every workspace Rust file must).
+pub fn strip(lang: Lang, text: &str, what: Strip) -> String {
+    let mut out = text.as_bytes().to_vec();
+    for s in lex_spans(lang, text) {
+        if s.kind == SpanKind::Comment || what == Strip::CommentsAndStrings {
+            out[s.start..s.end].iter_mut().for_each(|c| *c = blank_byte(*c));
+        }
+    }
+    String::from_utf8(out).unwrap_or_default()
 }
 
 /// [`strip`] by path; `None` for an unknown extension.
@@ -103,42 +135,134 @@ fn blank_byte(c: u8) -> u8 {
     if c == b'\n' { b'\n' } else { b' ' }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Rust: proc_macro2 tokens copied back at their spans onto a blank canvas.
-
-fn strip_rust(text: &str, strings: bool) -> Result<String, proc_macro2::LexError> {
-    let tokens = TokenStream::from_str(text)?;
-    let mut out: Vec<u8> = text.bytes().map(blank_byte).collect();
-    let mut line_starts = vec![0];
-    line_starts.extend(text.match_indices('\n').map(|(i, _)| i + 1));
-    let at = |lc: LineColumn| -> usize {
-        let start = line_starts.get(lc.line.saturating_sub(1)).copied().unwrap_or(text.len());
-        text[start..].char_indices().nth(lc.column).map_or(text.len(), |(o, _)| start + o)
-    };
-    copy_rust(text, tokens, strings, &at, &mut out);
-    Ok(String::from_utf8(out).unwrap_or_default())
+/// Appends `start..end` as a `kind` span, merged into the previous one when they touch.
+fn push_span(spans: &mut Vec<LexSpan>, kind: SpanKind, start: usize, end: usize) {
+    if start >= end {
+        return;
+    }
+    match spans.last_mut() {
+        Some(last) if last.kind == kind && last.end == start => last.end = end,
+        _ => spans.push(LexSpan { kind, start, end }),
+    }
 }
 
-fn copy_rust(text: &str, tokens: TokenStream, strings: bool, at: &dyn Fn(LineColumn) -> usize, out: &mut [u8]) {
-    let copy = |out: &mut [u8], start: usize, end: usize| out[start..end].copy_from_slice(&text.as_bytes()[start..end]);
-    for tt in tokens {
-        let span = tt.span();
-        let (start, end) = (at(span.start()), at(span.end()));
-        // Doc comments lex as `#[doc = "…"]` spanning the comment itself.
-        if text[start..].starts_with("//") || text[start..].starts_with("/*") {
-            continue;
+/// Byte offsets of `proc_macro2` token positions in one Rust text. `Span::byte_range` re-counts
+/// chars through a growing map on every call (several times slower than lexing); a line /
+/// column lookup is one binary search, and an ASCII line needs no char counting at all.
+pub(crate) struct RustPositions<'a> {
+    text: &'a str,
+    /// Byte offset of every line start (line 1 after a byte order mark the lexer drops).
+    line_starts: Vec<usize>,
+    ascii: bool,
+}
+
+impl<'a> RustPositions<'a> {
+    pub(crate) fn new(text: &'a str) -> Self {
+        let bom = if text.starts_with('\u{feff}') { '\u{feff}'.len_utf8() } else { 0 };
+        let mut line_starts = vec![bom];
+        line_starts.extend(text.bytes().enumerate().filter_map(|(i, b)| (b == b'\n').then_some(i + 1)));
+        Self { text, line_starts, ascii: text.is_ascii() }
+    }
+
+    pub(crate) fn at(&self, lc: proc_macro2::LineColumn) -> usize {
+        let start = self.line_starts.get(lc.line.saturating_sub(1)).copied().unwrap_or(self.text.len());
+        if self.ascii {
+            return (start + lc.column).min(self.text.len());
         }
-        match tt {
-            TokenTree::Group(g) => {
-                if g.delimiter() != Delimiter::None {
-                    let (o, c) = (g.span_open(), g.span_close());
-                    copy(out, at(o.start()), at(o.end()));
-                    copy(out, at(c.start()), at(c.end()));
-                }
-                copy_rust(text, g.stream(), strings, at, out);
+        self.text[start..].char_indices().nth(lc.column).map_or(self.text.len(), |(o, _)| start + o)
+    }
+
+    /// The byte range of a leaf token (a group's whole span); punctuation is one ASCII byte and
+    /// an identifier ends at its last identifier char, so only literals need a second lookup.
+    pub(crate) fn range(&self, tt: &TokenTree) -> (usize, usize) {
+        let start = self.at(tt.span().start());
+        let end = match tt {
+            TokenTree::Punct(_) => start + 1,
+            TokenTree::Ident(_) => {
+                let raw = if self.text[start..].starts_with("r#") { 2 } else { 0 };
+                let rest = &self.text[start + raw..];
+                start + raw + rest.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(rest.len())
             }
-            TokenTree::Literal(_) if strings && text[start..end].contains(['"', '\'']) => {}
-            _ => copy(out, start, end),
+            TokenTree::Literal(_) | TokenTree::Group(_) => self.at(tt.span().end()),
+        };
+        (start, end)
+    }
+
+    /// The one-byte delimiter at `span`'s start.
+    pub(crate) fn delimiter(&self, span: proc_macro2::Span) -> (usize, usize) {
+        let start = self.at(span.start());
+        (start, start + 1)
+    }
+
+    /// The end of a doc comment token (its span covers the comment).
+    pub(crate) fn end(&self, span: proc_macro2::Span) -> usize {
+        self.at(span.end())
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Rust: literal tokens are literal spans; the non-blank gaps between tokens and doc-comment
+// tokens (`#[doc = "…"]` spanning the comment itself) are comment spans.
+
+struct RustSpans<'a> {
+    text: &'a str,
+    at: RustPositions<'a>,
+    /// End of the last token visited.
+    pos: usize,
+    spans: Vec<LexSpan>,
+}
+
+fn rust_spans(text: &str) -> Result<Vec<LexSpan>, proc_macro2::LexError> {
+    let tokens = TokenStream::from_str(text)?;
+    let at = RustPositions::new(text);
+    let mut rs = RustSpans { text, pos: at.line_starts[0], at, spans: Vec::new() };
+    rs.walk(tokens);
+    rs.gap(text.len());
+    Ok(rs.spans)
+}
+
+impl RustSpans<'_> {
+    /// The comment text between the last token and `to`, if any.
+    fn gap(&mut self, to: usize) {
+        let gap = &self.text[self.pos..to];
+        let lead = gap.len() - gap.trim_start().len();
+        let trail = gap.trim_end().len();
+        if lead < trail {
+            push_span(&mut self.spans, SpanKind::Comment, self.pos + lead, self.pos + trail);
+        }
+    }
+
+    fn token(&mut self, (start, end): (usize, usize), kind: Option<SpanKind>) {
+        if start < self.pos {
+            return; // A doc comment's `#`, `!` and `[…]` share one span.
+        }
+        self.gap(start);
+        if let Some(kind) = kind {
+            push_span(&mut self.spans, kind, start, end);
+        }
+        self.pos = end;
+    }
+
+    fn walk(&mut self, tokens: TokenStream) {
+        for tt in tokens {
+            let start = self.at.at(tt.span().start());
+            if self.text[start..].starts_with("//") || self.text[start..].starts_with("/*") {
+                self.token((start, self.at.end(tt.span())), Some(SpanKind::Comment));
+                continue;
+            }
+            match tt {
+                TokenTree::Group(g) if g.delimiter() == Delimiter::None => self.walk(g.stream()),
+                TokenTree::Group(g) => {
+                    self.token(self.at.delimiter(g.span_open()), None);
+                    self.walk(g.stream());
+                    self.token(self.at.delimiter(g.span_close()), None);
+                }
+                tt => {
+                    let r = self.at.range(&tt);
+                    let quoted = matches!(tt, TokenTree::Literal(_)) && self.text[r.0..r.1].contains(['"', '\'']);
+                    self.token(r, quoted.then_some(SpanKind::Literal));
+                }
+            }
         }
     }
 }
@@ -198,9 +322,10 @@ impl Str {
 struct Lexer<'a> {
     b: &'a [u8],
     i: usize,
-    out: Vec<u8>,
+    spans: Vec<LexSpan>,
+    /// Index of the last non-blank code or literal byte (what a `/` regex start looks back at).
+    last_code: Option<usize>,
     lang: Lang,
-    strings: bool,
 }
 
 const fn is_ident(c: u8) -> bool {
@@ -219,23 +344,30 @@ impl Lexer<'_> {
         self.b[self.i..].starts_with(s)
     }
 
+    /// Consumes `n` bytes of code or literal text.
     fn keep(&mut self, n: usize) {
         let end = (self.i + n).min(self.b.len());
-        self.out.extend_from_slice(&self.b[self.i..end]);
+        if let Some(p) = self.b[self.i..end].iter().rposition(|c| !c.is_ascii_whitespace()) {
+            self.last_code = Some(self.i + p);
+        }
         self.i = end;
     }
 
+    /// Consumes `n` bytes of comment.
     fn blank(&mut self, n: usize) {
         let end = (self.i + n).min(self.b.len());
-        self.out.extend(self.b[self.i..end].iter().map(|&c| blank_byte(c)));
+        push_span(&mut self.spans, SpanKind::Comment, self.i, end);
         self.i = end;
     }
 
     fn literal(&mut self, n: usize) {
-        if self.strings { self.blank(n) } else { self.keep(n) }
+        let start = self.i;
+        self.keep(n);
+        push_span(&mut self.spans, SpanKind::Literal, start, self.i);
     }
 
-    /// Lexes code; with `close`, returns after the unmatched `close` bracket (kept).
+    /// Lexes code; with `close` (an interpolation), returns after the unmatched `close` bracket,
+    /// which belongs to the enclosing literal like its opener (`${`, `\(`, `{`).
     fn code(&mut self, close: Option<u8>) {
         let open = close.map(|c| match c {
             b')' => b'(',
@@ -245,7 +377,7 @@ impl Lexer<'_> {
         let mut depth = 0usize;
         while let Some(c) = self.at(0) {
             if Some(c) == close && depth == 0 {
-                self.keep(1);
+                self.literal(1);
                 return;
             }
             if c == b'/' && self.at(1) == Some(b'/') {
@@ -289,11 +421,11 @@ impl Lexer<'_> {
     }
 
     fn prev_code(&self) -> Option<u8> {
-        self.out.iter().rev().copied().find(|c| !c.is_ascii_whitespace())
+        self.last_code.map(|k| self.b[k])
     }
 
     fn prev_is_ident(&self) -> bool {
-        self.out.last().is_some_and(|&c| is_ident(c))
+        self.i > 0 && is_ident(self.b[self.i - 1])
     }
 
     /// The literal opening at the cursor, with the cursor moved past nothing yet.
@@ -365,9 +497,9 @@ impl Lexer<'_> {
         match self.prev_code() {
             None => true,
             Some(c) if is_ident(c) => {
-                let end = self.out.iter().rposition(|c| !c.is_ascii_whitespace()).map_or(0, |p| p + 1);
-                let start = self.out[..end].iter().rposition(|&c| !is_ident(c)).map_or(0, |p| p + 1);
-                REGEX_KEYWORDS.contains(&&self.out[start..end])
+                let end = self.last_code.map_or(0, |k| k + 1);
+                let start = self.b[..end].iter().rposition(|&c| !is_ident(c)).map_or(0, |p| p + 1);
+                REGEX_KEYWORDS.contains(&&self.b[start..end])
             }
             Some(c) => b"(,=:[!&|?{};+-*%<>~^".contains(&c),
         }

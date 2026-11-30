@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use nve_arch_invariants::{
-    assert_no_violations, assert_staged_ratchet, ast_enums, ast_layout, dag, examples_dag,
+    assert_no_violations, assert_staged_ratchet, ast_enums, ast_layout, dag, dup_functions, examples_dag,
     is_self_invariant_file, native_build,
     repo_index, rpc_dag, Stage, Violation,
 };
@@ -130,6 +130,28 @@ fn no_duplicate_enum_match_arms_workspace_wide() {
         Stage::Post1B1D,
         "Pre-existing allowlisted duplicate enum match/assignment tables",
         8,
+        &report.allowlisted_violations,
+    );
+}
+
+/// Enforces [INV:no-duplicate-functions].
+#[test]
+fn no_duplicate_functions_workspace_wide() {
+    let idx = repo_index();
+    let report = dup_functions::check_duplicate_functions(idx);
+    assert!(
+        report.functions > 10_000,
+        "the duplicate function scan must extract the workspace's functions so it cannot pass vacuously (got {})",
+        report.functions
+    );
+    assert_no_violations(
+        "Zero new duplicate functions (R1: identical alpha-renamed bodies >= 30 tokens; R2: same-name free functions >= 10 tokens across files) and zero stale baseline entries",
+        &report.active_violations,
+    );
+    assert_staged_ratchet(
+        Stage::Post1B1D,
+        "Pre-existing baselined duplicate functions",
+        dup_functions::BASELINE.len(),
         &report.allowlisted_violations,
     );
 }

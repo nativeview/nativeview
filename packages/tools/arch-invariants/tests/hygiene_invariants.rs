@@ -230,7 +230,7 @@ fn spec_invariant_ids_have_mechanical_guards() {
     assert_staged_ratchet(
         Stage::Post1B1D,
         "Spec invariants backed by a staged ratchet instead of zero-tolerance Enforced",
-        2,
+        3,
         &ratcheted_violations,
     );
 }

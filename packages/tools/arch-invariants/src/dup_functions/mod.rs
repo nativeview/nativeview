@@ -1,0 +1,119 @@
+//! `[INV:no-duplicate-functions]`: a token-based Type-2 clone detector over every production
+//! source language (Rust, C / C++ / Objective-C / Objective-C++, Swift, Kotlin, Java, TS / JS,
+//! Dart, C#), without `syn`.
+//!
+//! Per file (in parallel): [`tokenize`] lexes with the shared [`crate::source_lexer`] (Rust:
+//! `proc_macro2`), [`extract`] finds function definitions, [`bindings`] collects the names each
+//! one declares, and [`fingerprint`] hashes its alpha-renamed body. Rules R1 / R2
+//! ([`fingerprint`]) group the duplicates and [`baseline`] ratchets the pre-existing ones.
+//!
+//! Scope: [`RepoIndex::is_production_source`] files (no test tooling, `#[cfg(test)]` items,
+//! generated files, `.nve.rs` specs or codegen fixtures).
+
+mod baseline;
+mod bindings;
+mod extract;
+mod fingerprint;
+mod keywords;
+mod tokenize;
+
+use std::num::NonZero;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+pub use baseline::{evaluate, BaselineEntry, BASELINE};
+pub use fingerprint::{DuplicateGroup, Family, FnRecord, Member, Rule, R1_MIN_TOKENS, R2_MIN_TOKENS};
+
+use crate::source_lexer::Lang;
+use crate::{is_nve_spec_rs, RepoIndex, Violation, CODEGEN_FIXTURES_DIR};
+
+use tokenize::Tokens;
+
+#[derive(Debug, Default)]
+pub struct DuplicateFunctionReport {
+    /// Functions extracted from the scanned files.
+    pub functions: usize,
+    pub groups: Vec<DuplicateGroup>,
+    /// New duplicate groups and stale or malformed baseline entries.
+    pub active_violations: Vec<Violation>,
+    /// Groups listed in [`BASELINE`].
+    pub allowlisted_violations: Vec<Violation>,
+}
+
+/// Every scanned file with its language.
+pub fn scanned_files(idx: &RepoIndex) -> Vec<(&str, Lang)> {
+    idx.tracked
+        .iter()
+        .filter_map(|rel| {
+            let lang = Lang::of_path(rel)?;
+            let scanned = idx.is_production_source(rel) && !is_nve_spec_rs(rel) && !rel.starts_with(CODEGEN_FIXTURES_DIR);
+            scanned.then_some((rel.as_str(), lang))
+        })
+        .collect()
+}
+
+/// Duplicate groups of the workspace, evaluated against [`BASELINE`].
+pub fn check_duplicate_functions(idx: &RepoIndex) -> DuplicateFunctionReport {
+    let records = parallel_records(&scanned_files(idx), |rel| idx.read_text(rel));
+    evaluate(records.len(), fingerprint::duplicate_groups(&records), BASELINE)
+}
+
+/// Duplicate groups among in-memory `(path, text)` sources, the language taken from the path.
+pub fn find_duplicates(sources: &[(&str, &str)]) -> Vec<DuplicateGroup> {
+    let files: Vec<(&str, Lang)> = sources.iter().filter_map(|&(rel, _)| Some((rel, Lang::of_path(rel)?))).collect();
+    let records = parallel_records(&files, |rel| sources.iter().find(|s| s.0 == rel).map(|s| s.1));
+    fingerprint::duplicate_groups(&records)
+}
+
+/// The functions of one file.
+///
+/// # Panics
+/// When a Rust file does not lex (every workspace Rust file must).
+pub fn function_records(rel: &str, lang: Lang, text: &str, buf: &mut Vec<u8>) -> Vec<FnRecord> {
+    let Some(t) = Tokens::new(lang, text) else {
+        #[expect(clippy::panic, reason = "workspace Rust files must lex")]
+        {
+            panic!("{rel}: Rust source does not lex")
+        }
+    };
+    let defs = extract::extract(lang, &t);
+    if defs.is_empty() {
+        return Vec::new();
+    }
+    let newlines: Vec<usize> = text.bytes().enumerate().filter_map(|(i, b)| (b == b'\n').then_some(i)).collect();
+    defs.iter()
+        .map(|def| {
+            let declared = bindings::declared(lang, &t, def);
+            FnRecord {
+                path: rel.to_string(),
+                name: def.name.clone(),
+                line: newlines.partition_point(|&nl| nl < def.offset as usize) + 1,
+                tokens: def.end - def.body + 1,
+                hash: fingerprint::body_hash(lang, &t, def, &declared, buf),
+                is_free: def.is_free,
+                family: fingerprint::Family::of(lang),
+            }
+        })
+        .collect()
+}
+
+/// [`function_records`] of every file, read and lexed on all cores.
+fn parallel_records<T: AsRef<str>>(files: &[(&str, Lang)], read: impl Fn(&str) -> Option<T> + Sync) -> Vec<FnRecord> {
+    let next = AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism().map_or(4, NonZero::get).min(files.len()).max(1);
+    std::thread::scope(|s| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                s.spawn(|| {
+                    let (mut out, mut buf) = (Vec::new(), Vec::new());
+                    while let Some(&(rel, lang)) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        if let Some(text) = read(rel) {
+                            out.extend(function_records(rel, lang, text.as_ref(), &mut buf));
+                        }
+                    }
+                    out
+                })
+            })
+            .collect();
+        handles.into_iter().flat_map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+    })
+}
