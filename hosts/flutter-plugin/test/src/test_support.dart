@@ -181,6 +181,16 @@ final class SceneBuilder {
   int closeTarget = 0;
   int topmostModal = 0;
 
+  /// The runtime's `box_kinds` scene fact by node slot (`nveBoxKindBox` when absent): hosts hide
+  /// on it, never on the raw `layout.display` row.
+  final Map<int, int> _boxKinds = <int, int>{};
+  void boxKind(int index, int kind) => _boxKinds[index] = kind;
+  Uint8List _boxKindsOf(int cap) {
+    final kinds = Uint8List(cap);
+    _boxKinds.forEach((index, kind) => kinds[index] = kind);
+    return kinds;
+  }
+
   void scrollOffset(int index, double x, double y) => _scroll.add((index, x, y));
 
   /// Appends an open `NveOverlayItem` for [index] at viewport [rect] (published `HOISTED`), anchored
@@ -278,7 +288,10 @@ final class SceneBuilder {
       paragraphText: _paragraphs.isEmpty ? null : _paragraphText.toBytes(),
       overlays: _overlays.isEmpty ? null : Uint32List.fromList(_overlays),
       facts: sceneFactEntries(
-          topLayerStates: _topLayerStates(cap), boxKinds: Uint8List(cap), closeTarget: closeTarget, topmostModal: topmostModal),
+          topLayerStates: _topLayerStates(cap),
+          boxKinds: _boxKindsOf(cap),
+          closeTarget: closeTarget,
+          topmostModal: topmostModal),
     );
   }
 

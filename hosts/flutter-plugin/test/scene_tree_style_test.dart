@@ -23,7 +23,7 @@ void main() {
         ..attach(scrollShape, scroller)
         ..bits(visualShape, scroller, VisualTable.overflowY, NveOverflow.scroll)
         ..scrollOffset(scroller, 0, 100)
-        ..bits(layoutShape, hiddenNode, LayoutTable.display, NveDisplay.none)
+        ..boxKind(hiddenNode, nveBoxKindNone)
         ..events(interactionShape, deep, InteractionTable.eventsWord, NveInteractionEventSet.press)
         ..events(interactionShape, sibling, InteractionTable.eventsWord, NveInteractionEventSet.press);
     });
