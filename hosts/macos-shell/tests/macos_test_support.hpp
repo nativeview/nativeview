@@ -189,6 +189,24 @@ inline NSData *core_table_scene() {
   return [NSData dataWithBytes:frame.data() length:frame.size()];
 }
 
+/// Visible, non-empty labels under `root` inside its unsafe bands (`insets` from the top-left of a
+/// flipped `root`), as `"text" x,y`. Edge-to-edge hosts paint backgrounds under system bars;
+/// text there collides with the status bar, notch, or home indicator.
+inline NSArray<NSString *> *labels_in_unsafe_area(NSView *root, NSEdgeInsets insets) {
+  NSMutableArray<NSString *> *out = [NSMutableArray array];
+  const NSRect safe = NSMakeRect(insets.left, insets.top, root.bounds.size.width - insets.left - insets.right,
+                                 root.bounds.size.height - insets.top - insets.bottom);
+  for (NSTextField *field in views_of_class(root, [NSTextField class])) {
+    if (field.hiddenOrHasHiddenAncestor || field.stringValue.length == 0u || NSIsEmptyRect(field.visibleRect)) continue;
+    const NSRect r = [field convertRect:field.bounds toView:root];
+    if (NSIsEmptyRect(r) || NSMinY(r) >= NSMaxY(safe)) continue;  // below the fold, not under a bar
+    if (NSMinY(r) < NSMinY(safe) || NSMinX(r) < NSMinX(safe) || NSMaxX(r) > NSMaxX(safe)) {
+      [out addObject:[NSString stringWithFormat:@"\"%@\" %.0f,%.0f", field.stringValue, NSMinX(r), NSMinY(r)]];
+    }
+  }
+  return out;
+}
+
 /// ROOT(1) as a `radius.full` pill (`border-radius: 999`, filled) around one empty child.
 inline NSData *rounded_root_scene() {
   Nve2FrameBuilder b;

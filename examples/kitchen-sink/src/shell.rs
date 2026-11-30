@@ -1,7 +1,7 @@
 //! Top-level responsive `KitchenSinkApp` shell: toolbar, search filter, sidebar/mobile nav,
 //! `ThemeProvider`, `FocusScopeProvider`, `ToastProvider`, and synced `KitchenSinkState` store.
 
-use nve_abi::{FlexAlign, FlexJustify, METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW};
+use nve_abi::{EdgeInsets, FlexAlign, FlexJustify, METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW};
 use nve_dioxus::prelude::*;
 use nve_host_services::HostServiceProvider;
 use nve_ui::{
@@ -127,7 +127,23 @@ fn KitchenSinkShell(handle: AppHandle) -> Element {
     };
 
     let large_text = theme.text_scale >= 1.5;
-    let body_layout_style = if large_text {
+    // Edge-to-edge hosts (iOS, Android) report system bars as safe-area insets: the toolbar's
+    // background bleeds under the status bar while its controls and the body stay clear of it
+    // (`env(safe-area-inset-*)`; all zero on desktop and the web).
+    let safe = use_trait::<SafeAreaInsets>();
+    let toolbar_insets = EdgeInsets {
+        top: 10.0 + safe.top,
+        right: 16.0 + safe.right,
+        bottom: 10.0,
+        left: 16.0 + safe.left,
+    };
+    let body_insets = EdgeInsets {
+        top: 0.0,
+        right: safe.right,
+        bottom: safe.bottom,
+        left: safe.left,
+    };
+    let body_layout_style = (if large_text {
         TypedStyle::new()
             .flex_row()
             .width_pct(100.0)
@@ -140,7 +156,8 @@ fn KitchenSinkShell(handle: AppHandle) -> Element {
             .flex_grow(1.0)
             .min_height_px(0.0)
             .at(MediaQuery::max_width(899), RowPatch::new().flex_col())
-    };
+    })
+    .padding_insets(body_insets);
     let main_scroll_style = if large_text {
         TypedStyle::new()
             .flex_grow(1.0)
@@ -251,7 +268,7 @@ fn KitchenSinkShell(handle: AppHandle) -> Element {
                     .align_items(FlexAlign::Center)
                     .justify_content(FlexJustify::SpaceBetween)
                     .gap(10.0)
-                    .padding_xy(16.0, 10.0)
+                    .padding_insets(toolbar_insets)
                     .bg(bg_elevated)
                     .flex_shrink(0.0),
 

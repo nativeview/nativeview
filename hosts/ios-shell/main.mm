@@ -37,14 +37,6 @@ uint32_t NveAllocateIosSurfaceId(void) {
   return gNextIosSurfaceId.fetch_add(1u, std::memory_order_relaxed);
 }
 
-// Dark slate background (#0f172a) matching NVE app shells.
-UIColor *NveDarkSlateColor(void) {
-  return [UIColor colorWithRed:(15.0 / 255.0)
-                         green:(23.0 / 255.0)
-                          blue:(42.0 / 255.0)
-                         alpha:1.0];
-}
-
 NSString * _Nullable NveResolveAppDylibPath(void) {
   NSString *envOverride = NSProcessInfo.processInfo.environment[@"NVE_APP_DYLIB"];
   if (envOverride.length > 0) {
@@ -124,16 +116,15 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
   return self;
 }
 
-- (UIStatusBarStyle)preferredStatusBarStyle {
-  return UIStatusBarStyleLightContent;
-}
-
+// The status bar keeps UIKit's default style: dark glyphs in light appearance, light in dark, the
+// same appearance the runtime reports to the app (`prefers-color-scheme`). The shell's own
+// surfaces (shown before the app paints, and behind its error label) follow it too.
 - (void)viewDidLoad {
   [super viewDidLoad];
   if (self.surfaceId == 0u) {
     self.surfaceId = NveAllocateIosSurfaceId();
   }
-  self.view.backgroundColor = NveDarkSlateColor();
+  self.view.backgroundColor = UIColor.systemBackgroundColor;
   if (self.pairEndpoint.length == 0) {
     const NveIosPairConfig launchPair = NveResolveLaunchPairConfig();
     self.pairEndpoint = launchPair.endpoint;
@@ -146,7 +137,7 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
   RCTNveComponentView *componentView = [[RCTNveComponentView alloc] initWithFrame:CGRectZero];
   register_opted_in_plugins(componentView);
   componentView.translatesAutoresizingMaskIntoConstraints = NO;
-  componentView.backgroundColor = NveDarkSlateColor();
+  componentView.backgroundColor = UIColor.systemBackgroundColor;
   [self.view addSubview:componentView];
   self.componentView = componentView;
 
@@ -357,7 +348,7 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
 
   UIWindowScene *windowScene = (UIWindowScene *)scene;
   UIWindow *window = [[UIWindow alloc] initWithWindowScene:windowScene];
-  window.backgroundColor = NveDarkSlateColor();
+  window.backgroundColor = UIColor.systemBackgroundColor;
   NveIosRootViewController *rootVC = [[NveIosRootViewController alloc] initWithSurfaceId:_surfaceId];
   for (UIOpenURLContext *ctx in connectionOptions.URLContexts) {
     [self _handleIncomingURL:ctx.URL rootVC:rootVC];

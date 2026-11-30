@@ -4,6 +4,7 @@
 // image resources), min-content measurement, pairing errors, and the real kitchen-sink / studio
 // dylibs (the kitchen-sink `section` deep link mounts every `nve.svg` demo as `NveAppleSvgView`).
 #include "macos_test_support.hpp"
+#import "NveAppleKeyboardObserver.h"
 #import "NveAppleSvgView.h"
 
 int main() {
@@ -505,6 +506,24 @@ int main() {
         CHECK(icons == 11u && meetWide == 1u);  // 10 icons + the 24 pt size tile
         check_fit("vector");
         std::printf("  kitchen-sink vector section: %lu NveAppleSvgView\n", static_cast<unsigned long>(svgs.count));
+        // Edge-to-edge hosts (iOS) report the system bars as safe-area insets; the shell keeps its
+        // text out of them (its toolbar's background still bleeds under the status bar).
+        const NSEdgeInsets unsafe = NSEdgeInsetsMake(59.0, 44.0, 34.0, 44.0);
+        uint8_t insets[NVE_WINDOW_SAFE_AREA_INSETS_BYTES];
+        nve::apple::encode_safe_area_insets_le(59.0f, 44.0f, 34.0f, 44.0f, insets);
+        CHECK([real.nveHost pushHostEvent:NVE_EVENT_WINDOW_SAFE_AREA_INSETS serviceId:NVE_SERVICE_WINDOW bytes:insets
+                                   length:sizeof insets]);
+        NSArray<NSString *> *unsafeLabels = labels_in_unsafe_area(real, unsafe);
+        for (int i = 0; i < 200 && unsafeLabels.count > 0u; ++i) {
+          [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+          [real layoutSubtreeIfNeeded];
+          unsafeLabels = labels_in_unsafe_area(real, unsafe);
+        }
+        for (NSString *l in unsafeLabels) std::fprintf(stderr, "  label under a system bar: %s\n", l.UTF8String);
+        CHECK(unsafeLabels.count == 0u);
+        nve::apple::encode_safe_area_insets_le(0.0f, 0.0f, 0.0f, 0.0f, insets);
+        CHECK([real.nveHost pushHostEvent:NVE_EVENT_WINDOW_SAFE_AREA_INSETS serviceId:NVE_SERVICE_WINDOW bytes:insets
+                                   length:sizeof insets]);
       }
       const uint32_t before = real.nveNodeCount;
       CHECK([real reloadNveDylibAtPath:@(dylib) error:&err]);
