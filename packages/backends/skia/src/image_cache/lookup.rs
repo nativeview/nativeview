@@ -11,7 +11,7 @@ use super::cache_state::{BestBucketLookup, ImageCacheCore};
 use super::data_uri::{
     decode_bytes_with_fit, decode_image_uri_with_fit, is_tiny_inline_source, peek_image_dimensions,
 };
-use super::placement::{clamp_decode_bucket_to_budget, compute_decode_bucket, quantize_decode_bucket};
+use nve_layout::image_place::{clamp_decode_bucket_to_budget, compute_decode_bucket, quantize_decode_bucket};
 use super::worker::DecodeJob;
 use super::{
     image_key_hash_from_src_hash, image_src_hash, DecodeMode, ImageCache, ImageKeyHash, ImageLookup,

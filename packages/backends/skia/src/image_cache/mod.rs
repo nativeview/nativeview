@@ -7,7 +7,6 @@ mod clock;
 mod data_uri;
 mod lookup;
 mod lru;
-mod placement;
 mod png;
 mod png_chunks;
 mod png_rows;
@@ -27,7 +26,7 @@ pub use data_uri::{
 };
 pub use clock::{ImageCacheClock, ManualClock, MonotonicClock};
 pub use lru::ImageCache;
-pub use placement::{
+pub use nve_layout::image_place::{
     compute_decode_bucket, compute_image_placement, compute_image_placement_scaled,
     clamp_decode_bucket_to_budget, compute_scaled_dimensions, quantize_decode_bucket,
     ImageDrawPlacement,

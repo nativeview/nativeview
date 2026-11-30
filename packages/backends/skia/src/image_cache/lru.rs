@@ -14,7 +14,7 @@ use super::cache_state::{
 };
 use super::clock::ImageCacheClock;
 use super::data_uri::decode_image_uri;
-use super::placement::bucket_from_bit_index;
+use nve_layout::image_place::bucket_from_bit_index;
 use super::png::decode_png;
 use super::worker::ImageDecoderPool;
 use super::{

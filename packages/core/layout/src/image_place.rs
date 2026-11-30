@@ -4,7 +4,7 @@
 use nve_engine::LayoutRect;
 use nve_tables::tables::ImageFit;
 
-use super::{IMAGE_DECODE_BUCKETS, SMALL_ICON_NATURAL_THRESHOLD_PX};
+use nve_abi::image::{IMAGE_DECODE_BUCKETS, SMALL_ICON_NATURAL_THRESHOLD_PX};
 
 /// Source-to-destination mapping produced by [`compute_image_placement`] /
 /// [`compute_image_placement_scaled`] for a given [`ImageFit`].
@@ -61,7 +61,7 @@ pub const fn quantize_decode_bucket(max_edge_px: u32) -> u16 {
 
 /// Maps a quantized bucket (`0` or an entry of [`IMAGE_DECODE_BUCKETS`]) to its bit index `0..=13`.
 #[inline]
-pub(crate) const fn bucket_bit_index(bucket_px: u16) -> u32 {
+pub const fn bucket_bit_index(bucket_px: u16) -> u32 {
     if bucket_px == 0 {
         return 0;
     }
@@ -77,7 +77,7 @@ pub(crate) const fn bucket_bit_index(bucket_px: u16) -> u32 {
 
 /// Maps bit index `0..=13` back to its bucket value (`0` = natural).
 #[inline]
-pub(crate) const fn bucket_from_bit_index(bit: u32) -> u16 {
+pub const fn bucket_from_bit_index(bit: u32) -> u16 {
     if bit == 0 || (bit as usize) > IMAGE_DECODE_BUCKETS.len() {
         0
     } else {

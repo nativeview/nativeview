@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use super::placement::{bucket_bit_index, bucket_from_bit_index};
+use nve_layout::image_place::{bucket_bit_index, bucket_from_bit_index};
 use super::worker::ImageDecoderPool;
 use super::{
     image_key_hash_from_src_hash, DecodeGeneration, DecodedImage, ImageKeyHash, ImageSlot,

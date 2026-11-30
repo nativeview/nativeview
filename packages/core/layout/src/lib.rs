@@ -8,6 +8,7 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+pub mod image_place;
 mod engine;
 pub mod inspector;
 mod measure;

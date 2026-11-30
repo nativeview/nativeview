@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use nve_codec::ByteReader;
 use nve_tables::tables::ImageFit;
 
-use super::placement::compute_decode_bucket;
-use super::placement::compute_scaled_dimensions;
+use nve_layout::image_place::compute_decode_bucket;
+use nve_layout::image_place::compute_scaled_dimensions;
 use super::png::{decode_png_scaled, peek_png_dimensions};
 use super::{
     DecodedImage, ImageDecodeError, MAX_IMAGE_DIMENSION, SYNC_INLINE_DECODE_MAX_BYTES,
@@ -324,7 +324,7 @@ pub(crate) fn decode_bytes_with_fit(
         if max_edge == 0 {
             0
         } else {
-            super::placement::quantize_decode_bucket(max_edge)
+            nve_layout::image_place::quantize_decode_bucket(max_edge)
         }
     } else if dst_w_px > 0.0 && dst_h_px > 0.0 {
         if let Some((nat_w, nat_h)) = peek_image_dimensions(bytes) {
