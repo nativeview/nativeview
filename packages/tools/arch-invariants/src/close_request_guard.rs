@@ -162,7 +162,7 @@ pub const HOST_SOURCE_EXTS: [&str; 11] = [".rs", ".mm", ".m", ".cpp", ".hpp", ".
 /// Host-side close-target derivations the runtime's `close_target` / `topmost_modal` scene facts
 /// replaced; reintroducing one re-derives policy from overlay flags. The per-item
 /// `CLOSE_ON_ESCAPE` accessors are gone from every host runtime for the same reason.
-pub const REMOVED_HOST_DERIVATIONS: [&str; 7] = [
+pub const REMOVED_HOST_DERIVATIONS: [&str; 11] = [
     "topmostDismissible",
     "handleBackOrEscape",
     "handleEscapeKey",
@@ -170,6 +170,10 @@ pub const REMOVED_HOST_DERIVATIONS: [&str; 7] = [
     "topmost_close_request_target",
     "overlay_close_on_escape",
     "closeOnEscape",
+    "OnBackPressedCallback",
+    "find_topmost_modal",
+    "find_modal",
+    "keyCode == 53",
 ];
 
 /// Lines (the send's own included) within which a `close` send must show its light-dismiss gate.

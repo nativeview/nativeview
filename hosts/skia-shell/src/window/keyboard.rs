@@ -149,12 +149,33 @@ impl<A: DesktopApp> DesktopSession<A> {
 
     pub(super) fn handle_tab_focus(&mut self, reverse: bool) -> Result<bool, DesktopHostError> {
         // The scene's topmost modal (what the runtime publishes as the `topmost_modal` fact).
-        let scope_root = self.replica.backend().layout_tree().scene().topmost_modal().unwrap_or(NodeId::ROOT);
-        let order = collect_tab_order(self.replica.backend(), self.replica.store(), scope_root);
+        let backend = self.replica.backend();
+        let store = self.replica.store();
+        let scene = backend.layout_tree().scene();
+        let modal = scene.topmost_modal();
+        let order = if let Some(modal_id) = modal {
+            let overlays = scene.open_overlays();
+            if let Some(first) = overlays.iter().position(|o| o.node == modal_id) {
+                let mut combined = Vec::new();
+                for ov in &overlays[first..] {
+                    for id in collect_tab_order(backend, store, ov.node) {
+                        if !combined.contains(&id) {
+                            combined.push(id);
+                        }
+                    }
+                }
+                combined
+            } else {
+                collect_tab_order(backend, store, modal_id)
+            }
+        } else {
+            collect_tab_order(backend, store, NodeId::ROOT)
+        };
         if order.is_empty() {
-            return Ok(false);
+            // Active modal traps Tab even when it has zero focusable descendants.
+            return Ok(modal.is_some());
         }
-        let cur = self.replica.backend().focused_node();
+        let cur = backend.focused_node();
         let next = match cur.and_then(|id| order.iter().position(|&n| n == id)) {
             Some(idx) if reverse => order[(idx + order.len() - 1) % order.len()],
             Some(idx) => order[(idx + 1) % order.len()],

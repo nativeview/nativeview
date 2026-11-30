@@ -471,15 +471,30 @@ bool NveGtkHost::set_focused_node(uint32_t node_id) {
 
 bool NveGtkHost::step_tab_focus(bool reverse) {
   // The runtime's `topmost_modal` fact is the inert root; the host never re-derives it.
-  GtkNodeView* const* top = tree_.find(tree_.top_layer().topmost_modal());
-  GtkNodeView* modal = top != nullptr ? *top : nullptr;
+  const uint32_t modal_id = tree_.top_layer().topmost_modal();
   std::vector<GtkNodeView*> raw;
-  if (modal != nullptr) {
-    if (!modal->sem.disabled && !modal->sem.hidden) {
-      if (modal->focusable && (!modal->tab_index.has_value() || *modal->tab_index >= 0)) raw.push_back(modal);
-      if (modal->content != nullptr) collect_tab_order(modal->content, raw);
+  if (modal_id != 0u) {
+    const auto collect_view = [&](GtkNodeView* v) {
+      if (v == nullptr || v->sem.disabled || v->sem.hidden) return;
+      if (v->focusable && (!v->tab_index.has_value() || *v->tab_index >= 0)) raw.push_back(v);
+      if (v->content != nullptr) collect_tab_order(v->content, raw);
+    };
+    const auto& overlays = tree_.top_layer().overlays();
+    size_t first_active = overlays.size();
+    for (size_t i = 0u; i < overlays.size(); ++i) {
+      if (overlays[i].node_id == modal_id) {
+        first_active = i;
+        break;
+      }
     }
-    if (raw.empty()) return true;  // active modal traps Tab even with zero focusable descendants
+    if (first_active < overlays.size()) {
+      for (size_t i = first_active; i < overlays.size(); ++i) {
+        if (GtkNodeView* const* ov = tree_.find(overlays[i].node_id); ov != nullptr) collect_view(*ov);
+      }
+    } else if (GtkNodeView* const* top = tree_.find(modal_id); top != nullptr) {
+      collect_view(*top);
+    }
+    if (raw.empty()) return true;  // active modal traps Tab even with zero focusable descendants (or absent view)
   } else {
     collect_tab_order(root_widget_, raw);
     if (top_layer_fixed_ != nullptr && !tree_.top_layer().empty()) collect_tab_order(top_layer_fixed_, raw);

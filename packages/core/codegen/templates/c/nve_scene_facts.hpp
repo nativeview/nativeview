@@ -53,10 +53,7 @@ struct SceneFacts {
   /// Every fact's validated slab, by `SCENE_FACT_IDS` index (what the JNI frame hands Java).
   SceneFactBytes slabs[{{ m.facts.len() }}]{};
 {%- for f in m.facts %}
-{%- if f.per_node %}
-  const uint8_t* {{ f.name }}_data = nullptr;
-  uint32_t {{ f.name }}_count = 0u;
-{%- else %}
+{%- if !f.per_node %}
   uint32_t {{ f.name }}_value = 0u;
 {%- endif %}
 {%- endfor %}
@@ -65,7 +62,8 @@ struct SceneFacts {
   /// {{ f.doc }}
 {%- if f.per_node %}
   [[nodiscard]] uint8_t {{ f.name }}_at(uint32_t index) const noexcept {
-    return index < {{ f.name }}_count ? {{ f.name }}_data[index] : 0u;
+    const SceneFactBytes& slab = slabs[{{ f.bit }}];
+    return index < slab.len ? slab.data[index] : 0u;
   }
 {%- else %}
   [[nodiscard]] uint32_t {{ f.name }}() const noexcept { return {{ f.name }}_value; }
@@ -93,7 +91,9 @@ struct SceneFacts {
           seen |= 1u << {{ f.bit }}u;
           if (f.stride != {{ f.stride }}u || f.count != {% if f.per_node %}v.node_capacity{% else %}1u{% endif %}) return SceneFactError::Shape;
           if (f.count != 0u && f.data == nullptr) return SceneFactError::NullData;
-          out.slabs[{{ f.bit }}] = SceneFactBytes{f.count != 0u ? f.data : nullptr, f.stride * f.count};
+          const uint64_t byte_len = uint64_t{f.stride} * uint64_t{f.count};
+          if (byte_len > UINT32_MAX) return SceneFactError::Shape;
+          out.slabs[{{ f.bit }}] = SceneFactBytes{f.count != 0u ? f.data : nullptr, static_cast<uint32_t>(byte_len)};
 {%- if f.node_id %}
           uint32_t id = 0u;
           std::memcpy(&id, f.data, sizeof id);
@@ -103,8 +103,6 @@ struct SceneFacts {
           for (uint32_t k = 0u; k < f.count; ++k) {
             if (f.data[k] > {{ f.u8_max }}u) return SceneFactError::Value;
           }
-          out.{{ f.name }}_data = f.data;
-          out.{{ f.name }}_count = f.count;
 {%- endif %}
           break;
         }
