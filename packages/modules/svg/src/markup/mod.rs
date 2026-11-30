@@ -11,8 +11,10 @@
 //! every `Ok` picture is one the store interns. Metadata (`<title>`, `<desc>`,
 //! `<metadata>`, unreferenced `<defs>`) and foreign-namespace attributes are skipped.
 //!
-//! `currentColor` resolves against the inherited `color` (opaque black by default); a node
-//! `tint` then recolors every paint, which is how a theme-driven icon is drawn.
+//! Paints follow CSS: a node `tint` is the `color` the picture inherits, so it reaches exactly the
+//! `currentColor` paints whose `color` no element of the document sets ([`Paint::CurrentColor`],
+//! opaque black untinted, keeping their `fill-opacity` / `stroke-opacity`). Fixed colors, and
+//! `currentColor` under an authored `color`, are fixed [`Paint::Color`]s a tint never changes.
 
 mod named_colors;
 mod values;
@@ -22,11 +24,14 @@ use std::fmt;
 use roxmltree::{Document, Node, ParsingOptions};
 
 use self::values::{
-    color, invalid, length, non_negative_length, number_list, opacity, paint, transform, Affine, Paint,
+    color, invalid, length, non_negative_length, number_list, opacity, paint, transform, Affine,
+    PaintValue,
 };
 use crate::arc::{push_arc, push_ellipse};
 use crate::path_parser::{coord_valid, parse_svg_path_data_capped};
-use crate::{ColorRgba, FillRule, SvgPicture, VectorPathCmd, VectorShape, MAX_SVG_CMDS, MAX_SVG_SHAPES};
+use crate::{
+    ColorRgba, FillRule, Paint, SvgPicture, VectorPathCmd, VectorShape, MAX_SVG_CMDS, MAX_SVG_SHAPES,
+};
 
 /// Maximum accepted markup size (bounds adversarial inputs before XML parsing).
 pub const MAX_SVG_MARKUP_BYTES: usize = 1 << 20;
@@ -122,13 +127,14 @@ fn view_box(root: Node<'_, '_>) -> Result<(f32, f32, f32, f32), SvgMarkupError> 
 /// Inherited presentation state (SVG defaults at the root).
 #[derive(Debug, Clone, Copy)]
 struct Style {
-    fill: Paint,
-    stroke: Paint,
+    fill: PaintValue,
+    stroke: PaintValue,
     stroke_width: f32,
     fill_rule: FillRule,
     fill_opacity: f32,
     stroke_opacity: f32,
-    color: ColorRgba,
+    /// The `color` an element of the document sets; `None` inherits the node tint.
+    color: Option<ColorRgba>,
     transform: Affine,
     hidden: bool,
     /// `stroke-linecap` / `stroke-linejoin` are `round` (SVG defaults: `butt` / `miter`).
@@ -138,13 +144,13 @@ struct Style {
 
 impl Style {
     const ROOT: Self = Self {
-        fill: Paint::Color(ColorRgba::BLACK),
-        stroke: Paint::None,
+        fill: PaintValue::Color(ColorRgba::BLACK),
+        stroke: PaintValue::None,
         stroke_width: 1.0,
         fill_rule: FillRule::NonZero,
         fill_opacity: 1.0,
         stroke_opacity: 1.0,
-        color: ColorRgba::BLACK,
+        color: None,
         transform: Affine::IDENTITY,
         hidden: false,
         round_caps: false,
@@ -201,7 +207,7 @@ impl Style {
             }
             "fill-opacity" => self.fill_opacity = opacity(name, value)?,
             "stroke-opacity" => self.stroke_opacity = opacity(name, value)?,
-            "color" => self.color = color(value).ok_or_else(|| invalid(name, value))?,
+            "color" => self.color = Some(color(value).ok_or_else(|| invalid(name, value))?),
             "transform" if !in_css => self.transform = self.transform.then(transform(name, value)?),
             "display" if value.trim() == "none" => self.hidden = true,
             "display" if value.trim() == "inline" => {}
@@ -222,13 +228,15 @@ impl Style {
         Ok(())
     }
 
-    fn resolve(&self, p: Paint, opacity: f32) -> Option<ColorRgba> {
-        let c = match p {
-            Paint::None => return None,
-            Paint::CurrentColor => self.color,
-            Paint::Color(c) => c,
-        };
-        Some(ColorRgba { a: (f32::from(c.a) * opacity).round() as u8, ..c })
+    fn resolve(&self, p: PaintValue, opacity: f32) -> Option<Paint> {
+        let scaled = |a: u8| (f32::from(a) * opacity).round() as u8;
+        Some(match (p, self.color) {
+            (PaintValue::None, _) => return None,
+            (PaintValue::CurrentColor, None) => Paint::CurrentColor { alpha: scaled(255) },
+            (PaintValue::CurrentColor, Some(c)) | (PaintValue::Color(c), _) => {
+                Paint::Color(ColorRgba { a: scaled(c.a), ..c })
+            }
+        })
     }
 }
 

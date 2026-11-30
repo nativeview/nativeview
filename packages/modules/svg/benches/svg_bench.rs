@@ -12,7 +12,7 @@ mod native {
     use criterion::{criterion_group, Criterion};
     use nve_store::{FlatResource, ValidatedWords};
     use nve_svg::{
-        compute_svg_content_hash, parse_svg_path_data, ColorRgba, FillRule, SvgPicture,
+        compute_svg_content_hash, parse_svg_path_data, ColorRgba, FillRule, Paint, SvgPicture,
         VectorShape,
     };
 
@@ -32,15 +32,15 @@ mod native {
             vec![
                 VectorShape {
                     path: Arc::clone(&cmds),
-                    fill: Some(ColorRgba::rgba(32, 128, 255, 255)),
-                    stroke: Some(ColorRgba::rgb(12, 24, 48)),
+                    fill: Some(Paint::CURRENT_COLOR),
+                    stroke: Some(Paint::Color(ColorRgba::rgb(12, 24, 48))),
                     stroke_width: 1.5,
                     fill_rule: FillRule::EvenOdd,
                 },
                 VectorShape {
                     path: cmds,
                     fill: None,
-                    stroke: Some(ColorRgba::rgb(255, 255, 255)),
+                    stroke: Some(Paint::CurrentColor { alpha: 128 }),
                     stroke_width: 1.0,
                     fill_rule: FillRule::NonZero,
                 },

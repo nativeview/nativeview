@@ -6,15 +6,25 @@ draws with its platform path API).
 
 ## Role & API
 
-- `Svg { picture: Res<SvgPicture>, tint: Option<Rgba>, mirror_directional: bool }`. A tint recolors
-  every fill and stroke the picture has and never adds one: bind a theme color for
-  `currentColor`-style icons.
-- `SvgPicture::from_markup(&str)` parses static icon markup (`<svg viewBox>`, `<g>`, `<path>`,
+- `Svg { picture: Res<SvgPicture>, tint: Option<Rgba>, mirror_directional: bool }`. The tint is the
+  CSS `color` of the picture: it reaches only `currentColor` paints (`Paint::CurrentColor`, keeping
+  their `fill-opacity` / `stroke-opacity`); fixed colors (`Paint::Color`) never change, and a tint
+  never adds a paint. Untinted, `currentColor` is opaque black (CSS's initial `color`). Bind a
+  theme color here.
+- Wire: `PaintPath.flags` carries `PAINT_FILL_CURRENT_COLOR` / `PAINT_STROKE_CURRENT_COLOR`; such a
+  paint's word is its untinted color (`rgb == 0`, `a` = opacity), so an untinted host draws every
+  word as is and a tint paints `tint.rgb` at `(tint.a * a + 127) / 255` (`Paint::resolve`,
+  mirrored bit-exactly by every host driver and checked by the shared fixture).
+- `nve_svg_macros::svg_picture!("assets/icon.svg")` (`macros/`) parses an SVG file at compile time
+  and embeds only its flat words: apps never link the XML parser.
+- `SvgPicture::from_markup(&str)` (feature `markup`, for markup that only exists at run time)
+  parses static icon markup (`<svg viewBox>`, `<g>`, `<path>`,
   `<rect>`, `<circle>`, `<ellipse>`, `<line>`, `<polyline>`, `<polygon>`, inherited
   `fill`/`stroke`/`stroke-width`/`fill-rule`/`*-opacity`/`color`/`transform`/`style`). Anything
   that would render differently than written (gradients, `opacity`, dashes, clips, masks, text,
   `<use>`, non-round caps/joins, non-`meet` aspect ratios) is an `SvgMarkupError`, never a silent
-  approximation.
+  approximation. A `currentColor` paint stays tintable unless an element of the document sets
+  `color` (the nearer `color` wins, as in CSS).
 - `SvgPicture::new(view_box, shapes)` / `VectorShape::{filled, stroked}` / `parse_svg_path_data`
   build pictures in code. Path data covers every SVG command; arcs become cubic Béziers.
 - Pictures render `xMidYMid meet` into the node box; strokes use round caps and joins.
@@ -29,5 +39,5 @@ draws with its platform path API).
 ## Verification
 
 ```bash
-cargo test -p nve-svg
+cargo test -p nve-svg -p nve-svg-macros -p nve-svg-skia -p nve-svg-web
 ```

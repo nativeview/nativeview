@@ -24,7 +24,14 @@ struct Rgba8 {
 struct Expectation {
   int x = 0;
   int y = 0;
-  Rgba8 color;
+  Rgba8 untinted;
+  Rgba8 tinted;  // under `tint()`
+};
+
+/// The shared `.expect` file: the fixture tint and every expected pixel.
+struct Expectations {
+  uint32_t tint = 0u;  // packed like `nve.svg`'s `tint` word (`r | g << 8 | b << 16 | a << 24`)
+  std::vector<Expectation> pixels;
 };
 
 inline std::vector<uint8_t> read_file(const char* name) {
@@ -40,45 +47,67 @@ inline std::vector<uint8_t> read_file(const char* name) {
 /// `native_paint.svgpic`: flat `nve.res.svg_picture` bytes, `viewBox 0 0 100 100`.
 inline std::vector<uint8_t> picture_bytes() { return read_file("native_paint.svgpic"); }
 
-/// `native_paint.expect`: pixels of a 100x100 untinted render.
-inline std::vector<Expectation> expectations() {
+inline Rgba8 parse_rgba8(const std::string& hex) {
+  const auto v = static_cast<uint32_t>(std::stoul(hex, nullptr, 16));
+  return Rgba8{static_cast<uint8_t>(v >> 24u), static_cast<uint8_t>(v >> 16u), static_cast<uint8_t>(v >> 8u),
+               static_cast<uint8_t>(v)};
+}
+
+/// `native_paint.expect`: the fixture tint (first line) and the pixels of a 100x100 render.
+inline Expectations expectations() {
   const std::vector<uint8_t> raw = read_file("native_paint.expect");
   std::istringstream lines(std::string(raw.begin(), raw.end()));
-  std::vector<Expectation> out;
+  Expectations out;
   for (std::string line; std::getline(lines, line);) {
     if (line.empty() || line[0] == '#') continue;
     std::istringstream fields(line);
+    if (line.rfind("tint ", 0) == 0) {
+      std::string key, hex;
+      fields >> key >> hex;
+      const Rgba8 c = parse_rgba8(hex);
+      out.tint = uint32_t{c.r} | (uint32_t{c.g} << 8u) | (uint32_t{c.b} << 16u) | (uint32_t{c.a} << 24u);
+      continue;
+    }
     Expectation e;
-    std::string hex;
-    fields >> e.x >> e.y >> hex;
-    const auto v = static_cast<uint32_t>(std::stoul(hex, nullptr, 16));
-    e.color = Rgba8{static_cast<uint8_t>(v >> 24u), static_cast<uint8_t>(v >> 16u), static_cast<uint8_t>(v >> 8u),
-                    static_cast<uint8_t>(v)};
-    out.push_back(e);
+    std::string untinted, tinted;
+    fields >> e.x >> e.y >> untinted >> tinted;
+    e.untinted = parse_rgba8(untinted);
+    e.tinted = parse_rgba8(tinted);
+    out.pixels.push_back(e);
   }
   return out;
 }
 
-/// Packs a straight color the way `nve.svg`'s `tint` word does (`r | g << 8 | b << 16 | a << 24`).
-constexpr uint32_t pack_tint(Rgba8 c) noexcept {
-  return uint32_t{c.r} | (uint32_t{c.g} << 8u) | (uint32_t{c.b} << 16u) | (uint32_t{c.a} << 24u);
+/// The fixture tint, packed like `nve.svg`'s `tint` word.
+inline uint32_t tint() { return expectations().tint; }
+
+/// Every channel within ±3 (not `near`: <windows.h> defines `near` / `far` as empty macros).
+constexpr bool near_rgba8(Rgba8 got, Rgba8 want) noexcept {
+  const auto within = [](uint8_t a, uint8_t b) { return (a > b ? a - b : b - a) <= 3; };
+  return within(got.r, want.r) && within(got.g, want.g) && within(got.b, want.b) && within(got.a, want.a);
+}
+
+/// `c` composited source-over an opaque `backdrop`.
+constexpr Rgba8 over(Rgba8 c, Rgba8 backdrop) noexcept {
+  const auto mix = [&](uint8_t s, uint8_t d) {
+    return static_cast<uint8_t>((uint32_t{s} * c.a + uint32_t{d} * (255u - c.a) + 127u) / 255u);
+  };
+  return Rgba8{mix(c.r, backdrop.r), mix(c.g, backdrop.g), mix(c.b, backdrop.b), 255u};
 }
 
 /// Checks `sample(x, y) -> Rgba8` against every expectation shifted by `offset_x` (a 200x100
-/// target centers the 100x100 picture at +50), with painted pixels expected in `tint` when set.
+/// target centers the 100x100 picture at +50), untinted or under `tint()`. With an opaque
+/// `backdrop` (hosts that only read back composited pixels), expectations are composited over it.
 /// Returns the number of mismatches (tolerance ±3 per channel; untouched means alpha <= 3).
 template <class Sample>
-int check_pixels(Sample&& sample, int offset_x, std::optional<Rgba8> tint, const char* label) {
-  // Not `near`: <windows.h> defines `near` / `far` as empty macros.
-  const auto within = [](uint8_t a, uint8_t b) { return (a > b ? a - b : b - a) <= 3; };
+int check_pixels(Sample&& sample, int offset_x, bool tinted, const char* label,
+                 std::optional<Rgba8> backdrop = std::nullopt) {
   int failures = 0;
-  for (const Expectation& e : expectations()) {
+  for (const Expectation& e : expectations().pixels) {
     const Rgba8 got = sample(e.x + offset_x, e.y);
-    Rgba8 want = e.color;
-    if (want.a != 0u && tint) want = *tint;
-    const bool ok = want.a == 0u ? got.a <= 3u
-                                 : within(got.r, want.r) && within(got.g, want.g) &&
-                                       within(got.b, want.b) && within(got.a, want.a);
+    Rgba8 want = tinted ? e.tinted : e.untinted;
+    if (backdrop) want = over(want, *backdrop);
+    const bool ok = want.a == 0u ? got.a <= 3u : near_rgba8(got, want);
     if (!ok) {
       std::fprintf(stderr, "%s: pixel (%d,%d) = %02x%02x%02x%02x, want %02x%02x%02x%02x\n", label,
                    e.x + offset_x, e.y, got.r, got.g, got.b, got.a, want.r, want.g, want.b, want.a);

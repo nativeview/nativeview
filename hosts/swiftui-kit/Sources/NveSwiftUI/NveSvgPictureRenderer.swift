@@ -6,13 +6,23 @@ import SwiftUI
 /// `NveHost.NveSvgPicture` decoder replayed onto SwiftUI `Path`s, filled with
 /// `FillStyle(eoFill:)` and stroked with round caps / joins in a `GraphicsContext`.
 ///
-/// Mirrors `nve_svg::view_box_transform` (uniform `xMidYMid meet`) and
-/// `VectorShape::effective_colors` (a tint recolors the paints a shape has, never adds one).
+/// Mirrors `nve_svg::view_box_transform` (uniform `xMidYMid meet`) and `nve_svg::Paint::resolve`
+/// (a tint reaches only `currentColor` paints, keeps their opacity, never adds a paint).
 public enum NveSvgPictureRenderer {
     /// `PaintPath.flags` bits (`nve_svg::PAINT_*`).
     public static let paintFill: UInt32 = 1 << 0
     public static let paintStroke: UInt32 = 1 << 1
     public static let paintEvenOdd: UInt32 = 1 << 2
+    public static let paintFillCurrentColor: UInt32 = 1 << 3
+    public static let paintStrokeCurrentColor: UInt32 = 1 << 4
+
+    /// `nve_svg::Paint::resolve` on packed RGBA: a `currentColor` paint (`untinted` is black at its
+    /// opacity) takes `tint.rgb` at `(tint.a * opacity + 127) / 255`; fixed colors never change.
+    public static func resolvePaint(_ untinted: UInt32, currentColor: Bool, tint: UInt32?) -> UInt32 {
+        guard currentColor, let tint else { return untinted }
+        let alpha = ((tint >> 24) * (untinted >> 24) + 127) / 255
+        return (tint & 0x00FF_FFFF) | alpha << 24
+    }
 
     /// `(scale, offsetX, offsetY)` mapping the `viewBox` (from a validated header: finite, with a
     /// positive extent) into `(0, 0, width, height)`; `nil` when nothing can be drawn.
@@ -129,10 +139,13 @@ private struct PathSink: NveSvgPictureSink {
             current = .zero
         }
         guard drawable, !path.isEmpty else { return }
-        if flags & NveSvgPictureRenderer.paintFill != 0, let c = Self.color(tint ?? fill) {
-            ctx.fill(path, with: .color(c), style: FillStyle(eoFill: flags & NveSvgPictureRenderer.paintEvenOdd != 0))
+        typealias R = NveSvgPictureRenderer
+        let fill = R.resolvePaint(fill, currentColor: flags & R.paintFillCurrentColor != 0, tint: tint)
+        let stroke = R.resolvePaint(stroke, currentColor: flags & R.paintStrokeCurrentColor != 0, tint: tint)
+        if flags & R.paintFill != 0, let c = Self.color(fill) {
+            ctx.fill(path, with: .color(c), style: FillStyle(eoFill: flags & R.paintEvenOdd != 0))
         }
-        if flags & NveSvgPictureRenderer.paintStroke != 0, strokeWidth > 0, let c = Self.color(tint ?? stroke) {
+        if flags & R.paintStroke != 0, strokeWidth > 0, let c = Self.color(stroke) {
             ctx.stroke(
                 path, with: .color(c),
                 style: StrokeStyle(lineWidth: CGFloat(strokeWidth), lineCap: .round, lineJoin: .round)

@@ -11,6 +11,16 @@ final Key64 svgPictureResourceKind = NveSvgPicture.kind;
 const int nveSvgPaintFill = 1;
 const int nveSvgPaintStroke = 1 << 1;
 const int nveSvgPaintEvenOdd = 1 << 2;
+const int nveSvgPaintFillCurrentColor = 1 << 3;
+const int nveSvgPaintStrokeCurrentColor = 1 << 4;
+
+/// `nve_svg::Paint::resolve` on packed RGBA: a `currentColor` paint ([untinted] is black at its
+/// opacity) takes `tint.rgb` at `(tint.a * opacity + 127) / 255`; fixed colors never change.
+int nveSvgResolvePaint(int untinted, {required bool currentColor, int? tint}) {
+  if (!currentColor || tint == null) return untinted;
+  final alpha = (((tint >>> 24) & 0xFF) * ((untinted >>> 24) & 0xFF) + 127) ~/ 255;
+  return (tint & 0x00FFFFFF) | (alpha << 24);
+}
 
 /// `nve_svg::view_box_transform`: `(scale, dx, dy)` mapping the `viewBox` (from a validated header:
 /// finite, with a positive extent) into `(0, 0, w, h)` (uniform `xMidYMid meet`); `null` when
@@ -24,13 +34,13 @@ const int nveSvgPaintEvenOdd = 1 << 2;
 
 /// Paints `nve.res.svg_picture` bytes (`nve.svg`) through the generated [NveSvgPicture] decoder
 /// onto `dart:ui` [Path]s ([PathFillType.evenOdd] / [PathFillType.nonZero]) and [Canvas.drawPath]
-/// (fill, then round-capped stroke). A tint recolors the paints a shape has, never adds one
-/// (`VectorShape::effective_colors`). One painter reuses its [Path] and [Paint]s across shapes and
-/// paints.
+/// (fill, then round-capped stroke). A tint reaches only `currentColor` paints and never adds one
+/// ([nveSvgResolvePaint]). One painter reuses its [Path] and [Paint]s across shapes and paints.
 final class NveSvgPicturePainter {
   final _PathSink _sink = _PathSink();
 
-  /// Paints [bytes] into [rect] of [canvas], recolored by [tint] (packed `r | g << 8 | b << 16 | a << 24`).
+  /// Paints [bytes] into [rect] of [canvas]; [tint] (packed `r | g << 8 | b << 16 | a << 24`) is
+  /// the CSS `color` of its `currentColor` paints.
   /// Returns `false`, drawing nothing, for empty, malformed, or undrawable pictures.
   bool paint(Canvas canvas, Rect rect, Uint8List bytes, {int? tint}) {
     if (NveSvgPicture.validate(bytes) != null || !rect.left.isFinite || !rect.top.isFinite) return false;
@@ -124,11 +134,13 @@ final class _PathSink implements NveSvgPictureSink {
   void onPaintPath(int flags, int fillRgba, int strokeRgba, double strokeWidth) {
     if (drawable && flags & nveSvgPaintFill != 0) {
       path.fillType = flags & nveSvgPaintEvenOdd != 0 ? PathFillType.evenOdd : PathFillType.nonZero;
-      canvas.drawPath(path, fill..color = _color(tint ?? fillRgba));
+      final rgba = nveSvgResolvePaint(fillRgba, currentColor: flags & nveSvgPaintFillCurrentColor != 0, tint: tint);
+      canvas.drawPath(path, fill..color = _color(rgba));
     }
     if (drawable && flags & nveSvgPaintStroke != 0 && strokeWidth > 0) {
+      final rgba = nveSvgResolvePaint(strokeRgba, currentColor: flags & nveSvgPaintStrokeCurrentColor != 0, tint: tint);
       canvas.drawPath(path, stroke
-        ..color = _color(tint ?? strokeRgba)
+        ..color = _color(rgba)
         ..strokeWidth = strokeWidth);
     }
     path.reset();

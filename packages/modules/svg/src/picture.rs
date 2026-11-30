@@ -56,22 +56,63 @@ pub enum VectorPathCmd {
     Close,
 }
 
+/// What one fill or stroke paints with. A node `tint` is CSS `color` for the picture: it reaches
+/// only `currentColor` paints, never fixed colors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Paint {
+    /// A fixed color (its authored opacity folded into `a`).
+    Color(ColorRgba),
+    /// SVG `currentColor`: the node tint (opaque black without one, CSS's initial `color`) at
+    /// `alpha / 255` opacity (the authored `fill-opacity` / `stroke-opacity`).
+    CurrentColor { alpha: u8 },
+}
+
+impl Paint {
+    /// Opaque `currentColor`.
+    pub const CURRENT_COLOR: Self = Self::CurrentColor { alpha: 255 };
+
+    /// The color painted under an optional node `tint`; every native host driver mirrors it
+    /// bit-exactly: `currentColor` takes `tint.rgb` and `(tint.a * alpha + 127) / 255`.
+    #[inline]
+    pub const fn resolve(self, tint: Option<ColorRgba>) -> ColorRgba {
+        match (self, tint) {
+            (Self::Color(c), _) => c,
+            (Self::CurrentColor { alpha }, None) => ColorRgba::rgba(0, 0, 0, alpha),
+            (Self::CurrentColor { alpha }, Some(t)) => {
+                ColorRgba { a: ((t.a as u32 * alpha as u32 + 127) / 255) as u8, ..t }
+            }
+        }
+    }
+
+    #[inline]
+    pub const fn is_current_color(self) -> bool {
+        matches!(self, Self::CurrentColor { .. })
+    }
+}
+
+impl From<ColorRgba> for Paint {
+    #[inline]
+    fn from(color: ColorRgba) -> Self {
+        Self::Color(color)
+    }
+}
+
 /// One vector path shape with optional fill, optional stroke, stroke width, and fill rule.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VectorShape {
     pub path: Arc<[VectorPathCmd]>,
-    pub fill: Option<ColorRgba>,
-    pub stroke: Option<ColorRgba>,
+    pub fill: Option<Paint>,
+    pub stroke: Option<Paint>,
     pub stroke_width: f32,
     pub fill_rule: FillRule,
 }
 
 impl VectorShape {
     /// Creates a filled vector shape with `FillRule::NonZero`.
-    pub fn filled(path: impl Into<Vec<VectorPathCmd>>, color: ColorRgba) -> Self {
+    pub fn filled(path: impl Into<Vec<VectorPathCmd>>, paint: impl Into<Paint>) -> Self {
         Self {
             path: Arc::from(path.into()),
-            fill: Some(color),
+            fill: Some(paint.into()),
             stroke: None,
             stroke_width: 0.0,
             fill_rule: FillRule::NonZero,
@@ -81,13 +122,13 @@ impl VectorShape {
     /// Creates a stroked vector shape with no fill.
     pub fn stroked(
         path: impl Into<Vec<VectorPathCmd>>,
-        color: ColorRgba,
+        paint: impl Into<Paint>,
         stroke_width: f32,
     ) -> Self {
         Self {
             path: Arc::from(path.into()),
             fill: None,
-            stroke: Some(color),
+            stroke: Some(paint.into()),
             stroke_width: if stroke_width.is_finite() {
                 stroke_width.max(0.0)
             } else {
@@ -104,10 +145,10 @@ impl VectorShape {
         self
     }
 
-    /// Sets an optional stroke color and width.
+    /// Sets the stroke paint and width.
     #[inline]
-    pub fn with_stroke(mut self, color: ColorRgba, width: f32) -> Self {
-        self.stroke = Some(color);
+    pub fn with_stroke(mut self, paint: impl Into<Paint>, width: f32) -> Self {
+        self.stroke = Some(paint.into());
         self.stroke_width = if width.is_finite() {
             width.max(0.0)
         } else {
@@ -116,31 +157,21 @@ impl VectorShape {
         self
     }
 
-    /// Resolves effective `(fill, stroke)` when an optional icon `tint` is applied.
+    /// Resolves effective `(fill, stroke)` colors under an optional node `tint` (see
+    /// [`Paint::resolve`]); a tint never adds a missing fill or stroke.
     #[inline]
-    pub const fn effective_colors(
-        &self,
-        tint: Option<ColorRgba>,
-    ) -> (Option<ColorRgba>, Option<ColorRgba>) {
+    pub fn effective_colors(&self, tint: Option<ColorRgba>) -> (Option<ColorRgba>, Option<ColorRgba>) {
         effective_colors(self.fill, self.stroke, tint)
     }
 }
 
-/// Icon tint rule shared by every renderer (and mirrored by every native host driver): a tint
-/// replaces the colors of the paints a shape has, and never adds a missing fill or stroke.
 #[inline]
-pub(crate) const fn effective_colors(
-    fill: Option<ColorRgba>,
-    stroke: Option<ColorRgba>,
+pub(crate) fn effective_colors(
+    fill: Option<Paint>,
+    stroke: Option<Paint>,
     tint: Option<ColorRgba>,
 ) -> (Option<ColorRgba>, Option<ColorRgba>) {
-    match tint {
-        Some(t) => (
-            if fill.is_some() { Some(t) } else { None },
-            if stroke.is_some() { Some(t) } else { None },
-        ),
-        None => (fill, stroke),
-    }
+    (fill.map(|p| p.resolve(tint)), stroke.map(|p| p.resolve(tint)))
 }
 
 /// Uniform `xMidYMid meet` transform `(scale, offset_x, offset_y)` mapping `view_box` coordinates
@@ -252,20 +283,20 @@ impl SvgPicture {
         }
     }
 
-    /// Compact helper parsing one or more SVG `d="..."` path strings into filled shapes
+    /// Compact icon helper parsing one or more SVG `d="..."` path strings into `currentColor` filled shapes
     /// within `viewBox="0 0 width height"`.
     pub fn from_paths(width: f32, height: f32, paths: &[&str]) -> Self {
         let shapes: Vec<VectorShape> = paths
             .iter()
             .filter_map(|d| {
                 let cmds = parse_svg_path_data(d);
-                (!cmds.is_empty()).then(|| VectorShape::filled(cmds, ColorRgba::BLACK))
+                (!cmds.is_empty()).then(|| VectorShape::filled(cmds, Paint::CURRENT_COLOR))
             })
             .collect();
         Self::new((0.0, 0.0, width, height), shapes)
     }
 
-    /// Compact helper parsing one or more SVG `d="..."` path strings into stroked shapes
+    /// Compact icon helper parsing one or more SVG `d="..."` path strings into `currentColor` stroked shapes
     /// within `viewBox="0 0 width height"`.
     pub fn from_stroked_paths(
         width: f32,
@@ -277,7 +308,7 @@ impl SvgPicture {
             .iter()
             .filter_map(|d| {
                 let cmds = parse_svg_path_data(d);
-                (!cmds.is_empty()).then(|| VectorShape::stroked(cmds, ColorRgba::BLACK, stroke_width))
+                (!cmds.is_empty()).then(|| VectorShape::stroked(cmds, Paint::CURRENT_COLOR, stroke_width))
             })
             .collect();
         Self::new((0.0, 0.0, width, height), shapes)

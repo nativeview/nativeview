@@ -71,6 +71,7 @@ members = [
     "packages/modules/secure-store",
     "packages/modules/storage",
     "packages/modules/svg",
+    "packages/modules/svg/macros",
     "packages/modules/svg/skia",
     "packages/modules/svg/web",
     "packages/modules/system-env",
@@ -179,6 +180,7 @@ nve-motion-skia = { version = "0.1.0", path = "packages/modules/motion/skia" }
 nve-motion-web = { version = "0.1.0", path = "packages/modules/motion/web" }
 nve-secure-store = { version = "0.1.0", path = "packages/modules/secure-store" }
 nve-svg = { version = "0.1.0", path = "packages/modules/svg" }
+nve-svg-macros = { version = "0.1.0", path = "packages/modules/svg/macros" }
 nve-svg-skia = { version = "0.1.0", path = "packages/modules/svg/skia" }
 nve-svg-web = { version = "0.1.0", path = "packages/modules/svg/web" }
 nve-system-env = { version = "0.1.0", path = "packages/modules/system-env" }

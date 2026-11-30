@@ -13,17 +13,14 @@ using namespace nve::qt::test;
 namespace fixture = nve::svg::fixture;
 namespace h = nve::host;
 
-/// Fixture pixels over the window's clear color (untouched pixels must keep it).
-int check(const QImage& img, std::optional<fixture::Rgba8> tint, const char* label) {
-  const QColor clear = img.pixelColor(img.width() - 1, img.height() - 1);
-  return fixture::check_pixels(
-      [&](int x, int y) {
-        const QColor c = img.pixelColor(x, y);
-        if (c == clear) return fixture::Rgba8{};
-        return fixture::Rgba8{static_cast<uint8_t>(c.red()), static_cast<uint8_t>(c.green()),
-                              static_cast<uint8_t>(c.blue()), static_cast<uint8_t>(c.alpha())};
-      },
-      0, tint, label);
+/// Fixture pixels composited over the window's clear color (untouched pixels must keep it).
+int check(const QImage& img, bool tinted, const char* label) {
+  const auto rgba8 = [](const QColor& c) {
+    return fixture::Rgba8{static_cast<uint8_t>(c.red()), static_cast<uint8_t>(c.green()),
+                          static_cast<uint8_t>(c.blue()), static_cast<uint8_t>(c.alpha())};
+  };
+  const fixture::Rgba8 clear = rgba8(img.pixelColor(img.width() - 1, img.height() - 1));
+  return fixture::check_pixels([&](int x, int y) { return rgba8(img.pixelColor(x, y)); }, 0, tinted, label, clear);
 }
 
 void test_svg_node() {
@@ -42,13 +39,13 @@ void test_svg_node() {
   QuickHarness q(QSize(120, 120));
   ProbeItem& item = *q.item;
   NVE_CHECK(item.host().attach_interface(&ScriptedApp::get_interface));
-  NVE_CHECK(check(q.grab(), std::nullopt, "quick") == 0);
+  NVE_CHECK(check(q.grab(), false, "quick") == 0);
   NVE_CHECK(item.sceneGraphStats().svgRasterizations == 1u);
 
-  const fixture::Rgba8 tint{200u, 30u, 90u, 255u};
-  w.set(kSvg, NVE_TABLE_SVG_DESC, NVE_TABLE_SVG_TINT, fixture::pack_tint(tint));
+  const uint32_t tint = fixture::tint();
+  w.set(kSvg, NVE_TABLE_SVG_DESC, NVE_TABLE_SVG_TINT, tint);
   flush(item.host());
-  NVE_CHECK(check(q.grab(), tint, "quick tint") == 0);
+  NVE_CHECK(check(q.grab(), true, "quick tint") == 0);
 
   std::vector<uint8_t> broken = bytes;
   broken[28] = 99u;

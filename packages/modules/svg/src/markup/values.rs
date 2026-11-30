@@ -10,7 +10,7 @@ use crate::ColorRgba;
 
 /// A `fill` / `stroke` value; `currentColor` resolves at the shape against the inherited `color`.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) enum Paint {
+pub(super) enum PaintValue {
     None,
     CurrentColor,
     Color(ColorRgba),
@@ -99,15 +99,15 @@ pub(super) fn opacity(attribute: &str, value: &str) -> Result<f32, SvgMarkupErro
 
 /// `none`, `currentColor`, `transparent`, `#rgb[a]`, `#rrggbb[aa]`, `rgb()/rgba()`, or a named
 /// color. Paint servers (`url(#gradient)`) are not part of the icon subset and are rejected.
-pub(super) fn paint(attribute: &str, value: &str) -> Result<Paint, SvgMarkupError> {
+pub(super) fn paint(attribute: &str, value: &str) -> Result<PaintValue, SvgMarkupError> {
     let v = value.trim();
     if v.eq_ignore_ascii_case("none") {
-        return Ok(Paint::None);
+        return Ok(PaintValue::None);
     }
     if v.eq_ignore_ascii_case("currentColor") {
-        return Ok(Paint::CurrentColor);
+        return Ok(PaintValue::CurrentColor);
     }
-    color(v).map(Paint::Color).ok_or_else(|| invalid(attribute, value))
+    color(v).map(PaintValue::Color).ok_or_else(|| invalid(attribute, value))
 }
 
 /// A concrete color (the `color` property: no `none`, no `currentColor` self-reference).

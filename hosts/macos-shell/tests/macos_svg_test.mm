@@ -69,22 +69,23 @@ void test_fixture_pixels() {
 
   Bitmap square(100, 100);
   CHECK(render(square, bytes, std::nullopt));
-  CHECK(fixture::check_pixels(sampler(square), 0, std::nullopt, "cg 100x100") == 0);
+  CHECK(fixture::check_pixels(sampler(square), 0, false, "cg 100x100") == 0);
 
   Bitmap wide(200, 100);  // xMidYMid meet: centered at +50
   CHECK(render(wide, bytes, std::nullopt));
-  CHECK(fixture::check_pixels(sampler(wide), 50, std::nullopt, "cg 200x100") == 0);
+  CHECK(fixture::check_pixels(sampler(wide), 50, false, "cg 200x100") == 0);
   CHECK(wide.at(20, 20).a == 0u && wide.at(180, 20).a == 0u);  // letterbox stays empty
 
-  const fixture::Rgba8 tint{10u, 120u, 200u, 255u};
+  const uint32_t tint = fixture::tint();
   Bitmap tinted(100, 100);
-  CHECK(render(tinted, bytes, fixture::pack_tint(tint)));
-  CHECK(fixture::check_pixels(sampler(tinted), 0, tint, "cg tinted") == 0);
+  CHECK(render(tinted, bytes, tint));
+  CHECK(fixture::check_pixels(sampler(tinted), 0, true, "cg tinted") == 0);
 
   Bitmap doubled(200, 200);  // strokes scale with the picture: width 4 -> 8 px
   CHECK(render(doubled, bytes, std::nullopt));
-  CHECK(doubled.at(50, 122).b == 255u && doubled.at(50, 122).a == 255u);
-  CHECK(doubled.at(50, 117).b == 255u && doubled.at(50, 127).a == 0u);
+  // The untinted `currentColor` stroke: black at 60 % (alpha 153).
+  CHECK(fixture::near_rgba8(doubled.at(50, 122), {0u, 0u, 0u, 153u}));
+  CHECK(fixture::near_rgba8(doubled.at(50, 117), {0u, 0u, 0u, 153u}) && doubled.at(50, 127).a == 0u);
 }
 
 void test_hostile_payloads() {
@@ -161,7 +162,7 @@ void test_live_mount() {
   CHECK(view.hasDrawList && view.redrawCount == 1u && view.drawListData.length == bytes.size());
   CHECK(NSEqualSizes(view.bounds.size, NSMakeSize(100, 100)));
   NSBitmapImageRep *rep = render_view(view);
-  CHECK(fixture::check_pixels([&](int x, int y) { return rep_at(rep, x, y); }, 0, std::nullopt, "appkit") == 0);
+  CHECK(fixture::check_pixels([&](int x, int y) { return rep_at(rep, x, y); }, 0, false, "appkit") == 0);
 
   // Unrelated visual change: no redraw.
   Nve2FrameBuilder f2(2u);
@@ -177,16 +178,16 @@ void test_live_mount() {
   CHECK(view.redrawCount == 1u);
 
   // Tint set (opacity restored): one redraw, every painted pixel recolored.
-  const fixture::Rgba8 tint{200u, 30u, 90u, 255u};
+  const uint32_t tint = fixture::tint();
   Nve2FrameBuilder f3(3u);
-  f3.patch(kSvgSlot, 2u, set_field(row, NVE_TABLE_SVG_TINT, fixture::pack_tint(tint)), row);
+  f3.patch(kSvgSlot, 2u, set_field(row, NVE_TABLE_SVG_TINT, tint), row);
   f3.patch(Nve2FrameBuilder::core_slot(Key64{NVE_TABLE_VISUAL_KEY}), 2u,
            set_field(vis, NVE_TABLE_VISUAL_OPACITY, 0x3F800000u), vis);
   const std::vector<uint8_t> raw3 = f3.finish();
   CHECK([host.nveHost submitNve2Frame:[NSData dataWithBytes:raw3.data() length:raw3.size()]]);
   CHECK([host nativeViewForNodeId:2u] == view && view.redrawCount == 2u);
   NSBitmapImageRep *tinted = render_view(view);
-  CHECK(fixture::check_pixels([&](int x, int y) { return rep_at(tinted, x, y); }, 0, tint, "appkit tint") == 0);
+  CHECK(fixture::check_pixels([&](int x, int y) { return rep_at(tinted, x, y); }, 0, true, "appkit tint") == 0);
 
   // Resource 42 redefined in place while the row is clean: dirty-resource redraw with new bytes.
   std::vector<uint8_t> broken = bytes;

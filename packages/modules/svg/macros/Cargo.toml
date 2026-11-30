@@ -1,0 +1,19 @@
+[package]
+name = "nve-svg-macros"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+proc-macro = true
+
+[dependencies]
+# Host-only (proc-macro): the markup parser never reaches an app's target build.
+nve-store = { workspace = true }
+nve-svg = { workspace = true, features = ["markup"] }
+
+[dev-dependencies]
+nve-svg = { workspace = true }
+
+[lints]
+workspace = true

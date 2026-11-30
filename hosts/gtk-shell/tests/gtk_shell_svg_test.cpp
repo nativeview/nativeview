@@ -41,15 +41,16 @@ void test_cairo_fixture() {
   const std::vector<uint8_t> bytes = fixture::picture_bytes();
   const Surface square(100, 100, bytes, std::nullopt);
   NVE_CHECK(square.drawn);
-  NVE_CHECK(fixture::check_pixels(square, 0, std::nullopt, "cairo 100x100") == 0);
+  NVE_CHECK(fixture::check_pixels(square, 0, false, "cairo 100x100") == 0);
   const Surface wide(200, 100, bytes, std::nullopt);
-  NVE_CHECK(fixture::check_pixels(wide, 50, std::nullopt, "cairo 200x100") == 0);
+  NVE_CHECK(fixture::check_pixels(wide, 50, false, "cairo 200x100") == 0);
   NVE_CHECK(wide(20, 20).a == 0u && wide(180, 20).a == 0u);
-  const fixture::Rgba8 tint{10u, 120u, 200u, 255u};
-  const Surface tinted(100, 100, bytes, fixture::pack_tint(tint));
-  NVE_CHECK(fixture::check_pixels(tinted, 0, tint, "cairo tint") == 0);
+  const uint32_t tint = fixture::tint();
+  const Surface tinted(100, 100, bytes, tint);
+  NVE_CHECK(fixture::check_pixels(tinted, 0, true, "cairo tint") == 0);
   const Surface doubled(200, 200, bytes, std::nullopt);  // strokes scale with the picture
-  NVE_CHECK(doubled(50, 117).b == 255u && doubled(50, 127).a == 0u);
+  // The untinted `currentColor` stroke: black at 60 % (alpha 153).
+  NVE_CHECK(fixture::near_rgba8(doubled(50, 117), {0u, 0u, 0u, 153u}) && doubled(50, 127).a == 0u);
 
   std::vector<uint8_t> unknown = bytes;
   unknown[28] = 77u;
@@ -89,14 +90,14 @@ void test_svg_nodes() {
   flush(host);
   NVE_CHECK(host.canvas_redraw_count_for_node_id(kSvg) == 1u);
   // Tint: one redraw, painted in the tint.
-  const fixture::Rgba8 tint{200u, 30u, 90u, 255u};
-  w.set(kSvg, NVE_TABLE_SVG_DESC, NVE_TABLE_SVG_TINT, fixture::pack_tint(tint));
+  const uint32_t tint = fixture::tint();
+  w.set(kSvg, NVE_TABLE_SVG_DESC, NVE_TABLE_SVG_TINT, tint);
   flush(host);
   NVE_CHECK(host.canvas_redraw_count_for_node_id(kSvg) == 2u);
   const auto tinted = host.svg_for_node_id(kSvg);
-  NVE_CHECK(tinted.second == fixture::pack_tint(tint));
+  NVE_CHECK(tinted.second == tint);
   const Surface px(100, 100, tinted.first, tinted.second);
-  NVE_CHECK(fixture::check_pixels(px, 0, tint, "gtk node tint") == 0);
+  NVE_CHECK(fixture::check_pixels(px, 0, true, "gtk node tint") == 0);
   // Same id republished with new bytes: one redraw with them.
   std::vector<uint8_t> broken = bytes;
   broken[28] = 99u;

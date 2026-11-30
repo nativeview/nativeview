@@ -1,7 +1,7 @@
 // `nve.svg` for C++ view hosts: the generated table binding, the `nve.res.svg_picture` kind, and
 // one driver that replays a picture onto a host's native vector path API (CoreGraphics, cairo,
-// Qt, Direct2D). It mirrors `nve_svg::view_box_transform` and `VectorShape::effective_colors`
-// exactly, so every host paints the same picture the same way.
+// Qt, Direct2D). It mirrors `nve_svg::view_box_transform` and `nve_svg::Paint::resolve` exactly,
+// so every host paints the same picture the same way.
 #pragma once
 
 #include <cmath>
@@ -28,10 +28,12 @@ static_assert(kSvgPictureKind.value == picture::kKind);
 inline constexpr uint32_t kPaintFill = 1u << 0u;
 inline constexpr uint32_t kPaintStroke = 1u << 1u;
 inline constexpr uint32_t kPaintEvenOdd = 1u << 2u;
+inline constexpr uint32_t kPaintFillCurrentColor = 1u << 3u;
+inline constexpr uint32_t kPaintStrokeCurrentColor = 1u << 4u;
 
 struct SvgData {
   uint32_t picture = 0u;                // `ResourceId`, 0 = nothing drawn
-  std::optional<uint32_t> tint;         // packed RGBA replacing every painted color
+  std::optional<uint32_t> tint;         // packed RGBA: the CSS `color` of `currentColor` paints
   friend bool operator==(const SvgData&, const SvgData&) = default;
 };
 
@@ -71,33 +73,43 @@ struct Transform {
   return Transform{scale, ox, oy};
 }
 
-/// One shape's paints after `VectorShape::effective_colors`: a tint recolors the paints a shape
-/// has and never adds one. Strokes use round caps and joins (SVG `stroke-linecap="round"`).
+/// `nve_svg::Paint::resolve`: a `currentColor` paint (`untinted` is black at its opacity) takes
+/// `tint.rgb` at `(tint.a * opacity + 127) / 255`; fixed colors never change.
+[[nodiscard]] constexpr SvgColor resolve_paint(SvgColor untinted, bool current_color,
+                                               std::optional<uint32_t> tint) noexcept {
+  if (!current_color || !tint) return untinted;
+  SvgColor c = SvgColor::from_u32(*tint);
+  c.a = static_cast<uint8_t>((uint32_t{c.a} * uint32_t{untinted.a} + 127u) / 255u);
+  return c;
+}
+
+/// One shape's paints under a tint: a tint reaches only `currentColor` paints and never adds a
+/// paint. Strokes use round caps and joins (SVG `stroke-linecap="round"`).
 struct Paint {
   std::optional<SvgColor> fill;
   std::optional<SvgColor> stroke;
   float stroke_width = 0.0f;
   bool even_odd = false;
+  bool fill_current_color = false;
+  bool stroke_current_color = false;
 };
 
-[[nodiscard]] constexpr Paint effective_paint(const picture::PaintPathOp& op, std::optional<uint32_t> tint) noexcept {
-  const auto pick = [&](uint32_t flag, SvgColor own) -> std::optional<SvgColor> {
-    if ((op.flags & flag) == 0u) return std::nullopt;
-    return tint ? SvgColor::from_u32(*tint) : own;
-  };
-  const bool strokes = op.stroke_width > 0.0f;
-  return Paint{pick(kPaintFill, op.fill), strokes ? pick(kPaintStroke, op.stroke) : std::nullopt,
-               op.stroke_width, (op.flags & kPaintEvenOdd) != 0u};
-}
-
-/// `p` (recorded without a tint) recolored by `tint`: equal to `effective_paint(op, tint)` for the
-/// op `p` came from, so hosts that keep recorded shapes across paints apply a tint change without
+/// `p` (recorded without a tint) under `tint`: equal to `effective_paint(op, tint)` for the op `p`
+/// came from, so hosts that keep recorded shapes across paints apply a tint change without
 /// re-recording.
 [[nodiscard]] constexpr Paint tinted(Paint p, std::optional<uint32_t> tint) noexcept {
-  if (!tint) return p;
-  if (p.fill) p.fill = SvgColor::from_u32(*tint);
-  if (p.stroke) p.stroke = SvgColor::from_u32(*tint);
+  if (p.fill) p.fill = resolve_paint(*p.fill, p.fill_current_color, tint);
+  if (p.stroke) p.stroke = resolve_paint(*p.stroke, p.stroke_current_color, tint);
   return p;
+}
+
+[[nodiscard]] constexpr Paint effective_paint(const picture::PaintPathOp& op, std::optional<uint32_t> tint) noexcept {
+  const auto own = [&](uint32_t flag, SvgColor c) { return (op.flags & flag) != 0u ? std::optional(c) : std::nullopt; };
+  const bool strokes = op.stroke_width > 0.0f;
+  return tinted(Paint{own(kPaintFill, op.fill), strokes ? own(kPaintStroke, op.stroke) : std::nullopt,
+                      op.stroke_width, (op.flags & kPaintEvenOdd) != 0u, (op.flags & kPaintFillCurrentColor) != 0u,
+                      (op.flags & kPaintStrokeCurrentColor) != 0u},
+                tint);
 }
 
 /// Replays a validated picture onto `backend`, which implements

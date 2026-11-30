@@ -12,20 +12,33 @@ final class NveSvgPictureRendererTests: XCTestCase {
         .deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("packages/modules/svg/tests/fixtures")
 
-    private struct Expect { let x, y: Int; let rgba: (UInt8, UInt8, UInt8, UInt8) }
+    private typealias Rgba8 = (UInt8, UInt8, UInt8, UInt8)
+    private struct Expect { let x, y: Int; let untinted, tinted: Rgba8 }
 
     private func picture() throws -> [UInt8] {
         [UInt8](try Data(contentsOf: Self.fixtures.appendingPathComponent("native_paint.svgpic")))
     }
 
-    private func expectations() throws -> [Expect] {
+    /// `native_paint.expect`: the fixture tint (packed like `nve.svg`'s `tint` word) and pixels.
+    private func expectations() throws -> (tint: UInt32, pixels: [Expect]) {
         let text = try String(contentsOf: Self.fixtures.appendingPathComponent("native_paint.expect"), encoding: .utf8)
-        return text.split(separator: "\n").compactMap { line in
-            guard !line.hasPrefix("#") else { return nil }
-            let f = line.split(separator: " ")
-            guard f.count == 3, let x = Int(f[0]), let y = Int(f[1]), let v = UInt32(f[2], radix: 16) else { return nil }
-            return Expect(x: x, y: y, rgba: (UInt8(v >> 24), UInt8((v >> 16) & 0xFF), UInt8((v >> 8) & 0xFF), UInt8(v & 0xFF)))
+        let rgba = { (hex: Substring) -> Rgba8? in
+            guard let v = UInt32(hex, radix: 16) else { return nil }
+            return (UInt8(v >> 24), UInt8((v >> 16) & 0xFF), UInt8((v >> 8) & 0xFF), UInt8(v & 0xFF))
         }
+        var tint: UInt32?
+        var pixels: [Expect] = []
+        for line in text.split(separator: "\n") where !line.hasPrefix("#") {
+            let f = line.split(separator: " ")
+            if f.count == 2, f[0] == "tint", let c = rgba(f[1]) {
+                tint = UInt32(c.0) | UInt32(c.1) << 8 | UInt32(c.2) << 16 | UInt32(c.3) << 24
+            } else {
+                let x = try XCTUnwrap(Int(f[0])), y = try XCTUnwrap(Int(f[1]))
+                XCTAssertEqual(f.count, 4, "x y UNTINTED TINTED")
+                pixels.append(Expect(x: x, y: y, untinted: try XCTUnwrap(rgba(f[2])), tinted: try XCTUnwrap(rgba(f[3]))))
+            }
+        }
+        return (try XCTUnwrap(tint), pixels)
     }
 
     /// Straight sRGB RGBA8 pixels of `bytes` drawn into a `width x height` SwiftUI `Canvas`.
@@ -57,12 +70,12 @@ final class NveSvgPictureRendererTests: XCTestCase {
 
     private func check(
         _ sample: (Int, Int) -> (UInt8, UInt8, UInt8, UInt8),
-        offsetX: Int, tint: (UInt8, UInt8, UInt8, UInt8)?, _ label: String
+        offsetX: Int, tinted: Bool, _ label: String
     ) throws {
         let near = { (a: UInt8, b: UInt8) in abs(Int(a) - Int(b)) <= 3 }
-        for e in try expectations() {
+        for e in try expectations().pixels {
             let got = sample(e.x + offsetX, e.y)
-            let want = e.rgba.3 != 0 ? (tint ?? e.rgba) : e.rgba
+            let want = tinted ? e.tinted : e.untinted
             if want.3 == 0 {
                 XCTAssertLessThanOrEqual(got.3, 3, "\(label) (\(e.x + offsetX),\(e.y)) must stay untouched: \(got)")
             } else {
@@ -77,18 +90,27 @@ final class NveSvgPictureRendererTests: XCTestCase {
     @MainActor
     func testFixturePaintsFillRulesCurvesStrokesAndMeetAspect() throws {
         let bytes = try picture()
-        try check(try render(bytes, width: 100, height: 100), offsetX: 0, tint: nil, "swiftui 100x100")
+        try check(try render(bytes, width: 100, height: 100), offsetX: 0, tinted: false, "swiftui 100x100")
         let wide = try render(bytes, width: 200, height: 100)
-        try check(wide, offsetX: 50, tint: nil, "swiftui 200x100")
+        try check(wide, offsetX: 50, tinted: false, "swiftui 200x100")
         XCTAssertEqual(wide(20, 20).3, 0, "letterbox stays empty")
         XCTAssertEqual(wide(180, 20).3, 0, "letterbox stays empty")
     }
 
     @MainActor
-    func testTintRecolorsOnlyExistingPaints() throws {
-        let tint: (UInt8, UInt8, UInt8, UInt8) = (10, 120, 200, 255)
-        let packed = UInt32(tint.0) | UInt32(tint.1) << 8 | UInt32(tint.2) << 16 | UInt32(tint.3) << 24
-        try check(try render(try picture(), width: 100, height: 100, tint: packed), offsetX: 0, tint: tint, "swiftui tint")
+    func testTintReachesOnlyCurrentColorPaints() throws {
+        let tint = try expectations().tint
+        try check(try render(try picture(), width: 100, height: 100, tint: tint), offsetX: 0, tinted: true, "swiftui tint")
+    }
+
+    func testResolvePaintMatchesRust() {
+        // `nve_svg::Paint::resolve`: `(tint.a * alpha + 127) / 255`, exact at both ends.
+        for (tintA, alpha, want) in [(204, 153, 122), (255, 153, 153), (204, 255, 204), (255, 0, 0), (0, 255, 0), (128, 128, 64)] as [(UInt32, UInt32, UInt32)] {
+            let tint = 0x00C0_6020 | tintA << 24
+            XCTAssertEqual(NveSvgPictureRenderer.resolvePaint(alpha << 24, currentColor: true, tint: tint), 0x00C0_6020 | want << 24)
+            XCTAssertEqual(NveSvgPictureRenderer.resolvePaint(0x0000_00FF | alpha << 24, currentColor: false, tint: tint), 0x0000_00FF | alpha << 24)
+        }
+        XCTAssertEqual(NveSvgPictureRenderer.resolvePaint(77 << 24, currentColor: true, tint: nil), 77 << 24)
     }
 
     func testViewBoxTransformMatchesRust() {

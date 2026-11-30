@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <!-- Lucide `bell` (ISC, see ../icons/LICENSE) with a 25 % currentColor body and a fixed red badge:
+       a tint recolors the outline and the body (keeping its opacity), never the badge. -->
+  <path d="M10.268 21a2 2 0 0 0 3.464 0"/>
+  <path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326" fill="currentColor" fill-opacity="0.25"/>
+  <circle cx="18.5" cy="5.5" r="3.5" fill="#ef4444" stroke="none"/>
+</svg>

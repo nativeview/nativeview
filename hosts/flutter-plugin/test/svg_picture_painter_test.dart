@@ -14,19 +14,42 @@ const String _fixtures = '../../packages/modules/svg/tests/fixtures';
 
 Uint8List _picture() => File('$_fixtures/native_paint.svgpic').readAsBytesSync();
 
-List<(int, int, (int, int, int, int))> _expectations() => File('$_fixtures/native_paint.expect')
+typedef _Rgba8 = (int, int, int, int);
+
+List<String> _expectLines() => File('$_fixtures/native_paint.expect')
     .readAsLinesSync()
     .where((l) => l.trim().isNotEmpty && !l.startsWith('#'))
-    .map((l) {
+    .toList();
+
+_Rgba8 _hex(String s) {
+  final v = int.parse(s, radix: 16);
+  return ((v >> 24) & 0xFF, (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF);
+}
+
+/// The fixture tint, packed like `nve.svg`'s `tint` word.
+int _fixtureTint() {
+  final c = _hex(_expectLines().first.split(' ')[1]);
+  return c.$1 | c.$2 << 8 | c.$3 << 16 | c.$4 << 24;
+}
+
+/// `(x, y, untinted, tinted)` per expected pixel.
+List<(int, int, _Rgba8, _Rgba8)> _expectations() => _expectLines().skip(1).map((l) {
       final f = l.trim().split(' ');
-      final v = int.parse(f[2], radix: 16);
-      return (int.parse(f[0]), int.parse(f[1]), ((v >> 24) & 0xFF, (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF));
+      expect(f, hasLength(4), reason: 'x y UNTINTED TINTED');
+      return (int.parse(f[0]), int.parse(f[1]), _hex(f[2]), _hex(f[3]));
     }).toList();
 
-void _check(Uint8List px, int width, String label, {int offsetX = 0, (int, int, int, int)? tint}) {
-  for (final (x, y, rgba) in _expectations()) {
-    final got = pixelAt(px, width, x + offsetX, y);
-    final want = rgba.$4 != 0 && tint != null ? tint : rgba;
+/// `rawRgba` pixels are premultiplied; expectations are straight.
+_Rgba8 _straight(_Rgba8 p) {
+  final a = p.$4;
+  int un(int c) => a == 0 ? 0 : ((c * 255 + a ~/ 2) ~/ a).clamp(0, 255);
+  return (un(p.$1), un(p.$2), un(p.$3), a);
+}
+
+void _check(Uint8List px, int width, String label, {int offsetX = 0, bool tinted = false}) {
+  for (final (x, y, untinted, tintedRgba) in _expectations()) {
+    final got = _straight(pixelAt(px, width, x + offsetX, y));
+    final want = tinted ? tintedRgba : untinted;
     if (want.$4 == 0) {
       expect(got.$4, lessThanOrEqualTo(3), reason: '$label (${x + offsetX},$y) must stay untouched: $got');
     } else {
@@ -48,14 +71,26 @@ void main() {
     _check(wide, 200, 'flutter 200x100', offsetX: 50);
     expect(pixelAt(wide, 200, 20, 20).$4, 0, reason: 'letterbox stays empty');
     final doubled = await rasterize(200, 200, (c) => NveSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 200, 200), bytes));
-    expect(pixelAt(doubled, 200, 50, 117), (0, 0, 255, 255), reason: 'strokes scale with the picture');
+    // Strokes scale with the picture; the untinted `currentColor` stroke is black at 60 %.
+    final stroke = pixelAt(doubled, 200, 50, 117);
+    expect((stroke.$1, stroke.$2, stroke.$3), (0, 0, 0));
+    expect((stroke.$4 - 153).abs(), lessThanOrEqualTo(3));
     expect(pixelAt(doubled, 200, 50, 127).$4, 0);
   });
 
-  test('tint recolors only existing paints', () async {
+  test('tint reaches only currentColor paints, keeping their opacity', () async {
     final px = await rasterize(100, 100,
-        (c) => NveSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 100, 100), _picture(), tint: packRgba(10, 120, 200)));
-    _check(px, 100, 'flutter tint', tint: (10, 120, 200, 255));
+        (c) => NveSvgPicturePainter().paint(c, const Rect.fromLTWH(0, 0, 100, 100), _picture(), tint: _fixtureTint()));
+    _check(px, 100, 'flutter tint', tinted: true);
+  });
+
+  test('nveSvgResolvePaint matches nve_svg::Paint::resolve', () {
+    for (final (tintA, alpha, want) in [(204, 153, 122), (255, 153, 153), (204, 255, 204), (255, 0, 0), (0, 255, 0), (128, 128, 64)]) {
+      final tint = 0x00C06020 | tintA << 24;
+      expect(nveSvgResolvePaint(alpha << 24, currentColor: true, tint: tint), 0x00C06020 | want << 24);
+      expect(nveSvgResolvePaint(0xFF | alpha << 24, currentColor: false, tint: tint), 0xFF | alpha << 24);
+    }
+    expect(nveSvgResolvePaint(77 << 24, currentColor: true), 77 << 24);
   });
 
   test('view box transform matches nve_svg::view_box_transform', () {
@@ -133,9 +168,9 @@ void main() {
     _check(plain, 200, 'scene svg', offsetX: 50);
     b
       ..bits(shape, svgNode, NveSvgTablePainter.tint, 1)
-      ..bits(shape, svgNode, FieldSpec(2, FieldKind.u32), packRgba(200, 30, 90));
+      ..bits(shape, svgNode, FieldSpec(2, FieldKind.u32), _fixtureTint());
     final tinted = await rasterize(200, 100, (c) => NveScenePainter().paint(c, b.tree(), Offset.zero, resources: resources));
-    _check(tinted, 200, 'scene svg tint', offsetX: 50, tint: (200, 30, 90, 255));
+    _check(tinted, 200, 'scene svg tint', offsetX: 50, tinted: true);
     final foreign = _Resources({7: (drawListResourceKind, _picture())});
     final none = await rasterize(200, 100, (c) => NveScenePainter().paint(c, b.tree(), Offset.zero, resources: foreign));
     expect(pixelAt(none, 200, 65, 15).$4, 0, reason: 'a foreign resource kind paints nothing');

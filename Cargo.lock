@@ -3430,6 +3430,7 @@ dependencies = [
  "nve-motion",
  "nve-store",
  "nve-svg",
+ "nve-svg-macros",
  "nve-svg-skia",
  "nve-svg-web",
  "nve-system-env",
@@ -3990,7 +3991,16 @@ dependencies = [
  "nve-codec",
  "nve-hash",
  "nve-store",
+ "nve-svg",
  "roxmltree",
+]
+
+[[package]]
+name = "nve-svg-macros"
+version = "0.1.0"
+dependencies = [
+ "nve-store",
+ "nve-svg",
 ]
 
 [[package]]

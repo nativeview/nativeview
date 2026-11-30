@@ -1,14 +1,16 @@
 //! Section 7: Vector Graphics — `nve.svg` drawn with each host's native path API: real Lucide
-//! icon files parsed by `SvgPicture::from_markup`, theme-driven `currentColor` tints, nonzero vs
-//! even-odd fill rules, open round-capped strokes, quadratic / cubic curves, and `viewBox`
-//! `xMidYMid meet` scaling across sizes and aspect ratios.
+//! icon files baked at compile time by `svg_picture!` (the app never links an XML parser),
+//! theme-driven `currentColor` tints that leave fixed colors alone, nonzero vs even-odd fill
+//! rules, open round-capped strokes, quadratic / cubic curves, and `viewBox` `xMidYMid meet`
+//! scaling across sizes and aspect ratios.
 
 use std::sync::LazyLock;
 
 use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nve_dioxus::prelude::*;
 use nve_dioxus::table_attr;
-use nve_svg::{Svg, SvgPicture, SvgRow};
+use nve_svg::{parse_svg_path_data, FillRule, Paint, Svg, SvgPicture, SvgRow, VectorShape};
+use nve_svg_macros::svg_picture;
 use nve_ui::{
     use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Theme,
 };
@@ -18,71 +20,61 @@ use crate::sections::{responsive_two_col, responsive_two_col_cell, SectionHeader
 use crate::shell::AppHandle;
 use crate::state::GallerySection;
 
-/// Lucide icons (ISC, `assets/icons/LICENSE`), embedded verbatim as their upstream files.
-const ICON_FILES: [(&str, &str); 10] = [
-    ("house", include_str!("../../assets/icons/house.svg")),
-    ("search", include_str!("../../assets/icons/search.svg")),
-    ("settings", include_str!("../../assets/icons/settings.svg")),
-    ("heart", include_str!("../../assets/icons/heart.svg")),
-    ("bell", include_str!("../../assets/icons/bell.svg")),
-    ("sun", include_str!("../../assets/icons/sun.svg")),
-    ("moon", include_str!("../../assets/icons/moon.svg")),
-    ("camera", include_str!("../../assets/icons/camera.svg")),
-    ("circle-check", include_str!("../../assets/icons/circle-check.svg")),
-    ("arrow-right", include_str!("../../assets/icons/arrow-right.svg")),
-];
-
 /// One self-intersecting pentagram plus two same-direction circles: the two shapes whose
 /// rendering differs between the fill rules.
 const PENTAGRAM: &str = "M50 6 L77 90 L6 38 H94 L23 90 Z";
 const RINGS: &str = "M92 50 A42 42 0 1 1 8 50 A42 42 0 1 1 92 50 Z M72 50 A22 22 0 1 1 28 50 A22 22 0 1 1 72 50 Z";
 
-/// Own-color illustrations: their palettes are content (like images), not themed UI styling.
-const ROUND_CAPS: &str = include_str!("../../assets/illustrations/round-caps.svg");
-const QUADRATIC: &str = include_str!("../../assets/illustrations/quadratic.svg");
-const CUBIC: &str = include_str!("../../assets/illustrations/cubic.svg");
-const LANDSCAPE: &str = include_str!("../../assets/illustrations/landscape.svg");
-
-fn fill_rule_picture(d: &str, rule: &str) -> String {
-    format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="{d}" fill-rule="{rule}"/></svg>"#)
+/// A `currentColor`-filled path picture on a 100x100 `viewBox` (built from path data: no markup).
+fn fill_rule_picture(d: &str, rule: FillRule) -> SvgPicture {
+    let shape = VectorShape::filled(parse_svg_path_data(d), Paint::CURRENT_COLOR).with_fill_rule(rule);
+    SvgPicture::new((0.0, 0.0, 100.0, 100.0), vec![shape])
 }
 
 struct Pictures {
-    icons: Vec<(&'static str, SvgPicture)>,
+    icons: [(&'static str, SvgPicture); 10],
     heart: SvgPicture,
     settings: SvgPicture,
+    /// `currentColor` outline and 25 % body plus a fixed red badge.
+    notification: SvgPicture,
     /// `[(rule, pentagram, rings)]` for `nonzero` then `evenodd`.
     fill_rules: [(&'static str, SvgPicture, SvgPicture); 2],
     strokes: [(&'static str, &'static str, SvgPicture); 3],
     landscape: SvgPicture,
 }
 
-fn parse(markup: &str) -> SvgPicture {
-    // Fixed markup checked by `kitchen_sink_tests`; a failure is a programming error.
-    SvgPicture::from_markup(markup).unwrap_or_else(|e| unreachable!("kitchen-sink SVG: {e}"))
-}
-
-/// Parsed once per process: every render shares the same content-hashed pictures (clones share
-/// their shapes, so prop and writer comparisons are O(1)).
+/// Decoded once per process from the words baked at compile time: every render shares the same
+/// content-hashed pictures (clones share their shapes, so prop and writer comparisons are O(1)).
 static PICTURES: LazyLock<Pictures> = LazyLock::new(|| {
-    let icons: Vec<(&'static str, SvgPicture)> = ICON_FILES.iter().map(|&(name, svg)| (name, parse(svg))).collect();
-    let icon = |name: &str| {
-        icons.iter().find(|(n, _)| *n == name).map(|(_, p)| p.clone()).unwrap_or_else(|| unreachable!("icon {name}"))
-    };
-    let (heart, settings) = (icon("heart"), icon("settings"));
+    // Lucide icons (ISC, `assets/icons/LICENSE`), baked verbatim from their upstream files.
+    let icons = [
+        ("house", svg_picture!("assets/icons/house.svg")),
+        ("search", svg_picture!("assets/icons/search.svg")),
+        ("settings", svg_picture!("assets/icons/settings.svg")),
+        ("heart", svg_picture!("assets/icons/heart.svg")),
+        ("bell", svg_picture!("assets/icons/bell.svg")),
+        ("sun", svg_picture!("assets/icons/sun.svg")),
+        ("moon", svg_picture!("assets/icons/moon.svg")),
+        ("camera", svg_picture!("assets/icons/camera.svg")),
+        ("circle-check", svg_picture!("assets/icons/circle-check.svg")),
+        ("arrow-right", svg_picture!("assets/icons/arrow-right.svg")),
+    ];
+    let (heart, settings) = (icons[3].1.clone(), icons[2].1.clone());
     Pictures {
         icons,
         heart,
         settings,
-        fill_rules: ["nonzero", "evenodd"].map(|rule| {
-            (rule, parse(&fill_rule_picture(PENTAGRAM, rule)), parse(&fill_rule_picture(RINGS, rule)))
+        notification: svg_picture!("assets/illustrations/notification.svg"),
+        fill_rules: [("nonzero", FillRule::NonZero), ("evenodd", FillRule::EvenOdd)].map(|(id, rule)| {
+            (id, fill_rule_picture(PENTAGRAM, rule), fill_rule_picture(RINGS, rule))
         }),
+        // Own-color illustrations: their palettes are content (like images), not themed UI styling.
         strokes: [
-            ("round-caps", "Round caps & joins", parse(ROUND_CAPS)),
-            ("quadratic", "Quadratic Q", parse(QUADRATIC)),
-            ("cubic", "Cubic C", parse(CUBIC)),
+            ("round-caps", "Round caps & joins", svg_picture!("assets/illustrations/round-caps.svg")),
+            ("quadratic", "Quadratic Q", svg_picture!("assets/illustrations/quadratic.svg")),
+            ("cubic", "Cubic C", svg_picture!("assets/illustrations/cubic.svg")),
         ],
-        landscape: parse(LANDSCAPE),
+        landscape: svg_picture!("assets/illustrations/landscape.svg"),
     }
 });
 
@@ -102,6 +94,8 @@ impl ThemeTone {
     const PICKER: [Self; 4] = [Self::Text, Self::Accent, Self::Success, Self::Danger];
     /// The status tones of the tint ramp.
     const STATUS: [Self; 5] = [Self::Accent, Self::Success, Self::Warning, Self::Danger, Self::Info];
+    /// The tones the mixed-paint icon shows.
+    const MIXED: [Self; 3] = [Self::Text, Self::Accent, Self::Success];
 
     const fn id(self) -> &'static str {
         match self {
@@ -259,7 +253,7 @@ pub fn VectorSection(handle: AppHandle) -> Element {
 
             SectionHeader {
                 title: copy("Vector Graphics (SVG)", pseudo),
-                subtitle: copy("nve.svg pictures painted with each platform's native path API: real icon files parsed from SVG markup, theme-driven currentColor tints, fill rules, strokes, curves, and viewBox meet scaling.", pseudo),
+                subtitle: copy("nve.svg pictures painted with each platform's native path API: real icon files baked from SVG markup at compile time, theme-driven currentColor tints, fill rules, strokes, curves, and viewBox meet scaling.", pseudo),
                 tag: format!("{} Vector Demos", GallerySection::Vector.badge_count()),
             }
 
@@ -273,7 +267,7 @@ pub fn VectorSection(handle: AppHandle) -> Element {
                         padding: Some(16.0),
                         gap: Some(12.0),
                         CardTitle { title: copy("Icon Set from SVG Files", pseudo), badge: "Lucide".to_owned() }
-                        Blurb { text: copy("Upstream icon files (stroke=currentColor) parsed once with SvgPicture::from_markup; the tint follows the selected theme tone and flips with Dark/Light.", pseudo) }
+                        Blurb { text: copy("Upstream icon files (stroke=currentColor) baked at compile time with svg_picture!; the tint follows the selected theme tone and flips with Dark/Light.", pseudo) }
                         view {
                             nve_style: row.clone().gap(6.0),
                             for (name, pic) in pictures.icons.iter().cloned() {
@@ -313,8 +307,23 @@ pub fn VectorSection(handle: AppHandle) -> Element {
                         variant: CardVariant::Outlined,
                         padding: Some(16.0),
                         gap: Some(12.0),
-                        CardTitle { title: copy("Picture Colors vs Tint", pseudo), badge: "tint".to_owned() }
-                        Blurb { text: copy("Without a tint a picture keeps its own colors. A tint recolors every fill and stroke the picture has (and never adds one), so it suits single-color icons; bind it to a theme tone to follow Dark/Light.", pseudo) }
+                        CardTitle { title: copy("currentColor vs Fixed Colors", pseudo), badge: "tint".to_owned() }
+                        Blurb { text: copy("A tint is the CSS color of the picture: only paints authored as currentColor take it, keeping their opacity. Fixed colors stay, like the red badge, and a picture without currentColor ignores the tint entirely.", pseudo) }
+                        view {
+                            nve_style: row.clone().align_items(FlexAlign::FlexEnd).gap(16.0),
+                            for t in ThemeTone::MIXED {
+                                SvgTile {
+                                    key: "{t.id()}",
+                                    picture: pictures.notification.clone(),
+                                    tint: Some(t.color(&theme)),
+                                    width: 40.0,
+                                    height: 40.0,
+                                    label: format!("Notification icon tinted {}", t.id()),
+                                    test_id: format!("ks-svg-mixed-{}", t.id()),
+                                    caption: Some(t.id().to_owned()),
+                                }
+                            }
+                        }
                         view {
                             nve_style: row.clone().gap(16.0),
                             SvgTile {
@@ -333,7 +342,7 @@ pub fn VectorSection(handle: AppHandle) -> Element {
                                 height: 80.0,
                                 label: "Landscape tinted with the accent tone".to_owned(),
                                 test_id: "ks-svg-tint-accent".to_owned(),
-                                caption: Some(copy("tint: accent", pseudo)),
+                                caption: Some(copy("tint: accent (unchanged)", pseudo)),
                             }
                         }
                         view {

@@ -22,6 +22,19 @@ public final class SvgPicture {
     public static final int PAINT_FILL = 1;
     public static final int PAINT_STROKE = 1 << 1;
     public static final int PAINT_EVEN_ODD = 1 << 2;
+    public static final int PAINT_FILL_CURRENT_COLOR = 1 << 3;
+    public static final int PAINT_STROKE_CURRENT_COLOR = 1 << 4;
+
+    /**
+     * {@code nve_svg::Paint::resolve} on packed RGBA: a {@code currentColor} paint ({@code untinted}
+     * is black at its opacity) takes {@code tint.rgb} at {@code (tint.a * opacity + 127) / 255};
+     * fixed colors never change.
+     */
+    public static int resolvePaint(int untintedRgba, boolean currentColor, boolean hasTint, int tintRgba) {
+        if (!currentColor || !hasTint) return untintedRgba;
+        final int alpha = ((tintRgba >>> 24) * (untintedRgba >>> 24) + 127) / 255;
+        return (tintRgba & 0x00FFFFFF) | (alpha << 24);
+    }
 
     /**
      * A host's native vector path API. Coordinates are in {@code viewBox} space after one
@@ -185,8 +198,9 @@ public final class SvgPicture {
                 canvas.reset();
                 return;
             }
-            canvas.paint(fills, argb(hasTint ? tint : fill), (flags & PAINT_EVEN_ODD) != 0,
-                    strokes, argb(hasTint ? tint : stroke), strokeWidth);
+            canvas.paint(fills, argb(resolvePaint(fill, (flags & PAINT_FILL_CURRENT_COLOR) != 0, hasTint, tint)),
+                    (flags & PAINT_EVEN_ODD) != 0, strokes,
+                    argb(resolvePaint(stroke, (flags & PAINT_STROKE_CURRENT_COLOR) != 0, hasTint, tint)), strokeWidth);
         }
     }
 }

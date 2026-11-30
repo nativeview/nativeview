@@ -48,17 +48,19 @@ void test_fixture_pixels() {
   };
   Offscreen square(100, 100);
   NVE_CHECK(paint(square, bytes, std::nullopt));
-  NVE_CHECK(fixture::check_pixels(sampler(square), 0, std::nullopt, "d2d 100x100") == 0);
+  NVE_CHECK(fixture::check_pixels(sampler(square), 0, false, "d2d 100x100") == 0);
   Offscreen wide(200, 100);
   NVE_CHECK(paint(wide, bytes, std::nullopt));
-  NVE_CHECK(fixture::check_pixels(sampler(wide), 50, std::nullopt, "d2d 200x100") == 0);
-  const fixture::Rgba8 tint{10u, 120u, 200u, 255u};
+  NVE_CHECK(fixture::check_pixels(sampler(wide), 50, false, "d2d 200x100") == 0);
+  const uint32_t tint = fixture::tint();
   Offscreen tinted(100, 100);
-  NVE_CHECK(paint(tinted, bytes, fixture::pack_tint(tint)));
-  NVE_CHECK(fixture::check_pixels(sampler(tinted), 0, tint, "d2d tint") == 0);
+  NVE_CHECK(paint(tinted, bytes, tint));
+  NVE_CHECK(fixture::check_pixels(sampler(tinted), 0, true, "d2d tint") == 0);
   Offscreen doubled(200, 200);
   NVE_CHECK(paint(doubled, bytes, std::nullopt));
-  NVE_CHECK(doubled.pixel(50, 117) == 0xFF0000FFu && (doubled.pixel(50, 127) >> 24u) == 0u);
+  // The untinted `currentColor` stroke: black at 60 % (alpha 153).
+  NVE_CHECK(fixture::near_rgba8(straight(doubled.pixel(50, 117)), {0u, 0u, 0u, 153u}));
+  NVE_CHECK((doubled.pixel(50, 127) >> 24u) == 0u);
 
   std::vector<uint8_t> unknown = bytes;
   unknown[28] = 77u;
@@ -86,11 +88,11 @@ void test_geometry_cache() {
   ID2D1StrokeStyle* const round = cache.round_stroke(s.factory);
   NVE_CHECK(round != nullptr && round == cache.round_stroke(s.factory));
 
-  const fixture::Rgba8 tint{10u, 120u, 200u, 255u};
-  NVE_CHECK(paint(s, cache, bytes, fixture::pack_tint(tint)));  // tint recolors at paint time
-  NVE_CHECK(fixture::check_pixels(sample(s), 0, tint, "d2d cached tint") == 0);
+  const uint32_t tint = fixture::tint();
+  NVE_CHECK(paint(s, cache, bytes, tint));  // tint recolors at paint time
+  NVE_CHECK(fixture::check_pixels(sample(s), 0, true, "d2d cached tint") == 0);
   NVE_CHECK(paint(s, cache, bytes, std::nullopt));
-  NVE_CHECK(fixture::check_pixels(sample(s), 0, std::nullopt, "d2d cached untinted") == 0);
+  NVE_CHECK(fixture::check_pixels(sample(s), 0, false, "d2d cached untinted") == 0);
   NVE_CHECK(cache.svg(s.factory, kNode, bytes)->shapes.front().geometry.Get() == geo);
 
   // A republished picture carries a new `content_hash`: the node's geometry is rebuilt.
