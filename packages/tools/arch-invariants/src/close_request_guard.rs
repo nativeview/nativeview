@@ -196,7 +196,7 @@ fn names_light_dismiss(line: &str) -> bool {
 }
 
 fn defines_dispatch_close(line: &str) -> bool {
-    ["fun dispatchClose(", "func dispatchClose(", "void dispatchClose("].iter().any(|k| line.contains(k))
+    ["fun dispatchClose(", "func dispatchClose(", "void dispatchClose(", "int dispatchClose("].iter().any(|k| line.contains(k))
 }
 
 /// Reports, in host source `raw`: a `close` event send that is neither gated by a light-dismiss

@@ -258,7 +258,7 @@ final class NveOverlayLayer {
         private void resolve(long press, boolean primary) {
             switch (OverlaySlab.pressKind(press)) {
                 case OverlaySlab.PRESS_LIGHT_DISMISS:
-                    if (primary) closes.send(surface, NveSceneRenderer.now());
+                    if (primary) closes.dispatchClose(surface, NveSceneRenderer.now());
                     blocking = OverlaySlab.pressBarrier(press);
                     break;
                 case OverlaySlab.PRESS_BLOCKED_BY_MODAL:

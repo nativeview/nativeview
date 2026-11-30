@@ -420,16 +420,6 @@ class NveSurfaceController(private val host: NveRuntimeHost) : AutoCloseable {
         host.send { it.custom(nodeId, now(), name, payload) }
 
     /**
-     * Dispatches a non-bubbling (`EVENT_FLAG_NO_BUBBLE`) `"close"` custom event to the first
-     * [count] of [nodeIds], front to back, in one batch.
-     */
-    fun dispatchClose(nodeIds: IntArray, count: Int = nodeIds.size): Int {
-        closes.clear()
-        for (i in 0 until count) closes.accept(nodeIds[i])
-        return closes.send(host, now())
-    }
-
-    /**
      * Forwards Android key [code] (`KEYCODE_BACK` / `KEYCODE_ESCAPE`) as its plain W3C key event
      * (`GoBack` / `Escape`, [AndroidKeys]) to the focused node. The runtime closes the
      * `close_target` overlay itself; hosts never send `close` for it. Returns whether the host
@@ -464,9 +454,9 @@ class NveSurfaceController(private val host: NveRuntimeHost) : AutoCloseable {
         val slab = scene.overlaySlab ?: return
         closes.clear()
         val press = slab.pressOutcome(xDp, yDp, host.pressHit(xDp, yDp), closes)
-        if (OverlaySlab.pressKind(press) == OverlaySlab.PRESS_LIGHT_DISMISS) closes.send(host, now())
+        if (OverlaySlab.pressKind(press) == OverlaySlab.PRESS_LIGHT_DISMISS) closes.dispatchClose(host, now())
     }
-    /** The overlays one press (or [dispatchClose]) closes, front to back (reused). */
+    /** The overlays one press light-dismisses, front to back (reused). */
     private val closes = CloseBatch()
     private var focusedNodeId = 0
 

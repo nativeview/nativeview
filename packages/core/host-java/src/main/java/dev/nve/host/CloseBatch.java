@@ -8,8 +8,9 @@ import java.util.function.IntConsumer;
 /**
  * A reusable batch of non-bubbling {@code "close"} custom events (the overlays one press
  * light-dismisses, front to back): collect the ids as the {@code dismiss} sink of
- * {@link OverlaySlab#pressOutcome}, then {@link #send} them in one batch. Allocation-free once the
- * id array has grown to the deepest stack seen.
+ * {@link OverlaySlab#pressOutcome}, then {@link #dispatchClose} them in one batch, only on a
+ * {@code PRESS_LIGHT_DISMISS} outcome ([INV:close-request-single-path]: the one host-java close
+ * helper). Allocation-free once the id array has grown to the deepest stack seen.
  */
 public final class CloseBatch implements IntConsumer, FrameHost.EventWriter {
     private int[] ids = new int[4];
@@ -33,7 +34,7 @@ public final class CloseBatch implements IntConsumer, FrameHost.EventWriter {
     }
 
     /** Sends one {@code close} per collected id, stamped {@code timestampUs}; a {@code STATUS_*} code. */
-    public int send(EventSink host, long timestampUs) {
+    public int dispatchClose(EventSink host, long timestampUs) {
         if (count == 0) return NveRuntimeAbi.STATUS_OK;
         this.timestampUs = timestampUs;
         return host.send(this);
