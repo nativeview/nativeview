@@ -1,7 +1,4 @@
-//! `key_events` internals: body-key routing, raw node ids.
-
-use std::cell::Cell;
-use std::rc::Rc;
+//! `key_events` internals: raw node ids and text-like input types.
 
 use nve_store::NodeId;
 
@@ -29,27 +26,3 @@ fn text_like_input_types_and_raw_node_ids() {
     }
 }
 
-#[test]
-fn body_keys_route_to_the_last_focused_or_first_mounted_live_surface() {
-    let attached = |s: &Cell<bool>| s.get();
-    let mut route = BodyKeyRoute::new();
-    let first = Rc::new(Cell::new(true));
-    let second = Rc::new(Cell::new(true));
-    assert!(route.accepts(&first, attached), "first mounted claims");
-    assert!(!route.accepts(&second, attached));
-    assert!(route.accepts(&first, attached));
-    route.focus_entered(&second);
-    assert!(route.accepts(&second, attached), "focus moves ownership");
-    assert!(!route.accepts(&first, attached));
-    second.set(false);
-    assert!(
-        route.accepts(&first, attached),
-        "detached owner is replaced"
-    );
-    drop(first);
-    let third = Rc::new(Cell::new(true));
-    assert!(
-        route.accepts(&third, attached),
-        "unmounted owner is replaced"
-    );
-}

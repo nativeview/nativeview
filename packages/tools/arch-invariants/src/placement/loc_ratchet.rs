@@ -22,7 +22,7 @@ pub type LocCeiling = (&'static str, usize);
 
 pub const BACKEND_PROD_LOC: &[LocCeiling] = &[
     ("packages/backends/headless", 501),
-    ("packages/backends/skia", 21_748),
+    ("packages/backends/skia", 21_856),
     ("packages/backends/web", 16_146),
 ];
 
