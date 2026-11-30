@@ -3,6 +3,7 @@
 #include "NveGtkInternal.hpp"
 
 #include <gdk/gdkkeysyms.h>
+#include <nve/generated/nve_scene_facts.generated.hpp>
 
 #include <algorithm>
 #include <array>
@@ -88,7 +89,7 @@ MappedKey map_gdk_key(guint keyval, guint keycode, GdkModifierType state) {
       out.code = "NumpadEnter";
       return out;
     case GDK_KEY_Escape:
-      out.key = "Escape";
+      out.key = nve::host::CLOSE_KEY_ESCAPE;
       out.code = "Escape";
       return out;
     case GDK_KEY_BackSpace:

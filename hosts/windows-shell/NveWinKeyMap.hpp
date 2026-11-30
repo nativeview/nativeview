@@ -5,6 +5,7 @@
 #error "NveWinKeyMap.hpp is Windows-only"
 #endif
 
+#include <nve/generated/nve_scene_facts.generated.hpp>
 #include <nve/host/host_session.hpp>
 
 #include <windows.h>
@@ -41,7 +42,7 @@ struct MappedWinKey {
   switch (vk) {
     case VK_TAB: out.key = "Tab"; out.code = "Tab"; return out;
     case VK_RETURN: out.key = "Enter"; out.code = extended ? "NumpadEnter" : "Enter"; return out;
-    case VK_ESCAPE: out.key = "Escape"; out.code = "Escape"; return out;
+    case VK_ESCAPE: out.key = nve::host::CLOSE_KEY_ESCAPE; out.code = "Escape"; return out;
     case VK_BACK: out.key = "Backspace"; out.code = "Backspace"; return out;
     case VK_DELETE: out.key = "Delete"; out.code = "Delete"; return out;
     case VK_INSERT: out.key = "Insert"; out.code = "Insert"; return out;

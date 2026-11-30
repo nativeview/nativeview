@@ -197,7 +197,12 @@ impl SceneFact {
 /// `GoBack` (Android Back, tvOS Menu). The one list every host reads: `codegen abi` emits it
 /// with the scene facts (C++ / Swift `isCloseRequestKey`, Java / Dart / TS), so no shell spells
 /// a close key by hand. Legacy `Esc` (pre-standard Edge) is not a close key.
-pub const CLOSE_REQUEST_KEYS: [&str; 2] = ["Escape", "GoBack"];
+pub const CLOSE_REQUEST_KEYS: [&str; 2] = [CLOSE_KEY_ESCAPE, CLOSE_KEY_GO_BACK];
+
+/// The `Escape` close-request key ([`CLOSE_REQUEST_KEYS`]).
+pub const CLOSE_KEY_ESCAPE: &str = "Escape";
+/// The `GoBack` close-request key (Android Back, tvOS Menu; [`CLOSE_REQUEST_KEYS`]).
+pub const CLOSE_KEY_GO_BACK: &str = "GoBack";
 
 /// Whether `key` is one of [`CLOSE_REQUEST_KEYS`] (exact, case-sensitive).
 #[inline]

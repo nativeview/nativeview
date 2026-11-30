@@ -76,7 +76,7 @@ pub use runtime::{
     NveRuntimeIntrinsicSizeInvalidatedFn, NveRuntimeMeasureParagraphFn, NveRuntimeMetrics,
     NveRuntimeStatus, NveRuntimeWakeFn, NveSceneFact, NveSceneView, NveScrollOffset, NveSurfaceMeasure,
     SceneFact, SceneFactElem, SceneFactShape, SceneFactSpec, NVE_SCENE_FACT_MAX,
-    is_close_request_key, CLOSE_REQUEST_KEYS,
+    is_close_request_key, CLOSE_KEY_ESCAPE, CLOSE_KEY_GO_BACK, CLOSE_REQUEST_KEYS,
     NveTableCommand, NveTextParagraphView, NveTextRun, ParagraphRunCount, ParagraphRunIndex,
     TextRunFlags, NVE_BASE_DIR_AUTO, NVE_BASE_DIR_LTR, NVE_BASE_DIR_RTL, NVE_LAYOUT_RECT_SIZE,
     NVE_LINE_HEIGHT_AUTO, NVE_LINE_HEIGHT_PERCENT, NVE_LINE_HEIGHT_POINTS,

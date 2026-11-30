@@ -26,7 +26,7 @@ use crate::value::NveStrSlice;
 pub use overlay::{NveOverlayFlags, NveOverlayItem, NveOverlayLayer};
 pub use scene_facts::{
     is_close_request_key, NveSceneFact, SceneFact, SceneFactElem, SceneFactShape, SceneFactSpec,
-    CLOSE_REQUEST_KEYS,
+    CLOSE_KEY_ESCAPE, CLOSE_KEY_GO_BACK, CLOSE_REQUEST_KEYS,
 };
 pub use scene_view::NveSceneView;
 pub use paragraph::{

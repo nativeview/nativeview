@@ -6,7 +6,7 @@ use nve_abi::{EventBatchBuf, EventFlags, NodeId, TextInputEvent, TimestampUs, RO
 use nve_backend_skia::FocusModality;
 #[cfg(test)]
 use winit::keyboard::NativeKeyCode;
-use winit::keyboard::{Key, ModifiersState, NamedKey, PhysicalKey};
+use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
 
 use super::key_code::{
     collect_tab_order, find_keydown_target_from, has_keydown_listener, winit_key_str,
@@ -606,8 +606,8 @@ impl<A: DesktopApp> DesktopSession<A> {
                     return Ok(true);
                 }
                 self.handle_keydown_ex(
-                    "Escape",
-                    if code.is_empty() { "Escape" } else { code },
+                    nve_abi::CLOSE_KEY_ESCAPE,
+                    if code.is_empty() { winit_physical_key_code(PhysicalKey::Code(KeyCode::Escape)) } else { code },
                     meta,
                     ctrl,
                     shift,

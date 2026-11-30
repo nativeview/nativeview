@@ -183,7 +183,7 @@ pub fn winit_key_str(key: &Key) -> Option<&str> {
         Key::Character(s) => (!s.is_empty()).then_some(s.as_str()),
         Key::Named(named) => match named {
             NamedKey::Enter => Some("Enter"),
-            NamedKey::Escape => Some("Escape"),
+            NamedKey::Escape => Some(nve_abi::CLOSE_KEY_ESCAPE),
             NamedKey::Space => Some(" "),
             NamedKey::Tab => Some("Tab"),
             NamedKey::Backspace => Some("Backspace"),

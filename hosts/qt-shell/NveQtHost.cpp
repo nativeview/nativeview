@@ -2,6 +2,7 @@
 
 #include "NveQtText.hpp"
 
+#include <nve/generated/nve_scene_facts.generated.hpp>
 #include <nve/host/drag_events.hpp>
 #include <nve/host/urls.hpp>
 
@@ -55,7 +56,7 @@ MappedQtKey map_qt_key(const QKeyEvent& event, bool composing) {
       out.code = "NumpadEnter";
       return out;
     case Qt::Key_Escape:
-      out.key = "Escape";
+      out.key = nve::host::CLOSE_KEY_ESCAPE;
       out.code = "Escape";
       return out;
     case Qt::Key_Backspace:

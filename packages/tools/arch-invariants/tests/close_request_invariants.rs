@@ -32,3 +32,13 @@ fn hosts_close_overlays_only_on_light_dismiss() {
         &close_request_guard::check_host_close_sends(repo_index()),
     );
 }
+
+/// Enforces [INV:close-request-single-path] in `hosts/**`: no shell spells a close-request key;
+/// each uses its generated close-key constants (one list, `nve_abi::CLOSE_REQUEST_KEYS`).
+#[test]
+fn hosts_never_spell_close_keys() {
+    assert_no_violations(
+        "Close-request keys only through generated constants in host sources ([INV:close-request-single-path])",
+        &close_request_guard::check_host_close_key_literals(repo_index()),
+    );
+}

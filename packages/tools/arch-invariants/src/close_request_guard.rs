@@ -229,8 +229,8 @@ pub fn scan_host_close_sends(rel: &str, raw: &str, out: &mut Vec<Violation>) {
     }
 }
 
-/// Every tracked non-test host source under `hosts/` (see [`scan_host_close_sends`]).
-pub fn check_host_close_sends(idx: &RepoIndex) -> Vec<Violation> {
+/// Runs `scan` over every tracked non-test, non-generated host source under `hosts/`.
+fn scan_host_sources(idx: &RepoIndex, scan: fn(&str, &str, &mut Vec<Violation>)) -> Vec<Violation> {
     let files: Vec<&String> = idx
         .tracked
         .iter()
@@ -240,10 +240,64 @@ pub fn check_host_close_sends(idx: &RepoIndex) -> Vec<Violation> {
     let mut violations = Vec::new();
     for rel in files {
         if let Some(raw) = idx.read_text(rel) {
-            scan_host_close_sends(rel, &raw, &mut violations);
+            scan(rel, &raw, &mut violations);
         }
     }
     violations
+}
+
+/// Every tracked non-test host source under `hosts/` (see [`scan_host_close_sends`]).
+pub fn check_host_close_sends(idx: &RepoIndex) -> Vec<Violation> {
+    scan_host_sources(idx, scan_host_close_sends)
+}
+
+/// Whether the quoted literal starting at byte `at` of `line` is a physical-key `code` value
+/// (`code = "Escape"`, `code: 'Escape'`, a `KeyCode::Escape => "Escape"` table arm): W3C
+/// `KeyboardEvent.code` shares the name `Escape` with the key value but is no close-request key.
+#[expect(clippy::disallowed_methods, reason = "cold source-scan lint, not a runtime path")]
+fn is_physical_code_value(line: &str, at: usize) -> bool {
+    let before = line[..at].trim_end();
+    before.trim_start().starts_with("KeyCode::")
+        || before
+            .to_ascii_lowercase()
+            .strip_suffix(['=', ':'])
+            .is_some_and(|b| b.trim_end().ends_with("code"))
+}
+
+/// Reports, in host source `raw`, every close-request key spelled as a string literal
+/// (`"Escape"`, `'GoBack'`, `@"Escape"`) outside comments and physical-key `code` values: hosts
+/// use the generated constants (C++ `CLOSE_KEY_*`, Swift `CloseRequestKey`, Java / Dart / TS
+/// `CLOSE_KEY_*` / `closeKey*`), so the one list in `nve_abi::CLOSE_REQUEST_KEYS` stays the only
+/// spelling ([INV:close-request-single-path]).
+pub fn scan_host_close_key_literals(rel: &str, raw: &str, out: &mut Vec<Violation>) {
+    for (i, line) in raw.lines().enumerate() {
+        if is_comment(line) {
+            continue;
+        }
+        for key in nve_abi::CLOSE_REQUEST_KEYS {
+            for quote in ['"', '\''] {
+                let lit = format!("{quote}{key}{quote}");
+                for (at, _) in line.match_indices(&lit) {
+                    if !is_physical_code_value(line, at) {
+                        out.push(Violation::new(
+                            rel,
+                            i + 1,
+                            line,
+                            format!(
+                                "Host spells the close-request key `{key}` ([INV:close-request-single-path]): \
+                                 use the generated close-key constant"
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Every tracked non-test host source under `hosts/` (see [`scan_host_close_key_literals`]).
+pub fn check_host_close_key_literals(idx: &RepoIndex) -> Vec<Violation> {
+    scan_host_sources(idx, scan_host_close_key_literals)
 }
 
 #[cfg(test)]
@@ -306,6 +360,36 @@ mod tests {
         let mut out = Vec::new();
         scan_host_close_sends("hosts/x/Host.kt", src, &mut out);
         out
+    }
+
+    #[test]
+    fn host_close_key_literals_are_flagged_outside_comments_and_physical_codes() {
+        let scan = |src: &str| {
+            let mut out = Vec::new();
+            scan_host_close_key_literals("hosts/x/Host.mm", src, &mut out);
+            out
+        };
+        let ok = scan(
+            r#"
+            out.key = nve::host::CLOSE_KEY_ESCAPE; out.code = "Escape";
+            KeyCode::Escape => "Escape",
+            c.forwardCloseKey(closeKeyEscape, code: 'Escape', down: true);
+            // Escape ("Escape") is forwarded as a key.
+            let _ = ("Escaped", "Esc", "goBack", "Back");
+            "#,
+        );
+        assert!(ok.is_empty(), "{ok:?}");
+        let bad = scan(
+            r#"
+            [host forwardCloseKey:@"Escape" down:YES repeat:NO];
+            onCloseRequest: { controller.forwardCloseKeyPress("GoBack") }
+            if (key == 'Escape' || key == "GoBack") {}
+            case VK_ESCAPE: out.key = "Escape"; out.code = "Escape"; return out;
+            NamedKey::Escape => Some("Escape"),
+            "#,
+        );
+        assert_eq!(bad.len(), 6, "{bad:?}");
+        assert!(bad.iter().all(|v| v.reason.contains("[INV:close-request-single-path]")));
     }
 
     #[test]
