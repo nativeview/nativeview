@@ -88,7 +88,8 @@ suite_host_java() {
   while IFS= read -r -d '' src; do sources+=("$src"); done \
     < <(host_runtime_java_sources "$HOST_RT_ROOT/packages/core/host-java/src")
   javac --release 11 -Xlint:all -Werror -d "$out" "${sources[@]}"
-  java -cp "$out" dev.nve.host.HostTestMain
+  # From the package directory, like Gradle's `test` task: fixtures resolve relative to it.
+  (cd "$HOST_RT_ROOT/packages/core/host-java" && java -cp "$out" dev.nve.host.HostTestMain)
 }
 
 # Analyzer (fatal infos, avoid_js_rounded_ints), VM suite, then the same suite compiled to JS on node.
