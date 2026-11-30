@@ -10,7 +10,7 @@ use nve_layout::ScrollOffsets;
 use nve_store::{ChangeSet, NodeStore, TableSlot};
 
 use crate::builder::Timer;
-use crate::state::{layout_rect_to_abi, PublishedResources, SurfaceState};
+use crate::state::{PublishedResources, SurfaceState};
 
 impl SurfaceState {
     /// Discards the committed scene, layout caches and published delta into a new
@@ -162,17 +162,7 @@ impl SurfaceState {
         laid_out: bool,
     ) {
         let t_pub = Timer::start();
-        let scene = &self.scene;
-        self.delta
-            .record(
-                store,
-                changes,
-                scene.paragraphs(),
-                scene.top_layer(),
-                laid_out,
-                |id| scene.layout_of(id).map(layout_rect_to_abi),
-                |id| scene.style_cascade().effective_box(store, id),
-            );
+        self.delta.record(store, changes, &self.scene, laid_out);
 
         store.publish_table_views(
             changes,

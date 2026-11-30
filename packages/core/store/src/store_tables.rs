@@ -3,13 +3,13 @@
 
 use std::sync::Arc;
 
-use nve_abi::table::{MAX_TABLE_SLOTS, TableDesc};
+use nve_abi::table::{MAX_TABLE_SLOTS, Storage, TableDesc};
 
 use crate::column::Column;
 use crate::id::{NodeId, NodeIndex, TableSet};
 use crate::store::{LIVE, NodeStore};
 use crate::store_types::{StoreStats, TableStorage};
-use crate::table::{self, OwnedTableDesc, TableMeta, TableSlot};
+use crate::table::{self, NveTable, OwnedTableDesc, TableMeta, TableSlot};
 
 impl NodeStore {
     /// Word holding the `EventSet` listener bitmask for `slot`, or [`nve_abi::table::NO_VAL_WORD`]
@@ -120,6 +120,17 @@ impl NodeStore {
             row_index_dir,
             row_index_pages,
         })
+    }
+
+    /// The owner of every row of the sparse table `T`, in row order: rows swap-remove on detach,
+    /// so each entry is a live node owning a `T` row. O(rows) iteration instead of a scan over
+    /// every slot. A dense `T` is a compile error (it has no owner list).
+    #[inline]
+    pub fn row_owners<T: NveTable>(&self) -> &[NodeId] {
+        const { assert!(matches!(T::DESC.storage, Storage::Sparse), "row_owners needs a sparse table") };
+        self.columns[T::slot().0 as usize]
+            .as_ref()
+            .map_or(&[], |c| c.owners.as_slice())
     }
 
     pub fn stats(&self) -> StoreStats {

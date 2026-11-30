@@ -536,3 +536,42 @@ fn sparse_swap_remove_notifies_table_view_without_wire_retransmit() {
     assert_eq!(dirty_slice, &[0]);
     assert_eq!(store.row::<PubSparse>(b).val(), 22);
 }
+
+/// `row_owners` lists exactly the live owners of a sparse table's rows: detaching a row and
+/// removing an owning node swap their rows out, and a reused slot appears only once it attaches.
+#[test]
+fn row_owners_track_attach_detach_and_node_removal() {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let sorted = |store: &NodeStore| {
+        let mut ids = store.row_owners::<HardNote>().to_vec();
+        ids.sort_by_key(|id| id.raw());
+        ids
+    };
+    assert!(store.row_owners::<HardNote>().is_empty(), "no column yet");
+    let [a, b, c, d] = {
+        let mut tx = store.tx();
+        let ids = [(); 4].map(|_| tx.create());
+        for &id in &ids[..3] {
+            tx.edit::<HardNote>(id).text("note");
+        }
+        tx.set_children(NodeId::ROOT, &ids);
+        tx.commit_into(&mut changes);
+        ids
+    };
+    assert_eq!(sorted(&store), vec![a, b, c]);
+
+    let mut tx = store.tx();
+    tx.detach::<HardNote>(a);
+    tx.set_children(NodeId::ROOT, &[a, b, d]);
+    tx.remove(c);
+    tx.commit_into(&mut changes);
+    assert_eq!(sorted(&store), vec![b], "detached and removed owners swap out");
+
+    let mut tx = store.tx();
+    let reused = tx.create();
+    tx.edit::<HardNote>(d).text("late");
+    tx.commit_into(&mut changes);
+    assert_eq!(sorted(&store), vec![b, d], "a new node owns nothing until it attaches: {reused:?}");
+    assert!(sorted(&store).iter().all(|&id| store.is_live(id)));
+}

@@ -14,20 +14,25 @@
 //! (paint-only edits move no rect), so retained hosts restyle exactly `dirty` instead of walking
 //! the whole tree.
 //!
-//! The same relayout pass publishes each slot's `box_kinds` fact (`NVE_BOX_KIND_*`): the node's
-//! own effective box under the scene's full style cascade (`show_on`, `@media`, `@container`,
-//! state rules, closed overlay, hidden input), like CSS's computed `display`, so hosts never
-//! re-derive it from the raw `nve.layout.display` base row. It is per node, not inherited: a
-//! native view hierarchy hides a hidden root's subtree, and a kept-alive closed overlay's subtree
-//! keeps its kinds (no view churn across close / reopen). A slot whose kind flips joins `dirty`,
-//! so hosts re-read its visibility even when its rect did not move.
+//! Each frame also publishes every slot's `box_kinds` fact (`NVE_BOX_KIND_*`): the node's own
+//! effective box under the scene's full style cascade (`show_on`, `@media`, `@container`, state
+//! rules, closed overlay, hidden input), like CSS's computed `display`, so hosts never re-derive
+//! it from the raw `nve.layout.display` base row. It is per node, not inherited: a native view
+//! hierarchy hides a hidden root's subtree, and a kept-alive closed overlay's subtree keeps its
+//! kinds (no view churn across close / reopen). A slot whose kind flips joins `dirty`, so hosts
+//! re-read its visibility even when its rect did not move. Kinds are re-resolved only where the
+//! cascade's inputs changed: created / touched nodes and inline <-> box transitions (their rows),
+//! the `Responsive` row owners when the engine's `responsive_epoch` moved (media signature or a
+//! committed `@container` env), and the `Interaction` row owners when the scene's
+//! `interaction_epoch` moved (pseudo-state). A relayout no longer resolves every slot.
 
-use nve_abi::{NVE_BOX_KIND_BOX, NVE_BOX_KIND_CONTENTS, NVE_BOX_KIND_NONE, NveLayoutRect};
-use nve_layout::EffectiveBox;
 use nve_abi::table::effect;
-use nve_layout::{ParagraphStore, TopLayerIndex};
-use nve_tables::tables::{TextContent, TextInput, Typography};
+use nve_abi::{NVE_BOX_KIND_BOX, NVE_BOX_KIND_CONTENTS, NVE_BOX_KIND_NONE, NveLayoutRect};
+use nve_layout::{DynLayoutEngine, EffectiveBox, LaidOutScene};
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
+use nve_tables::tables::{Interaction, Responsive, TextContent, TextInput, Typography};
+
+use crate::state::layout_rect_to_abi;
 
 #[derive(Default)]
 pub(crate) struct SceneDelta {
@@ -37,6 +42,12 @@ pub(crate) struct SceneDelta {
     locals: Vec<NveLayoutRect>,
     /// Published `NVE_BOX_KIND_*` per node slot (the `box_kinds` scene fact).
     pub(crate) box_kinds: Vec<u8>,
+    /// The top-layer roots hoisted by the last recorded frame, and this frame's (reused).
+    hoisted: Vec<NodeId>,
+    hoisted_next: Vec<NodeId>,
+    /// The scene's `(responsive_epoch, interaction_epoch)` that `box_kinds` reflects; `None`
+    /// until the first frame after a reset, which resolves every slot once.
+    kind_epochs: Option<(u64, u64)>,
     pub(crate) dirty: Vec<u32>,
     pub(crate) moved: Vec<u32>,
     pub(crate) removed: Vec<u32>,
@@ -66,24 +77,23 @@ impl SceneDelta {
         self.rects.clear();
         self.locals.clear();
         self.box_kinds.clear();
+        self.kind_epochs = None;
+        self.hoisted.clear();
     }
 
-    /// Records one committed frame. `layout_of` reads the new layout; it is consulted only when
-    /// `laid_out` (otherwise every rect is unchanged). Hoisted top-layer roots publish their
-    /// absolute rect as their local box (their containing block is the viewport).
-    /// `effective_box` is a node's own effective box under the scene's cascade (one query per
-    /// live non-inline non-root node per relayout).
-    #[allow(clippy::too_many_arguments)]
+    /// Records one committed frame of `scene`. Rects are re-read only when `laid_out`
+    /// (otherwise every rect is unchanged). Hoisted top-layer roots publish their absolute rect
+    /// as their local box (their containing block is the viewport).
     pub(crate) fn record(
         &mut self,
         store: &NodeStore,
         changes: &ChangeSet,
-        paragraphs: Option<&ParagraphStore>,
-        top_layer: &TopLayerIndex,
+        scene: &LaidOutScene<DynLayoutEngine>,
         laid_out: bool,
-        layout_of: impl Fn(NodeId) -> Option<NveLayoutRect>,
-        effective_box: impl Fn(NodeId) -> EffectiveBox,
     ) {
+        let paragraphs = scene.paragraphs();
+        let top_layer = scene.top_layer();
+        let layout_of = |id| scene.layout_of(id).map(layout_rect_to_abi);
         let cap = store.capacity();
         self.rects.resize(cap, NveLayoutRect::default());
         self.locals.resize(cap, NveLayoutRect::default());
@@ -127,6 +137,8 @@ impl SceneDelta {
                 self.removed.push(id.raw());
             }
         }
+        self.record_box_kinds(store, changes, scene);
+        self.mark_top_layer_transitions(store, scene);
 
         if !laid_out {
             return;
@@ -135,26 +147,14 @@ impl SceneDelta {
         // slot than its child, so `rects` may not hold it yet).
         for idx in 1..cap {
             let id = store.id_at(idx).filter(|&nid| !store.is_inline(nid));
-            let kind = match id {
-                Some(id) if id != NodeId::ROOT => box_kind(effective_box(id)),
-                // Dead and inline slots (inline runs render through their paragraph root, whose
-                // hidden runs carry `NVE_TEXT_RUN_FLAG_HIDDEN`); the root is the viewport box.
-                _ => NVE_BOX_KIND_BOX,
-            };
-            if self.box_kinds[idx] != kind {
-                self.box_kinds[idx] = kind;
-                if id.is_some() {
-                    self.mark(idx, true);
-                }
-            }
-            let r = id.and_then(&layout_of).unwrap_or_default();
+            let r = id.and_then(layout_of).unwrap_or_default();
             self.rects[idx] = r;
             // Dead and inline slots reset to the default box, so reused or promoted slots compare
             // against nothing.
             let local = match id {
                 None => NveLayoutRect::default(),
                 Some(id) if top_layer.is_hoisted(id) => r,
-                Some(id) => match store.parent(id).and_then(&layout_of) {
+                Some(id) => match store.parent(id).and_then(layout_of) {
                     Some(p) => NveLayoutRect { x: r.x - p.x, y: r.y - p.y, ..r },
                     None => r,
                 },
@@ -164,6 +164,107 @@ impl SceneDelta {
                 if id.is_some() {
                     self.mark(idx, false);
                 }
+            }
+        }
+    }
+
+    /// Re-resolves `box_kinds` where the cascade's inputs changed (module docs): O(changed +
+    /// `Responsive` rows on a responsive epoch + `Interaction` rows on an interaction epoch),
+    /// every slot only on the first frame after a reset. Zero heap allocations.
+    fn record_box_kinds(
+        &mut self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        scene: &LaidOutScene<DynLayoutEngine>,
+    ) {
+        let cascade = scene.style_cascade();
+        let effective_box = |id| cascade.effective_box(store, id);
+        let epochs = (scene.responsive_epoch(), scene.interaction_epoch());
+        let Some((responsive, interaction)) = self.kind_epochs.replace(epochs) else {
+            for idx in 1..store.capacity() {
+                if let Some(id) = store.id_at(idx) {
+                    self.refresh_box_kind(store, id, effective_box);
+                }
+            }
+            return;
+        };
+        // Freed slots first: a slot freed and reused this frame resets before its new node
+        // resolves (dead slots publish `BOX`).
+        for &id in &changes.removed {
+            if let Some(kind) = self.box_kinds.get_mut(id.index())
+                && !store.is_live(id)
+            {
+                *kind = NVE_BOX_KIND_BOX;
+            }
+        }
+        for &id in changes.created.iter().chain(&changes.touched) {
+            self.refresh_box_kind(store, id, effective_box);
+        }
+        if let Some(paras) = scene.paragraphs() {
+            for &id in paras
+                .inline_to_box_transitions()
+                .iter()
+                .chain(paras.box_to_inline_transitions())
+            {
+                self.refresh_box_kind(store, id, effective_box);
+            }
+        }
+        if responsive != epochs.0 {
+            for &id in store.row_owners::<Responsive>() {
+                self.refresh_box_kind(store, id, effective_box);
+            }
+        }
+        if interaction != epochs.1 {
+            for &id in store.row_owners::<Interaction>() {
+                self.refresh_box_kind(store, id, effective_box);
+            }
+        }
+    }
+
+    /// A node entering or leaving the top layer moves between `overlays` and its DOM parent's
+    /// native children, also when only an ancestor changed (an ancestor's `display: none`
+    /// un-hoists an open overlay): the node and its parent join `dirty`, so hosts relink and
+    /// re-place them through their ordinary dirty path instead of each diffing the hoisted set.
+    /// O(open overlays²), zero allocations once warm.
+    fn mark_top_layer_transitions(&mut self, store: &NodeStore, scene: &LaidOutScene<DynLayoutEngine>) {
+        self.hoisted_next.clear();
+        self.hoisted_next.extend(scene.open_overlays().iter().map(|ro| ro.node));
+        let (prev, next) = (std::mem::take(&mut self.hoisted), std::mem::take(&mut self.hoisted_next));
+        let entered = next.iter().filter(|id| !prev.contains(id));
+        let left = prev.iter().filter(|id| !next.contains(id));
+        for &id in entered.chain(left) {
+            if !store.is_live(id) {
+                continue;
+            }
+            for node in [Some(id), store.parent(id)].into_iter().flatten() {
+                if node.index() < self.stamp.len() && !store.is_inline(node) {
+                    self.mark(node.index(), true);
+                }
+            }
+        }
+        self.hoisted = next;
+        self.hoisted_next = prev;
+    }
+
+    /// Re-resolves live `id`'s published kind, dirtying it when it flips. Inline nodes publish
+    /// `BOX` (their runs render through the paragraph root, whose hidden runs carry
+    /// `NVE_TEXT_RUN_FLAG_HIDDEN`), and so does the root (the viewport box).
+    #[inline]
+    fn refresh_box_kind(&mut self, store: &NodeStore, id: NodeId, effective_box: impl Fn(NodeId) -> EffectiveBox) {
+        let idx = id.index();
+        if idx >= self.box_kinds.len() || !store.is_live(id) {
+            return;
+        }
+        let boxed = !store.is_inline(id);
+        let kind = if boxed && id != NodeId::ROOT {
+            box_kind(effective_box(id))
+        } else {
+            NVE_BOX_KIND_BOX
+        };
+        if self.box_kinds[idx] != kind {
+            self.box_kinds[idx] = kind;
+            if boxed {
+                self.mark(idx, true);
             }
         }
     }
@@ -245,6 +346,10 @@ impl SceneDelta {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "delta_tests.rs"]
+mod tests;
 
 /// The `NVE_BOX_KIND_*` of an effective box.
 #[inline]

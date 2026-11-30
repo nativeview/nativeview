@@ -65,6 +65,20 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         &self.interaction
     }
 
+    /// Bumped on every pseudo-state change (pointer, focus, disabled, capture): state-rule
+    /// results may differ since a caller last saw another value.
+    #[inline]
+    pub fn interaction_epoch(&self) -> u64 {
+        self.interaction_epoch
+    }
+
+    /// The engine's [`StoreLayoutEngine::responsive_epoch`]: `@media` / `@container` results may
+    /// differ since a caller last saw another value.
+    #[inline]
+    pub fn responsive_epoch(&self) -> u64 {
+        self.layout.responsive_epoch()
+    }
+
     #[inline]
     pub(crate) fn bump_interaction_epoch(&mut self) {
         self.interaction_epoch = self.interaction_epoch.wrapping_add(1).max(1);

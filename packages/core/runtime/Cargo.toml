@@ -36,6 +36,10 @@ nve-wire = { workspace = true, features = ["client", "server"] }
 name = "runtime_tick_bench"
 harness = false
 
+[[bench]]
+name = "box_kinds_bench"
+harness = false
+
 [dev-dependencies]
 nve-test-support = { workspace = true }
 
