@@ -115,8 +115,8 @@ pub(crate) struct RootEventDelegator {
     focusin: Option<DomListenerGuard>,
     focusout: Option<DomListenerGuard>,
     scroll: Option<DomListenerGuard>,
-    /// Window `keydown` + the root `focusin` that routes body-targeted keys to this surface.
-    keydown: Option<[DomListenerGuard; 2]>,
+    /// Registration with the document's child-first `keydown` dispatcher.
+    keydown: Option<crate::document_host::KeySurfaceRegistration>,
     submit: Option<DomListenerGuard>,
     /// `pointerdown`, `pointerup`, `pointercancel`, `lostpointercapture`.
     pointer_core: Option<[DomListenerGuard; 4]>,
@@ -257,16 +257,16 @@ impl RootEventDelegator {
         toggle_slot!(self.focusin, want_focusin, self.attach_focusin());
         toggle_slot!(self.focusout, want_focusout, self.attach_focusout());
         toggle_slot!(self.scroll, want_scroll, self.attach_scroll());
-        toggle_slot!(
-            self.keydown,
-            want_keydown,
-            crate::key_events::attach_keydown(
+        if !want_keydown {
+            self.keydown = None;
+        } else if self.keydown.is_none() {
+            self.keydown = crate::key_events::attach_keydown(
                 &self.root,
                 &self.sinks,
                 &self.ime,
                 &self.key_hooks,
-            )
-        );
+            );
+        }
         toggle_slot!(self.submit, want_submit, self.attach_submit());
         if !want_pointer_core {
             let active = self.active_capture.borrow_mut().take();
@@ -339,6 +339,7 @@ impl RootEventDelegator {
         let r = self.root.clone();
         self.on_root("mousedown", false, move |ev| {
             if let Some(el) = target_to_element(ev.target())
+                && crate::events::owned_target(&el, &r)
                 && let Ok(Some(keeper)) = el.closest("[data-nve-keep-focus]")
                 && r.contains(Some(&keeper))
             {
@@ -353,6 +354,9 @@ impl RootEventDelegator {
         self.on_root("click", false, move |ev| {
             let Some(me) = ev.dyn_ref::<web_sys::MouseEvent>() else { return };
             let Some(el) = target_to_element(ev.target()) else { return };
+            if !crate::events::owned_target(&el, &r) {
+                return;
+            }
             let chain = collect_ancestors(&el, &r);
             let Some((id, press_el)) =
                 sinks.find(&chain, |st, id| st.listens::<Interaction>(id, InteractionEvent::Press))

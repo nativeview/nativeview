@@ -418,7 +418,7 @@ pub(crate) fn parse_ssr_html_tree(html: &str) -> NativeSsrTree {
                 .flatten(),
             data_nve_dsd_host: has_attr(&attrs, "data-nve-dsd-host"),
             is_shadow_template: tag == "template" && has_attr(&attrs, "shadowrootmode"),
-            is_app_container: attr_val(&attrs, "id") == Some("app"),
+            is_app_container: attr_val(&attrs, "id") == Some(crate::PAGE_MOUNT_ID),
             ssr_hash,
             children: Vec::new(),
         });

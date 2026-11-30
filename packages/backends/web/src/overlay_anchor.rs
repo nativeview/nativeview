@@ -465,6 +465,22 @@ export function nve_supports_css_anchor() {
         }
     }
 
+    /// Resolves the anchor `id` inside the overlay's own mount root, never across islands that
+    /// reuse the same author ids ([INV:web-multi-surface-isolation]).
+    fn scoped_anchor(overlay: &web_sys::Element, id: &str) -> Option<web_sys::Element> {
+        let root = overlay.closest(crate::document_host::MOUNT_ROOT_SELECTOR).ok()??;
+        let mut sel = String::with_capacity(id.len() + 8);
+        sel.push_str("[id=\"");
+        for ch in id.chars() {
+            if matches!(ch, '"' | '\\') {
+                sel.push('\\');
+            }
+            sel.push(ch);
+        }
+        sel.push_str("\"]");
+        root.query_selector(&sel).ok()?
+    }
+
     /// Three-phase batched fallback pass eliminating read-after-write layout thrashing across
     /// multiple open overlays and clearing stale `AUTO_SIZE` constraints before re-measuring.
     fn reposition_entries(entries: &HashMap<NodeId, FallbackEntry>) {
@@ -474,10 +490,6 @@ export function nve_supports_css_anchor() {
         let Some(win) = web_sys::window() else {
             return;
         };
-        let Some(doc) = win.document() else {
-            return;
-        };
-
         // Phase 0: clear stale `AUTO_SIZE` `min-width`/`max-width`/`max-height` before reading natural rects.
         for entry in entries.values() {
             if entry.opts.auto_size
@@ -500,7 +512,7 @@ export function nve_supports_css_anchor() {
             if !entry.el.is_connected() {
                 continue;
             }
-            let Some(anchor_el) = doc.get_element_by_id(&entry.anchor_id) else {
+            let Some(anchor_el) = scoped_anchor(&entry.el, &entry.anchor_id) else {
                 continue;
             };
             let Some(html_el) = entry.el.dyn_ref::<web_sys::HtmlElement>() else {

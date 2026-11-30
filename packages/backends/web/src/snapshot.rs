@@ -13,7 +13,7 @@ use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine as _;
 
 use crate::css::NVE_BASE_RESET_CSS;
-use crate::event_replay::pre_hydration_replay_script_tag;
+use crate::event_replay::{pre_hydration_replay_script_tag, ReplayScope};
 use crate::ssr::SsrOutput;
 
 /// ASCII header magic for serialized 0ms frame snapshots in `localStorage`.
@@ -37,58 +37,48 @@ pub const DEFAULT_MAX_STATE_BYTES: usize = 512 * 1024;
 /// Hard upper bound (in bytes) on the inline `<script data-nve-snapshot-boot>` tag.
 pub const SNAPSHOT_BOOTSTRAP_MAX_BYTES: usize = 900;
 
-/// Minified, deterministic, `< 900` byte synchronous bootstrap `<script data-nve-snapshot-boot>`
-/// for multi-app `hosts/web-shell` (`studio` v4 / `kitchen-sink` v2 on `#app`).
-///
-/// Executed right after `<main id="app">...</main>` BEFORE `<script type="module">` fetches WASM:
-/// 1. Handles `?reset=1` by clearing stored snapshot + state keys and skipping cached paint.
-/// 2. Reads `nve:snap:<app>:v<ver>` synchronously from `localStorage` (only when matching
-///    `nve:state:<app>:v<ver>` exists and header/UTF-16 slice lengths validate exactly).
-/// 3. Injects `<style data-nve-base>` and `<style data-nve-ssr data-nve-hashes="...">`, sets
-///    `#app.innerHTML`, marks `data-nve-restored="1"`, and restores `.nve-s` scroll offsets.
-/// 4. Paired immediately with [`crate::PRE_HYDRATION_REPLAY_SCRIPT_TAG`] (`<script data-nve-replay>`) so
-///    pre-hydration clicks, shortcuts, and form inputs are preserved and replayed on WASM boot.
-pub const WEB_SHELL_SNAPSHOT_BOOT_SCRIPT_TAG: &str = concat!(
-    "<script data-nve-snapshot-boot>",
-    "(()=>{try{let L=localStorage,D=document,Q=x=>D.querySelector(x),a=Q('#app'),",
-    "q=new URL(location).searchParams,g=x=>q.get(x),",
-    "p=(g('app')||'studio').toLowerCase(),v=p=='kitchen-sink'?2:4,",
-    "Z=`:${p}:v`+v,k='nve:snap'+Z,s='nve:state'+Z,e,r,i,S;",
-    "if(g('reset')==1)return delete L[k],delete L[s];",
-    "if(!a||!L[s]||['pair','ssr','sync','wt'].some(g)||!((i=(r=L[k])?.indexOf('\\n'))>0))return;",
-    "let[f,u,,z,...n]=r.slice(0,i).split('|'),o=i+1,[H,B,C,M]=n.map(x=>r.slice(o,o+=+x));",
-    "if(f!='NVE_WEB_SNAPSHOT'||u!=v||n.length-4||!M||o!=r.length)return;",
-    "S=(t,c,h)=>{t='data-nve-'+t;e=Q(`[${t}]`)||D.head.appendChild(D.createElement('style'));",
-    "e.setAttribute(t,'');h&&(e.dataset.nveHashes=h);e.textContent=c};",
-    "S('base',B);S('ssr',C,H);a.innerHTML=M;a.dataset.nveRestored=1;",
-    "z&&(e=a.querySelectorAll('.nve-s'),z.replace(/(\\d+):(\\d+)/g,(_,j,y)=>e[j]&&(e[j].scrollTop=y)))",
-    "}catch{}})()",
-    "</script>"
-);
-
-const _: () = {
-    assert!(WEB_SHELL_SNAPSHOT_BOOT_SCRIPT_TAG.len() < SNAPSHOT_BOOTSTRAP_MAX_BYTES);
-};
+/// Which persisted app a mount's snapshot boot script restores.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SnapshotApp<'a> {
+    /// Known at build time.
+    Static { slug: &'a str, schema_version: u32 },
+    /// Chosen by the host page at load time: read from the mount element's `data-nve-app` and
+    /// `data-nve-schema` attributes (set before this script runs). No attributes: no restore.
+    FromMountAttributes,
+}
 
 /// Generates a deterministic, `< 900` byte synchronous `<script data-nve-snapshot-boot>` tag for
-/// any single-app NVE web host mounting into `mount_id` with `(app_slug, schema_version)`.
-pub fn snapshot_bootstrap_script_tag(
-    mount_id: &str,
-    app_slug: &str,
-    schema_version: u32,
-) -> String {
+/// an NVE web app mounting into `mount_id`, emitted right after the mount element and BEFORE the
+/// module script fetches WASM:
+/// 1. `?reset=1` clears stored snapshot + state keys and skips cached paint.
+/// 2. Reads `nve:snap:<app>:v<ver>` synchronously from `localStorage` (only when matching
+///    `nve:state:<app>:v<ver>` exists and header/UTF-16 slice lengths validate exactly).
+/// 3. Injects `<style data-nve-base>` and `<style data-nve-ssr data-nve-hashes="...">`, sets the
+///    mount's `innerHTML`, marks `data-nve-restored="1"`, and restores `.nve-s` scroll offsets.
+pub fn snapshot_bootstrap_script_tag(mount_id: &str, app: SnapshotApp<'_>) -> String {
     let mount = sanitize_js_single_quoted(mount_id);
-    let slug = sanitize_js_single_quoted(app_slug);
+    let (slug, ver) = match app {
+        SnapshotApp::Static {
+            slug,
+            schema_version,
+        } => (
+            format!("'{}'", sanitize_js_single_quoted(slug)),
+            format!("'{schema_version}'"),
+        ),
+        SnapshotApp::FromMountAttributes => {
+            ("a.dataset.nveApp".to_owned(), "a.dataset.nveSchema".to_owned())
+        }
+    };
     format!(
         concat!(
             "<script data-nve-snapshot-boot>",
-            "(()=>{{try{{let L=localStorage,D=document,a=D.getElementById('{mount}'),",
-            "q=new URL(location).searchParams,g=x=>q.get(x),",
-            "Z=':{slug}:v{ver}',k='nve:snap'+Z,s='nve:state'+Z,e,r,i,S;",
+            "(()=>{{try{{let L=localStorage,D=document,a=D.getElementById('{mount}');if(!a)return;",
+            "let q=new URL(location).searchParams,g=x=>q.get(x),P={slug},V={ver},",
+            "Z=':'+P+':v'+V,k='nve:snap'+Z,s='nve:state'+Z,e,r,i,S;",
             "if(g('reset')==1)return delete L[k],delete L[s];",
-            "if(!a||!L[s]||['pair','ssr','sync','wt'].some(g)||!((i=(r=L[k])?.indexOf('\\n'))>0))return;",
+            "if(!P||!V||!L[s]||['pair','ssr','sync','wt'].some(g)||!((i=(r=L[k])?.indexOf('\\n'))>0))return;",
             "let[f,u,,z,...n]=r.slice(0,i).split('|'),o=i+1,[H,B,C,M]=n.map(x=>r.slice(o,o+=+x));",
-            "if(f!='{magic}'||u!='{ver}'||n.length-4||!M||o!=r.length)return;",
+            "if(f!='{magic}'||u!=V||n.length-4||!M||o!=r.length)return;",
             "S=(t,c,h)=>{{t='data-nve-'+t;e=D.querySelector(`[${{t}}]`)||D.head.appendChild(D.createElement('style'));",
             "e.setAttribute(t,'');h&&(e.dataset.nveHashes=h);e.textContent=c}};",
             "S('base',B);S('ssr',C,H);a.innerHTML=M;a.dataset.nveRestored=1;",
@@ -98,20 +88,17 @@ pub fn snapshot_bootstrap_script_tag(
         ),
         mount = mount,
         slug = slug,
-        ver = schema_version,
+        ver = ver,
         magic = SNAPSHOT_ENVELOPE_MAGIC,
     )
 }
 
-/// Emits both `<script data-nve-snapshot-boot>` and `<script data-nve-replay>` bound to `mount_id`
-/// so any NVE web app gets 0ms cached snapshot paint AND pre-hydration event capture.
-pub fn snapshot_and_replay_script_tags(
-    mount_id: &str,
-    app_slug: &str,
-    schema_version: u32,
-) -> String {
-    let boot = snapshot_bootstrap_script_tag(mount_id, app_slug, schema_version);
-    let replay = pre_hydration_replay_script_tag(mount_id);
+/// Emits both `<script data-nve-snapshot-boot>` and the page-scope `<script data-nve-replay>`
+/// bound to `mount_id`, so a page's root NVE app gets 0ms cached snapshot paint AND
+/// pre-hydration event capture.
+pub fn snapshot_and_replay_script_tags(mount_id: &str, app: SnapshotApp<'_>) -> String {
+    let boot = snapshot_bootstrap_script_tag(mount_id, app);
+    let replay = pre_hydration_replay_script_tag(mount_id, ReplayScope::Page);
     format!("{boot}\n{replay}")
 }
 

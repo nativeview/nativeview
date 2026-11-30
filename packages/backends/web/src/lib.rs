@@ -16,6 +16,7 @@ mod dom_move;
 pub(crate) mod drag_dom;
 #[cfg(target_arch = "wasm32")]
 mod drag_dom_targets;
+pub mod document_host;
 pub mod drag_state;
 pub mod event_replay;
 pub mod events;
@@ -108,8 +109,12 @@ pub use aria::{visit_accessibility_attrs, ALL_ACCESSIBILITY_ATTRS};
 pub use css::{canonical_f32_bits, write_compositor_css, write_store_node_css, NVE_BASE_RESET_CSS};
 pub use event_replay::{
     drain_valid_pre_hydration_events, pre_hydration_replay_script_tag, push_pre_hydration_event,
-    CapturedPreHydrationEvent, PRE_HYDRATION_REPLAY_SCRIPT_TAG,
+    CapturedPreHydrationEvent, ReplayScope, REPLAY_SCRIPT_MAX_BYTES,
 };
+
+/// DOM id of a page's root NVE mount (`<div id="app">`): SSR documents, streaming shells and
+/// snapshot pages render into it. Islands mount into their own ids.
+pub const PAGE_MOUNT_ID: &str = "app";
 pub use drag_state::{
     data_transfer_matches_accept, diff_drag_enter_leave, parse_uri_list, want_drag_move_listener,
     want_drag_source_listeners, want_drop_target_listeners, DragNodeMeta, DroppedFileLru,
@@ -144,11 +149,11 @@ pub use snapshot::BrowserLocalStorage;
 #[cfg(feature = "ssr")]
 pub use snapshot::{
     decode_state_envelope, encode_state_envelope, query_has_reset_param,
-    snapshot_and_replay_script_tags, snapshot_bootstrap_script_tag, snapshot_storage_key,
+    snapshot_and_replay_script_tags, snapshot_bootstrap_script_tag, snapshot_storage_key, SnapshotApp,
     state_storage_key, MemorySnapshotStorage, SnapshotError, SnapshotStorage, WebSnapshotPayload,
     WebSnapshotStore, DEFAULT_MAX_SNAPSHOT_BYTES, DEFAULT_MAX_STATE_BYTES,
     SNAPSHOT_BOOTSTRAP_MAX_BYTES, SNAPSHOT_ENVELOPE_MAGIC, SNAPSHOT_KEY_PREFIX,
-    STATE_ENVELOPE_MAGIC, STATE_KEY_PREFIX, WEB_SHELL_SNAPSHOT_BOOT_SCRIPT_TAG,
+    STATE_ENVELOPE_MAGIC, STATE_KEY_PREFIX,
 };
 #[cfg(feature = "ssr")]
 pub use ssg::{

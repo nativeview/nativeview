@@ -115,23 +115,11 @@ pub struct StyleSheetCache {
     pub(crate) state: [Vec<CompiledStateRule>; STATE_TIER_COUNT],
     pub(crate) state_seen: HashSet<String>,
     #[cfg(target_arch = "wasm32")]
-    pub(crate) base_sheet: Option<web_sys::CssStyleSheet>,
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) structural_sheet: Option<web_sys::CssStyleSheet>,
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) media_sheet: Option<web_sys::CssStyleSheet>,
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) state_sheets: [Option<web_sys::CssStyleSheet>; STATE_TIER_COUNT],
-    #[cfg(target_arch = "wasm32")]
     pub(crate) pending_structural: Vec<String>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) pending_media: Vec<String>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) pending_state: [Vec<String>; STATE_TIER_COUNT],
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) fallback_mounted: bool,
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) adopted_mounted: bool,
 }
 
 impl StyleSheetCache {
@@ -149,7 +137,11 @@ impl StyleSheetCache {
         }
         self.state_seen.clear();
         #[cfg(target_arch = "wasm32")]
-        self.clear_dom_sheets();
+        {
+            self.pending_structural.clear();
+            self.pending_media.clear();
+            self.pending_state = Default::default();
+        }
     }
 
     pub fn rule_count(&self) -> usize {

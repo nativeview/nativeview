@@ -79,6 +79,8 @@ pub const NVE_BASE_RESET_CSS: &str = concat!(
     // `--nve-backdrop` carries the `Overlay::backdrop_color` scrim (`HtmlSemanticsWebSystem`).
     "dialog.nve::backdrop{background:var(--nve-backdrop,rgba(15,23,42,.55));backdrop-filter:blur(2px)}",
     ".nve-slot,[data-nve-dsd-host]:not([hidden]){display:contents}[data-nve-dsd-host][hidden]{display:none}",
+    // Every mount root scopes its CSS anchor names: islands reuse author ids ([INV:web-multi-surface-isolation]).
+    "[data-nve-root]{anchor-scope:all}",
     "[dir=\"rtl\"] [data-nve-mirror=\"directional\"],[dir=\"rtl\"][data-nve-mirror=\"directional\"]{transform:scaleX(-1)}",
     // Tier-2 unlayered Forced Colors invariants: focus rings, checked/selected/pressed state
     // highlights, invalid non-color cues, and disabled opacity/GrayText (all wrapped in `:where()`

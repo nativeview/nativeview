@@ -343,37 +343,6 @@ pub fn parse_dom_node_id(attr: &str) -> Option<NodeId> {
     attr.parse::<u32>().ok().and_then(NodeId::from_raw)
 }
 
-/// Routes keys aimed at `<body>` / `<html>` (nothing focused) to one mounted surface: the last
-/// one focus entered, else the first one mounted. An unmounted (dropped) or detached owner is
-/// replaced by the next surface that asks.
-#[cfg(any(test, target_arch = "wasm32"))]
-pub(crate) struct BodyKeyRoute<T>(Option<std::rc::Weak<T>>);
-
-#[cfg(any(test, target_arch = "wasm32"))]
-impl<T> BodyKeyRoute<T> {
-    pub(crate) const fn new() -> Self {
-        Self(None)
-    }
-
-    pub(crate) fn focus_entered(&mut self, surface: &std::rc::Rc<T>) {
-        self.0 = Some(std::rc::Rc::downgrade(surface));
-    }
-
-    pub(crate) fn accepts(
-        &mut self,
-        surface: &std::rc::Rc<T>,
-        attached: impl Fn(&T) -> bool,
-    ) -> bool {
-        if let Some(owner) = self.0.as_ref().and_then(std::rc::Weak::upgrade)
-            && attached(&owner)
-        {
-            return std::rc::Rc::ptr_eq(&owner, surface);
-        }
-        self.focus_entered(surface);
-        true
-    }
-}
-
 #[cfg(target_arch = "wasm32")]
 pub(crate) use wasm::attach_keydown;
 
@@ -385,30 +354,17 @@ mod wasm {
     use nve_abi::{EventFlags, InteractionEvent, NodeId, TextInputEvent, TimestampUs};
     use nve_tables::tables::{Interaction, TextInput};
     use wasm_bindgen::JsCast;
+    use wasm_bindgen::JsValue;
     use wasm_bindgen::closure::Closure;
 
     use super::{
-        ARROW_OWNER_SELECTOR, ArrowAxes, BodyKeyRoute, WebKeyContext, WebKeyDown, WebKeyHooks,
+        ARROW_OWNER_SELECTOR, ArrowAxes, WebKeyContext, WebKeyDown, WebKeyHooks,
         is_text_like_input_type, should_prevent_default_widget_key,
     };
-    use crate::events::{
-        DomListenerGuard, collect_ancestors, now_us, read_dom_input_value, target_to_element,
-    };
+    use crate::document_host::{KeySurfaceRegistration, register_key_surface};
+    use crate::events::{collect_ancestors, now_us, read_dom_input_value};
     use crate::events_dom::EventSinks;
     use crate::input_attrs::ImeCompositionGuard;
-
-    thread_local! {
-        static BODY_KEYS: RefCell<BodyKeyRoute<web_sys::Element>> =
-            const { RefCell::new(BodyKeyRoute::new()) };
-    }
-
-    fn body_keys_accept(surface: &Rc<web_sys::Element>) -> bool {
-        BODY_KEYS.with(|route| {
-            route
-                .borrow_mut()
-                .accepts(surface, |root: &web_sys::Element| root.is_connected())
-        })
-    }
 
     /// `(in_text_input, is_multiline_input)` for a keydown target.
     fn text_input_kind(el: &web_sys::Element) -> (bool, bool) {
@@ -438,83 +394,79 @@ mod wasm {
             })
     }
 
-    fn is_document_level(el: &web_sys::Element) -> bool {
-        let tag = el.tag_name();
-        tag.eq_ignore_ascii_case("BODY") || tag.eq_ignore_ascii_case("HTML")
-    }
-
-    /// Keydown on `window` (global shortcuts like Cmd+K / Escape reach ROOT even with nothing
-    /// focused), scoped to this surface, through [`WebKeyHooks::run`]: key interceptors, then
-    /// Enter-submit / the app's `KeyDown` ([`app_key_down`]), then default actions when the app
-    /// did not consume it. Keys aimed at `<body>` go to one surface only ([`BodyKeyRoute`]); the
-    /// returned root `focusin` guard claims that routing whenever focus enters this surface.
+    /// Registers this surface with its document's child-first key dispatcher
+    /// ([`crate::document_host`]): global shortcuts like Cmd+K / Escape reach ROOT even with
+    /// nothing focused. Per routed key: [`WebKeyHooks::run`] (interceptors, then Enter-submit /
+    /// `app_key_down`, then default actions). Returns whether this surface consumed the key; an
+    /// unconsumed key bubbles to the enclosing surface.
     pub(crate) fn attach_keydown(
         root: &web_sys::Element,
         sinks: &EventSinks,
         ime: &Rc<ImeCompositionGuard>,
         hooks: &Rc<WebKeyHooks>,
-    ) -> [DomListenerGuard; 2] {
-        // Owned by these listeners: dropping them (detach / unmount) releases body-key routing.
-        let surface = Rc::new(root.clone());
-        body_keys_accept(&surface);
-        let focus_surface = Rc::clone(&surface);
-        let on_focus = Closure::<dyn Fn(web_sys::Event)>::new(move |_: web_sys::Event| {
-            BODY_KEYS.with(|route| route.borrow_mut().focus_entered(&focus_surface));
-        });
-        let focus_guard = DomListenerGuard::attach(root.clone().into(), "focusin", false, on_focus);
-
+    ) -> Option<KeySurfaceRegistration> {
         let sinks = sinks.clone();
         let ime = Rc::clone(ime);
         let hooks = Rc::clone(hooks);
-        let key_target: web_sys::EventTarget =
-            web_sys::window().map_or_else(|| root.clone().into(), Into::into);
-        let cb = Closure::<dyn Fn(web_sys::Event)>::new(move |ev: web_sys::Event| {
-            let Some(ke) = ev.dyn_ref::<web_sys::KeyboardEvent>() else {
-                return;
-            };
-            if ime.should_suppress_keydown(ke.is_composing(), ke.key_code()) {
-                return;
-            }
-            let r: &web_sys::Element = &surface;
-            let el = target_to_element(ev.target());
-            let inside = el.as_ref().is_some_and(|e| r.contains(Some(e)));
-            // Ignore events targeting another mounted NVE surface's subtree.
-            if let Some(ref e) = el
-                && !inside
-                && e.closest("[data-nve-live],[data-nve-id]").ok().flatten().is_some()
-            {
-                return;
-            }
-            // Before any decision below reads app state (`Shortcuts`, listeners).
-            sinks.flush_native_changes();
-            if !inside && !(el.as_ref().is_none_or(is_document_level) && body_keys_accept(&surface)) {
-                return;
-            }
-            let chain = el.as_ref().filter(|_| inside).map(|e| collect_ancestors(e, r)).unwrap_or_default();
-            let (key, code) = (ke.key(), ke.code());
-            let (in_text_input, is_multiline_input) =
-                el.as_ref().map_or((false, false), text_input_kind);
-            let owned_arrows = el.as_ref().map_or(ArrowAxes::NONE, owned_arrows);
-            let down = WebKeyDown {
-                key: &key,
-                code: &code,
-                key_code: ke.key_code(),
-                modifiers: EventFlags::from_modifiers(ke.meta_key(), ke.ctrl_key(), ke.shift_key(), ke.alt_key(), false),
-                repeat: ke.repeat(),
-                is_composing: ke.is_composing(),
-                in_text_input,
-                target_node: chain.first().map(|&(id, _)| id),
-                timestamp_us: now_us().0,
-                cx: WebKeyContext { is_multiline_input, owned_arrows, close_request: false, surface_root: Some(Rc::clone(&surface)) },
-            };
-            let disposition = hooks.run(sinks.surface_id.get(), &down, || {
-                app_key_down(&ev, el.as_ref(), r, &chain, &sinks, &down)
-            });
-            if disposition.prevents_default() {
-                ev.prevent_default();
-            }
+        let surface = Rc::new(root.clone());
+        let cb = Closure::<crate::document_host::KeyHandler>::new(
+            move |ke: web_sys::KeyboardEvent, target: JsValue, _bubbled: bool| {
+                handle_routed_key(&surface, &sinks, &ime, &hooks, &ke, target.dyn_into().ok())
+            },
+        );
+        register_key_surface(root, cb)
+    }
+
+    fn handle_routed_key(
+        surface: &Rc<web_sys::Element>,
+        sinks: &EventSinks,
+        ime: &ImeCompositionGuard,
+        hooks: &Rc<WebKeyHooks>,
+        ke: &web_sys::KeyboardEvent,
+        el: Option<web_sys::Element>,
+    ) -> u8 {
+        if ime.should_suppress_keydown(ke.is_composing(), ke.key_code()) {
+            return crate::document_host::KEY_CONSUMED;
+        }
+        sinks.flush_native_changes();
+        let r: &web_sys::Element = surface;
+        let chain = el.as_ref().map(|e| collect_ancestors(e, r)).unwrap_or_default();
+        let (key, code) = (ke.key(), ke.code());
+        let (in_text_input, is_multiline_input) =
+            el.as_ref().map_or((false, false), text_input_kind);
+        let owned_arrows = el.as_ref().map_or(ArrowAxes::NONE, owned_arrows);
+        let down = WebKeyDown {
+            key: &key,
+            code: &code,
+            key_code: ke.key_code(),
+            modifiers: EventFlags::from_modifiers(
+                ke.meta_key(),
+                ke.ctrl_key(),
+                ke.shift_key(),
+                ke.alt_key(),
+                false,
+            ),
+            repeat: ke.repeat(),
+            is_composing: ke.is_composing(),
+            in_text_input,
+            target_node: chain.first().map(|&(id, _)| id),
+            timestamp_us: now_us().0,
+            cx: WebKeyContext {
+                is_multiline_input,
+                owned_arrows,
+                close_request: false,
+                surface_root: Some(Rc::clone(surface)),
+            },
+        };
+        let ev: &web_sys::Event = ke.as_ref();
+        let disposition = hooks.run(sinks.surface_id.get(), &down, || {
+            app_key_down(ev, el.as_ref(), r, &chain, sinks, &down)
         });
-        [DomListenerGuard::attach(key_target, "keydown", false, cb), focus_guard]
+        if disposition.prevents_default() {
+            ke.prevent_default();
+            return crate::document_host::KEY_CONSUMED;
+        }
+        crate::document_host::KEY_UNCONSUMED
     }
 
     /// The app's part of a live key down: Enter-submit on a text `<input>`, the shortcut /

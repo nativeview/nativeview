@@ -5,12 +5,13 @@
 //! 3. Ephemeral `<div data-nve-dsd-host>` + Option B mid-stream wire ordering helpers.
 //! 4. `render_ssr_streaming_shell` DSD placement hygiene (`<form>`, foster-parenting traps, nested
 //!    and duplicate slots) with trap tags supplied by a 3P `WebTableSystem`.
-//! 5. `PRE_HYDRATION_REPLAY_SCRIPT_TAG` `composedPath` shadow-piercing capture.
+//! 5. `pre_hydration_replay_script_tag` `composedPath` shadow-piercing capture, per-mount drains.
 
 mod support;
 
 use nve_backend_web::{
-    NVE_BASE_RESET_CSS, PRE_HYDRATION_REPLAY_SCRIPT_TAG, SsrDocumentOptions,
+    NVE_BASE_RESET_CSS, PAGE_MOUNT_ID, REPLAY_SCRIPT_MAX_BYTES, ReplayScope, SsrDocumentOptions,
+    pre_hydration_replay_script_tag,
     StreamingDocumentOptions, StreamingError, StreamingSsrSession, format_light_dom_slot_chunk,
     scoped_slot_hiding_css, streaming_http_headers, write_document_head,
 };
@@ -34,9 +35,18 @@ fn csp_style_nonce_breakout_escaping_reset_css_and_composed_path_replay() {
             && NVE_BASE_RESET_CSS.contains("[data-nve-dsd-host][hidden]{display:none}"),
         "base reset must include display:contents for DSD host and slot wrapper: {NVE_BASE_RESET_CSS}"
     );
-    assert!(PRE_HYDRATION_REPLAY_SCRIPT_TAG.contains("composedPath"));
-    assert!(PRE_HYDRATION_REPLAY_SCRIPT_TAG.contains("getRootNode"));
-    assert!(PRE_HYDRATION_REPLAY_SCRIPT_TAG.len() < 1024);
+    let page = pre_hydration_replay_script_tag(PAGE_MOUNT_ID, ReplayScope::Page);
+    assert!(page.contains("composedPath") && page.contains("getRootNode"));
+    assert!(page.contains("getElementById('app')"));
+    assert!(page.contains(".replay??={})['app']="), "drain registered per mount: {page}");
+    assert!(!page.contains("__nveReplayDrain"), "no page-global drain");
+    assert!(page.contains(",W]"), "page scope captures <body> shortcut keys");
+    let island = pre_hydration_replay_script_tag("island-ks\"');x", ReplayScope::Island);
+    assert!(island.contains("getElementById('island-ksx')"), "id sanitized: {island}");
+    assert!(!island.contains("keydown'") || !island.contains("[K,"), "island scope never captures keys: {island}");
+    assert!(!island.contains(",W]"));
+    let long = pre_hydration_replay_script_tag(&"m".repeat(200), ReplayScope::Page);
+    assert!(long.len() < REPLAY_SCRIPT_MAX_BYTES, "{} B", long.len());
 
     let headers = streaming_http_headers();
     assert_eq!(headers.len(), 5);

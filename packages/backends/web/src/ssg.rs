@@ -11,7 +11,7 @@
 //!   2. Synchronous `<script data-nve-snapshot-boot>` (`< 900` B) right after `#<mount_id>` that
 //!      clears `localStorage` on `?reset=1` (keeping clean build-time SSG HTML) or swaps in a
 //!      returning user's last cached CSS+HTML from `localStorage` in `< 1ms` before first paint.
-//!   3. `<script data-nve-replay>` arming `window.__nveReplayDrain()` for BOTH cold visitors (SSG)
+//!   3. `<script data-nve-replay>` arming the mount's replay drain for BOTH cold visitors (SSG)
 //!      and returning users (cached snapshot).
 //! - [`inject_ssg_into_shell_html`] / [`inject_ssg_with_scripts_into_shell_html`] inject the exact
 //!   same build-time SSG + bootstrap scripts into any existing host `index.html` shell template.
@@ -25,7 +25,7 @@ use nve_store::NodeStore;
 
 use crate::WebBackend;
 use crate::html::{push_attr_escaped, push_text_escaped};
-use crate::snapshot::snapshot_and_replay_script_tags;
+use crate::snapshot::{snapshot_and_replay_script_tags, SnapshotApp};
 use crate::ssr::{SsrOutput, push_base_style_tag, push_ssr_style_tag};
 
 /// Options for [`WebBackend::render_ssg_app_document`] generic SSG + 0ms instant-restore emission.
@@ -121,7 +121,8 @@ impl WebBackend {
     /// - Build-time Frame-0 semantic HTML inside `<div id="{mount_id}">` (0ms paint for cold visitors)
     /// - Inline `<script data-nve-snapshot-boot>` (`< 900` B) for returning-user 0ms state override
     ///   and `?reset=1` cleanup
-    /// - Inline `<script data-nve-replay>` arming `window.__nveReplayDrain()` before `body_scripts`
+    /// - Inline `<script data-nve-replay>` arming the mount's pre-hydration replay drain before
+    ///   `body_scripts`
     pub fn render_ssg_app_document(
         &self,
         store: &NodeStore,
@@ -129,10 +130,15 @@ impl WebBackend {
     ) -> String {
         let ssr = self.render_ssr(store);
         let lang = non_blank(opts.lang.as_deref().unwrap_or(""), "en");
-        let mount_id = non_blank(&opts.mount_id, "app");
-        let app_slug = non_blank(&opts.app_slug, "app");
-        let bootstrap =
-            snapshot_and_replay_script_tags(mount_id, app_slug, opts.schema_version.max(1));
+        let mount_id = non_blank(&opts.mount_id, crate::PAGE_MOUNT_ID);
+        let app_slug = non_blank(&opts.app_slug, crate::PAGE_MOUNT_ID);
+        let bootstrap = snapshot_and_replay_script_tags(
+            mount_id,
+            SnapshotApp::Static {
+                slug: app_slug,
+                schema_version: opts.schema_version.max(1),
+            },
+        );
 
         let mut out = String::with_capacity(
             ssr.base_css.len() + ssr.style_css.len() + ssr.html.len() + bootstrap.len() + 512,
@@ -186,7 +192,13 @@ pub fn inject_ssg_into_shell_html(
     schema_version: u32,
     ssr: &SsrOutput,
 ) -> String {
-    let scripts = snapshot_and_replay_script_tags(mount_id, app_slug, schema_version);
+    let scripts = snapshot_and_replay_script_tags(
+        mount_id,
+        SnapshotApp::Static {
+            slug: app_slug,
+            schema_version,
+        },
+    );
     inject_ssg_with_scripts_into_shell_html(shell_html, mount_id, ssr, &scripts)
 }
 

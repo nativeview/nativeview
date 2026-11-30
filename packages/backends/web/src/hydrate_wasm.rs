@@ -342,7 +342,8 @@ impl WebBackend {
     /// Zero-flicker browser DOM hydration: seeds `StyleSheetCache` from every `data-nve-ssr` and
     /// `data-nve-ssr-chunk` stylesheet, atomically promotes any ephemeral `[data-nve-dsd-host]`
     /// shadow root into `container`, stages the SSR root for positional pairing on the first
-    /// `commit()`, attaches the root event delegator, and drains `window.__nveReplayDrain()`.
+    /// `commit()`, attaches the root event delegator, and drains the mount's pre-hydration replay
+    /// queue (`document.__nveHost.replay[container.id]`).
     pub fn hydrate_into(container: web_sys::Element) -> Self {
         let mut backend = Self::attach_into(container.clone(), false);
         let seeded = seed_all_ssr_styles(&container, &mut backend.stylesheet);
@@ -353,7 +354,7 @@ impl WebBackend {
         backend.hydrate_root = root;
         backend
             .pre_hydration_events
-            .extend(crate::event_replay::drain_browser_pre_hydration_events());
+            .extend(crate::event_replay::drain_browser_pre_hydration_events(&container));
         backend
     }
 

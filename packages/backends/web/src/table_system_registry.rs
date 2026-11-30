@@ -32,6 +32,13 @@ pub trait WebTableSystem: Send + Sync + 'static {
     /// Emits extra SSR opening-tag attributes into `out` (with leading space per attr).
     fn write_ssr_attrs(&self, _store: &NodeStore, _node: NodeId, _out: &mut String) {}
 
+    /// Whether this plugin owns the DOM children of every node carrying its table (e.g. a nested
+    /// island's mount root): hydration neither pairs nor removes them, live commits never
+    /// reconcile them. Such nodes must have no store children.
+    fn owns_children(&self) -> bool {
+        false
+    }
+
     /// Emits SSR inner HTML into `out`. Returning `true` suppresses normal child traversal.
     fn write_ssr_inner(&self, _store: &NodeStore, _node: NodeId, _out: &mut String) -> bool {
         false
@@ -142,6 +149,13 @@ impl WebTableRegistry {
     #[inline]
     pub fn iter(&self) -> &[Arc<dyn WebTableSystem>] {
         &self.systems
+    }
+
+    /// Whether a plugin on `node` owns its DOM children ([`WebTableSystem::owns_children`]).
+    pub fn owns_children(&self, store: &NodeStore, node: NodeId) -> bool {
+        self.systems
+            .iter()
+            .any(|s| s.owns_children() && store.has_slot(node, s.slot()))
     }
 
     /// Notifies every registered plugin that the owning renderer has been reset.

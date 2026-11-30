@@ -9,7 +9,7 @@ use nve_tables::tables::{StreamBoundary, TextContent, TextInput};
 use nve_store::{NodeId, NodeStore};
 
 use crate::css::{write_compositor_css, NVE_BASE_RESET_CSS};
-use crate::event_replay::PRE_HYDRATION_REPLAY_SCRIPT_TAG;
+use crate::event_replay::{pre_hydration_replay_script_tag, ReplayScope};
 use crate::html::{
     close_html_element, is_void_html_tag, push_attr_escaped, push_style_css_escaped,
     push_text_escaped, write_attr, write_style_nonce_attr,
@@ -173,11 +173,16 @@ impl WebBackend {
         if let Some(ref extra) = opts.head_extra {
             doc.push_str(extra);
         }
-        doc.push_str("</head><body><div id=\"app\">");
+        doc.push_str("</head><body><div id=\"");
+        doc.push_str(crate::PAGE_MOUNT_ID);
+        doc.push_str("\">");
         doc.push_str(&ssr.html);
         doc.push_str("</div>");
         if opts.enable_event_replay {
-            doc.push_str(PRE_HYDRATION_REPLAY_SCRIPT_TAG);
+            doc.push_str(&pre_hydration_replay_script_tag(
+                crate::PAGE_MOUNT_ID,
+                ReplayScope::Page,
+            ));
         }
         if let Some(ref scripts) = opts.body_scripts {
             doc.push_str(scripts);

@@ -13,7 +13,8 @@ use nve_backend_web::{
     push_async_boot_script, push_modulepreload_link, push_query_payload_tag,
     push_stylesheet_links, streaming_http_headers, PendingStreamSlot, SsrDocumentOptions,
     StreamSlotState, StreamingDocumentOptions, StreamingShellOutput, StreamingSsrSession,
-    WebBackend, NVE_STREAM_KEEPALIVE_COMMENT, PRE_HYDRATION_REPLAY_SCRIPT_TAG,
+    WebBackend, NVE_STREAM_KEEPALIVE_COMMENT, PAGE_MOUNT_ID, pre_hydration_replay_script_tag,
+    ReplayScope,
 };
 use nve_dioxus::DioxusSurface;
 use nve_http_hyper::HttpBody;
@@ -146,7 +147,7 @@ fn prepare_streaming_session(
     // The replay snippet resolves `document.getElementById('app')` synchronously, so it must run
     // only once the parser has opened `<div id="app">` (never from `<head>`).
     if page.enable_event_replay {
-        initial.push_str(PRE_HYDRATION_REPLAY_SCRIPT_TAG);
+        initial.push_str(&pre_hydration_replay_script_tag(PAGE_MOUNT_ID, ReplayScope::Page));
         initial.push('\n');
     }
 

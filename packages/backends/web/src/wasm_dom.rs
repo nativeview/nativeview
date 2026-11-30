@@ -30,6 +30,7 @@ impl WebBackend {
             container.set_inner_html("");
         }
         let mut backend = Self::new();
+        let _ = container.set_attribute(crate::document_host::MOUNT_ROOT_ATTR, "");
         let delegator = RootEventDelegator::attach(container.clone(), &backend);
         backend.delegated_events = Some(delegator);
         backend.mount_root = Some(container);
@@ -207,7 +208,9 @@ impl WebBackend {
 
         // 5. Reconcile DOM children order (skipping plugin-owned inner HTML and removing stray Text nodes).
         for &parent in &changes.children {
-            if self.renderer.plugin_inner_html(parent).is_some() {
+            if self.renderer.plugin_inner_html(parent).is_some()
+                || self.renderer.registry().owns_children(store, parent)
+            {
                 continue;
             }
             let Some(parent_el) = self.live_elements.get(&parent).cloned() else {

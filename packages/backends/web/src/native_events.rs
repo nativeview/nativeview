@@ -155,7 +155,9 @@ fn bridge_listener(
     sinks: EventSinks,
 ) -> Closure<dyn Fn(web_sys::Event)> {
     Closure::<dyn Fn(web_sys::Event)>::new(move |ev: web_sys::Event| {
-        let Some(el) = target_to_element(ev.target()).filter(|el| root.contains(Some(el))) else {
+        let Some(el) = target_to_element(ev.target())
+            .filter(|el| crate::events::owned_target(el, &root))
+        else {
             return;
         };
         if let Some((name, bubbles)) = match_bridge_entry(&entries, |map| map(&ev, &el))

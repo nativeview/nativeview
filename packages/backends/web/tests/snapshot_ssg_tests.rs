@@ -7,8 +7,7 @@ mod support;
 
 use nve_backend_web::snapshot::{
     MemorySnapshotStorage, SNAPSHOT_BOOTSTRAP_MAX_BYTES, SNAPSHOT_ENVELOPE_MAGIC,
-    STATE_ENVELOPE_MAGIC, SnapshotError, SnapshotStorage, WEB_SHELL_SNAPSHOT_BOOT_SCRIPT_TAG,
-    WebSnapshotPayload, WebSnapshotStore, decode_state_envelope, encode_state_envelope,
+    STATE_ENVELOPE_MAGIC, SnapshotApp, SnapshotError, SnapshotStorage, WebSnapshotPayload, WebSnapshotStore, decode_state_envelope, encode_state_envelope,
     query_has_reset_param, snapshot_and_replay_script_tags, snapshot_bootstrap_script_tag,
     snapshot_storage_key, state_storage_key,
 };
@@ -116,7 +115,7 @@ fn scroll_axes_classes_restore_automatic_min_size_of_scroll_content() {
 
 #[test]
 fn snapshot_bootstrap_scripts_enforce_strict_900_byte_budget() {
-    let boot = WEB_SHELL_SNAPSHOT_BOOT_SCRIPT_TAG;
+    let boot = snapshot_bootstrap_script_tag("app", SnapshotApp::FromMountAttributes);
     assert!(
         boot.len() < SNAPSHOT_BOOTSTRAP_MAX_BYTES,
         "{} B",
@@ -128,12 +127,18 @@ fn snapshot_bootstrap_scripts_enforce_strict_900_byte_budget() {
         assert!(boot.contains(needle), "{needle}");
     }
     let quoted_magic = format!("'{SNAPSHOT_ENVELOPE_MAGIC}'");
-    assert!(
-        boot.contains(&quoted_magic),
-        "WEB_SHELL_SNAPSHOT_BOOT_SCRIPT_TAG must check {quoted_magic}"
-    );
+    assert!(boot.contains(&quoted_magic), "boot script must check {quoted_magic}");
+    assert!(boot.contains("a.dataset.nveApp") && boot.contains("a.dataset.nveSchema"));
+    assert!(boot.contains("if(!P||!V||"), "no app attributes: no restore");
+    assert!(!boot.contains("g('app')") && !boot.contains("studio"), "no host app knowledge");
 
-    let single_app = snapshot_bootstrap_script_tag("nve-root", "studio", 2);
+    let single_app = snapshot_bootstrap_script_tag(
+        "nve-root",
+        SnapshotApp::Static {
+            slug: "studio",
+            schema_version: 2,
+        },
+    );
     assert!(
         single_app.len() < SNAPSHOT_BOOTSTRAP_MAX_BYTES,
         "{} B",
@@ -141,13 +146,19 @@ fn snapshot_bootstrap_scripts_enforce_strict_900_byte_budget() {
     );
     assert!(single_app.contains(&quoted_magic));
     assert!(single_app.contains("getElementById('nve-root')"));
-    assert!(single_app.contains(":studio:v2"));
+    assert!(single_app.contains("P='studio',V='2'"));
     assert!(single_app.contains("'sync'") && single_app.contains("'wt'"));
 
-    let paired = snapshot_and_replay_script_tags("app", "studio", 2);
+    let paired = snapshot_and_replay_script_tags(
+        "app",
+        SnapshotApp::Static {
+            slug: "studio",
+            schema_version: 2,
+        },
+    );
     assert!(paired.contains("<script data-nve-snapshot-boot>"));
     assert!(paired.contains("<script data-nve-replay>"));
-    assert!(paired.contains("__nveReplayDrain"));
+    assert!(paired.contains(".replay??={})['app']="));
 }
 
 #[test]
@@ -326,7 +337,7 @@ fn inject_ssg_into_shell_html_populates_cold_styles_mount_root_and_bootstrap_for
     assert!(injected.contains("Aether · Studio ⚡"));
     assert!(!injected.contains("boot-fallback"));
     assert!(injected.contains("getElementById('nve-root')"));
-    assert!(injected.contains(":custom-app:v7"));
+    assert!(injected.contains("P='custom-app',V='7'"));
     let boot_pos = injected.find("<script data-nve-snapshot-boot>").unwrap();
     let replay_pos = injected.find("<script data-nve-replay>").unwrap();
     let mod_pos = injected.find("<script type=\"module\">").unwrap();
@@ -400,7 +411,7 @@ fn ssg_script_injection_is_idempotent_for_replay_only_and_custom_scripts() {
     let ssr = hostile_ssr("");
     let shell = "<html><head></head><body><div id=\"app\"></div></body></html>";
     for scripts in [
-        nve_backend_web::PRE_HYDRATION_REPLAY_SCRIPT_TAG.to_owned(),
+        nve_backend_web::pre_hydration_replay_script_tag("app", nve_backend_web::ReplayScope::Page),
         "<script>window.custom = 1</script>\n".to_owned(),
     ] {
         let once = inject_ssg_with_scripts_into_shell_html(shell, "app", &ssr, &scripts);
@@ -450,7 +461,7 @@ fn ssg_style_payloads_escape_breakouts_and_always_emit_one_ssr_anchor() {
     let doc = web.render_ssg_app_document(&store, &WebSsgDocumentOptions::default());
     assert_eq!(doc.matches("<style data-nve-ssr").count(), 1);
     assert!(
-        doc.contains("<div id=\"app\">") && doc.contains(":app:v1"),
+        doc.contains("<div id=\"app\">") && doc.contains("P='app',V='1'"),
         "{doc}"
     );
 }
@@ -488,8 +499,8 @@ fn render_ssg_app_document_emits_generic_standalone_cold_ssg_with_instant_restor
     assert!(doc.contains("Aether · Studio ⚡"));
     assert!(doc.contains("<script data-nve-snapshot-boot>"));
     assert!(doc.contains("getElementById('nve-root')"));
-    assert!(doc.contains(":custom-app:v4"));
-    assert!(doc.contains("__nveReplayDrain"));
+    assert!(doc.contains("P='custom-app',V='4'"));
+    assert!(doc.contains(".replay??={})['nve-root']="));
     let root_end = doc.find("</div>\n<script data-nve-snapshot-boot>").unwrap();
     let replay_pos = doc.find("<script data-nve-replay>").unwrap();
     let app_js_pos = doc

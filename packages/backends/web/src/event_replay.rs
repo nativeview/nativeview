@@ -8,8 +8,9 @@
 //!   `.value` at 0ms and 3-way `StateReconciler` preserves dirty controls on hydration.
 //! - Interactive non-link clicks, form submits, and keyboard shortcuts (`Meta`/`Ctrl`/`Escape`/
 //!   `Enter`) are captured in a bounded queue (`MAX_REPLAY_QUEUE_LEN = 64`).
-//! - `window.__nveReplayDrain()` atomically detaches every listener, freezes & clears the queue,
-//!   and returns the captured events once — guaranteeing zero double-firing across hydration.
+//! - `document.__nveHost.replay[mountId]()` ([`crate::document_host`]) atomically detaches every
+//!   listener of that mount, freezes & clears its queue, and returns the captured events once —
+//!   guaranteeing zero double-firing across hydration, independently per mount.
 
 use nve_abi::{EventBatchBuf, EventFlags, NodeId, SurfaceId, TimestampUs};
 
@@ -20,47 +21,62 @@ pub const MAX_REPLAY_AGE_MS: u64 = 10_000;
 /// Maximum number of pre-hydration events buffered by `<script data-nve-replay>`.
 pub const MAX_REPLAY_QUEUE_LEN: usize = 64;
 
-/// Minified, self-contained inline `<script data-nve-replay>` tag (< 1 KB) emitted right after
-/// `<div id="app">...</div>` when [`crate::SsrDocumentOptions::enable_event_replay`] is `true`.
-pub const PRE_HYDRATION_REPLAY_SCRIPT_TAG: &str = concat!(
-    "<script data-nve-replay>",
-    "(()=>{let W=window,a=document.getElementById('app'),q=[],d=0,K='keydown';if(a){",
-    "let G=e=>(e=e.composedPath?.()[0]||e.target)?.closest?e:e?.parentElement,",
-    "I=t=>(t=t?.closest('[data-nve-id]'))&&a.contains(t.getRootNode().host||t)?+t.dataset.nveId:0,",
-    "P=o=>!d&&q.length<64&&(o.t=Date.now(),q.push(o)),",
-    "R=(e,n,f)=>{let{key:k,metaKey:m,ctrlKey:c}=e;",
-    "(m||c||k=='Escape'||f&&k=='Enter')&&(e.__n=1,(m||c)&&/^k$/i.test(k)&&e.preventDefault(),",
-    "P({k:'k',id:n,key:k,m,c,sh:e.shiftKey,a:e.altKey}))},",
-    "L=[['click',e=>{let t=G(e),h=t?.closest('a[href]')?.getAttribute('href').trim(),n=I(t);",
-    "(!h||h=='#')&&n&&P({k:'p',id:n,x:e.clientX||0,y:e.clientY||0})}],",
-    "[K,e=>R(e,I(G(e))||1,1)],",
-    "['submit',e=>{e.preventDefault();e=G(e);",
-    "P({k:'s',id:I(e)||1,v:(e?.querySelector('input,textarea,select')||e)?.value||''})}],",
-    "['change',e=>{e=G(e)?.dataset;e&&(e.nveDirty=1)}],",
-    "[K,e=>!e.__n&&R(e,1),W]],",
-    "T=s=>L.map(([e,f,t])=>(t||a)[s+'EventListener'](e,f));",
-    "T('add');W.__nveReplayDrain=()=>d?[]:(d=1,T('remove'),q.splice(0))}})();",
-    "</script>"
-);
+/// What a mount's pre-hydration script captures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplayScope {
+    /// The page's root surface: clicks, submits, keys inside the mount, and shortcut keys aimed
+    /// at `<body>`.
+    Page,
+    /// A lazily hydrated island inside a live host page: clicks and submits inside the mount
+    /// only. Keys stay with the hydrated host, which routes them child-first once the island is
+    /// live; replaying them later would fire them twice.
+    Island,
+}
 
-const _: () = {
-    assert!(PRE_HYDRATION_REPLAY_SCRIPT_TAG.len() < 1024);
-};
+/// Upper bound of [`pre_hydration_replay_script_tag`]'s output for a 64-byte mount id.
+pub const REPLAY_SCRIPT_MAX_BYTES: usize = 1200;
 
-/// Returns the pre-hydration `<script data-nve-replay>` tag bound to `mount_id` (reusing
-/// [`PRE_HYDRATION_REPLAY_SCRIPT_TAG`] verbatim when `mount_id == "app"`).
-pub fn pre_hydration_replay_script_tag(mount_id: &str) -> String {
-    let sanitized: String = mount_id
+/// Minified, self-contained inline `<script data-nve-replay>` tag capturing pre-hydration
+/// interactions inside `#mount_id` (emitted right after the mount element) and registering its
+/// drain as `document.__nveHost.replay[mount_id]`. Non-identifier characters of `mount_id` are
+/// dropped.
+pub fn pre_hydration_replay_script_tag(mount_id: &str, scope: ReplayScope) -> String {
+    let id: String = mount_id
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        .take(64)
         .collect();
-    if sanitized.is_empty() || sanitized == "app" {
-        return PRE_HYDRATION_REPLAY_SCRIPT_TAG.to_owned();
-    }
-    PRE_HYDRATION_REPLAY_SCRIPT_TAG.replacen(
-        "getElementById('app')",
-        &format!("getElementById('{sanitized}')"),
-        1,
+    let keys = match scope {
+        ReplayScope::Page => "[K,e=>R(e,I(G(e))||1,1)],",
+        ReplayScope::Island => "",
+    };
+    let body_keys = match scope {
+        ReplayScope::Page => ",[K,e=>!e.__n&&R(e,1),W]",
+        ReplayScope::Island => "",
+    };
+    format!(
+        concat!(
+            "<script data-nve-replay>",
+            "(()=>{{let W=window,D=document,a=D.getElementById('{id}'),q=[],d=0,K='keydown';if(a){{",
+            "let G=e=>(e=e.composedPath?.()[0]||e.target)?.closest?e:e?.parentElement,",
+            "I=t=>(t=t?.closest('[data-nve-id]'))&&a.contains(t.getRootNode().host||t)?+t.dataset.nveId:0,",
+            "P=o=>!d&&q.length<64&&(o.t=Date.now(),q.push(o)),",
+            "R=(e,n,f)=>{{let{{key:k,metaKey:m,ctrlKey:c}}=e;",
+            "(m||c||k=='Escape'||f&&k=='Enter')&&(e.__n=1,(m||c)&&/^k$/i.test(k)&&e.preventDefault(),",
+            "P({{k:'k',id:n,key:k,m,c,sh:e.shiftKey,a:e.altKey}}))}},",
+            "L=[['click',e=>{{let t=G(e),h=t?.closest('a[href]')?.getAttribute('href').trim(),n=I(t);",
+            "(!h||h=='#')&&n&&P({{k:'p',id:n,x:e.clientX||0,y:e.clientY||0}})}}],",
+            "{keys}",
+            "['submit',e=>{{e.preventDefault();e=G(e);",
+            "P({{k:'s',id:I(e)||1,v:(e?.querySelector('input,textarea,select')||e)?.value||''}})}}],",
+            "['change',e=>{{e=G(e)?.dataset;e&&(e.nveDirty=1)}}]{body_keys}],",
+            "T=s=>L.map(([e,f,t])=>(t||a)[s+'EventListener'](e,f));",
+            "T('add');((D.__nveHost??={{}}).replay??={{}})['{id}']=()=>d?[]:(d=1,T('remove'),q.splice(0))}}}})();",
+            "</script>"
+        ),
+        id = id,
+        keys = keys,
+        body_keys = body_keys,
     )
 }
 
@@ -163,10 +179,12 @@ pub fn push_pre_hydration_event(
 
 #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = "
-export function nve_drain_pre_hydration_replay(push_press, push_key, push_submit) {
+export function nve_drain_pre_hydration_replay(container, push_press, push_key, push_submit) {
   try {
-    const fn = window && window.__nveReplayDrain;
+    const replay = container.ownerDocument.__nveHost?.replay;
+    const fn = replay && replay[container.id];
     if (typeof fn !== 'function') return;
+    delete replay[container.id];
     const now = Date.now();
     const list = fn() || [];
     for (let i = 0; i < list.length; i++) {
@@ -187,16 +205,19 @@ export function nve_drain_pre_hydration_replay(push_press, push_key, push_submit
 ")]
 extern "C" {
     fn nve_drain_pre_hydration_replay(
+        container: &web_sys::Element,
         push_press: &mut dyn FnMut(u32, f32, f32, f64),
         push_key: &mut dyn FnMut(u32, String, bool, bool, bool, bool, f64),
         push_submit: &mut dyn FnMut(u32, String, f64),
     );
 }
 
-/// Atomically invokes `window.__nveReplayDrain()` on `wasm32`, detaching pre-hydration listeners
+/// Atomically invokes `container`'s pre-hydration drain on `wasm32`, detaching its listeners
 /// and returning all captured events as typed [`CapturedPreHydrationEvent`] values.
 #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
-pub(crate) fn drain_browser_pre_hydration_events() -> Vec<CapturedPreHydrationEvent> {
+pub(crate) fn drain_browser_pre_hydration_events(
+    container: &web_sys::Element,
+) -> Vec<CapturedPreHydrationEvent> {
     let out = std::cell::RefCell::new(Vec::new());
     let mut push_press = |node_id: u32, x: f32, y: f32, age_ms: f64| {
         let Some(node_id) = NodeId::from_raw(node_id) else {
@@ -246,6 +267,6 @@ pub(crate) fn drain_browser_pre_hydration_events() -> Vec<CapturedPreHydrationEv
             },
         });
     };
-    nve_drain_pre_hydration_replay(&mut push_press, &mut push_key, &mut push_submit);
+    nve_drain_pre_hydration_replay(container, &mut push_press, &mut push_key, &mut push_submit);
     out.into_inner()
 }

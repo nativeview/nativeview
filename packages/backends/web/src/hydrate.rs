@@ -222,6 +222,10 @@ pub(crate) fn pair_ssr_dom<T: SsrDomTree>(
         if store.has::<TextInput>(node) {
             out.pass.controls.push((node, tree.control_state(&el, expected)));
         }
+        if registry.owns_children(store, node) {
+            out.adopted.push((node, el));
+            continue;
+        }
         let kids = store.children(node);
         // A leaf's element children without `data-nve-id` are plugin-owned inner content.
         let dom_kids: Vec<T::El> = tree
