@@ -21,7 +21,7 @@ use crate::gpu::renderer_cache::SkiaRendererCaches;
 use crate::gpu::skia_graphics::draw_rounded_rect_gradient;
 use crate::gpu::skia_primitives::{
     apply_clip, draw_fill_rrect, draw_image_cached, draw_inset_shadow_cached,
-    draw_shadow_cached, draw_stroke_rrect, draw_text_cached, FramePaints,
+    draw_shadow_cached, draw_border_rrect, draw_text_cached, FramePaints,
 };
 use crate::text::CosmicTextEngine;
 
@@ -294,9 +294,9 @@ impl ReplaySink for SkiaReplaySink<'_> {
                 width: stroke_w,
                 color,
             } => {
-                draw_stroke_rrect(
+                draw_border_rrect(
                     self.canvas,
-                    &mut self.paints.stroke,
+                    &mut self.paints.fill,
                     translate_rect(local_rect, wx, wy),
                     radius,
                     stroke_w,
@@ -340,7 +340,6 @@ impl ReplaySink for SkiaReplaySink<'_> {
                         self.text_engine,
                         self.caches,
                         &mut self.paints.fill,
-                        &mut self.paints.stroke,
                         &mut self.paints.text,
                         translate_rect(local_rect, wx, wy),
                         para,
@@ -435,6 +434,9 @@ pub(crate) fn paint_scene_onto_skia_canvas(
     let context_tag = caches.sync_gpu_context(direct_context.as_deref_mut());
     #[cfg(not(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d")))]
     let context_tag = 0u32;
+    if let Some((_, registry)) = plugins {
+        caches.plugins.forget_removed_nodes(registry.removed_nodes());
+    }
 
     let mut sink = SkiaReplaySink {
         canvas,

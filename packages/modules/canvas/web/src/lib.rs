@@ -479,6 +479,9 @@ mod tests {
         assert_eq!(Arc::strong_count(&guard_c), 1);
     }
 
+    /// Native only: simulates a mounted DOM via `set_track_connected_sync` (on `wasm32` the real
+    /// DOM connection decides).
+    #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn connected_sync_queues_on_canvas_and_layout_edits_and_skips_when_unmounted() {
         use nve_backend_web::table_system::WebStoreRenderer;

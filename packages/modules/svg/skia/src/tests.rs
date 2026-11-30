@@ -107,7 +107,8 @@ fn svg_cache_records_once_per_content_and_tint_and_guards_hash_collisions() {
             .unwrap(),
         Some(ColorRgba::rgb(9, 9, 9)),
     )
-    .unwrap();
+    .unwrap()
+    .0;
     cache.lock().lru.insert(
         key,
         CacheEntry {
@@ -194,7 +195,7 @@ fn skia_paints_the_shared_native_fixture() {
     assert!(pixels.len() >= 16);
 
     for (label, tinted) in [("untinted", None), ("tinted", Some(tint))] {
-        let recorded = record_svg_picture(view, tinted).expect("records");
+        let (recorded, _) = record_svg_picture(view, tinted).expect("records");
         let mut surface = surfaces::raster_n32_premul((100, 100)).expect("raster");
         surface.canvas().clear(Color::TRANSPARENT);
         surface.canvas().draw_picture(&recorded, None, None);
@@ -212,4 +213,53 @@ fn skia_paints_the_shared_native_fixture() {
             assert!(ok, "{label} ({x},{y}) = {got:02x?}, want {want:02x?}");
         }
     }
+}
+
+/// `Svg::mirror_directional` (RTL) flips the drawing horizontally about the node box, after the
+/// `xMidYMid meet` placement: a left bar lands on the mirrored side of the centered viewBox.
+#[test]
+fn mirror_directional_flips_the_picture_about_the_node_box() {
+    let pic = SvgPicture::from_paths(24.0, 24.0, &["M0 0 H6 V24 H0 Z"]);
+    let (mut store, nodes) = svg_store(&[pic], Some(Rgba::rgb(255, 0, 0)));
+    let node = nodes[0];
+    // 48x24 box: the viewBox sits at x 12..36, the bar at x 12..18 (LTR) or 30..36 (RTL).
+    let ltr = paint_raster(&store, node, (48.0, 24.0), 1.0);
+    assert_eq!(ltr.get_rgb(14, 12), Some((255, 0, 0)));
+    assert_eq!(ltr.get_rgb(33, 12), Some((0, 0, 0)));
+
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Svg>(node).mirror_directional(true);
+        tx.commit_into(&mut changes);
+    }
+    for scale in [1.0, 2.0] {
+        let rtl = paint_raster(&store, node, (48.0, 24.0), scale);
+        let at = |x: f32| rtl.get_rgb((x * scale) as u32, (12.0 * scale) as u32);
+        assert_eq!(at(33.0), Some((255, 0, 0)), "@{scale}x mirrored bar");
+        assert_eq!(at(14.0), Some((0, 0, 0)), "@{scale}x LTR side is empty");
+        assert_eq!(at(29.0), Some((0, 0, 0)), "@{scale}x bar keeps its 6px width");
+        assert_eq!(at(37.0), Some((0, 0, 0)), "@{scale}x meet letterbox stays empty");
+    }
+}
+
+/// `SvgCache`'s byte budget counts path data: Skia's `Picture::approximate_bytes_used` alone
+/// weighs a recorded path as its fixed-size handle.
+#[test]
+fn recorded_svg_bytes_count_path_points() {
+    const SEGMENTS: usize = 20_000;
+    let mut d = String::from("M0 0");
+    for i in 1..=SEGMENTS {
+        d.push_str(&format!(" L{} {}", i % 24, (i / 24) % 24));
+    }
+    let pic = SvgPicture::from_paths(24.0, 24.0, &[d.as_str()]);
+    let (store, nodes) = svg_store(&[pic], Some(Rgba::rgb(255, 0, 0)));
+    let view = store
+        .resource::<SvgPicture>(store.try_row::<Svg>(nodes[0]).unwrap().picture())
+        .unwrap();
+    let (recorded, bytes) = record_svg_picture(view, None).expect("records");
+    // Skia alone weighs the picture at well under a byte per segment; with the path storage it
+    // is several bytes per segment (the SVG path model may merge some segments).
+    assert!(recorded.approximate_bytes_used() < SEGMENTS, "Skia alone undercounts");
+    assert!(bytes >= SEGMENTS * 6, "{bytes} bytes undercount {SEGMENTS} segments");
 }

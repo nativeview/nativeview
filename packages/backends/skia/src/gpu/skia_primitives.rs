@@ -46,7 +46,6 @@ pub(crate) fn safe_radius(radius: f32) -> f32 {
 
 pub(crate) struct FramePaints {
     pub(crate) fill: Paint,
-    pub(crate) stroke: Paint,
     pub(crate) text: Paint,
     pub(crate) image: Paint,
     pub(crate) shadow: Paint,
@@ -58,10 +57,6 @@ impl FramePaints {
         let mut fill = Paint::default();
         fill.set_anti_alias(true);
         fill.set_style(PaintStyle::Fill);
-
-        let mut stroke = Paint::default();
-        stroke.set_anti_alias(true);
-        stroke.set_style(PaintStyle::Stroke);
 
         let mut text = Paint::default();
         text.set_anti_alias(true);
@@ -80,7 +75,6 @@ impl FramePaints {
 
         Self {
             fill,
-            stroke,
             text,
             image,
             shadow,
@@ -134,7 +128,12 @@ pub(crate) fn draw_fill_rrect(
 }
 
 #[inline]
-pub(crate) fn draw_stroke_rrect(
+/// Fills a uniform CSS border: the border box (corner radius `radius`, clamped to half the short
+/// side) minus the padding box (inset by `width`, inner radius `radius - width`, square when that
+/// is `<= 0`). A `width` of at least half the short side fills the whole border box. `paint` must
+/// be a fill paint. Never a centered stroke: its miter joins and an unclamped width overflow the
+/// box, and its outer corner loses the radius when `radius < width / 2`.
+pub(crate) fn draw_border_rrect(
     canvas: &Canvas,
     paint: &mut Paint,
     rect: LayoutRect,
@@ -145,17 +144,19 @@ pub(crate) fn draw_stroke_rrect(
     if !rect_is_valid(rect) || !width.is_finite() || width <= 0.0 || color.a == 0 {
         return;
     }
-    paint.set_stroke_width(width);
     paint.set_color(to_skia_color(color));
-    let half = (width * 0.5).min(rect.width * 0.5).min(rect.height * 0.5);
-    let inset_w = (rect.width - half * 2.0).max(0.0);
-    let inset_h = (rect.height - half * 2.0).max(0.0);
-    let r = Rect::from_xywh(rect.x + half, rect.y + half, inset_w, inset_h);
-    let clamped_r = (safe_radius(radius) - half)
-        .max(0.0)
-        .min(inset_w * 0.5)
-        .min(inset_h * 0.5);
-    canvas.draw_rrect(RRect::new_rect_xy(r, clamped_r, clamped_r), paint);
+    let outer_radius = safe_radius(radius)
+        .min(rect.width * 0.5)
+        .min(rect.height * 0.5);
+    let bounds = Rect::from_xywh(rect.x, rect.y, rect.width, rect.height);
+    let outer = RRect::new_rect_xy(bounds, outer_radius, outer_radius);
+    if width * 2.0 >= rect.width.min(rect.height) {
+        canvas.draw_rrect(outer, paint);
+        return;
+    }
+    let inner_radius = (outer_radius - width).max(0.0);
+    let inner = RRect::new_rect_xy(bounds.with_inset((width, width)), inner_radius, inner_radius);
+    canvas.draw_drrect(outer, inner, paint);
 }
 
 #[allow(clippy::too_many_arguments)]

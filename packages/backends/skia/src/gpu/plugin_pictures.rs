@@ -10,12 +10,13 @@
 
 use nve_engine::LayoutRect;
 use nve_store::{NodeId, NodeStore, Rgba};
-use skia_safe::canvas::SaveLayerRec;
-use skia_safe::{Canvas, ClipOp, Matrix, Picture, PictureRecorder, Rect};
+use skia_safe::{Canvas, ClipOp, Matrix, Paint, Picture, PictureRecorder, Rect};
 
 use super::renderer_cache::{MAX_SKIA_PLUGIN_BYTES, MAX_SKIA_PLUGINS};
 use crate::slab_lru::{FastBuildHasher, SlabLru};
-use crate::table_system::{PluginCanvas, SkiaTableRegistry};
+use crate::table_system::{
+    PluginCanvas, RemovedNodeCursor, RemovedNodeLog, SkiaTableRegistry, retained_picture_bytes,
+};
 use crate::text_cache::canonical_f32;
 
 /// Everything a recorded picture depends on besides the node slot.
@@ -39,6 +40,12 @@ struct CachedPluginPicture {
 pub(crate) struct PluginPictureCache {
     entries: SlabLru<usize, CachedPluginPicture, FastBuildHasher>,
     recorder: PictureRecorder,
+    /// One node's per-plugin pictures and whether each is isolated (reused, empty between calls).
+    layers: Vec<(Picture, bool)>,
+    /// Paint of a plugin's isolation layer (default: opaque `SrcOver`).
+    layer_paint: Paint,
+    /// Removals of the registry's [`RemovedNodeLog`] already applied.
+    removed_cursor: RemovedNodeCursor,
     hits: u64,
     recordings: u64,
 }
@@ -53,6 +60,9 @@ impl PluginPictureCache {
                 FastBuildHasher,
             ),
             recorder: PictureRecorder::new(),
+            layers: Vec::new(),
+            layer_paint: Paint::default(),
+            removed_cursor: RemovedNodeCursor::default(),
             hits: 0,
             recordings: 0,
         }
@@ -94,6 +104,34 @@ impl PluginPictureCache {
         self.entries.trim_to_bytes(max_bytes);
     }
 
+    /// Drops the pictures of nodes removed since the last frame (all of them when this cache fell
+    /// behind `log` or `log` belongs to another registry or backend reset). Call once per frame
+    /// before drawing.
+    pub(crate) fn forget_removed_nodes(&mut self, log: &RemovedNodeLog) {
+        let end = log.end();
+        if end == self.removed_cursor {
+            return;
+        }
+        match log.since(self.removed_cursor) {
+            Some(removed) => {
+                for &node in removed {
+                    let key = node.index();
+                    if self
+                        .entries
+                        .peek(&key)
+                        .is_some_and(|entry| entry.inputs.node == node)
+                    {
+                        self.entries.remove(&key);
+                    }
+                }
+            }
+            None => {
+                self.entries.clear();
+            }
+        }
+        self.removed_cursor = end;
+    }
+
     /// Draws the plugins attached to `node` into `rect` (logical canvas coordinates), recording
     /// their picture first when any input changed.
     pub(crate) fn draw(
@@ -130,13 +168,13 @@ impl PluginPictureCache {
             return;
         }
         self.recordings = self.recordings.saturating_add(1);
-        let picture = self.record(node, rect, inherited_text_color, store, registry);
+        let (picture, path_bytes) = self.record(node, rect, inherited_text_color, store, registry);
         if let Some(picture) = &picture {
             draw_at(canvas, picture, rect);
         }
         let bytes = picture
             .as_ref()
-            .map_or(64, |p| p.approximate_bytes_used().max(64));
+            .map_or(64, |p| retained_picture_bytes(p, path_bytes));
         self.entries
             .insert(key, CachedPluginPicture { inputs, picture }, bytes);
     }
@@ -148,25 +186,46 @@ impl PluginPictureCache {
         inherited_text_color: Rgba,
         store: &NodeStore,
         registry: &SkiaTableRegistry,
-    ) -> Option<Picture> {
+    ) -> (Option<Picture>, usize) {
         let bounds = Rect::from_wh(rect.width, rect.height);
-        let recording = self.recorder.begin_recording(bounds, false);
-        recording.clip_rect(bounds, ClipOp::Intersect, true);
-        let target = PluginCanvas::new(recording, rect.width, rect.height, inherited_text_color);
-        let painted = registry.paint(store, node, &target);
-        let isolated = target.is_isolated();
-        let picture = self.recorder.finish_recording_as_picture(Some(&bounds));
-        let picture = picture.filter(|_| painted)?;
-        if !isolated {
-            return Some(picture);
+        let mut layers = std::mem::take(&mut self.layers);
+        let mut path_bytes = 0usize;
+        for sys in registry.attached(store, node) {
+            let recording = self.recorder.begin_recording(bounds, false);
+            recording.clip_rect(bounds, ClipOp::Intersect, true);
+            let target =
+                PluginCanvas::new(recording, rect.width, rect.height, inherited_text_color);
+            if !sys.composites_src_over() {
+                target.isolate();
+            }
+            let painted = sys.paint(store, node, &target);
+            let isolated = target.is_isolated();
+            path_bytes = path_bytes.saturating_add(target.path_bytes());
+            if let Some(picture) = self.recorder.finish_recording_as_picture(Some(&bounds))
+                && painted
+            {
+                layers.push((picture, isolated));
+            }
         }
-        // Bake the isolation layer into the cached picture: `Clear` / `Src` blends replace only
-        // the plugin's own pixels and warm frames replay one `draw_picture` with no branching.
-        let layered = self.recorder.begin_recording(bounds, false);
-        layered.save_layer(&SaveLayerRec::default().bounds(&bounds));
-        layered.draw_picture(&picture, None, None);
-        layered.restore();
-        self.recorder.finish_recording_as_picture(Some(&bounds))
+        let picture = match layers.as_slice() {
+            [] => None,
+            [(picture, false)] => Some(picture.clone()),
+            _ => {
+                // Each isolated plugin composites through its own layer, so a `Clear` / `Src`
+                // blend replaces only that plugin's pixels (like one DOM element per plugin on
+                // the Web). The layer comes from the `drawPicture` paint, never from a
+                // `saveLayer` op: `SkRecordOptimize` drops a paintless
+                // `saveLayer, drawPicture, restore` triple, which would undo the isolation.
+                let composite = self.recorder.begin_recording(bounds, false);
+                for (picture, isolated) in &layers {
+                    composite.draw_picture(picture, None, isolated.then_some(&self.layer_paint));
+                }
+                self.recorder.finish_recording_as_picture(Some(&bounds))
+            }
+        };
+        layers.clear();
+        self.layers = layers;
+        (picture, path_bytes)
     }
 }
 

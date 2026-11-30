@@ -118,7 +118,7 @@ pub use inspector::*;
 pub use paint_op::{DisplayList, PaintOp};
 pub use pixel_buffer::PixelBuffer;
 pub use retained::{CompositorScene, SceneDirtyKind, SceneSyncStats};
-pub use table_system::{PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
+pub use table_system::{retained_picture_bytes, PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
 pub use text::{parse_font_weight, CosmicTextEngine, TextAlign, DEFAULT_FONT_WEIGHT};
 pub use text_bidi::{ShapedLineLayout, VisualGraphemeCluster};
 pub use text_grapheme::{

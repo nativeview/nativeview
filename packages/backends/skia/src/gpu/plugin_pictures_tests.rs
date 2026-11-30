@@ -17,16 +17,16 @@ use super::super::{CpuSkiaSurface, GpuSurfaceBackend, MemoryPressureLevel, Rende
 use super::cache_parity_tests::{CountingPluginSystem, ParityPlugin};
 use crate::{PixelBuffer, PluginCanvas, SkiaBackend, SkiaTableSystem};
 
-struct Fixture {
-    store: NodeStore,
-    node: NodeId,
-    backend: SkiaBackend,
+pub(super) struct Fixture {
+    pub(super) store: NodeStore,
+    pub(super) node: NodeId,
+    pub(super) backend: SkiaBackend,
     surface: CpuSkiaSurface,
-    calls: Arc<AtomicU32>,
+    pub(super) calls: Arc<AtomicU32>,
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();
         let node = {
@@ -70,7 +70,7 @@ impl Fixture {
             .expect("viewport commit");
     }
 
-    fn render(&mut self, scale: f32) -> RendererCacheStats {
+    pub(super) fn render(&mut self, scale: f32) -> RendererCacheStats {
         self.surface.reset_cache_stats();
         let (scene, registry) = self.backend.scene_paint_parts();
         self.surface
@@ -84,7 +84,7 @@ impl Fixture {
         self.surface.cache_stats()
     }
 
-    fn pixel(&mut self, x: u32, y: u32) -> Option<(u8, u8, u8)> {
+    pub(super) fn pixel(&mut self, x: u32, y: u32) -> Option<(u8, u8, u8)> {
         let mut buf = PixelBuffer::new(160, 160);
         self.surface
             .copy_to_pixel_buffer(&mut buf)
@@ -376,5 +376,198 @@ fn default_isolation_keeps_a_plugin_clear_from_punching_through_the_backdrop() {
         buf.get_rgb(20, 20),
         Some((200, 40, 20)),
         "cleared area shows the parent backdrop"
+    );
+}
+
+fn render_on(fx: &Fixture, surface: &mut CpuSkiaSurface) -> RendererCacheStats {
+    surface.reset_cache_stats();
+    let (scene, registry) = fx.backend.scene_paint_parts();
+    surface
+        .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&fx.store, registry)))
+        .expect("render");
+    surface.cache_stats()
+}
+
+#[test]
+fn removed_nodes_drop_their_pictures_in_every_presenter() {
+    let mut fx = Fixture::new();
+    let mut changes = ChangeSet::default();
+    let survivor = {
+        let mut tx = fx.store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[fx.node, n]);
+        tx.edit::<Layout>(n)
+            .width(Length::points(40.0))
+            .height(Length::points(40.0));
+        tx.edit::<ParityPlugin>(n)
+            .color_rgba(ColorRgba::rgb(40, 220, 40).to_u32());
+        tx.commit_into(&mut changes);
+        n
+    };
+    fx.backend.commit(&fx.store, &changes).expect("commit");
+    let mut second = CpuSkiaSurface::new(160, 160).expect("second presenter");
+    assert_eq!(fx.render(1.0).plugin_entries, 2);
+    let both = render_on(&fx, &mut second);
+    assert_eq!(both.plugin_entries, 2);
+    let survivor_bytes = both.plugin_bytes / 2;
+
+    // Two commits between frames: the second presenter still sees the first commit's removal.
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = fx.store.tx();
+        tx.remove(fx.node);
+        tx.commit_into(&mut changes);
+    }
+    fx.backend.commit(&fx.store, &changes).expect("remove commit");
+    fx.backend
+        .commit(&fx.store, &ChangeSet::default())
+        .expect("empty commit");
+
+    for st in [fx.render(1.0), render_on(&fx, &mut second)] {
+        assert_eq!((st.plugin_entries, st.plugin_recordings, st.plugin_hits), (1, 0, 1));
+        assert_eq!(st.plugin_bytes, survivor_bytes, "only the survivor's picture stays");
+        assert_eq!(st.evictions, 0, "removal is not an LRU eviction");
+    }
+    assert!(fx.store.is_live(survivor));
+
+    // A backend reset starts a new log: presenters drop every picture on their next frame.
+    fx.backend.reset();
+    let st = render_on(&fx, &mut second);
+    assert_eq!((st.plugin_entries, st.plugin_bytes), (0, 0));
+}
+
+/// Two plugins on one node: the second draws, then clears translucently (`BlendMode::Src` after
+/// [`PluginCanvas::isolate`], like `SkiaCanvasSink::clear`). The clear replaces only its own
+/// plugin's pixels: the first plugin's ink stays underneath, as with one DOM element per plugin.
+#[test]
+fn a_translucent_post_draw_clear_replaces_only_its_own_plugins_pixels() {
+    #[derive(nve_store::NveTable)]
+    #[nve_table(name = "nve.test.plugin_pictures.clearing_canvas", storage = "sparse")]
+    #[allow(dead_code)]
+    struct ClearingCanvasPlugin {
+        #[effect(paint)]
+        tag: u32,
+    }
+    struct GreenSystem;
+    impl SkiaTableSystem for GreenSystem {
+        fn slot(&self) -> TableSlot {
+            ParityPlugin::slot()
+        }
+        fn composites_src_over(&self) -> bool {
+            true
+        }
+        fn paint(&self, _: &NodeStore, _: NodeId, target: &PluginCanvas<'_>) -> bool {
+            let rect = (0.0, 0.0, target.width(), target.height());
+            crate::table_system::fill_test_rect(target, rect, ColorRgba::rgb(0, 200, 0));
+            true
+        }
+    }
+    struct ClearingCanvasSystem;
+    impl SkiaTableSystem for ClearingCanvasSystem {
+        fn slot(&self) -> TableSlot {
+            ClearingCanvasPlugin::slot()
+        }
+        fn composites_src_over(&self) -> bool {
+            true
+        }
+        fn paint(&self, _: &NodeStore, _: NodeId, target: &PluginCanvas<'_>) -> bool {
+            crate::table_system::fill_test_rect(
+                target,
+                (0.0, 0.0, 8.0, 8.0),
+                ColorRgba::rgb(0, 0, 255),
+            );
+            target.isolate();
+            let mut paint = skia_safe::Paint::default();
+            paint.set_blend_mode(skia_safe::BlendMode::Src);
+            paint.set_color(Color::from_argb(128, 255, 0, 0));
+            let full = skia_safe::Rect::from_wh(target.width(), target.height());
+            target.canvas().draw_rect(full, &paint);
+            true
+        }
+    }
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<Layout>(n)
+            .width(Length::points(16.0))
+            .height(Length::points(16.0));
+        tx.edit::<ParityPlugin>(n).color_rgba(0);
+        tx.edit::<ClearingCanvasPlugin>(n).tag(1);
+        tx.commit_into(&mut changes);
+    }
+    let mut backend = SkiaBackend::new();
+    backend.register_table_system(GreenSystem);
+    backend.register_table_system(ClearingCanvasSystem);
+    let viewport = Viewport {
+        width: 16.0,
+        height: 16.0,
+        scale_factor: 1.0,
+    };
+    backend.set_viewport(SurfaceId::ROOT, viewport);
+    backend.commit(&store, &changes).expect("commit");
+    let mut surface = CpuSkiaSurface::new(16, 16).expect("cpu surface");
+    for frame in 0..2 {
+        let (scene, registry) = backend.scene_paint_parts();
+        surface
+            .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, registry)))
+            .expect("render");
+        let mut buf = PixelBuffer::new(16, 16);
+        surface.copy_to_pixel_buffer(&mut buf).expect("readback");
+        // Half-transparent red over the first plugin's green, both where the second plugin drew
+        // blue (replaced, not blended) and where it drew nothing.
+        for (x, y) in [(4, 4), (12, 12)] {
+            let (r, g, b) = buf.get_rgb(x, y).expect("pixel");
+            assert!(
+                (126..=130).contains(&r) && (98..=102).contains(&g) && b == 0,
+                "frame {frame} ({x},{y}): {:?}",
+                (r, g, b)
+            );
+        }
+    }
+    assert_eq!(surface.cache_stats().plugin_entries, 1);
+}
+
+/// The 16 MiB picture budget bounds real memory only if `Picture::approximate_bytes_used` counts
+/// path data: a 100k-point translucent polyline must weigh at least its points.
+#[test]
+fn picture_bytes_count_large_path_data() {
+    const POINTS: usize = 100_000;
+    struct PolylineSystem;
+    impl SkiaTableSystem for PolylineSystem {
+        fn slot(&self) -> TableSlot {
+            ParityPlugin::slot()
+        }
+        fn paint(&self, _: &NodeStore, _: NodeId, target: &PluginCanvas<'_>) -> bool {
+            let mut builder = skia_safe::PathBuilder::new();
+            builder.move_to((0.0, 0.0));
+            for i in 1..POINTS {
+                let x = (i % 400) as f32 * 0.1;
+                builder.line_to((x, (i / 400) as f32 * 0.16));
+            }
+            let mut paint = skia_safe::Paint::default();
+            paint.set_style(skia_safe::PaintStyle::Stroke);
+            paint.set_anti_alias(true);
+            paint.set_color(Color::from_argb(96, 255, 255, 255));
+            target.draw_path(&builder.detach(), &paint);
+            true
+        }
+    }
+
+    let mut fx = Fixture::new();
+    fx.backend.register_table_system(PolylineSystem);
+    fx.backend
+        .commit(&fx.store, &ChangeSet::default())
+        .expect("registry commit");
+    let st = fx.render(1.0);
+    assert_eq!((st.plugin_recordings, st.plugin_entries), (1, 1));
+    let point_bytes = POINTS * std::mem::size_of::<skia_safe::Point>();
+    assert!(
+        st.plugin_bytes >= point_bytes,
+        "picture bytes {} undercount {POINTS} path points ({point_bytes} bytes)",
+        st.plugin_bytes
     );
 }

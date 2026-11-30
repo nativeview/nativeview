@@ -11,7 +11,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use nve_abi::ColorRgba;
 use nve_backend_skia::slab_lru::{FastBuildHasher, SlabLru};
-use nve_backend_skia::{MemoryPressureLevel, PluginCanvas, SkiaTableSystem};
+use nve_backend_skia::{
+    MemoryPressureLevel, PluginCanvas, SkiaTableSystem, retained_picture_bytes,
+};
 use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
 use nve_svg::{FillRule, Svg, SvgPicture, SvgPictureView, VectorPathCmd};
 use skia_safe::{
@@ -144,7 +146,7 @@ impl SvgCache {
                 return Some(hit);
             }
         }
-        let recorded = record_svg_picture(picture, tint)?;
+        let (recorded, bytes) = record_svg_picture(picture, tint)?;
         let mut inner = self.lock();
         inner.misses += 1;
         if let Some(existing) = inner.lru.peek(&key) {
@@ -155,7 +157,6 @@ impl SvgCache {
                 recorded
             });
         }
-        let bytes = recorded.approximate_bytes_used().max(64);
         inner.lru.insert(
             key,
             CacheEntry {
@@ -173,8 +174,12 @@ fn skia_color(c: ColorRgba) -> Color {
     Color::from_argb(c.a, c.r, c.g, c.b)
 }
 
-/// Records every shape of `picture` (tinted when `tint` is set) into a picture in viewBox space.
-pub fn record_svg_picture(picture: SvgPictureView<'_>, tint: Option<ColorRgba>) -> Option<Picture> {
+/// Records every shape of `picture` (tinted when `tint` is set) into a picture in viewBox space,
+/// with the heap bytes it keeps alive ([`retained_picture_bytes`]: path data included).
+pub fn record_svg_picture(
+    picture: SvgPictureView<'_>,
+    tint: Option<ColorRgba>,
+) -> Option<(Picture, usize)> {
     let (vx, vy, vw, vh) = picture.view_box();
     let max_stroke = picture
         .shapes()
@@ -197,6 +202,7 @@ pub fn record_svg_picture(picture: SvgPictureView<'_>, tint: Option<ColorRgba>) 
         .set_stroke_join(PaintJoin::Round);
     let mut builder = PathBuilder::new();
     let mut drew = false;
+    let mut path_bytes = 0usize;
     for shape in picture.shapes() {
         let (fill_color, stroke_color) = shape.effective_colors(tint);
         let fill_color = fill_color.filter(|c| c.a > 0);
@@ -234,6 +240,7 @@ pub fn record_svg_picture(picture: SvgPictureView<'_>, tint: Option<ColorRgba>) 
         if !path.is_finite() {
             continue;
         }
+        path_bytes = path_bytes.saturating_add(path.approximate_bytes_used());
         if let Some(color) = fill_color {
             fill.set_color(skia_color(color));
             canvas.draw_path(&path, &fill);
@@ -247,8 +254,11 @@ pub fn record_svg_picture(picture: SvgPictureView<'_>, tint: Option<ColorRgba>) 
             drew = true;
         }
     }
-    let recorded = recorder.finish_recording_as_picture(Some(&bounds));
-    recorded.filter(|_| drew)
+    let recorded = recorder.finish_recording_as_picture(Some(&bounds))?;
+    drew.then(|| {
+        let bytes = retained_picture_bytes(&recorded, path_bytes);
+        (recorded, bytes)
+    })
 }
 
 /// `SkiaTableSystem` plugin drawing [`Svg`] (`nve.svg`) nodes as cached vector pictures.

@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use nve_abi::EventBatchBuf;
 use nve_store::{NodeId, NodeStore, Rgba, TableSlot};
-use skia_safe::Canvas;
+use skia_safe::{Canvas, Paint, Path, Picture};
 
 /// Recording target handed to [`SkiaTableSystem::paint`]: a native Skia canvas in node-local
 /// logical coordinates `(0..width, 0..height)`, already clipped to the node bounds.
@@ -27,7 +27,19 @@ pub struct PluginCanvas<'a> {
     height: f32,
     inherited_text_color: Rgba,
     isolated: Cell<bool>,
-    has_content: Cell<bool>,
+    path_bytes: Cell<usize>,
+}
+
+/// Heap bytes a recorded `picture` keeps alive, given the `path_bytes` of the paths drawn into
+/// it: Skia's `Picture::approximate_bytes_used` counts a recorded path as its fixed-size handle
+/// only (a 100k-point polyline weighs a few hundred bytes), so byte-budgeted picture caches add
+/// the paths' point and verb storage themselves.
+#[inline]
+pub fn retained_picture_bytes(picture: &Picture, path_bytes: usize) -> usize {
+    picture
+        .approximate_bytes_used()
+        .saturating_add(path_bytes)
+        .max(64)
 }
 
 impl<'a> PluginCanvas<'a> {
@@ -41,7 +53,7 @@ impl<'a> PluginCanvas<'a> {
             height,
             inherited_text_color,
             isolated: Cell::new(false),
-            has_content: Cell::new(false),
+            path_bytes: Cell::new(0),
         }
     }
 
@@ -65,9 +77,10 @@ impl<'a> PluginCanvas<'a> {
         self.inherited_text_color
     }
 
-    /// Requests that the recorded drawing composite through its own transparent layer, so
-    /// `BlendMode::Clear` / `BlendMode::Src` replace only the plugin's own pixels instead of the
-    /// backdrop underneath the node. Plugins call it before drawing with such a blend mode.
+    /// Composites everything this plugin draws on this node (also what it drew before the call)
+    /// through its own transparent layer, so `BlendMode::Clear` / `BlendMode::Src` replace only
+    /// this plugin's pixels, never the backdrop or another plugin on the same node. Plugins call
+    /// it when they draw with such a blend mode.
     #[inline]
     pub fn isolate(&self) {
         self.isolated.set(true);
@@ -78,11 +91,20 @@ impl<'a> PluginCanvas<'a> {
         self.isolated.get()
     }
 
-    /// Whether an earlier plugin on this node already painted onto this canvas: a `Clear` /
-    /// `Src` blend then needs [`Self::isolate`] even before the current plugin drew anything.
+    /// Draws `path` and charges its point and verb storage to the node's cached picture (see
+    /// [`retained_picture_bytes`]). Plugins draw paths through it rather than the raw
+    /// [`Self::canvas`] so the picture cache's byte budget bounds their real memory.
     #[inline]
-    pub fn has_content(&self) -> bool {
-        self.has_content.get()
+    pub fn draw_path(&self, path: &Path, paint: &Paint) {
+        self.canvas.draw_path(path, paint);
+        self.path_bytes
+            .set(self.path_bytes.get().saturating_add(path.approximate_bytes_used()));
+    }
+
+    /// Path bytes charged through [`Self::draw_path`].
+    #[inline]
+    pub fn path_bytes(&self) -> usize {
+        self.path_bytes.get()
     }
 }
 
@@ -129,10 +151,72 @@ pub trait SkiaTableSystem: Send + Sync + 'static {
     fn trim_memory(&self, _level: crate::gpu::MemoryPressureLevel) {}
 }
 
+/// Most removed nodes a [`RemovedNodeLog`] keeps; a presenter that falls further behind clears its
+/// plugin pictures instead of forgetting them one by one.
+pub(crate) const REMOVED_NODE_LOG_CAP: usize = 4096;
+
+/// Position of a presenter in a [`RemovedNodeLog`]: which log (a registry and backend reset start a
+/// new one) and how many removals it has already applied.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct RemovedNodeCursor {
+    log: u64,
+    seq: u64,
+}
+
+/// Bounded log of nodes removed from the store, so every presenter-owned plugin picture cache
+/// drops the pictures of removed nodes on its next frame instead of keeping them until LRU
+/// eviction or slot reuse.
+#[derive(Debug)]
+pub(crate) struct RemovedNodeLog {
+    id: u64,
+    /// Sequence number of `nodes[0]`.
+    start: u64,
+    nodes: Vec<NodeId>,
+}
+
+impl RemovedNodeLog {
+    fn new() -> Self {
+        Self {
+            id: crate::next_plugin_epoch(),
+            start: 0,
+            nodes: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, node: NodeId) {
+        if self.nodes.len() == REMOVED_NODE_LOG_CAP {
+            let dropped = REMOVED_NODE_LOG_CAP / 2;
+            self.nodes.drain(..dropped);
+            self.start += dropped as u64;
+        }
+        self.nodes.push(node);
+    }
+
+    /// The cursor after every logged removal.
+    #[inline]
+    pub(crate) fn end(&self) -> RemovedNodeCursor {
+        RemovedNodeCursor {
+            log: self.id,
+            seq: self.start + self.nodes.len() as u64,
+        }
+    }
+
+    /// Nodes removed after `cursor`, or `None` when `cursor` belongs to another log or the log
+    /// already dropped part of the range (the caller must then forget everything).
+    #[inline]
+    pub(crate) fn since(&self, cursor: RemovedNodeCursor) -> Option<&[NodeId]> {
+        if cursor.log != self.id || cursor.seq < self.start {
+            return None;
+        }
+        self.nodes.get((cursor.seq - self.start) as usize..)
+    }
+}
+
 /// Registry of [`SkiaTableSystem`] plugins installed on a Skia renderer.
 pub struct SkiaTableRegistry {
     systems: Vec<Arc<dyn SkiaTableSystem>>,
     generation: u64,
+    removed: RemovedNodeLog,
 }
 
 impl Default for SkiaTableRegistry {
@@ -146,6 +230,7 @@ impl SkiaTableRegistry {
         Self {
             systems: Vec::new(),
             generation: crate::next_plugin_epoch(),
+            removed: RemovedNodeLog::new(),
         }
     }
 
@@ -174,22 +259,16 @@ impl SkiaTableRegistry {
         &self.systems
     }
 
-    /// Draws every registered plugin whose table is attached to `node` onto `target`, in
-    /// registration order. Returns `true` when any of them drew.
-    pub fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
-        let mut painted = false;
-        for sys in &self.systems {
-            if store.has_slot(node, sys.slot()) {
-                if !sys.composites_src_over() {
-                    target.isolate();
-                }
-                if sys.paint(store, node, target) {
-                    painted = true;
-                    target.has_content.set(true);
-                }
-            }
-        }
-        painted
+    /// The registered plugins whose table is attached to `node`, in registration (paint) order.
+    #[inline]
+    pub fn attached<'s>(
+        &'s self,
+        store: &'s NodeStore,
+        node: NodeId,
+    ) -> impl Iterator<Item = &'s Arc<dyn SkiaTableSystem>> + 's {
+        self.systems
+            .iter()
+            .filter(move |sys| store.has_slot(node, sys.slot()))
     }
 
     /// Dispatches a typed command to the registered plugin for `slot`.
@@ -210,18 +289,28 @@ impl SkiaTableRegistry {
         }
     }
 
-    /// Notifies every registered plugin that `node` has been removed from the store.
-    pub fn remove_node(&self, node: NodeId) {
+    /// Notifies every registered plugin that `node` has been removed from the store and logs it
+    /// for the presenters' plugin picture caches.
+    pub fn remove_node(&mut self, node: NodeId) {
         for sys in &self.systems {
             sys.remove_node(node);
         }
+        self.removed.push(node);
     }
 
-    /// Notifies every registered plugin that the owning backend has been reset.
-    pub fn reset(&self) {
+    /// Nodes removed from the store, drained by each presenter's plugin picture cache.
+    #[inline]
+    pub(crate) fn removed_nodes(&self) -> &RemovedNodeLog {
+        &self.removed
+    }
+
+    /// Notifies every registered plugin that the owning backend has been reset; presenters drop
+    /// every plugin picture on their next frame.
+    pub fn reset(&mut self) {
         for sys in &self.systems {
             sys.reset();
         }
+        self.removed = RemovedNodeLog::new();
     }
 
     /// Notifies every registered plugin to trim cached memory for `level`.

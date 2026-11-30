@@ -117,7 +117,9 @@ fn third_party_skia_table_system_paints_handles_commands_and_roundtrips_nve2() {
         canvas.clear(Color::BLACK);
         canvas.translate((2.0, 3.0));
         let target = PluginCanvas::new(canvas, 24.0, 24.0, Rgba::WHITE);
-        assert!(registry.paint(&replica, node, &target));
+        let mut attached = registry.attached(&replica, node);
+        assert!(attached.next().expect("attached plugin").paint(&replica, node, &target));
+        assert!(attached.next().is_none());
     }
     let mut buf = PixelBuffer::new(32, 32);
     surface.copy_to_pixel_buffer(&mut buf).expect("readback");

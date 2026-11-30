@@ -57,9 +57,9 @@ impl CanvasSink for SkiaCanvasSink<'_> {
         }
         // `Clear` / `Src` must replace only this canvas's own pixels (matching
         // `WebCanvas2dSink`). Over nothing drawn yet that equals a `SrcOver` fill; after earlier
-        // draws a non-opaque clear isolates the recording into its own layer (an opaque `Src`
-        // fill equals `SrcOver` and needs none).
-        let blend = if !(self.drawn || self.target.has_content()) || color.a == 255 {
+        // draws a non-opaque clear isolates this plugin's recording into its own layer (an opaque
+        // `Src` fill equals `SrcOver` and needs none).
+        let blend = if !self.drawn || color.a == 255 {
             if color.a == 0 {
                 return;
             }
@@ -178,7 +178,7 @@ impl CanvasSink for SkiaCanvasSink<'_> {
                     self.path_builder.line_to(pt);
                 }
                 let path = self.path_builder.snapshot();
-                self.target.canvas().draw_path(&path, &self.paint);
+                self.target.draw_path(&path, &self.paint);
             }
         }
     }

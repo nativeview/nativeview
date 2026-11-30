@@ -489,3 +489,7 @@ mod parity_tests;
 
 #[path = "plugin_pictures_tests.rs"]
 mod plugin_pictures_tests;
+
+#[cfg(all(feature = "skia-metal", target_os = "macos"))]
+#[path = "plugin_pictures_metal_tests.rs"]
+mod plugin_pictures_metal_tests;

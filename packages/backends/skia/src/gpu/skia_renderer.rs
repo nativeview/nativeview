@@ -19,7 +19,7 @@ use super::sanitize_scale_factor;
 use super::skia_graphics::draw_rounded_rect_gradient;
 use super::skia_primitives::{
     apply_clip, draw_bitmap_text_skia, draw_fill_rrect, draw_image_cached,
-    draw_shadow_cached, draw_stroke_rrect, draw_text_cached, FramePaints,
+    draw_shadow_cached, draw_border_rrect, draw_text_cached, FramePaints,
 };
 use crate::text::{CosmicTextEngine, TextAlign};
 use crate::{DisplayList, PaintOp};
@@ -188,6 +188,9 @@ impl SkiaCanvasRenderer {
         let context_tag = caches.sync_gpu_context(direct_context.as_deref_mut());
         #[cfg(not(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d")))]
         let context_tag = 0u32;
+        if let Some((_, registry)) = plugins {
+            caches.plugins.forget_removed_nodes(registry.removed_nodes());
+        }
 
         let mut paints = FramePaints::new();
         let mut save_depth = 0usize;
@@ -309,7 +312,7 @@ impl SkiaCanvasRenderer {
                     width,
                     color,
                 } => {
-                    draw_stroke_rrect(canvas, &mut paints.stroke, *rect, *radius, *width, *color);
+                    draw_border_rrect(canvas, &mut paints.fill, *rect, *radius, *width, *color);
                 }
                 PaintOp::DrawText {
                     rect,
@@ -340,7 +343,6 @@ impl SkiaCanvasRenderer {
                         &self.text_engine,
                         &mut caches,
                         &mut paints.fill,
-                        &mut paints.stroke,
                         &mut paints.text,
                         *rect,
                         paragraph,

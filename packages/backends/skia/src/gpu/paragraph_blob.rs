@@ -9,7 +9,7 @@ use skia_safe::{
     Canvas, ClipOp, Font, FontHinting, FontMgr, Paint, Point, Rect, TextBlob, TextBlobBuilder,
 };
 
-use super::skia_primitives::{draw_bitmap_text_skia, draw_stroke_rrect, rect_is_valid};
+use super::skia_primitives::{draw_bitmap_text_skia, draw_border_rrect, rect_is_valid};
 use super::skia_renderer::to_skia_color;
 use super::text_blob::{resolve_typeface, BaseTypefaceEntry};
 use crate::retained::paragraph_arena::SceneParagraph;
@@ -201,7 +201,6 @@ pub(crate) fn paint_paragraph_cached(
     text_engine: &CosmicTextEngine,
     caches: &mut super::renderer_cache::SkiaRendererCaches,
     fill_paint: &mut Paint,
-    stroke_paint: &mut Paint,
     text_paint: &mut Paint,
     rect: LayoutRect,
     para: &SceneParagraph,
@@ -275,9 +274,9 @@ pub(crate) fn paint_paragraph_cached(
         );
     }
     for &local_r in &cached.focus_rects {
-        draw_stroke_rrect(
+        draw_border_rrect(
             canvas,
-            stroke_paint,
+            fill_paint,
             LayoutRect {
                 x: rect.x + local_r.x,
                 y: rect.y + local_r.y,
