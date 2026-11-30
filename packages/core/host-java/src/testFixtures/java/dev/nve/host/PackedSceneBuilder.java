@@ -13,9 +13,10 @@ import java.util.List;
 
 /**
  * Builds a packed {@code NveSceneView} frame ({@link dev.nve.host.generated.NveJniFrame}
- * layout, direct little-endian buffers) without a native runtime: JVM tests, previews, and
- * renderer suites feed it to {@link SceneReader#attach(long[], ByteBuffer[])} exactly like
- * a JNI-acquired frame. Sparse tables publish the same paged row index the runtime does.
+ * layout, direct little-endian buffers) without a native runtime: the Java and Kotlin host test
+ * suites feed it to {@link SceneReader#attach(long[], ByteBuffer[])} exactly like a JNI-acquired
+ * frame. Sparse tables publish the same paged row index the runtime does. A test fixture
+ * ({@code src/testFixtures}): never part of the shipped host runtime.
  *
  * <p>Node index {@code i} has {@code NodeId = generation << 24 | i} (generation 1 unless set);
  * index 1 is the root. {@link #header()} / {@link #slabs()} build fresh arrays each call, so a test
@@ -402,10 +403,13 @@ public final class PackedSceneBuilder {
         return this;
     }
 
-    /** A closed overlay root (published {@code TOP_LAYER_STATE_HIDDEN}). */
+    /**
+     * A closed overlay root: published {@code TOP_LAYER_STATE_HIDDEN} and, like every closed
+     * overlay the runtime publishes, box kind {@code NONE}.
+     */
     public PackedSceneBuilder hiddenOverlay(int nodeIndex) {
         hiddenOverlays.add(nodeIndex);
-        return this;
+        return boxKind(nodeIndex, NveRuntimeAbi.BOX_KIND_NONE);
     }
 
     /** The {@code close_target} scene fact: node {@code nodeIndex} ({@code 0}: none). */

@@ -177,7 +177,7 @@ const GATE_WINDOW: usize = 12;
 
 pub(crate) fn is_host_test_path(rel: &str) -> bool {
     let fname = rel.rsplit('/').next().unwrap_or(rel);
-    ["/test/", "/tests/", "/Tests/", "/e2e/", "/androidTest/"].iter().any(|d| rel.contains(d))
+    ["/test/", "/tests/", "/testFixtures/", "/Tests/", "/e2e/", "/androidTest/"].iter().any(|d| rel.contains(d))
         || fname.contains("test")
         || fname.contains("Test")
         || fname.contains("probe")

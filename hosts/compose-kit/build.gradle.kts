@@ -109,6 +109,8 @@ nveDirectModuleKotlinDirs.forEach { dir ->
 // The zero-Gradle Android View host (`hosts/android-shell/android-app`) is unit-tested here under
 // Robolectric (`dev.nve.android` renderer suites): it has no Gradle build of its own.
 android.sourceSets.getByName("test").java.srcDir(nveRepoRoot.resolve("hosts/android-shell/android-app/src"))
+// Packed-scene producers shared by the Java and Kotlin host suites (test-only).
+android.sourceSets.getByName("test").java.srcDir(nveRepoRoot.resolve("packages/core/host-java/src/testFixtures/java"))
 
 // Real Kotlin compile & execution verification of `nve-codegen` `export_rn` (Android) +
 // `export_compose` generated sources (written inside `build/`, never committed).

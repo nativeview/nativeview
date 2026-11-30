@@ -36,7 +36,7 @@ pub const NON_CODE_EXTS: &[&str] = &[
 ];
 
 /// Test tooling directories of the non-Rust languages.
-pub const TEST_DIRS: &[&str] = &["tests", "test", "Tests", "androidTest", "e2e", "bench", "benches"];
+pub const TEST_DIRS: &[&str] = &["tests", "test", "testFixtures", "Tests", "androidTest", "e2e", "bench", "benches"];
 
 const TEST_NAME_MARKERS: &[&str] = &["_test.", "_tests.", ".test.", ".spec."];
 

@@ -42,7 +42,7 @@ pub const HOST_PROD_LOC: &[LocCeiling] = &[
     ("packages/core/host-android", 441),
     ("packages/core/host-cxx", 7_349),
     ("packages/core/host-dart", 5_245),
-    ("packages/core/host-java", 5_503),
+    ("packages/core/host-java", 4_804),
     ("packages/core/host-services", 3_870),
     ("packages/core/host-swift", 3_063),
     ("packages/core/host-ts", 3_611),
