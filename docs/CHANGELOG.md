@@ -4,6 +4,31 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Skia Plugin Picture Cache, Verified and Finished
+
+Commit: *fix(skia): finish the plugin picture cache (removed nodes, isolation, path bytes, CSS borders)* (`d0f7c3311`). Runs the gates skipped when `c9a3f914e` + `23b2625c5` landed [INV:plugins-native-skia] [INV:skia-only-rasterizer].
+
+- **Isolation bug** (found by the gate run): isolation wrapped the cached picture as `saveLayer(null), drawPicture, restore`, which Skia's `SkRecordOptimize` (`SaveLayerDrawRestoreNooper`) removes, so a third-party `Clear` / `Src` punched through the backdrop. Each attached plugin now records its own sub-picture; isolated ones composite through a `drawPicture` paint layer, scoped to that plugin (a translucent canvas `clear` keeps another plugin's ink on the node, as on the Web). `PluginCanvas::has_content` and `SkiaTableRegistry::paint` are deleted (`SkiaTableRegistry::attached`).
+- **Removed nodes**: `SkiaTableRegistry` logs removals (`RemovedNodeLog`, 4096 entries, new log per reset); every presenter's `PluginPictureCache` drops them before its next frame, so removed SVG nodes stop pinning `SvgCache` sub-pictures.
+- **Byte accounting**: `Picture::approximate_bytes_used` counted a 100k-point polyline picture as 568 bytes. `PluginCanvas::draw_path` charges `Path::approximate_bytes_used` and `retained_picture_bytes` adds it; canvas polylines and `record_svg_picture` (`SvgCache`) use it, so both budgets bound path memory.
+- **CSS borders**: the ported `BorderRing` tests showed the centered-stroke border overflowing the box (miter joins, unclamped width), collapsing at `width = min/2` and losing the outer radius when `radius < width / 2`. `draw_border_rrect` fills border box minus padding box (`draw_drrect`, inner radius `r - w`).
+- **Tests**: removed-node eviction across two presenters, multi-plugin translucent clear, 100k-point picture bytes, SVG path bytes, `Svg::mirror_directional` RTL pixels (1x / 2x), `tests/border_pixels.rs` (square inner miter, inner arc `r - w`, sub-pixel widths, width >= half fills), `skia-metal` picture cache across GPU eviction / trim / loss + rebuild with CPU pixel parity. `nve-canvas-web`'s native-only mounted-DOM test is gated off `wasm32`.
+- **Benches** (`cargo bench --locked -p nve-bench --bench skia_plugins`, criterion medians vs slice-0 baseline `598a58f1f`):
+
+  | Bench | Baseline (`598a58f1f`) | After (`d0f7c3311`) | Rust allocs/frame |
+  |---|---|---|---|
+  | `svg_complex/cold/1024` | 518 ms | 14.36 ms (**36×**) | 1.0 |
+  | `svg_complex/warm/1024` | 91 ms | 18.71 ms (**4.9×**) | 0.0 |
+  | `svg_complex/zoom/1024` | 143 ms | 22.50 ms (**6.4×**) | 0.0 |
+  | `svg_icons64/warm/48` | — | 901 µs | 0.0 |
+  | `canvas_recorded/cold/stress5k_1024` | 399 ms | 77.42 ms (**5.2×**) | 0.0 |
+  | `canvas_recorded/warm/stress5k_1024` | — | 119.44 ms | 0.0 |
+  | `canvas_recorded/zoom/stress5k_1024` | 409 ms | 147.30 ms (**2.8×**) | 0.0 |
+  | `canvas_recorded/warm/chart_1024` | — | 7.00 ms | 0.0 |
+  | `canvas_direct/warm/chart_256` | — | 826 µs | 0.0 |
+
+---
+
 ## Landing Gate Speed: Slim Source Guards, Fail-Fast on Moved `main`, ccache, Parallel iOS Syntax Check
 
 The pre-push gate (`scripts/land-check.sh hook`) took 12–17 min per push at load 46–80, and passing pushes were still rejected because `main` moved meanwhile. Every check stays; the gate still builds exactly the pushed commit.
