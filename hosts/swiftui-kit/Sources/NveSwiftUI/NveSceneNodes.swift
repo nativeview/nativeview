@@ -179,19 +179,11 @@ public struct NveRuntimeTables {
     public func opacity(_ i: Int) -> Double { Double(min(1, max(0, visualField(i) { $0.f32($1, NveTables.Visual.opacity) } ?? 1))) }
     public func zIndex(_ i: Int) -> Int32 { visualField(i) { $0.i32($1, NveTables.Visual.zIndex) } ?? 0 }
 
-    /// True when `nve.layout.display == .none_` or the node is a closed `nve.overlay` (`!OPEN`).
+    /// True when the node is effectively `display: none` (the runtime's `box_kinds` fact: the full
+    /// cascade incl. `show_on`, `@media`, `@container`, state rules, a closed `nve.overlay`), never
+    /// the raw `nve.layout.display` base row.
     public func isDisplayNone(_ i: Int) -> Bool {
-        if let layout, let r = row(layout, i),
-           layout.enumValue(r, NveTables.Layout.display) == NveDisplay.none_.rawValue
-        {
-            return true
-        }
-        if let overlay, let r = row(overlay, i),
-           ((overlay.u32(r, NveTables.Overlay.options) ?? 0) & NveOverlayFlags.open) == 0
-        {
-            return true
-        }
-        return false
+        i >= 0 && UInt32(scene.facts.boxKindsAt(UInt32(i))) == nveBoxKindNone
     }
 
     public func visibility(_ i: Int) -> NveVisibility {

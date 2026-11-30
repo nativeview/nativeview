@@ -79,7 +79,13 @@ impl SurfaceState {
             || v.command_bytes != slab_ptr(&self.published_command_bytes)
             || v.overlay_count as usize != self.published_overlays.len()
             || v.overlays != slab_ptr(&self.published_overlays)
-            || !self.published_facts.matches(v.facts, v.fact_count, &self.scene, v.node_capacity as usize)
+            || !self.published_facts.matches(
+                v.facts,
+                v.fact_count,
+                &self.scene,
+                &self.delta.box_kinds,
+                v.node_capacity as usize,
+            )
         {
             return false;
         }
@@ -158,9 +164,15 @@ impl SurfaceState {
         let t_pub = Timer::start();
         let scene = &self.scene;
         self.delta
-            .record(store, changes, scene.paragraphs(), scene.top_layer(), laid_out, |id| {
-                scene.layout_of(id).map(layout_rect_to_abi)
-            });
+            .record(
+                store,
+                changes,
+                scene.paragraphs(),
+                scene.top_layer(),
+                laid_out,
+                |id| scene.layout_of(id).map(layout_rect_to_abi),
+                |id| scene.style_cascade().effective_box(store, id),
+            );
 
         store.publish_table_views(
             changes,
@@ -229,7 +241,8 @@ impl SurfaceState {
             .extend(self.scene.open_overlays().iter().map(|ro| ro.overlay_item()));
 
         let rows_slice = store.node_rows();
-        let (facts, fact_count) = self.published_facts.publish(Some(&self.scene), rows_slice.len());
+        let (facts, fact_count) =
+            self.published_facts.publish(Some((&self.scene, &self.delta.box_kinds)), rows_slice.len());
         let text_slab = store.text_slab();
         let children_slab = store.children_slab();
         if let Some(p) = self.scene.paragraphs_mut() {

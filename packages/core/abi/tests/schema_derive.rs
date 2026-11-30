@@ -156,7 +156,7 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
 
     let rt = runtime_abi_descriptor();
     assert_eq!(rt.namespace, Some("NveRuntimeAbi"));
-    assert_eq!(rt.consts.len(), 39);
+    assert_eq!(rt.consts.len(), 42);
     let alias_names: Vec<_> = rt.aliases.iter().map(|a| a.name).collect();
     assert_eq!(alias_names, ["NveRuntimeHandle", "NveOverlayFlags", "NveOverlayLayer"]);
     assert_eq!(rt.callbacks.len(), 5);

@@ -269,7 +269,7 @@ test('inherited Typography resolution and per-table EventSet on SceneReader', ()
     childrenSlab: empty,
     dirtyIndices: empty,
     removedIds: empty,
-    facts: sceneFactEntries({ topLayerStates: new Uint8Array(CAP) }),
+    facts: sceneFactEntries({ topLayerStates: new Uint8Array(CAP), boxKinds: new Uint8Array(CAP) }),
     tables: [typoTable, interTable],
   });
 

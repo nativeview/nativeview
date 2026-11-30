@@ -67,7 +67,7 @@ test('multi-run paragraphs and ingress rejections', () => {
     childrenSlab: new DataView(f.memory, f.at.children!, 8),
     dirtyIndices: new DataView(f.memory, f.at.dirty!, 8),
     removedIds: new DataView(f.memory, f.at.removed!, 4),
-    facts: sceneFactEntries({ topLayerStates: new Uint8Array(CAP) }),
+    facts: sceneFactEntries({ topLayerStates: new Uint8Array(CAP), boxKinds: new Uint8Array(CAP) }),
     nodeToParagraph: new DataView(n2p.buffer.slice(0)),
     paragraphs: new DataView(spanBuf.slice(0)),
     paragraphRuns: new DataView(runsBuf.slice(0)),

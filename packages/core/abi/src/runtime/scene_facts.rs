@@ -14,7 +14,7 @@ use nve_abi_macros::NveAbi;
 
 use crate::{const_id, Key64};
 
-use super::{NVE_SCENE_FACT_MAX, NVE_TOP_LAYER_STATE_HIDDEN};
+use super::{NVE_BOX_KIND_NONE, NVE_SCENE_FACT_MAX, NVE_TOP_LAYER_STATE_HIDDEN};
 
 /// One entry of `NveSceneView::facts`: a borrowed slab of `count` elements of `stride` bytes
 /// valid until `scene_release`. `align(8)`: 24 bytes on every data model (i686 included).
@@ -84,6 +84,12 @@ pub enum SceneFact {
     /// Everything outside it and outside the overlays painted above it is inert (not targetable,
     /// not focusable, hidden from accessibility; never disabled).
     TopmostModal,
+    /// Per node: `NVE_BOX_KIND_*`, the node's own effective `display` under the runtime's full
+    /// style cascade (`show_on`, `@media`, `@container`, state rules, closed overlay, hidden
+    /// input), like CSS's computed value (not inherited: a hidden root's native view hides its
+    /// subtree): `BOX`, `CONTENTS` (no box, children attach to the nearest box ancestor) or `NONE`.
+    /// Hosts hide on it; the raw `nve.layout.display` column is only the base row.
+    BoxKinds,
 }
 
 /// Everything the registry declares about one fact: hosts, codegen and the schema hash read it.
@@ -101,10 +107,10 @@ pub struct SceneFactSpec {
 
 impl SceneFact {
     /// Every fact, in table order.
-    pub const ALL: [Self; 3] = [Self::TopLayerStates, Self::CloseTarget, Self::TopmostModal];
+    pub const ALL: [Self; 4] = [Self::TopLayerStates, Self::CloseTarget, Self::TopmostModal, Self::BoxKinds];
 
     /// Per-variant declarations, indexed by discriminant (checked against `ALL` below).
-    const SPECS: [SceneFactSpec; 3] = [
+    const SPECS: [SceneFactSpec; 4] = [
         SceneFactSpec {
             name: "top_layer_states",
             id: const_id("nve.fact.top_layer_states"),
@@ -125,6 +131,13 @@ impl SceneFact {
             shape: SceneFactShape::Scalar,
             elem: SceneFactElem::NodeId,
             doc: "Topmost open modal overlay, or 0: everything outside it and the overlays above it is inert (never disabled).",
+        },
+        SceneFactSpec {
+            name: "box_kinds",
+            id: const_id("nve.fact.box_kinds"),
+            shape: SceneFactShape::PerNode,
+            elem: SceneFactElem::U8 { max: NVE_BOX_KIND_NONE },
+            doc: "NVE_BOX_KIND_* of node slot `index`: its own effective display under the full cascade (show_on, @media, @container, state rules): BOX, CONTENTS (no box, children attach to the nearest box ancestor) or NONE (display:none; its native view hides the subtree).",
         },
     ];
 

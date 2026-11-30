@@ -52,15 +52,14 @@ public final class SceneSemantics {
         }
     }
 
-    /** True when {@code nve.layout.display == Display.NONE} or a closed {@code nve.overlay} ({@code !OPEN}). */
-    public static boolean displayNone(SceneReader s, Tables t, int index) {
-        final int lr = s.rowOf(t.layout, index);
-        if (lr >= 0 && t.layout.u32(lr, NveTables.Layout.DISPLAY) == NveTables.Values.Display.NONE) {
-            return true;
-        }
-        final int or = s.rowOf(t.overlay, index);
-        return or >= 0
-                && (t.overlay.u32(or, NveTables.Overlay.OPTIONS) & NveTables.Values.OverlayFlags.OPEN) == 0;
+    /**
+     * True when node {@code index} is effectively {@code display: none}: the runtime's
+     * {@code box_kinds} fact (the full cascade incl. {@code show_on}, {@code @media},
+     * {@code @container}, state rules, a closed {@code nve.overlay}), never the raw
+     * {@code nve.layout.display} base row.
+     */
+    public static boolean displayNone(SceneReader s, int index) {
+        return index >= 0 && s.facts().boxKindsAt(index) == NveRuntimeAbi.BOX_KIND_NONE;
     }
 
     /** True when {@code index} carries an {@code nve.overlay} table row (hoisted out of DOM parent). */

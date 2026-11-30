@@ -234,7 +234,7 @@ class RetainedTree {
     // Children of every dirty node, plus the parents of views (re)created under a clean parent.
     for (const uint32_t i : work_) relink_.push_back(i);
     for (const uint32_t r : relink_) {
-      const uint32_t i = link_target(scene, tables, r);
+      const uint32_t i = link_target(scene, r);
       if (i < entries_.size() && entries_[i].linked != epoch_) {
         entries_[i].linked = epoch_;
         sync_children(scene, tables, adapter, i);
@@ -355,7 +355,7 @@ class RetainedTree {
   /// Calls `f(child)` for every scene child of live node `i` in document order, descending into
   /// `display: contents` children (their children take their place; iterative: deep chains safe).
   template <class F>
-  void for_each_box_child(const SceneReader& scene, const SceneTables& tables, uint32_t i, F&& f) {
+  void for_each_box_child(const SceneReader& scene, uint32_t i, F&& f) {
     if (scene.paragraph_of(i) != nullptr) return;  // inline descendants render in the paragraph
     flat_.clear();
     flat_.push_back(scene.node_children(i).value_or(std::span<const uint32_t>()));
@@ -369,7 +369,7 @@ class RetainedTree {
       rest = rest.subspan(1u);
       const uint32_t c = node_index(child);
       const NveNodeRow* row = scene.is_inline(c) ? nullptr : scene.row(c);
-      if (row != nullptr && row->generation == node_generation(child) && is_display_contents(tables, c) &&
+      if (row != nullptr && row->generation == node_generation(child) && is_display_contents(scene, c) &&
           flat_.size() <= entries_.size()) {
         if (scene.paragraph_of(c) == nullptr) {
           flat_.push_back(scene.node_children(c).value_or(std::span<const uint32_t>()));
@@ -382,24 +382,24 @@ class RetainedTree {
 
   /// The node whose native children `relink_` entry `i` changes: `i`, or for a live
   /// `display: contents` node its nearest box-generating ancestor.
-  [[nodiscard]] uint32_t link_target(const SceneReader& scene, const SceneTables& tables, uint32_t i) const noexcept {
-    if (i >= entries_.size() || scene.is_inline(i) || !is_display_contents(tables, i)) return i;
+  [[nodiscard]] uint32_t link_target(const SceneReader& scene, uint32_t i) const noexcept {
+    if (i >= entries_.size() || scene.is_inline(i) || !is_display_contents(scene, i)) return i;
     const NveNodeRow* row = scene.row(i);
-    return row != nullptr ? node_index(box_parent(scene, tables, i, *row)) : i;
+    return row != nullptr ? node_index(box_parent(scene, i, *row)) : i;
   }
 
   /// Mirrors `display: contents` node `i` (view-less): a node that just lost its box (or appeared)
   /// hands its children to its box ancestor. Their frames need no extra pass: layout places a
   /// contents node's zero rect at its box ancestor's origin, so a child's rect relative to its scene
   /// parent (what `moved_indices` tracks) equals its `local` relative to the box ancestor.
-  void visit_contents(const SceneReader& scene, const SceneTables& tables, Adapter& adapter, uint32_t i,
+  void visit_contents(const SceneReader& scene, Adapter& adapter, uint32_t i,
                       const TextStyle& style) {
     Entry& e = entries_[i];
     const NveNodeRow& row = *scene.row(i);
     const uint32_t id = make_node_id(i, row.generation);
     const bool entered = !e.contents || e.id != id;
     if (e.live) destroy(i, adapter);  // box -> contents: its view goes, its children reattach
-    if (entered) relink_.push_back(node_index(box_parent(scene, tables, i, row)));
+    if (entered) relink_.push_back(node_index(box_parent(scene, i, row)));
     users_.clear(i);
     const bool style_changed = entered || !same_applied(e, style);
     e.id = id;
@@ -435,8 +435,8 @@ class RetainedTree {
     Entry& e = entries_[i];
     e.stamp = epoch_;
     const TextStyle style = resolve_style(scene, tables, i);
-    if (is_display_contents(tables, i)) {
-      visit_contents(scene, tables, adapter, i, style);
+    if (is_display_contents(scene, i)) {
+      visit_contents(scene, adapter, i, style);
       return;
     }
     const NodeData node = read_node(scene, tables, i, style);
@@ -492,7 +492,7 @@ class RetainedTree {
     const std::optional<NodeGeometry> g = read_geometry(scene, tables, i);
     if (!g || g->id != e.id) return;
     kids_.clear();
-    for_each_box_child(scene, tables, i, [&](uint32_t child) {
+    for_each_box_child(scene, i, [&](uint32_t child) {
       if (tables.overlay.has(node_index(child))) return;  // hoisted into the top layer
       if (Handle* h = find(child)) kids_.push_back(h);
     });

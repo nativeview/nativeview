@@ -213,6 +213,8 @@ public final class PackedSceneBuilder {
     private final List<Integer> hiddenOverlays = new ArrayList<>();
     private int closeTargetIndex;
     private int topmostModalIndex;
+    /** The {@code box_kinds} scene fact per node slot ({@code BOX_KIND_BOX} by default). */
+    private final byte[] boxKinds;
     private int[] dirty;
     private int[] moved = new int[0];
     private int[] removed = new int[0];
@@ -231,6 +233,7 @@ public final class PackedSceneBuilder {
         inline = new boolean[capacity];
         nodeToParagraph = new int[capacity];
         rects = new float[capacity * 4];
+        boxKinds = new byte[capacity];
         java.util.Arrays.fill(generation, 1);
         java.util.Arrays.fill(primary, NveAbi.PRIMARY_SLOT_NONE);
         java.util.Arrays.fill(nodeToParagraph, NveRuntimeAbi.PARAGRAPH_NONE);
@@ -411,6 +414,12 @@ public final class PackedSceneBuilder {
         return this;
     }
 
+    /** The {@code box_kinds} scene fact of node {@code nodeIndex}: {@code NveRuntimeAbi.BOX_KIND_*}. */
+    public PackedSceneBuilder boxKind(int nodeIndex, int kind) {
+        boxKinds[nodeIndex] = (byte) kind;
+        return this;
+    }
+
     /** The {@code topmost_modal} scene fact: node {@code nodeIndex} ({@code 0}: none). */
     public PackedSceneBuilder topmostModal(int nodeIndex) {
         topmostModalIndex = nodeIndex;
@@ -574,6 +583,9 @@ public final class PackedSceneBuilder {
         s[S_FACT_TOP_LAYER_STATES] = tlBuf;
         s[S_FACT_CLOSE_TARGET] = buf(4).putInt(0, closeTargetIndex == 0 ? 0 : nodeId(closeTargetIndex));
         s[S_FACT_TOPMOST_MODAL] = buf(4).putInt(0, topmostModalIndex == 0 ? 0 : nodeId(topmostModalIndex));
+        final ByteBuffer bkBuf = buf(capacity);
+        for (int i = 0; i < capacity; i++) bkBuf.put(i, boxKinds[i]);
+        s[S_FACT_BOX_KINDS] = bkBuf;
         for (int t = 0; t < tables.size(); t++) {
             tables.get(t).writeSlabs(s, S_TABLES + t * TABLE_SLAB_STRIDE, capacity, this::nodeId);
         }

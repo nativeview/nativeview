@@ -90,7 +90,7 @@ function open(ovs: readonly Ov[], states?: Uint8Array): SceneReader {
     removedIds: new DataView(new ArrayBuffer(0)),
     scrollOffsets: scroll,
     overlays: items,
-    facts: sceneFactEntries({ topLayerStates: tl }),
+    facts: sceneFactEntries({ topLayerStates: tl, boxKinds: new Uint8Array(tl.length) }),
   });
 }
 

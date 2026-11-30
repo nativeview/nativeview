@@ -149,7 +149,7 @@ export function linearMemory(tableWords = 6): Frame {
   place('resources', asBytes(words([10, 20])));
   // Scene facts: the entries' bytes, then the `NveSceneFact` table pointing at them.
   const fl = WASM32.sceneFact;
-  const entries = sceneFactEntries({ topLayerStates: new Uint8Array(CAP) });
+  const entries = sceneFactEntries({ topLayerStates: new Uint8Array(CAP), boxKinds: new Uint8Array(CAP) });
   const factTable = new Uint8Array(entries.length * fl.size);
   const factView = new DataView(factTable.buffer);
   entries.forEach((e, i) => {
@@ -193,7 +193,7 @@ export function linearMemory(tableWords = 6): Frame {
     [WASM32.textSlab, at.text!], [WASM32.childrenSlab, at.children!], [WASM32.dirtyIndices, at.dirty!],
     [WASM32.removedIds, at.removed!], [WASM32.tables, tables], [WASM32.scrollOffsets, at.scroll!],
     [WASM32.dirtyResources, at.resources!], [WASM32.movedIndices, at.moved!],
-    [WASM32.facts, at.facts!], [WASM32.factCount, 3],
+    [WASM32.facts, at.facts!], [WASM32.factCount, entries.length],
   ] as const) mem.setUint32(view + off, v, true);
   return { memory, mem, view, at };
 }
@@ -207,13 +207,14 @@ export function expectScene(kind: SceneErrorKind, fn: () => unknown, what: strin
 }
 
 export function slabs(over: Partial<SceneSlabs>): SceneSlabs {
+  const factCap = Number.isInteger(over.nodeCapacity) && over.nodeCapacity! >= 0 && over.nodeCapacity! <= 64 ? over.nodeCapacity! : 1;
   const empty = new DataView(new ArrayBuffer(0));
   return {
     expectedSchema: SCHEMA, schemaHash: SCHEMA, frameId: Key64.ZERO, nodeCapacity: 1,
     rows: new DataView(new ArrayBuffer(NODE_ROW_BYTES)), rects: new DataView(new ArrayBuffer(LAYOUT_RECT_BYTES)),
     textSlab: new Uint8Array(0), childrenSlab: empty, dirtyIndices: empty, removedIds: empty,
     // Hostile capacities (NaN, -1, ...) fail before the facts: any small table will do.
-    facts: sceneFactEntries({ topLayerStates: new Uint8Array(Number.isInteger(over.nodeCapacity) && over.nodeCapacity! >= 0 && over.nodeCapacity! <= 64 ? over.nodeCapacity! : 1) }),
+    facts: sceneFactEntries({ topLayerStates: new Uint8Array(factCap), boxKinds: new Uint8Array(factCap) }),
     ...over,
   };
 }

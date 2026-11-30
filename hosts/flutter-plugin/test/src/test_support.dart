@@ -278,7 +278,7 @@ final class SceneBuilder {
       paragraphText: _paragraphs.isEmpty ? null : _paragraphText.toBytes(),
       overlays: _overlays.isEmpty ? null : Uint32List.fromList(_overlays),
       facts: sceneFactEntries(
-          topLayerStates: _topLayerStates(cap), closeTarget: closeTarget, topmostModal: topmostModal),
+          topLayerStates: _topLayerStates(cap), boxKinds: Uint8List(cap), closeTarget: closeTarget, topmostModal: topmostModal),
     );
   }
 

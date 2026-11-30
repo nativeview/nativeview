@@ -82,6 +82,14 @@ nve_abi_macros::abi_consts! {
     pub const NVE_TOP_LAYER_STATE_HOISTED: u8 = 1;
     /// `top_layer_states` scene fact: closed overlay root; its subtree stays alive but hidden.
     pub const NVE_TOP_LAYER_STATE_HIDDEN: u8 = 2;
+    /// `box_kinds` scene fact: the node generates a box (also every inline run of a rendered
+    /// paragraph, which the paragraph root lays out).
+    pub const NVE_BOX_KIND_BOX: u8 = 0;
+    /// `box_kinds` scene fact: effective `display: contents` (no box, no native view; its
+    /// children attach to the nearest box-generating ancestor).
+    pub const NVE_BOX_KIND_CONTENTS: u8 = 1;
+    /// `box_kinds` scene fact: effectively `display: none` (its native view hides its subtree).
+    pub const NVE_BOX_KIND_NONE: u8 = 2;
     /// Sentinel value in `NveSceneView::node_to_paragraph` meaning the node is not a paragraph root.
     #[nve_abi(hex)]
     pub const NVE_PARAGRAPH_NONE: u32 = u32::MAX;

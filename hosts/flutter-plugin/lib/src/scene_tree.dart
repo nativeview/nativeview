@@ -83,10 +83,9 @@ final class NveSceneTree {
   /// (`HIDDEN`) stay alive in the runtime but are omitted from paint, hit-testing, and semantics.
   bool isTopLayerRoot(int index) => s.overlays.topLayerState(s.nodeId(index)) != nveTopLayerStateNone;
 
-  bool isDisplayNone(int index) {
-    final row = s.rowOf(layout, index);
-    return row >= 0 && layout!.enumValue(row, LayoutTable.display) == NveDisplay.none;
-  }
+  /// Effectively `display: none`: the runtime's `box_kinds` fact (the full cascade incl. `show_on`,
+  /// `@media`, `@container`, state rules, a closed overlay), never the raw `layout.display` row.
+  bool isDisplayNone(int index) => s.facts.boxKindsAt(index) == nveBoxKindNone;
 
   /// `Visual.overflow_x / overflow_y` clips children.
   bool clipsChildren(int index) {

@@ -174,7 +174,7 @@ void runRuntimeIngress(Check c) {
   final factTable = NativeHeap.zeroed<NveSceneFact>(nveSceneFactMax * ffi.sizeOf<NveSceneFact>());
   try {
     void bindFacts(int cap) {
-      final entries = sceneFactEntries(topLayerStates: Uint8List(cap));
+      final entries = sceneFactEntries(topLayerStates: Uint8List(cap), boxKinds: Uint8List(cap));
       for (var i = 0; i < entries.length; i++) {
         final e = entries[i];
         (factTable + i).ref

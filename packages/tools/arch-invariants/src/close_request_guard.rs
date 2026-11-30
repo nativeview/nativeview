@@ -175,7 +175,7 @@ pub const REMOVED_HOST_DERIVATIONS: [&str; 7] = [
 /// Lines (the send's own included) within which a `close` send must show its light-dismiss gate.
 const GATE_WINDOW: usize = 12;
 
-fn is_host_test_path(rel: &str) -> bool {
+pub(crate) fn is_host_test_path(rel: &str) -> bool {
     let fname = rel.rsplit('/').next().unwrap_or(rel);
     ["/test/", "/tests/", "/Tests/", "/e2e/", "/androidTest/"].iter().any(|d| rel.contains(d))
         || fname.contains("test")
@@ -184,7 +184,7 @@ fn is_host_test_path(rel: &str) -> bool {
         || fname.contains(".generated.")
 }
 
-fn is_comment(line: &str) -> bool {
+pub(crate) fn is_comment(line: &str) -> bool {
     let t = line.trim_start();
     ["//", "/*", "*", "#"].iter().any(|c| t.starts_with(c))
 }

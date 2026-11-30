@@ -92,7 +92,7 @@ final class NveViewStyle {
 
     /** Background, border, radius, opacity, z order, and visibility from `nve.visual` / `nve.overlay`. */
     static void applyBox(View view, ViewState st, Tables t, SceneReader s, int index, float density) {
-        final boolean displayNone = SceneSemantics.displayNone(s, t, index);
+        final boolean displayNone = SceneSemantics.displayNone(s, index);
         final int row = s.rowOf(t.visual, index);
         if (row < 0) {
             view.setBackground(null);

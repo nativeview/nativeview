@@ -68,7 +68,7 @@ SceneReader _open(List<_Ov> ovs, {Uint8List? states, Uint32List? items}) {
     removedIds: Uint32List(0),
     scrollOffsets: scroll,
     overlays: words,
-    facts: sceneFactEntries(topLayerStates: tl),
+    facts: sceneFactEntries(topLayerStates: tl, boxKinds: Uint8List(tl.length)),
   );
 }
 

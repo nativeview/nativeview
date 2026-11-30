@@ -234,6 +234,12 @@ class SceneReader {
   /// The frame's validated scene facts (`close_target()`, `topmost_modal()`, ...).
   [[nodiscard]] const SceneFacts& facts() const noexcept { return facts_; }
 
+  /// O(1) `NVE_BOX_KIND_*` of node slot `index` (the `box_kinds` fact): its own effective display
+  /// under the runtime's cascade (`show_on`, `@media`, `@container`, state rules, closed overlay,
+  /// hidden input), never the raw `nve.layout.display` base row. Per node, not inherited: hiding a
+  /// `NONE` node's native view hides its subtree. Out-of-range slots read `BOX`.
+  [[nodiscard]] uint8_t box_kind(uint32_t index) const noexcept { return facts_.box_kinds_at(index); }
+
   /// O(1) top-layer state of packed `NodeId` (`NVE_TOP_LAYER_STATE_*`, the `top_layer_states`
   /// fact): `HOISTED` for an effectively-open top-layer root, `HIDDEN` for a closed overlay root
   /// (keep its subtree alive but hidden), `NONE` otherwise and for stale / out-of-range ids.

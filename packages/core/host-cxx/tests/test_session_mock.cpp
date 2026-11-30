@@ -55,7 +55,8 @@ void test_scene_reader_and_session_mock() {
       NveLayoutRect{0.0f, 0.0f, 0.0f, 0.0f},
       NveLayoutRect{10.0f, 20.0f, 120.0f, 40.0f},
   };
-  nve::host::SceneFactsTable facts{.top_layer_states = {NVE_TOP_LAYER_STATE_NONE, NVE_TOP_LAYER_STATE_NONE}};
+  nve::host::SceneFactsTable facts{.top_layer_states = {NVE_TOP_LAYER_STATE_NONE, NVE_TOP_LAYER_STATE_NONE},
+                                   .box_kinds = {NVE_BOX_KIND_BOX, NVE_BOX_KIND_BOX}};
   state.view = NveSceneView{};
   state.view.schema_hash = NVE_RUNTIME_SCHEMA_HASH;
   state.view.frame_id = 3u;

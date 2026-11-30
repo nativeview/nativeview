@@ -444,8 +444,10 @@ void test_live_kitchen_sink_if_configured() {
   NVE_CHECK(find_label("NVE Kitchen Sink") != nullptr && find_label("Count: 0") != nullptr);
   size_t measured = 0u;
   for (GtkWidget* l : labels) {
-    // Our text views only (not GTK-internal labels such as an entry's placeholder).
-    if (g_object_get_data(G_OBJECT(l), kViewKey) == nullptr || !gtk_widget_get_visible(l) ||
+    // Our text views only (not GTK-internal labels such as an entry's placeholder), and only
+    // effectively visible ones: a `display: none` ancestor (e.g. the `show_on`-hidden mobile nav at
+    // desktop width) hides its subtree through its own widget, not each descendant's flag.
+    if (g_object_get_data(G_OBJECT(l), kViewKey) == nullptr || !gtk_widget_is_visible(l) ||
         label_text(l).empty()) {
       continue;
     }

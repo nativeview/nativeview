@@ -60,7 +60,7 @@ void test_scene_over_generated_runtime_view() {
                            1u, 0u, 0u, 0u, row.data(), nullptr, nullptr, nullptr, nullptr};
   const std::array<NveNodeRow, 1> rows = {NveNodeRow{}};
   const std::array<NveLayoutRect, 1> rects = {NveLayoutRect{}};
-  nve::host::SceneFactsTable facts{.top_layer_states = {NVE_TOP_LAYER_STATE_NONE}};
+  nve::host::SceneFactsTable facts{.top_layer_states = {NVE_TOP_LAYER_STATE_NONE}, .box_kinds = {NVE_BOX_KIND_BOX}};
   const char text[] = "hi";
   NveSceneView view{};
   view.schema_hash = NVE_RUNTIME_SCHEMA_HASH;

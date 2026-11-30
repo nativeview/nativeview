@@ -28,6 +28,13 @@ struct SceneBuilder {
     var paragraphRuns: [NveTextRun] = []
     var paragraphText: [UInt8] = []
     var overlays: [NveOverlayItem] = []
+    /// The `box_kinds` scene fact by node slot (`NVE_BOX_KIND_BOX` when absent): the runtime's
+    /// effective display, which hosts read instead of the raw `nve.layout.display` row.
+    var boxKinds: [Int: UInt8] = [:]
+
+    mutating func boxKind(_ id: NodeId, _ kind: UInt32) {
+        boxKinds[id.index] = UInt8(kind)
+    }
 
     mutating func addOverlay(
         _ id: NodeId, rect: CGRect, flags: UInt16 = 0, layer: UInt8 = 1, anchor: NodeId = .null,
@@ -319,6 +326,7 @@ final class MockRuntime: @unchecked Sendable {
         let scrollOffsets = scroll.keys.sorted().map { NveScrollOffset(node_id: $0, x: scroll[$0]!.0, y: scroll[$0]!.1) }
         facts = SceneFactsTable(nodeCapacity: scene.rows.count) { NveSceneFact(fact_id: $0, stride: $1, count: $2, data: $3) }
         for (slot, state) in scene.topLayerStates().enumerated() { facts.topLayerStates[slot] = state }
+        for (slot, kind) in scene.boxKinds { facts.boxKinds[slot] = kind }
         (facts.topmostModal, facts.closeTarget) = scene.topLayerFacts()
         view = NveSceneView(
             schema_hash: schema, frame_id: frameId, node_capacity: UInt32(scene.rows.count),

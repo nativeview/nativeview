@@ -31,6 +31,7 @@ struct Recorder {
     std::string family;  // owned copy: the scene's text slab moves between frames
     std::vector<uint32_t> children;
     uint32_t attached_to = 0u;  // parent view id the adapter linked this view under (1 = root)
+    bool hidden = false;        // `NodeData::hidden()` (effective display:none, visibility, opacity)
     int updates = 0;
     int moves = 0;
   };
@@ -61,6 +62,7 @@ struct Recorder {
     h->image_src = n.image.src;
     h->value = std::string(n.input.value);
     h->label = std::string(n.a11y.label);
+    h->hidden = n.hidden();
     ++h->updates;
   }
   void update_root(const NodeData&) { ++root_updates; }

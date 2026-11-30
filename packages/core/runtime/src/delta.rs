@@ -13,8 +13,17 @@
 //! moving under another parent, dirties every text / text-input descendant inheriting it
 //! (paint-only edits move no rect), so retained hosts restyle exactly `dirty` instead of walking
 //! the whole tree.
+//!
+//! The same relayout pass publishes each slot's `box_kinds` fact (`NVE_BOX_KIND_*`): the node's
+//! own effective box under the scene's full style cascade (`show_on`, `@media`, `@container`,
+//! state rules, closed overlay, hidden input), like CSS's computed `display`, so hosts never
+//! re-derive it from the raw `nve.layout.display` base row. It is per node, not inherited: a
+//! native view hierarchy hides a hidden root's subtree, and a kept-alive closed overlay's subtree
+//! keeps its kinds (no view churn across close / reopen). A slot whose kind flips joins `dirty`,
+//! so hosts re-read its visibility even when its rect did not move.
 
-use nve_abi::NveLayoutRect;
+use nve_abi::{NVE_BOX_KIND_BOX, NVE_BOX_KIND_CONTENTS, NVE_BOX_KIND_NONE, NveLayoutRect};
+use nve_layout::EffectiveBox;
 use nve_abi::table::effect;
 use nve_layout::{ParagraphStore, TopLayerIndex};
 use nve_tables::tables::{TextContent, TextInput, Typography};
@@ -26,6 +35,8 @@ pub(crate) struct SceneDelta {
     pub(crate) rects: Vec<NveLayoutRect>,
     /// Published box of each node slot relative to its parent's rect (absolute for roots).
     locals: Vec<NveLayoutRect>,
+    /// Published `NVE_BOX_KIND_*` per node slot (the `box_kinds` scene fact).
+    pub(crate) box_kinds: Vec<u8>,
     pub(crate) dirty: Vec<u32>,
     pub(crate) moved: Vec<u32>,
     pub(crate) removed: Vec<u32>,
@@ -54,11 +65,15 @@ impl SceneDelta {
         self.clear_sets();
         self.rects.clear();
         self.locals.clear();
+        self.box_kinds.clear();
     }
 
     /// Records one committed frame. `layout_of` reads the new layout; it is consulted only when
     /// `laid_out` (otherwise every rect is unchanged). Hoisted top-layer roots publish their
     /// absolute rect as their local box (their containing block is the viewport).
+    /// `effective_box` is a node's own effective box under the scene's cascade (one query per
+    /// live non-inline non-root node per relayout).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn record(
         &mut self,
         store: &NodeStore,
@@ -67,10 +82,12 @@ impl SceneDelta {
         top_layer: &TopLayerIndex,
         laid_out: bool,
         layout_of: impl Fn(NodeId) -> Option<NveLayoutRect>,
+        effective_box: impl Fn(NodeId) -> EffectiveBox,
     ) {
         let cap = store.capacity();
         self.rects.resize(cap, NveLayoutRect::default());
         self.locals.resize(cap, NveLayoutRect::default());
+        self.box_kinds.resize(cap, NVE_BOX_KIND_BOX);
         if self.stamp.len() < cap {
             self.stamp.resize(cap, 0);
         }
@@ -118,6 +135,18 @@ impl SceneDelta {
         // slot than its child, so `rects` may not hold it yet).
         for idx in 1..cap {
             let id = store.id_at(idx).filter(|&nid| !store.is_inline(nid));
+            let kind = match id {
+                Some(id) if id != NodeId::ROOT => box_kind(effective_box(id)),
+                // Dead and inline slots (inline runs render through their paragraph root, whose
+                // hidden runs carry `NVE_TEXT_RUN_FLAG_HIDDEN`); the root is the viewport box.
+                _ => NVE_BOX_KIND_BOX,
+            };
+            if self.box_kinds[idx] != kind {
+                self.box_kinds[idx] = kind;
+                if id.is_some() {
+                    self.mark(idx, true);
+                }
+            }
             let r = id.and_then(&layout_of).unwrap_or_default();
             self.rects[idx] = r;
             // Dead and inline slots reset to the default box, so reused or promoted slots compare
@@ -214,6 +243,18 @@ impl SceneDelta {
                 self.moved.push(idx as u32);
             }
         }
+    }
+}
+
+/// The `NVE_BOX_KIND_*` of an effective box.
+#[inline]
+fn box_kind(b: EffectiveBox) -> u8 {
+    if b.is_none() {
+        NVE_BOX_KIND_NONE
+    } else if b.is_contents() {
+        NVE_BOX_KIND_CONTENTS
+    } else {
+        NVE_BOX_KIND_BOX
     }
 }
 

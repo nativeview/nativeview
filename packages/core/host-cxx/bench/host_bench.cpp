@@ -65,6 +65,7 @@ struct Frame {
     rows.resize(capacity);
     rects.resize(capacity);
     facts.top_layer_states.assign(capacity, static_cast<uint8_t>(NVE_TOP_LAYER_STATE_NONE));
+    facts.box_kinds.assign(capacity, static_cast<uint8_t>(NVE_BOX_KIND_BOX));
     table_rows.assign(static_cast<size_t>(capacity) * kTableWords, 0u);
     const uint32_t pages = (capacity + NVE_ROW_INDEX_PAGE_LEN - 1u) / NVE_ROW_INDEX_PAGE_LEN;
     sparse_dir.resize(pages);

@@ -2,6 +2,7 @@ package dev.nve.host;
 
 import static dev.nve.host.generated.NveJniFrame.*;
 
+import dev.nve.host.generated.NveRuntimeAbi;
 import dev.nve.host.generated.NveSceneFacts;
 import dev.nve.host.generated.NveTables;
 import java.nio.ByteBuffer;
@@ -218,13 +219,14 @@ final class RuntimeSceneTest {
     }
 
     static void semantics(Check c) {
-        final PackedSceneBuilder b = new PackedSceneBuilder(8, 1L, 1)
+        final PackedSceneBuilder b = new PackedSceneBuilder(9, 1L, 1)
                 .node(2, 1, 0, 0, 100, 40)
                 .node(3, 2, 0, 0, 80, 20)
                 .node(4, 1, 0, 0, 50, 20)
                 .node(5, 1, 0, 0, 50, 20)
                 .node(6, 1, 0, 0, 50, 20)
-                .node(7, 1, 0, 0, 50, 20);
+                .node(7, 1, 0, 0, 50, 20)
+                .node(8, 1, 0, 0, 50, 20);
         b.table(NveTables.Interaction.KEY, 0, NveTables.Interaction.WORDS, NveTables.Interaction.DENSE)
                 .setEvents(2, NveTables.Interaction.EVENTS_WORD, NveTables.Values.InteractionEventSet.PRESS)
                 .setEvents(4, NveTables.Interaction.EVENTS_WORD, NveTables.Values.InteractionEventSet.PRESS)
@@ -238,21 +240,26 @@ final class RuntimeSceneTest {
                 .set(3, NveTables.Typography.COLOR, 0xFF445566);
         b.table(NveTables.Text.KEY, 2, NveTables.Text.WORDS, NveTables.Text.DENSE)
                 .set(3, NveTables.Text.TEXT, "hi");
+        // The raw base row says `flex`, but the runtime's cascade (e.g. a failing `show_on`) hid 5,
+        // and 6 is a closed overlay: hosts read the `box_kinds` fact, never the raw column.
         b.table(NveTables.Layout.KEY, 3, NveTables.Layout.WORDS, NveTables.Layout.DENSE)
-                .set(5, NveTables.Layout.DISPLAY, NveTables.Values.Display.NONE);
+                .set(5, NveTables.Layout.DISPLAY, NveTables.Values.Display.FLEX)
+                .set(8, NveTables.Layout.DISPLAY, NveTables.Values.Display.NONE);
         b.table(NveTables.Overlay.KEY, 4, NveTables.Overlay.WORDS, NveTables.Overlay.DENSE)
                 .set(6, NveTables.Overlay.OPTIONS, 0)
                 .set(7, NveTables.Overlay.OPTIONS, NveTables.Values.OverlayFlags.OPEN);
+        b.boxKind(5, NveRuntimeAbi.BOX_KIND_NONE).boxKind(6, NveRuntimeAbi.BOX_KIND_NONE);
         final SceneReader s = b.attach(new SceneReader());
         final SceneSemantics.Tables t = new SceneSemantics.Tables().bind(s);
         c.that(SceneSemantics.pressable(s, t, 2), "press event bit without disabled is pressable");
         c.that(!SceneSemantics.pressable(s, t, 4) && SceneSemantics.disabled(s, t, 4), "disabled overrides press bit");
         c.that(!SceneSemantics.pressable(s, t, 3), "node without interaction row is not pressable");
         c.that(SceneSemantics.kindOf(s, t, 3) == SceneSemantics.Kind.TEXT, "leaf text node kind");
-        c.that(!SceneSemantics.displayNone(s, t, 2), "default node is not displayNone");
-        c.that(SceneSemantics.displayNone(s, t, 5), "Layout.Display.NONE is displayNone");
-        c.that(SceneSemantics.displayNone(s, t, 6), "closed Overlay (!OPEN) is displayNone");
-        c.that(!SceneSemantics.displayNone(s, t, 7), "open Overlay (OPEN) is not displayNone");
+        c.that(!SceneSemantics.displayNone(s, 2), "default node is not displayNone");
+        c.that(SceneSemantics.displayNone(s, 5), "box_kinds NONE is displayNone whatever the raw display");
+        c.that(SceneSemantics.displayNone(s, 6), "closed Overlay (box_kinds NONE) is displayNone");
+        c.that(!SceneSemantics.displayNone(s, 7), "open Overlay (box_kinds BOX) is not displayNone");
+        c.that(!SceneSemantics.displayNone(s, 8), "a raw Display.NONE row alone is not the effective display");
         final SceneSemantics.TextStyle ts = new SceneSemantics.TextStyle().resolve(s, t, 3);
         c.eq(ts.color, 0xFF445566, "explicit child color wins");
         c.that(ts.fontSize == 20f, "root font size inherited across parent");

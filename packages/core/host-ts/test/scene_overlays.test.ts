@@ -42,7 +42,7 @@ test('top-layer overlays and ingress rejections', () => {
     dirtyIndices: new DataView(f.memory, f.at.dirty!, 8),
     removedIds: new DataView(f.memory, f.at.removed!, 4),
     // Slot 2 hoisted (the open overlay), slot 3 hidden (a closed overlay root).
-    facts: sceneFactEntries({ topLayerStates: STATES }),
+    facts: sceneFactEntries({ topLayerStates: STATES, boxKinds: new Uint8Array(CAP) }),
     ...over,
   });
   const mkOverlay = (nid: number, x: number, y: number, w: number, h: number, flags: number, layer: number, pad = 0, anchor = 0): DataView => {
@@ -80,23 +80,24 @@ test('top-layer overlays and ingress rejections', () => {
   assert.equal(ov.topLayerState(NODE_ID(99, 0)), NONE, 'out of range');
   // Scene facts: read back, then every table / element / cross-fact violation.
   const open = mkOverlay(NODE_ID(2, 2), 0, 0, 10, 10, 1, 1);
-  const withFacts = (facts: Parameters<typeof sceneFactEntries>[0]) => mkSlabs({ overlays: open, facts: sceneFactEntries(facts) });
+  const withFacts = (facts: Omit<Parameters<typeof sceneFactEntries>[0], "boxKinds"> & { boxKinds?: Uint8Array }) => mkSlabs({ overlays: open, facts: sceneFactEntries({ boxKinds: new Uint8Array(CAP), ...facts }) });
   const factScene = new SceneReader(withFacts({ topLayerStates: STATES, closeTarget: NODE_ID(2, 2), topmostModal: NODE_ID(2, 2) }));
   assert.deepEqual([factScene.facts.closeTarget, factScene.facts.topmostModal], [NODE_ID(2, 2), NODE_ID(2, 2)]);
   assert.equal(s.facts.closeTarget, 0, 'no close target by default');
   expectScene('invalidSceneFact', () => new SceneReader(withFacts({ topLayerStates: STATES.subarray(0, CAP - 1) })), 'short topLayerStates');
   expectScene('invalidSceneFact', () => new SceneReader(withFacts({ topLayerStates: Uint8Array.of(0, HIDDEN + 1, HOISTED, 0) })), 'state out of range');
+  expectScene('invalidSceneFact', () => new SceneReader(withFacts({ topLayerStates: STATES, boxKinds: Uint8Array.of(0, 1, 2, 3) })), 'box kind out of range');
   expectScene('invalidSceneFact', () => new SceneReader(withFacts({ topLayerStates: STATES, closeTarget: NODE_ID(2, 9) })), 'stale close target');
   expectScene('invalidSceneFact', () => new SceneReader(withFacts({ topLayerStates: STATES, topmostModal: NODE_ID(99, 0) })), 'modal out of range');
   expectScene('invalidTopLayerState', () => new SceneReader(withFacts({ topLayerStates: STATES, topmostModal: NODE_ID(3, 1) })), 'hidden modal');
-  const good = sceneFactEntries({ topLayerStates: STATES });
+  const good = sceneFactEntries({ topLayerStates: STATES, boxKinds: new Uint8Array(CAP) });
   expectScene('invalidSceneFact', () => new SceneReader(mkSlabs({ overlays: open, facts: good.slice(1) })), 'missing fact');
   expectScene('invalidSceneFact', () => new SceneReader(mkSlabs({ overlays: open, facts: [...good, good[1]!] })), 'duplicate fact');
   expectScene('invalidSceneFact', () => new SceneReader(mkSlabs({ overlays: open, facts: [...good, { ...good[1]!, idLo: good[1]!.idLo ^ 1 }] })), 'unknown fact');
-  expectScene('invalidSceneFact', () => new SceneReader(mkSlabs({ overlays: open, facts: [good[0]!, { ...good[1]!, stride: 2 }, good[2]!] })), 'scalar stride');
+  expectScene('invalidSceneFact', () => new SceneReader(mkSlabs({ overlays: open, facts: [good[0]!, { ...good[1]!, stride: 2 }, good[2]!, good[3]!] })), 'scalar stride');
   expectScene('invalidTopLayerState', () => new SceneReader(mkSlabs({
     overlays: mkOverlay(NODE_ID(2, 2), 0, 0, 10, 10, 0, 1),
-    facts: sceneFactEntries({ topLayerStates: Uint8Array.of(NONE, NONE, HIDDEN, NONE) }),
+    facts: sceneFactEntries({ topLayerStates: Uint8Array.of(NONE, NONE, HIDDEN, NONE), boxKinds: new Uint8Array(CAP) }),
   })), 'overlay not hoisted');
   expectScene('invalidOverlay', () => new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 2), 0, 0, 10, 10, NVE_OVERLAY_FLAG_MASK + 1, 1) })), 'unknown flag bit');
   expectScene('invalidOverlay', () => new SceneReader(mkSlabs({ overlays: mkOverlay(NODE_ID(2, 2), 0, 0, 10, 10, 0, NVE_OVERLAY_LAYER_MAX + 1) })), 'layer past max');

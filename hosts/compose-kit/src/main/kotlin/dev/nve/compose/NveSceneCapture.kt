@@ -348,7 +348,7 @@ object NveSceneCapture {
 
     private fun copy(b: ByteBuffer): ByteArray = ByteArray(b.remaining()).also { b.duplicate().get(it) }
     private fun box(s: SceneReader, t: Tables, i: Int): NveBox {
-        val displayNone = SceneSemantics.displayNone(s, t, i)
+        val displayNone = SceneSemantics.displayNone(s, i)
         val r = s.rowOf(t.visual, i)
         if (r < 0) return if (displayNone) NveBox(visible = false) else NveBox()
         val v = t.visual!!

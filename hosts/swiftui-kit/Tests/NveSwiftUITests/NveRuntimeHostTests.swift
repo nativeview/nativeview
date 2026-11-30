@@ -525,6 +525,10 @@ final class NveRuntimeHostTests: XCTestCase {
         s.sparse(NveTables.Overlay.key, words: NveTables.Overlay.words, defaults: NveTables.Overlay.defaults, openOverlay) {
             SceneBuilder.put(&$0, NveTables.Overlay.options, NveOverlayFlags.open)
         }
+        // The runtime's effective display (a raw `display: none` row, a closed overlay): hosts
+        // hide on the `box_kinds` fact, never on the raw column.
+        s.boxKind(hiddenLayout, nveBoxKindNone)
+        s.boxKind(closedOverlay, nveBoxKindNone)
         s.text(hiddenLayoutChild, "Hidden Layout")
         s.text(closedOverlayChild, "Closed Modal")
         s.text(openOverlayChild, "Open Modal")

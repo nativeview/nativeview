@@ -63,9 +63,6 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
   - Win32 / Direct2D top-layer paths (`NveWinOverlay.cpp` focus, D2D scrim) are tested only through the portable core on macOS: run `nve_windows_shell_test` on `samuel-pc`.
   - Native `nve pair` client: the pair server never routes close requests (the paired host owns the scene; the Web client's browser close watchers close natively). A future native pair client needs a wire message carrying the app's `DispatchResult::CLOSE_REQUEST` for the dispatched `EventBatch`, routed client-side through `LaidOutScene::dispatch_routing_close_request`.
 
-- [ ] **`ShowOn` / media-query display-none never reaches the scene (native live kitchen-sink suites fail)**
-  - `resolve_effective_box_flags` hides a `ShowOn(MediaQuery::max_width(899))` subtree (kitchen-sink `ks-mobile-nav` at 1280 px) only in layout. `host::is_display_none` does not see it, so native hosts mount those nodes as visible with a 0x0 rect. With `NVE_TEST_KITCHEN_SINK_DYLIB` set this fails `gtk_shell_test.cpp:452`, `qt_shell_test.cpp:513` and `windows_shell_test.cpp:209`. Likely from the container-query commits `d965f3170` / `4f0c9ccc2` / `b85bedea0`. Publish the effective display state in the scene and add a guard.
-
 - [ ] **Tier-1 Core Controls Follow-Ups (Slice C landed)**
   - `Tabs` (`TabsContext::register_tab`) keeps the render-order roster that broke `RadioGroup` on keyed reorders (Dioxus re-runs moved children in pre-move order; never unregisters): make it data-driven like `RadioGroup` or derive order from the live tree.
   - Focus event delivery diverges: Web `focusin`/`focusout` reach the nearest ancestor listener, native hosts (`DioxusSurface`, `skia-shell`) only the target. Pick one semantics for all hosts and guard it.
