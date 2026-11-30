@@ -50,6 +50,12 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 - [ ] **Track 3B — Native Host Linkage, Hardware Vulkan/D3D12 Verification & OS Parity (Post-Track 1B-2)**
   - Run live MSVC `/W4 /WX` & native Win32 keyboard/IME/UIA (`nve_accessibility_windows.dll`) verification on Windows (`samuel-pc`; implementation + portable/zero-alloc tests landed in `75d4dbb1`), bind direct-FFI host services (Direct-First Phase 4) across native hosts directly against `libnve_runtime` (zero throwaway C++/JNI/Swift rewrites), and run real hardware Vulkan/D3D12 Skia parity tests on Linux/Windows GPUs (`samuel-pc`).
 
+- [ ] **Proposal: the runtime answers the top-layer press in one call (removes the Java / Dart / TS / C++ / Swift press ports)**
+  - Today every scene host ports `nve_layout::top_layer_press` (pinned by the `codegen abi` vectors, [INV:top-layer-policy-conformance]) and, so a press between frames still works, copies the overlay items plus a `nodeCapacity` parent-link snapshot per frame while an overlay is open (Java / Dart / TS: grow-only scratch, but still an O(slots) copy per frame).
+  - Proposal: a runtime slot `press_top_layer(handle, x, y, out_press, out_dismissed, cap)` that hit-tests (deepest painted node), runs the reference over the live scene and returns `{outcome, modal_barrier}` plus the dismissed ids; hosts send the closes (or the runtime enqueues them) and stop at `modal_barrier`.
+  - Gains: one implementation instead of six, no tree capture, no vectors to keep in sync, the hit contract enforced by construction. Costs: one owner-thread FFI round trip per pointer DOWN (the runtime hit test is already one), the press can no longer be decided while the scene is acquired (`inFrame`: hosts must defer it like `send`), and native-toolkit hosts (AppKit / UIKit / GTK / Qt / Win32), which hit-test their own widgets, would have to switch to the runtime's painted hit or keep a port.
+  - Decide with a prototype on Android + Flutter (DOWN latency, inFrame deferral) before deleting any port.
+
 - [ ] **TV, Watch & Spatial Platform Backends — On-Device TV & Android TV Host Follow-Ups (`f08be669` landed)**
   - Engine (`nve-tv`), backend key interceptor, `nve-tv-web` controller, Kitchen Sink `?tv=1` / `#nve-tv-toggle` dogfooding, live injected `navigator.getGamepads()` Chrome CDP E2E, and Tizen 6.5 / webOS UA emulation E2E (`tv_gamepad_e2e.mjs`) are landed; remaining: physical on-device Tizen/webOS hardware validation and Android TV host forwarding of Back (consumed by the Activity).
 
