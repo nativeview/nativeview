@@ -9,7 +9,7 @@
 mod overlay;
 mod semantics;
 
-pub use overlay::{light_dismiss_from, ClientRect, PressedOverlay};
+pub use overlay::ClientRect;
 #[cfg(target_arch = "wasm32")]
 pub use overlay::emulated_light_dismiss_count;
 use nve_backend_web::html::write_attr as push_attr;

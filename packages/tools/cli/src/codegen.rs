@@ -333,6 +333,10 @@ pub(crate) fn abi_generated_files(out_root: &Path) -> Result<Vec<nve_codegen::Ge
             .map_err(|e| format!("SvgPicture flat-op codec codegen failed: {e}"))?,
     );
     files.extend(nve_codegen::generate_image_cache_policy_files());
+    files.extend(
+        nve_codegen::generate_top_layer_vector_files(&crate::codegen_top_layer::top_layer_vectors())
+            .map_err(|e| format!("top-layer vector codegen failed: {e}"))?,
+    );
     files.extend(direct_spec_host_files(out_root)?);
     files.extend(crate::codegen_linking_contract::linking_contract_files());
     Ok(files)

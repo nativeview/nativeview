@@ -16,6 +16,7 @@ mod build;
 mod cargo_env;
 mod codegen;
 mod codegen_linking_contract;
+mod codegen_top_layer;
 mod dev;
 mod docs;
 mod doctor;

@@ -3,7 +3,7 @@
 
 use nve_abi::table::NVE_ROW_INDEX_PAGE_LEN;
 use nve_abi::{
-    slab_ptr, ArenaOffset, ByteLen, NveNodeRow, NveOverlayFlags, NveOverlayItem, NveSceneView,
+    slab_ptr, ArenaOffset, ByteLen, NveNodeRow, NveSceneView,
     NveScrollOffset, NveTableCommand, NVE_RUNTIME_SCHEMA_HASH,
 };
 use nve_layout::ScrollOffsets;
@@ -225,25 +225,8 @@ impl SurfaceState {
         }
 
         self.published_overlays.clear();
-        for ro in self.scene.open_overlays() {
-            let mut flags = NveOverlayFlags::NONE;
-            flags.set(NveOverlayFlags::MODAL, ro.is_modal);
-            flags.set(NveOverlayFlags::BACKDROP_SCRIM, ro.has_backdrop_scrim);
-            flags.set(NveOverlayFlags::LIGHT_DISMISS, ro.light_dismiss);
-            flags.set(NveOverlayFlags::CLOSE_ON_ESCAPE, ro.close_on_escape);
-            self.published_overlays.push(NveOverlayItem {
-                node_id: ro.node,
-                x: ro.origin_x,
-                y: ro.origin_y,
-                width: ro.width,
-                height: ro.height,
-                flags,
-                layer: ro.layer.into(),
-                _pad: 0,
-                backdrop_color: ro.backdrop_color.to_u32(),
-                anchor_node_id: ro.anchor,
-            });
-        }
+        self.published_overlays
+            .extend(self.scene.open_overlays().iter().map(|ro| ro.overlay_item()));
 
         let rows_slice = store.node_rows();
         let (facts, fact_count) = self.published_facts.publish(Some(&self.scene), rows_slice.len());

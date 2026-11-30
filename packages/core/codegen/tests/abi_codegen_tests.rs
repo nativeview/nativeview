@@ -81,7 +81,7 @@ fn templates_are_lf_only_and_under_650_lines() {
         }
     }
     // One template per generated file, plus the shared `c/records.h` macros.
-    assert_eq!(checked, 32, "one template per generated file");
+    assert_eq!(checked, 37, "one template per generated file");
 }
 
 #[test]
@@ -198,4 +198,41 @@ fn table_specs_are_validated_before_any_host_sees_them() {
     assert!(
         matches!(generate_table_files(&[&OK, &OK]), Err(CodegenError::Validation(m)) if m.contains("duplicate"))
     );
+}
+
+#[test]
+fn top_layer_vectors_spell_every_float_and_reject_unescapable_text() {
+    use nve_codegen::abi::top_layer_vectors::F;
+    use nve_codegen::{PressVector, TopLayerVectors, generate_top_layer_vector_files};
+    assert_eq!(F(50.0).c(), "50.0f");
+    assert_eq!(F(f32::NAN).java(), "Float.NaN");
+    assert_eq!(F(f32::NEG_INFINITY).swift(), "-Float.infinity");
+    assert_eq!(F(f32::INFINITY).dart(), "double.infinity");
+    assert_eq!(F(f32::NAN).ts(), "NaN");
+    let case = |name: &'static str| PressVector {
+        name,
+        tree: 0,
+        overlays: vec![nve_abi::NveOverlayItem { node_id: nve_abi::NodeId::new(3, 0), width: 1.0, height: 1.0, backdrop_color: 0xFF00_0000, ..Default::default() }],
+        x: f32::NAN,
+        y: 0.0,
+        hit: nve_abi::NodeId::NULL,
+        topmost_modal: nve_abi::NodeId::NULL,
+        close_target: nve_abi::NodeId::NULL,
+        outcome: "LightDismiss".into(),
+        modal_barrier: false,
+        until: nve_abi::NodeId::new(3, 0),
+        dismissed: vec![nve_abi::NodeId::new(3, 0)],
+    };
+    let ok = TopLayerVectors { trees: vec![vec![(nve_abi::NodeId::new(1, 0), nve_abi::NodeId::NULL), (nve_abi::NodeId::new(3, 0), nve_abi::NodeId::new(1, 0))]], press: vec![case("outside")], close_keys: vec![("Escape", true)] };
+    let files = generate_top_layer_vector_files(&ok).expect("renders");
+    assert_eq!(files.len(), 5);
+    assert!(files.iter().all(|f| f.relative_path.contains("top_layer_vectors.generated.") || f.relative_path.ends_with("TopLayerVectors.generated.swift") || f.relative_path.ends_with("generated/TopLayerVectors.java")));
+    assert!(files[2].content.contains("OverlaySlab.PRESS_LIGHT_DISMISS") && files[2].content.contains("0xFF000000"));
+    assert!(files[1].content.contains("outcome: .lightDismiss") && files[0].content.contains("PressOutcome::LightDismiss"));
+    let quoted = TopLayerVectors { press: vec![case("it's")], ..ok.clone() };
+    assert!(generate_top_layer_vector_files(&quoted).is_err(), "a quote would break the string literals");
+    let dangling = TopLayerVectors { trees: vec![], ..ok.clone() };
+    assert!(generate_top_layer_vector_files(&dangling).is_err(), "a case naming a missing tree");
+    let key = TopLayerVectors { close_keys: vec![("Esc\\", false)], ..ok };
+    assert!(generate_top_layer_vector_files(&key).is_err(), "a backslash key needs escaping");
 }

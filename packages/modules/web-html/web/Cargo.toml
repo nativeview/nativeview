@@ -12,6 +12,7 @@ nve-store = { workspace = true }
 nve-web-html = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+nve-layout = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = ["DomRect", "HtmlDialogElement", "HtmlElement", "MouseEvent", "PointerEvent"] }
 

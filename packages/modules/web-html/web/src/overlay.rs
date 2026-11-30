@@ -9,8 +9,8 @@
 //! no browser light dismiss — a non-escapable popover (`popover="manual"`, no close watcher), a
 //! backdrop-but-not-Escape `<dialog closedby="none">`, or a `closedby="any"` dialog in a browser
 //! without native `closedBy` — gets its outside press here, on primary `pointerdown` (press on
-//! DOWN like every native host; a drag from inside to outside never dismisses), with the same
-//! "hide popovers until" rule as `nve_layout::top_layer_press` over the open overlays in show
+//! DOWN like every native host; a drag from inside to outside never dismisses), with the one
+//! "hide popovers until" rule, `nve_layout::hide_popovers_until`, over the open overlays in show
 //! order. The `pointerdown` listener exists only while such an overlay is open.
 
 /// An overlay's border box in client (viewport) coordinates.
@@ -27,36 +27,6 @@ impl ClientRect {
     pub fn contains(&self, x: f64, y: f64) -> bool {
         (self.left..=self.right).contains(&x) && (self.top..=self.bottom).contains(&y)
     }
-}
-
-/// One open overlay as the light-dismiss walk sees a press: whether it contains the press, whether
-/// the press is on its anchor, and its flags.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PressedOverlay {
-    pub inside: bool,
-    pub on_anchor: bool,
-    pub light_dismiss: bool,
-    pub modal: bool,
-}
-
-/// The "hide popovers until" walk of `nve_layout::top_layer_press` over overlays in show order
-/// (back to front): the index of the backmost light-dismiss overlay the press is outside of
-/// (it and every light-dismiss overlay above it close), `None` when nothing closes. Anchors need
-/// no inertness check here: the browser never targets an inert anchor.
-pub fn light_dismiss_from(overlays: impl DoubleEndedIterator<Item = PressedOverlay> + ExactSizeIterator) -> Option<usize> {
-    let mut from = None;
-    for (i, ov) in overlays.enumerate().rev() {
-        if ov.inside || (ov.light_dismiss && ov.on_anchor) {
-            break;
-        }
-        if ov.light_dismiss {
-            from = Some(i);
-        }
-        if ov.modal {
-            break;
-        }
-    }
-    from
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -76,7 +46,9 @@ mod live {
     use wasm_bindgen::closure::Closure;
     use wasm_bindgen::prelude::wasm_bindgen;
 
-    use super::{ClientRect, PressedOverlay, light_dismiss_from};
+    use nve_layout::{PressOutcome, PressedOverlay, hide_popovers_until};
+
+    use super::ClientRect;
 
     #[wasm_bindgen(inline_js = "
 export function nve_supports_dialog_closedby() {
@@ -363,16 +335,14 @@ export function nve_toggle_event_closed(ev) {
 
     /// Records `el` open in `mode` (`None`: closed or removed), keeping show order, mirrors the
     /// emulation marker, and attaches / detaches the `pointerdown` listener on the first / last
-    /// emulated overlay (zero listeners and zero per-press work otherwise).
+    /// emulated overlay (zero listeners and zero per-press work otherwise). A sync that changes
+    /// neither the marker nor the listener touches no DOM.
     fn track(el: &web_sys::Element, mode: Option<OpenMode>, anchor_id: &str) {
-        if mode.is_some_and(|m| m.emulated) {
-            let _ = el.set_attribute(LIGHT_DISMISS_ATTR, anchor_id);
-        } else {
-            let _ = el.remove_attribute(LIGHT_DISMISS_ATTR);
-        }
-        TOP_LAYER.with(|cell| {
+        let marker = |m: Option<OpenMode>| m.is_some_and(|m| m.emulated);
+        let (was_marked, marker_anchor_changed) = TOP_LAYER.with(|cell| {
             let mut tl = cell.borrow_mut();
             let at = tl.open.iter().position(|o| &o.el == el);
+            let was = at.map(|i| (marker(Some(tl.open[i].mode)), tl.open[i].anchor_id != anchor_id));
             match (at, mode) {
                 (Some(i), Some(mode)) => {
                     let o = &mut tl.open[i];
@@ -392,25 +362,39 @@ export function nve_toggle_event_closed(ev) {
                 (None, None) => {}
             }
             let want = tl.open.iter().any(|o| o.mode.emulated);
-            let Some(doc) = web_sys::window().and_then(|w| w.document()) else {
-                return;
-            };
-            if want && tl.listener.is_none() {
-                let cb = PointerListener::new(on_pointer_down);
-                let _ = doc.add_event_listener_with_callback_and_bool(
-                    "pointerdown",
-                    cb.as_ref().unchecked_ref(),
-                    true,
-                );
-                tl.listener = Some(cb);
-            } else if !want && let Some(cb) = tl.listener.take() {
-                let _ = doc.remove_event_listener_with_callback_and_bool(
-                    "pointerdown",
-                    cb.as_ref().unchecked_ref(),
-                    true,
-                );
+            if want != tl.listener.is_some()
+                && let Some(doc) = web_sys::window().and_then(|w| w.document())
+            {
+                if let Some(cb) = tl.listener.take() {
+                    let _ = doc.remove_event_listener_with_callback_and_bool(
+                        "pointerdown",
+                        cb.as_ref().unchecked_ref(),
+                        true,
+                    );
+                } else {
+                    let cb = PointerListener::new(on_pointer_down);
+                    let _ = doc.add_event_listener_with_callback_and_bool(
+                        "pointerdown",
+                        cb.as_ref().unchecked_ref(),
+                        true,
+                    );
+                    tl.listener = Some(cb);
+                }
             }
+            was.unwrap_or((false, false))
         });
+        match (was_marked, marker(mode)) {
+            (false, true) => {
+                let _ = el.set_attribute(LIGHT_DISMISS_ATTR, anchor_id);
+            }
+            (true, true) if marker_anchor_changed => {
+                let _ = el.set_attribute(LIGHT_DISMISS_ATTR, anchor_id);
+            }
+            (true, false) => {
+                let _ = el.remove_attribute(LIGHT_DISMISS_ATTR);
+            }
+            _ => {}
+        }
     }
 
     fn is_open(el: &web_sys::Element) -> bool {
@@ -470,10 +454,11 @@ export function nve_toggle_event_closed(ev) {
                     modal: o.mode.modal,
                 }
             });
-            let Some(from) = light_dismiss_from(pressed) else {
+            let press = hide_popovers_until(pressed);
+            if press.outcome != PressOutcome::LightDismiss {
                 return Vec::new();
-            };
-            tl.open[from..]
+            }
+            tl.open[press.dismiss_from..]
                 .iter()
                 .rev()
                 .filter(|o| o.mode.emulated && is_open(&o.el))
@@ -510,36 +495,7 @@ pub(crate) fn should_restore_focus_from_active(
 
 #[cfg(test)]
 mod tests {
-    use super::{light_dismiss_from, should_restore_focus_from_active, PressedOverlay};
-
-    const fn ov(inside: bool, on_anchor: bool, light_dismiss: bool, modal: bool) -> PressedOverlay {
-        PressedOverlay { inside, on_anchor, light_dismiss, modal }
-    }
-    const OUT: PressedOverlay = ov(false, false, true, false);
-    const IN: PressedOverlay = ov(true, false, true, false);
-    const ANCHOR: PressedOverlay = ov(false, true, true, false);
-    const MANUAL: PressedOverlay = ov(false, false, false, false);
-
-    /// The `nve_layout::top_layer_press` rule table, as the Web emulation sees it.
-    #[test]
-    fn light_dismiss_walk_hides_popovers_until_the_press() {
-        let rows: [(&str, &[PressedOverlay], Option<usize>); 11] = [
-            ("nothing open", &[], None),
-            ("outside one", &[OUT], Some(0)),
-            ("outside menu and submenu: both", &[OUT, OUT], Some(0)),
-            ("inside the menu: the submenu only", &[IN, OUT], Some(1)),
-            ("inside the submenu: nothing", &[OUT, IN], None),
-            ("on the submenu's anchor: nothing", &[OUT, ANCHOR], None),
-            ("manual overlay is skipped", &[OUT, MANUAL, OUT], Some(0)),
-            ("backdrop of a light-dismiss modal: it and its popover", &[ov(false, false, true, true), OUT], Some(0)),
-            ("a non-light-dismiss modal is the barrier", &[OUT, ov(false, false, false, true), OUT], Some(2)),
-            ("inside the modal: its popover only", &[ov(true, false, true, true), OUT], Some(1)),
-            ("anchor of a non-light-dismiss overlay is no stop", &[OUT, ov(false, true, false, false)], Some(0)),
-        ];
-        for (name, overlays, want) in rows {
-            assert_eq!(light_dismiss_from(overlays.iter().copied()), want, "{name}");
-        }
-    }
+    use super::should_restore_focus_from_active;
 
     #[test]
     fn restore_dialog_focus_never_clobbers_focus_moved_to_another_element() {

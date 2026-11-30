@@ -17,21 +17,14 @@ use std::convert::Infallible;
 use nve_abi::DispatchResult;
 use nve_store::{EventBatchBuf, EventFlags, NodeId, ValidatedEvents};
 
-use super::LaidOutScene;
+use super::{LaidOutScene, close_request_owner};
 use crate::StoreLayoutEngine;
 
 impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// The overlay an unconsumed close request closes (see the module docs). O(open overlays).
     #[inline]
     pub fn close_request_target(&self) -> Option<NodeId> {
-        let owner = self
-            .top_layer()
-            .hoisted()
-            .iter()
-            .rev()
-            .filter_map(|&id| self.resolved_overlay(id))
-            .find(|ro| ro.is_modal || ro.close_on_escape)?;
-        owner.close_on_escape.then_some(owner.node)
+        close_request_owner(self.open_overlays())
     }
 
     /// Dispatches `events` through `dispatch`; when it reports a close request, dispatches one

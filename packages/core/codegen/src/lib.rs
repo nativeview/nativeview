@@ -31,6 +31,7 @@ pub use abi::{
 };
 pub use abi::image_cache::generate_image_cache_policy_files;
 pub use abi::java_host::generate_java_host_files;
+pub use abi::top_layer_vectors::{PressVector, TopLayerVectors, generate_top_layer_vector_files};
 pub use error::CodegenError;
 pub use frontend::{
     parse_hybrid_rust_spec, parse_hybrid_rust_spec_file, parse_rn_spec, parse_rn_spec_file,

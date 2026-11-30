@@ -8,7 +8,7 @@ use nve_tables::transform::{Transform2D, affine_map_aabb};
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
 use super::LaidOutScene;
-use super::overlay_scene::ResolvedOverlay;
+use super::ResolvedOverlay;
 
 impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Returns `true` when viewport-space `(x, y)` lies inside the transform-aware visual box of
@@ -33,9 +33,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         y: f32,
         resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
     ) -> bool {
-        if ro.width <= 0.0 || ro.height <= 0.0 || !x.is_finite() || !y.is_finite() {
-            return false;
-        }
         let (px, py) = match resolve_transform(ro.node, self.effective_transform(store, ro.node)) {
             Some(tf) if !tf.is_identity() => {
                 let Some(p) = tf.inverse_map_surface_point(
@@ -52,10 +49,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             }
             _ => (x, y),
         };
-        px >= ro.origin_x
-            && px <= ro.origin_x + ro.width
-            && py >= ro.origin_y
-            && py <= ro.origin_y + ro.height
+        ro.box_contains(px, py)
     }
 
     /// Computes the visual (scroll-shifted, sticky-clamped, `Transform2D`-mapped,

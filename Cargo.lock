@@ -4161,6 +4161,7 @@ dependencies = [
  "nve-abi",
  "nve-backend-web",
  "nve-engine",
+ "nve-layout",
  "nve-store",
  "nve-tables",
  "nve-web-html",

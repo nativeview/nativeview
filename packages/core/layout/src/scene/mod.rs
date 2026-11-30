@@ -15,6 +15,8 @@ mod interaction;
 mod light_dismiss;
 mod overlay_geometry;
 mod overlay_scene;
+mod resolved_overlay;
+pub mod top_layer_conformance;
 mod scroll;
 mod scroll_anchor;
 mod scroll_chain;
@@ -49,8 +51,9 @@ use crate::{
 pub use commit::{CommitHooks, CommitOutcome, NoCommitHooks};
 pub use interaction::InteractionChange;
 pub use hit_test_helpers::paragraph_content_insets;
-pub use light_dismiss::{PressOutcome, TopLayerPress, top_layer_press};
-pub use overlay_scene::{OverlayState, ResolvedOverlay};
+pub use light_dismiss::{PressOutcome, PressedOverlay, TopLayerPress, hide_popovers_until, top_layer_press};
+pub use overlay_scene::OverlayState;
+pub use resolved_overlay::{ResolvedOverlay, close_request_owner, topmost_modal_index};
 pub use scroll::{ScrollChainOutcome, ScrollOffsets, scroll_axes_allow};
 pub use scroll_extent::compute_scroll_content_size;
 pub use scroll_physics::{

@@ -10,7 +10,7 @@ use nve_abi::ColorRgba;
 use nve_abi::xxh64;
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, TableStorage};
 use nve_tables::tables::{
-    DebugId, Layout as NveLayout, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement,
+    DebugId, Layout as NveLayout, Overlay, OverlayFlags, OverlayLayer,
     Transform as TransformTable,
 };
 use nve_tables::transform::Transform2D;
@@ -20,46 +20,9 @@ use crate::overlay::{
 };
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
-use super::LaidOutScene;
+use super::{LaidOutScene, ResolvedOverlay, topmost_modal_index};
 
 const OVERLAY_NONE: u32 = u32::MAX;
-
-/// Reconciled viewport-space geometry and layer metadata for one open top-layer [`Overlay`].
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ResolvedOverlay {
-    pub node: NodeId,
-    /// Resolved top-layer origin in logical viewport coordinates.
-    pub origin_x: f32,
-    pub origin_y: f32,
-    /// Effective width after optional `AUTO_SIZE` viewport clamping.
-    pub width: f32,
-    /// Effective height after optional `AUTO_SIZE` viewport clamping.
-    pub height: f32,
-    pub placement: OverlayPlacement,
-    pub layer: OverlayLayer,
-    pub is_modal: bool,
-    pub has_backdrop_scrim: bool,
-    pub light_dismiss: bool,
-    /// Closes on an unconsumed close request (`Overlay::options` `CLOSE_ON_ESCAPE`).
-    pub close_on_escape: bool,
-    /// `Overlay::backdrop_color`; painted only when `has_backdrop_scrim`.
-    pub backdrop_color: ColorRgba,
-    /// Live node resolved from `Overlay::anchor_id` (`NodeId::NULL` when unanchored or
-    /// unresolved). A press on it never light-dismisses the overlay.
-    pub anchor: NodeId,
-}
-
-impl ResolvedOverlay {
-    /// The scrim color painted behind this overlay, or `None` without a backdrop scrim.
-    #[inline]
-    pub const fn backdrop(&self) -> Option<ColorRgba> {
-        if self.has_backdrop_scrim {
-            Some(self.backdrop_color)
-        } else {
-            None
-        }
-    }
-}
 
 /// Reusable zero-allocation top-layer overlay state owned by [`LaidOutScene`].
 #[derive(Debug, Clone, Default)]
@@ -366,12 +329,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             self.overlays.resolved.push(ro);
             self.overlays.set_index(id, slot_idx);
         }
-        self.overlays.topmost_modal = self
-            .overlays
-            .resolved
-            .iter()
-            .rposition(|ro| ro.is_modal)
-            .map(|i| i as u32);
+        self.overlays.topmost_modal = topmost_modal_index(&self.overlays.resolved).map(|i| i as u32);
         self.overlays.bump_generation();
         self.overlays.anchor_index = anchor_index;
     }
