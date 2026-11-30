@@ -6,10 +6,10 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ## Backend Slimming S6: Unified Frame Clock & Bitmask Frame-Tick Registry
 
-- **Core (`nve_engine::ext::frame`)**: added `FrameClock` (shared wall-clock `dt_s` timer with 100 ms `MAX_DT_S` clamp and idle reset) and `FrameTickRegistry` (slot-indexed `u64` active bitmask over `FrameTickHook`, with `FrameTickHook::is_active()` defaulting to `true`). When all participants are idle, `SurfaceRuntime::tick` skips transaction creation and hook iteration in one load + branch (`has_active()`).
-- **`skia-shell`**: replaced `DesktopSession::last_animation_tick` + manual `0.1` clamp in `scroll_tick.rs` with `nve_engine::ext::frame::FrameClock`.
-- **Motion driver dedupe**: deleted the unused `MotionRuntimeTickHook` (`packages/modules/motion/src/tick_hook.rs`), keeping `nve-motion-skia::MotionDriver` as the single live motion driver.
-- **Placement**: reclassified `packages/backends/skia/src/frame_hook.rs` from `Pending(S6)` to `ExtensionInfra` (Skia paint-override adapter onto the shared frame clock) and deleted `Slice::S6`.
+- **Core (`nve_engine::ext::frame`)**: moved `pub trait FrameTickHook` into `nve_engine::ext::frame` (enforced by `[INV:extension-point-has-consumers]` with 2 non-test production consumers: `nve-motion::MotionRuntimeTickHook` and `nve-backend-skia::SkiaFrameTickAdapter`); added `FrameClock` (wasm32-safe `step_at` + native `step`, shared `clamp_dt_s` with 100 ms `MAX_DT_S` clamp used by `SurfaceRuntime::tick_shared` and `skia-shell`), `FrameWaker` (`Arc<AtomicU64>`), and `FrameTickRegistry` (slot-indexed `u64` active bitmask + `overflow_active: Vec<bool>` for `> 64` parity).
+- **Runtime**: `SurfaceRuntime::tick` skips transaction setup and hook iteration in one load + branch when idle (`nve_runtime/runtime_tick_idle_frame_hook`: **42.2 ns**, 0 allocs); `submit_nve2` and non-empty `hook_changes` refresh active bits; `add_tick_hook` triggers `wake` when active.
+- **`skia-shell` & Skia**: replaced `DesktopSession::last_animation_tick` + manual `0.1` clamp with `FrameClock`; `packages/backends/skia/src/frame_hook.rs` stays as Skia's `ExtensionInfra` paint-override adapter for zero-store-mutation compositor transforms/opacity and implements `SkiaFrameTickAdapter` onto `FrameTickHook`.
+- **Placement**: reclassified `skia/frame_hook.rs` from `Pending(S6)` to `ExtensionInfra` and deleted `Slice::S6`.
 
 ---
 

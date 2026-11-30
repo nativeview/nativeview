@@ -364,10 +364,14 @@ impl SurfaceRuntime {
     }
 
     pub fn add_tick_hook(&mut self, hook: Box<dyn FrameTickHook>) -> Result<(), RuntimeError> {
-        self.with_write(|inner| {
-            inner.state.tick_hooks.push(hook);
-            Ok(())
-        })
+        let active = self.with_write(|inner| {
+            let (_, active) = inner.state.tick_hooks.push(hook);
+            Ok(active)
+        })?;
+        if active {
+            self.wake.trigger();
+        }
+        Ok(())
     }
 
     pub fn set_viewport(&mut self, viewport: Viewport) -> Result<bool, RuntimeError> {
@@ -455,11 +459,7 @@ impl SurfaceRuntime {
     }
 
     pub(crate) fn tick_shared(&self, dt_s: f32) -> Result<bool, RuntimeError> {
-        let dt = if dt_s.is_finite() && dt_s >= 0.0 {
-            dt_s
-        } else {
-            0.0
-        };
+        let dt = nve_engine::ext::frame::clamp_dt_s(dt_s);
         let (changed, follow_up, layout_invalidated) = self.with_write(|inner| {
             // Clear pending wake ONLY after acquiring the write lock so `SceneBusy` never drops wakes.
             let _ = self.wake.take_pending();

@@ -18,6 +18,10 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// Deterministic fixed-timestep animation & scroll-physics tick for unit/E2E tests.
     #[cfg(test)]
     pub fn tick_animations_dt(&mut self, dt_s: f32) -> bool {
+        if !self.replica.backend().needs_next_frame() {
+            self.frame_clock.reset();
+            return false;
+        }
         self.tick_animations_with_dt(dt_s, true)
     }
 
@@ -29,10 +33,6 @@ impl<A: DesktopApp> DesktopSession<A> {
     }
 
     fn tick_animations_with_dt(&mut self, dt_s: f32, track_a11y: bool) -> bool {
-        if !self.replica.backend().needs_next_frame() {
-            self.frame_clock.reset();
-            return false;
-        }
         let (frame_animating, needs_full, scroll_animating, scroll_visual, scroll_events) = {
             let (store, backend) = self.replica.store_and_backend_mut();
             let (frame_animating, needs_full) = backend.advance_animations_tracking(

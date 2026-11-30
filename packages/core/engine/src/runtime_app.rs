@@ -10,7 +10,7 @@ use nve_abi::{
     FrameId, HostServiceId, NveDirectHostEnv, NveHostCallbacks, NvePropsRef, NveSizeConstraints,
     NveSurfaceMeasure, ValidatedEvents,
 };
-use nve_store::{ChangeSet, NodeStore, Transaction};
+use nve_store::{ChangeSet, NodeStore};
 
 use crate::HotPatchMsg;
 use crate::wake::WakeBridge;
@@ -157,24 +157,4 @@ pub trait RuntimeApp {
     }
 }
 
-/// Generic per-frame mutation hook run inside `nve_runtime::SurfaceRuntime::tick`.
-///
-/// Optional subsystems (such as `packages/modules/motion` or physics/scroll springs) plug into
-/// `nve-runtime` via this trait so core stays strictly decoupled from every module. All mutations
-/// go through the runtime-owned `Transaction` so every table/layout/visual change is committed
-/// into a reusable `ChangeSet`, fed into `LaidOutScene::commit`, and published with accurate
-/// `dirty_indices`, `NveTableView::dirty_rows`, and `frame_id`.
-pub trait FrameTickHook: Send {
-    /// Returns `false` when this hook is idle so the runtime can skip `tick` via its active
-    /// bitmask (one load + one branch). Defaults to `true` for stateless/always-on hooks.
-    #[inline]
-    fn is_active(&self) -> bool {
-        true
-    }
-
-    /// Advances time by `dt_s` seconds, reading `tx.store()` and writing any mutations into `tx`.
-    /// Returns `true` if a scene refresh is requested even when no store words changed. A tick
-    /// that returns `true` or writes anything wakes the host for another tick; an idle hook
-    /// returns `false` and writes nothing, so the host can sleep.
-    fn tick(&mut self, tx: &mut Transaction<'_>, dt_s: f32) -> bool;
-}
+pub use crate::ext::frame::FrameTickHook;

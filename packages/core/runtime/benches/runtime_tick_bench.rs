@@ -280,6 +280,29 @@ fn bench_runtime(c: &mut Criterion) {
             black_box((guard.view().frame_id, guard.view().overlay_count));
         });
     });
+
+    struct IdleBenchHook;
+    impl nve_engine::FrameTickHook for IdleBenchHook {
+        fn is_active(&self) -> bool {
+            false
+        }
+        fn tick(&mut self, _tx: &mut nve_store::Transaction<'_>, _dt_s: f32) -> bool {
+            false
+        }
+    }
+    let mut idle_rt = RuntimeBuilder::new()
+        .viewport(Viewport {
+            width: 800.0,
+            height: 600.0,
+            scale_factor: 1.0,
+        })
+        .tick_hook(Box::new(IdleBenchHook))
+        .build();
+    group.bench_function("runtime_tick_idle_frame_hook", |b| {
+        b.iter(|| {
+            black_box(idle_rt.tick(black_box(1.0 / 60.0)).expect("idle tick"));
+        });
+    });
     group.finish();
 }
 

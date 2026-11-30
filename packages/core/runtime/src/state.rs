@@ -421,6 +421,7 @@ impl RuntimeInner {
                     &mut has_changes,
                     &state.hook_changes,
                 );
+                state.tick_hooks.refresh_active();
                 state.needs_publish = true;
             }
         }
@@ -556,6 +557,9 @@ impl RuntimeInner {
         }
         let mut has_changes = false;
         self.apply_wire_bytes(bytes, false, true, &mut has_changes)?;
+        if has_changes {
+            self.state.tick_hooks.refresh_active();
+        }
         let layout_invalidated = self.state.intrinsic_size_dirty
             || (has_changes && changes_affect_layout(&self.state.merged_changes));
         self.state.intrinsic_size_dirty = false;
