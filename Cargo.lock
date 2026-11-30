@@ -3304,6 +3304,8 @@ dependencies = [
  "nve-engine",
  "nve-host-services",
  "nve-interop",
+ "nve-island",
+ "nve-island-web",
  "nve-mdx",
  "nve-router",
  "nve-store",
@@ -3586,6 +3588,25 @@ dependencies = [
  "nve-tables",
  "nve-test-support",
  "serde",
+]
+
+[[package]]
+name = "nve-island"
+version = "0.1.0"
+dependencies = [
+ "nve-store",
+]
+
+[[package]]
+name = "nve-island-web"
+version = "0.1.0"
+dependencies = [
+ "js-sys",
+ "nve-backend-web",
+ "nve-island",
+ "nve-store",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]

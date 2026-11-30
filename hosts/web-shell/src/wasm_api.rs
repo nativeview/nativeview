@@ -45,6 +45,7 @@ extern "C" {
 
 struct ActiveShell {
     generation: u64,
+    suspended: Rc<Cell<bool>>,
     #[cfg(feature = "multi-window")]
     window_handle: Option<WindowHandleId>,
     session: Rc<RefCell<WebAppSession>>,
@@ -55,6 +56,7 @@ struct ActiveShell {
     _inspector_shortcut: Option<crate::wasm_inspector::InspectorShortcutGuard>,
     #[cfg(not(feature = "web-host-services"))]
     _appearance_listener: Option<AppearanceListener>,
+    _theme_channel: Option<nve_backend_web::document_host::ChannelSubscription>,
     _snapshot_guard: Option<SnapshotPersistenceGuard>,
     #[cfg(feature = "web-host-services")]
     _host_guard: WebHostRuntimeGuard,
@@ -88,7 +90,7 @@ pub(crate) fn pump_surface_async_work(
     let target = ACTIVE_SHELLS.with(|shells| {
         let map = shells.borrow();
         let active = map.get(&surface_id)?;
-        if active.generation != generation {
+        if active.generation != generation || active.suspended.get() {
             return None;
         }
         Some((Rc::clone(&active.session), active.snapshot_trigger.clone()))
@@ -201,6 +203,7 @@ pub struct WebAppController {
     surface_id: SurfaceId,
     generation: u64,
     restored_from_snapshot: bool,
+    suspended: Rc<Cell<bool>>,
     pub(crate) session: Rc<RefCell<WebAppSession>>,
     snapshot_trigger: Option<SnapshotTrigger>,
     #[cfg(feature = "app-kitchen-sink")]
@@ -307,6 +310,13 @@ impl WebAppController {
         Ok(changed)
     }
 
+    pub fn set_suspended(&self, paused: bool) {
+        let was = self.suspended.replace(paused);
+        if was && !paused && let Ok(mut guard) = self.session.try_borrow_mut() {
+            let _ = guard.pump_events();
+        }
+    }
+
     pub fn unmount(&self) {
         let removed = ACTIVE_SHELLS.with(|shells| {
             let mut map = shells.borrow_mut();
@@ -328,7 +338,7 @@ impl WebAppController {
             {
                 el.set_text_content(None);
             }
-            if active_shell_count() == 0 {
+            if self.surface_id == DEFAULT_SURFACE_ID && active_shell_count() == 0 {
                 set_hud_status("offline", "Unmounted");
             }
         }
@@ -373,12 +383,45 @@ fn find_mount_container(
     Ok((window, container))
 }
 
+/// Mount mode: standalone page (reads `window.location` flags) vs coordinated island (isolated
+/// from host `window.location`, keyed per instance).
+pub(crate) enum MountMode<'a> {
+    Standalone,
+    Island { instance: &'a str, reset: bool },
+}
+
 pub(crate) fn start_surface_app_inner<F>(
     app_name: &'static str,
     surface_id: SurfaceId,
     mount_id: &str,
     ws_url: Option<String>,
     hydrate: bool,
+    build_session: F,
+    mount_hook: Option<MountHook>,
+) -> Result<WebAppController, JsValue>
+where
+    F: FnOnce(SurfaceId, WebBackend, Viewport) -> WebAppSession,
+{
+    start_surface_app_with_mode(
+        app_name,
+        surface_id,
+        mount_id,
+        ws_url,
+        hydrate,
+        MountMode::Standalone,
+        build_session,
+        mount_hook,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn start_surface_app_with_mode<F>(
+    app_name: &'static str,
+    surface_id: SurfaceId,
+    mount_id: &str,
+    ws_url: Option<String>,
+    hydrate: bool,
+    mode: MountMode<'_>,
     build_session: F,
     mount_hook: Option<MountHook>,
 ) -> Result<WebAppController, JsValue>
@@ -393,10 +436,19 @@ where
     let container_for_resize = container.clone();
     let container_for_snapshot = container.clone();
 
-    let is_reset = query_has_reset(&window);
-    let is_ssr_demo = query_has_ssr_demo(&window);
-    let is_sync_session = query_has_sync(&window);
-    let enable_persistence = !is_ssr_demo && !is_sync_session && surface_id == DEFAULT_SURFACE_ID;
+    let (is_reset, is_ssr_demo, is_sync_session, island_instance) = match mode {
+        MountMode::Standalone => (
+            query_has_reset(&window),
+            query_has_ssr_demo(&window),
+            query_has_sync(&window),
+            None,
+        ),
+        MountMode::Island { instance, reset } => {
+            (reset, false, ws_url.is_some(), Some(instance))
+        }
+    };
+    let enable_persistence =
+        !is_ssr_demo && !is_sync_session && (surface_id == DEFAULT_SURFACE_ID || island_instance.is_some());
     let has_restored_dom = container.get_attribute("data-nve-restored").as_deref() == Some("1");
 
     let deferred_vp = Viewport {
@@ -405,13 +457,17 @@ where
         scale_factor: 1.0,
     };
     let mut session_val = build_session(surface_id, WebBackend::new(), deferred_vp);
-    let restored_from_snapshot = if let Some(slug) = session_val.app_slug() {
+    let storage_key = session_val.app_slug().map(|slug| match island_instance {
+        Some(inst) => format!("{slug}:{inst}"),
+        None => slug.to_string(),
+    });
+    let restored_from_snapshot = if let Some(ref key) = storage_key {
         let schema_version = session_val.schema_version();
         let restored = if is_reset {
-            clear_persisted_snapshot(slug, schema_version);
+            clear_persisted_snapshot(key, schema_version);
             false
         } else if enable_persistence {
-            load_persisted_state(slug, schema_version, false)
+            load_persisted_state(key, schema_version, false)
                 .as_deref()
                 .is_some_and(|bytes| session_val.try_restore_state(bytes))
         } else {
@@ -419,7 +475,7 @@ where
         };
         if enable_persistence && has_restored_dom && !restored {
             // Cached HTML existed without matching valid binary state: purge corrupt storage and fall back cleanly.
-            clear_persisted_snapshot(slug, schema_version);
+            clear_persisted_snapshot(key, schema_version);
         }
         restored
     } else {
@@ -462,11 +518,14 @@ where
         });
     }
 
-    let (snapshot_guard, snapshot_trigger) = if enable_persistence {
+    let (snapshot_guard, snapshot_trigger) = if enable_persistence
+        && let Some(key) = storage_key
+    {
         match SnapshotPersistenceGuard::install(
             &window,
             &session,
             container_for_snapshot,
+            key,
             !is_reset,
         ) {
             Some((guard, trigger)) => (Some(guard), Some(trigger)),
@@ -481,12 +540,17 @@ where
         c.set(next.wrapping_add(1));
         next
     });
+    let suspended = Rc::new(Cell::new(false));
     let async_wake = WebAsyncWakeGuard::new(surface_id, generation);
     let wake_for_events = async_wake.handle();
 
     let session_for_events = Rc::downgrade(&session);
     let trigger_for_events = snapshot_trigger.clone();
+    let suspended_for_events = Rc::clone(&suspended);
     session.borrow_mut().backend_mut().set_on_event(move || {
+        if suspended_for_events.get() {
+            return;
+        }
         if let Some(session_for_events) = session_for_events.upgrade()
             && let Ok(mut guard) = session_for_events.try_borrow_mut()
         {
@@ -569,15 +633,47 @@ where
 
     // Swap out any replaced ActiveShell and drop it OUTSIDE the `ACTIVE_SHELLS` borrow so
     // re-entrant listener/guard teardown can never trigger a `RefCell` `BorrowMutError`.
+    let theme_channel = window.document().map(|doc| {
+        let session_for_theme = Rc::downgrade(&session);
+        let cb = Closure::<nve_backend_web::document_host::ChannelHandler>::new(
+            move |bytes: js_sys::Uint8Array| {
+                let raw = bytes.to_vec();
+                if raw.len() >= 2
+                    && let Some(session) = session_for_theme.upgrade()
+                    && let Ok(mut guard) = session.try_borrow_mut()
+                {
+                    let is_dark = raw[0] != 0;
+                    let high_contrast = raw[1] != 0;
+                    let snap = nve_system_env::ThemeSnapshot {
+                        color_scheme: Some(if is_dark {
+                            nve_system_env::ColorScheme::Dark
+                        } else {
+                            nve_system_env::ColorScheme::Light
+                        }),
+                        contrast: if high_contrast {
+                            nve_system_env::ContrastLevel::High
+                        } else {
+                            nve_system_env::ContrastLevel::Standard
+                        },
+                        ..nve_system_env::ThemeSnapshot::default()
+                    };
+                    dispatch_appearance(&mut guard, snap);
+                }
+            },
+        );
+        nve_backend_web::document_host::subscribe_channel(&doc, 1, cb)
+    });
+
     let replaced = ACTIVE_SHELLS.with(|shells| {
         let mut map = shells.borrow_mut();
-        if map.is_empty() || surface_id == DEFAULT_SURFACE_ID {
+        if surface_id == DEFAULT_SURFACE_ID {
             PRIMARY_SURFACE_ID.with(|p| p.set(surface_id));
         }
         map.insert(
             surface_id,
             ActiveShell {
                 generation,
+                suspended: Rc::clone(&suspended),
                 #[cfg(feature = "multi-window")]
                 window_handle,
                 session: Rc::clone(&session),
@@ -588,6 +684,7 @@ where
                 _inspector_shortcut: inspector_shortcut,
                 #[cfg(not(feature = "web-host-services"))]
                 _appearance_listener: appearance_listener,
+                _theme_channel: theme_channel,
                 _snapshot_guard: snapshot_guard,
                 #[cfg(feature = "web-host-services")]
                 _host_guard: host_guard,
@@ -607,6 +704,7 @@ where
         surface_id,
         generation,
         restored_from_snapshot,
+        suspended,
         session,
         snapshot_trigger,
         #[cfg(feature = "app-kitchen-sink")]

@@ -84,6 +84,8 @@ members = [
     "packages/modules/web-element/web",
     "packages/modules/web-html",
     "packages/modules/web-html/web",
+    "packages/modules/island",
+    "packages/modules/island/web",
     "packages/modules/webview",
     "packages/modules/webview/web",
     "examples/kitchen-sink",
@@ -193,6 +195,8 @@ nve-web-element = { version = "0.1.0", path = "packages/modules/web-element" }
 nve-web-element-web = { version = "0.1.0", path = "packages/modules/web-element/web" }
 nve-web-html = { version = "0.1.0", path = "packages/modules/web-html" }
 nve-web-html-web = { version = "0.1.0", path = "packages/modules/web-html/web" }
+nve-island = { version = "0.1.0", path = "packages/modules/island" }
+nve-island-web = { version = "0.1.0", path = "packages/modules/island/web" }
 nve-webview = { version = "0.1.0", path = "packages/modules/webview" }
 nve-webview-web = { version = "0.1.0", path = "packages/modules/webview/web" }
 nve-example-kitchen-sink = { version = "0.1.0", path = "examples/kitchen-sink", default-features = false }

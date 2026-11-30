@@ -2275,7 +2275,7 @@ async function main() {
               Boolean(document.querySelector("style[data-nve-base]")) &&
               Boolean(document.querySelector("style[data-nve-ssr][data-nve-hashes]")) &&
               Boolean(app?.querySelector("[data-nve-ssr-hash]")) &&
-              typeof window.__nveReplayDrain === "function" &&
+              typeof document.__nveHost?.replay?.app === "function" &&
               text.includes("AETHER") &&
               text.includes("Issue Board") &&
               text.includes("AET-101") &&
@@ -2452,7 +2452,7 @@ async function main() {
               window.__nveController === undefined &&
               Boolean(document.querySelector("style[data-nve-base]")) &&
               Boolean(document.querySelector("style[data-nve-ssr][data-nve-hashes]")) &&
-              typeof window.__nveReplayDrain === "function" &&
+              typeof document.__nveHost?.replay?.app === "function" &&
               text.includes("AETHER") &&
               text.includes("RFC-042: Zero-Copy NveSceneView") &&
               !text.includes("Issue Board") &&

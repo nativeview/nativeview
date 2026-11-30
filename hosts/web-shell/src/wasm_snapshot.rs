@@ -82,12 +82,10 @@ pub(crate) fn collect_scroll_offsets(container: &web_sys::Element) -> Vec<(u32, 
 fn persist_session_snapshot_inner(
     session: &mut WebAppSession,
     container: &web_sys::Element,
+    storage_key: &str,
     last_hash: &Cell<u64>,
     force: bool,
 ) -> bool {
-    let Some(slug) = session.app_slug() else {
-        return false;
-    };
     let schema_version = session.schema_version();
     let scroll_offsets = collect_scroll_offsets(container);
     let Some((state_bytes, fp)) = session.snapshot_fingerprint(&scroll_offsets) else {
@@ -100,7 +98,7 @@ fn persist_session_snapshot_inner(
     else {
         return false;
     };
-    let Some(mut store) = WebSnapshotStore::browser(slug, schema_version) else {
+    let Some(mut store) = WebSnapshotStore::browser(storage_key, schema_version) else {
         return false;
     };
     match store.save_all(&payload, &state_bytes) {
@@ -117,7 +115,7 @@ fn persist_session_snapshot_inner(
 pub(crate) struct SnapshotTrigger {
     session: Weak<RefCell<WebAppSession>>,
     container: web_sys::Element,
-    app_slug: &'static str,
+    storage_key: String,
     schema_version: u32,
     dirty: Rc<Cell<bool>>,
     last_hash: Rc<Cell<u64>>,
@@ -137,6 +135,7 @@ impl SnapshotTrigger {
         }
         let session = Weak::clone(&self.session);
         let container = self.container.clone();
+        let storage_key = self.storage_key.clone();
         let last_hash = Rc::clone(&self.last_hash);
         let timer_id = Rc::clone(&self.timer_id);
         let cb = Closure::<dyn FnMut()>::new(move || {
@@ -144,7 +143,13 @@ impl SnapshotTrigger {
             if let Some(session) = session.upgrade()
                 && let Ok(mut guard) = session.try_borrow_mut()
             {
-                let _ = persist_session_snapshot_inner(&mut guard, &container, &last_hash, false);
+                let _ = persist_session_snapshot_inner(
+                    &mut guard,
+                    &container,
+                    &storage_key,
+                    &last_hash,
+                    false,
+                );
             }
         });
         if let Ok(id) = window.set_timeout_with_callback_and_timeout_and_arguments_0(
@@ -173,7 +178,13 @@ impl SnapshotTrigger {
         let Ok(mut guard) = session.try_borrow_mut() else {
             return false;
         };
-        let saved = persist_session_snapshot_inner(&mut guard, &self.container, &self.last_hash, force);
+        let saved = persist_session_snapshot_inner(
+            &mut guard,
+            &self.container,
+            &self.storage_key,
+            &self.last_hash,
+            force,
+        );
         if saved {
             self.dirty.set(true);
         }
@@ -190,7 +201,7 @@ impl SnapshotTrigger {
         *self.timer_cb.borrow_mut() = None;
         self.dirty.set(false);
         self.last_hash.set(0);
-        clear_persisted_snapshot(self.app_slug, self.schema_version);
+        clear_persisted_snapshot(&self.storage_key, self.schema_version);
     }
 }
 
@@ -206,16 +217,14 @@ impl SnapshotPersistenceGuard {
         window: &web_sys::Window,
         session: &Rc<RefCell<WebAppSession>>,
         container: web_sys::Element,
+        storage_key: String,
         initial_dirty: bool,
     ) -> Option<(Self, SnapshotTrigger)> {
-        let (app_slug, schema_version) = {
-            let guard = session.borrow();
-            (guard.app_slug()?, guard.schema_version())
-        };
+        let schema_version = session.borrow().schema_version();
         let trigger = SnapshotTrigger {
             session: Rc::downgrade(session),
             container,
-            app_slug,
+            storage_key,
             schema_version,
             dirty: Rc::new(Cell::new(initial_dirty)),
             last_hash: Rc::new(Cell::new(0)),

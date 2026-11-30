@@ -4,9 +4,9 @@
 use nve_tables::TestIdExt;
 use nve_abi::{NodeId, SurfaceId, TimestampUs};
 use nve_backend_web::{
-    CapturedPreHydrationEvent, MemorySnapshotStorage, WebBackend, WebSnapshotStore,
-    PRE_HYDRATION_REPLAY_SCRIPT_TAG, SNAPSHOT_BOOTSTRAP_MAX_BYTES,
-    WEB_SHELL_SNAPSHOT_BOOT_SCRIPT_TAG,
+    pre_hydration_replay_script_tag, snapshot_bootstrap_script_tag, CapturedPreHydrationEvent,
+    MemorySnapshotStorage, ReplayScope, SnapshotApp, WebBackend, WebSnapshotStore,
+    PAGE_MOUNT_ID, SNAPSHOT_BOOTSTRAP_MAX_BYTES,
 };
 use nve_tables::tables::register_core_tables;
 use nve_engine::Viewport;
@@ -167,32 +167,33 @@ fn studio_workspace_frame0_ssr_achieves_massive_css_reduction_and_zero_mismatch_
 #[test]
 fn web_shell_index_html_embeds_snapshot_boot_and_replay_scripts_within_budget_and_in_order() {
     let html = include_str!("../index.html");
-    assert!(
-        WEB_SHELL_SNAPSHOT_BOOT_SCRIPT_TAG.len() < SNAPSHOT_BOOTSTRAP_MAX_BYTES,
-        "WEB_SHELL_SNAPSHOT_BOOT_SCRIPT_TAG ({} B) must remain < {SNAPSHOT_BOOTSTRAP_MAX_BYTES} B",
-        WEB_SHELL_SNAPSHOT_BOOT_SCRIPT_TAG.len()
-    );
-    let expected_ver_clause = format!(
-        "v=p=='kitchen-sink'?{KITCHEN_SINK_STATE_VERSION}:{STUDIO_SNAPSHOT_SCHEMA_VERSION},"
-    );
-    assert!(
-        WEB_SHELL_SNAPSHOT_BOOT_SCRIPT_TAG.contains(&expected_ver_clause),
-        "WEB_SHELL_SNAPSHOT_BOOT_SCRIPT_TAG must match KITCHEN_SINK_STATE_VERSION ({KITCHEN_SINK_STATE_VERSION}) and STUDIO_SNAPSHOT_SCHEMA_VERSION ({STUDIO_SNAPSHOT_SCHEMA_VERSION})"
+    let boot = snapshot_bootstrap_script_tag(PAGE_MOUNT_ID, SnapshotApp::FromMountAttributes);
+    let replay = pre_hydration_replay_script_tag(PAGE_MOUNT_ID, ReplayScope::Page);
+    assert!(boot.len() < SNAPSHOT_BOOTSTRAP_MAX_BYTES, "{} B", boot.len());
+    // The host page picks the app; the backend's boot script only reads the mount attributes.
+    let expected_app_select = format!(
+        "a.dataset.nveSchema=p==\"kitchen-sink\"?{KITCHEN_SINK_STATE_VERSION}:{STUDIO_SNAPSHOT_SCHEMA_VERSION}"
     );
     let main_close = html
         .find("</main>")
         .expect("hosts/web-shell/index.html must contain </main>");
+    let select_pos = html
+        .find(&expected_app_select)
+        .expect("index.html app select must match KITCHEN_SINK_STATE_VERSION / STUDIO_SNAPSHOT_SCHEMA_VERSION");
     let snap_pos = html
-        .find(WEB_SHELL_SNAPSHOT_BOOT_SCRIPT_TAG)
-        .expect("hosts/web-shell/index.html must embed WEB_SHELL_SNAPSHOT_BOOT_SCRIPT_TAG verbatim");
+        .find(&boot)
+        .expect("hosts/web-shell/index.html must embed the generated snapshot boot script verbatim");
     let replay_pos = html
-        .find(PRE_HYDRATION_REPLAY_SCRIPT_TAG)
-        .expect("hosts/web-shell/index.html must embed PRE_HYDRATION_REPLAY_SCRIPT_TAG verbatim");
+        .find(&replay)
+        .expect("hosts/web-shell/index.html must embed the generated replay script verbatim");
     let module_pos = html
         .find("<script type=\"module\">")
         .expect("hosts/web-shell/index.html must contain <script type=\"module\">");
     assert!(
-        main_close < snap_pos && snap_pos < replay_pos && replay_pos < module_pos,
+        main_close < select_pos
+            && select_pos < snap_pos
+            && snap_pos < replay_pos
+            && replay_pos < module_pos,
         "bootstrap scripts must execute right after </main> and strictly before <script type=\"module\">"
     );
     assert!(
