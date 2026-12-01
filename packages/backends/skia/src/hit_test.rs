@@ -132,11 +132,15 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                 .layout_tree
                 .scene()
                 .paragraphs()
-                .map_or(&[][..], |p| p.dirty_paint_paragraphs())
-                .to_vec();
-            nve_layout::interaction::filter_visual_interaction_dirty(store, dirty, &dirty_paras, |nodes| {
-                self.update_scene_paint_nodes(store, nodes);
-            });
+                .map_or(&[][..], |p| p.dirty_paint_paragraphs());
+            let filtered = nve_layout::interaction::filter_visual_interaction_dirty(
+                store,
+                dirty,
+                dirty_paras,
+            );
+            if !filtered.is_empty() {
+                self.update_scene_paint_nodes(store, filtered.as_slice());
+            }
         }
         true
     }

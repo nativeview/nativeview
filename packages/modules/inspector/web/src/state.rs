@@ -22,6 +22,12 @@ pub use nve_layout::{
 
 use nve_backend_web::{DomOverlayCommitCtx, DomOverlayLayer, WebBackend};
 
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static ON_CLOSE_HOOK: std::cell::RefCell<Option<Rc<dyn Fn()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 pub(crate) const MAX_SC_CANDIDATES: usize = 64;
 
 fn is_sc_candidate(store: &NodeStore, id: NodeId) -> bool {
@@ -235,6 +241,7 @@ impl WebBackendInspectorExt for WebBackend {
 
     #[cfg(target_arch = "wasm32")]
     fn set_inspector_on_close(&mut self, cb: Option<Rc<dyn Fn()>>) {
+        ON_CLOSE_HOOK.with(|slot| *slot.borrow_mut() = cb.clone());
         if let Some(insp) = self
             .overlay_layer_mut()
             .and_then(|l| l.as_any_mut().downcast_mut::<WebInspectorState>())
@@ -335,7 +342,11 @@ fn set_inspector_flags_inner(backend: &mut WebBackend, store: Option<&NodeStore>
             insp.sc_candidates.extend(live_keys);
         }
         insp.last_node_count = live_count;
-        let on_close = insp.on_close.clone();
+        let on_close = insp
+            .on_close
+            .clone()
+            .or_else(|| ON_CLOSE_HOOK.with(|slot| slot.borrow().clone()));
+        insp.on_close = on_close.clone();
         let overlay = insp.dom.get_or_insert_with(|| {
             crate::dom::WebInspectorOverlay::attach(
                 mount_root,

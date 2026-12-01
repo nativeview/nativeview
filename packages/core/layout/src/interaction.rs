@@ -34,16 +34,36 @@ pub fn has_visual_interaction_effect(
     })
 }
 
-/// Filters `dirty` to nodes that can visually change under interaction pseudo-state transitions,
-/// invoking `emit` with a stack-allocated slice when `dirty.len() <= 32` (0 heap allocations) or
-/// a temporary `Vec` otherwise.
+/// Stack-first inline-32 buffer of nodes whose paint can change under interaction pseudo-state
+/// transitions (0 heap allocations for `<= 32` dirty nodes; spills to `Vec` only above 32).
+pub enum VisualInteractionDirty {
+    Inline { buf: [NodeId; 32], len: usize },
+    Heap(Vec<NodeId>),
+}
+
+impl VisualInteractionDirty {
+    #[inline]
+    pub fn as_slice(&self) -> &[NodeId] {
+        match self {
+            Self::Inline { buf, len } => &buf[..*len],
+            Self::Heap(v) => v.as_slice(),
+        }
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.as_slice().is_empty()
+    }
+}
+
+/// Filters `dirty` to nodes that can visually change under interaction pseudo-state transitions
+/// with zero heap allocations for `<= 32` dirty nodes.
 #[inline]
 pub fn filter_visual_interaction_dirty(
     store: &NodeStore,
     dirty: &[NodeId],
     dirty_paint_paras: &[NodeId],
-    mut emit: impl FnMut(&[NodeId]),
-) {
+) -> VisualInteractionDirty {
     if dirty.len() <= 32 {
         let mut buf = [NodeId::ROOT; 32];
         let mut len = 0usize;
@@ -53,18 +73,14 @@ pub fn filter_visual_interaction_dirty(
                 len += 1;
             }
         }
-        if len > 0 {
-            emit(&buf[..len]);
-        }
+        VisualInteractionDirty::Inline { buf, len }
     } else {
         let paint_nodes: Vec<NodeId> = dirty
             .iter()
             .copied()
             .filter(|&id| has_visual_interaction_effect(store, id, dirty_paint_paras))
             .collect();
-        if !paint_nodes.is_empty() {
-            emit(&paint_nodes);
-        }
+        VisualInteractionDirty::Heap(paint_nodes)
     }
 }
 
@@ -89,5 +105,12 @@ mod tests {
         assert!(!has_visual_interaction_effect(&store, plain, &[]));
         assert!(has_visual_interaction_effect(&store, focusable, &[]));
         assert!(has_visual_interaction_effect(&store, plain, &[plain]));
+
+        assert!(filter_visual_interaction_dirty(&store, &[], &[]).is_empty());
+        let inline = filter_visual_interaction_dirty(&store, &[plain, focusable], &[]);
+        assert_eq!(inline.as_slice(), &[focusable]);
+        let many = vec![focusable; 40];
+        let heap = filter_visual_interaction_dirty(&store, &many, &[]);
+        assert_eq!(heap.as_slice().len(), 40);
     }
 }

@@ -197,7 +197,7 @@ fn desktop_session_inspector_box_model_pixels_flashes_and_picker_isolation() {
     session.handle_click_logical(bx, by).expect("real button click");
     assert_eq!(presses.load(Ordering::SeqCst), 1, "button onpress must fire after exiting picker");
     assert!(
-        session.backend().needs_next_frame(),
+        session.needs_next_frame(),
         "reactive repaint must activate paint flashes requiring decay frames"
     );
     assert!(
@@ -212,7 +212,7 @@ fn desktop_session_inspector_box_model_pixels_flashes_and_picker_isolation() {
         assert!(ticks <= DEFAULT_FLASH_TTL + 2, "flashes must settle within TTL");
     }
     assert!(ticks >= DEFAULT_FLASH_TTL - 1);
-    assert!(!session.backend().needs_next_frame());
+    assert!(!session.needs_next_frame());
     assert!(session.inspector.state().unwrap().heat.active_flashes().is_empty());
 
     // 4. Cmd+Shift+I toggles inspector OFF cleanly.
@@ -221,7 +221,7 @@ fn desktop_session_inspector_box_model_pixels_flashes_and_picker_isolation() {
         .handle_keyboard_input(&Key::Character("I".into()), None, cmd_shift)
         .expect("Cmd+Shift+I toggles off"));
     assert_eq!(session.inspector_flags(), InspectorFlags::NONE);
-    assert!(!session.backend().needs_next_frame());
+    assert!(!session.needs_next_frame());
 }
 
 #[test]

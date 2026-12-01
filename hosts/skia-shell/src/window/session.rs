@@ -559,7 +559,13 @@ impl<A: DesktopApp> DesktopSession<A> {
                         if self.replica.reset_epoch() != prev_reset_epoch {
                             self.store_generation = self.store_generation.wrapping_add(1).max(1);
                             self.a11y_synced_wire_frame = 0;
+                            self.inspector.reset();
                         }
+                        self.inspector.record_commit(
+                            self.replica.backend(),
+                            self.replica.store(),
+                            self.replica.last_changes(),
+                        );
                         self.app.on_queued_wire_frame_applied(is_keyframe);
                         self.last_frame_bytes = bytes;
                         self.pixel_buffer_dirty = true;
@@ -580,7 +586,13 @@ impl<A: DesktopApp> DesktopSession<A> {
                     if self.replica.reset_epoch() != prev_reset_epoch {
                         self.store_generation = self.store_generation.wrapping_add(1).max(1);
                         self.a11y_synced_wire_frame = 0;
+                        self.inspector.reset();
                     }
+                    self.inspector.record_commit(
+                        self.replica.backend(),
+                        self.replica.store(),
+                        self.replica.last_changes(),
+                    );
                     self.last_frame_bytes.clear();
                     self.last_frame_bytes.extend_from_slice(bytes);
                     self.pixel_buffer_dirty = true;

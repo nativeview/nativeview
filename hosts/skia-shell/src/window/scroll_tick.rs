@@ -15,10 +15,16 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.tick_animations_for_a11y(true)
     }
 
+    /// Whether any backend animation, scroll physics, or inspector paint flash needs another frame.
+    #[inline]
+    pub fn needs_next_frame(&self) -> bool {
+        self.replica.backend().needs_next_frame() || self.inspector.needs_next_frame()
+    }
+
     /// Deterministic fixed-timestep animation & scroll-physics tick for unit/E2E tests.
     #[cfg(test)]
     pub fn tick_animations_dt(&mut self, dt_s: f32) -> bool {
-        if !self.replica.backend().needs_next_frame() {
+        if !self.needs_next_frame() {
             self.frame_clock.reset();
             return false;
         }
@@ -26,7 +32,7 @@ impl<A: DesktopApp> DesktopSession<A> {
     }
 
     pub(crate) fn tick_animations_for_a11y(&mut self, track_a11y: bool) -> bool {
-        let Some(dt_s) = self.frame_clock.step(self.replica.backend().needs_next_frame()) else {
+        let Some(dt_s) = self.frame_clock.step(self.needs_next_frame()) else {
             return false;
         };
         self.tick_animations_with_dt(dt_s, track_a11y)
@@ -86,12 +92,15 @@ impl<A: DesktopApp> DesktopSession<A> {
             }
         }
 
-        if !app_rendered && (frame_animating || scroll_visual || needs_full || dt_s == 0.0) {
+        let inspector_flashing = self.inspector.advance_frame();
+        if !app_rendered
+            && (frame_animating || scroll_visual || needs_full || inspector_flashing || dt_s == 0.0)
+        {
             self.rasterize_current();
         }
 
         let still_animating =
-            frame_animating || scroll_animating || self.replica.backend().needs_next_frame();
+            frame_animating || scroll_animating || inspector_flashing || self.needs_next_frame();
         if !still_animating {
             self.frame_clock.reset();
         }

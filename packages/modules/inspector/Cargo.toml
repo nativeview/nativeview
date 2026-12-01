@@ -8,5 +8,12 @@ description = "Pure-spec visual layout inspector capability for Native View Engi
 [dependencies]
 nve-layout = { workspace = true }
 
+[dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "inspector_flags_bench"
+harness = false
+
 [lints]
 workspace = true

@@ -3583,6 +3583,7 @@ dependencies = [
 name = "nve-inspector"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "nve-layout",
 ]
 
@@ -3607,6 +3608,7 @@ dependencies = [
 name = "nve-inspector-web"
 version = "0.1.0"
 dependencies = [
+ "criterion",
  "js-sys",
  "nve-abi",
  "nve-backend-web",

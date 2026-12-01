@@ -98,10 +98,12 @@ pub fn paint_inspector_overlays(
             }
         }
 
-        let text_engine = nve_backend_skia::CosmicTextEngine::new();
+        static TEXT_ENGINE: std::sync::OnceLock<nve_backend_skia::CosmicTextEngine> =
+            std::sync::OnceLock::new();
+        let text_engine = TEXT_ENGINE.get_or_init(nve_backend_skia::CosmicTextEngine::new);
         for lbl in &overlays.labels {
             let text = overlays.label_text(lbl);
-            let Some(lay) = layout_label_pill(lbl, text, vp_w, vp_h, &text_engine) else {
+            let Some(lay) = layout_label_pill(lbl, text, vp_w, vp_h, text_engine) else {
                 continue;
             };
             let pr = lay.pill_rect;

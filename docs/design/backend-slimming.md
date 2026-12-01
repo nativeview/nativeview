@@ -250,8 +250,8 @@ Order matters. Each slice can land and be verified on its own.
 | S7 | **X5 + X9 image**: `nve-resources` (state machine, worker, decoders), `nve-store::lru`, placement → `image_dest_rect` fact; hosts call the policy API and keep only decode/upload; Apple SwiftUI and apple-common share it through the C API (supersedes the BACKLOG "one Apple image cache" SwiftPM blocker, since no shared Swift source is needed) | skia −4.6k, hosts −2.5k…−3k | the `95f4707e9` deterministic tests move along; per-host waiter/deliver/fence contract vectors replay against the Rust impl; image_decode bench, no regression | recent image-cache rounds (settled) |
 | S8 | X9 linking inbound C ABI; delete Swift/Dart/Java queue copies (keep Dart vectors only for Flutter web) | hosts −0.5k | contract vectors, TSan/ASan producer test | none |
 | S9 | F7 `nve-engine::drag`; web + skia-shell adopt | web −0.4k, skia-shell −0.2k | drag tests, [INV:drag-drop-zero-idle-listeners] | none |
-| S10 | X6 PaintLayer/DomOverlayLayer + `packages/modules/inspector/{skia,web}` | skia −1.2k, web −1.6k | inspector e2e, 8 B / 1 branch bench | none |
-| S11 | X7 CascadeLayerSource; `media_css` + `state_css` single emitter; `interaction.rs` → `nve-layout` | web −0.2k, skia −0.2k | `@container` / state parity tests | **StyleCascade.** Sequence after its round lands |
+| S10 | **Landed.** X6 PaintLayer/DomOverlayLayer + `packages/modules/inspector/{skia,web}` | skia −0.9k, web −1.4k | inspector e2e, 8 B / 1 branch bench | none |
+| S11 | **Landed.** `nve_layout::interaction` lifted (`interaction.rs` deleted from `skia`); `state_css` already shares `media_css::write_row_patch_view_decls` | skia −0.1k | `paragraph_hover_zero_alloc` + `nve-layout::interaction` tests | done |
 | S12 | `nve-engine::editing` (focus/BiDi/grapheme) + `TextGeometry`; skia-shell `text_edit.rs` merges | skia −0.9k, skia-shell −0.3k | text_maturity / input_selection suites | none |
 | S13 | F8 `value_generation` fact; F9 `NveKeyName` vocabulary | hosts −0.3k | input echo tests per host | none |
 

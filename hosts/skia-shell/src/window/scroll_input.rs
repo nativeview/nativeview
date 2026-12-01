@@ -153,7 +153,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     sw.window.request_redraw();
                 }
                 Ok(false) => {
-                    if sw.session.replica.backend().needs_next_frame() {
+                    if sw.session.needs_next_frame() {
                         sw.window.request_redraw();
                     }
                 }

@@ -244,7 +244,11 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     }
 
     pub fn swap_layout_engine<NewL: StoreLayoutEngine>(self, next: NewL) -> SkiaBackend<NewL> {
-        let layout_tree = self.layout_tree.swap_layout_engine(next);
+        let capture_edges = self.layout_tree.layout_engine().capture_box_edges();
+        let mut layout_tree = self.layout_tree.swap_layout_engine(next);
+        layout_tree
+            .layout_engine_mut()
+            .set_capture_box_edges(capture_edges);
         SkiaBackend {
             layout_tree,
             display_list: DisplayList::default(),

@@ -1,3 +1,4 @@
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
 //! Pure-spec visual layout inspector capability (`nve-inspector`).
 //!
 //! Re-exports the platform-agnostic inspector flags, node snapshot, and heat-tracker types

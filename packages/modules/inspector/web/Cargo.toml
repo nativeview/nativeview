@@ -22,14 +22,26 @@ web-sys = { workspace = true, features = [
     "Document",
     "DomRect",
     "Element",
+    "Event",
     "EventTarget",
     "HtmlElement",
     "KeyboardEvent",
     "MouseEvent",
     "Node",
+    "Performance",
     "PointerEvent",
+    "ShadowRoot",
+    "ShadowRootInit",
+    "ShadowRootMode",
     "Window",
 ] }
+
+[dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "inspector_web_bench"
+harness = false
 
 [lints]
 workspace = true
