@@ -120,10 +120,7 @@ void apply_portal_value_locked(
     g_variant_get(inner, "(ddd)", &r, &g, &b);
     if (std::isfinite(r) && std::isfinite(g) && std::isfinite(b) && r >= 0.0 && r <= 1.0 &&
         g >= 0.0 && g <= 1.0 && b >= 0.0 && b <= 1.0) {
-      portal.accent_rgba = nve::system_env_cxx::pack_rgba8(
-          static_cast<uint8_t>(std::round(r * 255.0)),
-          static_cast<uint8_t>(std::round(g * 255.0)),
-          static_cast<uint8_t>(std::round(b * 255.0)), 0xFFu);
+      portal.accent_rgba = nve::system_env_cxx::pack_rgba_norm(r, g, b, 1.0);
     }
   }
   if (inner != value) g_variant_unref(inner);

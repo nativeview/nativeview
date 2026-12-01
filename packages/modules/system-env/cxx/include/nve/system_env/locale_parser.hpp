@@ -39,13 +39,17 @@ namespace nve::system_env_cxx {
   return pack_rgba8(r, g, b, a);
 }
 
-/// `round(factor * unit)` clamped to `[min_val, max_val]`; `fallback` when `factor` is not a
-/// finite positive number.
+/// `round(factor * unit)` clamped to `[min_val, max_val]`; `fallback` when `factor` or `unit` is
+/// not a finite positive number or `min_val > max_val`.
 [[nodiscard]] inline uint16_t clamp_u16_range(
     double factor, double unit, uint16_t min_val, uint16_t max_val, uint16_t fallback) noexcept {
-  if (!std::isfinite(factor) || factor <= 0.0) return fallback;
+  if (!std::isfinite(factor) || factor <= 0.0 || !std::isfinite(unit) || unit <= 0.0 || min_val > max_val) {
+    return fallback;
+  }
+  const double scaled = factor * unit;
+  if (!std::isfinite(scaled)) return max_val;
   return static_cast<uint16_t>(
-      std::clamp(std::round(factor * unit), static_cast<double>(min_val), static_cast<double>(max_val)));
+      std::clamp(std::round(scaled), static_cast<double>(min_val), static_cast<double>(max_val)));
 }
 
 /// Clamps a font scale multiplier (`1.0` = 100%) to `[500, 3500]` in `x1000` units.

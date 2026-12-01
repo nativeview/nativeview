@@ -4,7 +4,7 @@
 #import <dispatch/dispatch.h>
 
 #include <nve/generated/nve_image_cache_policy.generated.h>
-#include <nve/host/host_session.hpp>
+#include <nve/host/clock.hpp>
 #include <nve/host/image_cache_abi.h>
 
 #include <algorithm>
@@ -189,7 +189,7 @@ struct AppleImageCache::Impl : std::enable_shared_from_this<AppleImageCache::Imp
       const std::string &src_key, CGSize target_px, ImageResizeMode mode, bool async_allowed,
       Callback _Nullable on_ready, DecodeFn decode) {
     if (cache == nullptr) return nil;
-    const uint64_t now_ms = nve::host::EventFactory::now_ms();
+    const uint64_t now_ms = nve::host::steady_now_ms();
     std::optional<uint16_t> explicit_bucket;
     std::optional<uint16_t> ph_bucket;
     uint64_t local_gen = 1u;
@@ -328,7 +328,7 @@ struct AppleImageCache::Impl : std::enable_shared_from_this<AppleImageCache::Imp
         return generation != job.gen;
       }();
       DecodedAppleImage decoded = fenced ? DecodedAppleImage{} : job.decode(job.explicit_bucket);
-      const uint64_t now_ms = nve::host::EventFactory::now_ms();
+      const uint64_t now_ms = nve::host::steady_now_ms();
       if (!fenced && decoded.image != nil) {
         deliver_to_cache(job.src_key, job.bucket, job.cache_gen, decoded, now_ms);
       } else if (!fenced && cache != nullptr) {

@@ -1,7 +1,6 @@
 // macOS `NSHapticFeedbackManager` performer used by `nve::haptics_qt::QtHapticsHost`.
 #import <AppKit/AppKit.h>
-
-#include <nve/host/apple_objc.hpp>
+#import <dispatch/dispatch.h>
 
 namespace nve::haptics_qt::detail {
 
@@ -15,22 +14,24 @@ bool perform_macos_haptic_pattern(int pattern_id) noexcept {
       default: pattern = NSHapticFeedbackPatternGeneric; break;
     }
     // `NO` when the system has no performer (only observable synchronously on the main thread).
-    BOOL (^perform)(void) = ^BOOL {
+    __block BOOL performed = NO;
+    dispatch_block_t perform = ^{
       @try {
         @autoreleasepool {
           id<NSHapticFeedbackPerformer> performer = [NSHapticFeedbackManager defaultPerformer];
-          if (performer == nil) return NO;
+          if (performer == nil) return;
           [performer performFeedbackPattern:pattern performanceTime:NSHapticFeedbackPerformanceTimeDefault];
-          return YES;
+          performed = YES;
         }
       } @catch (NSException*) {
-        return NO;
+        performed = NO;
       }
     };
-    if ([NSThread isMainThread]) return perform() == YES;
-    nve::host::apple::run_on_main_async(^{
-      (void)perform();
-    });
+    if ([NSThread isMainThread]) {
+      perform();
+      return performed == YES;
+    }
+    dispatch_async(dispatch_get_main_queue(), perform);
     return true;
   } @catch (NSException*) {
     return false;

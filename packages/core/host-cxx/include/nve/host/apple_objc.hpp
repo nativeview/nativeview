@@ -5,6 +5,10 @@
 
 #ifdef __OBJC__
 
+#if !__has_feature(objc_arc)
+#error "nve/host/apple_objc.hpp requires Objective-C ARC (-fobjc-arc)"
+#endif
+
 #import <Foundation/Foundation.h>
 #import <TargetConditionals.h>
 #import <dispatch/dispatch.h>
@@ -22,22 +26,12 @@
 #include <type_traits>
 #include <utility>
 
-#include "direct_hybrid.hpp"
-
 namespace nve::host::apple {
 
 /// `sv` as an `NSString`: `@""` when empty, `nil` when it is not valid UTF-8.
 [[nodiscard]] inline NSString* _Nullable nsstring_try_from_utf8(std::string_view sv) {
   if (sv.empty()) return @"";
   return [[NSString alloc] initWithBytes:sv.data() length:sv.size() encoding:NSUTF8StringEncoding];
-}
-
-/// `sv` as an `NSString` (`@""` when empty) for Direct-FFI module arguments; throws
-/// `DirectError(NVE_MOD_INVALID_ARG, what)` when it is not valid UTF-8.
-[[nodiscard]] inline NSString* _Nonnull nsstring_from_utf8_or_throw(std::string_view sv, const char* _Nonnull what) {
-  NSString* s = nsstring_try_from_utf8(sv);
-  if (s == nil) throw DirectError(NVE_MOD_INVALID_ARG, what);
-  return s;
 }
 
 /// `sv` as an `NSString`; `@""` when empty or not valid UTF-8.
@@ -51,12 +45,25 @@ namespace nve::host::apple {
   return sv.empty() ? nil : nsstring_try_from_utf8(sv);
 }
 
-/// `str` as UTF-8 (embedded NULs kept); empty for `nil`, empty, or unencodable strings.
+/// `str` as UTF-8 (embedded NULs kept); empty for `nil`, empty, or unencodable strings (including
+/// lone UTF-16 surrogates). Single `std::string` allocation with zero autoreleased `NSData`.
 [[nodiscard]] inline std::string utf8_from_nsstring(NSString* _Nullable str) {
   if (str == nil || str.length == 0u) return {};
-  NSData* data = [str dataUsingEncoding:NSUTF8StringEncoding];
-  if (data == nil || data.length == 0u) return {};
-  return std::string(static_cast<const char*>(data.bytes), data.length);
+  const NSUInteger len = [str lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+  if (len == 0u) return {};
+  std::string out(static_cast<size_t>(len), '\0');
+  NSUInteger used = 0u;
+  NSRange rem = NSMakeRange(0u, 0u);
+  const BOOL ok = [str getBytes:out.data()
+                      maxLength:len
+                     usedLength:&used
+                       encoding:NSUTF8StringEncoding
+                        options:0
+                          range:NSMakeRange(0u, str.length)
+                 remainingRange:&rem];
+  if (!ok || rem.length != 0u) return {};
+  out.resize(static_cast<size_t>(used));
+  return out;
 }
 
 /// Runs `fn()` on the main thread and returns its result: inline when already there, otherwise
@@ -64,6 +71,7 @@ namespace nve::host::apple {
 template <typename Fn>
 auto run_on_main_sync(Fn&& fn) -> std::invoke_result_t<Fn> {
   using R = std::invoke_result_t<Fn>;
+  static_assert(!std::is_reference_v<R>, "run_on_main_sync does not support reference return types");
   if ([NSThread isMainThread]) return std::forward<Fn>(fn)();
   std::exception_ptr error;
   auto* error_ptr = &error;
@@ -71,18 +79,18 @@ auto run_on_main_sync(Fn&& fn) -> std::invoke_result_t<Fn> {
   if constexpr (std::is_void_v<R>) {
     dispatch_sync(dispatch_get_main_queue(), ^{
       try {
-        (*fn_ptr)();
+        std::forward<Fn>(*fn_ptr)();
       } catch (...) {
         *error_ptr = std::current_exception();
       }
     });
     if (error) std::rethrow_exception(error);
   } else {
-    std::optional<R> result;
+    std::optional<std::remove_cv_t<R>> result;
     auto* result_ptr = &result;
     dispatch_sync(dispatch_get_main_queue(), ^{
       try {
-        result_ptr->emplace((*fn_ptr)());
+        result_ptr->emplace(std::forward<Fn>(*fn_ptr)());
       } catch (...) {
         *error_ptr = std::current_exception();
       }

@@ -15,7 +15,9 @@ namespace nve::secure_store::apple {
 namespace {
 
 NSString *nsstring_from_utf8(std::string_view sv) {
-  return host::apple::nsstring_from_utf8_or_throw(sv, "secure store key is not valid UTF-8");
+  NSString *s = host::apple::nsstring_try_from_utf8(sv);
+  if (s == nil) throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "secure store key is not valid UTF-8");
+  return s;
 }
 
 int32_t map_os_status(OSStatus status) noexcept {

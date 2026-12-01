@@ -20,7 +20,9 @@ namespace {
 using host::apple::utf8_from_nsstring;
 
 NSString *nsstring_from_utf8(std::string_view text) {
-  return host::apple::nsstring_from_utf8_or_throw(text, "clipboard text is not valid UTF-8");
+  NSString *s = host::apple::nsstring_try_from_utf8(text);
+  if (s == nil) throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "clipboard text is not valid UTF-8");
+  return s;
 }
 
 #if TARGET_OS_IPHONE

@@ -166,21 +166,25 @@ class QtHost {
   /// Runs right after `boot_frame0_*` replaces the scene so hosts clear stale focus/input state.
   virtual void on_frame0_booted() {}
 
+  using ResourceUnchangedFn = bool (*)(const void*, const host::SceneReader&, uint32_t, uint32_t) noexcept;
+
   /// Binds module tables and reconciles `tree` against `scene`, routing `resource_unchanged` to it.
   template <class Adapter>
   size_t sync_tree(const host::SceneReader& scene, host::RetainedTree<Adapter>& tree, Adapter& adapter) {
     modules_.bind(scene);
+    struct Reset {
+      QtHost* self;
+      const void* prev_tree;
+      ResourceUnchangedFn prev_fn;
+      ~Reset() noexcept {
+        self->active_tree_ = prev_tree;
+        self->resource_unchanged_fn_ = prev_fn;
+      }
+    } reset{this, active_tree_, resource_unchanged_fn_};
     active_tree_ = &tree;
     resource_unchanged_fn_ = [](const void* t, const host::SceneReader& s, uint32_t id, uint32_t applied) noexcept {
       return static_cast<const host::RetainedTree<Adapter>*>(t)->resource_unchanged(s, id, applied);
     };
-    struct Reset {
-      QtHost* self;
-      ~Reset() noexcept {
-        self->active_tree_ = nullptr;
-        self->resource_unchanged_fn_ = nullptr;
-      }
-    } reset{this};
     return tree.sync(scene, tables_, adapter);
   }
 
@@ -231,7 +235,6 @@ class QtHost {
   EventCallback sink_;
   TextMeasurer measurer_;
   const host::RuntimeSceneGuard* scene_ = nullptr;  // set during `sync_views`
-  using ResourceUnchangedFn = bool (*)(const void*, const host::SceneReader&, uint32_t, uint32_t) noexcept;
   const void* active_tree_ = nullptr;
   ResourceUnchangedFn resource_unchanged_fn_ = nullptr;
   host::SceneTables tables_;

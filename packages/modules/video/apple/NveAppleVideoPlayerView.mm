@@ -3,9 +3,9 @@
 #if !TARGET_OS_WATCH
 
 #import <CoreMedia/CoreMedia.h>
+#import <dispatch/dispatch.h>
 #import "NveAppleComponentHost.h"
 
-#include <nve/host/apple_objc.hpp>
 #include <nve/host/ascii.hpp>
 #include <nve/host/bound_table.hpp>
 #include <nve/video/nve_video_tables.generated.h>
@@ -277,8 +277,12 @@ NS_ASSUME_NONNULL_BEGIN
     }
   };
 
+  if ([NSThread isMainThread]) {
+    handleOnMain(self);
+    return;
+  }
   __weak NveAppleVideoPlayerView *weakSelf = self;
-  nve::host::apple::run_on_main_async(^{
+  dispatch_async(dispatch_get_main_queue(), ^{
     handleOnMain(weakSelf);
   });
 }
@@ -302,8 +306,12 @@ NS_ASSUME_NONNULL_BEGIN
     [strongSelf->_nvePlayer seekToTime:kCMTimeZero];
     [strongSelf->_nvePlayer play];
   };
+  if ([NSThread isMainThread]) {
+    handleOnMain(self);
+    return;
+  }
   __weak NveAppleVideoPlayerView *weakSelf = self;
-  nve::host::apple::run_on_main_async(^{
+  dispatch_async(dispatch_get_main_queue(), ^{
     handleOnMain(weakSelf);
   });
 }

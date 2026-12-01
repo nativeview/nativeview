@@ -5,12 +5,13 @@
 #include <glib-object.h>
 #include <glib.h>
 
-#include <string>
+#include <type_traits>
 
 namespace nve::os_modules {
 
 /// Casts a typed C callback to GLib's `GCallback` without `-Wcast-function-type`.
 template <typename Fn>
+  requires(std::is_pointer_v<Fn> && std::is_function_v<std::remove_pointer_t<Fn>>)
 [[nodiscard]] inline GCallback to_gcallback(Fn fn) noexcept {
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic push
@@ -30,8 +31,10 @@ template <typename Fn>
     return true;
   }
   if (const char* runtime = g_getenv("XDG_RUNTIME_DIR"); runtime != nullptr && runtime[0] != '\0') {
-    const std::string bus_path = std::string(runtime) + "/bus";
-    return g_file_test(bus_path.c_str(), G_FILE_TEST_EXISTS) != FALSE;
+    gchar* bus_path = g_build_filename(runtime, "bus", nullptr);
+    const bool exists = bus_path != nullptr && g_file_test(bus_path, G_FILE_TEST_EXISTS) != FALSE;
+    g_free(bus_path);
+    return exists;
   }
   return false;
 }

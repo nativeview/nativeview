@@ -4,7 +4,9 @@
 #import <Foundation/Foundation.h>
 
 #include <atomic>
+#include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -35,11 +37,18 @@ void test_nsstring_conversions() {
     CHECK(ns != nil && utf8_from_nsstring(ns) == sample);
     CHECK(utf8_from_nsstring(nsstring_from_utf8_or_empty(sample)) == sample);
     CHECK(utf8_from_nsstring(nsstring_or_nil_from_utf8(sample)) == sample);
-    CHECK(utf8_from_nsstring(nsstring_from_utf8_or_throw(sample, "bad")) == sample);
 
     const std::string with_nul("x\0y", 3u);
     NSString* ns_nul = nsstring_try_from_utf8(with_nul);
     CHECK(ns_nul != nil && ns_nul.length == 3u && utf8_from_nsstring(ns_nul) == with_nul);
+
+    // Lone UTF-16 surrogates (alone or trailing valid code units) must fail closed as empty.
+    const unichar lone_high = 0xD800u;
+    NSString* lone_str = [NSString stringWithCharacters:&lone_high length:1u];
+    CHECK(utf8_from_nsstring(lone_str).empty());
+    const unichar mixed_surrogate[2] = {'a', 0xD800u};
+    NSString* mixed_str = [NSString stringWithCharacters:mixed_surrogate length:2u];
+    CHECK(utf8_from_nsstring(mixed_str).empty());
 
     // Invalid UTF-8 handling across every variant.
     for (const std::string_view bad : {std::string_view("\xFF"), std::string_view("\xED\xA0\x80")}) {
@@ -47,13 +56,6 @@ void test_nsstring_conversions() {
       NSString* fallback = nsstring_from_utf8_or_empty(bad);
       CHECK(fallback != nil && fallback.length == 0u);
       CHECK(nsstring_or_nil_from_utf8(bad) == nil);
-      bool threw = false;
-      try {
-        (void)nsstring_from_utf8_or_throw(bad, "expected invalid utf8");
-      } catch (const nve::host::DirectError& e) {
-        threw = (e.code() == NVE_MOD_INVALID_ARG && std::string_view(e.what()) == "expected invalid utf8");
-      }
-      CHECK(threw);
     }
   }
 }
@@ -85,43 +87,97 @@ void test_run_on_main_sync_and_async() {
     });
     CHECK(async_inline);
 
+    // Rvalue-only callable (`operator()() &&`) on the main thread.
+    struct RvalueOnce {
+      int value;
+      int operator()() && { return value; }
+    };
+    struct RvalueVoidOnce {
+      bool* flag;
+      void operator()() && { *flag = [NSThread isMainThread] == YES; }
+    };
+    CHECK(run_on_main_sync(RvalueOnce{13}) == 13);
+    bool main_rvalue_void = false;
+    run_on_main_sync(RvalueVoidOnce{&main_rvalue_void});
+    CHECK(main_rvalue_void);
+
     // Background thread -> main queue dispatch (pumped via CFRunLoop on the main thread).
     std::atomic<bool> worker_done{false};
     std::atomic<bool> bg_val_ok{false};
+    std::atomic<bool> bg_const_ok{false};
+    std::atomic<bool> bg_move_only_ok{false};
+    std::atomic<bool> bg_arc_str_ok{false};
+    std::atomic<bool> bg_rvalue_ok{false};
+    std::atomic<bool> bg_rvalue_void_ok{false};
     std::atomic<bool> bg_void_ok{false};
     std::atomic<bool> bg_throw_ok{false};
-    std::atomic<bool> bg_async_ran_on_main{false};
+    std::atomic<bool> bg_async_done{false};
+    std::atomic<bool> bg_async_on_main{false};
     std::thread bg([&] {
-      const int got = run_on_main_sync([] { return [NSThread isMainThread] ? 7 : -1; });
-      bg_val_ok.store(got == 7, std::memory_order_release);
+      @autoreleasepool {
+        const int got = run_on_main_sync([] { return [NSThread isMainThread] ? 7 : -1; });
+        bg_val_ok.store(got == 7, std::memory_order_release);
 
-      bool saw_main = false;
-      run_on_main_sync([&] { saw_main = [NSThread isMainThread] == YES; });
-      bg_void_ok.store(saw_main, std::memory_order_release);
+        const std::string got_const =
+            run_on_main_sync([]() -> const std::string { return [NSThread isMainThread] ? "ok" : "bad"; });
+        bg_const_ok.store(got_const == "ok", std::memory_order_release);
 
-      bool caught = false;
-      try {
-        run_on_main_sync([] { throw std::runtime_error("bg boom"); });
-      } catch (const std::runtime_error& e) {
-        caught = std::string_view(e.what()) == "bg boom";
+        auto bg_ptr = run_on_main_sync([] { return std::make_unique<int>([NSThread isMainThread] ? 123 : -1); });
+        bg_move_only_ok.store(bg_ptr != nullptr && *bg_ptr == 123, std::memory_order_release);
+
+        NSString* bg_str = run_on_main_sync([]() -> NSString* {
+          return [NSString stringWithFormat:@"bg-%d-%d", [NSThread isMainThread] ? 1 : 0, 42];
+        });
+        bg_arc_str_ok.store(bg_str != nil && [bg_str isEqualToString:@"bg-1-42"], std::memory_order_release);
+
+        const int rval = run_on_main_sync(RvalueOnce{29});
+        bg_rvalue_ok.store(rval == 29, std::memory_order_release);
+        bool rval_void = false;
+        run_on_main_sync(RvalueVoidOnce{&rval_void});
+        bg_rvalue_void_ok.store(rval_void, std::memory_order_release);
+
+        bool saw_main = false;
+        run_on_main_sync([&] { saw_main = [NSThread isMainThread] == YES; });
+        bg_void_ok.store(saw_main, std::memory_order_release);
+
+        bool caught = false;
+        try {
+          run_on_main_sync([] { throw std::runtime_error("bg boom"); });
+        } catch (const std::runtime_error& e) {
+          caught = std::string_view(e.what()) == "bg boom";
+        }
+        bg_throw_ok.store(caught, std::memory_order_release);
+
+        auto* done_flag = &bg_async_done;
+        auto* main_flag = &bg_async_on_main;
+        run_on_main_async(^{
+          main_flag->store([NSThread isMainThread] == YES, std::memory_order_release);
+          done_flag->store(true, std::memory_order_release);
+        });
+        worker_done.store(true, std::memory_order_release);
       }
-      bg_throw_ok.store(caught, std::memory_order_release);
-
-      auto* flag = &bg_async_ran_on_main;
-      run_on_main_async(^{
-        flag->store([NSThread isMainThread] == YES, std::memory_order_release);
-      });
-      worker_done.store(true, std::memory_order_release);
     });
 
-    while (!worker_done.load(std::memory_order_acquire) || !bg_async_ran_on_main.load(std::memory_order_acquire)) {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while ((!worker_done.load(std::memory_order_acquire) || !bg_async_done.load(std::memory_order_acquire)) &&
+           std::chrono::steady_clock::now() < deadline) {
       CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, true);
+    }
+    if (!worker_done.load(std::memory_order_acquire)) {
+      fprintf(stderr, "FAIL: background run_on_main_sync worker timed out\n");
+      std::_Exit(1);
     }
     bg.join();
     CHECK(bg_val_ok.load());
+    CHECK(bg_const_ok.load());
+    CHECK(bg_move_only_ok.load());
+    CHECK(bg_arc_str_ok.load());
+    CHECK(bg_rvalue_ok.load());
+    CHECK(bg_rvalue_void_ok.load());
     CHECK(bg_void_ok.load());
     CHECK(bg_throw_ok.load());
-    CHECK(bg_async_ran_on_main.load());
+    CHECK(bg_async_done.load());
+    CHECK(bg_async_on_main.load());
   }
 }
 

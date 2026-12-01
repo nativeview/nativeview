@@ -1,7 +1,7 @@
 #include "NveQtImageCache.hpp"
 
 #include <nve/host/ascii.hpp>
-#include <nve/host/host_session.hpp>
+#include <nve/host/clock.hpp>
 #include <nve/host/urls.hpp>
 
 #include <QByteArray>
@@ -70,7 +70,7 @@ QImage NveQtImageCache::get(const host::ImageSource& src) {
   if (cache_ == nullptr || (src.url.empty() && src.encoded.empty())) return {};
   const std::string key = host::image_cache_key(src);
   const auto* key_ptr = reinterpret_cast<const uint8_t*>(key.data());
-  const uint64_t now_ms = nve::host::EventFactory::now_ms();
+  const uint64_t now_ms = nve::host::steady_now_ms();
   NveImageLookupResult out{};
   const uint8_t status = nve_image_cache_lookup(cache_, key_ptr, key.size(), 0.0f, 0.0f, now_ms, &out);
   if (status == NVE_IMAGE_LOOKUP_HIT && out.user_handle != 0u) {
