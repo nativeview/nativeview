@@ -4,6 +4,11 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Backend Slimming S11: `nve_layout::interaction` (`interaction.rs` Lifted, `Slice::S11` Retired)
+
+- **Lifted interaction visual-effect filtering to `nve_layout::interaction`**: moved `has_visual_interaction_effect` + stack-first `filter_visual_interaction_dirty` into `packages/core/layout/src/interaction.rs`, deleted `packages/backends/skia/src/interaction.rs`, kept compact delegates in `hit_test.rs`, and retired `Slice::S11` from `BACKEND_SUBMODULES` and `placement/mod.rs`.
+- **Single CSS declaration emitter verified**: `state_css.rs` already delegates declaration emission to `media_css::write_row_patch_view_decls` with zero duplication.
+
 ## Backend Slimming S10: X6 `PaintLayer` / `DomOverlayLayer` + `packages/modules/inspector/{skia,web}` (`Slice::S10` Retired)
 
 - **Added X6 `PaintLayer` (`nve-backend-skia`) & `DomOverlayLayer` (`nve-backend-web`)**: `FramePaintLayers` replaces `FrameDebugOverlays` on all Skia CPU/GPU surfaces with two production `PaintLayer` consumers (`nve-inspector-skia` `InspectorOverlayList` + `nve-skia-shell` `DragGhostLayer`, satisfying `[INV:extension-point-has-consumers]`); `WebBackend` holds `Option<Box<OverlaySlot>>` (`8 B`, 1 branch when idle).

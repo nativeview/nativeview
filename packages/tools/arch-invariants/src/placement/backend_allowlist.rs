@@ -84,7 +84,6 @@ pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
     infra(SKIA, "frame_hook.rs", "SkiaFrameHook paint-override adapter onto the shared frame clock"),
     render(SKIA, "gpu/", "Metal, Vulkan, D3D12 and Ganesh presenters with context-loss handling"),
     glue(SKIA, "hit_test.rs", "thin hit-test delegate to nve_layout::LaidOutScene geometry"),
-    pending(SKIA, "interaction.rs", Slice::S11, "nve-layout::interaction", 170, "pseudo-state and capture ownership are platform-agnostic layout state"),
     infra(SKIA, "lib.rs", "crate root: module tree, renderer API and SkiaTableSystem wiring"),
     render(SKIA, "paint_op.rs", "flat paint operations shared by the software and GPU paths"),
     render(SKIA, "pixel_buffer.rs", "pixel image read back from Skia surfaces for presenters and tests"),

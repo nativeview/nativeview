@@ -16,7 +16,6 @@ pub mod frame_hook;
 pub mod gpu;
 mod hit_test;
 pub use nve_resources::image as image_cache;
-mod interaction;
 mod paint_op;
 mod pixel_buffer;
 pub mod retained;

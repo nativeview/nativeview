@@ -11,6 +11,7 @@
 pub mod image_place;
 mod engine;
 pub mod inspector;
+pub mod interaction;
 mod measure;
 pub mod overlay;
 mod paragraph;
