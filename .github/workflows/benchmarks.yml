@@ -37,10 +37,14 @@ jobs:
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Install CMake and Ninja
+      - name: Install CMake, Ninja, and Skia link dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake ninja-build
+          sudo apt-get install -y --no-install-recommends \
+            cmake \
+            ninja-build \
+            libfreetype-dev \
+            libfontconfig-dev
 
       - name: Test benchmark regression script
         run: python3 -m unittest discover -s scripts/tests -v

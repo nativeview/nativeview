@@ -54,9 +54,13 @@ jobs:
             ~/.cargo/bin/wasm-tools
           key: wasm-cli-${{ runner.os }}-wbg-${{ steps.wbg.outputs.version }}-v1
 
-      - name: Install WASM build tools
+      - name: Install WASM build tools and Skia link dependencies
         run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends binaryen brotli
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends \
+            binaryen \
+            brotli \
+            libfreetype-dev \
+            libfontconfig-dev
           if [ ! -x "$HOME/.cargo/bin/wasm-bindgen" ]; then
             cargo install --locked wasm-bindgen-cli --version "${{ steps.wbg.outputs.version }}"
           fi
