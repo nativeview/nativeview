@@ -390,13 +390,15 @@ impl EffectiveBox {
 }
 
 /// Whether any of `id`'s `StateRules` patches a box-generating property (`display`,
-/// `position`): a pseudo-state change on `id` then reflows it (Web parity).
+/// `position`, or `container_type`): a pseudo-state change on `id` then reflows it (Web parity).
 pub fn state_rules_patch_box(store: &NodeStore, id: NodeId) -> bool {
     state_rules_of(store, id).is_some_and(|rules| {
-            rules.iter().any(|(_, pv)| {
-                pv.get_prop(Layout::DISPLAY).is_some() || pv.get_prop(Layout::POSITION).is_some()
-            })
+        rules.iter().any(|(_, pv)| {
+            pv.get_prop(Layout::DISPLAY).is_some()
+                || pv.get_prop(Layout::POSITION).is_some()
+                || pv.get_prop(Layout::CONTAINER_TYPE).is_some()
         })
+    })
 }
 
 /// Whether any of `id`'s `StateRules` (active or not) patches a layout-affecting table, so a

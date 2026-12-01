@@ -137,6 +137,14 @@ mod unavailable_impl {
             match self._uninhabited {}
         }
 
+        fn changed_rects(&self) -> &[NodeId] {
+            match self._uninhabited {}
+        }
+
+        fn all_rects_changed(&self) -> bool {
+            match self._uninhabited {}
+        }
+
         fn set_text_measurer(&mut self, _measurer: Arc<dyn TextMeasurer>) {
             match self._uninhabited {}
         }

@@ -10,7 +10,7 @@ use nve_tables::tables::{
 };
 use taffy::tree::ClearState;
 
-use crate::{InheritedText, ResolvedBoxEdges, ResolvedTextStyle, resolve_inherited_text};
+use crate::{InheritedText, ResolvedBoxEdges, ResolvedTextStyle};
 
 use super::container_scope::committed_container_env;
 use super::responsive_text::ResponsiveTextEnv;
@@ -39,44 +39,69 @@ impl TaffyStoreLayout {
             self.top_layer
                 .sync(store, changes, &display_env!(self, interaction));
 
-        let layout_bits =
-            (1u32 << NveLayout::DIRECTION.word()) | (1u32 << NveLayout::DISPLAY.word());
-        let layout_reshaped = changes.table(NveLayout::slot()).is_some_and(|td| {
-            !td.detached.is_empty()
-                || td.nodes.iter().zip(&td.masks).any(|(&id, &m)| {
-                    !store.is_inline(id)
-                        && m & layout_bits != 0
-                        && (self.direction_changed(store, id)
-                            || self.display_change_reshapes_boxes(store, id, interaction))
-                })
-        });
-        let contents_flipped = |slot, bit: u32| {
-            changes.table(slot).is_some_and(|td| {
-                td.nodes
-                    .iter()
-                    .zip(&td.masks)
-                    .filter(|&(_, &m)| m & bit != 0)
-                    .map(|(&id, _)| id)
-                    .chain(td.detached.iter().copied())
-                    .any(|id| {
-                        !store.is_inline(id)
-                            && self.display_change_reshapes_boxes(store, id, interaction)
-                    })
-            })
-        };
-        let input_reshaped =
-            contents_flipped(TextInput::slot(), 1u32 << TextInput::INPUT_KIND.word());
-        let overlay_reshaped =
-            contents_flipped(Overlay::slot(), 1u32 << Overlay::OPTIONS.word());
-        // Non-inline Typography edits require box-tree inheritance propagation; pure inline edits
+        let root_id = self.last_viewport.map_or(NodeId::ROOT, |(r, _, _)| r);
+        let dir_bit = 1u32 << NveLayout::DIRECTION.word();
+        let disp_bit = 1u32 << NveLayout::DISPLAY.word();
+        let layout_bits = dir_bit | disp_bit;
+        if let Some(td) = changes.table(NveLayout::slot()) {
+            for &id in &td.detached {
+                if !store.is_inline(id) {
+                    self.enqueue_inherit_root(store, id, true, interaction);
+                }
+            }
+            for (&id, &m) in td.nodes.iter().zip(&td.masks) {
+                if !store.is_inline(id) && m & layout_bits != 0 {
+                    if m & disp_bit != 0
+                        && self.display_change_reshapes_boxes(store, id, interaction)
+                    {
+                        self.enqueue_inherit_root(store, id, true, interaction);
+                    } else if m & dir_bit != 0 && self.direction_changed(store, id) {
+                        self.enqueue_inherit_root(store, id, false, interaction);
+                    }
+                }
+            }
+        }
+        for (slot, bit) in [
+            (TextInput::slot(), 1u32 << TextInput::INPUT_KIND.word()),
+            (Overlay::slot(), 1u32 << Overlay::OPTIONS.word()),
+        ] {
+            if let Some(td) = changes.table(slot) {
+                for (&id, &m) in td.nodes.iter().zip(&td.masks) {
+                    if m & bit != 0
+                        && !store.is_inline(id)
+                        && self.display_change_reshapes_boxes(store, id, interaction)
+                    {
+                        self.enqueue_inherit_root(store, id, true, interaction);
+                    }
+                }
+                for &id in &td.detached {
+                    if !store.is_inline(id)
+                        && self.display_change_reshapes_boxes(store, id, interaction)
+                    {
+                        self.enqueue_inherit_root(store, id, true, interaction);
+                    }
+                }
+            }
+        }
+        // Non-inline Typography edits require subtree inheritance propagation; pure inline edits
         // are handled O(1) directly inside `ParagraphStore::sync_changes`.
-        let box_typo_changed = changes.table(Typography::slot()).is_some_and(|td| {
-            td.nodes
-                .iter()
-                .chain(&td.detached)
-                .any(|&id| !store.is_inline(id))
-        });
-        let responsive_changed = changes.table(Responsive::slot()).is_some();
+        if let Some(td) = changes.table(Typography::slot()) {
+            for &id in td.nodes.iter().chain(&td.detached) {
+                if !store.is_inline(id) {
+                    self.enqueue_inherit_root(store, id, false, interaction);
+                }
+            }
+        }
+        let responsive_changed = if let Some(td) = changes.table(Responsive::slot()) {
+            for &id in td.nodes.iter().chain(&td.detached) {
+                if !store.is_inline(id) {
+                    self.enqueue_inherit_root(store, id, true, interaction);
+                }
+            }
+            true
+        } else {
+            false
+        };
         let box_topology_changed = changes.created.iter().any(|&id| !store.is_inline(id))
             || changes
                 .removed
@@ -86,21 +111,41 @@ impl TaffyStoreLayout {
                 .children
                 .iter()
                 .any(|&id| !store.is_inline(id) && !store.is_inline_context_root(id));
-        if box_topology_changed
-            || box_typo_changed
-            || layout_reshaped
-            || input_reshaped
-            || overlay_reshaped
-            || responsive_changed
-        {
-            self.inherit_dirty = true;
-            self.committed_store_rev = None;
+        if box_topology_changed {
+            for &id in &changes.children {
+                if !store.is_inline(id) && !store.is_inline_context_root(id) {
+                    self.enqueue_inherit_root(store, id, true, interaction);
+                }
+            }
+            for &id in &changes.created {
+                if store.is_live(id) && !store.is_inline(id) {
+                    if id == root_id {
+                        self.mark_inherit_full();
+                    } else if store
+                        .parent(id)
+                        .is_none_or(|p| !changes.children.contains(&p))
+                    {
+                        self.enqueue_inherit_root(store, id, true, interaction);
+                    }
+                }
+            }
+            if !changes.removed.is_empty() && !self.inherit_dirty {
+                // Removed node without a parent in `changes.children` (e.g. root or orphan).
+                self.committed_store_rev = None;
+            }
+        }
+        if !changes.children.is_empty() {
+            // `set_children` may detach a live node without removing it; a full-root pass bumps
+            // `rect_valid_gen` so `layout_of(detached)` becomes `None`.
+            self.full_layout_needed = true;
         }
         if box_topology_changed || responsive_changed {
             self.responsive_tree_dirty = true;
         }
 
-        // Sync compiled paragraphs (lifting inline edits to owning paragraph roots).
+        // Sync compiled paragraphs (lifting inline edits to owning paragraph roots). Defer
+        // compilation only when a full-tree inheritance walk will visit every paragraph anyway;
+        // localized subtree walks leave untouched branches to this pass.
         let cenvs = &self.resolved_container_env;
         let lookup = |n: NodeId| committed_container_env(cenvs, n);
         self.paragraphs.sync_changes(
@@ -115,21 +160,23 @@ impl TaffyStoreLayout {
                 }),
             },
             interaction,
-            self.inherit_dirty,
+            self.inherit_full,
         );
         if !self.paragraphs.box_to_inline_transitions().is_empty()
             || !self.paragraphs.inline_to_box_transitions().is_empty()
         {
-            self.inherit_dirty = true;
-            self.committed_store_rev = None;
+            self.full_layout_needed = true;
+            if self.responsive_node_count > 0 {
+                self.responsive_tree_dirty = true;
+            }
         }
 
-        let root_id = self.last_viewport.map_or(NodeId::ROOT, |(r, _, _)| r);
         for &id in &changes.removed {
             let idx = id.index();
             if idx < self.caches.len() {
                 if self.rect_gen[idx] != 0 || self.was_contents[idx] {
                     self.layout_dirty = true;
+                    self.full_layout_needed = true;
                 }
                 self.caches[idx].clear();
                 self.boxes[idx] = UnroundedBox::default();
@@ -148,6 +195,7 @@ impl TaffyStoreLayout {
                     self.para_last_env_hash[idx] = 0;
                 }
                 self.container_records.clear_slot(idx);
+                self.boundary_records.clear_slot(idx);
                 self.resolved_container_env.clear_slot(idx);
                 self.resolved_text[idx] = ResolvedTextStyle::default();
                 self.hoisted.release(idx);
@@ -178,6 +226,7 @@ impl TaffyStoreLayout {
                 self.para_last_env_hash[idx] = 0;
             }
             self.container_records.clear_slot(idx);
+            self.boundary_records.clear_slot(idx);
             self.resolved_container_env.clear_slot(idx);
             self.hoisted.release(idx);
             self.box_children.release(idx);
@@ -249,20 +298,32 @@ impl TaffyStoreLayout {
         for i in 0..self.paragraphs.box_to_inline_transitions().len() {
             let id = self.paragraphs.box_to_inline_transitions()[i];
             let idx = id.index();
+            self.sync_node_responsive_counters(store, id);
             if idx < self.caches.len() {
                 self.caches[idx].clear();
                 self.boxes[idx] = UnroundedBox::default();
                 self.rects[idx] = nve_engine::LayoutRect::default();
                 self.rect_gen[idx] = 0;
+                self.container_records.clear_slot(idx);
+                self.boundary_records.clear_slot(idx);
                 self.hoisted.release(idx);
                 self.box_children.release(idx);
             }
             if let Some(p) = store.parent(id) {
+                self.enqueue_inherit_root(store, p, true, interaction);
                 self.mark_dirty(store, p);
+            } else {
+                self.mark_inherit_full();
             }
         }
         for i in 0..self.paragraphs.inline_to_box_transitions().len() {
             let id = self.paragraphs.inline_to_box_transitions()[i];
+            self.sync_node_responsive_counters(store, id);
+            if let Some(p) = store.parent(id) {
+                self.enqueue_inherit_root(store, p, true, interaction);
+            } else {
+                self.mark_inherit_full();
+            }
             self.mark_dirty(store, id);
         }
         for i in 0..self.paragraphs.dirty_layout_paragraphs().len() {
@@ -312,11 +373,12 @@ impl TaffyStoreLayout {
         interaction: Option<&InteractionTracker>,
     ) {
         self.layout_dirty = true;
+        self.full_layout_needed = true;
         if let Some(c) = self.caches.get_mut(root.index()) {
             c.clear();
         }
-        if self.inherit_dirty {
-            // The pending inheritance walk rebuilds every list.
+        if self.inherit_full {
+            // The pending full inheritance walk rebuilds every list.
             return;
         }
         for i in 0..self.top_layer.transitions().len() {
@@ -381,12 +443,13 @@ impl TaffyStoreLayout {
             }
             self.dry.invalidate();
         }
-        // Pseudo-state `StateRules` that patch `display` / `position` reflow their node (Web
-        // parity): a `display: contents` flip reshapes box lists, any other change re-lays out.
+        // Pseudo-state `StateRules` that patch `display` / `position` / `container_type` reflow
+        // their node (Web parity): a `display: contents` flip reshapes box lists, any other change
+        // re-lays out.
         for &id in dirty_nodes {
             if store.is_live(id) && !store.is_inline(id) && state_rules_patch_box(store, id) {
                 if self.display_change_reshapes_boxes(store, id, Some(interaction)) {
-                    self.inherit_dirty = true;
+                    self.enqueue_inherit_root(store, id, true, Some(interaction));
                 }
                 self.mark_dirty(store, id);
                 if let Some(parent) = store.parent(id) {
@@ -428,7 +491,7 @@ impl TaffyStoreLayout {
 
     /// A `display` / hidden-input / pseudo-state change on `id` reshapes box children only when
     /// it flips whether `id` is `display: contents`.
-    fn display_change_reshapes_boxes(
+    pub(super) fn display_change_reshapes_boxes(
         &self,
         store: &NodeStore,
         id: NodeId,
@@ -460,11 +523,14 @@ impl TaffyStoreLayout {
         self.cached_env_hash.fill(0);
         self.para_last_env_hash.fill(0);
         self.container_records.reset_all();
+        self.boundary_records.reset_all();
+        self.dirty_boundaries.clear();
         self.resolved_container_env.reset_all();
         self.pass_root = None;
         self.dry.invalidate();
-        self.inherit_dirty = true;
+        self.mark_inherit_full();
         self.layout_dirty = true;
+        self.full_layout_needed = true;
     }
 
     #[inline]
@@ -480,10 +546,12 @@ impl TaffyStoreLayout {
                 id
             );
             if steps > crate::MAX_TREE_DEPTH + 1 {
+                self.full_layout_needed = true;
                 break;
             }
             let idx = id.index();
             if idx >= self.caches.len() {
+                self.full_layout_needed = true;
                 break;
             }
             let is_hoisted = id != root && self.top_layer.is_hoisted(id);
@@ -495,120 +563,28 @@ impl TaffyStoreLayout {
                 if ridx < self.caches.len() {
                     self.caches[ridx].clear();
                 }
+                self.full_layout_needed = true;
+                break;
+            }
+            if steps > 1 && self.try_record_dirty_boundary(id, root) {
                 break;
             }
             if matches!(cleared, ClearState::AlreadyEmpty)
                 && steps > 1
+                && !self.was_contents[idx]
                 && !is_display_contents(store, id)
             {
                 break;
             }
+            if id == root {
+                self.full_layout_needed = true;
+                break;
+            }
             let Some(p) = store.parent(id) else {
+                self.full_layout_needed = true;
                 break;
             };
             id = p;
         }
     }
-
-    pub(super) fn propagate_inheritance(
-        &mut self,
-        store: &NodeStore,
-        root: NodeId,
-        interaction: Option<&InteractionTracker>,
-    ) {
-        if !self.inherit_dirty {
-            return;
-        }
-        self.inherit_dirty = false;
-        self.inherit_walks = self.inherit_walks.wrapping_add(1);
-        if self.counts_dirty {
-            self.rebuild_responsive_counters(store);
-        }
-        self.inherit_stack.clear();
-        self.inherit_stack
-            .push((root, false, ResolvedTextStyle::default()));
-
-        while let Some((id, parent_rtl, parent_text)) = self.inherit_stack.pop() {
-            if !store.is_live(id) || store.is_inline(id) {
-                continue;
-            }
-            let idx = id.index();
-            let rtl = if let Some(l) = store.try_row::<NveLayout>(id) {
-                match l.direction() {
-                    NveDirection::Inherit => parent_rtl,
-                    NveDirection::Ltr => false,
-                    NveDirection::Rtl => true,
-                }
-            } else {
-                parent_rtl
-            };
-
-            let text = resolve_inherited_text(store, id, parent_text);
-            let dir_changed = self.resolved_rtl[idx] != rtl;
-
-            self.node_gens[idx] = id.generation();
-            self.resolved_rtl[idx] = rtl;
-            let contents = id != root
-                && display_env!(self, interaction).is_display_contents(store, id);
-            // A flip between `contents` and a box (`@media`, pseudo-state) reshapes this node's
-            // parent's box children and its own layout: cached Taffy outputs of either shape are
-            // stale.
-            if self.was_contents[idx] != contents {
-                self.was_contents[idx] = contents;
-                self.mark_dirty(store, id);
-            }
-            self.was_transformed[idx] = has_store_transform(store, id);
-            self.resolved_text[idx] = text;
-
-            if store.is_inline_context_root(id) {
-                let cenvs = &self.resolved_container_env;
-                let lookup = |n: NodeId| committed_container_env(cenvs, n);
-                let (para_layout_changed, _) = self.paragraphs.sync_inherited_paragraph(
-                    store,
-                    id,
-                    parent_text,
-                    parent_rtl,
-                    interaction,
-                    (self.responsive_node_count > 0).then_some(ResponsiveTextEnv {
-                        media: &self.media_env,
-                        container_env_of: &lookup,
-                    }),
-                );
-                if idx < self.para_last_env_hash.len() {
-                    self.para_last_env_hash[idx] = 0;
-                }
-                if dir_changed || para_layout_changed {
-                    self.mark_dirty(store, id);
-                }
-                self.box_children.release(idx);
-                continue;
-            }
-            if dir_changed {
-                self.mark_dirty(store, id);
-            }
-            if id != root {
-                if contents {
-                    self.hoisted.release(idx);
-                    self.box_children.release(idx);
-                } else {
-                    let env = display_env!(self, interaction);
-                    self.box_children
-                        .rebuild(store, &self.top_layer, id, &[], &env);
-                }
-            }
-
-            for &child in store.children(id).iter().rev() {
-                self.inherit_stack.push((child, rtl, text));
-            }
-        }
-        // Root caches are cleared by `reshape_top_layer` whenever the hoisted set changes.
-        if store.is_live(root) && !store.is_inline_context_root(root) {
-            let env = display_env!(self, interaction);
-            self.box_children
-                .rebuild(store, &self.top_layer, root, self.top_layer.hoisted(), &env);
-        }
-        self.box_children.compact_if_fragmented();
-        self.committed_store_rev = Some((store.instance_id(), store.frame()));
-    }
-
 }

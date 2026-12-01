@@ -3,13 +3,13 @@
 use std::cell::RefCell;
 
 use nve_engine::InteractionTracker;
-use nve_store::{NodeId, NodeStore};
+use nve_store::{NodeId, NodeStore, NveTable};
 use nve_tables::media::MediaEnv;
-use nve_tables::tables::Responsive;
+use nve_tables::tables::{ContainerType, Display as NveDisplay, Layout as NveLayout};
 
-use taffy::geometry::{Line, Size};
+use taffy::geometry::Size;
 use taffy::style::{AvailableSpace, BoxSizing};
-use taffy::tree::{Cache, Layout, LayoutInput, LayoutOutput, RequestedAxis, RunMode, SizingMode};
+use taffy::tree::{Cache, Layout, LayoutInput, LayoutOutput, RunMode};
 use taffy::util::ResolveOrZero;
 use taffy::{
     CacheTree, CoreStyle, LayoutContainingBlock, LayoutFlexboxContainer, LayoutGridContainer,
@@ -17,19 +17,17 @@ use taffy::{
 };
 
 use crate::scene::{EffectiveBox, NoResponsivePatches, StyleCascade};
-use crate::{
-    ParagraphStore, ResolvedBoxEdges, ResolvedTextStyle, SizeConstraints, SurfaceMeasure,
-    TextMeasurer, TopLayerIndex,
-};
+use crate::{ParagraphStore, ResolvedBoxEdges, ResolvedTextStyle, TextMeasurer, TopLayerIndex};
 
 use super::UnroundedBox;
+use super::boundary::BoundaryRecord;
+use super::container_scope::{ActiveContainer, ContainerRecord, GenSlots};
 use super::contents::BoxChildren;
 use super::node_lists::NodeLists;
-use super::container_scope::{ActiveContainer, ContainerRecord, GenSlots};
 use super::responsive::{RespMemo, RespMemoSlot};
 use super::responsive_sync::NodeStyleFlags;
 use super::responsive_text::{MeasureParagraphs, ResponsiveTextEnv};
-use super::style_view::StyleView;
+use super::style_view::{DEFAULT_LAYOUT_WORDS, LayoutSource, StyleView, StyleViewFlags};
 
 pub(super) struct LayoutView<'s> {
     pub(super) store: &'s NodeStore,
@@ -52,15 +50,17 @@ pub(super) struct LayoutView<'s> {
     pub(super) caches: &'s mut [Cache],
     pub(super) cached_env_hash: &'s mut [u64],
     pub(super) container_records: &'s mut GenSlots<ContainerRecord>,
+    /// Committed relayout-boundary records (`None` in dry runs).
+    pub(super) boundary_records: Option<&'s mut GenSlots<BoundaryRecord>>,
     /// The innermost container whose children are being laid out (saved/restored on the call
     /// stack as containers are entered).
     pub(super) active_container: ActiveContainer,
     pub(super) measure_paragraphs: RefCell<&'s mut MeasureParagraphs>,
     /// Dense memo slot per node (`u32::MAX` = none) into `resp_memo`.
     pub(super) resp_memo_slot: &'s [RespMemoSlot],
-    /// Per responsive node: `(env key, resolved overlay)` of this pass (Taffy reads a node's
-    /// style many times per pass; resolving the overlay once per env keeps that O(1)).
-    pub(super) resp_memo: RefCell<&'s mut [RespMemo]>,
+    /// Per responsive node: independent `RefCell<RespMemo>` slots so parent and child (and
+    /// repeated shared reads of the same node) can hold live `Ref` borrows concurrently.
+    pub(super) resp_memo: &'s [RefCell<RespMemo>],
     pub(super) cache_gen: Option<(&'s mut [u64], u64)>,
     pub(super) boxes: &'s mut [UnroundedBox],
     pub(super) box_edges: Option<&'s mut [ResolvedBoxEdges]>,
@@ -78,7 +78,7 @@ pub(super) fn ix(n: taffy::NodeId) -> usize {
 }
 
 #[inline(always)]
-fn tid_from_nve(id: NodeId) -> taffy::NodeId {
+pub(super) fn tid_from_nve(id: NodeId) -> taffy::NodeId {
     taffy::NodeId::from(id.index() as u64)
 }
 
@@ -92,196 +92,74 @@ impl<'s> LayoutView<'s> {
     pub(super) fn style(&self, n: taffy::NodeId) -> StyleView<'s> {
         let i = ix(n);
         let id = self.id_of(n);
-        let responsive = if self.responsive_node_count > 0 && self.store.has::<Responsive>(id) {
+        let node_flags = self
+            .style_flags
+            .get(i)
+            .copied()
+            .unwrap_or(NodeStyleFlags::empty());
+        let responsive = if self.responsive_node_count > 0
+            && node_flags.contains(NodeStyleFlags::RESPONSIVE)
+        {
             self.resolved_responsive(id)
         } else {
             None
         };
         let is_root = i as u32 == self.root_index;
         // The shared cascade: this pass's memoized `@media` / `@container` resolution as the
-        // base, then the state tier.
-        let layout = match &responsive {
-            Some(r) => Some(self.store.row_from_words::<nve_tables::tables::Layout>(&r.layout_words)),
-            None => self.store.try_row::<nve_tables::tables::Layout>(id),
+        // base, then the state tier (gated on `HAS_STATE_BOX_PATCH` to skip the sparse
+        // `Interaction` lookup for nodes without box-patching state rules).
+        let (source, mut effective) = match responsive {
+            Some(r) => {
+                let layout = Some(self.store.row_from_words::<NveLayout>(&r.layout_words));
+                let base = EffectiveBox::from_layout(self.store, id, layout, r.show_on_hidden);
+                (LayoutSource::Responsive(r), base)
+            }
+            None => {
+                let raw = self
+                    .store
+                    .words(id, NveLayout::slot())
+                    .and_then(|w| w.first_chunk::<26>());
+                let layout = raw.map(|w| self.store.row_from_words::<NveLayout>(w));
+                let base = EffectiveBox::from_layout(self.store, id, layout, false);
+                (
+                    LayoutSource::Direct(raw.unwrap_or(DEFAULT_LAYOUT_WORDS)),
+                    base,
+                )
+            }
         };
-        let show_on_hidden = responsive.as_ref().is_some_and(|r| r.show_on_hidden);
-        let base = EffectiveBox::from_layout(self.store, id, layout, show_on_hidden);
-        let effective = StyleCascade {
-            responsive: &NoResponsivePatches,
-            interaction: self.interaction,
-            inert: None,
+        if self.interaction.is_some() && node_flags.contains(NodeStyleFlags::HAS_STATE_BOX_PATCH) {
+            effective = StyleCascade {
+                responsive: &NoResponsivePatches,
+                interaction: self.interaction,
+                inert: None,
+            }
+            .apply_state(self.store, id, effective);
+        } else if effective.display == NveDisplay::None {
+            effective.container_type = ContainerType::Normal;
         }
-        .apply_state(self.store, id, base);
+        let mut flags = StyleViewFlags::empty();
+        flags.set(StyleViewFlags::IS_ROOT, is_root);
+        flags.set(StyleViewFlags::HOISTED, !is_root && self.top_layer.is_hoisted(id));
+        flags.set(StyleViewFlags::ROOT_FILLS_VIEWPORT, self.root_fills_viewport);
+        flags.set(StyleViewFlags::RTL, self.resolved_rtl[i]);
         StyleView {
             store: self.store,
-            id,
-            is_root,
-            hoisted: !is_root && self.top_layer.is_hoisted(id),
-            root_fills_viewport: self.root_fills_viewport,
+            source,
             viewport: self.viewport,
-            rtl: self.resolved_rtl[i],
-            responsive,
+            id,
             effective,
+            flags,
         }
     }
 
     #[inline]
-    fn bump_dry_cache_gen(&mut self) {
+    pub(super) fn bump_dry_cache_gen(&mut self) {
         if let Some((gens, cur)) = self.cache_gen.as_mut() {
             *cur = cur.wrapping_add(1);
             if *cur == 0 {
                 gens.fill(0);
                 *cur = 1;
             }
-        }
-    }
-
-    /// Pure dry-run measurement pass over `root` using `RunMode::PerformLayout` (so CSS flex/grid
-    /// baselines are computed) while leaving committed boxes, rects, caches, and hoisted lists
-    /// untouched. Re-measures at the clamped width/height whenever `0 < min < max` or an explicit
-    /// root size exceeds `max` so wrapped height and baselines reflect the clamped axis.
-    pub(super) fn measure_root_dry_run(
-        &mut self,
-        root: NodeId,
-        constraints: SizeConstraints,
-        ideal: bool,
-    ) -> SurfaceMeasure {
-        let min_w = constraints.min_w;
-        let min_h = constraints.min_h;
-        let max_w = constraints.max_w.is_finite().then_some(constraints.max_w);
-        let max_h = constraints.max_h.is_finite().then_some(constraints.max_h);
-
-        let (known_dimensions, available_space, parent_size) = if ideal {
-            (
-                Size::NONE,
-                Size {
-                    width: AvailableSpace::MaxContent,
-                    height: AvailableSpace::MaxContent,
-                },
-                Size::NONE,
-            )
-        } else {
-            let axis = |min_v: f32, max_v: Option<f32>| match max_v {
-                Some(m) if (m - min_v).abs() <= f32::EPSILON => {
-                    (Some(m), AvailableSpace::Definite(m), Some(m))
-                }
-                Some(m) => (None, AvailableSpace::Definite(m), Some(m)),
-                None => (None, AvailableSpace::MaxContent, None),
-            };
-            let (kw, aw, pw) = axis(min_w, max_w);
-            let (kh, ah, ph) = axis(min_h, max_h);
-            (
-                Size {
-                    width: kw,
-                    height: kh,
-                },
-                Size {
-                    width: aw,
-                    height: ah,
-                },
-                Size {
-                    width: pw,
-                    height: ph,
-                },
-            )
-        };
-
-        let make_input = |kd: Size<Option<f32>>,
-                          avail: Size<AvailableSpace>,
-                          ps: Size<Option<f32>>| LayoutInput {
-            run_mode: RunMode::PerformLayout,
-            sizing_mode: SizingMode::InherentSize,
-            axis: RequestedAxis::Both,
-            known_dimensions: kd,
-            known_dimensions_are_definite: Size {
-                width: kd.width.is_some(),
-                height: kd.height.is_some(),
-            },
-            parent_size: ps,
-            available_space: avail,
-            vertical_margins_are_collapsible: Line::FALSE,
-        };
-        let finite_non_neg = |v: f32| if v.is_finite() && v >= 0.0 { v } else { 0.0 };
-        let clamp = |v: f32, min_v: f32, max_v: Option<f32>| {
-            let f = finite_non_neg(v);
-            if ideal {
-                f
-            } else {
-                max_v.map_or(f, |m| f.min(m)).max(min_v)
-            }
-        };
-
-        let mut out = self.compute_child_layout(
-            tid_from_nve(root),
-            make_input(known_dimensions, available_space, parent_size),
-        );
-        if !ideal {
-            let raw_w = finite_non_neg(out.size.width);
-            let clamped_w = clamp(raw_w, min_w, max_w);
-            let need_w =
-                known_dimensions.width.is_none() && (clamped_w - raw_w).abs() > f32::EPSILON;
-            let (cur_kw, cur_aw, cur_pw) = if need_w {
-                self.bump_dry_cache_gen();
-                let kd = Size {
-                    width: Some(clamped_w),
-                    height: known_dimensions.height,
-                };
-                let avail = Size {
-                    width: AvailableSpace::Definite(clamped_w),
-                    height: available_space.height,
-                };
-                let ps = Size {
-                    width: Some(clamped_w),
-                    height: parent_size.height,
-                };
-                out = self.compute_child_layout(tid_from_nve(root), make_input(kd, avail, ps));
-                (
-                    Some(clamped_w),
-                    AvailableSpace::Definite(clamped_w),
-                    Some(clamped_w),
-                )
-            } else {
-                (
-                    known_dimensions.width,
-                    available_space.width,
-                    parent_size.width,
-                )
-            };
-            let raw_h = finite_non_neg(out.size.height);
-            let clamped_h = clamp(raw_h, min_h, max_h);
-            let need_h =
-                known_dimensions.height.is_none() && (clamped_h - raw_h).abs() > f32::EPSILON;
-            if need_h {
-                self.bump_dry_cache_gen();
-                let kd = Size {
-                    width: cur_kw,
-                    height: Some(clamped_h),
-                };
-                let avail = Size {
-                    width: cur_aw,
-                    height: AvailableSpace::Definite(clamped_h),
-                };
-                let ps = Size {
-                    width: cur_pw,
-                    height: Some(clamped_h),
-                };
-                out = self.compute_child_layout(tid_from_nve(root), make_input(kd, avail, ps));
-            }
-        }
-
-        SurfaceMeasure {
-            width: clamp(out.size.width, min_w, max_w),
-            height: clamp(out.size.height, min_h, max_h),
-            first_baseline: out
-                .baselines
-                .first
-                .filter(|v| v.is_finite())
-                .unwrap_or(f32::NAN),
-            last_baseline: out
-                .baselines
-                .last
-                .filter(|v| v.is_finite())
-                .unwrap_or(f32::NAN),
         }
     }
 
@@ -389,6 +267,27 @@ impl<'s> LayoutView<'s> {
         known: Size<Option<f32>>,
         parent_width: Option<f32>,
     ) -> Option<Size<f32>> {
+        // Aspect-ratio transfer applies only when exactly one axis is known.
+        if known.width.is_some() == known.height.is_some() {
+            return None;
+        }
+        let i = ix(n);
+        let is_responsive = self.responsive_node_count > 0
+            && self
+                .style_flags
+                .get(i)
+                .is_some_and(|f| f.contains(NodeStyleFlags::RESPONSIVE));
+        if !is_responsive {
+            let id = self.id_of(n);
+            let has_ratio = self
+                .store
+                .try_row::<NveLayout>(id)
+                .and_then(|l| l.aspect_ratio())
+                .is_some_and(|r| r.is_finite() && r > 0.0);
+            if !has_ratio {
+                return None;
+            }
+        }
         let style = self.style(n);
         let ratio = style.aspect_ratio()?;
         let finite = |v: f32| if v.is_finite() && v >= 0.0 { v } else { 0.0 };

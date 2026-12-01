@@ -166,7 +166,7 @@ impl GridContainerStyle for StyleView<'_> {
         Self: 'a;
 
     fn grid_template_rows(&self) -> Option<Self::TemplateTrackList<'_>> {
-        let rid = match &self.responsive {
+        let rid = match self.responsive() {
             Some(r) => r.grid_template_rows,
             None => self.store.try_row::<GridLayout>(self.id)?.template_rows(),
         };
@@ -175,7 +175,7 @@ impl GridContainerStyle for StyleView<'_> {
     }
 
     fn grid_template_columns(&self) -> Option<Self::TemplateTrackList<'_>> {
-        let rid = match &self.responsive {
+        let rid = match self.responsive() {
             Some(r) => r.grid_template_columns,
             None => self
                 .store
@@ -225,7 +225,7 @@ impl GridContainerStyle for StyleView<'_> {
 
 impl GridItemStyle for StyleView<'_> {
     fn grid_row(&self) -> Line<GridPlacement<String>> {
-        if let Some(ref r) = self.responsive {
+        if let Some(r) = self.responsive() {
             let g = self.store.row_from_words::<GridItem>(&r.grid_item_words);
             return Self::placement(g.row_start(), g.row_end());
         }
@@ -237,7 +237,7 @@ impl GridItemStyle for StyleView<'_> {
     }
 
     fn grid_column(&self) -> Line<GridPlacement<String>> {
-        if let Some(ref r) = self.responsive {
+        if let Some(r) = self.responsive() {
             let g = self.store.row_from_words::<GridItem>(&r.grid_item_words);
             return Self::placement(g.column_start(), g.column_end());
         }

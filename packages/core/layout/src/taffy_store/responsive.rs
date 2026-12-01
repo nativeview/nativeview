@@ -315,6 +315,26 @@ impl crate::scene::ResponsivePatches for PassPatches<'_> {
 /// One memoized responsive overlay: `(env key, resolved style)`; key `0` = empty.
 pub(super) type RespMemo = (u64, Option<ResolvedResponsiveStyle>);
 
+/// Zero-`unsafe` `Sync` wrapper for `Send`-only scratch accessed exclusively via `&mut self`
+/// (e.g. `Vec<RefCell<RespMemo>>`). `Mutex::get_mut` compiles to a direct pointer dereference
+/// with zero locking or atomic instructions.
+#[derive(Debug, Default)]
+pub(super) struct SyncOnlyMut<T>(std::sync::Mutex<T>);
+
+impl<T> SyncOnlyMut<T> {
+    #[inline]
+    pub(super) fn new(value: T) -> Self {
+        Self(std::sync::Mutex::new(value))
+    }
+
+    #[inline(always)]
+    pub(super) fn get_mut(&mut self) -> &mut T {
+        self.0
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
 /// Dense index of a responsive node's [`RespMemo`] entry (`NONE` = no `Responsive` row).
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

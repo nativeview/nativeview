@@ -17,6 +17,7 @@ use crate::{
 
 use super::TaffyStoreLayout;
 use super::container_scope::committed_container_env;
+use super::dry_run::InheritView;
 use nve_tables::container::ContainerEnv;
 
 impl TaffyStoreLayout {
@@ -37,10 +38,88 @@ impl TaffyStoreLayout {
         &self.top_layer
     }
 
-    /// Completed full inheritance walks (each one rebuilds every box-children list).
+    /// Exact set of reachable live nodes whose committed `LayoutRect` changed or became newly
+    /// laid out in the latest layout pass (empty after a clean frame).
+    #[inline]
+    pub fn changed_rects(&self) -> &[NodeId] {
+        &self.changed_rects
+    }
+
+    /// `false` on every live-root pass and every clean frame; `true` only when a dead root
+    /// invalidated all previously laid-out nodes.
+    #[inline]
+    pub fn all_rects_changed(&self) -> bool {
+        self.all_rects_changed
+    }
+
+    /// Completed inheritance walks (both full-tree and subtree-scoped).
     #[inline]
     pub fn inherit_walk_count(&self) -> u64 {
         self.inherit_walks
+    }
+
+    /// Completed full-tree inheritance walks from `root`.
+    #[inline]
+    pub fn full_inherit_walk_count(&self) -> u64 {
+        self.full_inherit_walks
+    }
+
+    /// Total box nodes processed across all inheritance walks.
+    #[inline]
+    pub fn inherit_nodes_visited(&self) -> u64 {
+        self.inherit_nodes_visited
+    }
+
+    /// Completed relayout-containment boundary fast-path passes.
+    #[inline]
+    pub fn boundary_pass_count(&self) -> u64 {
+        self.boundary_passes
+    }
+
+    /// Measures `root` under `constraints` (or unconstrained intrinsic sizing when `ideal` is
+    /// `true`) into isolated dry-run scratch without mutating committed caches, boxes, rects,
+    /// hoisted out-of-flow lists, resolved inheritance, `last_viewport`, or `layout_dirty`.
+    pub fn measure_root(
+        &mut self,
+        store: &NodeStore,
+        root: NodeId,
+        constraints: SizeConstraints,
+        ideal: bool,
+    ) -> SurfaceMeasure {
+        // Committed lists stay valid with hoisted overlays present: dry runs read the root's
+        // list without its appended top-layer roots (`BoxChildren::get_in_flow`).
+        let committed_inherit = (!self.inherit_dirty
+            && self.top_layer.root() == root
+            && !self.counts_dirty
+            && !self.responsive_tree_dirty
+            && !self.media_signature_dirty
+            && self.committed_store_rev == Some((store.instance_id(), store.frame()))
+            && self.resolved_rtl.len() >= store.capacity()
+            && self.last_viewport.is_some_and(|(r, _, _)| r == root))
+        .then_some(InheritView {
+            resolved_rtl: &self.resolved_rtl,
+            resolved_text: &self.resolved_text,
+            paragraphs: &self.paragraphs,
+            box_children: &self.box_children,
+            top_layer: &self.top_layer,
+            responsive_node_count: self.responsive_node_count,
+            container_node_count: self.container_node_count,
+            media_signature: self.media_signature,
+            subtree_has_responsive: &self.subtree_has_responsive,
+            has_responsive_typo: &self.has_responsive_typo,
+            style_flags: &self.style_flags,
+            resp_memo_slot: &self.resp_memo_slot,
+            resp_memo_len: self.resp_memo_len,
+        });
+        self.dry.measure_root(
+            store,
+            root,
+            constraints,
+            ideal,
+            self.media_env,
+            committed_inherit,
+            &*self.measurer,
+        )
     }
 
     /// Enables or disables opt-in capture of exact Taffy resolved `margin`/`border`/`padding`/
@@ -66,6 +145,7 @@ impl TaffyStoreLayout {
             c.clear();
         }
         self.layout_dirty = true;
+        self.full_layout_needed = true;
     }
 
     #[inline]
@@ -83,15 +163,15 @@ impl TaffyStoreLayout {
     #[inline]
     pub fn box_edges_of(&self, id: NodeId) -> Option<ResolvedBoxEdges> {
         if !self.capture_box_edges
-            || self.layout_gen == 0
-            || self.box_edges_valid_gen != self.layout_gen
+            || self.rect_valid_gen == 0
+            || self.box_edges_valid_gen != self.rect_valid_gen
         {
             return None;
         }
         let idx = id.index();
         (idx < self.box_edges.len()
             && idx < self.rect_gen.len()
-            && self.rect_gen[idx] == self.layout_gen
+            && self.rect_gen[idx] == self.rect_valid_gen
             && self.node_gens[idx] == id.generation())
         .then(|| self.box_edges[idx])
     }
@@ -162,6 +242,14 @@ impl StoreLayoutEngine for TaffyStoreLayout {
 
     fn layout_of(&self, id: NodeId) -> Option<LayoutRect> {
         TaffyStoreLayout::layout_of(self, id)
+    }
+
+    fn changed_rects(&self) -> &[NodeId] {
+        TaffyStoreLayout::changed_rects(self)
+    }
+
+    fn all_rects_changed(&self) -> bool {
+        TaffyStoreLayout::all_rects_changed(self)
     }
 
     fn set_capture_box_edges(&mut self, enabled: bool) {

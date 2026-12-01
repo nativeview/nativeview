@@ -1,10 +1,13 @@
 //! Query-container machinery of [`LayoutView`]: the active container frame, CSS Containment 3
 //! size containment, O(1) responsive cache keys, and per-container scope records.
 
+use std::cell::Ref;
+
 use nve_store::NodeId;
 use nve_tables::container::ContainerEnv;
 use nve_tables::tables::{ContainerType, Display as NveDisplay};
 use taffy::geometry::Size;
+use taffy::style::Contain;
 use taffy::tree::{LayoutInput, LayoutOutput, RequestedAxis, RunMode};
 use taffy::util::ResolveOrZero;
 use taffy::{
@@ -12,6 +15,7 @@ use taffy::{
     compute_grid_layout, compute_hidden_layout, compute_leaf_layout, compute_oof_layout,
 };
 
+use super::boundary::BoundaryLayoutInfo;
 use super::container_scope::{
     ActiveContainer, ContainerRecord, ContainerScope, PaddingBorder, scope_of,
 };
@@ -21,20 +25,24 @@ use super::responsive::{
 };
 use super::responsive_sync::NodeStyleFlags;
 
-impl LayoutView<'_> {
-    /// `id`'s responsive overlay under its active env, resolved once per env and pass.
-    pub(super) fn resolved_responsive(&self, id: NodeId) -> Option<ResolvedResponsiveStyle> {
+impl<'s> LayoutView<'s> {
+    /// `id`'s responsive overlay under its active env, resolved once per env and pass and
+    /// returned as a shared `Ref` borrow from `id`'s dedicated `RefCell<RespMemo>` slot.
+    pub(super) fn resolved_responsive(&self, id: NodeId) -> Option<Ref<'s, ResolvedResponsiveStyle>> {
         let cenv = self.scope_for(id).env;
-        let slot = self.resp_memo_slot.get(id.index()).and_then(|s| s.index());
-        let mut memo = self.resp_memo.borrow_mut();
-        let Some(entry) = slot.and_then(|s| memo.get_mut(s)) else {
-            return resolve_responsive_style(self.store, id, &self.media_env, cenv);
-        };
+        let slot = self.resp_memo_slot.get(id.index()).and_then(|s| s.index())?;
+        let cell = self.resp_memo.get(slot)?;
         let key = env_hash(self.media_signature, container_env_hash(0, cenv));
-        if entry.0 != key {
-            *entry = (key, resolve_responsive_style(self.store, id, &self.media_env, cenv));
+        // Fast path: repeated reads of the same node under the same env take only a shared borrow.
+        {
+            let r = cell.borrow();
+            if r.0 == key {
+                return Ref::filter_map(r, |m| m.1.as_ref()).ok();
+            }
         }
-        entry.1
+        let resolved = resolve_responsive_style(self.store, id, &self.media_env, cenv);
+        *cell.borrow_mut() = (key, resolved);
+        Ref::filter_map(cell.borrow(), |m| m.1.as_ref()).ok()
     }
 
     /// The container scope `id` resolves `@container` rules against right now: the active frame
@@ -100,10 +108,14 @@ impl LayoutView<'_> {
     ) -> LayoutOutput {
         compute_cached_layout(self, n, inputs, |tree, n, mut inputs| {
             let id = tree.id_of(n);
+            let original_inputs = inputs;
             let p_style = tree.style(n);
             if p_style.is_hidden() {
                 if inputs.run_mode == RunMode::PerformLayout {
                     tree.container_records.clear_slot(id.index());
+                    if let Some(br) = tree.boundary_records.as_deref_mut() {
+                        br.clear_slot(id.index());
+                    }
                 }
                 tree.clear_hoisted_children(n);
                 return compute_hidden_layout(tree, n);
@@ -112,6 +124,19 @@ impl LayoutView<'_> {
             let p_ct = p_style.effective_container_type();
             let is_contents = ix(n) as u32 != tree.root_index && display == NveDisplay::Contents;
             let has_children = !tree.box_children(n).is_empty();
+            let boundary_definite = if p_ct == ContainerType::Size
+                && !is_contents
+                && ix(n) as u32 != tree.root_index
+                && inputs.run_mode == RunMode::PerformLayout
+                && !tree.dry_run
+            {
+                let sz = p_style.size();
+                !sz.width.is_auto()
+                    && !sz.height.is_auto()
+                    && p_style.contain().contains(Contain::LAYOUT)
+            } else {
+                false
+            };
 
             let mut saved_active = None;
             if p_ct != ContainerType::Normal && !is_contents {
@@ -163,6 +188,9 @@ impl LayoutView<'_> {
                 }
             } else if inputs.run_mode == RunMode::PerformLayout {
                 tree.container_records.clear_slot(id.index());
+                if let Some(br) = tree.boundary_records.as_deref_mut() {
+                    br.clear_slot(id.index());
+                }
             }
 
             let mut out = match (display, has_children) {
@@ -170,8 +198,14 @@ impl LayoutView<'_> {
                     tree.clear_hoisted_children(n);
                     compute_hidden_layout(tree, n)
                 }
-                (NveDisplay::Grid, true) => compute_grid_layout(tree, n, inputs),
-                (_, true) => compute_flexbox_layout(tree, n, inputs),
+                (NveDisplay::Grid, true) => {
+                    drop(p_style);
+                    compute_grid_layout(tree, n, inputs)
+                }
+                (_, true) => {
+                    drop(p_style);
+                    compute_flexbox_layout(tree, n, inputs)
+                }
                 (_, false) => {
                     tree.clear_hoisted_children(n);
                     let ro: &Self = tree;
@@ -188,6 +222,28 @@ impl LayoutView<'_> {
             }
             if inputs.run_mode == RunMode::PerformLayout && !tree.dry_run {
                 compute_oof_layout(tree, n, &mut out);
+                if let Some(br) = tree.boundary_records.as_deref_mut() {
+                    if p_ct == ContainerType::Size
+                        && !is_contents
+                        && ix(n) as u32 != tree.root_index
+                    {
+                        let mut rec = br.get(id).unwrap_or_default();
+                        rec.layout = BoundaryLayoutInfo {
+                            parent_size: original_inputs.parent_size,
+                            available_space: original_inputs.available_space,
+                            known_dimensions: original_inputs.known_dimensions,
+                            known_dimensions_are_definite: original_inputs
+                                .known_dimensions_are_definite,
+                            sizing_mode: original_inputs.sizing_mode,
+                            oof_escaped: !out.oof_candidates.is_empty(),
+                            definite_size: boundary_definite,
+                        };
+                        rec.layout_valid = true;
+                        br.set(id, rec);
+                    } else {
+                        br.clear_slot(id.index());
+                    }
+                }
             }
             out
         })

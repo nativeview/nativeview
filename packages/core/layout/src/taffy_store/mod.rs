@@ -6,11 +6,13 @@
 
 #[macro_use]
 mod display_env;
+mod boundary;
 mod box_edges;
 mod container_layout;
 pub(crate) mod container_scope;
 mod contents;
 mod dry_run;
+mod inherit;
 mod layout_view;
 mod node_lists;
 pub(crate) mod responsive;
@@ -27,11 +29,11 @@ use std::sync::Arc;
 
 use nve_engine::{InteractionTracker, LayoutRect, Viewport};
 use nve_tables::container::ContainerEnv;
-use nve_tables::media::{ConditionalTier, MediaEnv};
+use nve_tables::media::MediaEnv;
 
 use crate::{
-    HeuristicTextMeasurer, ParagraphStore, ResolvedBoxEdges, ResolvedTextStyle, SizeConstraints,
-    SurfaceMeasure, TextMeasurer, TopLayerIndex,
+    HeuristicTextMeasurer, ParagraphStore, ResolvedBoxEdges, ResolvedTextStyle, TextMeasurer,
+    TopLayerIndex,
 };
 use nve_store::{NodeId, NodeStore};
 
@@ -40,14 +42,15 @@ use taffy::geometry::Size;
 use taffy::style::AvailableSpace;
 use taffy::tree::Cache;
 
+use boundary::BoundaryRecord;
+use container_scope::{ActiveContainer, ContainerRecord, GenSlots};
 use contents::BoxChildren;
-use dry_run::{DryRunScratch, InheritView};
+use dry_run::DryRunScratch;
 use layout_view::LayoutView;
 use node_lists::NodeLists;
-use container_scope::{ActiveContainer, ContainerRecord, GenSlots, committed_container_env};
-use responsive::MediaBreakpoints;
+use responsive::{MediaBreakpoints, SyncOnlyMut};
 use responsive_sync::NodeStyleFlags;
-use responsive_text::{MeasureParagraphs, ResponsiveTextEnv, paragraph_env_hash};
+use responsive_text::MeasureParagraphs;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct UnroundedBox {
@@ -80,13 +83,26 @@ pub struct TaffyStoreLayout {
     was_transformed: Vec<bool>,
     /// Top-layer roots hoisted to the layout root (the single "effectively open" definition).
     top_layer: TopLayerIndex,
-    /// Completed full inheritance walks (regression guard: display toggles must not trigger one).
+    /// Completed inheritance walks (full or subtree-scoped).
     inherit_walks: u64,
+    /// Completed full-tree inheritance walks from `root`.
+    full_inherit_walks: u64,
+    /// Total box nodes visited across all inheritance walks.
+    inherit_nodes_visited: u64,
     /// Out-of-flow boxes per containing block, in one flat pooled-CSR buffer.
     hoisted: NodeLists,
     /// Taffy-visible children of parents with `display: contents` / hoisted overlay children.
     box_children: BoxChildren,
+    /// Monotonic counter of completed layout passes (full-root or boundary-scoped).
     layout_gen: u64,
+    /// Validity epoch of `rect_gen`; bumped only on full-root passes (and dead root) so
+    /// boundary-scoped passes keep untouched nodes' `layout_of` valid in O(1).
+    rect_valid_gen: u64,
+    /// Reusable buffer of exact reachable nodes whose committed `LayoutRect` changed in the
+    /// latest layout pass (cleared on clean frames).
+    changed_rects: Vec<NodeId>,
+    /// Set only when `changed_rects` cannot cover the invalidation (e.g. dead root).
+    all_rects_changed: bool,
     last_viewport: Option<(NodeId, f32, f32)>,
     committed_store_rev: Option<(u64, u64)>,
     measurer: Arc<dyn TextMeasurer>,
@@ -114,13 +130,22 @@ pub struct TaffyStoreLayout {
     /// Per node: dense slot into `resp_memo` (`u32::MAX` = no `Responsive` row), rebuilt with
     /// the responsive tree.
     resp_memo_slot: Vec<responsive::RespMemoSlot>,
-    resp_memo: Vec<responsive::RespMemo>,
+    resp_memo: SyncOnlyMut<Vec<RefCell<responsive::RespMemo>>>,
+    resp_memo_len: usize,
     /// Lazy buffers allocated ONLY when `responsive_node_count > 0` / `container_node_count > 0`.
     subtree_has_responsive: Vec<bool>,
     has_responsive_typo: Vec<bool>,
     cached_env_hash: Vec<u64>,
     /// Per container: the scope its descendants see and its padding+border.
     container_records: GenSlots<ContainerRecord>,
+    /// Per `ContainerType::Size` node: saved layout input & parent origin for boundary relayout.
+    boundary_records: GenSlots<BoundaryRecord>,
+    /// Disjoint dirty relayout containment boundaries accumulated since the last pass.
+    dirty_boundaries: Vec<NodeId>,
+    /// Set when a full-root pass is required (root/viewport/topology/non-boundary edit).
+    full_layout_needed: bool,
+    /// Completed boundary-scoped layout passes (diagnostics & test guard).
+    boundary_passes: u64,
     /// Per box: the env its own `@container` rules resolved against in the committed pass.
     resolved_container_env: GenSlots<ContainerEnv>,
     para_last_env_hash: Vec<u64>,
@@ -130,6 +155,10 @@ pub struct TaffyStoreLayout {
     resp_order_scratch: Vec<NodeId>,
     /// Set when any structural / direction / typography change requires inheritance propagation.
     inherit_dirty: bool,
+    /// Set when inheritance propagation must walk the entire tree from `root`.
+    inherit_full: bool,
+    /// Localized dirty roots for subtree-scoped `propagate_inheritance`.
+    inherit_dirty_roots: Vec<NodeId>,
     /// Set when any cache entry was invalidated since the last full pass; when clear,
     /// `compute_layout` is a no-op (Taffy 0.16 re-runs the root positioning pass for unclaimed
     /// `position: fixed` boxes even on a full cache hit, allocating every frame).
@@ -172,9 +201,14 @@ impl TaffyStoreLayout {
             was_transformed: Vec::new(),
             top_layer: TopLayerIndex::new(),
             inherit_walks: 0,
+            full_inherit_walks: 0,
+            inherit_nodes_visited: 0,
             hoisted: NodeLists::default(),
             box_children: BoxChildren::default(),
             layout_gen: 0,
+            rect_valid_gen: 0,
+            changed_rects: Vec::new(),
+            all_rects_changed: false,
             last_viewport: None,
             committed_store_rev: None,
             measurer: Arc::new(HeuristicTextMeasurer),
@@ -192,16 +226,23 @@ impl TaffyStoreLayout {
             media_signature_dirty: true,
             responsive_epoch: 0,
             resp_memo_slot: Vec::new(),
-            resp_memo: Vec::new(),
+            resp_memo: SyncOnlyMut::new(Vec::new()),
+            resp_memo_len: 0,
             subtree_has_responsive: Vec::new(),
             has_responsive_typo: Vec::new(),
             cached_env_hash: Vec::new(),
             container_records: GenSlots::default(),
+            boundary_records: GenSlots::default(),
+            dirty_boundaries: Vec::new(),
+            full_layout_needed: true,
+            boundary_passes: 0,
             resolved_container_env: GenSlots::default(),
             para_last_env_hash: Vec::new(),
             measure_paragraphs: MeasureParagraphs::default(),
             resp_order_scratch: Vec::new(),
             inherit_dirty: true,
+            inherit_full: true,
+            inherit_dirty_roots: Vec::new(),
             layout_dirty: true,
             pass_root: None,
             dry: DryRunScratch::default(),
@@ -209,62 +250,9 @@ impl TaffyStoreLayout {
         }
     }
 
-    /// Updates the active [`MediaEnv`]; returns `true` when it changed.
-    pub fn set_media_env(&mut self, env: MediaEnv) -> bool {
-        if self.media_env == env {
-            return false;
-        }
-        self.media_env = env;
-        self.media_signature_dirty = true;
-        if self.responsive_node_count > 0 || self.counts_dirty {
-            self.inherit_dirty |= self.media_change_reshapes_boxes();
-            self.layout_dirty = true;
-            self.top_layer.invalidate();
-            self.dry.invalidate();
-        }
-        true
-    }
-
-    /// A `MediaEnv` change re-runs the inheritance walk only when an `@media` rule may flip a
-    /// node into or out of `display: contents` (reshaping box children); responsive typography
-    /// is resolved by measure-time compiles and the post-layout paragraph recompile.
-    #[inline]
-    fn media_change_reshapes_boxes(&self) -> bool {
-        self.counts_dirty || self.responsive_tree_dirty || self.media_reshapes_boxes
-    }
-
-    #[inline]
-    pub fn media_env(&self) -> MediaEnv {
-        self.media_env
-    }
-
-    /// Visits `id`'s matching `@media` then `@container` patches under the last committed pass.
-    pub fn visit_responsive_patches<'a>(
-        &self,
-        store: &'a NodeStore,
-        id: NodeId,
-        f: &mut dyn FnMut(ConditionalTier, nve_store::RowPatchView<'a>),
-    ) {
-        if self.responsive_node_count == 0 || !store.has::<nve_tables::tables::Responsive>(id) {
-            return;
-        }
-        let cenv = self.resolved_container_env(id);
-        responsive::visit_node_responsive_patches(store, id, &self.media_env, cenv, f);
-    }
-
     #[inline]
     pub fn layout_generation(&self) -> u64 {
         self.layout_gen
-    }
-
-    #[inline]
-    pub fn responsive_node_count(&self) -> u32 {
-        self.responsive_node_count
-    }
-
-    #[inline]
-    pub fn container_node_count(&self) -> u32 {
-        self.container_node_count
     }
 
     pub fn set_text_measurer(&mut self, measurer: Arc<dyn TextMeasurer>) {
@@ -274,6 +262,7 @@ impl TaffyStoreLayout {
         }
         self.dry.invalidate();
         self.layout_dirty = true;
+        self.full_layout_needed = true;
     }
 
     pub fn text_measurer(&self) -> &Arc<dyn TextMeasurer> {
@@ -306,19 +295,30 @@ impl TaffyStoreLayout {
         self.has_responsive_typo.clear();
         self.cached_env_hash.clear();
         self.container_records.release();
+        self.boundary_records.release();
+        self.dirty_boundaries.clear();
         self.resolved_container_env.release();
         self.para_last_env_hash.clear();
         self.measure_paragraphs.reset();
         self.resp_order_scratch.clear();
+        self.resp_memo_slot.clear();
+        self.resp_memo.get_mut().clear();
+        self.resp_memo_len = 0;
         self.pass_root = None;
         self.hoisted.reset();
         self.box_children.reset();
         self.dry.reset();
         self.layout_gen = 0;
+        self.rect_valid_gen = 0;
+        self.changed_rects.clear();
+        self.all_rects_changed = false;
         self.last_viewport = None;
         self.committed_store_rev = None;
         self.inherit_dirty = true;
+        self.inherit_full = true;
+        self.inherit_dirty_roots.clear();
         self.layout_dirty = true;
+        self.full_layout_needed = true;
     }
 
     pub(super) fn ensure_capacity(&mut self, cap: usize) {
@@ -340,19 +340,6 @@ impl TaffyStoreLayout {
         self.paragraphs.ensure_capacity(cap);
         self.hoisted.ensure_len(cap);
         self.box_children.ensure_len(cap);
-    }
-
-    pub(super) fn ensure_responsive_buffers(&mut self, cap: usize) {
-        if self.responsive_node_count > 0 && self.cached_env_hash.len() < cap {
-            self.cached_env_hash.resize(cap, 0);
-            self.subtree_has_responsive.resize(cap, false);
-            self.has_responsive_typo.resize(cap, false);
-            self.para_last_env_hash.resize(cap, 0);
-        }
-        if self.container_node_count > 0 {
-            self.container_records.ensure_len(cap);
-            self.resolved_container_env.ensure_len(cap);
-        }
     }
 
     #[inline]
@@ -378,6 +365,11 @@ impl TaffyStoreLayout {
         if !store.is_live(root) {
             // Every rect becomes stale; stay dirty so a live root recomputes.
             self.layout_gen = self.layout_gen.wrapping_add(1).max(1);
+            self.rect_valid_gen = self.layout_gen;
+            self.changed_rects.clear();
+            self.all_rects_changed = true;
+            self.dirty_boundaries.clear();
+            self.full_layout_needed = true;
             self.layout_dirty = true;
             return true;
         }
@@ -386,11 +378,11 @@ impl TaffyStoreLayout {
             // The previous pass unwound (host `TextMeasurer` panic behind `ffi_catch_unwind`).
             // Taffy caches the root's in-flow layout *before* its positioning pass records the
             // root's hoisted `position: fixed` boxes, so a retry hitting that cache would skip
-            // them for good: drop the unwound root's cache. (A `Drop` guard cannot do this:
-            // `LayoutView` borrows `caches` for the whole pass.)
+            // them for good: drop the unwound root's cache and force a full pass.
             if let Some(cache) = self.caches.get_mut(unwound.index()) {
                 cache.clear();
             }
+            self.full_layout_needed = true;
         }
 
         // Layout runs in logical points; `scale_factor` only maps the result to device pixels
@@ -408,12 +400,15 @@ impl TaffyStoreLayout {
             self.media_env.height_pt = viewport.height;
             self.media_signature_dirty = true;
             if self.responsive_node_count > 0 {
-                self.inherit_dirty |= self.media_change_reshapes_boxes();
+                if self.media_change_reshapes_boxes() {
+                    self.mark_inherit_full();
+                }
                 self.top_layer.invalidate();
             }
             self.caches[root.index()].clear();
             self.last_viewport = Some(vp_key);
             self.layout_dirty = true;
+            self.full_layout_needed = true;
         }
 
         if self
@@ -428,6 +423,11 @@ impl TaffyStoreLayout {
         self.refresh_media_signature(store, responsive_tree_changed);
         if !self.layout_dirty {
             // Nothing was invalidated since the last pass: every box and rounded rect is current.
+            if !self.top_layer_rerun {
+                self.changed_rects.clear();
+                self.all_rects_changed = false;
+            }
+            self.dirty_boundaries.clear();
             return false;
         }
         self.ensure_responsive_buffers(store.capacity());
@@ -435,10 +435,58 @@ impl TaffyStoreLayout {
         if self.responsive_node_count > 0 {
             self.measure_paragraphs.begin_pass(store.capacity());
         }
-        for entry in &mut self.resp_memo {
-            entry.0 = 0;
+        for entry in &mut self.resp_memo.get_mut()[..self.resp_memo_len] {
+            entry.get_mut().0 = 0;
         }
 
+        self.pass_root = Some(root);
+        let can_use_boundaries = !self.full_layout_needed
+            && !self.capture_box_edges
+            && !self.top_layer_rerun
+            && self.rect_valid_gen != 0
+            && !self.dirty_boundaries.is_empty()
+            && self.prepare_dirty_boundaries(store, root);
+
+        if can_use_boundaries {
+            match self.try_run_boundary_pass(store, root, viewport, interaction) {
+                Ok(envs_changed) => {
+                    self.responsive_epoch += u64::from(envs_changed);
+                    let needs_top_layer_rerun = envs_changed
+                        && (self.refresh_top_layer_after_pass(store, root, interaction)
+                            || !self.top_layer.hoisted().is_empty());
+                    if needs_top_layer_rerun {
+                        self.promote_dirty_boundaries_to_root(store, root);
+                        self.full_layout_needed = true;
+                        self.layout_dirty = true;
+                        self.pass_root = None;
+                        self.top_layer_rerun = true;
+                        let _ =
+                            self.compute_layout_with_interaction(store, root, viewport, interaction);
+                        self.top_layer_rerun = false;
+                        self.changed_rects.sort_unstable();
+                        self.changed_rects.dedup();
+                        return true;
+                    }
+                    if self.responsive_node_count > 0 {
+                        self.sync_committed_responsive_paragraphs(store, interaction);
+                    }
+                    self.dirty_boundaries.clear();
+                    self.layout_dirty = false;
+                    self.full_layout_needed = false;
+                    self.pass_root = None;
+                    return true;
+                }
+                Err(()) => {
+                    // Boundary escaped (OOF bubble-out or size delta): promote to full-root pass.
+                    self.promote_dirty_boundaries_to_root(store, root);
+                    self.full_layout_needed = true;
+                }
+            }
+        } else if !self.dirty_boundaries.is_empty() {
+            self.promote_dirty_boundaries_to_root(store, root);
+        }
+
+        let resp_memo = &self.resp_memo.get_mut()[..self.resp_memo_len];
         let mut view = LayoutView {
             store,
             root_index: root.index() as u32,
@@ -458,10 +506,11 @@ impl TaffyStoreLayout {
             caches: &mut self.caches,
             cached_env_hash: &mut self.cached_env_hash,
             container_records: &mut self.container_records,
+            boundary_records: Some(&mut self.boundary_records),
             active_container: ActiveContainer::ROOT,
             measure_paragraphs: RefCell::new(&mut self.measure_paragraphs),
             resp_memo_slot: &self.resp_memo_slot,
-            resp_memo: RefCell::new(&mut self.resp_memo),
+            resp_memo,
             cache_gen: None,
             boxes: &mut self.boxes,
             box_edges: self
@@ -474,7 +523,6 @@ impl TaffyStoreLayout {
             measurer: &*self.measurer,
         };
 
-        self.pass_root = Some(root);
         compute_root_layout(
             &mut view,
             taffy::NodeId::from(root.index() as u64),
@@ -499,116 +547,31 @@ impl TaffyStoreLayout {
             self.top_layer_rerun = true;
             let _ = self.compute_layout_with_interaction(store, root, viewport, interaction);
             self.top_layer_rerun = false;
+            self.changed_rects.sort_unstable();
+            self.changed_rects.dedup();
             return true;
         }
         if self.responsive_node_count > 0 {
             self.sync_committed_responsive_paragraphs(store, interaction);
         }
         if self.capture_box_edges {
-            self.box_edges_valid_gen = self.layout_gen;
+            self.box_edges_valid_gen = self.rect_valid_gen;
         }
         // Cleared only once the pass completed: a pass unwinding out of a host `TextMeasurer`
         // leaves the engine dirty (and `pass_root` armed) so the next frame retries cleanly.
+        self.dirty_boundaries.clear();
         self.layout_dirty = false;
+        self.full_layout_needed = false;
         self.pass_root = None;
         true
-    }
-
-    /// Recompiles committed responsive paragraphs whose `(MediaEnv, @container env chain)` changed
-    /// since their last compile, so painted runs match the runs layout measured.
-    fn sync_committed_responsive_paragraphs(
-        &mut self,
-        store: &NodeStore,
-        interaction: Option<&InteractionTracker>,
-    ) {
-        if self.has_responsive_typo.is_empty() {
-            return;
-        }
-        let cenvs = &self.resolved_container_env;
-        let lookup = |n: NodeId| committed_container_env(cenvs, n);
-        let env = ResponsiveTextEnv {
-            media: &self.media_env,
-            container_env_of: &lookup,
-        };
-        for si in 0..self.paragraphs.spans().len() {
-            let pid = self.paragraphs.spans()[si].owner_node_id;
-            let pidx = pid.index();
-            if !self.has_responsive_typo.get(pidx).copied().unwrap_or(false) {
-                continue;
-            }
-            let h = paragraph_env_hash(store, pid, self.media_signature, &lookup);
-            if self.para_last_env_hash[pidx] == h {
-                continue;
-            }
-            self.para_last_env_hash[pidx] = h;
-            let parent = store.parent(pid);
-            let parent_text = parent
-                .and_then(|p| self.resolved_text.get(p.index()).copied())
-                .unwrap_or_default();
-            let parent_rtl = parent
-                .and_then(|p| self.resolved_rtl.get(p.index()).copied())
-                .unwrap_or(false);
-            self.paragraphs.recompile_paragraph(
-                store,
-                pid,
-                parent_text,
-                parent_rtl,
-                interaction,
-                Some(env),
-            );
-        }
-    }
-
-    /// Measures `root` under `constraints` (or unconstrained intrinsic sizing when `ideal` is
-    /// `true`) into isolated dry-run scratch without mutating committed caches, boxes, rects,
-    /// hoisted out-of-flow lists, resolved inheritance, `last_viewport`, or `layout_dirty`.
-    pub fn measure_root(
-        &mut self,
-        store: &NodeStore,
-        root: NodeId,
-        constraints: SizeConstraints,
-        ideal: bool,
-    ) -> SurfaceMeasure {
-        // Committed lists stay valid with hoisted overlays present: dry runs read the root's
-        // list without its appended top-layer roots (`BoxChildren::get_in_flow`).
-        let committed_inherit = (!self.inherit_dirty
-            && self.top_layer.root() == root
-            && !self.counts_dirty
-            && !self.responsive_tree_dirty
-            && !self.media_signature_dirty
-            && self.committed_store_rev == Some((store.instance_id(), store.frame()))
-            && self.resolved_rtl.len() >= store.capacity()
-            && self.last_viewport.is_some_and(|(r, _, _)| r == root))
-        .then_some(InheritView {
-            resolved_rtl: &self.resolved_rtl,
-            resolved_text: &self.resolved_text,
-            paragraphs: &self.paragraphs,
-            box_children: &self.box_children,
-            top_layer: &self.top_layer,
-            responsive_node_count: self.responsive_node_count,
-            container_node_count: self.container_node_count,
-            media_signature: self.media_signature,
-            subtree_has_responsive: &self.subtree_has_responsive,
-            has_responsive_typo: &self.has_responsive_typo,
-            style_flags: &self.style_flags,
-        });
-        self.dry.measure_root(
-            store,
-            root,
-            constraints,
-            ideal,
-            self.media_env,
-            committed_inherit,
-            &*self.measurer,
-        )
     }
 
     #[inline]
     pub fn layout_of(&self, id: NodeId) -> Option<LayoutRect> {
         let idx = id.index();
         (idx < self.rect_gen.len()
-            && self.layout_gen != 0
-            && self.rect_gen[idx] == self.layout_gen
+            && self.rect_valid_gen != 0
+            && self.rect_gen[idx] == self.rect_valid_gen
             && self.node_gens[idx] == id.generation())
         .then(|| self.rects[idx])
     }

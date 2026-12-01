@@ -5,14 +5,23 @@
 use nve_engine::{InteractionTracker, LayoutRect};
 use nve_store::{NodeId, NodeStore};
 use nve_tables::container::ContainerEnv;
-use nve_tables::tables::ContainerType;
+use nve_tables::tables::{ContainerType, Display as NveDisplay, Layout as NveLayout};
 
 use crate::ResolvedBoxEdges;
 use crate::scene::{EffectiveBox, NoResponsivePatches, StyleCascade};
 
 use super::container_scope::{ContainerRecord, ContainerScope, PaddingBorder, scope_of};
 use super::responsive::PassPatches;
+use super::responsive_sync::NodeStyleFlags;
 use super::{TaffyStoreLayout, UnroundedBox};
+
+#[inline(always)]
+fn same_rect_bits(a: LayoutRect, b: LayoutRect) -> bool {
+    a.x.to_bits() == b.x.to_bits()
+        && a.y.to_bits() == b.y.to_bits()
+        && a.width.to_bits() == b.width.to_bits()
+        && a.height.to_bits() == b.height.to_bits()
+}
 
 /// One pending node of the commit walk.
 #[derive(Debug, Clone, Copy)]
@@ -30,7 +39,8 @@ pub(super) struct RoundFrame {
 
 impl TaffyStoreLayout {
     /// `id`'s [`EffectiveBox`] under its in-pass `@container` env `cenv` (the shared
-    /// [`StyleCascade`], live pseudo-state included).
+    /// [`StyleCascade`], live pseudo-state included), fast-pathing plain nodes that have neither
+    /// `Responsive` rows nor box-patching `StateRules`.
     #[inline]
     fn box_of(
         &self,
@@ -39,44 +49,118 @@ impl TaffyStoreLayout {
         cenv: ContainerEnv,
         interaction: Option<&InteractionTracker>,
     ) -> EffectiveBox {
+        let flags = self
+            .style_flags
+            .get(id.index())
+            .copied()
+            .unwrap_or(NodeStyleFlags::empty());
+        let needs_resp =
+            self.responsive_node_count > 0 && flags.contains(NodeStyleFlags::RESPONSIVE);
+        let needs_state =
+            interaction.is_some() && flags.contains(NodeStyleFlags::HAS_STATE_BOX_PATCH);
+        if !needs_resp && !needs_state {
+            let mut effective =
+                EffectiveBox::from_layout(store, id, store.try_row::<NveLayout>(id), false);
+            if effective.display == NveDisplay::None {
+                effective.container_type = ContainerType::Normal;
+            }
+            return effective;
+        }
         let pass = PassPatches {
             media: &self.media_env,
             container_env: cenv,
         };
-        let responsive: &dyn crate::scene::ResponsivePatches = if self.responsive_node_count > 0 {
+        let responsive: &dyn crate::scene::ResponsivePatches = if needs_resp {
             &pass
         } else {
             &NoResponsivePatches
         };
         StyleCascade {
             responsive,
-            interaction,
+            interaction: needs_state.then_some(interaction).flatten(),
             inert: None,
         }
         .effective_box(store, id)
     }
 
-    /// Rounds every box of `root`'s tree into `rects` and commits each box's `@container` env.
-    /// Returns whether any committed `@container` env changed.
+    /// Rounds every box of `root`'s tree into `rects`, records exact `changed_rects`, and commits
+    /// each box's `@container` env and relayout-boundary origin. Returns whether any committed
+    /// `@container` env changed.
     pub(super) fn commit_round_pass(
         &mut self,
         store: &NodeStore,
         root: NodeId,
         interaction: Option<&InteractionTracker>,
     ) -> bool {
-        let mut envs_changed = false;
+        if !self.top_layer_rerun {
+            self.changed_rects.clear();
+        }
+        self.all_rects_changed = false;
+        let prev_valid_gen = self.rect_valid_gen;
         self.layout_gen = self.layout_gen.wrapping_add(1).max(1);
-        let cur_gen = self.layout_gen;
+        self.rect_valid_gen = self.layout_gen;
+        let cur_valid_gen = self.rect_valid_gen;
+        self.commit_round_walk(
+            store,
+            root,
+            RoundFrame {
+                id: root,
+                px: 0.0,
+                py: 0.0,
+                ancestor_hidden: false,
+                scope: ContainerScope::default(),
+                hoisted: false,
+            },
+            prev_valid_gen,
+            cur_valid_gen,
+            interaction,
+        )
+    }
+
+    /// Rounds one relayout containment boundary subtree starting at `boundary` without bumping
+    /// `rect_valid_gen`, appending exact rect deltas into `self.changed_rects`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn commit_round_boundary(
+        &mut self,
+        store: &NodeStore,
+        root: NodeId,
+        boundary: NodeId,
+        parent_origin: (f32, f32),
+        enclosing_scope: ContainerScope,
+        hoisted: bool,
+        interaction: Option<&InteractionTracker>,
+    ) -> bool {
+        let valid_gen = self.rect_valid_gen;
+        self.commit_round_walk(
+            store,
+            root,
+            RoundFrame {
+                id: boundary,
+                px: parent_origin.0,
+                py: parent_origin.1,
+                ancestor_hidden: false,
+                scope: enclosing_scope,
+                hoisted,
+            },
+            valid_gen,
+            valid_gen,
+            interaction,
+        )
+    }
+
+    fn commit_round_walk(
+        &mut self,
+        store: &NodeStore,
+        root: NodeId,
+        start: RoundFrame,
+        prev_valid_gen: u64,
+        cur_valid_gen: u64,
+        interaction: Option<&InteractionTracker>,
+    ) -> bool {
+        let mut envs_changed = false;
         let any_cont = self.container_node_count > 0;
         self.round_stack.clear();
-        self.round_stack.push(RoundFrame {
-            id: root,
-            px: 0.0,
-            py: 0.0,
-            ancestor_hidden: false,
-            scope: ContainerScope::default(),
-            hoisted: false,
-        });
+        self.round_stack.push(start);
         while let Some(f) = self.round_stack.pop() {
             let id = f.id;
             if !store.is_live(id) || store.is_inline(id) {
@@ -116,13 +200,20 @@ impl TaffyStoreLayout {
             let cy = f.py + b.y;
             let rx = cx.round();
             let ry = cy.round();
-            self.rects[idx] = LayoutRect {
+            let new_rect = LayoutRect {
                 x: rx,
                 y: ry,
                 width: (cx + b.w).round() - rx,
                 height: (cy + b.h).round() - ry,
             };
-            self.rect_gen[idx] = cur_gen;
+            let was_valid = prev_valid_gen != 0
+                && self.rect_gen[idx] == prev_valid_gen
+                && self.node_gens[idx] == id.generation();
+            if !was_valid || !same_rect_bits(self.rects[idx], new_rect) {
+                self.changed_rects.push(id);
+            }
+            self.rects[idx] = new_rect;
+            self.rect_gen[idx] = cur_valid_gen;
             self.node_gens[idx] = id.generation();
 
             let hidden = f.ancestor_hidden || is_hidden_self;
@@ -143,9 +234,21 @@ impl TaffyStoreLayout {
                         padding_border,
                     },
                 );
+                if ct == ContainerType::Size && id != root {
+                    if let Some(mut rec) = self.boundary_records.get(id) {
+                        rec.parent_origin = (f.px, f.py);
+                        rec.hoisted = f.hoisted;
+                        rec.ancestor_hidden = f.ancestor_hidden;
+                        rec.round_valid = rec.layout_valid && rec.layout.definite_size;
+                        self.boundary_records.set(id, rec);
+                    }
+                } else {
+                    self.boundary_records.clear_slot(idx);
+                }
                 inner
             } else {
                 self.container_records.clear_slot(idx);
+                self.boundary_records.clear_slot(idx);
                 scope
             };
 
@@ -166,9 +269,15 @@ impl TaffyStoreLayout {
             if !store.is_inline_context_root(id) {
                 for &child in store.children(id).iter().rev() {
                     // Open overlays hoisted to the root are reached through the root's hoisted
-                    // list (their origin is the viewport, not this parent).
+                    // list (their origin is the viewport, not this parent). Guard the OOF check
+                    // behind `NodeStyleFlags::OUT_OF_FLOW` so ~98% in-flow children skip `box_of`.
+                    let may_oof = self
+                        .style_flags
+                        .get(child.index())
+                        .is_some_and(|fl| fl.contains(NodeStyleFlags::OUT_OF_FLOW));
                     if self.top_layer.is_hoisted(child)
                         || (!hidden
+                            && may_oof
                             && self
                                 .box_of(store, child, child_scope.env, interaction)
                                 .is_out_of_flow())

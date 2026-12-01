@@ -1,7 +1,10 @@
 //! Zero-copy Taffy `StyleView` implementing `CoreStyle`, Flexbox, Grid, and OOF style traits
 //! directly over `NodeStore` word columns.
 
-use nve_store::{Length, NodeId, NodeStore};
+use std::cell::Ref;
+
+use nve_abi::define_bitflags;
+use nve_store::{Length, NodeId, NodeStore, NveTable, Word};
 use nve_tables::tables::{
     AlignContent as NveAlignContent, AlignItems as NveAlignItems, AlignSelf as NveAlignSelf,
     BoxSizing as NveBoxSizing, ContainerType, Display as NveDisplay,
@@ -22,28 +25,71 @@ use super::responsive::ResolvedResponsiveStyle;
 use crate::scene::EffectiveBox;
 use super::transform_cb::has_store_transform;
 
-#[derive(Clone, Copy)]
+define_bitflags! {
+    /// Compact boolean flags of [`StyleView`].
+    #[derive(Default)]
+    pub(super) struct StyleViewFlags(u8) {
+        const IS_ROOT = 1 << 0;
+        /// Top-layer root hoisted to the layout root (`TopLayerIndex::is_hoisted`).
+        const HOISTED = 1 << 1;
+        const ROOT_FILLS_VIEWPORT = 1 << 2;
+        const RTL = 1 << 3;
+    }
+}
+
+/// Static default words for nodes without an attached `Layout` row.
+pub(super) const DEFAULT_LAYOUT_WORDS: &[Word; 26] =
+    match NveLayout::DESC.defaults.first_chunk::<26>() {
+        Some(w) => w,
+        None => panic!("Layout table must have 26 words"),
+    };
+
+/// Pre-fetched `Layout` word source: either a direct `&[Word; 26]` slice from `NodeStore`
+/// (or static defaults) or a shared `Ref` into a per-node responsive memo slot.
+pub(super) enum LayoutSource<'a> {
+    Direct(&'a [Word; 26]),
+    Responsive(Ref<'a, ResolvedResponsiveStyle>),
+}
+
 pub(super) struct StyleView<'a> {
     pub(super) store: &'a NodeStore,
-    pub(super) id: NodeId,
-    pub(super) is_root: bool,
-    /// Top-layer root hoisted to the layout root (`TopLayerIndex::is_hoisted`).
-    pub(super) hoisted: bool,
-    pub(super) root_fills_viewport: bool,
+    pub(super) source: LayoutSource<'a>,
     pub(super) viewport: (f32, f32),
-    pub(super) rtl: bool,
-    pub(super) responsive: Option<ResolvedResponsiveStyle>,
+    pub(super) id: NodeId,
     /// The shared effective-box cascade (`responsive` + live pseudo-state) for this node.
     pub(super) effective: EffectiveBox,
+    pub(super) flags: StyleViewFlags,
 }
+
+// Keep `StyleView` within one 64 B cache line (no 128 B by-value responsive overlay).
+const _: () = assert!(core::mem::size_of::<StyleView<'_>>() <= 64);
 
 impl<'a> StyleView<'a> {
     #[inline(always)]
-    pub(super) fn layout(&self) -> nve_tables::tables::LayoutRef<'_> {
-        match &self.responsive {
-            Some(r) => self.store.row_from_words::<NveLayout>(&r.layout_words),
-            None => self.store.row::<NveLayout>(self.id),
+    pub(super) fn is_root(&self) -> bool {
+        self.flags.contains(StyleViewFlags::IS_ROOT)
+    }
+
+    #[inline(always)]
+    pub(super) fn rtl(&self) -> bool {
+        self.flags.contains(StyleViewFlags::RTL)
+    }
+
+    #[inline(always)]
+    pub(super) fn responsive(&self) -> Option<&ResolvedResponsiveStyle> {
+        match &self.source {
+            LayoutSource::Direct(_) => None,
+            LayoutSource::Responsive(r) => Some(&**r),
         }
+    }
+
+    #[inline(always)]
+    pub(super) fn layout(&self) -> nve_tables::tables::LayoutRef<'_> {
+        let words: &[Word; 26] = match &self.source {
+            LayoutSource::Direct(w) => w,
+            LayoutSource::Responsive(r) => &r.layout_words,
+        };
+        self.store.row_from_words::<NveLayout>(words)
     }
 
     #[inline(always)]
@@ -54,7 +100,7 @@ impl<'a> StyleView<'a> {
     /// Hoisted to the layout root (`TopLayerIndex`, which resolved the same effective box).
     #[inline(always)]
     fn is_hoisted_open_overlay(&self) -> bool {
-        self.hoisted
+        self.flags.contains(StyleViewFlags::HOISTED)
     }
 
     #[inline(always)]
@@ -69,7 +115,7 @@ impl<'a> StyleView<'a> {
 
     #[inline(always)]
     fn effective_border_width(&self) -> f32 {
-        match &self.responsive {
+        match self.responsive() {
             Some(r) => r.border_width,
             None => self.store.row::<Visual>(self.id).border_width(),
         }
@@ -77,7 +123,7 @@ impl<'a> StyleView<'a> {
 
     #[inline(always)]
     fn effective_overflow(&self) -> (NveOverflow, NveOverflow) {
-        match &self.responsive {
+        match self.responsive() {
             Some(r) => (r.overflow_x, r.overflow_y),
             None => {
                 let v = self.store.row::<Visual>(self.id);
@@ -151,7 +197,7 @@ impl CoreStyle for StyleView<'_> {
     fn contain(&self) -> Contain {
         let ct = self.effective_container_type();
         if ct != ContainerType::Normal
-            && (self.is_root || self.effective_display() != NveDisplay::Contents)
+            && (self.is_root() || self.effective_display() != NveDisplay::Contents)
         {
             Contain::LAYOUT
         } else {
@@ -169,7 +215,7 @@ impl CoreStyle for StyleView<'_> {
 
     #[inline]
     fn direction(&self) -> Direction {
-        if self.rtl {
+        if self.rtl() {
             Direction::Rtl
         } else {
             Direction::Ltr
@@ -207,10 +253,10 @@ impl CoreStyle for StyleView<'_> {
     #[inline]
     fn is_containing_block(&self) -> ContainingBlockClaims {
         let is_open_ov = self.is_hoisted_open_overlay();
-        let is_contents = !self.is_root && self.effective_display() == NveDisplay::Contents;
+        let is_contents = !self.is_root() && self.effective_display() == NveDisplay::Contents;
         let has_tf = !self.is_hidden()
             && !is_contents
-            && match &self.responsive {
+            && match self.responsive() {
                 Some(r) => r.has_transform,
                 None => has_store_transform(self.store, self.id),
             };
@@ -238,7 +284,7 @@ impl CoreStyle for StyleView<'_> {
 
     #[inline]
     fn size(&self) -> Size<Dimension> {
-        if self.is_root && self.root_fills_viewport {
+        if self.is_root() && self.flags.contains(StyleViewFlags::ROOT_FILLS_VIEWPORT) {
             return Size {
                 width: Dimension::length(self.viewport.0),
                 height: Dimension::length(self.viewport.1),
@@ -279,7 +325,7 @@ impl CoreStyle for StyleView<'_> {
     #[inline]
     fn margin(&self) -> Rect<LengthPercentageAuto> {
         let l = self.layout();
-        let (left, right) = if self.rtl && l.margin_inline_logical() {
+        let (left, right) = if self.rtl() && l.margin_inline_logical() {
             (l.margin_right(), l.margin_left())
         } else {
             (l.margin_left(), l.margin_right())
@@ -295,7 +341,7 @@ impl CoreStyle for StyleView<'_> {
     #[inline]
     fn padding(&self) -> Rect<LengthPercentage> {
         let l = self.layout();
-        let (left, right) = if self.rtl && l.padding_inline_logical() {
+        let (left, right) = if self.rtl() && l.padding_inline_logical() {
             (l.padding_right(), l.padding_left())
         } else {
             (l.padding_left(), l.padding_right())

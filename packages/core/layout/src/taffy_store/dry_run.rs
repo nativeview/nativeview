@@ -9,17 +9,20 @@ use std::cell::RefCell;
 use nve_store::{NodeId, NodeStore};
 use nve_tables::media::MediaEnv;
 use nve_tables::tables::{Direction as NveDirection, Layout as NveLayout, Responsive};
-use taffy::tree::Cache;
+use taffy::LayoutPartialTree;
+use taffy::geometry::{Line, Size};
+use taffy::style::AvailableSpace;
+use taffy::tree::{Cache, LayoutInput, RequestedAxis, RunMode, SizingMode};
 
 use crate::{
     ParagraphStore, ResolvedTextStyle, SizeConstraints, SurfaceMeasure, TextMeasurer,
     TopLayerIndex, resolve_inherited_text,
 };
 
-use super::contents::BoxChildren;
-use super::layout_view::LayoutView;
 use super::container_scope::{ActiveContainer, ContainerRecord, GenSlots};
-use super::responsive::MediaBreakpoints;
+use super::contents::BoxChildren;
+use super::layout_view::{LayoutView, tid_from_nve};
+use super::responsive::{MediaBreakpoints, RespMemo, RespMemoSlot, SyncOnlyMut};
 use super::responsive_sync::NodeStyleFlags;
 use super::responsive_text::{
     MeasureParagraphs, node_has_own_responsive_typo, paragraph_has_inline_responsive_typo,
@@ -42,6 +45,8 @@ pub(super) struct InheritView<'a> {
     pub(super) subtree_has_responsive: &'a [bool],
     pub(super) has_responsive_typo: &'a [bool],
     pub(super) style_flags: &'a [NodeStyleFlags],
+    pub(super) resp_memo_slot: &'a [RespMemoSlot],
+    pub(super) resp_memo_len: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -106,6 +111,9 @@ pub(super) struct DryRunScratch {
     responsive_node_count: u32,
     container_node_count: u32,
     measure_paragraphs: MeasureParagraphs,
+    resp_memo_slot: Vec<RespMemoSlot>,
+    resp_memo: SyncOnlyMut<Vec<RefCell<RespMemo>>>,
+    resp_memo_len: usize,
 }
 
 impl DryRunScratch {
@@ -135,6 +143,9 @@ impl DryRunScratch {
         self.responsive_node_count = 0;
         self.container_node_count = 0;
         self.measure_paragraphs.reset();
+        self.resp_memo_slot.clear();
+        self.resp_memo.get_mut().clear();
+        self.resp_memo_len = 0;
     }
 
     #[inline]
@@ -226,15 +237,25 @@ impl DryRunScratch {
                 self.inherit_stack.push((child, rtl, text));
             }
         }
+        self.resp_memo_len = 0;
         if self.responsive_node_count > 0 {
             if self.subtree_has_responsive.len() < cap {
                 self.subtree_has_responsive.resize(cap, false);
                 self.has_responsive_typo.resize(cap, false);
             }
+            if self.resp_memo_slot.len() < cap {
+                self.resp_memo_slot.resize(cap, RespMemoSlot::NONE);
+            }
+            self.resp_memo_slot[..cap].fill(RespMemoSlot::NONE);
             self.subtree_has_responsive[..cap].fill(false);
             self.has_responsive_typo[..cap].fill(false);
             for &id in &self.resp_order {
                 let idx = id.index();
+                if store.has::<Responsive>(id) {
+                    let slot = self.resp_memo_len;
+                    self.resp_memo_len += 1;
+                    self.resp_memo_slot[idx] = RespMemoSlot::new(slot);
+                }
                 let parent_typo = store.parent(id).is_some_and(|p| {
                     self.has_responsive_typo
                         .get(p.index())
@@ -326,6 +347,8 @@ impl DryRunScratch {
             subtree_has_responsive: &self.subtree_has_responsive,
             has_responsive_typo: &self.has_responsive_typo,
             style_flags: &self.style_flags,
+            resp_memo_slot: &self.resp_memo_slot,
+            resp_memo_len: self.resp_memo_len,
         });
         if inherit.responsive_node_count > 0 && self.cached_env_hash.len() < cap {
             self.cached_env_hash.resize(cap, 0);
@@ -335,6 +358,14 @@ impl DryRunScratch {
         }
         if inherit.responsive_node_count > 0 {
             self.measure_paragraphs.begin_pass(cap);
+        }
+        let memo_len = inherit.resp_memo_len;
+        let resp_memo = self.resp_memo.get_mut();
+        if resp_memo.len() < memo_len {
+            resp_memo.resize_with(memo_len, || RefCell::new((0, None)));
+        }
+        for entry in &mut resp_memo[..memo_len] {
+            entry.get_mut().0 = 0;
         }
         let mut view = LayoutView {
             store,
@@ -355,10 +386,11 @@ impl DryRunScratch {
             caches: &mut self.caches,
             cached_env_hash: &mut self.cached_env_hash,
             container_records: &mut self.container_records,
+            boundary_records: None,
             active_container: ActiveContainer::ROOT,
             measure_paragraphs: RefCell::new(&mut self.measure_paragraphs),
-            resp_memo_slot: &[],
-            resp_memo: RefCell::new(&mut []),
+            resp_memo_slot: inherit.resp_memo_slot,
+            resp_memo: &resp_memo[..memo_len],
             cache_gen: Some((&mut self.cache_gen, pass_gen)),
             boxes: &mut [],
             box_edges: None,
@@ -368,12 +400,161 @@ impl DryRunScratch {
             interaction: None,
             measurer,
         };
-        let measured = view.measure_root_dry_run(root, constraints, ideal);
+        let measured = measure_root_dry_run(&mut view, root, constraints, ideal);
         if let Some((_, final_gen)) = view.cache_gen {
             self.pass_gen = final_gen;
         }
         self.root_results[self.root_next_slot] = Some((key, measured));
         self.root_next_slot = (self.root_next_slot + 1) % DRY_ROOT_CACHE_SLOTS;
         measured
+    }
+}
+
+/// Pure dry-run measurement pass over `root` using `RunMode::PerformLayout` (so CSS flex/grid
+/// baselines are computed) while leaving committed boxes, rects, caches, and hoisted lists
+/// untouched. Re-measures at the clamped width/height whenever `0 < min < max` or an explicit
+/// root size exceeds `max` so wrapped height and baselines reflect the clamped axis.
+fn measure_root_dry_run(
+    view: &mut LayoutView<'_>,
+    root: NodeId,
+    constraints: SizeConstraints,
+    ideal: bool,
+) -> SurfaceMeasure {
+    let min_w = constraints.min_w;
+    let min_h = constraints.min_h;
+    let max_w = constraints.max_w.is_finite().then_some(constraints.max_w);
+    let max_h = constraints.max_h.is_finite().then_some(constraints.max_h);
+
+    let (known_dimensions, available_space, parent_size) = if ideal {
+        (
+            Size::NONE,
+            Size {
+                width: AvailableSpace::MaxContent,
+                height: AvailableSpace::MaxContent,
+            },
+            Size::NONE,
+        )
+    } else {
+        let axis = |min_v: f32, max_v: Option<f32>| match max_v {
+            Some(m) if (m - min_v).abs() <= f32::EPSILON => {
+                (Some(m), AvailableSpace::Definite(m), Some(m))
+            }
+            Some(m) => (None, AvailableSpace::Definite(m), Some(m)),
+            None => (None, AvailableSpace::MaxContent, None),
+        };
+        let (kw, aw, pw) = axis(min_w, max_w);
+        let (kh, ah, ph) = axis(min_h, max_h);
+        (
+            Size {
+                width: kw,
+                height: kh,
+            },
+            Size {
+                width: aw,
+                height: ah,
+            },
+            Size {
+                width: pw,
+                height: ph,
+            },
+        )
+    };
+
+    let make_input = |kd: Size<Option<f32>>,
+                      avail: Size<AvailableSpace>,
+                      ps: Size<Option<f32>>| LayoutInput {
+        run_mode: RunMode::PerformLayout,
+        sizing_mode: SizingMode::InherentSize,
+        axis: RequestedAxis::Both,
+        known_dimensions: kd,
+        known_dimensions_are_definite: Size {
+            width: kd.width.is_some(),
+            height: kd.height.is_some(),
+        },
+        parent_size: ps,
+        available_space: avail,
+        vertical_margins_are_collapsible: Line::FALSE,
+    };
+    let finite_non_neg = |v: f32| if v.is_finite() && v >= 0.0 { v } else { 0.0 };
+    let clamp = |v: f32, min_v: f32, max_v: Option<f32>| {
+        let f = finite_non_neg(v);
+        if ideal {
+            f
+        } else {
+            max_v.map_or(f, |m| f.min(m)).max(min_v)
+        }
+    };
+
+    let mut out = view.compute_child_layout(
+        tid_from_nve(root),
+        make_input(known_dimensions, available_space, parent_size),
+    );
+    if !ideal {
+        let raw_w = finite_non_neg(out.size.width);
+        let clamped_w = clamp(raw_w, min_w, max_w);
+        let need_w =
+            known_dimensions.width.is_none() && (clamped_w - raw_w).abs() > f32::EPSILON;
+        let (cur_kw, cur_aw, cur_pw) = if need_w {
+            view.bump_dry_cache_gen();
+            let kd = Size {
+                width: Some(clamped_w),
+                height: known_dimensions.height,
+            };
+            let avail = Size {
+                width: AvailableSpace::Definite(clamped_w),
+                height: available_space.height,
+            };
+            let ps = Size {
+                width: Some(clamped_w),
+                height: parent_size.height,
+            };
+            out = view.compute_child_layout(tid_from_nve(root), make_input(kd, avail, ps));
+            (
+                Some(clamped_w),
+                AvailableSpace::Definite(clamped_w),
+                Some(clamped_w),
+            )
+        } else {
+            (
+                known_dimensions.width,
+                available_space.width,
+                parent_size.width,
+            )
+        };
+        let raw_h = finite_non_neg(out.size.height);
+        let clamped_h = clamp(raw_h, min_h, max_h);
+        let need_h =
+            known_dimensions.height.is_none() && (clamped_h - raw_h).abs() > f32::EPSILON;
+        if need_h {
+            view.bump_dry_cache_gen();
+            let kd = Size {
+                width: cur_kw,
+                height: Some(clamped_h),
+            };
+            let avail = Size {
+                width: cur_aw,
+                height: AvailableSpace::Definite(clamped_h),
+            };
+            let ps = Size {
+                width: cur_pw,
+                height: Some(clamped_h),
+            };
+            out = view.compute_child_layout(tid_from_nve(root), make_input(kd, avail, ps));
+        }
+    }
+
+    SurfaceMeasure {
+        width: clamp(out.size.width, min_w, max_w),
+        height: clamp(out.size.height, min_h, max_h),
+        first_baseline: out
+            .baselines
+            .first
+            .filter(|v| v.is_finite())
+            .unwrap_or(f32::NAN),
+        last_baseline: out
+            .baselines
+            .last
+            .filter(|v| v.is_finite())
+            .unwrap_or(f32::NAN),
     }
 }

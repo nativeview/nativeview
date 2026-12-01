@@ -511,3 +511,97 @@ fn invalidating_everything_disarms_an_unwound_pass() {
     assert!(f.frame(), "invalidation reopens the pass");
     f.assert_matches_fresh();
 }
+
+#[test]
+fn style_view_fits_in_64_bytes_and_state_box_patch_flag_is_exact() {
+    use nve_store::RowPatch;
+    use nve_tables::interaction::{InteractionState, StateStyleRule};
+    use nve_tables::tables::{ContainerType, Display, Interaction, Position, StateRules, Visual};
+
+    use super::responsive_sync::NodeStyleFlags;
+    use super::style_view::StyleView;
+
+    assert!(
+        core::mem::size_of::<StyleView<'_>>() <= 64,
+        "StyleView grew to {} bytes (> 64)",
+        core::mem::size_of::<StyleView<'_>>()
+    );
+
+    let mut store = NodeStore::new();
+    store.set_realization_order(nve_tables::tables::core_realization_order());
+    let mut changes = ChangeSet::default();
+    let (plain, paint_only, hover_disp, active_pos, focus_ct) = {
+        let mut tx = store.tx();
+        let plain = tx.create();
+        let paint_only = tx.create();
+        let mut p = RowPatch::new();
+        p.set(Visual::OPACITY, 0.5);
+        tx.set_resource(
+            paint_only,
+            Interaction::STATE_RULES,
+            Some(StateRules::new(vec![StateStyleRule::new(
+                InteractionState::HOVER,
+                p,
+            )])),
+        );
+        let hover_disp = tx.create();
+        let mut p = RowPatch::new();
+        p.set(Layout::DISPLAY, Display::None);
+        tx.set_resource(
+            hover_disp,
+            Interaction::STATE_RULES,
+            Some(StateRules::new(vec![StateStyleRule::new(
+                InteractionState::HOVER,
+                p,
+            )])),
+        );
+        let active_pos = tx.create();
+        let mut p = RowPatch::new();
+        p.set(Layout::POSITION, Position::Absolute);
+        tx.set_resource(
+            active_pos,
+            Interaction::STATE_RULES,
+            Some(StateRules::new(vec![StateStyleRule::new(
+                InteractionState::ACTIVE,
+                p,
+            )])),
+        );
+        let focus_ct = tx.create();
+        let mut p = RowPatch::new();
+        p.set(Layout::CONTAINER_TYPE, ContainerType::Size);
+        tx.set_resource(
+            focus_ct,
+            Interaction::STATE_RULES,
+            Some(StateRules::new(vec![StateStyleRule::new(
+                InteractionState::FOCUS,
+                p,
+            )])),
+        );
+        tx.set_children(
+            NodeId::ROOT,
+            &[plain, paint_only, hover_disp, active_pos, focus_ct],
+        );
+        tx.commit_into(&mut changes);
+        (plain, paint_only, hover_disp, active_pos, focus_ct)
+    };
+    let mut layout = TaffyStoreLayout::new();
+    layout.sync_changes(&store, &changes);
+    layout.compute_layout(&store, NodeId::ROOT, VP);
+    let has = |l: &TaffyStoreLayout, id: NodeId| {
+        l.style_flags[id.index()].contains(NodeStyleFlags::HAS_STATE_BOX_PATCH)
+    };
+    assert!(!has(&layout, plain));
+    assert!(!has(&layout, paint_only));
+    assert!(has(&layout, hover_disp));
+    assert!(has(&layout, active_pos));
+    assert!(has(&layout, focus_ct));
+
+    // Detaching `Interaction` clears the flag incrementally without a full recount.
+    {
+        let mut tx = store.tx();
+        tx.detach::<Interaction>(hover_disp);
+        tx.commit_into(&mut changes);
+    }
+    layout.sync_changes(&store, &changes);
+    assert!(!has(&layout, hover_disp));
+}

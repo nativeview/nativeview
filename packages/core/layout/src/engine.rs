@@ -110,6 +110,34 @@ pub trait StoreLayoutEngine: Send {
     /// Returns the absolute rounded layout rect of `id` from the latest pass, if live.
     fn layout_of(&self, id: NodeId) -> Option<LayoutRect>;
 
+    /// Exact set of reachable live nodes whose committed [`Self::layout_of`] changed (bitwise) or
+    /// became newly laid out during the latest [`Self::compute_layout`] pass.
+    ///
+    /// **Contract:**
+    /// - Empty (`&[]`) after a clean frame where [`Self::compute_layout`] returned `false` or
+    ///   after [`Self::reset`].
+    /// - Includes nodes transitioning to/from `display: none` when their committed rect changes
+    ///   (e.g. collapsing to `(px, py, 0, 0)`).
+    /// - Removed nodes are reported via `ChangeSet::removed`; inline/box transitions via
+    ///   [`ParagraphStore`].
+    /// - Only authoritative when [`Self::all_rects_changed`] returns `false`. When
+    ///   [`Self::all_rects_changed`] returns `true` (engines without delta tracking, or a dead
+    ///   root invalidating every previously laid-out node), callers must fall back to scanning all
+    ///   live nodes.
+    fn changed_rects(&self) -> &[NodeId] {
+        &[]
+    }
+
+    /// Returns `true` when [`Self::changed_rects`] does not cover the full delta of the latest
+    /// layout pass (either the engine does not track per-node rect deltas, or the entire tree was
+    /// invalidated such as on a dead root) and callers must fall back to a full scan.
+    ///
+    /// Engines that track exact per-node deltas (such as [`crate::TaffyStoreLayout`]) return
+    /// `false` on every live-root pass and every clean frame.
+    fn all_rects_changed(&self) -> bool {
+        true
+    }
+
     /// Enables or disables opt-in resolved CSS box-edge capture (`margin`/`border`/`padding`/
     /// `content_size`) for the Visual Layout Inspector. Disabled by default (0 B overhead).
     fn set_capture_box_edges(&mut self, _enabled: bool) {}
@@ -229,6 +257,14 @@ impl<L: StoreLayoutEngine + ?Sized> StoreLayoutEngine for Box<L> {
 
     fn layout_of(&self, id: NodeId) -> Option<LayoutRect> {
         (**self).layout_of(id)
+    }
+
+    fn changed_rects(&self) -> &[NodeId] {
+        (**self).changed_rects()
+    }
+
+    fn all_rects_changed(&self) -> bool {
+        (**self).all_rects_changed()
     }
 
     fn set_capture_box_edges(&mut self, enabled: bool) {

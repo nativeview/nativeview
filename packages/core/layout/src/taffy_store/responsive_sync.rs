@@ -2,15 +2,25 @@
 //! counters (so trees without them pay nothing) and the per-pass responsive tree flags
 //! (`subtree_has_responsive`, `has_responsive_typo`, memo slots, `media_reshapes_boxes`).
 
+use std::cell::RefCell;
+
 use nve_abi::define_bitflags;
+use nve_engine::InteractionTracker;
 use nve_store::{NodeId, NodeStore};
+use nve_tables::media::{ConditionalTier, MediaEnv};
 use nve_tables::tables::{Layout as NveLayout, Responsive};
 
+use crate::scene::state_rules_patch_box;
+
 use super::TaffyStoreLayout;
+use super::container_scope::committed_container_env;
 use super::responsive::{
     RespMemoSlot, RuleLists, node_may_be_container, node_may_be_out_of_flow, responsive_rules_any,
 };
-use super::responsive_text::{node_has_own_responsive_typo, paragraph_has_inline_responsive_typo};
+use super::responsive_text::{
+    ResponsiveTextEnv, node_has_own_responsive_typo, paragraph_env_hash,
+    paragraph_has_inline_responsive_typo,
+};
 
 define_bitflags! {
     /// What a node's rows and rules (in force or not) may make it, kept per slot in sync with the
@@ -23,6 +33,9 @@ define_bitflags! {
         const CONTAINER = 1 << 1;
         /// Is, or through an `@media` / `@container` / state rule may become, `absolute | fixed`.
         const OUT_OF_FLOW = 1 << 2;
+        /// Has `StateRules` that patch box-generating properties (`display`, `position`,
+        /// `container_type`).
+        const HAS_STATE_BOX_PATCH = 1 << 3;
     }
 }
 
@@ -34,11 +47,85 @@ impl NodeStyleFlags {
         flags.set(Self::RESPONSIVE, store.has::<Responsive>(id));
         flags.set(Self::CONTAINER, node_may_be_container(store, id));
         flags.set(Self::OUT_OF_FLOW, node_may_be_out_of_flow(store, id));
+        flags.set(
+            Self::HAS_STATE_BOX_PATCH,
+            store.is_live(id) && !store.is_inline(id) && state_rules_patch_box(store, id),
+        );
         flags
     }
 }
 
 impl TaffyStoreLayout {
+    /// Updates the active [`MediaEnv`]; returns `true` when it changed.
+    pub fn set_media_env(&mut self, env: MediaEnv) -> bool {
+        if self.media_env == env {
+            return false;
+        }
+        self.media_env = env;
+        self.media_signature_dirty = true;
+        if self.responsive_node_count > 0 || self.counts_dirty {
+            if self.media_change_reshapes_boxes() {
+                self.mark_inherit_full();
+            }
+            self.layout_dirty = true;
+            self.full_layout_needed = true;
+            self.top_layer.invalidate();
+            self.dry.invalidate();
+        }
+        true
+    }
+
+    /// A `MediaEnv` change re-runs the inheritance walk only when an `@media` rule may flip a
+    /// node into or out of `display: contents` (reshaping box children); responsive typography
+    /// is resolved by measure-time compiles and the post-layout paragraph recompile.
+    #[inline]
+    pub(super) fn media_change_reshapes_boxes(&self) -> bool {
+        self.counts_dirty || self.responsive_tree_dirty || self.media_reshapes_boxes
+    }
+
+    #[inline]
+    pub fn media_env(&self) -> MediaEnv {
+        self.media_env
+    }
+
+    /// Visits `id`'s matching `@media` then `@container` patches under the last committed pass.
+    pub fn visit_responsive_patches<'a>(
+        &self,
+        store: &'a NodeStore,
+        id: NodeId,
+        f: &mut dyn FnMut(ConditionalTier, nve_store::RowPatchView<'a>),
+    ) {
+        if self.responsive_node_count == 0 || !store.has::<Responsive>(id) {
+            return;
+        }
+        let cenv = self.resolved_container_env(id);
+        super::responsive::visit_node_responsive_patches(store, id, &self.media_env, cenv, f);
+    }
+
+    #[inline]
+    pub fn responsive_node_count(&self) -> u32 {
+        self.responsive_node_count
+    }
+
+    #[inline]
+    pub fn container_node_count(&self) -> u32 {
+        self.container_node_count
+    }
+
+    pub(super) fn ensure_responsive_buffers(&mut self, cap: usize) {
+        if self.responsive_node_count > 0 && self.cached_env_hash.len() < cap {
+            self.cached_env_hash.resize(cap, 0);
+            self.subtree_has_responsive.resize(cap, false);
+            self.has_responsive_typo.resize(cap, false);
+            self.para_last_env_hash.resize(cap, 0);
+        }
+        if self.container_node_count > 0 {
+            self.container_records.ensure_len(cap);
+            self.boundary_records.ensure_len(cap);
+            self.resolved_container_env.ensure_len(cap);
+        }
+    }
+
     /// Recomputes the `@media` signature after a responsive-tree or env change (breakpoints
     /// rebuilt only with the tree), bumping `responsive_epoch` when it changed.
     pub(super) fn refresh_media_signature(&mut self, store: &NodeStore, tree_changed: bool) {
@@ -97,6 +184,7 @@ impl TaffyStoreLayout {
             } else {
                 self.container_node_count = self.container_node_count.saturating_sub(1);
                 self.container_records.clear_slot(idx);
+                self.boundary_records.clear_slot(idx);
             }
             self.responsive_tree_dirty = true;
         }
@@ -108,7 +196,7 @@ impl TaffyStoreLayout {
         }
         self.responsive_tree_dirty = false;
         self.media_reshapes_boxes = false;
-        self.resp_memo.clear();
+        self.resp_memo_len = 0;
         self.resp_memo_slot.clear();
         let cap = store.capacity();
         if self.responsive_node_count == 0 {
@@ -153,8 +241,15 @@ impl TaffyStoreLayout {
                 if self.resp_memo_slot.len() < cap {
                     self.resp_memo_slot.resize(cap, RespMemoSlot::NONE);
                 }
-                self.resp_memo_slot[idx] = RespMemoSlot::new(self.resp_memo.len());
-                self.resp_memo.push((0, None));
+                let slot = self.resp_memo_len;
+                self.resp_memo_len += 1;
+                let memo = self.resp_memo.get_mut();
+                if memo.len() < self.resp_memo_len {
+                    memo.push(RefCell::new((0, None)));
+                } else {
+                    memo[slot].get_mut().0 = 0;
+                }
+                self.resp_memo_slot[idx] = RespMemoSlot::new(slot);
             }
             if !store.is_inline_context_root(id) {
                 for &c in store.children(id) {
@@ -182,6 +277,51 @@ impl TaffyStoreLayout {
                 }
             }
             self.subtree_has_responsive[idx] = any;
+        }
+    }
+
+    /// Recompiles committed responsive paragraphs whose `(MediaEnv, @container env chain)` changed
+    /// since their last compile, so painted runs match the runs layout measured.
+    pub(super) fn sync_committed_responsive_paragraphs(
+        &mut self,
+        store: &NodeStore,
+        interaction: Option<&InteractionTracker>,
+    ) {
+        if self.has_responsive_typo.is_empty() {
+            return;
+        }
+        let cenvs = &self.resolved_container_env;
+        let lookup = |n: NodeId| committed_container_env(cenvs, n);
+        let env = ResponsiveTextEnv {
+            media: &self.media_env,
+            container_env_of: &lookup,
+        };
+        for si in 0..self.paragraphs.spans().len() {
+            let pid = self.paragraphs.spans()[si].owner_node_id;
+            let pidx = pid.index();
+            if !self.has_responsive_typo.get(pidx).copied().unwrap_or(false) {
+                continue;
+            }
+            let h = paragraph_env_hash(store, pid, self.media_signature, &lookup);
+            if self.para_last_env_hash[pidx] == h {
+                continue;
+            }
+            self.para_last_env_hash[pidx] = h;
+            let parent = store.parent(pid);
+            let parent_text = parent
+                .and_then(|p| self.resolved_text.get(p.index()).copied())
+                .unwrap_or_default();
+            let parent_rtl = parent
+                .and_then(|p| self.resolved_rtl.get(p.index()).copied())
+                .unwrap_or(false);
+            self.paragraphs.recompile_paragraph(
+                store,
+                pid,
+                parent_text,
+                parent_rtl,
+                interaction,
+                Some(env),
+            );
         }
     }
 }
