@@ -8,7 +8,7 @@ use nve_backend_skia::gpu::{
 };
 
 use super::multi_window::{
-    attach_hardware_presenter, create_softbuffer_presenter, SurfaceWindow, WindowPresenter,
+    attach_hardware_presenter, create_cpu_presenter, SurfaceWindow, WindowPresenter,
 };
 use super::session::OffscreenMode;
 use super::window_host::DesktopWindowHost;
@@ -247,15 +247,15 @@ impl<A: DesktopApp> SurfaceWindow<A> {
             );
         }
         self.presenter = WindowPresenter::Vacant;
-        match create_softbuffer_presenter(&self.window, Some(reason)) {
-            Ok(soft) => {
-                self.presenter = soft;
+        match create_cpu_presenter(&self.window, Some(reason)) {
+            Ok(cpu) => {
+                self.presenter = cpu;
                 self.session.set_offscreen_mode(OffscreenMode::CpuOnly);
                 self.sync_title();
                 self.request_redraw();
             }
             Err(err) => {
-                eprintln!("[nve-skia-shell] Softbuffer CPU fallback failed: {err}");
+                eprintln!("[nve-skia-shell] CPU presenter fallback failed: {err}");
             }
         }
     }
@@ -277,6 +277,10 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     hw.trim_gpu_memory(MemoryPressureLevel::Background);
                     sw.presenter = WindowPresenter::Vacant;
                     sw.recovery.mark_suspended();
+                }
+                #[cfg(target_os = "macos")]
+                WindowPresenter::IoSurface { renderer, .. } => {
+                    renderer.trim_memory(MemoryPressureLevel::Background);
                 }
                 WindowPresenter::Softbuffer { renderer, .. } => {
                     renderer.trim_memory(MemoryPressureLevel::Background);
@@ -329,6 +333,8 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         for sw in self.windows.values_mut() {
             match &mut sw.presenter {
                 WindowPresenter::Hardware(hw) => hw.trim_gpu_memory(level),
+                #[cfg(target_os = "macos")]
+                WindowPresenter::IoSurface { renderer, .. } => renderer.trim_memory(level),
                 WindowPresenter::Softbuffer { renderer, .. } => renderer.trim_memory(level),
                 WindowPresenter::Vacant => {}
             }

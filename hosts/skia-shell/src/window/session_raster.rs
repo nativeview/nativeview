@@ -94,6 +94,73 @@ impl<A: DesktopApp> DesktopSession<A> {
         f(store, backend, overlays)
     }
 
+    fn finish_cpu_present_telemetry(
+        &mut self,
+        width: u32,
+        height: u32,
+        scale: f32,
+        record_us: u64,
+        fallback_reason: Option<&str>,
+    ) -> FrameTelemetry {
+        self.pixel_buffer_dirty = false;
+        self.frame_counter = self.frame_counter.next();
+        let telemetry = FrameTelemetry {
+            backend: GpuBackendKind::CpuRaster,
+            frame_index: self.frame_counter.raw(),
+            width,
+            height,
+            scale_factor: scale,
+            acquire_us: 0,
+            record_us,
+            submit_us: 0,
+            present_us: 0,
+            total_us: record_us,
+            swapchain_recreations: 0,
+            fallback_reason: fallback_reason.map(str::to_owned),
+        };
+        self.last_telemetry = Some(telemetry.clone());
+        telemetry
+    }
+
+    /// Renders the retained `CompositorScene` plus overlays directly into a caller-owned
+    /// little-endian BGRA8888 byte buffer with stride `row_bytes` (e.g. a locked macOS
+    /// `IOSurface`) in a single zero-copy pass using a persistent [`SkiaCanvasRenderer`]
+    /// (preserving glyph/text-blob/image/blur caches across frames).
+    #[allow(clippy::too_many_arguments)]
+    pub fn present_to_bgra8888_bytes(
+        &mut self,
+        renderer: &SkiaCanvasRenderer,
+        bytes: &mut [u8],
+        width: u32,
+        height: u32,
+        row_bytes: usize,
+        fallback_reason: Option<&str>,
+    ) -> Result<FrameTelemetry, GpuSurfaceError> {
+        let t0 = Instant::now();
+        let scale = self.viewport.scale_factor;
+        let clear = self.clear_color;
+        self.with_frame_paint_layers(|store, backend, overlays| {
+            renderer.render_scene_into_bgra8888_bytes(
+                bytes,
+                width,
+                height,
+                row_bytes,
+                backend.scene(),
+                scale,
+                clear,
+                overlays,
+                Some((store, backend.table_registry())),
+            )
+        })?;
+        Ok(self.finish_cpu_present_telemetry(
+            width,
+            height,
+            scale,
+            t0.elapsed().as_micros() as u64,
+            fallback_reason,
+        ))
+    }
+
     /// Renders the retained `CompositorScene` plus overlays directly into a `softbuffer` pixel
     /// slice in a single zero-copy pass using a persistent [`SkiaCanvasRenderer`] (preserving
     /// glyph/text-blob/image/blur caches across frames).
@@ -120,25 +187,13 @@ impl<A: DesktopApp> DesktopSession<A> {
                 Some((store, backend.table_registry())),
             )
         })?;
-        self.pixel_buffer_dirty = false;
-        let record_us = t0.elapsed().as_micros() as u64;
-        self.frame_counter = self.frame_counter.next();
-        let telemetry = FrameTelemetry {
-            backend: GpuBackendKind::CpuRaster,
-            frame_index: self.frame_counter.raw(),
+        Ok(self.finish_cpu_present_telemetry(
             width,
             height,
-            scale_factor: scale,
-            acquire_us: 0,
-            record_us,
-            submit_us: 0,
-            present_us: 0,
-            total_us: record_us,
-            swapchain_recreations: 0,
-            fallback_reason: fallback_reason.map(str::to_owned),
-        };
-        self.last_telemetry = Some(telemetry.clone());
-        Ok(telemetry)
+            scale,
+            t0.elapsed().as_micros() as u64,
+            fallback_reason,
+        ))
     }
 
     /// Renders the scene plus inspector, drag-ghost and HUD overlays onto `surface` and reads the

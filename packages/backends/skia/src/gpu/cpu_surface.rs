@@ -223,6 +223,68 @@ impl SkiaCanvasRenderer {
         }
     }
 
+    /// Renders `scene` and `overlays` directly into a caller-owned little-endian BGRA8888 byte
+    /// buffer with arbitrary row stride `row_bytes` (e.g. a locked macOS `IOSurface` or
+    /// `softbuffer` frame buffer) in a single zero-copy pass using
+    /// `skia_safe::surfaces::wrap_pixels`, preserving this renderer's warm caches across frames.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_scene_into_bgra8888_bytes(
+        &self,
+        bytes: &mut [u8],
+        width: u32,
+        height: u32,
+        row_bytes: usize,
+        scene: &CompositorScene,
+        scale_factor: f32,
+        clear_color: ColorRgba,
+        overlays: crate::FramePaintLayers<'_>,
+        plugins: Option<SkiaPluginContext<'_>>,
+    ) -> Result<(), GpuSurfaceError> {
+        let (Ok(w_i32), Ok(h_i32)) = (i32::try_from(width), i32::try_from(height)) else {
+            return Err(GpuSurfaceError::InvalidDimensions { width, height });
+        };
+        let Some(min_row_bytes) = (width as usize).checked_mul(4) else {
+            return Err(GpuSurfaceError::InvalidDimensions { width, height });
+        };
+        let Some(needed_bytes) = row_bytes.checked_mul(height as usize) else {
+            return Err(GpuSurfaceError::InvalidDimensions { width, height });
+        };
+        if width == 0
+            || height == 0
+            || row_bytes < min_row_bytes
+            || (row_bytes & 3) != 0
+            || bytes.len() < needed_bytes
+        {
+            return Err(GpuSurfaceError::InvalidDimensions { width, height });
+        }
+        let alpha = if clear_color.a == 255 {
+            AlphaType::Opaque
+        } else {
+            AlphaType::Premul
+        };
+        let info = ImageInfo::new((w_i32, h_i32), ColorType::BGRA8888, alpha, None);
+        let mut surface = skia_safe::surfaces::wrap_pixels(
+            &info,
+            &mut bytes[..needed_bytes],
+            Some(row_bytes),
+            None,
+        )
+        .ok_or_else(|| {
+            GpuSurfaceError::SurfaceCreationFailed(format!(
+                "wrap_pixels returned None for {width}x{height} (row_bytes={row_bytes})"
+            ))
+        })?;
+        self.paint_scene_with_overlays(
+            surface.canvas(),
+            scene,
+            scale_factor,
+            clear_color,
+            overlays,
+            plugins,
+        );
+        Ok(())
+    }
+
     /// Renders `scene` and `overlays` directly into a caller-owned `0x00RRGGBB` / `0xXXRRGGBB`
     /// pixel slice (e.g. a `softbuffer` frame buffer) in a single zero-copy pass using
     /// `skia_safe::surfaces::wrap_pixels`, preserving this renderer's warm caches across frames.
@@ -238,9 +300,6 @@ impl SkiaCanvasRenderer {
         overlays: crate::FramePaintLayers<'_>,
         plugins: Option<SkiaPluginContext<'_>>,
     ) -> Result<(), GpuSurfaceError> {
-        let (Ok(w_i32), Ok(h_i32)) = (i32::try_from(width), i32::try_from(height)) else {
-            return Err(GpuSurfaceError::InvalidDimensions { width, height });
-        };
         let Some(pixel_count) = (width as usize).checked_mul(height as usize) else {
             return Err(GpuSurfaceError::InvalidDimensions { width, height });
         };
@@ -253,38 +312,25 @@ impl SkiaCanvasRenderer {
                 return Err(GpuSurfaceError::InvalidDimensions { width, height });
             };
             let row_bytes = (width as usize) * 4;
-            let alpha = if clear_color.a == 255 {
-                AlphaType::Opaque
-            } else {
-                AlphaType::Premul
-            };
-            let info = ImageInfo::new((w_i32, h_i32), ColorType::BGRA8888, alpha, None);
             // SAFETY: `u32` has no uninitialized padding bytes, `byte_len == pixel_count * 4 <=
             // pixels.len() * 4`, and the wrapped `Surface` is dropped before `bytes` leaves scope.
             let bytes = unsafe {
                 std::slice::from_raw_parts_mut(pixels.as_mut_ptr().cast::<u8>(), byte_len)
             };
-            let mut surface =
-                skia_safe::surfaces::wrap_pixels(&info, bytes, Some(row_bytes), None).ok_or_else(
-                    || {
-                        GpuSurfaceError::SurfaceCreationFailed(format!(
-                            "wrap_pixels returned None for {width}x{height}"
-                        ))
-                    },
-                )?;
-            self.paint_scene_with_overlays(
-                surface.canvas(),
+            self.render_scene_into_bgra8888_bytes(
+                bytes,
+                width,
+                height,
+                row_bytes,
                 scene,
                 scale_factor,
                 clear_color,
                 overlays,
                 plugins,
-            );
-            Ok(())
+            )
         }
         #[cfg(not(target_endian = "little"))]
         {
-            let _ = (w_i32, h_i32);
             let mut tmp = CpuSkiaSurface::new_with_scale(width, height, scale_factor)?;
             tmp.render_scene_cached_with_overlays(
                 scene,
