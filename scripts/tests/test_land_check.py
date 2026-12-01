@@ -75,6 +75,8 @@ class ConsumersOfTest(unittest.TestCase):
                          ["windows-shell", "windows-mingw"])
         self.assertEqual(self.consumers("packages/modules/secure-store/windows/NveSecureStoreWin.cpp"),
                          ["windows-shell", "windows-mingw", "qt-shell"])
+        self.assertEqual(self.consumers("packages/modules/system-env/windows/NveSystemEnvWin.cpp"),
+                         ["windows-shell", "windows-mingw", "qt-shell"])
         self.assertEqual(self.consumers("packages/modules/linking/android/jni/NveLinkingAndroid.cpp"),
                          ["android-shell"])
         self.assertEqual(self.consumers("packages/modules/nitro-bridge/android/jni/CMakeLists.txt"),

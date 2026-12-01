@@ -93,6 +93,7 @@ pub struct SkiaHostServices {
     window_backend_typed: (TypeId, Arc<dyn Any + Send + Sync>),
     cached_env: Arc<SkiaSystemEnvBackend>,
     native_clipboard: Option<Arc<NativeClipboard>>,
+    native_linking: Option<Arc<NativeLinking>>,
     wake_sink: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     pending_app_wake: AtomicBool,
     inspector_sink: Mutex<Option<InspectorSink>>,
@@ -122,18 +123,25 @@ impl SkiaHostServices {
             live_source: Some(native_env),
         });
         let native_clipboard = Arc::new(NativeClipboard::new());
+        let sink = nve_runtime_direct_event_sink();
+        let native_linking = Arc::new(NativeLinking::with_event_sink(sink));
         let slots = ServiceSlots::builder()
             .set::<dyn ClipboardBackend>(Arc::clone(&native_clipboard) as _)
             .set::<dyn FilesystemBackend>(Arc::new(NativeFilesystem::new()))
             .set::<dyn SecureStoreBackend>(Arc::new(NativeSecureStore::new()))
-            .set::<dyn LinkingBackend>(Arc::new(NativeLinking::new()))
+            .set::<dyn LinkingBackend>(Arc::clone(&native_linking) as _)
             .set::<dyn SystemEnvBackend>(Arc::clone(&cached_env) as _)
             .set::<dyn HapticsBackend>(Arc::new(NativeHaptics::new()))
-            .set::<dyn DesktopMenuBackend>(Arc::new(NativeDesktopMenu::with_event_sink(
-                nve_runtime_direct_event_sink(),
-            )))
+            .set::<dyn DesktopMenuBackend>(Arc::new(NativeDesktopMenu::with_event_sink(sink)))
             .build();
-        Self::assemble(Arc::new(HostServiceRegistry::new()), slots, cached_env, Some(native_clipboard), true)
+        Self::assemble(
+            Arc::new(HostServiceRegistry::new()),
+            slots,
+            cached_env,
+            Some(native_clipboard),
+            Some(native_linking),
+            true,
+        )
     }
 
     /// Creates a host service with custom [`ServiceSlots`] (registered into
@@ -160,7 +168,7 @@ impl SkiaHostServices {
             live_source,
         });
         let slots = slots.with_override::<dyn SystemEnvBackend>(Arc::clone(&cached_env) as _);
-        Self::assemble(inner, slots, cached_env, None, true)
+        Self::assemble(inner, slots, cached_env, None, None, true)
     }
 
     /// Creates a lean host service backed by a custom [`HostServiceProvider`] without registering
@@ -176,7 +184,7 @@ impl SkiaHostServices {
         let slots = ServiceSlots::builder()
             .set::<dyn SystemEnvBackend>(Arc::clone(&cached_env) as _)
             .build();
-        Self::assemble(inner, slots, cached_env, None, false)
+        Self::assemble(inner, slots, cached_env, None, None, false)
     }
 
     fn assemble(
@@ -184,35 +192,24 @@ impl SkiaHostServices {
         slots: ServiceSlots,
         cached_env: Arc<SkiaSystemEnvBackend>,
         native_clipboard: Option<Arc<NativeClipboard>>,
+        native_linking: Option<Arc<NativeLinking>>,
         register_direct_ops: bool,
     ) -> Arc<Self> {
         let initial_theme = *cached_env.theme.lock().unwrap_or_else(|e| e.into_inner());
-        let initial_locale = cached_env
-            .locale
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-
+        let initial_locale = cached_env.locale.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let typed_events = Arc::new(TypedEventBus::new());
         SystemEnvBridge::publish_theme_snapshot(&typed_events, initial_theme);
         SystemEnvBridge::publish_locale_snapshot(&typed_events, initial_locale.clone());
-
         let direct_ops = if register_direct_ops {
             let sink = nve_runtime_direct_event_sink();
-            let _ = emit_system_env_theme_changed(
-                sink,
-                SurfaceToken::NULL,
-                RawThemeSnapshot::from(initial_theme),
-            );
+            let _ = emit_system_env_theme_changed(sink, SurfaceToken::NULL, RawThemeSnapshot::from(initial_theme));
             let _ = emit_system_env_locale_changed(sink, SurfaceToken::NULL, initial_locale);
             DirectOpsRegistrations::register_from_slots(&slots)
         } else {
             DirectOpsRegistrations::empty()
         };
-
         let window_backend = Arc::new(SkiaWindowBackend::new());
         let window_backend_typed = pack_typed::<dyn WindowServiceBackend>(window_backend.clone());
-
         Arc::new(Self {
             inner,
             #[cfg(test)]
@@ -223,6 +220,7 @@ impl SkiaHostServices {
             window_backend_typed,
             cached_env,
             native_clipboard,
+            native_linking,
             wake_sink: Mutex::new(None),
             pending_app_wake: AtomicBool::new(false),
             inspector_sink: Mutex::new(None),
@@ -233,6 +231,10 @@ impl SkiaHostServices {
     /// Returns the shared OS [`NativeClipboard`] backend so windowing hosts can bind display handles.
     #[inline]
     pub fn native_clipboard(&self) -> Option<&Arc<NativeClipboard>> { self.native_clipboard.as_ref() }
+
+    /// Returns the shared OS [`NativeLinking`] backend so windowing hosts can install macOS `kAEGetURL`.
+    #[inline]
+    pub fn native_linking(&self) -> Option<&Arc<NativeLinking>> { self.native_linking.as_ref() }
 
     /// Lock-free single-binary [`ServiceSlots`] snapshot for in-process typed capability access.
     #[cfg(test)]
@@ -287,6 +289,9 @@ impl SkiaHostServices {
             if cs.queued_count() > 0 {
                 fire_now = true;
             }
+        }
+        if let Some(link) = &self.native_linking {
+            link.set_wake_callback(Some(Arc::clone(&sink)));
         }
         if fire_now {
             sink();
@@ -614,15 +619,8 @@ impl SkiaHostServices {
 
     /// Attaches a sink invoked whenever an app calls `SERVICE_WINDOW::METHOD_WINDOW_SET_INSPECTOR`.
     pub fn attach_inspector_sink(&self, sink: InspectorSink) {
-        *self
-            .inspector_sink
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&sink));
-        let pending = self
-            .pending_inspector
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
+        *self.inspector_sink.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(&sink));
+        let pending = self.pending_inspector.lock().unwrap_or_else(|e| e.into_inner()).take();
         if let Some((owner_tag, bits)) = pending {
             sink(owner_tag, bits);
         }
@@ -631,10 +629,7 @@ impl SkiaHostServices {
     /// Consumes a queued `(owner_tag, flags)` `METHOD_WINDOW_SET_INSPECTOR` request (tests).
     #[cfg(test)]
     pub fn take_pending_inspector(&self) -> Option<(u64, Option<u8>)> {
-        self.pending_inspector
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
+        self.pending_inspector.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 
     /// Discards in-flight asynchronous requests and queued responses belonging ONLY to `owner_tag`

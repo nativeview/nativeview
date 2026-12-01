@@ -28,7 +28,7 @@ use nve_host_services::{
     HostPushEvent, ServiceError, ServiceSlot, ServiceSlotId, SLOT_LINKING,
 };
 
-pub use native::NativeLinking;
+pub use native::{MacOsGetUrlHookGuard, NativeLinking};
 
 pub const METHOD_OPEN_URL: u32 = generated::NVE_MOD_LINKING_METHOD_OPEN_URL;
 pub const METHOD_CAN_OPEN_URL: u32 = generated::NVE_MOD_LINKING_METHOD_CAN_OPEN_URL;

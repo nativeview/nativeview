@@ -298,40 +298,14 @@ void QtSystemEnvHost::notify_theme_changed(bool force) {
     return;
   }
   const nve::hybrid::RawThemeSnapshot snap = sample_theme_on_ui_thread();
-  NveDirectEventSink sink{nullptr, nullptr};
-  NveSurfaceToken target{0u, 0u};
-  {
-    std::lock_guard<std::mutex> lock(mu_);
-    if (!force && last_theme_.has_value() &&
-        nve::system_env_cxx::theme_snapshots_equal(*last_theme_, snap)) {
-      return;
-    }
-    last_theme_ = snap;
-    sink = event_sink_;
-    target = event_target_;
-  }
-  if (sink.emit_fn != nullptr) {
-    (void)nve::hybrid::SystemEnvHostRegistration::pushThemeChanged(sink, target, snap);
-  }
+  (void)nve::system_env_cxx::push_theme_if_changed(
+      mu_, last_theme_, event_sink_, event_target_, snap, force);
 }
 
 void QtSystemEnvHost::notify_locale_changed(bool force) {
   const nve::hybrid::LocaleSnapshot loc = sample_locale();
-  NveDirectEventSink sink{nullptr, nullptr};
-  NveSurfaceToken target{0u, 0u};
-  {
-    std::lock_guard<std::mutex> lock(mu_);
-    if (!force && last_locale_.has_value() &&
-        nve::system_env_cxx::locale_snapshots_equal(*last_locale_, loc)) {
-      return;
-    }
-    last_locale_ = loc;
-    sink = event_sink_;
-    target = event_target_;
-  }
-  if (sink.emit_fn != nullptr) {
-    (void)nve::hybrid::SystemEnvHostRegistration::pushLocaleChanged(sink, target, loc);
-  }
+  (void)nve::system_env_cxx::push_locale_if_changed(
+      mu_, last_locale_, event_sink_, event_target_, loc, force);
 }
 
 }  // namespace nve::system_env_qt

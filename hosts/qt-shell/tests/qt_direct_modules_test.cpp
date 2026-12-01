@@ -275,7 +275,8 @@ void test_qt_offthread_wire_bridge_and_shutdown(NveQtDirectModules& mods) {
             offthread_fs_cancel_st.load(std::memory_order_acquire) == NVE_MOD_CANCELLED);
   mods.clipboard().clear(kSurf);
 
-  // 5. P2 #2: Live `QGuiApplication::setFont` updates `fontScaleX1000`.
+#if !defined(__APPLE__) && !defined(_WIN32)
+  // 5. P2 #2: Live `QGuiApplication::setFont` updates `fontScaleX1000` on Linux QtSystemEnvHost.
   {
     const QFont orig_font = QGuiApplication::font();
     const double base_pt = orig_font.pointSizeF();
@@ -290,6 +291,7 @@ void test_qt_offthread_wire_bridge_and_shutdown(NveQtDirectModules& mods) {
       NVE_CHECK(scaled_snap.fontScaleX1000 >= 1400u && scaled_snap.fontScaleX1000 <= 1600u);
     }
   }
+#endif
 
   // 6. P0 #3 shutdown abort: closing `UiDispatchGate` wakes a blocked off-thread sync call with
   //    `NVE_MOD_CANCELLED` without deadlocking when the Qt event loop is not running.
@@ -499,6 +501,17 @@ void test_qt_direct_cdylib_retained_events_and_teardown() {
     NVE_CHECK(status0.find("thm=0;") != std::string::npos);
     NVE_CHECK(status0.find("launch=nve://qt/startup;") != std::string::npos);
 
+    constexpr uint32_t kUpdatedAccent = 0x123456FFu;
+    const std::string expected_acc = "eacc=" + std::to_string(kUpdatedAccent) + ";";
+#if defined(__APPLE__)
+    // macOS routes SystemEnv directly to canonical `AppleSystemEnvHost`: push retained dark/accent
+    // snapshot and prove it replays across a real Tier-2 `cdylib` hot reload!
+    hy::RawThemeSnapshot dark_snap = mods.system_env().getTheme(kSurf);
+    dark_snap.colorScheme = hy::RawColorScheme::Dark;
+    dark_snap.accentRgba = kUpdatedAccent;
+    NVE_CHECK(mods.system_env().notifyThemeChanged(dark_snap) >= 0);
+    const bool qpa_supports_dark_override = true;
+#else
     // Live `QGuiApplication::setPalette` fires `QEvent::ApplicationPaletteChange` (works on every
     // QPA including `offscreen`) -> `QtSystemEnvHost` pushes retained `theme_changed`!
     // Also exercise `QStyleHints::setColorScheme(Dark)` when the active QPA supports overrides.
@@ -510,11 +523,10 @@ void test_qt_direct_cdylib_retained_events_and_teardown() {
       hints->setColorScheme(Qt::ColorScheme::Dark);
       qpa_supports_dark_override = (hints->colorScheme() == Qt::ColorScheme::Dark);
     }
+#endif
     spin(6);
     (void)host.pump();
     const std::string events1 = widget_text(widget, 4u);
-    constexpr uint32_t kUpdatedAccent = 0x123456FFu;
-    const std::string expected_acc = "eacc=" + std::to_string(kUpdatedAccent) + ";";
     NVE_CHECK(events1.find(expected_acc) != std::string::npos);
     if (qpa_supports_dark_override) {
       NVE_CHECK(events1.find("es=2;") != std::string::npos);  // RawColorScheme::Dark == 2

@@ -449,6 +449,14 @@ suite_ios_simulator_sdk() {
     -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
     -Ipackages/modules/secure-store/apple/Sources/NveSecureStoreAppleCore/include \
     packages/modules/secure-store/apple/Sources/NveSecureStoreAppleCore/nve_secure_store_apple_core.m &&
+  xcrun --sdk iphonesimulator clang \
+    -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
+    -Ipackages/modules/linking/apple/Sources/NveLinkingAppleCore/include \
+    packages/modules/linking/apple/Sources/NveLinkingAppleCore/nve_linking_apple_core.m &&
+  xcrun --sdk iphonesimulator clang \
+    -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
+    -Ipackages/modules/system-env/apple/Sources/NveSystemEnvAppleCore/include \
+    packages/modules/system-env/apple/Sources/NveSystemEnvAppleCore/nve_system_env_apple_core.m &&
   ios_sim_clang_each \
     -std=c++20 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
     -DNVE_ENABLE_OS_MODULES=1 -DNVE_ENABLE_NATIVE_VIEWS=1 -DNVE_ENABLE_CAMERA=1 \
@@ -465,8 +473,10 @@ suite_ios_simulator_sdk() {
     -Ipackages/modules/secure-store/apple/Sources/NveSecureStoreAppleCore/include \
     -Ipackages/modules/linking/cxx/include \
     -Ipackages/modules/linking/apple \
+    -Ipackages/modules/linking/apple/Sources/NveLinkingAppleCore/include \
     -Ipackages/modules/system-env/cxx/include \
     -Ipackages/modules/system-env/apple \
+    -Ipackages/modules/system-env/apple/Sources/NveSystemEnvAppleCore/include \
     -Ipackages/modules/haptics/cxx/include \
     -Ipackages/modules/haptics/apple \
     -Ipackages/modules/haptics/apple/Sources/NveHapticsAppleCore/include \

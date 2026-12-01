@@ -1,13 +1,16 @@
 /* Optional C-ABI factory bundle (`libnve_os_modules.{dylib,so,dll}`) exposing canonical per-OS
- * Direct-FFI host ops tables (`clipboard`, `haptics`, `secure-store`) for dynamic loaders such as
- * Flutter `dart:ffi`. Lives strictly outside `packages/core/` and `hosts/`. */
+ * Direct-FFI host ops tables (`clipboard`, `haptics`, `secure-store`, `linking`, `system-env`) for
+ * dynamic loaders such as Flutter `dart:ffi`. Lives strictly outside `packages/core/` and `hosts/`. */
 #ifndef NVE_OS_MODULES_C_API_H
 #define NVE_OS_MODULES_C_API_H
 
 #include <nve/clipboard/ClipboardHybridAbi.generated.h>
 #include <nve/haptics/HapticsHybridAbi.generated.h>
+#include <nve/linking/LinkingHybridAbi.generated.h>
 #include <nve/secure_store/SecureStoreHybridAbi.generated.h>
+#include <nve/system_env/SystemEnvHybridAbi.generated.h>
 
+#include <stddef.h>
 #include <stdint.h>
 
 #if defined(_WIN32)
@@ -53,6 +56,57 @@ NVE_OS_MODULES_API const NveModSecureStoreHostOps* nve_os_modules_secure_store_c
 
 /* Destroys a secure-store ops table created by `nve_os_modules_secure_store_create`. NULL is a no-op. */
 NVE_OS_MODULES_API void nve_os_modules_secure_store_destroy(const NveModSecureStoreHostOps* ops);
+
+/* Creates a canonical OS linking host ops table (Apple / Win32 / Linux). */
+NVE_OS_MODULES_API const NveModLinkingHostOps* nve_os_modules_linking_create(void);
+
+/* Destroys a linking ops table created by `nve_os_modules_linking_create`. NULL is a no-op. */
+NVE_OS_MODULES_API void nve_os_modules_linking_destroy(const NveModLinkingHostOps* ops);
+
+/* Attaches (or detaches, with a NULL `emit_fn`) the runtime `url_received` event sink. */
+NVE_OS_MODULES_API void nve_os_modules_linking_set_event_sink(
+    const NveModLinkingHostOps* ops,
+    NveDirectEventSink sink);
+
+/* Enqueues a validated inbound deep link for `target` (`surface_id == 0` = broadcast), then emits
+ * the payload-free `url_received` wake-up. Returns `NVE_MOD_OK` or `NVE_MOD_INVALID_ARG`. */
+NVE_OS_MODULES_API int32_t nve_os_modules_linking_on_url_opened(
+    const NveModLinkingHostOps* ops,
+    const uint8_t* url,
+    size_t url_len,
+    NveSurfaceToken target);
+
+/* Drops queued deep links targeted strictly at `surface_id` (broadcast entries stay). */
+NVE_OS_MODULES_API void nve_os_modules_linking_discard_surface(
+    const NveModLinkingHostOps* ops,
+    uint32_t surface_id);
+
+/* Creates a canonical OS system-env host ops table (Apple / Win32 / Linux). */
+NVE_OS_MODULES_API const NveModSystemEnvHostOps* nve_os_modules_system_env_create(void);
+
+/* Destroys a system-env ops table created by `nve_os_modules_system_env_create`. NULL is a no-op. */
+NVE_OS_MODULES_API void nve_os_modules_system_env_destroy(const NveModSystemEnvHostOps* ops);
+
+/* Installs OS theme/locale watchers and optionally seeds initial retained snapshots. */
+NVE_OS_MODULES_API int32_t nve_os_modules_system_env_start_watching(
+    const NveModSystemEnvHostOps* ops,
+    NveDirectEventSink sink,
+    uint8_t seed_retained,
+    NveSurfaceToken target);
+
+/* Stops OS theme/locale watchers and detaches the event sink. NULL is a no-op. */
+NVE_OS_MODULES_API void nve_os_modules_system_env_stop_watching(
+    const NveModSystemEnvHostOps* ops);
+
+/* Re-samples the OS theme and pushes a retained `theme_changed` event to `target`. */
+NVE_OS_MODULES_API int32_t nve_os_modules_system_env_notify_theme_changed(
+    const NveModSystemEnvHostOps* ops,
+    NveSurfaceToken target);
+
+/* Re-samples the OS locale and pushes a retained `locale_changed` event to `target`. */
+NVE_OS_MODULES_API int32_t nve_os_modules_system_env_notify_locale_changed(
+    const NveModSystemEnvHostOps* ops,
+    NveSurfaceToken target);
 
 #ifdef __cplusplus
 }

@@ -1,325 +1,57 @@
 #import "NveSystemEnvApple.h"
+#include "nve_system_env_apple_core.h"
 
 #import <Foundation/Foundation.h>
-#import <TargetConditionals.h>
-#if TARGET_OS_IPHONE
-#import <UIKit/UIKit.h>
-#else
-#import <AppKit/AppKit.h>
-#endif
-
-#include <nve/host/apple_objc.hpp>
 #include <nve/system_env/locale_parser.hpp>
 
-#include <cstdint>
-#include <functional>
+#include <cmath>
 #include <mutex>
 #include <string>
-
-static void *const kNveAppearanceKvoContext = const_cast<void *>(static_cast<const void *>(&kNveAppearanceKvoContext));
-
-@interface NveAppleSystemEnvObserver : NSObject
-- (instancetype)initWithOnTheme:(std::function<void()>)onTheme
-                       onLocale:(std::function<void()>)onLocale;
-- (void)start;
-- (void)stop;
-@end
-
-@implementation NveAppleSystemEnvObserver {
-  std::function<void()> _onTheme;
-  std::function<void()> _onLocale;
-  NSMutableArray<id<NSObject>> *_defaultTokens;
-#if !TARGET_OS_IPHONE
-  NSMutableArray<id<NSObject>> *_workspaceTokens;
-  NSMutableArray<id<NSObject>> *_distributedTokens;
-  BOOL _observingAppAppearance;
-#endif
-  BOOL _started;
-}
-
-- (instancetype)initWithOnTheme:(std::function<void()>)onTheme
-                       onLocale:(std::function<void()>)onLocale {
-  if ((self = [super init])) {
-    _onTheme = std::move(onTheme);
-    _onLocale = std::move(onLocale);
-    _defaultTokens = [NSMutableArray array];
-#if !TARGET_OS_IPHONE
-    _workspaceTokens = [NSMutableArray array];
-    _distributedTokens = [NSMutableArray array];
-#endif
-  }
-  return self;
-}
-
-- (void)dealloc {
-  [self stop];
-}
-
-- (void)_fireTheme {
-  if (_onTheme) _onTheme();
-}
-
-- (void)_fireLocale {
-  if (_onLocale) _onLocale();
-}
-
-- (void)start {
-  if (_started) return;
-  _started = YES;
-  __weak NveAppleSystemEnvObserver *weakSelf = self;
-  NSNotificationCenter *dc = [NSNotificationCenter defaultCenter];
-
-  NSOperationQueue *mainQueue = [NSOperationQueue mainQueue];
-  auto addDefault = ^(NSNotificationName name, BOOL isLocale) {
-    id<NSObject> tok = [dc addObserverForName:name
-                                       object:nil
-                                        queue:mainQueue
-                                   usingBlock:^(NSNotification * _Nonnull note) {
-                                     (void)note;
-                                     NveAppleSystemEnvObserver *strongSelf = weakSelf;
-                                     if (strongSelf == nil) return;
-                                     if (isLocale) {
-                                       [strongSelf _fireLocale];
-                                     } else {
-                                       [strongSelf _fireTheme];
-                                     }
-                                   }];
-    if (tok != nil) [_defaultTokens addObject:tok];
-  };
-
-  addDefault(NSCurrentLocaleDidChangeNotification, YES);
-  addDefault(NSSystemTimeZoneDidChangeNotification, YES);
-
-#if TARGET_OS_IPHONE
-  addDefault(UIAccessibilityReduceMotionStatusDidChangeNotification, NO);
-  addDefault(UIAccessibilityReduceTransparencyStatusDidChangeNotification, NO);
-  addDefault(UIAccessibilityDarkerSystemColorsStatusDidChangeNotification, NO);
-  addDefault(UIContentSizeCategoryDidChangeNotification, NO);
-#else
-  addDefault(NSApplicationDidChangeScreenParametersNotification, NO);
-
-  NSNotificationCenter *wsCenter = [[NSWorkspace sharedWorkspace] notificationCenter];
-  id<NSObject> wsTok = [wsCenter addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification
-                                             object:nil
-                                              queue:mainQueue
-                                         usingBlock:^(NSNotification * _Nonnull note) {
-                                           (void)note;
-                                           [weakSelf _fireTheme];
-                                         }];
-  if (wsTok != nil) [_workspaceTokens addObject:wsTok];
-
-  NSDistributedNotificationCenter *dist = [NSDistributedNotificationCenter defaultCenter];
-  for (NSNotificationName name in @[ @"AppleInterfaceThemeChangedNotification", @"AppleColorPreferencesChangedNotification" ]) {
-    id<NSObject> dTok = [dist addObserverForName:name
-                                          object:nil
-                                           queue:mainQueue
-                                      usingBlock:^(NSNotification * _Nonnull note) {
-                                        (void)note;
-                                        [weakSelf _fireTheme];
-                                      }];
-    if (dTok != nil) [_distributedTokens addObject:dTok];
-  }
-
-  if (NSApp != nil) {
-    [NSApp addObserver:self
-            forKeyPath:@"effectiveAppearance"
-               options:NSKeyValueObservingOptionNew
-               context:kNveAppearanceKvoContext];
-    _observingAppAppearance = YES;
-  }
-#endif
-}
-
-- (void)stop {
-  if (!_started) return;
-  _started = NO;
-  NSNotificationCenter *dc = [NSNotificationCenter defaultCenter];
-  for (id<NSObject> tok in _defaultTokens) [dc removeObserver:tok];
-  [_defaultTokens removeAllObjects];
-
-#if !TARGET_OS_IPHONE
-  NSNotificationCenter *wsCenter = [[NSWorkspace sharedWorkspace] notificationCenter];
-  for (id<NSObject> tok in _workspaceTokens) [wsCenter removeObserver:tok];
-  [_workspaceTokens removeAllObjects];
-
-  NSDistributedNotificationCenter *dist = [NSDistributedNotificationCenter defaultCenter];
-  for (id<NSObject> tok in _distributedTokens) [dist removeObserver:tok];
-  [_distributedTokens removeAllObjects];
-
-  if (_observingAppAppearance && NSApp != nil) {
-    [NSApp removeObserver:self forKeyPath:@"effectiveAppearance" context:kNveAppearanceKvoContext];
-  }
-  _observingAppAppearance = NO;
-#endif
-}
-
-#if !TARGET_OS_IPHONE
-- (void)observeValueForKeyPath:(NSString *)keyPath
-                      ofObject:(id)object
-                        change:(NSDictionary<NSKeyValueChangeKey, id> *)change
-                       context:(void *)context {
-  if (context == kNveAppearanceKvoContext) {
-    [self _fireTheme];
-    return;
-  }
-  [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
-}
-#endif
-
-@end
 
 namespace nve::system_env::apple {
 
 namespace {
 
-using host::apple::utf8_from_nsstring;
-using system_env_cxx::clamp_font_scale_x1000;
-using system_env_cxx::clamp_scale_factor_x100;
-using system_env_cxx::pack_rgba_norm;
-
-constexpr uint32_t kAppleDefaultAccentRgba = 0x007AFFFFu;
-
-nve::hybrid::RawThemeSnapshot read_live_theme_on_main() {
-  @autoreleasepool {
-    nve::hybrid::RawThemeSnapshot snap{};
-    snap.colorScheme = nve::hybrid::RawColorScheme::Light;
-    snap.contrast = nve::hybrid::RawContrastLevel::Standard;
-    snap.reducedMotion = false;
-    snap.reducedTransparency = false;
-    snap.accentRgba = kAppleDefaultAccentRgba;
-    snap.fontScaleX1000 = 1000u;
-    snap.scaleFactorX100 = 200u;
-
-#if TARGET_OS_IPHONE
-    UITraitCollection *traits = [UITraitCollection currentTraitCollection];
-    CGFloat display_scale = traits.displayScale;
-    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-      if (![scene isKindOfClass:[UIWindowScene class]]) continue;
-      UIWindowScene *ws = (UIWindowScene *)scene;
-      for (UIWindow *w in ws.windows) {
-        if (w.isKeyWindow || !w.hidden) {
-          traits = w.traitCollection;
-          display_scale = ws.screen.scale;
-          if (w.isKeyWindow) break;
-        }
-      }
-      if (display_scale > 0.0) break;
-    }
-
-    switch (traits.userInterfaceStyle) {
-      case UIUserInterfaceStyleDark:
-        snap.colorScheme = nve::hybrid::RawColorScheme::Dark;
-        break;
-      case UIUserInterfaceStyleLight:
-        snap.colorScheme = nve::hybrid::RawColorScheme::Light;
-        break;
-      default:
-        snap.colorScheme = nve::hybrid::RawColorScheme::Unspecified;
-        break;
-    }
-
-    if (UIAccessibilityDarkerSystemColorsEnabled() ||
-        traits.accessibilityContrast == UIAccessibilityContrastHigh) {
-      snap.contrast = nve::hybrid::RawContrastLevel::High;
-    }
-    snap.reducedMotion = UIAccessibilityIsReduceMotionEnabled() == YES;
-    snap.reducedTransparency = UIAccessibilityIsReduceTransparencyEnabled() == YES;
-
-    UIColor *accent = [UIColor.tintColor resolvedColorWithTraitCollection:traits];
-    CGFloat r = 0.0, g = 0.0, b = 0.0, a = 1.0;
-    if (accent != nil && [accent getRed:&r green:&g blue:&b alpha:&a]) {
-      snap.accentRgba = pack_rgba_norm(r, g, b, a);
-    }
-
-    const CGFloat scaled = [[UIFontMetrics defaultMetrics] scaledValueForValue:17.0 compatibleWithTraitCollection:traits];
-    snap.fontScaleX1000 = clamp_font_scale_x1000(static_cast<double>(scaled) / 17.0);
-    snap.scaleFactorX100 = clamp_scale_factor_x100(display_scale > 0.0 ? display_scale : 2.0);
-#else
-    if (NSApp != nil) {
-      NSAppearance *appearance = NSApp.effectiveAppearance;
-      if (appearance != nil) {
-        NSAppearanceName match =
-            [appearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]];
-        snap.colorScheme = [match isEqualToString:NSAppearanceNameDarkAqua]
-                               ? nve::hybrid::RawColorScheme::Dark
-                               : nve::hybrid::RawColorScheme::Light;
-      }
-    } else {
-      NSString *style = [[NSUserDefaults standardUserDefaults] stringForKey:@"AppleInterfaceStyle"];
-      if (style != nil && [style caseInsensitiveCompare:@"Dark"] == NSOrderedSame) {
-        snap.colorScheme = nve::hybrid::RawColorScheme::Dark;
-      }
-    }
-
-    NSWorkspace *ws = [NSWorkspace sharedWorkspace];
-    if (ws != nil) {
-      if (ws.accessibilityDisplayShouldIncreaseContrast) {
-        snap.contrast = nve::hybrid::RawContrastLevel::High;
-      }
-      snap.reducedMotion = ws.accessibilityDisplayShouldReduceMotion == YES;
-      snap.reducedTransparency = ws.accessibilityDisplayShouldReduceTransparency == YES;
-    }
-
-    NSColor *accent = [[NSColor controlAccentColor] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-    if (accent != nil) {
-      snap.accentRgba = pack_rgba_norm(accent.redComponent, accent.greenComponent, accent.blueComponent, accent.alphaComponent);
-    }
-
-    if (@available(macOS 11.0, *)) {
-      NSFont *body = [NSFont preferredFontForTextStyle:NSFontTextStyleBody options:@{}];
-      if (body != nil && body.pointSize > 0.0) {
-        snap.fontScaleX1000 = clamp_font_scale_x1000(static_cast<double>(body.pointSize) / 13.0);
-      }
-    }
-
-    NSScreen *screen = [NSScreen mainScreen];
-    const CGFloat scale = screen != nil && screen.backingScaleFactor > 0.0 ? screen.backingScaleFactor : 2.0;
-    snap.scaleFactorX100 = clamp_scale_factor_x100(scale);
-#endif
-    return snap;
-  }
+nve::hybrid::RawThemeSnapshot sample_theme_live(
+    const std::optional<uint16_t>& scale_override) {
+  NveSystemEnvAppleTheme raw{};
+  nve_system_env_apple_get_theme(&raw);
+  const uint16_t scale = scale_override.has_value() ? *scale_override : raw.scale_factor_x100;
+  return nve::system_env_cxx::make_raw_theme_snapshot(
+      raw.color_scheme,
+      raw.contrast,
+      raw.reduced_motion,
+      raw.reduced_transparency,
+      raw.accent_rgba,
+      raw.font_scale_x1000,
+      scale);
 }
 
-nve::hybrid::RawThemeSnapshot read_live_theme() { return host::apple::run_on_main_sync(read_live_theme_on_main); }
-
-nve::hybrid::LocaleSnapshot read_live_locale() {
-  @autoreleasepool {
-    NSLocale *current = [NSLocale autoupdatingCurrentLocale];
-    NSString *preferred = NSLocale.preferredLanguages.firstObject;
-    if (preferred.length == 0u) preferred = current.localeIdentifier;
-    if (preferred.length == 0u) preferred = @"en-US";
-
-    NSDictionary<NSString *, NSString *> *comps = [NSLocale componentsFromLocaleIdentifier:preferred];
-    NSString *lang_ns = comps[NSLocaleLanguageCode];
-    if (lang_ns.length == 0u) lang_ns = current.languageCode;
-    if (lang_ns.length == 0u) lang_ns = @"en";
-    NSString *region_ns = comps[NSLocaleCountryCode];
-    if (region_ns.length == 0u) region_ns = current.countryCode;
-
-    std::string language = utf8_from_nsstring(lang_ns.lowercaseString);
-    if (language.empty()) language = "en";
-    std::string region = region_ns.length > 0u ? utf8_from_nsstring(region_ns.uppercaseString) : std::string{};
-    std::string tag = region.empty() ? language : (language + "-" + region);
-
-    const NSLocaleLanguageDirection dir = [NSLocale characterDirectionForLanguage:lang_ns];
-    const nve::hybrid::TextDirection text_dir =
-        (dir == NSLocaleLanguageDirectionRightToLeft) ? nve::hybrid::TextDirection::Rtl : nve::hybrid::TextDirection::Ltr;
-
-    NSString *time_fmt = [NSDateFormatter dateFormatFromTemplate:@"j" options:0 locale:current];
-    const bool uses_24h = (time_fmt != nil) && ([time_fmt rangeOfString:@"a"].location == NSNotFound);
-
-    NSString *tz_ns = [NSTimeZone localTimeZone].name;
-    std::string timezone = tz_ns.length > 0u ? utf8_from_nsstring(tz_ns) : std::string("UTC");
-
-    nve::hybrid::LocaleSnapshot out{};
-    out.tag = std::move(tag);
-    out.language = std::move(language);
-    out.region = std::move(region);
-    out.textDirection = text_dir;
-    out.uses24hClock = uses_24h;
-    out.timezone = std::move(timezone);
-    return out;
-  }
+nve::hybrid::LocaleSnapshot sample_locale_live() {
+  nve::hybrid::LocaleSnapshot out{};
+  nve_system_env_apple_get_locale(
+      [](void* ctx,
+         const uint8_t* tag,
+         size_t tag_len,
+         const uint8_t* lang,
+         size_t lang_len,
+         const uint8_t* region,
+         size_t region_len,
+         uint8_t is_rtl,
+         uint8_t uses_24h,
+         const uint8_t* tz,
+         size_t tz_len) {
+        auto* dst = static_cast<nve::hybrid::LocaleSnapshot*>(ctx);
+        dst->tag.assign(reinterpret_cast<const char*>(tag), tag_len);
+        dst->language.assign(reinterpret_cast<const char*>(lang), lang_len);
+        dst->region.assign(reinterpret_cast<const char*>(region), region_len);
+        dst->textDirection =
+            is_rtl != 0u ? nve::hybrid::TextDirection::Rtl : nve::hybrid::TextDirection::Ltr;
+        dst->uses24hClock = uses_24h != 0u;
+        dst->timezone.assign(reinterpret_cast<const char*>(tz), tz_len);
+      },
+      &out);
+  return out;
 }
 
 }  // namespace
@@ -327,116 +59,160 @@ nve::hybrid::LocaleSnapshot read_live_locale() {
 struct AppleSystemEnvHost::State {
   std::mutex mu;
   NveDirectEventSink sink{nullptr, nullptr};
-  uint64_t observer_gen = 0u;
-  NveAppleSystemEnvObserver *observer = nil;
+  NveSurfaceToken target{0u, 0u};
+  std::optional<uint16_t> scale_factor_override;
+  std::optional<nve::hybrid::RawThemeSnapshot> cached_theme;
+  NveSystemEnvAppleObserver* observer = nullptr;
+
+  static void on_core_theme_changed(void* ctx) {
+    auto* st = static_cast<State*>(ctx);
+    if (st == nullptr) return;
+    std::optional<uint16_t> scale_override;
+    NveDirectEventSink cur{nullptr, nullptr};
+    NveSurfaceToken target{0u, 0u};
+    {
+      std::lock_guard<std::mutex> lock(st->mu);
+      scale_override = st->scale_factor_override;
+      cur = st->sink;
+      target = st->target;
+    }
+    const auto snap = sample_theme_live(scale_override);
+    {
+      std::lock_guard<std::mutex> lock(st->mu);
+      st->cached_theme = snap;
+    }
+    if (cur.emit_fn != nullptr) {
+      (void)nve::hybrid::SystemEnvHostRegistration::pushThemeChanged(cur, target, snap);
+    }
+  }
+
+  static void on_core_locale_changed(void* ctx) {
+    auto* st = static_cast<State*>(ctx);
+    if (st == nullptr) return;
+    NveDirectEventSink cur{nullptr, nullptr};
+    NveSurfaceToken target{0u, 0u};
+    {
+      std::lock_guard<std::mutex> lock(st->mu);
+      cur = st->sink;
+      target = st->target;
+    }
+    if (cur.emit_fn != nullptr) {
+      (void)nve::hybrid::SystemEnvHostRegistration::pushLocaleChanged(
+          cur, target, sample_locale_live());
+    }
+  }
 };
 
 AppleSystemEnvHost::AppleSystemEnvHost() : state_(std::make_shared<State>()) {}
 
 AppleSystemEnvHost::~AppleSystemEnvHost() {
   stopObserving();
+  NveSystemEnvAppleObserver* obs = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(state_->mu);
+    obs = state_->observer;
+    state_->observer = nullptr;
+  }
+  nve_system_env_apple_observer_destroy(obs);
 }
 
 nve::hybrid::RawThemeSnapshot AppleSystemEnvHost::getTheme(NveSurfaceToken /*surface*/) {
-  return read_live_theme();
+  std::optional<uint16_t> scale_override;
+  if (![NSThread isMainThread]) {
+    std::lock_guard<std::mutex> lock(state_->mu);
+    if (state_->cached_theme.has_value()) return *state_->cached_theme;
+    scale_override = state_->scale_factor_override;
+  } else {
+    std::lock_guard<std::mutex> lock(state_->mu);
+    scale_override = state_->scale_factor_override;
+  }
+  const auto snap = sample_theme_live(scale_override);
+  {
+    std::lock_guard<std::mutex> lock(state_->mu);
+    state_->cached_theme = snap;
+  }
+  return snap;
 }
 
 nve::hybrid::LocaleSnapshot AppleSystemEnvHost::getLocale(NveSurfaceToken /*surface*/) {
-  return read_live_locale();
+  return sample_locale_live();
 }
 
 void AppleSystemEnvHost::startObserving(NveDirectEventSink sink) {
-  std::weak_ptr<State> weak_state = state_;
-  NveAppleSystemEnvObserver *observer = nil;
-  uint64_t gen = 0u;
+  start_watching(sink, NveSurfaceToken{0u, 0u}, true);
+}
+
+void AppleSystemEnvHost::start_watching(
+    NveDirectEventSink sink, NveSurfaceToken target, bool emit_initial) {
+  NveSystemEnvAppleObserver* obs = nullptr;
+  std::optional<uint16_t> scale_override;
+  const NveSurfaceToken canonical_target = nve::host::canonicalize_surface_token(target);
   {
     std::lock_guard<std::mutex> lock(state_->mu);
     state_->sink = sink;
-    gen = ++state_->observer_gen;
-    if (state_->observer == nil) {
-      observer = [[NveAppleSystemEnvObserver alloc]
-          initWithOnTheme:[weak_state]() {
-            auto st = weak_state.lock();
-            if (!st) return;
-            NveDirectEventSink cur{nullptr, nullptr};
-            {
-              std::lock_guard<std::mutex> inner(st->mu);
-              cur = st->sink;
-            }
-            if (cur.emit_fn != nullptr) {
-              (void)nve::hybrid::SystemEnvHostRegistration::pushThemeChanged(
-                  cur, NveSurfaceToken{0u, 0u}, read_live_theme());
-            }
-          }
-          onLocale:[weak_state]() {
-            auto st = weak_state.lock();
-            if (!st) return;
-            NveDirectEventSink cur{nullptr, nullptr};
-            {
-              std::lock_guard<std::mutex> inner(st->mu);
-              cur = st->sink;
-            }
-            if (cur.emit_fn != nullptr) {
-              (void)nve::hybrid::SystemEnvHostRegistration::pushLocaleChanged(
-                  cur, NveSurfaceToken{0u, 0u}, read_live_locale());
-            }
-          }];
-      state_->observer = observer;
-    } else {
-      // Reuse the existing observer and still schedule an idempotent `[observer start]` for the
-      // bumped `observer_gen` so back-to-back off-main calls cannot strand it unstarted.
-      observer = state_->observer;
+    state_->target = canonical_target;
+    scale_override = state_->scale_factor_override;
+    if (state_->observer == nullptr) {
+      state_->observer = nve_system_env_apple_observer_create(
+          &State::on_core_theme_changed, &State::on_core_locale_changed, state_.get());
     }
+    obs = state_->observer;
   }
-  if (observer != nil) {
-    auto state = state_;
-    auto start_block = ^{
-      @autoreleasepool {
-        {
-          std::lock_guard<std::mutex> lock(state->mu);
-          if (state->observer_gen != gen || state->observer != observer) return;
-        }
-        [observer start];
-      }
-    };
-    host::apple::run_on_main_async(start_block);
-  }
-  if (sink.emit_fn != nullptr) {
-    (void)nve::hybrid::SystemEnvHostRegistration::pushThemeChanged(
-        sink, NveSurfaceToken{0u, 0u}, read_live_theme());
+  nve_system_env_apple_observer_start(obs);
+  if (emit_initial && sink.emit_fn != nullptr) {
+    const auto snap = sample_theme_live(scale_override);
+    {
+      std::lock_guard<std::mutex> lock(state_->mu);
+      state_->cached_theme = snap;
+    }
+    (void)nve::hybrid::SystemEnvHostRegistration::pushThemeChanged(sink, canonical_target, snap);
     (void)nve::hybrid::SystemEnvHostRegistration::pushLocaleChanged(
-        sink, NveSurfaceToken{0u, 0u}, read_live_locale());
+        sink, canonical_target, sample_locale_live());
+  } else if ([NSThread isMainThread]) {
+    const auto snap = sample_theme_live(scale_override);
+    std::lock_guard<std::mutex> lock(state_->mu);
+    state_->cached_theme = snap;
   }
 }
 
-void AppleSystemEnvHost::stopObserving() {
-  NveAppleSystemEnvObserver *old_observer = nil;
+void AppleSystemEnvHost::stopObserving() noexcept {
+  NveSystemEnvAppleObserver* obs = nullptr;
   {
     std::lock_guard<std::mutex> lock(state_->mu);
     state_->sink = NveDirectEventSink{nullptr, nullptr};
-    ++state_->observer_gen;
-    old_observer = state_->observer;
-    state_->observer = nil;
+    obs = state_->observer;
   }
-  if (old_observer != nil) {
-    auto stop_block = ^{
-      @autoreleasepool {
-        [old_observer stop];
-      }
-    };
-    host::apple::run_on_main_async(stop_block);
+  nve_system_env_apple_observer_stop(obs);
+}
+
+void AppleSystemEnvHost::set_scale_factor(double scale_factor) {
+  if (!std::isfinite(scale_factor) || scale_factor <= 0.0) return;
+  const uint16_t clamped = nve::system_env_cxx::clamp_scale_factor_x100(scale_factor);
+  NveSurfaceToken target{0u, 0u};
+  {
+    std::lock_guard<std::mutex> lock(state_->mu);
+    state_->scale_factor_override = clamped;
+    target = state_->target;
   }
+  (void)notifyThemeChanged(std::nullopt, target);
 }
 
 int32_t AppleSystemEnvHost::notifyThemeChanged(
     std::optional<nve::hybrid::RawThemeSnapshot> override_snapshot, NveSurfaceToken target) {
   NveDirectEventSink cur{nullptr, nullptr};
+  std::optional<uint16_t> scale_override;
   {
     std::lock_guard<std::mutex> lock(state_->mu);
     cur = state_->sink;
+    scale_override = state_->scale_factor_override;
   }
   if (cur.emit_fn == nullptr) return NVE_MOD_UNSUPPORTED;
-  const auto snap = override_snapshot.has_value() ? *override_snapshot : read_live_theme();
+  const auto snap =
+      override_snapshot.has_value() ? *override_snapshot : sample_theme_live(scale_override);
+  {
+    std::lock_guard<std::mutex> lock(state_->mu);
+    state_->cached_theme = snap;
+  }
   return nve::hybrid::SystemEnvHostRegistration::pushThemeChanged(cur, target, snap);
 }
 
@@ -448,7 +224,7 @@ int32_t AppleSystemEnvHost::notifyLocaleChanged(
     cur = state_->sink;
   }
   if (cur.emit_fn == nullptr) return NVE_MOD_UNSUPPORTED;
-  const auto loc = override_locale.has_value() ? *override_locale : read_live_locale();
+  const auto loc = override_locale.has_value() ? *override_locale : sample_locale_live();
   return nve::hybrid::SystemEnvHostRegistration::pushLocaleChanged(cur, target, loc);
 }
 

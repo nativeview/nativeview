@@ -262,9 +262,13 @@ void test_gtk_concurrency_cancel_wire_bridge_and_shutdown(NveGtkDirectModules& m
     NVE_CHECK(!callback_after_destroy.load(std::memory_order_acquire));
   }
 
-  // 2. P0 #4: Repeated `GtkSystemEnvHost` start/stop/destroy never UAFs on queued GLib callbacks.
+  // 2. P0 #4: Repeated SystemEnv start/stop/destroy never UAFs on queued callbacks.
   {
-    nve::system_env_gtk::GtkSystemEnvHost transient_env(mods.dispatch_gate());
+#if defined(__APPLE__)
+    NveGtkDirectModules::SystemEnvHost transient_env;
+#else
+    NveGtkDirectModules::SystemEnvHost transient_env(mods.dispatch_gate());
+#endif
     const NveDirectEventSink noop_sink{nullptr, nullptr};
     transient_env.start_watching(noop_sink, NveSurfaceToken{0u, 0u}, false);
     transient_env.stop_watching();
@@ -453,7 +457,7 @@ void test_gtk_direct_cdylib_e2e_and_teardown() {
     // `GApplication::open` delivers `url_received` push event to the loaded cdylib.
     GFile* gfile = g_file_new_for_uri("nve://gtk/deeplink?tab=4c");
     GFile* files[1] = {gfile};
-    mods.linking().handle_gapplication_open(files, 1);
+    mods.handle_gapplication_open(files, 1);
     g_object_unref(gfile);
     spin(10);
     (void)host.pump();

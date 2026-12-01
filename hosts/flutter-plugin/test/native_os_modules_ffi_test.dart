@@ -1,6 +1,7 @@
 // Live E2E test for `libnve_os_modules` C-ABI bundle loaded via `dart:ffi` into
 // `NveDirectOsModules` and exercised by the real Rust `DirectOsProbeApp` (`libnve_host_fixture_app`)
-// across `libnve_runtime` v8 (zero Dart `NativeCallable` hops for clipboard, haptics, secure-store).
+// across `libnve_runtime` v8 (zero Dart `NativeCallable` hops for clipboard, haptics, linking,
+// secure-store, and system-env).
 import 'dart:ffi' as ffi;
 import 'dart:io';
 
@@ -51,7 +52,8 @@ Map<Object?, Object?> _eventMap(List<RuntimeEvent> events, String name) {
 }
 
 void main() {
-  testWidgets('libnve_os_modules dart:ffi registers native clipboard, haptics, and secure-store onto libnve_runtime',
+  testWidgets(
+      'libnve_os_modules dart:ffi registers native clipboard, haptics, linking, secure-store, and system-env onto libnve_runtime',
       (tester) async {
     final osLibPath = _osModulesLibPath();
     final api = RuntimeApi.open(_lib('NVE_RUNTIME_LIB', 'nve_runtime'));
@@ -65,7 +67,9 @@ void main() {
     );
     expect(modules.usesNativeClipboard, isTrue);
     expect(modules.usesNativeHaptics, isTrue);
+    expect(modules.usesNativeLinking, isTrue);
     expect(modules.usesNativeSecureStore, isTrue);
+    expect(modules.usesNativeSystemEnv, isTrue);
 
     final secSvc = 'dev.nve.flutter.native_sec.test.$pid';
     const secAcct = 'probe';
@@ -77,14 +81,24 @@ void main() {
     expect(modules.registerOnSession(session), ModStatus.ok.code);
     session.attachAppLibrary(fixtureLib, symbol: 'nve_direct_os_probe_get_interface');
     session.tick(0);
-    session.drainEmittedEvents();
+    final initialEvents = session.drainEmittedEvents();
 
-    // 1. All 6 Direct*Client ops tables resolve in Rust (clipboard/haptics/secure-store backed by C++).
+    // Retained `theme_changed` & `locale_changed` snapshots seeded by native `system_env` replay on attach.
+    final seededTheme = _eventMap(initialEvents, 'direct_theme');
+    expect(seededTheme['accent_rgba']! as int, isNot(0));
+    expect(seededTheme['font_scale_x1000']! as int, inInclusiveRange(500, 3500));
+    final seededLocale = _eventMap(initialEvents, 'direct_locale');
+    expect((seededLocale['tag']! as String).isNotEmpty, isTrue);
+    expect((seededLocale['timezone']! as String).isNotEmpty, isTrue);
+
+    // 1. All 6 Direct*Client ops tables resolve in Rust (5 backed by native C++ `libnve_os_modules`).
     final presence = _eventMap(_probe(session, const {'cmd': 'ops_presence'}), 'ops_presence');
     expect(presence['bound'], isTrue);
     expect(presence['clipboard'], isTrue);
     expect(presence['haptics'], isTrue);
+    expect(presence['linking'], isTrue);
     expect(presence['secure_store'], isTrue);
+    expect(presence['system_env'], isTrue);
 
     // 2. Native OS clipboard (>20 KiB UTF-8 sync + async round-trip on isolated named pasteboard).
     if (Platform.isMacOS || Platform.isWindows) {
@@ -107,7 +121,6 @@ void main() {
       expect(clipAsync['has_value'], isTrue);
       expect(clipAsync['text'], largeText);
 
-      // Clear isolated pasteboard cleanly.
       final clipCleared = _eventMap(
         _probe(session, const {'cmd': 'clipboard_sync', 'write': false, 'clear': true}),
         'clipboard_sync',
@@ -125,8 +138,38 @@ void main() {
       expect(hapEv['status'], ModStatus.unsupported.code);
     }
 
-    // 4. Native OS secure-store: real Keychain / CredMan round-trip (with cleanup), or honest
-    //    PermissionDenied/IoError on headless locked CI keychains.
+    // 4. Native OS linking: `can_open_url` + `on_url_opened` -> `url_received` + `take_pending_url`.
+    if (Platform.isMacOS) {
+      final linkHttps = _eventMap(
+        _probe(session, const {'cmd': 'linking_probe', 'url': 'https://example.com', 'open': false}),
+        'linking_probe',
+      );
+      expect(linkHttps['can_open_status'], 0);
+      expect(linkHttps['can_open'], isTrue);
+
+      final linkBogus = _eventMap(
+        _probe(session, const {'cmd': 'linking_probe', 'url': 'nve-bogus-scheme-fl-xyz://open', 'open': false}),
+        'linking_probe',
+      );
+      expect(linkBogus['can_open_status'], 0);
+      expect(linkBogus['can_open'], isFalse);
+    }
+    expect(modules.onUrlOpened('not a url'), ModStatus.invalidArg.code);
+    expect(modules.onUrlOpened('  nve://flutter/native-link?ok=1\n'), ModStatus.ok.code);
+    session.tick(0);
+    final urlEv = _eventMap(session.drainEmittedEvents(), 'direct_url');
+    expect(urlEv['count'], 1);
+    expect(urlEv['url'], 'nve://flutter/native-link?ok=1');
+
+    // 5. Native OS system-env: live `get_theme` + `get_locale`.
+    final sysEv = _eventMap(_probe(session, const {'cmd': 'system_env_probe'}), 'system_env_probe');
+    expect(sysEv['theme_status'], 0);
+    expect(sysEv['locale_status'], 0);
+    expect(sysEv['accent_rgba']! as int, isNot(0));
+    expect(sysEv['font_scale_x1000']! as int, inInclusiveRange(500, 3500));
+    expect((sysEv['tag']! as String).isNotEmpty, isTrue);
+
+    // 6. Native OS secure-store: real Keychain / CredMan round-trip (with cleanup).
     final secRes = _eventMap(
       _probe(session, <String, Object?>{
         'cmd': 'secure_store_probe',
@@ -147,25 +190,25 @@ void main() {
         expect(secRes['deleted'], isTrue);
         expect(secRes['after_present'], isFalse);
       } else {
-        expect(
-          setSt,
-          anyOf(ModStatus.permissionDenied.code, ModStatus.ioError.code),
-        );
+        expect(setSt, anyOf(ModStatus.permissionDenied.code, ModStatus.ioError.code));
       }
     }
 
-    // 5. Explicit custom Dart adapter overrides native ops selectively while others stay native.
+    // 7. Explicit custom Dart adapters override native ops selectively while others stay native.
     final customModules = NveDirectOsModules(
       bindFlutterAdapters: false,
       osModulesLibraryPath: osLibPath,
       clipboardAdapter: InMemoryClipboardAdapter(),
+      linkingAdapter: const UnsupportedLinkingAdapter(),
     );
     addTearDown(customModules.dispose);
     expect(customModules.usesNativeClipboard, isFalse);
+    expect(customModules.usesNativeLinking, isFalse);
     expect(customModules.usesNativeHaptics, isTrue);
     expect(customModules.usesNativeSecureStore, isTrue);
+    expect(customModules.usesNativeSystemEnv, isTrue);
 
-    // 6. Clean detach -> dispose unregisters BEFORE destroying native ops tables (zero UAF/crash).
+    // 8. Clean detach -> dispose unregisters BEFORE destroying native ops tables (zero UAF/crash).
     session.detachApp();
     modules.dispose();
     expect(modules.isDisposed, isTrue);
@@ -173,6 +216,8 @@ void main() {
     final afterDispose = _eventMap(_probe(session, const {'cmd': 'ops_presence'}), 'ops_presence');
     expect(afterDispose['clipboard'], isFalse);
     expect(afterDispose['haptics'], isFalse);
+    expect(afterDispose['linking'], isFalse);
     expect(afterDispose['secure_store'], isFalse);
+    expect(afterDispose['system_env'], isFalse);
   });
 }

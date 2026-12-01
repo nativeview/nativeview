@@ -1,5 +1,6 @@
 #include "nve/os_modules/c_api.h"
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -10,12 +11,12 @@
 #include <unistd.h>
 #endif
 
-#define CHECK(expr)                                                               \
-  do {                                                                            \
-    if (!(expr)) {                                                                \
+#define CHECK(expr)                                                                  \
+  do {                                                                               \
+    if (!(expr)) {                                                                   \
       std::fprintf(stderr, "CHECK failed at %s:%d: %s\n", __FILE__, __LINE__, #expr); \
-      std::exit(1);                                                               \
-    }                                                                             \
+      std::exit(1);                                                                  \
+    }                                                                                \
   } while (0)
 
 namespace {
@@ -30,6 +31,34 @@ void collect_bytes(void* ctx, const uint8_t* ptr, size_t len) noexcept {
   out->assign(ptr, ptr + len);
 }
 
+struct EventProbe {
+  std::atomic<int> url_events{0};
+  std::atomic<int> theme_events{0};
+  std::atomic<int> locale_events{0};
+};
+
+int32_t on_event(
+    void* ctx,
+    NveSurfaceToken /*target*/,
+    NveHostServiceId service_id,
+    uint32_t event_id,
+    uint32_t /*flags*/,
+    const uint8_t* /*ptr*/,
+    size_t /*len*/) noexcept {
+  auto* p = static_cast<EventProbe*>(ctx);
+  if (service_id == NVE_MOD_LINKING_SERVICE_ID &&
+      event_id == NVE_MOD_LINKING_EVENT_URL_RECEIVED) {
+    p->url_events.fetch_add(1, std::memory_order_relaxed);
+  } else if (service_id == NVE_MOD_SYSTEM_ENV_SERVICE_ID &&
+             event_id == NVE_MOD_SYSTEM_ENV_EVENT_THEME_CHANGED) {
+    p->theme_events.fetch_add(1, std::memory_order_relaxed);
+  } else if (service_id == NVE_MOD_SYSTEM_ENV_SERVICE_ID &&
+             event_id == NVE_MOD_SYSTEM_ENV_EVENT_LOCALE_CHANGED) {
+    p->locale_events.fetch_add(1, std::memory_order_relaxed);
+  }
+  return NVE_MOD_OK;
+}
+
 }  // namespace
 
 int main() {
@@ -37,10 +66,13 @@ int main() {
 
   const NveSurfaceToken surf{1u, 1u};
 
-  // Null destroys are safe no-ops.
+  // Null destroys / calls are safe no-ops.
   nve_os_modules_clipboard_destroy(nullptr);
   nve_os_modules_haptics_destroy(nullptr);
   nve_os_modules_secure_store_destroy(nullptr);
+  nve_os_modules_linking_destroy(nullptr);
+  nve_os_modules_system_env_destroy(nullptr);
+  nve_os_modules_system_env_stop_watching(nullptr);
 
   // Clipboard ops table validation + live named pasteboard round-trip on Apple.
 #if defined(__APPLE__)
@@ -66,8 +98,6 @@ int main() {
   CHECK(clip->read_text(clip->host_ctx, surf, &collect_str, &got) == NVE_MOD_OK && got == sample);
   CHECK(clip->clear(clip->host_ctx, surf) == NVE_MOD_OK);
   CHECK(clip->read_text(clip->host_ctx, surf, &collect_str, &got) == NVE_MOD_OK_NONE);
-#else
-  (void)&collect_str;
 #endif
   nve_os_modules_clipboard_destroy(clip);
 
@@ -122,6 +152,71 @@ int main() {
   }
 #endif
   nve_os_modules_secure_store_destroy(sec);
+
+  // Linking ops table validation + inbound queue & wake-up + OS can_open_url.
+  EventProbe probe;
+  const NveDirectEventSink sink{&probe, &on_event};
+  const NveModLinkingHostOps* link = nve_os_modules_linking_create();
+  CHECK(link != nullptr);
+  CHECK(link->abi_version == NVE_DIRECT_ABI_VERSION);
+  CHECK(link->struct_size == sizeof(NveModLinkingHostOps));
+  CHECK(link->interface_id == NVE_MOD_LINKING_SERVICE_ID);
+  CHECK(link->schema_hash == NVE_MOD_LINKING_SCHEMA_HASH);
+  uint8_t can = 0u;
+  const std::string bad_url = "not a url";
+  CHECK(link->can_open_url(
+            link->host_ctx, surf, reinterpret_cast<const uint8_t*>(bad_url.data()),
+            bad_url.size(), &can) == NVE_MOD_INVALID_ARG);
+#if defined(__APPLE__)
+  const std::string https_url = "https://example.com";
+  CHECK(link->can_open_url(
+            link->host_ctx, surf, reinterpret_cast<const uint8_t*>(https_url.data()),
+            https_url.size(), &can) == NVE_MOD_OK &&
+        can == 1u);
+  const std::string bogus_url = "nve-bogus-scheme-capi-xyz://open";
+  CHECK(link->can_open_url(
+            link->host_ctx, surf, reinterpret_cast<const uint8_t*>(bogus_url.data()),
+            bogus_url.size(), &can) == NVE_MOD_OK &&
+        can == 0u);
+#endif
+  nve_os_modules_linking_set_event_sink(link, sink);
+  const std::string deep = "  nve://os-modules/deep?ok=1\n";
+  CHECK(nve_os_modules_linking_on_url_opened(
+            link, reinterpret_cast<const uint8_t*>(deep.data()), deep.size(),
+            NveSurfaceToken{0u, 0u}) == NVE_MOD_OK);
+  CHECK(probe.url_events.load(std::memory_order_relaxed) == 1);
+  CHECK(nve_os_modules_linking_on_url_opened(
+            link, reinterpret_cast<const uint8_t*>(bad_url.data()), bad_url.size(),
+            NveSurfaceToken{0u, 0u}) == NVE_MOD_INVALID_ARG);
+  CHECK(probe.url_events.load(std::memory_order_relaxed) == 1);
+  std::string popped;
+  CHECK(link->take_pending_url(link->host_ctx, surf, &collect_str, &popped) == NVE_MOD_OK);
+  CHECK(popped == "nve://os-modules/deep?ok=1");
+  CHECK(link->take_pending_url(link->host_ctx, surf, &collect_str, &popped) == NVE_MOD_OK_NONE);
+  nve_os_modules_linking_set_event_sink(link, NveDirectEventSink{nullptr, nullptr});
+  nve_os_modules_linking_destroy(link);
+
+  // SystemEnv ops table validation + live get_theme / get_locale + retained seed watching.
+  const NveModSystemEnvHostOps* sys = nve_os_modules_system_env_create();
+  CHECK(sys != nullptr);
+  CHECK(sys->abi_version == NVE_DIRECT_ABI_VERSION);
+  CHECK(sys->struct_size == sizeof(NveModSystemEnvHostOps));
+  CHECK(sys->interface_id == NVE_MOD_SYSTEM_ENV_SERVICE_ID);
+  CHECK(sys->schema_hash == NVE_MOD_SYSTEM_ENV_SCHEMA_HASH);
+  NveHybridRawThemeSnapshot theme{};
+  CHECK(sys->get_theme(sys->host_ctx, surf, &theme) == NVE_MOD_OK);
+  CHECK(theme.font_scale_x1000 >= 500u && theme.font_scale_x1000 <= 3500u);
+  CHECK(theme.scale_factor_x100 >= 50u && theme.scale_factor_x100 <= 800u);
+  CHECK(theme.accent_rgba != 0u);
+  std::vector<uint8_t> locale_wire;
+  CHECK(sys->get_locale(sys->host_ctx, surf, &collect_bytes, &locale_wire) == NVE_MOD_OK);
+  CHECK(!locale_wire.empty());
+  CHECK(nve_os_modules_system_env_start_watching(sys, sink, 1u, NveSurfaceToken{0u, 0u}) ==
+        NVE_MOD_OK);
+  CHECK(probe.theme_events.load(std::memory_order_relaxed) >= 1);
+  CHECK(probe.locale_events.load(std::memory_order_relaxed) >= 1);
+  nve_os_modules_system_env_stop_watching(sys);
+  nve_os_modules_system_env_destroy(sys);
 
   std::puts("nve_os_modules_c_api_test: PASS");
   return 0;

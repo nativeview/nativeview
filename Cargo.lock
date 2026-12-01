@@ -3697,6 +3697,7 @@ dependencies = [
 name = "nve-linking"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "criterion",
  "nve-abi",
  "nve-codegen",
@@ -4214,6 +4215,7 @@ dependencies = [
 name = "nve-system-env"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "criterion",
  "nve-abi",
  "nve-codegen",

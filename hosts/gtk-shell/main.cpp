@@ -139,7 +139,7 @@ void on_open(GtkApplication* app, GFile** files, gint n_files, const gchar* /*hi
   auto* s = static_cast<LaunchState*>(data);
   // The one inbound path for cold and warm launches (the CLI URL is forwarded to GApplication):
   // queue first, so a cold start's Frame 1 drains it via `take_pending_url()`.
-  s->direct_modules.linking().handle_gapplication_open(files, n_files);
+  s->direct_modules.handle_gapplication_open(files, n_files);
   if (s->host == nullptr) on_activate(app, data);
 }
 

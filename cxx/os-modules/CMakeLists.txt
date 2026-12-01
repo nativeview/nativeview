@@ -5,6 +5,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 get_filename_component(_nve_repo_root "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 include("${_nve_repo_root}/cxx/cmake/NveModuleCxx.cmake")
+include("${_nve_repo_root}/cxx/cmake/NveRuntime.cmake")
 
 if(APPLE)
   if(NOT DEFINED CMAKE_OBJC_COMPILER AND CMAKE_C_COMPILER)
@@ -24,7 +25,7 @@ if(NOT TARGET nve_host_cxx)
   )
 endif()
 
-foreach(_mod clipboard haptics secure-store)
+foreach(_mod clipboard haptics secure-store linking system-env)
   string(REPLACE "-" "_" _snake "${_mod}")
   if(NOT TARGET nve_${_snake}_cxx)
     add_subdirectory(
@@ -52,6 +53,8 @@ target_link_libraries(nve_os_modules PUBLIC
   nve::clipboard_cxx
   nve::haptics_cxx
   nve::secure_store_cxx
+  nve::linking_cxx
+  nve::system_env_cxx
 )
 
 if(APPLE)
@@ -59,16 +62,27 @@ if(APPLE)
     nve::clipboard_apple
     nve::haptics_apple
     nve::secure_store_apple
+    nve::linking_apple
+    nve::system_env_apple
+    nve::runtime
   )
+  target_link_options(nve_os_modules PRIVATE "-Wl,-exported_symbol,_nve_os_modules_*")
 elseif(WIN32)
   target_link_libraries(nve_os_modules PRIVATE
     nve::clipboard_win
     nve::secure_store_win
+    nve::linking_win
+    nve::system_env_win
+    nve::runtime
   )
 else()
   target_link_libraries(nve_os_modules PRIVATE
     nve::secure_store_linux
+    nve::linking_linux
+    nve::system_env_linux
+    nve::runtime
   )
+  target_link_options(nve_os_modules PRIVATE "-Wl,--exclude-libs,ALL")
 endif()
 
 if(PROJECT_IS_TOP_LEVEL)

@@ -1,7 +1,6 @@
 /// Thin Flutter host lifecycle binder registering all 6 Direct-FFI OS module leaves
 /// (`packages/modules/{clipboard,filesystem,haptics,linking,secure-store,system-env}/dart`, or
-/// native `libnve_os_modules` C-ABI ops for clipboard/haptics/secure-store when loaded)
-/// onto `NveRuntimeApi` v8.
+/// native `libnve_os_modules` C-ABI ops when loaded) onto `NveRuntimeApi` v8.
 library;
 
 import 'dart:ffi' as ffi;
@@ -42,9 +41,12 @@ final class NveDirectOsModules {
     this.nativeOsModules,
     required this.usesNativeClipboard,
     required this.usesNativeHaptics,
+    required this.usesNativeLinking,
     required this.usesNativeSecureStore,
+    required this.usesNativeSystemEnv,
     this.nativeClipboardPasteboardName,
-  });
+    String? initialLaunchUrl,
+  }) : _pendingNativeLaunchUrl = initialLaunchUrl;
 
   factory NveDirectOsModules({
     bool bindFlutterAdapters = true,
@@ -71,7 +73,9 @@ final class NveDirectOsModules {
             : (autoProbeProcessOsModules ? NativeOsModulesLibrary.tryProbeProcess() : null));
     final useNativeClip = resolvedNative != null && clipboardAdapter == null;
     final useNativeHap = resolvedNative != null && hapticsAdapter == null;
+    final useNativeLink = resolvedNative != null && linkingAdapter == null;
     final useNativeSec = resolvedNative != null && secureStoreBackend == null;
+    final useNativeSys = resolvedNative != null && systemEnvProvider == null;
 
     final defaultClipboard = bindFlutterAdapters && !useNativeClip && clipboardAdapter == null
         ? FlutterClipboardAdapter(onAsyncError: onAdapterAsyncError)
@@ -82,15 +86,15 @@ final class NveDirectOsModules {
     final defaultHaptics = bindFlutterAdapters && !useNativeHap && hapticsAdapter == null
         ? FlutterHapticsAdapter(onAsyncError: onAdapterAsyncError)
         : null;
-    final defaultLinking = bindFlutterAdapters && linkingAdapter == null
+    final defaultLinking = bindFlutterAdapters && !useNativeLink && linkingAdapter == null
         ? FlutterLinkingAdapter(enableChannelLauncher: enableLinkingChannelLauncher, onAsyncError: onAdapterAsyncError)
         : null;
-    final defaultSystemEnv = bindFlutterAdapters && systemEnvProvider == null
+    final defaultSystemEnv = bindFlutterAdapters && !useNativeSys && systemEnvProvider == null
         ? FlutterSystemEnvObserver(accentRgba: accentRgba)
         : null;
 
     final linking = DartLinkingHost(adapter: linkingAdapter ?? defaultLinking);
-    if (launchUrl != null) linking.deliverLaunchUrl(launchUrl);
+    if (launchUrl != null && !useNativeLink) linking.deliverLaunchUrl(launchUrl);
     return NveDirectOsModules._(
       clipboard: DartClipboardHost(adapter: clipboardAdapter ?? defaultClipboard),
       filesystem: DartFilesystemHost(standardPathResolver: standardPathResolver, pickerDelegate: filePickerDelegate ?? defaultPicker),
@@ -106,8 +110,11 @@ final class NveDirectOsModules {
       nativeOsModules: resolvedNative,
       usesNativeClipboard: useNativeClip,
       usesNativeHaptics: useNativeHap,
+      usesNativeLinking: useNativeLink,
       usesNativeSecureStore: useNativeSec,
+      usesNativeSystemEnv: useNativeSys,
       nativeClipboardPasteboardName: nativeClipboardPasteboardName,
+      initialLaunchUrl: useNativeLink ? launchUrl : null,
     );
   }
 
@@ -126,8 +133,13 @@ final class NveDirectOsModules {
   final NativeOsModulesLibrary? nativeOsModules;
   final bool usesNativeClipboard;
   final bool usesNativeHaptics;
+  final bool usesNativeLinking;
   final bool usesNativeSecureStore;
+  final bool usesNativeSystemEnv;
   final String? nativeClipboardPasteboardName;
+  String? _pendingNativeLaunchUrl;
+  ffi.Pointer<ffi.Void>? _nativeLinkingOps;
+  ffi.Pointer<ffi.Void>? _nativeSystemEnvOps;
   final Set<RuntimeSession> _boundSessions = <RuntimeSession>{};
   final List<void Function()> _closers = <void Function()>[];
   bool _registered = false;
@@ -197,10 +209,20 @@ final class NveDirectOsModules {
           return _track(r.registerWith(regFn, unregFn: unregFn), r.close);
         },
         () {
+          if (usesNativeLinking && native != null) {
+            final ops = native.createLinking();
+            _nativeLinkingOps = ops;
+            return regNative(LinkingHostRegistration.serviceId, LinkingHostRegistration.schemaHash, ffi.sizeOf<NveModLinkingHostOps>(), ops, native.destroyLinking);
+          }
           final r = LinkingHostRegistration(linking);
           return _track(r.registerWith(regFn, unregFn: unregFn), r.close);
         },
         () {
+          if (usesNativeSystemEnv && native != null) {
+            final ops = native.createSystemEnv();
+            _nativeSystemEnvOps = ops;
+            return regNative(sys_env.SystemEnvHostRegistration.serviceId, sys_env.SystemEnvHostRegistration.schemaHash, ffi.sizeOf<sys_env.NveModSystemEnvHostOps>(), ops, native.destroySystemEnv);
+          }
           final r = sys_env.SystemEnvHostRegistration(systemEnv);
           return _track(r.registerWith(regFn, unregFn: unregFn), r.close);
         },
@@ -220,14 +242,30 @@ final class NveDirectOsModules {
           return rc;
         }
       }
-      linking.attachEventSink(sink);
-      final seedRc = systemEnv.attachEventSink(sink, seedRetained: seedRetained, target: target);
-      if (seedRc < 0) {
-        _teardownRegistrations();
-        return seedRc;
+      if (usesNativeLinking && native != null && _nativeLinkingOps != null) {
+        native.linkingSetEventSink(_nativeLinkingOps!, sink);
+        if (_pendingNativeLaunchUrl case final url?) {
+          _pendingNativeLaunchUrl = null;
+          native.linkingOnUrlOpened(_nativeLinkingOps!, url);
+        }
+      } else {
+        linking.attachEventSink(sink);
+        flutterLinking?.startListening(linking);
       }
-      flutterLinking?.startListening(linking);
-      flutterSystemEnv?.startObserving(systemEnv);
+      if (usesNativeSystemEnv && native != null && _nativeSystemEnvOps != null) {
+        final seedRc = native.systemEnvStartWatching(_nativeSystemEnvOps!, sink, seedRetained: seedRetained, target: target);
+        if (seedRc < 0) {
+          _teardownRegistrations();
+          return seedRc;
+        }
+      } else {
+        final seedRc = systemEnv.attachEventSink(sink, seedRetained: seedRetained, target: target);
+        if (seedRc < 0) {
+          _teardownRegistrations();
+          return seedRc;
+        }
+        flutterSystemEnv?.startObserving(systemEnv);
+      }
       _registered = true;
       return ModStatus.ok.code;
     } on Object {
@@ -249,6 +287,19 @@ final class NveDirectOsModules {
     _registered = false;
     flutterSystemEnv?.stopObserving();
     flutterLinking?.stopListening();
+    if (nativeOsModules case final native?) {
+      if (_nativeSystemEnvOps case final sysOps?) {
+        _nativeSystemEnvOps = null;
+        native.systemEnvStopWatching(sysOps);
+      }
+      if (_nativeLinkingOps case final linkOps?) {
+        _nativeLinkingOps = null;
+        final emptySink = ffi.Struct.create<NveDirectEventSink>()
+          ..sinkCtx = ffi.nullptr
+          ..emitFn = ffi.nullptr;
+        native.linkingSetEventSink(linkOps, emptySink);
+      }
+    }
     systemEnv.detachEventSink();
     linking.detachEventSink();
     for (var i = _closers.length - 1; i >= 0; --i) {
@@ -271,10 +322,28 @@ final class NveDirectOsModules {
     _disposed = true;
   }
 
-  int onUrlOpened(String url, {NveSurfaceToken? target}) => linking.onUrlOpened(url, target: target);
-  int handleIncomingUrl(Uri uri, {NveSurfaceToken? target}) => linking.handleIncomingUrl(uri.toString(), target: target);
-  int notifyThemeChanged({NveSurfaceToken? target}) => systemEnv.notifyThemeChanged(target: target);
-  int notifyLocaleChanged({NveSurfaceToken? target}) => systemEnv.notifyLocaleChanged(target: target);
+  int onUrlOpened(String url, {NveSurfaceToken? target}) {
+    if (nativeOsModules case final native? when _nativeLinkingOps != null) {
+      return native.linkingOnUrlOpened(_nativeLinkingOps!, url, target: target);
+    }
+    return linking.onUrlOpened(url, target: target);
+  }
+
+  int handleIncomingUrl(Uri uri, {NveSurfaceToken? target}) => onUrlOpened(uri.toString(), target: target);
+
+  int notifyThemeChanged({NveSurfaceToken? target}) {
+    if (nativeOsModules case final native? when _nativeSystemEnvOps != null) {
+      return native.systemEnvNotifyThemeChanged(_nativeSystemEnvOps!, target: target);
+    }
+    return systemEnv.notifyThemeChanged(target: target);
+  }
+
+  int notifyLocaleChanged({NveSurfaceToken? target}) {
+    if (nativeOsModules case final native? when _nativeSystemEnvOps != null) {
+      return native.systemEnvNotifyLocaleChanged(_nativeSystemEnvOps!, target: target);
+    }
+    return systemEnv.notifyLocaleChanged(target: target);
+  }
 
   Future<void> flushPendingAdapters() => Future.wait<void>(<Future<void>>[
         if (flutterClipboard case final c?) c.flushPending(),

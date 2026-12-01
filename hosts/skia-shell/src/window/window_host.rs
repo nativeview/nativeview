@@ -18,6 +18,7 @@ use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::keyboard::ModifiersState;
 use nve_clipboard::{FallbackClipboard, NativeClipboard, NativeDisplayHandle};
+use nve_linking::NativeLinking;
 use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 use winit::window::WindowId;
 use super::hot_reload_client::HotReloadClient;
@@ -287,6 +288,10 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             // SAFETY: `_clip_guard` drops before `event_loop`, detaching before display teardown.
             Some(unsafe { NativeClipboard::bind_display_guard(cb, handle) })
         });
+        let _linking_guard = self
+            .host_services
+            .native_linking()
+            .map(NativeLinking::install_macos_get_url_guard);
         let proxy = event_loop.create_proxy();
         self.proxy = Some(proxy.clone());
         self.host_services.attach_event_loop_proxy(proxy.clone());

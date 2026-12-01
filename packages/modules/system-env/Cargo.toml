@@ -10,6 +10,7 @@ nve-abi = { workspace = true }
 nve-host-services = { workspace = true }
 
 [build-dependencies]
+cc = { workspace = true }
 nve-codegen = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

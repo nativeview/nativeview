@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -145,6 +147,90 @@ namespace nve::system_env_cxx {
       .uses24hClock = uses_24h_clock,
       .timezone = tz,
   };
+}
+
+/// Converts raw C-ABI color-scheme/contrast bytes into `RawThemeSnapshot`.
+[[nodiscard]] inline nve::hybrid::RawThemeSnapshot make_raw_theme_snapshot(
+    uint8_t color_scheme,
+    uint8_t contrast,
+    uint8_t reduced_motion,
+    uint8_t reduced_transparency,
+    uint32_t accent_rgba,
+    uint16_t font_scale_x1000,
+    uint16_t scale_factor_x100) noexcept {
+  nve::hybrid::RawThemeSnapshot snap{};
+  snap.colorScheme = color_scheme == 2u ? nve::hybrid::RawColorScheme::Dark
+                     : color_scheme == 1u ? nve::hybrid::RawColorScheme::Light
+                                          : nve::hybrid::RawColorScheme::Unspecified;
+  snap.contrast = contrast == 1u ? nve::hybrid::RawContrastLevel::High
+                                 : nve::hybrid::RawContrastLevel::Standard;
+  snap.reducedMotion = reduced_motion != 0u;
+  snap.reducedTransparency = reduced_transparency != 0u;
+  snap.accentRgba = accent_rgba;
+  snap.fontScaleX1000 = font_scale_x1000;
+  snap.scaleFactorX100 = scale_factor_x100;
+  return snap;
+}
+
+/// C-ABI locale callback adapter populating a `LocaleSnapshot*` via `parse_locale_tag`.
+inline void locale_snapshot_from_raw_cb(
+    void* ctx,
+    const uint8_t* raw_tag,
+    size_t raw_len,
+    const uint8_t* tz,
+    size_t tz_len,
+    uint8_t uses_24h) {
+  auto* dst = static_cast<nve::hybrid::LocaleSnapshot*>(ctx);
+  *dst = parse_locale_tag(
+      std::string_view(reinterpret_cast<const char*>(raw_tag), raw_len),
+      std::string_view(reinterpret_cast<const char*>(tz), tz_len),
+      uses_24h != 0u);
+}
+
+/// Deduplicates and pushes a retained `theme_changed` snapshot outside `mu`.
+inline int32_t push_theme_if_changed(
+    std::mutex& mu,
+    std::optional<nve::hybrid::RawThemeSnapshot>& cached,
+    const NveDirectEventSink& stored_sink,
+    const NveSurfaceToken& stored_target,
+    const nve::hybrid::RawThemeSnapshot& snap,
+    bool force) {
+  NveDirectEventSink sink{nullptr, nullptr};
+  NveSurfaceToken target{0u, 0u};
+  {
+    std::lock_guard<std::mutex> lock(mu);
+    if (!force && cached.has_value() && theme_snapshots_equal(*cached, snap)) {
+      return NVE_MOD_OK;
+    }
+    cached = snap;
+    sink = stored_sink;
+    target = stored_target;
+  }
+  if (sink.emit_fn == nullptr) return NVE_MOD_OK;
+  return nve::hybrid::SystemEnvHostRegistration::pushThemeChanged(sink, target, snap);
+}
+
+/// Deduplicates and pushes a retained `locale_changed` snapshot outside `mu`.
+inline int32_t push_locale_if_changed(
+    std::mutex& mu,
+    std::optional<nve::hybrid::LocaleSnapshot>& cached,
+    const NveDirectEventSink& stored_sink,
+    const NveSurfaceToken& stored_target,
+    const nve::hybrid::LocaleSnapshot& loc,
+    bool force) {
+  NveDirectEventSink sink{nullptr, nullptr};
+  NveSurfaceToken target{0u, 0u};
+  {
+    std::lock_guard<std::mutex> lock(mu);
+    if (!force && cached.has_value() && locale_snapshots_equal(*cached, loc)) {
+      return NVE_MOD_OK;
+    }
+    cached = loc;
+    sink = stored_sink;
+    target = stored_target;
+  }
+  if (sink.emit_fn == nullptr) return NVE_MOD_OK;
+  return nve::hybrid::SystemEnvHostRegistration::pushLocaleChanged(sink, target, loc);
 }
 
 }  // namespace nve::system_env_cxx

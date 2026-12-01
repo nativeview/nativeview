@@ -30,9 +30,19 @@ let package = Package(
             path: "apple/Sources/LinkingHybridAbi"
         ),
         .target(
+            name: "NveLinkingAppleCore",
+            path: "apple/Sources/NveLinkingAppleCore",
+            linkerSettings: [
+                .linkedFramework("Foundation"),
+                .linkedFramework("AppKit", .when(platforms: [.macOS])),
+                .linkedFramework("UIKit", .when(platforms: [.iOS, .tvOS, .visionOS])),
+            ]
+        ),
+        .target(
             name: "NveLinkingApple",
             dependencies: [
                 "LinkingHybridAbi",
+                "NveLinkingAppleCore",
                 .product(name: "CNveAbi", package: "host-swift"),
                 .product(name: "NveHost", package: "host-swift"),
                 .product(name: "NveHostAbi", package: "host-swift"),

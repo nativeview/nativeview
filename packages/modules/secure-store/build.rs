@@ -2,7 +2,6 @@ use std::env;
 use std::error::Error;
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
 
 fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rustc-check-cfg=cfg(nve_linux_gio)");
@@ -63,7 +62,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let host = env::var("HOST").unwrap_or_default();
         let target = env::var("TARGET").unwrap_or_default();
         if host == target
-            && let Some((cflags, libs)) = probe_linux_gio()
+            && let Some((cflags, libs)) = nve_codegen::probe_pkg_config("gio-2.0")
         {
             let core_c = PathBuf::from("linux/nve_secure_store_linux_core.c");
             let core_h = PathBuf::from("linux/nve_secure_store_linux_core.h");
@@ -102,32 +101,4 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     Ok(())
-}
-
-fn probe_linux_gio() -> Option<(Vec<String>, Vec<String>)> {
-    let cflags_out = Command::new("pkg-config")
-        .args(["--cflags", "gio-2.0"])
-        .output()
-        .ok()?;
-    if !cflags_out.status.success() {
-        return None;
-    }
-    let libs_out = Command::new("pkg-config")
-        .args(["--libs", "gio-2.0"])
-        .output()
-        .ok()?;
-    if !libs_out.status.success() {
-        return None;
-    }
-    let cflags = String::from_utf8(cflags_out.stdout)
-        .ok()?
-        .split_whitespace()
-        .map(str::to_owned)
-        .collect();
-    let libs = String::from_utf8(libs_out.stdout)
-        .ok()?
-        .split_whitespace()
-        .map(str::to_owned)
-        .collect();
-    Some((cflags, libs))
 }

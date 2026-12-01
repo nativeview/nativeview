@@ -1,5 +1,6 @@
-//! Zero-dependency native OS system theme & locale backends (macOS AppKit/Foundation,
-//! Windows Registry/Win32, Unix/GTK/POSIX, WASM fallback) + pure POSIX/BCP-47 parser.
+//! Native OS system theme & locale backends backed by the canonical per-OS C/ObjC cores
+//! (`NveSystemEnvAppleCore`, `nve_system_env_win_core`, `nve_system_env_linux_core`) plus
+//! pure POSIX/BCP-47 and Linux text-scale parsers.
 
 use nve_host_services::ServiceError;
 
@@ -7,6 +8,14 @@ use crate::{
     clamp_font_scale_x1000, LocaleSnapshot, SystemEnvBackend, TextDirection, ThemeSnapshot,
     FONT_SCALE_DEFAULT_X1000,
 };
+
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "windows",
+    all(target_os = "linux", nve_linux_gio)
+))]
+use crate::{ColorScheme, ContrastLevel};
 
 fn parse_positive_scale_env(raw: Option<&str>) -> Option<u16> {
     let trimmed = raw?.trim();
@@ -129,7 +138,7 @@ pub fn parse_locale_tag(
     }
 }
 
-/// Native OS [`SystemEnvBackend`] (macOS AppKit/Foundation, Windows Registry/Win32, Unix/GTK).
+/// Native OS [`SystemEnvBackend`] backed by canonical Apple, Win32, and Linux C/ObjC cores.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NativeSystemEnv;
 
@@ -149,157 +158,171 @@ impl SystemEnvBackend for NativeSystemEnv {
     }
 }
 
-#[cfg(target_os = "macos")]
-mod platform {
-    use nve_host_services::apple_objc::{
-        cls, msg_f64_0, msg_id0, msg_id1, msg_id2, nsstring_from_str, nsstring_to_string,
-        objc_msgSend, sel, with_autorelease_pool, Id, Sel,
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "windows",
+    all(target_os = "linux", nve_linux_gio)
+))]
+#[repr(C)]
+#[derive(Default)]
+struct CoreRawTheme {
+    color_scheme: u8,
+    contrast: u8,
+    reduced_motion: u8,
+    reduced_transparency: u8,
+    accent_rgba: u32,
+    font_scale_x1000: u16,
+    scale_factor_x100: u16,
+}
+
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "windows",
+    all(target_os = "linux", nve_linux_gio)
+))]
+fn theme_from_core(raw: CoreRawTheme) -> ThemeSnapshot {
+    ThemeSnapshot {
+        color_scheme: match raw.color_scheme {
+            1 => Some(ColorScheme::Light),
+            2 => Some(ColorScheme::Dark),
+            _ => None,
+        },
+        contrast: if raw.contrast == 1 {
+            ContrastLevel::High
+        } else {
+            ContrastLevel::Standard
+        },
+        reduced_motion: raw.reduced_motion != 0,
+        reduced_transparency: raw.reduced_transparency != 0,
+        accent_rgba: raw.accent_rgba,
+        font_scale_x1000: raw.font_scale_x1000,
+        scale_factor_x100: raw.scale_factor_x100,
+    }
+}
+
+#[cfg(any(target_os = "windows", all(target_os = "linux", nve_linux_gio)))]
+unsafe extern "C" fn raw_tag_locale_cb(
+    ctx: *mut std::ffi::c_void,
+    raw_tag: *const u8,
+    raw_len: usize,
+    tz: *const u8,
+    tz_len: usize,
+    uses_24h: u8,
+) {
+    if ctx.is_null() {
+        return;
+    }
+    let tag_bytes = if raw_tag.is_null() || raw_len == 0 {
+        &[]
+    } else {
+        // SAFETY: `raw_tag..raw_tag+raw_len` is a valid slice provided synchronously by the C core.
+        unsafe { std::slice::from_raw_parts(raw_tag, raw_len) }
     };
+    let tz_bytes = if tz.is_null() || tz_len == 0 {
+        &[]
+    } else {
+        // SAFETY: `tz..tz+tz_len` is a valid slice provided synchronously by the C core.
+        unsafe { std::slice::from_raw_parts(tz, tz_len) }
+    };
+    let raw_str = std::str::from_utf8(tag_bytes).unwrap_or("en-US");
+    let tz_str = std::str::from_utf8(tz_bytes)
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    // SAFETY: `ctx` points to a live `LocaleSnapshot` on the caller's stack.
+    let out = unsafe { &mut *(ctx as *mut LocaleSnapshot) };
+    *out = parse_locale_tag(raw_str, tz_str, uses_24h != 0);
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod platform {
+    use std::ffi::c_void;
+
     use nve_host_services::ServiceError;
 
-    use crate::{
-        clamp_font_scale_x1000, ColorScheme, ContrastLevel, LocaleSnapshot, ThemeSnapshot,
-        FONT_SCALE_DEFAULT_X1000,
-    };
+    use crate::{LocaleSnapshot, TextDirection, ThemeSnapshot};
 
-    use super::parse_locale_tag;
+    use super::{theme_from_core, CoreRawTheme};
 
-    #[link(name = "AppKit", kind = "framework")]
+    type AppleLocaleCb = unsafe extern "C" fn(
+        ctx: *mut c_void,
+        tag: *const u8,
+        tag_len: usize,
+        lang: *const u8,
+        lang_len: usize,
+        region: *const u8,
+        region_len: usize,
+        is_rtl: u8,
+        uses_24h: u8,
+        tz: *const u8,
+        tz_len: usize,
+    );
+
     unsafe extern "C" {
-        static NSApp: Id;
-        static NSFontTextStyleBody: Id;
+        fn nve_system_env_apple_rs_get_theme(out_theme: *mut CoreRawTheme);
+        fn nve_system_env_apple_rs_get_locale(cb: AppleLocaleCb, ctx: *mut c_void);
+    }
+
+    fn decode_utf8(ptr: *const u8, len: usize, fallback: &str) -> String {
+        if ptr.is_null() || len == 0 {
+            return fallback.to_owned();
+        }
+        // SAFETY: slice is valid for the duration of the synchronous callback.
+        let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
+        std::str::from_utf8(bytes).unwrap_or(fallback).to_owned()
+    }
+
+    unsafe extern "C" fn apple_locale_cb(
+        ctx: *mut c_void,
+        tag: *const u8,
+        tag_len: usize,
+        lang: *const u8,
+        lang_len: usize,
+        region: *const u8,
+        region_len: usize,
+        is_rtl: u8,
+        uses_24h: u8,
+        tz: *const u8,
+        tz_len: usize,
+    ) {
+        if ctx.is_null() {
+            return;
+        }
+        // SAFETY: `ctx` points to a stack `LocaleSnapshot` alive for this synchronous call.
+        let out = unsafe { &mut *(ctx as *mut LocaleSnapshot) };
+        *out = LocaleSnapshot {
+            tag: decode_utf8(tag, tag_len, "en-US"),
+            language: decode_utf8(lang, lang_len, "en"),
+            region: decode_utf8(region, region_len, ""),
+            text_direction: if is_rtl != 0 {
+                TextDirection::Rtl
+            } else {
+                TextDirection::Ltr
+            },
+            uses_24h_clock: uses_24h != 0,
+            timezone: decode_utf8(tz, tz_len, "UTC"),
+        };
     }
 
     pub fn get_theme() -> Result<ThemeSnapshot, ServiceError> {
-        // SAFETY: Runs inside an active autorelease pool using static NUL-terminated AppKit/Foundation selectors.
-        with_autorelease_pool(|| unsafe {
-            let mut color_scheme = ColorScheme::Light;
-            let app = NSApp;
-            if !app.is_null() {
-                let appearance = msg_id0(app, sel(b"effectiveAppearance\0"));
-                if !appearance.is_null() {
-                    let name_obj = msg_id0(appearance, sel(b"name\0"));
-                    if let Some(name) = nsstring_to_string(name_obj) {
-                        color_scheme = if name.contains("Dark") {
-                            ColorScheme::Dark
-                        } else {
-                            ColorScheme::Light
-                        };
-                    }
-                }
-            } else {
-                let ud_cls = cls(b"NSUserDefaults\0");
-                if !ud_cls.is_null() {
-                    let defaults = msg_id0(ud_cls, sel(b"standardUserDefaults\0"));
-                    if !defaults.is_null() {
-                        let key = nsstring_from_str("AppleInterfaceStyle");
-                        let val = msg_id1(defaults, sel(b"stringForKey:\0"), key);
-                        if let Some(style) = nsstring_to_string(val)
-                            && style.eq_ignore_ascii_case("Dark")
-                        {
-                            color_scheme = ColorScheme::Dark;
-                        }
-                    }
-                }
-            }
-
-            let mut contrast = ContrastLevel::Standard;
-            let mut reduced_motion = false;
-            let mut reduced_transparency = false;
-            let ws_cls = cls(b"NSWorkspace\0");
-            if !ws_cls.is_null() {
-                let ws = msg_id0(ws_cls, sel(b"sharedWorkspace\0"));
-                if !ws.is_null() {
-                    let bool0: unsafe extern "C" fn(Id, Sel) -> i8 =
-                        std::mem::transmute(objc_msgSend as *const ());
-                    let resp_sel = sel(b"respondsToSelector:\0");
-                    let resp_fn: unsafe extern "C" fn(Id, Sel, Sel) -> i8 =
-                        std::mem::transmute(objc_msgSend as *const ());
-
-                    let sel_contrast = sel(b"accessibilityDisplayShouldIncreaseContrast\0");
-                    if resp_fn(ws, resp_sel, sel_contrast) != 0 && bool0(ws, sel_contrast) != 0 {
-                        contrast = ContrastLevel::High;
-                    }
-                    let sel_motion = sel(b"accessibilityDisplayShouldReduceMotion\0");
-                    if resp_fn(ws, resp_sel, sel_motion) != 0 && bool0(ws, sel_motion) != 0 {
-                        reduced_motion = true;
-                    }
-                    let sel_trans = sel(b"accessibilityDisplayShouldReduceTransparency\0");
-                    if resp_fn(ws, resp_sel, sel_trans) != 0 && bool0(ws, sel_trans) != 0 {
-                        reduced_transparency = true;
-                    }
-                }
-            }
-
-            let mut font_scale_x1000 = FONT_SCALE_DEFAULT_X1000;
-            let font_cls = cls(b"NSFont\0");
-            if !font_cls.is_null() {
-                let resp_sel = sel(b"respondsToSelector:\0");
-                let resp_fn: unsafe extern "C" fn(Id, Sel, Sel) -> i8 =
-                    std::mem::transmute(objc_msgSend as *const ());
-                let pref_sel = sel(b"preferredFontForTextStyle:options:\0");
-                let dict_cls = cls(b"NSDictionary\0");
-                // Note: AppKit's `preferredFontForTextStyle:NSFontTextStyleBody` returns 13.0pt by default
-                // on macOS (it does not currently reflect Accessibility -> Display -> Text Size).
-                if resp_fn(font_cls, resp_sel, pref_sel) != 0 && !dict_cls.is_null() {
-                    let style = NSFontTextStyleBody;
-                    let empty_opts = msg_id0(dict_cls, sel(b"dictionary\0"));
-                    if !style.is_null() && !empty_opts.is_null() {
-                        let body_font = msg_id2(font_cls, pref_sel, style, empty_opts);
-                        if !body_font.is_null() {
-                            let pt = msg_f64_0(body_font, sel(b"pointSize\0"));
-                            if pt.is_finite() && pt > 0.0 {
-                                font_scale_x1000 = clamp_font_scale_x1000(pt / 13.0);
-                            }
-                        }
-                    }
-                }
-            }
-
-            Ok(ThemeSnapshot {
-                color_scheme: Some(color_scheme),
-                contrast,
-                reduced_motion,
-                reduced_transparency,
-                accent_rgba: 0x007A_FFFF,
-                font_scale_x1000,
-                scale_factor_x100: 200,
-            })
-        })
+        let mut raw = CoreRawTheme::default();
+        // SAFETY: `&mut raw` is a valid aligned `CoreRawTheme` out-pointer matching `NveSystemEnvAppleTheme`.
+        unsafe { nve_system_env_apple_rs_get_theme(&mut raw) };
+        Ok(theme_from_core(raw))
     }
 
     pub fn get_locale() -> Result<LocaleSnapshot, ServiceError> {
-        // SAFETY: Runs inside an active autorelease pool using static NUL-terminated Foundation selectors.
-        with_autorelease_pool(|| unsafe {
-            let mut raw_tag = String::new();
-            let locale_cls = cls(b"NSLocale\0");
-            if !locale_cls.is_null() {
-                let langs = msg_id0(locale_cls, sel(b"preferredLanguages\0"));
-                if !langs.is_null() {
-                    let first = msg_id0(langs, sel(b"firstObject\0"));
-                    if let Some(tag) = nsstring_to_string(first) {
-                        raw_tag = tag;
-                    }
-                }
-            }
-            if raw_tag.is_empty() {
-                raw_tag = std::env::var("LC_ALL")
-                    .or_else(|_| std::env::var("LANG"))
-                    .unwrap_or_else(|_| "en-US".into());
-            }
-
-            let mut timezone = None;
-            let tz_cls = cls(b"NSTimeZone\0");
-            if !tz_cls.is_null() {
-                let local_tz = msg_id0(tz_cls, sel(b"localTimeZone\0"));
-                if !local_tz.is_null() {
-                    let tz_name = msg_id0(local_tz, sel(b"name\0"));
-                    timezone = nsstring_to_string(tz_name);
-                }
-            }
-
-            Ok(parse_locale_tag(&raw_tag, timezone, false))
-        })
+        let mut out = LocaleSnapshot::default();
+        // SAFETY: `&mut out` lives for the entire synchronous C callback invocation.
+        unsafe {
+            nve_system_env_apple_rs_get_locale(
+                apple_locale_cb,
+                (&mut out as *mut LocaleSnapshot).cast(),
+            );
+        }
+        Ok(out)
     }
 }
 
@@ -307,109 +330,98 @@ mod platform {
 mod platform {
     use std::ffi::c_void;
 
-    use nve_host_services::win32_str::to_wide_nul;
     use nve_host_services::ServiceError;
 
-    use crate::{
-        clamp_font_scale_x1000, ColorScheme, ContrastLevel, LocaleSnapshot, ThemeSnapshot,
-        FONT_SCALE_DEFAULT_X1000,
-    };
+    use crate::{LocaleSnapshot, ThemeSnapshot};
 
-    use super::parse_locale_tag;
+    use super::{raw_tag_locale_cb, theme_from_core, CoreRawTheme};
 
-    const HKEY_CURRENT_USER: isize = 0x8000_0001u32 as i32 as isize;
-    const RRF_RT_REG_DWORD: u32 = 0x0000_0010;
+    type WinLocaleCb = unsafe extern "C" fn(
+        ctx: *mut c_void,
+        raw_tag: *const u8,
+        raw_len: usize,
+        tz: *const u8,
+        tz_len: usize,
+        uses_24h: u8,
+    );
 
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetUserDefaultLocaleName(name: *mut u16, len: i32) -> i32;
-    }
-
-    #[link(name = "advapi32")]
-    unsafe extern "system" {
-        fn RegGetValueW(
-            hkey: isize,
-            sub_key: *const u16,
-            value: *const u16,
-            flags: u32,
-            out_type: *mut u32,
-            out_data: *mut c_void,
-            out_cb: *mut u32,
-        ) -> i32;
+    unsafe extern "C" {
+        fn nve_system_env_win_rs_get_theme(
+            owner_hwnd: *mut c_void,
+            fallback_dpi: u32,
+            out_theme: *mut CoreRawTheme,
+        );
+        fn nve_system_env_win_rs_get_locale(cb: WinLocaleCb, ctx: *mut c_void);
     }
 
     pub fn get_theme() -> Result<ThemeSnapshot, ServiceError> {
-        let subkey = to_wide_nul("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize");
-        let val_name = to_wide_nul("AppsUseLightTheme");
-        let mut light_val: u32 = 1;
-        let mut size: u32 = std::mem::size_of::<u32>() as u32;
-        // SAFETY: `subkey` and `val_name` are NUL-terminated UTF-16 and `light_val`/`size` are valid out-pointers.
-        let status = unsafe {
-            RegGetValueW(
-                HKEY_CURRENT_USER,
-                subkey.as_ptr(),
-                val_name.as_ptr(),
-                RRF_RT_REG_DWORD,
-                std::ptr::null_mut(),
-                (&mut light_val as *mut u32).cast(),
-                &mut size,
-            )
-        };
-        let color_scheme = if status == 0 && light_val == 0 {
-            ColorScheme::Dark
-        } else {
-            ColorScheme::Light
-        };
-
-        let a11y_subkey = to_wide_nul("Software\\Microsoft\\Accessibility");
-        let scale_val_name = to_wide_nul("TextScaleFactor");
-        let mut text_scale_pct: u32 = 100;
-        let mut scale_size: u32 = std::mem::size_of::<u32>() as u32;
-        // SAFETY: `a11y_subkey` and `scale_val_name` are NUL-terminated UTF-16 and out-pointers are valid.
-        let scale_status = unsafe {
-            RegGetValueW(
-                HKEY_CURRENT_USER,
-                a11y_subkey.as_ptr(),
-                scale_val_name.as_ptr(),
-                RRF_RT_REG_DWORD,
-                std::ptr::null_mut(),
-                (&mut text_scale_pct as *mut u32).cast(),
-                &mut scale_size,
-            )
-        };
-        let font_scale_x1000 = if scale_status == 0 && text_scale_pct > 0 {
-            clamp_font_scale_x1000(f64::from(text_scale_pct) / 100.0)
-        } else {
-            FONT_SCALE_DEFAULT_X1000
-        };
-
-        Ok(ThemeSnapshot {
-            color_scheme: Some(color_scheme),
-            contrast: ContrastLevel::Standard,
-            reduced_motion: false,
-            reduced_transparency: false,
-            accent_rgba: 0x0078_D4FF,
-            font_scale_x1000,
-            scale_factor_x100: 100,
-        })
+        let mut raw = CoreRawTheme::default();
+        // SAFETY: `&mut raw` is a valid out-pointer matching `NveSystemEnvWinTheme`.
+        unsafe { nve_system_env_win_rs_get_theme(std::ptr::null_mut(), 96, &mut raw) };
+        Ok(theme_from_core(raw))
     }
 
     pub fn get_locale() -> Result<LocaleSnapshot, ServiceError> {
-        let mut buf = [0u16; 85];
-        // SAFETY: `buf` has capacity `buf.len()` UTF-16 code units (>= LOCALE_NAME_MAX_LENGTH).
-        let len = unsafe { GetUserDefaultLocaleName(buf.as_mut_ptr(), buf.len() as i32) };
-        let raw = if len > 1 {
-            String::from_utf16_lossy(&buf[..(len as usize - 1)])
-        } else {
-            "en-US".to_owned()
-        };
-        Ok(parse_locale_tag(&raw, None, false))
+        let mut out = LocaleSnapshot::default();
+        // SAFETY: `&mut out` lives for the entire synchronous C callback invocation.
+        unsafe {
+            nve_system_env_win_rs_get_locale(
+                raw_tag_locale_cb,
+                (&mut out as *mut LocaleSnapshot).cast(),
+            );
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(all(target_os = "linux", nve_linux_gio))]
+mod platform {
+    use std::ffi::c_void;
+
+    use nve_host_services::ServiceError;
+
+    use crate::{LocaleSnapshot, ThemeSnapshot};
+
+    use super::{raw_tag_locale_cb, theme_from_core, CoreRawTheme};
+
+    type LinuxLocaleCb = unsafe extern "C" fn(
+        ctx: *mut c_void,
+        raw_tag: *const u8,
+        raw_len: usize,
+        tz: *const u8,
+        tz_len: usize,
+        uses_24h: u8,
+    );
+
+    unsafe extern "C" {
+        fn nve_system_env_linux_rs_get_theme(scale_factor: f64, out_theme: *mut CoreRawTheme);
+        fn nve_system_env_linux_rs_get_locale(cb: LinuxLocaleCb, ctx: *mut c_void);
+    }
+
+    pub fn get_theme() -> Result<ThemeSnapshot, ServiceError> {
+        let mut raw = CoreRawTheme::default();
+        // SAFETY: `&mut raw` is a valid out-pointer matching `NveSystemEnvLinuxTheme`.
+        unsafe { nve_system_env_linux_rs_get_theme(1.0, &mut raw) };
+        Ok(theme_from_core(raw))
+    }
+
+    pub fn get_locale() -> Result<LocaleSnapshot, ServiceError> {
+        let mut out = LocaleSnapshot::default();
+        // SAFETY: `&mut out` lives for the entire synchronous C callback invocation.
+        unsafe {
+            nve_system_env_linux_rs_get_locale(
+                raw_tag_locale_cb,
+                (&mut out as *mut LocaleSnapshot).cast(),
+            );
+        }
+        Ok(out)
     }
 }
 
 #[cfg(all(
-    not(any(target_os = "macos", target_os = "windows")),
-    not(target_arch = "wasm32")
+    not(any(target_os = "macos", target_os = "ios", target_os = "windows")),
+    not(target_arch = "wasm32"),
+    not(all(target_os = "linux", nve_linux_gio))
 ))]
 mod platform {
     use nve_host_services::ServiceError;

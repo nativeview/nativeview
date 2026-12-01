@@ -80,7 +80,7 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 - [ ] **Deep-Link Delivery Follow-Ups**
   - `nve-router` (`RouterProvider` / `TabRouterProvider`, Mobile Navigation Slice 2) must drain `take_pending_url()` on mount and on `url_received` (bounded to `MAX_PENDING_URLS`), the way `examples/studio-workspace` already does.
-  - `hosts/skia-shell` has no inbound OS deep-link source (`NativeLinking::take_pending_url` returns `None`); the Qt and Win32 linking leaves and the Android APK path are not run on macOS (desktop JNI + Robolectric only).
+  - `hosts/skia-shell` has inbound OS deep-link delivery on macOS (opt-in `kAEGetURL` hook via `NativeLinking::install_macos_get_url_guard`), but Windows and Linux `skia-shell` still lack inbound OS deep-link hooks; live Win32, Linux GIO, and Android APK linking paths are not run on macOS (desktop JNI + Robolectric + MinGW/C11 cross-checks only).
 
 - [ ] **CSS `@container` Query Follow-Ups (size queries landed)**
   - Named containers (`container-name`, `@container <name> (...)`) and container-relative units (`cqw`/`cqh`/`cqi`/`cqb`).

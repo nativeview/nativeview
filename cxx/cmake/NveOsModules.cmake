@@ -74,7 +74,8 @@ function(_nve_link_os_module_leaves target suffix)
     # Prefer canonical per-OS leaves over toolkit wrappers:
     # - clipboard: `apple` on macOS, `win` on Windows (Qt), toolkit leaf on Linux.
     # - haptics: `apple` on macOS/iOS, header-only `cxx` (`UnsupportedHapticsHost`) elsewhere.
-    # - secure_store: `apple` on macOS/iOS, `win` on Windows / windows-shell, `linux` on Linux.
+    # - secure_store & linking: `apple` on macOS/iOS, `win` on Windows / windows-shell, `linux` on Linux.
+    # - system_env: `apple` on macOS/iOS, `win` on Windows / windows-shell, toolkit+portal leaf on Linux.
     if(_snake STREQUAL "clipboard")
       if(APPLE AND (suffix STREQUAL "gtk" OR suffix STREQUAL "qt"))
         set(_leaf_suffix "apple")
@@ -87,13 +88,19 @@ function(_nve_link_os_module_leaves target suffix)
       else()
         set(_leaf_suffix "cxx")
       endif()
-    elseif(_snake STREQUAL "secure_store")
+    elseif(_snake STREQUAL "secure_store" OR _snake STREQUAL "linking")
       if(suffix STREQUAL "win" OR (WIN32 AND suffix STREQUAL "qt"))
         set(_leaf_suffix "win")
       elseif(APPLE)
         set(_leaf_suffix "apple")
       else()
         set(_leaf_suffix "linux")
+      endif()
+    elseif(_snake STREQUAL "system_env")
+      if(suffix STREQUAL "win" OR (WIN32 AND suffix STREQUAL "qt"))
+        set(_leaf_suffix "win")
+      elseif(APPLE)
+        set(_leaf_suffix "apple")
       endif()
     endif()
     set(_raw "nve_${_snake}_${_leaf_suffix}")

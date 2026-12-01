@@ -54,13 +54,9 @@ const fn copy(family: &'static str, path: &'static str, count: usize, slice: Sli
 /// Today's copies. May only shrink.
 pub const POLICY_FAMILY_BASELINE: &[FamilyCopy] = &[
     copy("deep-link-queue", "packages/modules/linking/android/jni/NveLinkingAndroid.cpp", 1, Slice::S8),
-    copy("deep-link-queue", "packages/modules/linking/apple/NveLinkingApple.h", 1, Slice::S8),
     copy("deep-link-queue", "packages/modules/linking/apple/Sources/NveLinkingApple/AppleLinkingHost.swift", 2, Slice::S8),
-    copy("deep-link-queue", "packages/modules/linking/cxx/include/nve/linking/incoming_urls.hpp", 7, Slice::S8),
+    copy("deep-link-queue", "packages/modules/linking/cxx/include/nve/linking/incoming_urls.hpp", 4, Slice::S8),
     copy("deep-link-queue", "packages/modules/linking/cxx/include/nve/linking/linking_validate.hpp", 2, Slice::S8),
-    copy("deep-link-queue", "packages/modules/linking/gtk/NveLinkingGtk.hpp", 1, Slice::S8),
-    copy("deep-link-queue", "packages/modules/linking/qt/NveLinkingQt.hpp", 1, Slice::S8),
-    copy("deep-link-queue", "packages/modules/linking/windows/NveLinkingWin.hpp", 1, Slice::S8),
     copy("deep-link-queue", "packages/modules/linking/dart/lib/src/dart_linking_host.dart", 3, Slice::S8),
     copy("deep-link-queue", "packages/modules/linking/web/src/lib.rs", 3, Slice::S8),
 ];

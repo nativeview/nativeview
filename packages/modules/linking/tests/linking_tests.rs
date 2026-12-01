@@ -179,3 +179,42 @@ fn native_linking_enforces_validate_url_on_service_slots_and_direct_c_abi() {
     }
     assert_eq!(direct.take_pending_url(), Ok(None));
 }
+
+#[test]
+fn native_linking_inbound_queue_sink_and_macos_hook_guard() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let native = Arc::new(NativeLinking::new());
+    let wake_hits = Arc::new(AtomicUsize::new(0));
+    let wake_clone = Arc::clone(&wake_hits);
+    native.set_wake_callback(Some(Arc::new(move || {
+        wake_clone.fetch_add(1, Ordering::Relaxed);
+    })));
+
+    // Explicit opt-in macOS `kAEGetURL` hook installs & drops cleanly without panicking.
+    let _hook = NativeLinking::install_macos_get_url_guard(&native);
+
+    assert!(native.deliver_incoming_url("not a url").is_err());
+    assert_eq!(wake_hits.load(Ordering::Relaxed), 0);
+
+    native.deliver_launch_url("  nve://skia/launch \n").unwrap();
+    native.deliver_launch_url("nve://skia/launch").unwrap();
+    native.deliver_incoming_url("nve://skia/route?id=7").unwrap();
+    assert_eq!(wake_hits.load(Ordering::Relaxed), 3);
+
+    assert_eq!(
+        native.take_pending_url().unwrap().as_deref(),
+        Some("nve://skia/launch")
+    );
+    assert_eq!(
+        native.take_pending_url().unwrap().as_deref(),
+        Some("nve://skia/route?id=7")
+    );
+    assert_eq!(native.take_pending_url().unwrap(), None);
+
+    #[cfg(target_os = "macos")]
+    {
+        assert!(native.can_open_url("https://example.com").unwrap());
+        assert!(!native.can_open_url("nve-bogus-scheme-rs-xyz://open").unwrap());
+    }
+}

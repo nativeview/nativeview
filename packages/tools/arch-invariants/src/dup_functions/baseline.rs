@@ -122,7 +122,6 @@ pub const BASELINE: &[BaselineEntry] = &[
     &[("packages/modules/canvas/src/types.rs", "sanitize_positive"), ("packages/modules/motion/src/spring.rs", "sanitize_positive")],
     &[("packages/modules/clipboard/android/src/main/kotlin/dev/nve/clipboard/AndroidClipboardHost.kt", "object::defaultMainExecutor"), ("packages/modules/filesystem/android/src/main/kotlin/dev/nve/filesystem/AndroidFilesystemHost.kt", "object::defaultMainExecutor")],
     &[("packages/modules/filesystem/gtk/NveFilesystemGtk.cpp", "untrack_request"), ("packages/modules/filesystem/qt/NveFilesystemQt.cpp", "untrack_dialog")],
-    &[("packages/modules/system-env/qt/NveSystemEnvQt.cpp", "QtSystemEnvHost::notify_locale_changed"), ("packages/modules/system-env/windows/NveSystemEnvWin.cpp", "WinSystemEnvHost::notify_locale_changed")],
     &[("packages/modules/web-element/src/lib.rs", "WebElementAttrs::from_pairs"), ("packages/modules/web-html/src/lib.rs", "DataAttrList::from_pairs")],
     &[("packages/modules/web-element/src/lib.rs", "WebElementAttrsIter::next"), ("packages/modules/web-html/src/lib.rs", "DataAttrListIter::next")],
     &[("packages/tools/arch-invariants/src/dynamic_type_guard.rs", "unwrap_expr"), ("packages/tools/arch-invariants/src/spec_registry/ast_scan.rs", "strip_parens")],

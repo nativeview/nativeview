@@ -168,3 +168,20 @@ pub fn export_all_targets(
     }
     Ok(outputs)
 }
+
+/// Queries `pkg-config --cflags` and `--libs` for `pkg` when building native OS module cores in
+/// `build.rs`. Returns `None` if `pkg-config` or the package is absent.
+pub fn probe_pkg_config(pkg: &str) -> Option<(Vec<String>, Vec<String>)> {
+    let run = |flag: &str| -> Option<Vec<String>> {
+        let out = std::process::Command::new("pkg-config")
+            .args([flag, pkg])
+            .output()
+            .ok()?;
+        out.status.success().then_some(out.stdout).and_then(|b| {
+            String::from_utf8(b)
+                .ok()
+                .map(|s| s.split_whitespace().map(str::to_owned).collect())
+        })
+    };
+    Some((run("--cflags")?, run("--libs")?))
+}

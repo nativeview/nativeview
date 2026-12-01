@@ -17,8 +17,6 @@ namespace nve::linking_cxx {
 class IncomingUrls {
  public:
   IncomingUrls() = default;
-  IncomingUrls(const IncomingUrls&) = delete;
-  IncomingUrls& operator=(const IncomingUrls&) = delete;
 
   /// Attaches (or detaches, with `{nullptr, nullptr}`) the runtime's `direct_event_emit` sink.
   void set_sink(NveDirectEventSink sink) noexcept {
@@ -66,6 +64,35 @@ class IncomingUrls {
   std::mutex mu_;
   NveDirectEventSink sink_{nullptr, nullptr};
   PendingUrlQueue queue_;
+};
+
+/// Shared base class for every native C++/ObjC++ `HybridLinkingHost` leaf, owning the inbound
+/// deep-link queue and uniform `set_event_sink` / `deliver_incoming_url` / `discard_surface` API.
+class LinkingHostBase : public nve::hybrid::HybridLinkingHost {
+ public:
+  LinkingHostBase() = default;
+  ~LinkingHostBase() override = default;
+
+  std::optional<std::string> takePendingUrl(NveSurfaceToken surface) override {
+    return incoming_.take(surface);
+  }
+
+  void set_event_sink(NveDirectEventSink sink) noexcept { incoming_.set_sink(sink); }
+
+  int32_t deliver_incoming_url(
+      std::string_view url, NveSurfaceToken target = NveSurfaceToken{0u, 0u}) noexcept {
+    return incoming_.deliver(url, target);
+  }
+
+  int32_t deliver_launch_url(
+      std::string_view url, NveSurfaceToken target = NveSurfaceToken{0u, 0u}) noexcept {
+    return incoming_.deliver_launch(url, target);
+  }
+
+  void discard_surface(uint32_t surface_id) noexcept { incoming_.discard_surface(surface_id); }
+
+ private:
+  IncomingUrls incoming_;
 };
 
 }  // namespace nve::linking_cxx
