@@ -76,6 +76,7 @@ fn source<'a>(fact: SceneFact, frame: FactFrame<'a>) -> FactSource<'a> {
         SceneFact::BoxKinds => FactSource::PerNode(frame.box_kinds),
         SceneFact::Focusable => FactSource::Derived(fill_focusable),
         SceneFact::ImageDestRect => FactSource::Derived(fill_image_dest_rect),
+        SceneFact::ValueGeneration => FactSource::Derived(fill_value_generation),
     }
 }
 
@@ -188,6 +189,25 @@ fn fill_focusable(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize) {
     let (store, oracle) = (frame.store, frame.scene.style_cascade());
     for (index, f) in out.iter_mut().enumerate() {
         *f = store.id_at(index).is_some_and(|id| nve_engine::is_focusable_node(store, &oracle, id)) as u8;
+    }
+}
+
+/// The `value_generation` fact over `capacity` slots (`u8`, 1 byte per slot): iterates only the
+/// sparse `nve.text_input` owners (`O(text_inputs)`) and writes `(xxh64(value) as u8) | 1` so
+/// hosts can suppress controlled-input echo without re-comparing strings (`0` for non-inputs).
+fn fill_value_generation(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize) {
+    out.clear();
+    out.resize(capacity, 0);
+    let store = frame.store;
+    for &id in store.row_owners::<nve_tables::tables::TextInput>() {
+        let index = id.index();
+        if index >= capacity {
+            continue;
+        }
+        let Some(ti) = store.try_row::<nve_tables::tables::TextInput>(id) else {
+            continue;
+        };
+        out[index] = (nve_abi::xxh64(ti.value().as_bytes(), 0) as u8) | 1;
     }
 }
 

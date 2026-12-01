@@ -161,6 +161,15 @@ scene_facts! {
         elem: F32x4,
         doc: "Destination rect `[x, y, w, h]` (4 little-endian finite f32s) of an image node's ImageFit placement, or `[0, 0, 0, 0]`.",
     },
+    /// Per node: deterministic non-zero `u8` fingerprint of a `TextInput` node's controlled `value`
+    /// (`(xxh64(value) as u8) | 1` when `TextInput` is present, else `0`), enabling native hosts
+    /// to suppress controlled-input echo without re-comparing strings.
+    ValueGeneration {
+        name: "value_generation",
+        shape: PerNode,
+        elem: U8 { max: 255 },
+        doc: "Per-TextInput value generation token (`0` for non-TextInput nodes) for controlled-input echo suppression.",
+    },
 }
 
 /// Everything the registry declares about one fact: hosts, codegen and the schema hash read it.

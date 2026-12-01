@@ -253,7 +253,7 @@ Order matters. Each slice can land and be verified on its own.
 | S10 | **Landed.** X6 PaintLayer/DomOverlayLayer + `packages/modules/inspector/{skia,web}` | skia −0.9k, web −1.4k | inspector e2e, 8 B / 1 branch bench | none |
 | S11 | **Landed.** `nve_layout::interaction` lifted (`interaction.rs` deleted from `skia`); `state_css` already shares `media_css::write_row_patch_view_decls` | skia −0.1k | `paragraph_hover_zero_alloc` + `nve-layout::interaction` tests | done |
 | S12 | **Landed.** `nve-engine::editing` (`grapheme`, `bidi`, `focus`) lifted; `focus.rs`, `text_bidi.rs`, `text_grapheme.rs` deleted from `skia` | skia −0.4k | text_maturity / input_selection / placement | done |
-| S13 | F8 `value_generation` fact; F9 `NveKeyName` vocabulary | hosts −0.3k | input echo tests per host | none |
+| S13 | **Landed.** F8 `value_generation` scene fact (all 5 SceneReaders via `codegen abi`) + F9 `nve_abi::key_names` W3C vocabulary; `Slice::S13` retired | all 5 readers | `codegen abi --check`, `scene_facts_invariants`, `placement` | done |
 
 Each slice lowers the LOC ceilings and removes its `Pending` and fingerprint baseline entries in the same commit.
 
