@@ -118,12 +118,12 @@ export function sceneFactEntries(facts: SceneFactsInit): SceneFactEntry[] {
     new DataView(out.buffer).setUint32(0, v >>> 0, true);
     return out;
   };
-  const cap = facts.nodeCapacity ?? [{% for f in m.facts %}{% if f.per_node && !f.f32x4 %}facts.{{ f.camel() }}, {% endif %}{% endfor %}].find((b) => b !== undefined)?.length ?? 0;
+  const cap = facts.nodeCapacity ?? [{% for f in m.facts %}{% if f.per_node %}facts.{{ f.camel() }} ? Math.floor(facts.{{ f.camel() }}.length / {{ f.stride }}) : undefined, {% endif %}{% endfor %}].find((n) => n !== undefined) ?? 0;
   const perNode = (b: Uint8Array | undefined, stride: number): Uint8Array => b ?? new Uint8Array(cap * stride);
   return [
 {%- for f in m.facts %}
 {%- if f.per_node %}
-    { idLo: SCENE_FACT_{{ f.screaming() }}_ID[0], idHi: SCENE_FACT_{{ f.screaming() }}_ID[1], stride: {{ f.stride }}, count: Math.floor(perNode(facts.{{ f.camel() }}, {{ f.stride }}).length / {{ f.stride }}), data: perNode(facts.{{ f.camel() }}, {{ f.stride }}) },
+    (() => { const d = perNode(facts.{{ f.camel() }}, {{ f.stride }}); return { idLo: SCENE_FACT_{{ f.screaming() }}_ID[0], idHi: SCENE_FACT_{{ f.screaming() }}_ID[1], stride: {{ f.stride }}, count: Math.floor(d.length / {{ f.stride }}), data: d }; })(),
 {%- else %}
     { idLo: SCENE_FACT_{{ f.screaming() }}_ID[0], idHi: SCENE_FACT_{{ f.screaming() }}_ID[1], stride: {{ f.stride }}, count: 1, data: u32(facts.{{ f.camel() }} ?? 0) },
 {%- endif %}

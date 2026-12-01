@@ -158,18 +158,17 @@ struct AppleImageCache::Impl : std::enable_shared_from_this<AppleImageCache::Imp
     return false;
   }
 
-  NvePlatformImage * _Nullable lookup_placeholder(const std::string &src_key, uint16_t ph_bucket, uint64_t now_ms) {
+  NvePlatformImage * _Nullable lookup_placeholder(const std::string &src_key, uint16_t ph_bucket) {
     if (cache == nullptr) return nil;
     NveImageLookupResult ph_res{};
     CFTypeRef retained = nullptr;
     const float edge = static_cast<float>(ph_bucket);
-    const uint8_t st = nve_image_cache_lookup_retained(
+    const uint8_t st = nve_image_cache_peek_retained(
         cache,
         reinterpret_cast<const uint8_t *>(src_key.data()),
         src_key.size(),
         edge,
         edge,
-        now_ms,
         &Impl::retain_stored,
         &retained,
         &ph_res);
@@ -177,10 +176,6 @@ struct AppleImageCache::Impl : std::enable_shared_from_this<AppleImageCache::Imp
       return (__bridge_transfer NvePlatformImage *)retained;
     }
     if (retained != nullptr) CFRelease(retained);
-    if (st == NVE_IMAGE_LOOKUP_MISS) {
-      nve_image_cache_cancel(cache, reinterpret_cast<const uint8_t *>(src_key.data()), src_key.size(),
-                             ph_res.bucket, ph_res.generation);
-    }
     return nil;
   }
 
@@ -226,7 +221,7 @@ struct AppleImageCache::Impl : std::enable_shared_from_this<AppleImageCache::Imp
     }
     if (retained != nullptr) CFRelease(retained);
     NvePlatformImage *placeholder = (ph_bucket && *ph_bucket != res.bucket)
-        ? lookup_placeholder(src_key, *ph_bucket, now_ms)
+        ? lookup_placeholder(src_key, *ph_bucket)
         : nil;
     if (status == NVE_IMAGE_LOOKUP_INVALID || status == NVE_IMAGE_LOOKUP_FAILED_BACKOFF) {
       return placeholder;
@@ -332,8 +327,8 @@ struct AppleImageCache::Impl : std::enable_shared_from_this<AppleImageCache::Imp
       if (!fenced && decoded.image != nil) {
         deliver_to_cache(job.src_key, job.bucket, job.cache_gen, decoded, now_ms);
       } else if (!fenced && cache != nullptr) {
-        nve_image_cache_cancel(cache, reinterpret_cast<const uint8_t *>(job.src_key.data()),
-                               job.src_key.size(), job.bucket, job.cache_gen);
+        nve_image_cache_fail(cache, reinterpret_cast<const uint8_t *>(job.src_key.data()),
+                             job.src_key.size(), job.bucket, job.cache_gen, now_ms);
       }
       std::vector<Callback> callbacks;
       std::vector<Callback> retry;

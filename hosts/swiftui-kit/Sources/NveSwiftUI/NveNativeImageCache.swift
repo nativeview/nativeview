@@ -20,7 +20,7 @@ final class NveNativeImageCacheBridge: @unchecked Sendable {
     private typealias DestroyFn = @convention(c) (OpaquePointer?) -> Void
     private typealias LookupRetainedFn = @convention(c) (
         OpaquePointer?, UnsafePointer<UInt8>?, Int, Float, Float, UInt64,
-        EvictCb?, UnsafeMutableRawPointer?, UnsafeMutablePointer<LookupResult>?
+        EvictCb?, UnsafeMutableRawPointer?, UnsafeMutableRawPointer?
     ) -> UInt8
     private typealias DeliverFn = @convention(c) (
         OpaquePointer?, UnsafePointer<UInt8>?, Int, UInt16, UInt32, UInt32, UInt32, Int, UInt, UInt64
@@ -108,11 +108,13 @@ final class NveNativeImageCacheBridge: @unchecked Sendable {
     func lookup(key: String, targetW: Float, targetH: Float, nowMs: UInt64) -> (LookupResult, NveDecodedImage?) {
         var res = LookupResult()
         var retainedPtr: UnsafeRawPointer?
-        _ = key.utf8CString.withUnsafeBufferPointer { buf in
+        key.utf8CString.withUnsafeBufferPointer { buf in
             let len = max(0, buf.count - 1)
             buf.baseAddress!.withMemoryRebound(to: UInt8.self, capacity: len) { ptr in
                 withUnsafeMutableBytes(of: &retainedPtr) { ctxBuf in
-                    api.lookupRetained(cache, ptr, len, targetW, targetH, nowMs, Self.retainBox, ctxBuf.baseAddress, &res)
+                    withUnsafeMutableBytes(of: &res) { resBuf in
+                        _ = api.lookupRetained(cache, ptr, len, targetW, targetH, nowMs, Self.retainBox, ctxBuf.baseAddress, resBuf.baseAddress)
+                    }
                 }
             }
         }

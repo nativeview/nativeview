@@ -31,9 +31,6 @@ pub struct PolicyReadGap {
     pub why: &'static str,
 }
 
-const fn gap(consumer: &'static str, name: &'static str, retired_by: Slice, why: &'static str) -> PolicyReadGap {
-    PolicyReadGap { consumer, name, retired_by, why }
-}
 
 /// Today's gaps. May only shrink.
 pub const POLICY_READ_GAPS: &[PolicyReadGap] = &[];

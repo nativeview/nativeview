@@ -42,14 +42,14 @@ public struct SceneFacts {
     /// `{{ f.camel() }}[index]` as `(x, y, w, h)`, `(0, 0, 0, 0)` out of range.
     @inline(__always)
     public func {{ f.camel() }}At(_ index: UInt32) -> (Float, Float, Float, Float) {
-        let off = Int(index) * 16
-        guard let base = {{ f.camel() }}.baseAddress, off + 16 <= {{ f.camel() }}.count else { return (0, 0, 0, 0) }
+        let (off, overflow) = Int(index).multipliedReportingOverflow(by: 16)
+        guard !overflow, let base = {{ f.camel() }}.baseAddress, off + 16 <= {{ f.camel() }}.count else { return (0, 0, 0, 0) }
         let raw = UnsafeRawPointer(base).advanced(by: off)
         return (
-            Float(bitPattern: raw.loadUnaligned(fromByteOffset: 0, as: UInt32.self)),
-            Float(bitPattern: raw.loadUnaligned(fromByteOffset: 4, as: UInt32.self)),
-            Float(bitPattern: raw.loadUnaligned(fromByteOffset: 8, as: UInt32.self)),
-            Float(bitPattern: raw.loadUnaligned(fromByteOffset: 12, as: UInt32.self))
+            Float(bitPattern: UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 0, as: UInt32.self))),
+            Float(bitPattern: UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 4, as: UInt32.self))),
+            Float(bitPattern: UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 8, as: UInt32.self))),
+            Float(bitPattern: UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 12, as: UInt32.self)))
         )
     }
 {%- else if f.per_node %}
@@ -93,11 +93,14 @@ public struct SceneFacts {
                 guard id == 0 || isLive(id) else { throw .value }
                 {{ f.camel() }} = id
 {%- else if f.f32x4 %}
-                let byteLen = Int(f.count) * {{ f.stride }}
+                let (byteLen, byteOv) = Int(f.count).multipliedReportingOverflow(by: {{ f.stride }})
+                guard !byteOv else { throw .shape }
                 let bytes = UnsafeBufferPointer(start: f.data, count: byteLen)
                 if byteLen > 0, let raw = UnsafeRawPointer(f.data) {
-                    for k in 0..<(Int(f.count) * 4) {
-                        let v = Float(bitPattern: raw.loadUnaligned(fromByteOffset: k * 4, as: UInt32.self))
+                    let (floats, floatOv) = Int(f.count).multipliedReportingOverflow(by: 4)
+                    guard !floatOv else { throw .shape }
+                    for k in 0..<floats {
+                        let v = Float(bitPattern: UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: k * 4, as: UInt32.self)))
                         guard v.isFinite else { throw .value }
                     }
                 }

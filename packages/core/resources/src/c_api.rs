@@ -42,6 +42,12 @@ pub const NVE_IMAGE_LOOKUP_INVALID: u8 = NveImageLookupStatus::Invalid as u8;
 /// returns, and `evict_cb` must not re-enter `nve_image_cache_destroy`.
 pub type NveImageEvictCb = unsafe extern "C" fn(user_handle: usize, ctx: *mut c_void);
 
+/// Callback invoked **while holding the cache `Mutex`** on a `HIT` in
+/// [`nve_image_cache_lookup_retained`] / [`nve_image_cache_peek_retained`]. Must not re-enter any
+/// `nve_image_cache_*` function, acquire outer locks that could deadlock with `evict_cb`, or unwind.
+/// Skipped when `user_handle == 0`.
+pub type NveImageRetainCb = unsafe extern "C" fn(user_handle: usize, ctx: *mut c_void);
+
 /// Result of one [`nve_image_cache_lookup`] call.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
@@ -161,74 +167,8 @@ impl NveImageCache {
     /// Looks up `(url, target_w, target_h)`. Zero allocations on the hit path.
     #[inline]
     pub fn lookup(&self, url: &[u8], target_w: f32, target_h: f32, now_ms: u64) -> NveImageLookupResult {
-        if url.is_empty() {
-            return NveImageLookupResult {
-                status: NVE_IMAGE_LOOKUP_INVALID,
-                ..Default::default()
-            };
-        }
-        let max_edge = target_w.max(target_h).ceil().max(0.0) as u32;
-        let bucket = quantize_decode_bucket(max_edge);
-        let k = Self::key(url, bucket);
-        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        let generation = inner.generation;
-        if let Some(entry) = inner.lru.get_mut(&k)
-            && entry.url.as_ref() == url
-        {
-            return NveImageLookupResult {
-                status: NVE_IMAGE_LOOKUP_HIT,
-                _pad0: 0,
-                bucket,
-                generation,
-                width: entry.width,
-                height: entry.height,
-                user_handle: entry.user_handle,
-            };
-        }
-        let fail_k = nve_abi::xxh64(url, 0);
-        if let Some(until) = inner.failed_until_ms.get_mut(&fail_k)
-            && now_ms < *until
-        {
-            return NveImageLookupResult {
-                status: NVE_IMAGE_LOOKUP_FAILED_BACKOFF,
-                _pad0: 0,
-                bucket,
-                generation,
-                width: 0,
-                height: 0,
-                user_handle: 0,
-            };
-        }
-        if let Some(&inflight) = inner.in_flight.get(&k)
-            && inflight.generation == generation
-            && now_ms.saturating_sub(inflight.started_ms) < IN_FLIGHT_TTL_MS
-        {
-            return NveImageLookupResult {
-                status: NVE_IMAGE_LOOKUP_IN_FLIGHT,
-                _pad0: 0,
-                bucket,
-                generation,
-                width: 0,
-                height: 0,
-                user_handle: 0,
-            };
-        }
-        inner.in_flight.insert(
-            k,
-            InFlightEntry {
-                generation,
-                started_ms: now_ms,
-            },
-        );
-        NveImageLookupResult {
-            status: NVE_IMAGE_LOOKUP_MISS,
-            _pad0: 0,
-            bucket,
-            generation,
-            width: 0,
-            height: 0,
-            user_handle: 0,
-        }
+        // SAFETY: `retain_cb` is `None`.
+        unsafe { self.lookup_retained(url, target_w, target_h, now_ms, None, std::ptr::null_mut()) }
     }
 
     /// Delivers a decoded host image handle into the cache (fenced by `generation`).
@@ -341,17 +281,17 @@ impl NveImageCache {
         target_w: f32,
         target_h: f32,
         now_ms: u64,
-        retain_cb: Option<NveImageEvictCb>,
+        retain_cb: Option<NveImageRetainCb>,
         retain_ctx: *mut c_void,
     ) -> NveImageLookupResult {
-        if url.is_empty() {
+        if url.is_empty() || !target_w.is_finite() || !target_h.is_finite() {
             return NveImageLookupResult {
                 status: NVE_IMAGE_LOOKUP_INVALID,
                 ..Default::default()
             };
         }
         let max_edge = target_w.max(target_h);
-        let bucket = if max_edge.is_finite() && max_edge > 0.0 {
+        let bucket = if max_edge > 0.0 {
             quantize_decode_bucket(max_edge.ceil() as u32)
         } else {
             0
@@ -363,7 +303,9 @@ impl NveImageCache {
         if let Some(entry) = inner.lru.get_mut(&k)
             && entry.url.as_ref() == url
         {
-            if let Some(cb) = retain_cb {
+            if entry.user_handle != 0
+                && let Some(cb) = retain_cb
+            {
                 // SAFETY: invoked while holding `inner` lock so `user_handle` cannot be evicted concurrently.
                 unsafe { cb(entry.user_handle, retain_ctx) };
             }
@@ -405,6 +347,64 @@ impl NveImageCache {
             };
         }
         inner.in_flight.insert(k, InFlightEntry { generation, started_ms: now_ms });
+        NveImageLookupResult {
+            status: NVE_IMAGE_LOOKUP_MISS,
+            _pad0: 0,
+            bucket,
+            generation,
+            width: 0,
+            height: 0,
+            user_handle: 0,
+        }
+    }
+
+    /// Read-only lookup: returns `HIT` (invoking `retain_cb` under the cache mutex) or `MISS`
+    /// without mutating `in_flight` or `failed_until_ms`.
+    ///
+    /// # Safety
+    /// Same as [`Self::lookup_retained`].
+    pub unsafe fn peek_retained(
+        &self,
+        url: &[u8],
+        target_w: f32,
+        target_h: f32,
+        retain_cb: Option<NveImageRetainCb>,
+        retain_ctx: *mut c_void,
+    ) -> NveImageLookupResult {
+        if url.is_empty() || !target_w.is_finite() || !target_h.is_finite() {
+            return NveImageLookupResult {
+                status: NVE_IMAGE_LOOKUP_INVALID,
+                ..Default::default()
+            };
+        }
+        let max_edge = target_w.max(target_h);
+        let bucket = if max_edge > 0.0 {
+            quantize_decode_bucket(max_edge.ceil() as u32)
+        } else {
+            0
+        };
+        let k = Self::key(url, bucket);
+        let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        let generation = inner.generation;
+        if let Some(entry) = inner.lru.peek(&k)
+            && entry.url.as_ref() == url
+        {
+            if entry.user_handle != 0
+                && let Some(cb) = retain_cb
+            {
+                // SAFETY: invoked while holding `inner` lock so `user_handle` cannot be evicted concurrently.
+                unsafe { cb(entry.user_handle, retain_ctx) };
+            }
+            return NveImageLookupResult {
+                status: NVE_IMAGE_LOOKUP_HIT,
+                _pad0: 0,
+                bucket,
+                generation,
+                width: entry.width,
+                height: entry.height,
+                user_handle: entry.user_handle,
+            };
+        }
         NveImageLookupResult {
             status: NVE_IMAGE_LOOKUP_MISS,
             _pad0: 0,
@@ -647,7 +647,7 @@ pub unsafe extern "C" fn nve_image_cache_lookup_retained(
     target_w: f32,
     target_h: f32,
     now_ms: u64,
-    retain_cb: Option<NveImageEvictCb>,
+    retain_cb: Option<NveImageRetainCb>,
     retain_ctx: *mut c_void,
     out: *mut NveImageLookupResult,
 ) -> u8 {
@@ -665,6 +665,47 @@ pub unsafe extern "C" fn nve_image_cache_lookup_retained(
         };
         // SAFETY: `cache` is valid, `NveImageCache` is `Sync`, and caller upholds `retain_cb` contract.
         unsafe { (&*cache).lookup_retained(url, target_w, target_h, now_ms, retain_cb, retain_ctx) }
+    }))
+    .unwrap_or(invalid);
+    if !out.is_null() {
+        // SAFETY: caller guarantees `out` is writable.
+        unsafe { *out = res };
+    }
+    res.status
+}
+
+/// Read-only lookup: returns `HIT` (invoking `retain_cb` under the cache mutex) or `MISS` without
+/// mutating `in_flight` or `failed_until_ms`.
+///
+/// # Safety
+/// `cache` and `out` must be valid; `url_ptr` must be valid for `url_len` bytes; `retain_cb` must
+/// not re-enter `cache`.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn nve_image_cache_peek_retained(
+    cache: *mut NveImageCache,
+    url_ptr: *const u8,
+    url_len: usize,
+    target_w: f32,
+    target_h: f32,
+    retain_cb: Option<NveImageRetainCb>,
+    retain_ctx: *mut c_void,
+    out: *mut NveImageLookupResult,
+) -> u8 {
+    let invalid = NveImageLookupResult {
+        status: NVE_IMAGE_LOOKUP_INVALID,
+        ..Default::default()
+    };
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if cache.is_null() || out.is_null() {
+            return invalid;
+        }
+        // SAFETY: validated inside `url_slice`.
+        let Some(url) = (unsafe { url_slice(url_ptr, url_len) }) else {
+            return invalid;
+        };
+        // SAFETY: `cache` is valid, `NveImageCache` is `Sync`, and caller upholds `retain_cb` contract.
+        unsafe { (&*cache).peek_retained(url, target_w, target_h, retain_cb, retain_ctx) }
     }))
     .unwrap_or(invalid);
     if !out.is_null() {

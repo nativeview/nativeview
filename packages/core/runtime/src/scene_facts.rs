@@ -192,20 +192,31 @@ fn fill_focusable(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize) {
 }
 
 /// The `image_dest_rect` fact over `capacity` slots (`[dst_x, dst_y, dst_w, dst_h]`, 16 bytes
-/// per slot): for each live image node with a valid layout rect, computes its destination rect
-/// via `nve_layout::image_place` (or `[0.0; 4]` for non-image nodes).
+/// per slot): iterates only the sparse `nve.image` table and computes each image node's
+/// destination rect via `nve_layout::image_place::compute_image_placement` when intrinsic
+/// dimensions are present (`[0.0; 4]` for non-image nodes or unknown intrinsic dims).
 fn fill_image_dest_rect(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize) {
     out.clear();
     out.resize(capacity.saturating_mul(16), 0);
     let store = frame.store;
     for index in 0..capacity {
         let Some(id) = store.id_at(index) else { continue };
-        let Some(rect) = frame.scene.layout_of(id) else { continue };
-        if !rect.width.is_finite() || !rect.height.is_finite() || rect.width <= 0.0 || rect.height <= 0.0 {
+        let Some(img) = store.try_row::<nve_tables::tables::Image>(id) else { continue };
+        let (Some(iw), Some(ih)) = (img.intrinsic_width(), img.intrinsic_height()) else { continue };
+        if iw == 0 || ih == 0 {
             continue;
         }
+        let Some(rect) = frame.scene.layout_of(id) else { continue };
+        let Some(placement) = nve_layout::image_place::compute_image_placement(
+            rect,
+            u32::from(iw),
+            u32::from(ih),
+            img.fit(),
+        ) else {
+            continue;
+        };
         let base = index * 16;
-        let vals = [0.0f32, 0.0f32, rect.width, rect.height];
+        let vals = [placement.dst_x - rect.x, placement.dst_y - rect.y, placement.dst_w, placement.dst_h];
         for (i, v) in vals.into_iter().enumerate() {
             out[base + i * 4..base + (i + 1) * 4].copy_from_slice(&v.to_le_bytes());
         }

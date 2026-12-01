@@ -44,6 +44,7 @@ public final class NveSceneFacts {
      */
     public Error resolve(ByteBuffer[] slabs, int nodeCapacity, IntPredicate isLive) {
         clear();
+        if (nodeCapacity < 0) return fail(Error.SHAPE, "nodeCapacity " + nodeCapacity);
 {%- for f in m.facts %}
         {
             final ByteBuffer b = slabs[NveJniFrame.S_FACT_{{ f.screaming() }}];
