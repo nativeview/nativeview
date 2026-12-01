@@ -1,7 +1,7 @@
 // Live E2E test for `libnve_os_modules` C-ABI bundle loaded via `dart:ffi` into
 // `NveDirectOsModules` and exercised by the real Rust `DirectOsProbeApp` (`libnve_host_fixture_app`)
-// across `libnve_runtime` v8 (zero Dart `NativeCallable` hops for clipboard, haptics, linking,
-// secure-store, and system-env).
+// across `libnve_runtime` v8 (zero Dart `NativeCallable` hops for all 6 core OS modules:
+// clipboard, filesystem, haptics, linking, secure-store, and system-env).
 import 'dart:ffi' as ffi;
 import 'dart:io';
 
@@ -53,7 +53,7 @@ Map<Object?, Object?> _eventMap(List<RuntimeEvent> events, String name) {
 
 void main() {
   testWidgets(
-      'libnve_os_modules dart:ffi registers native clipboard, haptics, linking, secure-store, and system-env onto libnve_runtime',
+      'libnve_os_modules dart:ffi registers all 6 native OS modules onto libnve_runtime',
       (tester) async {
     final osLibPath = _osModulesLibPath();
     final api = RuntimeApi.open(_lib('NVE_RUNTIME_LIB', 'nve_runtime'));
@@ -66,6 +66,7 @@ void main() {
       nativeClipboardPasteboardName: pbName,
     );
     expect(modules.usesNativeClipboard, isTrue);
+    expect(modules.usesNativeFilesystem, isTrue);
     expect(modules.usesNativeHaptics, isTrue);
     expect(modules.usesNativeLinking, isTrue);
     expect(modules.usesNativeSecureStore, isTrue);
@@ -91,10 +92,11 @@ void main() {
     expect((seededLocale['tag']! as String).isNotEmpty, isTrue);
     expect((seededLocale['timezone']! as String).isNotEmpty, isTrue);
 
-    // 1. All 6 Direct*Client ops tables resolve in Rust (5 backed by native C++ `libnve_os_modules`).
+    // 1. All 6 Direct*Client ops tables resolve in Rust (all 6 backed by native C++ `libnve_os_modules`).
     final presence = _eventMap(_probe(session, const {'cmd': 'ops_presence'}), 'ops_presence');
     expect(presence['bound'], isTrue);
     expect(presence['clipboard'], isTrue);
+    expect(presence['filesystem'], isTrue);
     expect(presence['haptics'], isTrue);
     expect(presence['linking'], isTrue);
     expect(presence['secure_store'], isTrue);
@@ -128,6 +130,35 @@ void main() {
       expect(clipCleared['clear_status'], 0);
       expect(clipCleared['after_clear_has_text'], isFalse);
     }
+
+    // 2b. Native OS filesystem: all 6 standard paths + cancel-before-run picker safety (zero modal UI).
+    for (final kind in const <StandardPathKind>[
+      StandardPathKind.data,
+      StandardPathKind.cache,
+      StandardPathKind.config,
+      StandardPathKind.temp,
+      StandardPathKind.documents,
+      StandardPathKind.downloads,
+    ]) {
+      final stdEv = _eventMap(
+        _probe(session, <String, Object?>{'cmd': 'filesystem_std_path', 'kind': kind.rawValue}),
+        'filesystem_std_path',
+      );
+      expect(stdEv['status'], 0, reason: 'native standard_path failed for $kind');
+      final p = stdEv['path']! as String;
+      expect(p.isNotEmpty, isTrue, reason: 'empty native standard_path for $kind');
+      if (kind == StandardPathKind.temp) {
+        expect(Directory(p).existsSync(), isTrue);
+      }
+    }
+    final pickStart = _eventMap(
+      _probe(session, const {'cmd': 'filesystem_pick_files', 'title': 'Native Cancel Probe'}),
+      'async_started',
+    );
+    final pickReqId = pickStart['req_id']! as int;
+    expect(pickReqId, greaterThan(0));
+    final pickCancel = _eventMap(_probe(session, const {'cmd': 'cancel_last_async'}), 'cancel_result');
+    expect(pickCancel['req_id'], pickReqId);
 
     // 3. Native OS haptics: all 9 variants succeed on macOS, honest Unsupported on Linux/Windows.
     final hapEv = _eventMap(_probe(session, const {'cmd': 'haptics_all'}), 'haptics_all');
@@ -199,10 +230,12 @@ void main() {
       bindFlutterAdapters: false,
       osModulesLibraryPath: osLibPath,
       clipboardAdapter: InMemoryClipboardAdapter(),
+      standardPathResolver: (StandardPathKind kind) => '/custom/${kind.name}',
       linkingAdapter: const UnsupportedLinkingAdapter(),
     );
     addTearDown(customModules.dispose);
     expect(customModules.usesNativeClipboard, isFalse);
+    expect(customModules.usesNativeFilesystem, isFalse);
     expect(customModules.usesNativeLinking, isFalse);
     expect(customModules.usesNativeHaptics, isTrue);
     expect(customModules.usesNativeSecureStore, isTrue);
@@ -215,6 +248,7 @@ void main() {
     session.attachAppLibrary(fixtureLib, symbol: 'nve_direct_os_probe_get_interface');
     final afterDispose = _eventMap(_probe(session, const {'cmd': 'ops_presence'}), 'ops_presence');
     expect(afterDispose['clipboard'], isFalse);
+    expect(afterDispose['filesystem'], isFalse);
     expect(afterDispose['haptics'], isFalse);
     expect(afterDispose['linking'], isFalse);
     expect(afterDispose['secure_store'], isFalse);

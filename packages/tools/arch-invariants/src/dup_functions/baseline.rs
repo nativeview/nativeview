@@ -121,7 +121,6 @@ pub const BASELINE: &[BaselineEntry] = &[
     &[("packages/modules/camera/cxx/include/nve_camera_codec.hpp", "append_u32_le"), ("packages/modules/canvas/cxx/include/nve/canvas/draw_list_encoder.hpp", "write_le_u32")],
     &[("packages/modules/canvas/src/types.rs", "sanitize_positive"), ("packages/modules/motion/src/spring.rs", "sanitize_positive")],
     &[("packages/modules/clipboard/android/src/main/kotlin/dev/nve/clipboard/AndroidClipboardHost.kt", "object::defaultMainExecutor"), ("packages/modules/filesystem/android/src/main/kotlin/dev/nve/filesystem/AndroidFilesystemHost.kt", "object::defaultMainExecutor")],
-    &[("packages/modules/filesystem/gtk/NveFilesystemGtk.cpp", "untrack_request"), ("packages/modules/filesystem/qt/NveFilesystemQt.cpp", "untrack_dialog")],
     &[("packages/modules/web-element/src/lib.rs", "WebElementAttrs::from_pairs"), ("packages/modules/web-html/src/lib.rs", "DataAttrList::from_pairs")],
     &[("packages/modules/web-element/src/lib.rs", "WebElementAttrsIter::next"), ("packages/modules/web-html/src/lib.rs", "DataAttrListIter::next")],
     &[("packages/tools/arch-invariants/src/dynamic_type_guard.rs", "unwrap_expr"), ("packages/tools/arch-invariants/src/spec_registry/ast_scan.rs", "strip_parens")],

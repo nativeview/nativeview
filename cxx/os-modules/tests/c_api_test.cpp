@@ -1,5 +1,7 @@
 #include "nve/os_modules/c_api.h"
 
+#include <nve/filesystem/FilesystemHybridSpec.generated.hpp>
+
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -68,6 +70,7 @@ int main() {
 
   // Null destroys / calls are safe no-ops.
   nve_os_modules_clipboard_destroy(nullptr);
+  nve_os_modules_filesystem_destroy(nullptr);
   nve_os_modules_haptics_destroy(nullptr);
   nve_os_modules_secure_store_destroy(nullptr);
   nve_os_modules_linking_destroy(nullptr);
@@ -100,6 +103,44 @@ int main() {
   CHECK(clip->read_text(clip->host_ctx, surf, &collect_str, &got) == NVE_MOD_OK_NONE);
 #endif
   nve_os_modules_clipboard_destroy(clip);
+
+  // Filesystem ops table validation + all 6 standard paths + cancel-before-present picker safety.
+  const NveModFilesystemHostOps* fs = nve_os_modules_filesystem_create();
+  CHECK(fs != nullptr);
+  CHECK(fs->abi_version == NVE_DIRECT_ABI_VERSION);
+  CHECK(fs->struct_size == sizeof(NveModFilesystemHostOps));
+  CHECK(fs->interface_id == NVE_MOD_FILESYSTEM_SERVICE_ID);
+  CHECK(fs->schema_hash == NVE_MOD_FILESYSTEM_SCHEMA_HASH);
+  for (const NveHybridStandardPathKind kind :
+       {NVE_HYBRID_STANDARD_PATH_KIND_DATA, NVE_HYBRID_STANDARD_PATH_KIND_CACHE,
+        NVE_HYBRID_STANDARD_PATH_KIND_CONFIG, NVE_HYBRID_STANDARD_PATH_KIND_TEMP,
+        NVE_HYBRID_STANDARD_PATH_KIND_DOCUMENTS, NVE_HYBRID_STANDARD_PATH_KIND_DOWNLOADS}) {
+    std::string std_path;
+    CHECK(fs->standard_path(fs->host_ctx, surf, kind, &collect_str, &std_path) == NVE_MOD_OK);
+    CHECK(!std_path.empty());
+  }
+  {
+    struct PickCancelProbe {
+      std::atomic<int> calls{0};
+      std::atomic<int32_t> status{0};
+    } pick_probe;
+    auto on_pick = +[](void* ctx, uint64_t /*req_id*/, int32_t st, const uint8_t* /*ptr*/,
+                       size_t /*len*/) noexcept {
+      auto* p = static_cast<PickCancelProbe*>(ctx);
+      p->status.store(st, std::memory_order_release);
+      p->calls.fetch_add(1, std::memory_order_acq_rel);
+    };
+    nve::host::WireWriter ww;
+    nve::hybrid::FilePickerOptions{}.encode_wire(ww);
+    CHECK(fs->pick_files(fs->host_ctx, surf, 808u, ww.bytes().data(), ww.bytes().size(), on_pick,
+                         &pick_probe) == NVE_MOD_OK);
+    fs->cancel(fs->host_ctx, surf, 808u);
+#if defined(__APPLE__)
+    CHECK(pick_probe.calls.load(std::memory_order_acquire) == 1);
+    CHECK(pick_probe.status.load(std::memory_order_acquire) == NVE_MOD_CANCELLED);
+#endif
+  }
+  nve_os_modules_filesystem_destroy(fs);
 
   // Haptics ops table validation.
   const NveModHapticsHostOps* hap = nve_os_modules_haptics_create();

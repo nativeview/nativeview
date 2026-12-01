@@ -1,10 +1,12 @@
 /* Optional C-ABI factory bundle (`libnve_os_modules.{dylib,so,dll}`) exposing canonical per-OS
- * Direct-FFI host ops tables (`clipboard`, `haptics`, `secure-store`, `linking`, `system-env`) for
- * dynamic loaders such as Flutter `dart:ffi`. Lives strictly outside `packages/core/` and `hosts/`. */
+ * Direct-FFI host ops tables (`clipboard`, `filesystem`, `haptics`, `secure-store`, `linking`,
+ * `system-env`) for dynamic loaders such as Flutter `dart:ffi`. Lives strictly outside
+ * `packages/core/` and `hosts/`. */
 #ifndef NVE_OS_MODULES_C_API_H
 #define NVE_OS_MODULES_C_API_H
 
 #include <nve/clipboard/ClipboardHybridAbi.generated.h>
+#include <nve/filesystem/FilesystemHybridAbi.generated.h>
 #include <nve/haptics/HapticsHybridAbi.generated.h>
 #include <nve/linking/LinkingHybridAbi.generated.h>
 #include <nve/secure_store/SecureStoreHybridAbi.generated.h>
@@ -44,6 +46,12 @@ NVE_OS_MODULES_API const NveModClipboardHostOps* nve_os_modules_clipboard_create
 
 /* Destroys a clipboard ops table created by `nve_os_modules_clipboard_create*`. NULL is a no-op. */
 NVE_OS_MODULES_API void nve_os_modules_clipboard_destroy(const NveModClipboardHostOps* ops);
+
+/* Creates a canonical OS filesystem host ops table (Apple / Win32 / Linux). */
+NVE_OS_MODULES_API const NveModFilesystemHostOps* nve_os_modules_filesystem_create(void);
+
+/* Destroys a filesystem ops table created by `nve_os_modules_filesystem_create`. NULL is a no-op. */
+NVE_OS_MODULES_API void nve_os_modules_filesystem_destroy(const NveModFilesystemHostOps* ops);
 
 /* Creates a canonical OS haptics host ops table (Apple on macOS/iOS, honest Unsupported elsewhere). */
 NVE_OS_MODULES_API const NveModHapticsHostOps* nve_os_modules_haptics_create(void);

@@ -117,7 +117,7 @@ void test_qt_clipboard_leaf(NveQtDirectModules::ClipboardHost& cb) {
   NVE_CHECK(!cb.readText(kSurf).has_value());
 }
 
-void test_qt_filesystem_and_cancel(nve::filesystem_qt::QtFilesystemHost& fs) {
+void test_qt_filesystem_and_cancel(NveQtDirectModules::FilesystemHost& fs) {
   for (const hy::StandardPathKind kind :
        {hy::StandardPathKind::Data, hy::StandardPathKind::Cache, hy::StandardPathKind::Config,
         hy::StandardPathKind::Temp, hy::StandardPathKind::Documents, hy::StandardPathKind::Downloads}) {
@@ -125,7 +125,7 @@ void test_qt_filesystem_and_cancel(nve::filesystem_qt::QtFilesystemHost& fs) {
     NVE_CHECK(!p.empty());
   }
 
-  // Non-blocking `QFileDialog::open()` cancelled cleanly via `cancel()` (`QFileDialog::reject()`).
+  // Non-blocking file picker cancelled cleanly via `cancel()`.
   int32_t pick_st = 0;
   hy::FilePickerOptions popts{};
   popts.title = "Pick Test";
@@ -144,6 +144,7 @@ void test_qt_filesystem_and_cancel(nve::filesystem_qt::QtFilesystemHost& fs) {
   spin(8);
   NVE_CHECK(save_st == NVE_MOD_CANCELLED);
 
+#if !defined(__APPLE__) && !defined(_WIN32)
   // P1 #5: Destroying the parent QWidget while a QFileDialog is open must complete with
   // `NVE_MOD_CANCELLED` via `QObject::destroyed` instead of hanging forever.
   {
@@ -160,6 +161,7 @@ void test_qt_filesystem_and_cancel(nve::filesystem_qt::QtFilesystemHost& fs) {
     spin(8);
     NVE_CHECK(call_count == 1 && parent_destroy_st == NVE_MOD_CANCELLED);
   }
+#endif
 }
 
 void test_qt_offthread_wire_bridge_and_shutdown(NveQtDirectModules& mods) {
@@ -348,6 +350,7 @@ void test_qt_offthread_wire_bridge_and_shutdown(NveQtDirectModules& mods) {
     NVE_CHECK(drop_code.load(std::memory_order_acquire) == NVE_MOD_CANCELLED);
   }
 
+#if !defined(__APPLE__) && !defined(_WIN32)
   // 8. P1-2: Closing `UiDispatchGate` BEFORE `~QtFilesystemHost()` (mirroring `unregister_all()`)
   //    still rejects and destroys open parentless `QFileDialog` instances cleanly under ASan.
   {
@@ -377,6 +380,7 @@ void test_qt_offthread_wire_bridge_and_shutdown(NveQtDirectModules& mods) {
     NVE_CHECK(observed_dialog == nullptr);
     NVE_CHECK(!late_callback.load(std::memory_order_acquire));
   }
+#endif
 }
 
 void test_qt_secure_store_linking_and_haptics(NveQtDirectModules& mods) {

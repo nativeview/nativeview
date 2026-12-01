@@ -47,7 +47,7 @@ land_consumers_of_path() {
     packages/modules/*/linux/*) echo "gtk-shell qt-shell" ;;
     packages/modules/*/gtk/*) echo "gtk-shell" ;;
     packages/modules/*/qt/*) echo "qt-shell" ;;
-    packages/modules/secure-store/windows/* | packages/modules/linking/windows/* | packages/modules/system-env/windows/*)
+    packages/modules/filesystem/windows/* | packages/modules/secure-store/windows/* | packages/modules/linking/windows/* | packages/modules/system-env/windows/*)
       echo "windows-shell windows-mingw qt-shell" ;;
     packages/modules/*/windows/*) echo "windows-shell windows-mingw" ;;
     packages/modules/*/android/*) echo "android-shell" ;;

@@ -25,7 +25,7 @@ if(NOT TARGET nve_host_cxx)
   )
 endif()
 
-foreach(_mod clipboard haptics secure-store linking system-env)
+foreach(_mod clipboard filesystem haptics secure-store linking system-env)
   string(REPLACE "-" "_" _snake "${_mod}")
   if(NOT TARGET nve_${_snake}_cxx)
     add_subdirectory(
@@ -51,6 +51,7 @@ target_compile_options(nve_os_modules PRIVATE ${_nve_os_mod_warnings})
 target_include_directories(nve_os_modules PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(nve_os_modules PUBLIC
   nve::clipboard_cxx
+  nve::filesystem_cxx
   nve::haptics_cxx
   nve::secure_store_cxx
   nve::linking_cxx
@@ -60,6 +61,7 @@ target_link_libraries(nve_os_modules PUBLIC
 if(APPLE)
   target_link_libraries(nve_os_modules PRIVATE
     nve::clipboard_apple
+    nve::filesystem_apple
     nve::haptics_apple
     nve::secure_store_apple
     nve::linking_apple
@@ -70,6 +72,7 @@ if(APPLE)
 elseif(WIN32)
   target_link_libraries(nve_os_modules PRIVATE
     nve::clipboard_win
+    nve::filesystem_win
     nve::secure_store_win
     nve::linking_win
     nve::system_env_win
@@ -77,6 +80,7 @@ elseif(WIN32)
   )
 else()
   target_link_libraries(nve_os_modules PRIVATE
+    nve::filesystem_linux
     nve::secure_store_linux
     nve::linking_linux
     nve::system_env_linux

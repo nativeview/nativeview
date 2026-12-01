@@ -40,6 +40,7 @@ final class NveDirectOsModules {
     this.flutterSystemEnv,
     this.nativeOsModules,
     required this.usesNativeClipboard,
+    required this.usesNativeFilesystem,
     required this.usesNativeHaptics,
     required this.usesNativeLinking,
     required this.usesNativeSecureStore,
@@ -72,6 +73,7 @@ final class NveDirectOsModules {
             ? NativeOsModulesLibrary.open(osModulesLibraryPath)
             : (autoProbeProcessOsModules ? NativeOsModulesLibrary.tryProbeProcess() : null));
     final useNativeClip = resolvedNative != null && clipboardAdapter == null;
+    final useNativeFs = resolvedNative != null && standardPathResolver == null && filePickerDelegate == null;
     final useNativeHap = resolvedNative != null && hapticsAdapter == null;
     final useNativeLink = resolvedNative != null && linkingAdapter == null;
     final useNativeSec = resolvedNative != null && secureStoreBackend == null;
@@ -80,7 +82,7 @@ final class NveDirectOsModules {
     final defaultClipboard = bindFlutterAdapters && !useNativeClip && clipboardAdapter == null
         ? FlutterClipboardAdapter(onAsyncError: onAdapterAsyncError)
         : null;
-    final defaultPicker = bindFlutterAdapters && filePickerDelegate == null && attachMethodChannelFilePicker
+    final defaultPicker = bindFlutterAdapters && !useNativeFs && filePickerDelegate == null && attachMethodChannelFilePicker
         ? MethodChannelFilePickerDelegate(onAsyncError: onAdapterAsyncError)
         : null;
     final defaultHaptics = bindFlutterAdapters && !useNativeHap && hapticsAdapter == null
@@ -109,6 +111,7 @@ final class NveDirectOsModules {
       flutterSystemEnv: defaultSystemEnv ?? (systemEnvProvider is FlutterSystemEnvObserver ? systemEnvProvider : null),
       nativeOsModules: resolvedNative,
       usesNativeClipboard: useNativeClip,
+      usesNativeFilesystem: useNativeFs,
       usesNativeHaptics: useNativeHap,
       usesNativeLinking: useNativeLink,
       usesNativeSecureStore: useNativeSec,
@@ -132,6 +135,7 @@ final class NveDirectOsModules {
   final FlutterSystemEnvObserver? flutterSystemEnv;
   final NativeOsModulesLibrary? nativeOsModules;
   final bool usesNativeClipboard;
+  final bool usesNativeFilesystem;
   final bool usesNativeHaptics;
   final bool usesNativeLinking;
   final bool usesNativeSecureStore;
@@ -190,49 +194,24 @@ final class NveDirectOsModules {
 
     try {
       final steps = <int Function()>[
-        () {
-          if (usesNativeClipboard && native != null) {
-            return regNative(ClipboardHostRegistration.serviceId, ClipboardHostRegistration.schemaHash, ffi.sizeOf<NveModClipboardHostOps>(), native.createClipboard(pasteboardName: nativeClipboardPasteboardName), native.destroyClipboard);
-          }
-          final r = ClipboardHostRegistration(clipboard);
-          return _track(r.registerWith(regFn, unregFn: unregFn), r.close);
-        },
-        () {
-          final r = FilesystemHostRegistration(filesystem);
-          return _track(r.registerWith(regFn, unregFn: unregFn), r.close);
-        },
-        () {
-          if (usesNativeSecureStore && native != null) {
-            return regNative(SecureStoreHostRegistration.serviceId, SecureStoreHostRegistration.schemaHash, ffi.sizeOf<NveModSecureStoreHostOps>(), native.createSecureStore(), native.destroySecureStore);
-          }
-          final r = SecureStoreHostRegistration(secureStore);
-          return _track(r.registerWith(regFn, unregFn: unregFn), r.close);
-        },
-        () {
-          if (usesNativeLinking && native != null) {
-            final ops = native.createLinking();
-            _nativeLinkingOps = ops;
-            return regNative(LinkingHostRegistration.serviceId, LinkingHostRegistration.schemaHash, ffi.sizeOf<NveModLinkingHostOps>(), ops, native.destroyLinking);
-          }
-          final r = LinkingHostRegistration(linking);
-          return _track(r.registerWith(regFn, unregFn: unregFn), r.close);
-        },
-        () {
-          if (usesNativeSystemEnv && native != null) {
-            final ops = native.createSystemEnv();
-            _nativeSystemEnvOps = ops;
-            return regNative(sys_env.SystemEnvHostRegistration.serviceId, sys_env.SystemEnvHostRegistration.schemaHash, ffi.sizeOf<sys_env.NveModSystemEnvHostOps>(), ops, native.destroySystemEnv);
-          }
-          final r = sys_env.SystemEnvHostRegistration(systemEnv);
-          return _track(r.registerWith(regFn, unregFn: unregFn), r.close);
-        },
-        () {
-          if (usesNativeHaptics && native != null) {
-            return regNative(HapticsHostRegistration.serviceId, HapticsHostRegistration.schemaHash, ffi.sizeOf<NveModHapticsHostOps>(), native.createHaptics(), native.destroyHaptics);
-          }
-          final r = HapticsHostRegistration(haptics);
-          return _track(r.registerWith(regFn, unregFn: unregFn), r.close);
-        },
+        () => usesNativeClipboard && native != null
+            ? regNative(ClipboardHostRegistration.serviceId, ClipboardHostRegistration.schemaHash, ffi.sizeOf<NveModClipboardHostOps>(), native.createClipboard(pasteboardName: nativeClipboardPasteboardName), native.destroyClipboard)
+            : () { final r = ClipboardHostRegistration(clipboard); return _track(r.registerWith(regFn, unregFn: unregFn), r.close); }(),
+        () => usesNativeFilesystem && native != null
+            ? regNative(FilesystemHostRegistration.serviceId, FilesystemHostRegistration.schemaHash, ffi.sizeOf<NveModFilesystemHostOps>(), native.createFilesystem(), native.destroyFilesystem)
+            : () { final r = FilesystemHostRegistration(filesystem); return _track(r.registerWith(regFn, unregFn: unregFn), r.close); }(),
+        () => usesNativeSecureStore && native != null
+            ? regNative(SecureStoreHostRegistration.serviceId, SecureStoreHostRegistration.schemaHash, ffi.sizeOf<NveModSecureStoreHostOps>(), native.createSecureStore(), native.destroySecureStore)
+            : () { final r = SecureStoreHostRegistration(secureStore); return _track(r.registerWith(regFn, unregFn: unregFn), r.close); }(),
+        () => usesNativeLinking && native != null
+            ? regNative(LinkingHostRegistration.serviceId, LinkingHostRegistration.schemaHash, ffi.sizeOf<NveModLinkingHostOps>(), _nativeLinkingOps = native.createLinking(), native.destroyLinking)
+            : () { final r = LinkingHostRegistration(linking); return _track(r.registerWith(regFn, unregFn: unregFn), r.close); }(),
+        () => usesNativeSystemEnv && native != null
+            ? regNative(sys_env.SystemEnvHostRegistration.serviceId, sys_env.SystemEnvHostRegistration.schemaHash, ffi.sizeOf<sys_env.NveModSystemEnvHostOps>(), _nativeSystemEnvOps = native.createSystemEnv(), native.destroySystemEnv)
+            : () { final r = sys_env.SystemEnvHostRegistration(systemEnv); return _track(r.registerWith(regFn, unregFn: unregFn), r.close); }(),
+        () => usesNativeHaptics && native != null
+            ? regNative(HapticsHostRegistration.serviceId, HapticsHostRegistration.schemaHash, ffi.sizeOf<NveModHapticsHostOps>(), native.createHaptics(), native.destroyHaptics)
+            : () { final r = HapticsHostRegistration(haptics); return _track(r.registerWith(regFn, unregFn: unregFn), r.close); }(),
       ];
 
       for (final step in steps) {

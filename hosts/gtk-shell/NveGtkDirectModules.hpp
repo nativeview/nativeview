@@ -4,19 +4,20 @@
 
 #if defined(__APPLE__)
 #include <apple/NveClipboardApple.h>
+#include <apple/NveFilesystemApple.h>
 #include <apple/NveHapticsApple.h>
 #include <apple/NveLinkingApple.h>
 #include <apple/NveSecureStoreApple.h>
 #include <apple/NveSystemEnvApple.h>
 #else
 #include <gtk/NveClipboardGtk.hpp>
+#include <gtk/NveFilesystemGtk.hpp>
 #include <gtk/NveSystemEnvGtk.hpp>
 #include <linux/NveLinkingLinux.hpp>
 #include <linux/NveSecureStoreLinux.hpp>
 #include <nve/haptics/unsupported_haptics_host.hpp>
 #endif
 #include <gtk/NveDesktopMenuGtk.hpp>
-#include <gtk/NveFilesystemGtk.hpp>
 #include <nve/generated/nve_runtime_abi.generated.h>
 #include <nve/os_modules/ui_dispatch_gate.hpp>
 
@@ -36,6 +37,7 @@ class NveGtkDirectModules final {
  public:
 #if defined(__APPLE__)
   using ClipboardHost = nve::clipboard::apple::AppleClipboardHost;
+  using FilesystemHost = nve::filesystem::apple::AppleFilesystemHost;
   using SecureStoreHost = nve::secure_store::apple::AppleSecureStoreHost;
   using LinkingHost = nve::linking::apple::AppleLinkingHost;
   using SystemEnvHost = nve::system_env::apple::AppleSystemEnvHost;
@@ -44,10 +46,10 @@ class NveGtkDirectModules final {
   explicit NveGtkDirectModules(std::optional<std::string> pasteboard_name = std::nullopt)
       : dispatch_gate_(std::make_shared<nve::os_modules::UiDispatchGate>()),
         clipboard_(std::move(pasteboard_name)),
-        filesystem_(nullptr, dispatch_gate_),
         desktop_menu_(NveDirectEventSink{nullptr, nullptr}, nullptr, dispatch_gate_) {}
 #else
   using ClipboardHost = nve::clipboard_gtk::GtkClipboardHost;
+  using FilesystemHost = nve::filesystem_gtk::GtkFilesystemHost;
   using SecureStoreHost = nve::secure_store_linux::LinuxSecureStoreHost;
   using LinkingHost = nve::linking_linux::LinuxLinkingHost;
   using SystemEnvHost = nve::system_env_gtk::GtkSystemEnvHost;
@@ -90,7 +92,11 @@ class NveGtkDirectModules final {
     linking_reg_.unregister(); secure_store_reg_.unregister(); filesystem_reg_.unregister(); clipboard_reg_.unregister();
   }
 
+#if defined(__APPLE__)
+  void set_parent_window(GtkWindow*) noexcept {}
+#else
   void set_parent_window(GtkWindow* window) noexcept { filesystem_.set_parent_window(window); }
+#endif
 
   /// Forwards `GApplication::open` files into the canonical OS linking leaf.
   void handle_gapplication_open(GFile** files, gint n_files) noexcept {
@@ -103,19 +109,16 @@ class NveGtkDirectModules final {
     }
   }
 
-  [[nodiscard]] ClipboardHost& clipboard() noexcept { return clipboard_; }
-  [[nodiscard]] filesystem_gtk::GtkFilesystemHost& filesystem() noexcept { return filesystem_; }
-  [[nodiscard]] SecureStoreHost& secure_store() noexcept { return secure_store_; }
-  [[nodiscard]] LinkingHost& linking() noexcept { return linking_; }
-  [[nodiscard]] SystemEnvHost& system_env() noexcept { return system_env_; }
-  [[nodiscard]] HapticsHost& haptics() noexcept { return haptics_; }
+  [[nodiscard]] ClipboardHost& clipboard() noexcept { return clipboard_; } [[nodiscard]] FilesystemHost& filesystem() noexcept { return filesystem_; }
+  [[nodiscard]] SecureStoreHost& secure_store() noexcept { return secure_store_; } [[nodiscard]] LinkingHost& linking() noexcept { return linking_; }
+  [[nodiscard]] SystemEnvHost& system_env() noexcept { return system_env_; } [[nodiscard]] HapticsHost& haptics() noexcept { return haptics_; }
   [[nodiscard]] desktop_menu::GtkDesktopMenuHost& desktop_menu() noexcept { return desktop_menu_; }
   [[nodiscard]] std::shared_ptr<nve::os_modules::UiDispatchGate> dispatch_gate() const noexcept { return dispatch_gate_; }
 
  private:
   std::shared_ptr<nve::os_modules::UiDispatchGate> dispatch_gate_;
   ClipboardHost clipboard_;
-  filesystem_gtk::GtkFilesystemHost filesystem_;
+  FilesystemHost filesystem_;
   SecureStoreHost secure_store_;
   LinkingHost linking_;
   SystemEnvHost system_env_;

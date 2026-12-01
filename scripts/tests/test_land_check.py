@@ -75,6 +75,10 @@ class ConsumersOfTest(unittest.TestCase):
                          ["windows-shell", "windows-mingw"])
         self.assertEqual(self.consumers("packages/modules/secure-store/windows/NveSecureStoreWin.cpp"),
                          ["windows-shell", "windows-mingw", "qt-shell"])
+        self.assertEqual(self.consumers("packages/modules/filesystem/windows/NveFilesystemWin.cpp"),
+                         ["windows-shell", "windows-mingw", "qt-shell"])
+        self.assertEqual(self.consumers("packages/modules/filesystem/linux/NveFilesystemLinux.cpp"),
+                         ["qt-shell", "gtk-shell"])
         self.assertEqual(self.consumers("packages/modules/system-env/windows/NveSystemEnvWin.cpp"),
                          ["windows-shell", "windows-mingw", "qt-shell"])
         self.assertEqual(self.consumers("packages/modules/linking/android/jni/NveLinkingAndroid.cpp"),

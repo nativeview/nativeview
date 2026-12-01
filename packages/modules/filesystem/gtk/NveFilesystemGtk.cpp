@@ -101,17 +101,6 @@ void apply_initial_dir(GtkFileDialog* dialog, const std::optional<std::string>& 
   }
 }
 
-void untrack_request(
-    const std::shared_ptr<GtkFilesystemHost::State>& state,
-    uint64_t request_id,
-    const std::shared_ptr<GtkFilesystemHost::State::PendingDialog>& expected) {
-  std::lock_guard<std::mutex> lock(state->mu);
-  if (const auto it = state->pending.find(request_id);
-      it != state->pending.end() && it->second == expected) {
-    state->pending.erase(it);
-  }
-}
-
 bool is_dialog_cancelled_error(
     const GError* err, const GtkFilesystemHost::State::PendingDialog& entry) noexcept {
   if (entry.cancelled.load(std::memory_order_acquire)) return true;
@@ -131,7 +120,7 @@ struct PickCtx {
 
 void on_pick_dialog_ready(GObject* source, GAsyncResult* res, gpointer user_data) {
   std::unique_ptr<PickCtx> ctx(static_cast<PickCtx*>(user_data));
-  untrack_request(ctx->state, ctx->request_id, ctx->entry);
+  nve::filesystem_cxx::untrack_pending(ctx->state, ctx->request_id, ctx->entry);
   auto* dialog = GTK_FILE_DIALOG(source);
   GError* err = nullptr;
   std::vector<std::string> paths;
@@ -193,7 +182,7 @@ struct SaveCtx {
 
 void on_save_dialog_ready(GObject* source, GAsyncResult* res, gpointer user_data) {
   std::unique_ptr<SaveCtx> ctx(static_cast<SaveCtx*>(user_data));
-  untrack_request(ctx->state, ctx->request_id, ctx->entry);
+  nve::filesystem_cxx::untrack_pending(ctx->state, ctx->request_id, ctx->entry);
   GError* err = nullptr;
   GFile* f = gtk_file_dialog_save_finish(GTK_FILE_DIALOG(source), res, &err);
 
@@ -324,7 +313,7 @@ void GtkFilesystemHost::pickFiles(
       std::make_shared<std::function<void(int32_t, std::vector<std::string>)>>(std::move(on_done));
   const auto state = state_;
   auto abort_fn = [state, entry, request_id, shared_cb]() {
-    untrack_request(state, request_id, entry);
+    nve::filesystem_cxx::untrack_pending(state, request_id, entry);
     if (!entry->completed.exchange(true, std::memory_order_acq_rel) && *shared_cb) {
       (*shared_cb)(NVE_MOD_CANCELLED, {});
     }
@@ -335,7 +324,7 @@ void GtkFilesystemHost::pickFiles(
       [state, entry, request_id, opts, shared_cb]() mutable {
         if (entry->completed.load(std::memory_order_acquire)) return;
         if (entry->cancelled.load(std::memory_order_acquire)) {
-          untrack_request(state, request_id, entry);
+          nve::filesystem_cxx::untrack_pending(state, request_id, entry);
           if (!entry->completed.exchange(true, std::memory_order_acq_rel) && *shared_cb) {
             (*shared_cb)(NVE_MOD_CANCELLED, {});
           }
@@ -411,7 +400,7 @@ void GtkFilesystemHost::saveFile(
       std::make_shared<std::function<void(int32_t, std::optional<std::string>)>>(std::move(on_done));
   const auto state = state_;
   auto abort_fn = [state, entry, request_id, shared_cb]() {
-    untrack_request(state, request_id, entry);
+    nve::filesystem_cxx::untrack_pending(state, request_id, entry);
     if (!entry->completed.exchange(true, std::memory_order_acq_rel) && *shared_cb) {
       (*shared_cb)(NVE_MOD_CANCELLED, std::nullopt);
     }
@@ -422,7 +411,7 @@ void GtkFilesystemHost::saveFile(
       [state, entry, request_id, opts, shared_cb]() mutable {
         if (entry->completed.load(std::memory_order_acquire)) return;
         if (entry->cancelled.load(std::memory_order_acquire)) {
-          untrack_request(state, request_id, entry);
+          nve::filesystem_cxx::untrack_pending(state, request_id, entry);
           if (!entry->completed.exchange(true, std::memory_order_acq_rel) && *shared_cb) {
             (*shared_cb)(NVE_MOD_CANCELLED, std::nullopt);
           }

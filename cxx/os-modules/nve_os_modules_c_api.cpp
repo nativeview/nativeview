@@ -2,6 +2,7 @@
 
 #if defined(__APPLE__)
 #include <apple/NveClipboardApple.h>
+#include <apple/NveFilesystemApple.h>
 #include <apple/NveHapticsApple.h>
 #include <apple/NveLinkingApple.h>
 #include <apple/NveSecureStoreApple.h>
@@ -9,10 +10,12 @@
 #elif defined(_WIN32)
 #include <nve/haptics/unsupported_haptics_host.hpp>
 #include <windows/NveClipboardWin.hpp>
+#include <windows/NveFilesystemWin.hpp>
 #include <windows/NveLinkingWin.hpp>
 #include <windows/NveSecureStoreWin.hpp>
 #include <windows/NveSystemEnvWin.hpp>
 #else
+#include <linux/NveFilesystemLinux.hpp>
 #include <linux/NveLinkingLinux.hpp>
 #include <linux/NveSecureStoreLinux.hpp>
 #include <linux/NveSystemEnvLinux.hpp>
@@ -64,18 +67,21 @@ class UnsupportedClipboardHost final : public nve::hybrid::HybridClipboardHost {
 
 #if defined(__APPLE__)
 using PlatformClipboardHost = nve::clipboard::apple::AppleClipboardHost;
+using PlatformFilesystemHost = nve::filesystem::apple::AppleFilesystemHost;
 using PlatformHapticsHost = nve::haptics::apple::AppleHapticsHost;
 using PlatformSecureStoreHost = nve::secure_store::apple::AppleSecureStoreHost;
 using PlatformLinkingHost = nve::linking::apple::AppleLinkingHost;
 using PlatformSystemEnvHost = nve::system_env::apple::AppleSystemEnvHost;
 #elif defined(_WIN32)
 using PlatformClipboardHost = nve::clipboard_win::WinClipboardHost;
+using PlatformFilesystemHost = nve::filesystem_win::WinFilesystemHost;
 using PlatformHapticsHost = nve::haptics::UnsupportedHapticsHost;
 using PlatformSecureStoreHost = nve::secure_store_win::WinSecureStoreHost;
 using PlatformLinkingHost = nve::linking_win::WinLinkingHost;
 using PlatformSystemEnvHost = nve::system_env_win::WinSystemEnvHost;
 #else
 using PlatformClipboardHost = UnsupportedClipboardHost;
+using PlatformFilesystemHost = nve::filesystem_linux::LinuxFilesystemHost;
 using PlatformHapticsHost = nve::haptics::UnsupportedHapticsHost;
 using PlatformSecureStoreHost = nve::secure_store_linux::LinuxSecureStoreHost;
 using PlatformLinkingHost = nve::linking_linux::LinuxLinkingHost;
@@ -127,6 +133,8 @@ class OwnedOpsPool {
 };
 
 using ClipboardBundle = OwnedBundle<PlatformClipboardHost, nve::hybrid::ClipboardHostRegistration>;
+using FilesystemBundle =
+    OwnedBundle<PlatformFilesystemHost, nve::hybrid::FilesystemHostRegistration>;
 using HapticsBundle = OwnedBundle<PlatformHapticsHost, nve::hybrid::HapticsHostRegistration>;
 using SecureStoreBundle =
     OwnedBundle<PlatformSecureStoreHost, nve::hybrid::SecureStoreHostRegistration>;
@@ -135,6 +143,11 @@ using SystemEnvBundle = OwnedBundle<PlatformSystemEnvHost, nve::hybrid::SystemEn
 
 OwnedOpsPool<ClipboardBundle, NveModClipboardHostOps>& clipboard_pool() {
   static auto* const pool = new OwnedOpsPool<ClipboardBundle, NveModClipboardHostOps>();
+  return *pool;
+}
+
+OwnedOpsPool<FilesystemBundle, NveModFilesystemHostOps>& filesystem_pool() {
+  static auto* const pool = new OwnedOpsPool<FilesystemBundle, NveModFilesystemHostOps>();
   return *pool;
 }
 
@@ -187,6 +200,18 @@ const NveModClipboardHostOps* nve_os_modules_clipboard_create_named(const char* 
 
 void nve_os_modules_clipboard_destroy(const NveModClipboardHostOps* ops) {
   clipboard_pool().erase(ops);
+}
+
+const NveModFilesystemHostOps* nve_os_modules_filesystem_create(void) {
+  try {
+    return filesystem_pool().insert(std::make_shared<FilesystemBundle>());
+  } catch (...) {
+    return nullptr;
+  }
+}
+
+void nve_os_modules_filesystem_destroy(const NveModFilesystemHostOps* ops) {
+  filesystem_pool().erase(ops);
 }
 
 const NveModHapticsHostOps* nve_os_modules_haptics_create(void) {

@@ -53,17 +53,6 @@ std::string qstring_to_utf8(const QString& s) {
   return std::string(utf8.constData(), static_cast<size_t>(utf8.size()));
 }
 
-void untrack_dialog(
-    const std::shared_ptr<QtFilesystemHost::State>& state,
-    uint64_t request_id,
-    const std::shared_ptr<QtFilesystemHost::State::PendingDialog>& expected) {
-  std::lock_guard<std::mutex> lock(state->mu);
-  if (const auto it = state->pending.find(request_id);
-      it != state->pending.end() && it->second == expected) {
-    state->pending.erase(it);
-  }
-}
-
 void reject_entry_on_qt_thread(
     const std::shared_ptr<nve::os_modules::UiDispatchGate>& gate,
     std::shared_ptr<QtFilesystemHost::State::PendingDialog> entry,
@@ -183,7 +172,7 @@ void QtFilesystemHost::pickFiles(
       std::make_shared<std::function<void(int32_t, std::vector<std::string>)>>(std::move(on_done));
   const auto state = state_;
   auto abort_fn = [state, entry, request_id, shared_cb]() {
-    untrack_dialog(state, request_id, entry);
+    nve::filesystem_cxx::untrack_pending(state, request_id, entry);
     if (!entry->completed.exchange(true, std::memory_order_acq_rel) && *shared_cb) {
       (*shared_cb)(NVE_MOD_CANCELLED, {});
     }
@@ -194,7 +183,7 @@ void QtFilesystemHost::pickFiles(
       [state, entry, request_id, opts, shared_cb]() mutable {
         if (entry->completed.load(std::memory_order_acquire)) return;
         if (entry->cancelled.load(std::memory_order_acquire)) {
-          untrack_dialog(state, request_id, entry);
+          nve::filesystem_cxx::untrack_pending(state, request_id, entry);
           if (!entry->completed.exchange(true, std::memory_order_acq_rel) && *shared_cb) {
             (*shared_cb)(NVE_MOD_CANCELLED, {});
           }
@@ -229,7 +218,7 @@ void QtFilesystemHost::pickFiles(
         QObject::connect(
             dialog, &QFileDialog::finished, dialog,
             [state, entry, request_id, dialog, shared_cb](int result) {
-              untrack_dialog(state, request_id, entry);
+              nve::filesystem_cxx::untrack_pending(state, request_id, entry);
               dialog->deleteLater();
               if (entry->completed.exchange(true, std::memory_order_acq_rel) || !*shared_cb) return;
               if (entry->cancelled.load(std::memory_order_acquire)) {
@@ -254,7 +243,7 @@ void QtFilesystemHost::pickFiles(
         QObject::connect(
             dialog, &QObject::destroyed,
             [state, entry, request_id, shared_cb](QObject*) {
-              untrack_dialog(state, request_id, entry);
+              nve::filesystem_cxx::untrack_pending(state, request_id, entry);
               if (!entry->completed.exchange(true, std::memory_order_acq_rel) && *shared_cb) {
                 (*shared_cb)(NVE_MOD_CANCELLED, {});
               }
@@ -291,7 +280,7 @@ void QtFilesystemHost::saveFile(
       std::make_shared<std::function<void(int32_t, std::optional<std::string>)>>(std::move(on_done));
   const auto state = state_;
   auto abort_fn = [state, entry, request_id, shared_cb]() {
-    untrack_dialog(state, request_id, entry);
+    nve::filesystem_cxx::untrack_pending(state, request_id, entry);
     if (!entry->completed.exchange(true, std::memory_order_acq_rel) && *shared_cb) {
       (*shared_cb)(NVE_MOD_CANCELLED, std::nullopt);
     }
@@ -302,7 +291,7 @@ void QtFilesystemHost::saveFile(
       [state, entry, request_id, opts, shared_cb]() mutable {
         if (entry->completed.load(std::memory_order_acquire)) return;
         if (entry->cancelled.load(std::memory_order_acquire)) {
-          untrack_dialog(state, request_id, entry);
+          nve::filesystem_cxx::untrack_pending(state, request_id, entry);
           if (!entry->completed.exchange(true, std::memory_order_acq_rel) && *shared_cb) {
             (*shared_cb)(NVE_MOD_CANCELLED, std::nullopt);
           }
@@ -334,7 +323,7 @@ void QtFilesystemHost::saveFile(
         QObject::connect(
             dialog, &QFileDialog::finished, dialog,
             [state, entry, request_id, dialog, shared_cb](int result) {
-              untrack_dialog(state, request_id, entry);
+              nve::filesystem_cxx::untrack_pending(state, request_id, entry);
               dialog->deleteLater();
               if (entry->completed.exchange(true, std::memory_order_acq_rel) || !*shared_cb) return;
               if (entry->cancelled.load(std::memory_order_acquire)) {
@@ -356,7 +345,7 @@ void QtFilesystemHost::saveFile(
         QObject::connect(
             dialog, &QObject::destroyed,
             [state, entry, request_id, shared_cb](QObject*) {
-              untrack_dialog(state, request_id, entry);
+              nve::filesystem_cxx::untrack_pending(state, request_id, entry);
               if (!entry->completed.exchange(true, std::memory_order_acq_rel) && *shared_cb) {
                 (*shared_cb)(NVE_MOD_CANCELLED, std::nullopt);
               }

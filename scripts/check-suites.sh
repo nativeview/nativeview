@@ -443,6 +443,10 @@ suite_ios_simulator_sdk() {
     packages/modules/clipboard/apple/Sources/NveClipboardAppleCore/nve_clipboard_apple_core.m &&
   xcrun --sdk iphonesimulator clang \
     -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
+    -Ipackages/modules/filesystem/apple/Sources/NveFilesystemAppleCore/include \
+    packages/modules/filesystem/apple/Sources/NveFilesystemAppleCore/nve_filesystem_apple_core.m &&
+  xcrun --sdk iphonesimulator clang \
+    -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
     -Ipackages/modules/haptics/apple/Sources/NveHapticsAppleCore/include \
     packages/modules/haptics/apple/Sources/NveHapticsAppleCore/nve_haptics_apple_core.m &&
   xcrun --sdk iphonesimulator clang \
@@ -468,6 +472,7 @@ suite_ios_simulator_sdk() {
     -Ipackages/modules/clipboard/apple/Sources/NveClipboardAppleCore/include \
     -Ipackages/modules/filesystem/cxx/include \
     -Ipackages/modules/filesystem/apple \
+    -Ipackages/modules/filesystem/apple/Sources/NveFilesystemAppleCore/include \
     -Ipackages/modules/secure-store/cxx/include \
     -Ipackages/modules/secure-store/apple \
     -Ipackages/modules/secure-store/apple/Sources/NveSecureStoreAppleCore/include \

@@ -3455,6 +3455,7 @@ dependencies = [
 name = "nve-filesystem"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "criterion",
  "nve-abi",
  "nve-codegen",

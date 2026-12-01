@@ -73,6 +73,7 @@ function(_nve_link_os_module_leaves target suffix)
     set(_leaf_suffix "${suffix}")
     # Prefer canonical per-OS leaves over toolkit wrappers:
     # - clipboard: `apple` on macOS, `win` on Windows (Qt), toolkit leaf on Linux.
+    # - filesystem: `apple` on macOS/iOS, `win` on Windows / windows-shell, toolkit leaf on Linux.
     # - haptics: `apple` on macOS/iOS, header-only `cxx` (`UnsupportedHapticsHost`) elsewhere.
     # - secure_store & linking: `apple` on macOS/iOS, `win` on Windows / windows-shell, `linux` on Linux.
     # - system_env: `apple` on macOS/iOS, `win` on Windows / windows-shell, toolkit+portal leaf on Linux.
@@ -81,6 +82,12 @@ function(_nve_link_os_module_leaves target suffix)
         set(_leaf_suffix "apple")
       elseif(WIN32 AND suffix STREQUAL "qt")
         set(_leaf_suffix "win")
+      endif()
+    elseif(_snake STREQUAL "filesystem")
+      if(suffix STREQUAL "win" OR (WIN32 AND suffix STREQUAL "qt"))
+        set(_leaf_suffix "win")
+      elseif(APPLE)
+        set(_leaf_suffix "apple")
       endif()
     elseif(_snake STREQUAL "haptics")
       if(APPLE AND NOT suffix STREQUAL "win")

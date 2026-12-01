@@ -249,6 +249,27 @@ void test_gtk_concurrency_cancel_wire_bridge_and_shutdown(NveGtkDirectModules& m
     NVE_CHECK(pick_st.load(std::memory_order_acquire) == NVE_MOD_CANCELLED);
   }
   {
+#if defined(__APPLE__)
+    std::atomic<bool> destroyed{false};
+    std::atomic<bool> callback_after_destroy{false};
+    std::atomic<int32_t> dtor_cancel_st{0};
+    {
+      NveGtkDirectModules::FilesystemHost transient_fs;
+      hy::SaveFileOptions sopts{};
+      sopts.defaultName = "cancel.txt";
+      transient_fs.saveFile(kSurf, 3100u, sopts, [&](int32_t st, std::optional<std::string>) {
+        if (destroyed.load(std::memory_order_acquire)) {
+          callback_after_destroy.store(true, std::memory_order_release);
+        } else {
+          dtor_cancel_st.store(st, std::memory_order_release);
+        }
+      });
+    }
+    destroyed.store(true, std::memory_order_release);
+    spin(30);
+    NVE_CHECK(dtor_cancel_st.load(std::memory_order_acquire) == NVE_MOD_CANCELLED);
+    NVE_CHECK(!callback_after_destroy.load(std::memory_order_acquire));
+#else
     std::atomic<bool> callback_after_destroy{false};
     {
       nve::filesystem_gtk::GtkFilesystemHost transient_fs(nullptr, mods.dispatch_gate());
@@ -260,6 +281,7 @@ void test_gtk_concurrency_cancel_wire_bridge_and_shutdown(NveGtkDirectModules& m
     }
     spin(30);
     NVE_CHECK(!callback_after_destroy.load(std::memory_order_acquire));
+#endif
   }
 
   // 2. P0 #4: Repeated SystemEnv start/stop/destroy never UAFs on queued callbacks.

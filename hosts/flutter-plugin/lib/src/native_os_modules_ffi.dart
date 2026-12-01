@@ -29,6 +29,8 @@ final class NativeOsModulesLibrary {
       : _clipboardCreate = lib.lookupFunction<_CreateFn, _CreateFn>('nve_os_modules_clipboard_create'),
         _clipboardCreateNamed = lib.lookupFunction<_CreateNamedFn, _CreateNamedFn>('nve_os_modules_clipboard_create_named'),
         _clipboardDestroy = lib.lookupFunction<ffi.Void Function(ffi.Pointer<ffi.Void>), _DestroyFn>('nve_os_modules_clipboard_destroy'),
+        _filesystemCreate = lib.lookupFunction<_CreateFn, _CreateFn>('nve_os_modules_filesystem_create'),
+        _filesystemDestroy = lib.lookupFunction<ffi.Void Function(ffi.Pointer<ffi.Void>), _DestroyFn>('nve_os_modules_filesystem_destroy'),
         _hapticsCreate = lib.lookupFunction<_CreateFn, _CreateFn>('nve_os_modules_haptics_create'),
         _hapticsDestroy = lib.lookupFunction<ffi.Void Function(ffi.Pointer<ffi.Void>), _DestroyFn>('nve_os_modules_haptics_destroy'),
         _secureStoreCreate = lib.lookupFunction<_CreateFn, _CreateFn>('nve_os_modules_secure_store_create'),
@@ -71,6 +73,8 @@ final class NativeOsModulesLibrary {
   final _CreateFn _clipboardCreate;
   final _CreateNamedFn _clipboardCreateNamed;
   final _DestroyFn _clipboardDestroy;
+  final _CreateFn _filesystemCreate;
+  final _DestroyFn _filesystemDestroy;
   final _CreateFn _hapticsCreate;
   final _DestroyFn _hapticsDestroy;
   final _CreateFn _secureStoreCreate;
@@ -100,6 +104,8 @@ final class NativeOsModulesLibrary {
   }
 
   void destroyClipboard(ffi.Pointer<ffi.Void> ops) => _clipboardDestroy(ops);
+  ffi.Pointer<ffi.Void> createFilesystem() => _filesystemCreate();
+  void destroyFilesystem(ffi.Pointer<ffi.Void> ops) => _filesystemDestroy(ops);
   ffi.Pointer<ffi.Void> createHaptics() => _hapticsCreate();
   void destroyHaptics(ffi.Pointer<ffi.Void> ops) => _hapticsDestroy(ops);
   ffi.Pointer<ffi.Void> createSecureStore() => _secureStoreCreate();
