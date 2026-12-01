@@ -45,12 +45,13 @@ import java.util.function.Consumer;
  * ("request again") whenever the request was fenced by a {@link #clear() purge} or deferred by a
  * full queue. A decode that fails delivers nothing (a broken image stays empty).
  */
-public final class NveBitmapCache {
+public final class NveBitmapCache implements AutoCloseable {
     static final int SMALL_ICON_NATURAL_THRESHOLD_PX = NveImageCachePolicy.SMALL_ICON_NATURAL_THRESHOLD_PX;
     static final int SYNC_INLINE_DECODE_MAX_BYTES = NveImageCachePolicy.SYNC_INLINE_DECODE_MAX_BYTES;
     private static final int MAX_PENDING_JOBS = NveImageCachePolicy.MAX_PENDING_DECODE_JOBS;
     /** Bound on callbacks waiting for queue space (stale ones belong to long-unbound views). */
     private static final int MAX_DEFERRED = 1024;
+    private static final long START_NANOS = System.nanoTime();
 
     private static volatile NveBitmapCache instance;
 
@@ -73,7 +74,8 @@ public final class NveBitmapCache {
     }
 
     private final int maxBytes;
-    private final long nativeHandle;
+    private final Object nativeLock = new Object();
+    private long nativeHandle;
     private final LruCache<String, Bitmap> lru;
     /**
      * Natural (raw) dimensions per source, from a decode or a header peek: lookups then use the
@@ -229,18 +231,26 @@ public final class NveBitmapCache {
         return maxBytes;
     }
 
+    private static long nowMs() {
+        return Math.max(0L, (System.nanoTime() - START_NANOS) / 1_000_000L);
+    }
+
     int sizeBytes() {
-        if (nativeHandle != 0L) {
-            final long[] st = NveNativeImageCache.nativeStats(nativeHandle);
-            if (st != null && st.length >= 2) return (int) Math.min(Integer.MAX_VALUE, st[1]);
+        synchronized (nativeLock) {
+            if (nativeHandle != 0L) {
+                final long[] st = NveNativeImageCache.nativeStats(nativeHandle);
+                if (st != null && st.length >= 2) return (int) Math.min(Integer.MAX_VALUE, st[1]);
+            }
         }
         return lru.size();
     }
 
     int entryCount() {
-        if (nativeHandle != 0L) {
-            final long[] st = NveNativeImageCache.nativeStats(nativeHandle);
-            if (st != null && st.length >= 1) return (int) Math.min(Integer.MAX_VALUE, st[0]);
+        synchronized (nativeLock) {
+            if (nativeHandle != 0L) {
+                final long[] st = NveNativeImageCache.nativeStats(nativeHandle);
+                if (st != null && st.length >= 1) return (int) Math.min(Integer.MAX_VALUE, st[0]);
+            }
         }
         return lru.snapshot().size();
     }
@@ -261,23 +271,46 @@ public final class NveBitmapCache {
         return dims != null ? computeTargetBucket(dims[0], dims[1], reqW, reqH, fit) : requestedBucket(reqW, reqH, fit);
     }
 
-    public Bitmap getSync(String srcKey, int reqW, int reqH, int fit) {
-        if (srcKey == null || srcKey.isEmpty()) return null;
-        if (nativeHandle != 0L) {
+    private Bitmap nativeGet(String key) {
+        synchronized (nativeLock) {
+            if (nativeHandle == 0L) return null;
             final int[] meta = new int[3];
-            final long nowMs = System.nanoTime() / 1_000_000L;
             final Object hit = NveNativeImageCache.nativeLookup(
-                    nativeHandle, srcKey, Math.max(0, reqW), Math.max(0, reqH), nowMs, meta);
+                    nativeHandle, key, 0f, 0f, nowMs(), meta);
             if (meta[0] == NveNativeImageCache.STATUS_HIT && hit instanceof Bitmap) {
                 return (Bitmap) hit;
             }
             if (meta[0] == NveNativeImageCache.STATUS_MISS) {
-                NveNativeImageCache.nativeCancel(nativeHandle, srcKey, meta[1], meta[2]);
+                NveNativeImageCache.nativeCancel(nativeHandle, key, meta[1], meta[2]);
             }
+            return null;
+        }
+    }
+
+    private void recordFailure(String key) {
+        if (key == null || key.isEmpty()) return;
+        synchronized (nativeLock) {
+            if (nativeHandle == 0L) return;
+            final long now = nowMs();
+            final int[] meta = new int[3];
+            NveNativeImageCache.nativeLookup(nativeHandle, key, 0f, 0f, now, meta);
+            if (meta[0] == NveNativeImageCache.STATUS_MISS || meta[0] == NveNativeImageCache.STATUS_IN_FLIGHT) {
+                NveNativeImageCache.nativeFail(nativeHandle, key, meta[1], meta[2], now);
+            }
+        }
+    }
+
+    public Bitmap getSync(String srcKey, int reqW, int reqH, int fit) {
+        if (srcKey == null || srcKey.isEmpty()) return null;
+        final int bucket = neededBucket(srcKey, reqW, reqH, fit);
+        final Bitmap nativeNat = nativeGet(srcKey);
+        if (nativeNat != null) return nativeNat;
+        if (bucket > 0) {
+            final Bitmap nativeBucket = nativeGet(bucketKey(srcKey, bucket));
+            if (nativeBucket != null) return nativeBucket;
         }
         final Bitmap nat = lru.get(srcKey);
         if (nat != null) return nat;
-        final int bucket = neededBucket(srcKey, reqW, reqH, fit);
         return bucket > 0 ? lru.get(bucketKey(srcKey, bucket)) : null;
     }
 
@@ -286,20 +319,22 @@ public final class NveBitmapCache {
         if (key == null || key.isEmpty() || bitmap == null || bitmap.getAllocationByteCount() > maxBytes) {
             return false;
         }
-        if (nativeHandle != 0L) {
-            final long nowMs = System.nanoTime() / 1_000_000L;
-            final int[] meta = new int[3];
-            NveNativeImageCache.nativeLookup(nativeHandle, key, 0f, 0f, nowMs, meta);
-            return NveNativeImageCache.nativeDeliver(
-                    nativeHandle,
-                    key,
-                    meta[1],
-                    meta[2],
-                    bitmap.getWidth(),
-                    bitmap.getHeight(),
-                    Math.max(1, bitmap.getAllocationByteCount()),
-                    bitmap,
-                    nowMs);
+        synchronized (nativeLock) {
+            if (nativeHandle != 0L) {
+                final long now = nowMs();
+                final int[] meta = new int[3];
+                NveNativeImageCache.nativeLookup(nativeHandle, key, 0f, 0f, now, meta);
+                return NveNativeImageCache.nativeDeliver(
+                        nativeHandle,
+                        key,
+                        meta[1],
+                        meta[2],
+                        bitmap.getWidth(),
+                        bitmap.getHeight(),
+                        Math.max(1, bitmap.getAllocationByteCount()),
+                        bitmap,
+                        now);
+            }
         }
         lru.put(key, bitmap);
         return true;
@@ -350,7 +385,10 @@ public final class NveBitmapCache {
 
         if (!asyncAllowed || onReady == null || isTinyEncoded(inlineBytes)) {
             final Decoded decoded = decodeScaledSync(appContext, inlineBytes, url, reqW, reqH, fit);
-            if (decoded == null) return null;
+            if (decoded == null) {
+                recordFailure(bucketKey(srcKey, neededBucket(srcKey, reqW, reqH, fit)));
+                return null;
+            }
             commit(srcKey, decoded, reqW, reqH, fit);
             return decoded.bitmap;
         }
@@ -399,7 +437,11 @@ public final class NveBitmapCache {
                         : Math.min(deferred.size(), MAX_PENDING_JOBS - pendingJobs);
                 for (int i = 0; i < wake; i++) woken.add(deferred.pollLast());
                 current = generation.get() == expectedGen;
-                if (current && decoded != null) commit(srcKey, decoded, reqW, reqH, fit);
+                if (current && decoded != null) {
+                    commit(srcKey, decoded, reqW, reqH, fit);
+                } else if (current) {
+                    recordFailure(bucketKey(srcKey, neededBucket(srcKey, reqW, reqH, fit)));
+                }
             }
             // Current generation: deliver the bitmap even when it was too large to cache. Fenced:
             // "request again". Failed decode: nothing (stays empty, never loops).
@@ -466,9 +508,19 @@ public final class NveBitmapCache {
                 || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
             clear();
         } else if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+            synchronized (nativeLock) {
+                if (nativeHandle != 0L) {
+                    NveNativeImageCache.nativeTrim(nativeHandle, NveNativeImageCache.PRESSURE_BACKGROUND);
+                }
+            }
             lru.trimToSize(maxBytes / 4);
         } else if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE
                 || level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            synchronized (nativeLock) {
+                if (nativeHandle != 0L) {
+                    NveNativeImageCache.nativeTrim(nativeHandle, NveNativeImageCache.PRESSURE_MODERATE);
+                }
+            }
             lru.trimToSize(maxBytes / 2);
         }
     }
@@ -483,6 +535,25 @@ public final class NveBitmapCache {
      */
     public void clear() {
         generation.incrementAndGet();
+        synchronized (nativeLock) {
+            if (nativeHandle != 0L) {
+                NveNativeImageCache.nativeTrim(nativeHandle, NveNativeImageCache.PRESSURE_CRITICAL);
+            }
+        }
+        lru.evictAll();
+    }
+
+    /** Destroys the native cache handle and releases all pinned native {@code GlobalRef} bitmaps. */
+    @Override
+    public void close() {
+        generation.incrementAndGet();
+        synchronized (nativeLock) {
+            if (nativeHandle != 0L) {
+                final long h = nativeHandle;
+                nativeHandle = 0L;
+                NveNativeImageCache.nativeDestroy(h);
+            }
+        }
         lru.evictAll();
     }
 

@@ -51,16 +51,16 @@ void retain_jobject(uintptr_t handle, void* raw_ctx) noexcept {
   }
 }
 
-std::string jstring_utf8(JNIEnv* env, jstring s) {
-  if (s == nullptr) return {};
+bool jstring_utf8(JNIEnv* env, jstring s, std::string& out) {
+  if (s == nullptr) return false;
   const char* chars = env->GetStringUTFChars(s, nullptr);
   if (chars == nullptr || env->ExceptionCheck()) {
     if (chars != nullptr) env->ReleaseStringUTFChars(s, chars);
-    return {};
+    return false;
   }
-  std::string out(chars);
+  out.assign(chars);
   env->ReleaseStringUTFChars(s, chars);
-  return out;
+  return !env->ExceptionCheck();
 }
 
 NveImageCache* cache_of(jlong handle) noexcept {
@@ -105,7 +105,8 @@ JNIEXPORT jobject JNICALL Java_dev_nve_android_NveNativeImageCache_nativeLookup(
     jlong now_ms, jintArray out_meta) {
   NveImageCache* c = cache_of(handle);
   if (c == nullptr || key == nullptr || now_ms < 0) return nullptr;
-  const std::string utf8 = jstring_utf8(env, key);
+  std::string utf8;
+  if (!jstring_utf8(env, key, utf8)) return nullptr;
   NveImageLookupResult res{};
   RetainCtx rctx{env, nullptr};
   const uint8_t status = nve_image_cache_lookup_retained(
@@ -129,10 +130,12 @@ JNIEXPORT jboolean JNICALL Java_dev_nve_android_NveNativeImageCache_nativeDelive
     JNIEnv* env, jclass, jlong handle, jstring key, jint bucket, jint generation,
     jint width, jint height, jlong byte_cost, jobject bitmap, jlong now_ms) {
   NveImageCache* c = cache_of(handle);
-  if (c == nullptr || key == nullptr || bitmap == nullptr || bucket < 0 || width < 0 || height < 0 || now_ms < 0) {
+  if (c == nullptr || key == nullptr || bitmap == nullptr || bucket < 0 || bucket > 65535 ||
+      width < 0 || height < 0 || now_ms < 0) {
     return JNI_FALSE;
   }
-  const std::string utf8 = jstring_utf8(env, key);
+  std::string utf8;
+  if (!jstring_utf8(env, key, utf8)) return JNI_FALSE;
   jobject global = env->NewGlobalRef(bitmap);
   if (global == nullptr) return JNI_FALSE;
   const uint8_t ok = nve_image_cache_deliver(
@@ -156,8 +159,9 @@ JNIEXPORT jboolean JNICALL Java_dev_nve_android_NveNativeImageCache_nativeDelive
 JNIEXPORT void JNICALL Java_dev_nve_android_NveNativeImageCache_nativeFail(
     JNIEnv* env, jclass, jlong handle, jstring key, jint bucket, jint generation, jlong now_ms) {
   NveImageCache* c = cache_of(handle);
-  if (c == nullptr || key == nullptr || bucket < 0 || now_ms < 0) return;
-  const std::string utf8 = jstring_utf8(env, key);
+  if (c == nullptr || key == nullptr || bucket < 0 || bucket > 65535 || now_ms < 0) return;
+  std::string utf8;
+  if (!jstring_utf8(env, key, utf8)) return;
   nve_image_cache_fail(
       c,
       reinterpret_cast<const uint8_t*>(utf8.data()),
@@ -170,8 +174,9 @@ JNIEXPORT void JNICALL Java_dev_nve_android_NveNativeImageCache_nativeFail(
 JNIEXPORT void JNICALL Java_dev_nve_android_NveNativeImageCache_nativeCancel(
     JNIEnv* env, jclass, jlong handle, jstring key, jint bucket, jint generation) {
   NveImageCache* c = cache_of(handle);
-  if (c == nullptr || key == nullptr || bucket < 0) return;
-  const std::string utf8 = jstring_utf8(env, key);
+  if (c == nullptr || key == nullptr || bucket < 0 || bucket > 65535) return;
+  std::string utf8;
+  if (!jstring_utf8(env, key, utf8)) return;
   nve_image_cache_cancel(
       c,
       reinterpret_cast<const uint8_t*>(utf8.data()),
