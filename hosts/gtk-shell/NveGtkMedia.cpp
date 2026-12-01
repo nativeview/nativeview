@@ -279,13 +279,14 @@ GdkTexture* GtkTextureLruCache::get(const host::ImageSource& src) {
     ++hits_;
     return reinterpret_cast<GdkTexture*>(res.user_handle);
   }
+  if (status == NVE_IMAGE_LOOKUP_INVALID || status == NVE_IMAGE_LOOKUP_FAILED_BACKOFF) {
+    return nullptr;
+  }
 
   ++misses_;
   GdkTexture* decoded = src.is_url() ? decode_url(src.url) : decode_bytes(src.encoded);
   if (decoded == nullptr) {
-    if (status == NVE_IMAGE_LOOKUP_MISS) {
-      nve_image_cache_cancel(c, key_ptr, key.size(), res.bucket, res.generation);
-    }
+    nve_image_cache_fail(c, key_ptr, key.size(), res.bucket, res.generation, now_ms);
     return nullptr;
   }
 
@@ -313,7 +314,7 @@ GdkTexture* GtkTextureLruCache::get(const host::ImageSource& src) {
 
 void GtkTextureLruCache::clear() {
   if (cache_ != nullptr) {
-    nve_image_cache_trim(static_cast<NveImageCache*>(cache_), 3u);
+    nve_image_cache_trim(static_cast<NveImageCache*>(cache_), NVE_MEMORY_PRESSURE_CRITICAL);
   }
   size_ = 0u;
 }

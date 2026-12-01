@@ -8,7 +8,6 @@
 #include <QString>
 
 #include <algorithm>
-#include <climits>
 
 namespace nve::qt {
 
@@ -57,7 +56,7 @@ void NveQtImageCache::evict_entry(uintptr_t user_handle, void* ctx) {
 
 NveQtImageCache::NveQtImageCache(size_t max_entries) {
   const uint32_t cap = static_cast<uint32_t>(std::max<size_t>(1u, max_entries));
-  cache_ = nve_image_cache_create(cap, 0u, &NveQtImageCache::evict_entry, &size_);
+  cache_ = nve_image_cache_create(cap, SIZE_MAX, &NveQtImageCache::evict_entry, &size_);
 }
 
 NveQtImageCache::~NveQtImageCache() {
@@ -78,12 +77,13 @@ QImage NveQtImageCache::get(const host::ImageSource& src) {
     ++hits_;
     return *reinterpret_cast<const QImage*>(out.user_handle);
   }
+  if (status == NVE_IMAGE_LOOKUP_INVALID || status == NVE_IMAGE_LOOKUP_FAILED_BACKOFF) {
+    return {};
+  }
   ++misses_;
   QImage decoded = decode_image(src);
   if (decoded.isNull()) {
-    if (status == NVE_IMAGE_LOOKUP_MISS) {
-      nve_image_cache_cancel(cache_, key_ptr, key.size(), out.bucket, out.generation);
-    }
+    nve_image_cache_fail(cache_, key_ptr, key.size(), out.bucket, out.generation, now_ms);
     return {};
   }
   auto* heap = new QImage(decoded);
@@ -109,7 +109,7 @@ QImage NveQtImageCache::get(const host::ImageSource& src) {
 
 void NveQtImageCache::clear() {
   if (cache_ != nullptr) {
-    nve_image_cache_trim(cache_, 3u);  // MemoryPressureLevel::Critical
+    nve_image_cache_trim(cache_, NVE_MEMORY_PRESSURE_CRITICAL);
   }
 }
 

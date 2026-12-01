@@ -375,18 +375,9 @@ impl ImageCache {
     /// - `Critical`: purges `100%`, bumps [`DecodeGeneration`], and discards queued jobs.
     pub fn trim_memory(&self, level: MemoryPressureLevel) {
         match level {
-            MemoryPressureLevel::Moderate => {
+            MemoryPressureLevel::Moderate | MemoryPressureLevel::Background => {
                 let mut guard = self.core.state.lock().unwrap_or_else(|e| e.into_inner());
-                let target = guard.lru.max_bytes() / 2;
-                self.trim_locked_to_bytes(&mut guard, target);
-            }
-            MemoryPressureLevel::Background => {
-                let mut guard = self.core.state.lock().unwrap_or_else(|e| e.into_inner());
-                let target = if cfg!(target_os = "ios") {
-                    0
-                } else {
-                    guard.lru.max_bytes() / 4
-                };
+                let target = level.trim_target_bytes(guard.lru.max_bytes());
                 self.trim_locked_to_bytes(&mut guard, target);
             }
             MemoryPressureLevel::Critical => self.purge(false),

@@ -75,16 +75,45 @@ void nve_image_cache_cancel(
     uint16_t bucket,
     uint32_t generation);
 
+enum NveMemoryPressureLevel {
+  NVE_MEMORY_PRESSURE_MODERATE = 1,
+  NVE_MEMORY_PRESSURE_BACKGROUND = 2,
+  NVE_MEMORY_PRESSURE_CRITICAL = 3,
+};
+
+uint8_t nve_image_cache_lookup_retained(
+    NveImageCache* cache,
+    const uint8_t* url_ptr,
+    size_t url_len,
+    float target_w,
+    float target_h,
+    uint64_t now_ms,
+    NveImageEvictCb retain_cb,
+    void* retain_ctx,
+    NveImageLookupResult* out);
+
+uint8_t nve_image_cache_stats(
+    const NveImageCache* cache,
+    size_t* out_entries,
+    size_t* out_bytes);
+
 uint8_t nve_image_cache_trim(NveImageCache* cache, uint8_t level);
 
 #ifdef __cplusplus
 }  // extern "C"
-
-static_assert(offsetof(NveImageLookupResult, status) == 0, "NveImageLookupResult::status offset");
-static_assert(offsetof(NveImageLookupResult, bucket) == 2, "NveImageLookupResult::bucket offset");
-static_assert(offsetof(NveImageLookupResult, generation) == 4, "NveImageLookupResult::generation offset");
-static_assert(offsetof(NveImageLookupResult, width) == 8, "NveImageLookupResult::width offset");
-static_assert(offsetof(NveImageLookupResult, height) == 12, "NveImageLookupResult::height offset");
-static_assert(offsetof(NveImageLookupResult, user_handle) == 16, "NveImageLookupResult::user_handle offset");
-static_assert(sizeof(NveImageLookupResult) == 16 + sizeof(uintptr_t), "NveImageLookupResult size");
 #endif
+
+#if defined(__cplusplus)
+#define NVE_IMG_STATIC_ASSERT(cond, msg) static_assert(cond, msg)
+#else
+#define NVE_IMG_STATIC_ASSERT(cond, msg) _Static_assert(cond, msg)
+#endif
+
+NVE_IMG_STATIC_ASSERT(offsetof(NveImageLookupResult, status) == 0, "NveImageLookupResult::status offset");
+NVE_IMG_STATIC_ASSERT(offsetof(NveImageLookupResult, bucket) == 2, "NveImageLookupResult::bucket offset");
+NVE_IMG_STATIC_ASSERT(offsetof(NveImageLookupResult, generation) == 4, "NveImageLookupResult::generation offset");
+NVE_IMG_STATIC_ASSERT(offsetof(NveImageLookupResult, width) == 8, "NveImageLookupResult::width offset");
+NVE_IMG_STATIC_ASSERT(offsetof(NveImageLookupResult, height) == 12, "NveImageLookupResult::height offset");
+NVE_IMG_STATIC_ASSERT(offsetof(NveImageLookupResult, user_handle) == 16, "NveImageLookupResult::user_handle offset");
+NVE_IMG_STATIC_ASSERT(sizeof(NveImageLookupResult) == 16 + sizeof(uintptr_t), "NveImageLookupResult size");
+#undef NVE_IMG_STATIC_ASSERT

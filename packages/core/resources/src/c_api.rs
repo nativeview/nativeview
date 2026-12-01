@@ -325,6 +325,97 @@ impl NveImageCache {
         inner.in_flight.remove(&k);
     }
 
+    pub fn stats(&self) -> (usize, usize) {
+        let inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        (inner.lru.len(), inner.lru.live_bytes())
+    }
+
+    /// Looks up `(url, target_w, target_h)` and invokes `retain_cb` under the cache mutex on `HIT`.
+    ///
+    /// # Safety
+    /// If `retain_cb` is `Some`, `retain_ctx` must be valid for the duration of the callback and
+    /// `retain_cb` must not re-enter `self`.
+    pub unsafe fn lookup_retained(
+        &self,
+        url: &[u8],
+        target_w: f32,
+        target_h: f32,
+        now_ms: u64,
+        retain_cb: Option<NveImageEvictCb>,
+        retain_ctx: *mut c_void,
+    ) -> NveImageLookupResult {
+        if url.is_empty() {
+            return NveImageLookupResult {
+                status: NVE_IMAGE_LOOKUP_INVALID,
+                ..Default::default()
+            };
+        }
+        let max_edge = target_w.max(target_h);
+        let bucket = if max_edge.is_finite() && max_edge > 0.0 {
+            quantize_decode_bucket(max_edge.ceil() as u32)
+        } else {
+            0
+        };
+        let k = Self::key(url, bucket);
+        let fail_k = nve_abi::xxh64(url, 0);
+        let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        let generation = inner.generation;
+        if let Some(entry) = inner.lru.get_mut(&k)
+            && entry.url.as_ref() == url
+        {
+            if let Some(cb) = retain_cb {
+                // SAFETY: invoked while holding `inner` lock so `user_handle` cannot be evicted concurrently.
+                unsafe { cb(entry.user_handle, retain_ctx) };
+            }
+            return NveImageLookupResult {
+                status: NVE_IMAGE_LOOKUP_HIT,
+                _pad0: 0,
+                bucket,
+                generation,
+                width: entry.width,
+                height: entry.height,
+                user_handle: entry.user_handle,
+            };
+        }
+        if let Some(until) = inner.failed_until_ms.get_mut(&fail_k)
+            && now_ms < *until
+        {
+            return NveImageLookupResult {
+                status: NVE_IMAGE_LOOKUP_FAILED_BACKOFF,
+                _pad0: 0,
+                bucket,
+                generation,
+                width: 0,
+                height: 0,
+                user_handle: 0,
+            };
+        }
+        if let Some(&entry) = inner.in_flight.get(&k)
+            && entry.generation == generation
+            && now_ms.saturating_sub(entry.started_ms) < IN_FLIGHT_TTL_MS
+        {
+            return NveImageLookupResult {
+                status: NVE_IMAGE_LOOKUP_IN_FLIGHT,
+                _pad0: 0,
+                bucket,
+                generation,
+                width: 0,
+                height: 0,
+                user_handle: 0,
+            };
+        }
+        inner.in_flight.insert(k, InFlightEntry { generation, started_ms: now_ms });
+        NveImageLookupResult {
+            status: NVE_IMAGE_LOOKUP_MISS,
+            _pad0: 0,
+            bucket,
+            generation,
+            width: 0,
+            height: 0,
+            user_handle: 0,
+        }
+    }
+
     pub fn trim(&self, level: MemoryPressureLevel) {
         let mut evicted = Vec::new();
         {
@@ -539,6 +630,77 @@ pub unsafe extern "C" fn nve_image_cache_cancel(
         // SAFETY: `cache` is valid and `NveImageCache` is `Sync`.
         unsafe { &*cache }.cancel(url, bucket, generation);
     }));
+}
+
+/// Looks up `(url, target_w, target_h)` and, on `HIT`, invokes `retain_cb(user_handle, retain_ctx)`
+/// while holding the cache mutex so concurrent evictions cannot release `user_handle` first.
+///
+/// # Safety
+/// `cache` and `out` must be valid; `url_ptr` must be valid for `url_len` bytes; `retain_cb` must
+/// not re-enter `cache`.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn nve_image_cache_lookup_retained(
+    cache: *mut NveImageCache,
+    url_ptr: *const u8,
+    url_len: usize,
+    target_w: f32,
+    target_h: f32,
+    now_ms: u64,
+    retain_cb: Option<NveImageEvictCb>,
+    retain_ctx: *mut c_void,
+    out: *mut NveImageLookupResult,
+) -> u8 {
+    let invalid = NveImageLookupResult {
+        status: NVE_IMAGE_LOOKUP_INVALID,
+        ..Default::default()
+    };
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        if cache.is_null() || out.is_null() {
+            return invalid;
+        }
+        // SAFETY: validated inside `url_slice`.
+        let Some(url) = (unsafe { url_slice(url_ptr, url_len) }) else {
+            return invalid;
+        };
+        // SAFETY: `cache` is valid, `NveImageCache` is `Sync`, and caller upholds `retain_cb` contract.
+        unsafe { (&*cache).lookup_retained(url, target_w, target_h, now_ms, retain_cb, retain_ctx) }
+    }))
+    .unwrap_or(invalid);
+    if !out.is_null() {
+        // SAFETY: caller guarantees `out` is writable.
+        unsafe { *out = res };
+    }
+    res.status
+}
+
+/// Reads the live `(entries, total_bytes)` counts under the cache mutex. Returns `1` on success.
+///
+/// # Safety
+/// `cache` must be valid; non-null `out_entries` / `out_bytes` must be writable.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nve_image_cache_stats(
+    cache: *const NveImageCache,
+    out_entries: *mut usize,
+    out_bytes: *mut usize,
+) -> u8 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if cache.is_null() {
+            return 0;
+        }
+        // SAFETY: `cache` is valid and `NveImageCache` is `Sync`.
+        let (entries, bytes) = unsafe { &*cache }.stats();
+        if !out_entries.is_null() {
+            // SAFETY: caller guarantees writable.
+            unsafe { *out_entries = entries };
+        }
+        if !out_bytes.is_null() {
+            // SAFETY: caller guarantees writable.
+            unsafe { *out_bytes = bytes };
+        }
+        1
+    }))
+    .unwrap_or(0)
 }
 
 /// Trims `cache` on memory pressure (`MemoryPressureLevel`: `1` = Moderate, `2` = Background,

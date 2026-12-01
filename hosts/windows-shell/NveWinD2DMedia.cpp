@@ -120,7 +120,7 @@ void D2DPaintCache::evict_bitmap(uintptr_t handle, void* /*ctx*/) noexcept {
 
 void D2DPaintCache::clear_bitmaps() noexcept {
   if (bitmap_cache_ != nullptr) {
-    nve_image_cache_trim(static_cast<NveImageCache*>(bitmap_cache_), 3u);
+    nve_image_cache_trim(static_cast<NveImageCache*>(bitmap_cache_), NVE_MEMORY_PRESSURE_CRITICAL);
   }
 }
 
@@ -178,11 +178,12 @@ ID2D1Bitmap* D2DPaintCache::bitmap(ID2D1RenderTarget* rt, const WinImageSource& 
   if (status == NVE_IMAGE_LOOKUP_HIT && res.user_handle != 0u) {
     return reinterpret_cast<ID2D1Bitmap*>(res.user_handle);
   }
+  if (status == NVE_IMAGE_LOOKUP_INVALID || status == NVE_IMAGE_LOOKUP_FAILED_BACKOFF) {
+    return nullptr;
+  }
   ID2D1Bitmap* bmp = decode(rt, src);
   if (bmp == nullptr) {
-    if (status == NVE_IMAGE_LOOKUP_MISS) {
-      nve_image_cache_cancel(c, key_ptr, src.key.size(), res.bucket, res.generation);
-    }
+    nve_image_cache_fail(c, key_ptr, src.key.size(), res.bucket, res.generation, now_ms);
     return nullptr;
   }
   const D2D1_SIZE_U px = bmp->GetPixelSize();

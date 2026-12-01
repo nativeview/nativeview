@@ -112,9 +112,9 @@ struct SceneFacts {
           out.{{ f.name }}_value = id;
 {%- else if f.f32x4 %}
           for (uint32_t k = 0u; k < f.count * 4u; ++k) {
-            float v = 0.0f;
-            std::memcpy(&v, f.data + k * 4u, sizeof v);
-            if (!std::isfinite(v)) return SceneFactError::Value;
+            float val = 0.0f;
+            std::memcpy(&val, f.data + k * 4u, sizeof val);
+            if (!std::isfinite(val)) return SceneFactError::Value;
           }
 {%- else %}
           for (uint32_t k = 0u; k < f.count; ++k) {
