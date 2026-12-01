@@ -17,14 +17,13 @@ void WinLinkingHost::openUrl(NveSurfaceToken /*surface*/, std::string_view url) 
         NVE_MOD_PERMISSION_DENIED, "URL scheme blocked by Win32 ShellExecuteW policy");
   }
 #if defined(_WIN32)
-  const auto u16 = nve::host::utf8_to_utf16(valid);
-  if (!u16.has_value()) {
+  const auto wurl = nve::host::utf8_to_wstring(valid);
+  if (!wurl.has_value()) {
     throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "URL is not valid UTF-8");
   }
-  const std::wstring wurl(reinterpret_cast<const wchar_t*>(u16->data()), u16->size());
   nve::linking_win_detail::ScopedComSta com_sta;
   const HINSTANCE rc = ::ShellExecuteW(
-      static_cast<HWND>(owner_hwnd_.load(std::memory_order_acquire)), L"open", wurl.c_str(),
+      static_cast<HWND>(owner_hwnd_.load(std::memory_order_acquire)), L"open", wurl->c_str(),
       nullptr, nullptr, SW_SHOWNORMAL);
   if (reinterpret_cast<intptr_t>(rc) <= 32) {
     throw nve::host::DirectError(

@@ -4,11 +4,11 @@
 #import <dispatch/dispatch.h>
 
 #include <nve/generated/nve_image_cache_policy.generated.h>
+#include <nve/host/host_session.hpp>
 #include <nve/host/image_cache_abi.h>
 
 #include <algorithm>
 #include <atomic>
-#include <chrono>
 #include <cmath>
 #include <deque>
 #include <functional>
@@ -28,10 +28,6 @@ constexpr size_t kMaxDimensionEntries = 1024u;
 /// Bound on callbacks waiting for queue space (stale ones belong to long-removed views).
 constexpr size_t kMaxDeferred = 1024u;
 
-uint64_t steady_now_ms() noexcept {
-  using namespace std::chrono;
-  return static_cast<uint64_t>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
-}
 
 std::string make_inflight_key(std::string_view src_key, uint16_t bucket) {
   if (bucket == 0u) return std::string(src_key);
@@ -159,7 +155,7 @@ struct AppleImageCache::Impl : std::enable_shared_from_this<AppleImageCache::Imp
       const std::string &src_key, CGSize target_px, ImageResizeMode mode, bool async_allowed,
       Callback _Nullable on_ready, DecodeFn decode) {
     if (cache == nullptr) return nil;
-    const uint64_t now_ms = steady_now_ms();
+    const uint64_t now_ms = nve::host::EventFactory::now_ms();
     const float tw = (mode == ImageResizeMode::Center) ? 0.0f : static_cast<float>(std::max(0.0, target_px.width));
     const float th = (mode == ImageResizeMode::Center) ? 0.0f : static_cast<float>(std::max(0.0, target_px.height));
     NveImageLookupResult res{};
@@ -267,7 +263,7 @@ struct AppleImageCache::Impl : std::enable_shared_from_this<AppleImageCache::Imp
         return generation != job.gen;
       }();
       DecodedAppleImage decoded = fenced ? DecodedAppleImage{} : job.decode(job.explicit_bucket);
-      const uint64_t now_ms = steady_now_ms();
+      const uint64_t now_ms = nve::host::EventFactory::now_ms();
       if (!fenced && decoded.image != nil) {
         deliver_to_cache(job.src_key, job.bucket, job.cache_gen, decoded, now_ms);
       } else if (!fenced && cache != nullptr) {

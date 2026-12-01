@@ -2,15 +2,15 @@
 
 #import <Foundation/Foundation.h>
 #import <TargetConditionals.h>
-#import <dispatch/dispatch.h>
 #if TARGET_OS_IPHONE
 #import <UIKit/UIKit.h>
 #else
 #import <AppKit/AppKit.h>
 #endif
 
-#include <algorithm>
-#include <cmath>
+#include <nve/host/apple_objc.hpp>
+#include <nve/system_env/locale_parser.hpp>
+
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -172,30 +172,12 @@ namespace nve::system_env::apple {
 
 namespace {
 
+using host::apple::utf8_from_nsstring;
+using system_env_cxx::clamp_font_scale_x1000;
+using system_env_cxx::clamp_scale_factor_x100;
+using system_env_cxx::pack_rgba_norm;
+
 constexpr uint32_t kAppleDefaultAccentRgba = 0x007AFFFFu;
-
-uint32_t pack_rgba(double r, double g, double b, double a) noexcept {
-  auto chan = [](double v) -> uint32_t {
-    const double clamped = std::clamp(std::isfinite(v) ? v : 0.0, 0.0, 1.0);
-    return static_cast<uint32_t>(std::lround(clamped * 255.0)) & 0xFFu;
-  };
-  return (chan(r) << 24u) | (chan(g) << 16u) | (chan(b) << 8u) | chan(a);
-}
-
-uint16_t clamp_u16(double value, uint16_t fallback) noexcept {
-  if (!std::isfinite(value) || value <= 0.0) return fallback;
-  const double rounded = std::round(value);
-  if (rounded < 1.0) return 1u;
-  if (rounded > 65535.0) return 65535u;
-  return static_cast<uint16_t>(rounded);
-}
-
-std::string utf8_from_nsstring(NSString *s) {
-  if (s == nil || s.length == 0u) return {};
-  NSData *data = [s dataUsingEncoding:NSUTF8StringEncoding];
-  if (data == nil || data.length == 0u) return {};
-  return std::string(static_cast<const char *>(data.bytes), data.length);
-}
 
 nve::hybrid::RawThemeSnapshot read_live_theme_on_main() {
   @autoreleasepool {
@@ -246,13 +228,12 @@ nve::hybrid::RawThemeSnapshot read_live_theme_on_main() {
     UIColor *accent = [UIColor.tintColor resolvedColorWithTraitCollection:traits];
     CGFloat r = 0.0, g = 0.0, b = 0.0, a = 1.0;
     if (accent != nil && [accent getRed:&r green:&g blue:&b alpha:&a]) {
-      snap.accentRgba = pack_rgba(r, g, b, a);
+      snap.accentRgba = pack_rgba_norm(r, g, b, a);
     }
 
     const CGFloat scaled = [[UIFontMetrics defaultMetrics] scaledValueForValue:17.0 compatibleWithTraitCollection:traits];
-    const double ratio = std::clamp(static_cast<double>(scaled) / 17.0, 0.5, 3.5);
-    snap.fontScaleX1000 = clamp_u16(ratio * 1000.0, 1000u);
-    snap.scaleFactorX100 = clamp_u16((display_scale > 0.0 ? display_scale : 2.0) * 100.0, 200u);
+    snap.fontScaleX1000 = clamp_font_scale_x1000(static_cast<double>(scaled) / 17.0);
+    snap.scaleFactorX100 = clamp_scale_factor_x100(display_scale > 0.0 ? display_scale : 2.0);
 #else
     if (NSApp != nil) {
       NSAppearance *appearance = NSApp.effectiveAppearance;
@@ -281,35 +262,25 @@ nve::hybrid::RawThemeSnapshot read_live_theme_on_main() {
 
     NSColor *accent = [[NSColor controlAccentColor] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
     if (accent != nil) {
-      snap.accentRgba = pack_rgba(accent.redComponent, accent.greenComponent, accent.blueComponent, accent.alphaComponent);
+      snap.accentRgba = pack_rgba_norm(accent.redComponent, accent.greenComponent, accent.blueComponent, accent.alphaComponent);
     }
 
     if (@available(macOS 11.0, *)) {
       NSFont *body = [NSFont preferredFontForTextStyle:NSFontTextStyleBody options:@{}];
       if (body != nil && body.pointSize > 0.0) {
-        const double ratio = std::clamp(static_cast<double>(body.pointSize) / 13.0, 0.5, 3.5);
-        snap.fontScaleX1000 = clamp_u16(ratio * 1000.0, 1000u);
+        snap.fontScaleX1000 = clamp_font_scale_x1000(static_cast<double>(body.pointSize) / 13.0);
       }
     }
 
     NSScreen *screen = [NSScreen mainScreen];
     const CGFloat scale = screen != nil && screen.backingScaleFactor > 0.0 ? screen.backingScaleFactor : 2.0;
-    snap.scaleFactorX100 = clamp_u16(scale * 100.0, 200u);
+    snap.scaleFactorX100 = clamp_scale_factor_x100(scale);
 #endif
     return snap;
   }
 }
 
-nve::hybrid::RawThemeSnapshot read_live_theme() {
-  if (NSThread.isMainThread) {
-    return read_live_theme_on_main();
-  }
-  __block nve::hybrid::RawThemeSnapshot snap{};
-  dispatch_sync(dispatch_get_main_queue(), ^{
-    snap = read_live_theme_on_main();
-  });
-  return snap;
-}
+nve::hybrid::RawThemeSnapshot read_live_theme() { return host::apple::run_on_main_sync(read_live_theme_on_main); }
 
 nve::hybrid::LocaleSnapshot read_live_locale() {
   @autoreleasepool {
@@ -428,11 +399,7 @@ void AppleSystemEnvHost::startObserving(NveDirectEventSink sink) {
         [observer start];
       }
     };
-    if (NSThread.isMainThread) {
-      start_block();
-    } else {
-      dispatch_async(dispatch_get_main_queue(), start_block);
-    }
+    host::apple::run_on_main_async(start_block);
   }
   if (sink.emit_fn != nullptr) {
     (void)nve::hybrid::SystemEnvHostRegistration::pushThemeChanged(
@@ -457,11 +424,7 @@ void AppleSystemEnvHost::stopObserving() {
         [old_observer stop];
       }
     };
-    if (NSThread.isMainThread) {
-      stop_block();
-    } else {
-      dispatch_async(dispatch_get_main_queue(), stop_block);
-    }
+    host::apple::run_on_main_async(stop_block);
   }
 }
 

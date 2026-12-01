@@ -229,9 +229,8 @@ class NveQtWidget::Impl final : public QtHost {
   ~Impl() override;
 
   /// `RetainedTree` adapter (NveQtWidgetReconciler.cpp).
-  struct Adapter {
+  struct Adapter : QtAdapterBase<Impl> {
     using Handle = QtNodeView*;
-    Impl* host = nullptr;
     uint32_t tag(const host::NodeData& node) const;
     Handle create(const host::NodeData& node);
     void update(Handle& view, const host::NodeData& node);
@@ -241,8 +240,6 @@ class NveQtWidget::Impl final : public QtHost {
     void destroy(uint32_t id, Handle& view);
     void set_children(const host::NodeGeometry& parent, Handle* parent_view, std::span<Handle* const> kids);
     void set_top_layers(std::span<const host::TopLayerEntry<Handle>> entries);
-    /// Canvas draw list / svg picture: a republish under the same id re-runs `update`.
-    uint32_t module_resource(const host::NodeData& node) const { return host->modules_.resource(node.index); }
   };
 
   [[nodiscard]] QtNodeView* find(uint32_t id) noexcept;
@@ -285,10 +282,8 @@ class NveQtWidget::Impl final : public QtHost {
   size_t active_scrim_count_ = 0u;
   std::unique_ptr<QObject> press_filter_;  // a `PressFilter` on the application
   host::OverlayFocusRestore modal_focus_;
-  host::SceneTables tables_;
-  ModuleTables modules_;
   host::RetainedTree<Adapter> tree_;
-  Adapter adapter_{this};
+  Adapter adapter_{{this}};
   /// Scroll views whose content extent (or programmatic target) may have changed this sync:
   /// their children, a child's box, their own size, or their scroll settings.
   std::unordered_set<QtNodeView*> scroll_dirty_;
@@ -305,10 +300,6 @@ class NveQtWidget::Impl final : public QtHost {
  protected:
   void clear_views() override;
   size_t sync_views(const host::RuntimeSceneGuard& scene) override;
-  bool tree_resource_unchanged(const host::SceneReader& scene, uint32_t id,
-                               uint32_t applied) const noexcept override {
-    return tree_.resource_unchanged(scene, id, applied);
-  }
   void after_sync() override;
   void on_frame0_booted() override;
 

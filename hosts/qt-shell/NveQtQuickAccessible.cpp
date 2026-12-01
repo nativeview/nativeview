@@ -61,7 +61,7 @@ class RecordAccessible : public QAccessibleInterface,
     Impl* host = impl();
     const QuickNodeView* v = record();
     if (host != nullptr && v != nullptr && !v->sem.active_descendant.empty()) {
-      for (const std::string_view token : split_aria_idrefs(v->sem.active_descendant)) {
+      for (const std::string_view token : host::split_ascii_ws(v->sem.active_descendant)) {
         if (const QuickNodeView* target = host->find_by_dom_id(token)) return host->a11y_node(target->id);
       }
     }
@@ -81,7 +81,7 @@ class RecordAccessible : public QAccessibleInterface,
     if (host == nullptr || v == nullptr) return out;
     const auto add_targets = [&](std::string_view idrefs, QAccessible::RelationFlag rel) {
       if ((match & rel) == 0 || idrefs.empty()) return;
-      for (const std::string_view token : split_aria_idrefs(idrefs)) {
+      for (const std::string_view token : host::split_ascii_ws(idrefs)) {
         if (const QuickNodeView* target = host->find_by_dom_id(token)) {
           if (QAccessibleInterface* iface = host->a11y_node(target->id)) out.emplace_back(iface, rel);
         }

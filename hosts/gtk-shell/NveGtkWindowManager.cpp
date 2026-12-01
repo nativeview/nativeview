@@ -59,7 +59,7 @@ NveGtkHost* NveGtkWindowManager::open_window(
 
   auto ctx = std::make_unique<CloseSignalCtx>(CloseSignalCtx{this, spec.surface_id});
   const gulong close_handler = g_signal_connect(
-      window, "close-request", gtk_detail::to_gcallback(&on_gtk_close_request), ctx.get());
+      window, "close-request", os_modules::to_gcallback(&on_gtk_close_request), ctx.get());
 
   NveGtkHost* raw_host = host.get();
   Entry entry{};

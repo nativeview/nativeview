@@ -4,6 +4,7 @@
 #import <Security/Security.h>
 #import <TargetConditionals.h>
 
+#include <nve/host/apple_objc.hpp>
 #include <nve/secure_store/secure_store_validate.hpp>
 
 #include <cstring>
@@ -14,11 +15,7 @@ namespace nve::secure_store::apple {
 namespace {
 
 NSString *nsstring_from_utf8(std::string_view sv) {
-  NSString *s = [[NSString alloc] initWithBytes:sv.data() length:sv.size() encoding:NSUTF8StringEncoding];
-  if (s == nil) {
-    throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "secure store key is not valid UTF-8");
-  }
-  return s;
+  return host::apple::nsstring_from_utf8_or_throw(sv, "secure store key is not valid UTF-8");
 }
 
 int32_t map_os_status(OSStatus status) noexcept {

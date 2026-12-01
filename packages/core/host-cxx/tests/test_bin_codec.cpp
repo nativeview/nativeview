@@ -370,6 +370,18 @@ void test_utf16_round_trips_and_rejects_lone_surrogates() {
   CHECK(!nve::host::utf8_to_utf16("\xED\xA0\x80").has_value());
   CHECK(!nve::host::utf8_to_utf16("\xFF").has_value());
   CHECK(nve::host::utf8_to_utf16("").has_value());
+#if defined(_WIN32)
+  const std::wstring w_all = nve::host::wstring_from_utf16(all);
+  CHECK(nve::host::wstring_to_utf8(w_all) == *utf8);
+  CHECK(nve::host::wstring_to_utf8_or_empty(w_all) == *utf8);
+  CHECK(nve::host::utf8_to_wstring(*utf8) == w_all);
+  CHECK(nve::host::utf8_to_wstring_lossy(*utf8) == w_all);
+  CHECK(nve::host::utf8_to_wstring_lossy("\xFF") == L"\uFFFD");
+  CHECK(!nve::host::utf8_to_wstring("\xFF").has_value());
+  const std::wstring lone_surrogate(1u, static_cast<wchar_t>(0xD800u));
+  CHECK(!nve::host::wstring_to_utf8(lone_surrogate).has_value());
+  CHECK(nve::host::wstring_to_utf8_or_empty(lone_surrogate).empty());
+#endif
 }
 
 void test_utf16_lossy_replaces_maximal_subparts() {

@@ -50,7 +50,7 @@
   self.lastTorch = props.torch;
   self.lastZoom = props.zoom;
   self.lastEventMask = props.event_mask;
-  self.lastDeviceId = props.device_id ? nve::apple::nsstring_from_sv(*props.device_id) : nil;
+  self.lastDeviceId = props.device_id ? nve::apple::nsstring_from_utf8_or_empty(*props.device_id) : nil;
 }
 - (BOOL)dispatchVisionCameraCommand:(NvePlatformView *)view
                             command:(const nve::apple::CameraPreviewCommand &)cmd {
@@ -60,7 +60,7 @@
   if (cmd.kind == nve::apple::CameraPreviewCommandKind::SwitchFacing) {
     self.lastFacing = cmd.facing;
   } else if (cmd.kind == nve::apple::CameraPreviewCommandKind::StartRecording) {
-    self.lastRecordingPath = nve::apple::nsstring_from_sv(cmd.output_path);
+    self.lastRecordingPath = nve::apple::nsstring_from_utf8_or_empty(cmd.output_path);
   }
   return YES;
 }

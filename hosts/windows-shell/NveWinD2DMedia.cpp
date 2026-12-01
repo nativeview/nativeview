@@ -24,9 +24,7 @@ namespace {
 
 constexpr size_t kMaxBitmaps = 64u;
 
-bool starts_with_ci(std::string_view s, std::string_view prefix) noexcept {
-  return s.size() >= prefix.size() && host::ascii_iequals(s.substr(0u, prefix.size()), prefix);
-}
+using host::ascii_starts_with_ci;
 
 /// Base64 payload of a `data:image/...;base64,` URL (native `CryptStringToBinaryA`).
 std::vector<uint8_t> data_url_bytes(std::string_view url) {
@@ -63,16 +61,16 @@ std::wstring local_file(std::string_view url) {
   const auto local = host::local_image_path(url);
   if (!local) return {};
   std::wstring path;
-  if (starts_with_ci(url, "file:")) {
-    const std::wstring wurl = wide(url);
+  if (ascii_starts_with_ci(url, "file:")) {
+    const std::wstring wurl = host::utf8_to_wstring_lossy(url);
     wchar_t buf[MAX_PATH * 4] = {};
     DWORD len = static_cast<DWORD>(std::size(buf));
     if (FAILED(::PathCreateFromUrlW(wurl.c_str(), buf, &len, 0))) return {};
     path.assign(buf, len);
   } else {
-    path = wide(*local);
+    path = host::utf8_to_wstring_lossy(*local);
   }
-  if (!host::local_decoded_path(narrow(path))) return {};
+  if (!host::local_decoded_path(host::wstring_to_utf8_or_empty(path))) return {};
   std::replace(path.begin(), path.end(), L'/', L'\\');
   if (!drive_path(path)) return {};
   wchar_t full[MAX_PATH * 4] = {};
@@ -102,7 +100,7 @@ bool write_bmp(std::string_view path, uint32_t w, uint32_t h, const uint8_t* bgr
   info.biBitCount = 32;
   info.biCompression = BI_RGB;
   info.biSizeImage = row * h;
-  std::ofstream out(std::filesystem::path(wide(path)), std::ios::binary | std::ios::trunc);
+  std::ofstream out(std::filesystem::path(host::utf8_to_wstring_lossy(path)), std::ios::binary | std::ios::trunc);
   if (!out.is_open()) return fail(out_error, "cannot open the BMP output file");
   out.write(reinterpret_cast<const char*>(&file), sizeof(file));
   out.write(reinterpret_cast<const char*>(&info), sizeof(info));
@@ -211,7 +209,7 @@ ID2D1Bitmap* D2DPaintCache::decode(ID2D1RenderTarget* rt, const WinImageSource& 
   std::span<const uint8_t> memory = src.encoded;
   std::wstring path;
   if (!src.url.empty()) {
-    if (starts_with_ci(src.url, "data:image/")) {
+    if (ascii_starts_with_ci(src.url, "data:image/")) {
       url_bytes = data_url_bytes(src.url);
       memory = url_bytes;
     } else {

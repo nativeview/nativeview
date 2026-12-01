@@ -1,7 +1,10 @@
 #import "NveAppleKeyboardObserver.h"
 #import "NveAppleComponentHost.h"
 
+#include <nve/host/api.h>
+
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 
@@ -13,18 +16,9 @@ inline float sanitize_non_negative(float v) noexcept {
   return (std::isfinite(v) && v > 0.0f) ? v : 0.0f;
 }
 
-inline void write_u16_le(uint8_t *dst, uint16_t v) noexcept {
-  dst[0] = static_cast<uint8_t>(v & 0xFFu);
-  dst[1] = static_cast<uint8_t>((v >> 8u) & 0xFFu);
-}
-
-inline void write_f32_le(uint8_t *dst, float v) noexcept {
-  uint32_t bits = 0u;
-  std::memcpy(&bits, &v, sizeof(bits));
-  dst[0] = static_cast<uint8_t>(bits & 0xFFu);
-  dst[1] = static_cast<uint8_t>((bits >> 8u) & 0xFFu);
-  dst[2] = static_cast<uint8_t>((bits >> 16u) & 0xFFu);
-  dst[3] = static_cast<uint8_t>((bits >> 24u) & 0xFFu);
+/// Stores the sanitized (finite, `>= 0`) `v` as little-endian binary32.
+inline void store_non_negative_f32_le(uint8_t *dst, float v) noexcept {
+  nve_store_u32_le(dst, std::bit_cast<uint32_t>(sanitize_non_negative(v)));
 }
 
 inline uint16_t clamp_duration_ms(double duration_s) noexcept {
@@ -82,9 +76,9 @@ void encode_keyboard_insets_le(
     uint16_t animation_duration_ms,
     uint16_t flags,
     uint8_t out[NVE_WINDOW_KEYBOARD_INSETS_BYTES]) noexcept {
-  write_f32_le(out, sanitize_non_negative(height));
-  write_u16_le(out + 4, animation_duration_ms);
-  write_u16_le(out + 6, flags);
+  store_non_negative_f32_le(out, height);
+  nve_store_u16_le(out + 4, animation_duration_ms);
+  nve_store_u16_le(out + 6, flags);
 }
 
 void encode_safe_area_insets_le(
@@ -93,10 +87,10 @@ void encode_safe_area_insets_le(
     float bottom,
     float left,
     uint8_t out[NVE_WINDOW_SAFE_AREA_INSETS_BYTES]) noexcept {
-  write_f32_le(out, sanitize_non_negative(top));
-  write_f32_le(out + 4, sanitize_non_negative(right));
-  write_f32_le(out + 8, sanitize_non_negative(bottom));
-  write_f32_le(out + 12, sanitize_non_negative(left));
+  store_non_negative_f32_le(out, top);
+  store_non_negative_f32_le(out + 4, right);
+  store_non_negative_f32_le(out + 8, bottom);
+  store_non_negative_f32_le(out + 12, left);
 }
 
 }  // namespace nve::apple

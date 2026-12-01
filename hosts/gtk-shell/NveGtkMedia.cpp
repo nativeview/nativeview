@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cctype>
 #include <cmath>
 #include <string>
 #include <utility>
@@ -15,13 +14,7 @@ using namespace nve::canvas;
 
 namespace {
 
-bool starts_with_ci(std::string_view s, std::string_view prefix) noexcept {
-  if (s.size() < prefix.size()) return false;
-  for (size_t i = 0; i < prefix.size(); ++i) {
-    if (std::tolower(static_cast<unsigned char>(s[i])) != prefix[i]) return false;
-  }
-  return true;
-}
+using host::ascii_starts_with_ci;
 
 GdkTexture* decode_bytes(std::span<const uint8_t> data) {
   GError* err = nullptr;
@@ -40,7 +33,7 @@ GdkTexture* decode_url(std::string_view uri) {
   GError* err = nullptr;
   GdkTexture* tex = nullptr;
 
-  if (starts_with_ci(uri, "data:image/")) {
+  if (ascii_starts_with_ci(uri, "data:image/")) {
     const size_t marker = uri.find(";base64,");
     if (marker == std::string_view::npos) {
       return nullptr;
@@ -60,7 +53,7 @@ GdkTexture* decode_url(std::string_view uri) {
     g_bytes_unref(bytes);
   } else if (const auto local = host::local_image_path(uri)) {  // never a remote / UNC file
     gchar* filename = nullptr;
-    if (starts_with_ci(uri, "file:")) {  // percent-decoded by GLib
+    if (ascii_starts_with_ci(uri, "file:")) {  // percent-decoded by GLib
       const std::string uri_str(uri);
       filename = g_filename_from_uri(uri_str.c_str(), nullptr, &err);
       g_clear_error(&err);

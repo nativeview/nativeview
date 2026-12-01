@@ -28,7 +28,7 @@ std::string read_ime_string(HWND hwnd, DWORD index) {
     if (got > 0) {
       const size_t clamped = std::min<size_t>(static_cast<size_t>(got), buf.size() * sizeof(wchar_t));
       buf.resize(clamped / sizeof(wchar_t));
-      out = narrow(buf);
+      out = host::wstring_to_utf8_or_empty(buf);
     }
   }
   ::ImmReleaseContext(hwnd, himc);
@@ -46,7 +46,7 @@ LONG px(float dip, float scale) noexcept {
 
 /// `\n` -> `\r\n` (what a multi-line `EDIT` displays as a line break).
 std::wstring to_control_text(std::string_view utf8) {
-  const std::wstring w = wide(utf8);
+  const std::wstring w = host::utf8_to_wstring_lossy(utf8);
   std::wstring out;
   out.reserve(w.size());
   for (size_t i = 0; i < w.size(); ++i) {
@@ -63,7 +63,7 @@ std::string WinTextInputs::control_text(HWND control) {
   std::wstring w(static_cast<size_t>(std::max(0, len)) + 1u, L'\0');
   w.resize(static_cast<size_t>(std::max(0, ::GetWindowTextW(control, w.data(), len + 1))));
   std::erase_if(w, [](wchar_t c) { return c == L'\r'; });
-  return narrow(w);
+  return host::wstring_to_utf8_or_empty(w);
 }
 
 HWND WinTextInputs::control_for_node(uint32_t node_id) const noexcept {
@@ -155,7 +155,7 @@ void WinTextInputs::update(Field& f, const WinNodeVisual& v, const PaintFrame& f
   }
   if (f.placeholder != v.input.placeholder) {
     f.placeholder = v.input.placeholder;
-    const std::wstring cue = wide(f.placeholder);
+    const std::wstring cue = host::utf8_to_wstring_lossy(f.placeholder);
     ::SendMessageW(f.hwnd, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(cue.c_str()));
   }
   // 0 (and anything above the control's range) is the control's maximum.
@@ -169,7 +169,7 @@ void WinTextInputs::update(Field& f, const WinNodeVisual& v, const PaintFrame& f
   const TextPaint& t = v.text_style;
   const float safe_font_size = (std::isfinite(t.font_size) && t.font_size > 0.0f) ? t.font_size : 14.0f;
   const LONG height = -std::clamp<LONG>(px(safe_font_size, scale), 1, 4096);
-  std::wstring key = wide(t.font_family) + L'|' + std::to_wstring(height) + L'|' + std::to_wstring(t.font_weight) +
+  std::wstring key = host::utf8_to_wstring_lossy(t.font_family) + L'|' + std::to_wstring(height) + L'|' + std::to_wstring(t.font_weight) +
                      L'|' + std::to_wstring(t.font_style) + L'|' + std::to_wstring(t.text_decoration);
   bool restyled = false;
   if (key != f.font_key) {

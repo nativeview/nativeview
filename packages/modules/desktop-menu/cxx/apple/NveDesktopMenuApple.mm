@@ -16,11 +16,11 @@ using nve::desktop_menu::SinkGuard;
 using nve::desktop_menu::apple_detail::ActivePopups;
 using nve::desktop_menu::apple_detail::image_from_rgba;
 using nve::desktop_menu::apple_detail::MenuItemMeta;
-using nve::desktop_menu::apple_detail::ns_string;
 using nve::desktop_menu::apple_detail::resolve_macos_accelerator;
 using nve::desktop_menu::apple_detail::resolve_predefined;
-using nve::desktop_menu::apple_detail::run_on_main_sync;
-using nve::desktop_menu::apple_detail::to_std_string;
+using nve::host::apple::nsstring_from_utf8_or_empty;
+using nve::host::apple::run_on_main_sync;
+using nve::host::apple::utf8_from_nsstring;
 using nve::hybrid::ContextMenuRequest;
 using nve::hybrid::DesktopMenuCapabilities;
 using nve::hybrid::MenuEventSource;
@@ -137,7 +137,7 @@ OwnedAppleMenu build_apple_menu_on_main(const std::vector<MenuItemSpec>& items,
     } else if (spec.kind == MenuItemKind::Predefined) {
       const auto bind = resolve_predefined(spec.role);
       NSString* title = spec.label.empty() ? [NSString stringWithUTF8String:bind.default_title]
-                                           : ns_string(spec.label);
+                                           : nsstring_from_utf8_or_empty(spec.label);
       NSString* key_eq = [NSString stringWithUTF8String:bind.key_equiv];
       item = [[NSMenuItem alloc] initWithTitle:title action:bind.action keyEquivalent:key_eq];
       if (key_eq.length > 0) item.keyEquivalentModifierMask = bind.mods;
@@ -145,7 +145,7 @@ OwnedAppleMenu build_apple_menu_on_main(const std::vector<MenuItemSpec>& items,
       item.enabled = spec.enabled ? YES : NO;
       item.tag = static_cast<NSInteger>(spec.id);
     } else {
-      NSString* title = ns_string(spec.label);
+      NSString* title = nsstring_from_utf8_or_empty(spec.label);
       NSString* key_eq = @"";
       NSEventModifierFlags mods = 0;
       resolve_macos_accelerator(spec.accelerator, &key_eq, &mods);
@@ -368,7 +368,7 @@ void AppleDesktopMenuHost::updateItem(NveSurfaceToken, const MenuItemPatch& patc
       }
       for (NSMenuItem* item : items) {
         if (patch.label.has_value()) {
-          NSString* title = ns_string(*patch.label);
+          NSString* title = nsstring_from_utf8_or_empty(*patch.label);
           item.title = title;
           if (item.submenu != nil) {
             item.submenu.title = title;
@@ -441,7 +441,7 @@ void AppleDesktopMenuHost::setTrayIcon(NveSurfaceToken, const TrayIconSpec& spec
 
       NSStatusBarButton* btn = tray.status_item.button;
       if (btn) {
-        btn.toolTip = ns_string(spec.tooltip);
+        btn.toolTip = nsstring_from_utf8_or_empty(spec.tooltip);
         btn.tag = static_cast<NSInteger>(spec.trayId);
         btn.image = image_from_rgba(spec.iconWidth, spec.iconHeight, spec.iconRgba, spec.isTemplate);
         if (tray.menu.root == nil) {
@@ -503,7 +503,7 @@ std::string AppleDesktopMenuHost::item_title(uint32_t item_id) const {
   return run_on_main_sync([&] {
     std::lock_guard<std::mutex> lock(impl_->mu);
     NSMenuItem* item = impl_->find_first_item_locked(item_id);
-    return item ? to_std_string(item.title) : std::string();
+    return item ? utf8_from_nsstring(item.title) : std::string();
   });
 }
 
@@ -527,7 +527,7 @@ std::string AppleDesktopMenuHost::item_key_equivalent(uint32_t item_id) const {
   return run_on_main_sync([&] {
     std::lock_guard<std::mutex> lock(impl_->mu);
     NSMenuItem* item = impl_->find_first_item_locked(item_id);
-    return item ? to_std_string(item.keyEquivalent) : std::string();
+    return item ? utf8_from_nsstring(item.keyEquivalent) : std::string();
   });
 }
 

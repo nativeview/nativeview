@@ -27,7 +27,7 @@ add_library(nve_gtk_shell_lib STATIC
   NveGtkText.cpp
   NveGtkWindowManager.cpp
 )
-target_include_directories(nve_gtk_shell_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(nve_gtk_shell_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} "${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/include")
 target_compile_options(nve_gtk_shell_lib PRIVATE ${_nve_gtk_warnings})
 target_link_libraries(nve_gtk_shell_lib PUBLIC nve::host_cxx nve::runtime nve::canvas_cxx nve::svg_cxx PkgConfig::GTK4)
 nve_link_gtk_os_modules(nve_gtk_shell_lib)

@@ -1,23 +1,19 @@
 #include "NveQtImageCache.hpp"
 
 #include <nve/host/ascii.hpp>
+#include <nve/host/host_session.hpp>
 #include <nve/host/urls.hpp>
 
 #include <QByteArray>
 #include <QString>
 
 #include <algorithm>
-#include <chrono>
 #include <climits>
 
 namespace nve::qt {
 
 namespace {
 
-uint64_t steady_now_ms() {
-  using namespace std::chrono;
-  return static_cast<uint64_t>(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
-}
 
 QImage decode_url(std::string_view url) {
   QImage img;
@@ -75,7 +71,7 @@ QImage NveQtImageCache::get(const host::ImageSource& src) {
   if (cache_ == nullptr || (src.url.empty() && src.encoded.empty())) return {};
   const std::string key = host::image_cache_key(src);
   const auto* key_ptr = reinterpret_cast<const uint8_t*>(key.data());
-  const uint64_t now_ms = steady_now_ms();
+  const uint64_t now_ms = nve::host::EventFactory::now_ms();
   NveImageLookupResult out{};
   const uint8_t status = nve_image_cache_lookup(cache_, key_ptr, key.size(), 0.0f, 0.0f, now_ms, &out);
   if (status == NVE_IMAGE_LOOKUP_HIT && out.user_handle != 0u) {

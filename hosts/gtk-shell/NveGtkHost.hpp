@@ -9,6 +9,7 @@
 #include <nve/host/host_session.hpp>
 #include <nve/host/retained_tree.hpp>
 #include <nve/host/urls.hpp>
+#include <nve/os_modules/glib_helpers.hpp>
 
 #include <atomic>
 #include <cstdint>
@@ -63,24 +64,6 @@ struct GtkNodeSemantics {
 
   friend bool operator==(const GtkNodeSemantics& a, const GtkNodeSemantics& b) noexcept;
 };
-
-namespace gtk_detail {
-
-/// Cast a typed C callback to GLib's `GCallback` without `-Wcast-function-type`.
-template <typename Fn>
-inline GCallback to_gcallback(Fn fn) noexcept {
-#if defined(__GNUC__) || defined(__clang__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wcast-function-type"
-#endif
-  const GCallback cb = G_CALLBACK(fn);
-#if defined(__GNUC__) || defined(__clang__)
-#pragma GCC diagnostic pop
-#endif
-  return cb;
-}
-
-}  // namespace gtk_detail
 
 /// Bounded-LRU `GdkTexture` cache for `nve.res.image_src` resources: `data:image/...;base64,`,
 /// `file://` / absolute-path URLs, and inline encoded image bytes (keyed by content hash).

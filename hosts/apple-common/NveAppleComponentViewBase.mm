@@ -6,9 +6,7 @@
 
 /// The generated close-request key `Escape` ([INV:close-request-single-path]: never spelled here).
 static NSString *NveEscapeKey() {
-  static NSString *const key = [[NSString alloc] initWithBytes:nve::host::CLOSE_KEY_ESCAPE.data()
-                                                        length:nve::host::CLOSE_KEY_ESCAPE.size()
-                                                      encoding:NSUTF8StringEncoding];
+  static NSString *const key = nve::host::apple::nsstring_from_utf8_or_empty(nve::host::CLOSE_KEY_ESCAPE);
   return key;
 }
 

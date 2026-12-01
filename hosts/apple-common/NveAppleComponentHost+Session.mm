@@ -2,6 +2,7 @@
 
 #include <nve/host/ascii.hpp>
 #include <nve/host/bound_table.hpp>
+#include <nve/host/urls.hpp>
 
 #include <algorithm>
 #include <string>
@@ -10,36 +11,15 @@ namespace nve::apple {
 
 namespace {
 
-std::string_view trim_ascii(std::string_view s) noexcept {
-  while (!s.empty() && (s.front() == ' ' || s.front() == '\t' || s.front() == '\r' || s.front() == '\n')) s.remove_prefix(1u);
-  while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r' || s.back() == '\n')) s.remove_suffix(1u);
-  return s;
-}
+using host::ascii_starts_with_ci;
+using host::ascii_trim_ws;
 
-bool starts_with_iequals(std::string_view s, std::string_view prefix) noexcept {
-  return s.size() >= prefix.size() && host::ascii_iequals(s.substr(0u, prefix.size()), prefix);
-}
-
+/// `uri` with every `transport=` query parameter removed, then `transport=<append_transport>`
+/// appended when non-empty.
 std::string strip_transport_query(std::string_view uri, std::string_view append_transport) {
   const size_t qpos = uri.find('?');
-  if (qpos == std::string_view::npos) {
-    return append_transport.empty() ? std::string(uri)
-                                    : (std::string(uri) + "?transport=" + std::string(append_transport));
-  }
   std::string out(uri.substr(0u, qpos));
-  std::string kept;
-  std::string_view query = uri.substr(qpos + 1u);
-  while (!query.empty()) {
-    const size_t amp = query.find('&');
-    const std::string_view part = amp == std::string_view::npos ? query : query.substr(0u, amp);
-    query = amp == std::string_view::npos ? std::string_view{} : query.substr(amp + 1u);
-    if (part.empty()) continue;
-    const size_t eq = part.find('=');
-    const std::string_view key = eq == std::string_view::npos ? part : part.substr(0u, eq);
-    if (host::ascii_iequals(key, "transport")) continue;
-    if (!kept.empty()) kept.push_back('&');
-    kept.append(part);
-  }
+  std::string kept = qpos == std::string_view::npos ? std::string() : host::url_detail::strip_transport_query(uri.substr(qpos + 1u));
   if (!append_transport.empty()) {
     if (!kept.empty()) kept.push_back('&');
     kept.append("transport=");
@@ -93,9 +73,9 @@ NSString *clamp_max_length(NSString *text, uint32_t max_len, bool &clamped) {
 }  // namespace
 
 std::optional<PairUrlConfig> parse_pair_url(std::string_view url) {
-  const std::string_view trimmed = trim_ascii(url);
+  const std::string_view trimmed = ascii_trim_ws(url);
   if (trimmed.empty()) return std::nullopt;
-  NSURL *nsUrl = [NSURL URLWithString:nsstring_from_sv(trimmed)];
+  NSURL *nsUrl = [NSURL URLWithString:nsstring_from_utf8_or_empty(trimmed)];
   if (nsUrl == nil) return std::nullopt;
   NSURLComponents *comps = [NSURLComponents componentsWithURL:nsUrl resolvingAgainstBaseURL:NO];
   if (comps == nil || ![comps.scheme.lowercaseString isEqualToString:@"nve"] ||
@@ -131,7 +111,7 @@ std::optional<PairUrlConfig> parse_pair_url(std::string_view url) {
 }
 
 std::optional<std::string_view> canonical_pair_transport(std::string_view raw) noexcept {
-  const std::string_view s = trim_ascii(raw);
+  const std::string_view s = ascii_trim_ws(raw);
   if (s.empty() || host::ascii_iequals(s, "auto") || host::ascii_iequals(s, "happy-eyeballs")) return "auto";
   if (host::ascii_iequals(s, "quic") || host::ascii_iequals(s, "udp")) return "quic";
   if (host::ascii_iequals(s, "wt") || host::ascii_iequals(s, "webtransport") || host::ascii_iequals(s, "h3")) {
@@ -145,14 +125,14 @@ std::optional<std::string_view> canonical_pair_transport(std::string_view raw) n
 }
 
 std::optional<std::string> apply_pair_transport(std::string_view uri, std::string_view transport) {
-  const std::string_view trimmed_uri = trim_ascii(uri);
-  const std::string_view trimmed_transport = trim_ascii(transport);
+  const std::string_view trimmed_uri = ascii_trim_ws(uri);
+  const std::string_view trimmed_transport = ascii_trim_ws(transport);
   if (trimmed_transport.empty()) return std::string(trimmed_uri);
   const std::optional<std::string_view> canon = canonical_pair_transport(trimmed_transport);
   if (!canon) return std::nullopt;
   if (trimmed_uri.empty()) return std::string();
 
-  if (starts_with_iequals(trimmed_uri, "nve://")) {
+  if (ascii_starts_with_ci(trimmed_uri, "nve://")) {
     const std::string normalized = "nve://" + std::string(trimmed_uri.substr(6u));
     return strip_transport_query(normalized, *canon == "auto" ? std::string_view{} : *canon);
   }
@@ -177,9 +157,7 @@ std::optional<std::string> apply_pair_transport(std::string_view uri, std::strin
 
   const std::string cleaned_rest = strip_transport_query(rest, {});
   if (*canon == "auto") {
-    std::string lower_scheme;
-    lower_scheme.reserve(orig_scheme.size());
-    for (char c : orig_scheme) lower_scheme.push_back(static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c));
+    std::string lower_scheme = host::ascii_to_lower(orig_scheme);
     // Normalize wire-unsupported aliases (`udp://` -> `quic://`, `tcp://` -> `ws://`) to match `parse_wire_uri`.
     if (lower_scheme == "udp://") {
       lower_scheme = "quic://";
@@ -217,7 +195,7 @@ std::optional<std::string> apply_pair_transport(std::string_view uri, std::strin
     nve::host::BoundTable table;
     table.bind(scene, NVE_TABLE_TEXT_INPUT_DESC);
     if (!table.has(idx)) return nil;
-    return nve::apple::nsstring_from_sv(table.at(idx).str(NVE_TABLE_TEXT_INPUT_VALUE, scene));
+    return nve::apple::nsstring_from_utf8_or_empty(table.at(idx).str(NVE_TABLE_TEXT_INPUT_VALUE, scene));
   };
   if (_activeScene != nullptr) return read_from(_activeScene->reader());
   auto guard = _session.acquire_scene();
@@ -349,7 +327,7 @@ std::optional<std::string> apply_pair_transport(std::string_view uri, std::strin
         if (snap) {
           it->second.last_committed = it->second.controlled.app_value();
           const auto scope = it->second.controlled.host_write();
-          if (writeBack) writeBack(nve::apple::nsstring_from_sv(it->second.controlled.app_value()));
+          if (writeBack) writeBack(nve::apple::nsstring_from_utf8_or_empty(it->second.controlled.app_value()));
         }
       }
     }
@@ -364,7 +342,7 @@ std::optional<std::string> apply_pair_transport(std::string_view uri, std::strin
       it->second.synced = true;
       it->second.last_committed = deferred;
       const auto scope = it->second.controlled.host_write();
-      if (writeBack) writeBack(nve::apple::nsstring_from_sv(deferred));
+      if (writeBack) writeBack(nve::apple::nsstring_from_utf8_or_empty(deferred));
     }
   }
 }

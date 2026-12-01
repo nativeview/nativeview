@@ -11,6 +11,8 @@
 #include <span>
 #include <vector>
 
+#include <nve/host/api.h>
+
 #include "draw_list.hpp"
 
 namespace nve::canvas {
@@ -18,10 +20,9 @@ namespace nve::canvas {
 namespace detail {
 
 inline void write_le_u32(std::vector<uint8_t>& buf, uint32_t v) {
-  buf.push_back(static_cast<uint8_t>(v & 0xFFu));
-  buf.push_back(static_cast<uint8_t>((v >> 8u) & 0xFFu));
-  buf.push_back(static_cast<uint8_t>((v >> 16u) & 0xFFu));
-  buf.push_back(static_cast<uint8_t>((v >> 24u) & 0xFFu));
+  const size_t at = buf.size();
+  buf.resize(at + 4u);
+  nve_store_u32_le(buf.data() + at, v);
 }
 
 inline void write_le_f32(std::vector<uint8_t>& buf, float v) {

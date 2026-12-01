@@ -2,6 +2,7 @@
 
 #include "NveGtkHost.hpp"
 
+#include <nve/host/ascii.hpp>
 #include <nve/host/controlled_text.hpp>
 
 #include <cmath>
@@ -118,7 +119,6 @@ struct MappedKey {
                                               std::optional<host::AriaRelations> relations = std::nullopt);
 void apply_accessibility(GtkWidget* widget, const GtkNodeSemantics& sem);
 void set_accessible_relation(GtkAccessible* acc, GtkAccessibleRelation rel, const std::vector<GtkWidget*>& targets);
-[[nodiscard]] std::vector<std::string_view> split_idrefs(std::string_view raw);
 [[nodiscard]] MappedKey map_gdk_key(guint keyval, guint keycode, GdkModifierType state);
 [[nodiscard]] GtkIMContext* find_widget_im_context(GtkWidget* widget, WidgetKind kind) noexcept;
 [[nodiscard]] std::string build_css_rule(const std::string& selector, const host::NodeData& node,

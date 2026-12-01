@@ -92,7 +92,7 @@ pub fn percent_decode(raw: &str) -> String {
     while i < bytes.len() {
         if bytes[i] == b'%'
             && i + 2 < bytes.len()
-            && let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2]))
+            && let (Some(hi), Some(lo)) = (nve_abi::hex_nibble(bytes[i + 1]), nve_abi::hex_nibble(bytes[i + 2]))
         {
             out.push((hi << 4) | lo);
             i += 3;
@@ -102,16 +102,6 @@ pub fn percent_decode(raw: &str) -> String {
         i += 1;
     }
     String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
-}
-
-#[inline]
-const fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
 }
 
 /// Typed configuration parsed from the `config` string handed to `mount_island(app, mountId, config)`

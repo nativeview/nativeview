@@ -4,6 +4,7 @@
 
 #include <nve/generated/nve_abi.generated.h>
 #include <nve/generated/nve_runtime_abi.generated.h>
+#include <nve/host/apple_objc.hpp>
 
 #include <cstdint>
 #include <deque>
@@ -33,11 +34,8 @@ class ValueArena {
   std::deque<std::vector<NveMapEntry>> entries_;
 };
 
-/// UTF-8 → non-null `NSString` (`@""` when empty or invalid).
-NSString *_Nonnull nsstring_from_sv(std::string_view sv);
-
-/// UTF-8 → `NSString`, `nil` when empty.
-NSString *_Nullable nsstring_or_nil_from_sv(std::string_view sv);
+using host::apple::nsstring_from_utf8_or_empty;
+using host::apple::nsstring_or_nil_from_utf8;
 
 /// Recursively converts `NSDictionary` / `NSArray` / `NSString` / `NSNumber` / `NSData` / `NSNull`
 /// into an arena-backed `NveValue`. `depth` counts container nesting (one per array / dictionary

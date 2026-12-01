@@ -34,7 +34,9 @@ if(TARGET PkgConfig::GTK4 AND NOT TARGET nve_secure_store_gtk)
   add_library(nve_secure_store_gtk STATIC EXCLUDE_FROM_ALL gtk/NveSecureStoreGtk.cpp)
   add_library(nve::secure_store_gtk ALIAS nve_secure_store_gtk)
   set_target_properties(nve_secure_store_gtk PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON AUTOMOC OFF)
-  target_include_directories(nve_secure_store_gtk PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+  target_include_directories(nve_secure_store_gtk PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/include")
   target_compile_options(nve_secure_store_gtk PRIVATE ${_nve_mod_warnings})
   target_link_libraries(nve_secure_store_gtk PUBLIC nve::secure_store_cxx PkgConfig::GTK4)
 endif()
@@ -43,7 +45,9 @@ if(TARGET Qt6::Widgets AND NOT TARGET nve_secure_store_qt)
   add_library(nve_secure_store_qt STATIC EXCLUDE_FROM_ALL qt/NveSecureStoreQt.cpp)
   add_library(nve::secure_store_qt ALIAS nve_secure_store_qt)
   set_target_properties(nve_secure_store_qt PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
-  target_include_directories(nve_secure_store_qt PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+  target_include_directories(nve_secure_store_qt PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/include")
   target_compile_definitions(nve_secure_store_qt PRIVATE QT_NO_KEYWORDS)
   target_compile_options(nve_secure_store_qt PRIVATE ${_nve_mod_warnings})
   target_link_libraries(nve_secure_store_qt PUBLIC nve::secure_store_cxx Qt6::Widgets)

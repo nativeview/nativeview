@@ -342,7 +342,7 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
   const char *utf8 = name.UTF8String;
   if (utf8 == nullptr || *utf8 == '\0') return;
   nve::host::OwnedEvents evs;
-  if (!evs.push_custom(_surfaceId, nodeId, nve::apple::current_timestamp_us(), std::string_view(utf8), {}, flags)) {
+  if (!evs.push_custom(_surfaceId, nodeId, nve::host::EventFactory::now_us(), std::string_view(utf8), {}, flags)) {
     return;
   }
   [self _dispatchBatch:evs.batch()];
@@ -434,7 +434,7 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
   }
   const float sx = std::isfinite(x) ? x : 0.0f;
   const float sy = std::isfinite(y) ? y : 0.0f;
-  const uint64_t ts = nve::apple::current_timestamp_us();
+  const uint64_t ts = nve::host::EventFactory::now_us();
   const bool hasFiles = filePaths != nil && filePaths.count > 0u;
   const bool hasText = text != nil && text.length > 0u;
   if (nve::host::drag_event_forbids_payload_bytes(kind) || (!hasFiles && !hasText)) {

@@ -58,6 +58,12 @@ struct EventFactory {
                                      .count());
   }
 
+  [[nodiscard]] static uint64_t now_ms() noexcept {
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                     std::chrono::steady_clock::now().time_since_epoch())
+                                     .count());
+  }
+
   [[nodiscard]] NveEvent base(uint64_t table, uint32_t node_id, uint32_t event_id, uint32_t flags = 0u) const noexcept {
     NveEvent ev{};
     ev.timestamp = now_us();

@@ -3598,6 +3598,7 @@ name = "nve-island"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "nve-abi",
  "nve-store",
 ]
 

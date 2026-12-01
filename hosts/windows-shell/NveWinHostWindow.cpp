@@ -77,7 +77,7 @@ void extract_data_object(IDataObject* data, std::vector<std::string>& files, std
           std::wstring buf(len + 1u, L'\0');
           if (::DragQueryFileW(hdrop, i, buf.data(), len + 1u) > 0u) {
             buf.resize(len);
-            files.push_back(narrow(buf));
+            files.push_back(host::wstring_to_utf8_or_empty(buf));
           }
         }
         ::GlobalUnlock(med.hGlobal);
@@ -94,7 +94,7 @@ void extract_data_object(IDataObject* data, std::vector<std::string>& files, std
       if (max_wchars > 0u) {
         if (const auto* wptr = static_cast<const wchar_t*>(::GlobalLock(med_text.hGlobal))) {
           const size_t wlen = ::wcsnlen(wptr, max_wchars);
-          text = narrow(std::wstring_view(wptr, wlen));
+          text = host::wstring_to_utf8_or_empty(std::wstring_view(wptr, wlen));
           ::GlobalUnlock(med_text.hGlobal);
         }
       }
@@ -261,7 +261,7 @@ bool NveWinHostWindow::create(HINSTANCE instance, std::string* error) {
   (void)::RegisterClassExW(&wc);  // a second window reuses the class
 
   const RECT frame = outer_rect(options_.width, options_.height);
-  const std::wstring title = wide(options_.title);
+  const std::wstring title = host::utf8_to_wstring_lossy(options_.title);
   hwnd_ = ::CreateWindowExW(0, kWindowClass, title.c_str(), kWindowStyle, CW_USEDEFAULT, CW_USEDEFAULT,
                             frame.right - frame.left, frame.bottom - frame.top, nullptr, nullptr, instance, this);
   if (hwnd_ == nullptr) {
@@ -357,7 +357,7 @@ bool NveWinHostWindow::save_screenshot_bmp(std::string_view out_bmp_path, std::s
 
 void NveWinHostWindow::set_title(std::string_view title) {
   options_.title.assign(title);
-  if (hwnd_ != nullptr) ::SetWindowTextW(hwnd_, wide(options_.title).c_str());
+  if (hwnd_ != nullptr) ::SetWindowTextW(hwnd_, host::utf8_to_wstring_lossy(options_.title).c_str());
 }
 
 void NveWinHostWindow::set_bounds(int x, int y, int width, int height) {
@@ -394,7 +394,7 @@ void NveWinHostWindow::schedule_input_sync() {
 
 void NveWinHostWindow::open_link(const std::string& href) {
   if (!host::openable_link(href)) return;  // http(s) / mailto only
-  const std::wstring target = wide(href);
+  const std::wstring target = host::utf8_to_wstring_lossy(href);
   SHELLEXECUTEINFOW info{};
   info.cbSize = sizeof(info);
   info.fMask = SEE_MASK_ASYNCOK | SEE_MASK_FLAG_NO_UI;  // never block the UI thread

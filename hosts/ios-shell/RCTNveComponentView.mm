@@ -355,7 +355,7 @@ using nve::apple::NodeView;
       _maxLengthByNode.erase(node.node_id);
     }
     [self.nveHost setTextInputMaxLength:node.semantics.max_length forNodeId:node.node_id];
-    NSString *nextVal = nve::apple::nsstring_from_sv(node.text);
+    NSString *nextVal = nve::apple::nsstring_from_utf8_or_empty(node.text);
     NSString *shown = [view isKindOfClass:[UITextField class]] ? (((UITextField *)view).text ?: @"")
                                                                : (((UITextView *)view).text ?: @"");
     const BOOL shouldWrite = [self.nveHost shouldApplyAppText:nextVal
@@ -372,7 +372,7 @@ using nve::apple::NodeView;
       tv.textColor = color;
       tv.font = font;
       if ([tv isKindOfClass:[NveIosTextView class]]) {
-        [(NveIosTextView *)tv setNvePlaceholder:nve::apple::nsstring_or_nil_from_sv(node.semantics.placeholder)
+        [(NveIosTextView *)tv setNvePlaceholder:nve::apple::nsstring_or_nil_from_utf8(node.semantics.placeholder)
                                            font:font
                                           color:color];
       }

@@ -199,32 +199,15 @@ struct CameraFrameDescriptor {
 namespace camera_detail {
 
 inline void append_u16_le(std::vector<uint8_t>& out, uint16_t v) {
-  out.push_back(static_cast<uint8_t>(v & 0xFFu));
-  out.push_back(static_cast<uint8_t>((v >> 8u) & 0xFFu));
+  const size_t at = out.size();
+  out.resize(at + 2u);
+  nve_store_u16_le(out.data() + at, v);
 }
 
 inline void append_u32_le(std::vector<uint8_t>& out, uint32_t v) {
-  out.push_back(static_cast<uint8_t>(v & 0xFFu));
-  out.push_back(static_cast<uint8_t>((v >> 8u) & 0xFFu));
-  out.push_back(static_cast<uint8_t>((v >> 16u) & 0xFFu));
-  out.push_back(static_cast<uint8_t>((v >> 24u) & 0xFFu));
-}
-
-inline void write_u16_le(uint8_t* dst, uint16_t v) noexcept {
-  dst[0] = static_cast<uint8_t>(v & 0xFFu);
-  dst[1] = static_cast<uint8_t>((v >> 8u) & 0xFFu);
-}
-
-inline void write_u32_le(uint8_t* dst, uint32_t v) noexcept {
-  dst[0] = static_cast<uint8_t>(v & 0xFFu);
-  dst[1] = static_cast<uint8_t>((v >> 8u) & 0xFFu);
-  dst[2] = static_cast<uint8_t>((v >> 16u) & 0xFFu);
-  dst[3] = static_cast<uint8_t>((v >> 24u) & 0xFFu);
-}
-
-inline void write_u64_le(uint8_t* dst, uint64_t v) noexcept {
-  write_u32_le(dst, static_cast<uint32_t>(v & 0xFFFF'FFFFull));
-  write_u32_le(dst + 4, static_cast<uint32_t>((v >> 32u) & 0xFFFF'FFFFull));
+  const size_t at = out.size();
+  out.resize(at + 4u);
+  nve_store_u32_le(out.data() + at, v);
 }
 
 inline void append_f32_le(std::vector<uint8_t>& out, float v) {
@@ -475,13 +458,13 @@ inline NativeViewCodecError encode_camera_frame(
   std::memcpy(out.data(), kCameraFrameMagic.data(), 4u);
   out[4] = kCameraFrameVersion;
   out[5] = static_cast<uint8_t>(d.pixel_format);
-  camera_detail::write_u16_le(out.data() + 6u, d.rotation_deg);
-  camera_detail::write_u32_le(out.data() + 8u, d.width);
-  camera_detail::write_u32_le(out.data() + 12u, d.height);
-  camera_detail::write_u32_le(out.data() + 16u, d.stride_bytes);
-  camera_detail::write_u32_le(out.data() + 20u, 0u);
-  camera_detail::write_u64_le(out.data() + 24u, d.timestamp_ns);
-  camera_detail::write_u64_le(out.data() + 32u, d.native_handle_id);
+  nve_store_u16_le(out.data() + 6u, d.rotation_deg);
+  nve_store_u32_le(out.data() + 8u, d.width);
+  nve_store_u32_le(out.data() + 12u, d.height);
+  nve_store_u32_le(out.data() + 16u, d.stride_bytes);
+  nve_store_u32_le(out.data() + 20u, 0u);
+  nve_store_u64_le(out.data() + 24u, d.timestamp_ns);
+  nve_store_u64_le(out.data() + 32u, d.native_handle_id);
   return NativeViewCodecError::Ok;
 }
 
@@ -494,16 +477,16 @@ inline NativeViewCodecError decode_camera_frame(
   if (bytes[4] != kCameraFrameVersion) return NativeViewCodecError::UnsupportedVersion;
   auto fmt = camera_pixel_format_from_u32(bytes[5]);
   if (!fmt) return NativeViewCodecError::InvalidEnum;
-  if (detail::read_u32_le(bytes.data() + 20u) != 0u) return NativeViewCodecError::InvalidEnum;
+  if (nve_load_u32_le(bytes.data() + 20u) != 0u) return NativeViewCodecError::InvalidEnum;
 
   CameraFrameDescriptor d{};
   d.pixel_format = *fmt;
-  d.rotation_deg = detail::read_u16_le(bytes.data() + 6u);
-  d.width = detail::read_u32_le(bytes.data() + 8u);
-  d.height = detail::read_u32_le(bytes.data() + 12u);
-  d.stride_bytes = detail::read_u32_le(bytes.data() + 16u);
-  d.timestamp_ns = detail::read_u64_le(bytes.data() + 24u);
-  d.native_handle_id = detail::read_u64_le(bytes.data() + 32u);
+  d.rotation_deg = nve_load_u16_le(bytes.data() + 6u);
+  d.width = nve_load_u32_le(bytes.data() + 8u);
+  d.height = nve_load_u32_le(bytes.data() + 12u);
+  d.stride_bytes = nve_load_u32_le(bytes.data() + 16u);
+  d.timestamp_ns = nve_load_u64_le(bytes.data() + 24u);
+  d.native_handle_id = nve_load_u64_le(bytes.data() + 32u);
   if (auto err = validate_camera_frame(d); err != NativeViewCodecError::Ok) return err;
   out = d;
   return NativeViewCodecError::Ok;

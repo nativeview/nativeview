@@ -1,10 +1,13 @@
-// NVE host runtime: locale-independent ASCII character classes for protocol text (URL schemes,
-// CSS keywords). `<cctype>` follows the C locale, which a host process may change (`setlocale`,
-// toolkit initialization), so security and parsing decisions never use it.
+// NVE host runtime: locale-independent ASCII character classes and string helpers for protocol
+// text (URL schemes, CSS keywords, accelerators, ARIA IDREFS). `<cctype>` follows the C locale,
+// which a host process may change (`setlocale`, toolkit initialization), so security and parsing
+// decisions never use it.
 #pragma once
 
 #include <cstddef>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace nve::host {
 
@@ -12,6 +15,47 @@ namespace nve::host {
 [[nodiscard]] constexpr bool ascii_digit(char c) noexcept { return c >= '0' && c <= '9'; }
 [[nodiscard]] constexpr bool ascii_alnum(char c) noexcept { return ascii_alpha(c) || ascii_digit(c); }
 [[nodiscard]] constexpr char ascii_lower(char c) noexcept { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
+[[nodiscard]] constexpr char ascii_upper(char c) noexcept { return c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c; }
+
+/// WHATWG "ASCII whitespace": TAB, LF, FF, CR, SPACE (HTML attribute lists, CSS, ARIA IDREFS).
+/// Unlike `std::isspace` it never matches `\v` and never depends on the C locale.
+[[nodiscard]] constexpr bool ascii_is_ws(char c) noexcept {
+  return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r';
+}
+
+/// C0 control or DEL (`0x00..0x1F`, `0x7F`).
+[[nodiscard]] constexpr bool ascii_control(char c) noexcept {
+  const auto u = static_cast<unsigned char>(c);
+  return u < 0x20u || u == 0x7Fu;
+}
+
+[[nodiscard]] constexpr bool ascii_has_control(std::string_view s) noexcept {
+  for (const char c : s) {
+    if (ascii_control(c)) return true;
+  }
+  return false;
+}
+
+/// `s` without leading and trailing ASCII whitespace (`ascii_is_ws`).
+[[nodiscard]] constexpr std::string_view ascii_trim_ws(std::string_view s) noexcept {
+  while (!s.empty() && ascii_is_ws(s.front())) s.remove_prefix(1u);
+  while (!s.empty() && ascii_is_ws(s.back())) s.remove_suffix(1u);
+  return s;
+}
+
+/// `s` without leading U+0020 SPACE only (URL values, where other whitespace is a control
+/// character the caller rejects).
+[[nodiscard]] constexpr std::string_view ascii_trim_leading_spaces(std::string_view s) noexcept {
+  while (!s.empty() && s.front() == ' ') s.remove_prefix(1u);
+  return s;
+}
+
+/// `s` without leading and trailing U+0020 SPACE only (command-line / URL values).
+[[nodiscard]] constexpr std::string_view ascii_trim_spaces(std::string_view s) noexcept {
+  s = ascii_trim_leading_spaces(s);
+  while (!s.empty() && s.back() == ' ') s.remove_suffix(1u);
+  return s;
+}
 
 /// ASCII case-insensitive equality (bytes >= 0x80 compare exactly).
 [[nodiscard]] constexpr bool ascii_iequals(std::string_view a, std::string_view b) noexcept {
@@ -22,9 +66,41 @@ namespace nve::host {
   return true;
 }
 
+/// ASCII case-insensitive prefix test (bytes >= 0x80 compare exactly).
+[[nodiscard]] constexpr bool ascii_starts_with_ci(std::string_view s, std::string_view prefix) noexcept {
+  return s.size() >= prefix.size() && ascii_iequals(s.substr(0u, prefix.size()), prefix);
+}
+
 /// Value of hex digit `c`, or -1.
 [[nodiscard]] constexpr int ascii_hex(char c) noexcept {
   return ascii_digit(c) ? c - '0' : (c >= 'a' && c <= 'f') ? c - 'a' + 10 : (c >= 'A' && c <= 'F') ? c - 'A' + 10 : -1;
+}
+
+/// `s` with `A-Z` folded to `a-z` (bytes >= 0x80 unchanged).
+[[nodiscard]] inline std::string ascii_to_lower(std::string_view s) {
+  std::string out(s);
+  for (char& c : out) c = ascii_lower(c);
+  return out;
+}
+
+/// `s` with `a-z` folded to `A-Z` (bytes >= 0x80 unchanged).
+[[nodiscard]] inline std::string ascii_to_upper(std::string_view s) {
+  std::string out(s);
+  for (char& c : out) c = ascii_upper(c);
+  return out;
+}
+
+/// Non-empty tokens of `s` separated by ASCII whitespace (an ARIA / HTML IDREFS list).
+[[nodiscard]] inline std::vector<std::string_view> split_ascii_ws(std::string_view s) {
+  std::vector<std::string_view> out;
+  size_t i = 0u;
+  while (i < s.size()) {
+    while (i < s.size() && ascii_is_ws(s[i])) ++i;
+    const size_t start = i;
+    while (i < s.size() && !ascii_is_ws(s[i])) ++i;
+    if (i > start) out.push_back(s.substr(start, i - start));
+  }
+  return out;
 }
 
 }  // namespace nve::host

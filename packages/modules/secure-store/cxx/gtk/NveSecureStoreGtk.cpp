@@ -1,6 +1,7 @@
 #include "NveSecureStoreGtk.hpp"
 
 #include <gio/gio.h>
+#include <nve/os_modules/glib_helpers.hpp>
 #include <nve/secure_store/secure_store_validate.hpp>
 
 #include <cstring>
@@ -52,16 +53,7 @@ struct ErrorGuard {
   ErrorGuard& operator=(const ErrorGuard&) = delete;
 };
 
-bool has_session_dbus_endpoint() noexcept {
-  if (const char* addr = g_getenv("DBUS_SESSION_BUS_ADDRESS"); addr != nullptr && addr[0] != '\0') {
-    return true;
-  }
-  if (const char* runtime = g_getenv("XDG_RUNTIME_DIR"); runtime != nullptr && runtime[0] != '\0') {
-    const std::string bus_path = std::string(runtime) + "/bus";
-    return g_file_test(bus_path.c_str(), G_FILE_TEST_EXISTS) != FALSE;
-  }
-  return false;
-}
+using nve::os_modules::has_session_dbus_endpoint;
 
 bool is_service_unavailable_error(const GError* err) noexcept {
   if (err == nullptr) return false;
