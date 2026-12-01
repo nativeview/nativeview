@@ -5,7 +5,9 @@ use std::path::Path;
 use std::time::Instant;
 
 use nve_abi::{ColorRgba, SurfaceId};
-use nve_backend_skia::gpu::{FrameTelemetry, GpuSurfaceConfig, GpuSurfaceError};
+use nve_backend_skia::gpu::{
+    FrameTelemetry, GpuBackendKind, GpuSurfaceConfig, GpuSurfaceError, SkiaCanvasRenderer,
+};
 use nve_backend_skia::{FramePaintLayers, GpuSurface, GpuSurfaceBackend, PaintLayer, PixelBuffer};
 use nve_engine::{Frame0File, Frame0Footer, Frame0Meta, StoreWireReplica, Viewport};
 
@@ -46,10 +48,11 @@ impl<A: DesktopApp> DesktopSession<A> {
     }
 
     /// Writes a screenshot of the current scene as PNG (for `.png` paths) or `P6` PPM.
-    /// In `HardwareWindow` mode this renders on demand onto a temporary Skia CPU raster surface
-    /// without creating a persistent offscreen `DirectContext` or retaining a `PixelBuffer`.
+    /// In live window modes (`HardwareWindow` and `CpuOnly`), renders on demand onto a temporary
+    /// Skia CPU raster surface without retaining a persistent offscreen `DirectContext` or
+    /// `PixelBuffer`.
     pub fn write_screenshot(&mut self, path: &Path) -> Result<(), DesktopHostError> {
-        if self.offscreen_mode == OffscreenMode::HardwareWindow {
+        if self.offscreen_mode != OffscreenMode::Lazy {
             let (pw, ph) = self.physical_size;
             let mut surface = GpuSurface::new_cpu(pw, ph).map_err(surface_error)?;
             let mut tmp = PixelBuffer::new(pw, ph);
@@ -68,18 +71,14 @@ impl<A: DesktopApp> DesktopSession<A> {
         Ok(())
     }
 
-    /// Renders the scene plus inspector, drag-ghost and HUD overlays onto `surface` and reads the
-    /// frame back into `target`.
-    fn render_onto(
+    /// Prepares inspector/drag/HUD overlay layers and invokes `f` with the live store, backend,
+    /// and assembled [`FramePaintLayers`].
+    pub(super) fn with_frame_paint_layers<R>(
         &mut self,
-        surface: &mut GpuSurface,
-        target: &mut PixelBuffer,
-    ) -> Result<(), GpuSurfaceError> {
+        f: impl FnOnce(&nve_store::NodeStore, &ShellSkiaBackend, FramePaintLayers<'_>) -> R,
+    ) -> R {
         self.prepare_inspector_overlays();
-        let hud = self
-            .status_banner
-            .as_deref()
-            .filter(|_| self.show_hud);
+        let hud = self.show_hud.then_some(self.status_banner.as_deref()).flatten();
         let mut layers: [&dyn PaintLayer; 2] = [&(); 2];
         let mut layer_count = 0usize;
         if let Some(insp) = self.inspector.overlays() {
@@ -92,21 +91,80 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
         let overlays = FramePaintLayers::new(hud, &layers[..layer_count]);
         let (store, backend) = self.replica.store_and_backend_mut();
-        let scene = backend.scene();
-        let registry = backend.table_registry();
+        f(store, backend, overlays)
+    }
+
+    /// Renders the retained `CompositorScene` plus overlays directly into a `softbuffer` pixel
+    /// slice in a single zero-copy pass using a persistent [`SkiaCanvasRenderer`] (preserving
+    /// glyph/text-blob/image/blur caches across frames).
+    pub fn present_to_softbuffer_pixels(
+        &mut self,
+        renderer: &SkiaCanvasRenderer,
+        pixels: &mut [u32],
+        width: u32,
+        height: u32,
+        fallback_reason: Option<&str>,
+    ) -> Result<FrameTelemetry, GpuSurfaceError> {
+        let t0 = Instant::now();
+        let scale = self.viewport.scale_factor;
+        let clear = self.clear_color;
+        self.with_frame_paint_layers(|store, backend, overlays| {
+            renderer.render_scene_into_xrgb8888_pixels(
+                pixels,
+                width,
+                height,
+                backend.scene(),
+                scale,
+                clear,
+                overlays,
+                Some((store, backend.table_registry())),
+            )
+        })?;
+        self.pixel_buffer_dirty = false;
+        let record_us = t0.elapsed().as_micros() as u64;
+        self.frame_counter = self.frame_counter.next();
+        let telemetry = FrameTelemetry {
+            backend: GpuBackendKind::CpuRaster,
+            frame_index: self.frame_counter.raw(),
+            width,
+            height,
+            scale_factor: scale,
+            acquire_us: 0,
+            record_us,
+            submit_us: 0,
+            present_us: 0,
+            total_us: record_us,
+            swapchain_recreations: 0,
+            fallback_reason: fallback_reason.map(str::to_owned),
+        };
+        self.last_telemetry = Some(telemetry.clone());
+        Ok(telemetry)
+    }
+
+    /// Renders the scene plus inspector, drag-ghost and HUD overlays onto `surface` and reads the
+    /// frame back into `target`.
+    fn render_onto(
+        &mut self,
+        surface: &mut GpuSurface,
+        target: &mut PixelBuffer,
+    ) -> Result<(), GpuSurfaceError> {
+        let scale = self.viewport.scale_factor;
+        let clear = self.clear_color;
         surface.resize(target.width(), target.height())?;
-        surface.render_scene_cached_with_overlays(
-            scene,
-            self.viewport.scale_factor,
-            self.clear_color,
-            overlays,
-            Some((store, registry)),
-        )?;
+        self.with_frame_paint_layers(|store, backend, overlays| {
+            surface.render_scene_cached_with_overlays(
+                backend.scene(),
+                scale,
+                clear,
+                overlays,
+                Some((store, backend.table_registry())),
+            )
+        })?;
         surface.copy_to_pixel_buffer(target)
     }
 
     pub(super) fn rasterize_current(&mut self) {
-        if self.offscreen_mode == OffscreenMode::HardwareWindow {
+        if self.offscreen_mode != OffscreenMode::Lazy {
             return;
         }
         let (pw, ph) = self.physical_size;
@@ -116,13 +174,12 @@ impl<A: DesktopApp> DesktopSession<A> {
         let t0 = Instant::now();
         let surface = match self.gpu_surface.take() {
             Some(surface) => Ok(surface),
-            None if self.offscreen_mode == OffscreenMode::Lazy => GpuSurface::new(GpuSurfaceConfig {
+            None => GpuSurface::new(GpuSurfaceConfig {
                 width: pw,
                 height: ph,
                 scale_factor: self.viewport.scale_factor,
                 ..Default::default()
             }),
-            None => GpuSurface::new_cpu(pw, ph),
         };
         let mut surface = match surface {
             Ok(surface) => surface,

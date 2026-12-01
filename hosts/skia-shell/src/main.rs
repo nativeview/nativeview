@@ -16,6 +16,7 @@ mod window;
 
 use std::path::PathBuf;
 
+use nve_backend_skia::gpu::GpuBackendKind;
 use nve_wire::NveWireTransportKind;
 use window::{
     render_headless_screenshot, render_paired_headless_screenshot,
@@ -53,10 +54,33 @@ Options:
   --width <px>              Logical window/viewport width (default: 420)
   --height <px>             Logical window/viewport height (default: 780)
   --scale <factor>          HiDPI scale factor for headless rendering (default: 1.0)
+  --backend <mode>          Render backend: auto, metal, vulkan, d3d, or cpu (default: auto)
   --layout <taffy|yoga>     Layout engine (default: taffy; yoga requires `--features yoga`)
   --inspector               Start with the live Visual Layout & Recomposition Inspector enabled
   --no-hud                  Hide the top-left hot-reload HUD banner
   -h, --help                Show this help message";
+
+fn parse_backend_arg(raw: &str) -> Result<GpuBackendKind, String> {
+    let s = raw.trim();
+    if s.eq_ignore_ascii_case("auto") {
+        Ok(GpuBackendKind::platform_preferred())
+    } else if s.eq_ignore_ascii_case("metal") {
+        Ok(GpuBackendKind::Metal)
+    } else if s.eq_ignore_ascii_case("vulkan") {
+        Ok(GpuBackendKind::Vulkan)
+    } else if s.eq_ignore_ascii_case("d3d") || s.eq_ignore_ascii_case("d3d12") {
+        Ok(GpuBackendKind::Direct3D12)
+    } else if s.eq_ignore_ascii_case("cpu")
+        || s.eq_ignore_ascii_case("cpu-raster")
+        || s.eq_ignore_ascii_case("softbuffer")
+    {
+        Ok(GpuBackendKind::CpuRaster)
+    } else {
+        Err(format!(
+            "invalid --backend '{s}' (expected one of: auto, metal, vulkan, d3d, cpu)"
+        ))
+    }
+}
 
 fn infer_transport_from_addr(addr: &str) -> Option<NveWireTransportKind> {
     let trimmed = addr.trim();
@@ -183,6 +207,14 @@ where
                     return Err(format!("--scale must be positive, got '{raw}'"));
                 }
                 options.scale_factor = val;
+            }
+            "--backend" => {
+                let raw = iter
+                    .next()
+                    .ok_or_else(|| {
+                        "--backend requires one of: auto, metal, vulkan, d3d, cpu".to_string()
+                    })?;
+                options.preferred_backend = parse_backend_arg(&raw)?;
             }
             "--layout" => {
                 let raw = iter
@@ -410,5 +442,40 @@ mod tests {
             .unwrap();
         assert_eq!(taffy.options.layout_engine, LayoutEngineChoice::Taffy);
         assert!(parse_args(s(&["libapp.dylib", "--layout", "bogus"])).is_err());
+    }
+
+    #[test]
+    fn parses_backend_flag() {
+        let auto_cfg = parse_args(s(&["libapp.dylib", "--backend", "auto"]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            auto_cfg.options.preferred_backend,
+            GpuBackendKind::platform_preferred()
+        );
+        let metal_cfg = parse_args(s(&["libapp.dylib", "--backend", "metal"]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(metal_cfg.options.preferred_backend, GpuBackendKind::Metal);
+        let vulkan_cfg = parse_args(s(&["libapp.dylib", "--backend", "vulkan"]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(vulkan_cfg.options.preferred_backend, GpuBackendKind::Vulkan);
+        let d3d_cfg = parse_args(s(&["libapp.dylib", "--backend", "d3d"]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            d3d_cfg.options.preferred_backend,
+            GpuBackendKind::Direct3D12
+        );
+        let cpu_cfg = parse_args(s(&["libapp.dylib", "--backend", "cpu"]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            cpu_cfg.options.preferred_backend,
+            GpuBackendKind::CpuRaster
+        );
+        assert!(parse_args(s(&["libapp.dylib", "--backend"])).is_err());
+        assert!(parse_args(s(&["libapp.dylib", "--backend", "opengl"])).is_err());
     }
 }

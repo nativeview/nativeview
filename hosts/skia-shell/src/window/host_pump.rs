@@ -30,7 +30,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             sw.sync_ime_state();
             sw.sync_a11y_state(false);
             if needs_redraw {
-                sw.window.request_redraw();
+                sw.request_redraw();
             }
         }
     }
@@ -105,7 +105,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         sw.sync_title();
         sw.sync_ime_state();
         sw.sync_a11y_state(false);
-        sw.window.request_redraw();
+        sw.request_redraw();
     }
 
     pub(crate) fn process_pending_remote_frames(&mut self) {
@@ -129,11 +129,10 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 sw.sync_title();
                 sw.sync_ime_state();
                 sw.sync_a11y_state(false);
-                sw.window.request_redraw();
+                sw.request_redraw();
             } else if banner_changed {
-                sw.session.rasterize_current();
                 sw.sync_title();
-                sw.window.request_redraw();
+                sw.request_redraw();
             }
         }
         if reschedule {
@@ -155,7 +154,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 sw.sync_title();
                 sw.sync_ime_state();
                 sw.sync_a11y_state(false);
-                sw.window.request_redraw();
+                sw.request_redraw();
             }
         }
         if reschedule {

@@ -26,7 +26,9 @@ use super::multi_window::{
     apply_window_state, build_window_attributes, create_presenter,
 };
 use super::recovery::PresenterRecoveryState;
+use super::scroll_input::CoalescedWheel;
 use super::session::{DesktopSession, OffscreenMode, prewarm_frame0_into_replica};
+use super::vsync::VsyncPacer;
 use super::{DesktopApp, DesktopHostError, DesktopPreviewOptions, HotAppSlot};
 use crate::host_services::{SkiaHostEvent, SkiaHostServices};
 
@@ -49,6 +51,8 @@ pub struct DesktopWindowHost<A: DesktopApp = HotAppSlot> {
     pub(crate) secondary_app_factory: Option<SecondaryAppFactory<A>>,
     pub(crate) hot_reload: Option<HotReloadClient>,
     macos_observers: Option<MacOsSystemObservers>,
+    pub(crate) vsync_pacer: Option<VsyncPacer>,
+    pub(crate) wheel_scratch: Vec<CoalescedWheel>,
     pub(crate) proxy: Option<EventLoopProxy<HostWakeEvent>>,
 }
 
@@ -206,6 +210,8 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             secondary_app_factory: None,
             hot_reload: None,
             macos_observers: None,
+            vsync_pacer: None,
+            wheel_scratch: Vec::new(),
             proxy: None,
         }
     }
@@ -285,6 +291,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         self.macos_observers = Some(MacOsSystemObservers::install(Arc::new(move |ev| {
             let _ = obs_proxy.send_event(ev);
         })));
+        self.vsync_pacer = VsyncPacer::new(proxy.clone());
 
         let img_proxy = proxy.clone();
         nve_backend_skia::ImageCache::shared().set_wake_sink(Some(Arc::new(move || {
@@ -302,6 +309,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             .run_app(&mut self)
             .map_err(|e| DesktopHostError::EventLoop(e.to_string()));
         nve_backend_skia::ImageCache::shared().set_wake_sink(None);
+        self.vsync_pacer.take();
         self.macos_observers.take();
         self.save_frame0_if_configured();
         res
@@ -405,6 +413,10 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             last_telemetry: None,
             a11y_bridge: nve_accessibility::AccessKitTreeBridge::new(),
             a11y_synced_store_gen: store_gen,
+            redraw_pending: false,
+            animating: false,
+            last_frame_time: None,
+            pending_input: Default::default(),
         };
         let initial_theme = self.host_services.publish_theme_for_surface(
             surface_id,
@@ -419,6 +431,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         }
         sw.sync_title();
         sw.sync_ime_state();
+        sw.request_redraw();
         self.surface_to_window.insert(surface_id, window_id);
         self.windows.insert(window_id, sw);
         if is_primary || self.primary_window_id.is_none() {
@@ -426,7 +439,6 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             self.primary_handle = Some(handle_id);
         }
         let _ = self.flush_window_lifecycle_events();
-        window.request_redraw();
         Ok(window_id)
     }
 
@@ -460,7 +472,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 }
                 sw.sync_ime_state();
                 sw.sync_a11y_state(false);
-                sw.window.request_redraw();
+                sw.request_redraw();
             }
         }
         any_handled
@@ -476,7 +488,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 }
                 sw.sync_ime_state();
                 sw.sync_a11y_state(false);
-                sw.window.request_redraw();
+                sw.request_redraw();
             }
         }
         if let Some(primary) = self.primary_session.as_mut()
@@ -526,6 +538,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         if self.windows.is_empty() || (primary_closed && self.exit_on_primary_close) {
             self.save_frame0_if_configured();
             self.hot_reload.take();
+            self.vsync_pacer.take();
             self.macos_observers.take();
             for &sid in self.surface_to_window.keys() {
                 self.host_services.remove_surface_scale(sid);
@@ -540,6 +553,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
 impl<A: DesktopApp> Drop for DesktopWindowHost<A> {
     fn drop(&mut self) {
         nve_backend_skia::ImageCache::shared().set_wake_sink(None);
+        self.vsync_pacer.take();
         self.macos_observers.take();
         self.save_frame0_if_configured();
     }
@@ -579,6 +593,7 @@ impl<A: DesktopApp> ApplicationHandler<HostWakeEvent> for DesktopWindowHost<A> {
             HostWakeEvent::SystemWake => self.handle_system_wake(),
             HostWakeEvent::MemoryPressure(level) => self.handle_memory_pressure(level),
             HostWakeEvent::ImageDecoded => self.handle_image_decoded(),
+            HostWakeEvent::VsyncTick => self.handle_vsync_tick(),
         }
     }
 
@@ -587,7 +602,9 @@ impl<A: DesktopApp> ApplicationHandler<HostWakeEvent> for DesktopWindowHost<A> {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.flush_all_pending_input();
         self.flush_pending_os_file_events();
-        self.drive_recovery_retries(event_loop);
+        let recovery_deadline = self.drive_recovery_retries();
+        self.drive_frame_pacing(event_loop, recovery_deadline);
     }
 }

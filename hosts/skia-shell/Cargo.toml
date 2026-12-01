@@ -51,6 +51,17 @@ softbuffer = { workspace = true }
 tungstenite = { workspace = true }
 crossbeam-channel = { workspace = true }
 
+# Enable each host OS's native hardware GPU backend by default (use `--backend cpu` at runtime
+# for CPU/softbuffer; `nve-backend-skia` itself stays pure-CPU by default).
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
+nve-backend-skia = { workspace = true, features = ["skia-metal"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+nve-backend-skia = { workspace = true, features = ["skia-d3d"] }
+
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+nve-backend-skia = { workspace = true, features = ["skia-vulkan"] }
+
 [dev-dependencies]
 nve-dioxus = { workspace = true }
 nve-example-kitchen-sink = { path = "../../examples/kitchen-sink" }

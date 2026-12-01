@@ -470,8 +470,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                                 reschedule = exhausted;
                                 sw.sync_ime_state();
                                 sw.sync_cursor_state();
-                                sw.sync_a11y_state(false);
-                                sw.window.request_redraw();
+                                sw.request_redraw();
                             }
                             Ok(false) => {}
                             Err(err) => {

@@ -41,8 +41,9 @@ pub enum OffscreenMode {
     /// Attached to a live hardware GPU swapchain: zero offscreen `DirectContext` and zero
     /// `PixelBuffer` memory (`write_screenshot` rasterizes on demand into a temporary CPU surface).
     HardwareWindow,
-    /// Attached to CPU `Softbuffer` (initial fallback or post-GPU-loss degradation): strictly use
-    /// `GpuSurface::new_cpu` and never touch the hardware GPU.
+    /// Attached to live CPU `Softbuffer` (initial fallback or post-GPU-loss degradation): zero
+    /// persistent offscreen `GpuSurface` or `PixelBuffer` — frames render directly into
+    /// `softbuffer`'s pixel slice via `present_to_softbuffer_pixels` (screenshots render on demand).
     CpuOnly,
 }
 
@@ -88,6 +89,7 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(super) pointer_buttons: u16,
     pub(super) modifiers: winit::keyboard::ModifiersState,
     pub(super) dragging_text_node: Option<NodeId>,
+    pub(super) latched_scroll_target: Option<NodeId>,
     pub(super) drag: super::drag::DragSession,
     pub(super) inspector: nve_inspector_skia::SkiaInspector,
     pub(super) picker_suppress_up: bool,
@@ -201,6 +203,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             pointer_buttons: 0,
             modifiers: winit::keyboard::ModifiersState::empty(),
             dragging_text_node: None,
+            latched_scroll_target: None,
             drag: super::drag::DragSession::default(),
             inspector: nve_inspector_skia::SkiaInspector::new(),
             picker_suppress_up: false,
@@ -246,29 +249,21 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.gpu_surface.is_some()
     }
 
-    /// Updates offscreen rasterization policy: `HardwareWindow` drops any offscreen `GpuSurface`
-    /// and releases `pixel_buffer`; `CpuOnly` discards any hardware offscreen surface so later
-    /// rasterization allocates strictly `GpuSurface::new_cpu`.
+    /// Updates offscreen rasterization policy: live window modes (`HardwareWindow`, `CpuOnly`)
+    /// drop any persistent offscreen `GpuSurface` and `PixelBuffer` so presentation happens
+    /// strictly on `RedrawRequested` with zero intermediate framebuffer copy.
     pub fn set_offscreen_mode(&mut self, mode: OffscreenMode) {
         self.offscreen_mode = mode;
-        match mode {
-            OffscreenMode::HardwareWindow => {
-                self.gpu_surface = None;
-                self.pixel_buffer = PixelBuffer::new(0, 0);
-                self.pixel_buffer_dirty = true;
-            }
-            OffscreenMode::CpuOnly => {
-                if self
-                    .gpu_surface
-                    .as_ref()
-                    .is_some_and(|s| s.kind().is_hardware())
-                {
-                    self.gpu_surface = None;
-                }
-                self.pixel_buffer_dirty = true;
-            }
-            OffscreenMode::Lazy => {}
+        if mode != OffscreenMode::Lazy {
+            self.gpu_surface = None;
+            self.pixel_buffer = PixelBuffer::new(0, 0);
+            self.pixel_buffer_dirty = true;
         }
+    }
+
+    #[inline]
+    pub(crate) fn clear_latched_scroll_target(&mut self) {
+        self.latched_scroll_target = None;
     }
 
     /// Trims any lazily allocated offscreen Skia surface caches and registered plugin caches on
@@ -278,13 +273,6 @@ impl<A: DesktopApp> DesktopSession<A> {
         if let Some(surface) = self.gpu_surface.as_mut() {
             surface.trim_gpu_memory(level);
         }
-    }
-
-    /// Re-rasterizes the current scene into the software/CPU pixel buffer (e.g. after an off-thread
-    /// image decode completes while presenting via `Softbuffer`).
-    pub fn mark_pixels_dirty_and_rasterize(&mut self) {
-        self.pixel_buffer_dirty = true;
-        self.rasterize_current();
     }
 
     #[inline]
@@ -316,6 +304,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             .unwrap_or_else(|| self.replica.backend().current_cursor(self.replica.store()))
     }
 
+    #[cfg(test)]
     pub fn pixel_buffer(&self) -> &PixelBuffer {
         &self.pixel_buffer
     }
@@ -443,26 +432,17 @@ impl<A: DesktopApp> DesktopSession<A> {
         &mut self,
         swapchain: &mut GpuSwapchain,
     ) -> Result<FrameTelemetry, GpuSurfaceError> {
-        self.prepare_inspector_overlays();
-        let hud = self.show_hud.then_some(self.status_banner.as_deref()).flatten();
-        let mut layers: [&dyn nve_backend_skia::PaintLayer; 2] = [&(); 2];
-        let mut layer_count = 0usize;
-        if let Some(insp) = self.inspector.overlays() {
-            layers[layer_count] = insp;
-            layer_count += 1;
-        }
-        if let Some(ghost) = self.drag.ghost_layer() {
-            layers[layer_count] = ghost;
-            layer_count += 1;
-        }
-        let overlays = nve_backend_skia::FramePaintLayers::new(hud, &layers[..layer_count]);
-        let (store, backend) = self.replica.store_and_backend_mut();
-        let scene = backend.scene();
-        let registry = backend.table_registry();
-        let telemetry = swapchain.execute_scene_with_debug_overlays(
-            scene, self.viewport.scale_factor, self.clear_color, overlays,
-            Some((store, registry)),
-        )?;
+        let scale = self.viewport.scale_factor;
+        let clear = self.clear_color;
+        let telemetry = self.with_frame_paint_layers(|store, backend, overlays| {
+            swapchain.execute_scene_with_debug_overlays(
+                backend.scene(),
+                scale,
+                clear,
+                overlays,
+                Some((store, backend.table_registry())),
+            )
+        })?;
         self.last_telemetry = Some(telemetry.clone());
         Ok(telemetry)
     }
@@ -494,7 +474,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.replica
             .backend_mut()
             .set_viewport(self.surface_id, self.viewport);
-        if self.offscreen_mode != OffscreenMode::HardwareWindow {
+        if self.offscreen_mode == OffscreenMode::Lazy {
             self.pixel_buffer.resize(pw, ph);
         }
         self.pixel_buffer_dirty = true;
@@ -531,7 +511,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.pixel_buffer_dirty = true;
         self.a11y_needs_full_sync = true;
         self.replica.commit_changes(&ChangeSet::default())?;
-        if self.offscreen_mode != OffscreenMode::HardwareWindow {
+        if self.offscreen_mode == OffscreenMode::Lazy {
             self.rasterize_current();
         }
         Ok(())
@@ -559,6 +539,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                         if self.replica.reset_epoch() != prev_reset_epoch {
                             self.store_generation = self.store_generation.wrapping_add(1).max(1);
                             self.a11y_synced_wire_frame = 0;
+                            self.latched_scroll_target = None;
                             self.inspector.reset();
                         }
                         self.inspector.record_commit(
@@ -586,6 +567,7 @@ impl<A: DesktopApp> DesktopSession<A> {
                     if self.replica.reset_epoch() != prev_reset_epoch {
                         self.store_generation = self.store_generation.wrapping_add(1).max(1);
                         self.a11y_synced_wire_frame = 0;
+                        self.latched_scroll_target = None;
                         self.inspector.reset();
                     }
                     self.inspector.record_commit(

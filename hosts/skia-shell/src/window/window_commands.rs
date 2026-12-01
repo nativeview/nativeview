@@ -50,7 +50,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             for sw in self.windows.values_mut() {
                 if sw.session.host_owner_tag() == owner_tag {
                     apply(&mut sw.session);
-                    sw.window.request_redraw();
+                    sw.request_redraw();
                     return;
                 }
             }
@@ -59,12 +59,12 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             && let Some(sw) = self.windows.get_mut(&wid)
         {
             apply(&mut sw.session);
-            sw.window.request_redraw();
+            sw.request_redraw();
             return;
         }
         for sw in self.windows.values_mut() {
             apply(&mut sw.session);
-            sw.window.request_redraw();
+            sw.request_redraw();
         }
     }
     pub(crate) fn apply_window_command(&mut self, event_loop: &ActiveEventLoop, cmd: WindowCommand) {
@@ -250,7 +250,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     if sw.session.has_pending_a11y_dirty() {
                         sw.sync_a11y_state(false);
                     }
-                    sw.window.request_redraw();
+                    sw.request_redraw();
                 }
                 Ok(false) => sw.sync_cursor_state(),
                 Err(err) => eprintln!("[nve-skia-shell] OS file drop error: {err}"),

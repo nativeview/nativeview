@@ -365,3 +365,117 @@ fn hardware_metal_gpu_renders_real_draw_image_nve_draw1_and_clips() {
     metal_sw.copy_to_pixel_buffer(&mut metal_buf).unwrap();
     assert_image_canvas_clip_parity("metal-gpu", &metal_buf);
 }
+
+#[test]
+fn zero_copy_xrgb8888_wrap_pixels_matches_cpu_skia_surface_rgb() {
+    use crate::{FramePaintLayers, SkiaBackend, SkiaCanvasRenderer};
+    use nve_abi::{NodeId, SurfaceId};
+    use nve_engine::{StoreBackend, Viewport};
+    use nve_store::{ChangeSet, Length, NodeStore, Rgba};
+    use nve_tables::tables::{register_core_tables, Layout, Visual};
+
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        let _ = tx.create_at(NodeId::ROOT);
+        let box_a = NodeId::new(2, 0);
+        let _ = tx.create_at(box_a);
+        tx.set(box_a, Layout::WIDTH, Length::points(80.0));
+        tx.set(box_a, Layout::HEIGHT, Length::points(40.0));
+        tx.set(box_a, Visual::BACKGROUND, Rgba::rgb(239, 68, 68));
+        let box_b = NodeId::new(3, 0);
+        let _ = tx.create_at(box_b);
+        tx.set(box_b, Layout::WIDTH, Length::points(60.0));
+        tx.set(box_b, Layout::HEIGHT, Length::points(30.0));
+        tx.set(box_b, Visual::BACKGROUND, Rgba::new(59, 130, 246, 180));
+        tx.set_children(NodeId::ROOT, &[box_a, box_b]);
+        tx.commit_into(&mut changes);
+    }
+
+    let mut backend = SkiaBackend::new();
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 120.0,
+            height: 90.0,
+            scale_factor: 1.0,
+        },
+    );
+    backend.commit(&store, &changes).unwrap();
+
+    let clear = ColorRgba::rgb(15, 23, 42);
+    let overlays = FramePaintLayers::new(Some("HUD"), &[]);
+    let plugins = Some((&store, backend.table_registry()));
+
+    let mut cpu = CpuSkiaSurface::new(120, 90).unwrap();
+    cpu.render_scene_cached_with_overlays(backend.scene(), 1.0, clear, overlays, plugins)
+        .unwrap();
+    let mut expected = PixelBuffer::new(120, 90);
+    cpu.copy_to_pixel_buffer(&mut expected).unwrap();
+
+    let renderer = SkiaCanvasRenderer::new();
+    let mut direct_pixels = vec![0u32; 120 * 90];
+    renderer
+        .render_scene_into_xrgb8888_pixels(
+            &mut direct_pixels,
+            120,
+            90,
+            backend.scene(),
+            1.0,
+            clear,
+            overlays,
+            plugins,
+        )
+        .unwrap();
+
+    // Opaque solid pixels (red box_a below HUD pill and dark clear backdrop) must match bit-for-bit (no R/B swap).
+    assert_eq!(direct_pixels[36 * 120 + 70] & 0x00FF_FFFF, 0x00EF_4444);
+    assert_eq!(direct_pixels[80 * 120 + 100] & 0x00FF_FFFF, 0x000F_172A);
+    // Across the entire frame (including translucent/antialiased blends where Skia's N32 integer
+    // blitter and BGRA8888 SkRasterPipeline float blitter can differ by a few LSBs):
+    for (idx, (&got, &want)) in direct_pixels.iter().zip(expected.pixels().iter()).enumerate() {
+        let (gr, gg, gb) = (
+            ((got >> 16) & 0xFF) as u8,
+            ((got >> 8) & 0xFF) as u8,
+            (got & 0xFF) as u8,
+        );
+        let (wr, wg, wb) = (
+            ((want >> 16) & 0xFF) as u8,
+            ((want >> 8) & 0xFF) as u8,
+            (want & 0xFF) as u8,
+        );
+        assert!(
+            gr.abs_diff(wr) <= 4 && gg.abs_diff(wg) <= 4 && gb.abs_diff(wb) <= 4,
+            "pixel {idx} RGB mismatch: got=({gr},{gg},{gb}) want=({wr},{wg},{wb})"
+        );
+    }
+
+    // Invalid dimensions or undersized slice must return an error without panicking.
+    let mut tiny = vec![0u32; 4];
+    assert!(renderer
+        .render_scene_into_xrgb8888_pixels(
+            &mut tiny,
+            120,
+            90,
+            backend.scene(),
+            1.0,
+            clear,
+            overlays,
+            plugins,
+        )
+        .is_err());
+    assert!(renderer
+        .render_scene_into_xrgb8888_pixels(
+            &mut direct_pixels,
+            0,
+            90,
+            backend.scene(),
+            1.0,
+            clear,
+            overlays,
+            plugins,
+        )
+        .is_err());
+}

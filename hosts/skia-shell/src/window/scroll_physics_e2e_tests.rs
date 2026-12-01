@@ -27,6 +27,7 @@ struct PhysicsSceneApp {
     initialized: bool,
     prepend_requested: bool,
     prepended: bool,
+    unmount_inner_requested: bool,
     inner_ob: OverscrollBehavior,
     horiz_listens: bool,
     frame_buf: Vec<u8>,
@@ -55,6 +56,7 @@ impl PhysicsSceneApp {
             initialized: false,
             prepend_requested: false,
             prepended: false,
+            unmount_inner_requested: false,
             inner_ob,
             horiz_listens: true,
             frame_buf: Vec::new(),
@@ -150,6 +152,10 @@ impl DesktopApp for PhysicsSceneApp {
             tx.set_children(Self::HORIZ, &[Self::HORIZ_A, Self::HORIZ_B]);
             tx.set_children(NodeId::ROOT, &[Self::OUTER, Self::HORIZ]);
             self.initialized = true;
+        } else if self.unmount_inner_requested {
+            self.unmount_inner_requested = false;
+            tx.set_children(Self::OUTER, &[Self::OUTER_TAIL]);
+            tx.remove(Self::INNER);
         } else if self.prepend_requested && !self.prepended {
             let _ = tx.create_at(Self::PREPENDED);
             tx.edit::<Layout>(Self::PREPENDED)
@@ -418,5 +424,255 @@ fn skia_pixel_delta_with_shift_does_not_swap_and_non_listening_scroller_emits_ze
         session.app.scroll_events.is_empty(),
         "non-listening scroll container must emit 0 ScrollEvent::Scroll app events, saw {:?}",
         session.app.scroll_events
+    );
+}
+
+#[test]
+fn pending_input_coalesces_cursor_and_wheel_and_dispatches_one_scroll_event_per_frame() {
+    use super::scroll_input::{CoalescedWheelKind, PendingWindowInput};
+
+    let mut pending = PendingWindowInput::default();
+    pending.queue_cursor_move(10.0, 20.0, ModifiersState::empty());
+    pending.queue_cursor_move(30.0, 40.0, ModifiersState::empty());
+    assert_eq!(
+        pending.pending_cursor(),
+        Some((30.0, 40.0, ModifiersState::empty()))
+    );
+
+    // Consecutive SmoothPixels(Moved) coalesce into one delta; Started & Ended stay distinct.
+    pending.queue_wheel(
+        50.0,
+        50.0,
+        0.0,
+        0.0,
+        CoalescedWheelKind::SmoothPixels(TouchPhase::Started),
+        ModifiersState::empty(),
+    );
+    pending.queue_wheel(
+        50.0,
+        50.0,
+        0.0,
+        15.0,
+        CoalescedWheelKind::SmoothPixels(TouchPhase::Moved),
+        ModifiersState::empty(),
+    );
+    pending.queue_wheel(
+        50.0,
+        50.0,
+        0.0,
+        25.0,
+        CoalescedWheelKind::SmoothPixels(TouchPhase::Moved),
+        ModifiersState::empty(),
+    );
+    pending.queue_wheel(
+        50.0,
+        50.0,
+        0.0,
+        0.0,
+        CoalescedWheelKind::SmoothPixels(TouchPhase::Ended),
+        ModifiersState::empty(),
+    );
+    assert_eq!(pending.pending_wheels().len(), 3);
+    assert!((pending.pending_wheels()[1].dy - 40.0).abs() < 1e-4);
+
+    // Flushing all 3 wheel phases in one frame dispatches at most ONE ScrollEvent::Scroll per container.
+    let vp = Viewport {
+        width: 240.0,
+        height: 260.0,
+        scale_factor: 1.0,
+    };
+    let mut session = DesktopSession::new(
+        PhysicsSceneApp::new(OverscrollBehavior::Contain),
+        SurfaceId::ROOT,
+        vp,
+        ColorRgba::BLACK,
+        false,
+    );
+    session.render_and_rasterize().unwrap();
+    session.app.scroll_events.clear();
+    let wheels = pending.take_wheels();
+    assert!(session.handle_coalesced_wheels(&wheels).unwrap());
+    assert_eq!(
+        session.app.scroll_events.len(),
+        1,
+        "multiple coalesced wheel phases in one frame must emit at most 1 ScrollEvent::Scroll per container"
+    );
+    assert_eq!(session.app.scroll_events[0].0, PhysicsSceneApp::INNER);
+    assert!((session.backend().scroll_offset(PhysicsSceneApp::INNER).1 - 40.0).abs() < 0.5);
+}
+
+#[test]
+fn trackpad_smooth_pixels_latches_scroll_target_across_gesture_phases() {
+    let vp = Viewport {
+        width: 240.0,
+        height: 260.0,
+        scale_factor: 1.0,
+    };
+    let mut session = DesktopSession::new(
+        PhysicsSceneApp::new(OverscrollBehavior::Contain),
+        SurfaceId::ROOT,
+        vp,
+        ColorRgba::BLACK,
+        false,
+    );
+    session.render_and_rasterize().unwrap();
+
+    // Start gesture over INNER (y=50), then move cursor over OUTER-only area (y=150) during Moved:
+    // the latched target must remain INNER until Ended/Cancelled clears the latch.
+    let _ = session
+        .handle_wheel_logical(
+            50.0,
+            50.0,
+            MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 0.0)),
+            TouchPhase::Started,
+            ModifiersState::empty(),
+        )
+        .unwrap();
+    let _ = session
+        .handle_wheel_logical(
+            50.0,
+            150.0,
+            MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, -35.0)),
+            TouchPhase::Moved,
+            ModifiersState::empty(),
+        )
+        .unwrap();
+    assert!(
+        (session.backend().scroll_offset(PhysicsSceneApp::INNER).1 - 35.0).abs() < 0.5,
+        "latched SmoothPixels gesture must keep scrolling INNER even after pointer moves over OUTER"
+    );
+    assert_eq!(session.backend().scroll_offset(PhysicsSceneApp::OUTER).1, 0.0);
+
+    // End gesture -> latch clears; subsequent Started over OUTER scrolls OUTER.
+    let _ = session
+        .handle_wheel_logical(
+            50.0,
+            150.0,
+            MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 0.0)),
+            TouchPhase::Ended,
+            ModifiersState::empty(),
+        )
+        .unwrap();
+    let _ = session
+        .handle_wheel_logical(
+            50.0,
+            150.0,
+            MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, -20.0)),
+            TouchPhase::Started,
+            ModifiersState::empty(),
+        )
+        .unwrap();
+    assert!(
+        (session.backend().scroll_offset(PhysicsSceneApp::OUTER).1 - 20.0).abs() < 0.5,
+        "after Ended clears latch, new gesture over OUTER must scroll OUTER"
+    );
+}
+
+#[test]
+fn coalesced_wheels_preserve_latest_cursor_and_split_discrete_lines_by_position() {
+    use super::scroll_input::{CoalescedWheelKind, PendingWindowInput};
+
+    let mut pending = PendingWindowInput::default();
+    // DiscreteLines at the same position merge; at a different position they stay distinct.
+    pending.queue_wheel(
+        50.0,
+        50.0,
+        0.0,
+        20.0,
+        CoalescedWheelKind::DiscreteLines,
+        ModifiersState::empty(),
+    );
+    pending.queue_wheel(
+        50.0,
+        50.0,
+        0.0,
+        30.0,
+        CoalescedWheelKind::DiscreteLines,
+        ModifiersState::empty(),
+    );
+    pending.queue_wheel(
+        50.0,
+        150.0,
+        0.0,
+        25.0,
+        CoalescedWheelKind::DiscreteLines,
+        ModifiersState::empty(),
+    );
+    assert_eq!(pending.pending_wheels().len(), 2);
+    assert!((pending.pending_wheels()[0].dy - 50.0).abs() < 1e-4);
+    assert_eq!(pending.pending_wheels()[1].y, 150.0);
+    assert!((pending.pending_wheels()[1].dy - 25.0).abs() < 1e-4);
+
+    // Interleaved CursorMoved -> newer cursor position must NOT be clobbered by earlier wheel coords.
+    let vp = Viewport {
+        width: 240.0,
+        height: 260.0,
+        scale_factor: 1.0,
+    };
+    let mut session = DesktopSession::new(
+        PhysicsSceneApp::new(OverscrollBehavior::Contain),
+        SurfaceId::ROOT,
+        vp,
+        ColorRgba::BLACK,
+        false,
+    );
+    session.render_and_rasterize().unwrap();
+    let _ = session
+        .handle_pointer_move_logical_with_mods(200.0, 220.0, ModifiersState::empty())
+        .unwrap();
+    let wheels = pending.take_wheels();
+    assert!(session.handle_coalesced_wheels(&wheels).unwrap());
+    assert_eq!(
+        session.cursor_logical(),
+        (200.0, 220.0),
+        "handle_coalesced_wheels must not clobber newer cursor_logical"
+    );
+}
+
+#[test]
+fn trackpad_latch_falls_back_cleanly_when_latched_scroll_node_unmounts_mid_gesture() {
+    let vp = Viewport {
+        width: 240.0,
+        height: 260.0,
+        scale_factor: 1.0,
+    };
+    let mut session = DesktopSession::new(
+        PhysicsSceneApp::new(OverscrollBehavior::Contain),
+        SurfaceId::ROOT,
+        vp,
+        ColorRgba::BLACK,
+        false,
+    );
+    session.render_and_rasterize().unwrap();
+
+    // Start gesture over INNER (y=50) -> latches INNER.
+    let _ = session
+        .handle_wheel_logical(
+            50.0,
+            50.0,
+            MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 0.0)),
+            TouchPhase::Started,
+            ModifiersState::empty(),
+        )
+        .unwrap();
+
+    // Unmount INNER mid-gesture via a live incremental wire delta.
+    session.app.unmount_inner_requested = true;
+    session.render_and_rasterize().unwrap();
+    assert!(!session.store().is_live(PhysicsSceneApp::INNER));
+
+    // Continuing the gesture with Moved must detect INNER is dead and fall back cleanly to OUTER.
+    let _ = session
+        .handle_wheel_logical(
+            50.0,
+            50.0,
+            MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, -30.0)),
+            TouchPhase::Moved,
+            ModifiersState::empty(),
+        )
+        .unwrap();
+    assert!(
+        (session.backend().scroll_offset(PhysicsSceneApp::OUTER).1 - 30.0).abs() < 0.5,
+        "after latched INNER unmounts mid-gesture, Moved must fall back to live OUTER"
     );
 }

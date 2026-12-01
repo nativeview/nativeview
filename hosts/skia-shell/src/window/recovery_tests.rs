@@ -323,17 +323,25 @@ fn hardware_window_session_skips_offscreen_gpu_surface_and_pixel_buffer_but_supp
     assert_eq!(session.pixel_buffer().width(), 0);
     assert!(!session.has_offscreen_gpu_surface());
 
-    // Degrading to CpuOnly allocates PixelBuffer + CPU-only rasterizer (never hardware GPU).
+    // Degrading to CpuOnly skips redundant PixelBuffer + offscreen GpuSurface and renders
+    // zero-copy directly into softbuffer's u32 pixel slice via `present_to_softbuffer_pixels`.
     session.set_offscreen_mode(OffscreenMode::CpuOnly);
     session.resize(160, 120, 1.0).expect("cpu resize");
     session.render_and_rasterize().expect("cpu render");
-    assert_eq!(session.pixel_buffer().width(), 160);
-    assert_eq!(session.pixel_buffer().height(), 120);
+    assert_eq!(session.pixel_buffer().width(), 0);
+    assert_eq!(session.pixel_buffer().height(), 0);
+    assert!(!session.has_offscreen_gpu_surface());
     assert!(!session.active_backend().is_hardware());
-    assert_eq!(
-        session.pixel_buffer().get_rgb(80, 60),
-        Some((color.r, color.g, color.b))
-    );
+    let renderer = nve_backend_skia::SkiaCanvasRenderer::new();
+    let mut softbuf = vec![0u32; 160 * 120];
+    let tel = session
+        .present_to_softbuffer_pixels(&renderer, &mut softbuf, 160, 120, Some("test fallback"))
+        .expect("zero-copy softbuffer present");
+    assert_eq!(tel.backend, GpuBackendKind::CpuRaster);
+    assert_eq!(tel.fallback_reason.as_deref(), Some("test fallback"));
+    let center = softbuf[60 * 160 + 80] & 0x00FF_FFFF;
+    let expected = ((color.r as u32) << 16) | ((color.g as u32) << 8) | (color.b as u32);
+    assert_eq!(center, expected);
 }
 
 #[test]

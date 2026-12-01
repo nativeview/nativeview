@@ -61,7 +61,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         }
         sw.sync_ime_state();
         sw.sync_a11y_state(true);
-        sw.window.request_redraw();
+        sw.request_redraw();
         let _ = self.flush_window_lifecycle_events();
     }
 
@@ -136,7 +136,9 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 }
             }
             WindowEvent::Focused(false) => {
+                self.flush_pending_input(window_id, true);
                 if let Some(sw) = self.windows.get_mut(&window_id) {
+                    sw.session.clear_latched_scroll_target();
                     match sw.session.handle_window_blur() {
                         Ok(true) => {
                             let _ = Self::pump_window_async(sw, false);
@@ -144,7 +146,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                             if sw.session.has_pending_a11y_dirty() {
                                 sw.sync_a11y_state(false);
                             }
-                            sw.window.request_redraw();
+                            sw.request_redraw();
                         }
                         Ok(false) => sw.sync_cursor_state(),
                         Err(err) => eprintln!("[nve-skia-shell] window blur error: {err}"),
@@ -205,37 +207,19 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 let _ = self.dispatch_per_window_theme();
             }
             WindowEvent::CursorMoved { position, .. } => {
-                let mut reschedule = false;
-                {
-                    let Some(sw) = self.windows.get_mut(&window_id) else {
-                        return;
-                    };
-                    let scale = sw.session.viewport().scale_factor.max(0.001);
-                    let mods = sw.modifiers;
-                    match sw.session.handle_pointer_move_logical_with_mods(
-                        position.x as f32 / scale,
-                        position.y as f32 / scale,
-                        mods,
-                    ) {
-                        Ok(true) => {
-                            let (_, exhausted) = Self::pump_window_async(sw, false);
-                            reschedule = exhausted;
-                            sw.sync_ime_state();
-                            sw.sync_cursor_state();
-                            if sw.session.has_pending_a11y_dirty() {
-                                sw.sync_a11y_state(false);
-                            }
-                            sw.window.request_redraw();
-                        }
-                        Ok(false) => sw.sync_cursor_state(),
-                        Err(err) => eprintln!("[nve-skia-shell] pointer move error: {err}"),
-                    }
-                }
-                if reschedule {
-                    self.host_services.request_frame_wake();
-                }
+                let Some(sw) = self.windows.get_mut(&window_id) else {
+                    return;
+                };
+                let scale = sw.session.viewport().scale_factor.max(0.001);
+                let mods = sw.modifiers;
+                sw.pending_input.queue_cursor_move(
+                    position.x as f32 / scale,
+                    position.y as f32 / scale,
+                    mods,
+                );
             }
             WindowEvent::CursorLeft { .. } => {
+                self.flush_pending_input(window_id, true);
                 let Some(sw) = self.windows.get_mut(&window_id) else {
                     return;
                 };
@@ -245,7 +229,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     if sw.session.has_pending_a11y_dirty() {
                         sw.sync_a11y_state(false);
                     }
-                    sw.window.request_redraw();
+                    sw.request_redraw();
                 }
             }
             WindowEvent::MouseInput {
@@ -253,6 +237,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 button,
                 ..
             } => {
+                self.flush_pending_input(window_id, true);
                 let mut reschedule = false;
                 {
                     let Some(sw) = self.windows.get_mut(&window_id) else {
@@ -275,7 +260,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                             sw.sync_ime_state();
                             sw.sync_cursor_state();
                             sw.sync_a11y_state(false);
-                            sw.window.request_redraw();
+                            sw.request_redraw();
                         }
                         Ok(false) => sw.sync_cursor_state(),
                         Err(err) => eprintln!("[nve-skia-shell] pointer down error: {err}"),
@@ -290,6 +275,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 button,
                 ..
             } => {
+                self.flush_pending_input(window_id, true);
                 let mut reschedule = false;
                 {
                     let Some(sw) = self.windows.get_mut(&window_id) else {
@@ -309,7 +295,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                             sw.sync_ime_state();
                             sw.sync_cursor_state();
                             sw.sync_a11y_state(false);
-                            sw.window.request_redraw();
+                            sw.request_redraw();
                         }
                         Ok(false) => sw.sync_cursor_state(),
                         Err(err) => eprintln!("[nve-skia-shell] pointer up error: {err}"),
@@ -328,6 +314,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 self.handle_mouse_wheel(window_id, delta, phase);
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                self.flush_pending_input(window_id, true);
                 let mut reschedule = false;
                 {
                     let Some(sw) = self.windows.get_mut(&window_id) else {
@@ -348,7 +335,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                             reschedule = exhausted;
                             sw.sync_ime_state();
                             sw.sync_a11y_state(false);
-                            sw.window.request_redraw();
+                            sw.request_redraw();
                         }
                         Ok(false) => {}
                         Err(err) => eprintln!("[nve-skia-shell] keyboard dispatch error: {err}"),
@@ -359,6 +346,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 }
             }
             WindowEvent::Ime(ime) => {
+                self.flush_pending_input(window_id, true);
                 let mut reschedule = false;
                 {
                     let Some(sw) = self.windows.get_mut(&window_id) else {
@@ -370,7 +358,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                             reschedule = exhausted;
                             sw.sync_ime_state();
                             sw.sync_a11y_state(false);
-                            sw.window.request_redraw();
+                            sw.request_redraw();
                         }
                         Ok(false) => {}
                         Err(err) => eprintln!("[nve-skia-shell] IME dispatch error: {err}"),
@@ -381,16 +369,19 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 }
             }
             WindowEvent::HoveredFile(path) => {
+                self.flush_pending_input(window_id, true);
                 if let Some(sw) = self.windows.get_mut(&window_id) {
                     sw.session.queue_hovered_file(path);
                 }
             }
             WindowEvent::DroppedFile(path) => {
+                self.flush_pending_input(window_id, true);
                 if let Some(sw) = self.windows.get_mut(&window_id) {
                     sw.session.queue_dropped_file(path);
                 }
             }
             WindowEvent::HoveredFileCancelled => {
+                self.flush_pending_input(window_id, true);
                 let mut reschedule = false;
                 if let Some(sw) = self.windows.get_mut(&window_id) {
                     match sw.session.handle_hovered_file_cancelled() {
@@ -398,7 +389,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                             let (_, exhausted) = Self::pump_window_async(sw, false);
                             reschedule = exhausted;
                             sw.sync_cursor_state();
-                            sw.window.request_redraw();
+                            sw.request_redraw();
                         }
                         Ok(false) => sw.sync_cursor_state(),
                         Err(err) => eprintln!("[nve-skia-shell] hovered file cancel error: {err}"),
@@ -411,16 +402,22 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             WindowEvent::Occluded(occluded) => {
                 if let Some(sw) = self.windows.get_mut(&window_id) {
                     sw.occluded = occluded;
+                    sw.redraw_pending = false;
                     if occluded {
                         if let WindowPresenter::Hardware(ref mut hw) = sw.presenter {
                             hw.trim_gpu_memory(MemoryPressureLevel::Moderate);
                         }
                     } else {
-                        sw.window.request_redraw();
+                        sw.request_redraw();
                     }
                 }
+                self.sync_vsync_pacer();
             }
             WindowEvent::RedrawRequested => {
+                if let Some(sw) = self.windows.get_mut(&window_id) {
+                    sw.redraw_pending = false;
+                }
+                self.flush_pending_input(window_id, false);
                 self.process_pending_hot_patches();
                 self.process_pending_remote_frames();
                 self.process_app_wakes();
@@ -430,11 +427,11 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     if sw.session.has_pending_a11y_dirty() {
                         sw.sync_a11y_state(false);
                     }
+                    sw.last_frame_time = Some(Instant::now());
                     sw.present_pixels();
-                    if animating {
-                        sw.window.request_redraw();
-                    }
+                    sw.animating = animating;
                 }
+                self.sync_vsync_pacer();
             }
             _ => {}
         }
@@ -446,7 +443,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         };
         if !sw.scale_reconcile.on_redraw() {
             if sw.scale_reconcile.is_pending() {
-                sw.window.request_redraw();
+                sw.request_redraw();
             }
             return;
         }

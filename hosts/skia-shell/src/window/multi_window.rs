@@ -13,7 +13,7 @@ use nve_abi::SurfaceId;
 use nve_accessibility::AccessKitTreeBridge;
 use nve_backend_skia::gpu::{
     FrameTelemetry, GpuBackendKind, GpuContextLossReason, GpuFramePresenter, GpuSurfaceConfig,
-    GpuSurfaceError, GpuSwapchain, MemoryPressureLevel,
+    GpuSurfaceError, GpuSwapchain, MemoryPressureLevel, SkiaCanvasRenderer,
 };
 use nve_backend_skia::CursorKind;
 use nve_engine::LayoutRect;
@@ -44,6 +44,7 @@ pub enum HostWakeEvent {
     SystemWake,
     MemoryPressure(MemoryPressureLevel),
     ImageDecoded,
+    VsyncTick,
 }
 
 impl From<accesskit_winit::Event> for HostWakeEvent {
@@ -61,6 +62,7 @@ pub(crate) enum WindowPresenter {
     Softbuffer {
         _context: Context<Arc<Window>>,
         surface: Surface<Arc<Window>, Arc<Window>>,
+        renderer: Box<SkiaCanvasRenderer>,
         fallback_reason: Option<String>,
     },
     /// No active presenter (suspended on backgrounding or awaiting bounded GPU recovery backoff).
@@ -90,9 +92,22 @@ pub struct SurfaceWindow<A: DesktopApp> {
     pub(crate) last_telemetry: Option<FrameTelemetry>,
     pub(crate) a11y_bridge: AccessKitTreeBridge,
     pub(crate) a11y_synced_store_gen: u32,
+    pub(crate) redraw_pending: bool,
+    pub(crate) animating: bool,
+    pub(crate) last_frame_time: Option<Instant>,
+    pub(crate) pending_input: super::scroll_input::PendingWindowInput,
 }
 
 impl<A: DesktopApp> SurfaceWindow<A> {
+    /// Requests an OS redraw at most once per frame while visible until `RedrawRequested` clears
+    /// `redraw_pending`.
+    #[inline]
+    pub(crate) fn request_redraw(&mut self) {
+        if super::vsync::claim_redraw(&mut self.redraw_pending, self.occluded) {
+            self.window.request_redraw();
+        }
+    }
+
     pub fn active_backend(&self) -> GpuBackendKind {
         match &self.presenter {
             WindowPresenter::Hardware(sw) => sw.kind(),
@@ -190,29 +205,34 @@ impl<A: DesktopApp> SurfaceWindow<A> {
                     }
                 }
             }
-            WindowPresenter::Softbuffer { surface, fallback_reason, .. } => {
-                let buf = self.session.pixel_buffer();
-                let (Some(w), Some(h)) =
-                    (NonZeroU32::new(buf.width()), NonZeroU32::new(buf.height()))
-                else {
+            WindowPresenter::Softbuffer { surface, renderer, fallback_reason, .. } => {
+                let (pw, ph) = self.session.physical_size();
+                let (Some(w), Some(h)) = (NonZeroU32::new(pw), NonZeroU32::new(ph)) else {
                     return;
                 };
                 if surface.resize(w, h).is_err() {
                     return;
                 }
-                let t_present = Instant::now();
                 if let Ok(mut frame) = surface.buffer_mut() {
-                    let src = buf.pixels();
-                    let len = frame.len().min(src.len());
-                    frame[..len].copy_from_slice(&src[..len]);
+                    let telemetry = match self.session.present_to_softbuffer_pixels(
+                        renderer,
+                        &mut frame,
+                        pw,
+                        ph,
+                        fallback_reason.as_deref(),
+                    ) {
+                        Ok(tel) => Some(tel),
+                        Err(err) => {
+                            eprintln!("[nve-skia-shell] softbuffer render error: {err}");
+                            None
+                        }
+                    };
+                    let t_present = Instant::now();
                     let _ = frame.present();
                     let present_us = t_present.elapsed().as_micros() as u64;
-                    if let Some(mut tel) = self.session.last_frame_telemetry().cloned() {
+                    if let Some(mut tel) = telemetry {
                         tel.present_us = present_us;
                         tel.total_us = tel.total_us.saturating_add(present_us);
-                        if tel.fallback_reason.is_none() {
-                            tel.fallback_reason = fallback_reason.clone();
-                        }
                         self.last_telemetry = Some(tel);
                     }
                 }
@@ -316,6 +336,7 @@ pub(crate) fn create_softbuffer_presenter(
     Ok(WindowPresenter::Softbuffer {
         _context: context,
         surface,
+        renderer: Box::new(SkiaCanvasRenderer::new()),
         fallback_reason,
     })
 }
@@ -327,10 +348,21 @@ pub(crate) fn create_presenter(
 ) -> Result<WindowPresenter, DesktopHostError> {
     let fallback_reason = match attach_hardware_presenter(window, preferred_backend, vsync) {
         Ok(sw) => return Ok(WindowPresenter::Hardware(sw)),
-        Err(GpuSurfaceError::UnsupportedBackend(_)) => None,
+        Err(GpuSurfaceError::UnsupportedBackend(kind)) => {
+            if preferred_backend.is_hardware() {
+                eprintln!(
+                    "[nve-skia-shell] warning: hardware GPU backend '{kind}' is not compiled in; \
+                     falling back to CPU/softbuffer (rebuild with `--features skia-metal|skia-vulkan|skia-d3d`)"
+                );
+                Some(format!("{kind} backend not compiled"))
+            } else {
+                None
+            }
+        }
         Err(err) => {
             eprintln!(
-                "[nve-skia-shell] hardware GPU swapchain unavailable ({err}); falling back to softbuffer"
+                "[nve-skia-shell] warning: hardware GPU swapchain unavailable ({err}); \
+                 falling back to CPU/softbuffer"
             );
             Some(err.to_string())
         }

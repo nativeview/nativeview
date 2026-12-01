@@ -6,7 +6,6 @@ use std::time::{Duration, Instant};
 use nve_backend_skia::gpu::{
     GpuBackendKind, GpuContextLossReason, GpuFramePresenter, MemoryPressureLevel,
 };
-use winit::event_loop::{ActiveEventLoop, ControlFlow};
 
 use super::multi_window::{
     attach_hardware_presenter, create_softbuffer_presenter, SurfaceWindow, WindowPresenter,
@@ -222,7 +221,7 @@ impl<A: DesktopApp> SurfaceWindow<A> {
                 self.session.set_offscreen_mode(OffscreenMode::HardwareWindow);
                 self.recovery.on_rebuild_succeeded();
                 self.sync_title();
-                self.window.request_redraw();
+                self.request_redraw();
             }
             Err(err) => {
                 eprintln!("[nve-skia-shell] GPU swapchain recovery attempt failed: {err}");
@@ -252,9 +251,8 @@ impl<A: DesktopApp> SurfaceWindow<A> {
             Ok(soft) => {
                 self.presenter = soft;
                 self.session.set_offscreen_mode(OffscreenMode::CpuOnly);
-                self.session.rasterize_current();
                 self.sync_title();
-                self.window.request_redraw();
+                self.request_redraw();
             }
             Err(err) => {
                 eprintln!("[nve-skia-shell] Softbuffer CPU fallback failed: {err}");
@@ -268,13 +266,20 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
     /// in-flight `Vacant` recovery backoff timers) while keeping `DesktopSession` UI state,
     /// `CompositorScene`, and CPU caches intact.
     pub(crate) fn handle_suspended(&mut self) {
+        if let Some(pacer) = self.vsync_pacer.as_mut() {
+            pacer.set_active(false);
+        }
         nve_backend_skia::ImageCache::shared().trim_memory(MemoryPressureLevel::Background);
         for sw in self.windows.values_mut() {
+            sw.redraw_pending = false;
             match &mut sw.presenter {
                 WindowPresenter::Hardware(hw) => {
                     hw.trim_gpu_memory(MemoryPressureLevel::Background);
                     sw.presenter = WindowPresenter::Vacant;
                     sw.recovery.mark_suspended();
+                }
+                WindowPresenter::Softbuffer { renderer, .. } => {
+                    renderer.trim_memory(MemoryPressureLevel::Background);
                 }
                 WindowPresenter::Vacant if sw.recovery.retry_after.is_some() => {
                     sw.recovery.mark_suspended();
@@ -289,6 +294,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
     pub(crate) fn handle_resumed_vacant(&mut self) {
         let now = Instant::now();
         for sw in self.windows.values_mut() {
+            sw.redraw_pending = false;
             if matches!(sw.presenter, WindowPresenter::Vacant) && sw.recovery.suspended {
                 sw.recovery.suspended = false;
                 sw.try_rebuild_hardware_presenter(now);
@@ -301,16 +307,17 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
     pub(crate) fn handle_system_wake(&mut self) {
         let now = Instant::now();
         for sw in self.windows.values_mut() {
+            sw.redraw_pending = false;
             if sw.recovery.on_system_wake(now) {
                 sw.try_rebuild_hardware_presenter(now);
             } else if let WindowPresenter::Hardware(ref mut hw) = sw.presenter {
                 if hw.is_context_lost() {
                     sw.handle_context_loss(GpuContextLossReason::SystemWake, now);
                 } else {
-                    sw.window.request_redraw();
+                    sw.request_redraw();
                 }
             } else {
-                sw.window.request_redraw();
+                sw.request_redraw();
             }
         }
     }
@@ -320,8 +327,10 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
     pub(crate) fn handle_memory_pressure(&mut self, level: MemoryPressureLevel) {
         nve_backend_skia::ImageCache::shared().trim_memory(level);
         for sw in self.windows.values_mut() {
-            if let WindowPresenter::Hardware(ref mut hw) = sw.presenter {
-                hw.trim_gpu_memory(level);
+            match &mut sw.presenter {
+                WindowPresenter::Hardware(hw) => hw.trim_gpu_memory(level),
+                WindowPresenter::Softbuffer { renderer, .. } => renderer.trim_memory(level),
+                WindowPresenter::Vacant => {}
             }
             sw.session.trim_memory(level);
         }
@@ -335,15 +344,12 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             if sw.occluded {
                 continue;
             }
-            if matches!(sw.presenter, WindowPresenter::Softbuffer { .. }) {
-                sw.session.mark_pixels_dirty_and_rasterize();
-            }
-            sw.window.request_redraw();
+            sw.request_redraw();
         }
     }
 
-    /// Executes any due GPU recovery retries and updates `ControlFlow::WaitUntil` / `Wait`.
-    pub(crate) fn drive_recovery_retries(&mut self, event_loop: &ActiveEventLoop) {
+    /// Executes any due GPU recovery retries and returns the earliest pending retry deadline.
+    pub(crate) fn drive_recovery_retries(&mut self) -> Option<Instant> {
         let now = Instant::now();
         for sw in self.windows.values_mut() {
             if !sw.recovery.suspended
@@ -353,15 +359,10 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 sw.try_rebuild_hardware_presenter(now);
             }
         }
-        let earliest = self
-            .windows
+        self.windows
             .values()
             .filter(|sw| !sw.recovery.suspended)
             .filter_map(|sw| sw.recovery.next_retry_at())
-            .min();
-        match earliest {
-            Some(deadline) => event_loop.set_control_flow(ControlFlow::WaitUntil(deadline)),
-            None => event_loop.set_control_flow(ControlFlow::Wait),
-        }
+            .min()
     }
 }

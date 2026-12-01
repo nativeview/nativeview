@@ -282,6 +282,11 @@ debug = 0
 [profile.dev.package.nve-arch-invariants]
 opt-level = 2
 
+# Optimize scene replay, hit-testing, and Skia CPU/GPU rasterization in dev builds so interactive
+# desktop shells stay responsive without requiring `--release`.
+[profile.dev.package.nve-backend-skia]
+opt-level = 2
+
 # Native release profile: cross-crate LTO with `panic = "unwind"` preserved so
 # `export_nve_app!` FFI boundaries can isolate Rust panics via `catch_unwind`.
 [profile.release]

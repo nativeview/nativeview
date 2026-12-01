@@ -30,6 +30,7 @@ mod scroll_tick;
 pub mod session;
 mod session_raster;
 pub mod text_edit;
+mod vsync;
 mod window_commands;
 mod window_events;
 pub mod window_host;
