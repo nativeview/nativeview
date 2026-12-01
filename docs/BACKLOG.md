@@ -130,6 +130,13 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
   - Evaluate [ekesti/limn](https://github.com/ekesti/limn) (`limn-hl` crate, MIT): pure-Rust, zero runtime dependencies, bytecode-driven grammars with selective `lang-*` Cargo features, offline language detection, and zero-copy `each_token` streaming (~190–330 MB/s in Rust; identical tokens across Rust/JS/TS/Go/Zig/C99).
   - Default lightweight highlighting tier for `nve-mdx` / `nve-docs` (replacing the hand-rolled 13-language scanner in `packages/framework/mdx/src/highlight*.rs`), `<MarkdownView>` fenced code blocks, and Studio code viewers where `wasm32` binary size and synchronous streaming speed matter; reserve opt-in `tree-sitter` for AST/semantic highlighting.
 
+- [ ] **Layout Specialization & AOT Style Packing (`TaffyStoreLayout` Fast Paths, Profile-Gated)**
+  - Gate on real profiles showing Taffy box math (not text shaping, GPU rasterization, or full-scene resync) as the frame bottleneck (cold Flex is ~150–400 ns/node; incremental cached relayout ~1–20 µs).
+  - **AOT static style packing**: compile static `TypedStyle` presets into `const` packed `NodeStore` word rows so static component styles apply via direct copy/slice with zero runtime normalization.
+  - **Monomorphic fast-path kernels (not per-component machine-code AOT)**: maintain a per-container fast-path bitmask updated on style write (e.g., `SIMPLE_FLEX_SINGLE_LINE` — no wrap, `order`, baseline, `aspect-ratio`, or Grid; `PURE_FIXED_BOX` — definite `width`/`height` + inset positioning) so common containers execute a tiny, zero-alloc single-pass kernel and fall back to full Taffy on any uncommon feature (zero I-cache bloat, zero dual-engine CSS spec drift, full dynamic-tree & hot-reload support).
+  - **Runtime Taffy overhead wins**: reusable arena/bump scratch buffers instead of per-container `Vec` allocations, `contain: layout size` boundaries to cap ancestor cache invalidation, and list/grid virtualization so offscreen rows skip layout entirely.
+  - **Avoid general per-component AOT layout** (dynamic text shaping, composition slots, `@media`/`@container` combinatorics, L1 I-cache thrashing, and Flexbox/Grid spec divergence); consider specialized/SIMD-vectorized compiled cell kernels only for homogeneous high-fanout views (10k+ identical rows/cards) or constrained embedded targets.
+
 ---
 
 ## Flagship / Vision (Remaining Work Only)
