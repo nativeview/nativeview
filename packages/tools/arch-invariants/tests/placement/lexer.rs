@@ -23,29 +23,29 @@ fn words(lang: Lang, text: &str) -> Vec<String> {
 #[test]
 fn quote_literals_cannot_hide_a_family_copy() {
     let cases = [
-        ("packages/backends/web/src/a.rs", "let q = b'\"';\nstruct FooImageCache;\n"),
-        ("packages/backends/web/src/a.rs", "let q = '\"';\nstruct FooImageCache;\n"),
-        ("packages/backends/web/src/a.rs", "let q = r#\"he said \"hi\"\"#;\nstruct FooImageCache;\n"),
-        ("packages/backends/web/src/a.rs", "fn f<'a>(x: &'a str) -> &'a str { x }\nstruct FooImageCache;\n"),
-        ("hosts/qt-shell/a.cpp", "auto q = '\"';\nauto r = R\"x(\")\" )x\";\nclass FooImageCache {};\n"),
-        ("hosts/qt-shell/a.cpp", "int n = 1'000'000;\nclass FooImageCache {};\n"),
-        ("hosts/swiftui-kit/a.swift", "let s = \"\"\"\n \" \\(x[\"k\"]) \"\n\"\"\"\nclass FooImageCache {}\n"),
-        ("hosts/swiftui-kit/a.swift", "let s = #\"a \" b\"#\nclass FooImageCache {}\n"),
-        ("hosts/compose-kit/a.kt", "val s = \"${m[\"k\"]}\"\nval t = \"\"\"\"x\"\"\"\nclass FooImageCache\n"),
-        ("hosts/compose-kit/a.kt", "val t = \"\"\"x\"\"\"\"\nclass FooImageCache\n"),
-        ("hosts/compose-kit/a.kt", "fun `it's a test`() {}\nclass FooImageCache\n"),
-        ("hosts/swiftui-kit/a.swift", "let r = /[\"']+/\nclass FooImageCache {}\n"),
-        ("hosts/swiftui-kit/a.swift", "let r = #/\n  \" /\n/#\nclass FooImageCache {}\n"),
-        ("hosts/swiftui-kit/a.swift", "func `it's`() {}\nclass FooImageCache {}\n"),
-        ("hosts/qt-shell/a.h", "auto r = R\"x(\")\" )x\";\nint n = 1'000;\nclass FooImageCache {};\n"),
-        ("hosts/flutter-plugin/a.dart", "final s = r'\\';\nfinal t = '''it's''';\nclass FooImageCache {}\n"),
-        ("hosts/web-shell/a.ts", "const s = `a ${f(\"`\")} b`;\nconst r = /[\"'`]/g;\nclass FooImageCache {}\n"),
-        ("hosts/x/a.cs", "var s = @\"a \"\" b\";\nvar t = $\"{d[\"k\"]}\";\nclass FooImageCache {}\n"),
-        ("hosts/x/A.java", "String s = \"\"\"\n  \" \n  \"\"\";\nchar c = '\"';\nclass FooImageCache {}\n"),
+        ("packages/backends/web/src/a.rs", "let q = b'\"';\nstruct PendingUrlQueue;\n"),
+        ("packages/backends/web/src/a.rs", "let q = '\"';\nstruct PendingUrlQueue;\n"),
+        ("packages/backends/web/src/a.rs", "let q = r#\"he said \"hi\"\"#;\nstruct PendingUrlQueue;\n"),
+        ("packages/backends/web/src/a.rs", "fn f<'a>(x: &'a str) -> &'a str { x }\nstruct PendingUrlQueue;\n"),
+        ("hosts/qt-shell/a.cpp", "auto q = '\"';\nauto r = R\"x(\")\" )x\";\nclass PendingUrlQueue {};\n"),
+        ("hosts/qt-shell/a.cpp", "int n = 1'000'000;\nclass PendingUrlQueue {};\n"),
+        ("hosts/swiftui-kit/a.swift", "let s = \"\"\"\n \" \\(x[\"k\"]) \"\n\"\"\"\nclass PendingUrlQueue {}\n"),
+        ("hosts/swiftui-kit/a.swift", "let s = #\"a \" b\"#\nclass PendingUrlQueue {}\n"),
+        ("hosts/compose-kit/a.kt", "val s = \"${m[\"k\"]}\"\nval t = \"\"\"\"x\"\"\"\nclass PendingUrlQueue\n"),
+        ("hosts/compose-kit/a.kt", "val t = \"\"\"x\"\"\"\"\nclass PendingUrlQueue\n"),
+        ("hosts/compose-kit/a.kt", "fun `it's a test`() {}\nclass PendingUrlQueue\n"),
+        ("hosts/swiftui-kit/a.swift", "let r = /[\"']+/\nclass PendingUrlQueue {}\n"),
+        ("hosts/swiftui-kit/a.swift", "let r = #/\n  \" /\n/#\nclass PendingUrlQueue {}\n"),
+        ("hosts/swiftui-kit/a.swift", "func `it's`() {}\nclass PendingUrlQueue {}\n"),
+        ("hosts/qt-shell/a.h", "auto r = R\"x(\")\" )x\";\nint n = 1'000;\nclass PendingUrlQueue {};\n"),
+        ("hosts/flutter-plugin/a.dart", "final s = r'\\';\nfinal t = '''it's''';\nclass PendingUrlQueue {}\n"),
+        ("hosts/web-shell/a.ts", "const s = `a ${f(\"`\")} b`;\nconst r = /[\"'`]/g;\nclass PendingUrlQueue {}\n"),
+        ("hosts/x/a.cs", "var s = @\"a \"\" b\";\nvar t = $\"{d[\"k\"]}\";\nclass PendingUrlQueue {}\n"),
+        ("hosts/x/A.java", "String s = \"\"\"\n  \" \n  \"\"\";\nchar c = '\"';\nclass PendingUrlQueue {}\n"),
     ];
     for (rel, text) in cases {
         let v = check_policy_families(POLICY_FAMILIES, &[], &stripped(rel, text));
-        assert!(v.iter().any(|v| v.reason.contains("`image-cache`")), "{rel}: {text:?} lost sync: {:?}", reasons(&v));
+        assert!(v.iter().any(|v| v.reason.contains("`deep-link-queue`")), "{rel}: {text:?} lost sync: {:?}", reasons(&v));
     }
 }
 

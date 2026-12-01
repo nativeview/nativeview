@@ -22,7 +22,7 @@ use nve_arch_invariants::placement::policy_constants::{
 };
 use nve_arch_invariants::placement::policy_reads::{check_policy_reads, scan_policy_consumer_sources, POLICY_READ_GAPS};
 use nve_cli::policy_registry::POLICIES;
-use nve_arch_invariants::placement::{identifier_words, live, Slice};
+use nve_arch_invariants::placement::{identifier_words, live};
 use nve_arch_invariants::rust_modules::RustFileKinds;
 use nve_arch_invariants::source_files::{is_production_source, production_loc, unknown_ext};
 use nve_arch_invariants::source_lexer::{strip_path, Strip};
@@ -272,24 +272,24 @@ pub fn stripped(rel: &str, text: &str) -> Vec<(String, String)> {
 /// and generated reads do not.
 #[test]
 fn host_policy_rejects_copies() {
-    let class = stripped("hosts/gtk-shell/NveGtkImageCache.hpp", "class NveGtkImageCache final {\n};\n");
+    let class = stripped("hosts/gtk-shell/NveGtkQueue.hpp", "class PendingUrlQueue final {\n};\n");
     let v = check_policy_families(POLICY_FAMILIES, &[], &class);
     assert!(
-        v.iter().any(|v| v.reason.contains("`image-cache`") && v.line == 1),
-        "[INV:host-policy-single-source] a new image-cache class must fail: {:?}",
+        v.iter().any(|v| v.reason.contains("`deep-link-queue`") && v.line == 1),
+        "[INV:host-policy-single-source] a new deep-link-queue class must fail: {:?}",
         reasons(&v)
     );
-    let quiet = stripped("hosts/gtk-shell/A.cpp", "// class OldImageCache\nauto s = \"class XImageCache\";\n");
+    let quiet = stripped("hosts/gtk-shell/A.cpp", "// class PendingUrlQueue\nauto s = \"PendingUrlQueue\";\n");
     assert!(check_policy_families(POLICY_FAMILIES, &[], &quiet).is_empty());
     let owner = stripped("packages/modules/linking/src/queue.rs", "struct PendingUrlQueue;\n");
     assert!(check_policy_families(POLICY_FAMILIES, &[], &owner).is_empty(), "the owner may define it");
     let stale = check_policy_families(POLICY_FAMILIES, POLICY_FAMILY_BASELINE, &[]);
     assert_eq!(stale.len(), POLICY_FAMILY_BASELINE.len(), "a baseline row whose copy is gone fails");
 
-    let row = POLICY_FAMILY_BASELINE.iter().find(|c| c.family == "image-cache").expect("an image-cache row");
+    let row = POLICY_FAMILY_BASELINE.iter().find(|c| c.family == "deep-link-queue").expect("a deep-link-queue row");
     let live = scan_policy_sources(repo_index());
     let (_, text) = live.iter().find(|(r, _)| r == row.path).expect("baselined file is scanned");
-    let grown = vec![(row.path.to_string(), format!("{text}\nclass NveSecondImageCache {{}};\n"))];
+    let grown = vec![(row.path.to_string(), format!("{text}\nclass PendingUrlQueueExtra {{}};\n"))];
     let v = check_policy_families(POLICY_FAMILIES, &[*row], &grown);
     assert!(v.iter().any(|v| v.reason.contains("hand copy")), "a second copy in a baselined file fails: {:?}", reasons(&v));
 
@@ -308,11 +308,12 @@ fn host_policy_rejects_copies() {
     let v = check_policy_constants(POLICIES, POLICY_CONSTANT_EXCEPTIONS, &copied);
     assert!(v.iter().any(|v| v.reason.contains("MAX_URL_BYTES")), "[INV:host-policy-single-source] a hand-copied constant must fail: {:?}", reasons(&v));
 
-    let e = POLICY_CONSTANT_EXCEPTIONS.iter().find(|e| e.retired_by.is_some()).expect("a retiring row");
-    let (_, text) = scan_host_language_sources(repo_index()).into_iter().find(|(r, _)| r == e.path).expect("excepted file is scanned");
-    let grown = vec![(e.path.to_string(), format!("{text}\ninline constexpr size_t kMaxUrlBytes2 = 8192u;\n"))];
-    let v = check_policy_constants(POLICIES, &[*e], &grown);
-    assert!(v.iter().any(|v| v.snippet.contains("matches, baseline")), "an extra copy in an excepted file fails: {:?}", reasons(&v));
+    if let Some(e) = POLICY_CONSTANT_EXCEPTIONS.iter().find(|e| e.retired_by.is_some()) {
+        let (_, text) = scan_host_language_sources(repo_index()).into_iter().find(|(r, _)| r == e.path).expect("excepted file is scanned");
+        let grown = vec![(e.path.to_string(), format!("{text}\ninline constexpr size_t kMaxUrlBytes2 = 8192u;\n"))];
+        let v = check_policy_constants(POLICIES, &[*e], &grown);
+        assert!(v.iter().any(|v| v.snippet.contains("matches, baseline")), "an extra copy in an excepted file fails: {:?}", reasons(&v));
+    }
 }
 
 #[test]

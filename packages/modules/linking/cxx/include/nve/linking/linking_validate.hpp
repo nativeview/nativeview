@@ -11,6 +11,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -45,39 +46,39 @@ inline constexpr uint32_t kBroadcastSurface = 0u;
   return *trimmed;
 }
 
+struct LinkingQueueDeleter {
+  void operator()(NveLinkingQueue* q) const noexcept {
+    if (q != nullptr) nve_linking_queue_destroy(q);
+  }
+};
+
 /// Thread-safe bounded FIFO of validated deep links backed by `nve_linking_queue_*` in
 /// `libnve_runtime`. Every operation is `noexcept` (safe inside GLib / AppKit / JNI callbacks).
 class PendingUrlQueue {
  public:
+  static constexpr size_t kMaxPendingUrls = NVE_MAX_PENDING_URLS;
+
   PendingUrlQueue() noexcept : queue_(nve_linking_queue_create()) {}
-  ~PendingUrlQueue() noexcept {
-    if (queue_ != nullptr) {
-      nve_linking_queue_destroy(queue_);
-      queue_ = nullptr;
-    }
-  }
-  PendingUrlQueue(const PendingUrlQueue&) = delete;
-  PendingUrlQueue& operator=(const PendingUrlQueue&) = delete;
-  PendingUrlQueue(PendingUrlQueue&&) = delete;
-  PendingUrlQueue& operator=(PendingUrlQueue&&) = delete;
 
   [[nodiscard]] bool try_enqueue(std::string_view url, uint32_t target) noexcept {
     return queue_ != nullptr &&
-           nve_linking_queue_enqueue(queue_, target, reinterpret_cast<const uint8_t*>(url.data()),
-                                     url.size(), 0u) != 0u;
+           nve_linking_queue_enqueue(queue_.get(), target,
+                                     reinterpret_cast<const uint8_t*>(url.data()), url.size(),
+                                     0u) != 0u;
   }
 
   [[nodiscard]] bool try_enqueue_launch(std::string_view url, uint32_t target) noexcept {
     return queue_ != nullptr &&
-           nve_linking_queue_enqueue(queue_, target, reinterpret_cast<const uint8_t*>(url.data()),
-                                     url.size(), 1u) != 0u;
+           nve_linking_queue_enqueue(queue_.get(), target,
+                                     reinterpret_cast<const uint8_t*>(url.data()), url.size(),
+                                     1u) != 0u;
   }
 
   [[nodiscard]] std::optional<std::string> take(uint32_t surface_id) noexcept {
     if (queue_ == nullptr) return std::nullopt;
-    uint8_t buf[NVE_LINKING_MAX_URL_BYTES];
+    uint8_t buf[NVE_MAX_URL_BYTES];
     size_t len = 0u;
-    if (nve_linking_queue_take(queue_, surface_id, buf, sizeof(buf), &len) == 0u) {
+    if (nve_linking_queue_take(queue_.get(), surface_id, buf, sizeof(buf), &len) == 0u) {
       return std::nullopt;
     }
     try {
@@ -88,19 +89,19 @@ class PendingUrlQueue {
   }
 
   void discard_surface(uint32_t surface_id) noexcept {
-    if (queue_ != nullptr) nve_linking_queue_discard_surface(queue_, surface_id);
+    if (queue_ != nullptr) nve_linking_queue_discard_surface(queue_.get(), surface_id);
   }
 
   [[nodiscard]] size_t size() const noexcept {
-    return queue_ != nullptr ? nve_linking_queue_len(queue_) : 0u;
+    return queue_ != nullptr ? nve_linking_queue_len(queue_.get()) : 0u;
   }
 
   void clear() noexcept {
-    if (queue_ != nullptr) nve_linking_queue_clear(queue_);
+    if (queue_ != nullptr) nve_linking_queue_clear(queue_.get());
   }
 
  private:
-  NveLinkingQueue* queue_ = nullptr;
+  std::unique_ptr<NveLinkingQueue, LinkingQueueDeleter> queue_;
 };
 
 /// Returns the RFC 3986 scheme prefix of an already-validated URL slice.

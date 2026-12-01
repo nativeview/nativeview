@@ -73,7 +73,7 @@ namespace url_detail {
 }  // namespace url_detail
 
 [[nodiscard]] inline bool openable_link(std::string_view href) noexcept {
-  constexpr size_t kMaxOpenableUrlBytes = NVE_LINKING_MAX_URL_BYTES;
+  constexpr size_t kMaxOpenableUrlBytes = NVE_LINKING_TAKE_BUF_BYTES;
   if (href.empty() || href.size() > kMaxOpenableUrlBytes || ascii_has_control(href)) return false;
   const std::string_view s = url_detail::scheme(href);
   if (s.empty()) return false;
