@@ -29,6 +29,10 @@ uint8_t nve_linking_queue_enqueue(
     size_t url_len,
     uint8_t is_launch);
 
+/// Pops the oldest URL for `surface_id` (or broadcast) into `out_buf[..out_cap]`:
+/// - returns `1` on pop (`*out_len <= out_cap`);
+/// - returns `0` with `*out_len == 0` when empty or on invalid arguments;
+/// - returns `0` with `*out_len > out_cap` when `out_cap` is too small (entry remains queued).
 uint8_t nve_linking_queue_take(
     NveLinkingQueue* queue,
     uint32_t surface_id,

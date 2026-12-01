@@ -176,7 +176,11 @@ pub unsafe extern "C" fn nve_linking_queue_enqueue(
 }
 
 /// Pops the oldest URL for `surface_id` (or broadcast) into `out_buf[..out_cap]`, writing its byte
-/// length to `*out_len`. Returns `1` on pop, `0` when empty or `out_cap` is too small.
+/// length to `*out_len`.
+///
+/// - Returns `1` on pop (`*out_len <= out_cap`).
+/// - Returns `0` with `*out_len == 0` when empty or on invalid arguments.
+/// - Returns `0` with `*out_len > out_cap` when `out_cap` is too small (the entry stays queued).
 ///
 /// # Safety
 /// `queue`, `out_buf` (for `out_cap` bytes), and `out_len` must be valid.
@@ -189,20 +193,34 @@ pub unsafe extern "C" fn nve_linking_queue_take(
     out_len: *mut usize,
 ) -> u8 {
     catch_unwind(AssertUnwindSafe(|| {
+        if !out_len.is_null() {
+            // SAFETY: caller guarantees `out_len` is writable.
+            unsafe { *out_len = 0 };
+        }
         if queue.is_null() || out_buf.is_null() || out_len.is_null() {
             return 0;
         }
         // SAFETY: `queue` is valid and `NveLinkingQueue` is `Sync`.
-        let Some(url) = unsafe { &*queue }.take(surface_id) else {
-            // SAFETY: caller guarantees `out_len` is writable.
-            unsafe { *out_len = 0 };
+        let mut q = unsafe { &*queue }.entries.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(idx) = q
+            .iter()
+            .position(|e| e.target == NVE_LINKING_BROADCAST_SURFACE || e.target == surface_id)
+        else {
             return 0;
         };
-        let n = url.len().min(out_cap);
-        // SAFETY: `out_buf` is valid for `out_cap >= n` bytes.
+        let need = q[idx].url.len();
+        if need > out_cap {
+            // SAFETY: caller guarantees `out_len` is writable.
+            unsafe { *out_len = need };
+            return 0;
+        }
+        let Some(entry) = q.remove(idx) else {
+            return 0;
+        };
+        // SAFETY: `out_buf` is valid for `out_cap >= need` bytes.
         unsafe {
-            std::ptr::copy_nonoverlapping(url.as_ptr(), out_buf, n);
-            *out_len = n;
+            std::ptr::copy_nonoverlapping(entry.url.as_ptr(), out_buf, need);
+            *out_len = need;
         }
         1
     }))
@@ -226,8 +244,10 @@ pub unsafe extern "C" fn nve_linking_queue_discard_surface(
 
 /// # Safety
 /// `queue` must be valid.
+/// Returns the number of queued entries (`0` if `queue` is null).
+///
 /// # Safety
-/// `queue` must be valid.
+/// `queue` must be null or a valid pointer returned by [`nve_linking_queue_create`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nve_linking_queue_len(queue: *const NveLinkingQueue) -> usize {
     catch_unwind(AssertUnwindSafe(|| {
@@ -240,6 +260,10 @@ pub unsafe extern "C" fn nve_linking_queue_len(queue: *const NveLinkingQueue) ->
     .unwrap_or(0)
 }
 
+/// Clears all queued entries (no-op if `queue` is null).
+///
+/// # Safety
+/// `queue` must be null or a valid pointer returned by [`nve_linking_queue_create`].
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nve_linking_queue_clear(queue: *mut NveLinkingQueue) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
@@ -322,5 +346,56 @@ mod tests {
         assert!(q.enqueue(0, b"myapp://open", true));
         assert_eq!(q.take(7).as_deref(), Some(b"myapp://open".as_slice()));
         assert_eq!(q.take(7), None);
+    }
+
+    #[test]
+    fn c_abi_extern_entrypoints_capacity_nulls_and_validate() {
+        let q = nve_linking_queue_create();
+        assert!(!q.is_null());
+        // SAFETY: `q` is valid until `nve_linking_queue_destroy`.
+        unsafe {
+            assert_eq!(nve_linking_queue_len(std::ptr::null()), 0);
+            assert_eq!(nve_linking_queue_enqueue(std::ptr::null_mut(), 0, b"a:b".as_ptr(), 3, 0), 0);
+            assert_eq!(nve_linking_queue_enqueue(q, 0, b"a:b".as_ptr(), usize::MAX, 0), 0);
+
+            let url = b"  myapp://deep/path  ";
+            let mut start = 99usize;
+            let mut len = 99usize;
+            assert_eq!(nve_linking_validate_url(url.as_ptr(), url.len(), &mut start, &mut len), 1);
+            assert_eq!(&url[start..start + len], b"myapp://deep/path");
+            assert_eq!(nve_linking_validate_url(b"bad".as_ptr(), 3, &mut start, &mut len), 0);
+
+            assert_eq!(nve_linking_queue_enqueue(q, 5, url.as_ptr(), url.len(), 0), 1);
+            assert_eq!(nve_linking_queue_len(q), 1);
+
+            // Buffer too small: returns 0, writes required len, leaves entry queued.
+            let mut small = [0u8; 4];
+            let mut out_len = 0usize;
+            assert_eq!(nve_linking_queue_take(q, 5, small.as_mut_ptr(), small.len(), &mut out_len), 0);
+            assert_eq!(out_len, b"myapp://deep/path".len());
+            assert_eq!(nve_linking_queue_len(q), 1);
+
+            // Sufficient buffer: pops cleanly.
+            let mut full = [0u8; 64];
+            assert_eq!(nve_linking_queue_take(q, 5, full.as_mut_ptr(), full.len(), &mut out_len), 1);
+            assert_eq!(&full[..out_len], b"myapp://deep/path");
+            assert_eq!(nve_linking_queue_len(q), 0);
+
+            // Empty take zeroes out_len.
+            out_len = 77;
+            assert_eq!(nve_linking_queue_take(q, 5, full.as_mut_ptr(), full.len(), &mut out_len), 0);
+            assert_eq!(out_len, 0);
+
+            // discard_surface & clear.
+            assert_eq!(nve_linking_queue_enqueue(q, 2, b"app://s2".as_ptr(), 8, 0), 1);
+            assert_eq!(nve_linking_queue_enqueue(q, 0, b"app://all".as_ptr(), 9, 0), 1);
+            nve_linking_queue_discard_surface(q, 2);
+            assert_eq!(nve_linking_queue_len(q), 1);
+            nve_linking_queue_clear(q);
+            assert_eq!(nve_linking_queue_len(q), 0);
+
+            nve_linking_queue_destroy(q);
+            nve_linking_queue_destroy(std::ptr::null_mut());
+        }
     }
 }

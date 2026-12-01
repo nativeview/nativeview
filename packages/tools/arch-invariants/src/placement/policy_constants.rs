@@ -60,9 +60,6 @@ pub struct PolicyConstantException {
     pub why: &'static str,
 }
 
-const fn copy(path: &'static str, name: &'static str, count: usize, slice: Slice, why: &'static str) -> PolicyConstantException {
-    PolicyConstantException { path, name, count, retired_by: Some(slice), why }
-}
 
 pub const POLICY_CONSTANT_EXCEPTIONS: &[PolicyConstantException] = &[
     // Slice::S8 retired: urls.hpp now uses NVE_LINKING_MAX_URL_BYTES from linking_queue_abi.h.

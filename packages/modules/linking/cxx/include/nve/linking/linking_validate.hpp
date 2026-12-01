@@ -23,34 +23,17 @@ inline constexpr uint32_t kBroadcastSurface = 0u;
   return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r';
 }
 
-/// Validates a deep link per the contract (trim `SP HT LF FF CR`; 1..=8 KiB; no byte <= 0x20 or
-/// 0x7F; RFC 3986 scheme; non-empty target), returning the trimmed slice. On failure writes a
-/// static reason to `*err_msg` (when non-null).
+/// Validates a deep link via `nve_linking_validate_url` in `libnve_runtime`, returning the trimmed
+/// slice. On failure writes a static reason to `*err_msg` (when non-null).
 [[nodiscard]] inline std::optional<std::string_view> try_validate_linking_url(
     std::string_view url, const char** err_msg = nullptr) noexcept {
-  const auto fail = [err_msg](const char* msg) noexcept -> std::optional<std::string_view> {
-    if (err_msg != nullptr) *err_msg = msg;
+  size_t start = 0u;
+  size_t len = 0u;
+  if (nve_linking_validate_url(reinterpret_cast<const uint8_t*>(url.data()), url.size(), &start, &len) == 0u) {
+    if (err_msg != nullptr) *err_msg = "invalid deep-link URL";
     return std::nullopt;
-  };
-  while (!url.empty() && is_trim_byte(url.front())) url.remove_prefix(1u);
-  while (!url.empty() && is_trim_byte(url.back())) url.remove_suffix(1u);
-  if (url.empty()) return fail("URL must not be empty");
-  if (url.size() > NVE_MAX_URL_BYTES) return fail("URL exceeds 8 KiB");
-  for (const char c : url) {
-    const auto u = static_cast<unsigned char>(c);
-    if (u <= 0x20u || u == 0x7Fu) return fail("URL must not contain whitespace or ASCII control characters");
   }
-  const size_t colon = url.find(':');
-  if (colon == std::string_view::npos) return fail("URL must include a scheme");
-  const std::string_view scheme = url.substr(0u, colon);
-  bool scheme_ok = !scheme.empty() && nve::host::ascii_alpha(scheme[0]);
-  for (size_t i = 1u; scheme_ok && i < scheme.size(); ++i) {
-    const char c = scheme[i];
-    scheme_ok = nve::host::ascii_alnum(c) || c == '+' || c == '-' || c == '.';
-  }
-  if (!scheme_ok) return fail("URL scheme must match ALPHA *( ALPHA / DIGIT / \"+\" / \"-\" / \".\" )");
-  if (colon + 1u >= url.size()) return fail("URL must include a target after the scheme");
-  return url;
+  return url.substr(start, len);
 }
 
 /// Throwing variant for Direct-FFI ops (`openUrl` / `canOpenUrl`), whose generated glue maps
@@ -75,6 +58,8 @@ class PendingUrlQueue {
   }
   PendingUrlQueue(const PendingUrlQueue&) = delete;
   PendingUrlQueue& operator=(const PendingUrlQueue&) = delete;
+  PendingUrlQueue(PendingUrlQueue&&) = delete;
+  PendingUrlQueue& operator=(PendingUrlQueue&&) = delete;
 
   [[nodiscard]] bool try_enqueue(std::string_view url, uint32_t target) noexcept {
     return queue_ != nullptr &&

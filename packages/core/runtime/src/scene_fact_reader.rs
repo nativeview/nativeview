@@ -105,8 +105,10 @@ impl ResolvedFacts {
                     }
                 }
                 SceneFactElem::F32x4 => bytes
-                    .chunks_exact(4)
-                    .all(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]).is_finite()),
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|&chunk| f32::from_le_bytes(chunk).is_finite()),
             };
             if !in_range {
                 return Err(SceneFactError::Value);
