@@ -9,12 +9,14 @@ use std::sync::Arc;
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 use skia_safe::gpu::{self, DirectContext, DirectContextId};
 use skia_safe::{
-    images, AlphaType, BlurStyle, ColorType, Data, FontMgr, Image, ImageInfo, MaskFilter, TextBlob,
+    images, surfaces, AlphaType, BlurStyle, Color, ColorType, Data, FontMgr, Image, ImageInfo,
+    MaskFilter, Paint, PaintStyle, RRect, Rect, TextBlob,
 };
 #[cfg(test)]
 use skia_safe::Typeface;
 
 use super::paragraph_blob::{CachedParagraphBlobs, MAX_PARAGRAPH_BLOBS, MAX_PARAGRAPH_BLOB_BYTES};
+use super::shadow_geometry::{ShadowNineSliceKey, ShadowNineSlicePlan};
 use super::skia_graphics::GradientScratch;
 use super::text_blob::{
     build_transient_text_blob, get_or_build_text_blob, BaseTypefaceEntry, CachedTextBlob,
@@ -38,6 +40,8 @@ pub(crate) const MAX_SKIA_PLUGINS: usize = 8192;
 pub(crate) const MAX_SKIA_PLUGIN_BYTES: usize = 16 * 1024 * 1024;
 pub(crate) const MAX_MASK_FILTERS: usize = 64;
 pub(crate) const MAX_MASK_FILTER_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_SHADOW_TILES: usize = 128;
+pub(crate) const MAX_SHADOW_TILE_BYTES: usize = 2 * 1024 * 1024;
 
 /// Live hit/miss/upload/eviction telemetry snapshot for [`super::SkiaCanvasRenderer`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -57,6 +61,8 @@ pub struct RendererCacheStats {
     pub plugin_recordings: u64,
     pub mask_filter_hits: u64,
     pub mask_filter_misses: u64,
+    pub shadow_tile_hits: u64,
+    pub shadow_tile_misses: u64,
     pub evictions: u64,
     pub text_blob_entries: usize,
     pub typeface_entries: usize,
@@ -66,11 +72,13 @@ pub struct RendererCacheStats {
     pub image_entries: usize,
     pub plugin_entries: usize,
     pub mask_filter_entries: usize,
+    pub shadow_tile_entries: usize,
     pub typeface_bytes: usize,
     pub text_blob_bytes: usize,
     pub image_bytes: usize,
     pub plugin_bytes: usize,
     pub mask_filter_bytes: usize,
+    pub shadow_tile_bytes: usize,
     pub live_bytes: usize,
 }
 
@@ -99,6 +107,7 @@ pub(crate) struct SkiaRendererCaches {
     pub(super) images: SlabLru<SkiaImageKey, CachedSkiaImage, FastBuildHasher>,
     pub(crate) plugins: PluginPictureCache,
     mask_filters: SlabLru<u32, MaskFilter, FastBuildHasher>,
+    pub(super) shadow_tiles: SlabLru<ShadowNineSliceKey, Image, FastBuildHasher>,
     shaped_scratch: SkiaShapedRuns,
     pub(crate) para_shaped_scratch: SkiaShapedParagraph,
     pub(crate) grad_scratch: GradientScratch,
@@ -129,6 +138,9 @@ impl SkiaRendererCaches {
             plugins: PluginPictureCache::new(),
             mask_filters: SlabLru::with_initial_capacity_and_hasher(
                 MAX_MASK_FILTERS, MAX_MASK_FILTER_BYTES, 16, FastBuildHasher,
+            ),
+            shadow_tiles: SlabLru::with_initial_capacity_and_hasher(
+                MAX_SHADOW_TILES, MAX_SHADOW_TILE_BYTES, 16, FastBuildHasher,
             ),
             shaped_scratch: SkiaShapedRuns::default(),
             para_shaped_scratch: SkiaShapedParagraph::default(),
@@ -165,24 +177,28 @@ impl SkiaRendererCaches {
         (s.plugin_hits, s.plugin_recordings) = self.plugins.counters();
         s.plugin_entries = self.plugins.len();
         s.mask_filter_entries = self.mask_filters.len();
+        s.shadow_tile_entries = self.shadow_tiles.len();
         s.evictions = self
             .base_typefaces
             .evictions()
             .saturating_add(self.text_blobs.evictions())
             .saturating_add(self.images.evictions())
             .saturating_add(self.plugins.evictions())
-            .saturating_add(self.mask_filters.evictions());
+            .saturating_add(self.mask_filters.evictions())
+            .saturating_add(self.shadow_tiles.evictions());
         s.typeface_bytes = raw_typeface_bytes;
         s.text_blob_bytes = self.text_blobs.live_bytes();
         s.image_bytes = self.images.live_bytes();
         s.plugin_bytes = self.plugins.live_bytes();
         s.mask_filter_bytes = self.mask_filters.live_bytes();
+        s.shadow_tile_bytes = self.shadow_tiles.live_bytes();
         s.live_bytes = s
             .typeface_bytes
             .saturating_add(s.text_blob_bytes)
             .saturating_add(s.image_bytes)
             .saturating_add(s.plugin_bytes)
-            .saturating_add(s.mask_filter_bytes);
+            .saturating_add(s.mask_filter_bytes)
+            .saturating_add(s.shadow_tile_bytes);
         s
     }
 
@@ -218,6 +234,7 @@ impl SkiaRendererCaches {
         self.images.clear();
         self.plugins.clear();
         self.mask_filters.clear();
+        self.shadow_tiles.clear();
         #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
         {
             self.active_context_id = None;
@@ -332,6 +349,40 @@ impl SkiaRendererCaches {
         let filter = MaskFilter::blur(BlurStyle::Normal, quantized as f32 / 64.0, true)?;
         self.mask_filters.insert(quantized, filter.clone(), 64);
         Some(filter)
+    }
+
+    /// Returns a borrowed cached pre-blurred minimal 1-bpp `Alpha8` 9-slice shadow mask (`SkImage`),
+    /// rasterizing once on miss onto a CPU `Alpha8` surface tinted at draw time by `shadow_paint`.
+    pub(crate) fn get_or_create_shadow_tile(
+        &mut self,
+        plan: &ShadowNineSlicePlan,
+    ) -> Option<&Image> {
+        if self.shadow_tiles.get_mut(&plan.key).is_some() {
+            self.stats.shadow_tile_hits = self.stats.shadow_tile_hits.saturating_add(1);
+            return self.shadow_tiles.get_mut(&plan.key).map(|img| &*img);
+        }
+        self.stats.shadow_tile_misses = self.stats.shadow_tile_misses.saturating_add(1);
+        let info = ImageInfo::new_a8((plan.tile_side, plan.tile_side));
+        let mut surface = surfaces::raster(&info, None, None)?;
+        let rect_side = (plan.tile_side - 2 * plan.pad) as f32;
+        let pad_f = plan.pad as f32;
+        let mut paint = Paint::default();
+        paint.set_anti_alias(true);
+        paint.set_style(PaintStyle::Fill);
+        paint.set_color(Color::WHITE);
+        paint.set_mask_filter(MaskFilter::blur(BlurStyle::Normal, plan.q_sigma, true));
+        let rrect = RRect::new_rect_xy(
+            Rect::from_xywh(pad_f, pad_f, rect_side, rect_side),
+            plan.q_radius,
+            plan.q_radius,
+        );
+        surface.canvas().draw_rrect(rrect, &paint);
+        let img = surface.image_snapshot();
+        let bytes = (plan.tile_side as usize)
+            .saturating_mul(plan.tile_side as usize)
+            .max(64);
+        self.shadow_tiles.insert(plan.key, img, bytes);
+        self.shadow_tiles.get_mut(&plan.key).map(|img| &*img)
     }
 
     /// Lock-free, zero-URI-hashing warm lookup by `(ImageSlot, decoded_id, context_tag)`.

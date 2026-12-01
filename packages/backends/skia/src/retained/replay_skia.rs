@@ -242,6 +242,7 @@ impl ReplaySink for SkiaReplaySink<'_> {
                         blur_radius,
                         spread_radius,
                         color,
+                        self.context_tag == 0,
                     );
                 }
             }

@@ -21,9 +21,9 @@ use super::cache_parity_tests::{
     CountingPluginSystem, ParityPlugin,
 };
 use super::super::renderer_cache::{
-    MAX_BASE_TYPEFACES, MAX_MASK_FILTERS, MAX_MASK_FILTER_BYTES, MAX_SKIA_IMAGES,
-    MAX_SKIA_IMAGE_BYTES, MAX_SKIA_PLUGINS, MAX_SKIA_PLUGIN_BYTES, MAX_TEXT_BLOBS,
-    MAX_TEXT_BLOB_BYTES,
+    MAX_BASE_TYPEFACES, MAX_MASK_FILTERS, MAX_MASK_FILTER_BYTES, MAX_SHADOW_TILES,
+    MAX_SHADOW_TILE_BYTES, MAX_SKIA_IMAGES, MAX_SKIA_IMAGE_BYTES, MAX_SKIA_PLUGINS,
+    MAX_SKIA_PLUGIN_BYTES, MAX_TEXT_BLOBS, MAX_TEXT_BLOB_BYTES,
 };
 use super::super::*;
 use crate::table_system::{fill_test_rect, PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
@@ -401,6 +401,8 @@ fn ten_thousand_frame_multi_cache_churn_respects_every_individual_cap() {
             assert!(s.plugin_bytes <= MAX_SKIA_PLUGIN_BYTES);
             assert!(s.mask_filter_entries <= MAX_MASK_FILTERS);
             assert!(s.mask_filter_bytes <= MAX_MASK_FILTER_BYTES);
+            assert!(s.shadow_tile_entries <= MAX_SHADOW_TILES);
+            assert!(s.shadow_tile_bytes <= MAX_SHADOW_TILE_BYTES);
         }
     }
 
@@ -411,6 +413,8 @@ fn ten_thousand_frame_multi_cache_churn_respects_every_individual_cap() {
     assert_eq!(s.plugin_entries, 300, "300 plugin pictures fit the picture cache");
     assert_eq!(s.mask_filter_entries, MAX_MASK_FILTERS);
     assert!(s.mask_filter_bytes <= MAX_MASK_FILTER_BYTES);
+    assert!(s.shadow_tile_entries <= MAX_SHADOW_TILES);
+    assert!(s.shadow_tile_bytes <= MAX_SHADOW_TILE_BYTES);
 }
 
 #[cfg(feature = "skia-vulkan")]

@@ -5,10 +5,121 @@ use nve_engine::LayoutRect;
 
 /// Maximum physical-pixel Gaussian blur sigma used by the Skia shadow mask filters.
 pub(crate) const MAX_BLUR_SIGMA: f32 = 512.0;
+/// Maximum canonical 9-slice shadow tile dimension in physical device pixels.
+pub(crate) const MAX_SHADOW_TILE_SIDE: i32 = 512;
 /// Crisp/blurred cutoff in physical device pixels (`phys_blur <= 0.5` renders crisp).
 const BLUR_CRISP_THRESHOLD_PX: f32 = 0.5;
 /// Minimum physical-pixel blur sigma once `phys_blur > BLUR_CRISP_THRESHOLD_PX`.
 const MIN_BLUR_SIGMA_PX: f32 = 0.5;
+
+/// Quantized cache key for a minimal canonical 9-slice `Alpha8` outer drop-shadow mask.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct ShadowNineSliceKey {
+    /// Physical Gaussian blur sigma quantized to `0.25` px steps (`round(sigma * 4)`).
+    pub(crate) phys_sigma_q4: u32,
+    /// Physical corner radius quantized to `0.25` px steps (`round(radius * 4)`).
+    pub(crate) phys_radius_q4: u32,
+}
+
+/// Geometry plan for rendering an outer blurred rounded-rect shadow via a cached 9-slice tile.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct ShadowNineSlicePlan {
+    pub(crate) key: ShadowNineSliceKey,
+    pub(crate) q_sigma: f32,
+    pub(crate) q_radius: f32,
+    /// Outer Gaussian blur margin in physical pixels (`ceil(3 * q_sigma) + 1`).
+    pub(crate) pad: i32,
+    /// Fixed corner-slice width in physical pixels (`2 * pad + ceil(q_radius)`).
+    pub(crate) border: i32,
+    /// Canonical square tile side in physical pixels (`2 * border + 1`).
+    pub(crate) tile_side: i32,
+    pub(crate) phys_w: f32,
+    pub(crate) phys_h: f32,
+    pub(crate) ctm_scale: f32,
+}
+
+/// Returns a 9-slice plan when an outer blurred rounded-rect shadow can be rendered from a
+/// minimal canonical tile without overlapping opposite blur tails, or `None` to fall back to
+/// direct `MaskFilter::blur`.
+#[inline]
+pub(crate) fn plan_shadow_nine_slice(
+    ctm: &[f32; 6],
+    has_perspective: bool,
+    sw: f32,
+    sh: f32,
+    clamped_r: f32,
+    blur_radius: f32,
+) -> Option<ShadowNineSlicePlan> {
+    if has_perspective {
+        return None;
+    }
+    let (sx, ky, kx, sy) = (ctm[0], ctm[1], ctm[2], ctm[3]);
+    if !sx.is_finite()
+        || !sy.is_finite()
+        || !kx.is_finite()
+        || !ky.is_finite()
+        || sx <= 0.0
+        || sy <= 0.0
+        || kx.abs() > 1e-5 * sx
+        || ky.abs() > 1e-5 * sy
+        || (sx - sy).abs() > 1e-5 * sx.max(sy)
+    {
+        return None;
+    }
+    let ctm_scale = sx;
+    let phys_sigma = physical_blur_sigma(blur_radius, ctm_scale)?;
+    let phys_radius = (clamped_r as f64) * (ctm_scale as f64);
+    if !phys_radius.is_finite() || phys_radius < 0.0 {
+        return None;
+    }
+    let max_q4 = (MAX_SHADOW_TILE_SIDE as f64) * 4.0;
+    let sigma_q4_f = ((phys_sigma as f64) * 4.0).round().max(1.0);
+    let radius_q4_f = (phys_radius * 4.0).round().max(0.0);
+    if sigma_q4_f > max_q4 || radius_q4_f > max_q4 {
+        return None;
+    }
+    let phys_sigma_q4 = sigma_q4_f as u32;
+    let phys_radius_q4 = radius_q4_f as u32;
+    let q_sigma = (phys_sigma_q4 as f32) * 0.25;
+    let q_radius = (phys_radius_q4 as f32) * 0.25;
+
+    let pad = (3.0 * q_sigma).ceil() as i32 + 1;
+    let corner = q_radius.ceil() as i32;
+    let border = 2i32.checked_mul(pad)?.checked_add(corner)?;
+    let tile_side = 2i32.checked_mul(border)?.checked_add(1)?;
+    if tile_side > MAX_SHADOW_TILE_SIDE {
+        return None;
+    }
+
+    let phys_w = sw * ctm_scale;
+    let phys_h = sh * ctm_scale;
+    let min_rect_side = (tile_side - 2 * pad) as f32;
+    let two_pad = (2 * pad) as f32;
+    if !phys_w.is_finite()
+        || !phys_h.is_finite()
+        || phys_w < min_rect_side
+        || phys_h < min_rect_side
+        || !(phys_w + two_pad).is_finite()
+        || !(phys_h + two_pad).is_finite()
+    {
+        return None;
+    }
+
+    Some(ShadowNineSlicePlan {
+        key: ShadowNineSliceKey {
+            phys_sigma_q4,
+            phys_radius_q4,
+        },
+        q_sigma,
+        q_radius,
+        pad,
+        border,
+        tile_side,
+        phys_w,
+        phys_h,
+        ctm_scale,
+    })
+}
 
 /// Returns `(geom_scale, min_axis_scale)` of a 2D affine matrix `[a, b, c, d, ..]`, matching
 /// Skia's `SkMatrix::mapRadius(1.0)` identically via `sx.sqrt() * sy.sqrt()` so huge scales never

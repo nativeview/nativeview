@@ -4,7 +4,8 @@
 use nve_abi::ColorRgba;
 use nve_engine::LayoutRect;
 use skia_safe::{
-    Canvas, ClipOp, FontMgr, Paint, PaintStyle, RRect, Rect,
+    color_filters, BlendMode, Canvas, ClipOp, Color, FilterMode, FontMgr, IRect, Paint,
+    PaintStyle, RRect, Rect,
 };
 
 pub(crate) use super::skia_image::draw_image_cached;
@@ -12,7 +13,8 @@ use super::renderer_cache::SkiaRendererCaches;
 use super::skia_renderer::to_skia_color;
 use crate::font::{for_each_bitmap_cell_in_glyph, for_each_bitmap_glyph_pass};
 use super::shadow_geometry::{
-    linear_ctm_scales, physical_blur_sigma, resolve_inset_geometry, InsetGeometry, MAX_BLUR_SIGMA,
+    linear_ctm_scales, physical_blur_sigma, plan_shadow_nine_slice, resolve_inset_geometry,
+    InsetGeometry, MAX_BLUR_SIGMA,
 };
 use crate::text::{CosmicTextEngine, TextAlign};
 use crate::text_cache::{sanitize_font_size, sanitize_font_weight, wrap_width_from_rect};
@@ -171,6 +173,7 @@ pub(crate) fn draw_shadow_cached(
     blur_radius: f32,
     spread_radius: f32,
     color: ColorRgba,
+    use_nine_slice_cache: bool,
 ) {
     if !rect_is_valid(rect)
         || !offset_x.is_finite()
@@ -186,20 +189,11 @@ pub(crate) fn draw_shadow_cached(
     if !sw.is_finite() || !sh.is_finite() || sw <= 0.0 || sh <= 0.0 {
         return;
     }
-    shadow_paint.set_color(to_skia_color(color));
-    let (ctm_scale, _) = canvas_ctm_blur_scales(canvas);
-    if let Some(phys_sigma) = physical_blur_sigma(blur_radius, ctm_scale) {
-        let logical_sigma = phys_sigma / ctm_scale;
-        shadow_paint.set_mask_filter(caches.get_or_create_blur_filter(logical_sigma));
-    } else {
-        shadow_paint.set_mask_filter(None);
-    }
     let sx = rect.x + offset_x - spread_radius;
     let sy = rect.y + offset_y - spread_radius;
     if !sx.is_finite() || !sy.is_finite() {
         return;
     }
-    let sr = Rect::from_xywh(sx, sy, sw, sh);
     let r = safe_radius(radius);
     let base_r = if r > 0.01 {
         (r + spread_radius).max(0.0)
@@ -207,6 +201,67 @@ pub(crate) fn draw_shadow_cached(
         0.0
     };
     let clamped_r = base_r.min(sw * 0.5).min(sh * 0.5);
+
+    shadow_paint.set_color(to_skia_color(color));
+    let m = canvas.local_to_device_as_3x3();
+    let ctm = [m.scale_x(), m.skew_y(), m.skew_x(), m.scale_y(), 0.0, 0.0];
+    if use_nine_slice_cache
+        && let Some(plan) = plan_shadow_nine_slice(
+            &ctm,
+            m.has_perspective(),
+            sw,
+            sh,
+            clamped_r,
+            blur_radius,
+        )
+        && let Some(img) = caches.get_or_create_shadow_tile(&plan)
+    {
+        shadow_paint.set_mask_filter(None);
+        let tinted = color.r != 0 || color.g != 0 || color.b != 0;
+        if tinted {
+            shadow_paint.set_color(Color::WHITE);
+            shadow_paint.set_color_filter(color_filters::blend(
+                to_skia_color(color),
+                BlendMode::SrcIn,
+            ));
+        }
+        let pad_f = plan.pad as f32;
+        let center = IRect::from_ltrb(plan.border, plan.border, plan.border + 1, plan.border + 1);
+        if (plan.ctm_scale - 1.0).abs() <= 1e-6 {
+            let dst = Rect::from_xywh(
+                sx - pad_f,
+                sy - pad_f,
+                plan.phys_w + 2.0 * pad_f,
+                plan.phys_h + 2.0 * pad_f,
+            );
+            canvas.draw_image_nine(img, center, dst, FilterMode::Linear, Some(shadow_paint));
+        } else {
+            let dst = Rect::from_xywh(
+                -pad_f,
+                -pad_f,
+                plan.phys_w + 2.0 * pad_f,
+                plan.phys_h + 2.0 * pad_f,
+            );
+            canvas.save();
+            canvas.translate((sx, sy));
+            let inv = 1.0 / plan.ctm_scale;
+            canvas.scale((inv, inv));
+            canvas.draw_image_nine(img, center, dst, FilterMode::Linear, Some(shadow_paint));
+            canvas.restore();
+        }
+        if tinted {
+            shadow_paint.set_color_filter(None);
+        }
+        return;
+    }
+    let (ctm_scale, _) = linear_ctm_scales(&ctm);
+    if let Some(phys_sigma) = physical_blur_sigma(blur_radius, ctm_scale) {
+        let logical_sigma = phys_sigma / ctm_scale;
+        shadow_paint.set_mask_filter(caches.get_or_create_blur_filter(logical_sigma));
+    } else {
+        shadow_paint.set_mask_filter(None);
+    }
+    let sr = Rect::from_xywh(sx, sy, sw, sh);
     canvas.draw_rrect(RRect::new_rect_xy(sr, clamped_r, clamped_r), shadow_paint);
 }
 

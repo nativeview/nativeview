@@ -282,6 +282,7 @@ impl SkiaCanvasRenderer {
                             *blur_radius,
                             *spread_radius,
                             *color,
+                            context_tag == 0,
                         );
                     }
                 }

@@ -551,4 +551,6 @@ pub trait GpuFramePresenter {
 #[cfg(test)]
 mod context_loss_unit_tests;
 #[cfg(test)]
+mod shadow_nine_slice_tests;
+#[cfg(test)]
 mod tests;

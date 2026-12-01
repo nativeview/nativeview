@@ -553,7 +553,9 @@ fn warm_retained_scene_replay_covers_text_image_gradient_shadows_and_plugin_zero
         assert_eq!(st.plugin_recordings, 0);
         assert_eq!(st.plugin_hits, 5);
         assert_eq!(st.mask_filter_misses, 0);
-        assert_eq!(st.mask_filter_hits, 10, "outer + inset shadows must hit blur cache");
+        assert_eq!(st.mask_filter_hits, 5, "inset shadow must hit blur mask-filter cache");
+        assert_eq!(st.shadow_tile_misses, 0);
+        assert_eq!(st.shadow_tile_hits, 5, "outer shadow must hit 9-slice tile cache");
         assert_eq!(
             skia_allocs, 0,
             "warm Skia CPU replay of gradient+outer/inset shadows+image+text+plugin must perform 0 Rust heap allocs"
