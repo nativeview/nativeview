@@ -36,10 +36,7 @@ const fn gap(consumer: &'static str, name: &'static str, retired_by: Slice, why:
 }
 
 /// Today's gaps. May only shrink.
-pub const POLICY_READ_GAPS: &[PolicyReadGap] = &[
-    gap("packages/core/host-android/src/main/java/", "FAILED_DECODE_RETRY_MS", Slice::S7, "NveBitmapCache has no failed-decode backoff; S7 moves the cache behind the Rust image-cache C ABI"),
-    gap("hosts/apple-common/", "FAILED_DECODE_RETRY_MS", Slice::S7, "NveAppleImageCache has no failed-decode backoff; S7 moves the cache behind the Rust image-cache C ABI"),
-];
+pub const POLICY_READ_GAPS: &[PolicyReadGap] = &[];
 
 /// Stripped production sources under every consumer path of `policies`.
 pub fn scan_policy_consumer_sources(idx: &RepoIndex, policies: &[&Policy]) -> Vec<(String, String)> {

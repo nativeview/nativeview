@@ -83,6 +83,7 @@ add_library(nve_android_shell SHARED
   NveAndroidSceneJni.cpp
   NveAndroidEventsJni.cpp
   NveAndroidDirectHostJni.cpp
+  NveAndroidImageCacheJni.cpp
   ${_nve_direct_jni_sources}
   # The Android Linking leaf (`dev.nve.linking.LinkingNative`), shared with `hosts/compose-kit`.
   "${NVE_REPO_ROOT}/packages/modules/linking/cxx/android/NveLinkingAndroid.cpp"

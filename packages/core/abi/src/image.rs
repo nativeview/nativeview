@@ -14,8 +14,6 @@ crate::nve_policy! {
     /// Cross-host image-cache policy (decode buckets, sync-decode limits, queue cap, retry backoff).
     pub policy IMAGE_CACHE_POLICY = "image-cache" in PolicyHome::Core, consumers [
         PolicyConsumer { lang: PolicyLang::Swift, path: "hosts/swiftui-kit/Sources/" },
-        PolicyConsumer { lang: PolicyLang::Java, path: "packages/core/host-android/src/main/java/" },
-        PolicyConsumer { lang: PolicyLang::C, path: "hosts/apple-common/" },
     ];
     /// Ascending half-octave max-edge decode buckets (physical px), eliminating resize thrash.
     pub const IMAGE_DECODE_BUCKETS: [u16; 13] = [32, 64, 96, 128, 192, 256, 384, 512, 768, 1024, 1536, 2048, 4096];

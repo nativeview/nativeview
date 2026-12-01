@@ -32,19 +32,9 @@ pub struct PolicyFamily {
 
 pub const POLICY_FAMILIES: &[PolicyFamily] = &[
     PolicyFamily {
-        family: "image-cache",
-        owner: "packages/core/resources/",
-        pattern: r"\b(class|struct)\s+\w*(ImageCache|BitmapCache|ImageLru)\b",
-    },
-    PolicyFamily {
         family: "deep-link-queue",
         owner: "packages/modules/linking/src/",
         pattern: r"\b(PendingUrl\w*|IncomingUrls)\b",
-    },
-    PolicyFamily {
-        family: "image-fit",
-        owner: "packages/core/layout/",
-        pattern: r"(?i)\bobjectFit\b|\bImageFit\s*\.\s*(cover|contain)\b",
     },
 ];
 
@@ -63,13 +53,6 @@ const fn copy(family: &'static str, path: &'static str, count: usize, slice: Sli
 
 /// Today's copies. May only shrink.
 pub const POLICY_FAMILY_BASELINE: &[FamilyCopy] = &[
-    copy("image-cache", "hosts/apple-common/NveAppleImageCache.h", 1, Slice::S7),
-    copy("image-cache", "hosts/apple-common/NveAppleImageCache.mm", 1, Slice::S7),
-    copy("image-cache", "hosts/flutter-plugin/lib/src/scene_image_cache.dart", 1, Slice::S7),
-    copy("image-cache", "hosts/qt-shell/NveQtImageCache.hpp", 1, Slice::S7),
-    copy("image-cache", "hosts/swiftui-kit/Sources/NveSwiftUI/NveImageCache.swift", 1, Slice::S7),
-    copy("image-cache", "hosts/swiftui-kit/Sources/NveSwiftUI/NveImageLru.swift", 1, Slice::S7),
-    copy("image-cache", "packages/core/host-android/src/main/java/dev/nve/android/NveBitmapCache.java", 1, Slice::S7),
     copy("deep-link-queue", "packages/modules/linking/apple/Sources/NveLinkingApple/AppleLinkingHost.swift", 2, Slice::S8),
     copy("deep-link-queue", "packages/modules/linking/cxx/android/NveLinkingAndroid.cpp", 1, Slice::S8),
     copy("deep-link-queue", "packages/modules/linking/cxx/apple/NveLinkingApple.h", 1, Slice::S8),
@@ -80,11 +63,6 @@ pub const POLICY_FAMILY_BASELINE: &[FamilyCopy] = &[
     copy("deep-link-queue", "packages/modules/linking/cxx/windows/NveLinkingWin.hpp", 1, Slice::S8),
     copy("deep-link-queue", "packages/modules/linking/dart/lib/src/dart_linking_host.dart", 3, Slice::S8),
     copy("deep-link-queue", "packages/modules/linking/web/src/lib.rs", 3, Slice::S8),
-    copy("image-fit", "hosts/android-shell/android-app/src/dev/nve/android/NveViewStyle.java", 1, Slice::S7),
-    copy("image-fit", "hosts/compose-kit/src/main/kotlin/dev/nve/compose/NveScene.kt", 1, Slice::S7),
-    copy("image-fit", "hosts/compose-kit/src/main/kotlin/dev/nve/compose/NveSceneCapture.kt", 1, Slice::S7),
-    copy("image-fit", "hosts/compose-kit/src/main/kotlin/dev/nve/compose/NveSurface.kt", 1, Slice::S7),
-    copy("image-fit", "packages/core/host-android/src/main/java/dev/nve/android/NveBitmapCache.java", 1, Slice::S7),
 ];
 
 /// Directory prefixes whose production code is scanned for host-copied policy.

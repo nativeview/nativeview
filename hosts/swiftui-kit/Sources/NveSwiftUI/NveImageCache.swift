@@ -28,6 +28,7 @@ public final class NveImageCache: @unchecked Sendable {
     public let maxBytes: Int
 
     private let lru = NveImageLru()
+    private let nativeBridge: NveNativeImageCacheBridge?
     private var generation: UInt64 = 1
     /// Newest generation queued or decoding per `(srcKey, bucket)`: requests dedup only against
     /// same-or-newer generations and a finishing job releases the key only if it still owns it,
@@ -78,6 +79,7 @@ public final class NveImageCache: @unchecked Sendable {
     ) {
         self.maxEntries = max(1, maxEntries)
         self.maxBytes = max(1, maxBytes)
+        self.nativeBridge = NveNativeImageCacheBridge(maxEntries: self.maxEntries, maxBytes: self.maxBytes)
         self.clock = clock
         if observeSystemPressure {
             installSystemMemoryPressureObservers()

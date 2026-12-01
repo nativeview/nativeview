@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Backend Slimming S7b & S7c: Cross-Host `nve_image_cache_*` C ABI Adoption, `image_dest_rect` Scene Fact & `Slice::S7` Retirement
+
+- **Hardened X9 `nve_image_cache_*` C ABI (`packages/core/resources`, `packages/core/host-cxx`)** (`e79fbb0c1`, `ca84fa370`): linked `nve-resources` into `libnve_runtime`, added `image_cache_abi.h` with C11/C++ `NVE_IMG_STATIC_ASSERT` layout locks and `NVE_MEMORY_PRESSURE_*` constants, added thread-safe `nve_image_cache_lookup_retained` (invoking `retain_cb` under the Rust `Mutex`) and `nve_image_cache_stats`, and shared `MemoryPressureLevel::trim_target_bytes`.
+- **Desktop & Apple hosts (`869d883e3`, `68ba103d2`, `ca84fa370`)**: migrated `hosts/qt-shell` (`NveQtImageCache`), `hosts/apple-common` (`NveAppleImageCache`, `nve_apple_image_cache_test: OK`), `hosts/gtk-shell` (`GtkTextureLruCache`), and `hosts/windows-shell` (`D2DPaintCache`) onto `nve_image_cache_*`; restored Skia's `skia_safe::Codec` `ImageDecodeHook` in `packages/backends/skia/src/gpu/skia_image.rs`.
+- **X8 `image_dest_rect` scene fact (`576c89e2b`)**: added `SceneFactElem::F32x4` (16-byte finite `[x, y, w, h]`) and `SceneFact::ImageDestRect` across `nve-abi`, `nve-runtime`, and all 5 host `SceneReader` codegen templates (`c`, `swift`, `java`, `dart`, `ts`).
+- **Android, Flutter & SwiftUI adoption + `Slice::S7` retirement**: added `NveAndroidImageCacheJni.cpp` + `NveNativeImageCache.java` (JNI bridge using `nve_image_cache_lookup_retained`), `NveNativeImageCache.swift` (`dlsym` bridge using `nve_image_cache_lookup_retained`), wired `scene_painter.dart` to read `imageDestRectAt`, and retired `Slice::S7` from `packages/tools/arch-invariants/src/placement/`.
+
+---
+
 ## Coordinated Web Islands 5-Lens Review Hardening, Frame-0 SSR & Live E2E
 
 - **Per-document coordination & event/focus ownership (`packages/backends/web/src/document_host/`)**: split `document_host` into `mod.rs`, `keys.rs`, `cascade.rs`, `wasm.rs`, and `scope.rs` (registered in `BACKEND_SUBMODULES`). `dispatch_key` routes strictly via `plan_key_route` over snapshotted live registrations with re-entrancy guards (`RunningGuard` + `DEFERRED_KEY_CLOSURES`), `KEY_UNCONSUMED_PREVENT_ESCAPE` is deleted, and `owned_target` / `find_owned_by_id` guard focus recovery, pointer/drag/focus/click listeners, `nve-web-html-web` overlays, and `hosts/web-shell` inspector shortcuts. `sync_own_text_node` skips `owns_children` nodes so host style updates never wipe nested islands.
