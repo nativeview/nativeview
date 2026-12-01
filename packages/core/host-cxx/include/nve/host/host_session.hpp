@@ -9,7 +9,6 @@
 #pragma once
 
 #include <bit>
-#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -23,6 +22,7 @@
 #include <vector>
 
 #include "../generated/nve_abi.generated.h"
+#include "clock.hpp"
 #include "owned_events.hpp"
 #include "runtime_session.hpp"
 #include "top_layer_scene.hpp"
@@ -52,11 +52,9 @@ enum class ModuleError : uint8_t {
 struct EventFactory {
   uint32_t surface_id = 1u;
 
-  [[nodiscard]] static uint64_t now_us() noexcept {
-    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
-                                     std::chrono::steady_clock::now().time_since_epoch())
-                                     .count());
-  }
+  [[nodiscard]] static uint64_t now_us() noexcept { return steady_now_us(); }
+
+  [[nodiscard]] static uint64_t now_ms() noexcept { return steady_now_ms(); }
 
   [[nodiscard]] NveEvent base(uint64_t table, uint32_t node_id, uint32_t event_id, uint32_t flags = 0u) const noexcept {
     NveEvent ev{};

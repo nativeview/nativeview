@@ -257,7 +257,7 @@ impl RuntimeBuilder {
                     merged_changes: ChangeSet::default(),
                     empty_changes: ChangeSet::default(),
                     scene,
-                    tick_hooks: self.tick_hooks,
+                    tick_hooks: nve_engine::ext::frame::FrameTickRegistry::from_hooks(self.tick_hooks),
                     delta: SceneDelta::default(),
                     published_tables: Vec::new(),
                     published_dirty_buf: Vec::new(),

@@ -213,7 +213,7 @@ impl<A: RuntimeApp> DesktopWindowHost<RuntimeAppDesktopBridge<A>> {
         )?;
         let _ = session.notify_viewport_resize();
         if options.inspector {
-            session.set_inspector_flags(nve_backend_skia::InspectorFlags::ALL);
+            session.set_inspector_flags(nve_inspector_skia::InspectorFlags::ALL);
         }
         session.ingest_frame()?;
         Ok(Self::from_primary_session(options, session))

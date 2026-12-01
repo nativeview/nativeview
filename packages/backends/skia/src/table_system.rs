@@ -321,6 +321,40 @@ impl SkiaTableRegistry {
     }
 }
 
+/// Post-scene Skia canvas overlay hook (e.g. layout inspector, drag ghost, HUD banner).
+///
+/// Hosts hold optional overlay state behind an `Option<Box<...>>` (8 B, 1 branch when idle) and
+/// pass active layers to GPU/CPU presenters via [`FramePaintLayers`].
+pub trait PaintLayer: Send + Sync {
+    /// Paints this overlay onto `canvas` in physical pixel coordinates; `scale_factor` is the
+    /// sanitized display scale factor.
+    fn paint(&self, canvas: &skia_safe::Canvas, scale_factor: f32);
+}
+
+impl PaintLayer for () {
+    #[inline]
+    fn paint(&self, _canvas: &skia_safe::Canvas, _scale_factor: f32) {}
+}
+
+/// Borrowed post-scene overlay layers painted on top of a frame (`hud_banner` + [`PaintLayer`]s).
+#[derive(Default, Clone, Copy)]
+pub struct FramePaintLayers<'a> {
+    pub hud_banner: Option<&'a str>,
+    pub layers: &'a [&'a dyn PaintLayer],
+}
+
+impl<'a> FramePaintLayers<'a> {
+    #[inline]
+    pub const fn new(hud_banner: Option<&'a str>, layers: &'a [&'a dyn PaintLayer]) -> Self {
+        Self { hud_banner, layers }
+    }
+
+    #[inline]
+    pub const fn hud(hud_banner: Option<&'a str>) -> Self {
+        Self { hud_banner, layers: &[] }
+    }
+}
+
 /// Test plugins: fills `(x, y, w, h)` (node-local logical units) with `color`.
 #[cfg(test)]
 pub(crate) fn fill_test_rect(

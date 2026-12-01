@@ -9,7 +9,7 @@ use nve_store::{ChangeSet, NodeStore, TableStorage};
 
 use super::emit::SceneSyncEnv;
 use super::{CompositorScene, SceneDirtyKind};
-use crate::slab_lru::FastBuildHasher;
+use nve_store::lru::FastBuildHasher;
 use crate::table_system::SkiaTableRegistry;
 use crate::{DisplayList, SkiaBackend};
 
@@ -58,7 +58,6 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         plugin_base_epoch_changed: bool,
     ) -> SceneDirtyKind {
         let env = sync_env!(self, store);
-        let heat = self.inspector.as_deref_mut().map(|i| &mut i.heat);
         self.scene.sync_commit(
             &env,
             changes,
@@ -66,7 +65,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             viewport_dirty,
             plugin_dirty_nodes,
             plugin_base_epoch_changed,
-            heat,
+            None,
         )
     }
 
@@ -115,16 +114,6 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         }
         let env = sync_env!(self, store);
         self.scene.update_composite_nodes(&env, nodes, refresh_overlays);
-        if let Some(insp) = self.inspector.as_deref_mut() {
-            insp.heat.ensure_capacity(store.capacity());
-            for &id in nodes {
-                if store.is_live(id) {
-                    insp.heat
-                        .record_dirty(id, nve_layout::SceneDirtyKind::CompositeOnly);
-                }
-            }
-            insp.warnings_cache_key = None;
-        }
     }
 
     pub(crate) fn update_scene_paint_nodes(&mut self, store: &NodeStore, nodes: &[NodeId]) {
@@ -132,8 +121,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             return;
         }
         let env = sync_env!(self, store);
-        let heat = self.inspector.as_deref_mut().map(|i| &mut i.heat);
-        self.scene.update_dirty_paint_nodes(&env, nodes, heat);
+        self.scene.update_dirty_paint_nodes(&env, nodes, None);
     }
 
     pub(crate) fn sync_full_scene(&mut self, store: &NodeStore) {

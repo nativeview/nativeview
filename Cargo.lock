@@ -2968,6 +2968,7 @@ dependencies = [
  "nve-engine",
  "nve-golden",
  "nve-layout",
+ "nve-resources",
  "nve-store",
  "nve-tables",
  "nve-test-support",
@@ -3336,6 +3337,7 @@ dependencies = [
  "nve-test-support",
  "serde",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -3579,6 +3581,48 @@ dependencies = [
 ]
 
 [[package]]
+name = "nve-inspector"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-layout",
+]
+
+[[package]]
+name = "nve-inspector-skia"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-abi",
+ "nve-backend-headless",
+ "nve-backend-skia",
+ "nve-engine",
+ "nve-inspector",
+ "nve-layout",
+ "nve-store",
+ "nve-tables",
+ "nve-test-support",
+ "skia-safe",
+]
+
+[[package]]
+name = "nve-inspector-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "js-sys",
+ "nve-abi",
+ "nve-backend-web",
+ "nve-engine",
+ "nve-inspector",
+ "nve-layout",
+ "nve-store",
+ "nve-tables",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "nve-interop"
 version = "0.1.0"
 dependencies = [
@@ -3597,6 +3641,7 @@ name = "nve-island"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "nve-abi",
  "nve-store",
 ]
 
@@ -3751,6 +3796,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "nve-resources"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "criterion",
+ "flate2",
+ "nve-abi",
+ "nve-codec",
+ "nve-engine",
+ "nve-layout",
+ "nve-store",
+ "nve-tables",
+ "nve-test-support",
+]
+
+[[package]]
 name = "nve-router"
 version = "0.1.0"
 dependencies = [
@@ -3814,6 +3875,7 @@ dependencies = [
  "nve-engine",
  "nve-host-services",
  "nve-layout",
+ "nve-resources",
  "nve-store",
  "nve-tables",
  "nve-test-support",
@@ -3868,6 +3930,7 @@ dependencies = [
  "nve-filesystem",
  "nve-haptics",
  "nve-host-services",
+ "nve-inspector-skia",
  "nve-interop",
  "nve-layout",
  "nve-layout-yoga",
@@ -4336,6 +4399,7 @@ dependencies = [
  "nve-haptics-web",
  "nve-host-services",
  "nve-http-web",
+ "nve-inspector-web",
  "nve-interop",
  "nve-island",
  "nve-linking",

@@ -13,10 +13,6 @@ import AppKit
 
 private func noApp(_ id: UInt32) -> UnsafeRawPointer? { nil }
 
-private func packRgba(_ r: UInt8, _ g: UInt8, _ b: UInt8, _ a: UInt8 = 255) -> UInt32 {
-    UInt32(r) | (UInt32(g) << 8) | (UInt32(b) << 16) | (UInt32(a) << 24)
-}
-
 private func encodeWords(_ words: [UInt32]) -> [UInt8] {
     var out: [UInt8] = []
     out.reserveCapacity(words.count * 4)
@@ -572,7 +568,7 @@ final class NveAppleReviewParityTests: XCTestCase {
 
         // Helper to paint one text node into a white CGImage.
         func paintText(_ text: String, width: CGFloat, height: CGFloat, spec: NveTypographySpec) throws -> CGImage {
-            let black = NveColor(Rgba(packed: packRgba(0, 0, 0)))!
+            let black = NveColor(Rgba(packed: Rgba.pack(0, 0, 0)))!
             let view = Canvas { ctx, size in
                 ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.white))
                 ctx.withCGContext { cg in
@@ -665,11 +661,11 @@ final class NveAppleReviewParityTests: XCTestCase {
         let oneRoot = oneRunScene.node(rect: CGRect(x: 0, y: 0, width: 160, height: 36))
         oneRunScene.typography(oneRoot) {
             SceneBuilder.setExplicit(&$0, NveTables.Typography.color)
-            SceneBuilder.put(&$0, NveTables.Typography.color, packRgba(0, 0, 0))
+            SceneBuilder.put(&$0, NveTables.Typography.color, Rgba.pack(0, 0, 0))
         }
         var redRun = NveTextRun.sized(textLen: 8, size: 20)
         redRun.node_id = 99
-        redRun.color = packRgba(240, 20, 20)
+        redRun.color = Rgba.pack(240, 20, 20)
         redRun.font_weight = 700
         redRun.text_decoration = UInt8(NveTextDecoration.underline)
         redRun.line_height_unit = UInt8(NVE_LINE_HEIGHT_AUTO)
@@ -718,7 +714,7 @@ final class NveAppleReviewParityTests: XCTestCase {
     @MainActor
     func testCanvasAll8OpcodesOnePointPolylineTransparentClearAndBoundedCacheEviction() throws {
         // 1. Transparent Clear(0) uses .copy blend mode to erase prior red background to alpha 0.
-        let clearBytes = Data(encodeWords([1, NveDrawListOpcode.clear.rawValue, packRgba(0, 0, 0, 0)]))
+        let clearBytes = Data(encodeWords([1, NveDrawListOpcode.clear.rawValue, Rgba.pack(0, 0, 0, 0)]))
         let clearView = Canvas { ctx, size in
             ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.red))
             _ = try? NveDrawListRenderer.draw(clearBytes, into: &ctx, in: CGRect(x: 5, y: 5, width: 20, height: 20))
@@ -730,13 +726,13 @@ final class NveAppleReviewParityTests: XCTestCase {
         XCTAssertGreaterThan(rgbaPixel(clearCg, x: 2, y: 2).0, 200, "outside canvas stays red")
 
         // 2. All 8 opcodes + 1-point polyline dot + non-finite bounds guard.
-        let white = packRgba(255, 255, 255)
-        let green = packRgba(20, 220, 40)
-        let blue = packRgba(20, 60, 240)
-        let red = packRgba(240, 30, 30)
-        let yellow = packRgba(240, 220, 20)
-        let cyan = packRgba(20, 220, 220)
-        let magenta = packRgba(220, 20, 220)
+        let white = Rgba.pack(255, 255, 255)
+        let green = Rgba.pack(20, 220, 40)
+        let blue = Rgba.pack(20, 60, 240)
+        let red = Rgba.pack(240, 30, 30)
+        let yellow = Rgba.pack(240, 220, 20)
+        let cyan = Rgba.pack(20, 220, 220)
+        let magenta = Rgba.pack(220, 20, 220)
         let allOps = Data(encodeWords([
             10,
             NveDrawListOpcode.clear.rawValue, white,

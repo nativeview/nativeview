@@ -11,7 +11,8 @@ use nve_layout::{DynLayoutEngine, LaidOutScene};
 use nve_store::wire::WireDecoder;
 use nve_store::{ChangeSet, NodeStore, RealizationOrder, ResourceStore};
 
-use crate::app::{AppFrame, FrameTickHook, RuntimeApp};
+use nve_engine::ext::frame::FrameTickRegistry;
+use crate::app::{AppFrame, RuntimeApp};
 use crate::builder::{RuntimeError, Timer};
 use crate::delta::SceneDelta;
 use crate::direct::{DirectDrainScratch, DirectSurfaceBinding};
@@ -63,7 +64,7 @@ pub(crate) struct SurfaceState {
     pub(crate) merged_changes: ChangeSet,
     pub(crate) empty_changes: ChangeSet,
     pub(crate) scene: LaidOutScene<DynLayoutEngine>,
-    pub(crate) tick_hooks: Vec<Box<dyn FrameTickHook>>,
+    pub(crate) tick_hooks: FrameTickRegistry,
     /// Published rects and dirty / moved / removed sets.
     pub(crate) delta: SceneDelta,
     pub(crate) published_tables: Vec<NveTableView>,
@@ -398,27 +399,28 @@ impl RuntimeInner {
         let mut needs_follow_up_wake =
             (self.state.needs_render && self.app.is_some()) || pair_follow_up || host_follow_up;
 
-        if !self.state.tick_hooks.is_empty() {
+        if has_changes {
+            self.state.tick_hooks.refresh_active();
+        }
+        if self.state.tick_hooks.has_active() {
             let (store, state) = self.split_store_mut_and_state();
-            let mut hook_requested = false;
-            {
+            let hook_requested = {
                 let mut tx = store.tx();
-                for hook in &mut state.tick_hooks {
-                    hook_requested |= hook.tick(&mut tx, dt_s);
-                }
+                let req = state.tick_hooks.tick_active(&mut tx, dt_s);
                 tx.commit_into(&mut state.hook_changes);
-            }
-            // A hook that asked for a refresh or wrote this tick (a running animation) needs the
-            // next tick too; wake-driven hosts would otherwise stall after one frame. Only mark
-            // `needs_publish` when the hook actually mutated the store (zero-change hooks must not
-            // spin full scene publications/repaints).
-            needs_follow_up_wake |= hook_requested || !state.hook_changes.is_empty();
+                req
+            };
+            // A hook that asked for a refresh, wrote this tick, or was woken concurrently needs
+            // the next tick too; wake-driven hosts would otherwise stall after one frame.
+            needs_follow_up_wake |=
+                hook_requested || !state.hook_changes.is_empty() || state.tick_hooks.has_pending_wakes();
             if !state.hook_changes.is_empty() {
                 Self::record_changes(
                     &mut state.merged_changes,
                     &mut has_changes,
                     &state.hook_changes,
                 );
+                state.tick_hooks.refresh_active();
                 state.needs_publish = true;
             }
         }
@@ -554,6 +556,9 @@ impl RuntimeInner {
         }
         let mut has_changes = false;
         self.apply_wire_bytes(bytes, false, true, &mut has_changes)?;
+        if has_changes {
+            self.state.tick_hooks.refresh_active();
+        }
         let layout_invalidated = self.state.intrinsic_size_dirty
             || (has_changes && changes_affect_layout(&self.state.merged_changes));
         self.state.intrinsic_size_dirty = false;

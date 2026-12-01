@@ -219,18 +219,6 @@ QVariant SemanticsInterfaces::attributeValue(QAccessible::Attribute key) const {
 
 QAccessible::Role accessible_role(const host::NodeData& node) noexcept { return qt_role(host::aria_role(node)); }
 
-std::vector<std::string_view> split_aria_idrefs(std::string_view raw) {
-  std::vector<std::string_view> out;
-  size_t i = 0u;
-  while (i < raw.size()) {
-    while (i < raw.size() && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '\n' || raw[i] == '\r')) ++i;
-    const size_t start = i;
-    while (i < raw.size() && raw[i] != ' ' && raw[i] != '\t' && raw[i] != '\n' && raw[i] != '\r') ++i;
-    if (i > start) out.push_back(raw.substr(start, i - start));
-  }
-  return out;
-}
-
 NodeSemantics node_semantics(const host::NodeData& node, std::optional<host::AriaRelations> relations) {
   NodeSemantics s;
   s.role = accessible_role(node);

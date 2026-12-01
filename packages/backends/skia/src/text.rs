@@ -9,7 +9,7 @@ use cosmic_text::{Attrs, Family, FontSystem, Weight};
 use nve_layout::{TextMeasurer, TextStyle};
 
 use crate::font::BitmapFontTextMeasurer;
-use crate::slab_lru::{IdentityU64BuildHasher, SlabLru};
+use nve_store::lru::{IdentityU64BuildHasher, SlabLru};
 use crate::text_cache::{
     canonical_f32, hash_measure_key, layout_text, line_height_for, sanitize_font_size,
     sanitize_font_weight,
@@ -267,5 +267,165 @@ impl TextMeasurer for CosmicTextEngine {
         local_y: f32,
     ) -> Option<nve_abi::NodeId> {
         self.hit_test_paragraph_view(view, box_width, local_x, local_y)
+    }
+}
+
+use cosmic_text::{Buffer, Metrics, Shaping, Wrap};
+use unicode_segmentation::UnicodeSegmentation;
+use nve_engine::editing::{
+    clamp_grapheme_boundary, next_grapheme_boundary, ShapedLineLayout, VisualGraphemeCluster,
+};
+impl CosmicTextEngine {
+    /// Shapes a single line of text with full HarfBuzz + Unicode BiDi run ordering and returns
+    /// visual left-to-right UAX #29 grapheme cluster geometry.
+    pub fn shape_single_line(
+        &self,
+        text: &str,
+        font_size: f32,
+        font_weight: u16,
+    ) -> ShapedLineLayout {
+        if text.is_empty() {
+            return ShapedLineLayout {
+                rtl: false,
+                line_width: 0.0,
+                clusters: Vec::new(),
+            };
+        }
+
+        let fs = sanitize_font_size(font_size);
+        let weight = sanitize_font_weight(font_weight);
+
+        if !self.has_system_fonts() {
+            return shape_single_line_bitmap_fallback(text, fs);
+        }
+
+        let lh = line_height_for(fs);
+        let attrs = Self::attrs_for_weight(weight);
+
+        let (rtl, mut line_width, raw_clusters) = {
+            let mut font_system = self.lock_font_system();
+            let mut buffer = Buffer::new_empty(Metrics::new(fs, lh));
+            buffer.set_wrap(Wrap::None);
+            buffer.set_size(None, None);
+            buffer.set_text(text, &attrs, Shaping::Advanced, None);
+            buffer.shape_until_scroll(&mut font_system, false);
+
+            let Some(run) = buffer.layout_runs().next() else {
+                return shape_single_line_bitmap_fallback(text, fs);
+            };
+
+            let mut out: Vec<VisualGraphemeCluster> = Vec::with_capacity(run.glyphs.len());
+            for glyph in run.glyphs {
+                let g_start = glyph.start.min(text.len());
+                let g_end = glyph.end.min(text.len()).max(g_start);
+                let gr_start = clamp_grapheme_boundary(text, g_start);
+                let mut gr_end = clamp_grapheme_boundary(text, g_end);
+                if gr_end < g_end || (gr_end == gr_start && gr_start < text.len()) {
+                    gr_end = next_grapheme_boundary(text, gr_end);
+                }
+
+                let is_rtl = glyph.level.is_rtl();
+                let gx0 = glyph.x;
+                let gx1 = glyph.x + glyph.w.max(0.0);
+                let slice = &text[gr_start..gr_end];
+                let sub_graphemes: Vec<(usize, &str)> = slice.grapheme_indices(true).collect();
+
+                if sub_graphemes.len() <= 1 {
+                    // Merge multiple glyphs belonging to the same UAX #29 grapheme cluster
+                    // (e.g. decomposed `e` + U+0301 or multi-glyph ZWJ emoji sequences).
+                    if let Some(existing) = out
+                        .iter_mut()
+                        .find(|c| c.byte_start == gr_start && c.byte_end == gr_end)
+                    {
+                        existing.x_left = existing.x_left.min(gx0);
+                        existing.x_right = existing.x_right.max(gx1);
+                    } else {
+                        out.push(VisualGraphemeCluster {
+                            byte_start: gr_start,
+                            byte_end: gr_end,
+                            x_left: gx0,
+                            x_right: gx1,
+                            is_rtl,
+                        });
+                    }
+                } else {
+                    // Subdivide multi-grapheme ligatures (e.g. Latin `fi` or Arabic `لا`)
+                    // proportionally in the glyph's visual direction.
+                    let count = sub_graphemes.len() as f32;
+                    let step = (gx1 - gx0) / count;
+                    for (slot, (off, g)) in sub_graphemes.iter().enumerate() {
+                        let c_start = gr_start + *off;
+                        let c_end = c_start + g.len();
+                        let (cx0, cx1) = if is_rtl {
+                            let right = gx1 - (slot as f32) * step;
+                            (right - step, right)
+                        } else {
+                            let left = gx0 + (slot as f32) * step;
+                            (left, left + step)
+                        };
+                        out.push(VisualGraphemeCluster {
+                            byte_start: c_start,
+                            byte_end: c_end,
+                            x_left: cx0,
+                            x_right: cx1,
+                            is_rtl,
+                        });
+                    }
+                }
+            }
+
+            (run.rtl, run.line_w, out)
+        };
+
+        let mut clusters = raw_clusters;
+        // Sort left-to-right by visual X coordinate (stable preserves HarfBuzz visual tie order).
+        clusters.sort_by(|a, b| a.x_left.total_cmp(&b.x_left));
+
+        // Preserve visible advance for trailing ASCII spaces if a font/shaper drops them.
+        let space_w = (self.measure_text("a a", fs, None).0 - self.measure_text("aa", fs, None).0)
+            .max(fs * 0.28);
+        for c in &mut clusters {
+            if &text[c.byte_start..c.byte_end] == " " && (c.x_right - c.x_left) <= 0.01 {
+                c.x_right = c.x_left + space_w;
+            }
+        }
+        for c in &clusters {
+            line_width = line_width.max(c.x_right);
+        }
+
+        ShapedLineLayout {
+            rtl,
+            line_width,
+            clusters,
+        }
+    }
+}
+
+fn shape_single_line_bitmap_fallback(text: &str, font_size: f32) -> ShapedLineLayout {
+    let mut clusters = Vec::new();
+    let mut x = 0.0f32;
+    let space_w = (font_size * 0.35).max(3.0);
+    for (idx, g) in text.grapheme_indices(true) {
+        let w = if g == " " {
+            space_w
+        } else {
+            BitmapFontTextMeasurer
+                .measure_text(g, font_size, None)
+                .0
+                .max(space_w)
+        };
+        clusters.push(VisualGraphemeCluster {
+            byte_start: idx,
+            byte_end: idx + g.len(),
+            x_left: x,
+            x_right: x + w,
+            is_rtl: false,
+        });
+        x += w;
+    }
+    ShapedLineLayout {
+        rtl: false,
+        line_width: x,
+        clusters,
     }
 }

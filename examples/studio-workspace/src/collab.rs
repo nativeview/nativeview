@@ -215,16 +215,6 @@ impl StudioSyncConfig {
     }
 }
 
-#[inline]
-fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
-}
-
 /// Parses a 64-character hex-encoded SHA-256 digest (optional `0x` prefix) without allocating.
 pub fn parse_sha256_hex(raw: &str) -> Option<[u8; 32]> {
     let s = raw.trim().strip_prefix("0x").unwrap_or(raw.trim());
@@ -234,8 +224,8 @@ pub fn parse_sha256_hex(raw: &str) -> Option<[u8; 32]> {
     let bytes = s.as_bytes();
     let mut out = [0u8; 32];
     for i in 0..32 {
-        let hi = hex_nibble(bytes[i * 2])?;
-        let lo = hex_nibble(bytes[i * 2 + 1])?;
+        let hi = nve_abi::hex_nibble(bytes[i * 2])?;
+        let lo = nve_abi::hex_nibble(bytes[i * 2 + 1])?;
         out[i] = (hi << 4) | lo;
     }
     Some(out)

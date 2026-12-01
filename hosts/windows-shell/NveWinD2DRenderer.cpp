@@ -209,7 +209,7 @@ class Painter {
       UINT32 u16_pos = 0u;
       for (const WinTextRun& run : runs) {
         if (static_cast<size_t>(run.text_off) + static_cast<size_t>(run.text_len) > shown.size()) continue;
-        const UINT32 len = static_cast<UINT32>(wide(std::string_view(shown).substr(run.text_off, run.text_len)).size());
+        const UINT32 len = static_cast<UINT32>(host::utf8_to_wstring_lossy(std::string_view(shown).substr(run.text_off, run.text_len)).size());
         if (len > 0u) {
           const bool hidden = (run.flags & NVE_TEXT_RUN_FLAG_HIDDEN) != 0u;
           if (!hidden && (run.background >> 24u) != 0u) {

@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -17,6 +16,8 @@
 #include <vector>
 
 #include "DesktopMenuHybridSpec.generated.hpp"
+
+#include <nve/host/ascii.hpp>
 
 namespace nve::desktop_menu {
 
@@ -215,25 +216,10 @@ struct ParsedAccelerator {
   std::string key_upper;  // Normalized ASCII uppercase key token (e.g. "P", "F4", "ENTER", "+").
 };
 
-inline bool iequals_ascii(std::string_view a, std::string_view b) noexcept {
-  if (a.size() != b.size()) return false;
-  for (size_t i = 0; i < a.size(); ++i) {
-    if (std::tolower(static_cast<unsigned char>(a[i])) !=
-        std::tolower(static_cast<unsigned char>(b[i]))) {
-      return false;
-    }
-  }
-  return true;
-}
-
-inline std::string_view trim_ascii(std::string_view sv) noexcept {
-  while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.front()))) sv.remove_prefix(1);
-  while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.back()))) sv.remove_suffix(1);
-  return sv;
-}
-
 inline std::optional<ParsedAccelerator> parse_accelerator(std::string_view spec) {
-  spec = trim_ascii(spec);
+  using nve::host::ascii_digit;
+  using nve::host::ascii_iequals;
+  spec = nve::host::ascii_trim_ws(spec);
   if (spec.empty()) return std::nullopt;
 
   ParsedAccelerator out{};
@@ -254,37 +240,32 @@ inline std::optional<ParsedAccelerator> parse_accelerator(std::string_view spec)
     const bool is_last = (next == std::string_view::npos) && !explicit_plus;
     const std::string_view raw =
         (next == std::string_view::npos) ? prefix.substr(pos) : prefix.substr(pos, next - pos);
-    const std::string_view tok = trim_ascii(raw);
+    const std::string_view tok = nve::host::ascii_trim_ws(raw);
     if (tok.empty()) return std::nullopt;
 
     if (is_last) {
       std::string key;
       if (tok.size() == 1u) {
-        const unsigned char ch = static_cast<unsigned char>(tok[0]);
-        if (std::isalnum(ch)) {
-          key.push_back(static_cast<char>(std::toupper(ch)));
+        const char ch = tok[0];
+        if (nve::host::ascii_alnum(ch)) {
+          key.push_back(nve::host::ascii_upper(ch));
         } else if (ch == ',' || ch == '.' || ch == '/' || ch == ';' || ch == '\'' || ch == '[' ||
                    ch == ']' || ch == '\\' || ch == '-' || ch == '=' || ch == '`' || ch == '+') {
-          key.push_back(static_cast<char>(ch));
+          key.push_back(ch);
         } else {
           return std::nullopt;
         }
-      } else if (tok.size() == 4u && iequals_ascii(tok.substr(0, 3), "Key") &&
-                 std::isalpha(static_cast<unsigned char>(tok[3]))) {
-        key.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(tok[3]))));
-      } else if (tok.size() == 6u && iequals_ascii(tok.substr(0, 5), "Digit") &&
-                 std::isdigit(static_cast<unsigned char>(tok[5]))) {
+      } else if (tok.size() == 4u && ascii_iequals(tok.substr(0, 3), "Key") && nve::host::ascii_alpha(tok[3])) {
+        key.push_back(nve::host::ascii_upper(tok[3]));
+      } else if (tok.size() == 6u && ascii_iequals(tok.substr(0, 5), "Digit") && ascii_digit(tok[5])) {
         key.push_back(tok[5]);
-      } else if ((tok.size() == 2u || tok.size() == 3u) && (tok[0] == 'F' || tok[0] == 'f') &&
-                 std::isdigit(static_cast<unsigned char>(tok[1])) &&
-                 (tok.size() == 2u || std::isdigit(static_cast<unsigned char>(tok[2])))) {
+      } else if ((tok.size() == 2u || tok.size() == 3u) && (tok[0] == 'F' || tok[0] == 'f') && ascii_digit(tok[1]) &&
+                 (tok.size() == 2u || ascii_digit(tok[2]))) {
         const int n = (tok.size() == 2u) ? (tok[1] - '0') : ((tok[1] - '0') * 10 + (tok[2] - '0'));
         if (n < 1 || n > 24) return std::nullopt;
         key = "F" + std::to_string(n);
       } else {
-        std::string upper;
-        upper.reserve(tok.size());
-        for (char ch : tok) upper.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(ch))));
+        const std::string upper = nve::host::ascii_to_upper(tok);
         if (upper == "ENTER" || upper == "RETURN") key = "ENTER";
         else if (upper == "ESCAPE" || upper == "ESC") key = "ESCAPE";
         else if (upper == "TAB") key = "TAB";
@@ -315,20 +296,20 @@ inline std::optional<ParsedAccelerator> parse_accelerator(std::string_view spec)
         else return std::nullopt;
       }
       out.key_upper = std::move(key);
-    } else if (iequals_ascii(tok, "CmdOrCtrl") || iequals_ascii(tok, "CommandOrControl")) {
+    } else if (ascii_iequals(tok, "CmdOrCtrl") || ascii_iequals(tok, "CommandOrControl")) {
       if (out.cmd_or_ctrl) return std::nullopt;
       out.cmd_or_ctrl = true;
-    } else if (iequals_ascii(tok, "Ctrl") || iequals_ascii(tok, "Control")) {
+    } else if (ascii_iequals(tok, "Ctrl") || ascii_iequals(tok, "Control")) {
       if (out.ctrl) return std::nullopt;
       out.ctrl = true;
-    } else if (iequals_ascii(tok, "Shift")) {
+    } else if (ascii_iequals(tok, "Shift")) {
       if (out.shift) return std::nullopt;
       out.shift = true;
-    } else if (iequals_ascii(tok, "Alt") || iequals_ascii(tok, "Option")) {
+    } else if (ascii_iequals(tok, "Alt") || ascii_iequals(tok, "Option")) {
       if (out.alt) return std::nullopt;
       out.alt = true;
-    } else if (iequals_ascii(tok, "Cmd") || iequals_ascii(tok, "Command") ||
-               iequals_ascii(tok, "Meta") || iequals_ascii(tok, "Super")) {
+    } else if (ascii_iequals(tok, "Cmd") || ascii_iequals(tok, "Command") ||
+               ascii_iequals(tok, "Meta") || ascii_iequals(tok, "Super")) {
       if (out.meta) return std::nullopt;
       out.meta = true;
     } else {
@@ -392,8 +373,8 @@ inline std::string format_accelerator_gtk(const ParsedAccelerator& acc) {
   else if (acc.key_upper == "[") out.append("bracketleft");
   else if (acc.key_upper == "]") out.append("bracketright");
   else if (acc.key_upper == "`") out.append("grave");
-  else if (acc.key_upper.size() == 1 && std::isalpha(static_cast<unsigned char>(acc.key_upper[0]))) {
-    out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(acc.key_upper[0]))));
+  else if (acc.key_upper.size() == 1 && nve::host::ascii_alpha(acc.key_upper[0])) {
+    out.push_back(nve::host::ascii_lower(acc.key_upper[0]));
   } else {
     out.append(acc.key_upper);
   }

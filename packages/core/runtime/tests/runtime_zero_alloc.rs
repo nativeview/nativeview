@@ -376,6 +376,31 @@ fn direct_app_frame_tick_hook_propagates_changes_is_zero_alloc_and_enforces_scen
     );
 }
 
+#[test]
+fn idle_frame_tick_hook_surface_runtime_tick_allocates_zero() {
+    struct IdleHook;
+    impl FrameTickHook for IdleHook {
+        fn is_active(&self) -> bool {
+            false
+        }
+        fn tick(&mut self, _tx: &mut nve_store::Transaction<'_>, _dt_s: f32) -> bool {
+            false
+        }
+    }
+    let mut rt = RuntimeBuilder::new()
+        .viewport(Viewport { width: 800.0, height: 600.0, scale_factor: 1.0 })
+        .tick_hook(Box::new(IdleHook))
+        .build();
+    // Warm initial frame.
+    let _ = rt.tick(0.016).expect("initial idle tick");
+    let (_, allocs) = count_allocs(|| {
+        for _ in 0..64 {
+            assert!(!rt.tick(0.016).expect("steady-state idle tick"));
+        }
+    });
+    assert_eq!(allocs, 0, "idle FrameTickHook tick must perform 0 heap allocations");
+}
+
 struct HostBoundDirectApp {
     store: NodeStore,
     changes: ChangeSet,

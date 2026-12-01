@@ -128,7 +128,7 @@ void NveWinHostWindow::execute_a11y_action(const QueuedA11yAction& action) {
       if (disabled || v->kind != host::NodeKind::TextInput || v->input.read_only) break;
       const bool multiline = v->input.multiline;
       const std::string replacement = multiline ? action.text : sanitize_single_line(action.text);
-      const std::wstring wcur = wide(v->input.value);
+      const std::wstring wcur = host::utf8_to_wstring_lossy(v->input.value);
       size_t lo = wcur.size(), hi = wcur.size();
       if (HWND edit = inputs_.control_for_node(id); edit != nullptr && ::IsWindow(edit)) {
         DWORD s0 = 0u, s1 = 0u;
@@ -139,7 +139,7 @@ void NveWinHostWindow::execute_a11y_action(const QueuedA11yAction& action) {
       }
       std::wstring wnext;
       wnext.append(wcur.data(), lo);
-      wnext.append(wide(replacement));
+      wnext.append(host::utf8_to_wstring_lossy(replacement));
       wnext.append(wcur.data() + hi, wcur.size() - hi);
       if (host_->focused_node() != id) {
         (void)host_->set_focused_node(id);
@@ -147,7 +147,7 @@ void NveWinHostWindow::execute_a11y_action(const QueuedA11yAction& action) {
         sync_native_focus(host_->focused_node());
         if (!alive->load(std::memory_order_acquire)) return;
       }
-      (void)host_->dispatch_text_change(id, narrow(wnext));
+      (void)host_->dispatch_text_change(id, host::wstring_to_utf8_or_empty(wnext));
       break;
     }
     case NVE_A11Y_WIN_ACTION_SET_TEXT_SELECTION: {

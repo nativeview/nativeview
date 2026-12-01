@@ -54,7 +54,7 @@ const RETRY: std::time::Duration = std::time::Duration::from_millis(FAILED_DECOD
 fn counting_cache(max_entries: usize, max_bytes: usize) -> (ImageCache, Arc<AtomicUsize>, Arc<ManualClock>) {
     let cache = ImageCache::new(max_entries, max_bytes);
     let clock = Arc::new(ManualClock::default());
-    cache.set_clock(clock.clone());
+    cache.set_manual_clock(clock.clone());
     let wakes = Arc::new(AtomicUsize::new(0));
     let wakes_cb = Arc::clone(&wakes);
     cache.set_wake_sink(Some(Arc::new(move || {

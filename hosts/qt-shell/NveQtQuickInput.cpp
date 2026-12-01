@@ -55,23 +55,6 @@ QuickNodeView* nearest(QuickNodeView* v, Pred&& pred) {
   return nullptr;
 }
 
-Qt::CursorShape cursor_shape(uint8_t cursor) noexcept {
-  switch (cursor) {
-    case NVE_CURSOR_KIND_POINTER: return Qt::PointingHandCursor;
-    case NVE_CURSOR_KIND_TEXT: return Qt::IBeamCursor;
-    case NVE_CURSOR_KIND_GRAB: return Qt::OpenHandCursor;
-    case NVE_CURSOR_KIND_GRABBING: return Qt::ClosedHandCursor;
-    case NVE_CURSOR_KIND_NOT_ALLOWED: return Qt::ForbiddenCursor;
-    case NVE_CURSOR_KIND_COL_RESIZE: return Qt::SplitHCursor;
-    case NVE_CURSOR_KIND_ROW_RESIZE: return Qt::SplitVCursor;
-    case NVE_CURSOR_KIND_MOVE: return Qt::SizeAllCursor;
-    case NVE_CURSOR_KIND_CROSSHAIR: return Qt::CrossCursor;
-    case NVE_CURSOR_KIND_PROGRESS: return Qt::BusyCursor;
-    case NVE_CURSOR_KIND_WAIT: return Qt::WaitCursor;
-    default: return Qt::ArrowCursor;
-  }
-}
-
 }  // namespace
 
 QuickNodeView* NveQtQuickItem::Impl::pick(QPointF item_pos) {
@@ -175,7 +158,7 @@ void NveQtQuickItem::Impl::hover(QPointF pos, bool inside) {
   Qt::CursorShape shape = Qt::ArrowCursor;
   for (const QuickNodeView* v = hit; v != nullptr && v != &root_; v = v->parent) {
     if (v->cursor != NVE_CURSOR_KIND_AUTO) {
-      shape = cursor_shape(v->cursor);
+      shape = qt_cursor_shape(v->cursor);
       break;
     }
     if (v->activatable()) {

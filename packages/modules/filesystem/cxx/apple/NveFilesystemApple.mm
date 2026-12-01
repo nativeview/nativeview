@@ -11,6 +11,7 @@
 #endif
 
 #include <nve/filesystem/filesystem_helpers.hpp>
+#include <nve/host/apple_objc.hpp>
 
 #include <functional>
 #include <mutex>
@@ -55,18 +56,8 @@ namespace nve::filesystem::apple {
 
 namespace {
 
-NSString *nsstring_from_sv(std::string_view sv) {
-  if (sv.empty()) return @"";
-  NSString *s = [[NSString alloc] initWithBytes:sv.data() length:sv.size() encoding:NSUTF8StringEncoding];
-  return s ?: @"";
-}
-
-std::string utf8_from_nsstring(NSString *s) {
-  if (s == nil || s.length == 0u) return {};
-  NSData *data = [s dataUsingEncoding:NSUTF8StringEncoding];
-  if (data == nil || data.length == 0u) return {};
-  return std::string(static_cast<const char *>(data.bytes), data.length);
-}
+using host::apple::nsstring_from_utf8_or_empty;
+using host::apple::utf8_from_nsstring;
 
 std::string strip_trailing_slash(std::string path) {
   while (path.size() > 1u && path.back() == '/') {
@@ -81,7 +72,7 @@ NSArray<UTType *> *content_types_from_filters(const std::vector<nve::hybrid::Fil
     for (const auto &raw_ext : filter.extensions) {
       const std::string ext = nve::filesystem_cxx::sanitize_extension(raw_ext);
       if (ext.empty()) continue;
-      UTType *ut = [UTType typeWithFilenameExtension:nsstring_from_sv(ext)];
+      UTType *ut = [UTType typeWithFilenameExtension:nsstring_from_utf8_or_empty(ext)];
       if (ut != nil && ![types containsObject:ut]) {
         [types addObject:ut];
       }
@@ -116,7 +107,7 @@ UIViewController *active_presenting_view_controller() {
 
 NSString *sanitize_filename(const std::optional<std::string> &raw_name) {
   if (!raw_name.has_value() || raw_name->empty()) return @"untitled";
-  NSString *name = nsstring_from_sv(*raw_name);
+  NSString *name = nsstring_from_utf8_or_empty(*raw_name);
   NSString *base = [name lastPathComponent];
   if (base.length == 0u || [base isEqualToString:@"."] || [base isEqualToString:@".."] ||
       [base isEqualToString:@"/"]) {
@@ -284,7 +275,7 @@ void AppleFilesystemHost::pickFiles(
                                                                       asCopy:opts_copy.pickDirectories ? NO : YES];
       picker.allowsMultipleSelection = (opts_copy.allowMultiple && !opts_copy.pickDirectories) ? YES : NO;
       if (opts_copy.initialDir.has_value() && !opts_copy.initialDir->empty()) {
-        picker.directoryURL = [NSURL fileURLWithPath:nsstring_from_sv(*opts_copy.initialDir) isDirectory:YES];
+        picker.directoryURL = [NSURL fileURLWithPath:nsstring_from_utf8_or_empty(*opts_copy.initialDir) isDirectory:YES];
       }
       NveAppleDocumentPickerDelegate *delegate = [[NveAppleDocumentPickerDelegate alloc]
           initWithOnPick:[state, request_id, done](NSArray<NSURL *> *urls) {
@@ -312,10 +303,10 @@ void AppleFilesystemHost::pickFiles(
 #else
       NSOpenPanel *panel = [NSOpenPanel openPanel];
       if (opts_copy.title.has_value() && !opts_copy.title->empty()) {
-        panel.title = nsstring_from_sv(*opts_copy.title);
+        panel.title = nsstring_from_utf8_or_empty(*opts_copy.title);
       }
       if (opts_copy.initialDir.has_value() && !opts_copy.initialDir->empty()) {
-        panel.directoryURL = [NSURL fileURLWithPath:nsstring_from_sv(*opts_copy.initialDir) isDirectory:YES];
+        panel.directoryURL = [NSURL fileURLWithPath:nsstring_from_utf8_or_empty(*opts_copy.initialDir) isDirectory:YES];
       }
       panel.allowsMultipleSelection = opts_copy.allowMultiple ? YES : NO;
       panel.canChooseFiles = opts_copy.pickDirectories ? NO : YES;
@@ -397,7 +388,7 @@ void AppleFilesystemHost::saveFile(
       UIDocumentPickerViewController *picker =
           [[UIDocumentPickerViewController alloc] initForExportingURLs:@[ tmp_url ] asCopy:YES];
       if (opts_copy.initialDir.has_value() && !opts_copy.initialDir->empty()) {
-        picker.directoryURL = [NSURL fileURLWithPath:nsstring_from_sv(*opts_copy.initialDir) isDirectory:YES];
+        picker.directoryURL = [NSURL fileURLWithPath:nsstring_from_utf8_or_empty(*opts_copy.initialDir) isDirectory:YES];
       }
       NveAppleDocumentPickerDelegate *delegate = [[NveAppleDocumentPickerDelegate alloc]
           initWithOnPick:[state, request_id, done](NSArray<NSURL *> *urls) {
@@ -433,13 +424,13 @@ void AppleFilesystemHost::saveFile(
 #else
       NSSavePanel *panel = [NSSavePanel savePanel];
       if (opts_copy.title.has_value() && !opts_copy.title->empty()) {
-        panel.title = nsstring_from_sv(*opts_copy.title);
+        panel.title = nsstring_from_utf8_or_empty(*opts_copy.title);
       }
       if (opts_copy.defaultName.has_value() && !opts_copy.defaultName->empty()) {
-        panel.nameFieldStringValue = nsstring_from_sv(*opts_copy.defaultName);
+        panel.nameFieldStringValue = nsstring_from_utf8_or_empty(*opts_copy.defaultName);
       }
       if (opts_copy.initialDir.has_value() && !opts_copy.initialDir->empty()) {
-        panel.directoryURL = [NSURL fileURLWithPath:nsstring_from_sv(*opts_copy.initialDir) isDirectory:YES];
+        panel.directoryURL = [NSURL fileURLWithPath:nsstring_from_utf8_or_empty(*opts_copy.initialDir) isDirectory:YES];
       }
       NSArray<UTType *> *types = content_types_from_filters(opts_copy.filters);
       if (types.count > 0u) {

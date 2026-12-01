@@ -60,12 +60,15 @@ pub struct PolicyConstantException {
     pub why: &'static str,
 }
 
-const fn copy(path: &'static str, name: &'static str, count: usize, slice: Slice, why: &'static str) -> PolicyConstantException {
-    PolicyConstantException { path, name, count, retired_by: Some(slice), why }
-}
 
 pub const POLICY_CONSTANT_EXCEPTIONS: &[PolicyConstantException] = &[
-    copy("packages/core/host-cxx/include/nve/host/urls.hpp", "MAX_URL_BYTES", 1, Slice::S8, "openable_link hand-copies the 8 KiB deep-link URL cap"),
+    PolicyConstantException {
+        path: "packages/core/host-cxx/include/nve/host/urls.hpp",
+        name: "MAX_URL_BYTES",
+        count: 1,
+        retired_by: None,
+        why: "openable_link URL length cap in core host-cxx; deep-link policy lives in packages/modules/linking",
+    },
     PolicyConstantException {
         path: "packages/core/host-java/src/main/java/dev/nve/host/ImageSource.java",
         name: "MAX_URL_BYTES",

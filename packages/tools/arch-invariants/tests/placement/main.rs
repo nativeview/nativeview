@@ -18,11 +18,11 @@ use nve_arch_invariants::placement::loc_ratchet::{
     check_loc_ceilings, LOC_SLACK,
 };
 use nve_arch_invariants::placement::policy_constants::{
-    check_policy_constants, constant_hits, scan_host_language_sources, POLICY_CONSTANT_EXCEPTIONS,
+    check_policy_constants, constant_hits, PolicyConstantException, POLICY_CONSTANT_EXCEPTIONS,
 };
 use nve_arch_invariants::placement::policy_reads::{check_policy_reads, scan_policy_consumer_sources, POLICY_READ_GAPS};
 use nve_cli::policy_registry::POLICIES;
-use nve_arch_invariants::placement::{identifier_words, live, Slice};
+use nve_arch_invariants::placement::{identifier_words, live};
 use nve_arch_invariants::rust_modules::RustFileKinds;
 use nve_arch_invariants::source_files::{is_production_source, production_loc, unknown_ext};
 use nve_arch_invariants::source_lexer::{strip_path, Strip};
@@ -64,17 +64,21 @@ fn backend_allowlist_rejects_drift() {
         reasons(&v)
     );
     tree.entries.remove(&("skia".into(), "image_cache2.rs".into()));
-    tree.entries.remove(&("skia".into(), "slab_lru.rs".into()));
+    tree.entries.remove(&("skia".into(), "hit_test.rs".into()));
     let v = check_backend_submodules(BACKEND_SUBMODULES, &tree, &tokens);
-    assert!(v.iter().any(|v| v.path.ends_with("slab_lru.rs") && v.reason.contains("stale")), "{:?}", reasons(&v));
+    assert!(v.iter().any(|v| v.path.ends_with("hit_test.rs") && v.reason.contains("stale")), "{:?}", reasons(&v));
+    tree.entries.insert(("skia".into(), "hit_test.rs".into()));
 
     let mut table: Vec<BackendSubmodule> = BACKEND_SUBMODULES.to_vec();
-    let lru = table.iter_mut().find(|e| e.path == "slab_lru.rs").expect("slab_lru.rs is Pending");
-    let SubmoduleKind::Pending { loc, .. } = &mut lru.kind else { panic!("slab_lru.rs must be Pending") };
-    *loc -= 1;
+    let ht = table.iter_mut().find(|e| e.krate == "skia" && e.path == "hit_test.rs").expect("skia hit_test.rs is allowlisted");
+    ht.kind = SubmoduleKind::Pending {
+        slice: nve_arch_invariants::placement::Slice::S7,
+        target: "nve-layout",
+        loc: 1,
+    };
     table.push(BackendSubmodule { krate: "web", path: "probe.rs", kind: SubmoduleKind::PlatformGlue, why: "binds the image cache to the DOM" });
     let v = check_backend_submodules(&table, live_tree(), &tokens);
-    assert!(v.iter().any(|v| v.path.ends_with("slab_lru.rs") && v.reason.contains("grew past its ceiling")), "{:?}", reasons(&v));
+    assert!(v.iter().any(|v| v.path.ends_with("hit_test.rs") && v.reason.contains("grew past its ceiling")), "{:?}", reasons(&v));
     assert!(v.iter().any(|v| v.reason.contains("names capability token `image_cache`")), "{:?}", reasons(&v));
 }
 
@@ -272,24 +276,24 @@ pub fn stripped(rel: &str, text: &str) -> Vec<(String, String)> {
 /// and generated reads do not.
 #[test]
 fn host_policy_rejects_copies() {
-    let class = stripped("hosts/gtk-shell/NveGtkImageCache.hpp", "class NveGtkImageCache final {\n};\n");
+    let class = stripped("hosts/gtk-shell/NveGtkQueue.hpp", "class PendingUrlQueue final {\n};\n");
     let v = check_policy_families(POLICY_FAMILIES, &[], &class);
     assert!(
-        v.iter().any(|v| v.reason.contains("`image-cache`") && v.line == 1),
-        "[INV:host-policy-single-source] a new image-cache class must fail: {:?}",
+        v.iter().any(|v| v.reason.contains("`deep-link-queue`") && v.line == 1),
+        "[INV:host-policy-single-source] a new deep-link-queue class must fail: {:?}",
         reasons(&v)
     );
-    let quiet = stripped("hosts/gtk-shell/A.cpp", "// class OldImageCache\nauto s = \"class XImageCache\";\n");
+    let quiet = stripped("hosts/gtk-shell/A.cpp", "// class PendingUrlQueue\nauto s = \"PendingUrlQueue\";\n");
     assert!(check_policy_families(POLICY_FAMILIES, &[], &quiet).is_empty());
     let owner = stripped("packages/modules/linking/src/queue.rs", "struct PendingUrlQueue;\n");
     assert!(check_policy_families(POLICY_FAMILIES, &[], &owner).is_empty(), "the owner may define it");
     let stale = check_policy_families(POLICY_FAMILIES, POLICY_FAMILY_BASELINE, &[]);
     assert_eq!(stale.len(), POLICY_FAMILY_BASELINE.len(), "a baseline row whose copy is gone fails");
 
-    let row = POLICY_FAMILY_BASELINE.iter().find(|c| c.family == "image-cache").expect("an image-cache row");
+    let row = POLICY_FAMILY_BASELINE.iter().find(|c| c.family == "deep-link-queue").expect("a deep-link-queue row");
     let live = scan_policy_sources(repo_index());
     let (_, text) = live.iter().find(|(r, _)| r == row.path).expect("baselined file is scanned");
-    let grown = vec![(row.path.to_string(), format!("{text}\nclass NveSecondImageCache {{}};\n"))];
+    let grown = vec![(row.path.to_string(), format!("{text}\nclass PendingUrlQueueExtra {{}};\n"))];
     let v = check_policy_families(POLICY_FAMILIES, &[*row], &grown);
     assert!(v.iter().any(|v| v.reason.contains("hand copy")), "a second copy in a baselined file fails: {:?}", reasons(&v));
 
@@ -308,11 +312,23 @@ fn host_policy_rejects_copies() {
     let v = check_policy_constants(POLICIES, POLICY_CONSTANT_EXCEPTIONS, &copied);
     assert!(v.iter().any(|v| v.reason.contains("MAX_URL_BYTES")), "[INV:host-policy-single-source] a hand-copied constant must fail: {:?}", reasons(&v));
 
-    let e = POLICY_CONSTANT_EXCEPTIONS.iter().find(|e| e.retired_by == Some(Slice::S8)).expect("a retiring row");
-    let (_, text) = scan_host_language_sources(repo_index()).into_iter().find(|(r, _)| r == e.path).expect("excepted file is scanned");
-    let grown = vec![(e.path.to_string(), format!("{text}\ninline constexpr size_t kMaxUrlBytes2 = 8192u;\n"))];
-    let v = check_policy_constants(POLICIES, &[*e], &grown);
-    assert!(v.iter().any(|v| v.snippet.contains("matches, baseline")), "an extra copy in an excepted file fails: {:?}", reasons(&v));
+    let synth = PolicyConstantException {
+        path: "hosts/flutter-plugin/lib/src/a.dart",
+        name: "MAX_URL_BYTES",
+        count: 1,
+        retired_by: None,
+        why: "synthetic exception for count-growth mutation test",
+    };
+    let grown = stripped(
+        "hosts/flutter-plugin/lib/src/a.dart",
+        "const int maxUrlBytes1 = 8192;\nconst int maxUrlBytes2 = 8192;\n",
+    );
+    let v = check_policy_constants(POLICIES, &[synth], &grown);
+    assert!(
+        v.iter().any(|v| v.snippet.contains("matches, baseline")),
+        "an extra copy in an excepted file fails: {:?}",
+        reasons(&v)
+    );
 }
 
 #[test]

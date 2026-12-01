@@ -126,9 +126,8 @@ class NveQtQuickItem::Impl final : public QtHost {
   Impl(NveQtQuickItem* owner, QtHostConfig config);
   ~Impl() override;
 
-  struct Adapter {
+  struct Adapter : QtAdapterBase<Impl> {
     using Handle = QuickNodeView*;
-    Impl* host = nullptr;
     uint32_t tag(const host::NodeData&) const { return 0u; }  // one record type for every kind
     Handle create(const host::NodeData& node);
     void update(Handle& view, const host::NodeData& node);
@@ -138,8 +137,6 @@ class NveQtQuickItem::Impl final : public QtHost {
     void destroy(uint32_t id, Handle& view);
     void set_children(const host::NodeGeometry& parent, Handle* parent_view, std::span<Handle* const> kids);
     void set_top_layers(std::span<const host::TopLayerEntry<Handle>> entries);
-    /// Canvas draw list / svg picture: a republish under the same id re-runs `update`.
-    uint32_t module_resource(const host::NodeData& node) const { return host->modules_.resource(node.index); }
   };
 
   [[nodiscard]] QuickNodeView* find(uint32_t id) noexcept;
@@ -209,10 +206,8 @@ class NveQtQuickItem::Impl final : public QtHost {
 
   NveQtQuickItem* owner_;
   QString dylib_path_;
-  host::SceneTables tables_;
-  ModuleTables modules_;
   host::RetainedTree<Adapter> tree_;
-  Adapter adapter_{this};
+  Adapter adapter_{{this}};
   /// A mounted open overlay (paint order, bottom -> top): its record and ABI item.
   struct TopLayerMount {
     QuickNodeView* view = nullptr;
@@ -248,10 +243,6 @@ class NveQtQuickItem::Impl final : public QtHost {
  protected:
   void clear_views() override;
   size_t sync_views(const host::RuntimeSceneGuard& scene) override;
-  bool tree_resource_unchanged(const host::SceneReader& scene, uint32_t id,
-                               uint32_t applied) const noexcept override {
-    return tree_.resource_unchanged(scene, id, applied);
-  }
   void after_sync() override;
   void on_frame0_booted() override;
 

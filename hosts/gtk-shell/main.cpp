@@ -78,7 +78,7 @@ void on_activate(GtkApplication* app, gpointer data) {
   s->direct_modules.system_env().set_scale_factor(
       static_cast<double>(gtk_widget_get_scale_factor(window)));
   g_signal_connect(
-      window, "notify::scale-factor", nve::gtk::gtk_detail::to_gcallback(&on_window_scale_notify), s);
+      window, "notify::scale-factor", nve::os_modules::to_gcallback(&on_window_scale_notify), s);
   s->host = std::make_unique<NveGtkHost>(nve::gtk::GtkHostConfig{
       .surface_id = 1u,
       .width = static_cast<float>(s->width),
@@ -86,7 +86,7 @@ void on_activate(GtkApplication* app, gpointer data) {
       .scale_factor = 1.0f,
   });
   s->host->attach_window_resize(GTK_WINDOW(window));
-  g_signal_connect(window, "close-request", nve::gtk::gtk_detail::to_gcallback(&on_close_request), s);
+  g_signal_connect(window, "close-request", nve::os_modules::to_gcallback(&on_close_request), s);
   GtkWidget* root_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
   gtk_widget_set_vexpand(s->host->host_widget(), TRUE);
   gtk_widget_set_hexpand(s->host->host_widget(), TRUE);
@@ -179,8 +179,8 @@ int main(int argc, char* argv[]) {
 #endif
   GtkApplication* app = gtk_application_new("dev.nve.GtkShell", app_flags);
   s.app = app;
-  g_signal_connect(app, "activate", nve::gtk::gtk_detail::to_gcallback(&on_activate), &s);
-  g_signal_connect(app, "open", nve::gtk::gtk_detail::to_gcallback(&on_open), &s);
+  g_signal_connect(app, "activate", nve::os_modules::to_gcallback(&on_activate), &s);
+  g_signal_connect(app, "open", nve::os_modules::to_gcallback(&on_open), &s);
 #if defined(__unix__) || defined(__APPLE__)
   const guint sigint_id = g_unix_signal_add(SIGINT, &on_termination_signal, &s);
   const guint sigterm_id = g_unix_signal_add(SIGTERM, &on_termination_signal, &s);

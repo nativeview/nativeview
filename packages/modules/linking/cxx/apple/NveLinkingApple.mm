@@ -2,13 +2,13 @@
 
 #import <Foundation/Foundation.h>
 #import <TargetConditionals.h>
-#import <dispatch/dispatch.h>
 #if TARGET_OS_IPHONE
 #import <UIKit/UIKit.h>
 #else
 #import <AppKit/AppKit.h>
 #endif
 
+#include <nve/host/apple_objc.hpp>
 #include <nve/linking/linking_validate.hpp>
 
 namespace nve::linking::apple {
@@ -16,9 +16,8 @@ namespace nve::linking::apple {
 namespace {
 
 NSURL *nsurl_from_validated(std::string_view url) {
-  NSString *s = [[NSString alloc] initWithBytes:url.data() length:url.size() encoding:NSUTF8StringEncoding];
-  if (s == nil) return nil;
-  return [NSURL URLWithString:s];
+  NSString *s = host::apple::nsstring_or_nil_from_utf8(url);
+  return s != nil ? [NSURL URLWithString:s] : nil;
 }
 
 }  // namespace
@@ -31,14 +30,9 @@ void AppleLinkingHost::openUrl(NveSurfaceToken /*surface*/, std::string_view url
       throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "NSURL failed to parse URL");
     }
 #if TARGET_OS_IPHONE
-    auto open_block = ^{
+    host::apple::run_on_main_async(^{
       [UIApplication.sharedApplication openURL:ns_url options:@{} completionHandler:nil];
-    };
-    if (NSThread.isMainThread) {
-      open_block();
-    } else {
-      dispatch_async(dispatch_get_main_queue(), open_block);
-    }
+    });
 #else
     NSWorkspace *ws = [NSWorkspace sharedWorkspace];
     if (ws == nil) {
@@ -59,15 +53,8 @@ bool AppleLinkingHost::canOpenUrl(NveSurfaceToken /*surface*/, std::string_view 
 #if TARGET_OS_IPHONE
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-    if (NSThread.isMainThread) {
-      return [UIApplication.sharedApplication canOpenURL:ns_url] == YES;
-    }
-    __block BOOL can_open = NO;
-    dispatch_sync(dispatch_get_main_queue(), ^{
-      can_open = [UIApplication.sharedApplication canOpenURL:ns_url];
-    });
+    return host::apple::run_on_main_sync([&] { return [UIApplication.sharedApplication canOpenURL:ns_url] == YES; });
 #pragma clang diagnostic pop
-    return can_open == YES;
 #else
     NSWorkspace *ws = [NSWorkspace sharedWorkspace];
     if (ws == nil) return false;

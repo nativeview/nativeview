@@ -22,7 +22,7 @@ use super::text_blob::{
 };
 use super::plugin_pictures::PluginPictureCache;
 use crate::image_cache::{DecodedImage, ImageSlot};
-use crate::slab_lru::{FastBuildHasher, IdentityU64BuildHasher, SlabLru};
+use nve_store::lru::{FastBuildHasher, IdentityU64BuildHasher, SlabLru};
 use crate::text::{CosmicTextEngine, SkiaShapedRuns, TextAlign};
 use crate::text_paragraph::SkiaShapedParagraph;
 

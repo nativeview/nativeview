@@ -8,6 +8,8 @@
 #import <AppKit/AppKit.h>
 #endif
 
+#include <nve/host/apple_objc.hpp>
+
 #include <exception>
 #include <utility>
 
@@ -15,22 +17,12 @@ namespace nve::clipboard::apple {
 
 namespace {
 
-NSString *nsstring_from_utf8(std::string_view text) {
-  if (text.empty()) return @"";
-  NSString *str = [[NSString alloc] initWithBytes:text.data()
-                                           length:text.size()
-                                         encoding:NSUTF8StringEncoding];
-  if (str == nil) {
-    throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "clipboard text is not valid UTF-8");
-  }
-  return str;
-}
+using host::apple::utf8_from_nsstring;
 
-std::string utf8_from_nsstring(NSString *str) {
-  if (str == nil || str.length == 0u) return {};
-  NSData *data = [str dataUsingEncoding:NSUTF8StringEncoding];
-  if (data == nil || data.length == 0u) return {};
-  return std::string(static_cast<const char *>(data.bytes), data.length);
+NSString *nsstring_from_utf8(std::string_view text) {
+  NSString *s = host::apple::nsstring_try_from_utf8(text);
+  if (s == nil) throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "clipboard text is not valid UTF-8");
+  return s;
 }
 
 #if TARGET_OS_IPHONE

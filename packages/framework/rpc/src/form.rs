@@ -3,6 +3,8 @@
 
 use core::fmt;
 
+use nve_codec::hex_nibble;
+
 /// Standard HTML form media type accepted by progressive `<ActionForm>` submissions.
 pub const CONTENT_TYPE_FORM_URLENCODED: &str = "application/x-www-form-urlencoded";
 
@@ -172,7 +174,7 @@ fn percent_decode_form(raw: &str) -> String {
                 i += 1;
             }
             b'%' if i + 2 < bytes.len() => {
-                if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                if let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2])) {
                     out.push((hi << 4) | lo);
                     i += 3;
                 } else {
@@ -189,15 +191,5 @@ fn percent_decode_form(raw: &str) -> String {
     match String::from_utf8(out) {
         Ok(valid) => valid,
         Err(err) => String::from_utf8_lossy(err.as_bytes()).into_owned(),
-    }
-}
-
-#[inline]
-fn hex_val(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
     }
 }

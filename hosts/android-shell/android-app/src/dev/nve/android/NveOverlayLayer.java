@@ -69,11 +69,11 @@ final class NveOverlayLayer {
         final FrameLayout.LayoutParams match =
                 new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         if (contentRoot.getParent() != root) {
-            detach(contentRoot);
+            NveViewStyle.detach(contentRoot);
             root.addView(contentRoot, 0, match);
         }
         if (overlayRoot.getParent() != root) {
-            detach(overlayRoot);
+            NveViewStyle.detach(overlayRoot);
             root.addView(overlayRoot, match);
         } else if (root.getChildCount() > 0 && root.getChildAt(root.getChildCount() - 1) != overlayRoot) {
             overlayRoot.bringToFront();
@@ -126,10 +126,10 @@ final class NveOverlayLayer {
                 final ViewGroup.LayoutParams current = node.view.getLayoutParams();
                 final FrameLayout.LayoutParams lp = current instanceof FrameLayout.LayoutParams
                         ? (FrameLayout.LayoutParams) current : new FrameLayout.LayoutParams(0, 0);
-                lp.width = px(w, density);
-                lp.height = px(h, density);
-                lp.leftMargin = px(x, density);
-                lp.topMargin = px(y, density);
+                lp.width = NveViewStyle.px(w, density);
+                lp.height = NveViewStyle.px(h, density);
+                lp.leftMargin = NveViewStyle.px(x, density);
+                lp.topMargin = NveViewStyle.px(y, density);
                 lp.gravity = Gravity.TOP | Gravity.START;
                 node.view.setLayoutParams(lp);
             }
@@ -142,7 +142,7 @@ final class NveOverlayLayer {
             for (int i = 0; i < desired.size(); i++) {
                 final View v = desired.get(i);
                 if (i < overlayRoot.getChildCount() && overlayRoot.getChildAt(i) == v) continue;
-                detach(v);
+                NveViewStyle.detach(v);
                 overlayRoot.addView(v, Math.min(i, overlayRoot.getChildCount()));
             }
             while (overlayRoot.getChildCount() > desired.size()) {
@@ -273,12 +273,4 @@ final class NveOverlayLayer {
         }
     }
 
-    private static int px(float dp, float density) {
-        return Float.isFinite(dp) ? Math.round(dp * density) : 0;
-    }
-
-    private static void detach(View v) {
-        final ViewParent p = v.getParent();
-        if (p instanceof ViewGroup) ((ViewGroup) p).removeView(v);
-    }
 }

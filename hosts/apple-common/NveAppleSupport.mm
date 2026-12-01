@@ -10,7 +10,6 @@
 
 #include <algorithm>
 #include <bit>
-#include <chrono>
 #include <cmath>
 #include <mutex>
 #include <unordered_map>
@@ -75,7 +74,7 @@ NvePlatformFont *system_font_with_weight(CGFloat pt, CGFloat w, bool italic) {
 }
 
 NvePlatformFont *named_family_font(std::string_view name, CGFloat pt, uint16_t weight, CGFloat w, bool italic) {
-  NSString *nsName = nsstring_from_sv(name);
+  NSString *nsName = nsstring_from_utf8_or_empty(name);
   if (nsName.length == 0u) return nil;
   NSMutableDictionary *traits =
       [NSMutableDictionary dictionaryWithObject:@(w) forKey:(__bridge NSString *)kCTFontWeightTrait];
@@ -170,24 +169,6 @@ CGSize attributed_text_size(NSAttributedString *text, CGFloat limit, uint32_t ma
   return [[NveAppleTextLayout alloc] initWithText:text width:limit maxLines:max_lines].size;
 }
 
-uint64_t current_timestamp_us() noexcept {
-  return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
-                                   std::chrono::steady_clock::now().time_since_epoch())
-                                   .count());
-}
-
-NvePlatformColor *color_from_rgba(uint32_t rgba) {
-  const CGFloat r = static_cast<CGFloat>(rgba & 0xFFu) / 255.0;
-  const CGFloat g = static_cast<CGFloat>((rgba >> 8u) & 0xFFu) / 255.0;
-  const CGFloat b = static_cast<CGFloat>((rgba >> 16u) & 0xFFu) / 255.0;
-  const CGFloat a = static_cast<CGFloat>((rgba >> 24u) & 0xFFu) / 255.0;
-#if TARGET_OS_OSX
-  return [NSColor colorWithSRGBRed:r green:g blue:b alpha:a];
-#else
-  return [UIColor colorWithRed:r green:g blue:b alpha:a];
-#endif
-}
-
 NvePlatformFont *platform_font(float size, uint16_t weight, bool italic, std::string_view font_family) {
   const float clean_size = (size > 0.0f && std::isfinite(size)) ? size : 16.0f;
   const FontCacheKey key{std::string(font_family), std::bit_cast<uint32_t>(clean_size), weight, italic};
@@ -280,7 +261,7 @@ NSDictionary<NSAttributedStringKey, id> *text_attributes(const TextSpec &spec, b
 }
 
 NSAttributedString *attributed_text(std::string_view text, const TextSpec &spec) {
-  NSString *str = nsstring_from_sv(text);
+  NSString *str = nsstring_from_utf8_or_empty(text);
   return [[NSAttributedString alloc] initWithString:str attributes:text_attributes(spec, true, false)];
 }
 
@@ -323,9 +304,8 @@ static NSMutableAttributedString *build_paragraph_attributed_string(
       const size_t start = static_cast<size_t>(run.text_off);
       const size_t end = start + static_cast<size_t>(run.text_len);
       if (end > para.text.len || run.text_len == 0u) continue;
-      NSString *piece = [[NSString alloc] initWithBytes:para.text.ptr + start
-                                                 length:run.text_len
-                                               encoding:NSUTF8StringEncoding];
+      NSString *piece = host::apple::nsstring_try_from_utf8(
+          std::string_view(reinterpret_cast<const char *>(para.text.ptr) + start, run.text_len));
       if (piece == nil || piece.length == 0u) continue;
       std::string_view family;
       if (para.font_families_slab.ptr != nullptr && run.font_family_len > 0u) {
@@ -370,7 +350,8 @@ static NSMutableAttributedString *build_paragraph_attributed_string(
       }
     }
   } else {
-    NSString *str = [[NSString alloc] initWithBytes:para.text.ptr length:para.text.len encoding:NSUTF8StringEncoding];
+    NSString *str = host::apple::nsstring_try_from_utf8(
+        std::string_view(reinterpret_cast<const char *>(para.text.ptr), para.text.len));
     if (str == nil) return attrStr;
     NSDictionary *attrs = @{
       NSFontAttributeName : platform_font(16.0f, 400u, false),
@@ -527,9 +508,9 @@ void apply_node_accessibility(NvePlatformView *view, NodeKind kind, const NodeSe
   if (view == nil) return;
   const BOOL isElement = !sem.hidden && sem.role != A11yRole::None &&
                          (sem.role != A11yRole::Group || sem.has_explicit_label || !sem.hint.empty() || sem.explicit_role);
-  NSString *labelStr = nsstring_or_nil_from_sv(sem.label);
-  NSString *hintStr = nsstring_or_nil_from_sv(sem.hint);
-  NSString *valueStr = sem.has_explicit_value ? nsstring_or_nil_from_sv(sem.value) : nil;
+  NSString *labelStr = nsstring_or_nil_from_utf8(sem.label);
+  NSString *hintStr = nsstring_or_nil_from_utf8(sem.hint);
+  NSString *valueStr = sem.has_explicit_value ? nsstring_or_nil_from_utf8(sem.value) : nil;
 #if TARGET_OS_OSX
   view.accessibilityElement = isElement;
   view.accessibilityRole = appkit_role_for(sem.role, sem.multiline);
@@ -630,8 +611,8 @@ void write_text_input_preserving_selection(NvePlatformView *view, NSString *text
 
 void apply_text_input_props(NvePlatformView *view, std::string_view text, const NodeSemantics &sem, bool apply_text) {
   if (view == nil) return;
-  NSString *nextText = nsstring_from_sv(text);
-  NSString *placeholderStr = nsstring_or_nil_from_sv(sem.placeholder);
+  NSString *nextText = nsstring_from_utf8_or_empty(text);
+  NSString *placeholderStr = nsstring_or_nil_from_utf8(sem.placeholder);
 #if TARGET_OS_OSX
   if (![view isKindOfClass:[NSTextField class]]) return;
   NSTextField *field = (NSTextField *)view;

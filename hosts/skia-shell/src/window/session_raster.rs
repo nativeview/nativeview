@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use nve_abi::{ColorRgba, SurfaceId};
 use nve_backend_skia::gpu::{FrameTelemetry, GpuSurfaceConfig, GpuSurfaceError};
-use nve_backend_skia::{FrameDebugOverlays, GpuSurface, GpuSurfaceBackend, PixelBuffer};
+use nve_backend_skia::{FramePaintLayers, GpuSurface, GpuSurfaceBackend, PaintLayer, PixelBuffer};
 use nve_engine::{Frame0File, Frame0Footer, Frame0Meta, StoreWireReplica, Viewport};
 
 use super::session::{
@@ -80,10 +80,20 @@ impl<A: DesktopApp> DesktopSession<A> {
             .status_banner
             .as_deref()
             .filter(|_| self.show_hud);
-        let ghost = self.drag.ghost_overlay();
+        let mut layers: [&dyn PaintLayer; 2] = [&(); 2];
+        let mut layer_count = 0usize;
+        if let Some(insp) = self.inspector.overlays() {
+            layers[layer_count] = insp;
+            layer_count += 1;
+        }
+        if let Some(ghost) = self.drag.ghost_layer() {
+            layers[layer_count] = ghost;
+            layer_count += 1;
+        }
+        let overlays = FramePaintLayers::new(hud, &layers[..layer_count]);
         let (store, backend) = self.replica.store_and_backend_mut();
-        let (scene, inspector, registry) = backend.scene_and_inspector_parts();
-        let overlays = FrameDebugOverlays::new(hud, inspector).with_drag_ghost(ghost);
+        let scene = backend.scene();
+        let registry = backend.table_registry();
         surface.resize(target.width(), target.height())?;
         surface.render_scene_cached_with_overlays(
             scene,

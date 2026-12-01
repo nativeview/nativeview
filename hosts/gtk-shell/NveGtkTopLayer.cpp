@@ -64,7 +64,7 @@ void NveGtkHost::install_top_layer_press() {
   press_gesture_ = GTK_EVENT_CONTROLLER(gtk_gesture_click_new());
   gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(press_gesture_), GDK_BUTTON_PRIMARY);
   gtk_event_controller_set_propagation_phase(press_gesture_, GTK_PHASE_CAPTURE);
-  g_signal_connect(press_gesture_, "pressed", gtk_detail::to_gcallback(&on_host_pressed), this);
+  g_signal_connect(press_gesture_, "pressed", os_modules::to_gcallback(&on_host_pressed), this);
   gtk_widget_add_controller(overlay_wrapper_, press_gesture_);
 }
 
@@ -88,7 +88,7 @@ GtkScrimSlot& NveGtkHost::scrim_slot(size_t index) {
     gtk_accessible_update_state(GTK_ACCESSIBLE(slot->widget), GTK_ACCESSIBLE_STATE_HIDDEN, TRUE, -1);
     slot->scroll = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
     gtk_event_controller_set_propagation_phase(slot->scroll, GTK_PHASE_CAPTURE);
-    g_signal_connect(slot->scroll, "scroll", gtk_detail::to_gcallback(&on_scrim_scroll), nullptr);
+    g_signal_connect(slot->scroll, "scroll", os_modules::to_gcallback(&on_scrim_scroll), nullptr);
     gtk_widget_add_controller(slot->widget, slot->scroll);
     scrim_pool_.push_back(std::move(slot));
   }

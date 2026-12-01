@@ -25,6 +25,7 @@ mod commit;
 pub mod events;
 mod id;
 mod inherited;
+pub mod lru;
 mod node_mut;
 mod node_ref;
 mod node_row;

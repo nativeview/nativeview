@@ -28,14 +28,6 @@ namespace nve::host {
 
 namespace url_detail {
 
-[[nodiscard]] inline bool has_control_chars(std::string_view s) noexcept {
-  for (const char c : s) {
-    const auto u = static_cast<unsigned char>(c);
-    if (u < 0x20u || u == 0x7Fu) return true;
-  }
-  return false;
-}
-
 /// RFC 3986 scheme (`ALPHA *( ALPHA / DIGIT / "+" / "-" / "." )` before the first `:`), or empty.
 [[nodiscard]] inline std::string_view scheme(std::string_view url) noexcept {
   const size_t colon = url.find(':');
@@ -80,7 +72,8 @@ namespace url_detail {
 }  // namespace url_detail
 
 [[nodiscard]] inline bool openable_link(std::string_view href) noexcept {
-  if (href.empty() || href.size() > 8192u || url_detail::has_control_chars(href)) return false;
+  constexpr size_t kMaxOpenableUrlBytes = 8192u;
+  if (href.empty() || href.size() > kMaxOpenableUrlBytes || ascii_has_control(href)) return false;
   const std::string_view s = url_detail::scheme(href);
   if (s.empty()) return false;
   const std::string_view rest = href.substr(s.size() + 1u);
@@ -92,7 +85,7 @@ namespace url_detail {
 }
 
 [[nodiscard]] inline std::optional<std::string_view> local_image_path(std::string_view url) noexcept {
-  if (url.empty() || url_detail::has_control_chars(url)) return std::nullopt;
+  if (url.empty() || ascii_has_control(url)) return std::nullopt;
   const std::string_view s = url_detail::scheme(url);
   if (ascii_iequals(s, "file")) {
     std::string_view rest = url.substr(5u);
@@ -121,16 +114,10 @@ namespace url_detail {
 /// Re-verification of a path the platform decoded from a `local_image_path` URL: still rooted and
 /// local (no UNC / NT / device prefix), no control characters.
 [[nodiscard]] inline bool local_decoded_path(std::string_view path) noexcept {
-  return !url_detail::has_control_chars(path) && url_detail::rooted_local_path(path);
+  return !ascii_has_control(path) && url_detail::rooted_local_path(path);
 }
 
 namespace url_detail {
-[[nodiscard]] inline std::string_view trim_ascii_spaces(std::string_view s) noexcept {
-  while (!s.empty() && s.front() == ' ') s.remove_prefix(1u);
-  while (!s.empty() && s.back() == ' ') s.remove_suffix(1u);
-  return s;
-}
-
 /// Removes any `transport=...` query parameters from `query` (without leading `?`), preserving
 /// all other query parameters in order.
 [[nodiscard]] inline std::string strip_transport_query(std::string_view query) {
@@ -155,8 +142,8 @@ namespace url_detail {
 /// Canonical transport identifier matching `nve_wire_core::NveWireTransportKind::parse`:
 /// `"auto"`, `"quic"`, `"webtransport"`, `"wss"`, or `"ws"`; `std::nullopt` for unknown values.
 [[nodiscard]] inline std::optional<std::string_view> canonical_pair_transport(std::string_view raw) noexcept {
-  if (url_detail::has_control_chars(raw)) return std::nullopt;
-  const std::string_view s = url_detail::trim_ascii_spaces(raw);
+  if (ascii_has_control(raw)) return std::nullopt;
+  const std::string_view s = ascii_trim_spaces(raw);
   if (s.empty() || ascii_iequals(s, "auto") || ascii_iequals(s, "happy-eyeballs")) return "auto";
   if (ascii_iequals(s, "quic") || ascii_iequals(s, "udp")) return "quic";
   if (ascii_iequals(s, "wt") || ascii_iequals(s, "webtransport") || ascii_iequals(s, "h3")) return "webtransport";
@@ -170,10 +157,10 @@ namespace url_detail {
 /// names, and unsupported `scheme://` prefixes.
 [[nodiscard]] inline std::optional<std::string> apply_pair_transport(std::string_view uri,
                                                                      std::string_view transport) {
-  if (url_detail::has_control_chars(uri) || url_detail::has_control_chars(transport)) return std::nullopt;
-  const std::string_view trimmed = url_detail::trim_ascii_spaces(uri);
+  if (ascii_has_control(uri) || ascii_has_control(transport)) return std::nullopt;
+  const std::string_view trimmed = ascii_trim_spaces(uri);
   if (trimmed.empty()) return std::nullopt;
-  const std::string_view tr_raw = url_detail::trim_ascii_spaces(transport);
+  const std::string_view tr_raw = ascii_trim_spaces(transport);
 
   const size_t hash_pos = trimmed.find('#');
   const std::string_view main_part =

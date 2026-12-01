@@ -1,6 +1,6 @@
 // NVE host runtime: UTF-8 <-> UTF-16 conversion (strict both ways, plus a lossy U+FFFD UTF-8
 // decoder), for hosts whose strings are UTF-16 (JNI's `GetStringRegion` / `NewString`, which,
-// unlike the `*UTF` calls, are not Modified UTF-8).
+// unlike the `*UTF` calls, are not Modified UTF-8; Win32 `wchar_t` APIs).
 #pragma once
 
 #include <cstdint>
@@ -12,15 +12,21 @@
 
 namespace nve::host {
 
-/// `s` as UTF-8, or `std::nullopt` when it holds a lone surrogate (not a Unicode string).
-[[nodiscard]] inline std::optional<std::string> utf16_to_utf8(std::u16string_view s) {
+namespace utf16_detail {
+
+/// Generic over the 16-bit code unit (`char16_t`, Win32 `wchar_t`) so neither needs a copy or an
+/// aliasing cast into the other.
+template <typename Unit>
+[[nodiscard]] std::optional<std::string> to_utf8(std::basic_string_view<Unit> s) {
+  static_assert(sizeof(Unit) == 2u, "UTF-16 code units are 16 bits");
+  const auto unit = [&](size_t i) noexcept { return static_cast<uint32_t>(static_cast<uint16_t>(s[i])); };
   std::string out;
   out.reserve(s.size());
   for (size_t i = 0; i < s.size(); ++i) {
-    uint32_t c = s[i];
+    uint32_t c = unit(i);
     if (c >= 0xD800u && c <= 0xDBFFu) {
-      if (i + 1 >= s.size() || s[i + 1] < 0xDC00u || s[i + 1] > 0xDFFFu) return std::nullopt;
-      c = 0x10000u + ((c - 0xD800u) << 10) + (static_cast<uint32_t>(s[++i]) - 0xDC00u);
+      if (i + 1 >= s.size() || unit(i + 1) < 0xDC00u || unit(i + 1) > 0xDFFFu) return std::nullopt;
+      c = 0x10000u + ((c - 0xD800u) << 10) + (unit(++i) - 0xDC00u);
     } else if (c >= 0xDC00u && c <= 0xDFFFu) {
       return std::nullopt;
     }
@@ -43,18 +49,17 @@ namespace nve::host {
   return out;
 }
 
-/// `s` as UTF-16, each ill-formed subsequence replaced by one U+FFFD. Replacement follows the
-/// Unicode "maximal subpart" practice (W3C/WHATWG `TextDecoder`, Rust `from_utf8_lossy`): a
-/// truncated but otherwise valid prefix is one U+FFFD; any other invalid byte is one each.
-[[nodiscard]] inline std::u16string utf8_to_utf16_lossy(std::string_view s) {
+template <typename Unit>
+[[nodiscard]] std::basic_string<Unit> from_utf8_lossy(std::string_view s) {
+  static_assert(sizeof(Unit) == 2u, "UTF-16 code units are 16 bits");
   const auto* p = reinterpret_cast<const uint8_t*>(s.data());
   const size_t n = s.size();
-  std::u16string out;
+  std::basic_string<Unit> out;
   out.reserve(n);
   for (size_t i = 0; i < n;) {
     const uint8_t b = p[i++];
     if (b < 0x80u) {
-      out.push_back(static_cast<char16_t>(b));
+      out.push_back(static_cast<Unit>(b));
       continue;
     }
     // The lead byte fixes the sequence length and the valid range of the first continuation
@@ -80,22 +85,68 @@ namespace nve::host {
       ++got;
     }
     if (need == 0 || got < need) {
-      out.push_back(u'\uFFFD');
+      out.push_back(static_cast<Unit>(0xFFFDu));
     } else if (c >= 0x10000u) {
       c -= 0x10000u;
-      out.push_back(static_cast<char16_t>(0xD800u + (c >> 10)));
-      out.push_back(static_cast<char16_t>(0xDC00u + (c & 0x3FFu)));
+      out.push_back(static_cast<Unit>(0xD800u + (c >> 10)));
+      out.push_back(static_cast<Unit>(0xDC00u + (c & 0x3FFu)));
     } else {
-      out.push_back(static_cast<char16_t>(c));
+      out.push_back(static_cast<Unit>(c));
     }
   }
   return out;
 }
 
+[[nodiscard]] inline bool utf8_valid(std::string_view s) noexcept {
+  return nve_utf8_valid(reinterpret_cast<const uint8_t*>(s.data()), s.size()) != 0;
+}
+
+}  // namespace utf16_detail
+
+/// `s` as UTF-8, or `std::nullopt` when it holds a lone surrogate (not a Unicode string).
+[[nodiscard]] inline std::optional<std::string> utf16_to_utf8(std::u16string_view s) {
+  return utf16_detail::to_utf8(s);
+}
+
+/// `s` as UTF-16, each ill-formed subsequence replaced by one U+FFFD. Replacement follows the
+/// Unicode "maximal subpart" practice (W3C/WHATWG `TextDecoder`, Rust `from_utf8_lossy`): a
+/// truncated but otherwise valid prefix is one U+FFFD; any other invalid byte is one each.
+[[nodiscard]] inline std::u16string utf8_to_utf16_lossy(std::string_view s) {
+  return utf16_detail::from_utf8_lossy<char16_t>(s);
+}
+
 /// `s` as UTF-16, or `std::nullopt` when it is not well-formed UTF-8.
 [[nodiscard]] inline std::optional<std::u16string> utf8_to_utf16(std::string_view s) {
-  if (nve_utf8_valid(reinterpret_cast<const uint8_t*>(s.data()), s.size()) == 0) return std::nullopt;
+  if (!utf16_detail::utf8_valid(s)) return std::nullopt;
   return utf8_to_utf16_lossy(s);  // identical to a strict decode on well-formed input
 }
+
+#if defined(_WIN32)
+static_assert(sizeof(wchar_t) == sizeof(char16_t), "Win32 wchar_t is a UTF-16 code unit");
+
+/// Win32 `wchar_t` counterparts of the `char16_t` conversions above (same semantics).
+[[nodiscard]] inline std::wstring utf8_to_wstring_lossy(std::string_view s) {
+  return utf16_detail::from_utf8_lossy<wchar_t>(s);
+}
+
+[[nodiscard]] inline std::optional<std::wstring> utf8_to_wstring(std::string_view s) {
+  if (!utf16_detail::utf8_valid(s)) return std::nullopt;
+  return utf8_to_wstring_lossy(s);
+}
+
+[[nodiscard]] inline std::optional<std::string> wstring_to_utf8(std::wstring_view s) {
+  return utf16_detail::to_utf8(s);
+}
+
+/// `wstring_to_utf8`, or empty when `s` holds a lone surrogate.
+[[nodiscard]] inline std::string wstring_to_utf8_or_empty(std::wstring_view s) {
+  return wstring_to_utf8(s).value_or(std::string{});
+}
+
+/// Widens already-validated UTF-16 (`char16_t`) to `wchar_t` for `*W` Win32 APIs.
+[[nodiscard]] inline std::wstring wstring_from_utf16(std::u16string_view s) {
+  return std::wstring(s.begin(), s.end());
+}
+#endif
 
 }  // namespace nve::host

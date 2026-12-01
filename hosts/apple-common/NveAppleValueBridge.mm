@@ -45,7 +45,7 @@ id objc_object_from_bin_reader(nve::host::BinReader &r, uint32_t depth = 0u) {
       return std::isfinite(d) ? (id)@(d) : (id)[NSNull null];
     }
     case BinTag::Str:
-      return nsstring_from_sv(r.read_str());
+      return nsstring_from_utf8_or_empty(r.read_str());
     case BinTag::Bytes: {
       const std::span<const uint8_t> b = r.read_bytes();
       return !b.empty() ? [NSData dataWithBytes:b.data() length:b.size()] : [NSData data];
@@ -65,7 +65,7 @@ id objc_object_from_bin_reader(nve::host::BinReader &r, uint32_t depth = 0u) {
       for (uint32_t i = 0u; i < mark.count && r.ok(); ++i) {
         const std::string_view key = r.read_map_key();
         if (!r.ok()) break;
-        m[nsstring_from_sv(key)] = objc_object_from_bin_reader(r, depth + 1u);
+        m[nsstring_from_utf8_or_empty(key)] = objc_object_from_bin_reader(r, depth + 1u);
       }
       r.end(mark);
       return m;
@@ -84,16 +84,6 @@ NveBufferSlice ValueArena::bytes(const void *data, size_t len) {
   if (data == nullptr || len == 0u) return NveBufferSlice{nullptr, 0u};
   const std::string &owned = strings_.emplace_back(static_cast<const char *>(data), len);
   return NveBufferSlice{reinterpret_cast<const uint8_t *>(owned.data()), owned.size()};
-}
-
-NSString *nsstring_from_sv(std::string_view s) {
-  if (s.empty()) return @"";
-  NSString *str = [[NSString alloc] initWithBytes:s.data() length:s.size() encoding:NSUTF8StringEncoding];
-  return str ?: @"";
-}
-
-NSString *nsstring_or_nil_from_sv(std::string_view s) {
-  return s.empty() ? nil : nsstring_from_sv(s);
 }
 
 NveValue nve_value_from_objc_object(id obj, ValueArena &arena, uint32_t depth) {
@@ -159,7 +149,7 @@ id objc_object_from_nve_value(const NveValue &v, uint32_t depth) {
     case NVE_VAL_BOOL: return @(v.data.bool_val != 0u);
     case NVE_VAL_I64: return @(v.data.i64_val);
     case NVE_VAL_F64: return std::isfinite(v.data.f64_val) ? (id)@(v.data.f64_val) : (id)[NSNull null];
-    case NVE_VAL_STR: return nsstring_from_sv(sv(v.data.str_val));
+    case NVE_VAL_STR: return nsstring_from_utf8_or_empty(sv(v.data.str_val));
     case NVE_VAL_BYTES:
       return v.data.bytes_val.ptr != nullptr ? [NSData dataWithBytes:v.data.bytes_val.ptr length:v.data.bytes_val.len]
                                              : [NSData data];
@@ -174,7 +164,7 @@ id objc_object_from_nve_value(const NveValue &v, uint32_t depth) {
       NSMutableDictionary *m = [NSMutableDictionary dictionaryWithCapacity:v.data.map_val.len];
       for (size_t i = 0; i < v.data.map_val.len && v.data.map_val.ptr != nullptr; ++i) {
         const NveMapEntry &e = v.data.map_val.ptr[i];
-        m[nsstring_from_sv(sv(e.key))] = objc_object_from_nve_value(e.value, depth + 1u);
+        m[nsstring_from_utf8_or_empty(sv(e.key))] = objc_object_from_nve_value(e.value, depth + 1u);
       }
       return m;
     }
@@ -185,7 +175,7 @@ id objc_object_from_nve_value(const NveValue &v, uint32_t depth) {
 NSString *event_name(const NveEvent &ev, NveEventBatch batch) {
   if (nve::host::is_custom_event(ev)) {
     const std::string_view custom = nve::host::event_custom_name(ev, batch);
-    return !custom.empty() ? nsstring_from_sv(custom) : @"custom";
+    return !custom.empty() ? nsstring_from_utf8_or_empty(custom) : @"custom";
   }
   if (ev.table == NVE_TABLE_INTERACTION) {
     switch (ev.event) {
@@ -263,16 +253,16 @@ NSDictionary<NSString *, id> *payload_dictionary_from_event(const NveEvent &ev, 
       case NVE_INTERACTION_EVENT_KEY_UP: {
         p[@"keyCode"] = @(ev.payload[0]);
         const std::string_view key = nve::host::event_key(ev, batch);
-        if (!key.empty()) p[@"key"] = nsstring_from_sv(key);
+        if (!key.empty()) p[@"key"] = nsstring_from_utf8_or_empty(key);
         const std::string_view code = nve::host::event_code(ev, batch);
-        if (!code.empty()) p[@"code"] = nsstring_from_sv(code);
+        if (!code.empty()) p[@"code"] = nsstring_from_utf8_or_empty(code);
         break;
       }
       default:
         break;
     }
   } else if (ev.table == NVE_TABLE_TEXT_INPUT) {
-    p[@"text"] = nsstring_from_sv(nve::host::event_text(ev, batch));
+    p[@"text"] = nsstring_from_utf8_or_empty(nve::host::event_text(ev, batch));
   } else if (ev.table == NVE_TABLE_SCROLL || ev.table == NVE_TABLE_LAYOUT) {
     p[@"x"] = @(nve::host::event_payload_f32(ev, 0u));
     p[@"y"] = @(nve::host::event_payload_f32(ev, 1u));

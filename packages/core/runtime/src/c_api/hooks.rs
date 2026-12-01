@@ -4,10 +4,11 @@
 use std::sync::Arc;
 
 use nve_abi::{
-    ArenaOffset, ByteLen, NodeId, NveBufferSlice, NveEventBatch, NveMapEntry, NvePropsRef,
-    NveRuntimeHandle, NveRuntimeHitTestParagraphFn, NveRuntimeMeasureParagraphFn, NveStrSlice,
-    NveTextParagraphView, NveTextRun, TextRunFlags, NVE_BASE_DIR_AUTO, NVE_LINE_HEIGHT_AUTO,
-    NVE_LINE_HEIGHT_PERCENT, NVE_LINE_HEIGHT_POINTS, NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
+    finite_non_neg_f32, ArenaOffset, ByteLen, NodeId, NveBufferSlice, NveEventBatch, NveMapEntry,
+    NvePropsRef, NveRuntimeHandle, NveRuntimeHitTestParagraphFn, NveRuntimeMeasureParagraphFn,
+    NveStrSlice, NveTextParagraphView, NveTextRun, TextRunFlags, NVE_BASE_DIR_AUTO,
+    NVE_LINE_HEIGHT_AUTO, NVE_LINE_HEIGHT_PERCENT, NVE_LINE_HEIGHT_POINTS,
+    NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
 };
 use nve_engine::HotPatchMsg;
 use nve_layout::{TextMeasurer, TextStyle, heuristic_hit_test_paragraph};
@@ -23,12 +24,6 @@ struct HostParagraphMeasurer {
     measure: NveRuntimeMeasureParagraphFn,
     hit_test: Option<NveRuntimeHitTestParagraphFn>,
     ctx: SendPtr,
-}
-
-/// Host sizes that are negative, NaN, or infinite collapse to `0` so layout stays finite.
-#[inline]
-fn finite_size(v: f32) -> f32 {
-    if v.is_finite() && v > 0.0 { v } else { 0.0 }
 }
 
 impl TextMeasurer for HostParagraphMeasurer {
@@ -116,7 +111,7 @@ impl TextMeasurer for HostParagraphMeasurer {
                 &raw mut height,
             );
         }
-        (finite_size(width), finite_size(height))
+        (finite_non_neg_f32(width), finite_non_neg_f32(height))
     }
 
     fn hit_test_paragraph(

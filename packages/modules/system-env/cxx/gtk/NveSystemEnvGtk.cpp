@@ -1,6 +1,7 @@
 #include "NveSystemEnvGtk.hpp"
 
 #include <nve/host/ascii.hpp>
+#include <nve/os_modules/glib_helpers.hpp>
 #include <nve/os_modules/ui_dispatch_gtk.hpp>
 #include <nve/system_env/locale_parser.hpp>
 
@@ -51,29 +52,8 @@ constexpr const char* kAppearanceNs = "org.freedesktop.appearance";
 constexpr uint32_t kDefaultGtkAccentRgba = 0x3584E4FFu;
 constexpr gint kPortalTimeoutMs = 1500;
 
-template <typename Fn>
-GCallback to_gcallback(Fn fn) noexcept {
-#if defined(__GNUC__) || defined(__clang__)
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wcast-function-type"
-#endif
-  const GCallback cb = G_CALLBACK(fn);
-#if defined(__GNUC__) || defined(__clang__)
-#pragma GCC diagnostic pop
-#endif
-  return cb;
-}
-
-bool has_session_dbus_endpoint() noexcept {
-  if (const char* addr = g_getenv("DBUS_SESSION_BUS_ADDRESS"); addr != nullptr && addr[0] != '\0') {
-    return true;
-  }
-  if (const char* runtime = g_getenv("XDG_RUNTIME_DIR"); runtime != nullptr && runtime[0] != '\0') {
-    const std::string bus_path = std::string(runtime) + "/bus";
-    return g_file_test(bus_path.c_str(), G_FILE_TEST_EXISTS) != FALSE;
-  }
-  return false;
-}
+using nve::os_modules::has_session_dbus_endpoint;
+using nve::os_modules::to_gcallback;
 
 bool contains_ascii_dark(std::string_view s) noexcept {
   if (s.size() < 4u) return false;
@@ -140,10 +120,7 @@ void apply_portal_value_locked(
     g_variant_get(inner, "(ddd)", &r, &g, &b);
     if (std::isfinite(r) && std::isfinite(g) && std::isfinite(b) && r >= 0.0 && r <= 1.0 &&
         g >= 0.0 && g <= 1.0 && b >= 0.0 && b <= 1.0) {
-      portal.accent_rgba = nve::system_env_cxx::pack_rgba8(
-          static_cast<uint8_t>(std::round(r * 255.0)),
-          static_cast<uint8_t>(std::round(g * 255.0)),
-          static_cast<uint8_t>(std::round(b * 255.0)), 0xFFu);
+      portal.accent_rgba = nve::system_env_cxx::pack_rgba_norm(r, g, b, 1.0);
     }
   }
   if (inner != value) g_variant_unref(inner);

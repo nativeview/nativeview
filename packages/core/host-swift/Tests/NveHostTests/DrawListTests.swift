@@ -11,10 +11,6 @@ private func packWords(_ words: [UInt32]) -> [UInt8] {
     return out
 }
 
-private func packRgba(_ r: UInt8, _ g: UInt8, _ b: UInt8, _ a: UInt8 = 255) -> UInt32 {
-    UInt32(r) | (UInt32(g) << 8) | (UInt32(b) << 16) | (UInt32(a) << 24)
-}
-
 private struct RecordingDrawListSink: NveDrawListSink {
     var ops: [String] = []
     var points: [NveDrawListPoint] = []
@@ -46,8 +42,8 @@ private struct RecordingDrawListSink: NveDrawListSink {
 
 final class DrawListTests: XCTestCase {
     private func buildAll8Ops() -> [UInt8] {
-        let c1 = packRgba(1, 2, 3, 4)
-        let white = packRgba(255, 255, 255)
+        let c1 = Rgba.pack(1, 2, 3, 4)
+        let white = Rgba.pack(255, 255, 255)
         return packWords([
             8,
             NveDrawListOpcode.clear.rawValue, c1,
@@ -68,6 +64,38 @@ final class DrawListTests: XCTestCase {
             Float(1).bitPattern, Float(2).bitPattern, Float(30).bitPattern, Float(40).bitPattern,
             NveDrawListOpcode.restoreClip.rawValue,
         ])
+    }
+
+    func testPackRgbaAndRunOnMainHelpers() {
+        XCTAssertEqual(Rgba.pack(0x11, 0x22, 0x33, 0x44), 0x4433_2211)
+        XCTAssertEqual(Rgba.pack(0x11, 0x22, 0x33), 0xFF33_2211)
+        let color = Rgba(r: 0xAA, g: 0xBB, b: 0xCC, a: 0xDD)
+        XCTAssertEqual(color.packed, 0xDDCC_BBAA)
+        XCTAssertEqual(color.r, 0xAA)
+        XCTAssertEqual(color.g, 0xBB)
+        XCTAssertEqual(color.b, 0xCC)
+        XCTAssertEqual(color.a, 0xDD)
+
+        XCTAssertEqual(runOnMain { Thread.isMainThread }, true)
+        let asyncDone = expectation(description: "runOnMainAsync on main")
+        runOnMainAsync {
+            XCTAssertTrue(Thread.isMainThread)
+            asyncDone.fulfill()
+        }
+        wait(for: [asyncDone], timeout: 2.0)
+
+        let bgSyncDone = expectation(description: "runOnMain from background")
+        let bgAsyncDone = expectation(description: "runOnMainAsync from background")
+        DispatchQueue.global().async {
+            let onMain = runOnMain { Thread.isMainThread }
+            XCTAssertTrue(onMain)
+            bgSyncDone.fulfill()
+            runOnMainAsync {
+                XCTAssertTrue(Thread.isMainThread)
+                bgAsyncDone.fulfill()
+            }
+        }
+        wait(for: [bgSyncDone, bgAsyncDone], timeout: 2.0)
     }
 
     func testGoldenAll8OpsAndUnalignedSlice() {

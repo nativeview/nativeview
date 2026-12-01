@@ -156,19 +156,9 @@ public final class AppleSystemEnvHost: HybridSystemEnvHost, @unchecked Sendable 
 
     public func getTheme(surface _: NveSurfaceToken) throws -> RawThemeSnapshot {
         #if os(macOS)
-        if Thread.isMainThread {
-            return MainActor.assumeIsolated { readMacThemeSnapshot() }
-        }
-        return DispatchQueue.main.sync {
-            MainActor.assumeIsolated { readMacThemeSnapshot() }
-        }
+        return runOnMain { readMacThemeSnapshot() }
         #elseif canImport(UIKit) && !os(watchOS)
-        if Thread.isMainThread {
-            return MainActor.assumeIsolated { readUiKitThemeSnapshot() }
-        }
-        return DispatchQueue.main.sync {
-            MainActor.assumeIsolated { readUiKitThemeSnapshot() }
-        }
+        return runOnMain { readUiKitThemeSnapshot() }
         #elseif os(watchOS)
         let scale = Double(WKInterfaceDevice.current().screenScale)
         return RawThemeSnapshot(

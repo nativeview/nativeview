@@ -82,8 +82,8 @@ NveGtkHost::NveGtkHost(GtkHostConfig config)
 
   key_controller_ = gtk_event_controller_key_new();
   gtk_event_controller_set_propagation_phase(key_controller_, GTK_PHASE_CAPTURE);
-  g_signal_connect(key_controller_, "key-pressed", gtk_detail::to_gcallback(&NveGtkHost::on_key_pressed), this);
-  g_signal_connect(key_controller_, "key-released", gtk_detail::to_gcallback(&NveGtkHost::on_key_released), this);
+  g_signal_connect(key_controller_, "key-pressed", os_modules::to_gcallback(&NveGtkHost::on_key_pressed), this);
+  g_signal_connect(key_controller_, "key-released", os_modules::to_gcallback(&NveGtkHost::on_key_released), this);
   gtk_widget_add_controller(overlay_wrapper_, key_controller_);
   install_top_layer_press();
 
@@ -95,11 +95,11 @@ NveGtkHost::NveGtkHost(GtkHostConfig config)
                                                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
   }
   viewport_realize_handler_ =
-      g_signal_connect(viewport_widget_, "realize", gtk_detail::to_gcallback(&NveGtkHost::on_viewport_realize), this);
+      g_signal_connect(viewport_widget_, "realize", os_modules::to_gcallback(&NveGtkHost::on_viewport_realize), this);
   viewport_unrealize_handler_ = g_signal_connect(
-      viewport_widget_, "unrealize", gtk_detail::to_gcallback(&NveGtkHost::on_viewport_unrealize), this);
+      viewport_widget_, "unrealize", os_modules::to_gcallback(&NveGtkHost::on_viewport_unrealize), this);
   viewport_scale_handler_ = g_signal_connect(
-      viewport_widget_, "notify::scale-factor", gtk_detail::to_gcallback(&NveGtkHost::on_scale_notify), this);
+      viewport_widget_, "notify::scale-factor", os_modules::to_gcallback(&NveGtkHost::on_scale_notify), this);
   tick_id_ = gtk_widget_add_tick_callback(overlay_wrapper_, &NveGtkHost::on_tick, this, nullptr);
 
   (void)session_->runtime().set_paragraph_measurer(&NveGtkHost::measure_trampoline, &NveGtkHost::hit_test_trampoline, this);
@@ -484,7 +484,7 @@ void NveGtkHost::attach_surface_scale() {
   if (surface == nullptr) return;
   observed_surface_ = GDK_SURFACE(g_object_ref(surface));
   surface_scale_handler_ = g_signal_connect(
-      observed_surface_, "notify::scale", gtk_detail::to_gcallback(&NveGtkHost::on_scale_notify), this);
+      observed_surface_, "notify::scale", os_modules::to_gcallback(&NveGtkHost::on_scale_notify), this);
 #endif
 }
 
@@ -514,11 +514,11 @@ void NveGtkHost::attach_window_resize(GtkWindow* window) {
   detach_window_resize();
   if (window == nullptr) return;
   window_binding_.window = window;
-  const GCallback notify = gtk_detail::to_gcallback(&NveGtkHost::on_window_size_notify);
+  const GCallback notify = os_modules::to_gcallback(&NveGtkHost::on_window_size_notify);
   window_binding_.width_handler = g_signal_connect(window, "notify::default-width", notify, this);
   window_binding_.height_handler = g_signal_connect(window, "notify::default-height", notify, this);
   window_binding_.destroy_handler =
-      g_signal_connect(window, "destroy", gtk_detail::to_gcallback(&NveGtkHost::on_window_destroy), this);
+      g_signal_connect(window, "destroy", os_modules::to_gcallback(&NveGtkHost::on_window_destroy), this);
 }
 
 void NveGtkHost::detach_window_resize() {

@@ -75,6 +75,8 @@ fn source<'a>(fact: SceneFact, frame: FactFrame<'a>) -> FactSource<'a> {
         SceneFact::TopmostModal => FactSource::Scalar(scene.topmost_modal()),
         SceneFact::BoxKinds => FactSource::PerNode(frame.box_kinds),
         SceneFact::Focusable => FactSource::Derived(fill_focusable),
+        SceneFact::ImageDestRect => FactSource::Derived(fill_image_dest_rect),
+        SceneFact::ValueGeneration => FactSource::Derived(fill_value_generation),
     }
 }
 
@@ -151,24 +153,27 @@ impl PublishedFacts {
         facts == self.table.as_ptr()
             && count as usize == FACTS
             && SceneFact::ALL.into_iter().enumerate().all(|(slot, fact)| match source(fact, frame) {
-                FactSource::PerNode(column) => self.table[slot].data == per_node_slab(column, capacity).0,
+                FactSource::PerNode(column) => {
+                    self.table[slot].data == per_node_slab(column, capacity, fact.elem().stride() as usize).0
+                }
                 FactSource::Derived(_) | FactSource::Scalar(_) => true,
             })
     }
 }
 
-/// A per-node fact's entry over `column`'s first `capacity` bytes.
+/// A per-node fact's entry over `column`'s first `capacity * stride` bytes.
 fn per_node(fact: SceneFact, column: &[u8], capacity: usize) -> NveSceneFact {
-    let (data, count) = per_node_slab(column, capacity);
+    let (data, count) = per_node_slab(column, capacity, fact.elem().stride() as usize);
     fact.entry(count as u32, data)
 }
 
 /// A per-node column's `(data, count)` slab over `capacity` store slots. Every column covers
-/// every store slot after each commit; were one ever shorter than `capacity`, the fact gets a
-/// null, empty slab that every reader rejects instead of an over-read.
-fn per_node_slab(column: &[u8], capacity: usize) -> (*const u8, usize) {
-    debug_assert!(column.len() >= capacity, "per-node fact columns cover every store slot");
-    if capacity == 0 || column.len() < capacity {
+/// every store slot after each commit; were one ever shorter than `capacity * stride`, the fact
+/// gets a null, empty slab that every reader rejects instead of an over-read.
+fn per_node_slab(column: &[u8], capacity: usize, stride: usize) -> (*const u8, usize) {
+    let need = capacity.saturating_mul(stride);
+    debug_assert!(column.len() >= need, "per-node fact columns cover every store slot");
+    if capacity == 0 || column.len() < need {
         return (core::ptr::null(), 0);
     }
     (slab_ptr(column), capacity)
@@ -184,5 +189,80 @@ fn fill_focusable(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize) {
     let (store, oracle) = (frame.store, frame.scene.style_cascade());
     for (index, f) in out.iter_mut().enumerate() {
         *f = store.id_at(index).is_some_and(|id| nve_engine::is_focusable_node(store, &oracle, id)) as u8;
+    }
+}
+
+/// The `value_generation` fact over `capacity` slots (`u32`, 4 bytes per slot): maintains a
+/// monotonic non-zero `u32` counter (`1..=u32::MAX`, wrapping past `0` to `1`) for every live
+/// `nve.text_input` slot and `0` for non-`TextInput` / removed slots.
+fn fill_value_generation(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize) {
+    let byte_len = capacity.saturating_mul(4);
+    out.resize(byte_len, 0);
+    let store = frame.store;
+    // Clear any slot that is no longer a live `TextInput`, and bump every live `TextInput` slot.
+    for index in 0..capacity {
+        let base = index * 4;
+        let is_text_input = store
+            .id_at(index)
+            .is_some_and(|id| store.try_row::<nve_tables::tables::TextInput>(id).is_some());
+        if !is_text_input {
+            out[base..base + 4].copy_from_slice(&0u32.to_le_bytes());
+        } else {
+            let prev = u32::from_le_bytes([out[base], out[base + 1], out[base + 2], out[base + 3]]);
+            let next = prev.wrapping_add(1);
+            let next_gen = if next == 0 { 1 } else { next };
+            out[base..base + 4].copy_from_slice(&next_gen.to_le_bytes());
+        }
+    }
+}
+
+/// The `image_dest_rect` fact over `capacity` slots (`[dst_x, dst_y, dst_w, dst_h]`, 16 bytes
+/// per slot): iterates only the sparse `nve.image` owners (`O(images)`) and writes the unclipped
+/// destination rect relative to the node box (hosts clip to the node box, so `Cover` / oversized
+/// `None` never stretch; `[0.0; 4]` for non-image nodes or unknown intrinsic dims).
+fn fill_image_dest_rect(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize) {
+    out.clear();
+    out.resize(capacity.saturating_mul(16), 0);
+    let store = frame.store;
+    for &id in store.row_owners::<nve_tables::tables::Image>() {
+        let index = id.index();
+        if index >= capacity {
+            continue;
+        }
+        let Some(img) = store.try_row::<nve_tables::tables::Image>(id) else { continue };
+        let (Some(iw), Some(ih)) = (img.intrinsic_width(), img.intrinsic_height()) else { continue };
+        if iw == 0 || ih == 0 {
+            continue;
+        }
+        let Some(rect) = frame.scene.layout_of(id) else { continue };
+        let (dw, dh) = (rect.width, rect.height);
+        if !dw.is_finite() || !dh.is_finite() || dw <= 0.0 || dh <= 0.0 {
+            continue;
+        }
+        let (nw, nh) = (f32::from(iw), f32::from(ih));
+        let (w, h) = match img.fit() {
+            nve_tables::tables::ImageFit::Fill => (dw, dh),
+            nve_tables::tables::ImageFit::Contain => {
+                let s = (dw / nw).min(dh / nh);
+                (nw * s, nh * s)
+            }
+            nve_tables::tables::ImageFit::Cover => {
+                let s = (dw / nw).max(dh / nh);
+                (nw * s, nh * s)
+            }
+            nve_tables::tables::ImageFit::None => (nw, nh),
+            nve_tables::tables::ImageFit::ScaleDown => {
+                let s = (dw / nw).min(dh / nh).min(1.0);
+                (nw * s, nh * s)
+            }
+        };
+        let vals = [(dw - w) * 0.5, (dh - h) * 0.5, w, h];
+        if !vals.iter().all(|v| v.is_finite()) {
+            continue;
+        }
+        let base = index * 16;
+        for (i, v) in vals.into_iter().enumerate() {
+            out[base + i * 4..base + (i + 1) * 4].copy_from_slice(&v.to_le_bytes());
+        }
     }
 }

@@ -104,7 +104,7 @@ void test_scene_facts(const SceneFixture& fx, const NveOverlayItem& open) {
     edited(v, [](NveSceneFact* t) { t[1].stride = 1u; });  // a node-id fact read as bytes
   });
   rejects(fx, SceneError::InvalidSceneFact, [&](NveSceneView& v) {
-    edited(v, [](NveSceneFact* t) { t[0].stride = 4u; t[0].count /= 4u; });  // same byte length, wrong stride
+    edited(v, [](NveSceneFact* t) { t[0].stride = 3u; t[0].count = 1u; });  // same byte length (3), wrong stride
   });
   {
     // `bytes(i)` hands out exactly each validated slab (the JNI frame's fact slabs).

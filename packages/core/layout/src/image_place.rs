@@ -1,0 +1,278 @@
+//! Quantized decode-bucket selection and aspect-preserving `ImageFit` placement math for the Skia
+//! renderer.
+
+use nve_engine::LayoutRect;
+use nve_tables::tables::ImageFit;
+
+use nve_abi::image::{IMAGE_DECODE_BUCKETS, SMALL_ICON_NATURAL_THRESHOLD_PX};
+
+/// Source-to-destination mapping produced by [`compute_image_placement`] /
+/// [`compute_image_placement_scaled`] for a given [`ImageFit`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ImageDrawPlacement {
+    pub src_x: f32,
+    pub src_y: f32,
+    pub src_w: f32,
+    pub src_h: f32,
+    pub dst_x: f32,
+    pub dst_y: f32,
+    pub dst_w: f32,
+    pub dst_h: f32,
+}
+
+/// Largest decode bucket `<= bucket` (`0` = natural size) whose scaled RGBA buffer fits
+/// `max_bytes`, so a source is never decoded into a buffer the cache must reject (which would
+/// otherwise repaint, miss, and re-decode forever). Falls back to the smallest bucket.
+pub fn clamp_decode_bucket_to_budget(nat_w: u32, nat_h: u32, bucket: u16, max_bytes: usize) -> u16 {
+    let fits = |b: u16| {
+        let (w, h) = compute_scaled_dimensions(nat_w, nat_h, u32::from(b));
+        (w as usize).saturating_mul(h as usize).saturating_mul(4) <= max_bytes
+    };
+    if fits(bucket) {
+        return bucket;
+    }
+    let nat_max = nat_w.max(nat_h);
+    IMAGE_DECODE_BUCKETS
+        .iter()
+        .rev()
+        .copied()
+        .filter(|&b| (bucket == 0 || b < bucket) && u32::from(b) < nat_max)
+        .find(|&b| fits(b))
+        .unwrap_or(IMAGE_DECODE_BUCKETS[0])
+}
+
+/// Snaps `max_edge_px` up to the smallest half-octave bucket in [`IMAGE_DECODE_BUCKETS`], or `0`
+/// (natural/uncapped) when `max_edge_px > 4096`.
+#[inline]
+pub const fn quantize_decode_bucket(max_edge_px: u32) -> u16 {
+    if max_edge_px == 0 {
+        return IMAGE_DECODE_BUCKETS[0];
+    }
+    let mut i = 0;
+    while i < IMAGE_DECODE_BUCKETS.len() {
+        let b = IMAGE_DECODE_BUCKETS[i];
+        if (b as u32) >= max_edge_px {
+            return b;
+        }
+        i += 1;
+    }
+    0
+}
+
+/// Maps a quantized bucket (`0` or an entry of [`IMAGE_DECODE_BUCKETS`]) to its bit index `0..=13`.
+#[inline]
+pub const fn bucket_bit_index(bucket_px: u16) -> u32 {
+    if bucket_px == 0 {
+        return 0;
+    }
+    let mut i = 0;
+    while i < IMAGE_DECODE_BUCKETS.len() {
+        if IMAGE_DECODE_BUCKETS[i] == bucket_px {
+            return (i + 1) as u32;
+        }
+        i += 1;
+    }
+    0
+}
+
+/// Maps bit index `0..=13` back to its bucket value (`0` = natural).
+#[inline]
+pub const fn bucket_from_bit_index(bit: u32) -> u16 {
+    if bit == 0 || (bit as usize) > IMAGE_DECODE_BUCKETS.len() {
+        0
+    } else {
+        IMAGE_DECODE_BUCKETS[(bit - 1) as usize]
+    }
+}
+
+/// Computes the quantized max-edge bucket (`0` = natural size) required to draw a `(nat_w, nat_h)`
+/// image into physical destination box `(dst_w_px, dst_h_px)` under `fit`.
+#[inline]
+pub fn compute_decode_bucket(
+    nat_w: u32,
+    nat_h: u32,
+    dst_w_px: f32,
+    dst_h_px: f32,
+    fit: ImageFit,
+) -> u16 {
+    if nat_w == 0
+        || nat_h == 0
+        || !dst_w_px.is_finite()
+        || !dst_h_px.is_finite()
+        || dst_w_px <= 0.0
+        || dst_h_px <= 0.0
+    {
+        return 0;
+    }
+    let nat_max = nat_w.max(nat_h);
+    if nat_max <= SMALL_ICON_NATURAL_THRESHOLD_PX {
+        return 0;
+    }
+    let nw = nat_w as f32;
+    let nh = nat_h as f32;
+    let scale = match fit {
+        ImageFit::None => 1.0,
+        ImageFit::Cover | ImageFit::Fill => (dst_w_px / nw).max(dst_h_px / nh).min(1.0),
+        ImageFit::Contain | ImageFit::ScaleDown => (dst_w_px / nw).min(dst_h_px / nh).min(1.0),
+    };
+    if scale >= 1.0 {
+        return 0;
+    }
+    let needed_max = (nat_max as f32 * scale).ceil().max(1.0) as u32;
+    if needed_max >= nat_max {
+        return 0;
+    }
+    let bucket = quantize_decode_bucket(needed_max);
+    if bucket == 0 || (bucket as u32) >= nat_max {
+        0
+    } else {
+        bucket
+    }
+}
+
+/// Computes aspect-preserving target dimensions for scaling `(nat_w, nat_h)` down to `max_edge`
+/// (never upscaling; `max_edge == 0` returns `(nat_w, nat_h)`).
+#[inline]
+pub const fn compute_scaled_dimensions(nat_w: u32, nat_h: u32, max_edge: u32) -> (u32, u32) {
+    if max_edge == 0 || nat_w == 0 || nat_h == 0 {
+        return (nat_w, nat_h);
+    }
+    let nat_max = if nat_w >= nat_h { nat_w } else { nat_h };
+    if nat_max <= max_edge {
+        return (nat_w, nat_h);
+    }
+    if nat_w >= nat_h {
+        let dst_w = max_edge;
+        let scaled_h = ((nat_h as u64 * dst_w as u64) + (nat_w as u64 / 2)) / (nat_w as u64);
+        let dst_h = if scaled_h == 0 { 1 } else { scaled_h as u32 };
+        (dst_w, dst_h)
+    } else {
+        let dst_h = max_edge;
+        let scaled_w = ((nat_w as u64 * dst_h as u64) + (nat_h as u64 / 2)) / (nat_h as u64);
+        let dst_w = if scaled_w == 0 { 1 } else { scaled_w as u32 };
+        (dst_w, dst_h)
+    }
+}
+
+/// Computes exact source crop and destination rect for rendering an `(img_w, img_h)` image into
+/// `dst_rect` under `fit`. The resulting destination rectangle is guaranteed to lie inside
+/// `dst_rect`.
+pub fn compute_image_placement(
+    dst_rect: LayoutRect,
+    img_w: u32,
+    img_h: u32,
+    fit: ImageFit,
+) -> Option<ImageDrawPlacement> {
+    if dst_rect.width <= 0.0 || dst_rect.height <= 0.0 || img_w == 0 || img_h == 0 {
+        return None;
+    }
+    let iw = img_w as f32;
+    let ih = img_h as f32;
+    let dw = dst_rect.width;
+    let dh = dst_rect.height;
+
+    let effective_fit = match fit {
+        ImageFit::ScaleDown => {
+            if iw > dw || ih > dh {
+                ImageFit::Contain
+            } else {
+                ImageFit::None
+            }
+        }
+        other => other,
+    };
+
+    match effective_fit {
+        ImageFit::Fill => Some(ImageDrawPlacement {
+            src_x: 0.0,
+            src_y: 0.0,
+            src_w: iw,
+            src_h: ih,
+            dst_x: dst_rect.x,
+            dst_y: dst_rect.y,
+            dst_w: dw,
+            dst_h: dh,
+        }),
+        ImageFit::Contain => {
+            let scale = (dw / iw).min(dh / ih);
+            let out_w = (iw * scale).max(0.0);
+            let out_h = (ih * scale).max(0.0);
+            Some(ImageDrawPlacement {
+                src_x: 0.0,
+                src_y: 0.0,
+                src_w: iw,
+                src_h: ih,
+                dst_x: dst_rect.x + (dw - out_w) * 0.5,
+                dst_y: dst_rect.y + (dh - out_h) * 0.5,
+                dst_w: out_w,
+                dst_h: out_h,
+            })
+        }
+        ImageFit::Cover => {
+            let scale = (dw / iw).max(dh / ih);
+            let src_w = (dw / scale).clamp(0.0, iw);
+            let src_h = (dh / scale).clamp(0.0, ih);
+            Some(ImageDrawPlacement {
+                src_x: (iw - src_w) * 0.5,
+                src_y: (ih - src_h) * 0.5,
+                src_w,
+                src_h,
+                dst_x: dst_rect.x,
+                dst_y: dst_rect.y,
+                dst_w: dw,
+                dst_h: dh,
+            })
+        }
+        ImageFit::None | ImageFit::ScaleDown => {
+            let unclipped_x = dst_rect.x + (dw - iw) * 0.5;
+            let unclipped_y = dst_rect.y + (dh - ih) * 0.5;
+            let clip_x0 = unclipped_x.max(dst_rect.x);
+            let clip_y0 = unclipped_y.max(dst_rect.y);
+            let clip_x1 = (unclipped_x + iw).min(dst_rect.x + dw);
+            let clip_y1 = (unclipped_y + ih).min(dst_rect.y + dh);
+            let vis_w = clip_x1 - clip_x0;
+            let vis_h = clip_y1 - clip_y0;
+            if vis_w <= 0.0 || vis_h <= 0.0 {
+                return None;
+            }
+            Some(ImageDrawPlacement {
+                src_x: (clip_x0 - unclipped_x).clamp(0.0, iw),
+                src_y: (clip_y0 - unclipped_y).clamp(0.0, ih),
+                src_w: vis_w.min(iw),
+                src_h: vis_h.min(ih),
+                dst_x: clip_x0,
+                dst_y: clip_y0,
+                dst_w: vis_w,
+                dst_h: vis_h,
+            })
+        }
+    }
+}
+
+/// Computes exact source crop and destination rect for rendering a downscaled `(dec_w, dec_h)`
+/// texture whose original natural dimensions are `(nat_w, nat_h)` into `dst_rect` under `fit`.
+///
+/// `ImageFit::ScaleDown` and `ImageFit::None` evaluate against natural dimensions while `src_x/y/w/h`
+/// are scaled into decoded texture coordinates so downscaling never shrinks layout placement.
+pub fn compute_image_placement_scaled(
+    dst_rect: LayoutRect,
+    nat_w: u32,
+    nat_h: u32,
+    dec_w: u32,
+    dec_h: u32,
+    fit: ImageFit,
+) -> Option<ImageDrawPlacement> {
+    if dec_w == 0 || dec_h == 0 {
+        return None;
+    }
+    let mut placement = compute_image_placement(dst_rect, nat_w, nat_h, fit)?;
+    if dec_w != nat_w || dec_h != nat_h {
+        let sx = dec_w as f32 / nat_w as f32;
+        let sy = dec_h as f32 / nat_h as f32;
+        placement.src_x = (placement.src_x * sx).clamp(0.0, dec_w as f32);
+        placement.src_y = (placement.src_y * sy).clamp(0.0, dec_h as f32);
+        placement.src_w = (placement.src_w * sx).clamp(0.0, dec_w as f32 - placement.src_x);
+        placement.src_h = (placement.src_h * sy).clamp(0.0, dec_h as f32 - placement.src_y);
+    }
+    Some(placement)
+}

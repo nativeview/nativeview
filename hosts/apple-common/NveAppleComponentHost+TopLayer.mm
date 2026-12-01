@@ -167,7 +167,7 @@ NvePlatformView *first_key_view(NvePlatformView *view) {
   const uint32_t focused = [self _focusedNodeId];
   const uint32_t target = focused != 0u ? focused : nve::host::kRootIndex;
   _keyEvents.clear();  // reused: no per-key allocation
-  if (_keyEvents.push_key(_surfaceId, target, nve::apple::current_timestamp_us(),
+  if (_keyEvents.push_key(_surfaceId, target, nve::host::EventFactory::now_us(),
                           down ? NVE_INTERACTION_EVENT_KEY_DOWN : NVE_INTERACTION_EVENT_KEY_UP, k, {},
                           repeat ? NVE_EVENT_FLAG_MOD_REPEAT : 0u)) {
     [self _dispatchBatch:_keyEvents.batch()];
@@ -185,7 +185,7 @@ NvePlatformView *first_key_view(NvePlatformView *view) {
   if (_reconciling || [_reconciler topLayer].empty()) return NO;
   const nve::host::PressResult r =
       nve::host::top_layer_press(_session, static_cast<float>(point.x), static_cast<float>(point.y),
-                                 [self _nodeIdAtOrAbove:hitView], _pressCloses, _surfaceId, nve::apple::current_timestamp_us());
+                                 [self _nodeIdAtOrAbove:hitView], _pressCloses, _surfaceId, nve::host::EventFactory::now_us());
   if (!_pressCloses.empty()) [self _dispatchBatch:_pressCloses.batch()];  // every light-dismissed overlay, one batch
   return r.modal_barrier ? YES : NO;
 }

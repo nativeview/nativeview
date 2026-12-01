@@ -9,62 +9,18 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
-#include <exception>
 #include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
 #include <nve/desktop_menu/desktop_menu_common.hpp>
+#include <nve/host/apple_objc.hpp>
+#include <nve/host/ascii.hpp>
 
 namespace nve::desktop_menu::apple_detail {
-
-template <typename Fn>
-auto run_on_main_sync(Fn&& fn) -> std::invoke_result_t<Fn> {
-  if ([NSThread isMainThread]) {
-    return fn();
-  }
-  using R = std::invoke_result_t<Fn>;
-  std::exception_ptr ex;
-  auto* ex_ptr = &ex;
-  auto* fn_ptr = &fn;
-  if constexpr (std::is_void_v<R>) {
-    dispatch_sync(dispatch_get_main_queue(), ^{
-      try {
-        (*fn_ptr)();
-      } catch (...) {
-        *ex_ptr = std::current_exception();
-      }
-    });
-    if (ex) std::rethrow_exception(ex);
-  } else {
-    std::optional<R> res;
-    auto* res_ptr = &res;
-    dispatch_sync(dispatch_get_main_queue(), ^{
-      try {
-        res_ptr->emplace((*fn_ptr)());
-      } catch (...) {
-        *ex_ptr = std::current_exception();
-      }
-    });
-    if (ex) std::rethrow_exception(ex);
-    return std::move(*res);
-  }
-}
-
-inline NSString* ns_string(std::string_view sv) {
-  if (sv.empty()) return @"";
-  return [[NSString alloc] initWithBytes:sv.data() length:sv.size() encoding:NSUTF8StringEncoding] ?: @"";
-}
-
-inline std::string to_std_string(NSString* s) {
-  if (!s) return {};
-  const char* utf8 = [s UTF8String];
-  return utf8 ? std::string(utf8) : std::string();
-}
 
 struct MenuItemMeta {
   nve::hybrid::MenuEventSource source = nve::hybrid::MenuEventSource::AppMenuBar;
@@ -138,7 +94,7 @@ inline void resolve_macos_accelerator(std::string_view spec, NSString* __autorel
 
   const std::string& k = parsed->key_upper;
   if (k.size() == 1) {
-    char lower = static_cast<char>(std::tolower(static_cast<unsigned char>(k[0])));
+    const char lower = nve::host::ascii_lower(k[0]);
     *out_key = [[NSString alloc] initWithBytes:&lower length:1 encoding:NSASCIIStringEncoding];
     return;
   }

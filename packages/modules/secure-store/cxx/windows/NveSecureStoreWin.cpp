@@ -75,8 +75,7 @@ struct SecureBlobScrubber final {
 
 std::optional<std::vector<uint8_t>> WinSecureStoreHost::get(
     NveSurfaceToken /*surface*/, std::string_view service, std::string_view account) {
-  const std::u16string target_u16 = encode_validated_target_u16(service, account);
-  const std::wstring target(reinterpret_cast<const wchar_t*>(target_u16.data()), target_u16.size());
+  const std::wstring target = nve::host::wstring_from_utf16(encode_validated_target_u16(service, account));
   CredGuard cred;
   if (::CredReadW(target.c_str(), CRED_TYPE_GENERIC, 0u, &cred.ptr) == FALSE) {
     const DWORD err = ::GetLastError();
@@ -101,8 +100,8 @@ void WinSecureStoreHost::set(
   nve::secure_store_cxx::validate_win32_secret_size(secret.size());
   const std::u16string user_u16 = encode_validated_username_u16(account);
 
-  std::wstring target(reinterpret_cast<const wchar_t*>(target_u16.data()), target_u16.size());
-  std::wstring user(reinterpret_cast<const wchar_t*>(user_u16.data()), user_u16.size());
+  std::wstring target = nve::host::wstring_from_utf16(target_u16);
+  std::wstring user = nve::host::wstring_from_utf16(user_u16);
   std::vector<uint8_t> blob(secret.begin(), secret.end());
   SecureBlobScrubber scrub{blob};
 
@@ -121,8 +120,7 @@ void WinSecureStoreHost::set(
 
 bool WinSecureStoreHost::delete_(
     NveSurfaceToken /*surface*/, std::string_view service, std::string_view account) {
-  const std::u16string target_u16 = encode_validated_target_u16(service, account);
-  const std::wstring target(reinterpret_cast<const wchar_t*>(target_u16.data()), target_u16.size());
+  const std::wstring target = nve::host::wstring_from_utf16(encode_validated_target_u16(service, account));
   if (::CredDeleteW(target.c_str(), CRED_TYPE_GENERIC, 0u) != FALSE) {
     return true;
   }

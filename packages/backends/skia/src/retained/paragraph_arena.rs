@@ -365,7 +365,7 @@ pub(crate) fn build_oracle_paragraph<L: StoreLayoutEngine>(
 pub(crate) fn build_oracle_paragraph_op<L: StoreLayoutEngine>(
     store: &NodeStore,
     layout_tree: &nve_backend_headless::HeadlessBackend<L>,
-    focus: &crate::focus::TextFocusState,
+    focus: &crate::TextFocusState,
     frame_hooks: &crate::frame_hook::SkiaFrameHooks,
     id: NodeId,
     rect: nve_engine::LayoutRect,

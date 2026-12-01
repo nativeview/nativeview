@@ -21,6 +21,7 @@ nve-tables = { workspace = true }
 nve-engine = { workspace = true }
 nve-host-services = { workspace = true }
 nve-layout = { workspace = true }
+nve-resources = { workspace = true }
 nve-store = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

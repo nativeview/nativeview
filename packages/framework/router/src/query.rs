@@ -4,6 +4,8 @@ use std::borrow::Cow;
 use std::fmt;
 use std::str::FromStr;
 
+use nve_codec::hex_nibble;
+
 /// Error returned when RFC 3986 percent-decoding encounters malformed escapes or invalid UTF-8.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PercentDecodeError {
@@ -33,16 +35,6 @@ impl std::error::Error for PercentDecodeError {}
 #[inline]
 pub const fn is_unreserved(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~')
-}
-
-#[inline]
-const fn hex_nibble(b: u8) -> Option<u8> {
-    match b {
-        b'0'..=b'9' => Some(b - b'0'),
-        b'a'..=b'f' => Some(b - b'a' + 10),
-        b'A'..=b'F' => Some(b - b'A' + 10),
-        _ => None,
-    }
 }
 
 /// RFC 3986 percent-encodes `input`, returning `Cow::Borrowed` with zero allocation when all bytes

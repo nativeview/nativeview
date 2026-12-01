@@ -56,25 +56,6 @@ class NveQtOverscrollFilter final : public QObject {
   QtNodeView* view_;
 };
 
-Qt::CursorShape cursor_shape(uint8_t cursor) noexcept {
-  switch (cursor) {
-    case NVE_CURSOR_KIND_POINTER: return Qt::PointingHandCursor;
-    case NVE_CURSOR_KIND_TEXT: return Qt::IBeamCursor;
-    case NVE_CURSOR_KIND_GRAB: return Qt::OpenHandCursor;
-    case NVE_CURSOR_KIND_GRABBING: return Qt::ClosedHandCursor;
-    case NVE_CURSOR_KIND_NOT_ALLOWED: return Qt::ForbiddenCursor;
-    case NVE_CURSOR_KIND_COL_RESIZE: return Qt::SplitHCursor;
-    case NVE_CURSOR_KIND_ROW_RESIZE: return Qt::SplitVCursor;
-    case NVE_CURSOR_KIND_MOVE: return Qt::SizeAllCursor;
-    case NVE_CURSOR_KIND_CROSSHAIR: return Qt::CrossCursor;
-    case NVE_CURSOR_KIND_PROGRESS: return Qt::BusyCursor;
-    case NVE_CURSOR_KIND_WAIT: return Qt::WaitCursor;
-    case NVE_CURSOR_KIND_COPY: return Qt::DragCopyCursor;
-    case NVE_CURSOR_KIND_ALIAS: return Qt::DragLinkCursor;
-    default: return Qt::ArrowCursor;
-  }
-}
-
 /// Non-negative px for a style sheet (inputs are sealed by `read_node`).
 qreal css_px(qreal v) noexcept { return std::max(0.0, v); }
 
@@ -452,7 +433,7 @@ void NveQtWidget::Impl::update_visual(QtNodeView& v, const host::NodeData& node)
 }
 
 void NveQtWidget::Impl::update_content(QtNodeView& v, const host::NodeData& node) {
-  const std::optional<NodeContent> repainted = resolve_content(v.frame->edit_paint(), v.applied, node, modules_);
+  const std::optional<NodeContent> repainted = resolve_content(v.frame->edit_paint(), v.applied, node);
   if (!repainted) return;
   if (*repainted == NodeContent::Canvas || *repainted == NodeContent::Svg) ++v.redraw_count;
   v.frame->update();
@@ -528,7 +509,7 @@ void NveQtWidget::Impl::update_interaction(QtNodeView& v, const host::NodeData& 
   v.href.assign(node.href);
   const bool activatable = !node.interaction.disabled && (v.wants_press || !v.href.empty());
   if (node.interaction.cursor != NVE_CURSOR_KIND_AUTO) {
-    v.widget->setCursor(cursor_shape(node.interaction.cursor));
+    v.widget->setCursor(qt_cursor_shape(node.interaction.cursor));
   } else if (activatable) {
     v.widget->setCursor(Qt::PointingHandCursor);
   } else {

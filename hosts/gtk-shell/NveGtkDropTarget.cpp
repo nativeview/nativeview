@@ -137,10 +137,10 @@ void NveGtkHost::update_drag_drop(GtkNodeView& v, const host::NodeData& node) {
     GType gtypes[2] = {G_TYPE_FILE, G_TYPE_STRING};
     gtk_drop_target_set_gtypes(v.drop_target, gtypes, 2);
 #endif
-    g_signal_connect(v.drop_target, "enter", gtk_detail::to_gcallback(&on_drop_enter), &v);
-    g_signal_connect(v.drop_target, "motion", gtk_detail::to_gcallback(&on_drop_motion), &v);
-    g_signal_connect(v.drop_target, "leave", gtk_detail::to_gcallback(&on_drop_leave), &v);
-    g_signal_connect(v.drop_target, "drop", gtk_detail::to_gcallback(&on_drop_value), &v);
+    g_signal_connect(v.drop_target, "enter", os_modules::to_gcallback(&on_drop_enter), &v);
+    g_signal_connect(v.drop_target, "motion", os_modules::to_gcallback(&on_drop_motion), &v);
+    g_signal_connect(v.drop_target, "leave", os_modules::to_gcallback(&on_drop_leave), &v);
+    g_signal_connect(v.drop_target, "drop", os_modules::to_gcallback(&on_drop_value), &v);
     gtk_widget_add_controller(v.widget, GTK_EVENT_CONTROLLER(v.drop_target));
   } else if (!needs_drop && v.drop_target != nullptr) {
     gtk_widget_remove_css_class(v.widget, "nve-drag-over");

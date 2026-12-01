@@ -13,7 +13,7 @@ use nve_tables::tables::{
 use nve_tables::{PackedShortcutRule, PlatformKeyStyle, ShortcutInput};
 use nve_store::{ChangeSet, HasEvents, NodeStore, NveTable, SurfaceEventTracker, TableSlot, TableStorage};
 
-use crate::drag_state::DragNodeMeta;
+use nve_engine::drag::DragNodeMeta;
 pub use crate::input_attrs::{ImeCompositionGuard, InputSyncTracker, IME_PROCESS_KEY_CODE};
 use crate::RenderCallback;
 
@@ -318,6 +318,31 @@ impl WebEventState {
                 self.active_shortcuts.extend(view.iter());
             }
         }
+    }
+
+    /// Whether any live node is draggable or has an active `DragStart`/`DragEnd` listener.
+    #[inline]
+    pub fn want_drag_source_listeners(&self) -> bool {
+        self.draggable_count > 0
+            || self
+                .tracker
+                .has_active_of::<nve_tables::tables::DragDrop>(nve_abi::DragDropEvent::DragStart)
+            || self
+                .tracker
+                .has_active_of::<nve_tables::tables::DragDrop>(nve_abi::DragDropEvent::DragEnd)
+    }
+
+    /// Whether any live node has an active `DragMove` listener.
+    #[inline]
+    pub fn want_drag_move_listener(&self) -> bool {
+        self.tracker
+            .has_active_of::<nve_tables::tables::DragDrop>(nve_abi::DragDropEvent::DragMove)
+    }
+
+    /// Whether any live node is a drop target (`[INV:drag-drop-zero-idle-listeners]`).
+    #[inline]
+    pub fn want_drop_target_listeners(&self) -> bool {
+        self.drop_target_count > 0
     }
 
     pub fn reset(&mut self) {

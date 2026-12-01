@@ -7,12 +7,10 @@
 #if TARGET_OS_OSX
 #import <AppKit/AppKit.h>
 typedef NSView NvePlatformView;
-typedef NSColor NvePlatformColor;
 typedef NSFont NvePlatformFont;
 #else
 #import <UIKit/UIKit.h>
 typedef UIView NvePlatformView;
-typedef UIColor NvePlatformColor;
 typedef UIFont NvePlatformFont;
 #endif
 
@@ -29,6 +27,7 @@ typedef UIFont NvePlatformFont;
 #include <nve/generated/nve_abi.generated.h>
 #include <nve/generated/nve_runtime_abi.generated.h>
 #include <nve/generated/nve_tables.generated.h>
+#include <nve/host/apple_objc.hpp>
 
 #include <cstdint>
 #include <optional>
@@ -161,44 +160,7 @@ struct NodeView {
   bool scroll_bounce{false};
 };
 
-/// Monotonic `std::chrono::steady_clock` timestamp in microseconds.
-uint64_t current_timestamp_us() noexcept;
-
-/// Allocation-free ASCII helpers shared by Apple module adapters for strict URL scheme checks.
-constexpr unsigned char ascii_lower(unsigned char c) noexcept {
-  return (c >= 'A' && c <= 'Z') ? static_cast<unsigned char>(c + ('a' - 'A')) : c;
-}
-
-constexpr std::string_view trim_leading_ascii_spaces(std::string_view s) noexcept {
-  while (!s.empty() && s.front() == ' ') s.remove_prefix(1u);
-  return s;
-}
-
-constexpr bool has_ascii_control_char(std::string_view s) noexcept {
-  for (char ch : s) {
-    const unsigned char u = static_cast<unsigned char>(ch);
-    if (u < 0x20u || u == 0x7Fu) return true;
-  }
-  return false;
-}
-
-constexpr bool starts_with_ascii_ci(std::string_view s, std::string_view prefix) noexcept {
-  if (s.size() < prefix.size()) return false;
-  for (size_t i = 0u; i < prefix.size(); ++i) {
-    if (ascii_lower(static_cast<unsigned char>(s[i])) !=
-        static_cast<unsigned char>(prefix[i])) {
-      return false;
-    }
-  }
-  return true;
-}
-
-constexpr bool equals_ascii_ci(std::string_view s, std::string_view target) noexcept {
-  return s.size() == target.size() && starts_with_ascii_ci(s, target);
-}
-
-/// Packed little-endian RGBA8888 (R in the low byte, A in the high byte) to `NSColor` / `UIColor`.
-NvePlatformColor *_Nonnull color_from_rgba(uint32_t rgba);
+using host::apple::color_from_rgba;
 
 /// Resolves a CSS `font-family` list (`nve/host/font_family.hpp`) at `size` / CSS `weight` / italic.
 NvePlatformFont *_Nonnull platform_font(

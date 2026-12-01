@@ -3,7 +3,6 @@ package dev.nve.host;
 import dev.nve.host.generated.NveRuntimeAbi;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 
 /**
@@ -51,14 +50,14 @@ public final class ParagraphSlabs {
             ByteBuffer tSlabBuf,
             int tSlabBase,
             int tSlabN) {
-        final ByteBuffer n2pLe = le(n2p);
-        final int n2pBase = base(n2p);
-        final ByteBuffer spanLe = le(spanBuf);
-        final int spanBase = base(spanBuf);
-        final ByteBuffer runLe = le(runBuf);
-        final int runBase = base(runBuf);
-        final ByteBuffer pTextLe = le(pTextBuf);
-        final int pTextBase = base(pTextBuf);
+        final ByteBuffer n2pLe = FrameSlabs.le(n2p);
+        final int n2pBase = FrameSlabs.base(n2p);
+        final ByteBuffer spanLe = FrameSlabs.le(spanBuf);
+        final int spanBase = FrameSlabs.base(spanBuf);
+        final ByteBuffer runLe = FrameSlabs.le(runBuf);
+        final int runBase = FrameSlabs.base(runBuf);
+        final ByteBuffer pTextLe = FrameSlabs.le(pTextBuf);
+        final int pTextBase = FrameSlabs.base(pTextBuf);
 
         if (pTextN > 0 && !Utf8.isValid(pTextLe, pTextBase, pTextN)) {
             throw new SceneException(SceneException.Kind.INVALID_UTF8, "paragraphText");
@@ -342,13 +341,5 @@ public final class ParagraphSlabs {
 
     private static boolean isBoundary(ByteBuffer buf, int base, int len, int at) {
         return at == len || (buf.get(base + at) & 0xC0) != 0x80;
-    }
-
-    private static ByteBuffer le(ByteBuffer b) {
-        return b == null ? null : b.order(ByteOrder.LITTLE_ENDIAN);
-    }
-
-    private static int base(ByteBuffer b) {
-        return b == null ? 0 : b.position();
     }
 }

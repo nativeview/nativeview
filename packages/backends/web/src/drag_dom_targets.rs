@@ -13,7 +13,7 @@ use crate::drag_dom::{
     collect_matching_drop_targets, drag_flags, extract_dt_types, on_root, reconcile_drag_entered,
     DragDomState, DRAG_OVER_ATTR,
 };
-use crate::drag_state::{
+use nve_engine::drag::{
     build_internal_drag_payload, drop_effect_web_str, parse_uri_list, resolve_matched_drop_effect,
     NVE_INTERNAL_DRAG_MIME,
 };

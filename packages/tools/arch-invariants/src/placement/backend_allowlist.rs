@@ -57,17 +57,6 @@ const fn glue(krate: &'static str, path: &'static str, why: &'static str) -> Bac
 const fn infra(krate: &'static str, path: &'static str, why: &'static str) -> BackendSubmodule {
     BackendSubmodule { krate, path, kind: SubmoduleKind::ExtensionInfra, why }
 }
-const fn pending(
-    krate: &'static str,
-    path: &'static str,
-    slice: Slice,
-    target: &'static str,
-    loc: usize,
-    why: &'static str,
-) -> BackendSubmodule {
-    BackendSubmodule { krate, path, kind: SubmoduleKind::Pending { slice, target, loc }, why }
-}
-
 /// How far below its ceiling a Pending entry may shrink before the ceiling must follow.
 pub const PENDING_LOC_SLACK: usize = 25;
 
@@ -79,27 +68,19 @@ pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
     infra(HEADLESS, "lib.rs", "crate root: the generic headless StoreBackend over any layout engine"),
     glue(HEADLESS, "semantics.rs", "exposes the live SemanticTree through the scene style cascade"),
     render(SKIA, "display_list.rs", "builds the flat display list the Skia raster and GPU paths replay"),
-    pending(SKIA, "focus.rs", Slice::S12, "nve-engine::editing", 416, "caret, selection and IME state are editing policy, not rendering"),
     render(SKIA, "font.rs", "embedded bitmap fallback font for headless text rendering"),
-    pending(SKIA, "frame_hook.rs", Slice::S6, "nve-runtime::ext::frame", 302, "frame clock participants belong to the runtime, skia keeps an adapter"),
+    infra(SKIA, "frame_hook.rs", "SkiaFrameHook paint-override adapter onto the shared frame clock"),
     render(SKIA, "gpu/", "Metal, Vulkan, D3D12 and Ganesh presenters with context-loss handling"),
     glue(SKIA, "hit_test.rs", "thin hit-test delegate to nve_layout::LaidOutScene geometry"),
-    pending(SKIA, "image_cache/", Slice::S7, "nve-resources", 3429, "image cache state machine and decoders are shared policy for every host"),
-    pending(SKIA, "inspector.rs", Slice::S10, "packages/modules/inspector/skia", 410, "the layout inspector is an optional capability behind PaintLayer"),
-    pending(SKIA, "inspector_build.rs", Slice::S10, "packages/modules/inspector/skia", 387, "inspector tree building moves with the inspector module"),
-    pending(SKIA, "interaction.rs", Slice::S11, "nve-layout::interaction", 170, "pseudo-state and capture ownership are platform-agnostic layout state"),
     infra(SKIA, "lib.rs", "crate root: module tree, renderer API and SkiaTableSystem wiring"),
     render(SKIA, "paint_op.rs", "flat paint operations shared by the software and GPU paths"),
     render(SKIA, "pixel_buffer.rs", "pixel image read back from Skia surfaces for presenters and tests"),
     render(SKIA, "retained/", "retained compositor: layer sync, damage tracking and replay"),
     glue(SKIA, "scroll.rs", "scroll offsets as thin delegates to LaidOutScene scroll geometry"),
     glue(SKIA, "scroll_physics.rs", "momentum and overscroll stepping for the Skia scroll containers"),
-    pending(SKIA, "slab_lru.rs", Slice::S7, "nve-store::lru", 498, "a generic slab LRU container used by gpu, text and image caches"),
     infra(SKIA, "table_system.rs", "SkiaTableSystem: the paint seam module leaves register into"),
     render(SKIA, "text.rs", "text run painting and decoration emission for the display list"),
-    pending(SKIA, "text_bidi.rs", Slice::S12, "nve-engine::editing", 326, "BiDi caret navigation is editing policy over a TextGeometry trait"),
     render(SKIA, "text_cache.rs", "text shaping cache keys, entries and the shared layout_text helper"),
-    pending(SKIA, "text_grapheme.rs", Slice::S12, "nve-engine::editing", 132, "grapheme caret stepping is editing policy over a TextGeometry trait"),
     render(SKIA, "text_input.rs", "TextInput display-list emission: placeholder, masking, caret paint"),
     render(SKIA, "text_paragraph/", "cosmic-text paragraph shaping and line layout glue"),
     glue(WEB, "aria.rs", "emits ARIA attributes for SSR and the live DOM without optional modules"),
@@ -109,7 +90,7 @@ pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
     glue(WEB, "dom_move.rs", "state-preserving DOM moves through ParentNode.moveBefore"),
     glue(WEB, "drag_dom.rs", "DOM drag-and-drop listeners attached lazily per drag node"),
     glue(WEB, "drag_dom_targets.rs", "DOM drop-target hit resolution for the drag listeners"),
-    pending(WEB, "drag_state.rs", Slice::S9, "nve-engine::drag", 339, "drag accept mask and enter/leave diffing are platform-agnostic policy"),
+    // Slice::S9 retired: drag_state.rs moved to packages/core/engine/src/drag.rs.
     glue(WEB, "event_replay.rs", "pre-hydration event capture and atomic replay into the runtime"),
     glue(WEB, "events.rs", "maps DOM events onto validated engine interaction events"),
     glue(WEB, "events_dom.rs", "wasm32 DOM event listener registration and dispatch"),
@@ -120,9 +101,6 @@ pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
     glue(WEB, "hydrate_native_parse.rs", "arena-backed HTML and declarative shadow DOM parser for hydration"),
     glue(WEB, "hydrate_wasm.rs", "wasm32 hydration against the live document"),
     glue(WEB, "input_attrs.rs", "DOM input attribute sync with the IME composition guard"),
-    pending(WEB, "inspector.rs", Slice::S10, "packages/modules/inspector/web", 273, "the layout inspector is an optional capability behind DomOverlayLayer"),
-    pending(WEB, "inspector_dom.rs", Slice::S10, "packages/modules/inspector/web", 561, "inspector DOM overlay moves with the inspector module"),
-    pending(WEB, "inspector_dom_view.rs", Slice::S10, "packages/modules/inspector/web", 583, "inspector DOM view moves with the inspector module"),
     glue(WEB, "key_events.rs", "DOM keydown listener and preventDefault guard around the generic nve-engine key hooks"),
     render(WEB, "layout_ext_css.rs", "CSS emission and structural hashing for layout extensions"),
     infra(WEB, "lib.rs", "crate root: WebStoreRenderer and the WebTableSystem wiring"),

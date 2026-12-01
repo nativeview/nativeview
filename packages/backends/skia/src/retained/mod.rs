@@ -20,6 +20,7 @@ mod replay_clips;
 mod replay_display_list;
 mod replay_skia;
 pub(crate) mod sync;
+pub use sync::SkiaStackingStyleSource;
 mod sync_dirty;
 
 #[cfg(test)]
@@ -114,6 +115,11 @@ impl CompositorScene {
     #[inline]
     pub fn stats(&self) -> SceneSyncStats {
         self.stats
+    }
+
+    #[inline]
+    pub fn chunks(&self) -> &[NodeChunkMeta] {
+        &self.chunks
     }
 
     #[inline]

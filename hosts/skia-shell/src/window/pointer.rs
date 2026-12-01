@@ -11,9 +11,11 @@ use winit::keyboard::ModifiersState;
 
 use super::input::press_focus_at;
 pub(super) use super::pointer_helpers::mouse_button_code;
+use nve_engine::focus_query::is_subtree_disabled;
+
 use super::pointer_helpers::{
     button_mask, find_capture_target, has_ancestor_listener, has_direct_listener, is_node_within,
-    is_subtree_disabled, pointer_flags,
+    pointer_flags,
 };
 use super::session::{now_us, DesktopSession};
 use super::{DesktopApp, DesktopHostError};
@@ -124,7 +126,7 @@ impl<A: DesktopApp> DesktopSession<A> {
 
         if self
             .inspector_flags()
-            .contains(nve_backend_skia::InspectorFlags::PICKER_MODE)
+            .contains(nve_inspector_skia::InspectorFlags::PICKER_MODE)
         {
             if button == 0 {
                 let _ = self.inspector_pin_at(x, y);
@@ -320,13 +322,9 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.modifiers = modifiers;
         if self
             .inspector_flags()
-            .contains(nve_backend_skia::InspectorFlags::PICKER_MODE)
+            .contains(nve_inspector_skia::InspectorFlags::PICKER_MODE)
         {
-            let prev = self
-                .replica
-                .backend()
-                .inspector_state()
-                .and_then(|s| s.hovered_node);
+            let prev = self.inspector.state().and_then(|s| s.hovered_node);
             let next = self.inspector_pick_at(x, y);
             return Ok(next != prev);
         }
@@ -482,7 +480,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
         if self
             .inspector_flags()
-            .contains(nve_backend_skia::InspectorFlags::PICKER_MODE)
+            .contains(nve_inspector_skia::InspectorFlags::PICKER_MODE)
         {
             return Ok(false);
         }

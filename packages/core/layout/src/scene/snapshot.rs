@@ -5,17 +5,6 @@ use nve_tables::snapshots::{LayoutSnapshot, VisualSnapshot};
 use nve_tables::tables::{Layout as NveLayout, Typography, box_visual};
 use nve_store::{Length, NodeId, NodeStore};
 
-#[inline]
-pub fn length_to_dim(l: Length) -> nve_abi::Dimension {
-    if l.is_points() {
-        nve_abi::Dimension::Points(l.value())
-    } else if l.is_percent() {
-        nve_abi::Dimension::Percent(l.value())
-    } else {
-        nve_abi::Dimension::Auto
-    }
-}
-
 /// Extracts a value-type [`LayoutSnapshot`] from `store` for `id`.
 pub fn layout_snapshot_of(store: &NodeStore, id: NodeId) -> LayoutSnapshot {
     let Some(l) = store.try_row::<NveLayout>(id) else {
@@ -23,12 +12,12 @@ pub fn layout_snapshot_of(store: &NodeStore, id: NodeId) -> LayoutSnapshot {
     };
     let px = |len: Length| if len.is_points() { len.value() } else { 0.0 };
     LayoutSnapshot {
-        width: length_to_dim(l.width()),
-        height: length_to_dim(l.height()),
-        min_width: length_to_dim(l.min_width()),
-        min_height: length_to_dim(l.min_height()),
-        max_width: length_to_dim(l.max_width()),
-        max_height: length_to_dim(l.max_height()),
+        width: l.width().to_dimension(),
+        height: l.height().to_dimension(),
+        min_width: l.min_width().to_dimension(),
+        min_height: l.min_height().to_dimension(),
+        max_width: l.max_width().to_dimension(),
+        max_height: l.max_height().to_dimension(),
         flex_direction: l.flex_direction(),
         justify_content: l.justify_content().into(),
         align_items: l.align_items().into(),

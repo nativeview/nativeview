@@ -37,14 +37,13 @@ class ScopedComSta final {
 /// with `ASSOCF_IS_PROTOCOL` so non-URL `HKCR` ProgIDs (`txtfile`, `exefile`, `cmdfile`) are never matched.
 [[nodiscard]] inline bool win32_assoc_has_protocol_handler(std::string_view scheme) noexcept {
   if (scheme.empty()) return false;
-  const auto u16 = nve::host::utf8_to_utf16(scheme);
-  if (!u16.has_value() || u16->empty()) return false;
-  const std::wstring wscheme(reinterpret_cast<const wchar_t*>(u16->data()), u16->size());
+  const auto wscheme = nve::host::utf8_to_wstring(scheme);
+  if (!wscheme.has_value() || wscheme->empty()) return false;
   DWORD cch = 0u;
   const HRESULT hr = ::AssocQueryStringW(
       ASSOCF_IS_PROTOCOL | ASSOCF_INIT_IGNOREUNKNOWN | ASSOCF_NOFIXUPS,
       ASSOCSTR_COMMAND,
-      wscheme.c_str(),
+      wscheme->c_str(),
       L"open",
       nullptr,
       &cch);

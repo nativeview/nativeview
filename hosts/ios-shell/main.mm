@@ -56,9 +56,9 @@ NveIosPairConfig NveParsePairURL(NSURL * _Nullable url) {
   if (url == nil) return cfg;
   const auto parsed = nve::apple::parse_pair_url(url.absoluteString.UTF8String ?: "");
   if (!parsed) return cfg;
-  cfg.endpoint = nve::apple::nsstring_or_nil_from_sv(parsed->endpoint);
-  cfg.token = nve::apple::nsstring_or_nil_from_sv(parsed->token);
-  cfg.transport = nve::apple::nsstring_or_nil_from_sv(parsed->transport);
+  cfg.endpoint = nve::apple::nsstring_or_nil_from_utf8(parsed->endpoint);
+  cfg.token = nve::apple::nsstring_or_nil_from_utf8(parsed->token);
+  cfg.transport = nve::apple::nsstring_or_nil_from_utf8(parsed->transport);
   return cfg;
 }
 

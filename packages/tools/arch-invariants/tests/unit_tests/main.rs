@@ -9,6 +9,7 @@ use nve_arch_invariants::{
 };
 
 mod ast;
+mod dup_functions;
 mod example_deps;
 mod graph;
 mod layout_and_specs;

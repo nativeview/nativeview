@@ -3,24 +3,13 @@
 #if !TARGET_OS_WATCH
 
 #include <nve/blur/nve_blur_tables.generated.h>
+#include <nve/host/apple_objc.hpp>
 #include <nve/host/bound_table.hpp>
 
 #include <algorithm>
 #include <cmath>
 
 namespace nve::blur::apple {
-
-NveBlurPlatformColor *_Nonnull color_from_rgba(uint32_t rgba) {
-  const CGFloat r = static_cast<CGFloat>(rgba & 0xFFu) / 255.0;
-  const CGFloat g = static_cast<CGFloat>((rgba >> 8u) & 0xFFu) / 255.0;
-  const CGFloat b = static_cast<CGFloat>((rgba >> 16u) & 0xFFu) / 255.0;
-  const CGFloat a = static_cast<CGFloat>((rgba >> 24u) & 0xFFu) / 255.0;
-#if TARGET_OS_OSX
-  return [NSColor colorWithSRGBRed:r green:g blue:b alpha:a];
-#else
-  return [UIColor colorWithRed:r green:g blue:b alpha:a];
-#endif
-}
 
 namespace {
 
@@ -168,7 +157,7 @@ NS_ASSUME_NONNULL_BEGIN
     _tintOverlay.frame = self.bounds;
     _tintOverlay.layer.backgroundColor =
         props.tint_rgba.has_value()
-            ? nve::blur::apple::color_from_rgba(*props.tint_rgba).CGColor
+            ? nve::host::apple::color_from_rgba(*props.tint_rgba).CGColor
             : [NSColor clearColor].CGColor;
   }
 #else
@@ -177,7 +166,7 @@ NS_ASSUME_NONNULL_BEGIN
   self.alpha = static_cast<CGFloat>(effectiveAlpha);
   self.contentView.backgroundColor =
       props.tint_rgba.has_value()
-          ? nve::blur::apple::color_from_rgba(*props.tint_rgba)
+          ? nve::host::apple::color_from_rgba(*props.tint_rgba)
           : [UIColor clearColor];
 #endif
 }

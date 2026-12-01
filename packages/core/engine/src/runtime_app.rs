@@ -110,7 +110,7 @@ pub trait RuntimeApp {
     /// Measures the surface under `constraints` and `NVE_MEASURE_FLAG_*` bits.
     ///
     /// Returning `Some(measure)` delegates sizing to the app (e.g. `NVE_IFACE_LAYOUT = 2`);
-    /// returning `None` falls back to the runtime's [`StoreLayoutEngine::measure_root`].
+    /// returning `None` falls back to the runtime's `StoreLayoutEngine::measure_root`.
     fn measure_surface(
         &mut self,
         _constraints: NveSizeConstraints,
@@ -165,9 +165,19 @@ pub trait RuntimeApp {
 /// into a reusable `ChangeSet`, fed into `LaidOutScene::commit`, and published with accurate
 /// `dirty_indices`, `NveTableView::dirty_rows`, and `frame_id`.
 pub trait FrameTickHook: Send {
-    /// Advances time by `dt_s` seconds, reading `tx.store()` and writing any mutations into `tx`.
-    /// Returns `true` if a scene refresh is requested even when no store words changed. A tick
-    /// that returns `true` or writes anything wakes the host for another tick; an idle hook
-    /// returns `false` and writes nothing, so the host can sleep.
+    /// Returns `true` while this hook has pending work.
+    ///
+    /// Defaults to `true` for stateless hooks. After [`Self::tick`] runs, a slot stays active for
+    /// the next frame while `tick` returns `true` OR `is_active()` returns `true`; when both are
+    /// `false`, its bit is cleared until a store commit (`refresh_active`) or
+    /// [`crate::ext::frame::FrameWaker`] wakes it again.
+    #[inline]
+    fn is_active(&self) -> bool {
+        true
+    }
+
+    /// Advances time by `dt_s` seconds (clamped to [`crate::ext::frame::MAX_DT_S`] = 100 ms;
+    /// wall-clock timers should read absolute time), reading `tx.store()` and writing any
+    /// mutations into `tx`. Returns `true` if another frame is requested.
     fn tick(&mut self, tx: &mut Transaction<'_>, dt_s: f32) -> bool;
 }

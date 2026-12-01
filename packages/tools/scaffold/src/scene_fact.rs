@@ -156,7 +156,7 @@ pub fn plan_scene_fact(repo_root: &Path, request: &SceneFactRequest) -> Result<S
             "let _ = slots;",
             format!(
                 "Write `slots[index]` (`0..={max}`) for node slot `index`; the runtime zero-fills every\n\
-                 \x20   /// slot first and publishes the full column every frame."
+                 \x20   /// slot first and recomputes the column on store commits or when tracked inputs change."
             ),
         ),
     };

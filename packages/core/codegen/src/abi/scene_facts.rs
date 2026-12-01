@@ -21,8 +21,12 @@ pub struct FactView {
     pub id: U64Split,
     /// One element per node slot (else one scalar).
     pub per_node: bool,
-    /// `u32` `NodeId` elements (else `u8` enum elements bounded by `u8_max`).
+    /// `u32` `NodeId` elements.
     pub node_id: bool,
+    /// Four little-endian finite `f32` elements (`[x, y, w, h]`, 16 bytes).
+    pub f32x4: bool,
+    /// Little-endian `u32` (4 bytes, all bit patterns valid).
+    pub u32_val: bool,
     pub u8_max: u8,
     pub stride: u32,
     pub doc: &'static str,
@@ -91,15 +95,19 @@ impl SceneFactsModel {
             .iter()
             .enumerate()
             .map(|(bit, &f)| {
-                let (node_id, u8_max) = match f.elem() {
-                    SceneFactElem::U8 { max } => (false, max),
-                    SceneFactElem::NodeId => (true, 0),
+                let (node_id, f32x4, u32_val, u8_max) = match f.elem() {
+                    SceneFactElem::U8 { max } => (false, false, false, max),
+                    SceneFactElem::NodeId => (true, false, false, 0),
+                    SceneFactElem::F32x4 => (false, true, false, 0),
+                    SceneFactElem::U32 => (false, false, true, 0),
                 };
                 FactView {
                     name: f.name(),
                     id: U64Split::new(f.id()),
                     per_node: f.shape() == SceneFactShape::PerNode,
                     node_id,
+                    f32x4,
+                    u32_val,
                     u8_max,
                     stride: f.elem().stride(),
                     doc: f.doc(),

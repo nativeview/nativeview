@@ -2,11 +2,11 @@
 
 #import <QuartzCore/QuartzCore.h>
 
+#include <nve/host/ascii.hpp>
 #include <nve/host/xxh64.hpp>
 
 #include <algorithm>
 #include <array>
-#include <cctype>
 #include <cinttypes>
 #include <cmath>
 #include <cstdio>
@@ -16,14 +16,9 @@ namespace nve::apple {
 
 namespace {
 
-std::string ascii_lower(std::string_view sv) {
-  std::string out;
-  out.reserve(sv.size());
-  for (unsigned char ch : sv) {
-    out.push_back(static_cast<char>(std::tolower(ch)));
-  }
-  return out;
-}
+using host::ascii_starts_with_ci;
+using host::ascii_to_lower;
+using host::ascii_trim_ws;
 
 struct ImageProps {
   CGSize natural = CGSizeZero;
@@ -144,7 +139,7 @@ NSData * _Nullable decode_data_uri_payload(std::string_view src) {
   if (comma == std::string_view::npos || comma + 1u >= src.size()) {
     return nil;
   }
-  const std::string header = ascii_lower(src.substr(0u, comma));
+  const std::string header = ascii_to_lower(src.substr(0u, comma));
   if (header.find("data:image/") != 0u || header.find(";base64") == std::string::npos) {
     return nil;
   }
@@ -157,35 +152,16 @@ NSData * _Nullable decode_data_uri_payload(std::string_view src) {
 }
 
 NSURL * _Nullable file_url(std::string_view src) {
-  NSString *urlStr = [[NSString alloc] initWithBytes:src.data() length:src.size() encoding:NSUTF8StringEncoding];
+  NSString *urlStr = host::apple::nsstring_try_from_utf8(src);
   NSURL *url = urlStr != nil ? [NSURL URLWithString:urlStr] : nil;
   if (url == nil || !url.isFileURL) {
-    const std::string_view rawPath = src.substr(7u);
-    NSString *pathStr = [[NSString alloc] initWithBytes:rawPath.data() length:rawPath.size() encoding:NSUTF8StringEncoding];
+    NSString *pathStr = host::apple::nsstring_try_from_utf8(src.substr(7u));
     url = pathStr != nil ? [NSURL fileURLWithPath:pathStr.stringByRemovingPercentEncoding ?: pathStr] : nil;
   }
   return (url != nil && url.isFileURL) ? url : nil;
 }
 
-std::string_view trim_ascii(std::string_view sv) noexcept {
-  while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.front()))) sv.remove_prefix(1u);
-  while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.back()))) sv.remove_suffix(1u);
-  return sv;
-}
-
 }  // namespace
-
-bool starts_with_icase(std::string_view text, std::string_view prefix) noexcept {
-  if (text.size() < prefix.size()) {
-    return false;
-  }
-  for (size_t i = 0; i < prefix.size(); ++i) {
-    if (std::tolower(static_cast<unsigned char>(text[i])) != std::tolower(static_cast<unsigned char>(prefix[i]))) {
-      return false;
-    }
-  }
-  return true;
-}
 
 uint16_t compute_target_bucket(CGSize natural, CGSize target_px, ImageResizeMode mode) noexcept {
   const double nw = natural.width;
@@ -229,12 +205,12 @@ DecodedAppleImage decode_apple_data(
 
 DecodedAppleImage decode_apple_source(
     std::string_view raw, CGSize target_px, ImageResizeMode mode, std::optional<uint16_t> explicit_bucket) {
-  const std::string_view src = trim_ascii(raw);
+  const std::string_view src = ascii_trim_ws(raw);
   @autoreleasepool {
-    if (starts_with_icase(src, "data:")) {
+    if (ascii_starts_with_ci(src, "data:")) {
       return decode_apple_data(decode_data_uri_payload(src), target_px, mode, explicit_bucket);
     }
-    if (starts_with_icase(src, "file://")) {
+    if (ascii_starts_with_ci(src, "file://")) {
       NSURL *url = file_url(src);
       if (url == nil) {
         return {};
@@ -282,8 +258,8 @@ bool is_tiny_encoded(NSData * _Nullable data) {
 }
 
 bool is_tiny_inline_source(std::string_view raw) {
-  const std::string_view src = trim_ascii(raw);
-  if (!starts_with_icase(src, "data:") || src.size() > kSyncInlineDecodeMaxBytes * 4u / 3u + 64u) {
+  const std::string_view src = ascii_trim_ws(raw);
+  if (!ascii_starts_with_ci(src, "data:") || src.size() > kSyncInlineDecodeMaxBytes * 4u / 3u + 64u) {
     return false;
   }
   @autoreleasepool {
@@ -332,7 +308,7 @@ ImageResizeMode parse_image_resize_mode(std::string_view raw) noexcept {
   if (raw.empty()) {
     return ImageResizeMode::Cover;
   }
-  const std::string lower = ascii_lower(raw);
+  const std::string lower = ascii_to_lower(raw);
   if (lower == "contain") {
     return ImageResizeMode::Contain;
   }

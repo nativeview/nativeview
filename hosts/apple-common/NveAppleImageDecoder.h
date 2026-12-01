@@ -28,8 +28,6 @@ struct DecodedAppleImage {
   CGSize natural = CGSizeZero;
 };
 
-bool starts_with_icase(std::string_view text, std::string_view prefix) noexcept;
-
 /// Aspect-aware quantized bucket for `natural` drawn into `target_px` (`0` = natural size).
 uint16_t compute_target_bucket(CGSize natural, CGSize target_px, ImageResizeMode mode) noexcept;
 

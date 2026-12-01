@@ -23,14 +23,14 @@ use crate::frame_hook::SkiaFrameHooks;
 
 /// [`StackingStyleSource`] layering `StateRules` and live [`SkiaFrameHooks`] (animated opacity &
 /// transforms) over `NodeStore`.
-pub(crate) struct SkiaStackingStyleSource<'a, L: StoreLayoutEngine> {
+pub struct SkiaStackingStyleSource<'a, L: StoreLayoutEngine> {
     layout_tree: &'a HeadlessBackend<L>,
     frame_hooks: &'a SkiaFrameHooks,
 }
 
 impl<'a, L: StoreLayoutEngine> SkiaStackingStyleSource<'a, L> {
     #[inline]
-    pub(crate) fn new(
+    pub fn new(
         layout_tree: &'a HeadlessBackend<L>,
         frame_hooks: &'a SkiaFrameHooks,
     ) -> Self {

@@ -1,16 +1,20 @@
 //! The Rust `SceneReader` of `NveSceneView::facts` ([INV:scene-facts-registered]), with the
-//! generated host resolvers' semantics: the table is resolved once per acquired view and rejected
-//! as a whole on a bad table (`fact_count > NVE_SCENE_FACT_MAX`, null table), an unknown or
-//! duplicate id, a missing fact, a `stride` / `count` other than the registered shape, null data,
-//! or an element out of range (a per-node `u8` above its maximum, a scalar node id whose index is
-//! outside the view's `node_capacity`; node liveness is not re-checked). Reads are O(1) after.
-//! Zero allocations.
+//! generated host resolvers' semantics: the table is resolved lazily once per acquired view and
+//! rejected as a whole on a bad table (`fact_count > NVE_SCENE_FACT_MAX`, null table), an unknown
+//! or duplicate id, a missing fact, a `stride` / `count` other than the registered shape, null
+//! data, or an element out of range (a per-node `u8` above its maximum, a scalar node id outside
+//! `node_capacity` or — when `rows` is non-null — not `LIVE` with matching generation). Reads are
+//! O(1) after. Zero allocations.
 
-use nve_abi::{NodeId, NveSceneView, SceneFact, SceneFactElem, SceneFactShape, NVE_SCENE_FACT_MAX};
+use nve_abi::{
+    NodeId, NveSceneView, SceneFact, SceneFactElem, SceneFactShape, NVE_NODE_ROW_FLAG_LIVE,
+    NVE_SCENE_FACT_MAX,
+};
 
 use crate::surface::SceneReadGuard;
 
 const FACTS: usize = SceneFact::ALL.len();
+const _: () = assert!(FACTS > 0 && FACTS <= NVE_SCENE_FACT_MAX as usize && FACTS <= 32);
 
 /// Why a published fact table was rejected (the generated host resolvers' `SceneFactError`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,22 +76,47 @@ impl ResolvedFacts {
             if entry.data.is_null() {
                 return Err(SceneFactError::NullData);
             }
-            let len = (entry.count * entry.stride) as usize;
+            let len = entry
+                .count
+                .checked_mul(entry.stride)
+                .and_then(|n| usize::try_from(n).ok())
+                .ok_or(SceneFactError::Shape)?;
             // SAFETY: a validated entry borrows `count * stride` bytes until release.
             let bytes = unsafe { core::slice::from_raw_parts(entry.data, len) };
             let in_range = match fact.elem() {
                 SceneFactElem::U8 { max } => bytes.iter().all(|&b| b <= max),
                 SceneFactElem::NodeId => {
                     let raw = u32::from_le_bytes(bytes.try_into().map_err(|_| SceneFactError::Shape)?);
-                    raw == 0 || NodeId::from_raw(raw).is_some_and(|id| id.index() < v.node_capacity as usize)
+                    if raw == 0 {
+                        true
+                    } else if let Some(id) = NodeId::from_raw(raw) {
+                        let idx = id.index();
+                        if idx >= v.node_capacity as usize {
+                            false
+                        } else if !v.rows.is_null() {
+                            // SAFETY: `v.rows` has `v.node_capacity` entries while the reader lock is held.
+                            let row = unsafe { &*v.rows.add(idx) };
+                            (row.flags & NVE_NODE_ROW_FLAG_LIVE) != 0 && row.generation == id.generation()
+                        } else {
+                            true
+                        }
+                    } else {
+                        false
+                    }
                 }
+                SceneFactElem::F32x4 => bytes
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|&chunk| f32::from_le_bytes(chunk).is_finite()),
+                SceneFactElem::U32 => true,
             };
             if !in_range {
                 return Err(SceneFactError::Value);
             }
             out[slot] = (entry.data, len);
         }
-        if seen != (1u32 << FACTS) - 1 {
+        if seen != (u32::MAX >> (32 - FACTS)) {
             return Err(SceneFactError::Missing);
         }
         Ok(Self(out))
@@ -147,14 +176,14 @@ mod tests {
 
     /// A valid table over `CAPACITY` slots: per-node bytes `0`, scalar node ids `0`.
     struct Fixture {
-        per_node: [u8; CAPACITY as usize],
+        per_node: [u8; CAPACITY as usize * 16],
         scalar: [u8; 4],
         table: Vec<NveSceneFact>,
     }
 
     impl Fixture {
         fn new() -> Box<Self> {
-            let mut f = Box::new(Self { per_node: [0; CAPACITY as usize], scalar: [0; 4], table: Vec::new() });
+            let mut f = Box::new(Self { per_node: [0; CAPACITY as usize * 16], scalar: [0; 4], table: Vec::new() });
             let (per_node, scalar) = (f.per_node.as_ptr(), f.scalar.as_ptr());
             f.table = SceneFact::ALL
                 .iter()
@@ -193,7 +222,12 @@ mod tests {
         let facts = SceneFacts { resolved: &resolved };
         for fact in SceneFact::ALL {
             let len = facts.bytes(fact).len();
-            assert_eq!(len, if fact.shape() == SceneFactShape::PerNode { CAPACITY as usize } else { 4 }, "{fact:?}");
+            let expected = if fact.shape() == SceneFactShape::PerNode {
+                CAPACITY as usize * fact.elem().stride() as usize
+            } else {
+                fact.elem().stride() as usize
+            };
+            assert_eq!(len, expected, "{fact:?}");
         }
         assert_eq!(facts.node(SceneFact::ALL[scalar_slot()]), None, "0 is no node");
         assert!(FACTS <= nve_abi::NVE_SCENE_FACT_MAX as usize);

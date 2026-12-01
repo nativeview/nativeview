@@ -5,33 +5,7 @@
 
 use std::fmt;
 
-/// Strict monotonically ordered OS memory-pressure severity levels.
-#[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, nve_abi::ReprEnum)]
-pub enum MemoryPressureLevel {
-    /// Trim ~50% of caches and perform deferred GPU scratch cleanup.
-    Moderate = 1,
-    /// App entered background / occluded: release GPU resources and trim CPU caches.
-    Background = 2,
-    /// Purge 100% of evictable CPU/GPU caches immediately to avoid OS termination.
-    Critical = 3,
-}
-
-impl MemoryPressureLevel {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Moderate => "moderate",
-            Self::Background => "background",
-            Self::Critical => "critical",
-        }
-    }
-}
-
-impl fmt::Display for MemoryPressureLevel {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
+pub use nve_resources::MemoryPressureLevel;
 
 /// Structured cause of a hardware GPU device, swapchain surface, or Ganesh `DirectContext` loss.
 #[repr(u8)]

@@ -2,6 +2,7 @@
 //! whitespace clamping), and inline bounding-box queries backed by `cosmic-text`
 //! (`Buffer::set_rich_text`). Skia shaping lives in [`paint`].
 
+mod focus;
 mod paint;
 
 use cosmic_text::{Align, Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style, Weight, Wrap};

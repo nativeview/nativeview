@@ -108,7 +108,7 @@ impl DesktopWindowHost<HotAppSlot> {
         };
         let _ = session.notify_viewport_resize();
         if options.inspector {
-            session.set_inspector_flags(nve_backend_skia::InspectorFlags::ALL);
+            session.set_inspector_flags(nve_inspector_skia::InspectorFlags::ALL);
         }
         session.ingest_frame()?;
 
@@ -169,7 +169,7 @@ impl DesktopWindowHost<PairReplicaClient> {
             .wait_for_frame(initial_timeout)
             .map_err(|e| DesktopHostError::Pairing(e.to_string()))?;
         session.set_status_banner(Some(session.app().remote_status_banner()));
-        if options.inspector { session.set_inspector_flags(nve_backend_skia::InspectorFlags::ALL); }
+        if options.inspector { session.set_inspector_flags(nve_inspector_skia::InspectorFlags::ALL); }
         session.ingest_frame()?;
         Ok(Self::from_primary_session_with_host_services(
             options,

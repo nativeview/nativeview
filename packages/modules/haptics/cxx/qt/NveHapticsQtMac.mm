@@ -13,26 +13,23 @@ bool perform_macos_haptic_pattern(int pattern_id) noexcept {
       case 0:
       default: pattern = NSHapticFeedbackPatternGeneric; break;
     }
-    void (^perform)(void) = ^{
+    // `NO` when the system has no performer (only observable synchronously on the main thread).
+    __block BOOL performed = NO;
+    dispatch_block_t perform = ^{
       @try {
         @autoreleasepool {
           id<NSHapticFeedbackPerformer> performer = [NSHapticFeedbackManager defaultPerformer];
-          if (performer != nil) {
-            [performer performFeedbackPattern:pattern
-                              performanceTime:NSHapticFeedbackPerformanceTimeDefault];
-          }
+          if (performer == nil) return;
+          [performer performFeedbackPattern:pattern performanceTime:NSHapticFeedbackPerformanceTimeDefault];
+          performed = YES;
         }
       } @catch (NSException*) {
+        performed = NO;
       }
     };
     if ([NSThread isMainThread]) {
-      @autoreleasepool {
-        id<NSHapticFeedbackPerformer> performer = [NSHapticFeedbackManager defaultPerformer];
-        if (performer == nil) return false;
-        [performer performFeedbackPattern:pattern
-                          performanceTime:NSHapticFeedbackPerformanceTimeDefault];
-        return true;
-      }
+      perform();
+      return performed == YES;
     }
     dispatch_async(dispatch_get_main_queue(), perform);
     return true;

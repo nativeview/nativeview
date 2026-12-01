@@ -13,7 +13,7 @@ use nve_tables::tables::{DragDrop, DropEffect};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
-use crate::drag_state::{
+use nve_engine::drag::{
     build_internal_drag_payload, data_transfer_matches_accept, drag_enter_leave_metas,
     effect_allowed_web_str, plan_drag_hover_transition, DroppedFileLru, NVE_INTERNAL_DRAG_MIME,
 };

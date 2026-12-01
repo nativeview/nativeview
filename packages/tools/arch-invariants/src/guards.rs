@@ -9,10 +9,10 @@
 use nve_abi::policy::Policy;
 
 use crate::{
-    ast_enums, bench, close_request_guard, core_controls_guard, dag, direct_ffi_guard, drag_drop_guard, dynamic_type_guard,
-    effective_display_guard, examples_dag, extension_points, gpu_drop_order_guard, host_runtimes, hot_path, hygiene, inline_style_keys,
-    native_build, persistence_guard, placement, purity, rpc_dag, scene_abi_guard, scene_facts_guard, skia_native_guard, spec_registry,
-    state_border_guard, svg_native_guard, theme_hygiene, ui_focus_guard, RepoIndex, Violation,
+    ast_enums, bench, close_request_guard, core_controls_guard, dag, direct_ffi_guard, drag_drop_guard, dup_functions,
+    dynamic_type_guard, effective_display_guard, examples_dag, extension_points, gpu_drop_order_guard, host_runtimes, hot_path,
+    hygiene, inline_style_keys, native_build, persistence_guard, placement, purity, rpc_dag, scene_abi_guard, scene_facts_guard,
+    skia_native_guard, spec_registry, state_border_guard, svg_native_guard, theme_hygiene, ui_focus_guard, RepoIndex, Violation,
 };
 
 /// Registry inputs the guard crate cannot name itself (the `nve_policy!` registry lives in
@@ -69,6 +69,14 @@ impl IntoViolations for ast_enums::DuplicateMatchReport {
     }
 }
 
+impl IntoViolations for dup_functions::DuplicateFunctionReport {
+    fn into_violations(self) -> Vec<Violation> {
+        let mut v = self.active_violations;
+        v.extend(self.allowlisted_violations);
+        v
+    }
+}
+
 macro_rules! repo_guards {
     ($($input:ident $path:path),* $(,)?) => {
         &[$(RepoGuard { name: stringify!($path), check: repo_guards!(@$input $path) }),*]
@@ -96,6 +104,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx direct_ffi_guard::check_direct_ffi_specs_discovered,
     idx direct_ffi_guard::check_direct_batch_zero_alloc_and_parity,
     idx drag_drop_guard::check_drag_drop_zero_idle_listeners,
+    idx dup_functions::check_duplicate_functions,
     idx dynamic_type_guard::check_dynamic_type_no_fixed_text_height,
     idx effective_display_guard::check_host_raw_display_reads,
     idx extension_points::check_repo_extension_points,

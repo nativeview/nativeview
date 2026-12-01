@@ -3,8 +3,10 @@
 #if !TARGET_OS_WATCH
 
 #import <CoreMedia/CoreMedia.h>
+#import <dispatch/dispatch.h>
 #import "NveAppleComponentHost.h"
 
+#include <nve/host/ascii.hpp>
 #include <nve/host/bound_table.hpp>
 #include <nve/video/nve_video_tables.generated.h>
 
@@ -30,11 +32,11 @@ void *kVideoItemStatusKvoContext = &kVideoItemStatusKvoContext;
 }  // namespace
 
 bool is_safe_apple_media_uri(std::string_view uri) noexcept {
-  const std::string_view trimmed = nve::apple::trim_leading_ascii_spaces(uri);
-  if (trimmed.empty() || nve::apple::has_ascii_control_char(trimmed)) return false;
-  return nve::apple::starts_with_ascii_ci(trimmed, "https://") ||
-         nve::apple::starts_with_ascii_ci(trimmed, "http://") ||
-         nve::apple::starts_with_ascii_ci(trimmed, "file://");
+  const std::string_view trimmed = nve::host::ascii_trim_leading_spaces(uri);
+  if (trimmed.empty() || nve::host::ascii_has_control(trimmed)) return false;
+  return nve::host::ascii_starts_with_ci(trimmed, "https://") ||
+         nve::host::ascii_starts_with_ci(trimmed, "http://") ||
+         nve::host::ascii_starts_with_ci(trimmed, "file://");
 }
 
 uint64_t seconds_to_clamped_ms(double sec) noexcept {
@@ -277,12 +279,12 @@ NS_ASSUME_NONNULL_BEGIN
 
   if ([NSThread isMainThread]) {
     handleOnMain(self);
-  } else {
-    __weak NveAppleVideoPlayerView *weakSelf = self;
-    dispatch_async(dispatch_get_main_queue(), ^{
-      handleOnMain(weakSelf);
-    });
+    return;
   }
+  __weak NveAppleVideoPlayerView *weakSelf = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    handleOnMain(weakSelf);
+  });
 }
 
 - (void)_handleItemDidReachEnd:(NSNotification *)note {
@@ -306,12 +308,12 @@ NS_ASSUME_NONNULL_BEGIN
   };
   if ([NSThread isMainThread]) {
     handleOnMain(self);
-  } else {
-    __weak NveAppleVideoPlayerView *weakSelf = self;
-    dispatch_async(dispatch_get_main_queue(), ^{
-      handleOnMain(weakSelf);
-    });
+    return;
   }
+  __weak NveAppleVideoPlayerView *weakSelf = self;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    handleOnMain(weakSelf);
+  });
 }
 
 - (void)configureEventHost:(nullable NveAppleComponentHost *)host
@@ -325,8 +327,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void)applyVideoProps:(const nve::video::apple::VideoPlayerProps &)props {
   const BOOL prevAutoplay = _nveAutoplay;
-  const std::string_view trimmedUri = nve::apple::trim_leading_ascii_spaces(props.source_uri);
-  NSString *nextUri = nve::apple::nsstring_from_sv(trimmedUri);
+  const std::string_view trimmedUri = nve::host::ascii_trim_leading_spaces(props.source_uri);
+  NSString *nextUri = nve::apple::nsstring_from_utf8_or_empty(trimmedUri);
   const BOOL uriChanged = (_nveSourceUri == nil || ![_nveSourceUri isEqualToString:nextUri]);
   if (uriChanged && nve::video::apple::is_safe_apple_media_uri(trimmedUri)) {
     NSURL *url = [NSURL URLWithString:nextUri];

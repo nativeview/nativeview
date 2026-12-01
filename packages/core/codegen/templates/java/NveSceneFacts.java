@@ -44,6 +44,7 @@ public final class NveSceneFacts {
      */
     public Error resolve(ByteBuffer[] slabs, int nodeCapacity, IntPredicate isLive) {
         clear();
+        if (nodeCapacity < 0) return fail(Error.SHAPE, "nodeCapacity " + nodeCapacity);
 {%- for f in m.facts %}
         {
             final ByteBuffer b = slabs[NveJniFrame.S_FACT_{{ f.screaming() }}];
@@ -54,6 +55,20 @@ public final class NveSceneFacts {
             final int id = (b.get(p) & 0xFF) | (b.get(p + 1) & 0xFF) << 8 | (b.get(p + 2) & 0xFF) << 16 | (b.get(p + 3) & 0xFF) << 24;
             if (id != 0 && !isLive.test(id)) return fail(Error.VALUE, "{{ f.name }}: node " + Integer.toUnsignedString(id));
             {{ f.camel() }} = id;
+{%- else if f.u32_val %}
+            {{ f.camel() }} = b;
+            {{ f.camel() }}Base = b == null ? 0 : b.position();
+{%- else if f.f32x4 %}
+            if (b != null) {
+                final int base = b.position();
+                for (int i = 0; i < nodeCapacity * 4; i++) {
+                    final int o = base + i * 4;
+                    final int bits = (b.get(o) & 0xFF) | (b.get(o + 1) & 0xFF) << 8 | (b.get(o + 2) & 0xFF) << 16 | (b.get(o + 3) & 0xFF) << 24;
+                    if (!Float.isFinite(Float.intBitsToFloat(bits))) return fail(Error.VALUE, "{{ f.name }}[" + i + "]");
+                }
+                {{ f.camel() }} = b;
+                {{ f.camel() }}Base = base;
+            }
 {%- else %}
             if (b != null) {
                 final int base = b.position();
@@ -91,7 +106,26 @@ public final class NveSceneFacts {
 {%- for f in m.facts %}
 
     /** {{ f.doc }} */
-{%- if f.per_node %}
+{%- if f.per_node && f.u32_val %}
+    public int {{ f.camel() }}At(int index) {
+        if (index < 0 || index >= capacity || {{ f.camel() }} == null) return 0;
+        final int o = {{ f.camel() }}Base + index * 4;
+        return ({{ f.camel() }}.get(o) & 0xFF)
+            | (({{ f.camel() }}.get(o + 1) & 0xFF) << 8)
+            | (({{ f.camel() }}.get(o + 2) & 0xFF) << 16)
+            | (({{ f.camel() }}.get(o + 3) & 0xFF) << 24);
+    }
+{%- else if f.per_node && f.f32x4 %}
+    public float {{ f.camel() }}At(int index, int component) {
+        if (index < 0 || index >= capacity || component < 0 || component >= 4 || {{ f.camel() }} == null) return 0.0f;
+        final int o = {{ f.camel() }}Base + index * 16 + component * 4;
+        final int bits = ({{ f.camel() }}.get(o) & 0xFF)
+                | ({{ f.camel() }}.get(o + 1) & 0xFF) << 8
+                | ({{ f.camel() }}.get(o + 2) & 0xFF) << 16
+                | ({{ f.camel() }}.get(o + 3) & 0xFF) << 24;
+        return Float.intBitsToFloat(bits);
+    }
+{%- else if f.per_node %}
     public int {{ f.camel() }}At(int index) {
         return index >= 0 && index < capacity ? {{ f.camel() }}.get({{ f.camel() }}Base + index) & 0xFF : 0;
     }

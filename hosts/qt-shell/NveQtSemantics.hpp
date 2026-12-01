@@ -2,6 +2,7 @@
 // node kind) mapped onto Qt's accessibility model, shared by the Widgets and Quick hosts.
 #pragma once
 
+#include <nve/host/ascii.hpp>
 #include <nve/host/core_resources.hpp>
 #include <nve/host/scene_nodes.hpp>
 
@@ -62,7 +63,6 @@ struct NodeSemantics {
 [[nodiscard]] QAccessible::Role accessible_role(const host::NodeData& node) noexcept;
 [[nodiscard]] NodeSemantics node_semantics(const host::NodeData& node,
                                            std::optional<host::AriaRelations> relations = std::nullopt);
-[[nodiscard]] std::vector<std::string_view> split_aria_idrefs(std::string_view raw);
 
 [[nodiscard]] QAccessible::State accessible_state(const NodeSemantics& s) noexcept;
 /// Accessible value: `value_text`, else `value_now` when finite, else empty.

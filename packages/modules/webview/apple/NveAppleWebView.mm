@@ -4,6 +4,7 @@
 
 #import "NveAppleComponentHost.h"
 
+#include <nve/host/ascii.hpp>
 #include <nve/host/bound_table.hpp>
 #include <nve/host/utf8.h>
 #include <nve/webview/nve_webview_tables.generated.h>
@@ -20,11 +21,11 @@ constexpr uint32_t kWebViewEventMessage = 3u;
 }  // namespace
 
 bool is_safe_apple_webview_url(std::string_view url) noexcept {
-  const std::string_view trimmed = nve::apple::trim_leading_ascii_spaces(url);
-  if (trimmed.empty() || nve::apple::has_ascii_control_char(trimmed)) return false;
-  return nve::apple::starts_with_ascii_ci(trimmed, "https://") ||
-         nve::apple::starts_with_ascii_ci(trimmed, "http://") ||
-         nve::apple::equals_ascii_ci(trimmed, "about:blank");
+  const std::string_view trimmed = nve::host::ascii_trim_leading_spaces(url);
+  if (trimmed.empty() || nve::host::ascii_has_control(trimmed)) return false;
+  return nve::host::ascii_starts_with_ci(trimmed, "https://") ||
+         nve::host::ascii_starts_with_ci(trimmed, "http://") ||
+         nve::host::ascii_iequals(trimmed, "about:blank");
 }
 
 std::optional<WebViewCommand> decode_webview_command(uint32_t op,
@@ -199,11 +200,11 @@ NS_ASSUME_NONNULL_BEGIN
 }
 
 - (BOOL)_loadSafeUrl:(std::string_view)url {
-  const std::string_view trimmed = nve::apple::trim_leading_ascii_spaces(url);
+  const std::string_view trimmed = nve::host::ascii_trim_leading_spaces(url);
   if (!nve::webview::apple::is_safe_apple_webview_url(trimmed)) {
     return NO;
   }
-  NSString *nsStr = nve::apple::nsstring_from_sv(trimmed);
+  NSString *nsStr = nve::apple::nsstring_from_utf8_or_empty(trimmed);
   NSURL *nsUrl = [NSURL URLWithString:nsStr];
   if (nsUrl == nil) return NO;
   NSString *scheme = nsUrl.scheme;
@@ -223,7 +224,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)applyWebViewProps:(const nve::webview::apple::WebViewProps &)props {
   _nveAllowsBackForward = props.allows_back_forward ? YES : NO;
   self.allowsBackForwardNavigationGestures = _nveAllowsBackForward;
-  NSString *nextUrl = nve::apple::nsstring_from_sv(props.url);
+  NSString *nextUrl = nve::apple::nsstring_from_utf8_or_empty(props.url);
   if (_lastPropUrl == nil || ![_lastPropUrl isEqualToString:nextUrl]) {
     _lastPropUrl = [nextUrl copy];
     (void)[self _loadSafeUrl:props.url];
@@ -250,7 +251,7 @@ NS_ASSUME_NONNULL_BEGIN
       if (self.canGoForward) [self goForward];
       return YES;
     case Kind::EvaluateScript: {
-      NSString *js = nve::apple::nsstring_from_sv(cmd.text);
+      NSString *js = nve::apple::nsstring_from_utf8_or_empty(cmd.text);
       _nveLastEvaluatedScript = [js copy];
       [self evaluateJavaScript:js completionHandler:nil];
       return YES;

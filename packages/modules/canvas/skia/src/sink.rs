@@ -1,7 +1,7 @@
 //! [`CanvasSink`] emitting native Skia vector draw calls onto the renderer's [`PluginCanvas`]
 //! (recorded into a cached picture; no pixel buffer, no texture upload).
 
-use nve_abi::ColorRgba;
+use nve_abi::{finite_non_neg_f32, ColorRgba};
 use nve_backend_skia::PluginCanvas;
 use nve_canvas::{CanvasPaintSize, CanvasPainter, CanvasSink, GuardedPainter, PolylinePoints};
 use skia_safe::{
@@ -11,11 +11,6 @@ use skia_safe::{
 #[inline(always)]
 fn to_skia_color(c: ColorRgba) -> Color {
     Color::from_argb(c.a, c.r, c.g, c.b)
-}
-
-#[inline(always)]
-fn sanitize_dim(v: f32) -> f32 {
-    if v.is_finite() && v > 0.0 { v } else { 0.0 }
 }
 
 /// Post-sanitization [`CanvasSink`] emitting native Skia vector draw calls onto a
@@ -40,8 +35,8 @@ impl<'a> SkiaCanvasSink<'a> {
         paint.set_stroke_join(PaintJoin::Round);
         Self {
             target,
-            width: sanitize_dim(target.width()),
-            height: sanitize_dim(target.height()),
+            width: finite_non_neg_f32(target.width()),
+            height: finite_non_neg_f32(target.height()),
             paint,
             path_builder: PathBuilder::new(),
             drawn: false,

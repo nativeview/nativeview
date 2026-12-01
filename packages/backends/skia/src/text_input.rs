@@ -11,10 +11,12 @@ use nve_tables::tables::{is_password_input, Layout, TextContent, TextInput};
 use crate::text::CosmicTextEngine;
 #[cfg(test)]
 use crate::text::TextAlign;
-use crate::text_grapheme::{clamp_grapheme_boundary, grapheme_boundaries, grapheme_count};
+#[cfg(test)]
+use nve_engine::editing::TextFocusState;
+use nve_engine::editing::{clamp_grapheme_boundary, grapheme_boundaries, grapheme_count};
 #[cfg(test)]
 use crate::{
-    PaintOp, TextFocusState, FOCUS_RING_COLOR, FOCUS_SELECTION_COLOR, IME_PREEDIT_UNDERLINE_COLOR,
+    PaintOp, FOCUS_RING_COLOR, FOCUS_SELECTION_COLOR, IME_PREEDIT_UNDERLINE_COLOR,
 };
 
 const CARET_WIDTH: f32 = 2.0;
@@ -174,9 +176,9 @@ pub(crate) fn selection_rects_for_range(
     let line_h = (font_size * 1.35).min(text_rect.height);
     spans
         .into_iter()
-        .filter_map(|(x0, x1)| {
-            let sx0 = (text_rect.x + x0 - scroll_x).max(text_rect.x);
-            let sx1 = (text_rect.x + x1 - scroll_x).min(text_rect.x + text_rect.width);
+        .filter_map(|(x_left, width)| {
+            let sx0 = (text_rect.x + x_left - scroll_x).max(text_rect.x);
+            let sx1 = (text_rect.x + x_left + width - scroll_x).min(text_rect.x + text_rect.width);
             (sx1 > sx0).then_some(LayoutRect {
                 x: sx0,
                 y: text_rect.y,
@@ -490,3 +492,4 @@ pub(crate) fn emit_text_input_ops(
 
     ops.push(PaintOp::PopClip);
 }
+

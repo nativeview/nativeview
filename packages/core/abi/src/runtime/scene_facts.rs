@@ -56,6 +56,10 @@ pub enum SceneFactElem {
     U8 { max: u8 },
     /// Little-endian `u32` `NodeId`; readers reject anything but `0` (none) or a live id.
     NodeId,
+    /// Four little-endian finite `f32`s (`[x, y, w, h]`, 16 bytes); readers reject NaN/Inf.
+    F32x4,
+    /// Little-endian `u32` (4 bytes per element, every bit pattern valid).
+    U32,
 }
 
 impl SceneFactElem {
@@ -63,7 +67,8 @@ impl SceneFactElem {
     pub const fn stride(self) -> u32 {
         match self {
             Self::U8 { .. } => 1,
-            Self::NodeId => 4,
+            Self::NodeId | Self::U32 => 4,
+            Self::F32x4 => 16,
         }
     }
 }
@@ -150,6 +155,23 @@ scene_facts! {
         elem: U8 { max: 1 },
         doc: "1 when node slot `index` can hold focus (live, shown, enabled, in no closed overlay, focusable itself), else 0.",
     },
+    /// Per node: `[dst_x, dst_y, dst_w, dst_h]` (4 little-endian finite `f32`s) computed by
+    /// `nve_layout::image_place` for image nodes, or `[0.0; 4]` for non-image nodes.
+    ImageDestRect {
+        name: "image_dest_rect",
+        shape: PerNode,
+        elem: F32x4,
+        doc: "Destination rect `[x, y, w, h]` (4 little-endian finite f32s) of an image node's ImageFit placement, or `[0, 0, 0, 0]`.",
+    },
+    /// Per node: deterministic non-zero `u8` fingerprint of a `TextInput` node's controlled `value`
+    /// (`(xxh64(value) as u8) | 1` when `TextInput` is present, else `0`), enabling native hosts
+    /// to suppress controlled-input echo without re-comparing strings.
+    ValueGeneration {
+        name: "value_generation",
+        shape: PerNode,
+        elem: U32,
+        doc: "Per-TextInput u32 value generation token (`0` for non-TextInput nodes) for controlled-input echo suppression.",
+    },
 }
 
 /// Everything the registry declares about one fact: hosts, codegen and the schema hash read it.
@@ -224,6 +246,8 @@ impl SceneFact {
             h.update_u64(match f.elem() {
                 SceneFactElem::U8 { max } => 0x100 | max as u64,
                 SceneFactElem::NodeId => 0x200,
+                SceneFactElem::F32x4 => 0x300,
+                SceneFactElem::U32 => 0x400,
             });
             i += 1;
         }
@@ -238,9 +262,9 @@ impl SceneFact {
 pub const CLOSE_REQUEST_KEYS: [&str; 2] = [CLOSE_KEY_ESCAPE, CLOSE_KEY_GO_BACK];
 
 /// The `Escape` close-request key ([`CLOSE_REQUEST_KEYS`]).
-pub const CLOSE_KEY_ESCAPE: &str = "Escape";
+pub const CLOSE_KEY_ESCAPE: &str = crate::key_names::ESCAPE;
 /// The `GoBack` close-request key (Android Back, tvOS Menu; [`CLOSE_REQUEST_KEYS`]).
-pub const CLOSE_KEY_GO_BACK: &str = "GoBack";
+pub const CLOSE_KEY_GO_BACK: &str = crate::key_names::GO_BACK;
 
 /// Whether `key` is one of [`CLOSE_REQUEST_KEYS`] (exact, case-sensitive).
 #[inline]

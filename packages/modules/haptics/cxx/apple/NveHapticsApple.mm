@@ -2,24 +2,19 @@
 
 #import <Foundation/Foundation.h>
 #import <TargetConditionals.h>
-#import <dispatch/dispatch.h>
 #if TARGET_OS_IPHONE
 #import <UIKit/UIKit.h>
 #else
 #import <AppKit/AppKit.h>
 #endif
 
+#include <nve/host/apple_objc.hpp>
+
 namespace nve::haptics::apple {
 
 namespace {
 
-void run_on_main(void (^block)(void)) {
-  if (NSThread.isMainThread) {
-    block();
-  } else {
-    dispatch_async(dispatch_get_main_queue(), block);
-  }
-}
+using host::apple::run_on_main_async;
 
 #if TARGET_OS_IPHONE
 struct IosHapticCache {
@@ -54,7 +49,7 @@ struct IosHapticCache {
 };
 #else
 void perform_ns_haptic(NSHapticFeedbackPattern pattern) {
-  run_on_main(^{
+  run_on_main_async(^{
     @autoreleasepool {
       id<NSHapticFeedbackPerformer> performer = [NSHapticFeedbackManager defaultPerformer];
       if (performer != nil) {
@@ -71,7 +66,7 @@ void AppleHapticsHost::impact(NveSurfaceToken /*surface*/, nve::hybrid::ImpactSt
   @autoreleasepool {
     using nve::hybrid::ImpactStyle;
 #if TARGET_OS_IPHONE
-    run_on_main(^{
+    run_on_main_async(^{
       auto &cache = IosHapticCache::main_thread_cache();
       UIImpactFeedbackGenerator *gen = cache.medium;
       switch (style) {
@@ -128,7 +123,7 @@ void AppleHapticsHost::notification(NveSurfaceToken /*surface*/, nve::hybrid::No
         ui_type = UINotificationFeedbackTypeError;
         break;
     }
-    run_on_main(^{
+    run_on_main_async(^{
       auto &cache = IosHapticCache::main_thread_cache();
       [cache.notification notificationOccurred:ui_type];
       [cache.notification prepare];
@@ -143,7 +138,7 @@ void AppleHapticsHost::notification(NveSurfaceToken /*surface*/, nve::hybrid::No
 void AppleHapticsHost::selection(NveSurfaceToken /*surface*/) {
   @autoreleasepool {
 #if TARGET_OS_IPHONE
-    run_on_main(^{
+    run_on_main_async(^{
       auto &cache = IosHapticCache::main_thread_cache();
       [cache.selection selectionChanged];
       [cache.selection prepare];

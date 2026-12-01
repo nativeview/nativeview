@@ -7,11 +7,9 @@
 #if TARGET_OS_OSX
 #import <AppKit/AppKit.h>
 typedef NSView NveBlurPlatformView;
-typedef NSColor NveBlurPlatformColor;
 #elif !TARGET_OS_WATCH
 #import <UIKit/UIKit.h>
 typedef UIView NveBlurPlatformView;
-typedef UIColor NveBlurPlatformColor;
 #endif
 
 #if !TARGET_OS_WATCH
@@ -40,10 +38,6 @@ struct BlurSurfaceProps {
 };
 
 #if !TARGET_OS_WATCH
-/// Converts a canonical NVE little-endian packed RGBA8888 (`r | (g<<8) | (b<<16) | (a<<24)`)
-/// color to `NSColor` / `UIColor`.
-NveBlurPlatformColor *_Nonnull color_from_rgba(uint32_t rgba);
-
 /// Returns a `TablePlugin` binding `nve.blur_surface` (`NVE_TABLE_BLUR_SURFACE_DESC`) to
 /// `NveAppleBlurSurfaceView` via `nve::host::BoundTable`.
 std::shared_ptr<nve::apple::TablePlugin> make_blur_table_plugin();

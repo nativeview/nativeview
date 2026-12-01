@@ -5,6 +5,8 @@
 // web view, video, blur) by kind. Pure C++20 + std: every C++ host and capability module
 // (`packages/modules/camera`) shares it.
 
+#include <nve/host/api.h>
+#include <nve/host/ascii.hpp>
 #include <nve/host/utf8.h>
 
 #include <algorithm>
@@ -63,30 +65,6 @@ enum class NativeValueTag : uint8_t {
   Null = 0, Bool = 1, U32 = 2, I64 = 3, U64 = 4, F32 = 5, F64 = 6, Str = 7, Bytes = 8,
 };
 
-namespace detail {
-
-inline uint16_t read_u16_le(const uint8_t* p) noexcept {
-  return static_cast<uint16_t>(p[0]) | static_cast<uint16_t>(static_cast<uint16_t>(p[1]) << 8u);
-}
-
-inline uint32_t read_u32_le(const uint8_t* p) noexcept {
-  return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8u) |
-         (static_cast<uint32_t>(p[2]) << 16u) | (static_cast<uint32_t>(p[3]) << 24u);
-}
-
-inline uint64_t read_u64_le(const uint8_t* p) noexcept {
-  return static_cast<uint64_t>(read_u32_le(p)) | (static_cast<uint64_t>(read_u32_le(p + 4)) << 32u);
-}
-
-inline std::string_view trim_ws(std::string_view s) noexcept {
-  auto is_ws = [](char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
-  while (!s.empty() && is_ws(s.front())) s.remove_prefix(1u);
-  while (!s.empty() && is_ws(s.back())) s.remove_suffix(1u);
-  return s;
-}
-
-} // namespace detail
-
 /// Zero-copy borrowed scalar/string/bytes value decoded from native-view props or commands.
 struct NativeValueView {
   NativeValueTag tag{NativeValueTag::Null};
@@ -129,34 +107,34 @@ inline NativeViewCodecError decode_value(std::span<const uint8_t> buf, size_t& p
     }
     case 2u:
       if (buf.size() - pos < 4u) return NativeViewCodecError::Truncated;
-      out.tag = NativeValueTag::U32; out.scalar.u32_val = read_u32_le(buf.data() + pos); pos += 4u;
+      out.tag = NativeValueTag::U32; out.scalar.u32_val = nve_load_u32_le(buf.data() + pos); pos += 4u;
       return NativeViewCodecError::Ok;
     case 3u: {
       if (buf.size() - pos < 8u) return NativeViewCodecError::Truncated;
-      const uint64_t bits = read_u64_le(buf.data() + pos); pos += 8u;
+      const uint64_t bits = nve_load_u64_le(buf.data() + pos); pos += 8u;
       out.tag = NativeValueTag::I64; std::memcpy(&out.scalar.i64_val, &bits, sizeof(int64_t));
       return NativeViewCodecError::Ok;
     }
     case 4u:
       if (buf.size() - pos < 8u) return NativeViewCodecError::Truncated;
-      out.tag = NativeValueTag::U64; out.scalar.u64_val = read_u64_le(buf.data() + pos); pos += 8u;
+      out.tag = NativeValueTag::U64; out.scalar.u64_val = nve_load_u64_le(buf.data() + pos); pos += 8u;
       return NativeViewCodecError::Ok;
     case 5u: {
       if (buf.size() - pos < 4u) return NativeViewCodecError::Truncated;
-      const uint32_t bits = read_u32_le(buf.data() + pos); pos += 4u;
+      const uint32_t bits = nve_load_u32_le(buf.data() + pos); pos += 4u;
       out.tag = NativeValueTag::F32; std::memcpy(&out.scalar.f32_val, &bits, sizeof(float));
       return NativeViewCodecError::Ok;
     }
     case 6u: {
       if (buf.size() - pos < 8u) return NativeViewCodecError::Truncated;
-      const uint64_t bits = read_u64_le(buf.data() + pos); pos += 8u;
+      const uint64_t bits = nve_load_u64_le(buf.data() + pos); pos += 8u;
       out.tag = NativeValueTag::F64; std::memcpy(&out.scalar.f64_val, &bits, sizeof(double));
       return NativeViewCodecError::Ok;
     }
     case 7u:
     case 8u: {
       if (buf.size() - pos < 4u) return NativeViewCodecError::Truncated;
-      const size_t n = static_cast<size_t>(read_u32_le(buf.data() + pos)); pos += 4u;
+      const size_t n = static_cast<size_t>(nve_load_u32_le(buf.data() + pos)); pos += 4u;
       if (buf.size() - pos < n) return NativeViewCodecError::Truncated;
       if constexpr (ValidateUtf8) {
         if (raw_tag == 7u && !nve_utf8_valid(buf.data() + pos, n)) return NativeViewCodecError::InvalidUtf8;
@@ -171,7 +149,7 @@ inline NativeViewCodecError decode_value(std::span<const uint8_t> buf, size_t& p
 
 inline NativeViewCodecError read_len_utf8(std::span<const uint8_t> raw, size_t& pos, std::string_view& out) noexcept {
   if (raw.size() - pos < 4u) return NativeViewCodecError::Truncated;
-  const size_t n = static_cast<size_t>(read_u32_le(raw.data() + pos)); pos += 4u;
+  const size_t n = static_cast<size_t>(nve_load_u32_le(raw.data() + pos)); pos += 4u;
   if (raw.size() - pos < n) return NativeViewCodecError::Truncated;
   if (!nve_utf8_valid(raw.data() + pos, n)) return NativeViewCodecError::InvalidUtf8;
   out = std::string_view(reinterpret_cast<const char*>(raw.data() + pos), n); pos += n;
@@ -191,7 +169,7 @@ class NativeViewPropsDecoder {
     }
     if (bytes[16] != kNativePropsVersion) return NativeViewCodecError::UnsupportedVersion;
     if (bytes[17] != 0u) return NativeViewCodecError::InvalidEnum;
-    const uint16_t count = detail::read_u16_le(bytes.data() + 18u);
+    const uint16_t count = nve_load_u16_le(bytes.data() + 18u);
     if (count > kMaxNativePropFields) return NativeViewCodecError::TooManyFields;
     size_t pos = kNativePropsHeaderSize;
     if (static_cast<size_t>(count) > (bytes.size() - pos) / 3u) return NativeViewCodecError::Truncated;
@@ -213,7 +191,7 @@ class NativeViewPropsDecoder {
   void for_each(Fn&& fn) const {
     size_t pos = kNativePropsHeaderSize;
     for (uint16_t i = 0u; i < field_count_; ++i) {
-      const uint16_t id = detail::read_u16_le(buf_.data() + pos); pos += 2u;
+      const uint16_t id = nve_load_u16_le(buf_.data() + pos); pos += 2u;
       NativeValueView val{};
       (void)detail::decode_value<false>(buf_, pos, val);
       fn(id, val);
@@ -223,7 +201,7 @@ class NativeViewPropsDecoder {
   std::optional<NativeValueView> find(uint16_t field_id) const noexcept {
     size_t pos = kNativePropsHeaderSize;
     for (uint16_t i = 0u; i < field_count_; ++i) {
-      const uint16_t id = detail::read_u16_le(buf_.data() + pos); pos += 2u;
+      const uint16_t id = nve_load_u16_le(buf_.data() + pos); pos += 2u;
       NativeValueView val{};
       (void)detail::decode_value<false>(buf_, pos, val);
       if (id == field_id) return val;
@@ -279,7 +257,7 @@ class NativeViewCommandDecoder {
     }
     if (bytes[16] != kNativeCmdVersion) return NativeViewCodecError::UnsupportedVersion;
     const uint8_t count = bytes[17];
-    const uint16_t op = detail::read_u16_le(bytes.data() + 18u);
+    const uint16_t op = nve_load_u16_le(bytes.data() + 18u);
     if (count > kMaxNativeCmdArgs) return NativeViewCodecError::TooManyFields;
     size_t pos = kNativeCmdHeaderSize;
     if (static_cast<size_t>(count) > bytes.size() - pos) return NativeViewCodecError::Truncated;
@@ -433,7 +411,7 @@ class NativeViewRegistry {
   NativeViewRegistry& operator=(const NativeViewRegistry&) = delete;
 
   void register_adapter(std::string_view pattern, NativeViewAdapter adapter) {
-    const std::string_view trimmed = detail::trim_ws(pattern);
+    const std::string_view trimmed = nve::host::ascii_trim_ws(pattern);
     if (trimmed.empty()) return;
     auto shared = std::make_shared<const NativeViewAdapter>(std::move(adapter));
     if (trimmed.back() == '*') {
@@ -453,7 +431,7 @@ class NativeViewRegistry {
   }
 
   bool unregister_adapter(std::string_view pattern) {
-    const std::string_view trimmed = detail::trim_ws(pattern);
+    const std::string_view trimmed = nve::host::ascii_trim_ws(pattern);
     if (trimmed.empty()) return false;
     if (trimmed.back() == '*') {
       const std::string_view prefix = trimmed.substr(0u, trimmed.size() - 1u);
@@ -470,7 +448,7 @@ class NativeViewRegistry {
   }
 
   const NativeViewAdapter* find_adapter(std::string_view kind) const noexcept {
-    const std::string_view trimmed = detail::trim_ws(kind);
+    const std::string_view trimmed = nve::host::ascii_trim_ws(kind);
     if (trimmed.empty()) return nullptr;
     if (auto it = exact_.find(trimmed); it != exact_.end()) return it->second.get();
     for (const auto& [prefix, adapter] : wildcards_) {
@@ -565,7 +543,7 @@ class NativeViewRegistry {
   struct MountedEntry { std::string kind; void* instance{nullptr}; AdapterPtr adapter; };
 
   AdapterPtr find_adapter_shared(std::string_view kind) const noexcept {
-    const std::string_view trimmed = detail::trim_ws(kind);
+    const std::string_view trimmed = nve::host::ascii_trim_ws(kind);
     if (trimmed.empty()) return nullptr;
     if (auto it = exact_.find(trimmed); it != exact_.end()) return it->second;
     for (const auto& [prefix, adapter] : wildcards_) {

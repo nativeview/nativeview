@@ -285,12 +285,12 @@ public enum NveSceneRenderer {
             fill = baseColor
         } else if !input.placeholder.isEmpty {
             text = input.placeholder
-            fill = NveColor(Rgba(packed: packRgba(
+            fill = NveColor(Rgba(
                 r: UInt8(min(255, max(0, Int((baseColor.red * 255).rounded())))),
                 g: UInt8(min(255, max(0, Int((baseColor.green * 255).rounded())))),
                 b: UInt8(min(255, max(0, Int((baseColor.blue * 255).rounded())))),
                 a: UInt8(min(255, max(1, Int((baseColor.alpha * 0.45 * 255).rounded()))))
-            ))) ?? baseColor
+            )) ?? baseColor
         } else {
             return
         }
@@ -312,9 +312,6 @@ public enum NveSceneRenderer {
         }
     }
 
-    private static func packRgba(r: UInt8, g: UInt8, b: UInt8, a: UInt8) -> UInt32 {
-        UInt32(r) | (UInt32(g) << 8) | (UInt32(b) << 16) | (UInt32(a) << 24)
-    }
 }
 
 private extension GraphicsContext.ResolvedImage {

@@ -163,9 +163,8 @@ impl<A: super::DesktopApp> super::session::DesktopSession<A> {
                             layout,
                         );
                         if prev_inspector.is_enabled() {
-                            self.replica
-                                .backend_mut()
-                                .set_inspector_flags(prev_inspector);
+                            self.inspector
+                                .set_flags(self.replica.backend_mut(), prev_inspector);
                         }
                         self.drag = super::drag::DragSession::default();
                         self.store_generation = self.store_generation.wrapping_add(1).max(1);

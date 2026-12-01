@@ -3,7 +3,7 @@
 
 use nve_abi::codec::{ByteReader, NveDecode};
 use nve_abi::{
-    NveHostEventBatchRef, NveHostEventKind, NVE_EVENT_WINDOW_KEYBOARD_INSETS,
+    finite_non_neg_f32, NveHostEventBatchRef, NveHostEventKind, NVE_EVENT_WINDOW_KEYBOARD_INSETS,
     NVE_EVENT_WINDOW_SAFE_AREA_INSETS, NVE_WINDOW_KEYBOARD_INSETS_BYTES,
     NVE_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_WINDOW,
 };
@@ -11,15 +11,6 @@ use nve_interop::traits::SafeAreaInsets;
 use nve_tables::keyboard::KeyboardInsets;
 
 use crate::traits::ReactiveTraitStore;
-
-#[inline]
-fn sanitize_inset(v: f32) -> f32 {
-    if v.is_finite() && v > 0.0 {
-        v
-    } else {
-        0.0
-    }
-}
 
 /// Decodes an 8-byte little-endian `NVE_EVENT_WINDOW_KEYBOARD_INSETS` payload into a sanitized
 /// [`KeyboardInsets`] value (`None` when `payload.len() != 8`).
@@ -45,10 +36,10 @@ pub fn decode_safe_area_insets_payload(payload: &[u8]) -> Option<SafeAreaInsets>
         return None;
     }
     let mut reader = ByteReader::new(payload);
-    let top = sanitize_inset(reader.read_f32().ok()?);
-    let right = sanitize_inset(reader.read_f32().ok()?);
-    let bottom = sanitize_inset(reader.read_f32().ok()?);
-    let left = sanitize_inset(reader.read_f32().ok()?);
+    let top = finite_non_neg_f32(reader.read_f32().ok()?);
+    let right = finite_non_neg_f32(reader.read_f32().ok()?);
+    let bottom = finite_non_neg_f32(reader.read_f32().ok()?);
+    let left = finite_non_neg_f32(reader.read_f32().ok()?);
     Some(SafeAreaInsets::new(top, right, bottom, left))
 }
 

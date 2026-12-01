@@ -13,6 +13,7 @@
 #include <vector>
 
 #include <nve/desktop_menu/desktop_menu_common.hpp>
+#include <nve/host/utf16.hpp>
 #include "NveDesktopMenuWin.hpp"
 
 #ifdef _WIN32
@@ -190,15 +191,6 @@ inline void run_on_win_ui_thread(HWND hwnd, Fn&& fn) {
   fn();
 }
 
-inline std::wstring utf8_to_wide(std::string_view sv) {
-  if (sv.empty()) return {};
-  const int needed = ::MultiByteToWideChar(CP_UTF8, 0, sv.data(), static_cast<int>(sv.size()), nullptr, 0);
-  if (needed <= 0) return {};
-  std::wstring out(static_cast<size_t>(needed), L'\0');
-  (void)::MultiByteToWideChar(CP_UTF8, 0, sv.data(), static_cast<int>(sv.size()), out.data(), needed);
-  return out;
-}
-
 inline std::wstring format_win32_label(const MenuItemSpec& item) {
   std::string raw = item.label.empty() && item.kind == MenuItemKind::Predefined
                         ? predefined_role_default_label(item.role)
@@ -210,7 +202,7 @@ inline std::wstring format_win32_label(const MenuItemSpec& item) {
       text.append(format_accelerator_non_macos(*parsed));
     }
   }
-  return utf8_to_wide(text);
+  return nve::host::utf8_to_wstring_lossy(text);
 }
 
 struct BuiltHMenu {
@@ -246,7 +238,7 @@ inline BuiltHMenu build_hmenu(const std::vector<MenuItemSpec>& items,
       }
       const int raw_count = ::GetMenuItemCount(parent);
       const UINT pos = raw_count > 0 ? static_cast<UINT>(raw_count) : 0u;
-      const std::wstring label = utf8_to_wide(escape_mnemonic_ampersand(item.label));
+      const std::wstring label = nve::host::utf8_to_wstring_lossy(escape_mnemonic_ampersand(item.label));
       UINT flags = MF_POPUP | MF_STRING | (item.enabled ? MF_ENABLED : MF_GRAYED);
       ::AppendMenuW(parent, flags, reinterpret_cast<UINT_PTR>(sub), label.c_str());
       parents.emplace(item.id, sub);
@@ -273,7 +265,7 @@ inline void patch_hmenu_submenu(HMENU parent, UINT position, const MenuItemSpec&
   mii.cbSize = sizeof(MENUITEMINFOW);
   std::wstring wlbl;
   if (patch.label.has_value()) {
-    wlbl = utf8_to_wide(escape_mnemonic_ampersand(item.label));
+    wlbl = nve::host::utf8_to_wstring_lossy(escape_mnemonic_ampersand(item.label));
     mii.fMask |= MIIM_STRING;
     mii.dwTypeData = wlbl.data();
   }

@@ -8,8 +8,10 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+pub mod image_place;
 mod engine;
 pub mod inspector;
+pub mod interaction;
 mod measure;
 pub mod overlay;
 mod paragraph;
@@ -47,7 +49,7 @@ pub use scene::{
     PressedOverlay, TopLayerPress, ZOrder, bucket_for_sc_z, close_request_owner, hide_popovers_until,
     top_layer_press, topmost_modal_index,
     classify_node_sc_with_parent_display, compute_scroll_content_size, layout_snapshot_of,
-    length_to_dim, normalize_shift_wheel, paragraph_content_insets, resolve_node_sc_state,
+    normalize_shift_wheel, paragraph_content_insets, resolve_node_sc_state,
     rubber_band_forward, rubber_band_inverse, scroll_axes_allow, visual_snapshot_of,
 };
 pub use taffy_store::TaffyStoreLayout;

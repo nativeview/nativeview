@@ -54,7 +54,7 @@ QList<QPair<QAccessibleInterface*, QAccessible::Relation>> NveQtWidget::Impl::ac
   auto* self = const_cast<Impl*>(this);
   const auto add_targets = [&](std::string_view idrefs, QAccessible::RelationFlag rel) {
     if ((match & rel) == 0 || idrefs.empty()) return;
-    for (const std::string_view token : split_aria_idrefs(idrefs)) {
+    for (const std::string_view token : host::split_ascii_ws(idrefs)) {
       if (QtNodeView* target = self->find_by_dom_id(token); target != nullptr && target->widget != nullptr) {
         if (QAccessibleInterface* iface = QAccessible::queryAccessibleInterface(target->widget)) {
           out.emplace_back(iface, rel);
@@ -71,7 +71,7 @@ QList<QPair<QAccessibleInterface*, QAccessible::Relation>> NveQtWidget::Impl::ac
 QAccessibleInterface* NveQtWidget::Impl::active_descendant_for(const QtNodeView& view) const {
   if (view.sem.active_descendant.empty()) return nullptr;
   auto* self = const_cast<Impl*>(this);
-  for (const std::string_view token : split_aria_idrefs(view.sem.active_descendant)) {
+  for (const std::string_view token : host::split_ascii_ws(view.sem.active_descendant)) {
     if (QtNodeView* target = self->find_by_dom_id(token); target != nullptr && target->widget != nullptr) {
       return QAccessible::queryAccessibleInterface(target->widget);
     }
@@ -95,9 +95,8 @@ void NveQtWidget::Impl::on_frame0_booted() {
 }
 
 size_t NveQtWidget::Impl::sync_views(const host::RuntimeSceneGuard& scene) {
-  modules_.bind(scene.reader());
   const uint32_t focused_before = focused_node();  // before hiding a closed overlay moves Qt focus
-  const size_t touched = tree_.sync(scene.reader(), tables_, adapter_);
+  const size_t touched = sync_tree(scene.reader(), tree_, adapter_);
   modal_focus_.update(tree_.top_layer(), focused_before);
   const auto offs = scene.reader().scroll_offsets();
   published_scroll_offsets_.assign(offs.begin(), offs.end());

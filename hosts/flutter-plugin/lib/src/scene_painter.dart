@@ -369,16 +369,30 @@ final class NveScenePainter {
       return;
     }
     final w = img.width.toDouble(), h = img.height.toDouble();
-    final mode = switch (t.enumValue(row, ImageTable.fit)) {
-      NveImageFit.contain => NveImageResizeMode.contain,
-      NveImageFit.fill => NveImageResizeMode.stretch,
-      NveImageFit.none => NveImageResizeMode.center,
-      NveImageFit.scaleDown => w > rect.width || h > rect.height ? NveImageResizeMode.contain : NveImageResizeMode.center,
-      _ => NveImageResizeMode.cover,
-    };
-    final placement = NveImagePlacement.compute(rect, w, h, mode);
-    if (placement == null) {
-      return;
+    final f = _tree.s.facts;
+    final fx = f.imageDestRectAt(nodeIndex, 0);
+    final fy = f.imageDestRectAt(nodeIndex, 1);
+    final fw = f.imageDestRectAt(nodeIndex, 2);
+    final fh = f.imageDestRectAt(nodeIndex, 3);
+    final Rect srcRect;
+    final Rect dstRect;
+    if (fw > 0.0 && fh > 0.0) {
+      srcRect = Rect.fromLTWH(0.0, 0.0, w, h);
+      dstRect = Rect.fromLTWH(rect.left + fx, rect.top + fy, fw, fh);
+    } else {
+      final mode = switch (t.enumValue(row, ImageTable.fit)) {
+        NveImageFit.contain => NveImageResizeMode.contain,
+        NveImageFit.fill => NveImageResizeMode.stretch,
+        NveImageFit.none => NveImageResizeMode.center,
+        NveImageFit.scaleDown => w > rect.width || h > rect.height ? NveImageResizeMode.contain : NveImageResizeMode.center,
+        _ => NveImageResizeMode.cover,
+      };
+      final placement = NveImagePlacement.compute(rect, w, h, mode);
+      if (placement == null) {
+        return;
+      }
+      srcRect = placement.srcRect;
+      dstRect = placement.dstRect;
     }
     final paint = Paint()
       ..filterQuality = FilterQuality.medium
@@ -389,7 +403,7 @@ final class NveScenePainter {
     _canvas
       ..save()
       ..clipRRect(rrect)
-      ..drawImageRect(img, placement.srcRect, placement.dstRect, paint)
+      ..drawImageRect(img, srcRect, dstRect, paint)
       ..restore();
   }
 

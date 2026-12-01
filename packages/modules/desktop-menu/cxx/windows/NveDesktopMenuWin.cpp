@@ -417,7 +417,7 @@ void WinDesktopMenuHost::setTrayIcon(NveSurfaceToken, const TrayIconSpec& spec) 
       nid.uFlags |= NIF_ICON;
       nid.hIcon = next_icon;
     }
-    const std::wstring wtip = utf8_to_wide(spec.tooltip);
+    const std::wstring wtip = nve::host::utf8_to_wstring_lossy(spec.tooltip);
     const size_t copy_n = std::min<size_t>(wtip.size(), 127u);
     std::memcpy(nid.szTip, wtip.data(), copy_n * sizeof(wchar_t));
     nid.szTip[copy_n] = L'\0';

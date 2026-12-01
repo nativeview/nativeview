@@ -31,18 +31,6 @@
 
 namespace nve::win {
 
-/// UTF-8 -> UTF-16 (`wchar_t`); invalid sequences become U+FFFD.
-[[nodiscard]] inline std::wstring wide(std::string_view utf8) {
-  const std::u16string u16 = host::utf8_to_utf16_lossy(utf8);
-  return std::wstring(u16.begin(), u16.end());
-}
-
-/// UTF-16 (`wchar_t`) -> UTF-8; empty for lone surrogates.
-[[nodiscard]] inline std::string narrow(std::wstring_view w) {
-  const std::u16string u16(w.begin(), w.end());
-  return host::utf16_to_utf8(u16).value_or(std::string());
-}
-
 class DirectWriteTextMeasurer {
  public:
   DirectWriteTextMeasurer() {
@@ -66,7 +54,7 @@ class DirectWriteTextMeasurer {
   [[nodiscard]] IDWriteTextLayout* create_layout(std::string_view text, const TextPaint& style, float max_width,
                                                  float max_height) const {
     if (factory_ == nullptr || text.empty()) return nullptr;
-    const std::wstring w = wide(text);
+    const std::wstring w = host::utf8_to_wstring_lossy(text);
     if (w.empty() || w.size() > std::numeric_limits<UINT32>::max()) return nullptr;
     IDWriteTextFormat* fmt = format(style);
     if (fmt == nullptr) return nullptr;
@@ -105,7 +93,7 @@ class DirectWriteTextMeasurer {
     UINT32 u16_pos = 0u;
     for (uint32_t i = 0u; i < para.run_count; ++i) {
       const NveTextRun& run = para.runs[i];
-      const std::wstring piece = wide(host::run_text_view(para, run));
+      const std::wstring piece = host::utf8_to_wstring_lossy(host::run_text_view(para, run));
       const UINT32 len = static_cast<UINT32>(piece.size());
       if (i > 0u && len > 0u) {
         const DWRITE_TEXT_RANGE range{u16_pos, len};
@@ -135,7 +123,7 @@ class DirectWriteTextMeasurer {
     UINT32 u16_pos = 0u;
     for (const WinTextRun& run : runs) {
       if (static_cast<size_t>(run.text_off) + static_cast<size_t>(run.text_len) > text.size()) continue;
-      const std::wstring piece = wide(text.substr(run.text_off, run.text_len));
+      const std::wstring piece = host::utf8_to_wstring_lossy(text.substr(run.text_off, run.text_len));
       const UINT32 len = static_cast<UINT32>(piece.size());
       if (len > 0u) {
         const DWRITE_TEXT_RANGE range{u16_pos, len};
@@ -216,7 +204,7 @@ class DirectWriteTextMeasurer {
     UINT32 u16_pos = 0u;
     for (uint32_t i = 0u; i < para.run_count; ++i) {
       const NveTextRun& run = para.runs[i];
-      const UINT32 len = static_cast<UINT32>(wide(host::run_text_view(para, run)).size());
+      const UINT32 len = static_cast<UINT32>(host::utf8_to_wstring_lossy(host::run_text_view(para, run)).size());
       if (metrics.textPosition >= u16_pos && metrics.textPosition < u16_pos + len) {
         return (run.run_flags & NVE_TEXT_RUN_FLAG_HIDDEN) != 0u ? 0u : run.node_id;
       }
@@ -250,7 +238,7 @@ class DirectWriteTextMeasurer {
     }
     host::for_each_font_family(list, [&](std::string_view name, bool quoted) {
       const wchar_t* generic = quoted ? nullptr : generic_face(host::generic_font_family(name));
-      const std::wstring candidate = generic != nullptr ? std::wstring(generic) : wide(name);
+      const std::wstring candidate = generic != nullptr ? std::wstring(generic) : host::utf8_to_wstring_lossy(name);
       UINT32 index = 0u;
       BOOL exists = FALSE;
       if (SUCCEEDED(fonts->FindFamilyName(candidate.c_str(), &index, &exists)) && exists) found = candidate;
@@ -327,7 +315,7 @@ class DirectWriteTextMeasurer {
   IDWriteTextFormat* format(const TextPaint& s) const {
     // Sizes are sealed finite / positive by `read_node`; bound them so the key cannot overflow.
     const float size = std::clamp(s.font_size, 1.0f, kMaxFontSize);
-    std::wstring key = wide(s.font_family);  // the authored list: resolved once per format
+    std::wstring key = host::utf8_to_wstring_lossy(s.font_family);  // the authored list: resolved once per format
     key += L'|' + std::to_wstring(std::lround(size * 100.0f)) + L'|' + std::to_wstring(s.font_weight) + L'|' +
            std::to_wstring(s.font_style);
     if (const auto it = formats_.find(key); it != formats_.end()) {

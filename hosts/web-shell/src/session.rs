@@ -8,6 +8,7 @@ use nve_abi::xxh64;
 use nve_backend_web::{SsrDocumentOptions, SsrOutput, WebBackend, WebSnapshotPayload};
 #[cfg(any(not(target_arch = "wasm32"), feature = "app-issues"))]
 use nve_backend_web::WebTableRegistry;
+use nve_inspector_web::WebBackendInspectorExt;
 #[cfg(any(not(target_arch = "wasm32"), feature = "app-issues"))]
 use nve_dioxus::DioxusSurface;
 #[cfg(any(feature = "app-studio", feature = "app-kitchen-sink"))]
@@ -83,7 +84,7 @@ pub struct WebAppSession {
 impl Drop for WebAppSession {
     fn drop(&mut self) {
         self.backend
-            .set_inspector_flags(nve_backend_web::InspectorFlags::NONE);
+            .set_inspector_flags(nve_inspector_web::InspectorFlags::NONE);
         let _ = self.app.bind_direct_host(None);
         self.app.bind_host(None);
         if let Some(mut bridge) = self.host_bridge.take() {

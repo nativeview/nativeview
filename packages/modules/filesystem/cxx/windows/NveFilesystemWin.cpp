@@ -3,7 +3,6 @@
 #include <nve/filesystem/filesystem_helpers.hpp>
 #include <nve/host/utf16.hpp>
 
-#include <cwchar>
 #include <mutex>
 #include <thread>
 #include <unordered_map>
@@ -137,19 +136,6 @@ struct ComStaGuard final {
   ComStaGuard& operator=(const ComStaGuard&) = delete;
 };
 
-std::wstring utf8_to_wstring(std::string_view utf8) {
-  const std::u16string u16 = nve::host::utf8_to_utf16_lossy(utf8);
-  return std::wstring(reinterpret_cast<const wchar_t*>(u16.data()), u16.size());
-}
-
-std::string pwstr_to_utf8(PCWSTR raw) {
-  if (raw == nullptr) return {};
-  const size_t len = std::wcslen(raw);
-  const auto opt = nve::host::utf16_to_utf8(
-      std::u16string_view(reinterpret_cast<const char16_t*>(raw), len));
-  return opt.value_or(std::string{});
-}
-
 /// Lightweight COM `IFileDialogEvents` listener capturing the live dialog HWND so `cancel()`
 /// can close the modal dialog immediately from another thread via `PostMessageW(WM_CLOSE)`.
 class DialogCancelListener final : public IFileDialogEvents {
@@ -222,11 +208,11 @@ void apply_common_dialog_options(
     const std::vector<nve::hybrid::FileFilter>& filters,
     bool apply_filters) {
   if (title.has_value() && !title->empty()) {
-    const std::wstring wtitle = utf8_to_wstring(*title);
+    const std::wstring wtitle = nve::host::utf8_to_wstring_lossy(*title);
     (void)dlg->SetTitle(wtitle.c_str());
   }
   if (initial_dir.has_value() && !initial_dir->empty()) {
-    const std::wstring wdir = utf8_to_wstring(*initial_dir);
+    const std::wstring wdir = nve::host::utf8_to_wstring_lossy(*initial_dir);
     ComPtr<IShellItem> folder;
     if (SUCCEEDED(::SHCreateItemFromParsingName(wdir.c_str(), nullptr, IID_PPV_ARGS(folder.put()))) &&
         folder) {
@@ -270,7 +256,7 @@ std::string WinFilesystemHost::standardPath(
     if (n == 0u || n > MAX_PATH + 1u) {
       throw nve::host::DirectError(NVE_MOD_IO_ERROR, "Win32 GetTempPathW failed");
     }
-    return pwstr_to_utf8(buf);
+    return nve::host::wstring_to_utf8_or_empty(std::wstring_view(buf, static_cast<size_t>(n)));
   }
 
   KNOWNFOLDERID folder_id = FOLDERID_RoamingAppData;
@@ -287,7 +273,7 @@ std::string WinFilesystemHost::standardPath(
   if (FAILED(hr) || path_guard.ptr == nullptr) {
     throw nve::host::DirectError(NVE_MOD_IO_ERROR, "Win32 SHGetKnownFolderPath failed");
   }
-  return pwstr_to_utf8(path_guard.ptr);
+  return nve::host::wstring_to_utf8_or_empty(path_guard.ptr);
 }
 
 void WinFilesystemHost::pickFiles(
@@ -377,7 +363,7 @@ void WinFilesystemHost::pickFiles(
                   CoTaskMemGuard p;
                   if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &p.ptr)) &&
                       p.ptr != nullptr) {
-                    std::string utf8 = pwstr_to_utf8(p.ptr);
+                    std::string utf8 = nve::host::wstring_to_utf8_or_empty(p.ptr);
                     if (!utf8.empty()) results.push_back(std::move(utf8));
                   }
                 }
@@ -449,7 +435,7 @@ void WinFilesystemHost::saveFile(
           (void)dlg->SetOptions(flags);
           apply_common_dialog_options(dlg.get(), opts.title, opts.initialDir, opts.filters, true);
           if (opts.defaultName.has_value() && !opts.defaultName->empty()) {
-            const std::wstring wname = utf8_to_wstring(*opts.defaultName);
+            const std::wstring wname = nve::host::utf8_to_wstring_lossy(*opts.defaultName);
             (void)dlg->SetFileName(wname.c_str());
           }
 
@@ -479,7 +465,7 @@ void WinFilesystemHost::saveFile(
             if (SUCCEEDED(dlg->GetResult(item.put())) && item) {
               CoTaskMemGuard p;
               if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &p.ptr)) && p.ptr != nullptr) {
-                std::string utf8 = pwstr_to_utf8(p.ptr);
+                std::string utf8 = nve::host::wstring_to_utf8_or_empty(p.ptr);
                 if (!utf8.empty()) out = std::move(utf8);
               }
             }

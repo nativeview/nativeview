@@ -145,7 +145,7 @@ void test_keyboard_focus_tab_modal_and_activation() {
   const uint32_t modal_focus = host.focused_node();
   const KeyResult empty_tab = host.handle_key(true, "Tab", "Tab", 0u, 9u);
   NVE_CHECK(empty_tab.handled && host.focused_node() == modal_focus);
-  NVE_CHECK(modal_focus != kBtnB && modal_focus != kLink && modal_focus != kInput);
+  NVE_CHECK(modal_focus != kBtnA && modal_focus != kBtnB && modal_focus != kLink && modal_focus != kInput);
 
   make_btn(kModalBtn, 0, false);
   const uint32_t modal_kids[] = {kModalBtn};

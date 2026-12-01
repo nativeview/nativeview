@@ -131,8 +131,9 @@ impl WebAppSession {
     /// Unbinds `NVE_IFACE_DIRECT_HOST = 6` and `NVE_IFACE_HOST = 5` from the app, cancels
     /// pending async host calls, and drops the owned bridge in safe order.
     pub fn unbind_host(&mut self) {
+        use nve_inspector_web::WebBackendInspectorExt;
         self.backend
-            .set_inspector_flags(nve_backend_web::InspectorFlags::NONE);
+            .set_inspector_flags(nve_inspector_web::InspectorFlags::NONE);
         let _ = self.app.bind_direct_host(None);
         let _ = self.app.bind_host(None);
         if let Some(mut bridge) = self.host_bridge.take() {
@@ -143,15 +144,17 @@ impl WebAppSession {
     #[cfg(target_arch = "wasm32")]
     pub(crate) fn set_inspector_flags_synced(
         &mut self,
-        flags: nve_backend_web::InspectorFlags,
-    ) -> nve_backend_web::InspectorFlags {
+        flags: nve_inspector_web::InspectorFlags,
+    ) -> nve_inspector_web::InspectorFlags {
+        use nve_inspector_web::WebBackendInspectorExt;
         let store = self.app.store();
         self.backend.set_inspector_flags_with_store(store, flags);
         self.backend.inspector_flags()
     }
 
     #[cfg(target_arch = "wasm32")]
-    pub(crate) fn toggle_inspector_synced(&mut self) -> nve_backend_web::InspectorFlags {
+    pub(crate) fn toggle_inspector_synced(&mut self) -> nve_inspector_web::InspectorFlags {
+        use nve_inspector_web::WebBackendInspectorExt;
         let store = self.app.store();
         self.backend.toggle_inspector_with_store(store)
     }

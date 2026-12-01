@@ -89,6 +89,7 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(super) modifiers: winit::keyboard::ModifiersState,
     pub(super) dragging_text_node: Option<NodeId>,
     pub(super) drag: super::drag::DragSession,
+    pub(super) inspector: nve_inspector_skia::SkiaInspector,
     pub(super) picker_suppress_up: bool,
     pub(super) last_click_time: Option<Instant>,
     pub(super) last_click_pos: (f32, f32),
@@ -105,7 +106,7 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(super) a11y_needs_full_sync: bool,
     pub(super) last_telemetry: Option<FrameTelemetry>,
     /// Wall-clock instant of the previous animation tick (`None` while idle).
-    pub(super) last_animation_tick: Option<Instant>,
+    pub(super) frame_clock: nve_engine::ext::frame::FrameClock,
     /// Reusable event batch scratch buffer for zero-alloc keydown & focus-recovery dispatch.
     pub(super) event_batch_scratch: EventBatchBuf,
     /// Reusable batch of a routed close request (`super::app_dispatch`).
@@ -201,6 +202,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             modifiers: winit::keyboard::ModifiersState::empty(),
             dragging_text_node: None,
             drag: super::drag::DragSession::default(),
+            inspector: nve_inspector_skia::SkiaInspector::new(),
             picker_suppress_up: false,
             last_click_time: None,
             last_click_pos: (0.0, 0.0),
@@ -216,7 +218,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             a11y_dirty_nodes: Vec::new(),
             a11y_needs_full_sync: false,
             last_telemetry: None,
-            last_animation_tick: None,
+            frame_clock: nve_engine::ext::frame::FrameClock::new(),
             event_batch_scratch: EventBatchBuf::with_capacity(4, 64),
             close_request_batch: Self::new_close_request_batch(),
             key_interceptors: Self::shell_key_interceptors(),
@@ -443,10 +445,20 @@ impl<A: DesktopApp> DesktopSession<A> {
     ) -> Result<FrameTelemetry, GpuSurfaceError> {
         self.prepare_inspector_overlays();
         let hud = self.show_hud.then_some(self.status_banner.as_deref()).flatten();
-        let ghost = self.drag.ghost_overlay();
+        let mut layers: [&dyn nve_backend_skia::PaintLayer; 2] = [&(); 2];
+        let mut layer_count = 0usize;
+        if let Some(insp) = self.inspector.overlays() {
+            layers[layer_count] = insp;
+            layer_count += 1;
+        }
+        if let Some(ghost) = self.drag.ghost_layer() {
+            layers[layer_count] = ghost;
+            layer_count += 1;
+        }
+        let overlays = nve_backend_skia::FramePaintLayers::new(hud, &layers[..layer_count]);
         let (store, backend) = self.replica.store_and_backend_mut();
-        let (scene, inspector, registry) = backend.scene_and_inspector_parts();
-        let overlays = nve_backend_skia::FrameDebugOverlays::new(hud, inspector).with_drag_ghost(ghost);
+        let scene = backend.scene();
+        let registry = backend.table_registry();
         let telemetry = swapchain.execute_scene_with_debug_overlays(
             scene, self.viewport.scale_factor, self.clear_color, overlays,
             Some((store, registry)),
@@ -547,7 +559,13 @@ impl<A: DesktopApp> DesktopSession<A> {
                         if self.replica.reset_epoch() != prev_reset_epoch {
                             self.store_generation = self.store_generation.wrapping_add(1).max(1);
                             self.a11y_synced_wire_frame = 0;
+                            self.inspector.reset();
                         }
+                        self.inspector.record_commit(
+                            self.replica.backend(),
+                            self.replica.store(),
+                            self.replica.last_changes(),
+                        );
                         self.app.on_queued_wire_frame_applied(is_keyframe);
                         self.last_frame_bytes = bytes;
                         self.pixel_buffer_dirty = true;
@@ -568,7 +586,13 @@ impl<A: DesktopApp> DesktopSession<A> {
                     if self.replica.reset_epoch() != prev_reset_epoch {
                         self.store_generation = self.store_generation.wrapping_add(1).max(1);
                         self.a11y_synced_wire_frame = 0;
+                        self.inspector.reset();
                     }
+                    self.inspector.record_commit(
+                        self.replica.backend(),
+                        self.replica.store(),
+                        self.replica.last_changes(),
+                    );
                     self.last_frame_bytes.clear();
                     self.last_frame_bytes.extend_from_slice(bytes);
                     self.pixel_buffer_dirty = true;

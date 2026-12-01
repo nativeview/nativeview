@@ -33,14 +33,8 @@ pub enum Slice {
     S2,
     S3,
     S4,
-    S6,
     S7,
     S8,
-    S9,
-    S10,
-    S11,
-    S12,
-    S13,
 }
 
 /// Parent of every backend crate; each directory in it is a backend (none is implicit).

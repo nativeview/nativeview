@@ -7,6 +7,7 @@
 
 #include <nve/generated/nve_scene_facts.generated.hpp>
 #include <nve/host/host_session.hpp>
+#include <nve/host/utf16.hpp>
 
 #include <windows.h>
 
@@ -100,11 +101,7 @@ struct MappedWinKey {
     const UINT sc = static_cast<UINT>((static_cast<uintptr_t>(lparam) >> 16u) & 0xFFu);
     const int n = ::ToUnicode(vk, sc, kb, buf, 8, 0x4u);
     if (n > 0) {
-      const int utf8_len = ::WideCharToMultiByte(CP_UTF8, 0, buf, n, nullptr, 0, nullptr, nullptr);
-      if (utf8_len > 0) {
-        out.key.resize(static_cast<size_t>(utf8_len));
-        (void)::WideCharToMultiByte(CP_UTF8, 0, buf, n, out.key.data(), utf8_len, nullptr, nullptr);
-      }
+      out.key = host::wstring_to_utf8_or_empty(std::wstring_view(buf, static_cast<size_t>(n)));
     }
   }
   if (out.key.empty() && vk >= '0' && vk <= '9') out.key.assign(1u, static_cast<char>(vk));

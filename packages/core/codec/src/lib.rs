@@ -169,6 +169,17 @@ pub const fn canonical_f64_bits(v: f64) -> u64 {
     }
 }
 
+/// Decodes one ASCII hexadecimal digit (`0-9`, `a-f`, `A-F`) into its 4-bit value `0..=15`.
+#[inline]
+pub const fn hex_nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
 /// Typed, allocation-free error produced by [`ByteReader`], [`ByteWriter`], [`SliceWriter`],
 /// and `#[derive(NveCodec)]`.
 #[derive(Debug, Clone, PartialEq, Eq)]

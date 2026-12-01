@@ -19,6 +19,8 @@ import android.text.style.UnderlineSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.autofill.AutofillManager;
 import android.view.inputmethod.BaseInputConnection;
@@ -562,6 +564,15 @@ final class NveViewStyle {
                 ? View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS : View.IMPORTANT_FOR_ACCESSIBILITY_YES);
         view.setSelected(a.u32Or(row, NveTables.Accessibility.SELECTED, -1) == NveTables.Values.AriaTriState.TRUE);
         view.setAccessibilityDelegate(d);
+    }
+
+    static int px(float dp, float density) {
+        return Float.isFinite(dp) ? Math.round(dp * density) : 0;
+    }
+
+    static void detach(View v) {
+        final ViewParent p = v.getParent();
+        if (p instanceof ViewGroup) ((ViewGroup) p).removeView(v);
     }
 
     private static String className(int role) {

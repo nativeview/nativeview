@@ -68,6 +68,12 @@ fn length_eq(a: Length, b: Length) -> bool {
 }
 
 impl FrameTickHook for MotionRuntimeTickHook {
+    #[inline]
+    fn is_active(&self) -> bool {
+        let clock = self.clock.lock().unwrap_or_else(|e| e.into_inner());
+        clock.has_active_animations()
+    }
+
     fn tick(&mut self, tx: &mut Transaction<'_>, dt_s: f32) -> bool {
         let mut clock = self.clock.lock().unwrap_or_else(|e| e.into_inner());
         if !clock.has_active_animations() {

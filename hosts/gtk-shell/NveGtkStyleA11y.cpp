@@ -231,18 +231,6 @@ void apply_accessibility(GtkWidget* widget, const GtkNodeSemantics& s) {
   gtk_widget_set_sensitive(widget, s.disabled ? FALSE : TRUE);
 }
 
-std::vector<std::string_view> split_idrefs(std::string_view raw) {
-  std::vector<std::string_view> out;
-  size_t i = 0u;
-  while (i < raw.size()) {
-    while (i < raw.size() && (raw[i] == ' ' || raw[i] == '\t' || raw[i] == '\n' || raw[i] == '\r')) ++i;
-    const size_t start = i;
-    while (i < raw.size() && raw[i] != ' ' && raw[i] != '\t' && raw[i] != '\n' && raw[i] != '\r') ++i;
-    if (i > start) out.push_back(raw.substr(start, i - start));
-  }
-  return out;
-}
-
 void set_accessible_relation(GtkAccessible* acc, GtkAccessibleRelation rel, const std::vector<GtkWidget*>& targets) {
   if (targets.empty()) {
     gtk_accessible_reset_relation(acc, rel);
@@ -526,7 +514,7 @@ void NveGtkHost::sync_aria_relations() {
   });
   const auto resolve_and_apply = [&](GtkNodeView* v, GtkAccessibleRelation rel, std::string_view idrefs, bool single) {
     std::vector<GtkWidget*> targets;
-    for (const std::string_view token : gtk_internal::split_idrefs(idrefs)) {
+    for (const std::string_view token : host::split_ascii_ws(idrefs)) {
       if (const auto it = by_id.find(token); it != by_id.end()) {
         targets.push_back(it->second);
         if (single) break;

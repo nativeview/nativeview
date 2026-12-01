@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use nve_abi::{ColorRgba, SurfaceId, ValidatedEvent};
-use nve_backend_skia::InspectorFlags;
+use nve_inspector_skia::InspectorFlags;
 use nve_dioxus::prelude::*;
 use nve_dioxus::{DioxusRuntimeApp, DioxusSurface};
 use nve_engine::ext::input::{Disposition, InputInterceptor, KEY_DOWN};

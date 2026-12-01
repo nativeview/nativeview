@@ -28,8 +28,10 @@ use crate::wake::{WakeBridge, WakeCallback};
 pub struct SceneReadGuard<'a> {
     runtime: &'a SurfaceRuntime,
     view: NveSceneView,
-    /// `view`'s fact table, resolved once at acquire.
-    facts: Result<crate::scene_fact_reader::ResolvedFacts, crate::scene_fact_reader::SceneFactError>,
+    /// `view`'s fact table, resolved lazily once on first `facts()` read.
+    facts: std::cell::OnceCell<
+        Result<crate::scene_fact_reader::ResolvedFacts, crate::scene_fact_reader::SceneFactError>,
+    >,
 }
 
 impl<'a> SceneReadGuard<'a> {
@@ -42,7 +44,10 @@ impl<'a> SceneReadGuard<'a> {
     pub(crate) fn resolved_facts(
         &self,
     ) -> &Result<crate::scene_fact_reader::ResolvedFacts, crate::scene_fact_reader::SceneFactError> {
-        &self.facts
+        self.facts.get_or_init(|| {
+            // SAFETY: `self` holds the scene reader lock, so every published table and slab is readable.
+            unsafe { crate::scene_fact_reader::ResolvedFacts::resolve(&self.view) }
+        })
     }
 
     /// Kind and canonical payload bytes of published resource `id` (`None` when stale).
@@ -359,10 +364,14 @@ impl SurfaceRuntime {
     }
 
     pub fn add_tick_hook(&mut self, hook: Box<dyn FrameTickHook>) -> Result<(), RuntimeError> {
-        self.with_write(|inner| {
-            inner.state.tick_hooks.push(hook);
-            Ok(())
-        })
+        let active = self.with_write(|inner| {
+            let (_, active) = inner.state.tick_hooks.push(hook);
+            Ok(active)
+        })?;
+        if active {
+            self.wake.trigger();
+        }
+        Ok(())
     }
 
     pub fn set_viewport(&mut self, viewport: Viewport) -> Result<bool, RuntimeError> {
@@ -450,11 +459,7 @@ impl SurfaceRuntime {
     }
 
     pub(crate) fn tick_shared(&self, dt_s: f32) -> Result<bool, RuntimeError> {
-        let dt = if dt_s.is_finite() && dt_s >= 0.0 {
-            dt_s
-        } else {
-            0.0
-        };
+        let dt = nve_engine::ext::frame::clamp_dt_s(dt_s);
         let (changed, follow_up, layout_invalidated) = self.with_write(|inner| {
             // Clear pending wake ONLY after acquiring the write lock so `SceneBusy` never drops wakes.
             let _ = self.wake.take_pending();
@@ -580,9 +585,7 @@ impl SurfaceRuntime {
         }
         // SAFETY: Reader lock held until `SceneReadGuard` drops.
         let view = unsafe { &*self.inner.get() }.state.published_view;
-        // SAFETY: the reader lock is held, so every published table and slab is readable.
-        let facts = unsafe { crate::scene_fact_reader::ResolvedFacts::resolve(&view) };
-        Ok(SceneReadGuard { runtime: self, view, facts })
+        Ok(SceneReadGuard { runtime: self, view, facts: std::cell::OnceCell::new() })
     }
 
     /// Kind and canonical payload of `id` in the store `published_view` borrows.

@@ -2,7 +2,7 @@
 //! [`RowPatch`] / [`RowPatchView`] snapshot application helpers.
 
 use nve_abi::{ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection, FlexJustify};
-use nve_store::{prop_written, Length, NveTable, RowPatch, RowPatchView, Word};
+use nve_store::{prop_written, NveTable, RowPatch, RowPatchView, Word};
 
 use crate::layout_ext::{LayoutDirection, LayoutExt};
 use crate::tables::{
@@ -93,17 +93,6 @@ impl Default for LayoutSnapshot {
     }
 }
 
-#[inline]
-pub(crate) fn length_to_dim(l: Length) -> Dimension {
-    if l.is_points() {
-        Dimension::Points(l.value())
-    } else if l.is_percent() {
-        Dimension::Percent(l.value())
-    } else {
-        Dimension::Auto
-    }
-}
-
 fn apply_visual_and_typo_words(
     v_words: &[Word],
     v_mask: &[u32],
@@ -165,22 +154,22 @@ fn apply_layout_words(l_words: &[Word], l_mask: &[u32], layout: &mut LayoutSnaps
         layout.gap = Layout::COLUMN_GAP.get(l_words).value();
     }
     if prop_written(l_mask, Layout::WIDTH) {
-        layout.width = length_to_dim(Layout::WIDTH.get(l_words));
+        layout.width = Layout::WIDTH.get(l_words).to_dimension();
     }
     if prop_written(l_mask, Layout::HEIGHT) {
-        layout.height = length_to_dim(Layout::HEIGHT.get(l_words));
+        layout.height = Layout::HEIGHT.get(l_words).to_dimension();
     }
     if prop_written(l_mask, Layout::MIN_WIDTH) {
-        layout.min_width = length_to_dim(Layout::MIN_WIDTH.get(l_words));
+        layout.min_width = Layout::MIN_WIDTH.get(l_words).to_dimension();
     }
     if prop_written(l_mask, Layout::MAX_WIDTH) {
-        layout.max_width = length_to_dim(Layout::MAX_WIDTH.get(l_words));
+        layout.max_width = Layout::MAX_WIDTH.get(l_words).to_dimension();
     }
     if prop_written(l_mask, Layout::MIN_HEIGHT) {
-        layout.min_height = length_to_dim(Layout::MIN_HEIGHT.get(l_words));
+        layout.min_height = Layout::MIN_HEIGHT.get(l_words).to_dimension();
     }
     if prop_written(l_mask, Layout::MAX_HEIGHT) {
-        layout.max_height = length_to_dim(Layout::MAX_HEIGHT.get(l_words));
+        layout.max_height = Layout::MAX_HEIGHT.get(l_words).to_dimension();
     }
     if prop_written(l_mask, Layout::PADDING_TOP) {
         layout.padding.top = Layout::PADDING_TOP.get(l_words).value();
@@ -222,7 +211,7 @@ fn apply_layout_ext_words(
             ext.display = Layout::DISPLAY.get(l_words);
         }
         if prop_written(l_mask, Layout::FLEX_BASIS) {
-            ext.flex_basis = length_to_dim(Layout::FLEX_BASIS.get(l_words));
+            ext.flex_basis = Layout::FLEX_BASIS.get(l_words).to_dimension();
         }
         if prop_written(l_mask, Layout::ASPECT_RATIO)
             && let Some(ar) = Layout::ASPECT_RATIO.get(l_words)
@@ -233,16 +222,16 @@ fn apply_layout_ext_words(
             ext.position = Layout::POSITION.get(l_words);
         }
         if prop_written(l_mask, Layout::INSET_TOP) {
-            ext.insets.top = length_to_dim(Layout::INSET_TOP.get(l_words));
+            ext.insets.top = Layout::INSET_TOP.get(l_words).to_dimension();
         }
         if prop_written(l_mask, Layout::INSET_RIGHT) {
-            ext.insets.right = length_to_dim(Layout::INSET_RIGHT.get(l_words));
+            ext.insets.right = Layout::INSET_RIGHT.get(l_words).to_dimension();
         }
         if prop_written(l_mask, Layout::INSET_BOTTOM) {
-            ext.insets.bottom = length_to_dim(Layout::INSET_BOTTOM.get(l_words));
+            ext.insets.bottom = Layout::INSET_BOTTOM.get(l_words).to_dimension();
         }
         if prop_written(l_mask, Layout::INSET_LEFT) {
-            ext.insets.left = length_to_dim(Layout::INSET_LEFT.get(l_words));
+            ext.insets.left = Layout::INSET_LEFT.get(l_words).to_dimension();
         }
         if prop_written(l_mask, Layout::COLUMN_GAP) {
             ext.grid_mut().column_gap = Some(Layout::COLUMN_GAP.get(l_words).value());

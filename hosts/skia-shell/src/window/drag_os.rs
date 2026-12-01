@@ -14,7 +14,7 @@ use super::drag::{
     drag_flags, drag_node_accepts, find_drag_listener_ancestor, has_drag_listener,
     resolve_drop_target, DragPhase,
 };
-use super::pointer_helpers::is_subtree_disabled;
+use nve_engine::focus_query::is_subtree_disabled;
 use super::session::{now_us, DesktopSession};
 use super::{DesktopApp, DesktopHostError};
 

@@ -482,8 +482,28 @@ std::span<const uint8_t> QtHost::scene_resource(uint32_t id, host::Key64 kind) c
   return res && res->kind == kind ? res->bytes : std::span<const uint8_t>{};
 }
 
+Qt::CursorShape qt_cursor_shape(uint8_t cursor) noexcept {
+  switch (cursor) {
+    case NVE_CURSOR_KIND_POINTER: return Qt::PointingHandCursor;
+    case NVE_CURSOR_KIND_TEXT: return Qt::IBeamCursor;
+    case NVE_CURSOR_KIND_GRAB: return Qt::OpenHandCursor;
+    case NVE_CURSOR_KIND_GRABBING: return Qt::ClosedHandCursor;
+    case NVE_CURSOR_KIND_NOT_ALLOWED: return Qt::ForbiddenCursor;
+    case NVE_CURSOR_KIND_COL_RESIZE: return Qt::SplitHCursor;
+    case NVE_CURSOR_KIND_ROW_RESIZE: return Qt::SplitVCursor;
+    case NVE_CURSOR_KIND_MOVE: return Qt::SizeAllCursor;
+    case NVE_CURSOR_KIND_CROSSHAIR: return Qt::CrossCursor;
+    case NVE_CURSOR_KIND_PROGRESS: return Qt::BusyCursor;
+    case NVE_CURSOR_KIND_WAIT: return Qt::WaitCursor;
+    case NVE_CURSOR_KIND_COPY: return Qt::DragCopyCursor;
+    case NVE_CURSOR_KIND_ALIAS: return Qt::DragLinkCursor;
+    default: return Qt::ArrowCursor;
+  }
+}
+
 bool QtHost::resource_unchanged(uint32_t id, uint32_t applied) const noexcept {
-  return scene_ != nullptr && tree_resource_unchanged(scene_->reader(), id, applied);
+  return scene_ != nullptr && resource_unchanged_fn_ != nullptr &&
+         resource_unchanged_fn_(active_tree_, scene_->reader(), id, applied);
 }
 
 BoxVisual QtHost::resolve_visual(const host::NodeData& node, AppliedResources& applied,
@@ -499,8 +519,7 @@ BoxVisual QtHost::resolve_visual(const host::NodeData& node, AppliedResources& a
   return box_visual(node, std::move(shadows));
 }
 
-std::optional<NodeContent> QtHost::resolve_content(NodePaint& paint, AppliedResources& ids, const host::NodeData& node,
-                                                   const ModuleTables& modules) {
+std::optional<NodeContent> QtHost::resolve_content(NodePaint& paint, AppliedResources& ids, const host::NodeData& node) {
   const auto become = [&paint](NodeContent kind) {
     if (kind != NodeContent::Text) {
       paint.text.clear();
@@ -514,8 +533,8 @@ std::optional<NodeContent> QtHost::resolve_content(NodePaint& paint, AppliedReso
     }
     paint.content = kind;
   };
-  if (modules.svg.has(node.index) && !modules.canvas.has(node.index)) {
-    const svg::SvgData row = modules.svg.at(node.index);
+  if (modules_.svg.has(node.index) && !modules_.canvas.has(node.index)) {
+    const svg::SvgData row = modules_.svg.at(node.index);
     const bool same_tint = paint.content == NodeContent::Svg && paint.svg_tint == row.tint;
     if (same_tint && resource_unchanged(row.picture, ids.svg_picture)) return std::nullopt;
     ids.svg_picture = row.picture;
@@ -527,8 +546,8 @@ std::optional<NodeContent> QtHost::resolve_content(NodePaint& paint, AppliedReso
     return NodeContent::Svg;
   }
   ids.svg_picture = 0u;
-  if (modules.canvas.has(node.index)) {
-    const uint32_t id = modules.canvas.at(node.index).draw_list;
+  if (modules_.canvas.has(node.index)) {
+    const uint32_t id = modules_.canvas.at(node.index).draw_list;
     if (paint.content == NodeContent::Canvas && resource_unchanged(id, ids.draw_list)) return std::nullopt;
     ids.draw_list = id;
     // A new id (or redefined bytes) may still carry the shown draw list: redraw only on new bytes.

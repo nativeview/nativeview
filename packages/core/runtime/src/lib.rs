@@ -19,6 +19,7 @@ mod lock;
 mod pair;
 #[cfg(all(feature = "wire", not(target_arch = "wasm32")))]
 mod pair_rpc;
+pub mod linking_c_api;
 mod publish;
 mod scene_fact_reader;
 mod scene_facts;
@@ -27,6 +28,7 @@ pub mod surface;
 pub use nve_engine::wake;
 
 pub use app::{AppFrame, CAbiAppAdapter, FrameTickHook, NveAppAdapter, RuntimeApp};
+pub use nve_resources::c_api as image_cache_c_api;
 #[cfg(not(target_arch = "wasm32"))]
 pub use app_files::MODULE_STAGING_DIR;
 pub use builder::{RuntimeBuilder, RuntimeError};
