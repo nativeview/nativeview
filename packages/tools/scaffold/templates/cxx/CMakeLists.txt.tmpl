@@ -1,14 +1,8 @@
 cmake_minimum_required(VERSION 3.24)
 project(nve_{{snake}}_cxx LANGUAGES C CXX)
 
-include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NveCodegen.cmake")
-nve_ensure_abi_codegen()
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NveModuleCxx.cmake")
 
-# Header-only C++20 leaf: the generated `Hybrid{{pascal}}Host` (`nve codegen abi`) plus
+# Header-only C++20 ABI leaf: the generated `Hybrid{{pascal}}Host` (`nve codegen abi`) plus
 # `Unsupported{{pascal}}Host` for platforms without the capability.
-if(NOT TARGET nve_{{snake}}_cxx)
-  add_library(nve_{{snake}}_cxx INTERFACE)
-  add_library(nve::{{snake}}_cxx ALIAS nve_{{snake}}_cxx)
-  target_include_directories(nve_{{snake}}_cxx INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/include")
-  target_link_libraries(nve_{{snake}}_cxx INTERFACE nve::host_cxx)
-endif()
+nve_define_cxx_abi_target(NAME {{snake}} INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include")

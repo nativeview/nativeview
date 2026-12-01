@@ -58,7 +58,29 @@ class ConsumersOfTest(unittest.TestCase):
             self.assertEqual(self.consumers(path), f"{CXX} {SWIFT}".split(), path)
 
     def test_module_native_sources(self) -> None:
-        self.assertEqual(self.consumers("packages/modules/camera/apple/NveCamera.mm"), CXX.split())
+        self.assertEqual(self.consumers("packages/modules/camera/apple/NveCamera.mm"),
+                         ["native-modules", "macos-shell", "ios-sim"])
+        self.assertEqual(self.consumers("packages/modules/blur/apple/CMakeLists.txt"),
+                         ["macos-shell", "ios-sim"])
+        self.assertEqual(self.consumers("packages/modules/clipboard/apple/NveClipboardApple.mm"),
+                         ["macos-shell", "ios-sim"])
+        self.assertEqual(self.consumers("packages/modules/clipboard/apple/Sources/NveClipboardApple/Host.swift"),
+                         ["swiftui-kit"])
+        self.assertEqual(self.consumers("packages/modules/clipboard/Package.swift"), ["swiftui-kit"])
+        self.assertEqual(self.consumers("packages/modules/clipboard/gtk/NveClipboardGtk.cpp"), ["gtk-shell"])
+        self.assertEqual(self.consumers("packages/modules/secure-store/gtk/NveSecureStoreGtk.cpp"),
+                         ["qt-shell", "gtk-shell"])
+        self.assertEqual(self.consumers("packages/modules/clipboard/qt/NveClipboardQt.cpp"), ["qt-shell"])
+        self.assertEqual(self.consumers("packages/modules/clipboard/windows/NveClipboardWin.cpp"),
+                         ["windows-shell", "windows-mingw"])
+        self.assertEqual(self.consumers("packages/modules/secure-store/windows/NveSecureStoreWin.cpp"),
+                         ["windows-shell", "windows-mingw", "qt-shell"])
+        self.assertEqual(self.consumers("packages/modules/linking/android/jni/NveLinkingAndroid.cpp"),
+                         ["android-shell"])
+        self.assertEqual(self.consumers("packages/modules/nitro-bridge/android/jni/CMakeLists.txt"),
+                         ["android-shell"])
+        self.assertEqual(self.consumers("packages/modules/clipboard/CMakeLists.txt"),
+                         ["native-modules", "macos-shell", "windows-shell", "windows-mingw", "qt-shell", "gtk-shell"])
         self.assertEqual(self.consumers("packages/modules/canvas/cxx/include/x.hpp"), CXX.split())
         self.assertEqual(self.consumers("packages/modules/canvas/src/lib.rs"), [])
 

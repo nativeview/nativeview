@@ -444,19 +444,19 @@ suite_ios_simulator_sdk() {
     -Ipackages/modules/canvas/cxx/include \
     -Ipackages/modules/svg/cxx/include \
     -Ipackages/modules/clipboard/cxx/include \
-    -Ipackages/modules/clipboard/cxx/apple \
+    -Ipackages/modules/clipboard/apple \
     -Ipackages/modules/filesystem/cxx/include \
-    -Ipackages/modules/filesystem/cxx/apple \
+    -Ipackages/modules/filesystem/apple \
     -Ipackages/modules/secure-store/cxx/include \
-    -Ipackages/modules/secure-store/cxx/apple \
+    -Ipackages/modules/secure-store/apple \
     -Ipackages/modules/linking/cxx/include \
-    -Ipackages/modules/linking/cxx/apple \
+    -Ipackages/modules/linking/apple \
     -Ipackages/modules/system-env/cxx/include \
-    -Ipackages/modules/system-env/cxx/apple \
+    -Ipackages/modules/system-env/apple \
     -Ipackages/modules/haptics/cxx/include \
-    -Ipackages/modules/haptics/cxx/apple \
+    -Ipackages/modules/haptics/apple \
     -Ipackages/modules/desktop-menu/cxx/include \
-    -Ipackages/modules/desktop-menu/cxx/apple \
+    -Ipackages/modules/desktop-menu/apple \
     -Ipackages/modules/blur/cxx/include \
     -Ipackages/modules/blur/apple \
     -Ipackages/modules/video/cxx/include \
@@ -469,13 +469,13 @@ suite_ios_simulator_sdk() {
     -Ihosts/ios-shell \
     hosts/apple-common/*.mm \
     hosts/ios-shell/*.mm \
-    packages/modules/clipboard/cxx/apple/*.mm \
-    packages/modules/filesystem/cxx/apple/*.mm \
-    packages/modules/secure-store/cxx/apple/*.mm \
-    packages/modules/linking/cxx/apple/*.mm \
-    packages/modules/system-env/cxx/apple/*.mm \
-    packages/modules/haptics/cxx/apple/*.mm \
-    packages/modules/desktop-menu/cxx/apple/*.mm \
+    packages/modules/clipboard/apple/*.mm \
+    packages/modules/filesystem/apple/*.mm \
+    packages/modules/secure-store/apple/*.mm \
+    packages/modules/linking/apple/*.mm \
+    packages/modules/system-env/apple/*.mm \
+    packages/modules/haptics/apple/*.mm \
+    packages/modules/desktop-menu/apple/*.mm \
     packages/modules/blur/apple/*.mm \
     packages/modules/video/apple/*.mm \
     packages/modules/webview/apple/*.mm \

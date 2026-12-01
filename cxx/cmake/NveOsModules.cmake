@@ -4,7 +4,8 @@
 #
 # Boundary invariant ([INV:module-and-host-boundaries]):
 #   - Included ONLY by host shells (`hosts/*`), NEVER by `packages/core/*`.
-#   - Every OS capability implementation lives in `packages/modules/<cap>/cxx/{apple,gtk,qt,windows}/`.
+#   - Every OS capability implementation lives in `packages/modules/<cap>/{apple,gtk,qt,windows}/`,
+#     declared via `packages/modules/<cap>/CMakeLists.txt` (`cxx/cmake/NveModuleCxx.cmake`).
 #   - Targets are named `nve::<snake>_{cxx,apple,gtk,qt,win}`.
 #
 # Usage (after `NveHostStack.cmake` and toolkit `find_package` / `pkg_check_modules`):
@@ -17,10 +18,9 @@
 
 include_guard(GLOBAL)
 
-get_filename_component(_nve_os_modules_root "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
-
-# Adds all 7 OS module `cxx/` subdirectories (idempotent).
+# Adds all 7 OS module subdirectories (idempotent).
 function(nve_add_os_module_specs)
+  get_filename_component(_repo_root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../.." ABSOLUTE)
   set(_caps clipboard filesystem secure-store linking system-env haptics desktop-menu)
   set(_snakes clipboard filesystem secure_store linking system_env haptics desktop_menu)
   list(LENGTH _caps _count)
@@ -30,7 +30,7 @@ function(nve_add_os_module_specs)
     list(GET _snakes ${_i} _snake)
     if(NOT TARGET nve_${_snake}_cxx)
       add_subdirectory(
-        "${_nve_os_modules_root}/packages/modules/${_cap}/cxx"
+        "${_repo_root}/packages/modules/${_cap}"
         "${CMAKE_BINARY_DIR}/nve_os_modules/${_cap}"
       )
     endif()
@@ -105,10 +105,11 @@ endfunction()
 # Builds a real `cdylib` app implementing `NVE_IFACE_SURFACE` + `NVE_IFACE_DIRECT_HOST` and
 # defines `NVE_TEST_DIRECT_OS_APP_MODULE` on `test_target` for end-to-end host tests.
 function(nve_use_direct_os_app_fixture test_target prefix)
+  get_filename_component(_repo_root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../.." ABSOLUTE)
   nve_add_os_module_specs()
   set(_fx "${prefix}_direct_os_app")
   if(NOT TARGET ${_fx})
-    add_library(${_fx} SHARED "${_nve_os_modules_root}/cxx/tests/direct_os_app_fixture.cpp")
+    add_library(${_fx} SHARED "${_repo_root}/cxx/tests/direct_os_app_fixture.cpp")
     target_compile_definitions(${_fx} PRIVATE NVE_BUILDING_LIBRARY=1)
     target_link_libraries(${_fx} PRIVATE
       nve::clipboard_cxx nve::filesystem_cxx nve::secure_store_cxx

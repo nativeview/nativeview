@@ -29,7 +29,7 @@ fn quoted_pairs_after<'a>(src: &'a str, prefix: &str) -> Vec<(&'a str, &'a str)>
 
 #[test]
 fn linking_keep_rules_cover_every_jni_bound_member() {
-    let cpp = read("packages/modules/linking/cxx/android/NveLinkingAndroid.cpp");
+    let cpp = read("packages/modules/linking/android/jni/NveLinkingAndroid.cpp");
     let rules = read("packages/modules/linking/android/consumer-rules.pro");
     let java = read("packages/modules/linking/android/src/main/java/dev/nve/linking/LinkingNative.java");
 

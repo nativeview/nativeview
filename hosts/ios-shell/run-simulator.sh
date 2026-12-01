@@ -176,38 +176,23 @@ SRC_FILES=(
 EXTRA_FRAMEWORKS=()
 
 if [[ "$ENABLE_OS_MODULES" -eq 1 ]]; then
-  COMMON_FLAGS+=(
-    -DNVE_ENABLE_OS_MODULES=1
-    -I"$REPO_ROOT/packages/modules/clipboard/cxx/include"
-    -I"$REPO_ROOT/packages/modules/clipboard/cxx/apple"
-    -I"$REPO_ROOT/packages/modules/filesystem/cxx/include"
-    -I"$REPO_ROOT/packages/modules/filesystem/cxx/apple"
-    -I"$REPO_ROOT/packages/modules/secure-store/cxx/include"
-    -I"$REPO_ROOT/packages/modules/secure-store/cxx/apple"
-    -I"$REPO_ROOT/packages/modules/linking/cxx/include"
-    -I"$REPO_ROOT/packages/modules/linking/cxx/apple"
-    -I"$REPO_ROOT/packages/modules/system-env/cxx/include"
-    -I"$REPO_ROOT/packages/modules/system-env/cxx/apple"
-    -I"$REPO_ROOT/packages/modules/haptics/cxx/include"
-    -I"$REPO_ROOT/packages/modules/haptics/cxx/apple"
-  )
-  HEADER_DEPS+=(
-    "$REPO_ROOT"/packages/modules/clipboard/cxx/apple/*.h
-    "$REPO_ROOT"/packages/modules/filesystem/cxx/apple/*.h
-    "$REPO_ROOT"/packages/modules/secure-store/cxx/apple/*.h
-    "$REPO_ROOT"/packages/modules/linking/cxx/apple/*.h
-    "$REPO_ROOT"/packages/modules/system-env/cxx/apple/*.h
-    "$REPO_ROOT"/packages/modules/haptics/cxx/apple/*.h
-    "$REPO_ROOT/hosts/ios-shell/NveIosOsModules.h"
-  )
-  SRC_FILES+=(
-    "$REPO_ROOT/packages/modules/clipboard/cxx/apple/NveClipboardApple.mm"
-    "$REPO_ROOT/packages/modules/filesystem/cxx/apple/NveFilesystemApple.mm"
-    "$REPO_ROOT/packages/modules/secure-store/cxx/apple/NveSecureStoreApple.mm"
-    "$REPO_ROOT/packages/modules/linking/cxx/apple/NveLinkingApple.mm"
-    "$REPO_ROOT/packages/modules/system-env/cxx/apple/NveSystemEnvApple.mm"
-    "$REPO_ROOT/packages/modules/haptics/cxx/apple/NveHapticsApple.mm"
-  )
+  COMMON_FLAGS+=(-DNVE_ENABLE_OS_MODULES=1)
+  shopt -s nullglob
+  for _mod in clipboard filesystem secure-store linking system-env haptics; do
+    COMMON_FLAGS+=(
+      -I"$REPO_ROOT/packages/modules/$_mod/cxx/include"
+      -I"$REPO_ROOT/packages/modules/$_mod/apple"
+    )
+    HEADER_DEPS+=(
+      "$REPO_ROOT/packages/modules/$_mod/cxx/include/nve/"*/*.h
+      "$REPO_ROOT/packages/modules/$_mod/cxx/include/nve/"*/*.hpp
+      "$REPO_ROOT/packages/modules/$_mod/apple/"*.h
+      "$REPO_ROOT/packages/modules/$_mod/apple/"*.hpp
+    )
+    SRC_FILES+=("$REPO_ROOT/packages/modules/$_mod/apple/"*.mm)
+  done
+  shopt -u nullglob
+  HEADER_DEPS+=("$REPO_ROOT/hosts/ios-shell/NveIosOsModules.h")
   EXTRA_FRAMEWORKS+=(
     -framework Security
     -framework UniformTypeIdentifiers

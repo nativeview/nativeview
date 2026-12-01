@@ -38,8 +38,22 @@ land_consumers_of_path() {
     # The ABI crates, codegen and Direct-FFI specs generate the headers / sources every host compiles.
     packages/core/abi/* | packages/core/abi-macros/* | packages/core/codegen/* | packages/modules/*/spec/*)
       echo "$LAND_CXX_SUITES $LAND_SWIFT_SUITES" ;;
-    packages/core/host-cxx/* | cxx/* | packages/modules/*/cxx/* | packages/modules/*/apple/*)
+    packages/core/host-cxx/* | cxx/* | packages/modules/*/cxx/*)
       echo "$LAND_CXX_SUITES" ;;
+    packages/modules/*/apple/Sources/* | packages/modules/*/apple/Tests/* | packages/modules/*/Package.swift)
+      echo "swiftui-kit" ;;
+    packages/modules/camera/apple/*) echo "native-modules macos-shell ios-sim" ;;
+    packages/modules/*/apple/*) echo "macos-shell ios-sim" ;;
+    packages/modules/secure-store/gtk/*) echo "gtk-shell qt-shell" ;;
+    packages/modules/*/gtk/*) echo "gtk-shell" ;;
+    packages/modules/*/qt/*) echo "qt-shell" ;;
+    packages/modules/secure-store/windows/* | packages/modules/linking/windows/*)
+      echo "windows-shell windows-mingw qt-shell" ;;
+    packages/modules/*/windows/*) echo "windows-shell windows-mingw" ;;
+    packages/modules/*/android/*) echo "android-shell" ;;
+    # Root module CMakeLists.txt (after platform leaves, since `*` crosses `/`).
+    packages/modules/*/CMakeLists.txt)
+      echo "native-modules macos-shell windows-shell windows-mingw qt-shell gtk-shell" ;;
     packages/core/host-swift/*) echo "$LAND_SWIFT_SUITES" ;;
     hosts/apple-common/*) echo "macos-shell ios-sim" ;;
     hosts/macos-shell/*) echo "macos-shell" ;;

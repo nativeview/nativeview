@@ -66,7 +66,7 @@ fn objcxx_string_bridges_with_renamed_params_are_one_body() {
     // `str` is a parameter (not a C++ keyword), `s` is a parameter in one file and a local in the
     // other: alpha-renaming by first use still matches, comments never count.
     assert_groups(
-        &[("hosts/apple-common/Bridge.mm", APPLE_BRIDGE), ("packages/modules/filesystem/cxx/apple/Fs.mm", FILESYSTEM_BRIDGE)],
+        &[("hosts/apple-common/Bridge.mm", APPLE_BRIDGE), ("packages/modules/filesystem/apple/Fs.mm", FILESYSTEM_BRIDGE)],
         &[(Rule::SameBody, &["nsstring_from_sv", "nsstring_from_sv"]), (Rule::SameBody, &["utf8_from_nsstring", "utf8_from_nsstring"])],
     );
     let groups = find_duplicates(&[("a/Bridge.mm", APPLE_BRIDGE), ("b/Fs.mm", FILESYSTEM_BRIDGE)]);

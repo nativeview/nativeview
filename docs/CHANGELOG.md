@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Platform-Separated Module Leaves & DRY Module CMake (`cxx/cmake/NveModuleCxx.cmake`)
+
+- **Separated platform leaves from `cxx/`**: promoted all 7 Direct-FFI OS module leaves (`clipboard`, `desktop-menu`, `filesystem`, `haptics`, `linking`, `secure-store`, `system-env`) from `packages/modules/<cap>/cxx/{apple,gtk,qt,windows}/` to top-level `packages/modules/<cap>/{apple,gtk,qt,windows}/`, and moved `packages/modules/linking/cxx/android/NveLinkingAndroid.cpp` into `packages/modules/linking/android/jni/` alongside `LinkingHybridJni.generated.cpp`. `cxx/` now holds strictly cross-platform C/C++ ABI/codec headers and cross-platform tests.
+- **DRY module CMake (`cxx/cmake/NveModuleCxx.cmake`)**: introduced `nve_define_cxx_abi_target`, `nve_define_os_module`, and `nve_define_apple_view_module` (with strict `ARG_UNPARSED_ARGUMENTS` validation and uniform `AUTOMOC OFF`), replacing ~545 lines of duplicated `packages/modules/*/cxx/CMakeLists.txt` with ~15–20-line module-root `packages/modules/<cap>/CMakeLists.txt` manifests and slimming `blur`/`camera`/`video`/`webview` Apple CMake and `canvas`/`svg`/scaffold `cxx/CMakeLists.txt`.
+- **Precision `land-check.sh` consumer routing**: narrowed `packages/modules/*/{apple,gtk,qt,windows,android}` and SwiftPM `apple/Sources`/`Package.swift` routes so platform leaf edits build only their affected host suites (`test_land_check.py` updated).
+
 ## Coordinated Web Islands 5-Lens Review Hardening, Frame-0 SSR & Live E2E
 
 - **Per-document coordination & event/focus ownership (`packages/backends/web/src/document_host/`)**: split `document_host` into `mod.rs`, `keys.rs`, `cascade.rs`, `wasm.rs`, and `scope.rs` (registered in `BACKEND_SUBMODULES`). `dispatch_key` routes strictly via `plan_key_route` over snapshotted live registrations with re-entrancy guards (`RunningGuard` + `DEFERRED_KEY_CLOSURES`), `KEY_UNCONSUMED_PREVENT_ESCAPE` is deleted, and `owned_target` / `find_owned_by_id` guard focus recovery, pointer/drag/focus/click listeners, `nve-web-html-web` overlays, and `hosts/web-shell` inspector shortcuts.

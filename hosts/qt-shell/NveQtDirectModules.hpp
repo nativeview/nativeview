@@ -1,5 +1,5 @@
 // Thin Direct-First Hybrid FFI OS module lifecycle wiring for `hosts/qt-shell`.
-// Zero platform capability logic lives here; every implementation lives in `packages/modules/*/cxx/qt/`.
+// Zero platform capability logic lives here; every implementation lives in `packages/modules/*/qt/`.
 #pragma once
 
 #include <nve/generated/nve_runtime_abi.generated.h>

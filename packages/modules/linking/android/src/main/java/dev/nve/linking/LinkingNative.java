@@ -6,7 +6,7 @@ import java.nio.charset.StandardCharsets;
 
 /**
  * Platform-free core of the Android Linking leaf: the JNI half of
- * {@code cxx/android/NveLinkingAndroid.cpp} (the shared C++ {@code nve::linking_cxx::IncomingUrls}
+ * {@code android/jni/NveLinkingAndroid.cpp} (the shared C++ {@code nve::linking_cxx::IncomingUrls}
  * contract queue, linked into {@code libnve_android_shell.so}), its registration refcount, and the
  * {@link Opener} the C++ {@code openUrl} / {@code canOpenUrl} ops call back into.
  * {@link NativeLinkingHost} binds it to Android {@code Intent}s; tests bind a plain JVM opener.

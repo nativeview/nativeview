@@ -1,5 +1,5 @@
 // Thin Direct-First Hybrid FFI OS module lifecycle wiring for `hosts/gtk-shell`.
-// Zero platform capability logic lives here; every implementation lives in `packages/modules/*/cxx/gtk/`.
+// Zero platform capability logic lives here; every implementation lives in `packages/modules/*/gtk/`.
 #pragma once
 
 #include <gtk/NveClipboardGtk.hpp>
