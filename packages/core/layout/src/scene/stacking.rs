@@ -9,8 +9,8 @@ use nve_store::{NodeId, NodeStore};
 use nve_tables::tables::Display;
 
 pub use super::stacking_style::{
-    SceneStackingStyleSource, StackingStyleSource, bucket_for_sc_z,
-    classify_node_sc_with_parent_display, resolve_node_sc_state,
+    SceneStackingStyleSource, StackingNodeRole, StackingOverrides, StackingStyleSource,
+    bucket_for_sc_z, classify_node_sc_with_parent_display, resolve_node_sc_state,
 };
 
 /// Dense index into [`StackingPlan::scopes`] (`NONE` when absent).

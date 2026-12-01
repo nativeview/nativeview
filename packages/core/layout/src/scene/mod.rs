@@ -23,6 +23,7 @@ mod scroll;
 mod scroll_anchor;
 mod scroll_chain;
 mod scroll_extent;
+mod scroll_into_view;
 mod scroll_physics;
 mod scroll_physics_pool;
 mod snapshot;
@@ -72,9 +73,9 @@ pub use stacking::{
     CS_CLIPS, CS_HAS_SCROLL, CS_IS_STICKY, CS_IS_TOP_LAYER, CS_IS_TRANSFORM, ClipScrollIdx,
     ClipScrollNode, ItemCount, ItemPaintPhase, SCOPE_HAS_SCROLL,
     SCOPE_IS_MODAL, SCOPE_IS_STICKY, SCOPE_IS_TOP_LAYER, SceneStackingStyleSource, ScopeIdx,
-    ScopeKind, StackingBucket, StackingItem, StackingPlan, StackingScope, StackingStyleSource,
-    TopLayerScope, ZOrder, bucket_for_sc_z, classify_node_sc_with_parent_display,
-    resolve_node_sc_state,
+    ScopeKind, StackingBucket, StackingItem, StackingNodeRole, StackingOverrides, StackingPlan,
+    StackingScope, StackingStyleSource, TopLayerScope, ZOrder, bucket_for_sc_z,
+    classify_node_sc_with_parent_display, resolve_node_sc_state,
 };
 
 /// One surface's laid-out view of a `NodeStore`.
@@ -239,6 +240,19 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     #[inline]
     pub fn layout_of(&self, id: NodeId) -> Option<LayoutRect> {
         self.layout.layout_of(id)
+    }
+
+    /// Nodes whose committed absolute layout rect changed during the latest layout pass.
+    #[inline]
+    pub fn changed_rects(&self) -> &[NodeId] {
+        self.layout.changed_rects()
+    }
+
+    /// Returns `true` when [`Self::changed_rects`] does not cover the full delta of the latest
+    /// layout pass (e.g., dead root or an engine without incremental rect tracking).
+    #[inline]
+    pub fn all_rects_changed(&self) -> bool {
+        self.layout.all_rects_changed()
     }
 
     /// Borrowed compiled [`ParagraphStore`] from the active layout engine.

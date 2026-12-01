@@ -7,8 +7,6 @@ use nve_backend_headless::HeadlessBackend;
 use nve_engine::LayoutRect;
 use nve_layout::StoreLayoutEngine;
 use nve_store::NodeStore;
-use nve_tables::tables::Scroll;
-use nve_tables::transform::affine_map_aabb;
 
 use crate::display_list::is_subtree_display_none_effective;
 use crate::{SkiaBackend, MAX_HIT_TEST_DEPTH};
@@ -56,14 +54,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                     .set_scroll_offset_clamped(store, node_id, x, y)
             };
         if changed {
-            if !self.layout_tree.scene().open_overlays().is_empty() {
-                let frame_hooks = &self.frame_hooks;
-                self.layout_tree
-                    .scene_mut()
-                    .reconcile_overlays_with_transform(store, |id, base| {
-                        frame_hooks.resolve_transform(id, base)
-                    });
-            }
+            self.reconcile_overlays_if_open(store);
             self.update_scene_scroll(store, node_id, clamped_x, clamped_y);
         }
         (clamped_x, clamped_y)
@@ -96,7 +87,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         &mut self,
         store: &NodeStore,
         node_id: NodeId,
-        mut scrolled_containers: Option<&mut Vec<NodeId>>,
+        scrolled_containers: Option<&mut Vec<NodeId>>,
     ) -> bool {
         if !store.is_live(node_id)
             || is_subtree_display_none_effective(store, &self.layout_tree, node_id)
@@ -146,112 +137,35 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             };
             (node_id, rect, rect)
         };
-        let mut changed = false;
-        let (own_stx, own_sty) = self.layout_tree.compute_sticky_delta(store, box_node);
-        let mut cur_x0 = target_rect.x + own_stx;
-        let mut cur_y0 = target_rect.y + own_sty;
-        let mut cur_x1 = cur_x0 + target_rect.width;
-        let mut cur_y1 = cur_y0 + target_rect.height;
-        if let Some(tf) = self
-            .frame_hooks
-            .resolve_transform(box_node, self.layout_tree.effective_transform(store, box_node))
-            && !tf.is_identity()
-        {
-            // Transform origin belongs to the transformed box element (`box_rect`), not the
-            // inline span's glyph sub-rect.
-            let m = tf.to_surface_matrix_2d(
-                box_rect.x + own_stx,
-                box_rect.y + own_sty,
-                box_rect.width,
-                box_rect.height,
-            );
-            (cur_x0, cur_y0, cur_x1, cur_y1) = affine_map_aabb(&m, cur_x0, cur_y0, cur_x1, cur_y1);
-        }
-
-        let mut ancestor = store.parent(box_node);
-        let mut depth = 0usize;
-        while let Some(pid) = ancestor {
-            if depth > MAX_HIT_TEST_DEPTH {
-                break;
-            }
-            depth += 1;
-            if let Some(scroll) = store.try_row::<Scroll>(pid)
-                && let Some(view) = self.layout_tree.layout_of(pid)
-            {
-                let spacer = scroll
-                    .virtual_top_spacer()
-                    .filter(|&v| v.is_finite() && v > 0.0)
-                    .unwrap_or(0.0);
-                let (sx, sy) = self.scroll_offset(pid);
-                let (shift_x, shift_y) = self.visual_scroll_shift(store, pid);
-                let vis_x0 = cur_x0 - shift_x;
-                let vis_x1 = cur_x1 - shift_x;
-                let vis_y0 = cur_y0 - shift_y;
-                let vis_y1 = cur_y1 - shift_y;
-
-                let dx = if vis_x0 < view.x {
-                    vis_x0 - view.x
-                } else if vis_x1 > view.x + view.width {
-                    (vis_x1 - (view.x + view.width)).min(vis_x0 - view.x)
-                } else {
-                    0.0
-                };
-                let dy = if vis_y0 < view.y {
-                    vis_y0 - view.y
-                } else if vis_y1 > view.y + view.height {
-                    (vis_y1 - (view.y + view.height)).min(vis_y0 - view.y)
-                } else {
-                    0.0
-                };
-
-                if dx.abs() > 1e-3 || dy.abs() > 1e-3 {
-                    let target_x = (sx + dx).max(0.0);
-                    let target_y = if dy > 1e-3 {
-                        if spacer > 0.0 {
-                            spacer + shift_y + dy
-                        } else {
-                            (shift_y + dy).max(0.0)
-                        }
-                    } else if dy < -1e-3 {
-                        // Never jump forward to `spacer` when `0 <= sy < spacer` and scrolling up.
-                        (sy + dy).max(0.0)
+        let mut moved_buf = [(NodeId::NULL, 0.0f32, 0.0f32); 16];
+        let mut moved_len = 0usize;
+        let mut moved_overflow = Vec::new();
+        let frame_hooks = &self.frame_hooks;
+        let changed = self.layout_tree.scene_mut().scroll_into_view_box_with_transform(
+            store,
+            box_node,
+            box_rect,
+            target_rect,
+            |nid, base| frame_hooks.resolve_transform(nid, base),
+            |scene, pid, tx, ty| {
+                let (cx, cy, ch) = scene.set_scroll_offset_clamped(store, pid, tx, ty);
+                if ch {
+                    if moved_len < moved_buf.len() {
+                        moved_buf[moved_len] = (pid, cx, cy);
+                        moved_len += 1;
                     } else {
-                        sy
-                    };
-                    let next = self.set_scroll_offset(store, pid, target_x, target_y);
-                    if (sx - next.0).abs() > 1e-4 || (sy - next.1).abs() > 1e-4 {
-                        changed = true;
-                        if let Some(out) = scrolled_containers.as_deref_mut() {
-                            out.push(pid);
-                        }
+                        moved_overflow.push((pid, cx, cy));
                     }
                 }
-                let (new_shift_x, new_shift_y) = self.visual_scroll_shift(store, pid);
-                cur_x0 -= new_shift_x;
-                cur_x1 -= new_shift_x;
-                cur_y0 -= new_shift_y;
-                cur_y1 -= new_shift_y;
+                (cx, cy)
+            },
+            scrolled_containers,
+        );
+        if changed {
+            self.reconcile_overlays_if_open(store);
+            for &(pid, cx, cy) in moved_buf[..moved_len].iter().chain(&moved_overflow) {
+                self.update_scene_scroll(store, pid, cx, cy);
             }
-            let (stx, sty) = self.layout_tree.compute_sticky_delta(store, pid);
-            cur_x0 += stx;
-            cur_x1 += stx;
-            cur_y0 += sty;
-            cur_y1 += sty;
-            if let Some(tf) = self
-                .frame_hooks
-                .resolve_transform(pid, self.layout_tree.effective_transform(store, pid))
-                && !tf.is_identity()
-                && let Some(p_rect) = self.layout_tree.layout_of(pid)
-            {
-                let m = tf.to_surface_matrix_2d(
-                    p_rect.x + stx,
-                    p_rect.y + sty,
-                    p_rect.width,
-                    p_rect.height,
-                );
-                (cur_x0, cur_y0, cur_x1, cur_y1) = affine_map_aabb(&m, cur_x0, cur_y0, cur_x1, cur_y1);
-            }
-            ancestor = store.parent(pid);
         }
         changed
     }

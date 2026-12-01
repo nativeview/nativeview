@@ -513,7 +513,8 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         let dirty_kind = self.sync_scene_for_commit(
             store,
             changes,
-            vp_dirty || layout_ran,
+            vp_dirty,
+            layout_ran,
             &plugin_dirty,
             base_dirty,
         );

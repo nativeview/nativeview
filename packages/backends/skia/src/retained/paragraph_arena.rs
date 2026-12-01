@@ -6,8 +6,7 @@ use nve_abi::{
     NveTextRun, TextRunFlags, Xxh64Hasher, NVE_BASE_DIR_AUTO, NVE_LINE_HEIGHT_AUTO,
 };
 use nve_layout::{
-    StackingStyleSource, StoreLayoutEngine, paragraph_runs, paragraph_text_str,
-    resolve_node_sc_state, run_font_family,
+    StackingNodeRole, StoreLayoutEngine, paragraph_runs, paragraph_text_str, run_font_family,
 };
 use nve_store::NodeStore;
 use nve_tables::tables::{
@@ -424,22 +423,15 @@ impl CompositorScene {
             let mut style = env.layout_tree.effective_visual(env.store, id);
             env.frame_hooks.apply_visual(id, &mut style);
             let tf = self.props.transforms[cidx.index()];
-            let (is_real_sc, sc_z, has_tf) =
-                resolve_node_sc_state(env.store, &style_src, id, tf.is_top_layer());
-            let cur_pos = style_src.position_of(env.store, id);
-            let cur_disp = style_src.display_of(env.store, id);
-            if meta.is_real_sc() != is_real_sc
-                || tf.has_transform() != has_tf
-                || meta.pos_display_bits() != NodeChunkMeta::encode_pos_display(cur_pos, cur_disp)
+            let role = StackingNodeRole::resolve(env.store, &style_src, id, tf.is_top_layer(), parent_hidden);
+            if meta.is_real_sc() != role.is_real_sc
+                || tf.has_transform() != role.has_transform
+                || meta.pos_display_bits() != NodeChunkMeta::encode_pos_display(role.position, role.display)
                 || style.opacity != self.props.effects[cidx.index()].opacity
+                || (role.is_real_sc && self.stacking.sc_item_z_changed(id, role.sc_z))
+                || role.effective_hidden
+                || self.props.effects[cidx.index()].effective_hidden
             {
-                return false;
-            }
-            if is_real_sc && self.stacking.sc_item_z_changed(id, sc_z) {
-                return false;
-            }
-            let effective_hidden = style_src.visibility_hidden(env.store, id, parent_hidden);
-            if effective_hidden || self.props.effects[cidx.index()].effective_hidden {
                 return false;
             }
             let resolved_text = resolve_node_text_style(
@@ -450,18 +442,16 @@ impl CompositorScene {
                 &style,
                 parent_text,
             );
-            if compute_inherit_hash(resolved_text, effective_hidden) != meta.child_inherit_hash {
+            if compute_inherit_hash(resolved_text, role.effective_hidden) != meta.child_inherit_hash {
                 return false;
             }
-            let clips = !style_src.is_display_contents(env.store, id)
-                && style_src.clips_overflow(env.store, id);
             let radius = style.border_radius.max(0.0);
             let has_shadows = env
                 .store
                 .try_row::<Visual>(id)
                 .is_some_and(|v| !v.box_shadows().is_none());
             if env.frame_hooks.overrides_text_color(id)
-                || clips != self.props.clips[cidx.index()].clips_children
+                || role.clips_children != self.props.clips[cidx.index()].clips_children
                 || self.props.clips[cidx.index()].radius.to_bits() != radius.to_bits()
                 || meta.shadow_len > 0
                 || has_shadows

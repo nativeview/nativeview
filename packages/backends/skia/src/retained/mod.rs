@@ -22,11 +22,14 @@ mod replay_skia;
 pub(crate) mod sync;
 pub use sync::SkiaStackingStyleSource;
 mod sync_dirty;
+mod sync_layout;
 
 #[cfg(test)]
 mod inset_shadow_parity_tests;
 #[cfg(test)]
 mod inset_shadow_tests;
+#[cfg(test)]
+mod layout_delta_tests;
 #[cfg(test)]
 mod oracle_edge_more_tests;
 #[cfg(test)]
@@ -43,7 +46,7 @@ use nve_abi::NodeId;
 use nve_engine::Viewport;
 use nve_layout::{InspectorHeatTracker, ScopeIdx, StackingPlan, StoreLayoutEngine};
 use nve_store::{ChangeSet, NodeStore, NveTable};
-use nve_tables::tables::{DebugId, Responsive, Scroll, Transform, Typography};
+use nve_tables::tables::{DebugId, Overlay, Responsive, Scroll, Transform, Typography};
 
 pub use chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
 use emit::SceneSyncEnv;
@@ -65,6 +68,7 @@ pub struct SceneSyncStats {
     pub last_dirty_kind: Option<SceneDirtyKind>,
     pub composite_fast_paths: u64,
     pub paint_incremental_paths: u64,
+    pub layout_incremental_paths: u64,
     pub layout_tree_syncs: u64,
     pub chunks_emitted: u64,
     pub scroll_fast_paths: u64,
@@ -87,6 +91,8 @@ pub struct CompositorScene {
     pub(crate) arenas: ChunkArenas,
     pub(crate) stacking: StackingPlan,
     pub(crate) stacking_store_key: (u64, u64),
+    pub(crate) last_responsive_epoch: u64,
+    pub(crate) last_top_layer_gen: u64,
     pub(crate) stats: SceneSyncStats,
     pub(super) walk_scratch: Vec<(NodeId, ChunkIdx, bool, Option<ResolvedChunkText>)>,
     pub(super) dirty_nodes_scratch: Vec<NodeId>,
@@ -218,6 +224,8 @@ impl CompositorScene {
         self.arenas.clear();
         self.stacking.clear();
         self.stacking_store_key = (0, 0);
+        self.last_responsive_epoch = 0;
+        self.last_top_layer_gen = 0;
         self.walk_scratch.clear();
         self.dirty_nodes_scratch.clear();
         self.resort_scopes_scratch.clear();
@@ -300,6 +308,7 @@ impl CompositorScene {
         changes: &ChangeSet,
         viewport: Viewport,
         viewport_dirty: bool,
+        layout_ran: bool,
         plugin_dirty_nodes: &[NodeId],
         plugin_base_epoch_changed: bool,
         mut inspector_heat: Option<&mut InspectorHeatTracker>,
@@ -311,7 +320,7 @@ impl CompositorScene {
 
         let mut kind = self.classify_commit(
             changes,
-            vp_changed,
+            vp_changed || layout_ran,
             !env.table_registry.iter().is_empty(),
             env.frame_hooks,
         );
@@ -369,19 +378,39 @@ impl CompositorScene {
                 }
             }
             SceneDirtyKind::LayoutOrTree => {
-                self.stats.layout_tree_syncs += 1;
-                self.sync_full_tree(
-                    env,
-                    changes,
-                    plugin_dirty_nodes,
-                    vp_changed || plugin_base_epoch_changed,
-                    false,
-                    inspector_heat,
-                );
+                let can_inc = self.initialized && !vp_changed && !plugin_base_epoch_changed
+                    && changes.created.is_empty() && changes.removed.is_empty()
+                    && changes.children.is_empty() && changes.resources_defined.is_empty()
+                    && changes.resources_released.is_empty() && changes.table(Overlay::slot()).is_none()
+                    && changes.table(Responsive::slot()).is_none() && !env.layout_tree.all_rects_changed();
+                if !(can_inc && self.try_sync_layout_delta_commit(env, changes, plugin_dirty_nodes, inspector_heat.as_deref_mut())) {
+                    let resp_changed = env.layout_tree.scene().responsive_epoch() != self.last_responsive_epoch;
+                    self.stats.layout_tree_syncs += 1;
+                    self.sync_full_tree(env, changes, plugin_dirty_nodes, vp_changed || plugin_base_epoch_changed || resp_changed, false, inspector_heat);
+                }
             }
         }
         self.stacking_store_key = (env.store.instance_id(), env.store.commit_epoch());
         self.stats.last_dirty_kind.unwrap_or(kind)
+    }
+
+    pub(super) fn refresh_sticky_chunks<L: StoreLayoutEngine>(
+        &mut self,
+        env: &SceneSyncEnv<'_, L>,
+    ) {
+        for i in 0..self.props.sticky_chunks.len() {
+            let (sid, scidx) = self.props.sticky_chunks[i];
+            if scidx.is_some()
+                && let Some(meta) = self.chunks.get(scidx.index())
+                && meta.is_live()
+                && meta.node_id == sid
+            {
+                let (stx, sty) = env.layout_tree.compute_sticky_delta(env.store, sid);
+                let stf = &mut self.props.transforms[scidx.index()];
+                stf.sticky_x = stx;
+                stf.sticky_y = sty;
+            }
+        }
     }
 
     /// O(1) 120 Hz scroll update: mutates the scroll container's sparse scroll property node
@@ -416,19 +445,7 @@ impl CompositorScene {
         sc.overscroll_x = overscroll_x;
         sc.overscroll_y = overscroll_y;
 
-        for i in 0..self.props.sticky_chunks.len() {
-            let (sid, scidx) = self.props.sticky_chunks[i];
-            if scidx.is_some()
-                && let Some(meta) = self.chunks.get(scidx.index())
-                && meta.is_live()
-                && meta.node_id == sid
-            {
-                let (stx, sty) = env.layout_tree.compute_sticky_delta(env.store, sid);
-                let stf = &mut self.props.transforms[scidx.index()];
-                stf.sticky_x = stx;
-                stf.sticky_y = sty;
-            }
-        }
+        self.refresh_sticky_chunks(env);
         let _ = self.refresh_top_layer_overlays(env);
         self.stats.last_dirty_kind = Some(SceneDirtyKind::CompositeOnly);
         self.stats.scroll_fast_paths += 1;

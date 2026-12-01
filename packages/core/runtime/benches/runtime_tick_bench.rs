@@ -9,7 +9,8 @@ use nve_abi::{
     NVE_EVENT_WINDOW_KEYBOARD_INSETS, NVE_KEYBOARD_INSET_FLAG_VISIBLE, SERVICE_WINDOW,
 };
 use nve_tables::tables::{
-    Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, TextContent, Visual,
+    ContainerType, FlexDirection, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer,
+    TextContent, Visual,
 };
 use nve_engine::{AppFrame, RuntimeApp, Viewport};
 use nve_runtime::{RuntimeBuilder, SurfaceRuntime};
@@ -301,6 +302,82 @@ fn bench_runtime(c: &mut Criterion) {
     group.bench_function("runtime_tick_idle_frame_hook", |b| {
         b.iter(|| {
             black_box(idle_rt.tick(black_box(1.0 / 60.0)).expect("idle tick"));
+        });
+    });
+
+    // 10k-node tree (100 size-contained panels x 100 leaves): localized 1-leaf width edit.
+    let (init_10k, edit_a_10k, edit_b_10k) = {
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let target = {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(NodeId::ROOT)
+                .width(Length::points(1000.0))
+                .height(Length::points(1000.0))
+                .flex_direction(FlexDirection::Column);
+            let mut panels = Vec::with_capacity(100);
+            let mut first_leaf = NodeId::NULL;
+            for p in 0..100usize {
+                let panel = tx.create();
+                tx.edit::<Layout>(panel)
+                    .width(Length::points(500.0))
+                    .height(Length::points(10.0))
+                    .flex_shrink(0.0)
+                    .container_type(ContainerType::Size);
+                let mut leaves = Vec::with_capacity(100);
+                for l in 0..100usize {
+                    let leaf = tx.create();
+                    tx.edit::<Layout>(leaf)
+                        .width(Length::points(4.0))
+                        .height(Length::points(8.0))
+                        .flex_shrink(0.0);
+                    if p == 0 && l == 0 {
+                        first_leaf = leaf;
+                    }
+                    leaves.push(leaf);
+                }
+                tx.set_children(panel, &leaves);
+                panels.push(panel);
+            }
+            tx.set_children(NodeId::ROOT, &panels);
+            tx.commit_into(&mut changes);
+            first_leaf
+        };
+        let mut enc = WireEncoder::default();
+        let mut init = Vec::new();
+        enc.encode(&store, &changes, &mut init);
+        let mut da = Vec::new();
+        {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(target).width(Length::points(6.0));
+            tx.commit_into(&mut changes);
+        }
+        enc.encode(&store, &changes, &mut da);
+        let mut db = Vec::new();
+        {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(target).width(Length::points(4.0));
+            tx.commit_into(&mut changes);
+        }
+        enc.encode(&store, &changes, &mut db);
+        (init, da, db)
+    };
+    let mut rt_10k = RuntimeBuilder::new()
+        .viewport(Viewport {
+            width: 1000.0,
+            height: 1000.0,
+            scale_factor: 1.0,
+        })
+        .build();
+    rt_10k.submit_nve2(&init_10k).expect("init 10k");
+    let mut toggle_10k = false;
+    group.bench_function("localized_1_leaf_layout_edit_10k_nodes", |b| {
+        b.iter(|| {
+            toggle_10k = !toggle_10k;
+            let payload = if toggle_10k { &edit_a_10k } else { &edit_b_10k };
+            rt_10k.submit_nve2(black_box(payload)).expect("edit 10k");
+            let guard = rt_10k.acquire_scene().expect("acquire 10k");
+            black_box((guard.view().frame_id, guard.view().dirty_count, guard.view().moved_count));
         });
     });
     group.finish();

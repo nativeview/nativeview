@@ -251,7 +251,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             // re-ran layout inside the scene; the retained scene resyncs as a whole.
             if relayout {
                 self.sync_frame_hooks(store, &dirty[..n]);
-                self.sync_full_scene(store);
+                self.sync_layout_delta(store, &dirty[..n]);
             } else {
                 self.sync_frame_hooks(store, &dirty[..n]);
                 self.update_scene_paint_nodes(store, &dirty[..n]);

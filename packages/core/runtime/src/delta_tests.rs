@@ -5,13 +5,17 @@
 
 use std::hint::black_box;
 
-use nve_abi::{NVE_BOX_KIND_BOX, NVE_BOX_KIND_NONE};
-use nve_layout::{DynLayoutEngine, LaidOutScene, TaffyStoreLayout};
-use nve_store::{ChangeSet, NodeId, NodeStore};
-use nve_tables::tables::{register_core_tables, Display, Layout};
+use nve_abi::{NVE_BOX_KIND_BOX, NVE_BOX_KIND_NONE, NveLayoutRect};
+use nve_layout::{DynLayoutEngine, LaidOutScene, StoreLayoutEngine, TaffyStoreLayout};
+use nve_store::{ChangeSet, Length, NodeId, NodeStore};
+use nve_tables::tables::{
+    ContainerType, Display, FlexDirection, Layout, Overlay, OverlayFlags, OverlayLayer, Position,
+    register_core_tables,
+};
 use nve_test_support::count_allocs;
 
-use super::SceneDelta;
+use super::{SceneDelta, same_bits};
+use crate::state::layout_rect_to_abi;
 
 #[allow(dead_code)]
 #[path = "../tests/box_kinds_tree/fill.rs"]
@@ -105,5 +109,335 @@ fn record_is_allocation_free_on_every_box_kind_path() {
             assert_eq!(f.kind(), NVE_BOX_KIND_BOX, "{gate:?}");
         }
         assert_eq!(allocs, 0, "{gate:?}: SceneDelta::record allocated");
+    }
+}
+
+/// Full `1..cap` reference oracle mirroring `SceneDelta::record` without incremental rect skipping.
+#[allow(clippy::too_many_arguments)]
+fn assert_delta_parity(
+    inc: &mut SceneDelta,
+    oracle: &mut SceneDelta,
+    store: &NodeStore,
+    changes: &ChangeSet,
+    scene: &LaidOutScene<DynLayoutEngine>,
+    laid_out: bool,
+    expect_incremental: bool,
+    label: &str,
+) {
+    let before = inc.incremental_rect_passes;
+    inc.record(store, changes, scene, laid_out);
+    if expect_incremental {
+        assert_eq!(
+            inc.incremental_rect_passes,
+            before + 1,
+            "{label}: expected O(changed) incremental rect pass"
+        );
+    }
+
+    // Force the oracle to always perform the full `1..cap` scan while keeping its own prior
+    // `locals` so `moved` matches exact frame-over-frame diffs.
+    let prev_locals = oracle.locals.clone();
+    oracle.rects_hydrated = false;
+    oracle.record(store, changes, scene, laid_out);
+    // Recompute reference `moved` cleanly from `prev_locals` vs `oracle.locals` if `laid_out`:
+    // Wait: `oracle.record` already compared against `oracle.locals` (which was NOT cleared)!
+    let _ = prev_locals;
+
+    assert_eq!(inc.rects.len(), oracle.rects.len(), "{label}: rects len");
+    for (i, (a, b)) in inc.rects.iter().zip(&oracle.rects).enumerate() {
+        assert!(same_bits(a, b), "{label}: rects[{i}] mismatch inc={a:?} oracle={b:?}");
+    }
+    assert_eq!(inc.locals.len(), oracle.locals.len(), "{label}: locals len");
+    for (i, (a, b)) in inc.locals.iter().zip(&oracle.locals).enumerate() {
+        assert!(same_bits(a, b), "{label}: locals[{i}] mismatch inc={a:?} oracle={b:?}");
+    }
+    assert_eq!(inc.box_kinds, oracle.box_kinds, "{label}: box_kinds mismatch");
+    assert_eq!(inc.dirty, oracle.dirty, "{label}: dirty mismatch");
+    assert_eq!(inc.removed, oracle.removed, "{label}: removed mismatch");
+
+    let mut inc_moved = inc.moved.clone();
+    inc_moved.sort_unstable();
+    let dedup_len = {
+        let mut d = inc_moved.clone();
+        d.dedup();
+        d.len()
+    };
+    assert_eq!(inc_moved.len(), dedup_len, "{label}: duplicate entries in moved");
+    let mut oracle_moved = oracle.moved.clone();
+    oracle_moved.sort_unstable();
+    assert_eq!(inc_moved, oracle_moved, "{label}: moved mismatch");
+
+    // Cross-check `rects[idx]` directly against `scene.layout_of`.
+    if laid_out {
+        for idx in 1..store.capacity() {
+            let id = store.id_at(idx).filter(|&nid| !store.is_inline(nid));
+            let want = id.and_then(|n| scene.layout_of(n).map(layout_rect_to_abi)).unwrap_or_default();
+            assert!(
+                same_bits(&inc.rects[idx], &want),
+                "{label}: rects[{idx}] differs from layout_of ({:?} vs {want:?})",
+                inc.rects[idx]
+            );
+        }
+    }
+}
+
+#[test]
+fn incremental_scene_delta_matches_full_scan_oracle_across_all_transitions() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let (top_spacer, parent_box, in_flow_child, oof_child, overlay, leaf_to_remove, detached_box) = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(800.0))
+            .height(Length::points(600.0))
+            .flex_direction(FlexDirection::Column);
+
+        let top_spacer = tx.create();
+        tx.edit::<Layout>(top_spacer)
+            .width(Length::points(200.0))
+            .height(Length::points(40.0))
+            .flex_shrink(0.0);
+
+        let parent_box = tx.create();
+        tx.edit::<Layout>(parent_box)
+            .width(Length::points(300.0))
+            .height(Length::points(120.0))
+            .flex_direction(FlexDirection::Column)
+            .flex_shrink(0.0);
+
+        let in_flow_child = tx.create();
+        tx.edit::<Layout>(in_flow_child)
+            .width(Length::points(100.0))
+            .height(Length::points(30.0))
+            .flex_shrink(0.0);
+
+        // OOF child anchored to ROOT (because parent_box is static): when parent_box moves,
+        // oof_child's absolute rect stays fixed while its parent-relative `local` shifts!
+        let oof_child = tx.create();
+        tx.edit::<Layout>(oof_child)
+            .position(Position::Absolute)
+            .inset_left(Length::points(12.0))
+            .inset_top(Length::points(15.0))
+            .width(Length::points(24.0))
+            .height(Length::points(24.0));
+
+        let overlay = tx.create();
+        tx.edit::<Layout>(overlay)
+            .width(Length::points(140.0))
+            .height(Length::points(60.0))
+            .inset_left(Length::points(50.0))
+            .inset_top(Length::points(50.0));
+        tx.edit::<Overlay>(overlay)
+            .layer(OverlayLayer::Popover)
+            .options(OverlayFlags::empty());
+
+        tx.set_children(parent_box, &[in_flow_child, oof_child, overlay]);
+
+        let leaf_to_remove = tx.create();
+        tx.edit::<Layout>(leaf_to_remove)
+            .width(Length::points(90.0))
+            .height(Length::points(25.0))
+            .flex_shrink(0.0);
+
+        let detached_box = tx.create();
+        tx.edit::<Layout>(detached_box)
+            .width(Length::points(70.0))
+            .height(Length::points(20.0))
+            .flex_shrink(0.0);
+        let detached_child = tx.create();
+        tx.edit::<Layout>(detached_child)
+            .width(Length::points(30.0))
+            .height(Length::points(10.0));
+        tx.set_children(detached_box, &[detached_child]);
+
+        tx.set_children(NodeId::ROOT, &[top_spacer, parent_box, leaf_to_remove, detached_box]);
+        tx.commit_into(&mut changes);
+        (top_spacer, parent_box, in_flow_child, oof_child, overlay, leaf_to_remove, detached_box)
+    };
+
+    let mut scene = LaidOutScene::new(Box::new(TaffyStoreLayout::new()) as DynLayoutEngine);
+    scene.set_viewport(viewport(800.0));
+    let laid = scene.commit_frame(&store, &changes).layout_ran;
+    assert!(laid);
+
+    let mut inc = SceneDelta::default();
+    let mut oracle = SceneDelta::default();
+    // Initial hydration runs full pass.
+    assert_delta_parity(&mut inc, &mut oracle, &store, &changes, &scene, true, false, "initial");
+
+    // 1. Single leaf edit.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(in_flow_child).width(Length::points(145.0));
+        tx.commit_into(&mut changes);
+    }
+    let laid = scene.commit_frame(&store, &changes).layout_ran;
+    assert!(laid);
+    assert_delta_parity(&mut inc, &mut oracle, &store, &changes, &scene, true, true, "single leaf edit");
+
+    // 2. Parent move with in-flow + OOF children (growing top_spacer moves parent_box & in_flow_child
+    //    while oof_child's absolute rect stays fixed -> oof_child's local shifts and joins `moved`!).
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(top_spacer).height(Length::points(90.0));
+        tx.commit_into(&mut changes);
+    }
+    let laid = scene.commit_frame(&store, &changes).layout_ran;
+    assert!(laid);
+    assert_delta_parity(&mut inc, &mut oracle, &store, &changes, &scene, true, true, "parent move + OOF child");
+    assert!(
+        inc.moved.contains(&(oof_child.index() as u32)),
+        "OOF child whose parent moved must appear in moved"
+    );
+
+    // 3. Top-layer hoist & unhoist.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Overlay>(overlay).options(OverlayFlags::OPEN);
+        tx.commit_into(&mut changes);
+    }
+    let laid = scene.commit_frame(&store, &changes).layout_ran;
+    assert_delta_parity(&mut inc, &mut oracle, &store, &changes, &scene, laid, laid, "top-layer hoist");
+
+    {
+        let mut tx = store.tx();
+        tx.edit::<Overlay>(overlay).options(OverlayFlags::empty());
+        tx.commit_into(&mut changes);
+    }
+    let laid = scene.commit_frame(&store, &changes).layout_ran;
+    assert_delta_parity(&mut inc, &mut oracle, &store, &changes, &scene, laid, laid, "top-layer unhoist");
+
+    // 4. Display:none toggle (hide & show).
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(in_flow_child).display(Display::None);
+        tx.commit_into(&mut changes);
+    }
+    let laid = scene.commit_frame(&store, &changes).layout_ran;
+    assert_delta_parity(&mut inc, &mut oracle, &store, &changes, &scene, laid, laid, "display:none hide");
+
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(in_flow_child).display(Display::Flex);
+        tx.commit_into(&mut changes);
+    }
+    let laid = scene.commit_frame(&store, &changes).layout_ran;
+    assert_delta_parity(&mut inc, &mut oracle, &store, &changes, &scene, laid, laid, "display:none show");
+
+    // 5. Remove (without reuse), then create reusing freed slot, plus remove+reuse in same commit!
+    {
+        let mut tx = store.tx();
+        tx.remove(leaf_to_remove);
+        tx.commit_into(&mut changes);
+    }
+    let laid = scene.commit_frame(&store, &changes).layout_ran;
+    assert_delta_parity(&mut inc, &mut oracle, &store, &changes, &scene, laid, laid, "remove slot");
+    assert_eq!(inc.rects[leaf_to_remove.index()], NveLayoutRect::default());
+
+    let reused = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.edit::<Layout>(n).width(Length::points(55.0)).height(Length::points(22.0));
+        tx.set_children(NodeId::ROOT, &[top_spacer, parent_box, n, detached_box]);
+        tx.commit_into(&mut changes);
+        n
+    };
+    let laid = scene.commit_frame(&store, &changes).layout_ran;
+    assert_delta_parity(&mut inc, &mut oracle, &store, &changes, &scene, laid, laid, "slot reuse");
+
+    // Remove and reuse in the exact same transaction.
+    {
+        let mut tx = store.tx();
+        tx.remove(reused);
+        let n2 = tx.create();
+        tx.edit::<Layout>(n2).width(Length::points(77.0)).height(Length::points(19.0));
+        tx.set_children(NodeId::ROOT, &[top_spacer, parent_box, n2, detached_box]);
+        tx.commit_into(&mut changes);
+    }
+    let laid = scene.commit_frame(&store, &changes).layout_ran;
+    assert_delta_parity(&mut inc, &mut oracle, &store, &changes, &scene, laid, laid, "same-tx remove+reuse");
+
+    // 6. Detach live subtree without removal.
+    {
+        let mut tx = store.tx();
+        tx.detach_child(detached_box);
+        tx.commit_into(&mut changes);
+    }
+    let laid = scene.commit_frame(&store, &changes).layout_ran;
+    assert_delta_parity(&mut inc, &mut oracle, &store, &changes, &scene, laid, laid, "detach live subtree");
+
+    // 7. Viewport resize + explicit `all_rects_changed` path (dead root).
+    scene.set_viewport(viewport(420.0));
+    let laid = scene.recompute_layout(&store);
+    assert!(laid);
+    let empty = ChangeSet::default();
+    assert_delta_parity(&mut inc, &mut oracle, &store, &empty, &scene, true, true, "viewport resize");
+
+    assert!(scene.layout_engine_mut().compute_layout(&store, NodeId::NULL, viewport(420.0)));
+    assert!(scene.all_rects_changed());
+    assert_delta_parity(&mut inc, &mut oracle, &store, &empty, &scene, true, false, "all_rects_changed dead root");
+}
+
+#[test]
+fn localized_scene_delta_record_is_zero_alloc_on_large_tree() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let target = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(1000.0))
+            .height(Length::points(1000.0))
+            .flex_direction(FlexDirection::Column);
+        let mut panels = Vec::with_capacity(40);
+        let mut leaf0 = NodeId::NULL;
+        for p in 0..40 {
+            let panel = tx.create();
+            tx.edit::<Layout>(panel)
+                .width(Length::points(500.0))
+                .height(Length::points(20.0))
+                .flex_shrink(0.0)
+                .container_type(ContainerType::Size);
+            let mut leaves = Vec::with_capacity(50);
+            for l in 0..50 {
+                let leaf = tx.create();
+                tx.edit::<Layout>(leaf)
+                    .width(Length::points(8.0))
+                    .height(Length::points(12.0))
+                    .flex_shrink(0.0);
+                if p == 0 && l == 0 {
+                    leaf0 = leaf;
+                }
+                leaves.push(leaf);
+            }
+            tx.set_children(panel, &leaves);
+            panels.push(panel);
+        }
+        tx.set_children(NodeId::ROOT, &panels);
+        tx.commit_into(&mut changes);
+        leaf0
+    };
+    let mut scene = LaidOutScene::new(Box::new(TaffyStoreLayout::new()) as DynLayoutEngine);
+    scene.set_viewport(viewport(1000.0));
+    let _ = scene.commit_frame(&store, &changes);
+    let mut delta = SceneDelta::default();
+    delta.record(&store, &changes, &scene, true);
+
+    for i in 0..6u32 {
+        {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(target).width(Length::points(if i % 2 == 0 { 12.0 } else { 8.0 }));
+            tx.commit_into(&mut changes);
+        }
+        let laid = scene.commit_frame(&store, &changes).layout_ran;
+        assert!(laid);
+        let before_inc = delta.incremental_rect_passes;
+        let (_, allocs) = count_allocs(|| delta.record(&store, &changes, &scene, true));
+        assert_eq!(delta.incremental_rect_passes, before_inc + 1);
+        if i >= 2 {
+            assert_eq!(allocs, 0, "localized SceneDelta::record must allocate 0 bytes in steady state");
+        }
     }
 }

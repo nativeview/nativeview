@@ -274,7 +274,7 @@ impl CompositorScene {
 
     /// Resolves inherited `(effective_hidden, parent_text)` for `id`, folding through any
     /// intermediate `display: contents` ancestors back to `meta.parent_chunk`.
-    fn resolve_parent_inheritance<L: StoreLayoutEngine>(
+    pub(super) fn resolve_parent_inheritance<L: StoreLayoutEngine>(
         &self,
         env: &SceneSyncEnv<'_, L>,
         id: NodeId,
@@ -326,18 +326,32 @@ impl CompositorScene {
     pub(super) fn reemit_dirty_nodes_with_inheritance<L: StoreLayoutEngine>(
         &mut self,
         env: &SceneSyncEnv<'_, L>,
+        inspector_heat: Option<&mut InspectorHeatTracker>,
+    ) {
+        self.reemit_dirty_nodes(env, None, inspector_heat);
+    }
+
+    pub(super) fn reemit_dirty_nodes<L: StoreLayoutEngine>(
+        &mut self,
+        env: &SceneSyncEnv<'_, L>,
+        layout_delta: Option<(u64, usize)>,
         mut inspector_heat: Option<&mut InspectorHeatTracker>,
     ) {
-        self.begin_resort_scopes();
+        let is_layout = layout_delta.is_some();
+        if !is_layout {
+            self.begin_resort_scopes();
+        }
         let style_src = SkiaStackingStyleSource::new(env.layout_tree, env.frame_hooks);
         let mut needs_stacking_rebuild = false;
         let mut cursor = 0usize;
         while cursor < self.dirty_nodes_scratch.len() {
             let id = self.dirty_nodes_scratch[cursor];
+            let propagated = layout_delta.is_some_and(|(_, initial_len)| cursor >= initial_len);
             cursor += 1;
 
             let Some(cidx) = self.live_chunk_idx(id) else {
-                if env.store.is_live(id)
+                if (!is_layout || propagated)
+                    && env.store.is_live(id)
                     && is_node_display_contents_effective(env.store, env.layout_tree, id)
                 {
                     for &cid in env.store.children(id) {
@@ -345,7 +359,9 @@ impl CompositorScene {
                             self.enqueue_dirty_child(cid);
                         }
                     }
-                    needs_stacking_rebuild = true;
+                    if !is_layout {
+                        needs_stacking_rebuild = true;
+                    }
                 }
                 continue;
             };
@@ -357,8 +373,30 @@ impl CompositorScene {
             env.frame_hooks.apply_visual(id, &mut style);
 
             let tf = &mut self.props.transforms[cidx.index()];
-            let width = tf.width;
-            let height = tf.height;
+            let (width, height, prev_size_eq) = if is_layout {
+                let Some(base_rect) = env.layout_tree.layout_of(id) else {
+                    continue;
+                };
+                let resolved_overlay = env.layout_tree.scene().resolved_overlay(id);
+                let (w, h) = resolved_overlay
+                    .map_or((base_rect.width, base_rect.height), |ro| (ro.width, ro.height));
+                let eq = tf.width.to_bits() == w.to_bits() && tf.height.to_bits() == h.to_bits();
+                tf.base_x = base_rect.x;
+                tf.base_y = base_rect.y;
+                tf.width = w;
+                tf.height = h;
+                if let Some(ro) = resolved_overlay {
+                    tf.sticky_x = ro.origin_x - base_rect.x;
+                    tf.sticky_y = ro.origin_y - base_rect.y;
+                } else if tf.is_sticky() {
+                    let (sx, sy) = env.layout_tree.compute_sticky_delta(env.store, id);
+                    tf.sticky_x = sx;
+                    tf.sticky_y = sy;
+                }
+                (w, h, eq)
+            } else {
+                (tf.width, tf.height, true)
+            };
             let was_has_tf = tf.has_transform();
             let is_top_layer = tf.is_top_layer();
             let eff_tf = env.frame_hooks.resolve_transform(
@@ -370,8 +408,10 @@ impl CompositorScene {
             let clip = &mut self.props.clips[cidx.index()];
             let prev_clips = clip.clips_children;
             clip.radius = style.border_radius.max(0.0);
-            clip.clips_children = !style_src.is_display_contents(env.store, id)
-                && style_src.clips_overflow(env.store, id);
+            if !is_layout {
+                clip.clips_children = !style_src.is_display_contents(env.store, id)
+                    && style_src.clips_overflow(env.store, id);
+            }
 
             let effective_hidden = style_src.visibility_hidden(env.store, id, parent_hidden);
             let eff = &mut self.props.effects[cidx.index()];
@@ -379,40 +419,41 @@ impl CompositorScene {
             eff.opacity = style.opacity;
             eff.effective_hidden = effective_hidden;
 
-            let cur_pos = style_src.position_of(env.store, id);
-            let cur_disp = style_src.display_of(env.store, id);
-            let pos_disp_changed =
-                meta.pos_display_bits() != NodeChunkMeta::encode_pos_display(cur_pos, cur_disp);
-            if pos_disp_changed {
-                meta.set_pos_display(cur_pos, cur_disp);
-                if !is_top_layer {
-                    if cur_pos == Position::Sticky {
-                        tf.flags |= TF_IS_STICKY;
-                        let (sx, sy) = env.layout_tree.compute_sticky_delta(env.store, id);
-                        tf.sticky_x = sx;
-                        tf.sticky_y = sy;
-                    } else {
-                        tf.flags &= !TF_IS_STICKY;
-                        tf.sticky_x = 0.0;
-                        tf.sticky_y = 0.0;
+            if !is_layout {
+                let cur_pos = style_src.position_of(env.store, id);
+                let cur_disp = style_src.display_of(env.store, id);
+                let pos_disp_changed =
+                    meta.pos_display_bits() != NodeChunkMeta::encode_pos_display(cur_pos, cur_disp);
+                if pos_disp_changed {
+                    meta.set_pos_display(cur_pos, cur_disp);
+                    if !is_top_layer {
+                        if cur_pos == Position::Sticky {
+                            tf.flags |= TF_IS_STICKY;
+                            let (sx, sy) = env.layout_tree.compute_sticky_delta(env.store, id);
+                            tf.sticky_x = sx;
+                            tf.sticky_y = sy;
+                        } else {
+                            tf.flags &= !TF_IS_STICKY;
+                            tf.sticky_x = 0.0;
+                            tf.sticky_y = 0.0;
+                        }
                     }
                 }
-            }
-
-            let was_real_sc = meta.is_real_sc();
-            let (is_real_sc, sc_z, has_tf) =
-                resolve_node_sc_state(env.store, &style_src, id, is_top_layer);
-            if was_real_sc != is_real_sc
-                || was_has_tf != has_tf
-                || prev_clips != clip.clips_children
-                || prev_hidden != effective_hidden
-                || pos_disp_changed
-            {
-                needs_stacking_rebuild = true;
-            } else if is_real_sc
-                && let Some(owner_scope) = self.stacking.update_sc_item_z(id, sc_z)
-            {
-                self.enqueue_resort_scope(owner_scope);
+                let was_real_sc = meta.is_real_sc();
+                let (is_real_sc, sc_z, has_tf) =
+                    resolve_node_sc_state(env.store, &style_src, id, is_top_layer);
+                if was_real_sc != is_real_sc
+                    || was_has_tf != has_tf
+                    || prev_clips != clip.clips_children
+                    || prev_hidden != effective_hidden
+                    || pos_disp_changed
+                {
+                    needs_stacking_rebuild = true;
+                } else if is_real_sc
+                    && let Some(owner_scope) = self.stacking.update_sc_item_z(id, sc_z)
+                {
+                    self.enqueue_resort_scope(owner_scope);
+                }
             }
 
             let resolved_text = resolve_node_text_style(
@@ -425,22 +466,46 @@ impl CompositorScene {
             );
             let new_inherit_hash = compute_inherit_hash(resolved_text, effective_hidden);
             let inherit_changed = new_inherit_hash != meta.child_inherit_hash;
+            let node_needs_emit = match layout_delta {
+                Some((cur_touched, _)) => {
+                    !prev_size_eq
+                        || inherit_changed
+                        || meta.plugin_epoch != env.plugin_epoch_of(id)
+                        || self
+                            .touched_epoch_marks
+                            .get(id.index())
+                            .copied()
+                            .unwrap_or(0)
+                            == cur_touched
+                        || propagated
+                }
+                None => true,
+            };
             meta.resolved_text = resolved_text;
             meta.child_inherit_hash = new_inherit_hash;
 
-            env.emit_chunk_local_ops(
-                id,
-                width,
-                height,
-                &style,
-                resolved_text,
-                effective_hidden,
-                &mut self.arenas,
-                &mut meta,
-            );
-            self.stats.chunks_emitted += 1;
-            if let Some(heat) = inspector_heat.as_deref_mut() {
-                heat.record_paint_reemit(id, SceneDirtyKind::PaintOnly);
+            if node_needs_emit {
+                env.emit_chunk_local_ops(
+                    id,
+                    width,
+                    height,
+                    &style,
+                    resolved_text,
+                    effective_hidden,
+                    &mut self.arenas,
+                    &mut meta,
+                );
+                self.stats.chunks_emitted += 1;
+                if let Some(heat) = inspector_heat.as_deref_mut() {
+                    heat.record_paint_reemit(
+                        id,
+                        if is_layout {
+                            SceneDirtyKind::LayoutOrTree
+                        } else {
+                            SceneDirtyKind::PaintOnly
+                        },
+                    );
+                }
             }
             self.chunks[cidx.index()] = meta;
             self.mark_dirty_done(id);
@@ -454,10 +519,12 @@ impl CompositorScene {
             }
         }
 
-        if needs_stacking_rebuild {
-            self.rebuild_stacking_plan(env);
-        } else {
-            self.flush_resort_scopes();
+        if !is_layout {
+            if needs_stacking_rebuild {
+                self.rebuild_stacking_plan(env);
+            } else {
+                self.flush_resort_scopes();
+            }
         }
         self.arenas.maybe_compact(&mut self.chunks);
     }

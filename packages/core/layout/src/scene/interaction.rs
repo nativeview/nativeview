@@ -3,7 +3,7 @@
 //! [`LaidOutScene`] consumers.
 
 use nve_engine::InteractionTracker;
-use nve_store::{NodeId, NodeStore, RowPatchView};
+use nve_store::{NodeId, NodeStore, ResolvedRow, ResourceId, Rgba, RowPatchView};
 use nve_tables::interaction::{
     CursorKind, FocusModality, InteractionState,
 };
@@ -11,7 +11,8 @@ use nve_tables::snapshots::{
     LayoutSnapshot, VisualSnapshot, apply_patch_view_to_layout, apply_patch_view_to_visual,
 };
 use nve_tables::tables::{
-    DragDrop, InputKind, Interaction, Link, PointerCaptureMode, TextInput, paint_of_box,
+    DragDrop, InputKind, Interaction, Link, PointerCaptureMode, TextAlign, TextInput, Typography,
+    Visual, paint_of_box,
 };
 
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
@@ -231,6 +232,72 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             apply_patch_view_to_visual(pv, &mut visual);
         });
         (layout, paint_of_box(store, id, visual))
+    }
+
+    /// Resolves the effective `BackgroundFillRes` resource id for `id`, respecting responsive and
+    /// state-rule patches (including solid `background` overrides clearing a base gradient).
+    #[inline]
+    pub fn effective_background_fill_res(&self, store: &NodeStore, id: NodeId) -> Option<ResourceId> {
+        let mut patched: Option<ResourceId> = None;
+        self.visit_effective_patches(store, id, |pv| {
+            if let Some(rid) = pv.get_res_id(Visual::BACKGROUND_FILL) {
+                patched = Some(rid);
+            } else if pv.get_prop(Visual::BACKGROUND).is_some() {
+                patched = Some(ResourceId::NONE);
+            }
+        });
+        match patched {
+            Some(rid) => (!rid.is_none()).then_some(rid),
+            None => store
+                .try_row::<Visual>(id)
+                .map(|v| v.background_fill())
+                .filter(|rid| !rid.is_none()),
+        }
+    }
+
+    /// Resolves inherited `(font_weight, text_align, text_color, font_size)` for `id` using
+    /// branchless `ResolvedRow<Typography>` over `parent_text`, layered with responsive/state
+    /// patches and an optional animated text color override.
+    #[inline]
+    pub fn resolve_text_style_fields(
+        &self,
+        store: &NodeStore,
+        id: NodeId,
+        style: &VisualSnapshot,
+        parent_text: Option<(u16, TextAlign, Rgba, f32)>,
+        color_hooked: bool,
+    ) -> (u16, TextAlign, Rgba, f32) {
+        let mut parent_row = ResolvedRow::<Typography>::root(store);
+        if let Some((w, align, color, size)) = parent_text {
+            parent_row.override_prop(Typography::COLOR, color);
+            parent_row.override_prop(Typography::FONT_SIZE, size);
+            parent_row.override_prop(Typography::FONT_WEIGHT, w);
+            parent_row.override_prop(Typography::TEXT_ALIGN, align);
+        }
+        let resolved_typo = ResolvedRow::<Typography>::resolve(store, id, &parent_row);
+        let typo = resolved_typo.get();
+        let (mut color_ov, mut size_ov, mut weight_ov, mut align_ov) =
+            (color_hooked, false, None, None);
+        self.visit_effective_patches(store, id, |pv| {
+            if pv.get_prop(Typography::COLOR).is_some() {
+                color_ov = true;
+            }
+            if pv.get_prop(Typography::FONT_SIZE).is_some() {
+                size_ov = true;
+            }
+            if let Some(w) = pv.get_prop(Typography::FONT_WEIGHT) {
+                weight_ov = Some(w);
+            }
+            if let Some(a) = pv.get_prop(Typography::TEXT_ALIGN) {
+                align_ov = Some(a);
+            }
+        });
+        (
+            weight_ov.unwrap_or_else(|| typo.font_weight()),
+            align_ov.unwrap_or_else(|| typo.text_align()),
+            if color_ov { Rgba::from(style.text_color) } else { typo.color() },
+            if size_ov { style.font_size } else { typo.font_size() },
+        )
     }
 
     fn local_cursor_of(&self, store: &NodeStore, id: NodeId) -> CursorKind {

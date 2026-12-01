@@ -45,22 +45,30 @@ pub(crate) struct SceneDelta {
     /// The top-layer roots hoisted by the last recorded frame, and this frame's (reused).
     hoisted: Vec<NodeId>,
     hoisted_next: Vec<NodeId>,
+    /// Nodes whose top-layer hoisted membership transitioned this frame (reused).
+    top_layer_changed: Vec<NodeId>,
     /// The scene's `(responsive_epoch, interaction_epoch)` that `box_kinds` reflects; `None`
     /// until the first frame after a reset, which resolves every slot once.
     kind_epochs: Option<(u64, u64)>,
+    /// `true` once a full `1..cap` pass has hydrated `rects`/`locals` since the last reset.
+    rects_hydrated: bool,
     pub(crate) dirty: Vec<u32>,
     pub(crate) moved: Vec<u32>,
     pub(crate) removed: Vec<u32>,
     /// `epoch` once a slot joined `dirty` or `moved` this frame.
     stamp: Vec<u32>,
+    /// `epoch` once a slot's `rects`/`locals` were updated this frame.
+    rect_stamp: Vec<u32>,
     epoch: u32,
     /// `epoch` once a slot is a root of, or was visited by, this frame's inherited-typography
     /// walk.
     inherit_stamp: Vec<u32>,
     /// Deduplicated roots of this frame's inherited-typography walk (reused).
     inherit_roots: Vec<NodeId>,
-    /// Reusable DFS stack of the inherited-typography walk.
+    /// Reusable DFS stack of the inherited-typography and detached-subtree walks.
     inherit_stack: Vec<NodeId>,
+    /// Count of O(changed) incremental rect passes taken (diagnostic/test assertion).
+    pub(crate) incremental_rect_passes: u64,
 }
 
 impl SceneDelta {
@@ -78,7 +86,9 @@ impl SceneDelta {
         self.locals.clear();
         self.box_kinds.clear();
         self.kind_epochs = None;
+        self.rects_hydrated = false;
         self.hoisted.clear();
+        self.top_layer_changed.clear();
     }
 
     /// Records one committed frame of `scene`. Rects are re-read only when `laid_out`
@@ -92,8 +102,6 @@ impl SceneDelta {
         laid_out: bool,
     ) {
         let paragraphs = scene.paragraphs();
-        let top_layer = scene.top_layer();
-        let layout_of = |id| scene.layout_of(id).map(layout_rect_to_abi);
         let cap = store.capacity();
         self.rects.resize(cap, NveLayoutRect::default());
         self.locals.resize(cap, NveLayoutRect::default());
@@ -101,9 +109,13 @@ impl SceneDelta {
         if self.stamp.len() < cap {
             self.stamp.resize(cap, 0);
         }
+        if self.rect_stamp.len() < cap {
+            self.rect_stamp.resize(cap, 0);
+        }
         self.epoch = self.epoch.wrapping_add(1);
         if self.epoch == 0 {
             self.stamp.fill(0);
+            self.rect_stamp.fill(0);
             self.inherit_stamp.fill(0);
             self.epoch = 1;
         }
@@ -143,27 +155,109 @@ impl SceneDelta {
         if !laid_out {
             return;
         }
-        // One pass: the parent's new rect comes from `layout_of` (a parent may sit at a higher
-        // slot than its child, so `rects` may not hold it yet).
-        for idx in 1..cap {
-            let id = store.id_at(idx).filter(|&nid| !store.is_inline(nid));
-            let r = id.and_then(layout_of).unwrap_or_default();
-            self.rects[idx] = r;
-            // Dead and inline slots reset to the default box, so reused or promoted slots compare
-            // against nothing.
-            let local = match id {
-                None => NveLayoutRect::default(),
-                Some(id) if top_layer.is_hoisted(id) => r,
-                Some(id) => match store.parent(id).and_then(layout_of) {
-                    Some(p) => NveLayoutRect { x: r.x - p.x, y: r.y - p.y, ..r },
-                    None => r,
-                },
-            };
-            if !same_bits(&self.locals[idx], &local) {
-                self.locals[idx] = local;
-                if id.is_some() {
-                    self.mark(idx, false);
+        if !self.rects_hydrated || scene.all_rects_changed() {
+            for idx in 1..cap {
+                self.update_rect_slot(store, scene, idx);
+            }
+            self.rects_hydrated = true;
+            return;
+        }
+        self.incremental_rect_passes += 1;
+        for &id in scene.changed_rects() {
+            self.update_rect_slot(store, scene, id.index());
+            if store.is_live(id) && !store.is_inline_context_root(id) {
+                for &child in store.children(id) {
+                    if !store.is_inline(child) {
+                        self.update_rect_slot(store, scene, child.index());
+                    }
                 }
+            }
+        }
+        for &id in changes
+            .created
+            .iter()
+            .chain(&changes.removed)
+            .chain(&changes.touched)
+        {
+            self.update_rect_slot(store, scene, id.index());
+            // A live subtree detached without removal (`detach_child` / `set_children`) is no
+            // longer reached by layout; clear its descendants' published rects/locals to match.
+            if id != NodeId::ROOT
+                && store.is_live(id)
+                && store.parent(id).is_none()
+                && scene.layout_of(id).is_none()
+                && !store.is_inline_context_root(id)
+                && !store.children(id).is_empty()
+            {
+                self.inherit_stack.clear();
+                self.inherit_stack.extend_from_slice(store.children(id));
+                while let Some(desc) = self.inherit_stack.pop() {
+                    if !store.is_live(desc) || store.is_inline(desc) {
+                        continue;
+                    }
+                    self.update_rect_slot(store, scene, desc.index());
+                    if !store.is_inline_context_root(desc) {
+                        self.inherit_stack.extend_from_slice(store.children(desc));
+                    }
+                }
+            }
+        }
+        for &id in &changes.children {
+            self.update_rect_slot(store, scene, id.index());
+            if store.is_live(id) && !store.is_inline_context_root(id) {
+                for &child in store.children(id) {
+                    if !store.is_inline(child) {
+                        self.update_rect_slot(store, scene, child.index());
+                    }
+                }
+            }
+        }
+        for i in 0..self.top_layer_changed.len() {
+            let id = self.top_layer_changed[i];
+            self.update_rect_slot(store, scene, id.index());
+        }
+        if let Some(paras) = paragraphs {
+            for &id in paras
+                .inline_to_box_transitions()
+                .iter()
+                .chain(paras.box_to_inline_transitions())
+            {
+                self.update_rect_slot(store, scene, id.index());
+            }
+        }
+    }
+
+    /// Updates published `rects[idx]` and `locals[idx]` once per frame (deduplicated via
+    /// `rect_stamp`), resetting dead and inline slots to default so reused or promoted slots
+    /// compare against nothing.
+    #[inline]
+    fn update_rect_slot(
+        &mut self,
+        store: &NodeStore,
+        scene: &LaidOutScene<DynLayoutEngine>,
+        idx: usize,
+    ) {
+        if idx == 0 || idx >= self.rects.len() || self.rect_stamp[idx] == self.epoch {
+            return;
+        }
+        self.rect_stamp[idx] = self.epoch;
+        let top_layer = scene.top_layer();
+        let layout_of = |id| scene.layout_of(id).map(layout_rect_to_abi);
+        let id = store.id_at(idx).filter(|&nid| !store.is_inline(nid));
+        let r = id.and_then(layout_of).unwrap_or_default();
+        self.rects[idx] = r;
+        let local = match id {
+            None => NveLayoutRect::default(),
+            Some(id) if top_layer.is_hoisted(id) => r,
+            Some(id) => match store.parent(id).and_then(layout_of) {
+                Some(p) => NveLayoutRect { x: r.x - p.x, y: r.y - p.y, ..r },
+                None => r,
+            },
+        };
+        if !same_bits(&self.locals[idx], &local) {
+            self.locals[idx] = local;
+            if id.is_some() {
+                self.mark(idx, false);
             }
         }
     }
@@ -227,12 +321,14 @@ impl SceneDelta {
     /// re-place them through their ordinary dirty path instead of each diffing the hoisted set.
     /// O(open overlays²), zero allocations once warm.
     fn mark_top_layer_transitions(&mut self, store: &NodeStore, scene: &LaidOutScene<DynLayoutEngine>) {
+        self.top_layer_changed.clear();
         self.hoisted_next.clear();
         self.hoisted_next.extend(scene.open_overlays().iter().map(|ro| ro.node));
         let (prev, next) = (std::mem::take(&mut self.hoisted), std::mem::take(&mut self.hoisted_next));
         let entered = next.iter().filter(|id| !prev.contains(id));
         let left = prev.iter().filter(|id| !next.contains(id));
         for &id in entered.chain(left) {
+            self.top_layer_changed.push(id);
             if !store.is_live(id) {
                 continue;
             }

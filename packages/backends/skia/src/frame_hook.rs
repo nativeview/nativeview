@@ -4,7 +4,7 @@
 
 use nve_tables::snapshots::VisualSnapshot;
 use nve_tables::transform::Transform2D;
-use nve_layout::{CommitHooks, LaidOutScene, StoreLayoutEngine};
+use nve_layout::{CommitHooks, LaidOutScene, StackingOverrides, StoreLayoutEngine};
 use nve_store::{ChangeSet, NodeId, NodeStore};
 
 use crate::SkiaBackend;
@@ -206,6 +206,23 @@ impl SkiaFrameHooks {
         for h in &mut self.hooks {
             h.reset();
         }
+    }
+}
+
+impl StackingOverrides for &SkiaFrameHooks {
+    #[inline]
+    fn resolve_transform(&self, id: NodeId, base: Option<Transform2D>) -> Option<Transform2D> {
+        SkiaFrameHooks::resolve_transform(self, id, base)
+    }
+
+    #[inline]
+    fn resolve_opacity(&self, id: NodeId, base: f32) -> f32 {
+        if self.is_empty() {
+            return base;
+        }
+        let mut snap = VisualSnapshot { opacity: base, ..VisualSnapshot::default() };
+        self.apply_visual(id, &mut snap);
+        snap.opacity
     }
 }
 

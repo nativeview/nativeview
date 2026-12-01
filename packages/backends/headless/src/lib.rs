@@ -183,36 +183,22 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
             depth: usize,
             out: &mut String,
         ) {
-            for _ in 0..depth {
-                out.push_str("  ");
-            }
             let r = backend.layout_of(id).unwrap_or_default();
-            let _ = write!(
-                out,
-                "Node#{} ({:.0},{:.0} {:.0}×{:.0})",
-                id.raw(),
-                r.x,
-                r.y,
-                r.width,
-                r.height
-            );
-            if let Some(dbg) = store.try_row::<nve_tables::tables::DebugId>(id) {
-                let tid = dbg.test_id();
-                if !tid.is_empty() {
-                    let _ = write!(out, " [{tid}]");
-                }
+            let _ = write!(out, "{:indent$}Node#{} ({:.0},{:.0} {:.0}×{:.0})", "", id.raw(), r.x, r.y, r.width, r.height, indent = depth * 2);
+            if let Some(dbg) = store.try_row::<nve_tables::tables::DebugId>(id)
+                && !dbg.test_id().is_empty()
+            {
+                let _ = write!(out, " [{}]", dbg.test_id());
             }
-            if let Some(tc) = store.try_row::<nve_tables::tables::TextContent>(id) {
-                let t = tc.text();
-                if !t.is_empty() {
-                    let _ = write!(out, " \"{t}\"");
-                }
+            if let Some(tc) = store.try_row::<nve_tables::tables::TextContent>(id)
+                && !tc.text().is_empty()
+            {
+                let _ = write!(out, " \"{}\"", tc.text());
             }
-            if let Some(ti) = store.try_row::<nve_tables::tables::TextInput>(id) {
-                let v = ti.value();
-                if !v.is_empty() {
-                    let _ = write!(out, " value=\"{v}\"");
-                }
+            if let Some(ti) = store.try_row::<nve_tables::tables::TextInput>(id)
+                && !ti.value().is_empty()
+            {
+                let _ = write!(out, " value=\"{}\"", ti.value());
             }
             out.push('\n');
             for &child in store.children(id) {
@@ -244,6 +230,16 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
     #[inline]
     pub fn layout_of(&self, id: NodeId) -> Option<LayoutRect> {
         self.scene.layout_of(id)
+    }
+
+    #[inline]
+    pub fn changed_rects(&self) -> &[NodeId] {
+        self.scene.changed_rects()
+    }
+
+    #[inline]
+    pub fn all_rects_changed(&self) -> bool {
+        self.scene.all_rects_changed()
     }
 
     /// Formats a human-readable ASCII tree + layout rect dump of `store` for debugging and snapshot tests.

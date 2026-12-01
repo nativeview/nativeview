@@ -54,6 +54,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         store: &NodeStore,
         changes: &ChangeSet,
         viewport_dirty: bool,
+        layout_ran: bool,
         plugin_dirty_nodes: &[NodeId],
         plugin_base_epoch_changed: bool,
     ) -> SceneDirtyKind {
@@ -63,6 +64,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             changes,
             self.viewport,
             viewport_dirty,
+            layout_ran,
             plugin_dirty_nodes,
             plugin_base_epoch_changed,
             None,
@@ -124,9 +126,32 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         self.scene.update_dirty_paint_nodes(&env, nodes, None);
     }
 
+    pub(crate) fn reconcile_overlays_if_open(&mut self, store: &NodeStore) {
+        if !self.layout_tree.scene().open_overlays().is_empty() {
+            let frame_hooks = &self.frame_hooks;
+            self.layout_tree
+                .scene_mut()
+                .reconcile_overlays_with_transform(store, |id, base| {
+                    frame_hooks.resolve_transform(id, base)
+                });
+        }
+    }
+
+    pub(crate) fn sync_layout_delta(&mut self, store: &NodeStore, dirty_nodes: &[NodeId]) {
+        if !self.scene.is_initialized() {
+            self.sync_full_scene(store);
+            return;
+        }
+        if !self.frame_hooks.is_empty() {
+            self.reconcile_overlays_if_open(store);
+        }
+        let env = sync_env!(self, store);
+        self.scene.sync_layout_delta(&env, dirty_nodes, None);
+    }
+
     pub(crate) fn sync_full_scene(&mut self, store: &NodeStore) {
         let empty = ChangeSet::default();
-        self.sync_scene_for_commit(store, &empty, true, &[], true);
+        self.sync_scene_for_commit(store, &empty, true, true, &[], true);
     }
 
     pub(crate) fn bump_plugin_nodes_referencing_changed_resources(
@@ -160,41 +185,22 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             }
         };
 
-        let Some(desc) = store.table_desc(slot) else {
-            let words_per_row = rows.len() / row_count;
-            if words_per_row == 0 {
-                return;
-            }
-            for r in 0..row_count {
-                let owner = owners.get(r).copied().unwrap_or(NodeId::NULL);
-                if owner.is_null() {
-                    continue;
-                }
-                let row_base = r * words_per_row;
-                let row_slice = &rows[row_base..row_base + words_per_row];
-                let references_changed = row_slice.iter().any(|&word| {
-                    let rid = nve_store::ResourceId(word);
-                    !rid.is_none() && is_changed(rid)
-                });
-                if references_changed {
-                    self.bump_plugin_epoch(owner);
-                    dirty_out.push(owner);
-                }
-            }
-            return;
-        };
-        let res_mask = desc.resource_words;
-        let words_per_row = desc.words();
+        let words_per_row = store
+            .table_desc(slot)
+            .map_or_else(|| rows.len() / row_count, |d| d.words());
+        let res_mask = store.table_desc(slot).map_or(u32::MAX, |d| d.resource_words);
         if res_mask == 0 || words_per_row == 0 {
             return;
         }
+        let max_bits = if words_per_row >= 32 { u32::MAX } else { (1u32 << words_per_row) - 1 };
+        let mask = res_mask & max_bits;
         for r in 0..row_count {
             let owner = owners.get(r).copied().unwrap_or(NodeId::NULL);
             if owner.is_null() {
                 continue;
             }
             let row_base = r * words_per_row;
-            let mut m = res_mask;
+            let mut m = mask;
             while m != 0 {
                 let w = m.trailing_zeros() as usize;
                 m &= m - 1;

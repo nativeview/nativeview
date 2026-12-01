@@ -66,6 +66,31 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
             .max(self.base_plugin_epoch)
     }
 
+    #[inline]
+    pub(super) fn build_scroll_property_node(
+        &self,
+        id: NodeId,
+        fallback_w: f32,
+        fallback_h: f32,
+    ) -> ScrollPropertyNode {
+        let (scroll_shift_x, scroll_shift_y) =
+            self.layout_tree.scene().compositor_scroll_shift(self.store, id);
+        let (scroll_raw_x, scroll_raw_y) = self.layout_tree.scene().scroll_offset(id);
+        let (overscroll_x, overscroll_y) = self.layout_tree.scene().scroll_overscroll(id);
+        let (content_w, content_h) = compute_scroll_content_size(self.store, self.layout_tree, id)
+            .unwrap_or((fallback_w, fallback_h));
+        ScrollPropertyNode {
+            scroll_shift_x,
+            scroll_shift_y,
+            scroll_raw_x,
+            scroll_raw_y,
+            content_w,
+            content_h,
+            overscroll_x,
+            overscroll_y,
+        }
+    }
+
     /// Populates `TransformNode`, `ClipNode`, `EffectNode`, and (sparsely) `scrolls` for `id`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn fill_property_nodes(
@@ -82,44 +107,19 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
         let style_src = SkiaStackingStyleSource::new(self.layout_tree, self.frame_hooks);
         let resolved_overlay = self.layout_tree.scene().resolved_overlay(id);
         let (stx, sty, eff_w, eff_h, is_sticky) = if let Some(ro) = resolved_overlay {
-            (
-                ro.origin_x - base_rect.x,
-                ro.origin_y - base_rect.y,
-                ro.width,
-                ro.height,
-                false,
-            )
+            (ro.origin_x - base_rect.x, ro.origin_y - base_rect.y, ro.width, ro.height, false)
         } else {
             let (sx, sy) = self.layout_tree.compute_sticky_delta(self.store, id);
-            let sticky = style_src.position_of(self.store, id) == Position::Sticky;
-            (sx, sy, base_rect.width, base_rect.height, sticky)
+            (sx, sy, base_rect.width, base_rect.height, style_src.position_of(self.store, id) == Position::Sticky)
         };
         let effective_tf = self
             .frame_hooks
             .resolve_transform(id, self.layout_tree.effective_transform(self.store, id));
 
         let has_scroll_table = self.store.has::<Scroll>(id);
-        let is_scrollable = has_scroll_table || style_src.is_scrollable(self.store, id);
-        let scroll_idx = if is_scrollable {
-            let (scroll_shift_x, scroll_shift_y) = self
-                .layout_tree
-                .scene()
-                .compositor_scroll_shift(self.store, id);
-            let (scroll_raw_x, scroll_raw_y) = self.layout_tree.scene().scroll_offset(id);
-            let (overscroll_x, overscroll_y) = self.layout_tree.scene().scroll_overscroll(id);
-            let (content_w, content_h) = compute_scroll_content_size(self.store, self.layout_tree, id)
-                .unwrap_or((eff_w, eff_h));
+        let scroll_idx = if has_scroll_table || style_src.is_scrollable(self.store, id) {
             let idx = ScrollPropIdx(scrolls.len() as u32);
-            scrolls.push(ScrollPropertyNode {
-                scroll_shift_x,
-                scroll_shift_y,
-                scroll_raw_x,
-                scroll_raw_y,
-                content_w,
-                content_h,
-                overscroll_x,
-                overscroll_y,
-            });
+            scrolls.push(self.build_scroll_property_node(id, eff_w, eff_h));
             idx
         } else {
             ScrollPropIdx::NONE

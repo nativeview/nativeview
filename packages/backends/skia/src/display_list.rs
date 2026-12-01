@@ -5,14 +5,13 @@ use nve_abi::{ColorRgba, NodeId};
 use nve_backend_headless::HeadlessBackend;
 use nve_engine::LayoutRect;
 use nve_layout::StoreLayoutEngine;
-use nve_store::{NodeStore, ResolvedRow, ResourceId, Rgba};
+use nve_store::{NodeStore, ResourceId, Rgba};
 use nve_tables::snapshots::VisualSnapshot;
-use nve_tables::tables::{TextAlign, Typography, Visual};
 
 use crate::frame_hook::SkiaFrameHooks;
 use crate::retained::ResolvedChunkText;
 use crate::text_cache::normalize_text_align;
-use crate::{MAX_HIT_TEST_DEPTH, SCROLLBAR_THUMB_COLOR};
+use crate::SCROLLBAR_THUMB_COLOR;
 
 const SCROLLBAR_THICKNESS: f32 = 6.0;
 const SCROLLBAR_MARGIN: f32 = 3.0;
@@ -45,6 +44,28 @@ pub(crate) fn intersects_clip(clip: LayoutRect, r: LayoutRect, pad: f32) -> bool
     x1 > clip.x && x0 < clip.x + clip.width && y1 > clip.y && y0 < clip.y + clip.height
 }
 
+#[inline]
+fn scrollbar_thumb_axis(
+    origin: f32,
+    view: f32,
+    content: f32,
+    scroll: f32,
+    overscroll: f32,
+    corner_gap: f32,
+) -> (f32, f32) {
+    let track = (view - SCROLLBAR_MARGIN * 2.0 - corner_gap).max(1.0);
+    let base = ((view / content) * track).clamp(SCROLLBAR_MIN_THUMB.min(track), track);
+    if overscroll.abs() > 0.25 {
+        let len = (base * (view / (view + overscroll.abs() * 1.5)))
+            .clamp((SCROLLBAR_THICKNESS * 2.0).min(base), base);
+        let pos = origin + SCROLLBAR_MARGIN + if overscroll < 0.0 { 0.0 } else { track - len };
+        (pos, len)
+    } else {
+        let ratio = (scroll / (content - view).max(1.0)).clamp(0.0, 1.0);
+        (origin + SCROLLBAR_MARGIN + ratio * (track - base), base)
+    }
+}
+
 /// Computes overlay vertical & horizontal scrollbar thumb geometry for a `Scroll` container and
 /// yields each visible `(thumb_rect, corner_radius, color)` to `emit`.
 #[inline]
@@ -55,80 +76,25 @@ pub(crate) fn for_each_scrollbar_thumb(
     (overscroll_x, overscroll_y): (f32, f32),
     mut emit: impl FnMut(LayoutRect, f32, ColorRgba),
 ) {
-    let has_v = ch > rect.height + 0.5;
-    let has_h = cw > rect.width + 0.5;
+    let (has_v, has_h) = (ch > rect.height + 0.5, cw > rect.width + 0.5);
     if !has_v && !has_h {
         return;
     }
-    let corner_gap = if has_v && has_h {
-        SCROLLBAR_THICKNESS + SCROLLBAR_MARGIN
-    } else {
-        0.0
-    };
-    if has_v
-        && rect.height > SCROLLBAR_MARGIN * 2.0 + corner_gap + 4.0
-        && rect.width > SCROLLBAR_THICKNESS + SCROLLBAR_MARGIN * 2.0
-    {
-        let track_h = (rect.height - SCROLLBAR_MARGIN * 2.0 - corner_gap).max(1.0);
-        let base_h =
-            ((rect.height / ch) * track_h).clamp(SCROLLBAR_MIN_THUMB.min(track_h), track_h);
-        let (thumb_y, thumb_h) = if overscroll_y.abs() > 0.25 {
-            let min_h = (SCROLLBAR_THICKNESS * 2.0).min(base_h);
-            let h = (base_h * (rect.height / (rect.height + overscroll_y.abs() * 1.5)))
-                .clamp(min_h, base_h);
-            let y = if overscroll_y < 0.0 {
-                rect.y + SCROLLBAR_MARGIN
-            } else {
-                rect.y + SCROLLBAR_MARGIN + (track_h - h)
-            };
-            (y, h)
-        } else {
-            let max_sy = (ch - rect.height).max(1.0);
-            let ratio_y = (sy / max_sy).clamp(0.0, 1.0);
-            (rect.y + SCROLLBAR_MARGIN + ratio_y * (track_h - base_h), base_h)
-        };
-        let thumb_x = rect.x + rect.width - SCROLLBAR_THICKNESS - SCROLLBAR_MARGIN;
+    let corner_gap = if has_v && has_h { SCROLLBAR_THICKNESS + SCROLLBAR_MARGIN } else { 0.0 };
+    let min_cross = SCROLLBAR_THICKNESS + SCROLLBAR_MARGIN * 2.0;
+    let min_main = SCROLLBAR_MARGIN * 2.0 + corner_gap + 4.0;
+    if has_v && rect.height > min_main && rect.width > min_cross {
+        let (y, height) = scrollbar_thumb_axis(rect.y, rect.height, ch, sy, overscroll_y, corner_gap);
         emit(
-            LayoutRect {
-                x: thumb_x,
-                y: thumb_y,
-                width: SCROLLBAR_THICKNESS,
-                height: thumb_h,
-            },
+            LayoutRect { x: rect.x + rect.width - SCROLLBAR_THICKNESS - SCROLLBAR_MARGIN, y, width: SCROLLBAR_THICKNESS, height },
             SCROLLBAR_THICKNESS * 0.5,
             SCROLLBAR_THUMB_COLOR,
         );
     }
-    if has_h
-        && rect.width > SCROLLBAR_MARGIN * 2.0 + corner_gap + 4.0
-        && rect.height > SCROLLBAR_THICKNESS + SCROLLBAR_MARGIN * 2.0
-    {
-        let track_w = (rect.width - SCROLLBAR_MARGIN * 2.0 - corner_gap).max(1.0);
-        let base_w =
-            ((rect.width / cw) * track_w).clamp(SCROLLBAR_MIN_THUMB.min(track_w), track_w);
-        let (thumb_x, thumb_w) = if overscroll_x.abs() > 0.25 {
-            let min_w = (SCROLLBAR_THICKNESS * 2.0).min(base_w);
-            let w = (base_w * (rect.width / (rect.width + overscroll_x.abs() * 1.5)))
-                .clamp(min_w, base_w);
-            let x = if overscroll_x < 0.0 {
-                rect.x + SCROLLBAR_MARGIN
-            } else {
-                rect.x + SCROLLBAR_MARGIN + (track_w - w)
-            };
-            (x, w)
-        } else {
-            let max_sx = (cw - rect.width).max(1.0);
-            let ratio_x = (sx / max_sx).clamp(0.0, 1.0);
-            (rect.x + SCROLLBAR_MARGIN + ratio_x * (track_w - base_w), base_w)
-        };
-        let thumb_y = rect.y + rect.height - SCROLLBAR_THICKNESS - SCROLLBAR_MARGIN;
+    if has_h && rect.width > min_main && rect.height > min_cross {
+        let (x, width) = scrollbar_thumb_axis(rect.x, rect.width, cw, sx, overscroll_x, corner_gap);
         emit(
-            LayoutRect {
-                x: thumb_x,
-                y: thumb_y,
-                width: thumb_w,
-                height: SCROLLBAR_THICKNESS,
-            },
+            LayoutRect { x, y: rect.y + rect.height - SCROLLBAR_THICKNESS - SCROLLBAR_MARGIN, width, height: SCROLLBAR_THICKNESS },
             SCROLLBAR_THICKNESS * 0.5,
             SCROLLBAR_THUMB_COLOR,
         );
@@ -173,19 +139,7 @@ pub(crate) fn is_subtree_display_none_effective<L: StoreLayoutEngine>(
     layout_tree: &HeadlessBackend<L>,
     id: NodeId,
 ) -> bool {
-    let mut cur = Some(id);
-    let mut depth = 0usize;
-    while let Some(nid) = cur {
-        if depth > MAX_HIT_TEST_DEPTH {
-            return true;
-        }
-        depth += 1;
-        if is_node_display_none_effective(store, layout_tree, nid) {
-            return true;
-        }
-        cur = store.parent(nid);
-    }
-    false
+    nve_tables::semantics::SemanticStyleOracle::is_subtree_display_none(&layout_tree.scene().style_cascade(), store, id)
 }
 
 /// Resolves the effective `BackgroundFillRes` resource id for `id`, respecting `StateRules`
@@ -196,21 +150,7 @@ pub(crate) fn effective_background_fill_res<L: StoreLayoutEngine>(
     layout_tree: &HeadlessBackend<L>,
     id: NodeId,
 ) -> Option<ResourceId> {
-    let mut patched_bg_fill: Option<ResourceId> = None;
-    layout_tree.visit_effective_patches(store, id, |pv| {
-        if let Some(rid) = pv.get_res_id(Visual::BACKGROUND_FILL) {
-            patched_bg_fill = Some(rid);
-        } else if pv.get_prop(Visual::BACKGROUND).is_some() {
-            patched_bg_fill = Some(ResourceId::NONE);
-        }
-    });
-    match patched_bg_fill {
-        Some(rid) => (!rid.is_none()).then_some(rid),
-        None => store
-            .try_row::<Visual>(id)
-            .map(|v| v.background_fill())
-            .filter(|rid| !rid.is_none()),
-    }
+    layout_tree.scene().effective_background_fill_res(store, id)
 }
 
 /// Resolves effective typography for `id` using branchless `ResolvedRow<Typography>` inheritance
@@ -224,47 +164,18 @@ pub(crate) fn resolve_node_text_style<L: StoreLayoutEngine>(
     style: &VisualSnapshot,
     parent_text: Option<ResolvedChunkText>,
 ) -> ResolvedChunkText {
-    let mut parent_row = ResolvedRow::<Typography>::root(store);
-    if let Some(pt) = parent_text {
-        parent_row.override_prop(Typography::COLOR, Rgba::from(pt.text_color));
-        parent_row.override_prop(Typography::FONT_SIZE, pt.font_size);
-        parent_row.override_prop(Typography::FONT_WEIGHT, pt.font_weight);
-        parent_row.override_prop(Typography::TEXT_ALIGN, pt.text_align);
-    }
-    let resolved_typo = ResolvedRow::<Typography>::resolve(store, id, &parent_row);
-    let typo = resolved_typo.get();
-
-    let mut color_override = frame_hooks.overrides_text_color(id);
-    let mut font_size_override = false;
-    let mut weight_override: Option<u16> = None;
-    let mut align_override: Option<TextAlign> = None;
-    layout_tree.visit_effective_patches(store, id, |pv| {
-        if pv.get_prop(Typography::COLOR).is_some() {
-            color_override = true;
-        }
-        if pv.get_prop(Typography::FONT_SIZE).is_some() {
-            font_size_override = true;
-        }
-        if let Some(w) = pv.get_prop(Typography::FONT_WEIGHT) {
-            weight_override = Some(w);
-        }
-        if let Some(a) = pv.get_prop(Typography::TEXT_ALIGN) {
-            align_override = Some(normalize_text_align(a));
-        }
-    });
-
+    let pt = parent_text.map(|p| (p.font_weight, p.text_align, Rgba::from(p.text_color), p.font_size));
+    let (font_weight, align, color, font_size) = layout_tree.scene().resolve_text_style_fields(
+        store,
+        id,
+        style,
+        pt,
+        frame_hooks.overrides_text_color(id),
+    );
     ResolvedChunkText {
-        font_weight: weight_override.unwrap_or_else(|| typo.font_weight()),
-        text_align: align_override.unwrap_or_else(|| normalize_text_align(typo.text_align())),
-        text_color: if color_override {
-            style.text_color
-        } else {
-            ColorRgba::from(typo.color())
-        },
-        font_size: if font_size_override {
-            style.font_size
-        } else {
-            typo.font_size()
-        },
+        font_weight,
+        text_align: normalize_text_align(align),
+        text_color: ColorRgba::from(color),
+        font_size,
     }
 }

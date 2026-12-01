@@ -4,7 +4,9 @@
 use std::cell::Cell;
 
 use nve_store::{NodeId, NodeStore};
-use nve_tables::tables::{Display, Isolation, Overflow, Position, Scroll, is_translucent_opacity};
+use nve_tables::tables::{
+    Display, Isolation, Overflow, Position, Scroll, is_closed_overlay, is_translucent_opacity,
+};
 use nve_tables::transform::Transform2D;
 
 use crate::MAX_TREE_DEPTH;
@@ -28,21 +30,40 @@ pub trait StackingStyleSource {
     fn is_scrollable(&self, store: &NodeStore, id: NodeId) -> bool;
 }
 
+/// Live animation overrides (transform & opacity) layered onto [`SceneStackingStyleSource`].
+/// Any transform closure `Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>` implements this
+/// with identity opacity.
+pub trait StackingOverrides {
+    fn resolve_transform(&self, id: NodeId, base: Option<Transform2D>) -> Option<Transform2D>;
+
+    #[inline]
+    fn resolve_opacity(&self, _id: NodeId, base: f32) -> f32 {
+        base
+    }
+}
+
+impl<F: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>> StackingOverrides for F {
+    #[inline]
+    fn resolve_transform(&self, id: NodeId, base: Option<Transform2D>) -> Option<Transform2D> {
+        (self)(id, base)
+    }
+}
+
 /// The scene's [`StyleCascade`] (base -> `@media` -> `@container` -> state rules) + optional
-/// animated transform source. Every accessor reads one [`StackingStyle`] per node: the builder
-/// asks a node for ~10 properties in a row, so the last node's style is kept.
+/// animated transform/opacity overrides. Every accessor reads one [`StackingStyle`] per node: the
+/// builder asks a node for ~10 properties in a row, so the last node's style is kept.
 pub struct SceneStackingStyleSource<'a, F, R: ResponsivePatches + ?Sized = dyn ResponsivePatches> {
     cascade: StyleCascade<'a, R>,
-    resolve_transform: F,
+    overrides: F,
     last: Cell<Option<(NodeId, StackingStyle)>>,
 }
 
 impl<'a, F, R: ResponsivePatches + ?Sized> SceneStackingStyleSource<'a, F, R> {
     #[inline]
-    pub fn new(cascade: StyleCascade<'a, R>, resolve_transform: F) -> Self {
+    pub fn new(cascade: StyleCascade<'a, R>, overrides: F) -> Self {
         Self {
             cascade,
-            resolve_transform,
+            overrides,
             last: Cell::new(None),
         }
     }
@@ -60,8 +81,8 @@ impl<'a, F, R: ResponsivePatches + ?Sized> SceneStackingStyleSource<'a, F, R> {
     }
 }
 
-impl<F: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>, R: ResponsivePatches + ?Sized>
-    StackingStyleSource for SceneStackingStyleSource<'_, F, R>
+impl<F: StackingOverrides, R: ResponsivePatches + ?Sized> StackingStyleSource
+    for SceneStackingStyleSource<'_, F, R>
 {
     #[inline]
     fn is_display_none(&self, store: &NodeStore, id: NodeId) -> bool {
@@ -90,7 +111,7 @@ impl<F: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>, R: ResponsivePat
 
     #[inline]
     fn opacity_of(&self, store: &NodeStore, id: NodeId) -> f32 {
-        self.style(store, id).opacity
+        self.overrides.resolve_opacity(id, self.style(store, id).opacity)
     }
 
     #[inline]
@@ -100,7 +121,8 @@ impl<F: Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>, R: ResponsivePat
 
     #[inline]
     fn has_transform(&self, store: &NodeStore, id: NodeId) -> bool {
-        (self.resolve_transform)(id, self.style(store, id).transform)
+        self.overrides
+            .resolve_transform(id, self.style(store, id).transform)
             .is_some_and(|t| !t.is_identity())
     }
 
@@ -215,4 +237,53 @@ pub fn resolve_node_sc_state<S: StackingStyleSource>(
         is_top_layer_root,
     );
     (creates_sc, sc_z, has_transform)
+}
+
+/// Snapshot of a box node's stacking, clip, scroll, and visibility structural role used by
+/// retained incremental layout/paragraph fast paths to verify `StackingPlan` invariance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StackingNodeRole {
+    pub absent: bool,
+    pub position: Position,
+    pub display: Display,
+    pub is_real_sc: bool,
+    pub sc_z: i32,
+    pub has_transform: bool,
+    pub clips_children: bool,
+    pub has_scroll_table: bool,
+    pub is_scrollable: bool,
+    pub effective_hidden: bool,
+}
+
+impl StackingNodeRole {
+    /// Resolves `id`'s current structural role under `style` and `parent_hidden`.
+    pub fn resolve<S: StackingStyleSource>(
+        store: &NodeStore,
+        style: &S,
+        id: NodeId,
+        is_top_layer: bool,
+        parent_hidden: bool,
+    ) -> Self {
+        let is_contents = style.is_display_contents(store, id);
+        let absent = style.is_display_none(store, id)
+            || is_closed_overlay(store, id)
+            || (!is_top_layer && is_contents);
+        let position = style.position_of(store, id);
+        let display = style.display_of(store, id);
+        let (is_real_sc, sc_z, has_transform) =
+            resolve_node_sc_state(store, style, id, is_top_layer);
+        let has_scroll_table = store.has::<Scroll>(id);
+        Self {
+            absent,
+            position,
+            display,
+            is_real_sc,
+            sc_z,
+            has_transform,
+            clips_children: !is_contents && style.clips_overflow(store, id),
+            has_scroll_table,
+            is_scrollable: has_scroll_table || style.is_scrollable(store, id),
+            effective_hidden: style.visibility_hidden(store, id, parent_hidden),
+        }
+    }
 }

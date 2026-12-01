@@ -6,9 +6,8 @@ use nve_layout::{
     resolve_node_sc_state, InspectorHeatTracker, SceneStackingStyleSource,
     ScopeIdx, ScopeKind, StackingStyleSource, StoreLayoutEngine,
 };
-use nve_store::{ChangeSet, NodeId, NodeStore};
-use nve_tables::snapshots::VisualSnapshot;
-use nve_tables::tables::{is_closed_overlay, Display, Isolation, Position, TextInput};
+use nve_store::{ChangeSet, NodeId};
+use nve_tables::tables::{is_closed_overlay, TextInput};
 
 use super::chunks::{CHUNK_IS_REAL_SC, CHUNK_LIVE};
 use super::emit::{compute_inherit_hash, SceneSyncEnv};
@@ -21,105 +20,18 @@ use crate::display_list::{
 };
 use crate::frame_hook::SkiaFrameHooks;
 
-/// [`StackingStyleSource`] layering `StateRules` and live [`SkiaFrameHooks`] (animated opacity &
-/// transforms) over `NodeStore`.
-pub struct SkiaStackingStyleSource<'a, L: StoreLayoutEngine> {
-    layout_tree: &'a HeadlessBackend<L>,
-    frame_hooks: &'a SkiaFrameHooks,
-}
+/// Constructor returning a [`SceneStackingStyleSource`] layering `StateRules` and live
+/// [`SkiaFrameHooks`] (animated opacity & transforms) over `NodeStore`.
+pub struct SkiaStackingStyleSource;
 
-impl<'a, L: StoreLayoutEngine> SkiaStackingStyleSource<'a, L> {
+impl SkiaStackingStyleSource {
     #[inline]
-    pub fn new(
+    #[allow(clippy::new_ret_no_self)]
+    pub fn new<'a, L: StoreLayoutEngine>(
         layout_tree: &'a HeadlessBackend<L>,
         frame_hooks: &'a SkiaFrameHooks,
-    ) -> Self {
-        Self {
-            layout_tree,
-            frame_hooks,
-        }
-    }
-
-    #[inline]
-    fn base_source(
-        &self,
-    ) -> SceneStackingStyleSource<
-        'a,
-        impl Fn(NodeId, Option<nve_tables::transform::Transform2D>) -> Option<nve_tables::transform::Transform2D>
-            + 'a,
-        L,
-    > {
-        let hooks = self.frame_hooks;
-        SceneStackingStyleSource::new(self.layout_tree.scene().style_cascade(), move |id, base| {
-            hooks.resolve_transform(id, base)
-        })
-    }
-}
-
-impl<L: StoreLayoutEngine> StackingStyleSource for SkiaStackingStyleSource<'_, L> {
-    #[inline]
-    fn is_display_none(&self, store: &NodeStore, id: NodeId) -> bool {
-        self.base_source().is_display_none(store, id)
-    }
-
-    #[inline]
-    fn is_display_contents(&self, store: &NodeStore, id: NodeId) -> bool {
-        self.base_source().is_display_contents(store, id)
-    }
-
-    #[inline]
-    fn display_of(&self, store: &NodeStore, id: NodeId) -> Display {
-        self.base_source().display_of(store, id)
-    }
-
-    #[inline]
-    fn position_of(&self, store: &NodeStore, id: NodeId) -> Position {
-        self.base_source().position_of(store, id)
-    }
-
-    #[inline]
-    fn z_index_of(&self, store: &NodeStore, id: NodeId) -> Option<i32> {
-        self.base_source().z_index_of(store, id)
-    }
-
-    #[inline]
-    fn opacity_of(&self, store: &NodeStore, id: NodeId) -> f32 {
-        let base_op = self.base_source().opacity_of(store, id);
-        if self.frame_hooks.is_empty() {
-            return base_op;
-        }
-        let mut snap = VisualSnapshot {
-            opacity: base_op,
-            ..VisualSnapshot::default()
-        };
-        self.frame_hooks.apply_visual(id, &mut snap);
-        snap.opacity
-    }
-
-    #[inline]
-    fn isolation_of(&self, store: &NodeStore, id: NodeId) -> Isolation {
-        self.base_source().isolation_of(store, id)
-    }
-
-    #[inline]
-    fn has_transform(&self, store: &NodeStore, id: NodeId) -> bool {
-        self.base_source().has_transform(store, id)
-    }
-
-    #[inline]
-    fn visibility_hidden(&self, store: &NodeStore, id: NodeId, inherited_hidden: bool) -> bool {
-        self.base_source()
-            .visibility_hidden(store, id, inherited_hidden)
-    }
-
-    #[inline]
-    fn clips_overflow(&self, store: &NodeStore, id: NodeId) -> bool {
-        self.base_source().clips_overflow(store, id)
-    }
-
-    #[inline]
-    fn is_scrollable(&self, store: &NodeStore, id: NodeId) -> bool {
-        self.base_source().is_scrollable(store, id)
+    ) -> SceneStackingStyleSource<'a, &'a SkiaFrameHooks, L> {
+        SceneStackingStyleSource::new(layout_tree.scene().style_cascade(), frame_hooks)
     }
 }
 
@@ -370,6 +282,8 @@ impl CompositorScene {
             || env.layout_tree.layout_of(NodeId::ROOT).is_none()
         {
             self.clear();
+            self.last_responsive_epoch = env.layout_tree.scene().responsive_epoch();
+            self.last_top_layer_gen = env.layout_tree.scene().top_layer().generation();
             self.initialized = true;
             return;
         }
@@ -577,6 +491,8 @@ impl CompositorScene {
         self.rebuild_stacking_plan(env);
         self.arenas.maybe_compact(&mut self.chunks);
         self.root = root_chunk.is_some().then_some(root_chunk);
+        self.last_responsive_epoch = env.layout_tree.scene().responsive_epoch();
+        self.last_top_layer_gen = env.layout_tree.scene().top_layer().generation();
         self.initialized = true;
     }
 }

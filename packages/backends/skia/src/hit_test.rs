@@ -125,22 +125,20 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             &heap_buf
         };
         self.sync_frame_hooks(store, dirty);
+        let dirty_paras = self
+            .layout_tree
+            .scene()
+            .paragraphs()
+            .map_or(&[][..], |p| p.dirty_paint_paragraphs());
+        let filtered = nve_layout::interaction::filter_visual_interaction_dirty(
+            store,
+            dirty,
+            dirty_paras,
+        );
         if relayout {
-            self.sync_full_scene(store);
-        } else {
-            let dirty_paras = self
-                .layout_tree
-                .scene()
-                .paragraphs()
-                .map_or(&[][..], |p| p.dirty_paint_paragraphs());
-            let filtered = nve_layout::interaction::filter_visual_interaction_dirty(
-                store,
-                dirty,
-                dirty_paras,
-            );
-            if !filtered.is_empty() {
-                self.update_scene_paint_nodes(store, filtered.as_slice());
-            }
+            self.sync_layout_delta(store, filtered.as_slice());
+        } else if !filtered.is_empty() {
+            self.update_scene_paint_nodes(store, filtered.as_slice());
         }
         true
     }
