@@ -95,18 +95,15 @@ class GtkTextureLruCache {
   GdkTexture* get(const host::ImageSource& src);
 
   void clear();
-  [[nodiscard]] size_t size() const noexcept { return entries_.size(); }
+  [[nodiscard]] size_t size() const noexcept { return size_; }
   [[nodiscard]] uint64_t hits() const noexcept { return hits_; }
   [[nodiscard]] uint64_t misses() const noexcept { return misses_; }
 
  private:
-  struct Entry {
-    GdkTexture* texture = nullptr;
-    std::list<std::string>::iterator lru_it;
-  };
+  static void evict_texture(uintptr_t handle, void* ctx) noexcept;
+  void* cache_ = nullptr;  // owned `NveImageCache*`
   size_t max_entries_;
-  std::list<std::string> lru_;
-  std::unordered_map<std::string, Entry> entries_;
+  size_t size_ = 0u;
   uint64_t hits_ = 0u;
   uint64_t misses_ = 0u;
 };

@@ -2,6 +2,7 @@
 // DirectWrite layouts) and headless BMP screenshots of the visual tree.
 #include "NveWinD2DInternal.hpp"
 
+#include <nve/host/image_cache_abi.h>
 #include <nve/host/urls.hpp>
 
 #include <shlwapi.h>
@@ -9,6 +10,7 @@
 #include <wincrypt.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -112,10 +114,23 @@ bool write_bmp(std::string_view path, uint32_t w, uint32_t h, const uint8_t* bgr
 
 // --- D2DPaintCache ---------------------------------------------------------------------------
 
+void D2DPaintCache::evict_bitmap(uintptr_t handle, void* /*ctx*/) noexcept {
+  if (handle != 0u) {
+    reinterpret_cast<ID2D1Bitmap*>(handle)->Release();
+  }
+}
+
+void D2DPaintCache::clear_bitmaps() noexcept {
+  if (bitmap_cache_ != nullptr) {
+    nve_image_cache_trim(static_cast<NveImageCache*>(bitmap_cache_), 3u);
+  }
+}
+
 void D2DPaintCache::release() noexcept {
-  for (auto& [key, b] : bitmaps_) b.bitmap->Release();
-  bitmaps_.clear();
-  lru_.clear();
+  if (bitmap_cache_ != nullptr) {
+    nve_image_cache_destroy(static_cast<NveImageCache*>(bitmap_cache_));
+    bitmap_cache_ = nullptr;
+  }
   for (auto& [key, br] : run_brushes_) {
     if (br != nullptr) br->Release();
   }
@@ -135,9 +150,7 @@ void D2DPaintCache::release() noexcept {
 
 void D2DPaintCache::bind_target(ID2D1RenderTarget* rt) noexcept {
   if (rt == target_) return;  // target-owned resources belong to one render target
-  for (auto& [key, b] : bitmaps_) b.bitmap->Release();
-  bitmaps_.clear();
-  lru_.clear();
+  clear_bitmaps();
   for (auto& [key, br] : run_brushes_) {
     if (br != nullptr) br->Release();
   }
@@ -151,21 +164,37 @@ void D2DPaintCache::bind_target(ID2D1RenderTarget* rt) noexcept {
 ID2D1Bitmap* D2DPaintCache::bitmap(ID2D1RenderTarget* rt, const WinImageSource& src) {
   if (rt == nullptr || src.empty()) return nullptr;
   bind_target(rt);
-  if (const auto it = bitmaps_.find(src.key); it != bitmaps_.end()) {
-    lru_.splice(lru_.begin(), lru_, it->second.at);
-    return it->second.bitmap;
+  if (bitmap_cache_ == nullptr) {
+    bitmap_cache_ = nve_image_cache_create(static_cast<uint32_t>(kMaxBitmaps), SIZE_MAX,
+                                           &D2DPaintCache::evict_bitmap, nullptr);
+    if (bitmap_cache_ == nullptr) return nullptr;
+  }
+  auto* c = static_cast<NveImageCache*>(bitmap_cache_);
+  const auto* key_ptr = reinterpret_cast<const uint8_t*>(src.key.data());
+  const uint64_t now_ms = static_cast<uint64_t>(
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::steady_clock::now().time_since_epoch())
+          .count());
+  NveImageLookupResult res{};
+  const uint8_t status = nve_image_cache_lookup(c, key_ptr, src.key.size(), 0.0f, 0.0f, now_ms, &res);
+  if (status == NVE_IMAGE_LOOKUP_HIT && res.user_handle != 0u) {
+    return reinterpret_cast<ID2D1Bitmap*>(res.user_handle);
   }
   ID2D1Bitmap* bmp = decode(rt, src);
-  if (bmp == nullptr) return nullptr;
-  if (bitmaps_.size() >= kMaxBitmaps) {
-    const auto victim = bitmaps_.find(lru_.back());
-    victim->second.bitmap->Release();
-    bitmaps_.erase(victim);
-    lru_.pop_back();
+  if (bmp == nullptr) {
+    if (status == NVE_IMAGE_LOOKUP_MISS) {
+      nve_image_cache_cancel(c, key_ptr, src.key.size(), res.bucket, res.generation);
+    }
+    return nullptr;
   }
-  lru_.push_front(src.key);
-  bitmaps_.emplace(src.key, Bitmap{bmp, lru_.begin()});
-  return bmp;
+  const D2D1_SIZE_U px = bmp->GetPixelSize();
+  const size_t bytes = std::max<size_t>(1u, static_cast<size_t>(px.width) * static_cast<size_t>(px.height) * 4u);
+  if (nve_image_cache_deliver(c, key_ptr, src.key.size(), res.bucket, res.generation,
+                              px.width, px.height, bytes, reinterpret_cast<uintptr_t>(bmp), now_ms) != 0u) {
+    return bmp;
+  }
+  bmp->Release();
+  return nullptr;
 }
 
 ID2D1Bitmap* D2DPaintCache::decode(ID2D1RenderTarget* rt, const WinImageSource& src) {

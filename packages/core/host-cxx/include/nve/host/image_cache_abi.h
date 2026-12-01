@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-typedef struct NveImageCache NveImageCache;
+typedef struct NveImageCacheHandle NveImageCache;
 
 enum NveImageLookupStatus {
   NVE_IMAGE_LOOKUP_MISS = 0,

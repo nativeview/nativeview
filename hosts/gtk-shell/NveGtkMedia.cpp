@@ -1,6 +1,9 @@
 #include "NveGtkInternal.hpp"
 
+#include <nve/host/image_cache_abi.h>
+
 #include <algorithm>
+#include <chrono>
 #include <cctype>
 #include <cmath>
 #include <string>
@@ -237,64 +240,89 @@ DrawListDecodeResult render_draw_list_to_cairo(
 }
 
 // -----------------------------------------------------------------------------
-// GtkTextureLruCache
+// GtkTextureLruCache (backed by `nve_image_cache_*` C ABI)
 // -----------------------------------------------------------------------------
 
+void GtkTextureLruCache::evict_texture(uintptr_t handle, void* ctx) noexcept {
+  if (handle != 0u) {
+    g_object_unref(reinterpret_cast<GdkTexture*>(handle));
+  }
+  if (auto* self = static_cast<GtkTextureLruCache*>(ctx); self != nullptr && self->size_ > 0u) {
+    --self->size_;
+  }
+}
+
 GtkTextureLruCache::GtkTextureLruCache(size_t max_entries)
-    : max_entries_(std::max<size_t>(1u, max_entries)) {}
+    : max_entries_(std::max<size_t>(1u, max_entries)) {
+  cache_ = nve_image_cache_create(
+      static_cast<uint32_t>(max_entries_),
+      SIZE_MAX,
+      &GtkTextureLruCache::evict_texture,
+      this);
+}
 
 GtkTextureLruCache::~GtkTextureLruCache() {
-  clear();
+  if (cache_ != nullptr) {
+    nve_image_cache_destroy(static_cast<NveImageCache*>(cache_));
+    cache_ = nullptr;
+  }
 }
 
 GdkTexture* GtkTextureLruCache::get(const host::ImageSource& src) {
-  if (src.url.empty() && src.encoded.empty()) {
+  if ((src.url.empty() && src.encoded.empty()) || cache_ == nullptr) {
     return nullptr;
   }
   const std::string key = host::image_cache_key(src);
-  auto it = entries_.find(key);
-  if (it != entries_.end()) {
-    lru_.splice(lru_.begin(), lru_, it->second.lru_it);
-    it->second.lru_it = lru_.begin();
+  const auto* key_ptr = reinterpret_cast<const uint8_t*>(key.data());
+  const uint64_t now_ms = static_cast<uint64_t>(
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::steady_clock::now().time_since_epoch())
+          .count());
+  auto* c = static_cast<NveImageCache*>(cache_);
+
+  NveImageLookupResult res{};
+  const uint8_t status = nve_image_cache_lookup(c, key_ptr, key.size(), 0.0f, 0.0f, now_ms, &res);
+  if (status == NVE_IMAGE_LOOKUP_HIT && res.user_handle != 0u) {
     ++hits_;
-    return it->second.texture;
+    return reinterpret_cast<GdkTexture*>(res.user_handle);
   }
 
   ++misses_;
   GdkTexture* decoded = src.is_url() ? decode_url(src.url) : decode_bytes(src.encoded);
   if (decoded == nullptr) {
+    if (status == NVE_IMAGE_LOOKUP_MISS) {
+      nve_image_cache_cancel(c, key_ptr, key.size(), res.bucket, res.generation);
+    }
     return nullptr;
   }
 
-  while (entries_.size() >= max_entries_ && !lru_.empty()) {
-    const std::string& victim = lru_.back();
-    auto vit = entries_.find(victim);
-    if (vit != entries_.end()) {
-      if (vit->second.texture != nullptr) {
-        g_object_unref(vit->second.texture);
-      }
-      entries_.erase(vit);
-    }
-    lru_.pop_back();
+  const uint32_t w = static_cast<uint32_t>(std::max(0, gdk_texture_get_width(decoded)));
+  const uint32_t h = static_cast<uint32_t>(std::max(0, gdk_texture_get_height(decoded)));
+  const size_t bytes = std::max<size_t>(1u, static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
+  const uint8_t inserted = nve_image_cache_deliver(
+      c,
+      key_ptr,
+      key.size(),
+      res.bucket,
+      res.generation,
+      w,
+      h,
+      bytes,
+      reinterpret_cast<uintptr_t>(decoded),
+      now_ms);
+  if (inserted != 0u) {
+    ++size_;
+    return decoded;
   }
-
-  lru_.push_front(key);
-  Entry entry{};
-  entry.texture = decoded;
-  entry.lru_it = lru_.begin();
-  entries_.emplace(key, std::move(entry));
-  return decoded;
+  g_object_unref(decoded);
+  return nullptr;
 }
 
 void GtkTextureLruCache::clear() {
-  for (auto& [_, entry] : entries_) {
-    if (entry.texture != nullptr) {
-      g_object_unref(entry.texture);
-      entry.texture = nullptr;
-    }
+  if (cache_ != nullptr) {
+    nve_image_cache_trim(static_cast<NveImageCache*>(cache_), 3u);
   }
-  entries_.clear();
-  lru_.clear();
+  size_ = 0u;
 }
 
 }  // namespace nve::gtk

@@ -115,6 +115,7 @@ pub(crate) fn draw_image_cached(
     if !rect_is_valid(rect) {
         return resolved;
     }
+    register_skia_codec_decoder();
     let eff_scale = crate::gpu::sanitize_scale_factor(scale);
     let dst_w_px = (rect.width * eff_scale).max(1.0);
     let dst_h_px = (rect.height * eff_scale).max(1.0);

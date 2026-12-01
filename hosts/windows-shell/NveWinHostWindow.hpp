@@ -104,10 +104,6 @@ class D2DPaintCache {
   void release() noexcept;
 
  private:
-  struct Bitmap {
-    ID2D1Bitmap* bitmap = nullptr;
-    std::list<std::string>::iterator at;
-  };
   struct Layout {
     IDWriteTextLayout* layout = nullptr;
     std::string text;
@@ -129,6 +125,8 @@ class D2DPaintCache {
     ShadowGraphs outer;  // around the border box
     ShadowGraphs inset;  // into the padding box
   };
+  static void evict_bitmap(uintptr_t handle, void* ctx) noexcept;
+  void clear_bitmaps() noexcept;
   void bind_target(ID2D1RenderTarget* rt) noexcept;
   ID2D1Bitmap* decode(ID2D1RenderTarget* rt, const WinImageSource& src);
   /// A second context on `dc`'s device that records shadow shapes into command lists.
@@ -137,8 +135,7 @@ class D2DPaintCache {
   ID2D1RenderTarget* target_ = nullptr;  // the bitmaps' owner
   IWICImagingFactory* wic_ = nullptr;
   bool com_ = false;  // this cache's `CoInitializeEx` succeeded (S_OK / S_FALSE): balanced in `release`
-  std::unordered_map<std::string, Bitmap> bitmaps_;
-  std::list<std::string> lru_;  // most recent first
+  void* bitmap_cache_ = nullptr;  // owned `NveImageCache*`
   std::unordered_map<uint32_t, Layout> layouts_;
   std::unordered_map<uint32_t, ID2D1SolidColorBrush*> run_brushes_;
   Microsoft::WRL::ComPtr<ID2D1DeviceContext> recorder_;
