@@ -48,7 +48,6 @@ pub const BASELINE: &[BaselineEntry] = &[
     &[("hosts/swiftui-kit/Sources/NveSwiftUI/NveSelectableTextOverlay.swift", "NveMacSelectableTextRepresentable::updateGeometry"), ("hosts/swiftui-kit/Sources/NveSwiftUI/NveSelectableTextOverlay.swift", "NveUIKitSelectableTextRepresentable::updateGeometry")],
     &[("hosts/web-shell/src/wasm_api.rs", "remove_active_shell"), ("hosts/web-shell/src/wasm_api.rs", "teardown_surface_reentrant")],
     &[("hosts/web-shell/src/wasm_hotreload.rs", "HotReloadSocket::drop"), ("hosts/web-shell/src/wasm_pair.rs", "PairSocketHandle::drop"), ("packages/framework/sync-web/src/js_transport.rs", "WsHandle::close_quiet")],
-    &[("packages/backends/skia/src/focus.rs", "SkiaBackend::is_text_input"), ("packages/core/engine/src/focus_query.rs", "is_text_entry_node")],
     &[("packages/backends/skia/src/gpu/skia_renderer.rs", "to_skia_color"), ("packages/modules/canvas/skia/src/sink.rs", "to_skia_color")],
     &[("packages/backends/skia/src/lib.rs", "SkiaBackend::plugin_epoch_of"), ("packages/backends/skia/src/retained/emit.rs", "SceneSyncEnv::plugin_epoch_of")],
     &[("packages/backends/skia/src/lib.rs", "next_nonzero_u64"), ("packages/modules/canvas/src/direct.rs", "next_nonzero_u32")],

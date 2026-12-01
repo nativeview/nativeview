@@ -57,17 +57,6 @@ const fn glue(krate: &'static str, path: &'static str, why: &'static str) -> Bac
 const fn infra(krate: &'static str, path: &'static str, why: &'static str) -> BackendSubmodule {
     BackendSubmodule { krate, path, kind: SubmoduleKind::ExtensionInfra, why }
 }
-const fn pending(
-    krate: &'static str,
-    path: &'static str,
-    slice: Slice,
-    target: &'static str,
-    loc: usize,
-    why: &'static str,
-) -> BackendSubmodule {
-    BackendSubmodule { krate, path, kind: SubmoduleKind::Pending { slice, target, loc }, why }
-}
-
 /// How far below its ceiling a Pending entry may shrink before the ceiling must follow.
 pub const PENDING_LOC_SLACK: usize = 25;
 

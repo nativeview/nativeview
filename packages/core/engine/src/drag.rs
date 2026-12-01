@@ -202,7 +202,7 @@ pub fn build_internal_drag_payload(mime: &str, data: &str) -> DragPayload {
     }
 }
 
-/// Compact 1-byte mirrored per-node drag metadata stored in [`WebEventState`]:
+/// Compact 1-byte mirrored per-node drag metadata stored in `WebEventState`:
 /// - bit 0: `draggable`
 /// - bits 1..=5: `DragAcceptMask` (5 bits)
 /// - bits 6..=7: `DropEffect` (2 bits)
@@ -406,6 +406,48 @@ pub fn parse_uri_list(raw: &str, max: usize) -> Vec<String> {
     out
 }
 
+/// Returns whether a [`DragPayload`] satisfies a drop target's `DragAcceptMask`.
+#[inline]
+pub fn payload_matches_accept(mask: DragAcceptMask, payload: &DragPayload) -> bool {
+    if mask.is_empty() {
+        return false;
+    }
+    if mask.contains(DragAcceptMask::INTERNAL) && !payload.mime.is_empty() {
+        return true;
+    }
+    if mask.contains(DragAcceptMask::TEXT) && payload.text.as_deref().is_some_and(|s| !s.is_empty()) {
+        return true;
+    }
+    if mask.contains(DragAcceptMask::URI_LIST) && !payload.uris.is_empty() {
+        return true;
+    }
+    if mask.contains(DragAcceptMask::FILES) && !payload.files.is_empty() {
+        return true;
+    }
+    if mask.contains(DragAcceptMask::CUSTOM) && !payload.custom.is_empty() {
+        return true;
+    }
+    false
+}
+
+/// Resolves the effective drop effect from the source's allowed mask and the target's preferred
+/// effect (falling back to `Copy`).
+#[inline]
+pub fn effective_drop_effect(allowed_mask: u8, preferred: DropEffect) -> DropEffect {
+    let bit = |e: DropEffect| 1u8 << e.as_u8();
+    if preferred != DropEffect::None && (allowed_mask & bit(preferred)) != 0 {
+        preferred
+    } else if (allowed_mask & bit(DropEffect::Copy)) != 0 {
+        DropEffect::Copy
+    } else if (allowed_mask & bit(DropEffect::Move)) != 0 {
+        DropEffect::Move
+    } else if (allowed_mask & bit(DropEffect::Link)) != 0 {
+        DropEffect::Link
+    } else {
+        DropEffect::Copy
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -479,44 +521,3 @@ mod tests {
     }
 }
 
-/// Returns whether a [`DragPayload`] satisfies a drop target's `DragAcceptMask`.
-#[inline]
-pub fn payload_matches_accept(mask: DragAcceptMask, payload: &DragPayload) -> bool {
-    if mask.is_empty() {
-        return false;
-    }
-    if mask.contains(DragAcceptMask::INTERNAL) && !payload.mime.is_empty() {
-        return true;
-    }
-    if mask.contains(DragAcceptMask::TEXT) && payload.text.as_deref().is_some_and(|s| !s.is_empty()) {
-        return true;
-    }
-    if mask.contains(DragAcceptMask::URI_LIST) && !payload.uris.is_empty() {
-        return true;
-    }
-    if mask.contains(DragAcceptMask::FILES) && !payload.files.is_empty() {
-        return true;
-    }
-    if mask.contains(DragAcceptMask::CUSTOM) && !payload.custom.is_empty() {
-        return true;
-    }
-    false
-}
-
-/// Resolves the effective drop effect from the source's allowed mask and the target's preferred
-/// effect (falling back to `Copy`).
-#[inline]
-pub fn effective_drop_effect(allowed_mask: u8, preferred: DropEffect) -> DropEffect {
-    let bit = |e: DropEffect| 1u8 << e.as_u8();
-    if preferred != DropEffect::None && (allowed_mask & bit(preferred)) != 0 {
-        preferred
-    } else if (allowed_mask & bit(DropEffect::Copy)) != 0 {
-        DropEffect::Copy
-    } else if (allowed_mask & bit(DropEffect::Move)) != 0 {
-        DropEffect::Move
-    } else if (allowed_mask & bit(DropEffect::Link)) != 0 {
-        DropEffect::Link
-    } else {
-        DropEffect::Copy
-    }
-}

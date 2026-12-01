@@ -110,7 +110,7 @@ pub trait RuntimeApp {
     /// Measures the surface under `constraints` and `NVE_MEASURE_FLAG_*` bits.
     ///
     /// Returning `Some(measure)` delegates sizing to the app (e.g. `NVE_IFACE_LAYOUT = 2`);
-    /// returning `None` falls back to the runtime's [`StoreLayoutEngine::measure_root`].
+    /// returning `None` falls back to the runtime's `StoreLayoutEngine::measure_root`.
     fn measure_surface(
         &mut self,
         _constraints: NveSizeConstraints,

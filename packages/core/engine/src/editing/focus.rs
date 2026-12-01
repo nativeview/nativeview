@@ -3,7 +3,7 @@
 use nve_abi::NodeId;
 
 
-/// Active focus, caret, range selection, and IME composition state tracked by [`SkiaBackend`].
+/// Active focus, caret, range selection, and IME composition state tracked by retained backends.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TextFocusState {
     pub focused_node: Option<NodeId>,
