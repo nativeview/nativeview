@@ -1,4 +1,4 @@
-//! Cross-platform Web drag-and-drop state, accept-mask matching, bounded LRU dropped-file
+//! Platform-agnostic drag-and-drop state, accept-mask matching, bounded LRU dropped-file
 //! handle registry (`max 256`), and non-flickering ancestor enter/leave diffing.
 
 use std::collections::VecDeque;
@@ -429,5 +429,94 @@ mod tests {
         let p = build_internal_drag_payload("text/uri-list", "# comment\nhttps://a.test\nhttps://b.test");
         assert_eq!(p.uris, vec!["https://a.test", "https://b.test"]);
         assert!(data_transfer_matches_accept(DragAcceptMask::FILES, false, true, &[]));
+    }
+
+    #[test]
+    fn drag_node_meta_bit_packing_roundtrip() {
+        let m = DragNodeMeta::from_parts(
+            true,
+            DragAcceptMask::TEXT | DragAcceptMask::FILES,
+            DropEffect::Move,
+        );
+        assert!(m.is_draggable());
+        assert!(m.is_drop_target());
+        assert_eq!(m.accept(), DragAcceptMask::TEXT | DragAcceptMask::FILES);
+        assert_eq!(m.drop_effect(), DropEffect::Move);
+        assert!(!DragNodeMeta::EMPTY.is_draggable());
+        assert!(!DragNodeMeta::EMPTY.is_drop_target());
+    }
+
+    #[test]
+    fn dropped_file_lru_evicts_oldest_beyond_256_and_get_refreshes_unlike_peek() {
+        let mut lru: DroppedFileLru<u32> = DroppedFileLru::new();
+        let mut keys = Vec::with_capacity(256);
+        for i in 0..256u32 {
+            keys.push(lru.insert(i));
+        }
+        assert_eq!(lru.len(), 256);
+        assert_eq!(lru.peek(keys[0]), Some(&0));
+        assert_eq!(lru.get(keys[0]), Some(&0));
+        let _ = lru.insert(256);
+        assert_eq!(lru.len(), 256);
+        assert_eq!(lru.peek(keys[0]), Some(&0), "get() refreshed oldest key");
+        assert_eq!(lru.peek(keys[1]), None, "second key became oldest and evicted");
+    }
+
+    #[test]
+    fn payload_matches_accept_and_effective_drop_effect() {
+        let text = build_internal_drag_payload("text/plain", "hello");
+        assert!(payload_matches_accept(DragAcceptMask::TEXT, &text));
+        assert!(!payload_matches_accept(DragAcceptMask::FILES, &text));
+        assert!(!payload_matches_accept(DragAcceptMask::NONE, &text));
+
+        let allowed = (1u8 << DropEffect::Copy.as_u8()) | (1u8 << DropEffect::Move.as_u8());
+        assert_eq!(effective_drop_effect(allowed, DropEffect::Move), DropEffect::Move);
+        assert_eq!(effective_drop_effect(allowed, DropEffect::Link), DropEffect::Copy);
+        assert_eq!(
+            effective_drop_effect(1u8 << DropEffect::Move.as_u8(), DropEffect::Link),
+            DropEffect::Move
+        );
+    }
+}
+
+/// Returns whether a [`DragPayload`] satisfies a drop target's `DragAcceptMask`.
+#[inline]
+pub fn payload_matches_accept(mask: DragAcceptMask, payload: &DragPayload) -> bool {
+    if mask.is_empty() {
+        return false;
+    }
+    if mask.contains(DragAcceptMask::INTERNAL) && !payload.mime.is_empty() {
+        return true;
+    }
+    if mask.contains(DragAcceptMask::TEXT) && payload.text.as_deref().is_some_and(|s| !s.is_empty()) {
+        return true;
+    }
+    if mask.contains(DragAcceptMask::URI_LIST) && !payload.uris.is_empty() {
+        return true;
+    }
+    if mask.contains(DragAcceptMask::FILES) && !payload.files.is_empty() {
+        return true;
+    }
+    if mask.contains(DragAcceptMask::CUSTOM) && !payload.custom.is_empty() {
+        return true;
+    }
+    false
+}
+
+/// Resolves the effective drop effect from the source's allowed mask and the target's preferred
+/// effect (falling back to `Copy`).
+#[inline]
+pub fn effective_drop_effect(allowed_mask: u8, preferred: DropEffect) -> DropEffect {
+    let bit = |e: DropEffect| 1u8 << e.as_u8();
+    if preferred != DropEffect::None && (allowed_mask & bit(preferred)) != 0 {
+        preferred
+    } else if (allowed_mask & bit(DropEffect::Copy)) != 0 {
+        DropEffect::Copy
+    } else if (allowed_mask & bit(DropEffect::Move)) != 0 {
+        DropEffect::Move
+    } else if (allowed_mask & bit(DropEffect::Link)) != 0 {
+        DropEffect::Link
+    } else {
+        DropEffect::Copy
     }
 }

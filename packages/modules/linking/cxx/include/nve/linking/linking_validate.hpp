@@ -18,12 +18,6 @@
 
 namespace nve::linking_cxx {
 
-inline constexpr uint32_t kBroadcastSurface = 0u;
-
-[[nodiscard]] constexpr bool is_trim_byte(char c) noexcept {
-  return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r';
-}
-
 /// Validates a deep link via `nve_linking_validate_url` in `libnve_runtime`, returning the trimmed
 /// slice. On failure writes a static reason to `*err_msg` (when non-null).
 [[nodiscard]] inline std::optional<std::string_view> try_validate_linking_url(
@@ -56,8 +50,6 @@ struct LinkingQueueDeleter {
 /// `libnve_runtime`. Every operation is `noexcept` (safe inside GLib / AppKit / JNI callbacks).
 class PendingUrlQueue {
  public:
-  static constexpr size_t kMaxPendingUrls = NVE_MAX_PENDING_URLS;
-
   PendingUrlQueue() noexcept : queue_(nve_linking_queue_create()) {}
 
   [[nodiscard]] bool try_enqueue(std::string_view url, uint32_t target) noexcept {

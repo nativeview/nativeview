@@ -18,7 +18,7 @@ use nve_arch_invariants::placement::loc_ratchet::{
     check_loc_ceilings, LOC_SLACK,
 };
 use nve_arch_invariants::placement::policy_constants::{
-    check_policy_constants, constant_hits, scan_host_language_sources, POLICY_CONSTANT_EXCEPTIONS,
+    check_policy_constants, constant_hits, PolicyConstantException, POLICY_CONSTANT_EXCEPTIONS,
 };
 use nve_arch_invariants::placement::policy_reads::{check_policy_reads, scan_policy_consumer_sources, POLICY_READ_GAPS};
 use nve_cli::policy_registry::POLICIES;
@@ -308,12 +308,23 @@ fn host_policy_rejects_copies() {
     let v = check_policy_constants(POLICIES, POLICY_CONSTANT_EXCEPTIONS, &copied);
     assert!(v.iter().any(|v| v.reason.contains("MAX_URL_BYTES")), "[INV:host-policy-single-source] a hand-copied constant must fail: {:?}", reasons(&v));
 
-    if let Some(e) = POLICY_CONSTANT_EXCEPTIONS.iter().find(|e| e.retired_by.is_some()) {
-        let (_, text) = scan_host_language_sources(repo_index()).into_iter().find(|(r, _)| r == e.path).expect("excepted file is scanned");
-        let grown = vec![(e.path.to_string(), format!("{text}\ninline constexpr size_t kMaxUrlBytes2 = 8192u;\n"))];
-        let v = check_policy_constants(POLICIES, &[*e], &grown);
-        assert!(v.iter().any(|v| v.snippet.contains("matches, baseline")), "an extra copy in an excepted file fails: {:?}", reasons(&v));
-    }
+    let synth = PolicyConstantException {
+        path: "hosts/flutter-plugin/lib/src/a.dart",
+        name: "MAX_URL_BYTES",
+        count: 1,
+        retired_by: None,
+        why: "synthetic exception for count-growth mutation test",
+    };
+    let grown = stripped(
+        "hosts/flutter-plugin/lib/src/a.dart",
+        "const int maxUrlBytes1 = 8192;\nconst int maxUrlBytes2 = 8192;\n",
+    );
+    let v = check_policy_constants(POLICIES, &[synth], &grown);
+    assert!(
+        v.iter().any(|v| v.snippet.contains("matches, baseline")),
+        "an extra copy in an excepted file fails: {:?}",
+        reasons(&v)
+    );
 }
 
 #[test]

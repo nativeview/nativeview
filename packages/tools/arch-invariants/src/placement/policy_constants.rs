@@ -62,7 +62,13 @@ pub struct PolicyConstantException {
 
 
 pub const POLICY_CONSTANT_EXCEPTIONS: &[PolicyConstantException] = &[
-    // Slice::S8 retired: urls.hpp now uses NVE_LINKING_MAX_URL_BYTES from linking_queue_abi.h.
+    PolicyConstantException {
+        path: "packages/core/host-cxx/include/nve/host/urls.hpp",
+        name: "MAX_URL_BYTES",
+        count: 1,
+        retired_by: None,
+        why: "openable_link URL length cap in core host-cxx; deep-link policy lives in packages/modules/linking",
+    },
     PolicyConstantException {
         path: "packages/core/host-java/src/main/java/dev/nve/host/ImageSource.java",
         name: "MAX_URL_BYTES",

@@ -13,7 +13,6 @@ extern "C" {
 
 enum {
   NVE_LINKING_BROADCAST_SURFACE = 0,
-  NVE_LINKING_TAKE_BUF_BYTES = 8192,
 };
 
 typedef struct NveLinkingQueueHandle NveLinkingQueue;
