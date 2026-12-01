@@ -10,7 +10,6 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 mod display_list;
-mod focus;
 pub mod font;
 pub mod frame_hook;
 pub mod gpu;
@@ -23,9 +22,7 @@ mod scroll;
 mod scroll_physics;
 pub mod table_system;
 pub mod text;
-pub mod text_bidi;
 mod text_cache;
-pub mod text_grapheme;
 mod text_input;
 pub mod text_paragraph;
 
@@ -67,7 +64,7 @@ pub(crate) fn next_plugin_epoch() -> u64 {
 }
 
 
-pub use focus::TextFocusState;
+pub use nve_engine::editing::TextFocusState;
 pub use font::{bitmap_font_metrics, BitmapFontMetrics, BitmapFontTextMeasurer};
 pub use frame_hook::{NodeTargets, SkiaFrameHook, SkiaFrameHooks, TargetsOf};
 pub use gpu::d3d12::D3D12SwapchainConfig;
@@ -120,11 +117,10 @@ pub use table_system::{
     SkiaTableSystem,
 };
 pub use text::{parse_font_weight, CosmicTextEngine, TextAlign, DEFAULT_FONT_WEIGHT};
-pub use text_bidi::{ShapedLineLayout, VisualGraphemeCluster};
-pub use text_grapheme::{
+pub use nve_engine::editing::{
     clamp_grapheme_boundary, grapheme_boundaries, grapheme_count, is_grapheme_boundary,
     next_grapheme_boundary, normalize_line_endings, paragraph_bounds_at, prev_grapheme_boundary,
-    word_bounds_at,
+    word_bounds_at, ShapedLineLayout, VisualGraphemeCluster,
 };
 
 pub(crate) const MAX_HIT_TEST_DEPTH: usize = 256;

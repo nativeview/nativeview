@@ -11,7 +11,7 @@ use super::chunks::{ChunkArenas, LocalPaintOp, NodeChunkMeta};
 use super::emit::SceneSyncEnv;
 use super::property_tree::{ChunkIdx, ClipNode, EffectNode, PropertyTrees, TransformNode};
 use crate::text::TextAlign;
-use crate::text_grapheme::{clamp_grapheme_boundary, grapheme_count};
+use nve_engine::editing::{clamp_grapheme_boundary, grapheme_count};
 use crate::text_input::{
     compute_caret_raw_rect, compute_text_input_inner_rect, compute_text_input_scroll_x,
     is_secure_node, measure_caret_advance, raw_text_input_value, selection_rects_for_range,

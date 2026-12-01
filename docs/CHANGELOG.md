@@ -4,6 +4,11 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Backend Slimming S12: `nve_engine::editing` (`focus.rs`, `text_bidi.rs`, `text_grapheme.rs` Lifted, `Slice::S12` Retired)
+
+- **Lifted platform-agnostic text editing to `nve_engine::editing`**: moved UAX #29 grapheme/word/paragraph stepping (`grapheme.rs`), BiDi visual line layout (`VisualGraphemeCluster`, `ShapedLineLayout` in `bidi.rs`), and `TextFocusState` (`focus.rs`) into `packages/core/engine/src/editing/`.
+- **Deleted 3 pending Skia files & retired `Slice::S12`**: removed `focus.rs`, `text_bidi.rs`, and `text_grapheme.rs` from `packages/backends/skia`, relocated Skia-specific shaper/focus glue into `text.rs` and `text_input.rs`, removed all 3 `Slice::S12` `Pending` entries from `BACKEND_SUBMODULES`, and retired `Slice::S12` from `placement/mod.rs`.
+
 ## Backend Slimming S11: `nve_layout::interaction` (`interaction.rs` Lifted, `Slice::S11` Retired)
 
 - **Lifted interaction visual-effect filtering to `nve_layout::interaction`**: moved `has_visual_interaction_effect` + stack-first `filter_visual_interaction_dirty` into `packages/core/layout/src/interaction.rs`, deleted `packages/backends/skia/src/interaction.rs`, kept compact delegates in `hit_test.rs`, and retired `Slice::S11` from `BACKEND_SUBMODULES` and `placement/mod.rs`.

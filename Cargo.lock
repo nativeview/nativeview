@@ -3337,6 +3337,7 @@ dependencies = [
  "nve-test-support",
  "serde",
  "serde_json",
+ "unicode-segmentation",
 ]
 
 [[package]]
