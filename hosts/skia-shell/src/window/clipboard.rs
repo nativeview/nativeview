@@ -1,8 +1,7 @@
 //! Thin `nve-skia-shell` text-editing clipboard adapter delegating directly to
-//! `nve_clipboard::NativeClipboard` (zero duplicate macOS/Windows platform FFI).
+//! `nve_clipboard::NativeClipboard` + `FallbackClipboard`.
 
-use nve_clipboard::{ClipboardBackend, NativeClipboard};
-use nve_host_services::ServiceError;
+use nve_clipboard::{ClipboardBackend, FallbackClipboard, NativeClipboard};
 
 /// Platform-agnostic plain-text clipboard interface for shell text-input shortcuts.
 pub trait ClipboardProvider: Send {
@@ -13,68 +12,38 @@ pub trait ClipboardProvider: Send {
 /// Deterministic in-memory clipboard used in unit tests.
 #[cfg(test)]
 #[derive(Debug, Default)]
-pub struct InMemoryClipboard {
-    inner: nve_clipboard::MemoryClipboard,
-}
+pub struct InMemoryClipboard(nve_clipboard::MemoryClipboard);
 
 #[cfg(test)]
 impl InMemoryClipboard {
     pub fn new() -> Self {
-        Self {
-            inner: nve_clipboard::MemoryClipboard::new(),
-        }
+        Self(nve_clipboard::MemoryClipboard::new())
     }
 }
 
 #[cfg(test)]
 impl ClipboardProvider for InMemoryClipboard {
     fn get_text(&mut self) -> Option<String> {
-        self.inner.read_text().ok().flatten()
+        self.0.read_text().ok().flatten()
     }
-
     fn set_text(&mut self, text: &str) -> bool {
-        self.inner.write_text(text).is_ok()
+        self.0.write_text(text).is_ok()
     }
 }
 
-struct ShellClipboardAdapter<B> {
-    backend: B,
-    local_fallback: Option<String>,
+impl<B: ClipboardBackend + Send> ClipboardProvider for FallbackClipboard<B> {
+    fn get_text(&mut self) -> Option<String> { self.read_text().ok().flatten() }
+    fn set_text(&mut self, text: &str) -> bool { self.write_text(text).is_ok() }
 }
 
-impl<B: ClipboardBackend + Send> ClipboardProvider for ShellClipboardAdapter<B> {
-    fn get_text(&mut self) -> Option<String> {
-        match self.backend.read_text() {
-            Ok(text) => text,
-            Err(ServiceError::Unsupported) => self.local_fallback.clone(),
-            Err(_) => None,
-        }
-    }
-
-    fn set_text(&mut self, text: &str) -> bool {
-        match self.backend.write_text(text) {
-            Ok(()) => true,
-            Err(ServiceError::Unsupported) => {
-                self.local_fallback = Some(text.to_owned());
-                true
-            }
-            Err(_) => false,
-        }
-    }
-}
-
-/// Returns the platform clipboard backed by `nve_clipboard::NativeClipboard`, preserving local
-/// in-window text-input copy/paste when the OS backend returns [`ServiceError::Unsupported`].
 pub fn default_clipboard() -> Box<dyn ClipboardProvider> {
-    Box::new(ShellClipboardAdapter {
-        backend: NativeClipboard::new(),
-        local_fallback: None,
-    })
+    Box::new(FallbackClipboard::new(NativeClipboard::new()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nve_host_services::ServiceError;
 
     struct UnsupportedBackend;
     impl ClipboardBackend for UnsupportedBackend {
@@ -94,10 +63,7 @@ mod tests {
 
     #[test]
     fn unsupported_native_clipboard_preserves_local_in_window_fallback() {
-        let mut clip = ShellClipboardAdapter {
-            backend: UnsupportedBackend,
-            local_fallback: None,
-        };
+        let mut clip = FallbackClipboard::new(UnsupportedBackend);
         assert_eq!(clip.get_text(), None);
         assert!(clip.set_text("linux-window-copy"));
         assert_eq!(clip.get_text().as_deref(), Some("linux-window-copy"));

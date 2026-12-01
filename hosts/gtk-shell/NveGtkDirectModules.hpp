@@ -2,7 +2,11 @@
 // Zero platform capability logic lives here; every implementation lives in `packages/modules/*/gtk/`.
 #pragma once
 
+#if defined(__APPLE__)
+#include <apple/NveClipboardApple.h>
+#else
 #include <gtk/NveClipboardGtk.hpp>
+#endif
 #include <gtk/NveDesktopMenuGtk.hpp>
 #include <gtk/NveFilesystemGtk.hpp>
 #include <gtk/NveHapticsGtk.hpp>
@@ -13,13 +17,32 @@
 #include <nve/os_modules/ui_dispatch_gate.hpp>
 
 #include <memory>
+#if defined(__APPLE__)
+#include <optional>
+#include <string>
+#include <utility>
+#endif
 
 namespace nve::gtk {
 
 /// Owns the 7 GTK4 Direct-FFI OS module hosts and their RAII `DirectHostRegistry` registrations.
+/// Uses the canonical Apple clipboard leaf on macOS and `GdkClipboard` on Linux.
 /// Must outlive every `NveGtkHost` / `HostSession` whose attached app may hold ops leases.
 class NveGtkDirectModules final {
  public:
+#if defined(__APPLE__)
+  using ClipboardHost = nve::clipboard::apple::AppleClipboardHost;
+
+  explicit NveGtkDirectModules(std::optional<std::string> pasteboard_name = std::nullopt)
+      : dispatch_gate_(std::make_shared<nve::os_modules::UiDispatchGate>()),
+        clipboard_(std::move(pasteboard_name)),
+        filesystem_(nullptr, dispatch_gate_),
+        linking_(nullptr, dispatch_gate_),
+        system_env_(dispatch_gate_),
+        desktop_menu_(NveDirectEventSink{nullptr, nullptr}, nullptr, dispatch_gate_) {}
+#else
+  using ClipboardHost = nve::clipboard_gtk::GtkClipboardHost;
+
   NveGtkDirectModules()
       : dispatch_gate_(std::make_shared<nve::os_modules::UiDispatchGate>()),
         clipboard_(nullptr, dispatch_gate_),
@@ -27,6 +50,7 @@ class NveGtkDirectModules final {
         linking_(nullptr, dispatch_gate_),
         system_env_(dispatch_gate_),
         desktop_menu_(NveDirectEventSink{nullptr, nullptr}, nullptr, dispatch_gate_) {}
+#endif
   ~NveGtkDirectModules() noexcept { unregister_all(); }
 
   NveGtkDirectModules(const NveGtkDirectModules&) = delete;
@@ -72,7 +96,7 @@ class NveGtkDirectModules final {
     linking_.set_parent_window(window);
   }
 
-  [[nodiscard]] clipboard_gtk::GtkClipboardHost& clipboard() noexcept { return clipboard_; }
+  [[nodiscard]] ClipboardHost& clipboard() noexcept { return clipboard_; }
   [[nodiscard]] filesystem_gtk::GtkFilesystemHost& filesystem() noexcept { return filesystem_; }
   [[nodiscard]] secure_store_gtk::GtkSecureStoreHost& secure_store() noexcept { return secure_store_; }
   [[nodiscard]] linking_gtk::GtkLinkingHost& linking() noexcept { return linking_; }
@@ -85,7 +109,7 @@ class NveGtkDirectModules final {
 
  private:
   std::shared_ptr<nve::os_modules::UiDispatchGate> dispatch_gate_;
-  clipboard_gtk::GtkClipboardHost clipboard_;
+  ClipboardHost clipboard_;
   filesystem_gtk::GtkFilesystemHost filesystem_;
   secure_store_gtk::GtkSecureStoreHost secure_store_;
   linking_gtk::GtkLinkingHost linking_;

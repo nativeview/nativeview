@@ -1,221 +1,100 @@
 #include "NveClipboardWin.hpp"
 
-#include <nve/host/utf16.hpp>
+#include "nve_clipboard_win_core.h"
 
-#include <cstring>
-
-#if defined(_WIN32)
-#include <windows.h>
-#endif
+#include <exception>
+#include <utility>
 
 namespace nve::clipboard_win {
 
+static_assert(NVE_CLIP_WIN_OK == NVE_MOD_OK, "Win32 clipboard OK status mismatch");
+static_assert(NVE_CLIP_WIN_OK_NONE == NVE_MOD_OK_NONE, "Win32 clipboard OK_NONE mismatch");
+static_assert(NVE_CLIP_WIN_UNSUPPORTED == NVE_MOD_UNSUPPORTED, "Win32 clipboard UNSUPPORTED mismatch");
+static_assert(NVE_CLIP_WIN_INVALID_ARG == NVE_MOD_INVALID_ARG, "Win32 clipboard INVALID_ARG mismatch");
+static_assert(NVE_CLIP_WIN_IO_ERROR == NVE_MOD_IO_ERROR, "Win32 clipboard IO_ERROR mismatch");
+static_assert(NVE_CLIP_WIN_INTERNAL_ERROR == NVE_MOD_INTERNAL_ERROR, "Win32 clipboard INTERNAL mismatch");
+static_assert(NVE_CLIP_WIN_CODEC == NVE_MOD_CODEC, "Win32 clipboard CODEC mismatch");
+static_assert(sizeof(char16_t) == sizeof(uint16_t), "char16_t must match uint16_t");
+
+using nve::clipboard_detail::collect_utf8_bytes;
+using nve::clipboard_detail::throw_if_status_error;
+
 std::vector<char16_t> encode_cf_unicodetext(std::string_view utf8) {
-  if (utf8.find('\0') != std::string_view::npos) {
-    throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "clipboard text must not contain NUL bytes");
-  }
-  const std::optional<std::u16string> wide = nve::host::utf8_to_utf16(utf8);
-  if (!wide.has_value()) {
-    throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "clipboard text is not valid UTF-8");
-  }
-  std::vector<char16_t> out;
-  out.reserve(wide->size() + 1u);
-  out.insert(out.end(), wide->begin(), wide->end());
-  out.push_back(u'\0');
+  const uint8_t* ptr = utf8.empty() ? nullptr : reinterpret_cast<const uint8_t*>(utf8.data());
+  size_t needed = 0u;
+  int32_t rc = nve_clip_win_encode_utf16(ptr, utf8.size(), nullptr, 0u, &needed);
+  throw_if_status_error(rc, "clipboard text is not valid UTF-8 or contains NUL bytes");
+  std::vector<char16_t> out(needed);
+  size_t written = 0u;
+  rc = nve_clip_win_encode_utf16(
+      ptr, utf8.size(), reinterpret_cast<uint16_t*>(out.data()), out.size(), &written);
+  throw_if_status_error(rc, "clipboard UTF-16 encode failed");
+  out.resize(written);
   return out;
 }
 
 std::string decode_cf_unicodetext(std::span<const char16_t> wide) {
-  size_t len = 0u;
-  while (len < wide.size() && wide[len] != u'\0') ++len;
-  const std::optional<std::string> utf8 =
-      nve::host::utf16_to_utf8(std::u16string_view(wide.data(), len));
-  if (!utf8.has_value()) {
-    throw nve::host::DirectError(NVE_MOD_CODEC, "Win32 CF_UNICODETEXT contained unpaired surrogate");
+  const uint16_t* ptr = wide.empty() ? nullptr : reinterpret_cast<const uint16_t*>(wide.data());
+  size_t needed = 0u;
+  int32_t rc = nve_clip_win_decode_utf16(ptr, wide.size(), nullptr, 0u, &needed);
+  throw_if_status_error(rc, "Win32 CF_UNICODETEXT contained unpaired surrogate");
+  std::string out(needed, '\0');
+  if (needed > 0u) {
+    size_t written = 0u;
+    rc = nve_clip_win_decode_utf16(
+        ptr, wide.size(), reinterpret_cast<uint8_t*>(out.data()), out.size(), &written);
+    throw_if_status_error(rc, "Win32 CF_UNICODETEXT decode failed");
+    out.resize(written);
   }
-  return *utf8;
+  return out;
 }
 
-#if defined(_WIN32)
-
-namespace {
-
-constexpr int kClipboardOpenAttempts = 10;
-constexpr DWORD kClipboardRetryDelayMs = 5u;
-
-class ClipboardGuard final {
- public:
-  explicit ClipboardGuard(HWND owner) noexcept {
-    for (int i = 0; i < kClipboardOpenAttempts; ++i) {
-      if (::OpenClipboard(owner) != FALSE) {
-        open_ = true;
-        return;
-      }
-      ::Sleep(kClipboardRetryDelayMs);
-    }
-  }
-  ~ClipboardGuard() noexcept {
-    if (open_) ::CloseClipboard();
-  }
-  ClipboardGuard(const ClipboardGuard&) = delete;
-  ClipboardGuard& operator=(const ClipboardGuard&) = delete;
-  [[nodiscard]] bool ok() const noexcept { return open_; }
-
- private:
-  bool open_ = false;
-};
-
-class GlobalLockGuard final {
- public:
-  explicit GlobalLockGuard(HGLOBAL handle) noexcept : handle_(handle) {
-    if (handle_ != nullptr) ptr_ = ::GlobalLock(handle_);
-  }
-  ~GlobalLockGuard() noexcept {
-    if (ptr_ != nullptr && handle_ != nullptr) ::GlobalUnlock(handle_);
-  }
-  GlobalLockGuard(const GlobalLockGuard&) = delete;
-  GlobalLockGuard& operator=(const GlobalLockGuard&) = delete;
-  [[nodiscard]] void* ptr() const noexcept { return ptr_; }
-
- private:
-  HGLOBAL handle_ = nullptr;
-  void* ptr_ = nullptr;
-};
-
-class GlobalAllocGuard final {
- public:
-  explicit GlobalAllocGuard(size_t bytes) noexcept : handle_(::GlobalAlloc(GMEM_MOVEABLE, bytes)) {}
-  ~GlobalAllocGuard() noexcept {
-    if (handle_ != nullptr) ::GlobalFree(handle_);
-  }
-  GlobalAllocGuard(const GlobalAllocGuard&) = delete;
-  GlobalAllocGuard& operator=(const GlobalAllocGuard&) = delete;
-  [[nodiscard]] HGLOBAL get() const noexcept { return handle_; }
-  HGLOBAL release() noexcept {
-    HGLOBAL h = handle_;
-    handle_ = nullptr;
-    return h;
-  }
-
- private:
-  HGLOBAL handle_ = nullptr;
-};
-
-}  // namespace
-
 std::optional<std::string> WinClipboardHost::readText(NveSurfaceToken /*surface*/) {
-  if (::IsClipboardFormatAvailable(CF_UNICODETEXT) == FALSE) {
-    return std::nullopt;
-  }
-  ClipboardGuard guard(static_cast<HWND>(owner_hwnd_.load(std::memory_order_acquire)));
-  if (!guard.ok()) {
-    throw nve::host::DirectError(NVE_MOD_IO_ERROR, "Win32 OpenClipboard failed after retries");
-  }
-  HANDLE handle = ::GetClipboardData(CF_UNICODETEXT);
-  if (handle == nullptr) return std::nullopt;
-  const SIZE_T byte_size = ::GlobalSize(handle);
-  if (byte_size < sizeof(char16_t)) return std::nullopt;
-  GlobalLockGuard lock(static_cast<HGLOBAL>(handle));
-  if (lock.ptr() == nullptr) {
-    throw nve::host::DirectError(NVE_MOD_IO_ERROR, "Win32 GlobalLock failed on CF_UNICODETEXT");
-  }
-  const auto* wide = static_cast<const char16_t*>(lock.ptr());
-  const size_t code_units = static_cast<size_t>(byte_size / sizeof(char16_t));
-  return decode_cf_unicodetext(std::span<const char16_t>(wide, code_units));
+  std::string out;
+  const int32_t rc = nve_clip_win_read_text(
+      owner_hwnd_.load(std::memory_order_acquire), &collect_utf8_bytes, &out);
+  if (rc == NVE_CLIP_WIN_OK_NONE) return std::nullopt;
+  throw_if_status_error(rc, "Win32 clipboard read_text failed");
+  return out;
 }
 
 void WinClipboardHost::writeText(NveSurfaceToken /*surface*/, std::string_view text) {
-  const std::vector<char16_t> wide = encode_cf_unicodetext(text);
-  const size_t bytes = wide.size() * sizeof(char16_t);
-  ClipboardGuard guard(static_cast<HWND>(owner_hwnd_.load(std::memory_order_acquire)));
-  if (!guard.ok()) {
-    throw nve::host::DirectError(NVE_MOD_IO_ERROR, "Win32 OpenClipboard failed after retries");
-  }
-  if (::EmptyClipboard() == FALSE) {
-    throw nve::host::DirectError(NVE_MOD_IO_ERROR, "Win32 EmptyClipboard failed");
-  }
-  GlobalAllocGuard mem(bytes);
-  if (mem.get() == nullptr) {
-    throw nve::host::DirectError(NVE_MOD_IO_ERROR, "Win32 GlobalAlloc failed");
-  }
-  {
-    GlobalLockGuard lock(mem.get());
-    if (lock.ptr() == nullptr) {
-      throw nve::host::DirectError(NVE_MOD_IO_ERROR, "Win32 GlobalLock failed");
-    }
-    std::memcpy(lock.ptr(), wide.data(), bytes);
-  }
-  if (::SetClipboardData(CF_UNICODETEXT, mem.get()) == nullptr) {
-    throw nve::host::DirectError(NVE_MOD_IO_ERROR, "Win32 SetClipboardData failed");
-  }
-  (void)mem.release();  // OS owns HGLOBAL after successful SetClipboardData
+  const uint8_t* ptr = text.empty() ? nullptr : reinterpret_cast<const uint8_t*>(text.data());
+  const int32_t rc = nve_clip_win_write_text(
+      owner_hwnd_.load(std::memory_order_acquire), ptr, text.size());
+  throw_if_status_error(rc, "Win32 clipboard write_text failed");
 }
 
 bool WinClipboardHost::hasText(NveSurfaceToken /*surface*/) {
-  if (::IsClipboardFormatAvailable(CF_UNICODETEXT) == FALSE) {
-    return false;
-  }
-  ClipboardGuard guard(static_cast<HWND>(owner_hwnd_.load(std::memory_order_acquire)));
-  if (!guard.ok()) return true;  // format advertised even under transient contention
-  HANDLE handle = ::GetClipboardData(CF_UNICODETEXT);
-  if (handle == nullptr) return false;
-  const SIZE_T byte_size = ::GlobalSize(handle);
-  if (byte_size < sizeof(char16_t)) return false;
-  GlobalLockGuard lock(static_cast<HGLOBAL>(handle));
-  if (lock.ptr() == nullptr) return false;
-  const auto* wide = static_cast<const char16_t*>(lock.ptr());
-  return wide[0] != u'\0';
+  uint8_t has = 0u;
+  const int32_t rc = nve_clip_win_has_text(owner_hwnd_.load(std::memory_order_acquire), &has);
+  throw_if_status_error(rc, "Win32 clipboard has_text failed");
+  return has != 0u;
 }
 
 void WinClipboardHost::clear(NveSurfaceToken /*surface*/) {
-  ClipboardGuard guard(static_cast<HWND>(owner_hwnd_.load(std::memory_order_acquire)));
-  if (!guard.ok()) {
-    throw nve::host::DirectError(NVE_MOD_IO_ERROR, "Win32 OpenClipboard failed after retries");
-  }
-  if (::EmptyClipboard() == FALSE) {
-    throw nve::host::DirectError(NVE_MOD_IO_ERROR, "Win32 EmptyClipboard failed");
-  }
+  const int32_t rc = nve_clip_win_clear(owner_hwnd_.load(std::memory_order_acquire));
+  throw_if_status_error(rc, "Win32 clipboard clear failed");
 }
 
 void WinClipboardHost::readTextAsync(
     NveSurfaceToken surface,
-    uint64_t /*request_id*/,
+    uint64_t request_id,
     std::function<void(int32_t, std::optional<std::string>)> on_done) {
-  try {
-    on_done(NVE_MOD_OK, readText(surface));
-  } catch (const nve::host::DirectError& e) {
-    on_done(e.code() < 0 ? e.code() : NVE_MOD_INTERNAL_ERROR, std::nullopt);
-  } catch (...) {
-    on_done(NVE_MOD_INTERNAL_ERROR, std::nullopt);
-  }
+  nve::clipboard_detail::run_sync_read_async(*this, tombstones_, surface, request_id, on_done);
 }
 
-#else
-
-std::optional<std::string> WinClipboardHost::readText(NveSurfaceToken /*surface*/) {
-  throw nve::host::DirectError(NVE_MOD_UNSUPPORTED, "Win32 clipboard requires Windows");
+void WinClipboardHost::writeTextAsync(
+    NveSurfaceToken surface,
+    uint64_t request_id,
+    std::string_view text,
+    std::function<void(int32_t)> on_done) {
+  nve::clipboard_detail::run_sync_write_async(
+      *this, tombstones_, surface, request_id, text, on_done);
 }
 
-void WinClipboardHost::writeText(NveSurfaceToken /*surface*/, std::string_view text) {
-  (void)encode_cf_unicodetext(text);  // still validate UTF-8 portably
-  throw nve::host::DirectError(NVE_MOD_UNSUPPORTED, "Win32 clipboard requires Windows");
+void WinClipboardHost::cancel(NveSurfaceToken /*surface*/, uint64_t request_id) {
+  tombstones_.record(request_id);
 }
-
-bool WinClipboardHost::hasText(NveSurfaceToken /*surface*/) {
-  throw nve::host::DirectError(NVE_MOD_UNSUPPORTED, "Win32 clipboard requires Windows");
-}
-
-void WinClipboardHost::clear(NveSurfaceToken /*surface*/) {
-  throw nve::host::DirectError(NVE_MOD_UNSUPPORTED, "Win32 clipboard requires Windows");
-}
-
-void WinClipboardHost::readTextAsync(
-    NveSurfaceToken /*surface*/,
-    uint64_t /*request_id*/,
-    std::function<void(int32_t, std::optional<std::string>)> on_done) {
-  on_done(NVE_MOD_UNSUPPORTED, std::nullopt);
-}
-
-#endif
 
 }  // namespace nve::clipboard_win

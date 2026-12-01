@@ -61,6 +61,10 @@ fun main(args: Array<String>) {
         override fun readTextAsync(surfaceToken: Long, requestId: Long, onDone: (Int, String?) -> Unit) {
             onDone(WireCodec.ModStatus.OK.code, current)
         }
+        override fun writeTextAsync(surfaceToken: Long, requestId: Long, text: String, onDone: (Int) -> Unit) {
+            current = text
+            onDone(WireCodec.ModStatus.OK.code)
+        }
         override fun cancel(surfaceToken: Long, requestId: Long) {
             cancelledRequests.incrementAndGet()
         }

@@ -11,7 +11,7 @@ use nve_clipboard::generated::{
 use nve_clipboard::{
     box_clipboard_backend_host_ops, ClipboardBackend, DirectClipboardClient, MemoryClipboard,
     METHOD_CLEAR, METHOD_HAS_TEXT, METHOD_READ_TEXT, METHOD_READ_TEXT_ASYNC, METHOD_WRITE_TEXT,
-    NVE_MOD_CLIPBOARD_SERVICE_ID,
+    METHOD_WRITE_TEXT_ASYNC, NVE_MOD_CLIPBOARD_SERVICE_ID,
 };
 use nve_host_services::{ServiceError, ServiceSlotsBuilder};
 
@@ -38,6 +38,15 @@ impl ClipboardAsyncBackend for GenAdapter {
         on_done: Box<dyn FnOnce(Result<Option<String>, NveModStatus>) + Send>,
     ) -> Option<u64> {
         on_done(self.0.read_text().map_err(NveModStatus::from));
+        None
+    }
+
+    fn write_text_async(
+        &self,
+        text: &str,
+        on_done: Box<dyn FnOnce(Result<(), NveModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(self.0.write_text(text).map_err(NveModStatus::from));
         None
     }
 }
@@ -99,7 +108,7 @@ fn clipboard_direct_host_ops_large_payload_async_and_service_slots() {
     direct.write_text(&big).unwrap();
     assert_eq!(direct.read_text().unwrap().as_deref(), Some(big.as_str()));
 
-    // Async read_text_async completes inline via DirectClipboardClient (zero thread spawn).
+    // Async read_text_async & write_text_async complete inline via DirectClipboardClient (zero thread spawn).
     let async_out = Arc::new(Mutex::new(None));
     let async_out_c = Arc::clone(&async_out);
     let _ = direct.read_text_async(Box::new(move |res| {
@@ -108,6 +117,24 @@ fn clipboard_direct_host_ops_large_payload_async_and_service_slots() {
     assert_eq!(
         async_out.lock().unwrap().take().unwrap().unwrap().as_deref(),
         Some(big.as_str())
+    );
+
+    let async_write = Arc::new(Mutex::new(None));
+    let async_write_c = Arc::clone(&async_write);
+    let _ = direct.write_text_async(
+        "async-direct-🚀",
+        Box::new(move |res| {
+            *async_write_c.lock().unwrap() = Some(res);
+        }),
+    );
+    assert_eq!(async_write.lock().unwrap().take(), Some(Ok(())));
+    assert_eq!(
+        direct.read_text().unwrap().as_deref(),
+        Some("async-direct-🚀")
+    );
+    assert_eq!(
+        direct.write_text("bad\0nul"),
+        Err(NveModStatus::InvalidArg)
     );
 
     direct.clear().unwrap();
@@ -135,6 +162,20 @@ fn clipboard_wire_roundtrip_async_and_adversarial_fuzz() {
     assert_eq!(
         async_res.lock().unwrap().take().unwrap().unwrap().as_deref(),
         Some("via-remote-wire")
+    );
+
+    let async_write_res = Arc::new(Mutex::new(None));
+    let async_write_res_c = Arc::clone(&async_write_res);
+    let _ = wire.write_text_async(
+        "via-remote-wire-async",
+        Box::new(move |res| {
+            *async_write_res_c.lock().unwrap() = Some(res);
+        }),
+    );
+    assert_eq!(async_write_res.lock().unwrap().take(), Some(Ok(())));
+    assert_eq!(
+        wire.read_text().unwrap().as_deref(),
+        Some("via-remote-wire-async")
     );
 
     // Error propagation across Direct C-ABI.
@@ -165,6 +206,18 @@ fn clipboard_wire_roundtrip_async_and_adversarial_fuzz() {
         async_err.lock().unwrap().take(),
         Some(Err(NveModStatus::PermissionDenied))
     );
+    let async_write_err = Arc::new(Mutex::new(None));
+    let async_write_err_c = Arc::clone(&async_write_err);
+    let _ = denied.write_text_async(
+        "denied",
+        Box::new(move |res| {
+            *async_write_err_c.lock().unwrap() = Some(res);
+        }),
+    );
+    assert_eq!(
+        async_write_err.lock().unwrap().take(),
+        Some(Err(NveModStatus::PermissionDenied))
+    );
 
     // Adversarial wire fuzz across all sync + async methods never panics.
     let adapter = GenAdapter(backend);
@@ -187,6 +240,8 @@ fn clipboard_wire_roundtrip_async_and_adversarial_fuzz() {
         ] {
             let _ = dispatch_clipboard_wire(&adapter, method, &buf, |_| {});
         }
-        dispatch_clipboard_wire_async(&adapter, METHOD_READ_TEXT_ASYNC, &buf, Box::new(|_| {}));
+        for async_method in [METHOD_READ_TEXT_ASYNC, METHOD_WRITE_TEXT_ASYNC, 99] {
+            dispatch_clipboard_wire_async(&adapter, async_method, &buf, Box::new(|_| {}));
+        }
     }
 }

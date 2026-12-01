@@ -92,6 +92,7 @@ pub struct SkiaHostServices {
     window_backend: Arc<SkiaWindowBackend>,
     window_backend_typed: (TypeId, Arc<dyn Any + Send + Sync>),
     cached_env: Arc<SkiaSystemEnvBackend>,
+    native_clipboard: Option<Arc<NativeClipboard>>,
     wake_sink: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     pending_app_wake: AtomicBool,
     inspector_sink: Mutex<Option<InspectorSink>>,
@@ -120,8 +121,9 @@ impl SkiaHostServices {
             locale: Mutex::new(initial_locale),
             live_source: Some(native_env),
         });
+        let native_clipboard = Arc::new(NativeClipboard::new());
         let slots = ServiceSlots::builder()
-            .set::<dyn ClipboardBackend>(Arc::new(NativeClipboard::new()))
+            .set::<dyn ClipboardBackend>(Arc::clone(&native_clipboard) as _)
             .set::<dyn FilesystemBackend>(Arc::new(NativeFilesystem::new()))
             .set::<dyn SecureStoreBackend>(Arc::new(NativeSecureStore::new()))
             .set::<dyn LinkingBackend>(Arc::new(NativeLinking::new()))
@@ -131,7 +133,7 @@ impl SkiaHostServices {
                 nve_runtime_direct_event_sink(),
             )))
             .build();
-        Self::assemble(Arc::new(HostServiceRegistry::new()), slots, cached_env, true)
+        Self::assemble(Arc::new(HostServiceRegistry::new()), slots, cached_env, Some(native_clipboard), true)
     }
 
     /// Creates a host service with custom [`ServiceSlots`] (registered into
@@ -158,7 +160,7 @@ impl SkiaHostServices {
             live_source,
         });
         let slots = slots.with_override::<dyn SystemEnvBackend>(Arc::clone(&cached_env) as _);
-        Self::assemble(inner, slots, cached_env, true)
+        Self::assemble(inner, slots, cached_env, None, true)
     }
 
     /// Creates a lean host service backed by a custom [`HostServiceProvider`] without registering
@@ -174,13 +176,14 @@ impl SkiaHostServices {
         let slots = ServiceSlots::builder()
             .set::<dyn SystemEnvBackend>(Arc::clone(&cached_env) as _)
             .build();
-        Self::assemble(inner, slots, cached_env, false)
+        Self::assemble(inner, slots, cached_env, None, false)
     }
 
     fn assemble(
         inner: Arc<dyn HostServiceProvider>,
         slots: ServiceSlots,
         cached_env: Arc<SkiaSystemEnvBackend>,
+        native_clipboard: Option<Arc<NativeClipboard>>,
         register_direct_ops: bool,
     ) -> Arc<Self> {
         let initial_theme = *cached_env.theme.lock().unwrap_or_else(|e| e.into_inner());
@@ -219,12 +222,17 @@ impl SkiaHostServices {
             window_backend,
             window_backend_typed,
             cached_env,
+            native_clipboard,
             wake_sink: Mutex::new(None),
             pending_app_wake: AtomicBool::new(false),
             inspector_sink: Mutex::new(None),
             pending_inspector: Mutex::new(None),
         })
     }
+
+    /// Returns the shared OS [`NativeClipboard`] backend so windowing hosts can bind display handles.
+    #[inline]
+    pub fn native_clipboard(&self) -> Option<&Arc<NativeClipboard>> { self.native_clipboard.as_ref() }
 
     /// Lock-free single-binary [`ServiceSlots`] snapshot for in-process typed capability access.
     #[cfg(test)]

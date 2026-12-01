@@ -1,47 +1,34 @@
-#import "NveClipboardApple.h"
+#include "NveClipboardApple.h"
 
-#import <Foundation/Foundation.h>
-#import <TargetConditionals.h>
-#if TARGET_OS_IPHONE
-#import <UIKit/UIKit.h>
-#else
-#import <AppKit/AppKit.h>
-#endif
-
-#include <nve/host/apple_objc.hpp>
+#include <nve_clipboard_apple_core.h>
 
 #include <exception>
 #include <utility>
 
 namespace nve::clipboard::apple {
 
+static_assert(NVE_CLIP_APPLE_OK == NVE_MOD_OK, "Apple clipboard OK status mismatch");
+static_assert(NVE_CLIP_APPLE_OK_NONE == NVE_MOD_OK_NONE, "Apple clipboard OK_NONE status mismatch");
+static_assert(NVE_CLIP_APPLE_UNSUPPORTED == NVE_MOD_UNSUPPORTED, "Apple clipboard UNSUPPORTED mismatch");
+static_assert(NVE_CLIP_APPLE_INVALID_ARG == NVE_MOD_INVALID_ARG, "Apple clipboard INVALID_ARG mismatch");
+static_assert(NVE_CLIP_APPLE_IO_ERROR == NVE_MOD_IO_ERROR, "Apple clipboard IO_ERROR mismatch");
+static_assert(NVE_CLIP_APPLE_INTERNAL_ERROR == NVE_MOD_INTERNAL_ERROR, "Apple clipboard INTERNAL mismatch");
+static_assert(NVE_CLIP_APPLE_CODEC == NVE_MOD_CODEC, "Apple clipboard CODEC mismatch");
+
 namespace {
 
-using host::apple::utf8_from_nsstring;
+using nve::clipboard_detail::collect_utf8_bytes;
+using nve::clipboard_detail::throw_if_status_error;
 
-NSString *nsstring_from_utf8(std::string_view text) {
-  NSString *s = host::apple::nsstring_try_from_utf8(text);
-  if (s == nil) throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "clipboard text is not valid UTF-8");
-  return s;
-}
+struct PasteboardSlice {
+  const uint8_t* ptr = nullptr;
+  size_t len = 0u;
+};
 
-#if TARGET_OS_IPHONE
-UIPasteboard *resolve_pasteboard(const std::optional<std::string> &name) {
-  if (name.has_value()) {
-    NSString *ns_name = nsstring_from_utf8(*name);
-    return [UIPasteboard pasteboardWithName:ns_name create:YES];
-  }
-  return [UIPasteboard generalPasteboard];
+PasteboardSlice name_slice(const std::optional<std::string>& name) noexcept {
+  if (!name.has_value() || name->empty()) return {};
+  return {reinterpret_cast<const uint8_t*>(name->data()), name->size()};
 }
-#else
-NSPasteboard *resolve_pasteboard(const std::optional<std::string> &name) {
-  if (name.has_value()) {
-    NSString *ns_name = nsstring_from_utf8(*name);
-    return [NSPasteboard pasteboardWithName:ns_name];
-  }
-  return [NSPasteboard generalPasteboard];
-}
-#endif
 
 }  // namespace
 
@@ -49,120 +36,60 @@ AppleClipboardHost::AppleClipboardHost(std::optional<std::string> pasteboard_nam
     : pasteboard_name_(std::move(pasteboard_name)) {}
 
 AppleClipboardHost::~AppleClipboardHost() {
-#if !TARGET_OS_IPHONE
-  try {
-    if (pasteboard_name_.has_value()) {
-      @autoreleasepool {
-        NSPasteboard *pb = resolve_pasteboard(pasteboard_name_);
-        if (pb != nil) {
-          [pb releaseGlobally];
-        }
-      }
-    }
-  } catch (...) {
+  const PasteboardSlice pb = name_slice(pasteboard_name_);
+  if (pb.ptr != nullptr && pb.len > 0u) {
+    nve_clip_apple_release_named(pb.ptr, pb.len);
   }
-#endif
 }
 
 std::optional<std::string> AppleClipboardHost::readText(NveSurfaceToken /*surface*/) {
-  @autoreleasepool {
-#if TARGET_OS_IPHONE
-    UIPasteboard *pb = resolve_pasteboard(pasteboard_name_);
-    if (pb == nil) throw nve::host::DirectError(NVE_MOD_UNSUPPORTED, "UIPasteboard unavailable");
-    if (!pb.hasStrings) return std::nullopt;
-    NSString *str = pb.string;
-    if (str == nil) return std::nullopt;
-    return utf8_from_nsstring(str);
-#else
-    NSPasteboard *pb = resolve_pasteboard(pasteboard_name_);
-    if (pb == nil) throw nve::host::DirectError(NVE_MOD_UNSUPPORTED, "NSPasteboard unavailable");
-    NSString *str = [pb stringForType:NSPasteboardTypeString];
-    if (str == nil) return std::nullopt;
-    return utf8_from_nsstring(str);
-#endif
-  }
+  const PasteboardSlice pb = name_slice(pasteboard_name_);
+  std::string out;
+  const int32_t rc = nve_clip_apple_read_text(pb.ptr, pb.len, &collect_utf8_bytes, &out);
+  if (rc == NVE_CLIP_APPLE_OK_NONE) return std::nullopt;
+  throw_if_status_error(rc, "Apple clipboard read_text failed");
+  return out;
 }
 
 void AppleClipboardHost::writeText(NveSurfaceToken /*surface*/, std::string_view text) {
-  @autoreleasepool {
-    NSString *ns = nsstring_from_utf8(text);
-#if TARGET_OS_IPHONE
-    UIPasteboard *pb = resolve_pasteboard(pasteboard_name_);
-    if (pb == nil) throw nve::host::DirectError(NVE_MOD_UNSUPPORTED, "UIPasteboard unavailable");
-    pb.string = ns;
-#else
-    NSPasteboard *pb = resolve_pasteboard(pasteboard_name_);
-    if (pb == nil) throw nve::host::DirectError(NVE_MOD_UNSUPPORTED, "NSPasteboard unavailable");
-    [pb clearContents];
-    if (![pb setString:ns forType:NSPasteboardTypeString]) {
-      throw nve::host::DirectError(NVE_MOD_IO_ERROR, "NSPasteboard setString:forType: failed");
-    }
-#endif
-  }
+  const PasteboardSlice pb = name_slice(pasteboard_name_);
+  const uint8_t* ptr = text.empty() ? nullptr : reinterpret_cast<const uint8_t*>(text.data());
+  const int32_t rc = nve_clip_apple_write_text(pb.ptr, pb.len, ptr, text.size());
+  throw_if_status_error(rc, "Apple clipboard write_text failed");
 }
 
 bool AppleClipboardHost::hasText(NveSurfaceToken /*surface*/) {
-  @autoreleasepool {
-#if TARGET_OS_IPHONE
-    UIPasteboard *pb = resolve_pasteboard(pasteboard_name_);
-    // Use `hasStrings` ONLY on iOS: reading `pb.string` triggers the iOS 16+ "Allow Paste?" prompt.
-    return pb != nil && pb.hasStrings == YES;
-#else
-    NSPasteboard *pb = resolve_pasteboard(pasteboard_name_);
-    if (pb == nil) return false;
-    NSString *str = [pb stringForType:NSPasteboardTypeString];
-    return str != nil && str.length > 0u;
-#endif
-  }
+  const PasteboardSlice pb = name_slice(pasteboard_name_);
+  uint8_t has = 0u;
+  const int32_t rc = nve_clip_apple_has_text(pb.ptr, pb.len, &has);
+  throw_if_status_error(rc, "Apple clipboard has_text failed");
+  return has != 0u;
 }
 
 void AppleClipboardHost::clear(NveSurfaceToken /*surface*/) {
-  @autoreleasepool {
-#if TARGET_OS_IPHONE
-    UIPasteboard *pb = resolve_pasteboard(pasteboard_name_);
-    if (pb == nil) throw nve::host::DirectError(NVE_MOD_UNSUPPORTED, "UIPasteboard unavailable");
-    pb.items = @[];
-#else
-    NSPasteboard *pb = resolve_pasteboard(pasteboard_name_);
-    if (pb == nil) throw nve::host::DirectError(NVE_MOD_UNSUPPORTED, "NSPasteboard unavailable");
-    [pb clearContents];
-#endif
-  }
+  const PasteboardSlice pb = name_slice(pasteboard_name_);
+  const int32_t rc = nve_clip_apple_clear(pb.ptr, pb.len);
+  throw_if_status_error(rc, "Apple clipboard clear failed");
 }
 
 void AppleClipboardHost::readTextAsync(
     NveSurfaceToken surface,
     uint64_t request_id,
     std::function<void(int32_t, std::optional<std::string>)> on_done) {
-  {
-    std::lock_guard<std::mutex> lock(cancel_mu_);
-    if (cancelled_.erase(request_id) > 0u) {
-      return;
-    }
-  }
-  try {
-    auto value = readText(surface);
-    on_done(NVE_MOD_OK, std::move(value));
-  } catch (const nve::host::DirectError &e) {
-    on_done(e.code(), std::nullopt);
-  } catch (const std::exception &) {
-    on_done(NVE_MOD_INTERNAL_ERROR, std::nullopt);
-  } catch (...) {
-    on_done(NVE_MOD_INTERNAL_ERROR, std::nullopt);
-  }
+  nve::clipboard_detail::run_sync_read_async(*this, tombstones_, surface, request_id, on_done);
+}
+
+void AppleClipboardHost::writeTextAsync(
+    NveSurfaceToken surface,
+    uint64_t request_id,
+    std::string_view text,
+    std::function<void(int32_t)> on_done) {
+  nve::clipboard_detail::run_sync_write_async(
+      *this, tombstones_, surface, request_id, text, on_done);
 }
 
 void AppleClipboardHost::cancel(NveSurfaceToken /*surface*/, uint64_t request_id) {
-  static constexpr size_t kMaxCancelTombstones = 256u;
-  std::lock_guard<std::mutex> lock(cancel_mu_);
-  if (cancelled_.insert(request_id).second) {
-    cancel_order_.push_back(request_id);
-    while (cancel_order_.size() > kMaxCancelTombstones) {
-      const uint64_t oldest = cancel_order_.front();
-      cancel_order_.pop_front();
-      cancelled_.erase(oldest);
-    }
-  }
+  tombstones_.record(request_id);
 }
 
 }  // namespace nve::clipboard::apple

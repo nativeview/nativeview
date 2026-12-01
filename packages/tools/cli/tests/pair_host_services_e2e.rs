@@ -99,6 +99,18 @@ impl ClipboardAsyncBackend for PendingCancelClipboard {
         Some(tok)
     }
 
+    fn write_text_async(
+        &self,
+        text: &str,
+        on_done: Box<dyn FnOnce(Result<(), NveModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(
+            nve_clipboard::ClipboardBackend::write_text(&self.mem, text)
+                .map_err(NveModStatus::from),
+        );
+        None
+    }
+
     fn cancel(&self, request_id: u64) {
         if let Some(cb) = self
             .pending_cbs

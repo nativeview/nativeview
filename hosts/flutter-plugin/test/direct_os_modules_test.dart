@@ -97,6 +97,37 @@ void main() {
     expect(osClipboardText, 'flutter-updated');
     expect(await clip.readTextAsync(), 'flutter-updated');
 
+    // Async write awaits Clipboard.setData, rejects embedded NUL, and surfaces platform errors.
+    await clip.writeTextAsync('flutter-async-write');
+    expect(osClipboardText, 'flutter-async-write');
+    expect(clip.readTextSync(), 'flutter-async-write');
+    await expectLater(
+      clip.writeTextAsync('bad\u0000nul'),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
+    );
+
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async => throw PlatformException(code: 'IO_ERR', message: 'denied'),
+    );
+    await expectLater(
+      clip.writeTextAsync('fail-io'),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.ioError.code)),
+    );
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        platformCalls.add(call);
+        if (call.method == 'Clipboard.getData') {
+          return osClipboardText == null ? null : <String, Object?>{'text': osClipboardText};
+        }
+        if (call.method == 'Clipboard.setData') {
+          osClipboardText = (call.arguments as Map<Object?, Object?>)['text'] as String?;
+        }
+        return null;
+      },
+    );
+
     // Clear resets cache and dispatches empty Clipboard.setData.
     clip.clearSync();
     await clip.flushPending();

@@ -1,0 +1,230 @@
+//! Portable Linux Wayland/X11 clipboard protocol helpers: MIME negotiation, UTF-8/Latin-1
+//! decoding, bounded X11 `INCR` chunk assembly, and Wayland serial tracking.
+//! Compiled and unit-tested on every OS.
+
+use nve_host_services::ServiceError;
+
+/// Maximum clipboard payload accepted from a remote Wayland/X11 peer (64 MiB).
+pub const MAX_REMOTE_CLIPBOARD_BYTES: usize = 64 * 1024 * 1024;
+
+/// Preferred plain-text MIME types in priority order (shared by Wayland and X11).
+pub const PREFERRED_TEXT_MIMES: &[&str] = &[
+    "text/plain;charset=utf-8",
+    "UTF8_STRING",
+    "text/plain",
+];
+
+/// Selects the highest-priority supported plain-text MIME type advertised by a remote peer.
+#[must_use]
+pub fn select_preferred_text_mime(offered: &[String]) -> Option<&'static str> {
+    PREFERRED_TEXT_MIMES
+        .iter()
+        .copied()
+        .find(|&preferred| offered.iter().any(|m| m.eq_ignore_ascii_case(preferred)))
+}
+
+/// Returns `true` if `mime` is one of the plain-text MIME types offered by NVE.
+#[must_use]
+pub fn is_supported_text_mime(mime: &str) -> bool {
+    PREFERRED_TEXT_MIMES
+        .iter()
+        .any(|&m| m.eq_ignore_ascii_case(mime))
+}
+
+/// Decodes raw bytes received from a Wayland/X11 clipboard peer into a UTF-8 `String`.
+///
+/// When `latin1_fallback` is `true` (X11 legacy `STRING` target), non-UTF-8 bytes are decoded as
+/// ISO-8859-1; otherwise invalid UTF-8 returns [`ServiceError::Codec`].
+pub fn decode_remote_text(bytes: &[u8], latin1_fallback: bool) -> Result<String, ServiceError> {
+    if bytes.len() > MAX_REMOTE_CLIPBOARD_BYTES {
+        return Err(ServiceError::IoError(
+            "remote clipboard payload exceeds 64 MiB limit".to_owned(),
+        ));
+    }
+    match core::str::from_utf8(bytes) {
+        Ok(s) => Ok(s.to_owned()),
+        Err(_) if latin1_fallback => Ok(bytes.iter().map(|&b| char::from(b)).collect()),
+        Err(_) => Err(ServiceError::Codec(
+            "remote clipboard payload is not valid UTF-8".to_owned(),
+        )),
+    }
+}
+
+/// Computes the maximum single-request X11 property payload size (clamped to `[4 KiB, 256 KiB]`)
+/// before switching to ICCCM `INCR` chunked transfer.
+#[must_use]
+pub const fn x11_max_direct_property_bytes(max_request_bytes: usize) -> usize {
+    let quarter = max_request_bytes / 4;
+    if quarter < 4096 {
+        4096
+    } else if quarter > 256 * 1024 {
+        256 * 1024
+    } else {
+        quarter
+    }
+}
+
+/// Bounded accumulator for X11 ICCCM `INCR` chunked selection transfers.
+#[derive(Debug)]
+pub struct IncrAssembler {
+    buf: Vec<u8>,
+    max_bytes: usize,
+    done: bool,
+}
+
+impl IncrAssembler {
+    #[must_use]
+    pub fn with_hint(size_hint: usize, max_bytes: usize) -> Self {
+        let cap = size_hint.min(max_bytes).min(1024 * 1024);
+        Self {
+            buf: Vec::with_capacity(cap),
+            max_bytes,
+            done: false,
+        }
+    }
+
+    /// Appends one `INCR` property chunk. An empty chunk completes the transfer and returns
+    /// `Ok(true)`; non-empty chunks return `Ok(false)`. Exceeding `max_bytes` fails cleanly.
+    pub fn push_chunk(&mut self, chunk: &[u8]) -> Result<bool, ServiceError> {
+        if self.done {
+            return Ok(true);
+        }
+        if chunk.is_empty() {
+            self.done = true;
+            return Ok(true);
+        }
+        let next_len = self.buf.len().saturating_add(chunk.len());
+        if next_len > self.max_bytes {
+            return Err(ServiceError::IoError(
+                "X11 INCR clipboard transfer exceeded size cap".to_owned(),
+            ));
+        }
+        self.buf.extend_from_slice(chunk);
+        Ok(false)
+    }
+
+    #[must_use]
+    pub fn is_done(&self) -> bool {
+        self.done
+    }
+
+    #[must_use]
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.buf
+    }
+}
+
+/// Splits an outgoing payload into non-empty chunks for X11 `INCR` transfer, followed by a final
+/// empty terminator slice (`&[]`).
+pub fn x11_incr_chunks(data: &[u8], chunk_size: usize) -> Vec<&[u8]> {
+    let step = chunk_size.max(1);
+    let mut chunks: Vec<&[u8]> = if data.is_empty() {
+        Vec::with_capacity(1)
+    } else {
+        data.chunks(step).collect()
+    };
+    chunks.push(&[]);
+    chunks
+}
+
+/// Tracks the most recent Wayland seat input serial for `wl_data_device.set_selection`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct WaylandSerialTracker {
+    latest: u32,
+    has_serial: bool,
+}
+
+impl WaylandSerialTracker {
+    #[inline]
+    pub fn record(&mut self, serial: u32) {
+        self.latest = serial;
+        self.has_serial = true;
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn latest(&self) -> u32 {
+        self.latest
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn has_serial(&self) -> bool {
+        self.has_serial
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mime_negotiation_prefers_utf8_over_legacy_text_plain() {
+        let offered = vec![
+            "image/png".to_owned(),
+            "text/plain".to_owned(),
+            "UTF8_STRING".to_owned(),
+            "text/plain;charset=utf-8".to_owned(),
+        ];
+        assert_eq!(
+            select_preferred_text_mime(&offered),
+            Some("text/plain;charset=utf-8")
+        );
+        assert_eq!(
+            select_preferred_text_mime(&["image/png".to_owned(), "text/plain".to_owned()]),
+            Some("text/plain")
+        );
+        assert_eq!(select_preferred_text_mime(&["image/png".to_owned()]), None);
+        assert!(is_supported_text_mime("TEXT/PLAIN;CHARSET=UTF-8"));
+        assert!(!is_supported_text_mime("image/png"));
+    }
+
+    #[test]
+    fn remote_text_decode_handles_utf8_and_latin1_fallback() {
+        assert_eq!(decode_remote_text("hello 🚀".as_bytes(), false).unwrap(), "hello 🚀");
+        // Invalid UTF-8 rejected unless Latin-1 STRING fallback is requested.
+        let latin1 = [0x63u8, 0x61, 0x66, 0xE9]; // "café" in ISO-8859-1
+        assert!(matches!(
+            decode_remote_text(&latin1, false),
+            Err(ServiceError::Codec(_))
+        ));
+        assert_eq!(decode_remote_text(&latin1, true).unwrap(), "café");
+    }
+
+    #[test]
+    fn x11_incr_assembler_roundtrip_and_size_cap() {
+        let payload = vec![b'Z'; 10_000];
+        let chunks = x11_incr_chunks(&payload, 3_000);
+        assert_eq!(chunks.len(), 5); // 3000 + 3000 + 3000 + 1000 + 0
+        assert!(chunks.last().unwrap().is_empty());
+
+        let mut asm = IncrAssembler::with_hint(payload.len(), 16_384);
+        for (idx, c) in chunks.iter().enumerate() {
+            let done = asm.push_chunk(c).unwrap();
+            assert_eq!(done, idx + 1 == chunks.len());
+        }
+        assert!(asm.is_done());
+        assert_eq!(asm.into_bytes(), payload);
+
+        let mut capped = IncrAssembler::with_hint(0, 8);
+        assert!(!capped.push_chunk(b"1234").unwrap());
+        assert!(matches!(
+            capped.push_chunk(b"56789"),
+            Err(ServiceError::IoError(_))
+        ));
+    }
+
+    #[test]
+    fn direct_property_limit_and_serial_tracker() {
+        assert_eq!(x11_max_direct_property_bytes(1024), 4096);
+        assert_eq!(x11_max_direct_property_bytes(65_536), 16_384);
+        assert_eq!(x11_max_direct_property_bytes(16 * 1024 * 1024), 256 * 1024);
+
+        let mut tracker = WaylandSerialTracker::default();
+        assert!(!tracker.has_serial());
+        assert_eq!(tracker.latest(), 0);
+        tracker.record(42);
+        assert!(tracker.has_serial());
+        assert_eq!(tracker.latest(), 42);
+    }
+}

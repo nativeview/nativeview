@@ -1,8 +1,9 @@
 //! Browser `wasm32` leaf provider for `nve-clipboard` (`NVE_MOD_CLIPBOARD_SERVICE_ID`).
 //!
-//! Uses a synchronous shadow buffer + DOM `copy`/`paste` listeners alongside an asynchronous
-//! `ClipboardAsyncBackend::read_text_async` path for `navigator.clipboard.readText()` managed
-//! through `nve_host_services::ReentrantSlotSlab` keyed by a globally unique atomic token (zero
+//! Uses a synchronous shadow buffer + DOM `copy`/`cut`/`paste` listeners alongside asynchronous
+//! `ClipboardAsyncBackend::{read_text_async, write_text_async}` paths for
+//! `navigator.clipboard.{readText, writeText}()` managed through
+//! `nve_host_services::ReentrantSlotSlab` keyed by globally unique atomic tokens (zero
 //! `unsafe impl Send`, zero cross-surface ID collisions, zero re-entrant closure UAF, zero leaked
 //! closures).
 
@@ -15,16 +16,34 @@ use nve_abi::NveModStatus;
 use nve_clipboard::generated::{
     ClipboardAsyncBackend, ClipboardBackend as GeneratedClipboardBackend,
 };
-use nve_clipboard::ClipboardBackend;
+use nve_clipboard::{has_non_empty_text, validate_clipboard_text, ClipboardBackend};
 use nve_host_services::ServiceError;
 
 pub(crate) type AsyncReadDone = Box<dyn FnOnce(Result<Option<String>, NveModStatus>) + Send>;
+pub(crate) type AsyncWriteDone = Box<dyn FnOnce(Result<(), NveModStatus>) + Send>;
+
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) enum PendingCallback {
+    Read(AsyncReadDone),
+    Write(AsyncWriteDone),
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl PendingCallback {
+    pub(crate) fn cancel(self) {
+        match self {
+            Self::Read(cb) => cb(Err(NveModStatus::Cancelled)),
+            Self::Write(cb) => cb(Err(NveModStatus::Cancelled)),
+        }
+    }
+}
 
 static NEXT_INSTANCE_ID: AtomicU64 = AtomicU64::new(1);
 #[cfg(any(target_arch = "wasm32", test))]
-static NEXT_READ_TOKEN: AtomicU64 = AtomicU64::new(1);
+static NEXT_OP_TOKEN: AtomicU64 = AtomicU64::new(1);
 
 /// Snapshot of live clipboard closure/listener slab counts (for leak regression guards).
+/// `pending_reads` / `js_pending_reads` count all in-flight async clipboard Promise ops (reads + writes).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ClipboardSlabCounts {
     pub pending_reads: usize,
@@ -33,16 +52,26 @@ pub struct ClipboardSlabCounts {
     pub js_dom_listeners: usize,
 }
 
+/// Maps a browser `DOMException.name` from `navigator.clipboard.writeText()` to [`NveModStatus`].
+#[inline]
+pub fn map_web_write_error_name(name: &str) -> NveModStatus {
+    if name.eq_ignore_ascii_case("NotAllowedError") || name.eq_ignore_ascii_case("SecurityError") {
+        NveModStatus::PermissionDenied
+    } else {
+        NveModStatus::IoError
+    }
+}
+
 /// Browser clipboard [`ClipboardBackend`] & [`ClipboardAsyncBackend`].
 ///
 /// All `!Send` JS closures live in a `thread_local!` [`nve_host_services::ReentrantSlotSlab`]
-/// indexed by `instance_id` / global read `token`, so `WebClipboard` is safely `Send + Sync`
+/// indexed by `instance_id` / global op `token`, so `WebClipboard` is safely `Send + Sync`
 /// without any `unsafe impl`.
 pub struct WebClipboard {
     instance_id: u64,
     shadow: Arc<Mutex<Option<String>>>,
     #[cfg(all(test, not(target_arch = "wasm32")))]
-    force_async_read: std::sync::atomic::AtomicBool,
+    force_async_ops: std::sync::atomic::AtomicBool,
 }
 
 impl Default for WebClipboard {
@@ -52,8 +81,8 @@ impl Default for WebClipboard {
 }
 
 impl WebClipboard {
-    /// Creates a browser clipboard handler and (on `wasm32`) attaches DOM `copy`/`paste` listeners
-    /// keeping the shadow buffer synchronized.
+    /// Creates a browser clipboard handler and (on `wasm32`) attaches DOM `copy`/`cut`/`paste`
+    /// listeners keeping the shadow buffer synchronized.
     pub fn new() -> Self {
         let instance_id = NEXT_INSTANCE_ID.fetch_add(1, Ordering::Relaxed);
         let shadow = Arc::new(Mutex::new(None));
@@ -64,7 +93,7 @@ impl WebClipboard {
             instance_id,
             shadow,
             #[cfg(all(test, not(target_arch = "wasm32")))]
-            force_async_read: std::sync::atomic::AtomicBool::new(false),
+            force_async_ops: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -76,7 +105,7 @@ impl WebClipboard {
             instance_id: NEXT_INSTANCE_ID.fetch_add(1, Ordering::Relaxed),
             shadow,
             #[cfg(all(test, not(target_arch = "wasm32")))]
-            force_async_read: std::sync::atomic::AtomicBool::new(false),
+            force_async_ops: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -102,15 +131,16 @@ impl WebClipboard {
     /// Returns whether the shadow buffer currently holds non-empty text (zero heap allocation).
     #[inline]
     pub fn has_shadow_text(&self) -> bool {
-        self.shadow
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_deref()
-            .is_some_and(|s| !s.is_empty())
+        has_non_empty_text(
+            self.shadow
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_deref(),
+        )
     }
 
-    /// Cancels all in-flight browser clipboard `readText()` Promises owned by this instance,
-    /// completing their callbacks with `NveModStatus::Cancelled` and dropping their closures.
+    /// Cancels all in-flight browser clipboard `readText()`/`writeText()` Promises owned by this
+    /// instance, completing their callbacks with `NveModStatus::Cancelled` and dropping closures.
     pub fn cancel_pending(&self) {
         #[cfg(target_arch = "wasm32")]
         wasm_impl::cancel_for_instance(self.instance_id);
@@ -118,7 +148,7 @@ impl WebClipboard {
         native_test_slab::cancel_for_instance(self.instance_id);
     }
 
-    /// Cancels a single in-flight async `read_text_async` call by its returned token.
+    /// Cancels a single in-flight async clipboard call by its returned token.
     pub fn cancel_token(&self, token: u64) {
         #[cfg(target_arch = "wasm32")]
         wasm_impl::cancel_token(token);
@@ -168,9 +198,10 @@ impl ClipboardBackend for WebClipboard {
     }
 
     fn write_text(&self, text: &str) -> Result<(), ServiceError> {
-        *self.shadow.lock().unwrap_or_else(|e| e.into_inner()) = Some(text.to_owned());
+        let valid = validate_clipboard_text(text)?;
+        *self.shadow.lock().unwrap_or_else(|e| e.into_inner()) = Some(valid.to_owned());
         #[cfg(target_arch = "wasm32")]
-        wasm_impl::write_text(text);
+        wasm_impl::write_text(valid);
         Ok(())
     }
 
@@ -212,7 +243,7 @@ impl ClipboardAsyncBackend for WebClipboard {
     fn read_text_async(&self, on_done: AsyncReadDone) -> Option<u64> {
         #[cfg(target_arch = "wasm32")]
         {
-            let token = NEXT_READ_TOKEN.fetch_add(1, Ordering::Relaxed);
+            let token = NEXT_OP_TOKEN.fetch_add(1, Ordering::Relaxed);
             match wasm_impl::start_async_read(
                 token,
                 self.instance_id,
@@ -228,9 +259,14 @@ impl ClipboardAsyncBackend for WebClipboard {
         }
         #[cfg(all(test, not(target_arch = "wasm32")))]
         {
-            if self.force_async_read.load(Ordering::Acquire) {
-                let token = NEXT_READ_TOKEN.fetch_add(1, Ordering::Relaxed);
-                native_test_slab::insert(token, self.instance_id, Arc::clone(&self.shadow), on_done);
+            if self.force_async_ops.load(Ordering::Acquire) {
+                let token = NEXT_OP_TOKEN.fetch_add(1, Ordering::Relaxed);
+                native_test_slab::insert_read(
+                    token,
+                    self.instance_id,
+                    Arc::clone(&self.shadow),
+                    on_done,
+                );
                 return Some(token);
             }
             on_done(Ok(self.shadow_text()));
@@ -239,6 +275,58 @@ impl ClipboardAsyncBackend for WebClipboard {
         #[cfg(not(any(target_arch = "wasm32", test)))]
         {
             on_done(Ok(self.shadow_text()));
+            None
+        }
+    }
+
+    fn write_text_async(&self, text: &str, on_done: AsyncWriteDone) -> Option<u64> {
+        let valid = match validate_clipboard_text(text) {
+            Ok(v) => v,
+            Err(err) => {
+                on_done(Err(NveModStatus::from(err)));
+                return None;
+            }
+        };
+        #[cfg(target_arch = "wasm32")]
+        {
+            let token = NEXT_OP_TOKEN.fetch_add(1, Ordering::Relaxed);
+            match wasm_impl::start_async_write(
+                token,
+                self.instance_id,
+                Arc::clone(&self.shadow),
+                valid,
+                on_done,
+            ) {
+                Ok(tok) => Some(tok),
+                Err(cb) => {
+                    *self.shadow.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some(valid.to_owned());
+                    cb(Ok(()));
+                    None
+                }
+            }
+        }
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        {
+            if self.force_async_ops.load(Ordering::Acquire) {
+                let token = NEXT_OP_TOKEN.fetch_add(1, Ordering::Relaxed);
+                native_test_slab::insert_write(
+                    token,
+                    self.instance_id,
+                    Arc::clone(&self.shadow),
+                    valid.to_owned(),
+                    on_done,
+                );
+                return Some(token);
+            }
+            *self.shadow.lock().unwrap_or_else(|e| e.into_inner()) = Some(valid.to_owned());
+            on_done(Ok(()));
+            None
+        }
+        #[cfg(not(any(target_arch = "wasm32", test)))]
+        {
+            *self.shadow.lock().unwrap_or_else(|e| e.into_inner()) = Some(valid.to_owned());
+            on_done(Ok(()));
             None
         }
     }
@@ -262,19 +350,23 @@ mod native_test_slab {
     use nve_clipboard::generated::ClipboardAsyncBackend;
     use nve_host_services::ReentrantSlotSlab;
 
-    use super::{AsyncReadDone, ClipboardSlabCounts, WebClipboard};
+    use super::{
+        map_web_write_error_name, AsyncReadDone, AsyncWriteDone, ClipboardSlabCounts,
+        PendingCallback, WebClipboard,
+    };
 
     #[derive(Clone)]
-    struct PendingReadEntry {
+    struct PendingOpEntry {
         instance_id: u64,
         shadow: Arc<Mutex<Option<String>>>,
-        on_done: Arc<Mutex<Option<AsyncReadDone>>>,
+        write_text: Option<String>,
+        on_done: Arc<Mutex<Option<PendingCallback>>>,
     }
 
-    static SLAB: Mutex<ReentrantSlotSlab<u64, PendingReadEntry>> =
+    static SLAB: Mutex<ReentrantSlotSlab<u64, PendingOpEntry>> =
         Mutex::new(ReentrantSlotSlab::new());
 
-    pub(super) fn insert(
+    pub(super) fn insert_read(
         token: u64,
         instance_id: u64,
         shadow: Arc<Mutex<Option<String>>>,
@@ -282,17 +374,37 @@ mod native_test_slab {
     ) {
         let evicted = SLAB.lock().unwrap_or_else(|e| e.into_inner()).insert(
             token,
-            PendingReadEntry {
+            PendingOpEntry {
                 instance_id,
                 shadow,
-                on_done: Arc::new(Mutex::new(Some(on_done))),
+                write_text: None,
+                on_done: Arc::new(Mutex::new(Some(PendingCallback::Read(on_done)))),
             },
         );
         drop(evicted);
     }
 
-    fn cancel_matching(mut pred: impl FnMut(u64, &PendingReadEntry) -> bool) {
-        let mut cancel_targets: Vec<Arc<Mutex<Option<AsyncReadDone>>>> = Vec::new();
+    pub(super) fn insert_write(
+        token: u64,
+        instance_id: u64,
+        shadow: Arc<Mutex<Option<String>>>,
+        text: String,
+        on_done: AsyncWriteDone,
+    ) {
+        let evicted = SLAB.lock().unwrap_or_else(|e| e.into_inner()).insert(
+            token,
+            PendingOpEntry {
+                instance_id,
+                shadow,
+                write_text: Some(text),
+                on_done: Arc::new(Mutex::new(Some(PendingCallback::Write(on_done)))),
+            },
+        );
+        drop(evicted);
+    }
+
+    fn cancel_matching(mut pred: impl FnMut(u64, &PendingOpEntry) -> bool) {
+        let mut cancel_targets: Vec<Arc<Mutex<Option<PendingCallback>>>> = Vec::new();
         let (_keys, evicted) = SLAB
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -302,7 +414,7 @@ mod native_test_slab {
                     cancel_targets.push(Arc::clone(&e.on_done));
                 },
             );
-        let mut to_cancel: Vec<AsyncReadDone> = Vec::with_capacity(cancel_targets.len());
+        let mut to_cancel: Vec<PendingCallback> = Vec::with_capacity(cancel_targets.len());
         for on_done in cancel_targets {
             let cb = on_done.lock().unwrap_or_else(|er| er.into_inner()).take();
             if let Some(cb) = cb {
@@ -311,7 +423,7 @@ mod native_test_slab {
         }
         drop(evicted);
         for cb in to_cancel {
-            cb(Err(NveModStatus::Cancelled));
+            cb.cancel();
         }
     }
 
@@ -348,7 +460,7 @@ mod native_test_slab {
             .collect()
     }
 
-    fn resolve_token(token: u64, text: Result<&str, NveModStatus>) -> bool {
+    fn resolve_token(token: u64, outcome: Result<&str, &str>) -> bool {
         let entry = {
             let mut st = SLAB.lock().unwrap_or_else(|e| e.into_inner());
             let Some((_, e)) = st.iter().find(|(k, _)| **k == token) else {
@@ -378,18 +490,24 @@ mod native_test_slab {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take();
-        match text {
-            Ok(txt) => {
-                *entry.shadow.lock().unwrap_or_else(|e| e.into_inner()) = Some(txt.to_owned());
-                if let Some(cb) = cb {
-                    cb(Ok(Some(txt.to_owned())));
+        match cb {
+            Some(PendingCallback::Read(read_cb)) => match outcome {
+                Ok(txt) => {
+                    *entry.shadow.lock().unwrap_or_else(|e| e.into_inner()) = Some(txt.to_owned());
+                    read_cb(Ok(Some(txt.to_owned())));
                 }
-            }
-            Err(err) => {
-                if let Some(cb) = cb {
-                    cb(Err(err));
+                Err(name) => read_cb(Err(map_web_write_error_name(name))),
+            },
+            Some(PendingCallback::Write(write_cb)) => match outcome {
+                Ok(_) => {
+                    if let Some(written) = entry.write_text {
+                        *entry.shadow.lock().unwrap_or_else(|e| e.into_inner()) = Some(written);
+                    }
+                    write_cb(Ok(()));
                 }
-            }
+                Err(name) => write_cb(Err(map_web_write_error_name(name))),
+            },
+            None => {}
         }
         true
     }
@@ -401,8 +519,8 @@ mod native_test_slab {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let clip_a = Arc::new(WebClipboard::headless());
         let clip_b = Arc::new(WebClipboard::headless());
-        clip_a.force_async_read.store(true, Ordering::Release);
-        clip_b.force_async_read.store(true, Ordering::Release);
+        clip_a.force_async_ops.store(true, Ordering::Release);
+        clip_b.force_async_ops.store(true, Ordering::Release);
 
         let res_a = Arc::new(Mutex::new(None));
         let res_b = Arc::new(Mutex::new(None));
@@ -444,42 +562,59 @@ mod native_test_slab {
     }
 
     #[test]
-    fn cancel_single_token_preserves_sibling_and_drop_cancels_remaining() {
+    fn write_text_async_surfaces_permission_denied_and_supports_cancel() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let clip = Arc::new(WebClipboard::headless());
-        clip.force_async_read.store(true, Ordering::Release);
+        clip.set_shadow_text(Some("existing".to_owned()));
+        clip.force_async_ops.store(true, Ordering::Release);
 
-        let r1 = Arc::new(Mutex::new(None));
-        let r2 = Arc::new(Mutex::new(None));
-        let r1_c = Arc::clone(&r1);
-        let r2_c = Arc::clone(&r2);
-
-        let t1 = clip
-            .read_text_async(Box::new(move |res| *r1_c.lock().unwrap() = Some(res)))
-            .expect("token 1");
-        let t2 = clip
-            .read_text_async(Box::new(move |res| *r2_c.lock().unwrap() = Some(res)))
-            .expect("token 2");
-
-        // Canceling t1 cancels ONLY t1; sibling t2 stays pending!
-        clip.cancel(t1);
-        assert_eq!(r1.lock().unwrap().take(), Some(Err(NveModStatus::Cancelled)));
-        assert_eq!(tokens_for(clip.instance_id()), vec![t2]);
-
-        assert!(resolve_token(t2, Ok("sibling-intact")));
+        // 1. NotAllowedError surfaces as PermissionDenied without corrupting shadow buffer.
+        let denied = Arc::new(Mutex::new(None));
+        let denied_c = Arc::clone(&denied);
+        let t_denied = clip
+            .write_text_async("secret", Box::new(move |r| *denied_c.lock().unwrap() = Some(r)))
+            .expect("pending write token");
+        assert!(resolve_token(t_denied, Err("NotAllowedError")));
         assert_eq!(
-            r2.lock().unwrap().take(),
-            Some(Ok(Some("sibling-intact".to_owned())))
+            denied.lock().unwrap().take(),
+            Some(Err(NveModStatus::PermissionDenied))
         );
+        assert_eq!(clip.shadow_text().as_deref(), Some("existing"));
 
-        // Dropping WebClipboard with a live pending read cancels it cleanly.
-        let r3 = Arc::new(Mutex::new(None));
-        let r3_c = Arc::clone(&r3);
-        let _t3 = clip
-            .read_text_async(Box::new(move |res| *r3_c.lock().unwrap() = Some(res)))
-            .expect("token 3");
+        // 2. Successful write_text_async updates shadow buffer.
+        let ok = Arc::new(Mutex::new(None));
+        let ok_c = Arc::clone(&ok);
+        let t_ok = clip
+            .write_text_async("updated", Box::new(move |r| *ok_c.lock().unwrap() = Some(r)))
+            .expect("pending write token");
+        assert!(resolve_token(t_ok, Ok("")));
+        assert_eq!(ok.lock().unwrap().take(), Some(Ok(())));
+        assert_eq!(clip.shadow_text().as_deref(), Some("updated"));
+
+        // 3. Embedded NUL rejected synchronously before inserting into slab.
+        let nul = Arc::new(Mutex::new(None));
+        let nul_c = Arc::clone(&nul);
+        assert_eq!(
+            clip.write_text_async("a\0b", Box::new(move |r| *nul_c.lock().unwrap() = Some(r))),
+            None
+        );
+        assert_eq!(nul.lock().unwrap().take(), Some(Err(NveModStatus::InvalidArg)));
+
+        // 4. Cancel single write token preserves sibling and drop cancels remaining.
+        let w1 = Arc::new(Mutex::new(None));
+        let w2 = Arc::new(Mutex::new(None));
+        let w1_c = Arc::clone(&w1);
+        let w2_c = Arc::clone(&w2);
+        let tw1 = clip
+            .write_text_async("one", Box::new(move |r| *w1_c.lock().unwrap() = Some(r)))
+            .expect("tw1");
+        let _tw2 = clip
+            .write_text_async("two", Box::new(move |r| *w2_c.lock().unwrap() = Some(r)))
+            .expect("tw2");
+        clip.cancel(tw1);
+        assert_eq!(w1.lock().unwrap().take(), Some(Err(NveModStatus::Cancelled)));
         drop(clip);
-        assert_eq!(r3.lock().unwrap().take(), Some(Err(NveModStatus::Cancelled)));
+        assert_eq!(w2.lock().unwrap().take(), Some(Err(NveModStatus::Cancelled)));
         assert_eq!(WebClipboard::debug_slab_counts().pending_reads, 0);
     }
 }

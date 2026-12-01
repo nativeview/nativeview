@@ -63,7 +63,7 @@ final class NveDirectOsModulesTests: XCTestCase {
             XCTFail("Expected clipboard async success, got \(String(describing: asyncResult.value))")
         }
 
-        // Tombstone cancel path must suppress subsequent readTextAsync for that requestId.
+        // Tombstone cancel path must suppress subsequent readTextAsync / writeTextAsync for that requestId.
         final class FlagBox: @unchecked Sendable { var called = false }
         let cancelFlag = FlagBox()
         clip.cancel(surface: emptySurface, requestId: 99)
@@ -71,6 +71,20 @@ final class NveDirectOsModulesTests: XCTestCase {
             cancelFlag.called = true
         }
         XCTAssertFalse(cancelFlag.called, "cancelled clipboard readTextAsync must not fire completion")
+
+        let writeAsyncDone = expectation(description: "clipboard writeTextAsync")
+        final class WriteResultBox: @unchecked Sendable { var value: Result<Void, DirectError>? }
+        let writeAsyncResult = WriteResultBox()
+        clip.writeTextAsync(surface: emptySurface, requestId: 8, text: "swiftui-async-write") { res in
+            writeAsyncResult.value = res
+            writeAsyncDone.fulfill()
+        }
+        wait(for: [writeAsyncDone], timeout: 2.0)
+        if case .success = writeAsyncResult.value {
+            XCTAssertEqual(try clip.readText(surface: emptySurface), "swiftui-async-write")
+        } else {
+            XCTFail("Expected clipboard writeTextAsync success, got \(String(describing: writeAsyncResult.value))")
+        }
         try clip.clear(surface: emptySurface)
         XCTAssertFalse(try clip.hasText(surface: emptySurface))
 

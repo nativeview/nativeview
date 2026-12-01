@@ -1,17 +1,16 @@
 #pragma once
 
 #include <nve/clipboard/ClipboardHybridSpec.generated.hpp>
+#include <nve/clipboard/clipboard_host_helpers.hpp>
 
 #include <cstdint>
-#include <deque>
-#include <mutex>
 #include <optional>
 #include <string>
-#include <unordered_set>
 
 namespace nve::clipboard::apple {
 
-/// Apple (macOS `NSPasteboard` / iOS `UIPasteboard`) Direct-FFI Clipboard host leaf.
+/// Apple (macOS `NSPasteboard` / iOS & visionOS `UIPasteboard`) Direct-FFI Clipboard host leaf,
+/// delegating all pasteboard operations to the canonical `nve_clipboard_apple_core` C/ObjC core.
 class AppleClipboardHost final : public nve::hybrid::HybridClipboardHost {
  public:
   /// When `pasteboard_name` is set, uses a named pasteboard (for isolated tests) instead of the
@@ -30,13 +29,16 @@ class AppleClipboardHost final : public nve::hybrid::HybridClipboardHost {
       NveSurfaceToken surface,
       uint64_t request_id,
       std::function<void(int32_t, std::optional<std::string>)> on_done) override;
+  void writeTextAsync(
+      NveSurfaceToken surface,
+      uint64_t request_id,
+      std::string_view text,
+      std::function<void(int32_t)> on_done) override;
   void cancel(NveSurfaceToken surface, uint64_t request_id) override;
 
  private:
   std::optional<std::string> pasteboard_name_;
-  std::mutex cancel_mu_;
-  std::deque<uint64_t> cancel_order_;
-  std::unordered_set<uint64_t> cancelled_;
+  nve::clipboard_detail::CancelTombstones tombstones_;
 };
 
 }  // namespace nve::clipboard::apple

@@ -51,6 +51,12 @@ class AndroidClipboardHost(
     }
 
     override fun writeText(surfaceToken: Long, text: String) {
+        if (text.indexOf('\u0000') >= 0) {
+            throw WireCodec.DirectException(
+                WireCodec.ModStatus.INVALID_ARG.code,
+                "clipboard text must not contain NUL bytes",
+            )
+        }
         val cm = clipboardManager()
         try {
             cm.setPrimaryClip(ClipData.newPlainText("nve", text))
@@ -73,8 +79,22 @@ class AndroidClipboardHost(
             )
         }
         if (!hasClip) return false
-        // Check coerced text is non-empty so API 24-27 `clear()` (which writes an empty plain-text
-        // ClipData) accurately reports `hasText() == false`.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            // Inspect `primaryClipDescription` ONLY on API 28+ (never `primaryClip`) so Android
+            // 12+ does not show the "pasted from your clipboard" privacy toast on `hasText()`.
+            val desc = try {
+                cm.primaryClipDescription
+            } catch (e: SecurityException) {
+                throw WireCodec.DirectException(
+                    WireCodec.ModStatus.PERMISSION_DENIED.code,
+                    "clipboard description query denied: ${e.message}",
+                )
+            } ?: return false
+            return desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_PLAIN) ||
+                desc.hasMimeType(ClipDescription.MIMETYPE_TEXT_HTML)
+        }
+        // API 24-27 `clear()` writes an empty plain-text ClipData because `clearPrimaryClip()` does
+        // not exist; inspect coerced text so cleared clips accurately report `hasText() == false`.
         val text = readText(surfaceToken)
         return !text.isNullOrEmpty()
     }
@@ -113,6 +133,29 @@ class AndroidClipboardHost(
                 onDone(e.statusCode(), null)
             } catch (_: Throwable) {
                 onDone(WireCodec.ModStatus.INTERNAL_ERROR.code, null)
+            }
+        }
+    }
+
+    override fun writeTextAsync(
+        surfaceToken: Long,
+        requestId: Long,
+        text: String,
+        onDone: (Int) -> Unit,
+    ) {
+        val alreadyCancelled = synchronized(lock) { cancelled.remove(requestId) }
+        if (alreadyCancelled) return
+
+        mainExecutor.execute {
+            val dropped = synchronized(lock) { cancelled.remove(requestId) }
+            if (dropped) return@execute
+            try {
+                writeText(surfaceToken, text)
+                onDone(WireCodec.ModStatus.OK.code)
+            } catch (e: WireCodec.DirectException) {
+                onDone(e.statusCode())
+            } catch (_: Throwable) {
+                onDone(WireCodec.ModStatus.INTERNAL_ERROR.code)
             }
         }
     }

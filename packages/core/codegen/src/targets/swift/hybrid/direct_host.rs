@@ -320,7 +320,11 @@ fn emit_swift_host_thunk_assign(
         writeln!(out, "{bi}    case .failure(let _e):");
         writeln!(out, "{bi}        let _code: Int32 = {{ if case .status(let c) = _e {{ return c < 0 ? c : ModStatus.internalError.rawValue }}; return ModStatus.internalError.rawValue }}()");
         writeln!(out, "{bi}        _done(_dc, _reqCopy, _code, nil, 0)");
-        writeln!(out, "{bi}    case .success(let _val):");
+        if matches!(&ret.ok, DirectOkKind::Void) {
+            writeln!(out, "{bi}    case .success:");
+        } else {
+            writeln!(out, "{bi}    case .success(let _val):");
+        }
         match &ret.ok {
             DirectOkKind::Void => writeln!(out, "{bi}        _done(_dc, _reqCopy, ModStatus.ok.rawValue, nil, 0)"),
             DirectOkKind::Str => writeln!(out, "{bi}        var _s = _val; _s.withUTF8 {{ _b in _done(_dc, _reqCopy, ModStatus.ok.rawValue, _b.isEmpty ? nil : _b.baseAddress, _b.count) }}"),

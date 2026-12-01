@@ -139,9 +139,9 @@ if [[ ! -f "$RUNTIME_LIB" ]]; then
   exit 1
 fi
 
+CLANG=(xcrun --sdk iphonesimulator clang)
 CLANGXX=(xcrun --sdk iphonesimulator clang++)
 COMMON_FLAGS=(
-  -std=c++20
   -target "arm64-apple-ios${IOS_MIN_VERSION}-simulator"
   "$OPT_FLAG"
   -g
@@ -183,13 +183,20 @@ if [[ "$ENABLE_OS_MODULES" -eq 1 ]]; then
       -I"$REPO_ROOT/packages/modules/$_mod/cxx/include"
       -I"$REPO_ROOT/packages/modules/$_mod/apple"
     )
+    for _core_inc in "$REPO_ROOT/packages/modules/$_mod/apple/Sources/"*Core/include; do
+      COMMON_FLAGS+=(-I"$_core_inc")
+      HEADER_DEPS+=("$_core_inc/"*.h)
+    done
     HEADER_DEPS+=(
       "$REPO_ROOT/packages/modules/$_mod/cxx/include/nve/"*/*.h
       "$REPO_ROOT/packages/modules/$_mod/cxx/include/nve/"*/*.hpp
       "$REPO_ROOT/packages/modules/$_mod/apple/"*.h
       "$REPO_ROOT/packages/modules/$_mod/apple/"*.hpp
     )
-    SRC_FILES+=("$REPO_ROOT/packages/modules/$_mod/apple/"*.mm)
+    SRC_FILES+=(
+      "$REPO_ROOT/packages/modules/$_mod/apple/Sources/"*Core/*.m
+      "$REPO_ROOT/packages/modules/$_mod/apple/"*.mm
+    )
   done
   shopt -u nullglob
   HEADER_DEPS+=("$REPO_ROOT/hosts/ios-shell/NveIosOsModules.h")
@@ -271,7 +278,11 @@ for src in "${SRC_FILES[@]}"; do
   obj="$OBJ_DIR/$(printf '%s' "$src" | tr '/: ' '___').o"
   OBJ_FILES+=("$obj")
   if needs_rebuild "$obj" "$src"; then
-    "${CLANGXX[@]}" "${COMMON_FLAGS[@]}" -fobjc-arc -c "$src" -o "$obj"
+    if [[ "$src" == *.m ]]; then
+      "${CLANG[@]}" -std=c11 "${COMMON_FLAGS[@]}" -fobjc-arc -c "$src" -o "$obj"
+    else
+      "${CLANGXX[@]}" -std=c++20 "${COMMON_FLAGS[@]}" -fobjc-arc -c "$src" -o "$obj"
+    fi
   fi
 done
 

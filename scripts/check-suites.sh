@@ -437,6 +437,10 @@ suite_ios_simulator_sdk() {
     hosts/apple-common/*.mm \
     hosts/ios-shell/*.mm &&
   # 2. Full Direct-FFI OS modules + opt-in native views & camera build.
+  xcrun --sdk iphonesimulator clang \
+    -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
+    -Ipackages/modules/clipboard/apple/Sources/NveClipboardAppleCore/include \
+    packages/modules/clipboard/apple/Sources/NveClipboardAppleCore/nve_clipboard_apple_core.m &&
   ios_sim_clang_each \
     -std=c++20 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
     -DNVE_ENABLE_OS_MODULES=1 -DNVE_ENABLE_NATIVE_VIEWS=1 -DNVE_ENABLE_CAMERA=1 \
@@ -445,6 +449,7 @@ suite_ios_simulator_sdk() {
     -Ipackages/modules/svg/cxx/include \
     -Ipackages/modules/clipboard/cxx/include \
     -Ipackages/modules/clipboard/apple \
+    -Ipackages/modules/clipboard/apple/Sources/NveClipboardAppleCore/include \
     -Ipackages/modules/filesystem/cxx/include \
     -Ipackages/modules/filesystem/apple \
     -Ipackages/modules/secure-store/cxx/include \

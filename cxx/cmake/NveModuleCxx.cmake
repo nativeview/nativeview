@@ -17,6 +17,14 @@ function(_nve_mod_get_repo_root out_var)
   set(${out_var} "${_root}" PARENT_SCOPE)
 endfunction()
 
+function(nve_module_c_warnings out_var)
+  if(MSVC)
+    set(${out_var} /W4 /WX /utf-8 PARENT_SCOPE)
+  else()
+    set(${out_var} -Wall -Wextra -Werror PARENT_SCOPE)
+  endif()
+endfunction()
+
 function(nve_module_warnings out_var)
   if(MSVC)
     set(${out_var} /W4 /WX /Zc:__cplusplus /utf-8 /permissive- PARENT_SCOPE)
@@ -61,7 +69,7 @@ function(nve_define_os_module)
     ARG
     ""
     "NAME;QT_LINUX_GIO_DEFINE"
-    "WIN_SOURCES;WIN_LIBS;GTK_SOURCES;QT_SOURCES;QT_MAC_SOURCES;QT_MAC_FRAMEWORKS;QT_WIN_LIBS;QT_LINUX_GIO_SOURCES;APPLE_SOURCES;APPLE_FRAMEWORKS;APPLE_FRAMEWORKS_IOS;APPLE_FRAMEWORKS_MACOS"
+    "WIN_SOURCES;WIN_LIBS;GTK_SOURCES;QT_SOURCES;QT_MAC_SOURCES;QT_MAC_FRAMEWORKS;QT_WIN_LIBS;QT_LINUX_GIO_SOURCES;APPLE_SOURCES;APPLE_PRIVATE_INCLUDES;APPLE_FRAMEWORKS;APPLE_FRAMEWORKS_IOS;APPLE_FRAMEWORKS_MACOS"
     ${ARGN}
   )
   if(ARG_UNPARSED_ARGUMENTS)
@@ -72,6 +80,7 @@ function(nve_define_os_module)
   endif()
 
   nve_define_cxx_abi_target(NAME ${ARG_NAME})
+  nve_module_c_warnings(_c_warnings)
   nve_module_warnings(_warnings)
   _nve_mod_get_repo_root(_repo_root)
   set(_abi "nve::${ARG_NAME}_cxx")
@@ -82,11 +91,16 @@ function(nve_define_os_module)
     set(_t "nve_${ARG_NAME}_win")
     add_library(${_t} STATIC EXCLUDE_FROM_ALL ${ARG_WIN_SOURCES})
     add_library(nve::${ARG_NAME}_win ALIAS ${_t})
-    set_target_properties(${_t} PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON AUTOMOC OFF)
+    set_target_properties(${_t} PROPERTIES
+      C_STANDARD 11 C_STANDARD_REQUIRED ON
+      CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON
+      AUTOMOC OFF)
     target_include_directories(${_t} PUBLIC
       "${CMAKE_CURRENT_SOURCE_DIR}"
       "${CMAKE_CURRENT_SOURCE_DIR}/windows")
-    target_compile_options(${_t} PRIVATE ${_warnings})
+    target_compile_options(${_t} PRIVATE
+      $<$<COMPILE_LANGUAGE:C>:${_c_warnings}>
+      $<$<COMPILE_LANGUAGE:CXX>:${_warnings}>)
     target_link_libraries(${_t} PUBLIC ${_abi})
     if(WIN32 AND ARG_WIN_LIBS)
       target_compile_definitions(${_t} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
@@ -156,16 +170,24 @@ function(nve_define_os_module)
     endif()
   endif()
 
-  # Apple ObjC++ leaf (`apple/`).
+  # Apple ObjC/ObjC++ leaf (`apple/`).
   get_property(_enabled_langs GLOBAL PROPERTY ENABLED_LANGUAGES)
   if(ARG_APPLE_SOURCES AND APPLE AND "OBJCXX" IN_LIST _enabled_langs AND NOT TARGET nve_${ARG_NAME}_apple)
     set(_t "nve_${ARG_NAME}_apple")
     add_library(${_t} STATIC EXCLUDE_FROM_ALL ${ARG_APPLE_SOURCES})
     add_library(nve::${ARG_NAME}_apple ALIAS ${_t})
-    set_target_properties(${_t} PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON AUTOMOC OFF)
+    set_target_properties(${_t} PROPERTIES
+      OBJC_STANDARD 11 OBJC_STANDARD_REQUIRED ON
+      OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON
+      AUTOMOC OFF)
     target_include_directories(${_t} PUBLIC
       "${CMAKE_CURRENT_SOURCE_DIR}"
       "${CMAKE_CURRENT_SOURCE_DIR}/apple")
+    if(ARG_APPLE_PRIVATE_INCLUDES)
+      foreach(_inc IN LISTS ARG_APPLE_PRIVATE_INCLUDES)
+        target_include_directories(${_t} PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/${_inc}")
+      endforeach()
+    endif()
     target_compile_options(${_t} PRIVATE -fobjc-arc ${_warnings})
     target_link_libraries(${_t} PUBLIC ${_abi})
     _nve_link_frameworks(${_t} PUBLIC Foundation ${ARG_APPLE_FRAMEWORKS})

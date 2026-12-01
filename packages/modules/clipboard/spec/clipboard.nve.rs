@@ -19,4 +19,7 @@ pub trait ClipboardSpec {
     /// Asynchronously reads UTF-8 text from the system clipboard (`Ok(None)` when empty).
     /// Native sync hosts complete inline via `on_done`; browsers bridge `navigator.clipboard.readText()`.
     async fn read_text_async(&self) -> Result<Option<String>, NveModStatus>;
+    /// Asynchronously writes UTF-8 text into the system clipboard.
+    /// Native sync hosts complete inline via `on_done`; browsers bridge `navigator.clipboard.writeText()`.
+    async fn write_text_async(&self, text: String) -> Result<(), NveModStatus>;
 }

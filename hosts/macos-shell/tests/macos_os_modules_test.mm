@@ -58,6 +58,19 @@ int main() {
       CHECK(modules.clipboard().hasText(root_tok));
       auto read_back = modules.clipboard().readText(root_tok);
       CHECK(read_back.has_value() && *read_back == "hello-mac-pasteboard-🚀");
+      bool clip_nul_rejected = false;
+      try {
+        modules.clipboard().writeText(root_tok, std::string("a\0b", 3u));
+      } catch (const nve::host::DirectError &e) {
+        clip_nul_rejected = (e.code() == NVE_MOD_INVALID_ARG);
+      }
+      CHECK(clip_nul_rejected);
+      int32_t async_write_st = -999;
+      modules.clipboard().writeTextAsync(
+          root_tok, 1001u, "hello-mac-async-write-🚀", [&](int32_t st) { async_write_st = st; });
+      CHECK(async_write_st == NVE_MOD_OK);
+      read_back = modules.clipboard().readText(root_tok);
+      CHECK(read_back.has_value() && *read_back == "hello-mac-async-write-🚀");
       modules.clipboard().clear(root_tok);
       CHECK(!modules.clipboard().hasText(root_tok));
 

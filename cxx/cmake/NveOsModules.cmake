@@ -12,11 +12,24 @@
 #   include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveOsModules.cmake")
 #   nve_add_apple_os_modules()                     # defines nve::*_apple and NVE_APPLE_OS_MODULE_TARGETS
 #   nve_link_apple_os_modules(my_apple_host_lib)   # links nve::*_apple + applies nve_host_sanitize
-#   nve_link_gtk_os_modules(my_gtk_host_lib)       # links nve::*_gtk   + applies nve_host_sanitize
-#   nve_link_qt_os_modules(my_qt_host_lib)         # links nve::*_qt    + applies nve_host_sanitize
+#   nve_link_gtk_os_modules(my_gtk_host_lib)       # links nve::*_gtk (Apple clipboard on macOS) + sanitize
+#   nve_link_qt_os_modules(my_qt_host_lib)         # links nve::*_qt (Apple/Win32 clipboard on macOS/Win) + sanitize
 #   nve_link_windows_os_modules(my_win_host_lib)   # links nve::*_win   + applies nve_host_sanitize
 
 include_guard(GLOBAL)
+
+macro(_nve_enable_apple_objc_langs)
+  if(APPLE)
+    if(NOT DEFINED CMAKE_OBJC_COMPILER AND CMAKE_C_COMPILER)
+      set(CMAKE_OBJC_COMPILER "${CMAKE_C_COMPILER}")
+    endif()
+    if(NOT DEFINED CMAKE_OBJCXX_COMPILER AND CMAKE_CXX_COMPILER)
+      set(CMAKE_OBJCXX_COMPILER "${CMAKE_CXX_COMPILER}")
+    endif()
+    enable_language(OBJC)
+    enable_language(OBJCXX)
+  endif()
+endmacro()
 
 # Adds all 7 OS module subdirectories (idempotent).
 function(nve_add_os_module_specs)
@@ -38,9 +51,7 @@ function(nve_add_os_module_specs)
 endfunction()
 
 function(nve_add_apple_os_modules)
-  if(APPLE)
-    enable_language(OBJCXX)
-  endif()
+  _nve_enable_apple_objc_langs()
   nve_add_os_module_specs()
   set(NVE_APPLE_OS_MODULE_TARGETS
     nve::clipboard_apple
@@ -59,12 +70,21 @@ function(_nve_link_os_module_leaves target suffix)
   set(_snakes clipboard filesystem secure_store linking system_env haptics desktop_menu)
   set(_leaf_targets)
   foreach(_snake IN LISTS _snakes)
-    set(_raw "nve_${_snake}_${suffix}")
-    set(_alias "nve::${_snake}_${suffix}")
+    set(_leaf_suffix "${suffix}")
+    # Prefer OS-native clipboard leaves on macOS (`apple`) and Windows (`win`) over toolkit wrappers.
+    if(_snake STREQUAL "clipboard")
+      if(APPLE AND (suffix STREQUAL "gtk" OR suffix STREQUAL "qt"))
+        set(_leaf_suffix "apple")
+      elseif(WIN32 AND suffix STREQUAL "qt")
+        set(_leaf_suffix "win")
+      endif()
+    endif()
+    set(_raw "nve_${_snake}_${_leaf_suffix}")
+    set(_alias "nve::${_snake}_${_leaf_suffix}")
     if(NOT TARGET ${_alias})
       message(FATAL_ERROR
         "NveOsModules.cmake: expected target '${_alias}' was not created. "
-        "Ensure the platform toolkit package (OBJCXX / GTK4 / Qt6::Widgets) is found before calling nve_link_${suffix}_os_modules()."
+        "Ensure the platform toolkit package (OBJC/OBJCXX / GTK4 / Qt6::Widgets) is found before calling nve_link_${suffix}_os_modules()."
       )
     endif()
     target_link_libraries(${target} PUBLIC ${_alias})
@@ -76,20 +96,17 @@ function(_nve_link_os_module_leaves target suffix)
 endfunction()
 
 function(nve_link_apple_os_modules target)
-  if(APPLE)
-    enable_language(OBJCXX)
-  endif()
+  _nve_enable_apple_objc_langs()
   _nve_link_os_module_leaves(${target} apple)
 endfunction()
 
 function(nve_link_gtk_os_modules target)
+  _nve_enable_apple_objc_langs()
   _nve_link_os_module_leaves(${target} gtk)
 endfunction()
 
 function(nve_link_qt_os_modules target)
-  if(APPLE)
-    enable_language(OBJCXX)
-  endif()
+  _nve_enable_apple_objc_langs()
   _nve_link_os_module_leaves(${target} qt)
   # `nve_secure_store_qt` privately links `nve::secure_store_win` on Windows; ensure its objects
   # receive matching sanitizer flags when `nve_host_sanitize` is active.

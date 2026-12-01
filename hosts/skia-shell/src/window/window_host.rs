@@ -17,8 +17,9 @@ use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::keyboard::ModifiersState;
+use nve_clipboard::{FallbackClipboard, NativeClipboard, NativeDisplayHandle};
+use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
 use winit::window::WindowId;
-
 use super::hot_reload_client::HotReloadClient;
 use super::macos_observers::MacOsSystemObservers;
 use super::multi_window::{
@@ -191,9 +192,12 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
 
     pub(crate) fn from_primary_session_with_host_services(
         options: DesktopPreviewOptions,
-        session: DesktopSession<A>,
+        mut session: DesktopSession<A>,
         host_services: Arc<SkiaHostServices>,
     ) -> Self {
+        if let Some(cb) = host_services.native_clipboard() {
+            session.clipboard = Box::new(FallbackClipboard::new(Arc::clone(cb)));
+        }
         Self {
             options,
             primary_session: Some(session),
@@ -274,6 +278,15 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         let event_loop = EventLoop::<HostWakeEvent>::with_user_event()
             .build()
             .map_err(|e| DesktopHostError::EventLoop(e.to_string()))?;
+        let _clip_guard = self.host_services.native_clipboard().and_then(|cb| {
+            let handle = match event_loop.display_handle().ok()?.as_raw() {
+                RawDisplayHandle::Wayland(h) => NativeDisplayHandle::Wayland(h.display.as_ptr()),
+                RawDisplayHandle::Xlib(_) | RawDisplayHandle::Xcb(_) => NativeDisplayHandle::X11,
+                _ => return None,
+            };
+            // SAFETY: `_clip_guard` drops before `event_loop`, detaching before display teardown.
+            Some(unsafe { NativeClipboard::bind_display_guard(cb, handle) })
+        });
         let proxy = event_loop.create_proxy();
         self.proxy = Some(proxy.clone());
         self.host_services.attach_event_loop_proxy(proxy.clone());
@@ -329,6 +342,9 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         presentation: SurfacePresentation,
         mut session: DesktopSession<A>,
     ) -> Result<WindowId, DesktopHostError> {
+        if let Some(cb) = self.host_services.native_clipboard() {
+            session.clipboard = Box::new(FallbackClipboard::new(Arc::clone(cb)));
+        }
         let desc = presentation
             .descriptor()
             .ok_or_else(|| DesktopHostError::Window("cannot spawn Embedded presentation".into()))?

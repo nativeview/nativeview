@@ -3165,11 +3165,16 @@ dependencies = [
 name = "nve-clipboard"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "criterion",
+ "libc",
  "nve-abi",
  "nve-codegen",
  "nve-host-services",
  "nve-test-support",
+ "wayland-backend",
+ "wayland-client",
+ "x11rb",
 ]
 
 [[package]]

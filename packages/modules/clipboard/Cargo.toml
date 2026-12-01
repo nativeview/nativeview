@@ -9,7 +9,14 @@ description = "Standalone opt-in NVE clipboard capability module (NVE_MOD_CLIPBO
 nve-abi = { workspace = true }
 nve-host-services = { workspace = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = { workspace = true }
+wayland-backend = { version = "0.3", default-features = false, features = ["client_system", "dlopen"] }
+wayland-client = "0.31"
+x11rb = { version = "0.13", default-features = false }
+
 [build-dependencies]
+cc = { workspace = true }
 nve-codegen = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

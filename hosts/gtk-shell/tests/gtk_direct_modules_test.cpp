@@ -14,8 +14,13 @@
 #include <nve/filesystem/filesystem_helpers.hpp>
 #include <nve/host/launch_options.hpp>
 #include <nve/linking/linking_validate.hpp>
+#include <nve/os_modules/ui_dispatch_gtk.hpp>
 #include <nve/secure_store/secure_store_validate.hpp>
 #include <nve/system_env/locale_parser.hpp>
+
+#if defined(__APPLE__)
+#include <unistd.h>
+#endif
 
 #include <atomic>
 #include <chrono>
@@ -38,7 +43,7 @@ namespace hy = nve::hybrid;
 
 constexpr NveSurfaceToken kSurf{1u, 1u};
 
-void test_gtk_clipboard_leaf(nve::clipboard_gtk::GtkClipboardHost& cb) {
+void test_gtk_clipboard_leaf(NveGtkDirectModules::ClipboardHost& cb) {
   // 1. Round-trip plain UTF-8 & >16 KiB payload (zero 4 KiB truncation).
   const std::string big(20000u, 'G');
   cb.writeText(kSurf, big);
@@ -46,7 +51,7 @@ void test_gtk_clipboard_leaf(nve::clipboard_gtk::GtkClipboardHost& cb) {
   const auto got_big = cb.readText(kSurf);
   NVE_CHECK(got_big.has_value() && *got_big == big);
 
-  // 2. Async `gdk_clipboard_read_text_async` completes cleanly on GLib main context.
+  // 2. Async `readTextAsync` completes cleanly.
   std::atomic<bool> done{false};
   int32_t async_st = -999;
   std::optional<std::string> async_val;
@@ -61,7 +66,22 @@ void test_gtk_clipboard_leaf(nve::clipboard_gtk::GtkClipboardHost& cb) {
   NVE_CHECK(done.load(std::memory_order_acquire));
   NVE_CHECK(async_st == NVE_MOD_OK && async_val.has_value() && *async_val == big);
 
-  // 3. Cancellation via `GCancellable` never crashes or leaks.
+  // 2b. Async `writeTextAsync` round-trips cleanly.
+  std::atomic<bool> write_done{false};
+  int32_t write_st = -999;
+  cb.writeTextAsync(kSurf, 103u, "gtk-async-write-🚀", [&](int32_t st) {
+    write_st = st;
+    write_done.store(true, std::memory_order_release);
+  });
+  for (int i = 0; i < 200 && !write_done.load(std::memory_order_acquire); ++i) {
+    g_main_context_iteration(nullptr, FALSE);
+  }
+  NVE_CHECK(write_done.load(std::memory_order_acquire));
+  NVE_CHECK(write_st == NVE_MOD_OK);
+  const auto after_async_write = cb.readText(kSurf);
+  NVE_CHECK(after_async_write.has_value() && *after_async_write == "gtk-async-write-🚀");
+
+  // 3. Cancellation never crashes or leaks.
   int32_t cancel_st = 0;
   cb.readTextAsync(kSurf, 102u, [&](int32_t st, std::optional<std::string>) { cancel_st = st; });
   cb.cancel(kSurf, 102u);
@@ -317,11 +337,10 @@ void test_gtk_concurrency_cancel_wire_bridge_and_shutdown(NveGtkDirectModules& m
   //    `NVE_MOD_CANCELLED` without deadlocking when the UI loop is no longer pumping.
   {
     auto gate = std::make_shared<nve::os_modules::UiDispatchGate>();
-    nve::clipboard_gtk::GtkClipboardHost shut_cb(nullptr, gate);
     std::atomic<int32_t> abort_code{0};
     std::thread blocked([&]() {
       try {
-        (void)shut_cb.readText(kSurf);
+        (void)nve::os_modules::run_sync_on_gtk_main(gate, []() -> int { return 1; });
       } catch (const h::DirectError& e) {
         abort_code.store(e.code(), std::memory_order_release);
       }
@@ -339,7 +358,12 @@ void test_gtk_direct_cdylib_e2e_and_teardown() {
   NVE_CHECK(api != nullptr);
 
   // Declared BEFORE `host` so `host` drops its `DirectEnvState` leases before `mods` unregisters.
+#if defined(__APPLE__)
+  NveGtkDirectModules mods(
+      "dev.nve.gtk.direct.test." + std::to_string(static_cast<long>(::getpid())));
+#else
   NveGtkDirectModules mods;
+#endif
   // Cold-start launch URL queued before registration: drained exactly once when the cdylib binds.
   NVE_CHECK(mods.linking().deliver_incoming_url("nve://gtk/startup") == NVE_MOD_OK);
   NVE_CHECK(mods.register_all(api, &nve_runtime_register_wire_bridge));

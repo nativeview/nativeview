@@ -58,7 +58,7 @@ std::string widget_text(NveQtWidget& w, uint32_t id) {
   return node != nullptr ? node->text().toStdString() : std::string();
 }
 
-void test_qt_clipboard_leaf(nve::clipboard_qt::QtClipboardHost& cb) {
+void test_qt_clipboard_leaf(NveQtDirectModules::ClipboardHost& cb) {
   // >16 KiB UTF-8 round-trip (proving zero legacy 4 KiB cap) + multi-byte Unicode.
   const std::string big = std::string(18000u, 'Q') + "-\xF0\x9F\x9A\x80-utf8";
   cb.writeText(kSurf, big);
@@ -66,7 +66,7 @@ void test_qt_clipboard_leaf(nve::clipboard_qt::QtClipboardHost& cb) {
   const auto sync_got = cb.readText(kSurf);
   NVE_CHECK(sync_got.has_value() && *sync_got == big);
 
-  // Inline `readTextAsync` completes synchronously without spawning threads.
+  // Inline `readTextAsync` completes cleanly.
   bool called = false;
   int32_t st = -1;
   std::optional<std::string> async_got;
@@ -76,6 +76,34 @@ void test_qt_clipboard_leaf(nve::clipboard_qt::QtClipboardHost& cb) {
     async_got = std::move(v);
   });
   NVE_CHECK(called && st == NVE_MOD_OK && async_got.has_value() && *async_got == big);
+
+  // Async `writeTextAsync` + pre-cancel tombstone check.
+  bool write_called = false;
+  int32_t write_st = -1;
+  cb.writeTextAsync(kSurf, 78u, "qt-async-write-🚀", [&](int32_t s) {
+    write_called = true;
+    write_st = s;
+  });
+  NVE_CHECK(write_called && write_st == NVE_MOD_OK);
+  const auto after_write = cb.readText(kSurf);
+  NVE_CHECK(after_write.has_value() && *after_write == "qt-async-write-🚀");
+
+  bool cancel_read_fired = false;
+  cb.cancel(kSurf, 79u);
+  cb.readTextAsync(kSurf, 79u, [&](int32_t s, std::optional<std::string>) {
+    if (s == NVE_MOD_OK) cancel_read_fired = true;
+  });
+  NVE_CHECK(!cancel_read_fired);
+
+  // Embedded NUL rejected with `NVE_MOD_INVALID_ARG`.
+  int32_t nul_code = 0;
+  try {
+    const std::string with_nul("abc\0def", 7u);
+    cb.writeText(kSurf, with_nul);
+  } catch (const h::DirectError& e) {
+    nul_code = e.code();
+  }
+  NVE_CHECK(nul_code == NVE_MOD_INVALID_ARG);
 
   // Empty string -> `hasText() == false`, `readText() == Some("")`.
   cb.writeText(kSurf, "");
@@ -267,11 +295,10 @@ void test_qt_offthread_wire_bridge_and_shutdown(NveQtDirectModules& mods) {
   //    `NVE_MOD_CANCELLED` without deadlocking when the Qt event loop is not running.
   {
     auto gate = std::make_shared<nve::os_modules::UiDispatchGate>();
-    nve::clipboard_qt::QtClipboardHost shut_cb(gate);
     std::atomic<int32_t> abort_code{0};
     std::thread blocked([&]() {
       try {
-        (void)shut_cb.readText(kSurf);
+        (void)nve::os_modules::run_sync_on_qt_main(gate, []() -> int { return 1; });
       } catch (const h::DirectError& e) {
         abort_code.store(e.code(), std::memory_order_release);
       }
@@ -438,7 +465,12 @@ void test_qt_direct_cdylib_retained_events_and_teardown() {
   }
 
   // Declared BEFORE `NveQtWidget` so the widget's `HostSession` tears down before unregister.
+#if defined(__APPLE__)
+  NveQtDirectModules mods(
+      "dev.nve.qt.direct.test." + std::to_string(static_cast<long>(::getpid())));
+#else
   NveQtDirectModules mods;
+#endif
   // Cold-start launch URL queued before registration: drained exactly once when the cdylib binds.
   NVE_CHECK(mods.linking().deliver_incoming_url("nve://qt/startup") == NVE_MOD_OK);
   NVE_CHECK(mods.register_all(api, &nve_runtime_register_wire_bridge));

@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use nve_abi::SurfaceToken;
+use nve_abi::{NveModStatus, SurfaceToken};
 use nve_clipboard::generated::{ClipboardAsyncBackend, ClipboardBackend as GeneratedClipboardBackend};
 use nve_clipboard::{box_clipboard_host_ops, ClipboardBackend, DirectClipboardClient};
 use nve_clipboard_web::WebClipboard;
@@ -30,6 +30,7 @@ fn web_clipboard_direct_ops_and_has_text_zero_alloc_shadow_roundtrip() {
     assert_eq!(allocs, 0, "DirectClipboardClient::has_text must do zero heap allocs");
 
     assert_eq!(direct.read_text().unwrap().as_deref(), Some("hello-web"));
+    assert_eq!(direct.write_text("bad\0nul"), Err(NveModStatus::InvalidArg));
 
     let async_out = Arc::new(Mutex::new(None));
     let async_out_c = Arc::clone(&async_out);
@@ -40,6 +41,17 @@ fn web_clipboard_direct_ops_and_has_text_zero_alloc_shadow_roundtrip() {
         async_out.lock().unwrap().take().unwrap().unwrap().as_deref(),
         Some("hello-web")
     );
+
+    let async_write = Arc::new(Mutex::new(None));
+    let async_write_c = Arc::clone(&async_write);
+    let _ = direct.write_text_async(
+        "async-web-write",
+        Box::new(move |res| {
+            *async_write_c.lock().unwrap() = Some(res);
+        }),
+    );
+    assert_eq!(async_write.lock().unwrap().take(), Some(Ok(())));
+    assert_eq!(direct.read_text().unwrap().as_deref(), Some("async-web-write"));
 
     direct.clear().unwrap();
     assert!(!clip.has_shadow_text());

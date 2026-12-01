@@ -1,5 +1,6 @@
 #include "NveClipboardGtk.hpp"
 
+#include <nve/clipboard/clipboard_host_helpers.hpp>
 #include <nve/os_modules/ui_dispatch_gtk.hpp>
 
 #include <atomic>
@@ -22,19 +23,27 @@ bool formats_have_text(GdkContentFormats* formats) noexcept {
 }  // namespace
 
 struct GtkClipboardHost::State {
-  struct PendingRead {
+  struct PendingOp {
     GCancellable* cancellable = nullptr;
-    std::function<void(int32_t, std::optional<std::string>)> on_done;
+    std::function<void(int32_t, std::optional<std::string>)> on_read_done;
+    std::function<void(int32_t)> on_write_done;
     std::atomic<bool> cancelled{false};
     std::atomic<bool> completed{false};
 
-    ~PendingRead() {
+    ~PendingOp() {
       if (cancellable != nullptr) g_object_unref(cancellable);
     }
+
+    void complete_cancelled() { nve::clipboard_detail::complete_pending_cancelled(*this); }
   };
 
   std::mutex mu;
-  std::unordered_map<uint64_t, std::shared_ptr<PendingRead>> pending;
+  std::unordered_map<uint64_t, std::shared_ptr<PendingOp>> pending;
+  nve::clipboard_detail::CancelTombstones tombstones;
+
+  void erase_if_match(uint64_t request_id, const std::shared_ptr<PendingOp>& entry) {
+    nve::clipboard_detail::erase_pending_if_match(mu, pending, request_id, entry);
+  }
 };
 
 namespace {
@@ -42,18 +51,12 @@ namespace {
 struct AsyncReadCtx {
   uint64_t request_id = 0u;
   std::shared_ptr<GtkClipboardHost::State> state;
-  std::shared_ptr<GtkClipboardHost::State::PendingRead> entry;
+  std::shared_ptr<GtkClipboardHost::State::PendingOp> entry;
 };
 
 void on_gdk_read_text_ready(GObject* source, GAsyncResult* res, gpointer user_data) {
   std::unique_ptr<AsyncReadCtx> ctx(static_cast<AsyncReadCtx*>(user_data));
-  {
-    std::lock_guard<std::mutex> lock(ctx->state->mu);
-    if (const auto it = ctx->state->pending.find(ctx->request_id);
-        it != ctx->state->pending.end() && it->second == ctx->entry) {
-      ctx->state->pending.erase(it);
-    }
-  }
+  ctx->state->erase_if_match(ctx->request_id, ctx->entry);
 
   GError* err = nullptr;
   char* text = gdk_clipboard_read_text_finish(GDK_CLIPBOARD(source), res, &err);
@@ -64,7 +67,7 @@ void on_gdk_read_text_ready(GObject* source, GAsyncResult* res, gpointer user_da
     return;
   }
 
-  auto cb = std::move(ctx->entry->on_done);
+  auto cb = std::move(ctx->entry->on_read_done);
   if (!cb) {
     if (text != nullptr) g_free(text);
     if (err != nullptr) g_error_free(err);
@@ -116,7 +119,7 @@ void GtkClipboardHost::set_dispatch_gate(
 }
 
 GtkClipboardHost::~GtkClipboardHost() {
-  std::vector<std::shared_ptr<State::PendingRead>> active;
+  std::vector<std::shared_ptr<State::PendingOp>> active;
   {
     std::lock_guard<std::mutex> lock(state_->mu);
     active.reserve(state_->pending.size());
@@ -129,7 +132,9 @@ GtkClipboardHost::~GtkClipboardHost() {
     state_->pending.clear();
   }
   for (const auto& entry : active) {
-    nve::os_modules::cancel_g_cancellable_on_gtk_main(gate_, entry->cancellable);
+    if (entry->cancellable != nullptr) {
+      nve::os_modules::cancel_g_cancellable_on_gtk_main(gate_, entry->cancellable);
+    }
   }
   if (display_ != nullptr) {
     g_object_unref(display_);
@@ -193,8 +198,7 @@ void GtkClipboardHost::writeText(NveSurfaceToken /*surface*/, std::string_view t
   });
 }
 
-bool GtkClipboardHost::hasText(NveSurfaceToken surface) {
-  (void)surface;
+bool GtkClipboardHost::hasText(NveSurfaceToken /*surface*/) {
   return nve::os_modules::run_sync_on_gtk_main(gate_, [this]() -> bool {
     GdkClipboard* cb = clipboard();
     if (cb == nullptr) {
@@ -224,18 +228,6 @@ void GtkClipboardHost::clear(NveSurfaceToken /*surface*/) {
     if (cb == nullptr) {
       throw nve::host::DirectError(NVE_MOD_UNSUPPORTED, "GDK clipboard unavailable (no display)");
     }
-#if defined(__APPLE__)
-    // Upstream GTK 4.24.x macOS GDK backend (`_gdk_macos_clipboard_claim`) dereferences NULL when
-    // `gdk_clipboard_set_content(cb, nullptr)` is called (see `docs/UPSTREAM.md`). An empty union
-    // `GdkContentProvider` has zero formats/types so `hasText()` returns false, `readText()` returns
-    // `nullopt`, and `readTextAsync()` resolves to `(OK, nullopt)` without crashing GDK-macOS.
-    GdkContentProvider* empty = gdk_content_provider_new_union(nullptr, 0);
-    if (empty != nullptr) {
-      gdk_clipboard_set_content(cb, empty);
-      g_object_unref(empty);
-      return;
-    }
-#endif
     gdk_clipboard_set_content(cb, nullptr);
   });
 }
@@ -244,12 +236,16 @@ void GtkClipboardHost::readTextAsync(
     NveSurfaceToken /*surface*/,
     uint64_t request_id,
     std::function<void(int32_t, std::optional<std::string>)> on_done) {
-  auto entry = std::make_shared<State::PendingRead>();
+  auto entry = std::make_shared<State::PendingOp>();
   entry->cancellable = g_cancellable_new();
-  entry->on_done = std::move(on_done);
-  std::shared_ptr<State::PendingRead> displaced;
+  entry->on_read_done = std::move(on_done);
+  std::shared_ptr<State::PendingOp> displaced;
   {
     std::lock_guard<std::mutex> lock(state_->mu);
+    if (state_->tombstones.consume_unlocked(request_id)) {
+      entry->complete_cancelled();
+      return;
+    }
     auto it = state_->pending.find(request_id);
     if (it != state_->pending.end()) {
       displaced = std::move(it->second);
@@ -260,7 +256,10 @@ void GtkClipboardHost::readTextAsync(
   }
   if (displaced != nullptr) {
     displaced->cancelled.store(true, std::memory_order_release);
-    nve::os_modules::cancel_g_cancellable_on_gtk_main(gate_, displaced->cancellable);
+    if (displaced->cancellable != nullptr) {
+      nve::os_modules::cancel_g_cancellable_on_gtk_main(gate_, displaced->cancellable);
+    }
+    displaced->complete_cancelled();
   }
 
   const auto state = state_;
@@ -272,17 +271,8 @@ void GtkClipboardHost::readTextAsync(
       g_object_unref(disp);
       disp = nullptr;
     }
-    {
-      std::lock_guard<std::mutex> lock(state->mu);
-      if (const auto it = state->pending.find(request_id);
-          it != state->pending.end() && it->second == entry) {
-        state->pending.erase(it);
-      }
-    }
-    if (!entry->completed.exchange(true, std::memory_order_acq_rel)) {
-      auto cb = std::move(entry->on_done);
-      if (cb) cb(NVE_MOD_CANCELLED, std::nullopt);
-    }
+    state->erase_if_match(request_id, entry);
+    entry->complete_cancelled();
   };
 
   nve::os_modules::post_to_gtk_main(
@@ -296,30 +286,14 @@ void GtkClipboardHost::readTextAsync(
         }
         if (entry->completed.load(std::memory_order_acquire)) return;
         if (entry->cancelled.load(std::memory_order_acquire)) {
-          {
-            std::lock_guard<std::mutex> lock(state->mu);
-            if (const auto it = state->pending.find(request_id);
-                it != state->pending.end() && it->second == entry) {
-              state->pending.erase(it);
-            }
-          }
-          if (!entry->completed.exchange(true, std::memory_order_acq_rel)) {
-            auto done = std::move(entry->on_done);
-            if (done) done(NVE_MOD_CANCELLED, std::nullopt);
-          }
+          state->erase_if_match(request_id, entry);
+          entry->complete_cancelled();
           return;
         }
         if (cb == nullptr) {
-          {
-            std::lock_guard<std::mutex> lock(state->mu);
-            if (const auto it = state->pending.find(request_id);
-                it != state->pending.end() && it->second == entry) {
-              state->pending.erase(it);
-            }
-          }
+          state->erase_if_match(request_id, entry);
           if (!entry->completed.exchange(true, std::memory_order_acq_rel)) {
-            auto done = std::move(entry->on_done);
-            if (done) done(NVE_MOD_UNSUPPORTED, std::nullopt);
+            if (auto done = std::move(entry->on_read_done)) done(NVE_MOD_UNSUPPORTED, std::nullopt);
           }
           return;
         }
@@ -329,19 +303,102 @@ void GtkClipboardHost::readTextAsync(
       std::move(abort_fn));
 }
 
+void GtkClipboardHost::writeTextAsync(
+    NveSurfaceToken /*surface*/,
+    uint64_t request_id,
+    std::string_view text,
+    std::function<void(int32_t)> on_done) {
+  auto entry = std::make_shared<State::PendingOp>();
+  entry->on_write_done = std::move(on_done);
+  std::shared_ptr<State::PendingOp> displaced;
+  {
+    std::lock_guard<std::mutex> lock(state_->mu);
+    if (state_->tombstones.consume_unlocked(request_id)) {
+      entry->complete_cancelled();
+      return;
+    }
+    if (text.find('\0') != std::string_view::npos) {
+      if (auto cb = std::move(entry->on_write_done)) cb(NVE_MOD_INVALID_ARG);
+      return;
+    }
+    auto it = state_->pending.find(request_id);
+    if (it != state_->pending.end()) {
+      displaced = std::move(it->second);
+      it->second = entry;
+    } else {
+      state_->pending.emplace(request_id, entry);
+    }
+  }
+  if (displaced != nullptr) {
+    displaced->cancelled.store(true, std::memory_order_release);
+    if (displaced->cancellable != nullptr) {
+      nve::os_modules::cancel_g_cancellable_on_gtk_main(gate_, displaced->cancellable);
+    }
+    displaced->complete_cancelled();
+  }
+
+  const auto state = state_;
+  GdkDisplay* disp = display_;
+  if (disp != nullptr) g_object_ref(disp);
+  std::string owned(text);
+
+  auto abort_fn = [state, entry, request_id, disp]() mutable {
+    if (disp != nullptr) {
+      g_object_unref(disp);
+      disp = nullptr;
+    }
+    state->erase_if_match(request_id, entry);
+    entry->complete_cancelled();
+  };
+
+  nve::os_modules::post_to_gtk_main(
+      gate_,
+      [state, entry, request_id, disp, owned = std::move(owned)]() mutable {
+        GdkDisplay* d = disp != nullptr ? disp : gdk_display_get_default();
+        GdkClipboard* cb = d != nullptr ? gdk_display_get_clipboard(d) : nullptr;
+        if (disp != nullptr) {
+          g_object_unref(disp);
+          disp = nullptr;
+        }
+        state->erase_if_match(request_id, entry);
+        if (entry->completed.load(std::memory_order_acquire)) return;
+        if (entry->cancelled.load(std::memory_order_acquire)) {
+          entry->complete_cancelled();
+          return;
+        }
+        if (cb == nullptr) {
+          if (!entry->completed.exchange(true, std::memory_order_acq_rel)) {
+            if (auto done = std::move(entry->on_write_done)) done(NVE_MOD_UNSUPPORTED);
+          }
+          return;
+        }
+        gdk_clipboard_set_text(cb, owned.c_str());
+        if (!entry->completed.exchange(true, std::memory_order_acq_rel)) {
+          if (auto done = std::move(entry->on_write_done)) done(NVE_MOD_OK);
+        }
+      },
+      std::move(abort_fn));
+}
+
 void GtkClipboardHost::cancel(NveSurfaceToken /*surface*/, uint64_t request_id) {
-  std::shared_ptr<State::PendingRead> entry;
+  std::shared_ptr<State::PendingOp> entry;
   {
     std::lock_guard<std::mutex> lock(state_->mu);
     const auto it = state_->pending.find(request_id);
     if (it != state_->pending.end()) {
       entry = std::move(it->second);
       state_->pending.erase(it);
+    } else {
+      state_->tombstones.record_unlocked(request_id);
     }
   }
   if (entry != nullptr) {
     entry->cancelled.store(true, std::memory_order_release);
-    nve::os_modules::cancel_g_cancellable_on_gtk_main(gate_, entry->cancellable);
+    if (entry->cancellable != nullptr) {
+      nve::os_modules::cancel_g_cancellable_on_gtk_main(gate_, entry->cancellable);
+    } else {
+      entry->complete_cancelled();
+    }
   }
 }
 

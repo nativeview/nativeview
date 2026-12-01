@@ -19,14 +19,33 @@ let package = Package(
             path: "apple/Sources/ClipboardHybridAbi"
         ),
         .target(
+            name: "NveClipboardAppleCore",
+            path: "apple/Sources/NveClipboardAppleCore",
+            linkerSettings: [
+                .linkedFramework("Foundation"),
+                .linkedFramework("AppKit", .when(platforms: [.macOS])),
+                .linkedFramework("UIKit", .when(platforms: [.iOS, .visionOS])),
+            ]
+        ),
+        .target(
             name: "NveClipboardApple",
             dependencies: [
                 "ClipboardHybridAbi",
+                "NveClipboardAppleCore",
                 .product(name: "CNveAbi", package: "host-swift"),
                 .product(name: "NveHost", package: "host-swift"),
                 .product(name: "NveHostAbi", package: "host-swift"),
             ],
             path: "apple/Sources/NveClipboardApple"
+        ),
+        .testTarget(
+            name: "NveClipboardAppleTests",
+            dependencies: [
+                "NveClipboardApple",
+                .product(name: "CNveAbi", package: "host-swift"),
+                .product(name: "NveHost", package: "host-swift"),
+            ],
+            path: "apple/Tests/NveClipboardAppleTests"
         ),
     ],
     swiftLanguageModes: [.v6]

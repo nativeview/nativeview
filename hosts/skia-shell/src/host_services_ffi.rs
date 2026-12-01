@@ -135,14 +135,6 @@ impl WindowServiceBackend for SkiaWindowBackend {
     }
 }
 
-struct DynClipboard(Arc<dyn ClipboardBackend>);
-impl ClipboardBackend for DynClipboard {
-    fn read_text(&self) -> Result<Option<String>, ServiceError> { self.0.read_text() }
-    fn write_text(&self, text: &str) -> Result<(), ServiceError> { self.0.write_text(text) }
-    fn has_text(&self) -> Result<bool, ServiceError> { self.0.has_text() }
-    fn clear(&self) -> Result<(), ServiceError> { self.0.clear() }
-}
-
 struct DynFilesystem(Arc<dyn FilesystemBackend>);
 impl FilesystemBackend for DynFilesystem {
     fn pick_files(&self, opts: &FilePickerOptions) -> Result<Vec<String>, ServiceError> {
@@ -257,7 +249,7 @@ impl DirectOpsRegistrations {
     pub(super) fn register_from_slots(slots: &ServiceSlots) -> Self {
         let clipboard = slots
             .get_arc::<dyn ClipboardBackend>()
-            .map(|b| register_owned(box_clipboard_backend_host_ops(Arc::new(DynClipboard(b)))));
+            .map(|b| register_owned(box_clipboard_backend_host_ops(b)));
         let filesystem = slots
             .get_arc::<dyn FilesystemBackend>()
             .map(|b| register_owned(box_filesystem_backend_host_ops(Arc::new(DynFilesystem(b)))));

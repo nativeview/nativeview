@@ -4,7 +4,13 @@
 
 #include <nve/generated/nve_runtime_abi.generated.h>
 #include <nve/os_modules/ui_dispatch_gate.hpp>
+#if defined(__APPLE__)
+#include <apple/NveClipboardApple.h>
+#elif defined(_WIN32)
+#include <windows/NveClipboardWin.hpp>
+#else
 #include <qt/NveClipboardQt.hpp>
+#endif
 #include <qt/NveDesktopMenuQt.hpp>
 #include <qt/NveFilesystemQt.hpp>
 #include <qt/NveHapticsQt.hpp>
@@ -13,22 +19,33 @@
 #include <qt/NveSystemEnvQt.hpp>
 
 #include <memory>
+#if defined(__APPLE__)
+#include <optional>
+#include <string>
+#include <utility>
+#endif
 
 class QWidget;
 
 namespace nve::qt {
 
 /// Owns the 7 Qt 6 Direct-FFI OS module hosts and their RAII `DirectHostRegistry` registrations.
+/// Uses OS-native clipboard leaves on macOS (`AppleClipboardHost`) and Windows (`WinClipboardHost`),
+/// and `QClipboard` on Linux.
 /// Must outlive every `QtHost` / `HostSession` whose attached app may hold ops leases.
 class NveQtDirectModules final {
  public:
-  NveQtDirectModules()
-      : dispatch_gate_(std::make_shared<nve::os_modules::UiDispatchGate>()),
-        clipboard_(dispatch_gate_),
-        filesystem_(nullptr, dispatch_gate_),
-        linking_(dispatch_gate_),
-        system_env_(dispatch_gate_),
-        desktop_menu_(NveDirectEventSink{nullptr, nullptr}, dispatch_gate_) {}
+#if defined(__APPLE__)
+  using ClipboardHost = nve::clipboard::apple::AppleClipboardHost;
+  explicit NveQtDirectModules(std::optional<std::string> pasteboard_name = std::nullopt)
+      : clipboard_(std::move(pasteboard_name)) {}
+#elif defined(_WIN32)
+  using ClipboardHost = nve::clipboard_win::WinClipboardHost;
+  NveQtDirectModules() = default;
+#else
+  using ClipboardHost = nve::clipboard_qt::QtClipboardHost;
+  NveQtDirectModules() : clipboard_(dispatch_gate_) {}
+#endif
   ~NveQtDirectModules() noexcept { unregister_all(); }
 
   NveQtDirectModules(const NveQtDirectModules&) = delete;
@@ -73,7 +90,7 @@ class NveQtDirectModules final {
 
   void set_parent_widget(QWidget* parent) noexcept { filesystem_.set_parent_widget(parent); }
 
-  [[nodiscard]] clipboard_qt::QtClipboardHost& clipboard() noexcept { return clipboard_; }
+  [[nodiscard]] ClipboardHost& clipboard() noexcept { return clipboard_; }
   [[nodiscard]] filesystem_qt::QtFilesystemHost& filesystem() noexcept { return filesystem_; }
   [[nodiscard]] secure_store_qt::QtSecureStoreHost& secure_store() noexcept { return secure_store_; }
   [[nodiscard]] linking_qt::QtLinkingHost& linking() noexcept { return linking_; }
@@ -85,14 +102,15 @@ class NveQtDirectModules final {
   }
 
  private:
-  std::shared_ptr<nve::os_modules::UiDispatchGate> dispatch_gate_;
-  clipboard_qt::QtClipboardHost clipboard_;
-  filesystem_qt::QtFilesystemHost filesystem_;
+  std::shared_ptr<nve::os_modules::UiDispatchGate> dispatch_gate_{
+      std::make_shared<nve::os_modules::UiDispatchGate>()};
+  ClipboardHost clipboard_;
+  filesystem_qt::QtFilesystemHost filesystem_{nullptr, dispatch_gate_};
   secure_store_qt::QtSecureStoreHost secure_store_;
-  linking_qt::QtLinkingHost linking_;
-  system_env_qt::QtSystemEnvHost system_env_;
+  linking_qt::QtLinkingHost linking_{dispatch_gate_};
+  system_env_qt::QtSystemEnvHost system_env_{dispatch_gate_};
   haptics_qt::QtHapticsHost haptics_;
-  desktop_menu::QtDesktopMenuHost desktop_menu_;
+  desktop_menu::QtDesktopMenuHost desktop_menu_{NveDirectEventSink{nullptr, nullptr}, dispatch_gate_};
 
   hybrid::ClipboardHostRegistration clipboard_reg_{clipboard_};
   hybrid::FilesystemHostRegistration filesystem_reg_{filesystem_};

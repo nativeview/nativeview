@@ -1,4 +1,4 @@
-// GTK4 Direct-FFI Clipboard host leaf (`GdkClipboard`).
+// GTK4 Direct-FFI Clipboard host leaf (`GdkClipboard`, Linux-only; macOS uses `AppleClipboardHost`).
 #pragma once
 
 #include <gtk/gtk.h>
@@ -16,6 +16,7 @@ namespace nve::clipboard_gtk {
 ///   re-entering the GLib main loop, and honestly returns `NVE_MOD_UNSUPPORTED` for remote
 ///   clipboards (callers should prefer `readTextAsync`).
 /// - `readTextAsync` uses `gdk_clipboard_read_text_async` with `GCancellable` cancellation.
+/// - `writeTextAsync` dispatches onto the GTK main context with `request_id` cancellation.
 class GtkClipboardHost final : public nve::hybrid::HybridClipboardHost {
  public:
   explicit GtkClipboardHost(
@@ -36,6 +37,11 @@ class GtkClipboardHost final : public nve::hybrid::HybridClipboardHost {
       NveSurfaceToken surface,
       uint64_t request_id,
       std::function<void(int32_t, std::optional<std::string>)> on_done) override;
+  void writeTextAsync(
+      NveSurfaceToken surface,
+      uint64_t request_id,
+      std::string_view text,
+      std::function<void(int32_t)> on_done) override;
   void cancel(NveSurfaceToken surface, uint64_t request_id) override;
 
   struct State;  // Opaque; defined in NveClipboardGtk.cpp.

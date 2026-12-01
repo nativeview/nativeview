@@ -12,8 +12,10 @@ import 'common.dart';
 /// - In headless VM environments without [services.ServicesBinding], every operation throws
 ///   [DirectException] with [ModStatus.unsupported].
 /// - `readTextAsync()` invokes `services.Clipboard.getData(Clipboard.kTextPlain)` directly and
-///   refreshes the internal sync mirror unless a newer `writeTextSync()` / `clearSync()` ran
-///   while `getData` was awaiting (tracked via `_mutationEpoch`).
+///   refreshes the internal sync mirror unless a newer write/clear ran while `getData` was
+///   awaiting (tracked via `_mutationEpoch`).
+/// - `writeTextAsync()` awaits `services.Clipboard.setData(...)` and surfaces
+///   [services.MissingPluginException] / [services.PlatformException] honestly.
 /// - `writeTextSync()` / `clearSync()` update the mirror immediately and dispatch
 ///   `services.Clipboard.setData(...)` over `SystemChannels.platform`.
 /// - `readTextSync()` / `hasTextSync()` return the synced mirror once written or primed via
@@ -42,10 +44,23 @@ final class FlutterClipboardAdapter implements ClipboardPlatformAdapter {
 
   void _requireBinding() {
     if (!isFlutterServicesBindingInitialized()) {
-      throw DirectException(
-        ModStatus.unsupported.code,
-        'Flutter ServicesBinding is not initialized',
-      );
+      throw DirectException(ModStatus.unsupported.code, 'Flutter ServicesBinding is not initialized');
+    }
+  }
+
+  void _setMirror(String? text, {bool cleared = false}) {
+    _cachedText = text;
+    _cacheValid = true;
+    _cleared = cleared;
+  }
+
+  Future<T> _runPlatform<T>(Future<T> Function() op) async {
+    try {
+      return await op();
+    } on services.MissingPluginException catch (e) {
+      throw DirectException(ModStatus.unsupported.code, e.message ?? 'clipboard channel unsupported');
+    } on services.PlatformException catch (e) {
+      throw DirectException(ModStatus.ioError.code, e.message ?? e.code);
     }
   }
 
@@ -57,87 +72,59 @@ final class FlutterClipboardAdapter implements ClipboardPlatformAdapter {
 
   @override
   String? readTextSync() {
-    final override = syncReader;
-    if (override != null) {
-      return override();
-    }
+    if (syncReader case final override?) return override();
     _requireBinding();
     if (!_cacheValid) {
-      throw DirectException(
-        ModStatus.unsupported.code,
-        'Flutter Clipboard.getData is asynchronous; use read_text_async or call primeCache() first',
-      );
+      throw DirectException(ModStatus.unsupported.code, 'Clipboard.getData is async; call read_text_async/primeCache');
     }
     return _cachedText;
   }
 
   @override
   void writeTextSync(String text) {
+    validateClipboardText(text);
     _requireBinding();
     _mutationEpoch++;
-    _cachedText = text;
-    _cacheValid = true;
-    _cleared = false;
-    trackPendingAdapterOp(
-      _pendingWrites,
-      services.Clipboard.setData(services.ClipboardData(text: text)),
-      onAsyncError,
-    );
+    _setMirror(text);
+    trackPendingAdapterOp(_pendingWrites, services.Clipboard.setData(services.ClipboardData(text: text)), onAsyncError);
   }
 
   @override
   bool hasTextSync() {
-    final override = syncHasText;
-    if (override != null) {
-      return override();
-    }
+    if (syncHasText case final override?) return override();
     _requireBinding();
     if (!_cacheValid) {
-      throw DirectException(
-        ModStatus.unsupported.code,
-        'Flutter Clipboard.hasStrings is asynchronous; use read_text_async or call primeCache() first',
-      );
+      throw DirectException(ModStatus.unsupported.code, 'Clipboard.hasStrings is async; call read_text_async/primeCache');
     }
-    final value = _cachedText;
-    return value != null && value.isNotEmpty;
+    return _cachedText?.isNotEmpty ?? false;
   }
 
   @override
   void clearSync() {
     _requireBinding();
     _mutationEpoch++;
-    _cachedText = null;
-    _cacheValid = true;
-    _cleared = true;
-    trackPendingAdapterOp(
-      _pendingWrites,
-      services.Clipboard.setData(const services.ClipboardData(text: '')),
-      onAsyncError,
-    );
+    _setMirror(null, cleared: true);
+    trackPendingAdapterOp(_pendingWrites, services.Clipboard.setData(const services.ClipboardData(text: '')), onAsyncError);
   }
 
   @override
   Future<String?> readTextAsync() async {
     _requireBinding();
     final epochAtStart = _mutationEpoch;
-    try {
-      final data = await services.Clipboard.getData(services.Clipboard.kTextPlain);
-      if (_mutationEpoch != epochAtStart) {
-        // A newer writeTextSync/clearSync superseded this older getData response; keep the newer mirror.
-        return _cachedText;
-      }
-      final raw = data?.text;
-      final normalized = (raw == null || (_cleared && raw.isEmpty)) ? null : raw;
-      _cachedText = normalized;
-      _cacheValid = true;
-      if (normalized != null && normalized.isNotEmpty) {
-        _cleared = false;
-      }
-      return normalized;
-    } on services.MissingPluginException catch (e) {
-      throw DirectException(ModStatus.unsupported.code, e.message ?? 'clipboard channel unsupported');
-    } on services.PlatformException catch (e) {
-      throw DirectException(ModStatus.ioError.code, e.message ?? e.code);
-    }
+    final data = await _runPlatform(() => services.Clipboard.getData(services.Clipboard.kTextPlain));
+    if (_mutationEpoch != epochAtStart) return _cachedText;
+    final raw = data?.text;
+    final normalized = (raw == null || (_cleared && raw.isEmpty)) ? null : raw;
+    _setMirror(normalized, cleared: _cleared && (normalized == null || normalized.isEmpty));
+    return normalized;
+  }
+
+  @override
+  Future<void> writeTextAsync(String text) async {
+    validateClipboardText(text);
+    _requireBinding();
+    final epochAtStart = ++_mutationEpoch;
+    await _runPlatform(() => services.Clipboard.setData(services.ClipboardData(text: text)));
+    if (_mutationEpoch == epochAtStart) _setMirror(text);
   }
 }

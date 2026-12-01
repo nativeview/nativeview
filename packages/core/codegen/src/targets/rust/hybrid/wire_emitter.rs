@@ -474,13 +474,26 @@ fn emit_wire_async_dispatcher(
         let ret_ty = qualify_super_type(&method.return_type);
         writeln!(out, "                let _nve_cb = ::std::boxed::Box::new(move |_nve_res: {ret_ty}| {{");
         writeln!(out, "                    match _nve_res {{");
-        writeln!(out, "                        {RESULT}::Ok(_nve_ok) => {{");
-        writeln!(out, "                            let mut _nve_done = ::core::option::Option::Some(on_done);");
-        writeln!(out, "                            let _nve_enc = (|| -> {RESULT}<(), nve_abi::codec::TransportError> {{");
-        emit_dispatch_async_reply_encode(out, "                                ", "_nve_ok", ok_ty, &reply_shape, spec);
-        writeln!(out, "                            }})();");
-        writeln!(out, "                            if let {RESULT}::Err(_nve_err) = _nve_enc && let ::core::option::Option::Some(_nve_f) = _nve_done.take() {{ _nve_f({RESULT}::Err(_nve_err)); }}");
-        writeln!(out, "                        }}");
+        match &reply_shape {
+            WirePayloadShape::Empty => {
+                writeln!(out, "                        {RESULT}::Ok(()) => on_done({RESULT}::Ok(&[])),");
+            }
+            WirePayloadShape::RawStr => {
+                writeln!(out, "                        {RESULT}::Ok(_nve_ok) => on_done({RESULT}::Ok(_nve_ok.as_bytes())),");
+            }
+            WirePayloadShape::RawBytes => {
+                writeln!(out, "                        {RESULT}::Ok(_nve_ok) => on_done({RESULT}::Ok(_nve_ok.as_slice())),");
+            }
+            _ => {
+                writeln!(out, "                        {RESULT}::Ok(_nve_ok) => {{");
+                writeln!(out, "                            let mut _nve_done = ::core::option::Option::Some(on_done);");
+                writeln!(out, "                            let _nve_enc = (|| -> {RESULT}<(), nve_abi::codec::TransportError> {{");
+                emit_dispatch_async_reply_encode(out, "                                ", "_nve_ok", ok_ty, &reply_shape, spec);
+                writeln!(out, "                            }})();");
+                writeln!(out, "                            if let {RESULT}::Err(_nve_err) = _nve_enc && let ::core::option::Option::Some(_nve_f) = _nve_done.take() {{ _nve_f({RESULT}::Err(_nve_err)); }}");
+                writeln!(out, "                        }}");
+            }
+        }
         writeln!(out, "                        {RESULT}::Err(_nve_e) => on_done({RESULT}::Err({map_e})),");
         writeln!(out, "                    }}");
         writeln!(out, "                }});");
@@ -609,15 +622,6 @@ fn emit_dispatch_async_reply_encode(
     _spec: &HybridFileSpec,
 ) {
     match shape {
-        WirePayloadShape::Empty => {
-            writeln!(out, "{indent}if let ::core::option::Option::Some(_nve_f) = _nve_done.take() {{ _nve_f({RESULT}::Ok(&[])); }} {RESULT}::Ok(())");
-        }
-        WirePayloadShape::RawStr => {
-            writeln!(out, "{indent}if let ::core::option::Option::Some(_nve_f) = _nve_done.take() {{ _nve_f({RESULT}::Ok({var}.as_bytes())); }} {RESULT}::Ok(())");
-        }
-        WirePayloadShape::RawBytes => {
-            writeln!(out, "{indent}if let ::core::option::Option::Some(_nve_f) = _nve_done.take() {{ _nve_f({RESULT}::Ok({var}.as_slice())); }} {RESULT}::Ok(())");
-        }
         WirePayloadShape::OptRawStr | WirePayloadShape::OptRawBytes => {
             let s = if matches!(shape, WirePayloadShape::OptRawStr) { "_nve_v.as_bytes()" } else { "_nve_v.as_slice()" };
             writeln!(out, "{indent}match {var} {{");

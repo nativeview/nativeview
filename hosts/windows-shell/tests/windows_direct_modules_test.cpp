@@ -71,6 +71,18 @@ void test_win_clipboard_utf16_codec_parity() {
     bad_surrogate = e.code();
   }
   NVE_CHECK(bad_surrogate == NVE_MOD_CODEC);
+
+  // Portable `writeTextAsync` rejects embedded NUL with `NVE_MOD_INVALID_ARG` and honors cancel tombstones.
+  nve::clipboard_win::WinClipboardHost host;
+  int32_t async_nul_st = 0;
+  const std::string with_nul_async("x\0y", 3u);
+  host.writeTextAsync(kSurf, 501u, with_nul_async, [&](int32_t st) { async_nul_st = st; });
+  NVE_CHECK(async_nul_st == NVE_MOD_INVALID_ARG);
+
+  bool cancelled_fired = false;
+  host.cancel(kSurf, 502u);
+  host.writeTextAsync(kSurf, 502u, "ignored", [&](int32_t) { cancelled_fired = true; });
+  NVE_CHECK(!cancelled_fired);
 }
 
 void test_win_validation_and_helpers_parity(NveWinDirectModules& mods) {

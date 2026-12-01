@@ -1,6 +1,9 @@
 package dev.nve.compose
 
 import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
@@ -46,6 +49,22 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowClipboardManager
+
+@Implements(ClipboardManager::class)
+class TrackingClipboardManagerShadow : ShadowClipboardManager() {
+    override fun getPrimaryClip(): ClipData? {
+        primaryClipReadCount += 1
+        return super.getPrimaryClip()
+    }
+
+    companion object {
+        @JvmStatic
+        var primaryClipReadCount: Int = 0
+    }
+}
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -70,19 +89,66 @@ class AndroidDirectOsHostsTest {
         assertEquals(WireCodec.ModStatus.OK.code, asyncStatus)
         assertEquals(large, asyncText)
 
-        // Pre-cancelled request ID must be dropped silently.
+        // Async writeTextAsync round-trip & embedded NUL rejection.
+        var writeAsyncStatus = -999
+        host.writeTextAsync(0L, 43L, "android-async-write-🚀") { st -> writeAsyncStatus = st }
+        assertEquals(WireCodec.ModStatus.OK.code, writeAsyncStatus)
+        assertEquals("android-async-write-🚀", host.readText(0L))
+
+        var nulAsyncStatus = 0
+        host.writeTextAsync(0L, 44L, "bad\u0000nul") { st -> nulAsyncStatus = st }
+        assertEquals(WireCodec.ModStatus.INVALID_ARG.code, nulAsyncStatus)
+
+        // Pre-cancelled request IDs must be dropped silently for both read and write.
         var cancelledFired = false
         host.cancel(0L, 99L)
         host.readTextAsync(0L, 99L) { _, _ -> cancelledFired = true }
+        host.cancel(0L, 100L)
+        host.writeTextAsync(0L, 100L, "ignored") { _ -> cancelledFired = true }
         assertFalse(cancelledFired)
+        assertEquals("android-async-write-🚀", host.readText(0L))
+
+        // Non-text MIME clip reports hasText == false; HTML clip reports hasText == true.
+        val cm = app.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newRawUri("img", Uri.parse("content://nve/image.png")))
+        assertFalse("non-text clip must report hasText == false", host.hasText(0L))
+        cm.setPrimaryClip(ClipData.newHtmlText("html", "hi", "<b>hi</b>"))
+        assertTrue("HTML clip must report hasText == true", host.hasText(0L))
 
         host.clear(0L)
         assertFalse(host.hasText(0L))
         assertNull(host.readText(0L))
+    }
 
-        // API 24-27 fallback writes empty plain-text ClipData; `hasText` must still return false.
+    @Test
+    @Config(sdk = [34], shadows = [TrackingClipboardManagerShadow::class])
+    fun clipboardHasTextAvoidsPrimaryClipAccessOnApi28Plus() {
+        val host = AndroidClipboardHost(app, mainExecutor = { it.run() })
+        host.writeText(0L, "privacy-safe-check")
+        TrackingClipboardManagerShadow.primaryClipReadCount = 0
+
+        assertTrue(host.hasText(0L))
+        assertEquals(
+            "API 28+ hasText() must inspect primaryClipDescription without reading primaryClip (avoids Android 12+ paste toast)",
+            0,
+            TrackingClipboardManagerShadow.primaryClipReadCount,
+        )
+
+        // Explicit readText() does access primaryClip.
+        assertEquals("privacy-safe-check", host.readText(0L))
+        assertTrue(TrackingClipboardManagerShadow.primaryClipReadCount > 0)
+    }
+
+    @Test
+    @Config(sdk = [27])
+    fun clipboardHasTextHandlesApi24To27EmptyClear() {
+        val host = AndroidClipboardHost(app, mainExecutor = { it.run() })
+        host.writeText(0L, "api27-text")
+        assertTrue(host.hasText(0L))
+        host.clear(0L)
+        assertFalse("API 24-27 clear() must report hasText == false", host.hasText(0L))
         host.writeText(0L, "")
-        assertFalse("empty plain-text clip must report hasText == false", host.hasText(0L))
+        assertFalse("API 24-27 empty plain-text clip must report hasText == false", host.hasText(0L))
     }
 
     @Test
