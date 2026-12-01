@@ -192,12 +192,12 @@ fn fill_focusable(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize) {
     }
 }
 
-/// The `value_generation` fact over `capacity` slots (`u8`, 1 byte per slot): iterates only the
-/// sparse `nve.text_input` owners (`O(text_inputs)`) and writes `(xxh64(value) as u8) | 1` so
-/// hosts can suppress controlled-input echo without re-comparing strings (`0` for non-inputs).
+/// The `value_generation` fact over `capacity` slots (`u32`, 4 bytes per slot): iterates only the
+/// sparse `nve.text_input` owners (`O(text_inputs)`) and writes a non-zero `u32` generation token
+/// (`0` for non-TextInput slots) so hosts can suppress controlled-input echo without string copies.
 fn fill_value_generation(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize) {
     out.clear();
-    out.resize(capacity, 0);
+    out.resize(capacity.saturating_mul(4), 0);
     let store = frame.store;
     for &id in store.row_owners::<nve_tables::tables::TextInput>() {
         let index = id.index();
@@ -207,7 +207,9 @@ fn fill_value_generation(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usiz
         let Some(ti) = store.try_row::<nve_tables::tables::TextInput>(id) else {
             continue;
         };
-        out[index] = (nve_abi::xxh64(ti.value().as_bytes(), 0) as u8) | 1;
+        let token = (nve_abi::xxh64(ti.value().as_bytes(), 0) as u32) | 1;
+        let base = index * 4;
+        out[base..base + 4].copy_from_slice(&token.to_le_bytes());
     }
 }
 

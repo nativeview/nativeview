@@ -98,6 +98,8 @@ final class SceneFacts {
         final id = e.data[0] | e.data[1] << 8 | e.data[2] << 16 | e.data[3] << 24;
         if (id != 0 && !isLive(id)) throw SceneFactException(SceneFactError.value, '{{ f.name }}: node $id');
         {{ f.camel() }} = id;
+{%- else if f.u32_val %}
+        {{ f.camel() }} = Uint8List.sublistView(e.data, 0, e.count * {{ f.stride }});
 {%- else if f.f32x4 %}
         final bytes = Uint8List.sublistView(e.data, 0, e.count * {{ f.stride }});
         final bd = ByteData.sublistView(bytes);
@@ -124,7 +126,15 @@ final class SceneFacts {
     return SceneFacts._({% for f in m.facts %}{{ f.camel() }}{% if !loop.last %}, {% endif %}{% endfor %});
   }
 {%- for f in m.facts %}
-{%- if f.per_node && f.f32x4 %}
+{%- if f.per_node && f.u32_val %}
+
+  /// `{{ f.camel() }}[index]`, `0` out of range.
+  int {{ f.camel() }}At(int index) {
+    final off = index * 4;
+    if (index < 0 || off + 4 > {{ f.camel() }}.length) return 0;
+    return ByteData.sublistView({{ f.camel() }}, off, off + 4).getUint32(0, Endian.little);
+  }
+{%- else if f.per_node && f.f32x4 %}
 
   /// `{{ f.camel() }}[index][component]`, `0.0` out of range.
   double {{ f.camel() }}At(int index, int component) {
@@ -154,7 +164,7 @@ List<SceneFactEntry> sceneFactEntries({
 {%- endfor %}
 }) {
   Uint8List u32(int v) => Uint8List(4)..buffer.asByteData().setUint32(0, v, Endian.little);
-  final cap = nodeCapacity ?? [{% for f in m.facts %}{% if f.per_node && !f.f32x4 %}{{ f.camel() }}, {% endif %}{% endfor %}].nonNulls.firstOrNull?.length ?? 0;
+  final cap = nodeCapacity ?? [{% for f in m.facts %}{% if f.per_node && !f.f32x4 && !f.u32_val %}{{ f.camel() }}, {% endif %}{% endfor %}].nonNulls.firstOrNull?.length ?? 0;
 {%- for f in m.facts %}
 {%- if f.per_node %}
   final {{ f.camel() }}Bytes = {{ f.camel() }} ?? Uint8List(cap * {{ f.stride }});

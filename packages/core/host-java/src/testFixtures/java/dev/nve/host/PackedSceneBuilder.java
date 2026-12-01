@@ -601,6 +601,7 @@ public final class PackedSceneBuilder {
         for (int i = 0; i < capacity; i++) bkBuf.put(i, boxKinds[i]);
         s[S_FACT_BOX_KINDS] = bkBuf;
         s[S_FACT_IMAGE_DEST_RECT] = buf(capacity * 16);
+        s[S_FACT_VALUE_GENERATION] = buf(capacity * 4);
         for (int t = 0; t < tables.size(); t++) {
             tables.get(t).writeSlabs(s, S_TABLES + t * TABLE_SLAB_STRIDE, capacity, this::nodeId);
         }

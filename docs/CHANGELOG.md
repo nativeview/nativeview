@@ -6,7 +6,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ## Backend Slimming S13: F8 `value_generation` Scene Fact & F9 `nve_abi::key_names` (`Slice::S13` Retired — S0–S13 Complete)
 
-- **F8 `value_generation` scene fact**: registered `SceneFact::ValueGeneration` (`PerNode`, `U32`) in `nve_abi::runtime::scene_facts` and sparse `O(text_inputs)` `fill_value_generation` in `nve_runtime::scene_facts`, generating typed `value_generation` accessors across all 5 `SceneReader`s via `nve codegen abi`.
+- **F8 `value_generation` scene fact**: added `SceneFactElem::U32` (4-byte little-endian `u32`, zero tautological `> 255` checks across all 5 `SceneReader` templates) and registered `SceneFact::ValueGeneration` (`PerNode`, `U32`) in `nve_abi::runtime::scene_facts`, `nve_runtime::scene_facts`, and `PackedSceneBuilder.java` (`host-java` 5030/5030, `host-cxx` 62/62).
 - **F9 `nve_abi::key_names`**: added canonical W3C `KeyboardEvent.key` vocabulary constants in `packages/core/abi/src/key_names.rs`.
 - **Retired `Slice::S13`**: removed `Slice::S13` from `packages/tools/arch-invariants/src/placement/mod.rs` and marked S13 `**Landed.**` in `docs/design/backend-slimming.md`.
 

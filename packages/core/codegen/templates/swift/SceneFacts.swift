@@ -36,7 +36,17 @@ public struct SceneFacts {
 {%- for f in m.facts %}
 
     /// {{ f.doc }}
-{%- if f.per_node && f.f32x4 %}
+{%- if f.per_node && f.u32_val %}
+    public let {{ f.camel() }}: UnsafeBufferPointer<UInt8>
+
+    /// `{{ f.camel() }}[index]` as `UInt32`, `0` out of range.
+    @inline(__always)
+    public func {{ f.camel() }}At(_ index: Int) -> UInt32 {
+        let off = index * 4
+        guard index >= 0, off + 4 <= {{ f.camel() }}.count, let base = {{ f.camel() }}.baseAddress else { return 0 }
+        return UnsafeRawPointer(base.advanced(by: off)).loadUnaligned(as: UInt32.self)
+    }
+{%- else if f.per_node && f.f32x4 %}
     public let {{ f.camel() }}: UnsafeBufferPointer<UInt8>
 
     /// `{{ f.camel() }}[index]` as `(x, y, w, h)`, `(0, 0, 0, 0)` out of range.
@@ -94,6 +104,10 @@ public struct SceneFacts {
                 let id = UnsafeRawPointer(f.data!).loadUnaligned(as: UInt32.self)
                 guard id == 0 || isLive(id) else { throw .value }
                 {{ f.camel() }} = id
+{%- else if f.u32_val %}
+                let (byteLen, byteOv) = Int(f.count).multipliedReportingOverflow(by: {{ f.stride }})
+                guard !byteOv else { throw .shape }
+                {{ f.camel() }} = UnsafeBufferPointer(start: f.data, count: byteLen)
 {%- else if f.f32x4 %}
                 let (byteLen, byteOv) = Int(f.count).multipliedReportingOverflow(by: {{ f.stride }})
                 guard !byteOv else { throw .shape }

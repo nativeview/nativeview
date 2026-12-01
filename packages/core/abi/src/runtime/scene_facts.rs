@@ -58,6 +58,8 @@ pub enum SceneFactElem {
     NodeId,
     /// Four little-endian finite `f32`s (`[x, y, w, h]`, 16 bytes); readers reject NaN/Inf.
     F32x4,
+    /// Little-endian `u32` (4 bytes per element, every bit pattern valid).
+    U32,
 }
 
 impl SceneFactElem {
@@ -65,7 +67,7 @@ impl SceneFactElem {
     pub const fn stride(self) -> u32 {
         match self {
             Self::U8 { .. } => 1,
-            Self::NodeId => 4,
+            Self::NodeId | Self::U32 => 4,
             Self::F32x4 => 16,
         }
     }
@@ -167,8 +169,8 @@ scene_facts! {
     ValueGeneration {
         name: "value_generation",
         shape: PerNode,
-        elem: U8 { max: 255 },
-        doc: "Per-TextInput value generation token (`0` for non-TextInput nodes) for controlled-input echo suppression.",
+        elem: U32,
+        doc: "Per-TextInput u32 value generation token (`0` for non-TextInput nodes) for controlled-input echo suppression.",
     },
 }
 
@@ -245,6 +247,7 @@ impl SceneFact {
                 SceneFactElem::U8 { max } => 0x100 | max as u64,
                 SceneFactElem::NodeId => 0x200,
                 SceneFactElem::F32x4 => 0x300,
+                SceneFactElem::U32 => 0x400,
             });
             i += 1;
         }
@@ -259,9 +262,9 @@ impl SceneFact {
 pub const CLOSE_REQUEST_KEYS: [&str; 2] = [CLOSE_KEY_ESCAPE, CLOSE_KEY_GO_BACK];
 
 /// The `Escape` close-request key ([`CLOSE_REQUEST_KEYS`]).
-pub const CLOSE_KEY_ESCAPE: &str = "Escape";
+pub const CLOSE_KEY_ESCAPE: &str = crate::key_names::ESCAPE;
 /// The `GoBack` close-request key (Android Back, tvOS Menu; [`CLOSE_REQUEST_KEYS`]).
-pub const CLOSE_KEY_GO_BACK: &str = "GoBack";
+pub const CLOSE_KEY_GO_BACK: &str = crate::key_names::GO_BACK;
 
 /// Whether `key` is one of [`CLOSE_REQUEST_KEYS`] (exact, case-sensitive).
 #[inline]

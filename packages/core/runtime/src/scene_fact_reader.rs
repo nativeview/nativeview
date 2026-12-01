@@ -109,6 +109,7 @@ impl ResolvedFacts {
                     .0
                     .iter()
                     .all(|&chunk| f32::from_le_bytes(chunk).is_finite()),
+                SceneFactElem::U32 => true,
             };
             if !in_range {
                 return Err(SceneFactError::Value);

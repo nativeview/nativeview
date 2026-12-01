@@ -62,7 +62,16 @@ struct SceneFacts {
 {%- for f in m.facts %}
 
   /// {{ f.doc }}
-{%- if f.per_node && f.f32x4 %}
+{%- if f.per_node && f.u32_val %}
+  [[nodiscard]] uint32_t {{ f.name }}_at(uint32_t index) const noexcept {
+    const SceneFactBytes& slab = slabs[{{ f.bit }}];
+    const uint64_t off = uint64_t{index} * 4u;
+    if (slab.data == nullptr || off + 4u > slab.len) return 0u;
+    uint32_t v = 0u;
+    std::memcpy(&v, slab.data + off, sizeof v);
+    return v;
+  }
+{%- else if f.per_node && f.f32x4 %}
   [[nodiscard]] std::array<float, 4> {{ f.name }}_at(uint32_t index) const noexcept {
     const SceneFactBytes& slab = slabs[{{ f.bit }}];
     const uint64_t off = uint64_t{index} * 16u;
@@ -110,6 +119,7 @@ struct SceneFacts {
           std::memcpy(&id, f.data, sizeof id);
           if (id != 0u && !is_live(id)) return SceneFactError::Value;
           out.{{ f.name }}_value = id;
+{%- else if f.u32_val %}
 {%- else if f.f32x4 %}
           for (uint32_t k = 0u; k < f.count * 4u; ++k) {
             float val = 0.0f;
@@ -117,9 +127,11 @@ struct SceneFacts {
             if (!std::isfinite(val)) return SceneFactError::Value;
           }
 {%- else %}
+{%- if f.u8_max < 255 %}
           for (uint32_t k = 0u; k < f.count; ++k) {
             if (f.data[k] > {{ f.u8_max }}u) return SceneFactError::Value;
           }
+{%- endif %}
 {%- endif %}
           break;
         }
