@@ -28,7 +28,7 @@ use super::multi_window::{
 use super::recovery::PresenterRecoveryState;
 use super::scroll_input::CoalescedWheel;
 use super::session::{DesktopSession, OffscreenMode, prewarm_frame0_into_replica};
-use super::vsync::VsyncPacer;
+use super::vsync::WindowVsyncPacer;
 use super::{DesktopApp, DesktopHostError, DesktopPreviewOptions, HotAppSlot};
 use crate::host_services::{SkiaHostEvent, SkiaHostServices};
 
@@ -51,7 +51,6 @@ pub struct DesktopWindowHost<A: DesktopApp = HotAppSlot> {
     pub(crate) secondary_app_factory: Option<SecondaryAppFactory<A>>,
     pub(crate) hot_reload: Option<HotReloadClient>,
     macos_observers: Option<MacOsSystemObservers>,
-    pub(crate) vsync_pacer: Option<VsyncPacer>,
     pub(crate) wheel_scratch: Vec<CoalescedWheel>,
     pub(crate) proxy: Option<EventLoopProxy<HostWakeEvent>>,
 }
@@ -210,7 +209,6 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             secondary_app_factory: None,
             hot_reload: None,
             macos_observers: None,
-            vsync_pacer: None,
             wheel_scratch: Vec::new(),
             proxy: None,
         }
@@ -291,7 +289,6 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         self.macos_observers = Some(MacOsSystemObservers::install(Arc::new(move |ev| {
             let _ = obs_proxy.send_event(ev);
         })));
-        self.vsync_pacer = VsyncPacer::new(proxy.clone());
 
         let img_proxy = proxy.clone();
         nve_backend_skia::ImageCache::shared().set_wake_sink(Some(Arc::new(move || {
@@ -309,7 +306,6 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             .run_app(&mut self)
             .map_err(|e| DesktopHostError::EventLoop(e.to_string()));
         nve_backend_skia::ImageCache::shared().set_wake_sink(None);
-        self.vsync_pacer.take();
         self.macos_observers.take();
         self.save_frame0_if_configured();
         res
@@ -358,7 +354,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             }
         };
         let a11y_adapter =
-            accesskit_winit::Adapter::with_event_loop_proxy(event_loop, &window, proxy);
+            accesskit_winit::Adapter::with_event_loop_proxy(event_loop, &window, proxy.clone());
         window.set_visible(true);
         let presenter =
             match create_presenter(&window, self.options.preferred_backend, self.options.vsync) {
@@ -391,10 +387,12 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         }
         let _ = self.host_services.register_surface_scale(surface_id, scale);
         let window_id = window.id();
+        let vsync_pacer = WindowVsyncPacer::new(&window, window_id, proxy);
         let store_gen = session.store_generation();
         let mut sw = SurfaceWindow {
             presenter,
             a11y_adapter,
+            vsync_pacer,
             window: window.clone(),
             session,
             recovery: PresenterRecoveryState::new(
@@ -538,7 +536,6 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         if self.windows.is_empty() || (primary_closed && self.exit_on_primary_close) {
             self.save_frame0_if_configured();
             self.hot_reload.take();
-            self.vsync_pacer.take();
             self.macos_observers.take();
             for &sid in self.surface_to_window.keys() {
                 self.host_services.remove_surface_scale(sid);
@@ -553,7 +550,6 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
 impl<A: DesktopApp> Drop for DesktopWindowHost<A> {
     fn drop(&mut self) {
         nve_backend_skia::ImageCache::shared().set_wake_sink(None);
-        self.vsync_pacer.take();
         self.macos_observers.take();
         self.save_frame0_if_configured();
     }
@@ -593,7 +589,7 @@ impl<A: DesktopApp> ApplicationHandler<HostWakeEvent> for DesktopWindowHost<A> {
             HostWakeEvent::SystemWake => self.handle_system_wake(),
             HostWakeEvent::MemoryPressure(level) => self.handle_memory_pressure(level),
             HostWakeEvent::ImageDecoded => self.handle_image_decoded(),
-            HostWakeEvent::VsyncTick => self.handle_vsync_tick(),
+            HostWakeEvent::VsyncTick(window_id) => self.handle_vsync_tick(window_id),
         }
     }
 

@@ -157,15 +157,19 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 }
             }
             WindowEvent::Moved(pos) => {
-                if let Some(sw) = self.windows.get(&window_id) {
+                if let Some(sw) = self.windows.get_mut(&window_id) {
+                    if let Some(pacer) = sw.vsync_pacer.as_mut() {
+                        pacer.sync_display(&sw.window);
+                    }
                     let scale = sw.window.scale_factor().max(0.001) as f32;
+                    let handle_id = sw.handle_id;
                     let cur = self
                         .window_manager
-                        .get(sw.handle_id)
+                        .get(handle_id)
                         .map(|w| w.descriptor.bounds)
                         .unwrap_or_default();
                     let _ = self.window_manager.set_bounds_with_scale(
-                        sw.handle_id,
+                        handle_id,
                         WindowRect::new(pos.x as f32 / scale, pos.y as f32 / scale, cur.width, cur.height),
                         scale,
                     );
@@ -179,6 +183,9 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 let Some(sw) = self.windows.get_mut(&window_id) else {
                     return;
                 };
+                if let Some(pacer) = sw.vsync_pacer.as_mut() {
+                    pacer.sync_display(&sw.window);
+                }
                 sw.scale_reconcile = ScaleReconcile::Idle;
                 let scale = sw.window.scale_factor() as f32;
                 let extent = Extent::Physical(new_size.width, new_size.height);
@@ -194,6 +201,9 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 let Some(sw) = self.windows.get_mut(&window_id) else {
                     return;
                 };
+                if let Some(pacer) = sw.vsync_pacer.as_mut() {
+                    pacer.sync_display(&sw.window);
+                }
                 let size = sw.window.inner_size();
                 let extent = scale_change_extent((size.width, size.height), sw.session.physical_size());
                 sw.scale_reconcile = match extent {
@@ -410,8 +420,8 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     } else {
                         sw.request_redraw();
                     }
+                    sw.sync_vsync_pacer();
                 }
-                self.sync_vsync_pacer();
             }
             WindowEvent::RedrawRequested => {
                 if let Some(sw) = self.windows.get_mut(&window_id) {
@@ -430,8 +440,8 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     sw.last_frame_time = Some(Instant::now());
                     sw.present_pixels();
                     sw.animating = animating;
+                    sw.sync_vsync_pacer();
                 }
-                self.sync_vsync_pacer();
             }
             _ => {}
         }

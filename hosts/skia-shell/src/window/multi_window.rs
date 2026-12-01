@@ -21,12 +21,13 @@ use nve_interop::{WindowCommand, WindowDescriptor, WindowFlags, WindowHandleId, 
 use softbuffer::{Context, Surface};
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::keyboard::ModifiersState;
-use winit::window::{Cursor, Fullscreen, Window, WindowAttributes, WindowLevel};
+use winit::window::{Cursor, Fullscreen, Window, WindowAttributes, WindowId, WindowLevel};
 
 pub use super::text_edit::cursor_kind_to_winit;
 
 use super::recovery::PresenterRecoveryState;
 use super::session::DesktopSession;
+use super::vsync::WindowVsyncPacer;
 use super::{DesktopApp, DesktopHostError};
 
 #[cfg(test)]
@@ -44,7 +45,7 @@ pub enum HostWakeEvent {
     SystemWake,
     MemoryPressure(MemoryPressureLevel),
     ImageDecoded,
-    VsyncTick,
+    VsyncTick(WindowId),
 }
 
 impl From<accesskit_winit::Event> for HostWakeEvent {
@@ -71,12 +72,14 @@ pub(crate) enum WindowPresenter {
 
 /// Per-OS-window state managed by [`super::DesktopWindowHost`].
 pub struct SurfaceWindow<A: DesktopApp> {
-    // Drop order invariant [INV:gpu-context-loss-drop-order]: GPU swapchain (`presenter`) and
-    // accessibility adapter (`a11y_adapter`) MUST drop strictly BEFORE `window` so Metal
-    // `CAMetalLayer`, Vulkan `VkSurfaceKHR`, DXGI `IDXGISwapChain3`, and AccessKit hooks are
-    // always torn down while the native OS window handle is still alive.
+    // Drop order invariant [INV:gpu-context-loss-drop-order]: GPU swapchain (`presenter`),
+    // accessibility adapter (`a11y_adapter`), and per-window display link (`vsync_pacer`) MUST
+    // drop strictly BEFORE `window` so Metal `CAMetalLayer`, Vulkan `VkSurfaceKHR`, DXGI
+    // `IDXGISwapChain3`, AccessKit hooks, and `NSWindow`-bound `CADisplayLink` are always torn
+    // down while the native OS window handle is still alive.
     pub(crate) presenter: WindowPresenter,
     pub(crate) a11y_adapter: AccessKitAdapter,
+    pub(crate) vsync_pacer: Option<WindowVsyncPacer>,
     pub(crate) window: Arc<Window>,
     pub(crate) session: DesktopSession<A>,
     pub(crate) recovery: PresenterRecoveryState,

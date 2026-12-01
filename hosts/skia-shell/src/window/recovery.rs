@@ -266,11 +266,11 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
     /// in-flight `Vacant` recovery backoff timers) while keeping `DesktopSession` UI state,
     /// `CompositorScene`, and CPU caches intact.
     pub(crate) fn handle_suspended(&mut self) {
-        if let Some(pacer) = self.vsync_pacer.as_mut() {
-            pacer.set_active(false);
-        }
         nve_backend_skia::ImageCache::shared().trim_memory(MemoryPressureLevel::Background);
         for sw in self.windows.values_mut() {
+            if let Some(pacer) = sw.vsync_pacer.as_mut() {
+                pacer.set_active(false);
+            }
             sw.redraw_pending = false;
             match &mut sw.presenter {
                 WindowPresenter::Hardware(hw) => {
