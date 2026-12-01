@@ -4,10 +4,22 @@
 #include <nve/host/direct_hybrid.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace nve::secure_store_cxx {
+
+/// Shared C-ABI bytes callback collecting secret bytes into a `std::vector<uint8_t>`.
+inline void collect_secret_bytes(void* ctx, const uint8_t* ptr, size_t len) noexcept {
+  auto* out = static_cast<std::vector<uint8_t>*>(ctx);
+  if (ptr != nullptr && len > 0u) {
+    out->assign(ptr, ptr + len);
+  } else {
+    out->clear();
+  }
+}
 
 /// Windows Credential Manager `CRED_MAX_CREDENTIAL_BLOB_SIZE` (`5 * 512` bytes).
 inline constexpr size_t kWin32CredMaxBlobBytes = 2560u;

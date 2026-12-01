@@ -1,152 +1,41 @@
 #import "NveHapticsApple.h"
 
-#import <Foundation/Foundation.h>
-#import <TargetConditionals.h>
-#if TARGET_OS_IPHONE
-#import <UIKit/UIKit.h>
-#else
-#import <AppKit/AppKit.h>
-#endif
+#include "nve_haptics_apple_core.h"
 
-#include <nve/host/apple_objc.hpp>
+static_assert(NVE_HAPTICS_APPLE_OK == NVE_MOD_OK);
+static_assert(NVE_HAPTICS_APPLE_UNSUPPORTED == NVE_MOD_UNSUPPORTED);
+static_assert(NVE_HAPTICS_APPLE_INVALID_ARG == NVE_MOD_INVALID_ARG);
+static_assert(static_cast<uint8_t>(nve::hybrid::ImpactStyle::Light) == NVE_HAPTICS_IMPACT_LIGHT);
+static_assert(static_cast<uint8_t>(nve::hybrid::ImpactStyle::Medium) == NVE_HAPTICS_IMPACT_MEDIUM);
+static_assert(static_cast<uint8_t>(nve::hybrid::ImpactStyle::Heavy) == NVE_HAPTICS_IMPACT_HEAVY);
+static_assert(static_cast<uint8_t>(nve::hybrid::ImpactStyle::Soft) == NVE_HAPTICS_IMPACT_SOFT);
+static_assert(static_cast<uint8_t>(nve::hybrid::ImpactStyle::Rigid) == NVE_HAPTICS_IMPACT_RIGID);
+static_assert(static_cast<uint8_t>(nve::hybrid::NotificationHaptic::Success) == NVE_HAPTICS_NOTIFY_SUCCESS);
+static_assert(static_cast<uint8_t>(nve::hybrid::NotificationHaptic::Warning) == NVE_HAPTICS_NOTIFY_WARNING);
+static_assert(static_cast<uint8_t>(nve::hybrid::NotificationHaptic::Error) == NVE_HAPTICS_NOTIFY_ERROR);
 
 namespace nve::haptics::apple {
 
 namespace {
 
-using host::apple::run_on_main_async;
-
-#if TARGET_OS_IPHONE
-struct IosHapticCache {
-  UIImpactFeedbackGenerator *light = nil;
-  UIImpactFeedbackGenerator *medium = nil;
-  UIImpactFeedbackGenerator *heavy = nil;
-  UIImpactFeedbackGenerator *soft = nil;
-  UIImpactFeedbackGenerator *rigid = nil;
-  UINotificationFeedbackGenerator *notification = nil;
-  UISelectionFeedbackGenerator *selection = nil;
-
-  static IosHapticCache &main_thread_cache() {
-    static auto *const kCache = new IosHapticCache();
-    if (kCache->light == nil) {
-      kCache->light = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
-      kCache->medium = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
-      kCache->heavy = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleHeavy];
-      kCache->soft = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleSoft];
-      kCache->rigid = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleRigid];
-      kCache->notification = [[UINotificationFeedbackGenerator alloc] init];
-      kCache->selection = [[UISelectionFeedbackGenerator alloc] init];
-      [kCache->light prepare];
-      [kCache->medium prepare];
-      [kCache->heavy prepare];
-      [kCache->soft prepare];
-      [kCache->rigid prepare];
-      [kCache->notification prepare];
-      [kCache->selection prepare];
-    }
-    return *kCache;
+void throw_if_error(int32_t rc, const char *detail) {
+  if (rc != NVE_HAPTICS_APPLE_OK) {
+    throw nve::host::DirectError(rc < 0 ? rc : NVE_MOD_INTERNAL_ERROR, detail);
   }
-};
-#else
-void perform_ns_haptic(NSHapticFeedbackPattern pattern) {
-  run_on_main_async(^{
-    @autoreleasepool {
-      id<NSHapticFeedbackPerformer> performer = [NSHapticFeedbackManager defaultPerformer];
-      if (performer != nil) {
-        [performer performFeedbackPattern:pattern performanceTime:NSHapticFeedbackPerformanceTimeDefault];
-      }
-    }
-  });
 }
-#endif
 
 }  // namespace
 
 void AppleHapticsHost::impact(NveSurfaceToken /*surface*/, nve::hybrid::ImpactStyle style) {
-  @autoreleasepool {
-    using nve::hybrid::ImpactStyle;
-#if TARGET_OS_IPHONE
-    run_on_main_async(^{
-      auto &cache = IosHapticCache::main_thread_cache();
-      UIImpactFeedbackGenerator *gen = cache.medium;
-      switch (style) {
-        case ImpactStyle::Light:
-          gen = cache.light;
-          break;
-        case ImpactStyle::Medium:
-          gen = cache.medium;
-          break;
-        case ImpactStyle::Heavy:
-          gen = cache.heavy;
-          break;
-        case ImpactStyle::Soft:
-          gen = cache.soft;
-          break;
-        case ImpactStyle::Rigid:
-          gen = cache.rigid;
-          break;
-      }
-      [gen impactOccurred];
-      [gen prepare];
-    });
-#else
-    NSHapticFeedbackPattern pattern = NSHapticFeedbackPatternLevelChange;
-    switch (style) {
-      case ImpactStyle::Light:
-      case ImpactStyle::Soft:
-        pattern = NSHapticFeedbackPatternAlignment;
-        break;
-      case ImpactStyle::Medium:
-      case ImpactStyle::Heavy:
-      case ImpactStyle::Rigid:
-        pattern = NSHapticFeedbackPatternLevelChange;
-        break;
-    }
-    perform_ns_haptic(pattern);
-#endif
-  }
+  throw_if_error(nve_haptics_apple_impact(static_cast<uint8_t>(style)), "Apple haptics impact failed");
 }
 
 void AppleHapticsHost::notification(NveSurfaceToken /*surface*/, nve::hybrid::NotificationHaptic kind) {
-  @autoreleasepool {
-    using nve::hybrid::NotificationHaptic;
-#if TARGET_OS_IPHONE
-    UINotificationFeedbackType ui_type = UINotificationFeedbackTypeSuccess;
-    switch (kind) {
-      case NotificationHaptic::Success:
-        ui_type = UINotificationFeedbackTypeSuccess;
-        break;
-      case NotificationHaptic::Warning:
-        ui_type = UINotificationFeedbackTypeWarning;
-        break;
-      case NotificationHaptic::Error:
-        ui_type = UINotificationFeedbackTypeError;
-        break;
-    }
-    run_on_main_async(^{
-      auto &cache = IosHapticCache::main_thread_cache();
-      [cache.notification notificationOccurred:ui_type];
-      [cache.notification prepare];
-    });
-#else
-    (void)kind;
-    perform_ns_haptic(NSHapticFeedbackPatternGeneric);
-#endif
-  }
+  throw_if_error(nve_haptics_apple_notification(static_cast<uint8_t>(kind)), "Apple haptics notification failed");
 }
 
 void AppleHapticsHost::selection(NveSurfaceToken /*surface*/) {
-  @autoreleasepool {
-#if TARGET_OS_IPHONE
-    run_on_main_async(^{
-      auto &cache = IosHapticCache::main_thread_cache();
-      [cache.selection selectionChanged];
-      [cache.selection prepare];
-    });
-#else
-    perform_ns_haptic(NSHapticFeedbackPatternAlignment);
-#endif
-  }
+  throw_if_error(nve_haptics_apple_selection(), "Apple haptics selection failed");
 }
 
 }  // namespace nve::haptics::apple

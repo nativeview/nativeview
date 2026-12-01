@@ -3,10 +3,10 @@
 
 #include <nve/haptics/HapticsHybridSpec.generated.hpp>
 
-namespace nve::haptics_cxx {
+namespace nve::haptics {
 
 /// Honest `NVE_MOD_UNSUPPORTED` implementation of `HybridHapticsHost` for platforms without OS
-/// haptics APIs (Linux GTK4, Windows Win32, Qt on Linux/Windows).
+/// haptics APIs (Linux GTK4/Qt, Windows Win32/Qt).
 class UnsupportedHapticsHost final : public nve::hybrid::HybridHapticsHost {
  public:
   void impact(NveSurfaceToken /*surface*/, nve::hybrid::ImpactStyle /*style*/) override {
@@ -22,4 +22,4 @@ class UnsupportedHapticsHost final : public nve::hybrid::HybridHapticsHost {
   }
 };
 
-}  // namespace nve::haptics_cxx
+}  // namespace nve::haptics

@@ -119,7 +119,12 @@ void test_gtk_filesystem_and_haptics_and_secure_store(NveGtkDirectModules& mods)
     NVE_CHECK(!p.empty());
   }
 
-  // Honest `NVE_MOD_UNSUPPORTED` on all 3 haptics methods.
+  // Haptics: canonical macOS `AppleHapticsHost` on Apple, honest `Unsupported` on Linux.
+#if defined(__APPLE__)
+  mods.haptics().impact(kSurf, hy::ImpactStyle::Medium);
+  mods.haptics().notification(kSurf, hy::NotificationHaptic::Success);
+  mods.haptics().selection(kSurf);
+#else
   for (int i = 0; i < 3; ++i) {
     int32_t code = 0;
     try {
@@ -131,9 +136,9 @@ void test_gtk_filesystem_and_haptics_and_secure_store(NveGtkDirectModules& mods)
     }
     NVE_CHECK(code == NVE_MOD_UNSUPPORTED);
   }
+#endif
 
-  // SecureStore rejects empty/NUL keys first (`NVE_MOD_INVALID_ARG`), and without a Freedesktop
-  // Secret Service daemon returns honest `NVE_MOD_UNSUPPORTED` without hanging.
+  // SecureStore rejects empty/NUL keys first (`NVE_MOD_INVALID_ARG`).
   int32_t bad_key_code = 0;
   try {
     (void)mods.secure_store().get(kSurf, "", "acct");
@@ -142,6 +147,31 @@ void test_gtk_filesystem_and_haptics_and_secure_store(NveGtkDirectModules& mods)
   }
   NVE_CHECK(bad_key_code == NVE_MOD_INVALID_ARG);
 
+#if defined(__APPLE__)
+  const std::string svc = "dev.nve.gtk.direct.test." + std::to_string(static_cast<long>(::getpid()));
+  const std::string acct = "probe";
+  const std::vector<uint8_t> secret = {'g', 't', 'k', '-', 0x00u, 0xFFu};
+  struct KeychainCleanup {
+    NveGtkDirectModules::SecureStoreHost& ss;
+    std::string svc;
+    std::string acct;
+    ~KeychainCleanup() {
+      try {
+        (void)ss.delete_(kSurf, svc, acct);
+      } catch (...) {
+      }
+    }
+  } cleanup{mods.secure_store(), svc, acct};
+  try {
+    (void)mods.secure_store().delete_(kSurf, svc, acct);
+    mods.secure_store().set(kSurf, svc, acct, secret);
+    const auto got = mods.secure_store().get(kSurf, svc, acct);
+    NVE_CHECK(got.has_value() && *got == secret);
+    NVE_CHECK(mods.secure_store().delete_(kSurf, svc, acct));
+  } catch (const h::DirectError& e) {
+    NVE_CHECK(e.code() == NVE_MOD_PERMISSION_DENIED || e.code() == NVE_MOD_IO_ERROR);
+  }
+#else
   if (std::getenv("DBUS_SESSION_BUS_ADDRESS") == nullptr) {
     int32_t no_dbus_code = 0;
     try {
@@ -151,6 +181,7 @@ void test_gtk_filesystem_and_haptics_and_secure_store(NveGtkDirectModules& mods)
     }
     NVE_CHECK(no_dbus_code == NVE_MOD_UNSUPPORTED);
   }
+#endif
 }
 
 void test_gtk_linking_and_system_env(NveGtkDirectModules& mods) {
@@ -399,7 +430,11 @@ void test_gtk_direct_cdylib_e2e_and_teardown() {
     const std::string status0 = label_text(host.widget_for_node_id(3u));
     NVE_CHECK(status0.find("fs=0;") != std::string::npos);
     NVE_CHECK(status0.find("has_temp=1;") != std::string::npos);
+#if defined(__APPLE__)
+    NVE_CHECK(status0.find("hap=0;") != std::string::npos);
+#else
     NVE_CHECK(status0.find("hap=" + std::to_string(NVE_MOD_UNSUPPORTED) + ";") != std::string::npos);
+#endif
     NVE_CHECK(status0.find("thm=0;") != std::string::npos);
     NVE_CHECK(status0.find("launch=nve://gtk/startup;") != std::string::npos);
 

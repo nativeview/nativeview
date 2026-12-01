@@ -4,25 +4,27 @@
 
 #include <nve/generated/nve_runtime_abi.generated.h>
 #include <nve/os_modules/ui_dispatch_gate.hpp>
-#if defined(__APPLE__)
-#include <apple/NveClipboardApple.h>
-#elif defined(_WIN32)
-#include <windows/NveClipboardWin.hpp>
-#else
-#include <qt/NveClipboardQt.hpp>
-#endif
 #include <qt/NveDesktopMenuQt.hpp>
 #include <qt/NveFilesystemQt.hpp>
-#include <qt/NveHapticsQt.hpp>
 #include <qt/NveLinkingQt.hpp>
-#include <qt/NveSecureStoreQt.hpp>
 #include <qt/NveSystemEnvQt.hpp>
-
 #include <memory>
 #if defined(__APPLE__)
+#include <apple/NveClipboardApple.h>
+#include <apple/NveHapticsApple.h>
+#include <apple/NveSecureStoreApple.h>
 #include <optional>
 #include <string>
 #include <utility>
+#else
+#include <nve/haptics/unsupported_haptics_host.hpp>
+#if defined(_WIN32)
+#include <windows/NveClipboardWin.hpp>
+#include <windows/NveSecureStoreWin.hpp>
+#else
+#include <linux/NveSecureStoreLinux.hpp>
+#include <qt/NveClipboardQt.hpp>
+#endif
 #endif
 
 class QWidget;
@@ -30,21 +32,26 @@ class QWidget;
 namespace nve::qt {
 
 /// Owns the 7 Qt 6 Direct-FFI OS module hosts and their RAII `DirectHostRegistry` registrations.
-/// Uses OS-native clipboard leaves on macOS (`AppleClipboardHost`) and Windows (`WinClipboardHost`),
-/// and `QClipboard` on Linux.
+/// Uses OS-native clipboard/haptics/secure-store leaves on macOS and Windows, and Linux leaves on Linux.
 /// Must outlive every `QtHost` / `HostSession` whose attached app may hold ops leases.
 class NveQtDirectModules final {
  public:
 #if defined(__APPLE__)
   using ClipboardHost = nve::clipboard::apple::AppleClipboardHost;
-  explicit NveQtDirectModules(std::optional<std::string> pasteboard_name = std::nullopt)
-      : clipboard_(std::move(pasteboard_name)) {}
-#elif defined(_WIN32)
+  using SecureStoreHost = nve::secure_store::apple::AppleSecureStoreHost;
+  using HapticsHost = nve::haptics::apple::AppleHapticsHost;
+  explicit NveQtDirectModules(std::optional<std::string> pasteboard_name = std::nullopt) : clipboard_(std::move(pasteboard_name)) {}
+#else
+  using HapticsHost = nve::haptics::UnsupportedHapticsHost;
+#if defined(_WIN32)
   using ClipboardHost = nve::clipboard_win::WinClipboardHost;
+  using SecureStoreHost = nve::secure_store_win::WinSecureStoreHost;
   NveQtDirectModules() = default;
 #else
   using ClipboardHost = nve::clipboard_qt::QtClipboardHost;
+  using SecureStoreHost = nve::secure_store_linux::LinuxSecureStoreHost;
   NveQtDirectModules() : clipboard_(dispatch_gate_) {}
+#endif
 #endif
   ~NveQtDirectModules() noexcept { unregister_all(); }
 
@@ -59,14 +66,9 @@ class NveQtDirectModules final {
     linking_.install_app_event_filter();
     system_env_.start_watching(sink);
     desktop_menu_.set_event_sink(sink);
-    const bool ok =
-        clipboard_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0 &&
-        filesystem_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0 &&
-        secure_store_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0 &&
-        linking_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0 &&
-        system_env_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0 &&
-        haptics_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0 &&
-        desktop_menu_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0;
+    const auto reg = [&](auto& r) { return r.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0; };
+    const bool ok = reg(clipboard_reg_) && reg(filesystem_reg_) && reg(secure_store_reg_) &&
+                    reg(linking_reg_) && reg(system_env_reg_) && reg(haptics_reg_) && reg(desktop_menu_reg_);
     if (!ok) unregister_all();
     return ok;
   }
@@ -89,29 +91,24 @@ class NveQtDirectModules final {
   }
 
   void set_parent_widget(QWidget* parent) noexcept { filesystem_.set_parent_widget(parent); }
-
   [[nodiscard]] ClipboardHost& clipboard() noexcept { return clipboard_; }
   [[nodiscard]] filesystem_qt::QtFilesystemHost& filesystem() noexcept { return filesystem_; }
-  [[nodiscard]] secure_store_qt::QtSecureStoreHost& secure_store() noexcept { return secure_store_; }
+  [[nodiscard]] SecureStoreHost& secure_store() noexcept { return secure_store_; }
   [[nodiscard]] linking_qt::QtLinkingHost& linking() noexcept { return linking_; }
   [[nodiscard]] system_env_qt::QtSystemEnvHost& system_env() noexcept { return system_env_; }
-  [[nodiscard]] haptics_qt::QtHapticsHost& haptics() noexcept { return haptics_; }
+  [[nodiscard]] HapticsHost& haptics() noexcept { return haptics_; }
   [[nodiscard]] desktop_menu::QtDesktopMenuHost& desktop_menu() noexcept { return desktop_menu_; }
-  [[nodiscard]] std::shared_ptr<nve::os_modules::UiDispatchGate> dispatch_gate() const noexcept {
-    return dispatch_gate_;
-  }
+  [[nodiscard]] std::shared_ptr<nve::os_modules::UiDispatchGate> dispatch_gate() const noexcept { return dispatch_gate_; }
 
  private:
-  std::shared_ptr<nve::os_modules::UiDispatchGate> dispatch_gate_{
-      std::make_shared<nve::os_modules::UiDispatchGate>()};
+  std::shared_ptr<nve::os_modules::UiDispatchGate> dispatch_gate_{std::make_shared<nve::os_modules::UiDispatchGate>()};
   ClipboardHost clipboard_;
   filesystem_qt::QtFilesystemHost filesystem_{nullptr, dispatch_gate_};
-  secure_store_qt::QtSecureStoreHost secure_store_;
+  SecureStoreHost secure_store_;
   linking_qt::QtLinkingHost linking_{dispatch_gate_};
   system_env_qt::QtSystemEnvHost system_env_{dispatch_gate_};
-  haptics_qt::QtHapticsHost haptics_;
+  HapticsHost haptics_;
   desktop_menu::QtDesktopMenuHost desktop_menu_{NveDirectEventSink{nullptr, nullptr}, dispatch_gate_};
-
   hybrid::ClipboardHostRegistration clipboard_reg_{clipboard_};
   hybrid::FilesystemHostRegistration filesystem_reg_{filesystem_};
   hybrid::SecureStoreHostRegistration secure_store_reg_{secure_store_};

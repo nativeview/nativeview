@@ -1,84 +1,52 @@
 #import "NveSecureStoreApple.h"
 
-#import <Foundation/Foundation.h>
-#import <Security/Security.h>
-#import <TargetConditionals.h>
+#include "nve_secure_store_apple_core.h"
 
-#include <nve/host/apple_objc.hpp>
 #include <nve/secure_store/secure_store_validate.hpp>
 
-#include <cstring>
 #include <string>
+
+static_assert(NVE_SECURE_STORE_APPLE_OK == NVE_MOD_OK);
+static_assert(NVE_SECURE_STORE_APPLE_OK_NONE == NVE_MOD_OK_NONE);
+static_assert(NVE_SECURE_STORE_APPLE_UNSUPPORTED == NVE_MOD_UNSUPPORTED);
+static_assert(NVE_SECURE_STORE_APPLE_PERMISSION_DENIED == NVE_MOD_PERMISSION_DENIED);
+static_assert(NVE_SECURE_STORE_APPLE_INVALID_ARG == NVE_MOD_INVALID_ARG);
+static_assert(NVE_SECURE_STORE_APPLE_NOT_FOUND == NVE_MOD_NOT_FOUND);
+static_assert(NVE_SECURE_STORE_APPLE_CANCELLED == NVE_MOD_CANCELLED);
+static_assert(NVE_SECURE_STORE_APPLE_IO_ERROR == NVE_MOD_IO_ERROR);
+static_assert(NVE_SECURE_STORE_APPLE_INTERNAL_ERROR == NVE_MOD_INTERNAL_ERROR);
 
 namespace nve::secure_store::apple {
 
 namespace {
 
-NSString *nsstring_from_utf8(std::string_view sv) {
-  NSString *s = host::apple::nsstring_try_from_utf8(sv);
-  if (s == nil) throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "secure store key is not valid UTF-8");
-  return s;
-}
-
-int32_t map_os_status(OSStatus status) noexcept {
-  switch (status) {
-    case errSecItemNotFound:
-      return NVE_MOD_NOT_FOUND;
-    case errSecAuthFailed:
-    case errSecInteractionNotAllowed:
-    case errSecMissingEntitlement:
-      return NVE_MOD_PERMISSION_DENIED;
-    case errSecParam:
-      return NVE_MOD_INVALID_ARG;
-    case errSecUserCanceled:
-      return NVE_MOD_CANCELLED;
-    default:
-      return NVE_MOD_IO_ERROR;
+[[noreturn]] void throw_apple_sec_error(const char *op, int32_t rc, int32_t os_status) {
+  std::string msg = std::string(op) + " failed";
+  if (os_status != 0) {
+    msg += " with OSStatus " + std::to_string(os_status);
   }
-}
-
-[[noreturn]] void throw_os_status(const char *op, OSStatus status) {
-  throw nve::host::DirectError(
-      map_os_status(status),
-      std::string(op) + " failed with OSStatus " + std::to_string(static_cast<int>(status)));
+  throw nve::host::DirectError(rc < 0 ? rc : NVE_MOD_INTERNAL_ERROR, std::move(msg));
 }
 
 }  // namespace
 
 std::optional<std::vector<uint8_t>> AppleSecureStoreHost::get(
     NveSurfaceToken /*surface*/, std::string_view service, std::string_view account) {
-  nve::secure_store_cxx::validate_secure_store_key(service, account);
-  @autoreleasepool {
-    NSString *ns_service = nsstring_from_utf8(service);
-    NSString *ns_account = nsstring_from_utf8(account);
-    NSDictionary *query = @{
-      (__bridge id)kSecClass : (__bridge id)kSecClassGenericPassword,
-      (__bridge id)kSecAttrService : ns_service,
-      (__bridge id)kSecAttrAccount : ns_account,
-      (__bridge id)kSecReturnData : @YES,
-      (__bridge id)kSecMatchLimit : (__bridge id)kSecMatchLimitOne,
-    };
-    CFTypeRef result = nullptr;
-    const OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);
-    if (status == errSecItemNotFound) {
-      return std::nullopt;
-    }
-    if (status != errSecSuccess) {
-      throw_os_status("SecItemCopyMatching", status);
-    }
-    if (result == nullptr) {
-      return std::nullopt;
-    }
-    NSData *data = CFBridgingRelease(result);
-    if (![data isKindOfClass:[NSData class]]) {
-      throw nve::host::DirectError(NVE_MOD_INTERNAL_ERROR, "SecItemCopyMatching returned non-NSData");
-    }
-    std::vector<uint8_t> out(data.length);
-    if (data.length > 0u) {
-      std::memcpy(out.data(), data.bytes, data.length);
-    }
-    return out;
+  std::vector<uint8_t> out;
+  int32_t os_status = 0;
+  const int32_t rc = nve_secure_store_apple_get(
+      service.empty() ? nullptr : reinterpret_cast<const uint8_t *>(service.data()),
+      service.size(),
+      account.empty() ? nullptr : reinterpret_cast<const uint8_t *>(account.data()),
+      account.size(),
+      &nve::secure_store_cxx::collect_secret_bytes,
+      &out,
+      &os_status);
+  if (rc == NVE_SECURE_STORE_APPLE_OK_NONE) return std::nullopt;
+  if (rc != NVE_SECURE_STORE_APPLE_OK) {
+    throw_apple_sec_error("Apple Keychain get", rc, os_status);
   }
+  return out;
 }
 
 void AppleSecureStoreHost::set(
@@ -86,72 +54,35 @@ void AppleSecureStoreHost::set(
     std::string_view service,
     std::string_view account,
     std::span<const uint8_t> secret) {
-  nve::secure_store_cxx::validate_secure_store_key(service, account);
-  @autoreleasepool {
-    NSString *ns_service = nsstring_from_utf8(service);
-    NSString *ns_account = nsstring_from_utf8(account);
-    NSData *ns_secret = secret.empty()
-                            ? [NSData data]
-                            : [NSData dataWithBytes:secret.data() length:secret.size()];
-
-    NSMutableDictionary *add_attrs = [NSMutableDictionary dictionaryWithDictionary:@{
-      (__bridge id)kSecClass : (__bridge id)kSecClassGenericPassword,
-      (__bridge id)kSecAttrService : ns_service,
-      (__bridge id)kSecAttrAccount : ns_account,
-      (__bridge id)kSecValueData : ns_secret,
-    }];
-#if TARGET_OS_IPHONE
-    add_attrs[(__bridge id)kSecAttrAccessible] =
-        (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
-#endif
-
-    OSStatus status = SecItemAdd((__bridge CFDictionaryRef)add_attrs, nullptr);
-    if (status == errSecSuccess) {
-      return;
-    }
-    if (status == errSecDuplicateItem) {
-      NSDictionary *query = @{
-        (__bridge id)kSecClass : (__bridge id)kSecClassGenericPassword,
-        (__bridge id)kSecAttrService : ns_service,
-        (__bridge id)kSecAttrAccount : ns_account,
-      };
-      NSDictionary *update = @{
-        (__bridge id)kSecValueData : ns_secret,
-      };
-      const OSStatus upd = SecItemUpdate((__bridge CFDictionaryRef)query, (__bridge CFDictionaryRef)update);
-      if (upd == errSecSuccess) {
-        return;
-      }
-      // Retry `SecItemAdd` once if a concurrent deleter removed the item between Add and Update.
-      if (upd == errSecItemNotFound) {
-        status = SecItemAdd((__bridge CFDictionaryRef)add_attrs, nullptr);
-        if (status == errSecSuccess) {
-          return;
-        }
-        throw_os_status("SecItemAdd", status);
-      }
-      throw_os_status("SecItemUpdate", upd);
-    }
-    throw_os_status("SecItemAdd", status);
+  int32_t os_status = 0;
+  const int32_t rc = nve_secure_store_apple_set(
+      service.empty() ? nullptr : reinterpret_cast<const uint8_t *>(service.data()),
+      service.size(),
+      account.empty() ? nullptr : reinterpret_cast<const uint8_t *>(account.data()),
+      account.size(),
+      secret.empty() ? nullptr : secret.data(),
+      secret.size(),
+      &os_status);
+  if (rc != NVE_SECURE_STORE_APPLE_OK) {
+    throw_apple_sec_error("Apple Keychain set", rc, os_status);
   }
 }
 
 bool AppleSecureStoreHost::delete_(
     NveSurfaceToken /*surface*/, std::string_view service, std::string_view account) {
-  nve::secure_store_cxx::validate_secure_store_key(service, account);
-  @autoreleasepool {
-    NSString *ns_service = nsstring_from_utf8(service);
-    NSString *ns_account = nsstring_from_utf8(account);
-    NSDictionary *query = @{
-      (__bridge id)kSecClass : (__bridge id)kSecClassGenericPassword,
-      (__bridge id)kSecAttrService : ns_service,
-      (__bridge id)kSecAttrAccount : ns_account,
-    };
-    const OSStatus status = SecItemDelete((__bridge CFDictionaryRef)query);
-    if (status == errSecSuccess) return true;
-    if (status == errSecItemNotFound) return false;
-    throw_os_status("SecItemDelete", status);
+  uint8_t deleted = 0u;
+  int32_t os_status = 0;
+  const int32_t rc = nve_secure_store_apple_delete(
+      service.empty() ? nullptr : reinterpret_cast<const uint8_t *>(service.data()),
+      service.size(),
+      account.empty() ? nullptr : reinterpret_cast<const uint8_t *>(account.data()),
+      account.size(),
+      &deleted,
+      &os_status);
+  if (rc != NVE_SECURE_STORE_APPLE_OK) {
+    throw_apple_sec_error("Apple Keychain delete", rc, os_status);
   }
+  return deleted != 0u;
 }
 
 }  // namespace nve::secure_store::apple

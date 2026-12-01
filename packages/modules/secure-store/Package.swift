@@ -19,14 +19,33 @@ let package = Package(
             path: "apple/Sources/SecureStoreHybridAbi"
         ),
         .target(
+            name: "NveSecureStoreAppleCore",
+            path: "apple/Sources/NveSecureStoreAppleCore",
+            linkerSettings: [
+                .linkedFramework("Foundation"),
+                .linkedFramework("CoreFoundation"),
+                .linkedFramework("Security"),
+            ]
+        ),
+        .target(
             name: "NveSecureStoreApple",
             dependencies: [
                 "SecureStoreHybridAbi",
+                "NveSecureStoreAppleCore",
                 .product(name: "CNveAbi", package: "host-swift"),
                 .product(name: "NveHost", package: "host-swift"),
                 .product(name: "NveHostAbi", package: "host-swift"),
             ],
             path: "apple/Sources/NveSecureStoreApple"
+        ),
+        .testTarget(
+            name: "NveSecureStoreAppleTests",
+            dependencies: [
+                "NveSecureStoreApple",
+                .product(name: "CNveAbi", package: "host-swift"),
+                .product(name: "NveHost", package: "host-swift"),
+            ],
+            path: "apple/Tests/NveSecureStoreAppleTests"
         ),
     ],
     swiftLanguageModes: [.v6]

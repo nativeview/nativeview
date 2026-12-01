@@ -63,13 +63,13 @@ function(nve_define_cxx_abi_target)
 endfunction()
 
 # Declares a Direct-FFI OS module's header-only `cxx` ABI target plus its `EXCLUDE_FROM_ALL`
-# platform leaves (`windows/`, `gtk/`, `qt/`, `apple/`) from `packages/modules/<cap>/CMakeLists.txt`.
+# platform leaves (`windows/`, `linux/`, `gtk/`, `qt/`, `apple/`) from `packages/modules/<cap>/CMakeLists.txt`.
 function(nve_define_os_module)
   cmake_parse_arguments(
     ARG
     ""
-    "NAME;QT_LINUX_GIO_DEFINE"
-    "WIN_SOURCES;WIN_LIBS;GTK_SOURCES;QT_SOURCES;QT_MAC_SOURCES;QT_MAC_FRAMEWORKS;QT_WIN_LIBS;QT_LINUX_GIO_SOURCES;APPLE_SOURCES;APPLE_PRIVATE_INCLUDES;APPLE_FRAMEWORKS;APPLE_FRAMEWORKS_IOS;APPLE_FRAMEWORKS_MACOS"
+    "NAME;LINUX_GIO_DEFINE;QT_LINUX_GIO_DEFINE"
+    "WIN_SOURCES;WIN_LIBS;LINUX_SOURCES;GTK_SOURCES;QT_SOURCES;QT_MAC_SOURCES;QT_MAC_FRAMEWORKS;QT_WIN_LIBS;QT_LINUX_GIO_SOURCES;APPLE_SOURCES;APPLE_PRIVATE_INCLUDES;APPLE_FRAMEWORKS;APPLE_FRAMEWORKS_IOS;APPLE_FRAMEWORKS_MACOS"
     ${ARGN}
   )
   if(ARG_UNPARSED_ARGUMENTS)
@@ -105,6 +105,36 @@ function(nve_define_os_module)
     if(WIN32 AND ARG_WIN_LIBS)
       target_compile_definitions(${_t} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
       target_link_libraries(${_t} PRIVATE ${ARG_WIN_LIBS})
+    endif()
+  endif()
+
+  # Linux OS leaf (`linux/`), shared across GTK4, Qt 6, and `libnve_os_modules` (zero UI toolkit dep).
+  if(ARG_LINUX_SOURCES AND NOT TARGET nve_${ARG_NAME}_linux)
+    set(_t "nve_${ARG_NAME}_linux")
+    add_library(${_t} STATIC EXCLUDE_FROM_ALL ${ARG_LINUX_SOURCES})
+    add_library(nve::${ARG_NAME}_linux ALIAS ${_t})
+    set_target_properties(${_t} PROPERTIES
+      C_STANDARD 11 C_STANDARD_REQUIRED ON
+      CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON
+      AUTOMOC OFF)
+    target_include_directories(${_t} PUBLIC
+      "${CMAKE_CURRENT_SOURCE_DIR}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/linux"
+      "${_root_cxx_include}")
+    target_compile_options(${_t} PRIVATE
+      $<$<COMPILE_LANGUAGE:C>:${_c_warnings}>
+      $<$<COMPILE_LANGUAGE:CXX>:${_warnings}>)
+    target_link_libraries(${_t} PUBLIC ${_abi})
+    if(UNIX AND NOT APPLE AND ARG_LINUX_GIO_DEFINE)
+      find_package(PkgConfig QUIET)
+      if(PkgConfig_FOUND)
+        set(_gio_prefix "_NVE_LINUX_${ARG_NAME}_GIO")
+        pkg_check_modules(${_gio_prefix} QUIET IMPORTED_TARGET gio-2.0)
+        if(TARGET PkgConfig::${_gio_prefix})
+          target_compile_definitions(${_t} PRIVATE ${ARG_LINUX_GIO_DEFINE}=1)
+          target_link_libraries(${_t} PRIVATE PkgConfig::${_gio_prefix})
+        endif()
+      endif()
     endif()
   endif()
 

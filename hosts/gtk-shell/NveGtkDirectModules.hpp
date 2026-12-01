@@ -4,14 +4,16 @@
 
 #if defined(__APPLE__)
 #include <apple/NveClipboardApple.h>
+#include <apple/NveHapticsApple.h>
+#include <apple/NveSecureStoreApple.h>
 #else
 #include <gtk/NveClipboardGtk.hpp>
+#include <linux/NveSecureStoreLinux.hpp>
+#include <nve/haptics/unsupported_haptics_host.hpp>
 #endif
 #include <gtk/NveDesktopMenuGtk.hpp>
 #include <gtk/NveFilesystemGtk.hpp>
-#include <gtk/NveHapticsGtk.hpp>
 #include <gtk/NveLinkingGtk.hpp>
-#include <gtk/NveSecureStoreGtk.hpp>
 #include <gtk/NveSystemEnvGtk.hpp>
 #include <nve/generated/nve_runtime_abi.generated.h>
 #include <nve/os_modules/ui_dispatch_gate.hpp>
@@ -32,6 +34,8 @@ class NveGtkDirectModules final {
  public:
 #if defined(__APPLE__)
   using ClipboardHost = nve::clipboard::apple::AppleClipboardHost;
+  using SecureStoreHost = nve::secure_store::apple::AppleSecureStoreHost;
+  using HapticsHost = nve::haptics::apple::AppleHapticsHost;
 
   explicit NveGtkDirectModules(std::optional<std::string> pasteboard_name = std::nullopt)
       : dispatch_gate_(std::make_shared<nve::os_modules::UiDispatchGate>()),
@@ -42,6 +46,8 @@ class NveGtkDirectModules final {
         desktop_menu_(NveDirectEventSink{nullptr, nullptr}, nullptr, dispatch_gate_) {}
 #else
   using ClipboardHost = nve::clipboard_gtk::GtkClipboardHost;
+  using SecureStoreHost = nve::secure_store_linux::LinuxSecureStoreHost;
+  using HapticsHost = nve::haptics::UnsupportedHapticsHost;
 
   NveGtkDirectModules()
       : dispatch_gate_(std::make_shared<nve::os_modules::UiDispatchGate>()),
@@ -98,10 +104,10 @@ class NveGtkDirectModules final {
 
   [[nodiscard]] ClipboardHost& clipboard() noexcept { return clipboard_; }
   [[nodiscard]] filesystem_gtk::GtkFilesystemHost& filesystem() noexcept { return filesystem_; }
-  [[nodiscard]] secure_store_gtk::GtkSecureStoreHost& secure_store() noexcept { return secure_store_; }
+  [[nodiscard]] SecureStoreHost& secure_store() noexcept { return secure_store_; }
   [[nodiscard]] linking_gtk::GtkLinkingHost& linking() noexcept { return linking_; }
   [[nodiscard]] system_env_gtk::GtkSystemEnvHost& system_env() noexcept { return system_env_; }
-  [[nodiscard]] haptics_gtk::GtkHapticsHost& haptics() noexcept { return haptics_; }
+  [[nodiscard]] HapticsHost& haptics() noexcept { return haptics_; }
   [[nodiscard]] desktop_menu::GtkDesktopMenuHost& desktop_menu() noexcept { return desktop_menu_; }
   [[nodiscard]] std::shared_ptr<nve::os_modules::UiDispatchGate> dispatch_gate() const noexcept {
     return dispatch_gate_;
@@ -111,10 +117,10 @@ class NveGtkDirectModules final {
   std::shared_ptr<nve::os_modules::UiDispatchGate> dispatch_gate_;
   ClipboardHost clipboard_;
   filesystem_gtk::GtkFilesystemHost filesystem_;
-  secure_store_gtk::GtkSecureStoreHost secure_store_;
+  SecureStoreHost secure_store_;
   linking_gtk::GtkLinkingHost linking_;
   system_env_gtk::GtkSystemEnvHost system_env_;
-  haptics_gtk::GtkHapticsHost haptics_;
+  HapticsHost haptics_;
   desktop_menu::GtkDesktopMenuHost desktop_menu_;
 
   hybrid::ClipboardHostRegistration clipboard_reg_{clipboard_};

@@ -44,7 +44,7 @@ land_consumers_of_path() {
       echo "swiftui-kit" ;;
     packages/modules/camera/apple/*) echo "native-modules macos-shell ios-sim" ;;
     packages/modules/*/apple/*) echo "macos-shell ios-sim" ;;
-    packages/modules/secure-store/gtk/*) echo "gtk-shell qt-shell" ;;
+    packages/modules/*/linux/*) echo "gtk-shell qt-shell" ;;
     packages/modules/*/gtk/*) echo "gtk-shell" ;;
     packages/modules/*/qt/*) echo "qt-shell" ;;
     packages/modules/secure-store/windows/* | packages/modules/linking/windows/*)

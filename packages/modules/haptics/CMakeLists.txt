@@ -5,11 +5,8 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NveModuleCxx.cmake")
 
 nve_define_os_module(
   NAME haptics
-  WIN_SOURCES    windows/NveHapticsWin.cpp
-  GTK_SOURCES    gtk/NveHapticsGtk.cpp
-  QT_SOURCES     qt/NveHapticsQt.cpp
-  QT_MAC_SOURCES qt/NveHapticsQtMac.mm
-  APPLE_SOURCES  apple/NveHapticsApple.mm
+  APPLE_SOURCES          apple/Sources/NveHapticsAppleCore/nve_haptics_apple_core.m apple/NveHapticsApple.mm
+  APPLE_PRIVATE_INCLUDES apple/Sources/NveHapticsAppleCore/include
   APPLE_FRAMEWORKS_IOS   UIKit
   APPLE_FRAMEWORKS_MACOS AppKit
 )

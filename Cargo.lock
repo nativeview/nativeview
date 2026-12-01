@@ -3475,6 +3475,7 @@ dependencies = [
 name = "nve-haptics"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "criterion",
  "nve-abi",
  "nve-codegen",
@@ -3896,6 +3897,7 @@ version = "0.1.0"
 name = "nve-secure-store"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "criterion",
  "nve-abi",
  "nve-codegen",

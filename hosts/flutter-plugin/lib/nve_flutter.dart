@@ -25,6 +25,7 @@ export 'src/adapters/linking_adapter.dart';
 export 'src/adapters/system_env_adapter.dart';
 export 'src/canvas_semantics.dart';
 export 'src/draw_list_painter.dart';
+export 'src/native_os_modules_ffi.dart';
 export 'src/nve_canvas_controller.dart';
 export 'src/nve_canvas_view.dart';
 export 'src/nve_direct_os_modules.dart';

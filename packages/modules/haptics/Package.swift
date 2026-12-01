@@ -19,14 +19,34 @@ let package = Package(
             path: "apple/Sources/HapticsHybridAbi"
         ),
         .target(
+            name: "NveHapticsAppleCore",
+            path: "apple/Sources/NveHapticsAppleCore",
+            linkerSettings: [
+                .linkedFramework("Foundation"),
+                .linkedFramework("AppKit", .when(platforms: [.macOS])),
+                .linkedFramework("UIKit", .when(platforms: [.iOS])),
+                .linkedFramework("WatchKit", .when(platforms: [.watchOS])),
+            ]
+        ),
+        .target(
             name: "NveHapticsApple",
             dependencies: [
                 "HapticsHybridAbi",
+                "NveHapticsAppleCore",
                 .product(name: "CNveAbi", package: "host-swift"),
                 .product(name: "NveHost", package: "host-swift"),
                 .product(name: "NveHostAbi", package: "host-swift"),
             ],
             path: "apple/Sources/NveHapticsApple"
+        ),
+        .testTarget(
+            name: "NveHapticsAppleTests",
+            dependencies: [
+                "NveHapticsApple",
+                .product(name: "CNveAbi", package: "host-swift"),
+                .product(name: "NveHost", package: "host-swift"),
+            ],
+            path: "apple/Tests/NveHapticsAppleTests"
         ),
     ],
     swiftLanguageModes: [.v6]

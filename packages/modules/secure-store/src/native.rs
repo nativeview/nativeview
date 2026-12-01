@@ -1,15 +1,14 @@
-//! Zero-dependency native OS secure credential backends (macOS `Security.framework` Keychain,
-//! Windows Credential Manager `advapi32`, Unix/WASM fallback).
+//! Native OS secure credential backends delegating to canonical per-OS C-ABI cores:
+//! - Apple (macOS/iOS Keychain): `apple/Sources/NveSecureStoreAppleCore/nve_secure_store_apple_core.m`
+//! - Windows (Credential Manager): `windows/nve_secure_store_win_core.c`
+//! - Linux (Freedesktop Secret Service via GIO GDBus): `linux/nve_secure_store_linux_core.c`
+//! - Other targets / headless Linux without GIO: honest [`ServiceError::Unsupported`].
 
 use nve_host_services::ServiceError;
 
 use crate::{validate_key, SecureStoreBackend};
 
-#[cfg(target_os = "macos")]
-#[path = "macos_keychain.rs"]
-mod platform;
-
-/// Native OS [`SecureStoreBackend`] (macOS Keychain, Windows Credential Manager).
+/// Native OS [`SecureStoreBackend`] (Apple Keychain, Win32 CredMan, Linux Secret Service).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NativeSecureStore;
 
@@ -36,138 +35,391 @@ impl SecureStoreBackend for NativeSecureStore {
     }
 }
 
-#[cfg(target_os = "windows")]
-mod platform {
-    use std::ffi::c_void;
+#[cfg(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "windows",
+    all(target_os = "linux", nve_linux_gio)
+))]
+mod c_core_helpers {
+    use core::ffi::c_void;
 
-    use nve_host_services::win32_str::to_wide_nul;
+    use nve_abi::NveModStatus;
     use nve_host_services::ServiceError;
 
-    const CRED_TYPE_GENERIC: u32 = 1;
-    const CRED_PERSIST_LOCAL_MACHINE: u32 = 2;
-    const ERROR_NOT_FOUND: u32 = 1168;
+    pub const STATUS_OK: i32 = 0;
+    pub const STATUS_OK_NONE: i32 = 1;
 
-    #[repr(C)]
-    struct CredentialW {
-        flags: u32,
-        cred_type: u32,
-        target_name: *mut u16,
-        comment: *mut u16,
-        last_written_low: u32,
-        last_written_high: u32,
-        credential_blob_size: u32,
-        credential_blob: *mut u8,
-        persist: u32,
-        attribute_count: u32,
-        attributes: *mut c_void,
-        target_alias: *mut u16,
-        user_name: *mut u16,
-    }
+    const _: () = {
+        assert!(STATUS_OK == NveModStatus::Ok.as_i32());
+        assert!(STATUS_OK_NONE == NveModStatus::OkNone.as_i32());
+    };
 
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetLastError() -> u32;
-    }
+    pub type BytesCb = unsafe extern "C" fn(ctx: *mut c_void, ptr: *const u8, len: usize);
 
-    #[link(name = "advapi32")]
-    unsafe extern "system" {
-        fn CredWriteW(cred: *const CredentialW, flags: u32) -> i32;
-        fn CredReadW(
-            target_name: *const u16,
-            cred_type: u32,
-            flags: u32,
-            out_cred: *mut *mut CredentialW,
-        ) -> i32;
-        fn CredDeleteW(target_name: *const u16, cred_type: u32, flags: u32) -> i32;
-        fn CredFree(buffer: *mut c_void);
-    }
-
-    fn cred_target(service: &str, account: &str) -> Vec<u16> {
-        to_wide_nul(&format!("nve:{service}/{account}"))
-    }
-
-    pub fn get(service: &str, account: &str) -> Result<Option<Vec<u8>>, ServiceError> {
-        let target = cred_target(service, account);
-        let mut out: *mut CredentialW = std::ptr::null_mut();
-        // SAFETY: `target` is NUL-terminated UTF-16 and `out` receives the credential allocation.
-        let ok = unsafe { CredReadW(target.as_ptr(), CRED_TYPE_GENERIC, 0, &mut out) };
-        if ok == 0 {
-            // SAFETY: Thread-local Win32 last-error query after a failed API call.
-            let err = unsafe { GetLastError() };
-            return if err == ERROR_NOT_FOUND {
-                Ok(None)
-            } else {
-                Err(ServiceError::IoError(format!("CredReadW error {err}")))
-            };
+    pub unsafe extern "C" fn collect_secret_cb(ctx: *mut c_void, ptr: *const u8, len: usize) {
+        if ctx.is_null() {
+            return;
         }
-        // SAFETY: `CredReadW` succeeded so `out` points to a valid `CredentialW` until `CredFree`.
-        let bytes = unsafe {
-            let c = &*out;
-            if c.credential_blob.is_null() || c.credential_blob_size == 0 {
-                Vec::new()
-            } else {
-                std::slice::from_raw_parts(c.credential_blob, c.credential_blob_size as usize)
-                    .to_vec()
-            }
-        };
-        // SAFETY: `out` was allocated by `CredReadW` and is freed once here.
-        unsafe { CredFree(out.cast()) };
-        Ok(Some(bytes))
-    }
-
-    pub fn set(service: &str, account: &str, secret: &[u8]) -> Result<(), ServiceError> {
-        let mut target = cred_target(service, account);
-        let mut user = to_wide_nul(account);
-        let mut blob = secret.to_vec();
-        let blob_len = u32::try_from(blob.len())
-            .map_err(|_| ServiceError::InvalidArg("secret exceeds u32::MAX".into()))?;
-        let cred = CredentialW {
-            flags: 0,
-            cred_type: CRED_TYPE_GENERIC,
-            target_name: target.as_mut_ptr(),
-            comment: std::ptr::null_mut(),
-            last_written_low: 0,
-            last_written_high: 0,
-            credential_blob_size: blob_len,
-            credential_blob: if blob.is_empty() {
-                std::ptr::null_mut()
-            } else {
-                blob.as_mut_ptr()
-            },
-            persist: CRED_PERSIST_LOCAL_MACHINE,
-            attribute_count: 0,
-            attributes: std::ptr::null_mut(),
-            target_alias: std::ptr::null_mut(),
-            user_name: user.as_mut_ptr(),
-        };
-        // SAFETY: All pointers inside `cred` point into live local buffers for the duration of `CredWriteW`.
-        if unsafe { CredWriteW(&cred, 0) } != 0 {
-            Ok(())
+        // SAFETY: `ctx` points to a local `Option<Vec<u8>>` owned by `platform::get`.
+        let out = unsafe { &mut *(ctx as *mut Option<Vec<u8>>) };
+        if len == 0 || ptr.is_null() {
+            *out = Some(Vec::new());
         } else {
-            // SAFETY: Thread-local Win32 last-error query after `CredWriteW` failed.
-            let err = unsafe { GetLastError() };
-            Err(ServiceError::IoError(format!("CredWriteW error {err}")))
+            // SAFETY: Core guarantees `(ptr, len)` is valid for the duration of the callback.
+            let slice = unsafe { core::slice::from_raw_parts(ptr, len) };
+            *out = Some(slice.to_vec());
         }
     }
 
-    pub fn delete(service: &str, account: &str) -> Result<bool, ServiceError> {
-        let target = cred_target(service, account);
-        // SAFETY: `target` is a valid NUL-terminated UTF-16 string.
-        if unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) } != 0 {
-            Ok(true)
+    pub fn map_core_status(rc: i32, op: &str, detail_code: i64) -> ServiceError {
+        if rc == NveModStatus::Unsupported.as_i32() {
+            return ServiceError::Unsupported;
+        }
+        if rc == NveModStatus::PermissionDenied.as_i32() {
+            return ServiceError::PermissionDenied;
+        }
+        if rc == NveModStatus::InvalidArg.as_i32() {
+            return ServiceError::InvalidArg(format!("{op}: invalid secure store argument"));
+        }
+        if rc == NveModStatus::NotFound.as_i32() {
+            return ServiceError::NotFound;
+        }
+        if rc == NveModStatus::Cancelled.as_i32() {
+            return ServiceError::Cancelled;
+        }
+        if detail_code != 0 {
+            ServiceError::IoError(format!("{op} failed (status {rc}, os {detail_code})"))
         } else {
-            // SAFETY: Thread-local Win32 last-error query after `CredDeleteW` failed.
-            let err = unsafe { GetLastError() };
-            if err == ERROR_NOT_FOUND {
-                Ok(false)
-            } else {
-                Err(ServiceError::IoError(format!("CredDeleteW error {err}")))
-            }
+            ServiceError::IoError(format!("{op} failed (status {rc})"))
         }
     }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod platform {
+    use core::ffi::c_void;
+
+    use nve_host_services::ServiceError;
+
+    use super::c_core_helpers::{
+        collect_secret_cb, map_core_status, BytesCb, STATUS_OK, STATUS_OK_NONE,
+    };
+
+    unsafe extern "C" {
+        fn nve_secure_store_apple_rs_get(
+            service: *const u8,
+            service_len: usize,
+            account: *const u8,
+            account_len: usize,
+            on_bytes: BytesCb,
+            ctx: *mut c_void,
+            out_os_status: *mut i32,
+        ) -> i32;
+        fn nve_secure_store_apple_rs_set(
+            service: *const u8,
+            service_len: usize,
+            account: *const u8,
+            account_len: usize,
+            secret: *const u8,
+            secret_len: usize,
+            out_os_status: *mut i32,
+        ) -> i32;
+        fn nve_secure_store_apple_rs_delete(
+            service: *const u8,
+            service_len: usize,
+            account: *const u8,
+            account_len: usize,
+            out_deleted: *mut u8,
+            out_os_status: *mut i32,
+        ) -> i32;
+    }
+
+    pub fn get(service: &str, account: &str) -> Result<Option<Vec<u8>>, ServiceError> {
+        let mut out: Option<Vec<u8>> = None;
+        let mut os_status: i32 = 0;
+        // SAFETY: All slices and stack locals stay valid for the synchronous FFI call.
+        let rc = unsafe {
+            nve_secure_store_apple_rs_get(
+                service.as_ptr(),
+                service.len(),
+                account.as_ptr(),
+                account.len(),
+                collect_secret_cb,
+                (&raw mut out).cast::<c_void>(),
+                &raw mut os_status,
+            )
+        };
+        match rc {
+            STATUS_OK => Ok(out),
+            STATUS_OK_NONE => Ok(None),
+            _ => Err(map_core_status(rc, "Apple Keychain get", i64::from(os_status))),
+        }
+    }
+
+    pub fn set(service: &str, account: &str, secret: &[u8]) -> Result<(), ServiceError> {
+        let mut os_status: i32 = 0;
+        let sec_ptr = if secret.is_empty() {
+            core::ptr::null()
+        } else {
+            secret.as_ptr()
+        };
+        // SAFETY: All slices and stack locals stay valid for the synchronous FFI call.
+        let rc = unsafe {
+            nve_secure_store_apple_rs_set(
+                service.as_ptr(),
+                service.len(),
+                account.as_ptr(),
+                account.len(),
+                sec_ptr,
+                secret.len(),
+                &raw mut os_status,
+            )
+        };
+        if rc == STATUS_OK {
+            Ok(())
+        } else {
+            Err(map_core_status(rc, "Apple Keychain set", i64::from(os_status)))
+        }
+    }
+
+    pub fn delete(service: &str, account: &str) -> Result<bool, ServiceError> {
+        let mut deleted = 0u8;
+        let mut os_status: i32 = 0;
+        // SAFETY: All slices and stack locals stay valid for the synchronous FFI call.
+        let rc = unsafe {
+            nve_secure_store_apple_rs_delete(
+                service.as_ptr(),
+                service.len(),
+                account.as_ptr(),
+                account.len(),
+                &raw mut deleted,
+                &raw mut os_status,
+            )
+        };
+        if rc == STATUS_OK {
+            Ok(deleted != 0)
+        } else {
+            Err(map_core_status(rc, "Apple Keychain delete", i64::from(os_status)))
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod platform {
+    use core::ffi::c_void;
+
+    use nve_host_services::ServiceError;
+
+    use super::c_core_helpers::{
+        collect_secret_cb, map_core_status, BytesCb, STATUS_OK, STATUS_OK_NONE,
+    };
+
+    unsafe extern "C" {
+        fn nve_secure_store_win_rs_get(
+            service: *const u8,
+            service_len: usize,
+            account: *const u8,
+            account_len: usize,
+            on_bytes: BytesCb,
+            ctx: *mut c_void,
+            out_win_err: *mut u32,
+        ) -> i32;
+        fn nve_secure_store_win_rs_set(
+            service: *const u8,
+            service_len: usize,
+            account: *const u8,
+            account_len: usize,
+            secret: *const u8,
+            secret_len: usize,
+            out_win_err: *mut u32,
+        ) -> i32;
+        fn nve_secure_store_win_rs_delete(
+            service: *const u8,
+            service_len: usize,
+            account: *const u8,
+            account_len: usize,
+            out_deleted: *mut u8,
+            out_win_err: *mut u32,
+        ) -> i32;
+    }
+
+    pub fn get(service: &str, account: &str) -> Result<Option<Vec<u8>>, ServiceError> {
+        let mut out: Option<Vec<u8>> = None;
+        let mut win_err: u32 = 0;
+        // SAFETY: All slices and stack locals stay valid for the synchronous FFI call.
+        let rc = unsafe {
+            nve_secure_store_win_rs_get(
+                service.as_ptr(),
+                service.len(),
+                account.as_ptr(),
+                account.len(),
+                collect_secret_cb,
+                (&raw mut out).cast::<c_void>(),
+                &raw mut win_err,
+            )
+        };
+        match rc {
+            STATUS_OK => Ok(out),
+            STATUS_OK_NONE => Ok(None),
+            _ => Err(map_core_status(rc, "Win32 CredReadW", i64::from(win_err))),
+        }
+    }
+
+    pub fn set(service: &str, account: &str, secret: &[u8]) -> Result<(), ServiceError> {
+        let mut win_err: u32 = 0;
+        let sec_ptr = if secret.is_empty() {
+            core::ptr::null()
+        } else {
+            secret.as_ptr()
+        };
+        // SAFETY: All slices and stack locals stay valid for the synchronous FFI call.
+        let rc = unsafe {
+            nve_secure_store_win_rs_set(
+                service.as_ptr(),
+                service.len(),
+                account.as_ptr(),
+                account.len(),
+                sec_ptr,
+                secret.len(),
+                &raw mut win_err,
+            )
+        };
+        if rc == STATUS_OK {
+            Ok(())
+        } else {
+            Err(map_core_status(rc, "Win32 CredWriteW", i64::from(win_err)))
+        }
+    }
+
+    pub fn delete(service: &str, account: &str) -> Result<bool, ServiceError> {
+        let mut deleted = 0u8;
+        let mut win_err: u32 = 0;
+        // SAFETY: All slices and stack locals stay valid for the synchronous FFI call.
+        let rc = unsafe {
+            nve_secure_store_win_rs_delete(
+                service.as_ptr(),
+                service.len(),
+                account.as_ptr(),
+                account.len(),
+                &raw mut deleted,
+                &raw mut win_err,
+            )
+        };
+        if rc == STATUS_OK {
+            Ok(deleted != 0)
+        } else {
+            Err(map_core_status(rc, "Win32 CredDeleteW", i64::from(win_err)))
+        }
+    }
+}
+
+#[cfg(all(target_os = "linux", nve_linux_gio))]
+mod platform {
+    use core::ffi::c_void;
+
+    use nve_host_services::ServiceError;
+
+    use super::c_core_helpers::{
+        collect_secret_cb, map_core_status, BytesCb, STATUS_OK, STATUS_OK_NONE,
+    };
+
+    unsafe extern "C" {
+        fn nve_secure_store_linux_rs_get(
+            service: *const u8,
+            service_len: usize,
+            account: *const u8,
+            account_len: usize,
+            on_bytes: BytesCb,
+            ctx: *mut c_void,
+        ) -> i32;
+        fn nve_secure_store_linux_rs_set(
+            service: *const u8,
+            service_len: usize,
+            account: *const u8,
+            account_len: usize,
+            secret: *const u8,
+            secret_len: usize,
+        ) -> i32;
+        fn nve_secure_store_linux_rs_delete(
+            service: *const u8,
+            service_len: usize,
+            account: *const u8,
+            account_len: usize,
+            out_deleted: *mut u8,
+        ) -> i32;
+    }
+
+    pub fn get(service: &str, account: &str) -> Result<Option<Vec<u8>>, ServiceError> {
+        let mut out: Option<Vec<u8>> = None;
+        // SAFETY: All slices and stack locals stay valid for the synchronous FFI call.
+        let rc = unsafe {
+            nve_secure_store_linux_rs_get(
+                service.as_ptr(),
+                service.len(),
+                account.as_ptr(),
+                account.len(),
+                collect_secret_cb,
+                (&raw mut out).cast::<c_void>(),
+            )
+        };
+        match rc {
+            STATUS_OK => Ok(out),
+            STATUS_OK_NONE => Ok(None),
+            _ => Err(map_core_status(rc, "Linux Secret Service get", 0)),
+        }
+    }
+
+    pub fn set(service: &str, account: &str, secret: &[u8]) -> Result<(), ServiceError> {
+        let sec_ptr = if secret.is_empty() {
+            core::ptr::null()
+        } else {
+            secret.as_ptr()
+        };
+        // SAFETY: All slices stay valid for the synchronous FFI call.
+        let rc = unsafe {
+            nve_secure_store_linux_rs_set(
+                service.as_ptr(),
+                service.len(),
+                account.as_ptr(),
+                account.len(),
+                sec_ptr,
+                secret.len(),
+            )
+        };
+        if rc == STATUS_OK {
+            Ok(())
+        } else {
+            Err(map_core_status(rc, "Linux Secret Service set", 0))
+        }
+    }
+
+    pub fn delete(service: &str, account: &str) -> Result<bool, ServiceError> {
+        let mut deleted = 0u8;
+        // SAFETY: All slices and stack local stay valid for the synchronous FFI call.
+        let rc = unsafe {
+            nve_secure_store_linux_rs_delete(
+                service.as_ptr(),
+                service.len(),
+                account.as_ptr(),
+                account.len(),
+                &raw mut deleted,
+            )
+        };
+        if rc == STATUS_OK {
+            Ok(deleted != 0)
+        } else {
+            Err(map_core_status(rc, "Linux Secret Service delete", 0))
+        }
+    }
+}
+
+#[cfg(not(any(
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "windows",
+    all(target_os = "linux", nve_linux_gio)
+)))]
 mod platform {
     use nve_host_services::ServiceError;
 
@@ -181,5 +433,55 @@ mod platform {
 
     pub fn delete(_service: &str, _account: &str) -> Result<bool, ServiceError> {
         Err(ServiceError::Unsupported)
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod apple_core_tests {
+    use crate::{NativeSecureStore, SecureStoreBackend};
+    use nve_host_services::ServiceError;
+
+    struct CleanupGuard {
+        svc: String,
+        acct: String,
+    }
+
+    impl Drop for CleanupGuard {
+        fn drop(&mut self) {
+            let _ = NativeSecureStore::new().delete(&self.svc, &self.acct);
+        }
+    }
+
+    #[test]
+    fn rust_apple_keychain_core_roundtrip_update_and_delete() {
+        let store = NativeSecureStore::new();
+        let svc = format!("dev.nve.rs.secure_store.test.{}", std::process::id());
+        let acct = "probe".to_string();
+        let _cleanup = CleanupGuard {
+            svc: svc.clone(),
+            acct: acct.clone(),
+        };
+
+        let _ = store.delete(&svc, &acct);
+        match store.set(&svc, &acct, &[0x00, 0xFF, 0x42, 0x13]) {
+            Ok(()) => {
+                assert_eq!(
+                    store.get(&svc, &acct).unwrap().as_deref(),
+                    Some(&[0x00, 0xFF, 0x42, 0x13][..])
+                );
+                store.set(&svc, &acct, b"updated-rs-secret").unwrap();
+                assert_eq!(
+                    store.get(&svc, &acct).unwrap().as_deref(),
+                    Some(&b"updated-rs-secret"[..])
+                );
+                assert!(store.delete(&svc, &acct).unwrap());
+                assert!(!store.delete(&svc, &acct).unwrap());
+                assert_eq!(store.get(&svc, &acct).unwrap(), None);
+            }
+            Err(ServiceError::PermissionDenied | ServiceError::IoError(_)) => {
+                // Headless locked CI keychains may refuse writes; key validation is tested elsewhere.
+            }
+            Err(other) => panic!("unexpected Keychain error: {other:?}"),
+        }
     }
 }

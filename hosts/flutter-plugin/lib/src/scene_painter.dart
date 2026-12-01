@@ -288,7 +288,7 @@ final class NveScenePainter {
     final s = _tree.s;
     final ir = s.rowOf(_image, index);
     if (ir >= 0) {
-      _paintImage(_image!, ir, rect, rrect);
+      _paintImage(_image!, ir, index, rect, rrect);
     }
     final inputRow = s.rowOf(_input, index);
     if (inputRow >= 0) {
@@ -352,7 +352,7 @@ final class NveScenePainter {
         math.max(1.0, rect.height - top - bottom));
   }
 
-  void _paintImage(TableReader t, int row, Rect rect, RRect rrect) {
+  void _paintImage(TableReader t, int row, int nodeIndex, Rect rect, RRect rrect) {
     final id = t.resource(row, ImageTable.src);
     final payload = _resources?.payload(id, expectedKind: imageSrcResourceKind);
     final img = switch (payload == null ? null : decodeImageSource(payload)) {

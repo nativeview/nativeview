@@ -68,7 +68,7 @@ class ConsumersOfTest(unittest.TestCase):
                          ["swiftui-kit"])
         self.assertEqual(self.consumers("packages/modules/clipboard/Package.swift"), ["swiftui-kit"])
         self.assertEqual(self.consumers("packages/modules/clipboard/gtk/NveClipboardGtk.cpp"), ["gtk-shell"])
-        self.assertEqual(self.consumers("packages/modules/secure-store/gtk/NveSecureStoreGtk.cpp"),
+        self.assertEqual(self.consumers("packages/modules/secure-store/linux/NveSecureStoreLinux.cpp"),
                          ["qt-shell", "gtk-shell"])
         self.assertEqual(self.consumers("packages/modules/clipboard/qt/NveClipboardQt.cpp"), ["qt-shell"])
         self.assertEqual(self.consumers("packages/modules/clipboard/windows/NveClipboardWin.cpp"),

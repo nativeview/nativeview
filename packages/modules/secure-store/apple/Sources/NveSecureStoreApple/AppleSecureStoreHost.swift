@@ -1,98 +1,106 @@
 import CNveAbi
 import Foundation
 import NveHost
-import Security
+import NveSecureStoreAppleCore
 
-/// Shared Apple (`Security.framework` Keychain) Swift 6 Direct-FFI SecureStore host leaf.
+private final class AppleSecretBox {
+    var bytes: [UInt8] = []
+}
+
+private func appleSecureStoreReadCallback(
+    ctx: UnsafeMutableRawPointer?,
+    ptr: UnsafePointer<UInt8>?,
+    len: Int
+) {
+    guard let ctx else { return }
+    let box = Unmanaged<AppleSecretBox>.fromOpaque(ctx).takeUnretainedValue()
+    if len == 0 || ptr == nil {
+        box.bytes = []
+    } else {
+        box.bytes = Array(UnsafeBufferPointer(start: ptr!, count: len))
+    }
+}
+
+/// Shared Apple (`Security.framework` Keychain) Swift 6 Direct-FFI SecureStore host leaf,
+/// delegating all Keychain operations to the canonical `NveSecureStoreAppleCore` C/ObjC core.
 public final class AppleSecureStoreHost: HybridSecureStoreHost, @unchecked Sendable {
     public init() {}
 
-    private static func validateKey(service: String, account: String) throws {
-        guard !service.isEmpty, !account.isEmpty,
-              !service.utf8.contains(0), !account.utf8.contains(0) else {
-            throw DirectError.status(ModStatus.invalidArg.rawValue)
-        }
-    }
-
-    private static func mapStatus(_ status: OSStatus) -> DirectError {
-        switch status {
-        case errSecItemNotFound:
-            return .status(ModStatus.notFound.rawValue)
-        case errSecAuthFailed, errSecInteractionNotAllowed, errSecMissingEntitlement:
-            return .status(ModStatus.permissionDenied.rawValue)
-        case errSecParam:
-            return .status(ModStatus.invalidArg.rawValue)
-        case errSecUserCanceled:
-            return .status(ModStatus.cancelled.rawValue)
-        default:
-            return .status(ModStatus.ioError.rawValue)
-        }
-    }
-
     public func get(surface: NveSurfaceToken, service: String, account: String) throws -> [UInt8]? {
         _ = surface
-        try Self.validateKey(service: service, account: account)
-        let query: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: service,
-            kSecAttrAccount: account,
-            kSecReturnData: kCFBooleanTrue as Any,
-            kSecMatchLimit: kSecMatchLimitOne,
-        ]
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess else { throw Self.mapStatus(status) }
-        guard let data = result as? Data else { return nil }
-        return Array(data)
+        let box = AppleSecretBox()
+        let ctx = Unmanaged.passUnretained(box).toOpaque()
+        var svc = service
+        var acct = account
+        var osStatus: Int32 = 0
+        let rc: Int32 = svc.withUTF8 { svcBuf in
+            acct.withUTF8 { acctBuf in
+                nve_secure_store_apple_get(
+                    svcBuf.isEmpty ? nil : svcBuf.baseAddress,
+                    svcBuf.count,
+                    acctBuf.isEmpty ? nil : acctBuf.baseAddress,
+                    acctBuf.count,
+                    appleSecureStoreReadCallback,
+                    ctx,
+                    &osStatus
+                )
+            }
+        }
+        if rc == NVE_SECURE_STORE_APPLE_OK_NONE {
+            return nil
+        }
+        if rc != NVE_SECURE_STORE_APPLE_OK {
+            throw DirectError.status(rc)
+        }
+        return box.bytes
     }
 
     public func set(surface: NveSurfaceToken, service: String, account: String, secret: [UInt8]) throws {
         _ = surface
-        try Self.validateKey(service: service, account: account)
-        let data = Data(secret)
-        var attrs: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: service,
-            kSecAttrAccount: account,
-            kSecValueData: data,
-        ]
-        #if os(iOS) || os(tvOS) || os(watchOS) || os(visionOS)
-        attrs[kSecAttrAccessible] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        #endif
-        let status = SecItemAdd(attrs as CFDictionary, nil)
-        if status == errSecSuccess { return }
-        if status == errSecDuplicateItem {
-            let query: [CFString: Any] = [
-                kSecClass: kSecClassGenericPassword,
-                kSecAttrService: service,
-                kSecAttrAccount: account,
-            ]
-            let update: [CFString: Any] = [kSecValueData: data]
-            let updStatus = SecItemUpdate(query as CFDictionary, update as CFDictionary)
-            if updStatus == errSecSuccess { return }
-            // Retry `SecItemAdd` once if a concurrent deleter removed the item between Add and Update.
-            if updStatus == errSecItemNotFound {
-                let retryStatus = SecItemAdd(attrs as CFDictionary, nil)
-                guard retryStatus == errSecSuccess else { throw Self.mapStatus(retryStatus) }
-                return
+        var svc = service
+        var acct = account
+        var osStatus: Int32 = 0
+        let rc: Int32 = svc.withUTF8 { svcBuf in
+            acct.withUTF8 { acctBuf in
+                secret.withUnsafeBufferPointer { secBuf in
+                    nve_secure_store_apple_set(
+                        svcBuf.isEmpty ? nil : svcBuf.baseAddress,
+                        svcBuf.count,
+                        acctBuf.isEmpty ? nil : acctBuf.baseAddress,
+                        acctBuf.count,
+                        secBuf.isEmpty ? nil : secBuf.baseAddress,
+                        secBuf.count,
+                        &osStatus
+                    )
+                }
             }
-            throw Self.mapStatus(updStatus)
         }
-        throw Self.mapStatus(status)
+        if rc != NVE_SECURE_STORE_APPLE_OK {
+            throw DirectError.status(rc)
+        }
     }
 
     public func delete(surface: NveSurfaceToken, service: String, account: String) throws -> Bool {
         _ = surface
-        try Self.validateKey(service: service, account: account)
-        let query: [CFString: Any] = [
-            kSecClass: kSecClassGenericPassword,
-            kSecAttrService: service,
-            kSecAttrAccount: account,
-        ]
-        let status = SecItemDelete(query as CFDictionary)
-        if status == errSecSuccess { return true }
-        if status == errSecItemNotFound { return false }
-        throw Self.mapStatus(status)
+        var svc = service
+        var acct = account
+        var deleted: UInt8 = 0
+        var osStatus: Int32 = 0
+        let rc: Int32 = svc.withUTF8 { svcBuf in
+            acct.withUTF8 { acctBuf in
+                nve_secure_store_apple_delete(
+                    svcBuf.isEmpty ? nil : svcBuf.baseAddress,
+                    svcBuf.count,
+                    acctBuf.isEmpty ? nil : acctBuf.baseAddress,
+                    acctBuf.count,
+                    &deleted,
+                    &osStatus
+                )
+            }
+        }
+        if rc != NVE_SECURE_STORE_APPLE_OK {
+            throw DirectError.status(rc)
+        }
+        return deleted != 0
     }
 }

@@ -3,10 +3,10 @@
 #pragma once
 
 #include <nve/generated/nve_runtime_abi.generated.h>
+#include <nve/haptics/unsupported_haptics_host.hpp>
 #include <windows/NveClipboardWin.hpp>
 #include <windows/NveDesktopMenuWin.hpp>
 #include <windows/NveFilesystemWin.hpp>
-#include <windows/NveHapticsWin.hpp>
 #include <windows/NveLinkingWin.hpp>
 #include <windows/NveSecureStoreWin.hpp>
 #include <windows/NveSystemEnvWin.hpp>
@@ -66,7 +66,7 @@ class NveWinDirectModules final {
   [[nodiscard]] secure_store_win::WinSecureStoreHost& secure_store() noexcept { return secure_store_; }
   [[nodiscard]] linking_win::WinLinkingHost& linking() noexcept { return linking_; }
   [[nodiscard]] system_env_win::WinSystemEnvHost& system_env() noexcept { return system_env_; }
-  [[nodiscard]] haptics_win::WinHapticsHost& haptics() noexcept { return haptics_; }
+  [[nodiscard]] nve::haptics::UnsupportedHapticsHost& haptics() noexcept { return haptics_; }
   [[nodiscard]] desktop_menu::WinDesktopMenuHost& desktop_menu() noexcept { return desktop_menu_; }
 
  private:
@@ -75,7 +75,7 @@ class NveWinDirectModules final {
   secure_store_win::WinSecureStoreHost secure_store_;
   linking_win::WinLinkingHost linking_;
   system_env_win::WinSystemEnvHost system_env_;
-  haptics_win::WinHapticsHost haptics_;
+  nve::haptics::UnsupportedHapticsHost haptics_;
   desktop_menu::WinDesktopMenuHost desktop_menu_;
 
   hybrid::ClipboardHostRegistration clipboard_reg_{clipboard_};

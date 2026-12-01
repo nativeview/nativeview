@@ -393,7 +393,7 @@ void test_qt_secure_store_linking_and_haptics(NveQtDirectModules& mods) {
   const std::string acct = "probe";
   const std::vector<uint8_t> secret = {'n', 'v', 'e', '-', '4', 'c', 0x00u, 0xFFu};
   struct KeychainCleanup {
-    nve::secure_store_qt::QtSecureStoreHost& ss;
+    NveQtDirectModules::SecureStoreHost& ss;
     std::string svc;
     std::string acct;
     ~KeychainCleanup() {
