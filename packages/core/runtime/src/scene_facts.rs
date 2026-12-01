@@ -192,31 +192,50 @@ fn fill_focusable(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize) {
 }
 
 /// The `image_dest_rect` fact over `capacity` slots (`[dst_x, dst_y, dst_w, dst_h]`, 16 bytes
-/// per slot): iterates only the sparse `nve.image` table and computes each image node's
-/// destination rect via `nve_layout::image_place::compute_image_placement` when intrinsic
-/// dimensions are present (`[0.0; 4]` for non-image nodes or unknown intrinsic dims).
+/// per slot): iterates only the sparse `nve.image` owners (`O(images)`) and writes the unclipped
+/// destination rect relative to the node box (hosts clip to the node box, so `Cover` / oversized
+/// `None` never stretch; `[0.0; 4]` for non-image nodes or unknown intrinsic dims).
 fn fill_image_dest_rect(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize) {
     out.clear();
     out.resize(capacity.saturating_mul(16), 0);
     let store = frame.store;
-    for index in 0..capacity {
-        let Some(id) = store.id_at(index) else { continue };
+    for &id in store.row_owners::<nve_tables::tables::Image>() {
+        let index = id.index();
+        if index >= capacity {
+            continue;
+        }
         let Some(img) = store.try_row::<nve_tables::tables::Image>(id) else { continue };
         let (Some(iw), Some(ih)) = (img.intrinsic_width(), img.intrinsic_height()) else { continue };
         if iw == 0 || ih == 0 {
             continue;
         }
         let Some(rect) = frame.scene.layout_of(id) else { continue };
-        let Some(placement) = nve_layout::image_place::compute_image_placement(
-            rect,
-            u32::from(iw),
-            u32::from(ih),
-            img.fit(),
-        ) else {
+        let (dw, dh) = (rect.width, rect.height);
+        if !dw.is_finite() || !dh.is_finite() || dw <= 0.0 || dh <= 0.0 {
             continue;
+        }
+        let (nw, nh) = (f32::from(iw), f32::from(ih));
+        let (w, h) = match img.fit() {
+            nve_tables::tables::ImageFit::Fill => (dw, dh),
+            nve_tables::tables::ImageFit::Contain => {
+                let s = (dw / nw).min(dh / nh);
+                (nw * s, nh * s)
+            }
+            nve_tables::tables::ImageFit::Cover => {
+                let s = (dw / nw).max(dh / nh);
+                (nw * s, nh * s)
+            }
+            nve_tables::tables::ImageFit::None => (nw, nh),
+            nve_tables::tables::ImageFit::ScaleDown => {
+                let s = (dw / nw).min(dh / nh).min(1.0);
+                (nw * s, nh * s)
+            }
         };
+        let vals = [(dw - w) * 0.5, (dh - h) * 0.5, w, h];
+        if !vals.iter().all(|v| v.is_finite()) {
+            continue;
+        }
         let base = index * 16;
-        let vals = [placement.dst_x - rect.x, placement.dst_y - rect.y, placement.dst_w, placement.dst_h];
         for (i, v) in vals.into_iter().enumerate() {
             out[base + i * 4..base + (i + 1) * 4].copy_from_slice(&v.to_le_bytes());
         }

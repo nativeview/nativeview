@@ -42,8 +42,10 @@ public struct SceneFacts {
     /// `{{ f.camel() }}[index]` as `(x, y, w, h)`, `(0, 0, 0, 0)` out of range.
     @inline(__always)
     public func {{ f.camel() }}At(_ index: UInt32) -> (Float, Float, Float, Float) {
-        let (off, overflow) = Int(index).multipliedReportingOverflow(by: 16)
-        guard !overflow, let base = {{ f.camel() }}.baseAddress, off + 16 <= {{ f.camel() }}.count else { return (0, 0, 0, 0) }
+        guard let idx = Int(exactly: index) else { return (0, 0, 0, 0) }
+        let (off, mulOv) = idx.multipliedReportingOverflow(by: 16)
+        let (end, addOv) = off.addingReportingOverflow(16)
+        guard !mulOv, !addOv, let base = {{ f.camel() }}.baseAddress, end <= {{ f.camel() }}.count else { return (0, 0, 0, 0) }
         let raw = UnsafeRawPointer(base).advanced(by: off)
         return (
             Float(bitPattern: UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 0, as: UInt32.self))),

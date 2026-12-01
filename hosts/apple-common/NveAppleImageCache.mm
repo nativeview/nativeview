@@ -151,6 +151,7 @@ struct AppleImageCache::Impl : std::enable_shared_from_this<AppleImageCache::Imp
         now_ms);
     if (ok != 0u) {
       std::lock_guard<std::mutex> lock(mu);
+      if (placeholder_bucket.size() >= kMaxDimensionEntries) placeholder_bucket.clear();
       placeholder_bucket[src_key] = eff_bucket;
       return true;
     }
@@ -354,11 +355,11 @@ struct AppleImageCache::Impl : std::enable_shared_from_this<AppleImageCache::Imp
   }
 
   void trim(MemoryPressureLevel level) noexcept {
-    std::lock_guard<std::mutex> lock(mu);
     if (cache != nullptr) {
       nve_image_cache_trim(cache, static_cast<uint8_t>(level));
     }
     if (level == MemoryPressureLevel::Critical) {
+      std::lock_guard<std::mutex> lock(mu);
       generation += 1u;
       placeholder_bucket.clear();
     }

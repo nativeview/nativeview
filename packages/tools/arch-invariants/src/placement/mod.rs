@@ -33,6 +33,7 @@ pub enum Slice {
     S2,
     S3,
     S4,
+    S7,
     S9,
     S10,
     S11,

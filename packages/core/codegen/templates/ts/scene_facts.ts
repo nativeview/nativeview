@@ -52,6 +52,7 @@ export function resolveSceneFacts(
   nodeCapacity: number,
   isLive: (nodeId: number) => boolean,
 ): SceneFacts {
+  if (nodeCapacity < 0) throw new SceneFactError('shape', `nodeCapacity ${nodeCapacity}`);
   if (entries.length > NVE_SCENE_FACT_MAX) throw new SceneFactError('table', `${entries.length} entries > ${NVE_SCENE_FACT_MAX}`);
   let seen = 0;
 {%- for f in m.facts %}

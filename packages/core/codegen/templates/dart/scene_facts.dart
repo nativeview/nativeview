@@ -68,6 +68,9 @@ final class SceneFacts {
   /// Resolves [entries] for a frame of [nodeCapacity] slots; [isLive] answers whether a non-zero
   /// `NodeId` is live in it. Throws [SceneFactException] on the first violation.
   static SceneFacts resolve(List<SceneFactEntry> entries, int nodeCapacity, bool Function(int nodeId) isLive) {
+    if (nodeCapacity < 0) {
+      throw SceneFactException(SceneFactError.shape, 'nodeCapacity $nodeCapacity');
+    }
     if (entries.length > nveSceneFactMax) {
       throw SceneFactException(SceneFactError.table, '${entries.length} entries > $nveSceneFactMax');
     }
