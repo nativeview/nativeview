@@ -120,6 +120,12 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
   - **Build-time path (default candidate)**: pure-Rust `naga` (already `wasm32`-clean with WGSL, GLSL ES 3.00, SPIR-V, MSL, HLSL) plus a small SkSL/AGSL backend for `nve codegen` / proc-macro emission, paired with Skia's persistent pipeline cache (`fPersistentCache`) or Graphite precompile.
   - **Runtime / SDUI / Studio node-graph path (watch list)**: re-evaluate [Shokado](https://shokado.org/) (zero-dep MIT C structured-SSA IR, untrusted-input sandbox, runtime linking, CPU VM for headless tests, direct SPIR-V/AIR/DXIL without LLVM/DXC) if we add wire-delivered SDUI shaders or a Studio visual shader graph — would require WGSL, GLSL ES 3.00, SkSL/AGSL, and broader DXIL/Metal coverage (either upstreamed or contributed).
 
+- [ ] **Native Enriched Markdown Renderer & Rich-Text Input (`enriched-markdown` Bar)**
+  - Reference benchmark: [software-mansion/enriched-markdown](https://github.com/software-mansion/enriched-markdown) (MIT, native text rendering & rich-text editing with Markdown output, zero WebViews). NVE already has pure-Rust GFM/MDX parsing and a 13-language keyword highlighter in `nve-mdx`, docs-oriented renderers in `nve-docs`, and engine-level inline rich-text paragraphs (`NveParagraphSpan`) + native selectable text; this covers promoting and extending them into first-class reusable app primitives (standalone opt-in module / `nve-ui` surface, zero core/backend coupling).
+  - **Read-only `<MarkdownView>`**: full CommonMark + GFM (tables, task lists, strikethrough, link pills, custom long-press/context menus, custom block renderers embedded inside native body text), **real-time LLM/AI streaming** (incremental block/inline parsing without full re-parse/relayout churn), RTL, Dynamic Type, and semantic HTML / VoiceOver / TalkBack / UIA / AT-SPI accessibility.
+  - **Rich-text `<MarkdownInput>`**: live-styled native text editor (headings, lists, inline formatting, links, mentions) outputting clean Markdown, built on NVE's native text-input / IME / UAX #29 selection primitives instead of a WebView.
+  - **Opt-in heavy add-ons** (separate feature/crates so apps not using them pay zero binary size): block & inline **LaTeX math** (e.g., [RaTeX](https://ratex.lites.dev/) or native math layout with spoken-text screen-reader labels) and **tree-sitter** syntax highlighting for fenced code blocks.
+
 ---
 
 ## Flagship / Vision (Remaining Work Only)
