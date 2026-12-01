@@ -32,6 +32,7 @@ nve-runtime = { workspace = true }
 nve-layout = { workspace = true }
 nve-layout-yoga = { workspace = true, optional = true }
 nve-backend-skia = { workspace = true }
+nve-inspector-skia = { workspace = true }
 nve-interop = { workspace = true }
 nve-wire = { workspace = true, features = ["client"] }
 nve-host-services = { workspace = true }

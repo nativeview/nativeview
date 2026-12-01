@@ -8,7 +8,8 @@ use nve_abi::{
     ColorRgba, DragDropEvent, DragEventMeta, DragOutcomeFlags, DragPayload, DragSessionId,
     DragSourceKind, EventBatchBuf, EventFlags, NodeId, TimestampUs,
 };
-use nve_backend_skia::{CursorKind, InspectorOverlayList, InspectorRect};
+use nve_backend_skia::{CursorKind, PaintLayer};
+use nve_inspector_skia::{paint_inspector_overlays, InspectorOverlayList, InspectorRect};
 use nve_engine::LayoutRect;
 use nve_store::NodeStore;
 use nve_tables::tables::{DragAcceptMask, DragDrop, DropEffect, TextContent};
@@ -53,7 +54,17 @@ pub(super) struct DragSession {
     pub(super) pending_hovered_files: Vec<PathBuf>,
     pub(super) pending_dropped_files: Vec<PathBuf>,
     pub(super) events_scratch: EventBatchBuf,
-    ghost_overlay: InspectorOverlayList,
+    ghost_overlay: DragGhostLayer,
+}
+
+/// Post-scene [`PaintLayer`] for the active drag-and-drop ghost pill.
+#[derive(Default)]
+pub(super) struct DragGhostLayer(InspectorOverlayList);
+
+impl PaintLayer for DragGhostLayer {
+    fn paint(&self, canvas: &nve_backend_skia::SkiaCanvas, scale_factor: f32) {
+        paint_inspector_overlays(canvas, scale_factor, &self.0);
+    }
 }
 
 impl Default for DragSession {
@@ -64,7 +75,7 @@ impl Default for DragSession {
             pending_hovered_files: Vec::new(),
             pending_dropped_files: Vec::new(),
             events_scratch: EventBatchBuf::with_capacity(8, 256),
-            ghost_overlay: InspectorOverlayList::default(),
+            ghost_overlay: DragGhostLayer::default(),
         }
     }
 }
@@ -105,12 +116,12 @@ impl DragSession {
         })
     }
 
-    pub(super) fn ghost_overlay(&self) -> Option<&InspectorOverlayList> {
-        (!self.ghost_overlay.is_empty()).then_some(&self.ghost_overlay)
+    pub(super) fn ghost_layer(&self) -> Option<&dyn PaintLayer> {
+        (!self.ghost_overlay.0.is_empty()).then_some(&self.ghost_overlay as &dyn PaintLayer)
     }
 
     pub(super) fn clear_ghost(&mut self) {
-        self.ghost_overlay.clear();
+        self.ghost_overlay.0.clear();
     }
 }
 
@@ -435,7 +446,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             events.push_drag_over(self.surface_id, drop_id, ts, x, y, move_meta, drag_flags(modifiers, EventFlags::EMPTY));
         }
 
-        write_ghost_overlay(&mut self.drag.ghost_overlay, x, y, ghost_label.as_str(), next_target.is_some());
+        write_ghost_overlay(&mut self.drag.ghost_overlay.0, x, y, ghost_label.as_str(), next_target.is_some());
         let res = self.finalize_input_turn(&mut events, true);
         self.drag.events_scratch = events;
         Ok(Some(res?))

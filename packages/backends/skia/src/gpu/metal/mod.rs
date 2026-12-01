@@ -586,7 +586,7 @@ mod imp {
                     display_list,
                     scale_factor,
                     clear_color,
-                    crate::inspector::FrameDebugOverlays::hud(hud_banner),
+                    crate::FramePaintLayers::hud(hud_banner),
                 )
             }
         }
@@ -601,7 +601,7 @@ mod imp {
             display_list: &DisplayList,
             scale_factor: f32,
             clear_color: ColorRgba,
-            overlays: crate::inspector::FrameDebugOverlays<'_>,
+            overlays: crate::FramePaintLayers<'_>,
         ) -> Result<(), GpuSurfaceError> {
             if self.inner.is_context_lost() {
                 return Err(self.inner.context_lost_error());

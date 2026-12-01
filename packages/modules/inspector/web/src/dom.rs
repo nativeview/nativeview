@@ -5,8 +5,7 @@
 //! never observe it. Strictly splits DOM reads from DOM writes so commits trigger at most one
 //! batched layout flush when paint-flashes activate.
 
-#[path = "inspector_dom_view.rs"]
-mod view;
+use crate::dom_view as view;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -17,7 +16,7 @@ use nve_layout::{InspectorFlags, InspectorHeatTracker, SceneDirtyKind};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
-use crate::table_system::WebStoreRenderer;
+use nve_backend_web::WebStoreRenderer;
 
 use view::{
     element_at_point, find_nve_element, make_btn, make_div, now_ms, owner_doc_and_win,
@@ -530,7 +529,7 @@ impl WebInspectorOverlay {
                 .flatten();
             let box_read = box_target.as_ref().and_then(|el| {
                 let read = st.read_box_model(el)?;
-                let flushes = crate::key_events::parse_dom_node_id(&read.nid)
+                let flushes = nve_backend_web::key_events::parse_dom_node_id(&read.nid)
                     .and_then(|nid| renderer.realized(nid))
                     .map(|r| r.full_style_flushes + r.composite_fast_flushes);
                 Some((read, flushes))

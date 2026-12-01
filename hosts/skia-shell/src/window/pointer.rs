@@ -126,7 +126,7 @@ impl<A: DesktopApp> DesktopSession<A> {
 
         if self
             .inspector_flags()
-            .contains(nve_backend_skia::InspectorFlags::PICKER_MODE)
+            .contains(nve_inspector_skia::InspectorFlags::PICKER_MODE)
         {
             if button == 0 {
                 let _ = self.inspector_pin_at(x, y);
@@ -322,13 +322,9 @@ impl<A: DesktopApp> DesktopSession<A> {
         self.modifiers = modifiers;
         if self
             .inspector_flags()
-            .contains(nve_backend_skia::InspectorFlags::PICKER_MODE)
+            .contains(nve_inspector_skia::InspectorFlags::PICKER_MODE)
         {
-            let prev = self
-                .replica
-                .backend()
-                .inspector_state()
-                .and_then(|s| s.hovered_node);
+            let prev = self.inspector.state().and_then(|s| s.hovered_node);
             let next = self.inspector_pick_at(x, y);
             return Ok(next != prev);
         }
@@ -484,7 +480,7 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
         if self
             .inspector_flags()
-            .contains(nve_backend_skia::InspectorFlags::PICKER_MODE)
+            .contains(nve_inspector_skia::InspectorFlags::PICKER_MODE)
         {
             return Ok(false);
         }

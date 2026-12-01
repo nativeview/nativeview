@@ -6,8 +6,6 @@
 //! predicted-not-taken branch, 0 heap allocations). When enabled, [`InspectorOverlayList`] reuses
 //! flat scratch buffers (`rects`, `labels`, `text_buf`) for **0 steady-state heap allocations**.
 
-#[path = "inspector_build.rs"]
-mod build;
 
 use core::fmt::{self, Write as _};
 
@@ -22,10 +20,9 @@ pub use nve_layout::{
     ResolvedBoxEdges, StackingReasonFlags, ZOrder, DEFAULT_FLASH_TTL, MAX_FLASH_RECTS,
 };
 
-use crate::retained::{CompositorScene, SceneDirtyKind};
-use crate::table_system::SkiaTableRegistry;
-use crate::text::CosmicTextEngine;
-use crate::SkiaBackend;
+use nve_backend_skia::{CosmicTextEngine, SceneDirtyKind, SkiaBackend};
+
+use crate::build;
 
 /// Warm amber fill for the margin band of an inspected node's box model.
 pub const INSPECTOR_MARGIN_COLOR: ColorRgba = ColorRgba::rgba(249, 115, 22, 90);
@@ -163,14 +160,14 @@ impl InspectorOverlayList {
 
 /// Shared measured pill geometry for both software and native Skia inspector renderers.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct LabelPillLayout {
+pub struct LabelPillLayout {
     pub(crate) pill_rect: LayoutRect,
     pub(crate) text_rect: LayoutRect,
 }
 
 /// Computes clamped logical pill and text rects for an [`InspectorLabel`].
 #[inline]
-pub(crate) fn layout_label_pill(
+pub fn layout_label_pill(
     lbl: &InspectorLabel,
     text: &str,
     vp_w: f32,
@@ -362,134 +359,172 @@ impl InspectorState {
     }
 }
 
-impl<L: StoreLayoutEngine> SkiaBackend<L> {
+/// Optional live Visual Layout Inspector handle (`8 B` / 1 branch when disabled).
+#[derive(Default)]
+pub struct SkiaInspector(pub(crate) Option<Box<InspectorState>>);
+
+impl SkiaInspector {
+    #[inline]
+    pub const fn new() -> Self {
+        Self(None)
+    }
+
     /// Returns the active [`InspectorFlags`] (`InspectorFlags::NONE` when disabled).
     #[inline]
-    pub fn inspector_flags(&self) -> InspectorFlags {
-        self.inspector
-            .as_deref()
-            .map_or(InspectorFlags::NONE, |i| i.flags)
+    pub fn flags(&self) -> InspectorFlags {
+        self.0.as_deref().map_or(InspectorFlags::NONE, |i| i.flags)
     }
 
     /// Enables, reconfigures, or disables the live Visual Layout Inspector.
-    ///
-    /// Passing `InspectorFlags::NONE` drops the `Box<InspectorState>` and clears + shrinks
-    /// `TaffyStoreLayout::box_edges` back to `capacity() == 0` (0 B).
-    pub fn set_inspector_flags(&mut self, flags: InspectorFlags) {
+    pub fn set_flags<L: StoreLayoutEngine>(
+        &mut self,
+        backend: &mut SkiaBackend<L>,
+        flags: InspectorFlags,
+    ) {
         if flags.is_empty() {
-            self.inspector = None;
-            self.layout_tree.layout_engine_mut().set_capture_box_edges(false);
+            self.0 = None;
+            backend.layout_tree_mut().layout_engine_mut().set_capture_box_edges(false);
             return;
         }
-        match self.inspector.as_deref_mut() {
+        match self.0.as_deref_mut() {
             Some(insp) => insp.flags = flags,
-            None => self.inspector = Some(Box::new(InspectorState::new(flags))),
+            None => self.0 = Some(Box::new(InspectorState::new(flags))),
         }
         let want_edges = flags.contains(InspectorFlags::BOX_MODEL)
             || flags.contains(InspectorFlags::LAYOUT_WARNINGS);
-        self.layout_tree
+        backend
+            .layout_tree_mut()
             .layout_engine_mut()
             .set_capture_box_edges(want_edges);
     }
 
-    /// Like [`Self::set_inspector_flags`], immediately running a layout pass against `store` when
-    /// opt-in `box_edges` capture just activated so exact Taffy `margin: auto` / `%` edges are
-    /// ready on the very next frame without waiting for an app mutation.
-    pub fn set_inspector_flags_with_store(&mut self, store: &NodeStore, flags: InspectorFlags) {
-        let was_capturing = self.layout_tree.layout_engine().capture_box_edges();
-        self.set_inspector_flags(flags);
-        let now_capturing = self.layout_tree.layout_engine().capture_box_edges();
+    /// Like [`Self::set_flags`], immediately running a layout pass against `store` when opt-in
+    /// `box_edges` capture just activated.
+    pub fn set_flags_with_store<L: StoreLayoutEngine>(
+        &mut self,
+        backend: &mut SkiaBackend<L>,
+        store: &NodeStore,
+        flags: InspectorFlags,
+    ) {
+        let was_capturing = backend.layout_tree().layout_engine().capture_box_edges();
+        self.set_flags(backend, flags);
+        let now_capturing = backend.layout_tree().layout_engine().capture_box_edges();
         if !was_capturing && now_capturing && store.is_live(NodeId::ROOT) {
-            self.layout_tree
+            let vp = backend.viewport();
+            backend
+                .layout_tree_mut()
                 .layout_engine_mut()
-                .compute_layout(store, NodeId::ROOT, self.viewport);
+                .compute_layout(store, NodeId::ROOT, vp);
         }
     }
 
     #[inline]
-    pub fn inspector_state(&self) -> Option<&InspectorState> {
-        self.inspector.as_deref()
+    pub fn state(&self) -> Option<&InspectorState> {
+        self.0.as_deref()
     }
 
     #[inline]
-    pub fn inspector_overlays(&self) -> Option<&InspectorOverlayList> {
-        self.inspector.as_deref().map(|i| &i.overlays)
+    pub fn overlays(&self) -> Option<&InspectorOverlayList> {
+        self.0.as_deref().map(|i| &i.overlays)
     }
 
-    /// Borrows `(scene, inspector_overlays, table_registry)` for rendering a frame with debug
-    /// overlays.
+    /// Records commit heat & chunk delta after `backend.commit(store, changes)`.
     #[inline]
-    pub fn scene_and_inspector_parts(
-        &self,
-    ) -> (&CompositorScene, Option<&InspectorOverlayList>, &SkiaTableRegistry) {
-        (
-            &self.scene,
-            self.inspector.as_deref().map(|i| &i.overlays),
-            &self.table_registry,
-        )
+    pub fn record_commit<L: StoreLayoutEngine>(
+        &mut self,
+        backend: &SkiaBackend<L>,
+        store: &NodeStore,
+        changes: &nve_store::ChangeSet,
+    ) {
+        if let Some(insp) = self.0.as_deref_mut() {
+            insp.record_commit_head(store, changes);
+            insp.record_commit_tail(
+                store,
+                changes,
+                backend.last_commit_dirty_kind(),
+                backend.last_commit_chunks_delta(),
+            );
+        }
     }
 
-    /// Updates the hovered inspected node by hit-testing any visible node (including plain
-    /// non-interactive views, cards, and text) at logical `(x, y)`.
-    pub fn inspector_hover_at(&mut self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
-        let hit = self.hit_test_any(store, x, y);
-        if let Some(insp) = self.inspector.as_deref_mut() {
+    /// Updates the hovered inspected node by hit-testing any visible node at logical `(x, y)`.
+    pub fn hover_at<L: StoreLayoutEngine>(
+        &mut self,
+        backend: &SkiaBackend<L>,
+        store: &NodeStore,
+        x: f32,
+        y: f32,
+    ) -> Option<NodeId> {
+        let hit = backend.hit_test_any(store, x, y);
+        if let Some(insp) = self.0.as_deref_mut() {
             insp.hovered_node = hit;
         }
         hit
     }
 
     /// Pins the deepest visible node at logical `(x, y)` for persistent box-model inspection.
-    pub fn inspector_pin_at(&mut self, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
-        let hit = self.hit_test_any(store, x, y);
-        if let Some(insp) = self.inspector.as_deref_mut() {
+    pub fn pin_at<L: StoreLayoutEngine>(
+        &mut self,
+        backend: &SkiaBackend<L>,
+        store: &NodeStore,
+        x: f32,
+        y: f32,
+    ) -> Option<NodeId> {
+        let hit = backend.hit_test_any(store, x, y);
+        if let Some(insp) = self.0.as_deref_mut() {
             insp.pinned_node = hit;
             insp.hovered_node = hit;
         }
         hit
     }
 
-    /// Explicitly updates the hovered inspected node without altering any pinned node.
-    pub fn inspector_set_hovered_node(&mut self, id: Option<NodeId>) {
-        if let Some(insp) = self.inspector.as_deref_mut() {
+    pub fn set_hovered_node(&mut self, id: Option<NodeId>) {
+        if let Some(insp) = self.0.as_deref_mut() {
             insp.hovered_node = id;
         }
     }
 
-    /// Explicitly sets the inspected node (pins `id`, or clears pin + hover when `None`).
-    pub fn inspector_set_inspected_node(&mut self, id: Option<NodeId>) {
-        if let Some(insp) = self.inspector.as_deref_mut() {
+    pub fn set_inspected_node(&mut self, id: Option<NodeId>) {
+        if let Some(insp) = self.0.as_deref_mut() {
             insp.pinned_node = id;
             insp.hovered_node = id;
         }
     }
 
-    /// Clears the pinned inspected node while keeping the inspector active.
-    pub fn inspector_clear_pin(&mut self) {
-        if let Some(insp) = self.inspector.as_deref_mut() {
+    pub fn clear_pin(&mut self) {
+        if let Some(insp) = self.0.as_deref_mut() {
             insp.pinned_node = None;
         }
     }
 
-    /// Advances paint-flash TTL decay by 1 frame; returns `true` while flashes remain active.
     #[inline]
-    pub fn inspector_advance_frame(&mut self) -> bool {
-        self.inspector
-            .as_deref_mut()
-            .is_some_and(|i| i.heat.decay_frame())
+    pub fn needs_next_frame(&self) -> bool {
+        self.0.as_deref().is_some_and(|i| i.heat.needs_next_frame())
+    }
+
+    #[inline]
+    pub fn advance_frame(&mut self) -> bool {
+        self.0.as_deref_mut().is_some_and(|i| i.heat.decay_frame())
+    }
+
+    pub fn reset(&mut self) {
+        if let Some(insp) = self.0.as_deref_mut() {
+            insp.reset();
+        }
     }
 
     /// Builds a stack-allocated [`InspectorNodeSnapshot`] for `id` (0 heap allocations).
-    pub fn inspector_node_snapshot(
+    pub fn node_snapshot<L: StoreLayoutEngine>(
         &self,
+        backend: &SkiaBackend<L>,
         store: &NodeStore,
         id: NodeId,
     ) -> Option<InspectorNodeSnapshot> {
-        let heat = self.inspector.as_deref().map(|i| &i.heat);
+        let heat = self.0.as_deref().map(|i| &i.heat);
         build::snapshot_from_parts(
-            &self.layout_tree,
-            &self.frame_hooks,
-            self.viewport,
+            backend.layout_tree(),
+            backend.frame_hooks(),
+            backend.viewport(),
             heat,
             store,
             id,

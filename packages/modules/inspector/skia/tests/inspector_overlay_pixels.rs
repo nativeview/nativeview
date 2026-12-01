@@ -9,10 +9,8 @@
 //! 4. Non-finite (`NaN`/`Inf`) overlay geometry rejection safety.
 
 use nve_abi::{ColorRgba, SurfaceId};
-use nve_backend_skia::{
-    FrameDebugOverlays, GpuSurface, GpuSurfaceBackend, InspectorFlags, InspectorOverlayList,
-    InspectorRect, PixelBuffer, SkiaBackend,
-};
+use nve_backend_skia::{FramePaintLayers, GpuSurface, GpuSurfaceBackend, PaintLayer, PixelBuffer, SkiaBackend};
+use nve_inspector_skia::{InspectorFlags, InspectorOverlayList, InspectorRect, SkiaInspector};
 use nve_engine::{LayoutRect, StoreBackend, Viewport};
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use nve_tables::tables::{DebugId, FlexDirection, Layout, Position, Visual};
@@ -96,39 +94,41 @@ fn assert_inspector_parity_at_scale(scale: f32) {
     backend.rasterize(&mut base_off, ColorRgba::BLACK);
 
     // Enable inspector, pin card, trigger a PaintOnly flash so box-model + flash + SC + tooltip + HUD render.
-    backend.set_inspector_flags_with_store(&store, InspectorFlags::ALL);
-    backend.inspector_set_inspected_node(Some(card));
+    let mut inspector = SkiaInspector::new();
+    inspector.set_flags_with_store(&mut backend, &store, InspectorFlags::ALL);
+    inspector.set_inspected_node(Some(card));
     {
         let mut tx = store.tx();
         tx.edit::<Visual>(card).background(Rgba::rgb(32, 43, 61));
         tx.commit_into(&mut changes);
     }
     backend.commit(&store, &changes).expect("paint flash commit");
+    inspector.record_commit(&backend, &store, &changes);
 
-    let snap = backend
-        .inspector_node_snapshot(&store, card)
+    let snap = inspector
+        .node_snapshot(&backend, &store, card)
         .expect("card snapshot");
     assert_eq!(snap.edges.margin, [40.0, 100.0, 0.0, 100.0]);
     assert_eq!(snap.edges.border, [6.0, 6.0, 6.0, 6.0]);
     assert_eq!(snap.edges.padding, [16.0, 16.0, 16.0, 16.0]);
     assert!(snap.is_real_sc);
-    assert_eq!(snap.z_index, Some(nve_backend_skia::ZOrder(2)));
+    assert_eq!(snap.z_index, Some(nve_layout::ZOrder(2)));
 
-    let _ = backend
-        .build_inspector_overlays(&store, 350)
+    let overlays = inspector
+        .build_overlays(&backend, &store, 350)
         .expect("overlay list built");
 
-    // Render via Skia `GpuSurface::new_cpu` (`SkiaCanvasRenderer::paint_inspector_overlays`).
+    // Render via Skia `GpuSurface::new_cpu` (`PaintLayer`).
     let mut gpu = GpuSurface::new_cpu(phys_w, phys_h).expect("cpu skia surface");
     let mut gpu_on = PixelBuffer::new(phys_w, phys_h);
     {
-        let (scene, overlays, registry) = backend.scene_and_inspector_parts();
+        let layers: [&dyn PaintLayer; 1] = [overlays];
         gpu.render_scene_cached_with_overlays(
-            scene,
+            backend.scene(),
             scale,
             ColorRgba::BLACK,
-            FrameDebugOverlays::inspector(overlays),
-            Some((&store, registry)),
+            FramePaintLayers::new(None, &layers),
+            Some((&store, backend.table_registry())),
         )
         .expect("skia render with inspector overlays");
         gpu.copy_to_pixel_buffer(&mut gpu_on).expect("readback");

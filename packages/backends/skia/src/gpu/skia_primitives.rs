@@ -322,7 +322,7 @@ pub(crate) fn draw_inset_shadow_cached(
 /// installed or when a font file fails to decode (layout & faux-bold `+1.0` geometry from
 /// `font::for_each_bitmap_glyph_pass`).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn draw_bitmap_text_skia(
+pub fn draw_bitmap_text_skia(
     canvas: &Canvas,
     paint: &mut Paint,
     rect: LayoutRect,

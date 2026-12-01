@@ -404,7 +404,7 @@ impl GpuFramePresenter for GpuSwapchain {
         scene: &CompositorScene,
         scale_factor: f32,
         clear_color: ColorRgba,
-        overlays: crate::inspector::FrameDebugOverlays<'_>,
+        overlays: crate::FramePaintLayers<'_>,
         plugins: Option<SkiaPluginContext<'_>>,
     ) -> Result<(), GpuSurfaceError> {
         dispatch_swapchain_mut!(self, inner => GpuFramePresenter::render_scene_with_debug_overlays(inner, scene, scale_factor, clear_color, overlays, plugins))

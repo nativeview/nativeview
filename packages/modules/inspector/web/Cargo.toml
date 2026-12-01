@@ -1,0 +1,35 @@
+[package]
+name = "nve-inspector-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Web DomOverlayLayer leaf for the Native View Engine visual layout inspector"
+
+[dependencies]
+nve-abi = { workspace = true }
+nve-backend-web = { workspace = true }
+nve-engine = { workspace = true }
+nve-inspector = { workspace = true }
+nve-layout = { workspace = true }
+nve-store = { workspace = true }
+nve-tables = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true, features = [
+    "CssStyleDeclaration",
+    "Document",
+    "DomRect",
+    "Element",
+    "EventTarget",
+    "HtmlElement",
+    "KeyboardEvent",
+    "MouseEvent",
+    "Node",
+    "PointerEvent",
+    "Window",
+] }
+
+[lints]
+workspace = true

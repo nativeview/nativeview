@@ -1,24 +1,39 @@
-//! Native Skia [`skia_safe::Canvas`] overlay renderer for [`InspectorOverlayList`].
-//!
-//! Shares the exact geometry and RGBA palette produced by [`crate::SkiaBackend::build_inspector_overlays`]
-//! for pixel-accurate parity between software and GPU/CPU Skia surfaces.
+//! Native Skia [`skia_safe::Canvas`] overlay renderer for [`InspectorOverlayList`],
+//! implementing [`nve_backend_skia::PaintLayer`].
 
-use skia_safe::{Canvas, Paint, PaintStyle, RRect, Rect};
+use nve_abi::ColorRgba;
+use nve_backend_skia::gpu::skia_primitives::draw_bitmap_text_skia;
+use nve_backend_skia::{PaintLayer, TextAlign};
+use skia_safe::{Canvas, Color, Paint, PaintStyle, RRect, Rect};
 
-use super::sanitize_scale_factor;
-use super::skia_primitives::draw_bitmap_text_skia;
-use super::skia_renderer::{to_skia_color, SkiaCanvasRenderer};
-use crate::inspector::{layout_label_pill, InspectorOverlayList};
-use crate::text::TextAlign;
+use crate::state::{layout_label_pill, InspectorOverlayList};
 
-impl SkiaCanvasRenderer {
-    /// Paints `overlays` onto `canvas` in logical coordinates scaled by `scale_factor`.
-    pub fn paint_inspector_overlays(
-        &self,
-        canvas: &Canvas,
-        scale_factor: f32,
-        overlays: &InspectorOverlayList,
-    ) {
+#[inline]
+fn sanitize_scale_factor(scale_factor: f32) -> f32 {
+    if scale_factor.is_finite() && scale_factor > 0.0 {
+        scale_factor
+    } else {
+        1.0
+    }
+}
+
+#[inline]
+fn to_skia_color(c: ColorRgba) -> Color {
+    Color::from_argb(c.a, c.r, c.g, c.b)
+}
+
+impl PaintLayer for InspectorOverlayList {
+    fn paint(&self, canvas: &Canvas, scale_factor: f32) {
+        paint_inspector_overlays(canvas, scale_factor, self);
+    }
+}
+
+/// Paints `overlays` onto `canvas` in logical coordinates scaled by `scale_factor`.
+pub fn paint_inspector_overlays(
+    canvas: &Canvas,
+    scale_factor: f32,
+    overlays: &InspectorOverlayList,
+) {
         if overlays.is_empty() {
             return;
         }
@@ -83,9 +98,10 @@ impl SkiaCanvasRenderer {
             }
         }
 
+        let text_engine = nve_backend_skia::CosmicTextEngine::new();
         for lbl in &overlays.labels {
             let text = overlays.label_text(lbl);
-            let Some(lay) = layout_label_pill(lbl, text, vp_w, vp_h, &self.text_engine) else {
+            let Some(lay) = layout_label_pill(lbl, text, vp_w, vp_h, &text_engine) else {
                 continue;
             };
             let pr = lay.pill_rect;
@@ -96,7 +112,6 @@ impl SkiaCanvasRenderer {
                 canvas.draw_rrect(RRect::new_rect_xy(rect, 4.0, 4.0), &fill_paint);
             }
             if lbl.border.a > 0 {
-                // Inset 1 px stroke by 0.5 px to match software `stroke_rounded_rect_prim`.
                 let inset = Rect::from_xywh(
                     pr.x + 0.5,
                     pr.y + 0.5,
@@ -108,43 +123,17 @@ impl SkiaCanvasRenderer {
                 canvas.draw_rrect(RRect::new_rect_xy(inset, 3.5, 3.5), &stroke_paint);
             }
 
-            fill_paint.set_color(to_skia_color(lbl.fg));
-            let text_rect = lay.text_rect;
-            let text_w = text_rect.width;
-            let drew_blob = if self.text_engine.has_system_fonts() {
-                let mut caches = self.caches.borrow_mut();
-                if let Some(blob) = caches.build_transient_text_blob(
-                    &self.font_mgr,
-                    &self.text_engine,
-                    text,
-                    lbl.font_size,
-                    400,
-                    TextAlign::Left,
-                    Some(text_w),
-                    text_w,
-                ) {
-                    canvas.draw_text_blob(&blob, (text_rect.x, text_rect.y), &fill_paint);
-                    true
-                } else {
-                    false
-                }
-            } else {
-                false
-            };
-            if !drew_blob {
-                draw_bitmap_text_skia(
-                    canvas,
-                    &mut fill_paint,
-                    text_rect,
-                    text,
-                    lbl.font_size,
-                    400,
-                    TextAlign::Left,
-                    lbl.fg,
-                );
-            }
+            draw_bitmap_text_skia(
+                canvas,
+                &mut fill_paint,
+                lay.text_rect,
+                text,
+                lbl.font_size,
+                400,
+                TextAlign::Left,
+                lbl.fg,
+            );
         }
 
         canvas.restore_to_count(saved);
     }
-}

@@ -4,6 +4,11 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Backend Slimming S10: X6 `PaintLayer` / `DomOverlayLayer` + `packages/modules/inspector/{skia,web}` (`Slice::S10` Retired)
+
+- **Added X6 `PaintLayer` (`nve-backend-skia`) & `DomOverlayLayer` (`nve-backend-web`)**: `FramePaintLayers` replaces `FrameDebugOverlays` on all Skia CPU/GPU surfaces with two production `PaintLayer` consumers (`nve-inspector-skia` `InspectorOverlayList` + `nve-skia-shell` `DragGhostLayer`, satisfying `[INV:extension-point-has-consumers]`); `WebBackend` holds `Option<Box<OverlaySlot>>` (`8 B`, 1 branch when idle).
+- **Moved visual layout inspector out of backends**: created `packages/modules/inspector` (`nve-inspector`, `nve-inspector-skia`, `nve-inspector-web`), deleted `inspector.rs` / `inspector_build.rs` / `gpu/skia_inspector.rs` from `nve-backend-skia` (`17_967 → 17_023`, **−944 LOC**) and `inspector.rs` / `inspector_dom.rs` / `inspector_dom_view.rs` from `nve-backend-web` (`16_073 → 14_704`, **−1,369 LOC**), and retired `Slice::S10`.
+
 ## Backend Slimming S9: `nve_engine::drag` (Web & `skia-shell` Adoption, `Slice::S9` Retired)
 
 - **Lifted drag-and-drop state machine into `packages/core/engine/src/drag.rs`**: moved `DragNodeMeta`, `DroppedFileLru`, `DragHoverTransition`, `plan_drag_hover_transition`, `diff_drag_enter_leave`, `data_transfer_matches_accept`, `build_internal_drag_payload`, `parse_uri_list`, and drop-effect resolution out of `packages/backends/web/src/drag_state.rs` into `nve_engine::drag`.

@@ -12,17 +12,15 @@ use nve_layout::{
 use nve_store::NodeStore;
 use nve_tables::tables::DebugId;
 
-use crate::frame_hook::SkiaFrameHooks;
-use crate::inspector::{
+use nve_backend_skia::{SceneDirtyKind, SkiaBackend, SkiaFrameHooks, SkiaStackingStyleSource};
+
+use crate::state::{
     InspectorFlags, InspectorHeatTracker, InspectorNodeSnapshot, InspectorOverlayList,
-    InspectorRect, LayoutWarningFlags, DEFAULT_FLASH_TTL, INSPECTOR_BORDER_COLOR,
+    InspectorRect, LayoutWarningFlags, SkiaInspector, DEFAULT_FLASH_TTL, INSPECTOR_BORDER_COLOR,
     INSPECTOR_CONTENT_COLOR, INSPECTOR_FLASH_COMPOSITE_RGB, INSPECTOR_FLASH_LAYOUT_RGB,
     INSPECTOR_FLASH_PAINT_RGB, INSPECTOR_MARGIN_COLOR, INSPECTOR_OUTLINE_COLOR,
     INSPECTOR_PADDING_COLOR,
 };
-use crate::retained::SceneDirtyKind;
-use crate::retained::sync::SkiaStackingStyleSource;
-use crate::SkiaBackend;
 
 const MAX_STACKING_CHIPS: usize = 32;
 const MAX_WARNING_BADGES: usize = 16;
@@ -122,23 +120,24 @@ pub(super) fn snapshot_from_parts<L: StoreLayoutEngine>(
     })
 }
 
-impl<L: StoreLayoutEngine> SkiaBackend<L> {
-    /// Populates the backend's reusable [`InspectorOverlayList`] for the current frame with **0
+impl SkiaInspector {
+    /// Populates the reusable [`InspectorOverlayList`] for the current frame with **0
     /// steady-state heap allocations** after warm-up. Returns `None` immediately when disabled.
-    pub fn build_inspector_overlays(
+    pub fn build_overlays<L: StoreLayoutEngine>(
         &mut self,
+        backend: &SkiaBackend<L>,
         store: &NodeStore,
         last_frame_us: u64,
     ) -> Option<&InspectorOverlayList> {
-        let insp = self.inspector.as_deref_mut()?;
+        let insp = self.0.as_deref_mut()?;
         insp.last_frame_us = last_frame_us;
         let flags = insp.flags;
         let active_node = insp.active_node();
         let last_chunks = insp.last_commit_chunks;
-        let layout_tree = &self.layout_tree;
-        let frame_hooks = &self.frame_hooks;
-        let scene = &self.scene;
-        let viewport = self.viewport;
+        let layout_tree = backend.layout_tree();
+        let frame_hooks = backend.frame_hooks();
+        let scene = backend.scene();
+        let viewport = backend.viewport();
 
         // Refresh cached layout warnings only when store epoch, viewport, or scroll changed.
         if flags.contains(InspectorFlags::LAYOUT_WARNINGS) {
@@ -147,11 +146,11 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                 store.commit_epoch(),
                 viewport.width.to_bits(),
                 viewport.height.to_bits(),
-                scene.stats.scroll_fast_paths,
+                scene.stats().scroll_fast_paths,
             );
             if insp.warnings_cache_key != Some(key) {
                 insp.cached_warnings.clear();
-                for chunk in &scene.chunks {
+                for chunk in scene.chunks() {
                     if insp.cached_warnings.len() >= MAX_WARNING_BADGES {
                         break;
                     }
@@ -390,7 +389,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         }
 
         // 5. Corner Inspector HUD pill (top-right).
-        let live_nodes = scene.chunks.iter().filter(|c| c.is_live()).count();
+        let live_nodes = scene.chunks().iter().filter(|c| c.is_live()).count();
         let ms = last_frame_us as f32 / 1000.0;
         let last_kind = heat.last_commit_kind().label();
         let pick_tag = if flags.contains(InspectorFlags::PICKER_MODE) {

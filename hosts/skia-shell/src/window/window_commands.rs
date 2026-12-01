@@ -41,7 +41,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
     }
     pub(crate) fn apply_inspector_event(&mut self, owner_tag: u64, bits: Option<u8>) {
         let apply = |session: &mut DesktopSession<A>| match bits {
-            Some(b) => session.set_inspector_flags(nve_backend_skia::InspectorFlags::from_bits_truncate(b)),
+            Some(b) => session.set_inspector_flags(nve_inspector_skia::InspectorFlags::from_bits_truncate(b)),
             None => {
                 let _ = session.toggle_inspector();
             }

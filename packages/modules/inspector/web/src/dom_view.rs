@@ -363,7 +363,7 @@ impl SharedOverlay {
             &format!("{:.2},{:.2},{:.2},{:.2}", cb.x, cb.y, cb.width, cb.height),
         );
 
-        let display_idx = crate::key_events::parse_dom_node_id(&d.nid)
+        let display_idx = nve_backend_web::key_events::parse_dom_node_id(&d.nid)
             .map(|n| n.index().to_string())
             .unwrap_or_else(|| d.nid.clone());
         let sc_tag = d.z_tag.as_ref().map(|z| format!(" · SC(z={z})")).unwrap_or_default();
@@ -515,7 +515,7 @@ impl SharedOverlay {
     ) {
         out.clear();
         self.sc_elements.clear();
-        let max_cached = crate::inspector::MAX_SC_CANDIDATES;
+        let max_cached = crate::state::MAX_SC_CANDIDATES;
         if candidates.len() <= max_cached || !self.flags.get().contains(InspectorFlags::STACKING_BADGES) {
             for &id in candidates {
                 if self.sc_elements.len() >= max_cached {

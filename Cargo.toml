@@ -63,6 +63,9 @@ members = [
     "packages/modules/filesystem",
     "packages/modules/haptics",
     "packages/modules/haptics/web",
+    "packages/modules/inspector",
+    "packages/modules/inspector/skia",
+    "packages/modules/inspector/web",
     "packages/modules/island",
     "packages/modules/island/web",
     "packages/modules/layout-yoga",
@@ -176,6 +179,9 @@ nve-desktop-menu-web = { version = "0.1.0", path = "packages/modules/desktop-men
 nve-filesystem = { version = "0.1.0", path = "packages/modules/filesystem" }
 nve-haptics = { version = "0.1.0", path = "packages/modules/haptics" }
 nve-haptics-web = { version = "0.1.0", path = "packages/modules/haptics/web" }
+nve-inspector = { version = "0.1.0", path = "packages/modules/inspector" }
+nve-inspector-skia = { version = "0.1.0", path = "packages/modules/inspector/skia" }
+nve-inspector-web = { version = "0.1.0", path = "packages/modules/inspector/web" }
 nve-island = { version = "0.1.0", path = "packages/modules/island" }
 nve-island-web = { version = "0.1.0", path = "packages/modules/island/web" }
 nve-layout-yoga = { version = "0.1.0", path = "packages/modules/layout-yoga" }

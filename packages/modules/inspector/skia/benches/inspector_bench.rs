@@ -8,9 +8,8 @@ mod native_bench {
 
     use criterion::{criterion_group, Criterion};
     use nve_abi::{ColorRgba, SurfaceId};
-    use nve_backend_skia::{
-        CpuSkiaSurface, FrameDebugOverlays, InspectorFlags, SkiaBackend,
-    };
+    use nve_backend_skia::{CpuSkiaSurface, FramePaintLayers, PaintLayer, SkiaBackend};
+    use nve_inspector_skia::{InspectorFlags, SkiaInspector};
     use nve_engine::{StoreBackend, Viewport};
     use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
     use nve_tables::tables::{FlexDirection, FlexWrap, Layout, Position, Visual};
@@ -72,6 +71,7 @@ mod native_bench {
         // 1. Inspector OFF: 64-node PaintOnly commit + disabled overlay check.
         {
             let (mut store, mut changes, mut backend, nodes) = build_1000_node_in_viewport_grid();
+            let mut inspector = SkiaInspector::new();
             let mut tick = 0u8;
             group.bench_function("off_commit_64_dirty", |b| {
                 b.iter(|| {
@@ -86,17 +86,18 @@ mod native_bench {
                     }
                     tx.commit_into(&mut changes);
                     let stats = backend.commit(&store, &changes).expect("off commit");
-                    let ov = backend.build_inspector_overlays(&store, 0);
+                    let ov = inspector.build_overlays(&backend, &store, 0);
                     black_box((stats.mutation_count, ov.is_some()));
                 });
             });
         }
 
-        // 2. Inspector ON: 64-node PaintOnly commit + build_inspector_overlays (box-model + 64 flashes + SC badges + full-tree warnings).
+        // 2. Inspector ON: 64-node PaintOnly commit + build_overlays (box-model + 64 flashes + SC badges + full-tree warnings).
         {
             let (mut store, mut changes, mut backend, nodes) = build_1000_node_in_viewport_grid();
-            backend.set_inspector_flags_with_store(&store, InspectorFlags::ALL);
-            backend.inspector_set_inspected_node(Some(nodes[0]));
+            let mut inspector = SkiaInspector::new();
+            inspector.set_flags_with_store(&mut backend, &store, InspectorFlags::ALL);
+            inspector.set_inspected_node(Some(nodes[0]));
             let mut tick = 0u8;
             group.bench_function("on_commit_64_dirty_and_build_overlays", |b| {
                 b.iter(|| {
@@ -111,19 +112,21 @@ mod native_bench {
                     }
                     tx.commit_into(&mut changes);
                     let stats = backend.commit(&store, &changes).expect("on commit");
-                    let ov = backend
-                        .build_inspector_overlays(&store, 350)
+                    inspector.record_commit(&backend, &store, &changes);
+                    let ov = inspector
+                        .build_overlays(&backend, &store, 350)
                         .expect("inspector overlays");
                     black_box((stats.mutation_count, ov.rects.len(), ov.labels.len()));
                 });
             });
         }
 
-        // 3. Inspector ON: steady-state build_inspector_overlays only (cached warnings + hovered box + 64 flashes + SC badges).
+        // 3. Inspector ON: steady-state build_overlays only (cached warnings + hovered box + 64 flashes + SC badges).
         {
             let (mut store, mut changes, mut backend, nodes) = build_1000_node_in_viewport_grid();
-            backend.set_inspector_flags_with_store(&store, InspectorFlags::ALL);
-            backend.inspector_set_inspected_node(Some(nodes[0]));
+            let mut inspector = SkiaInspector::new();
+            inspector.set_flags_with_store(&mut backend, &store, InspectorFlags::ALL);
+            inspector.set_inspected_node(Some(nodes[0]));
             let mut tx = store.tx();
             for (i, &n) in nodes.iter().take(64).enumerate() {
                 tx.edit::<Visual>(n)
@@ -131,12 +134,13 @@ mod native_bench {
             }
             tx.commit_into(&mut changes);
             backend.commit(&store, &changes).expect("seed flashes");
+            inspector.record_commit(&backend, &store, &changes);
             // Warm warning cache for this commit epoch.
-            let _ = backend.build_inspector_overlays(&store, 350);
+            let _ = inspector.build_overlays(&backend, &store, 350);
             group.bench_function("on_build_overlays_64_flashes", |b| {
                 b.iter(|| {
-                    let ov = backend
-                        .build_inspector_overlays(&store, 350)
+                    let ov = inspector
+                        .build_overlays(&backend, &store, 350)
                         .expect("inspector overlays");
                     black_box((ov.rects.len(), ov.labels.len()));
                 });
@@ -146,6 +150,7 @@ mod native_bench {
         // 4. Skia CPU raster frame OFF vs ON (320x240 surface).
         {
             let (mut store, mut changes, mut backend, nodes) = build_1000_node_in_viewport_grid();
+            let mut inspector = SkiaInspector::new();
             let mut surface = CpuSkiaSurface::new(320, 240).expect("cpu skia surface");
             group.bench_function("off_rasterize_320x240", |b| {
                 b.iter(|| {
@@ -156,8 +161,8 @@ mod native_bench {
                 });
             });
 
-            backend.set_inspector_flags_with_store(&store, InspectorFlags::ALL);
-            backend.inspector_set_inspected_node(Some(nodes[0]));
+            inspector.set_flags_with_store(&mut backend, &store, InspectorFlags::ALL);
+            inspector.set_inspected_node(Some(nodes[0]));
             let mut tx = store.tx();
             for (i, &n) in nodes.iter().take(64).enumerate() {
                 tx.edit::<Visual>(n)
@@ -165,10 +170,13 @@ mod native_bench {
             }
             tx.commit_into(&mut changes);
             backend.commit(&store, &changes).expect("seed flashes");
-            let _ = backend.build_inspector_overlays(&store, 350);
+            inspector.record_commit(&backend, &store, &changes);
+            let _ = inspector.build_overlays(&backend, &store, 350);
             group.bench_function("on_rasterize_and_overlays_320x240", |b| {
                 b.iter(|| {
-                    let overlays = FrameDebugOverlays::new(None, backend.inspector_overlays());
+                    let ov = inspector.overlays().expect("overlays");
+                    let layers: [&dyn PaintLayer; 1] = [ov];
+                    let overlays = FramePaintLayers::new(None, &layers);
                     surface
                         .render_scene_cached_with_overlays(
                             backend.scene(),

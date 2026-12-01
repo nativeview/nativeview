@@ -27,8 +27,7 @@ pub mod select;
 pub(crate) mod shadow_geometry;
 pub(crate) mod skia_graphics;
 pub(crate) mod skia_image;
-mod skia_inspector;
-pub(crate) mod skia_primitives;
+pub mod skia_primitives;
 pub mod skia_renderer;
 pub mod surface;
 mod text_blob;
@@ -38,7 +37,7 @@ use std::fmt;
 
 use nve_abi::ColorRgba;
 
-use crate::inspector::FrameDebugOverlays;
+use crate::table_system::FramePaintLayers;
 use crate::retained::CompositorScene;
 use crate::table_system::SkiaTableRegistry;
 use crate::DisplayList;
@@ -418,7 +417,7 @@ pub trait GpuFramePresenter {
         scene: &CompositorScene,
         scale_factor: f32,
         clear_color: ColorRgba,
-        overlays: FrameDebugOverlays<'_>,
+        overlays: FramePaintLayers<'_>,
         plugins: Option<SkiaPluginContext<'_>>,
     ) -> Result<(), GpuSurfaceError>;
 
@@ -434,7 +433,7 @@ pub trait GpuFramePresenter {
             scene,
             scale_factor,
             clear_color,
-            FrameDebugOverlays::hud(hud_banner),
+            FramePaintLayers::hud(hud_banner),
             plugins,
         )
     }
@@ -504,7 +503,7 @@ pub trait GpuFramePresenter {
         scene: &CompositorScene,
         scale_factor: f32,
         clear_color: ColorRgba,
-        overlays: FrameDebugOverlays<'_>,
+        overlays: FramePaintLayers<'_>,
         plugins: Option<SkiaPluginContext<'_>>,
     ) -> Result<FrameTelemetry, GpuSurfaceError> {
         self.begin_frame()?;
@@ -543,7 +542,7 @@ pub trait GpuFramePresenter {
             scene,
             scale_factor,
             clear_color,
-            FrameDebugOverlays::hud(hud_banner),
+            FramePaintLayers::hud(hud_banner),
             plugins,
         )
     }

@@ -33,9 +33,6 @@ mod hydrate_native_parse;
 #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
 mod hydrate_wasm;
 pub mod input_attrs;
-pub mod inspector;
-#[cfg(target_arch = "wasm32")]
-pub(crate) mod inspector_dom;
 pub mod key_events;
 pub mod layout_ext_css;
 pub mod media_css;
@@ -140,10 +137,7 @@ pub use html::{
 };
 #[cfg(feature = "hydrate")]
 pub use hydrate::{HydrationMismatch, HydrationReport};
-pub use inspector::{
-    InspectorFlags, InspectorHeatTracker, NodeHeat, SceneDirtyKind, WebInspectorState,
-    DEFAULT_FLASH_TTL, MAX_FLASH_RECTS,
-};
+pub use table_system::{DomOverlayCommitCtx, DomOverlayLayer};
 pub use key_events::{
     is_text_like_input_type, parse_dom_node_id, should_prevent_default_close_key, ArrowAxes,
     WebKeyContext, WebKeyDispatcher, WebKeyDown, ARROW_OWNER_SELECTOR,
@@ -252,9 +246,7 @@ pub struct WebBackend {
     pub(crate) overlay_anchors: overlay_anchor::OverlayAnchorFallbackManager,
     #[cfg(target_arch = "wasm32")]
     pub(crate) overlay_anchor_targets: HashMap<NodeId, NodeId>,
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) inspector_on_close: Option<Rc<dyn Fn()>>,
-    pub(crate) inspector: Option<Box<WebInspectorState>>,
+    pub(crate) overlay_layer: Option<Box<table_system::OverlaySlot>>,
 }
 
 impl Default for WebBackend {
@@ -264,6 +256,46 @@ impl Default for WebBackend {
 }
 
 impl WebBackend {
+    /// Attaches or clears the optional [`DomOverlayLayer`] (`8 B` / 1 branch when `None`).
+    #[inline]
+    pub fn set_overlay_layer(&mut self, layer: Option<Box<dyn DomOverlayLayer>>) {
+        self.overlay_layer = layer.map(|l| Box::new(table_system::OverlaySlot(l)));
+    }
+
+    /// Borrows the attached [`DomOverlayLayer`], if any.
+    #[inline]
+    pub fn overlay_layer(&self) -> Option<&dyn DomOverlayLayer> {
+        self.overlay_layer.as_deref().map(|s| s.0.as_ref())
+    }
+
+    /// Mutably borrows the attached [`DomOverlayLayer`], if any.
+    #[inline]
+    pub fn overlay_layer_mut(&mut self) -> Option<&mut (dyn DomOverlayLayer + 'static)> {
+        self.overlay_layer.as_deref_mut().map(|s| s.0.as_mut())
+    }
+
+    /// Returns the live DOM element map (`wasm32`, for overlay layers).
+    #[cfg(target_arch = "wasm32")]
+    #[inline]
+    pub fn live_elements(&self) -> &HashMap<NodeId, web_sys::Element> {
+        &self.live_elements
+    }
+
+    /// Borrows both the mutable overlay layer and the live DOM element map (`wasm32`).
+    #[cfg(target_arch = "wasm32")]
+    #[inline]
+    pub fn overlay_layer_and_live_elements_mut(
+        &mut self,
+    ) -> (
+        Option<&mut (dyn DomOverlayLayer + 'static)>,
+        &HashMap<NodeId, web_sys::Element>,
+    ) {
+        (
+            self.overlay_layer.as_deref_mut().map(|s| s.0.as_mut()),
+            &self.live_elements,
+        )
+    }
+
     pub fn new() -> Self {
         Self {
             surface_id: Rc::new(Cell::new(SurfaceId::ROOT)),
@@ -325,9 +357,7 @@ impl WebBackend {
             overlay_anchors: overlay_anchor::OverlayAnchorFallbackManager::default(),
             #[cfg(target_arch = "wasm32")]
             overlay_anchor_targets: HashMap::default(),
-            #[cfg(target_arch = "wasm32")]
-            inspector_on_close: None,
-            inspector: None,
+            overlay_layer: None,
         }
     }
 
@@ -587,9 +617,23 @@ impl StoreBackend for WebBackend {
         #[cfg(feature = "hydrate")]
         self.finish_hydration(store, hydration);
 
-        if self.inspector.is_some() {
+        if let Some(slot) = self.overlay_layer.as_deref_mut() {
             let commit_us = stats.mount_us.max(stats.layout_us);
-            self.record_inspector_commit(store, changes, stats.mutation_count, commit_us);
+            let keep = slot.0.on_commit(DomOverlayCommitCtx {
+                store,
+                changes,
+                mutation_count: stats.mutation_count,
+                commit_us,
+                #[cfg(target_arch = "wasm32")]
+                mount_root: self.mount_root.as_ref(),
+                #[cfg(target_arch = "wasm32")]
+                live_elements: &self.live_elements,
+                #[cfg(target_arch = "wasm32")]
+                renderer: &self.renderer,
+            });
+            if !keep {
+                self.overlay_layer = None;
+            }
         }
 
         Ok(stats)
@@ -617,13 +661,8 @@ impl StoreBackend for WebBackend {
         self.sync_dom_listeners();
         #[cfg(target_arch = "wasm32")]
         self.clear_live_dom();
-        if let Some(insp) = self.inspector.as_deref_mut() {
-            insp.heat.clear();
-            insp.sc_candidates.clear();
-            #[cfg(target_arch = "wasm32")]
-            if let Some(dom) = insp.dom.as_mut() {
-                dom.reset_view();
-            }
+        if let Some(slot) = self.overlay_layer.as_deref_mut() {
+            slot.0.on_reset();
         }
     }
 }

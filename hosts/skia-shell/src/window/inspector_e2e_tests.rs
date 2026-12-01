@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 use nve_abi::{ColorRgba, SurfaceId, METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW};
-use nve_backend_skia::{InspectorFlags, DEFAULT_FLASH_TTL};
+use nve_inspector_skia::{InspectorFlags, DEFAULT_FLASH_TTL};
 use nve_dioxus::prelude::*;
 use nve_dioxus::{DioxusRuntimeApp, DioxusSurface};
 use nve_engine::Viewport;
@@ -144,25 +144,25 @@ fn desktop_session_inspector_box_model_pixels_flashes_and_picker_isolation() {
     let card_py = card_rect.y + card_rect.height - 12.0;
     assert!(session.handle_pointer_move_logical(card_px, card_py).expect("hover non-interactive card"));
     assert_eq!(
-        session.backend().inspector_state().unwrap().hovered_node,
+        session.inspector.state().unwrap().hovered_node,
         Some(card_id),
         "inspector picker MUST hit non-interactive card"
     );
     assert!(session.handle_click_logical(card_px, card_py).expect("pin non-interactive card"));
-    assert_eq!(session.backend().inspector_state().unwrap().pinned_node, Some(card_id));
+    assert_eq!(session.inspector.state().unwrap().pinned_node, Some(card_id));
     assert!(!session.inspector_flags().contains(InspectorFlags::PICKER_MODE));
 
     // Subsequent mouse motion must NOT unpin the card.
     let bx = btn_rect.x + btn_rect.width - 6.0;
     let by = btn_rect.y + btn_rect.height - 6.0;
     let _ = session.handle_pointer_move_logical(bx, by).expect("move after pin");
-    assert_eq!(session.backend().inspector_state().unwrap().pinned_node, Some(card_id));
+    assert_eq!(session.inspector.state().unwrap().pinned_node, Some(card_id));
 
     // Escape unpins the pinned card while keeping Inspector enabled.
     assert!(session
         .handle_keyboard_input(&Key::Named(NamedKey::Escape), None, ModifiersState::empty())
         .expect("Escape unpins card"));
-    assert_eq!(session.backend().inspector_state().unwrap().pinned_node, None);
+    assert_eq!(session.inspector.state().unwrap().pinned_node, None);
 
     // 3. Re-entering PICKER_MODE mid-press cancels active button press/capture cleanly, and
     //    clicking the button in PICKER_MODE pins it WITHOUT dispatching onpress!
@@ -176,9 +176,9 @@ fn desktop_session_inspector_box_model_pixels_flashes_and_picker_isolation() {
         "entering PICKER_MODE mid-press must cancel active pointer state"
     );
     assert!(session.handle_pointer_move_logical(bx, by).expect("picker move over button"));
-    assert_eq!(session.backend().inspector_state().unwrap().hovered_node, Some(btn_id));
+    assert_eq!(session.inspector.state().unwrap().hovered_node, Some(btn_id));
     assert!(session.handle_click_logical(bx, by).expect("picker click on button"));
-    assert_eq!(session.backend().inspector_state().unwrap().pinned_node, Some(btn_id));
+    assert_eq!(session.inspector.state().unwrap().pinned_node, Some(btn_id));
     assert!(!session.inspector_flags().contains(InspectorFlags::PICKER_MODE));
     assert_eq!(
         presses.load(Ordering::SeqCst),
@@ -201,7 +201,7 @@ fn desktop_session_inspector_box_model_pixels_flashes_and_picker_isolation() {
         "reactive repaint must activate paint flashes requiring decay frames"
     );
     assert!(
-        !session.backend().inspector_state().unwrap().heat.active_flashes().is_empty(),
+        !session.inspector.state().unwrap().heat.active_flashes().is_empty(),
         "active_flashes must be populated after button repaint"
     );
 
@@ -213,7 +213,7 @@ fn desktop_session_inspector_box_model_pixels_flashes_and_picker_isolation() {
     }
     assert!(ticks >= DEFAULT_FLASH_TTL - 1);
     assert!(!session.backend().needs_next_frame());
-    assert!(session.backend().inspector_state().unwrap().heat.active_flashes().is_empty());
+    assert!(session.inspector.state().unwrap().heat.active_flashes().is_empty());
 
     // 4. Cmd+Shift+I toggles inspector OFF cleanly.
     let cmd_shift = ModifiersState::SUPER | ModifiersState::SHIFT;
@@ -273,7 +273,7 @@ fn desktop_session_inspector_hidpi_scale2_box_model_and_non_interactive_pick() {
 
     session.set_inspector_flags(InspectorFlags::ALL);
     assert!(session.handle_click_logical(120.0, 70.0).expect("HiDPI pin non-interactive card"));
-    assert_eq!(session.backend().inspector_state().unwrap().pinned_node, Some(card_id));
+    assert_eq!(session.inspector.state().unwrap().pinned_node, Some(card_id));
 
     let on_m = session.pixel_buffer().get_rgb(40, 140).unwrap();
     let on_p = session.pixel_buffer().get_rgb(100, 140).unwrap();

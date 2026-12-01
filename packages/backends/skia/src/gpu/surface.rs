@@ -186,19 +186,18 @@ impl GpuSurface {
             scene,
             scale_factor,
             clear_color,
-            crate::inspector::FrameDebugOverlays::default(),
+            crate::FramePaintLayers::default(),
             plugins,
         )
     }
 
-    /// Renders retained [`CompositorScene`] with post-scene debug overlays (`hud_banner` and
-    /// [`crate::InspectorOverlayList`]).
+    /// Renders retained [`CompositorScene`] with post-scene [`crate::FramePaintLayers`].
     pub fn render_scene_cached_with_overlays(
         &mut self,
         scene: &CompositorScene,
         scale_factor: f32,
         clear_color: ColorRgba,
-        overlays: crate::inspector::FrameDebugOverlays<'_>,
+        overlays: crate::FramePaintLayers<'_>,
         plugins: Option<SkiaPluginContext<'_>>,
     ) -> Result<(), GpuSurfaceError> {
         match self {

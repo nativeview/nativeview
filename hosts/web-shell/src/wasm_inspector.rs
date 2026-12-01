@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use nve_backend_web::microtask::enqueue_microtask;
-use nve_backend_web::InspectorFlags;
+use nve_inspector_web::{InspectorFlags, WebBackendInspectorExt};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;

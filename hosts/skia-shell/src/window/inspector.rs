@@ -1,9 +1,9 @@
 //! Live Visual Layout Inspector controls and post-scene overlay helpers for [`DesktopSession`].
 
 use nve_abi::NodeId;
-use nve_backend_skia::InspectorFlags;
+use nve_inspector_skia::InspectorFlags;
 #[cfg(test)]
-use nve_backend_skia::InspectorNodeSnapshot;
+use nve_inspector_skia::InspectorNodeSnapshot;
 
 use super::session::DesktopSession;
 use super::DesktopApp;
@@ -12,7 +12,7 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// Returns the active [`InspectorFlags`] (`InspectorFlags::NONE` when disabled).
     #[inline]
     pub fn inspector_flags(&self) -> InspectorFlags {
-        self.replica.backend().inspector_flags()
+        self.inspector.flags()
     }
 
     /// Enables, reconfigures, or disables the live Visual Layout Inspector on this session and
@@ -26,9 +26,9 @@ impl<A: DesktopApp> DesktopSession<A> {
         }
         {
             let (store, backend) = self.replica.store_and_backend_mut();
-            backend.set_inspector_flags_with_store(store, flags);
+            self.inspector.set_flags_with_store(backend, store, flags);
             if entering_picker {
-                backend.inspector_clear_pin();
+                self.inspector.clear_pin();
             }
         }
         self.pixel_buffer_dirty = true;
@@ -48,14 +48,10 @@ impl<A: DesktopApp> DesktopSession<A> {
 
     /// Updates the hovered inspected node at logical `(x, y)` and re-rasterizes if the target changed.
     pub fn inspector_pick_at(&mut self, x: f32, y: f32) -> Option<NodeId> {
-        let prev = self
-            .replica
-            .backend()
-            .inspector_state()
-            .and_then(|s| s.hovered_node);
+        let prev = self.inspector.state().and_then(|s| s.hovered_node);
         let hit = {
             let (store, backend) = self.replica.store_and_backend_mut();
-            backend.inspector_hover_at(store, x, y)
+            self.inspector.hover_at(backend, store, x, y)
         };
         if hit != prev {
             self.pixel_buffer_dirty = true;
@@ -69,9 +65,9 @@ impl<A: DesktopApp> DesktopSession<A> {
     pub fn inspector_pin_at(&mut self, x: f32, y: f32) -> Option<NodeId> {
         let hit = {
             let (store, backend) = self.replica.store_and_backend_mut();
-            let hit = backend.inspector_pin_at(store, x, y);
-            let next = backend.inspector_flags().without(InspectorFlags::PICKER_MODE);
-            backend.set_inspector_flags_with_store(store, next);
+            let hit = self.inspector.pin_at(backend, store, x, y);
+            let next = self.inspector.flags().without(InspectorFlags::PICKER_MODE);
+            self.inspector.set_flags_with_store(backend, store, next);
             hit
         };
         self.pixel_buffer_dirty = true;
@@ -89,21 +85,19 @@ impl<A: DesktopApp> DesktopSession<A> {
         if flags.contains(InspectorFlags::PICKER_MODE) {
             let next = flags.without(InspectorFlags::PICKER_MODE);
             let (store, backend) = self.replica.store_and_backend_mut();
-            backend.set_inspector_flags_with_store(store, next);
-            backend.inspector_set_hovered_node(None);
+            self.inspector.set_flags_with_store(backend, store, next);
+            self.inspector.set_hovered_node(None);
             self.pixel_buffer_dirty = true;
             self.rasterize_current();
             return true;
         }
         let had_pin = self
-            .replica
-            .backend()
-            .inspector_state()
+            .inspector
+            .state()
             .is_some_and(|s| s.pinned_node.is_some());
         if had_pin {
-            let backend = self.replica.backend_mut();
-            backend.inspector_clear_pin();
-            backend.inspector_set_hovered_node(None);
+            self.inspector.clear_pin();
+            self.inspector.set_hovered_node(None);
             self.pixel_buffer_dirty = true;
             self.rasterize_current();
             return true;
@@ -113,14 +107,14 @@ impl<A: DesktopApp> DesktopSession<A> {
 
     /// Clears transient hovered node highlighting (e.g. on cursor leave or OS window blur).
     pub(super) fn inspector_clear_hover(&mut self) -> bool {
-        let Some(state) = self.replica.backend().inspector_state() else {
+        let Some(state) = self.inspector.state() else {
             return false;
         };
         if state.hovered_node.is_none() {
             return false;
         }
         let had_pin = state.pinned_node.is_some();
-        self.replica.backend_mut().inspector_set_hovered_node(None);
+        self.inspector.set_hovered_node(None);
         if !had_pin {
             self.pixel_buffer_dirty = true;
             self.rasterize_current();
@@ -132,15 +126,14 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// Returns a stack-allocated [`InspectorNodeSnapshot`] for `id` (0 heap allocations).
     #[cfg(test)]
     pub fn inspector_snapshot_of(&self, id: NodeId) -> Option<InspectorNodeSnapshot> {
-        self.replica
-            .backend()
-            .inspector_node_snapshot(self.replica.store(), id)
+        self.inspector
+            .node_snapshot(self.replica.backend(), self.replica.store(), id)
     }
 
     /// Explicitly selects an inspected node and re-rasterizes (test & tooling helper).
     #[cfg(test)]
     pub fn inspector_set_node(&mut self, id: Option<NodeId>) {
-        self.replica.backend_mut().inspector_set_inspected_node(id);
+        self.inspector.set_inspected_node(id);
         self.pixel_buffer_dirty = true;
         self.rasterize_current();
     }
@@ -149,6 +142,6 @@ impl<A: DesktopApp> DesktopSession<A> {
     pub(super) fn prepare_inspector_overlays(&mut self) {
         let last_us = self.last_frame_telemetry().map_or(0, |t| t.record_us);
         let (store, backend) = self.replica.store_and_backend_mut();
-        let _ = backend.build_inspector_overlays(store, last_us);
+        let _ = self.inspector.build_overlays(backend, store, last_us);
     }
 }

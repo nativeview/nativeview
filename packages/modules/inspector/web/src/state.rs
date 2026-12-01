@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use nve_abi::table::effect;
 use nve_abi::NodeId;
-use nve_store::{ChangeSet, NodeStore};
+use nve_store::NodeStore;
 use nve_tables::tables::{
     is_translucent_opacity, Interaction, Isolation, Layout, Overlay, Position, Transform, Visual,
 };
@@ -20,7 +20,7 @@ pub use nve_layout::{
     MAX_FLASH_RECTS,
 };
 
-use crate::WebBackend;
+use nve_backend_web::{DomOverlayCommitCtx, DomOverlayLayer, WebBackend};
 
 pub(crate) const MAX_SC_CANDIDATES: usize = 64;
 
@@ -82,7 +82,9 @@ pub struct WebInspectorState {
     pub(crate) sc_candidates: Vec<NodeId>,
     pub(crate) walk_scratch: Vec<NodeId>,
     #[cfg(target_arch = "wasm32")]
-    pub(crate) dom: Option<crate::inspector_dom::WebInspectorOverlay>,
+    pub(crate) dom: Option<crate::dom::WebInspectorOverlay>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) on_close: Option<Rc<dyn Fn()>>,
 }
 
 impl WebInspectorState {
@@ -97,6 +99,8 @@ impl WebInspectorState {
             walk_scratch: Vec::new(),
             #[cfg(target_arch = "wasm32")]
             dom: None,
+            #[cfg(target_arch = "wasm32")]
+            on_close: None,
         }
     }
 
@@ -106,142 +110,14 @@ impl WebInspectorState {
     }
 }
 
-impl WebBackend {
-    /// Returns the currently active [`InspectorFlags`] (`InspectorFlags::NONE` when disabled).
-    #[inline]
-    pub fn inspector_flags(&self) -> InspectorFlags {
-        self.inspector
-            .as_deref()
-            .map_or(InspectorFlags::NONE, WebInspectorState::flags)
-    }
-
-    /// Registers a deferred close hook invoked when the ShadowRoot HUD `×` button disables the
-    /// inspector, allowing the host to drop `Box<WebInspectorState>` immediately after the click.
-    #[cfg(target_arch = "wasm32")]
-    pub fn set_inspector_on_close(&mut self, cb: Option<Rc<dyn Fn()>>) {
-        self.inspector_on_close = cb;
-    }
-
-    /// Enables, reconfigures, or disables the live Visual Layout Inspector on this [`WebBackend`].
-    ///
-    /// Passing `InspectorFlags::NONE` tears down the isolated ShadowRoot overlay (removing it from
-    /// `document.body`) and frees `Box<WebInspectorState>`.
-    pub fn set_inspector_flags(&mut self, flags: InspectorFlags) {
-        self.set_inspector_flags_inner(None, flags);
-    }
-
-    /// Like [`Self::set_inspector_flags`], immediately filtering stacking-context candidates from
-    /// `store` in deterministic pre-order so toggling on an idle page avoids full-DOM style reads.
-    pub fn set_inspector_flags_with_store(&mut self, store: &NodeStore, flags: InspectorFlags) {
-        self.set_inspector_flags_inner(Some(store), flags);
-    }
-
-    fn set_inspector_flags_inner(&mut self, store: Option<&NodeStore>, flags: InspectorFlags) {
+impl DomOverlayLayer for WebInspectorState {
+    fn on_commit(&mut self, ctx: DomOverlayCommitCtx<'_>) -> bool {
+        let flags = self.flags.get();
         if flags.is_empty() {
-            self.inspector = None;
-            return;
+            return false;
         }
-        // If HUD `×` closed the overlay (`flags == NONE`) or the host was detached from the DOM
-        // before the deferred `on_close` microtask ran, drop the stale box so re-enabling
-        // attaches a fresh connected ShadowRoot overlay and listeners.
-        let stale = self.inspector.as_deref().is_some_and(|insp| {
-            let detached = {
-                #[cfg(target_arch = "wasm32")]
-                {
-                    insp.dom.as_ref().is_some_and(|d| !d.is_connected())
-                }
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    false
-                }
-            };
-            insp.flags.get().is_empty() || detached
-        });
-        if stale {
-            self.inspector = None;
-        }
-        let insp = self
-            .inspector
-            .get_or_insert_with(|| Box::new(WebInspectorState::new(flags)));
-        insp.flags.set(flags);
-        if let Some(store) = store {
-            collect_sc_candidates(store, &mut insp.sc_candidates, &mut insp.walk_scratch);
-        }
-        #[cfg(target_arch = "wasm32")]
-        if let Some(ref mount_root) = self.mount_root {
-            if store.is_none() && insp.sc_candidates.is_empty() {
-                insp.sc_candidates.extend(
-                    self.live_elements
-                        .keys()
-                        .copied()
-                        .filter(|&id| id != NodeId::ROOT),
-                );
-                insp.sc_candidates.sort_unstable_by_key(|id| id.index());
-            }
-            let live_count = self.live_elements.len();
-            insp.last_node_count = live_count;
-            let on_close = self.inspector_on_close.clone();
-            let overlay = insp.dom.get_or_insert_with(|| {
-                crate::inspector_dom::WebInspectorOverlay::attach(
-                    mount_root.clone(),
-                    Rc::clone(&insp.flags),
-                    on_close,
-                )
-            });
-            overlay.sync_flags_and_view(
-                flags,
-                &insp.sc_candidates,
-                &self.live_elements,
-                live_count,
-                insp.last_commit_us,
-            );
-        }
-    }
-
-    /// Toggles the Visual Layout Inspector between `InspectorFlags::ALL` and `InspectorFlags::NONE`.
-    pub fn toggle_inspector(&mut self) -> InspectorFlags {
-        let next = if self.inspector_flags().is_enabled() {
-            InspectorFlags::NONE
-        } else {
-            InspectorFlags::ALL
-        };
-        self.set_inspector_flags(next);
-        next
-    }
-
-    /// Like [`Self::toggle_inspector`], using `store` to filter stacking-context candidates.
-    pub fn toggle_inspector_with_store(&mut self, store: &NodeStore) -> InspectorFlags {
-        let next = if self.inspector_flags().is_enabled() {
-            InspectorFlags::NONE
-        } else {
-            InspectorFlags::ALL
-        };
-        self.set_inspector_flags_with_store(store, next);
-        next
-    }
-
-    #[inline]
-    pub fn inspector_state(&self) -> Option<&WebInspectorState> {
-        self.inspector.as_deref()
-    }
-
-    pub(crate) fn record_inspector_commit(
-        &mut self,
-        store: &NodeStore,
-        changes: &ChangeSet,
-        mutations: u32,
-        commit_us: u64,
-    ) {
-        let Some(insp) = self.inspector.as_deref_mut() else {
-            return;
-        };
-        let flags = insp.flags.get();
-        if flags.is_empty() {
-            // Closed from inside the ShadowRoot HUD × button: release box & DOM cleanly.
-            self.inspector = None;
-            return;
-        }
-
+        let store = ctx.store;
+        let changes = ctx.changes;
         let fx_union = changes.effects_union();
         let commit_kind = if !changes.created.is_empty()
             || !changes.removed.is_empty()
@@ -257,18 +133,18 @@ impl WebBackend {
             SceneDirtyKind::None
         };
 
-        insp.heat.begin_commit(store.capacity(), commit_kind);
-        insp.last_commit_mutations = mutations;
-        insp.last_commit_us = commit_us;
-        insp.last_node_count = store.live_nodes().count();
+        self.heat.begin_commit(store.capacity(), commit_kind);
+        self.last_commit_mutations = ctx.mutation_count;
+        self.last_commit_us = ctx.commit_us;
+        self.last_node_count = store.live_nodes().count();
 
         for &id in &changes.removed {
-            insp.heat.record_removed(id);
+            self.heat.record_removed(id);
         }
         for &id in &changes.created {
             if store.is_live(id) {
-                insp.heat.record_dirty(id, SceneDirtyKind::LayoutOrTree);
-                insp.heat
+                self.heat.record_dirty(id, SceneDirtyKind::LayoutOrTree);
+                self.heat
                     .record_paint_reemit(id, SceneDirtyKind::LayoutOrTree);
             }
         }
@@ -285,46 +161,202 @@ impl WebBackend {
             } else {
                 continue;
             };
-            insp.heat.record_dirty(id, node_kind);
+            self.heat.record_dirty(id, node_kind);
             if node_kind != SceneDirtyKind::CompositeOnly {
-                insp.heat.record_paint_reemit(id, node_kind);
+                self.heat.record_paint_reemit(id, node_kind);
             }
         }
 
-        collect_sc_candidates(store, &mut insp.sc_candidates, &mut insp.walk_scratch);
+        collect_sc_candidates(store, &mut self.sc_candidates, &mut self.walk_scratch);
 
         #[cfg(target_arch = "wasm32")]
-        if let Some(ref mount_root) = self.mount_root {
-            if insp.dom.as_ref().is_some_and(|d| !d.is_connected()) {
-                insp.dom = None;
+        if let Some(mount_root) = ctx.mount_root {
+            if self.dom.as_ref().is_some_and(|d| !d.is_connected()) {
+                self.dom = None;
             }
-            let on_close = self.inspector_on_close.clone();
-            let overlay = insp.dom.get_or_insert_with(|| {
-                crate::inspector_dom::WebInspectorOverlay::attach(
+            let on_close = self.on_close.clone();
+            let overlay = self.dom.get_or_insert_with(|| {
+                crate::dom::WebInspectorOverlay::attach(
                     mount_root.clone(),
-                    Rc::clone(&insp.flags),
+                    Rc::clone(&self.flags),
                     on_close,
                 )
             });
             overlay.sync_after_commit(
                 flags,
-                &insp.sc_candidates,
-                &self.live_elements,
-                &self.renderer,
-                &insp.heat,
-                insp.last_node_count,
-                commit_us,
+                &self.sc_candidates,
+                ctx.live_elements,
+                ctx.renderer,
+                &self.heat,
+                self.last_node_count,
+                ctx.commit_us,
             );
-            // Browser compositor drives flash fade-out; clear active list so subsequent commits
-            // only flash newly dirty nodes while keeping cumulative heat counts intact.
-            insp.heat.clear_active_flashes();
+            self.heat.clear_active_flashes();
         }
+        true
+    }
+
+    fn on_reset(&mut self) {
+        self.heat.clear();
+        self.sc_candidates.clear();
+        #[cfg(target_arch = "wasm32")]
+        if let Some(dom) = self.dom.as_mut() {
+            dom.reset_view();
+        }
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+/// Extension methods attaching [`WebInspectorState`] to [`WebBackend`] via [`DomOverlayLayer`].
+pub trait WebBackendInspectorExt {
+    fn inspector_flags(&self) -> InspectorFlags;
+    #[cfg(target_arch = "wasm32")]
+    fn set_inspector_on_close(&mut self, cb: Option<Rc<dyn Fn()>>);
+    fn set_inspector_flags(&mut self, flags: InspectorFlags);
+    fn set_inspector_flags_with_store(&mut self, store: &NodeStore, flags: InspectorFlags);
+    fn toggle_inspector(&mut self) -> InspectorFlags;
+    fn toggle_inspector_with_store(&mut self, store: &NodeStore) -> InspectorFlags;
+    fn inspector_state(&self) -> Option<&WebInspectorState>;
+}
+
+impl WebBackendInspectorExt for WebBackend {
+    #[inline]
+    fn inspector_flags(&self) -> InspectorFlags {
+        self.inspector_state()
+            .map_or(InspectorFlags::NONE, WebInspectorState::flags)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn set_inspector_on_close(&mut self, cb: Option<Rc<dyn Fn()>>) {
+        if let Some(insp) = self
+            .overlay_layer_mut()
+            .and_then(|l| l.as_any_mut().downcast_mut::<WebInspectorState>())
+        {
+            insp.on_close = cb;
+        }
+    }
+
+    fn set_inspector_flags(&mut self, flags: InspectorFlags) {
+        set_inspector_flags_inner(self, None, flags);
+    }
+
+    fn set_inspector_flags_with_store(&mut self, store: &NodeStore, flags: InspectorFlags) {
+        set_inspector_flags_inner(self, Some(store), flags);
+    }
+
+    fn toggle_inspector(&mut self) -> InspectorFlags {
+        let next = if self.inspector_flags().is_enabled() {
+            InspectorFlags::NONE
+        } else {
+            InspectorFlags::ALL
+        };
+        self.set_inspector_flags(next);
+        next
+    }
+
+    fn toggle_inspector_with_store(&mut self, store: &NodeStore) -> InspectorFlags {
+        let next = if self.inspector_flags().is_enabled() {
+            InspectorFlags::NONE
+        } else {
+            InspectorFlags::ALL
+        };
+        self.set_inspector_flags_with_store(store, next);
+        next
+    }
+
+    #[inline]
+    #[expect(clippy::disallowed_methods, reason = "DomOverlayLayer extension-point boundary (cold toggle/control path, never per-node)")]
+    fn inspector_state(&self) -> Option<&WebInspectorState> {
+        self.overlay_layer()
+            .and_then(|l| l.as_any().downcast_ref::<WebInspectorState>())
+    }
+}
+
+fn set_inspector_flags_inner(backend: &mut WebBackend, store: Option<&NodeStore>, flags: InspectorFlags) {
+    if flags.is_empty() {
+        backend.set_overlay_layer(None);
+        return;
+    }
+    let stale = backend.inspector_state().is_some_and(|insp| {
+        let detached = {
+            #[cfg(target_arch = "wasm32")]
+            {
+                insp.dom.as_ref().is_some_and(|d| !d.is_connected())
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                false
+            }
+        };
+        insp.flags.get().is_empty() || detached
+    });
+    if stale || backend.inspector_state().is_none() {
+        backend.set_overlay_layer(Some(Box::new(WebInspectorState::new(flags))));
+    }
+    #[cfg(target_arch = "wasm32")]
+    let mount_root = backend.mount_root().cloned();
+    #[cfg(target_arch = "wasm32")]
+    let live_keys: Vec<NodeId> = if store.is_none() {
+        let mut keys: Vec<NodeId> = backend
+            .live_elements()
+            .keys()
+            .copied()
+            .filter(|&id| id != NodeId::ROOT)
+            .collect();
+        keys.sort_unstable_by_key(|id| id.index());
+        keys
+    } else {
+        Vec::new()
+    };
+    #[cfg(target_arch = "wasm32")]
+    let live_count = backend.live_elements().len();
+
+    #[cfg(target_arch = "wasm32")]
+    let (layer_opt, live_elements) = backend.overlay_layer_and_live_elements_mut();
+    #[cfg(not(target_arch = "wasm32"))]
+    let layer_opt = backend.overlay_layer_mut();
+    let Some(insp) = layer_opt.and_then(|l| l.as_any_mut().downcast_mut::<WebInspectorState>()) else {
+        return;
+    };
+    insp.flags.set(flags);
+    if let Some(store) = store {
+        collect_sc_candidates(store, &mut insp.sc_candidates, &mut insp.walk_scratch);
+    }
+    #[cfg(target_arch = "wasm32")]
+    if let Some(mount_root) = mount_root {
+        if store.is_none() && insp.sc_candidates.is_empty() {
+            insp.sc_candidates.extend(live_keys);
+        }
+        insp.last_node_count = live_count;
+        let on_close = insp.on_close.clone();
+        let overlay = insp.dom.get_or_insert_with(|| {
+            crate::dom::WebInspectorOverlay::attach(
+                mount_root,
+                Rc::clone(&insp.flags),
+                on_close,
+            )
+        });
+        overlay.sync_flags_and_view(
+            flags,
+            &insp.sc_candidates,
+            live_elements,
+            live_count,
+            insp.last_commit_us,
+        );
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nve_store::ChangeSet;
     use nve_engine::StoreBackend;
     use nve_tables::tables::register_core_tables;
 

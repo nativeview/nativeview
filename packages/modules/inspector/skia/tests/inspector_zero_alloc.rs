@@ -12,7 +12,8 @@ use std::hint::black_box;
 use std::sync::Mutex;
 
 use nve_abi::SurfaceId;
-use nve_backend_skia::{InspectorFlags, InspectorState, SkiaBackend};
+use nve_backend_skia::SkiaBackend;
+use nve_inspector_skia::{InspectorFlags, InspectorState, SkiaInspector};
 use nve_engine::{StoreBackend, Viewport};
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use nve_tables::tables::{FlexDirection, Layout, Position, Visual};
@@ -80,8 +81,10 @@ fn inspector_disabled_zero_allocs_and_8b_pointer_footprint() {
         core::mem::size_of::<usize>()
     );
 
+    assert_eq!(core::mem::size_of::<SkiaInspector>(), core::mem::size_of::<usize>());
     let (mut store, mut changes, mut backend, nodes) = build_1k_scene();
-    assert_eq!(backend.inspector_flags(), InspectorFlags::NONE);
+    let mut inspector = SkiaInspector::new();
+    assert_eq!(inspector.flags(), InspectorFlags::NONE);
     assert_eq!(backend.layout_engine().box_edges_capacity(), 0);
 
     // Warm up COMPOSITE edit scratch.
@@ -100,8 +103,9 @@ fn inspector_disabled_zero_allocs_and_8b_pointer_footprint() {
                 .opacity(if frame % 2 == 0 { 0.7 } else { 0.95 });
             tx.commit_into(&mut changes);
             backend.commit(&store, &changes).expect("steady off commit");
-            assert!(black_box(backend.build_inspector_overlays(&store, 250)).is_none());
-            assert!(black_box(backend.inspector_node_snapshot(&store, nodes[0])).is_some());
+            inspector.record_commit(&backend, &store, &changes);
+            assert!(black_box(inspector.build_overlays(&backend, &store, 250)).is_none());
+            assert!(black_box(inspector.node_snapshot(&backend, &store, nodes[0])).is_some());
         }
     });
     assert_eq!(allocs, 0, "inspector OFF steady state must do 0 allocs");
@@ -112,9 +116,10 @@ fn inspector_disabled_zero_allocs_and_8b_pointer_footprint() {
 fn inspector_enabled_steady_state_64_flashes_zero_allocs() {
     let _guard = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
     let (mut store, mut changes, mut backend, nodes) = build_1k_scene();
+    let mut inspector = SkiaInspector::new();
 
-    backend.set_inspector_flags_with_store(&store, InspectorFlags::ALL);
-    backend.inspector_set_inspected_node(Some(nodes[0]));
+    inspector.set_flags_with_store(&mut backend, &store, InspectorFlags::ALL);
+    inspector.set_inspected_node(Some(nodes[0]));
 
     // Warm up 64 active paint flashes, stacking badges, box-model bands, and overlay scratch.
     for frame in 0..3u8 {
@@ -128,8 +133,9 @@ fn inspector_enabled_steady_state_64_flashes_zero_allocs() {
         }
         tx.commit_into(&mut changes);
         backend.commit(&store, &changes).expect("warm on commit");
-        let ov = backend
-            .build_inspector_overlays(&store, 420)
+        inspector.record_commit(&backend, &store, &changes);
+        let ov = inspector
+            .build_overlays(&backend, &store, 420)
             .expect("overlays present");
         assert!(ov.rects.len() >= 64, "expected >=64 flash+box rects");
         assert!(!ov.labels.is_empty(), "expected HUD + tooltip + SC labels");
@@ -147,13 +153,14 @@ fn inspector_enabled_steady_state_64_flashes_zero_allocs() {
             }
             tx.commit_into(&mut changes);
             backend.commit(&store, &changes).expect("steady on commit");
-            let ov = backend
-                .build_inspector_overlays(&store, 420)
+            inspector.record_commit(&backend, &store, &changes);
+            let ov = inspector
+                .build_overlays(&backend, &store, 420)
                 .expect("overlays");
             black_box(ov.rects.len());
             black_box(ov.labels.len());
-            assert!(black_box(backend.inspector_node_snapshot(&store, nodes[0])).is_some());
-            black_box(backend.inspector_advance_frame());
+            assert!(black_box(inspector.node_snapshot(&backend, &store, nodes[0])).is_some());
+            black_box(inspector.advance_frame());
         }
     });
     assert_eq!(
@@ -162,6 +169,6 @@ fn inspector_enabled_steady_state_64_flashes_zero_allocs() {
     );
 
     // Disabling reclaims opt-in Taffy box_edges capacity back to 0.
-    backend.set_inspector_flags(InspectorFlags::NONE);
+    inspector.set_flags(&mut backend, InspectorFlags::NONE);
     assert_eq!(backend.layout_engine().box_edges_capacity(), 0);
 }

@@ -162,7 +162,7 @@ pub(super) unsafe fn render_mtk_view_with_overlays(
     display_list: &DisplayList,
     scale_factor: f32,
     clear_color: ColorRgba,
-    overlays: crate::inspector::FrameDebugOverlays<'_>,
+    overlays: crate::FramePaintLayers<'_>,
 ) -> Result<bool, GpuSurfaceError> {
     if mtk_view.is_null() {
         return Err(GpuSurfaceError::SurfaceCreationFailed(
@@ -193,11 +193,8 @@ pub(super) unsafe fn render_mtk_view_with_overlays(
         None,
         Some(direct_context),
     );
-    if let Some(inspector) = overlays.inspector {
-        renderer.paint_inspector_overlays(canvas, scale_factor, inspector);
-    }
-    if let Some(ghost) = overlays.drag_ghost {
-        renderer.paint_inspector_overlays(canvas, scale_factor, ghost);
+    for layer in overlays.layers {
+        layer.paint(canvas, scale_factor);
     }
     if let Some(banner) = overlays.hud_banner {
         renderer.paint_hud_banner(canvas, scale_factor, banner);

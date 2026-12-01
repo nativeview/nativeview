@@ -16,7 +16,6 @@ pub mod frame_hook;
 pub mod gpu;
 mod hit_test;
 pub use nve_resources::image as image_cache;
-pub mod inspector;
 mod interaction;
 mod paint_op;
 mod pixel_buffer;
@@ -113,11 +112,14 @@ pub use nve_tables::snapshots::{LayoutSnapshot, VisualSnapshot};
 pub use nve_tables::tables::{BoxShadow, Display};
 pub use nve_tables::transform::Transform2D;
 pub use nve_tables::{RowPatch, StylePatchExt};
-pub use inspector::*;
 pub use paint_op::{DisplayList, PaintOp};
 pub use pixel_buffer::PixelBuffer;
-pub use retained::{CompositorScene, SceneDirtyKind, SceneSyncStats};
-pub use table_system::{retained_picture_bytes, PluginCanvas, SkiaTableRegistry, SkiaTableSystem};
+pub use retained::{CompositorScene, SceneDirtyKind, SceneSyncStats, SkiaStackingStyleSource};
+pub use skia_safe::Canvas as SkiaCanvas;
+pub use table_system::{
+    retained_picture_bytes, FramePaintLayers, PaintLayer, PluginCanvas, SkiaTableRegistry,
+    SkiaTableSystem,
+};
 pub use text::{parse_font_weight, CosmicTextEngine, TextAlign, DEFAULT_FONT_WEIGHT};
 pub use text_bidi::{ShapedLineLayout, VisualGraphemeCluster};
 pub use text_grapheme::{
@@ -150,7 +152,8 @@ pub struct SkiaBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) motion_scratch: Vec<NodeId>,
     pub(crate) motion_paint_scratch: Vec<NodeId>,
     pub(crate) plugin_dirty_scratch: Vec<NodeId>,
-    pub(crate) inspector: Option<Box<InspectorState>>,
+    last_commit_dirty_kind: SceneDirtyKind,
+    last_commit_chunks_delta: u32,
 }
 
 impl Default for SkiaBackend<TaffyStoreLayout> {
@@ -190,7 +193,8 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             motion_scratch: Vec::new(),
             motion_paint_scratch: Vec::new(),
             plugin_dirty_scratch: Vec::new(),
-            inspector: None,
+            last_commit_dirty_kind: SceneDirtyKind::None,
+            last_commit_chunks_delta: 0,
         }
     }
 
@@ -241,13 +245,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     }
 
     pub fn swap_layout_engine<NewL: StoreLayoutEngine>(self, next: NewL) -> SkiaBackend<NewL> {
-        let mut layout_tree = self.layout_tree.swap_layout_engine(next);
-        if let Some(insp) = self.inspector.as_deref() {
-            layout_tree.layout_engine_mut().set_capture_box_edges(
-                insp.flags.contains(InspectorFlags::BOX_MODEL)
-                    || insp.flags.contains(InspectorFlags::LAYOUT_WARNINGS),
-            );
-        }
+        let layout_tree = self.layout_tree.swap_layout_engine(next);
         SkiaBackend {
             layout_tree,
             display_list: DisplayList::default(),
@@ -265,8 +263,27 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             motion_scratch: self.motion_scratch,
             motion_paint_scratch: self.motion_paint_scratch,
             plugin_dirty_scratch: self.plugin_dirty_scratch,
-            inspector: self.inspector,
+            last_commit_dirty_kind: self.last_commit_dirty_kind,
+            last_commit_chunks_delta: self.last_commit_chunks_delta,
         }
+    }
+
+    /// Registered frame hooks (for inspector stacking/transform evaluation).
+    #[inline]
+    pub fn frame_hooks(&self) -> &SkiaFrameHooks {
+        &self.frame_hooks
+    }
+
+    /// Dirty classification of the most recent [`Backend::commit`] call.
+    #[inline]
+    pub fn last_commit_dirty_kind(&self) -> SceneDirtyKind {
+        self.last_commit_dirty_kind
+    }
+
+    /// Number of retained scene chunks emitted during the most recent [`Backend::commit`] call.
+    #[inline]
+    pub fn last_commit_chunks_delta(&self) -> u32 {
+        self.last_commit_chunks_delta
     }
 
     #[inline]
@@ -493,9 +510,6 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
             );
         }
         let base_dirty = std::mem::replace(&mut self.plugin_base_epoch_dirty, false);
-        if let Some(insp) = self.inspector.as_deref_mut() {
-            insp.record_commit_head(store, changes);
-        }
         let chunks_before = self.scene.stats().chunks_emitted;
         let dirty_kind = self.sync_scene_for_commit(
             store,
@@ -509,9 +523,8 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
             .stats()
             .chunks_emitted
             .saturating_sub(chunks_before);
-        if let Some(insp) = self.inspector.as_deref_mut() {
-            insp.record_commit_tail(store, changes, dirty_kind, chunks_delta as u32);
-        }
+        self.last_commit_dirty_kind = dirty_kind;
+        self.last_commit_chunks_delta = chunks_delta as u32;
         self.plugin_dirty_scratch = plugin_dirty;
         stats.mount_us = t_mount.elapsed().as_micros() as u64;
         stats.mutation_count = match dirty_kind {
@@ -548,8 +561,5 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         self.plugin_epochs.clear();
         self.base_plugin_epoch = next_plugin_epoch();
         self.plugin_base_epoch_dirty = false;
-        if let Some(insp) = self.inspector.as_deref_mut() {
-            insp.reset();
-        }
     }
 }

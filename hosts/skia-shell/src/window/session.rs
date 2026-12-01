@@ -89,6 +89,7 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(super) modifiers: winit::keyboard::ModifiersState,
     pub(super) dragging_text_node: Option<NodeId>,
     pub(super) drag: super::drag::DragSession,
+    pub(super) inspector: nve_inspector_skia::SkiaInspector,
     pub(super) picker_suppress_up: bool,
     pub(super) last_click_time: Option<Instant>,
     pub(super) last_click_pos: (f32, f32),
@@ -201,6 +202,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             modifiers: winit::keyboard::ModifiersState::empty(),
             dragging_text_node: None,
             drag: super::drag::DragSession::default(),
+            inspector: nve_inspector_skia::SkiaInspector::new(),
             picker_suppress_up: false,
             last_click_time: None,
             last_click_pos: (0.0, 0.0),
@@ -443,10 +445,20 @@ impl<A: DesktopApp> DesktopSession<A> {
     ) -> Result<FrameTelemetry, GpuSurfaceError> {
         self.prepare_inspector_overlays();
         let hud = self.show_hud.then_some(self.status_banner.as_deref()).flatten();
-        let ghost = self.drag.ghost_overlay();
+        let mut layers: [&dyn nve_backend_skia::PaintLayer; 2] = [&(); 2];
+        let mut layer_count = 0usize;
+        if let Some(insp) = self.inspector.overlays() {
+            layers[layer_count] = insp;
+            layer_count += 1;
+        }
+        if let Some(ghost) = self.drag.ghost_layer() {
+            layers[layer_count] = ghost;
+            layer_count += 1;
+        }
+        let overlays = nve_backend_skia::FramePaintLayers::new(hud, &layers[..layer_count]);
         let (store, backend) = self.replica.store_and_backend_mut();
-        let (scene, inspector, registry) = backend.scene_and_inspector_parts();
-        let overlays = nve_backend_skia::FrameDebugOverlays::new(hud, inspector).with_drag_ghost(ghost);
+        let scene = backend.scene();
+        let registry = backend.table_registry();
         let telemetry = swapchain.execute_scene_with_debug_overlays(
             scene, self.viewport.scale_factor, self.clear_color, overlays,
             Some((store, registry)),

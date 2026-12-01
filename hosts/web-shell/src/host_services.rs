@@ -501,7 +501,7 @@ pub(crate) mod wasm_drain {
                                 match cmd {
                                     Some(bits) => {
                                         let _ = guard.set_inspector_flags_synced(
-                                            nve_backend_web::InspectorFlags::from_bits_truncate(bits),
+                                            nve_inspector_web::InspectorFlags::from_bits_truncate(bits),
                                         );
                                     }
                                     None => {
