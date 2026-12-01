@@ -65,7 +65,7 @@ const fn copy(path: &'static str, name: &'static str, count: usize, slice: Slice
 }
 
 pub const POLICY_CONSTANT_EXCEPTIONS: &[PolicyConstantException] = &[
-    copy("packages/core/host-cxx/include/nve/host/urls.hpp", "MAX_URL_BYTES", 1, Slice::S8, "openable_link hand-copies the 8 KiB deep-link URL cap"),
+    // Slice::S8 retired: urls.hpp now uses NVE_LINKING_MAX_URL_BYTES from linking_queue_abi.h.
     PolicyConstantException {
         path: "packages/core/host-java/src/main/java/dev/nve/host/ImageSource.java",
         name: "MAX_URL_BYTES",

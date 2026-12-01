@@ -19,6 +19,7 @@ mod lock;
 mod pair;
 #[cfg(all(feature = "wire", not(target_arch = "wasm32")))]
 mod pair_rpc;
+pub mod linking_c_api;
 mod publish;
 mod scene_fact_reader;
 mod scene_facts;

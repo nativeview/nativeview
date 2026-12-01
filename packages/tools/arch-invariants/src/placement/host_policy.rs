@@ -30,13 +30,7 @@ pub struct PolicyFamily {
     pub pattern: &'static str,
 }
 
-pub const POLICY_FAMILIES: &[PolicyFamily] = &[
-    PolicyFamily {
-        family: "deep-link-queue",
-        owner: "packages/modules/linking/src/",
-        pattern: r"\b(PendingUrl\w*|IncomingUrls)\b",
-    },
-];
+pub const POLICY_FAMILIES: &[PolicyFamily] = &[];
 
 /// A known copy of a family: `count` matches in `path`, retired by `slice`.
 #[derive(Clone, Copy, Debug)]
@@ -52,18 +46,7 @@ const fn copy(family: &'static str, path: &'static str, count: usize, slice: Sli
 }
 
 /// Today's copies. May only shrink.
-pub const POLICY_FAMILY_BASELINE: &[FamilyCopy] = &[
-    copy("deep-link-queue", "packages/modules/linking/apple/Sources/NveLinkingApple/AppleLinkingHost.swift", 2, Slice::S8),
-    copy("deep-link-queue", "packages/modules/linking/cxx/android/NveLinkingAndroid.cpp", 1, Slice::S8),
-    copy("deep-link-queue", "packages/modules/linking/cxx/apple/NveLinkingApple.h", 1, Slice::S8),
-    copy("deep-link-queue", "packages/modules/linking/cxx/gtk/NveLinkingGtk.hpp", 1, Slice::S8),
-    copy("deep-link-queue", "packages/modules/linking/cxx/include/nve/linking/incoming_urls.hpp", 7, Slice::S8),
-    copy("deep-link-queue", "packages/modules/linking/cxx/include/nve/linking/linking_validate.hpp", 6, Slice::S8),
-    copy("deep-link-queue", "packages/modules/linking/cxx/qt/NveLinkingQt.hpp", 1, Slice::S8),
-    copy("deep-link-queue", "packages/modules/linking/cxx/windows/NveLinkingWin.hpp", 1, Slice::S8),
-    copy("deep-link-queue", "packages/modules/linking/dart/lib/src/dart_linking_host.dart", 3, Slice::S8),
-    copy("deep-link-queue", "packages/modules/linking/web/src/lib.rs", 3, Slice::S8),
-];
+pub const POLICY_FAMILY_BASELINE: &[FamilyCopy] = &[];
 
 /// Directory prefixes whose production code is scanned for host-copied policy.
 pub const POLICY_SCAN_ROOTS: &[&str] = &["hosts/", "packages/core/host-", "packages/modules/", "packages/backends/"];

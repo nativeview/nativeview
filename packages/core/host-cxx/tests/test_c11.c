@@ -5,6 +5,7 @@
 #include "nve/generated/nve_tables.generated.h"
 #include "nve/host/api.h"
 #include "nve/host/image_cache_abi.h"
+#include "nve/host/linking_queue_abi.h"
 #include "nve/host/table_word.h"
 #include "nve/host/utf8.h"
 #include "nve/host/xxh64.h"

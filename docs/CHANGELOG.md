@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Backend Slimming S8: X9 Linking Inbound C ABI (`nve_linking_queue_*`) & `Slice::S8` Retirement
+
+- **X9 linking inbound C ABI (`packages/core/runtime/src/linking_c_api.rs`, `packages/core/host-cxx/include/nve/host/linking_queue_abi.h`)**: exposed thread-safe `nve_linking_queue_{create,destroy,enqueue,take,discard_surface,clear}` and `nve_linking_validate_url` from `libnve_runtime` with C11/C++ `NVE_STATIC_ASSERT` locks and concurrent 4-thread producer/surface-routing tests.
+- **Deleted C++ `PendingUrlQueue` state machine (`packages/modules/linking/cxx/include/nve/linking/linking_validate.hpp`)**: replaced the `std::deque` + `std::mutex` queue with a thin RAII wrapper over `nve_linking_queue_*` (automatically routing Apple, Android/JNI, GTK, Qt, and Windows Linking leaves through the Rust C ABI), and replaced the hand-copied `8192` cap in `packages/core/host-cxx/include/nve/host/urls.hpp` with `NVE_LINKING_MAX_URL_BYTES`.
+- **Retired `Slice::S8`**: removed all `Slice::S8` rows from `POLICY_FAMILY_BASELINE` and `POLICY_CONSTANT_COPIES`, and retired `Slice::S8` from `packages/tools/arch-invariants/src/placement/mod.rs`.
+
+---
+
 ## Backend Slimming S7b & S7c: Cross-Host `nve_image_cache_*` C ABI Adoption, `image_dest_rect` Scene Fact & `Slice::S7` Retirement
 
 - **Hardened X9 `nve_image_cache_*` C ABI (`packages/core/resources`, `packages/core/host-cxx`)** (`e79fbb0c1`, `ca84fa370`): linked `nve-resources` into `libnve_runtime`, added `image_cache_abi.h` with C11/C++ `NVE_IMG_STATIC_ASSERT` layout locks and `NVE_MEMORY_PRESSURE_*` constants, added thread-safe `nve_image_cache_lookup_retained` (invoking `retain_cb` under the Rust `Mutex`) and `nve_image_cache_stats`, and shared `MemoryPressureLevel::trim_target_bytes`.

@@ -6,16 +6,14 @@
 
 #include <nve/host/ascii.hpp>
 #include <nve/host/direct_hybrid.hpp>
+#include <nve/host/linking_queue_abi.h>
 #include <nve/linking/nve_deep_link_policy.generated.h>
 
 #include <cstddef>
 #include <cstdint>
-#include <deque>
-#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
-#include <utility>
 
 namespace nve::linking_cxx {
 
@@ -64,84 +62,60 @@ inline constexpr uint32_t kBroadcastSurface = 0u;
   return *trimmed;
 }
 
-/// Thread-safe bounded FIFO of validated deep links shared by every C++/ObjC++/JNI Linking leaf.
-///
-/// Every operation is `noexcept` (safe inside GLib / AppKit / JNI callbacks): a URL that fails
-/// validation, or an allocation failure, is reported as `false` and leaves the queue unchanged.
+/// Thread-safe bounded FIFO of validated deep links backed by `nve_linking_queue_*` in
+/// `libnve_runtime`. Every operation is `noexcept` (safe inside GLib / AppKit / JNI callbacks).
 class PendingUrlQueue {
  public:
-  PendingUrlQueue() = default;
+  PendingUrlQueue() noexcept : queue_(nve_linking_queue_create()) {}
+  ~PendingUrlQueue() noexcept {
+    if (queue_ != nullptr) {
+      nve_linking_queue_destroy(queue_);
+      queue_ = nullptr;
+    }
+  }
   PendingUrlQueue(const PendingUrlQueue&) = delete;
   PendingUrlQueue& operator=(const PendingUrlQueue&) = delete;
 
-  /// Validates `url` and appends it for `target` (`0` = broadcast), evicting the oldest entry
-  /// when full.
   [[nodiscard]] bool try_enqueue(std::string_view url, uint32_t target) noexcept {
-    return push(url, target, false);
+    return queue_ != nullptr &&
+           nve_linking_queue_enqueue(queue_, target, reinterpret_cast<const uint8_t*>(url.data()),
+                                     url.size(), 0u) != 0u;
   }
 
-  /// Launch-URL replay: like `try_enqueue`, but a no-op (still `true`) while the identical
-  /// `(target, url)` entry is pending, so a recreated runtime never sees it twice.
   [[nodiscard]] bool try_enqueue_launch(std::string_view url, uint32_t target) noexcept {
-    return push(url, target, true);
+    return queue_ != nullptr &&
+           nve_linking_queue_enqueue(queue_, target, reinterpret_cast<const uint8_t*>(url.data()),
+                                     url.size(), 1u) != 0u;
   }
 
-  /// Pops the oldest entry targeted at `surface_id` or broadcast.
   [[nodiscard]] std::optional<std::string> take(uint32_t surface_id) noexcept {
-    std::lock_guard<std::mutex> lock(mu_);
-    for (auto it = entries_.begin(); it != entries_.end(); ++it) {
-      if (it->target == kBroadcastSurface || it->target == surface_id) {
-        std::optional<std::string> url(std::move(it->url));
-        entries_.erase(it);
-        return url;
-      }
+    if (queue_ == nullptr) return std::nullopt;
+    uint8_t buf[NVE_LINKING_MAX_URL_BYTES];
+    size_t len = 0u;
+    if (nve_linking_queue_take(queue_, surface_id, buf, sizeof(buf), &len) == 0u) {
+      return std::nullopt;
     }
-    return std::nullopt;
+    try {
+      return std::string(reinterpret_cast<const char*>(buf), len);
+    } catch (...) {
+      return std::nullopt;
+    }
   }
 
-  /// Drops every entry targeted at the destroyed `surface_id` (broadcast entries stay).
   void discard_surface(uint32_t surface_id) noexcept {
-    if (surface_id == kBroadcastSurface) return;
-    std::lock_guard<std::mutex> lock(mu_);
-    std::erase_if(entries_, [surface_id](const Entry& e) { return e.target == surface_id; });
+    if (queue_ != nullptr) nve_linking_queue_discard_surface(queue_, surface_id);
   }
 
   [[nodiscard]] size_t size() const noexcept {
-    std::lock_guard<std::mutex> lock(mu_);
-    return entries_.size();
+    return queue_ != nullptr ? nve_linking_queue_len(queue_) : 0u;
   }
 
   void clear() noexcept {
-    std::lock_guard<std::mutex> lock(mu_);
-    entries_.clear();
+    if (queue_ != nullptr) nve_linking_queue_clear(queue_);
   }
 
  private:
-  struct Entry {
-    uint32_t target = kBroadcastSurface;
-    std::string url;
-  };
-
-  bool push(std::string_view raw, uint32_t target, bool launch) noexcept {
-    const auto url = try_validate_linking_url(raw);
-    if (!url.has_value()) return false;
-    try {
-      std::lock_guard<std::mutex> lock(mu_);
-      if (launch) {
-        for (const Entry& e : entries_) {
-          if (e.target == target && e.url == *url) return true;
-        }
-      }
-      if (entries_.size() >= NVE_MAX_PENDING_URLS) entries_.pop_front();
-      entries_.push_back(Entry{target, std::string(*url)});
-      return true;
-    } catch (...) {
-      return false;
-    }
-  }
-
-  mutable std::mutex mu_;
-  std::deque<Entry> entries_;
+  NveLinkingQueue* queue_ = nullptr;
 };
 
 /// Returns the RFC 3986 scheme prefix of an already-validated URL slice.

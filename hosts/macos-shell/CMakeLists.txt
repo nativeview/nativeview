@@ -162,7 +162,7 @@ add_test(NAME macos_os_modules_test COMMAND nve_macos_os_modules_test)
 add_executable(nve_linking_pending_url_queue_test
   "${NVE_MODULES_DIR}/linking/cxx/tests/pending_url_queue_test.cpp")
 target_compile_options(nve_linking_pending_url_queue_test PRIVATE -Wall -Wextra -Werror)
-target_link_libraries(nve_linking_pending_url_queue_test PRIVATE nve::linking_cxx)
+target_link_libraries(nve_linking_pending_url_queue_test PRIVATE nve::linking_cxx nve::runtime)
 add_test(NAME linking_pending_url_queue_test COMMAND nve_linking_pending_url_queue_test)
 
 add_executable(nve_macos_desktop_menu_test tests/macos_desktop_menu_test.mm)

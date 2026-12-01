@@ -308,7 +308,7 @@ fn host_policy_rejects_copies() {
     let v = check_policy_constants(POLICIES, POLICY_CONSTANT_EXCEPTIONS, &copied);
     assert!(v.iter().any(|v| v.reason.contains("MAX_URL_BYTES")), "[INV:host-policy-single-source] a hand-copied constant must fail: {:?}", reasons(&v));
 
-    let e = POLICY_CONSTANT_EXCEPTIONS.iter().find(|e| e.retired_by == Some(Slice::S8)).expect("a retiring row");
+    let e = POLICY_CONSTANT_EXCEPTIONS.iter().find(|e| e.retired_by.is_some()).expect("a retiring row");
     let (_, text) = scan_host_language_sources(repo_index()).into_iter().find(|(r, _)| r == e.path).expect("excepted file is scanned");
     let grown = vec![(e.path.to_string(), format!("{text}\ninline constexpr size_t kMaxUrlBytes2 = 8192u;\n"))];
     let v = check_policy_constants(POLICIES, &[*e], &grown);
