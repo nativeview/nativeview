@@ -197,8 +197,11 @@ impl<'a> Decls<'_, 'a> {
         let t = self.t;
         if t.is(k, "(") {
             let close = t.partner(k).unwrap_or(k);
-            for m in k + 1..close {
-                if matches!(t.text(m + 1), "," | ")" | ":") && !matches!(t.prev(m), "." | ":") {
+            for (a, b) in self.segments(k, close) {
+                let end = self.find_top(a, b, &[":"]);
+                if t.is(a, "(") {
+                    self.simple_or_tuple(a);
+                } else if let Some(m) = (a..end).rev().find(|&m| t.is_ident(m) && t.prev(m) != ".") {
                     self.add(m);
                 }
             }
@@ -256,7 +259,19 @@ impl<'a> Decls<'_, 'a> {
                 break;
             }
             if t.is(j, ":") {
-                j = self.find_top(j + 1, j + 16, &[",", "->"]);
+                j += 1;
+                let mut angle = 0i32;
+                let limit = (j + 24).min(t.len());
+                while j < limit {
+                    match t.text(j) {
+                        "(" | "[" | "{" => j = self.partner_before(j, limit).unwrap_or(limit),
+                        "<" => angle += 1,
+                        ">" => angle = (angle - 1).max(0),
+                        "," | "->" if angle == 0 => break,
+                        _ => {}
+                    }
+                    j += 1;
+                }
             }
             if !t.is(j, ",") {
                 break;
@@ -270,6 +285,29 @@ impl<'a> Decls<'_, 'a> {
 
     // ----- TS / JS
 
+    /// Bindings inside a `{ ... }` / `[ ... ]` destructuring pattern, skipping `=` default values.
+    fn script_pattern(&mut self, open: usize, close: usize) {
+        let t = self.t;
+        let mut m = open + 1;
+        while m < close {
+            match t.text(m) {
+                "=" => m = self.find_top(m + 1, close, &[","]),
+                "{" | "[" => {
+                    let end = self.partner_before(m, close).unwrap_or(close);
+                    if !(t.is(m, "[") && t.is(end + 1, ":")) {
+                        self.script_pattern(m, end);
+                    }
+                    m = end;
+                }
+                _ if t.is_ident(m) && matches!(t.text(m + 1), "," | "}" | "]" | "=") && t.prev(m) != "." => {
+                    self.add(m);
+                }
+                _ => {}
+            }
+            m += 1;
+        }
+    }
+
     /// One parameter / declarator: `x`, `...rest`, `{ a, b: c = 1 }`, `[x, y]`.
     fn script_item(&mut self, a: usize, b: usize) {
         let t = self.t;
@@ -279,11 +317,7 @@ impl<'a> Decls<'_, 'a> {
         }
         if matches!(t.text(k), "{" | "[") {
             let close = self.partner_before(k, b.max(k + 1) + 1).unwrap_or(k);
-            for m in k + 1..close {
-                if t.is_ident(m) && matches!(t.text(m + 1), "," | "}" | "]" | "=") && t.prev(m) != "." {
-                    self.add(m);
-                }
-            }
+            self.script_pattern(k, close);
         } else if t.text(k) != "this" {
             self.add(k);
         }

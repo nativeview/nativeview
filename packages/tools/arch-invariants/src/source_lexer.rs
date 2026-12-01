@@ -153,23 +153,37 @@ pub(crate) struct RustPositions<'a> {
     text: &'a str,
     /// Byte offset of every line start (line 1 after a byte order mark the lexer drops).
     line_starts: Vec<usize>,
-    ascii: bool,
+    /// Whether each line is pure ASCII (computed once alongside `line_starts`).
+    line_ascii: Vec<bool>,
 }
 
 impl<'a> RustPositions<'a> {
     pub(crate) fn new(text: &'a str) -> Self {
         let bom = if text.starts_with('\u{feff}') { '\u{feff}'.len_utf8() } else { 0 };
         let mut line_starts = vec![bom];
-        line_starts.extend(text.bytes().enumerate().filter_map(|(i, b)| (b == b'\n').then_some(i + 1)));
-        Self { text, line_starts, ascii: text.is_ascii() }
+        let mut line_ascii = Vec::new();
+        let mut ascii = true;
+        for (i, &b) in text.as_bytes().iter().enumerate().skip(bom) {
+            if b == b'\n' {
+                line_ascii.push(ascii);
+                ascii = true;
+                line_starts.push(i + 1);
+            } else {
+                ascii &= b < 0x80;
+            }
+        }
+        line_ascii.push(ascii);
+        Self { text, line_starts, line_ascii }
     }
 
     pub(crate) fn at(&self, lc: proc_macro2::LineColumn) -> usize {
-        let start = self.line_starts.get(lc.line.saturating_sub(1)).copied().unwrap_or(self.text.len());
-        if self.ascii {
+        let line = lc.line.saturating_sub(1);
+        let start = self.line_starts.get(line).copied().unwrap_or(self.text.len());
+        if self.line_ascii.get(line).copied().unwrap_or(true) {
             return (start + lc.column).min(self.text.len());
         }
-        self.text[start..].char_indices().nth(lc.column).map_or(self.text.len(), |(o, _)| start + o)
+        let end = self.line_starts.get(line + 1).copied().unwrap_or(self.text.len());
+        self.text[start..end].char_indices().nth(lc.column).map_or(end, |(o, _)| start + o)
     }
 
     /// The byte range of a leaf token (a group's whole span); punctuation is one ASCII byte and

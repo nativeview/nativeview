@@ -227,3 +227,138 @@ fn baseline_matches_exact_member_sets_and_flags_stale_entries() {
     let bad = evaluate(2, Vec::new(), &[unsorted]);
     assert_eq!(bad.active_violations.len(), 2, "unsorted and stale: {:?}", bad.active_violations);
 }
+
+#[test]
+fn named_args_struct_fields_selectors_and_macros_are_not_alpha_renamed() {
+    // Swift named argument labels must stay distinct even when colliding with the parameter name,
+    // while ternary expressions (`cond ? a : b`) still alpha-rename normally.
+    let swift = |label: &str, param: &str| {
+        format!(
+            "func layout(_ {param}: Double, flag: Bool) -> Double {{\n  let clamped = flag ? {param} : 0.0\n  let res = apply({label}: {param}, fallback: clamped)\n  return res + clamped * 2.0 + 1.0\n}}\n"
+        )
+    };
+    assert_none(&[("a/A.swift", &swift("width", "width")), ("b/B.swift", &swift("height", "height"))]);
+    assert_groups(
+        &[("a/A.swift", &swift("width", "width")), ("b/B.swift", &swift("width", "size"))],
+        &[(Rule::SameBody, &["layout", "layout"])],
+    );
+
+    // Kotlin named arguments (`apply(width = width)` vs `apply(height = height)`).
+    let kotlin = |label: &str, param: &str| {
+        format!(
+            "fun layout({param}: Int, extra: Int): Int {{\n  val scaled = {param} * 2 + extra\n  val res = apply({label} = {param}, fallback = scaled)\n  return res + scaled * 3 + extra + 1\n}}\n"
+        )
+    };
+    assert_none(&[("a/A.kt", &kotlin("width", "width")), ("b/B.kt", &kotlin("height", "height"))]);
+    assert_groups(
+        &[("a/A.kt", &kotlin("width", "width")), ("b/B.kt", &kotlin("width", "size"))],
+        &[(Rule::SameBody, &["layout", "layout"])],
+    );
+
+    // Rust struct literals (`Rect { left: left }` vs `Rect { right: right }`) and shorthand
+    // (`let Rect { width } = r` vs `let Rect { height } = r`).
+    let rust_lit = |field: &str, param: &str| {
+        format!(
+            "fn make_rect({param}: u32, extra: u32) -> Rect {{\n    let adjusted = {param}.saturating_add(extra) + 1;\n    let out = Rect {{ {field}: {param}, top: adjusted }};\n    out.normalize(adjusted)\n}}\n"
+        )
+    };
+    assert_none(&[("a/src/a.rs", &rust_lit("left", "left")), ("b/src/b.rs", &rust_lit("right", "right"))]);
+    assert_groups(
+        &[("a/src/a.rs", &rust_lit("left", "left")), ("b/src/b.rs", &rust_lit("left", "edge"))],
+        &[(Rule::SameBody, &["make_rect", "make_rect"])],
+    );
+
+    let rust_short = |field: &str, rect: &str, pad: &str| {
+        format!(
+            "fn measure({rect}: Rect, {pad}: u32) -> u32 {{\n    let Rect {{ {field} }} = {rect};\n    let total = {field}.saturating_add({pad}) * 2;\n    if total > 10 {{ total }} else {{ {field} }}\n}}\n"
+        )
+    };
+    assert_none(&[("a/src/a.rs", &rust_short("width", "r", "pad")), ("b/src/b.rs", &rust_short("height", "r", "pad"))]);
+    assert_groups(
+        &[("a/src/a.rs", &rust_short("width", "r", "pad")), ("b/src/b.rs", &rust_short("width", "rect", "margin"))],
+        &[(Rule::SameBody, &["measure", "measure"])],
+    );
+    // A plain block `{ ident }` (not a struct literal/pattern) still alpha-renames.
+    let rust_block_a = "fn pick(flag: bool, width: u32, extra: u32) -> u32 {\n    let doubled = width.saturating_add(extra) * 2 + extra + width * 3 + 1;\n    if flag { width } else { doubled }\n}\n";
+    let rust_block_b = "fn choose(cond: bool, height: u32, pad: u32) -> u32 {\n    let twice = height.saturating_add(pad) * 2 + pad + height * 3 + 1;\n    if cond { height } else { twice }\n}\n";
+    assert_groups(&[("a/src/a.rs", rust_block_a), ("b/src/b.rs", rust_block_b)], &[(Rule::SameBody, &["pick", "choose"])]);
+
+    // JS/TS object literal and destructuring shorthand.
+    let ts_short = |prop: &str, src: &str, extra: &str| {
+        format!(
+            "function readBox({src}: Box, {extra}: number): number {{\n  const {{ {prop} }} = {src};\n  const out = {{ {prop}, value: {extra} * 2 }};\n  return out.{prop} + out.value + {extra};\n}}\n"
+        )
+    };
+    assert_none(&[("a/a.ts", &ts_short("width", "box", "pad")), ("b/b.ts", &ts_short("height", "box", "pad"))]);
+    assert_groups(
+        &[("a/a.ts", &ts_short("width", "box", "pad")), ("b/b.ts", &ts_short("width", "rect", "margin"))],
+        &[(Rule::SameBody, &["readBox", "readBox"])],
+    );
+
+    // Objective-C selector colliding with parameter name (`[self.label title:title]` vs `[self.label name:name]`).
+    let objc = |sel: &str, param: &str| {
+        format!(
+            "@implementation NveLabel\n- (void)apply:(NSString *){param} animated:(BOOL)flag {{\n  [self.label {sel}:{param}];\n  [self.label setNeedsDisplay];\n  if (flag) {{ [self.layer removeAllAnimations]; }}\n  [self.delegate viewDidChange:self];\n}}\n@end\n"
+        )
+    };
+    assert_none(&[("a/A.mm", &objc("title", "title")), ("b/B.mm", &objc("name", "name"))]);
+    assert_groups(
+        &[("a/A.mm", &objc("title", "title")), ("b/B.mm", &objc("title", "text"))],
+        &[(Rule::SameBody, &["NveLabel::apply:animated:", "NveLabel::apply:animated:"])],
+    );
+
+    // Rust macro invocation colliding with local variable name (`let vec = ...; vec![1]`).
+    let rust_macro = |name: &str, mac: &str| {
+        format!(
+            "fn build({name}: usize, limit: usize) -> Vec<usize> {{\n    let {name} = {name}.min(limit);\n    let mut out = {mac}![1, 2, 3, {name}];\n    out.push(limit);\n    out\n}}\n"
+        )
+    };
+    assert_none(&[("a/src/a.rs", &rust_macro("vec", "vec")), ("b/src/b.rs", &rust_macro("list", "list"))]);
+    assert_groups(
+        &[("a/src/a.rs", &rust_macro("vec", "vec")), ("b/src/b.rs", &rust_macro("items", "vec"))],
+        &[(Rule::SameBody, &["build", "build"])],
+    );
+}
+
+#[test]
+fn semicolon_free_kotlin_data_class_and_objc_interface_do_not_leak_scope() {
+    let kotlin = "data class Point(val x: Int, val y: Int)\ninterface Source {\n    fun close() { println(\"closed\") }\n}\nclass Impl {\n    fun run() { println(\"run\") }\n}\nenum class Kind {\n    A;\n    fun label(): String { return \"a\" }\n}\n";
+    assert_eq!(
+        defs("a/Point.kt", kotlin),
+        [
+            ("Source::close".to_string(), false),
+            ("Impl::run".to_string(), false),
+            ("Kind::label".to_string(), false),
+        ]
+    );
+
+    let objc = "@interface NveCameraDeviceInfo : NSObject\n@end\nnamespace {\nstatic int helper(int x) { return x + 1; }\n}\n";
+    assert_eq!(defs("a/Cam.mm", objc), [("helper".to_string(), true)]);
+}
+
+#[test]
+fn script_default_values_and_kotlin_generic_destructuring_do_not_leak_bindings() {
+    // `DEFAULT_A` / `DEFAULT_B` in destructuring defaults are values, not declared locals.
+    let ts = |default_const: &str, obj: &str, extra: &str| {
+        format!(
+            "function parseConfig({obj}: any, {extra}: number): number {{\n  const {{ a = {default_const} }} = {obj};\n  const v = a + {default_const} + {extra} * 2;\n  return v > 0 ? v : {default_const};\n}}\n"
+        )
+    };
+    assert_none(&[("a/a.ts", &ts("DEFAULT_A", "obj", "extra")), ("b/b.ts", &ts("DEFAULT_B", "obj", "extra"))]);
+    assert_groups(
+        &[("a/a.ts", &ts("DEFAULT_A", "obj", "extra")), ("b/b.ts", &ts("DEFAULT_A", "cfg", "pad"))],
+        &[(Rule::SameBody, &["parseConfig", "parseConfig"])],
+    );
+
+    // `String` / `Long` inside `val (a: Map<String, Int>, b: Int)` are type arguments, not locals.
+    let kotlin = |ty: &str, a: &str, b: &str| {
+        format!(
+            "fun inspect(pair: Pair<Map<{ty}, Int>, Int>, fallback: Int): Int {{\n  val ({a}: Map<{ty}, Int>, {b}: Int) = pair\n  val tag = {ty}::class.java.simpleName.length\n  return {a}.size + {b} + tag + fallback\n}}\n"
+        )
+    };
+    assert_none(&[("a/A.kt", &kotlin("String", "a", "b")), ("b/B.kt", &kotlin("Long", "a", "b"))]);
+    assert_groups(
+        &[("a/A.kt", &kotlin("String", "a", "b")), ("b/B.kt", &kotlin("String", "map", "count"))],
+        &[(Rule::SameBody, &["inspect", "inspect"])],
+    );
+}

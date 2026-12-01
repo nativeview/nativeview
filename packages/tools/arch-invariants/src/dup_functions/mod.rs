@@ -82,13 +82,19 @@ pub fn function_records(rel: &str, lang: Lang, text: &str, buf: &mut Vec<u8>) ->
     let newlines: Vec<usize> = text.bytes().enumerate().filter_map(|(i, b)| (b == b'\n').then_some(i)).collect();
     defs.iter()
         .map(|def| {
-            let declared = bindings::declared(lang, &t, def);
+            let tokens = def.end - def.body + 1;
+            let hash = if tokens < R2_MIN_TOKENS || (!def.is_free && tokens < R1_MIN_TOKENS) {
+                0
+            } else {
+                let declared = bindings::declared(lang, &t, def);
+                fingerprint::body_hash(lang, &t, def, &declared, buf)
+            };
             FnRecord {
                 path: rel.to_string(),
                 name: def.name.clone(),
                 line: newlines.partition_point(|&nl| nl < def.offset as usize) + 1,
-                tokens: def.end - def.body + 1,
-                hash: fingerprint::body_hash(lang, &t, def, &declared, buf),
+                tokens,
+                hash,
                 is_free: def.is_free,
                 family: fingerprint::Family::of(lang),
             }

@@ -190,8 +190,8 @@ final class NveAppleParityTests: XCTestCase {
         m.scene = s
 
         // DrawList: clear green, plus an oversized blue rect extending past canvas bounds (must be clipped!).
-        let green = packRgba(16, 200, 64)
-        let blue = packRgba(20, 80, 240)
+        let green = Rgba.pack(16, 200, 64)
+        let blue = Rgba.pack(20, 80, 240)
         let drawBytes = encodeDrawListWords([
             2,
             NveDrawListOpcode.clear.rawValue, green,
@@ -230,7 +230,7 @@ final class NveAppleParityTests: XCTestCase {
         XCTAssertEqual(badPx.1, 0, accuracy: 2)
 
         // In-place resource rewrite listed in `dirtyResources` invalidates cached draw list.
-        let redBytes = encodeDrawListWords([1, NveDrawListOpcode.clear.rawValue, packRgba(240, 20, 20)])
+        let redBytes = encodeDrawListWords([1, NveDrawListOpcode.clear.rawValue, Rgba.pack(240, 20, 20)])
         m.resources[7] = redBytes
         m.frameId = 2
         m.dirtyResources = [7]
@@ -487,10 +487,10 @@ final class NveAppleParityTests: XCTestCase {
         }
         m.scene = s
 
-        let blue = packRgba(20, 60, 240)
+        let blue = Rgba.pack(20, 60, 240)
         m.resources[19] = encodeDrawListWords([
             2,
-            NveDrawListOpcode.clear.rawValue, packRgba(0, 0, 0, 0),
+            NveDrawListOpcode.clear.rawValue, Rgba.pack(0, 0, 0, 0),
             NveDrawListOpcode.fillRect.rawValue, Float(20).bitPattern, Float(20).bitPattern, Float(20).bitPattern, Float(20).bitPattern, blue,
         ])
         m.resourceKinds[19] = NveDrawList.kind.value

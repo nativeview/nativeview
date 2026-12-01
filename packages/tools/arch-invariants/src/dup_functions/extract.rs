@@ -125,12 +125,17 @@ impl<'a> Extractor<'_, 'a> {
             if t.prev(i) == "@" {
                 match t.text(i) {
                     "implementation" => self.objc_impl = t.is_ident(i + 1).then(|| t.text(i + 1)),
-                    "end" => self.objc_impl = None,
+                    "end" => {
+                        self.objc_impl = None;
+                        self.pending = None;
+                    }
                     _ => {}
                 }
             }
-            if self.bracket_depth == 0 && self.pending.is_none() {
-                self.pending = self.scope_keyword(i);
+            if self.bracket_depth == 0
+                && let Some(scope) = self.scope_keyword(i)
+            {
+                self.pending = Some(scope);
             }
         }
         if let Some(def) = self.function_at(i) {
@@ -154,8 +159,22 @@ impl<'a> Extractor<'_, 'a> {
     /// What `{` the keyword at `i` announces.
     fn scope_keyword(&self, i: usize) -> Option<Scope<'a>> {
         let t = self.t;
-        // `template <class T>`, `Foo.class`, `Foo::class`.
+        // `template <class T>`, `Foo.class`, `Foo::class`, `enum class`, Swift `class func`/`var`/`let`, Rust `fn(...)` / `-> impl`.
         if matches!(t.prev(i), "<" | "," | "." | "::" | "?.") {
+            return None;
+        }
+        if matches!(t.text(i), "class" | "struct") && matches!(t.prev(i), "enum" | "record") {
+            return None;
+        }
+        if self.lang == Lang::Swift
+            && t.is(i, "class")
+            && (t.prev(i) == ":" || matches!(t.text(i + 1), "func" | "var" | "let" | "subscript"))
+        {
+            return None;
+        }
+        if self.lang == Lang::Rust
+            && ((t.is(i, "fn") && !t.is_ident(i + 1)) || (t.is(i, "impl") && matches!(t.prev(i), "->" | ":")))
+        {
             return None;
         }
         let objc = t.prev(i) == "@";

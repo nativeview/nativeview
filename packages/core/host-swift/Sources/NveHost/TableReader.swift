@@ -246,11 +246,6 @@ public struct Rgba: Hashable, Sendable {
     public var a: UInt8 { UInt8(truncatingIfNeeded: packed >> 24) }
 }
 
-/// Packs 8-bit `r, g, b, a` channels into little-endian `RGBA8888` (`0xAABBGGRR`).
-public func packRgba(_ r: UInt8, _ g: UInt8, _ b: UInt8, _ a: UInt8 = 255) -> UInt32 {
-    Rgba.pack(r, g, b, a)
-}
-
 /// Two-word string reference `{offset, len}` into the scene text slab.
 public struct StrSpan: Hashable, Sendable {
     public let offset: UInt32

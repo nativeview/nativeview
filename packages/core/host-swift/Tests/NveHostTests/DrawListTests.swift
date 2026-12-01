@@ -42,8 +42,8 @@ private struct RecordingDrawListSink: NveDrawListSink {
 
 final class DrawListTests: XCTestCase {
     private func buildAll8Ops() -> [UInt8] {
-        let c1 = packRgba(1, 2, 3, 4)
-        let white = packRgba(255, 255, 255)
+        let c1 = Rgba.pack(1, 2, 3, 4)
+        let white = Rgba.pack(255, 255, 255)
         return packWords([
             8,
             NveDrawListOpcode.clear.rawValue, c1,
@@ -67,8 +67,8 @@ final class DrawListTests: XCTestCase {
     }
 
     func testPackRgbaAndRunOnMainHelpers() {
-        XCTAssertEqual(packRgba(0x11, 0x22, 0x33, 0x44), 0x4433_2211)
-        XCTAssertEqual(packRgba(0x11, 0x22, 0x33), 0xFF33_2211)
+        XCTAssertEqual(Rgba.pack(0x11, 0x22, 0x33, 0x44), 0x4433_2211)
+        XCTAssertEqual(Rgba.pack(0x11, 0x22, 0x33), 0xFF33_2211)
         let color = Rgba(r: 0xAA, g: 0xBB, b: 0xCC, a: 0xDD)
         XCTAssertEqual(color.packed, 0xDDCC_BBAA)
         XCTAssertEqual(color.r, 0xAA)

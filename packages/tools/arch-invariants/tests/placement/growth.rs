@@ -79,6 +79,24 @@ fn growth_is_detected_and_needs_a_justification() {
     assert_eq!(growth_keys("STATIC_TOKENS", &tokens(r#""golden", "tv""#), &tokens(r#""golden""#)), ["STATIC_TOKENS tv (removed from a grow-only table)"]);
     assert!(growth_keys("STATIC_TOKENS", &tokens(r#""golden""#), &tokens(r#""golden", "lru""#)).is_empty());
 
+    let dup = |rows: &str| format!("pub const BASELINE: &[BaselineEntry] = &[{rows}];");
+    let wake = r#"&[("packages/framework/query-dioxus/src/bridge.rs", "WakeNotifier::notify"), ("packages/framework/sync-dioxus/src/bridge.rs", "WakeNotifier::notify")]"#;
+    let extra = r#"&[("a/a.rs", "foo"), ("b/b.rs", "foo")]"#;
+    let dup_base = dup(&format!("{wake}, {wake}"));
+    let dup_added = dup(&format!("{extra}, {wake}, {wake}"));
+    let dup_multi = dup(&format!("{wake}, {wake}, {wake}"));
+    let dup_shrunk = dup(wake);
+    assert_eq!(growth_keys("BASELINE", &dup_base, &dup_added), ["BASELINE a/a.rs(foo), b/b.rs(foo) (new row)"]);
+    assert_eq!(
+        growth_keys("BASELINE", &dup_base, &dup_multi),
+        ["BASELINE packages/framework/query-dioxus/src/bridge.rs(WakeNotifier::notify), packages/framework/sync-dioxus/src/bridge.rs(WakeNotifier::notify) (raised 2 → 3)"]
+    );
+    assert!(growth_keys("BASELINE", &dup_base, &dup_shrunk).is_empty(), "lowering multiset cardinality is shrinking");
+    let dup_table = RATCHET_TABLES.iter().find(|t| t.constant == "BASELINE").expect("BASELINE table");
+    let dup_growths = table_growth(dup_table, &table_rows(&dup_base, dup_table).expect("base"), &table_rows(&dup_added, dup_table).expect("head"));
+    let dup_v = check_growth(&dup_growths, &[]);
+    assert!(dup_v.iter().any(|v| v.reason.contains("Placement-Growth: BASELINE a/a.rs(foo), b/b.rs(foo): <reason>")), "{:?}", reasons(&dup_v));
+
     let t = RATCHET_TABLES.iter().find(|t| t.constant == "BACKEND_PROD_LOC").expect("table");
     let growths = table_growth(t, &table_rows(&loc("1"), t).expect("rows"), &table_rows(&loc("2"), t).expect("rows"));
     let v = check_growth(&growths, &[]);
@@ -168,6 +186,15 @@ fn growth_scan_reads_git_history() {
     let renamed = commit(root, &[(&ratchet, &loc(11)), (&host, "pub const HOST_PROD_LOC: &[LocCeiling] = &[(\"hosts/qt-shell\", 5)];\n")], "rename");
     let (keys, ..) = growth_keys_of(scan_growth(root, inputs(&justified, Some(&renamed))));
     assert_eq!(keys, ["HOST_PROD_LOC (new table)"], "a table absent at the base (new or renamed) is growth");
+
+    let dup_file = "packages/tools/arch-invariants/src/dup_functions/baseline.rs";
+    let dup_base_src = "pub const BASELINE: &[BaselineEntry] = &[&[(\"a.rs\", \"f\"), (\"b.rs\", \"f\")]];\n";
+    let dup_grown_src = "pub const BASELINE: &[BaselineEntry] = &[&[(\"a.rs\", \"f\"), (\"b.rs\", \"f\")], &[(\"c.rs\", \"g\"), (\"d.rs\", \"g\")]];\n";
+    let dup_base_commit = commit(root, &[(dup_file, dup_base_src)], "dup base");
+    let dup_grown_commit = commit(root, &[(dup_file, dup_grown_src)], "dup grown");
+    let (keys, just, _) = growth_keys_of(scan_growth(root, inputs(&dup_base_commit, Some(&dup_grown_commit))));
+    assert_eq!(keys, ["BASELINE c.rs(g), d.rs(g)"]);
+    assert!(just.is_empty());
 
     let missing = scan_growth(root, inputs("0123456789012345678901234567890123456789", None));
     assert!(matches!(missing, GrowthScan::Skipped { required: true, .. }), "{missing:?}");

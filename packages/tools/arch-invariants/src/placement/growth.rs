@@ -34,7 +34,7 @@
 //! `NVE_PLACEMENT_BASE` is set or `CI` is truthy (the macOS and Windows CI jobs, shallow clones,
 //! exclude the test instead).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::Command;
 
@@ -103,6 +103,16 @@ fn first_str_row(atoms: &[Atom]) -> Option<Row> {
     Some(Row { key: (*strs(atoms).first()?).to_string(), grade: String::new(), size: first_int(atoms) })
 }
 
+/// `dup_functions::BASELINE` entries (`&[(path, fn_name), ...]`), with multiset cardinality in `size`.
+fn dup_baseline_row(atoms: &[Atom]) -> Option<Row> {
+    let ss = strs(atoms);
+    if ss.len() < 2 || !ss.len().is_multiple_of(2) {
+        return None;
+    }
+    let key = ss.as_chunks::<2>().0.iter().map(|[path, name]| format!("{path}({name})")).collect::<Vec<_>>().join(", ");
+    Some(Row { key, grade: String::new(), size: Some(1) })
+}
+
 const fn table(file: &'static str, constant: &'static str, direction: Direction, row: fn(&[Atom]) -> Option<Row>) -> RatchetTable {
     RatchetTable { file, constant, direction, row }
 }
@@ -117,6 +127,7 @@ pub const RATCHET_TABLES: &[RatchetTable] = &[
     table("packages/tools/arch-invariants/src/placement/host_policy.rs", "POLICY_FAMILY_BASELINE", Direction::ShrinkOnly, pair_row),
     table("packages/tools/arch-invariants/src/placement/policy_constants.rs", "POLICY_CONSTANT_EXCEPTIONS", Direction::ShrinkOnly, pair_row),
     table("packages/tools/arch-invariants/src/placement/policy_reads.rs", "POLICY_READ_GAPS", Direction::ShrinkOnly, pair_row),
+    table("packages/tools/arch-invariants/src/dup_functions/baseline.rs", "BASELINE", Direction::ShrinkOnly, dup_baseline_row),
 ];
 
 fn atoms(expr: &syn::Expr, out: &mut Vec<Atom>) {
@@ -158,17 +169,20 @@ pub fn table_rows(source: &str, t: &RatchetTable) -> Option<BTreeMap<String, Row
         expr = &r.expr;
     }
     let syn::Expr::Array(arr) = expr else { return None };
-    Some(
-        arr.elems
-            .iter()
-            .filter_map(|e| {
-                let mut a = Vec::new();
-                atoms(e, &mut a);
-                (t.row)(&a)
+    let mut rows: BTreeMap<String, Row> = BTreeMap::new();
+    for e in &arr.elems {
+        let mut a = Vec::new();
+        atoms(e, &mut a);
+        let Some(row) = (t.row)(&a) else { continue };
+        rows.entry(row.key.clone())
+            .and_modify(|existing| {
+                if let (Some(was), Some(add)) = (existing.size, row.size) {
+                    existing.size = Some(was.saturating_add(add));
+                }
             })
-            .map(|r| (r.key.clone(), r))
-            .collect(),
-    )
+            .or_insert(row);
+    }
+    Some(rows)
 }
 
 /// One unjustified-until-proven growth: `key` is `<CONSTANT> <row key>`.
@@ -267,15 +281,19 @@ pub fn trailer_justifications(root: &Path, range: &str) -> Vec<String> {
 }
 
 /// Every [`RATCHET_TABLES`] constant's source file at `commit`, found by constant name in any
-/// `.rs` file of the placement directory.
+/// `.rs` file of the directories holding ratcheted tables.
 fn tables_at(root: &Path, commit: &str) -> BTreeMap<&'static str, String> {
-    let dir = RATCHET_TABLES[0].file.rsplit_once('/').map_or("", |(d, _)| d);
-    let files = git(root, &["ls-tree", "--name-only", &format!("{commit}:{dir}")]).unwrap_or_default();
-    let sources: Vec<String> = files
-        .lines()
-        .filter(|f| f.ends_with(".rs"))
-        .filter_map(|f| git(root, &["show", &format!("{commit}:{dir}/{f}")]))
-        .collect();
+    let dirs: BTreeSet<&str> = RATCHET_TABLES.iter().filter_map(|t| t.file.rsplit_once('/').map(|(d, _)| d)).collect();
+    let mut sources: Vec<String> = Vec::new();
+    for dir in dirs {
+        let files = git(root, &["ls-tree", "--name-only", &format!("{commit}:{dir}")]).unwrap_or_default();
+        sources.extend(
+            files
+                .lines()
+                .filter(|f| f.ends_with(".rs"))
+                .filter_map(|f| git(root, &["show", &format!("{commit}:{dir}/{f}")])),
+        );
+    }
     RATCHET_TABLES
         .iter()
         .filter_map(|t| {

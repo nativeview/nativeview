@@ -218,16 +218,16 @@ final class NveDrawListImageAccessibilityTests: XCTestCase {
     @MainActor
     func testDrawListRendererPaintsAll8OpcodesAndHandlesBase64Fallback() throws {
         var b = DrawListBuilder()
-        b.clear(packRgba(10, 20, 30))
-        b.fillRect(4, 4, 24, 24, packRgba(220, 38, 38))
-        b.fillRoundedRect(34, 4, 24, 24, 6, packRgba(16, 185, 129))
-        b.fillCircle(76, 16, 10, packRgba(37, 99, 235))
-        b.strokeLine(4, 42, 92, 42, 4, packRgba(245, 158, 11))
-        b.strokePolyline([(6, 62), (48, 52), (90, 62)], 4, packRgba(236, 72, 153))
+        b.clear(Rgba.pack(10, 20, 30))
+        b.fillRect(4, 4, 24, 24, Rgba.pack(220, 38, 38))
+        b.fillRoundedRect(34, 4, 24, 24, 6, Rgba.pack(16, 185, 129))
+        b.fillCircle(76, 16, 10, Rgba.pack(37, 99, 235))
+        b.strokeLine(4, 42, 92, 42, 4, Rgba.pack(245, 158, 11))
+        b.strokePolyline([(6, 62), (48, 52), (90, 62)], 4, Rgba.pack(236, 72, 153))
         b.clipRect(10, 70, 30, 20)
-        b.fillRect(0, 70, 96, 20, packRgba(255, 255, 255))
+        b.fillRect(0, 70, 96, 20, Rgba.pack(255, 255, 255))
         b.restoreClip()
-        b.fillRect(70, 74, 16, 12, packRgba(56, 189, 248))
+        b.fillRect(70, 74, 16, 12, Rgba.pack(56, 189, 248))
         let drawData = b.finish()
         XCTAssertEqual(drawData.count, 56 * 4)
         XCTAssertEqual(drawData.count & 3, 0)
@@ -319,7 +319,7 @@ final class NveDrawListImageAccessibilityTests: XCTestCase {
         var clipTest = DrawListBuilder()
         clipTest.restoreClip() // unmatched extra restore must be a safe no-op
         clipTest.clipRect(0, 0, 16, 16) // intentionally left unclosed
-        clipTest.fillRect(0, 0, 32, 32, packRgba(255, 0, 0))
+        clipTest.fillRect(0, 0, 32, 32, Rgba.pack(255, 0, 0))
         let clipData = clipTest.finish()
         var clipOps = 0
         let clipCanvas = Canvas { ctx, size in
@@ -337,8 +337,8 @@ final class NveDrawListImageAccessibilityTests: XCTestCase {
 
     func testDrawListValidatorRejectsTruncatedCorruptNonFiniteAndOversizedBuffers() throws {
         // Exact byte-for-byte parity with `packages/modules/canvas/src/flat.rs` word layout
-        let black = packRgba(0, 0, 0)
-        let white = packRgba(255, 255, 255)
+        let black = Rgba.pack(0, 0, 0)
+        let white = Rgba.pack(255, 255, 255)
         var parity = DrawListBuilder()
         parity.clear(black)
         parity.fillRect(1.0, 2.0, 3.0, 4.0, white)
@@ -403,13 +403,13 @@ final class NveDrawListImageAccessibilityTests: XCTestCase {
 
         // Non-finite NaN & Infinity
         var nanBuilder = DrawListBuilder()
-        nanBuilder.fillRect(.nan, 0, 10, 10, packRgba(255, 0, 0))
+        nanBuilder.fillRect(.nan, 0, 10, 10, Rgba.pack(255, 0, 0))
         XCTAssertThrowsError(try NveDrawListRenderer.validate(nanBuilder.finish())) { err in
             XCTAssertEqual(err as? NveDrawListError, .nonFiniteFloat)
         }
 
         var infBuilder = DrawListBuilder()
-        infBuilder.fillCircle(0, .infinity, 5, packRgba(255, 0, 0))
+        infBuilder.fillCircle(0, .infinity, 5, Rgba.pack(255, 0, 0))
         XCTAssertThrowsError(try NveDrawListRenderer.validate(infBuilder.finish())) { err in
             XCTAssertEqual(err as? NveDrawListError, .nonFiniteFloat)
         }
@@ -486,7 +486,7 @@ final class NveDrawListImageAccessibilityTests: XCTestCase {
     @MainActor
     func testDrawListRendererEnforcesMaxClipDepth66Clips2Restores() throws {
         var b = DrawListBuilder()
-        b.clear(packRgba(0, 0, 0))
+        b.clear(Rgba.pack(0, 0, 0))
         for _ in 0 ..< (NveDrawListConstants.maxClipDepth - 1) {
             b.clipRect(0, 0, 96, 96)
         }
@@ -497,10 +497,10 @@ final class NveDrawListImageAccessibilityTests: XCTestCase {
         // Two restores unwind overflow only; clip #64 [0..20) stays active.
         b.restoreClip()
         b.restoreClip()
-        b.fillRect(0, 0, 96, 96, packRgba(255, 0, 0))
+        b.fillRect(0, 0, 96, 96, Rgba.pack(255, 0, 0))
         // Third restore pops clip #64 back to [0..96).
         b.restoreClip()
-        b.fillRect(30, 30, 20, 20, packRgba(0, 0, 255))
+        b.fillRect(30, 30, 20, 20, Rgba.pack(0, 0, 255))
         let data = b.finish()
 
         let canvas = Canvas { ctx, size in
