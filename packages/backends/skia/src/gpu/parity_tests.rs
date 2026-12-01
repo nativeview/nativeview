@@ -479,3 +479,40 @@ fn zero_copy_xrgb8888_wrap_pixels_matches_cpu_skia_surface_rgb() {
         )
         .is_err());
 }
+
+#[test]
+fn render_scene_into_bgra8888_bytes_rejects_invalid_buffers_and_strides() {
+    use crate::retained::CompositorScene;
+    use crate::{FramePaintLayers, SkiaCanvasRenderer};
+
+    let renderer = SkiaCanvasRenderer::new();
+    let scene = CompositorScene::default();
+    let clear = ColorRgba::rgba(10, 20, 30, 255);
+    let overlays = FramePaintLayers::default();
+    let mut buf = vec![0u8; 64 * 8];
+
+    // Zero width / height.
+    assert!(matches!(
+        renderer.render_scene_into_bgra8888_bytes(&mut buf, 0, 8, 64, &scene, 1.0, clear, overlays, None),
+        Err(GpuSurfaceError::InvalidDimensions { width: 0, height: 8 })
+    ));
+    assert!(matches!(
+        renderer.render_scene_into_bgra8888_bytes(&mut buf, 8, 0, 64, &scene, 1.0, clear, overlays, None),
+        Err(GpuSurfaceError::InvalidDimensions { width: 8, height: 0 })
+    ));
+    // row_bytes < width * 4 (width=16 needs 64 bytes/row).
+    assert!(matches!(
+        renderer.render_scene_into_bgra8888_bytes(&mut buf, 16, 4, 60, &scene, 1.0, clear, overlays, None),
+        Err(GpuSurfaceError::InvalidDimensions { width: 16, height: 4 })
+    ));
+    // Unaligned row_bytes (not a multiple of 4).
+    assert!(matches!(
+        renderer.render_scene_into_bgra8888_bytes(&mut buf, 8, 4, 34, &scene, 1.0, clear, overlays, None),
+        Err(GpuSurfaceError::InvalidDimensions { width: 8, height: 4 })
+    ));
+    // Short bytes slice (< row_bytes * height).
+    assert!(matches!(
+        renderer.render_scene_into_bgra8888_bytes(&mut buf[..100], 8, 4, 64, &scene, 1.0, clear, overlays, None),
+        Err(GpuSurfaceError::InvalidDimensions { width: 8, height: 4 })
+    ));
+}

@@ -301,8 +301,12 @@ pub fn scan_surface_window_drop_order(rel: &str, raw: &str, ast: &syn::File, out
         raw,
         ast,
         "SurfaceWindow",
-        &[("presenter", "window"), ("a11y_adapter", "window")],
-        &["presenter", "a11y_adapter", "window"],
+        &[
+            ("presenter", "window"),
+            ("a11y_adapter", "window"),
+            ("vsync_pacer", "window"),
+        ],
+        &["presenter", "a11y_adapter", "vsync_pacer", "window"],
         out,
     );
 }
@@ -486,12 +490,13 @@ mod tests {
                 pub window: Arc<Window>,
                 pub presenter: WindowPresenter,
                 pub a11y_adapter: AccessKitAdapter,
+                pub vsync_pacer: Option<WindowVsyncPacer>,
             }
         "#;
         let ast = syn::parse_file(bad_win).unwrap();
         let mut out = Vec::new();
         scan_surface_window_drop_order(MULTI_WINDOW_PATH, bad_win, &ast, &mut out);
-        assert_eq!(out.len(), 2, "expected presenter & a11y_adapter order violations: {out:?}");
+        assert_eq!(out.len(), 3, "expected presenter, a11y_adapter & vsync_pacer order violations: {out:?}");
 
         let bad_session = r#"
             impl<A> DesktopSession<A> {
@@ -512,6 +517,7 @@ mod tests {
             pub struct SurfaceWindow<A> {
                 pub presenter: WindowPresenter,
                 pub a11y_adapter: AccessKitAdapter,
+                pub vsync_pacer: Option<WindowVsyncPacer>,
                 pub window: Arc<Window>,
             }
         "#;

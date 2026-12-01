@@ -223,7 +223,8 @@ impl<A: DesktopApp> SurfaceWindow<A> {
                     return;
                 }
                 let scale = f64::from(self.session.viewport().scale_factor);
-                match presenter.present_with(pw, ph, scale, |bytes, row_bytes| {
+                let clear_color = self.session.clear_color;
+                match presenter.present_with(pw, ph, scale, clear_color, |bytes, row_bytes| {
                     self.session.present_to_bgra8888_bytes(
                         renderer,
                         bytes,

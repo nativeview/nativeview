@@ -1,17 +1,18 @@
 //! Native macOS zero-copy `IOSurface` CPU presenter (`CALayer.contents = ioSurface`) for
 //! `hosts/skia-shell`.
 //!
-//! Uses a double-buffered `IOSurface` ring (`kCVPixelFormatType_32BGRA`, 64-byte aligned row
-//! stride) bound directly to a `CALayer` on the window's `NSView`. Skia rasterizes into the
-//! locked back `IOSurface` in one pass via `render_scene_into_bgra8888_bytes`, unlocks, and
-//! commits `[layer setContents:surface]` inside an action-disabled `CATransaction` so
-//! WindowServer composites straight from unified memory with zero pixel copy and zero `CGImage`
-//! allocation.
+//! Uses a triple-buffered `IOSurface` ring (growing to 4 on WindowServer contention,
+//! `kCVPixelFormatType_32BGRA`, sRGB, 64-byte aligned row stride) bound directly to a `CALayer`
+//! hosted on the window's `NSView`. Skia rasterizes into an unused back `IOSurface` in one pass
+//! via `render_scene_into_bgra8888_bytes`, unlocks, and commits `[layer setContents:surface]`
+//! inside an action-disabled `CATransaction` so WindowServer composites straight from unified
+//! memory with zero pixel copy and zero `CGImage` allocation.
 
 use std::ffi::c_void;
 use std::ptr;
 use std::time::Instant;
 
+use nve_abi::ColorRgba;
 use nve_host_services::apple_objc::{cls, msg_id0, objc_msgSend, sel, with_autorelease_pool, Id, Sel};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
@@ -28,6 +29,9 @@ const K_CF_NUMBER_SINT32_TYPE: isize = 3;
 const PIXEL_FORMAT_BGRA8888: i32 = 0x4247_5241;
 /// Cache-line / DMA row-stride alignment for Apple Silicon `IOSurface` buffers.
 const ROW_STRIDE_ALIGN: usize = 64;
+/// Standard triple-buffered slot count and hard cap under WindowServer contention.
+const RING_BASE_SLOTS: usize = 3;
+const RING_MAX_SLOTS: usize = 4;
 
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C" {}
@@ -36,20 +40,17 @@ unsafe extern "C" {}
 unsafe extern "C" {
     static kCFTypeDictionaryKeyCallBacks: c_void;
     static kCFTypeDictionaryValueCallBacks: c_void;
-    fn CFNumberCreate(
-        allocator: CFAllocatorRef,
-        the_type: isize,
-        value_ptr: *const c_void,
-    ) -> CFNumberRef;
+    fn CFNumberCreate(alloc: CFAllocatorRef, ty: isize, val: *const c_void) -> CFNumberRef;
     fn CFDictionaryCreate(
-        allocator: CFAllocatorRef,
-        keys: *const *const c_void,
-        values: *const *const c_void,
-        num_values: isize,
-        key_callbacks: *const c_void,
-        value_callbacks: *const c_void,
+        alloc: CFAllocatorRef, keys: *const *const c_void, vals: *const *const c_void,
+        n: isize, k_cb: *const c_void, v_cb: *const c_void,
     ) -> CFDictionaryRef;
     fn CFRelease(cf: *const c_void);
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    static kCGColorSpaceSRGB: CFStringRef;
 }
 
 #[link(name = "IOSurface", kind = "framework")]
@@ -60,7 +61,9 @@ unsafe extern "C" {
     static kIOSurfaceBytesPerRow: CFStringRef;
     static kIOSurfaceAllocSize: CFStringRef;
     static kIOSurfacePixelFormat: CFStringRef;
+    static kIOSurfaceColorSpace: CFStringRef;
     fn IOSurfaceCreate(properties: CFDictionaryRef) -> IOSurfaceRef;
+    fn IOSurfaceSetValue(buffer: IOSurfaceRef, key: CFStringRef, value: *const c_void);
     fn IOSurfaceLock(buffer: IOSurfaceRef, options: u32, seed: *mut u32) -> i32;
     fn IOSurfaceUnlock(buffer: IOSurfaceRef, options: u32, seed: *mut u32) -> i32;
     fn IOSurfaceGetBaseAddress(buffer: IOSurfaceRef) -> *mut c_void;
@@ -124,6 +127,11 @@ fn is_main_thread() -> bool {
 }
 
 #[inline]
+fn sanitize_scale(scale: f64) -> f64 {
+    if scale.is_finite() && scale >= 1.0 { scale } else { 1.0 }
+}
+
+#[inline]
 fn aligned_row_bytes(width: u32) -> Option<usize> {
     let raw = (width as usize).checked_mul(4)?;
     raw.checked_add(ROW_STRIDE_ALIGN - 1)
@@ -159,60 +167,37 @@ impl IoSurfaceBuffer {
             .checked_mul(height as usize)
             .ok_or_else(|| format!("IOSurface alloc size overflow for {width}x{height}"))?;
 
-        let w_i32 = i32::try_from(width)
-            .map_err(|_| format!("IOSurface width {width} exceeds i32::MAX"))?;
-        let h_i32 = i32::try_from(height)
-            .map_err(|_| format!("IOSurface height {height} exceeds i32::MAX"))?;
-        let bpe_i32: i32 = 4;
-        let bpr_i32 = i32::try_from(requested_bpr)
-            .map_err(|_| format!("IOSurface bytes_per_row {requested_bpr} exceeds i32::MAX"))?;
-        let alloc_i32 = i32::try_from(requested_alloc)
-            .map_err(|_| format!("IOSurface alloc_size {requested_alloc} exceeds i32::MAX"))?;
-        let fmt_i32 = PIXEL_FORMAT_BGRA8888;
+        let raw_values = [
+            i32::try_from(width).map_err(|_| format!("IOSurface width {width} exceeds i32::MAX"))?,
+            i32::try_from(height).map_err(|_| format!("IOSurface height {height} exceeds i32::MAX"))?,
+            4i32,
+            i32::try_from(requested_bpr).map_err(|_| format!("IOSurface bpr {requested_bpr} exceeds i32::MAX"))?,
+            i32::try_from(requested_alloc).map_err(|_| format!("IOSurface alloc {requested_alloc} exceeds i32::MAX"))?,
+            PIXEL_FORMAT_BGRA8888,
+        ];
 
-        let raw_values = [w_i32, h_i32, bpe_i32, bpr_i32, alloc_i32, fmt_i32];
-
-        // SAFETY: All `kIOSurface*` keys are CoreFoundation string constants, `CFNumberCreate`
-        // values are released after `CFDictionaryCreate` retains them, and `dict` is released
-        // immediately after `IOSurfaceCreate`.
+        // SAFETY: All `kIOSurface*` keys are CoreFoundation constants, `CFNumberCreate` values are
+        // released after `CFDictionaryCreate` retains them, and `dict` is released after create.
         unsafe {
             let keys: [*const c_void; 6] = [
-                kIOSurfaceWidth,
-                kIOSurfaceHeight,
-                kIOSurfaceBytesPerElement,
-                kIOSurfaceBytesPerRow,
-                kIOSurfaceAllocSize,
-                kIOSurfacePixelFormat,
+                kIOSurfaceWidth, kIOSurfaceHeight, kIOSurfaceBytesPerElement,
+                kIOSurfaceBytesPerRow, kIOSurfaceAllocSize, kIOSurfacePixelFormat,
             ];
             let mut cf_nums: [CFNumberRef; 6] = [ptr::null(); 6];
             for (slot, val) in cf_nums.iter_mut().zip(raw_values.iter()) {
-                let n = CFNumberCreate(
-                    ptr::null(),
-                    K_CF_NUMBER_SINT32_TYPE,
-                    std::ptr::from_ref(val).cast(),
-                );
+                let n = CFNumberCreate(ptr::null(), K_CF_NUMBER_SINT32_TYPE, ptr::from_ref(val).cast());
                 if n.is_null() {
-                    for created in cf_nums.iter().copied().filter(|p| !p.is_null()) {
-                        CFRelease(created);
-                    }
+                    for created in cf_nums.iter().copied().filter(|p| !p.is_null()) { CFRelease(created); }
                     return Err("CFNumberCreate returned null".to_string());
                 }
                 *slot = n;
             }
             let dict = CFDictionaryCreate(
-                ptr::null(),
-                keys.as_ptr(),
-                cf_nums.as_ptr(),
-                keys.len() as isize,
-                &kCFTypeDictionaryKeyCallBacks,
-                &kCFTypeDictionaryValueCallBacks,
+                ptr::null(), keys.as_ptr(), cf_nums.as_ptr(), keys.len() as isize,
+                &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks,
             );
-            for n in cf_nums {
-                CFRelease(n);
-            }
-            if dict.is_null() {
-                return Err("CFDictionaryCreate returned null".to_string());
-            }
+            for n in cf_nums { CFRelease(n); }
+            if dict.is_null() { return Err("CFDictionaryCreate returned null".to_string()); }
             let surface = IOSurfaceCreate(dict);
             CFRelease(dict);
             if surface.is_null() {
@@ -220,19 +205,14 @@ impl IoSurfaceBuffer {
             }
             let bytes_per_row = IOSurfaceGetBytesPerRow(surface);
             let alloc_size = IOSurfaceGetAllocSize(surface);
-            let min_bpr = (width as usize) * 4;
-            let min_alloc = bytes_per_row.saturating_mul(height as usize);
-            if bytes_per_row < min_bpr || alloc_size < min_alloc {
+            if bytes_per_row < (width as usize) * 4 || alloc_size < bytes_per_row.saturating_mul(height as usize) {
                 CFRelease(surface.cast());
-                return Err(format!(
-                    "IOSurface returned undersized layout (bpr={bytes_per_row}, alloc={alloc_size}) for {width}x{height}"
-                ));
+                return Err(format!("IOSurface undersized layout (bpr={bytes_per_row}, alloc={alloc_size}) for {width}x{height}"));
             }
-            Ok(Self {
-                raw: surface,
-                bytes_per_row,
-                alloc_size,
-            })
+            if !kIOSurfaceColorSpace.is_null() && !kCGColorSpaceSRGB.is_null() {
+                IOSurfaceSetValue(surface, kIOSurfaceColorSpace, kCGColorSpaceSRGB);
+            }
+            Ok(Self { raw: surface, bytes_per_row, alloc_size })
         }
     }
 
@@ -279,11 +259,11 @@ impl Drop for IoSurfaceBuffer {
     }
 }
 
-/// Double-buffered `IOSurface` ring so Skia never overwrites the surface currently being
-/// composited by WindowServer.
+/// Triple-buffered `IOSurface` ring (growing to [`RING_MAX_SLOTS`] under contention) that never
+/// overwrites `last_presented` (avoiding `CALayer.setContents:` pointer-equality no-ops & tearing).
 struct IoSurfaceRing {
-    slots: [Option<IoSurfaceBuffer>; 2],
-    next_slot: usize,
+    slots: Vec<IoSurfaceBuffer>,
+    last_presented: Option<usize>,
     width: u32,
     height: u32,
 }
@@ -291,59 +271,69 @@ struct IoSurfaceRing {
 impl IoSurfaceRing {
     fn new() -> Self {
         Self {
-            slots: [None, None],
-            next_slot: 0,
+            slots: Vec::with_capacity(RING_MAX_SLOTS),
+            last_presented: None,
             width: 0,
             height: 0,
         }
     }
 
     fn ensure_size(&mut self, width: u32, height: u32) -> Result<(), String> {
-        if self.width == width
-            && self.height == height
-            && self.slots[0].is_some()
-            && self.slots[1].is_some()
-        {
+        if self.width == width && self.height == height && self.slots.len() >= RING_BASE_SLOTS {
             return Ok(());
         }
-        self.slots = [None, None];
-        let s0 = IoSurfaceBuffer::new(width, height)?;
-        let s1 = IoSurfaceBuffer::new(width, height)?;
-        self.slots = [Some(s0), Some(s1)];
+        self.slots.clear();
+        self.last_presented = None;
+        self.width = 0;
+        self.height = 0;
+        for _ in 0..RING_BASE_SLOTS {
+            self.slots.push(IoSurfaceBuffer::new(width, height)?);
+        }
         self.width = width;
         self.height = height;
-        self.next_slot = 0;
         Ok(())
     }
 
-    fn pick_back_slot(&self) -> usize {
-        let primary = self.next_slot & 1;
-        let alternate = 1 - primary;
-        if self.slots[primary].as_ref().is_some_and(|s| !s.is_in_use()) {
-            primary
-        } else if self.slots[alternate].as_ref().is_some_and(|s| !s.is_in_use()) {
-            alternate
-        } else {
-            // Both surfaces are still marked in-use by WindowServer; fall back to the oldest slot.
-            primary
+    fn pick_back_slot(&mut self) -> Result<usize, String> {
+        let len = self.slots.len();
+        if len < 2 {
+            return Err("IOSurfaceRing uninitialized".to_string());
         }
+        let start = self.last_presented.map_or(0, |last| (last + 1) % len);
+        for offset in 0..len {
+            let idx = (start + offset) % len;
+            if self.last_presented != Some(idx) && !self.slots[idx].is_in_use() {
+                return Ok(idx);
+            }
+        }
+        if len < RING_MAX_SLOTS {
+            self.slots.push(IoSurfaceBuffer::new(self.width, self.height)?);
+            return Ok(len);
+        }
+        // All non-front slots are in-use at the 4-slot cap; pick the oldest non-front slot so
+        // `last_presented` is never overwritten in place.
+        Ok(start)
     }
 
     fn mark_presented(&mut self, slot: usize) {
-        self.next_slot = 1 - (slot & 1);
+        self.last_presented = Some(slot);
     }
 }
 
-/// Native macOS `CALayer` + double-buffered `IOSurface` CPU presenter.
+/// Native macOS `CALayer` + triple-buffered `IOSurface` CPU presenter.
 pub(crate) struct IoSurfacePresenter {
     ns_view: Id,
     layer: Id,
     ring: IoSurfaceRing,
     last_scale: f64,
+    last_opaque: bool,
 }
 
 impl IoSurfacePresenter {
     pub(crate) fn new(window: &Window) -> Result<Self, String> {
+        if !is_main_thread() {
+            return Err("IoSurfacePresenter::new must be called on the macOS main thread".to_string());
+        }
         let handle = window
             .window_handle()
             .map_err(|e| format!("window_handle: {e}"))?;
@@ -354,7 +344,7 @@ impl IoSurfacePresenter {
         if ns_view.is_null() {
             return Err("AppKit ns_view pointer is null".to_string());
         }
-        let scale = window.scale_factor().max(1.0);
+        let scale = sanitize_scale(window.scale_factor());
 
         with_autorelease_pool(|| {
             // SAFETY: `ns_view` is a live AppKit `NSView` on the main thread. We retain both
@@ -376,20 +366,22 @@ impl IoSurfacePresenter {
                 if !kCAGravityTopLeft.is_null() {
                     send_id(layer, sel(b"setContentsGravity:\0"), kCAGravityTopLeft);
                 }
-                send_bool(ns_view, sel(b"setWantsLayer:\0"), true);
+                // AppKit layer-hosting contract: `setLayer:` MUST precede `setWantsLayer:YES`.
                 send_id(ns_view, sel(b"setLayer:\0"), layer);
+                send_bool(ns_view, sel(b"setWantsLayer:\0"), true);
 
                 Ok(Self {
                     ns_view,
                     layer,
                     ring: IoSurfaceRing::new(),
                     last_scale: scale,
+                    last_opaque: true,
                 })
             }
         })
     }
 
-    /// Locks the back `IOSurface` for `width x height`, invokes `render(bytes, row_bytes)`,
+    /// Locks an unused back `IOSurface` for `width x height`, invokes `render(bytes, row_bytes)`,
     /// unlocks, and on `Ok(val)` commits `[CALayer setContents:surface]` inside an action-disabled
     /// `CATransaction`. Returns `Ok(Ok((val, present_us)))` on success.
     pub(crate) fn present_with<R, E>(
@@ -397,20 +389,20 @@ impl IoSurfacePresenter {
         width: u32,
         height: u32,
         scale_factor: f64,
+        clear_color: ColorRgba,
         render: impl FnOnce(&mut [u8], usize) -> Result<R, E>,
     ) -> Result<Result<(R, u64), E>, String> {
         self.ring.ensure_size(width, height)?;
-        let slot_idx = self.ring.pick_back_slot();
-        let slot = self.ring.slots[slot_idx]
-            .as_mut()
-            .ok_or_else(|| "IOSurface ring slot missing".to_string())?;
+        let slot_idx = self.ring.pick_back_slot()?;
+        let slot = &mut self.ring.slots[slot_idx];
         let rendered = slot.with_locked_bytes(render)?;
         let value = match rendered {
             Ok(v) => v,
             Err(err) => return Ok(Err(err)),
         };
         let surface_raw = slot.as_raw();
-        let scale = scale_factor.max(1.0);
+        let scale = sanitize_scale(scale_factor);
+        let opaque = clear_color.a == 255;
         let t_present = Instant::now();
         with_autorelease_pool(|| {
             // SAFETY: `self.layer` is a retained `CALayer` and `surface_raw` is a live
@@ -424,6 +416,10 @@ impl IoSurfacePresenter {
                 if (self.last_scale - scale).abs() > f64::EPSILON {
                     send_f64(self.layer, sel(b"setContentsScale:\0"), scale);
                     self.last_scale = scale;
+                }
+                if self.last_opaque != opaque {
+                    send_bool(self.layer, sel(b"setOpaque:\0"), opaque);
+                    self.last_opaque = opaque;
                 }
                 send_id(self.layer, sel(b"setContents:\0"), surface_raw);
                 if !ca_tx.is_null() {
@@ -490,8 +486,8 @@ mod tests {
         ring.ensure_size(137, 41)
             .expect("IOSurfaceRing::ensure_size(137, 41) must succeed");
 
-        let slot_idx = ring.pick_back_slot();
-        let slot = ring.slots[slot_idx].as_mut().expect("slot must exist");
+        let slot_idx = ring.pick_back_slot().expect("pick_back_slot must succeed");
+        let slot = &mut ring.slots[slot_idx];
         assert!(
             slot.bytes_per_row >= 137 * 4,
             "bytes_per_row ({}) must be >= width * 4",
@@ -536,12 +532,12 @@ mod tests {
         .expect("IOSurface lock/unlock must succeed");
 
         ring.mark_presented(slot_idx);
-        assert_eq!(ring.pick_back_slot(), 1 - slot_idx);
+        assert_ne!(ring.pick_back_slot().unwrap(), slot_idx);
 
         // Resize to a different odd dimension and verify clean reallocation + rendering.
         ring.ensure_size(211, 73)
             .expect("IOSurfaceRing::ensure_size(211, 73) must succeed");
-        let slot2 = ring.slots[0].as_mut().expect("resized slot 0 must exist");
+        let slot2 = &mut ring.slots[0];
         assert!(slot2.bytes_per_row >= 211 * 4);
         assert_eq!(slot2.bytes_per_row % ROW_STRIDE_ALIGN, 0);
         slot2
@@ -565,5 +561,65 @@ mod tests {
             .expect("resized IOSurface lock/unlock must succeed");
 
         drop(ring);
+    }
+
+    #[link(name = "IOSurface", kind = "framework")]
+    unsafe extern "C" {
+        fn IOSurfaceIncrementUseCount(buffer: IOSurfaceRef);
+        fn IOSurfaceDecrementUseCount(buffer: IOSurfaceRef);
+    }
+
+    struct UseCountGuard(Vec<IOSurfaceRef>);
+    impl Drop for UseCountGuard {
+        fn drop(&mut self) {
+            for raw in &self.0 {
+                // SAFETY: Matches every `IOSurfaceIncrementUseCount` pushed to `self.0`.
+                unsafe { IOSurfaceDecrementUseCount(*raw) };
+            }
+        }
+    }
+
+    #[test]
+    fn iosurface_ring_contention_never_overwrites_last_presented_and_grows_spare() {
+        assert_eq!(sanitize_scale(f64::NAN), 1.0);
+        assert_eq!(sanitize_scale(f64::INFINITY), 1.0);
+        assert_eq!(sanitize_scale(0.0), 1.0);
+        assert_eq!(sanitize_scale(2.0), 2.0);
+
+        let mut ring = IoSurfaceRing::new();
+        ring.ensure_size(64, 32).unwrap();
+        assert_eq!(ring.slots.len(), RING_BASE_SLOTS);
+
+        let s0 = ring.pick_back_slot().unwrap();
+        ring.mark_presented(s0);
+
+        // Hold slots 1 & 2 in-use -> must allocate 4th spare slot (index 3) and skip `s0`.
+        let mut guard = UseCountGuard(Vec::new());
+        for idx in [1, 2] {
+            let raw = ring.slots[idx].as_raw();
+            // SAFETY: `raw` is a live `IOSurfaceRef` owned by `ring`; `guard` decrements on drop.
+            unsafe { IOSurfaceIncrementUseCount(raw) };
+            guard.0.push(raw);
+        }
+        let s_spare = ring.pick_back_slot().unwrap();
+        assert_eq!((s_spare, ring.slots.len()), (3, RING_MAX_SLOTS));
+        assert_ne!(s_spare, s0);
+
+        // Hold all 3 non-front slots in-use at the cap -> must cap at 4 and still skip `s0`.
+        let raw3 = ring.slots[3].as_raw();
+        // SAFETY: `raw3` is a live `IOSurfaceRef` owned by `ring`; `guard` decrements on drop.
+        unsafe { IOSurfaceIncrementUseCount(raw3) };
+        guard.0.push(raw3);
+        let s_capped = ring.pick_back_slot().unwrap();
+        assert_eq!(ring.slots.len(), RING_MAX_SLOTS);
+        assert_ne!(s_capped, s0);
+
+        // Release slot 2 -> must select unused slot 2 (not `s0`).
+        // SAFETY: Matches the earlier `IOSurfaceIncrementUseCount` on slot 2.
+        unsafe { IOSurfaceDecrementUseCount(ring.slots[2].as_raw()) };
+        guard.0.retain(|&p| p != ring.slots[2].as_raw());
+        assert_eq!(ring.pick_back_slot().unwrap(), 2);
+
+        drop(guard);
     }
 }

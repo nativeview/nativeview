@@ -272,11 +272,11 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 pacer.set_active(false);
             }
             sw.redraw_pending = false;
+            sw.recovery.mark_suspended();
             match &mut sw.presenter {
                 WindowPresenter::Hardware(hw) => {
                     hw.trim_gpu_memory(MemoryPressureLevel::Background);
                     sw.presenter = WindowPresenter::Vacant;
-                    sw.recovery.mark_suspended();
                 }
                 #[cfg(target_os = "macos")]
                 WindowPresenter::IoSurface { renderer, .. } => {
@@ -285,22 +285,20 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 WindowPresenter::Softbuffer { renderer, .. } => {
                     renderer.trim_memory(MemoryPressureLevel::Background);
                 }
-                WindowPresenter::Vacant if sw.recovery.retry_after.is_some() => {
-                    sw.recovery.mark_suspended();
-                }
-                _ => {}
+                WindowPresenter::Vacant => {}
             }
             sw.session.trim_memory(MemoryPressureLevel::Background);
         }
     }
 
-    /// Rebuilds suspended `WindowPresenter::Vacant` swapchains on `ApplicationHandler::resumed`.
+    /// Clears suspend state for all windows and rebuilds suspended `WindowPresenter::Vacant`
+    /// hardware swapchains on `ApplicationHandler::resumed`.
     pub(crate) fn handle_resumed_vacant(&mut self) {
         let now = Instant::now();
         for sw in self.windows.values_mut() {
             sw.redraw_pending = false;
-            if matches!(sw.presenter, WindowPresenter::Vacant) && sw.recovery.suspended {
-                sw.recovery.suspended = false;
+            let was_suspended = std::mem::replace(&mut sw.recovery.suspended, false);
+            if was_suspended && matches!(sw.presenter, WindowPresenter::Vacant) {
                 sw.try_rebuild_hardware_presenter(now);
             }
         }
@@ -312,6 +310,9 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         let now = Instant::now();
         for sw in self.windows.values_mut() {
             sw.redraw_pending = false;
+            if let Some(pacer) = sw.vsync_pacer.as_mut() {
+                pacer.sync_display(&sw.window);
+            }
             if sw.recovery.on_system_wake(now) {
                 sw.try_rebuild_hardware_presenter(now);
             } else if let WindowPresenter::Hardware(ref mut hw) = sw.presenter {

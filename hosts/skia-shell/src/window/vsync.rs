@@ -106,24 +106,29 @@ mod imp {
         fn CVDisplayLinkRelease(link: CVDisplayLinkRef);
     }
 
+    enum TickSink {
+        EventLoop(EventLoopProxy<HostWakeEvent>, WindowId),
+        #[cfg(test)]
+        Test(Arc<std::sync::atomic::AtomicUsize>, bool),
+    }
+
     struct DisplayLinkCtx {
-        window_id: WindowId,
-        proxy: EventLoopProxy<HostWakeEvent>,
+        sink: TickSink,
         tick_pending: Arc<AtomicBool>,
     }
 
     impl DisplayLinkCtx {
         #[inline]
         fn fire_tick(&self) {
-            if self
-                .tick_pending
-                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                .is_ok()
-                && self
-                    .proxy
-                    .send_event(HostWakeEvent::VsyncTick(self.window_id))
-                    .is_err()
-            {
+            if self.tick_pending.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
+                return;
+            }
+            let sent = match &self.sink {
+                TickSink::EventLoop(proxy, wid) => proxy.send_event(HostWakeEvent::VsyncTick(*wid)).is_ok(),
+                #[cfg(test)]
+                TickSink::Test(count, ok) => { if *ok { count.fetch_add(1, Ordering::AcqRel); } *ok }
+            };
+            if !sent {
                 self.tick_pending.store(false, Ordering::Release);
             }
         }
@@ -193,18 +198,12 @@ mod imp {
     }
 
     unsafe extern "C" fn cv_display_link_callback(
-        _link: CVDisplayLinkRef,
-        _in_now: *const c_void,
-        _in_output_time: *const c_void,
-        _flags_in: u64,
-        _flags_out: *mut u64,
-        display_link_context: *mut c_void,
+        _link: CVDisplayLinkRef, _now: *const c_void, _out: *const c_void,
+        _flags_in: u64, _flags_out: *mut u64, ctx: *mut c_void,
     ) -> CVReturn {
-        if !display_link_context.is_null() {
-            // SAFETY: `display_link_context` points to a `DisplayLinkCtx` owned by
-            // `WindowVsyncPacer`, which synchronously calls `CVDisplayLinkStop` before freeing it.
-            let ctx = unsafe { &*display_link_context.cast::<DisplayLinkCtx>() };
-            ctx.fire_tick();
+        if !ctx.is_null() {
+            // SAFETY: Owned by `WindowVsyncPacer`, which synchronously calls `CVDisplayLinkStop` before drop.
+            unsafe { (&*ctx.cast::<DisplayLinkCtx>()).fire_tick() };
         }
         K_CV_RETURN_SUCCESS
     }
@@ -251,7 +250,10 @@ mod imp {
                     let target = msg_id0(msg_id0(target_cls, sel(b"alloc\0")), sel(b"init\0"));
                     if target.is_null() { return None; }
                     let tick_pending = Arc::new(AtomicBool::new(false));
-                    let ctx = Arc::new(DisplayLinkCtx { window_id, proxy, tick_pending: Arc::clone(&tick_pending) });
+                    let ctx = Arc::new(DisplayLinkCtx {
+                        sink: TickSink::EventLoop(proxy, window_id),
+                        tick_pending: Arc::clone(&tick_pending),
+                    });
                     DISPLAY_LINK_TARGETS.lock().unwrap_or_else(|e| e.into_inner()).push((target as usize, ctx));
 
                     let create_fn: unsafe extern "C" fn(Id, Sel, Id, Sel) -> Id = std::mem::transmute(objc_msgSend as *const ());
@@ -290,61 +292,75 @@ mod imp {
             unsafe { msg_void0(target, sel(b"release\0")) };
         }
 
-        fn try_new_cv(
-            window: &Window,
-            window_id: WindowId,
-            proxy: EventLoopProxy<HostWakeEvent>,
-        ) -> Option<Self> {
+        fn try_new_cv(window: &Window, window_id: WindowId, proxy: EventLoopProxy<HostWakeEvent>) -> Option<Self> {
             let mut link: CVDisplayLinkRef = std::ptr::null_mut();
             // SAFETY: Allocates a `CVDisplayLink` for active displays; `link` is checked non-null.
-            if unsafe { CVDisplayLinkCreateWithActiveCGDisplays(&mut link) } != K_CV_RETURN_SUCCESS
-                || link.is_null()
-            {
+            if unsafe { CVDisplayLinkCreateWithActiveCGDisplays(&mut link) } != K_CV_RETURN_SUCCESS || link.is_null() {
                 return None;
             }
             let current_display_id = window.current_monitor().and_then(|m| {
                 let did = m.native_id();
                 // SAFETY: `link` is valid and `did` is a `CGDirectDisplayID`.
-                (unsafe { CVDisplayLinkSetCurrentCGDisplay(link, did) } == K_CV_RETURN_SUCCESS)
-                    .then_some(did)
+                (unsafe { CVDisplayLinkSetCurrentCGDisplay(link, did) } == K_CV_RETURN_SUCCESS).then_some(did)
             });
             let tick_pending = Arc::new(AtomicBool::new(false));
             let ctx = Box::into_raw(Box::new(DisplayLinkCtx {
-                window_id,
-                proxy,
+                sink: TickSink::EventLoop(proxy, window_id),
                 tick_pending: Arc::clone(&tick_pending),
             }));
-            // SAFETY: `link` is valid and `ctx` remains alive until `CVDisplayLinkStop` +
-            // `CVDisplayLinkRelease` in `Drop`.
-            let cb_status =
-                unsafe { CVDisplayLinkSetOutputCallback(link, cv_display_link_callback, ctx.cast()) };
-            if cb_status != K_CV_RETURN_SUCCESS {
+            // SAFETY: `link` is valid and `ctx` stays alive until `CVDisplayLinkStop` + `Release` in `Drop`.
+            if unsafe { CVDisplayLinkSetOutputCallback(link, cv_display_link_callback, ctx.cast()) } != K_CV_RETURN_SUCCESS {
                 // SAFETY: Callback was never started; release the link and reclaim `ctx`.
-                unsafe {
-                    CVDisplayLinkRelease(link);
-                    drop(Box::from_raw(ctx));
-                }
+                unsafe { CVDisplayLinkRelease(link); drop(Box::from_raw(ctx)); }
                 return None;
             }
-            Some(Self {
-                backend: PacerBackend::CvDisplayLink { link, ctx, current_display_id },
-                tick_pending,
-                running: false,
-            })
+            Some(Self { backend: PacerBackend::CvDisplayLink { link, ctx, current_display_id }, tick_pending, running: false })
+        }
+
+        fn recreate_cv_link(did: u32, ctx: *mut DisplayLinkCtx) -> Option<CVDisplayLinkRef> {
+            let mut fresh: CVDisplayLinkRef = std::ptr::null_mut();
+            // SAFETY: Allocates a fresh `CVDisplayLink` covering hot-plugged displays and binds `ctx`.
+            unsafe {
+                if CVDisplayLinkCreateWithActiveCGDisplays(&mut fresh) != K_CV_RETURN_SUCCESS || fresh.is_null() {
+                    return None;
+                }
+                if CVDisplayLinkSetCurrentCGDisplay(fresh, did) != K_CV_RETURN_SUCCESS
+                    || CVDisplayLinkSetOutputCallback(fresh, cv_display_link_callback, ctx.cast()) != K_CV_RETURN_SUCCESS
+                {
+                    CVDisplayLinkRelease(fresh);
+                    return None;
+                }
+            }
+            Some(fresh)
         }
 
         pub(crate) fn sync_display(&mut self, window: &Window) {
-            if let PacerBackend::CvDisplayLink { link, current_display_id, .. } = &mut self.backend
-                && let Some(monitor) = window.current_monitor()
-            {
-                let did = monitor.native_id();
-                if *current_display_id != Some(did) {
-                    // SAFETY: `link` is a live `CVDisplayLinkRef`; updating its CGDirectDisplayID
-                    // is safe whether running or stopped.
-                    if unsafe { CVDisplayLinkSetCurrentCGDisplay(*link, did) } == K_CV_RETURN_SUCCESS {
-                        *current_display_id = Some(did);
-                    }
-                }
+            let PacerBackend::CvDisplayLink { link, ctx, current_display_id } = &mut self.backend else { return };
+            let Some(monitor) = window.current_monitor() else { return };
+            let did = monitor.native_id();
+            if *current_display_id == Some(did) { return; }
+            let was_running = self.running;
+            if was_running {
+                // SAFETY: Stop before retargeting `CGDirectDisplayID` per CoreVideo contract.
+                unsafe { let _ = CVDisplayLinkStop(*link); }
+                self.running = false;
+            }
+            // SAFETY: `*link` is stopped and valid.
+            let ready = if unsafe { CVDisplayLinkSetCurrentCGDisplay(*link, did) } == K_CV_RETURN_SUCCESS {
+                true
+            } else if let Some(fresh) = Self::recreate_cv_link(did, *ctx) {
+                // SAFETY: Old `*link` is already stopped; replace it with `fresh`.
+                unsafe { CVDisplayLinkRelease(*link) };
+                *link = fresh;
+                true
+            } else {
+                false
+            };
+            *current_display_id = Some(did);
+            if ready && was_running {
+                self.tick_pending.store(false, Ordering::Release);
+                // SAFETY: `*link` is valid and stopped.
+                self.running = unsafe { CVDisplayLinkStart(*link) } == K_CV_RETURN_SUCCESS;
             }
         }
 
@@ -415,6 +431,8 @@ mod imp {
 
     #[cfg(test)]
     mod macos_tests {
+        use std::sync::atomic::AtomicUsize;
+
         use nve_host_services::apple_objc::nsstring_to_string;
 
         use super::*;
@@ -425,38 +443,52 @@ mod imp {
         }
 
         #[test]
-        fn macos_display_link_target_runloop_mode_and_cv_fallback_lifecycle() {
+        fn macos_display_link_target_dispatch_coalescing_and_cv_lifecycle() {
+            let before_len = DISPLAY_LINK_TARGETS.lock().unwrap_or_else(|e| e.into_inner()).len();
             with_autorelease_pool(|| {
                 let target_cls = display_link_target_class();
                 assert!(!target_cls.is_null(), "NveSkiaShellDisplayLinkTarget must register");
                 assert_eq!(target_cls, display_link_target_class());
 
-                // SAFETY: Allocates, probes selector, and releases a transient target instance.
+                // SAFETY: Allocates a target, dispatches `nveOnDisplayLink:`, and releases it.
                 unsafe {
                     let target = msg_id0(msg_id0(target_cls, sel(b"alloc\0")), sel(b"init\0"));
                     assert!(!target.is_null());
-                    assert!(responds_to_selector(target, sel(b"nveOnDisplayLink:\0")));
-                    msg_void0(target, sel(b"release\0"));
+                    let tick_sel = sel(b"nveOnDisplayLink:\0");
+                    assert!(responds_to_selector(target, tick_sel));
+
+                    let tick_pending = Arc::new(AtomicBool::new(false));
+                    let delivered = Arc::new(AtomicUsize::new(0));
+                    let ctx = Arc::new(DisplayLinkCtx {
+                        sink: TickSink::Test(Arc::clone(&delivered), true),
+                        tick_pending: Arc::clone(&tick_pending),
+                    });
+                    DISPLAY_LINK_TARGETS.lock().unwrap_or_else(|e| e.into_inner()).push((target as usize, ctx));
+
+                    let send_tick: unsafe extern "C" fn(Id, Sel, Id) = std::mem::transmute(objc_msgSend as *const ());
+                    send_tick(target, tick_sel, std::ptr::null_mut());
+                    send_tick(target, tick_sel, std::ptr::null_mut());
+                    assert_eq!(delivered.load(Ordering::Acquire), 1, "duplicate ticks must coalesce");
+                    assert!(tick_pending.load(Ordering::Acquire));
+                    tick_pending.store(false, Ordering::Release);
+                    send_tick(target, tick_sel, std::ptr::null_mut());
+                    assert_eq!(delivered.load(Ordering::Acquire), 2);
+
+                    WindowVsyncPacer::remove_target_and_release(target);
+                    assert_eq!(DISPLAY_LINK_TARGETS.lock().unwrap_or_else(|e| e.into_inner()).len(), before_len);
+
+                    let fail_pending = Arc::new(AtomicBool::new(false));
+                    DisplayLinkCtx {
+                        sink: TickSink::Test(Arc::new(AtomicUsize::new(0)), false),
+                        tick_pending: Arc::clone(&fail_pending),
+                    }.fire_tick();
+                    assert!(!fail_pending.load(Ordering::Acquire));
 
                     assert!(!NSRunLoopCommonModes.is_null());
-                    assert_eq!(
-                        nsstring_to_string(NSRunLoopCommonModes).as_deref(),
-                        Some("kCFRunLoopCommonModes")
-                    );
-
-                    let ns_window_cls = cls(b"NSWindow\0");
-                    assert!(!ns_window_cls.is_null());
-                    let probe_fn: unsafe extern "C" fn(Id, Sel, Sel) -> i8 =
-                        std::mem::transmute(objc_msgSend as *const ());
-                    let _supports_ca = probe_fn(
-                        ns_window_cls,
-                        sel(b"instancesRespondToSelector:\0"),
-                        sel(b"displayLinkWithTarget:selector:\0"),
-                    ) != 0;
+                    assert_eq!(nsstring_to_string(NSRunLoopCommonModes).as_deref(), Some("kCFRunLoopCommonModes"));
                 }
             });
 
-            // Exercise `CVDisplayLink` fallback create -> bind display -> start -> stop -> release.
             let mut link: CVDisplayLinkRef = std::ptr::null_mut();
             // SAFETY: Valid CoreVideo / CoreGraphics display link lifecycle.
             unsafe {
@@ -467,7 +499,6 @@ mod imp {
                 let _ = CVDisplayLinkStop(link);
                 CVDisplayLinkRelease(link);
             }
-            assert_eq!(DISPLAY_LINK_TARGETS.lock().unwrap_or_else(|e| e.into_inner()).len(), 0);
         }
     }
 }
@@ -476,26 +507,15 @@ mod imp {
 mod imp {
     use winit::event_loop::EventLoopProxy;
     use winit::window::{Window, WindowId};
-
     use crate::window::multi_window::HostWakeEvent;
 
     pub(crate) struct WindowVsyncPacer;
-
     impl WindowVsyncPacer {
-        pub(crate) fn new(
-            _window: &Window,
-            _window_id: WindowId,
-            _proxy: EventLoopProxy<HostWakeEvent>,
-        ) -> Option<Self> {
-            None
-        }
-
+        pub(crate) fn new(_w: &Window, _id: WindowId, _p: EventLoopProxy<HostWakeEvent>) -> Option<Self> { None }
         pub(crate) fn sync_display(&mut self, _window: &Window) {}
         pub(crate) fn set_active(&mut self, _active: bool) {}
-        #[inline]
-        pub(crate) fn is_active(&self) -> bool { false }
-        #[inline]
-        pub(crate) fn on_tick_received(&self) {}
+        #[inline] pub(crate) fn is_active(&self) -> bool { false }
+        #[inline] pub(crate) fn on_tick_received(&self) {}
     }
 }
 
@@ -507,7 +527,7 @@ impl<A: DesktopApp> SurfaceWindow<A> {
     pub(crate) fn sync_vsync_pacer(&mut self) {
         let active = !self.occluded && !self.recovery.suspended && self.animating;
         if let Some(pacer) = self.vsync_pacer.as_mut() {
-            if active {
+            if active && !pacer.is_active() {
                 pacer.sync_display(&self.window);
             }
             pacer.set_active(active);
