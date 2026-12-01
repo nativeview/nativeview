@@ -23,7 +23,7 @@ pub type LocCeiling = (&'static str, usize);
 pub const BACKEND_PROD_LOC: &[LocCeiling] = &[
     ("packages/backends/headless", 501),
     ("packages/backends/skia", 17_967),
-    ("packages/backends/web", 16_444),
+    ("packages/backends/web", 16_073),
 ];
 
 pub const HOST_PROD_LOC: &[LocCeiling] = &[
@@ -35,7 +35,7 @@ pub const HOST_PROD_LOC: &[LocCeiling] = &[
     ("hosts/ios-shell", 1_105),
     ("hosts/macos-shell", 1_639),
     ("hosts/qt-shell", 6_493),
-    ("hosts/skia-shell", 9_301),
+    ("hosts/skia-shell", 9_286),
     ("hosts/swiftui-kit", 8_635),
     ("hosts/web-shell", 7_335),
     ("hosts/windows-shell", 5_478),

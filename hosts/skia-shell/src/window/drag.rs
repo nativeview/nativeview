@@ -296,22 +296,7 @@ fn build_internal_payload(store: &NodeStore, source: NodeId) -> (DragPayload, Ve
         .try_row::<DragDrop>(source)
         .map(|d| (d.drag_mime().to_owned(), d.drag_data().to_owned(), d.drop_effect()))
         .unwrap_or_else(|| (String::new(), String::new(), DropEffect::Copy));
-    let mime = if raw_mime.is_empty() { "text/plain".to_owned() } else { raw_mime };
-    let is_uri_list = mime.eq_ignore_ascii_case("text/uri-list");
-    let is_text = mime.starts_with("text/");
-    let uris = if is_uri_list {
-        raw_data
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty() && !l.starts_with('#'))
-            .map(str::to_owned)
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let text = if is_text && !raw_data.is_empty() { Some(raw_data.clone()) } else { None };
-    let custom = if !is_text && !raw_data.is_empty() { raw_data.as_bytes().to_vec() } else { Vec::new() };
-    let payload = DragPayload { mime, text, uris, custom, files: Vec::new() };
+    let payload = nve_engine::drag::build_internal_drag_payload(&raw_mime, &raw_data);
     let bytes = payload.encode_to_vec_bounded().unwrap_or_default();
     let allowed = match raw_effect {
         DropEffect::None => DropEffect::Copy.as_u8(),

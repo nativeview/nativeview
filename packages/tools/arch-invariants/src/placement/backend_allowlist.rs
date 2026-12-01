@@ -107,7 +107,7 @@ pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
     glue(WEB, "dom_move.rs", "state-preserving DOM moves through ParentNode.moveBefore"),
     glue(WEB, "drag_dom.rs", "DOM drag-and-drop listeners attached lazily per drag node"),
     glue(WEB, "drag_dom_targets.rs", "DOM drop-target hit resolution for the drag listeners"),
-    pending(WEB, "drag_state.rs", Slice::S9, "nve-engine::drag", 339, "drag accept mask and enter/leave diffing are platform-agnostic policy"),
+    // Slice::S9 retired: drag_state.rs moved to packages/core/engine/src/drag.rs.
     glue(WEB, "event_replay.rs", "pre-hydration event capture and atomic replay into the runtime"),
     glue(WEB, "events.rs", "maps DOM events onto validated engine interaction events"),
     glue(WEB, "events_dom.rs", "wasm32 DOM event listener registration and dispatch"),

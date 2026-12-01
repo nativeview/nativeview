@@ -13,7 +13,7 @@ use nve_tables::tables::{
 use nve_tables::{PackedShortcutRule, PlatformKeyStyle, ShortcutInput};
 use nve_store::{ChangeSet, HasEvents, NodeStore, NveTable, SurfaceEventTracker, TableSlot, TableStorage};
 
-use crate::drag_state::DragNodeMeta;
+use nve_engine::drag::DragNodeMeta;
 pub use crate::input_attrs::{ImeCompositionGuard, InputSyncTracker, IME_PROCESS_KEY_CODE};
 use crate::RenderCallback;
 

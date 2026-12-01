@@ -4,12 +4,10 @@
 use std::collections::VecDeque;
 
 use nve_abi::{
-    DragDropEvent, DragEventMeta, DragOutcomeFlags, DragPayload, DragSessionId, DragSourceKind,
-    NodeId, MAX_DRAG_FILES,
+    DragEventMeta, DragOutcomeFlags, DragPayload, DragSessionId, DragSourceKind, NodeId,
+    MAX_DRAG_FILES,
 };
-use nve_tables::tables::{DragAcceptMask, DragDrop, DropEffect};
-
-use crate::events::WebEventState;
+use nve_tables::tables::{DragAcceptMask, DropEffect};
 
 /// Hard cap on live sandboxed browser `File` handles retained in [`DroppedFileLru`].
 pub const MAX_DROPPED_FILES: usize = MAX_DRAG_FILES;
@@ -334,28 +332,6 @@ impl<T> DroppedFileLru<T> {
     }
 }
 
-/// Returns `true` iff any draggable source or `DragStart`/`DragEnd` listener exists on the surface.
-/// Enforces `[INV:drag-drop-zero-idle-listeners]`.
-#[inline]
-pub fn want_drag_source_listeners(st: &WebEventState) -> bool {
-    st.draggable_count > 0
-        || st.tracker.has_active_of::<DragDrop>(DragDropEvent::DragStart)
-        || st.tracker.has_active_of::<DragDrop>(DragDropEvent::DragEnd)
-}
-
-/// Returns `true` iff any active `DragMove` listener exists on the surface.
-#[inline]
-pub fn want_drag_move_listener(st: &WebEventState) -> bool {
-    st.tracker.has_active_of::<DragDrop>(DragDropEvent::DragMove)
-}
-
-/// Returns `true` iff any drop zone (`accept != EMPTY`) exists on the surface.
-/// Enforces `[INV:drag-drop-zero-idle-listeners]`.
-#[inline]
-pub fn want_drop_target_listeners(st: &WebEventState) -> bool {
-    st.drop_target_count > 0
-}
-
 /// Synchronous `dragover`/`dragenter`/`drop` accept check against mirrored [`DragAcceptMask`].
 pub fn data_transfer_matches_accept(
     accept: DragAcceptMask,
@@ -431,5 +407,27 @@ pub fn parse_uri_list(raw: &str, max: usize) -> Vec<String> {
 }
 
 #[cfg(test)]
-#[path = "drag_state_tests.rs"]
-mod tests;
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drag_hover_transition_diff_and_payload() {
+        let a = NodeId::new(1, 1);
+        let b = NodeId::new(2, 1);
+        let tr = plan_drag_hover_transition(
+            &[a],
+            &[a, b],
+            Some(DropEffect::Copy),
+            Some("copyMove"),
+            true,
+            DragSourceKind::Internal,
+        );
+        assert_eq!(tr.resolved_effect, DropEffect::Copy);
+        assert!(tr.exited.is_empty());
+        assert_eq!(tr.entered, vec![b]);
+
+        let p = build_internal_drag_payload("text/uri-list", "# comment\nhttps://a.test\nhttps://b.test");
+        assert_eq!(p.uris, vec!["https://a.test", "https://b.test"]);
+        assert!(data_transfer_matches_accept(DragAcceptMask::FILES, false, true, &[]));
+    }
+}

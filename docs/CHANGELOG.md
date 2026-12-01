@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Backend Slimming S9: `nve_engine::drag` (Web & `skia-shell` Adoption, `Slice::S9` Retired)
+
+- **Lifted drag-and-drop state machine into `packages/core/engine/src/drag.rs`**: moved `DragNodeMeta`, `DroppedFileLru`, `DragHoverTransition`, `plan_drag_hover_transition`, `diff_drag_enter_leave`, `data_transfer_matches_accept`, `build_internal_drag_payload`, `parse_uri_list`, and drop-effect resolution out of `packages/backends/web/src/drag_state.rs` into `nve_engine::drag`.
+- **Deleted `packages/backends/web/src/drag_state.rs` & adopted in `hosts/skia-shell`**: migrated `nve-backend-web` and `hosts/skia-shell/src/window/drag.rs` onto `nve_engine::drag`, preserving `[INV:drag-drop-zero-idle-listeners]` and shrinking `packages/backends/web` (`16_444 → 16_073`, **−371 LOC**) and `hosts/skia-shell` (`9_301 → 9_286`, **−15 LOC**).
+- **Retired `Slice::S9`**: removed `pending(WEB, "drag_state.rs", Slice::S9, ...)` from `BACKEND_SUBMODULES` and retired `Slice::S9` from `packages/tools/arch-invariants/src/placement/mod.rs`.
+
+---
+
 ## Backend Slimming S8: X9 Linking Inbound C ABI (`nve_linking_queue_*`) & `Slice::S8` Retirement
 
 - **X9 linking inbound C ABI (`packages/core/runtime/src/linking_c_api.rs`, `packages/core/host-cxx/include/nve/host/linking_queue_abi.h`)**: exposed thread-safe `nve_linking_queue_{create,destroy,enqueue,take,discard_surface,clear}` and `nve_linking_validate_url` from `libnve_runtime` with C11/C++ `NVE_STATIC_ASSERT` locks and concurrent 4-thread producer/surface-routing tests.

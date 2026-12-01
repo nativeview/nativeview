@@ -17,7 +17,6 @@ pub(crate) mod drag_dom;
 #[cfg(target_arch = "wasm32")]
 mod drag_dom_targets;
 pub mod document_host;
-pub mod drag_state;
 pub mod event_replay;
 pub mod events;
 #[cfg(target_arch = "wasm32")]
@@ -121,10 +120,9 @@ pub use event_replay::{
 /// DOM id of a page's root NVE mount (`<div id="app">`): SSR documents, streaming shells and
 /// snapshot pages render into it. Islands mount into their own ids.
 pub const PAGE_MOUNT_ID: &str = "app";
-pub use drag_state::{
-    data_transfer_matches_accept, diff_drag_enter_leave, parse_uri_list, want_drag_move_listener,
-    want_drag_source_listeners, want_drop_target_listeners, DragNodeMeta, DroppedFileLru,
-    MAX_DROPPED_FILES, NVE_INTERNAL_DRAG_MIME,
+pub use nve_engine::drag::{
+    data_transfer_matches_accept, diff_drag_enter_leave, parse_uri_list, DragNodeMeta,
+    DroppedFileLru, MAX_DROPPED_FILES, NVE_INTERNAL_DRAG_MIME,
 };
 pub use events::{
     find_capture_target_in_chain, is_ancestor_disabled, is_hard_nav_anchor,
@@ -225,7 +223,7 @@ pub struct WebBackend {
     #[cfg(target_arch = "wasm32")]
     pub(crate) delegated_events: Option<events::RootEventDelegator>,
     #[cfg(target_arch = "wasm32")]
-    pub(crate) dropped_files: Rc<RefCell<drag_state::DroppedFileLru<web_sys::File>>>,
+    pub(crate) dropped_files: Rc<RefCell<nve_engine::drag::DroppedFileLru<web_sys::File>>>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) native_event_bridges: native_events::NativeEventBridges,
     #[cfg(target_arch = "wasm32")]
@@ -298,7 +296,7 @@ impl WebBackend {
             #[cfg(target_arch = "wasm32")]
             delegated_events: None,
             #[cfg(target_arch = "wasm32")]
-            dropped_files: Rc::new(RefCell::new(drag_state::DroppedFileLru::new())),
+            dropped_files: Rc::new(RefCell::new(nve_engine::drag::DroppedFileLru::new())),
             #[cfg(target_arch = "wasm32")]
             native_event_bridges: native_events::NativeEventBridges::default(),
             #[cfg(target_arch = "wasm32")]

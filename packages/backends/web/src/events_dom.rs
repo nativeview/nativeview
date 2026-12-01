@@ -311,9 +311,12 @@ impl RootEventDelegator {
             want_pointer_hover,
             crate::pointer_dom::attach_pointer_hover(&self.root, &self.sinks, &self.entered_chain)
         );
-        let want_drag_source = crate::drag_state::want_drag_source_listeners(st);
-        let want_drag_move = crate::drag_state::want_drag_move_listener(st);
-        let want_drop_target = crate::drag_state::want_drop_target_listeners(st);
+        let want_drag_source = st.draggable_count > 0
+            || st.tracker.has_active_of::<nve_tables::tables::DragDrop>(nve_abi::DragDropEvent::DragStart)
+            || st.tracker.has_active_of::<nve_tables::tables::DragDrop>(nve_abi::DragDropEvent::DragEnd);
+        let want_drag_move =
+            st.tracker.has_active_of::<nve_tables::tables::DragDrop>(nve_abi::DragDropEvent::DragMove);
+        let want_drop_target = st.drop_target_count > 0;
         if !want_drag_source {
             *self.drag_state.active.borrow_mut() = None;
         }
