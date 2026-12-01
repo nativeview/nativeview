@@ -95,6 +95,15 @@ final class SceneFacts {
         final id = e.data[0] | e.data[1] << 8 | e.data[2] << 16 | e.data[3] << 24;
         if (id != 0 && !isLive(id)) throw SceneFactException(SceneFactError.value, '{{ f.name }}: node $id');
         {{ f.camel() }} = id;
+{%- else if f.f32x4 %}
+        final bytes = Uint8List.sublistView(e.data, 0, e.count * {{ f.stride }});
+        final bd = ByteData.sublistView(bytes);
+        for (var i = 0; i < e.count * 4; i++) {
+          if (!bd.getFloat32(i * 4, Endian.little).isFinite) {
+            throw SceneFactException(SceneFactError.value, '{{ f.name }}[$i]');
+          }
+        }
+        {{ f.camel() }} = bytes;
 {%- else %}
         final bytes = Uint8List.sublistView(e.data, 0, e.count);
         for (var i = 0; i < bytes.length; i++) {
@@ -112,7 +121,15 @@ final class SceneFacts {
     return SceneFacts._({% for f in m.facts %}{{ f.camel() }}{% if !loop.last %}, {% endif %}{% endfor %});
   }
 {%- for f in m.facts %}
-{%- if f.per_node %}
+{%- if f.per_node && f.f32x4 %}
+
+  /// `{{ f.camel() }}[index][component]`, `0.0` out of range.
+  double {{ f.camel() }}At(int index, int component) {
+    final off = index * 16 + component * 4;
+    if (index < 0 || component < 0 || component >= 4 || off + 4 > {{ f.camel() }}.length) return 0.0;
+    return ByteData.sublistView({{ f.camel() }}, off, off + 4).getFloat32(0, Endian.little);
+  }
+{%- else if f.per_node %}
 
   /// `{{ f.camel() }}[index]`, `0` out of range.
   int {{ f.camel() }}At(int index) => index >= 0 && index < {{ f.camel() }}.length ? {{ f.camel() }}[index] : 0;
@@ -134,16 +151,16 @@ List<SceneFactEntry> sceneFactEntries({
 {%- endfor %}
 }) {
   Uint8List u32(int v) => Uint8List(4)..buffer.asByteData().setUint32(0, v, Endian.little);
-  final cap = nodeCapacity ?? [{% for f in m.facts %}{% if f.per_node %}{{ f.camel() }}, {% endif %}{% endfor %}].nonNulls.firstOrNull?.length ?? 0;
+  final cap = nodeCapacity ?? [{% for f in m.facts %}{% if f.per_node && !f.f32x4 %}{{ f.camel() }}, {% endif %}{% endfor %}].nonNulls.firstOrNull?.length ?? 0;
 {%- for f in m.facts %}
 {%- if f.per_node %}
-  final {{ f.camel() }}Bytes = {{ f.camel() }} ?? Uint8List(cap);
+  final {{ f.camel() }}Bytes = {{ f.camel() }} ?? Uint8List(cap * {{ f.stride }});
 {%- endif %}
 {%- endfor %}
   return <SceneFactEntry>[
 {%- for f in m.facts %}
 {%- if f.per_node %}
-    SceneFactEntry(sceneFact{{ f.pascal() }}IdLo, sceneFact{{ f.pascal() }}IdHi, {{ f.stride }}, {{ f.camel() }}Bytes.length, {{ f.camel() }}Bytes),
+    SceneFactEntry(sceneFact{{ f.pascal() }}IdLo, sceneFact{{ f.pascal() }}IdHi, {{ f.stride }}, {{ f.camel() }}Bytes.length ~/ {{ f.stride }}, {{ f.camel() }}Bytes),
 {%- else %}
     SceneFactEntry(sceneFact{{ f.pascal() }}IdLo, sceneFact{{ f.pascal() }}IdHi, {{ f.stride }}, 1, u32({{ f.camel() }})),
 {%- endif %}

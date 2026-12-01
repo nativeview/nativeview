@@ -104,6 +104,9 @@ impl ResolvedFacts {
                         false
                     }
                 }
+                SceneFactElem::F32x4 => bytes
+                    .chunks_exact(4)
+                    .all(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]).is_finite()),
             };
             if !in_range {
                 return Err(SceneFactError::Value);
@@ -170,14 +173,14 @@ mod tests {
 
     /// A valid table over `CAPACITY` slots: per-node bytes `0`, scalar node ids `0`.
     struct Fixture {
-        per_node: [u8; CAPACITY as usize],
+        per_node: [u8; CAPACITY as usize * 16],
         scalar: [u8; 4],
         table: Vec<NveSceneFact>,
     }
 
     impl Fixture {
         fn new() -> Box<Self> {
-            let mut f = Box::new(Self { per_node: [0; CAPACITY as usize], scalar: [0; 4], table: Vec::new() });
+            let mut f = Box::new(Self { per_node: [0; CAPACITY as usize * 16], scalar: [0; 4], table: Vec::new() });
             let (per_node, scalar) = (f.per_node.as_ptr(), f.scalar.as_ptr());
             f.table = SceneFact::ALL
                 .iter()
@@ -216,7 +219,12 @@ mod tests {
         let facts = SceneFacts { resolved: &resolved };
         for fact in SceneFact::ALL {
             let len = facts.bytes(fact).len();
-            assert_eq!(len, if fact.shape() == SceneFactShape::PerNode { CAPACITY as usize } else { 4 }, "{fact:?}");
+            let expected = if fact.shape() == SceneFactShape::PerNode {
+                CAPACITY as usize * fact.elem().stride() as usize
+            } else {
+                fact.elem().stride() as usize
+            };
+            assert_eq!(len, expected, "{fact:?}");
         }
         assert_eq!(facts.node(SceneFact::ALL[scalar_slot()]), None, "0 is no node");
         assert!(FACTS <= nve_abi::NVE_SCENE_FACT_MAX as usize);

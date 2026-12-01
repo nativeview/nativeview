@@ -4,6 +4,8 @@
 // count, valid elements); afterwards every accessor is an O(1) read.
 #pragma once
 
+#include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <string_view>
@@ -60,7 +62,16 @@ struct SceneFacts {
 {%- for f in m.facts %}
 
   /// {{ f.doc }}
-{%- if f.per_node %}
+{%- if f.per_node && f.f32x4 %}
+  [[nodiscard]] std::array<float, 4> {{ f.name }}_at(uint32_t index) const noexcept {
+    const SceneFactBytes& slab = slabs[{{ f.bit }}];
+    const uint64_t off = uint64_t{index} * 16u;
+    if (slab.data == nullptr || off + 16u > slab.len) return {0.0f, 0.0f, 0.0f, 0.0f};
+    std::array<float, 4> out{};
+    std::memcpy(out.data(), slab.data + off, 16u);
+    return out;
+  }
+{%- else if f.per_node %}
   [[nodiscard]] uint8_t {{ f.name }}_at(uint32_t index) const noexcept {
     const SceneFactBytes& slab = slabs[{{ f.bit }}];
     return index < slab.len ? slab.data[index] : 0u;
@@ -99,6 +110,12 @@ struct SceneFacts {
           std::memcpy(&id, f.data, sizeof id);
           if (id != 0u && !is_live(id)) return SceneFactError::Value;
           out.{{ f.name }}_value = id;
+{%- else if f.f32x4 %}
+          for (uint32_t k = 0u; k < f.count * 4u; ++k) {
+            float v = 0.0f;
+            std::memcpy(&v, f.data + k * 4u, sizeof v);
+            if (!std::isfinite(v)) return SceneFactError::Value;
+          }
 {%- else %}
           for (uint32_t k = 0u; k < f.count; ++k) {
             if (f.data[k] > {{ f.u8_max }}u) return SceneFactError::Value;
@@ -132,14 +149,14 @@ struct SceneFactsTable {
   void bind(NveSceneView& v) {
     size_t capacity = 0u;
 {%- for f in m.facts %}{% if f.per_node %}
-    if ({{ f.name }}.size() > capacity) capacity = {{ f.name }}.size();
+    if ({{ f.name }}.size() / {{ f.stride }}u > capacity) capacity = {{ f.name }}.size() / {{ f.stride }}u;
 {%- endif %}{% endfor %}
 {%- for f in m.facts %}{% if f.per_node %}
-    if ({{ f.name }}.empty()) {{ f.name }}.assign(capacity, 0u);
+    if ({{ f.name }}.empty()) {{ f.name }}.assign(capacity * {{ f.stride }}u, 0u);
 {%- endif %}{% endfor %}
 {%- for f in m.facts %}
 {%- if f.per_node %}
-    entries[{{ f.bit }}] = NveSceneFact{SCENE_FACT_{{ f.screaming() }}_ID, {{ f.stride }}u, static_cast<uint32_t>({{ f.name }}.size()),
+    entries[{{ f.bit }}] = NveSceneFact{SCENE_FACT_{{ f.screaming() }}_ID, {{ f.stride }}u, static_cast<uint32_t>({{ f.name }}.size() / {{ f.stride }}u),
                                {{ f.name }}.empty() ? nullptr : {{ f.name }}.data()};
 {%- else %}
     entries[{{ f.bit }}] = NveSceneFact{SCENE_FACT_{{ f.screaming() }}_ID, {{ f.stride }}u, 1u,

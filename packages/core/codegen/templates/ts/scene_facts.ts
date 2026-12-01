@@ -74,6 +74,13 @@ export function resolveSceneFacts(
       const id = (e.data[0]! | (e.data[1]! << 8) | (e.data[2]! << 16) | (e.data[3]! << 24)) >>> 0;
       if (id !== 0 && !isLive(id)) throw new SceneFactError('value', `{{ f.name }}: node ${id}`);
       {{ f.camel() }} = id;
+{%- else if f.f32x4 %}
+      const bytes = e.data.subarray(0, e.count * {{ f.stride }});
+      const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      for (let i = 0; i < e.count * 4; i++) {
+        if (!Number.isFinite(dv.getFloat32(i * 4, true))) throw new SceneFactError('value', `{{ f.name }}[${i}]`);
+      }
+      {{ f.camel() }} = bytes;
 {%- else %}
       const bytes = e.data.subarray(0, e.count);
       const bad = bytes.findIndex((b) => b > {{ f.u8_max }});
@@ -111,12 +118,12 @@ export function sceneFactEntries(facts: SceneFactsInit): SceneFactEntry[] {
     new DataView(out.buffer).setUint32(0, v >>> 0, true);
     return out;
   };
-  const cap = facts.nodeCapacity ?? [{% for f in m.facts %}{% if f.per_node %}facts.{{ f.camel() }}, {% endif %}{% endfor %}].find((b) => b !== undefined)?.length ?? 0;
-  const perNode = (b: Uint8Array | undefined): Uint8Array => b ?? new Uint8Array(cap);
+  const cap = facts.nodeCapacity ?? [{% for f in m.facts %}{% if f.per_node && !f.f32x4 %}facts.{{ f.camel() }}, {% endif %}{% endfor %}].find((b) => b !== undefined)?.length ?? 0;
+  const perNode = (b: Uint8Array | undefined, stride: number): Uint8Array => b ?? new Uint8Array(cap * stride);
   return [
 {%- for f in m.facts %}
 {%- if f.per_node %}
-    { idLo: SCENE_FACT_{{ f.screaming() }}_ID[0], idHi: SCENE_FACT_{{ f.screaming() }}_ID[1], stride: {{ f.stride }}, count: perNode(facts.{{ f.camel() }}).length, data: perNode(facts.{{ f.camel() }}) },
+    { idLo: SCENE_FACT_{{ f.screaming() }}_ID[0], idHi: SCENE_FACT_{{ f.screaming() }}_ID[1], stride: {{ f.stride }}, count: Math.floor(perNode(facts.{{ f.camel() }}, {{ f.stride }}).length / {{ f.stride }}), data: perNode(facts.{{ f.camel() }}, {{ f.stride }}) },
 {%- else %}
     { idLo: SCENE_FACT_{{ f.screaming() }}_ID[0], idHi: SCENE_FACT_{{ f.screaming() }}_ID[1], stride: {{ f.stride }}, count: 1, data: u32(facts.{{ f.camel() }} ?? 0) },
 {%- endif %}

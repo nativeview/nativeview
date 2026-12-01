@@ -75,6 +75,7 @@ fn source<'a>(fact: SceneFact, frame: FactFrame<'a>) -> FactSource<'a> {
         SceneFact::TopmostModal => FactSource::Scalar(scene.topmost_modal()),
         SceneFact::BoxKinds => FactSource::PerNode(frame.box_kinds),
         SceneFact::Focusable => FactSource::Derived(fill_focusable),
+        SceneFact::ImageDestRect => FactSource::Derived(fill_image_dest_rect),
     }
 }
 
@@ -151,24 +152,27 @@ impl PublishedFacts {
         facts == self.table.as_ptr()
             && count as usize == FACTS
             && SceneFact::ALL.into_iter().enumerate().all(|(slot, fact)| match source(fact, frame) {
-                FactSource::PerNode(column) => self.table[slot].data == per_node_slab(column, capacity).0,
+                FactSource::PerNode(column) => {
+                    self.table[slot].data == per_node_slab(column, capacity, fact.elem().stride() as usize).0
+                }
                 FactSource::Derived(_) | FactSource::Scalar(_) => true,
             })
     }
 }
 
-/// A per-node fact's entry over `column`'s first `capacity` bytes.
+/// A per-node fact's entry over `column`'s first `capacity * stride` bytes.
 fn per_node(fact: SceneFact, column: &[u8], capacity: usize) -> NveSceneFact {
-    let (data, count) = per_node_slab(column, capacity);
+    let (data, count) = per_node_slab(column, capacity, fact.elem().stride() as usize);
     fact.entry(count as u32, data)
 }
 
 /// A per-node column's `(data, count)` slab over `capacity` store slots. Every column covers
-/// every store slot after each commit; were one ever shorter than `capacity`, the fact gets a
-/// null, empty slab that every reader rejects instead of an over-read.
-fn per_node_slab(column: &[u8], capacity: usize) -> (*const u8, usize) {
-    debug_assert!(column.len() >= capacity, "per-node fact columns cover every store slot");
-    if capacity == 0 || column.len() < capacity {
+/// every store slot after each commit; were one ever shorter than `capacity * stride`, the fact
+/// gets a null, empty slab that every reader rejects instead of an over-read.
+fn per_node_slab(column: &[u8], capacity: usize, stride: usize) -> (*const u8, usize) {
+    let need = capacity.saturating_mul(stride);
+    debug_assert!(column.len() >= need, "per-node fact columns cover every store slot");
+    if capacity == 0 || column.len() < need {
         return (core::ptr::null(), 0);
     }
     (slab_ptr(column), capacity)
@@ -184,5 +188,26 @@ fn fill_focusable(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize) {
     let (store, oracle) = (frame.store, frame.scene.style_cascade());
     for (index, f) in out.iter_mut().enumerate() {
         *f = store.id_at(index).is_some_and(|id| nve_engine::is_focusable_node(store, &oracle, id)) as u8;
+    }
+}
+
+/// The `image_dest_rect` fact over `capacity` slots (`[dst_x, dst_y, dst_w, dst_h]`, 16 bytes
+/// per slot): for each live image node with a valid layout rect, computes its destination rect
+/// via `nve_layout::image_place` (or `[0.0; 4]` for non-image nodes).
+fn fill_image_dest_rect(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize) {
+    out.clear();
+    out.resize(capacity.saturating_mul(16), 0);
+    let store = frame.store;
+    for index in 0..capacity {
+        let Some(id) = store.id_at(index) else { continue };
+        let Some(rect) = frame.scene.layout_of(id) else { continue };
+        if !rect.width.is_finite() || !rect.height.is_finite() || rect.width <= 0.0 || rect.height <= 0.0 {
+            continue;
+        }
+        let base = index * 16;
+        let vals = [0.0f32, 0.0f32, rect.width, rect.height];
+        for (i, v) in vals.into_iter().enumerate() {
+            out[base + i * 4..base + (i + 1) * 4].copy_from_slice(&v.to_le_bytes());
+        }
     }
 }

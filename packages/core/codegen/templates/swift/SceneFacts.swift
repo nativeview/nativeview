@@ -36,7 +36,23 @@ public struct SceneFacts {
 {%- for f in m.facts %}
 
     /// {{ f.doc }}
-{%- if f.per_node %}
+{%- if f.per_node && f.f32x4 %}
+    public let {{ f.camel() }}: UnsafeBufferPointer<UInt8>
+
+    /// `{{ f.camel() }}[index]` as `(x, y, w, h)`, `(0, 0, 0, 0)` out of range.
+    @inline(__always)
+    public func {{ f.camel() }}At(_ index: UInt32) -> (Float, Float, Float, Float) {
+        let off = Int(index) * 16
+        guard let base = {{ f.camel() }}.baseAddress, off + 16 <= {{ f.camel() }}.count else { return (0, 0, 0, 0) }
+        let raw = UnsafeRawPointer(base).advanced(by: off)
+        return (
+            Float(bitPattern: raw.loadUnaligned(fromByteOffset: 0, as: UInt32.self)),
+            Float(bitPattern: raw.loadUnaligned(fromByteOffset: 4, as: UInt32.self)),
+            Float(bitPattern: raw.loadUnaligned(fromByteOffset: 8, as: UInt32.self)),
+            Float(bitPattern: raw.loadUnaligned(fromByteOffset: 12, as: UInt32.self))
+        )
+    }
+{%- else if f.per_node %}
     public let {{ f.camel() }}: UnsafeBufferPointer<UInt8>
 
     /// `{{ f.camel() }}[index]`, `0` out of range.
@@ -76,6 +92,16 @@ public struct SceneFacts {
                 let id = UnsafeRawPointer(f.data!).loadUnaligned(as: UInt32.self)
                 guard id == 0 || isLive(id) else { throw .value }
                 {{ f.camel() }} = id
+{%- else if f.f32x4 %}
+                let byteLen = Int(f.count) * {{ f.stride }}
+                let bytes = UnsafeBufferPointer(start: f.data, count: byteLen)
+                if byteLen > 0, let raw = UnsafeRawPointer(f.data) {
+                    for k in 0..<(Int(f.count) * 4) {
+                        let v = Float(bitPattern: raw.loadUnaligned(fromByteOffset: k * 4, as: UInt32.self))
+                        guard v.isFinite else { throw .value }
+                    }
+                }
+                {{ f.camel() }} = bytes
 {%- else %}
                 let bytes = UnsafeBufferPointer(start: f.data, count: Int(f.count))
                 guard !bytes.contains(where: { $0 > {{ f.u8_max }} }) else { throw .value }
@@ -120,7 +146,7 @@ public final class SceneFactsTable<Fact> {
         scalars.initialize(repeating: 0, count: {{ m.facts.len() }})
 {%- for f in m.facts %}
 {%- if f.per_node %}
-        {{ f.camel() }} = .allocate(capacity: nodeCapacity)
+        {{ f.camel() }} = .allocate(capacity: nodeCapacity * {{ f.stride }})
         {{ f.camel() }}.initialize(repeating: 0)
 {%- endif %}
 {%- endfor %}
