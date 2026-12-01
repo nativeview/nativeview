@@ -41,10 +41,12 @@ public struct SceneFacts {
 
     /// `{{ f.camel() }}[index]` as `UInt32`, `0` out of range.
     @inline(__always)
-    public func {{ f.camel() }}At(_ index: Int) -> UInt32 {
-        let off = index * 4
-        guard index >= 0, off + 4 <= {{ f.camel() }}.count, let base = {{ f.camel() }}.baseAddress else { return 0 }
-        return UnsafeRawPointer(base.advanced(by: off)).loadUnaligned(as: UInt32.self)
+    public func {{ f.camel() }}At(_ index: UInt32) -> UInt32 {
+        guard let idx = Int(exactly: index) else { return 0 }
+        let (off, mulOv) = idx.multipliedReportingOverflow(by: 4)
+        let (end, addOv) = off.addingReportingOverflow(4)
+        guard !mulOv, !addOv, let base = {{ f.camel() }}.baseAddress, end <= {{ f.camel() }}.count else { return 0 }
+        return UInt32(littleEndian: UnsafeRawPointer(base).advanced(by: off).loadUnaligned(as: UInt32.self))
     }
 {%- else if f.per_node && f.f32x4 %}
     public let {{ f.camel() }}: UnsafeBufferPointer<UInt8>
