@@ -115,6 +115,11 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
     - Full camera controls (tap-to-focus/exposure metering, ISO/shutter/EV, optical/digital zoom ramps, torch, OIS/EIS, sensor/device rotation handling) and OS lifecycle hardening (backgrounding, phone call / audio-session interruptions, thermal throttling, permissions).
     - Real physical device QA matrix across iOS, Android (LEGACY/LIMITED/FULL/LEVEL_3), macOS, Windows, Linux, and Web browsers.
 
+- [ ] **Cross-Platform `<ShaderView>` / Portable Shader Effects (`packages/modules/shader`)**
+  - Standalone opt-in module for custom GPU fragment/effect shaders (typed uniform buffers via `FlatResource`, zero core/backend coupling), lowering one portable shader authoring/IR subset to each host's native consumer: SkSL (`SkRuntimeEffect` on Skia, `RuntimeShader`/AGSL on Android 13+), WGSL/GLSL ES 3.00 (WebGPU/WebGL2 on Web), MSL/Metal AIR (Apple / SwiftUI `[[stitchable]]` / `CAMetalLayer`), SPIR-V/GLSL (Flutter Impeller, Qt 6 `qsb`, GTK4), and DXBC/D3D12 interop (Windows).
+  - **Build-time path (default candidate)**: pure-Rust `naga` (already `wasm32`-clean with WGSL, GLSL ES 3.00, SPIR-V, MSL, HLSL) plus a small SkSL/AGSL backend for `nve codegen` / proc-macro emission, paired with Skia's persistent pipeline cache (`fPersistentCache`) or Graphite precompile.
+  - **Runtime / SDUI / Studio node-graph path (watch list)**: re-evaluate [Shokado](https://shokado.org/) (zero-dep MIT C structured-SSA IR, untrusted-input sandbox, runtime linking, CPU VM for headless tests, direct SPIR-V/AIR/DXIL without LLVM/DXC) if we add wire-delivered SDUI shaders or a Studio visual shader graph — would require WGSL, GLSL ES 3.00, SkSL/AGSL, and broader DXIL/Metal coverage (either upstreamed or contributed).
+
 ---
 
 ## Flagship / Vision (Remaining Work Only)
