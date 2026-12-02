@@ -188,6 +188,27 @@ bool NveGtkHost::reload_dylib(std::string_view path, host::ModuleError* out_erro
   return true;
 }
 
+bool NveGtkHost::attach_shared_module(NveModuleHandle module, std::string_view surface_key,
+                                      std::span<const uint8_t> props_bytes, host::ModuleError* out_error,
+                                      std::string* out_message) {
+  return session_->attach_shared_and_pump(module, surface_key, props_bytes, [this] { return pump(); },
+                                          out_error, out_message);
+}
+
+void NveGtkHost::hibernate() noexcept {
+  if (tick_id_ != 0u && overlay_wrapper_ != nullptr) {
+    gtk_widget_remove_tick_callback(overlay_wrapper_, tick_id_);
+    tick_id_ = 0u;
+  }
+  textures_.clear();
+}
+
+void NveGtkHost::resume() noexcept {
+  if (tick_id_ == 0u && overlay_wrapper_ != nullptr) {
+    tick_id_ = gtk_widget_add_tick_callback(overlay_wrapper_, &NveGtkHost::on_tick, this, nullptr);
+  }
+}
+
 bool NveGtkHost::connect_paired(std::string_view uri, std::string_view token, std::string* out_error) {
   if (!session_->pair(uri, token, out_error)) return false;
   (void)pump();

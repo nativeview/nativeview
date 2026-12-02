@@ -113,8 +113,10 @@ function(nve_resolve_os_module_leaf_suffix out_var snake host_suffix)
       set(_resolved "${_target_os}")
     endif()
   elseif(snake IN_LIST _window_toolkit_exceptions)
-    if(host_suffix STREQUAL "gtk" OR host_suffix STREQUAL "qt")
-      set(_resolved "${host_suffix}")
+    if(host_suffix STREQUAL "gtk")
+      set(_resolved "gtk")
+    elseif(host_suffix STREQUAL "qt" AND _target_os STREQUAL "linux")
+      set(_resolved "qt")
     else()
       set(_resolved "${_target_os}")
     endif()
@@ -166,6 +168,29 @@ endfunction()
 
 function(nve_link_windows_os_modules target)
   _nve_link_os_module_leaves(${target} win)
+endfunction()
+
+# Links the `app-scene` Direct-FFI leaf (`nve::app_scene_{win,gtk,qt,linux}`) onto a host target.
+function(nve_link_app_scene_module target leaf_suffix)
+  get_filename_component(_repo_root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../.." ABSOLUTE)
+  if(NOT TARGET nve_app_scene_cxx)
+    add_subdirectory(
+      "${_repo_root}/packages/modules/app-scene"
+      "${CMAKE_BINARY_DIR}/nve_os_modules/app-scene"
+    )
+  endif()
+  set(_raw "nve_app_scene_${leaf_suffix}")
+  set(_alias "nve::app_scene_${leaf_suffix}")
+  if(NOT TARGET ${_alias})
+    message(FATAL_ERROR "NveOsModules.cmake: expected target '${_alias}' was not created.")
+  endif()
+  target_link_libraries(${target} PUBLIC ${_alias})
+  if(COMMAND nve_host_sanitize)
+    nve_host_sanitize(${_raw})
+    if(TARGET nve_app_scene_linux AND (leaf_suffix STREQUAL "gtk" OR leaf_suffix STREQUAL "qt"))
+      nve_host_sanitize(nve_app_scene_linux)
+    endif()
+  endif()
 endfunction()
 
 # Builds a real `cdylib` app implementing `NVE_IFACE_SURFACE` + `NVE_IFACE_DIRECT_HOST` and

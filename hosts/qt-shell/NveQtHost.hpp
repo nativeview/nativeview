@@ -76,6 +76,9 @@ class QtHost {
 
   // --- App sources --------------------------------------------------------------------------
   bool attach_interface(NveGetInterfaceFn get_interface);
+  bool attach_shared_module(NveModuleHandle module, std::string_view entry = {},
+                            std::span<const uint8_t> init_payload = {},
+                            host::ModuleError* out_error = nullptr, std::string* out_message = nullptr);
   bool load_dylib(std::string_view path, host::ModuleError* out_error = nullptr, std::string* out_message = nullptr);
   /// Hot-swaps the app `cdylib`, carrying `NveDevApi` state across the reload (views are kept).
   bool reload_dylib(std::string_view path, host::ModuleError* out_error = nullptr, std::string* out_message = nullptr);

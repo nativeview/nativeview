@@ -6,6 +6,7 @@
 #include <nve_a11y_win.h>
 #include <nve/host/urls.hpp>
 #include <nve/host/utf16.hpp>
+#include <windows/NveAppSceneWin.hpp>
 
 #include <ole2.h>
 #include <shellapi.h>
@@ -232,7 +233,11 @@ void NveWinHostWindow::revoke_drop_target() noexcept {
 RECT NveWinHostWindow::outer_rect(int width_dips, int height_dips) const noexcept {
   const UINT dpi = hwnd_ != nullptr ? ::GetDpiForWindow(hwnd_) : ::GetDpiForSystem();
   RECT r{0, 0, ::MulDiv(std::max(1, width_dips), static_cast<int>(dpi), 96), ::MulDiv(std::max(1, height_dips), static_cast<int>(dpi), 96)};
-  ::AdjustWindowRectExForDpi(&r, kWindowStyle, FALSE, 0, dpi);
+  const DWORD style = options_.borderless_flyout ? (WS_POPUP | WS_CLIPCHILDREN) : kWindowStyle;
+  DWORD ex_style = 0u;
+  if (options_.borderless_flyout || options_.tool_window) ex_style |= WS_EX_TOOLWINDOW;
+  if (options_.always_on_top || options_.borderless_flyout) ex_style |= WS_EX_TOPMOST;
+  ::AdjustWindowRectExForDpi(&r, style, FALSE, ex_style, dpi);
   return r;
 }
 
@@ -262,11 +267,22 @@ bool NveWinHostWindow::create(HINSTANCE instance, std::string* error) {
 
   const RECT frame = outer_rect(options_.width, options_.height);
   const std::wstring title = host::utf8_to_wstring_lossy(options_.title);
-  hwnd_ = ::CreateWindowExW(0, kWindowClass, title.c_str(), kWindowStyle, CW_USEDEFAULT, CW_USEDEFAULT,
+  const DWORD style = options_.borderless_flyout ? (WS_POPUP | WS_CLIPCHILDREN) : kWindowStyle;
+  DWORD ex_style = 0u;
+  if (options_.borderless_flyout || options_.tool_window) ex_style |= WS_EX_TOOLWINDOW;
+  if (options_.always_on_top || options_.borderless_flyout) ex_style |= WS_EX_TOPMOST;
+  hwnd_ = ::CreateWindowExW(ex_style, kWindowClass, title.c_str(), style, CW_USEDEFAULT, CW_USEDEFAULT,
                             frame.right - frame.left, frame.bottom - frame.top, nullptr, nullptr, instance, this);
   if (hwnd_ == nullptr) {
     wake_hwnd_.store(nullptr, std::memory_order_release);  // WM_NCCREATE may have published it
     return fail("CreateWindowExW failed");
+  }
+  if (options_.borderless_flyout) {
+    (void)nve::app_scene::WinAppSceneHost::apply_flyout_style(
+        hwnd_, static_cast<nve::hybrid::SurfaceMaterial>(options_.material),
+        options_.always_on_top || options_.borderless_flyout, true);
+  } else if (options_.tool_window) {
+    (void)nve::app_scene::WinAppSceneHost::apply_tool_window_style(hwnd_, options_.always_on_top);
   }
   // Initialize UIA adapter before `show()` (never inside `WM_GETOBJECT`).
   a11y_ = nve_a11y_win_create(hwnd_, ::GetFocus() == hwnd_ ? 1 : 0, &nve_win_a11y_action_cb, this);
@@ -374,6 +390,11 @@ void NveWinHostWindow::focus() {
 
 void NveWinHostWindow::close() {
   if (hwnd_ != nullptr && ::IsWindow(hwnd_)) ::DestroyWindow(hwnd_);
+}
+
+void NveWinHostWindow::hibernate() noexcept {
+  if (hwnd_ != nullptr && ::IsWindow(hwnd_)) ::ShowWindow(hwnd_, SW_HIDE);
+  discard_render_target();
 }
 
 void NveWinHostWindow::on_change() {

@@ -45,6 +45,7 @@ target_include_directories(nve_gtk_shell_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} 
 target_compile_options(nve_gtk_shell_lib PRIVATE ${_nve_gtk_warnings})
 target_link_libraries(nve_gtk_shell_lib PUBLIC nve::host_cxx nve::runtime nve::canvas_cxx nve::svg_cxx PkgConfig::GTK4)
 nve_link_gtk_os_modules(nve_gtk_shell_lib)
+nve_link_app_scene_module(nve_gtk_shell_lib gtk)
 
 add_executable(nve_gtk_shell main.cpp)
 target_compile_options(nve_gtk_shell PRIVATE ${_nve_gtk_warnings})

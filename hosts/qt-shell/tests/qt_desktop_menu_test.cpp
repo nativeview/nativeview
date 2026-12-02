@@ -1,5 +1,8 @@
-// Qt 6 Widgets Direct-FFI desktop-menu test (`QMenuBar` + `QAction` + non-blocking `QMenu::popup`
-// + honest `QSystemTrayIcon::isSystemTrayAvailable()` probe) running under `QT_QPA_PLATFORM=offscreen`.
+// Qt 6 Direct-FFI desktop-menu test running under `QT_QPA_PLATFORM=offscreen`.
+// - On macOS & Windows: exercises the OS-unified canonical `AppleDesktopMenuHost` /
+//   `WinDesktopMenuHost` via `NveQtDirectModules` (`[INV:os-module-single-source]`).
+// - On Linux: exercises `QtDesktopMenuHost` (`QMenuBar` + `QAction` + non-blocking `QMenu::popup`
+//   + honest `QSystemTrayIcon::isSystemTrayAvailable()` probe + `UiDispatchGate` abort).
 #include "NveQtDirectModules.hpp"
 #include "NveQtWidget.hpp"
 #include "qt_test_helpers.hpp"
@@ -18,7 +21,6 @@ namespace {
 using namespace nve::hybrid;
 using namespace nve::qt;
 using namespace nve::qt::test;
-using nve::desktop_menu::QtDesktopMenuHost;
 
 struct CapturedEvent {
   uint32_t service_id = 0u;
@@ -106,6 +108,7 @@ std::vector<uint8_t> enc_patch(const MenuItemPatch& p) {
   return std::vector<uint8_t>(w.bytes().begin(), w.bytes().end());
 }
 
+#if !defined(__APPLE__) && !defined(_WIN32)
 std::vector<uint8_t> enc_ctx(const ContextMenuRequest& req) {
   nve::host::WireWriter w;
   req.encode_wire(w);
@@ -119,12 +122,86 @@ std::vector<uint8_t> enc_tray(const TrayIconSpec& spec) {
   NVE_CHECK(w.ok());
   return std::vector<uint8_t>(w.bytes().begin(), w.bytes().end());
 }
+#endif
 
 }  // namespace
 
 void nve_test_qt_desktop_menu() {
   const NveRuntimeApi* api = nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION);
   NVE_CHECK(api != nullptr);
+
+  std::vector<MenuItemSpec> items{
+      MenuItemSpec{1u, 0u, MenuItemKind::Submenu, PredefinedMenuRole::None, "File & Edit", "", true, false, 0u},
+      MenuItemSpec{10u, 1u, MenuItemKind::Action, PredefinedMenuRole::None, "New & Open", "CmdOrCtrl+N", true, false, 0u},
+      MenuItemSpec{11u, 1u, MenuItemKind::Checkbox, PredefinedMenuRole::None, "Preview", "Meta+P", true, false, 0u},
+      MenuItemSpec{12u, 1u, MenuItemKind::Radio, PredefinedMenuRole::None, "Light", "", true, true, 1u},
+      MenuItemSpec{13u, 1u, MenuItemKind::Radio, PredefinedMenuRole::None, "Dark", "", true, false, 1u},
+      MenuItemSpec{14u, 1u, MenuItemKind::Separator, PredefinedMenuRole::None, "", "", true, false, 0u},
+  };
+  const auto items_wire = enc_items(items);
+
+#if defined(__APPLE__) || defined(_WIN32)
+  // On macOS and Windows, `hosts/qt-shell` routes `DesktopMenuHost` directly to the canonical
+  // per-OS leaf (`AppleDesktopMenuHost` / `WinDesktopMenuHost`), eliminating toolkit duplication.
+  {
+    NveQtDirectModules modules;
+    NVE_CHECK(modules.register_all(api));
+    {
+      NveQtWidget widget(QtHostConfig{.surface_id = 51u, .width = 480.0f, .height = 360.0f});
+      QtHost& qt_host = widget.host();
+      modules.attach_menu_window(51u, &widget);
+      NVE_CHECK(qt_host.attach_interface(&DirectQtMenuApp::get_interface));
+      DirectQtMenuApp* app = DirectQtMenuApp::current;
+      NVE_CHECK(app != nullptr && app->ops != nullptr);
+      const NveModDesktopMenuHostOps* ops = app->ops;
+      const NveSurfaceToken surface = app->env.surface;
+      modules.desktop_menu().set_target_surface(surface);
+
+      NveHybridDesktopMenuCapabilities caps{};
+      NVE_CHECK(ops->capabilities(ops->host_ctx, surface, &caps) == NVE_MOD_OK);
+      NVE_CHECK(caps.has_native_context_menu);
+#if defined(__APPLE__)
+      NVE_CHECK(caps.has_app_menu_bar && caps.has_system_tray);
+      NVE_CHECK(ops->set_app_menu(ops->host_ctx, surface, items_wire.data(), items_wire.size()) == NVE_MOD_OK);
+      MenuItemPatch patch{};
+      patch.itemId = 10u;
+      patch.label = "New & Save";
+      const auto patch_wire = enc_patch(patch);
+      NVE_CHECK(ops->update_item(ops->host_ctx, surface, patch_wire.data(), patch_wire.size()) == NVE_MOD_OK);
+      NVE_CHECK(modules.desktop_menu().item_title(10u) == "New & Save");
+      app->events.clear();
+      NVE_CHECK(modules.desktop_menu().perform_item_action(10u));
+      (void)qt_host.pump();
+      NVE_CHECK(app->events.size() == 1u);
+      NVE_CHECK(app->events[0].service_id == NVE_MOD_DESKTOP_MENU_SERVICE_ID);
+      NVE_CHECK(app->events[0].event_id == NVE_MOD_DESKTOP_MENU_EVENT_MENU_ACTION);
+#else
+      NVE_CHECK(caps.has_window_menu_bar && caps.has_system_tray);
+      NVE_CHECK(ops->set_window_menu(ops->host_ctx, surface, 51u, items_wire.data(), items_wire.size()) == NVE_MOD_OK);
+      MenuItemPatch patch{};
+      patch.itemId = 10u;
+      patch.label = "New & Save";
+      const auto patch_wire = enc_patch(patch);
+      NVE_CHECK(ops->update_item(ops->host_ctx, surface, patch_wire.data(), patch_wire.size()) == NVE_MOD_OK);
+      app->events.clear();
+      NVE_CHECK(modules.desktop_menu().dispatch_command(51u, 10u));
+      (void)qt_host.pump();
+      NVE_CHECK(app->events.size() == 1u);
+#endif
+      // Adversarial inputs fail closed.
+      const auto bad_zero = enc_items({MenuItemSpec{0u, 0u, MenuItemKind::Action, PredefinedMenuRole::None, "Zero", "", true, false, 0u}});
+#if defined(__APPLE__)
+      NVE_CHECK(ops->set_app_menu(ops->host_ctx, surface, bad_zero.data(), bad_zero.size()) == NVE_MOD_INVALID_ARG);
+#else
+      NVE_CHECK(ops->set_window_menu(ops->host_ctx, surface, 51u, bad_zero.data(), bad_zero.size()) == NVE_MOD_INVALID_ARG);
+#endif
+      modules.detach_menu_window(51u);
+    }
+    modules.desktop_menu().shutdown();
+    modules.unregister_all();
+  }
+#else
+  using nve::desktop_menu::QtDesktopMenuHost;
 
   NveQtWidget widget(QtHostConfig{.surface_id = 51u, .width = 480.0f, .height = 360.0f});
   QtHost& qt_host = widget.host();
@@ -141,22 +218,11 @@ void nve_test_qt_desktop_menu() {
   const NveSurfaceToken surface = app->env.surface;
   menu_host.set_target_surface(surface);
 
-  // 1. Honest capabilities match live QSystemTrayIcon::isSystemTrayAvailable().
   NveHybridDesktopMenuCapabilities caps{};
   NVE_CHECK(ops->capabilities(ops->host_ctx, surface, &caps) == NVE_MOD_OK);
   NVE_CHECK(caps.has_native_context_menu);
   NVE_CHECK(caps.has_system_tray == QSystemTrayIcon::isSystemTrayAvailable());
 
-  // 2. Build real QMenuBar + QAction hierarchy with `&` escaping, Qt Meta/Ctrl shortcuts, checkbox, radio group, separator.
-  std::vector<MenuItemSpec> items{
-      MenuItemSpec{1u, 0u, MenuItemKind::Submenu, PredefinedMenuRole::None, "File & Edit", "", true, false, 0u},
-      MenuItemSpec{10u, 1u, MenuItemKind::Action, PredefinedMenuRole::None, "New & Open", "CmdOrCtrl+N", true, false, 0u},
-      MenuItemSpec{11u, 1u, MenuItemKind::Checkbox, PredefinedMenuRole::None, "Preview", "Meta+P", true, false, 0u},
-      MenuItemSpec{12u, 1u, MenuItemKind::Radio, PredefinedMenuRole::None, "Light", "", true, true, 1u},
-      MenuItemSpec{13u, 1u, MenuItemKind::Radio, PredefinedMenuRole::None, "Dark", "", true, false, 1u},
-      MenuItemSpec{14u, 1u, MenuItemKind::Separator, PredefinedMenuRole::None, "", "", true, false, 0u},
-  };
-  const auto items_wire = enc_items(items);
   if (caps.has_app_menu_bar) {
     NVE_CHECK(ops->set_app_menu(ops->host_ctx, surface, items_wire.data(), items_wire.size()) == NVE_MOD_OK);
     NVE_CHECK(menu_host.app_menu_bar() != nullptr);
@@ -173,12 +239,10 @@ void nve_test_qt_desktop_menu() {
   NVE_CHECK(actNew != nullptr && actPreview != nullptr && actLight != nullptr && actDark != nullptr);
   NVE_CHECK(actNew->text() == QStringLiteral("New && Open"));
   NVE_CHECK(!actNew->shortcut().isEmpty());
-  // Verify `Meta+P` parses to a valid non-empty QKeySequence (never rejected "Super+P").
   NVE_CHECK(!actPreview->shortcut().isEmpty());
   NVE_CHECK(actPreview->isCheckable() && !actPreview->isChecked());
   NVE_CHECK(actLight->isChecked() && !actDark->isChecked());
 
-  // 3. O(1) updateItem updates QAction in place (preserving `&` -> `&&` escaping).
   MenuItemPatch patch{};
   patch.itemId = 10u;
   patch.label = "New & Save";
@@ -186,7 +250,6 @@ void nve_test_qt_desktop_menu() {
   NVE_CHECK(ops->update_item(ops->host_ctx, surface, patch_wire.data(), patch_wire.size()) == NVE_MOD_OK);
   NVE_CHECK(actNew->text() == QStringLiteral("New && Save"));
 
-  // 4. Trigger real QAction::trigger() -> DirectEventHub -> app->dispatch_direct_event!
   actNew->trigger();
   actPreview->trigger();
   actDark->trigger();
@@ -207,7 +270,6 @@ void nve_test_qt_desktop_menu() {
     NVE_CHECK(r.require_end());
   }
 
-  // 5. Non-blocking QMenu::popup with root-level separator returns immediately and emits context_menu_closed on hide.
   ContextMenuRequest ctx{};
   ctx.requestId = 99u;
   ctx.surfaceId = 51u;
@@ -222,7 +284,6 @@ void nve_test_qt_desktop_menu() {
   NVE_CHECK(ops->show_context_menu(ops->host_ctx, surface, ctx_wire.data(), ctx_wire.size()) == NVE_MOD_OK);
   spin();
 
-  // 6. Honest tray behavior under offscreen QPA (no tray available -> Unsupported).
   if (!caps.has_system_tray) {
     TrayIconSpec tray{};
     tray.trayId = 1u;
@@ -232,7 +293,6 @@ void nve_test_qt_desktop_menu() {
     NVE_CHECK(ops->set_tray_icon(ops->host_ctx, surface, tray_wire.data(), tray_wire.size()) == NVE_MOD_UNSUPPORTED);
   }
 
-  // 7. Adversarial inputs (zero id, embedded NUL, NaN) fail closed.
   const auto bad_zero = enc_items({MenuItemSpec{0u, 0u, MenuItemKind::Action, PredefinedMenuRole::None, "Zero", "", true, false, 0u}});
   NVE_CHECK(ops->set_window_menu(ops->host_ctx, surface, 51u, bad_zero.data(), bad_zero.size()) == NVE_MOD_INVALID_ARG);
   const auto bad_nul = enc_items({MenuItemSpec{1u, 0u, MenuItemKind::Action, PredefinedMenuRole::None, std::string("X\0Y", 3u), "", true, false, 0u}});
@@ -242,7 +302,6 @@ void nve_test_qt_desktop_menu() {
   const auto nan_wire = enc_ctx(nan_ctx);
   NVE_CHECK(ops->show_context_menu(ops->host_ctx, surface, nan_wire.data(), nan_wire.size()) == NVE_MOD_INVALID_ARG);
 
-  // Repeated replacements with top-level radio items must not leak QActionGroups on QMenuBar (R2-P2-2).
   std::vector<MenuItemSpec> top_radio{
       MenuItemSpec{201u, 0u, MenuItemKind::Radio, PredefinedMenuRole::None, "Mode A", "Ctrl+ArrowUp", true, true, 7u},
       MenuItemSpec{202u, 0u, MenuItemKind::Radio, PredefinedMenuRole::None, "Mode B", "CmdOrCtrl+KeyB", true, false, 7u},
@@ -264,18 +323,16 @@ void nve_test_qt_desktop_menu() {
   menu_host.detach_window(51u);
   spin();
 
-  // 8. NveQtDirectModules natural teardown WITHOUT manual attach_app_interface(nullptr) +
-  //    parent QWidget destroyed before QtDesktopMenuHost + off-thread UiDispatchGate::close() abort (P0-1/P0-2/P0-3).
   {
     NveQtDirectModules modules;
     NVE_CHECK(modules.register_all(api));
     {
       NveQtWidget w2(QtHostConfig{.surface_id = 52u, .width = 320.0f, .height = 240.0f});
-      modules.desktop_menu().attach_window(52u, &w2);
+      modules.attach_menu_window(52u, &w2);
       modules.desktop_menu().setWindowMenu(NveSurfaceToken{0u, 0u}, 52u, items);
       NVE_CHECK(w2.host().attach_interface(&DirectQtMenuApp::get_interface));
       NVE_CHECK(DirectQtMenuApp::current != nullptr && DirectQtMenuApp::current->ops != nullptr);
-    }  // w2 (and its child QMenuBar) destroyed first; QPointer prevents double-free when modules tears down!
+    }
 
     modules.dispatch_gate()->close();
     std::atomic<int32_t> worker_code{0};
@@ -290,4 +347,5 @@ void nve_test_qt_desktop_menu() {
     NVE_CHECK(worker_code.load() == NVE_MOD_CANCELLED);
     modules.unregister_all();
   }
+#endif
 }

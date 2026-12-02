@@ -48,6 +48,10 @@ struct WinHostWindowOptions {
   int height = 420;
   uint32_t surface_id = 1u;
   bool quit_on_destroy = true;
+  bool borderless_flyout = false;
+  bool tool_window = false;
+  bool always_on_top = false;
+  uint8_t material = 0u;
 };
 
 /// Device resources of ONE render target, owned next to it (window member, screenshot local) and
@@ -203,9 +207,13 @@ class NveWinHostWindow {
   void set_bounds(int x, int y, int width, int height);
   void focus();
   void close();
+  /// Hides the window and drops its Direct2D render target + bitmap caches (`discard_render_target()`).
+  void hibernate() noexcept;
   /// `WM_CLOSE`: return `false` to veto.
   void set_on_close_request(std::function<bool(uint32_t)> callback) { on_close_request_ = std::move(callback); }
   void set_on_destroy(std::function<void(uint32_t)> callback) { on_destroy_ = std::move(callback); }
+  /// `WM_ACTIVATE(WA_INACTIVE)`: fires when the window loses activation (transient flyout dismiss).
+  void set_on_deactivate(std::function<void(uint32_t)> callback) { on_deactivate_ = std::move(callback); }
   /// `WM_SETTINGCHANGE`: UTF-8 setting name (or empty on broadcast).
   void set_on_setting_change(std::function<void(std::string_view)> callback) {
     on_setting_change_ = std::move(callback);
@@ -282,6 +290,7 @@ class NveWinHostWindow {
   bool syncing_inputs_inline_ = false;
   std::function<bool(uint32_t)> on_close_request_;
   std::function<void(uint32_t)> on_destroy_;
+  std::function<void(uint32_t)> on_deactivate_;
   std::function<void(std::string_view)> on_setting_change_;
   std::function<void(uint32_t)> on_dpi_changed_;
 };

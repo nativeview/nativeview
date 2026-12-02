@@ -183,6 +183,30 @@ class HostSession {
     return load(path, true, out_error, out_message);
   }
 
+  /// Attaches this surface to a shared ref-counted `NveModuleHandle` (`AppModule`), forwarding
+  /// optional logical `surface_key` and binary initial `props_bytes`.
+  bool attach_shared_module(NveModuleHandle module, std::string_view surface_key = {},
+                            std::span<const uint8_t> props_bytes = {}, ModuleError* out_error = nullptr,
+                            std::string* out_message = nullptr) {
+    const ModuleError e = module_error(runtime_.attach_module(module, surface_key, props_bytes));
+    if (out_error != nullptr) *out_error = e;
+    if (e != ModuleError::None) {
+      if (out_message != nullptr) *out_message = runtime_.last_error();
+      return false;
+    }
+    on_source_changed(true, true);
+    return true;
+  }
+
+  template <class PumpFn>
+  bool attach_shared_and_pump(NveModuleHandle module, std::string_view surface_key,
+                              std::span<const uint8_t> props_bytes, PumpFn&& pump_fn,
+                              ModuleError* out_error = nullptr, std::string* out_message = nullptr) {
+    if (!attach_shared_module(module, surface_key, props_bytes, out_error, out_message)) return false;
+    (void)pump_fn();
+    return true;
+  }
+
   /// Thin-client mode: frames come from a remote `nve dev` server, input goes upstream.
   bool pair(std::string_view uri, std::string_view token, std::string* out_error = nullptr) {
     if (runtime_.pair_connect(uri, token) != NVE_RUNTIME_OK) {

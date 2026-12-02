@@ -4,8 +4,11 @@
 // flyout-placement / toggle-debounce policy (`[INV:window-manager-single-source]`).
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string_view>
@@ -224,8 +227,72 @@ class WindowManagerHost {
     return nve_wm_drain_events(handle_, buf.data(), buf.size(), &out_count);
   }
 
+  /// Runs single-source `request_close` + host veto predicate + `respond_close_request`.
+  /// Returns `true` when the close was allowed (filling `closed_ids` bottom-up).
+  template <class VetoFn>
+  bool request_close_with_veto(
+      uint32_t surface_id,
+      const VetoFn& allow_fn,
+      std::vector<uint32_t>& closed_ids) {
+    closed_ids.clear();
+    bool emitted = false;
+    if (request_close(surface_id, emitted) != NVE_WM_OK) {
+      return false;
+    }
+    const bool allow = !allow_fn || allow_fn(surface_id);
+    if (respond_close_request(surface_id, allow, closed_ids) != NVE_WM_OK) {
+      closed_ids.clear();
+      return false;
+    }
+    return allow;
+  }
+
+  template <class VetoFn, class TeardownFn>
+  bool request_close_and_teardown(uint32_t surface_id, const VetoFn& allow_fn, TeardownFn&& teardown) {
+    std::vector<uint32_t> closed_ids;
+    if (!request_close_with_veto(surface_id, allow_fn, closed_ids)) return false;
+    teardown(closed_ids);
+    return true;
+  }
+
+  template <class TeardownFn>
+  bool close_and_teardown(uint32_t surface_id, TeardownFn&& teardown) {
+    std::vector<uint32_t> closed_ids;
+    if (close_window(surface_id, closed_ids) != NVE_WM_OK) return false;
+    teardown(closed_ids);
+    return true;
+  }
+
  private:
   NveWindowManager* handle_ = nullptr;
 };
+
+/// Collects all keys from a `surface_id`-keyed host entry map in sorted order.
+template <class Map>
+[[nodiscard]] inline std::vector<uint32_t> sorted_surface_ids(const Map& entries) {
+  std::vector<uint32_t> ids;
+  ids.reserve(entries.size());
+  for (const auto& [sid, _] : entries) {
+    ids.push_back(sid);
+  }
+  return ids;
+}
+
+/// Looks up `&entry.spec` for `surface_id` in a host WindowManager entry map.
+template <class Map>
+[[nodiscard]] inline auto find_surface_spec(const Map& entries, uint32_t surface_id) noexcept
+    -> const decltype(entries.begin()->second.spec)* {
+  const auto it = entries.find(surface_id);
+  return it != entries.end() ? &it->second.spec : nullptr;
+}
+
+/// Closes every remaining surface in `entries` via `close_fn(surface_id)`.
+template <class Map, class CloseFn>
+inline void close_all_surfaces(const Map& entries, CloseFn&& close_fn) {
+  const auto ids = sorted_surface_ids(entries);
+  for (uint32_t sid : ids) {
+    if (entries.contains(sid)) (void)close_fn(sid);
+  }
+}
 
 }  // namespace nve::host

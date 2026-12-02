@@ -92,6 +92,14 @@ bool NveWinHost::reload_dylib(std::string_view path, host::ModuleError* out_erro
   return true;
 }
 
+bool NveWinHost::attach_shared_module(NveModuleHandle module, std::string_view surface_key,
+                                      std::span<const uint8_t> props_bytes, host::ModuleError* out_error,
+                                      std::string* out_message) {
+  if (!session_->attach_shared_module(module, surface_key, props_bytes, out_error, out_message)) return false;
+  source_changed();
+  return true;
+}
+
 bool NveWinHost::connect_paired(std::string_view uri, std::string_view token, std::string* out_error) {
   if (!session_->pair(uri, token, out_error)) return false;
   source_changed();

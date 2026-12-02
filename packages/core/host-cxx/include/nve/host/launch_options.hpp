@@ -34,6 +34,7 @@ struct LaunchOptions {
   std::string state_path;
   std::string launch_url;
   uint32_t schema_version = 1u;
+  uint8_t presence = 1u;  // 1=Standard, 2=Accessory, 3=Adaptive
   bool no_state = false;
   bool reset_state = false;
   int width = 640;
@@ -43,6 +44,7 @@ struct LaunchOptions {
 inline constexpr std::string_view kLaunchUsage =
     "[--dylib <app cdylib>] [--pair <nve://|quic://|wt://|ws(s)://...>] [--pair-token <token>]"
     " [--pair-transport <auto|quic|wt|wss|ws>]"
+    " [--presence <standard|accessory|adaptive>]"
     " [--state <file>] [--no-state] [--reset-state] [--schema <ver>] [--width W] [--height H]"
     " [<deep-link-url>]";
 inline constexpr std::string_view kLaunchEnvUsage = "Env: NVE_STATE_DISABLE=1, NVE_STATE_PATH=<file>, NVE_RESET_STATE=1";
@@ -136,6 +138,20 @@ template <class T>
         const std::optional<std::string_view> canonical = canonical_pair_transport(raw);
         if (canonical) {
           o.pair_transport.assign(*canonical);
+        } else {
+          ok = false;
+        }
+      }
+    } else if (flag == "--presence") {
+      std::string raw;
+      ok = text(raw);
+      if (ok) {
+        if (raw == "standard") {
+          o.presence = 1u;
+        } else if (raw == "accessory") {
+          o.presence = 2u;
+        } else if (raw == "adaptive") {
+          o.presence = 3u;
         } else {
           ok = false;
         }

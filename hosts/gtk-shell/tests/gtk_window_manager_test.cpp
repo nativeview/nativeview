@@ -1,3 +1,4 @@
+#include "NveGtkDirectModules.hpp"
 #include "NveGtkWindowManager.hpp"
 
 #include <cstdlib>
@@ -74,4 +75,43 @@ void nve_test_gtk_window_manager() {
   // Closing last window triggers all-closed callback.
   NVE_GTK_WM_CHECK(mgr.request_close(2u));
   NVE_GTK_WM_CHECK(mgr.window_count() == 0u && all_closed_calls == 1);
+
+  // Accessory presence + headless controller + flyout hibernation (removes tick callback & clears textures).
+  nve::gtk::NveGtkWindowManager resident;
+  resident.set_presence(2u /* Accessory */);
+  auto* ctrl = resident.open_headless_controller(1u);
+  NVE_GTK_WM_CHECK(ctrl != nullptr && ctrl->is_hibernated() && resident.visible_window_count() == 0u);
+  NVE_GTK_WM_CHECK(!resident.should_exit_on_last_window_closed());
+
+  auto* fly = resident.open_window({
+      .surface_id = 2u,
+      .title = "GTK Flyout",
+      .width = 280,
+      .height = 360,
+      .borderless_flyout = true,
+      .transient_dismiss = true,
+      .hibernate_on_dismiss = true,
+      .intrinsic_sizing = true,
+  });
+  NVE_GTK_WM_CHECK(fly != nullptr && !fly->is_hibernated());
+  NVE_GTK_WM_CHECK(gtk_window_get_decorated(resident.window_for_surface(2u)) == FALSE);
+  NVE_GTK_WM_CHECK(resident.measure_and_resize_flyout(2u, NveWmRect{0.0f, 0.0f, 1920.0f, 1080.0f}));
+  NVE_GTK_WM_CHECK(resident.hibernate_window(2u) && fly->is_hibernated() && resident.visible_window_count() == 0u);
+  NVE_GTK_WM_CHECK(fly->texture_cache().size() == 0u);
+  NVE_GTK_WM_CHECK(resident.show_window(2u) && !fly->is_hibernated() && resident.visible_window_count() == 1u);
+  resident.close_all();
+
+  // GtkAppSceneHost Direct-FFI ops: capabilities, listDisplays, presence, toggleSurface + ToggleDebounce.
+  const NveRuntimeApi* api = nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION);
+  nve::gtk::NveGtkDirectModules mods;
+  NVE_GTK_WM_CHECK(mods.register_all(api));
+  NVE_GTK_WM_CHECK(api->get_host_ops(NVE_MOD_APP_SCENE_SERVICE_ID, NVE_MOD_APP_SCENE_SCHEMA_HASH,
+                                     sizeof(NveModAppSceneHostOps)) != nullptr);
+  const NveSurfaceToken tok{1u, 1u};
+  const auto caps = mods.app_scene().capabilities(tok);
+  NVE_GTK_WM_CHECK(caps.supportsMultiSurface && caps.supportsAccessoryMode && caps.supportsAnchoredFlyout);
+  NVE_GTK_WM_CHECK(!mods.app_scene().listDisplays(tok).empty());
+  mods.app_scene().setAppPresence(tok, nve::hybrid::AppPresence::Adaptive);
+  NVE_GTK_WM_CHECK(!mods.app_scene().should_exit_on_last_window_closed());
+  mods.unregister_all();
 }

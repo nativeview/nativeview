@@ -142,6 +142,7 @@ target_include_directories(nve_windows_shell_lib PUBLIC ${CMAKE_CURRENT_SOURCE_D
 target_compile_options(nve_windows_shell_lib PRIVATE ${_nve_win_warnings})
 target_link_libraries(nve_windows_shell_lib PUBLIC nve::host_cxx nve::runtime nve::canvas_cxx nve::svg_cxx)
 nve_link_windows_os_modules(nve_windows_shell_lib)
+nve_link_app_scene_module(nve_windows_shell_lib win)
 
 # react-native-windows Fabric component: an optional layer ON TOP of the host (the host never
 # depends on it).

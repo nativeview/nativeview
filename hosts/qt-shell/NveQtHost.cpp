@@ -208,6 +208,13 @@ bool QtHost::attach_interface(NveGetInterfaceFn get_interface) {
   return true;
 }
 
+bool QtHost::attach_shared_module(NveModuleHandle module, std::string_view entry,
+                                  std::span<const uint8_t> init_payload,
+                                  host::ModuleError* out_error, std::string* out_message) {
+  return session_->attach_shared_and_pump(module, entry, init_payload, [this] { return pump(); },
+                                          out_error, out_message);
+}
+
 bool QtHost::load_dylib(std::string_view path, host::ModuleError* out_error, std::string* out_message) {
   if (!session_->load_module(path, out_error, out_message)) return false;
   (void)pump();

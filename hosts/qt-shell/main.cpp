@@ -1,8 +1,8 @@
-// nve-qt-shell: runs an NVE app (built-in counter demo, a `cdylib`, or a paired `nve dev` server)
-// in a native Qt 6 window (`QWidget` host, or `--quick` for the Qt Quick scene-graph host),
-// persisting the app's state across launches (window close, SIGINT / SIGTERM, shutdown).
+// nve-qt-shell: runs an NVE app (built-in counter demo, a shared `AppModule` cdylib, or a
+// paired `nve dev` server) in native Qt 6 windows (`QWidget` or `--quick` Qt Quick) via `AppScene`.
 #include "NveQtDirectModules.hpp"
 #include "NveQtWidget.hpp"
+#include "NveQtWindowManager.hpp"
 
 #ifdef NVE_QT_HAS_QUICK
 #include "NveQtQuickItem.hpp"
@@ -11,12 +11,12 @@
 #include <QQuickView>
 #endif
 
+#include <nve/app_scene/app_scene_shell_bridge.hpp>
 #include <nve/host/demo_counter_app.hpp>
 #include <nve/host/launch_options.hpp>
 
 #include <QApplication>
 #include <QEvent>
-#include <QMainWindow>
 #include <QObject>
 #include <QSocketNotifier>
 #include <QWindow>
@@ -29,27 +29,26 @@
 
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <string>
-#include <vector>
 
 extern "C" int32_t nve_runtime_register_wire_bridge(
     NveInterfaceId interface_id, uint64_t schema_hash, NveDirectWireBridgeFn bridge_fn);
 
 namespace {
 
+using nve::qt::NveQtDirectModules;
+using nve::qt::NveQtWindowManager;
 using nve::qt::QtHost;
+using nve::qt::QtWindowSpec;
 
-/// The shared command line (`launch_options.hpp`) plus `--quick` (the Qt Quick surface).
 struct LaunchOptions : nve::host::LaunchOptions {
   bool quick = false;
 };
 
-/// Saves the app state when the window closes, else at shutdown (a quit without a close: signals,
-/// `QApplication::quit`).
 class StatePersister final : public QObject {
  public:
   StatePersister(QtHost& host, const LaunchOptions& options) : host_(host), options_(options) {}
-
   void persist(const char* trigger) {
     if (options_.no_state || options_.state_path.empty() || host_.is_paired()) return;
     if (host_.save_state(options_.state_path, options_.schema_version)) {
@@ -57,16 +56,12 @@ class StatePersister final : public QObject {
       std::cerr << "[nve-qt-shell] saved app state to " << options_.state_path << " (" << trigger << ")\n";
     }
   }
-  void persist_unless_saved(const char* trigger) {
-    if (!saved_) persist(trigger);
-  }
-
+  void persist_unless_saved(const char* trigger) { if (!saved_) persist(trigger); }
  protected:
   bool eventFilter(QObject* watched, QEvent* event) override {
     if (event->type() == QEvent::Close) persist("window-close");
     return QObject::eventFilter(watched, event);
   }
-
  private:
   QtHost& host_;
   const LaunchOptions& options_;
@@ -75,21 +70,15 @@ class StatePersister final : public QObject {
 
 #if defined(__unix__) || defined(__APPLE__)
 int g_signal_fds[2] = {-1, -1};
+void on_termination_signal(int) { const char b = 1; (void)!::write(g_signal_fds[1], &b, 1); }
 
-void on_termination_signal(int) {
-  const char byte = 1;
-  (void)!::write(g_signal_fds[1], &byte, 1);  // async-signal-safe: hand over to the event loop
-}
-
-/// SIGINT / SIGTERM: quit on the UI thread (self-pipe + `QSocketNotifier`); `run` then persists.
 std::unique_ptr<QSocketNotifier> install_signal_handlers() {
   if (::socketpair(AF_UNIX, SOCK_STREAM, 0, g_signal_fds) != 0) return nullptr;
   auto notifier = std::make_unique<QSocketNotifier>(g_signal_fds[0], QSocketNotifier::Read);
   QObject::connect(notifier.get(), &QSocketNotifier::activated, notifier.get(), [n = notifier.get()] {
     n->setEnabled(false);
-    char byte = 0;
-    (void)!::read(g_signal_fds[0], &byte, 1);
-    std::cerr << "[nve-qt-shell] terminating on signal\n";
+    char b = 0;
+    (void)!::read(g_signal_fds[0], &b, 1);
     QApplication::quit();
   });
   struct sigaction sa {};
@@ -102,154 +91,140 @@ std::unique_ptr<QSocketNotifier> install_signal_handlers() {
 }
 #endif
 
-/// Starts the requested app source; on a pairing or load failure runs the built-in demo with
-/// persistence disabled (the fallback must neither restore nor overwrite another app's state).
-void start_app(QtHost& host, LaunchOptions& o, const std::function<void(const std::string&)>& set_title) {
-  const auto builtin = [&] { return host.attach_interface(&nve::host::demo::CounterApp::get_interface); };
-  bool loaded = false;  // the requested source runs (not the built-in fallback)
-  if (!o.pair_uri.empty()) {
-    std::string error;
-    loaded = host.connect_paired(o.pair_uri, o.pair_token, &error);
-    if (loaded) {
-      set_title("paired: " + o.pair_uri);
-    } else {
-      std::cerr << "[nve-qt-shell] pairing with '" << o.pair_uri << "' failed: " << error << "\n";
-    }
-  } else if (!o.dylib_path.empty()) {
-    nve::host::ModuleError code = nve::host::ModuleError::None;
-    std::string error;
-    loaded = host.load_dylib(o.dylib_path, &code, &error);
-    if (!loaded) {
-      std::cerr << "[nve-qt-shell] loading '" << o.dylib_path << "' failed (" << static_cast<int>(code)
-                << "): " << error << "\n";
-    }
-  } else {
-    loaded = builtin();
-  }
-  if (!loaded) (void)builtin();
-  switch (nve::host::state_action_after_load(o, loaded)) {
-    case nve::host::StateAction::Clear:
-      if (!host.clear_state(o.state_path)) {
-        std::cerr << "[nve-qt-shell] clearing " << o.state_path << " failed: " << host.last_error() << "\n";
-      }
-      break;
-    case nve::host::StateAction::Restore:
-      if (host.restore_state(o.state_path, o.schema_version)) {
-        std::cerr << "[nve-qt-shell] restored app state from " << o.state_path << "\n";
-      }
-      break;
-    case nve::host::StateAction::None: break;
-  }
+#ifdef NVE_QT_HAS_QUICK
+nve::qt::NveQtQuickItem* create_quick_view_item(QQuickView& view, uint32_t sid, int w, int h, bool translucent) {
+  view.setResizeMode(QQuickView::SizeRootObjectToView);
+  if (translucent) view.setColor(Qt::transparent);
+  QQmlComponent comp(view.engine());
+  comp.setData(QByteArrayLiteral("import Nve 1.0\nNveSurface {}\n"), QUrl());
+  std::unique_ptr<QObject> root(comp.create(view.rootContext()));
+  auto* surface = qobject_cast<nve::qt::NveQtQuickItem*>(root.get());
+  if (surface == nullptr) return nullptr;
+  if (sid != 1u) surface->setSurfaceId(sid);
+  view.setContent(QUrl(), &comp, root.release());
+  surface->setSize(QSizeF(w, h));
+  return surface;
 }
+#endif
 
-/// Runs the event loop for `host` shown in `window`, persisting state on close, signal, shutdown.
-int run(QApplication& qapp, QtHost& host, QObject& window, LaunchOptions& o) {
-  StatePersister persister(host, o);
-  window.installEventFilter(&persister);
+int run_shell(QApplication& qapp, LaunchOptions& o, NveQtDirectModules& direct_modules,
+              const std::optional<nve::host::AppModule>& shared_mod) {
+  NveQtWindowManager wm;
+  wm.setPresence(o.presence);
+  direct_modules.app_scene().setAppPresence(
+      NveSurfaceToken{0u, 0u}, static_cast<nve::hybrid::AppPresence>(o.presence));
+  const char* base_title = o.quick ? "NVE Qt Quick Host Shell" : "NVE Qt 6 Host Shell";
+  nve::app_scene::wire_qt_wm_app_scene(
+      direct_modules.app_scene(), direct_modules.desktop_menu(), wm, base_title,
+      [&](const nve::app_scene::SurfaceShellParams& p, const nve::hybrid::SurfaceOpenSpec& spec, NveWmRect work) {
+        auto ws = nve::app_scene::convert_shell_params<QtWindowSpec>(p, [](const std::string& t) { return QString::fromStdString(t); });
+        ws.always_on_top = p.always_on_top; ws.preferred_edge = p.preferred_edge;
+        QtHost* host = nullptr;
+#ifdef NVE_QT_HAS_QUICK
+        if (o.quick) {
+          auto* view = new QQuickView();
+          auto* surface = create_quick_view_item(*view, p.surface_id, p.width, p.height, ws.borderless_flyout);
+          if (surface == nullptr || !wm.attachQuickWindow(ws, view, &surface->host(), [view] { view->releaseResources(); }, true)) {
+            delete view; return;
+          }
+          host = &surface->host();
+        }
+#endif
+        if (host == nullptr) {
+          auto* widget = wm.openWindow(ws, false);
+          if (widget == nullptr) return;
+          direct_modules.attach_menu_window(p.surface_id, widget);
+          host = &widget->host();
+        }
+        (void)nve::app_scene::attach_launch_app(*host, o, shared_mod, "nve-qt-shell", spec.surfaceKey, spec.initialProps);
+        if (ws.intrinsic_sizing) (void)wm.measureAndResizeFlyout(p.surface_id, work);
+        (void)wm.showWindow(p.surface_id);
+      },
+      [&wm]() { wm.closeAllWindows(); QApplication::quit(); },
+      [&direct_modules](uint32_t sid) { direct_modules.detach_menu_window(sid); },
+      [](std::string_view t) { return QString::fromUtf8(t.data(), static_cast<qsizetype>(t.size())); },
+      [](int x, int y, int w, int h) { return QRect(x, y, w, h); });
+  wm.setOnAllWindowsClosedCallback([]() { QApplication::quit(); });
+
+  QtHost* root_host = nullptr;
+  QObject* close_target = nullptr;
+#ifdef NVE_QT_HAS_QUICK
+  std::unique_ptr<QQuickView> quick_view;
+  if (o.quick) {
+    nve::qt::NveQtQuickItem::registerQmlType();
+    quick_view = std::make_unique<QQuickView>();
+    auto* surface = create_quick_view_item(*quick_view, 1u, o.width, o.height, false);
+    if (surface == nullptr) return 1;
+    (void)wm.attachQuickWindow(
+        QtWindowSpec{.surface_id = 1u, .title = QString::fromUtf8(base_title), .width = o.width, .height = o.height},
+        quick_view.get(), &surface->host(), [v = quick_view.get()] { v->releaseResources(); }, false);
+    if (o.presence == 1u) quick_view->show();
+    root_host = &surface->host();
+    close_target = quick_view.get();
+  }
+#endif
+  if (root_host == nullptr) {
+    auto* primary = (o.presence == 2u || o.presence == 3u)
+                        ? wm.openHeadlessController(1u)
+                        : wm.openWindow(QtWindowSpec{.surface_id = 1u, .title = QString::fromUtf8(base_title),
+                                                     .width = o.width, .height = o.height}, true);
+    if (primary == nullptr) return 1;
+    if (o.presence == 1u) {
+      direct_modules.set_parent_widget(primary);
+      direct_modules.attach_menu_window(1u, primary);
+    }
+    root_host = &primary->host();
+    close_target = primary;
+  }
+  nve::app_scene::register_root_surface(direct_modules.app_scene(), o.presence, o.width, o.height, base_title);
+
+  const bool loaded = nve::app_scene::attach_launch_app(
+      *root_host, o, shared_mod, "nve-qt-shell", o.presence == 1u ? "main" : "controller");
+  if (!loaded) (void)root_host->attach_interface(&nve::host::demo::CounterApp::get_interface);
+  if (root_host->is_paired()) {
+    (void)wm.setTitle(1u, QString::fromUtf8(base_title) + QStringLiteral(" (paired: ") +
+                              QString::fromStdString(o.pair_uri) + QStringLiteral(")"));
+  }
+  nve::app_scene::apply_launch_state(*root_host, o, loaded, "nve-qt-shell");
+
+  StatePersister persister(*root_host, o);
+  close_target->installEventFilter(&persister);
 #if defined(__unix__) || defined(__APPLE__)
-  const std::unique_ptr<QSocketNotifier> signal_notifier = install_signal_handlers();
+  const auto signal_notifier = install_signal_handlers();
 #endif
   const int status = qapp.exec();
   persister.persist_unless_saved("shutdown");
-  window.removeEventFilter(&persister);
+  direct_modules.app_scene().set_callbacks({}); direct_modules.set_parent_widget(nullptr);
+  wm.closeAllWindows();
   return status;
 }
-
-int run_widgets(QApplication& qapp, LaunchOptions& o, nve::qt::NveQtDirectModules& direct_modules) {
-  const QString base = QStringLiteral("NVE Qt 6 Host Shell");
-  // QMainWindow manages the native/per-window QMenuBar layout without overlapping NveQtWidget.
-  QMainWindow window;
-  auto* surface = new nve::qt::NveQtWidget(
-      nve::qt::QtHostConfig{.width = static_cast<float>(o.width), .height = static_cast<float>(o.height)},
-      &window);
-  window.setCentralWidget(surface);
-  window.resize(o.width, o.height);
-  window.setWindowTitle(base);
-  direct_modules.set_parent_widget(&window);
-  direct_modules.desktop_menu().attach_window(1u, &window, window.menuBar());
-  start_app(surface->host(), o, [&](const std::string& suffix) {
-    window.setWindowTitle(base + QStringLiteral(" (") + QString::fromStdString(suffix) + QStringLiteral(")"));
-  });
-  window.show();
-  const int status = run(qapp, surface->host(), window, o);
-  direct_modules.desktop_menu().detach_window(1u);
-  direct_modules.set_parent_widget(nullptr);
-  return status;
-}
-
-#ifdef NVE_QT_HAS_QUICK
-int run_quick(QApplication& qapp, LaunchOptions& o, nve::qt::NveQtDirectModules& direct_modules) {
-  (void)direct_modules;  // desktop_menu is already registered in direct_modules for app menu/context/tray.
-  nve::qt::NveQtQuickItem::registerQmlType();
-  const QString base = QStringLiteral("NVE Qt Quick Host Shell");
-  QQuickView view;
-  view.setTitle(base);
-  view.setResizeMode(QQuickView::SizeRootObjectToView);
-  view.resize(o.width, o.height);
-  QQmlComponent component(view.engine());
-  component.setData(QByteArrayLiteral("import Nve 1.0\nNveSurface {}\n"), QUrl());
-  std::unique_ptr<QObject> root(component.create(view.rootContext()));
-  auto* surface = qobject_cast<nve::qt::NveQtQuickItem*>(root.get());
-  if (surface == nullptr) {
-    std::cerr << "[nve-qt-shell] creating the QML NveSurface failed: " << component.errorString().toStdString() << "\n";
-    return 1;
-  }
-  view.setContent(QUrl(), &component, root.release());
-  surface->setSize(QSizeF(o.width, o.height));
-  start_app(surface->host(), o, [&](const std::string& suffix) {
-    view.setTitle(base + QStringLiteral(" (") + QString::fromStdString(suffix) + QStringLiteral(")"));
-  });
-  view.show();
-  return run(qapp, surface->host(), view, o);
-}
-#endif
 
 void print_usage(const char* argv0) {
-  std::cout << "Usage: " << argv0 << " [--quick] " << nve::host::kLaunchUsage << "\n" << nve::host::kLaunchEnvUsage
-            << "\n";
+  std::cout << "Usage: " << argv0 << " [--quick] " << nve::host::kLaunchUsage << "\n" << nve::host::kLaunchEnvUsage << "\n";
 }
 
 }  // namespace
 
 int main(int argc, char* argv[]) {
-  QApplication qapp(argc, argv);  // consumes Qt's own arguments first
+  QApplication qapp(argc, argv);
   LaunchOptions o;
   std::string error;
-  const auto quick_flag = [&o](std::string_view flag, const char*) {
-    if (flag != "--quick") return 0;
-    o.quick = true;
-    return 1;
-  };
+  const auto quick_flag = [&o](std::string_view f, const char*) { if (f != "--quick") return 0; o.quick = true; return 1; };
   switch (nve::host::parse_launch_args(argc, argv, o, &error, quick_flag)) {
     case nve::host::LaunchParse::Help: print_usage(argv[0]); return 0;
-    case nve::host::LaunchParse::Error:
-      std::cerr << "[nve-qt-shell] " << error << "\n";
-      print_usage(argv[0]);
-      return 2;
+    case nve::host::LaunchParse::Error: std::cerr << "[nve-qt-shell] " << error << "\n"; print_usage(argv[0]); return 2;
     case nve::host::LaunchParse::Run: break;
   }
   nve::host::resolve_launch_state(o, "nve-qt-shell-builtin");
-
-  // Registered before creating any QtHost window so all HostSession leases release before teardown.
-  nve::qt::NveQtDirectModules direct_modules;
-  if (!o.launch_url.empty()) {
-    direct_modules.linking().deliver_incoming_url(o.launch_url);
-  }
-  (void)direct_modules.register_all(
-      nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION), &nve_runtime_register_wire_bridge);
-
-  int status = 0;
-  if (o.quick) {
-#ifdef NVE_QT_HAS_QUICK
-    status = run_quick(qapp, o, direct_modules);
-#else
-    std::cerr << "[nve-qt-shell] --quick needs a build with Qt6::Quick\n";
-    status = 1;
+#ifndef NVE_QT_HAS_QUICK
+  if (o.quick) { std::cerr << "[nve-qt-shell] --quick needs a build with Qt6::Quick\n"; return 1; }
 #endif
-  } else {
-    status = run_widgets(qapp, o, direct_modules);
-  }
-  direct_modules.desktop_menu().shutdown();
-  direct_modules.unregister_all();
+  const NveRuntimeApi* api = nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION);
+  NveQtDirectModules direct_modules;
+  if (!o.launch_url.empty()) direct_modules.linking().deliver_incoming_url(o.launch_url);
+  (void)direct_modules.register_all(api, &nve_runtime_register_wire_bridge);
+  auto shared_mod = nve::app_scene::load_launch_module(api, o, "nve-qt-shell");
+  const int status = run_shell(qapp, o, direct_modules, shared_mod);
+  shared_mod.reset(); direct_modules.desktop_menu().shutdown(); direct_modules.unregister_all();
   return status;
 }

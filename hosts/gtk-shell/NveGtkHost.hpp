@@ -130,6 +130,15 @@ class NveGtkHost {
   bool load_dylib(std::string_view path, host::ModuleError* out_error = nullptr, std::string* out_message = nullptr);
   /// Hot-swaps the app `cdylib`, carrying `NveDevApi` state across the reload.
   bool reload_dylib(std::string_view path, host::ModuleError* out_error = nullptr, std::string* out_message = nullptr);
+  /// Attaches this surface to a shared ref-counted `NveModuleHandle` (`AppModule`).
+  bool attach_shared_module(NveModuleHandle module, std::string_view surface_key = {},
+                            std::span<const uint8_t> props_bytes = {}, host::ModuleError* out_error = nullptr,
+                            std::string* out_message = nullptr);
+  /// Idle hibernation: removes the frame tick callback and drops cached textures.
+  void hibernate() noexcept;
+  /// Resumes the frame tick callback after hibernation.
+  void resume() noexcept;
+  [[nodiscard]] bool is_hibernated() const noexcept { return tick_id_ == 0u; }
   /// Thin-client mode against an `nve dev` server (`nve://`, `quic://`, `wt://`, `ws(s)://`).
   bool connect_paired(std::string_view uri, std::string_view token, std::string* out_error = nullptr);
   void disconnect_paired();

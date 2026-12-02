@@ -4,7 +4,9 @@
 // overflow views), paired thin-client lifecycle, and the headless window manager.
 #include "windows_test_helpers.hpp"
 
+#include "NveWinDirectModules.hpp"
 #include "NveWinWindowManager.hpp"
+#include <windows/nve_app_scene_win_core.h>
 
 #include <nve/canvas/draw_list_encoder.hpp>
 #if defined(NVE_RUNTIME_TEST_HAS_WIRE)
@@ -286,6 +288,76 @@ void test_window_manager() {
   NVE_CHECK((closed_order == std::vector<uint32_t>{4u, 3u, 1u}));
   NVE_CHECK(mgr.request_close(2u) && mgr.window_count() == 0u && mgr.quit_posted() && all_closed_calls == 1);
   NVE_CHECK(!mgr.request_close(2u) && mgr.host_for_surface(2u) == nullptr);
+
+  // Accessory/Adaptive residency + Headless controller + hibernation + ToggleDebounce + AppScene Direct-FFI.
+  NveWinWindowManager resident;
+  resident.set_presence(2u /* Accessory */);
+  NveWinHost* ctrl = resident.open_headless_controller(1u);
+  NVE_CHECK(ctrl != nullptr && resident.visible_window_count() == 0u);
+  NVE_CHECK(!resident.should_exit_on_last_window_closed());
+  NveWinHost* fly = resident.open_headless_window({
+      .surface_id = 2u,
+      .title = "Flyout",
+      .width = 320,
+      .height = 240,
+      .borderless_flyout = true,
+      .transient_dismiss = true,
+      .hibernate_on_dismiss = true,
+      .intrinsic_sizing = true,
+  });
+  NVE_CHECK(fly != nullptr && resident.visible_window_count() == 1u);
+  NVE_CHECK(resident.measure_and_resize_flyout(2u, NveWmRect{0.0f, 0.0f, 1920.0f, 1040.0f}));
+  NVE_CHECK(resident.hibernate_window(2u) && resident.visible_window_count() == 0u);
+  NVE_CHECK(!resident.quit_posted());
+  NVE_CHECK(resident.show_window(2u) && resident.visible_window_count() == 1u);
+  NVE_CHECK(resident.close_window(2u) && !resident.quit_posted());
+
+  // Win32 PMv2 DPI physical -> logical DIP monitor conversion (negative-origin 150% DPI secondary).
+  NveAsWinDisplayInfo disp{};
+  nve_as_win_convert_monitor_rect(-2880, 0, 0, 1620, -2880, 0, 0, 1560, 144u, 0u, 2u, &disp);
+  NVE_CHECK(disp.display_id == 2u && disp.is_primary == 0u);
+  NVE_CHECK(std::abs(disp.scale_factor - 1.5f) < 0.01f);
+  NVE_CHECK(std::abs(disp.bounds_x - (-1920.0f)) < 0.5f && std::abs(disp.bounds_width - 1920.0f) < 0.5f);
+  NVE_CHECK(std::abs(disp.work_height - 1040.0f) < 0.5f);
+
+  // WinAppSceneHost Direct-FFI ops: presence, badge validation, singleton toggle + ToggleDebounce.
+  const NveRuntimeApi* api = nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION);
+  NveWinDirectModules mods;
+  NVE_CHECK(mods.register_all(api));
+  NVE_CHECK(api->get_host_ops(NVE_MOD_APP_SCENE_SERVICE_ID, NVE_MOD_APP_SCENE_SCHEMA_HASH,
+                              sizeof(NveModAppSceneHostOps)) != nullptr);
+  const NveSurfaceToken tok{1u, 1u};
+  const auto caps = mods.app_scene().capabilities(tok);
+  NVE_CHECK(caps.supportsMultiSurface && caps.supportsAccessoryMode && caps.supportsAnchoredFlyout &&
+            caps.supportsBackdropMaterial);
+  mods.app_scene().setAppPresence(tok, nve::hybrid::AppPresence::Adaptive);
+  NVE_CHECK(!mods.app_scene().should_exit_on_last_window_closed());
+  NVE_CHECK(!mods.app_scene().listDisplays(tok).empty());
+  mods.app_scene().set_clock_override_ns(1'000'000'000ull);
+  nve::hybrid::SurfaceOpenSpec fspec{};
+  fspec.surfaceKey = "popover";
+  fspec.singleton = true;
+  fspec.role = nve::hybrid::SurfaceRole::AnchoredFlyout;
+  fspec.initialBounds = nve::hybrid::ScreenRect{0.0f, 0.0f, 300.0f, 400.0f};
+  fspec.anchorKind = nve::hybrid::FlyoutAnchorKind::StatusItem;
+  fspec.anchorId = 1u;
+  fspec.anchorRect = nve::hybrid::ScreenRect{1800.0f, 1044.0f, 24.0f, 36.0f};
+  fspec.chrome = nve::hybrid::FlyoutChrome::FloatingPanel;
+  fspec.sizing = nve::hybrid::FlyoutSizing::Intrinsic;
+  fspec.dismiss = nve::hybrid::DismissPolicy::Transient;
+  fspec.material = nve::hybrid::SurfaceMaterial::PopoverVibrancy;
+  fspec.hibernateOnDismiss = true;
+  const auto opened = mods.app_scene().toggleSurface(tok, fspec);
+  NVE_CHECK(opened.has_value() && *opened >= 2u);
+  // Dismissing records ToggleDebounce: clicking tray 50 ms later is suppressed, 250 ms later reopens!
+  mods.app_scene().notify_flyout_dismissed(*opened, nve::hybrid::SurfaceLifecycleKind::DismissedOutside,
+                                           fspec.anchorRect, 1'000'000'000ull);
+  mods.app_scene().set_clock_override_ns(1'050'000'000ull);
+  NVE_CHECK(!mods.app_scene().toggleSurface(tok, fspec).has_value());
+  mods.app_scene().set_clock_override_ns(1'250'000'000ull);
+  const auto reopened = mods.app_scene().toggleSurface(tok, fspec);
+  NVE_CHECK(reopened.has_value() && *reopened == *opened);
+  mods.unregister_all();
 }
 
 }  // namespace

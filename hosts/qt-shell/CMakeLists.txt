@@ -65,6 +65,7 @@ target_include_directories(nve_qt_shell_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(nve_qt_shell_lib PRIVATE ${_nve_qt_warnings})
 target_link_libraries(nve_qt_shell_lib PUBLIC nve::host_cxx nve::runtime nve::canvas_cxx nve::svg_cxx Qt6::Widgets Qt6::Svg)
 nve_link_qt_os_modules(nve_qt_shell_lib)
+nve_link_app_scene_module(nve_qt_shell_lib qt)
 
 add_executable(nve_qt_shell main.cpp)
 target_compile_options(nve_qt_shell PRIVATE ${_nve_qt_warnings})

@@ -4,6 +4,7 @@
 
 #include <nve/generated/nve_runtime_abi.generated.h>
 #include <nve/haptics/unsupported_haptics_host.hpp>
+#include <windows/NveAppSceneWin.hpp>
 #include <windows/NveClipboardWin.hpp>
 #include <windows/NveDesktopMenuWin.hpp>
 #include <windows/NveFilesystemWin.hpp>
@@ -13,7 +14,7 @@
 
 namespace nve::win {
 
-/// Owns the 7 Win32 Direct-FFI OS module hosts and their RAII `DirectHostRegistry` registrations.
+/// Owns the 8 Win32 Direct-FFI OS module hosts and their RAII `DirectHostRegistry` registrations.
 /// Must outlive every `NveWinHost` / `NveWinHostWindow` / `HostSession` whose attached app may hold ops leases.
 class NveWinDirectModules final {
  public:
@@ -29,14 +30,11 @@ class NveWinDirectModules final {
     linking_.set_event_sink(sink);
     system_env_.start_watching(sink);
     desktop_menu_.set_event_sink(sink);
-    const bool ok =
-        clipboard_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0 &&
-        filesystem_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0 &&
-        secure_store_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0 &&
-        linking_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0 &&
-        system_env_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0 &&
-        haptics_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0 &&
-        desktop_menu_reg_.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0;
+    app_scene_.set_event_sink(sink);
+    const auto reg = [&](auto& r) { return r.register_with(api->register_host_ops, api->unregister_host_ops, wire_reg) >= 0; };
+    const bool ok = reg(clipboard_reg_) && reg(filesystem_reg_) && reg(secure_store_reg_) &&
+                    reg(linking_reg_) && reg(system_env_reg_) && reg(haptics_reg_) &&
+                    reg(desktop_menu_reg_) && reg(app_scene_reg_);
     if (!ok) unregister_all();
     return ok;
   }
@@ -45,6 +43,8 @@ class NveWinDirectModules final {
     system_env_.stop_watching();
     linking_.set_event_sink(NveDirectEventSink{nullptr, nullptr});
     desktop_menu_.set_event_sink(NveDirectEventSink{nullptr, nullptr});
+    app_scene_.set_event_sink(NveDirectEventSink{nullptr, nullptr});
+    app_scene_reg_.unregister();
     desktop_menu_reg_.unregister();
     haptics_reg_.unregister();
     system_env_reg_.unregister();
@@ -59,6 +59,7 @@ class NveWinDirectModules final {
     filesystem_.set_owner_hwnd(hwnd);
     linking_.set_owner_hwnd(hwnd);
     system_env_.set_owner_hwnd(hwnd);
+    app_scene_.set_owner_hwnd(hwnd);
   }
 
   [[nodiscard]] clipboard_win::WinClipboardHost& clipboard() noexcept { return clipboard_; }
@@ -68,6 +69,7 @@ class NveWinDirectModules final {
   [[nodiscard]] system_env_win::WinSystemEnvHost& system_env() noexcept { return system_env_; }
   [[nodiscard]] nve::haptics::UnsupportedHapticsHost& haptics() noexcept { return haptics_; }
   [[nodiscard]] desktop_menu::WinDesktopMenuHost& desktop_menu() noexcept { return desktop_menu_; }
+  [[nodiscard]] app_scene::WinAppSceneHost& app_scene() noexcept { return app_scene_; }
 
  private:
   clipboard_win::WinClipboardHost clipboard_;
@@ -77,6 +79,7 @@ class NveWinDirectModules final {
   system_env_win::WinSystemEnvHost system_env_;
   nve::haptics::UnsupportedHapticsHost haptics_;
   desktop_menu::WinDesktopMenuHost desktop_menu_;
+  app_scene::WinAppSceneHost app_scene_;
 
   hybrid::ClipboardHostRegistration clipboard_reg_{clipboard_};
   hybrid::FilesystemHostRegistration filesystem_reg_{filesystem_};
@@ -85,6 +88,7 @@ class NveWinDirectModules final {
   hybrid::SystemEnvHostRegistration system_env_reg_{system_env_};
   hybrid::HapticsHostRegistration haptics_reg_{haptics_};
   hybrid::DesktopMenuHostRegistration desktop_menu_reg_{desktop_menu_};
+  hybrid::AppSceneHostRegistration app_scene_reg_{app_scene_};
 };
 
 }  // namespace nve::win

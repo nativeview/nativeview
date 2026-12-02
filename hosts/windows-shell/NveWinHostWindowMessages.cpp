@@ -170,6 +170,11 @@ LRESULT NveWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPA
         return reinterpret_cast<LRESULT>(brush);
       }
       break;
+    case WM_ACTIVATE:
+      if (LOWORD(wparam) == WA_INACTIVE && on_deactivate_) {
+        on_deactivate_(options_.surface_id);
+      }
+      break;
     case WM_CLOSE:
       if (!on_close_request_ || on_close_request_(options_.surface_id)) ::DestroyWindow(hwnd_);
       return 0;

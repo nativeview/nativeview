@@ -1,10 +1,10 @@
-// nve-windows-shell: runs an NVE app (built-in counter demo, a `cdylib`, or a paired `nve dev`
-// server) in a native Win32 + Direct2D window, persisting the app's state across launches, or
-// renders it headlessly to a `.bmp` (`--screenshot`). `wmain`: paths are UTF-16 on the command
-// line and UTF-8 inside (any code page).
+// nve-windows-shell: runs an NVE app (built-in counter demo, a shared `AppModule` cdylib, or a
+// paired `nve dev` server) in native Win32 + Direct2D windows/flyouts via `AppScene`.
 #include "NveWinDirectModules.hpp"
 #include "NveWinHostWindow.hpp"
+#include "NveWinWindowManager.hpp"
 
+#include <nve/app_scene/app_scene_shell_bridge.hpp>
 #include <nve/host/demo_counter_app.hpp>
 #include <nve/host/launch_options.hpp>
 
@@ -13,13 +13,14 @@
 #include <chrono>
 #include <cmath>
 #include <iostream>
+#include <optional>
 #include <string>
 #include <thread>
 
 extern "C" int32_t nve_runtime_register_wire_bridge(
     NveInterfaceId interface_id, uint64_t schema_hash, NveDirectWireBridgeFn bridge_fn);
 
-#if defined(_MSC_VER)  // Common Controls v6: EDIT cue banners (placeholders), themed controls
+#if defined(_MSC_VER)
 #pragma comment(linker, "/manifestdependency:\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
 #endif
 
@@ -30,7 +31,7 @@ using nve::win::NveWinHost;
 
 struct Options : nve::host::LaunchOptions {
   std::string screenshot_path;
-  float scale = 1.0f;  // --screenshot only (a window follows its monitor's DPI)
+  float scale = 1.0f;
 };
 
 std::atomic<HWND> g_main_window{nullptr};
@@ -38,43 +39,6 @@ std::atomic<HWND> g_main_window{nullptr};
 void print_usage() {
   std::cout << "Usage: nve_windows_shell " << nve::host::kLaunchUsage << " [--screenshot <out.bmp> [--scale S]]\n"
             << nve::host::kLaunchEnvUsage << "\n";
-}
-
-/// Runs the requested source; `false` when pairing or the dylib failed (the caller falls back
-/// to the built-in counter, which then never touches the failed app's state).
-bool load_app(NveWinHost& host, const Options& o) {
-  if (!o.pair_uri.empty()) {
-    std::string error;
-    if (host.connect_paired(o.pair_uri, o.pair_token, &error)) return true;
-    std::cerr << "[nve-windows-shell] pairing with '" << o.pair_uri << "' failed: " << error << "\n";
-    return false;
-  }
-  if (!o.dylib_path.empty()) {
-    nve::host::ModuleError code = nve::host::ModuleError::None;
-    std::string error;
-    if (host.load_dylib(o.dylib_path, &code, &error)) return true;
-    std::cerr << "[nve-windows-shell] loading '" << o.dylib_path << "' failed (" << static_cast<int>(code)
-              << "): " << error << "\n";
-    return false;
-  }
-  return host.attach_interface(&CounterApp::get_interface);
-}
-
-/// Restores / clears the state per `state_action_after_load` (only once the requested app runs).
-void apply_state(NveWinHost& host, Options& o, bool loaded) {
-  switch (nve::host::state_action_after_load(o, loaded)) {
-    case nve::host::StateAction::Clear:
-      if (!host.clear_state(o.state_path)) {
-        std::cerr << "[nve-windows-shell] clearing " << o.state_path << " failed: " << host.last_error() << "\n";
-      }
-      break;
-    case nve::host::StateAction::Restore:
-      if (host.restore_state(o.state_path, o.schema_version)) {
-        std::cerr << "[nve-windows-shell] restored app state from " << o.state_path << "\n";
-      }
-      break;
-    case nve::host::StateAction::None: break;
-  }
 }
 
 void persist(NveWinHost& host, const Options& o, const char* trigger) {
@@ -85,12 +49,8 @@ void persist(NveWinHost& host, const Options& o, const char* trigger) {
 }
 
 int screenshot(Options& o) {
-  // Register Direct-FFI OS modules before creating `host` so apps using `system-env` / `linking`
-  // render identically in `--screenshot` mode and release all leases before unregister.
   nve::win::NveWinDirectModules direct_modules;
-  if (!o.launch_url.empty()) {
-    direct_modules.linking().deliver_incoming_url(o.launch_url);
-  }
+  if (!o.launch_url.empty()) direct_modules.linking().deliver_incoming_url(o.launch_url);
   (void)direct_modules.register_all(
       nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION), &nve_runtime_register_wire_bridge);
 
@@ -105,16 +65,15 @@ int screenshot(Options& o) {
     if (host == nullptr) {
       std::cerr << "[nve-windows-shell] " << error << "\n";
       rc = 1;
-    } else if (!load_app(*host, o)) {
-      rc = 1;  // a screenshot of a fallback app would be a false result
+    } else if (!nve::app_scene::attach_launch_app(*host, o, std::nullopt, "nve-windows-shell")) {
+      rc = 1;
     } else {
-      // Paired frames arrive in the background: give the first one a moment.
       const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
       while (host->is_paired() && host->view_count() == 0u && std::chrono::steady_clock::now() < deadline) {
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
         (void)host->pump();
       }
-      apply_state(*host, o, true);
+      nve::app_scene::apply_launch_state(*host, o, true, "nve-windows-shell");
       const auto px = [&o](int dips) {
         return static_cast<uint32_t>(std::max(1.0f, std::round(static_cast<float>(dips) * o.scale)));
       };
@@ -132,56 +91,88 @@ int screenshot(Options& o) {
 }
 
 BOOL WINAPI on_console_ctrl(DWORD) {
-  // Ctrl+C / console close arrive on another thread: close the window on its own thread.
   if (HWND w = g_main_window.load(); w != nullptr && ::PostMessageW(w, WM_CLOSE, 0, 0)) return TRUE;
-  return FALSE;
+  ::PostQuitMessage(0);
+  return TRUE;
 }
 
 int run_window(Options& o) {
-  // Declared BEFORE `window` so `window`'s HostSession releases all direct-FFI leases first.
+  const NveRuntimeApi* api = nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION);
+  HINSTANCE hinst = ::GetModuleHandleW(nullptr);
   nve::win::NveWinDirectModules direct_modules;
-  if (!o.launch_url.empty()) {
-    direct_modules.linking().deliver_incoming_url(o.launch_url);
-  }
-  (void)direct_modules.register_all(
-      nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION), &nve_runtime_register_wire_bridge);
+  if (!o.launch_url.empty()) direct_modules.linking().deliver_incoming_url(o.launch_url);
+  (void)direct_modules.register_all(api, &nve_runtime_register_wire_bridge);
+  auto shared_mod = nve::app_scene::load_launch_module(api, o, "nve-windows-shell");
 
   int status = 0;
   {
-    nve::win::NveWinHostWindow window(nve::win::WinHostWindowOptions{
-        .title = "NVE Windows Host Shell", .width = o.width, .height = o.height, .surface_id = 1u, .quit_on_destroy = true});
-    std::string error;
-    if (!window.create(::GetModuleHandleW(nullptr), &error)) {
-      std::cerr << "[nve-windows-shell] creating the window failed: " << error << "\n";
-      return 1;
+    nve::win::NveWinWindowManager wm;
+    wm.set_presence(o.presence);
+    direct_modules.app_scene().setAppPresence(
+        NveSurfaceToken{0u, 0u}, static_cast<nve::hybrid::AppPresence>(o.presence));
+    nve::app_scene::wire_snake_wm_app_scene(
+        direct_modules.app_scene(), direct_modules.desktop_menu(), wm, "NVE Windows Host Shell",
+        [&](const nve::app_scene::SurfaceShellParams& p, const nve::hybrid::SurfaceOpenSpec& spec, NveWmRect work) {
+          auto ws = nve::app_scene::convert_shell_params<nve::win::WinManagedWindowSpec>(p, [](const std::string& t) { return t; });
+          ws.always_on_top = p.always_on_top; ws.tool_window = p.tool_window; ws.material = p.material;
+          if (auto* w = wm.open_window(hinst, ws, false); w != nullptr) {
+            w->attach_desktop_menu(&direct_modules.desktop_menu());
+            (void)nve::app_scene::attach_launch_app(w->host(), o, shared_mod, "nve-windows-shell", spec.surfaceKey, spec.initialProps);
+            if (ws.intrinsic_sizing) (void)wm.measure_and_resize_flyout(p.surface_id, work);
+            w->show(SW_SHOW);
+          }
+        },
+        [&wm]() { wm.close_all(); ::PostQuitMessage(0); }, [](uint32_t) {}, true);
+
+    NveWinHost* root_host = nullptr;
+    if (o.presence == 2u || o.presence == 3u) {
+      root_host = wm.open_headless_controller(1u);
+    } else {
+      auto* win = wm.open_window(
+          hinst, nve::win::WinManagedWindowSpec{.surface_id = 1u, .title = "NVE Windows Host Shell",
+                                                .width = o.width, .height = o.height},
+          false);
+      if (win == nullptr) {
+        std::cerr << "[nve-windows-shell] creating the window failed\n";
+        return 1;
+      }
+      direct_modules.set_owner_hwnd(win->hwnd());
+      win->attach_desktop_menu(&direct_modules.desktop_menu());
+      direct_modules.system_env().notify_theme_changed(false);
+      win->set_on_setting_change([&direct_modules](std::string_view p) { direct_modules.system_env().on_setting_change(p); });
+      win->set_on_dpi_changed([&direct_modules](uint32_t dpi) { direct_modules.system_env().on_dpi_changed(dpi); });
+      g_main_window.store(win->hwnd());
+      root_host = &win->host();
     }
-    direct_modules.set_owner_hwnd(window.hwnd());
-    window.attach_desktop_menu(&direct_modules.desktop_menu());
-    direct_modules.system_env().notify_theme_changed(false);
-    window.set_on_setting_change([&direct_modules](std::string_view param) {
-      direct_modules.system_env().on_setting_change(param);
-    });
-    window.set_on_dpi_changed([&direct_modules](uint32_t dpi) {
-      direct_modules.system_env().on_dpi_changed(dpi);
-    });
-    NveWinHost& host = window.host();
-    const bool loaded = load_app(host, o);
-    if (!loaded) (void)host.attach_interface(&CounterApp::get_interface);
-    apply_state(host, o, loaded);
-    if (host.is_paired()) window.set_title("NVE Windows Host Shell (paired: " + o.pair_uri + ")");
-    window.set_on_close_request([&host, &o](uint32_t) {
-      persist(host, o, "window-close");
-      return true;
-    });
-    g_main_window.store(window.hwnd());
+    nve::app_scene::register_root_surface(
+        direct_modules.app_scene(), o.presence, o.width, o.height, "NVE Windows Host Shell");
+
+    if (root_host != nullptr) {
+      const bool loaded = nve::app_scene::attach_launch_app(
+          *root_host, o, shared_mod, "nve-windows-shell", (o.presence == 1u ? "main" : "controller"));
+      if (!loaded) (void)root_host->attach_interface(&CounterApp::get_interface);
+      nve::app_scene::apply_launch_state(*root_host, o, loaded, "nve-windows-shell");
+      if (auto* w1 = wm.window_for_surface(1u); w1 != nullptr) {
+        if (root_host->is_paired()) w1->set_title("NVE Windows Host Shell (paired: " + o.pair_uri + ")");
+        w1->show(SW_SHOWDEFAULT);
+      }
+      wm.set_should_close_callback([&wm, &o](uint32_t sid) {
+        if (sid == 1u) {
+          if (auto* h = wm.host_for_surface(1u); h != nullptr) persist(*h, o, "window-close");
+        }
+        return true;
+      });
+    }
+
     (void)::SetConsoleCtrlHandler(&on_console_ctrl, TRUE);
-    window.show(SW_SHOWDEFAULT);
-    status = nve::win::NveWinHostWindow::run_message_loop(&direct_modules.desktop_menu());
+    status = wm.run_message_loop(&direct_modules.desktop_menu());
     g_main_window.store(nullptr);
     (void)::SetConsoleCtrlHandler(&on_console_ctrl, FALSE);
-    window.attach_desktop_menu(nullptr);
+    direct_modules.app_scene().set_callbacks({});
     direct_modules.set_owner_hwnd(nullptr);
+    wm.close_all();
   }
+  shared_mod.reset();
   direct_modules.desktop_menu().shutdown();
   direct_modules.unregister_all();
   return status;
@@ -193,10 +184,7 @@ int wmain(int argc, wchar_t* argv[]) {
   Options o;
   const nve::host::LaunchExtraFlag extra = [&o](std::string_view flag, const char* value) {
     if (value == nullptr) return 0;
-    if (flag == "--screenshot") {
-      o.screenshot_path = value;
-      return 2;
-    }
+    if (flag == "--screenshot") { o.screenshot_path = value; return 2; }
     if (flag == "--scale") {
       const std::string_view v(value);
       float s = 0.0f;
