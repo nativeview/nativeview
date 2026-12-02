@@ -18,9 +18,9 @@ use taffy::geometry::{Line, Size};
 use taffy::style::AvailableSpace;
 use taffy::tree::{LayoutInput, RunMode, SizingMode};
 
-use super::TaffyStoreLayout;
 use super::container_scope::{ActiveContainer, ContainerScope, scope_of};
 use super::layout_view::LayoutView;
+use super::{TaffyStoreLayout, gen_tag};
 
 /// Cap on distinct dirty boundaries tracked in one frame; beyond this, fall back to a full pass.
 pub(super) const MAX_DIRTY_BOUNDARIES: usize = 16;
@@ -68,7 +68,6 @@ pub(super) struct BoundaryRecord {
     pub(super) layout_valid: bool,
     pub(super) parent_origin: (f32, f32),
     pub(super) hoisted: bool,
-    pub(super) ancestor_hidden: bool,
     pub(super) round_valid: bool,
 }
 
@@ -79,7 +78,6 @@ impl BoundaryRecord {
             && self.round_valid
             && self.layout.definite_size
             && !self.layout.oof_escaped
-            && !self.ancestor_hidden
     }
 
     #[inline]
@@ -102,7 +100,7 @@ impl TaffyStoreLayout {
     #[inline]
     pub(super) fn is_valid_boundary(&self, id: NodeId, root: NodeId) -> bool {
         if self.capture_box_edges
-            || self.container_node_count == 0
+            || self.size_container_count == 0
             || self.rect_valid_gen == 0
             || id == root
             || self.top_layer.is_hoisted(id)
@@ -112,7 +110,7 @@ impl TaffyStoreLayout {
         let idx = id.index();
         idx < self.rect_gen.len()
             && self.rect_gen[idx] == self.rect_valid_gen
-            && self.node_gens[idx] == id.generation()
+            && self.node_gens[idx] == gen_tag(id)
             && self.boundary_records.get(id).is_some_and(BoundaryRecord::is_usable)
     }
 
@@ -285,11 +283,13 @@ impl TaffyStoreLayout {
                 caches: &mut self.caches,
                 cached_env_hash: &mut self.cached_env_hash,
                 container_records: &mut self.container_records,
-                boundary_records: Some(&mut self.boundary_records),
+                boundary_records: (self.size_container_count > 0)
+                    .then_some(&mut self.boundary_records),
                 active_container: ActiveContainer::detached(enclosing),
                 measure_paragraphs: std::cell::RefCell::new(&mut self.measure_paragraphs),
                 resp_memo_slot: &self.resp_memo_slot,
                 resp_memo,
+                resp_pass_gen: self.resp_pass_gen,
                 cache_gen: None,
                 boxes: &mut self.boxes,
                 box_edges: None,
@@ -332,7 +332,6 @@ impl TaffyStoreLayout {
                 interaction,
             );
         }
-        self.boundary_passes = self.boundary_passes.wrapping_add(1);
         Ok(envs_changed)
     }
 }

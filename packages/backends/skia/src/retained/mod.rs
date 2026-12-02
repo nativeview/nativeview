@@ -382,7 +382,7 @@ impl CompositorScene {
                     && changes.created.is_empty() && changes.removed.is_empty()
                     && changes.children.is_empty() && changes.resources_defined.is_empty()
                     && changes.resources_released.is_empty() && changes.table(Overlay::slot()).is_none()
-                    && changes.table(Responsive::slot()).is_none() && !env.layout_tree.all_rects_changed();
+                    && changes.table(Responsive::slot()).is_none() && env.layout_tree.changed_rects().is_some();
                 if !(can_inc && self.try_sync_layout_delta_commit(env, changes, plugin_dirty_nodes, inspector_heat.as_deref_mut())) {
                     let resp_changed = env.layout_tree.scene().responsive_epoch() != self.last_responsive_epoch;
                     self.stats.layout_tree_syncs += 1;

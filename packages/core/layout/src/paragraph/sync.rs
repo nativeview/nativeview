@@ -293,6 +293,10 @@ impl ParagraphStore {
                     interaction,
                     inherited.responsive,
                 );
+                // Clear the dirty stamp now that `pid` is compiled under `base_text`/`base_rtl`:
+                // a subsequent localized `sync_inherited_paragraph` will still recompile if the
+                // inherited base actually changed (`base_changed`), avoiding double compiles.
+                self.dirty_stamp[pid.index()] = 0;
                 if layout_changed {
                     self.record_layout_dirty(pid);
                 }

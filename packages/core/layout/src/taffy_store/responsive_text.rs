@@ -206,28 +206,36 @@ pub(super) fn paragraph_env_hash(
 #[derive(Debug, Default)]
 pub(super) struct MeasureParagraphs {
     pub(super) store: crate::ParagraphStore,
-    /// Per paragraph root: the env key its scratch runs were compiled under this pass.
-    compiled: super::container_scope::GenSlots<u64>,
+    /// Per paragraph root: `(pass_gen, env_key)` its scratch runs were compiled under.
+    compiled: super::container_scope::GenSlots<(u64, u64)>,
+    pass_gen: u64,
 }
 
 impl MeasureParagraphs {
-    /// Forgets which envs paragraphs were compiled under (base rows may change between passes).
+    /// Advances the pass epoch in O(1) so base-row edits invalidate scratch compiles without
+    /// sweeping every node slot.
     pub(super) fn begin_pass(&mut self, cap: usize) {
         self.compiled.ensure_len(cap);
-        self.compiled.reset_all();
+        self.pass_gen = self.pass_gen.wrapping_add(1);
+        if self.pass_gen == 0 {
+            self.compiled.reset_all();
+            self.pass_gen = 1;
+        }
     }
 
     /// Whether `pid` still needs compiling under `env_key`; records it as compiled.
     pub(super) fn needs_compile(&mut self, pid: NodeId, env_key: u64) -> bool {
-        if self.compiled.get(pid) == Some(env_key) {
+        let key = (self.pass_gen, env_key);
+        if self.compiled.get(pid) == Some(key) {
             return false;
         }
-        self.compiled.set(pid, env_key);
+        self.compiled.set(pid, key);
         true
     }
 
     pub(super) fn reset(&mut self) {
         self.store.reset();
         self.compiled.release();
+        self.pass_gen = 0;
     }
 }

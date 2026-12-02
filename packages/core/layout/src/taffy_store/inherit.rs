@@ -14,8 +14,8 @@ use nve_tables::tables::{Direction as NveDirection, Layout as NveLayout};
 
 use crate::{ResolvedTextStyle, resolve_inherited_text};
 
-use super::TaffyStoreLayout;
 use super::container_scope::committed_container_env;
+use super::{TaffyStoreLayout, gen_tag};
 use super::responsive_text::ResponsiveTextEnv;
 use super::transform_cb::has_store_transform;
 
@@ -151,7 +151,7 @@ impl TaffyStoreLayout {
             }
             // Parent must already hold committed inheritance state from an earlier walk.
             let pidx = parent.index();
-            if pidx >= self.node_gens.len() || self.node_gens[pidx] != parent.generation() {
+            if pidx >= self.node_gens.len() || self.node_gens[pidx] != gen_tag(parent) {
                 return true;
             }
             self.inherit_dirty_roots[write] = r;
@@ -220,16 +220,48 @@ impl TaffyStoreLayout {
             let text = resolve_inherited_text(store, id, parent_text);
             let dir_changed = self.resolved_rtl[idx] != rtl;
 
-            self.node_gens[idx] = id.generation();
+            self.node_gens[idx] = gen_tag(id);
             self.resolved_rtl[idx] = rtl;
             let contents = id != root
                 && display_env!(self, interaction).is_display_contents(store, id);
             // A flip between `contents` and a box (`@media`, pseudo-state) reshapes this node's
             // parent's box children and its own layout: cached Taffy outputs of either shape are
-            // stale.
+            // stale. On a subtree walk, also climb to the nearest non-`contents` ancestor `p`
+            // and rebuild its flattened `box_children` in case `p` was outside the subtree.
             if self.was_contents[idx] != contents {
                 self.was_contents[idx] = contents;
                 self.mark_dirty(store, id);
+                if !do_full && id != root {
+                    let mut anc = store.parent(id);
+                    for _ in 0..crate::MAX_TREE_DEPTH {
+                        match anc {
+                            Some(p)
+                                if p != root
+                                    && self.was_contents.get(p.index()).copied().unwrap_or(false) =>
+                            {
+                                anc = store.parent(p).filter(|&gp| gp != p);
+                            }
+                            _ => break,
+                        }
+                    }
+                    if let Some(p) = anc
+                        && store.is_live(p)
+                        && !store.is_inline_context_root(p)
+                    {
+                        let env = display_env!(self, interaction);
+                        let extras = if p == root {
+                            self.top_layer.hoisted()
+                        } else {
+                            &[]
+                        };
+                        self.box_children
+                            .rebuild(store, &self.top_layer, p, extras, &env);
+                        if p == root {
+                            self.full_layout_needed = true;
+                        }
+                        self.mark_dirty(store, p);
+                    }
+                }
             }
             self.was_transformed[idx] = has_store_transform(store, id);
             self.resolved_text[idx] = text;

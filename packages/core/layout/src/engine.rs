@@ -111,31 +111,20 @@ pub trait StoreLayoutEngine: Send {
     fn layout_of(&self, id: NodeId) -> Option<LayoutRect>;
 
     /// Exact set of reachable live nodes whose committed [`Self::layout_of`] changed (bitwise) or
-    /// became newly laid out during the latest [`Self::compute_layout`] pass.
+    /// became newly laid out during the latest [`Self::compute_layout`] pass, or `None` when the
+    /// full delta is unavailable and callers must fall back to scanning all live nodes.
     ///
     /// **Contract:**
-    /// - Empty (`&[]`) after a clean frame where [`Self::compute_layout`] returned `false` or
-    ///   after [`Self::reset`].
-    /// - Includes nodes transitioning to/from `display: none` when their committed rect changes
-    ///   (e.g. collapsing to `(px, py, 0, 0)`).
+    /// - `Some(&[])` after a clean frame where [`Self::compute_layout`] returned `false` or after
+    ///   [`Self::reset`].
+    /// - `Some(ids)` includes nodes transitioning to/from `display: none` or `display: contents`
+    ///   when their committed rect changes, as well as newly laid-out / slot-reused nodes.
     /// - Removed nodes are reported via `ChangeSet::removed`; inline/box transitions via
     ///   [`ParagraphStore`].
-    /// - Only authoritative when [`Self::all_rects_changed`] returns `false`. When
-    ///   [`Self::all_rects_changed`] returns `true` (engines without delta tracking, or a dead
-    ///   root invalidating every previously laid-out node), callers must fall back to scanning all
-    ///   live nodes.
-    fn changed_rects(&self) -> &[NodeId] {
-        &[]
-    }
-
-    /// Returns `true` when [`Self::changed_rects`] does not cover the full delta of the latest
-    /// layout pass (either the engine does not track per-node rect deltas, or the entire tree was
-    /// invalidated such as on a dead root) and callers must fall back to a full scan.
-    ///
-    /// Engines that track exact per-node deltas (such as [`crate::TaffyStoreLayout`]) return
-    /// `false` on every live-root pass and every clean frame.
-    fn all_rects_changed(&self) -> bool {
-        true
+    /// - `None` for engines without delta tracking (default) or when the entire tree was
+    ///   invalidated (e.g. dead root or a multi-pass `top_layer_rerun` fallback).
+    fn changed_rects(&self) -> Option<&[NodeId]> {
+        None
     }
 
     /// Enables or disables opt-in resolved CSS box-edge capture (`margin`/`border`/`padding`/
@@ -259,12 +248,8 @@ impl<L: StoreLayoutEngine + ?Sized> StoreLayoutEngine for Box<L> {
         (**self).layout_of(id)
     }
 
-    fn changed_rects(&self) -> &[NodeId] {
+    fn changed_rects(&self) -> Option<&[NodeId]> {
         (**self).changed_rects()
-    }
-
-    fn all_rects_changed(&self) -> bool {
-        (**self).all_rects_changed()
     }
 
     fn set_capture_box_edges(&mut self, enabled: bool) {

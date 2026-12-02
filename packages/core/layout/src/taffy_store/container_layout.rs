@@ -32,7 +32,10 @@ impl<'s> LayoutView<'s> {
         let cenv = self.scope_for(id).env;
         let slot = self.resp_memo_slot.get(id.index()).and_then(|s| s.index())?;
         let cell = self.resp_memo.get(slot)?;
-        let key = env_hash(self.media_signature, container_env_hash(0, cenv));
+        let key = env_hash(
+            self.media_signature,
+            container_env_hash(self.resp_pass_gen, cenv),
+        );
         // Fast path: repeated reads of the same node under the same env take only a shared borrow.
         {
             let r = cell.borrow();

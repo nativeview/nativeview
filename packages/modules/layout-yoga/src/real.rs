@@ -372,12 +372,8 @@ impl StoreLayoutEngine for YogaLayoutEngine {
         self.computed_rects.get(&id).copied()
     }
 
-    fn changed_rects(&self) -> &[NodeId] {
-        &[]
-    }
-
-    fn all_rects_changed(&self) -> bool {
-        true
+    fn changed_rects(&self) -> Option<&[NodeId]> {
+        None
     }
 
     fn set_text_measurer(&mut self, measurer: Arc<dyn TextMeasurer>) {

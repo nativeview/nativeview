@@ -105,7 +105,7 @@ mod native {
             }
             self.layout.sync_changes(&self.store, &self.changes);
             assert!(self.layout.compute_layout(&self.store, NodeId::ROOT, VIEWPORT));
-            black_box(self.layout.changed_rects().len());
+            black_box(self.layout.changed_rects().map_or(0, <[NodeId]>::len));
         }
 
         fn edit_typo(&mut self, target: NodeId) {
@@ -118,7 +118,7 @@ mod native {
             }
             self.layout.sync_changes(&self.store, &self.changes);
             assert!(self.layout.compute_layout(&self.store, NodeId::ROOT, VIEWPORT));
-            black_box(self.layout.changed_rects().len());
+            black_box(self.layout.changed_rects().map_or(0, <[NodeId]>::len));
         }
     }
 

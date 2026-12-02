@@ -155,15 +155,16 @@ impl SceneDelta {
         if !laid_out {
             return;
         }
-        if !self.rects_hydrated || scene.all_rects_changed() {
+        let Some(changed_rects) = self.rects_hydrated.then(|| scene.changed_rects()).flatten()
+        else {
             for idx in 1..cap {
                 self.update_rect_slot(store, scene, idx);
             }
             self.rects_hydrated = true;
             return;
-        }
+        };
         self.incremental_rect_passes += 1;
-        for &id in scene.changed_rects() {
+        for &id in changed_rects {
             self.update_rect_slot(store, scene, id.index());
             if store.is_live(id) && !store.is_inline_context_root(id) {
                 for &child in store.children(id) {

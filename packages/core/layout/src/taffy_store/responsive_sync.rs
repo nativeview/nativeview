@@ -15,7 +15,8 @@ use crate::scene::state_rules_patch_box;
 use super::TaffyStoreLayout;
 use super::container_scope::committed_container_env;
 use super::responsive::{
-    RespMemoSlot, RuleLists, node_may_be_container, node_may_be_out_of_flow, responsive_rules_any,
+    RespMemoSlot, RuleLists, node_may_be_container, node_may_be_out_of_flow,
+    node_may_be_size_container, responsive_rules_any,
 };
 use super::responsive_text::{
     ResponsiveTextEnv, node_has_own_responsive_typo, paragraph_env_hash,
@@ -36,6 +37,8 @@ define_bitflags! {
         /// Has `StateRules` that patch box-generating properties (`display`, `position`,
         /// `container_type`).
         const HAS_STATE_BOX_PATCH = 1 << 3;
+        /// Is, or through a rule may become, a `ContainerType::Size` container.
+        const SIZE_CONTAINER = 1 << 4;
     }
 }
 
@@ -51,6 +54,7 @@ impl NodeStyleFlags {
             Self::HAS_STATE_BOX_PATCH,
             store.is_live(id) && !store.is_inline(id) && state_rules_patch_box(store, id),
         );
+        flags.set(Self::SIZE_CONTAINER, node_may_be_size_container(store, id));
         flags
     }
 }
@@ -69,6 +73,7 @@ impl TaffyStoreLayout {
             }
             self.layout_dirty = true;
             self.full_layout_needed = true;
+            self.responsive_changed_this_pass = true;
             self.top_layer.invalidate();
             self.dry.invalidate();
         }
@@ -121,8 +126,10 @@ impl TaffyStoreLayout {
         }
         if self.container_node_count > 0 {
             self.container_records.ensure_len(cap);
-            self.boundary_records.ensure_len(cap);
             self.resolved_container_env.ensure_len(cap);
+        }
+        if self.size_container_count > 0 {
+            self.boundary_records.ensure_len(cap);
         }
     }
 
@@ -148,6 +155,7 @@ impl TaffyStoreLayout {
         self.style_flags.fill(NodeStyleFlags::empty());
         self.responsive_node_count = 0;
         self.container_node_count = 0;
+        self.size_container_count = 0;
         self.responsive_tree_dirty = true;
         for i in 0..store.capacity().min(self.style_flags.len()) {
             if let Some(id) = store.id_at(i) {
@@ -184,9 +192,16 @@ impl TaffyStoreLayout {
             } else {
                 self.container_node_count = self.container_node_count.saturating_sub(1);
                 self.container_records.clear_slot(idx);
-                self.boundary_records.clear_slot(idx);
             }
             self.responsive_tree_dirty = true;
+        }
+        if flipped(NodeStyleFlags::SIZE_CONTAINER) {
+            if now.contains(NodeStyleFlags::SIZE_CONTAINER) {
+                self.size_container_count += 1;
+            } else {
+                self.size_container_count = self.size_container_count.saturating_sub(1);
+                self.boundary_records.clear_slot(idx);
+            }
         }
     }
 

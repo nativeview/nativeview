@@ -62,6 +62,13 @@ pub(super) struct UnroundedBox {
 
 const _: () = assert!(core::mem::size_of::<UnroundedBox>() == 16);
 
+/// Non-zero generation tag stored in `TaffyStoreLayout::node_gens` (`0` = unvisited/empty slot,
+/// `generation + 1` = visited/committed node).
+#[inline(always)]
+pub(super) fn gen_tag(id: NodeId) -> u16 {
+    u16::from(id.generation()) + 1
+}
+
 /// Direct Taffy 0.16 layout engine reading `NodeStore` word columns zero-copy.
 pub struct TaffyStoreLayout {
     caches: Vec<Cache>,
@@ -72,7 +79,7 @@ pub struct TaffyStoreLayout {
     box_edges_valid_gen: u64,
     rects: Vec<LayoutRect>,
     rect_gen: Vec<u64>,
-    node_gens: Vec<u8>,
+    node_gens: Vec<u16>,
     resolved_rtl: Vec<bool>,
     resolved_text: Vec<ResolvedTextStyle>,
     paragraphs: ParagraphStore,
@@ -116,6 +123,8 @@ pub struct TaffyStoreLayout {
     style_flags: Vec<NodeStyleFlags>,
     responsive_node_count: u32,
     container_node_count: u32,
+    size_container_count: u32,
+    responsive_changed_this_pass: bool,
     counts_dirty: bool,
     responsive_tree_dirty: bool,
     /// Some `@media` rule patches `Layout::display` (box children depend on the `MediaEnv`).
@@ -132,6 +141,7 @@ pub struct TaffyStoreLayout {
     resp_memo_slot: Vec<responsive::RespMemoSlot>,
     resp_memo: SyncOnlyMut<Vec<RefCell<responsive::RespMemo>>>,
     resp_memo_len: usize,
+    resp_pass_gen: u64,
     /// Lazy buffers allocated ONLY when `responsive_node_count > 0` / `container_node_count > 0`.
     subtree_has_responsive: Vec<bool>,
     has_responsive_typo: Vec<bool>,
@@ -218,6 +228,8 @@ impl TaffyStoreLayout {
             style_flags: Vec::new(),
             responsive_node_count: 0,
             container_node_count: 0,
+            size_container_count: 0,
+            responsive_changed_this_pass: true,
             counts_dirty: true,
             responsive_tree_dirty: true,
             media_reshapes_boxes: false,
@@ -228,6 +240,7 @@ impl TaffyStoreLayout {
             resp_memo_slot: Vec::new(),
             resp_memo: SyncOnlyMut::new(Vec::new()),
             resp_memo_len: 0,
+            resp_pass_gen: 0,
             subtree_has_responsive: Vec::new(),
             has_responsive_typo: Vec::new(),
             cached_env_hash: Vec::new(),
@@ -250,24 +263,6 @@ impl TaffyStoreLayout {
         }
     }
 
-    #[inline]
-    pub fn layout_generation(&self) -> u64 {
-        self.layout_gen
-    }
-
-    pub fn set_text_measurer(&mut self, measurer: Arc<dyn TextMeasurer>) {
-        self.measurer = measurer;
-        for c in &mut self.caches {
-            c.clear();
-        }
-        self.dry.invalidate();
-        self.layout_dirty = true;
-        self.full_layout_needed = true;
-    }
-
-    pub fn text_measurer(&self) -> &Arc<dyn TextMeasurer> {
-        &self.measurer
-    }
 
     pub fn reset(&mut self) {
         self.caches.clear();
@@ -289,6 +284,8 @@ impl TaffyStoreLayout {
         self.style_flags.clear();
         self.responsive_node_count = 0;
         self.container_node_count = 0;
+        self.size_container_count = 0;
+        self.responsive_changed_this_pass = true;
         self.counts_dirty = true;
         self.responsive_tree_dirty = true;
         self.subtree_has_responsive.clear();
@@ -304,6 +301,7 @@ impl TaffyStoreLayout {
         self.resp_memo_slot.clear();
         self.resp_memo.get_mut().clear();
         self.resp_memo_len = 0;
+        self.resp_pass_gen = 0;
         self.pass_root = None;
         self.hoisted.reset();
         self.box_children.reset();
@@ -340,11 +338,6 @@ impl TaffyStoreLayout {
         self.paragraphs.ensure_capacity(cap);
         self.hoisted.ensure_len(cap);
         self.box_children.ensure_len(cap);
-    }
-
-    #[inline]
-    pub fn paragraphs(&self) -> &ParagraphStore {
-        &self.paragraphs
     }
 
     /// Computes layout for `root` at `viewport` directly from `store` columns, self-gated per the
@@ -431,15 +424,20 @@ impl TaffyStoreLayout {
             return false;
         }
         self.ensure_responsive_buffers(store.capacity());
-        // Base rows may have changed since the last pass: memoized overlays are per pass.
+        // Base rows may have changed since the last pass: advance per-pass epochs in O(1).
         if self.responsive_node_count > 0 {
             self.measure_paragraphs.begin_pass(store.capacity());
         }
-        for entry in &mut self.resp_memo.get_mut()[..self.resp_memo_len] {
-            entry.get_mut().0 = 0;
+        self.resp_pass_gen = self.resp_pass_gen.wrapping_add(1);
+        if self.resp_pass_gen == 0 {
+            for entry in &mut self.resp_memo.get_mut()[..self.resp_memo_len] {
+                entry.get_mut().0 = 0;
+            }
+            self.resp_pass_gen = 1;
         }
 
         self.pass_root = Some(root);
+        let mut force_all_rects = false;
         let can_use_boundaries = !self.full_layout_needed
             && !self.capture_box_edges
             && !self.top_layer_rerun
@@ -450,34 +448,55 @@ impl TaffyStoreLayout {
         if can_use_boundaries {
             match self.try_run_boundary_pass(store, root, viewport, interaction) {
                 Ok(envs_changed) => {
-                    self.responsive_epoch += u64::from(envs_changed);
-                    let needs_top_layer_rerun = envs_changed
-                        && (self.refresh_top_layer_after_pass(store, root, interaction)
-                            || !self.top_layer.hoisted().is_empty());
-                    if needs_top_layer_rerun {
+                    let resp_envs_changed = envs_changed && self.responsive_node_count > 0;
+                    self.responsive_epoch += u64::from(resp_envs_changed);
+                    let top_layer_flipped = resp_envs_changed
+                        && self.refresh_top_layer_after_pass(store, root, interaction);
+                    if top_layer_flipped {
+                        // A nested container env flipped top-layer hoisting: promote to root and
+                        // run one top-layer re-run, signaling `None` (`all_rects_changed`) because
+                        // `self.rects` was already updated by the boundary pass.
                         self.promote_dirty_boundaries_to_root(store, root);
                         self.full_layout_needed = true;
                         self.layout_dirty = true;
                         self.pass_root = None;
                         self.top_layer_rerun = true;
-                        let _ =
-                            self.compute_layout_with_interaction(store, root, viewport, interaction);
+                        let _ = self.compute_layout_with_interaction(
+                            store,
+                            root,
+                            viewport,
+                            interaction,
+                        );
                         self.top_layer_rerun = false;
-                        self.changed_rects.sort_unstable();
-                        self.changed_rects.dedup();
+                        self.all_rects_changed = true;
+                        self.changed_rects.clear();
                         return true;
                     }
-                    if self.responsive_node_count > 0 {
-                        self.sync_committed_responsive_paragraphs(store, interaction);
+                    if resp_envs_changed && !self.top_layer.hoisted().is_empty() {
+                        // Open overlays hoisted to `root` may query a nested container inside the
+                        // boundary whose env just changed: fall straight into a normal full-root
+                        // pass WITHOUT setting `top_layer_rerun`, so a first top-layer flip during
+                        // that full pass still works cleanly.
+                        self.promote_dirty_boundaries_to_root(store, root);
+                        self.full_layout_needed = true;
+                        force_all_rects = true;
+                    } else {
+                        if self.responsive_node_count > 0
+                            && (envs_changed || self.responsive_changed_this_pass)
+                        {
+                            self.sync_committed_responsive_paragraphs(store, interaction);
+                        }
+                        self.boundary_passes = self.boundary_passes.wrapping_add(1);
+                        self.dirty_boundaries.clear();
+                        self.layout_dirty = false;
+                        self.full_layout_needed = false;
+                        self.responsive_changed_this_pass = false;
+                        self.pass_root = None;
+                        return true;
                     }
-                    self.dirty_boundaries.clear();
-                    self.layout_dirty = false;
-                    self.full_layout_needed = false;
-                    self.pass_root = None;
-                    return true;
                 }
                 Err(()) => {
-                    // Boundary escaped (OOF bubble-out or size delta): promote to full-root pass.
+                    // Boundary escaped before `rects` was mutated: promote to full-root pass.
                     self.promote_dirty_boundaries_to_root(store, root);
                     self.full_layout_needed = true;
                 }
@@ -506,11 +525,13 @@ impl TaffyStoreLayout {
             caches: &mut self.caches,
             cached_env_hash: &mut self.cached_env_hash,
             container_records: &mut self.container_records,
-            boundary_records: Some(&mut self.boundary_records),
+            boundary_records: (self.size_container_count > 0)
+                .then_some(&mut self.boundary_records),
             active_container: ActiveContainer::ROOT,
             measure_paragraphs: RefCell::new(&mut self.measure_paragraphs),
             resp_memo_slot: &self.resp_memo_slot,
             resp_memo,
+            resp_pass_gen: self.resp_pass_gen,
             cache_gen: None,
             boxes: &mut self.boxes,
             box_edges: self
@@ -534,22 +555,29 @@ impl TaffyStoreLayout {
         self.hoisted.compact_if_fragmented();
 
         let envs_changed = self.commit_round_pass(store, root, interaction);
-        self.responsive_epoch += u64::from(envs_changed);
-        if envs_changed && self.refresh_top_layer_after_pass(store, root, interaction) {
+        let resp_envs_changed = envs_changed && self.responsive_node_count > 0;
+        self.responsive_epoch += u64::from(resp_envs_changed);
+        if resp_envs_changed && self.refresh_top_layer_after_pass(store, root, interaction) {
             // New `@container` envs flipped a top-layer root's chain. Containment keeps each
             // container's own env independent of its contents, but a re-hoisted root can still
             // resize a sibling container and flip another env: re-run at most once, then defer.
             self.pass_root = None;
             if self.top_layer_rerun {
                 debug_assert!(false, "top-layer hoisting did not converge after one re-run");
+                self.all_rects_changed = true;
+                self.changed_rects.clear();
                 return true; // `layout_dirty` stays set: the next frame lays out the new set.
             }
             self.top_layer_rerun = true;
             let _ = self.compute_layout_with_interaction(store, root, viewport, interaction);
             self.top_layer_rerun = false;
-            self.changed_rects.sort_unstable();
-            self.changed_rects.dedup();
+            self.all_rects_changed = true;
+            self.changed_rects.clear();
             return true;
+        }
+        if force_all_rects {
+            self.all_rects_changed = true;
+            self.changed_rects.clear();
         }
         if self.responsive_node_count > 0 {
             self.sync_committed_responsive_paragraphs(store, interaction);
@@ -562,36 +590,11 @@ impl TaffyStoreLayout {
         self.dirty_boundaries.clear();
         self.layout_dirty = false;
         self.full_layout_needed = false;
+        self.responsive_changed_this_pass = false;
         self.pass_root = None;
         true
     }
 
-    #[inline]
-    pub fn layout_of(&self, id: NodeId) -> Option<LayoutRect> {
-        let idx = id.index();
-        (idx < self.rect_gen.len()
-            && self.rect_valid_gen != 0
-            && self.rect_gen[idx] == self.rect_valid_gen
-            && self.node_gens[idx] == id.generation())
-        .then(|| self.rects[idx])
-    }
-
-    #[inline]
-    pub fn resolved_rtl(&self, id: NodeId) -> bool {
-        let idx = id.index();
-        self.node_gens.get(idx).copied() == Some(id.generation())
-            && self.resolved_rtl.get(idx).copied().unwrap_or(false)
-    }
-
-    #[inline]
-    pub fn resolved_text(&self, id: NodeId) -> ResolvedTextStyle {
-        let idx = id.index();
-        if self.node_gens.get(idx).copied() == Some(id.generation()) {
-            self.resolved_text.get(idx).copied().unwrap_or_default()
-        } else {
-            ResolvedTextStyle::default()
-        }
-    }
 }
 
 #[cfg(test)]

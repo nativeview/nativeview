@@ -233,13 +233,8 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
     }
 
     #[inline]
-    pub fn changed_rects(&self) -> &[NodeId] {
+    pub fn changed_rects(&self) -> Option<&[NodeId]> {
         self.scene.changed_rects()
-    }
-
-    #[inline]
-    pub fn all_rects_changed(&self) -> bool {
-        self.scene.all_rects_changed()
     }
 
     /// Formats a human-readable ASCII tree + layout rect dump of `store` for debugging and snapshot tests.

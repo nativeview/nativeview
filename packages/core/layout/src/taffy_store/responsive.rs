@@ -385,17 +385,36 @@ pub(super) fn responsive_rules_any(
                 .is_some_and(|r| r.iter().any(|(_, pv)| pred(pv))))
 }
 
-/// Whether `id` is, or through a conditional rule may become, a query container.
+/// Whether `id` is, or through a conditional/state rule may become, a query container.
 pub(super) fn node_may_be_container(store: &NodeStore, id: NodeId) -> bool {
+    let is_container = |pv: RowPatchView<'_>| {
+        pv.get_prop(NveLayout::CONTAINER_TYPE)
+            .is_some_and(|c| c != ContainerType::Normal)
+    };
     store.is_live(id)
         && !store.is_inline(id)
         && (store
             .try_row::<NveLayout>(id)
             .is_some_and(|l| l.container_type() != ContainerType::Normal)
-            || responsive_rules_any(store, id, RuleLists::MediaAndContainer, |pv| {
-                pv.get_prop(NveLayout::CONTAINER_TYPE)
-                    .is_some_and(|c| c != ContainerType::Normal)
-            }))
+            || responsive_rules_any(store, id, RuleLists::MediaAndContainer, is_container)
+            || crate::scene::state_rules_of(store, id)
+                .is_some_and(|r| r.iter().any(|(_, pv)| is_container(pv))))
+}
+
+/// Whether `id` is, or through a conditional/state rule may become, a `ContainerType::Size`
+/// container (the only kind that can act as a relayout containment boundary).
+pub(super) fn node_may_be_size_container(store: &NodeStore, id: NodeId) -> bool {
+    let is_size = |pv: RowPatchView<'_>| {
+        pv.get_prop(NveLayout::CONTAINER_TYPE) == Some(ContainerType::Size)
+    };
+    store.is_live(id)
+        && !store.is_inline(id)
+        && (store
+            .try_row::<NveLayout>(id)
+            .is_some_and(|l| l.container_type() == ContainerType::Size)
+            || responsive_rules_any(store, id, RuleLists::MediaAndContainer, is_size)
+            || crate::scene::state_rules_of(store, id)
+                .is_some_and(|r| r.iter().any(|(_, pv)| is_size(pv))))
 }
 
 /// Whether Taffy may lay `id` out under a containing block instead of its flat-tree parent

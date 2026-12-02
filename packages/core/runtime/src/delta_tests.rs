@@ -376,8 +376,8 @@ fn incremental_scene_delta_matches_full_scan_oracle_across_all_transitions() {
     assert_delta_parity(&mut inc, &mut oracle, &store, &empty, &scene, true, true, "viewport resize");
 
     assert!(scene.layout_engine_mut().compute_layout(&store, NodeId::NULL, viewport(420.0)));
-    assert!(scene.all_rects_changed());
-    assert_delta_parity(&mut inc, &mut oracle, &store, &empty, &scene, true, false, "all_rects_changed dead root");
+    assert!(scene.changed_rects().is_none());
+    assert_delta_parity(&mut inc, &mut oracle, &store, &empty, &scene, true, false, "changed_rects None dead root");
 }
 
 #[test]

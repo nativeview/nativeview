@@ -13,7 +13,7 @@ use crate::scene::{EffectiveBox, NoResponsivePatches, StyleCascade};
 use super::container_scope::{ContainerRecord, ContainerScope, PaddingBorder, scope_of};
 use super::responsive::PassPatches;
 use super::responsive_sync::NodeStyleFlags;
-use super::{TaffyStoreLayout, UnroundedBox};
+use super::{TaffyStoreLayout, UnroundedBox, gen_tag};
 
 #[inline(always)]
 fn same_rect_bits(a: LayoutRect, b: LayoutRect) -> bool {
@@ -92,9 +92,7 @@ impl TaffyStoreLayout {
         root: NodeId,
         interaction: Option<&InteractionTracker>,
     ) -> bool {
-        if !self.top_layer_rerun {
-            self.changed_rects.clear();
-        }
+        self.changed_rects.clear();
         self.all_rects_changed = false;
         let prev_valid_gen = self.rect_valid_gen;
         self.layout_gen = self.layout_gen.wrapping_add(1).max(1);
@@ -206,15 +204,16 @@ impl TaffyStoreLayout {
                 width: (cx + b.w).round() - rx,
                 height: (cy + b.h).round() - ry,
             };
+            let tag = gen_tag(id);
             let was_valid = prev_valid_gen != 0
                 && self.rect_gen[idx] == prev_valid_gen
-                && self.node_gens[idx] == id.generation();
+                && self.node_gens[idx] == tag;
             if !was_valid || !same_rect_bits(self.rects[idx], new_rect) {
                 self.changed_rects.push(id);
             }
             self.rects[idx] = new_rect;
             self.rect_gen[idx] = cur_valid_gen;
-            self.node_gens[idx] = id.generation();
+            self.node_gens[idx] = tag;
 
             let hidden = f.ancestor_hidden || is_hidden_self;
             // A box-generating container's committed env is its final content box: final
@@ -234,15 +233,14 @@ impl TaffyStoreLayout {
                         padding_border,
                     },
                 );
-                if ct == ContainerType::Size && id != root {
+                if self.size_container_count > 0 && ct == ContainerType::Size && id != root {
                     if let Some(mut rec) = self.boundary_records.get(id) {
                         rec.parent_origin = (f.px, f.py);
                         rec.hoisted = f.hoisted;
-                        rec.ancestor_hidden = f.ancestor_hidden;
                         rec.round_valid = rec.layout_valid && rec.layout.definite_size;
                         self.boundary_records.set(id, rec);
                     }
-                } else {
+                } else if self.size_container_count > 0 {
                     self.boundary_records.clear_slot(idx);
                 }
                 inner
@@ -263,6 +261,25 @@ impl TaffyStoreLayout {
                             scope: child_scope,
                             hoisted: true,
                         });
+                    }
+                }
+                // A top-layer root that became `display: none` during this pass (e.g. via an
+                // `@container` rule on the overlay itself) is omitted from Taffy's `hoisted[root]`
+                // yet still skipped in its DOM parent until `refresh_top_layer_after_pass` runs.
+                // Visit it here so its `resolved_container_env` updates and un-hoisting converges.
+                if id == root && !self.top_layer.hoisted().is_empty() {
+                    let root_hoisted = self.hoisted.get(idx);
+                    for &ov in self.top_layer.hoisted().iter().rev() {
+                        if store.is_live(ov) && !root_hoisted.contains(&ov) {
+                            self.round_stack.push(RoundFrame {
+                                id: ov,
+                                px: cx,
+                                py: cy,
+                                ancestor_hidden: true,
+                                scope: child_scope,
+                                hoisted: true,
+                            });
+                        }
                     }
                 }
             }

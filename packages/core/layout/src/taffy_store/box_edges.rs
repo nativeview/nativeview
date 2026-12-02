@@ -11,16 +11,67 @@ use nve_store::{ChangeSet, NodeId, NodeStore, RowPatchView};
 use nve_tables::media::{ConditionalTier, MediaEnv};
 
 use crate::{
-    ParagraphStore, ResolvedBoxEdges, SizeConstraints, StoreLayoutEngine, SurfaceMeasure,
-    TextMeasurer, TopLayerIndex,
+    ParagraphStore, ResolvedBoxEdges, ResolvedTextStyle, SizeConstraints, StoreLayoutEngine,
+    SurfaceMeasure, TextMeasurer, TopLayerIndex,
 };
 
-use super::TaffyStoreLayout;
 use super::container_scope::committed_container_env;
 use super::dry_run::InheritView;
+use super::{TaffyStoreLayout, gen_tag};
 use nve_tables::container::ContainerEnv;
 
 impl TaffyStoreLayout {
+    #[inline]
+    pub fn layout_generation(&self) -> u64 {
+        self.layout_gen
+    }
+
+    pub fn set_text_measurer(&mut self, measurer: Arc<dyn TextMeasurer>) {
+        self.measurer = measurer;
+        for c in &mut self.caches {
+            c.clear();
+        }
+        self.dry.invalidate();
+        self.layout_dirty = true;
+        self.full_layout_needed = true;
+    }
+
+    pub fn text_measurer(&self) -> &Arc<dyn TextMeasurer> {
+        &self.measurer
+    }
+
+    #[inline]
+    pub fn paragraphs(&self) -> &ParagraphStore {
+        &self.paragraphs
+    }
+
+    #[inline]
+    pub fn layout_of(&self, id: NodeId) -> Option<LayoutRect> {
+        let idx = id.index();
+        (idx < self.rect_gen.len()
+            && self.rect_valid_gen != 0
+            && self.rect_gen[idx] == self.rect_valid_gen
+            && self.node_gens[idx] == gen_tag(id))
+        .then(|| self.rects[idx])
+    }
+
+    #[inline]
+    pub fn resolved_rtl(&self, id: NodeId) -> bool {
+        let idx = id.index();
+        self.node_gens.get(idx).copied() == Some(gen_tag(id))
+            && self.resolved_rtl.get(idx).copied().unwrap_or(false)
+    }
+
+    #[inline]
+    pub fn resolved_text(&self, id: NodeId) -> ResolvedTextStyle {
+        let idx = id.index();
+        if self.node_gens.get(idx).copied() == Some(gen_tag(id)) {
+            self.resolved_text.get(idx).copied().unwrap_or_default()
+        } else {
+            ResolvedTextStyle::default()
+        }
+    }
+
     #[inline]
     pub fn resolved_container_env(&self, id: NodeId) -> ContainerEnv {
         committed_container_env(&self.resolved_container_env, id)
@@ -32,6 +83,13 @@ impl TaffyStoreLayout {
         self.container_records.len() > 0
     }
 
+    /// Whether per-node relayout-boundary buffers are currently allocated (0 B without
+    /// `ContainerType::Size` nodes).
+    #[inline]
+    pub fn has_boundary_records(&self) -> bool {
+        self.boundary_records.len() > 0
+    }
+
     /// The top-layer index this engine hoists overlays from.
     #[inline]
     pub fn top_layer(&self) -> &TopLayerIndex {
@@ -39,17 +97,11 @@ impl TaffyStoreLayout {
     }
 
     /// Exact set of reachable live nodes whose committed `LayoutRect` changed or became newly
-    /// laid out in the latest layout pass (empty after a clean frame).
+    /// laid out in the latest layout pass (`Some(&[])` on a clean frame), or `None` when callers
+    /// must scan all live nodes (e.g. dead root or `top_layer_rerun` fallback).
     #[inline]
-    pub fn changed_rects(&self) -> &[NodeId] {
-        &self.changed_rects
-    }
-
-    /// `false` on every live-root pass and every clean frame; `true` only when a dead root
-    /// invalidated all previously laid-out nodes.
-    #[inline]
-    pub fn all_rects_changed(&self) -> bool {
-        self.all_rects_changed
+    pub fn changed_rects(&self) -> Option<&[NodeId]> {
+        (!self.all_rects_changed).then_some(self.changed_rects.as_slice())
     }
 
     /// Completed inheritance walks (both full-tree and subtree-scoped).
@@ -172,7 +224,7 @@ impl TaffyStoreLayout {
         (idx < self.box_edges.len()
             && idx < self.rect_gen.len()
             && self.rect_gen[idx] == self.rect_valid_gen
-            && self.node_gens[idx] == id.generation())
+            && self.node_gens[idx] == gen_tag(id))
         .then(|| self.box_edges[idx])
     }
 }
@@ -244,12 +296,8 @@ impl StoreLayoutEngine for TaffyStoreLayout {
         TaffyStoreLayout::layout_of(self, id)
     }
 
-    fn changed_rects(&self) -> &[NodeId] {
+    fn changed_rects(&self) -> Option<&[NodeId]> {
         TaffyStoreLayout::changed_rects(self)
-    }
-
-    fn all_rects_changed(&self) -> bool {
-        TaffyStoreLayout::all_rects_changed(self)
     }
 
     fn set_capture_box_edges(&mut self, enabled: bool) {

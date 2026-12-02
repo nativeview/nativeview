@@ -56,7 +56,6 @@ impl CompositorScene {
         let style_dirty_len = self.dirty_nodes_scratch.len();
         if self.initialized
             && !resp_changed
-            && !env.layout_tree.all_rects_changed()
             && self.try_sync_layout_delta_queued(env, cur_touched, inspector_heat.as_deref_mut())
         {
             return;
@@ -96,13 +95,14 @@ impl CompositorScene {
         let para_flip = env.layout_tree.scene().paragraphs().is_some_and(|p| {
             !p.inline_to_box_transitions().is_empty() || !p.box_to_inline_transitions().is_empty()
         });
+        let Some(changed_rects) = env.layout_tree.changed_rects() else { return false; };
         if self.root.is_none()
             || env.layout_tree.scene().top_layer().generation() != self.last_top_layer_gen
             || para_flip
         {
             return false;
         }
-        for &id in env.layout_tree.changed_rects() {
+        for &id in changed_rects {
             if env.store.is_live(id) && !env.store.is_inline(id) { self.enqueue_dirty(id); }
         }
         let initial_len = self.dirty_nodes_scratch.len();

@@ -32,6 +32,53 @@ impl TaffyStoreLayout {
         interaction: Option<&InteractionTracker>,
     ) {
         self.ensure_capacity(store.capacity());
+        // Refresh `style_flags` and responsive/container counters BEFORE `top_layer.sync`,
+        // `enqueue_inherit_root`, and `paragraphs.sync_changes` so `0 -> 1` transitions enable
+        // `display_env!` media/container resolution on the very same commit.
+        for &id in &changes.removed {
+            let idx = id.index();
+            if idx < self.style_flags.len() {
+                self.set_style_flags(idx, NodeStyleFlags::empty());
+            }
+        }
+        for &id in &changes.created {
+            if store.is_live(id) {
+                self.sync_node_responsive_counters(store, id);
+            }
+        }
+        if let Some(resp_td) = changes.table(Responsive::slot()) {
+            for &id in resp_td.nodes.iter().chain(&resp_td.detached) {
+                if store.is_live(id) {
+                    self.sync_node_responsive_counters(store, id);
+                }
+            }
+            self.responsive_changed_this_pass = true;
+            // `@media { display: none }` or `show_on` on open overlays/ancestors may flip hoisting.
+            self.top_layer.invalidate();
+        }
+        let flag_words =
+            (1u32 << NveLayout::CONTAINER_TYPE.word()) | (1u32 << NveLayout::POSITION.word());
+        if let Some(layout_td) = changes.table(NveLayout::slot()) {
+            for (&id, &m) in layout_td.nodes.iter().zip(&layout_td.masks) {
+                if (m & flag_words) != 0 && store.is_live(id) {
+                    self.sync_node_responsive_counters(store, id);
+                }
+            }
+            for &id in &layout_td.detached {
+                if store.is_live(id) {
+                    self.sync_node_responsive_counters(store, id);
+                }
+            }
+        }
+        // A state rule may patch `position` (OOF candidacy), `container_type`, or `display`.
+        if let Some(td) = changes.table(Interaction::slot()) {
+            for &id in td.nodes.iter().chain(&td.detached) {
+                if store.is_live(id) {
+                    self.sync_node_responsive_counters(store, id);
+                }
+            }
+        }
+
         // Hoisting changes reshape only the affected DOM parents and the root (below), never the
         // whole box tree: a `display` / `input_kind` / `OPEN` change triggers the inheritance
         // walk only when it flips `display: contents` (or direction).
@@ -134,9 +181,13 @@ impl TaffyStoreLayout {
                 self.committed_store_rev = None;
             }
         }
-        if !changes.children.is_empty() {
-            // `set_children` may detach a live node without removing it; a full-root pass bumps
-            // `rect_valid_gen` so `layout_of(detached)` becomes `None`.
+        if changes
+            .children
+            .iter()
+            .any(|&id| !store.is_inline(id) && !store.is_inline_context_root(id))
+        {
+            // Non-inline `set_children` may detach a live box without removing it; a full-root
+            // pass bumps `rect_valid_gen` so `layout_of(detached)` becomes `None`.
             self.full_layout_needed = true;
         }
         if box_topology_changed || responsive_changed {
@@ -189,7 +240,6 @@ impl TaffyStoreLayout {
                 self.resolved_rtl[idx] = false;
                 self.was_contents[idx] = false;
                 self.was_transformed[idx] = false;
-                self.set_style_flags(idx, NodeStyleFlags::empty());
                 if idx < self.cached_env_hash.len() {
                     self.cached_env_hash[idx] = 0;
                     self.para_last_env_hash[idx] = 0;
@@ -203,14 +253,10 @@ impl TaffyStoreLayout {
             }
         }
         for &id in &changes.created {
-            if !store.is_live(id) {
+            if !store.is_live(id) || store.is_inline(id) {
                 continue;
             }
             let idx = id.index();
-            self.sync_node_responsive_counters(store, id);
-            if store.is_inline(id) {
-                continue;
-            }
             self.caches[idx].clear();
             self.boxes[idx] = UnroundedBox::default();
             if self.capture_box_edges && idx < self.box_edges.len() {
@@ -218,7 +264,10 @@ impl TaffyStoreLayout {
             }
             self.rects[idx] = nve_engine::LayoutRect::default();
             self.rect_gen[idx] = 0;
-            self.node_gens[idx] = id.generation();
+            // Leave `node_gens[idx] = 0` (unvisited) until `propagate_inheritance` /
+            // `commit_round_walk` resolves this node, so `resolve_inherit_roots` detects unvisited
+            // parents accurately and slot-reused nodes always report in `changed_rects`.
+            self.node_gens[idx] = 0;
             self.was_contents[idx] = false;
             self.was_transformed[idx] = has_store_transform(store, id);
             if idx < self.cached_env_hash.len() {
@@ -235,35 +284,21 @@ impl TaffyStoreLayout {
         if let Some(resp_td) = changes.table(Responsive::slot()) {
             for &id in resp_td.nodes.iter().chain(&resp_td.detached) {
                 if store.is_live(id) {
-                    self.sync_node_responsive_counters(store, id);
                     if id.index() < self.para_last_env_hash.len() {
                         self.para_last_env_hash[id.index()] = 0;
                     }
-                    if !store.is_inline(id) {
+                    if store.is_inline(id) {
+                        if let Some(owner) = self.paragraphs.owner_paragraph(id)
+                            && store.is_live(owner)
+                        {
+                            if owner.index() < self.para_last_env_hash.len() {
+                                self.para_last_env_hash[owner.index()] = 0;
+                            }
+                            self.mark_dirty(store, owner);
+                        }
+                    } else {
                         self.mark_dirty(store, id);
                     }
-                }
-            }
-        }
-        let flag_words =
-            (1u32 << NveLayout::CONTAINER_TYPE.word()) | (1u32 << NveLayout::POSITION.word());
-        if let Some(layout_td) = changes.table(NveLayout::slot()) {
-            for (&id, &m) in layout_td.nodes.iter().zip(&layout_td.masks) {
-                if (m & flag_words) != 0 && store.is_live(id) {
-                    self.sync_node_responsive_counters(store, id);
-                }
-            }
-            for &id in &layout_td.detached {
-                if store.is_live(id) {
-                    self.sync_node_responsive_counters(store, id);
-                }
-            }
-        }
-        // A state rule may patch `position` (out-of-flow candidacy).
-        if let Some(td) = changes.table(Interaction::slot()) {
-            for &id in td.nodes.iter().chain(&td.detached) {
-                if store.is_live(id) {
-                    self.sync_node_responsive_counters(store, id);
                 }
             }
         }
@@ -518,6 +553,8 @@ impl TaffyStoreLayout {
         self.style_flags.fill(NodeStyleFlags::empty());
         self.responsive_node_count = 0;
         self.container_node_count = 0;
+        self.size_container_count = 0;
+        self.responsive_changed_this_pass = true;
         self.counts_dirty = true;
         self.responsive_tree_dirty = true;
         self.cached_env_hash.fill(0);

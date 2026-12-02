@@ -137,11 +137,7 @@ mod unavailable_impl {
             match self._uninhabited {}
         }
 
-        fn changed_rects(&self) -> &[NodeId] {
-            match self._uninhabited {}
-        }
-
-        fn all_rects_changed(&self) -> bool {
+        fn changed_rects(&self) -> Option<&[NodeId]> {
             match self._uninhabited {}
         }
 

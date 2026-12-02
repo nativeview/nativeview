@@ -114,6 +114,7 @@ pub(super) struct DryRunScratch {
     resp_memo_slot: Vec<RespMemoSlot>,
     resp_memo: SyncOnlyMut<Vec<RefCell<RespMemo>>>,
     resp_memo_len: usize,
+    resp_pass_gen: u64,
 }
 
 impl DryRunScratch {
@@ -146,6 +147,7 @@ impl DryRunScratch {
         self.resp_memo_slot.clear();
         self.resp_memo.get_mut().clear();
         self.resp_memo_len = 0;
+        self.resp_pass_gen = 0;
     }
 
     #[inline]
@@ -364,8 +366,12 @@ impl DryRunScratch {
         if resp_memo.len() < memo_len {
             resp_memo.resize_with(memo_len, || RefCell::new((0, None)));
         }
-        for entry in &mut resp_memo[..memo_len] {
-            entry.get_mut().0 = 0;
+        self.resp_pass_gen = self.resp_pass_gen.wrapping_add(1);
+        if self.resp_pass_gen == 0 {
+            for entry in &mut resp_memo[..memo_len] {
+                entry.get_mut().0 = 0;
+            }
+            self.resp_pass_gen = 1;
         }
         let mut view = LayoutView {
             store,
@@ -391,6 +397,7 @@ impl DryRunScratch {
             measure_paragraphs: RefCell::new(&mut self.measure_paragraphs),
             resp_memo_slot: inherit.resp_memo_slot,
             resp_memo: &resp_memo[..memo_len],
+            resp_pass_gen: self.resp_pass_gen,
             cache_gen: Some((&mut self.cache_gen, pass_gen)),
             boxes: &mut [],
             box_edges: None,

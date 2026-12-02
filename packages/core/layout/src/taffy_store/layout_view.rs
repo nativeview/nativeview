@@ -61,6 +61,8 @@ pub(super) struct LayoutView<'s> {
     /// Per responsive node: independent `RefCell<RespMemo>` slots so parent and child (and
     /// repeated shared reads of the same node) can hold live `Ref` borrows concurrently.
     pub(super) resp_memo: &'s [RefCell<RespMemo>],
+    /// Monotonic per-pass epoch mixed into `RespMemo` keys for O(1) pass reset.
+    pub(super) resp_pass_gen: u64,
     pub(super) cache_gen: Option<(&'s mut [u64], u64)>,
     pub(super) boxes: &'s mut [UnroundedBox],
     pub(super) box_edges: Option<&'s mut [ResolvedBoxEdges]>,

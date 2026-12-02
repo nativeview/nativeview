@@ -242,17 +242,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.layout.layout_of(id)
     }
 
-    /// Nodes whose committed absolute layout rect changed during the latest layout pass.
+    /// Exact nodes whose committed absolute layout rect changed during the latest layout pass, or
+    /// `None` when callers must fall back to scanning all live nodes (e.g. dead root or an engine
+    /// without incremental rect tracking).
     #[inline]
-    pub fn changed_rects(&self) -> &[NodeId] {
+    pub fn changed_rects(&self) -> Option<&[NodeId]> {
         self.layout.changed_rects()
-    }
-
-    /// Returns `true` when [`Self::changed_rects`] does not cover the full delta of the latest
-    /// layout pass (e.g., dead root or an engine without incremental rect tracking).
-    #[inline]
-    pub fn all_rects_changed(&self) -> bool {
-        self.layout.all_rects_changed()
     }
 
     /// Borrowed compiled [`ParagraphStore`] from the active layout engine.
