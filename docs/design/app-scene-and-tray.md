@@ -1,8 +1,16 @@
 # Cross-Platform Multi-Surface App Scenes, Menu Bar, System Tray & Anchored Flyouts
 
-> **Status:** Approved (2026-12-02) — Target platforms: **macOS** (`macos-shell`, `apple-common`, `swiftui-kit`, `skia-shell`), **Windows** (`windows-shell`, `skia-shell`), **Linux** (`gtk-shell`, `qt-shell`, `skia-shell`), **Web** (`web-shell`: Browser Extension popup, Document PiP, PWA/Tab), **iOS / iPadOS / visionOS** (`ios-shell`, `swiftui-kit`), and **Android / Foldables / DeX / ChromeOS** (`android-shell`, `compose-kit`, `flutter-plugin`).
+> **Status:** Implemented (Slices 0–5 landed on `main`; promoted to ADR-015 in `docs/architecture.md`) — Target platforms: **macOS** (`macos-shell`, `apple-common`, `swiftui-kit`, `skia-shell`), **Windows** (`windows-shell`, `skia-shell`), **Linux** (`gtk-shell`, `qt-shell`, `skia-shell`), **Web** (`web-shell`: Browser Extension popup, Document PiP, PWA/Tab), **iOS / iPadOS / visionOS** (`ios-shell`, `swiftui-kit`), and **Android / Foldables / DeX / ChromeOS** (`android-shell`, `compose-kit`, `flutter-plugin`).
 >
-> **Note:** Invariants listed in §8 (`[INV:...]`) will be promoted into `docs/architecture.md` (as ADR-013) and registered in `packages/tools/arch-invariants/src/spec_registry` as each execution slice lands.
+> **Landed commits on `main`:**
+> - Design doc: `f173be2c1`
+> - Slice 1 (`desktop-menu` v2): `55ca5284e`, `3c408d6c5`
+> - Slice 0 (core multi-surface, `WindowManager` C ABI, `SharedAtom`, `app-scene` scaffold): `ca3bfa701`, `6263c9a3b`
+> - Slice 5 (Web Extension/PiP/PWA, iOS/visionOS UIKit, Android, `nve pair` v1, `nve build` manifests): `e4787807c`, `72847118e`, `92f4466dc`
+> - Slices 3 & 4 (Windows & Linux `app-scene` parity, single-source `WindowManagerHost`, Qt OS-unified `desktop-menu`): `0684ca85b`, `0569a6977`
+> - Slice 2 (macOS `app-scene/apple`, `macos-shell`, `swiftui-kit`, `skia-shell` hibernation/multi-surface, `examples/menubar-monitor`): `a4ccb882b`
+>
+> **Note:** All 7 invariants in §8 (`[INV:...]`) are promoted into `docs/architecture.md` (ADR-015) and mechanically enforced (`GuardStrength::Enforced`) in `packages/tools/arch-invariants/tests/app_scene_invariants.rs`.
 
 ---
 
