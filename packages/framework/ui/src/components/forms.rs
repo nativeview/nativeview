@@ -427,7 +427,8 @@ pub fn Checkbox(
     }
 }
 
-/// Accessible toggle switch (`accessibilityRole="switch"`, `aria-checked`, `Space`/`Enter` toggle).
+/// Accessible toggle switch (`accessibilityRole="switch"`, `aria-checked`, `Space`/`Enter` toggle)
+/// emitting the standalone `nve.toggle` table alongside fallback track/thumb children.
 #[component]
 pub fn Switch(
     #[props(default)] checked: bool,
@@ -435,11 +436,14 @@ pub fn Switch(
     #[props(default)] label: Option<String>,
     #[props(default)] name: Option<String>,
     #[props(default)] on_change: Option<EventHandler<bool>>,
+    #[props(default)] action: Option<ToggleAction>,
+    #[props(default)] tint: Option<ColorRgba>,
     #[props(default)] id: Option<String>,
     #[props(default)] aria_describedby: Option<String>,
     #[props(default)] accessibility_label: Option<String>,
     #[props(default)] test_id: Option<String>,
     #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nve_table: Option<TableAttr>,
 ) -> Element {
     let theme = use_theme();
     let tip_ctx = use_tooltip_trigger();
@@ -526,23 +530,71 @@ pub fn Switch(
     let tab_index = if disabled { -1 } else { 0 };
     let a11y_label = accessibility_label.or_else(|| label.clone());
     let merged_desc = merge_aria_describedby(aria_describedby, tip_ctx);
+    let toggle_table = table_attr::<nve_toggle::Toggle, _>(
+        nve_toggle::ToggleRow {
+            checked,
+            disabled,
+            label: label.clone().unwrap_or_default(),
+            tint: tint.map(nve_store::Rgba::from),
+        },
+        nve_toggle::ToggleRow::write,
+    );
+    let action_table = action.as_ref().map(|a| a.table_attr.clone());
+    let merged_table = TableAttr::chain_opt(
+        TableAttr::chain_opt(Some(toggle_table), action_table),
+        nve_table,
+    );
+    let has_toggle_handler =
+        on_change.is_some() || action.as_ref().is_some_and(|a| a.invoke.is_some());
+
+    let switch_children = rsx! {
+        view {
+            nve_style: track_style,
+            view { nve_style: thumb_style }
+        }
+        if let Some(ref lbl) = label {
+            text { nve_style: lbl_style, "{lbl}" }
+        }
+        // Last, like `Checkbox`: the visual track stays the first child on every host.
+        if let Some(field_name) = name {
+            CheckedFormField { name: field_name, checked, on_change }
+        }
+    };
+
+    if !has_toggle_handler {
+        return rsx! {
+            pressable {
+                id: id, test_id: test_id, nve_table: merged_table,
+                accessibility_role: "switch", accessibility_label: a11y_label,
+                aria_checked: "{aria_checked}", aria_describedby: merged_desc,
+                disabled: disabled, tab_index: tab_index, nve_style: row_style,
+                onfocus: move |_| TooltipTriggerContext::notify_focus(tip_ctx, disabled),
+                onblur: move |_| TooltipTriggerContext::notify_blur(tip_ctx),
+                {switch_children}
+            }
+        };
+    }
+
+    let action_click = action.clone();
+    let action_key = action;
 
     rsx! {
         pressable {
-            id: id,
-            test_id: test_id,
-            accessibility_role: "switch",
-            accessibility_label: a11y_label,
-            aria_checked: "{aria_checked}",
-            aria_describedby: merged_desc,
-            disabled: disabled,
-            tab_index: tab_index,
-            nve_style: row_style,
+            id: id, test_id: test_id, nve_table: merged_table,
+            accessibility_role: "switch", accessibility_label: a11y_label,
+            aria_checked: "{aria_checked}", aria_describedby: merged_desc,
+            disabled: disabled, tab_index: tab_index, nve_style: row_style,
             onfocus: move |_| TooltipTriggerContext::notify_focus(tip_ctx, disabled),
             onblur: move |_| TooltipTriggerContext::notify_blur(tip_ctx),
             onpress: move |_| {
-                if !disabled && let Some(handler) = on_change {
-                    handler.call(!checked);
+                if !disabled {
+                    let next = !checked;
+                    if let Some(handler) = on_change {
+                        handler.call(next);
+                    }
+                    if let Some(ref act) = action_click {
+                        act.call(next);
+                    }
                 }
             },
             onkeydown: move |ev: KeyEvent| {
@@ -554,28 +606,18 @@ pub fn Switch(
                     && !data.ctrl
                     && !data.alt
                     && matches!(key, " " | "Space" | "Enter")
-                    && let Some(handler) = on_change
                 {
                     ev.stop_propagation();
-                    handler.call(!checked);
+                    let next = !checked;
+                    if let Some(handler) = on_change {
+                        handler.call(next);
+                    }
+                    if let Some(ref act) = action_key {
+                        act.call(next);
+                    }
                 }
             },
-            view {
-                nve_style: track_style,
-                view {
-                    nve_style: thumb_style,
-                }
-            }
-            if let Some(ref lbl) = label {
-                text {
-                    nve_style: lbl_style,
-                    "{lbl}"
-                }
-            }
-            // Last, like `Checkbox`: the visual track stays the first child on every host.
-            if let Some(field_name) = name {
-                CheckedFormField { name: field_name, checked, on_change }
-            }
+            {switch_children}
         }
     }
 }

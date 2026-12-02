@@ -158,7 +158,7 @@ pub fn DropZone(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "overlays"))]
 mod tests {
     use super::*;
     use crate::theme::{Theme, ThemeProvider};

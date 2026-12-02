@@ -367,7 +367,7 @@ pub fn Sheet(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "web-html"))]
 mod tests {
     use nve_abi::{EventBatchBuf, EventFlags, FrameId, SurfaceId, TimestampUs};
     use nve_backend_headless::HeadlessBackend;

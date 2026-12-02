@@ -3,11 +3,14 @@
 
 use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nve_dioxus::prelude::*;
+#[cfg(feature = "overlays")]
 use nve_tables::tables::OverlayLayer;
 
+#[cfg(feature = "overlays")]
 use crate::components::html_tables::OverlaySpec;
 use crate::components::interactive::with_pressable_states;
 use crate::components::roles::selected_text;
+#[cfg(feature = "overlays")]
 use crate::positioning::{Placement, PositionOptions};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::{Layer, Theme};
@@ -168,6 +171,7 @@ pub fn listbox_option_text_style(
 /// Builds the anchored `OverlayLayer::Popover` + `popover="auto"` listbox table attribute. Its
 /// options carry `keep_focus_on_press`, so focus never leaves the combobox and closing needs no
 /// return-focus target (a light-dismiss press elsewhere keeps the natively moved focus).
+#[cfg(feature = "overlays")]
 pub fn listbox_popover_table(anchor_id: String, open: bool) -> nve_dioxus::TableAttr {
     super::html_tables::html_popover_table(
         open,

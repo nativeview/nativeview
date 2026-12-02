@@ -11,6 +11,7 @@ pub mod form;
 pub mod form_controller;
 pub mod form_draft;
 pub mod history;
+#[cfg(feature = "overlays")]
 pub mod positioning;
 pub mod shortcuts;
 #[cfg(feature = "spatial-focus")]
@@ -30,34 +31,35 @@ pub use components::{
     FenwickHeightTree, HeightsRevision, RowHeights, ScrollAlign, VirtualList, VirtualListState,
     VirtualSlice,
 };
+#[cfg(feature = "motion")]
+pub use components::{Accordion, AccordionItem, Disclosure, DisclosureSpring};
+#[cfg(feature = "overlays")]
 pub use components::{
-    active_bg, add_days, add_months_clamped, add_years_clamped, civil_from_days, days_from_civil,
-    days_in_month, default_combobox_filter, effective_bottom_inset, end_of_week, hover_bg,
-    start_of_week, throw_error, throw_ui_error, ui_error, use_effective_bottom_inset,
-    use_form_context, use_keyboard_insets, use_toast, with_input_states, with_pressable_states,
-    with_subtle_nav_states, Accordion, AccordionItem, Badge, BadgeVariant, BottomSheet,
-    BottomSheetState, Button, ButtonSize, ButtonVariant, CalendarCell, CalendarMonthGrid,
-    CapturedError, Card, CardVariant, Checkbox, CheckboxState, Col, Combobox, ComboboxAction,
-    ComboboxOption,
-    ComboboxState, DateConstraints, DatePicker, DatePickerAction, DatePickerState, DateRange,
-    DateRangeAction, DateRangePicker, DateRangePickerState, DateSegment, DateSegmentInput,
-    DateSegmentOrder, Dialog, DisabledDatePredicate, Disclosure, DisclosureSpring, DragHandoff,
-    Draggable, DropZone, DropdownMenu, ErrorBoundary, ErrorBoundaryReset, ErrorContext,
-    ErrorFallback, Form, FormField,
-    first_enabled_index, last_enabled_index, parse_slider_key, radio_nav_index, radio_tab_stop,
-    step_enabled_index,
-    FormHiddenField, FormMethod, FormSubmitButton, FormSubmitPayload, HourCycle, IconButton, Input,
-    KeyboardAvoidingView, KeyboardInsetFlags, KeyboardInsets, ListOption, MenuItem, Modal, Popover,
-    RadioGroup, RangeEndpoint, RangeSlider,
-    Row, ScaledRow, SegmentKeyOutcome, Select, SelectAction, SelectState, Separator,
-    Sheet, SheetDetent, SheetSide, SheetSnapOutcome, Slider, SliderKeyStep, SliderRange, SplitBound,
-    enabled_index_of, pick_range_thumb, SELECT_PAGE_STEP,
-    SplitPane, SplitPaneState, Stack, Switch, TabList, TabPanel, TabTrigger, TabsRoot, TimeOfDay,
+    add_days, add_months_clamped, add_years_clamped, civil_from_days, days_from_civil,
+    days_in_month, default_combobox_filter, enabled_index_of, end_of_week, start_of_week,
+    use_toast, BottomSheet, BottomSheetState, CalendarCell, CalendarMonthGrid, Combobox,
+    ComboboxAction, ComboboxOption, ComboboxState, DateConstraints, DatePicker, DatePickerAction,
+    DatePickerState, DateRange, DateRangeAction, DateRangePicker, DateRangePickerState,
+    DateSegment, DateSegmentInput, DateSegmentOrder, Dialog, DisabledDatePredicate, DragHandoff,
+    DropdownMenu, HourCycle, MenuItem, Modal, Popover, RangeEndpoint, SegmentKeyOutcome, Select,
+    SelectAction, SelectState, Sheet, SheetDetent, SheetSide, SheetSnapOutcome, TimeOfDay,
     ToastController, ToastItem, ToastLive, ToastOptions, ToastProvider, ToastQueue, ToastVariant,
-    ToastViewport, Tooltip, TooltipDelayAction, TooltipDelayState, TooltipTrigger,
-    TooltipTriggerContext,
-    TooltipTriggerState, UiError, UiErrorReport, DEFAULT_OPEN_DELAY_MS, HOVER_GRACE_MS,
-    WARM_GROUP_WINDOW_MS, use_tooltip_trigger,
+    ToastViewport, Tooltip, TooltipDelayAction, TooltipDelayState, TooltipTriggerState,
+    DEFAULT_OPEN_DELAY_MS, HOVER_GRACE_MS, SELECT_PAGE_STEP, WARM_GROUP_WINDOW_MS,
+};
+pub use components::{
+    active_bg, effective_bottom_inset, first_enabled_index, hover_bg, last_enabled_index,
+    parse_slider_key, pick_range_thumb, radio_nav_index, radio_tab_stop, step_enabled_index,
+    throw_error, throw_ui_error, ui_error, use_effective_bottom_inset, use_form_context,
+    use_keyboard_insets, use_tooltip_trigger, with_input_states, with_pressable_states,
+    with_subtle_nav_states, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, CapturedError,
+    Card, CardVariant, Checkbox, CheckboxState, Col, DateText, DateTextMode, Draggable, DropZone,
+    ErrorBoundary, ErrorBoundaryReset, ErrorContext, ErrorFallback, Form, FormField,
+    FormHiddenField, FormMethod, FormSubmitButton, FormSubmitPayload, Gauge, GaugeStyle,
+    IconButton, Input, KeyboardAvoidingView, KeyboardInsetFlags, KeyboardInsets, ListOption,
+    Progress, RadioGroup, RangeSlider, Row, ScaledRow, Separator, Slider, SliderKeyStep,
+    SliderRange, Spacer, SplitBound, SplitPane, SplitPaneState, Stack, Switch, TabList, TabPanel,
+    TabTrigger, TabsRoot, TooltipTrigger, TooltipTriggerContext, UiError, UiErrorReport, ZStack,
 };
 pub use typeahead::{
     is_typeahead_key, starts_with_unicode_ci, TypeaheadBuffer, DEFAULT_TYPEAHEAD_TIMEOUT_MS,
@@ -77,6 +79,7 @@ pub use form_draft::{
     FORM_DRAFT_KEY_PREFIX, FORM_DRAFT_MAGIC, FORM_DRAFT_SCHEMA_VERSION,
 };
 pub use history::UndoRedoStack;
+#[cfg(feature = "overlays")]
 pub use positioning::{
     compute_overlay_position, point_in_safe_polygon, Alignment, ComputedPosition, Placement, Point,
     PositionOptions, Rect, Side, Size, Viewport,
@@ -92,10 +95,12 @@ pub use shortcuts::{
 pub use spatial_focus::*;
 pub use nve_dioxus::TypedStyle;
 pub use surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
+#[cfg(feature = "overlays")]
+pub use components::roles::toast_tone;
 pub use components::roles::{
     accent_indicator, badge_colors, button_colors, calendar_day_colors, checkbox_colors,
     error_indicator, error_text, radio_colors, select_colors, selected_text, slider_colors,
-    switch_colors, tab_colors, toast_tone, ControlColors,
+    switch_colors, tab_colors, ControlColors,
 };
 pub use nve_interop::traits::UiDensity;
 pub use theme::{
@@ -114,30 +119,35 @@ pub mod prelude {
         FenwickHeightTree, HeightsRevision, RowHeights, ScrollAlign, VirtualList, VirtualListState,
         VirtualSlice,
     };
+    #[cfg(feature = "motion")]
+    pub use crate::components::{Accordion, AccordionItem, Disclosure, DisclosureSpring};
+    #[cfg(feature = "overlays")]
     pub use crate::components::{
-        active_bg, add_days, add_months_clamped, add_years_clamped, civil_from_days,
-        days_from_civil, days_in_month, default_combobox_filter, effective_bottom_inset,
-        end_of_week, hover_bg, start_of_week, throw_error, throw_ui_error, ui_error,
-        use_effective_bottom_inset, use_form_context, use_keyboard_insets, use_toast,
-        with_input_states, with_pressable_states, with_subtle_nav_states, Accordion,
-        AccordionItem, Badge, BadgeVariant, BottomSheet, BottomSheetState, Button, ButtonSize,
-        ButtonVariant, CalendarCell, CalendarMonthGrid, CapturedError, Card, CardVariant,
-        Checkbox, CheckboxState, Col, Combobox, ComboboxAction, ComboboxOption, ComboboxState,
-        DateConstraints,
-        DatePicker, DatePickerAction, DatePickerState, DateRange, DateRangeAction,
-        DateRangePicker, DateRangePickerState, DateSegment, DateSegmentInput, DateSegmentOrder,
-        Dialog, DisabledDatePredicate, Disclosure, DisclosureSpring, DragHandoff, Draggable,
-        DropZone, DropdownMenu, ErrorBoundary as UiErrorBoundary, ErrorBoundaryReset, ErrorContext,
-        ErrorFallback, Form, FormField, FormHiddenField, FormMethod, FormSubmitButton,
-        FormSubmitPayload, HourCycle, IconButton, Input, KeyboardAvoidingView, KeyboardInsetFlags,
-        KeyboardInsets, ListOption, MenuItem, Modal, Popover, RadioGroup, RangeEndpoint,
-        RangeSlider, Row, ScaledRow, SegmentKeyOutcome, Select, SelectAction,
-        SelectState, Separator, Sheet, SheetDetent, SheetSide, SheetSnapOutcome, Slider,
-        SliderRange, SplitBound, SplitPane, SplitPaneState, Stack, Switch, TabList, TabPanel,
-        TabTrigger, TabsRoot, TimeOfDay, ToastController, ToastItem, ToastLive, ToastOptions,
+        add_days, add_months_clamped, add_years_clamped, civil_from_days, days_from_civil,
+        days_in_month, default_combobox_filter, end_of_week, start_of_week, use_toast, BottomSheet,
+        BottomSheetState, CalendarCell, CalendarMonthGrid, Combobox, ComboboxAction,
+        ComboboxOption, ComboboxState, DateConstraints, DatePicker, DatePickerAction,
+        DatePickerState, DateRange, DateRangeAction, DateRangePicker, DateRangePickerState,
+        DateSegment, DateSegmentInput, DateSegmentOrder, Dialog, DisabledDatePredicate,
+        DragHandoff, DropdownMenu, HourCycle, MenuItem, Modal, Popover, RangeEndpoint,
+        SegmentKeyOutcome, Select, SelectAction, SelectState, Sheet, SheetDetent, SheetSide,
+        SheetSnapOutcome, TimeOfDay, ToastController, ToastItem, ToastLive, ToastOptions,
         ToastProvider, ToastQueue, ToastVariant, ToastViewport, Tooltip, TooltipDelayAction,
-        TooltipDelayState, TooltipTrigger, TooltipTriggerContext, TooltipTriggerState, UiError, UiErrorReport,
-        use_tooltip_trigger,
+        TooltipDelayState, TooltipTriggerState,
+    };
+    pub use crate::components::{
+        active_bg, effective_bottom_inset, hover_bg, throw_error, throw_ui_error, ui_error,
+        use_effective_bottom_inset, use_form_context, use_keyboard_insets, use_tooltip_trigger,
+        with_input_states, with_pressable_states, with_subtle_nav_states, Badge, BadgeVariant,
+        Button, ButtonSize, ButtonVariant, CapturedError, Card, CardVariant, Checkbox,
+        CheckboxState, Col, DateText, DateTextMode, Draggable, DropZone,
+        ErrorBoundary as UiErrorBoundary, ErrorBoundaryReset, ErrorContext, ErrorFallback, Form,
+        FormField, FormHiddenField, FormMethod, FormSubmitButton, FormSubmitPayload, Gauge,
+        GaugeStyle, IconButton, Input, KeyboardAvoidingView, KeyboardInsetFlags, KeyboardInsets,
+        ListOption, Progress, RadioGroup, RangeSlider, Row, ScaledRow, Separator, Slider,
+        SliderRange, Spacer, SplitBound, SplitPane, SplitPaneState, Stack, Switch, TabList,
+        TabPanel, TabTrigger, TabsRoot, TooltipTrigger, TooltipTriggerContext, UiError,
+        UiErrorReport, ZStack,
     };
     pub use crate::typeahead::{TypeaheadBuffer, DEFAULT_TYPEAHEAD_TIMEOUT_MS};
     pub use nve_dioxus::{AutofillHint, InputMode};
@@ -154,6 +164,7 @@ pub mod prelude {
         StringKeyValueDraftBackend, StringKeyValueFormDraftStorage,
     };
     pub use crate::history::UndoRedoStack;
+    #[cfg(feature = "overlays")]
     pub use crate::positioning::{
         compute_overlay_position, point_in_safe_polygon, Alignment, ComputedPosition, Placement,
         Point, PositionOptions, Rect, Side, Size, Viewport,

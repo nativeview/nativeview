@@ -1,4 +1,5 @@
-//! Layout primitives: [`Stack`], [`Row`], [`ScaledRow`], [`Col`], [`Separator`], and [`Card`].
+//! Layout primitives: [`Stack`], [`Row`], [`ScaledRow`], [`Col`], [`ZStack`], [`Spacer`],
+//! [`Separator`], and [`Card`].
 
 use dioxus_core_macro::Props;
 use nve_abi::{ColorRgba, FlexAlign, FlexDirection, FlexJustify};
@@ -26,6 +27,7 @@ pub fn Stack(
     #[props(default)] align: Option<String>,
     #[props(default)] justify: Option<String>,
     #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nve_table: Option<TableAttr>,
     #[props(default)] test_id: Option<String>,
     children: Element,
 ) -> Element {
@@ -50,6 +52,7 @@ pub fn Stack(
     rsx! {
         view {
             test_id: test_id,
+            nve_table: nve_table,
             nve_style: sb.merge_opt(nve_style.as_ref()),
             {children}
         }
@@ -64,6 +67,7 @@ pub fn Row(
     #[props(default)] align: Option<String>,
     #[props(default)] justify: Option<String>,
     #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nve_table: Option<TableAttr>,
     #[props(default)] test_id: Option<String>,
     children: Element,
 ) -> Element {
@@ -86,6 +90,7 @@ pub fn Row(
     rsx! {
         view {
             test_id: test_id,
+            nve_table: nve_table,
             nve_style: sb.merge_opt(nve_style.as_ref()),
             {children}
         }
@@ -176,6 +181,7 @@ pub fn Col(
     #[props(default)] align: Option<String>,
     #[props(default)] justify: Option<String>,
     #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nve_table: Option<TableAttr>,
     #[props(default)] test_id: Option<String>,
     children: Element,
 ) -> Element {
@@ -197,8 +203,65 @@ pub fn Col(
     rsx! {
         view {
             test_id: test_id,
+            nve_table: nve_table,
             nve_style: sb.merge_opt(nve_style.as_ref()),
             {children}
+        }
+    }
+}
+
+/// Overlapping layout container (`position: relative`) hosting children directly so overlay
+/// children can position themselves with [`PositionMode::Absolute`].
+#[component]
+pub fn ZStack(
+    #[props(default)] padding: Option<f32>,
+    #[props(default)] align: Option<String>,
+    #[props(default)] justify: Option<String>,
+    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nve_table: Option<TableAttr>,
+    #[props(default)] test_id: Option<String>,
+    children: Element,
+) -> Element {
+    let mut sb = TypedStyle::new().position_relative();
+    if let Some(p) = padding {
+        sb = sb.padding(p);
+    }
+    if let Some(ref a) = align {
+        sb = sb.align_items_str(a);
+    }
+    if let Some(ref j) = justify {
+        sb = sb.justify_content_str(j);
+    }
+
+    rsx! {
+        view {
+            test_id: test_id,
+            nve_table: nve_table,
+            nve_style: sb.merge_opt(nve_style.as_ref()),
+            {children}
+        }
+    }
+}
+
+/// Flexible empty spacer (`flex-grow: 1`) expanding along its parent flex axis, with an optional
+/// minimum main-axis length (`flex-basis`).
+#[component]
+pub fn Spacer(
+    #[props(default)] min_len_px: Option<f32>,
+    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nve_table: Option<TableAttr>,
+    #[props(default)] test_id: Option<String>,
+) -> Element {
+    let mut sb = TypedStyle::new().flex_grow(1.0);
+    if let Some(len) = min_len_px {
+        sb = sb.flex_basis_px(len);
+    }
+
+    rsx! {
+        view {
+            test_id: test_id,
+            nve_table: nve_table,
+            nve_style: sb.merge_opt(nve_style.as_ref()),
         }
     }
 }
@@ -209,6 +272,7 @@ pub fn Separator(
     #[props(default)] orientation: Orientation,
     #[props(default)] margin: Option<f32>,
     #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nve_table: Option<TableAttr>,
     #[props(default)] test_id: Option<String>,
 ) -> Element {
     let theme = use_theme();
@@ -233,6 +297,7 @@ pub fn Separator(
     rsx! {
         view {
             test_id: test_id,
+            nve_table: nve_table,
             accessibility_role: "separator",
             nve_style: sep_style,
         }
@@ -246,6 +311,7 @@ pub fn Card(
     #[props(default)] padding: Option<f32>,
     #[props(default)] gap: Option<f32>,
     #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nve_table: Option<TableAttr>,
     #[props(default)] test_id: Option<String>,
     children: Element,
 ) -> Element {
@@ -295,6 +361,7 @@ pub fn Card(
     rsx! {
         view {
             test_id: test_id,
+            nve_table: nve_table,
             nve_style: card_style,
             {children}
         }

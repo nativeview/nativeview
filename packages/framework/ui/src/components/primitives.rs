@@ -1,0 +1,160 @@
+//! Themed cross-platform data & live-time display primitives: [`Gauge`], [`Progress`], and
+//! [`DateText`].
+//!
+//! Each component writes its standalone capability table (`nve.gauge`, `nve.progress`,
+//! `nve.date_text`) via value-keyed [`table_attr`] and composes caller [`TableAttr`]s via
+//! [`TableAttr::chain_opt`] with zero extra wrapper nodes.
+
+use dioxus_core_macro::Props;
+use nve_abi::ColorRgba;
+use nve_date_text::DateTextRow;
+pub use nve_date_text::DateTextMode;
+use nve_dioxus::prelude::*;
+use nve_gauge::GaugeRow;
+pub use nve_gauge::GaugeStyle;
+use nve_progress::ProgressRow;
+use nve_store::Rgba;
+
+use crate::surface::{SurfaceStyleExt, TypedTextStyle};
+use crate::theme::use_theme;
+
+/// Bounded gauge displaying `value` within `[min, max]` as a circular ring or linear bar
+/// (`nve.gauge`).
+#[component]
+pub fn Gauge(
+    value: f32,
+    #[props(default)] min: f32,
+    #[props(default = 1.0)] max: f32,
+    #[props(default)] style: GaugeStyle,
+    #[props(default)] label: Option<String>,
+    #[props(default)] value_text: Option<String>,
+    #[props(default)] tint: Option<ColorRgba>,
+    #[props(default)] test_id: Option<String>,
+    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nve_table: Option<TableAttr>,
+) -> Element {
+    let theme = use_theme();
+    let base_style = if style.is_circular() {
+        let dim = theme.scaled_control_px(44.0);
+        TypedStyle::new()
+            .min_width_px(dim)
+            .min_height_px(dim)
+            .flex_shrink(0.0)
+            .color(theme.text.primary)
+    } else {
+        TypedStyle::new()
+            .width_pct(100.0)
+            .min_width_px(0.0)
+            .min_height_px(theme.scaled_control_px(12.0))
+            .color(theme.text.primary)
+    }
+    .merge_opt(nve_style.as_ref());
+
+    let row = GaugeRow {
+        value,
+        min,
+        max,
+        style,
+        label: label.clone().unwrap_or_default(),
+        value_text: value_text.unwrap_or_default(),
+        tint: tint.map(Rgba::from),
+    };
+    let gauge_table = table_attr::<nve_gauge::Gauge, _>(row, GaugeRow::write);
+    let combined_table = TableAttr::chain_opt(Some(gauge_table), nve_table);
+
+    rsx! {
+        view {
+            test_id: test_id,
+            accessibility_label: label,
+            nve_table: combined_table,
+            nve_style: base_style,
+        }
+    }
+}
+
+/// Determinate, indeterminate, or timer-interval progress indicator (`nve.progress`).
+#[component]
+pub fn Progress(
+    #[props(default)] value: f32,
+    #[props(default = 1.0)] total: f32,
+    #[props(default)] indeterminate: bool,
+    #[props(default)] timer_start_s: i64,
+    #[props(default)] timer_end_s: i64,
+    #[props(default)] tint: Option<ColorRgba>,
+    #[props(default)] accessibility_label: Option<String>,
+    #[props(default)] test_id: Option<String>,
+    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nve_table: Option<TableAttr>,
+) -> Element {
+    let theme = use_theme();
+    let bar_style = TypedStyle::new()
+        .width_pct(100.0)
+        .min_width_px(0.0)
+        .min_height_px(theme.scaled_control_px(8.0))
+        .radius(theme.radius.full)
+        .merge_opt(nve_style.as_ref());
+
+    let row = ProgressRow {
+        value,
+        total,
+        indeterminate,
+        timer_start_s,
+        timer_end_s,
+        tint: tint.map(Rgba::from),
+    };
+    let progress_table = table_attr::<nve_progress::Progress, _>(row, ProgressRow::write);
+    let combined_table = TableAttr::chain_opt(Some(progress_table), nve_table);
+
+    rsx! {
+        view {
+            test_id: test_id,
+            accessibility_role: "progressbar",
+            accessibility_label: accessibility_label,
+            nve_table: combined_table,
+            nve_style: bar_style,
+        }
+    }
+}
+
+/// Live OS-native timer, bounded countdown, relative duration, or wall-clock date/time text
+/// (`nve.date_text`).
+#[component]
+pub fn DateText(
+    #[props(default)] start_epoch_s: i64,
+    #[props(default)] target_epoch_s: i64,
+    #[props(default)] mode: DateTextMode,
+    #[props(default)] fallback: Option<String>,
+    #[props(default)] test_id: Option<String>,
+    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nve_table: Option<TableAttr>,
+) -> Element {
+    let theme = use_theme();
+    let txt_style = TypedStyle::new()
+        .min_width_px(0.0)
+        .line_height_ratio(theme.typography.body.line_height)
+        .text_style(TypedTextStyle {
+            color: theme.text.primary,
+            font_size: theme.typography.body.size,
+            font_weight: 400,
+            text_align: TextAlign::Left,
+            opacity: 1.0,
+        })
+        .merge_opt(nve_style.as_ref());
+
+    let row = DateTextRow {
+        start_epoch_s,
+        target_epoch_s,
+        mode,
+        fallback: fallback.unwrap_or_default(),
+    };
+    let date_table = table_attr::<nve_date_text::DateText, _>(row, DateTextRow::write);
+    let combined_table = TableAttr::chain_opt(Some(date_table), nve_table);
+
+    rsx! {
+        text {
+            test_id: test_id,
+            nve_table: combined_table,
+            nve_style: txt_style,
+        }
+    }
+}

@@ -5,25 +5,33 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-default = ["virtual-list"]
+default = ["virtual-list", "overlays", "motion", "web-html", "subsecond"]
 virtual-list = []
+overlays = ["dep:nve-layout"]
+motion = ["dep:nve-motion"]
+web-html = ["dep:nve-web-html"]
+subsecond = ["nve-dioxus/subsecond", "dioxus-core/subsecond"]
 spatial-focus = ["dep:nve-tv"]
 
 [dependencies]
 nve-abi = { workspace = true }
 nve-codec = { workspace = true }
-nve-layout = { workspace = true }
+nve-date-text = { workspace = true }
+nve-gauge = { workspace = true }
+nve-layout = { workspace = true, optional = true }
+nve-progress = { workspace = true }
 nve-tables = { workspace = true }
-nve-dioxus = { workspace = true }
-nve-engine = { workspace = true }
+nve-toggle = { workspace = true }
+nve-dioxus = { version = "0.1.0", path = "../../core/dioxus", default-features = false }
+nve-engine = { version = "0.1.0", path = "../../core/engine", default-features = false }
 nve-store = { workspace = true }
 nve-i18n = { workspace = true }
 nve-interop = { version = "0.1.0", path = "../../core/interop", default-features = false }
-nve-motion = { workspace = true }
+nve-motion = { workspace = true, optional = true }
 nve-tv = { workspace = true, optional = true }
-nve-web-html = { workspace = true }
+nve-web-html = { workspace = true, optional = true }
 base64 = { workspace = true }
-dioxus-core = { workspace = true }
+dioxus-core = { version = "0.7.10", default-features = false }
 dioxus-core-macro = { workspace = true }
 dioxus-signals = { workspace = true }
 nve-timer = { workspace = true }

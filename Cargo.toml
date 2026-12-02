@@ -342,15 +342,16 @@ codegen-units = 1
 panic = "abort"
 strip = "debuginfo"
 
-# Dioxus 0.7.10 + three wasm-size fixes (upstream PR candidates), see docs/UPSTREAM.md "Dioxus":
-# anyhow without `std`, FxHashSet subscriber sets, subsecond's wasm32 loader behind `wasm-patching`.
+# Dioxus 0.7.10 + wasm-size & optional-subsecond fixes (upstream PR candidates), see docs/UPSTREAM.md "Dioxus":
+# anyhow without `std`, FxHashSet subscriber sets, optional `subsecond` Cargo feature in `dioxus-core`,
+# and subsecond's wasm32 loader behind `wasm-patching`.
 # Every crate of the dioxus workspace that we link is patched so `cargo tree -d` shows one copy.
 [patch.crates-io]
-dioxus-core = { git = "https://github.com/samuelscheit/dioxus", rev = "e617997a169b9c5f77cea932ec75201cc28d40c9" }
-dioxus-core-macro = { git = "https://github.com/samuelscheit/dioxus", rev = "e617997a169b9c5f77cea932ec75201cc28d40c9" }
-dioxus-core-types = { git = "https://github.com/samuelscheit/dioxus", rev = "e617997a169b9c5f77cea932ec75201cc28d40c9" }
-dioxus-rsx = { git = "https://github.com/samuelscheit/dioxus", rev = "e617997a169b9c5f77cea932ec75201cc28d40c9" }
-dioxus-signals = { git = "https://github.com/samuelscheit/dioxus", rev = "e617997a169b9c5f77cea932ec75201cc28d40c9" }
-generational-box = { git = "https://github.com/samuelscheit/dioxus", rev = "e617997a169b9c5f77cea932ec75201cc28d40c9" }
-subsecond = { git = "https://github.com/samuelscheit/dioxus", rev = "e617997a169b9c5f77cea932ec75201cc28d40c9" }
-subsecond-types = { git = "https://github.com/samuelscheit/dioxus", rev = "e617997a169b9c5f77cea932ec75201cc28d40c9" }
+dioxus-core = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+dioxus-core-macro = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+dioxus-core-types = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+dioxus-rsx = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+dioxus-signals = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+generational-box = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+subsecond = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+subsecond-types = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
