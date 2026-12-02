@@ -51,17 +51,17 @@ mod native {
 
     impl GeneratedLinkingBackend for GenAdapter {
         #[inline]
-        fn open_url(&self, url: &str) -> Result<(), NveModStatus> {
+        fn open_url(&self, _surface: SurfaceToken, url: &str) -> Result<(), NveModStatus> {
             validate_linking_url(url).map_err(NveModStatus::from)?;
             self.0.open_url(url).map_err(NveModStatus::from)
         }
         #[inline]
-        fn can_open_url(&self, url: &str) -> Result<bool, NveModStatus> {
+        fn can_open_url(&self, _surface: SurfaceToken, url: &str) -> Result<bool, NveModStatus> {
             validate_linking_url(url).map_err(NveModStatus::from)?;
             self.0.can_open_url(url).map_err(NveModStatus::from)
         }
         #[inline]
-        fn take_pending_url(&self) -> Result<Option<String>, NveModStatus> {
+        fn take_pending_url(&self, _surface: SurfaceToken) -> Result<Option<String>, NveModStatus> {
             self.0.take_pending_url().map_err(NveModStatus::from)
         }
     }
@@ -78,9 +78,15 @@ mod native {
             on_reply: &mut dyn FnMut(&[u8]),
         ) -> Result<(), TransportError> {
             let _ = black_box(service_id);
-            dispatch_linking_wire(&self.0, black_box(method_id), black_box(req), |reply| {
-                on_reply(black_box(reply));
-            })
+            dispatch_linking_wire(
+                &self.0,
+                SurfaceToken::NULL,
+                black_box(method_id),
+                black_box(req),
+                |reply| {
+                    on_reply(black_box(reply));
+                },
+            )
         }
 
         fn call_async(
@@ -136,7 +142,7 @@ mod native {
         g.bench_function("zero_waste_wire", |b| {
             b.iter(|| {
                 black_box(
-                    wire.can_open_url(black_box("https://nve.dev/docs"))
+                    wire.can_open_url(SurfaceToken::NULL, black_box("https://nve.dev/docs"))
                         .expect("can_open_url"),
                 )
             });
@@ -170,7 +176,7 @@ mod native {
         });
         g2.bench_function("zero_waste_wire", |b| {
             b.iter(|| {
-                wire.open_url(black_box("https://nve.dev/docs"))
+                wire.open_url(SurfaceToken::NULL, black_box("https://nve.dev/docs"))
                     .expect("open_url");
                 black_box(backend.opened.load(Ordering::Relaxed))
             });

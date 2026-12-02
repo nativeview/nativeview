@@ -426,6 +426,8 @@ pub struct HybridModuleSpec {
     #[serde(default)]
     pub stateless: bool,
     #[serde(default)]
+    pub surface_scoped: bool,
+    #[serde(default)]
     pub methods: Vec<HybridMethodSpec>,
     #[serde(default)]
     pub events: Vec<HybridEventSpec>,
@@ -450,6 +452,7 @@ impl Default for HybridModuleSpec {
             implementation: HybridImpl::Rust,
             emit_wire: true,
             stateless: false,
+            surface_scoped: false,
             methods: Vec::new(),
             events: Vec::new(),
             doc: None,
@@ -490,6 +493,9 @@ impl HybridModuleSpec {
         hash_str(&mut h, self.binding.as_str());
         hash_str(&mut h, self.implementation.as_str());
         h.update(&[u8::from(self.stateless)]);
+        if self.surface_scoped {
+            hash_str(&mut h, "surface_scoped");
+        }
         if let Some(id) = self.explicit_interface_id {
             hash_str(&mut h, "iface_id");
             h.update(&id.raw().to_le_bytes());

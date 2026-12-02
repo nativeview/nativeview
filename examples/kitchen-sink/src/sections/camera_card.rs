@@ -8,9 +8,6 @@ use std::sync::{Arc, Mutex};
 
 use dioxus_signals::{ReadableExt, Signal, SyncStorage, WritableExt};
 use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nve_camera::generated::{
-    CameraAsyncBackend as DirectCameraAsyncOps, CameraBackend as DirectCameraOps,
-};
 use nve_camera::{
     CameraFlashMode, CameraLensKind, CameraMirrorMode, CameraOrientationLock, CameraPosition,
     CameraPreviewTable, CameraResizeMode, CameraSessionConfig, CameraStabilizationMode,
@@ -18,7 +15,7 @@ use nve_camera::{
     EVENT_RECORDING_PROGRESS, NVE_MOD_CAMERA_SERVICE_ID,
 };
 use nve_dioxus::prelude::*;
-use nve_dioxus::{table_attr_fn, use_direct_event};
+use nve_dioxus::{table_attr_fn, use_direct_session_event, DIRECT_EVENT_SESSION_UNBOUND};
 use nve_ui::{
     use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant,
 };
@@ -92,11 +89,20 @@ pub fn CameraShowcaseCard() -> Element {
     let photo_status = use_sync_signal(|| "Photo: none captured yet".to_owned());
     let record_status = use_sync_signal(|| "Recording: idle".to_owned());
 
-    // Live recording progress telemetry pushed over Direct-FFI events.
+    let cur_sid = *session_id.read();
+
+    // Live recording progress telemetry filtered strictly to this card's active session_id
+    // (two mounted CameraShowcaseCards never cross-talk).
     let mut progress_rec_status = record_status;
-    use_direct_event(
+    let progress_filter_sid = if cur_sid == 0 {
+        DIRECT_EVENT_SESSION_UNBOUND
+    } else {
+        cur_sid
+    };
+    use_direct_session_event(
         NVE_MOD_CAMERA_SERVICE_ID,
         EVENT_RECORDING_PROGRESS,
+        progress_filter_sid,
         move |payload| {
             if let Ok(ev) = nve_camera::decode_camera_recording_progress(payload) {
                 let _ = progress_rec_status.try_write().map(|mut w| {
@@ -130,8 +136,6 @@ pub fn CameraShowcaseCard() -> Element {
         replace_tracked_url(&drop_photo_url, None);
         replace_tracked_url(&drop_video_url, None);
     });
-
-    let cur_sid = *session_id.read();
     let cur_fit = fit_mode();
     let cur_mirror = mirror_mode();
     let cur_recording = *is_recording.read();

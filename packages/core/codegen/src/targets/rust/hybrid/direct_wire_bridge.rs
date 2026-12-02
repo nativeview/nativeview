@@ -92,9 +92,10 @@ pub(super) fn emit_wire_to_direct_bridge(
                 out,
                 "                let ::core::option::Option::Some(_nve_client) = (unsafe {{ {client}::from_static_ops(_nve_ops_ptr, _nve_surface) }}) else {{ return nve_abi::NveModStatus::SchemaMismatch.as_i32(); }};"
             );
+            let surf_arg = if m.surface_scoped { "_nve_surface, " } else { "" };
             writeln!(
                 out,
-                "                match wire::dispatch_{snake}_wire(&_nve_client, method_id, _nve_req, |_nve_reply| {{ unsafe {{ on_done(done_ctx, _nve_req_id, nve_abi::NveModStatus::Ok.as_i32(), nve_abi::slab_ptr(_nve_reply), _nve_reply.len()) }}; }}) {{"
+                "                match wire::dispatch_{snake}_wire(&_nve_client, {surf_arg}method_id, _nve_req, |_nve_reply| {{ unsafe {{ on_done(done_ctx, _nve_req_id, nve_abi::NveModStatus::Ok.as_i32(), nve_abi::slab_ptr(_nve_reply), _nve_reply.len()) }}; }}) {{"
             );
             writeln!(out, "                    {RESULT}::Ok(()) => nve_abi::NveModStatus::Ok.as_i32(),");
             writeln!(out, "                    {RESULT}::Err(_nve_te) => <nve_abi::NveModStatus as ::core::convert::From<nve_abi::codec::TransportError>>::from(_nve_te).as_i32(),");
@@ -109,9 +110,10 @@ pub(super) fn emit_wire_to_direct_bridge(
             out,
             "        let ::core::option::Option::Some(_nve_client) = (unsafe {{ {client}::from_static_ops(_nve_ops_ptr, _nve_surface) }}) else {{ return nve_abi::NveModStatus::SchemaMismatch.as_i32(); }};"
         );
+        let surf_arg = if m.surface_scoped { "_nve_surface, " } else { "" };
         writeln!(
             out,
-            "        match wire::dispatch_{snake}_wire(&_nve_client, method_id, _nve_req, |_nve_reply| {{ unsafe {{ on_done(done_ctx, _nve_req_id, nve_abi::NveModStatus::Ok.as_i32(), nve_abi::slab_ptr(_nve_reply), _nve_reply.len()) }}; }}) {{"
+            "        match wire::dispatch_{snake}_wire(&_nve_client, {surf_arg}method_id, _nve_req, |_nve_reply| {{ unsafe {{ on_done(done_ctx, _nve_req_id, nve_abi::NveModStatus::Ok.as_i32(), nve_abi::slab_ptr(_nve_reply), _nve_reply.len()) }}; }}) {{"
         );
         writeln!(out, "            {RESULT}::Ok(()) => nve_abi::NveModStatus::Ok.as_i32(),");
         writeln!(out, "            {RESULT}::Err(_nve_te) => <nve_abi::NveModStatus as ::core::convert::From<nve_abi::codec::TransportError>>::from(_nve_te).as_i32(),");

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{NveDirectEventSink, NveModStatus};
+use nve_abi::{NveDirectEventSink, NveModStatus, SurfaceToken};
 use nve_camera::{
     CameraDeviceInfo, CameraFormatInfo, CameraLensKind, CameraPermissionState,
     CameraPixelFormatKind, CameraPosition, CameraSessionState, CameraStabilizationMode,
@@ -66,6 +66,7 @@ pub struct CameraFrameStats {
 #[derive(Debug, Clone)]
 pub struct WebSessionMeta {
     pub session_id: u32,
+    pub owner_surface: SurfaceToken,
     pub device_id: String,
     pub position: CameraPosition,
     pub width: u32,
@@ -119,6 +120,16 @@ impl WebCameraShared {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .contains_key(&session_id)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    #[inline]
+    pub(crate) fn session_owner(&self, session_id: u32) -> SurfaceToken {
+        self.sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&session_id)
+            .map_or(SurfaceToken::NULL, |s| s.owner_surface)
     }
 
     #[cfg(target_arch = "wasm32")]

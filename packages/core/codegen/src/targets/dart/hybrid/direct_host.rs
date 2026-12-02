@@ -101,6 +101,12 @@ pub(super) fn emit_dart_direct_host_module(
     writeln!(out, "final class NveMod{pascal}HostOps extends ffi.Struct {{");
     writeln!(out, "  external NveDirectOpsHeader header;");
     writeln!(out, "  external ffi.Pointer<ffi.Void> hostCtx;");
+    if m.surface_scoped {
+        writeln!(
+            out,
+            "  external ffi.Pointer<ffi.NativeFunction<NveDirectSurfaceTeardownNative>> onSurfaceTeardown;"
+        );
+    }
     for method in &m.methods {
         let mp = to_pascal_case(&method.name);
         let field = dart_ident(&to_camel_case(&method.name));
@@ -136,6 +142,9 @@ pub(super) fn emit_dart_direct_host_module(
         } else {
             writeln!(out, "  {};", dart_direct_host_method_sig(method));
         }
+    }
+    if m.surface_scoped {
+        writeln!(out, "  void onSurfaceTeardown(NveSurfaceToken surface) {{}}");
     }
     if has_async {
         writeln!(out, "  void cancel(int requestId) {{}}");
@@ -180,6 +189,9 @@ pub(super) fn emit_dart_direct_host_module(
         let mp = to_pascal_case(&method.name);
         writeln!(out, "  ffi.NativeCallable<_{pascal}Host{mp}Native>? _cb{idx};");
     }
+    if m.surface_scoped {
+        writeln!(out, "  ffi.NativeCallable<NveDirectSurfaceTeardownNative>? _cbTeardown;");
+    }
     if has_async {
         writeln!(out, "  ffi.NativeCallable<NveDirectCancelNative>? _cbCancel;");
         writeln!(out, "  final Map<int, void Function(bool)> _inFlight = <int, void Function(bool)>{{}};");
@@ -198,9 +210,22 @@ pub(super) fn emit_dart_direct_host_module(
     writeln!(out, "        ..abiVersion = nveDirectAbiVersion");
     writeln!(out, "        ..structSize = ffi.sizeOf<NveMod{pascal}HostOps>()");
     writeln!(out, "        ..interfaceId = serviceId");
-    writeln!(out, "        ..reserved = 0");
+    let reserved_val = if m.surface_scoped {
+        "nveDirectOpsFlagSurfaceScoped"
+    } else {
+        "0"
+    };
+    writeln!(out, "        ..reserved = {reserved_val}");
     writeln!(out, "        ..schemaHash = schemaHash.toSignedInt();");
     writeln!(out, "      _ops.ref.hostCtx = _ops.cast<ffi.Void>();");
+    if m.surface_scoped {
+        writeln!(
+            out,
+            "      final _teardownCallable = ffi.NativeCallable<NveDirectSurfaceTeardownNative>.listener(_thunkSurfaceTeardown)..keepIsolateAlive = false;"
+        );
+        writeln!(out, "      _cbTeardown = _teardownCallable;");
+        writeln!(out, "      _ops.ref.onSurfaceTeardown = _teardownCallable.nativeFunction;");
+    }
     for (idx, method) in m.methods.iter().enumerate() {
         let mp = to_pascal_case(&method.name);
         let field = dart_ident(&to_camel_case(&method.name));
@@ -266,6 +291,10 @@ pub(super) fn emit_dart_direct_host_module(
         writeln!(out, "    _cb{idx}?.close();");
         writeln!(out, "    _cb{idx} = null;");
     }
+    if m.surface_scoped {
+        writeln!(out, "    _cbTeardown?.close();");
+        writeln!(out, "    _cbTeardown = null;");
+    }
     if has_async {
         writeln!(out, "    _cbCancel?.close();");
         writeln!(out, "    _cbCancel = null;");
@@ -305,6 +334,15 @@ pub(super) fn emit_dart_direct_host_module(
 
     for (idx, method) in m.methods.iter().enumerate() {
         emit_dart_host_thunk(out, idx, method, spec);
+    }
+    if m.surface_scoped {
+        writeln!(
+            out,
+            "  void _thunkSurfaceTeardown(ffi.Pointer<ffi.Void> _, NveSurfaceToken surface) {{"
+        );
+        writeln!(out, "    if (_closed) return;");
+        writeln!(out, "    try {{ _impl.onSurfaceTeardown(surface); }} on Object catch (_) {{}}");
+        writeln!(out, "  }}");
     }
     if has_async {
         writeln!(

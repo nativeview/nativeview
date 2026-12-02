@@ -3,7 +3,6 @@
 use std::sync::{Arc, Mutex};
 
 use nve_abi::{HostServiceId, NveDirectEventSink, NveModStatus, SurfaceToken};
-use nve_camera::generated::{CameraAsyncBackend as _, CameraBackend as _};
 use nve_camera::{
     box_camera_backend_host_ops, clamp_controls_for_device, clamp_exposure_bias, clamp_fps,
     clamp_zoom, emit_camera_device_list_changed, emit_camera_error, emit_camera_interrupted,
@@ -874,4 +873,85 @@ fn orientation_ground_truth_directions_and_extreme_aspect_overflow() {
             None
         );
     }
+}
+
+#[test]
+fn memory_camera_tracks_owner_surface_routes_events_and_tears_down_per_surface() {
+    use nve_abi::SurfaceId;
+
+    let mem = Arc::new(MemoryCameraBackend::new());
+    let emitted = Arc::new(Mutex::new(Vec::<(SurfaceToken, u32, CameraEvent)>::new()));
+    unsafe extern "C" fn capture_emit(
+        ctx: *mut core::ffi::c_void,
+        target: SurfaceToken,
+        service_id: HostServiceId,
+        event_id: u32,
+        _flags: u32,
+        ptr: *const u8,
+        len: usize,
+    ) -> i32 {
+        assert_eq!(service_id, NVE_MOD_CAMERA_SERVICE_ID);
+        // SAFETY: Direct-FFI emit contract guarantees `(ptr, len)` is readable for the call.
+        let bytes = if len == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(ptr, len) } };
+        let ev = CameraEvent::read_direct(event_id, bytes).expect("decode camera event");
+        // SAFETY: `ctx` points to `emitted` kept alive for the test's duration.
+        let log = unsafe { &*ctx.cast::<Mutex<Vec<(SurfaceToken, u32, CameraEvent)>>>() };
+        log.lock().unwrap().push((target, event_id, ev));
+        NveModStatus::Ok.as_i32()
+    }
+    mem.set_event_sink(Some(NveDirectEventSink {
+        sink_ctx: Arc::as_ptr(&emitted).cast_mut().cast(),
+        emit_fn: Some(capture_emit),
+    }));
+
+    let owned_ops = box_camera_backend_host_ops(Arc::clone(&mem));
+    let surf_a = SurfaceToken::new(SurfaceId::from_raw_or_null(11), 1);
+    let surf_b = SurfaceToken::new(SurfaceId::from_raw_or_null(22), 2);
+    let client_a = DirectCameraClient::from_owned_ops(&owned_ops, surf_a).expect("client a");
+    let client_b = DirectCameraClient::from_owned_ops(&owned_ops, surf_b).expect("client b");
+
+    let sid_a = Arc::new(Mutex::new(None));
+    let sid_a_c = Arc::clone(&sid_a);
+    client_a.open_session(CameraSessionConfig::default(), Box::new(move |r| {
+        *sid_a_c.lock().unwrap() = Some(r.unwrap());
+    }));
+    let sid_a = sid_a.lock().unwrap().unwrap();
+
+    let sid_b = Arc::new(Mutex::new(None));
+    let sid_b_c = Arc::clone(&sid_b);
+    client_b.open_session(CameraSessionConfig::default(), Box::new(move |r| {
+        *sid_b_c.lock().unwrap() = Some(r.unwrap());
+    }));
+    let sid_b = sid_b.lock().unwrap().unwrap();
+
+    assert_eq!(mem.session(sid_a).unwrap().owner_surface, surf_a);
+    assert_eq!(mem.session(sid_b).unwrap().owner_surface, surf_b);
+
+    // Per-session mutation emits to session.owner_surface (never SurfaceToken::NULL).
+    client_a.set_active(sid_a, false).unwrap();
+    client_b.set_active(sid_b, false).unwrap();
+
+    // Teardown of surf_a via the C-ABI ops slot closes ONLY sid_a and leaves sid_b untouched.
+    owned_ops.notify_surface_teardown(surf_a);
+    assert!(mem.session(sid_a).is_none());
+    assert!(mem.session(sid_b).is_some());
+    assert_eq!(client_a.set_active(sid_a, true), Err(NveModStatus::NotFound));
+    assert_eq!(client_b.set_active(sid_b, true), Ok(()));
+
+    let events = emitted.lock().unwrap();
+    assert!(!events.is_empty());
+    for (target, _id, ev) in events.iter() {
+        assert!(!target.is_null(), "per-session camera event must never target NULL");
+        if let CameraEvent::SessionStateChanged { session_id, .. } = ev {
+            if *session_id == sid_a {
+                assert_eq!(*target, surf_a);
+            } else if *session_id == sid_b {
+                assert_eq!(*target, surf_b);
+            }
+        }
+    }
+    assert!(events.iter().any(|(t, _, ev)| {
+        *t == surf_a && matches!(ev, CameraEvent::SessionStateChanged { session_id, state: CameraSessionState::Closed } if *session_id == sid_a)
+    }));
+    mem.set_event_sink(None);
 }

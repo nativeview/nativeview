@@ -41,29 +41,37 @@ pub(super) fn emit_host_traits(
         for method in sync_methods {
             emit_doc_comments(out, "    ", method.doc.as_deref());
             write!(out, "    fn {}(&self", rust_ident(&method.name));
+            if m.surface_scoped {
+                write!(out, ", surface: nve_abi::SurfaceToken");
+            }
             for p in &method.params {
                 write!(out, ", {}: {}", rust_ident(&p.name), rust_param_type(&p.ty));
             }
             writeln!(out, ") -> {};", rust_owned_type(&method.return_type));
         }
+        if m.surface_scoped {
+            writeln!(out, "    fn on_surface_teardown(&self, _surface: nve_abi::SurfaceToken) {{}}");
+        }
         if let Some(ref b) = batch {
             let err_ty = rust_batch_err_type(&b.err_kind, "");
+            let surf_sig = if m.surface_scoped { ", surface: nve_abi::SurfaceToken" } else { "" };
+            let surf_arg = if m.surface_scoped { ", surface" } else { "" };
             if b.has_replies {
                 writeln!(
                     out,
-                    "    fn execute_batch(&self, cmds: &[u8], on_replies: &mut dyn ::core::ops::FnMut(&[u8])) -> {RESULT}<(), nve_abi::BatchError<{err_ty}>> {{"
+                    "    fn execute_batch(&self{surf_sig}, cmds: &[u8], on_replies: &mut dyn ::core::ops::FnMut(&[u8])) -> {RESULT}<(), nve_abi::BatchError<{err_ty}>> {{"
                 );
                 writeln!(
                     out,
-                    "        default_execute_{snake}_batch(self, cmds, on_replies)"
+                    "        default_execute_{snake}_batch(self{surf_arg}, cmds, on_replies)"
                 );
                 writeln!(out, "    }}");
             } else {
                 writeln!(
                     out,
-                    "    fn execute_batch(&self, cmds: &[u8]) -> {RESULT}<(), nve_abi::BatchError<{err_ty}>> {{"
+                    "    fn execute_batch(&self{surf_sig}, cmds: &[u8]) -> {RESULT}<(), nve_abi::BatchError<{err_ty}>> {{"
                 );
-                writeln!(out, "        default_execute_{snake}_batch(self, cmds)");
+                writeln!(out, "        default_execute_{snake}_batch(self{surf_arg}, cmds)");
                 writeln!(out, "    }}");
             }
         }
@@ -79,6 +87,9 @@ pub(super) fn emit_host_traits(
         for method in async_methods {
             emit_doc_comments(out, "    ", method.doc.as_deref());
             write!(out, "    fn {}(&self", rust_ident(&method.name));
+            if m.surface_scoped {
+                write!(out, ", surface: nve_abi::SurfaceToken");
+            }
             for p in &method.params {
                 write!(out, ", {}: {}", rust_ident(&p.name), rust_param_type(&p.ty));
             }
@@ -89,6 +100,9 @@ pub(super) fn emit_host_traits(
             );
         }
         writeln!(out, "    fn cancel(&self, _request_id: u64) {{}}");
+        if m.surface_scoped && sync_methods.is_empty() {
+            writeln!(out, "    fn on_surface_teardown(&self, _surface: nve_abi::SurfaceToken) {{}}");
+        }
         writeln!(out, "}}");
         writeln!(out);
     }
@@ -111,6 +125,12 @@ pub(super) fn emit_host_ops_struct(
     writeln!(out, "    pub reserved: u32,");
     writeln!(out, "    pub schema_hash: u64,");
     writeln!(out, "    pub host_ctx: *mut ::core::ffi::c_void,");
+    if m.surface_scoped {
+        writeln!(
+            out,
+            "    pub on_surface_teardown: ::core::option::Option<nve_abi::NveDirectSurfaceTeardownFn>,"
+        );
+    }
     for method in &m.methods {
         let mut params = vec![
             "host_ctx: *mut ::core::ffi::c_void".to_owned(),
@@ -211,9 +231,16 @@ pub(super) fn emit_host_ops_struct(
         out,
         "    ::core::assert!(::core::mem::offset_of!({ops}, host_ctx) == 24);"
     );
-    let ptr_fields = 1usize + m.methods.len() + usize::from(has_async) + usize::from(batch.is_some());
+    let td_slots = usize::from(m.surface_scoped);
+    if m.surface_scoped {
+        writeln!(
+            out,
+            "    ::core::assert!(::core::mem::offset_of!({ops}, on_surface_teardown) == 24 + ::core::mem::size_of::<*const ::core::ffi::c_void>());"
+        );
+    }
+    let ptr_fields = 1usize + td_slots + m.methods.len() + usize::from(has_async) + usize::from(batch.is_some());
     if batch.is_some() {
-        let sb_idx = 1usize + m.methods.len() + usize::from(has_async);
+        let sb_idx = 1usize + td_slots + m.methods.len() + usize::from(has_async);
         writeln!(
             out,
             "    ::core::assert!(::core::mem::offset_of!({ops}, submit_batch) == 24 + {sb_idx} * ::core::mem::size_of::<*const ::core::ffi::c_void>());"

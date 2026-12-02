@@ -25,7 +25,6 @@ mod suite {
         FfiHostServices, HostCallbackBridge, HostEvent, HostPushEvent, HostServiceProvider,
         InvokeResult, MemoryHostServices, ServiceError,
     };
-    use nve_linking::generated::LinkingBackend as DirectLinkingOps;
     use nve_linking::DirectLinkingClient;
     use nve_studio_workspace::StudioWorkspaceModule;
     use nve_system_env::{
@@ -653,7 +652,6 @@ mod suite {
     #[test]
     fn web_host_services_resolves_direct_camera_and_validates_window_inspector() {
         use nve_abi::{METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW};
-        use nve_camera::generated::CameraBackend as DirectCameraOps;
         use nve_camera::DirectCameraClient;
 
         let services = WebHostServices::new();
@@ -682,5 +680,87 @@ mod suite {
             .expect_err("multi-byte inspector payload must be rejected");
         assert!(matches!(err, ServiceError::InvalidArg(_)));
         assert_eq!(services.take_pending_inspector(), None);
+    }
+
+    #[test]
+    fn web_host_services_stamps_real_surface_token_filters_events_and_runs_generic_teardown() {
+        use nve_abi::{SurfaceId, SurfaceToken};
+        use nve_camera::{CameraPosition, CameraSessionState, DirectCameraClient};
+        use nve_camera_web::WebSessionMeta;
+
+        let surf_a = SurfaceToken::new(SurfaceId::from_raw_or_null(10), 7);
+        let surf_b = SurfaceToken::new(SurfaceId::from_raw_or_null(20), 8);
+        let services_a = WebHostServices::headless_for_surface(
+            surf_a,
+            Arc::new(WebClipboard::new()),
+            Arc::new(WebSystemEnv::new()),
+        );
+        assert_eq!(services_a.direct_env().surface, surf_a);
+        assert!(!services_a.direct_env().surface.is_null());
+
+        // Target filtering in `web_direct_event_emit`: broadcast (NULL) and matching `surf_a`
+        // succeed, while mismatched `surf_b` is rejected with NotFound and not queued.
+        let sink = services_a.direct_event_sink();
+        let emit_fn = sink.emit_fn.expect("emit_fn");
+        // SAFETY: `sink` belongs to live `services_a` and payload slices stay valid for the call.
+        let st_mismatch = unsafe {
+            emit_fn(sink.sink_ctx, surf_b, NVE_MOD_SYSTEM_ENV_SERVICE_ID, 1, 0, b"x".as_ptr(), 1)
+        };
+        assert_eq!(st_mismatch, NveModStatus::NotFound.as_i32());
+        // SAFETY: `sink` belongs to live `services_a` and payload slices stay valid for the call.
+        let st_match = unsafe {
+            emit_fn(sink.sink_ctx, surf_a, NVE_MOD_SYSTEM_ENV_SERVICE_ID, 1, 0, b"a".as_ptr(), 1)
+        };
+        assert_eq!(st_match, NveModStatus::Ok.as_i32());
+        // SAFETY: `sink` belongs to live `services_a` and payload slices stay valid for the call.
+        let st_bcast = unsafe {
+            emit_fn(
+                sink.sink_ctx,
+                SurfaceToken::NULL,
+                NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+                2,
+                0,
+                b"b".as_ptr(),
+                1,
+            )
+        };
+        assert_eq!(st_bcast, NveModStatus::Ok.as_i32());
+
+        let (mut comps, mut evs) = (Vec::new(), Vec::new());
+        services_a.drain_direct_into(&mut comps, &mut evs);
+        assert_eq!(evs.len(), 2);
+        assert_eq!(evs[0].payload, b"a");
+        assert_eq!(evs[1].payload, b"b");
+
+        // Generic `surface_scoped` teardown closes only `surf_a`'s camera sessions.
+        let meta = |sid: u32, owner_surface: SurfaceToken| WebSessionMeta {
+            session_id: sid,
+            owner_surface,
+            device_id: "dev".into(),
+            position: CameraPosition::Front,
+            width: 640,
+            height: 480,
+            fps: 30.0,
+            is_front: true,
+            has_torch: false,
+            min_zoom: 1.0,
+            max_zoom: 2.0,
+            min_ev: -1.0,
+            max_ev: 1.0,
+            active: true,
+            state: CameraSessionState::Active,
+            enable_frame_processor: false,
+        };
+        services_a.camera().insert_headless_session(meta(1, surf_a));
+        services_a.camera().insert_headless_session(meta(2, surf_b));
+
+        // SAFETY: `services_a` stays alive for the lifetime of `cam_client`.
+        let cam_client = unsafe {
+            DirectCameraClient::from_env(services_a.direct_env(), Arc::new(LocalAsyncTable::new()))
+                .expect("DirectCameraClient")
+        };
+        services_a.notify_surface_teardown();
+        assert_eq!(cam_client.set_active(1, false), Err(NveModStatus::NotFound));
+        assert_eq!(cam_client.set_active(2, false), Ok(()));
     }
 }

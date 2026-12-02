@@ -207,6 +207,9 @@ fn emit_c11_direct_host_ops(
     writeln!(out, "  uint32_t reserved;");
     writeln!(out, "  uint64_t schema_hash;");
     writeln!(out, "  void* host_ctx;");
+    if m.surface_scoped {
+        writeln!(out, "  NveDirectSurfaceTeardownFn on_surface_teardown;");
+    }
     for method in &m.methods {
         emit_c11_host_op_slot(out, method, spec);
     }
@@ -238,9 +241,16 @@ fn emit_c11_direct_host_ops(
         out,
         "NVE_STATIC_ASSERT(offsetof({ops}, host_ctx) == 24u, \"{ops}::host_ctx offset\");"
     );
-    let ptr_fields = 1usize + m.methods.len() + usize::from(has_async) + usize::from(batch.is_some());
+    let td_slots = usize::from(m.surface_scoped);
+    if m.surface_scoped {
+        writeln!(
+            out,
+            "NVE_STATIC_ASSERT(offsetof({ops}, on_surface_teardown) == 24u + sizeof(void*), \"{ops}::on_surface_teardown offset\");"
+        );
+    }
+    let ptr_fields = 1usize + td_slots + m.methods.len() + usize::from(has_async) + usize::from(batch.is_some());
     if batch.is_some() {
-        let sb_idx = 1usize + m.methods.len() + usize::from(has_async);
+        let sb_idx = 1usize + td_slots + m.methods.len() + usize::from(has_async);
         writeln!(
             out,
             "NVE_STATIC_ASSERT(offsetof({ops}, submit_batch) == 24u + {sb_idx}u * sizeof(void*), \"{ops}::submit_batch offset\");"
@@ -252,6 +262,11 @@ fn emit_c11_direct_host_ops(
     );
     writeln!(out);
 
+    let expected_reserved = if m.surface_scoped {
+        "NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED"
+    } else {
+        "0u"
+    };
     writeln!(
         out,
         "static inline int32_t nve_mod_{snake}_register(NveDirectRegisterOpsFn reg_fn, const {ops}* ops) {{"
@@ -259,7 +274,7 @@ fn emit_c11_direct_host_ops(
     writeln!(out, "  if (!reg_fn || !ops) return NVE_MOD_INVALID_ARG;");
     writeln!(
         out,
-        "  if (ops->abi_version != NVE_DIRECT_ABI_VERSION || ops->struct_size != (uint32_t)sizeof({ops}) || ops->interface_id != {svc_const} || ops->schema_hash != {hash_const}) return NVE_MOD_SCHEMA_MISMATCH;"
+        "  if (ops->abi_version != NVE_DIRECT_ABI_VERSION || ops->struct_size != (uint32_t)sizeof({ops}) || ops->interface_id != {svc_const} || ops->reserved != {expected_reserved} || ops->schema_hash != {hash_const}) return NVE_MOD_SCHEMA_MISMATCH;"
     );
     writeln!(
         out,

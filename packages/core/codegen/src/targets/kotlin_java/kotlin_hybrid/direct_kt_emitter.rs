@@ -288,6 +288,9 @@ fn emit_kotlin_direct_host(
             writeln!(out, "    fun {mname}({}): {ok_kt}", params.join(", "));
         }
     }
+    if m.surface_scoped {
+        writeln!(out, "    fun onSurfaceTeardown(surfaceToken: Long) {{}}");
+    }
     if has_async {
         writeln!(out, "    fun cancel(surfaceToken: Long, requestId: Long) {{}}");
     }
@@ -315,6 +318,12 @@ fn emit_kotlin_direct_host(
 
     for method in &m.methods {
         emit_kotlin_host_dispatch_method(out, pascal, method, spec);
+    }
+    if m.surface_scoped {
+        writeln!(out, "    @JvmName(\"_nveDispatchSurfaceTeardown\")");
+        writeln!(out, "    internal fun _nveDispatchSurfaceTeardown(surfaceToken: Long) {{");
+        writeln!(out, "        try {{ impl.onSurfaceTeardown(surfaceToken) }} catch (_: Throwable) {{}}");
+        writeln!(out, "    }}");
     }
     if has_async {
         writeln!(out, "    @JvmName(\"_nveDispatchCancel\")");

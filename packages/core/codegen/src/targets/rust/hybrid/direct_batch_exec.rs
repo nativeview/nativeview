@@ -237,15 +237,16 @@ pub(super) fn emit_default_execute_batch(
 
     writeln!(out, "{GENERATED_ALLOW_ATTR}");
     if is_host {
+        let surf_sig = if m.surface_scoped { ", surface: nve_abi::SurfaceToken" } else { "" };
         if batch.has_replies {
             writeln!(
                 out,
-                "pub fn default_execute_{snake}_batch<B: {pascal}Backend + ?Sized>(backend: &B, cmds: &[u8], on_replies: &mut dyn ::core::ops::FnMut(&[u8])) -> {RESULT}<(), nve_abi::BatchError<{err_ty}>> {{"
+                "pub fn default_execute_{snake}_batch<B: {pascal}Backend + ?Sized>(backend: &B{surf_sig}, cmds: &[u8], on_replies: &mut dyn ::core::ops::FnMut(&[u8])) -> {RESULT}<(), nve_abi::BatchError<{err_ty}>> {{"
             );
         } else {
             writeln!(
                 out,
-                "pub fn default_execute_{snake}_batch<B: {pascal}Backend + ?Sized>(backend: &B, cmds: &[u8]) -> {RESULT}<(), nve_abi::BatchError<{err_ty}>> {{"
+                "pub fn default_execute_{snake}_batch<B: {pascal}Backend + ?Sized>(backend: &B{surf_sig}, cmds: &[u8]) -> {RESULT}<(), nve_abi::BatchError<{err_ty}>> {{"
             );
         }
     } else if stateless {
@@ -309,11 +310,12 @@ pub(super) fn emit_default_execute_batch(
             );
         }
         let call = if is_host {
-            if pnames.is_empty() {
-                format!("backend.{mn}()")
-            } else {
-                format!("backend.{mn}({})", pnames.join(", "))
+            let mut host_args = Vec::new();
+            if m.surface_scoped {
+                host_args.push("surface".to_owned());
             }
+            host_args.extend(pnames.iter().cloned());
+            format!("backend.{mn}({})", host_args.join(", "))
         } else if stateless {
             format!("<B as {pascal}Hybrid>::{mn}({})", pnames.join(", "))
         } else if pnames.is_empty() {

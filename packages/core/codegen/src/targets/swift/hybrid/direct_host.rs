@@ -43,6 +43,9 @@ pub(super) fn emit_swift_direct_host(
             writeln!(out, "    {}", swift_direct_sync_sig(method, true));
         }
     }
+    if m.surface_scoped {
+        writeln!(out, "    func onSurfaceTeardown(surface: NveSurfaceToken)");
+    }
     if has_async {
         writeln!(out, "    func cancel(surface: NveSurfaceToken, requestId: UInt64)");
     }
@@ -50,6 +53,9 @@ pub(super) fn emit_swift_direct_host(
         emit_swift_host_batch_protocol_members(out, b);
     }
     writeln!(out, "}}");
+    if m.surface_scoped {
+        writeln!(out, "extension Hybrid{pascal}Host {{ public func onSurfaceTeardown(surface: NveSurfaceToken) {{}} }}");
+    }
     if has_async {
         writeln!(out, "extension Hybrid{pascal}Host {{ public func cancel(surface: NveSurfaceToken, requestId: UInt64) {{}} }}");
     }
@@ -72,9 +78,21 @@ pub(super) fn emit_swift_direct_host(
     writeln!(out, "        _v.abi_version = UInt32(NVE_DIRECT_ABI_VERSION)");
     writeln!(out, "        _v.struct_size = UInt32(MemoryLayout<{ops}>.stride)");
     writeln!(out, "        _v.interface_id = {pascal}DirectConstants.serviceId");
-    writeln!(out, "        _v.reserved = 0");
+    let reserved_val = if m.surface_scoped {
+        "UInt32(NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED)"
+    } else {
+        "0"
+    };
+    writeln!(out, "        _v.reserved = {reserved_val}");
     writeln!(out, "        _v.schema_hash = {pascal}DirectConstants.schemaHash");
     writeln!(out, "        _v.host_ctx = _box");
+    if m.surface_scoped {
+        writeln!(out, "        _v.on_surface_teardown = {{ hostCtx, surface in");
+        writeln!(out, "            guard let hostCtx else {{ return }}");
+        writeln!(out, "            let canon = surface.surface_id == 0 ? NveSurfaceToken(surface_id: 0, reload_gen: 0) : surface");
+        writeln!(out, "            Unmanaged<_Box>.fromOpaque(hostCtx).takeUnretainedValue().impl.onSurfaceTeardown(surface: canon)");
+        writeln!(out, "        }}");
+    }
     for method in &m.methods {
         emit_swift_host_thunk_assign(out, method, spec);
     }

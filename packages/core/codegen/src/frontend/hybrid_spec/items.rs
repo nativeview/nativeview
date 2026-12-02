@@ -406,6 +406,15 @@ pub(super) fn parse_trait(t: &syn::ItemTrait) -> Result<TraitSpec, CodegenError>
                         && methods.iter().all(|m| !m.has_self)
                 }
             };
+            let surface_scoped = args.bool("surface_scoped")?.unwrap_or(false);
+            if surface_scoped
+                && (binding != HybridBinding::Direct || implementation != HybridImpl::Host)
+            {
+                return Err(error_at(
+                    attrs::span(marker),
+                    "`surface_scoped = true` is only valid on `binding = \"direct\", impl = \"host\"` modules",
+                ));
+            }
             let c_name = args.string("c_name")?;
             TraitSpec::Module(HybridModuleSpec {
                 name,
@@ -414,6 +423,7 @@ pub(super) fn parse_trait(t: &syn::ItemTrait) -> Result<TraitSpec, CodegenError>
                 implementation,
                 emit_wire,
                 stateless,
+                surface_scoped,
                 methods,
                 events,
                 doc,

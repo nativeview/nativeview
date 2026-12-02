@@ -156,3 +156,106 @@ fn steady_state_direct_event_dispatch_performs_zero_heap_allocations() {
         "steady-state DioxusSurface::dispatch_direct_event must perform 0 heap allocations"
     );
 }
+
+#[test]
+fn session_filter_skips_mismatched_and_unbound_with_zero_allocs_and_updates_dynamically() {
+    nve_test_support::assert_counts_only_this_thread();
+
+    let bus = DirectEventBus::new();
+    let svc = HostServiceId(0x7300_0099);
+    let ev = 5u32;
+
+    let hits_s1 = Rc::new(Cell::new(0usize));
+    let hits_s2 = Rc::new(Cell::new(0usize));
+    let hits_unbound = Rc::new(Cell::new(0usize));
+    let last_s1_len = Rc::new(Cell::new(0usize));
+
+    let h1 = Rc::clone(&hits_s1);
+    let l1 = Rc::clone(&last_s1_len);
+    let sub1 = bus.subscribe_for_session(svc, ev, 1, move |payload| {
+        h1.set(h1.get() + 1);
+        l1.set(payload.len());
+    });
+    let h2 = Rc::clone(&hits_s2);
+    let _sub2 = bus.subscribe_for_session(svc, ev, 2, move |_| {
+        h2.set(h2.get() + 1);
+    });
+    let hu = Rc::clone(&hits_unbound);
+    let sub_unbound = bus.subscribe_for_session(svc, ev, DIRECT_EVENT_SESSION_UNBOUND, move |_| {
+        hu.set(hu.get() + 1);
+    });
+
+    let mut payload_s1 = [0u8; 12];
+    payload_s1[..4].copy_from_slice(&1u32.to_le_bytes());
+    let mut payload_s2 = [0u8; 12];
+    payload_s2[..4].copy_from_slice(&2u32.to_le_bytes());
+    let mut payload_s99 = [0u8; 12];
+    payload_s99[..4].copy_from_slice(&99u32.to_le_bytes());
+
+    // (a) Mismatched session_id skips all callbacks with 0 heap allocations.
+    let (delivered_mismatch, allocs_mismatch) = nve_test_support::count_allocs(|| {
+        let mut delivered = 0usize;
+        for _ in 0..500 {
+            if bus.dispatch(svc, ev, 0, &payload_s99) {
+                delivered += 1;
+            }
+            // Short payloads (< 4 bytes) must also safely skip without panicking or allocating.
+            if bus.dispatch(svc, ev, 0, &[1, 2]) {
+                delivered += 1;
+            }
+        }
+        delivered
+    });
+    assert_eq!(delivered_mismatch, 0);
+    assert_eq!(allocs_mismatch, 0, "mismatched session_id must perform 0 heap allocations");
+    assert_eq!(hits_s1.get(), 0);
+    assert_eq!(hits_s2.get(), 0);
+    assert_eq!(hits_unbound.get(), 0);
+
+    // (b) Matching session_id delivers only to the matching subscriber with 0 allocations.
+    let (delivered_s1, allocs_s1) = nve_test_support::count_allocs(|| {
+        let mut delivered = 0usize;
+        for _ in 0..200 {
+            if bus.dispatch(svc, ev, 0, &payload_s1) {
+                delivered += 1;
+            }
+        }
+        delivered
+    });
+    assert_eq!(delivered_s1, 200);
+    assert_eq!(allocs_s1, 0, "matching session_id dispatch must perform 0 heap allocations");
+    assert_eq!(hits_s1.get(), 200);
+    assert_eq!(last_s1_len.get(), 12);
+    assert_eq!(hits_s2.get(), 0);
+    assert_eq!(hits_unbound.get(), 0);
+
+    // (c) `set_session_id` updates the filter dynamically without re-subscribing (same sub ID, 0 allocs).
+    let sub1_id = sub1.id();
+    let count_before = bus.subscriber_count();
+    let ((), allocs_rebind) = nve_test_support::count_allocs(|| {
+        sub1.set_session_id(2);
+    });
+    assert_eq!(allocs_rebind, 0);
+    assert_eq!(sub1.id(), sub1_id);
+    assert_eq!(bus.subscriber_count(), count_before);
+
+    assert!(!bus.dispatch(svc, ev, 0, &payload_s1));
+    assert!(bus.dispatch(svc, ev, 0, &payload_s2));
+    assert_eq!(hits_s1.get(), 201);
+    assert_eq!(hits_s2.get(), 1);
+
+    // (d) `u32::MAX` (DIRECT_EVENT_SESSION_UNBOUND) suppresses delivery even for payload starting with u32::MAX.
+    let mut payload_max = [0u8; 8];
+    payload_max[..4].copy_from_slice(&u32::MAX.to_le_bytes());
+    sub1.set_session_id(DIRECT_EVENT_SESSION_UNBOUND);
+    let (delivered_max, allocs_max) =
+        nve_test_support::count_allocs(|| bus.dispatch(svc, ev, 0, &payload_max));
+    assert!(!delivered_max);
+    assert_eq!(allocs_max, 0);
+    assert_eq!(hits_unbound.get(), 0);
+
+    // Rebinding unbound subscriber to 0 (unfiltered) delivers immediately.
+    sub_unbound.set_session_id(DIRECT_EVENT_SESSION_UNFILTERED);
+    assert!(bus.dispatch(svc, ev, 0, &payload_s99));
+    assert_eq!(hits_unbound.get(), 1);
+}

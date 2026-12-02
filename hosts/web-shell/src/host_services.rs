@@ -9,7 +9,8 @@ use std::any::{Any, TypeId};
 use std::sync::{Arc, Mutex};
 
 use nve_abi::{
-    NveDirectEventSink, NveDirectHostEnv, METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW,
+    NveDirectEventSink, NveDirectHostEnv, SurfaceId, SurfaceToken, METHOD_WINDOW_SET_INSPECTOR,
+    SERVICE_WINDOW,
 };
 use nve_camera::CameraBackend;
 use nve_camera_web::WebCamera;
@@ -29,7 +30,9 @@ use nve_linking_web::WebLinking;
 use nve_system_env::SystemEnvBackend;
 use nve_system_env_web::{WebSystemEnv, WebThemeWatcher};
 
-use crate::host_direct::{WebDirectCompletion, WebDirectEvent, WebDirectState};
+use crate::host_direct::{
+    next_web_surface_gen, WebDirectCompletion, WebDirectEvent, WebDirectState,
+};
 
 /// Composite browser host-capability service bound to web-hosted NVE apps via Direct-First
 /// `NVE_IFACE_DIRECT_HOST = 6` + [`ServiceSlots`] and lean `NVE_IFACE_HOST = 5` (`SERVICE_WINDOW`
@@ -47,16 +50,30 @@ pub struct WebHostServices {
 
 impl WebHostServices {
     pub fn new() -> Arc<Self> {
-        Self::with_components(Arc::new(WebCamera::new()), Arc::new(WebClipboard::new()), Arc::new(WebSystemEnv::new()))
+        Self::new_for_surface(SurfaceToken::new(SurfaceId::ROOT, next_web_surface_gen()))
+    }
+
+    pub fn new_for_surface(surface: SurfaceToken) -> Arc<Self> {
+        Self::with_components(surface, Arc::new(WebCamera::new()), Arc::new(WebClipboard::new()), Arc::new(WebSystemEnv::new()))
     }
 
     pub fn headless(clipboard: Arc<WebClipboard>, system_env: Arc<WebSystemEnv>) -> Arc<Self> {
-        Self::with_components(Arc::new(WebCamera::headless()), clipboard, system_env)
+        Self::headless_for_surface(SurfaceToken::new(SurfaceId::ROOT, next_web_surface_gen()), clipboard, system_env)
     }
 
-    fn with_components(camera: Arc<WebCamera>, clipboard: Arc<WebClipboard>, system_env: Arc<WebSystemEnv>) -> Arc<Self> {
+    pub fn headless_for_surface(surface: SurfaceToken, clipboard: Arc<WebClipboard>, system_env: Arc<WebSystemEnv>) -> Arc<Self> {
+        Self::with_components(surface, Arc::new(WebCamera::headless()), clipboard, system_env)
+    }
+
+    fn with_components(
+        surface: SurfaceToken,
+        camera: Arc<WebCamera>,
+        clipboard: Arc<WebClipboard>,
+        system_env: Arc<WebSystemEnv>,
+    ) -> Arc<Self> {
         let (linking, haptics, desktop_menu) = (Arc::new(WebLinking::new()), Arc::new(WebHaptics::new()), Arc::new(WebDesktopMenu::new()));
         let direct = WebDirectState::new(
+            surface,
             Arc::clone(&camera), Arc::clone(&clipboard), Arc::clone(&system_env),
             Arc::clone(&linking), Arc::clone(&haptics), Arc::clone(&desktop_menu),
         );
@@ -147,6 +164,11 @@ impl WebHostServices {
         direct_cancelled + legacy_cancelled
     }
 
+    /// Invokes registered `surface_scoped = true` teardown callbacks for this host's surface.
+    pub fn notify_surface_teardown(&self) {
+        self.direct.notify_surface_teardown();
+    }
+
     /// Drains all queued lean `NVE_IFACE_HOST = 5` (`SERVICE_WINDOW` / `SERVICE_CHANNEL`) records
     /// into a canonical `NveHostEventBatch` (`NVHB` v1) byte buffer.
     pub fn drain_host_event_batch(&self) -> Option<Vec<u8>> {
@@ -157,35 +179,19 @@ impl WebHostServices {
 
     #[cfg(target_arch = "wasm32")]
     pub(crate) fn set_inspector_wake(&self, wake: Option<Arc<dyn Fn() + Send + Sync>>) {
-        *self
-            .inspector_wake
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = wake;
+        *self.inspector_wake.lock().unwrap_or_else(|e| e.into_inner()) = wake;
     }
 
     pub fn take_pending_inspector(&self) -> Option<Option<u8>> {
-        self.pending_inspector
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
+        self.pending_inspector.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 
     fn handle_window_inspector(&self, request: &[u8]) -> Result<InvokeResult, ServiceError> {
         if request.len() > 1 {
-            return Err(ServiceError::InvalidArg(
-                "METHOD_WINDOW_SET_INSPECTOR expects 0 or 1 byte".to_owned(),
-            ));
+            return Err(ServiceError::InvalidArg("METHOD_WINDOW_SET_INSPECTOR expects 0 or 1 byte".to_owned()));
         }
-        let bits = request.first().copied();
-        *self
-            .pending_inspector
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(bits);
-        let wake = self
-            .inspector_wake
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
+        *self.pending_inspector.lock().unwrap_or_else(|e| e.into_inner()) = Some(request.first().copied());
+        let wake = self.inspector_wake.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if let Some(cb) = wake {
             cb();
         }
@@ -597,8 +603,8 @@ pub(crate) mod wasm_drain {
             });
             cancel_owner_microtasks(owner_key);
             self.services.camera().set_event_sink(None);
-            self.services.camera().close_all_sessions();
             let _ = self.services.cancel_pending();
+            self.services.notify_surface_teardown();
         }
     }
 
@@ -615,6 +621,6 @@ impl Drop for WebHostServices {
     fn drop(&mut self) {
         self.camera.set_event_sink(None);
         self.camera.cancel_pending();
-        self.camera.close_all_sessions();
+        self.direct.notify_surface_teardown();
     }
 }

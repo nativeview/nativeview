@@ -31,6 +31,7 @@ pub(super) mod keys {
         "impl",
         "wire",
         "stateless",
+        "surface_scoped",
         "interface_id",
         "c_name",
     ];

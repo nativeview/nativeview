@@ -26,6 +26,9 @@ nve_abi_macros::abi_consts! {
     pub const NVE_DIRECT_ABI_VERSION: u32 = 1;
     /// Flag bit on `NveDirectEventSinkFn` marking a `#[event(retained)]` snapshot payload.
     pub const NVE_DIRECT_EVENT_FLAG_RETAINED: u32 = 1 << 0;
+    /// Flag bit on `DirectOpsHeader::reserved` marking a `surface_scoped = true` host-ops table
+    /// carrying `on_surface_teardown: Option<NveDirectSurfaceTeardownFn>` right after `host_ctx`.
+    pub const NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED: u32 = 1 << 0;
 }
 
 /// Signed status codes returned by Direct-First Hybrid FFI functions and host ops:
@@ -207,6 +210,13 @@ nve_abi_macros::abi_callbacks! {
         request_id: u64,
     );
 
+    /// Host teardown callback invoked when a surface is deactivated, reloaded, or destroyed
+    /// (`surface_scoped = true` modules only).
+    pub type NveDirectSurfaceTeardownFn = unsafe extern "C" fn(
+        host_ctx: *mut c_void,
+        surface: NveSurfaceToken,
+    );
+
     /// Non-reloaded push-event ingress callback registered by `nve-runtime`'s `DirectEventHub`.
     pub type NveDirectEventSinkFn = unsafe extern "C" fn(
         sink_ctx: *mut c_void,
@@ -321,6 +331,36 @@ impl DirectOpsHeader {
             && (hdr.struct_size as usize) >= expected_size
             && hdr.interface_id == interface_id
             && hdr.schema_hash == schema_hash
+    }
+
+    /// Validates `hdr.reserved` flag bits and, when [`NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED`] is set,
+    /// extracts the `on_surface_teardown` callback at `offset = 24 + sizeof(void*)`.
+    ///
+    /// # Safety
+    /// `ops` must be non-null, aligned to `DirectOpsHeader`, and readable for `ops_size` bytes.
+    #[inline]
+    pub(super) unsafe fn extract_surface_teardown_fn(
+        self,
+        ops: *const c_void,
+        ops_size: usize,
+    ) -> Result<Option<NveDirectSurfaceTeardownFn>, NveModStatus> {
+        if (self.reserved & !NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED) != 0 {
+            return Err(NveModStatus::InvalidArg);
+        }
+        if (self.reserved & NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED) == 0 {
+            return Ok(None);
+        }
+        let td_offset = size_of::<Self>() + size_of::<*const c_void>();
+        if ops_size < td_offset + size_of::<Option<NveDirectSurfaceTeardownFn>>() {
+            return Err(NveModStatus::InvalidArg);
+        }
+        // SAFETY: `ops` is valid for `ops_size` bytes and `td_offset` is pointer-aligned (`24 + PTR`).
+        let td_ptr = unsafe { ops.cast::<u8>().add(td_offset) }.cast::<Option<NveDirectSurfaceTeardownFn>>();
+        if !td_ptr.is_aligned() {
+            return Err(NveModStatus::InvalidArg);
+        }
+        // SAFETY: Checked bounds and alignment above.
+        Ok(unsafe { *td_ptr })
     }
 }
 

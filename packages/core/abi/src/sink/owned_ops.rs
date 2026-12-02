@@ -7,8 +7,11 @@ use core::ptr::NonNull;
 use core::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
 use super::direct::{DirectOpsHeader, NveModStatus};
 use super::registry::{DirectHostRegistry, HostOpsKeepAlive, HostOpsLease};
+use super::SurfaceToken;
 use crate::id::InterfaceId;
 
 pub(super) struct OwnedOpsPin {
@@ -168,6 +171,29 @@ impl<T> OwnedHostOps<T> {
                 self.ops.as_ptr().cast::<c_void>(),
             );
         }
+    }
+
+    /// Invokes this ops table's `on_surface_teardown(host_ctx, surface)` callback if the module
+    /// opted into `surface_scoped = true` (zero-cost no-op for non-`surface_scoped` modules).
+    pub fn notify_surface_teardown(&self, surface: SurfaceToken) {
+        let surface = surface.canonicalize();
+        if surface.is_null() {
+            return;
+        }
+        let ops_ptr = self.ops.as_ptr().cast::<c_void>();
+        // SAFETY: `OwnedHostOps::new` guarantees `self.ops` starts with a valid `DirectOpsHeader`
+        // and is readable for `size_of::<T>()` bytes while `&self` is alive.
+        let hdr = unsafe { *ops_ptr.cast::<DirectOpsHeader>() };
+        // SAFETY: `ops_ptr` points to the live `T` table of size `size_of::<T>()` whose header
+        // was just read into `hdr`.
+        let Ok(Some(teardown_fn)) = (unsafe { hdr.extract_surface_teardown_fn(ops_ptr, size_of::<T>()) }) else {
+            return;
+        };
+        let host_ctx = self.pin.host_ctx;
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            // SAFETY: `self.pin` keeps both ops table and `host_ctx` alive for `&self`.
+            unsafe { teardown_fn(host_ctx, surface) };
+        }));
     }
 }
 

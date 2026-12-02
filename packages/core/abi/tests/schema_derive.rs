@@ -90,7 +90,11 @@ fn derive_nve_abi_handles_downstream_struct_union_and_signed_enum() {
 fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     let core = core_abi_descriptor();
     assert_eq!(core.namespace, Some("NveCoreAbi"));
-    assert_eq!(core.consts.len(), 68);
+    assert_eq!(core.consts.len(), 69);
+    assert!(core
+        .consts
+        .iter()
+        .any(|c| c.name == "NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED" && c.value == 1));
     assert!(core
         .consts
         .iter()
@@ -121,7 +125,11 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     assert_eq!(core.aliases[11].name, "NveHostServiceId");
     assert_eq!(core.aliases[12].name, "NveHostRequestId");
     assert_eq!(core.aliases[13].name, "NveExternalTextureId");
-    assert_eq!(core.callbacks.len(), 19);
+    assert_eq!(core.callbacks.len(), 20);
+    assert!(core
+        .callbacks
+        .iter()
+        .any(|cb| cb.name == "NveDirectSurfaceTeardownFn"));
     assert_eq!(core.enums.len(), 14);
     assert_eq!(core.records.len(), 24);
     assert_eq!(core.vtables.len(), 6);

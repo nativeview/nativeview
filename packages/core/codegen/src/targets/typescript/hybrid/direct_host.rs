@@ -119,6 +119,9 @@ pub(super) fn emit_ts_direct_host_dispatcher(
     for method in &m.methods {
         writeln!(out, "  {};", ts_direct_method_sig(method, imports, false));
     }
+    if m.surface_scoped {
+        writeln!(out, "  onSurfaceTeardown?(surfaceToken: bigint): void;");
+    }
     if has_async {
         writeln!(out, "  cancel?(requestId: bigint): void;");
     }

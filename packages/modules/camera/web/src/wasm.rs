@@ -33,6 +33,7 @@ pub(crate) struct SessionListenerSlot {
 
 pub(crate) struct PendingOpSlot {
     pub(crate) instance_id: u64,
+    pub(crate) owner_surface: SurfaceToken,
     pub(crate) session_id: u32,
     pub(crate) on_done: Arc<Mutex<Option<PendingCameraCallback>>>,
     pub(crate) staged_listeners: Option<SessionListenerSlot>,
@@ -51,6 +52,7 @@ pub(crate) enum CancelFilter {
     Instance(u64),
     InstanceToken(u64, u64),
     InstanceSession(u64, u32),
+    InstanceSurface(u64, SurfaceToken),
 }
 
 thread_local! {
@@ -152,16 +154,17 @@ pub(crate) fn attach_watcher(instance_id: u64, shared: Arc<WebCameraShared>) {
     let on_interrupted = Closure::<dyn FnMut(u32, u32)>::new(move |session_id: u32, reason: u32| {
         WATCHERS.with(|s| s.borrow_mut().enter(instance_id));
         let _guard = ActiveWatcherGuard(instance_id);
+        let owner = shared_int.session_owner(session_id);
         shared_int.mark_session_state(session_id, CameraSessionState::Interrupted);
         if let Some(sink) = shared_int.event_sink() {
             let r = u8::try_from(reason)
                 .ok()
                 .and_then(CameraInterruptionReason::from_u8)
                 .unwrap_or(CameraInterruptionReason::Unknown);
-            let _ = emit_camera_interrupted(sink, SurfaceToken::NULL, session_id, r);
+            let _ = emit_camera_interrupted(sink, owner, session_id, r);
             let _ = emit_camera_session_state_changed(
                 sink,
-                SurfaceToken::NULL,
+                owner,
                 session_id,
                 CameraSessionState::Interrupted,
             );
@@ -171,14 +174,15 @@ pub(crate) fn attach_watcher(instance_id: u64, shared: Arc<WebCameraShared>) {
     let on_page_hide = Closure::<dyn FnMut(u32)>::new(move |session_id: u32| {
         WATCHERS.with(|s| s.borrow_mut().enter(instance_id));
         let _guard = ActiveWatcherGuard(instance_id);
-        let removed_rust = shared_hide.remove_session(session_id).is_some();
+        let removed = shared_hide.remove_session(session_id);
+        let owner = removed.as_ref().map_or(SurfaceToken::NULL, |m| m.owner_surface);
         let removed_js = close_session(instance_id, session_id);
-        if (removed_rust || removed_js)
+        if (removed.is_some() || removed_js)
             && let Some(sink) = shared_hide.event_sink()
         {
             let _ = emit_camera_session_state_changed(
                 sink,
-                SurfaceToken::NULL,
+                owner,
                 session_id,
                 CameraSessionState::Closed,
             );
@@ -212,6 +216,7 @@ pub(crate) fn detach_watcher(instance_id: u64) {
 pub(crate) fn start_request_permission(
     token: u64,
     instance_id: u64,
+    owner_surface: SurfaceToken,
     include_audio: bool,
     cb: PendingCameraCallback,
 ) -> Result<u64, PendingCameraCallback> {
@@ -251,6 +256,7 @@ pub(crate) fn start_request_permission(
             token,
             PendingOpSlot {
                 instance_id,
+                owner_surface,
                 session_id: 0,
                 on_done: Arc::clone(&shared_done),
                 staged_listeners: None,
@@ -303,6 +309,7 @@ fn extract_requested_dims(config: &CameraSessionConfig) -> (u32, u32, f32) {
 pub(crate) fn start_open_or_configure_session(
     token: u64,
     instance_id: u64,
+    owner_surface: SurfaceToken,
     session_id: u32,
     is_configure: bool,
     config: &CameraSessionConfig,
@@ -341,6 +348,7 @@ pub(crate) fn start_open_or_configure_session(
         };
         shared_ok.upsert_session(WebSessionMeta {
             session_id,
+            owner_surface,
             device_id: p.get(9).copied().unwrap_or("").to_owned(),
             position: if is_front {
                 CameraPosition::Front
@@ -361,7 +369,7 @@ pub(crate) fn start_open_or_configure_session(
             enable_frame_processor: enable_frame_proc,
         });
         if let Some(sink) = shared_ok.event_sink() {
-            let _ = emit_camera_session_state_changed(sink, SurfaceToken::NULL, session_id, state);
+            let _ = emit_camera_session_state_changed(sink, owner_surface, session_id, state);
         }
         match done_ok.lock().unwrap_or_else(|e| e.into_inner()).take() {
             Some(PendingCameraCallback::OpenSession(f)) => f(Ok(session_id)),
@@ -389,18 +397,19 @@ pub(crate) fn start_open_or_configure_session(
         let Some(sink) = shared_track.event_sink() else {
             return;
         };
+        let owner = shared_track.session_owner(sid);
         match kind {
             1 => {
                 shared_track.mark_session_state(sid, CameraSessionState::Interrupted);
                 let _ = emit_camera_interrupted(
                     sink,
-                    SurfaceToken::NULL,
+                    owner,
                     sid,
                     CameraInterruptionReason::DeviceDisconnected,
                 );
                 let _ = emit_camera_session_state_changed(
                     sink,
-                    SurfaceToken::NULL,
+                    owner,
                     sid,
                     CameraSessionState::Interrupted,
                 );
@@ -409,7 +418,7 @@ pub(crate) fn start_open_or_configure_session(
                 shared_track.mark_session_state(sid, CameraSessionState::Interrupted);
                 let _ = emit_camera_interrupted(
                     sink,
-                    SurfaceToken::NULL,
+                    owner,
                     sid,
                     CameraInterruptionReason::InUseByAnotherClient,
                 );
@@ -418,7 +427,7 @@ pub(crate) fn start_open_or_configure_session(
                 shared_track.mark_session_state(sid, CameraSessionState::Active);
                 let _ = emit_camera_session_state_changed(
                     sink,
-                    SurfaceToken::NULL,
+                    owner,
                     sid,
                     CameraSessionState::Active,
                 );
@@ -445,6 +454,7 @@ pub(crate) fn start_open_or_configure_session(
             token,
             PendingOpSlot {
                 instance_id,
+                owner_surface,
                 session_id,
                 on_done: Arc::clone(&shared_done),
                 staged_listeners: Some(SessionListenerSlot {
@@ -526,6 +536,9 @@ pub(crate) fn cancel_ops(filter: CancelFilter) {
                 }
                 CancelFilter::InstanceSession(inst, sid) => {
                     slot.instance_id == inst && slot.session_id == sid
+                }
+                CancelFilter::InstanceSurface(inst, surf) => {
+                    slot.instance_id == inst && slot.owner_surface == surf
                 }
             },
             |tok, slot| targets.push((tok, Arc::clone(&slot.on_done))),

@@ -50,6 +50,9 @@ pub(super) fn emit_cpp_direct_host(
         }
     }
     let batch = DirectBatchSpec::from_module(m, spec);
+    if m.surface_scoped {
+        writeln!(out, "  virtual void onSurfaceTeardown(NveSurfaceToken /*surface*/) noexcept {{}}");
+    }
     if has_async {
         writeln!(out, "  virtual void cancel(NveSurfaceToken /*surface*/, uint64_t /*request_id*/) {{}}");
     }
@@ -66,9 +69,17 @@ pub(super) fn emit_cpp_direct_host(
     writeln!(out, "    ops_.abi_version = NVE_DIRECT_ABI_VERSION;");
     writeln!(out, "    ops_.struct_size = static_cast<uint32_t>(sizeof({ops}));");
     writeln!(out, "    ops_.interface_id = {svc_const};");
-    writeln!(out, "    ops_.reserved = 0u;");
+    let reserved_val = if m.surface_scoped {
+        "NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED"
+    } else {
+        "0u"
+    };
+    writeln!(out, "    ops_.reserved = {reserved_val};");
     writeln!(out, "    ops_.schema_hash = {hash_const};");
     writeln!(out, "    ops_.host_ctx = &host;");
+    if m.surface_scoped {
+        writeln!(out, "    ops_.on_surface_teardown = &thunk_on_surface_teardown;");
+    }
     for method in &m.methods {
         let f = c_field_ident(&method.name);
         writeln!(out, "    ops_.{f} = &thunk_{f};");
@@ -162,6 +173,12 @@ pub(super) fn emit_cpp_direct_host(
     writeln!(out, " private:");
     for method in &m.methods {
         emit_cpp_host_thunk(out, &pascal, method, spec);
+    }
+    if m.surface_scoped {
+        writeln!(out, "  static void thunk_on_surface_teardown(void* host_ctx, NveSurfaceToken surface) noexcept {{");
+        writeln!(out, "    if (!host_ctx) return;");
+        writeln!(out, "    try {{ static_cast<Hybrid{pascal}Host*>(host_ctx)->onSurfaceTeardown(nve::host::canonicalize_surface_token(surface)); }} catch (...) {{}}");
+        writeln!(out, "  }}");
     }
     if has_async {
         writeln!(out, "  static void thunk_cancel(void* host_ctx, NveSurfaceToken surface, uint64_t request_id) noexcept {{");

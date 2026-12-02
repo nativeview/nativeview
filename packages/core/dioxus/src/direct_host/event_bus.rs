@@ -8,12 +8,28 @@ use std::rc::Rc;
 use dioxus_core::{try_consume_context, use_drop, use_hook};
 use nve_abi::{HostServiceId, NVE_DIRECT_EVENT_FLAG_RETAINED};
 
+/// Session filter value matching every event regardless of payload prefix.
+pub const DIRECT_EVENT_SESSION_UNFILTERED: u32 = 0;
+
+/// Session filter value suppressing all event delivery (for an unbound/idle consumer).
+pub const DIRECT_EVENT_SESSION_UNBOUND: u32 = u32::MAX;
+
+#[inline]
+fn matches_session_filter(filter: u32, payload: &[u8]) -> bool {
+    match filter {
+        DIRECT_EVENT_SESSION_UNFILTERED => true,
+        DIRECT_EVENT_SESSION_UNBOUND => false,
+        sid => payload.len() >= 4 && payload[..4] == sid.to_le_bytes(),
+    }
+}
+
 type DirectEventCallback = Box<dyn FnMut(&[u8])>;
 
 struct SubscriberSlot {
     id: u64,
     service_id: HostServiceId,
     event_id: u32,
+    session_filter: Cell<u32>,
     active: Cell<bool>,
     callback: RefCell<Option<DirectEventCallback>>,
 }
@@ -113,6 +129,16 @@ impl DirectEventSubscription {
         drop(prev);
     }
 
+    /// Dynamically updates the session filter without re-subscribing or allocating.
+    ///
+    /// - `0` ([`DIRECT_EVENT_SESSION_UNFILTERED`]): match all payloads.
+    /// - `u32::MAX` ([`DIRECT_EVENT_SESSION_UNBOUND`]): suppress all delivery.
+    /// - `1..u32::MAX`: require `payload.len() >= 4 && payload[..4] == session_id.to_le_bytes()`.
+    #[inline]
+    pub fn set_session_id(&self, session_id: u32) {
+        self.slot.session_filter.set(session_id);
+    }
+
     #[inline]
     pub fn id(&self) -> u64 {
         self.slot.id
@@ -156,6 +182,24 @@ impl DirectEventBus {
     where
         F: FnMut(&[u8]) + 'static,
     {
+        self.subscribe_for_session(service_id, event_id, DIRECT_EVENT_SESSION_UNFILTERED, callback)
+    }
+
+    /// Subscribes `callback` to `(service_id, event_id)` filtered by `session_id`:
+    /// - `0` ([`DIRECT_EVENT_SESSION_UNFILTERED`]): unfiltered (identical to [`Self::subscribe`]).
+    /// - `u32::MAX` ([`DIRECT_EVENT_SESSION_UNBOUND`]): suppressed until updated via
+    ///   [`DirectEventSubscription::set_session_id`].
+    /// - `1..u32::MAX`: delivered only when `payload.len() >= 4 && payload[..4] == sid.to_le_bytes()`.
+    pub fn subscribe_for_session<F>(
+        &self,
+        service_id: HostServiceId,
+        event_id: u32,
+        session_id: u32,
+        callback: F,
+    ) -> DirectEventSubscription
+    where
+        F: FnMut(&[u8]) + 'static,
+    {
         let (slot, retained_payload) = {
             let mut guard = self.inner.borrow_mut();
             let id = guard.next_id;
@@ -164,6 +208,7 @@ impl DirectEventBus {
                 id,
                 service_id,
                 event_id,
+                session_filter: Cell::new(session_id),
                 active: Cell::new(true),
                 callback: RefCell::new(Some(Box::new(callback))),
             });
@@ -171,7 +216,11 @@ impl DirectEventBus {
             let retained = guard
                 .retained
                 .iter()
-                .find(|r| r.service_id == service_id && r.event_id == event_id)
+                .find(|r| {
+                    r.service_id == service_id
+                        && r.event_id == event_id
+                        && matches_session_filter(session_id, &r.payload)
+                })
                 .map(|r| r.payload.clone());
             (slot, retained)
         };
@@ -255,7 +304,11 @@ impl DirectEventBus {
             let mut scratch = std::mem::take(&mut guard.dispatch_scratch);
             scratch.clear();
             for sub in &guard.subscribers {
-                if sub.service_id == service_id && sub.event_id == event_id && sub.active.get() {
+                if sub.service_id == service_id
+                    && sub.event_id == event_id
+                    && sub.active.get()
+                    && matches_session_filter(sub.session_filter.get(), payload)
+                {
                     scratch.push(Rc::clone(sub));
                 }
             }
@@ -402,13 +455,29 @@ pub fn use_direct_event<F>(service_id: HostServiceId, event_id: u32, handler: F)
 where
     F: FnMut(&[u8]) + 'static,
 {
+    use_direct_session_event(service_id, event_id, DIRECT_EVENT_SESSION_UNFILTERED, handler);
+}
+
+/// Subscribes the current component to session-filtered Direct-FFI push events for
+/// `(service_id, event_id)` where `session_id` follows the [`DirectEventBus::subscribe_for_session`]
+/// convention (`0` = unfiltered, `u32::MAX` = unbound/suppressed, `1..` = LE `u32` payload prefix).
+///
+/// Updating `session_id` across re-renders mutates the filter in place with zero re-subscription.
+pub fn use_direct_session_event<F>(
+    service_id: HostServiceId,
+    event_id: u32,
+    session_id: u32,
+    handler: F,
+) where
+    F: FnMut(&[u8]) + 'static,
+{
     let mut handler = Some(handler);
     let state = use_hook(|| {
         let bus = try_consume_context::<DirectEventBus>();
         let sub = bus.as_ref().and_then(|b| {
             handler
                 .take()
-                .map(|cb| b.subscribe(service_id, event_id, cb))
+                .map(|cb| b.subscribe_for_session(service_id, event_id, session_id, cb))
         });
         Rc::new(RefCell::new(DirectEventHookState {
             bus,
@@ -425,6 +494,7 @@ where
         let mut st = state.borrow_mut();
         if st.key == (service_id, event_id) {
             if let Some(ref sub) = st.sub {
+                sub.set_session_id(session_id);
                 sub.replace_callback(cb);
             }
         } else {
@@ -433,7 +503,8 @@ where
             let old = st.sub.take();
             drop(st);
             drop(old);
-            let next_sub = bus.map(|b| b.subscribe(service_id, event_id, cb));
+            let next_sub =
+                bus.map(|b| b.subscribe_for_session(service_id, event_id, session_id, cb));
             state.borrow_mut().sub = next_sub;
         }
     }

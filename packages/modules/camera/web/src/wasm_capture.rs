@@ -53,6 +53,7 @@ pub(crate) fn recording_progress_count() -> usize {
 pub(crate) fn start_take_photo(
     token: u64,
     instance_id: u64,
+    owner_surface: SurfaceToken,
     session_id: u32,
     opts: &PhotoCaptureOptions,
     cb: PendingCameraCallback,
@@ -97,6 +98,7 @@ pub(crate) fn start_take_photo(
             token,
             PendingOpSlot {
                 instance_id,
+                owner_surface,
                 session_id,
                 on_done: Arc::clone(&shared_done),
                 staged_listeners: None,
@@ -127,6 +129,7 @@ pub(crate) fn start_take_photo(
 
 pub(crate) fn start_recording(
     instance_id: u64,
+    owner_surface: SurfaceToken,
     session_id: u32,
     opts: &RecordingOptions,
     shared: Arc<WebCameraShared>,
@@ -140,7 +143,7 @@ pub(crate) fn start_recording(
             if let Some(sink) = shared_prog.event_sink() {
                 let _ = emit_camera_recording_progress(
                     sink,
-                    SurfaceToken::NULL,
+                    owner_surface,
                     sid,
                     dur_ms.max(0.0) as u64,
                     bytes.max(0.0) as u64,
@@ -156,7 +159,7 @@ pub(crate) fn start_recording(
         if let Some(sink) = shared.event_sink() {
             let _ = emit_camera_error(
                 sink,
-                SurfaceToken::NULL,
+                owner_surface,
                 session_id,
                 status.as_i32().unsigned_abs(),
                 &name,
@@ -212,6 +215,7 @@ pub(crate) fn resume_recording(instance_id: u64, session_id: u32) -> Result<(), 
 pub(crate) fn stop_recording(
     token: u64,
     instance_id: u64,
+    owner_surface: SurfaceToken,
     session_id: u32,
     cb: PendingCameraCallback,
 ) -> Result<u64, (NveModStatus, PendingCameraCallback)> {
@@ -257,6 +261,7 @@ pub(crate) fn stop_recording(
             token,
             PendingOpSlot {
                 instance_id,
+                owner_surface,
                 session_id,
                 on_done: Arc::clone(&shared_done),
                 staged_listeners: None,

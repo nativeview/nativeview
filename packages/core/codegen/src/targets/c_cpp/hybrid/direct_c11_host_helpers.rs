@@ -63,7 +63,12 @@ fn emit_c11_init_host_ops(out: &mut CodeWriter, mod_snake: &str, m: &HybridModul
     writeln!(out, "  _nve_ops->abi_version = NVE_DIRECT_ABI_VERSION;");
     writeln!(out, "  _nve_ops->struct_size = (uint32_t)sizeof(*_nve_ops);");
     writeln!(out, "  _nve_ops->interface_id = {svc_const};");
-    writeln!(out, "  _nve_ops->reserved = 0u;");
+    let reserved_expr = if m.surface_scoped {
+        "NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED"
+    } else {
+        "0u"
+    };
+    writeln!(out, "  _nve_ops->reserved = {reserved_expr};");
     writeln!(out, "  _nve_ops->schema_hash = {hash_const};");
     writeln!(out, "  _nve_ops->host_ctx = _nve_host_ctx;");
     writeln!(out, "}}");

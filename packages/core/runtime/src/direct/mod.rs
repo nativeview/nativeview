@@ -120,13 +120,15 @@ impl DirectSurfaceBinding {
     /// Step 3 of the 6-step reload / teardown contract:
     /// deactivate `env_ctx`, unregister `token` from `DirectEventHub`, invalidate all in-flight
     /// async slots for `token` (invoking host `cancel_fn` strictly outside slab locks while
-    /// holding host-ops leases), and drop queued stale completions/events — all BEFORE `old_app`
-    /// is destroyed or `dlclose`d. Leases in `state.leases` stay alive until `Drop` (AFTER `old_app` drops).
+    /// holding host-ops leases), notify all registered `surface_scoped = true` host modules,
+    /// and drop queued stale completions/events — all BEFORE `old_app` is destroyed or `dlclose`d.
+    /// Leases in `state.leases` stay alive until `Drop` (AFTER `old_app` drops).
     pub fn deactivate_and_invalidate(&self) {
         if self.state.active.swap(false, Ordering::AcqRel) {
             let token = self.state.token;
             let _ = DirectEventHub::global().unregister_surface(token);
             let _ = DirectAsyncSlab::global().invalidate_surface(token);
+            DirectHostRegistry::global().notify_surface_teardown(token);
             self.state.queue.clear();
         }
     }

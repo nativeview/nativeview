@@ -80,7 +80,8 @@ pub use nve_tables::transform::{
 };
 pub use direct_host::{
     try_use_direct_event_bus, try_use_direct_host, use_direct_event, use_direct_event_bus,
-    use_direct_host, DirectEventBus, DirectEventSubscription, DirectHostHandle,
+    use_direct_host, use_direct_session_event, DirectEventBus, DirectEventSubscription,
+    DirectHostHandle, DIRECT_EVENT_SESSION_UNBOUND, DIRECT_EVENT_SESSION_UNFILTERED,
 };
 pub use nve_app::{DioxusAppSpec, DioxusSurfaceApp};
 pub use runtime_app::{DioxusRuntimeApp, HostEventEmitter, HostProps};
@@ -179,7 +180,8 @@ pub mod prelude {
     };
     pub use crate::direct_host::{
         try_use_direct_event_bus, try_use_direct_host, use_direct_event, use_direct_event_bus,
-        use_direct_host, DirectEventBus, DirectEventSubscription, DirectHostHandle,
+        use_direct_host, use_direct_session_event, DirectEventBus, DirectEventSubscription,
+        DirectHostHandle, DIRECT_EVENT_SESSION_UNBOUND, DIRECT_EVENT_SESSION_UNFILTERED,
     };
     pub use crate::signal_archive::{
         use_register_signal, use_register_slot, use_signal_registry, SignalRegistration,

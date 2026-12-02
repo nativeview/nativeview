@@ -69,6 +69,7 @@ struct WebHostBridgeOwner {
 impl OwnedHostBridge for WebHostBridgeOwner {
     fn cancel_before_drop(&mut self) {
         let _ = self.services.cancel_pending();
+        self.services.notify_surface_teardown();
     }
 }
 

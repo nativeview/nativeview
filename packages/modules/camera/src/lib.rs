@@ -25,7 +25,7 @@ pub mod table;
 use std::mem::{offset_of, size_of};
 use std::sync::Arc;
 
-use nve_abi::{NveModStatus, OwnedHostOps};
+use nve_abi::{NveModStatus, OwnedHostOps, SurfaceToken};
 use nve_host_services::{ServiceError, ServiceSlot, ServiceSlotId, SLOT_CAMERA};
 
 pub use frame::{
@@ -221,6 +221,14 @@ pub trait CameraBackend: Send + Sync {
     fn list_devices(&self) -> Result<Vec<CameraDeviceInfo>, ServiceError>;
     fn list_formats(&self, device_id: &str) -> Result<Vec<CameraFormatInfo>, ServiceError>;
     fn open_session(&self, config: CameraSessionConfig) -> Result<u32, ServiceError>;
+    fn open_session_for_surface(
+        &self,
+        _surface: SurfaceToken,
+        config: CameraSessionConfig,
+    ) -> Result<u32, ServiceError> {
+        self.open_session(config)
+    }
+    fn on_surface_teardown(&self, _surface: SurfaceToken) {}
     fn configure_session(
         &self,
         session_id: u32,
@@ -255,79 +263,122 @@ struct OwnedBackendAdapter<B: CameraBackend + ?Sized>(Arc<B>);
 
 impl<B: CameraBackend + ?Sized> generated::CameraBackend for OwnedBackendAdapter<B> {
     #[inline]
-    fn capabilities(&self) -> Result<CameraCapabilities, NveModStatus> {
+    fn capabilities(&self, _surface: SurfaceToken) -> Result<CameraCapabilities, NveModStatus> {
         self.0.capabilities().map_err(NveModStatus::from)
     }
 
     #[inline]
-    fn check_permission(&self, include_audio: bool) -> Result<CameraPermissionState, NveModStatus> {
+    fn check_permission(
+        &self,
+        _surface: SurfaceToken,
+        include_audio: bool,
+    ) -> Result<CameraPermissionState, NveModStatus> {
         self.0
             .check_permission(include_audio)
             .map_err(NveModStatus::from)
     }
 
     #[inline]
-    fn list_devices(&self) -> Result<Vec<CameraDeviceInfo>, NveModStatus> {
+    fn list_devices(&self, _surface: SurfaceToken) -> Result<Vec<CameraDeviceInfo>, NveModStatus> {
         self.0.list_devices().map_err(NveModStatus::from)
     }
 
     #[inline]
-    fn list_formats(&self, device_id: &str) -> Result<Vec<CameraFormatInfo>, NveModStatus> {
+    fn list_formats(
+        &self,
+        _surface: SurfaceToken,
+        device_id: &str,
+    ) -> Result<Vec<CameraFormatInfo>, NveModStatus> {
         self.0.list_formats(device_id).map_err(NveModStatus::from)
     }
 
     #[inline]
-    fn set_active(&self, session_id: u32, active: bool) -> Result<(), NveModStatus> {
+    fn set_active(
+        &self,
+        _surface: SurfaceToken,
+        session_id: u32,
+        active: bool,
+    ) -> Result<(), NveModStatus> {
         self.0
             .set_active(session_id, active)
             .map_err(NveModStatus::from)
     }
 
     #[inline]
-    fn close_session(&self, session_id: u32) -> Result<(), NveModStatus> {
+    fn close_session(&self, _surface: SurfaceToken, session_id: u32) -> Result<(), NveModStatus> {
         self.0.close_session(session_id).map_err(NveModStatus::from)
     }
 
     #[inline]
-    fn set_zoom(&self, session_id: u32, zoom: f32) -> Result<(), NveModStatus> {
+    fn set_zoom(
+        &self,
+        _surface: SurfaceToken,
+        session_id: u32,
+        zoom: f32,
+    ) -> Result<(), NveModStatus> {
         self.0
             .set_zoom(session_id, zoom)
             .map_err(NveModStatus::from)
     }
 
     #[inline]
-    fn set_torch(&self, session_id: u32, mode: CameraTorchMode) -> Result<(), NveModStatus> {
+    fn set_torch(
+        &self,
+        _surface: SurfaceToken,
+        session_id: u32,
+        mode: CameraTorchMode,
+    ) -> Result<(), NveModStatus> {
         self.0
             .set_torch(session_id, mode)
             .map_err(NveModStatus::from)
     }
 
     #[inline]
-    fn focus_point(&self, session_id: u32, x: f32, y: f32) -> Result<(), NveModStatus> {
+    fn focus_point(
+        &self,
+        _surface: SurfaceToken,
+        session_id: u32,
+        x: f32,
+        y: f32,
+    ) -> Result<(), NveModStatus> {
         self.0
             .focus_point(session_id, x, y)
             .map_err(NveModStatus::from)
     }
 
     #[inline]
-    fn set_exposure_bias(&self, session_id: u32, ev: f32) -> Result<(), NveModStatus> {
+    fn set_exposure_bias(
+        &self,
+        _surface: SurfaceToken,
+        session_id: u32,
+        ev: f32,
+    ) -> Result<(), NveModStatus> {
         self.0
             .set_exposure_bias(session_id, ev)
             .map_err(NveModStatus::from)
     }
 
     #[inline]
-    fn pause_recording(&self, session_id: u32) -> Result<(), NveModStatus> {
+    fn pause_recording(&self, _surface: SurfaceToken, session_id: u32) -> Result<(), NveModStatus> {
         self.0
             .pause_recording(session_id)
             .map_err(NveModStatus::from)
     }
 
     #[inline]
-    fn resume_recording(&self, session_id: u32) -> Result<(), NveModStatus> {
+    fn resume_recording(
+        &self,
+        _surface: SurfaceToken,
+        session_id: u32,
+    ) -> Result<(), NveModStatus> {
         self.0
             .resume_recording(session_id)
             .map_err(NveModStatus::from)
+    }
+
+    #[inline]
+    fn on_surface_teardown(&self, surface: SurfaceToken) {
+        self.0.on_surface_teardown(surface);
     }
 }
 
@@ -335,6 +386,7 @@ impl<B: CameraBackend + ?Sized> generated::CameraAsyncBackend for OwnedBackendAd
     #[inline]
     fn request_permission(
         &self,
+        _surface: SurfaceToken,
         include_audio: bool,
         on_done: Box<dyn FnOnce(Result<CameraPermissionState, NveModStatus>) + Send>,
     ) -> Option<u64> {
@@ -349,16 +401,22 @@ impl<B: CameraBackend + ?Sized> generated::CameraAsyncBackend for OwnedBackendAd
     #[inline]
     fn open_session(
         &self,
+        surface: SurfaceToken,
         config: CameraSessionConfig,
         on_done: Box<dyn FnOnce(Result<u32, NveModStatus>) + Send>,
     ) -> Option<u64> {
-        on_done(self.0.open_session(config).map_err(NveModStatus::from));
+        on_done(
+            self.0
+                .open_session_for_surface(surface, config)
+                .map_err(NveModStatus::from),
+        );
         None
     }
 
     #[inline]
     fn configure_session(
         &self,
+        _surface: SurfaceToken,
         session_id: u32,
         config: CameraSessionConfig,
         on_done: Box<dyn FnOnce(Result<(), NveModStatus>) + Send>,
@@ -374,6 +432,7 @@ impl<B: CameraBackend + ?Sized> generated::CameraAsyncBackend for OwnedBackendAd
     #[inline]
     fn take_photo(
         &self,
+        _surface: SurfaceToken,
         session_id: u32,
         opts: PhotoCaptureOptions,
         on_done: Box<dyn FnOnce(Result<CapturedPhoto, NveModStatus>) + Send>,
@@ -389,6 +448,7 @@ impl<B: CameraBackend + ?Sized> generated::CameraAsyncBackend for OwnedBackendAd
     #[inline]
     fn start_recording(
         &self,
+        _surface: SurfaceToken,
         session_id: u32,
         opts: RecordingOptions,
         on_done: Box<dyn FnOnce(Result<(), NveModStatus>) + Send>,
@@ -404,6 +464,7 @@ impl<B: CameraBackend + ?Sized> generated::CameraAsyncBackend for OwnedBackendAd
     #[inline]
     fn stop_recording(
         &self,
+        _surface: SurfaceToken,
         session_id: u32,
         on_done: Box<dyn FnOnce(Result<RecordedVideo, NveModStatus>) + Send>,
     ) -> Option<u64> {

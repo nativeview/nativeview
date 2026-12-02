@@ -254,7 +254,8 @@ pub struct RecordedVideo {
     name = "Camera",
     binding = "direct",
     impl = "host",
-    interface_id = 0x0019
+    interface_id = 0x0019,
+    surface_scoped = true
 )]
 pub trait CameraSpec {
     /// Returns the host's native camera capability flags (8-byte POD, 0-alloc).

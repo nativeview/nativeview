@@ -172,6 +172,9 @@ fn emit_wire_client_sync_method(
         qualify_super_type(&method.return_type)
     };
     write!(out, "{vis}fn {mname}(&self");
+    if !for_rust_impl && m.surface_scoped {
+        write!(out, ", _surface: nve_abi::SurfaceToken");
+    }
     for p in &method.params {
         write!(out, ", {}: {}", rust_ident(&p.name), qualify_super_param_type(&p.ty));
     }
@@ -213,6 +216,9 @@ fn emit_wire_client_async_method(
         qualify_super_type(&method.return_type)
     };
     write!(out, "{vis}fn {mname}(&self");
+    if !for_rust_impl && m.surface_scoped {
+        write!(out, ", _surface: nve_abi::SurfaceToken");
+    }
     for p in &method.params {
         write!(out, ", {}: {}", rust_ident(&p.name), qualify_super_param_type(&p.ty));
     }
@@ -374,6 +380,9 @@ fn emit_wire_sync_dispatcher(
             "    pub fn dispatch_{snake}_wire<B: super::{pascal}Backend + ?Sized>("
         );
         writeln!(out, "        backend: &B,");
+        if m.surface_scoped {
+            writeln!(out, "        surface: nve_abi::SurfaceToken,");
+        }
     } else if m.stateless {
         writeln!(out, "    pub fn dispatch_{snake}_wire<B: super::{pascal}Hybrid>(");
     } else {
@@ -398,11 +407,12 @@ fn emit_wire_sync_dispatcher(
         writeln!(out, "            {mid} => {{");
         let args = emit_dispatch_req_decode(out, "                ", &method.params, &req_shape, spec);
         let call = if is_host {
-            if args.is_empty() {
-                format!("backend.{mn}()")
-            } else {
-                format!("backend.{mn}({})", args.join(", "))
+            let mut host_args = Vec::new();
+            if m.surface_scoped {
+                host_args.push("surface".to_owned());
             }
+            host_args.extend(args.iter().cloned());
+            format!("backend.{mn}({})", host_args.join(", "))
         } else if m.stateless {
             format!("<B as super::{pascal}Hybrid>::{mn}({})", args.join(", "))
         } else {
@@ -441,6 +451,9 @@ fn emit_wire_async_dispatcher(
         "    pub fn dispatch_{snake}_wire_async<B: super::{pascal}AsyncBackend + ?Sized>("
     );
     writeln!(out, "        backend: &B,");
+    if m.surface_scoped {
+        writeln!(out, "        surface: nve_abi::SurfaceToken,");
+    }
     writeln!(out, "        method_id: u32,");
     writeln!(out, "        req: &[u8],");
     writeln!(out, "        on_done: nve_abi::codec::TransportDoneFn,");
@@ -497,7 +510,11 @@ fn emit_wire_async_dispatcher(
         writeln!(out, "                        {RESULT}::Err(_nve_e) => on_done({RESULT}::Err({map_e})),");
         writeln!(out, "                    }}");
         writeln!(out, "                }});");
-        let mut call_a = args;
+        let mut call_a = Vec::new();
+        if m.surface_scoped {
+            call_a.push("surface".to_owned());
+        }
+        call_a.extend(args);
         call_a.push("_nve_cb".to_owned());
         writeln!(out, "                let _ = backend.{mn}({});", call_a.join(", "));
         writeln!(out, "            }}");

@@ -143,6 +143,9 @@ pub(super) fn emit_box_host_ops(
             );
         }
         let mut args = Vec::new();
+        if m.surface_scoped {
+            args.push("_nve_surface.canonicalize()".to_owned());
+        }
         for (idx, p) in method.params.iter().enumerate() {
             let a = emit_rust_direct_param_decode(
                 out,
@@ -219,6 +222,41 @@ pub(super) fn emit_box_host_ops(
         writeln!(out, "    }}");
     }
 
+    if m.surface_scoped {
+        let td_trait = if !sync_methods.is_empty() {
+            format!("{pascal}Backend")
+        } else {
+            format!("{pascal}AsyncBackend")
+        };
+        writeln!(
+            out,
+            "    unsafe extern \"C\" fn _nve_op_on_surface_teardown<B: {trait_bound}>(_nve_host_ctx: *mut ::core::ffi::c_void, _nve_surface: nve_abi::SurfaceToken) {{"
+        );
+        writeln!(out, "        if _nve_host_ctx.is_null() {{ return; }}");
+        writeln!(out, "        let _ = ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| {{");
+        if has_async {
+            writeln!(
+                out,
+                "            let _nve_holder = ::std::sync::Arc::clone(unsafe {{ &*_nve_host_ctx.cast::<::std::sync::Arc<_NveBoxedHost<B>>>() }});"
+            );
+            writeln!(
+                out,
+                "            <B as {td_trait}>::on_surface_teardown(_nve_holder.backend.as_ref(), _nve_surface.canonicalize());"
+            );
+        } else {
+            writeln!(
+                out,
+                "            let _nve_backend = ::std::sync::Arc::clone(unsafe {{ &*_nve_host_ctx.cast::<::std::sync::Arc<B>>() }});"
+            );
+            writeln!(
+                out,
+                "            <B as {td_trait}>::on_surface_teardown(_nve_backend.as_ref(), _nve_surface.canonicalize());"
+            );
+        }
+        writeln!(out, "        }}));");
+        writeln!(out, "    }}");
+    }
+
     if has_async {
         writeln!(out, "    unsafe extern \"C\" fn _nve_op_cancel<B: {trait_bound}>(_nve_host_ctx: *mut ::core::ffi::c_void, _nve_surface: nve_abi::SurfaceToken, _nve_request_id: u64) {{");
         writeln!(out, "        if _nve_host_ctx.is_null() {{ return; }}");
@@ -262,9 +300,20 @@ pub(super) fn emit_box_host_ops(
     writeln!(out, "        abi_version: nve_abi::NVE_DIRECT_ABI_VERSION,");
     writeln!(out, "        struct_size: ::core::mem::size_of::<{ops}>() as u32,");
     writeln!(out, "        interface_id: nve_abi::InterfaceId({svc_const}.0),");
-    writeln!(out, "        reserved: 0,");
+    let reserved_val = if m.surface_scoped {
+        "nve_abi::NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED"
+    } else {
+        "0"
+    };
+    writeln!(out, "        reserved: {reserved_val},");
     writeln!(out, "        schema_hash: {hash_const},");
     writeln!(out, "        host_ctx: _nve_ctx,");
+    if m.surface_scoped {
+        writeln!(
+            out,
+            "        on_surface_teardown: ::core::option::Option::Some(_nve_op_on_surface_teardown::<B>),"
+        );
+    }
     for method in &m.methods {
         let mn = rust_ident(&method.name);
         writeln!(out, "        {mn}: ::core::option::Option::Some(_nve_op_{mn}::<B>),");

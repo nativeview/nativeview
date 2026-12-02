@@ -7,10 +7,14 @@ use core::ffi::c_void;
 use core::mem::size_of;
 use core::ptr::NonNull;
 use core::sync::atomic::{AtomicUsize, Ordering};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
 
-use super::direct::{DirectOpsHeader, NveModStatus, NVE_DIRECT_ABI_VERSION};
+use super::direct::{
+    DirectOpsHeader, NveDirectSurfaceTeardownFn, NveModStatus, NVE_DIRECT_ABI_VERSION,
+};
 use super::owned_ops::{OwnedHostOps, OwnedOpsPin};
+use super::SurfaceToken;
 use crate::id::InterfaceId;
 
 const LEASE_UNREGISTERED_BIT: usize = 1usize << (usize::BITS - 1);
@@ -178,6 +182,7 @@ struct RegisteredOps {
     ops: *const c_void,
     ops_size: usize,
     host_ctx: *const c_void,
+    teardown_fn: Option<NveDirectSurfaceTeardownFn>,
     pin: Option<Arc<OwnedOpsPin>>,
     lease: Arc<RegistryLeaseState>,
 }
@@ -210,6 +215,7 @@ impl DirectHostRegistry {
         Self { entries }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn insert_entry(
         &self,
         interface_id: InterfaceId,
@@ -217,6 +223,7 @@ impl DirectHostRegistry {
         ops: *const c_void,
         ops_size: usize,
         host_ctx: *const c_void,
+        teardown_fn: Option<NveDirectSurfaceTeardownFn>,
         pin: Option<Arc<OwnedOpsPin>>,
     ) -> NveModStatus {
         let replaced = {
@@ -227,6 +234,7 @@ impl DirectHostRegistry {
                 ops,
                 ops_size,
                 host_ctx,
+                teardown_fn,
                 pin,
                 lease: Arc::new(RegistryLeaseState::new()),
             };
@@ -267,12 +275,18 @@ impl DirectHostRegistry {
         if (hdr.struct_size as usize) != ops_size {
             return NveModStatus::InvalidArg;
         }
+        // SAFETY: `ops` is aligned and readable for `ops_size` bytes.
+        let teardown_fn = match unsafe { hdr.extract_surface_teardown_fn(ops, ops_size) } {
+            Ok(f) => f,
+            Err(status) => return status,
+        };
         self.insert_entry(
             owned.interface_id,
             owned.schema_hash,
             ops,
             ops_size,
             owned.pin.host_ctx.cast_const(),
+            teardown_fn,
             Some(Arc::clone(&owned.pin)),
         )
     }
@@ -307,6 +321,11 @@ impl DirectHostRegistry {
         if (hdr.struct_size as usize) != ops_size {
             return NveModStatus::InvalidArg;
         }
+        // SAFETY: `ops` is non-null, aligned, and readable for `ops_size` bytes.
+        let teardown_fn = match unsafe { hdr.extract_surface_teardown_fn(ops, ops_size) } {
+            Ok(f) => f,
+            Err(status) => return status,
+        };
         let host_ctx = if ops_size >= size_of::<DirectOpsHeader>() + size_of::<*const c_void>() {
             // SAFETY: Every `NveMod<Name>HostOps` places `host_ctx: *mut c_void` immediately at
             // offset 24 (aligned to pointer size because 24 is a multiple of 8).
@@ -320,7 +339,15 @@ impl DirectHostRegistry {
         } else {
             core::ptr::null()
         };
-        self.insert_entry(interface_id, schema_hash, ops, ops_size, host_ctx, None)
+        self.insert_entry(
+            interface_id,
+            schema_hash,
+            ops,
+            ops_size,
+            host_ctx,
+            teardown_fn,
+            None,
+        )
     }
 
     /// Unregisters `(interface_id, schema_hash)` iff the currently registered pointer equals `ops`
@@ -472,6 +499,38 @@ impl DirectHostRegistry {
             None
         } else {
             Some(ptr.cast::<T>())
+        }
+    }
+
+    /// Notifies every registered `surface_scoped = true` host-ops entry that `surface` has been
+    /// deactivated, reloaded, or destroyed.
+    ///
+    /// Snapshots `(teardown_fn, host_ctx, keep_alive)` under the registry read lock, releases the
+    /// lock strictly before calling any host FFI callback, and catches panics per entry.
+    pub fn notify_surface_teardown(&self, surface: SurfaceToken) {
+        let surface = surface.canonicalize();
+        if surface.is_null() {
+            return;
+        }
+        let targets: Vec<(NveDirectSurfaceTeardownFn, *mut c_void, HostOpsKeepAlive)> = {
+            let guard = self.entries.read().unwrap_or_else(|e| e.into_inner());
+            let mut out = Vec::new();
+            for e in guard.iter() {
+                if let Some(teardown_fn) = e.teardown_fn {
+                    let keep_alive = HostOpsKeepAlive::from_registry_slot(
+                        e.pin.as_ref().map(Arc::clone),
+                        Arc::clone(&e.lease),
+                    );
+                    out.push((teardown_fn, e.host_ctx.cast_mut(), keep_alive));
+                }
+            }
+            out
+        };
+        for (teardown_fn, host_ctx, _keep_alive) in targets {
+            let _ = catch_unwind(AssertUnwindSafe(|| {
+                // SAFETY: `_keep_alive` pins both the ops table and `host_ctx` for this call.
+                unsafe { teardown_fn(host_ctx, surface) };
+            }));
         }
     }
 }

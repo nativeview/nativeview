@@ -188,6 +188,9 @@ fn emit_jni_direct_host_bridge(
     for method in &m.methods {
         writeln!(out, "  jmethodID mid_{} = nullptr;", c_field_ident(&method.name));
     }
+    if m.surface_scoped {
+        writeln!(out, "  jmethodID mid_on_surface_teardown = nullptr;");
+    }
     if has_async {
         writeln!(out, "  jmethodID mid_cancel = nullptr;");
         writeln!(out, "  std::mutex async_mu;");
@@ -219,6 +222,16 @@ fn emit_jni_direct_host_bridge(
 
     for method in &m.methods {
         emit_jni_host_thunk(out, &bridge, method, spec);
+    }
+    if m.surface_scoped {
+        writeln!(out, "  static void thunk_on_surface_teardown(void* host_ctx, NveSurfaceToken surface) noexcept {{");
+        writeln!(out, "    auto* b = static_cast<{bridge}*>(host_ctx);");
+        writeln!(out, "    if (!b || !b->vm || !b->reg_obj || !b->mid_on_surface_teardown) return;");
+        writeln!(out, "    JniEnvGuard guard(b->vm);");
+        writeln!(out, "    if (!guard) return;");
+        writeln!(out, "    guard.env()->CallVoidMethod(b->reg_obj, b->mid_on_surface_teardown, static_cast<jlong>(pack_surface(surface)));");
+        writeln!(out, "    if (guard.env()->ExceptionCheck()) guard.env()->ExceptionClear();");
+        writeln!(out, "  }}");
     }
     if has_async {
         writeln!(out, "  static void thunk_cancel(void* host_ctx, NveSurfaceToken surface, uint64_t request_id) noexcept {{");
@@ -264,6 +277,10 @@ fn emit_jni_direct_host_bridge(
         writeln!(out, "  b->mid_{f} = env->GetMethodID(cls.get(), \"{disp}\", \"{sig}\");");
         writeln!(out, "  if (!b->mid_{f} || env->ExceptionCheck()) {{ env->DeleteGlobalRef(b->reg_obj); return 0; }}");
     }
+    if m.surface_scoped {
+        writeln!(out, "  b->mid_on_surface_teardown = env->GetMethodID(cls.get(), \"_nveDispatchSurfaceTeardown\", \"(J)V\");");
+        writeln!(out, "  if (!b->mid_on_surface_teardown || env->ExceptionCheck()) {{ env->DeleteGlobalRef(b->reg_obj); return 0; }}");
+    }
     if has_async {
         writeln!(out, "  b->mid_cancel = env->GetMethodID(cls.get(), \"_nveDispatchCancel\", \"(JJ)V\");");
         writeln!(out, "  if (!b->mid_cancel || env->ExceptionCheck()) {{ env->DeleteGlobalRef(b->reg_obj); return 0; }}");
@@ -275,9 +292,17 @@ fn emit_jni_direct_host_bridge(
     writeln!(out, "  b->ops.abi_version = NVE_DIRECT_ABI_VERSION;");
     writeln!(out, "  b->ops.struct_size = static_cast<uint32_t>(sizeof({ops}));");
     writeln!(out, "  b->ops.interface_id = {svc_const};");
-    writeln!(out, "  b->ops.reserved = 0u;");
+    let reserved_val = if m.surface_scoped {
+        "NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED"
+    } else {
+        "0u"
+    };
+    writeln!(out, "  b->ops.reserved = {reserved_val};");
     writeln!(out, "  b->ops.schema_hash = {hash_const};");
     writeln!(out, "  b->ops.host_ctx = b.get();");
+    if m.surface_scoped {
+        writeln!(out, "  b->ops.on_surface_teardown = &{bridge}::thunk_on_surface_teardown;");
+    }
     for method in &m.methods {
         let f = c_field_ident(&method.name);
         writeln!(out, "  b->ops.{f} = &{bridge}::thunk_{f};");

@@ -14,7 +14,6 @@ use nve_abi::{
     NveModStatus, NvePropsRef, SurfaceId, TimestampUs, ValidatedEvents,
 };
 use nve_engine::NveApp;
-use nve_linking::generated::LinkingBackend as _;
 use nve_linking::{
     DirectLinkingClient, EVENT_URL_RECEIVED, NVE_MOD_LINKING_SERVICE_ID,
 };

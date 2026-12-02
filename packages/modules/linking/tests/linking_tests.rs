@@ -15,16 +15,21 @@ use nve_linking::{
 struct GenAdapter(Arc<MemoryLinking>);
 
 impl GeneratedLinkingBackend for GenAdapter {
-    fn open_url(&self, url: &str) -> Result<(), NveModStatus> {
+    fn open_url(&self, _surface: SurfaceToken, url: &str) -> Result<(), NveModStatus> {
         let url = validate_linking_url(url).map_err(NveModStatus::from)?;
         self.0.open_url(url).map_err(NveModStatus::from)
     }
-    fn can_open_url(&self, url: &str) -> Result<bool, NveModStatus> {
+    fn can_open_url(&self, _surface: SurfaceToken, url: &str) -> Result<bool, NveModStatus> {
         let url = validate_linking_url(url).map_err(NveModStatus::from)?;
         self.0.can_open_url(url).map_err(NveModStatus::from)
     }
-    fn take_pending_url(&self) -> Result<Option<String>, NveModStatus> {
-        self.0.take_pending_url().map_err(NveModStatus::from)
+    fn take_pending_url(&self, surface: SurfaceToken) -> Result<Option<String>, NveModStatus> {
+        self.0
+            .take_pending_url_for_surface(surface)
+            .map_err(NveModStatus::from)
+    }
+    fn on_surface_teardown(&self, surface: SurfaceToken) {
+        self.0.on_surface_teardown(surface);
     }
 }
 
@@ -41,7 +46,7 @@ impl ByteTransport for DirectWireLoopback {
         if service_id != NVE_MOD_LINKING_SERVICE_ID.0 {
             return Err(TransportError::Unsupported);
         }
-        dispatch_linking_wire(&self.0, method_id, req, on_reply)
+        dispatch_linking_wire(&self.0, SurfaceToken::NULL, method_id, req, on_reply)
     }
 
     fn call_async(
@@ -90,7 +95,7 @@ fn linking_round_trips_service_slots_direct_c_abi_wire_and_fuzz() {
     let wire = WireLinkingClient::new(DirectWireLoopback(GenAdapter(link_mem.clone())));
     assert!(direct.can_open_url("https://nve.dev").unwrap());
     assert_eq!(direct.open_url("bad url"), Err(NveModStatus::InvalidArg));
-    assert!(wire.can_open_url("https://nve.dev").unwrap());
+    assert!(wire.can_open_url(SurfaceToken::NULL, "https://nve.dev").unwrap());
     assert_eq!(direct.take_pending_url(), Ok(None));
     link_mem.enqueue_launch_url(" nve://launch ").unwrap();
     link_mem.enqueue_launch_url("nve://launch").unwrap();
@@ -98,10 +103,13 @@ fn linking_round_trips_service_slots_direct_c_abi_wire_and_fuzz() {
         link_mem.enqueue_url(&format!("nve://doc/{i}")).unwrap();
     }
     assert_eq!(direct.take_pending_url().unwrap().as_deref(), Some("nve://launch"));
-    assert_eq!(wire.take_pending_url().unwrap().as_deref(), Some("nve://doc/0"));
+    assert_eq!(
+        wire.take_pending_url(SurfaceToken::NULL).unwrap().as_deref(),
+        Some("nve://doc/0")
+    );
     assert_eq!(direct.take_pending_url().unwrap().as_deref(), Some("nve://doc/1"));
     assert_eq!(handle.take_pending_url().unwrap().as_deref(), Some("nve://doc/2"));
-    assert_eq!(wire.take_pending_url(), Ok(None));
+    assert_eq!(wire.take_pending_url(SurfaceToken::NULL), Ok(None));
     assert!(matches!(link_mem.enqueue_url("not a url"), Err(ServiceError::InvalidArg(_))));
 
     // A full queue evicts the oldest entry; one bounded drain empties it.
@@ -128,7 +136,7 @@ fn linking_round_trips_service_slots_direct_c_abi_wire_and_fuzz() {
         let len = i % 64;
         let buf: Vec<u8> = (0..len).map(|_| next_u8()).collect();
         for method in [METHOD_OPEN_URL, METHOD_CAN_OPEN_URL, METHOD_TAKE_PENDING_URL, 99] {
-            let _ = dispatch_linking_wire(&adapter, method, &buf, |_| {});
+            let _ = dispatch_linking_wire(&adapter, SurfaceToken::NULL, method, &buf, |_| {});
         }
     }
 }
@@ -217,4 +225,28 @@ fn native_linking_inbound_queue_sink_and_macos_hook_guard() {
         assert!(native.can_open_url("https://example.com").unwrap());
         assert!(!native.can_open_url("nve-bogus-scheme-rs-xyz://open").unwrap());
     }
+}
+
+#[test]
+fn linking_surface_teardown_discards_only_target_surface_urls_via_c_abi() {
+    use nve_abi::SurfaceId;
+
+    let mem = Arc::new(MemoryLinking::new());
+    let owned_ops = box_linking_backend_host_ops(Arc::clone(&mem));
+    let surf_a = SurfaceToken::new(SurfaceId::from_raw_or_null(5), 1);
+    let surf_b = SurfaceToken::new(SurfaceId::from_raw_or_null(6), 2);
+    let client_a = DirectLinkingClient::from_owned_ops(&owned_ops, surf_a).expect("client a");
+    let client_b = DirectLinkingClient::from_owned_ops(&owned_ops, surf_b).expect("client b");
+
+    mem.enqueue_url("nve://broadcast").unwrap();
+    mem.enqueue_url_for_surface(surf_a, "nve://only-a").unwrap();
+    mem.enqueue_url_for_surface(surf_b, "nve://only-b").unwrap();
+
+    // Tearing down surf_a through the C-ABI ops table drops only surf_a's targeted URLs.
+    owned_ops.notify_surface_teardown(surf_a);
+
+    assert_eq!(client_b.take_pending_url().unwrap().as_deref(), Some("nve://broadcast"));
+    assert_eq!(client_b.take_pending_url().unwrap().as_deref(), Some("nve://only-b"));
+    assert_eq!(client_b.take_pending_url().unwrap(), None);
+    assert_eq!(client_a.take_pending_url().unwrap(), None);
 }

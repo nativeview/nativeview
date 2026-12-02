@@ -134,12 +134,12 @@ pub use sink::{
     LocalAsyncCallback, LocalAsyncTable, NveAsyncBytesDone, NveBytesSink, NveDirectAllocAsyncFn,
     NveDirectCancelAsyncFn, NveDirectCancelFn, NveDirectEventSink, NveDirectEventSinkFn,
     NveDirectGetHostOpsFn, NveDirectHostApi, NveDirectHostEnv, NveDirectRegisterOpsFn,
-    NveDirectRegisterWireBridgeFn, NveDirectUnregisterOpsFn, NveDirectWakeFn,
-    NveDirectWireBridgeFn, NveModStatus, OwnedBatchReplies, OwnedHostOps, StaticAsyncCallback,
-    SurfaceToken, SurfaceToken as NveSurfaceToken, NVE_DIRECT_ABI_VERSION,
+    NveDirectRegisterWireBridgeFn, NveDirectSurfaceTeardownFn, NveDirectUnregisterOpsFn,
+    NveDirectWakeFn, NveDirectWireBridgeFn, NveModStatus, OwnedBatchReplies, OwnedHostOps,
+    StaticAsyncCallback, SurfaceToken, SurfaceToken as NveSurfaceToken, NVE_DIRECT_ABI_VERSION,
     NVE_DIRECT_BATCH_HEADER_SIZE, NVE_DIRECT_BATCH_MAX_BYTES, NVE_DIRECT_BATCH_MAX_OPS,
     NVE_DIRECT_BATCH_NO_OP_INDEX, NVE_DIRECT_BATCH_VERSION, NVE_DIRECT_EVENT_FLAG_RETAINED,
-    NVE_DIRECT_METHOD_SUBMIT_BATCH, NVE_IFACE_DIRECT_HOST,
+    NVE_DIRECT_METHOD_SUBMIT_BATCH, NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED, NVE_IFACE_DIRECT_HOST,
 };
 pub use style_types::{ColorRgba, Dimension, EdgeInsets, FlexAlign, FlexDirection, FlexJustify};
 #[cfg(feature = "wire")]

@@ -204,10 +204,12 @@ pub(super) fn emit_direct_client_execute_batch_impl(
     batch: &DirectBatchSpec<'_>,
 ) {
     let err_ty = rust_batch_err_type(&batch.err_kind, "");
+    let surf_sig = if batch.module.surface_scoped { ", surface: nve_abi::SurfaceToken" } else { "" };
+    let surf_expr = if batch.module.surface_scoped { "surface.canonicalize()" } else { "self.surface" };
     if batch.has_replies {
         writeln!(
             out,
-            "    fn execute_batch(&self, cmds: &[u8], on_replies: &mut dyn ::core::ops::FnMut(&[u8])) -> {RESULT}<(), nve_abi::BatchError<{err_ty}>> {{"
+            "    fn execute_batch(&self{surf_sig}, cmds: &[u8], on_replies: &mut dyn ::core::ops::FnMut(&[u8])) -> {RESULT}<(), nve_abi::BatchError<{err_ty}>> {{"
         );
         writeln!(
             out,
@@ -230,7 +232,7 @@ pub(super) fn emit_direct_client_execute_batch_impl(
             );
             writeln!(out, "        let _nve_outer = nve_abi::with_bytes_sink_once(|_nve_b| {{ _nve_ok_called = true; if _nve_b.len() > nve_abi::NVE_DIRECT_BATCH_MAX_BYTES || nve_abi::codec::ByteSink::put_raw(&mut _nve_ok_buf, _nve_b).is_err() {{ _nve_ok_overflow = true; }} }}, |_nve_ok_cb, _nve_ok_ctx| {{");
             writeln!(out, "            nve_abi::with_bytes_sink_once(|_nve_eb| {{ _nve_err_msg = ::core::option::Option::Some(::std::string::String::from_utf8_lossy(_nve_eb).into_owned()); }}, |_nve_err_cb, _nve_err_ctx| unsafe {{");
-            writeln!(out, "                _nve_fn(_nve_ops.host_ctx, self.surface, nve_abi::slab_ptr(cmds), cmds.len(), &mut _nve_fop, ::core::option::Option::Some(_nve_ok_cb), _nve_ok_ctx, ::core::option::Option::Some(_nve_err_cb), _nve_err_ctx)");
+            writeln!(out, "                _nve_fn(_nve_ops.host_ctx, {surf_expr}, nve_abi::slab_ptr(cmds), cmds.len(), &mut _nve_fop, ::core::option::Option::Some(_nve_ok_cb), _nve_ok_ctx, ::core::option::Option::Some(_nve_err_cb), _nve_err_ctx)");
             writeln!(out, "            }})");
             writeln!(out, "        }});");
             writeln!(out, "        let _nve_st = match _nve_outer {{ {RESULT}::Ok({RESULT}::Ok(_s)) => _s, _ => return {RESULT}::Err(nve_abi::BatchError::protocol(nve_abi::NveModStatus::Codec)) }};");
@@ -245,7 +247,7 @@ pub(super) fn emit_direct_client_execute_batch_impl(
             writeln!(out, "        {RESULT}::Ok(())");
         } else {
             let map_op = rust_batch_map_op_err_closure(&batch.err_kind, "");
-            writeln!(out, "        let _nve_st = match nve_abi::with_bytes_sink_once(|_nve_b| {{ _nve_ok_called = true; if _nve_b.len() > nve_abi::NVE_DIRECT_BATCH_MAX_BYTES || nve_abi::codec::ByteSink::put_raw(&mut _nve_ok_buf, _nve_b).is_err() {{ _nve_ok_overflow = true; }} }}, |_nve_ok_cb, _nve_ok_ctx| unsafe {{ _nve_fn(_nve_ops.host_ctx, self.surface, nve_abi::slab_ptr(cmds), cmds.len(), &mut _nve_fop, ::core::option::Option::Some(_nve_ok_cb), _nve_ok_ctx) }}) {{ {RESULT}::Ok(_s) => _s, {RESULT}::Err(_) => return {RESULT}::Err(nve_abi::BatchError::protocol(nve_abi::NveModStatus::Codec)) }};");
+            writeln!(out, "        let _nve_st = match nve_abi::with_bytes_sink_once(|_nve_b| {{ _nve_ok_called = true; if _nve_b.len() > nve_abi::NVE_DIRECT_BATCH_MAX_BYTES || nve_abi::codec::ByteSink::put_raw(&mut _nve_ok_buf, _nve_b).is_err() {{ _nve_ok_overflow = true; }} }}, |_nve_ok_cb, _nve_ok_ctx| unsafe {{ _nve_fn(_nve_ops.host_ctx, {surf_expr}, nve_abi::slab_ptr(cmds), cmds.len(), &mut _nve_fop, ::core::option::Option::Some(_nve_ok_cb), _nve_ok_ctx) }}) {{ {RESULT}::Ok(_s) => _s, {RESULT}::Err(_) => return {RESULT}::Err(nve_abi::BatchError::protocol(nve_abi::NveModStatus::Codec)) }};");
             writeln!(out, "        if _nve_st < 0 {{");
             writeln!(out, "            if _nve_ok_called {{ return {RESULT}::Err(nve_abi::BatchError::protocol(nve_abi::NveModStatus::Codec)); }}");
             writeln!(out, "            let _nve_oi = (_nve_fop != nve_abi::NVE_DIRECT_BATCH_NO_OP_INDEX).then_some(_nve_fop);");
@@ -260,7 +262,7 @@ pub(super) fn emit_direct_client_execute_batch_impl(
     } else {
         writeln!(
             out,
-            "    fn execute_batch(&self, cmds: &[u8]) -> {RESULT}<(), nve_abi::BatchError<{err_ty}>> {{"
+            "    fn execute_batch(&self{surf_sig}, cmds: &[u8]) -> {RESULT}<(), nve_abi::BatchError<{err_ty}>> {{"
         );
         writeln!(out, "        if cmds.is_empty() {{ return {RESULT}::Ok(()); }}");
         writeln!(out, "        let _nve_ops = unsafe {{ &*self.ops }};");
@@ -271,13 +273,13 @@ pub(super) fn emit_direct_client_execute_batch_impl(
         if batch.uses_err_sink() {
             writeln!(
                 out,
-                "        nve_abi::direct_call_batch_void_string_err(|_nve_fop, _nve_err_cb, _nve_err_ctx| unsafe {{ _nve_fn(_nve_ops.host_ctx, self.surface, nve_abi::slab_ptr(cmds), cmds.len(), _nve_fop, ::core::option::Option::Some(_nve_err_cb), _nve_err_ctx) }})"
+                "        nve_abi::direct_call_batch_void_string_err(|_nve_fop, _nve_err_cb, _nve_err_ctx| unsafe {{ _nve_fn(_nve_ops.host_ctx, {surf_expr}, nve_abi::slab_ptr(cmds), cmds.len(), _nve_fop, ::core::option::Option::Some(_nve_err_cb), _nve_err_ctx) }})"
             );
         } else {
             let map_op = rust_batch_map_op_err_closure(&batch.err_kind, "");
             writeln!(
                 out,
-                "        nve_abi::direct_call_batch_void(|_nve_fop| unsafe {{ _nve_fn(_nve_ops.host_ctx, self.surface, nve_abi::slab_ptr(cmds), cmds.len(), _nve_fop) }}, {map_op})"
+                "        nve_abi::direct_call_batch_void(|_nve_fop| unsafe {{ _nve_fn(_nve_ops.host_ctx, {surf_expr}, nve_abi::slab_ptr(cmds), cmds.len(), _nve_fop) }}, {map_op})"
             );
         }
         writeln!(out, "    }}");
@@ -329,11 +331,16 @@ pub(super) fn emit_box_host_ops_batch_fn(
             "            let _nve_backend = unsafe {{ &*_nve_host_ctx.cast::<::std::sync::Arc<B>>() }};"
         );
     }
+    let surf_arg = if batch.module.surface_scoped {
+        ", _nve_surface.canonicalize()"
+    } else {
+        ""
+    };
     if batch.has_replies {
         writeln!(out, "            let mut _nve_sent = false;");
         writeln!(
             out,
-            "            let _nve_res = <B as {pascal}Backend>::execute_batch(_nve_backend.as_ref(), _nve_cmds, &mut |_nve_replies| {{"
+            "            let _nve_res = <B as {pascal}Backend>::execute_batch(_nve_backend.as_ref(){surf_arg}, _nve_cmds, &mut |_nve_replies| {{"
         );
         writeln!(
             out,
@@ -352,7 +359,7 @@ pub(super) fn emit_box_host_ops_batch_fn(
     } else {
         writeln!(
             out,
-            "            match <B as {pascal}Backend>::execute_batch(_nve_backend.as_ref(), _nve_cmds) {{"
+            "            match <B as {pascal}Backend>::execute_batch(_nve_backend.as_ref(){surf_arg}, _nve_cmds) {{"
         );
         writeln!(out, "                {RESULT}::Ok(()) => nve_abi::NveModStatus::Ok.as_i32(),");
         writeln!(out, "                {RESULT}::Err(_nve_be) => match _nve_be {{");

@@ -1,0 +1,153 @@
+//! Tests for opt-in `surface_scoped = true` Direct-FFI codegen across all targets.
+
+use nve_codegen::{generate_hybrid_all, parse_hybrid_rust_spec, HybridTarget};
+
+const SPEC_PLAIN: &str = r#"
+#[nve_hybrid_module(name = "Probe", binding = "direct", impl = "host", interface_id = 0x5501)]
+pub trait Probe {
+    fn ping(&self, x: u32) -> Result<u32, NveModStatus>;
+    async fn fetch(&self, key: &str) -> Result<String, NveModStatus>;
+}
+"#;
+
+const SPEC_EXPLICIT_FALSE: &str = r#"
+#[nve_hybrid_module(name = "Probe", binding = "direct", impl = "host", interface_id = 0x5501, surface_scoped = false)]
+pub trait Probe {
+    fn ping(&self, x: u32) -> Result<u32, NveModStatus>;
+    async fn fetch(&self, key: &str) -> Result<String, NveModStatus>;
+}
+"#;
+
+const SPEC_SURFACE_SCOPED: &str = r#"
+#[nve_hybrid_module(name = "Probe", binding = "direct", impl = "host", interface_id = 0x5501, surface_scoped = true)]
+pub trait Probe {
+    fn ping(&self, x: u32) -> Result<u32, NveModStatus>;
+    async fn fetch(&self, key: &str) -> Result<String, NveModStatus>;
+}
+"#;
+
+#[test]
+fn surface_scoped_false_has_zero_overhead_and_matches_default() {
+    let default_spec = parse_hybrid_rust_spec(SPEC_PLAIN).expect("parse plain");
+    let false_spec = parse_hybrid_rust_spec(SPEC_EXPLICIT_FALSE).expect("parse explicit false");
+    assert!(!default_spec.modules[0].surface_scoped);
+    assert!(!false_spec.modules[0].surface_scoped);
+    assert_eq!(
+        default_spec.modules[0].schema_hash(&default_spec),
+        false_spec.modules[0].schema_hash(&false_spec)
+    );
+
+    let default_outputs =
+        generate_hybrid_all(&default_spec, HybridTarget::ALL).expect("generate plain");
+    let false_outputs =
+        generate_hybrid_all(&false_spec, HybridTarget::ALL).expect("generate false");
+    let default_files: Vec<_> = default_outputs.iter().flat_map(|o| &o.files).collect();
+    let false_files: Vec<_> = false_outputs.iter().flat_map(|o| &o.files).collect();
+    assert_eq!(default_files.len(), false_files.len());
+    for (a, b) in default_files.iter().zip(false_files.iter()) {
+        assert_eq!(a.relative_path, b.relative_path);
+        assert_eq!(a.content, b.content);
+        assert!(
+            !a.content.contains("on_surface_teardown"),
+            "non-surface_scoped target {} must not mention on_surface_teardown",
+            a.relative_path
+        );
+        assert!(
+            !a.content.contains("onSurfaceTeardown"),
+            "non-surface_scoped target {} must not mention onSurfaceTeardown",
+            a.relative_path
+        );
+        assert!(
+            !a.content.contains("NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED"),
+            "non-surface_scoped target {} must not set surface-scoped flag",
+            a.relative_path
+        );
+    }
+}
+
+#[test]
+fn surface_scoped_true_emits_teardown_and_surface_forwarding_across_targets() {
+    let plain_spec = parse_hybrid_rust_spec(SPEC_PLAIN).expect("parse plain");
+    let scoped_spec = parse_hybrid_rust_spec(SPEC_SURFACE_SCOPED).expect("parse surface_scoped");
+    assert!(scoped_spec.modules[0].surface_scoped);
+    assert_ne!(
+        plain_spec.modules[0].schema_hash(&plain_spec),
+        scoped_spec.modules[0].schema_hash(&scoped_spec),
+        "toggling surface_scoped must change schema_hash"
+    );
+
+    let outputs =
+        generate_hybrid_all(&scoped_spec, HybridTarget::ALL).expect("generate surface_scoped");
+    let files: Vec<_> = outputs.iter().flat_map(|o| &o.files).collect();
+    let find = |suffix: &str| -> &str {
+        &files
+            .iter()
+            .find(|f| f.relative_path.ends_with(suffix))
+            .unwrap_or_else(|| panic!("missing generated file ending in {suffix}"))
+            .content
+    };
+
+    let rust = find(".generated.rs");
+    assert!(rust.contains("fn ping(&self, surface: nve_abi::SurfaceToken, x: u32)"));
+    assert!(rust.contains("fn fetch(&self, surface: nve_abi::SurfaceToken, key: &str,"));
+    assert!(rust.contains("fn on_surface_teardown(&self, _surface: nve_abi::SurfaceToken) {}"));
+    assert!(rust.contains(
+        "pub on_surface_teardown: ::core::option::Option<nve_abi::NveDirectSurfaceTeardownFn>"
+    ));
+    assert!(rust.contains("NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED"));
+    assert!(rust.contains("impl DirectProbeClient"));
+    assert!(rust.contains("pub fn dispatch_probe_wire<B: super::ProbeBackend + ?Sized>(\n        backend: &B,\n        surface: nve_abi::SurfaceToken,"));
+
+    let c_hdr = find("HybridAbi.generated.h");
+    assert!(c_hdr.contains("NveDirectSurfaceTeardownFn on_surface_teardown;"));
+    assert!(c_hdr.contains("NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED"));
+    let c_wire = find("HybridWire.generated.h");
+    assert!(c_wire.contains("_nve_ops->reserved = NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED;"));
+
+    let cpp_hdr = find(".generated.hpp");
+    assert!(cpp_hdr.contains("virtual void onSurfaceTeardown(NveSurfaceToken /*surface*/) noexcept {}"));
+    assert!(cpp_hdr.contains("ops_.on_surface_teardown = &thunk_on_surface_teardown;"));
+
+    let swift = find(".generated.swift");
+    assert!(swift.contains("func onSurfaceTeardown(surface: NveSurfaceToken)"));
+    assert!(swift.contains("NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED"));
+
+    let kt = find(".generated.kt");
+    assert!(kt.contains("fun onSurfaceTeardown(surfaceToken: Long) {}"));
+
+    let jni = find(".generated.cpp");
+    assert!(jni.contains("thunk_on_surface_teardown"));
+    assert!(jni.contains("NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED"));
+
+    let dart = find(".generated.dart");
+    assert!(dart.contains("void onSurfaceTeardown(NveSurfaceToken surface) {}"));
+    assert!(dart.contains("nveDirectOpsFlagSurfaceScoped"));
+
+    let ts = find(".generated.ts");
+    assert!(ts.contains("onSurfaceTeardown?(surfaceToken: bigint): void;"));
+}
+
+#[test]
+fn surface_scoped_true_rejected_on_rust_impl_or_vtable_binding() {
+    let rust_impl = r#"
+#[nve_hybrid_module(name = "BadRust", binding = "direct", impl = "rust", surface_scoped = true)]
+pub trait BadRust {
+    fn ping(&self) -> u32;
+}
+"#;
+    assert!(
+        parse_hybrid_rust_spec(rust_impl).is_err(),
+        "surface_scoped = true must be rejected for impl = \"rust\""
+    );
+
+    let vtable_binding = r#"
+#[nve_hybrid_module(name = "BadVtable", binding = "vtable", impl = "host", surface_scoped = true)]
+pub trait BadVtable {
+    fn ping(&self) -> u32;
+}
+"#;
+    assert!(
+        parse_hybrid_rust_spec(vtable_binding).is_err(),
+        "surface_scoped = true must be rejected for binding = \"vtable\""
+    );
+}

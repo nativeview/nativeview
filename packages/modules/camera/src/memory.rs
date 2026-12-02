@@ -3,13 +3,14 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
+use nve_abi::{NveDirectEventSink, SurfaceToken};
 use nve_host_services::ServiceError;
 
 use crate::generated::{
-    CameraCapabilities, CameraDeviceInfo, CameraFormatInfo, CameraLensKind, CameraPermissionState,
-    CameraPixelFormatKind, CameraPosition, CameraSessionConfig, CameraSessionState,
-    CameraStabilizationMode, CameraTorchMode, CapturedPhoto, PhotoCaptureOptions, RecordedVideo,
-    RecordingOptions,
+    emit_camera_session_state_changed, CameraCapabilities, CameraDeviceInfo, CameraFormatInfo,
+    CameraLensKind, CameraPermissionState, CameraPixelFormatKind, CameraPosition,
+    CameraSessionConfig, CameraSessionState, CameraStabilizationMode, CameraTorchMode,
+    CapturedPhoto, PhotoCaptureOptions, RecordedVideo, RecordingOptions,
 };
 use crate::negotiate::{
     clamp_exposure_bias, clamp_fps, clamp_zoom, negotiate_format, select_device,
@@ -19,6 +20,7 @@ use crate::CameraBackend;
 #[derive(Debug, Clone)]
 pub struct MemorySessionSnapshot {
     pub session_id: u32,
+    pub owner_surface: SurfaceToken,
     pub device_id: String,
     pub format_id: u32,
     pub state: CameraSessionState,
@@ -43,6 +45,7 @@ struct MemoryCameraState {
     devices: Vec<CameraDeviceInfo>,
     formats: BTreeMap<String, Vec<CameraFormatInfo>>,
     sessions: BTreeMap<u32, MemorySessionSnapshot>,
+    event_sink: Option<NveDirectEventSink>,
     next_session_id: u32,
     photo_seq: u64,
 }
@@ -177,10 +180,15 @@ impl MemoryCameraBackend {
                 devices,
                 formats,
                 sessions: BTreeMap::new(),
+                event_sink: None,
                 next_session_id: 1,
                 photo_seq: 0,
             }),
         }
+    }
+
+    pub fn set_event_sink(&self, sink: Option<NveDirectEventSink>) {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).event_sink = sink;
     }
 
     pub fn set_permission(
@@ -213,6 +221,7 @@ impl MemoryCameraBackend {
     fn resolve_session_snapshot(
         st: &MemoryCameraState,
         session_id: u32,
+        owner_surface: SurfaceToken,
         config: &CameraSessionConfig,
         preserved_exposure_bias: f32,
     ) -> Result<MemorySessionSnapshot, ServiceError> {
@@ -257,6 +266,7 @@ impl MemoryCameraBackend {
         };
         Ok(MemorySessionSnapshot {
             session_id,
+            owner_surface: owner_surface.canonicalize(),
             device_id: dev.id.clone(),
             format_id,
             state: if config.active {
@@ -331,17 +341,33 @@ impl CameraBackend for MemoryCameraBackend {
     }
 
     fn open_session(&self, config: CameraSessionConfig) -> Result<u32, ServiceError> {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if st.permission != CameraPermissionState::Granted {
-            return Err(ServiceError::PermissionDenied);
+        self.open_session_for_surface(SurfaceToken::NULL, config)
+    }
+
+    fn open_session_for_surface(
+        &self,
+        surface: SurfaceToken,
+        config: CameraSessionConfig,
+    ) -> Result<u32, ServiceError> {
+        let owner_surface = surface.canonicalize();
+        let (id, state, sink) = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if st.permission != CameraPermissionState::Granted {
+                return Err(ServiceError::PermissionDenied);
+            }
+            if st.sessions.len() >= usize::from(st.capabilities.max_concurrent_sessions) {
+                return Err(ServiceError::InvalidArg("max concurrent sessions reached".into()));
+            }
+            let id = st.next_session_id;
+            let snap = Self::resolve_session_snapshot(&st, id, owner_surface, &config, 0.0)?;
+            let state = snap.state;
+            st.next_session_id = st.next_session_id.wrapping_add(1).max(1);
+            st.sessions.insert(id, snap);
+            (id, state, st.event_sink)
+        };
+        if let Some(sink) = sink {
+            let _ = emit_camera_session_state_changed(sink, owner_surface, id, state);
         }
-        if st.sessions.len() >= usize::from(st.capabilities.max_concurrent_sessions) {
-            return Err(ServiceError::InvalidArg("max concurrent sessions reached".into()));
-        }
-        let id = st.next_session_id;
-        let snap = Self::resolve_session_snapshot(&st, id, &config, 0.0)?;
-        st.next_session_id = st.next_session_id.wrapping_add(1).max(1);
-        st.sessions.insert(id, snap);
         Ok(id)
     }
 
@@ -357,30 +383,76 @@ impl CameraBackend for MemoryCameraBackend {
                 "cannot reconfigure session while recording is active".into(),
             ));
         }
+        let owner_surface = prev.owner_surface;
         let preserved_ev = prev.exposure_bias;
-        let snap = Self::resolve_session_snapshot(&st, session_id, &config, preserved_ev)?;
+        let snap =
+            Self::resolve_session_snapshot(&st, session_id, owner_surface, &config, preserved_ev)?;
         st.sessions.insert(session_id, snap);
         Ok(())
     }
 
     fn set_active(&self, session_id: u32, active: bool) -> Result<(), ServiceError> {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let sess = st.sessions.get_mut(&session_id).ok_or(ServiceError::NotFound)?;
-        sess.active = active;
-        sess.state = if active {
-            CameraSessionState::Active
-        } else {
-            CameraSessionState::Ready
+        let (owner_surface, next_state, sink) = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let sess = st.sessions.get_mut(&session_id).ok_or(ServiceError::NotFound)?;
+            sess.active = active;
+            sess.state = if active {
+                CameraSessionState::Active
+            } else {
+                CameraSessionState::Ready
+            };
+            (sess.owner_surface, sess.state, st.event_sink)
         };
+        if let Some(sink) = sink {
+            let _ = emit_camera_session_state_changed(sink, owner_surface, session_id, next_state);
+        }
         Ok(())
     }
 
     fn close_session(&self, session_id: u32) -> Result<(), ServiceError> {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.sessions
-            .remove(&session_id)
-            .map(|_| ())
-            .ok_or(ServiceError::NotFound)
+        let (owner_surface, sink) = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let removed = st.sessions.remove(&session_id).ok_or(ServiceError::NotFound)?;
+            (removed.owner_surface, st.event_sink)
+        };
+        if let Some(sink) = sink {
+            let _ = emit_camera_session_state_changed(
+                sink,
+                owner_surface,
+                session_id,
+                CameraSessionState::Closed,
+            );
+        }
+        Ok(())
+    }
+
+    fn on_surface_teardown(&self, surface: SurfaceToken) {
+        let surface = surface.canonicalize();
+        if surface.is_null() {
+            return;
+        }
+        let (closed_ids, sink) = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let ids: Vec<u32> = st
+                .sessions
+                .iter()
+                .filter_map(|(&sid, snap)| (snap.owner_surface == surface).then_some(sid))
+                .collect();
+            for &sid in &ids {
+                st.sessions.remove(&sid);
+            }
+            (ids, st.event_sink)
+        };
+        if let Some(sink) = sink {
+            for sid in closed_ids {
+                let _ = emit_camera_session_state_changed(
+                    sink,
+                    surface,
+                    sid,
+                    CameraSessionState::Closed,
+                );
+            }
+        }
     }
 
     fn set_zoom(&self, session_id: u32, zoom: f32) -> Result<(), ServiceError> {

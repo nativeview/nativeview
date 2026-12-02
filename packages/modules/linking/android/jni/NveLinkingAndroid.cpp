@@ -87,6 +87,10 @@ class AndroidLinkingHost final : public nve::hybrid::HybridLinkingHost {
 
   std::optional<std::string> takePendingUrl(NveSurfaceToken surface) override { return incoming.take(surface); }
 
+  void onSurfaceTeardown(NveSurfaceToken surface) noexcept override {
+    if (surface.surface_id != 0u) incoming.discard_surface(surface.surface_id);
+  }
+
   JavaBridge java;
   nve::linking_cxx::IncomingUrls incoming;
 };

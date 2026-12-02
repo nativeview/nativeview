@@ -160,6 +160,7 @@ HybridFileSpec {
             implementation: Rust,
             emit_wire: true,
             stateless: false,
+            surface_scoped: false,
             methods: [
                 HybridMethodSpec {
                     name: "open",

@@ -9,7 +9,7 @@
 
 use core::ffi::c_void;
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use nve_abi::{
@@ -35,6 +35,14 @@ const MAX_QUEUED_COMPLETIONS: usize = 4096;
 
 static NEXT_TARGET_ID: AtomicUsize = AtomicUsize::new(1);
 static NEXT_ASYNC_REQ_ID: AtomicU64 = AtomicU64::new(1);
+static NEXT_SURFACE_GEN: AtomicU32 = AtomicU32::new(1);
+
+pub(crate) fn next_web_surface_gen() -> u32 {
+    loop {
+        let g = NEXT_SURFACE_GEN.fetch_add(1, Ordering::Relaxed);
+        if g != 0 { return g; }
+    }
+}
 
 fn next_target_id() -> usize {
     loop {
@@ -148,6 +156,15 @@ impl WebDirectOps {
             core::ptr::null()
         }
     }
+
+    fn notify_surface_teardown(&self, surface: SurfaceToken) {
+        self.camera.notify_surface_teardown(surface);
+        self.clipboard.notify_surface_teardown(surface);
+        self.system_env.notify_surface_teardown(surface);
+        self.linking.notify_surface_teardown(surface);
+        self.haptics.notify_surface_teardown(surface);
+        self.desktop_menu.notify_surface_teardown(surface);
+    }
 }
 
 struct WebDirectQueues {
@@ -161,12 +178,14 @@ pub(crate) struct WebDirectState {
     target_id: usize,
     surface: SurfaceToken,
     active: AtomicBool,
+    teardown_notified: AtomicBool,
     ops: WebDirectOps,
     queues: Mutex<WebDirectQueues>,
 }
 
 impl WebDirectState {
     pub(crate) fn new(
+        surface: SurfaceToken,
         camera: Arc<WebCamera>,
         clipboard: Arc<WebClipboard>,
         system_env: Arc<WebSystemEnv>,
@@ -175,10 +194,13 @@ impl WebDirectState {
         desktop_menu: Arc<WebDesktopMenu>,
     ) -> Arc<Self> {
         let target_id = next_target_id();
+        let canon = surface.canonicalize();
+        let surface = if canon.is_null() { SurfaceToken::new(SurfaceId::ROOT, next_web_surface_gen()) } else { canon };
         let state = Arc::new(Self {
             target_id,
-            surface: SurfaceToken::new(SurfaceId::ROOT, 1),
+            surface,
             active: AtomicBool::new(true),
+            teardown_notified: AtomicBool::new(false),
             ops: WebDirectOps::new(camera, clipboard, system_env, linking, haptics, desktop_menu),
             queues: Mutex::new(WebDirectQueues {
                 completions: VecDeque::with_capacity(16),
@@ -186,10 +208,7 @@ impl WebDirectState {
                 on_ready: None,
             }),
         });
-        targets_map()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(target_id, Arc::downgrade(&state));
+        targets_map().lock().unwrap_or_else(|e| e.into_inner()).insert(target_id, Arc::downgrade(&state));
         state
     }
 
@@ -229,10 +248,7 @@ impl WebDirectState {
     #[cfg(any(all(target_arch = "wasm32", feature = "dev"), test))]
     pub(crate) fn in_flight_count(&self) -> usize {
         let guard = async_slots_map().lock().unwrap_or_else(|e| e.into_inner());
-        guard
-            .values()
-            .filter(|slot| slot.target_id == self.target_id)
-            .count()
+        guard.values().filter(|slot| slot.target_id == self.target_id).count()
     }
 
     pub(crate) fn drain_into(
@@ -273,6 +289,13 @@ impl WebDirectState {
             }
         }
         count
+    }
+
+    /// Invokes every registered `surface_scoped = true` ops teardown callback at most once.
+    pub(crate) fn notify_surface_teardown(&self) {
+        if !self.teardown_notified.swap(true, Ordering::AcqRel) {
+            self.ops.notify_surface_teardown(self.surface);
+        }
     }
 
     fn push_completion(&self, item: WebDirectCompletion) {
@@ -328,26 +351,17 @@ impl WebDirectState {
     }
 
     fn trigger_wake(&self) {
-        let wake = self
-            .queues
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .on_ready
-            .clone();
-        if let Some(cb) = wake {
-            cb();
-        }
+        let wake = self.queues.lock().unwrap_or_else(|e| e.into_inner()).on_ready.clone();
+        if let Some(cb) = wake { cb(); }
     }
 }
 
 impl Drop for WebDirectState {
     fn drop(&mut self) {
         self.active.store(false, Ordering::Release);
-        targets_map()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&self.target_id);
+        targets_map().lock().unwrap_or_else(|e| e.into_inner()).remove(&self.target_id);
         let _ = self.cancel_pending();
+        self.notify_surface_teardown();
     }
 }
 
@@ -381,19 +395,8 @@ unsafe extern "C" fn web_direct_alloc_async_slot(
         return 0;
     }
     let req_id = next_async_req_id();
-    async_slots_map()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(
-            req_id,
-            WebAsyncSlot {
-                target_id,
-                surface: surface.canonicalize(),
-                local_req_id,
-                cancel_fn,
-                cancel_ctx,
-            },
-        );
+    let slot = WebAsyncSlot { target_id, surface: surface.canonicalize(), local_req_id, cancel_fn, cancel_ctx };
+    async_slots_map().lock().unwrap_or_else(|e| e.into_inner()).insert(req_id, slot);
     req_id
 }
 
@@ -401,23 +404,12 @@ unsafe extern "C" fn web_direct_cancel_async_slot(env_ctx: *mut c_void, request_
     let target_id = env_ctx as usize;
     // Pin `WebDirectState` (and `self.ops`) before invoking `cancel_fn`; if the target has
     // already been dropped, bail out so `slot.cancel_ctx` is never dereferenced after free.
-    let Some(_keep_alive) = lookup_target(target_id) else {
-        return NveModStatus::NotFound.as_i32();
-    };
+    let Some(_keep_alive) = lookup_target(target_id) else { return NveModStatus::NotFound.as_i32(); };
     let removed = {
         let mut map = async_slots_map().lock().unwrap_or_else(|e| e.into_inner());
-        if map
-            .get(&request_id)
-            .is_some_and(|slot| slot.target_id == target_id)
-        {
-            map.remove(&request_id)
-        } else {
-            None
-        }
+        if map.get(&request_id).is_some_and(|slot| slot.target_id == target_id) { map.remove(&request_id) } else { None }
     };
-    let Some(slot) = removed else {
-        return NveModStatus::NotFound.as_i32();
-    };
+    let Some(slot) = removed else { return NveModStatus::NotFound.as_i32(); };
     if let Some(cancel) = slot.cancel_fn {
         // SAFETY: `cancel` / `cancel_ctx` remain valid while `_keep_alive` holds `WebDirectOps`.
         unsafe { cancel(slot.cancel_ctx, slot.surface, request_id) };
@@ -432,29 +424,15 @@ unsafe extern "C" fn web_direct_async_done(
     ptr: *const u8,
     len: usize,
 ) {
-    let slot = async_slots_map()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .remove(&request_id);
-    let Some(slot) = slot else {
-        return;
-    };
-    let Some(state) = lookup_target(slot.target_id) else {
-        return;
-    };
-    if !state.active.load(Ordering::Acquire) {
-        return;
-    }
+    let Some(slot) = async_slots_map().lock().unwrap_or_else(|e| e.into_inner()).remove(&request_id) else { return; };
+    let Some(state) = lookup_target(slot.target_id) else { return; };
+    if !state.active.load(Ordering::Acquire) { return; }
     // SAFETY: Direct-FFI callee guarantees `(ptr, len)` is valid for reads during this call.
     let (status, payload) = match unsafe { sink_bytes(ptr, len) } {
         Some(bytes) => (status, bytes.to_vec()),
         None => (NveModStatus::Codec.as_i32(), Vec::new()),
     };
-    state.push_completion(WebDirectCompletion {
-        local_req_id: slot.local_req_id,
-        status,
-        payload,
-    });
+    state.push_completion(WebDirectCompletion { local_req_id: slot.local_req_id, status, payload });
 }
 
 unsafe extern "C" fn web_direct_wake(env_ctx: *mut c_void) {
@@ -467,7 +445,7 @@ unsafe extern "C" fn web_direct_wake(env_ctx: *mut c_void) {
 
 unsafe extern "C" fn web_direct_event_emit(
     sink_ctx: *mut c_void,
-    _target: SurfaceToken,
+    target: SurfaceToken,
     service_id: HostServiceId,
     event_id: u32,
     flags: u32,
@@ -480,15 +458,14 @@ unsafe extern "C" fn web_direct_event_emit(
     if !state.active.load(Ordering::Acquire) {
         return NveModStatus::Cancelled.as_i32();
     }
+    let target = target.canonicalize();
+    if !target.is_null() && target != state.surface {
+        return NveModStatus::NotFound.as_i32();
+    }
     // SAFETY: Direct-FFI caller guarantees `(ptr, len)` is readable for the call duration.
     let Some(bytes) = (unsafe { sink_bytes(ptr, len) }) else {
         return NveModStatus::Codec.as_i32();
     };
-    state.push_event(WebDirectEvent {
-        service_id,
-        event_id,
-        flags,
-        payload: bytes.to_vec(),
-    });
+    state.push_event(WebDirectEvent { service_id, event_id, flags, payload: bytes.to_vec() });
     NveModStatus::Ok.as_i32()
 }

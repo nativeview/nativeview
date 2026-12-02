@@ -27,8 +27,13 @@ use nve_test_support::{assert_counts_only_this_thread, count_allocs};
 nve_test_support::install_counting_allocator!();
 
 fn sample_meta(session_id: u32) -> WebSessionMeta {
+    sample_meta_for(session_id, SurfaceToken::NULL)
+}
+
+fn sample_meta_for(session_id: u32, owner_surface: SurfaceToken) -> WebSessionMeta {
     WebSessionMeta {
         session_id,
+        owner_surface,
         device_id: "dev-1".into(),
         position: CameraPosition::Front,
         width: 1280,
@@ -266,35 +271,45 @@ fn multi_instance_isolation_rejects_foreign_session_mutations() {
 
     // Surface B MUST be rejected with NotFound for every sync & async session operation on sid.
     assert_eq!(
-        GeneratedCameraBackend::set_active(surface_b.as_ref(), sid, false),
+        GeneratedCameraBackend::set_active(surface_b.as_ref(), SurfaceToken::NULL, sid, false),
         Err(NveModStatus::NotFound)
     );
     assert_eq!(
-        GeneratedCameraBackend::close_session(surface_b.as_ref(), sid),
+        GeneratedCameraBackend::close_session(surface_b.as_ref(), SurfaceToken::NULL, sid),
         Err(NveModStatus::NotFound)
     );
     assert_eq!(
-        GeneratedCameraBackend::set_zoom(surface_b.as_ref(), sid, 2.0),
+        GeneratedCameraBackend::set_zoom(surface_b.as_ref(), SurfaceToken::NULL, sid, 2.0),
         Err(NveModStatus::NotFound)
     );
     assert_eq!(
-        GeneratedCameraBackend::set_torch(surface_b.as_ref(), sid, CameraTorchMode::On),
+        GeneratedCameraBackend::set_torch(
+            surface_b.as_ref(),
+            SurfaceToken::NULL,
+            sid,
+            CameraTorchMode::On,
+        ),
         Err(NveModStatus::NotFound)
     );
     assert_eq!(
-        GeneratedCameraBackend::focus_point(surface_b.as_ref(), sid, 0.5, 0.5),
+        GeneratedCameraBackend::focus_point(surface_b.as_ref(), SurfaceToken::NULL, sid, 0.5, 0.5),
         Err(NveModStatus::NotFound)
     );
     assert_eq!(
-        GeneratedCameraBackend::set_exposure_bias(surface_b.as_ref(), sid, 0.5),
+        GeneratedCameraBackend::set_exposure_bias(
+            surface_b.as_ref(),
+            SurfaceToken::NULL,
+            sid,
+            0.5,
+        ),
         Err(NveModStatus::NotFound)
     );
     assert_eq!(
-        GeneratedCameraBackend::pause_recording(surface_b.as_ref(), sid),
+        GeneratedCameraBackend::pause_recording(surface_b.as_ref(), SurfaceToken::NULL, sid),
         Err(NveModStatus::NotFound)
     );
     assert_eq!(
-        GeneratedCameraBackend::resume_recording(surface_b.as_ref(), sid),
+        GeneratedCameraBackend::resume_recording(surface_b.as_ref(), SurfaceToken::NULL, sid),
         Err(NveModStatus::NotFound)
     );
     assert!(surface_b.read_latest_frame_rgba(sid).is_none());
@@ -307,12 +322,14 @@ fn multi_instance_isolation_rejects_foreign_session_mutations() {
     };
     GeneratedCameraAsyncBackend::configure_session(
         surface_b.as_ref(),
+        SurfaceToken::NULL,
         sid,
         sample_config(),
         push_unit(Arc::clone(&async_status)),
     );
     GeneratedCameraAsyncBackend::start_recording(
         surface_b.as_ref(),
+        SurfaceToken::NULL,
         sid,
         RecordingOptions {
             output_path: "clip.webm".into(),
@@ -326,6 +343,7 @@ fn multi_instance_isolation_rejects_foreign_session_mutations() {
     let out_photo = Arc::clone(&async_status);
     GeneratedCameraAsyncBackend::take_photo(
         surface_b.as_ref(),
+        SurfaceToken::NULL,
         sid,
         PhotoCaptureOptions {
             flash: CameraFlashMode::Off,
@@ -339,6 +357,7 @@ fn multi_instance_isolation_rejects_foreign_session_mutations() {
     let out_stop = Arc::clone(&async_status);
     GeneratedCameraAsyncBackend::stop_recording(
         surface_b.as_ref(),
+        SurfaceToken::NULL,
         sid,
         Box::new(move |r| out_stop.lock().unwrap().push(r.unwrap_err())),
     );
@@ -354,15 +373,76 @@ fn multi_instance_isolation_rejects_foreign_session_mutations() {
 
     // Surface A still owns and can mutate & close its own session.
     assert_eq!(
-        GeneratedCameraBackend::set_active(surface_a.as_ref(), sid, false),
+        GeneratedCameraBackend::set_active(surface_a.as_ref(), SurfaceToken::NULL, sid, false),
         Ok(())
     );
     assert_eq!(
-        GeneratedCameraBackend::close_session(surface_a.as_ref(), sid),
+        GeneratedCameraBackend::close_session(surface_a.as_ref(), SurfaceToken::NULL, sid),
         Ok(())
     );
     assert_eq!(
-        GeneratedCameraBackend::close_session(surface_a.as_ref(), sid),
+        GeneratedCameraBackend::close_session(surface_a.as_ref(), SurfaceToken::NULL, sid),
         Err(NveModStatus::NotFound)
     );
+}
+
+#[test]
+fn web_camera_routes_session_events_to_owner_surface_and_tears_down_per_surface() {
+    use nve_abi::{HostServiceId, NveDirectEventSink, SurfaceId};
+    use nve_camera::{CameraEvent, NVE_MOD_CAMERA_SERVICE_ID};
+
+    let cam = Arc::new(WebCamera::headless());
+    let log = Arc::new(Mutex::new(Vec::<(SurfaceToken, CameraEvent)>::new()));
+    unsafe extern "C" fn capture_emit(
+        ctx: *mut core::ffi::c_void,
+        target: SurfaceToken,
+        service_id: HostServiceId,
+        event_id: u32,
+        _flags: u32,
+        ptr: *const u8,
+        len: usize,
+    ) -> i32 {
+        assert_eq!(service_id, NVE_MOD_CAMERA_SERVICE_ID);
+        // SAFETY: Direct-FFI emit contract guarantees `(ptr, len)` is readable for the call.
+        let bytes = if len == 0 { &[][..] } else { unsafe { core::slice::from_raw_parts(ptr, len) } };
+        let ev = CameraEvent::read_direct(event_id, bytes).expect("decode camera event");
+        // SAFETY: `ctx` points to `log` kept alive for the test's duration.
+        let log = unsafe { &*ctx.cast::<Mutex<Vec<(SurfaceToken, CameraEvent)>>>() };
+        log.lock().unwrap().push((target, ev));
+        NveModStatus::Ok.as_i32()
+    }
+    cam.set_event_sink(Some(NveDirectEventSink {
+        sink_ctx: Arc::as_ptr(&log).cast_mut().cast(),
+        emit_fn: Some(capture_emit),
+    }));
+
+    let surf_a = SurfaceToken::new(SurfaceId::from_raw_or_null(3), 1);
+    let surf_b = SurfaceToken::new(SurfaceId::from_raw_or_null(4), 2);
+    cam.insert_headless_session(sample_meta_for(101, surf_a));
+    cam.insert_headless_session(sample_meta_for(202, surf_b));
+
+    let owned_ops = box_camera_host_ops(Arc::clone(&cam));
+    let client_a = DirectCameraClient::from_owned_ops(&owned_ops, surf_a).expect("client a");
+    let client_b = DirectCameraClient::from_owned_ops(&owned_ops, surf_b).expect("client b");
+
+    client_a.set_active(101, false).unwrap();
+    client_b.set_active(202, false).unwrap();
+
+    // Generic C-ABI surface teardown for surf_a closes ONLY session 101.
+    owned_ops.notify_surface_teardown(surf_a);
+    assert_eq!(client_a.set_active(101, true), Err(NveModStatus::NotFound));
+    assert_eq!(client_b.set_active(202, true), Ok(()));
+
+    let events = log.lock().unwrap();
+    assert!(events.iter().any(|(t, ev)| {
+        *t == surf_a && matches!(ev, CameraEvent::SessionStateChanged { session_id: 101, state: CameraSessionState::Ready })
+    }));
+    assert!(events.iter().any(|(t, ev)| {
+        *t == surf_a && matches!(ev, CameraEvent::SessionStateChanged { session_id: 101, state: CameraSessionState::Closed })
+    }));
+    assert!(events.iter().any(|(t, ev)| {
+        *t == surf_b && matches!(ev, CameraEvent::SessionStateChanged { session_id: 202, state: CameraSessionState::Active })
+    }));
+    assert!(events.iter().all(|(t, _)| !t.is_null()));
+    cam.set_event_sink(None);
 }

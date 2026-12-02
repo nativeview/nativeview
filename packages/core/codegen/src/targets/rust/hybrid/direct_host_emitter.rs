@@ -84,11 +84,16 @@ fn emit_direct_client(
 
     writeln!(out, "{GENERATED_ALLOW_ATTR}");
     writeln!(out, "impl {client} {{");
+    let expected_reserved = if m.surface_scoped {
+        "nve_abi::NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED"
+    } else {
+        "0"
+    };
     writeln!(out, "    fn validate_ops(ops: *const {ops}) -> bool {{");
     writeln!(out, "        if ops.is_null() || !ops.is_aligned() {{ return false; }}");
     writeln!(
         out,
-        "        unsafe {{ nve_abi::DirectOpsHeader::validate_prefix(ops.cast(), nve_abi::InterfaceId({svc_const}.0), {hash_const}, ::core::mem::size_of::<{ops}>()) }}"
+        "        unsafe {{ nve_abi::DirectOpsHeader::validate_prefix(ops.cast(), nve_abi::InterfaceId({svc_const}.0), {hash_const}, ::core::mem::size_of::<{ops}>()) && (*ops).reserved == {expected_reserved} }}"
     );
     writeln!(out, "    }}");
     writeln!(out);
@@ -177,6 +182,47 @@ fn emit_direct_client(
     }
     writeln!(out, "        }})");
     writeln!(out, "    }}");
+    if m.surface_scoped {
+        for method in sync_methods {
+            let mn = rust_ident(&method.name);
+            let mut sig_p = String::new();
+            let mut call_p = String::from("self, self.surface");
+            for p in &method.params {
+                let pn = rust_ident(&p.name);
+                sig_p.push_str(&format!(", {pn}: {}", rust_param_type(&p.ty)));
+                call_p.push_str(&format!(", {pn}"));
+            }
+            writeln!(out, "    #[inline]");
+            writeln!(
+                out,
+                "    pub fn {mn}(&self{sig_p}) -> {} {{ <Self as {pascal}Backend>::{mn}({call_p}) }}",
+                rust_owned_type(&method.return_type)
+            );
+        }
+        for method in async_methods {
+            let mn = rust_ident(&method.name);
+            let ret_ty = rust_owned_type(&method.return_type);
+            let mut sig_p = String::new();
+            let mut call_p = String::from("self, self.surface");
+            for p in &method.params {
+                let pn = rust_ident(&p.name);
+                sig_p.push_str(&format!(", {pn}: {}", rust_param_type(&p.ty)));
+                call_p.push_str(&format!(", {pn}"));
+            }
+            writeln!(out, "    #[inline]");
+            writeln!(
+                out,
+                "    pub fn {mn}(&self{sig_p}, on_done: ::std::boxed::Box<dyn ::core::ops::FnOnce({ret_ty}) + ::core::marker::Send>) -> ::core::option::Option<u64> {{ <Self as {pascal}AsyncBackend>::{mn}({call_p}, on_done) }}"
+            );
+        }
+        if has_async {
+            writeln!(out, "    #[inline]");
+            writeln!(
+                out,
+                "    pub fn cancel(&self, request_id: u64) {{ <Self as {pascal}AsyncBackend>::cancel(self, request_id) }}"
+            );
+        }
+    }
     let batch = DirectBatchSpec::from_module(m, spec);
     if let Some(ref b) = batch {
         writeln!(out);
@@ -189,7 +235,13 @@ fn emit_direct_client(
         writeln!(out, "{GENERATED_ALLOW_ATTR}");
         writeln!(out, "impl {pascal}Backend for {client} {{");
         for method in sync_methods {
-            emit_direct_client_sync_method(out, method, spec);
+            emit_direct_client_sync_method(out, m.surface_scoped, method, spec);
+        }
+        if m.surface_scoped {
+            writeln!(out, "    fn on_surface_teardown(&self, surface: nve_abi::SurfaceToken) {{");
+            writeln!(out, "        let _nve_ops = unsafe {{ &*self.ops }};");
+            writeln!(out, "        if let ::core::option::Option::Some(_nve_td) = _nve_ops.on_surface_teardown {{ unsafe {{ _nve_td(_nve_ops.host_ctx, surface.canonicalize()) }}; }}");
+            writeln!(out, "    }}");
         }
         if let Some(ref b) = batch {
             emit_direct_client_execute_batch_impl(out, b);
@@ -201,7 +253,13 @@ fn emit_direct_client(
         writeln!(out, "{GENERATED_ALLOW_ATTR}");
         writeln!(out, "impl {pascal}AsyncBackend for {client} {{");
         for method in async_methods {
-            emit_direct_client_async_method(out, &pascal, method, spec);
+            emit_direct_client_async_method(out, &pascal, m.surface_scoped, method, spec);
+        }
+        if m.surface_scoped && sync_methods.is_empty() {
+            writeln!(out, "    fn on_surface_teardown(&self, surface: nve_abi::SurfaceToken) {{");
+            writeln!(out, "        let _nve_ops = unsafe {{ &*self.ops }};");
+            writeln!(out, "        if let ::core::option::Option::Some(_nve_td) = _nve_ops.on_surface_teardown {{ unsafe {{ _nve_td(_nve_ops.host_ctx, surface.canonicalize()) }}; }}");
+            writeln!(out, "    }}");
         }
         writeln!(out, "    fn cancel(&self, request_id: u64) {{");
         writeln!(out, "        let _nve_ops = unsafe {{ &*self.ops }};");
@@ -263,12 +321,16 @@ fn direct_ok_decode_expr(ok: &DirectOkKind, codec_e: &str, spec: &HybridFileSpec
 
 fn emit_direct_client_sync_method(
     out: &mut CodeWriter,
+    surface_scoped: bool,
     method: &HybridMethodSpec,
     spec: &HybridFileSpec,
 ) {
     let mname = rust_ident(&method.name);
     let ret = DirectReturnSpec::classify(method, spec);
     write!(out, "    fn {mname}(&self");
+    if surface_scoped {
+        write!(out, ", surface: nve_abi::SurfaceToken");
+    }
     for p in &method.params {
         write!(out, ", {}: {}", rust_ident(&p.name), rust_param_type(&p.ty));
     }
@@ -279,7 +341,12 @@ fn emit_direct_client_sync_method(
         "        let ::core::option::Option::Some(_nve_fn) = _nve_ops.{mname} else {{ return {RESULT}::Err({}); }};",
         err_const_expr(&ret.err, "Unsupported")
     );
-    let mut call_args = vec!["_nve_ops.host_ctx".to_owned(), "self.surface".to_owned()];
+    let surface_expr = if surface_scoped {
+        "surface.canonicalize()"
+    } else {
+        "self.surface"
+    };
+    let mut call_args = vec!["_nve_ops.host_ctx".to_owned(), surface_expr.to_owned()];
     let mut wire_params = Vec::new();
     for (idx, p) in method.params.iter().enumerate() {
         let pn = rust_ident(&p.name);
@@ -408,6 +475,7 @@ fn emit_direct_client_sync_method(
 fn emit_direct_client_async_method(
     out: &mut CodeWriter,
     pascal: &str,
+    surface_scoped: bool,
     method: &HybridMethodSpec,
     spec: &HybridFileSpec,
 ) {
@@ -415,6 +483,9 @@ fn emit_direct_client_async_method(
     let ret = DirectReturnSpec::classify(method, spec);
     let ret_ty = rust_owned_type(&method.return_type);
     write!(out, "    fn {mname}(&self");
+    if surface_scoped {
+        write!(out, ", surface: nve_abi::SurfaceToken");
+    }
     for p in &method.params {
         write!(out, ", {}: {}", rust_ident(&p.name), rust_param_type(&p.ty));
     }
@@ -444,9 +515,14 @@ fn emit_direct_client_async_method(
     };
 
     // Prepare parameter encodings
+    let surface_expr = if surface_scoped {
+        "surface.canonicalize()"
+    } else {
+        "self.surface"
+    };
     let mut call_args = vec![
         "_nve_ops.host_ctx".to_owned(),
-        "self.surface".to_owned(),
+        surface_expr.to_owned(),
         "_nve_req_id".to_owned(),
     ];
     for (idx, p) in method.params.iter().enumerate() {

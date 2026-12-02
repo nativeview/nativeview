@@ -23,7 +23,7 @@ pub use generated::{
     box_linking_host_ops, emit_linking_url_received, DirectLinkingClient, NveModLinkingHostOps,
     NVE_MOD_LINKING_SCHEMA_HASH, NVE_MOD_LINKING_SERVICE_ID,
 };
-use nve_abi::{NveModStatus, OwnedHostOps};
+use nve_abi::{NveModStatus, OwnedHostOps, SurfaceToken};
 use nve_host_services::{
     HostPushEvent, ServiceError, ServiceSlot, ServiceSlotId, SLOT_LINKING,
 };
@@ -69,6 +69,15 @@ pub trait LinkingBackend: Send + Sync {
     fn can_open_url(&self, url: &str) -> Result<bool, ServiceError>;
     /// Atomically pops the oldest queued deep link.
     fn take_pending_url(&self) -> Result<Option<String>, ServiceError>;
+    /// Atomically pops the oldest queued deep link addressed to `surface` or broadcast.
+    fn take_pending_url_for_surface(
+        &self,
+        _surface: SurfaceToken,
+    ) -> Result<Option<String>, ServiceError> {
+        self.take_pending_url()
+    }
+    /// Discards undrained deep links targeted at the torn-down `surface`.
+    fn on_surface_teardown(&self, _surface: SurfaceToken) {}
 }
 
 impl ServiceSlot for dyn LinkingBackend {
@@ -79,20 +88,27 @@ struct OwnedBackendAdapter<B: LinkingBackend + ?Sized>(Arc<B>);
 
 impl<B: LinkingBackend + ?Sized> generated::LinkingBackend for OwnedBackendAdapter<B> {
     #[inline]
-    fn open_url(&self, url: &str) -> Result<(), NveModStatus> {
+    fn open_url(&self, _surface: SurfaceToken, url: &str) -> Result<(), NveModStatus> {
         let url = validate_linking_url(url).map_err(NveModStatus::from)?;
         self.0.open_url(url).map_err(NveModStatus::from)
     }
 
     #[inline]
-    fn can_open_url(&self, url: &str) -> Result<bool, NveModStatus> {
+    fn can_open_url(&self, _surface: SurfaceToken, url: &str) -> Result<bool, NveModStatus> {
         let url = validate_linking_url(url).map_err(NveModStatus::from)?;
         self.0.can_open_url(url).map_err(NveModStatus::from)
     }
 
     #[inline]
-    fn take_pending_url(&self) -> Result<Option<String>, NveModStatus> {
-        self.0.take_pending_url().map_err(NveModStatus::from)
+    fn take_pending_url(&self, surface: SurfaceToken) -> Result<Option<String>, NveModStatus> {
+        self.0
+            .take_pending_url_for_surface(surface)
+            .map_err(NveModStatus::from)
+    }
+
+    #[inline]
+    fn on_surface_teardown(&self, surface: SurfaceToken) {
+        self.0.on_surface_teardown(surface);
     }
 }
 
@@ -145,6 +161,17 @@ impl MemoryLinking {
         self.lock().pending.enqueue(BROADCAST_SURFACE, url)
     }
 
+    /// Validates and enqueues an incoming deep link targeted at `surface` (`SurfaceToken::NULL` = broadcast).
+    pub fn enqueue_url_for_surface(
+        &self,
+        surface: SurfaceToken,
+        url: &str,
+    ) -> Result<(), ServiceError> {
+        self.lock()
+            .pending
+            .enqueue(surface.canonicalize().surface_id.raw(), url)
+    }
+
     /// Replays a launch URL: enqueued unless the identical entry is still pending.
     pub fn enqueue_launch_url(&self, url: &str) -> Result<(), ServiceError> {
         self.lock().pending.enqueue_launch(BROADCAST_SURFACE, url)
@@ -182,5 +209,21 @@ impl LinkingBackend for MemoryLinking {
 
     fn take_pending_url(&self) -> Result<Option<String>, ServiceError> {
         Ok(self.lock().pending.take(BROADCAST_SURFACE))
+    }
+
+    fn take_pending_url_for_surface(
+        &self,
+        surface: SurfaceToken,
+    ) -> Result<Option<String>, ServiceError> {
+        Ok(self
+            .lock()
+            .pending
+            .take(surface.canonicalize().surface_id.raw()))
+    }
+
+    fn on_surface_teardown(&self, surface: SurfaceToken) {
+        self.lock()
+            .pending
+            .discard_surface(surface.canonicalize().surface_id.raw());
     }
 }

@@ -299,9 +299,10 @@ static void test_host_helpers_and_events(void) {
   CHECK(ops.abi_version == NVE_DIRECT_ABI_VERSION);
   CHECK(ops.struct_size == (uint32_t)sizeof(ops));
   CHECK(ops.interface_id == NVE_MOD_CAMERA_SERVICE_ID);
-  CHECK(ops.reserved == 0u);
+  CHECK(ops.reserved == NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED);
   CHECK(ops.schema_hash == NVE_MOD_CAMERA_SCHEMA_HASH);
   CHECK(ops.host_ctx == &cap);
+  CHECK(ops.on_surface_teardown == NULL);
   CHECK(ops.list_devices == NULL && ops.open_session == NULL);
 
   reset_buf(&cap);

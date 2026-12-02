@@ -58,9 +58,9 @@ pub use direct::{
     DirectOpsHeader, NveAsyncBytesDone, NveBytesSink, NveDirectAllocAsyncFn,
     NveDirectCancelAsyncFn, NveDirectCancelFn, NveDirectEventSink, NveDirectEventSinkFn,
     NveDirectGetHostOpsFn, NveDirectHostApi, NveDirectHostEnv, NveDirectRegisterOpsFn,
-    NveDirectRegisterWireBridgeFn, NveDirectUnregisterOpsFn, NveDirectWakeFn,
-    NveDirectWireBridgeFn, NveModStatus, NVE_DIRECT_ABI_VERSION, NVE_DIRECT_EVENT_FLAG_RETAINED,
-    NVE_IFACE_DIRECT_HOST,
+    NveDirectRegisterWireBridgeFn, NveDirectSurfaceTeardownFn, NveDirectUnregisterOpsFn,
+    NveDirectWakeFn, NveDirectWireBridgeFn, NveModStatus, NVE_DIRECT_ABI_VERSION,
+    NVE_DIRECT_EVENT_FLAG_RETAINED, NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED, NVE_IFACE_DIRECT_HOST,
 };
 pub use direct_async::{
     direct_static_async_done, DirectAsyncSender, DirectAsyncStartScope, DirectStaticAsyncHub,

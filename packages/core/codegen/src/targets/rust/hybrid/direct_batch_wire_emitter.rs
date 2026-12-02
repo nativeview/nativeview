@@ -168,10 +168,11 @@ pub(super) fn emit_wire_client_execute_batch_impl(
     let has_str_err = batch.uses_err_sink();
     let map_wire_op_err = map_wire_op_err_closure(&batch.err_kind);
 
+    let surf_sig = if m.surface_scoped { ", _surface: nve_abi::SurfaceToken" } else { "" };
     if batch.has_replies {
         writeln!(
             out,
-            "        fn execute_batch(&self, cmds: &[u8], on_replies: &mut dyn ::core::ops::FnMut(&[u8])) -> {RESULT}<(), nve_abi::BatchError<{err_ty}>> {{"
+            "        fn execute_batch(&self{surf_sig}, cmds: &[u8], on_replies: &mut dyn ::core::ops::FnMut(&[u8])) -> {RESULT}<(), nve_abi::BatchError<{err_ty}>> {{"
         );
         writeln!(
             out,
@@ -196,7 +197,7 @@ pub(super) fn emit_wire_client_execute_batch_impl(
     } else {
         writeln!(
             out,
-            "        fn execute_batch(&self, cmds: &[u8]) -> {RESULT}<(), nve_abi::BatchError<{err_ty}>> {{"
+            "        fn execute_batch(&self{surf_sig}, cmds: &[u8]) -> {RESULT}<(), nve_abi::BatchError<{err_ty}>> {{"
         );
         writeln!(out, "            if cmds.is_empty() {{ return {RESULT}::Ok(()); }}");
         writeln!(
@@ -227,10 +228,11 @@ pub(super) fn emit_wire_dispatch_batch_arm(out: &mut CodeWriter, batch: &DirectB
     writeln!(out, "            nve_abi::NVE_DIRECT_METHOD_SUBMIT_BATCH => {{");
     let reply_cb = "&mut |_nve_replies| { if !_nve_replied && let ::core::option::Option::Some(_nve_f) = _nve_on_reply.take() { _nve_replied = true; if _nve_replies.is_empty() { _nve_f(&[0u8]); } else if let ::core::result::Result::Err(_nve_ce) = nve_abi::codec::with_stack_writer::<512, _>(|_nve_w| { nve_abi::codec::ByteSink::put_u8(_nve_w, 0u8)?; nve_abi::codec::ByteSink::put_raw(_nve_w, _nve_replies) }, _nve_f) { _nve_wire_err = ::core::option::Option::Some(_nve_ce); } } }";
     let call_exec: String = if is_host {
+        let surf_arg = if m.surface_scoped { "surface, " } else { "" };
         if batch.has_replies {
-            format!("backend.execute_batch(req, {reply_cb})")
+            format!("backend.execute_batch({surf_arg}req, {reply_cb})")
         } else {
-            "backend.execute_batch(req)".to_owned()
+            format!("backend.execute_batch({surf_arg}req)")
         }
     } else if m.stateless {
         if batch.has_replies {

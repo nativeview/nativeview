@@ -364,9 +364,16 @@ where
     };
     session_val.replace_backend_with_viewport(backend, viewport);
     session_val.apply_initial_viewport();
+    let generation = NEXT_SHELL_GENERATION.with(|c| {
+        let next = c.get();
+        c.set(next.wrapping_add(1));
+        next
+    });
     #[cfg(feature = "web-host-services")]
     let web_host = {
-        let host = WebHostServices::new();
+        let surface_token =
+            nve_abi::SurfaceToken::new(surface_id, (generation as u32).max(1));
+        let host = WebHostServices::new_for_surface(surface_token);
         if !should_hydrate {
             session_val.bind_web_host_services(std::sync::Arc::clone(&host));
         }
@@ -403,12 +410,6 @@ where
     } else {
         (None, None)
     };
-
-    let generation = NEXT_SHELL_GENERATION.with(|c| {
-        let next = c.get();
-        c.set(next.wrapping_add(1));
-        next
-    });
     let suspended = Rc::new(Cell::new(false));
     let async_wake = WebAsyncWakeGuard::new(surface_id, generation);
     let wake_for_events = async_wake.handle();
