@@ -622,3 +622,22 @@ fn converters_hardening_and_zero_legacy_tables_double_report() {
     assert_eq!(fp_dups.len(), 1);
     assert_eq!(fp_dups[0].kind, DuplicateKind::Mirrored);
 }
+
+#[test]
+fn tagged_union_variant_injection_from_allowed_but_unrelated_and_unit_rejected() {
+    let src = r#"
+        use nve_tables::SystemColor as Sys;
+        pub enum SystemColor { None, Accent }
+        pub enum Unrelated { A, B }
+        pub enum Adaptive { Fixed(u32), SysRole { role: Sys } }
+        impl From<SystemColor> for Adaptive { fn from(r: SystemColor) -> Self { Self::SysRole { role: r } } }
+        impl From<Unrelated> for Adaptive { fn from(_: Unrelated) -> Self { Self::Fixed(0) } }
+        impl From<SystemColor> for Unrelated { fn from(_: SystemColor) -> Self { Self::A } }
+    "#;
+    let ast = syn::parse_file(src).expect("valid");
+    let mut violations = Vec::new();
+    scan_duplicate_enums_and_converters(&[("packages/core/dioxus/src/a.rs".into(), src, &ast)], &mut violations);
+    assert!(!violations.iter().any(|v| v.reason.contains("From<SystemColor> for Adaptive")), "{violations:?}");
+    assert!(violations.iter().any(|v| v.reason.contains("From<Unrelated> for Adaptive")), "{violations:?}");
+    assert!(violations.iter().any(|v| v.reason.contains("From<SystemColor> for Unrelated")), "{violations:?}");
+}

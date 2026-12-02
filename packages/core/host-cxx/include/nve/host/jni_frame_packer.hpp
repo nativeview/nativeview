@@ -28,30 +28,22 @@ namespace nve::host::jni {
 /// `GlobalRef` `DirectByteBuffer` over native memory, recreated only when `(ptr, len)` changes.
 class CachedDirectBuffer {
  public:
+  CachedDirectBuffer() noexcept = default;
+  CachedDirectBuffer(const CachedDirectBuffer&) = delete;
+  CachedDirectBuffer& operator=(const CachedDirectBuffer&) = delete;
+
   /// Sets `*out` to the global ref for `[ptr, ptr + len)` (`nullptr` for an empty range). `false`
   /// on a JNI failure, with the pending exception cleared and `*out == nullptr`.
   [[nodiscard]] inline bool sync(JNIEnv* env, const void* ptr, size_t len, jobject* out) {
     *out = nullptr;
-    if (ptr == nullptr || len == 0u) {
-      release(env);
-      return true;
-    }
-    if (ref_ != nullptr && ptr_ == ptr && len_ == len) {
-      *out = ref_;
-      return true;
-    }
+    if (ptr == nullptr || len == 0u) { release(env); return true; }
+    if (ref_ != nullptr && ptr_ == ptr && len_ == len) { *out = ref_; return true; }
     release(env);
     jobject local = env->NewDirectByteBuffer(const_cast<void*>(ptr), static_cast<jlong>(len));
-    if (local == nullptr) {
-      (void)clear_exception(env);
-      return false;
-    }
+    if (local == nullptr) { (void)clear_exception(env); return false; }
     ref_ = env->NewGlobalRef(local);
     env->DeleteLocalRef(local);
-    if (ref_ == nullptr) {  // OOM: `NewGlobalRef` may leave an OutOfMemoryError pending
-      (void)clear_exception(env);
-      return false;
-    }
+    if (ref_ == nullptr) { (void)clear_exception(env); return false; }  // OOM may leave exception
     ptr_ = ptr;
     len_ = len;
     *out = ref_;
@@ -60,9 +52,7 @@ class CachedDirectBuffer {
 
   inline void release(JNIEnv* env) noexcept {
     if (ref_ != nullptr && env != nullptr) env->DeleteGlobalRef(ref_);
-    ref_ = nullptr;
-    ptr_ = nullptr;
-    len_ = 0u;
+    ref_ = nullptr; ptr_ = nullptr; len_ = 0u;
   }
 
  private:
@@ -76,12 +66,17 @@ class CachedDirectBuffer {
 /// frames. Used by both `hosts/android-shell` and `NveWidgetsAndroid`.
 class JniFramePacker {
  public:
-  /// Packs `(r, v)` into `header` and `slabs`. Returns `false` (pending JNI exception cleared) on
-  /// any JNI failure or if `v.table_count > nve::jni_frame::MAX_TABLES`.
+  JniFramePacker() noexcept = default;
+  JniFramePacker(const JniFramePacker&) = delete;
+  JniFramePacker& operator=(const JniFramePacker&) = delete;
+
+  /// Packs `(r, v)` into `header` and `slabs`. Returns `false` (pending JNI exception cleared and
+  /// cached slab refs reset) on null arguments, any JNI failure, or `table_count > MAX_TABLES`.
   [[nodiscard]] inline bool pack(JNIEnv* env, const SceneReader& r, const NveSceneView& v,
                                  jlongArray header, jobjectArray slabs) {
     namespace frame = nve::jni_frame;
-    if (v.table_count > frame::MAX_TABLES) return false;
+    if (env == nullptr || header == nullptr || slabs == nullptr || v.table_count > frame::MAX_TABLES) return false;
+    auto fail = [&]() noexcept { reset_after_failure(env); return false; };
     jlong h[frame::HEADER_LEN];
     h[frame::H_SCHEMA] = static_cast<jlong>(v.schema_hash);
     h[frame::H_FRAME_ID] = static_cast<jlong>(v.frame_id);
@@ -122,12 +117,12 @@ class JniFramePacker {
         set_slab(env, slabs, frame::S_COMMANDS, r.commands().data(), bytes_of(r.commands())) &&
         set_slab(env, slabs, frame::S_COMMAND_BYTES, r.command_bytes().data(), r.command_bytes().size()) &&
         set_slab(env, slabs, frame::S_OVERLAYS, r.overlays().data(), bytes_of(r.overlays()));
-    if (!slabs_ok) return false;
+    if (!slabs_ok) return fail();
     // Fact `i` is slab `S_FACTS + i`: the slab `SceneFacts::resolve` validated when
     // `SceneReader::open` accepted the frame (a rejected table never reaches `pack`).
     for (size_t i = 0u; i < std::size(SCENE_FACT_IDS); ++i) {
       const SceneFactBytes b = r.facts().bytes(i);
-      if (!set_slab(env, slabs, frame::S_FACTS + i, b.data, b.len)) return false;
+      if (!set_slab(env, slabs, frame::S_FACTS + i, b.data, b.len)) return fail();
     }
     for (uint32_t t = 0u; t < v.table_count; ++t) {
       const NveTableView& tv = v.tables[t];
@@ -150,18 +145,18 @@ class JniFramePacker {
           set_slab(env, slabs, base + frame::TS_DIRTY_ROWS, tv.dirty_rows, tv.dirty_count * word) &&
           set_slab(env, slabs, base + frame::TS_ROW_INDEX_DIR, tv.row_index_dir, tv.row_index_dir_len * word) &&
           set_slab(env, slabs, base + frame::TS_ROW_INDEX_PAGES, tv.row_index_pages, page_words * word);
-      if (!ok) return false;
+      if (!ok) return fail();
     }
     // Only tables that disappeared since the previous frame still hold stale buffers.
     const size_t stale_end =
         frame::S_TABLES + static_cast<size_t>(prev_table_count_) * frame::TABLE_SLAB_STRIDE;
     for (size_t slot = frame::S_TABLES + v.table_count * frame::TABLE_SLAB_STRIDE; slot < stale_end; ++slot) {
-      if (!set_slab(env, slabs, slot, nullptr, 0u)) return false;
+      if (!set_slab(env, slabs, slot, nullptr, 0u)) return fail();
     }
     prev_table_count_ = v.table_count;
     env->SetLongArrayRegion(header, 0, static_cast<jsize>(frame::H_TABLES + v.table_count * frame::TABLE_HEADER_STRIDE),
                             h);
-    return !clear_exception(env);
+    return clear_exception(env) ? fail() : true;
   }
 
   /// Drops every cached slab `DirectByteBuffer` global ref.

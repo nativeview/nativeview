@@ -87,8 +87,7 @@ impl StoreMutationTx<'_, '_> {
                         self.attached_tables.get_or_insert_with(node, || pool.table_list())
                     {
                         if let Some((_, prev)) = list.iter_mut().find(|(k, _)| *k == name) {
-                            if prev != table_attr {
-                                TableAttr::apply_diff(Some(prev), table_attr, self.tx, node);
+                            if TableAttr::apply_diff(Some(prev), table_attr, self.tx, node) {
                                 *prev = table_attr.clone();
                             }
                         } else {

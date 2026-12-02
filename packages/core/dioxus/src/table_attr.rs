@@ -49,7 +49,7 @@ impl PartialEq for TableLeaf {
 #[derive(Clone)]
 enum TableAttrRepr {
     Single(TableLeaf),
-    Many(Vec<TableLeaf>),
+    Many(Rc<[TableLeaf]>),
 }
 
 /// Dioxus `IntoAttributeValue` payload carrying one or more composed [`TableWriter`] leaves into
@@ -71,12 +71,16 @@ impl TableAttr {
     }
 
     /// Composes two [`TableAttr`] values into one flat leaf sequence (flattening nested `Many`s).
+    ///
+    /// Composed leaves with distinct concrete [`TableWriter`] types must target disjoint
+    /// `NveTable`s so leaf-by-leaf diffing can retain unchanged leaves without overwriting or
+    /// detaching a sibling leaf's table.
     pub fn chain(a: Self, b: Self) -> Self {
         let mut leaves = Vec::with_capacity(a.leaves().len() + b.leaves().len());
         a.push_leaves_into(&mut leaves);
         b.push_leaves_into(&mut leaves);
         Self {
-            inner: TableAttrRepr::Many(leaves),
+            inner: TableAttrRepr::Many(Rc::from(leaves)),
         }
     }
 
@@ -96,7 +100,7 @@ impl TableAttr {
     fn push_leaves_into(self, out: &mut Vec<TableLeaf>) {
         match self.inner {
             TableAttrRepr::Single(leaf) => out.push(leaf),
-            TableAttrRepr::Many(leaves) => out.extend(leaves),
+            TableAttrRepr::Many(leaves) => out.extend(leaves.iter().cloned()),
         }
     }
 
@@ -104,17 +108,8 @@ impl TableAttr {
     pub(crate) fn leaves(&self) -> &[TableLeaf] {
         match &self.inner {
             TableAttrRepr::Single(leaf) => core::slice::from_ref(leaf),
-            TableAttrRepr::Many(leaves) => leaves.as_slice(),
+            TableAttrRepr::Many(leaves) => leaves,
         }
-    }
-
-    /// Returns `true` when `other` carries the exact same sequence of concrete [`TableWriter`]
-    /// types.
-    #[inline]
-    pub fn same_writer_kind(&self, other: &Self) -> bool {
-        let a = self.leaves();
-        let b = other.leaves();
-        a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.kind_id == y.kind_id)
     }
 
     #[inline]
@@ -135,23 +130,25 @@ impl TableAttr {
     /// - Calls `clear_from` on every `prev` leaf whose `kind_id` is absent in `next` (no stale
     ///   table leaks; zero spurious detach churn on retained leaves).
     /// - Skips `write_to` on unique `next` leaves equal to their matching `prev` leaf.
+    ///
+    /// Returns `true` when `next` differed from `prev` and was applied.
     pub(crate) fn apply_diff(
         prev: Option<&Self>,
         next: &Self,
         tx: &mut Transaction<'_>,
         node: NodeId,
-    ) {
+    ) -> bool {
         let Some(prev) = prev else {
             next.write_to(tx, node);
-            return;
+            return true;
         };
         if prev == next {
-            return;
+            return false;
         }
         let prev_leaves = prev.leaves();
         let next_leaves = next.leaves();
 
-        for old in prev_leaves {
+        for old in prev_leaves.iter().rev() {
             if !next_leaves.iter().any(|n| n.kind_id == old.kind_id) {
                 old.writer.clear_from(tx, node);
             }
@@ -169,6 +166,7 @@ impl TableAttr {
                 new.writer.write_to(tx, node);
             }
         }
+        true
     }
 }
 
@@ -184,7 +182,10 @@ impl std::fmt::Debug for TableAttr {
 impl PartialEq for TableAttr {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
-        self.leaves() == other.leaves()
+        match (&self.inner, &other.inner) {
+            (TableAttrRepr::Many(a), TableAttrRepr::Many(b)) if Rc::ptr_eq(a, b) => true,
+            _ => self.leaves() == other.leaves(),
+        }
     }
 }
 

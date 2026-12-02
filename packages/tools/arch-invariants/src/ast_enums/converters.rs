@@ -53,9 +53,12 @@ pub fn scan_duplicate_enums_and_converters(
         if is_cfg_test_attr(&ast.attrs) {
             continue;
         }
+        let mut scope = ImportScope::default();
+        scope.ingest_items(&ast.items);
         collect_pub_enums(
             rel,
             &ast.items,
+            &scope,
             &mut by_name,
             &mut by_variants,
             &mut internal_enum_names,
@@ -141,6 +144,7 @@ pub fn scan_duplicate_enums_and_converters(
 fn collect_pub_enums(
     rel: &str,
     items: &[Item],
+    scope: &ImportScope,
     by_name: &mut BTreeMap<String, Vec<EnumDefInfo>>,
     by_variants: &mut BTreeMap<Vec<String>, Vec<EnumDefInfo>>,
     internal_names: &mut BTreeSet<String>,
@@ -176,7 +180,9 @@ fn collect_pub_enums(
                     let entry = embedded_variant_types.entry(name.clone()).or_default();
                     for v in &en.variants {
                         for field in &v.fields {
-                            if let Some(id) = last_type_ident(&field.ty) {
+                            if let Some(id) = resolve_type_canonical_name(&field.ty, scope)
+                                .or_else(|| last_type_ident(&field.ty))
+                            {
                                 entry.insert(id);
                             }
                         }
@@ -188,9 +194,11 @@ fn collect_pub_enums(
             }
             Item::Mod(m) if !is_cfg_test_attr(&m.attrs) => {
                 if let Some((_, sub)) = &m.content {
+                    let child = ImportScope::child_for_inline_mod(scope, sub);
                     collect_pub_enums(
                         rel,
                         sub,
+                        &child,
                         by_name,
                         by_variants,
                         internal_names,
