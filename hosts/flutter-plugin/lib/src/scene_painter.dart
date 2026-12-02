@@ -7,6 +7,7 @@ library;
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show Listenable;
 import 'package:flutter/rendering.dart';
 import 'package:nve_host/nve_host.dart';
 
@@ -40,6 +41,7 @@ abstract interface class NveTablePainter {
 /// `TextureLayer`s) in exact scene Z-order with clips, transforms, opacity, and overlays.
 abstract interface class NveTableLayerPainter {
   Key64 get tableKey;
+  Listenable? get repaint;
   void paintLayer(PaintingContext context, NvePaintContext ctx, TableReader table, int row, int index, Rect rect, double radius);
 }
 
@@ -164,12 +166,8 @@ final class NveScenePainter {
     _painting = true;
     try {
       final s = tree.s;
-      _rawCanvas = canvas;
-      _paintingContext = pc;
-      _tree = tree;
-      _origin = origin;
-      _resources = resources;
-      _onImage = onImageLoaded;
+      _rawCanvas = canvas; _paintingContext = pc; _tree = tree; _origin = origin;
+      _resources = resources; _onImage = onImageLoaded;
       _ctx = NvePaintContext._(canvas, tree, resources, paintingContext: pc);
       tree.walk(_walk);
       // Inline image keys are the source's content versions (`scene_epoch` + `dirty_resources`):
@@ -177,10 +175,8 @@ final class NveScenePainter {
       // instead of waiting for LRU pressure.
       resources?.versions.observe(s.sceneEpoch, s.frameId, s.dirtyResources,
           onRetired: (v) => imageCache.evict(_inlineImageKey(v)));
-      _typo = s.findTable(TypographyTable.key);
-      _textTable = s.findTable(TextTable.key);
-      _input = s.findTable(TextInputTable.key);
-      _image = s.findTable(ImageTable.key);
+      _typo = s.findTable(TypographyTable.key); _textTable = s.findTable(TextTable.key);
+      _input = s.findTable(TextInputTable.key); _image = s.findTable(ImageTable.key);
       _transform = s.findTable(TransformTable.key);
       _modules..clear()..addAll([for (final p in tablePainters) if (s.findTable(p.tableKey) case final t?) (p, t)]);
       _layerModules..clear()..addAll([
@@ -207,13 +203,9 @@ final class NveScenePainter {
       if (saveCount != null) {
         canvas!.restoreToCount(saveCount);
       }
-      _modules.clear();
-      _layerModules.clear();
-      _rawCanvas = _paintingContext = null;
-      _typo = _textTable = _input = _image = _transform = null;
-      _resources = null;
-      _onImage = null;
-      _painting = false;
+      _modules.clear(); _layerModules.clear();
+      _rawCanvas = _paintingContext = null; _typo = _textTable = _input = _image = _transform = null;
+      _resources = null; _onImage = null; _painting = false;
     }
   }
 
@@ -256,9 +248,15 @@ final class NveScenePainter {
     void paintContent() {
       if (!hidden && rect.width > 0 && rect.height > 0) {
         if (vr >= 0) {
-          _box(v!, vr, rect, rrect, radius);
+          final bg = v!.color(vr, VisualTable.background).packed;
+          if ((bg >>> 24) != 0) {
+            _canvas.drawRRect(rrect, _fill..color = nveColor(bg));
+          }
         }
         _leaf(index, rect, rrect, radius, style);
+        if (vr >= 0) {
+          _boxBorder(v!, vr, rect, radius);
+        }
       }
       final kids = t.paintOrder(index);
       if (kids.isEmpty) {
@@ -329,22 +327,12 @@ final class NveScenePainter {
     ]);
   }
 
-  void _box(TableReader v, int row, Rect rect, RRect rrect, double radius) {
-    final bg = v.color(row, VisualTable.background).packed;
-    if ((bg >>> 24) != 0) {
-      _canvas.drawRRect(rrect, _fill..color = nveColor(bg));
-    }
-    final bw = v.f32(row, VisualTable.borderWidth);
-    final bc = v.color(row, VisualTable.borderColor).packed;
+  void _boxBorder(TableReader v, int row, Rect rect, double radius) {
+    final bw = v.f32(row, VisualTable.borderWidth), bc = v.color(row, VisualTable.borderColor).packed;
     if (bw > 0 && (bc >>> 24) != 0) {
       final inset = rect.width > bw && rect.height > bw ? bw / 2 : 0.0;
-      _canvas.drawRRect(
-        RRect.fromRectAndRadius(rect.deflate(inset), Radius.circular(math.max(0.0, radius - inset))),
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = bw
-          ..color = nveColor(bc),
-      );
+      _canvas.drawRRect(RRect.fromRectAndRadius(rect.deflate(inset), Radius.circular(math.max(0.0, radius - inset))),
+          Paint()..style = PaintingStyle.stroke..strokeWidth = bw..color = nveColor(bc));
     }
   }
 
@@ -377,7 +365,7 @@ final class NveScenePainter {
         if (row < 0) {
           continue;
         }
-        void emit(PaintingContext c, Offset _) => lp.paintLayer(c, _ctx, table, row, index, rect, radius);
+        void emit(PaintingContext c, Offset _) => _withContext(c, () => lp.paintLayer(c, _ctx, table, row, index, rect, radius));
         radius > 0 ? pc.pushClipRRect(true, Offset.zero, rect, rrect, emit) : pc.pushClipRect(true, Offset.zero, rect, emit);
       }
     }

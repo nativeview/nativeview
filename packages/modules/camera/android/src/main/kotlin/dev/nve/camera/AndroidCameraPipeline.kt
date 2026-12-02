@@ -5,12 +5,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.hardware.camera2.CaptureRequest
-import android.util.Range
 import androidx.annotation.OptIn
-import androidx.camera.camera2.interop.Camera2CameraControl
-import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.Camera2Interop
-import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
@@ -26,8 +22,6 @@ import androidx.camera.core.UseCase
 import androidx.camera.core.UseCaseGroup
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FileOutputOptions
-import androidx.camera.video.Quality
-import androidx.camera.video.QualitySelector
 import androidx.camera.video.Recorder
 import androidx.camera.video.Recording
 import androidx.camera.video.VideoCapture
@@ -36,7 +30,6 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import dev.nve.host.WireCodec
 import dev.nve.hybrid.CameraDeviceInfo
-import dev.nve.hybrid.CameraErrorCode
 import dev.nve.hybrid.CameraFlashMode
 import dev.nve.hybrid.CameraFormatInfo
 import dev.nve.hybrid.CameraPosition
@@ -50,7 +43,9 @@ import dev.nve.hybrid.RecordedVideo
 import dev.nve.hybrid.RecordingOptions
 import java.io.File
 import java.util.concurrent.Executor
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 
 /**
@@ -72,6 +67,7 @@ interface CameraSessionPipeline {
     )
 
     fun setSurfaceProvider(provider: Preview.SurfaceProvider?)
+    fun setFrameCallback(callback: CameraFrameCallback?) {}
     fun setActive(active: Boolean)
     fun setZoom(zoom: Float)
     fun setTorch(mode: CameraTorchMode)
@@ -85,6 +81,7 @@ interface CameraSessionPipeline {
         opts: RecordingOptions,
         onProgress: (durationMs: Long, bytesWritten: Long) -> Unit,
         onAutoStoppedDiskFull: (RecordedVideo?) -> Unit,
+        onRecordingFinalized: () -> Unit,
         onStarted: (Int) -> Unit,
     )
 
@@ -104,11 +101,6 @@ fun interface CameraSessionPipelineFactory {
 
 /**
  * Production CameraX 1.5.3 + Camera2Interop capture pipeline.
- *
- * Supports 10-bit HLG (`DynamicRange.HLG_10_BIT`), high-speed FPS targeting via `Camera2Interop`,
- * manual 3A/WB/lock via `Camera2CameraControl`, `ImageCapture` + `ExifInterface`,
- * `VideoCapture<Recorder>` with `StatFs` disk-full auto-stop, and `ImageAnalysis`
- * (`STRATEGY_KEEP_ONLY_LATEST`) backpressure-bounded frame callbacks.
  */
 @OptIn(ExperimentalCamera2Interop::class)
 class CameraXSessionPipeline(
@@ -116,23 +108,43 @@ class CameraXSessionPipeline(
     private val diskSpaceProvider: CameraDiskSpaceProvider,
     private val mainExecutor: Executor,
 ) : CameraSessionPipeline {
-    private val appContext: Context = context.applicationContext ?: context
-    private val ioExecutor: Executor = Executors.newSingleThreadExecutor()
 
-    private var cameraProvider: ProcessCameraProvider? = null
-    private var camera: Camera? = null
-    private var preview: Preview? = null
-    private var imageCapture: ImageCapture? = null
-    private var videoCapture: VideoCapture<Recorder>? = null
-    private var imageAnalysis: ImageAnalysis? = null
-    private var activeRecording: Recording? = null
-    private var pendingStopCallback: ((Int, RecordedVideo?) -> Unit)? = null
+    private data class BindSpec(
+        val sessionId: Int,
+        val config: CameraSessionConfig,
+        val device: CameraDeviceInfo,
+        val format: CameraFormatInfo?,
+        val owner: LifecycleOwner,
+    )
+
+    private val appContext: Context = context.applicationContext ?: context
+    private val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "nve-camera-pipeline-io").apply { isDaemon = true }
+    }
+    private val stateLock = Any()
+    private val released = AtomicBoolean(false)
+    private val controls3a = CameraX3aController()
+
+    @Volatile private var cameraProvider: ProcessCameraProvider? = null
+    @Volatile private var camera: Camera? = null
+    @Volatile private var preview: Preview? = null
+    @Volatile private var imageCapture: ImageCapture? = null
+    @Volatile private var videoCapture: VideoCapture<Recorder>? = null
+    @Volatile private var imageAnalysis: ImageAnalysis? = null
+    @Volatile private var activeRecording: Recording? = null
+    @Volatile private var pendingStopCallback: ((Int, RecordedVideo?) -> Unit)? = null
+
+    private var boundUseCases: List<UseCase> = emptyList()
+    private var lastBindSpec: BindSpec? = null
+    private var lastSurfaceProvider: Preview.SurfaceProvider? = null
+    private var lastFrameCallback: CameraFrameCallback? = null
+    private var boundDevice: CameraDeviceInfo? = null
+    private var photoJpegQuality: Int = 95
+    private var videoBitrateBps: Int = 0
     private var recordingOutputPath: String = ""
     private var recordingHasAudio: Boolean = false
     private var recordingWidth: Int = 1920
     private var recordingHeight: Int = 1080
-    private var lastSurfaceProvider: Preview.SurfaceProvider? = null
-    private var boundDevice: CameraDeviceInfo? = null
 
     override fun bind(
         sessionId: Int,
@@ -144,22 +156,42 @@ class CameraXSessionPipeline(
         frameCallback: CameraFrameCallback?,
         onDone: (Int) -> Unit,
     ) {
-        boundDevice = device
-        lastSurfaceProvider = surfaceProvider
-        recordingWidth = format?.videoWidth?.takeIf { it > 0 } ?: 1920
-        recordingHeight = format?.videoHeight?.takeIf { it > 0 } ?: 1080
-
+        if (released.get()) {
+            onDone(WireCodec.ModStatus.CANCELLED.code)
+            return
+        }
         val owner = lifecycleOwner
         if (owner == null) {
             onDone(WireCodec.ModStatus.INVALID_ARG.code)
             return
         }
+        synchronized(stateLock) {
+            boundDevice = device
+            lastSurfaceProvider = surfaceProvider
+            lastFrameCallback = frameCallback
+            lastBindSpec = BindSpec(sessionId, config, device, format, owner)
+            recordingWidth = format?.videoWidth?.takeIf { it > 0 } ?: 1920
+            recordingHeight = format?.videoHeight?.takeIf { it > 0 } ?: 1080
+        }
         val future = ProcessCameraProvider.getInstance(appContext)
         future.addListener({
+            if (released.get()) {
+                onDone(WireCodec.ModStatus.CANCELLED.code)
+                return@addListener
+            }
             try {
                 val provider = future.get()
+                if (released.get()) {
+                    onDone(WireCodec.ModStatus.CANCELLED.code)
+                    return@addListener
+                }
                 cameraProvider = provider
-                bindUseCases(provider, owner, sessionId, config, device, format, surfaceProvider, frameCallback)
+                val spec = synchronized(stateLock) { lastBindSpec }
+                if (spec == null || released.get()) {
+                    onDone(WireCodec.ModStatus.CANCELLED.code)
+                    return@addListener
+                }
+                bindUseCasesOnMain(provider, spec, photoJpegQuality, videoBitrateBps)
                 onDone(WireCodec.ModStatus.OK.code)
             } catch (_: Throwable) {
                 onDone(WireCodec.ModStatus.IO_ERROR.code)
@@ -167,37 +199,42 @@ class CameraXSessionPipeline(
         }, mainExecutor)
     }
 
-    private fun bindUseCases(
+    private fun bindUseCasesOnMain(
         provider: ProcessCameraProvider,
-        owner: LifecycleOwner,
-        sessionId: Int,
-        config: CameraSessionConfig,
-        device: CameraDeviceInfo,
-        format: CameraFormatInfo?,
-        surfaceProvider: Preview.SurfaceProvider?,
-        frameCallback: CameraFrameCallback?,
+        spec: BindSpec,
+        jpegQuality: Int,
+        bitrateBps: Int,
     ) {
+        val (surfaceProv, frameCb, prevUseCases) = synchronized(stateLock) {
+            Triple(lastSurfaceProvider, lastFrameCallback, boundUseCases)
+        }
+        if (prevUseCases.isNotEmpty()) {
+            provider.unbind(*prevUseCases.toTypedArray())
+        }
+        val config = spec.config
+        val device = spec.device
+        val format = spec.format
         val dynamicRange = if (config.enableHdr && format?.supportsVideoHdr == true) {
             DynamicRange.HLG_10_BIT
         } else {
             DynamicRange.SDR
         }
-        val fpsRange = if (config.targetFps.isFinite() && config.targetFps > 0f) {
-            val fps = config.targetFps.roundToInt().coerceIn(1, 240)
-            Range(fps, fps)
-        } else {
-            null
-        }
+        val fpsRange = CameraXUseCaseHelpers.validatedFpsRange(appContext, device.id, config.targetFps)
+        val previewSelector = CameraXUseCaseHelpers.buildResolutionSelector(format?.videoWidth, format?.videoHeight)
+        val photoSelector = CameraXUseCaseHelpers.buildResolutionSelector(
+            format?.photoWidth ?: format?.videoWidth,
+            format?.photoHeight ?: format?.videoHeight,
+        )
 
-        val previewBuilder = Preview.Builder().setDynamicRange(dynamicRange)
+        val previewBuilder = Preview.Builder()
+            .setDynamicRange(dynamicRange)
+            .setResolutionSelector(previewSelector)
         if (fpsRange != null) {
             Camera2Interop.Extender(previewBuilder)
                 .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
         }
         val newPreview = previewBuilder.build()
-        if (surfaceProvider != null) {
-            newPreview.setSurfaceProvider(mainExecutor, surfaceProvider)
-        }
+        if (surfaceProv != null) newPreview.setSurfaceProvider(mainExecutor, surfaceProv)
 
         val useCases = ArrayList<UseCase>(4)
         useCases.add(newPreview)
@@ -205,6 +242,8 @@ class CameraXSessionPipeline(
         val newPhoto = if (config.enablePhoto) {
             ImageCapture.Builder()
                 .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                .setJpegQuality(jpegQuality.coerceIn(1, 100))
+                .setResolutionSelector(photoSelector)
                 .build()
                 .also { useCases.add(it) }
         } else {
@@ -212,87 +251,108 @@ class CameraXSessionPipeline(
         }
 
         val newVideo = if (config.enableVideo) {
-            val recorder = Recorder.Builder()
-                .setQualitySelector(QualitySelector.from(Quality.HIGHEST))
-                .build()
-            VideoCapture.Builder(recorder)
-                .setDynamicRange(dynamicRange)
-                .build()
-                .also { useCases.add(it) }
+            val recBuilder = Recorder.Builder().setQualitySelector(CameraXUseCaseHelpers.buildQualitySelector(format))
+            if (bitrateBps > 0) recBuilder.setTargetVideoEncodingBitRate(bitrateBps)
+            VideoCapture.Builder(recBuilder.build()).setDynamicRange(dynamicRange).build().also { useCases.add(it) }
         } else {
             null
         }
 
-        val newAnalysis = if (config.enableFrameProcessor || frameCallback != null) {
+        val newAnalysis = if (config.enableFrameProcessor || frameCb != null) {
             ImageAnalysis.Builder()
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .setResolutionSelector(previewSelector)
                 .build()
-                .apply {
-                    if (frameCallback != null) {
-                        setAnalyzer(ioExecutor) { image ->
-                            try {
-                                frameCallback.onFrame(sessionId, image)
-                            } finally {
-                                image.close()
-                            }
-                        }
-                    }
-                }
+                .apply { if (frameCb != null) attachAnalyzer(this, spec.sessionId, frameCb) }
                 .also { useCases.add(it) }
         } else {
             null
         }
 
-        val selector = buildCameraSelector(device)
-        provider.unbindAll()
-        camera = if (config.enableMultiCam && provider.availableConcurrentCameraInfos.isNotEmpty()) {
-            val groupBuilder = UseCaseGroup.Builder()
-            for (uc in useCases) groupBuilder.addUseCase(uc)
-            val primaryCfg = ConcurrentCamera.SingleCameraConfig(selector, groupBuilder.build(), owner)
-            val concurrent = provider.bindToLifecycle(listOf(primaryCfg))
-            concurrent.cameras.firstOrNull()
-        } else {
-            provider.bindToLifecycle(owner, selector, *useCases.toTypedArray())
+        val selector = CameraXUseCaseHelpers.buildCameraSelector(device)
+        val boundCam = bindSingleOrConcurrent(provider, spec.owner, selector, config.enableMultiCam, useCases)
+        synchronized(stateLock) {
+            camera = boundCam
+            preview = newPreview
+            imageCapture = newPhoto
+            videoCapture = newVideo
+            imageAnalysis = newAnalysis
+            boundUseCases = useCases.toList()
+            photoJpegQuality = jpegQuality
+            videoBitrateBps = bitrateBps
         }
-        preview = newPreview
-        imageCapture = newPhoto
-        videoCapture = newVideo
-        imageAnalysis = newAnalysis
 
-        val initialZoom = CameraPolicySupport.clampZoom(config.zoom, device)
-        camera?.cameraControl?.setZoomRatio(initialZoom)
-        if (device.hasTorch) {
-            camera?.cameraControl?.enableTorch(config.torch == CameraTorchMode.On)
-        }
+        boundCam?.cameraControl?.setZoomRatio(CameraPolicySupport.clampZoom(config.zoom, device))
+        if (device.hasTorch) boundCam?.cameraControl?.enableTorch(config.torch == CameraTorchMode.On)
+        if (boundCam != null) synchronized(stateLock) { controls3a.applyMergedLocked(boundCam) }
     }
 
-    private fun buildCameraSelector(device: CameraDeviceInfo): CameraSelector {
-        val builder = CameraSelector.Builder()
-        builder.addCameraFilter { infos ->
-            val exact = infos.filter { info ->
-                runCatching { Camera2CameraInfo.from(info).cameraId == device.id }.getOrDefault(false)
+    private fun bindSingleOrConcurrent(
+        provider: ProcessCameraProvider,
+        owner: LifecycleOwner,
+        primarySelector: CameraSelector,
+        enableMultiCam: Boolean,
+        useCases: List<UseCase>,
+    ): Camera? {
+        if (enableMultiCam) {
+            val pair = provider.availableConcurrentCameraInfos.firstOrNull { it.size >= 2 }
+            if (pair != null && pair.size >= 2) {
+                val primaryGroup = UseCaseGroup.Builder().apply { useCases.forEach(::addUseCase) }.build()
+                val secondaryGroup = UseCaseGroup.Builder().addUseCase(Preview.Builder().build()).build()
+                val configs = listOf(
+                    ConcurrentCamera.SingleCameraConfig(primarySelector, primaryGroup, owner),
+                    ConcurrentCamera.SingleCameraConfig(pair[1].cameraSelector, secondaryGroup, owner),
+                )
+                return provider.bindToLifecycle(configs).cameras.firstOrNull()
             }
-            if (exact.isNotEmpty()) exact else infos
         }
-        when (device.position) {
-            CameraPosition.Back -> builder.requireLensFacing(CameraSelector.LENS_FACING_BACK)
-            CameraPosition.Front -> builder.requireLensFacing(CameraSelector.LENS_FACING_FRONT)
-            else -> {}
+        return provider.bindToLifecycle(owner, primarySelector, *useCases.toTypedArray())
+    }
+
+    private fun attachAnalyzer(analysis: ImageAnalysis, sessionId: Int, callback: CameraFrameCallback) {
+        analysis.setAnalyzer(ioExecutor) { image ->
+            try {
+                callback.onFrame(sessionId, image)
+            } finally {
+                image.close()
+            }
         }
-        return builder.build()
     }
 
     override fun setSurfaceProvider(provider: Preview.SurfaceProvider?) {
-        lastSurfaceProvider = provider
+        synchronized(stateLock) { lastSurfaceProvider = provider }
         mainExecutor.execute {
-            preview?.setSurfaceProvider(mainExecutor, provider)
+            if (!released.get()) preview?.setSurfaceProvider(mainExecutor, provider)
         }
     }
 
+    override fun setFrameCallback(callback: CameraFrameCallback?) {
+        val (analysis, sid) = synchronized(stateLock) {
+            lastFrameCallback = callback
+            imageAnalysis to (lastBindSpec?.sessionId ?: 0)
+        }
+        if (analysis == null) return
+        if (callback != null && !released.get()) attachAnalyzer(analysis, sid, callback) else analysis.clearAnalyzer()
+    }
+
     override fun setActive(active: Boolean) {
-        if (!active) {
-            mainExecutor.execute {
-                cameraProvider?.unbindAll()
+        mainExecutor.execute {
+            if (released.get()) return@execute
+            val provider = cameraProvider ?: return@execute
+            if (!active) {
+                val toUnbind = synchronized(stateLock) {
+                    val prev = boundUseCases
+                    boundUseCases = emptyList()
+                    camera = null
+                    prev
+                }
+                if (toUnbind.isNotEmpty()) provider.unbind(*toUnbind.toTypedArray())
+            } else {
+                val spec = synchronized(stateLock) {
+                    if (camera != null) return@execute
+                    lastBindSpec
+                } ?: return@execute
+                runCatching { bindUseCasesOnMain(provider, spec, photoJpegQuality, videoBitrateBps) }
             }
         }
     }
@@ -308,8 +368,7 @@ class CameraXSessionPipeline(
     override fun focusPoint(x: Float, y: Float) {
         val cam = camera ?: return
         val point = SurfaceOrientedMeteringPointFactory(1f, 1f).createPoint(x, y)
-        val action = FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
-            .build()
+        val action = FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE).build()
         cam.cameraControl.startFocusAndMetering(action)
     }
 
@@ -325,116 +384,78 @@ class CameraXSessionPipeline(
     }
 
     override fun setManualExposure(iso: Float, durationNs: Long) {
-        val cam = camera ?: return
-        val c2 = Camera2CameraControl.from(cam.cameraControl)
-        val opts = CaptureRequestOptions.Builder()
-            .setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
-            .setCaptureRequestOption(CaptureRequest.SENSOR_SENSITIVITY, iso.roundToInt())
-            .setCaptureRequestOption(CaptureRequest.SENSOR_EXPOSURE_TIME, durationNs)
-            .build()
-        c2.setCaptureRequestOptions(opts)
+        synchronized(stateLock) { controls3a.setManualExposureLocked(camera, iso, durationNs) }
     }
 
     override fun setWhiteBalance(mode: CameraWhiteBalanceMode, temperatureK: Float, tint: Float) {
-        val cam = camera ?: return
-        val c2 = Camera2CameraControl.from(cam.cameraControl)
-        val builder = CaptureRequestOptions.Builder()
-        when (mode) {
-            CameraWhiteBalanceMode.Auto -> {
-                builder.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
-                builder.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_LOCK, false)
-                builder.setCaptureRequestOption(
-                    CaptureRequest.COLOR_CORRECTION_MODE,
-                    CaptureRequest.COLOR_CORRECTION_MODE_FAST,
-                )
-            }
-            CameraWhiteBalanceMode.Locked -> {
-                builder.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_LOCK, true)
-            }
-            CameraWhiteBalanceMode.Manual -> {
-                val gains = CameraPolicySupport.kelvinTintToRggbGains(temperatureK, tint)
-                builder.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_OFF)
-                builder.setCaptureRequestOption(
-                    CaptureRequest.COLOR_CORRECTION_MODE,
-                    CaptureRequest.COLOR_CORRECTION_MODE_TRANSFORM_MATRIX,
-                )
-                builder.setCaptureRequestOption(CaptureRequest.COLOR_CORRECTION_GAINS, gains)
-            }
-        }
-        c2.setCaptureRequestOptions(builder.build())
+        synchronized(stateLock) { controls3a.setWhiteBalanceLocked(camera, mode, temperatureK, tint) }
     }
 
     override fun set3aLock(lockAf: Boolean, lockAe: Boolean, lockAwb: Boolean) {
-        val cam = camera ?: return
-        val c2 = Camera2CameraControl.from(cam.cameraControl)
-        val builder = CaptureRequestOptions.Builder()
-            .setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, lockAe)
-            .setCaptureRequestOption(CaptureRequest.CONTROL_AWB_LOCK, lockAwb)
-            .setCaptureRequestOption(
-                CaptureRequest.CONTROL_AF_TRIGGER,
-                if (lockAf) CaptureRequest.CONTROL_AF_TRIGGER_START else CaptureRequest.CONTROL_AF_TRIGGER_CANCEL,
-            )
-        if (!lockAe) {
-            builder.setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
-        }
-        if (!lockAwb) {
-            builder.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
-        }
-        c2.setCaptureRequestOptions(builder.build())
+        synchronized(stateLock) { controls3a.set3aLockLocked(camera, lockAf, lockAe, lockAwb) }
     }
 
     override fun takePhoto(opts: PhotoCaptureOptions, onDone: (Int, CapturedPhoto?) -> Unit) {
-        if (opts.format != PhotoCaptureFormat.Jpeg) {
-            // CameraX ImageCapture produces JPEG; report RAW/ProRAW/HEIF honestly as unsupported.
-            onDone(WireCodec.ModStatus.UNSUPPORTED.code, null)
-            return
-        }
+        if (opts.format != PhotoCaptureFormat.Jpeg) return onDone(WireCodec.ModStatus.UNSUPPORTED.code, null)
         val capture = imageCapture
-        if (capture == null) {
-            onDone(WireCodec.ModStatus.UNSUPPORTED.code, null)
-            return
-        }
-        capture.flashMode = when (opts.flash) {
-            CameraFlashMode.Off -> ImageCapture.FLASH_MODE_OFF
-            CameraFlashMode.On -> ImageCapture.FLASH_MODE_ON
-            CameraFlashMode.Auto -> ImageCapture.FLASH_MODE_AUTO
-        }
-        val outFile = opts.outputPath?.takeIf { it.isNotBlank() }?.let { File(it) }
-            ?: File(appContext.cacheDir, "nve_camera_${System.nanoTime()}.jpg")
-        outFile.parentFile?.mkdirs()
-        val outputOptions = ImageCapture.OutputFileOptions.Builder(outFile).build()
-        capture.takePicture(
-            outputOptions,
-            ioExecutor,
-            object : ImageCapture.OnImageSavedCallback {
-                override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
-                    val exif = CameraPolicySupport.extractPhotoExif(outFile)
-                    if (!opts.preserveExif) {
-                        CameraPolicySupport.stripExifPreservingOrientation(outFile)
+        if (capture == null || released.get()) return onDone(WireCodec.ModStatus.UNSUPPORTED.code, null)
+        val reqQuality = if (opts.quality in 1..100) opts.quality else photoJpegQuality
+        val execCapture: (ImageCapture) -> Unit = { cap ->
+            cap.flashMode = when (opts.flash) {
+                CameraFlashMode.Off -> ImageCapture.FLASH_MODE_OFF
+                CameraFlashMode.On -> ImageCapture.FLASH_MODE_ON
+                CameraFlashMode.Auto -> ImageCapture.FLASH_MODE_AUTO
+            }
+            val outFile = opts.outputPath?.takeIf { it.isNotBlank() }?.let { File(it) }
+                ?: File(appContext.cacheDir, "nve_camera_${System.nanoTime()}.jpg")
+            outFile.parentFile?.mkdirs()
+            val isFront = synchronized(stateLock) { boundDevice?.position == CameraPosition.Front }
+            val meta = ImageCapture.Metadata().apply { isReversedHorizontal = isFront }
+            val outputOptions = ImageCapture.OutputFileOptions.Builder(outFile).setMetadata(meta).build()
+            cap.takePicture(
+                outputOptions,
+                ioExecutor,
+                object : ImageCapture.OnImageSavedCallback {
+                    override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                        val exif = CameraPolicySupport.extractPhotoExif(outFile)
+                        if (!opts.preserveExif) CameraPolicySupport.stripExifPreservingOrientation(outFile)
+                        onDone(
+                            WireCodec.ModStatus.OK.code,
+                            CapturedPhoto(
+                                filePath = outFile.absolutePath,
+                                width = exif.width,
+                                height = exif.height,
+                                orientationDeg = exif.orientationDeg,
+                                isMirrored = exif.isMirrored || isFront,
+                                timestampNs = System.nanoTime(),
+                                rawFilePath = null,
+                                iso = if (opts.preserveExif) exif.iso else 0f,
+                                exposureDurationNs = if (opts.preserveExif) exif.exposureDurationNs else 0L,
+                                apertureFNumber = if (opts.preserveExif) exif.apertureFNumber else 0f,
+                                focalLengthMm = if (opts.preserveExif) exif.focalLengthMm else 0f,
+                            ),
+                        )
                     }
-                    onDone(
-                        WireCodec.ModStatus.OK.code,
-                        CapturedPhoto(
-                            filePath = outFile.absolutePath,
-                            width = exif.width,
-                            height = exif.height,
-                            orientationDeg = exif.orientationDeg,
-                            isMirrored = exif.isMirrored || boundDevice?.position == CameraPosition.Front,
-                            timestampNs = System.nanoTime(),
-                            rawFilePath = null,
-                            iso = if (opts.preserveExif) exif.iso else 0f,
-                            exposureDurationNs = if (opts.preserveExif) exif.exposureDurationNs else 0L,
-                            apertureFNumber = if (opts.preserveExif) exif.apertureFNumber else 0f,
-                            focalLengthMm = if (opts.preserveExif) exif.focalLengthMm else 0f,
-                        ),
-                    )
-                }
 
-                override fun onError(exception: ImageCaptureException) {
-                    onDone(WireCodec.ModStatus.IO_ERROR.code, null)
+                    override fun onError(exception: ImageCaptureException) {
+                        onDone(WireCodec.ModStatus.IO_ERROR.code, null)
+                    }
+                },
+            )
+        }
+        if (reqQuality != photoJpegQuality) {
+            mainExecutor.execute {
+                val provider = cameraProvider
+                val spec = synchronized(stateLock) { lastBindSpec }
+                if (provider != null && spec != null && !released.get()) {
+                    runCatching { bindUseCasesOnMain(provider, spec, reqQuality, videoBitrateBps) }
                 }
-            },
-        )
+                val updated = imageCapture
+                if (updated == null) onDone(WireCodec.ModStatus.UNSUPPORTED.code, null) else execCapture(updated)
+            }
+        } else {
+            execCapture(capture)
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -442,117 +463,134 @@ class CameraXSessionPipeline(
         opts: RecordingOptions,
         onProgress: (durationMs: Long, bytesWritten: Long) -> Unit,
         onAutoStoppedDiskFull: (RecordedVideo?) -> Unit,
+        onRecordingFinalized: () -> Unit,
         onStarted: (Int) -> Unit,
     ) {
-        val vc = videoCapture
-        if (vc == null) {
-            onStarted(WireCodec.ModStatus.UNSUPPORTED.code)
-            return
-        }
-        val outFile = File(opts.outputPath)
-        outFile.parentFile?.mkdirs()
-        val fileOptionsBuilder = FileOutputOptions.Builder(outFile)
-        if (opts.maxFileSizeBytes > 0L) {
-            fileOptionsBuilder.setFileSizeLimit(opts.maxFileSizeBytes)
-        }
-        if (opts.maxDurationMs > 0L) {
-            fileOptionsBuilder.setDurationLimitMillis(opts.maxDurationMs)
-        }
-        var pending = vc.output.prepareRecording(appContext, fileOptionsBuilder.build())
-        val hasAudioPerm = ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-        if (opts.enableAudio && hasAudioPerm) {
-            pending = pending.withAudioEnabled()
-        }
-        recordingOutputPath = outFile.absolutePath
-        recordingHasAudio = opts.enableAudio && hasAudioPerm
-        var startedNotified = false
-        var diskFullTriggered = false
-
-        activeRecording = pending.start(ioExecutor) { event ->
-            when (event) {
-                is VideoRecordEvent.Start -> {
-                    if (!startedNotified) {
-                        startedNotified = true
-                        onStarted(WireCodec.ModStatus.OK.code)
+        val reqBitrate = opts.videoBitrateBps.takeIf { it > 0 } ?: 0
+        val startWithVc: (VideoCapture<Recorder>) -> Unit = { vc ->
+            val outFile = File(opts.outputPath)
+            outFile.parentFile?.mkdirs()
+            val fileOptionsBuilder = FileOutputOptions.Builder(outFile)
+            if (opts.maxFileSizeBytes > 0L) fileOptionsBuilder.setFileSizeLimit(opts.maxFileSizeBytes)
+            if (opts.maxDurationMs > 0L) fileOptionsBuilder.setDurationLimitMillis(opts.maxDurationMs)
+            var pending = vc.output.prepareRecording(appContext, fileOptionsBuilder.build())
+            val hasAudioPerm = ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+            if (opts.enableAudio && hasAudioPerm) pending = pending.withAudioEnabled()
+            synchronized(stateLock) {
+                recordingOutputPath = outFile.absolutePath
+                recordingHasAudio = opts.enableAudio && hasAudioPerm
+            }
+            val startedNotified = AtomicBoolean(false)
+            val diskFullTriggered = AtomicBoolean(false)
+            val rec = pending.start(ioExecutor) { event ->
+                when (event) {
+                    is VideoRecordEvent.Start -> {
+                        if (startedNotified.compareAndSet(false, true)) onStarted(WireCodec.ModStatus.OK.code)
                     }
-                }
-                is VideoRecordEvent.Status -> {
-                    val durationMs = event.recordingStats.recordedDurationNanos / 1_000_000L
-                    val bytesWritten = event.recordingStats.numBytesRecorded
-                    onProgress(durationMs, bytesWritten)
-                    val free = diskSpaceProvider.availableBytes(outFile.parentFile ?: outFile)
-                    if (!diskFullTriggered && free < CameraPolicySupport.minStopDiskBytes) {
-                        diskFullTriggered = true
-                        activeRecording?.stop()
-                    }
-                }
-                is VideoRecordEvent.Finalize -> {
-                    activeRecording = null
-                    val stats = event.recordingStats
-                    val video = RecordedVideo(
-                        filePath = recordingOutputPath,
-                        durationMs = stats.recordedDurationNanos / 1_000_000L,
-                        bytesWritten = stats.numBytesRecorded,
-                        width = recordingWidth,
-                        height = recordingHeight,
-                        hasAudio = recordingHasAudio,
-                    )
-                    val stopCb = pendingStopCallback
-                    pendingStopCallback = null
-                    if (diskFullTriggered) {
-                        onAutoStoppedDiskFull(video)
-                        stopCb?.invoke(WireCodec.ModStatus.OK.code, video)
-                    } else if (event.hasError() && event.error != VideoRecordEvent.Finalize.ERROR_FILE_SIZE_LIMIT_REACHED &&
-                        event.error != VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED
-                    ) {
-                        if (!startedNotified) {
-                            startedNotified = true
-                            onStarted(WireCodec.ModStatus.IO_ERROR.code)
+                    is VideoRecordEvent.Status -> {
+                        val durationMs = event.recordingStats.recordedDurationNanos / 1_000_000L
+                        val bytesWritten = event.recordingStats.numBytesRecorded
+                        onProgress(durationMs, bytesWritten)
+                        val free = diskSpaceProvider.availableBytes(outFile.parentFile ?: File("."))
+                        if (free != null && free < CameraPolicySupport.minStopDiskBytes &&
+                            diskFullTriggered.compareAndSet(false, true)
+                        ) {
+                            activeRecording?.stop()
                         }
-                        stopCb?.invoke(WireCodec.ModStatus.IO_ERROR.code, null)
-                    } else {
-                        stopCb?.invoke(WireCodec.ModStatus.OK.code, video)
+                    }
+                    is VideoRecordEvent.Finalize -> {
+                        val stopCb: ((Int, RecordedVideo?) -> Unit)?
+                        val video: RecordedVideo
+                        synchronized(stateLock) {
+                            activeRecording = null
+                            stopCb = pendingStopCallback
+                            pendingStopCallback = null
+                            val stats = event.recordingStats
+                            video = RecordedVideo(
+                                filePath = recordingOutputPath,
+                                durationMs = stats.recordedDurationNanos / 1_000_000L,
+                                bytesWritten = stats.numBytesRecorded,
+                                width = recordingWidth,
+                                height = recordingHeight,
+                                hasAudio = recordingHasAudio,
+                            )
+                        }
+                        val fatal = event.hasError() &&
+                            event.error != VideoRecordEvent.Finalize.ERROR_FILE_SIZE_LIMIT_REACHED &&
+                            event.error != VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED
+                        if (startedNotified.compareAndSet(false, true)) {
+                            onStarted(if (fatal) WireCodec.ModStatus.IO_ERROR.code else WireCodec.ModStatus.OK.code)
+                        }
+                        when {
+                            diskFullTriggered.get() -> {
+                                onAutoStoppedDiskFull(video)
+                                stopCb?.invoke(WireCodec.ModStatus.OK.code, video)
+                            }
+                            stopCb != null -> stopCb.invoke(
+                                if (fatal) WireCodec.ModStatus.IO_ERROR.code else WireCodec.ModStatus.OK.code,
+                                if (fatal) null else video,
+                            )
+                            else -> onRecordingFinalized()
+                        }
                     }
                 }
             }
+            synchronized(stateLock) { activeRecording = rec }
         }
-        if (!startedNotified) {
-            startedNotified = true
-            onStarted(WireCodec.ModStatus.OK.code)
+        if (reqBitrate > 0 && reqBitrate != videoBitrateBps) {
+            mainExecutor.execute {
+                val provider = cameraProvider
+                val spec = synchronized(stateLock) { lastBindSpec }
+                if (provider != null && spec != null && !released.get()) {
+                    runCatching { bindUseCasesOnMain(provider, spec, photoJpegQuality, reqBitrate) }
+                }
+                val vc = videoCapture
+                if (vc == null || released.get()) onStarted(WireCodec.ModStatus.UNSUPPORTED.code) else startWithVc(vc)
+            }
+        } else {
+            val vc = videoCapture
+            if (vc == null || released.get()) onStarted(WireCodec.ModStatus.UNSUPPORTED.code) else startWithVc(vc)
         }
     }
 
-    override fun pauseRecording() {
-        activeRecording?.pause()
-    }
-
-    override fun resumeRecording() {
-        activeRecording?.resume()
-    }
+    override fun pauseRecording() { activeRecording?.pause() }
+    override fun resumeRecording() { activeRecording?.resume() }
 
     override fun stopRecording(onDone: (Int, RecordedVideo?) -> Unit) {
-        val rec = activeRecording
-        if (rec == null) {
-            onDone(WireCodec.ModStatus.INVALID_ARG.code, null)
-            return
+        val rec = synchronized(stateLock) {
+            val cur = activeRecording ?: return onDone(WireCodec.ModStatus.INVALID_ARG.code, null)
+            pendingStopCallback = onDone
+            cur
         }
-        pendingStopCallback = onDone
         rec.stop()
     }
 
     override fun release() {
-        activeRecording?.stop()
-        activeRecording = null
-        imageAnalysis?.clearAnalyzer()
-        mainExecutor.execute {
-            cameraProvider?.unbindAll()
-            camera = null
-            preview = null
-            imageCapture = null
-            videoCapture = null
-            imageAnalysis = null
+        if (!released.compareAndSet(false, true)) return
+        val rec: Recording?
+        val analysis: ImageAnalysis?
+        synchronized(stateLock) {
+            rec = activeRecording
+            activeRecording = null
+            analysis = imageAnalysis
         }
+        runCatching { rec?.stop() }
+        runCatching { analysis?.clearAnalyzer() }
+        mainExecutor.execute {
+            val toUnbind = synchronized(stateLock) {
+                val prev = boundUseCases
+                boundUseCases = emptyList()
+                camera = null
+                preview = null
+                imageCapture = null
+                videoCapture = null
+                imageAnalysis = null
+                prev
+            }
+            if (toUnbind.isNotEmpty()) runCatching { cameraProvider?.unbind(*toUnbind.toTypedArray()) }
+        }
+        ioExecutor.shutdown()
     }
 
     companion object {

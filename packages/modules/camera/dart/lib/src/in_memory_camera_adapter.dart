@@ -9,7 +9,7 @@ import 'camera_hybrid.generated.dart';
 import 'camera_platform_adapter.dart';
 
 /// Read-only snapshot of an open [InMemoryCameraAdapter] session.
-final class InMemoryCameraSession {
+final class InMemoryCameraSession implements SurfaceOwnedSession {
   InMemoryCameraSession({
     required this.sessionId,
     required this.ownerSurfaceId,
@@ -28,7 +28,9 @@ final class InMemoryCameraSession {
   });
 
   final int sessionId;
+  @override
   final int ownerSurfaceId;
+  @override
   final int ownerReloadGen;
   String deviceId;
   int formatId;
@@ -243,6 +245,9 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
     if (cameraPermission != CameraPermissionState.granted) {
       throw DirectException(ModStatus.permissionDenied.code, 'camera permission not granted');
     }
+    if (config.enableAudio && audioPermission != CameraPermissionState.granted) {
+      throw DirectException(ModStatus.permissionDenied.code, 'audio permission not granted');
+    }
     if (_sessions.length >= _caps.maxConcurrentSessions) {
       throw DirectException(ModStatus.invalidArg.code, 'max concurrent sessions reached');
     }
@@ -278,7 +283,7 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
     CameraSessionConfig config, {
     int requestId = 0,
   }) async {
-    final sess = _requireSession(sessionId);
+    final sess = _requireSession(surface, sessionId);
     if (sess.recordingPath != null) {
       throw DirectException(ModStatus.invalidArg.code, 'cannot reconfigure while recording');
     }
@@ -301,7 +306,7 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
 
   @override
   void setActive(NveSurfaceToken surface, int sessionId, bool active) {
-    final sess = _requireSession(sessionId);
+    final sess = _requireSession(surface, sessionId);
     sess.active = active;
     sess.state = active ? CameraSessionState.active : CameraSessionState.ready;
     _events?.emitSessionStateChanged(sess.ownerToken, sessionId, sess.state);
@@ -309,8 +314,8 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
 
   @override
   void closeSession(NveSurfaceToken surface, int sessionId) {
-    final removed = _sessions.remove(sessionId);
-    if (removed == null) throw DirectException(ModStatus.notFound.code, 'session $sessionId not found');
+    final removed = _requireSession(surface, sessionId);
+    _sessions.remove(sessionId);
     removed.state = CameraSessionState.closed;
     _events?.emitSessionStateChanged(removed.ownerToken, sessionId, CameraSessionState.closed);
   }
@@ -320,14 +325,14 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
     if (!zoom.isFinite || zoom <= 0) {
       throw DirectException(ModStatus.invalidArg.code, 'zoom must be finite and > 0');
     }
-    final sess = _requireSession(sessionId);
+    final sess = _requireSession(surface, sessionId);
     sess.zoom = CameraPolicyHelpers.clampZoom(zoom, _deviceOf(sess));
     sess.zoomRampRate = null;
   }
 
   @override
   void setTorch(NveSurfaceToken surface, int sessionId, CameraTorchMode mode) {
-    final sess = _requireSession(sessionId);
+    final sess = _requireSession(surface, sessionId);
     final dev = _deviceOf(sess);
     if (mode != CameraTorchMode.off && !dev.hasTorch) {
       throw DirectException(ModStatus.unsupported.code, 'device has no torch');
@@ -340,19 +345,19 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
     if (!x.isFinite || !y.isFinite || x < 0 || x > 1 || y < 0 || y > 1) {
       throw DirectException(ModStatus.invalidArg.code, 'focus point out of [0, 1]');
     }
-    _requireSession(sessionId).lastFocusPoint = (x, y);
+    _requireSession(surface, sessionId).lastFocusPoint = (x, y);
   }
 
   @override
   void setExposureBias(NveSurfaceToken surface, int sessionId, double ev) {
     if (!ev.isFinite) throw DirectException(ModStatus.invalidArg.code, 'exposure bias must be finite');
-    final sess = _requireSession(sessionId);
+    final sess = _requireSession(surface, sessionId);
     sess.exposureBias = CameraPolicyHelpers.clampExposureBias(ev, _deviceOf(sess));
   }
 
   @override
   void rampZoom(NveSurfaceToken surface, int sessionId, double zoom, double rate) {
-    final sess = _requireSession(sessionId);
+    final sess = _requireSession(surface, sessionId);
     final clamped = CameraPolicyHelpers.validateAndClampZoomRamp(zoom, rate, _deviceOf(sess));
     sess.zoom = clamped.zoom;
     sess.zoomRampRate = clamped.rate;
@@ -360,12 +365,12 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
 
   @override
   void cancelZoomRamp(NveSurfaceToken surface, int sessionId) {
-    _requireSession(sessionId).zoomRampRate = null;
+    _requireSession(surface, sessionId).zoomRampRate = null;
   }
 
   @override
   void setManualExposure(NveSurfaceToken surface, int sessionId, double iso, int durationNs) {
-    final sess = _requireSession(sessionId);
+    final sess = _requireSession(surface, sessionId);
     final clamped = CameraPolicyHelpers.validateAndClampManualExposure(iso, durationNs, _deviceOf(sess));
     sess.manualIso = clamped.iso;
     sess.manualExposureDurationNs = clamped.durationNs;
@@ -380,7 +385,7 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
     double temperatureK,
     double tint,
   ) {
-    final sess = _requireSession(sessionId);
+    final sess = _requireSession(surface, sessionId);
     final clamped = CameraPolicyHelpers.validateAndClampWhiteBalance(mode, temperatureK, tint, _deviceOf(sess));
     sess.whiteBalanceMode = clamped.mode;
     if (clamped.mode == CameraWhiteBalanceMode.manual) {
@@ -392,7 +397,7 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
 
   @override
   void set3aLock(NveSurfaceToken surface, int sessionId, bool lockAf, bool lockAe, bool lockAwb) {
-    final sess = _requireSession(sessionId);
+    final sess = _requireSession(surface, sessionId);
     sess.lockAf = lockAf;
     sess.lockAe = lockAe;
     if (!lockAe) {
@@ -415,7 +420,7 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
     if (opts.quality < 0 || opts.quality > 100) {
       throw DirectException(ModStatus.invalidArg.code, 'photo quality must be 0..=100');
     }
-    final sess = _requireSession(sessionId);
+    final sess = _requireSession(surface, sessionId);
     final dev = _deviceOf(sess);
     final wantsRaw = opts.format == PhotoCaptureFormat.rawDng ||
         opts.format == PhotoCaptureFormat.appleProRaw ||
@@ -452,7 +457,7 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
     if (opts.outputPath.isEmpty) {
       throw DirectException(ModStatus.invalidArg.code, 'recording outputPath is empty');
     }
-    final sess = _requireSession(sessionId);
+    final sess = _requireSession(surface, sessionId);
     if (!CameraPolicyHelpers.hasDiskSpaceToStart(availableDiskBytes)) {
       _events?.emitError(
         sess.ownerToken,
@@ -472,7 +477,8 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
 
   /// Simulates one active recording progress tick, enforcing [CameraPolicyHelpers.shouldStopForLowDisk].
   bool tickRecordingProgress(int sessionId, int durationMs, int bytesWritten) {
-    final sess = _requireSession(sessionId);
+    final sess = _sessions[sessionId];
+    if (sess == null) throw DirectException(ModStatus.notFound.code, 'session $sessionId not found');
     if (sess.recordingPath == null) return false;
     _events?.emitRecordingProgress(sess.ownerToken, sessionId, durationMs, bytesWritten);
     if (CameraPolicyHelpers.shouldStopForLowDisk(availableDiskBytes)) {
@@ -491,21 +497,21 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
 
   @override
   void pauseRecording(NveSurfaceToken surface, int sessionId) {
-    final sess = _requireSession(sessionId);
+    final sess = _requireSession(surface, sessionId);
     if (sess.recordingPath == null) throw DirectException(ModStatus.invalidArg.code, 'no active recording');
     sess.recordingPaused = true;
   }
 
   @override
   void resumeRecording(NveSurfaceToken surface, int sessionId) {
-    final sess = _requireSession(sessionId);
+    final sess = _requireSession(surface, sessionId);
     if (sess.recordingPath == null) throw DirectException(ModStatus.invalidArg.code, 'no active recording');
     sess.recordingPaused = false;
   }
 
   @override
   Future<RecordedVideo> stopRecording(NveSurfaceToken surface, int sessionId, {int requestId = 0}) async {
-    final sess = _requireSession(sessionId);
+    final sess = _requireSession(surface, sessionId);
     final path = sess.recordingPath;
     if (path == null) throw DirectException(ModStatus.invalidArg.code, 'no active recording');
     sess.recordingPath = null;
@@ -536,11 +542,8 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
   @override
   void cancel(int requestId) {}
 
-  InMemoryCameraSession _requireSession(int sessionId) {
-    final s = _sessions[sessionId];
-    if (s == null) throw DirectException(ModStatus.notFound.code, 'session $sessionId not found');
-    return s;
-  }
+  InMemoryCameraSession _requireSession(NveSurfaceToken surface, int sessionId) =>
+      requireSurfaceOwnedSession(_sessions, surface, sessionId);
 
   CameraDeviceInfo _deviceOf(InMemoryCameraSession sess) =>
       _devices.firstWhere((d) => d.id == sess.deviceId, orElse: () => _devices.first);
@@ -568,6 +571,42 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
       }
       throw DirectException(ModStatus.notFound.code, 'format $fid not found');
     }
-    return fmts.first;
+    if (cfg.constraints.isEmpty) return fmts.first;
+    var best = fmts.first;
+    for (var i = 1; i < fmts.length; i++) {
+      if (_compareFormats(fmts[i], best, cfg.constraints) > 0) best = fmts[i];
+    }
+    return best;
+  }
+
+  static int _compareFormats(CameraFormatInfo a, CameraFormatInfo b, List<CameraConstraint> constraints) {
+    for (final c in constraints) {
+      final cmp = switch (c.kind) {
+        CameraConstraintKind.photoResolution => _cmpRes(a.photoWidth, a.photoHeight, b.photoWidth, b.photoHeight, c.targetWidth, c.targetHeight),
+        CameraConstraintKind.videoResolution => _cmpRes(a.videoWidth, a.videoHeight, b.videoWidth, b.videoHeight, c.targetWidth, c.targetHeight),
+        CameraConstraintKind.fps => _cmpBool(a.minFps <= c.targetFps && c.targetFps <= a.maxFps, b.minFps <= c.targetFps && c.targetFps <= b.maxFps),
+        CameraConstraintKind.videoHdr => _cmpBool(a.supportsVideoHdr == c.targetBool, b.supportsVideoHdr == c.targetBool),
+        CameraConstraintKind.photoHdr => _cmpBool(a.supportsPhotoHdr == c.targetBool, b.supportsPhotoHdr == c.targetBool),
+        CameraConstraintKind.lowLightBoost => _cmpBool(a.supportsLowLightBoost == c.targetBool, b.supportsLowLightBoost == c.targetBool),
+        CameraConstraintKind.stabilization => _cmpBool(
+            c.stabilization == CameraStabilizationMode.off || c.stabilization == CameraStabilizationMode.auto || a.supportedStabilization.contains(c.stabilization),
+            c.stabilization == CameraStabilizationMode.off || c.stabilization == CameraStabilizationMode.auto || b.supportedStabilization.contains(c.stabilization),
+          ),
+      };
+      if (cmp != 0) return cmp;
+    }
+    return (a.videoWidth * a.videoHeight).compareTo(b.videoWidth * b.videoHeight);
+  }
+
+  static int _cmpBool(bool a, bool b) => a == b ? 0 : (a ? 1 : -1);
+
+  static int _cmpRes(int aw, int ah, int bw, int bh, int tw, int th) {
+    if (tw <= 0 || th <= 0) return 0;
+    final exact = _cmpBool(aw == tw && ah == th, bw == tw && bh == th);
+    if (exact != 0) return exact;
+    final area = tw * th;
+    final ad = (aw * ah - area).abs() + (aw - tw).abs() + (ah - th).abs();
+    final bd = (bw * bh - area).abs() + (bw - tw).abs() + (bh - th).abs();
+    return bd.compareTo(ad);
   }
 }

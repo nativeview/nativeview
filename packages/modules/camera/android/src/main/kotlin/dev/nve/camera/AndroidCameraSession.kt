@@ -25,16 +25,20 @@ internal data class ManagedCameraSession(
     var zoomRampTarget: Float? = null,
     var zoomRampRate: Float? = null,
     var zoomRampFuture: ScheduledFuture<*>? = null,
+    var rampGeneration: Long = 0L,
+    var lastRampTickNs: Long = 0L,
     var recordingActive: Boolean = false,
     var recordingPaused: Boolean = false,
     var surfaceProvider: Preview.SurfaceProvider? = null,
     var frameCallback: CameraFrameCallback? = null,
 ) {
     fun cancelRamp() {
+        rampGeneration++
         zoomRampFuture?.cancel(false)
         zoomRampFuture = null
         zoomRampTarget = null
         zoomRampRate = null
+        lastRampTickNs = 0L
     }
 
     fun startRamp(
@@ -42,23 +46,31 @@ internal data class ManagedCameraSession(
         targetZoom: Float,
         ratePow2PerSec: Float,
         tickMs: Long,
-        onTick: (Double) -> Unit,
-    ) {
+        nowNs: Long = System.nanoTime(),
+        onTick: (Long) -> Unit,
+    ): Long {
         cancelRamp()
+        val gen = ++rampGeneration
         zoomRampTarget = targetZoom
         zoomRampRate = ratePow2PerSec
-        val dtSec = tickMs.coerceAtLeast(1L) / 1000.0
+        lastRampTickNs = nowNs
+        val period = tickMs.coerceAtLeast(1L)
         zoomRampFuture = scheduler.scheduleAtFixedRate(
-            { onTick(dtSec) },
-            tickMs,
-            tickMs,
+            { onTick(gen) },
+            period,
+            period,
             TimeUnit.MILLISECONDS,
         )
+        return gen
     }
 
-    fun advanceRamp(dtSec: Double): Float? {
+    fun advanceRamp(expectedGen: Long, nowNs: Long = System.nanoTime()): Float? {
+        if (rampGeneration != expectedGen) return null
         val target = zoomRampTarget ?: return null
         val rate = zoomRampRate ?: return null
+        val elapsedNs = (nowNs - lastRampTickNs).coerceAtLeast(1L)
+        lastRampTickNs = nowNs
+        val dtSec = (elapsedNs / 1_000_000_000.0).coerceIn(1e-4, 0.5)
         val next = CameraPolicySupport.computeExponentialZoomStep(currentZoom, target, rate, dtSec)
         currentZoom = next
         if (abs(next - target) <= 1e-4f) {

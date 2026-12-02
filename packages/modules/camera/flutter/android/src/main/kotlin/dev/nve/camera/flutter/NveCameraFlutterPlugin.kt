@@ -1,15 +1,20 @@
 package dev.nve.camera.flutter
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
-import androidx.activity.ComponentActivity
 import androidx.camera.core.Preview
-import dev.nve.camera.ActivityCameraDelegate
+import androidx.core.app.ActivityCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
 import dev.nve.camera.AndroidCameraHost
+import dev.nve.camera.CameraActivityDelegate
 import dev.nve.camera.CameraEventObserver
 import dev.nve.host.WireCodec
 import dev.nve.hybrid.CameraInterruptionReason
+import dev.nve.hybrid.CameraPosition
 import dev.nve.hybrid.CameraSessionConfig
 import dev.nve.hybrid.CameraSessionState
 import dev.nve.hybrid.CameraThermalState
@@ -22,9 +27,83 @@ import io.flutter.embedding.engine.plugins.activity.ActivityAware
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.PluginRegistry
 import io.flutter.view.TextureRegistry
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Flutter-compatible [CameraActivityDelegate] working with standard `FlutterActivity` (which
+ * extends `android.app.Activity`, NOT `ComponentActivity`), using `ActivityCompat.requestPermissions`
+ * + `ActivityPluginBinding.addRequestPermissionsResultListener` and a managed [LifecycleOwner].
+ */
+private class FlutterActivityCameraDelegate(
+    private val binding: ActivityPluginBinding,
+    private val mainExecutor: Executor,
+) : CameraActivityDelegate, PluginRegistry.RequestPermissionsResultListener, LifecycleOwner {
+
+    private val ownedRegistry: LifecycleRegistry? =
+        if (binding.activity is LifecycleOwner) null else LifecycleRegistry(this)
+
+    @Volatile
+    private var pendingCallback: ((Map<String, Boolean>) -> Unit)? = null
+
+    override val lifecycle: Lifecycle
+        get() = (binding.activity as? LifecycleOwner)?.lifecycle ?: ownedRegistry!!
+
+    override val lifecycleOwner: LifecycleOwner
+        get() = (binding.activity as? LifecycleOwner) ?: this
+
+    init {
+        binding.addRequestPermissionsResultListener(this)
+        ownedRegistry?.let { reg ->
+            mainExecutor.execute { reg.currentState = Lifecycle.State.RESUMED }
+        }
+    }
+
+    override fun requestPermissions(permissions: Array<String>, onResult: (Map<String, Boolean>) -> Unit) {
+        pendingCallback = onResult
+        mainExecutor.execute {
+            ActivityCompat.requestPermissions(binding.activity, permissions, PERMISSION_REQUEST_CODE)
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ): Boolean {
+        if (requestCode != PERMISSION_REQUEST_CODE) return false
+        val cb = pendingCallback ?: return false
+        pendingCallback = null
+        val map = LinkedHashMap<String, Boolean>(permissions.size)
+        for (i in permissions.indices) {
+            map[permissions[i]] = i < grantResults.size && grantResults[i] == PackageManager.PERMISSION_GRANTED
+        }
+        cb(map)
+        return true
+    }
+
+    override fun clearCallbacks() {
+        pendingCallback = null
+    }
+
+    fun detach() {
+        clearCallbacks()
+        binding.removeRequestPermissionsResultListener(this)
+        ownedRegistry?.let { reg ->
+            mainExecutor.execute {
+                if (reg.currentState != Lifecycle.State.DESTROYED) {
+                    reg.currentState = Lifecycle.State.DESTROYED
+                }
+            }
+        }
+    }
+
+    companion object {
+        private const val PERMISSION_REQUEST_CODE = 0x4E56
+    }
+}
 
 /**
  * Opt-in Android Flutter camera plugin delegating 100% of capture, discovery, permissions, and L4
@@ -32,11 +111,19 @@ import java.util.concurrent.atomic.AtomicLong
  * `TextureRegistry.SurfaceProducer` (zero duplicate capture logic).
  */
 class NveCameraFlutterPlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandler {
+
+    private data class ProducerSlot(
+        val producer: TextureRegistry.SurfaceProducer,
+        val surfaceProvider: Preview.SurfaceProvider,
+        @Volatile var released: Boolean = false,
+    )
+
     private var appContext: Context? = null
     private var textureRegistry: TextureRegistry? = null
     private var channel: MethodChannel? = null
     private var host: AndroidCameraHost? = null
-    private val producers = LinkedHashMap<Int, TextureRegistry.SurfaceProducer>()
+    private var activityDelegate: FlutterActivityCameraDelegate? = null
+    private val producers = LinkedHashMap<Int, ProducerSlot>()
     private val nextRequestId = AtomicLong(1L)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val mainExecutor = Executor { r ->
@@ -58,21 +145,20 @@ class NveCameraFlutterPlugin : FlutterPlugin, ActivityAware, MethodChannel.Metho
                 if (state == CameraSessionState.Closed) releaseProducer(sessionId)
                 invokeCallback(
                     "onSessionStateChanged",
-                    mapOf("surfaceId" to targetToken.toInt(), "sessionId" to sessionId, "state" to state.rawValue),
+                    surfaceArgs(targetToken) + mapOf("sessionId" to sessionId, "state" to state.rawValue),
                 )
             }
             override fun onInterrupted(targetToken: Long, sessionId: Int, reason: CameraInterruptionReason) =
                 invokeCallback(
                     "onInterrupted",
-                    mapOf("surfaceId" to targetToken.toInt(), "sessionId" to sessionId, "reason" to reason.rawValue),
+                    surfaceArgs(targetToken) + mapOf("sessionId" to sessionId, "reason" to reason.rawValue),
                 )
             override fun onThermalStateChanged(state: CameraThermalState) =
                 invokeCallback("onThermalStateChanged", mapOf("state" to state.rawValue))
             override fun onRecordingProgress(targetToken: Long, sessionId: Int, durationMs: Long, bytesWritten: Long) =
                 invokeCallback(
                     "onRecordingProgress",
-                    mapOf(
-                        "surfaceId" to targetToken.toInt(),
+                    surfaceArgs(targetToken) + mapOf(
                         "sessionId" to sessionId,
                         "durationMs" to durationMs,
                         "bytesWritten" to bytesWritten,
@@ -81,7 +167,7 @@ class NveCameraFlutterPlugin : FlutterPlugin, ActivityAware, MethodChannel.Metho
             override fun onError(targetToken: Long, sessionId: Int, code: Int, message: String) =
                 invokeCallback(
                     "onError",
-                    mapOf("surfaceId" to targetToken.toInt(), "sessionId" to sessionId, "code" to code, "message" to message),
+                    surfaceArgs(targetToken) + mapOf("sessionId" to sessionId, "code" to code, "message" to message),
                 )
         }
         host = camHost
@@ -90,10 +176,9 @@ class NveCameraFlutterPlugin : FlutterPlugin, ActivityAware, MethodChannel.Metho
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         channel?.setMethodCallHandler(null)
         channel = null
-        synchronized(producers) {
-            producers.values.forEach { runCatching { it.release() } }
-            producers.clear()
-        }
+        detachActivityDelegate()
+        val liveIds = synchronized(producers) { producers.keys.toList() }
+        for (sid in liveIds) releaseProducer(sid)
         host?.close()
         host = null
         textureRegistry = null
@@ -101,250 +186,335 @@ class NveCameraFlutterPlugin : FlutterPlugin, ActivityAware, MethodChannel.Metho
     }
 
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
-        val act = binding.activity as? ComponentActivity
-        host?.attachActivityDelegate(act?.let { ActivityCameraDelegate(it) })
+        detachActivityDelegate()
+        val del = FlutterActivityCameraDelegate(binding, mainExecutor)
+        activityDelegate = del
+        host?.attachActivityDelegate(del)
     }
 
-    override fun onDetachedFromActivityForConfigChanges() {
-        host?.attachActivityDelegate(null)
-    }
+    override fun onDetachedFromActivityForConfigChanges() = detachActivityDelegate()
 
     override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) = onAttachedToActivity(binding)
 
-    override fun onDetachedFromActivity() {
+    override fun onDetachedFromActivity() = detachActivityDelegate()
+
+    private fun detachActivityDelegate() {
+        val prev = activityDelegate
+        activityDelegate = null
         host?.attachActivityDelegate(null)
+        prev?.detach()
     }
 
     private fun invokeCallback(method: String, args: Map<String, Any?>) {
         mainExecutor.execute { channel?.invokeMethod(method, args) }
     }
 
+    private fun replySuccess(result: MethodChannel.Result, value: Any?) {
+        mainExecutor.execute { result.success(value) }
+    }
+
+    private fun replyError(result: MethodChannel.Result, status: Int, message: String?) {
+        mainExecutor.execute { result.error("NVE_$status", message ?: "status=$status", null) }
+    }
+
+    private fun packSurfaceToken(call: MethodCall): Long {
+        val sid = (call.argument<Number>("surfaceId")?.toLong() ?: 0L) and 0xFFFF_FFFFL
+        val gen = (call.argument<Number>("reloadGen")?.toLong() ?: 0L) and 0xFFFF_FFFFL
+        return (gen shl 32) or sid
+    }
+
+    private fun surfaceArgs(token: Long): Map<String, Any> = mapOf(
+        "surfaceId" to (token and 0xFFFF_FFFFL).toInt(),
+        "reloadGen" to ((token ushr 32) and 0xFFFF_FFFFL).toInt(),
+    )
+
     private fun acquireProducer(sessionId: Int, width: Int, height: Int): Long? {
         val reg = textureRegistry ?: return null
         val h = host ?: return null
-        val producer = synchronized(producers) {
-            producers[sessionId] ?: reg.createSurfaceProducer().also { producers[sessionId] = it }
+        synchronized(producers) {
+            producers[sessionId]?.takeIf { !it.released }?.let { return it.producer.id() }
         }
+        val producer = reg.createSurfaceProducer()
         if (width > 0 && height > 0) {
             producer.setSize(width, height)
         }
+        lateinit var slot: ProducerSlot
         val surfaceProvider = Preview.SurfaceProvider { req ->
+            if (slot.released) {
+                req.willNotProvideSurface()
+                return@SurfaceProvider
+            }
             val res = req.resolution
             producer.setSize(res.width, res.height)
+            val dev = h.deviceOf(sessionId)
+            val isFront = dev?.position == CameraPosition.Front
+            val orientationDeg = dev?.sensorOrientationDeg ?: 0
             invokeCallback(
                 "onTextureGeometryChanged",
-                mapOf("sessionId" to sessionId, "width" to res.width, "height" to res.height),
+                mapOf(
+                    "sessionId" to sessionId,
+                    "width" to res.width,
+                    "height" to res.height,
+                    "orientationDeg" to orientationDeg,
+                    "isMirrored" to isFront,
+                ),
             )
             req.provideSurface(producer.surface, mainExecutor) {}
         }
+        slot = ProducerSlot(producer, surfaceProvider)
+        producer.setCallback(
+            object : TextureRegistry.SurfaceProducer.Callback {
+                override fun onSurfaceAvailable() {
+                    if (!slot.released) {
+                        host?.setPreviewSurfaceProvider(sessionId, slot.surfaceProvider)
+                    }
+                }
+
+                override fun onSurfaceCleanup() {
+                    host?.setPreviewSurfaceProvider(sessionId, null)
+                }
+            },
+        )
+        synchronized(producers) { producers[sessionId] = slot }
         h.setPreviewSurfaceProvider(sessionId, surfaceProvider)
         return producer.id()
     }
 
     private fun releaseProducer(sessionId: Int) {
-        host?.setPreviewSurfaceProvider(sessionId, null)
-        val removed = synchronized(producers) { producers.remove(sessionId) }
-        removed?.release()
+        mainExecutor.execute {
+            val removed = synchronized(producers) { producers.remove(sessionId) } ?: return@execute
+            removed.released = true
+            removed.producer.setCallback(null)
+            // Detach CameraX Preview synchronously on main thread BEFORE releasing SurfaceProducer.
+            host?.setPreviewSurfaceProvider(sessionId, null)
+            runCatching { removed.producer.release() }
+        }
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         val h = host
         if (h == null) {
-            result.error("UNAVAILABLE", "camera host not attached", null)
+            replyError(result, WireCodec.ModStatus.NULL_HANDLE.code, "camera host not attached")
             return
         }
+        val tok = packSurfaceToken(call)
         try {
             when (call.method) {
-                "refreshState" -> handleRefreshState(h, result)
+                "refreshState" -> handleRefreshState(h, tok, result)
                 "acquireTexture" -> {
                     val sid = call.argument<Int>("sessionId") ?: 0
                     val w = call.argument<Int>("width") ?: 0
                     val ht = call.argument<Int>("height") ?: 0
                     val texId = acquireProducer(sid, w, ht)
-                    result.success(if (texId != null) mapOf("textureId" to texId, "width" to w, "height" to ht) else null)
+                    val dev = h.deviceOf(sid)
+                    replySuccess(
+                        result,
+                        if (texId != null) {
+                            mapOf(
+                                "textureId" to texId,
+                                "width" to w,
+                                "height" to ht,
+                                "orientationDeg" to (dev?.sensorOrientationDeg ?: 0),
+                                "isMirrored" to (dev?.position == CameraPosition.Front),
+                            )
+                        } else {
+                            null
+                        },
+                    )
                 }
                 "releaseTexture" -> {
                     releaseProducer(call.argument<Int>("sessionId") ?: 0)
-                    result.success(null)
+                    replySuccess(result, null)
                 }
                 "requestPermission" -> {
-                    val surf = (call.argument<Int>("surfaceId") ?: 0).toLong()
                     val audio = call.argument<Boolean>("includeAudio") ?: false
-                    h.requestPermission(surf, nextRequestId.getAndIncrement(), audio) { st, state ->
-                        if (st < 0 || state == null) result.error("PERM", "status=$st", null)
-                        else result.success(state.rawValue)
+                    h.requestPermission(tok, nextRequestId.getAndIncrement(), audio) { st, state ->
+                        if (st < 0 || state == null) replyError(result, st, "requestPermission failed")
+                        else replySuccess(result, state.rawValue)
                     }
                 }
                 "openSession" -> {
-                    val surf = (call.argument<Int>("surfaceId") ?: 0).toLong()
                     val cfgBytes = call.argument<ByteArray>("configWire") ?: ByteArray(0)
                     val cfg = CameraSessionConfig.decodeWire(WireCodec.Reader(cfgBytes))
-                    h.openSession(surf, nextRequestId.getAndIncrement(), cfg) { st, sid ->
+                    h.openSession(tok, nextRequestId.getAndIncrement(), cfg) { st, sid ->
                         if (st < 0 || sid == null) {
-                            result.success(mapOf("status" to st))
+                            replyError(result, st, "openSession failed")
                         } else {
-                            val texId = acquireProducer(sid, 0, 0)
-                            result.success(mapOf("status" to st, "sessionId" to sid, "textureId" to texId))
+                            mainExecutor.execute {
+                                val texId = acquireProducer(sid, 0, 0)
+                                val dev = h.deviceOf(sid)
+                                result.success(
+                                    mapOf(
+                                        "status" to st,
+                                        "sessionId" to sid,
+                                        "textureId" to texId,
+                                        "orientationDeg" to (dev?.sensorOrientationDeg ?: 0),
+                                        "isMirrored" to (dev?.position == CameraPosition.Front),
+                                    ),
+                                )
+                            }
                         }
                     }
                 }
                 "configureSession" -> {
-                    val surf = (call.argument<Int>("surfaceId") ?: 0).toLong()
                     val sid = call.argument<Int>("sessionId") ?: 0
                     val cfgBytes = call.argument<ByteArray>("configWire") ?: ByteArray(0)
                     val cfg = CameraSessionConfig.decodeWire(WireCodec.Reader(cfgBytes))
-                    h.configureSession(surf, nextRequestId.getAndIncrement(), sid, cfg) { st ->
-                        if (st < 0) result.error("CFG", "status=$st", null) else result.success(null)
+                    h.configureSession(tok, nextRequestId.getAndIncrement(), sid, cfg) { st ->
+                        if (st < 0) replyError(result, st, "configureSession failed") else replySuccess(result, null)
                     }
                 }
                 "setActive" -> {
-                    h.setActive(0L, call.argument<Int>("sessionId") ?: 0, call.argument<Boolean>("active") ?: false)
-                    result.success(null)
+                    h.setActive(tok, call.argument<Int>("sessionId") ?: 0, call.argument<Boolean>("active") ?: false)
+                    replySuccess(result, null)
                 }
                 "closeSession" -> {
                     val sid = call.argument<Int>("sessionId") ?: 0
+                    h.closeSession(tok, sid)
                     releaseProducer(sid)
-                    h.closeSession(0L, sid)
-                    result.success(null)
+                    replySuccess(result, null)
                 }
                 "setZoom" -> {
-                    h.setZoom(0L, call.argument<Int>("sessionId") ?: 0, (call.argument<Double>("zoom") ?: 1.0).toFloat())
-                    result.success(null)
+                    h.setZoom(tok, call.argument<Int>("sessionId") ?: 0, (call.argument<Double>("zoom") ?: 1.0).toFloat())
+                    replySuccess(result, null)
                 }
                 "setTorch" -> {
-                    h.setTorch(0L, call.argument<Int>("sessionId") ?: 0, CameraTorchMode.fromRaw(call.argument<Int>("mode") ?: 0))
-                    result.success(null)
+                    h.setTorch(tok, call.argument<Int>("sessionId") ?: 0, CameraTorchMode.fromRaw(call.argument<Int>("mode") ?: 0))
+                    replySuccess(result, null)
                 }
                 "focusPoint" -> {
                     h.focusPoint(
-                        0L,
+                        tok,
                         call.argument<Int>("sessionId") ?: 0,
                         (call.argument<Double>("x") ?: 0.5).toFloat(),
                         (call.argument<Double>("y") ?: 0.5).toFloat(),
                     )
-                    result.success(null)
+                    replySuccess(result, null)
                 }
                 "setExposureBias" -> {
-                    h.setExposureBias(0L, call.argument<Int>("sessionId") ?: 0, (call.argument<Double>("ev") ?: 0.0).toFloat())
-                    result.success(null)
+                    h.setExposureBias(tok, call.argument<Int>("sessionId") ?: 0, (call.argument<Double>("ev") ?: 0.0).toFloat())
+                    replySuccess(result, null)
                 }
                 "rampZoom" -> {
                     h.rampZoom(
-                        0L,
+                        tok,
                         call.argument<Int>("sessionId") ?: 0,
                         (call.argument<Double>("zoom") ?: 1.0).toFloat(),
                         (call.argument<Double>("rate") ?: 1.0).toFloat(),
                     )
-                    result.success(null)
+                    replySuccess(result, null)
                 }
                 "cancelZoomRamp" -> {
-                    h.cancelZoomRamp(0L, call.argument<Int>("sessionId") ?: 0)
-                    result.success(null)
+                    h.cancelZoomRamp(tok, call.argument<Int>("sessionId") ?: 0)
+                    replySuccess(result, null)
                 }
                 "setManualExposure" -> {
                     h.setManualExposure(
-                        0L,
+                        tok,
                         call.argument<Int>("sessionId") ?: 0,
                         (call.argument<Double>("iso") ?: 100.0).toFloat(),
-                        (call.argument<Number>("durationNs")?.toLong() ?: 0L),
+                        call.argument<Number>("durationNs")?.toLong() ?: 0L,
                     )
-                    result.success(null)
+                    replySuccess(result, null)
                 }
                 "setWhiteBalance" -> {
                     h.setWhiteBalance(
-                        0L,
+                        tok,
                         call.argument<Int>("sessionId") ?: 0,
                         CameraWhiteBalanceMode.fromRaw(call.argument<Int>("mode") ?: 0),
                         (call.argument<Double>("temperatureK") ?: 5500.0).toFloat(),
                         (call.argument<Double>("tint") ?: 0.0).toFloat(),
                     )
-                    result.success(null)
+                    replySuccess(result, null)
                 }
                 "set3aLock" -> {
                     h.set3aLock(
-                        0L,
+                        tok,
                         call.argument<Int>("sessionId") ?: 0,
                         call.argument<Boolean>("lockAf") ?: false,
                         call.argument<Boolean>("lockAe") ?: false,
                         call.argument<Boolean>("lockAwb") ?: false,
                     )
-                    result.success(null)
+                    replySuccess(result, null)
                 }
                 "takePhoto" -> {
                     val sid = call.argument<Int>("sessionId") ?: 0
                     val opts = PhotoCaptureOptions.decodeWire(WireCodec.Reader(call.argument<ByteArray>("optsWire") ?: ByteArray(0)))
-                    h.takePhoto(0L, nextRequestId.getAndIncrement(), sid, opts) { st, photo ->
-                        if (st < 0 || photo == null) result.error("PHOTO", "status=$st", null)
-                        else {
+                    h.takePhoto(tok, nextRequestId.getAndIncrement(), sid, opts) { st, photo ->
+                        if (st < 0 || photo == null) {
+                            replyError(result, st, "takePhoto failed")
+                        } else {
                             val w = WireCodec.Writer()
                             photo.encodeWire(w)
-                            result.success(w.toByteArray())
+                            replySuccess(result, w.toByteArray())
                         }
                     }
                 }
                 "startRecording" -> {
                     val sid = call.argument<Int>("sessionId") ?: 0
                     val opts = RecordingOptions.decodeWire(WireCodec.Reader(call.argument<ByteArray>("optsWire") ?: ByteArray(0)))
-                    h.startRecording(0L, nextRequestId.getAndIncrement(), sid, opts) { st ->
-                        if (st < 0) result.error("REC", "status=$st", null) else result.success(null)
+                    h.startRecording(tok, nextRequestId.getAndIncrement(), sid, opts) { st ->
+                        if (st < 0) replyError(result, st, "startRecording failed") else replySuccess(result, null)
                     }
                 }
                 "pauseRecording" -> {
-                    h.pauseRecording(0L, call.argument<Int>("sessionId") ?: 0)
-                    result.success(null)
+                    h.pauseRecording(tok, call.argument<Int>("sessionId") ?: 0)
+                    replySuccess(result, null)
                 }
                 "resumeRecording" -> {
-                    h.resumeRecording(0L, call.argument<Int>("sessionId") ?: 0)
-                    result.success(null)
+                    h.resumeRecording(tok, call.argument<Int>("sessionId") ?: 0)
+                    replySuccess(result, null)
                 }
                 "stopRecording" -> {
                     val sid = call.argument<Int>("sessionId") ?: 0
-                    h.stopRecording(0L, nextRequestId.getAndIncrement(), sid) { st, video ->
-                        if (st < 0 || video == null) result.error("REC", "status=$st", null)
-                        else {
+                    h.stopRecording(tok, nextRequestId.getAndIncrement(), sid) { st, video ->
+                        if (st < 0 || video == null) {
+                            replyError(result, st, "stopRecording failed")
+                        } else {
                             val w = WireCodec.Writer()
                             video.encodeWire(w)
-                            result.success(w.toByteArray())
+                            replySuccess(result, w.toByteArray())
                         }
                     }
                 }
                 "onSurfaceTeardown" -> {
-                    h.onSurfaceTeardown((call.argument<Int>("surfaceId") ?: 0).toLong())
-                    result.success(null)
+                    h.onSurfaceTeardown(tok)
+                    replySuccess(result, null)
                 }
                 "cancel" -> {
-                    h.cancel(0L, call.argument<Number>("requestId")?.toLong() ?: 0L)
-                    result.success(null)
+                    h.cancel(tok, call.argument<Number>("requestId")?.toLong() ?: 0L)
+                    replySuccess(result, null)
                 }
-                else -> result.notImplemented()
+                else -> mainExecutor.execute { result.notImplemented() }
             }
         } catch (e: WireCodec.DirectException) {
-            result.error("NVE_${e.statusCode()}", e.message, null)
+            replyError(result, e.statusCode(), e.message)
         } catch (t: Throwable) {
-            result.error("INTERNAL", t.message, null)
+            replyError(result, WireCodec.ModStatus.INTERNAL_ERROR.code, t.message)
         }
     }
 
-    private fun handleRefreshState(h: AndroidCameraHost, result: MethodChannel.Result) {
+    private fun handleRefreshState(h: AndroidCameraHost, tok: Long, result: MethodChannel.Result) {
         val capW = WireCodec.Writer()
-        h.capabilities(0L).encodeWire(capW)
-        val devices = h.listDevices(0L)
+        h.capabilities(tok).encodeWire(capW)
+        val devices = h.listDevices(tok)
         val devW = WireCodec.Writer()
         devW.putU32(devices.size)
         for (d in devices) d.encodeWire(devW)
         val formatsMap = HashMap<String, ByteArray>(devices.size)
         for (d in devices) {
-            val fmts = runCatching { h.listFormats(0L, d.id) }.getOrDefault(emptyList())
+            val fmts = runCatching { h.listFormats(tok, d.id) }.getOrDefault(emptyList())
             val fw = WireCodec.Writer()
             fw.putU32(fmts.size)
             for (f in fmts) f.encodeWire(fw)
             formatsMap[d.id] = fw.toByteArray()
         }
-        result.success(
+        replySuccess(
+            result,
             mapOf(
                 "capabilities" to capW.toByteArray(),
-                "cameraPermission" to h.checkPermission(0L, false).rawValue,
-                "audioPermission" to h.checkPermission(0L, true).rawValue,
+                "cameraPermission" to h.checkPermission(tok, false).rawValue,
+                "audioPermission" to h.checkPermission(tok, true).rawValue,
                 "devices" to devW.toByteArray(),
                 "formats" to formatsMap,
             ),

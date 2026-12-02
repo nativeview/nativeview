@@ -17,7 +17,9 @@ import dev.nve.hybrid.CameraFormatInfo
 import dev.nve.hybrid.CameraHostBridge
 import dev.nve.hybrid.CameraLensKind
 import dev.nve.hybrid.CameraPermissionState
+import dev.nve.hybrid.CameraPixelFormatKind
 import dev.nve.hybrid.CameraPosition
+import dev.nve.hybrid.CameraStabilizationMode
 import dev.nve.hybrid.CameraSessionConfig
 import dev.nve.hybrid.CameraSessionState
 import dev.nve.hybrid.CameraTorchMode
@@ -197,6 +199,7 @@ fun main(args: Array<String>) {
     }
 
     val cameraTeardowns = AtomicInteger(0)
+    val cameraCancels = AtomicInteger(0)
     val cameraImpl = object : HybridCameraHost {
         override fun capabilities(surfaceToken: Long): CameraCapabilities = CameraCapabilities(
             hasCamera = true,
@@ -237,7 +240,22 @@ fun main(args: Array<String>) {
                 virtualSwitchOverZoomFactors = listOf(2.0f, 5.0f),
             )
         )
-        override fun listFormats(surfaceToken: Long, deviceId: String): List<CameraFormatInfo> = emptyList()
+        override fun listFormats(surfaceToken: Long, deviceId: String): List<CameraFormatInfo> = listOf(
+            CameraFormatInfo(
+                formatId = 1,
+                photoWidth = 4032,
+                photoHeight = 3024,
+                videoWidth = 1920,
+                videoHeight = 1080,
+                minFps = 24f,
+                maxFps = 60f,
+                supportsVideoHdr = true,
+                supportsPhotoHdr = true,
+                supportsLowLightBoost = false,
+                pixelFormat = CameraPixelFormatKind.P010,
+                supportedStabilization = listOf(CameraStabilizationMode.Standard),
+            )
+        )
         override fun openSession(surfaceToken: Long, requestId: Long, config: CameraSessionConfig, onDone: (Int, Int?) -> Unit) {
             onDone(WireCodec.ModStatus.OK.code, 1)
         }
@@ -258,7 +276,22 @@ fun main(args: Array<String>) {
         override fun setWhiteBalance(surfaceToken: Long, sessionId: Int, mode: CameraWhiteBalanceMode, temperatureK: Float, tint: Float) {}
         override fun set3aLock(surfaceToken: Long, sessionId: Int, lockAf: Boolean, lockAe: Boolean, lockAwb: Boolean) {}
         override fun takePhoto(surfaceToken: Long, requestId: Long, sessionId: Int, opts: PhotoCaptureOptions, onDone: (Int, CapturedPhoto?) -> Unit) {
-            onDone(WireCodec.ModStatus.UNSUPPORTED.code, null)
+            onDone(
+                WireCodec.ModStatus.OK.code,
+                CapturedPhoto(
+                    filePath = "/tmp/jni_photo.jpg",
+                    width = 4032,
+                    height = 3024,
+                    orientationDeg = 90,
+                    isMirrored = false,
+                    timestampNs = 12345L,
+                    rawFilePath = null,
+                    iso = 200f,
+                    exposureDurationNs = 8_000_000L,
+                    apertureFNumber = 1.8f,
+                    focalLengthMm = 26f,
+                ),
+            )
         }
         override fun startRecording(surfaceToken: Long, requestId: Long, sessionId: Int, opts: RecordingOptions, onDone: (Int) -> Unit) {
             onDone(WireCodec.ModStatus.OK.code)
@@ -266,7 +299,20 @@ fun main(args: Array<String>) {
         override fun pauseRecording(surfaceToken: Long, sessionId: Int) {}
         override fun resumeRecording(surfaceToken: Long, sessionId: Int) {}
         override fun stopRecording(surfaceToken: Long, requestId: Long, sessionId: Int, onDone: (Int, RecordedVideo?) -> Unit) {
-            onDone(WireCodec.ModStatus.UNSUPPORTED.code, null)
+            onDone(
+                WireCodec.ModStatus.OK.code,
+                RecordedVideo(
+                    filePath = "/tmp/jni_rec.mp4",
+                    durationMs = 1500L,
+                    bytesWritten = 65536L,
+                    width = 1920,
+                    height = 1080,
+                    hasAudio = false,
+                ),
+            )
+        }
+        override fun cancel(surfaceToken: Long, requestId: Long) {
+            cameraCancels.incrementAndGet()
         }
         override fun onSurfaceTeardown(surfaceToken: Long) {
             cameraTeardowns.incrementAndGet()
@@ -431,6 +477,7 @@ fun main(args: Array<String>) {
         require(LinkingNative.acquire(lnkOpener) == 0, "re-acquire failed")
         val afterExit = freshRuntimeLabel()
         require(afterExit.contains("launch_n=0 launch= "), "cleared queue leaked a stale URL: $afterExit")
+        require(cameraCancels.get() >= 1, "expected camera cancel JNI thunk invocation, got ${cameraCancels.get()}")
         require(cameraTeardowns.get() >= 1, "expected surface-scoped camera teardown callback on RuntimeSurface close, got ${cameraTeardowns.get()}")
     } finally {
         hapReg.close()
@@ -442,5 +489,5 @@ fun main(args: Array<String>) {
         cameraReg.close()
         appSceneReg.close()
     }
-    println("DirectFfiJniTest PASS (6 Kotlin JNI bridges + the Java/C++ Linking leaf incl. recreation + >20KiB payloads + cancel-on-reload + retained replay + -Xcheck:jni clean)")
+    println("DirectFfiJniTest PASS (7 Kotlin JNI bridges + the Java/C++ Linking leaf incl. recreation + >20KiB payloads + cancel-on-reload + retained replay + -Xcheck:jni clean)")
 }

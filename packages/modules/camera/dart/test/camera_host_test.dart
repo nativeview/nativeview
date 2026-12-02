@@ -189,11 +189,89 @@ void main() {
     expect(video.filePath, '/tmp/ok.mp4');
     expect(video.hasAudio, isTrue);
 
+    // Cross-surface ownership isolation: s2 cannot control or close s1's session
+    expect(
+      () => host.setZoom(s2, sid1, 2.0),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.notFound.code)),
+    );
+    expect(
+      () => host.closeSession(s2, sid1),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.notFound.code)),
+    );
+
     // Surface-scoped teardown closes only s1's session
     host.onSurfaceTeardown(s1);
     expect(adapter.session(sid1), isNull);
     expect(adapter.session(sid2), isNotNull);
     expect(adapter.sessionCount, 1);
+  });
+
+  test('InMemoryCameraAdapter enforces audioPermission and negotiates format constraints', () async {
+    final adapter = InMemoryCameraAdapter(
+      cameraPermission: CameraPermissionState.granted,
+      audioPermission: CameraPermissionState.denied,
+    );
+    final host = DartCameraHost(adapter: adapter);
+    final surf = nveSurfaceToken(surfaceId: 55, reloadGen: 1);
+
+    await expectLater(
+      host.openSession(
+        surf,
+        const CameraSessionConfig(
+          deviceId: 'mem-back-wide',
+          position: CameraPosition.back,
+          lensKind: CameraLensKind.wide,
+          formatId: null,
+          constraints: <CameraConstraint>[],
+          enablePhoto: true,
+          enableVideo: true,
+          enableAudio: true,
+          enableFrameProcessor: false,
+          targetFps: 30,
+          zoom: 1,
+          torch: CameraTorchMode.off,
+          stabilization: CameraStabilizationMode.off,
+          active: true,
+          enableHdr: false,
+          enableMultiCam: false,
+        ),
+      ),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.permissionDenied.code)),
+    );
+
+    final sid = await host.openSession(
+      surf,
+      const CameraSessionConfig(
+        deviceId: 'mem-back-wide',
+        position: CameraPosition.back,
+        lensKind: CameraLensKind.wide,
+        formatId: null,
+        constraints: <CameraConstraint>[
+          CameraConstraint(
+            kind: CameraConstraintKind.videoResolution,
+            targetWidth: 3840,
+            targetHeight: 2160,
+            targetFps: 0,
+            targetBool: false,
+            stabilization: CameraStabilizationMode.off,
+          ),
+        ],
+        enablePhoto: true,
+        enableVideo: true,
+        enableAudio: false,
+        enableFrameProcessor: false,
+        targetFps: 30,
+        zoom: 1,
+        torch: CameraTorchMode.off,
+        stabilization: CameraStabilizationMode.off,
+        active: true,
+        enableHdr: true,
+        enableMultiCam: false,
+      ),
+    );
+    expect(adapter.session(sid)!.formatId, 2);
+    expect(adapter.session(sid)!.width, 3840);
+    expect(adapter.session(sid)!.height, 2160);
   });
 
   test('CameraHostRegistration direct FFI vtable dispatches POD L4 controls cleanly', () async {

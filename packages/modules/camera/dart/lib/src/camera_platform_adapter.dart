@@ -18,6 +18,26 @@ abstract interface class CameraEventCallbacks {
   void emitError(NveSurfaceToken target, int sessionId, int code, String message);
 }
 
+/// Common surface-ownership metadata for sessions tracked by Dart/Flutter camera adapters.
+abstract interface class SurfaceOwnedSession {
+  int get ownerSurfaceId;
+  int get ownerReloadGen;
+}
+
+/// Looks up [sessionId] in [sessions] and enforces exact `surface_scoped` ownership, throwing
+/// `DirectException(ModStatus.notFound)` for missing or foreign-surface sessions.
+T requireSurfaceOwnedSession<T extends SurfaceOwnedSession>(
+  Map<int, T> sessions,
+  NveSurfaceToken surface,
+  int sessionId,
+) {
+  final s = sessions[sessionId];
+  if (s == null || s.ownerSurfaceId != surface.surfaceId || s.ownerReloadGen != surface.reloadGen) {
+    throw DirectException(ModStatus.notFound.code, 'session $sessionId not found');
+  }
+  return s;
+}
+
 /// Platform camera capture backend bound by [DartCameraHost].
 abstract interface class CameraPlatformAdapter {
   void attachEventCallbacks(CameraEventCallbacks? callbacks);

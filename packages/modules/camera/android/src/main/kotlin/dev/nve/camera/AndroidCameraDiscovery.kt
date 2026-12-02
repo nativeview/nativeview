@@ -26,6 +26,7 @@ interface CameraDiscoveryBackend {
     fun capabilities(): CameraCapabilities
     fun listDevices(): List<CameraDeviceInfo>
     fun listFormats(deviceId: String): List<CameraFormatInfo>
+    fun maxConcurrentSessions(devices: List<CameraDeviceInfo>): Int = capabilities().maxConcurrentSessions
 }
 
 /**
@@ -67,6 +68,9 @@ class Camera2DiscoveryBackend(context: Context) : CameraDiscoveryBackend {
             maxConcurrentSessions = concurrentMax.coerceIn(1, 255),
         )
     }
+
+    override fun maxConcurrentSessions(devices: List<CameraDeviceInfo>): Int =
+        queryMaxConcurrentSessions(devices.size).coerceIn(1, 255)
 
     override fun listDevices(): List<CameraDeviceInfo> {
         val manager = cameraManager ?: return emptyList()

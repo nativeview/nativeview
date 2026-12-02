@@ -188,15 +188,29 @@ class RenderNveCanvas extends RenderBox {
       return;
     }
     final hadLayers = _painter.hasLayerPainters;
+    if (attached) {
+      _bindLayerRepaints(false);
+    }
     if (_ownsPainter) {
       _painter.dispose();
     }
     _painter = value ?? NveScenePainter();
     _ownsPainter = value == null;
+    if (attached) {
+      _bindLayerRepaints(true);
+    }
     if (_painter.hasLayerPainters != hadLayers) {
       markNeedsCompositingBitsUpdate();
     }
     markNeedsPaint();
+  }
+
+  void _bindLayerRepaints(bool listen) {
+    for (final lp in _painter.layerPainters) {
+      if (lp.repaint case final r?) {
+        listen ? r.addListener(markNeedsPaint) : r.removeListener(markNeedsPaint);
+      }
+    }
   }
 
   set backgroundColor(Color? value) {
@@ -210,10 +224,12 @@ class RenderNveCanvas extends RenderBox {
   void attach(PipelineOwner owner) {
     super.attach(owner);
     _controller.addListener(_onFrame);
+    _bindLayerRepaints(true);
   }
 
   @override
   void detach() {
+    _bindLayerRepaints(false);
     _controller.removeListener(_onFrame);
     _gestures.clear();
     super.detach();

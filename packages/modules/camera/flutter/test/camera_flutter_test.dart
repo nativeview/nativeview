@@ -126,6 +126,10 @@ void main() {
     expect(CameraTextureLayerPainter.shouldMirror(NveCameraMirrorMode.never, true), isFalse);
     expect(CameraTextureLayerPainter.shouldMirror(NveCameraMirrorMode.auto, true), isTrue);
     expect(CameraTextureLayerPainter.shouldMirror(NveCameraMirrorMode.auto, false), isFalse);
+    expect(CameraTextureLayerPainter.resolveRotationDeg(90, NveCameraOrientationLock.auto), 90);
+    expect(CameraTextureLayerPainter.resolveRotationDeg(0, NveCameraOrientationLock.landscapeLeft), 90);
+    expect(CameraTextureLayerPainter.resolveRotationDeg(0, NveCameraOrientationLock.landscapeRight), 270);
+    expect(CameraTextureLayerPainter.resolveRotationDeg(0, NveCameraOrientationLock.portraitUpsideDown), 180);
   });
 
   test('CameraTextureLayerPainter paints TextureLayer in exact Z-order inside NveScenePainter', () {
@@ -142,6 +146,7 @@ void main() {
     expect(notifications, 1);
 
     final layerPainter = CameraTextureLayerPainter(registry: registry);
+    expect(layerPainter.repaint, same(registry));
     final scenePainter = NveScenePainter(layerPainters: <NveTableLayerPainter>[layerPainter]);
     expect(scenePainter.hasLayerPainters, isTrue);
 
@@ -266,6 +271,26 @@ void main() {
         'set3aLock',
         'onSurfaceTeardown',
       ]),
+    );
+
+    // Verify exact PlatformException -> DirectException status mapping and sync validation.
+    final mappedUnsupported = FlutterCameraChannelAdapter.mapPlatformException(
+      PlatformException(code: 'NVE_${ModStatus.unsupported.code}', message: 'raw unsupported'),
+    );
+    expect(mappedUnsupported.statusCode, ModStatus.unsupported.code);
+    final mappedInvalid = FlutterCameraChannelAdapter.mapPlatformException(
+      PlatformException(code: 'NVE_${ModStatus.invalidArg.code}', message: 'bad arg'),
+    );
+    expect(mappedInvalid.statusCode, ModStatus.invalidArg.code);
+
+    // Sync controls validate unknown/foreign session synchronously.
+    expect(
+      () => host.setZoom(surf, 999, 2.0),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.notFound.code)),
+    );
+    expect(
+      () => host.setZoom(surf, 5, -1.0),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
     );
     adapter.dispose();
   });

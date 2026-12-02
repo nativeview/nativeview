@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ChangeNotifier, Listenable;
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nve_flutter/nve_flutter.dart';
@@ -5,13 +6,19 @@ import 'package:nve_flutter/nve_flutter.dart';
 import 'src/test_support.dart';
 
 final class _FakeTextureLayerPainter implements NveTableLayerPainter {
+  _FakeTextureLayerPainter({this.repaint});
+
   static final Key64 key = constId('nve.test.external_layer');
   static final FieldSpec textureIdField = FieldSpec(0, FieldKind.u32);
 
   final List<(int, Rect, double)> painted = <(int, Rect, double)>[];
+  bool sawMatchingInnerContext = false;
 
   @override
   Key64 get tableKey => key;
+
+  @override
+  final Listenable? repaint;
 
   @override
   void paintLayer(
@@ -24,6 +31,7 @@ final class _FakeTextureLayerPainter implements NveTableLayerPainter {
     double radius,
   ) {
     final texId = table.u32(row, textureIdField);
+    sawMatchingInnerContext = identical(ctx.paintingContext, context);
     painted.add((texId, rect, radius));
     context.addLayer(TextureLayer(rect: rect, textureId: texId));
   }
@@ -81,7 +89,9 @@ void main() {
       ..bits(visualShape, overlayNode, VisualTable.background, 0xFF223344)
       ..overlay(overlayNode, const Rect.fromLTWH(100, 100, 120, 60), flags: 1);
 
-    final layerPainter = _FakeTextureLayerPainter();
+    final repaint = ChangeNotifier();
+    final layerPainter = _FakeTextureLayerPainter(repaint: repaint);
+    expect(layerPainter.repaint, same(repaint));
     final painter = NveScenePainter(layerPainters: <NveTableLayerPainter>[layerPainter]);
     expect(painter.hasLayerPainters, isTrue);
 
@@ -91,6 +101,7 @@ void main() {
     context.finish();
 
     expect(layerPainter.painted, hasLength(1));
+    expect(layerPainter.sawMatchingInnerContext, isTrue, reason: 'ctx.paintingContext must match inner clip context');
     expect(layerPainter.painted.single.$1, 77);
     expect(layerPainter.painted.single.$2, const Rect.fromLTWH(20, 30, 200, 150));
     expect(layerPainter.painted.single.$3, 12.0);

@@ -332,10 +332,67 @@ uint32_t dispatch_app(NveAppHandle h, NveEventBatch batch) {
             cam->host_ctx, app->env.surface, 1u, static_cast<uint8_t>(nve::hybrid::CameraWhiteBalanceMode::Manual), 5200.0f, -10.0f);
         int32_t c_lock = cam->set_3a_lock(cam->host_ctx, app->env.surface, 1u, 1u, 1u, 0u);
         int32_t c_torch = cam->set_torch(cam->host_ctx, app->env.surface, 99u, static_cast<uint8_t>(nve::hybrid::CameraTorchMode::On));
+
+        // Exercise list_formats + all 6 async camera JNI thunks + cancel under -Xcheck:jni.
+        BytesSinkCollector fmt_sink;
+        const char* fmt_dev = "jni-back";
+        int32_t c_fmts = cam->list_formats(
+            cam->host_ctx, app->env.surface, reinterpret_cast<const uint8_t*>(fmt_dev), 8u,
+            &BytesSinkCollector::callback, &fmt_sink);
+        auto fmt_bytes = fmt_sink.take_bytes();
+        WireReader fr(fmt_bytes);
+        const bool fmt_ok = c_fmts == NVE_MOD_OK && fmt_bytes.size() >= 4u && fr.read_u32() == 1u;
+
+        struct AsyncBox {
+          int32_t status = -999;
+          std::vector<uint8_t> bytes;
+          static void done(void* ctx, uint64_t, int32_t st, const uint8_t* p, size_t n) {
+            auto* b = static_cast<AsyncBox*>(ctx);
+            b->status = st;
+            if (p != nullptr && n > 0u) b->bytes.assign(p, p + n);
+          }
+        };
+        AsyncBox perm_box{}, open_box{}, cfg_box{}, photo_box{}, start_rec_box{}, stop_rec_box{};
+        int32_t c_reqp = cam->request_permission(cam->host_ctx, app->env.surface, 901u, 1u, &AsyncBox::done, &perm_box);
+
+        nve::hybrid::CameraSessionConfig scfg{};
+        scfg.deviceId = "jni-back";
+        scfg.active = true;
+        WireWriter scw;
+        scfg.encode_wire(scw);
+        const auto scbytes = scw.bytes();
+        int32_t c_open = cam->open_session(cam->host_ctx, app->env.surface, 902u, scbytes.data(), scbytes.size(), &AsyncBox::done, &open_box);
+        int32_t c_cfg = cam->configure_session(cam->host_ctx, app->env.surface, 903u, 1u, scbytes.data(), scbytes.size(), &AsyncBox::done, &cfg_box);
+
+        nve::hybrid::PhotoCaptureOptions popts{};
+        popts.quality = 90u;
+        WireWriter pw;
+        popts.encode_wire(pw);
+        const auto pbytes = pw.bytes();
+        int32_t c_photo = cam->take_photo(cam->host_ctx, app->env.surface, 904u, 1u, pbytes.data(), pbytes.size(), &AsyncBox::done, &photo_box);
+
+        nve::hybrid::RecordingOptions ropts{};
+        ropts.outputPath = "/tmp/jni_rec.mp4";
+        WireWriter rw;
+        ropts.encode_wire(rw);
+        const auto rbytes = rw.bytes();
+        int32_t c_srec = cam->start_recording(cam->host_ctx, app->env.surface, 905u, 1u, rbytes.data(), rbytes.size(), &AsyncBox::done, &start_rec_box);
+        int32_t c_erec = cam->stop_recording(cam->host_ctx, app->env.surface, 906u, 1u, &AsyncBox::done, &stop_rec_box);
+        if (cam->cancel != nullptr) cam->cancel(cam->host_ctx, app->env.surface, 907u);
+
+        const bool async_ok =
+            c_reqp == NVE_MOD_OK && perm_box.status == NVE_MOD_OK &&
+            c_open == NVE_MOD_OK && open_box.status == NVE_MOD_OK && open_box.bytes.size() == 4u &&
+            c_cfg == NVE_MOD_OK && cfg_box.status == NVE_MOD_OK &&
+            c_photo == NVE_MOD_OK && photo_box.status == NVE_MOD_OK && !photo_box.bytes.empty() &&
+            c_srec == NVE_MOD_OK && start_rec_box.status == NVE_MOD_OK &&
+            c_erec == NVE_MOD_OK && stop_rec_box.status == NVE_MOD_OK && !stop_rec_box.bytes.empty();
+
         if (c_cap != NVE_MOD_OK || !cc.has_camera || !cc.supports_hdr || cc.max_concurrent_sessions != 2u ||
             c_perm != NVE_MOD_OK || perm != static_cast<uint8_t>(nve::hybrid::CameraPermissionState::Granted) ||
-            !dev_ok || c_zoom != NVE_MOD_OK || c_ramp != NVE_MOD_OK || c_cancel_ramp != NVE_MOD_OK ||
-            c_man != NVE_MOD_OK || c_wb != NVE_MOD_OK || c_lock != NVE_MOD_OK || c_torch != NVE_MOD_NOT_FOUND) {
+            !dev_ok || !fmt_ok || !async_ok || c_zoom != NVE_MOD_OK || c_ramp != NVE_MOD_OK ||
+            c_cancel_ramp != NVE_MOD_OK || c_man != NVE_MOD_OK || c_wb != NVE_MOD_OK || c_lock != NVE_MOD_OK ||
+            c_torch != NVE_MOD_NOT_FOUND) {
           all_ok = false;
           detail += "cam_fail;";
         }

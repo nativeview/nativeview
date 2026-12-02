@@ -170,8 +170,10 @@ class AndroidCameraRobolectricTest {
         var released = false
         var paused = false
         var surfaceProviderCount = 0
+        var frameCallbackUpdates = 0
         private var onProgressCb: ((Long, Long) -> Unit)? = null
         private var onAutoStopCb: ((RecordedVideo?) -> Unit)? = null
+        private var onFinalizedCb: (() -> Unit)? = null
         private var recordingPath: String = ""
 
         override fun bind(
@@ -190,6 +192,10 @@ class AndroidCameraRobolectricTest {
 
         override fun setSurfaceProvider(provider: Preview.SurfaceProvider?) {
             if (provider != null) surfaceProviderCount++ else surfaceProviderCount--
+        }
+
+        override fun setFrameCallback(callback: CameraFrameCallback?) {
+            frameCallbackUpdates++
         }
 
         override fun setActive(active: Boolean) {}
@@ -231,12 +237,18 @@ class AndroidCameraRobolectricTest {
             opts: RecordingOptions,
             onProgress: (durationMs: Long, bytesWritten: Long) -> Unit,
             onAutoStoppedDiskFull: (RecordedVideo?) -> Unit,
+            onRecordingFinalized: () -> Unit,
             onStarted: (Int) -> Unit,
         ) {
             recordingPath = opts.outputPath
             onProgressCb = onProgress
             onAutoStopCb = onAutoStoppedDiskFull
+            onFinalizedCb = onRecordingFinalized
             onStarted(WireCodec.ModStatus.OK.code)
+        }
+
+        fun simulateAutonomousFinalize() {
+            onFinalizedCb?.invoke()
         }
 
         fun simulateRuntimeDiskFull() {
@@ -526,6 +538,80 @@ class AndroidCameraRobolectricTest {
             assertEquals(listOf(42L to s1), closedEvents.toList())
             assertNotNull(host.currentZoomOf(s2))
             assertNull(host.currentZoomOf(s1))
+        }
+    }
+
+    @Test
+    fun crossSurfaceIsolationStatFsBareFileEventSinkRampToctouAndSchedulerOwnership() {
+        // 1. StatFsDiskSpaceProvider handles bare relative filenames AND existing dirs.
+        assertNotNull(StatFsDiskSpaceProvider.resolveExistingDir(File("clip.mp4")))
+        val dirBytes = StatFsDiskSpaceProvider.availableBytes(RuntimeEnvironment.getApplication().cacheDir)
+        assertNotNull(dirBytes)
+        assertTrue(dirBytes!! >= 0L)
+
+        // 2. CameraEventDispatcher atomic snapshot holder.
+        val disp = CameraEventDispatcher()
+        assertNull(disp.currentSink())
+        disp.attachSink(1234L, 5678L)
+        assertEquals(CameraEventDispatcher.SinkSnapshot(1234L, 5678L), disp.currentSink())
+        disp.detachSink()
+        assertNull(disp.currentSink())
+
+        // 3. Cross-surface ownership isolation + pending permission cancel on teardown + live setFrameCallback +
+        //    autonomous recording finalize + setZoom vs rampZoom TOCTOU + caller-injected scheduler preservation.
+        val customScheduler = Executors.newSingleThreadScheduledExecutor()
+        val pipes = ArrayList<FakePipeline>()
+        try {
+            val ctx = RuntimeEnvironment.getApplication()
+            val host = AndroidCameraHost(
+                context = ctx,
+                discovery = FakeDiscovery(),
+                pipelineFactory = { _, _, _ -> FakePipeline().also { pipes.add(it) } },
+                diskSpaceProvider = { NveCameraPolicy.CAMERA_MIN_START_DISK_BYTES * 8 },
+                mainExecutor = Executor { it.run() },
+                rampScheduler = customScheduler,
+                permissionChecker = { PackageManager.PERMISSION_GRANTED },
+                rampTickMs = 5L,
+            )
+            host.use { h ->
+                var sid = -1
+                h.openSession(42L, 1L, CameraSessionConfig(deviceId = "0", zoom = 1.0f, active = true)) { _, id ->
+                    sid = id!!
+                }
+                // Foreign surface 99L MUST receive NOT_FOUND across controls and recording.
+                val foreignZoom = runCatching { h.setZoom(99L, sid, 2.0f) }.exceptionOrNull()
+                assertTrue(foreignZoom is WireCodec.DirectException && foreignZoom.statusCode() == WireCodec.ModStatus.NOT_FOUND.code)
+                val foreignClose = runCatching { h.closeSession(99L, sid) }.exceptionOrNull()
+                assertTrue(foreignClose is WireCodec.DirectException && foreignClose.statusCode() == WireCodec.ModStatus.NOT_FOUND.code)
+                var foreignRecStatus = 0
+                h.startRecording(99L, 2L, sid, RecordingOptions(outputPath = "/tmp/foreign.mp4")) { st ->
+                    foreignRecStatus = st
+                }
+                assertEquals(WireCodec.ModStatus.NOT_FOUND.code, foreignRecStatus)
+
+                // Live setFrameCallback forwards to active pipeline after openSession.
+                h.setFrameCallback(sid, CameraFrameCallback { _, _ -> })
+                assertEquals(1, pipes.single().frameCallbackUpdates)
+
+                // Autonomous finalize clears recordingActive so next startRecording is not wedged.
+                var recSt = -1
+                h.startRecording(42L, 3L, sid, RecordingOptions(outputPath = "/tmp/auto_fin1.mp4")) { recSt = it }
+                assertEquals(WireCodec.ModStatus.OK.code, recSt)
+                pipes.single().simulateAutonomousFinalize()
+                recSt = -1
+                h.startRecording(42L, 4L, sid, RecordingOptions(outputPath = "/tmp/auto_fin2.mp4")) { recSt = it }
+                assertEquals(WireCodec.ModStatus.OK.code, recSt)
+
+                // setZoom cancels active ramp via generation token.
+                h.rampZoom(42L, sid, 8.0f, 1.0f)
+                h.setZoom(42L, sid, 2.5f)
+                Thread.sleep(25)
+                assertEquals(2.5f, h.currentZoomOf(sid)!!, 1e-4f)
+            }
+            // Caller-injected rampScheduler MUST NOT be shut down by host.close().
+            assertFalse(customScheduler.isShutdown)
+        } finally {
+            customScheduler.shutdownNow()
         }
     }
 }

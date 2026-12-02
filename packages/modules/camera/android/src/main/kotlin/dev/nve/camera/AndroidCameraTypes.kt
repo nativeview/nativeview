@@ -1,5 +1,6 @@
 package dev.nve.camera
 
+import android.graphics.BitmapFactory
 import android.hardware.camera2.params.RggbChannelVector
 import android.os.StatFs
 import androidx.activity.ComponentActivity
@@ -67,23 +68,27 @@ class ActivityCameraDelegate(private val activity: ComponentActivity) : CameraAc
     }
 }
 
-/** Injectable free-disk-space provider (default [StatFsDiskSpaceProvider]). */
+/**
+ * Injectable free-disk-space provider (default [StatFsDiskSpaceProvider]).
+ *
+ * Returns `null` when the filesystem query fails (distinct from `0L` free bytes).
+ */
 fun interface CameraDiskSpaceProvider {
-    fun availableBytes(directory: File): Long
+    fun availableBytes(directory: File): Long?
 }
 
 object StatFsDiskSpaceProvider : CameraDiskSpaceProvider {
-    override fun availableBytes(directory: File): Long {
-        val target = resolveExistingDir(directory) ?: return Long.MAX_VALUE
+    override fun availableBytes(directory: File): Long? {
+        val target = resolveExistingDir(directory) ?: return null
         return try {
             StatFs(target.absolutePath).availableBytes
         } catch (_: Throwable) {
-            Long.MAX_VALUE
+            null
         }
     }
 
-    private fun resolveExistingDir(dir: File): File? {
-        var cur: File? = if (dir.isDirectory) dir else dir.parentFile
+    internal fun resolveExistingDir(dir: File): File? {
+        var cur: File? = if (dir.isDirectory) dir else (dir.parentFile ?: File("."))
         while (cur != null && !cur.exists()) {
             cur = cur.parentFile
         }
@@ -108,61 +113,58 @@ interface CameraEventObserver {
 
 /** Fan-out event dispatcher targeting both Direct-FFI (`CameraHostBridge`) and Kotlin observers. */
 class CameraEventDispatcher {
-    @Volatile
-    var sinkFnPtr: Long = 0L
+    data class SinkSnapshot(val fnPtr: Long, val ctxPtr: Long)
 
     @Volatile
-    var sinkCtxPtr: Long = 0L
+    private var sink: SinkSnapshot? = null
 
     @Volatile
     var observer: CameraEventObserver? = null
 
+    fun currentSink(): SinkSnapshot? = sink
+
     fun attachSink(fnPtr: Long, ctxPtr: Long = 0L) {
-        sinkFnPtr = fnPtr
-        sinkCtxPtr = ctxPtr
+        sink = if (fnPtr != 0L) SinkSnapshot(fnPtr, ctxPtr) else null
     }
 
     fun detachSink() {
-        sinkFnPtr = 0L
-        sinkCtxPtr = 0L
+        sink = null
     }
 
     fun emitDeviceListChanged() {
         observer?.onDeviceListChanged()
-        val fn = sinkFnPtr
-        if (fn != 0L) CameraHostBridge.emitDeviceListChanged(fn, sinkCtxPtr, 0L)
+        val s = sink ?: return
+        CameraHostBridge.emitDeviceListChanged(s.fnPtr, s.ctxPtr, 0L)
     }
 
     fun emitSessionStateChanged(targetToken: Long, sessionId: Int, state: CameraSessionState) {
         observer?.onSessionStateChanged(targetToken, sessionId, state)
-        val fn = sinkFnPtr
-        if (fn != 0L) CameraHostBridge.emitSessionStateChanged(fn, sinkCtxPtr, targetToken, sessionId, state)
+        val s = sink ?: return
+        CameraHostBridge.emitSessionStateChanged(s.fnPtr, s.ctxPtr, targetToken, sessionId, state)
     }
 
     fun emitInterrupted(targetToken: Long, sessionId: Int, reason: CameraInterruptionReason) {
         observer?.onInterrupted(targetToken, sessionId, reason)
-        val fn = sinkFnPtr
-        if (fn != 0L) CameraHostBridge.emitInterrupted(fn, sinkCtxPtr, targetToken, sessionId, reason)
+        val s = sink ?: return
+        CameraHostBridge.emitInterrupted(s.fnPtr, s.ctxPtr, targetToken, sessionId, reason)
     }
 
     fun emitThermalStateChanged(state: CameraThermalState) {
         observer?.onThermalStateChanged(state)
-        val fn = sinkFnPtr
-        if (fn != 0L) CameraHostBridge.emitThermalStateChanged(fn, sinkCtxPtr, 0L, state)
+        val s = sink ?: return
+        CameraHostBridge.emitThermalStateChanged(s.fnPtr, s.ctxPtr, 0L, state)
     }
 
     fun emitRecordingProgress(targetToken: Long, sessionId: Int, durationMs: Long, bytesWritten: Long) {
         observer?.onRecordingProgress(targetToken, sessionId, durationMs, bytesWritten)
-        val fn = sinkFnPtr
-        if (fn != 0L) {
-            CameraHostBridge.emitRecordingProgress(fn, sinkCtxPtr, targetToken, sessionId, durationMs, bytesWritten)
-        }
+        val s = sink ?: return
+        CameraHostBridge.emitRecordingProgress(s.fnPtr, s.ctxPtr, targetToken, sessionId, durationMs, bytesWritten)
     }
 
     fun emitError(targetToken: Long, sessionId: Int, code: Int, message: String) {
         observer?.onError(targetToken, sessionId, code, message)
-        val fn = sinkFnPtr
-        if (fn != 0L) CameraHostBridge.emitError(fn, sinkCtxPtr, targetToken, sessionId, code, message)
+        val s = sink ?: return
+        CameraHostBridge.emitError(s.fnPtr, s.ctxPtr, targetToken, sessionId, code, message)
     }
 }
 
@@ -205,6 +207,23 @@ object CameraPolicySupport {
         ExifInterface.TAG_GPS_TIMESTAMP,
         ExifInterface.TAG_GPS_DATESTAMP,
         ExifInterface.TAG_GPS_PROCESSING_METHOD,
+        ExifInterface.TAG_GPS_SPEED,
+        ExifInterface.TAG_GPS_SPEED_REF,
+        ExifInterface.TAG_GPS_TRACK,
+        ExifInterface.TAG_GPS_TRACK_REF,
+        ExifInterface.TAG_GPS_IMG_DIRECTION,
+        ExifInterface.TAG_GPS_IMG_DIRECTION_REF,
+        ExifInterface.TAG_GPS_DEST_BEARING,
+        ExifInterface.TAG_GPS_DEST_BEARING_REF,
+        ExifInterface.TAG_GPS_DEST_DISTANCE,
+        ExifInterface.TAG_GPS_DEST_DISTANCE_REF,
+        ExifInterface.TAG_GPS_AREA_INFORMATION,
+        ExifInterface.TAG_GPS_MAP_DATUM,
+        ExifInterface.TAG_OFFSET_TIME,
+        ExifInterface.TAG_OFFSET_TIME_ORIGINAL,
+        ExifInterface.TAG_OFFSET_TIME_DIGITIZED,
+        ExifInterface.TAG_MAKER_NOTE,
+        ExifInterface.TAG_XMP,
         ExifInterface.TAG_MAKE,
         ExifInterface.TAG_MODEL,
         ExifInterface.TAG_SOFTWARE,
@@ -470,8 +489,16 @@ object CameraPolicySupport {
                 ExifInterface.ORIENTATION_NORMAL,
             )
             val (deg, mirrored) = decodeExifOrientation(orientation)
-            val width = exif.getAttributeInt(ExifInterface.TAG_IMAGE_WIDTH, 0)
-            val height = exif.getAttributeInt(ExifInterface.TAG_IMAGE_LENGTH, 0)
+            var width = exif.getAttributeInt(ExifInterface.TAG_IMAGE_WIDTH, 0)
+            var height = exif.getAttributeInt(ExifInterface.TAG_IMAGE_LENGTH, 0)
+            if (width <= 0 || height <= 0) {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.absolutePath, bounds)
+                if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                    width = bounds.outWidth
+                    height = bounds.outHeight
+                }
+            }
             val iso = exif.getAttributeInt(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, 0).toFloat()
             val exposureSec = exif.getAttributeDouble(ExifInterface.TAG_EXPOSURE_TIME, 0.0)
             val exposureNs = if (exposureSec > 0.0 && exposureSec.isFinite()) {
