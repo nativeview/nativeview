@@ -49,6 +49,22 @@ struct BorrowedResource {
 /// Callback resolving a `ResourceId` from the active widget batch (`std::nullopt` if absent).
 using ResourceLookupFn = std::function<std::optional<BorrowedResource>(uint32_t resource_id)>;
 
+/// Inherited typography and foreground adaptive paint cascaded down from ancestor containers
+/// (e.g. Dioxus `rsx! { text { style: ..., "Hello" } }` where text content lives on a child node).
+struct InheritedTextStyle {
+  std::optional<bool> wrap{};
+  std::optional<float> font_size{};
+  std::optional<uint16_t> font_weight{};
+  std::optional<uint32_t> max_lines{};
+  std::optional<uint32_t> text_align{};
+  std::optional<host::Rgba> color{};
+  uint32_t fg_system = NVE_SYSTEM_COLOR_NONE;
+  uint32_t fg_tone = NVE_SEMANTIC_TONE_DEFAULT;
+  bool has_dark_fg = false;
+  bool has_adaptive_fg = false;
+  bool accentable = false;
+};
+
 /// Shared read-only lowering context passed to registered `TableAdapterFn` callbacks.
 struct TableEmitContext {
   const host::SceneReader& scene;
@@ -65,6 +81,7 @@ struct TableEmitContext {
   const host::BoundTable& adaptive_paint;
   const host::BoundTable& widget_style;
   const host::BoundTable& widget_action;
+  const InheritedTextStyle* inherited_text = nullptr;
 
   [[nodiscard]] std::optional<BorrowedResource> find_resource(uint32_t resource_id) const {
     if (resource_id == 0u || lookup_resource == nullptr || !(*lookup_resource)) return std::nullopt;
@@ -83,7 +100,8 @@ enum class AdapterResult : uint8_t {
 };
 
 /// Stateless table adapter function pointer (`Key64 -> TableAdapterFn`, zero locks, zero allocs).
-using TableAdapterFn = AdapterResult (*)(JsonWriter& writer, const TableEmitContext& ctx, uint32_t node_index);
+using TableAdapterFn = AdapterResult (*)(JsonWriter& writer, const TableEmitContext& ctx, uint32_t node_index,
+                                         std::string_view spacing);
 
 /// Emits a canonical AC 1.5 `Action.Execute` object for a node carrying `nve.widget.action`:
 ///   `{ type: "Action.Execute", verb: "nve.action", associatedInputs: "none",
@@ -133,13 +151,68 @@ namespace detail {
   return (ctx.widget_style.at(node_index).bits(NVE_TABLE_WIDGET_STYLE_STYLE_FLAGS) & WIDGET_STYLE_ACCENTABLE) != 0u;
 }
 
+/// Merges `node_index`'s explicit `nve.typography`, foreground `nve.adaptive_paint`, and
+/// `WIDGET_STYLE_ACCENTABLE` onto `parent`.
+[[nodiscard]] inline InheritedTextStyle merge_text_style(const TableEmitContext& ctx, uint32_t node_index,
+                                                         const InheritedTextStyle& parent) noexcept {
+  InheritedTextStyle eff = parent;
+  if (ctx.typography.has(node_index)) {
+    const host::RowRef tr = ctx.typography.at(node_index);
+    if (tr.is_explicit(NVE_TABLE_TYPOGRAPHY_WHITE_SPACE)) {
+      eff.wrap = tr.bits(NVE_TABLE_TYPOGRAPHY_WHITE_SPACE) != NVE_WHITE_SPACE_NO_WRAP;
+    }
+    if (tr.is_explicit(NVE_TABLE_TYPOGRAPHY_FONT_SIZE)) eff.font_size = tr.f32(NVE_TABLE_TYPOGRAPHY_FONT_SIZE);
+    if (tr.is_explicit(NVE_TABLE_TYPOGRAPHY_FONT_WEIGHT)) {
+      eff.font_weight = static_cast<uint16_t>(tr.bits(NVE_TABLE_TYPOGRAPHY_FONT_WEIGHT));
+    }
+    if (tr.is_explicit(NVE_TABLE_TYPOGRAPHY_MAX_LINES)) eff.max_lines = tr.opt_u32(NVE_TABLE_TYPOGRAPHY_MAX_LINES);
+    if (tr.is_explicit(NVE_TABLE_TYPOGRAPHY_TEXT_ALIGN)) eff.text_align = tr.bits(NVE_TABLE_TYPOGRAPHY_TEXT_ALIGN);
+    if (tr.is_explicit(NVE_TABLE_TYPOGRAPHY_COLOR)) eff.color = tr.opt_color(NVE_TABLE_TYPOGRAPHY_COLOR);
+  }
+  if (ctx.adaptive_paint.has(node_index)) {
+    const host::RowRef ap = ctx.adaptive_paint.at(node_index);
+    const uint32_t sys = ap.bits(NVE_TABLE_ADAPTIVE_PAINT_FG_SYSTEM);
+    const uint32_t tone = ap.bits(NVE_TABLE_ADAPTIVE_PAINT_FG_TONE);
+    const bool has_dark = ap.opt_color(NVE_TABLE_ADAPTIVE_PAINT_DARK_FG).has_value();
+    if (sys != NVE_SYSTEM_COLOR_NONE || tone != NVE_SEMANTIC_TONE_DEFAULT || has_dark) {
+      eff.fg_system = sys;
+      eff.fg_tone = tone;
+      eff.has_dark_fg = has_dark;
+      eff.has_adaptive_fg = true;
+    }
+  }
+  if (node_is_accentable(ctx, node_index)) eff.accentable = true;
+  return eff;
+}
+
+template <class EmitFn>
+[[nodiscard]] inline AdapterResult emit_with_optional_spacing(JsonWriter& writer, std::string_view spacing,
+                                                              EmitFn&& emit_inner) {
+  if (spacing.empty()) {
+    return emit_inner(writer);
+  }
+  writer.begin_object();
+  writer.key("type");
+  writer.str("Container");
+  writer.key("spacing");
+  writer.str(spacing);
+  writer.key("items");
+  writer.begin_array();
+  const AdapterResult ar = emit_inner(writer);
+  if (ar != AdapterResult::Emitted) return ar;
+  writer.end_array();
+  writer.end_object();
+  return writer.ok() ? AdapterResult::Emitted : AdapterResult::Error;
+}
+
 [[nodiscard]] inline std::string_view resolve_fill_style_for_node(const TableEmitContext& ctx,
                                                                   uint32_t node_index) noexcept {
   const bool accentable = node_is_accentable(ctx, node_index);
   uint32_t bg_sys = NVE_SYSTEM_COLOR_NONE;
   uint32_t bg_tone = NVE_SEMANTIC_TONE_DEFAULT;
   bool has_dark_bg = false;
-  if (ctx.adaptive_paint.has(node_index)) {
+  const bool has_adaptive_row = ctx.adaptive_paint.has(node_index);
+  if (has_adaptive_row) {
     const host::RowRef ap = ctx.adaptive_paint.at(node_index);
     bg_sys = ap.bits(NVE_TABLE_ADAPTIVE_PAINT_BG_SYSTEM);
     bg_tone = ap.bits(NVE_TABLE_ADAPTIVE_PAINT_BG_TONE);
@@ -148,18 +221,19 @@ namespace detail {
   const host::Rgba bg =
       ctx.visual.has(node_index) ? ctx.visual.at(node_index).opt_color(NVE_TABLE_VISUAL_BACKGROUND).value_or(host::Rgba{})
                                  : host::Rgba{};
-  const std::string_view style = resolve_container_style(bg_sys, bg_tone, has_dark_bg, bg, accentable);
+  const std::string_view style = resolve_container_style(bg_sys, bg_tone, has_dark_bg, bg, accentable, has_adaptive_row);
   return style.empty() || style == "default" ? std::string_view("accent") : style;
 }
 
-inline AdapterResult default_svg_adapter(JsonWriter& writer, const TableEmitContext& ctx, uint32_t node_index) {
+inline AdapterResult default_svg_adapter(JsonWriter& writer, const TableEmitContext& ctx, uint32_t node_index,
+                                         std::string_view spacing) {
   svg::SvgTable table;
   table.bind(ctx.scene);
   if (!table.has(node_index)) return AdapterResult::Skipped;
   const svg::SvgData data = table.at(node_index);
   if (data.picture == 0u) return AdapterResult::Skipped;
   const auto res = ctx.find_resource(data.picture);
-  if (!res || res->kind != svg::kSvgPictureKind.value) return AdapterResult::Skipped;
+  if (!res || res->kind != svg::kSvgPictureKind.value) return AdapterResult::Error;
 
   svg::windows::AdaptiveCardImageOptions opts{};
   opts.is_rtl = ctx.is_rtl;
@@ -174,13 +248,16 @@ inline AdapterResult default_svg_adapter(JsonWriter& writer, const TableEmitCont
   if (ctx.accessibility.has(node_index)) {
     opts.alt_text = ctx.accessibility.at(node_index).str(NVE_TABLE_ACCESSIBILITY_LABEL, ctx.scene);
   }
-  if (!svg::windows::write_adaptive_card_image(writer, table, node_index, res->bytes, opts)) {
-    return AdapterResult::Skipped;
-  }
-  return writer.ok() ? AdapterResult::Emitted : AdapterResult::Error;
+  return emit_with_optional_spacing(writer, spacing, [&](JsonWriter& w) {
+    if (!svg::windows::write_adaptive_card_image(w, table, node_index, res->bytes, opts)) {
+      return AdapterResult::Error;
+    }
+    return w.ok() ? AdapterResult::Emitted : AdapterResult::Error;
+  });
 }
 
-inline AdapterResult default_gauge_adapter(JsonWriter& writer, const TableEmitContext& ctx, uint32_t node_index) {
+inline AdapterResult default_gauge_adapter(JsonWriter& writer, const TableEmitContext& ctx, uint32_t node_index,
+                                           std::string_view spacing) {
   gauge::windows::GaugeTable table;
   table.bind(ctx.scene);
   if (!table.has(node_index)) return AdapterResult::Skipped;
@@ -192,11 +269,14 @@ inline AdapterResult default_gauge_adapter(JsonWriter& writer, const TableEmitCo
       opts.ring_size_px = static_cast<uint32_t>(w.value);
     }
   }
-  gauge::windows::write_adaptive_card_gauge(writer, ctx.scene, table, node_index, opts);
-  return writer.ok() ? AdapterResult::Emitted : AdapterResult::Error;
+  return emit_with_optional_spacing(writer, spacing, [&](JsonWriter& w) {
+    gauge::windows::write_adaptive_card_gauge(w, ctx.scene, table, node_index, opts);
+    return w.ok() ? AdapterResult::Emitted : AdapterResult::Error;
+  });
 }
 
-inline AdapterResult default_progress_adapter(JsonWriter& writer, const TableEmitContext& ctx, uint32_t node_index) {
+inline AdapterResult default_progress_adapter(JsonWriter& writer, const TableEmitContext& ctx, uint32_t node_index,
+                                              std::string_view spacing) {
   progress::windows::ProgressTable table;
   table.bind(ctx.scene);
   if (!table.has(node_index)) return AdapterResult::Skipped;
@@ -205,56 +285,36 @@ inline AdapterResult default_progress_adapter(JsonWriter& writer, const TableEmi
   if (ctx.accessibility.has(node_index)) {
     opts.accessible_label = ctx.accessibility.at(node_index).str(NVE_TABLE_ACCESSIBILITY_LABEL, ctx.scene);
   }
-  progress::windows::write_adaptive_card_progress(writer, table, node_index, ctx.effective_epoch_s, opts);
-  return writer.ok() ? AdapterResult::Emitted : AdapterResult::Error;
+  return emit_with_optional_spacing(writer, spacing, [&](JsonWriter& w) {
+    progress::windows::write_adaptive_card_progress(w, table, node_index, ctx.effective_epoch_s, opts);
+    return w.ok() ? AdapterResult::Emitted : AdapterResult::Error;
+  });
 }
 
-inline AdapterResult default_date_text_adapter(JsonWriter& writer, const TableEmitContext& ctx, uint32_t node_index) {
+inline AdapterResult default_date_text_adapter(JsonWriter& writer, const TableEmitContext& ctx, uint32_t node_index,
+                                               std::string_view spacing) {
   date_text::windows::DateTextTable table;
   table.bind(ctx.scene);
   if (!table.has(node_index)) return AdapterResult::Skipped;
+  const InheritedTextStyle base = ctx.inherited_text != nullptr ? *ctx.inherited_text : InheritedTextStyle{};
+  const InheritedTextStyle eff = merge_text_style(ctx, node_index, base);
   date_text::windows::DateTextEmitOptions opts{};
-  bool has_explicit_color = false;
-  host::Rgba explicit_color{};
-  if (ctx.typography.has(node_index)) {
-    const host::RowRef tr = ctx.typography.at(node_index);
-    if (tr.is_explicit(NVE_TABLE_TYPOGRAPHY_FONT_SIZE)) {
-      opts.font_size_px = tr.f32(NVE_TABLE_TYPOGRAPHY_FONT_SIZE);
-    }
-    if (tr.is_explicit(NVE_TABLE_TYPOGRAPHY_FONT_WEIGHT)) {
-      opts.font_weight = static_cast<uint16_t>(tr.bits(NVE_TABLE_TYPOGRAPHY_FONT_WEIGHT));
-    }
-    if (tr.is_explicit(NVE_TABLE_TYPOGRAPHY_WHITE_SPACE)) {
-      opts.wrap = tr.bits(NVE_TABLE_TYPOGRAPHY_WHITE_SPACE) != NVE_WHITE_SPACE_NO_WRAP;
-    }
-    if (tr.is_explicit(NVE_TABLE_TYPOGRAPHY_TEXT_ALIGN)) {
-      opts.horizontal_alignment = map_text_align(tr.bits(NVE_TABLE_TYPOGRAPHY_TEXT_ALIGN), ctx.is_rtl);
-    }
-    if (tr.is_explicit(NVE_TABLE_TYPOGRAPHY_COLOR)) {
-      has_explicit_color = true;
-      explicit_color = tr.opt_color(NVE_TABLE_TYPOGRAPHY_COLOR).value_or(host::Rgba{});
-    }
-  }
-  uint32_t fg_sys = NVE_SYSTEM_COLOR_NONE;
-  uint32_t fg_tone = NVE_SEMANTIC_TONE_DEFAULT;
-  bool has_dark_fg = false;
-  if (ctx.adaptive_paint.has(node_index)) {
-    const host::RowRef ap = ctx.adaptive_paint.at(node_index);
-    fg_sys = ap.bits(NVE_TABLE_ADAPTIVE_PAINT_FG_SYSTEM);
-    fg_tone = ap.bits(NVE_TABLE_ADAPTIVE_PAINT_FG_TONE);
-    has_dark_fg = ap.opt_color(NVE_TABLE_ADAPTIVE_PAINT_DARK_FG).has_value();
-  }
+  if (eff.font_size.has_value()) opts.font_size_px = *eff.font_size;
+  if (eff.font_weight.has_value()) opts.font_weight = *eff.font_weight;
+  if (eff.wrap.has_value()) opts.wrap = *eff.wrap;
+  if (eff.text_align.has_value()) opts.horizontal_alignment = map_text_align(*eff.text_align, ctx.is_rtl);
   const ResolvedTextColor resolved =
-      resolve_text_color(fg_sys, fg_tone, has_dark_fg,
-                         has_explicit_color ? std::optional(explicit_color) : std::nullopt,
-                         node_is_accentable(ctx, node_index));
+      resolve_text_color(eff.fg_system, eff.fg_tone, eff.has_dark_fg, eff.color, eff.accentable, eff.has_adaptive_fg);
   opts.color = resolved.color;
   opts.is_subtle = resolved.is_subtle;
-  date_text::windows::write_adaptive_card_date_text(writer, ctx.scene, table, node_index, ctx.effective_epoch_s, opts);
-  return writer.ok() ? AdapterResult::Emitted : AdapterResult::Error;
+  return emit_with_optional_spacing(writer, spacing, [&](JsonWriter& w) {
+    date_text::windows::write_adaptive_card_date_text(w, ctx.scene, table, node_index, ctx.effective_epoch_s, opts);
+    return w.ok() ? AdapterResult::Emitted : AdapterResult::Error;
+  });
 }
 
-inline AdapterResult default_toggle_adapter(JsonWriter& writer, const TableEmitContext& ctx, uint32_t node_index) {
+inline AdapterResult default_toggle_adapter(JsonWriter& writer, const TableEmitContext& ctx, uint32_t node_index,
+                                            std::string_view spacing) {
   toggle::windows::ToggleTable table;
   table.bind(ctx.scene);
   if (!table.has(node_index)) return AdapterResult::Skipped;
@@ -266,15 +326,17 @@ inline AdapterResult default_toggle_adapter(JsonWriter& writer, const TableEmitC
   if (node_is_accentable(ctx, node_index)) opts.checked_style = "accent";
 
   const bool has_action = !data.disabled && ctx.widget_action.has(node_index);
-  bool action_ok = true;
-  if (has_action) {
-    toggle::windows::write_adaptive_card_toggle(writer, data, opts, [&](JsonWriter& w, bool next_checked) {
-      action_ok = write_widget_action_execute(w, ctx, node_index, data.label, true, next_checked);
-    });
-  } else {
-    toggle::windows::write_adaptive_card_toggle(writer, data, opts);
-  }
-  return (action_ok && writer.ok()) ? AdapterResult::Emitted : AdapterResult::Error;
+  return emit_with_optional_spacing(writer, spacing, [&](JsonWriter& w) {
+    bool action_ok = true;
+    if (has_action) {
+      toggle::windows::write_adaptive_card_toggle(w, data, opts, [&](JsonWriter& aw, bool next_checked) {
+        action_ok = write_widget_action_execute(aw, ctx, node_index, data.label, true, next_checked);
+      });
+    } else {
+      toggle::windows::write_adaptive_card_toggle(w, data, opts);
+    }
+    return (action_ok && w.ok()) ? AdapterResult::Emitted : AdapterResult::Error;
+  });
 }
 
 }  // namespace detail

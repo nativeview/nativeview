@@ -337,6 +337,51 @@ void test_provider_customization_and_config_save() {
   CHECK(updates.size() == 3u);
   CHECK(updates.back().custom_state == "list-b");
   CHECK(updates.back().template_json.find("list-b:OPEN") != std::string::npos);
+
+  // Cancel customization -> clears `is_customizing` without changing `custom_state` and re-renders.
+  CHECK(core.on_customization_requested("w-cfg"));
+  CHECK(updates.size() == 4u);
+  CHECK(core.refresh_active_widgets() == 0u);
+  CHECK(core.on_action_invoked("w-cfg", "nve.config.cancel", "{}"));
+  CHECK(updates.size() == 5u);
+  CHECK(updates.back().custom_state == "list-b");
+  CHECK(updates.back().template_json.find("list-b:OPEN") != std::string::npos);
+
+  // Customization card build failure (tiny max_bytes) rolls back `is_customizing = false`.
+  CustomizationCardOptions tiny_opts{};
+  tiny_opts.max_bytes = 32u;
+  CHECK(!core.on_customization_requested("w-cfg", {}, tiny_opts));
+  CHECK(core.refresh_active_widgets() == 1u);
+  CHECK(backend.live_owned_ptrs.empty() && backend.bad_free_of_borrowed == 0u);
+}
+
+void test_provider_com_restart_upsert_and_open_app_refresh() {
+  MockRustBackend backend;
+  std::vector<WidgetUpdatePayload> updates;
+  std::string opened_route;
+  WidgetProviderConfig cfg{};
+  cfg.c_api = backend.api();
+  cfg.update_widget = [&](const WidgetUpdatePayload& p) {
+    updates.push_back(p);
+    return true;
+  };
+  cfg.open_app_route = [&](std::string_view r) { opened_route.assign(r); };
+
+  WidgetProviderCore core(std::move(cfg));
+  // Simulate COM server restart: `Activate` arrives for a widget never passed to `CreateWidget`.
+  const WidgetContextSnapshot restarted{"w-restarted", "todos", WindowsWidgetSize::Small, "list-b", true};
+  CHECK(core.activate(restarted));
+  CHECK(updates.size() == 1u);
+  CHECK(updates.back().widget_id == "w-restarted");
+  CHECK(updates.back().template_json.find("list-b:OPEN") != std::string::npos);
+
+  // `OpenApp` action delivers route cleanly.
+  backend.next_dispatch_is_open_app = true;
+  const std::string action_data =
+      "{\"actionId\":\"fedcba9876543210\",\"schemaHash\":\"9182736455463728\","
+      "\"payloadB64\":\"\",\"hasToggleValue\":false,\"toggleValue\":false}";
+  CHECK(core.on_action_invoked(restarted, "nve.action", action_data));
+  CHECK(opened_route == "/todos/42");
   CHECK(backend.live_owned_ptrs.empty() && backend.bad_free_of_borrowed == 0u);
 }
 
@@ -478,6 +523,7 @@ int main() {
   test_canonical_action_payload_validation();
   test_provider_is_active_gating_and_widget_size_mapping();
   test_provider_customization_and_config_save();
+  test_provider_com_restart_upsert_and_open_app_refresh();
   test_provider_perform_http_commit_and_error_timeout_rollback();
   test_windows_widgets_host_direct_ffi_and_live_activity_unsupported();
   if (g_failures != 0) {

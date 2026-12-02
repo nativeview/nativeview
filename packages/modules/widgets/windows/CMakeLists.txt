@@ -64,21 +64,29 @@ if(NVE_WIDGETS_WINDOWS_BUILD_TESTS)
   target_compile_options(nve_widgets_windows_provider_test PRIVATE ${_nve_win_warnings})
   add_test(NAME nve_widgets_windows_provider COMMAND nve_widgets_windows_provider_test)
 
-  # Standalone header self-containment checks across all public headers.
-  set(_hdr_tu "${CMAKE_CURRENT_BINARY_DIR}/header_check_widgets_windows.cpp")
-  file(WRITE "${_hdr_tu}"
-    "#include <nve/widgets/windows/json_writer.hpp>\n"
-    "#include <nve/widgets/windows/detail/json_parse.hpp>\n"
-    "#include <nve/widgets/windows/color_map.hpp>\n"
-    "#include <nve/widgets/windows/widget_codec.hpp>\n"
-    "#include <nve/widgets/windows/customization_card.hpp>\n"
-    "#include <nve/widgets/windows/detail/emitter_helpers.hpp>\n"
-    "#include <nve/widgets/windows/adaptive_card_emitter.hpp>\n"
-    "#include <nve/widgets/windows/widget_c_bridge.hpp>\n"
-    "#include <nve/widgets/windows/widget_provider_core.hpp>\n"
-    "#include <nve/widgets/windows/winrt_provider.hpp>\n"
-    "#include <nve/widgets/windows/winrt_host.hpp>\n")
-  add_library(nve_widgets_windows_hdr_check OBJECT "${_hdr_tu}")
+  # Standalone header self-containment checks: one independent TU per header.
+  set(_hdr_list
+    "nve/widgets/windows/json_writer.hpp"
+    "nve/widgets/windows/detail/json_parse.hpp"
+    "nve/widgets/windows/color_map.hpp"
+    "nve/widgets/windows/widget_codec.hpp"
+    "nve/widgets/windows/customization_card.hpp"
+    "nve/widgets/windows/detail/table_adapters.hpp"
+    "nve/widgets/windows/detail/emitter_helpers.hpp"
+    "nve/widgets/windows/adaptive_card_emitter.hpp"
+    "nve/widgets/windows/widget_c_bridge.hpp"
+    "nve/widgets/windows/widget_provider_core.hpp"
+    "nve/widgets/windows/winrt_provider.hpp"
+    "nve/widgets/windows/winrt_host.hpp")
+  set(_hdr_tus)
+  set(_hdr_idx 0)
+  foreach(_hdr IN LISTS _hdr_list)
+    set(_tu "${CMAKE_CURRENT_BINARY_DIR}/header_check_${_hdr_idx}.cpp")
+    file(WRITE "${_tu}" "#include <${_hdr}>\n")
+    list(APPEND _hdr_tus "${_tu}")
+    math(EXPR _hdr_idx "${_hdr_idx} + 1")
+  endforeach()
+  add_library(nve_widgets_windows_hdr_check OBJECT ${_hdr_tus})
   set_target_properties(nve_widgets_windows_hdr_check PROPERTIES
     CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
   target_link_libraries(nve_widgets_windows_hdr_check PRIVATE nve::widgets_windows)

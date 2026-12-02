@@ -148,7 +148,7 @@ class ScopedWidgetBatch final {
   /// Renders one entry; returned pointer is BORROWED until the next `render()` or `close()`.
   [[nodiscard]] const NveSceneView* render(int64_t effective_epoch_s, std::span<const uint8_t> state_bytes,
                                            int32_t* out_status = nullptr) noexcept {
-    if (batch_ == nullptr || api_ == nullptr || api_->batch_render == nullptr) {
+    if (batch_ == nullptr || api_ == nullptr || api_->batch_render == nullptr || state_bytes.size() > UINT32_MAX) {
       if (out_status != nullptr) *out_status = -1;
       return nullptr;
     }
@@ -191,7 +191,7 @@ class WidgetCBridge final {
   [[nodiscard]] std::optional<WidgetTimelineMeta> get_timeline(const std::string& kind, WidgetFamily family,
                                                                std::span<const uint8_t> cfg,
                                                                int32_t* out_status = nullptr) const {
-    if (api_.get_timeline == nullptr) {
+    if (api_.get_timeline == nullptr || cfg.size() > UINT32_MAX) {
       if (out_status != nullptr) *out_status = -1;
       return std::nullopt;
     }
@@ -212,12 +212,12 @@ class WidgetCBridge final {
     }
     host::WireWriter w;
     req.encode_wire(w);
-    if (!w.ok()) {
+    const auto bytes = w.bytes();
+    if (!w.ok() || bytes.size() > UINT32_MAX) {
       if (out_status != nullptr) *out_status = -1;
       return std::nullopt;
     }
     NveBufferSlice raw{nullptr, 0u};
-    const auto bytes = w.bytes();
     const int32_t rc =
         api_.dispatch_action(bytes.empty() ? nullptr : bytes.data(), static_cast<uint32_t>(bytes.size()), &raw);
     OwnedWidgetBuffer guard(raw, api_.free_buffer);
@@ -234,12 +234,12 @@ class WidgetCBridge final {
     }
     host::WireWriter w;
     comp.encode_wire(w);
-    if (!w.ok()) {
+    const auto bytes = w.bytes();
+    if (!w.ok() || bytes.size() > UINT32_MAX) {
       if (out_status != nullptr) *out_status = -1;
       return std::nullopt;
     }
     NveBufferSlice raw{nullptr, 0u};
-    const auto bytes = w.bytes();
     const int32_t rc = api_.complete_http_action(bytes.empty() ? nullptr : bytes.data(),
                                                  static_cast<uint32_t>(bytes.size()), &raw);
     OwnedWidgetBuffer guard(raw, api_.free_buffer);
@@ -266,7 +266,7 @@ class WidgetCBridge final {
   [[nodiscard]] ScopedWidgetBatch begin_batch(const std::string& kind, WidgetFamily family,
                                               std::span<const uint8_t> cfg,
                                               int32_t* out_status = nullptr) const noexcept {
-    if (api_.batch_begin == nullptr) {
+    if (api_.batch_begin == nullptr || cfg.size() > UINT32_MAX) {
       if (out_status != nullptr) *out_status = -1;
       return {};
     }

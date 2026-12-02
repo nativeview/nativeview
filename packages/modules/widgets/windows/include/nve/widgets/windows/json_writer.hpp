@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace nve::widgets_windows {
@@ -30,16 +31,9 @@ enum class JsonWriteError : uint8_t {
   DepthExceeded = 4u,
 };
 
-/// Zero-dependency streaming RFC 8259 JSON writer with bounded output capacity and checkpointing.
+/// Zero-dependency streaming RFC 8259 JSON writer with bounded output capacity.
 class JsonWriter {
  public:
-  struct Checkpoint {
-    size_t buf_len = 0u;
-    size_t stack_len = 0u;
-    uint8_t top_state = 0u;
-    bool has_root = false;
-  };
-
   explicit JsonWriter(size_t max_bytes = MAX_ADAPTIVE_CARD_BYTES) : max_bytes_(max_bytes) {
     buf_.reserve(max_bytes < 1024u ? max_bytes : 1024u);
     stack_.reserve(16u);
@@ -65,20 +59,6 @@ class JsonWriter {
     std::string out = std::move(buf_);
     reset(max_bytes_);
     return out;
-  }
-
-  [[nodiscard]] Checkpoint checkpoint() const noexcept {
-    const uint8_t top = stack_.empty() ? 0u : static_cast<uint8_t>(stack_.back());
-    return Checkpoint{buf_.size(), stack_.size(), top, has_root_};
-  }
-
-  void rollback(Checkpoint cp) noexcept {
-    if (cp.buf_len > buf_.size() || cp.stack_len > stack_.size()) return;
-    buf_.resize(cp.buf_len);
-    stack_.resize(cp.stack_len);
-    if (!stack_.empty()) stack_.back() = static_cast<FrameState>(cp.top_state);
-    has_root_ = cp.has_root;
-    error_ = JsonWriteError::None;
   }
 
   void begin_object() {
@@ -147,17 +127,6 @@ class JsonWriter {
   }
 
   void integer(int64_t v) {
-    if (!begin_value()) return;
-    char tmp[32]{};
-    const auto res = std::to_chars(tmp, tmp + sizeof(tmp), v);
-    if (res.ec != std::errc{}) {
-      fail(JsonWriteError::InvalidState);
-      return;
-    }
-    (void)append_raw(std::string_view(tmp, static_cast<size_t>(res.ptr - tmp)));
-  }
-
-  void uinteger(uint64_t v) {
     if (!begin_value()) return;
     char tmp[32]{};
     const auto res = std::to_chars(tmp, tmp + sizeof(tmp), v);

@@ -9,7 +9,6 @@
 //   `NVE_MOD_UNSUPPORTED` (ActivityKit Live Activities are iOS-only).
 #pragma once
 
-#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -27,6 +26,7 @@
 #include <winrt/Microsoft.Windows.Widgets.Providers.h>
 #include <winrt/Microsoft.Windows.Widgets.h>
 #include <winrt/Windows.Storage.h>
+#include <nve/widgets/windows/winrt_provider.hpp>
 #endif
 #endif
 
@@ -77,20 +77,19 @@ struct WindowsWidgetsHostOps {
     std::shared_ptr<WidgetProviderCore> provider = nullptr) {
   WindowsWidgetsHostOps ops{};
   ops.reload_timelines = [provider](const std::optional<std::string>& kind) {
-    if (provider) {
-      (void)provider->refresh_active_widgets(kind ? std::optional<std::string_view>(*kind) : std::nullopt);
+    if (!provider) {
+      throw host::DirectError(NVE_MOD_UNSUPPORTED,
+                              "WidgetsHost::reloadTimelines requires an in-process WidgetProviderCore");
     }
+    (void)provider->refresh_active_widgets(kind ? std::optional<std::string_view>(*kind) : std::nullopt);
   };
   ops.active_widgets = []() -> std::vector<hybrid::ActiveWidgetInfo> {
     std::vector<hybrid::ActiveWidgetInfo> out;
-    using winrt::Microsoft::Windows::Widgets::WidgetSize;
     using winrt::Microsoft::Windows::Widgets::Providers::WidgetManager;
     const auto infos = WidgetManager::GetDefault().GetWidgetInfos();
     for (const auto& item : infos) {
       const auto ctx = item.WidgetContext();
-      WindowsWidgetSize sz = WindowsWidgetSize::Medium;
-      if (ctx.Size() == WidgetSize::Small) sz = WindowsWidgetSize::Small;
-      else if (ctx.Size() == WidgetSize::Large) sz = WindowsWidgetSize::Large;
+      const WindowsWidgetSize sz = from_winrt_widget_size(ctx.Size());
       hybrid::ActiveWidgetInfo info{};
       info.kind = winrt::to_string(ctx.DefinitionId());
       info.family = static_cast<uint8_t>(widget_family_from_windows_size(sz));

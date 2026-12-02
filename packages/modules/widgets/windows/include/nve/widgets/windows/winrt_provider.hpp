@@ -58,19 +58,46 @@ namespace nve::widgets_windows {
   };
 }
 
-/// Builds an `HttpRunnerFn` backed by `Windows::Web::Http::HttpClient::SendRequestAsync` for
-/// `WidgetActionResult::PerformHttp` (`api_base_url` e.g. `"https://api.example.com"`).
+/// Builds an `OpenAppRouteFn` launching a registered app URI scheme via `Launcher::LaunchUriAsync`.
+[[nodiscard]] inline OpenAppRouteFn make_winrt_open_app_route_fn(std::string uri_scheme) {
+  return [scheme = std::move(uri_scheme)](std::string_view route) {
+    try {
+      using winrt::Windows::Foundation::Uri;
+      using winrt::Windows::System::Launcher;
+      std::string target;
+      if (route.find("://") != std::string_view::npos) {
+        target.assign(route);
+      } else {
+        target = scheme;
+        if (!target.empty() && target.find("://") == std::string::npos) target.append("://");
+        if (!route.empty() && route.front() == '/' && !target.empty() && target.back() == '/') {
+          route.remove_prefix(1u);
+        }
+        target.append(route);
+      }
+      if (!target.empty()) {
+        (void)Launcher::LaunchUriAsync(Uri(winrt::to_hstring(target)));
+      }
+    } catch (...) {
+    }
+  };
+}
+
+/// Builds an `HttpRunnerFn` backed by a single reused `Windows::Web::Http::HttpClient` with a
+/// bounded 10 s timeout (`wait_for` + `Cancel()` -> `HttpCompletionErrorKind::Timeout`).
 [[nodiscard]] inline HttpRunnerFn make_winrt_http_runner(std::string api_base_url,
-                                                         std::string bearer_token = {}) {
-  return [base = std::move(api_base_url), token = std::move(bearer_token)](
-             const WidgetHttpRequest& req) -> WidgetHttpResponse {
+                                                         std::string bearer_token = {},
+                                                         std::chrono::seconds timeout = std::chrono::seconds(10)) {
+  auto shared_client = std::make_shared<winrt::Windows::Web::Http::HttpClient>();
+  return [base = std::move(api_base_url), token = std::move(bearer_token), timeout,
+          client = std::move(shared_client)](const WidgetHttpRequest& req) -> WidgetHttpResponse {
     WidgetHttpResponse out{};
     try {
+      using winrt::Windows::Foundation::AsyncStatus;
       using winrt::Windows::Foundation::Uri;
       using winrt::Windows::Storage::Streams::DataReader;
       using winrt::Windows::Storage::Streams::DataWriter;
       using winrt::Windows::Web::Http::HttpBufferContent;
-      using winrt::Windows::Web::Http::HttpClient;
       using winrt::Windows::Web::Http::HttpMethod;
       using winrt::Windows::Web::Http::HttpRequestMessage;
       using winrt::Windows::Web::Http::Headers::HttpCredentialsHeaderValue;
@@ -85,7 +112,6 @@ namespace nve::widgets_windows {
         full_url.append(req.path);
       }
 
-      HttpClient client;
       HttpRequestMessage msg(HttpMethod(winrt::to_hstring(req.method)), Uri(winrt::to_hstring(full_url)));
       if (!token.empty()) {
         msg.Headers().Authorization(HttpCredentialsHeaderValue(L"Bearer", winrt::to_hstring(token)));
@@ -100,11 +126,23 @@ namespace nve::widgets_windows {
         msg.Content(content);
       }
 
-      const auto resp = client.SendRequestAsync(msg).get();
+      auto send_op = client->SendRequestAsync(msg);
+      if (send_op.wait_for(timeout) != AsyncStatus::Completed) {
+        send_op.Cancel();
+        out.err_kind = HttpCompletionErrorKind::Timeout;
+        return out;
+      }
+      const auto resp = send_op.GetResults();
       out.http_status = static_cast<uint16_t>(resp.StatusCode());
       out.err_kind = HttpCompletionErrorKind::None;
       if (const auto content = resp.Content(); content != nullptr) {
-        const auto buf = content.ReadAsBufferAsync().get();
+        auto read_op = content.ReadAsBufferAsync();
+        if (read_op.wait_for(timeout) != AsyncStatus::Completed) {
+          read_op.Cancel();
+          out.err_kind = HttpCompletionErrorKind::Timeout;
+          return out;
+        }
+        const auto buf = read_op.GetResults();
         if (buf.Length() > 0u) {
           out.body.resize(buf.Length());
           DataReader reader = DataReader::FromBuffer(buf);
@@ -130,12 +168,22 @@ namespace nve::widgets_windows {
   };
 }
 
+/// Converts a WinRT `WidgetContext` into a portable `WidgetContextSnapshot`.
+[[nodiscard]] inline WidgetContextSnapshot snapshot_from_winrt_context(
+    winrt::Microsoft::Windows::Widgets::Providers::WidgetContext const& ctx,
+    std::string custom_state = {}) {
+  return WidgetContextSnapshot{winrt::to_string(ctx.Id()), winrt::to_string(ctx.DefinitionId()),
+                               from_winrt_widget_size(ctx.Size()), std::move(custom_state), ctx.IsActive()};
+}
+
 /// Thin C++/WinRT COM server class implementing both `IWidgetProvider` and `IWidgetProvider2`.
 struct WinRtWidgetProvider
     : winrt::implements<WinRtWidgetProvider,
                         winrt::Microsoft::Windows::Widgets::Providers::IWidgetProvider,
                         winrt::Microsoft::Windows::Widgets::Providers::IWidgetProvider2> {
-  explicit WinRtWidgetProvider(std::shared_ptr<WidgetProviderCore> core) : core_(std::move(core)) {}
+  explicit WinRtWidgetProvider(std::shared_ptr<WidgetProviderCore> core) : core_(std::move(core)) {
+    rehydrate_from_widget_manager();
+  }
 
   void CreateWidget(winrt::Microsoft::Windows::Widgets::Providers::WidgetContext ctx) {
     if (!core_) return;
@@ -151,21 +199,19 @@ struct WinRtWidgetProvider
   void OnActionInvoked(winrt::Microsoft::Windows::Widgets::Providers::WidgetActionInvokedArgs args) {
     if (!core_) return;
     const auto ctx = args.WidgetContext();
-    (void)core_->on_action_invoked(winrt::to_string(ctx.Id()), winrt::to_string(args.Verb()),
-                                   winrt::to_string(args.Data()), winrt::to_string(args.CustomState()));
+    (void)core_->on_action_invoked(snapshot_from_winrt_context(ctx, winrt::to_string(args.CustomState())),
+                                   winrt::to_string(args.Verb()), winrt::to_string(args.Data()));
   }
 
   void OnWidgetContextChanged(
       winrt::Microsoft::Windows::Widgets::Providers::WidgetContextChangedArgs args) {
     if (!core_) return;
-    const auto ctx = args.WidgetContext();
-    (void)core_->on_widget_context_changed(winrt::to_string(ctx.Id()), from_winrt_widget_size(ctx.Size()),
-                                           ctx.IsActive());
+    (void)core_->on_widget_context_changed(snapshot_from_winrt_context(args.WidgetContext()));
   }
 
   void Activate(winrt::Microsoft::Windows::Widgets::Providers::WidgetContext ctx) {
     if (!core_) return;
-    (void)core_->activate(winrt::to_string(ctx.Id()));
+    (void)core_->activate(snapshot_from_winrt_context(ctx));
   }
 
   void Deactivate(winrt::hstring const& widget_id) {
@@ -176,11 +222,31 @@ struct WinRtWidgetProvider
   void OnCustomizationRequested(
       winrt::Microsoft::Windows::Widgets::Providers::WidgetCustomizationRequestedArgs args) {
     if (!core_) return;
-    const auto ctx = args.WidgetContext();
-    (void)core_->on_customization_requested(winrt::to_string(ctx.Id()));
+    (void)core_->on_customization_requested(snapshot_from_winrt_context(args.WidgetContext()));
   }
 
  private:
+  void rehydrate_from_widget_manager() {
+    if (!core_) return;
+    try {
+      using winrt::Microsoft::Windows::Widgets::Providers::WidgetManager;
+      const auto infos = WidgetManager::GetDefault().GetWidgetInfos();
+      std::vector<TrackedWidget> seeded;
+      for (const auto& item : infos) {
+        const auto ctx = item.WidgetContext();
+        TrackedWidget w{};
+        w.widget_id = winrt::to_string(ctx.Id());
+        w.definition_id = winrt::to_string(ctx.DefinitionId());
+        w.custom_state = winrt::to_string(item.CustomState());
+        w.size = from_winrt_widget_size(ctx.Size());
+        w.is_active = ctx.IsActive();
+        seeded.push_back(std::move(w));
+      }
+      core_->seed_widgets(seeded);
+    } catch (...) {
+    }
+  }
+
   std::shared_ptr<WidgetProviderCore> core_;
 };
 

@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <nve/generated/nve_tables.generated.h>
 #include <nve/host/bound_table.hpp>
@@ -143,46 +144,16 @@ namespace detail {
   return validate_image_source(*decoded, out_url);
 }
 
-/// Emits an AC 1.5 `TextBlock` for `idx` with `wrap: true` (unless `WhiteSpace::NoWrap`),
-/// deterministic px/weight buckets, and `SystemColor` -> `SemanticTone` -> fixed RGBA precedence.
-[[nodiscard]] inline EmitError emit_text_leaf(JsonWriter& writer, const TableEmitContext& ctx,
-                                              const host::BoundTable& text_tbl, uint32_t idx,
-                                              std::string_view spacing) {
-  const std::string_view content = text_tbl.at(idx).str(NVE_TABLE_TEXT_TEXT, ctx.scene);
-  bool wrap = true;
-  std::optional<float> font_size;
-  std::optional<uint16_t> font_weight;
-  std::optional<uint32_t> max_lines;
-  std::string_view align{};
-  std::optional<host::Rgba> explicit_rgba;
-
-  if (ctx.typography.has(idx)) {
-    const host::RowRef tr = ctx.typography.at(idx);
-    if (tr.is_explicit(NVE_TABLE_TYPOGRAPHY_WHITE_SPACE)) {
-      wrap = tr.bits(NVE_TABLE_TYPOGRAPHY_WHITE_SPACE) != NVE_WHITE_SPACE_NO_WRAP;
-    }
-    if (tr.is_explicit(NVE_TABLE_TYPOGRAPHY_FONT_SIZE)) font_size = tr.f32(NVE_TABLE_TYPOGRAPHY_FONT_SIZE);
-    if (tr.is_explicit(NVE_TABLE_TYPOGRAPHY_FONT_WEIGHT)) {
-      font_weight = static_cast<uint16_t>(tr.bits(NVE_TABLE_TYPOGRAPHY_FONT_WEIGHT));
-    }
-    if (tr.is_explicit(NVE_TABLE_TYPOGRAPHY_MAX_LINES)) max_lines = tr.opt_u32(NVE_TABLE_TYPOGRAPHY_MAX_LINES);
-    if (tr.is_explicit(NVE_TABLE_TYPOGRAPHY_TEXT_ALIGN)) {
-      align = map_text_align(tr.bits(NVE_TABLE_TYPOGRAPHY_TEXT_ALIGN), ctx.is_rtl);
-    }
-    if (tr.is_explicit(NVE_TABLE_TYPOGRAPHY_COLOR)) explicit_rgba = tr.opt_color(NVE_TABLE_TYPOGRAPHY_COLOR);
-  }
-
-  uint32_t fg_sys = NVE_SYSTEM_COLOR_NONE;
-  uint32_t fg_tone = NVE_SEMANTIC_TONE_DEFAULT;
-  bool has_dark_fg = false;
-  if (ctx.adaptive_paint.has(idx)) {
-    const host::RowRef ap = ctx.adaptive_paint.at(idx);
-    fg_sys = ap.bits(NVE_TABLE_ADAPTIVE_PAINT_FG_SYSTEM);
-    fg_tone = ap.bits(NVE_TABLE_ADAPTIVE_PAINT_FG_TONE);
-    has_dark_fg = ap.opt_color(NVE_TABLE_ADAPTIVE_PAINT_DARK_FG).has_value();
-  }
+/// Emits an AC 1.5 `TextBlock` for `content` styled with `eff` (`wrap: true` unless
+/// `WhiteSpace::NoWrap`, deterministic px/weight buckets, and `SystemColor` -> `SemanticTone` ->
+/// stock Light token -> fixed RGBA precedence).
+[[nodiscard]] inline EmitError emit_text_block(JsonWriter& writer, const TableEmitContext& ctx,
+                                               std::string_view content, const InheritedTextStyle& eff,
+                                               std::string_view spacing) {
+  const bool wrap = eff.wrap.value_or(true);
+  const std::string_view align = eff.text_align.has_value() ? map_text_align(*eff.text_align, ctx.is_rtl) : std::string_view{};
   const ResolvedTextColor tc =
-      resolve_text_color(fg_sys, fg_tone, has_dark_fg, explicit_rgba, node_is_accentable(ctx, idx));
+      resolve_text_color(eff.fg_system, eff.fg_tone, eff.has_dark_fg, eff.color, eff.accentable, eff.has_adaptive_fg);
 
   writer.begin_object();
   writer.key("type");
@@ -195,17 +166,17 @@ namespace detail {
     writer.key("spacing");
     writer.str(spacing);
   }
-  if (font_size.has_value()) {
+  if (eff.font_size.has_value()) {
     writer.key("size");
-    writer.str(map_font_size(*font_size));
+    writer.str(map_font_size(*eff.font_size));
   }
-  if (font_weight.has_value()) {
+  if (eff.font_weight.has_value()) {
     writer.key("weight");
-    writer.str(map_font_weight(*font_weight));
+    writer.str(map_font_weight(*eff.font_weight));
   }
-  if (max_lines.has_value() && *max_lines > 0u) {
+  if (eff.max_lines.has_value() && *eff.max_lines > 0u) {
     writer.key("maxLines");
-    writer.integer(static_cast<int64_t>(*max_lines));
+    writer.integer(static_cast<int64_t>(*eff.max_lines));
   }
   if (!align.empty()) {
     writer.key("horizontalAlignment");
@@ -221,6 +192,15 @@ namespace detail {
   }
   writer.end_object();
   return writer.ok() ? EmitError::None : EmitError::PayloadTooLarge;
+}
+
+/// Emits an AC 1.5 `TextBlock` for `idx` inheriting ancestor `InheritedTextStyle`.
+[[nodiscard]] inline EmitError emit_text_leaf(JsonWriter& writer, const TableEmitContext& ctx,
+                                              const host::BoundTable& text_tbl, uint32_t idx,
+                                              const InheritedTextStyle& inherited, std::string_view spacing) {
+  const std::string_view content = text_tbl.at(idx).str(NVE_TABLE_TEXT_TEXT, ctx.scene);
+  const InheritedTextStyle eff = merge_text_style(ctx, idx, inherited);
+  return emit_text_block(writer, ctx, content, eff, spacing);
 }
 
 /// Emits a validated AC 1.5 `Image` element for `idx`.
@@ -327,6 +307,159 @@ inline void write_stretch_spacer_column(JsonWriter& writer, std::string_view col
   writer.begin_array();
   writer.end_array();
   writer.end_object();
+}
+
+[[nodiscard]] inline bool node_is_visible(const host::SceneReader& scene, const host::BoundTable& visual,
+                                          uint32_t idx) noexcept {
+  if (!scene.is_live(idx) || scene.box_kind(idx) == NVE_BOX_KIND_NONE) return false;
+  if (visual.has(idx) && visual.at(idx).bits(NVE_TABLE_VISUAL_VISIBILITY) == NVE_VISIBILITY_HIDDEN) {
+    return false;
+  }
+  return true;
+}
+
+inline void collect_visible_children_in_scene(const host::SceneReader& scene, const host::BoundTable& visual,
+                                              uint32_t idx, std::vector<uint32_t>& out) {
+  const auto kids = scene.node_children(idx);
+  if (!kids) return;
+  for (const uint32_t raw_id : *kids) {
+    const uint32_t child = host::node_index(raw_id);
+    if (!node_is_visible(scene, visual, child)) continue;
+    if (scene.box_kind(child) == NVE_BOX_KIND_CONTENTS) {
+      collect_visible_children_in_scene(scene, visual, child, out);
+    } else {
+      out.push_back(child);
+    }
+  }
+}
+
+/// Zero-allocation visible child probe returning `0`, `1`, or `2` (clamped at 2) and writing
+/// the first visible child into `first_out` when found.
+[[nodiscard]] inline uint32_t probe_visible_children_in_scene(const host::SceneReader& scene,
+                                                              const host::BoundTable& visual, uint32_t idx,
+                                                              uint32_t& first_out, uint32_t count = 0u,
+                                                              uint32_t guard = 0u) noexcept {
+  if (guard >= 16u || count >= 2u) return count;
+  const auto kids = scene.node_children(idx);
+  if (!kids) return count;
+  for (const uint32_t raw_id : *kids) {
+    const uint32_t child = host::node_index(raw_id);
+    if (!node_is_visible(scene, visual, child)) continue;
+    if (scene.box_kind(child) == NVE_BOX_KIND_CONTENTS) {
+      count = probe_visible_children_in_scene(scene, visual, child, first_out, count, guard + 1u);
+      if (count >= 2u) return 2u;
+    } else {
+      if (count == 0u) first_out = child;
+      ++count;
+      if (count >= 2u) return 2u;
+    }
+  }
+  return count;
+}
+
+[[nodiscard]] inline bool node_has_border(const host::BoundTable& visual, const host::BoundTable& adaptive_paint,
+                                          uint32_t idx) noexcept {
+  if (!visual.has(idx) || visual.at(idx).f32(NVE_TABLE_VISUAL_BORDER_WIDTH) <= 0.0f) return false;
+  if (visual.at(idx).opt_color(NVE_TABLE_VISUAL_BORDER_COLOR).value_or(host::Rgba{}).a() > 0u) return true;
+  if (adaptive_paint.has(idx)) {
+    const host::RowRef ap = adaptive_paint.at(idx);
+    return ap.bits(NVE_TABLE_ADAPTIVE_PAINT_BORDER_SYSTEM) != NVE_SYSTEM_COLOR_NONE ||
+           ap.opt_color(NVE_TABLE_ADAPTIVE_PAINT_DARK_BORDER).has_value();
+  }
+  return false;
+}
+
+[[nodiscard]] inline std::string_view node_container_style(const TableEmitContext& ctx, uint32_t idx) noexcept {
+  uint32_t bg_sys = NVE_SYSTEM_COLOR_NONE;
+  uint32_t bg_tone = NVE_SEMANTIC_TONE_DEFAULT;
+  bool has_dark_bg = false;
+  const bool has_adaptive_row = ctx.adaptive_paint.has(idx);
+  if (has_adaptive_row) {
+    const host::RowRef ap = ctx.adaptive_paint.at(idx);
+    bg_sys = ap.bits(NVE_TABLE_ADAPTIVE_PAINT_BG_SYSTEM);
+    bg_tone = ap.bits(NVE_TABLE_ADAPTIVE_PAINT_BG_TONE);
+    has_dark_bg = ap.opt_color(NVE_TABLE_ADAPTIVE_PAINT_DARK_BG).has_value();
+  }
+  const host::Rgba bg =
+      ctx.visual.has(idx) ? ctx.visual.at(idx).opt_color(NVE_TABLE_VISUAL_BACKGROUND).value_or(host::Rgba{})
+                          : host::Rgba{};
+  return resolve_container_style(bg_sys, bg_tone, has_dark_bg, bg, node_is_accentable(ctx, idx), has_adaptive_row);
+}
+
+[[nodiscard]] inline bool node_has_visual_card_box(const TableEmitContext& ctx, uint32_t idx) noexcept {
+  if (node_has_border(ctx.visual, ctx.adaptive_paint, idx) || node_is_accentable(ctx, idx)) return true;
+  if (ctx.visual.has(idx) && ctx.visual.at(idx).f32(NVE_TABLE_VISUAL_BORDER_RADIUS) > 0.0f) return true;
+  return !node_container_style(ctx, idx).empty();
+}
+
+[[nodiscard]] inline bool node_is_separator(const host::BoundTable& accessibility, uint32_t idx) noexcept {
+  return accessibility.has(idx) &&
+         accessibility.at(idx).opt_u32(NVE_TABLE_ACCESSIBILITY_ROLE).value_or(UINT32_MAX) == NVE_ARIA_ROLE_SEPARATOR;
+}
+
+[[nodiscard]] inline std::string_view column_row_spacing_for(const host::BoundTable& layout, uint32_t idx) noexcept {
+  return (layout.has(idx) && layout.at(idx).length(NVE_TABLE_LAYOUT_ROW_GAP).unit == NVE_LENGTH_POINTS)
+             ? map_gap_to_spacing(layout.at(idx).length(NVE_TABLE_LAYOUT_ROW_GAP).value)
+             : std::string_view{};
+}
+
+inline void append_descendant_text_in_scene(const host::SceneReader& scene, const host::BoundTable& visual,
+                                            const host::BoundTable& text, uint32_t idx, std::string& out,
+                                            uint32_t guard = 0u) {
+  if (guard >= 12u || !node_is_visible(scene, visual, idx)) return;
+  if (text.has(idx)) {
+    out.append(text.at(idx).str(NVE_TABLE_TEXT_TEXT, scene));
+  }
+  const auto kids = scene.node_children(idx);
+  if (!kids) return;
+  for (const uint32_t raw_id : *kids) {
+    append_descendant_text_in_scene(scene, visual, text, host::node_index(raw_id), out, guard + 1u);
+  }
+}
+
+inline void write_container_chrome_fields(JsonWriter& writer, const TableEmitContext& ctx, uint32_t idx,
+                                          std::string_view spacing, std::string_view v_align) {
+  const bool bordered = node_has_border(ctx.visual, ctx.adaptive_paint, idx);
+  std::string_view style = node_container_style(ctx, idx);
+  if (bordered && style.empty()) style = "default";
+  if (!style.empty()) {
+    writer.key("style");
+    writer.str(style);
+  }
+  if (bordered) {
+    // Invariant: `showBorder: true` is ALWAYS paired with an explicit `style` above.
+    writer.key("showBorder");
+    writer.boolean(true);
+  }
+  if (ctx.visual.has(idx) && ctx.visual.at(idx).f32(NVE_TABLE_VISUAL_BORDER_RADIUS) > 0.0f) {
+    writer.key("roundedCorners");
+    writer.boolean(true);
+  }
+  if (!spacing.empty()) {
+    writer.key("spacing");
+    writer.str(spacing);
+  }
+  if (!v_align.empty()) {
+    writer.key("verticalContentAlignment");
+    writer.str(v_align);
+  }
+}
+
+[[nodiscard]] inline EmitError emit_separator_leaf(JsonWriter& writer, std::string_view spacing) {
+  writer.begin_object();
+  writer.key("type");
+  writer.str("Container");
+  if (!spacing.empty()) {
+    writer.key("spacing");
+    writer.str(spacing);
+  }
+  writer.key("separator");
+  writer.boolean(true);
+  writer.key("items");
+  writer.begin_array();
+  writer.end_array();
+  writer.end_object();
+  return writer.ok() ? EmitError::None : EmitError::PayloadTooLarge;
 }
 
 }  // namespace detail

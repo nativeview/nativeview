@@ -3,7 +3,6 @@
 // `nve.config.save`) without any third-party JSON library (`[INV:zero-runtime-serde-json]`).
 #pragma once
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -12,6 +11,9 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+
+#include <nve/host/utf8.h>
+#include <nve/host/wire_codec.hpp>
 
 namespace nve::widgets_windows::detail {
 
@@ -239,7 +241,7 @@ class JsonFlatObjectParser {
     out.clear();
     while (pos_ < src_.size()) {
       const auto c = static_cast<unsigned char>(src_[pos_++]);
-      if (c == '"') return true;
+      if (c == '"') return nve_utf8_valid(reinterpret_cast<const uint8_t*>(out.data()), out.size()) != 0;
       if (c < 0x20u) return false;
       if (c != '\\') {
         out.push_back(static_cast<char>(c));

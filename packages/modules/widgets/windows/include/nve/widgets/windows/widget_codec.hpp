@@ -3,6 +3,7 @@
 // `WidgetSize` <-> `WidgetFamily` mapping.
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -177,6 +178,10 @@ struct WidgetTimelineMeta {
   WidgetReloadPolicy reload_policy{};
 
   void encode_wire(host::WireWriter& w) const {
+    if (entries.size() > host::kWireDefaultMaxItems) {
+      (void)w.patch_u32(w.size() + 1u, 0u);
+      return;
+    }
     w.put_len(entries.size());
     for (const auto& e : entries) e.encode_wire(w);
     reload_policy.encode_wire(w);
@@ -186,8 +191,11 @@ struct WidgetTimelineMeta {
     host::WireReader r(bytes);
     WidgetTimelineMeta out{};
     const uint32_t count = r.read_u32();
-    if (!r.ok() || count > host::kWireDefaultMaxItems) return std::nullopt;
-    out.entries.reserve(count);
+    constexpr size_t kMinEntryWireBytes = 16u;
+    if (!r.ok() || count > host::kWireDefaultMaxItems || count > r.remaining() / kMinEntryWireBytes) {
+      return std::nullopt;
+    }
+    out.entries.reserve(std::min<uint32_t>(count, 64u));
     for (uint32_t i = 0u; i < count && r.ok(); ++i) {
       out.entries.push_back(WidgetTimelineEntry::decode_wire(r));
     }
@@ -229,9 +237,12 @@ struct WidgetConfigOption {
     std::span<const uint8_t> bytes) {
   host::WireReader r(bytes);
   const uint32_t count = r.read_u32();
-  if (!r.ok() || count > host::kWireDefaultMaxItems) return std::nullopt;
+  constexpr size_t kMinOptionWireBytes = 9u;
+  if (!r.ok() || count > host::kWireDefaultMaxItems || count > r.remaining() / kMinOptionWireBytes) {
+    return std::nullopt;
+  }
   std::vector<WidgetConfigOption> out;
-  out.reserve(count);
+  out.reserve(std::min<uint32_t>(count, 64u));
   for (uint32_t i = 0u; i < count && r.ok(); ++i) {
     out.push_back(WidgetConfigOption::decode_wire(r));
   }
@@ -240,6 +251,7 @@ struct WidgetConfigOption {
 }
 
 [[nodiscard]] inline std::vector<uint8_t> encode_config_options(std::span<const WidgetConfigOption> opts) {
+  if (opts.size() > host::kWireDefaultMaxItems) return {};
   host::WireWriter w;
   w.put_len(opts.size());
   for (const auto& opt : opts) opt.encode_wire(w);

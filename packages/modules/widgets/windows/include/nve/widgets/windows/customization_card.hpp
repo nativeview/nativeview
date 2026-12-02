@@ -16,6 +16,8 @@ namespace nve::widgets_windows {
 
 /// Canonical AC 1.5 action verb submitted by the customization card save button.
 inline constexpr std::string_view kConfigSaveVerb = "nve.config.save";
+/// Canonical AC 1.5 action verb dismissing the customization card without modifying `CustomState`.
+inline constexpr std::string_view kConfigCancelVerb = "nve.config.cancel";
 /// Canonical `Input.ChoiceSet` element id read back from `OnActionInvoked` data JSON.
 inline constexpr std::string_view kConfigChoiceInputId = "nve_config_id";
 
@@ -26,6 +28,8 @@ struct CustomizationCardOptions {
   std::string_view placeholder = "Select an option";
   std::string_view selected_id{};
   std::string_view save_label = "Save";
+  std::string_view cancel_label = "Cancel";
+  std::string_view close_label = "Close";
   std::string_view empty_message = "No configuration options available.";
   size_t max_bytes = MAX_ADAPTIVE_CARD_BYTES;
 };
@@ -131,9 +135,9 @@ struct CustomizationCardOptions {
 
   writer.end_array();
 
+  writer.key("actions");
+  writer.begin_array();
   if (!options.empty()) {
-    writer.key("actions");
-    writer.begin_array();
     writer.begin_object();
     writer.key("type");
     writer.str("Action.Execute");
@@ -144,8 +148,21 @@ struct CustomizationCardOptions {
     writer.key("associatedInputs");
     writer.str("auto");
     writer.end_object();
-    writer.end_array();
   }
+  const std::string_view dismiss_label =
+      options.empty() ? (opts.close_label.empty() ? std::string_view("Close") : opts.close_label)
+                      : (opts.cancel_label.empty() ? std::string_view("Cancel") : opts.cancel_label);
+  writer.begin_object();
+  writer.key("type");
+  writer.str("Action.Execute");
+  writer.key("title");
+  writer.str(dismiss_label);
+  writer.key("verb");
+  writer.str(kConfigCancelVerb);
+  writer.key("associatedInputs");
+  writer.str("none");
+  writer.end_object();
+  writer.end_array();
 
   writer.end_object();
   return writer.finished();

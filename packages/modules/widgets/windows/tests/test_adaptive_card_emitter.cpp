@@ -27,7 +27,7 @@ int g_failures = 0;
   } while (0)
 
 void test_json_writer_rfc8259_and_bounds() {
-  // Control char escaping, quotes, backslashes, numbers, booleans, checkpoint/rollback.
+  // Control char escaping, quotes, backslashes, numbers, booleans.
   JsonWriter w;
   w.begin_object();
   w.key("esc");
@@ -41,17 +41,12 @@ void test_json_writer_rfc8259_and_bounds() {
   w.integer(-42);
   w.key("flag");
   w.boolean(true);
-  const auto cp = w.checkpoint();
-  w.key("temp");
-  w.str("discarded");
-  w.rollback(cp);
   w.end_object();
   CHECK(w.finished());
   const std::string out = w.take_string();
   CHECK(JsonValidator::valid(out));
   CHECK(out.find("\\u0000\\u001f") != std::string::npos);
   CHECK(out.find("\"negZero\":0") != std::string::npos);
-  CHECK(out.find("discarded") == std::string::npos);
 
   // Non-finite numbers rejected cleanly.
   JsonWriter bad_num;
@@ -68,6 +63,16 @@ void test_json_writer_rfc8259_and_bounds() {
   CHECK(!capped.ok() && capped.error() == JsonWriteError::CapacityExceeded);
   CHECK(capped.size() <= 24u);
   CHECK(capped.take_string().empty());
+
+  // Negative JSON flat parser, base64, and hex checks.
+  CHECK(!detail::JsonFlatObjectParser::parse("{\"k\":\"\xFF\"}").has_value());
+  CHECK(!detail::JsonFlatObjectParser::parse("{\"k\":\"\\uD800\"}").has_value());
+  CHECK(!detail::JsonFlatObjectParser::parse("{\"k\":01}").has_value());
+  CHECK(!detail::base64_decode("!!!", 64u).has_value());
+  CHECK(!detail::base64_decode("A", 64u).has_value());
+  CHECK(!detail::parse_u64_hex("").has_value());
+  CHECK(!detail::parse_u64_hex("1234567890abcdef0").has_value());
+  CHECK(!detail::parse_u64_hex("zzzz").has_value());
 }
 
 void test_family_mapping_and_degradation() {
@@ -210,6 +215,20 @@ void test_text_typography_wrap_and_color_precedence() {
   set_field(b.edit_sparse(NVE_TABLE_WIDGET_STYLE_DESC, t4), NVE_TABLE_WIDGET_STYLE_STYLE_FLAGS,
             static_cast<uint32_t>(WIDGET_STYLE_ACCENTABLE | WIDGET_STYLE_PRIVACY_SENSITIVE));
 
+  // 5) Real Dioxus `<text>` wrapper with `nve.typography` + dark-neutral `#0F172A` color ->
+  //    cascades typography down to child text node(s) and maps `#0F172A` to adaptive `"default"`.
+  const uint32_t dioxus_text_el = b.add_node(1u);
+  {
+    uint32_t* tr = b.edit_sparse(NVE_TABLE_TYPOGRAPHY_DESC, dioxus_text_el);
+    set_field(tr, NVE_TABLE_TYPOGRAPHY_FONT_SIZE, std::bit_cast<uint32_t>(22.0f));
+    set_field(tr, NVE_TABLE_TYPOGRAPHY_FONT_WEIGHT, 700u);
+    set_field(tr, NVE_TABLE_TYPOGRAPHY_COLOR, 0xFF2A170Fu);  // r=0x0F, g=0x17, b=0x2A, a=0xFF (#0F172A)
+    const uint32_t seg1 = b.add_node(dioxus_text_el);
+    b.set_str_field(b.edit_sparse(NVE_TABLE_TEXT_DESC, seg1), NVE_TABLE_TEXT_TEXT, "Hello ");
+    const uint32_t seg2 = b.add_node(dioxus_text_el);
+    b.set_str_field(b.edit_sparse(NVE_TABLE_TEXT_DESC, seg2), NVE_TABLE_TEXT_TEXT, "Dioxus");
+  }
+
   const auto scene = nve::host::SceneReader::open(b.build_view());
   CHECK(scene.has_value());
   AdaptiveCardEmitter emitter;
@@ -223,6 +242,9 @@ void test_text_typography_wrap_and_color_precedence() {
   CHECK(res.json.find("\"text\":\"Fixed Green\",\"wrap\":true,\"size\":\"extraLarge\",\"color\":\"good\"") !=
         std::string::npos);
   CHECK(res.json.find("\"text\":\"Accented Secret\",\"wrap\":true,\"color\":\"accent\"") != std::string::npos);
+  CHECK(res.json.find("\"text\":\"Hello Dioxus\",\"wrap\":true,\"size\":\"large\",\"weight\":\"bolder\",\"color\":\"default\"") !=
+        std::string::npos);
+  CHECK(res.json.find("\"color\":\"dark\"") == std::string::npos);
 }
 
 void test_all_five_module_adapters_button_link_and_toggle_pruning() {
@@ -283,7 +305,7 @@ void test_all_five_module_adapters_button_link_and_toggle_pruning() {
   }
   b.set_str_field(b.edit_sparse(NVE_TABLE_TEXT_DESC, deep_parent), NVE_TABLE_TEXT_TEXT, "MUST_BE_PRUNED");
 
-  // 6) Button (`nve.widget.action`) -> Action.Execute
+  // 6) Real `nve-ui::Button` shape: `btn_node -> <text> wrapper -> child text node` -> Action.Execute
   const uint32_t btn_node = b.add_node(1u);
   {
     const std::array<uint8_t, 2> raw_payload{0xAAu, 0xBBu};
@@ -293,7 +315,8 @@ void test_all_five_module_adapters_button_link_and_toggle_pruning() {
     set_u64_field(ar, NVE_TABLE_WIDGET_ACTION_ACTION_ID, 0x000000000000CAFEULL);
     set_u64_field(ar, NVE_TABLE_WIDGET_ACTION_ACTION_SCHEMA_HASH, 0x000000000000BEEFULL);
     set_field(ar, NVE_TABLE_WIDGET_ACTION_PAYLOAD, pay_res);
-    const uint32_t btn_txt = b.add_node(btn_node);
+    const uint32_t btn_text_wrapper = b.add_node(btn_node);
+    const uint32_t btn_txt = b.add_node(btn_text_wrapper);
     b.set_str_field(b.edit_sparse(NVE_TABLE_TEXT_DESC, btn_txt), NVE_TABLE_TEXT_TEXT, "Complete");
   }
 
@@ -455,10 +478,14 @@ void test_customization_card_json() {
   CHECK(json->find("\"value\":\"work\"") != std::string::npos);
   CHECK(json->find("\"verb\":\"nve.config.save\"") != std::string::npos);
   CHECK(json->find("\"associatedInputs\":\"auto\"") != std::string::npos);
+  CHECK(json->find("\"verb\":\"nve.config.cancel\"") != std::string::npos);
+  CHECK(json->find("\"associatedInputs\":\"none\"") != std::string::npos);
 
   const auto empty_json = build_customization_card_json({});
   CHECK(empty_json.has_value() && JsonValidator::valid(*empty_json));
   CHECK(empty_json->find("Input.ChoiceSet") == std::string::npos);
+  CHECK(empty_json->find("\"verb\":\"nve.config.cancel\"") != std::string::npos);
+  CHECK(empty_json->find("\"title\":\"Close\"") != std::string::npos);
 }
 
 }  // namespace

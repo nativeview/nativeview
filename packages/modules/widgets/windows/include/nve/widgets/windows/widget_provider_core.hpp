@@ -60,6 +60,17 @@ struct TrackedWidget {
   WindowsWidgetSize size = WindowsWidgetSize::Medium;
   bool is_active = false;
   bool is_customizing = false;
+  uint64_t generation = 0u;
+};
+
+/// Context snapshot extracted from WinRT `WidgetContext` / `WidgetInfo` so callbacks arriving
+/// after a COM server restart can upsert widgets seamlessly without requiring `CreateWidget`.
+struct WidgetContextSnapshot {
+  std::string widget_id{};
+  std::string definition_id{};
+  WindowsWidgetSize size = WindowsWidgetSize::Medium;
+  std::string custom_state{};
+  bool is_active = false;
 };
 
 using HttpRunnerFn = std::function<WidgetHttpResponse(const WidgetHttpRequest&)>;
@@ -99,6 +110,19 @@ class WidgetProviderCore final {
         prefer_svg_png_fallback_(cfg.prefer_svg_png_fallback),
         max_card_bytes_(cfg.max_card_bytes) {}
 
+  /// Rehydrates existing pinned widgets (e.g. from `WidgetManager::GetDefault().GetWidgetInfos()`
+  /// after a COM server restart) without overwriting already-tracked entries.
+  void seed_widgets(std::span<const TrackedWidget> existing) {
+    std::lock_guard<std::mutex> lock(mu_);
+    for (const TrackedWidget& w : existing) {
+      if (w.widget_id.empty() || w.definition_id.empty()) continue;
+      if (widgets_.contains(w.widget_id)) continue;
+      TrackedWidget inserted = w;
+      inserted.generation = 1u;
+      widgets_.emplace(inserted.widget_id, std::move(inserted));
+    }
+  }
+
   /// Registers a newly pinned widget instance (`IWidgetProvider::CreateWidget`).
   /// Renders immediately ONLY when `is_active == true`.
   bool create_widget(const std::string& widget_id, const std::string& definition_id, WindowsWidgetSize size,
@@ -114,6 +138,7 @@ class WidgetProviderCore final {
       slot.size = size;
       slot.is_active = is_active;
       slot.is_customizing = false;
+      ++slot.generation;
       snapshot = slot;
     }
     if (!snapshot.is_active) return true;
@@ -136,7 +161,25 @@ class WidgetProviderCore final {
       if (it == widgets_.end()) return false;
       it->second.size = new_size;
       it->second.is_active = is_active;
+      ++it->second.generation;
       snapshot = it->second;
+    }
+    if (!snapshot.is_active || snapshot.is_customizing) return true;
+    return render_and_push(snapshot);
+  }
+
+  /// Context-aware overload upserting the widget if the COM server restarted without `CreateWidget`.
+  bool on_widget_context_changed(const WidgetContextSnapshot& ctx) {
+    if (ctx.widget_id.empty()) return false;
+    TrackedWidget snapshot{};
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      TrackedWidget* slot = upsert_locked(ctx);
+      if (slot == nullptr) return false;
+      slot->size = ctx.size;
+      slot->is_active = ctx.is_active;
+      ++slot->generation;
+      snapshot = *slot;
     }
     if (!snapshot.is_active || snapshot.is_customizing) return true;
     return render_and_push(snapshot);
@@ -150,7 +193,25 @@ class WidgetProviderCore final {
       const auto it = widgets_.find(widget_id);
       if (it == widgets_.end()) return false;
       it->second.is_active = true;
+      ++it->second.generation;
       snapshot = it->second;
+    }
+    if (snapshot.is_customizing) return true;
+    return render_and_push(snapshot);
+  }
+
+  /// Context-aware `Activate` upserting the widget after a COM server restart.
+  bool activate(const WidgetContextSnapshot& ctx) {
+    if (ctx.widget_id.empty()) return false;
+    TrackedWidget snapshot{};
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      TrackedWidget* slot = upsert_locked(ctx);
+      if (slot == nullptr) return false;
+      slot->size = ctx.size;
+      slot->is_active = true;
+      ++slot->generation;
+      snapshot = *slot;
     }
     if (snapshot.is_customizing) return true;
     return render_and_push(snapshot);
@@ -161,7 +222,10 @@ class WidgetProviderCore final {
   void deactivate(const std::string& widget_id) {
     std::lock_guard<std::mutex> lock(mu_);
     const auto it = widgets_.find(widget_id);
-    if (it != widgets_.end()) it->second.is_active = false;
+    if (it != widgets_.end()) {
+      it->second.is_active = false;
+      ++it->second.generation;
+    }
   }
 
   /// Refreshes a single widget ONLY if it is currently active and not customizing (`IsActive()` gate).
@@ -208,32 +272,51 @@ class WidgetProviderCore final {
       const auto it = widgets_.find(widget_id);
       if (it == widgets_.end()) return false;
       it->second.is_customizing = true;
+      ++it->second.generation;
       snapshot = it->second;
     }
-    const auto options = bridge_.list_config_options(snapshot.definition_id, query);
-    if (!options.has_value()) {
-      std::lock_guard<std::mutex> lock(mu_);
-      if (const auto it = widgets_.find(widget_id); it != widgets_.end()) it->second.is_customizing = false;
-      return false;
-    }
-    CustomizationCardOptions effective_opts = card_opts;
-    if (effective_opts.selected_id.empty()) effective_opts.selected_id = snapshot.custom_state;
-    if (effective_opts.max_bytes > max_card_bytes_) effective_opts.max_bytes = max_card_bytes_;
-    const auto json = build_customization_card_json(*options, effective_opts);
-    if (!json.has_value()) return false;
-    return push_update(WidgetUpdatePayload{snapshot.widget_id, *json, "{}", snapshot.custom_state});
+    return finish_customization_request(snapshot, query, card_opts);
   }
 
-  /// Handles `IWidgetProvider::OnActionInvoked` for both `"nve.config.save"` and `"nve.action"`.
+  /// Context-aware `OnCustomizationRequested` upserting the widget after a COM server restart.
+  bool on_customization_requested(const WidgetContextSnapshot& ctx, const std::string& query = {},
+                                  const CustomizationCardOptions& card_opts = {}) {
+    if (ctx.widget_id.empty()) return false;
+    TrackedWidget snapshot{};
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      TrackedWidget* slot = upsert_locked(ctx);
+      if (slot == nullptr) return false;
+      slot->is_customizing = true;
+      ++slot->generation;
+      snapshot = *slot;
+    }
+    return finish_customization_request(snapshot, query, card_opts);
+  }
+
+  /// Handles `IWidgetProvider::OnActionInvoked` for `"nve.config.save"`, `"nve.config.cancel"`,
+  /// and `"nve.action"`.
   bool on_action_invoked(const std::string& widget_id, std::string_view verb, std::string_view data_json,
                          const std::string& custom_state = {}) {
     if (verb == kConfigSaveVerb) {
       return handle_config_save(widget_id, data_json);
     }
+    if (verb == kConfigCancelVerb) {
+      return handle_config_cancel(widget_id);
+    }
     if (verb == kWidgetActionVerb) {
       return handle_widget_action(widget_id, data_json, custom_state);
     }
     return false;
+  }
+
+  /// Context-aware `OnActionInvoked` upserting the widget after a COM server restart.
+  bool on_action_invoked(const WidgetContextSnapshot& ctx, std::string_view verb, std::string_view data_json) {
+    if (!ctx.widget_id.empty() && !ctx.definition_id.empty()) {
+      std::lock_guard<std::mutex> lock(mu_);
+      (void)upsert_locked(ctx);
+    }
+    return on_action_invoked(ctx.widget_id, verb, data_json, ctx.custom_state);
   }
 
   /// Returns a consistent snapshot of all tracked widgets.
@@ -270,6 +353,63 @@ class WidgetProviderCore final {
     return update_widget_ ? update_widget_(payload) : false;
   }
 
+  [[nodiscard]] TrackedWidget* upsert_locked(const WidgetContextSnapshot& ctx) {
+    const auto it = widgets_.find(ctx.widget_id);
+    if (it != widgets_.end()) {
+      if (!ctx.definition_id.empty()) it->second.definition_id = ctx.definition_id;
+      if (!ctx.custom_state.empty() && it->second.custom_state.empty()) it->second.custom_state = ctx.custom_state;
+      return &it->second;
+    }
+    if (ctx.definition_id.empty()) return nullptr;
+    TrackedWidget& slot = widgets_[ctx.widget_id];
+    slot.widget_id = ctx.widget_id;
+    slot.definition_id = ctx.definition_id;
+    slot.custom_state = ctx.custom_state;
+    slot.size = ctx.size;
+    slot.is_active = ctx.is_active;
+    slot.is_customizing = false;
+    slot.generation = 1u;
+    return &slot;
+  }
+
+  void rollback_customizing_if_current(const std::string& widget_id, uint64_t expected_gen) {
+    std::lock_guard<std::mutex> lock(mu_);
+    if (const auto it = widgets_.find(widget_id);
+        it != widgets_.end() && it->second.generation == expected_gen) {
+      it->second.is_customizing = false;
+      ++it->second.generation;
+    }
+  }
+
+  [[nodiscard]] bool finish_customization_request(const TrackedWidget& snapshot, const std::string& query,
+                                                  const CustomizationCardOptions& card_opts) {
+    const auto options = bridge_.list_config_options(snapshot.definition_id, query);
+    if (!options.has_value()) {
+      rollback_customizing_if_current(snapshot.widget_id, snapshot.generation);
+      return false;
+    }
+    CustomizationCardOptions effective_opts = card_opts;
+    if (effective_opts.selected_id.empty()) effective_opts.selected_id = snapshot.custom_state;
+    if (effective_opts.max_bytes > max_card_bytes_) effective_opts.max_bytes = max_card_bytes_;
+    const auto json = build_customization_card_json(*options, effective_opts);
+    if (!json.has_value()) {
+      rollback_customizing_if_current(snapshot.widget_id, snapshot.generation);
+      return false;
+    }
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      const auto it = widgets_.find(snapshot.widget_id);
+      if (it == widgets_.end() || !it->second.is_customizing || it->second.generation != snapshot.generation) {
+        return false;
+      }
+    }
+    if (!push_update(WidgetUpdatePayload{snapshot.widget_id, *json, "{}", snapshot.custom_state})) {
+      rollback_customizing_if_current(snapshot.widget_id, snapshot.generation);
+      return false;
+    }
+    return true;
+  }
+
   [[nodiscard]] bool render_and_push(const TrackedWidget& w) const {
     const WidgetFamily family = widget_family_from_windows_size(w.size);
     const std::span<const uint8_t> cfg(
@@ -277,17 +417,28 @@ class WidgetProviderCore final {
         w.custom_state.size());
     const int64_t now_s = current_epoch_s();
 
+    const auto meta = bridge_.get_timeline(w.definition_id, family, cfg);
+    if (!meta.has_value()) return false;
+
     int64_t effective_epoch_s = now_s;
     std::vector<uint8_t> state_bytes;
-    if (const auto meta = bridge_.get_timeline(w.definition_id, family, cfg); meta.has_value() && !meta->entries.empty()) {
-      const WidgetTimelineEntry* chosen = &meta->entries.front();
+    if (!meta->entries.empty()) {
+      const WidgetTimelineEntry* best_past = nullptr;
+      const WidgetTimelineEntry* earliest_future = nullptr;
       for (const WidgetTimelineEntry& e : meta->entries) {
-        if (e.effective_epoch_s <= now_s && e.effective_epoch_s >= chosen->effective_epoch_s) {
-          chosen = &e;
+        if (e.effective_epoch_s <= now_s) {
+          if (best_past == nullptr || e.effective_epoch_s >= best_past->effective_epoch_s) best_past = &e;
+        } else {
+          if (earliest_future == nullptr || e.effective_epoch_s < earliest_future->effective_epoch_s) {
+            earliest_future = &e;
+          }
         }
       }
-      effective_epoch_s = chosen->effective_epoch_s;
-      state_bytes = chosen->state_bytes;
+      const WidgetTimelineEntry* chosen = best_past != nullptr ? best_past : earliest_future;
+      if (chosen != nullptr) {
+        effective_epoch_s = chosen->effective_epoch_s;
+        state_bytes = chosen->state_bytes;
+      }
     }
 
     int32_t status = 0;
@@ -314,6 +465,14 @@ class WidgetProviderCore final {
     const EmitResult emitted = emitter_.emit(*reader, lookup, emit_opts);
     if (!emitted.ok()) return false;
 
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      const auto it = widgets_.find(w.widget_id);
+      if (it == widgets_.end() || !it->second.is_active || it->second.is_customizing ||
+          it->second.generation != w.generation) {
+        return false;
+      }
+    }
     return push_update(WidgetUpdatePayload{w.widget_id, emitted.json, "{}", w.custom_state});
   }
 
@@ -330,6 +489,21 @@ class WidgetProviderCore final {
       if (it == widgets_.end()) return false;
       it->second.custom_state = choice->str_val;
       it->second.is_customizing = false;
+      ++it->second.generation;
+      snapshot = it->second;
+    }
+    if (!snapshot.is_active) return true;
+    return render_and_push(snapshot);
+  }
+
+  bool handle_config_cancel(const std::string& widget_id) {
+    TrackedWidget snapshot{};
+    {
+      std::lock_guard<std::mutex> lock(mu_);
+      const auto it = widgets_.find(widget_id);
+      if (it == widgets_.end()) return false;
+      it->second.is_customizing = false;
+      ++it->second.generation;
       snapshot = it->second;
     }
     if (!snapshot.is_active) return true;
@@ -411,6 +585,9 @@ class WidgetProviderCore final {
         return true;
 
       case WidgetActionResultKind::OpenApp:
+        if (result->reload_kind.has_value() && !result->reload_kind->empty()) {
+          (void)refresh_active_widgets(std::string_view(*result->reload_kind));
+        }
         if (open_app_route_) open_app_route_(result->route);
         return true;
 
