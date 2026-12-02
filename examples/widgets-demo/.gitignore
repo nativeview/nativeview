@@ -1,0 +1,7 @@
+/target/
+/Cargo.lock
+/ios/build/
+/android/build/
+/android/build-native/
+/android/.gradle/
+/android/local.properties

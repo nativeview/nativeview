@@ -1,0 +1,53 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application
+        android:name=".DemoWidgetsApplication"
+        android:allowBackup="false"
+        android:label="NVE Widgets Demo"
+        android:theme="@android:style/Theme.DeviceDefault.DayNight">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <receiver
+            android:name=".DemoWidgetProviders$TodosWidgetProvider"
+            android:exported="true"
+            android:label="NVE Tasks">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_todos" />
+        </receiver>
+
+        <receiver
+            android:name=".DemoWidgetProviders$FocusWidgetProvider"
+            android:exported="true"
+            android:label="NVE Deep Focus">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_focus" />
+        </receiver>
+
+        <receiver
+            android:name=".DemoWidgetProviders$StatusWidgetProvider"
+            android:exported="true"
+            android:label="NVE Status">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_status" />
+        </receiver>
+    </application>
+</manifest>

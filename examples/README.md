@@ -4,6 +4,7 @@
 
 - **[`kitchen-sink`](kitchen-sink/)** (`nve-example-kitchen-sink`) — Flagship interactive component gallery showcasing every `nve-ui` widget, Dark/Light theming, `Compact`/`Comfortable`/`Spacious` `UiDensity`, live `nve-i18n` locales & RTL, overlays, 1k `VirtualList`, `NVE_DRAW1` Canvas, `UiErrorBoundary` recovery, and versioned binary state snapshots (`rlib` + `cdylib` for native hosts & Tier-2 hot-swap).
 - **[`studio-workspace`](studio-workspace/)** (`nve-studio-workspace`) — Flagship **Aether Workspace** (local-first issue board, `# engineering` / `# design-sync` channels, live layout/frame stress metrics) paired with a docked, toggleable **NVE Studio** meta-workbench (live accent/radius/density self-patching, X-Ray Flexbox HUD, deterministic time-travel scrubber, and Tier-2 `cdylib` state preservation).
+- **[`widgets-demo`](widgets-demo/)** (`nve-example-widgets-demo`) — Cross-platform OS widgets reference app (`todos`, `focus`, `status` exercising `nve-widgets`, `nve-toggle`, `nve-progress`, `nve-date-text`, `nve-gauge`, `nve-svg`) with runnable iOS Simulator `.app` + WidgetKit `.appex` (`ios/build-simulator.sh`) and zero-AndroidX Android Emulator APK (`android/build-apk.sh`).
 
 ```bash
 # Kitchen Sink component gallery example

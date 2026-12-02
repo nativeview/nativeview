@@ -1,0 +1,38 @@
+[workspace]
+
+[package]
+name = "nve-example-widgets-demo"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "nve_widgets_demo"
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[dependencies]
+dioxus-core = { version = "0.7.10", default-features = false }
+dioxus-core-macro = "0.7.10"
+dioxus-signals = "0.7.10"
+nve-abi = { path = "../../packages/core/abi", default-features = false }
+nve-codec = { path = "../../packages/core/codec" }
+nve-date-text = { path = "../../packages/modules/date-text" }
+nve-dioxus = { path = "../../packages/core/dioxus", default-features = false }
+nve-gauge = { path = "../../packages/modules/gauge" }
+nve-progress = { path = "../../packages/modules/progress" }
+nve-store = { path = "../../packages/core/store" }
+nve-svg = { path = "../../packages/modules/svg" }
+nve-svg-macros = { path = "../../packages/modules/svg/macros" }
+nve-tables = { path = "../../packages/core/tables" }
+nve-toggle = { path = "../../packages/modules/toggle" }
+nve-ui = { path = "../../packages/framework/ui", default-features = false }
+nve-widgets = { path = "../../packages/modules/widgets" }
+nve-widgets-dioxus = { path = "../../packages/modules/widgets/dioxus" }
+
+[patch.crates-io]
+dioxus-core = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+dioxus-core-macro = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+dioxus-core-types = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+dioxus-rsx = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+dioxus-signals = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+generational-box = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }

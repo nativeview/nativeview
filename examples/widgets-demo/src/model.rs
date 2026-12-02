@@ -1,0 +1,142 @@
+//! Shared domain model and `#[widget_action]` handlers for `nve-example-widgets-demo`.
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use nve_codec::NveCodec;
+use nve_widgets::{
+    current_wall_ns, widget_action, WidgetDomain, WidgetOutboxStore, WidgetRuntime,
+};
+
+pub const KIND_TODOS: &str = "todos";
+pub const KIND_FOCUS: &str = "focus";
+pub const KIND_STATUS: &str = "status";
+
+/// One checklist item rendered in the `"todos"` widget.
+#[derive(Debug, Clone, PartialEq, Eq, NveCodec)]
+pub struct DemoTodo {
+    pub id: u32,
+    pub title: String,
+    pub done: bool,
+}
+
+/// Canonical domain state folded across `widget-state.nve` + `outbox/*.nve-op`.
+#[derive(Debug, Clone, PartialEq, Eq, NveCodec)]
+pub struct DemoDomain {
+    pub todos: Vec<DemoTodo>,
+    pub focus_start_s: i64,
+    pub focus_end_s: i64,
+    pub cpu_pct: u8,
+    pub battery_pct: u8,
+    pub sample_tick: u32,
+}
+
+impl Default for DemoDomain {
+    fn default() -> Self {
+        let now_s = current_epoch_s();
+        Self {
+            todos: vec![
+                DemoTodo {
+                    id: 1,
+                    title: "Ship iOS WidgetKit".to_owned(),
+                    done: true,
+                },
+                DemoTodo {
+                    id: 2,
+                    title: "Pin Android widget".to_owned(),
+                    done: false,
+                },
+                DemoTodo {
+                    id: 3,
+                    title: "Verify dark theme".to_owned(),
+                    done: false,
+                },
+            ],
+            focus_start_s: now_s,
+            focus_end_s: now_s + 25 * 60,
+            cpu_pct: 42,
+            battery_pct: 84,
+            sample_tick: 1,
+        }
+    }
+}
+
+/// Deterministic local widget mutations persisted in the HLC outbox.
+#[derive(Debug, Clone, PartialEq, Eq, NveCodec)]
+pub enum DemoWidgetOp {
+    ToggleTodo { id: u32, done: bool },
+    ResetTodos,
+    ExtendFocus { extra_s: i64 },
+    RefreshMetrics,
+}
+
+impl WidgetDomain for DemoDomain {
+    type Op = DemoWidgetOp;
+
+    fn apply(&mut self, op: &Self::Op) {
+        match op {
+            DemoWidgetOp::ToggleTodo { id, done } => {
+                if let Some(item) = self.todos.iter_mut().find(|t| t.id == *id) {
+                    item.done = *done;
+                }
+            }
+            DemoWidgetOp::ResetTodos => {
+                for item in &mut self.todos {
+                    item.done = false;
+                }
+            }
+            DemoWidgetOp::ExtendFocus { extra_s } => {
+                let now_s = current_epoch_s();
+                let base_end = self.focus_end_s.max(now_s);
+                self.focus_start_s = self.focus_start_s.min(now_s);
+                self.focus_end_s = base_end.saturating_add(*extra_s);
+            }
+            DemoWidgetOp::RefreshMetrics => {
+                self.sample_tick = self.sample_tick.wrapping_add(1);
+                let phase = (self.sample_tick % 5) as u8;
+                self.cpu_pct = 28 + phase * 14;
+                self.battery_pct = 92u8.saturating_sub(phase * 6);
+            }
+        }
+    }
+}
+
+#[widget_action(name = "demo.v1.toggle_todo", reload = "todos")]
+pub fn toggle_todo(id: u32, #[toggle_value] done: bool) -> DemoWidgetOp {
+    DemoWidgetOp::ToggleTodo { id, done }
+}
+
+#[widget_action(name = "demo.v1.reset_todos", reload = "todos")]
+pub fn reset_todos() -> DemoWidgetOp {
+    DemoWidgetOp::ResetTodos
+}
+
+#[widget_action(name = "demo.v1.extend_focus", reload = "focus")]
+pub fn extend_focus(extra_s: i64) -> DemoWidgetOp {
+    DemoWidgetOp::ExtendFocus { extra_s }
+}
+
+#[widget_action(name = "demo.v1.refresh_metrics", reload = "status")]
+pub fn refresh_metrics() -> DemoWidgetOp {
+    DemoWidgetOp::RefreshMetrics
+}
+
+/// Returns current wall-clock Unix epoch seconds (clamped to >= 1_700_000_000 for sanity).
+#[inline]
+pub fn current_epoch_s() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(1_700_000_000)
+}
+
+/// Folds the current domain state from the configured shared container (or defaults when unset).
+pub fn load_current_domain() -> DemoDomain {
+    let Some(dir) = WidgetRuntime::container_dir() else {
+        return DemoDomain::default();
+    };
+    let store = WidgetOutboxStore::new(dir);
+    store
+        .fold_state::<DemoDomain>(current_wall_ns())
+        .map(|folded| folded.domain)
+        .unwrap_or_default()
+}
