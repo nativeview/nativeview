@@ -6,6 +6,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 pub mod c_api;
+pub mod external_frame;
 pub mod image;
 pub mod loader;
 

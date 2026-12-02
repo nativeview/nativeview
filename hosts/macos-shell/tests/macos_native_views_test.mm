@@ -36,51 +36,6 @@
     }                                                                                \
   } while (false)
 
-@interface TestVisionCameraBridge : NSObject <NveVisionCameraAppleBridge>
-@property (nonatomic) NSUInteger createCount;
-@property (nonatomic) NSUInteger updateCount;
-@property (nonatomic) NSUInteger commandCount;
-@property (nonatomic) NSUInteger unmountCount;
-@property (nonatomic) nve::apple::CameraPreviewFacing lastFacing;
-@property (nonatomic) nve::apple::TorchMode lastTorch;
-@property (nonatomic) float lastZoom;
-@property (nonatomic) uint16_t lastFps;
-@property (nonatomic) uint32_t lastEventMask;
-@property (nonatomic, copy, nullable) NSString *lastDeviceId;
-@property (nonatomic, copy, nullable) NSString *lastRecordingPath;
-@end
-
-@implementation TestVisionCameraBridge
-- (NvePlatformView *)createVisionCameraViewForNodeId:(uint32_t)nodeId frame:(CGRect)frame {
-  (void)nodeId;
-  ++self.createCount;
-  return [[NSView alloc] initWithFrame:frame];
-}
-- (void)updateVisionCameraView:(NvePlatformView *)view props:(const nve::apple::CameraPreviewProps &)props {
-  (void)view;
-  ++self.updateCount;
-  self.lastFacing = props.facing;
-  self.lastTorch = props.torch;
-  self.lastZoom = props.zoom;
-  self.lastFps = props.fps;
-  self.lastEventMask = props.event_mask;
-  self.lastDeviceId = props.device_id ? nve::apple::nsstring_from_utf8_or_empty(*props.device_id) : nil;
-}
-- (BOOL)dispatchVisionCameraCommand:(NvePlatformView *)view command:(const nve::apple::CameraPreviewCommand &)cmd {
-  (void)view;
-  ++self.commandCount;
-  if (cmd.kind == nve::apple::CameraPreviewCommandKind::SwitchFacing) {
-    self.lastFacing = cmd.facing;
-  } else if (cmd.kind == nve::apple::CameraPreviewCommandKind::StartRecording) {
-    self.lastRecordingPath = nve::apple::nsstring_from_utf8_or_empty(cmd.output_path);
-  }
-  return YES;
-}
-- (void)unmountVisionCameraView:(NvePlatformView *)view {
-  (void)view;
-  ++self.unmountCount;
-}
-@end
 
 namespace {
 
@@ -97,13 +52,6 @@ std::vector<uint8_t> le_u64(uint64_t v) {
 std::vector<uint8_t> le_f32(float v) {
   std::vector<uint8_t> out(sizeof(v));
   std::memcpy(out.data(), &v, sizeof(v));
-  return out;
-}
-
-std::vector<uint8_t> le_f32_pair(float a, float b) {
-  std::vector<uint8_t> out(2u * sizeof(float));
-  std::memcpy(out.data(), &a, sizeof(a));
-  std::memcpy(out.data() + sizeof(float), &b, sizeof(b));
   return out;
 }
 
@@ -127,11 +75,9 @@ void test_end_to_end_plugins_and_commands() {
   __weak NveAppleBlurSurfaceView *weakBlur = nil;
   __weak NveAppleVideoPlayerView *weakVideo = nil;
   __weak NveAppleWebView *weakWeb = nil;
-  TestVisionCameraBridge *bridge = [[TestVisionCameraBridge alloc] init];
+  __weak NveAppleCameraPreviewView *weakCam = nil;
 
   @autoreleasepool {
-    nve::apple::set_vision_camera_apple_bridge(nil);
-
     RCTNveMacComponentView *rootView = [[RCTNveMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 800, 600)];
     NveAppleComponentHost *host = rootView.nveHost;
     CHECK(host != nil);
@@ -178,23 +124,20 @@ void test_end_to_end_plugins_and_commands() {
     CHECK(w.set_str(kWeb, NVE_TABLE_WEB_VIEW_DESC, NVE_TABLE_WEB_VIEW_URL, "https://example.com/start"));
     CHECK(w.set_bool(kWeb, NVE_TABLE_WEB_VIEW_DESC, NVE_TABLE_WEB_VIEW_ALLOWS_BACK_FORWARD, true));
 
-    // CameraPreviewTable: Front, Torch On, zoom 1.75, 60 fps, Ready + Frame event mask.
+    // Slim presentation-only CameraPreviewTable: session 11, Contain, Always mirror, Portrait, Ready + Error.
     CHECK(w.set_events(kCam, NVE_TABLE_CAMERA_PREVIEW_DESC, NVE_TABLE_CAMERA_PREVIEW_EVENTS_WORD,
-                       NVE_CAMERA_PREVIEW_EVENT_SET_READY | NVE_CAMERA_PREVIEW_EVENT_SET_FRAME));
-    CHECK(w.set_str(kCam, NVE_TABLE_CAMERA_PREVIEW_DESC, NVE_TABLE_CAMERA_PREVIEW_DEVICE_ID, "mac-cam-0"));
-    CHECK(w.set(kCam, NVE_TABLE_CAMERA_PREVIEW_DESC, NVE_TABLE_CAMERA_PREVIEW_FACING, NVE_CAMERA_FACING_FRONT));
-    CHECK(w.set(kCam, NVE_TABLE_CAMERA_PREVIEW_DESC, NVE_TABLE_CAMERA_PREVIEW_TORCH, NVE_CAMERA_TORCH_ON));
-    CHECK(w.set(kCam, NVE_TABLE_CAMERA_PREVIEW_DESC, NVE_TABLE_CAMERA_PREVIEW_STABILIZATION,
-                NVE_CAMERA_STABILIZATION_STANDARD));
-    CHECK(w.set(kCam, NVE_TABLE_CAMERA_PREVIEW_DESC, NVE_TABLE_CAMERA_PREVIEW_FPS, 60u));
-    CHECK(w.set_f32(kCam, NVE_TABLE_CAMERA_PREVIEW_DESC, NVE_TABLE_CAMERA_PREVIEW_ZOOM, 1.75f));
-    CHECK(w.set_bool(kCam, NVE_TABLE_CAMERA_PREVIEW_DESC, NVE_TABLE_CAMERA_PREVIEW_AUDIO, true));
-    CHECK(w.set_bool(kCam, NVE_TABLE_CAMERA_PREVIEW_DESC, NVE_TABLE_CAMERA_PREVIEW_ACTIVE, true));
+                       NVE_CAMERA_PREVIEW_EVENT_SET_READY | NVE_CAMERA_PREVIEW_EVENT_SET_ERROR));
+    CHECK(w.set(kCam, NVE_TABLE_CAMERA_PREVIEW_DESC, NVE_TABLE_CAMERA_PREVIEW_SESSION_ID, 11u));
+    CHECK(w.set(kCam, NVE_TABLE_CAMERA_PREVIEW_DESC, NVE_TABLE_CAMERA_PREVIEW_FIT, NVE_CAMERA_RESIZE_MODE_CONTAIN));
+    CHECK(w.set(kCam, NVE_TABLE_CAMERA_PREVIEW_DESC, NVE_TABLE_CAMERA_PREVIEW_MIRROR, NVE_CAMERA_MIRROR_MODE_ALWAYS));
+    CHECK(w.set(kCam, NVE_TABLE_CAMERA_PREVIEW_DESC, NVE_TABLE_CAMERA_PREVIEW_ORIENTATION_LOCK,
+                NVE_CAMERA_ORIENTATION_LOCK_PORTRAIT));
 
     CHECK([host submitNve2Frame:data_from_span(w.finish(1u))]);
     CHECK(![[host nativeViewForNodeId:kBlur] isKindOfClass:[NveAppleBlurSurfaceView class]]);
     CHECK(![[host nativeViewForNodeId:kVideo] isKindOfClass:[NveAppleVideoPlayerView class]]);
     CHECK(![[host nativeViewForNodeId:kWeb] isKindOfClass:[NveAppleWebView class]]);
+    CHECK(![[host nativeViewForNodeId:kCam] isKindOfClass:[NveAppleCameraPreviewView class]]);
 
     // Register all 4 opt-in plugins -> automatic resync recreates module views cleanly.
     [rootView registerTablePlugin:nve::blur::apple::make_blur_table_plugin()];
@@ -245,25 +188,19 @@ void test_end_to_end_plugins_and_commands() {
     CHECK(webView.nveEventMask == (NVE_WEB_VIEW_EVENT_SET_LOAD_END | NVE_WEB_VIEW_EVENT_SET_MESSAGE));
     CHECK(webView.navigationDelegate != nil);
 
-    // Verify Camera fallback container when no VisionCamera bridge is registered.
-    NSView *camFallback = [host nativeViewForNodeId:kCam];
-    CHECK(camFallback != nil);
-    CHECK(bridge.createCount == 0u);
-
-    // Install VisionCamera bridge + forceResync -> subtag flips -> live camera view created & updated.
-    nve::apple::set_vision_camera_apple_bridge(bridge);
-    [host forceResync];
-    NSView *camLive = [host nativeViewForNodeId:kCam];
-    CHECK(camLive != nil && camLive != camFallback);
-    CHECK(bridge.createCount == 1u && bridge.updateCount == 1u);
-    CHECK([bridge.lastDeviceId isEqualToString:@"mac-cam-0"]);
-    CHECK(bridge.lastFacing == nve::apple::CameraPreviewFacing::Front);
-    CHECK(bridge.lastTorch == nve::apple::TorchMode::On);
-    CHECK(bridge.lastFps == 60u && std::fabs(bridge.lastZoom - 1.75f) < 1e-4f);
-    CHECK(bridge.lastEventMask == (NVE_CAMERA_PREVIEW_EVENT_SET_READY | NVE_CAMERA_PREVIEW_EVENT_SET_FRAME));
+    // Verify slim CameraPreviewView bound to session_id and presentation fields.
+    NSView *camRaw = [host nativeViewForNodeId:kCam];
+    CHECK([camRaw isKindOfClass:[NveAppleCameraPreviewView class]]);
+    NveAppleCameraPreviewView *camView = (NveAppleCameraPreviewView *)camRaw;
+    weakCam = camView;
+    CHECK(camView.nveSessionId == 11u);
+    CHECK(camView.nveFit == nve::apple::CameraResizeMode::Contain);
+    CHECK(camView.nveMirror == nve::apple::CameraMirrorMode::Always);
+    CHECK(camView.nveOrientationLock == nve::apple::CameraOrientationLock::Portrait);
+    CHECK(camView.nveEventMask == (NVE_CAMERA_PREVIEW_EVENT_SET_READY | NVE_CAMERA_PREVIEW_EVENT_SET_ERROR));
 
     // Frame 2: test visibility=hidden on BlurSurface, Progress event observer toggle on VideoPlayer,
-    // and imperative NveTableCommands across VideoPlayer, WebView, and CameraPreviewTable!
+    // CameraPreview presentation update, and imperative NveTableCommands across VideoPlayer and WebView!
     CHECK(w.set(kBlur, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_VISIBILITY, NVE_VISIBILITY_HIDDEN));
     CHECK(w.set_events(kVideo, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_EVENTS_WORD,
                        NVE_VIDEO_PLAYER_EVENT_SET_PROGRESS));
@@ -285,18 +222,9 @@ void test_end_to_end_plugins_and_commands() {
     w.command(kWeb, NVE_TABLE_WEB_VIEW_DESC, 4u, {});
     w.command(kWeb, NVE_TABLE_WEB_VIEW_DESC, 5u, sv_bytes("window.postMessage('ok')"));
 
-    // Camera commands: all 7 valid ops + 1 invalid negative zoom (rejected).
-    const std::array<uint8_t, 1> facingExt{NVE_CAMERA_FACING_EXTERNAL};
-    const std::array<uint8_t, 1> torchAuto{NVE_CAMERA_TORCH_AUTO};
-    const std::array<uint8_t, 2> photoArgs{92u, 1u};
-    w.command(kCam, NVE_TABLE_CAMERA_PREVIEW_DESC, 1u, facingExt);
-    w.command(kCam, NVE_TABLE_CAMERA_PREVIEW_DESC, 2u, torchAuto);
-    w.command(kCam, NVE_TABLE_CAMERA_PREVIEW_DESC, 3u, le_f32(3.0f));
-    w.command(kCam, NVE_TABLE_CAMERA_PREVIEW_DESC, 3u, le_f32(-1.0f));
-    w.command(kCam, NVE_TABLE_CAMERA_PREVIEW_DESC, 4u, le_f32_pair(0.25f, 0.75f));
-    w.command(kCam, NVE_TABLE_CAMERA_PREVIEW_DESC, 5u, photoArgs);
-    w.command(kCam, NVE_TABLE_CAMERA_PREVIEW_DESC, 6u, sv_bytes("/tmp/nve_rec.mp4"));
-    w.command(kCam, NVE_TABLE_CAMERA_PREVIEW_DESC, 7u, {});
+    // Camera presentation update (0-command table): rebind session_id=22 and Fit=Fill.
+    CHECK(w.set(kCam, NVE_TABLE_CAMERA_PREVIEW_DESC, NVE_TABLE_CAMERA_PREVIEW_SESSION_ID, 22u));
+    CHECK(w.set(kCam, NVE_TABLE_CAMERA_PREVIEW_DESC, NVE_TABLE_CAMERA_PREVIEW_FIT, NVE_CAMERA_RESIZE_MODE_FILL));
 
     CHECK([host submitNve2Frame:data_from_span(w.finish(2u))]);
 
@@ -320,10 +248,9 @@ void test_end_to_end_plugins_and_commands() {
     CHECK(webView.nveGoForwardCount == 1u);
     CHECK([webView.nveLastEvaluatedScript isEqualToString:@"window.postMessage('ok')"]);
 
-    // Camera commands: 7 valid accepted, 1 invalid rejected.
-    CHECK(bridge.commandCount == 7u);
-    CHECK(bridge.lastFacing == nve::apple::CameraPreviewFacing::External);
-    CHECK([bridge.lastRecordingPath isEqualToString:@"/tmp/nve_rec.mp4"]);
+    // Camera presentation update applied cleanly.
+    CHECK(camView.nveSessionId == 22u);
+    CHECK(camView.nveFit == nve::apple::CameraResizeMode::Fill);
 
     // Exact-once delivery: duplicate sync + forceResync on the SAME frame MUST NOT re-dispatch
     // commands OR clobber imperative WebView navigation back to the unchanged declarative prop URL!
@@ -333,16 +260,13 @@ void test_end_to_end_plugins_and_commands() {
     CHECK(webView.nveReloadCount == 1u);
     CHECK([webView.nveLastRequestedUrl isEqualToString:@"https://example.com/next"]);
     CHECK(webView.nveNavigationCount == 2u);
-    CHECK(bridge.commandCount == 7u);
 
     // Frame 3: unsubscribe VideoPlayer progress observer, edit an unrelated WebView prop
-    // (`allows_back_forward = false` with unchanged declarative `props.url`), and queue a command
-    // on Camera while removing Camera in the same frame.
+    // (`allows_back_forward = false` with unchanged declarative `props.url`), and remove Camera.
     CHECK(w.set_events(kVideo, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_EVENTS_WORD, 0u));
     CHECK(w.set_bool(kWeb, NVE_TABLE_WEB_VIEW_DESC, NVE_TABLE_WEB_VIEW_ALLOWS_BACK_FORWARD, false));
     const std::array<uint32_t, 3> remainingKids{kBlur, kVideo, kWeb};
     w.set_children(kRoot, remainingKids);
-    w.command(kCam, NVE_TABLE_CAMERA_PREVIEW_DESC, 7u, {});
     w.remove(kCam);
     CHECK([host submitNve2Frame:data_from_span(w.finish(3u))]);
 
@@ -351,8 +275,7 @@ void test_end_to_end_plugins_and_commands() {
     CHECK([webView.nveLastRequestedUrl isEqualToString:@"https://example.com/next"]);
     CHECK(webView.nveNavigationCount == 2u);
     CHECK([host nativeViewForNodeId:kCam] == nil);
-    CHECK(bridge.unmountCount == 1u);
-    CHECK(bridge.commandCount == 7u);  // dead-node command filtered!
+    CHECK(camView.nveSessionId == 0u);
 
     // Frame 4: changing declarative `props.url` DOES navigate again.
     CHECK(w.set_str(kWeb, NVE_TABLE_WEB_VIEW_DESC, NVE_TABLE_WEB_VIEW_URL,
@@ -378,7 +301,7 @@ void test_end_to_end_plugins_and_commands() {
   CHECK(weakBlur == nil);
   CHECK(weakVideo == nil);
   CHECK(weakWeb == nil);
-  nve::apple::set_vision_camera_apple_bridge(nil);
+  CHECK(weakCam == nil);
 }
 
 }  // namespace

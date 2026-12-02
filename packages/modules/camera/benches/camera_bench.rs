@@ -1,5 +1,6 @@
-//! Criterion micro-benchmarks for `nve-camera`: 40-byte `CameraFrameWireLayout` encode/validate
-//! and `CameraPreviewTable` store reads/updates.
+//! Criterion micro-benchmarks for `nve-camera`: `FrameLease` clone/drop, `LatestFrameSlot`
+//! publish/take, `FrameBackpressureGate`, `negotiate_format`, orientation mapping, and slim
+//! `CameraPreviewTable` reads.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -10,45 +11,135 @@ mod native {
 
     use criterion::{criterion_group, Criterion};
     use nve_camera::{
-        CameraFacing, CameraFrameDescriptor, CameraFrameWireLayout, CameraPixelFormat,
-        CameraPreviewTable, CameraStabilization, CameraTorch, CAMERA_FRAME_DESCRIPTOR_SIZE,
+        map_view_point_to_sensor, negotiate_format, resolve_preview_transform, CameraConstraint,
+        CameraConstraintKind, CameraFormatInfo, CameraMirrorMode, CameraOrientationLock,
+        CameraPixelFormatKind, CameraPreviewTable, CameraResizeMode, CameraStabilizationMode,
+        CpuFrameDesc, FrameBackpressureGate, FrameColorRange, FrameColorSpace, FrameLease,
+        FramePixelFormat, FrameTransfer, LatestFrameSlot, NveFramePlane,
     };
     use nve_store::{ChangeSet, NodeId, NodeStore};
 
-    fn bench_camera_frame_and_table(c: &mut Criterion) {
-        let desc = CameraFrameDescriptor {
-            width: 1920,
-            height: 1080,
-            stride_bytes: 1920 * 4,
-            pixel_format: CameraPixelFormat::Rgba8888,
-            rotation_deg: 90,
-            timestamp_ns: 1_700_000_000_000,
-            native_handle_id: 0xDEAD_BEEF_CAFE_0001,
-        };
+    fn bench_camera_foundation(c: &mut Criterion) {
+        let buf = vec![0u8; 64 * 64 * 4].into_boxed_slice();
+        let lease = FrameLease::from_cpu_buffer(
+            CpuFrameDesc {
+                width: 64,
+                height: 64,
+                pixel_format: FramePixelFormat::Bgra8,
+                color_space: FrameColorSpace::Srgb,
+                transfer: FrameTransfer::Srgb,
+                color_range: FrameColorRange::Full,
+                rotation_deg: 90,
+                mirrored: false,
+                source_id: 1,
+                timestamp_ns: 1_000,
+                frame_seq: 1,
+                planes: [
+                    NveFramePlane {
+                        offset: 0,
+                        stride_bytes: 64 * 4,
+                        pixel_stride: 4,
+                        _pad: 0,
+                    },
+                    NveFramePlane::default(),
+                    NveFramePlane::default(),
+                ],
+            },
+            buf,
+        )
+        .expect("valid CPU frame");
 
-        c.bench_function("camera_frame_wire_layout_encode_roundtrip", |b| {
-            let mut buf = [0u8; CAMERA_FRAME_DESCRIPTOR_SIZE];
+        let slot = LatestFrameSlot::new();
+        let gate = FrameBackpressureGate::new(3);
+
+        c.bench_function("camera_frame_lease_clone_publish_take", |b| {
             b.iter(|| {
-                let wire = CameraFrameWireLayout::from_descriptor(black_box(&desc))
-                    .expect("valid camera descriptor");
-                wire.write_into(&mut buf).expect("fixed 40-byte frame buffer");
-                let back = wire.to_descriptor().expect("valid camera wire layout");
-                black_box((buf[0], back.timestamp_ns))
+                let permit = gate.try_acquire().expect("permit");
+                slot.publish(black_box(&lease).clone());
+                let taken = slot.take_latest().expect("taken");
+                black_box(taken.frame().frame_seq);
+                drop(taken);
+                drop(permit);
+            });
+        });
+
+        let formats: Vec<CameraFormatInfo> = (0..16u32)
+            .map(|i| CameraFormatInfo {
+                format_id: i + 1,
+                photo_width: if i % 2 == 0 { 4032 } else { 8064 },
+                photo_height: if i % 2 == 0 { 3024 } else { 6048 },
+                video_width: if i < 8 { 1920 } else { 3840 },
+                video_height: if i < 8 { 1080 } else { 2160 },
+                min_fps: 15.0,
+                max_fps: if i % 3 == 0 { 120.0 } else { 60.0 },
+                supports_video_hdr: i % 4 == 0,
+                supports_photo_hdr: true,
+                supports_low_light_boost: i % 2 == 0,
+                pixel_format: CameraPixelFormatKind::Nv12,
+                supported_stabilization: vec![
+                    CameraStabilizationMode::Off,
+                    CameraStabilizationMode::Standard,
+                    CameraStabilizationMode::Cinematic,
+                ],
+            })
+            .collect();
+        let constraints = [
+            CameraConstraint {
+                kind: CameraConstraintKind::VideoResolution,
+                target_width: 3840,
+                target_height: 2160,
+                target_fps: 0.0,
+                target_bool: false,
+                stabilization: CameraStabilizationMode::Off,
+            },
+            CameraConstraint {
+                kind: CameraConstraintKind::Fps,
+                target_width: 0,
+                target_height: 0,
+                target_fps: 60.0,
+                target_bool: false,
+                stabilization: CameraStabilizationMode::Off,
+            },
+            CameraConstraint {
+                kind: CameraConstraintKind::VideoHdr,
+                target_width: 0,
+                target_height: 0,
+                target_fps: 0.0,
+                target_bool: true,
+                stabilization: CameraStabilizationMode::Off,
+            },
+        ];
+
+        c.bench_function("camera_negotiate_format_16_formats", |b| {
+            b.iter(|| {
+                let res = negotiate_format(black_box(&formats), black_box(&constraints));
+                black_box(res.format_id)
+            });
+        });
+
+        let xform = resolve_preview_transform(90, 0, false, CameraMirrorMode::Auto);
+        c.bench_function("camera_orientation_view_to_sensor", |b| {
+            b.iter(|| {
+                black_box(map_view_point_to_sensor(
+                    black_box((0.37, 0.62)),
+                    (390.0, 844.0),
+                    (1920, 1080),
+                    CameraResizeMode::Cover,
+                    xform,
+                ))
             });
         });
 
         let mut store = NodeStore::new();
         let mut tx = store.tx();
         let mut nodes = Vec::with_capacity(32);
-        for i in 0..32u16 {
+        for i in 0..32u32 {
             let n = tx.create();
             tx.edit::<CameraPreviewTable>(n)
-                .device_id("cam-wide-0")
-                .facing(CameraFacing::Back)
-                .torch(CameraTorch::Auto)
-                .stabilization(CameraStabilization::Cinematic)
-                .fps(60 + (i % 2) * 60)
-                .zoom(1.5);
+                .session_id(i + 1)
+                .fit(CameraResizeMode::Cover)
+                .mirror(CameraMirrorMode::Auto)
+                .orientation_lock(CameraOrientationLock::Auto);
             nodes.push(n);
         }
         tx.set_children(NodeId::ROOT, &nodes);
@@ -57,18 +148,18 @@ mod native {
 
         c.bench_function("camera_preview_table_read_32_rows", |b| {
             b.iter(|| {
-                let mut total_fps = 0u64;
+                let mut sum = 0u64;
                 for &n in &nodes {
                     if let Some(row) = store.try_row::<CameraPreviewTable>(black_box(n)) {
-                        total_fps += u64::from(row.fps()) + row.device_id().len() as u64;
+                        sum += u64::from(row.session_id()) + (row.fit() as u64);
                     }
                 }
-                black_box(total_fps)
+                black_box(sum)
             });
         });
     }
 
-    criterion_group!(benches, bench_camera_frame_and_table);
+    criterion_group!(benches, bench_camera_foundation);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

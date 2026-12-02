@@ -1,0 +1,343 @@
+//! RAII [`ExternalFrameLease`] (`!Copy`, `Send + Sync`), scoped [`CpuPlanesGuard`], and safe
+//! CPU-backed frame constructor.
+
+use std::ffi::c_void;
+use std::fmt;
+use std::slice;
+use std::sync::atomic::{fence, AtomicUsize, Ordering};
+
+use super::{
+    ExternalFrameError, FrameBackingKind, FrameColorRange, FrameColorSpace, FramePixelFormat,
+    FrameTransfer, NveFramePlane, NveMappedPlane, NveVideoFrame, NVE_FRAME_FLAG_CPU_MAPPABLE,
+    NVE_FRAME_FLAG_MIRRORED, NVE_VIDEO_FRAME_MAX_PLANES, NVE_VIDEO_FRAME_VERSION,
+};
+
+/// RAII lifetime-safe handle owning one retain count on an [`NveVideoFrame`].
+///
+/// `!Copy`, `Send + Sync`. `Clone` invokes `retain_fn` with zero heap allocations; `Drop`
+/// deterministically invokes `release_fn` (even during stack unwinding).
+pub struct ExternalFrameLease {
+    frame: NveVideoFrame,
+}
+
+// SAFETY: `NveVideoFrame` callbacks (`retain_fn`, `release_fn`, `map_cpu_fn`, `unmap_cpu_fn`) are
+// contracted to be thread-safe refcount/mapping operations on the immutable underlying frame.
+unsafe impl Send for ExternalFrameLease {}
+// SAFETY: concurrent shared access only reads immutable frame metadata or invokes thread-safe
+// `retain_fn` / `map_cpu_fn` / `unmap_cpu_fn` callbacks.
+unsafe impl Sync for ExternalFrameLease {}
+
+impl fmt::Debug for ExternalFrameLease {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ExternalFrameLease")
+            .field("width", &self.frame.width)
+            .field("height", &self.frame.height)
+            .field("pixel_format", &self.frame.pixel_format)
+            .field("frame_seq", &self.frame.frame_seq)
+            .field("timestamp_ns", &self.frame.timestamp_ns)
+            .finish()
+    }
+}
+
+impl Clone for ExternalFrameLease {
+    #[inline]
+    fn clone(&self) -> Self {
+        if let Some(retain) = self.frame.retain_fn {
+            // SAFETY: `self` owns a live retain count on `lease_ctx`, so `retain` is valid.
+            unsafe { retain(self.frame.lease_ctx) };
+        }
+        Self { frame: self.frame }
+    }
+}
+
+impl Drop for ExternalFrameLease {
+    #[inline]
+    fn drop(&mut self) {
+        if let Some(release) = self.frame.release_fn {
+            // SAFETY: `self` owns exactly one retain count on `lease_ctx`; invoked once in Drop.
+            unsafe { release(self.frame.lease_ctx) };
+        }
+    }
+}
+
+/// Scoped CPU read mapping of an [`ExternalFrameLease`]; unmaps deterministically on drop.
+pub struct CpuPlanesGuard<'a> {
+    frame: &'a NveVideoFrame,
+    planes: [NveMappedPlane; NVE_VIDEO_FRAME_MAX_PLANES],
+    plane_count: usize,
+}
+
+impl<'a> CpuPlanesGuard<'a> {
+    #[must_use]
+    #[inline]
+    pub const fn plane_count(&self) -> usize {
+        self.plane_count
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn plane(&self, index: usize) -> Option<&[u8]> {
+        if index >= self.plane_count {
+            return None;
+        }
+        let p = &self.planes[index];
+        if p.len == 0 {
+            return Some(&[]);
+        }
+        if p.data.is_null() {
+            return None;
+        }
+        // SAFETY: `map_cpu_fn` guarantees `p.data` stays valid & immutable until `unmap_cpu_fn` in Drop.
+        Some(unsafe { slice::from_raw_parts(p.data, p.len) })
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn plane_stride(&self, index: usize) -> Option<u32> {
+        (index < self.plane_count).then(|| self.planes[index].stride_bytes)
+    }
+}
+
+impl Drop for CpuPlanesGuard<'_> {
+    #[inline]
+    fn drop(&mut self) {
+        if let Some(unmap) = self.frame.unmap_cpu_fn {
+            // SAFETY: paired 1-to-1 with a successful `map_cpu_fn` call on `self.frame`.
+            unsafe { unmap(self.frame.lease_ctx) };
+        }
+    }
+}
+
+struct CpuFrameBacking {
+    refs: AtomicUsize,
+    data: Box<[u8]>,
+    plane_count: usize,
+    planes: [CpuPlaneSpan; NVE_VIDEO_FRAME_MAX_PLANES],
+}
+
+#[derive(Clone, Copy, Default)]
+struct CpuPlaneSpan {
+    offset: usize,
+    len: usize,
+    stride_bytes: u32,
+    pixel_stride: u16,
+}
+
+unsafe extern "C" fn cpu_backing_retain(ctx: *mut c_void) {
+    // SAFETY: `ctx` is a live `Box::into_raw` pointer to `CpuFrameBacking`.
+    let backing = unsafe { &*(ctx as *const CpuFrameBacking) };
+    backing.refs.fetch_add(1, Ordering::Relaxed);
+}
+
+unsafe extern "C" fn cpu_backing_release(ctx: *mut c_void) {
+    // SAFETY: `ctx` is a live `Box::into_raw` pointer to `CpuFrameBacking`.
+    let backing = unsafe { &*(ctx as *const CpuFrameBacking) };
+    if backing.refs.fetch_sub(1, Ordering::Release) == 1 {
+        fence(Ordering::Acquire);
+        // SAFETY: last reference dropped; reclaim the Box allocation once.
+        drop(unsafe { Box::from_raw(ctx as *mut CpuFrameBacking) });
+    }
+}
+
+unsafe extern "C" fn cpu_backing_map(
+    ctx: *mut c_void,
+    out_planes: *mut NveMappedPlane,
+    max_planes: u32,
+    out_plane_count: *mut u32,
+) -> bool {
+    if ctx.is_null() || out_planes.is_null() || out_plane_count.is_null() {
+        return false;
+    }
+    // SAFETY: `ctx` is a live `CpuFrameBacking` kept alive by the calling `ExternalFrameLease`.
+    let backing = unsafe { &*(ctx as *const CpuFrameBacking) };
+    let count = backing.plane_count.min(max_planes as usize);
+    let base = backing.data.as_ptr();
+    for i in 0..count {
+        let sp = backing.planes[i];
+        // SAFETY: `out_planes` has capacity `max_planes >= count`; `sp.offset + sp.len <= data.len()`.
+        unsafe {
+            *out_planes.add(i) = NveMappedPlane {
+                data: base.add(sp.offset),
+                len: sp.len,
+                stride_bytes: sp.stride_bytes,
+                pixel_stride: sp.pixel_stride,
+                _pad: 0,
+            };
+        }
+    }
+    // SAFETY: caller provided valid `out_plane_count` pointer.
+    unsafe { *out_plane_count = count as u32 };
+    true
+}
+
+unsafe extern "C" fn cpu_backing_unmap(_ctx: *mut c_void) {}
+
+/// Parameters for safely constructing a CPU-backed [`ExternalFrameLease`].
+#[derive(Debug, Clone, Copy)]
+pub struct CpuFrameDesc {
+    pub width: u32,
+    pub height: u32,
+    pub pixel_format: FramePixelFormat,
+    pub color_space: FrameColorSpace,
+    pub transfer: FrameTransfer,
+    pub color_range: FrameColorRange,
+    pub rotation_deg: u16,
+    pub mirrored: bool,
+    pub source_id: u32,
+    pub timestamp_ns: u64,
+    pub frame_seq: u64,
+    pub planes: [NveFramePlane; NVE_VIDEO_FRAME_MAX_PLANES],
+}
+
+impl ExternalFrameLease {
+    /// Wraps an already-retained `NveVideoFrame` from C/ObjC/JNI FFI.
+    ///
+    /// If validation fails, invokes `frame.release_fn` (if present) before returning `Err` so
+    /// invalid ingress descriptors cannot leak native buffers.
+    ///
+    /// # Safety
+    /// The caller must transfer ownership of exactly one retain count of `frame` (matching
+    /// `release_fn`), and all non-null callbacks (`retain_fn`, `release_fn`, `map_cpu_fn`,
+    /// `unmap_cpu_fn`) must be thread-safe and valid for `frame.lease_ctx`.
+    pub unsafe fn from_raw_owned(frame: NveVideoFrame) -> Result<Self, ExternalFrameError> {
+        if let Err(err) = frame.validate() {
+            if let Some(release) = frame.release_fn {
+                // SAFETY: caller transferred ownership of one retain count.
+                unsafe { release(frame.lease_ctx) };
+            }
+            return Err(err);
+        }
+        Ok(Self { frame })
+    }
+
+    /// Validates and retains a borrowed `NveVideoFrame` from FFI.
+    ///
+    /// # Safety
+    /// `frame` must remain live for the duration of this call, and all non-null callbacks must be
+    /// thread-safe and valid for `frame.lease_ctx`.
+    pub unsafe fn from_raw_borrowed(frame: NveVideoFrame) -> Result<Self, ExternalFrameError> {
+        frame.validate()?;
+        if let Some(retain) = frame.retain_fn {
+            // SAFETY: `frame` is live and `retain_fn` is thread-safe.
+            unsafe { retain(frame.lease_ctx) };
+        }
+        Ok(Self { frame })
+    }
+
+    /// Safe Rust constructor for CPU-backed frames (tests, headless, Web fallback).
+    pub fn from_cpu_buffer(
+        desc: CpuFrameDesc,
+        data: Box<[u8]>,
+    ) -> Result<Self, ExternalFrameError> {
+        let plane_count = desc.pixel_format.plane_count();
+        let mut flags = NVE_FRAME_FLAG_CPU_MAPPABLE;
+        if desc.mirrored {
+            flags |= NVE_FRAME_FLAG_MIRRORED;
+        }
+        let mut frame = NveVideoFrame {
+            version: NVE_VIDEO_FRAME_VERSION,
+            plane_count,
+            pixel_format: desc.pixel_format as u8,
+            color_space: desc.color_space as u8,
+            transfer: desc.transfer as u8,
+            color_range: desc.color_range as u8,
+            flags,
+            _pad0: 0,
+            width: desc.width,
+            height: desc.height,
+            rotation_deg: desc.rotation_deg,
+            _pad1: 0,
+            source_id: desc.source_id,
+            timestamp_ns: desc.timestamp_ns,
+            frame_seq: desc.frame_seq,
+            planes: desc.planes,
+            backing_kind: FrameBackingKind::CpuBuffer as u8,
+            _pad2: [0; 3],
+            raw_handle: 0,
+            aux_handle: 0,
+            lease_ctx: std::ptr::null_mut(),
+            retain_fn: Some(cpu_backing_retain),
+            release_fn: Some(cpu_backing_release),
+            map_cpu_fn: Some(cpu_backing_map),
+            unmap_cpu_fn: Some(cpu_backing_unmap),
+        };
+        frame.validate()?;
+
+        let mut spans = [CpuPlaneSpan::default(); NVE_VIDEO_FRAME_MAX_PLANES];
+        for (i, sp) in spans.iter_mut().enumerate().take(usize::from(plane_count)) {
+            let p = desc.planes[i];
+            let rows = if i == 0 {
+                desc.height
+            } else {
+                desc.height.div_ceil(2)
+            };
+            let len = (p.stride_bytes as usize)
+                .checked_mul(rows as usize)
+                .ok_or(ExternalFrameError::InvalidDimensions)?;
+            let end = (p.offset as usize)
+                .checked_add(len)
+                .ok_or(ExternalFrameError::InvalidDimensions)?;
+            if end > data.len() {
+                return Err(ExternalFrameError::BufferTooSmall {
+                    expected: end,
+                    actual: data.len(),
+                });
+            }
+            *sp = CpuPlaneSpan {
+                offset: p.offset as usize,
+                len,
+                stride_bytes: p.stride_bytes,
+                pixel_stride: p.pixel_stride,
+            };
+        }
+
+        let backing = Box::new(CpuFrameBacking {
+            refs: AtomicUsize::new(1),
+            data,
+            plane_count: usize::from(plane_count),
+            planes: spans,
+        });
+        let raw_ptr = Box::into_raw(backing) as *mut c_void;
+        frame.lease_ctx = raw_ptr;
+        frame.raw_handle = raw_ptr as usize as u64;
+        Ok(Self { frame })
+    }
+
+    #[must_use]
+    #[inline]
+    pub const fn frame(&self) -> &NveVideoFrame {
+        &self.frame
+    }
+
+    /// Maps CPU-accessible planes with zero heap allocations (`None` if non-CPU-mappable or failed).
+    #[must_use]
+    pub fn map_cpu(&self) -> Option<CpuPlanesGuard<'_>> {
+        let map_fn = self.frame.map_cpu_fn?;
+        let mut planes = [NveMappedPlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
+        let mut count = 0u32;
+        // SAFETY: `planes` has capacity `NVE_VIDEO_FRAME_MAX_PLANES`, `self` holds a live lease.
+        let ok = unsafe {
+            map_fn(
+                self.frame.lease_ctx,
+                planes.as_mut_ptr(),
+                NVE_VIDEO_FRAME_MAX_PLANES as u32,
+                &mut count,
+            )
+        };
+        if !ok {
+            return None;
+        }
+        if count == 0 || (count as usize) > NVE_VIDEO_FRAME_MAX_PLANES {
+            if let Some(unmap) = self.frame.unmap_cpu_fn {
+                // SAFETY: `map_cpu_fn` returned `true` so pair with `unmap_cpu_fn` before failing.
+                unsafe { unmap(self.frame.lease_ctx) };
+            }
+            return None;
+        }
+        Some(CpuPlanesGuard {
+            frame: &self.frame,
+            planes,
+            plane_count: count as usize,
+        })
+    }
+}

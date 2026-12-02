@@ -1,27 +1,407 @@
-//! Optional NVE camera module (`packages/modules/camera`).
+//! Cross-platform opt-in camera capability module (`packages/modules/camera`,
+//! `NVE_MOD_CAMERA_SERVICE_ID = 0x0019`, `SLOT_CAMERA`).
 //!
-//! Pure-spec root crate with zero dependency on `nve-tables`, `nve-interop`, or any backend:
-//! - [`table::CameraPreviewTable`] (`#[derive(NveTable)]`, `"nve.camera.preview"`),
-//! - [`CameraFacing`] enum shared across camera adapters,
-//! - 40-byte `#[repr(C)]` [`CameraFrameDescriptor`] / [`CameraFrameWireLayout`] (`NVCF`),
-//! - Optional Nitro C-ABI bridge bindings (`feature = "nitro"`).
+//! Splits the camera into:
+//! - **Control plane** (`spec/camera.nve.rs`, `0x0019`): Direct-FFI OS service (`DirectCameraClient`,
+//!   `NveModCameraHostOps`, [`CameraBackend`], [`MemoryCameraBackend`]).
+//! - **Render plane** (`table::CameraPreviewTable`, `"nve.camera.preview"`, 0 commands): lean
+//!   presentation table (`session_id`, `fit`, `mirror`, `orientation_lock`).
+//! - **Single-source pure-Rust policy** (`negotiate`, `orientation`).
+//! - **Lifetime-safe zero-copy frames** (`frame`: re-exported `NveVideoFrame`, `FrameLease`,
+//!   `FrameBackpressureGate`, `LatestFrameSlot`, plus [`CameraFrameProcessor`]).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+pub mod generated {
+    include!(concat!(env!("OUT_DIR"), "/camera_hybrid.generated.rs"));
+}
+
 pub mod frame;
-#[cfg(feature = "nitro")]
-pub mod nitro;
+pub mod memory;
+pub mod negotiate;
+pub mod orientation;
 pub mod table;
 pub mod types;
 
+use std::mem::{offset_of, size_of};
+use std::sync::Arc;
+
+use nve_abi::{NveModStatus, OwnedHostOps};
+use nve_host_services::{ServiceError, ServiceSlot, ServiceSlotId, SLOT_CAMERA};
+
 pub use frame::{
-    CameraCodecError, CameraFrameDescriptor, CameraFrameProcessor, CameraFrameWireLayout,
-    CameraPixelFormat, CAMERA_FRAME_DESCRIPTOR_SIZE, CAMERA_FRAME_MAGIC, CAMERA_FRAME_VERSION,
+    CameraFrameProcessor, CpuFrameDesc, CpuPlanesGuard, ExternalFrameError, ExternalFrameLease,
+    ExternalTextureId, FrameBackingKind, FrameBackpressureGate, FrameColorRange, FrameColorSpace,
+    FrameLease, FramePermit, FramePixelFormat, FrameTransfer, FrameWakeFn, LatestFrameSlot,
+    NveFrameMapCpuFn, NveFramePlane, NveFrameReleaseFn, NveFrameRetainFn, NveFrameUnmapCpuFn,
+    NveMappedPlane, NveVideoFrame, OwnedFramePermit, DEFAULT_MAX_IN_FLIGHT_FRAMES,
+    MAX_IN_FLIGHT_FRAMES, NVE_FRAME_FLAG_CPU_MAPPABLE, NVE_FRAME_FLAG_GPU_BACKED,
+    NVE_FRAME_FLAG_MIRRORED, NVE_VIDEO_FRAME_MAX_PLANES, NVE_VIDEO_FRAME_SIZE,
+    NVE_VIDEO_FRAME_VERSION,
+};
+pub use generated::{
+    box_camera_host_ops, decode_camera_device_list_changed, decode_camera_error,
+    decode_camera_interrupted, decode_camera_recording_progress,
+    decode_camera_session_state_changed, decode_camera_thermal_state_changed,
+    emit_camera_device_list_changed, emit_camera_error, emit_camera_interrupted,
+    emit_camera_recording_progress, emit_camera_session_state_changed,
+    emit_camera_thermal_state_changed, register_camera_wire_bridge, CameraCapabilities,
+    CameraConstraint, CameraConstraintKind, CameraDeviceInfo, CameraDeviceListChangedEvent,
+    CameraErrorEvent, CameraFlashMode, CameraFormatInfo, CameraInterruptedEvent,
+    CameraInterruptionReason, CameraLensKind, CameraPermissionState, CameraPixelFormatKind,
+    CameraPosition, CameraRecordingProgressEvent, CameraSessionConfig, CameraSessionState,
+    CameraSessionStateChangedEvent, CameraStabilizationMode, CameraThermalState,
+    CameraThermalStateChangedEvent, CameraTorchMode, CapturedPhoto, DirectCameraClient,
+    NveModCameraHostOps, PhotoCaptureOptions, RecordedVideo, RecordingOptions,
+    NVE_MOD_CAMERA_SCHEMA_HASH, NVE_MOD_CAMERA_SERVICE_ID,
+};
+pub use memory::{MemoryCameraBackend, MemorySessionSnapshot};
+pub use negotiate::{
+    clamp_controls_for_device, clamp_exposure_bias, clamp_fps, clamp_zoom, negotiate_format,
+    negotiate_format_with_sink, select_device, NegotiatedFormat, NegotiatedSummary,
+    UnsatisfiedConstraint,
+};
+pub use orientation::{
+    map_sensor_point_to_view, map_sensor_rect_to_view, map_view_point_to_sensor,
+    normalize_right_angle, resolve_preview_transform, NormalizedRect, ResolvedPreviewTransform,
 };
 pub use table::{
-    CameraPreviewCommand, CameraPreviewEvent, CameraPreviewTable, CameraStabilization, CameraTorch,
+    CameraMirrorMode, CameraOrientationLock, CameraPreviewEvent, CameraPreviewTable,
+    CameraResizeMode,
 };
 pub use types::CameraFacing;
 
 pub const CAMERA_PREVIEW_KIND: &str = "nve.camera.preview";
 pub const MAX_CAMERA_FPS: u16 = 240;
+
+pub const EVENT_DEVICE_LIST_CHANGED: u32 = generated::NVE_MOD_CAMERA_EVENT_DEVICE_LIST_CHANGED;
+pub const EVENT_SESSION_STATE_CHANGED: u32 = generated::NVE_MOD_CAMERA_EVENT_SESSION_STATE_CHANGED;
+pub const EVENT_INTERRUPTED: u32 = generated::NVE_MOD_CAMERA_EVENT_INTERRUPTED;
+pub const EVENT_THERMAL_STATE_CHANGED: u32 = generated::NVE_MOD_CAMERA_EVENT_THERMAL_STATE_CHANGED;
+pub const EVENT_RECORDING_PROGRESS: u32 = generated::NVE_MOD_CAMERA_EVENT_RECORDING_PROGRESS;
+pub const EVENT_ERROR: u32 = generated::NVE_MOD_CAMERA_EVENT_ERROR;
+
+/// Exact C-ABI POD size in bytes of [`CameraCapabilities`].
+pub const CAMERA_CAPABILITIES_REPR_C_LEN: usize = 8;
+
+const _: () = {
+    assert!(size_of::<CameraCapabilities>() == CAMERA_CAPABILITIES_REPR_C_LEN);
+    assert!(offset_of!(CameraCapabilities, has_camera) == 0);
+    assert!(offset_of!(CameraCapabilities, supports_photo) == 1);
+    assert!(offset_of!(CameraCapabilities, supports_video_recording) == 2);
+    assert!(offset_of!(CameraCapabilities, supports_torch) == 3);
+    assert!(offset_of!(CameraCapabilities, supports_multi_cam) == 4);
+    assert!(offset_of!(CameraCapabilities, supports_hdr) == 5);
+    assert!(offset_of!(CameraCapabilities, supports_raw) == 6);
+    assert!(offset_of!(CameraCapabilities, max_concurrent_sessions) == 7);
+};
+
+/// Typed discriminant for `NVE_MOD_CAMERA_SERVICE_ID` push events.
+#[repr(u32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, nve_abi::ReprEnum)]
+pub enum CameraEventKind {
+    DeviceListChanged = 1,
+    SessionStateChanged = 2,
+    Interrupted = 3,
+    ThermalStateChanged = 4,
+    RecordingProgress = 5,
+    Error = 6,
+}
+
+const _: () = {
+    assert!(CameraEventKind::DeviceListChanged as u32 == EVENT_DEVICE_LIST_CHANGED);
+    assert!(CameraEventKind::SessionStateChanged as u32 == EVENT_SESSION_STATE_CHANGED);
+    assert!(CameraEventKind::Interrupted as u32 == EVENT_INTERRUPTED);
+    assert!(CameraEventKind::ThermalStateChanged as u32 == EVENT_THERMAL_STATE_CHANGED);
+    assert!(CameraEventKind::RecordingProgress as u32 == EVENT_RECORDING_PROGRESS);
+    assert!(CameraEventKind::Error as u32 == EVENT_ERROR);
+};
+
+/// Direct typed camera push event decoded from `DirectEventHub`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CameraEvent {
+    DeviceListChanged,
+    SessionStateChanged {
+        session_id: u32,
+        state: CameraSessionState,
+    },
+    Interrupted {
+        session_id: u32,
+        reason: CameraInterruptionReason,
+    },
+    ThermalStateChanged {
+        state: CameraThermalState,
+    },
+    RecordingProgress {
+        session_id: u32,
+        duration_ms: u64,
+        bytes_written: u64,
+    },
+    Error {
+        session_id: u32,
+        code: u32,
+        message: String,
+    },
+}
+
+impl CameraEvent {
+    /// Parses a `NVE_MOD_CAMERA_SERVICE_ID` Direct-FFI push event into [`CameraEvent`].
+    #[inline]
+    pub fn read_direct(event_id: u32, payload: &[u8]) -> Option<Self> {
+        match CameraEventKind::try_from_u32(event_id)? {
+            CameraEventKind::DeviceListChanged => {
+                decode_camera_device_list_changed(payload)
+                    .ok()
+                    .map(|_| Self::DeviceListChanged)
+            }
+            CameraEventKind::SessionStateChanged => {
+                decode_camera_session_state_changed(payload)
+                    .ok()
+                    .map(|ev| Self::SessionStateChanged {
+                        session_id: ev.session_id,
+                        state: ev.state,
+                    })
+            }
+            CameraEventKind::Interrupted => {
+                decode_camera_interrupted(payload)
+                    .ok()
+                    .map(|ev| Self::Interrupted {
+                        session_id: ev.session_id,
+                        reason: ev.reason,
+                    })
+            }
+            CameraEventKind::ThermalStateChanged => {
+                decode_camera_thermal_state_changed(payload)
+                    .ok()
+                    .map(|ev| Self::ThermalStateChanged { state: ev.state })
+            }
+            CameraEventKind::RecordingProgress => {
+                decode_camera_recording_progress(payload)
+                    .ok()
+                    .map(|ev| Self::RecordingProgress {
+                        session_id: ev.session_id,
+                        duration_ms: ev.duration_ms,
+                        bytes_written: ev.bytes_written,
+                    })
+            }
+            CameraEventKind::Error => decode_camera_error(payload).ok().map(|ev| Self::Error {
+                session_id: ev.session_id,
+                code: ev.code,
+                message: ev.message,
+            }),
+        }
+    }
+}
+
+/// Direct typed in-process backend trait for the camera control plane (`SLOT_CAMERA`).
+pub trait CameraBackend: Send + Sync {
+    fn capabilities(&self) -> Result<CameraCapabilities, ServiceError>;
+    fn check_permission(&self, include_audio: bool) -> Result<CameraPermissionState, ServiceError>;
+    fn request_permission(
+        &self,
+        include_audio: bool,
+    ) -> Result<CameraPermissionState, ServiceError>;
+    fn list_devices(&self) -> Result<Vec<CameraDeviceInfo>, ServiceError>;
+    fn list_formats(&self, device_id: &str) -> Result<Vec<CameraFormatInfo>, ServiceError>;
+    fn open_session(&self, config: CameraSessionConfig) -> Result<u32, ServiceError>;
+    fn configure_session(
+        &self,
+        session_id: u32,
+        config: CameraSessionConfig,
+    ) -> Result<(), ServiceError>;
+    fn set_active(&self, session_id: u32, active: bool) -> Result<(), ServiceError>;
+    fn close_session(&self, session_id: u32) -> Result<(), ServiceError>;
+    fn set_zoom(&self, session_id: u32, zoom: f32) -> Result<(), ServiceError>;
+    fn set_torch(&self, session_id: u32, mode: CameraTorchMode) -> Result<(), ServiceError>;
+    fn focus_point(&self, session_id: u32, x: f32, y: f32) -> Result<(), ServiceError>;
+    fn set_exposure_bias(&self, session_id: u32, ev: f32) -> Result<(), ServiceError>;
+    fn take_photo(
+        &self,
+        session_id: u32,
+        opts: PhotoCaptureOptions,
+    ) -> Result<CapturedPhoto, ServiceError>;
+    fn start_recording(
+        &self,
+        session_id: u32,
+        opts: RecordingOptions,
+    ) -> Result<(), ServiceError>;
+    fn pause_recording(&self, session_id: u32) -> Result<(), ServiceError>;
+    fn resume_recording(&self, session_id: u32) -> Result<(), ServiceError>;
+    fn stop_recording(&self, session_id: u32) -> Result<RecordedVideo, ServiceError>;
+}
+
+impl ServiceSlot for dyn CameraBackend {
+    const SLOT: ServiceSlotId = SLOT_CAMERA;
+}
+
+struct OwnedBackendAdapter<B: CameraBackend + ?Sized>(Arc<B>);
+
+impl<B: CameraBackend + ?Sized> generated::CameraBackend for OwnedBackendAdapter<B> {
+    #[inline]
+    fn capabilities(&self) -> Result<CameraCapabilities, NveModStatus> {
+        self.0.capabilities().map_err(NveModStatus::from)
+    }
+
+    #[inline]
+    fn check_permission(&self, include_audio: bool) -> Result<CameraPermissionState, NveModStatus> {
+        self.0
+            .check_permission(include_audio)
+            .map_err(NveModStatus::from)
+    }
+
+    #[inline]
+    fn list_devices(&self) -> Result<Vec<CameraDeviceInfo>, NveModStatus> {
+        self.0.list_devices().map_err(NveModStatus::from)
+    }
+
+    #[inline]
+    fn list_formats(&self, device_id: &str) -> Result<Vec<CameraFormatInfo>, NveModStatus> {
+        self.0.list_formats(device_id).map_err(NveModStatus::from)
+    }
+
+    #[inline]
+    fn set_active(&self, session_id: u32, active: bool) -> Result<(), NveModStatus> {
+        self.0
+            .set_active(session_id, active)
+            .map_err(NveModStatus::from)
+    }
+
+    #[inline]
+    fn close_session(&self, session_id: u32) -> Result<(), NveModStatus> {
+        self.0.close_session(session_id).map_err(NveModStatus::from)
+    }
+
+    #[inline]
+    fn set_zoom(&self, session_id: u32, zoom: f32) -> Result<(), NveModStatus> {
+        self.0
+            .set_zoom(session_id, zoom)
+            .map_err(NveModStatus::from)
+    }
+
+    #[inline]
+    fn set_torch(&self, session_id: u32, mode: CameraTorchMode) -> Result<(), NveModStatus> {
+        self.0
+            .set_torch(session_id, mode)
+            .map_err(NveModStatus::from)
+    }
+
+    #[inline]
+    fn focus_point(&self, session_id: u32, x: f32, y: f32) -> Result<(), NveModStatus> {
+        self.0
+            .focus_point(session_id, x, y)
+            .map_err(NveModStatus::from)
+    }
+
+    #[inline]
+    fn set_exposure_bias(&self, session_id: u32, ev: f32) -> Result<(), NveModStatus> {
+        self.0
+            .set_exposure_bias(session_id, ev)
+            .map_err(NveModStatus::from)
+    }
+
+    #[inline]
+    fn pause_recording(&self, session_id: u32) -> Result<(), NveModStatus> {
+        self.0
+            .pause_recording(session_id)
+            .map_err(NveModStatus::from)
+    }
+
+    #[inline]
+    fn resume_recording(&self, session_id: u32) -> Result<(), NveModStatus> {
+        self.0
+            .resume_recording(session_id)
+            .map_err(NveModStatus::from)
+    }
+}
+
+impl<B: CameraBackend + ?Sized> generated::CameraAsyncBackend for OwnedBackendAdapter<B> {
+    #[inline]
+    fn request_permission(
+        &self,
+        include_audio: bool,
+        on_done: Box<dyn FnOnce(Result<CameraPermissionState, NveModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(
+            self.0
+                .request_permission(include_audio)
+                .map_err(NveModStatus::from),
+        );
+        None
+    }
+
+    #[inline]
+    fn open_session(
+        &self,
+        config: CameraSessionConfig,
+        on_done: Box<dyn FnOnce(Result<u32, NveModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(self.0.open_session(config).map_err(NveModStatus::from));
+        None
+    }
+
+    #[inline]
+    fn configure_session(
+        &self,
+        session_id: u32,
+        config: CameraSessionConfig,
+        on_done: Box<dyn FnOnce(Result<(), NveModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(
+            self.0
+                .configure_session(session_id, config)
+                .map_err(NveModStatus::from),
+        );
+        None
+    }
+
+    #[inline]
+    fn take_photo(
+        &self,
+        session_id: u32,
+        opts: PhotoCaptureOptions,
+        on_done: Box<dyn FnOnce(Result<CapturedPhoto, NveModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(
+            self.0
+                .take_photo(session_id, opts)
+                .map_err(NveModStatus::from),
+        );
+        None
+    }
+
+    #[inline]
+    fn start_recording(
+        &self,
+        session_id: u32,
+        opts: RecordingOptions,
+        on_done: Box<dyn FnOnce(Result<(), NveModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(
+            self.0
+                .start_recording(session_id, opts)
+                .map_err(NveModStatus::from),
+        );
+        None
+    }
+
+    #[inline]
+    fn stop_recording(
+        &self,
+        session_id: u32,
+        on_done: Box<dyn FnOnce(Result<RecordedVideo, NveModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(
+            self.0
+                .stop_recording(session_id)
+                .map_err(NveModStatus::from),
+        );
+        None
+    }
+}
+
+/// Boxes any [`CameraBackend`] into a Direct-First C-ABI [`NveModCameraHostOps`] table.
+pub fn box_camera_backend_host_ops<B: CameraBackend + ?Sized + 'static>(
+    backend: Arc<B>,
+) -> OwnedHostOps<NveModCameraHostOps> {
+    box_camera_host_ops(Arc::new(OwnedBackendAdapter(backend)))
+}

@@ -1,37 +1,19 @@
 //! Web DOM & SSR adapter for `nve-camera` (`WebTableSystem`).
 //!
 //! Lives as a thin leaf crate in `packages/modules/camera/web/` so `nve-backend-web` has
-//! ZERO dependency on `nve-camera`.
+//! ZERO dependency on `nve-camera`. Full browser `MediaDevices` runtime lands in Slice 1.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 use core::fmt::Write as _;
 
-use nve_backend_web::html::write_attr;
 use nve_backend_web::{WebSystemCommitCtx, WebTableSystem};
-use nve_camera::table::{CameraPreviewTable, CameraTorch};
-use nve_camera::CameraFacing;
+use nve_camera::table::CameraPreviewTable;
 use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
 
 /// `WebTableSystem` plugin for [`CameraPreviewTable`] (`nve.camera.preview`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct CameraWebSystem;
-
-fn facing_str(f: CameraFacing) -> &'static str {
-    match f {
-        CameraFacing::Front => "front",
-        CameraFacing::External => "external",
-        CameraFacing::Back | CameraFacing::Unknown => "back",
-    }
-}
-
-fn torch_str(t: CameraTorch) -> &'static str {
-    match t {
-        CameraTorch::Off => "off",
-        CameraTorch::On => "on",
-        CameraTorch::Auto => "auto",
-    }
-}
 
 impl WebTableSystem for CameraWebSystem {
     fn slot(&self) -> TableSlot {
@@ -52,17 +34,12 @@ impl WebTableSystem for CameraWebSystem {
         };
         let _ = write!(
             out,
-            " autoplay playsinline muted data-nve-camera=\"1\" data-nve-camera-facing=\"{}\" data-nve-camera-torch=\"{}\" data-nve-camera-zoom=\"{}\" data-nve-camera-fps=\"{}\" data-nve-camera-active=\"{}\"",
-            facing_str(row.facing()),
-            torch_str(row.torch()),
-            row.zoom(),
-            row.fps(),
-            if row.active() { "1" } else { "0" }
+            " autoplay playsinline muted data-nve-camera=\"1\" data-nve-camera-session=\"{}\" data-nve-camera-fit=\"{}\" data-nve-camera-mirror=\"{}\" data-nve-camera-orientation=\"{}\"",
+            row.session_id(),
+            row.fit().as_str(),
+            row.mirror().as_str(),
+            row.orientation_lock().as_str(),
         );
-        let dev = row.device_id();
-        if !dev.is_empty() {
-            write_attr("data-nve-camera-device", dev, out);
-        }
     }
 
     fn commit_node(
@@ -75,21 +52,51 @@ impl WebTableSystem for CameraWebSystem {
         let Some(row) = store.try_row::<CameraPreviewTable>(node) else {
             return;
         };
+        let session_str = row.session_id().to_string();
         ctx.set_attr(node, "data-nve-camera", "1");
-        ctx.set_attr(node, "data-nve-camera-facing", facing_str(row.facing()));
-        ctx.set_attr(node, "data-nve-camera-torch", torch_str(row.torch()));
-        ctx.set_attr(node, "data-nve-camera-zoom", &row.zoom().to_string());
-        ctx.set_attr(node, "data-nve-camera-fps", &row.fps().to_string());
+        ctx.set_attr(node, "data-nve-camera-session", &session_str);
+        ctx.set_attr(node, "data-nve-camera-fit", row.fit().as_str());
+        ctx.set_attr(node, "data-nve-camera-mirror", row.mirror().as_str());
         ctx.set_attr(
             node,
-            "data-nve-camera-active",
-            if row.active() { "1" } else { "0" },
+            "data-nve-camera-orientation",
+            row.orientation_lock().as_str(),
         );
-        let dev = row.device_id();
-        if !dev.is_empty() {
-            ctx.set_attr(node, "data-nve-camera-device", dev);
-        } else {
-            ctx.remove_attr(node, "data-nve-camera-device");
-        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nve_backend_web::WebBackend;
+    use nve_camera::{CameraMirrorMode, CameraOrientationLock, CameraResizeMode};
+    use nve_store::ChangeSet;
+
+    #[test]
+    fn camera_web_system_renders_slim_presentation_attrs() {
+        let mut store = NodeStore::new();
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.edit::<CameraPreviewTable>(n)
+            .session_id(7)
+            .fit(CameraResizeMode::Contain)
+            .mirror(CameraMirrorMode::Never)
+            .orientation_lock(CameraOrientationLock::Portrait);
+        tx.set_children(NodeId::ROOT, &[n]);
+        let mut changes = ChangeSet::default();
+        tx.commit_into(&mut changes);
+
+        let mut web = WebBackend::new();
+        web.table_registry_mut().register(CameraWebSystem);
+        let html = web.render_html(&store);
+        assert!(html.contains("<video"), "expected <video> tag: {html}");
+        assert!(html.contains("data-nve-camera=\"1\""), "{html}");
+        assert!(html.contains("data-nve-camera-session=\"7\""), "{html}");
+        assert!(html.contains("data-nve-camera-fit=\"contain\""), "{html}");
+        assert!(html.contains("data-nve-camera-mirror=\"never\""), "{html}");
+        assert!(
+            html.contains("data-nve-camera-orientation=\"portrait\""),
+            "{html}"
+        );
     }
 }

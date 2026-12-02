@@ -1,10 +1,7 @@
-//! Unified camera types shared between binary native-view props/command specs and the
-//! `SERVICE_CAMERA = 0x0023` host service.
+//! Shared camera presentation and facing types used across the `nve.camera.preview` table and
+//! pure-Rust negotiation / orientation policy.
 
-/// Unified physical lens facing direction for camera enumeration and live previews.
-///
-/// Discriminants match `packages/modules/camera/{cxx,apple,android,web}` (`1..=3` for preview
-/// props/commands; `0 = Unknown` for enumerated devices with unspecified position).
+/// Physical lens facing direction helper.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nve_store::WordEnum)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

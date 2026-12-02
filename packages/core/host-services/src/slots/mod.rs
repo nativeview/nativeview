@@ -127,6 +127,7 @@ pub const SLOT_SYSTEM_ENV: ServiceSlotId = ServiceSlotId::from_const::<4>();
 pub const SLOT_NOTIFICATIONS: ServiceSlotId = ServiceSlotId::from_const::<5>();
 pub const SLOT_HAPTICS: ServiceSlotId = ServiceSlotId::from_const::<6>();
 pub const SLOT_DESKTOP_MENU: ServiceSlotId = ServiceSlotId::from_const::<7>();
+pub const SLOT_CAMERA: ServiceSlotId = ServiceSlotId::from_const::<8>();
 
 /// Associates a typed service interface (`dyn SomeBackend` or concrete `T`) with its compile-time
 /// dense [`ServiceSlotId`], enabling zero-argument `slots.get::<dyn SomeBackend>()` calls.

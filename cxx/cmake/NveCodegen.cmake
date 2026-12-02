@@ -50,6 +50,8 @@ function(nve_ensure_abi_codegen)
     "${_nve_repo_root}/packages/modules/haptics/cxx/include/nve/haptics/HapticsHybridSpec.generated.hpp"
     "${_nve_repo_root}/packages/modules/desktop-menu/cxx/include/nve/desktop_menu/DesktopMenuHybridAbi.generated.h"
     "${_nve_repo_root}/packages/modules/desktop-menu/cxx/include/nve/desktop_menu/DesktopMenuHybridSpec.generated.hpp"
+    "${_nve_repo_root}/packages/modules/camera/cxx/include/nve/camera/CameraHybridAbi.generated.h"
+    "${_nve_repo_root}/packages/modules/camera/cxx/include/nve/camera/CameraHybridSpec.generated.hpp"
   )
   # `codegen abi` leaves unchanged files untouched, so freshness is judged against this stamp,
   # written after every successful run, never against the outputs' timestamps.

@@ -1,0 +1,46 @@
+# Cross-Platform Camera Architecture (`packages/modules/camera`)
+
+> **Status:** Approved (2026-12-02) — Target execution: Slices 0–2 first (Foundation + Web E2E + Apple Core & Skia Metal Zero-Copy), then Slices 3–5 (Android CameraX 1.5+ & Flutter `Texture`, Windows/Linux Desktop, L4 VisionCamera-bar hardening).
+
+---
+
+## 1. Core Architectural Decisions
+
+1. **Split Control Plane vs. Render Plane**:
+   - **Control plane (`packages/modules/camera/spec/camera.nve.rs`, `interface_id = 0x0019`, `binding = "direct"`, `impl = "host"`)**: Direct-FFI OS service handling permissions (`check_permission`, `request_permission`), device & format discovery (`list_devices`, `list_formats`), session lifecycle (`open_session -> u32`, `configure_session`, `set_active`, `close_session`), lock-free dynamic controls (`set_zoom`, `set_torch`, `focus_point`, `set_exposure_bias`), async capture (`take_photo`, `start_recording`, `pause_recording`, `resume_recording`, `stop_recording`), and push events (`device_list_changed`, `session_state_changed`, `interrupted`, `thermal_state`, `recording_progress`, `error`).
+   - **Render plane (`CameraPreviewTable`, `"nve.camera.preview"`, 0 commands)**: 8 bytes/node (2 packed `u32` words) holding pure presentation fields (`session_id: u32`, `fit: CameraResizeMode`, `mirror: CameraMirrorMode`, `orientation_lock: CameraOrientation`). Thin Dioxus `<Camera />` sugar composes both while keeping structural topology reconfiguration separate from lock-free per-frame controls.
+   - **Single-source policy (`src/negotiate.rs`, `src/orientation.rs`)**: Priority-ordered soft-constraint format solver (never panics on narrow/budget device format lists; returns negotiated format + structured warnings) and pure-Rust sensor/display/preview/mirror coordinate transforms.
+
+2. **OS-First Unification ([os-unification.md](./os-unification.md))**:
+   - One canonical capture core per OS — zero `gtk/` or `qt/` camera control cores, zero raw `objc_msgSend` in Rust:
+     - **Apple (`apple/Sources/NveCameraAppleCore/`)**: ARC ObjC `.m` + `extern "C"` `.h` over `AVCaptureSession` / `AVCaptureMultiCamSession`, `AVCaptureRotationCoordinator` (iOS 17+/macOS 14+), `AVCapturePhotoOutput`, `AVAssetWriter` (shared pause-offset PTS), `CVMetalTextureCache` NV12 — compiled by Cargo (`build.rs`), CMake (`NveOsModules.cmake`), SwiftPM (`Package.swift`), and `cxx/os-modules`.
+     - **Android (`android/`)**: Kotlin + JNI on **CameraX 1.5+ with `Camera2Interop`** (`FeatureGroup`, 10-bit HLG, 120/240fps, RAW DNG, concurrent dual-cam, `ImageProxy.getHardwareBuffer()`, Google's OEM device-quirks DB), shared by `android-shell`, `compose-kit`, and `flutter-plugin`.
+     - **Web (`web/`)**: `wasm32` `navigator.mediaDevices` (`getUserMedia`, `enumerateDevices`, `getCapabilities`/`applyConstraints`), `<video autoplay playsinline muted>` via `WebTableSystem::sync_connected`, `MediaStreamTrackProcessor` / `requestVideoFrameCallback`, `ImageCapture` + canvas fallback, `MediaRecorder` codec prober, `visibilitychange` track teardown.
+     - **Windows (`windows/`)**: Win32/COM `IMFCaptureEngine` + `IMFDXGIDeviceManager` + D3D11 `ID3D11VideoProcessorBlt` → 3-slot `SHARED_NTHANDLE` BGRA ring + shared D3D11/D3D12 fence (bypasses Skia Ganesh D3D12's single-plane `GrD3DTextureResourceInfo` NV12 limit with zero CPU readback).
+     - **Linux (`linux/`)**: `org.freedesktop.portal.Camera` → `libpipewire` (`SPA_DATA_DmaBuf` zero-copy), with direct PipeWire and V4L2 fallbacks.
+
+3. **Lifetime-Safe Zero-Copy Frame Contract (`NveVideoFrame` + `FrameLease`)**:
+   - Replaces the legacy 40 B `NVCF` layout (which carried a dangling `native_handle_id: u64` and single-plane stride).
+   - `#[repr(C)]` `NveVideoFrame` (compile-time `size_of!`/`offset_of!` + C `static_assert` locked, 0 heap allocs): multi-planar (`planes: [NveFramePlane; 3]` for BGRA8/RGBA8/NV12/P010/YUV420_888), colorimetry (`color_space`, `transfer`, `color_range`), explicit `(rotation_deg, flags::MIRRORED, sensor_orientation)`, native backing tag + handles, and retain/release lease callbacks.
+   - RAII `FrameLease` (`!Copy`, `Send + Sync`): `Clone` calls `retain_fn`, `Drop` deterministically calls `release_fn` and decrements the session's atomic `in_flight` counter. Non-blocking drop-newest backpressure enforces `max_in_flight = 1..=3` without stalling the OS ISP. `map_cpu()` returns a scoped `CpuPlanesGuard<'_>`. Raw handles never cross the UI `EventBatch`.
+
+4. **Generic Skia External-Texture Seam ([backend-slimming.md](./backend-slimming.md))**:
+   - **`packages/core/resources` (`nve-resources`)**: adds `ExternalTextureId(u64)` (`#[repr(transparent)]`), `NveVideoFrame` / `ExternalFrameLease`, lock-free triple-slot `LatestFrameSlot` (wakes `FrameWaker` with zero `NodeStore` mutation), and `pub trait ExternalFrameSource: Send + Sync` + dense `ExternalFrameRegistry`.
+   - **`packages/backends/skia`**: adds defaulted `SkiaTableSystem::external_texture(&self, store, node) -> Option<ExternalTextureBinding>` (24 B `Copy`, zero capability tokens per `[INV:backend-no-capability-names]`) + `src/gpu/external_texture.rs` (Metal NV12 `YUVABackendTextures`, Vulkan `VkSamplerYcbcrConversion` DMA-BUF, D3D12 shared BGRA `BackendTexture`, CPU raster fallback). Imported `skia_safe::Image`s & held leases are evicted strictly inside `SkiaRendererCaches::evict_gpu_entries()` (`[INV:gpu-context-loss-drop-order]`).
+   - Lands in Slice 2 with **≥2 real non-test consumer crates** (`packages/modules/camera/skia` and `packages/modules/video/skia`) per `[INV:extension-point-has-consumers]`.
+
+5. **Legacy Cleanup**:
+   - Delete legacy `NVE_VIEW_PROPS` camera codecs, `src/nitro.rs`, `HybridCameraSession`, `NveVisionCameraAdapter.kt`, `camera/react-native/`, and `@protocol NveVisionCameraAppleBridge` stubs in Slice 0.
+
+---
+
+## 2. Phased Vertical-Slice Plan
+
+| Slice | Deliverables | Honest Non-Mock Verification |
+| :--- | :--- | :--- |
+| **Slice 0 — Foundation & Cleanup** | Delete legacy VisionCamera/Nitro/`NVE_VIEW_PROPS` camera code. Author `spec/camera.nve.rs` (`0x0019`), slim `CameraPreviewTable` (8 B, 0 commands), `src/negotiate.rs` + `src/orientation.rs`, `NveVideoFrame` / `FrameLease` / `LatestFrameSlot` + `nve-resources::external_frame` (`ExternalTextureId`, `ExternalFrameLease`, `LatestFrameSlot`, `ExternalFrameSource` wired in Slice 2 with ≥2 consumers). | `nve codegen abi --check`, `nve-arch-invariants`, `offset_of!`/`static_assert`, `CountingAlloc` 0-alloc guards, property/fuzz solver tests, multi-threaded refcount/backpressure stress tests, Criterion benches. |
+| **Slice 1 — Web E2E + Kitchen Sink** | Real `packages/modules/camera/web/` (`getUserMedia`, `enumerateDevices`, `applyConstraints`, `<video>.srcObject`, `MediaStreamTrackProcessor` / `rVFC`, `ImageCapture` + canvas photo, `MediaRecorder` codec prober, `visibilitychange` cleanup) + interactive Camera card in `examples/kitchen-sink`. | Headless Chromium CDP E2E (`--use-fake-ui-for-media-stream --use-fake-device-for-media-stream --use-file-for-fake-video-capture=<y4m>`) asserting `videoWidth > 0`, pixel checksums, overlay z-order, photo/video blobs, and `track.readyState === "ended"` on unmount. |
+| **Slice 2 — Apple Core + Skia Metal Zero-Copy (`camera` + `video`)** | `NveCameraAppleCore` (`AVCaptureSession`, `AVCaptureRotationCoordinator`, `AVCapturePhotoOutput`, `AVAssetWriter` pause-offset PTS, `CVMetalTextureCache` NV12) wired into `macos-shell`, `ios-shell`, `swiftui-kit`, `skia-shell`. Generic `ExternalFrameSource` + `SkiaTableSystem::external_texture()` + `skia/src/gpu/external_texture.rs` with both `camera/skia` and `video/skia`. | Programmatic `IOSurface` NV12 `CVPixelBuffer` → `CVMetalTextureCache` → Skia Metal golden under rounded translucent overlay, `DirectContext::abandon()` recovery with in-flight frames, `AVAssetWriter` pause/resume MP4 test, Apple host CTests/XCTests, local Mac webcam smoke. |
+| **Slice 3 — Android Core + Flutter `Texture`** | `packages/modules/camera/android/` (CameraX 1.5+ with `Camera2Interop`, `TextureView`/`SurfaceView`/`AndroidExternalSurface`) wired into `android-shell`, `compose-kit`; `camera/dart/` + `hosts/flutter-plugin` (`libnve_os_modules` + `TextureRegistry` `SurfaceProducer`/`FlutterTexture`). | Robolectric + Android Emulator Virtual Scene (`-camera-back virtualscene`) + `-Xcheck:jni` + Flutter native integration tests. |
+| **Slice 4 — Windows & Linux Desktop Parity** | Windows `IMFCaptureEngine` + D3D11 VideoProcessor → `SHARED_NTHANDLE` BGRA ring → Skia D3D12 + `windows-shell` D2D. Linux `org.freedesktop.portal.Camera` → `libpipewire` `SPA_DATA_DmaBuf` → Skia Vulkan YCbCr + `gtk-shell` / `qt-shell` bindings + V4L2 fallback. | Windows MSVC `/W4 /WX` + `MFCreateVirtualCamera` on `samuel-pc`; Linux rootless CI via `pipewire` + `gst-launch-1.0 videotestsrc ! pipewiresink`. |
+| **Slice 5 — L4 VisionCamera-Bar Hardening** | Concurrent multi-cam, optical/digital zoom ramps, 60/120/240fps high-speed, 10-bit HLG/HDR (`P010`), RAW/ProRAW/DNG + EXIF, manual 3A (ISO/shutter/EV/WB lock), disk-full/thermal/interruption state machines, physical-device QA matrix. | Real-device QA matrix across iOS, Android (`LEGACY`/`LIMITED`/`FULL`/`LEVEL_3`), macOS, Windows, Linux, Web. |

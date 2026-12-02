@@ -3060,7 +3060,9 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "nve-abi",
- "nve-codec",
+ "nve-codegen",
+ "nve-host-services",
+ "nve-resources",
  "nve-store",
  "nve-test-support",
  "serde",

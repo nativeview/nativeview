@@ -51,7 +51,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.10.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
 
-    // Opt-in Jetpack CameraX + VisionCamera v5 adapter dependencies
+    // Opt-in Jetpack CameraX dependencies (Direct-FFI Android core lands in Slice 3)
     val cameraXVersion = "1.4.2"
     implementation("androidx.camera:camera-core:$cameraXVersion")
     implementation("androidx.camera:camera-camera2:$cameraXVersion")

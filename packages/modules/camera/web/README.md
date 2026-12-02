@@ -1,10 +1,10 @@
 # `nve-camera-web`
 
-Thin Web (`nve-backend-web`) leaf adapter for `nve-camera` rendering `CameraPreview` `<video>` elements via `WebTableRegistry`.
+Thin Web (`nve-backend-web`) leaf adapter for `nve-camera` rendering slim `CameraPreviewTable` `<video>` elements (`data-nve-camera-session`, `data-nve-camera-fit`, `data-nve-camera-mirror`, `data-nve-camera-orientation`) via `WebTableRegistry`.
 
 ## Role & API
 
-- Exports `register_camera_web_system(registry: &mut WebTableRegistry)` implementing `WebTableSystem` for `CameraPreview`.
+- Exports `CameraWebSystem` implementing `WebTableSystem` for `CameraPreviewTable`.
 
 ## Invariants
 

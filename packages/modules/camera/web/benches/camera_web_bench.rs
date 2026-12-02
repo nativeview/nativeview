@@ -9,7 +9,9 @@ mod native {
 
     use criterion::{criterion_group, Criterion};
     use nve_backend_web::WebBackend;
-    use nve_camera::{CameraFacing, CameraPreviewTable, CameraTorch};
+    use nve_camera::{
+        CameraMirrorMode, CameraOrientationLock, CameraPreviewTable, CameraResizeMode,
+    };
     use nve_camera_web::CameraWebSystem;
     use nve_store::{ChangeSet, NodeId, NodeStore};
 
@@ -17,18 +19,17 @@ mod native {
         let mut store = NodeStore::new();
         let mut tx = store.tx();
         let mut children = Vec::with_capacity(16);
-        for i in 0..16u16 {
+        for i in 0..16u32 {
             let n = tx.create();
             tx.edit::<CameraPreviewTable>(n)
-                .device_id("cam-0")
-                .facing(if i % 2 == 0 {
-                    CameraFacing::Back
+                .session_id(i + 1)
+                .fit(if i % 2 == 0 {
+                    CameraResizeMode::Cover
                 } else {
-                    CameraFacing::Front
+                    CameraResizeMode::Contain
                 })
-                .torch(CameraTorch::Auto)
-                .fps(60)
-                .zoom(1.5);
+                .mirror(CameraMirrorMode::Auto)
+                .orientation_lock(CameraOrientationLock::Auto);
             children.push(n);
         }
         tx.set_children(NodeId::ROOT, &children);
