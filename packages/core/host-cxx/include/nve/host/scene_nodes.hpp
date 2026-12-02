@@ -285,7 +285,9 @@ struct NodeData : NodeGeometry {
     case NodeKind::Scroll: return static_cast<uint8_t>(NVE_ARIA_ROLE_SCROLL_AREA);
     case NodeKind::View: break;
   }
-  return node.wants(NVE_INTERACTION_EVENT_PRESS) ? std::optional<uint8_t>(NVE_ARIA_ROLE_BUTTON) : std::nullopt;
+  return node.wants(NVE_INTERACTION_EVENT_PRESS)
+             ? std::optional<uint8_t>(static_cast<uint8_t>(NVE_ARIA_ROLE_BUTTON))
+             : std::nullopt;
 }
 
 /// Accessible name of `node`: its explicit label, else its text (Text / paragraph) or alt text (Image).

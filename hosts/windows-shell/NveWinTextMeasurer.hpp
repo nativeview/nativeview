@@ -168,7 +168,8 @@ class DirectWriteTextMeasurer {
     if (min_content && probe_wrap == host::TextWrap::Word && SUCCEEDED(layout->DetermineMinWidth(&min_width)) &&
         min_width > 0.0f) {
       layout->Release();
-      layout = create_layout(text, probe, std::ceil(min_width), 0.0f);
+      max_width = std::ceil(min_width);
+      layout = create_layout(text, probe, max_width, 0.0f);
       if (layout == nullptr) return NveIntrinsicSize{0.0f, 0.0f};
       apply_paragraph_runs(layout, para);
     }

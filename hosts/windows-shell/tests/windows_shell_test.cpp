@@ -176,8 +176,23 @@ void test_modules_hot_reload_and_state() {
 /// texts are laid out (non-empty rects), surface-point presses on its buttons count, and the
 /// count survives a hot reload.
 void test_live_kitchen_sink_if_configured() {
-  const char* path = std::getenv("NVE_TEST_KITCHEN_SINK_DYLIB");
-  if (path == nullptr || *path == '\0') return;
+  std::string path_str;
+#ifdef _MSC_VER
+  {
+    char* raw = nullptr;
+    size_t len = 0u;
+    if (_dupenv_s(&raw, &len, "NVE_TEST_KITCHEN_SINK_DYLIB") == 0 && raw != nullptr) {
+      path_str.assign(raw);
+      std::free(raw);
+    }
+  }
+#else
+  if (const char* raw = std::getenv("NVE_TEST_KITCHEN_SINK_DYLIB"); raw != nullptr) {
+    path_str.assign(raw);
+  }
+#endif
+  if (path_str.empty()) return;
+  const char* path = path_str.c_str();
   const auto host_owner = make_host(WinHostConfig{.width = 1280.0f, .height = 800.0f});
   NveWinHost& host = *host_owner;
   h::ModuleError err = h::ModuleError::None;

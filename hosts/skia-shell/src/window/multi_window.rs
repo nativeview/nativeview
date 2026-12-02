@@ -43,10 +43,13 @@ pub enum HostWakeEvent {
     AppScene(Box<AppSceneCommand>),
     SetInspector { owner_tag: u64, flags: Option<u8> },
     AccessKit(accesskit_winit::Event),
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     SystemWake,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     MemoryPressure(MemoryPressureLevel),
     ImageDecoded,
     ExternalFrame,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     VsyncTick(WindowId),
 }
 

@@ -160,8 +160,7 @@ unsafe extern "C" fn cpu_backing_map(
     let backing = unsafe { &*(ctx as *const CpuFrameBacking) };
     let count = backing.plane_count.min(max_planes as usize);
     let base = backing.data.as_ptr();
-    for i in 0..count {
-        let sp = backing.planes[i];
+    for (i, &sp) in backing.planes.iter().take(count).enumerate() {
         // SAFETY: `out_planes` has capacity `max_planes >= count`; `sp.offset + sp.len <= data.len()`.
         unsafe {
             *out_planes.add(i) = NveMappedPlane {

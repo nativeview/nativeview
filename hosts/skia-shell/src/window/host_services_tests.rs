@@ -693,7 +693,13 @@ fn native_skia_host_services_delivers_typed_system_env_without_wire_codecs() {
     #[cfg(target_os = "macos")]
     assert!(native_menu_caps.has_app_menu_bar && native_menu_caps.has_native_context_menu);
     #[cfg(target_os = "windows")]
-    assert!(native_menu_caps.has_window_menu_bar && native_menu_caps.has_native_context_menu);
+    assert!(
+        !native_menu_caps.has_window_menu_bar
+            && native_menu_caps.has_native_context_menu
+            && native_menu_caps.has_system_tray
+            && native_menu_caps.has_tray_anchor_rect
+            && native_menu_caps.has_tray_split_clicks
+    );
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let _ = native_menu_caps;
 

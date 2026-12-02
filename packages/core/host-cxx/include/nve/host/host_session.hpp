@@ -239,14 +239,15 @@ class HostSession {
     NveEventBatch out{};
     if (sink_ && runtime_.drain_emitted_events(&out) == NVE_RUNTIME_OK && out.events != nullptr &&
         out.event_count != 0u) {
-      OwnedEvents batch = std::exchange(drained_, OwnedEvents{});  // a nested pump gets its own
-      batch.assign(out);
+      std::unique_ptr<OwnedEvents> batch = std::exchange(drained_, nullptr);  // a nested pump gets its own
+      if (!batch) batch = std::make_unique<OwnedEvents>();
+      batch->assign(out);
       const std::shared_ptr<bool> alive = alive_;
       const std::shared_ptr<const EventSink> sink = sink_;  // survives `set_event_sink` / `~HostSession`
-      (*sink)(batch.batch());
+      (*sink)(batch->batch());
       if (!*alive) return ok && changed;  // the sink destroyed the session
-      batch.clear();
-      drained_ = std::move(batch);  // keeps the slabs' capacity for the next batch
+      batch->clear();
+      if (!drained_) drained_ = std::move(batch);  // keeps the slabs' capacity for the next batch
     }
     return ok && changed;
   }
@@ -471,7 +472,7 @@ class HostSession {
   RuntimeSession runtime_;  // owns the app and its staged module
   WakePoster wake_;
   std::shared_ptr<const EventSink> sink_;
-  OwnedEvents drained_;
+  std::unique_ptr<OwnedEvents> drained_;
   OwnedEvents closes_;  // `press_top_layer`'s reused light-dismiss batch
   EventFactory events_;
   /// `false` once the destructor ran; `pump` holds a copy across its sink call.

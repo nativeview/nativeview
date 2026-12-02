@@ -111,10 +111,12 @@ int main() {
   CHECK(fs->struct_size == sizeof(NveModFilesystemHostOps));
   CHECK(fs->interface_id == NVE_MOD_FILESYSTEM_SERVICE_ID);
   CHECK(fs->schema_hash == NVE_MOD_FILESYSTEM_SCHEMA_HASH);
-  for (const NveHybridStandardPathKind kind :
-       {NVE_HYBRID_STANDARD_PATH_KIND_DATA, NVE_HYBRID_STANDARD_PATH_KIND_CACHE,
-        NVE_HYBRID_STANDARD_PATH_KIND_CONFIG, NVE_HYBRID_STANDARD_PATH_KIND_TEMP,
-        NVE_HYBRID_STANDARD_PATH_KIND_DOCUMENTS, NVE_HYBRID_STANDARD_PATH_KIND_DOWNLOADS}) {
+  static constexpr NveHybridStandardPathKind kStandardPaths[] = {
+      NVE_HYBRID_STANDARD_PATH_KIND_DATA,      NVE_HYBRID_STANDARD_PATH_KIND_CACHE,
+      NVE_HYBRID_STANDARD_PATH_KIND_CONFIG,    NVE_HYBRID_STANDARD_PATH_KIND_TEMP,
+      NVE_HYBRID_STANDARD_PATH_KIND_DOCUMENTS, NVE_HYBRID_STANDARD_PATH_KIND_DOWNLOADS,
+  };
+  for (const NveHybridStandardPathKind kind : kStandardPaths) {
     std::string std_path;
     CHECK(fs->standard_path(fs->host_ctx, surf, kind, &collect_str, &std_path) == NVE_MOD_OK);
     CHECK(!std_path.empty());

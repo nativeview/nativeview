@@ -61,9 +61,18 @@ impl ManualClock {
     /// Moves time forward by `by`, then runs every listener (outside the clock's own lock).
     pub fn advance(&self, by: Duration) {
         let by = u64::try_from(by.as_nanos()).unwrap_or(u64::MAX);
-        let _ = self
-            .nanos
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| Some(n.saturating_add(by)));
+        let mut cur = self.nanos.load(Ordering::Acquire);
+        loop {
+            match self.nanos.compare_exchange_weak(
+                cur,
+                cur.saturating_add(by),
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => break,
+                Err(next) => cur = next,
+            }
+        }
         let listeners = self.listeners.lock().unwrap_or_else(|e| e.into_inner()).clone();
         for listener in listeners {
             listener();

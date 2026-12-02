@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+#[cfg(any(target_os = "macos", test))]
 use nve_backend_skia::gpu::MemoryPressureLevel;
 
 use super::multi_window::HostWakeEvent;
@@ -14,10 +15,13 @@ use super::multi_window::HostWakeEvent;
 pub(crate) type SystemObserverSink = Arc<dyn Fn(HostWakeEvent) + Send + Sync>;
 
 /// Apple `<dispatch/source.h>` memory-pressure bitflags.
+#[cfg(any(target_os = "macos", test))]
 pub(crate) const DISPATCH_MEMORYPRESSURE_WARN: usize = 0x2;
+#[cfg(any(target_os = "macos", test))]
 pub(crate) const DISPATCH_MEMORYPRESSURE_CRITICAL: usize = 0x4;
 
 /// Maps a macOS `DISPATCH_SOURCE_TYPE_MEMORYPRESSURE` bitmask to [`MemoryPressureLevel`].
+#[cfg(any(target_os = "macos", test))]
 #[inline]
 pub(crate) const fn dispatch_memory_pressure_mask_to_level(
     mask: usize,

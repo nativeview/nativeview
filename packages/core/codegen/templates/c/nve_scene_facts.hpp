@@ -81,17 +81,17 @@ struct SceneFacts {
     return out;
   }
 {%- else if f.per_node %}
-  [[nodiscard]] uint8_t {{ f.name }}_at(uint32_t index) const noexcept {
+  [[nodiscard]] constexpr uint8_t {{ f.name }}_at(uint32_t index) const noexcept {
     const SceneFactBytes& slab = slabs[{{ f.bit }}];
     return index < slab.len ? slab.data[index] : 0u;
   }
 {%- else %}
-  [[nodiscard]] uint32_t {{ f.name }}() const noexcept { return {{ f.name }}_value; }
+  [[nodiscard]] constexpr uint32_t {{ f.name }}() const noexcept { return {{ f.name }}_value; }
 {%- endif %}
 {%- endfor %}
 
   /// Fact `index`'s validated slab (`SCENE_FACT_IDS` order; `{nullptr, 0}` out of range).
-  [[nodiscard]] SceneFactBytes bytes(size_t index) const noexcept {
+  [[nodiscard]] constexpr SceneFactBytes bytes(size_t index) const noexcept {
     return index < {{ m.facts.len() }}u ? slabs[index] : SceneFactBytes{};
   }
 

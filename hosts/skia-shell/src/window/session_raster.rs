@@ -126,6 +126,7 @@ impl<A: DesktopApp> DesktopSession<A> {
     /// little-endian BGRA8888 byte buffer with stride `row_bytes` (e.g. a locked macOS
     /// `IOSurface`) in a single zero-copy pass using a persistent [`SkiaCanvasRenderer`]
     /// (preserving glyph/text-blob/image/blur caches across frames).
+    #[cfg(target_os = "macos")]
     #[allow(clippy::too_many_arguments)]
     pub fn present_to_bgra8888_bytes(
         &mut self,

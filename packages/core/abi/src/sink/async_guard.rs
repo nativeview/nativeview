@@ -168,8 +168,7 @@ where
             callback: UnsafeCell::new(Some(on_done)),
             panic: UnsafeCell::new(None),
         });
-        // SAFETY: `Box::into_raw` always returns a non-null pointer.
-        let raw = unsafe { NonNull::new_unchecked(Box::into_raw(boxed)) };
+        let raw = NonNull::from(Box::leak(boxed));
         Self { raw }
     }
 

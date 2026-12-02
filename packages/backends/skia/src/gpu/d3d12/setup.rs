@@ -50,6 +50,7 @@ struct Win32Event(HANDLE);
 // SAFETY: Win32 `HANDLE` events are kernel objects safe to signal (`SetEvent`) and wait on
 // (`WaitForSingleObject`) across threads; `CloseHandle` runs only when the last `Arc` drops.
 unsafe impl Send for Win32Event {}
+// SAFETY: same kernel handle synchronization guarantee as `Send` above.
 unsafe impl Sync for Win32Event {}
 
 impl Win32Event {
@@ -487,8 +488,8 @@ pub(super) fn create_d3d12_window_resources(
     ) {
         Ok(bufs) => bufs,
         Err(err) => {
-            // SAFETY: `device` is a live COM `ID3D12Device`.
             if err.is_context_lost()
+                // SAFETY: `device` is a live COM `ID3D12Device`.
                 || unsafe { backend_context.device.GetDeviceRemovedReason() }.is_err()
                 || direct_context.abandoned()
             {
