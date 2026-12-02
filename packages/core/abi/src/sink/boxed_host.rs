@@ -1,0 +1,538 @@
+//! Generic boxed Rust-host context & trampoline helpers lifted out of generated
+//! `box_<snake>_host_ops` and `export_<snake>_direct!` glue.
+
+use core::ffi::c_void;
+use core::sync::atomic::{AtomicBool, Ordering};
+use std::collections::HashMap;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::{Arc, Mutex};
+
+use nve_codec::{CodecError, NveDecode, StackWriter};
+
+use super::direct::{NveAsyncBytesDone, NveBytesSink, NveModStatus};
+use super::direct_async::DirectAsyncSender;
+use super::protocol::{direct_bytes_arg, direct_str_arg};
+use super::invoke_bytes_sink;
+
+enum AsyncSlotState {
+    Pending,
+    Active(u64),
+    Cancelled,
+}
+
+/// Heap-boxed holder for an `Arc<B>` backend with cancellation-safe async request-ID tracking.
+pub struct BoxedAsyncHost<B> {
+    backend: Arc<B>,
+    active_ids: Mutex<HashMap<u64, AsyncSlotState>>,
+}
+
+struct ActiveIdGuard<B> {
+    holder: Arc<BoxedAsyncHost<B>>,
+    finished: Arc<AtomicBool>,
+    req_id: u64,
+}
+
+impl<B> Drop for ActiveIdGuard<B> {
+    fn drop(&mut self) {
+        let mut map = self
+            .holder
+            .active_ids
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        self.finished.store(true, Ordering::Release);
+        map.remove(&self.req_id);
+    }
+}
+
+/// Boxes an `Arc<B>` for a sync-only `NveMod<Name>HostOps::host_ctx` (freed by [`drop_boxed_arc`]).
+#[must_use]
+#[inline]
+pub fn into_boxed_sync_ctx<B>(backend: Arc<B>) -> *mut c_void {
+    Box::into_raw(Box::new(backend)).cast::<c_void>()
+}
+
+/// Boxes an `Arc<B>` inside a [`BoxedAsyncHost`] for an async-capable `NveMod<Name>HostOps::host_ctx`
+/// (freed by [`drop_boxed_async_ctx`]).
+#[must_use]
+#[inline]
+pub fn into_boxed_async_ctx<B>(backend: Arc<B>) -> *mut c_void {
+    let holder = Arc::new(BoxedAsyncHost {
+        backend,
+        active_ids: Mutex::new(HashMap::new()),
+    });
+    Box::into_raw(Box::new(holder)).cast::<c_void>()
+}
+
+/// Drops a `Box<Arc<T>>` erased as `*mut c_void`.
+///
+/// # Safety
+/// `ctx` must have been created by `Box::into_raw(Box::new(Arc<T>))` and must not be used again.
+#[inline]
+pub unsafe fn drop_boxed_arc<T>(ctx: *mut c_void) {
+    // SAFETY: Caller guarantees `ctx` came from `Box::into_raw(Box::new(Arc<T>))`.
+    drop(unsafe { Box::from_raw(ctx.cast::<Arc<T>>()) });
+}
+
+/// Drops a `Box<Arc<BoxedAsyncHost<B>>>` erased as `*mut c_void`.
+///
+/// # Safety
+/// `ctx` must have been created by [`into_boxed_async_ctx`] and must not be used again.
+#[inline]
+pub unsafe fn drop_boxed_async_ctx<B>(ctx: *mut c_void) {
+    // SAFETY: `into_boxed_async_ctx` stores `Box<Arc<BoxedAsyncHost<B>>>`.
+    unsafe { drop_boxed_arc::<BoxedAsyncHost<B>>(ctx) };
+}
+
+/// Borrows `&B` from a non-null sync `host_ctx` inside a panic-guarded trampoline.
+///
+/// # Safety
+/// `host_ctx` must be non-null and created by [`into_boxed_sync_ctx::<B>`], remaining alive for `'a`.
+#[must_use]
+#[inline]
+pub unsafe fn boxed_sync_backend_ref<'a, B>(host_ctx: *mut c_void) -> &'a B {
+    // SAFETY: Caller guarantees `host_ctx` is a live `Box<Arc<B>>`.
+    unsafe { &*host_ctx.cast::<Arc<B>>() }.as_ref()
+}
+
+/// Borrows `&B` from a non-null async `host_ctx` inside a panic-guarded trampoline.
+///
+/// # Safety
+/// `host_ctx` must be non-null and created by [`into_boxed_async_ctx::<B>`], remaining alive for `'a`.
+#[must_use]
+#[inline]
+pub unsafe fn boxed_async_backend_ref<'a, B>(host_ctx: *mut c_void) -> &'a B {
+    // SAFETY: Caller guarantees `host_ctx` is a live `Box<Arc<BoxedAsyncHost<B>>>`.
+    unsafe { &*host_ctx.cast::<Arc<BoxedAsyncHost<B>>>() }
+        .backend
+        .as_ref()
+}
+
+/// Runs a synchronous op on a sync-only boxed host (`host_ctx = Box<Arc<B>>`) with null-handle
+/// guard, `Arc::clone` keep-alive, and FFI `catch_unwind` boundary.
+///
+/// # Safety
+/// When non-null, `host_ctx` must be a live pointer returned by [`into_boxed_sync_ctx::<B>`].
+#[inline]
+pub unsafe fn run_boxed_sync_op<B>(host_ctx: *mut c_void, f: impl FnOnce(&B) -> i32) -> i32 {
+    if host_ctx.is_null() {
+        return NveModStatus::NullHandle.as_i32();
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: Non-null `host_ctx` was created by `into_boxed_sync_ctx::<B>`.
+        let backend = Arc::clone(unsafe { &*host_ctx.cast::<Arc<B>>() });
+        f(backend.as_ref())
+    }))
+    .unwrap_or(NveModStatus::InternalError.as_i32())
+}
+
+/// Runs a synchronous op on an async-capable boxed host (`host_ctx = Box<Arc<BoxedAsyncHost<B>>>`)
+/// with null-handle guard, `Arc::clone` keep-alive, and FFI `catch_unwind` boundary.
+///
+/// # Safety
+/// When non-null, `host_ctx` must be a live pointer returned by [`into_boxed_async_ctx::<B>`].
+#[inline]
+pub unsafe fn run_boxed_async_sync_op<B>(
+    host_ctx: *mut c_void,
+    f: impl FnOnce(&B) -> i32,
+) -> i32 {
+    if host_ctx.is_null() {
+        return NveModStatus::NullHandle.as_i32();
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: Non-null `host_ctx` was created by `into_boxed_async_ctx::<B>`.
+        let holder = Arc::clone(unsafe { &*host_ctx.cast::<Arc<BoxedAsyncHost<B>>>() });
+        f(holder.backend.as_ref())
+    }))
+    .unwrap_or(NveModStatus::InternalError.as_i32())
+}
+
+/// Runs an asynchronous op on a [`BoxedAsyncHost<B>`] with null-handle guard, argument decoding,
+/// single-shot [`DirectAsyncSender`] / [`DirectAsyncStartScope`] panic isolation, and race-free
+/// `Pending -> Active(bid) / Cancelled` cancellation tracking.
+///
+/// # Safety
+/// - When non-null, `host_ctx` must be a live pointer returned by [`into_boxed_async_ctx::<B>`].
+/// - `on_done` and `done_ctx` must satisfy the [`NveAsyncBytesDone`] C ABI contract.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub unsafe fn run_boxed_async_op<B, Args, R>(
+    host_ctx: *mut c_void,
+    request_id: u64,
+    on_done: Option<NveAsyncBytesDone>,
+    done_ctx: *mut c_void,
+    decode_args: impl FnOnce() -> Result<Args, NveModStatus>,
+    start: impl FnOnce(&B, Args, Box<dyn FnOnce(R) + Send>) -> Option<u64>,
+    send_result: impl FnOnce(&mut DirectAsyncSender, R) + Send + 'static,
+    cancel_backend: impl FnOnce(&B, u64),
+) -> i32
+where
+    B: Send + Sync + 'static,
+    R: 'static,
+{
+    if host_ctx.is_null() {
+        return NveModStatus::NullHandle.as_i32();
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: Non-null `host_ctx` was created by `into_boxed_async_ctx::<B>`.
+        let holder = Arc::clone(unsafe { &*host_ctx.cast::<Arc<BoxedAsyncHost<B>>>() });
+        let args = match decode_args() {
+            Ok(a) => a,
+            Err(st) => return st.as_i32(),
+        };
+        let Some(done_fn) = on_done else {
+            return NveModStatus::InvalidArg.as_i32();
+        };
+        let (mut sender, scope) = DirectAsyncSender::new(done_fn, done_ctx, request_id);
+        let finished = Arc::new(AtomicBool::new(false));
+        let id_guard = ActiveIdGuard {
+            holder: Arc::clone(&holder),
+            finished: Arc::clone(&finished),
+            req_id: request_id,
+        };
+        let cb: Box<dyn FnOnce(R) + Send> = Box::new(move |res: R| {
+            drop(id_guard);
+            send_result(&mut sender, res);
+        });
+        holder
+            .active_ids
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(request_id, AsyncSlotState::Pending);
+        let call = catch_unwind(AssertUnwindSafe(|| {
+            let bid_opt = start(holder.backend.as_ref(), args, cb);
+            let cancel_now: Option<u64> = {
+                let mut map = holder.active_ids.lock().unwrap_or_else(|e| e.into_inner());
+                match bid_opt {
+                    Some(bid) if !finished.load(Ordering::Acquire) => match map.get_mut(&request_id)
+                    {
+                        Some(slot @ AsyncSlotState::Pending) => {
+                            *slot = AsyncSlotState::Active(bid);
+                            None
+                        }
+                        Some(AsyncSlotState::Cancelled) => {
+                            map.remove(&request_id);
+                            Some(bid)
+                        }
+                        _ => {
+                            map.remove(&request_id);
+                            None
+                        }
+                    },
+                    _ => {
+                        map.remove(&request_id);
+                        None
+                    }
+                }
+            };
+            if let Some(bid) = cancel_now {
+                cancel_backend(holder.backend.as_ref(), bid);
+            }
+            NveModStatus::Ok.as_i32()
+        }));
+        if call.is_err() {
+            holder
+                .active_ids
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&request_id);
+        }
+        scope.finish(call)
+    }))
+    .unwrap_or(NveModStatus::InternalError.as_i32())
+}
+
+/// Cancels an in-flight async request on a [`BoxedAsyncHost<B>`] (transitions `Pending -> Cancelled`
+/// or removes `Active(bid)` and invokes `cancel_backend(backend, bid)` strictly outside the lock).
+///
+/// # Safety
+/// When non-null, `host_ctx` must be a live pointer returned by [`into_boxed_async_ctx::<B>`].
+#[inline]
+pub unsafe fn run_boxed_cancel<B>(
+    host_ctx: *mut c_void,
+    request_id: u64,
+    cancel_backend: impl FnOnce(&B, u64),
+) {
+    if host_ctx.is_null() {
+        return;
+    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: Non-null `host_ctx` was created by `into_boxed_async_ctx::<B>`.
+        let holder = Arc::clone(unsafe { &*host_ctx.cast::<Arc<BoxedAsyncHost<B>>>() });
+        let bid_opt: Option<u64> = {
+            let mut map = holder.active_ids.lock().unwrap_or_else(|e| e.into_inner());
+            match map.get_mut(&request_id) {
+                Some(slot @ AsyncSlotState::Pending) => {
+                    *slot = AsyncSlotState::Cancelled;
+                    None
+                }
+                Some(AsyncSlotState::Active(bid)) => {
+                    let id = *bid;
+                    map.remove(&request_id);
+                    Some(id)
+                }
+                _ => None,
+            }
+        };
+        if let Some(bid) = bid_opt {
+            cancel_backend(holder.backend.as_ref(), bid);
+        }
+    }));
+}
+
+// ============================================================================
+// Shared C-ABI argument decoding & sync/async result delivery helpers
+// ============================================================================
+
+/// Decodes an optional UTF-8 string direct-FFI argument (`is_some: 0|1`, `(ptr, len)`).
+///
+/// # Safety
+/// When `is_some == 1`, `(ptr, len)` must satisfy [`super::sink_bytes`] preconditions.
+#[inline]
+pub unsafe fn direct_opt_str_arg(
+    is_some: u8,
+    ptr: *const u8,
+    len: usize,
+) -> Result<Option<String>, NveModStatus> {
+    match is_some {
+        0 => Ok(None),
+        1 => {
+            // SAFETY: Forwarded caller contract.
+            let s = unsafe { direct_str_arg(ptr, len) }?;
+            Ok(Some(String::from(s)))
+        }
+        _ => Err(NveModStatus::InvalidArg),
+    }
+}
+
+/// Decodes an optional byte-slice direct-FFI argument (`is_some: 0|1`, `(ptr, len)`).
+///
+/// # Safety
+/// When `is_some == 1`, `(ptr, len)` must satisfy [`super::sink_bytes`] preconditions.
+#[inline]
+pub unsafe fn direct_opt_bytes_arg(
+    is_some: u8,
+    ptr: *const u8,
+    len: usize,
+) -> Result<Option<Vec<u8>>, NveModStatus> {
+    match is_some {
+        0 => Ok(None),
+        1 => {
+            // SAFETY: Forwarded caller contract.
+            let b = unsafe { direct_bytes_arg(ptr, len) }?;
+            Ok(Some(b.to_vec()))
+        }
+        _ => Err(NveModStatus::InvalidArg),
+    }
+}
+
+/// Decodes a wire-encoded direct-FFI argument `(ptr, len)` via `NveDecode::decode_exact`.
+///
+/// # Safety
+/// `(ptr, len)` must satisfy [`super::sink_bytes`] preconditions.
+#[inline]
+pub unsafe fn direct_wire_arg<T: NveDecode>(
+    ptr: *const u8,
+    len: usize,
+) -> Result<T, NveModStatus> {
+    // SAFETY: Forwarded caller contract.
+    let raw = unsafe { direct_bytes_arg(ptr, len) }?;
+    T::decode_exact(raw).map_err(|_| NveModStatus::InvalidArg)
+}
+
+/// Writes a POD `ok` value into `out_ok` and returns `NveModStatus::Ok` (or `InvalidArg` if null).
+///
+/// # Safety
+/// When non-null, `out_ok` must be valid for a write of `T`.
+#[inline]
+pub unsafe fn deliver_sync_pod<T>(out_ok: *mut T, val: T) -> i32 {
+    if out_ok.is_null() {
+        return NveModStatus::InvalidArg.as_i32();
+    }
+    // SAFETY: Non-null caller-provided out-pointer.
+    unsafe { *out_ok = val };
+    NveModStatus::Ok.as_i32()
+}
+
+/// Writes `Option<T>` into `out_ok` (`Some` -> `Ok`, `None` -> `OkNone`).
+///
+/// # Safety
+/// When `val` is `Some` and `out_ok` is non-null, `out_ok` must be valid for a write of `T`.
+#[inline]
+pub unsafe fn deliver_sync_opt_pod<T>(out_ok: *mut T, val: Option<T>) -> i32 {
+    match val {
+        Some(v) => {
+            // SAFETY: Forwarded caller contract for `out_ok`.
+            unsafe { deliver_sync_pod(out_ok, v) }
+        }
+        None => NveModStatus::OkNone.as_i32(),
+    }
+}
+
+/// Delivers raw bytes through a sync `on_ok` sink (`Ok` if present, `InvalidArg` if `None`).
+///
+/// # Safety
+/// `on_ok` and `ok_ctx` must satisfy the [`NveBytesSink`] C ABI contract.
+#[inline]
+pub unsafe fn deliver_sync_bytes(
+    on_ok: Option<NveBytesSink>,
+    ok_ctx: *mut c_void,
+    bytes: &[u8],
+) -> i32 {
+    // SAFETY: Forwarded caller contract.
+    if unsafe { invoke_bytes_sink(on_ok, ok_ctx, bytes) } {
+        NveModStatus::Ok.as_i32()
+    } else {
+        NveModStatus::InvalidArg.as_i32()
+    }
+}
+
+/// Delivers `Option<T: AsRef<[u8]>>` through a sync `on_ok` sink (`Some` -> `Ok`, `None` -> `OkNone`).
+///
+/// # Safety
+/// `on_ok` and `ok_ctx` must satisfy the [`NveBytesSink`] C ABI contract.
+#[inline]
+pub unsafe fn deliver_sync_opt_bytes<T: AsRef<[u8]>>(
+    on_ok: Option<NveBytesSink>,
+    ok_ctx: *mut c_void,
+    val: Option<T>,
+) -> i32 {
+    match val {
+        Some(v) => {
+            // SAFETY: Forwarded caller contract for `(on_ok, ok_ctx)`.
+            unsafe { deliver_sync_bytes(on_ok, ok_ctx, v.as_ref()) }
+        }
+        None => NveModStatus::OkNone.as_i32(),
+    }
+}
+
+/// Stack-first encodes a wire value and delivers it through a sync `on_ok` sink.
+///
+/// # Safety
+/// `on_ok` and `ok_ctx` must satisfy the [`NveBytesSink`] C ABI contract.
+#[inline]
+pub unsafe fn deliver_sync_wire(
+    on_ok: Option<NveBytesSink>,
+    ok_ctx: *mut c_void,
+    encode: impl FnOnce(&mut StackWriter<'_>) -> Result<(), CodecError>,
+) -> i32 {
+    match nve_codec::with_stack_writer::<512, _>(encode, |b| {
+        // SAFETY: Forwarded caller contract for `(on_ok, ok_ctx)`.
+        unsafe { invoke_bytes_sink(on_ok, ok_ctx, b) }
+    }) {
+        Ok(true) => NveModStatus::Ok.as_i32(),
+        Ok(false) => NveModStatus::InvalidArg.as_i32(),
+        Err(_) => NveModStatus::Codec.as_i32(),
+    }
+}
+
+/// Stack-first encodes an optional wire value and delivers it through a sync `on_ok` sink.
+///
+/// # Safety
+/// `on_ok` and `ok_ctx` must satisfy the [`NveBytesSink`] C ABI contract.
+#[inline]
+pub unsafe fn deliver_sync_opt_wire<T>(
+    on_ok: Option<NveBytesSink>,
+    ok_ctx: *mut c_void,
+    val: Option<T>,
+    encode: impl FnOnce(T, &mut StackWriter<'_>) -> Result<(), CodecError>,
+) -> i32 {
+    match val {
+        None => NveModStatus::OkNone.as_i32(),
+        Some(v) => {
+            // SAFETY: Forwarded caller contract for `(on_ok, ok_ctx)`.
+            unsafe { deliver_sync_wire(on_ok, ok_ctx, |w| encode(v, w)) }
+        }
+    }
+}
+
+/// Delivers a UTF-8 error message through `on_err` and returns `NveModStatus::ErrMessage`.
+///
+/// # Safety
+/// `on_err` and `err_ctx` must satisfy the [`NveBytesSink`] C ABI contract.
+#[inline]
+pub unsafe fn deliver_sync_err_string(
+    on_err: Option<NveBytesSink>,
+    err_ctx: *mut c_void,
+    msg: &str,
+) -> i32 {
+    // SAFETY: Forwarded caller contract.
+    let _ = unsafe { invoke_bytes_sink(on_err, err_ctx, msg.as_bytes()) };
+    NveModStatus::ErrMessage.as_i32()
+}
+
+/// Delivers an `Option<T: AsRef<[u8]>>` async ok value through `sender`.
+#[inline]
+pub fn send_async_opt_bytes<T: AsRef<[u8]>>(sender: &mut DirectAsyncSender, val: Option<T>) {
+    match val {
+        Some(v) => sender.send(NveModStatus::Ok.as_i32(), v.as_ref()),
+        None => sender.send(NveModStatus::OkNone.as_i32(), &[]),
+    }
+}
+
+/// Stack-first encodes an async ok value and sends it through `sender`.
+#[inline]
+pub fn send_async_wire(
+    sender: &mut DirectAsyncSender,
+    encode: impl FnOnce(&mut StackWriter<'_>) -> Result<(), CodecError>,
+) {
+    if nve_codec::with_stack_writer::<512, _>(encode, |b| {
+        sender.send(NveModStatus::Ok.as_i32(), b);
+    })
+    .is_err()
+    {
+        sender.send(NveModStatus::Codec.as_i32(), &[]);
+    }
+}
+
+/// Stack-first encodes an optional async ok value and sends it through `sender`.
+#[inline]
+pub fn send_async_opt_wire<T>(
+    sender: &mut DirectAsyncSender,
+    val: Option<T>,
+    encode: impl FnOnce(T, &mut StackWriter<'_>) -> Result<(), CodecError>,
+) {
+    match val {
+        None => sender.send(NveModStatus::OkNone.as_i32(), &[]),
+        Some(v) => send_async_wire(sender, |w| encode(v, w)),
+    }
+}
+
+/// Sends a negative custom error code (or `Codec` if non-negative) through `sender`.
+#[inline]
+pub fn send_async_err_code(sender: &mut DirectAsyncSender, code: i32) {
+    sender.send(
+        if code < 0 {
+            code
+        } else {
+            NveModStatus::Codec.as_i32()
+        },
+        &[],
+    );
+}
+
+/// Dispatches `Result<T, E>` into sync ok/err delivery closures in one expression.
+#[inline]
+pub fn deliver_sync_result<T, E>(
+    res: Result<T, E>,
+    deliver_ok: impl FnOnce(T) -> i32,
+    deliver_err: impl FnOnce(E) -> i32,
+) -> i32 {
+    match res {
+        Ok(ok) => deliver_ok(ok),
+        Err(err) => deliver_err(err),
+    }
+}
+
+/// Dispatches `Result<T, E>` into async ok/err sender closures in one expression.
+#[inline]
+pub fn send_async_result<T, E>(
+    sender: &mut DirectAsyncSender,
+    res: Result<T, E>,
+    send_ok: impl FnOnce(&mut DirectAsyncSender, T),
+    send_err: impl FnOnce(&mut DirectAsyncSender, E),
+) {
+    match res {
+        Ok(ok) => send_ok(sender, ok),
+        Err(err) => send_err(sender, err),
+    }
+}

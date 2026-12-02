@@ -4,12 +4,12 @@ use core::cell::Cell;
 use core::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use nve_codec::{ByteReader, ByteSink, TransportError, DEFAULT_MAX_BYTES};
+use nve_codec::{ByteReader, ByteSink, StackWriter, TransportError, DEFAULT_MAX_BYTES};
 
 use super::batch::{BatchError, NVE_DIRECT_BATCH_MAX_BYTES, NVE_DIRECT_BATCH_NO_OP_INDEX};
 use super::batch_replies::BatchReplyTable;
 use super::direct::NveModStatus;
-use super::{sink_bytes, with_bytes_sink_once, NveBytesSink};
+use super::{invoke_bytes_sink, sink_bytes, with_bytes_sink_once, NveBytesSink};
 
 thread_local! {
     static ACTIVE_BATCH_OP: Cell<u32> = const { Cell::new(NVE_DIRECT_BATCH_NO_OP_INDEX) };
@@ -342,4 +342,164 @@ pub fn decode_wire_batch_reply<R, E>(
         }
         _ => Err(BatchError::protocol(NveModStatus::Codec)),
     }
+}
+
+/// Converts a callee [`BatchError`] into a C-ABI `submit_batch` status code, updating
+/// `ACTIVE_BATCH_OP` and delivering optional `on_err` UTF-8 bytes when `on_op_err` returns `Some`.
+///
+/// # Safety
+/// When `on_err` is `Some`, `(on_err, err_ctx)` must satisfy the [`NveBytesSink`] C ABI contract.
+#[inline]
+pub unsafe fn batch_err_to_ffi_status<E>(
+    err: BatchError<E>,
+    on_err: Option<NveBytesSink>,
+    err_ctx: *mut c_void,
+    map_op_err: impl FnOnce(E) -> (i32, Option<String>),
+) -> i32 {
+    match err {
+        BatchError::Protocol { op_index, status } => {
+            set_current_batch_op(op_index.unwrap_or(NVE_DIRECT_BATCH_NO_OP_INDEX));
+            status.as_i32()
+        }
+        BatchError::Op { index, error } => {
+            set_current_batch_op(index);
+            let (code, msg) = map_op_err(error);
+            if let Some(m) = msg {
+                // SAFETY: Forwarded caller contract.
+                let _ = unsafe { invoke_bytes_sink(on_err, err_ctx, m.as_bytes()) };
+            }
+            code
+        }
+        BatchError::WrongBatch => {
+            set_current_batch_op(NVE_DIRECT_BATCH_NO_OP_INDEX);
+            NveModStatus::Codec.as_i32()
+        }
+    }
+}
+
+/// Runs a reply-bearing callee `execute_batch` closure and delivers its single reply slice to
+/// `on_ok`, returning the C-ABI status code.
+///
+/// # Safety
+/// `(on_ok, ok_ctx)` and `(on_err, err_ctx)` must satisfy the [`NveBytesSink`] C ABI contract.
+#[inline]
+pub unsafe fn finish_direct_batch_replies<E>(
+    on_ok: Option<NveBytesSink>,
+    ok_ctx: *mut c_void,
+    on_err: Option<NveBytesSink>,
+    err_ctx: *mut c_void,
+    exec: impl FnOnce(&mut dyn FnMut(&[u8])) -> Result<(), BatchError<E>>,
+    map_op_err: impl FnOnce(E) -> (i32, Option<String>),
+) -> i32 {
+    let mut sent = false;
+    let res = exec(&mut |replies| {
+        if !sent {
+            sent = true;
+            // SAFETY: Forwarded caller contract.
+            let _ = unsafe { invoke_bytes_sink(on_ok, ok_ctx, replies) };
+        }
+    });
+    match res {
+        Ok(()) => {
+            if !sent {
+                // SAFETY: Forwarded caller contract.
+                let _ = unsafe { invoke_bytes_sink(on_ok, ok_ctx, &[]) };
+            }
+            NveModStatus::Ok.as_i32()
+        }
+        Err(be) => {
+            // SAFETY: Forwarded caller contract for `(on_err, err_ctx)`.
+            unsafe { batch_err_to_ffi_status(be, on_err, err_ctx, map_op_err) }
+        }
+    }
+}
+
+/// Forwards raw `submit_batch` reply bytes from a C-ABI host op straight to `on_replies`
+/// (stack-first `512 B` capture so `on_replies` runs only after `status == Ok`).
+#[inline]
+pub fn direct_call_batch_raw_replies<E>(
+    call: impl FnOnce(*mut u32, NveBytesSink, *mut c_void) -> i32,
+    map_op_err: impl FnOnce(i32) -> Option<E>,
+    on_replies: &mut dyn FnMut(&[u8]),
+) -> Result<(), BatchError<E>> {
+    let mut failed_op = NVE_DIRECT_BATCH_NO_OP_INDEX;
+    let mut ok_called = false;
+    let mut ok_overflow = false;
+    let mut ok_stack = [0u8; 512];
+    let mut ok_buf = StackWriter::new(&mut ok_stack);
+    let status = match with_bytes_sink_once(
+        |bytes| {
+            ok_called = true;
+            if bytes.len() > NVE_DIRECT_BATCH_MAX_BYTES || ok_buf.put_raw(bytes).is_err() {
+                ok_overflow = true;
+            }
+        },
+        |ok_cb, ok_ctx| call(&mut failed_op, ok_cb, ok_ctx),
+    ) {
+        Ok(st) => st,
+        Err(_) => return Err(BatchError::protocol(NveModStatus::Codec)),
+    };
+    if status < 0 {
+        if ok_called {
+            return Err(BatchError::protocol(NveModStatus::Codec));
+        }
+        return Err(decode_batch_status(status, failed_op, map_op_err));
+    }
+    if status != NveModStatus::Ok.as_i32() || !ok_called || ok_overflow {
+        return Err(BatchError::protocol(NveModStatus::Codec));
+    }
+    on_replies(ok_buf.as_slice());
+    Ok(())
+}
+
+/// String-error companion to [`direct_call_batch_raw_replies`].
+#[inline]
+pub fn direct_call_batch_raw_replies_string_err(
+    call: impl FnOnce(*mut u32, NveBytesSink, *mut c_void, NveBytesSink, *mut c_void) -> i32,
+    on_replies: &mut dyn FnMut(&[u8]),
+) -> Result<(), BatchError<String>> {
+    let mut failed_op = NVE_DIRECT_BATCH_NO_OP_INDEX;
+    let mut ok_called = false;
+    let mut ok_overflow = false;
+    let mut ok_stack = [0u8; 512];
+    let mut ok_buf = StackWriter::new(&mut ok_stack);
+    let mut err_msg: Option<String> = None;
+    let outer = with_bytes_sink_once(
+        |bytes| {
+            ok_called = true;
+            if bytes.len() > NVE_DIRECT_BATCH_MAX_BYTES || ok_buf.put_raw(bytes).is_err() {
+                ok_overflow = true;
+            }
+        },
+        |ok_cb, ok_ctx| {
+            with_bytes_sink_once(
+                |eb| {
+                    err_msg = Some(String::from_utf8_lossy(eb).into_owned());
+                },
+                |err_cb, err_ctx| call(&mut failed_op, ok_cb, ok_ctx, err_cb, err_ctx),
+            )
+        },
+    );
+    let status = match outer {
+        Ok(Ok(st)) => st,
+        Ok(Err(_)) | Err(_) => return Err(BatchError::protocol(NveModStatus::Codec)),
+    };
+    if status < 0 {
+        if ok_called {
+            return Err(BatchError::protocol(NveModStatus::Codec));
+        }
+        let op_index = (failed_op != NVE_DIRECT_BATCH_NO_OP_INDEX).then_some(failed_op);
+        if let (Some(index), Some(error)) = (op_index, err_msg) {
+            return Err(BatchError::Op { index, error });
+        }
+        return Err(BatchError::Protocol {
+            op_index,
+            status: NveModStatus::from_i32(status).or_codec_err(),
+        });
+    }
+    if status != NveModStatus::Ok.as_i32() || !ok_called || ok_overflow || err_msg.is_some() {
+        return Err(BatchError::protocol(NveModStatus::Codec));
+    }
+    on_replies(ok_buf.as_slice());
+    Ok(())
 }

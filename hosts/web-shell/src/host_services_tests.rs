@@ -341,8 +341,14 @@ mod suite {
                 false, false, false, false, 2.0, 1.0,
             )),
         };
-        let dark = nve_abi::codec::try_write_fixed::<12>(|w| dark_ev.encode_wire(w)).unwrap();
-        let light = nve_abi::codec::try_write_fixed::<12>(|w| light_ev.encode_wire(w)).unwrap();
+        let dark = nve_abi::codec::try_write_fixed::<12>(|w| {
+            nve_abi::codec::NveEncode::encode(&dark_ev, w)
+        })
+        .unwrap();
+        let light = nve_abi::codec::try_write_fixed::<12>(|w| {
+            nve_abi::codec::NveEncode::encode(&light_ev, w)
+        })
+        .unwrap();
 
         for i in 0..1_000usize {
             let payload = if i % 2 == 0 { &dark } else { &light };

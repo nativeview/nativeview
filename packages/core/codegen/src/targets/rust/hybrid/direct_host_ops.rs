@@ -6,7 +6,8 @@ use crate::naming::{rust_ident, to_pascal_case, to_snake_case};
 use crate::schema::hybrid::{HybridFileSpec, HybridMethodSpec, HybridModuleSpec};
 use crate::targets::batch_model::DirectBatchSpec;
 use crate::targets::direct_model::{
-    DirectErrKind, DirectReturnSpec, mod_host_ops_name,
+    DirectErrKind, DirectReturnSpec, mod_host_ops_name, mod_schema_hash_const,
+    mod_service_id_const,
 };
 use crate::writer::CodeWriter;
 
@@ -224,5 +225,16 @@ pub(super) fn emit_host_ops_struct(
         "    ::core::assert!(::core::mem::size_of::<{ops}>() == ((24 + {ptr_fields} * ::core::mem::size_of::<*const ::core::ffi::c_void>() + ::core::mem::align_of::<{ops}>() - 1) & !(::core::mem::align_of::<{ops}>() - 1)));"
     );
     writeln!(out, "}};");
+    let svc_const = mod_service_id_const(&m.name);
+    let hash_const = mod_schema_hash_const(&m.name);
+    writeln!(out, "// SAFETY: `{ops}` is `#[repr(C)]` with a compile-time locked 24-byte `DirectOpsHeader` prefix.");
+    writeln!(out, "unsafe impl nve_abi::DirectHostOps for {ops} {{");
+    writeln!(out, "    const SERVICE_ID: nve_abi::HostServiceId = {svc_const};");
+    writeln!(out, "    const SCHEMA_HASH: u64 = {hash_const};");
+    writeln!(out, "    #[inline(always)] fn host_ctx(&self) -> *mut ::core::ffi::c_void {{ self.host_ctx }}");
+    if has_async {
+        writeln!(out, "    #[inline(always)] fn cancel_fn(&self) -> ::core::option::Option<nve_abi::NveDirectCancelFn> {{ self.cancel }}");
+    }
+    writeln!(out, "}}");
     writeln!(out);
 }

@@ -18,7 +18,7 @@ use super::direct_batch::emit_rust_batch_core;
 use super::direct_batch_transport::emit_direct_rust_batch_export_fns;
 use super::direct_common::{
     emit_async_send_result, emit_direct_module_event, emit_rust_direct_param_decode,
-    emit_sync_err_delivery, emit_sync_ok_delivery, push_rust_direct_c_params,
+    emit_sync_ok_delivery, push_rust_direct_c_params,
 };
 use super::direct_host_emitter::emit_direct_host_module;
 use super::direct_host_ops::rust_batch_err_type;
@@ -348,7 +348,7 @@ fn emit_direct_rust_export_fn(
         writeln!(out, "                let (mut _nve_sender, _nve_scope) = nve_abi::DirectAsyncSender::new(_nve_done_fn, _nve_done_ctx, _nve_request_id);");
         call_args.push("_nve_cb".to_owned());
         writeln!(out, "                let _nve_cb = move |_nve_res: {cb_ty}| {{");
-        emit_async_send_result(out, "                    ", "_nve_sender", "_nve_res", &ret);
+        emit_async_send_result(out, "                    ", "&mut _nve_sender", "_nve_res", &ret);
         writeln!(out, "                }};");
         writeln!(out, "                let _nve_call = ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| {{");
         writeln!(out, "                    {trait_fn}({});", call_args.join(", "));
@@ -429,12 +429,10 @@ fn emit_sync_rust_export_call(
         }
         return;
     }
-    writeln!(out, "                match {call} {{");
-    writeln!(out, "                    {RESULT}::Ok(_nve_ok) => {{");
-    emit_sync_ok_delivery(out, "                        ", "_nve_ok", &ret.ok, spec, "$crate::");
-    writeln!(out, "                    }}");
-    writeln!(out, "                    {RESULT}::Err(_nve_err) => {{");
-    emit_sync_err_delivery(out, "                        ", "_nve_err", &ret.err);
-    writeln!(out, "                    }}");
-    writeln!(out, "                }}");
+    writeln!(
+        out,
+        "                nve_abi::deliver_sync_result({call}, |_nve_ok| {}, |_nve_err| {})",
+        super::direct_common::sync_ok_delivery_expr("_nve_ok", &ret.ok, spec, "$crate::"),
+        super::direct_common::sync_err_delivery_expr("_nve_err", &ret.err),
+    );
 }

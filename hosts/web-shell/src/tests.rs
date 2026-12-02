@@ -612,7 +612,9 @@ fn host_appearance_events_reach_both_apps_and_rerender_only_on_change() {
             ..ThemeSnapshot::default()
         }),
     };
-    let light = nve_abi::codec::try_write_fixed::<12>(|w| light_ev.encode_wire(w))
+    let light = nve_abi::codec::try_write_fixed::<12>(|w| {
+        nve_abi::codec::NveEncode::encode(&light_ev, w)
+    })
         .expect("encode direct theme_changed event");
     let viewport = Viewport { width: 1280.0, height: 800.0, scale_factor: 1.0 };
     let mut sessions = [

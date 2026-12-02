@@ -1,0 +1,423 @@
+//! Edge-case tests for the shared Direct-FFI runtime primitives lifted into `nve_abi::sink`:
+//! - `DirectHostOps` + `DirectClientCore` (`Static` & `Env` routing, rollback, zero-sized `()`)
+//! - `BoxedAsyncHost` / `run_boxed_sync_op` / `run_boxed_async_op` / `run_boxed_cancel`
+//! - `DirectBatchBuf` + `DirectBatchIter` + `BatchOpDecode` (limits, gen, panic attribution)
+//! - `WireClientCore` + `run_wire_to_direct` + `read_validated_wire_slice` + `validate_wire_exact`
+//! - `DirectEvent` + `emit_event` / `decode_event`
+
+use core::ffi::c_void;
+use core::mem::{size_of, size_of_val};
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use nve_abi::codec::{
+    ByteReader, ByteSink, ByteTransport, CodecError, NveDecode, NveEncode, TransportDoneFn,
+    TransportError,
+};
+use nve_abi::{
+    decode_event, decode_opt_raw_bytes_ref, decode_opt_raw_str_ref, drop_boxed_async_ctx,
+    emit_event, into_boxed_async_ctx, read_validated_wire_slice, run_boxed_async_op,
+    run_boxed_async_sync_op, run_boxed_cancel, run_wire_to_direct, send_async_wire,
+    validate_wire_exact, BatchError, BatchOpDecode, DirectAsyncRoute, DirectBatchBuf,
+    DirectBatchIter, DirectClientCore, DirectEvent, DirectHostOps, HostServiceId, InterfaceId,
+    LocalAsyncTable, NveCodec, NveDirectCancelFn, NveDirectEventSink,
+    NveDirectHostEnv, NveModStatus, SurfaceId, SurfaceToken, WireClientCore,
+    NVE_DIRECT_ABI_VERSION,
+};
+
+const TEST_SVC: HostServiceId = HostServiceId(0x00AA_BB01);
+const TEST_HASH: u64 = 0x1234_5678_9ABC_DEF0;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct SyncOps {
+    abi_version: u32,
+    struct_size: u32,
+    interface_id: InterfaceId,
+    reserved: u32,
+    schema_hash: u64,
+    host_ctx: *mut c_void,
+}
+
+// SAFETY: Test ops table holds immutable C pointers and valid header prefix.
+unsafe impl Send for SyncOps {}
+// SAFETY: Test ops table is immutable after creation.
+unsafe impl Sync for SyncOps {}
+
+// SAFETY: `SyncOps` starts with the 24-byte `DirectOpsHeader` layout.
+unsafe impl DirectHostOps for SyncOps {
+    const SERVICE_ID: HostServiceId = TEST_SVC;
+    const SCHEMA_HASH: u64 = TEST_HASH;
+    fn host_ctx(&self) -> *mut c_void {
+        self.host_ctx
+    }
+}
+
+#[test]
+fn direct_client_core_sync_route_is_zero_sized_and_validates_header() {
+    assert_eq!(size_of::<()>(), 0);
+    let ops = SyncOps {
+        abi_version: NVE_DIRECT_ABI_VERSION,
+        struct_size: size_of::<SyncOps>() as u32,
+        interface_id: InterfaceId(TEST_SVC.0),
+        reserved: 0,
+        schema_hash: TEST_HASH,
+        host_ctx: core::ptr::null_mut(),
+    };
+    let bad_hash = SyncOps {
+        schema_hash: TEST_HASH ^ 1,
+        ..ops
+    };
+    let surface = SurfaceToken::new(SurfaceId::new(3, 1), 7);
+
+    // SAFETY: `ops` and `bad_hash` live for the duration of this test.
+    assert!(unsafe { DirectClientCore::<SyncOps, ()>::from_static_ops(core::ptr::null(), surface) }.is_none());
+    // SAFETY: `bad_hash` has a readable 24-byte header prefix.
+    assert!(unsafe { DirectClientCore::<SyncOps, ()>::from_static_ops(&bad_hash, surface) }.is_none());
+    // SAFETY: `ops` is valid for the duration of `client`.
+    let client = unsafe { DirectClientCore::<SyncOps, ()>::from_static_ops(&ops, surface) }
+        .expect("valid sync ops");
+    assert_eq!(client.surface(), surface);
+    assert_eq!(client.ops().schema_hash, TEST_HASH);
+    assert!(size_of_val(&client) < size_of::<DirectClientCore<SyncOps, DirectAsyncRoute>>());
+}
+
+type PendingU32Callback = Box<dyn FnOnce(u32) + Send>;
+
+struct MockAsyncBackend {
+    cancelled: Mutex<Vec<u64>>,
+    pending_cb: Mutex<Option<PendingU32Callback>>,
+}
+
+#[test]
+fn boxed_async_host_handles_pending_cancel_and_active_cancel_and_panic() {
+    let backend = Arc::new(MockAsyncBackend {
+        cancelled: Mutex::new(Vec::new()),
+        pending_cb: Mutex::new(None),
+    });
+    let ctx = into_boxed_async_ctx(Arc::clone(&backend));
+
+    // Null ctx -> NullHandle
+    // SAFETY: Null pointer is explicitly handled by `run_boxed_async_sync_op`.
+    let rc_null =
+        unsafe { run_boxed_async_sync_op::<MockAsyncBackend>(core::ptr::null_mut(), |_| 0) };
+    assert_eq!(rc_null, NveModStatus::NullHandle.as_i32());
+
+    // Panic inside sync op is caught and returns InternalError
+    // SAFETY: `ctx` came from `into_boxed_async_ctx`.
+    let rc_panic = unsafe {
+        run_boxed_async_sync_op::<MockAsyncBackend>(ctx, |_| panic!("sync boom"))
+    };
+    assert_eq!(rc_panic, NveModStatus::InternalError.as_i32());
+
+    // Async op: active cancel forwards backend id `77`
+    let done_count = Arc::new(AtomicUsize::new(0));
+    unsafe extern "C" fn count_done(
+        user_ctx: *mut c_void,
+        _req_id: u64,
+        _status: i32,
+        _ptr: *const u8,
+        _len: usize,
+    ) {
+        // SAFETY: Test passes live `&AtomicUsize` as `user_ctx`.
+        unsafe { &*user_ctx.cast::<AtomicUsize>() }.fetch_add(1, Ordering::SeqCst);
+    }
+
+    let done_ptr = Arc::as_ptr(&done_count).cast_mut().cast::<c_void>();
+    // SAFETY: `ctx` and `done_ptr` are valid for the test.
+    let rc = unsafe {
+        run_boxed_async_op::<MockAsyncBackend, (), u32>(
+            ctx,
+            42,
+            Some(count_done),
+            done_ptr,
+            || Ok(()),
+            |b, (), cb| {
+                *b.pending_cb.lock().unwrap() = Some(cb);
+                Some(77)
+            },
+            |sender, val| send_async_wire(sender, |w| val.encode(w)),
+            |b, bid| b.cancelled.lock().unwrap().push(bid),
+        )
+    };
+    assert_eq!(rc, NveModStatus::Ok.as_i32());
+
+    // SAFETY: `ctx` is live.
+    unsafe {
+        run_boxed_cancel::<MockAsyncBackend>(ctx, 42, |b, bid| {
+            b.cancelled.lock().unwrap().push(bid);
+        });
+    }
+    assert_eq!(*backend.cancelled.lock().unwrap(), vec![77]);
+
+    // Dropping the stashed callback after completion/cancel must not crash; invokes once with Cancelled.
+    drop(backend.pending_cb.lock().unwrap().take());
+    assert_eq!(done_count.load(Ordering::SeqCst), 1);
+
+    // SAFETY: `ctx` was created by `into_boxed_async_ctx` and is not used after drop.
+    unsafe { drop_boxed_async_ctx::<MockAsyncBackend>(ctx) };
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum TestOp<'a> {
+    Set { key: &'a str, val: u32 },
+    Ping,
+}
+
+impl<'a> BatchOpDecode<'a> for TestOp<'a> {
+    fn decode_op(r: &mut ByteReader<'a>) -> Result<Self, CodecError> {
+        match r.read_u16()? {
+            1 => Ok(Self::Set {
+                key: r.read_str(1024)?,
+                val: r.read_u32()?,
+            }),
+            2 => Ok(Self::Ping),
+            other => Err(CodecError::BadVersion(other as u32)),
+        }
+    }
+}
+
+#[test]
+fn direct_batch_buf_and_iter_roundtrip_and_reject_trailing_bytes() {
+    let mut stack = [0u8; 256];
+    let mut buf = DirectBatchBuf::<TEST_HASH>::new_in(&mut stack);
+    assert!(buf.is_empty());
+    let g1 = buf.batch_gen();
+
+    buf.push_void_op(|w| {
+        w.put_u16(1)?;
+        w.put_str("alpha")?;
+        w.put_u32(99)
+    });
+    buf.push_fixed_void_op::<2>(|w| w.put_u16(2));
+    assert_eq!(buf.op_count(), 2);
+
+    let bytes = buf.as_bytes().expect("batch bytes").to_vec();
+    let mut seen = Vec::new();
+    DirectBatchIter::<TestOp<'_>, TEST_HASH>::parse(&bytes)
+        .expect("parse")
+        .try_for_each_exact::<NveModStatus, _>(|idx, op| {
+            seen.push((idx, format!("{op:?}")));
+            Ok(())
+        })
+        .expect("exec");
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0].0, 0);
+    assert_eq!(seen[1].0, 1);
+
+    // Trailing byte must fail with Protocol(Codec)
+    let mut bad = bytes.clone();
+    bad.push(0xFF);
+    let err = DirectBatchIter::<TestOp<'_>, TEST_HASH>::parse(&bad)
+        .expect("header valid")
+        .try_for_each_exact::<NveModStatus, _>(|_, _| Ok(()))
+        .unwrap_err();
+    assert_eq!(err, BatchError::protocol(NveModStatus::Codec));
+
+    buf.reset();
+    assert!(buf.is_empty());
+    assert_ne!(buf.batch_gen(), g1);
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, NveCodec)]
+#[nve_codec(crate_path = "nve_abi::codec")]
+struct NestedCfg {
+    name: String,
+    count: u32,
+}
+
+#[test]
+fn wire_to_direct_validates_wire_slices_without_reencode_and_handles_cancel() {
+    let cfg = NestedCfg {
+        name: "cam0".to_owned(),
+        count: 3,
+    };
+    let encoded = {
+        let mut w = nve_abi::codec::ByteWriter::new();
+        w.put_u32(7).unwrap();
+        cfg.encode(&mut w).unwrap();
+        w.into_bytes()
+    };
+    let mut r = ByteReader::new(&encoded);
+    assert_eq!(r.read_u32().unwrap(), 7);
+    let slice = read_validated_wire_slice::<NestedCfg>(&encoded, &mut r).unwrap();
+    r.finish().unwrap();
+    assert_eq!(NestedCfg::decode_exact(slice).unwrap(), cfg);
+    assert_eq!(validate_wire_exact::<NestedCfg>(slice).unwrap(), slice);
+    assert!(validate_wire_exact::<NestedCfg>(&slice[..slice.len() - 1]).is_err());
+
+    // Opt raw helpers preserve exact framing & errors
+    assert_eq!(decode_opt_raw_str_ref(&[0]).unwrap(), None);
+    assert_eq!(decode_opt_raw_str_ref(&[1, b'h', b'i']).unwrap(), Some("hi"));
+    assert!(decode_opt_raw_str_ref(&[0, 1]).is_err());
+    assert!(decode_opt_raw_str_ref(&[2]).is_err());
+    assert_eq!(decode_opt_raw_bytes_ref(&[1, 9, 8]).unwrap(), Some(&[9u8, 8][..]));
+
+    // `run_wire_to_direct` handles method_id == 0 cancel cleanly
+    let cancel_seen = AtomicU64::new(0);
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct CancelOps {
+        abi_version: u32,
+        struct_size: u32,
+        interface_id: InterfaceId,
+        reserved: u32,
+        schema_hash: u64,
+        host_ctx: *mut c_void,
+        cancel: Option<NveDirectCancelFn>,
+    }
+    // SAFETY: Test table holds valid C pointers.
+    unsafe impl Send for CancelOps {}
+    // SAFETY: Test table is immutable.
+    unsafe impl Sync for CancelOps {}
+    // SAFETY: Starts with 24-byte `DirectOpsHeader`.
+    unsafe impl DirectHostOps for CancelOps {
+        const SERVICE_ID: HostServiceId = TEST_SVC;
+        const SCHEMA_HASH: u64 = TEST_HASH;
+        fn host_ctx(&self) -> *mut c_void {
+            self.host_ctx
+        }
+        fn cancel_fn(&self) -> Option<NveDirectCancelFn> {
+            self.cancel
+        }
+    }
+    unsafe extern "C" fn on_cancel(ctx: *mut c_void, _surface: SurfaceToken, req_id: u64) {
+        // SAFETY: Test passes `&AtomicU64`.
+        unsafe { &*ctx.cast::<AtomicU64>() }.store(req_id, Ordering::SeqCst);
+    }
+    unsafe extern "C" fn noop_done(_: *mut c_void, _: u64, _: i32, _: *const u8, _: usize) {}
+
+    let ops = CancelOps {
+        abi_version: NVE_DIRECT_ABI_VERSION,
+        struct_size: size_of::<CancelOps>() as u32,
+        interface_id: InterfaceId(TEST_SVC.0),
+        reserved: 0,
+        schema_hash: TEST_HASH,
+        host_ctx: (&cancel_seen as *const AtomicU64).cast_mut().cast(),
+        cancel: Some(on_cancel),
+    };
+    let cancel_payload = 555u64.to_le_bytes();
+    // SAFETY: `ops` and `cancel_payload` are live for the call.
+    let rc = unsafe {
+        run_wire_to_direct::<CancelOps>(
+            (&ops as *const CancelOps).cast(),
+            SurfaceToken::NULL,
+            0,
+            0,
+            cancel_payload.as_ptr(),
+            cancel_payload.len(),
+            noop_done,
+            core::ptr::null_mut(),
+            |_, _, _, _, _, _, _, _| panic!("cancel must not reach dispatch"),
+        )
+    };
+    assert_eq!(rc, NveModStatus::Ok.as_i32());
+    assert_eq!(cancel_seen.load(Ordering::SeqCst), 555);
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, NveCodec)]
+#[nve_codec(crate_path = "nve_abi::codec")]
+struct SampleEvent {
+    id: u32,
+    ok: bool,
+}
+
+impl DirectEvent for SampleEvent {
+    const SERVICE_ID: HostServiceId = TEST_SVC;
+    const EVENT_ID: u32 = 3;
+    const RETAINED: bool = true;
+    const FIXED_SIZE: Option<usize> = Some(5);
+}
+
+#[test]
+fn direct_event_emits_and_decodes_with_exact_metadata() {
+    let captured = Mutex::new(Vec::<(u32, u32, Vec<u8>)>::new());
+    unsafe extern "C" fn capture(
+        ctx: *mut c_void,
+        _target: SurfaceToken,
+        service_id: HostServiceId,
+        event_id: u32,
+        flags: u32,
+        ptr: *const u8,
+        len: usize,
+    ) -> i32 {
+        // SAFETY: Test passes live `&Mutex<Vec<_>>` and valid `(ptr, len)`.
+        let bytes = unsafe { nve_abi::sink_bytes(ptr, len) }.unwrap().to_vec();
+        assert_eq!(service_id, TEST_SVC);
+        // SAFETY: Valid test context.
+        unsafe { &*ctx.cast::<Mutex<Vec<(u32, u32, Vec<u8>)>>>() }
+            .lock()
+            .unwrap()
+            .push((event_id, flags, bytes));
+        NveModStatus::Ok.as_i32()
+    }
+    let sink = NveDirectEventSink {
+        sink_ctx: (&captured as *const Mutex<_>).cast_mut().cast(),
+        emit_fn: Some(capture),
+    };
+    let ev = SampleEvent { id: 123, ok: true };
+    assert_eq!(emit_event(sink, SurfaceToken::NULL, &ev), NveModStatus::Ok);
+    let rows = captured.lock().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, 3);
+    assert_eq!(rows[0].1, nve_abi::NVE_DIRECT_EVENT_FLAG_RETAINED);
+    assert_eq!(rows[0].2.len(), 5);
+    assert_eq!(decode_event::<SampleEvent>(&rows[0].2).unwrap(), ev);
+}
+
+struct EchoTransport;
+impl ByteTransport for EchoTransport {
+    fn call_sync(
+        &self,
+        _service_id: u32,
+        _method_id: u32,
+        req: &[u8],
+        on_reply: &mut dyn FnMut(&[u8]),
+    ) -> Result<(), TransportError> {
+        on_reply(req);
+        Ok(())
+    }
+
+    fn call_async(
+        &self,
+        _service_id: u32,
+        _method_id: u32,
+        req: &[u8],
+        on_done: TransportDoneFn,
+    ) {
+        on_done(Ok(req));
+    }
+}
+
+#[test]
+fn wire_client_core_sync_and_async_roundtrip() {
+    let client: WireClientCore<EchoTransport, 0x99> = WireClientCore::new(EchoTransport);
+    let val: u32 = client
+        .call_sync_fixed::<4, _, NveModStatus>(
+            1,
+            |w| 42u32.encode(w),
+            nve_abi::wire_decode_exact::<u32>,
+            NveModStatus::from,
+        )
+        .unwrap();
+    assert_eq!(val, 42);
+
+    let got = Arc::new(AtomicBool::new(false));
+    let got_c = Arc::clone(&got);
+    client.call_async_bytes(
+        2,
+        b"ping",
+        Box::new(move |res: Result<String, NveModStatus>| {
+            assert_eq!(res.unwrap(), "ping");
+            got_c.store(true, Ordering::SeqCst);
+        }),
+        nve_abi::wire_decode_raw_str,
+        NveModStatus::from,
+    );
+    assert!(got.load(Ordering::SeqCst));
+
+    // Verify DirectClientCore::from_env returns None on empty env without crashing
+    let local = Arc::new(LocalAsyncTable::new());
+    // SAFETY: `NveDirectHostEnv::EMPTY` is a valid empty env descriptor.
+    assert!(unsafe { DirectClientCore::<SyncOps, DirectAsyncRoute>::from_env(NveDirectHostEnv::EMPTY, local) }.is_none());
+}

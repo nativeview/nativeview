@@ -21,7 +21,6 @@ use super::type_map::{
     RESULT, c_zero_value, raw_c_type_with_prefix, raw_decode_expr_with_prefix,
     raw_encode_expr_with_prefix, rust_owned_type_with_prefix,
 };
-use super::wire_codec_gen::{emit_wire_encode_stmt, wire_decode_exact_expr_with_prefix};
 
 pub(super) fn emit_direct_rust_wasm_export_fn(
     out: &mut CodeWriter,
@@ -157,38 +156,22 @@ pub(super) fn emit_direct_rust_wasm_export_fn(
                 );
             }
             DirectParamKind::OptStr => {
-                writeln!(out, "                let {local} = match _nve_p{idx}_is_some {{");
-                writeln!(out, "                    0 => ::core::option::Option::None,");
                 writeln!(
                     out,
-                    "                    1 => match unsafe {{ nve_abi::direct_str_arg(_nve_p{idx}_ptr, _nve_p{idx}_len) }} {{ {RESULT}::Ok(_s) => ::core::option::Option::Some(::std::borrow::ToOwned::to_owned(_s)), {RESULT}::Err(_) => {{ {invalid_arg} }} }},"
+                    "                let {local} = match unsafe {{ nve_abi::direct_opt_str_arg(_nve_p{idx}_is_some, _nve_p{idx}_ptr, _nve_p{idx}_len) }} {{ {RESULT}::Ok(_v) => _v, {RESULT}::Err(_) => {{ {invalid_arg} }} }};"
                 );
-                writeln!(out, "                    _ => {{ {invalid_arg} }},");
-                writeln!(out, "                }};");
             }
             DirectParamKind::OptBytes => {
-                writeln!(out, "                let {local} = match _nve_p{idx}_is_some {{");
-                writeln!(out, "                    0 => ::core::option::Option::None,");
                 writeln!(
                     out,
-                    "                    1 => match unsafe {{ nve_abi::direct_bytes_arg(_nve_p{idx}_ptr, _nve_p{idx}_len) }} {{ {RESULT}::Ok(_b) => ::core::option::Option::Some(_b.to_vec()), {RESULT}::Err(_) => {{ {invalid_arg} }} }},"
+                    "                let {local} = match unsafe {{ nve_abi::direct_opt_bytes_arg(_nve_p{idx}_is_some, _nve_p{idx}_ptr, _nve_p{idx}_len) }} {{ {RESULT}::Ok(_v) => _v, {RESULT}::Err(_) => {{ {invalid_arg} }} }};"
                 );
-                writeln!(out, "                    _ => {{ {invalid_arg} }},");
-                writeln!(out, "                }};");
             }
             _ => {
-                let dec = wire_decode_exact_expr_with_prefix(
-                    &format!("_nve_raw{idx}"),
-                    &p.ty,
-                    "$crate::",
-                );
+                let owned_ty = rust_owned_type_with_prefix(&p.ty, "$crate::");
                 writeln!(
                     out,
-                    "                let _nve_raw{idx} = match unsafe {{ nve_abi::direct_bytes_arg(_nve_p{idx}_ptr, _nve_p{idx}_len) }} {{ {RESULT}::Ok(_b) => _b, {RESULT}::Err(_) => {{ {invalid_arg} }} }};"
-                );
-                writeln!(
-                    out,
-                    "                let {local} = match {dec} {{ {RESULT}::Ok(_v) => _v, {RESULT}::Err(_) => {{ {invalid_arg} }} }};"
+                    "                let {local} = match unsafe {{ nve_abi::direct_wire_arg::<{owned_ty}>(_nve_p{idx}_ptr, _nve_p{idx}_len) }} {{ {RESULT}::Ok(_v) => _v, {RESULT}::Err(_) => {{ {invalid_arg} }} }};"
                 );
             }
         }
@@ -204,7 +187,7 @@ pub(super) fn emit_direct_rust_wasm_export_fn(
         );
         call_args.push("_nve_cb".to_owned());
         writeln!(out, "                let _nve_cb = move |_nve_res: {cb_ty}| {{");
-        emit_async_send_result(out, "                    ", "_nve_sender", "_nve_res", &ret);
+        emit_async_send_result(out, "                    ", "&mut _nve_sender", "_nve_res", &ret);
         writeln!(out, "                }};");
         writeln!(
             out,
@@ -300,47 +283,18 @@ fn emit_wasm_ok_delivery(
 ) {
     if ret.wasm_uses_sync_ok_sink() {
         match &ret.ok {
-            DirectOkKind::Scalar(ty) => {
+            DirectOkKind::Scalar(_) => {
                 writeln!(
                     out,
-                    "{indent}match nve_abi::codec::try_with_stack_writer::<512, _, _>(|_nve_w| {{"
+                    "{indent}unsafe {{ nve_abi::deliver_sync_wire(_nve_on_ok, _nve_ok_ctx, |_nve_w| nve_abi::codec::NveEncode::encode(&{val}, _nve_w)) }}"
                 );
-                emit_wire_encode_stmt(out, &format!("{indent}    "), "_nve_w", val, ty);
-                writeln!(out, "{indent}    {RESULT}::Ok(())");
-                writeln!(
-                    out,
-                    "{indent}}}, |_nve_bytes| {{ unsafe {{ nve_abi::invoke_bytes_sink(_nve_on_ok, _nve_ok_ctx, _nve_bytes); }} {RESULT}::Ok::<(), nve_abi::codec::CodecError>(()) }}) {{"
-                );
-                writeln!(out, "{indent}    {RESULT}::Ok(()) => nve_abi::NveModStatus::Ok.as_i32(),");
-                writeln!(out, "{indent}    {RESULT}::Err(_) => nve_abi::NveModStatus::Codec.as_i32(),");
-                writeln!(out, "{indent}}}");
                 return;
             }
-            DirectOkKind::OptPod { inner, .. } => {
-                writeln!(out, "{indent}match {val} {{");
-                writeln!(out, "{indent}    ::core::option::Option::None => nve_abi::NveModStatus::OkNone.as_i32(),");
-                writeln!(out, "{indent}    ::core::option::Option::Some(_nve_v) => {{");
+            DirectOkKind::OptPod { .. } => {
                 writeln!(
                     out,
-                    "{indent}        match nve_abi::codec::try_with_stack_writer::<512, _, _>(|_nve_w| {{"
+                    "{indent}unsafe {{ nve_abi::deliver_sync_opt_wire(_nve_on_ok, _nve_ok_ctx, {val}, |_nve_v, _nve_w| nve_abi::codec::NveEncode::encode(&_nve_v, _nve_w)) }}"
                 );
-                emit_wire_encode_stmt(
-                    out,
-                    &format!("{indent}            "),
-                    "_nve_w",
-                    "_nve_v",
-                    inner,
-                );
-                writeln!(out, "{indent}            {RESULT}::Ok(())");
-                writeln!(
-                    out,
-                    "{indent}        }}, |_nve_bytes| {{ unsafe {{ nve_abi::invoke_bytes_sink(_nve_on_ok, _nve_ok_ctx, _nve_bytes); }} {RESULT}::Ok::<(), nve_abi::codec::CodecError>(()) }}) {{"
-                );
-                writeln!(out, "{indent}            {RESULT}::Ok(()) => nve_abi::NveModStatus::Ok.as_i32(),");
-                writeln!(out, "{indent}            {RESULT}::Err(_) => nve_abi::NveModStatus::Codec.as_i32(),");
-                writeln!(out, "{indent}        }}");
-                writeln!(out, "{indent}    }}");
-                writeln!(out, "{indent}}}");
                 return;
             }
             _ => {}
