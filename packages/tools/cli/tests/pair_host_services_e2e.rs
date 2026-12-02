@@ -414,13 +414,16 @@ fn pair_loopback_forwards_32kib_clipboard_system_env_linking_cancel_and_theme_ev
 fn pair_loopback_tunnels_desktop_menu_and_app_scene_v1_single_surface_rpc() {
     use nve_app_scene::generated::AppSceneBackend as GeneratedAppSceneBackend;
     use nve_app_scene::{
-        box_app_scene_backend_host_ops, AppPresence, DirectAppSceneClient, MemoryAppScene,
-        SurfaceOpenSpec,
+        box_app_scene_backend_host_ops, decode_app_scene_presence_changed,
+        decode_app_scene_surface_lifecycle, emit_app_scene_presence_changed,
+        emit_app_scene_surface_lifecycle, AppPresence, DirectAppSceneClient, MemoryAppScene,
+        SurfaceLifecycleKind, SurfaceOpenSpec, NVE_MOD_APP_SCENE_SERVICE_ID,
     };
     use nve_desktop_menu::generated::DesktopMenuBackend as GeneratedDesktopMenuBackend;
     use nve_desktop_menu::{
-        box_desktop_menu_backend_host_ops, DirectDesktopMenuClient, MemoryDesktopMenu,
-        TrayIconSpec,
+        box_desktop_menu_backend_host_ops, decode_desktop_menu_tray_activated,
+        emit_desktop_menu_tray_activated, DirectDesktopMenuClient, MemoryDesktopMenu,
+        TrayAnchorRect, TrayIconSpec, TrayTrigger, NVE_MOD_DESKTOP_MENU_SERVICE_ID,
     };
 
     let _guard = GLOBAL_REG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -443,6 +446,9 @@ fn pair_loopback_tunnels_desktop_menu_and_app_scene_v1_single_surface_rpc() {
     let server = NveWireServer::bind_sync(cfg).expect("bind loopback NveWireServer");
 
     let dev_event_hub = Arc::new(DirectEventHub::new());
+    let dev_surface_tok = SurfaceToken::new(SurfaceId::new(19, 1), 1);
+    let dev_queue = Arc::new(DirectSurfaceQueue::new(Arc::new(WakeBridge::new())));
+    dev_event_hub.register_surface(dev_surface_tok, Arc::clone(&dev_queue));
     let transport = PairByteTransport::attach_with_event_hub(
         &server,
         Arc::clone(&dev_event_hub),
@@ -514,6 +520,79 @@ fn pair_loopback_tunnels_desktop_menu_and_app_scene_v1_single_surface_rpc() {
         .close_surface(sid, true)
         .expect("remote close_surface");
     assert_eq!(device_scene.open_surface_count(), 0);
+
+    // 6. Error-status propagation across the tunnel (InvalidArg) without dropping the connection.
+    assert_eq!(
+        scene_client.set_app_badge(Some("bad\0ctl".to_owned())),
+        Err(NveModStatus::InvalidArg)
+    );
+    assert_eq!(
+        scene_client.close_surface(9999, true),
+        Err(NveModStatus::InvalidArg)
+    );
+    assert!(scene_client.capabilities().is_ok());
+
+    // 7. Push events (`tray_activated`, `surface_lifecycle`, `presence_changed`) across the tunnel.
+    let sink = nve_runtime_direct_event_sink();
+    assert!(emit_desktop_menu_tray_activated(
+        sink,
+        SurfaceToken::NULL,
+        7,
+        TrayTrigger::LeftClick,
+        TrayAnchorRect::default(),
+    )
+    .is_ok());
+    assert!(emit_app_scene_surface_lifecycle(
+        sink,
+        SurfaceToken::NULL,
+        sid,
+        SurfaceLifecycleKind::Opened,
+    )
+    .is_ok());
+    assert!(emit_app_scene_presence_changed(
+        sink,
+        SurfaceToken::NULL,
+        AppPresence::Adaptive,
+    )
+    .is_ok());
+
+    let mut seen_tray = false;
+    let mut seen_lifecycle = false;
+    let mut seen_presence = false;
+    let mut scratch = DirectDrainScratch::default();
+    assert!(
+        wait_until(Duration::from_secs(5), || {
+            let _ = dev_queue.drain_with(
+                &mut scratch,
+                &mut (&mut seen_tray, &mut seen_lifecycle, &mut seen_presence),
+                |_, _, _, _| false,
+                |st, svc: HostServiceId, _ev_id, _flags, payload| {
+                    if svc == NVE_MOD_DESKTOP_MENU_SERVICE_ID {
+                        if let Ok(act) = decode_desktop_menu_tray_activated(payload)
+                            && act.tray_id == 7
+                            && act.trigger == TrayTrigger::LeftClick
+                        {
+                            *st.0 = true;
+                        }
+                    } else if svc == NVE_MOD_APP_SCENE_SERVICE_ID {
+                        if let Ok(lc) = decode_app_scene_surface_lifecycle(payload)
+                            && lc.surface_id == sid
+                            && lc.kind == SurfaceLifecycleKind::Opened
+                        {
+                            *st.1 = true;
+                        } else if let Ok(pr) = decode_app_scene_presence_changed(payload)
+                            && pr.presence == AppPresence::Adaptive
+                        {
+                            *st.2 = true;
+                        }
+                    }
+                    true
+                },
+            );
+            seen_tray && seen_lifecycle && seen_presence
+        }),
+        "expected tray_activated={seen_tray}, surface_lifecycle={seen_lifecycle}, presence_changed={seen_presence}"
+    );
 
     device_runtime.pair_disconnect().expect("pair_disconnect");
     drop(reg);

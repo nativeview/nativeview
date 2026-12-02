@@ -1,9 +1,11 @@
 //! Unit and CLI parsing tests for Apple Tier-3 build recipes (`tvos`, `visionos`, `watchos`).
 
 use std::collections::{HashMap, HashSet};
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use clap::Parser;
+use nve_cli::app_scene_manifest::{load_app_scene_config, write_app_scene_manifests};
 
 use super::apple_tier3::{
     parse_targets, plan_tier3_build, plan_xcframework, ApplePlatformFamily, AppleTier3Target,
@@ -14,7 +16,8 @@ use super::probe::{
     MissingPrerequisite,
 };
 use super::{
-    build_request_from_options_with_env, format_build_plan, run_build_with_probe, BuildOptions,
+    build_request_from_options_with_env, format_build_plan, run_build_with_probe,
+    run_build_with_probe_and_cwd, BuildOptions,
 };
 use crate::{Cli, Commands};
 
@@ -621,4 +624,61 @@ fn cli_parses_nve_build_flags_and_rejects_missing_target() {
     )
     .expect("single-slice dry-run plan");
     assert!(single_dry.contains("--target tvos,tvos-sim"));
+}
+
+#[test]
+fn build_resolves_cwd_nve_toml_for_dry_run_and_writes_manifest_artifacts() {
+    let tmp = std::env::temp_dir().join(format!(
+        "nve-build-manifest-test-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&tmp);
+    let pkg_dir = tmp.join("pkg");
+    let target_dir = tmp.join("target");
+    let headers_dir = tmp.join("headers");
+    fs::create_dir_all(&pkg_dir).unwrap();
+    fs::create_dir_all(&headers_dir).unwrap();
+    fs::write(
+        pkg_dir.join("nve.toml"),
+        "[app_scene]\npresence = \"adaptive\"\nsupports_multi_scene = true\nsupports_pip = true\nextension_name = \"Demo \\\"Ext\\\"\"\n",
+    )
+    .unwrap();
+
+    let rendered = run_build_with_probe_and_cwd(
+        BuildOptions {
+            targets: vec!["visionos-sim".into()],
+            package: "demo-app".into(),
+            lib_name: None,
+            release: false,
+            toolchain: "nightly".into(),
+            xcframework: None,
+            headers: Some(headers_dir.clone()),
+            target_dir: Some(target_dir.clone()),
+            dry_run: true,
+        },
+        &tmp,
+        &pkg_dir,
+        &FakeProbe::all_ready(&headers_dir),
+    )
+    .expect("dry-run with cwd nve.toml");
+    assert!(rendered.contains("[app_scene manifests -> "));
+    assert!(rendered.contains("<key>LSUIElement</key>"));
+    assert!(rendered.contains("<key>NSSupportsAutomaticTermination</key>"));
+    assert!(rendered.contains("<key>UISceneConfigurations</key>"));
+    assert!(rendered.contains("android:resizeableActivity=\"true\""));
+    assert!(rendered.contains("\"manifest_version\": 3"));
+
+    // Real manifest artifact writer writes all 4 files cleanly on non-dry-run builds.
+    let cfg = load_app_scene_config(&pkg_dir.join("nve.toml")).unwrap();
+    let out_dir = target_dir.join("app-scene-manifests").join("demo_app");
+    let written = write_app_scene_manifests(&out_dir, &cfg, "demo-app").unwrap();
+    assert_eq!(written.len(), 4);
+    for p in &written {
+        assert!(p.is_file(), "expected manifest artifact {}", p.display());
+    }
+    let ext_raw = fs::read_to_string(out_dir.join("web-extension-manifest.json")).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&ext_raw).unwrap();
+    assert_eq!(parsed["name"], "Demo \"Ext\"");
+
+    let _ = fs::remove_dir_all(&tmp);
 }

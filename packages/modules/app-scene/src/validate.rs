@@ -7,13 +7,8 @@ use nve_interop::WindowFlags;
 use crate::generated::{
     FlyoutAnchorKind, FlyoutReanchorSpec, ScreenRect, Size2f, SurfaceOpenSpec, SurfaceRole,
 };
+pub use crate::policy::{MAX_APP_BADGE_BYTES, MAX_INITIAL_PROPS_BYTES};
 use crate::policy::{MAX_SURFACE_KEY_BYTES, MAX_WINDOW_TITLE_BYTES};
-
-/// Maximum UTF-8 byte length for an app badge string.
-pub const MAX_APP_BADGE_BYTES: usize = 64;
-
-/// Maximum initial props payload accepted on a single `open_surface` call (1 MiB).
-pub const MAX_INITIAL_PROPS_BYTES: usize = 1024 * 1024;
 
 #[inline]
 fn invalid(msg: impl Into<String>) -> ServiceError {

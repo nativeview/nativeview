@@ -8,10 +8,16 @@ import dev.nve.host.SceneReader
 import dev.nve.host.WireCodec
 import dev.nve.host.generated.NveRuntimeAbi
 import dev.nve.host.generated.NveTables
+import dev.nve.hybrid.AppPresence
+import dev.nve.hybrid.AppSceneCapabilities
+import dev.nve.hybrid.AppSceneHostBridge
 import dev.nve.hybrid.ClipboardHostBridge
+import dev.nve.hybrid.DisplayInfo
 import dev.nve.hybrid.FilePickerOptions
 import dev.nve.hybrid.FilesystemHostBridge
+import dev.nve.hybrid.FlyoutReanchorSpec
 import dev.nve.hybrid.HapticsHostBridge
+import dev.nve.hybrid.HybridAppSceneHost
 import dev.nve.hybrid.HybridClipboardHost
 import dev.nve.hybrid.HybridFilesystemHost
 import dev.nve.hybrid.HybridHapticsHost
@@ -24,8 +30,12 @@ import dev.nve.hybrid.RawColorScheme
 import dev.nve.hybrid.RawContrastLevel
 import dev.nve.hybrid.RawThemeSnapshot
 import dev.nve.hybrid.SaveFileOptions
+import dev.nve.hybrid.SceneState
+import dev.nve.hybrid.ScreenRect
 import dev.nve.hybrid.SecureStoreHostBridge
 import dev.nve.hybrid.StandardPathKind
+import dev.nve.hybrid.SurfaceLifecycleKind
+import dev.nve.hybrid.SurfaceOpenSpec
 import dev.nve.hybrid.SystemEnvHostBridge
 import dev.nve.hybrid.TextDirection
 import dev.nve.linking.LinkingNative
@@ -143,6 +153,34 @@ fun main(args: Array<String>) {
         }
     }
 
+    val appSceneImpl = object : HybridAppSceneHost {
+        override fun capabilities(surfaceToken: Long): AppSceneCapabilities = AppSceneCapabilities(
+            supportsMultiSurface = true,
+            supportsAccessoryMode = false,
+            supportsAnchoredFlyout = true,
+            supportsStatusItemAnchor = false,
+            supportsGlobalPositioning = false,
+            supportsSheet = true,
+            supportsPip = true,
+            supportsBackdropMaterial = false,
+            supportsAppBadge = true,
+        )
+        override fun setAppPresence(surfaceToken: Long, presence: AppPresence) {}
+        override fun setAppBadge(surfaceToken: Long, label: String?) {}
+        override fun requestAppQuit(surfaceToken: Long) {}
+        override fun openSurface(surfaceToken: Long, spec: SurfaceOpenSpec): Int = 1
+        override fun toggleSurface(surfaceToken: Long, spec: SurfaceOpenSpec): Int? = 1
+        override fun closeSurface(surfaceToken: Long, surfaceId: Int, force: Boolean) {}
+        override fun focusSurface(surfaceToken: Long, surfaceId: Int) {}
+        override fun setSurfaceTitle(surfaceToken: Long, surfaceId: Int, title: String) {}
+        override fun setSurfaceBounds(surfaceToken: Long, surfaceId: Int, bounds: ScreenRect) {}
+        override fun setSurfaceState(surfaceToken: Long, surfaceId: Int, state: SceneState) {}
+        override fun reanchorFlyout(surfaceToken: Long, spec: FlyoutReanchorSpec) {}
+        override fun respondCloseRequest(surfaceToken: Long, surfaceId: Int, allow: Boolean) {}
+        override fun listDisplays(surfaceToken: Long): List<DisplayInfo> = emptyList()
+    }
+
+    val appSceneReg = AppSceneHostBridge.register(regFn, appSceneImpl, unregFn, wireFn)
     val clipReg = ClipboardHostBridge.register(regFn, clipImpl, unregFn, wireFn)
     val fsReg = FilesystemHostBridge.register(regFn, fsImpl, unregFn, wireFn)
     val secReg = SecureStoreHostBridge.register(regFn, secImpl, unregFn, wireFn)
@@ -225,6 +263,10 @@ fun main(args: Array<String>) {
             require(emitThemeRc >= 0, "emitThemeChanged failed: $emitThemeRc")
             val emitLocRc = SystemEnvHostBridge.emitLocaleChanged(eventFn, 0L, 0L, sysImpl.getLocale(0L))
             require(emitLocRc >= 0, "emitLocaleChanged failed: $emitLocRc")
+            val emitSceneRc = AppSceneHostBridge.emitSurfaceLifecycle(eventFn, 0L, 0L, 1, SurfaceLifecycleKind.Opened)
+            require(emitSceneRc >= 0, "emitSurfaceLifecycle failed: $emitSceneRc")
+            val emitPresRc = AppSceneHostBridge.emitPresenceChanged(eventFn, 0L, 0L, AppPresence.Standard)
+            require(emitPresRc >= 0, "emitPresenceChanged failed: $emitPresRc")
             surface.render()
             require(lastLabel.contains("url_ev=1") && lastLabel.contains("url=nve://android/route?a=1"), "url event missing: $lastLabel")
             require(lastLabel.contains("scheme=2") && lastLabel.contains("accent=112233FF"), "theme event missing: $lastLabel")
@@ -300,6 +342,7 @@ fun main(args: Array<String>) {
         secReg.close()
         fsReg.close()
         clipReg.close()
+        appSceneReg.close()
     }
-    println("DirectFfiJniTest PASS (5 Kotlin JNI bridges + the Java/C++ Linking leaf incl. recreation + >20KiB payloads + cancel-on-reload + retained replay + -Xcheck:jni clean)")
+    println("DirectFfiJniTest PASS (6 Kotlin JNI bridges + the Java/C++ Linking leaf incl. recreation + >20KiB payloads + cancel-on-reload + retained replay + -Xcheck:jni clean)")
 }

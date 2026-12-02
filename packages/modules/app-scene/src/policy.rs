@@ -6,7 +6,7 @@
 use nve_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
 
 nve_abi::nve_policy! {
-    /// Multi-surface flyout geometry, tray debounce, icon, and identifier caps (`nve_app_scene::policy`).
+    /// Multi-surface flyout geometry, tray debounce, and tray icon caps (`nve_app_scene::policy`).
     pub policy APP_SCENE_POLICY = "app-scene" in PolicyHome::Core, consumers [
         PolicyConsumer { lang: PolicyLang::C, path: "packages/modules/app-scene/cxx/include/" },
     ];
@@ -20,10 +20,22 @@ nve_abi::nve_policy! {
     pub const MAX_TRAY_ICON_FRAMES: usize = 4;
     /// Maximum width/height in pixels of a single rasterized tray icon frame.
     pub const MAX_TRAY_ICON_DIM_PX: u32 = 256;
+}
+
+nve_abi::nve_policy! {
+    /// Cross-host ingress validation limits for `app-scene` surfaces (`nve_app_scene::policy`).
+    pub policy APP_SCENE_SURFACE_POLICY = "app-scene-surface" in PolicyHome::Module("app-scene"), consumers [
+        PolicyConsumer { lang: PolicyLang::C, path: "packages/modules/app-scene/cxx/include/" },
+        PolicyConsumer { lang: PolicyLang::Kotlin, path: "packages/modules/app-scene/android/src/main/kotlin/" },
+    ];
     /// Maximum UTF-8 byte length of a logical `surface_key`.
     pub const MAX_SURFACE_KEY_BYTES: usize = 128;
     /// Maximum UTF-8 byte length of a window/surface title.
     pub const MAX_WINDOW_TITLE_BYTES: usize = 16_384;
+    /// Maximum UTF-8 byte length for an app badge string.
+    pub const MAX_APP_BADGE_BYTES: usize = 64;
+    /// Maximum initial props payload accepted on a single `open_surface` call (1 MiB).
+    pub const MAX_INITIAL_PROPS_BYTES: usize = 1024 * 1024;
 }
 
 const _: () = {

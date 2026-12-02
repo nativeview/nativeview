@@ -192,6 +192,7 @@ if(NOT ANDROID)
         NO_DEFAULT_PATH)
       if(NVE_KOTLIN_STDLIB_JAR)
         set(_nve_kotlin_direct_sources
+          "${NVE_REPO_ROOT}/packages/modules/app-scene/android/src/main/kotlin/dev/nve/hybrid/AppSceneHybridSpec.generated.kt"
           "${NVE_REPO_ROOT}/packages/modules/clipboard/android/src/main/kotlin/dev/nve/hybrid/ClipboardHybridSpec.generated.kt"
           "${NVE_REPO_ROOT}/packages/modules/filesystem/android/src/main/kotlin/dev/nve/hybrid/FilesystemHybridSpec.generated.kt"
           "${NVE_REPO_ROOT}/packages/modules/secure-store/android/src/main/kotlin/dev/nve/hybrid/SecureStoreHybridSpec.generated.kt"

@@ -70,8 +70,7 @@ class NveAndroidDirectHosts(
     }
 
     override fun close() {
-        appScene.detachEventSink()
-        appScene.attachActivity(null)
+        appScene.close()
         systemEnv.detachEventSink()
         filesystem.attachPicker(null)
         for (i in regs.lastIndex downTo 0) regs[i].close()

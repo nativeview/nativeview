@@ -6,4 +6,5 @@
 #[path = "build/app_scene_manifest.rs"]
 pub mod app_scene_manifest;
 pub mod pair_host;
+mod pair_host_reg;
 pub mod policy_registry;

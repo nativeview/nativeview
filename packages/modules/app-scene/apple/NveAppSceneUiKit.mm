@@ -1,10 +1,13 @@
 #import "NveAppSceneUiKit.h"
 
-#if !TARGET_OS_OSX
+#if !TARGET_OS_OSX || defined(NVE_APP_SCENE_UIKIT_HOST_TEST)
 
 #include "nve_app_scene_uikit_core.h"
 
+#include <nve/app_scene/app_scene_policy.h>
+
 #include <cmath>
+#include <limits>
 #include <vector>
 
 static_assert(NVE_APP_SCENE_UIKIT_OK == NVE_MOD_OK);
@@ -24,9 +27,8 @@ namespace nve::app_scene::apple {
 
 namespace {
 
-constexpr size_t kMaxSurfaceKeyBytes = 128u;
-constexpr size_t kMaxBadgeBytes = 64u;
 constexpr size_t kMaxDisplays = 16u;
+constexpr uint32_t kValidWindowFlagsMask = 0x1FFu;
 
 void throw_if_error(int32_t rc, const char* detail) {
   if (rc != NVE_APP_SCENE_UIKIT_OK) {
@@ -41,6 +43,23 @@ bool has_ctrl_chars(std::string_view s) noexcept {
   return false;
 }
 
+void validate_title(std::string_view title) {
+  if (title.size() > NVE_MAX_WINDOW_TITLE_BYTES) {
+    throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "surface title exceeds maximum length");
+  }
+  for (char c : title) {
+    if (c == '\0') {
+      throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "surface title must not contain NUL");
+    }
+  }
+}
+
+void validate_size(const nve::hybrid::Size2f& s) {
+  if (!std::isfinite(s.width) || !std::isfinite(s.height) || s.width <= 0.0f || s.height <= 0.0f) {
+    throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "size dimensions must be finite and > 0");
+  }
+}
+
 void validate_rect(const nve::hybrid::ScreenRect& r, bool require_positive) {
   if (!std::isfinite(r.x) || !std::isfinite(r.y) || !std::isfinite(r.width) ||
       !std::isfinite(r.height)) {
@@ -52,26 +71,82 @@ void validate_rect(const nve::hybrid::ScreenRect& r, bool require_positive) {
   }
 }
 
+void validate_flyout_anchor(
+    nve::hybrid::FlyoutAnchorKind kind,
+    uint32_t anchor_id,
+    uint32_t parent_surface_id,
+    const std::optional<nve::hybrid::ScreenRect>& anchor_rect,
+    bool is_reanchor) {
+  if (anchor_rect.has_value()) validate_rect(*anchor_rect, false);
+  switch (kind) {
+    case nve::hybrid::FlyoutAnchorKind::None:
+      throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "AnchoredFlyout requires anchor_kind");
+    case nve::hybrid::FlyoutAnchorKind::StatusItem:
+      if (anchor_id == 0u) {
+        throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "StatusItem requires non-zero anchor_id");
+      }
+      throw nve::host::DirectError(NVE_MOD_UNSUPPORTED, "UIKit has no desktop status-item anchor");
+    case nve::hybrid::FlyoutAnchorKind::SurfaceRect: {
+      const uint32_t ref_id = is_reanchor ? anchor_id : parent_surface_id;
+      if (ref_id == 0u || !anchor_rect.has_value()) {
+        throw nve::host::DirectError(
+            NVE_MOD_INVALID_ARG, "SurfaceRect requires parent surface id and anchor_rect");
+      }
+      return;
+    }
+    case nve::hybrid::FlyoutAnchorKind::ScreenRect:
+      if (!anchor_rect.has_value()) {
+        throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "ScreenRect requires anchor_rect");
+      }
+      return;
+  }
+}
+
 void validate_open_spec(const nve::hybrid::SurfaceOpenSpec& spec) {
-  if (spec.surfaceKey.empty() || spec.surfaceKey.size() > kMaxSurfaceKeyBytes ||
+  if (spec.surfaceKey.empty() || spec.surfaceKey.size() > NVE_MAX_SURFACE_KEY_BYTES ||
       has_ctrl_chars(spec.surfaceKey)) {
     throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "invalid surface_key");
   }
+  validate_title(spec.title);
+  if ((spec.flags & ~kValidWindowFlagsMask) != 0u) {
+    throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "unknown window flags bits");
+  }
+  if (spec.initialProps.size() > NVE_MAX_INITIAL_PROPS_BYTES) {
+    throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "initial_props exceeds maximum length");
+  }
   validate_rect(spec.initialBounds, true);
+  if (spec.minSize.has_value()) validate_size(*spec.minSize);
+  if (spec.maxSize.has_value()) validate_size(*spec.maxSize);
+  if (spec.minSize.has_value() && spec.maxSize.has_value() &&
+      (spec.minSize->width > spec.maxSize->width || spec.minSize->height > spec.maxSize->height)) {
+    throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "min_size must not exceed max_size");
+  }
+  if (spec.anchorRect.has_value()) validate_rect(*spec.anchorRect, false);
   if (spec.role == nve::hybrid::SurfaceRole::Sheet && spec.parentSurfaceId == 0u) {
     throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "Sheet requires non-zero parent_surface_id");
   }
   if (spec.role == nve::hybrid::SurfaceRole::AnchoredFlyout) {
-    if (spec.anchorKind == nve::hybrid::FlyoutAnchorKind::None) {
-      throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "AnchoredFlyout requires anchor_kind");
-    }
-    if (spec.anchorKind == nve::hybrid::FlyoutAnchorKind::StatusItem) {
-      throw nve::host::DirectError(NVE_MOD_UNSUPPORTED, "UIKit has no desktop status-item anchor");
-    }
+    validate_flyout_anchor(
+        spec.anchorKind, spec.anchorId, spec.parentSurfaceId, spec.anchorRect, false);
   }
 }
 
 }  // namespace
+
+UiKitAppSceneHost::UiKitAppSceneHost() : core_host_(nve_app_scene_uikit_host_create()) {}
+
+UiKitAppSceneHost::~UiKitAppSceneHost() {
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    sink_ = NveDirectEventSink{nullptr, nullptr};
+    surfaces_.clear();
+    singletons_.clear();
+  }
+  if (core_host_ != nullptr) {
+    nve_app_scene_uikit_host_destroy(core_host_);
+    core_host_ = nullptr;
+  }
+}
 
 void UiKitAppSceneHost::setEventSink(NveDirectEventSink sink) noexcept {
   std::lock_guard<std::mutex> lock(mu_);
@@ -85,23 +160,75 @@ void UiKitAppSceneHost::onNativeDismissed(void* ctx, uint32_t surface_id) noexce
 }
 
 void UiKitAppSceneHost::handleNativeDismissed(uint32_t surface_id) noexcept {
+  bool hibernated = false;
   bool removed = false;
   {
     std::lock_guard<std::mutex> lock(mu_);
     auto it = surfaces_.find(surface_id);
     if (it != surfaces_.end()) {
-      if (it->second.singleton) {
-        auto sit = singletons_.find(it->second.key);
-        if (sit != singletons_.end() && sit->second == surface_id) singletons_.erase(sit);
+      if (it->second.hibernateOnDismiss) {
+        if (it->second.state != nve::hybrid::SceneState::Hibernated) {
+          it->second.state = nve::hybrid::SceneState::Hibernated;
+          hibernated = true;
+        }
+      } else {
+        if (it->second.singleton) {
+          auto sit = singletons_.find(it->second.key);
+          if (sit != singletons_.end() && sit->second == surface_id) singletons_.erase(sit);
+        }
+        surfaces_.erase(it);
+        removed = true;
       }
-      surfaces_.erase(it);
-      removed = true;
     }
   }
-  if (removed) {
+  if (hibernated) {
+    emitLifecycle(surface_id, nve::hybrid::SurfaceLifecycleKind::DismissedOutside);
+    emitState(surface_id, nve::hybrid::SceneState::Hibernated);
+    emitLifecycle(surface_id, nve::hybrid::SurfaceLifecycleKind::Hibernated);
+  } else if (removed) {
     emitLifecycle(surface_id, nve::hybrid::SurfaceLifecycleKind::DismissedOutside);
     emitLifecycle(surface_id, nve::hybrid::SurfaceLifecycleKind::Closed);
   }
+}
+
+int32_t UiKitAppSceneHost::realizeSurface(
+    uint32_t surface_id, const SurfaceRecord& rec) noexcept {
+  const bool transient = (rec.dismiss == nve::hybrid::DismissPolicy::Transient);
+  switch (rec.role) {
+    case nve::hybrid::SurfaceRole::Primary:
+      return NVE_APP_SCENE_UIKIT_OK;
+    case nve::hybrid::SurfaceRole::Secondary:
+    case nve::hybrid::SurfaceRole::FloatingPanel:
+      return nve_app_scene_uikit_request_secondary_scene(
+          rec.key.data(), rec.key.size(), surface_id);
+    case nve::hybrid::SurfaceRole::AnchoredFlyout: {
+      const nve::hybrid::ScreenRect a = rec.anchorRect.value_or(rec.bounds);
+      return nve_app_scene_uikit_present_popover(
+          core_host_,
+          surface_id,
+          NveAppSceneUiKitRect{a.x, a.y, a.width, a.height},
+          rec.bounds.width,
+          rec.bounds.height,
+          static_cast<uint8_t>(rec.preferredEdge),
+          transient,
+          &UiKitAppSceneHost::onNativeDismissed,
+          this);
+    }
+    case nve::hybrid::SurfaceRole::Sheet:
+      return nve_app_scene_uikit_present_sheet(
+          core_host_,
+          surface_id,
+          rec.title.data(),
+          rec.title.size(),
+          rec.bounds.width,
+          rec.bounds.height,
+          transient,
+          &UiKitAppSceneHost::onNativeDismissed,
+          this);
+    case nve::hybrid::SurfaceRole::PictureInPicture:
+      return NVE_APP_SCENE_UIKIT_UNSUPPORTED;
+  }
+  return NVE_APP_SCENE_UIKIT_UNSUPPORTED;
 }
 
 void UiKitAppSceneHost::emitLifecycle(
@@ -156,7 +283,7 @@ void UiKitAppSceneHost::setAppPresence(
 void UiKitAppSceneHost::setAppBadge(
     NveSurfaceToken /*surface*/, const std::optional<std::string>& label) {
   if (label.has_value()) {
-    if (label->size() > kMaxBadgeBytes || has_ctrl_chars(*label)) {
+    if (label->size() > NVE_MAX_APP_BADGE_BYTES || has_ctrl_chars(*label)) {
       throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "invalid app badge label");
     }
     throw_if_error(
@@ -175,7 +302,7 @@ void UiKitAppSceneHost::requestAppQuit(NveSurfaceToken /*surface*/) {
 uint32_t UiKitAppSceneHost::openOrReuse(const nve::hybrid::SurfaceOpenSpec& spec) {
   validate_open_spec(spec);
 
-  uint32_t existing_id = 0u;
+  std::optional<SurfaceRecord> reused_rec;
   bool was_hibernated = false;
   {
     std::lock_guard<std::mutex> lock(mu_);
@@ -184,77 +311,60 @@ uint32_t UiKitAppSceneHost::openOrReuse(const nve::hybrid::SurfaceOpenSpec& spec
       if (sit != singletons_.end()) {
         auto it = surfaces_.find(sit->second);
         if (it != surfaces_.end()) {
-          existing_id = it->first;
           was_hibernated = (it->second.state == nve::hybrid::SceneState::Hibernated);
-          if (was_hibernated) it->second.state = nve::hybrid::SceneState::Normal;
+          reused_rec = it->second;
         }
       }
     }
   }
-  if (existing_id != 0u) {
-    (void)nve_app_scene_uikit_focus_surface(existing_id);
+  if (reused_rec.has_value()) {
+    const uint32_t existing_id = reused_rec->id;
     if (was_hibernated) {
+      throw_if_error(realizeSurface(existing_id, *reused_rec), "UIKit re-present surface failed");
+      {
+        std::lock_guard<std::mutex> lock(mu_);
+        auto it = surfaces_.find(existing_id);
+        if (it != surfaces_.end()) it->second.state = nve::hybrid::SceneState::Normal;
+      }
+      (void)nve_app_scene_uikit_focus_surface(existing_id);
       emitState(existing_id, nve::hybrid::SceneState::Normal);
       emitLifecycle(existing_id, nve::hybrid::SurfaceLifecycleKind::Shown);
+      emitLifecycle(existing_id, nve::hybrid::SurfaceLifecycleKind::Focused);
+    } else {
+      (void)nve_app_scene_uikit_focus_surface(existing_id);
+      emitLifecycle(existing_id, nve::hybrid::SurfaceLifecycleKind::Focused);
     }
-    emitLifecycle(existing_id, nve::hybrid::SurfaceLifecycleKind::Focused);
     return existing_id;
   }
 
+  SurfaceRecord rec{};
   uint32_t allocated = 0u;
   {
     std::lock_guard<std::mutex> lock(mu_);
-    allocated = next_surface_id_++;
-    SurfaceRecord rec{};
+    if (next_surface_id_ == std::numeric_limits<uint32_t>::max()) {
+      throw nve::host::DirectError(NVE_MOD_INTERNAL_ERROR, "surface_id space exhausted");
+    }
+    do {
+      allocated = next_surface_id_++;
+      if (allocated == 0u) {
+        throw nve::host::DirectError(NVE_MOD_INTERNAL_ERROR, "surface_id space exhausted");
+      }
+    } while (surfaces_.find(allocated) != surfaces_.end());
     rec.id = allocated;
     rec.key = spec.surfaceKey;
+    rec.title = spec.title;
     rec.singleton = spec.singleton;
     rec.hibernateOnDismiss = spec.hibernateOnDismiss;
     rec.role = spec.role;
+    rec.dismiss = spec.dismiss;
+    rec.preferredEdge = spec.preferredEdge;
+    rec.anchorRect = spec.anchorRect;
     rec.bounds = spec.initialBounds;
-    surfaces_.emplace(allocated, std::move(rec));
+    surfaces_.emplace(allocated, rec);
     if (spec.singleton) singletons_[spec.surfaceKey] = allocated;
   }
 
-  int32_t rc = NVE_APP_SCENE_UIKIT_OK;
-  const bool transient = (spec.dismiss == nve::hybrid::DismissPolicy::Transient);
-  switch (spec.role) {
-    case nve::hybrid::SurfaceRole::Primary:
-      break;
-    case nve::hybrid::SurfaceRole::Secondary:
-    case nve::hybrid::SurfaceRole::FloatingPanel:
-      rc = nve_app_scene_uikit_request_secondary_scene(
-          spec.surfaceKey.data(), spec.surfaceKey.size(), allocated);
-      break;
-    case nve::hybrid::SurfaceRole::AnchoredFlyout: {
-      const nve::hybrid::ScreenRect a = spec.anchorRect.value_or(spec.initialBounds);
-      rc = nve_app_scene_uikit_present_popover(
-          allocated,
-          NveAppSceneUiKitRect{a.x, a.y, a.width, a.height},
-          spec.initialBounds.width,
-          spec.initialBounds.height,
-          static_cast<uint8_t>(spec.preferredEdge),
-          transient,
-          &UiKitAppSceneHost::onNativeDismissed,
-          this);
-      break;
-    }
-    case nve::hybrid::SurfaceRole::Sheet:
-      rc = nve_app_scene_uikit_present_sheet(
-          allocated,
-          spec.title.data(),
-          spec.title.size(),
-          spec.initialBounds.width,
-          spec.initialBounds.height,
-          transient,
-          &UiKitAppSceneHost::onNativeDismissed,
-          this);
-      break;
-    case nve::hybrid::SurfaceRole::PictureInPicture:
-      rc = NVE_APP_SCENE_UIKIT_UNSUPPORTED;
-      break;
-  }
-
+  const int32_t rc = realizeSurface(allocated, rec);
   if (rc != NVE_APP_SCENE_UIKIT_OK) {
     std::lock_guard<std::mutex> lock(mu_);
     surfaces_.erase(allocated);
@@ -331,13 +441,13 @@ void UiKitAppSceneHost::closeSurface(
     }
   }
   if (should_hibernate) {
-    (void)nve_app_scene_uikit_dismiss_presented(surfaceId);
+    (void)nve_app_scene_uikit_dismiss_presented(core_host_, surfaceId);
     emitState(surfaceId, nve::hybrid::SceneState::Hibernated);
     emitLifecycle(surfaceId, nve::hybrid::SurfaceLifecycleKind::Hibernated);
   } else if (should_request) {
     emitLifecycle(surfaceId, nve::hybrid::SurfaceLifecycleKind::CloseRequested);
   } else if (should_close) {
-    (void)nve_app_scene_uikit_dismiss_presented(surfaceId);
+    (void)nve_app_scene_uikit_dismiss_presented(core_host_, surfaceId);
     emitLifecycle(surfaceId, nve::hybrid::SurfaceLifecycleKind::Closed);
   }
 }
@@ -355,11 +465,14 @@ void UiKitAppSceneHost::focusSurface(NveSurfaceToken /*surface*/, uint32_t surfa
 }
 
 void UiKitAppSceneHost::setSurfaceTitle(
-    NveSurfaceToken /*surface*/, uint32_t surfaceId, std::string_view /*title*/) {
+    NveSurfaceToken /*surface*/, uint32_t surfaceId, std::string_view title) {
+  validate_title(title);
   std::lock_guard<std::mutex> lock(mu_);
-  if (surfaceId == 0u || surfaces_.find(surfaceId) == surfaces_.end()) {
+  auto it = surfaces_.find(surfaceId);
+  if (surfaceId == 0u || it == surfaces_.end()) {
     throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "surface not found");
   }
+  it->second.title.assign(title.data(), title.size());
 }
 
 void UiKitAppSceneHost::setSurfaceBounds(
@@ -375,6 +488,8 @@ void UiKitAppSceneHost::setSurfaceBounds(
 
 void UiKitAppSceneHost::setSurfaceState(
     NveSurfaceToken /*surface*/, uint32_t surfaceId, nve::hybrid::SceneState state) {
+  SurfaceRecord rec{};
+  bool was_hibernated = false;
   bool changed = false;
   {
     std::lock_guard<std::mutex> lock(mu_);
@@ -382,33 +497,65 @@ void UiKitAppSceneHost::setSurfaceState(
     if (surfaceId == 0u || it == surfaces_.end()) {
       throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "surface not found");
     }
-    if (it->second.state != state) {
-      it->second.state = state;
-      changed = true;
+    was_hibernated = (it->second.state == nve::hybrid::SceneState::Hibernated);
+    changed = (it->second.state != state);
+    rec = it->second;
+  }
+  if (was_hibernated && state != nve::hybrid::SceneState::Hibernated) {
+    throw_if_error(realizeSurface(surfaceId, rec), "UIKit re-present surface failed");
+  }
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    auto it = surfaces_.find(surfaceId);
+    if (it != surfaces_.end()) it->second.state = state;
+  }
+  if (state == nve::hybrid::SceneState::Hibernated && !was_hibernated) {
+    (void)nve_app_scene_uikit_dismiss_presented(core_host_, surfaceId);
+  }
+  if (changed) {
+    emitState(surfaceId, state);
+    if (was_hibernated && state != nve::hybrid::SceneState::Hibernated) {
+      emitLifecycle(surfaceId, nve::hybrid::SurfaceLifecycleKind::Shown);
+    } else if (state == nve::hybrid::SceneState::Hibernated) {
+      emitLifecycle(surfaceId, nve::hybrid::SurfaceLifecycleKind::Hibernated);
     }
   }
-  if (state == nve::hybrid::SceneState::Hibernated) {
-    (void)nve_app_scene_uikit_dismiss_presented(surfaceId);
-  }
-  if (changed) emitState(surfaceId, state);
 }
 
 void UiKitAppSceneHost::reanchorFlyout(
     NveSurfaceToken /*surface*/, const nve::hybrid::FlyoutReanchorSpec& spec) {
-  if (spec.surfaceId == 0u || !spec.anchorRect.has_value()) {
-    throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "invalid reanchor spec");
+  if (spec.surfaceId == 0u) {
+    throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "surface_id must be non-zero");
   }
-  if (spec.anchorKind == nve::hybrid::FlyoutAnchorKind::StatusItem) {
-    throw nve::host::DirectError(NVE_MOD_UNSUPPORTED, "UIKit has no desktop status-item anchor");
+  validate_flyout_anchor(spec.anchorKind, spec.anchorId, 0u, spec.anchorRect, true);
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    auto it = surfaces_.find(spec.surfaceId);
+    if (it == surfaces_.end()) {
+      throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "surface not found");
+    }
+    if (it->second.role != nve::hybrid::SurfaceRole::AnchoredFlyout) {
+      throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "surface is not an AnchoredFlyout");
+    }
   }
-  validate_rect(*spec.anchorRect, false);
   const auto& r = *spec.anchorRect;
   throw_if_error(
       nve_app_scene_uikit_reanchor_popover(
+          core_host_,
           spec.surfaceId,
           NveAppSceneUiKitRect{r.x, r.y, r.width, r.height},
           static_cast<uint8_t>(spec.preferredEdge)),
       "UIKit reanchor popover failed");
+  {
+    std::lock_guard<std::mutex> lock(mu_);
+    auto it = surfaces_.find(spec.surfaceId);
+    if (it != surfaces_.end()) {
+      it->second.anchorRect = r;
+      it->second.preferredEdge = spec.preferredEdge;
+      it->second.bounds.x = r.x;
+      it->second.bounds.y = r.y;
+    }
+  }
 }
 
 void UiKitAppSceneHost::respondCloseRequest(
@@ -452,4 +599,4 @@ std::vector<nve::hybrid::DisplayInfo> UiKitAppSceneHost::listDisplays(NveSurface
 
 }  // namespace nve::app_scene::apple
 
-#endif  // !TARGET_OS_OSX
+#endif  // !TARGET_OS_OSX || defined(NVE_APP_SCENE_UIKIT_HOST_TEST)

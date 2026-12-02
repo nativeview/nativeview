@@ -6,14 +6,12 @@ use std::sync::{Mutex, PoisonError};
 
 use nve_abi::SurfaceId;
 use nve_host_services::ServiceError;
-use nve_interop::{
-    compute_flyout_rect, BarEdge, FlyoutAnchor, SceneState as InteropSceneState, ToggleDebounce,
-    WindowManager, WindowRect, DEFAULT_FLYOUT_ANCHOR_GAP_PX, DEFAULT_FLYOUT_SCREEN_MARGIN_PX,
-};
+use nve_interop::{SceneState as InteropSceneState, ToggleDebounce, WindowManager, WindowRect};
 
 use crate::convert::{
-    map_wm_error, presence_from_interop, presence_to_interop, reanchor_to_interop, rect_to_interop,
-    scene_state_to_interop, spec_to_presentation,
+    alloc_surface_id_in, compute_reanchored_flyout_bounds, map_wm_error, presence_from_interop,
+    presence_to_interop, reanchor_to_interop, record_flyout_dismissal_in, rect_to_interop,
+    scene_state_to_interop, spec_to_presentation, surface_bounds_in,
 };
 use crate::generated::{
     AppPresence, AppSceneCapabilities, DisplayInfo, FlyoutAnchorKind, FlyoutReanchorSpec,
@@ -129,8 +127,7 @@ impl MemoryAppScene {
     pub fn record_flyout_dismissal(&self, anchor_rect: Option<ScreenRect>) {
         let mut st = self.lock();
         let now = st.clock_ns;
-        st.debounce
-            .record_dismissal(now, anchor_rect.map(rect_to_interop));
+        record_flyout_dismissal_in(&mut st.debounce, now, anchor_rect);
     }
 
     #[must_use]
@@ -165,11 +162,7 @@ impl MemoryAppScene {
 
     #[must_use]
     pub fn surface_bounds(&self, sid: SurfaceId) -> Option<ScreenRect> {
-        let st = self.lock();
-        st.wm.get(sid).map(|w| {
-            let b = w.descriptor.bounds;
-            ScreenRect::new(b.x, b.y, b.width, b.height)
-        })
+        surface_bounds_in(&self.lock().wm, sid)
     }
 
     pub fn take_events(&self) -> Vec<AppSceneEvent> {
@@ -182,21 +175,6 @@ impl MemoryAppScene {
 }
 
 impl MemoryState {
-    fn alloc_surface_id(&mut self) -> Result<SurfaceId, ServiceError> {
-        loop {
-            let raw = self.next_surface_raw;
-            self.next_surface_raw = self
-                .next_surface_raw
-                .checked_add(1)
-                .ok_or_else(|| ServiceError::InternalError("surface_id space exhausted".to_owned()))?;
-            if let Some(sid) = SurfaceId::from_raw(raw)
-                && !self.wm.contains(sid)
-            {
-                return Ok(sid);
-            }
-        }
-    }
-
     fn open_or_reuse(&mut self, spec: SurfaceOpenSpec) -> Result<SurfaceId, ServiceError> {
         validate_surface_open_spec(&spec)?;
         if spec.singleton
@@ -221,6 +199,7 @@ impl MemoryState {
                 });
             }
             self.wm.focus_window(existing).map_err(map_wm_error)?;
+            let _ = self.wm.drain_events();
             self.events.push(AppSceneEvent::SurfaceLifecycle {
                 surface_id: existing,
                 kind: SurfaceLifecycleKind::Focused,
@@ -229,10 +208,11 @@ impl MemoryState {
         }
 
         let presentation = spec_to_presentation(&spec)?;
-        let sid = self.alloc_surface_id()?;
+        let sid = alloc_surface_id_in(&self.wm, &mut self.next_surface_raw)?;
         self.wm
             .open_window(sid, presentation)
             .map_err(map_wm_error)?;
+        let _ = self.wm.drain_events();
         let entry = SurfaceEntry {
             key: spec.surface_key.clone(),
             singleton: spec.singleton,
@@ -268,6 +248,7 @@ impl MemoryState {
             self.wm
                 .set_scene_state(sid, InteropSceneState::Hibernated)
                 .map_err(map_wm_error)?;
+            let _ = self.wm.drain_events();
             self.events.push(AppSceneEvent::SurfaceStateChanged {
                 surface_id: sid,
                 state: SceneState::Hibernated,
@@ -280,6 +261,7 @@ impl MemoryState {
         }
         if !force {
             let emitted = self.wm.request_close(sid).map_err(map_wm_error)?;
+            let _ = self.wm.drain_events();
             if emitted {
                 self.events.push(AppSceneEvent::SurfaceLifecycle {
                     surface_id: sid,
@@ -289,6 +271,7 @@ impl MemoryState {
             return Ok(());
         }
         let closed = self.wm.close_window(sid).map_err(map_wm_error)?;
+        let _ = self.wm.drain_events();
         for cid in closed {
             if let Some(removed) = self.surfaces.remove(&cid)
                 && removed.singleton
@@ -312,6 +295,7 @@ impl AppSceneBackend for MemoryAppScene {
     fn set_app_presence(&self, presence: AppPresence) -> Result<(), ServiceError> {
         let mut st = self.lock();
         st.wm.set_presence(presence_to_interop(presence));
+        let _ = st.wm.drain_events();
         st.events.push(AppSceneEvent::PresenceChanged { presence });
         Ok(())
     }
@@ -367,6 +351,7 @@ impl AppSceneBackend for MemoryAppScene {
     fn focus_surface(&self, surface_id: SurfaceId) -> Result<(), ServiceError> {
         let mut st = self.lock();
         st.wm.focus_window(surface_id).map_err(map_wm_error)?;
+        let _ = st.wm.drain_events();
         st.events.push(AppSceneEvent::SurfaceLifecycle {
             surface_id,
             kind: SurfaceLifecycleKind::Focused,
@@ -376,10 +361,10 @@ impl AppSceneBackend for MemoryAppScene {
 
     fn set_surface_title(&self, surface_id: SurfaceId, title: String) -> Result<(), ServiceError> {
         validate_title(&title)?;
-        self.lock()
-            .wm
-            .set_title(surface_id, title)
-            .map_err(map_wm_error)
+        let mut st = self.lock();
+        st.wm.set_title(surface_id, title).map_err(map_wm_error)?;
+        let _ = st.wm.drain_events();
+        Ok(())
     }
 
     fn set_surface_bounds(
@@ -392,6 +377,7 @@ impl AppSceneBackend for MemoryAppScene {
         st.wm
             .set_bounds(surface_id, rect_to_interop(bounds))
             .map_err(map_wm_error)?;
+        let _ = st.wm.drain_events();
         let actual = st
             .wm
             .get(surface_id)
@@ -424,6 +410,7 @@ impl AppSceneBackend for MemoryAppScene {
         st.wm
             .set_scene_state(surface_id, target)
             .map_err(map_wm_error)?;
+        let _ = st.wm.drain_events();
         if !unchanged {
             st.events
                 .push(AppSceneEvent::SurfaceStateChanged { surface_id, state });
@@ -447,57 +434,14 @@ impl AppSceneBackend for MemoryAppScene {
             )));
         }
         let (anchor, edge) = reanchor_to_interop(&spec)?;
-        st.wm
-            .reanchor_flyout(sid, anchor, edge)
-            .map_err(map_wm_error)?;
-
-        let current_bounds = st
-            .wm
-            .get(sid)
-            .map(|w| w.descriptor.bounds)
-            .unwrap_or_default();
-        let anchor_screen_rect = match anchor {
-            FlyoutAnchor::StatusItem { fallback_rect, .. } => fallback_rect,
-            FlyoutAnchor::ScreenRect(r) => Some(r),
-            FlyoutAnchor::SurfaceRect {
-                surface_id: pid,
-                rect,
-            } => st.wm.get(pid).map(|p| {
-                WindowRect::new(
-                    p.descriptor.bounds.x + rect.x,
-                    p.descriptor.bounds.y + rect.y,
-                    rect.width,
-                    rect.height,
-                )
-            }),
-        };
-        let next_bounds = if let Some(anchor_rect) = anchor_screen_rect {
-            let work = st
-                .displays
-                .iter()
-                .find(|d| d.is_primary)
-                .or_else(|| st.displays.first())
-                .map(|d| WindowRect::new(d.work_x, d.work_y, d.work_width, d.work_height))
-                .unwrap_or(WindowRect::new(0.0, 0.0, 1440.0, 900.0));
-            compute_flyout_rect(
-                anchor_rect,
-                current_bounds.width,
-                current_bounds.height,
-                work,
-                edge,
-                BarEdge::Unknown,
-                DEFAULT_FLYOUT_ANCHOR_GAP_PX,
-                DEFAULT_FLYOUT_SCREEN_MARGIN_PX,
-            )
-        } else {
-            current_bounds
-        };
-        st.wm.set_bounds(sid, next_bounds).map_err(map_wm_error)?;
-        let actual = st
-            .wm
-            .get(sid)
-            .map(|w| w.descriptor.bounds)
-            .unwrap_or(next_bounds);
+        let work = st
+            .displays
+            .iter()
+            .find(|d| d.is_primary)
+            .or_else(|| st.displays.first())
+            .map(|d| WindowRect::new(d.work_x, d.work_y, d.work_width, d.work_height))
+            .unwrap_or(WindowRect::new(0.0, 0.0, 1440.0, 900.0));
+        let actual = compute_reanchored_flyout_bounds(&mut st.wm, sid, anchor, edge, work)?;
         st.events.push(AppSceneEvent::SurfaceBoundsChanged {
             update: SurfaceBoundsUpdate {
                 surface_id: sid.raw(),
@@ -517,6 +461,7 @@ impl AppSceneBackend for MemoryAppScene {
             .wm
             .respond_close_request(surface_id, allow)
             .map_err(map_wm_error)?;
+        let _ = st.wm.drain_events();
         for cid in closed {
             if let Some(removed) = st.surfaces.remove(&cid)
                 && removed.singleton

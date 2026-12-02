@@ -40,6 +40,8 @@ struct MockDriverState {
     bounds: Vec<(SurfaceId, ScreenRect)>,
     displays: Vec<DisplayInfo>,
     block_secondary_popups: bool,
+    fail_set_bounds: bool,
+    close_all_calls: usize,
 }
 
 struct MockWebDriver {
@@ -139,6 +141,10 @@ impl WebSceneDriver for MockWebDriver {
         self.lock().closed.push((surface_id, role));
     }
 
+    fn close_all(&self) {
+        self.lock().close_all_calls += 1;
+    }
+
     fn focus_surface(&self, surface_id: SurfaceId, _role: SurfaceRole) -> Result<(), ServiceError> {
         self.lock().focused.push(surface_id);
         Ok(())
@@ -161,6 +167,9 @@ impl WebSceneDriver for MockWebDriver {
         bounds: ScreenRect,
     ) -> Result<ScreenRect, ServiceError> {
         let mut st = self.lock();
+        if st.fail_set_bounds {
+            return Err(ServiceError::Unsupported);
+        }
         let actual = if role == SurfaceRole::AnchoredFlyout && st.caps.is_extension_mode() {
             let c = clamp_extension_popup_size(bounds.width, bounds.height, None, None);
             st.popup_sizes.push(c);
@@ -393,11 +402,108 @@ fn standard_web_pwa_capabilities_popup_blocker_popover_badge_and_displays() {
     assert_eq!(displays[0].scale_factor, 2.0);
     assert!(displays[0].is_primary);
 
-    // Pure badge count helper.
+    // Pure badge count helper (rejects > JS Number.MAX_SAFE_INTEGER).
     assert_eq!(parse_navigator_badge_count("42"), Some(42));
     assert_eq!(parse_navigator_badge_count(" 0 "), Some(0));
+    assert_eq!(parse_navigator_badge_count("9007199254740991"), Some(9_007_199_254_740_991));
+    assert_eq!(parse_navigator_badge_count("9007199254740992"), None);
+    assert_eq!(parse_navigator_badge_count("999999999999999999999"), None);
     assert_eq!(parse_navigator_badge_count("•"), None);
     assert_eq!(parse_navigator_badge_count(""), None);
+}
+
+#[test]
+fn hibernated_singleton_represent_native_close_isolation_and_bounds_clamping() {
+    let caps = WebEnvironmentCaps::from_bits(
+        WEB_CAP_BROWSER | WEB_CAP_EXTENSION_ACTION | WEB_CAP_EXTENSION_POPUP | WEB_CAP_POPOVER_API,
+    );
+    let d1 = MockWebDriver::new(caps);
+    let d2 = MockWebDriver::new(caps);
+    let s1 = WebAppScene::with_driver(d1.clone());
+    let s2 = WebAppScene::with_driver(d2.clone());
+    assert_ne!(s1.instance_id(), s2.instance_id());
+
+    // Open a primary surface at (100, 50) so SurfaceRect flyout offsets against it.
+    let mut primary_spec = SurfaceOpenSpec::primary("main", "Main", 600.0, 400.0);
+    primary_spec.initial_bounds.x = 100.0;
+    primary_spec.initial_bounds.y = 50.0;
+    let primary = s1.open_surface(primary_spec).expect("open primary");
+
+    // In extension mode, a SurfaceRect flyout MUST route to DOM [popover], NOT resize the extension popup.
+    let mut in_popup_flyout = SurfaceOpenSpec::surface_flyout(
+        "menu",
+        primary,
+        ScreenRect::new(10.0, 20.0, 80.0, 24.0),
+        Size2f::new(220.0, 160.0),
+    );
+    in_popup_flyout.singleton = true;
+    in_popup_flyout.hibernate_on_dismiss = true;
+    let flyout = s1.open_surface(in_popup_flyout.clone()).expect("open surface flyout");
+    assert_eq!(d1.lock().opened_popovers.len(), 1);
+    assert!(d1.lock().popup_sizes.is_empty());
+    // apply_intrinsic_popup_size must reject non-extension-popup surfaces.
+    assert!(matches!(
+        s1.apply_intrinsic_popup_size(flyout, Size2f::new(300.0, 200.0)),
+        Err(ServiceError::Unsupported)
+    ));
+
+    // Reanchor SurfaceRect flyout offsets against parent bounds (100, 50) + (20, 30) and propagates driver errors.
+    s1.reanchor_flyout(FlyoutReanchorSpec {
+        surface_id: flyout.raw(),
+        anchor_kind: FlyoutAnchorKind::SurfaceRect,
+        anchor_id: primary.raw(),
+        anchor_rect: Some(ScreenRect::new(20.0, 30.0, 40.0, 20.0)),
+        preferred_edge: FlyoutEdge::Bottom,
+    })
+    .expect("reanchor");
+    let reanchored = s1.surface_bounds(flyout).expect("flyout bounds");
+    // Parent (100,50) + anchor (20,30,40,20) => anchor screen (120,80,40,20), center x=140 -> 140 - 220/2 = 30, y = 80+20+6 = 106.
+    assert_eq!(reanchored.x, 30.0);
+    assert_eq!(reanchored.y, 106.0);
+
+    d1.lock().fail_set_bounds = true;
+    assert!(s1
+        .reanchor_flyout(FlyoutReanchorSpec {
+            surface_id: flyout.raw(),
+            anchor_kind: FlyoutAnchorKind::SurfaceRect,
+            anchor_id: primary.raw(),
+            anchor_rect: Some(ScreenRect::new(20.0, 30.0, 40.0, 20.0)),
+            preferred_edge: FlyoutEdge::Bottom,
+        })
+        .is_err());
+    d1.lock().fail_set_bounds = false;
+
+    // Outside dismiss hibernates (hibernate_on_dismiss = true) and reopening re-creates DOM popover (B6 + B7).
+    s1.handle_native_surface_closed(flyout, true);
+    assert_eq!(s1.open_surface_count(), 2);
+    let reopened = s1.open_surface(in_popup_flyout).expect("reopen hibernated flyout");
+    assert_eq!(reopened, flyout);
+    assert_eq!(d1.lock().opened_popovers.len(), 2, "waking from Hibernated must re-create popover");
+
+    // set_surface_state(Hibernated -> Normal) also re-presents platform UI (B7).
+    s1.set_surface_state(flyout, SceneState::Hibernated).expect("hibernate");
+    s1.set_surface_state(flyout, SceneState::Normal).expect("wake via set_surface_state");
+    assert_eq!(d1.lock().opened_popovers.len(), 3);
+
+    // set_surface_bounds clamps to min_size/max_size BEFORE passing to driver (M3).
+    let mut bounded = SurfaceOpenSpec::secondary_singleton("bounded", "Bounded", 300.0, 200.0);
+    bounded.min_size = Some(Size2f::new(200.0, 150.0));
+    bounded.max_size = Some(Size2f::new(400.0, 300.0));
+    let bsid = s1.open_surface(bounded).expect("open bounded");
+    s1.set_surface_bounds(bsid, ScreenRect::new(0.0, 0.0, 900.0, 50.0))
+        .expect("clamped bounds");
+    let last_driver_bounds = d1.lock().bounds.last().copied().expect("driver bounds").1;
+    assert_eq!(last_driver_bounds.width, 400.0);
+    assert_eq!(last_driver_bounds.height, 150.0);
+
+    // Native window close removes secondary surface cleanly (B6).
+    s1.handle_native_surface_closed(bsid, false);
+    assert!(s1.surface_bounds(bsid).is_none());
+
+    // Dropping WebAppScene closes all owned surfaces and invokes close_all (M2).
+    drop(s1);
+    assert_eq!(d1.lock().close_all_calls, 1);
+    assert_eq!(d2.lock().close_all_calls, 0);
 }
 
 #[test]

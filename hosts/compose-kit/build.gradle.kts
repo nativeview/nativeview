@@ -80,6 +80,7 @@ val nveGeneratedJavaFiles = listOf(
     nveHostJavaDir.resolve("dev/nve/host/generated/NveJniFrame.java"),
     nveHostJavaDir.resolve("dev/nve/host/generated/NveImageCachePolicy.java"),
     nveRepoRoot.resolve("packages/modules/app-scene/android/src/main/kotlin/dev/nve/hybrid/AppSceneHybridSpec.generated.kt"),
+    nveRepoRoot.resolve("packages/modules/app-scene/android/src/main/kotlin/dev/nve/hybrid/NveAppSceneSurfacePolicy.generated.kt"),
     nveRepoRoot.resolve("packages/modules/clipboard/android/src/main/kotlin/dev/nve/hybrid/ClipboardHybridSpec.generated.kt"),
     nveRepoRoot.resolve("packages/modules/filesystem/android/src/main/kotlin/dev/nve/hybrid/FilesystemHybridSpec.generated.kt"),
     nveRepoRoot.resolve("packages/modules/secure-store/android/src/main/kotlin/dev/nve/hybrid/SecureStoreHybridSpec.generated.kt"),

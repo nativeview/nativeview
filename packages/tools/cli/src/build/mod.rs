@@ -8,7 +8,7 @@ mod tests;
 use nve_cli::app_scene_manifest::{
     emit_android_manifest_activity_attrs, emit_ipados_visionos_info_plist_fragment,
     emit_macos_info_plist_fragment, emit_web_extension_manifest_json, load_app_scene_config,
-    AppSceneManifestConfig,
+    write_app_scene_manifests, AppSceneManifestConfig,
 };
 
 use std::collections::HashSet;
@@ -126,15 +126,6 @@ pub(crate) fn format_build_plan(
     out
 }
 
-pub(crate) fn build_request_from_options(
-    opts: &BuildOptions,
-    repo_root: &Path,
-) -> Result<Tier3BuildRequest, apple_tier3::Tier3Error> {
-    let cwd = env::current_dir().unwrap_or_else(|_| repo_root.to_path_buf());
-    let env_target_dir = env::var_os("CARGO_TARGET_DIR");
-    build_request_from_options_with_env(opts, repo_root, &cwd, env_target_dir.as_deref())
-}
-
 pub(crate) fn build_request_from_options_with_env(
     opts: &BuildOptions,
     repo_root: &Path,
@@ -174,12 +165,34 @@ pub(crate) fn build_request_from_options_with_env(
     })
 }
 
+fn resolve_nve_toml(repo_root: &Path, cwd: &Path, package: &str) -> Option<PathBuf> {
+    let candidates = [
+        cwd.join("nve.toml"),
+        repo_root.join("examples").join(package).join("nve.toml"),
+        repo_root.join("apps").join(package).join("nve.toml"),
+        repo_root.join("nve.toml"),
+    ];
+    candidates.into_iter().find(|p| p.is_file())
+}
+
 pub(crate) fn run_build_with_probe(
     opts: BuildOptions,
     repo_root: &Path,
     probe: &dyn EnvironmentProbe,
 ) -> Result<String, String> {
-    let req = build_request_from_options(&opts, repo_root).map_err(|e| e.to_string())?;
+    let cwd = env::current_dir().unwrap_or_else(|_| repo_root.to_path_buf());
+    run_build_with_probe_and_cwd(opts, repo_root, &cwd, probe)
+}
+
+pub(crate) fn run_build_with_probe_and_cwd(
+    opts: BuildOptions,
+    repo_root: &Path,
+    cwd: &Path,
+    probe: &dyn EnvironmentProbe,
+) -> Result<String, String> {
+    let env_target_dir = env::var_os("CARGO_TARGET_DIR");
+    let req = build_request_from_options_with_env(&opts, repo_root, cwd, env_target_dir.as_deref())
+        .map_err(|e| e.to_string())?;
     let issues = check_prerequisites(
         &req.targets,
         &req.toolchain,
@@ -188,17 +201,20 @@ pub(crate) fn run_build_with_probe(
         probe,
     );
     let plan = plan_tier3_build(&req, probe).map_err(|e| e.to_string())?;
-    let nve_toml = repo_root.join("nve.toml");
-    let manifest_section = if nve_toml.is_file() {
-        let cfg = load_app_scene_config(&nve_toml).map_err(|e| e.to_string())?;
-        Some(format_app_scene_manifests(&cfg, &plan.package).map_err(|e| e.to_string())?)
-    } else {
-        None
+    let manifest_out_dir = req.target_dir.join("app-scene-manifests").join(&req.lib_name);
+    let loaded_manifest = match resolve_nve_toml(repo_root, cwd, &plan.package) {
+        Some(nve_toml) => {
+            let cfg = load_app_scene_config(&nve_toml).map_err(|e| e.to_string())?;
+            let section = format_app_scene_manifests(&cfg, &plan.package, &manifest_out_dir)
+                .map_err(|e| e.to_string())?;
+            Some((cfg, section))
+        }
+        None => None,
     };
 
     if opts.dry_run {
         let mut rendered = format_build_plan(&plan, &issues);
-        if let Some(section) = manifest_section {
+        if let Some((_, section)) = loaded_manifest {
             rendered.push_str(&section);
         }
         return Ok(rendered);
@@ -256,14 +272,21 @@ pub(crate) fn run_build_with_probe(
         }
     }
 
-    Ok(format_build_plan(&plan, &[]))
+    let mut rendered = format_build_plan(&plan, &[]);
+    if let Some((cfg, section)) = loaded_manifest {
+        write_app_scene_manifests(&manifest_out_dir, &cfg, &plan.package)
+            .map_err(|e| e.to_string())?;
+        rendered.push_str(&section);
+    }
+    Ok(rendered)
 }
 
 fn format_app_scene_manifests(
     cfg: &AppSceneManifestConfig,
     app_name: &str,
+    out_dir: &Path,
 ) -> Result<String, nve_cli::app_scene_manifest::AppSceneManifestError> {
-    let mut out = String::from("\n[app_scene manifests]\n");
+    let mut out = format!("\n[app_scene manifests -> {}]\n", out_dir.display());
     out.push_str("  macos Info.plist:\n");
     for line in emit_macos_info_plist_fragment(cfg).lines() {
         out.push_str(&format!("    {line}\n"));

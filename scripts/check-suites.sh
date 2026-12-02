@@ -456,6 +456,12 @@ suite_ios_simulator_sdk() {
     -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
     -Ipackages/modules/app-scene/apple/Sources/NveAppSceneUiKitCore/include \
     packages/modules/app-scene/apple/Sources/NveAppSceneUiKitCore/nve_app_scene_uikit_core.m &&
+  if xcrun --sdk xrsimulator --show-sdk-path >/dev/null 2>&1; then
+    xcrun --sdk xrsimulator clang \
+      -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
+      -Ipackages/modules/app-scene/apple/Sources/NveAppSceneUiKitCore/include \
+      packages/modules/app-scene/apple/Sources/NveAppSceneUiKitCore/nve_app_scene_uikit_core.m || return 1
+  fi &&
   xcrun --sdk iphonesimulator clang \
     -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
     -Ipackages/modules/clipboard/apple/Sources/NveClipboardAppleCore/include \
@@ -562,7 +568,20 @@ suite_ios_simulator_sdk() {
     packages/modules/blur/apple/*.mm \
     packages/modules/video/apple/*.mm \
     packages/modules/webview/apple/*.mm \
-    packages/modules/camera/apple/*.mm
+    packages/modules/camera/apple/*.mm &&
+  local uikit_test_bin
+  uikit_test_bin="$(mktemp -t nve_uikit_host_test_XXXXXX)"
+  xcrun --sdk macosx clang++ -std=c++20 -fobjc-arc -Wall -Wextra -Werror \
+    -DNVE_APP_SCENE_UIKIT_HOST_TEST=1 \
+    -Ipackages/core/host-cxx/include \
+    -Ipackages/modules/app-scene/cxx/include \
+    -Ipackages/modules/app-scene/apple \
+    -Ipackages/modules/app-scene/apple/Sources/NveAppSceneUiKitCore/include \
+    packages/modules/app-scene/apple/NveAppSceneUiKit.mm \
+    packages/modules/app-scene/apple/Tests/uikit_host_test.mm \
+    -o "$uikit_test_bin" &&
+  "$uikit_test_bin" &&
+  rm -f "$uikit_test_bin"
 }
 
 # Configures + builds a desktop C++ host (`hosts/<name>`) and runs its CTest with the live

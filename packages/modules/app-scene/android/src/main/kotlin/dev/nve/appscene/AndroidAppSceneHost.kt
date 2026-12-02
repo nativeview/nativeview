@@ -7,13 +7,17 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Insets
 import android.hardware.display.DisplayManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.util.DisplayMetrics
 import android.util.Rational
 import android.view.Display
 import android.view.Gravity
 import android.view.ViewGroup
+import android.view.WindowInsets
 import android.widget.FrameLayout
 import dev.nve.host.WireCodec
 import dev.nve.hybrid.AppPresence
@@ -21,7 +25,6 @@ import dev.nve.hybrid.AppSceneCapabilities
 import dev.nve.hybrid.AppSceneHostBridge
 import dev.nve.hybrid.DismissPolicy
 import dev.nve.hybrid.DisplayInfo
-import dev.nve.hybrid.FlyoutAnchorKind
 import dev.nve.hybrid.FlyoutReanchorSpec
 import dev.nve.hybrid.HybridAppSceneHost
 import dev.nve.hybrid.SceneState
@@ -30,6 +33,10 @@ import dev.nve.hybrid.SurfaceLifecycleKind
 import dev.nve.hybrid.SurfaceOpenSpec
 import dev.nve.hybrid.SurfaceRole
 import java.lang.ref.WeakReference
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 
 /** Hook allowing hosts/tests to handle platform app-icon badge updates (notifications/shortcuts). */
@@ -53,10 +60,11 @@ interface SheetPresenterDelegate {
 /**
  * Native Android Direct-FFI `app-scene` leaf (`NVE_MOD_APP_SCENE_SERVICE_ID = 0x001A`) backed by:
  * - Honest tablet/foldable/DeX/ChromeOS/multi-window detection for `supportsMultiSurface`.
- * - `FLAG_ACTIVITY_LAUNCH_ADJACENT | FLAG_ACTIVITY_NEW_TASK` for `Secondary` scenes.
+ * - Honest API 26+ + `FEATURE_PICTURE_IN_PICTURE` check for `supportsPip`.
+ * - `FLAG_ACTIVITY_LAUNCH_ADJACENT | FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_MULTIPLE_TASK` for `Secondary`.
  * - `Activity.enterPictureInPictureMode` for `PictureInPicture`.
- * - Native bottom-sheet presentation for `Sheet`.
- * - `DisplayManager.getDisplays()` for `listDisplays()`.
+ * - Main-thread marshaled native bottom-sheet / Dialog presentation for `Sheet` / `AnchoredFlyout`.
+ * - `DisplayManager.getDisplays()` + API 30+ window-insets work area for `listDisplays()`.
  * - Notification / launcher shortcut badge broadcast helper for `setAppBadge()`.
  */
 class AndroidAppSceneHost(
@@ -68,7 +76,8 @@ class AndroidAppSceneHost(
     private val pipLauncher: ((Activity, Float, Float) -> Boolean)? = null,
     private val lifecycleEmitter: ((Long, Int, SurfaceLifecycleKind) -> Int)? = null,
     private val stateEmitter: ((Long, Int, SceneState) -> Int)? = null,
-) : HybridAppSceneHost {
+    private val mainExecutor: Executor = defaultMainExecutor(),
+) : HybridAppSceneHost, AutoCloseable {
     private val appContext: Context = context.applicationContext ?: context
     private val lock = Any()
     @Volatile private var activityRef: WeakReference<Activity>? = activity?.let { WeakReference(it) }
@@ -81,6 +90,7 @@ class AndroidAppSceneHost(
         val role: SurfaceRole,
         var title: String,
         var bounds: ScreenRect,
+        val dismiss: DismissPolicy = DismissPolicy.Manual,
         var state: SceneState = SceneState.Normal,
         var closePending: Boolean = false,
         val hibernateOnDismiss: Boolean = false,
@@ -96,6 +106,10 @@ class AndroidAppSceneHost(
         private set
 
     fun attachActivity(activity: Activity?) {
+        val previous = activityRef?.get()
+        if (previous !== activity) {
+            dismissAllDialogs()
+        }
         activityRef = activity?.let { WeakReference(it) }
     }
 
@@ -107,6 +121,18 @@ class AndroidAppSceneHost(
         eventSinkFnPtr = 0L
     }
 
+    override fun close() {
+        detachEventSink()
+        dismissAllDialogs()
+        activityRef = null
+        synchronized(lock) {
+            surfaces.clear()
+            singletons.clear()
+        }
+    }
+
+    internal fun activeDialogCount(): Int = synchronized(lock) { dialogs.size }
+
     override fun capabilities(surfaceToken: Long): AppSceneCapabilities {
         val multiSurface = detectSupportsMultiSurface()
         return AppSceneCapabilities(
@@ -116,7 +142,7 @@ class AndroidAppSceneHost(
             supportsStatusItemAnchor = false,
             supportsGlobalPositioning = false,
             supportsSheet = true,
-            supportsPip = true,
+            supportsPip = detectSupportsPip(),
             supportsBackdropMaterial = false,
             supportsAppBadge = true,
         )
@@ -132,8 +158,8 @@ class AndroidAppSceneHost(
     }
 
     override fun setAppBadge(surfaceToken: Long, label: String?) {
-        validateBadge(label)
-        val count = parseBadgeCount(label)
+        AndroidAppSceneHelpers.validateBadge(label)
+        val count = AndroidAppSceneHelpers.parseBadgeCount(label)
         lastBadgeLabel = label
         lastBadgeCount = count
         val helper = badgeHelper
@@ -141,7 +167,7 @@ class AndroidAppSceneHost(
             helper.setBadge(appContext, label, count)
             return
         }
-        dispatchLauncherBadgeBroadcast(appContext, count)
+        AndroidAppSceneHelpers.dispatchLauncherBadgeBroadcast(appContext, ACTION_UPDATE_BADGE, count)
     }
 
     override fun requestAppQuit(surfaceToken: Long) {
@@ -150,16 +176,16 @@ class AndroidAppSceneHost(
                 WireCodec.ModStatus.UNSUPPORTED.code,
                 "no attached Activity to quit",
             )
-        act.finishAffinity()
+        runOnMainAsync { act.finishAffinity() }
     }
 
     override fun openSurface(surfaceToken: Long, spec: SurfaceOpenSpec): Int {
-        validateOpenSpec(spec)
+        AndroidAppSceneHelpers.validateOpenSpec(spec)
         return openOrReuse(surfaceToken, spec)
     }
 
     override fun toggleSurface(surfaceToken: Long, spec: SurfaceOpenSpec): Int? {
-        validateOpenSpec(spec)
+        AndroidAppSceneHelpers.validateOpenSpec(spec)
         val existingVisible = synchronized(lock) {
             val id = singletons[spec.surfaceKey]
             val rec = id?.let { surfaces[it] }
@@ -176,13 +202,7 @@ class AndroidAppSceneHost(
         if (surfaceId <= 0) {
             throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "surface_id must be non-zero")
         }
-        val rec = synchronized(lock) {
-            surfaces[surfaceId]
-                ?: throw WireCodec.DirectException(
-                    WireCodec.ModStatus.INVALID_ARG.code,
-                    "surface $surfaceId not found",
-                )
-        }
+        val rec = requireSurface(surfaceId)
         if (!force && rec.hibernateOnDismiss) {
             val changed = synchronized(lock) {
                 if (rec.state == SceneState.Hibernated) false else {
@@ -218,33 +238,49 @@ class AndroidAppSceneHost(
     }
 
     override fun setSurfaceTitle(surfaceToken: Long, surfaceId: Int, title: String) {
-        validateTitle(title)
+        AndroidAppSceneHelpers.validateTitle(title)
         val rec = requireSurface(surfaceId)
         synchronized(lock) { rec.title = title }
         if (rec.role == SurfaceRole.Primary) {
-            currentActivity()?.title = title
+            val act = currentActivity()
+            if (act != null) {
+                runOnMainAsync { act.title = title }
+            }
         }
     }
 
     override fun setSurfaceBounds(surfaceToken: Long, surfaceId: Int, bounds: ScreenRect) {
-        validateRect(bounds, requirePositive = true, label = "bounds")
+        AndroidAppSceneHelpers.validateRect(bounds, requirePositive = true, label = "bounds")
         val rec = requireSurface(surfaceId)
         synchronized(lock) { rec.bounds = bounds }
     }
 
     override fun setSurfaceState(surfaceToken: Long, surfaceId: Int, state: SceneState) {
-        val rec = requireSurface(surfaceId)
-        val changed = synchronized(lock) {
-            if (rec.state == state) false else {
-                rec.state = state
-                true
-            }
+        val snapshot = synchronized(lock) {
+            val rec = surfaces[surfaceId]
+                ?: throw WireCodec.DirectException(
+                    WireCodec.ModStatus.INVALID_ARG.code,
+                    "surface $surfaceId not found",
+                )
+            Triple(rec.copy(), rec.state == SceneState.Hibernated, rec.state != state)
         }
-        if (state == SceneState.Hibernated) {
+        val (recCopy, wasHibernated, changed) = snapshot
+        if (wasHibernated && state != SceneState.Hibernated) {
+            realizeRecord(surfaceToken, recCopy)
+        }
+        synchronized(lock) {
+            surfaces[surfaceId]?.state = state
+        }
+        if (state == SceneState.Hibernated && !wasHibernated) {
             dismissPlatformUi(surfaceId)
         }
         if (changed) {
             emitState(surfaceToken, surfaceId, state)
+            if (wasHibernated && state != SceneState.Hibernated) {
+                emitLifecycle(surfaceToken, surfaceId, SurfaceLifecycleKind.Shown)
+            } else if (state == SceneState.Hibernated) {
+                emitLifecycle(surfaceToken, surfaceId, SurfaceLifecycleKind.Hibernated)
+            }
         }
     }
 
@@ -252,15 +288,13 @@ class AndroidAppSceneHost(
         if (spec.surfaceId <= 0) {
             throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "surface_id must be non-zero")
         }
-        if (spec.anchorKind == FlyoutAnchorKind.None) {
-            throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "anchor_kind must not be None")
-        }
-        if (spec.anchorKind == FlyoutAnchorKind.StatusItem) {
-            throw WireCodec.DirectException(
-                WireCodec.ModStatus.UNSUPPORTED.code,
-                "Android does not support StatusItem flyout anchoring",
-            )
-        }
+        AndroidAppSceneHelpers.validateFlyoutAnchor(
+            spec.anchorKind,
+            spec.anchorId,
+            parentSurfaceId = 0,
+            anchorRect = spec.anchorRect,
+            isReanchor = true,
+        )
         val rec = requireSurface(spec.surfaceId)
         if (rec.role != SurfaceRole.AnchoredFlyout) {
             throw WireCodec.DirectException(
@@ -268,9 +302,7 @@ class AndroidAppSceneHost(
                 "surface ${spec.surfaceId} is not an AnchoredFlyout",
             )
         }
-        val anchor = spec.anchorRect
-            ?: throw WireCodec.DirectException(WireCodec.ModStatus.INVALID_ARG.code, "anchor_rect required")
-        validateRect(anchor, requirePositive = false, label = "anchor_rect")
+        val anchor = spec.anchorRect!!
         synchronized(lock) {
             rec.bounds = rec.bounds.copy(x = anchor.x, y = anchor.y)
         }
@@ -298,10 +330,13 @@ class AndroidAppSceneHost(
     override fun listDisplays(surfaceToken: Long): List<DisplayInfo> {
         val dm = appContext.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
         val displays = dm?.displays.orEmpty()
+        val actInsets = activeActivityInsets()
         if (displays.isEmpty()) {
             val metrics = appContext.resources.displayMetrics
-            return listOf(displayInfoFromMetrics(1, metrics, isPrimary = true))
+            return listOf(AndroidAppSceneHelpers.displayInfoFromMetrics(1, metrics, isPrimary = true, insets = actInsets))
         }
+        val primaryIdx = displays.indexOfFirst { it.displayId == Display.DEFAULT_DISPLAY }
+            .let { if (it >= 0) it else 0 }
         return displays.mapIndexed { idx, display ->
             val metrics = DisplayMetrics()
             @Suppress("DEPRECATION")
@@ -315,23 +350,29 @@ class AndroidAppSceneHost(
             } else {
                 appContext.resources.displayMetrics
             }
-            val isPrimary = display.displayId == Display.DEFAULT_DISPLAY || idx == 0
-            displayInfoFromMetrics(display.displayId + 1, effectiveMetrics, isPrimary)
+            val isPrimary = idx == primaryIdx
+            val insets = if (isPrimary) actInsets else null
+            AndroidAppSceneHelpers.displayInfoFromMetrics(display.displayId + 1, effectiveMetrics, isPrimary, insets)
+        }
+    }
+
+    private fun activeActivityInsets(): Insets? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        return try {
+            val act = currentActivity() ?: return null
+            val wm = act.windowManager ?: return null
+            val wi = wm.currentWindowMetrics.windowInsets
+            wi.getInsetsIgnoringVisibility(
+                WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
+            )
+        } catch (_: Throwable) {
+            null
         }
     }
 
     private fun openOrReuse(surfaceToken: Long, spec: SurfaceOpenSpec): Int {
-        // Check capability before mutating state.
         when (spec.role) {
-            SurfaceRole.AnchoredFlyout -> {
-                if (spec.anchorKind == FlyoutAnchorKind.StatusItem) {
-                    throw WireCodec.DirectException(
-                        WireCodec.ModStatus.UNSUPPORTED.code,
-                        "Android has no desktop status-item anchor",
-                    )
-                }
-            }
-            SurfaceRole.Secondary, SurfaceRole.FloatingPanel -> {
+            SurfaceRole.Secondary, SurfaceRole.FloatingPanel, SurfaceRole.AnchoredFlyout -> {
                 if (!detectSupportsMultiSurface()) {
                     throw WireCodec.DirectException(
                         WireCodec.ModStatus.UNSUPPORTED.code,
@@ -339,71 +380,92 @@ class AndroidAppSceneHost(
                     )
                 }
             }
-            SurfaceRole.Primary, SurfaceRole.PictureInPicture, SurfaceRole.Sheet -> {}
+            SurfaceRole.PictureInPicture -> {
+                if (!detectSupportsPip()) {
+                    throw WireCodec.DirectException(
+                        WireCodec.ModStatus.UNSUPPORTED.code,
+                        "Picture-in-Picture is not supported on this device",
+                    )
+                }
+            }
+            SurfaceRole.Primary, SurfaceRole.Sheet -> {}
         }
 
         val reused = synchronized(lock) {
             if (spec.singleton) {
                 val id = singletons[spec.surfaceKey]
                 val rec = id?.let { surfaces[it] }
-                if (rec != null) {
-                    val wasHibernated = rec.state == SceneState.Hibernated
-                    if (wasHibernated) rec.state = SceneState.Normal
-                    Pair(rec.id, wasHibernated)
-                } else {
-                    null
-                }
+                if (rec != null) Pair(rec.copy(), rec.state == SceneState.Hibernated) else null
             } else {
                 null
             }
         }
         if (reused != null) {
-            if (reused.second) {
-                emitState(surfaceToken, reused.first, SceneState.Normal)
-                emitLifecycle(surfaceToken, reused.first, SurfaceLifecycleKind.Shown)
+            val (recCopy, wasHibernated) = reused
+            if (wasHibernated) {
+                realizeRecord(surfaceToken, recCopy)
+                synchronized(lock) { surfaces[recCopy.id]?.state = SceneState.Normal }
+                emitState(surfaceToken, recCopy.id, SceneState.Normal)
+                emitLifecycle(surfaceToken, recCopy.id, SurfaceLifecycleKind.Shown)
             }
-            emitLifecycle(surfaceToken, reused.first, SurfaceLifecycleKind.Focused)
-            return reused.first
+            emitLifecycle(surfaceToken, recCopy.id, SurfaceLifecycleKind.Focused)
+            return recCopy.id
         }
 
-        val allocatedId = synchronized(lock) {
-            val id = nextSurfaceId++
-            val rec = SurfaceRecord(
+        val rec = synchronized(lock) {
+            val id = allocSurfaceIdLocked()
+            val created = SurfaceRecord(
                 id = id,
                 key = spec.surfaceKey,
                 singleton = spec.singleton,
                 role = spec.role,
                 title = spec.title,
                 bounds = spec.initialBounds,
+                dismiss = spec.dismiss,
                 hibernateOnDismiss = spec.hibernateOnDismiss,
             )
-            surfaces[id] = rec
-            if (spec.singleton) {
-                singletons[spec.surfaceKey] = id
-            }
-            id
+            surfaces[id] = created
+            if (spec.singleton) singletons[spec.surfaceKey] = id
+            created.copy()
         }
 
         try {
-            realizeSurface(surfaceToken, allocatedId, spec)
+            realizeRecord(surfaceToken, rec)
         } catch (t: Throwable) {
+            dismissPlatformUi(rec.id)
             synchronized(lock) {
-                surfaces.remove(allocatedId)
-                if (spec.singleton && singletons[spec.surfaceKey] == allocatedId) {
+                surfaces.remove(rec.id)
+                if (spec.singleton && singletons[spec.surfaceKey] == rec.id) {
                     singletons.remove(spec.surfaceKey)
                 }
             }
             throw t
         }
-        emitLifecycle(surfaceToken, allocatedId, SurfaceLifecycleKind.Opened)
-        return allocatedId
+        emitLifecycle(surfaceToken, rec.id, SurfaceLifecycleKind.Opened)
+        return rec.id
     }
 
-    private fun realizeSurface(surfaceToken: Long, surfaceId: Int, spec: SurfaceOpenSpec) {
-        when (spec.role) {
+    private fun allocSurfaceIdLocked(): Int {
+        if (nextSurfaceId == Int.MAX_VALUE) {
+            throw WireCodec.DirectException(WireCodec.ModStatus.INTERNAL_ERROR.code, "surface_id space exhausted")
+        }
+        while (surfaces.containsKey(nextSurfaceId)) {
+            if (nextSurfaceId == Int.MAX_VALUE) {
+                throw WireCodec.DirectException(WireCodec.ModStatus.INTERNAL_ERROR.code, "surface_id space exhausted")
+            }
+            nextSurfaceId += 1
+        }
+        val id = nextSurfaceId
+        nextSurfaceId += 1
+        return id
+    }
+
+    private fun realizeRecord(surfaceToken: Long, rec: SurfaceRecord) {
+        when (rec.role) {
             SurfaceRole.Primary -> {
-                if (spec.title.isNotEmpty()) {
-                    currentActivity()?.title = spec.title
+                if (rec.title.isNotEmpty()) {
+                    val act = currentActivity()
+                    if (act != null) runOnMainAsync { act.title = rec.title }
                 }
             }
             SurfaceRole.Secondary, SurfaceRole.FloatingPanel -> {
@@ -413,16 +475,20 @@ class AndroidAppSceneHost(
                         "no attached Activity for Secondary surface launch",
                     )
                 val intent = Intent(act, act.javaClass).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or Intent.FLAG_ACTIVITY_NEW_TASK)
-                    putExtra(EXTRA_NVE_SURFACE_ID, surfaceId)
-                    putExtra(EXTRA_NVE_SURFACE_KEY, spec.surfaceKey)
-                    putExtra(EXTRA_NVE_SURFACE_TITLE, spec.title)
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT or
+                            Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_MULTIPLE_TASK,
+                    )
+                    putExtra(EXTRA_NVE_SURFACE_ID, rec.id)
+                    putExtra(EXTRA_NVE_SURFACE_KEY, rec.key)
+                    putExtra(EXTRA_NVE_SURFACE_TITLE, rec.title)
                 }
                 val launcher = secondaryLauncher
                 if (launcher != null) {
                     launcher(act, intent)
                 } else {
-                    act.startActivity(intent)
+                    runOnMainSync { act.startActivity(intent) }
                 }
             }
             SurfaceRole.PictureInPicture -> {
@@ -433,9 +499,9 @@ class AndroidAppSceneHost(
                     )
                 val custom = pipLauncher
                 val entered = if (custom != null) {
-                    custom(act, spec.initialBounds.width, spec.initialBounds.height)
+                    custom(act, rec.bounds.width, rec.bounds.height)
                 } else {
-                    enterActivityPip(act, spec.initialBounds.width, spec.initialBounds.height)
+                    runOnMainSync { enterActivityPip(act, rec.bounds.width, rec.bounds.height) }
                 }
                 if (!entered) {
                     throw WireCodec.DirectException(
@@ -450,14 +516,16 @@ class AndroidAppSceneHost(
                         WireCodec.ModStatus.UNSUPPORTED.code,
                         "no attached Activity to present modal sheet",
                     )
-                val transientDismiss = spec.dismiss == DismissPolicy.Transient
+                val transientDismiss = rec.dismiss == DismissPolicy.Transient
                 val presenter = sheetPresenter
                 if (presenter != null) {
-                    presenter.presentSheet(act, surfaceId, spec.title, transientDismiss) {
-                        removeSurface(surfaceToken, surfaceId)
+                    presenter.presentSheet(act, rec.id, rec.title, transientDismiss) {
+                        handleNativeDismissed(surfaceToken, rec.id)
                     }
                 } else {
-                    presentDefaultBottomSheetDialog(act, surfaceToken, surfaceId, transientDismiss)
+                    runOnMainSync {
+                        presentDefaultBottomSheetDialog(act, surfaceToken, rec.id, transientDismiss)
+                    }
                 }
             }
         }
@@ -478,25 +546,92 @@ class AndroidAppSceneHost(
             win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
         dialog.setOnDismissListener {
-            val stillOpen = synchronized(lock) {
-                dialogs.remove(surfaceId)
-                surfaces.containsKey(surfaceId)
+            val wasTracked = synchronized(lock) {
+                if (dialogs[surfaceId] === dialog) {
+                    dialogs.remove(surfaceId)
+                    true
+                } else {
+                    false
+                }
             }
-            if (stillOpen) {
-                removeSurface(surfaceToken, surfaceId)
+            if (wasTracked) {
+                handleNativeDismissed(surfaceToken, surfaceId)
             }
         }
-        synchronized(lock) { dialogs[surfaceId] = dialog }
-        dialog.show()
+        try {
+            dialog.show()
+            synchronized(lock) { dialogs[surfaceId] = dialog }
+        } catch (t: Throwable) {
+            try {
+                dialog.dismiss()
+            } catch (_: Throwable) {
+            }
+            throw t
+        }
+    }
+
+    private fun handleNativeDismissed(surfaceToken: Long, surfaceId: Int) {
+        val action = synchronized(lock) {
+            val rec = surfaces[surfaceId] ?: return
+            if (rec.hibernateOnDismiss) {
+                if (rec.state == SceneState.Hibernated) 0 else {
+                    rec.state = SceneState.Hibernated
+                    1
+                }
+            } else {
+                surfaces.remove(surfaceId)
+                if (rec.singleton && singletons[rec.key] == surfaceId) {
+                    singletons.remove(rec.key)
+                }
+                2
+            }
+        }
+        when (action) {
+            1 -> {
+                emitLifecycle(surfaceToken, surfaceId, SurfaceLifecycleKind.DismissedOutside)
+                emitState(surfaceToken, surfaceId, SceneState.Hibernated)
+                emitLifecycle(surfaceToken, surfaceId, SurfaceLifecycleKind.Hibernated)
+            }
+            2 -> {
+                emitLifecycle(surfaceToken, surfaceId, SurfaceLifecycleKind.DismissedOutside)
+                emitLifecycle(surfaceToken, surfaceId, SurfaceLifecycleKind.Closed)
+            }
+        }
     }
 
     private fun dismissPlatformUi(surfaceId: Int) {
         sheetPresenter?.dismissSheet(surfaceId)
-        val dlg = synchronized(lock) { dialogs.remove(surfaceId) }
-        if (dlg != null && dlg.isShowing) {
-            try {
-                dlg.dismiss()
-            } catch (_: Throwable) {
+        val dlg = synchronized(lock) { dialogs.remove(surfaceId) } ?: return
+        runOnMainAsync {
+            if (dlg.isShowing) {
+                try {
+                    dlg.dismiss()
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    private fun dismissAllDialogs() {
+        val snapshot = synchronized(lock) {
+            val list = ArrayList(dialogs.values)
+            val ids = ArrayList(dialogs.keys)
+            dialogs.clear()
+            Pair(list, ids)
+        }
+        for (id in snapshot.second) {
+            sheetPresenter?.dismissSheet(id)
+        }
+        if (snapshot.first.isNotEmpty()) {
+            runOnMainAsync {
+                for (dlg in snapshot.first) {
+                    if (dlg.isShowing) {
+                        try {
+                            dlg.dismiss()
+                        } catch (_: Throwable) {
+                        }
+                    }
+                }
             }
         }
     }
@@ -530,6 +665,55 @@ class AndroidAppSceneHost(
 
     private fun currentActivity(): Activity? = activityRef?.get()?.takeUnless { it.isFinishing }
 
+    private fun isMainThread(): Boolean {
+        val main = try {
+            Looper.getMainLooper()
+        } catch (_: Throwable) {
+            null
+        }
+        return main == null || Looper.myLooper() == main
+    }
+
+    private fun runOnMainAsync(block: () -> Unit) {
+        if (isMainThread()) {
+            block()
+        } else {
+            mainExecutor.execute(block)
+        }
+    }
+
+    private fun <T> runOnMainSync(block: () -> T): T {
+        if (isMainThread()) {
+            return block()
+        }
+        val result = AtomicReference<T>()
+        val error = AtomicReference<Throwable>()
+        val latch = CountDownLatch(1)
+        mainExecutor.execute {
+            try {
+                result.set(block())
+            } catch (t: Throwable) {
+                error.set(t)
+            } finally {
+                latch.countDown()
+            }
+        }
+        if (!latch.await(MAIN_THREAD_WAIT_MS, TimeUnit.MILLISECONDS)) {
+            throw WireCodec.DirectException(
+                WireCodec.ModStatus.INTERNAL_ERROR.code,
+                "timed out waiting for Android main thread",
+            )
+        }
+        error.get()?.let { throw it }
+        @Suppress("UNCHECKED_CAST")
+        return result.get() as T
+    }
+
+    internal fun detectSupportsPip(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        return appContext.packageManager?.hasSystemFeature(FEATURE_PICTURE_IN_PICTURE) == true
+    }
+
     internal fun detectSupportsMultiSurface(): Boolean {
         val act = currentActivity()
         if (act != null && act.isInMultiWindowMode) {
@@ -542,27 +726,24 @@ class AndroidAppSceneHost(
         if ((config.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_DESK) {
             return true
         }
-        val pm = appContext.packageManager
-        return pm.hasSystemFeature(PackageManager.FEATURE_PC) ||
+        val pm = appContext.packageManager ?: return false
+        return pm.hasSystemFeature(FEATURE_PC) ||
             pm.hasSystemFeature("org.chromium.arc") ||
             pm.hasSystemFeature("org.chromium.arc.device_management")
     }
 
-    private fun enterActivityPip(activity: Activity, width: Float, height: Float): Boolean {
+    internal fun enterActivityPip(activity: Activity, width: Float, height: Float): Boolean {
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val w = width.roundToInt().coerceAtLeast(1)
                 val h = height.roundToInt().coerceAtLeast(1)
-                // Android PictureInPictureParams restricts aspect ratio to [1/2.39, 2.39/1].
-                val clampedRatio = clampPipAspectRatio(w, h)
+                val clampedRatio = AndroidAppSceneHelpers.clampPipAspectRatio(w, h)
                 val params = PictureInPictureParams.Builder()
                     .setAspectRatio(clampedRatio)
                     .build()
                 activity.enterPictureInPictureMode(params)
             } else {
-                @Suppress("DEPRECATION")
-                activity.enterPictureInPictureMode()
-                true
+                false
             }
         } catch (_: Throwable) {
             false
@@ -589,6 +770,22 @@ class AndroidAppSceneHost(
         const val EXTRA_NVE_SURFACE_TITLE = "dev.nve.app_scene.SURFACE_TITLE"
         const val ACTION_UPDATE_BADGE = "android.intent.action.BADGE_COUNT_UPDATE"
         const val LARGE_SCREEN_MIN_SW_DP = 600
+        private const val FEATURE_PC = "android.hardware.type.pc"
+        private const val FEATURE_PICTURE_IN_PICTURE = "android.software.picture_in_picture"
+        private const val MAIN_THREAD_WAIT_MS = 5_000L
+
+        internal fun defaultMainExecutor(): Executor = Executor { runnable ->
+            val main = try {
+                Looper.getMainLooper()
+            } catch (_: Throwable) {
+                null
+            }
+            if (main == null || Looper.myLooper() == main) {
+                runnable.run()
+            } else {
+                Handler(main).post(runnable)
+            }
+        }
 
         internal fun clampPipAspectRatio(width: Int, height: Int): Rational =
             AndroidAppSceneHelpers.clampPipAspectRatio(width, height)
@@ -601,17 +798,5 @@ class AndroidAppSceneHost(
             metrics: DisplayMetrics,
             isPrimary: Boolean,
         ): DisplayInfo = AndroidAppSceneHelpers.displayInfoFromMetrics(displayId, metrics, isPrimary)
-
-        private fun dispatchLauncherBadgeBroadcast(context: Context, count: Int) =
-            AndroidAppSceneHelpers.dispatchLauncherBadgeBroadcast(context, ACTION_UPDATE_BADGE, count)
-
-        private fun validateBadge(label: String?) = AndroidAppSceneHelpers.validateBadge(label)
-
-        private fun validateTitle(title: String) = AndroidAppSceneHelpers.validateTitle(title)
-
-        private fun validateRect(rect: ScreenRect, requirePositive: Boolean, label: String) =
-            AndroidAppSceneHelpers.validateRect(rect, requirePositive, label)
-
-        private fun validateOpenSpec(spec: SurfaceOpenSpec) = AndroidAppSceneHelpers.validateOpenSpec(spec)
     }
 }

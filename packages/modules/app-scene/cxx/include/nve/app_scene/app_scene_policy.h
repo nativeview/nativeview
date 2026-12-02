@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include <nve/generated/nve_app_scene_policy.generated.h>
+#include "nve_app_scene_surface_policy.generated.h"
 
 static inline uint32_t nve_app_scene_flyout_screen_margin_px(void) {
   return (uint32_t)NVE_FLYOUT_SCREEN_MARGIN_PX;
@@ -33,6 +34,14 @@ static inline size_t nve_app_scene_max_surface_key_bytes(void) {
 
 static inline size_t nve_app_scene_max_window_title_bytes(void) {
   return (size_t)NVE_MAX_WINDOW_TITLE_BYTES;
+}
+
+static inline size_t nve_app_scene_max_app_badge_bytes(void) {
+  return (size_t)NVE_MAX_APP_BADGE_BYTES;
+}
+
+static inline size_t nve_app_scene_max_initial_props_bytes(void) {
+  return (size_t)NVE_MAX_INITIAL_PROPS_BYTES;
 }
 
 #endif /* NVE_APP_SCENE_POLICY_H */

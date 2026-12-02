@@ -213,7 +213,9 @@ impl<A: PairedApp> PairSession<A> {
             .map_err(|e| format!("bind NveWireServer on quic={quic_bind} wss={wss_bind}: {e}"))?;
         let host_reg = PairByteTransport::attach(&server).map(|transport| {
             let reg = PairHostRegistration::new(transport);
-            reg.register_global();
+            if let Err(errs) = reg.register_global() {
+                eprintln!("[nve pair] warning: failed to register pair host ops: {errs:?}");
+            }
             reg
         });
 

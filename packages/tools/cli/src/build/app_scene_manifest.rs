@@ -4,7 +4,7 @@
 
 use std::fmt;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -79,7 +79,7 @@ pub enum AppSceneManifestError {
 impl fmt::Display for AppSceneManifestError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Io(msg) => write!(f, "failed to read nve.toml: {msg}"),
+            Self::Io(msg) => write!(f, "failed to read/write app_scene manifest: {msg}"),
             Self::TomlParse(msg) => write!(f, "invalid [app_scene] TOML: {msg}"),
             Self::InvalidPresence(val) => write!(
                 f,
@@ -122,10 +122,17 @@ fn validate_rel_asset_path(field: &'static str, value: &str) -> Result<String, A
             reason: "must not be empty".to_owned(),
         });
     }
-    if trimmed.starts_with('/') || trimmed.contains("..") || trimmed.contains('\\') {
+    if trimmed.starts_with('/')
+        || trimmed.contains("..")
+        || trimmed.contains('\\')
+        || trimmed.contains(':')
+        || trimmed.contains('?')
+        || trimmed.contains('#')
+    {
         return Err(AppSceneManifestError::InvalidField {
             field,
-            reason: "must be a clean relative asset path without leading '/' or '..'".to_owned(),
+            reason: "must be a clean relative asset path without leading '/', '..', '\\', ':', '?', or '#'"
+                .to_owned(),
         });
     }
     if trimmed.bytes().any(|b| b < 0x20 || b == 0x7F) {
@@ -154,6 +161,33 @@ fn validate_non_empty_label(field: &'static str, value: &str) -> Result<String, 
     Ok(trimmed.to_owned())
 }
 
+/// Validates a Manifest V3 extension `version` (1–4 dot-separated integers in `0..=65535`).
+fn validate_extension_version(value: &str) -> Result<String, AppSceneManifestError> {
+    let trimmed = value.trim();
+    let parts: Vec<&str> = trimmed.split('.').collect();
+    if parts.is_empty() || parts.len() > 4 {
+        return Err(AppSceneManifestError::InvalidField {
+            field: "extension_version",
+            reason: "must have 1 to 4 dot-separated numeric segments (0..=65535)".to_owned(),
+        });
+    }
+    for part in &parts {
+        if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(AppSceneManifestError::InvalidField {
+                field: "extension_version",
+                reason: "segments must be ASCII integers in 0..=65535".to_owned(),
+            });
+        }
+        if part.parse::<u16>().is_err() {
+            return Err(AppSceneManifestError::InvalidField {
+                field: "extension_version",
+                reason: "each segment must fit in 0..=65535".to_owned(),
+            });
+        }
+    }
+    Ok(trimmed.to_owned())
+}
+
 /// Parses and validates an `[app_scene]` table from an `nve.toml` document string.
 ///
 /// Missing `[app_scene]` returns [`AppSceneManifestConfig::default`]. Unknown keys inside
@@ -173,7 +207,7 @@ pub fn parse_app_scene_toml(toml_src: &str) -> Result<AppSceneManifestConfig, Ap
         None => None,
     };
     let extension_version = match section.extension_version.as_deref() {
-        Some(ver) => validate_non_empty_label("extension_version", ver)?,
+        Some(ver) => validate_extension_version(ver)?,
         None => "0.1.0".to_owned(),
     };
     let extension_popup = match section.extension_popup.as_deref() {
@@ -196,7 +230,6 @@ pub fn parse_app_scene_toml(toml_src: &str) -> Result<AppSceneManifestConfig, Ap
 }
 
 /// Loads and validates `[app_scene]` from an `nve.toml` file on disk.
-#[allow(dead_code)]
 pub fn load_app_scene_config(path: &Path) -> Result<AppSceneManifestConfig, AppSceneManifestError> {
     let raw = fs::read_to_string(path)
         .map_err(|e| AppSceneManifestError::Io(format!("{}: {e}", path.display())))?;
@@ -204,42 +237,64 @@ pub fn load_app_scene_config(path: &Path) -> Result<AppSceneManifestConfig, AppS
 }
 
 /// Emits the macOS `Info.plist` XML fragment setting `LSUIElement` (`<true/>` for
-/// `"accessory"` and `"adaptive"`, `<false/>` for `"standard"`).
+/// `"accessory"` and `"adaptive"`, `<false/>` for `"standard"`) plus
+/// `NSSupportsAutomaticTermination = <false/>` for resident accessory/adaptive apps.
 #[must_use]
 pub fn emit_macos_info_plist_fragment(cfg: &AppSceneManifestConfig) -> String {
-    let value = if cfg.presence.requires_macos_ls_ui_element() {
-        "<true/>"
+    if cfg.presence.requires_macos_ls_ui_element() {
+        "<key>LSUIElement</key>\n\
+         <true/>\n\
+         <key>NSSupportsAutomaticTermination</key>\n\
+         <false/>\n"
+            .to_owned()
     } else {
-        "<false/>"
-    };
-    format!("<key>LSUIElement</key>\n{value}\n")
+        "<key>LSUIElement</key>\n<false/>\n".to_owned()
+    }
 }
 
 /// Emits the iPadOS / visionOS `Info.plist` XML fragment configuring
-/// `UIApplicationSceneManifest` -> `UIApplicationSupportsMultipleScenes`.
+/// `UIApplicationSceneManifest` -> `UIApplicationSupportsMultipleScenes` and
+/// `UISceneConfigurations` when multi-scene is enabled.
 #[must_use]
 pub fn emit_ipados_visionos_info_plist_fragment(cfg: &AppSceneManifestConfig) -> String {
-    let value = if cfg.supports_multi_scene {
-        "<true/>"
-    } else {
-        "<false/>"
-    };
-    format!(
+    if cfg.supports_multi_scene {
         "<key>UIApplicationSceneManifest</key>\n\
          <dict>\n\
          \t<key>UIApplicationSupportsMultipleScenes</key>\n\
-         \t{value}\n\
+         \t<true/>\n\
+         \t<key>UISceneConfigurations</key>\n\
+         \t<dict>\n\
+         \t\t<key>UIWindowSceneSessionRoleApplication</key>\n\
+         \t\t<array>\n\
+         \t\t\t<dict>\n\
+         \t\t\t\t<key>UISceneConfigurationName</key>\n\
+         \t\t\t\t<string>Default Configuration</string>\n\
+         \t\t\t</dict>\n\
+         \t\t</array>\n\
+         \t</dict>\n\
          </dict>\n"
-    )
+            .to_owned()
+    } else {
+        "<key>UIApplicationSceneManifest</key>\n\
+         <dict>\n\
+         \t<key>UIApplicationSupportsMultipleScenes</key>\n\
+         \t<false/>\n\
+         </dict>\n"
+            .to_owned()
+    }
 }
 
 /// Emits deterministic Android `<activity>` XML attributes for multi-window & PiP.
+///
+/// Android 8–11 requires `android:resizeableActivity="true"` for Picture-in-Picture, so
+/// `supports_pip = true` always enables `resizeableActivity="true"` as well.
 #[must_use]
 pub fn emit_android_manifest_activity_attrs(cfg: &AppSceneManifestConfig) -> String {
+    let resizeable = cfg.supports_multi_scene || cfg.supports_pip;
     let mut lines = vec![
         format!(
             "android:resizeableActivity=\"{}\"",
-            if cfg.supports_multi_scene { "true" } else { "false" }
+            if resizeable { "true" } else { "false" }
         ),
         format!(
             "android:supportsPictureInPicture=\"{}\"",
@@ -256,7 +311,8 @@ pub fn emit_android_manifest_activity_attrs(cfg: &AppSceneManifestConfig) -> Str
 }
 
 /// Emits a deterministic Manifest V3 Browser Extension `manifest.json` (`manifest_version: 3`,
-/// `action.default_popup`, `background.service_worker`).
+/// `action.default_popup`, `background.service_worker`), validating all fields even when `cfg`
+/// was constructed directly in Rust.
 pub fn emit_web_extension_manifest_json(
     cfg: &AppSceneManifestConfig,
     app_name: &str,
@@ -265,15 +321,19 @@ pub fn emit_web_extension_manifest_json(
         Some(n) => validate_non_empty_label("extension_name", n)?,
         None => validate_non_empty_label("app_name", app_name)?,
     };
+    let version = validate_extension_version(&cfg.extension_version)?;
+    let popup = validate_rel_asset_path("extension_popup", &cfg.extension_popup)?;
+    let service_worker =
+        validate_rel_asset_path("extension_service_worker", &cfg.extension_service_worker)?;
     let manifest: Value = json!({
         "manifest_version": 3,
         "name": resolved_name,
-        "version": cfg.extension_version,
+        "version": version,
         "action": {
-            "default_popup": cfg.extension_popup,
+            "default_popup": popup,
         },
         "background": {
-            "service_worker": cfg.extension_service_worker,
+            "service_worker": service_worker,
             "type": "module",
         },
     });
@@ -283,6 +343,39 @@ pub fn emit_web_extension_manifest_json(
             field: "manifest.json",
             reason: e.to_string(),
         })
+}
+
+/// Writes all 4 `[app_scene]` platform manifest artifacts into `out_dir` and returns their paths.
+pub fn write_app_scene_manifests(
+    out_dir: &Path,
+    cfg: &AppSceneManifestConfig,
+    app_name: &str,
+) -> Result<Vec<PathBuf>, AppSceneManifestError> {
+    fs::create_dir_all(out_dir)
+        .map_err(|e| AppSceneManifestError::Io(format!("{}: {e}", out_dir.display())))?;
+    let files = [
+        ("macos-info-plist-fragment.xml", emit_macos_info_plist_fragment(cfg)),
+        (
+            "ipados-visionos-info-plist-fragment.xml",
+            emit_ipados_visionos_info_plist_fragment(cfg),
+        ),
+        (
+            "android-activity-attrs.xml",
+            emit_android_manifest_activity_attrs(cfg),
+        ),
+        (
+            "web-extension-manifest.json",
+            emit_web_extension_manifest_json(cfg, app_name)?,
+        ),
+    ];
+    let mut written = Vec::with_capacity(files.len());
+    for (name, content) in files {
+        let path = out_dir.join(name);
+        fs::write(&path, content)
+            .map_err(|e| AppSceneManifestError::Io(format!("{}: {e}", path.display())))?;
+        written.push(path);
+    }
+    Ok(written)
 }
 
 #[cfg(test)]
@@ -305,7 +398,7 @@ presence = "adaptive"
 supports_multi_scene = true
 supports_pip = true
 extension_name = "Sync Companion"
-extension_version = "1.2.3"
+extension_version = "1.2.3.4"
 extension_popup = "ui/popup.html"
 extension_service_worker = "sw/background.js"
 "#,
@@ -316,7 +409,7 @@ extension_service_worker = "sw/background.js"
         assert!(full.supports_multi_scene);
         assert!(full.supports_pip);
         assert_eq!(full.extension_name.as_deref(), Some("Sync Companion"));
-        assert_eq!(full.extension_version, "1.2.3");
+        assert_eq!(full.extension_version, "1.2.3.4");
         assert_eq!(full.extension_popup, "ui/popup.html");
         assert_eq!(full.extension_service_worker, "sw/background.js");
     }
@@ -333,18 +426,15 @@ supports_pip = true
         )
         .unwrap();
 
-        assert_eq!(
-            emit_macos_info_plist_fragment(&adaptive),
-            "<key>LSUIElement</key>\n<true/>\n"
-        );
-        assert_eq!(
-            emit_ipados_visionos_info_plist_fragment(&adaptive),
-            "<key>UIApplicationSceneManifest</key>\n\
-             <dict>\n\
-             \t<key>UIApplicationSupportsMultipleScenes</key>\n\
-             \t<true/>\n\
-             </dict>\n"
-        );
+        let mac_plist = emit_macos_info_plist_fragment(&adaptive);
+        assert!(mac_plist.contains("<key>LSUIElement</key>\n<true/>"));
+        assert!(mac_plist.contains("<key>NSSupportsAutomaticTermination</key>\n<false/>"));
+
+        let ios_plist = emit_ipados_visionos_info_plist_fragment(&adaptive);
+        assert!(ios_plist.contains("<key>UIApplicationSupportsMultipleScenes</key>\n\t<true/>"));
+        assert!(ios_plist.contains("<key>UISceneConfigurations</key>"));
+        assert!(ios_plist.contains("<key>UIWindowSceneSessionRoleApplication</key>"));
+
         assert_eq!(
             emit_android_manifest_activity_attrs(&adaptive),
             "android:resizeableActivity=\"true\"\n\
@@ -352,29 +442,29 @@ supports_pip = true
              android:configChanges=\"screenSize|smallestScreenSize|screenLayout|orientation\"\n"
         );
 
-        let ext_json = emit_web_extension_manifest_json(&adaptive, "NVE Monitor").unwrap();
+        // PiP alone MUST still emit android:resizeableActivity="true" for Android 8–11 compatibility.
+        let pip_only = parse_app_scene_toml("[app_scene]\nsupports_pip = true\n").unwrap();
+        assert_eq!(
+            emit_android_manifest_activity_attrs(&pip_only),
+            "android:resizeableActivity=\"true\"\n\
+             android:supportsPictureInPicture=\"true\"\n\
+             android:configChanges=\"screenSize|smallestScreenSize|screenLayout|orientation\"\n"
+        );
+
+        // Special characters (", \, <, &, Unicode) are safely JSON-escaped.
+        let special_name = "NVE \"App\" <A&B> \\ 🚀";
+        let ext_json = emit_web_extension_manifest_json(&adaptive, special_name).unwrap();
         let parsed: Value = serde_json::from_str(&ext_json).expect("valid manifest.json");
         assert_eq!(parsed["manifest_version"], 3);
-        assert_eq!(parsed["name"], "NVE Monitor");
+        assert_eq!(parsed["name"], special_name);
         assert_eq!(parsed["version"], "0.1.0");
         assert_eq!(parsed["action"]["default_popup"], "popup.html");
         assert_eq!(parsed["background"]["service_worker"], "background.js");
         assert_eq!(parsed["background"]["type"], "module");
 
-        // Accessory also sets LSUIElement = true; Standard sets LSUIElement = false.
         let accessory = parse_app_scene_toml("[app_scene]\npresence = \"accessory\"\n").unwrap();
-        assert_eq!(
-            emit_macos_info_plist_fragment(&accessory),
-            "<key>LSUIElement</key>\n<true/>\n"
-        );
-        assert_eq!(
-            emit_ipados_visionos_info_plist_fragment(&accessory),
-            "<key>UIApplicationSceneManifest</key>\n\
-             <dict>\n\
-             \t<key>UIApplicationSupportsMultipleScenes</key>\n\
-             \t<false/>\n\
-             </dict>\n"
-        );
+        assert!(emit_macos_info_plist_fragment(&accessory).contains("<true/>"));
+        assert!(emit_ipados_visionos_info_plist_fragment(&accessory).contains("<false/>"));
         assert_eq!(
             emit_android_manifest_activity_attrs(&accessory),
             "android:resizeableActivity=\"false\"\n\
@@ -389,45 +479,58 @@ supports_pip = true
     }
 
     #[test]
-    fn rejects_invalid_presence_unknown_fields_and_bad_paths() {
-        let bad_presence = parse_app_scene_toml("[app_scene]\npresence = \"menubar\"\n")
-            .expect_err("unknown presence must fail");
+    fn rejects_invalid_presence_versions_schemes_and_direct_struct_fields() {
         assert!(matches!(
-            bad_presence,
-            AppSceneManifestError::InvalidPresence(ref s) if s == "menubar"
+            parse_app_scene_toml("[app_scene]\npresence = \"menubar\"\n"),
+            Err(AppSceneManifestError::InvalidPresence(ref s)) if s == "menubar"
+        ));
+        assert!(matches!(
+            parse_app_scene_toml("[app_scene]\npresense = \"adaptive\"\n"),
+            Err(AppSceneManifestError::TomlParse(_))
+        ));
+        assert!(matches!(
+            parse_app_scene_toml("[app_scene]\nsupports_pip = \"yes\"\n"),
+            Err(AppSceneManifestError::TomlParse(_))
         ));
 
-        let unknown_key = parse_app_scene_toml("[app_scene]\npresense = \"adaptive\"\n")
-            .expect_err("typo key must be rejected by deny_unknown_fields");
-        assert!(matches!(unknown_key, AppSceneManifestError::TomlParse(_)));
+        for bad_path in [
+            "../evil.html",
+            "/abs.html",
+            "https://evil.example/popup.html",
+            "popup.html?x=1",
+            "popup.html#frag",
+            "C:popup.html",
+        ] {
+            let direct = AppSceneManifestConfig {
+                extension_popup: bad_path.to_owned(),
+                ..Default::default()
+            };
+            assert!(
+                matches!(
+                    emit_web_extension_manifest_json(&direct, "App"),
+                    Err(AppSceneManifestError::InvalidField { field: "extension_popup", .. })
+                ),
+                "expected bad path '{bad_path}' to be rejected"
+            );
+        }
 
-        let bad_type = parse_app_scene_toml("[app_scene]\nsupports_pip = \"yes\"\n")
-            .expect_err("non-bool supports_pip must fail");
-        assert!(matches!(bad_type, AppSceneManifestError::TomlParse(_)));
+        for bad_ver in ["", "1.2.3.4.5", "65536.0", "1.2-beta", "1..2"] {
+            let direct = AppSceneManifestConfig {
+                extension_version: bad_ver.to_owned(),
+                ..Default::default()
+            };
+            assert!(
+                matches!(
+                    emit_web_extension_manifest_json(&direct, "App"),
+                    Err(AppSceneManifestError::InvalidField { field: "extension_version", .. })
+                ),
+                "expected bad version '{bad_ver}' to be rejected"
+            );
+        }
 
-        let traversal = parse_app_scene_toml("[app_scene]\nextension_popup = \"../evil.html\"\n")
-            .expect_err("path traversal must fail");
         assert!(matches!(
-            traversal,
-            AppSceneManifestError::InvalidField { field: "extension_popup", .. }
-        ));
-
-        let empty_sw = parse_app_scene_toml("[app_scene]\nextension_service_worker = \"  \"\n")
-            .expect_err("empty service worker must fail");
-        assert!(matches!(
-            empty_sw,
-            AppSceneManifestError::InvalidField {
-                field: "extension_service_worker",
-                ..
-            }
-        ));
-
-        let empty_name =
-            emit_web_extension_manifest_json(&AppSceneManifestConfig::default(), "   ")
-                .expect_err("blank app name must fail");
-        assert!(matches!(
-            empty_name,
-            AppSceneManifestError::InvalidField { field: "app_name", .. }
+            emit_web_extension_manifest_json(&AppSceneManifestConfig::default(), "   "),
+            Err(AppSceneManifestError::InvalidField { field: "app_name", .. })
         ));
     }
 }

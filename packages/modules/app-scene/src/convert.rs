@@ -4,10 +4,12 @@
 use nve_abi::SurfaceId;
 use nve_host_services::ServiceError;
 use nve_interop::{
-    AppPresence as InteropPresence, DismissPolicy as InteropDismiss, FlyoutAnchor,
-    FlyoutChrome as InteropChrome, FlyoutEdge as InteropEdge, FlyoutSizing as InteropSizing,
-    SceneState as InteropSceneState, SurfaceMaterial as InteropMaterial, SurfacePresentation,
-    WindowDescriptor, WindowError, WindowFlags, WindowRect, WindowState,
+    compute_flyout_rect, AppPresence as InteropPresence, BarEdge, DismissPolicy as InteropDismiss,
+    FlyoutAnchor, FlyoutChrome as InteropChrome, FlyoutEdge as InteropEdge,
+    FlyoutSizing as InteropSizing, SceneState as InteropSceneState,
+    SurfaceMaterial as InteropMaterial, SurfacePresentation, ToggleDebounce, WindowDescriptor,
+    WindowError, WindowFlags, WindowManager, WindowRect, WindowState,
+    DEFAULT_FLYOUT_ANCHOR_GAP_PX, DEFAULT_FLYOUT_SCREEN_MARGIN_PX,
 };
 
 use crate::generated::{
@@ -254,4 +256,93 @@ pub fn spec_to_presentation(
             })
         }
     }
+}
+
+/// Allocates the next non-zero unused [`SurfaceId`] against `wm`.
+pub fn alloc_surface_id_in(
+    wm: &WindowManager,
+    next_surface_raw: &mut u32,
+) -> Result<SurfaceId, ServiceError> {
+    loop {
+        let raw = *next_surface_raw;
+        *next_surface_raw = next_surface_raw
+            .checked_add(1)
+            .ok_or_else(|| ServiceError::InternalError("surface_id space exhausted".to_owned()))?;
+        if let Some(sid) = SurfaceId::from_raw(raw)
+            && !wm.contains(sid)
+        {
+            return Ok(sid);
+        }
+    }
+}
+
+/// Records an outside-click flyout dismissal in `debounce` at `now_ns`.
+#[inline]
+pub fn record_flyout_dismissal_in(
+    debounce: &mut ToggleDebounce,
+    now_ns: u64,
+    anchor_rect: Option<ScreenRect>,
+) {
+    debounce.record_dismissal(now_ns, anchor_rect.map(rect_to_interop));
+}
+
+/// Returns the current [`ScreenRect`] bounds of `sid` in `wm`, if open.
+#[inline]
+pub fn surface_bounds_in(wm: &WindowManager, sid: SurfaceId) -> Option<ScreenRect> {
+    wm.get(sid).map(|w| {
+        let b = w.descriptor.bounds;
+        ScreenRect::new(b.x, b.y, b.width, b.height)
+    })
+}
+
+/// Reanchors flyout `sid` inside `wm` and computes its clamped bounds within `work`.
+pub fn compute_reanchored_flyout_bounds(
+    wm: &mut WindowManager,
+    sid: SurfaceId,
+    anchor: FlyoutAnchor,
+    edge: InteropEdge,
+    work: WindowRect,
+) -> Result<WindowRect, ServiceError> {
+    if let FlyoutAnchor::SurfaceRect { surface_id: pid, .. } = anchor
+        && !wm.contains(pid)
+    {
+        return Err(ServiceError::InvalidArg(format!(
+            "parent surface {} not found",
+            pid.raw()
+        )));
+    }
+    wm.reanchor_flyout(sid, anchor, edge).map_err(map_wm_error)?;
+    let current_bounds = wm.get(sid).map(|w| w.descriptor.bounds).unwrap_or_default();
+    let anchor_screen_rect = match anchor {
+        FlyoutAnchor::StatusItem { fallback_rect, .. } => fallback_rect,
+        FlyoutAnchor::ScreenRect(r) => Some(r),
+        FlyoutAnchor::SurfaceRect {
+            surface_id: pid,
+            rect,
+        } => wm.get(pid).map(|p| {
+            WindowRect::new(
+                p.descriptor.bounds.x + rect.x,
+                p.descriptor.bounds.y + rect.y,
+                rect.width,
+                rect.height,
+            )
+        }),
+    };
+    let next_bounds = if let Some(anchor_rect) = anchor_screen_rect {
+        compute_flyout_rect(
+            anchor_rect,
+            current_bounds.width,
+            current_bounds.height,
+            work,
+            edge,
+            BarEdge::Unknown,
+            DEFAULT_FLYOUT_ANCHOR_GAP_PX,
+            DEFAULT_FLYOUT_SCREEN_MARGIN_PX,
+        )
+    } else {
+        current_bounds
+    };
+    wm.set_bounds(sid, next_bounds).map_err(map_wm_error)?;
+    let _ = wm.drain_events();
+    Ok(wm.get(sid).map(|w| w.descriptor.bounds).unwrap_or(next_bounds))
 }

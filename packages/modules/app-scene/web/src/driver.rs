@@ -125,8 +125,12 @@ pub fn clamp_extension_popup_size(
     Size2f::new(safe_w.clamp(min_w, max_w), safe_h.clamp(min_h, max_h))
 }
 
-/// Parses a non-negative integer badge count for `navigator.setAppBadge(count)`.
-/// Returns `None` for non-numeric indicator badges (which invoke flag-only `navigator.setAppBadge()`).
+/// Maximum integer safely representable in IEEE-754 double precision (`Number.MAX_SAFE_INTEGER`).
+const JS_MAX_SAFE_INTEGER: u64 = (1u64 << 53) - 1;
+
+/// Parses a non-negative integer badge count safe for `navigator.setAppBadge(count)`.
+/// Returns `None` for non-numeric indicator badges or values exceeding JS `Number.MAX_SAFE_INTEGER`
+/// (which fall back to flag-only `navigator.setAppBadge()`).
 #[must_use]
 #[inline]
 pub fn parse_navigator_badge_count(label: &str) -> Option<u64> {
@@ -134,7 +138,7 @@ pub fn parse_navigator_badge_count(label: &str) -> Option<u64> {
     if trimmed.is_empty() || !trimmed.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    trimmed.parse::<u64>().ok()
+    trimmed.parse::<u64>().ok().filter(|&n| n <= JS_MAX_SAFE_INTEGER)
 }
 
 /// Pure constructor converting `window.screen`, `window.visualViewport`, and `devicePixelRatio`
@@ -221,6 +225,8 @@ pub trait WebSceneDriver: Send + Sync {
         transient: bool,
     ) -> Result<(), ServiceError>;
     fn close_surface(&self, surface_id: SurfaceId, role: SurfaceRole);
+    /// Closes and removes all platform handles owned by this driver instance on teardown.
+    fn close_all(&self) {}
     fn focus_surface(&self, surface_id: SurfaceId, role: SurfaceRole) -> Result<(), ServiceError>;
     fn set_surface_title(
         &self,

@@ -1,19 +1,41 @@
 //! Live `wasm32` browser JS bindings for [`crate::driver::WebSceneDriver`].
 
+use std::sync::Once;
+
 use nve_abi::SurfaceId;
 use nve_app_scene::{DisplayInfo, ScreenRect, Size2f, SurfaceRole};
 use nve_host_services::ServiceError;
+use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 
 use crate::driver::{
-    clamp_extension_popup_size, display_info_from_web_metrics, WebEnvironmentCaps, WebSceneDriver,
+    clamp_extension_popup_size, display_info_from_web_metrics, parse_navigator_badge_count,
+    WebEnvironmentCaps, WebSceneDriver,
 };
 
 #[wasm_bindgen(inline_js = "
+let nveNativeCloseCallback = null;
+
+export function nve_web_app_scene_set_close_callback(cb) {
+  nveNativeCloseCallback = cb;
+}
+
+function nveNotifyNativeClose(instance_id, surface_id, dismissed_outside) {
+  try {
+    if (typeof nveNativeCloseCallback === 'function') {
+      nveNativeCloseCallback(instance_id >>> 0, surface_id >>> 0, !!dismissed_outside);
+    }
+  } catch (_) {}
+}
+
 function nveSceneMap() {
   if (typeof window === 'undefined') return null;
   if (!window.__nveAppSceneHandles) window.__nveAppSceneHandles = new Map();
   return window.__nveAppSceneHandles;
+}
+
+function nveKey(instance_id, surface_id) {
+  return (instance_id >>> 0) + ':' + (surface_id >>> 0);
 }
 
 function nveExtAction() {
@@ -36,7 +58,10 @@ export function nve_web_app_scene_probe_caps() {
     if (action) bits |= 2; // WEB_CAP_EXTENSION_ACTION
     const proto = (window.location && window.location.protocol) || '';
     const isExtOrigin = proto === 'chrome-extension:' || proto === 'moz-extension:' || proto === 'safari-web-extension:';
-    if (isExtOrigin && (action || (typeof chrome !== 'undefined' && chrome && chrome.runtime))) {
+    const hasRuntime =
+      (typeof chrome !== 'undefined' && chrome && chrome.runtime) ||
+      (typeof browser !== 'undefined' && browser && browser.runtime);
+    if (isExtOrigin && (action || hasRuntime)) {
       bits |= 4; // WEB_CAP_EXTENSION_POPUP
     }
     if (window.documentPictureInPicture && typeof window.documentPictureInPicture.requestWindow === 'function') {
@@ -58,7 +83,7 @@ export function nve_web_app_scene_probe_caps() {
   }
 }
 
-export function nve_web_app_scene_set_badge(has_label, label) {
+export function nve_web_app_scene_set_badge(has_label, label, has_numeric_count, numeric_count) {
   try {
     const action = nveExtAction();
     if (action) {
@@ -74,13 +99,9 @@ export function nve_web_app_scene_set_badge(has_label, label) {
         }
         return 0;
       }
-      const trimmed = String(label).trim();
-      let r;
-      if (/^[0-9]+$/.test(trimmed)) {
-        r = navigator.setAppBadge(Number(trimmed));
-      } else {
-        r = navigator.setAppBadge();
-      }
+      const r = has_numeric_count
+        ? navigator.setAppBadge(numeric_count)
+        : navigator.setAppBadge();
       if (r && typeof r.catch === 'function') r.catch(() => {});
       return 0;
     }
@@ -108,19 +129,19 @@ export function nve_web_app_scene_resize_extension_popup(w, h) {
   }
 }
 
-export function nve_web_app_scene_open_secondary(surface_id, title, w, h) {
+export function nve_web_app_scene_open_secondary(instance_id, surface_id, title, w, h) {
   try {
     if (typeof window === 'undefined' || typeof window.open !== 'function') return -2;
     const cw = Math.max(1, Math.round(w));
     const ch = Math.max(1, Math.round(h));
-    const target = 'nve-surface-' + surface_id;
+    const target = 'nve-surface-' + (instance_id >>> 0) + '-' + (surface_id >>> 0);
     const features = 'popup=yes,width=' + cw + ',height=' + ch + ',resizable=yes,scrollbars=yes';
     const popup = window.open('', target, features);
     if (!popup) return -3; // popup blocked
     try {
       if (popup.document) {
         popup.document.title = title;
-        const rootId = 'nve-popup-root-' + surface_id;
+        const rootId = 'nve-popup-root-' + (instance_id >>> 0) + '-' + (surface_id >>> 0);
         if (!popup.document.getElementById(rootId) && popup.document.body) {
           const div = popup.document.createElement('div');
           div.id = rootId;
@@ -129,10 +150,18 @@ export function nve_web_app_scene_open_secondary(surface_id, title, w, h) {
       }
     } catch (_) {}
     const map = nveSceneMap();
+    const key = nveKey(instance_id, surface_id);
     if (map) {
-      map.set(surface_id, { kind: 'window', handle: popup });
+      const entry = { kind: 'window', handle: popup, closed: false };
+      map.set(key, entry);
       try {
-        popup.addEventListener('beforeunload', () => { map.delete(surface_id); }, { once: true });
+        popup.addEventListener('beforeunload', () => {
+          if (map.get(key) === entry) {
+            map.delete(key);
+            entry.closed = true;
+            nveNotifyNativeClose(instance_id, surface_id, false);
+          }
+        }, { once: true });
       } catch (_) {}
     }
     return 0;
@@ -141,7 +170,7 @@ export function nve_web_app_scene_open_secondary(surface_id, title, w, h) {
   }
 }
 
-export function nve_web_app_scene_open_pip(surface_id, title, w, h) {
+export function nve_web_app_scene_open_pip(instance_id, surface_id, title, w, h) {
   try {
     if (typeof window === 'undefined' || !window.documentPictureInPicture ||
         typeof window.documentPictureInPicture.requestWindow !== 'function') {
@@ -150,12 +179,13 @@ export function nve_web_app_scene_open_pip(surface_id, title, w, h) {
     const cw = Math.max(1, Math.round(w));
     const ch = Math.max(1, Math.round(h));
     const map = nveSceneMap();
+    const key = nveKey(instance_id, surface_id);
     const pending = { kind: 'pip', handle: null, closed: false };
-    if (map) map.set(surface_id, pending);
+    if (map) map.set(key, pending);
     const promise = window.documentPictureInPicture.requestWindow({ width: cw, height: ch });
     if (promise && typeof promise.then === 'function') {
       promise.then((pipWin) => {
-        if (pending.closed) {
+        if (pending.closed || (map && map.get(key) !== pending)) {
           try { pipWin.close(); } catch (_) {}
           return;
         }
@@ -163,7 +193,7 @@ export function nve_web_app_scene_open_pip(surface_id, title, w, h) {
         try {
           if (pipWin.document) {
             pipWin.document.title = title;
-            const rootId = 'nve-pip-root-' + surface_id;
+            const rootId = 'nve-pip-root-' + (instance_id >>> 0) + '-' + (surface_id >>> 0);
             if (!pipWin.document.getElementById(rootId) && pipWin.document.body) {
               const div = pipWin.document.createElement('div');
               div.id = rootId;
@@ -171,11 +201,19 @@ export function nve_web_app_scene_open_pip(surface_id, title, w, h) {
             }
           }
           pipWin.addEventListener('pagehide', () => {
-            if (map) map.delete(surface_id);
+            if (map && map.get(key) === pending) {
+              map.delete(key);
+              pending.closed = true;
+              nveNotifyNativeClose(instance_id, surface_id, false);
+            }
           }, { once: true });
         } catch (_) {}
       }).catch(() => {
-        if (map && map.get(surface_id) === pending) map.delete(surface_id);
+        if (map && map.get(key) === pending) {
+          map.delete(key);
+          pending.closed = true;
+          nveNotifyNativeClose(instance_id, surface_id, false);
+        }
       });
     }
     return 0;
@@ -184,61 +222,102 @@ export function nve_web_app_scene_open_pip(surface_id, title, w, h) {
   }
 }
 
-export function nve_web_app_scene_open_popover(surface_id, x, y, w, h, transient) {
+export function nve_web_app_scene_open_popover(instance_id, surface_id, x, y, w, h, transient) {
   try {
     if (typeof document === 'undefined' || !document.body) return -2;
     const map = nveSceneMap();
-    const id = 'nve-flyout-root-' + surface_id;
+    const key = nveKey(instance_id, surface_id);
+    const id = 'nve-flyout-root-' + (instance_id >>> 0) + '-' + (surface_id >>> 0);
     let el = document.getElementById(id);
-    if (!el) {
-      el = document.createElement('div');
-      el.id = id;
-      el.setAttribute('data-nve-app-scene-flyout', String(surface_id));
-      el.setAttribute('popover', transient ? 'auto' : 'manual');
-      document.body.appendChild(el);
+    if (el && el.parentNode) {
+      el.parentNode.removeChild(el);
     }
+    el = document.createElement('div');
+    el.id = id;
+    el.setAttribute('data-nve-app-scene-instance', String(instance_id >>> 0));
+    el.setAttribute('data-nve-app-scene-flyout', String(surface_id >>> 0));
+    el.setAttribute('popover', transient ? 'auto' : 'manual');
     el.style.position = 'fixed';
     el.style.margin = '0';
     el.style.left = Math.round(x) + 'px';
     el.style.top = Math.round(y) + 'px';
     el.style.width = Math.max(1, Math.round(w)) + 'px';
     el.style.height = Math.max(1, Math.round(h)) + 'px';
+    document.body.appendChild(el);
+    const entry = { kind: 'popover', handle: el, closed: false };
+    if (map) map.set(key, entry);
+    if (transient) {
+      try {
+        el.addEventListener('toggle', (ev) => {
+          if (ev && ev.newState === 'closed' && map && map.get(key) === entry) {
+            map.delete(key);
+            entry.closed = true;
+            if (el.parentNode) el.parentNode.removeChild(el);
+            nveNotifyNativeClose(instance_id, surface_id, true);
+          }
+        });
+      } catch (_) {}
+    }
     if (typeof el.showPopover === 'function') {
       try { el.showPopover(); } catch (_) {}
     }
-    if (map) map.set(surface_id, { kind: 'popover', handle: el });
     return 0;
   } catch (_) {
     return -1;
   }
 }
 
-export function nve_web_app_scene_close(surface_id) {
+function nveCloseEntry(entry) {
+  if (!entry) return;
+  entry.closed = true;
+  if (entry.kind === 'window' || entry.kind === 'pip') {
+    if (entry.handle && typeof entry.handle.close === 'function') entry.handle.close();
+  } else if (entry.kind === 'popover' && entry.handle) {
+    if (typeof entry.handle.hidePopover === 'function') {
+      try { entry.handle.hidePopover(); } catch (_) {}
+    }
+    if (entry.handle.parentNode) entry.handle.parentNode.removeChild(entry.handle);
+  }
+}
+
+export function nve_web_app_scene_close(instance_id, surface_id) {
   try {
     const map = nveSceneMap();
     if (!map) return;
-    const entry = map.get(surface_id);
-    map.delete(surface_id);
-    if (!entry) return;
-    entry.closed = true;
-    if (entry.kind === 'window' || entry.kind === 'pip') {
-      if (entry.handle && typeof entry.handle.close === 'function') entry.handle.close();
-    } else if (entry.kind === 'popover' && entry.handle) {
-      if (typeof entry.handle.hidePopover === 'function') {
-        try { entry.handle.hidePopover(); } catch (_) {}
-      }
-      if (entry.handle.parentNode) entry.handle.parentNode.removeChild(entry.handle);
+    const key = nveKey(instance_id, surface_id);
+    const entry = map.get(key);
+    map.delete(key);
+    nveCloseEntry(entry);
+  } catch (_) {}
+}
+
+export function nve_web_app_scene_close_all(instance_id) {
+  try {
+    const map = nveSceneMap();
+    if (!map) return;
+    const prefix = (instance_id >>> 0) + ':';
+    const keys = [];
+    for (const k of map.keys()) {
+      if (typeof k === 'string' && k.startsWith(prefix)) keys.push(k);
+    }
+    for (const k of keys) {
+      const entry = map.get(k);
+      map.delete(k);
+      nveCloseEntry(entry);
     }
   } catch (_) {}
 }
 
-export function nve_web_app_scene_focus(surface_id) {
+export function nve_web_app_scene_focus(instance_id, surface_id, is_primary) {
   try {
     const map = nveSceneMap();
-    const entry = map ? map.get(surface_id) : null;
+    const entry = map ? map.get(nveKey(instance_id, surface_id)) : null;
     if (!entry || !entry.handle) {
-      if (typeof window !== 'undefined' && typeof window.focus === 'function') window.focus();
-      return true;
+      if (is_primary && typeof window !== 'undefined' && typeof window.focus === 'function') {
+        window.focus();
+        return true;
+      }
+      return is_primary;
     }
     if (typeof entry.handle.focus === 'function') entry.handle.focus();
     return true;
@@ -247,16 +326,19 @@ export function nve_web_app_scene_focus(surface_id) {
   }
 }
 
-export function nve_web_app_scene_set_title(surface_id, title) {
+export function nve_web_app_scene_set_title(instance_id, surface_id, is_primary, title) {
   try {
+    if (is_primary) {
+      if (typeof document !== 'undefined') {
+        document.title = title;
+        return true;
+      }
+      return false;
+    }
     const map = nveSceneMap();
-    const entry = map ? map.get(surface_id) : null;
+    const entry = map ? map.get(nveKey(instance_id, surface_id)) : null;
     if (entry && (entry.kind === 'window' || entry.kind === 'pip') && entry.handle && entry.handle.document) {
       entry.handle.document.title = title;
-      return true;
-    }
-    if (typeof document !== 'undefined') {
-      document.title = title;
       return true;
     }
     return false;
@@ -265,10 +347,10 @@ export function nve_web_app_scene_set_title(surface_id, title) {
   }
 }
 
-export function nve_web_app_scene_set_bounds(surface_id, x, y, w, h) {
+export function nve_web_app_scene_set_bounds(instance_id, surface_id, x, y, w, h) {
   try {
     const map = nveSceneMap();
-    const entry = map ? map.get(surface_id) : null;
+    const entry = map ? map.get(nveKey(instance_id, surface_id)) : null;
     if (!entry || !entry.handle) return false;
     if (entry.kind === 'popover') {
       entry.handle.style.left = Math.round(x) + 'px';
@@ -310,12 +392,31 @@ export function nve_web_app_scene_read_display(out) {
 }
 ")]
 extern "C" {
+    fn nve_web_app_scene_set_close_callback(cb: &JsValue);
     fn nve_web_app_scene_probe_caps() -> u32;
-    fn nve_web_app_scene_set_badge(has_label: bool, label: &str) -> i32;
+    fn nve_web_app_scene_set_badge(
+        has_label: bool,
+        label: &str,
+        has_numeric_count: bool,
+        numeric_count: f64,
+    ) -> i32;
     fn nve_web_app_scene_resize_extension_popup(w: f32, h: f32) -> bool;
-    fn nve_web_app_scene_open_secondary(surface_id: u32, title: &str, w: f32, h: f32) -> i32;
-    fn nve_web_app_scene_open_pip(surface_id: u32, title: &str, w: f32, h: f32) -> i32;
+    fn nve_web_app_scene_open_secondary(
+        instance_id: u32,
+        surface_id: u32,
+        title: &str,
+        w: f32,
+        h: f32,
+    ) -> i32;
+    fn nve_web_app_scene_open_pip(
+        instance_id: u32,
+        surface_id: u32,
+        title: &str,
+        w: f32,
+        h: f32,
+    ) -> i32;
     fn nve_web_app_scene_open_popover(
+        instance_id: u32,
         surface_id: u32,
         x: f32,
         y: f32,
@@ -323,16 +424,52 @@ extern "C" {
         h: f32,
         transient: bool,
     ) -> i32;
-    fn nve_web_app_scene_close(surface_id: u32);
-    fn nve_web_app_scene_focus(surface_id: u32) -> bool;
-    fn nve_web_app_scene_set_title(surface_id: u32, title: &str) -> bool;
-    fn nve_web_app_scene_set_bounds(surface_id: u32, x: f32, y: f32, w: f32, h: f32) -> bool;
+    fn nve_web_app_scene_close(instance_id: u32, surface_id: u32);
+    fn nve_web_app_scene_close_all(instance_id: u32);
+    fn nve_web_app_scene_focus(instance_id: u32, surface_id: u32, is_primary: bool) -> bool;
+    fn nve_web_app_scene_set_title(
+        instance_id: u32,
+        surface_id: u32,
+        is_primary: bool,
+        title: &str,
+    ) -> bool;
+    fn nve_web_app_scene_set_bounds(
+        instance_id: u32,
+        surface_id: u32,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+    ) -> bool;
     fn nve_web_app_scene_read_display(out: &mut [f32]) -> bool;
 }
 
-/// Live `wasm32` browser [`WebSceneDriver`] backed by Web, Extension, and Document PiP APIs.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct BrowserSceneDriver;
+static INIT_CLOSE_CALLBACK: Once = Once::new();
+
+fn ensure_close_callback_installed() {
+    INIT_CLOSE_CALLBACK.call_once(|| {
+        let cb = Closure::<dyn Fn(u32, u32, bool)>::new(|instance_id, surface_id, dismissed| {
+            crate::dispatch_native_surface_closed(instance_id, surface_id, dismissed);
+        });
+        nve_web_app_scene_set_close_callback(cb.as_ref());
+        cb.forget();
+    });
+}
+
+/// Live `wasm32` browser [`WebSceneDriver`] backed by Web, Extension, and Document PiP APIs,
+/// strictly scoped to one `WebAppScene` instance ID (`[INV:web-multi-surface-isolation]`).
+#[derive(Debug, Clone, Copy)]
+pub struct BrowserSceneDriver {
+    instance_id: u32,
+}
+
+impl BrowserSceneDriver {
+    #[must_use]
+    pub fn new(instance_id: u32) -> Self {
+        ensure_close_callback_installed();
+        Self { instance_id }
+    }
+}
 
 impl WebSceneDriver for BrowserSceneDriver {
     #[inline]
@@ -342,8 +479,11 @@ impl WebSceneDriver for BrowserSceneDriver {
 
     fn set_badge(&self, label: Option<&str>) -> Result<(), ServiceError> {
         let rc = match label {
-            Some(text) => nve_web_app_scene_set_badge(true, text),
-            None => nve_web_app_scene_set_badge(false, ""),
+            Some(text) => match parse_navigator_badge_count(text) {
+                Some(count) => nve_web_app_scene_set_badge(true, text, true, count as f64),
+                None => nve_web_app_scene_set_badge(true, text, false, 0.0),
+            },
+            None => nve_web_app_scene_set_badge(false, "", false, 0.0),
         };
         match rc {
             0 => Ok(()),
@@ -368,7 +508,13 @@ impl WebSceneDriver for BrowserSceneDriver {
         width: f32,
         height: f32,
     ) -> Result<(), ServiceError> {
-        match nve_web_app_scene_open_secondary(surface_id.raw(), title, width, height) {
+        match nve_web_app_scene_open_secondary(
+            self.instance_id,
+            surface_id.raw(),
+            title,
+            width,
+            height,
+        ) {
             0 => Ok(()),
             -2 => Err(ServiceError::Unsupported),
             -3 => Err(ServiceError::PermissionDenied),
@@ -383,7 +529,7 @@ impl WebSceneDriver for BrowserSceneDriver {
         width: f32,
         height: f32,
     ) -> Result<(), ServiceError> {
-        match nve_web_app_scene_open_pip(surface_id.raw(), title, width, height) {
+        match nve_web_app_scene_open_pip(self.instance_id, surface_id.raw(), title, width, height) {
             0 => Ok(()),
             -2 => Err(ServiceError::Unsupported),
             _ => Err(ServiceError::InternalError(
@@ -399,6 +545,7 @@ impl WebSceneDriver for BrowserSceneDriver {
         transient: bool,
     ) -> Result<(), ServiceError> {
         match nve_web_app_scene_open_popover(
+            self.instance_id,
             surface_id.raw(),
             bounds.x,
             bounds.y,
@@ -413,11 +560,16 @@ impl WebSceneDriver for BrowserSceneDriver {
     }
 
     fn close_surface(&self, surface_id: SurfaceId, _role: SurfaceRole) {
-        nve_web_app_scene_close(surface_id.raw());
+        nve_web_app_scene_close(self.instance_id, surface_id.raw());
     }
 
-    fn focus_surface(&self, surface_id: SurfaceId, _role: SurfaceRole) -> Result<(), ServiceError> {
-        if nve_web_app_scene_focus(surface_id.raw()) {
+    fn close_all(&self) {
+        nve_web_app_scene_close_all(self.instance_id);
+    }
+
+    fn focus_surface(&self, surface_id: SurfaceId, role: SurfaceRole) -> Result<(), ServiceError> {
+        if nve_web_app_scene_focus(self.instance_id, surface_id.raw(), role == SurfaceRole::Primary)
+        {
             Ok(())
         } else {
             Err(ServiceError::Unsupported)
@@ -427,10 +579,15 @@ impl WebSceneDriver for BrowserSceneDriver {
     fn set_surface_title(
         &self,
         surface_id: SurfaceId,
-        _role: SurfaceRole,
+        role: SurfaceRole,
         title: &str,
     ) -> Result<(), ServiceError> {
-        if nve_web_app_scene_set_title(surface_id.raw(), title) {
+        if nve_web_app_scene_set_title(
+            self.instance_id,
+            surface_id.raw(),
+            role == SurfaceRole::Primary,
+            title,
+        ) {
             Ok(())
         } else {
             Err(ServiceError::Unsupported)
@@ -440,21 +597,19 @@ impl WebSceneDriver for BrowserSceneDriver {
     fn set_surface_bounds(
         &self,
         surface_id: SurfaceId,
-        role: SurfaceRole,
+        _role: SurfaceRole,
         bounds: ScreenRect,
     ) -> Result<ScreenRect, ServiceError> {
-        let caps = self.environment_caps();
-        if role == SurfaceRole::AnchoredFlyout && caps.is_extension_mode() {
-            let clamped = self.apply_extension_popup_size(bounds.width, bounds.height)?;
-            return Ok(ScreenRect::new(0.0, 0.0, clamped.width, clamped.height));
-        }
-        let _ = nve_web_app_scene_set_bounds(
+        if !nve_web_app_scene_set_bounds(
+            self.instance_id,
             surface_id.raw(),
             bounds.x,
             bounds.y,
             bounds.width,
             bounds.height,
-        );
+        ) {
+            return Err(ServiceError::Unsupported);
+        }
         Ok(bounds)
     }
 

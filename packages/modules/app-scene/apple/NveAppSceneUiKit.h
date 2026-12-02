@@ -2,7 +2,7 @@
 
 #include <TargetConditionals.h>
 
-#if !TARGET_OS_OSX
+#if !TARGET_OS_OSX || defined(NVE_APP_SCENE_UIKIT_HOST_TEST)
 
 #include <nve/app_scene/AppSceneHybridSpec.generated.hpp>
 
@@ -14,6 +14,8 @@
 #include <unordered_map>
 #include <vector>
 
+struct NveAppSceneUiKitHost;
+
 namespace nve::app_scene::apple {
 
 /// iOS / iPadOS / visionOS UIKit Direct-FFI `app-scene` host leaf backed by
@@ -21,8 +23,11 @@ namespace nve::app_scene::apple {
 /// `UIWindowScene` / `requestSceneSessionActivation`, `UNUserNotificationCenter.setBadgeCount`).
 class UiKitAppSceneHost final : public nve::hybrid::HybridAppSceneHost {
  public:
-  UiKitAppSceneHost() = default;
-  ~UiKitAppSceneHost() override = default;
+  UiKitAppSceneHost();
+  ~UiKitAppSceneHost() override;
+
+  UiKitAppSceneHost(const UiKitAppSceneHost&) = delete;
+  UiKitAppSceneHost& operator=(const UiKitAppSceneHost&) = delete;
 
   void setEventSink(NveDirectEventSink sink) noexcept;
 
@@ -50,20 +55,26 @@ class UiKitAppSceneHost final : public nve::hybrid::HybridAppSceneHost {
   struct SurfaceRecord {
     uint32_t id{};
     std::string key;
+    std::string title;
     bool singleton{};
     bool hibernateOnDismiss{};
     bool closePending{};
     nve::hybrid::SurfaceRole role{nve::hybrid::SurfaceRole::Primary};
     nve::hybrid::SceneState state{nve::hybrid::SceneState::Normal};
+    nve::hybrid::DismissPolicy dismiss{nve::hybrid::DismissPolicy::Manual};
+    nve::hybrid::FlyoutEdge preferredEdge{nve::hybrid::FlyoutEdge::Auto};
+    std::optional<nve::hybrid::ScreenRect> anchorRect;
     nve::hybrid::ScreenRect bounds{};
   };
 
   static void onNativeDismissed(void* ctx, uint32_t surface_id) noexcept;
   void handleNativeDismissed(uint32_t surface_id) noexcept;
+  int32_t realizeSurface(uint32_t surface_id, const SurfaceRecord& rec) noexcept;
   uint32_t openOrReuse(const nve::hybrid::SurfaceOpenSpec& spec);
   void emitLifecycle(uint32_t surface_id, nve::hybrid::SurfaceLifecycleKind kind) noexcept;
   void emitState(uint32_t surface_id, nve::hybrid::SceneState state) noexcept;
 
+  NveAppSceneUiKitHost* core_host_{nullptr};
   std::mutex mu_;
   NveDirectEventSink sink_{nullptr, nullptr};
   uint32_t next_surface_id_{1u};
@@ -73,4 +84,4 @@ class UiKitAppSceneHost final : public nve::hybrid::HybridAppSceneHost {
 
 }  // namespace nve::app_scene::apple
 
-#endif  // !TARGET_OS_OSX
+#endif  // !TARGET_OS_OSX || defined(NVE_APP_SCENE_UIKIT_HOST_TEST)

@@ -18,20 +18,15 @@ extern "C" {
 #define NVE_APP_SCENE_UIKIT_IO_ERROR (-7)
 #define NVE_APP_SCENE_UIKIT_INTERNAL_ERROR (-8)
 
-/* Role discriminants matching `SurfaceRole` (`app_scene.nve.rs`). */
-#define NVE_APP_SCENE_ROLE_PRIMARY 1u
-#define NVE_APP_SCENE_ROLE_SECONDARY 2u
-#define NVE_APP_SCENE_ROLE_FLOATING_PANEL 3u
-#define NVE_APP_SCENE_ROLE_PICTURE_IN_PICTURE 4u
-#define NVE_APP_SCENE_ROLE_ANCHORED_FLYOUT 5u
-#define NVE_APP_SCENE_ROLE_SHEET 6u
-
 /* Flyout edge discriminants matching `FlyoutEdge` (`app_scene.nve.rs`). */
 #define NVE_APP_SCENE_EDGE_AUTO 0u
 #define NVE_APP_SCENE_EDGE_TOP 1u
 #define NVE_APP_SCENE_EDGE_BOTTOM 2u
 #define NVE_APP_SCENE_EDGE_LEFT 3u
 #define NVE_APP_SCENE_EDGE_RIGHT 4u
+
+/* Opaque host-scoped token owning all presented popovers/sheets for one `UiKitAppSceneHost`. */
+typedef struct NveAppSceneUiKitHost NveAppSceneUiKitHost;
 
 typedef struct NveAppSceneUiKitCapabilities {
   bool supports_multi_surface;
@@ -68,6 +63,12 @@ typedef struct NveAppSceneUiKitRect {
 
 typedef void (*nve_app_scene_uikit_dismiss_cb)(void* ctx, uint32_t surface_id);
 
+/* Allocates an owned per-host presentation registry token (released with `host_destroy`). */
+NveAppSceneUiKitHost* nve_app_scene_uikit_host_create(void);
+
+/* Synchronously detaches all dismiss callbacks and schedules dismissal of active presentations. */
+void nve_app_scene_uikit_host_destroy(NveAppSceneUiKitHost* host);
+
 /* Queries live UIKit/iPadOS/visionOS scene capabilities honestly. */
 void nve_app_scene_uikit_capabilities(NveAppSceneUiKitCapabilities* out_caps);
 
@@ -87,6 +88,7 @@ int32_t nve_app_scene_uikit_request_secondary_scene(
 /* Presents a native `UIPopoverPresentationController` anchored to `anchor_rect` in the active
  * foreground `UIWindowScene`'s root view controller (iPadOS / visionOS). */
 int32_t nve_app_scene_uikit_present_popover(
+    NveAppSceneUiKitHost* host,
     uint32_t surface_id,
     NveAppSceneUiKitRect anchor_rect,
     float width,
@@ -96,12 +98,16 @@ int32_t nve_app_scene_uikit_present_popover(
     nve_app_scene_uikit_dismiss_cb on_dismiss,
     void* dismiss_ctx);
 
-/* Updates the anchor rect / content size of an already presented popover. */
+/* Updates the anchor rect / arrow direction of an already presented popover owned by `host`. */
 int32_t nve_app_scene_uikit_reanchor_popover(
-    uint32_t surface_id, NveAppSceneUiKitRect anchor_rect, uint8_t preferred_edge);
+    NveAppSceneUiKitHost* host,
+    uint32_t surface_id,
+    NveAppSceneUiKitRect anchor_rect,
+    uint8_t preferred_edge);
 
 /* Presents a native `UISheetPresentationController` modal sheet on the active root VC. */
 int32_t nve_app_scene_uikit_present_sheet(
+    NveAppSceneUiKitHost* host,
     uint32_t surface_id,
     const char* title_utf8,
     size_t title_len,
@@ -111,8 +117,8 @@ int32_t nve_app_scene_uikit_present_sheet(
     nve_app_scene_uikit_dismiss_cb on_dismiss,
     void* dismiss_ctx);
 
-/* Dismisses a presented popover or sheet by `surface_id` (no-op if not presented). */
-int32_t nve_app_scene_uikit_dismiss_presented(uint32_t surface_id);
+/* Synchronously detaches dismiss callback and dismisses a presented popover or sheet by `surface_id`. */
+int32_t nve_app_scene_uikit_dismiss_presented(NveAppSceneUiKitHost* host, uint32_t surface_id);
 
 /* Brings the scene/window associated with `surface_id` (or key window) to the foreground. */
 int32_t nve_app_scene_uikit_focus_surface(uint32_t surface_id);

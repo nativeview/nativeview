@@ -61,35 +61,15 @@ impl WebHostServices {
     }
 
     pub fn new_for_surface(surface: SurfaceToken) -> Arc<Self> {
-        Self::with_components(
-            surface,
-            Arc::new(WebAppScene::new()),
-            Arc::new(WebCamera::new()),
-            Arc::new(WebClipboard::new()),
-            Arc::new(WebSystemEnv::new()),
-        )
+        Self::with_components(surface, Arc::new(WebAppScene::new()), Arc::new(WebCamera::new()), Arc::new(WebClipboard::new()), Arc::new(WebSystemEnv::new()))
     }
 
     pub fn headless(clipboard: Arc<WebClipboard>, system_env: Arc<WebSystemEnv>) -> Arc<Self> {
-        Self::headless_for_surface(
-            SurfaceToken::new(SurfaceId::ROOT, next_web_surface_gen()),
-            clipboard,
-            system_env,
-        )
+        Self::headless_for_surface(SurfaceToken::new(SurfaceId::ROOT, next_web_surface_gen()), clipboard, system_env)
     }
 
-    pub fn headless_for_surface(
-        surface: SurfaceToken,
-        clipboard: Arc<WebClipboard>,
-        system_env: Arc<WebSystemEnv>,
-    ) -> Arc<Self> {
-        Self::with_components(
-            surface,
-            Arc::new(WebAppScene::headless()),
-            Arc::new(WebCamera::headless()),
-            clipboard,
-            system_env,
-        )
+    pub fn headless_for_surface(surface: SurfaceToken, clipboard: Arc<WebClipboard>, system_env: Arc<WebSystemEnv>) -> Arc<Self> {
+        Self::with_components(surface, Arc::new(WebAppScene::headless()), Arc::new(WebCamera::headless()), clipboard, system_env)
     }
 
     fn with_components(
@@ -130,15 +110,8 @@ impl WebHostServices {
             .set::<dyn WebViewBackend>(Arc::clone(&webview) as Arc<dyn WebViewBackend>)
             .build();
         Arc::new(Self {
-            registry: HostServiceRegistry::new(),
-            direct,
-            slots,
-            app_scene,
-            camera,
-            clipboard,
-            system_env,
-            webview,
-            pending_inspector: Mutex::new(None),
+            registry: HostServiceRegistry::new(), direct, slots, app_scene, camera, clipboard,
+            system_env, webview, pending_inspector: Mutex::new(None),
             inspector_wake: Mutex::new(None),
         })
     }
