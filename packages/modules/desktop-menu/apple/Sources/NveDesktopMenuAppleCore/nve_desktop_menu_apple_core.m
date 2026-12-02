@@ -275,6 +275,22 @@ static CGFloat nve_dm_primary_screen_height(void) {
   return main != nil ? main.frame.size.height : 0.0;
 }
 
+void nve_dm_apple_flip_screen_rect(
+    double origin_x,
+    double origin_y,
+    double width,
+    double height,
+    double primary_height,
+    float* out_x,
+    float* out_y,
+    float* out_w,
+    float* out_h) {
+  if (out_x != NULL) *out_x = (float)origin_x;
+  if (out_y != NULL) *out_y = (float)(primary_height - (origin_y + height));
+  if (out_w != NULL) *out_w = (float)width;
+  if (out_h != NULL) *out_h = (float)height;
+}
+
 static NveDmAppleTrayAnchorRect nve_dm_compute_tray_anchor_on_main(NSStatusBarButton* btn) {
   NveDmAppleTrayAnchorRect out;
   memset(&out, 0, sizeof(out));
@@ -288,10 +304,10 @@ static NveDmAppleTrayAnchorRect nve_dm_compute_tray_anchor_on_main(NSStatusBarBu
   NSRect screenRect = [win convertRectToScreen:rectInWin];
   CGFloat primaryH = nve_dm_primary_screen_height();
 
-  out.x = (float)screenRect.origin.x;
-  out.y = (float)(primaryH - (screenRect.origin.y + screenRect.size.height));
-  out.width = (float)screenRect.size.width;
-  out.height = (float)screenRect.size.height;
+  nve_dm_apple_flip_screen_rect(
+      (double)screenRect.origin.x, (double)screenRect.origin.y,
+      (double)screenRect.size.width, (double)screenRect.size.height,
+      (double)primaryH, &out.x, &out.y, &out.width, &out.height);
 
   NSScreen* scr = win.screen ?: [NSScreen screens].firstObject ?: [NSScreen mainScreen];
   if (scr != nil) {
@@ -326,6 +342,10 @@ static NveDmAppleTrayAnchorRect nve_dm_compute_tray_anchor_on_main(NSStatusBarBu
 - (instancetype)initWithHostState:(NveDmAppleHostState*)state;
 - (void)onMenuItem:(NSMenuItem*)sender;
 - (void)onTrayButton:(NSStatusBarButton*)sender;
+- (BOOL)dispatchTrayButton:(NSStatusBarButton*)sender
+                     event:(NSEvent*)ev
+                allowPopup:(BOOL)allowPopup
+              wouldPopMenu:(BOOL*)outWouldPopMenu;
 @end
 
 @interface NveDmAppleOwnedMenu : NSObject
@@ -365,10 +385,15 @@ static NveDmAppleTrayAnchorRect nve_dm_compute_tray_anchor_on_main(NSStatusBarBu
 @property(nonatomic, strong) NSStatusItem* statusItem;
 @property(nonatomic, strong) NveDmAppleOwnedMenu* menu;
 @property(nonatomic, assign) BOOL menuOnLeftClick;
+@property(nonatomic, assign) BOOL hasCustomA11y;
 @end
 
 @implementation NveDmAppleOwnedTray
 @end
+
+static uint64_t nve_dm_apple_current_tid(void) {
+  return (uint64_t)(uintptr_t)pthread_self();
+}
 
 @interface NveDmAppleHostState : NSObject {
  @public
@@ -376,8 +401,7 @@ static NveDmAppleTrayAnchorRect nve_dm_compute_tray_anchor_on_main(NSStatusBarBu
   pthread_cond_t cv;
   BOOL alive;
   BOOL applyToNsApp;
-  uint32_t inFlight;
-  pthread_t cbThread;
+  NveDmCCbTracker cbTracker;
   NveDmAppleCallbacks callbacks;
   NveDmAppleTarget* target;
   NveDmAppleOwnedMenu* appMenu;
@@ -448,10 +472,21 @@ static NveDmAppleTrayAnchorRect nve_dm_compute_tray_anchor_on_main(NSStatusBarBu
 }
 
 - (void)onTrayButton:(NSStatusBarButton*)sender {
-  if (sender == nil) return;
+  (void)[self dispatchTrayButton:sender
+                           event:[NSApp currentEvent]
+                      allowPopup:YES
+                    wouldPopMenu:NULL];
+}
+
+- (BOOL)dispatchTrayButton:(NSStatusBarButton*)sender
+                     event:(NSEvent*)ev
+                allowPopup:(BOOL)allowPopup
+              wouldPopMenu:(BOOL*)outWouldPopMenu {
+  if (outWouldPopMenu != NULL) *outWouldPopMenu = NO;
+  if (sender == nil) return NO;
   uint32_t tray_id = sender.tag > 0 ? (uint32_t)sender.tag : 0u;
-  if (tray_id == 0u) return;
-  NSEvent* ev = [NSApp currentEvent];
+  if (tray_id == 0u) return NO;
+
   uint8_t trigger = NVE_DM_TRAY_LEFT_CLICK;
   if (ev != nil) {
     if (ev.type == NSEventTypeRightMouseUp || ev.type == NSEventTypeRightMouseDown) {
@@ -460,35 +495,44 @@ static NveDmAppleTrayAnchorRect nve_dm_compute_tray_anchor_on_main(NSStatusBarBu
                (ev.modifierFlags & NSEventModifierFlagControl) != 0) {
       trigger = NVE_DM_TRAY_RIGHT_CLICK;
     } else if (ev.type == NSEventTypeOtherMouseUp || ev.type == NSEventTypeOtherMouseDown) {
+      if (ev.buttonNumber != 2) return NO;
       trigger = NVE_DM_TRAY_MIDDLE_CLICK;
     } else if (ev.clickCount >= 2) {
       trigger = NVE_DM_TRAY_DOUBLE_CLICK;
     }
   }
 
-  NveDmAppleTrayAnchorRect anchor = nve_dm_compute_tray_anchor_on_main(sender);
   NveDmAppleHostState* state = _hostState;
-  if (state == nil) return;
+  if (state == nil) return NO;
 
   NSMenu* popupMenu = nil;
   if (trigger == NVE_DM_TRAY_RIGHT_CLICK) {
     pthread_mutex_lock(&state->mu);
     NveDmAppleOwnedTray* tray = state->trays[@(tray_id)];
-    if (tray != nil && tray.menu != nil && tray.menu.root != nil) {
+    if (tray != nil && tray.menu != nil && tray.menu.root != nil &&
+        tray.menu.root.numberOfItems > 0) {
       popupMenu = tray.menu.root;
     }
     pthread_mutex_unlock(&state->mu);
   }
 
+  /* Parity with Win32/Qt/Linux: when a tray menu is attached, right-click / Ctrl+LeftClick opens
+   * the native menu instead of also emitting `TrayActivated(RightClick)`. */
+  if (popupMenu != nil) {
+    if (outWouldPopMenu != NULL) *outWouldPopMenu = YES;
+    if (allowPopup) {
+      [state popTrayMenuOnMain:popupMenu fromButton:sender];
+    }
+    return YES;
+  }
+
+  NveDmAppleTrayAnchorRect anchor = nve_dm_compute_tray_anchor_on_main(sender);
   [state emitTrayActivatedSurfaceId:_surfaceId
                           reloadGen:_reloadGen
                              trayId:tray_id
                             trigger:trigger
                              anchor:anchor];
-
-  if (popupMenu != nil) {
-    [state popTrayMenuOnMain:popupMenu fromButton:sender];
-  }
+  return YES;
 }
 
 @end
@@ -501,7 +545,7 @@ static NveDmAppleTrayAnchorRect nve_dm_compute_tray_anchor_on_main(NSStatusBarBu
     pthread_cond_init(&cv, NULL);
     alive = YES;
     applyToNsApp = apply;
-    inFlight = 0u;
+    memset(&cbTracker, 0, sizeof(cbTracker));
     callbacks = cbs;
     target = [[NveDmAppleTarget alloc] initWithHostState:self];
     appMenu = [[NveDmAppleOwnedMenu alloc] init];
@@ -513,6 +557,7 @@ static NveDmAppleTrayAnchorRect nve_dm_compute_tray_anchor_on_main(NSStatusBarBu
 }
 
 - (void)dealloc {
+  nve_dm_c_cb_tracker_destroy(&cbTracker);
   pthread_cond_destroy(&cv);
   pthread_mutex_destroy(&mu);
 }
@@ -529,6 +574,7 @@ static NveDmAppleTrayAnchorRect nve_dm_compute_tray_anchor_on_main(NSStatusBarBu
                          source:(uint8_t)source
                 targetSurfaceId:(uint32_t)targetSid
                          itemId:(uint32_t)iid {
+  uint64_t tid = nve_dm_apple_current_tid();
   pthread_mutex_lock(&mu);
   if (!alive || callbacks.on_menu_action == NULL) {
     pthread_mutex_unlock(&mu);
@@ -536,21 +582,21 @@ static NveDmAppleTrayAnchorRect nve_dm_compute_tray_anchor_on_main(NSStatusBarBu
   }
   nve_dm_apple_menu_action_cb fn = callbacks.on_menu_action;
   void* ctx = callbacks.ctx;
-  inFlight += 1u;
-  cbThread = pthread_self();
+  nve_dm_c_cb_enter(&cbTracker, tid);
   pthread_mutex_unlock(&mu);
 
   fn(ctx, sid, gen, source, targetSid, iid);
 
   pthread_mutex_lock(&mu);
-  inFlight -= 1u;
-  if (inFlight == 0u) pthread_cond_broadcast(&cv);
+  nve_dm_c_cb_leave(&cbTracker, tid);
+  pthread_cond_broadcast(&cv);
   pthread_mutex_unlock(&mu);
 }
 
 - (void)emitContextMenuClosedSurfaceId:(uint32_t)sid
                              reloadGen:(uint32_t)gen
                              requestId:(uint64_t)rid {
+  uint64_t tid = nve_dm_apple_current_tid();
   pthread_mutex_lock(&mu);
   if (!alive || callbacks.on_context_menu_closed == NULL) {
     pthread_mutex_unlock(&mu);
@@ -558,15 +604,14 @@ static NveDmAppleTrayAnchorRect nve_dm_compute_tray_anchor_on_main(NSStatusBarBu
   }
   nve_dm_apple_ctx_closed_cb fn = callbacks.on_context_menu_closed;
   void* ctx = callbacks.ctx;
-  inFlight += 1u;
-  cbThread = pthread_self();
+  nve_dm_c_cb_enter(&cbTracker, tid);
   pthread_mutex_unlock(&mu);
 
   fn(ctx, sid, gen, rid);
 
   pthread_mutex_lock(&mu);
-  inFlight -= 1u;
-  if (inFlight == 0u) pthread_cond_broadcast(&cv);
+  nve_dm_c_cb_leave(&cbTracker, tid);
+  pthread_cond_broadcast(&cv);
   pthread_mutex_unlock(&mu);
 }
 
@@ -575,6 +620,7 @@ static NveDmAppleTrayAnchorRect nve_dm_compute_tray_anchor_on_main(NSStatusBarBu
                             trayId:(uint32_t)tid
                            trigger:(uint8_t)trigger
                             anchor:(NveDmAppleTrayAnchorRect)anchor {
+  uint64_t selfTid = nve_dm_apple_current_tid();
   pthread_mutex_lock(&mu);
   if (!alive || callbacks.on_tray_activated == NULL) {
     pthread_mutex_unlock(&mu);
@@ -582,19 +628,19 @@ static NveDmAppleTrayAnchorRect nve_dm_compute_tray_anchor_on_main(NSStatusBarBu
   }
   nve_dm_apple_tray_activated_cb fn = callbacks.on_tray_activated;
   void* ctx = callbacks.ctx;
-  inFlight += 1u;
-  cbThread = pthread_self();
+  nve_dm_c_cb_enter(&cbTracker, selfTid);
   pthread_mutex_unlock(&mu);
 
   fn(ctx, sid, gen, tid, trigger, &anchor);
 
   pthread_mutex_lock(&mu);
-  inFlight -= 1u;
-  if (inFlight == 0u) pthread_cond_broadcast(&cv);
+  nve_dm_c_cb_leave(&cbTracker, selfTid);
+  pthread_cond_broadcast(&cv);
   pthread_mutex_unlock(&mu);
 }
 
 - (void)emitTrayAvailability:(uint8_t)available {
+  uint64_t tid = nve_dm_apple_current_tid();
   pthread_mutex_lock(&mu);
   if (!alive || callbacks.on_tray_availability_changed == NULL) {
     pthread_mutex_unlock(&mu);
@@ -602,15 +648,14 @@ static NveDmAppleTrayAnchorRect nve_dm_compute_tray_anchor_on_main(NSStatusBarBu
   }
   nve_dm_apple_tray_availability_cb fn = callbacks.on_tray_availability_changed;
   void* ctx = callbacks.ctx;
-  inFlight += 1u;
-  cbThread = pthread_self();
+  nve_dm_c_cb_enter(&cbTracker, tid);
   pthread_mutex_unlock(&mu);
 
   fn(ctx, available);
 
   pthread_mutex_lock(&mu);
-  inFlight -= 1u;
-  if (inFlight == 0u) pthread_cond_broadcast(&cv);
+  nve_dm_c_cb_leave(&cbTracker, tid);
+  pthread_cond_broadcast(&cv);
   pthread_mutex_unlock(&mu);
 }
 
@@ -624,8 +669,10 @@ static NveDmAppleTrayAnchorRect nve_dm_compute_tray_anchor_on_main(NSStatusBarBu
   [activePopups addPointer:(__bridge void*)menu];
   pthread_mutex_unlock(&mu);
 
+  [btn highlight:YES];
   NSPoint loc = NSMakePoint(0.0, [btn isFlipped] ? btn.bounds.size.height : 0.0);
   (void)[menu popUpMenuPositioningItem:nil atLocation:loc inView:btn];
+  [btn highlight:NO];
 
   pthread_mutex_lock(&mu);
   for (NSUInteger i = activePopups.count; i > 0u; --i) {
@@ -643,11 +690,12 @@ static NveDmAppleTrayAnchorRect nve_dm_compute_tray_anchor_on_main(NSStatusBarBu
   NSMutableArray<NSMenu*>* oldPopups = [NSMutableArray array];
   NveDmAppleTarget* oldTarget = nil;
   BOOL detachNsApp = NO;
+  uint64_t selfTid = nve_dm_apple_current_tid();
 
   pthread_mutex_lock(&mu);
   alive = NO;
   memset(&callbacks, 0, sizeof(callbacks));
-  while (inFlight > 0u && !pthread_equal(cbThread, pthread_self())) {
+  while (cbTracker.in_flight > nve_dm_c_cb_self_depth(&cbTracker, selfTid)) {
     pthread_cond_wait(&cv, &mu);
   }
   detachNsApp = applyToNsApp;
@@ -818,13 +866,17 @@ static void nve_dm_free_owned_slice(NveDmOwnedItemSlice* s) {
 }
 
 static NveDmOwnedItemSlice* nve_dm_clone_items(const NveDmAppleItem* items, size_t count) {
+  if (count > SIZE_MAX / sizeof(NveDmAppleItem)) return NULL;
+  size_t total_bytes = 0u;
+  for (size_t i = 0u; i < count; ++i) {
+    if (items[i].label_len > SIZE_MAX - total_bytes) return NULL;
+    total_bytes += items[i].label_len;
+    if (items[i].accelerator_len > SIZE_MAX - total_bytes) return NULL;
+    total_bytes += items[i].accelerator_len;
+  }
   NveDmOwnedItemSlice* out = (NveDmOwnedItemSlice*)calloc(1u, sizeof(NveDmOwnedItemSlice));
   if (out == NULL) return NULL;
   if (count == 0u) return out;
-  size_t total_bytes = 0u;
-  for (size_t i = 0u; i < count; ++i) {
-    total_bytes += items[i].label_len + items[i].accelerator_len;
-  }
   out->items = (NveDmAppleItem*)malloc(count * sizeof(NveDmAppleItem));
   if (out->items == NULL) {
     free(out);
@@ -1001,6 +1053,11 @@ int32_t nve_dm_apple_update_item(NveDmAppleHost* host, const NveDmApplePatch* pa
   nve_dm_run_on_main_sync(^{
     @autoreleasepool {
       pthread_mutex_lock(&st->mu);
+      if (!st->alive) {
+        pthread_mutex_unlock(&st->mu);
+        status = NVE_DM_APPLE_CANCELLED;
+        return;
+      }
       NSMutableArray<NSMenuItem*>* matches = [NSMutableArray arrayWithCapacity:2u];
       NSNumber* key = @(patch->item_id);
       NSMenuItem* appItem = st->appMenu.byId[key];
@@ -1044,6 +1101,7 @@ int32_t nve_dm_apple_show_context_menu(
   if (v != NVE_DM_OK) return v;
   NveDmAppleHostState* st = nve_dm_state(host);
   if (st == nil) return NVE_DM_APPLE_INVALID_ARG;
+  if (![st isAlive]) return NVE_DM_APPLE_CANCELLED;
 
   NveDmOwnedItemSlice* cloned = nve_dm_clone_items(req->items, req->item_count);
   if (cloned == NULL) return NVE_DM_APPLE_INTERNAL_ERROR;
@@ -1065,10 +1123,9 @@ int32_t nve_dm_apple_show_context_menu(
       localTarget.surfaceId = surface_id;
       localTarget.reloadGen = reload_gen;
 
-      uint32_t effective_sid = target_surface_id != 0u ? target_surface_id : surface_id;
       int32_t build_status = NVE_DM_APPLE_OK;
       NveDmAppleOwnedMenu* built = nve_dm_build_menu_on_main(
-          cloned->items, cloned->count, NVE_DM_SOURCE_CONTEXT_MENU, effective_sid, localTarget,
+          cloned->items, cloned->count, NVE_DM_SOURCE_CONTEXT_MENU, target_surface_id, localTarget,
           &build_status);
       nve_dm_free_owned_slice(cloned);
 
@@ -1084,16 +1141,19 @@ int32_t nve_dm_apple_show_context_menu(
         [built clearWithTarget:localTarget];
         return;
       }
-      if (effective_sid != 0u) {
-        targetWindow = [st->boundWindows objectForKey:@(effective_sid)];
+      if (target_surface_id != 0u) {
+        targetWindow = [st->boundWindows objectForKey:@(target_surface_id)];
       }
       [st->activePopups addPointer:(__bridge void*)built.root];
       pthread_mutex_unlock(&st->mu);
 
-      if (targetWindow == nil && NSApp != nil) {
+      /* When `target_surface_id == 0`, anchor at the pointer / Cocoa screen coordinates rather
+       * than binding into an arbitrary background window's client space. */
+      if (target_surface_id != 0u && targetWindow == nil && NSApp != nil) {
         targetWindow = [NSApp keyWindow] ?: [NSApp mainWindow];
       }
-      NSView* view = targetWindow != nil ? targetWindow.contentView : nil;
+      NSView* view = (target_surface_id != 0u && targetWindow != nil) ? targetWindow.contentView
+                                                                      : nil;
       NSPoint pt = NSMakePoint(req_x, req_y);
       if (view != nil) {
         if (![view isFlipped]) {
@@ -1148,12 +1208,27 @@ int32_t nve_dm_apple_set_tray_icon(NveDmAppleHost* host, const NveDmAppleTraySpe
         status = NVE_DM_APPLE_CANCELLED;
         return;
       }
+      /* Build menu BEFORE creating/mutating any NSStatusItem so failures leave zero partial state. */
+      NveDmAppleOwnedMenu* builtMenu = nil;
+      if (spec->menu_item_count > 0u) {
+        int32_t build_status = NVE_DM_APPLE_OK;
+        builtMenu = nve_dm_build_menu_on_main(
+            spec->menu_items, spec->menu_item_count, NVE_DM_SOURCE_TRAY_MENU, 0u, st->target,
+            &build_status);
+        if (build_status != NVE_DM_APPLE_OK) {
+          pthread_mutex_unlock(&st->mu);
+          status = build_status;
+          return;
+        }
+      }
+
       NSNumber* key = @(spec->tray_id);
       NveDmAppleOwnedTray* tray = st->trays[key];
       if (tray == nil) {
         NSStatusItem* si =
             [[NSStatusBar systemStatusBar] statusItemWithLength:NSVariableStatusItemLength];
         if (si == nil) {
+          [builtMenu clearWithTarget:st->target];
           pthread_mutex_unlock(&st->mu);
           status = NVE_DM_APPLE_UNSUPPORTED;
           return;
@@ -1163,20 +1238,9 @@ int32_t nve_dm_apple_set_tray_icon(NveDmAppleHost* host, const NveDmAppleTraySpe
         st->trays[key] = tray;
       }
       [tray.menu clearWithTarget:st->target];
-      tray.menu = nil;
-      if (spec->menu_item_count > 0u) {
-        int32_t build_status = NVE_DM_APPLE_OK;
-        NveDmAppleOwnedMenu* built = nve_dm_build_menu_on_main(
-            spec->menu_items, spec->menu_item_count, NVE_DM_SOURCE_TRAY_MENU, 0u, st->target,
-            &build_status);
-        if (build_status != NVE_DM_APPLE_OK) {
-          pthread_mutex_unlock(&st->mu);
-          status = build_status;
-          return;
-        }
-        tray.menu = built;
-      }
+      tray.menu = builtMenu;
       tray.menuOnLeftClick = (spec->menu_on_left_click != 0u) ? YES : NO;
+      tray.hasCustomA11y = (spec->accessible_label_len > 0u) ? YES : NO;
 
       NSStatusBarButton* btn = tray.statusItem.button;
       if (btn != nil) {
@@ -1187,7 +1251,7 @@ int32_t nve_dm_apple_set_tray_icon(NveDmAppleHost* host, const NveDmAppleTraySpe
         btn.image = nve_dm_image_from_frames(spec->frames, spec->frame_count, spec->is_template);
         nve_dm_apply_button_title_and_pos(btn, titleStr);
 
-        if (spec->accessible_label_len > 0u) {
+        if (tray.hasCustomA11y) {
           [btn setAccessibilityLabel:nve_dm_nsstring(spec->accessible_label,
                                                      spec->accessible_label_len)];
         } else if (tipStr.length > 0u) {
@@ -1244,7 +1308,11 @@ int32_t nve_dm_apple_update_tray_icon(NveDmAppleHost* host, const NveDmAppleTray
           nve_dm_apply_button_title_and_pos(btn, nve_dm_nsstring(patch->title, patch->title_len));
         }
         if (patch->has_tooltip != 0u) {
-          btn.toolTip = nve_dm_nsstring(patch->tooltip, patch->tooltip_len);
+          NSString* tipStr = nve_dm_nsstring(patch->tooltip, patch->tooltip_len);
+          btn.toolTip = tipStr;
+          if (!tray.hasCustomA11y) {
+            [btn setAccessibilityLabel:(tipStr.length > 0u ? tipStr : nil)];
+          }
         }
       }
       if (patch->has_visible != 0u) {
@@ -1265,6 +1333,11 @@ int32_t nve_dm_apple_remove_tray_icon(NveDmAppleHost* host, uint32_t tray_id) {
   nve_dm_run_on_main_sync(^{
     @autoreleasepool {
       pthread_mutex_lock(&st->mu);
+      if (!st->alive) {
+        pthread_mutex_unlock(&st->mu);
+        status = NVE_DM_APPLE_CANCELLED;
+        return;
+      }
       NSNumber* key = @(tray_id);
       NveDmAppleOwnedTray* tray = st->trays[key];
       if (tray == nil) {
@@ -1323,7 +1396,7 @@ int32_t nve_dm_apple_get_tray_anchor_rect(
       }
       rect = nve_dm_compute_tray_anchor_on_main(tray.statusItem.button);
       pthread_mutex_unlock(&st->mu);
-      status = NVE_DM_APPLE_OK;
+      status = (rect.is_exact != 0u) ? NVE_DM_APPLE_OK : NVE_DM_APPLE_OK_NONE;
     }
   });
   if (status == NVE_DM_APPLE_OK) {
@@ -1520,6 +1593,44 @@ uint8_t nve_dm_apple_perform_tray_click(
     }
   });
   return fired;
+}
+
+uint8_t nve_dm_apple_dispatch_tray_event_for_test(
+    NveDmAppleHost* host,
+    uint32_t tray_id,
+    void* ns_event,
+    uint8_t* out_would_pop_menu) {
+  if (out_would_pop_menu != NULL) *out_would_pop_menu = 0u;
+  NveDmAppleHostState* st = nve_dm_state(host);
+  if (st == nil) return 0u;
+  __block uint8_t handled = 0u;
+  __block uint8_t would_pop = 0u;
+  nve_dm_run_on_main_sync(^{
+    @autoreleasepool {
+      NSStatusBarButton* btn = nil;
+      NveDmAppleTarget* tgt = nil;
+      BOOL blockedByMenu = NO;
+      pthread_mutex_lock(&st->mu);
+      NveDmAppleOwnedTray* tray = st->trays[@(tray_id)];
+      if (tray != nil && tray.statusItem != nil) {
+        btn = tray.statusItem.button;
+        tgt = st->target;
+        if (tray.statusItem.menu != nil) {
+          blockedByMenu = YES;
+        }
+      }
+      pthread_mutex_unlock(&st->mu);
+      if (btn == nil || tgt == nil || blockedByMenu) return;
+      BOOL pop = NO;
+      NSEvent* ev = ns_event != NULL ? (__bridge NSEvent*)ns_event : nil;
+      if ([tgt dispatchTrayButton:btn event:ev allowPopup:NO wouldPopMenu:&pop]) {
+        handled = 1u;
+        would_pop = pop ? 1u : 0u;
+      }
+    }
+  });
+  if (out_would_pop_menu != NULL) *out_would_pop_menu = would_pop;
+  return handled;
 }
 
 #else /* !TARGET_OS_OSX (iOS / tvOS / watchOS / visionOS) */
@@ -1725,6 +1836,34 @@ uint8_t nve_dm_apple_perform_tray_click(
   (void)host;
   (void)tray_id;
   (void)trigger;
+  return 0u;
+}
+
+void nve_dm_apple_flip_screen_rect(
+    double origin_x,
+    double origin_y,
+    double width,
+    double height,
+    double primary_height,
+    float* out_x,
+    float* out_y,
+    float* out_w,
+    float* out_h) {
+  if (out_x != NULL) *out_x = (float)origin_x;
+  if (out_y != NULL) *out_y = (float)(primary_height - (origin_y + height));
+  if (out_w != NULL) *out_w = (float)width;
+  if (out_h != NULL) *out_h = (float)height;
+}
+
+uint8_t nve_dm_apple_dispatch_tray_event_for_test(
+    NveDmAppleHost* host,
+    uint32_t tray_id,
+    void* ns_event,
+    uint8_t* out_would_pop_menu) {
+  (void)host;
+  (void)tray_id;
+  (void)ns_event;
+  if (out_would_pop_menu != NULL) *out_would_pop_menu = 0u;
   return 0u;
 }
 

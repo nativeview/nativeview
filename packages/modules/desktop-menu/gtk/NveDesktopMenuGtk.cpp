@@ -114,7 +114,18 @@ struct GtkDesktopMenuHost::Impl {
     }
   }
 
-  ~Impl() { shutdown_all(); }
+  ~Impl() {
+    shutdown_all();
+    NveDmLinuxSni* dead_sni = nullptr;
+    {
+      std::lock_guard<std::mutex> lock(mu);
+      dead_sni = sni;
+      sni = nullptr;
+    }
+    if (dead_sni != nullptr) {
+      nve_dm_linux_sni_destroy(dead_sni);
+    }
+  }
 
   static void on_simple_action_activate(GSimpleAction* action, GVariant*, gpointer user_data) {
     auto* rec = static_cast<ActionRecord*>(user_data);
@@ -359,9 +370,15 @@ struct GtkDesktopMenuHost::Impl {
 
   void teardown_on_main() noexcept {
     dismiss_popups_on_main(std::nullopt);
-    if (sni != nullptr) {
-      nve_dm_linux_sni_destroy(sni);
-      sni = nullptr;
+    NveDmLinuxSni* sni_ptr = nullptr;
+    {
+      std::lock_guard<std::mutex> lock(mu);
+      sni_ptr = sni;
+    }
+    if (sni_ptr != nullptr) {
+      /* Stop watchers/exports here but keep `sni` allocated until `~Impl()` so concurrent
+       * `capabilities`/`set_event_sink`/`getTrayAnchorRect` calls never UAF `impl_->sni`. */
+      nve_dm_linux_sni_stop(sni_ptr);
     }
     std::lock_guard<std::mutex> lock(mu);
     for (auto& [_, win] : windows) {
@@ -402,8 +419,13 @@ void GtkDesktopMenuHost::shutdown() noexcept {
 void GtkDesktopMenuHost::set_event_sink(NveDirectEventSink sink) noexcept {
   if (!impl_) return;
   impl_->sink_guard->set_sink(sink);
-  if (impl_->sni != nullptr) {
-    nve_dm_linux_sni_set_callbacks(impl_->sni, impl_->make_sni_callbacks());
+  NveDmLinuxSni* sni_ptr = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(impl_->mu);
+    sni_ptr = impl_->sni;
+  }
+  if (sni_ptr != nullptr) {
+    nve_dm_linux_sni_set_callbacks(sni_ptr, impl_->make_sni_callbacks());
   }
 }
 
@@ -466,7 +488,12 @@ void GtkDesktopMenuHost::detach_window(uint32_t surface_id) {
 }
 
 DesktopMenuCapabilities GtkDesktopMenuHost::capabilities(NveSurfaceToken) {
-  const bool has_tray = nve_dm_linux_sni_watcher_present(impl_->sni) != 0u;
+  NveDmLinuxSni* sni_ptr = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(impl_->mu);
+    sni_ptr = impl_->sni;
+  }
+  const bool has_tray = sni_ptr != nullptr && nve_dm_linux_sni_watcher_present(sni_ptr) != 0u;
   return DesktopMenuCapabilities{
       .hasAppMenuBar = true,
       .hasWindowMenuBar = true,
@@ -559,11 +586,11 @@ void GtkDesktopMenuHost::updateItem(NveSurfaceToken, const MenuItemPatch& patch)
     }
     const NveDmLinuxSniItemPatch sni_patch{
         .item_id = patch.itemId,
-        .has_label = patch.label.has_value() ? 1u : 0u,
-        .has_enabled = patch.enabled.has_value() ? 1u : 0u,
-        .has_checked = patch.checked.has_value() ? 1u : 0u,
-        .enabled = patch.enabled.value_or(false) ? 1u : 0u,
-        .checked = patch.checked.value_or(false) ? 1u : 0u,
+        .has_label = static_cast<uint8_t>(patch.label.has_value() ? 1u : 0u),
+        .has_enabled = static_cast<uint8_t>(patch.enabled.has_value() ? 1u : 0u),
+        .has_checked = static_cast<uint8_t>(patch.checked.has_value() ? 1u : 0u),
+        .enabled = static_cast<uint8_t>(patch.enabled.value_or(false) ? 1u : 0u),
+        .checked = static_cast<uint8_t>(patch.checked.value_or(false) ? 1u : 0u),
         .label = patch.label.has_value()
                      ? reinterpret_cast<const uint8_t*>(patch.label->data())
                      : nullptr,
@@ -588,9 +615,14 @@ void GtkDesktopMenuHost::showContextMenu(NveSurfaceToken surface, const ContextM
     bundle->request_id = req.requestId;
     {
       std::lock_guard<std::mutex> lock(impl_->mu);
-      if (auto it = impl_->windows.find(req.surfaceId); it != impl_->windows.end()) {
-        parent = it->second.popover_parent.lock();
-        if (parent == nullptr) parent = it->second.window.lock();
+      /* GTK4 popovers require a parent widget; when `req.surfaceId == 0`, fall back only to the
+       * caller's `surface.surface_id` (never to an arbitrary unrelated background window). */
+      const uint32_t lookup_sid = req.surfaceId != 0u ? req.surfaceId : surface.surface_id;
+      if (lookup_sid != 0u) {
+        if (auto it = impl_->windows.find(lookup_sid); it != impl_->windows.end()) {
+          parent = it->second.popover_parent.lock();
+          if (parent == nullptr) parent = it->second.window.lock();
+        }
       }
       impl_->build_into_on_main(bundle->menu, req.items, MenuEventSource::ContextMenu,
                                 req.surfaceId, "nvectx", surface);
@@ -654,8 +686,8 @@ void GtkDesktopMenuHost::setTrayIcon(NveSurfaceToken, const TrayIconSpec& spec) 
           .parent_id = it.parentId,
           .kind = static_cast<uint8_t>(it.kind),
           .role = static_cast<uint8_t>(it.role),
-          .enabled = it.enabled ? 1u : 0u,
-          .checked = it.checked ? 1u : 0u,
+          .enabled = static_cast<uint8_t>(it.enabled ? 1u : 0u),
+          .checked = static_cast<uint8_t>(it.checked ? 1u : 0u),
           .radio_group = it.radioGroup,
           .label = reinterpret_cast<const uint8_t*>(it.label.data()),
           .label_len = it.label.size(),
@@ -673,9 +705,9 @@ void GtkDesktopMenuHost::setTrayIcon(NveSurfaceToken, const TrayIconSpec& spec) 
         .accessible_label_len = spec.accessibleLabel.size(),
         .frames = frames.empty() ? nullptr : frames.data(),
         .frame_count = frames.size(),
-        .is_template = spec.isTemplate ? 1u : 0u,
-        .visible = spec.visible ? 1u : 0u,
-        .menu_on_left_click = spec.menuOnLeftClick ? 1u : 0u,
+        .is_template = static_cast<uint8_t>(spec.isTemplate ? 1u : 0u),
+        .visible = static_cast<uint8_t>(spec.visible ? 1u : 0u),
+        .menu_on_left_click = static_cast<uint8_t>(spec.menuOnLeftClick ? 1u : 0u),
         .menu_items = items.empty() ? nullptr : items.data(),
         .menu_item_count = items.size(),
     };
@@ -691,10 +723,10 @@ void GtkDesktopMenuHost::updateTrayIcon(NveSurfaceToken, const TrayIconPatch& pa
   nve::os_modules::run_sync_on_gtk_main(impl_->dispatch_gate, [&] {
     const NveDmLinuxSniTrayPatch raw{
         .tray_id = patch.trayId,
-        .has_title = patch.title.has_value() ? 1u : 0u,
-        .has_tooltip = patch.tooltip.has_value() ? 1u : 0u,
-        .has_visible = patch.visible.has_value() ? 1u : 0u,
-        .visible = patch.visible.value_or(true) ? 1u : 0u,
+        .has_title = static_cast<uint8_t>(patch.title.has_value() ? 1u : 0u),
+        .has_tooltip = static_cast<uint8_t>(patch.tooltip.has_value() ? 1u : 0u),
+        .has_visible = static_cast<uint8_t>(patch.visible.has_value() ? 1u : 0u),
+        .visible = static_cast<uint8_t>(patch.visible.value_or(true) ? 1u : 0u),
         .title = patch.title.has_value()
                      ? reinterpret_cast<const uint8_t*>(patch.title->data())
                      : nullptr,
@@ -724,8 +756,14 @@ void GtkDesktopMenuHost::removeTrayIcon(NveSurfaceToken, uint32_t trayId) {
 std::optional<TrayAnchorRect> GtkDesktopMenuHost::getTrayAnchorRect(NveSurfaceToken,
                                                                     uint32_t trayId) {
   validate_tray_id(trayId);
+  NveDmLinuxSni* sni_ptr = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(impl_->mu);
+    sni_ptr = impl_->sni;
+  }
+  if (sni_ptr == nullptr) return std::nullopt;
   NveDmLinuxSniTrayAnchorRect raw{};
-  const int32_t rc = nve_dm_linux_sni_get_tray_anchor_rect(impl_->sni, trayId, &raw);
+  const int32_t rc = nve_dm_linux_sni_get_tray_anchor_rect(sni_ptr, trayId, &raw);
   if (rc == NVE_DM_LINUX_OK_NONE) return std::nullopt;
   if (rc != NVE_DM_LINUX_OK) {
     throw nve::host::DirectError(rc, "StatusNotifierItem getTrayAnchorRect failed");

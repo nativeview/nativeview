@@ -53,6 +53,13 @@ class AppleDesktopMenuHost final : public nve::hybrid::HybridDesktopMenuHost {
   [[nodiscard]] bool perform_item_action(uint32_t item_id);
   /// Triggers the real `NSStatusBarButton` action for `tray_id` (for native CTest).
   [[nodiscard]] bool perform_tray_click(uint32_t tray_id, nve::hybrid::TrayTrigger trigger);
+  /// Invokes the production `onTrayButton:` path with a synthetic `NSEvent*` without modal popup blocking.
+  [[nodiscard]] bool dispatch_tray_event_for_test(uint32_t tray_id, void* ns_event,
+                                                  bool* out_would_pop_menu = nullptr);
+  /// Pure Cocoa bottom-left -> NVE top-left logical screen coordinate flip.
+  static void flip_screen_rect(double origin_x, double origin_y, double width, double height,
+                               double primary_height, float* out_x, float* out_y, float* out_w,
+                               float* out_h) noexcept;
 
  private:
   struct Impl;

@@ -31,6 +31,10 @@ pub const MAX_TRAY_ICON_DIM: u32 = 256;
 /// Hard cap on multi-DPI icon frames per status item.
 pub const MAX_TRAY_ICON_FRAMES: usize = 4;
 
+/// Allowed non-zero `scale_x100` range (`0` means default/unspecified 1x; non-zero must be `0.5x..=10.0x`).
+pub const MIN_TRAY_ICON_SCALE_X100: u16 = 50;
+pub const MAX_TRAY_ICON_SCALE_X100: u16 = 1000;
+
 /// Validates a flat parent-indexed menu item slice in O(N) time before touching any OS API.
 pub fn validate_menu_items(items: &[MenuItemSpec]) -> Result<(), NveModStatus> {
     if items.len() > MAX_MENU_ITEMS {
@@ -114,6 +118,9 @@ pub fn validate_tray_icon_spec(spec: &TrayIconSpec) -> Result<(), NveModStatus> 
             || frame.height == 0
             || frame.width > MAX_TRAY_ICON_DIM
             || frame.height > MAX_TRAY_ICON_DIM
+            || (frame.scale_x100 != 0
+                && !(MIN_TRAY_ICON_SCALE_X100..=MAX_TRAY_ICON_SCALE_X100)
+                    .contains(&frame.scale_x100))
         {
             return Err(NveModStatus::InvalidArg);
         }

@@ -223,6 +223,35 @@ fn adversarial_tray_and_context_validation_rejects_overflow_and_bad_inputs() {
         .expect_err("zero frame width must fail");
     assert!(matches!(err, ServiceError::InvalidArg(_)));
 
+    // Out-of-range non-zero scale_x100 rejected (< 50 or > 1000); 0 and 50..=1000 accepted.
+    for bad_scale in [1u16, 49, 1001, u16::MAX] {
+        let err = mem
+            .set_tray_icon(TrayIconSpec {
+                icon_frames: vec![TrayIconFrame {
+                    width: 2,
+                    height: 2,
+                    scale_x100: bad_scale,
+                    rgba: vec![0xFF; 16],
+                }],
+                ..sample_tray(1)
+            })
+            .expect_err("out-of-range non-zero scale_x100 must fail");
+        assert!(matches!(err, ServiceError::InvalidArg(_)));
+    }
+    for ok_scale in [0u16, 50, 100, 200, 1000] {
+        mem.set_tray_icon(TrayIconSpec {
+            icon_frames: vec![TrayIconFrame {
+                width: 2,
+                height: 2,
+                scale_x100: ok_scale,
+                rgba: vec![0xFF; 16],
+            }],
+            ..sample_tray(1)
+        })
+        .expect("valid scale_x100 must succeed");
+    }
+    mem.remove_tray_icon(1).expect("cleanup");
+
     // > MAX_TRAY_ICON_FRAMES (5 frames) rejected.
     let err = mem
         .set_tray_icon(TrayIconSpec {

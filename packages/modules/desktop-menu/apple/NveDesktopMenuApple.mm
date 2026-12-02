@@ -4,6 +4,7 @@
 
 #include <nve/desktop_menu/desktop_menu_common.hpp>
 
+#include <cstring>
 #include <vector>
 
 namespace nve::desktop_menu {
@@ -61,18 +62,12 @@ void throw_if_err(int32_t rc, const char* msg) {
   }
 }
 
-void on_apple_tray_activated(void* ctx, uint32_t surface_id, uint32_t reload_gen, uint32_t tray_id,
-                             uint8_t trigger, const NveDmAppleTrayAnchorRect* anchor) noexcept {
-  on_core_tray_activated(ctx, surface_id, reload_gen, tray_id, trigger,
-                         reinterpret_cast<const NveDmCTrayAnchorRect*>(anchor));
-}
-
 NveDmAppleCallbacks make_apple_callbacks(SinkGuard* guard) noexcept {
   return NveDmAppleCallbacks{
       .ctx = guard,
       .on_menu_action = &on_core_menu_action,
       .on_context_menu_closed = &on_core_context_menu_closed,
-      .on_tray_activated = &on_apple_tray_activated,
+      .on_tray_activated = &on_core_tray_activated_raw<NveDmAppleTrayAnchorRect>,
       .on_tray_availability_changed = &on_core_tray_availability_changed,
   };
 }
@@ -156,7 +151,9 @@ void AppleDesktopMenuHost::unbind_window(uint32_t surface_id) noexcept {
 DesktopMenuCapabilities AppleDesktopMenuHost::capabilities(NveSurfaceToken) {
   NveDmAppleCapabilities raw{};
   nve_dm_apple_capabilities(&raw);
-  return caps_from_c(*reinterpret_cast<const NveDmCCapabilities*>(&raw));
+  NveDmCCapabilities c_caps{};
+  std::memcpy(&c_caps, &raw, sizeof(c_caps));
+  return caps_from_c(c_caps);
 }
 
 void AppleDesktopMenuHost::setAppMenu(NveSurfaceToken, const std::vector<MenuItemSpec>& items) {
@@ -252,7 +249,9 @@ std::optional<TrayAnchorRect> AppleDesktopMenuHost::getTrayAnchorRect(NveSurface
   const int32_t rc = nve_dm_apple_get_tray_anchor_rect(impl_->core, trayId, &raw);
   if (rc == NVE_DM_APPLE_OK_NONE) return std::nullopt;
   throw_if_err(rc, "getTrayAnchorRect failed");
-  return tray_anchor_from_c(*reinterpret_cast<const NveDmCTrayAnchorRect*>(&raw));
+  NveDmCTrayAnchorRect c_anchor{};
+  std::memcpy(&c_anchor, &raw, sizeof(c_anchor));
+  return tray_anchor_from_c(c_anchor);
 }
 
 void* AppleDesktopMenuHost::app_menu_handle() const noexcept {
@@ -307,6 +306,23 @@ bool AppleDesktopMenuHost::perform_item_action(uint32_t item_id) {
 bool AppleDesktopMenuHost::perform_tray_click(uint32_t tray_id, TrayTrigger trigger) {
   return impl_ &&
          nve_dm_apple_perform_tray_click(impl_->core, tray_id, static_cast<uint8_t>(trigger)) != 0u;
+}
+
+bool AppleDesktopMenuHost::dispatch_tray_event_for_test(uint32_t tray_id, void* ns_event,
+                                                        bool* out_would_pop_menu) {
+  uint8_t would_pop = 0u;
+  const bool handled =
+      impl_ &&
+      nve_dm_apple_dispatch_tray_event_for_test(impl_->core, tray_id, ns_event, &would_pop) != 0u;
+  if (out_would_pop_menu != nullptr) *out_would_pop_menu = would_pop != 0u;
+  return handled;
+}
+
+void AppleDesktopMenuHost::flip_screen_rect(double origin_x, double origin_y, double width,
+                                            double height, double primary_height, float* out_x,
+                                            float* out_y, float* out_w, float* out_h) noexcept {
+  nve_dm_apple_flip_screen_rect(origin_x, origin_y, width, height, primary_height, out_x, out_y,
+                                out_w, out_h);
 }
 
 }  // namespace nve::desktop_menu

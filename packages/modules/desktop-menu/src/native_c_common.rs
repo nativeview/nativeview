@@ -88,7 +88,7 @@ impl RawTrayAnchorRect {
             height: self.height,
             scale_factor: self.scale_factor,
             display_id: self.display_id,
-            bar_edge: BarEdge::try_from_u8(self.bar_edge).unwrap_or(BarEdge::Unknown),
+            bar_edge: BarEdge::from_u8(self.bar_edge).unwrap_or(BarEdge::Unknown),
             is_exact: self.is_exact != 0,
             reserved0: 0,
             reserved1: 0,
@@ -209,7 +209,7 @@ pub fn emit_menu(
     surface_id: u32,
     item_id: u32,
 ) {
-    let Some(source) = MenuEventSource::try_from_u8(source_raw) else {
+    let Some(source) = MenuEventSource::from_u8(source_raw) else {
         return;
     };
     if let Some(sink) = snapshot_sink(ctx) {
@@ -224,7 +224,7 @@ pub fn emit_tray(
     trigger_raw: u8,
     anchor: *const RawTrayAnchorRect,
 ) {
-    let Some(trigger) = TrayTrigger::try_from_u8(trigger_raw) else {
+    let Some(trigger) = TrayTrigger::from_u8(trigger_raw) else {
         return;
     };
     let rect = if anchor.is_null() {

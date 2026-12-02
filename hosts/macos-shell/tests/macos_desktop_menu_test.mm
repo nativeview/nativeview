@@ -4,6 +4,7 @@
 #import <Foundation/Foundation.h>
 
 #include "NveDesktopMenuApple.hpp"
+#include <nve/desktop_menu/desktop_menu_helpers_c.h>
 #include <nve/host/nve2_writer.hpp>
 #include <nve/host/runtime_session.hpp>
 
@@ -330,8 +331,16 @@ void test_end_to_end_apple_desktop_menu() {
     CHECK(anchor_rc == NVE_MOD_OK_NONE);
   }
 
-  // Simulated left click emits TrayActivated with TrayAnchorRect payload.
-  CHECK(host.perform_tray_click(7u, TrayTrigger::LeftClick));
+  // Exercise real `[NveDmAppleTarget onTrayButton:]` directly (left-click with menu_on_left_click == false
+  // and non-empty menu_items MUST emit TrayActivated(LeftClick) and NOT pop the menu).
+  {
+    NSStatusItem* si = (__bridge NSStatusItem*)host.tray_item_handle(7u);
+    CHECK(si != nil && si.button != nil && si.button.target != nil && si.button.action != NULL);
+    #pragma clang diagnostic push
+    #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+    [si.button.target performSelector:si.button.action withObject:si.button];
+    #pragma clang diagnostic pop
+  }
   CHECK(session.tick(0.0f, &changed) == NVE_RUNTIME_OK);
   CHECK(app->events.size() == 4u);
   CHECK(app->events[3].event_id == NVE_MOD_DESKTOP_MENU_EVENT_TRAY_ACTIVATED);
@@ -345,7 +354,84 @@ void test_end_to_end_apple_desktop_menu() {
     CHECK(ev_anchor.barEdge == BarEdge::Top);
   }
 
-  // O(1) update_tray_icon mutates title, tooltip, and visible without rebuilding the tray.
+  // Exercise production `dispatchTrayButton:event:` with real synthetic NSEvents:
+  // 1) Right-click with non-empty menu_items pops menu INSTEAD of emitting TrayActivated(RightClick).
+  {
+    NSEvent* rightEv = [NSEvent mouseEventWithType:NSEventTypeRightMouseUp
+                                          location:NSMakePoint(10.0, 10.0)
+                                     modifierFlags:0
+                                         timestamp:0.0
+                                      windowNumber:0
+                                           context:nil
+                                       eventNumber:1
+                                        clickCount:1
+                                          pressure:1.0];
+    bool would_pop = false;
+    CHECK(host.dispatch_tray_event_for_test(7u, (__bridge void*)rightEv, &would_pop));
+    CHECK(would_pop);
+    CHECK(session.tick(0.0f, &changed) == NVE_RUNTIME_OK);
+    CHECK(app->events.size() == 4u);  // Zero TrayActivated double-emit!
+  }
+  // 2) Ctrl+LeftClick with non-empty menu_items also pops menu instead of emitting RightClick.
+  {
+    NSEvent* ctrlLeftEv = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp
+                                             location:NSMakePoint(10.0, 10.0)
+                                        modifierFlags:NSEventModifierFlagControl
+                                            timestamp:0.0
+                                         windowNumber:0
+                                              context:nil
+                                          eventNumber:2
+                                           clickCount:1
+                                             pressure:1.0];
+    bool would_pop = false;
+    CHECK(host.dispatch_tray_event_for_test(7u, (__bridge void*)ctrlLeftEv, &would_pop));
+    CHECK(would_pop);
+    CHECK(session.tick(0.0f, &changed) == NVE_RUNTIME_OK);
+    CHECK(app->events.size() == 4u);
+  }
+  // 3) Double-click emits DoubleClick; OtherMouse button 2 emits MiddleClick; button 3 is ignored.
+  {
+    NSEvent* dblEv = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp
+                                        location:NSMakePoint(10.0, 10.0)
+                                   modifierFlags:0
+                                       timestamp:0.0
+                                    windowNumber:0
+                                         context:nil
+                                     eventNumber:3
+                                      clickCount:2
+                                        pressure:1.0];
+    bool would_pop = true;
+    CHECK(host.dispatch_tray_event_for_test(7u, (__bridge void*)dblEv, &would_pop));
+    CHECK(!would_pop);
+    CGEventRef cgMid = CGEventCreateMouseEvent(NULL, kCGEventOtherMouseUp, CGPointMake(10.0, 10.0), kCGMouseButtonCenter);
+    CGEventSetIntegerValueField(cgMid, kCGMouseEventButtonNumber, 2);
+    NSEvent* midEv = [NSEvent eventWithCGEvent:cgMid];
+    CFRelease(cgMid);
+    CHECK(host.dispatch_tray_event_for_test(7u, (__bridge void*)midEv, &would_pop));
+    CHECK(!would_pop);
+
+    CGEventRef cgBtn3 = CGEventCreateMouseEvent(NULL, kCGEventOtherMouseUp, CGPointMake(10.0, 10.0), kCGMouseButtonCenter);
+    CGEventSetIntegerValueField(cgBtn3, kCGMouseEventButtonNumber, 3);
+    NSEvent* btn3Ev = [NSEvent eventWithCGEvent:cgBtn3];
+    CFRelease(cgBtn3);
+    CHECK(!host.dispatch_tray_event_for_test(7u, (__bridge void*)btn3Ev, &would_pop));
+
+    CHECK(session.tick(0.0f, &changed) == NVE_RUNTIME_OK);
+    CHECK(app->events.size() == 6u);
+    {
+      nve::host::WireReader r(app->events[4].payload);
+      CHECK(r.read_u32() == 7u);
+      CHECK(r.read_u8() == static_cast<uint8_t>(TrayTrigger::DoubleClick));
+    }
+    {
+      nve::host::WireReader r(app->events[5].payload);
+      CHECK(r.read_u32() == 7u);
+      CHECK(r.read_u8() == static_cast<uint8_t>(TrayTrigger::MiddleClick));
+    }
+  }
+
+  // O(1) update_tray_icon mutates title, tooltip, and visible without rebuilding the tray,
+  // while preserving custom accessibleLabel ("NVE Status").
   TrayIconPatch tp{};
   tp.trayId = 7u;
   tp.title = "99%";
@@ -358,6 +444,7 @@ void test_end_to_end_apple_desktop_menu() {
     CHECK(si != nil && si.button != nil);
     CHECK([si.button.title isEqualToString:@"99%"]);
     CHECK([si.button.toolTip isEqualToString:@"Updated Tooltip"]);
+    CHECK([[si.button accessibilityLabel] isEqualToString:@"NVE Status"]);
     CHECK(si.visible == NO);
   }
   // Hidden tray MUST return NVE_MOD_OK_NONE from get_tray_anchor_rect.
@@ -368,6 +455,46 @@ void test_end_to_end_apple_desktop_menu() {
   CHECK(ops->remove_tray_icon(ops->host_ctx, surface, 7u) == NVE_MOD_OK);
   CHECK(host.tray_item_handle(7u) == nullptr);
   CHECK(ops->remove_tray_icon(ops->host_ctx, surface, 7u) == NVE_MOD_NOT_FOUND);
+
+  // 6a. Menu-less tray: right-click MUST emit TrayActivated(RightClick) (would_pop_menu == false),
+  //     and updating tooltip without a custom accessible_label syncs accessibilityLabel.
+  {
+    TrayIconSpec menuless{};
+    menuless.trayId = 8u;
+    menuless.tooltip = "Initial Tip";
+    menuless.visible = true;
+    menuless.menuOnLeftClick = false;
+    const auto ml_wire = encode_tray(menuless);
+    CHECK(ops->set_tray_icon(ops->host_ctx, surface, ml_wire.data(), ml_wire.size()) == NVE_MOD_OK);
+    NSEvent* rightEv = [NSEvent mouseEventWithType:NSEventTypeRightMouseUp
+                                          location:NSMakePoint(10.0, 10.0)
+                                     modifierFlags:0
+                                         timestamp:0.0
+                                      windowNumber:0
+                                           context:nil
+                                       eventNumber:4
+                                        clickCount:1
+                                          pressure:1.0];
+    bool would_pop = true;
+    CHECK(host.dispatch_tray_event_for_test(8u, (__bridge void*)rightEv, &would_pop));
+    CHECK(!would_pop);
+    CHECK(session.tick(0.0f, &changed) == NVE_RUNTIME_OK);
+    CHECK(app->events.size() == 7u);
+    {
+      nve::host::WireReader r(app->events[6].payload);
+      CHECK(r.read_u32() == 8u);
+      CHECK(r.read_u8() == static_cast<uint8_t>(TrayTrigger::RightClick));
+    }
+    TrayIconPatch ml_patch{};
+    ml_patch.trayId = 8u;
+    ml_patch.tooltip = "Synced Tip";
+    const auto ml_patch_wire = encode_tray_patch(ml_patch);
+    CHECK(ops->update_tray_icon(ops->host_ctx, surface, ml_patch_wire.data(), ml_patch_wire.size()) == NVE_MOD_OK);
+    NSStatusItem* si = (__bridge NSStatusItem*)host.tray_item_handle(8u);
+    CHECK(si != nil && si.button != nil);
+    CHECK([[si.button accessibilityLabel] isEqualToString:@"Synced Tip"]);
+    CHECK(ops->remove_tray_icon(ops->host_ctx, surface, 8u) == NVE_MOD_OK);
+  }
 
   // 6b. menu_on_left_click == true attaches si.menu directly and clears button.target/action.
   TrayIconSpec menu_tray{};
@@ -392,6 +519,7 @@ void test_end_to_end_apple_desktop_menu() {
     CHECK(std::fabs(si.button.image.size.width - 18.0) < 0.05);
     CHECK(std::fabs(si.button.image.size.height - 18.0) < 0.05);
   }
+  CHECK(!host.dispatch_tray_event_for_test(9u, nullptr, nullptr));
   CHECK(ops->remove_tray_icon(ops->host_ctx, surface, 9u) == NVE_MOD_OK);
 
   // 7. Adversarial inputs (zero id, orphan parent, embedded NUL, RGBA mismatch, >4 frames, NaN) fail closed.
@@ -463,11 +591,103 @@ void test_end_to_end_apple_desktop_menu() {
   }
 }
 
+void test_portable_c_helpers_and_coord_flip() {
+  // 1. Deterministic Cocoa bottom-left -> NVE top-left screen coordinate flip math.
+  {
+    float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
+    // Primary 1440x900 display: status item at top menu bar (Cocoa y = 876, height = 24 -> NVE y = 0).
+    nve::desktop_menu::AppleDesktopMenuHost::flip_screen_rect(
+        1200.0, 876.0, 28.0, 24.0, 900.0, &x, &y, &w, &h);
+    CHECK(std::fabs(x - 1200.0f) < 0.001f);
+    CHECK(std::fabs(y - 0.0f) < 0.001f);
+    CHECK(std::fabs(w - 28.0f) < 0.001f);
+    CHECK(std::fabs(h - 24.0f) < 0.001f);
+
+    // Secondary monitor positioned below primary (Cocoa y = -24, height = 24 -> NVE y = 900).
+    nve::desktop_menu::AppleDesktopMenuHost::flip_screen_rect(
+        300.0, -24.0, 22.0, 24.0, 900.0, &x, &y, &w, &h);
+    CHECK(std::fabs(x - 300.0f) < 0.001f);
+    CHECK(std::fabs(y - 900.0f) < 0.001f);
+  }
+
+  // 2. Linux DBusMenu `_` -> `__` escaping helper.
+  {
+    char* esc = nve_dm_c_escape_underscore_alloc("Open_File__Now", 14u);
+    CHECK(esc != nullptr && std::string(esc) == "Open__File____Now");
+    free(esc);
+    char* empty = nve_dm_c_escape_underscore_alloc("", 0u);
+    CHECK(empty != nullptr && std::string(empty).empty());
+    free(empty);
+  }
+
+  // 3. Win32 NOTIFYICON_VERSION_4 single-fire message classification (no legacy double-fire).
+  {
+    CHECK(nve_dm_c_win_classify_tray_msg(1u, 0x0400u /* NIN_SELECT */) == NVE_DM_TRAY_LEFT_CLICK);
+    CHECK(nve_dm_c_win_classify_tray_msg(1u, 0x0401u /* NIN_KEYSELECT */) == NVE_DM_TRAY_LEFT_CLICK);
+    CHECK(nve_dm_c_win_classify_tray_msg(1u, 0x007Bu /* WM_CONTEXTMENU */) == NVE_DM_TRAY_RIGHT_CLICK);
+    CHECK(nve_dm_c_win_classify_tray_msg(1u, 0x0203u /* WM_LBUTTONDBLCLK */) == NVE_DM_TRAY_DOUBLE_CLICK);
+    CHECK(nve_dm_c_win_classify_tray_msg(1u, 0x0208u /* WM_MBUTTONUP */) == NVE_DM_TRAY_MIDDLE_CLICK);
+    // Legacy WM_LBUTTONUP / WM_RBUTTONUP MUST be ignored under v4!
+    CHECK(nve_dm_c_win_classify_tray_msg(1u, 0x0202u /* WM_LBUTTONUP */) == 0u);
+    CHECK(nve_dm_c_win_classify_tray_msg(1u, 0x0205u /* WM_RBUTTONUP */) == 0u);
+    // Legacy mode (v4_active == 0) handles legacy messages and ignores NIN_SELECT.
+    CHECK(nve_dm_c_win_classify_tray_msg(0u, 0x0202u) == NVE_DM_TRAY_LEFT_CLICK);
+    CHECK(nve_dm_c_win_classify_tray_msg(0u, 0x0205u) == NVE_DM_TRAY_RIGHT_CLICK);
+    CHECK(nve_dm_c_win_classify_tray_msg(0u, 0x0400u) == 0u);
+  }
+
+  // 4. Per-thread active callback depth tracker (inline + heap overflow beyond 16 threads).
+  {
+    NveDmCCbTracker t{};
+    for (uint64_t tid = 1u; tid <= 20u; ++tid) {
+      nve_dm_c_cb_enter(&t, tid);
+    }
+    nve_dm_c_cb_enter(&t, 7u);  // nested re-entry on thread 7
+    CHECK(t.in_flight == 21u);
+    CHECK(nve_dm_c_cb_self_depth(&t, 7u) == 2u);
+    CHECK(nve_dm_c_cb_self_depth(&t, 20u) == 1u);
+    CHECK(nve_dm_c_cb_self_depth(&t, 99u) == 0u);
+    nve_dm_c_cb_leave(&t, 7u);
+    CHECK(nve_dm_c_cb_self_depth(&t, 7u) == 1u);
+    for (uint64_t tid = 1u; tid <= 20u; ++tid) {
+      nve_dm_c_cb_leave(&t, tid);
+    }
+    CHECK(t.in_flight == 0u);
+    CHECK(t.slot_count == 0u);
+    nve_dm_c_cb_tracker_destroy(&t);
+  }
+
+  // 5. C ingress validator rejects invalid kind/role and out-of-range non-zero scale_x100.
+  {
+    NveDmCItemView bad_kind{};
+    bad_kind.id = 1u;
+    bad_kind.kind = 0u;
+    CHECK(nve_dm_c_validate_items(&bad_kind, 1u) == NVE_DM_INVALID_ARG);
+    bad_kind.kind = 7u;
+    CHECK(nve_dm_c_validate_items(&bad_kind, 1u) == NVE_DM_INVALID_ARG);
+    bad_kind.kind = NVE_DM_KIND_ACTION;
+    bad_kind.role = 16u;
+    CHECK(nve_dm_c_validate_items(&bad_kind, 1u) == NVE_DM_INVALID_ARG);
+
+    uint8_t px[16] = {0u};
+    NveDmCTrayFrameView bad_scale{2u, 2u, 49u, px, sizeof(px)};
+    CHECK(nve_dm_c_validate_tray_spec(1u, nullptr, 0u, nullptr, 0u, nullptr, 0u, &bad_scale, 1u, nullptr, 0u) ==
+          NVE_DM_INVALID_ARG);
+    bad_scale.scale_x100 = 1001u;
+    CHECK(nve_dm_c_validate_tray_spec(1u, nullptr, 0u, nullptr, 0u, nullptr, 0u, &bad_scale, 1u, nullptr, 0u) ==
+          NVE_DM_INVALID_ARG);
+    bad_scale.scale_x100 = 200u;
+    CHECK(nve_dm_c_validate_tray_spec(1u, nullptr, 0u, nullptr, 0u, nullptr, 0u, &bad_scale, 1u, nullptr, 0u) ==
+          NVE_DM_OK);
+  }
+}
+
 }  // namespace
 
 int main() {
   @autoreleasepool {
     (void)[NSApplication sharedApplication];
+    test_portable_c_helpers_and_coord_flip();
     test_end_to_end_apple_desktop_menu();
     std::puts("nve_macos_desktop_menu_test: ALL PASSED");
   }

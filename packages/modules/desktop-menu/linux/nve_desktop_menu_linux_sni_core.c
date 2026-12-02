@@ -144,8 +144,7 @@ struct NveDmLinuxSni {
   uint8_t own_main_loop;
   uint8_t alive;
   uint8_t loop_ready;
-  uint32_t in_flight;
-  GThread* cb_thread;
+  NveDmCCbTracker cb_tracker;
   NveDmLinuxSniCallbacks callbacks;
 
   guint watch_id;
@@ -250,6 +249,10 @@ static NveDmLinuxSni* sni_ref(NveDmLinuxSni* sni) {
   return sni;
 }
 
+static uint64_t sni_current_tid(void) {
+  return (uint64_t)(uintptr_t)g_thread_self();
+}
+
 static void sni_unref(NveDmLinuxSni* sni) {
   if (sni == NULL) return;
   if (!g_atomic_int_dec_and_test(&sni->refcount)) return;
@@ -257,6 +260,7 @@ static void sni_unref(NveDmLinuxSni* sni) {
     sni_free_tray_payload(&sni->trays[i]);
   }
   free(sni->trays);
+  nve_dm_c_cb_tracker_destroy(&sni->cb_tracker);
   g_cond_clear(&sni->cv);
   g_mutex_clear(&sni->mu);
   free(sni);
@@ -268,38 +272,38 @@ static SniTrayEntry* sni_find_tray_locked(const NveDmLinuxSni* sni, uint32_t tra
 }
 
 static void sni_emit_availability(NveDmLinuxSni* sni, uint8_t available) {
+  uint64_t tid = sni_current_tid();
   g_mutex_lock(&sni->mu);
   nve_dm_linux_sni_availability_cb fn =
       sni->alive ? sni->callbacks.on_availability_changed : NULL;
   void* ctx = sni->callbacks.ctx;
   if (fn != NULL) {
-    sni->in_flight += 1u;
-    sni->cb_thread = g_thread_self();
+    nve_dm_c_cb_enter(&sni->cb_tracker, tid);
   }
   g_mutex_unlock(&sni->mu);
   if (fn != NULL) {
     fn(ctx, available);
     g_mutex_lock(&sni->mu);
-    sni->in_flight -= 1u;
-    if (sni->in_flight == 0u) g_cond_broadcast(&sni->cv);
+    nve_dm_c_cb_leave(&sni->cb_tracker, tid);
+    g_cond_broadcast(&sni->cv);
     g_mutex_unlock(&sni->mu);
   }
 }
 
 static void sni_emit_menu_action(NveDmLinuxSni* sni, uint32_t item_id) {
+  uint64_t tid = sni_current_tid();
   g_mutex_lock(&sni->mu);
   nve_dm_linux_sni_menu_action_cb fn = sni->alive ? sni->callbacks.on_menu_action : NULL;
   void* ctx = sni->callbacks.ctx;
   if (fn != NULL) {
-    sni->in_flight += 1u;
-    sni->cb_thread = g_thread_self();
+    nve_dm_c_cb_enter(&sni->cb_tracker, tid);
   }
   g_mutex_unlock(&sni->mu);
   if (fn != NULL) {
     fn(ctx, NVE_DM_SOURCE_TRAY_MENU, 0u, item_id);
     g_mutex_lock(&sni->mu);
-    sni->in_flight -= 1u;
-    if (sni->in_flight == 0u) g_cond_broadcast(&sni->cv);
+    nve_dm_c_cb_leave(&sni->cb_tracker, tid);
+    g_cond_broadcast(&sni->cv);
     g_mutex_unlock(&sni->mu);
   }
 }
@@ -333,14 +337,19 @@ static void sni_on_watcher_appeared(
   g_atomic_int_set(&sni->watcher_present, 1);
 
   /* Re-register every active tray when the desktop panel/watcher (re)appears. */
-  char paths[16][64];
+  char (*paths)[64] = NULL;
   size_t path_count = 0u;
   g_mutex_lock(&sni->mu);
   GDBusConnection* c = sni->dbus_conn != NULL ? sni->dbus_conn : conn;
   if (c != NULL) g_object_ref(c);
-  for (size_t i = 0u; i < sni->tray_count && path_count < 16u; ++i) {
-    if (sni->trays[i].reg_id != 0u) {
-      memcpy(paths[path_count++], sni->trays[i].object_path, 64u);
+  if (sni->tray_count > 0u) {
+    paths = (char (*)[64])malloc(sni->tray_count * sizeof(*paths));
+    if (paths != NULL) {
+      for (size_t i = 0u; i < sni->tray_count; ++i) {
+        if (sni->trays[i].reg_id != 0u) {
+          memcpy(paths[path_count++], sni->trays[i].object_path, 64u);
+        }
+      }
     }
   }
   g_mutex_unlock(&sni->mu);
@@ -351,6 +360,7 @@ static void sni_on_watcher_appeared(
     }
     g_object_unref(c);
   }
+  free(paths);
   sni_emit_availability(sni, 1u);
 }
 
@@ -368,6 +378,19 @@ static void sni_on_watcher_vanished(
 
 /* --- com.canonical.dbusmenu helpers --- */
 
+static GVariant* dbusmenu_escaped_label_variant(const char* label) {
+  if (label == NULL || label[0] == '\0') {
+    return g_variant_new_string("");
+  }
+  char* escaped = nve_dm_c_escape_underscore_alloc(label, strlen(label));
+  if (escaped == NULL) {
+    return g_variant_new_string(label);
+  }
+  GVariant* v = g_variant_new_string(escaped);
+  free(escaped);
+  return v;
+}
+
 static GVariant* dbusmenu_build_item_props(const SniMenuItemOwned* it, uint8_t has_children) {
   GVariantBuilder props;
   g_variant_builder_init(&props, G_VARIANT_TYPE("a{sv}"));
@@ -379,8 +402,7 @@ static GVariant* dbusmenu_build_item_props(const SniMenuItemOwned* it, uint8_t h
     g_variant_builder_add(&props, "{sv}", "type", g_variant_new_string("separator"));
     return g_variant_builder_end(&props);
   }
-  g_variant_builder_add(
-      &props, "{sv}", "label", g_variant_new_string(it->label != NULL ? it->label : ""));
+  g_variant_builder_add(&props, "{sv}", "label", dbusmenu_escaped_label_variant(it->label));
   g_variant_builder_add(&props, "{sv}", "enabled", g_variant_new_boolean(it->enabled != 0u));
   g_variant_builder_add(&props, "{sv}", "visible", g_variant_new_boolean(TRUE));
   if (it->kind == NVE_DM_KIND_CHECKBOX) {
@@ -397,23 +419,35 @@ static GVariant* dbusmenu_build_item_props(const SniMenuItemOwned* it, uint8_t h
   return g_variant_builder_end(&props);
 }
 
+static GVariant* dbusmenu_build_empty_layout(gint32 node_id) {
+  GVariantBuilder empty_props, empty_kids;
+  g_variant_builder_init(&empty_props, G_VARIANT_TYPE("a{sv}"));
+  g_variant_builder_init(&empty_kids, G_VARIANT_TYPE("av"));
+  return g_variant_new(
+      "(i@a{sv}@av)", node_id, g_variant_builder_end(&empty_props), g_variant_builder_end(&empty_kids));
+}
+
 static GVariant* dbusmenu_build_layout_node(
     const SniTrayEntry* e,
     gint32 node_id,
     gint32 depth_left) {
+  uint32_t target_id = (uint32_t)node_id;
   const SniMenuItemOwned* self_item = NULL;
-  if (node_id != 0) {
+  if (target_id != 0u) {
     for (size_t i = 0u; i < e->menu_item_count; ++i) {
-      if ((gint32)e->menu_items[i].id == node_id) {
+      if (e->menu_items[i].id == target_id) {
         self_item = &e->menu_items[i];
         break;
       }
+    }
+    if (self_item == NULL) {
+      return dbusmenu_build_empty_layout(node_id);
     }
   }
 
   uint8_t has_children = 0u;
   for (size_t i = 0u; i < e->menu_item_count; ++i) {
-    if ((gint32)e->menu_items[i].parent_id == node_id) {
+    if (e->menu_items[i].parent_id == target_id) {
       has_children = 1u;
       break;
     }
@@ -425,7 +459,7 @@ static GVariant* dbusmenu_build_layout_node(
   if (depth_left != 0) {
     gint32 next_depth = depth_left > 0 ? (depth_left - 1) : -1;
     for (size_t i = 0u; i < e->menu_item_count; ++i) {
-      if ((gint32)e->menu_items[i].parent_id == node_id) {
+      if (e->menu_items[i].parent_id == target_id) {
         GVariant* child = dbusmenu_build_layout_node(e, (gint32)e->menu_items[i].id, next_depth);
         g_variant_builder_add(&children, "v", child);
       }
@@ -466,12 +500,7 @@ static void dbusmenu_on_method_call(
       GVariant* layout = dbusmenu_build_layout_node(e, parent_id, depth);
       reply = g_variant_new("(u@(ia{sv}av))", (guint32)e->menu_revision, layout);
     } else {
-      GVariantBuilder empty_props, empty_kids;
-      g_variant_builder_init(&empty_props, G_VARIANT_TYPE("a{sv}"));
-      g_variant_builder_init(&empty_kids, G_VARIANT_TYPE("av"));
-      GVariant* layout = g_variant_new(
-          "(i@a{sv}@av)", 0, g_variant_builder_end(&empty_props), g_variant_builder_end(&empty_kids));
-      reply = g_variant_new("(u@(ia{sv}av))", (guint32)0u, layout);
+      reply = g_variant_new("(u@(ia{sv}av))", (guint32)0u, dbusmenu_build_empty_layout(parent_id));
     }
     g_mutex_unlock(&sni->mu);
     g_dbus_method_invocation_return_value(invocation, reply);
@@ -521,23 +550,52 @@ static void dbusmenu_on_method_call(
     gint32 id = 0;
     const gchar* prop_name = NULL;
     g_variant_get(params, "(i&s)", &id, &prop_name);
+    uint32_t target_id = (uint32_t)id;
     GVariant* val = NULL;
     g_mutex_lock(&sni->mu);
     SniTrayEntry* e = sni_find_tray_locked(sni, octx->tray_id);
     if (e != NULL) {
-      for (size_t i = 0u; i < e->menu_item_count; ++i) {
-        const SniMenuItemOwned* it = &e->menu_items[i];
-        if ((gint32)it->id != id) continue;
-        if (g_strcmp0(prop_name, "label") == 0) {
-          val = g_variant_new_string(it->label != NULL ? it->label : "");
-        } else if (g_strcmp0(prop_name, "enabled") == 0) {
-          val = g_variant_new_boolean(it->enabled != 0u);
-        } else if (g_strcmp0(prop_name, "toggle-state") == 0) {
-          val = g_variant_new_int32(it->checked != 0u ? 1 : 0);
-        } else if (g_strcmp0(prop_name, "type") == 0) {
-          val = g_variant_new_string(it->kind == NVE_DM_KIND_SEPARATOR ? "separator" : "standard");
+      if (target_id == 0u) {
+        if (g_strcmp0(prop_name, "children-display") == 0) {
+          val = g_variant_new_string("submenu");
         }
-        break;
+      } else {
+        for (size_t i = 0u; i < e->menu_item_count; ++i) {
+          const SniMenuItemOwned* it = &e->menu_items[i];
+          if (it->id != target_id) continue;
+          if (g_strcmp0(prop_name, "label") == 0) {
+            val = dbusmenu_escaped_label_variant(it->label);
+          } else if (g_strcmp0(prop_name, "enabled") == 0) {
+            val = g_variant_new_boolean(it->enabled != 0u);
+          } else if (g_strcmp0(prop_name, "visible") == 0) {
+            val = g_variant_new_boolean(TRUE);
+          } else if (g_strcmp0(prop_name, "toggle-type") == 0) {
+            if (it->kind == NVE_DM_KIND_CHECKBOX) {
+              val = g_variant_new_string("checkmark");
+            } else if (it->kind == NVE_DM_KIND_RADIO) {
+              val = g_variant_new_string("radio");
+            } else {
+              val = g_variant_new_string("");
+            }
+          } else if (g_strcmp0(prop_name, "toggle-state") == 0) {
+            val = g_variant_new_int32(it->checked != 0u ? 1 : 0);
+          } else if (g_strcmp0(prop_name, "children-display") == 0) {
+            uint8_t has_kids = 0u;
+            for (size_t j = 0u; j < e->menu_item_count; ++j) {
+              if (e->menu_items[j].parent_id == it->id) {
+                has_kids = 1u;
+                break;
+              }
+            }
+            if (it->kind == NVE_DM_KIND_SUBMENU || has_kids) {
+              val = g_variant_new_string("submenu");
+            }
+          } else if (g_strcmp0(prop_name, "type") == 0) {
+            val =
+                g_variant_new_string(it->kind == NVE_DM_KIND_SEPARATOR ? "separator" : "standard");
+          }
+          break;
+        }
       }
     }
     g_mutex_unlock(&sni->mu);
@@ -558,17 +616,26 @@ static void dbusmenu_on_method_call(
     guint32 ts = 0u;
     g_variant_get(params, "(i&svu)", &id, &event_id, &data, &ts);
     if (data != NULL) g_variant_unref(data);
-    g_dbus_method_invocation_return_value(invocation, NULL);
-    if (id > 0 && g_strcmp0(event_id, "clicked") == 0) {
-      uint8_t hit = 0u;
-      uint8_t toggled = 0u;
-      uint32_t rev = 0u;
+    uint32_t target_id = (uint32_t)id;
+    uint8_t is_clicked = (g_strcmp0(event_id, "clicked") == 0) ? 1u : 0u;
+
+    uint8_t hit = 0u;
+    uint8_t toggled = 0u;
+    uint32_t rev = 0u;
+    char menu_path[80];
+    menu_path[0] = '\0';
+    if (target_id != 0u && is_clicked != 0u) {
       g_mutex_lock(&sni->mu);
       SniTrayEntry* e = sni_find_tray_locked(sni, octx->tray_id);
       if (e != NULL) {
+        memcpy(menu_path, e->menu_path, sizeof(menu_path));
         for (size_t i = 0u; i < e->menu_item_count; ++i) {
           SniMenuItemOwned* it = &e->menu_items[i];
-          if (it->id != (uint32_t)id) continue;
+          if (it->id != target_id) continue;
+          if (it->enabled == 0u || it->kind == NVE_DM_KIND_SEPARATOR ||
+              it->kind == NVE_DM_KIND_SUBMENU) {
+            break;
+          }
           hit = 1u;
           if (it->kind == NVE_DM_KIND_CHECKBOX) {
             it->checked = it->checked ? 0u : 1u;
@@ -579,8 +646,8 @@ static void dbusmenu_on_method_call(
             for (size_t j = 0u; j < e->menu_item_count; ++j) {
               SniMenuItemOwned* sib = &e->menu_items[j];
               if (sib->kind == NVE_DM_KIND_RADIO && sib->parent_id == pid &&
-                  (grp == 0u ? sib->id == (uint32_t)id : sib->radio_group == grp)) {
-                sib->checked = (sib->id == (uint32_t)id) ? 1u : 0u;
+                  (grp == 0u ? sib->id == target_id : sib->radio_group == grp)) {
+                sib->checked = (sib->id == target_id) ? 1u : 0u;
               }
             }
             toggled = 1u;
@@ -593,14 +660,18 @@ static void dbusmenu_on_method_call(
         }
       }
       g_mutex_unlock(&sni->mu);
-      if (toggled && conn != NULL && object_path != NULL) {
-        (void)g_dbus_connection_emit_signal(
-            conn, NULL, object_path, "com.canonical.dbusmenu", "LayoutUpdated",
-            g_variant_new("(ui)", (guint32)rev, (gint32)0), NULL);
-      }
-      if (hit) {
-        sni_emit_menu_action(sni, (uint32_t)id);
-      }
+    }
+
+    /* Reply before emitting signals or user callbacks (returning frees `invocation`/`params`). */
+    g_dbus_method_invocation_return_value(invocation, NULL);
+
+    if (toggled && conn != NULL && menu_path[0] != '\0') {
+      (void)g_dbus_connection_emit_signal(
+          conn, NULL, menu_path, "com.canonical.dbusmenu", "LayoutUpdated",
+          g_variant_new("(ui)", (guint32)rev, (gint32)0), NULL);
+    }
+    if (hit) {
+      sni_emit_menu_action(sni, target_id);
     }
     return;
   }
@@ -622,7 +693,7 @@ static GVariant* dbusmenu_on_get_property(
   (void)interface_name;
   (void)error;
   (void)user_data;
-  if (g_strcmp0(property_name, "Version") == 0) return g_variant_new_uint32(3u);
+  if (g_strcmp0(property_name, "Version") == 0) return g_variant_new_uint32(2u);
   if (g_strcmp0(property_name, "TextDirection") == 0) return g_variant_new_string("ltr");
   if (g_strcmp0(property_name, "Status") == 0) return g_variant_new_string("normal");
   return NULL;
@@ -649,24 +720,36 @@ static void sni_on_method_call(
   if (params != NULL && g_variant_is_of_type(params, G_VARIANT_TYPE("(ii)"))) {
     g_variant_get(params, "(ii)", &x, &y);
   }
-  if (octx != NULL && octx->sni != NULL) {
-    NveDmLinuxSni* sni = octx->sni;
-    uint8_t is_wayland = sni_is_wayland_session();
-    NveDmLinuxSniTrayAnchorRect anchor;
-    memset(&anchor, 0, sizeof(anchor));
-    anchor.scale_factor = 1.0f;
-    anchor.bar_edge = NVE_DM_BAR_EDGE_TOP;
-    anchor.is_exact = 0u;
-    if (!is_wayland && (x != 0 || y != 0)) {
-      anchor.x = (float)x;
-      anchor.y = (float)y;
-      anchor.width = 1.0f;
-      anchor.height = 1.0f;
-    }
+  uint8_t trigger = NVE_DM_TRAY_LEFT_CLICK;
+  if (g_strcmp0(method_name, "ContextMenu") == 0) {
+    trigger = NVE_DM_TRAY_RIGHT_CLICK;
+  } else if (g_strcmp0(method_name, "SecondaryActivate") == 0) {
+    trigger = NVE_DM_TRAY_MIDDLE_CLICK;
+  }
+  NveDmLinuxSni* sni = octx != NULL ? octx->sni : NULL;
+  uint32_t tray_id = octx != NULL ? octx->tray_id : 0u;
 
+  NveDmLinuxSniTrayAnchorRect anchor;
+  memset(&anchor, 0, sizeof(anchor));
+  anchor.scale_factor = 1.0f;
+  anchor.bar_edge = NVE_DM_BAR_EDGE_UNKNOWN;
+  anchor.is_exact = 0u;
+  uint8_t is_wayland = sni_is_wayland_session();
+  if (!is_wayland && (x != 0 || y != 0)) {
+    anchor.x = (float)x;
+    anchor.y = (float)y;
+    anchor.width = 1.0f;
+    anchor.height = 1.0f;
+  }
+
+  /* Return D-Bus reply before invoking user callback so panels never stall on user code. */
+  g_dbus_method_invocation_return_value(invocation, NULL);
+
+  if (sni != NULL) {
+    uint64_t tid = sni_current_tid();
     g_mutex_lock(&sni->mu);
     if (!is_wayland && (x != 0 || y != 0)) {
-      SniTrayEntry* e = sni_find_tray_locked(sni, octx->tray_id);
+      SniTrayEntry* e = sni_find_tray_locked(sni, tray_id);
       if (e != NULL) {
         e->has_last_pos = 1u;
         e->last_x = (float)x;
@@ -676,27 +759,18 @@ static void sni_on_method_call(
     nve_dm_linux_sni_activated_cb fn = sni->alive ? sni->callbacks.on_activated : NULL;
     void* ctx = sni->callbacks.ctx;
     if (fn != NULL) {
-      sni->in_flight += 1u;
-      sni->cb_thread = g_thread_self();
+      nve_dm_c_cb_enter(&sni->cb_tracker, tid);
     }
     g_mutex_unlock(&sni->mu);
 
     if (fn != NULL) {
-      uint8_t trigger = NVE_DM_TRAY_LEFT_CLICK;
-      if (g_strcmp0(method_name, "ContextMenu") == 0) {
-        trigger = NVE_DM_TRAY_RIGHT_CLICK;
-      } else if (g_strcmp0(method_name, "SecondaryActivate") == 0) {
-        trigger = NVE_DM_TRAY_MIDDLE_CLICK;
-      }
-      fn(ctx, octx->tray_id, trigger, &anchor);
-
+      fn(ctx, tray_id, trigger, &anchor);
       g_mutex_lock(&sni->mu);
-      sni->in_flight -= 1u;
-      if (sni->in_flight == 0u) g_cond_broadcast(&sni->cv);
+      nve_dm_c_cb_leave(&sni->cb_tracker, tid);
+      g_cond_broadcast(&sni->cv);
       g_mutex_unlock(&sni->mu);
     }
   }
-  g_dbus_method_invocation_return_value(invocation, NULL);
 }
 
 static GVariant* sni_on_get_property(
@@ -740,7 +814,8 @@ static GVariant* sni_on_get_property(
   } else if (g_strcmp0(property_name, "ItemIsMenu") == 0) {
     result = g_variant_new_boolean((e->menu_on_left_click && e->menu_item_count > 0u) ? TRUE : FALSE);
   } else if (g_strcmp0(property_name, "Menu") == 0) {
-    result = g_variant_new_object_path(e->menu_reg_id != 0u ? e->menu_path : "/NO_DBUSMENU");
+    result = g_variant_new_object_path(
+        (e->menu_reg_id != 0u && e->menu_item_count > 0u) ? e->menu_path : "/NO_DBUSMENU");
   } else if (g_strcmp0(property_name, "X-Ayatana-Label") == 0) {
     result = g_variant_new_string(ayatana_label);
   } else if (g_strcmp0(property_name, "X-Ayatana-Label-Guide") == 0) {
@@ -901,9 +976,25 @@ static int32_t sni_set_tray_on_ctx(NveDmLinuxSni* sni, const NveDmLinuxSniTraySp
     return NVE_DM_LINUX_INTERNAL_ERROR;
   }
 
+  char* lbl_snap = sni_dup_cstr(spec->title, spec->title_len);
+  if (lbl_snap == NULL) {
+    free(title_copy);
+    free(tip_copy);
+    free(a11y_copy);
+    for (size_t i = 0u; i < frame_n; ++i) free(frames_copy[i].rgba);
+    sni_free_menu_items(menu_copy, spec->menu_item_count);
+    return NVE_DM_LINUX_INTERNAL_ERROR;
+  }
+
   char obj_path[64];
   char menu_path[80];
   uint8_t needs_register = 0u;
+  uint8_t inserted_new = 0u;
+  uint8_t old_item_is_menu = 0u;
+  uint8_t new_item_is_menu = 0u;
+  uint8_t old_has_menu = 0u;
+  uint8_t new_has_menu = 0u;
+  uint8_t has_menu_reg = 0u;
   uint32_t menu_rev = 0u;
   g_mutex_lock(&sni->mu);
   SniTrayEntry* e = sni_find_tray_locked(sni, spec->tray_id);
@@ -913,6 +1004,7 @@ static int32_t sni_set_tray_on_ctx(NveDmLinuxSni* sni, const NveDmLinuxSniTraySp
       SniTrayEntry* next = (SniTrayEntry*)realloc(sni->trays, ncap * sizeof(SniTrayEntry));
       if (next == NULL) {
         g_mutex_unlock(&sni->mu);
+        free(lbl_snap);
         free(title_copy);
         free(tip_copy);
         free(a11y_copy);
@@ -928,7 +1020,10 @@ static int32_t sni_set_tray_on_ctx(NveDmLinuxSni* sni, const NveDmLinuxSniTraySp
     e->tray_id = spec->tray_id;
     snprintf(e->object_path, sizeof(e->object_path), "/StatusNotifierItem/nve_%u", spec->tray_id);
     snprintf(e->menu_path, sizeof(e->menu_path), "/StatusNotifierItem/nve_%u/Menu", spec->tray_id);
+    inserted_new = 1u;
   } else {
+    old_item_is_menu = (e->menu_on_left_click && e->menu_item_count > 0u) ? 1u : 0u;
+    old_has_menu = (e->menu_reg_id != 0u && e->menu_item_count > 0u) ? 1u : 0u;
     sni_free_tray_payload(e);
   }
   e->title = title_copy;
@@ -945,6 +1040,9 @@ static int32_t sni_set_tray_on_ctx(NveDmLinuxSni* sni, const NveDmLinuxSniTraySp
   memcpy(obj_path, e->object_path, sizeof(obj_path));
   memcpy(menu_path, e->menu_path, sizeof(menu_path));
   needs_register = (e->reg_id == 0u) ? 1u : 0u;
+  has_menu_reg = (e->menu_reg_id != 0u) ? 1u : 0u;
+  new_item_is_menu = (e->menu_on_left_click && e->menu_item_count > 0u) ? 1u : 0u;
+  new_has_menu = (has_menu_reg && e->menu_item_count > 0u) ? 1u : 0u;
   g_mutex_unlock(&sni->mu);
 
   if (needs_register) {
@@ -959,6 +1057,22 @@ static int32_t sni_set_tray_on_ctx(NveDmLinuxSni* sni, const NveDmLinuxSniTraySp
     if (octx == NULL || mctx == NULL) {
       free(octx);
       free(mctx);
+      free(lbl_snap);
+      if (inserted_new) {
+        g_mutex_lock(&sni->mu);
+        for (size_t i = 0u; i < sni->tray_count; ++i) {
+          if (sni->trays[i].tray_id == spec->tray_id) {
+            sni_free_tray_payload(&sni->trays[i]);
+            if (i + 1u < sni->tray_count) {
+              memmove(&sni->trays[i], &sni->trays[i + 1u],
+                      (sni->tray_count - i - 1u) * sizeof(SniTrayEntry));
+            }
+            sni->tray_count -= 1u;
+            break;
+          }
+        }
+        g_mutex_unlock(&sni->mu);
+      }
       return NVE_DM_LINUX_INTERNAL_ERROR;
     }
     octx->sni = sni_ref(sni);
@@ -999,21 +1113,32 @@ static int32_t sni_set_tray_on_ctx(NveDmLinuxSni* sni, const NveDmLinuxSniTraySp
         }
       }
       g_mutex_unlock(&sni->mu);
+      free(lbl_snap);
       return NVE_DM_LINUX_INTERNAL_ERROR;
     }
 
+    uint8_t still_present = 0u;
     g_mutex_lock(&sni->mu);
     SniTrayEntry* live = sni_find_tray_locked(sni, spec->tray_id);
-    if (live != NULL) {
+    if (live != NULL && sni->alive) {
       live->reg_id = reg_id;
       live->menu_reg_id = menu_reg_id;
+      still_present = 1u;
     }
     g_mutex_unlock(&sni->mu);
+
+    if (!still_present) {
+      g_dbus_connection_unregister_object(sni->dbus_conn, reg_id);
+      if (menu_reg_id != 0u) {
+        g_dbus_connection_unregister_object(sni->dbus_conn, menu_reg_id);
+      }
+      free(lbl_snap);
+      return NVE_DM_LINUX_CANCELLED;
+    }
 
     sni_register_with_watcher(sni->dbus_conn, obj_path);
   } else {
     const char* status_str = spec->visible != 0u ? "Active" : "Passive";
-    const char* lbl_str = title_copy != NULL ? title_copy : "";
     (void)g_dbus_connection_emit_signal(
         sni->dbus_conn, NULL, obj_path, "org.kde.StatusNotifierItem", "NewIcon", NULL, NULL);
     (void)g_dbus_connection_emit_signal(
@@ -1025,11 +1150,33 @@ static int32_t sni_set_tray_on_ctx(NveDmLinuxSni* sni, const NveDmLinuxSniTraySp
         g_variant_new("(s)", status_str), NULL);
     (void)g_dbus_connection_emit_signal(
         sni->dbus_conn, NULL, obj_path, "org.kde.StatusNotifierItem", "X-Ayatana-NewLabel",
-        g_variant_new("(ss)", lbl_str, lbl_str), NULL);
-    (void)g_dbus_connection_emit_signal(
-        sni->dbus_conn, NULL, menu_path, "com.canonical.dbusmenu", "LayoutUpdated",
-        g_variant_new("(ui)", (guint32)menu_rev, (gint32)0), NULL);
+        g_variant_new("(ss)", lbl_snap, lbl_snap), NULL);
+    if (old_item_is_menu != new_item_is_menu || old_has_menu != new_has_menu) {
+      GVariantBuilder changed, invalidated;
+      g_variant_builder_init(&changed, G_VARIANT_TYPE("a{sv}"));
+      g_variant_builder_init(&invalidated, G_VARIANT_TYPE("as"));
+      if (old_item_is_menu != new_item_is_menu) {
+        g_variant_builder_add(
+            &changed, "{sv}", "ItemIsMenu", g_variant_new_boolean(new_item_is_menu ? TRUE : FALSE));
+      }
+      if (old_has_menu != new_has_menu) {
+        g_variant_builder_add(
+            &changed, "{sv}", "Menu",
+            g_variant_new_object_path(new_has_menu ? menu_path : "/NO_DBUSMENU"));
+      }
+      (void)g_dbus_connection_emit_signal(
+          sni->dbus_conn, NULL, obj_path, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+          g_variant_new("(s@a{sv}@as)", "org.kde.StatusNotifierItem",
+                        g_variant_builder_end(&changed), g_variant_builder_end(&invalidated)),
+          NULL);
+    }
+    if (has_menu_reg) {
+      (void)g_dbus_connection_emit_signal(
+          sni->dbus_conn, NULL, menu_path, "com.canonical.dbusmenu", "LayoutUpdated",
+          g_variant_new("(ui)", (guint32)menu_rev, (gint32)0), NULL);
+    }
   }
+  free(lbl_snap);
   return NVE_DM_LINUX_OK;
 }
 
@@ -1103,12 +1250,16 @@ static int32_t sni_update_tray_on_ctx(NveDmLinuxSni* sni, const NveDmLinuxSniTra
 static int32_t sni_update_menu_item_on_ctx(
     NveDmLinuxSni* sni,
     const NveDmLinuxSniItemPatch* patch) {
-  char updated_paths[16][80];
-  uint32_t updated_revs[16];
+  char (*updated_paths)[80] = NULL;
+  uint32_t* updated_revs = NULL;
   size_t updated_n = 0u;
   uint8_t found = 0u;
 
   g_mutex_lock(&sni->mu);
+  if (sni->tray_count > 0u) {
+    updated_paths = (char (*)[80])malloc(sni->tray_count * sizeof(*updated_paths));
+    updated_revs = (uint32_t*)malloc(sni->tray_count * sizeof(*updated_revs));
+  }
   for (size_t i = 0u; i < sni->tray_count; ++i) {
     SniTrayEntry* e = &sni->trays[i];
     uint8_t mutated = 0u;
@@ -1129,7 +1280,7 @@ static int32_t sni_update_menu_item_on_ctx(
     }
     if (mutated) {
       e->menu_revision += 1u;
-      if (e->menu_reg_id != 0u && updated_n < 16u) {
+      if (e->menu_reg_id != 0u && updated_paths != NULL && updated_revs != NULL) {
         memcpy(updated_paths[updated_n], e->menu_path, sizeof(e->menu_path));
         updated_revs[updated_n] = e->menu_revision;
         updated_n += 1u;
@@ -1145,6 +1296,8 @@ static int32_t sni_update_menu_item_on_ctx(
           g_variant_new("(ui)", (guint32)updated_revs[i], (gint32)0), NULL);
     }
   }
+  free(updated_paths);
+  free(updated_revs);
   return found ? NVE_DM_LINUX_OK : NVE_DM_LINUX_NOT_FOUND;
 }
 
@@ -1175,17 +1328,41 @@ static int32_t sni_remove_tray_on_ctx(NveDmLinuxSni* sni, uint32_t tray_id) {
 
 static gpointer sni_loop_thread_main(gpointer user_data) {
   NveDmLinuxSni* sni = (NveDmLinuxSni*)user_data;
-  g_main_context_push_thread_default(sni->loop_ctx);
-  sni_start_watch_on_ctx(sni);
+  g_mutex_lock(&sni->mu);
+  GMainContext* ctx = sni->loop_ctx != NULL ? g_main_context_ref(sni->loop_ctx) : NULL;
+  GMainLoop* loop = sni->loop != NULL ? g_main_loop_ref(sni->loop) : NULL;
+  uint8_t alive = sni->alive;
+  g_mutex_unlock(&sni->mu);
+
+  if (ctx != NULL) {
+    g_main_context_push_thread_default(ctx);
+    if (alive) {
+      sni_start_watch_on_ctx(sni);
+    }
+  }
 
   g_mutex_lock(&sni->mu);
   sni->loop_ready = 1u;
+  uint8_t should_run = (sni->alive && loop != NULL) ? 1u : 0u;
   g_cond_broadcast(&sni->cv);
   g_mutex_unlock(&sni->mu);
 
-  g_main_loop_run(sni->loop);
+  if (should_run) {
+    g_main_loop_run(loop);
+  }
+  if (ctx != NULL) {
+    /* Drain any sync calls attached under `sni->mu` before `alive` flipped to 0. */
+    while (g_main_context_iteration(ctx, FALSE)) {
+    }
+  }
   sni_stop_on_ctx(sni);
-  g_main_context_pop_thread_default(sni->loop_ctx);
+  if (ctx != NULL) {
+    g_main_context_pop_thread_default(ctx);
+    g_main_context_unref(ctx);
+  }
+  if (loop != NULL) {
+    g_main_loop_unref(loop);
+  }
   return NULL;
 }
 
@@ -1209,45 +1386,69 @@ typedef struct SniSyncCall {
   GCond cv;
 } SniSyncCall;
 
-static gboolean sni_invoke_sync_cb(gpointer user_data) {
-  SniSyncCall* c = (SniSyncCall*)user_data;
+static int32_t sni_dispatch_sync_op(NveDmLinuxSni* sni, const SniSyncCall* c) {
   switch (c->op) {
     case SNI_OP_SET_TRAY:
-      c->rc = sni_set_tray_on_ctx(c->sni, c->set_spec);
-      break;
+      return sni_set_tray_on_ctx(sni, c->set_spec);
     case SNI_OP_UPDATE_TRAY:
-      c->rc = sni_update_tray_on_ctx(c->sni, c->tray_patch);
-      break;
+      return sni_update_tray_on_ctx(sni, c->tray_patch);
     case SNI_OP_UPDATE_ITEM:
-      c->rc = sni_update_menu_item_on_ctx(c->sni, c->item_patch);
-      break;
+      return sni_update_menu_item_on_ctx(sni, c->item_patch);
     case SNI_OP_REMOVE_TRAY:
-      c->rc = sni_remove_tray_on_ctx(c->sni, c->remove_id);
-      break;
+      return sni_remove_tray_on_ctx(sni, c->remove_id);
   }
+  return NVE_DM_LINUX_INTERNAL_ERROR;
+}
+
+static gboolean sni_invoke_sync_cb(gpointer user_data) {
+  SniSyncCall* c = (SniSyncCall*)user_data;
+  g_mutex_lock(&c->sni->mu);
+  uint8_t alive = c->sni->alive;
+  g_mutex_unlock(&c->sni->mu);
+  if (alive) {
+    c->rc = sni_dispatch_sync_op(c->sni, c);
+  } else {
+    c->rc = NVE_DM_LINUX_CANCELLED;
+  }
+  return G_SOURCE_REMOVE;
+}
+
+static void sni_invoke_sync_destroy(gpointer user_data) {
+  SniSyncCall* c = (SniSyncCall*)user_data;
   g_mutex_lock(&c->mu);
   c->done = 1u;
   g_cond_signal(&c->cv);
   g_mutex_unlock(&c->mu);
-  return G_SOURCE_REMOVE;
 }
 
 static int32_t sni_call_on_loop_thread(NveDmLinuxSni* sni, SniSyncCall* call) {
-  g_mutex_lock(&sni->mu);
-  if (!sni->alive || sni->loop_ctx == NULL) {
-    g_mutex_unlock(&sni->mu);
-    return NVE_DM_LINUX_CANCELLED;
-  }
-  GMainContext* ctx = g_main_context_ref(sni->loop_ctx);
-  g_mutex_unlock(&sni->mu);
-
   call->sni = sni;
   call->rc = NVE_DM_LINUX_CANCELLED;
   call->done = 0u;
   g_mutex_init(&call->mu);
   g_cond_init(&call->cv);
 
-  g_main_context_invoke_full(ctx, G_PRIORITY_DEFAULT, sni_invoke_sync_cb, call, NULL);
+  g_mutex_lock(&sni->mu);
+  if (!sni->alive || sni->loop_ctx == NULL) {
+    g_mutex_unlock(&sni->mu);
+    g_cond_clear(&call->cv);
+    g_mutex_clear(&call->mu);
+    return NVE_DM_LINUX_CANCELLED;
+  }
+  if (sni->loop_thread == g_thread_self()) {
+    g_mutex_unlock(&sni->mu);
+    g_cond_clear(&call->cv);
+    g_mutex_clear(&call->mu);
+    return sni_dispatch_sync_op(sni, call);
+  }
+  /* Attach while holding `sni->mu` so `sni_loop_thread_main`'s exit drain is guaranteed to
+   * dispatch and destroy every attached source before the loop thread exits. */
+  GSource* src = g_idle_source_new();
+  g_source_set_priority(src, G_PRIORITY_DEFAULT);
+  g_source_set_callback(src, sni_invoke_sync_cb, call, sni_invoke_sync_destroy);
+  g_source_attach(src, sni->loop_ctx);
+  g_source_unref(src);
+  g_mutex_unlock(&sni->mu);
 
   g_mutex_lock(&call->mu);
   while (!call->done) {
@@ -1256,7 +1457,6 @@ static int32_t sni_call_on_loop_thread(NveDmLinuxSni* sni, SniSyncCall* call) {
   g_mutex_unlock(&call->mu);
   g_cond_clear(&call->cv);
   g_mutex_clear(&call->mu);
-  g_main_context_unref(ctx);
   return call->rc;
 }
 
@@ -1306,10 +1506,11 @@ void nve_dm_linux_sni_start_watch(NveDmLinuxSni* sni) {
 
 void nve_dm_linux_sni_stop(NveDmLinuxSni* sni) {
   if (sni == NULL) return;
+  uint64_t self_tid = sni_current_tid();
   g_mutex_lock(&sni->mu);
   sni->alive = 0u;
   memset(&sni->callbacks, 0, sizeof(sni->callbacks));
-  while (sni->in_flight > 0u && sni->cb_thread != g_thread_self()) {
+  while (sni->cb_tracker.in_flight > nve_dm_c_cb_self_depth(&sni->cb_tracker, self_tid)) {
     g_cond_wait(&sni->cv, &sni->mu);
   }
   GThread* join_thread = sni->loop_thread;
@@ -1322,7 +1523,13 @@ void nve_dm_linux_sni_stop(NveDmLinuxSni* sni) {
 
   if (sni->own_main_loop) {
     if (quit_loop != NULL) g_main_loop_quit(quit_loop);
-    if (join_thread != NULL) g_thread_join(join_thread);
+    if (join_thread != NULL) {
+      if (join_thread == g_thread_self()) {
+        g_thread_unref(join_thread);
+      } else {
+        g_thread_join(join_thread);
+      }
+    }
     if (quit_loop != NULL) g_main_loop_unref(quit_loop);
     if (drop_ctx != NULL) g_main_context_unref(drop_ctx);
   } else {
@@ -1432,7 +1639,7 @@ int32_t nve_dm_linux_sni_get_tray_anchor_rect(
   out_rect->width = 1.0f;
   out_rect->height = 1.0f;
   out_rect->scale_factor = 1.0f;
-  out_rect->bar_edge = NVE_DM_BAR_EDGE_TOP;
+  out_rect->bar_edge = NVE_DM_BAR_EDGE_UNKNOWN;
   out_rect->is_exact = 0u;
   return NVE_DM_LINUX_OK;
 }

@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -26,6 +27,8 @@ inline constexpr size_t kMaxMenuItems = 2048u;
 inline constexpr uint8_t kMaxMenuDepth = 16u;
 inline constexpr uint32_t kMaxTrayIconDim = 256u;
 inline constexpr size_t kMaxTrayIconFrames = 4u;
+inline constexpr uint16_t kMinTrayIconScaleX100 = 50u;
+inline constexpr uint16_t kMaxTrayIconScaleX100 = 1000u;
 
 inline nve::hybrid::TrayAnchorRect tray_anchor_from_c(const NveDmCTrayAnchorRect& raw) noexcept {
   nve::hybrid::TrayAnchorRect out{};
@@ -179,6 +182,19 @@ inline void on_core_tray_activated(void* ctx, uint32_t surface_id, uint32_t relo
                                    NveSurfaceToken{surface_id, reload_gen});
 }
 
+template <typename RawAnchor>
+inline void on_core_tray_activated_raw(void* ctx, uint32_t surface_id, uint32_t reload_gen,
+                                       uint32_t tray_id, uint8_t trigger,
+                                       const RawAnchor* anchor) noexcept {
+  static_assert(sizeof(RawAnchor) == sizeof(NveDmCTrayAnchorRect));
+  NveDmCTrayAnchorRect c_anchor{};
+  if (anchor != nullptr) {
+    std::memcpy(&c_anchor, anchor, sizeof(c_anchor));
+  }
+  on_core_tray_activated(ctx, surface_id, reload_gen, tray_id, trigger,
+                         anchor != nullptr ? &c_anchor : nullptr);
+}
+
 inline void on_core_tray_availability_changed(void* ctx, uint8_t available) noexcept {
   auto* guard = static_cast<SinkGuard*>(ctx);
   if (guard == nullptr) return;
@@ -279,6 +295,10 @@ inline void validate_tray_icon_spec(const nve::hybrid::TrayIconSpec& spec) {
     if (frame.width == 0u || frame.height == 0u || frame.width > kMaxTrayIconDim ||
         frame.height > kMaxTrayIconDim) {
       throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "tray icon frame dimensions out of range (1..=256)");
+    }
+    if (frame.scaleX100 != 0u &&
+        (frame.scaleX100 < kMinTrayIconScaleX100 || frame.scaleX100 > kMaxTrayIconScaleX100)) {
+      throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "tray icon frame scale_x100 out of range (0 or 50..=1000)");
     }
     const uint64_t expected =
         static_cast<uint64_t>(frame.width) * static_cast<uint64_t>(frame.height) * 4ull;

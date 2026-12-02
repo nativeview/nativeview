@@ -47,6 +47,8 @@ extern "C" {
 #define nve_dm_apple_has_tray_icon nve_dm_apple_rs_has_tray_icon
 #define nve_dm_apple_perform_item_action nve_dm_apple_rs_perform_item_action
 #define nve_dm_apple_perform_tray_click nve_dm_apple_rs_perform_tray_click
+#define nve_dm_apple_flip_screen_rect nve_dm_apple_rs_flip_screen_rect
+#define nve_dm_apple_dispatch_tray_event_for_test nve_dm_apple_rs_dispatch_tray_event_for_test
 #endif
 
 typedef struct NveDmAppleCapabilities {
@@ -264,6 +266,27 @@ uint8_t nve_dm_apple_perform_tray_click(
     NveDmAppleHost* host,
     uint32_t tray_id,
     uint8_t trigger);
+
+/* Pure Cocoa bottom-left -> NVE top-left logical screen coordinate flip. */
+void nve_dm_apple_flip_screen_rect(
+    double origin_x,
+    double origin_y,
+    double width,
+    double height,
+    double primary_height,
+    float* out_x,
+    float* out_y,
+    float* out_w,
+    float* out_h);
+
+/* Invokes the production `onTrayButton:` dispatch path with a synthetic `NSEvent*` without
+ * entering AppKit's modal menu-tracking runloop; sets `*out_would_pop_menu` when a popup menu
+ * would have been opened instead of emitting `tray_activated`. */
+uint8_t nve_dm_apple_dispatch_tray_event_for_test(
+    NveDmAppleHost* host,
+    uint32_t tray_id,
+    void* ns_event,
+    uint8_t* out_would_pop_menu);
 
 #ifdef __cplusplus
 }

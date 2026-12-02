@@ -267,9 +267,8 @@ void nve_test_win_desktop_menu() {
   const auto tray_wire = enc_tray(tray);
 
 #ifdef _WIN32
-  // Unbound _WIN32 host honestly rejects context menu and tray icon before an HWND is bound.
+  // Unbound surface_id=31 context menu honestly returns Unsupported before an HWND is bound.
   NVE_CHECK(ops->show_context_menu(ops->host_ctx, surface, ctx_wire.data(), ctx_wire.size()) == NVE_MOD_UNSUPPORTED);
-  NVE_CHECK(ops->set_tray_icon(ops->host_ctx, surface, tray_wire.data(), tray_wire.size()) == NVE_MOD_UNSUPPORTED);
   (void)win_host.pump();
   app->events.clear();
 
@@ -329,6 +328,18 @@ void nve_test_win_desktop_menu() {
     NVE_CHECK(menu_host.dispatch_tray_event(5u, TrayTrigger::DoubleClick, sample_anchor));
     (void)win_host.pump();
     NVE_CHECK(app->events.back().event_id == NVE_MOD_DESKTOP_MENU_EVENT_TRAY_ACTIVATED);
+    // High-bit 32-bit tray IDs sharing low 16 bits must map to distinct 16-bit Win32 os_uids.
+    TrayIconSpec hi1 = tray;
+    hi1.trayId = 0x0001'0005u;
+    TrayIconSpec hi2 = tray;
+    hi2.trayId = 0x0002'0005u;
+    const auto hi1_wire = enc_tray(hi1);
+    const auto hi2_wire = enc_tray(hi2);
+    NVE_CHECK(ops->set_tray_icon(ops->host_ctx, surface, hi1_wire.data(), hi1_wire.size()) == NVE_MOD_OK);
+    NVE_CHECK(ops->set_tray_icon(ops->host_ctx, surface, hi2_wire.data(), hi2_wire.size()) == NVE_MOD_OK);
+    NVE_CHECK(menu_host.tray_count() == 3u);
+    NVE_CHECK(ops->remove_tray_icon(ops->host_ctx, surface, hi1.trayId) == NVE_MOD_OK);
+    NVE_CHECK(ops->remove_tray_icon(ops->host_ctx, surface, hi2.trayId) == NVE_MOD_OK);
     NVE_CHECK(ops->remove_tray_icon(ops->host_ctx, surface, 5u) == NVE_MOD_OK);
     NVE_CHECK(ops->remove_tray_icon(ops->host_ctx, surface, 5u) == NVE_MOD_NOT_FOUND);
   } else {

@@ -664,14 +664,14 @@ fn desktop_menu_direct_ffi_syncs_caps_and_dispatches_menu_and_tray_events() {
     let mut tray_payload = Vec::with_capacity(33);
     tray_payload.extend_from_slice(&1u32.to_le_bytes());
     tray_payload.push(TrayTrigger::LeftClick as u8);
-    // 28-byte TrayAnchorRect POD (x=100, y=20, w=22, h=22, scale=2, display=1, bar_edge=Top(0), is_exact=1, pad=0,0).
+    // 28-byte TrayAnchorRect POD (x=100, y=20, w=22, h=22, scale=2, display=1, bar_edge=Top(1), is_exact=1, pad=0,0).
     tray_payload.extend_from_slice(&100.0f32.to_le_bytes());
     tray_payload.extend_from_slice(&20.0f32.to_le_bytes());
     tray_payload.extend_from_slice(&22.0f32.to_le_bytes());
     tray_payload.extend_from_slice(&22.0f32.to_le_bytes());
     tray_payload.extend_from_slice(&2.0f32.to_le_bytes());
     tray_payload.extend_from_slice(&1u32.to_le_bytes());
-    tray_payload.extend_from_slice(&[0u8, 1u8, 0u8, 0u8]);
+    tray_payload.extend_from_slice(&[1u8, 1u8, 0u8, 0u8]);
     assert!(module.dispatch_direct_event(
         NVE_MOD_DESKTOP_MENU_SERVICE_ID,
         EVENT_TRAY_ACTIVATED,

@@ -55,7 +55,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             .include("windows")
             .define("NVE_DESKTOP_MENU_WIN_RUST_BUILD", "1");
         if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
-            build.flag("/W4").flag("/WX").flag("/utf-8");
+            build.flag("/std:c11").flag("/W4").flag("/WX").flag("/utf-8");
         } else {
             build.flag("-Wall").flag("-Wextra").flag("-Werror");
         }

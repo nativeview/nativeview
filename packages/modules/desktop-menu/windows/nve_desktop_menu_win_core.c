@@ -82,6 +82,8 @@ typedef struct WindowEntry {
 
 typedef struct TrayEntry {
   uint32_t tray_id;
+  uint16_t os_uid;
+  uint8_t v4_active;
   uint8_t* title;
   size_t title_len;
   uint8_t* tooltip;
@@ -113,17 +115,17 @@ struct NveDmWinHost {
   LONG refcount;
   CRITICAL_SECTION mu;
   CONDITION_VARIABLE cv;
-  DWORD cb_tid;
   HWND msg_hwnd;
   DWORD msg_hwnd_tid;
+  ULONGLONG last_taskbar_rereg_tick;
 #else
   pthread_mutex_t mu;
   pthread_cond_t cv;
-  pthread_t cb_tid;
 #endif
   uint8_t own_message_window;
   uint8_t alive;
-  uint32_t in_flight;
+  uint16_t next_os_uid;
+  NveDmCCbTracker cb_tracker;
   NveDmWinCallbacks callbacks;
 
   WindowEntry* windows;
@@ -140,6 +142,14 @@ struct NveDmWinHost {
 };
 
 /* --- Cross-platform lock & refcount helpers --- */
+
+static uint64_t dm_current_tid(void) {
+#ifdef _WIN32
+  return (uint64_t)GetCurrentThreadId();
+#else
+  return (uint64_t)(uintptr_t)pthread_self();
+#endif
+}
 
 static void dm_lock(const NveDmWinHost* h) {
 #ifdef _WIN32
@@ -158,17 +168,14 @@ static void dm_unlock(const NveDmWinHost* h) {
 }
 
 static void dm_wait_callbacks_locked(NveDmWinHost* h) {
+  uint64_t self = dm_current_tid();
+  while (h->cb_tracker.in_flight > nve_dm_c_cb_self_depth(&h->cb_tracker, self)) {
 #ifdef _WIN32
-  DWORD self = GetCurrentThreadId();
-  while (h->in_flight > 0u && h->cb_tid != self) {
     SleepConditionVariableCS(&h->cv, &h->mu, INFINITE);
-  }
 #else
-  pthread_t self = pthread_self();
-  while (h->in_flight > 0u && !pthread_equal(h->cb_tid, self)) {
     pthread_cond_wait(&h->cv, &h->mu);
-  }
 #endif
+  }
 }
 
 static void dm_wake_waiters_locked(NveDmWinHost* h) {
@@ -180,18 +187,13 @@ static void dm_wake_waiters_locked(NveDmWinHost* h) {
 }
 
 static void dm_mark_cb_enter_locked(NveDmWinHost* h) {
-  h->in_flight += 1u;
-#ifdef _WIN32
-  h->cb_tid = GetCurrentThreadId();
-#else
-  h->cb_tid = pthread_self();
-#endif
+  nve_dm_c_cb_enter(&h->cb_tracker, dm_current_tid());
 }
 
 static void dm_mark_cb_exit(NveDmWinHost* h) {
   dm_lock(h);
-  h->in_flight -= 1u;
-  if (h->in_flight == 0u) dm_wake_waiters_locked(h);
+  nve_dm_c_cb_leave(&h->cb_tracker, dm_current_tid());
+  dm_wake_waiters_locked(h);
   dm_unlock(h);
 }
 
@@ -467,9 +469,33 @@ static TrayEntry* dm_find_tray_locked(const NveDmWinHost* h, uint32_t tid) {
       h->trays, h->tray_count, sizeof(TrayEntry), offsetof(TrayEntry, tray_id), tid);
 }
 
+static TrayEntry* dm_find_tray_by_os_uid_locked(const NveDmWinHost* h, uint16_t os_uid) {
+  if (os_uid == 0u) return NULL;
+  for (size_t i = 0u; i < h->tray_count; ++i) {
+    if (h->trays[i].os_uid == os_uid) return &h->trays[i];
+  }
+  return NULL;
+}
+
+static uint16_t dm_alloc_os_uid_locked(NveDmWinHost* h) {
+  uint32_t cand = h->next_os_uid != 0u ? (uint32_t)h->next_os_uid : 1u;
+  for (uint32_t attempts = 0u; attempts < 65535u; ++attempts) {
+    uint16_t uid = (uint16_t)cand;
+    cand = (cand >= 65535u) ? 1u : (cand + 1u);
+    if (dm_find_tray_by_os_uid_locked(h, uid) == NULL) {
+      h->next_os_uid = (uint16_t)cand;
+      return uid;
+    }
+  }
+  return 0u;
+}
+
+#ifndef _WIN32
 static TrayEntry* dm_get_or_add_tray_locked(NveDmWinHost* h, uint32_t tid) {
   TrayEntry* e = dm_find_tray_locked(h, tid);
   if (e != NULL) return e;
+  uint16_t os_uid = dm_alloc_os_uid_locked(h);
+  if (os_uid == 0u) return NULL;
   if (h->tray_count == h->tray_cap) {
     size_t ncap = h->tray_cap == 0u ? 4u : h->tray_cap * 2u;
     TrayEntry* next = (TrayEntry*)realloc(h->trays, ncap * sizeof(TrayEntry));
@@ -480,9 +506,11 @@ static TrayEntry* dm_get_or_add_tray_locked(NveDmWinHost* h, uint32_t tid) {
   e = &h->trays[h->tray_count++];
   memset(e, 0, sizeof(*e));
   e->tray_id = tid;
+  e->os_uid = os_uid;
   e->visible = 1u;
   return e;
 }
+#endif
 
 static uint8_t dm_push_pending_ctx_locked(NveDmWinHost* h, const NveDmWinContextMenuReq* req) {
   if (h->pending_ctx_count == h->pending_ctx_cap) {
@@ -599,6 +627,7 @@ static void dm_free_host_storage(NveDmWinHost* h) {
     dm_free_pending_ctx(&h->pending_ctx[i]);
   }
   free(h->pending_ctx);
+  nve_dm_c_cb_tracker_destroy(&h->cb_tracker);
 #ifdef _WIN32
   DeleteCriticalSection(&h->mu);
 #else
@@ -679,9 +708,12 @@ static BOOL CALLBACK dm_init_comctl_once(PINIT_ONCE once, PVOID param, PVOID* ct
   FARPROC r = dm_resolve_proc(mod, "RemoveWindowSubclass", 412u);
   FARPROC d = dm_resolve_proc(mod, "DefSubclassProc", 413u);
   if (s != NULL && r != NULL && d != NULL) {
-    union { FARPROC raw; NveSetWindowSubclassFn fn; } su = {s};
-    union { FARPROC raw; NveRemoveWindowSubclassFn fn; } ru = {r};
-    union { FARPROC raw; NveDefSubclassProcFn fn; } du = {d};
+    union { FARPROC raw; NveSetWindowSubclassFn fn; } su;
+    union { FARPROC raw; NveRemoveWindowSubclassFn fn; } ru;
+    union { FARPROC raw; NveDefSubclassProcFn fn; } du;
+    su.raw = s;
+    ru.raw = r;
+    du.raw = d;
     g_comctl.set_fn = su.fn;
     g_comctl.remove_fn = ru.fn;
     g_comctl.def_fn = du.fn;
@@ -704,7 +736,8 @@ static BOOL CALLBACK dm_init_dpi_once(PINIT_ONCE once, PVOID param, PVOID* ctx) 
   if (user32 != NULL) {
     FARPROC p = dm_resolve_proc(user32, "GetSystemMetricsForDpi", 0u);
     if (p != NULL) {
-      union { FARPROC raw; NveGetSystemMetricsForDpiFn fn; } u = {p};
+      union { FARPROC raw; NveGetSystemMetricsForDpiFn fn; } u;
+      u.raw = p;
       g_get_metrics_for_dpi = u.fn;
     }
   }
@@ -712,7 +745,8 @@ static BOOL CALLBACK dm_init_dpi_once(PINIT_ONCE once, PVOID param, PVOID* ctx) 
   if (shcore != NULL) {
     FARPROC p = dm_resolve_proc(shcore, "GetDpiForMonitor", 0u);
     if (p != NULL) {
-      union { FARPROC raw; NveGetDpiForMonitorFn fn; } u = {p};
+      union { FARPROC raw; NveGetDpiForMonitorFn fn; } u;
+      u.raw = p;
       g_get_dpi_for_monitor = u.fn;
     } else {
       FreeLibrary(shcore);
@@ -961,7 +995,18 @@ static HICON dm_create_hicon_rgba(uint32_t w, uint32_t h, const uint8_t* rgba, s
     dst[i + 2u] = rgba[i + 0u];
     dst[i + 3u] = rgba[i + 3u];
   }
-  HBITMAP mask = CreateBitmap((int)w, (int)h, 1u, 1u, NULL);
+  size_t mask_stride = (((size_t)w + 15u) / 16u) * 2u;
+  uint8_t* mask_bits = (uint8_t*)calloc((size_t)h, mask_stride);
+  if (mask_bits == NULL) {
+    DeleteObject(color);
+    return NULL;
+  }
+  HBITMAP mask = CreateBitmap((int)w, (int)h, 1u, 1u, mask_bits);
+  free(mask_bits);
+  if (mask == NULL) {
+    DeleteObject(color);
+    return NULL;
+  }
   ICONINFO info;
   memset(&info, 0, sizeof(info));
   info.fIcon = TRUE;
@@ -969,7 +1014,7 @@ static HICON dm_create_hicon_rgba(uint32_t w, uint32_t h, const uint8_t* rgba, s
   info.hbmColor = color;
   HICON icon = CreateIconIndirect(&info);
   DeleteObject(color);
-  if (mask != NULL) DeleteObject(mask);
+  DeleteObject(mask);
   return icon;
 }
 
@@ -980,7 +1025,10 @@ static HICON dm_pick_and_create_tray_icon(
   if (frames == NULL || frame_count == 0u) return NULL;
   UINT dpi = (hwnd != NULL) ? GetDpiForWindow(hwnd) : 0u;
   if (dpi == 0u) {
-    HMONITOR primary = MonitorFromPoint((POINT){0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    POINT origin;
+    origin.x = 0;
+    origin.y = 0;
+    HMONITOR primary = MonitorFromPoint(origin, MONITOR_DEFAULTTOPRIMARY);
     dpi = dm_get_monitor_dpi(primary);
   }
   int target = dm_get_sm_cxsmicon_for_dpi(dpi);
@@ -1018,30 +1066,34 @@ static uint8_t dm_taskbar_edge(void) {
 
 static uint8_t dm_compute_tray_anchor(
     HWND hwnd,
-    uint32_t tray_id,
+    uint16_t os_uid,
     uint8_t visible,
+    const POINT* click_fallback_pt,
     NveDmWinTrayAnchorRect* out) {
-  if (!visible || hwnd == NULL || out == NULL) return 0u;
+  if (!visible || hwnd == NULL || os_uid == 0u || out == NULL) return 0u;
   memset(out, 0, sizeof(*out));
   NOTIFYICONIDENTIFIER nii;
   memset(&nii, 0, sizeof(nii));
   nii.cbSize = sizeof(NOTIFYICONIDENTIFIER);
   nii.hWnd = hwnd;
-  nii.uID = tray_id;
+  nii.uID = (UINT)os_uid;
   RECT rc;
   memset(&rc, 0, sizeof(rc));
   uint8_t is_exact = 0u;
   if (SUCCEEDED(Shell_NotifyIconGetRect(&nii, &rc)) && rc.right > rc.left && rc.bottom > rc.top) {
     is_exact = 1u;
+  } else if (click_fallback_pt != NULL) {
+    rc.left = click_fallback_pt->x;
+    rc.top = click_fallback_pt->y;
+    rc.right = click_fallback_pt->x + 1;
+    rc.bottom = click_fallback_pt->y + 1;
   } else {
-    POINT pt = {0, 0};
-    GetCursorPos(&pt);
-    rc.left = pt.x;
-    rc.top = pt.y;
-    rc.right = pt.x + 1;
-    rc.bottom = pt.y + 1;
+    /* Non-click `get_tray_anchor_rect`: never fabricate a rect from the current cursor. */
+    return 0u;
   }
-  POINT center = {(rc.left + rc.right) / 2, (rc.top + rc.bottom) / 2};
+  POINT center;
+  center.x = (rc.left + rc.right) / 2;
+  center.y = (rc.top + rc.bottom) / 2;
   HMONITOR mon = MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST);
   UINT dpi = dm_get_monitor_dpi(mon);
   float scale = dpi > 0u ? ((float)dpi / 96.0f) : 1.0f;
@@ -1057,19 +1109,20 @@ static uint8_t dm_compute_tray_anchor(
   return 1u;
 }
 
-static void dm_set_notify_version_v4(HWND hwnd, uint32_t tray_id) {
+static uint8_t dm_set_notify_version_v4(HWND hwnd, uint16_t os_uid) {
   NOTIFYICONDATAW ver;
   memset(&ver, 0, sizeof(ver));
   ver.cbSize = sizeof(NOTIFYICONDATAW);
   ver.hWnd = hwnd;
-  ver.uID = tray_id;
+  ver.uID = (UINT)os_uid;
   ver.uVersion = NOTIFYICON_VERSION_4;
-  (void)Shell_NotifyIconW(NIM_SETVERSION, &ver);
+  return Shell_NotifyIconW(NIM_SETVERSION, &ver) != FALSE ? 1u : 0u;
 }
 
 static void dm_reregister_all_trays(NveDmWinHost* h, HWND fallback_hwnd) {
   typedef struct TraySnap {
     uint32_t tray_id;
+    uint16_t os_uid;
     HWND hwnd;
     HICON hicon;
     uint8_t visible;
@@ -1081,15 +1134,22 @@ static void dm_reregister_all_trays(NveDmWinHost* h, HWND fallback_hwnd) {
 
   TraySnap* snaps = NULL;
   size_t count = 0u;
+  ULONGLONG now = GetTickCount64();
   dm_lock(h);
+  if (h->last_taskbar_rereg_tick != 0u && (now - h->last_taskbar_rereg_tick) < 250u) {
+    dm_unlock(h);
+    return;
+  }
+  h->last_taskbar_rereg_tick = now;
   if (h->alive && h->tray_count > 0u) {
     snaps = (TraySnap*)calloc(h->tray_count, sizeof(TraySnap));
     if (snaps != NULL) {
       count = h->tray_count;
       for (size_t i = 0u; i < count; ++i) {
         snaps[i].tray_id = h->trays[i].tray_id;
+        snaps[i].os_uid = h->trays[i].os_uid;
         snaps[i].hwnd = h->trays[i].hwnd != NULL ? h->trays[i].hwnd : fallback_hwnd;
-        snaps[i].hicon = h->trays[i].hicon;
+        snaps[i].hicon = h->trays[i].hicon != NULL ? CopyIcon(h->trays[i].hicon) : NULL;
         snaps[i].visible = h->trays[i].visible;
         snaps[i].tip = dm_dup_bytes(h->trays[i].tooltip, h->trays[i].tooltip_len);
         snaps[i].tip_len = snaps[i].tip != NULL ? h->trays[i].tooltip_len : 0u;
@@ -1102,12 +1162,12 @@ static void dm_reregister_all_trays(NveDmWinHost* h, HWND fallback_hwnd) {
   dm_unlock(h);
 
   for (size_t i = 0u; i < count; ++i) {
-    if (snaps[i].hwnd != NULL) {
+    if (snaps[i].hwnd != NULL && snaps[i].os_uid != 0u) {
       NOTIFYICONDATAW nid;
       memset(&nid, 0, sizeof(nid));
       nid.cbSize = sizeof(NOTIFYICONDATAW);
       nid.hWnd = snaps[i].hwnd;
-      nid.uID = snaps[i].tray_id;
+      nid.uID = (UINT)snaps[i].os_uid;
       nid.uFlags = NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP | NIF_STATE;
       nid.uCallbackMessage = NVE_DM_WIN_WM_TRAY_CALLBACK;
       nid.dwState = snaps[i].visible ? 0u : NIS_HIDDEN;
@@ -1118,9 +1178,16 @@ static void dm_reregister_all_trays(NveDmWinHost* h, HWND fallback_hwnd) {
       }
       dm_fill_nid_tip(&nid, snaps[i].tip, snaps[i].tip_len, snaps[i].a11y, snaps[i].a11y_len);
       if (Shell_NotifyIconW(NIM_ADD, &nid)) {
-        dm_set_notify_version_v4(snaps[i].hwnd, snaps[i].tray_id);
+        uint8_t v4 = dm_set_notify_version_v4(snaps[i].hwnd, snaps[i].os_uid);
+        dm_lock(h);
+        TrayEntry* live = dm_find_tray_locked(h, snaps[i].tray_id);
+        if (live != NULL && live->os_uid == snaps[i].os_uid) {
+          live->v4_active = v4;
+        }
+        dm_unlock(h);
       }
     }
+    if (snaps[i].hicon != NULL) DestroyIcon(snaps[i].hicon);
     free(snaps[i].tip);
     free(snaps[i].a11y);
   }
@@ -1156,50 +1223,71 @@ static uint8_t dm_track_ephemeral_popup(
 }
 
 static uint8_t dm_handle_tray_callback(NveDmWinHost* h, HWND hwnd, WPARAM wp, LPARAM lp) {
-  UINT ev_msg = (UINT)(LOWORD(lp));
-  uint32_t tray_id = (uint32_t)(HIWORD(lp));
-  if (tray_id == 0u) tray_id = (uint32_t)wp;
-
-  uint8_t trigger = 0u;
-  if (ev_msg == NIN_SELECT || ev_msg == NIN_KEYSELECT || ev_msg == WM_LBUTTONUP) {
-    trigger = NVE_DM_TRAY_LEFT_CLICK;
-  } else if (ev_msg == WM_LBUTTONDBLCLK) {
-    trigger = NVE_DM_TRAY_DOUBLE_CLICK;
-  } else if (ev_msg == WM_RBUTTONUP || ev_msg == WM_CONTEXTMENU) {
-    trigger = NVE_DM_TRAY_RIGHT_CLICK;
-  } else if (ev_msg == WM_MBUTTONUP) {
-    trigger = NVE_DM_TRAY_MIDDLE_CLICK;
-  } else {
-    return 0u;
-  }
+  uint16_t v4_uid = (uint16_t)HIWORD(lp);
+  UINT v4_msg = (UINT)LOWORD(lp);
+  uint16_t legacy_uid = (uint16_t)wp;
+  UINT legacy_msg = (UINT)lp;
 
   uint8_t exists = 0u;
+  uint8_t v4_active = 0u;
+  uint32_t tray_id = 0u;
+  uint16_t os_uid = 0u;
+  uint8_t trigger = 0u;
   uint8_t open_menu = 0u;
   HWND tray_hwnd = hwnd;
   OwnedItemList items_copy = {NULL, 0u};
+
   dm_lock(h);
-  TrayEntry* t = dm_find_tray_locked(h, tray_id);
+  TrayEntry* t = NULL;
+  UINT ev_msg = 0u;
+  if (v4_uid != 0u) {
+    TrayEntry* cand = dm_find_tray_by_os_uid_locked(h, v4_uid);
+    if (cand != NULL && cand->v4_active != 0u) {
+      t = cand;
+      ev_msg = v4_msg;
+    }
+  }
+  if (t == NULL && legacy_uid != 0u) {
+    TrayEntry* cand = dm_find_tray_by_os_uid_locked(h, legacy_uid);
+    if (cand != NULL && cand->v4_active == 0u) {
+      t = cand;
+      ev_msg = legacy_msg;
+    }
+  }
   if (t != NULL) {
-    exists = 1u;
-    if (t->hwnd != NULL) tray_hwnd = t->hwnd;
-    if (t->menu.count > 0u &&
-        (trigger == NVE_DM_TRAY_RIGHT_CLICK ||
-         (trigger == NVE_DM_TRAY_LEFT_CLICK && t->menu_on_left_click != 0u))) {
-      open_menu = dm_clone_owned_items(&t->menu, &items_copy);
+    v4_active = t->v4_active;
+    trigger = nve_dm_c_win_classify_tray_msg(v4_active, (uint32_t)ev_msg);
+    if (trigger != 0u) {
+      exists = 1u;
+      tray_id = t->tray_id;
+      os_uid = t->os_uid;
+      if (t->hwnd != NULL) tray_hwnd = t->hwnd;
+      if (t->menu.count > 0u &&
+          (trigger == NVE_DM_TRAY_RIGHT_CLICK ||
+           (trigger == NVE_DM_TRAY_LEFT_CLICK && t->menu_on_left_click != 0u))) {
+        open_menu = dm_clone_owned_items(&t->menu, &items_copy);
+      }
     }
   }
   dm_unlock(h);
   if (!exists) return 0u;
 
+  POINT click_pt = {0, 0};
+  if (v4_active != 0u && wp != 0u) {
+    click_pt.x = (LONG)(short)LOWORD(wp);
+    click_pt.y = (LONG)(short)HIWORD(wp);
+  } else {
+    GetCursorPos(&click_pt);
+  }
+
   NveDmWinTrayAnchorRect anchor;
-  (void)dm_compute_tray_anchor(tray_hwnd, tray_id, 1u, &anchor);
+  memset(&anchor, 0, sizeof(anchor));
+  (void)dm_compute_tray_anchor(tray_hwnd, os_uid, 1u, &click_pt, &anchor);
 
   if (open_menu && items_copy.count > 0u) {
-    POINT pt = {0, 0};
-    GetCursorPos(&pt);
     uint8_t opened = 0u;
     uint32_t chosen = 0u;
-    if (dm_track_ephemeral_popup(hwnd, &items_copy, pt, &chosen, &opened)) {
+    if (dm_track_ephemeral_popup(tray_hwnd, &items_copy, click_pt, &chosen, &opened)) {
       dm_lock(h);
       TrayEntry* live = dm_find_tray_locked(h, tray_id);
       if (live != NULL) (void)dm_toggle_item_list(&live->menu, chosen, NULL);
@@ -1227,6 +1315,7 @@ static HWND dm_find_ui_hwnd_locked(const NveDmWinHost* h, uint32_t preferred_sid
     WindowEntry* e = dm_find_window_locked(h, preferred_sid);
     if (e != NULL && e->hwnd != NULL) return e->hwnd;
   }
+  if (h->msg_hwnd != NULL) return h->msg_hwnd;
   for (size_t i = 0u; i < h->window_count; ++i) {
     if (h->windows[i].hwnd != NULL) return h->windows[i].hwnd;
   }
@@ -1265,12 +1354,18 @@ static LRESULT CALLBACK dm_msg_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
   UINT tb_msg = dm_taskbar_created_msg();
   if (tb_msg != 0u && msg == tb_msg) {
     dm_reregister_all_trays(h, hwnd);
+  } else if (msg == NVE_DM_WIN_WM_MENU_INVOKE) {
+    DmInvokeTask* task = (DmInvokeTask*)lp;
+    if (task != NULL && task->fn != NULL) {
+      task->executed = 1u;
+      task->fn(task->arg);
+    }
   } else if (msg == NVE_DM_WIN_WM_SHOW_CONTEXT_MENU) {
     PendingCtxEntry pending;
     HWND target_hwnd = NULL;
     dm_lock(h);
     uint8_t got = dm_take_pending_ctx_locked(h, wp != 0u ? 1u : 0u, (uint64_t)wp, &pending);
-    if (got) {
+    if (got && pending.target_surface_id != 0u) {
       WindowEntry* w = dm_find_window_locked(h, pending.target_surface_id);
       if (w != NULL) target_hwnd = w->hwnd;
     }
@@ -1279,7 +1374,7 @@ static LRESULT CALLBACK dm_msg_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
       POINT pt;
       pt.x = (LONG)lroundf(pending.x);
       pt.y = (LONG)lroundf(pending.y);
-      if (target_hwnd != NULL) {
+      if (pending.target_surface_id != 0u && target_hwnd != NULL) {
         UINT dpi = GetDpiForWindow(target_hwnd);
         if (dpi > 0u) {
           pt.x = (LONG)lroundf((pending.x * (float)dpi) / 96.0f);
@@ -1367,6 +1462,15 @@ static LRESULT CALLBACK dm_bound_subclass_proc(
     dm_release(h);
     return r;
   }
+  if (msg == NVE_DM_WIN_WM_MENU_INVOKE) {
+    DmInvokeTask* task = (DmInvokeTask*)lp;
+    if (task != NULL && task->fn != NULL) {
+      task->executed = 1u;
+      task->fn(task->arg);
+    }
+    dm_release(h);
+    return 0;
+  }
   if (msg == WM_COMMAND && lp == 0) {
     uint16_t cmd_id = (uint16_t)(LOWORD(wp));
     if (cmd_id != 0u) {
@@ -1415,7 +1519,11 @@ static HWND dm_ensure_message_window(NveDmWinHost* h, int32_t* out_err) {
   }
   dm_unlock(h);
 
+#ifdef NVE_DESKTOP_MENU_WIN_RUST_BUILD
+  static const wchar_t kClassName[] = L"NveDesktopMenuCoreMsgWinRust";
+#else
   static const wchar_t kClassName[] = L"NveDesktopMenuCoreMsgWin";
+#endif
   HINSTANCE hinst = GetModuleHandleW(NULL);
   WNDCLASSEXW wc;
   memset(&wc, 0, sizeof(wc));
@@ -1512,7 +1620,7 @@ void nve_dm_win_host_shutdown(NveDmWinHost* host) {
     HACCEL haccel;
   } MenuTear;
   typedef struct TrayTear {
-    uint32_t tray_id;
+    uint16_t os_uid;
     HWND hwnd;
     HICON hicon;
   } TrayTear;
@@ -1557,7 +1665,7 @@ void nve_dm_win_host_shutdown(NveDmWinHost* host) {
     if (ttears != NULL) {
       tcount = host->tray_count;
       for (size_t i = 0u; i < tcount; ++i) {
-        ttears[i].tray_id = host->trays[i].tray_id;
+        ttears[i].os_uid = host->trays[i].os_uid;
         ttears[i].hwnd = host->trays[i].hwnd;
         ttears[i].hicon = host->trays[i].hicon;
         dm_free_tray_strings(&host->trays[i]);
@@ -1592,12 +1700,12 @@ void nve_dm_win_host_shutdown(NveDmWinHost* host) {
   free(mtears);
 
   for (size_t i = 0u; i < tcount; ++i) {
-    if (ttears[i].hwnd != NULL) {
+    if (ttears[i].hwnd != NULL && ttears[i].os_uid != 0u) {
       NOTIFYICONDATAW nid;
       memset(&nid, 0, sizeof(nid));
       nid.cbSize = sizeof(NOTIFYICONDATAW);
       nid.hWnd = ttears[i].hwnd;
-      nid.uID = ttears[i].tray_id;
+      nid.uID = (UINT)ttears[i].os_uid;
       (void)Shell_NotifyIconW(NIM_DELETE, &nid);
     }
     if (ttears[i].hicon != NULL) DestroyIcon(ttears[i].hicon);
@@ -1838,12 +1946,18 @@ uint8_t nve_dm_win_handle_window_message(
     uint8_t got = dm_take_pending_ctx_locked(host, 1u, (uint64_t)wp, &pending);
     dm_unlock(host);
     if (!got) return 1u;
-    UINT dpi = GetDpiForWindow(hwnd);
-    float scale = dpi > 0u ? ((float)dpi / 96.0f) : 1.0f;
     POINT pt;
-    pt.x = (LONG)lroundf(pending.x * scale);
-    pt.y = (LONG)lroundf(pending.y * scale);
-    ClientToScreen(hwnd, &pt);
+    pt.x = 0;
+    pt.y = 0;
+    if (pending.target_surface_id != 0u && hwnd != NULL) {
+      UINT dpi = GetDpiForWindow(hwnd);
+      float scale = dpi > 0u ? ((float)dpi / 96.0f) : 1.0f;
+      pt.x = (LONG)lroundf(pending.x * scale);
+      pt.y = (LONG)lroundf(pending.y * scale);
+      ClientToScreen(hwnd, &pt);
+    } else {
+      GetCursorPos(&pt);
+    }
     uint32_t chosen = 0u;
     if (dm_track_ephemeral_popup(hwnd, &pending.items, pt, &chosen, NULL)) {
       (void)nve_dm_win_dispatch_command(host, pending.target_surface_id, chosen,
@@ -2030,19 +2144,23 @@ int32_t nve_dm_win_set_window_menu(
   if (v != NVE_DM_OK) return v;
   if (host == NULL) return NVE_DM_WIN_INVALID_ARG;
 
-  SetWinMenuArgs args = {host, surface_id, items, item_count, NVE_DM_WIN_OK};
+  SetWinMenuArgs args;
+  args.host = host;
+  args.surface_id = surface_id;
+  args.items = items;
+  args.item_count = item_count;
+  args.rc = NVE_DM_WIN_OK;
 #ifdef _WIN32
-  if (host->own_message_window == 0u) {
-    dm_lock(host);
-    HWND ui_hwnd = dm_find_ui_hwnd_locked(host, surface_id);
-    dm_unlock(host);
-    int32_t dispatch_rc = dm_run_on_ui_thread(ui_hwnd, dm_set_window_menu_work, &args);
-    if (dispatch_rc != NVE_DM_WIN_OK) return dispatch_rc;
-    return args.rc;
-  }
-#endif
+  dm_lock(host);
+  HWND ui_hwnd = dm_find_ui_hwnd_locked(host, surface_id);
+  dm_unlock(host);
+  int32_t dispatch_rc = dm_run_on_ui_thread(ui_hwnd, dm_set_window_menu_work, &args);
+  if (dispatch_rc != NVE_DM_WIN_OK) return dispatch_rc;
+  return args.rc;
+#else
   dm_set_window_menu_work(&args);
   return args.rc;
+#endif
 }
 
 typedef struct UpdateItemArgs {
@@ -2108,19 +2226,21 @@ int32_t nve_dm_win_update_item(NveDmWinHost* host, const NveDmWinPatch* patch) {
   if (v != NVE_DM_OK) return v;
   if (host == NULL) return NVE_DM_WIN_INVALID_ARG;
 
-  UpdateItemArgs args = {host, patch, NVE_DM_WIN_OK};
+  UpdateItemArgs args;
+  args.host = host;
+  args.patch = patch;
+  args.rc = NVE_DM_WIN_OK;
 #ifdef _WIN32
-  if (host->own_message_window == 0u) {
-    dm_lock(host);
-    HWND ui_hwnd = dm_find_ui_hwnd_locked(host, 0u);
-    dm_unlock(host);
-    int32_t dispatch_rc = dm_run_on_ui_thread(ui_hwnd, dm_update_item_work, &args);
-    if (dispatch_rc != NVE_DM_WIN_OK) return dispatch_rc;
-    return args.rc;
-  }
-#endif
+  dm_lock(host);
+  HWND ui_hwnd = dm_find_ui_hwnd_locked(host, 0u);
+  dm_unlock(host);
+  int32_t dispatch_rc = dm_run_on_ui_thread(ui_hwnd, dm_update_item_work, &args);
+  if (dispatch_rc != NVE_DM_WIN_OK) return dispatch_rc;
+  return args.rc;
+#else
   dm_update_item_work(&args);
   return args.rc;
+#endif
 }
 
 int32_t nve_dm_win_show_context_menu(
@@ -2134,7 +2254,10 @@ int32_t nve_dm_win_show_context_menu(
 
 #ifdef _WIN32
   HWND target_hwnd = NULL;
-  if (host->own_message_window != 0u) {
+  if (host->own_message_window != 0u || req->target_surface_id == 0u) {
+    /* When `target_surface_id == 0` (pointer / status-window anchor) or running with our own
+     * hidden message window, route through `msg_hwnd` so we never anchor inside an arbitrary
+     * background window's client rect. */
     int32_t err = NVE_DM_WIN_OK;
     target_hwnd = dm_ensure_message_window(host, &err);
     if (target_hwnd == NULL) return err;
@@ -2144,7 +2267,8 @@ int32_t nve_dm_win_show_context_menu(
     if (!pushed) return NVE_DM_WIN_INTERNAL_ERROR;
   } else {
     dm_lock(host);
-    target_hwnd = dm_find_ui_hwnd_locked(host, req->target_surface_id);
+    WindowEntry* w = dm_find_window_locked(host, req->target_surface_id);
+    target_hwnd = w != NULL ? w->hwnd : NULL;
     uint8_t pushed = (target_hwnd != NULL) ? dm_push_pending_ctx_locked(host, req) : 0u;
     dm_unlock(host);
     if (target_hwnd == NULL) {
@@ -2202,55 +2326,49 @@ static void dm_set_tray_work(void* raw) {
   }
 
 #ifdef _WIN32
-  HWND hwnd = NULL;
+  /* Always own tray icons on the host's dedicated hidden top-level `WS_POPUP` window so
+   * 0-window accessory mode works and closing an app window never destroys live tray icons. */
+  int32_t err = NVE_DM_WIN_OK;
+  HWND hwnd = dm_ensure_message_window(h, &err);
+  if (hwnd == NULL) {
+    free(cloned_title);
+    free(cloned_tip);
+    free(cloned_a11y);
+    dm_free_item_list(&cloned_menu);
+    a->rc = err;
+    return;
+  }
+
   uint8_t existed = 0u;
-  if (h->own_message_window != 0u) {
-    int32_t err = NVE_DM_WIN_OK;
-    hwnd = dm_ensure_message_window(h, &err);
-    if (hwnd == NULL) {
-      free(cloned_title);
-      free(cloned_tip);
-      free(cloned_a11y);
-      dm_free_item_list(&cloned_menu);
-      a->rc = err;
-      return;
-    }
-    dm_lock(h);
-    if (!h->alive) {
-      dm_unlock(h);
-      free(cloned_title);
-      free(cloned_tip);
-      free(cloned_a11y);
-      dm_free_item_list(&cloned_menu);
-      a->rc = NVE_DM_WIN_CANCELLED;
-      return;
-    }
-    existed = dm_find_tray_locked(h, spec->tray_id) != NULL ? 1u : 0u;
+  uint16_t os_uid = 0u;
+  uint8_t prev_v4 = 0u;
+  dm_lock(h);
+  if (!h->alive) {
     dm_unlock(h);
+    free(cloned_title);
+    free(cloned_tip);
+    free(cloned_a11y);
+    dm_free_item_list(&cloned_menu);
+    a->rc = NVE_DM_WIN_CANCELLED;
+    return;
+  }
+  TrayEntry* existing = dm_find_tray_locked(h, spec->tray_id);
+  if (existing != NULL) {
+    existed = 1u;
+    os_uid = existing->os_uid;
+    prev_v4 = existing->v4_active;
+    if (existing->hwnd != NULL) hwnd = existing->hwnd;
   } else {
-    dm_lock(h);
-    if (!h->alive) {
-      dm_unlock(h);
-      free(cloned_title);
-      free(cloned_tip);
-      free(cloned_a11y);
-      dm_free_item_list(&cloned_menu);
-      a->rc = NVE_DM_WIN_CANCELLED;
-      return;
-    }
-    TrayEntry* existing = dm_find_tray_locked(h, spec->tray_id);
-    existed = existing != NULL ? 1u : 0u;
-    hwnd = (existing != NULL && existing->hwnd != NULL) ? existing->hwnd
-                                                        : dm_find_ui_hwnd_locked(h, 0u);
-    dm_unlock(h);
-    if (hwnd == NULL) {
-      free(cloned_title);
-      free(cloned_tip);
-      free(cloned_a11y);
-      dm_free_item_list(&cloned_menu);
-      a->rc = NVE_DM_WIN_UNSUPPORTED;
-      return;
-    }
+    os_uid = dm_alloc_os_uid_locked(h);
+  }
+  dm_unlock(h);
+  if (os_uid == 0u) {
+    free(cloned_title);
+    free(cloned_tip);
+    free(cloned_a11y);
+    dm_free_item_list(&cloned_menu);
+    a->rc = NVE_DM_WIN_INTERNAL_ERROR;
+    return;
   }
 
   HICON next_icon = dm_pick_and_create_tray_icon(spec->frames, spec->frame_count, hwnd);
@@ -2258,18 +2376,31 @@ static void dm_set_tray_work(void* raw) {
   memset(&nid, 0, sizeof(nid));
   nid.cbSize = sizeof(NOTIFYICONDATAW);
   nid.hWnd = hwnd;
-  nid.uID = spec->tray_id;
+  nid.uID = (UINT)os_uid;
   nid.uFlags = NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP | NIF_STATE;
   nid.uCallbackMessage = NVE_DM_WIN_WM_TRAY_CALLBACK;
   nid.dwState = spec->visible != 0u ? 0u : NIS_HIDDEN;
   nid.dwStateMask = NIS_HIDDEN;
-  if (next_icon != NULL) {
+  if (next_icon != NULL || existed) {
     nid.uFlags |= NIF_ICON;
     nid.hIcon = next_icon;
   }
   dm_fill_nid_tip(&nid, spec->tooltip, spec->tooltip_len,
                   spec->accessible_label, spec->accessible_label_len);
-  if (!Shell_NotifyIconW(existed ? NIM_MODIFY : NIM_ADD, &nid)) {
+
+  uint8_t added_fresh = 0u;
+  BOOL shell_ok = FALSE;
+  if (existed) {
+    shell_ok = Shell_NotifyIconW(NIM_MODIFY, &nid);
+    if (!shell_ok) {
+      shell_ok = Shell_NotifyIconW(NIM_ADD, &nid);
+      if (shell_ok) added_fresh = 1u;
+    }
+  } else {
+    shell_ok = Shell_NotifyIconW(NIM_ADD, &nid);
+    if (shell_ok) added_fresh = 1u;
+  }
+  if (!shell_ok) {
     if (next_icon != NULL) DestroyIcon(next_icon);
     free(cloned_title);
     free(cloned_tip);
@@ -2278,9 +2409,7 @@ static void dm_set_tray_work(void* raw) {
     a->rc = NVE_DM_WIN_UNSUPPORTED;
     return;
   }
-  if (!existed) {
-    dm_set_notify_version_v4(hwnd, spec->tray_id);
-  }
+  uint8_t v4_active = added_fresh ? dm_set_notify_version_v4(hwnd, os_uid) : prev_v4;
 
   HICON old_icon = NULL;
   uint8_t rollback = 0u;
@@ -2288,13 +2417,31 @@ static void dm_set_tray_work(void* raw) {
   if (!h->alive) {
     rollback = 1u;
   } else {
-    TrayEntry* t = dm_get_or_add_tray_locked(h, spec->tray_id);
+    TrayEntry* t = dm_find_tray_locked(h, spec->tray_id);
+    if (t == NULL) {
+      if (h->tray_count == h->tray_cap) {
+        size_t ncap = h->tray_cap == 0u ? 4u : h->tray_cap * 2u;
+        TrayEntry* next = (TrayEntry*)realloc(h->trays, ncap * sizeof(TrayEntry));
+        if (next != NULL) {
+          h->trays = next;
+          h->tray_cap = ncap;
+        }
+      }
+      if (h->tray_count < h->tray_cap) {
+        t = &h->trays[h->tray_count++];
+        memset(t, 0, sizeof(*t));
+        t->tray_id = spec->tray_id;
+        t->os_uid = os_uid;
+      }
+    }
     if (t == NULL) {
       rollback = 1u;
       a->rc = NVE_DM_WIN_INTERNAL_ERROR;
     } else {
       dm_free_tray_strings(t);
       dm_free_item_list(&t->menu);
+      t->os_uid = os_uid;
+      t->v4_active = v4_active;
       t->title = cloned_title;
       t->title_len = spec->title_len;
       t->tooltip = cloned_tip;
@@ -2323,7 +2470,7 @@ static void dm_set_tray_work(void* raw) {
     memset(&del, 0, sizeof(del));
     del.cbSize = sizeof(NOTIFYICONDATAW);
     del.hWnd = hwnd;
-    del.uID = spec->tray_id;
+    del.uID = (UINT)os_uid;
     (void)Shell_NotifyIconW(NIM_DELETE, &del);
     if (next_icon != NULL) DestroyIcon(next_icon);
     free(cloned_title);
@@ -2373,19 +2520,21 @@ int32_t nve_dm_win_set_tray_icon(NveDmWinHost* host, const NveDmWinTraySpec* spe
   if (v != NVE_DM_OK) return v;
   if (host == NULL) return NVE_DM_WIN_INVALID_ARG;
 
-  SetTrayArgs args = {host, spec, NVE_DM_WIN_OK};
+  SetTrayArgs args;
+  args.host = host;
+  args.spec = spec;
+  args.rc = NVE_DM_WIN_OK;
 #ifdef _WIN32
-  if (host->own_message_window == 0u) {
-    dm_lock(host);
-    HWND ui_hwnd = dm_find_ui_hwnd_locked(host, 0u);
-    dm_unlock(host);
-    int32_t dispatch_rc = dm_run_on_ui_thread(ui_hwnd, dm_set_tray_work, &args);
-    if (dispatch_rc != NVE_DM_WIN_OK) return dispatch_rc;
-    return args.rc;
-  }
-#endif
+  dm_lock(host);
+  HWND ui_hwnd = dm_find_ui_hwnd_locked(host, 0u);
+  dm_unlock(host);
+  int32_t dispatch_rc = dm_run_on_ui_thread(ui_hwnd, dm_set_tray_work, &args);
+  if (dispatch_rc != NVE_DM_WIN_OK) return dispatch_rc;
+  return args.rc;
+#else
   dm_set_tray_work(&args);
   return args.rc;
+#endif
 }
 
 typedef struct UpdateTrayArgs {
@@ -2401,6 +2550,7 @@ static void dm_update_tray_work(void* raw) {
 
 #ifdef _WIN32
   HWND hwnd = NULL;
+  uint16_t os_uid = 0u;
   uint8_t visible = 1u;
   uint8_t* tip_snap = NULL;
   size_t tip_len = 0u;
@@ -2446,6 +2596,7 @@ static void dm_update_tray_work(void* raw) {
   }
 #ifdef _WIN32
   hwnd = t->hwnd;
+  os_uid = t->os_uid;
   visible = t->visible;
   if (patch->has_tooltip != 0u) {
     tip_snap = dm_dup_bytes(t->tooltip, t->tooltip_len);
@@ -2459,12 +2610,12 @@ static void dm_update_tray_work(void* raw) {
   free(next_tip);
 
 #ifdef _WIN32
-  if (hwnd != NULL && (patch->has_tooltip != 0u || patch->has_visible != 0u)) {
+  if (hwnd != NULL && os_uid != 0u && (patch->has_tooltip != 0u || patch->has_visible != 0u)) {
     NOTIFYICONDATAW nid;
     memset(&nid, 0, sizeof(nid));
     nid.cbSize = sizeof(NOTIFYICONDATAW);
     nid.hWnd = hwnd;
-    nid.uID = patch->tray_id;
+    nid.uID = (UINT)os_uid;
     if (patch->has_tooltip != 0u) {
       nid.uFlags |= NIF_TIP | NIF_SHOWTIP;
       dm_fill_nid_tip(&nid, tip_snap, tip_len, a11y_snap, a11y_len);
@@ -2488,19 +2639,21 @@ int32_t nve_dm_win_update_tray_icon(NveDmWinHost* host, const NveDmWinTrayPatch*
   if (v != NVE_DM_OK) return v;
   if (host == NULL) return NVE_DM_WIN_INVALID_ARG;
 
-  UpdateTrayArgs args = {host, patch, NVE_DM_WIN_OK};
+  UpdateTrayArgs args;
+  args.host = host;
+  args.patch = patch;
+  args.rc = NVE_DM_WIN_OK;
 #ifdef _WIN32
-  if (host->own_message_window == 0u) {
-    dm_lock(host);
-    HWND ui_hwnd = dm_find_ui_hwnd_locked(host, 0u);
-    dm_unlock(host);
-    int32_t dispatch_rc = dm_run_on_ui_thread(ui_hwnd, dm_update_tray_work, &args);
-    if (dispatch_rc != NVE_DM_WIN_OK) return dispatch_rc;
-    return args.rc;
-  }
-#endif
+  dm_lock(host);
+  HWND ui_hwnd = dm_find_ui_hwnd_locked(host, 0u);
+  dm_unlock(host);
+  int32_t dispatch_rc = dm_run_on_ui_thread(ui_hwnd, dm_update_tray_work, &args);
+  if (dispatch_rc != NVE_DM_WIN_OK) return dispatch_rc;
+  return args.rc;
+#else
   dm_update_tray_work(&args);
   return args.rc;
+#endif
 }
 
 typedef struct RemoveTrayArgs {
@@ -2514,6 +2667,7 @@ static void dm_remove_tray_work(void* raw) {
   NveDmWinHost* h = a->host;
 #ifdef _WIN32
   HWND hwnd = NULL;
+  uint16_t os_uid = 0u;
   HICON hicon = NULL;
 #endif
   uint8_t found = 0u;
@@ -2522,6 +2676,7 @@ static void dm_remove_tray_work(void* raw) {
     if (h->trays[i].tray_id != a->tray_id) continue;
 #ifdef _WIN32
     hwnd = h->trays[i].hwnd;
+    os_uid = h->trays[i].os_uid;
     hicon = h->trays[i].hicon;
 #endif
     dm_free_tray_strings(&h->trays[i]);
@@ -2540,12 +2695,12 @@ static void dm_remove_tray_work(void* raw) {
     return;
   }
 #ifdef _WIN32
-  if (hwnd != NULL) {
+  if (hwnd != NULL && os_uid != 0u) {
     NOTIFYICONDATAW nid;
     memset(&nid, 0, sizeof(nid));
     nid.cbSize = sizeof(NOTIFYICONDATAW);
     nid.hWnd = hwnd;
-    nid.uID = a->tray_id;
+    nid.uID = (UINT)os_uid;
     (void)Shell_NotifyIconW(NIM_DELETE, &nid);
   }
   if (hicon != NULL) DestroyIcon(hicon);
@@ -2555,19 +2710,21 @@ static void dm_remove_tray_work(void* raw) {
 
 int32_t nve_dm_win_remove_tray_icon(NveDmWinHost* host, uint32_t tray_id) {
   if (tray_id == 0u || host == NULL) return NVE_DM_WIN_INVALID_ARG;
-  RemoveTrayArgs args = {host, tray_id, NVE_DM_WIN_OK};
+  RemoveTrayArgs args;
+  args.host = host;
+  args.tray_id = tray_id;
+  args.rc = NVE_DM_WIN_OK;
 #ifdef _WIN32
-  if (host->own_message_window == 0u) {
-    dm_lock(host);
-    HWND ui_hwnd = dm_find_ui_hwnd_locked(host, 0u);
-    dm_unlock(host);
-    int32_t dispatch_rc = dm_run_on_ui_thread(ui_hwnd, dm_remove_tray_work, &args);
-    if (dispatch_rc != NVE_DM_WIN_OK) return dispatch_rc;
-    return args.rc;
-  }
-#endif
+  dm_lock(host);
+  HWND ui_hwnd = dm_find_ui_hwnd_locked(host, 0u);
+  dm_unlock(host);
+  int32_t dispatch_rc = dm_run_on_ui_thread(ui_hwnd, dm_remove_tray_work, &args);
+  if (dispatch_rc != NVE_DM_WIN_OK) return dispatch_rc;
+  return args.rc;
+#else
   dm_remove_tray_work(&args);
   return args.rc;
+#endif
 }
 
 int32_t nve_dm_win_get_tray_anchor_rect(
@@ -2578,6 +2735,7 @@ int32_t nve_dm_win_get_tray_anchor_rect(
   memset(out_rect, 0, sizeof(*out_rect));
 #ifdef _WIN32
   HWND hwnd = NULL;
+  uint16_t os_uid = 0u;
   uint8_t visible = 0u;
   uint8_t found = 0u;
   dm_lock(host);
@@ -2585,13 +2743,14 @@ int32_t nve_dm_win_get_tray_anchor_rect(
   if (t != NULL) {
     found = 1u;
     hwnd = t->hwnd;
+    os_uid = t->os_uid;
     visible = t->visible;
   }
   dm_unlock(host);
   if (!found) return NVE_DM_WIN_NOT_FOUND;
-  if (!visible || hwnd == NULL) return NVE_DM_WIN_OK_NONE;
-  return dm_compute_tray_anchor(hwnd, tray_id, visible, out_rect) ? NVE_DM_WIN_OK
-                                                                  : NVE_DM_WIN_OK_NONE;
+  if (!visible || hwnd == NULL || os_uid == 0u) return NVE_DM_WIN_OK_NONE;
+  return dm_compute_tray_anchor(hwnd, os_uid, visible, NULL, out_rect) ? NVE_DM_WIN_OK
+                                                                       : NVE_DM_WIN_OK_NONE;
 #else
   dm_lock(host);
   TrayEntry* t = dm_find_tray_locked(host, tray_id);

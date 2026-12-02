@@ -7,6 +7,7 @@
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifdef __cplusplus
@@ -17,6 +18,8 @@ extern "C" {
 #define NVE_DM_MAX_MENU_DEPTH 16u
 #define NVE_DM_MAX_TRAY_ICON_DIM 256u
 #define NVE_DM_MAX_TRAY_ICON_FRAMES 4u
+#define NVE_DM_MIN_TRAY_ICON_SCALE_X100 50u
+#define NVE_DM_MAX_TRAY_ICON_SCALE_X100 1000u
 
 /* Status codes matching `NveModStatus` (`NVE_MOD_*` in nve_abi.generated.h). */
 #define NVE_DM_OK_NONE 1
@@ -183,6 +186,151 @@ static inline void* nve_dm_c_find_u32_entry(
   return NULL;
 }
 
+/* Per-thread active callback depth tracker (protected by the host's mutex) so teardown waits
+ * strictly until `in_flight == self_depth` without self-deadlock or cross-thread UAF. */
+#define NVE_DM_CB_INLINE_SLOTS 16u
+
+typedef struct NveDmCCbThreadSlot {
+  uint64_t tid;
+  uint32_t depth;
+} NveDmCCbThreadSlot;
+
+typedef struct NveDmCCbTracker {
+  uint32_t in_flight;
+  uint32_t slot_count;
+  uint32_t heap_cap;
+  NveDmCCbThreadSlot inline_slots[NVE_DM_CB_INLINE_SLOTS];
+  NveDmCCbThreadSlot* heap_slots;
+} NveDmCCbTracker;
+
+static inline NveDmCCbThreadSlot* nve_dm_c_cb_slots_mut(NveDmCCbTracker* t) {
+  return t->heap_slots != NULL ? t->heap_slots : t->inline_slots;
+}
+
+static inline const NveDmCCbThreadSlot* nve_dm_c_cb_slots_const(const NveDmCCbTracker* t) {
+  return t->heap_slots != NULL ? t->heap_slots : t->inline_slots;
+}
+
+static inline void nve_dm_c_cb_tracker_destroy(NveDmCCbTracker* t) {
+  if (t == NULL) return;
+  free(t->heap_slots);
+  t->heap_slots = NULL;
+  t->heap_cap = 0u;
+  t->slot_count = 0u;
+  t->in_flight = 0u;
+}
+
+static inline void nve_dm_c_cb_enter(NveDmCCbTracker* t, uint64_t tid) {
+  t->in_flight += 1u;
+  NveDmCCbThreadSlot* slots = nve_dm_c_cb_slots_mut(t);
+  for (uint32_t i = 0u; i < t->slot_count; ++i) {
+    if (slots[i].tid == tid) {
+      slots[i].depth += 1u;
+      return;
+    }
+  }
+  uint32_t cap = t->heap_slots != NULL ? t->heap_cap : NVE_DM_CB_INLINE_SLOTS;
+  if (t->slot_count >= cap) {
+    uint32_t next_cap = cap * 2u;
+    if (next_cap > cap) {
+      NveDmCCbThreadSlot* next = NULL;
+      if (t->heap_slots != NULL) {
+        next = (NveDmCCbThreadSlot*)realloc(
+            t->heap_slots, (size_t)next_cap * sizeof(NveDmCCbThreadSlot));
+      } else {
+        next = (NveDmCCbThreadSlot*)malloc((size_t)next_cap * sizeof(NveDmCCbThreadSlot));
+        if (next != NULL) {
+          memcpy(next, t->inline_slots, (size_t)t->slot_count * sizeof(NveDmCCbThreadSlot));
+        }
+      }
+      if (next != NULL) {
+        t->heap_slots = next;
+        t->heap_cap = next_cap;
+        slots = next;
+        cap = next_cap;
+      }
+    }
+  }
+  if (t->slot_count < cap) {
+    slots[t->slot_count].tid = tid;
+    slots[t->slot_count].depth = 1u;
+    t->slot_count += 1u;
+  }
+}
+
+static inline void nve_dm_c_cb_leave(NveDmCCbTracker* t, uint64_t tid) {
+  if (t->in_flight > 0u) t->in_flight -= 1u;
+  NveDmCCbThreadSlot* slots = nve_dm_c_cb_slots_mut(t);
+  for (uint32_t i = 0u; i < t->slot_count; ++i) {
+    if (slots[i].tid == tid) {
+      if (slots[i].depth > 1u) {
+        slots[i].depth -= 1u;
+      } else {
+        t->slot_count -= 1u;
+        slots[i] = slots[t->slot_count];
+        slots[t->slot_count].tid = 0u;
+        slots[t->slot_count].depth = 0u;
+      }
+      return;
+    }
+  }
+}
+
+static inline uint32_t nve_dm_c_cb_self_depth(const NveDmCCbTracker* t, uint64_t tid) {
+  const NveDmCCbThreadSlot* slots = nve_dm_c_cb_slots_const(t);
+  for (uint32_t i = 0u; i < t->slot_count; ++i) {
+    if (slots[i].tid == tid) return slots[i].depth;
+  }
+  return 0u;
+}
+
+/* Allocates a NUL-terminated copy of `src[0..len)` with every `_` doubled to `__` for DBusMenu. */
+static inline char* nve_dm_c_escape_underscore_alloc(const char* src, size_t len) {
+  size_t underscores = 0u;
+  for (size_t i = 0u; i < len; ++i) {
+    if (src != NULL && src[i] == '_') ++underscores;
+  }
+  if (len > SIZE_MAX - underscores - 1u) return NULL;
+  char* out = (char*)malloc(len + underscores + 1u);
+  if (out == NULL) return NULL;
+  size_t pos = 0u;
+  for (size_t i = 0u; i < len; ++i) {
+    char c = src[i];
+    if (c == '_') out[pos++] = '_';
+    out[pos++] = c;
+  }
+  out[pos] = '\0';
+  return out;
+}
+
+/* Portable Win32 Shell_NotifyIcon callback message classifier.
+ * Under NOTIFYICON_VERSION_4 (`v4_active != 0`), handles ONLY v4 notifications
+ * (`NIN_SELECT`, `NIN_KEYSELECT`, `WM_CONTEXTMENU`, `WM_LBUTTONDBLCLK`, `WM_MBUTTONUP`) so
+ * paired legacy `WM_LBUTTONUP`/`WM_RBUTTONUP` messages never double-fire. */
+static inline uint8_t nve_dm_c_win_classify_tray_msg(uint8_t v4_active, uint32_t ev_msg) {
+  enum {
+    kWmContextMenu = 0x007Bu,
+    kWmLButtonUp = 0x0202u,
+    kWmLButtonDblClk = 0x0203u,
+    kWmRButtonUp = 0x0205u,
+    kWmMButtonUp = 0x0208u,
+    kNinSelect = 0x0400u,
+    kNinKeySelect = 0x0401u
+  };
+  if (v4_active != 0u) {
+    if (ev_msg == kNinSelect || ev_msg == kNinKeySelect) return NVE_DM_TRAY_LEFT_CLICK;
+    if (ev_msg == kWmContextMenu) return NVE_DM_TRAY_RIGHT_CLICK;
+    if (ev_msg == kWmLButtonDblClk) return NVE_DM_TRAY_DOUBLE_CLICK;
+    if (ev_msg == kWmMButtonUp) return NVE_DM_TRAY_MIDDLE_CLICK;
+    return 0u;
+  }
+  if (ev_msg == kWmLButtonUp) return NVE_DM_TRAY_LEFT_CLICK;
+  if (ev_msg == kWmLButtonDblClk) return NVE_DM_TRAY_DOUBLE_CLICK;
+  if (ev_msg == kWmRButtonUp) return NVE_DM_TRAY_RIGHT_CLICK;
+  if (ev_msg == kWmMButtonUp) return NVE_DM_TRAY_MIDDLE_CLICK;
+  return 0u;
+}
+
 static inline uint8_t nve_dm_c_ascii_upper(uint8_t c) {
   return (c >= 'a' && c <= 'z') ? (uint8_t)(c - ('a' - 'A')) : c;
 }
@@ -257,6 +405,10 @@ static inline int32_t nve_dm_c_validate_items(const NveDmCItemView* items, size_
   for (size_t i = 0u; i < count; ++i) {
     const NveDmCItemView* it = &items[i];
     if (it->id == 0u) return NVE_DM_INVALID_ARG;
+    if (it->kind < NVE_DM_KIND_ACTION || it->kind > NVE_DM_KIND_PREDEFINED) {
+      return NVE_DM_INVALID_ARG;
+    }
+    if (it->role > NVE_DM_ROLE_CLOSE_WINDOW) return NVE_DM_INVALID_ARG;
     if (nve_dm_c_contains_nul(it->label, it->label_len)) return NVE_DM_INVALID_ARG;
     if (nve_dm_c_contains_nul(it->accelerator, it->accelerator_len)) return NVE_DM_INVALID_ARG;
 
@@ -336,6 +488,11 @@ static inline int32_t nve_dm_c_validate_tray_spec(
     const NveDmCTrayFrameView* f = &frames[i];
     if (f->rgba == NULL || f->width == 0u || f->height == 0u ||
         f->width > NVE_DM_MAX_TRAY_ICON_DIM || f->height > NVE_DM_MAX_TRAY_ICON_DIM) {
+      return NVE_DM_INVALID_ARG;
+    }
+    if (f->scale_x100 != 0u &&
+        (f->scale_x100 < NVE_DM_MIN_TRAY_ICON_SCALE_X100 ||
+         f->scale_x100 > NVE_DM_MAX_TRAY_ICON_SCALE_X100)) {
       return NVE_DM_INVALID_ARG;
     }
     uint64_t expected = (uint64_t)f->width * (uint64_t)f->height * 4ull;
@@ -673,7 +830,9 @@ static inline size_t nve_dm_c_format_accel_non_macos(
   if (pos > 0u) pos = nve_dm_c_append_str(buf, cap, pos, "+");
   switch (acc->key_kind) {
     case NVE_DM_KEY_ASCII: {
-      char ch[2] = {(char)acc->key_value, '\0'};
+      char ch[2];
+      ch[0] = (char)acc->key_value;
+      ch[1] = '\0';
       pos = nve_dm_c_append_str(buf, cap, pos, ch);
       break;
     }

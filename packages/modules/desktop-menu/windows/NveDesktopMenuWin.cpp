@@ -4,6 +4,7 @@
 
 #include <nve/desktop_menu/desktop_menu_common.hpp>
 
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -83,18 +84,12 @@ void throw_if_win_err(int32_t rc, const char* msg) {
   }
 }
 
-void on_win_tray_activated(void* ctx, uint32_t surface_id, uint32_t reload_gen, uint32_t tray_id,
-                           uint8_t trigger, const NveDmWinTrayAnchorRect* anchor) noexcept {
-  on_core_tray_activated(ctx, surface_id, reload_gen, tray_id, trigger,
-                         reinterpret_cast<const NveDmCTrayAnchorRect*>(anchor));
-}
-
 NveDmWinCallbacks make_win_callbacks(SinkGuard* guard) noexcept {
   return NveDmWinCallbacks{
       .ctx = guard,
       .on_menu_action = &on_core_menu_action,
       .on_context_menu_closed = &on_core_context_menu_closed,
-      .on_tray_activated = &on_win_tray_activated,
+      .on_tray_activated = &on_core_tray_activated_raw<NveDmWinTrayAnchorRect>,
       .on_tray_availability_changed = &on_core_tray_availability_changed,
   };
 }
@@ -213,7 +208,9 @@ HACCEL WinDesktopMenuHost::accelerator_table_for_hwnd(HWND hwnd) const noexcept 
 DesktopMenuCapabilities WinDesktopMenuHost::capabilities(NveSurfaceToken) {
   NveDmWinCapabilities raw{};
   nve_dm_win_capabilities(impl_->core, &raw);
-  return caps_from_c(*reinterpret_cast<const NveDmCCapabilities*>(&raw));
+  NveDmCCapabilities c_caps{};
+  std::memcpy(&c_caps, &raw, sizeof(c_caps));
+  return caps_from_c(c_caps);
 }
 
 void WinDesktopMenuHost::setAppMenu(NveSurfaceToken, const std::vector<MenuItemSpec>& items) {
@@ -310,7 +307,9 @@ std::optional<TrayAnchorRect> WinDesktopMenuHost::getTrayAnchorRect(NveSurfaceTo
   const int32_t rc = nve_dm_win_get_tray_anchor_rect(impl_->core, trayId, &raw);
   if (rc == NVE_DM_WIN_OK_NONE) return std::nullopt;
   throw_if_win_err(rc, "getTrayAnchorRect failed");
-  return tray_anchor_from_c(*reinterpret_cast<const NveDmCTrayAnchorRect*>(&raw));
+  NveDmCTrayAnchorRect c_anchor{};
+  std::memcpy(&c_anchor, &raw, sizeof(c_anchor));
+  return tray_anchor_from_c(c_anchor);
 }
 
 std::optional<uint32_t> WinDesktopMenuHost::resolve_window_command_id(uint32_t surface_id,
@@ -344,9 +343,10 @@ bool WinDesktopMenuHost::dispatch_tray_event(uint32_t tray_id, TrayTrigger trigg
                                              const TrayAnchorRect& anchor) {
   if (!impl_) return false;
   const NveDmCTrayAnchorRect c_anchor = tray_anchor_to_c(anchor);
+  NveDmWinTrayAnchorRect win_anchor{};
+  std::memcpy(&win_anchor, &c_anchor, sizeof(win_anchor));
   return nve_dm_win_dispatch_tray_event(
-             impl_->core, tray_id, static_cast<uint8_t>(trigger),
-             reinterpret_cast<const NveDmWinTrayAnchorRect*>(&c_anchor)) != 0u;
+             impl_->core, tray_id, static_cast<uint8_t>(trigger), &win_anchor) != 0u;
 }
 
 std::optional<ContextMenuRequest> WinDesktopMenuHost::pop_pending_context_menu() {

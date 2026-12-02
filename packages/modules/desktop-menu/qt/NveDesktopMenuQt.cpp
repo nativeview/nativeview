@@ -17,6 +17,7 @@
 #include <QImage>
 #include <QKeySequence>
 #include <QMenu>
+#include <QMetaObject>
 #include <QPixmap>
 #include <QPointer>
 #include <QScreen>
@@ -126,9 +127,15 @@ struct QtDesktopMenuHost::Impl {
   };
   std::unordered_map<uint32_t, WindowMenuEntry> windows;
 
+  struct TrayPopupState {
+    QPointer<QMenu> menu;
+    bool menu_on_left = false;
+  };
+
   struct TrayEntry {
     QPointer<QSystemTrayIcon> tray;
     QPointer<QMenu> menu;
+    std::shared_ptr<TrayPopupState> popup_state;
     bool visible = true;
     bool menu_on_left_click = false;
     std::string title;
@@ -140,9 +147,29 @@ struct QtDesktopMenuHost::Impl {
 
   std::vector<QPointer<QMenu>> active_popups;
 
+  void emit_tray_availability() noexcept {
+    QCoreApplication* app = QCoreApplication::instance();
+    if (app == nullptr) return;
+    if (nve::os_modules::is_on_qt_main_thread(*dispatch_gate)) {
+      (void)sink_guard->emit_tray_availability_changed(QSystemTrayIcon::isSystemTrayAvailable());
+    } else if (!dispatch_gate->is_closed()) {
+      auto guard = sink_guard;
+      QMetaObject::invokeMethod(
+          app,
+          [guard]() {
+            (void)guard->emit_tray_availability_changed(QSystemTrayIcon::isSystemTrayAvailable());
+          },
+          Qt::QueuedConnection);
+    }
+  }
+
   Impl(NveDirectEventSink sink, std::shared_ptr<nve::os_modules::UiDispatchGate> gate)
       : dispatch_gate(gate ? std::move(gate) : std::make_shared<nve::os_modules::UiDispatchGate>()),
-        sink_guard(std::make_shared<SinkGuard>(sink)) {}
+        sink_guard(std::make_shared<SinkGuard>(sink)) {
+    if (sink.emit_fn != nullptr) {
+      emit_tray_availability();
+    }
+  }
 
   ~Impl() { shutdown_all(); }
 
@@ -360,9 +387,8 @@ void QtDesktopMenuHost::shutdown() noexcept {
 void QtDesktopMenuHost::set_event_sink(NveDirectEventSink sink) noexcept {
   if (!impl_) return;
   impl_->sink_guard->set_sink(sink);
-  if (sink.emit_fn != nullptr && QCoreApplication::instance() != nullptr &&
-      nve::os_modules::is_on_qt_main_thread(*impl_->dispatch_gate)) {
-    (void)impl_->sink_guard->emit_tray_availability_changed(QSystemTrayIcon::isSystemTrayAvailable());
+  if (sink.emit_fn != nullptr) {
+    impl_->emit_tray_availability();
   }
 }
 
@@ -479,7 +505,7 @@ void QtDesktopMenuHost::showContextMenu(NveSurfaceToken surface, const ContextMe
   validate_context_menu_request(req);
   nve::os_modules::run_sync_on_qt_main(impl_->dispatch_gate, [&] {
     QWidget* parent = nullptr;
-    {
+    if (req.surfaceId != 0u) {
       std::lock_guard<std::mutex> lock(impl_->mu);
       if (auto it = impl_->windows.find(req.surfaceId); it != impl_->windows.end()) {
         parent = it->second.widget.data();
@@ -507,7 +533,9 @@ void QtDesktopMenuHost::showContextMenu(NveSurfaceToken surface, const ContextMe
     }
 
     const QPoint local_pt(static_cast<int>(std::lround(req.x)), static_cast<int>(std::lround(req.y)));
-    const QPoint global_pt = parent ? parent->mapToGlobal(local_pt) : local_pt;
+    const QPoint global_pt =
+        parent ? parent->mapToGlobal(local_pt)
+               : ((req.surfaceId == 0u && req.x == 0.0f && req.y == 0.0f) ? QCursor::pos() : local_pt);
     // Non-blocking popup (never calls `QMenu::exec()`).
     menu->popup(global_pt);
   });
@@ -522,27 +550,31 @@ void QtDesktopMenuHost::setTrayIcon(NveSurfaceToken, const TrayIconSpec& spec) {
     std::lock_guard<std::mutex> lock(impl_->mu);
     auto& entry = impl_->trays[spec.trayId];
     const bool created = entry.tray.isNull();
+    if (!entry.popup_state) {
+      entry.popup_state = std::make_shared<Impl::TrayPopupState>();
+    }
     if (created) {
       entry.tray = new QSystemTrayIcon();
       auto guard = impl_->sink_guard;
+      auto popup_state = entry.popup_state;
       const uint32_t tid = spec.trayId;
       QPointer<QSystemTrayIcon> weak_tray = entry.tray;
+      // Captures only shared `SinkGuard`, shared `TrayPopupState`, and `QPointer` — never raw `this`.
       QObject::connect(
           entry.tray.data(),
           &QSystemTrayIcon::activated,
           entry.tray.data(),
-          [this, guard, tid, weak_tray](QSystemTrayIcon::ActivationReason reason) {
-            QPointer<QMenu> popup_menu;
-            bool menu_on_left = false;
-            {
-              std::lock_guard<std::mutex> lk(impl_->mu);
-              if (auto it = impl_->trays.find(tid); it != impl_->trays.end()) {
-                popup_menu = it->second.menu;
-                menu_on_left = it->second.menu_on_left_click;
+          [guard, popup_state, tid, weak_tray](QSystemTrayIcon::ActivationReason reason) {
+            const QPointer<QMenu> popup_menu = popup_state ? popup_state->menu : QPointer<QMenu>();
+            const bool menu_on_left = popup_state && popup_state->menu_on_left;
+            const bool has_menu = !popup_menu.isNull() && !popup_menu->isEmpty();
+            if (has_menu && reason == QSystemTrayIcon::Context) {
+              if (!menu_on_left) {
+                popup_menu->popup(QCursor::pos());
               }
+              return;
             }
-            if (!menu_on_left && reason == QSystemTrayIcon::Context && !popup_menu.isNull() &&
-                !popup_menu->isEmpty()) {
+            if (has_menu && menu_on_left && reason == QSystemTrayIcon::Trigger) {
               popup_menu->popup(QCursor::pos());
               return;
             }
@@ -558,12 +590,14 @@ void QtDesktopMenuHost::setTrayIcon(NveSurfaceToken, const TrayIconSpec& spec) {
     entry.tooltip = spec.tooltip;
     entry.visible = spec.visible;
     entry.menu_on_left_click = spec.menuOnLeftClick;
+    entry.popup_state->menu_on_left = spec.menuOnLeftClick;
     entry.tray->setToolTip(qstr(spec.tooltip.empty() ? spec.accessibleLabel : spec.tooltip));
     entry.tray->setIcon(qt_icon_from_frames(spec.iconFrames, spec.isTemplate));
     if (!spec.menuItems.empty()) {
       if (entry.menu.isNull()) entry.menu = new QMenu();
       impl_->populate_menu_on_main(entry.menu.data(), spec.menuItems, MenuEventSource::TrayMenu, 0u,
                                    entry.actions, entry.radio_groups);
+      entry.popup_state->menu = entry.menu;
       entry.tray->setContextMenu(spec.menuOnLeftClick ? entry.menu.data() : nullptr);
     } else {
       Impl::clear_radio_groups_on_main(entry.radio_groups);
@@ -572,6 +606,7 @@ void QtDesktopMenuHost::setTrayIcon(NveSurfaceToken, const TrayIconSpec& spec) {
         delete entry.menu.data();
         entry.menu.clear();
       }
+      entry.popup_state->menu.clear();
       entry.actions.clear();
     }
     entry.tray->setVisible(spec.visible);

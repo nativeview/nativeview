@@ -2,7 +2,7 @@
 //! - 50-item and 500-item DAG ingress validation (`validate_menu_items`)
 //! - `set_app_menu` across `ServiceSlots` and Direct C-ABI (`DirectDesktopMenuClient`)
 //! - O(1) incremental `update_item`
-//! - 4-byte POD `capabilities()` latency and `Accelerator::matches_str`
+//! - 8-byte POD `capabilities()` latency and `Accelerator::matches_str`
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
