@@ -350,10 +350,9 @@ suite_python_tests() {
   python3 -B -m unittest discover -s scripts/tests -v
 }
 
-# Header-only native-view codecs + the camera module's C++ codec (and, on macOS, its AppKit
-# adapter) under AddressSanitizer / UBSan.
+# Camera module's C++ codec (and, on macOS, its AppKit adapter) under AddressSanitizer / UBSan.
 native_modules() {
-  echo native-views/cxx camera/cxx
+  echo camera/cxx
   [ "$OS_NAME" != "Darwin" ] || echo camera/apple
 }
 

@@ -67,8 +67,8 @@ size_t nve_nitro_memory_size(NveNitroHandle handle);
 /// Returns `1` if `name` is registered in `HybridObjectRegistry::global()`, `0` otherwise.
 int32_t nve_nitro_has_registered(const char* name);
 
-/// Invokes a binary method on `handle` with raw argument bytes (`NVE_VIEW_PROPS`/`NVE_VIEW_COMMAND`/`NVCF`
-/// or module-defined binary payload). Writes result bytes to `out_buf` and actual length to `*out_len`.
+/// Invokes a binary method on `handle` with raw module-defined binary argument bytes.
+/// Writes result bytes to `out_buf` and actual length to `*out_len`.
 /// If `out_cap` is smaller than required, sets `*out_len` to required size and returns
 /// `NVE_NITRO_ERR_BUFFER_TOO_SMALL`.
 int32_t nve_nitro_invoke_bytes(

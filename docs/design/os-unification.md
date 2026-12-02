@@ -50,7 +50,7 @@ Every OS-level capability has **one canonical implementation per OS**, exposed t
 | CoreText layout & typography | `NveAppleTextLayout.mm` + `Support.mm` (~780 LOC) vs `NveCoreTextMeasurer.swift` + `NveTypography.swift` (872 LOC) | One `NveAppleTextCore` (`CTFramesetter` / `CTLine` measure + font resolution) |
 | TextInput hints | `NveAppleTextInputHints.mm` (299 LOC) vs `NveTextInputHints.swift` (291 LOC) | One shared C-ABI helper mapping `TextInput` table flags to AppKit/UIKit traits |
 | CoreGraphics DrawList & SVG | `NveAppleCanvasView.mm` + `SvgView.mm` (421 LOC) vs `NveDrawListRenderer.swift` + `NveSvgPictureRenderer.swift` (396 LOC) | One `NveAppleCgDrawCore` painting directly onto any `CGContextRef` |
-| Native views (`blur`, `webview`, `video`, `camera`) | `packages/modules/*/apple/*.mm` vs `swiftui-kit/NveNativeViewRegistry.swift` (548 LOC, placeholder video) | SwiftUI wraps the single `packages/modules/*/apple/` `NSView`/`UIView` implementations via `NSViewRepresentable`/`UIViewRepresentable` |
+| Native views (`blur`, `webview`, `video`, `camera`) | Legacy SwiftUI native-view registry/wrappers deleted | Canonical `packages/modules/*/apple/` `NSView`/`UIView` cores remain single-sourced for `macos-shell`/`ios-shell` and future `NveTable`-driven SwiftUI mounting |
 
 ### Explicitly Kept Toolkit / Renderer-Bound (Do NOT Force OS Unification)
 

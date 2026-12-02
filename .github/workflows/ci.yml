@@ -111,9 +111,9 @@ jobs:
       - name: Host runtimes (host-cxx CTest ASan + UBSan, Java, Dart VM/FFI/JS, TypeScript)
         run: ./scripts/host-runtimes.sh cxx java dart ts
 
-      - name: Native modules C++ (native-views + camera, ASan + UBSan)
+      - name: Native modules C++ (camera, ASan + UBSan)
         run: |
-          for mod in native-views/cxx camera/cxx; do
+          for mod in camera/cxx; do
             cmake -S "packages/modules/$mod" -B "build/modules/$mod" -G Ninja -DNVE_HOST_CXX_BUILD_TESTS=OFF \
               -DCMAKE_BUILD_TYPE=Debug \
               -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all" \

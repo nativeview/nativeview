@@ -221,12 +221,4 @@ final class NveMultiApplePlatformTests: XCTestCase {
         )
         XCTAssertGreaterThan(NveWatchCrownScrollMapper.watchDeviceScreenScale, 0)
     }
-
-    func testWebViewUnavailablePlaceholderBuildsCleanly() {
-        let state = NveSwiftUIWebViewState()
-        state.apply(NveWebViewProps(url: "https://example.com", allowsBackForward: true))
-        let placeholder = NveWebViewUnavailablePlaceholder(state: state)
-        _ = placeholder.body
-        XCTAssertEqual(state.lastRequestedUrl, "https://example.com")
-    }
 }

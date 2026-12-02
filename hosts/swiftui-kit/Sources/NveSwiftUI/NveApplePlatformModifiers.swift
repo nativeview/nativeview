@@ -153,28 +153,6 @@ public enum NveWatchCrownScrollMapper {
     }
 }
 
-// MARK: - Graceful WebView Fallback (tvOS / watchOS)
-
-/// Graceful placeholder shown when `nve.web_view` mounts on tvOS or watchOS (WebKit unavailable).
-public struct NveWebViewUnavailablePlaceholder: View {
-    @ObservedObject public var state: NveSwiftUIWebViewState
-
-    public init(state: NveSwiftUIWebViewState) { self.state = state }
-
-    public var body: some View {
-        VStack(spacing: 4) {
-            Text("WebView unavailable on \(NveApplePlatform.current.rawValue)")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-            if !state.lastRequestedUrl.isEmpty {
-                Text(state.lastRequestedUrl).font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
-            }
-        }
-        .padding(8)
-        .accessibilityLabel(Text(state.lastRequestedUrl.isEmpty ? "WebView unavailable" : state.lastRequestedUrl))
-    }
-}
-
 // MARK: - Cross-Apple SwiftUI Modifiers
 
 #if os(watchOS)

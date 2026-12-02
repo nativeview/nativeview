@@ -29,19 +29,12 @@ let package = Package(
         .package(path: "../../packages/modules/haptics"),
         // Native Apple desktop-menu Direct-FFI leaf (`NSMenu` / `NSStatusItem` on macOS, honest all-false elsewhere).
         .package(path: "../../packages/modules/desktop-menu"),
-        // Canonical Apple native view cores (`NSVisualEffectView`/`UIVisualEffectView`, `WKWebView`, `AVPlayerLayer`).
-        .package(path: "../../packages/modules/blur"),
-        .package(path: "../../packages/modules/webview"),
-        .package(path: "../../packages/modules/video"),
     ],
     targets: [
         .target(
             name: "NveSwiftUI",
             dependencies: [
                 .product(name: "NveAppleCore", package: "apple-common"),
-                .product(name: "NveBlurAppleCore", package: "blur"),
-                .product(name: "NveWebViewAppleCore", package: "webview"),
-                .product(name: "NveVideoAppleCore", package: "video"),
                 .product(name: "CNveAbi", package: "host-swift"),
                 .product(name: "NveHost", package: "host-swift"),
                 .product(name: "NveHostAbi", package: "host-swift"),
@@ -60,9 +53,6 @@ let package = Package(
             name: "NveSwiftUITests",
             dependencies: [
                 "NveSwiftUI",
-                .product(name: "NveBlurAppleCore", package: "blur"),
-                .product(name: "NveWebViewAppleCore", package: "webview"),
-                .product(name: "NveVideoAppleCore", package: "video"),
                 .product(name: "CNveAbi", package: "host-swift"),
                 .product(name: "NveHost", package: "host-swift"),
                 .product(name: "NveHostAbi", package: "host-swift"),

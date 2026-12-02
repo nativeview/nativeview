@@ -337,7 +337,7 @@ else
 fi
 
 if has_cmake; then
-  run_suite "Native modules C++" suite_native_modules "native-views + camera CTest (ASan + UBSan)"
+  run_suite "Native modules C++" suite_native_modules "camera CTest (ASan + UBSan)"
   run_suite "OS modules C API" suite_os_modules "libnve_os_modules + C API CTest"
 else
   skip_suite "Native modules C++" "cmake not found"
