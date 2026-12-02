@@ -187,6 +187,20 @@ final class NveCameraAppleTests: XCTestCase {
         XCTAssertEqual(ops.pause_recording(ops.host_ctx, rootSurface, 999), ModStatus.notFound.rawValue)
         XCTAssertEqual(ops.resume_recording(ops.host_ctx, rootSurface, 999), ModStatus.notFound.rawValue)
 
+        // All 5 L4 controls: invalid-arg & not-found checks.
+        XCTAssertEqual(ops.ramp_zoom(ops.host_ctx, rootSurface, 999, 2.0, 1.5), ModStatus.notFound.rawValue)
+        XCTAssertEqual(ops.ramp_zoom(ops.host_ctx, rootSurface, 999, 0.0, 1.5), ModStatus.invalidArg.rawValue)
+        XCTAssertEqual(ops.ramp_zoom(ops.host_ctx, rootSurface, 999, 2.0, -1.0), ModStatus.invalidArg.rawValue)
+        XCTAssertEqual(ops.cancel_zoom_ramp(ops.host_ctx, rootSurface, 999), ModStatus.notFound.rawValue)
+        XCTAssertEqual(ops.set_manual_exposure(ops.host_ctx, rootSurface, 999, 200.0, 10_000_000), ModStatus.notFound.rawValue)
+        XCTAssertEqual(ops.set_manual_exposure(ops.host_ctx, rootSurface, 999, 0.0, 10_000_000), ModStatus.invalidArg.rawValue)
+        XCTAssertEqual(ops.set_manual_exposure(ops.host_ctx, rootSurface, 999, 200.0, 0), ModStatus.invalidArg.rawValue)
+        XCTAssertEqual(ops.set_white_balance(ops.host_ctx, rootSurface, 999, 0, 5500.0, 0.0), ModStatus.notFound.rawValue)
+        XCTAssertEqual(ops.set_white_balance(ops.host_ctx, rootSurface, 999, 99, 5500.0, 0.0), ModStatus.invalidArg.rawValue)
+        XCTAssertEqual(ops.set_white_balance(ops.host_ctx, rootSurface, 999, 1, -100.0, 0.0), ModStatus.invalidArg.rawValue)
+        XCTAssertEqual(ops.set_3a_lock(ops.host_ctx, rootSurface, 999, 1, 1, 0), ModStatus.notFound.rawValue)
+        XCTAssertEqual(ops.set_3a_lock(ops.host_ctx, rootSurface, 999, 2, 0, 0), ModStatus.invalidArg.rawValue)
+
         // wireToDirect round-trip over raw ops pointer.
         let reply = AsyncReplyBox()
         let wRc = CameraHostRegistration.wireToDirect(
@@ -578,5 +592,42 @@ final class NveCameraAppleTests: XCTestCase {
             XCTAssertEqual(group.wait(timeout: .now() + 10), .success)
             nve_camera_apple_recorder_destroy(rec)
         }
+    }
+
+    func testVolumeCapacityAndDiskFullAutoStop() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nve-cam-disk-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let avail = tmpDir.path.withCString { cPath in
+            nve_camera_apple_volume_available_bytes(cPath)
+        }
+        XCTAssertGreaterThan(avail, 1024 * 1024, "temp volume must report positive available capacity")
+
+        let outUrl = tmpDir.appendingPathComponent("disk_stop.mp4")
+        var st: Int32 = -1
+        let rec = try XCTUnwrap(
+            outUrl.path.withCString { cPath in
+                nve_camera_apple_recorder_start_ex(cPath, 160, 120, 800_000, false, false, &st)
+            }
+        )
+        XCTAssertEqual(st, ModStatus.ok.rawValue)
+        // Force disk-full auto-stop threshold above volume capacity.
+        nve_camera_apple_recorder_set_min_disk_bytes(rec, UInt64.max)
+
+        let pb = try makeNv12PixelBuffer(width: 160, height: 120, luma: 128, cb: 128, cr: 128)
+        let rawPb = Unmanaged.passUnretained(pb).toOpaque()
+        var sawDiskFull = false
+        for f in 0..<20 {
+            let rc = nve_camera_apple_recorder_append_video_pb(rec, rawPb, Int64(f) * 33_333_333)
+            if rc == ModStatus.ioError.rawValue {
+                sawDiskFull = true
+                break
+            }
+        }
+        XCTAssertTrue(sawDiskFull, "recorder must auto-stop with IoError once free disk drops below min_stop_bytes")
+        _ = nve_camera_apple_recorder_cancel(rec)
+        nve_camera_apple_recorder_destroy(rec)
     }
 }

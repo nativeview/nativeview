@@ -13,12 +13,15 @@ use nve_abi::SurfaceToken;
 use nve_camera::{
     box_camera_backend_host_ops, map_sensor_rect_to_view, map_view_point_to_sensor,
     negotiate_format, negotiate_format_with_sink, resolve_preview_transform, select_device,
-    CameraBackend, CameraConstraint, CameraConstraintKind, CameraDeviceInfo, CameraFormatInfo,
-    CameraLensKind, CameraMirrorMode, CameraPixelFormatKind, CameraPosition, CameraResizeMode,
-    CameraSessionConfig, CameraStabilizationMode, CameraTorchMode, CpuFrameDesc,
-    DirectCameraClient, FrameBackpressureGate, FrameColorRange, FrameColorSpace, FrameLease,
-    FramePixelFormat, FrameTransfer, LatestFrameSlot, MemoryCameraBackend, NormalizedRect,
-    NveFramePlane,
+    validate_and_clamp_manual_exposure, validate_and_clamp_white_balance,
+    validate_and_clamp_zoom_ramp, CameraBackend, CameraConstraint, CameraConstraintKind,
+    CameraDeviceInfo, CameraFormatInfo, CameraInterruptionReason, CameraLensKind,
+    CameraMirrorMode, CameraPixelFormatKind, CameraPosition, CameraResizeMode,
+    CameraSessionConfig, CameraStabilizationMode, CameraThermalState, CameraTorchMode,
+    CameraWhiteBalanceMode, CpuFrameDesc, DirectCameraClient, DiskSpacePolicy,
+    FrameBackpressureGate, FrameColorRange, FrameColorSpace, FrameLease, FramePixelFormat,
+    FrameTransfer, InterruptionStateMachine, LatestFrameSlot, MemoryCameraBackend, NormalizedRect,
+    NveFramePlane, ThermalDegradationPolicy,
 };
 use nve_test_support::{assert_counts_only_this_thread, count_allocs};
 
@@ -104,6 +107,13 @@ fn negotiate_and_orientation_hot_paths_allocate_zero_bytes() {
         min_exposure_bias: -4.0,
         max_exposure_bias: 4.0,
         sensor_orientation_deg: 90,
+        min_iso: 50.0,
+        max_iso: 6400.0,
+        min_exposure_duration_ns: 100_000,
+        max_exposure_duration_ns: 500_000_000,
+        supports_manual_3a: true,
+        supports_wb_gains: true,
+        virtual_switch_over_zoom_factors: vec![2.0, 6.0],
     }];
     let formats = vec![
         CameraFormatInfo {
@@ -237,24 +247,54 @@ fn direct_camera_pod_controls_allocate_zero_bytes() {
             torch: CameraTorchMode::Off,
             stabilization: CameraStabilizationMode::Off,
             active: true,
+            enable_hdr: false,
+            enable_multi_cam: false,
         })
         .unwrap();
     let ops = box_camera_backend_host_ops(Arc::clone(&mem));
     let client = DirectCameraClient::from_owned_ops(&ops, SurfaceToken::default()).unwrap();
+    let dev = mem.list_devices().unwrap().into_iter().next().unwrap();
+    let thermal = ThermalDegradationPolicy::default();
+    let disk = DiskSpacePolicy::default();
+    let mut inter = InterruptionStateMachine::new(true);
+    inter.set_recording(true);
 
     let ((), allocs) = count_allocs(|| {
         for _ in 0..64 {
             let caps = client.capabilities().unwrap();
             assert!(caps.has_camera);
             client.set_zoom(sid, 2.5).unwrap();
+            client.ramp_zoom(sid, 4.0, 2.0).unwrap();
+            client.cancel_zoom_ramp(sid).unwrap();
             client.set_torch(sid, CameraTorchMode::Auto).unwrap();
             client.focus_point(sid, 0.5, 0.5).unwrap();
             client.set_exposure_bias(sid, 1.0).unwrap();
+            client.set_manual_exposure(sid, 400.0, 10_000_000).unwrap();
+            client
+                .set_white_balance(sid, CameraWhiteBalanceMode::Manual, 5600.0, 5.0)
+                .unwrap();
+            client.set_3a_lock(sid, true, true, false).unwrap();
             client.set_active(sid, true).unwrap();
+
+            // Shared L4 policy & 3A clamping must also allocate 0 bytes.
+            let _ = thermal.evaluate(CameraThermalState::Serious, 60.0, true, true, true);
+            let _ = disk.can_start_recording(512 * 1024 * 1024);
+            let _ = disk.should_stop_recording(64 * 1024 * 1024, 1_000_000);
+            let _ = validate_and_clamp_manual_exposure(400.0, 10_000_000, &dev).unwrap();
+            let _ = validate_and_clamp_white_balance(
+                CameraWhiteBalanceMode::Manual,
+                5600.0,
+                5.0,
+                &dev,
+            )
+            .unwrap();
+            let _ = validate_and_clamp_zoom_ramp(4.0, 2.0, &dev).unwrap();
+            let _ = inter.on_interrupted(CameraInterruptionReason::Backgrounded);
+            let _ = inter.on_interruption_ended();
         }
     });
     assert_eq!(
         allocs, 0,
-        "DirectCameraClient POD controls (capabilities, set_zoom, set_torch, focus_point, set_exposure_bias, set_active) must allocate 0 bytes"
+        "DirectCameraClient POD controls (including all 5 L4 methods) and lifecycle/3A policy must allocate 0 bytes"
     );
 }

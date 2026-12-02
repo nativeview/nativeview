@@ -185,6 +185,7 @@ fn module_table_headers() -> Result<Vec<nve_codegen::GeneratedFile>, nve_codegen
             "packages/modules/camera/cxx/include/nve/camera/nve_camera_tables.generated.h".to_owned(),
         )?,
         nve_codegen::generate_swift_module_tables(ALL_MODULE_TABLES)?,
+        nve_codegen::generate_dart_module_tables(ALL_MODULE_TABLES)?,
     ])
 }
 
@@ -478,6 +479,7 @@ mod tests {
             assert!(tmp.join(vectors).is_file(), "missing {vectors}");
         }
         assert!(tmp.join("packages/core/host-swift/Sources/NveHost/NveModuleTables.generated.swift").exists());
+        assert!(tmp.join("packages/core/host-dart/lib/src/nve_module_tables.generated.dart").exists());
         assert!(tmp.join("packages/core/host-swift/Sources/NveHost/NveImageCachePolicy.generated.swift").exists());
         assert!(tmp.join("packages/core/host-cxx/include/nve/generated/nve_image_cache_policy.generated.h").exists());
         assert!(tmp.join("packages/core/host-java/src/main/java/dev/nve/host/generated/NveImageCachePolicy.java").exists());

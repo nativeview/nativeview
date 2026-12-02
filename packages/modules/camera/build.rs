@@ -83,8 +83,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             "apple/Sources/NveCameraAppleCore/nve_camera_apple_discovery.m",
             "apple/Sources/NveCameraAppleCore/nve_camera_apple_session.m",
             "apple/Sources/NveCameraAppleCore/nve_camera_apple_controls.m",
+            "apple/Sources/NveCameraAppleCore/nve_camera_apple_preview.m",
             "apple/Sources/NveCameraAppleCore/nve_camera_apple_photo.m",
             "apple/Sources/NveCameraAppleCore/nve_camera_apple_recorder.m",
+            "apple/Sources/NveCameraAppleCore/nve_camera_apple_recorder_api.m",
             "apple/Sources/NveCameraAppleCore/nve_camera_apple_frame.m",
         ];
 
@@ -112,6 +114,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "CoreVideo",
             "ImageIO",
             "QuartzCore",
+            "VideoToolbox",
         ] {
             println!("cargo:rustc-link-lib=framework={fw}");
         }

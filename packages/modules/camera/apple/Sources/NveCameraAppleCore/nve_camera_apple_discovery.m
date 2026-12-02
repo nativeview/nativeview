@@ -172,20 +172,28 @@ int32_t nve_cam_apple_capabilities_impl(
     bool has_hdr = false;
     for (AVCaptureDevice* dev in devices) {
       if (dev.hasTorch) has_torch = true;
-#if TARGET_OS_IOS
       for (AVCaptureDeviceFormat* fmt in dev.formats) {
+#if TARGET_OS_IOS
         if (fmt.isVideoHDRSupported) {
           has_hdr = true;
           break;
         }
-      }
 #endif
+        const FourCharCode sub = CMFormatDescriptionGetMediaSubType(fmt.formatDescription);
+        if (sub == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange ||
+            sub == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange) {
+          has_hdr = true;
+          break;
+        }
+      }
     }
     bool multi_cam = false;
+    bool supports_raw = false;
     uint8_t max_sessions = has_cam ? 1u : 0u;
 #if TARGET_OS_IOS
     multi_cam = AVCaptureMultiCamSession.isMultiCamSupported;
     if (multi_cam && max_sessions > 0u) max_sessions = 2u;
+    supports_raw = has_cam;
 #endif
     out_ok->has_camera = has_cam;
     out_ok->supports_photo = has_cam;
@@ -193,7 +201,7 @@ int32_t nve_cam_apple_capabilities_impl(
     out_ok->supports_torch = has_torch;
     out_ok->supports_multi_cam = multi_cam;
     out_ok->supports_hdr = has_hdr;
-    out_ok->supports_raw = false;
+    out_ok->supports_raw = supports_raw;
     out_ok->max_concurrent_sessions = max_sessions;
     return NVE_MOD_OK;
   }
@@ -295,7 +303,7 @@ int32_t nve_cam_apple_list_devices_impl(
     bool ok = nve_c11_writer_write_len_max(&w, (size_t)count, (size_t)NVE_C11_WIRE_MAX_ITEMS);
     for (NSUInteger i = 0u; ok && i < count; ++i) {
       AVCaptureDevice* dev = devices[i];
-      NveHybridCameraDeviceInfoView v;
+      NveHybridCameraDeviceInfoEncodeView v;
       memset(&v, 0, sizeof(v));
       v.id = nve_c11_str_view(dev.uniqueID.UTF8String ?: "");
       v.name = nve_c11_str_view(dev.localizedName.UTF8String ?: "");
@@ -303,6 +311,8 @@ int32_t nve_cam_apple_list_devices_impl(
       v.lens_kind = nve_cam_apple_device_lens_kind(dev);
       v.has_flash = dev.hasFlash ? true : false;
       v.has_torch = dev.hasTorch ? true : false;
+      float switch_factors[16];
+      size_t switch_count = 0u;
 #if TARGET_OS_IOS
       v.is_multi_cam = dev.isVirtualDevice ? true : false;
       v.min_zoom = (float)dev.minAvailableVideoZoomFactor;
@@ -311,7 +321,30 @@ int32_t nve_cam_apple_list_devices_impl(
       v.min_exposure_bias = dev.minExposureTargetBias;
       v.max_exposure_bias = dev.maxExposureTargetBias;
       v.sensor_orientation_deg = (dev.position == AVCaptureDevicePositionFront) ? 270u : 90u;
+      AVCaptureDeviceFormat* activeFmt = dev.activeFormat ?: dev.formats.firstObject;
+      if (activeFmt != nil) {
+        v.min_iso = activeFmt.minISO;
+        v.max_iso = activeFmt.maxISO;
+        v.min_exposure_duration_ns = nve_cam_cmtime_to_ns_u64(activeFmt.minExposureDuration);
+        v.max_exposure_duration_ns = nve_cam_cmtime_to_ns_u64(activeFmt.maxExposureDuration);
+      }
+      v.supports_manual_3a =
+          [dev isExposureModeSupported:AVCaptureExposureModeCustom] ? true : false;
+      v.supports_wb_gains =
+          (dev.maxWhiteBalanceGain > 1.0f &&
+           [dev isWhiteBalanceModeSupported:AVCaptureWhiteBalanceModeLocked])
+              ? true
+              : false;
+      NSArray<NSNumber*>* sw = dev.virtualDeviceSwitchOverVideoZoomFactors;
+      for (NSNumber* factor in sw) {
+        if (switch_count >= 16u) break;
+        switch_factors[switch_count++] = factor.floatValue;
+      }
+      v.virtual_switch_over_zoom_factors_ptr = switch_count > 0u ? switch_factors : NULL;
+      v.virtual_switch_over_zoom_factors_len = switch_count;
 #else
+      (void)switch_factors;
+      (void)switch_count;
       v.is_multi_cam = false;
       v.min_zoom = 1.0f;
       v.max_zoom = 1.0f;
@@ -319,6 +352,14 @@ int32_t nve_cam_apple_list_devices_impl(
       v.min_exposure_bias = 0.0f;
       v.max_exposure_bias = 0.0f;
       v.sensor_orientation_deg = 0u;
+      v.min_iso = 0.0f;
+      v.max_iso = 0.0f;
+      v.min_exposure_duration_ns = 0u;
+      v.max_exposure_duration_ns = 0u;
+      v.supports_manual_3a = false;
+      v.supports_wb_gains = false;
+      v.virtual_switch_over_zoom_factors_ptr = NULL;
+      v.virtual_switch_over_zoom_factors_len = 0u;
 #endif
       ok = nve_hybrid_camera_encode_camera_device_info(&w, &v);
     }

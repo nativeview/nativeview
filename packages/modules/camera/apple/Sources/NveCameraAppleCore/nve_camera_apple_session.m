@@ -186,11 +186,58 @@ static AVCaptureDevice* nve_select_device(const NveHybridCameraSessionConfigDeco
   return devices.firstObject;
 }
 
+static AVCaptureDeviceFormat* nve_select_auto_format(
+    AVCaptureDevice* dev, const NveHybridCameraSessionConfigDecodeView* cfg) {
+  const bool want_hdr = cfg->enable_hdr;
+  const bool want_high_fps = isfinite(cfg->target_fps) && cfg->target_fps > 60.0f;
+  if (!want_hdr && !want_high_fps) return nil;
+
+  AVCaptureDeviceFormat* best = nil;
+  uint64_t best_area = 0u;
+  double best_max_fps = 0.0;
+  for (AVCaptureDeviceFormat* fmt in dev.formats) {
+    if (want_hdr) {
+      bool hdr_ok = false;
+#if TARGET_OS_IOS
+      if (fmt.isVideoHDRSupported) hdr_ok = true;
+#endif
+      const FourCharCode sub = CMFormatDescriptionGetMediaSubType(fmt.formatDescription);
+      if (sub == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange ||
+          sub == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange) {
+        hdr_ok = true;
+      }
+      if (!hdr_ok) continue;
+    }
+    double max_fps = 0.0;
+    bool fps_ok = !want_high_fps;
+    for (AVFrameRateRange* range in fmt.videoSupportedFrameRateRanges) {
+      if (range.maxFrameRate > max_fps) max_fps = range.maxFrameRate;
+      if (want_high_fps && (double)cfg->target_fps >= range.minFrameRate &&
+          (double)cfg->target_fps <= range.maxFrameRate) {
+        fps_ok = true;
+      }
+    }
+    if (!fps_ok) continue;
+    const CMVideoDimensions dim = CMVideoFormatDescriptionGetDimensions(fmt.formatDescription);
+    const uint64_t area = (dim.width > 0 && dim.height > 0)
+                              ? (uint64_t)dim.width * (uint64_t)dim.height
+                              : 0u;
+    if (best == nil || area > best_area || (area == best_area && max_fps > best_max_fps)) {
+      best = fmt;
+      best_area = area;
+      best_max_fps = max_fps;
+    }
+  }
+  return best;
+}
+
 static int32_t nve_apply_device_format_and_controls(
     AVCaptureDevice* dev,
     const NveHybridCameraSessionConfigDecodeView* cfg,
     uint32_t* out_w,
-    uint32_t* out_h) {
+    uint32_t* out_h,
+    bool* out_hdr_active) {
+  if (out_hdr_active != NULL) *out_hdr_active = false;
   NSError* lockErr = nil;
   if (![dev lockForConfiguration:&lockErr]) {
     return NVE_MOD_IO_ERROR;
@@ -201,7 +248,28 @@ static int32_t nve_apply_device_format_and_controls(
     if (idx < fmts.count) {
       dev.activeFormat = fmts[idx];
     }
+  } else {
+    AVCaptureDeviceFormat* autoFmt = nve_select_auto_format(dev, cfg);
+    if (autoFmt != nil) {
+      dev.activeFormat = autoFmt;
+    }
   }
+#if TARGET_OS_IOS
+  if (dev.activeFormat.isVideoHDRSupported) {
+    dev.automaticallyAdjustsVideoHDREnabled = NO;
+    dev.videoHDREnabled = cfg->enable_hdr ? YES : NO;
+    if (out_hdr_active != NULL) *out_hdr_active = cfg->enable_hdr;
+  }
+#else
+  if (cfg->enable_hdr) {
+    const FourCharCode sub = CMFormatDescriptionGetMediaSubType(dev.activeFormat.formatDescription);
+    if (out_hdr_active != NULL &&
+        (sub == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange ||
+         sub == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange)) {
+      *out_hdr_active = true;
+    }
+  }
+#endif
   if (isfinite(cfg->target_fps) && cfg->target_fps > 0.0f) {
     const int32_t fps_i = (int32_t)lroundf(cfg->target_fps);
     if (fps_i > 0) {
@@ -244,6 +312,23 @@ static int32_t nve_configure_session_on_queue(
     NveCameraAppleSessionObj* session,
     const NveHybridCameraSessionConfigDecodeView* cfg,
     bool start_if_active) {
+  if (cfg->enable_multi_cam) {
+#if TARGET_OS_IOS
+    if (!AVCaptureMultiCamSession.isMultiCamSupported) {
+      return NVE_MOD_UNSUPPORTED;
+    }
+    if (![session.captureSession isKindOfClass:[AVCaptureMultiCamSession class]]) {
+      if (session.captureSession.isRunning) {
+        [session.captureSession stopRunning];
+      }
+      session.captureSession = [[AVCaptureMultiCamSession alloc] init];
+      session.videoInput = nil;
+      session.audioInput = nil;
+    }
+#else
+    return NVE_MOD_UNSUPPORTED;
+#endif
+  }
   AVCaptureDevice* dev = nve_select_device(cfg);
   if (dev == nil) return NVE_MOD_NOT_FOUND;
 
@@ -289,8 +374,14 @@ static int32_t nve_configure_session_on_queue(
   if (cfg->enable_video || cfg->enable_frame_processor) {
     AVCaptureVideoDataOutput* candidate = [[AVCaptureVideoDataOutput alloc] init];
     candidate.alwaysDiscardsLateVideoFrames = YES;
+    OSType pixFmt = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
+    if (cfg->enable_hdr &&
+        [candidate.availableVideoCVPixelFormatTypes
+            containsObject:@(kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange)]) {
+      pixFmt = kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange;
+    }
     candidate.videoSettings = @{
-      (NSString*)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_420YpCbCr8BiPlanarFullRange),
+      (NSString*)kCVPixelBufferPixelFormatTypeKey : @(pixFmt),
     };
     [candidate setSampleBufferDelegate:session queue:session.videoQueue];
     if ([cs canAddOutput:candidate]) {
@@ -304,6 +395,13 @@ static int32_t nve_configure_session_on_queue(
     AVCapturePhotoOutput* pout = [[AVCapturePhotoOutput alloc] init];
     if ([cs canAddOutput:pout]) {
       [cs addOutput:pout];
+#if TARGET_OS_IOS
+      if (@available(iOS 14.3, *)) {
+        if (pout.isAppleProRAWSupported) {
+          pout.appleProRAWEnabled = YES;
+        }
+      }
+#endif
       newPhoto = pout;
     }
   }
@@ -336,7 +434,8 @@ static int32_t nve_configure_session_on_queue(
 
   uint32_t w = 1280u;
   uint32_t h = 720u;
-  (void)nve_apply_device_format_and_controls(dev, cfg, &w, &h);
+  bool hdrActive = false;
+  (void)nve_apply_device_format_and_controls(dev, cfg, &w, &h, &hdrActive);
   const bool isFront = (nve_cam_apple_device_position(dev) == NVE_HYBRID_CAMERA_POSITION_FRONT);
 
   os_unfair_lock_lock(&session->_stateLock);
@@ -344,6 +443,8 @@ static int32_t nve_configure_session_on_queue(
   session.isFrontCamera = isFront;
   session.activeWidth = w;
   session.activeHeight = h;
+  session.hdrEnabled = hdrActive;
+  session.multiCamEnabled = cfg->enable_multi_cam;
   os_unfair_lock_unlock(&session->_stateLock);
 
   if (start_if_active) {

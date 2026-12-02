@@ -81,6 +81,13 @@ pub fn prepare_offline_nve_host_pkg(temp_dir: &Path) -> PathBuf {
             std::fs::write(out, &file.content).expect("write generated dart file");
         }
     }
+    let mod_tables = nve_codegen::generate_dart_module_tables(&[])
+        .expect("generate offline dart module tables");
+    std::fs::write(
+        pkg_root.join("lib/src/nve_module_tables.generated.dart"),
+        &mod_tables.content,
+    )
+    .expect("write offline dart module tables");
     pkg_root
 }
 

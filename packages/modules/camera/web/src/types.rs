@@ -401,6 +401,13 @@ pub fn parse_enumerated_devices(encoded: &str) -> Vec<CameraDeviceInfo> {
             min_exposure_bias: 0.0,
             max_exposure_bias: 0.0,
             sensor_orientation_deg: 0,
+            min_iso: 0.0,
+            max_iso: 0.0,
+            min_exposure_duration_ns: 0,
+            max_exposure_duration_ns: 0,
+            supports_manual_3a: false,
+            supports_wb_gains: false,
+            virtual_switch_over_zoom_factors: Vec::new(),
         });
     }
     out

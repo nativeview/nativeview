@@ -321,6 +321,8 @@ fn sample_session_config() -> CameraSessionConfig {
         torch: CameraTorchMode::Auto,
         stabilization: CameraStabilizationMode::Standard,
         active: true,
+        enable_hdr: true,
+        enable_multi_cam: true,
     }
 }
 
@@ -339,6 +341,13 @@ fn sample_devices() -> Vec<CameraDeviceInfo> {
         min_exposure_bias: -2.5,
         max_exposure_bias: 2.5,
         sensor_orientation_deg: 90,
+        min_iso: 50.0,
+        max_iso: 6400.0,
+        min_exposure_duration_ns: 100_000,
+        max_exposure_duration_ns: 500_000_000,
+        supports_manual_3a: true,
+        supports_wb_gains: true,
+        virtual_switch_over_zoom_factors: vec![2.0, 6.0],
     }]
 }
 
@@ -370,6 +379,8 @@ fn sample_photo_opts() -> PhotoCaptureOptions {
         enable_hdr: true,
         enable_shutter_sound: false,
         output_path: Some("/tmp/capture.jpg".to_owned()),
+        format: PhotoCaptureFormat::RawPlusJpeg,
+        preserve_exif: true,
     }
 }
 
@@ -381,6 +392,11 @@ fn sample_captured_photo() -> CapturedPhoto {
         orientation_deg: 90,
         is_mirrored: true,
         timestamp_ns: 9876543210,
+        raw_file_path: Some("/tmp/capture.dng".to_owned()),
+        iso: 250.0,
+        exposure_duration_ns: 8_333_333,
+        aperture_f_number: 1.78,
+        focal_length_mm: 24.0,
     }
 }
 
@@ -570,6 +586,8 @@ int main(void) {
   cfg.torch = NVE_HYBRID_CAMERA_TORCH_MODE_AUTO;
   cfg.stabilization = NVE_HYBRID_CAMERA_STABILIZATION_MODE_STANDARD;
   cfg.active = true;
+  cfg.enable_hdr = true;
+  cfg.enable_multi_cam = true;
   CHECK(nve_hybrid_camera_encode_camera_session_config(&w, &cfg));
   assert_parity(0u, nve_c11_writer_data(&w), nve_c11_writer_len(&w));
   /* Also decode Rust bytes in C11 + iterate constraints */
@@ -579,10 +597,12 @@ int main(void) {
   CHECK(nve_hybrid_camera_camera_session_config_constraints_iter_init(&cfg_dec, &cr, &cc) && cc == 2u);
 
   /* 1: Vec<CameraDeviceInfo> */
-  const NveHybridCameraDeviceInfoView dev = {
+  const float switch_zooms[2] = {2.0f, 6.0f};
+  const NveHybridCameraDeviceInfoEncodeView dev = {
       nve_c11_str_view("dev-back-0"), nve_c11_str_view("Back Wide \xF0\x9F\x93\xB7"),
       NVE_HYBRID_CAMERA_POSITION_BACK, NVE_HYBRID_CAMERA_LENS_KIND_TRIPLE,
-      true, true, true, 0.5f, 15.0f, 1.0f, -2.5f, 2.5f, 90u};
+      true, true, true, 0.5f, 15.0f, 1.0f, -2.5f, 2.5f, 90u,
+      50.0f, 6400.0f, 100000ull, 500000000ull, true, true, switch_zooms, 2u};
   CHECK(nve_mod_camera_list_devices_reply(&sink_cb, &buf, &dev, 1u) == NVE_MOD_OK);
   assert_parity(1u, buf.data, buf.len);
 
@@ -600,13 +620,15 @@ int main(void) {
   /* 3..6: PhotoCaptureOptions, CapturedPhoto, RecordingOptions, RecordedVideo */
   nve_c11_writer_reset(&w);
   NveHybridPhotoCaptureOptionsView popts = {
-      NVE_HYBRID_CAMERA_FLASH_MODE_AUTO, 95u, true, false, true, nve_c11_str_view("/tmp/capture.jpg")};
+      NVE_HYBRID_CAMERA_FLASH_MODE_AUTO, 95u, true, false, true, nve_c11_str_view("/tmp/capture.jpg"),
+      NVE_HYBRID_PHOTO_CAPTURE_FORMAT_RAW_PLUS_JPEG, true};
   CHECK(nve_hybrid_camera_encode_photo_capture_options(&w, &popts));
   assert_parity(3u, nve_c11_writer_data(&w), nve_c11_writer_len(&w));
 
   nve_c11_writer_reset(&w);
   NveHybridCapturedPhotoView photo = {
-      nve_c11_str_view("/tmp/capture.jpg"), 4032u, 3024u, 90u, true, 9876543210ull};
+      nve_c11_str_view("/tmp/capture.jpg"), 4032u, 3024u, 90u, true, 9876543210ull,
+      true, nve_c11_str_view("/tmp/capture.dng"), 250.0f, 8333333ull, 1.78f, 24.0f};
   CHECK(nve_hybrid_camera_encode_captured_photo(&w, &photo));
   assert_parity(4u, nve_c11_writer_data(&w), nve_c11_writer_len(&w));
 

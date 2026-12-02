@@ -11,7 +11,7 @@ use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nve_camera::{
     CameraFlashMode, CameraLensKind, CameraMirrorMode, CameraOrientationLock, CameraPosition,
     CameraPreviewTable, CameraResizeMode, CameraSessionConfig, CameraStabilizationMode,
-    CameraTorchMode, DirectCameraClient, PhotoCaptureOptions, RecordingOptions,
+    CameraTorchMode, DirectCameraClient, PhotoCaptureFormat, PhotoCaptureOptions, RecordingOptions,
     EVENT_RECORDING_PROGRESS, NVE_MOD_CAMERA_SERVICE_ID,
 };
 use nve_dioxus::prelude::*;
@@ -280,6 +280,8 @@ pub fn CameraShowcaseCard() -> Element {
                                 torch: CameraTorchMode::Off,
                                 stabilization: CameraStabilizationMode::Off,
                                 active: true,
+                                enable_hdr: false,
+                                enable_multi_cam: false,
                             };
                             Some(client.open_session(
                                 cfg,
@@ -394,6 +396,8 @@ pub fn CameraShowcaseCard() -> Element {
                                 enable_hdr: false,
                                 enable_shutter_sound: false,
                                 output_path: None,
+                                format: PhotoCaptureFormat::Jpeg,
+                                preserve_exif: true,
                             };
                             let _ = client.take_photo(
                                 sid,

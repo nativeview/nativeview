@@ -17,7 +17,7 @@ use crate::types::{
     map_web_camera_error_name, parse_enumerated_devices, CameraSlabCounts, CancelFilter,
     PendingCameraCallback, WebCameraShared, WebSessionMeta,
 };
-use crate::{wasm_capture, wasm_js};
+use crate::{wasm_capture, wasm_js, wasm_js_controls};
 
 pub(crate) type StrClosure = Closure<dyn FnMut(String)>;
 pub(crate) type UnitClosure = Closure<dyn FnMut()>;
@@ -446,10 +446,15 @@ pub(crate) fn apply_control(
     instance_id: u64,
     session_id: u32,
     kind: u32,
-    v1: f32,
-    v2: f32,
+    v1: f64,
+    v2: f64,
+    v3: f64,
 ) -> Result<(), NveModStatus> {
-    let rc = wasm_js::nve_web_cam_apply_control(instance_id as f64, session_id, kind, v1, v2);
+    let entry = wasm_js::nve_web_cam_session_entry(instance_id as f64, session_id);
+    if entry.is_null() || entry.is_undefined() {
+        return Err(NveModStatus::NotFound);
+    }
+    let rc = wasm_js_controls::nve_web_cam_apply_control_entry(&entry, kind, v1, v2, v3);
     if rc == 0 {
         Ok(())
     } else {

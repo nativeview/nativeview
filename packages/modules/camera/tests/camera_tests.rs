@@ -13,9 +13,9 @@ use nve_camera::{
     CameraEvent, CameraFlashMode, CameraFormatInfo, CameraInterruptionReason, CameraLensKind,
     CameraMirrorMode, CameraPermissionState, CameraPixelFormatKind, CameraPosition,
     CameraResizeMode, CameraSessionConfig, CameraSessionState, CameraStabilizationMode,
-    CameraThermalState, CameraTorchMode, DirectCameraClient, FramePixelFormat, MemoryCameraBackend,
-    NormalizedRect, PhotoCaptureOptions, RecordingOptions, ResolvedPreviewTransform,
-    NVE_MOD_CAMERA_SERVICE_ID,
+    CameraThermalState, CameraTorchMode, CameraWhiteBalanceMode, DirectCameraClient,
+    FramePixelFormat, MemoryCameraBackend, NormalizedRect, PhotoCaptureFormat, PhotoCaptureOptions,
+    RecordingOptions, ResolvedPreviewTransform, NVE_MOD_CAMERA_SERVICE_ID,
 };
 use nve_host_services::ServiceError;
 
@@ -224,6 +224,13 @@ fn select_device_and_control_clamping_edge_cases() {
             min_exposure_bias: -2.0,
             max_exposure_bias: 2.0,
             sensor_orientation_deg: 90,
+            min_iso: 50.0,
+            max_iso: 3200.0,
+            min_exposure_duration_ns: 100_000,
+            max_exposure_duration_ns: 500_000_000,
+            supports_manual_3a: true,
+            supports_wb_gains: true,
+            virtual_switch_over_zoom_factors: Vec::new(),
         },
         CameraDeviceInfo {
             id: "back-wide".into(),
@@ -239,6 +246,13 @@ fn select_device_and_control_clamping_edge_cases() {
             min_exposure_bias: -4.0,
             max_exposure_bias: 4.0,
             sensor_orientation_deg: 90,
+            min_iso: 50.0,
+            max_iso: 6400.0,
+            min_exposure_duration_ns: 100_000,
+            max_exposure_duration_ns: 1_000_000_000,
+            supports_manual_3a: true,
+            supports_wb_gains: true,
+            virtual_switch_over_zoom_factors: vec![2.0, 6.0],
         },
         CameraDeviceInfo {
             id: "front".into(),
@@ -254,6 +268,13 @@ fn select_device_and_control_clamping_edge_cases() {
             min_exposure_bias: -1.5,
             max_exposure_bias: 1.5,
             sensor_orientation_deg: 270,
+            min_iso: 100.0,
+            max_iso: 1600.0,
+            min_exposure_duration_ns: 500_000,
+            max_exposure_duration_ns: 250_000_000,
+            supports_manual_3a: false,
+            supports_wb_gains: false,
+            virtual_switch_over_zoom_factors: Vec::new(),
         },
     ];
 
@@ -429,22 +450,43 @@ fn direct_camera_client_and_memory_backend_full_roundtrip_and_events() {
             torch: CameraTorchMode::Off,
             stabilization: CameraStabilizationMode::Standard,
             active: true,
+            enable_hdr: true,
+            enable_multi_cam: false,
         })
         .unwrap();
     assert_eq!(sid, 1);
 
     client.set_zoom(sid, 4.5).unwrap();
+    client.ramp_zoom(sid, 6.0, 2.5).unwrap();
+    assert_eq!(mem.session(sid).unwrap().zoom_ramp_rate, Some(2.5));
+    client.cancel_zoom_ramp(sid).unwrap();
+    assert_eq!(mem.session(sid).unwrap().zoom_ramp_rate, None);
     client.set_torch(sid, CameraTorchMode::On).unwrap();
     client.focus_point(sid, 0.25, 0.75).unwrap();
     client.set_exposure_bias(sid, -1.5).unwrap();
+    client.set_manual_exposure(sid, 400.0, 12_500_000).unwrap();
+    client
+        .set_white_balance(sid, CameraWhiteBalanceMode::Manual, 5600.0, 10.0)
+        .unwrap();
+    assert_eq!(
+        mem.session(sid).unwrap().white_balance_mode,
+        CameraWhiteBalanceMode::Manual
+    );
+    client.set_3a_lock(sid, true, true, false).unwrap();
     client.set_active(sid, false).unwrap();
     client.set_active(sid, true).unwrap();
 
     let snap = mem.session(sid).unwrap();
-    assert_eq!(snap.zoom, 4.5);
+    assert_eq!(snap.zoom, 6.0);
     assert_eq!(snap.torch, CameraTorchMode::On);
     assert_eq!(snap.last_focus_point, Some((0.25, 0.75)));
     assert_eq!(snap.exposure_bias, -1.5);
+    assert_eq!(snap.manual_iso, Some(400.0));
+    assert_eq!(snap.manual_exposure_duration_ns, Some(12_500_000));
+    assert_eq!(snap.white_balance_mode, CameraWhiteBalanceMode::Auto);
+    assert_eq!(snap.white_balance_temperature_k, 5600.0);
+    assert_eq!(snap.white_balance_tint, 10.0);
+    assert!((snap.lock_af, snap.lock_ae, snap.lock_awb) == (true, true, false));
     assert_eq!(snap.state, CameraSessionState::Active);
 
     let photo = mem
@@ -456,11 +498,17 @@ fn direct_camera_client_and_memory_backend_full_roundtrip_and_events() {
                 enable_hdr: true,
                 enable_shutter_sound: false,
                 output_path: Some("/tmp/test_photo.jpg".into()),
+                format: PhotoCaptureFormat::RawPlusJpeg,
+                preserve_exif: true,
             },
         )
         .unwrap();
     assert_eq!(photo.file_path, "/tmp/test_photo.jpg");
+    assert_eq!(photo.raw_file_path.as_deref(), Some("/tmp/test_photo.dng"));
     assert_eq!(photo.width, 3840);
+    assert_eq!(photo.iso, 400.0);
+    assert_eq!(photo.exposure_duration_ns, 12_500_000);
+    assert!(photo.aperture_f_number > 0.0 && photo.focal_length_mm > 0.0);
 
     mem.start_recording(
         sid,
@@ -595,6 +643,8 @@ fn direct_camera_client_async_wire_roundtrip_all_six_methods() {
         torch: CameraTorchMode::Off,
         stabilization: CameraStabilizationMode::Standard,
         active: true,
+        enable_hdr: false,
+        enable_multi_cam: false,
     };
     let sid = call_async(|cb| client.open_session(base_cfg.clone(), cb)).unwrap();
     assert_eq!(sid, 1);
@@ -624,6 +674,8 @@ fn direct_camera_client_async_wire_roundtrip_all_six_methods() {
                 enable_hdr: true,
                 enable_shutter_sound: true,
                 output_path: Some("/tmp/direct_async_photo.jpg".into()),
+                format: PhotoCaptureFormat::Jpeg,
+                preserve_exif: true,
             },
             cb,
         )
@@ -700,6 +752,8 @@ fn memory_backend_session_semantics_and_pixel_format_parity() {
         torch: CameraTorchMode::Off,
         stabilization: CameraStabilizationMode::Off,
         active: true,
+        enable_hdr: false,
+        enable_multi_cam: false,
     };
     assert_eq!(mem.open_session(missing_fmt_cfg), Err(ServiceError::NotFound));
     assert_eq!(mem.session_count(), 0);
@@ -721,6 +775,8 @@ fn memory_backend_session_semantics_and_pixel_format_parity() {
             torch: CameraTorchMode::Off,
             stabilization: CameraStabilizationMode::Off,
             active: true,
+            enable_hdr: false,
+            enable_multi_cam: false,
         })
         .unwrap();
     assert_eq!(mem.session(sid).unwrap().effective_fps, 50.0);

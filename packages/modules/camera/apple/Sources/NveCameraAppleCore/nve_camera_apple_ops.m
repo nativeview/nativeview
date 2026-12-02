@@ -386,6 +386,40 @@ static int32_t op_set_exposure_bias(
       nve_cam_apple_core_obj((const NveCameraAppleCore*)host_ctx), surface, session_id, ev);
 }
 
+static int32_t op_ramp_zoom(
+    void* host_ctx, NveSurfaceToken surface, uint32_t session_id, float zoom, float rate) {
+  return nve_cam_apple_ramp_zoom_impl(
+      nve_cam_apple_core_obj((const NveCameraAppleCore*)host_ctx), surface, session_id, zoom, rate);
+}
+
+static int32_t op_cancel_zoom_ramp(void* host_ctx, NveSurfaceToken surface, uint32_t session_id) {
+  return nve_cam_apple_cancel_zoom_ramp_impl(
+      nve_cam_apple_core_obj((const NveCameraAppleCore*)host_ctx), surface, session_id);
+}
+
+static int32_t op_set_manual_exposure(
+    void* host_ctx, NveSurfaceToken surface, uint32_t session_id, float iso, uint64_t duration_ns) {
+  return nve_cam_apple_set_manual_exposure_impl(
+      nve_cam_apple_core_obj((const NveCameraAppleCore*)host_ctx), surface, session_id, iso,
+      duration_ns);
+}
+
+static int32_t op_set_white_balance(
+    void* host_ctx, NveSurfaceToken surface, uint32_t session_id,
+    NveHybridCameraWhiteBalanceMode mode, float temperature_k, float tint) {
+  return nve_cam_apple_set_white_balance_impl(
+      nve_cam_apple_core_obj((const NveCameraAppleCore*)host_ctx), surface, session_id, mode,
+      temperature_k, tint);
+}
+
+static int32_t op_set_3a_lock(
+    void* host_ctx, NveSurfaceToken surface, uint32_t session_id,
+    uint8_t lock_af, uint8_t lock_ae, uint8_t lock_awb) {
+  return nve_cam_apple_set_3a_lock_impl(
+      nve_cam_apple_core_obj((const NveCameraAppleCore*)host_ctx), surface, session_id,
+      lock_af, lock_ae, lock_awb);
+}
+
 static int32_t op_take_photo(
     void* host_ctx, NveSurfaceToken surface, uint64_t request_id, uint32_t session_id,
     const uint8_t* opts_ptr, size_t opts_len, NveAsyncBytesDone on_done, void* done_ctx) {
@@ -455,6 +489,11 @@ NveCameraAppleCore* nve_camera_apple_core_create(void) {
     core->ops.set_torch = &op_set_torch;
     core->ops.focus_point = &op_focus_point;
     core->ops.set_exposure_bias = &op_set_exposure_bias;
+    core->ops.ramp_zoom = &op_ramp_zoom;
+    core->ops.cancel_zoom_ramp = &op_cancel_zoom_ramp;
+    core->ops.set_manual_exposure = &op_set_manual_exposure;
+    core->ops.set_white_balance = &op_set_white_balance;
+    core->ops.set_3a_lock = &op_set_3a_lock;
     core->ops.take_photo = &op_take_photo;
     core->ops.start_recording = &op_start_recording;
     core->ops.pause_recording = &op_pause_recording;

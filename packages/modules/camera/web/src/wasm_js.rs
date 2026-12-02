@@ -178,6 +178,8 @@ function stopTracks(stream) {
 }
 
 function teardownEntry(entry) {
+  try { entry.zoomRampCancel?.(); } catch (_) {}
+  entry.zoomRampCancel = null;
   try { entry.frameLoopCancel?.(); } catch (_) {}
   entry.frameLoopCancel = null;
   entry.frameLoopEl = null;
@@ -357,7 +359,7 @@ export function nve_web_cam_open_session(token, instId, sessionId, isConfigure, 
           frameLoopCancel: null, frameLoopEl: null, frameSeq: 0, lastFrameW: rw, lastFrameH: rh, onFrame,
           recorder: null, recorderMime: '', stopping: false, chunks: [], bytesWritten: 0,
           recordingStartMs: 0, recordingPausedMs: 0, recordingPauseStart: 0, recordingHasAudio: false,
-          onEnded: null, onMute: null, onUnmute: null, frameCanvas: null,
+          onEnded: null, onMute: null, onUnmute: null, frameCanvas: null, zoomRampCancel: null,
         };
         if (vt?.addEventListener) {
           entry.onEnded = () => { if (sessions.get(sessionId) === entry) try { onTrack(sessionId, 1); } catch (_) {} };
@@ -410,28 +412,9 @@ export function nve_web_cam_close_session(instId, sessionId) {
   return true;
 }
 
-export function nve_web_cam_apply_control(instId, sessionId, kind, v1, v2) {
+export function nve_web_cam_session_entry(instId, sessionId) {
   const e = sessions.get(sessionId);
-  const vt = e && e.instanceId === instId ? e.videoTrack : null;
-  if (!vt) return -5;
-  if (!vt.getCapabilities || !vt.applyConstraints) return -2;
-  try {
-    const caps = vt.getCapabilities() || {};
-    let adv = null;
-    if (kind === 1) { if (!caps.zoom) return -2; adv = { zoom: Math.max(caps.zoom.min, Math.min(caps.zoom.max, v1)) }; }
-    else if (kind === 2) { if (!caps.torch) return -2; adv = { torch: v1 !== 0 }; }
-    else if (kind === 3) {
-      if (caps.pointsOfInterest) adv = { pointsOfInterest: [{ x: v1, y: v2 }] };
-      else if (Array.isArray(caps.focusMode) && caps.focusMode.includes('single-shot')) adv = { focusMode: 'single-shot' };
-      else return -2;
-    } else if (kind === 4) {
-      if (!caps.exposureCompensation) return -2;
-      adv = { exposureCompensation: Math.max(caps.exposureCompensation.min, Math.min(caps.exposureCompensation.max, v1)) };
-    } else return -4;
-    const p = vt.applyConstraints({ advanced: [adv] });
-    if (p?.catch) p.catch(() => {});
-    return 0;
-  } catch (_) { return -2; }
+  return e && e.instanceId === instId ? e : null;
 }
 
 export function nve_web_cam_take_photo(token, instId, sessionId, quality, onOk, onErr) {
@@ -618,7 +601,7 @@ extern "C" {
     pub(crate) fn nve_web_cam_open_session(token: f64, inst_id: f64, session_id: u32, is_configure: bool, device_id: &str, pos: u8, w: u32, h: u32, fps: f32, audio: bool, frame_proc: bool, active: bool, on_ok: &JsValue, on_err: &JsValue, on_track: &JsValue, on_frame: &JsValue) -> bool;
     pub(crate) fn nve_web_cam_set_active(inst_id: f64, session_id: u32, active: bool) -> bool;
     pub(crate) fn nve_web_cam_close_session(inst_id: f64, session_id: u32) -> bool;
-    pub(crate) fn nve_web_cam_apply_control(inst_id: f64, session_id: u32, kind: u32, v1: f32, v2: f32) -> i32;
+    pub(crate) fn nve_web_cam_session_entry(inst_id: f64, session_id: u32) -> JsValue;
     pub(crate) fn nve_web_cam_take_photo(token: f64, inst_id: f64, session_id: u32, quality: u8, on_ok: &JsValue, on_err: &JsValue) -> bool;
     pub(crate) fn nve_web_cam_start_recording(inst_id: f64, session_id: u32, enable_audio: bool, bitrate_bps: u32, on_progress: &JsValue, on_rec_err: &JsValue) -> i32;
     pub(crate) fn nve_web_cam_pause_recording(inst_id: f64, session_id: u32) -> i32;

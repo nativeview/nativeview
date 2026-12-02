@@ -90,6 +90,17 @@ unsafe extern "C" {
         enable_audio: bool,
         out_status: *mut i32,
     ) -> *mut RawRecorder;
+    fn nve_camera_apple_rs_recorder_start_ex(
+        output_path_utf8: *const c_char,
+        width: u32,
+        height: u32,
+        bitrate_bps: u32,
+        enable_audio: bool,
+        enable_hdr: bool,
+        out_status: *mut i32,
+    ) -> *mut RawRecorder;
+    fn nve_camera_apple_rs_recorder_set_min_disk_bytes(rec: *mut RawRecorder, min_stop_bytes: u64);
+    fn nve_camera_apple_rs_volume_available_bytes(path_utf8: *const c_char) -> u64;
     fn nve_camera_apple_rs_recorder_append_video_pb(
         rec: *mut RawRecorder,
         cv_pixel_buffer: *mut c_void,
@@ -459,23 +470,59 @@ impl AppleCameraRecorder {
         bitrate_bps: u32,
         enable_audio: bool,
     ) -> Result<Self, NveModStatus> {
+        Self::start_with_hdr(output_path, width, height, bitrate_bps, enable_audio, false)
+    }
+
+    pub fn start_with_hdr(
+        output_path: &str,
+        width: u32,
+        height: u32,
+        bitrate_bps: u32,
+        enable_audio: bool,
+        enable_hdr: bool,
+    ) -> Result<Self, NveModStatus> {
         let c_path = CString::new(output_path).map_err(|_| NveModStatus::InvalidArg)?;
         let mut status: i32 = 0;
         // SAFETY: `c_path` is NUL-terminated UTF-8 and `&mut status` is valid.
         let raw = unsafe {
-            nve_camera_apple_rs_recorder_start(
-                c_path.as_ptr(),
-                width,
-                height,
-                bitrate_bps,
-                enable_audio,
-                &mut status,
-            )
+            if enable_hdr {
+                nve_camera_apple_rs_recorder_start_ex(
+                    c_path.as_ptr(),
+                    width,
+                    height,
+                    bitrate_bps,
+                    enable_audio,
+                    true,
+                    &mut status,
+                )
+            } else {
+                nve_camera_apple_rs_recorder_start(
+                    c_path.as_ptr(),
+                    width,
+                    height,
+                    bitrate_bps,
+                    enable_audio,
+                    &mut status,
+                )
+            }
         };
         match NonNull::new(raw) {
             Some(ptr) => Ok(Self { raw: ptr }),
             None => Err(NveModStatus::from_i32(status)),
         }
+    }
+
+    pub fn set_min_disk_bytes(&self, min_stop_bytes: u64) {
+        // SAFETY: `self.raw` is live.
+        unsafe { nve_camera_apple_rs_recorder_set_min_disk_bytes(self.raw.as_ptr(), min_stop_bytes) };
+    }
+
+    pub fn volume_available_bytes(path: &str) -> u64 {
+        let Ok(c_path) = CString::new(path) else {
+            return 0;
+        };
+        // SAFETY: `c_path` is NUL-terminated UTF-8.
+        unsafe { nve_camera_apple_rs_volume_available_bytes(c_path.as_ptr()) }
     }
 
     /// Appends a `CVPixelBufferRef` at `pts_ns` (applying accumulated pause-offset adjustment).

@@ -198,6 +198,19 @@ fn table_specs_are_validated_before_any_host_sees_them() {
     assert!(
         matches!(generate_table_files(&[&OK, &OK]), Err(CodegenError::Validation(m)) if m.contains("duplicate"))
     );
+
+    let dart_mod = nve_codegen::generate_dart_module_tables(&[&OK]).expect("dart module tables");
+    assert_eq!(
+        dart_mod.relative_path,
+        "packages/core/host-dart/lib/src/nve_module_tables.generated.dart"
+    );
+    assert!(!dart_mod.content.contains('\r'));
+    assert!(dart_mod.content.ends_with('\n'));
+    assert!(dart_mod.content.contains("import 'generated/nve_tables.generated.dart' show NveTableInfo;"));
+    assert!(dart_mod.content.contains("final List<NveTableInfo> nveModuleTables ="));
+    assert!(dart_mod.content.contains("abstract final class NveModuleTables {"));
+    assert!(dart_mod.content.contains("abstract final class TestTable {"));
+    assert!(!dart_mod.content.contains("final class NveTableInfo {"));
 }
 
 #[test]

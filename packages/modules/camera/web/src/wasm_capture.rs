@@ -73,6 +73,11 @@ pub(crate) fn start_take_photo(
             orientation_deg: 0,
             is_mirrored: p.get(3).is_some_and(|s| *s == "1"),
             timestamp_ns: ts_ms.saturating_mul(1_000_000).max(1),
+            raw_file_path: None,
+            iso: 0.0,
+            exposure_duration_ns: 0,
+            aperture_f_number: 0.0,
+            focal_length_mm: 0.0,
         };
         if let Some(PendingCameraCallback::TakePhoto(f)) =
             done_ok.lock().unwrap_or_else(|e| e.into_inner()).take()

@@ -14,7 +14,8 @@ use nve_camera::{
     box_camera_host_ops, CameraFlashMode, CameraLensKind, CameraMirrorMode,
     CameraOrientationLock, CameraPosition, CameraPreviewEvent, CameraPreviewTable,
     CameraResizeMode, CameraSessionConfig, CameraSessionState, CameraStabilizationMode,
-    CameraTorchMode, DirectCameraClient, PhotoCaptureOptions, RecordingOptions,
+    CameraTorchMode, CameraWhiteBalanceMode, DirectCameraClient, PhotoCaptureFormat,
+    PhotoCaptureOptions, RecordingOptions,
 };
 use nve_camera_web::{
     default_browser_formats, map_web_camera_error_name, parse_enumerated_devices, CameraWebSystem,
@@ -67,6 +68,8 @@ fn sample_config() -> CameraSessionConfig {
         torch: CameraTorchMode::Off,
         stabilization: CameraStabilizationMode::Off,
         active: true,
+        enable_hdr: false,
+        enable_multi_cam: false,
     }
 }
 
@@ -254,6 +257,34 @@ fn error_mapping_device_parsing_observer_and_direct_ops_roundtrip() {
         client.set_exposure_bias(1, f32::NAN),
         Err(NveModStatus::InvalidArg)
     );
+    assert_eq!(client.ramp_zoom(1, 0.0, 2.0), Err(NveModStatus::InvalidArg));
+    assert_eq!(client.ramp_zoom(1, 2.0, 0.0), Err(NveModStatus::InvalidArg));
+    assert_eq!(client.ramp_zoom(999, 2.0, 1.0), Err(NveModStatus::NotFound));
+    assert_eq!(client.cancel_zoom_ramp(999), Err(NveModStatus::NotFound));
+    assert_eq!(
+        client.set_manual_exposure(1, 0.0, 1_000_000),
+        Err(NveModStatus::InvalidArg)
+    );
+    assert_eq!(
+        client.set_manual_exposure(1, 100.0, 0),
+        Err(NveModStatus::InvalidArg)
+    );
+    assert_eq!(
+        client.set_manual_exposure(999, 100.0, 1_000_000),
+        Err(NveModStatus::NotFound)
+    );
+    assert_eq!(
+        client.set_white_balance(1, CameraWhiteBalanceMode::Manual, f32::NAN, 0.0),
+        Err(NveModStatus::InvalidArg)
+    );
+    assert_eq!(
+        client.set_white_balance(999, CameraWhiteBalanceMode::Auto, 5500.0, 0.0),
+        Err(NveModStatus::NotFound)
+    );
+    assert_eq!(
+        client.set_3a_lock(999, true, true, false),
+        Err(NveModStatus::NotFound)
+    );
     assert_eq!(client.close_session(999), Err(NveModStatus::NotFound));
     let slabs = WebCamera::debug_slab_counts();
     assert_eq!(slabs.js_sessions, 0);
@@ -312,6 +343,46 @@ fn multi_instance_isolation_rejects_foreign_session_mutations() {
         GeneratedCameraBackend::resume_recording(surface_b.as_ref(), SurfaceToken::NULL, sid),
         Err(NveModStatus::NotFound)
     );
+    assert_eq!(
+        GeneratedCameraBackend::ramp_zoom(surface_b.as_ref(), SurfaceToken::NULL, sid, 2.0, 1.0),
+        Err(NveModStatus::NotFound)
+    );
+    assert_eq!(
+        GeneratedCameraBackend::cancel_zoom_ramp(surface_b.as_ref(), SurfaceToken::NULL, sid),
+        Err(NveModStatus::NotFound)
+    );
+    assert_eq!(
+        GeneratedCameraBackend::set_manual_exposure(
+            surface_b.as_ref(),
+            SurfaceToken::NULL,
+            sid,
+            200.0,
+            10_000_000
+        ),
+        Err(NveModStatus::NotFound)
+    );
+    assert_eq!(
+        GeneratedCameraBackend::set_white_balance(
+            surface_b.as_ref(),
+            SurfaceToken::NULL,
+            sid,
+            CameraWhiteBalanceMode::Manual,
+            5500.0,
+            0.0
+        ),
+        Err(NveModStatus::NotFound)
+    );
+    assert_eq!(
+        GeneratedCameraBackend::set_3a_lock(
+            surface_b.as_ref(),
+            SurfaceToken::NULL,
+            sid,
+            true,
+            true,
+            true
+        ),
+        Err(NveModStatus::NotFound)
+    );
     assert!(surface_b.read_latest_frame_rgba(sid).is_none());
 
     let async_status = Arc::new(Mutex::new(Vec::<NveModStatus>::new()));
@@ -351,6 +422,8 @@ fn multi_instance_isolation_rejects_foreign_session_mutations() {
             enable_hdr: false,
             enable_shutter_sound: false,
             output_path: None,
+            format: PhotoCaptureFormat::Jpeg,
+            preserve_exif: true,
         },
         Box::new(move |r| out_photo.lock().unwrap().push(r.unwrap_err())),
     );
@@ -370,6 +443,32 @@ fn multi_instance_isolation_rejects_foreign_session_mutations() {
             NveModStatus::NotFound,
         ]
     );
+
+    // Surface A honestly rejects RAW formats on Web with Unsupported.
+    for raw_fmt in [
+        PhotoCaptureFormat::RawDng,
+        PhotoCaptureFormat::AppleProRaw,
+        PhotoCaptureFormat::RawPlusJpeg,
+    ] {
+        let raw_status = Arc::new(Mutex::new(None));
+        let raw_status_c = Arc::clone(&raw_status);
+        GeneratedCameraAsyncBackend::take_photo(
+            surface_a.as_ref(),
+            SurfaceToken::NULL,
+            sid,
+            PhotoCaptureOptions {
+                flash: CameraFlashMode::Off,
+                quality: 90,
+                enable_hdr: false,
+                enable_shutter_sound: false,
+                output_path: None,
+                format: raw_fmt,
+                preserve_exif: true,
+            },
+            Box::new(move |r| *raw_status_c.lock().unwrap() = Some(r.unwrap_err())),
+        );
+        assert_eq!(*raw_status.lock().unwrap(), Some(NveModStatus::Unsupported));
+    }
 
     // Surface A still owns and can mutate & close its own session.
     assert_eq!(

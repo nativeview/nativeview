@@ -155,6 +155,8 @@ void test_c11_cpp20_wire_byte_parity() {
   cpp_cfg.torch = H::CameraTorchMode::On;
   cpp_cfg.stabilization = H::CameraStabilizationMode::Auto;
   cpp_cfg.active = true;
+  cpp_cfg.enableHdr = true;
+  cpp_cfg.enableMultiCam = true;
 
   WireWriter cw;
   cpp_cfg.encode_wire(cw);
@@ -180,6 +182,8 @@ void test_c11_cpp20_wire_byte_parity() {
   c11_cfg.torch = NVE_HYBRID_CAMERA_TORCH_MODE_ON;
   c11_cfg.stabilization = NVE_HYBRID_CAMERA_STABILIZATION_MODE_AUTO;
   c11_cfg.active = true;
+  c11_cfg.enable_hdr = true;
+  c11_cfg.enable_multi_cam = true;
 
   NveC11WireWriter w;
   nve_c11_writer_init(&w);
@@ -198,14 +202,17 @@ void test_c11_cpp20_wire_byte_parity() {
     auto* v = static_cast<std::vector<uint8_t>*>(ctx);
     v->assign(ptr, ptr + len);
   };
-  const NveHybridCameraDeviceInfoView c11_dev = {
+  const float c11_zooms[2] = {2.0f, 6.0f};
+  const NveHybridCameraDeviceInfoEncodeView c11_dev = {
       nve_c11_str_view("id-1"), nve_c11_str_view("Rear"), NVE_HYBRID_CAMERA_POSITION_BACK,
-      NVE_HYBRID_CAMERA_LENS_KIND_TRIPLE, true, true, true, 0.5f, 15.0f, 1.0f, -3.0f, 3.0f, 90u};
+      NVE_HYBRID_CAMERA_LENS_KIND_TRIPLE, true, true, true, 0.5f, 15.0f, 1.0f, -3.0f, 3.0f, 90u,
+      50.0f, 3200.0f, 100000ull, 500000000ull, true, true, c11_zooms, 2u};
   NVE_CHECK(nve_mod_camera_list_devices_reply(sink_fn, &sink_out, &c11_dev, 1u) == NVE_MOD_OK);
   cw.clear();
   cw.put_len(1u);
   H::CameraDeviceInfo cpp_dev{"id-1", "Rear", H::CameraPosition::Back, H::CameraLensKind::Triple,
-                              true, true, true, 0.5f, 15.0f, 1.0f, -3.0f, 3.0f, 90u};
+                              true, true, true, 0.5f, 15.0f, 1.0f, -3.0f, 3.0f, 90u,
+                              50.0f, 3200.0f, 100000ull, 500000000ull, true, true, {2.0f, 6.0f}};
   cpp_dev.encode_wire(cw);
   assert_bytes_eq(sink_out.data(), sink_out.size(), cw.bytes());
 
@@ -227,17 +234,22 @@ void test_c11_cpp20_wire_byte_parity() {
   /* 4. PhotoCaptureOptions, CapturedPhoto, RecordingOptions, RecordedVideo */
   nve_c11_writer_reset(&w);
   NveHybridPhotoCaptureOptionsView c11_popts{
-      NVE_HYBRID_CAMERA_FLASH_MODE_ON, 85u, true, true, true, nve_c11_str_view("/tmp/p.jpg")};
+      NVE_HYBRID_CAMERA_FLASH_MODE_ON, 85u, true, true, true, nve_c11_str_view("/tmp/p.jpg"),
+      NVE_HYBRID_PHOTO_CAPTURE_FORMAT_RAW_PLUS_JPEG, true};
   NVE_CHECK(nve_hybrid_camera_encode_photo_capture_options(&w, &c11_popts));
   cw.clear();
-  H::PhotoCaptureOptions{H::CameraFlashMode::On, 85u, true, true, std::string("/tmp/p.jpg")}.encode_wire(cw);
+  H::PhotoCaptureOptions{H::CameraFlashMode::On, 85u, true, true, std::string("/tmp/p.jpg"),
+                         H::PhotoCaptureFormat::RawPlusJpeg, true}.encode_wire(cw);
   assert_bytes_eq(nve_c11_writer_data(&w), nve_c11_writer_len(&w), cw.bytes());
 
   nve_c11_writer_reset(&w);
-  NveHybridCapturedPhotoView c11_photo{nve_c11_str_view("/tmp/p.jpg"), 100u, 200u, 90u, false, 777ull};
+  NveHybridCapturedPhotoView c11_photo{
+      nve_c11_str_view("/tmp/p.jpg"), 100u, 200u, 90u, false, 777ull,
+      true, nve_c11_str_view("/tmp/p.dng"), 400.0f, 10000000ull, 1.8f, 24.0f};
   NVE_CHECK(nve_hybrid_camera_encode_captured_photo(&w, &c11_photo));
   cw.clear();
-  H::CapturedPhoto{"/tmp/p.jpg", 100u, 200u, 90u, false, 777ull}.encode_wire(cw);
+  H::CapturedPhoto{"/tmp/p.jpg", 100u, 200u, 90u, false, 777ull,
+                   std::string("/tmp/p.dng"), 400.0f, 10000000ull, 1.8f, 24.0f}.encode_wire(cw);
   assert_bytes_eq(nve_c11_writer_data(&w), nve_c11_writer_len(&w), cw.bytes());
 
   nve_c11_writer_reset(&w);
@@ -319,6 +331,11 @@ class SpyCameraHost final : public nve::hybrid::HybridCameraHost {
   void setTorch(NveSurfaceToken, uint32_t, nve::hybrid::CameraTorchMode) override {}
   void focusPoint(NveSurfaceToken, uint32_t, float, float) override {}
   void setExposureBias(NveSurfaceToken, uint32_t, float) override {}
+  void rampZoom(NveSurfaceToken, uint32_t, float, float) override {}
+  void cancelZoomRamp(NveSurfaceToken, uint32_t) override {}
+  void setManualExposure(NveSurfaceToken, uint32_t, float, uint64_t) override {}
+  void setWhiteBalance(NveSurfaceToken, uint32_t, nve::hybrid::CameraWhiteBalanceMode, float, float) override {}
+  void set3aLock(NveSurfaceToken, uint32_t, bool, bool, bool) override {}
   void takePhoto(NveSurfaceToken, uint64_t, uint32_t, const nve::hybrid::PhotoCaptureOptions&,
                  std::function<void(int32_t, nve::hybrid::CapturedPhoto)>) override {}
   void startRecording(NveSurfaceToken, uint64_t, uint32_t, const nve::hybrid::RecordingOptions&,

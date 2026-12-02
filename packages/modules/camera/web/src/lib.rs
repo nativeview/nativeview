@@ -18,6 +18,8 @@ mod wasm_capture;
 #[cfg(target_arch = "wasm32")]
 mod wasm_js;
 #[cfg(target_arch = "wasm32")]
+mod wasm_js_controls;
+#[cfg(target_arch = "wasm32")]
 pub(crate) use wasm as wasm_impl;
 
 pub use preview::CameraWebSystem;
@@ -35,7 +37,7 @@ use nve_abi::{NveDirectEventSink, NveModStatus, SurfaceToken};
 use nve_camera::generated::CameraBackend as GeneratedCameraBackend;
 use nve_camera::{
     emit_camera_session_state_changed, CameraCapabilities, CameraDeviceInfo, CameraFormatInfo,
-    CameraPermissionState, CameraSessionState, CameraTorchMode,
+    CameraPermissionState, CameraSessionState, CameraTorchMode, CameraWhiteBalanceMode,
 };
 
 use types::WebCameraShared;
@@ -217,19 +219,20 @@ impl WebCamera {
         &self,
         session_id: u32,
         kind: u32,
-        v1: f32,
-        v2: f32,
+        v1: f64,
+        v2: f64,
+        v3: f64,
     ) -> Result<(), NveModStatus> {
         if !self.shared.owns_session(session_id) {
             return Err(NveModStatus::NotFound);
         }
         #[cfg(target_arch = "wasm32")]
         {
-            wasm_impl::apply_control(self.instance_id, session_id, kind, v1, v2)
+            wasm_impl::apply_control(self.instance_id, session_id, kind, v1, v2, v3)
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let _ = (kind, v1, v2);
+            let _ = (kind, v1, v2, v3);
             Err(NveModStatus::Unsupported)
         }
     }
@@ -364,7 +367,28 @@ impl GeneratedCameraBackend for WebCamera {
         if !zoom.is_finite() || zoom <= 0.0 {
             return Err(NveModStatus::InvalidArg);
         }
-        self.apply_session_control(session_id, 1, zoom, 0.0)
+        self.apply_session_control(session_id, 1, f64::from(zoom), 0.0, 0.0)
+    }
+
+    fn ramp_zoom(
+        &self,
+        _surface: SurfaceToken,
+        session_id: u32,
+        zoom: f32,
+        rate: f32,
+    ) -> Result<(), NveModStatus> {
+        if !zoom.is_finite() || zoom <= 0.0 || !rate.is_finite() || rate <= 0.0 {
+            return Err(NveModStatus::InvalidArg);
+        }
+        self.apply_session_control(session_id, 5, f64::from(zoom), f64::from(rate), 0.0)
+    }
+
+    fn cancel_zoom_ramp(
+        &self,
+        _surface: SurfaceToken,
+        session_id: u32,
+    ) -> Result<(), NveModStatus> {
+        self.apply_session_control(session_id, 6, 0.0, 0.0, 0.0)
     }
 
     fn set_torch(
@@ -373,7 +397,7 @@ impl GeneratedCameraBackend for WebCamera {
         session_id: u32,
         mode: CameraTorchMode,
     ) -> Result<(), NveModStatus> {
-        self.apply_session_control(session_id, 2, (mode as u8) as f32, 0.0)
+        self.apply_session_control(session_id, 2, f64::from(mode as u8), 0.0, 0.0)
     }
 
     fn focus_point(
@@ -387,7 +411,7 @@ impl GeneratedCameraBackend for WebCamera {
         {
             return Err(NveModStatus::InvalidArg);
         }
-        self.apply_session_control(session_id, 3, x, y)
+        self.apply_session_control(session_id, 3, f64::from(x), f64::from(y), 0.0)
     }
 
     fn set_exposure_bias(
@@ -399,7 +423,55 @@ impl GeneratedCameraBackend for WebCamera {
         if !ev.is_finite() {
             return Err(NveModStatus::InvalidArg);
         }
-        self.apply_session_control(session_id, 4, ev, 0.0)
+        self.apply_session_control(session_id, 4, f64::from(ev), 0.0, 0.0)
+    }
+
+    fn set_manual_exposure(
+        &self,
+        _surface: SurfaceToken,
+        session_id: u32,
+        iso: f32,
+        duration_ns: u64,
+    ) -> Result<(), NveModStatus> {
+        if !iso.is_finite() || iso <= 0.0 || duration_ns == 0 {
+            return Err(NveModStatus::InvalidArg);
+        }
+        let exposure_time_100us = (duration_ns as f64) / 100_000.0;
+        self.apply_session_control(session_id, 7, f64::from(iso), exposure_time_100us, 0.0)
+    }
+
+    fn set_white_balance(
+        &self,
+        _surface: SurfaceToken,
+        session_id: u32,
+        mode: CameraWhiteBalanceMode,
+        temperature_k: f32,
+        tint: f32,
+    ) -> Result<(), NveModStatus> {
+        if mode == CameraWhiteBalanceMode::Manual
+            && (!temperature_k.is_finite() || temperature_k <= 0.0 || !tint.is_finite())
+        {
+            return Err(NveModStatus::InvalidArg);
+        }
+        self.apply_session_control(
+            session_id,
+            8,
+            f64::from(mode as u8),
+            f64::from(temperature_k),
+            f64::from(tint),
+        )
+    }
+
+    fn set_3a_lock(
+        &self,
+        _surface: SurfaceToken,
+        session_id: u32,
+        lock_af: bool,
+        lock_ae: bool,
+        lock_awb: bool,
+    ) -> Result<(), NveModStatus> {
+        let mask = u8::from(lock_af) | (u8::from(lock_ae) << 1) | (u8::from(lock_awb) << 2);
+        self.apply_session_control(session_id, 9, f64::from(mask), 0.0, 0.0)
     }
 
     fn pause_recording(&self, _surface: SurfaceToken, session_id: u32) -> Result<(), NveModStatus> {

@@ -9,8 +9,8 @@ use nve_abi::{NveModStatus, SurfaceToken};
 use nve_camera::generated::{CameraAsyncBackend, CameraBackend as GeneratedCameraBackend};
 use nve_camera::{
     CameraBackend, CameraCapabilities, CameraDeviceInfo, CameraFormatInfo, CameraPermissionState,
-    CameraSessionConfig, CameraTorchMode, CapturedPhoto, PhotoCaptureOptions, RecordedVideo,
-    RecordingOptions,
+    CameraSessionConfig, CameraTorchMode, CameraWhiteBalanceMode, CapturedPhoto,
+    PhotoCaptureFormat, PhotoCaptureOptions, RecordedVideo, RecordingOptions,
 };
 use nve_host_services::ServiceError;
 
@@ -171,6 +171,15 @@ impl CameraAsyncBackend for WebCamera {
             on_done(Err(NveModStatus::NotFound));
             return None;
         }
+        if matches!(
+            opts.format,
+            PhotoCaptureFormat::RawDng
+                | PhotoCaptureFormat::AppleProRaw
+                | PhotoCaptureFormat::RawPlusJpeg
+        ) {
+            on_done(Err(NveModStatus::Unsupported));
+            return None;
+        }
         #[cfg(target_arch = "wasm32")]
         {
             let token = NEXT_OP_TOKEN.fetch_add(1, Ordering::Relaxed);
@@ -316,6 +325,14 @@ impl CameraBackend for WebCamera {
         GeneratedCameraBackend::set_zoom(self, SurfaceToken::NULL, session_id, zoom)
             .map_err(ServiceError::from)
     }
+    fn ramp_zoom(&self, session_id: u32, zoom: f32, rate: f32) -> Result<(), ServiceError> {
+        GeneratedCameraBackend::ramp_zoom(self, SurfaceToken::NULL, session_id, zoom, rate)
+            .map_err(ServiceError::from)
+    }
+    fn cancel_zoom_ramp(&self, session_id: u32) -> Result<(), ServiceError> {
+        GeneratedCameraBackend::cancel_zoom_ramp(self, SurfaceToken::NULL, session_id)
+            .map_err(ServiceError::from)
+    }
     fn set_torch(&self, session_id: u32, mode: CameraTorchMode) -> Result<(), ServiceError> {
         GeneratedCameraBackend::set_torch(self, SurfaceToken::NULL, session_id, mode)
             .map_err(ServiceError::from)
@@ -327,6 +344,55 @@ impl CameraBackend for WebCamera {
     fn set_exposure_bias(&self, session_id: u32, ev: f32) -> Result<(), ServiceError> {
         GeneratedCameraBackend::set_exposure_bias(self, SurfaceToken::NULL, session_id, ev)
             .map_err(ServiceError::from)
+    }
+    fn set_manual_exposure(
+        &self,
+        session_id: u32,
+        iso: f32,
+        duration_ns: u64,
+    ) -> Result<(), ServiceError> {
+        GeneratedCameraBackend::set_manual_exposure(
+            self,
+            SurfaceToken::NULL,
+            session_id,
+            iso,
+            duration_ns,
+        )
+        .map_err(ServiceError::from)
+    }
+    fn set_white_balance(
+        &self,
+        session_id: u32,
+        mode: CameraWhiteBalanceMode,
+        temperature_k: f32,
+        tint: f32,
+    ) -> Result<(), ServiceError> {
+        GeneratedCameraBackend::set_white_balance(
+            self,
+            SurfaceToken::NULL,
+            session_id,
+            mode,
+            temperature_k,
+            tint,
+        )
+        .map_err(ServiceError::from)
+    }
+    fn set_3a_lock(
+        &self,
+        session_id: u32,
+        lock_af: bool,
+        lock_ae: bool,
+        lock_awb: bool,
+    ) -> Result<(), ServiceError> {
+        GeneratedCameraBackend::set_3a_lock(
+            self,
+            SurfaceToken::NULL,
+            session_id,
+            lock_af,
+            lock_ae,
+            lock_awb,
+        )
+        .map_err(ServiceError::from)
     }
     fn take_photo(&self, _: u32, _: PhotoCaptureOptions) -> Result<CapturedPhoto, ServiceError> {
         Err(ServiceError::Unsupported)

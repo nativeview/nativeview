@@ -8,10 +8,15 @@ use nve_host_services::ServiceError;
 
 use crate::generated::{
     emit_camera_session_state_changed, CameraCapabilities, CameraDeviceInfo, CameraFormatInfo,
-    CameraLensKind, CameraPermissionState, CameraPixelFormatKind, CameraPosition,
-    CameraSessionConfig, CameraSessionState, CameraStabilizationMode, CameraTorchMode,
-    CapturedPhoto, PhotoCaptureOptions, RecordedVideo, RecordingOptions,
+    CameraPermissionState, CameraSessionConfig, CameraSessionState, CameraTorchMode,
+    CameraWhiteBalanceMode, CapturedPhoto, PhotoCaptureFormat, PhotoCaptureOptions, RecordedVideo,
+    RecordingOptions,
 };
+use crate::lifecycle::{
+    validate_and_clamp_manual_exposure, validate_and_clamp_white_balance,
+    validate_and_clamp_zoom_ramp,
+};
+use crate::memory_fixtures::default_devices_and_formats;
 use crate::negotiate::{
     clamp_exposure_bias, clamp_fps, clamp_zoom, negotiate_format, select_device,
 };
@@ -25,9 +30,20 @@ pub struct MemorySessionSnapshot {
     pub format_id: u32,
     pub state: CameraSessionState,
     pub active: bool,
+    pub enable_hdr: bool,
+    pub enable_multi_cam: bool,
     pub zoom: f32,
+    pub zoom_ramp_rate: Option<f32>,
     pub torch: CameraTorchMode,
     pub exposure_bias: f32,
+    pub manual_iso: Option<f32>,
+    pub manual_exposure_duration_ns: Option<u64>,
+    pub white_balance_mode: CameraWhiteBalanceMode,
+    pub white_balance_temperature_k: f32,
+    pub white_balance_tint: f32,
+    pub lock_af: bool,
+    pub lock_ae: bool,
+    pub lock_awb: bool,
     pub last_focus_point: Option<(f32, f32)>,
     pub recording_path: Option<String>,
     pub recording_paused: bool,
@@ -62,104 +78,6 @@ impl Default for MemoryCameraBackend {
     }
 }
 
-fn default_devices_and_formats() -> (Vec<CameraDeviceInfo>, BTreeMap<String, Vec<CameraFormatInfo>>)
-{
-    let devices = vec![
-        CameraDeviceInfo {
-            id: "mem-back-wide".into(),
-            name: "Memory Back Wide".into(),
-            position: CameraPosition::Back,
-            lens_kind: CameraLensKind::Wide,
-            has_flash: true,
-            has_torch: true,
-            is_multi_cam: false,
-            min_zoom: 0.5,
-            max_zoom: 10.0,
-            neutral_zoom: 1.0,
-            min_exposure_bias: -4.0,
-            max_exposure_bias: 4.0,
-            sensor_orientation_deg: 90,
-        },
-        CameraDeviceInfo {
-            id: "mem-front-truedepth".into(),
-            name: "Memory Front TrueDepth".into(),
-            position: CameraPosition::Front,
-            lens_kind: CameraLensKind::TrueDepth,
-            has_flash: false,
-            has_torch: false,
-            is_multi_cam: false,
-            min_zoom: 1.0,
-            max_zoom: 3.0,
-            neutral_zoom: 1.0,
-            min_exposure_bias: -2.0,
-            max_exposure_bias: 2.0,
-            sensor_orientation_deg: 270,
-        },
-    ];
-    let mut formats = BTreeMap::new();
-    formats.insert(
-        "mem-back-wide".into(),
-        vec![
-            CameraFormatInfo {
-                format_id: 1,
-                photo_width: 4032,
-                photo_height: 3024,
-                video_width: 1920,
-                video_height: 1080,
-                min_fps: 15.0,
-                max_fps: 60.0,
-                supports_video_hdr: true,
-                supports_photo_hdr: true,
-                supports_low_light_boost: true,
-                pixel_format: CameraPixelFormatKind::Nv12,
-                supported_stabilization: vec![
-                    CameraStabilizationMode::Off,
-                    CameraStabilizationMode::Standard,
-                    CameraStabilizationMode::Cinematic,
-                ],
-            },
-            CameraFormatInfo {
-                format_id: 2,
-                photo_width: 4032,
-                photo_height: 3024,
-                video_width: 3840,
-                video_height: 2160,
-                min_fps: 24.0,
-                max_fps: 60.0,
-                supports_video_hdr: true,
-                supports_photo_hdr: true,
-                supports_low_light_boost: false,
-                pixel_format: CameraPixelFormatKind::P010,
-                supported_stabilization: vec![
-                    CameraStabilizationMode::Off,
-                    CameraStabilizationMode::Standard,
-                ],
-            },
-        ],
-    );
-    formats.insert(
-        "mem-front-truedepth".into(),
-        vec![CameraFormatInfo {
-            format_id: 10,
-            photo_width: 3088,
-            photo_height: 2316,
-            video_width: 1920,
-            video_height: 1080,
-            min_fps: 15.0,
-            max_fps: 60.0,
-            supports_video_hdr: false,
-            supports_photo_hdr: true,
-            supports_low_light_boost: false,
-            pixel_format: CameraPixelFormatKind::Nv12,
-            supported_stabilization: vec![
-                CameraStabilizationMode::Off,
-                CameraStabilizationMode::Standard,
-            ],
-        }],
-    );
-    (devices, formats)
-}
-
 impl MemoryCameraBackend {
     pub fn new() -> Self {
         let (devices, formats) = default_devices_and_formats();
@@ -170,9 +88,9 @@ impl MemoryCameraBackend {
                     supports_photo: true,
                     supports_video_recording: true,
                     supports_torch: true,
-                    supports_multi_cam: false,
+                    supports_multi_cam: true,
                     supports_hdr: true,
-                    supports_raw: false,
+                    supports_raw: true,
                     max_concurrent_sessions: 2,
                 },
                 permission: CameraPermissionState::Granted,
@@ -211,11 +129,17 @@ impl MemoryCameraBackend {
     }
 
     pub fn session_count(&self) -> usize {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .sessions
-            .len()
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).sessions.len()
+    }
+
+    fn set_recording_paused(&self, session_id: u32, paused: bool) -> Result<(), ServiceError> {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let sess = st.sessions.get_mut(&session_id).ok_or(ServiceError::NotFound)?;
+        if sess.recording_path.is_none() {
+            return Err(ServiceError::InvalidArg("no active recording".into()));
+        }
+        sess.recording_paused = paused;
+        Ok(())
     }
 
     fn resolve_session_snapshot(
@@ -275,9 +199,20 @@ impl MemoryCameraBackend {
                 CameraSessionState::Ready
             },
             active: config.active,
+            enable_hdr: config.enable_hdr && chosen_fmt.is_some_and(|f| f.supports_video_hdr),
+            enable_multi_cam: config.enable_multi_cam && st.capabilities.supports_multi_cam,
             zoom: clamp_zoom(config.zoom, dev),
+            zoom_ramp_rate: None,
             torch,
             exposure_bias: clamp_exposure_bias(preserved_exposure_bias, dev),
+            manual_iso: None,
+            manual_exposure_duration_ns: None,
+            white_balance_mode: CameraWhiteBalanceMode::Auto,
+            white_balance_temperature_k: 5500.0,
+            white_balance_tint: 0.0,
+            lock_af: false,
+            lock_ae: false,
+            lock_awb: false,
             last_focus_point: None,
             recording_path: None,
             recording_paused: false,
@@ -468,6 +403,7 @@ impl CameraBackend for MemoryCameraBackend {
             .find(|d| d.id == sess.device_id)
             .map_or(zoom, |d| clamp_zoom(zoom, d));
         sess.zoom = clamped;
+        sess.zoom_ramp_rate = None;
         Ok(())
     }
 
@@ -514,6 +450,96 @@ impl CameraBackend for MemoryCameraBackend {
         Ok(())
     }
 
+    fn ramp_zoom(&self, session_id: u32, zoom: f32, rate: f32) -> Result<(), ServiceError> {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let st = &mut *st;
+        let sess = st.sessions.get_mut(&session_id).ok_or(ServiceError::NotFound)?;
+        let dev = st
+            .devices
+            .iter()
+            .find(|d| d.id == sess.device_id)
+            .ok_or(ServiceError::NotFound)?;
+        let clamped = validate_and_clamp_zoom_ramp(zoom, rate, dev)?;
+        sess.zoom = clamped.zoom;
+        sess.zoom_ramp_rate = Some(clamped.rate);
+        Ok(())
+    }
+
+    fn cancel_zoom_ramp(&self, session_id: u32) -> Result<(), ServiceError> {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let sess = st.sessions.get_mut(&session_id).ok_or(ServiceError::NotFound)?;
+        sess.zoom_ramp_rate = None;
+        Ok(())
+    }
+
+    fn set_manual_exposure(
+        &self,
+        session_id: u32,
+        iso: f32,
+        duration_ns: u64,
+    ) -> Result<(), ServiceError> {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let st = &mut *st;
+        let sess = st.sessions.get_mut(&session_id).ok_or(ServiceError::NotFound)?;
+        let dev = st
+            .devices
+            .iter()
+            .find(|d| d.id == sess.device_id)
+            .ok_or(ServiceError::NotFound)?;
+        let clamped = validate_and_clamp_manual_exposure(iso, duration_ns, dev)?;
+        sess.manual_iso = Some(clamped.iso);
+        sess.manual_exposure_duration_ns = Some(clamped.duration_ns);
+        sess.lock_ae = true;
+        Ok(())
+    }
+
+    fn set_white_balance(
+        &self,
+        session_id: u32,
+        mode: CameraWhiteBalanceMode,
+        temperature_k: f32,
+        tint: f32,
+    ) -> Result<(), ServiceError> {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let st = &mut *st;
+        let sess = st.sessions.get_mut(&session_id).ok_or(ServiceError::NotFound)?;
+        let dev = st
+            .devices
+            .iter()
+            .find(|d| d.id == sess.device_id)
+            .ok_or(ServiceError::NotFound)?;
+        let clamped = validate_and_clamp_white_balance(mode, temperature_k, tint, dev)?;
+        sess.white_balance_mode = clamped.mode;
+        if clamped.mode == CameraWhiteBalanceMode::Manual {
+            sess.white_balance_temperature_k = clamped.temperature_k;
+            sess.white_balance_tint = clamped.tint;
+        }
+        sess.lock_awb = clamped.mode != CameraWhiteBalanceMode::Auto;
+        Ok(())
+    }
+
+    fn set_3a_lock(
+        &self,
+        session_id: u32,
+        lock_af: bool,
+        lock_ae: bool,
+        lock_awb: bool,
+    ) -> Result<(), ServiceError> {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let sess = st.sessions.get_mut(&session_id).ok_or(ServiceError::NotFound)?;
+        sess.lock_af = lock_af;
+        sess.lock_ae = lock_ae;
+        if !lock_ae {
+            sess.manual_iso = None;
+            sess.manual_exposure_duration_ns = None;
+        }
+        sess.lock_awb = lock_awb;
+        if !lock_awb {
+            sess.white_balance_mode = CameraWhiteBalanceMode::Auto;
+        }
+        Ok(())
+    }
+
     fn take_photo(
         &self,
         session_id: u32,
@@ -523,14 +549,39 @@ impl CameraBackend for MemoryCameraBackend {
             return Err(ServiceError::InvalidArg("photo quality must be <= 100".into()));
         }
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let supports_raw = st.capabilities.supports_raw;
+        if matches!(
+            opts.format,
+            PhotoCaptureFormat::RawDng
+                | PhotoCaptureFormat::AppleProRaw
+                | PhotoCaptureFormat::RawPlusJpeg
+        ) && !supports_raw
+        {
+            return Err(ServiceError::Unsupported);
+        }
         let sess = st.sessions.get(&session_id).ok_or(ServiceError::NotFound)?;
         let width = sess.width;
         let height = sess.height;
+        let iso = sess.manual_iso.unwrap_or(100.0);
+        let exposure_duration_ns = sess.manual_exposure_duration_ns.unwrap_or(8_333_333);
         st.photo_seq += 1;
         let seq = st.photo_seq;
+        let ext = match opts.format {
+            PhotoCaptureFormat::Heif => "heic",
+            PhotoCaptureFormat::RawDng | PhotoCaptureFormat::AppleProRaw => "dng",
+            PhotoCaptureFormat::Jpeg | PhotoCaptureFormat::RawPlusJpeg => "jpg",
+        };
         let file_path = opts
             .output_path
-            .unwrap_or_else(|| format!("/tmp/nve_camera_photo_{seq}.jpg"));
+            .unwrap_or_else(|| format!("/tmp/nve_camera_photo_{seq}.{ext}"));
+        let raw_file_path = match opts.format {
+            PhotoCaptureFormat::RawDng | PhotoCaptureFormat::AppleProRaw => Some(file_path.clone()),
+            PhotoCaptureFormat::RawPlusJpeg => {
+                let stem = file_path.rsplit_once('.').map_or(file_path.as_str(), |(s, _)| s);
+                Some(format!("{stem}.dng"))
+            }
+            PhotoCaptureFormat::Jpeg | PhotoCaptureFormat::Heif => None,
+        };
         Ok(CapturedPhoto {
             file_path,
             width,
@@ -538,6 +589,11 @@ impl CameraBackend for MemoryCameraBackend {
             orientation_deg: 0,
             is_mirrored: false,
             timestamp_ns: seq * 1_000_000,
+            raw_file_path,
+            iso: if opts.preserve_exif { iso } else { 0.0 },
+            exposure_duration_ns: if opts.preserve_exif { exposure_duration_ns } else { 0 },
+            aperture_f_number: if opts.preserve_exif { 1.8 } else { 0.0 },
+            focal_length_mm: if opts.preserve_exif { 26.0 } else { 0.0 },
         })
     }
 
@@ -561,23 +617,11 @@ impl CameraBackend for MemoryCameraBackend {
     }
 
     fn pause_recording(&self, session_id: u32) -> Result<(), ServiceError> {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let sess = st.sessions.get_mut(&session_id).ok_or(ServiceError::NotFound)?;
-        if sess.recording_path.is_none() {
-            return Err(ServiceError::InvalidArg("no active recording".into()));
-        }
-        sess.recording_paused = true;
-        Ok(())
+        self.set_recording_paused(session_id, true)
     }
 
     fn resume_recording(&self, session_id: u32) -> Result<(), ServiceError> {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let sess = st.sessions.get_mut(&session_id).ok_or(ServiceError::NotFound)?;
-        if sess.recording_path.is_none() {
-            return Err(ServiceError::InvalidArg("no active recording".into()));
-        }
-        sess.recording_paused = false;
-        Ok(())
+        self.set_recording_paused(session_id, false)
     }
 
     fn stop_recording(&self, session_id: u32) -> Result<RecordedVideo, ServiceError> {

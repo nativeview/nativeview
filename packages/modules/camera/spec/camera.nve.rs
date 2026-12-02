@@ -120,6 +120,26 @@ pub enum CameraConstraintKind {
     LowLightBoost = 6,
 }
 
+/// White-balance operating mode for live capture sessions.
+#[repr(u8)]
+#[nve_hybrid_enum]
+pub enum CameraWhiteBalanceMode {
+    Auto = 0,
+    Manual = 1,
+    Locked = 2,
+}
+
+/// Output container/encoding format requested for still photo capture.
+#[repr(u8)]
+#[nve_hybrid_enum]
+pub enum PhotoCaptureFormat {
+    Jpeg = 0,
+    Heif = 1,
+    RawDng = 2,
+    AppleProRaw = 3,
+    RawPlusJpeg = 4,
+}
+
 /// 8-byte C-ABI POD capability advertisement (zero heap allocation).
 #[repr(C)]
 #[nve_hybrid_struct(size = 8)]
@@ -158,6 +178,13 @@ pub struct CameraDeviceInfo {
     pub min_exposure_bias: f32,
     pub max_exposure_bias: f32,
     pub sensor_orientation_deg: u16,
+    pub min_iso: f32,
+    pub max_iso: f32,
+    pub min_exposure_duration_ns: u64,
+    pub max_exposure_duration_ns: u64,
+    pub supports_manual_3a: bool,
+    pub supports_wb_gains: bool,
+    pub virtual_switch_over_zoom_factors: Vec<f32>,
 }
 
 /// One advertised capture format on a camera device.
@@ -205,6 +232,8 @@ pub struct CameraSessionConfig {
     pub torch: CameraTorchMode,
     pub stabilization: CameraStabilizationMode,
     pub active: bool,
+    pub enable_hdr: bool,
+    pub enable_multi_cam: bool,
 }
 
 /// Still-photo capture parameters.
@@ -215,6 +244,8 @@ pub struct PhotoCaptureOptions {
     pub enable_hdr: bool,
     pub enable_shutter_sound: bool,
     pub output_path: Option<String>,
+    pub format: PhotoCaptureFormat,
+    pub preserve_exif: bool,
 }
 
 /// Metadata returned when a still photo capture completes.
@@ -226,6 +257,11 @@ pub struct CapturedPhoto {
     pub orientation_deg: u16,
     pub is_mirrored: bool,
     pub timestamp_ns: u64,
+    pub raw_file_path: Option<String>,
+    pub iso: f32,
+    pub exposure_duration_ns: u64,
+    pub aperture_f_number: f32,
+    pub focal_length_mm: f32,
 }
 
 /// Video recording parameters.
@@ -291,6 +327,28 @@ pub trait CameraSpec {
     fn focus_point(&self, session_id: u32, x: f32, y: f32) -> Result<(), NveModStatus>;
     /// Adjusts exposure compensation bias in EV stops lock-free (POD, 0-alloc).
     fn set_exposure_bias(&self, session_id: u32, ev: f32) -> Result<(), NveModStatus>;
+    /// Smoothly ramps optical/digital zoom toward `zoom` at `rate` powers-of-two per second (POD, 0-alloc).
+    fn ramp_zoom(&self, session_id: u32, zoom: f32, rate: f32) -> Result<(), NveModStatus>;
+    /// Cancels any in-progress smooth zoom ramp (POD, 0-alloc).
+    fn cancel_zoom_ramp(&self, session_id: u32) -> Result<(), NveModStatus>;
+    /// Sets manual exposure ISO and shutter duration in nanoseconds (POD, 0-alloc).
+    fn set_manual_exposure(&self, session_id: u32, iso: f32, duration_ns: u64) -> Result<(), NveModStatus>;
+    /// Sets white-balance operating mode and optional Kelvin temperature / tint (POD, 0-alloc).
+    fn set_white_balance(
+        &self,
+        session_id: u32,
+        mode: CameraWhiteBalanceMode,
+        temperature_k: f32,
+        tint: f32,
+    ) -> Result<(), NveModStatus>;
+    /// Locks or unlocks auto-focus, auto-exposure, and auto-white-balance independently (POD, 0-alloc).
+    fn set_3a_lock(
+        &self,
+        session_id: u32,
+        lock_af: bool,
+        lock_ae: bool,
+        lock_awb: bool,
+    ) -> Result<(), NveModStatus>;
     /// Captures a still photo asynchronously.
     async fn take_photo(
         &self,

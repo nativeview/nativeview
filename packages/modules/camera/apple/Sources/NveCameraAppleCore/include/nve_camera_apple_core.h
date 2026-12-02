@@ -46,12 +46,15 @@ extern "C" {
 #define nve_camera_apple_core_emit_pixel_buffer nve_camera_apple_rs_core_emit_pixel_buffer
 #define nve_camera_apple_core_insert_headless_session nve_camera_apple_rs_core_insert_headless_session
 #define nve_camera_apple_recorder_start nve_camera_apple_rs_recorder_start
+#define nve_camera_apple_recorder_start_ex nve_camera_apple_rs_recorder_start_ex
+#define nve_camera_apple_recorder_set_min_disk_bytes nve_camera_apple_rs_recorder_set_min_disk_bytes
 #define nve_camera_apple_recorder_append_video_pb nve_camera_apple_rs_recorder_append_video_pb
 #define nve_camera_apple_recorder_pause nve_camera_apple_rs_recorder_pause
 #define nve_camera_apple_recorder_resume nve_camera_apple_rs_recorder_resume
 #define nve_camera_apple_recorder_stop nve_camera_apple_rs_recorder_stop
 #define nve_camera_apple_recorder_cancel nve_camera_apple_rs_recorder_cancel
 #define nve_camera_apple_recorder_destroy nve_camera_apple_rs_recorder_destroy
+#define nve_camera_apple_volume_available_bytes nve_camera_apple_rs_volume_available_bytes
 #endif
 
 typedef struct NveCameraAppleCore NveCameraAppleCore;
@@ -156,6 +159,18 @@ NveCameraAppleRecorder* nve_camera_apple_recorder_start(
     uint32_t bitrate_bps,
     bool enable_audio,
     int32_t* out_status);
+NveCameraAppleRecorder* nve_camera_apple_recorder_start_ex(
+    const char* output_path_utf8,
+    uint32_t width,
+    uint32_t height,
+    uint32_t bitrate_bps,
+    bool enable_audio,
+    bool enable_hdr,
+    int32_t* out_status);
+void nve_camera_apple_recorder_set_min_disk_bytes(
+    NveCameraAppleRecorder* rec,
+    uint64_t min_stop_bytes);
+uint64_t nve_camera_apple_volume_available_bytes(const char* path_utf8);
 int32_t nve_camera_apple_recorder_append_video_pb(
     NveCameraAppleRecorder* rec,
     void* cv_pixel_buffer,

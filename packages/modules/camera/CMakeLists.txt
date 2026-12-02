@@ -12,8 +12,10 @@ if(APPLE AND "OBJC" IN_LIST _nve_cam_langs AND NOT TARGET nve_camera_apple_core)
     apple/Sources/NveCameraAppleCore/nve_camera_apple_discovery.m
     apple/Sources/NveCameraAppleCore/nve_camera_apple_session.m
     apple/Sources/NveCameraAppleCore/nve_camera_apple_controls.m
+    apple/Sources/NveCameraAppleCore/nve_camera_apple_preview.m
     apple/Sources/NveCameraAppleCore/nve_camera_apple_photo.m
     apple/Sources/NveCameraAppleCore/nve_camera_apple_recorder.m
+    apple/Sources/NveCameraAppleCore/nve_camera_apple_recorder_api.m
     apple/Sources/NveCameraAppleCore/nve_camera_apple_frame.m
   )
   add_library(nve::camera_apple_core ALIAS nve_camera_apple_core)
@@ -38,6 +40,7 @@ if(APPLE AND "OBJC" IN_LIST _nve_cam_langs AND NOT TARGET nve_camera_apple_core)
     "-framework CoreVideo"
     "-framework ImageIO"
     "-framework QuartzCore"
+    "-framework VideoToolbox"
   )
   if(IOS)
     target_link_libraries(nve_camera_apple_core PUBLIC "-framework UIKit")

@@ -37,6 +37,7 @@ function(nve_ensure_abi_codegen)
     "${_nve_repo_root}/packages/modules/video/cxx/include/nve/video/nve_video_tables.generated.h"
     "${_nve_repo_root}/packages/modules/webview/cxx/include/nve/webview/nve_webview_tables.generated.h"
     "${_nve_repo_root}/packages/modules/camera/cxx/include/nve/camera/nve_camera_tables.generated.h"
+    "${_nve_repo_root}/packages/core/host-dart/lib/src/nve_module_tables.generated.dart"
     "${_nve_repo_root}/packages/modules/clipboard/cxx/include/nve/clipboard/ClipboardHybridAbi.generated.h"
     "${_nve_repo_root}/packages/modules/clipboard/cxx/include/nve/clipboard/ClipboardHybridSpec.generated.hpp"
     "${_nve_repo_root}/packages/modules/clipboard/cxx/include/nve/clipboard/ClipboardHybridWire.generated.h"

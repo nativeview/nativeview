@@ -280,6 +280,7 @@ if [[ "$ENABLE_CAMERA" -eq 1 ]]; then
     -framework AVFoundation
     -framework CoreMedia
     -framework CoreVideo
+    -framework VideoToolbox
   )
 fi
 

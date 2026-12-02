@@ -19,7 +19,9 @@ pub mod generated {
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod apple;
 pub mod frame;
+pub mod lifecycle;
 pub mod memory;
+mod memory_fixtures;
 pub mod native;
 pub mod negotiate;
 pub mod orientation;
@@ -53,12 +55,20 @@ pub use generated::{
     CameraInterruptionReason, CameraLensKind, CameraPermissionState, CameraPixelFormatKind,
     CameraPosition, CameraRecordingProgressEvent, CameraSessionConfig, CameraSessionState,
     CameraSessionStateChangedEvent, CameraStabilizationMode, CameraThermalState,
-    CameraThermalStateChangedEvent, CameraTorchMode, CapturedPhoto, DirectCameraClient,
-    NveModCameraHostOps, PhotoCaptureOptions, RecordedVideo, RecordingOptions,
-    NVE_MOD_CAMERA_SCHEMA_HASH, NVE_MOD_CAMERA_SERVICE_ID,
+    CameraThermalStateChangedEvent, CameraTorchMode, CameraWhiteBalanceMode, CapturedPhoto,
+    DirectCameraClient, NveModCameraHostOps, PhotoCaptureFormat, PhotoCaptureOptions,
+    RecordedVideo, RecordingOptions, NVE_MOD_CAMERA_SCHEMA_HASH, NVE_MOD_CAMERA_SERVICE_ID,
 };
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use apple::{AppleCameraCore, AppleCameraRecorder, AppleRecordedMeta};
+pub use lifecycle::{
+    validate_and_clamp_manual_exposure, validate_and_clamp_white_balance,
+    validate_and_clamp_zoom_ramp, CameraErrorCode, ClampedManualExposure, ClampedWhiteBalance,
+    ClampedZoomRamp, DiskSpacePolicy, DiskStopDecision, InterruptionAction,
+    InterruptionStateMachine, ThermalDegradationAction, ThermalDegradationPolicy,
+    DEFAULT_MIN_START_DISK_BYTES, DEFAULT_MIN_STOP_DISK_BYTES, MAX_WB_TEMPERATURE_K, MAX_WB_TINT,
+    MAX_ZOOM_RAMP_RATE, MIN_WB_TEMPERATURE_K, MIN_WB_TINT, MIN_ZOOM_RAMP_RATE,
+};
 pub use memory::{MemoryCameraBackend, MemorySessionSnapshot};
 pub use native::{CameraFrameHandler, CameraSessionClosedHandler, NativeCamera};
 pub use negotiate::{
@@ -246,6 +256,28 @@ pub trait CameraBackend: Send + Sync {
     fn set_torch(&self, session_id: u32, mode: CameraTorchMode) -> Result<(), ServiceError>;
     fn focus_point(&self, session_id: u32, x: f32, y: f32) -> Result<(), ServiceError>;
     fn set_exposure_bias(&self, session_id: u32, ev: f32) -> Result<(), ServiceError>;
+    fn ramp_zoom(&self, session_id: u32, zoom: f32, rate: f32) -> Result<(), ServiceError>;
+    fn cancel_zoom_ramp(&self, session_id: u32) -> Result<(), ServiceError>;
+    fn set_manual_exposure(
+        &self,
+        session_id: u32,
+        iso: f32,
+        duration_ns: u64,
+    ) -> Result<(), ServiceError>;
+    fn set_white_balance(
+        &self,
+        session_id: u32,
+        mode: CameraWhiteBalanceMode,
+        temperature_k: f32,
+        tint: f32,
+    ) -> Result<(), ServiceError>;
+    fn set_3a_lock(
+        &self,
+        session_id: u32,
+        lock_af: bool,
+        lock_ae: bool,
+        lock_awb: bool,
+    ) -> Result<(), ServiceError>;
     fn take_photo(
         &self,
         session_id: u32,
@@ -361,6 +393,71 @@ impl<B: CameraBackend + ?Sized> generated::CameraBackend for OwnedBackendAdapter
     ) -> Result<(), NveModStatus> {
         self.0
             .set_exposure_bias(session_id, ev)
+            .map_err(NveModStatus::from)
+    }
+
+    #[inline]
+    fn ramp_zoom(
+        &self,
+        _surface: SurfaceToken,
+        session_id: u32,
+        zoom: f32,
+        rate: f32,
+    ) -> Result<(), NveModStatus> {
+        self.0
+            .ramp_zoom(session_id, zoom, rate)
+            .map_err(NveModStatus::from)
+    }
+
+    #[inline]
+    fn cancel_zoom_ramp(
+        &self,
+        _surface: SurfaceToken,
+        session_id: u32,
+    ) -> Result<(), NveModStatus> {
+        self.0
+            .cancel_zoom_ramp(session_id)
+            .map_err(NveModStatus::from)
+    }
+
+    #[inline]
+    fn set_manual_exposure(
+        &self,
+        _surface: SurfaceToken,
+        session_id: u32,
+        iso: f32,
+        duration_ns: u64,
+    ) -> Result<(), NveModStatus> {
+        self.0
+            .set_manual_exposure(session_id, iso, duration_ns)
+            .map_err(NveModStatus::from)
+    }
+
+    #[inline]
+    fn set_white_balance(
+        &self,
+        _surface: SurfaceToken,
+        session_id: u32,
+        mode: CameraWhiteBalanceMode,
+        temperature_k: f32,
+        tint: f32,
+    ) -> Result<(), NveModStatus> {
+        self.0
+            .set_white_balance(session_id, mode, temperature_k, tint)
+            .map_err(NveModStatus::from)
+    }
+
+    #[inline]
+    fn set_3a_lock(
+        &self,
+        _surface: SurfaceToken,
+        session_id: u32,
+        lock_af: bool,
+        lock_ae: bool,
+        lock_awb: bool,
+    ) -> Result<(), NveModStatus> {
+        self.0
+            .set_3a_lock(session_id, lock_af, lock_ae, lock_awb)
             .map_err(NveModStatus::from)
     }
 

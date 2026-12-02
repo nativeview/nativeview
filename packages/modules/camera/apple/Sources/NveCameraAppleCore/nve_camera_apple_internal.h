@@ -83,6 +83,11 @@
 #define nve_cam_apple_set_torch_impl nve_cam_apple_rs_set_torch_impl
 #define nve_cam_apple_focus_point_impl nve_cam_apple_rs_focus_point_impl
 #define nve_cam_apple_set_exposure_bias_impl nve_cam_apple_rs_set_exposure_bias_impl
+#define nve_cam_apple_ramp_zoom_impl nve_cam_apple_rs_ramp_zoom_impl
+#define nve_cam_apple_cancel_zoom_ramp_impl nve_cam_apple_rs_cancel_zoom_ramp_impl
+#define nve_cam_apple_set_manual_exposure_impl nve_cam_apple_rs_set_manual_exposure_impl
+#define nve_cam_apple_set_white_balance_impl nve_cam_apple_rs_set_white_balance_impl
+#define nve_cam_apple_set_3a_lock_impl nve_cam_apple_rs_set_3a_lock_impl
 #define nve_cam_apple_take_photo_impl nve_cam_apple_rs_take_photo_impl
 #define nve_cam_apple_start_recording_impl nve_cam_apple_rs_start_recording_impl
 #define nve_cam_apple_pause_recording_impl nve_cam_apple_rs_pause_recording_impl
@@ -94,19 +99,28 @@
 #define nve_cam_apple_session_cancel_photo_req nve_cam_apple_rs_session_cancel_photo_req
 #define nve_cam_apple_session_cancel_rec_sync nve_cam_apple_rs_session_cancel_rec_sync
 #define nve_cam_apple_recorder_obj_start nve_cam_apple_rs_recorder_obj_start
+#define nve_cam_apple_recorder_obj_start_ex nve_cam_apple_rs_recorder_obj_start_ex
+#define nve_cam_apple_recorder_obj_set_min_disk_bytes nve_cam_apple_rs_recorder_obj_set_min_disk_bytes
 #define nve_cam_apple_recorder_obj_append_video_sb nve_cam_apple_rs_recorder_obj_append_video_sb
 #define nve_cam_apple_recorder_obj_append_audio_sb nve_cam_apple_rs_recorder_obj_append_audio_sb
+#define nve_cam_apple_recorder_obj_append_video_dispatch nve_cam_apple_rs_recorder_obj_append_video_dispatch
 #define nve_cam_apple_recorder_obj_set_limits nve_cam_apple_rs_recorder_obj_set_limits
 #define nve_cam_apple_recorder_obj_set_progress_sink nve_cam_apple_rs_recorder_obj_set_progress_sink
 #define nve_cam_apple_recorder_obj_pause nve_cam_apple_rs_recorder_obj_pause
 #define nve_cam_apple_recorder_obj_resume nve_cam_apple_rs_recorder_obj_resume
 #define nve_cam_apple_recorder_obj_stop_async nve_cam_apple_rs_recorder_obj_stop_async
 #define nve_cam_apple_recorder_obj_cancel nve_cam_apple_rs_recorder_obj_cancel
+#define nve_cam_apple_recorder_obj_destroy_sync nve_cam_apple_rs_recorder_obj_destroy_sync
+#define nve_cam_apple_volume_available_ns nve_cam_apple_rs_volume_available_ns
 #define nve_cam_apple_apply_preview_props nve_cam_apple_rs_apply_preview_props
 #define nve_cam_apple_photo_begin nve_cam_apple_rs_photo_begin
 #define nve_cam_apple_photo_cancel_op nve_cam_apple_rs_photo_cancel_op
 #define nve_cam_apple_photo_op_req_id nve_cam_apple_rs_photo_op_req_id
 #endif
+
+static const uint32_t kNveCameraErrorDiskFull = 1001u;
+static const uint64_t kNveMinStartDiskBytes = 100ull * 1024ull * 1024ull;
+static const uint64_t kNveMinStopDiskBytes = 50ull * 1024ull * 1024ull;
 
 @class NveCameraAppleCoreObj;
 @class NveCameraApplePhotoOp;
@@ -154,6 +168,8 @@ struct NveCameraAppleRecorder {
 @property(nonatomic, assign) uint32_t activeWidth;
 @property(nonatomic, assign) uint32_t activeHeight;
 @property(nonatomic, assign) bool isFrontCamera;
+@property(nonatomic, assign) bool hdrEnabled;
+@property(nonatomic, assign) bool multiCamEnabled;
 
 - (instancetype)initWithCoreObj:(NveCameraAppleCoreObj*)coreObj surface:(NveSurfaceToken)surface;
 - (void)emitSessionState:(NveHybridCameraSessionState)state;
@@ -299,6 +315,20 @@ int32_t nve_cam_apple_focus_point_impl(
     NveCameraAppleCoreObj* coreObj, NveSurfaceToken surface, uint32_t session_id, float x, float y);
 int32_t nve_cam_apple_set_exposure_bias_impl(
     NveCameraAppleCoreObj* coreObj, NveSurfaceToken surface, uint32_t session_id, float ev);
+int32_t nve_cam_apple_ramp_zoom_impl(
+    NveCameraAppleCoreObj* coreObj, NveSurfaceToken surface, uint32_t session_id,
+    float zoom, float rate);
+int32_t nve_cam_apple_cancel_zoom_ramp_impl(
+    NveCameraAppleCoreObj* coreObj, NveSurfaceToken surface, uint32_t session_id);
+int32_t nve_cam_apple_set_manual_exposure_impl(
+    NveCameraAppleCoreObj* coreObj, NveSurfaceToken surface, uint32_t session_id,
+    float iso, uint64_t duration_ns);
+int32_t nve_cam_apple_set_white_balance_impl(
+    NveCameraAppleCoreObj* coreObj, NveSurfaceToken surface, uint32_t session_id,
+    NveHybridCameraWhiteBalanceMode mode, float temperature_k, float tint);
+int32_t nve_cam_apple_set_3a_lock_impl(
+    NveCameraAppleCoreObj* coreObj, NveSurfaceToken surface, uint32_t session_id,
+    uint8_t lock_af, uint8_t lock_ae, uint8_t lock_awb);
 int32_t nve_cam_apple_take_photo_impl(
     NveCameraAppleCoreObj* coreObj, NveSurfaceToken surface, uint64_t request_id, uint32_t session_id,
     const uint8_t* opts_ptr, size_t opts_len, NveAsyncBytesDone on_done, void* done_ctx);
@@ -331,6 +361,13 @@ uint64_t nve_cam_apple_photo_op_req_id(NveCameraApplePhotoOp* op);
 NveCameraAppleRecorderObj* nve_cam_apple_recorder_obj_start(
     const char* output_path_utf8, uint32_t width, uint32_t height,
     uint32_t bitrate_bps, bool enable_audio, int32_t* out_status);
+NveCameraAppleRecorderObj* nve_cam_apple_recorder_obj_start_ex(
+    const char* output_path_utf8, uint32_t width, uint32_t height,
+    uint32_t bitrate_bps, bool enable_audio, bool enable_hdr, int32_t* out_status);
+void nve_cam_apple_recorder_obj_set_min_disk_bytes(
+    NveCameraAppleRecorderObj* obj, uint64_t min_stop_bytes);
+int32_t nve_cam_apple_recorder_obj_append_video_dispatch(
+    NveCameraAppleRecorderObj* obj, CVPixelBufferRef pb, int64_t pts_ns, bool wait_if_busy);
 int32_t nve_cam_apple_recorder_obj_append_video_sb(
     NveCameraAppleRecorderObj* obj, CMSampleBufferRef sb);
 int32_t nve_cam_apple_recorder_obj_append_audio_sb(
@@ -346,6 +383,8 @@ void nve_cam_apple_recorder_obj_stop_async(
     NveCameraAppleRecorderObj* obj,
     void (^completion)(int32_t, uint64_t, uint64_t, uint32_t, uint32_t, bool, NSString*));
 int32_t nve_cam_apple_recorder_obj_cancel(NveCameraAppleRecorderObj* obj);
+void nve_cam_apple_recorder_obj_destroy_sync(NveCameraAppleRecorderObj* obj);
+uint64_t nve_cam_apple_volume_available_ns(NSString* path);
 void nve_cam_apple_apply_preview_props(
     AVCaptureVideoPreviewLayer* layer, uint8_t resize_mode, uint8_t mirror_mode,
     uint8_t orientation_lock, bool is_front_camera);

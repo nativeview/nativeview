@@ -32,8 +32,8 @@ use std::path::Path;
 
 pub use abi::{
     generate_abi_files, generate_all_abi_files, generate_c_abi_header,
-    generate_flat_op_codec_files, generate_hash_vector_files, generate_module_table_header,
-    generate_swift_module_tables, generate_table_files,
+    generate_dart_module_tables, generate_flat_op_codec_files, generate_hash_vector_files,
+    generate_module_table_header, generate_swift_module_tables, generate_table_files,
 };
 pub use abi::java_host::generate_java_host_files;
 pub use abi::policy::{PolicySymbol, generate_policy_files, policy_container, policy_langs, policy_read_symbols};

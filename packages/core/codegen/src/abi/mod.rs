@@ -268,6 +268,9 @@ pub(crate) struct JavaTables<'a> {
 #[derive(Template)]
 #[template(path = "dart/nve_tables.dart", escape = "none")]
 struct DartTables<'a> {
+    core: bool,
+    list_name: &'a str,
+    import_prefix: &'a str,
     tables: &'a [TableModel<'a>],
     value_sets: &'a [&'static ValueSetDesc],
 }
@@ -296,7 +299,13 @@ pub fn generate_table_files(tables: &[&TableDesc]) -> Result<Vec<GeneratedFile>,
             format!("{JAVA}/main/java/dev/nve/host/generated/NveTables.java"),
         )?,
         render(
-            &DartTables { tables, value_sets: &sets },
+            &DartTables {
+                core: true,
+                list_name: "nveTables",
+                import_prefix: "../",
+                tables,
+                value_sets: &sets,
+            },
             format!("{DART}/lib/src/generated/nve_tables.generated.dart"),
         )?,
         render(
@@ -331,6 +340,22 @@ pub fn generate_swift_module_tables(tables: &[&TableDesc]) -> Result<GeneratedFi
             value_sets: &sets,
         },
         format!("{SWIFT}/Sources/NveHost/NveModuleTables.generated.swift"),
+    )
+}
+
+/// Dart mirror (`nve_module_tables.generated.dart`) of capability-module tables (`nve.canvas`, ...).
+pub fn generate_dart_module_tables(tables: &[&TableDesc]) -> Result<GeneratedFile, CodegenError> {
+    let t = tables_model(tables)?;
+    let sets = value_sets(&t)?;
+    render(
+        &DartTables {
+            core: false,
+            list_name: "nveModuleTables",
+            import_prefix: "",
+            tables: &t,
+            value_sets: &sets,
+        },
+        format!("{DART}/lib/src/nve_module_tables.generated.dart"),
     )
 }
 

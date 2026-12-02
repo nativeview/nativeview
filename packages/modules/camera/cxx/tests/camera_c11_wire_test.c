@@ -130,6 +130,8 @@ static void test_structs_roundtrip(void) {
   cfg.torch = NVE_HYBRID_CAMERA_TORCH_MODE_AUTO;
   cfg.stabilization = NVE_HYBRID_CAMERA_STABILIZATION_MODE_STANDARD;
   cfg.active = true;
+  cfg.enable_hdr = true;
+  cfg.enable_multi_cam = true;
   CHECK(nve_hybrid_camera_encode_camera_session_config(&w, &cfg));
   CHECK(!w.heap);
 
@@ -140,6 +142,7 @@ static void test_structs_roundtrip(void) {
   CHECK(cfg_out.has_format_id && cfg_out.format_id == 42u);
   CHECK(cfg_out.enable_photo && cfg_out.enable_video && !cfg_out.enable_audio);
   CHECK(cfg_out.enable_frame_processor && cfg_out.active);
+  CHECK(cfg_out.enable_hdr && cfg_out.enable_multi_cam);
   CHECK(cfg_out.target_fps == 60.0f && cfg_out.zoom == 1.5f);
   CHECK(cfg_out.torch == NVE_HYBRID_CAMERA_TORCH_MODE_AUTO);
   CHECK(cfg_out.stabilization == NVE_HYBRID_CAMERA_STABILIZATION_MODE_STANDARD);
@@ -158,20 +161,33 @@ static void test_structs_roundtrip(void) {
   /* PhotoCaptureOptions with None output_path and Some output_path */
   nve_c11_writer_reset(&w);
   NveHybridPhotoCaptureOptionsView popts = {
-      NVE_HYBRID_CAMERA_FLASH_MODE_AUTO, 92u, true, false, false, {NULL, 0u}};
+      NVE_HYBRID_CAMERA_FLASH_MODE_AUTO, 92u, true, false, false, {NULL, 0u},
+      NVE_HYBRID_PHOTO_CAPTURE_FORMAT_HEIF, true};
   CHECK(nve_hybrid_camera_encode_photo_capture_options(&w, &popts));
   NveHybridPhotoCaptureOptionsView popts_out;
   CHECK(nve_hybrid_camera_decode_photo_capture_options_exact(
       nve_c11_writer_data(&w), nve_c11_writer_len(&w), &popts_out));
   CHECK(!popts_out.has_output_path && popts_out.quality == 92u && popts_out.enable_hdr);
+  CHECK(popts_out.format == NVE_HYBRID_PHOTO_CAPTURE_FORMAT_HEIF && popts_out.preserve_exif);
 
   nve_c11_writer_reset(&w);
   popts.has_output_path = true;
   popts.output_path = nve_c11_str_view("/tmp/shot.jpg");
+  popts.format = NVE_HYBRID_PHOTO_CAPTURE_FORMAT_RAW_PLUS_JPEG;
+  popts.preserve_exif = false;
   CHECK(nve_hybrid_camera_encode_photo_capture_options(&w, &popts));
   CHECK(nve_hybrid_camera_decode_photo_capture_options_exact(
       nve_c11_writer_data(&w), nve_c11_writer_len(&w), &popts_out));
   CHECK(popts_out.has_output_path && str_eq(popts_out.output_path, "/tmp/shot.jpg"));
+  CHECK(popts_out.format == NVE_HYBRID_PHOTO_CAPTURE_FORMAT_RAW_PLUS_JPEG && !popts_out.preserve_exif);
+
+  /* New POD enums: CameraWhiteBalanceMode & PhotoCaptureFormat */
+  CHECK(nve_hybrid_camera_is_valid_camera_white_balance_mode(NVE_HYBRID_CAMERA_WHITE_BALANCE_MODE_AUTO));
+  CHECK(nve_hybrid_camera_is_valid_camera_white_balance_mode(NVE_HYBRID_CAMERA_WHITE_BALANCE_MODE_MANUAL));
+  CHECK(nve_hybrid_camera_is_valid_camera_white_balance_mode(NVE_HYBRID_CAMERA_WHITE_BALANCE_MODE_LOCKED));
+  CHECK(!nve_hybrid_camera_is_valid_camera_white_balance_mode(3u));
+  CHECK(nve_hybrid_camera_is_valid_photo_capture_format(NVE_HYBRID_PHOTO_CAPTURE_FORMAT_APPLE_PRO_RAW));
+  CHECK(!nve_hybrid_camera_is_valid_photo_capture_format(5u));
 
   /* RecordingOptions */
   nve_c11_writer_reset(&w);
@@ -190,11 +206,14 @@ static void test_host_helpers_and_events(void) {
   CapturedBuf cap = {0};
 
   /* list_devices_reply */
-  const NveHybridCameraDeviceInfoView devs[2] = {
+  const float switch_zooms[2] = {2.0f, 6.0f};
+  const NveHybridCameraDeviceInfoEncodeView devs[2] = {
       {nve_c11_str_view("dev-0"), nve_c11_str_view("Wide"), NVE_HYBRID_CAMERA_POSITION_BACK,
-       NVE_HYBRID_CAMERA_LENS_KIND_WIDE, true, true, false, 1.0f, 10.0f, 1.0f, -2.0f, 2.0f, 90u},
+       NVE_HYBRID_CAMERA_LENS_KIND_WIDE, true, true, false, 1.0f, 10.0f, 1.0f, -2.0f, 2.0f, 90u,
+       50.0f, 3200.0f, 100000ull, 500000000ull, true, true, switch_zooms, 2u},
       {nve_c11_str_view("dev-1"), nve_c11_str_view("TrueDepth"), NVE_HYBRID_CAMERA_POSITION_FRONT,
-       NVE_HYBRID_CAMERA_LENS_KIND_TRUE_DEPTH, false, false, true, 0.5f, 4.0f, 1.0f, -1.5f, 1.5f, 270u},
+       NVE_HYBRID_CAMERA_LENS_KIND_TRUE_DEPTH, false, false, true, 0.5f, 4.0f, 1.0f, -1.5f, 1.5f, 270u,
+       100.0f, 1600.0f, 500000ull, 250000000ull, false, false, NULL, 0u},
   };
   CHECK(nve_mod_camera_list_devices_reply(&sink_capture, &cap, devs, 2u) == NVE_MOD_OK);
   CHECK(cap.calls == 1u && cap.len > 0u);
@@ -202,12 +221,19 @@ static void test_host_helpers_and_events(void) {
   uint32_t cnt = 0u;
   CHECK(nve_c11_reader_init(&r, cap.data, cap.len));
   CHECK(nve_c11_reader_read_len(&r, NVE_C11_WIRE_MAX_ITEMS, 1u, &cnt) && cnt == 2u);
-  NveHybridCameraDeviceInfoView d0, d1;
+  NveHybridCameraDeviceInfoDecodeView d0, d1;
   CHECK(nve_hybrid_camera_decode_camera_device_info(&r, &d0));
   CHECK(nve_hybrid_camera_decode_camera_device_info(&r, &d1));
   CHECK(nve_c11_reader_finish(&r));
-  CHECK(str_eq(d0.id, "dev-0") && d0.sensor_orientation_deg == 90u);
-  CHECK(str_eq(d1.name, "TrueDepth") && d1.is_multi_cam);
+  CHECK(str_eq(d0.id, "dev-0") && d0.sensor_orientation_deg == 90u && d0.supports_manual_3a && d0.min_iso == 50.0f);
+  CHECK(str_eq(d1.name, "TrueDepth") && d1.is_multi_cam && !d1.supports_wb_gains);
+  NveC11WireReader zr;
+  uint32_t zc = 0u;
+  CHECK(nve_hybrid_camera_camera_device_info_virtual_switch_over_zoom_factors_iter_init(&d0, &zr, &zc) && zc == 2u);
+  float z0 = 0.0f, z1 = 0.0f;
+  CHECK(nve_hybrid_camera_camera_device_info_virtual_switch_over_zoom_factors_iter_next(&zr, &z0) && z0 == 2.0f);
+  CHECK(nve_hybrid_camera_camera_device_info_virtual_switch_over_zoom_factors_iter_next(&zr, &z1) && z1 == 6.0f);
+  CHECK(nve_c11_reader_finish(&zr));
 
   /* list_formats_reply */
   const NveHybridCameraStabilizationMode stabs[2] = {
@@ -242,12 +268,17 @@ static void test_host_helpers_and_events(void) {
   uint32_t sid = 0u;
   CHECK(nve_c11_reader_init(&r, cap.data, cap.len) && nve_c11_reader_read_u32(&r, &sid) && sid == 55u);
 
-  NveHybridCapturedPhotoView photo = {nve_c11_str_view("/tmp/a.jpg"), 4032u, 3024u, 90u, true, 999ull};
+  NveHybridCapturedPhotoView photo = {
+      nve_c11_str_view("/tmp/a.jpg"), 4032u, 3024u, 90u, true, 999ull,
+      true, nve_c11_str_view("/tmp/a.dng"), 200.0f, 8333333ull, 1.8f, 26.0f};
   nve_mod_camera_take_photo_complete_ok(&async_capture, &cap, 102ull, &photo);
   CHECK(cap.status == NVE_MOD_OK && cap.req_id == 102ull);
   NveHybridCapturedPhotoView photo_out;
   CHECK(nve_hybrid_camera_decode_captured_photo_exact(cap.data, cap.len, &photo_out));
   CHECK(str_eq(photo_out.file_path, "/tmp/a.jpg") && photo_out.timestamp_ns == 999ull);
+  CHECK(photo_out.has_raw_file_path && str_eq(photo_out.raw_file_path, "/tmp/a.dng"));
+  CHECK(photo_out.iso == 200.0f && photo_out.exposure_duration_ns == 8333333ull);
+  CHECK(photo_out.aperture_f_number == 1.8f && photo_out.focal_length_mm == 26.0f);
 
   NveHybridRecordedVideoView vid = {nve_c11_str_view("/tmp/v.mp4"), 3500ull, 4096000ull, 1920u, 1080u, true};
   nve_mod_camera_stop_recording_complete_ok(&async_capture, &cap, 103ull, &vid);
@@ -507,7 +538,9 @@ static void test_adversarial_and_heap_spill(void) {
   /* 1. Every truncated prefix + trailing byte */
   NveC11WireWriter w;
   nve_c11_writer_init(&w);
-  NveHybridCapturedPhotoView photo = {nve_c11_str_view("/tmp/photo.heic"), 4000u, 3000u, 180u, true, 123456ull};
+  NveHybridCapturedPhotoView photo = {
+      nve_c11_str_view("/tmp/photo.heic"), 4000u, 3000u, 180u, true, 123456ull,
+      false, {NULL, 0u}, 100.0f, 10000000ull, 2.0f, 24.0f};
   CHECK(nve_hybrid_camera_encode_captured_photo(&w, &photo));
   const size_t full_len = nve_c11_writer_len(&w);
   NveHybridCapturedPhotoView out;
@@ -520,8 +553,9 @@ static void test_adversarial_and_heap_spill(void) {
   trailing[full_len] = 0u;
   CHECK(!nve_hybrid_camera_decode_captured_photo_exact(trailing, full_len + 1u, &out));
 
-  /* 2. Invalid bool byte (2) in is_mirrored */
-  trailing[full_len - 9u] = 2u;
+  /* 2. Invalid bool byte (2) in is_mirrored: after file_path (4+15), w(4), h(4), orient(2) = offset 29 */
+  const size_t is_mirrored_off = 4u + photo.file_path.len + 4u + 4u + 2u;
+  trailing[is_mirrored_off] = 2u;
   CHECK(!nve_hybrid_camera_decode_captured_photo_exact(trailing, full_len, &out));
 
   /* 3. Invalid UTF-8 in file_path */
@@ -544,14 +578,15 @@ static void test_adversarial_and_heap_spill(void) {
 
   /* 5. Invalid enum discriminant (99) rejected on decode AND encode */
   nve_c11_writer_reset(&w);
-  NveHybridPhotoCaptureOptionsView popts = {99u, 80u, false, false, false, {NULL, 0u}};
+  NveHybridPhotoCaptureOptionsView popts = {
+      99u, 80u, false, false, false, {NULL, 0u}, NVE_HYBRID_PHOTO_CAPTURE_FORMAT_JPEG, true};
   CHECK(!nve_hybrid_camera_encode_photo_capture_options(&w, &popts));
-  const uint8_t bad_enum_buf[5] = {99u, 80u, 0u, 0u, 0u};
+  const uint8_t bad_enum_buf[7] = {99u, 80u, 0u, 0u, 0u, 0u, 1u};
   NveHybridPhotoCaptureOptionsView popts_out;
   CHECK(!nve_hybrid_camera_decode_photo_capture_options_exact(bad_enum_buf, sizeof(bad_enum_buf), &popts_out));
 
   /* 6. Invalid Option tag (2) rejected */
-  const uint8_t bad_opt_buf[5] = {0u, 80u, 0u, 0u, 2u};
+  const uint8_t bad_opt_buf[7] = {0u, 80u, 0u, 0u, 2u, 0u, 1u};
   CHECK(!nve_hybrid_camera_decode_photo_capture_options_exact(bad_opt_buf, sizeof(bad_opt_buf), &popts_out));
 
   /* 7. Huge length overflow (0xFFFFFFFF) in string and nested Vec */

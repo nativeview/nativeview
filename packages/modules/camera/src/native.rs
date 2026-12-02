@@ -1,12 +1,13 @@
-//! Cross-platform native OS camera handle (`NativeCamera`).
+//! Cross-platform native OS camera handle (`NativeCamera`) with integrated drop-newest
+//! [`FrameBackpressureGate`] and zero-copy [`CameraFrameProcessor`] pipeline.
 //!
 //! On Apple (`macOS` / `iOS`), delegates directly to the canonical [`crate::apple::AppleCameraCore`]
 //! (exposing its codegen'd [`NveModCameraHostOps`] directly with zero duplicate Rust marshalling).
 //! On other platforms (pending their dedicated native slices), returns `Unsupported`.
 
 use std::fmt;
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
 
 use nve_abi::{NveDirectEventSink, OwnedHostOps};
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
@@ -14,12 +15,15 @@ use nve_host_services::ServiceError;
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 use nve_resources::external_frame::ExternalFrameLease;
 
+use crate::frame::{
+    CameraFrameProcessor, FrameBackpressureGate, FrameLease, DEFAULT_MAX_IN_FLIGHT_FRAMES,
+};
 use crate::NveModCameraHostOps;
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 use crate::{
     box_camera_backend_host_ops, CameraBackend, CameraCapabilities, CameraDeviceInfo,
-    CameraFormatInfo, CameraPermissionState, CameraSessionConfig, CameraTorchMode, CapturedPhoto,
-    PhotoCaptureOptions, RecordedVideo, RecordingOptions,
+    CameraFormatInfo, CameraPermissionState, CameraSessionConfig, CameraTorchMode,
+    CameraWhiteBalanceMode, CapturedPhoto, PhotoCaptureOptions, RecordedVideo, RecordingOptions,
 };
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
@@ -34,16 +38,90 @@ pub type CameraFrameHandler = Arc<dyn Fn(u32, ExternalFrameLease) + Send + Sync>
 /// Callback invoked whenever a camera session closes so consumers can evict cached frames.
 pub type CameraSessionClosedHandler = Arc<dyn Fn(u32) + Send + Sync>;
 
+struct NativeFramePipeline {
+    gate: Arc<FrameBackpressureGate>,
+    frame_handler: RwLock<Option<CameraFrameHandler>>,
+    frame_processor: RwLock<Option<Arc<dyn CameraFrameProcessor>>>,
+    processed_frames: AtomicU64,
+}
+
+impl NativeFramePipeline {
+    fn new(max_in_flight: u32) -> Self {
+        Self {
+            gate: Arc::new(FrameBackpressureGate::new(max_in_flight)),
+            frame_handler: RwLock::new(None),
+            frame_processor: RwLock::new(None),
+            processed_frames: AtomicU64::new(0),
+        }
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    fn has_any_consumer(&self) -> bool {
+        self.frame_handler
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+            || self
+                .frame_processor
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_some()
+    }
+
+    /// Routes one zero-copy [`FrameLease`] to the preview handler (if attached) and through the
+    /// drop-newest [`FrameBackpressureGate`] to the [`CameraFrameProcessor`] (if attached).
+    ///
+    /// Returns `true` if delivered (or if no processor is attached), `false` if dropped due to
+    /// backpressure saturation.
+    fn dispatch_frame(&self, session_id: u32, lease: FrameLease) -> bool {
+        let handler = self
+            .frame_handler
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let processor = self
+            .frame_processor
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+
+        if let Some(cb) = handler {
+            if processor.is_some() {
+                cb(session_id, lease.clone());
+            } else {
+                cb(session_id, lease);
+                return true;
+            }
+        }
+
+        let Some(proc_cb) = processor else {
+            return true;
+        };
+
+        let Some(_permit) = self.gate.try_acquire() else {
+            return false;
+        };
+        proc_cb.on_frame(&lease);
+        self.processed_frames.fetch_add(1, Ordering::Relaxed);
+        true
+    }
+}
+
 /// Cross-platform native camera service registered into `DirectHostRegistry::global()`.
 #[derive(Clone)]
 pub struct NativeCamera {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     inner: crate::apple::AppleCameraCore,
+    pipeline: Arc<NativeFramePipeline>,
 }
 
 impl fmt::Debug for NativeCamera {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("NativeCamera").finish()
+        f.debug_struct("NativeCamera")
+            .field("in_flight_frames", &self.in_flight_frames())
+            .field("dropped_frames", &self.dropped_frames())
+            .field("processed_frames", &self.processed_frames())
+            .finish()
     }
 }
 
@@ -56,9 +134,17 @@ impl Default for NativeCamera {
 impl NativeCamera {
     #[must_use]
     pub fn new() -> Self {
+        Self::with_max_in_flight(DEFAULT_MAX_IN_FLIGHT_FRAMES)
+    }
+
+    /// Creates a [`NativeCamera`] whose [`FrameBackpressureGate`] caps concurrent in-flight
+    /// frame-processor executions to `max_in_flight` (clamped to `1..=3`).
+    #[must_use]
+    pub fn with_max_in_flight(max_in_flight: u32) -> Self {
         Self {
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             inner: crate::apple::AppleCameraCore::new(),
+            pipeline: Arc::new(NativeFramePipeline::new(max_in_flight)),
         }
     }
 
@@ -76,11 +162,75 @@ impl NativeCamera {
         let _ = sink;
     }
 
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    fn sync_apple_frame_bridge(&self) {
+        if self.pipeline.has_any_consumer() {
+            let pipe = Arc::clone(&self.pipeline);
+            self.inner
+                .set_frame_handler(Some(Arc::new(move |session_id, lease| {
+                    let _ = pipe.dispatch_frame(session_id, lease);
+                })));
+        } else {
+            self.inner.set_frame_handler(None);
+        }
+    }
+
+    /// Attaches or clears the preview frame handler (e.g., `CameraFrameHub` publisher).
     pub fn set_frame_handler(&self, handler: Option<CameraFrameHandler>) {
+        *self
+            .pipeline
+            .frame_handler
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = handler;
         #[cfg(any(target_os = "macos", target_os = "ios"))]
-        self.inner.set_frame_handler(handler);
-        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
-        let _ = handler;
+        self.sync_apple_frame_bridge();
+    }
+
+    /// Attaches or clears a zero-copy [`CameraFrameProcessor`] gated by the drop-newest
+    /// [`FrameBackpressureGate`].
+    pub fn set_frame_processor(&self, processor: Option<Arc<dyn CameraFrameProcessor>>) {
+        *self
+            .pipeline
+            .frame_processor
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = processor;
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        self.sync_apple_frame_bridge();
+    }
+
+    /// Pushes one zero-copy [`FrameLease`] through the preview handler and backpressure-gated
+    /// [`CameraFrameProcessor`]. Returns `false` iff dropped by [`FrameBackpressureGate`].
+    #[inline]
+    pub fn dispatch_frame(&self, session_id: u32, lease: FrameLease) -> bool {
+        self.pipeline.dispatch_frame(session_id, lease)
+    }
+
+    /// Returns the shared [`FrameBackpressureGate`] guarding concurrent frame processing.
+    #[must_use]
+    #[inline]
+    pub fn backpressure_gate(&self) -> &Arc<FrameBackpressureGate> {
+        &self.pipeline.gate
+    }
+
+    /// Current number of frame-processor executions in flight (`0..=max_in_flight`).
+    #[must_use]
+    #[inline]
+    pub fn in_flight_frames(&self) -> u32 {
+        self.pipeline.gate.in_flight()
+    }
+
+    /// Total frames dropped under drop-newest backpressure saturation.
+    #[must_use]
+    #[inline]
+    pub fn dropped_frames(&self) -> u64 {
+        self.pipeline.gate.dropped_frames()
+    }
+
+    /// Total frames completed by the attached [`CameraFrameProcessor`].
+    #[must_use]
+    #[inline]
+    pub fn processed_frames(&self) -> u64 {
+        self.pipeline.processed_frames.load(Ordering::Relaxed)
     }
 
     pub fn set_session_closed_handler(&self, handler: Option<CameraSessionClosedHandler>) {
@@ -160,6 +310,38 @@ impl CameraBackend for UnsupportedCameraBackend {
         Err(ServiceError::Unsupported)
     }
     fn set_exposure_bias(&self, _session_id: u32, _ev: f32) -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    fn ramp_zoom(&self, _session_id: u32, _zoom: f32, _rate: f32) -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    fn cancel_zoom_ramp(&self, _session_id: u32) -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    fn set_manual_exposure(
+        &self,
+        _session_id: u32,
+        _iso: f32,
+        _duration_ns: u64,
+    ) -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    fn set_white_balance(
+        &self,
+        _session_id: u32,
+        _mode: CameraWhiteBalanceMode,
+        _temperature_k: f32,
+        _tint: f32,
+    ) -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    fn set_3a_lock(
+        &self,
+        _session_id: u32,
+        _lock_af: bool,
+        _lock_ae: bool,
+        _lock_awb: bool,
+    ) -> Result<(), ServiceError> {
         Err(ServiceError::Unsupported)
     }
     fn take_photo(

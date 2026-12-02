@@ -1,0 +1,144 @@
+//! Browser `MediaStreamTrack.applyConstraints` & smooth zoom-ramp controls for `nve-camera-web`.
+//!
+//! Operates directly on the session entry object returned by `wasm_js::nve_web_cam_session_entry`
+//! so `wasm_js.rs` stays focused on stream/preview/recording lifecycle and well below 650 lines.
+
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen(inline_js = "
+function cancelRamp(e) {
+  if (e && typeof e.zoomRampCancel === 'function') {
+    try { e.zoomRampCancel(); } catch (_) {}
+    e.zoomRampCancel = null;
+  }
+}
+
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function applyAdv(vt, adv) {
+  const p = vt.applyConstraints({ advanced: [adv] });
+  if (p?.catch) p.catch(() => {});
+  return 0;
+}
+
+function startZoomRamp(e, vt, caps, target, rate) {
+  if (!caps.zoom) return -2;
+  const dst = clamp(target, caps.zoom.min, caps.zoom.max);
+  cancelRamp(e);
+  const st = vt.getSettings ? (vt.getSettings() || {}) : {};
+  let cur = Number.isFinite(st.zoom) ? st.zoom : caps.zoom.min;
+  if (Math.abs(dst - cur) < 1e-4) return applyAdv(vt, { zoom: dst });
+  let cancelled = false, handle = 0, useRaf = typeof requestAnimationFrame === 'function';
+  let lastMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const clear = () => {
+    if (!handle) return;
+    try { if (useRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(handle); else clearTimeout(handle); } catch (_) {}
+    handle = 0;
+  };
+  e.zoomRampCancel = () => { cancelled = true; clear(); };
+  const step = () => {
+    handle = 0;
+    if (cancelled || e.videoTrack !== vt || vt.readyState === 'ended') { e.zoomRampCancel = null; return; }
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const dt = Math.max(0.001, Math.min(0.25, (now - lastMs) / 1000));
+    lastMs = now;
+    const delta = rate * dt;
+    cur = Math.abs(dst - cur) <= delta ? dst : (cur + Math.sign(dst - cur) * delta);
+    applyAdv(vt, { zoom: clamp(cur, caps.zoom.min, caps.zoom.max) });
+    if (Math.abs(dst - cur) <= 1e-4) { e.zoomRampCancel = null; return; }
+    handle = useRaf ? requestAnimationFrame(step) : setTimeout(step, 16);
+  };
+  handle = useRaf ? requestAnimationFrame(step) : setTimeout(step, 16);
+  return 0;
+}
+
+export function nve_web_cam_apply_control_entry(e, kind, v1, v2, v3) {
+  const vt = e && e.videoTrack ? e.videoTrack : null;
+  if (!vt) return -5;
+  if (kind === 6) { cancelRamp(e); return 0; }
+  if (!vt.getCapabilities || !vt.applyConstraints) return -2;
+  try {
+    const caps = vt.getCapabilities() || {};
+    if (kind === 1) {
+      if (!caps.zoom) return -2;
+      cancelRamp(e);
+      return applyAdv(vt, { zoom: clamp(v1, caps.zoom.min, caps.zoom.max) });
+    }
+    if (kind === 2) {
+      if (!caps.torch) return -2;
+      return applyAdv(vt, { torch: v1 !== 0 });
+    }
+    if (kind === 3) {
+      if (caps.pointsOfInterest) return applyAdv(vt, { pointsOfInterest: [{ x: v1, y: v2 }] });
+      if (Array.isArray(caps.focusMode) && caps.focusMode.includes('single-shot')) return applyAdv(vt, { focusMode: 'single-shot' });
+      return -2;
+    }
+    if (kind === 4) {
+      if (!caps.exposureCompensation) return -2;
+      return applyAdv(vt, { exposureCompensation: clamp(v1, caps.exposureCompensation.min, caps.exposureCompensation.max) });
+    }
+    if (kind === 5) return startZoomRamp(e, vt, caps, v1, v2);
+    if (kind === 7) {
+      const adv = {};
+      const modes = Array.isArray(caps.exposureMode) ? caps.exposureMode : [];
+      if (modes.includes('manual')) adv.exposureMode = 'manual';
+      if (caps.iso && Number.isFinite(caps.iso.min) && Number.isFinite(caps.iso.max)) adv.iso = clamp(v1, caps.iso.min, caps.iso.max);
+      if (caps.exposureTime && Number.isFinite(caps.exposureTime.min) && Number.isFinite(caps.exposureTime.max)) {
+        adv.exposureTime = clamp(v2, caps.exposureTime.min, caps.exposureTime.max);
+      }
+      if (!('iso' in adv) && !('exposureTime' in adv)) return -2;
+      return applyAdv(vt, adv);
+    }
+    if (kind === 8) {
+      const adv = {};
+      const modes = Array.isArray(caps.whiteBalanceMode) ? caps.whiteBalanceMode : [];
+      const mode = Math.round(v1);
+      if (mode === 0) {
+        if (!modes.includes('continuous')) return -2;
+        adv.whiteBalanceMode = 'continuous';
+      } else if (mode === 2) {
+        if (modes.includes('manual')) adv.whiteBalanceMode = 'manual';
+        else if (modes.includes('single-shot')) adv.whiteBalanceMode = 'single-shot';
+        else return -2;
+      } else if (mode === 1) {
+        if (modes.includes('manual')) adv.whiteBalanceMode = 'manual';
+        if (caps.colorTemperature && Number.isFinite(caps.colorTemperature.min) && Number.isFinite(caps.colorTemperature.max)) {
+          adv.colorTemperature = clamp(v2, caps.colorTemperature.min, caps.colorTemperature.max);
+        }
+        if (!('colorTemperature' in adv) && !('whiteBalanceMode' in adv)) return -2;
+      } else return -4;
+      void v3;
+      return applyAdv(vt, adv);
+    }
+    if (kind === 9) {
+      const mask = Math.round(v1);
+      const adv = {};
+      const pick = (arr, locked) => {
+        if (!Array.isArray(arr)) return null;
+        if (locked) return arr.includes('manual') ? 'manual' : (arr.includes('single-shot') ? 'single-shot' : null);
+        return arr.includes('continuous') ? 'continuous' : null;
+      };
+      const fm = pick(caps.focusMode, (mask & 1) !== 0);
+      const em = pick(caps.exposureMode, (mask & 2) !== 0);
+      const wm = pick(caps.whiteBalanceMode, (mask & 4) !== 0);
+      if (fm) adv.focusMode = fm;
+      if (em) adv.exposureMode = em;
+      if (wm) adv.whiteBalanceMode = wm;
+      if (Object.keys(adv).length === 0) return -2;
+      return applyAdv(vt, adv);
+    }
+    return -4;
+  } catch (_) { return -2; }
+}
+")]
+extern "C" {
+    pub(crate) fn nve_web_cam_apply_control_entry(
+        entry: &JsValue,
+        kind: u32,
+        v1: f64,
+        v2: f64,
+        v3: f64,
+    ) -> i32;
+}

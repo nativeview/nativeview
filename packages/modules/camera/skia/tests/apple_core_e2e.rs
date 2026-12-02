@@ -18,10 +18,10 @@ use nve_backend_skia::{
     GpuSurfaceConfig, PixelBuffer, SkiaBackend,
 };
 use nve_camera::{
-    decode_camera_session_state_changed, AppleCameraRecorder, CameraMirrorMode,
-    CameraOrientationLock, CameraPreviewTable, CameraResizeMode, CameraSessionState,
-    CameraTorchMode, DirectCameraClient, NativeCamera, EVENT_SESSION_STATE_CHANGED,
-    NVE_MOD_CAMERA_SERVICE_ID,
+    decode_camera_session_state_changed, AppleCameraRecorder, CameraFrameProcessor,
+    CameraMirrorMode, CameraOrientationLock, CameraPreviewTable, CameraResizeMode,
+    CameraSessionState, CameraTorchMode, CameraWhiteBalanceMode, DirectCameraClient, FrameLease,
+    NativeCamera, EVENT_SESSION_STATE_CHANGED, NVE_MOD_CAMERA_SERVICE_ID,
 };
 use nve_camera_skia::{register_camera_skia, CameraFrameHub};
 use nve_engine::{StoreBackend, Viewport};
@@ -389,9 +389,57 @@ fn apple_core_direct_host_ops_round_trip_without_wrappers() {
     assert_eq!(client.focus_point(999_999, 1.5, 0.5), Err(NveModStatus::InvalidArg));
     assert_eq!(client.focus_point(999_999, 0.5, 0.5), Err(NveModStatus::NotFound));
     assert_eq!(client.set_exposure_bias(999_999, 0.5), Err(NveModStatus::NotFound));
+    assert_eq!(client.ramp_zoom(999_999, 2.0, 1.5), Err(NveModStatus::NotFound));
+    assert_eq!(client.ramp_zoom(999_999, 0.0, 1.5), Err(NveModStatus::InvalidArg));
+    assert_eq!(client.cancel_zoom_ramp(999_999), Err(NveModStatus::NotFound));
+    assert_eq!(
+        client.set_manual_exposure(999_999, 200.0, 10_000_000),
+        Err(NveModStatus::NotFound)
+    );
+    assert_eq!(
+        client.set_manual_exposure(999_999, 0.0, 10_000_000),
+        Err(NveModStatus::InvalidArg)
+    );
+    assert_eq!(
+        client.set_white_balance(999_999, CameraWhiteBalanceMode::Auto, 5500.0, 0.0),
+        Err(NveModStatus::NotFound)
+    );
+    assert_eq!(
+        client.set_white_balance(999_999, CameraWhiteBalanceMode::Manual, -1.0, 0.0),
+        Err(NveModStatus::InvalidArg)
+    );
+    assert_eq!(
+        client.set_3a_lock(999_999, true, true, false),
+        Err(NveModStatus::NotFound)
+    );
     assert_eq!(client.pause_recording(999_999), Err(NveModStatus::NotFound));
     assert_eq!(client.resume_recording(999_999), Err(NveModStatus::NotFound));
     assert_eq!(client.close_session(999_999), Err(NveModStatus::NotFound));
+
+    // Verify AppleCameraRecorder volume free-space query & NativeCamera FrameProcessor wiring.
+    let avail = AppleCameraRecorder::volume_available_bytes(
+        std::env::temp_dir().to_str().expect("utf8 temp dir"),
+    );
+    assert!(avail > 1024 * 1024, "temp volume must report available bytes");
+
+    struct CountingProc(Arc<AtomicUsize>);
+    impl CameraFrameProcessor for CountingProc {
+        fn on_frame(&self, _frame: &FrameLease) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+    let seen = Arc::new(AtomicUsize::new(0));
+    camera.set_frame_processor(Some(Arc::new(CountingProc(Arc::clone(&seen)))));
+    let pb = create_quadrant_cv_pixel_buffer(64, 64, PIX_FMT_420F);
+    // SAFETY: `pb` is a live `CVPixelBufferRef`.
+    let rc = unsafe { camera.apple_core().emit_cv_pixel_buffer(7, pb, 1_000_000, 0, false) };
+    assert_eq!(rc, NveModStatus::Ok);
+    assert_eq!(seen.load(Ordering::Relaxed), 1);
+    assert_eq!(camera.processed_frames(), 1);
+    assert_eq!(camera.in_flight_frames(), 0);
+    camera.set_frame_processor(None);
+    // SAFETY: Paired with `CVPixelBufferCreate`.
+    unsafe { CFRelease(pb.cast()) };
 }
 
 #[test]

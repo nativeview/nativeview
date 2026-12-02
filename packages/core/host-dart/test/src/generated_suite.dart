@@ -17,6 +17,34 @@ void runGenerated(Check c) {
     }
   }
 
+  c.that(nveModuleTables.isNotEmpty, 'nveModuleTables is populated');
+  c.eq(NveModuleTables.all.length, nveModuleTables.length, 'NveModuleTables.all matches nveModuleTables');
+  for (final t in nveModuleTables) {
+    c.eq(t.key, Key64.of(t.name), '${t.name} module table key is xxh64(name)');
+    c.that(t.words >= 1 && t.words <= maxTableWords, '${t.name} module table word count');
+    for (final f in t.fields) {
+      c.that(f.fits(t.words), '${t.name} module table field fits its row');
+    }
+  }
+  c.eq(CameraPreviewTable.key, Key64.of('nve.camera.preview'), 'CameraPreviewTable key');
+  c.eq(CameraPreviewTable.words, 3, 'CameraPreviewTable 3 words');
+  final camRows = ByteData(CameraPreviewTable.words * 4);
+  for (var i = 0; i < CameraPreviewTable.words; i++) {
+    camRows.setUint32(i * 4, CameraPreviewTable.defaults[i], Endian.little);
+  }
+  camRows.setUint32(CameraPreviewTable.sessionId.word * 4, 42, Endian.little);
+  final camReader = TableReader(
+    key: CameraPreviewTable.key,
+    slot: 0,
+    words: CameraPreviewTable.words,
+    rowCount: 1,
+    rows: camRows,
+  );
+  c.eq(camReader.u32(0, CameraPreviewTable.sessionId), 42, 'CameraPreviewTable.sessionId');
+  c.eq(camReader.u32(0, CameraPreviewTable.fit), NveCameraResizeMode.cover, 'CameraPreviewTable.fit default');
+  c.eq(camReader.u32(0, CameraPreviewTable.mirror), NveCameraMirrorMode.auto, 'CameraPreviewTable.mirror default');
+  c.eq(camReader.u32(0, CameraPreviewTable.orientationLock), NveCameraOrientationLock.auto, 'CameraPreviewTable.orientationLock default');
+
   final rows = ByteData(LayoutTable.words * 4);
   for (var i = 0; i < LayoutTable.words; i++) {
     rows.setUint32(i * 4, LayoutTable.defaults[i], Endian.little);
