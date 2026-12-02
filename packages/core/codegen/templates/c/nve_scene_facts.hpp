@@ -86,7 +86,7 @@ struct SceneFacts {
     return index < slab.len ? slab.data[index] : 0u;
   }
 {%- else %}
-  [[nodiscard]] uint32_t {{ f.name }}() const noexcept { return {{ f.name }}_value; }
+  [[nodiscard]] constexpr uint32_t {{ f.name }}() const noexcept { return {{ f.name }}_value; }
 {%- endif %}
 {%- endfor %}
 

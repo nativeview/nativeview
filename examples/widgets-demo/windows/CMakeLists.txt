@@ -22,7 +22,7 @@ target_link_libraries(nve_widgets_demo_windows PRIVATE
 if(MSVC)
   target_compile_options(nve_widgets_demo_windows PRIVATE /W4 /WX /utf-8 /Zc:__cplusplus /permissive- /EHsc)
   target_link_libraries(nve_widgets_demo_windows PRIVATE
-    ws2_32 userenv ntdll bcrypt advapi32 ole32 oleaut32 runtimeobject
+    ws2_32 userenv ntdll bcrypt advapi32 ole32 oleaut32 runtimeobject synchronization
   )
 else()
   target_compile_options(nve_widgets_demo_windows PRIVATE -Wall -Wextra -Werror -pedantic)

@@ -445,7 +445,7 @@ void test_typography_bucket_boundaries_and_scene_decode() {
   TestJsonWriter sink;
   DateTextEmitOptions opts{};
   opts.font_size_px = 20.0f;
-  opts.font_weight = 700u;
+  opts.font_weight = uint16_t{700u};
   opts.color = "accent";
   write_adaptive_card_date_text(sink, *scene, dt, 1u, 1700000060, opts);
   CHECK(JsonValidator::valid(sink.out));
