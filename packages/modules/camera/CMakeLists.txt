@@ -27,6 +27,7 @@ if(APPLE AND "OBJC" IN_LIST _nve_cam_langs AND NOT TARGET nve_camera_apple_core)
   )
   target_include_directories(nve_camera_apple_core
     PUBLIC
+      "${CMAKE_CURRENT_SOURCE_DIR}"
       "${CMAKE_CURRENT_SOURCE_DIR}/apple"
       "${CMAKE_CURRENT_SOURCE_DIR}/apple/Sources/NveCameraAppleCore/include"
     PRIVATE
@@ -98,4 +99,50 @@ if(WIN32 AND NOT TARGET nve_camera_win_core)
     strmiids
     advapi32
   )
+endif()
+
+if(UNIX AND NOT APPLE AND NOT TARGET nve_camera_linux_core)
+  add_library(nve_camera_linux_core STATIC EXCLUDE_FROM_ALL
+    linux/nve_camera_linux_logic.c
+    linux/nve_camera_linux_policy.c
+    linux/nve_camera_linux_discovery.c
+    linux/nve_camera_linux_ops.c
+    linux/nve_camera_linux_controls.c
+    linux/nve_camera_linux_portal.c
+    linux/nve_camera_linux_pipewire.c
+    linux/nve_camera_linux_v4l2.c
+    linux/nve_camera_linux_jpeg.c
+    linux/nve_camera_linux_capture.c
+  )
+  add_library(nve::camera_linux_core ALIAS nve_camera_linux_core)
+  set_target_properties(nve_camera_linux_core PROPERTIES
+    C_STANDARD 11
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF
+    AUTOMOC OFF
+  )
+  target_include_directories(nve_camera_linux_core
+    PUBLIC
+      "${CMAKE_CURRENT_SOURCE_DIR}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/linux"
+      "${CMAKE_CURRENT_SOURCE_DIR}/linux/include"
+    PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/linux"
+  )
+  target_compile_options(nve_camera_linux_core PRIVATE -Wall -Wextra -Werror)
+  target_link_libraries(nve_camera_linux_core PUBLIC nve::camera_cxx pthread m)
+
+  find_package(PkgConfig QUIET)
+  if(PkgConfig_FOUND)
+    pkg_check_modules(NVE_CAM_PIPEWIRE QUIET IMPORTED_TARGET libpipewire-0.3)
+    if(NVE_CAM_PIPEWIRE_FOUND)
+      target_compile_definitions(nve_camera_linux_core PRIVATE NVE_CAMERA_LINUX_HAS_PIPEWIRE=1)
+      target_link_libraries(nve_camera_linux_core PRIVATE PkgConfig::NVE_CAM_PIPEWIRE)
+    endif()
+    pkg_check_modules(NVE_CAM_GIO QUIET IMPORTED_TARGET gio-2.0)
+    if(NVE_CAM_GIO_FOUND)
+      target_compile_definitions(nve_camera_linux_core PRIVATE NVE_CAMERA_LINUX_HAS_GIO=1)
+      target_link_libraries(nve_camera_linux_core PRIVATE PkgConfig::NVE_CAM_GIO)
+    endif()
+  endif()
 endif()

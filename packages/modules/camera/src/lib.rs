@@ -22,9 +22,12 @@ pub mod apple;
 pub mod windows;
 pub mod frame;
 pub mod lifecycle;
+#[cfg(target_os = "linux")]
+pub mod linux;
 pub mod memory;
 mod memory_fixtures;
 pub mod native;
+mod native_bridge;
 pub mod negotiate;
 pub mod orientation;
 pub mod policy;
@@ -66,6 +69,8 @@ pub use generated::{
 pub use apple::{AppleCameraCore, AppleCameraRecorder, AppleRecordedMeta};
 #[cfg(target_os = "windows")]
 pub use windows::WinCameraCore;
+#[cfg(target_os = "linux")]
+pub use linux::LinuxCameraCore;
 pub use lifecycle::{
     validate_and_clamp_manual_exposure, validate_and_clamp_white_balance,
     validate_and_clamp_zoom_ramp, ClampedManualExposure, ClampedWhiteBalance, ClampedZoomRamp,

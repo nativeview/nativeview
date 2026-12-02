@@ -19,6 +19,8 @@
 
 include_guard(GLOBAL)
 
+option(NVE_ENABLE_CAMERA "Enable opt-in native camera Direct-FFI module" OFF)
+
 macro(_nve_enable_apple_objc_langs)
   if(APPLE)
     if(NOT DEFINED CMAKE_OBJC_COMPILER AND CMAKE_C_COMPILER)
@@ -157,14 +159,43 @@ function(nve_link_apple_os_modules target)
   _nve_link_os_module_leaves(${target} apple)
 endfunction()
 
+function(nve_link_camera_os_module target)
+  get_filename_component(_repo_root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../.." ABSOLUTE)
+  if(NOT TARGET nve_camera_cxx)
+    add_subdirectory(
+      "${_repo_root}/packages/modules/camera"
+      "${CMAKE_BINARY_DIR}/nve_os_modules/camera"
+    )
+  endif()
+  if(APPLE AND TARGET nve::camera_apple_core)
+    target_link_libraries(${target} PUBLIC nve::camera_apple_core)
+    target_compile_definitions(${target} PUBLIC NVE_ENABLE_CAMERA=1)
+    if(COMMAND nve_host_sanitize)
+      nve_host_sanitize(nve_camera_apple_core)
+    endif()
+  elseif(UNIX AND NOT APPLE AND TARGET nve::camera_linux_core)
+    target_link_libraries(${target} PUBLIC nve::camera_linux_core)
+    target_compile_definitions(${target} PUBLIC NVE_ENABLE_CAMERA=1)
+    if(COMMAND nve_host_sanitize)
+      nve_host_sanitize(nve_camera_linux_core)
+    endif()
+  endif()
+endfunction()
+
 function(nve_link_gtk_os_modules target)
   _nve_enable_apple_objc_langs()
   _nve_link_os_module_leaves(${target} gtk)
+  if(NVE_ENABLE_CAMERA)
+    nve_link_camera_os_module(${target})
+  endif()
 endfunction()
 
 function(nve_link_qt_os_modules target)
   _nve_enable_apple_objc_langs()
   _nve_link_os_module_leaves(${target} qt)
+  if(NVE_ENABLE_CAMERA)
+    nve_link_camera_os_module(${target})
+  endif()
 endfunction()
 
 function(nve_link_windows_os_modules target)

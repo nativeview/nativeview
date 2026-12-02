@@ -17,6 +17,10 @@ nve_abi::nve_policy! {
             path: "packages/modules/camera/windows/",
         },
         PolicyConsumer {
+            lang: PolicyLang::C,
+            path: "packages/modules/camera/linux/",
+        },
+        PolicyConsumer {
             lang: PolicyLang::Kotlin,
             path: "packages/modules/camera/android/src/main/kotlin/",
         },

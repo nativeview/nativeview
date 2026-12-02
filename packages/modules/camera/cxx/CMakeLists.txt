@@ -73,4 +73,33 @@ if(PROJECT_IS_TOP_LEVEL)
     target_link_libraries(nve_camera_win_logic_test PRIVATE m)
   endif()
   add_test(NAME camera_win_logic_test COMMAND nve_camera_win_logic_test)
+
+  if(UNIX)
+    set(_nve_cam_linux_dir "${CMAKE_CURRENT_SOURCE_DIR}/../linux")
+    add_executable(nve_camera_linux_logic_test
+      "${_nve_cam_linux_dir}/tests/camera_linux_logic_test.c"
+      "${_nve_cam_linux_dir}/nve_camera_linux_logic.c"
+      "${_nve_cam_linux_dir}/nve_camera_linux_policy.c"
+      "${_nve_cam_linux_dir}/nve_camera_linux_discovery.c"
+      "${_nve_cam_linux_dir}/nve_camera_linux_ops.c"
+      "${_nve_cam_linux_dir}/nve_camera_linux_controls.c"
+      "${_nve_cam_linux_dir}/nve_camera_linux_portal.c"
+      "${_nve_cam_linux_dir}/nve_camera_linux_pipewire.c"
+      "${_nve_cam_linux_dir}/nve_camera_linux_v4l2.c"
+      "${_nve_cam_linux_dir}/nve_camera_linux_jpeg.c"
+      "${_nve_cam_linux_dir}/nve_camera_linux_capture.c"
+    )
+    set_target_properties(nve_camera_linux_logic_test PROPERTIES
+      C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    target_include_directories(nve_camera_linux_logic_test PRIVATE
+      "${_nve_cam_linux_dir}/include"
+      "${_nve_cam_linux_dir}"
+    )
+    target_compile_options(nve_camera_linux_logic_test PRIVATE
+      -Wall -Wextra -Werror -pedantic -Wstrict-prototypes -Wconversion -Wsign-conversion -Wshadow
+      ${_nve_cam_sanitize})
+    target_link_options(nve_camera_linux_logic_test PRIVATE ${_nve_cam_sanitize})
+    target_link_libraries(nve_camera_linux_logic_test PRIVATE nve_camera_cxx pthread m)
+    add_test(NAME camera_linux_logic_test COMMAND nve_camera_linux_logic_test)
+  endif()
 endif()

@@ -17,13 +17,13 @@ fn write_if_changed(path: &Path, content: &str) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn write_c11_headers(
+/// Emits the 5 pure-C11 ABI/wire/policy headers into `out_dir/nve_inc/` so Cargo builds of
+/// Apple, Windows, and Linux camera cores are self-contained even before `nve codegen abi` runs.
+fn emit_c11_headers(
     out_dir: &Path,
-    spec: &nve_codegen::HybridFileSpec,
     spec_path: &Path,
+    spec: &nve_codegen::HybridFileSpec,
 ) -> Result<PathBuf, Box<dyn Error>> {
-    // Generate the 5 pure-C11 ABI/wire/policy headers into `OUT_DIR/nve_inc/` so Cargo builds are
-    // completely self-contained even before `nve codegen abi` is run on a clean clone.
     let inc_dir = out_dir.join("nve_inc");
     let host_api_h = PathBuf::from("../../core/host-cxx/include/nve/host/api.h");
     println!("cargo:rerun-if-changed={}", host_api_h.display());
@@ -80,6 +80,29 @@ fn write_c11_headers(
     Ok(inc_dir)
 }
 
+fn apply_pkg_config(
+    build: &mut cc::Build,
+    pkg: &str,
+    define_name: &str,
+    link_tokens: &mut Vec<String>,
+) {
+    if let Some((cflags, libs)) = nve_codegen::probe_pkg_config(pkg) {
+        build.define(define_name, "1");
+        for token in cflags {
+            if let Some(dir) = token.strip_prefix("-I") {
+                build.include(dir);
+            } else if let Some(def) = token.strip_prefix("-D") {
+                if let Some((k, v)) = def.split_once('=') {
+                    build.define(k, v);
+                } else {
+                    build.define(def, None);
+                }
+            }
+        }
+        link_tokens.extend(libs);
+    }
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let spec_path = PathBuf::from("spec/camera.nve.rs");
     println!("cargo:rerun-if-changed={}", spec_path.display());
@@ -97,13 +120,12 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if target_os == "macos" || target_os == "ios" {
-        let inc_dir = write_c11_headers(&out_dir, &spec, &spec_path)?;
+        let inc_dir = emit_c11_headers(&out_dir, &spec_path, &spec)?;
         let core_dir = PathBuf::from("apple/Sources/NveCameraAppleCore");
-        let headers = [
+        for h in [
             "apple/Sources/NveCameraAppleCore/include/nve_camera_apple_core.h",
             "apple/Sources/NveCameraAppleCore/nve_camera_apple_internal.h",
-        ];
-        for h in headers {
+        ] {
             println!("cargo:rerun-if-changed={h}");
         }
 
@@ -154,7 +176,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             println!("cargo:rustc-link-lib=framework=UIKit");
         }
     } else if target_os == "windows" {
-        let inc_dir = write_c11_headers(&out_dir, &spec, &spec_path)?;
+        let inc_dir = emit_c11_headers(&out_dir, &spec_path, &spec)?;
         let core_dir = PathBuf::from("windows");
         for h in [
             "windows/include/nve_camera_win_core.h",
@@ -175,6 +197,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "windows/nve_camera_win_capture.c",
             "windows/nve_camera_win_recorder.c",
         ];
+
         let mut build = cc::Build::new();
         for src in sources {
             println!("cargo:rerun-if-changed={src}");
@@ -219,6 +242,72 @@ fn main() -> Result<(), Box<dyn Error>> {
         ] {
             println!("cargo:rustc-link-lib={lib}");
         }
+    } else if target_os == "linux" {
+        let inc_dir = emit_c11_headers(&out_dir, &spec_path, &spec)?;
+        let core_dir = PathBuf::from("linux");
+        for h in [
+            "linux/include/nve_camera_linux_core.h",
+            "linux/include/nve_camera_linux_logic.h",
+            "linux/nve_camera_linux_internal.h",
+        ] {
+            println!("cargo:rerun-if-changed={h}");
+        }
+        let sources = [
+            "linux/nve_camera_linux_logic.c",
+            "linux/nve_camera_linux_policy.c",
+            "linux/nve_camera_linux_discovery.c",
+            "linux/nve_camera_linux_ops.c",
+            "linux/nve_camera_linux_controls.c",
+            "linux/nve_camera_linux_portal.c",
+            "linux/nve_camera_linux_pipewire.c",
+            "linux/nve_camera_linux_v4l2.c",
+            "linux/nve_camera_linux_jpeg.c",
+            "linux/nve_camera_linux_capture.c",
+        ];
+
+        let mut build = cc::Build::new();
+        for src in sources {
+            println!("cargo:rerun-if-changed={src}");
+            build.file(src);
+        }
+        build
+            .include(core_dir.join("include"))
+            .include(&core_dir)
+            .include(&inc_dir)
+            .define("NVE_CAMERA_LINUX_RUST_BUILD", "1")
+            .flag("-std=c11")
+            .flag("-Wall")
+            .flag("-Wextra")
+            .flag("-Werror");
+
+        let mut link_tokens = Vec::new();
+        let host = env::var("HOST").unwrap_or_default();
+        let target = env::var("TARGET").unwrap_or_default();
+        if host == target {
+            apply_pkg_config(
+                &mut build,
+                "libpipewire-0.3",
+                "NVE_CAMERA_LINUX_HAS_PIPEWIRE",
+                &mut link_tokens,
+            );
+            apply_pkg_config(
+                &mut build,
+                "gio-2.0",
+                "NVE_CAMERA_LINUX_HAS_GIO",
+                &mut link_tokens,
+            );
+        }
+
+        build.compile("nve_camera_linux_core");
+        for token in link_tokens {
+            if let Some(lib) = token.strip_prefix("-l") {
+                println!("cargo:rustc-link-lib={lib}");
+            } else if let Some(dir) = token.strip_prefix("-L") {
+                println!("cargo:rustc-link-search=native={dir}");
+            }
+        }
+        println!("cargo:rustc-link-lib=pthread");
+        println!("cargo:rustc-link-lib=m");
     }
 
     Ok(())
