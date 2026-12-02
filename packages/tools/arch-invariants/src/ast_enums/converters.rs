@@ -47,6 +47,7 @@ pub fn scan_duplicate_enums_and_converters(
     let mut by_name: BTreeMap<String, Vec<EnumDefInfo>> = BTreeMap::new();
     let mut by_variants: BTreeMap<Vec<String>, Vec<EnumDefInfo>> = BTreeMap::new();
     let mut internal_enum_names = BTreeSet::new();
+    let mut embedded_variant_types: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
 
     for (rel, _, ast) in files {
         if is_cfg_test_attr(&ast.attrs) {
@@ -58,6 +59,7 @@ pub fn scan_duplicate_enums_and_converters(
             &mut by_name,
             &mut by_variants,
             &mut internal_enum_names,
+            &mut embedded_variant_types,
         );
     }
 
@@ -124,7 +126,15 @@ pub fn scan_duplicate_enums_and_converters(
         }
         let mut scope = ImportScope::default();
         scope.ingest_items(&ast.items);
-        scan_converters_in_items(rel, raw, &ast.items, &scope, &internal_enum_names, out);
+        scan_converters_in_items(
+            rel,
+            raw,
+            &ast.items,
+            &scope,
+            &internal_enum_names,
+            &embedded_variant_types,
+            out,
+        );
     }
 }
 
@@ -134,6 +144,7 @@ fn collect_pub_enums(
     by_name: &mut BTreeMap<String, Vec<EnumDefInfo>>,
     by_variants: &mut BTreeMap<Vec<String>, Vec<EnumDefInfo>>,
     internal_names: &mut BTreeSet<String>,
+    embedded_variant_types: &mut BTreeMap<String, BTreeSet<String>>,
 ) {
     for item in items {
         match item {
@@ -161,13 +172,30 @@ fn collect_pub_enums(
                     let key: Vec<String> = unit_variants.into_iter().collect();
                     by_variants.entry(key).or_default().push(info);
                 }
+                if !all_unit {
+                    let entry = embedded_variant_types.entry(name.clone()).or_default();
+                    for v in &en.variants {
+                        for field in &v.fields {
+                            if let Some(id) = last_type_ident(&field.ty) {
+                                entry.insert(id);
+                            }
+                        }
+                    }
+                }
                 if !name.ends_with("Error") {
                     internal_names.insert(name);
                 }
             }
             Item::Mod(m) if !is_cfg_test_attr(&m.attrs) => {
                 if let Some((_, sub)) = &m.content {
-                    collect_pub_enums(rel, sub, by_name, by_variants, internal_names);
+                    collect_pub_enums(
+                        rel,
+                        sub,
+                        by_name,
+                        by_variants,
+                        internal_names,
+                        embedded_variant_types,
+                    );
                 }
             }
             _ => {}
@@ -181,6 +209,7 @@ fn scan_converters_in_items(
     items: &[Item],
     scope: &ImportScope,
     internal_enums: &BTreeSet<String>,
+    embedded_variant_types: &BTreeMap<String, BTreeSet<String>>,
     out: &mut Vec<Violation>,
 ) {
     for item in items {
@@ -188,7 +217,15 @@ fn scan_converters_in_items(
             Item::Mod(m) if !is_cfg_test_attr(&m.attrs) => {
                 if let Some((_, sub)) = &m.content {
                     let child = ImportScope::child_for_inline_mod(scope, sub);
-                    scan_converters_in_items(rel, raw, sub, &child, internal_enums, out);
+                    scan_converters_in_items(
+                        rel,
+                        raw,
+                        sub,
+                        &child,
+                        internal_enums,
+                        embedded_variant_types,
+                        out,
+                    );
                 }
             }
             Item::Impl(imp) if !is_cfg_test_attr(&imp.attrs) => {
@@ -209,6 +246,9 @@ fn scan_converters_in_items(
                     && s != d
                     && internal_enums.contains(&s)
                     && internal_enums.contains(&d)
+                    && !embedded_variant_types
+                        .get(&d)
+                        .is_some_and(|fields| fields.contains(&s))
                 {
                     flagged_from_impl = true;
                     let ln = imp.impl_token.span.start().line;

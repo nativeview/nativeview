@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use nve_abi::{ColorRgba, FlexAlign, FlexDirection, FlexJustify};
+use nve_abi::{FlexAlign, FlexDirection, FlexJustify};
 use nve_store::{Length, RowPatch};
 use nve_tables::interaction::{CursorKind, InteractionState};
 use nve_tables::layout_ext::GridTrack;
@@ -16,9 +16,9 @@ use nve_tables::tables::{
 };
 use nve_tables::StylePatchExt;
 
+use super::adaptive::AdaptiveColor;
 use super::merge::{
-    OV_BOTH, OV_X, OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_BORDER_WIDTH, S_FONT_SIZE,
-    S_OPACITY, S_TEXT_COLOR, S_Z_INDEX,
+    OV_BOTH, OV_X, OV_Y, S_BORDER_RADIUS, S_BORDER_WIDTH, S_FONT_SIZE, S_OPACITY, S_Z_INDEX,
 };
 use super::TypedStyle;
 
@@ -152,34 +152,32 @@ impl TypedStyle {
     // --- Visual style ---
 
     #[inline]
-    pub fn bg(mut self, color: ColorRgba) -> Self {
-        self.style.background = color;
-        self.style_mask |= S_BG;
+    pub fn bg(mut self, color: impl Into<AdaptiveColor>) -> Self {
+        self.set_bg_adaptive(color.into());
         self
     }
 
     #[inline]
-    pub fn background(self, color: ColorRgba) -> Self {
+    pub fn background(self, color: impl Into<AdaptiveColor>) -> Self {
         self.bg(color)
     }
 
     #[inline]
-    pub fn color(mut self, color: ColorRgba) -> Self {
-        self.style.text_color = color;
-        self.style_mask |= S_TEXT_COLOR;
+    pub fn color(mut self, color: impl Into<AdaptiveColor>) -> Self {
+        self.set_fg_adaptive(color.into());
         self
     }
 
     #[inline]
-    pub fn text_color(self, color: ColorRgba) -> Self {
+    pub fn text_color(self, color: impl Into<AdaptiveColor>) -> Self {
         self.color(color)
     }
 
     #[inline]
-    pub fn border(mut self, width: f32, color: ColorRgba) -> Self {
+    pub fn border(mut self, width: f32, color: impl Into<AdaptiveColor>) -> Self {
         self.style.border_width = Self::sanitize(width).max(0.0);
-        self.style.border_color = color;
-        self.style_mask |= S_BORDER_WIDTH | S_BORDER_COLOR;
+        self.style_mask |= S_BORDER_WIDTH;
+        self.set_border_adaptive(color.into());
         self
     }
 
@@ -191,9 +189,8 @@ impl TypedStyle {
     }
 
     #[inline]
-    pub fn border_color(mut self, color: ColorRgba) -> Self {
-        self.style.border_color = color;
-        self.style_mask |= S_BORDER_COLOR;
+    pub fn border_color(mut self, color: impl Into<AdaptiveColor>) -> Self {
+        self.set_border_adaptive(color.into());
         self
     }
 

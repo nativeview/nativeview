@@ -9,9 +9,9 @@ use nve_tables::interaction::StateStyleRule;
 use nve_tables::layout_ext::LayoutDirection;
 use nve_tables::media::ResponsiveRule;
 use nve_tables::tables::{
-    BackgroundFillRes, BoxShadows, Direction, GridItem, GridLayout, GridTracks, Image, Interaction,
-    Layout, Overflow, Responsive, ResponsiveRules, Scroll, ScrollAxes, StateRules, Transform,
-    Typography, Visual,
+    AdaptivePaint, BackgroundFillRes, BoxShadows, Direction, GridItem, GridLayout, GridTracks,
+    Image, Interaction, Layout, Overflow, Responsive, ResponsiveRules, Scroll, ScrollAxes,
+    StateRules, Transform, Typography, Visual,
 };
 
 use super::merge::{
@@ -353,6 +353,20 @@ impl TypedStyle {
                 }
                 let _ = sc;
             }
+        }
+
+        if let Some(ref ap) = self.adaptive_paint
+            && !prev.is_some_and(|p| p.adaptive_paint.as_deref() == Some(ap.as_ref()))
+        {
+            tx.edit::<AdaptivePaint>(node)
+                .bg_system(ap.bg_system)
+                .fg_system(ap.fg_system)
+                .border_system(ap.border_system)
+                .bg_tone(ap.bg_tone)
+                .fg_tone(ap.fg_tone)
+                .dark_bg(ap.dark_bg.map(Rgba::from))
+                .dark_fg(ap.dark_fg.map(Rgba::from))
+                .dark_border(ap.dark_border.map(Rgba::from));
         }
 
         if let Some(fit) = self.object_fit {

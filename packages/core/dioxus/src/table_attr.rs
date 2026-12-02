@@ -32,50 +32,159 @@ pub trait TableWriter: Any {
     }
 }
 
-/// Dioxus `IntoAttributeValue` payload carrying an arbitrary [`TableWriter`] into RSX.
 #[derive(Clone)]
-pub struct TableAttr {
+pub(crate) struct TableLeaf {
     writer: Rc<dyn TableWriter>,
     kind_id: core::any::TypeId,
+}
+
+impl PartialEq for TableLeaf {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.writer, &other.writer)
+            || (self.kind_id == other.kind_id && self.writer.writes_same(&*other.writer))
+    }
+}
+
+#[derive(Clone)]
+enum TableAttrRepr {
+    Single(TableLeaf),
+    Many(Vec<TableLeaf>),
+}
+
+/// Dioxus `IntoAttributeValue` payload carrying one or more composed [`TableWriter`] leaves into
+/// RSX (`nve_table`).
+#[derive(Clone)]
+pub struct TableAttr {
+    inner: TableAttrRepr,
 }
 
 impl TableAttr {
     #[inline]
     pub fn new<W: TableWriter>(writer: W) -> Self {
         Self {
-            writer: Rc::new(writer),
-            kind_id: core::any::TypeId::of::<W>(),
+            inner: TableAttrRepr::Single(TableLeaf {
+                writer: Rc::new(writer),
+                kind_id: core::any::TypeId::of::<W>(),
+            }),
         }
     }
 
-    /// Returns `true` when `other` wraps the same concrete [`TableWriter`] type.
+    /// Composes two [`TableAttr`] values into one flat leaf sequence (flattening nested `Many`s).
+    pub fn chain(a: Self, b: Self) -> Self {
+        let mut leaves = Vec::with_capacity(a.leaves().len() + b.leaves().len());
+        a.push_leaves_into(&mut leaves);
+        b.push_leaves_into(&mut leaves);
+        Self {
+            inner: TableAttrRepr::Many(leaves),
+        }
+    }
+
+    /// Composes two optional [`TableAttr`] values, returning `None` when both are `None`, the
+    /// present side unchanged when only one is `Some`, or [`Self::chain`] when both are `Some`.
+    #[inline]
+    pub fn chain_opt(a: Option<Self>, b: Option<Self>) -> Option<Self> {
+        match (a, b) {
+            (Some(a), Some(b)) => Some(Self::chain(a, b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        }
+    }
+
+    #[inline]
+    fn push_leaves_into(self, out: &mut Vec<TableLeaf>) {
+        match self.inner {
+            TableAttrRepr::Single(leaf) => out.push(leaf),
+            TableAttrRepr::Many(leaves) => out.extend(leaves),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn leaves(&self) -> &[TableLeaf] {
+        match &self.inner {
+            TableAttrRepr::Single(leaf) => core::slice::from_ref(leaf),
+            TableAttrRepr::Many(leaves) => leaves.as_slice(),
+        }
+    }
+
+    /// Returns `true` when `other` carries the exact same sequence of concrete [`TableWriter`]
+    /// types.
     #[inline]
     pub fn same_writer_kind(&self, other: &Self) -> bool {
-        self.kind_id == other.kind_id
+        let a = self.leaves();
+        let b = other.leaves();
+        a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| x.kind_id == y.kind_id)
     }
 
     #[inline]
     pub fn write_to(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        self.writer.write_to(tx, node);
+        for leaf in self.leaves() {
+            leaf.writer.write_to(tx, node);
+        }
     }
 
     #[inline]
     pub fn clear_from(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        self.writer.clear_from(tx, node);
+        for leaf in self.leaves().iter().rev() {
+            leaf.writer.clear_from(tx, node);
+        }
+    }
+
+    /// Diffs `prev` against `next` leaf-by-leaf by concrete writer `TypeId`:
+    /// - Calls `clear_from` on every `prev` leaf whose `kind_id` is absent in `next` (no stale
+    ///   table leaks; zero spurious detach churn on retained leaves).
+    /// - Skips `write_to` on unique `next` leaves equal to their matching `prev` leaf.
+    pub(crate) fn apply_diff(
+        prev: Option<&Self>,
+        next: &Self,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+    ) {
+        let Some(prev) = prev else {
+            next.write_to(tx, node);
+            return;
+        };
+        if prev == next {
+            return;
+        }
+        let prev_leaves = prev.leaves();
+        let next_leaves = next.leaves();
+
+        for old in prev_leaves {
+            if !next_leaves.iter().any(|n| n.kind_id == old.kind_id) {
+                old.writer.clear_from(tx, node);
+            }
+        }
+
+        for new in next_leaves {
+            let unique_in_next = next_leaves.iter().filter(|n| n.kind_id == new.kind_id).count() == 1;
+            let unique_equal_in_prev = unique_in_next
+                && prev_leaves.iter().filter(|o| o.kind_id == new.kind_id).count() == 1
+                && prev_leaves
+                    .iter()
+                    .find(|o| o.kind_id == new.kind_id)
+                    .is_some_and(|o| o == new);
+            if !unique_equal_in_prev {
+                new.writer.write_to(tx, node);
+            }
+        }
     }
 }
 
 impl std::fmt::Debug for TableAttr {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("TableAttr(..)")
+        match &self.inner {
+            TableAttrRepr::Single(_) => f.write_str("TableAttr(..)"),
+            TableAttrRepr::Many(leaves) => write!(f, "TableAttr(Many({}))", leaves.len()),
+        }
     }
 }
 
 impl PartialEq for TableAttr {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.writer, &other.writer)
-            || (self.same_writer_kind(other) && self.writer.writes_same(&*other.writer))
+        self.leaves() == other.leaves()
     }
 }
 

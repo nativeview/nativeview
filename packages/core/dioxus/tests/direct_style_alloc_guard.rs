@@ -12,7 +12,9 @@ use nve_abi::{ColorRgba, SurfaceId};
 use nve_dioxus::{NveMutationWriter, TypedStyle, NVE_TYPED_STYLE_ATTR};
 use nve_store::{Length, Rgba};
 use nve_tables::media::MediaQuery;
-use nve_tables::tables::{FlexDirection, Interaction, Layout, Responsive, Typography, Visual};
+use nve_tables::tables::{
+    AdaptivePaint, FlexDirection, Interaction, Layout, Responsive, Typography, Visual,
+};
 use nve_tables::StylePatchExt;
 
 static VIEW_TEMPLATE: Template = Template {
@@ -139,4 +141,52 @@ fn direct_typed_attribute_updates_perform_zero_heap_allocations() {
     assert_eq!(visual.z_index(), Some(12));
     let visual2 = store.try_row::<Visual>(el2).expect("el2 visual");
     assert_eq!(visual2.border_width(), 5.0);
+}
+
+#[test]
+fn fixed_adaptive_color_has_zero_heap_allocs_and_zero_adaptive_paint_rows() {
+    let (style, build_allocs) = count_allocs(|| {
+        TypedStyle::new()
+            .bg(ColorRgba::WHITE)
+            .color(ColorRgba::BLACK)
+            .border_color(ColorRgba::rgb(203, 213, 225))
+    });
+    assert_eq!(
+        build_allocs, 0,
+        "TypedStyle::new().bg(WHITE).color(BLACK).border_color(...) must perform 0 heap allocs"
+    );
+    assert!(style.adaptive_paint().is_none());
+
+    let mut writer = NveMutationWriter::new(SurfaceId::ROOT);
+    writer.with_transaction(|tx| {
+        tx.load_template(VIEW_TEMPLATE, 0, EL1);
+        tx.append_children(ElementId(0), 1);
+    });
+    let attr_a = TypedStyle::new()
+        .bg(ColorRgba::WHITE)
+        .color(ColorRgba::BLACK)
+        .border_color(ColorRgba::rgb(203, 213, 225))
+        .into_value();
+    let attr_b = TypedStyle::new()
+        .bg(ColorRgba::rgb(248, 250, 252))
+        .color(ColorRgba::rgb(15, 23, 42))
+        .border_color(ColorRgba::rgb(148, 163, 184))
+        .into_value();
+    for _ in 0..2 {
+        writer.with_transaction(|tx| tx.set_attribute(NVE_TYPED_STYLE_ATTR, None, &attr_a, EL1));
+        writer.with_transaction(|tx| tx.set_attribute(NVE_TYPED_STYLE_ATTR, None, &attr_b, EL1));
+    }
+
+    let (_, apply_allocs) = count_allocs(|| {
+        writer.with_transaction(|tx| tx.set_attribute(NVE_TYPED_STYLE_ATTR, None, &attr_a, EL1));
+    });
+    assert_eq!(apply_allocs, 0, "applying fixed AdaptiveColor TypedStyle must perform 0 heap allocs");
+
+    let node = writer.resolve_el(EL1).expect("el1 bound");
+    assert!(
+        !writer.store().has::<AdaptivePaint>(node),
+        "fixed AdaptiveColor must allocate 0 AdaptivePaint rows in NodeStore"
+    );
+    assert_eq!(writer.store().try_row::<Visual>(node).unwrap().background(), Rgba::WHITE);
+    assert_eq!(writer.store().try_row::<Typography>(node).unwrap().color(), Rgba::BLACK);
 }

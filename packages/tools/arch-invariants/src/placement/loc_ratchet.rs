@@ -27,7 +27,7 @@ pub const BACKEND_PROD_LOC: &[LocCeiling] = &[
 ];
 
 pub const HOST_PROD_LOC: &[LocCeiling] = &[
-    ("hosts/android-shell", 4_411),
+    ("hosts/android-shell", 4_274),
     ("hosts/apple-common", 6_359),
     ("hosts/compose-kit", 2_552),
     ("hosts/flutter-plugin", 3_674),
@@ -40,7 +40,7 @@ pub const HOST_PROD_LOC: &[LocCeiling] = &[
     ("hosts/web-shell", 7_335),
     ("hosts/windows-shell", 5_478),
     ("packages/core/host-android", 581),
-    ("packages/core/host-cxx", 7_839),
+    ("packages/core/host-cxx", 8_002),
     ("packages/core/host-dart", 5_249),
     ("packages/core/host-java", 4_892),
     ("packages/core/host-services", 3_870),

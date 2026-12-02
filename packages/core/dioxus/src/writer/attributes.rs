@@ -87,15 +87,17 @@ impl StoreMutationTx<'_, '_> {
                         self.attached_tables.get_or_insert_with(node, || pool.table_list())
                     {
                         if let Some((_, prev)) = list.iter_mut().find(|(k, _)| *k == name) {
-                            if !prev.same_writer_kind(table_attr) {
-                                prev.clear_from(self.tx, node);
+                            if prev != table_attr {
+                                TableAttr::apply_diff(Some(prev), table_attr, self.tx, node);
+                                *prev = table_attr.clone();
                             }
-                            *prev = table_attr.clone();
                         } else {
+                            TableAttr::apply_diff(None, table_attr, self.tx, node);
                             list.push((name, table_attr.clone()));
                         }
+                    } else {
+                        table_attr.write_to(self.tx, node);
                     }
-                    table_attr.write_to(self.tx, node);
                 }
             }
             AttributeValue::Float(f) => self.apply_numeric_attr(node, name, *f),

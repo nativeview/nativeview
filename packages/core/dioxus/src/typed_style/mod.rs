@@ -1,6 +1,7 @@
 //! Zero-string-parse typed style attribute (`TypedStyle`) passed directly through Dioxus
 //! `AttributeValue::Any` into `NveMutationWriter`, writing straight into `NodeStore` word tables.
 
+mod adaptive;
 mod apply;
 mod builders;
 mod clear;
@@ -8,6 +9,7 @@ mod layout_ext;
 mod merge;
 mod paint;
 
+pub use adaptive::{AdaptiveColor, AdaptivePaintSpec};
 pub use builders::{
     parse_flex_align, parse_flex_direction, parse_flex_justify, PendingContainerRule,
     PendingResponsiveRule,
@@ -95,6 +97,7 @@ pub struct TypedStyle {
     pub overflow_anchor: Option<OverflowAnchor>,
     pub object_fit: Option<ImageFit>,
     pub(crate) layout_ext: Option<Box<LayoutExt>>,
+    pub(crate) adaptive_paint: Option<Box<AdaptivePaintSpec>>,
     pub transform: Option<Transform2D>,
     pub background_fill: Option<BackgroundFill>,
     pub show_on: Option<MediaQuery>,
@@ -144,6 +147,7 @@ impl TypedStyle {
             overflow_anchor: None,
             object_fit: None,
             layout_ext: None,
+            adaptive_paint: None,
             transform: None,
             background_fill: None,
             show_on: None,

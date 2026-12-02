@@ -5,6 +5,7 @@
 
 #include <nve/generated/nve_abi.generated.h>
 #include <nve/generated/nve_jni_frame.generated.hpp>
+#include <nve/host/jni_frame_packer.hpp>
 #include <nve/host/owned_events.hpp>
 #include <nve/host/runtime_session.hpp>
 #include <nve/host/value_tree.hpp>
@@ -26,20 +27,6 @@
 #include <vector>
 
 namespace nve::android {
-
-/// `GlobalRef` `DirectByteBuffer` over native memory, recreated only when `(ptr, len)` changes.
-class CachedDirectBuffer {
- public:
-  /// Sets `*out` to the global ref for `[ptr, ptr + len)` (`nullptr` for an empty range). `false`
-  /// on a JNI failure, with the pending exception cleared and `*out == nullptr`.
-  [[nodiscard]] bool sync(JNIEnv* env, const void* ptr, size_t len, jobject* out);
-  void release(JNIEnv* env) noexcept;
-
- private:
-  const void* ptr_ = nullptr;
-  size_t len_ = 0u;
-  jobject ref_ = nullptr;
-};
 
 /// A Java callback target held as a `GlobalRef` with its resolved method.
 struct JavaCallback {
@@ -77,10 +64,7 @@ struct AndroidSurface {
   /// would race the owner); the owner's next `lastError` reports and clears it.
   std::atomic<const char*> refused{nullptr};
   uint32_t surface_id = 1u;
-  std::array<CachedDirectBuffer, nve::jni_frame::SLABS_LEN> slabs{};
-  /// Tables packed by the previous `acquireScene`: only `[table_count, prev_table_count)` slab
-  /// slots need clearing on the next one.
-  uint32_t prev_table_count = 0u;
+  nve::host::jni::JniFramePacker frame_packer;
   /// 64-byte-aligned reusable `NveEvent` scratch slab for `NVEV` v2 dispatch (borrows the Java
   /// direct buffer's byte arena with zero steady-state allocations).
   std::vector<NveEvent, nve::host::AlignedAllocator<NveEvent, NVE_EVENT_ALIGN>> events;
@@ -151,9 +135,7 @@ jstring java_string(JNIEnv* env, const uint8_t* utf8, size_t len);
 
 /// `true` (and the exception cleared) when a JNI call left an exception pending.
 inline bool clear_exception(JNIEnv* env) noexcept {
-  if (!env->ExceptionCheck()) return false;
-  env->ExceptionClear();
-  return true;
+  return nve::host::jni::clear_exception(env);
 }
 
 }  // namespace nve::android

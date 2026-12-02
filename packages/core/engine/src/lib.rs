@@ -11,7 +11,7 @@ pub mod ext;
 pub mod focus;
 pub mod focus_query;
 pub mod hotreload;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "dynamic-loader"))]
 pub mod loader;
 pub mod persistence;
 pub mod profiler;
