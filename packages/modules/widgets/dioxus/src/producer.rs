@@ -51,32 +51,32 @@ impl WidgetEntryState {
 
     /// Creates a state directly from a [`WidgetEntryInput`].
     #[inline]
-    pub fn from_input(input: &WidgetEntryInput) -> Self {
+    pub fn from_input(input: &WidgetEntryInput<'_>) -> Self {
         Self {
-            kind: input.kind.clone(),
+            kind: input.kind.to_owned(),
             family: input.family,
-            config: input.config.clone(),
+            config: input.config.to_vec(),
             effective_epoch_s: input.effective_epoch_s,
-            state_bytes: input.state_bytes.clone(),
+            state_bytes: input.state_bytes.to_vec(),
         }
     }
 
     /// Updates all fields in-place from `input`, preserving allocated string/vec capacities.
     #[inline]
-    pub fn update_from_input(&mut self, input: &WidgetEntryInput) {
+    pub fn update_from_input(&mut self, input: &WidgetEntryInput<'_>) {
         if self.kind != input.kind {
             self.kind.clear();
-            self.kind.push_str(&input.kind);
+            self.kind.push_str(input.kind);
         }
         self.family = input.family;
         if self.config != input.config {
             self.config.clear();
-            self.config.extend_from_slice(&input.config);
+            self.config.extend_from_slice(input.config);
         }
         self.effective_epoch_s = input.effective_epoch_s;
         if self.state_bytes != input.state_bytes {
             self.state_bytes.clear();
-            self.state_bytes.extend_from_slice(&input.state_bytes);
+            self.state_bytes.extend_from_slice(input.state_bytes);
         }
     }
 
@@ -183,7 +183,7 @@ impl DioxusWidgetBatchSession {
 }
 
 impl WidgetBatchSession for DioxusWidgetBatchSession {
-    fn render_entry(&mut self, input: &WidgetEntryInput) -> Result<&NodeStore, WidgetError> {
+    fn render_entry(&mut self, input: &WidgetEntryInput<'_>) -> Result<&NodeStore, WidgetError> {
         self.frame_seq = self.frame_seq.wrapping_add(1).max(1);
         let mut sig = self.entry_signal;
         self.surface.in_root_scope(|| {

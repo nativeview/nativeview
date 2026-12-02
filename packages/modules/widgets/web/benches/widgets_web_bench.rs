@@ -12,8 +12,8 @@ mod native {
     use nve_store::{ChangeSet, NodeId, NodeStore};
     use nve_tables::tables::{register_core_tables, TextContent};
     use nve_widgets::{
-        register_widget_tables, ImageAccentMode, WidgetActionRow, WidgetFamily, WidgetStyleRow,
-        WIDGET_ACTION_CODEC_NVE_CODEC,
+        register_widget_tables, ImageAccentMode, WidgetActionCodec, WidgetActionRow, WidgetFamily,
+        WidgetStyleRow,
     };
     use nve_widgets_web::{
         WidgetPreviewAppearance, WidgetPreviewConfig, WidgetPreviewSurface,
@@ -44,7 +44,7 @@ mod native {
                     action_id: 0x1000_0000_0000_0000 + i,
                     schema_hash: 0x2000_0000_0000_0000 + i,
                     flags: 0,
-                    codec: WIDGET_ACTION_CODEC_NVE_CODEC,
+                    codec: WidgetActionCodec::NveCodec,
                     route: String::new(),
                     payload: vec![1, 2, 3, 4],
                 },

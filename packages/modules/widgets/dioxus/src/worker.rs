@@ -59,9 +59,29 @@ struct CachedSession {
     last_used: Instant,
 }
 
+struct OwnedRenderReq {
+    kind: String,
+    family: WidgetFamily,
+    config: Vec<u8>,
+    effective_epoch_s: i64,
+    state_bytes: Vec<u8>,
+}
+
+impl OwnedRenderReq {
+    fn as_input(&self) -> WidgetEntryInput<'_> {
+        WidgetEntryInput {
+            kind: &self.kind,
+            family: self.family,
+            config: &self.config,
+            effective_epoch_s: self.effective_epoch_s,
+            state_bytes: &self.state_bytes,
+        }
+    }
+}
+
 enum WorkerCmd {
     Render {
-        input: WidgetEntryInput,
+        req: OwnedRenderReq,
         reply: SyncSender<Result<OwnedWidgetFrame, WidgetError>>,
     },
     GetTimeline {
@@ -114,10 +134,16 @@ impl WidgetLocalWorker {
 
     /// Renders `input` on the worker thread (reusing a warm cached session when available) and
     /// returns a heap-pinned, `Send + Sync` [`OwnedWidgetFrame`].
-    pub fn render(&self, input: WidgetEntryInput) -> Result<OwnedWidgetFrame, WidgetError> {
+    pub fn render(&self, input: WidgetEntryInput<'_>) -> Result<OwnedWidgetFrame, WidgetError> {
         let (reply_tx, reply_rx) = mpsc::sync_channel(1);
         self.send_cmd(WorkerCmd::Render {
-            input,
+            req: OwnedRenderReq {
+                kind: input.kind.to_owned(),
+                family: input.family,
+                config: input.config.to_vec(),
+                effective_epoch_s: input.effective_epoch_s,
+                state_bytes: input.state_bytes.to_vec(),
+            },
             reply: reply_tx,
         })?;
         reply_rx
@@ -213,13 +239,17 @@ impl WorkerState {
         Some(self.config.idle_ttl.saturating_sub(elapsed))
     }
 
-    fn render(&mut self, input: &WidgetEntryInput, now: Instant) -> Result<OwnedWidgetFrame, WidgetError> {
+    fn render(
+        &mut self,
+        input: &WidgetEntryInput<'_>,
+        now: Instant,
+    ) -> Result<OwnedWidgetFrame, WidgetError> {
         self.evict_expired(now);
 
         let key = SessionKey {
-            kind: input.kind.clone(),
+            kind: input.kind.to_owned(),
             family: input.family,
-            config: input.config.clone(),
+            config: input.config.to_vec(),
         };
 
         if let Some(pos) = self.cache.iter().position(|e| e.key == key) {
@@ -235,7 +265,7 @@ impl WorkerState {
         self.stats.cache_misses += 1;
         let mut session = self
             .producer
-            .begin_batch(&input.kind, input.family, &input.config)?;
+            .begin_batch(input.kind, input.family, input.config)?;
         let mut publisher = WidgetScenePublisher::new();
         let frame = render_and_snapshot(&mut *session, &mut publisher, input)?;
 
@@ -260,7 +290,7 @@ impl WorkerState {
 fn render_and_snapshot(
     session: &mut dyn WidgetBatchSession,
     publisher: &mut WidgetScenePublisher,
-    input: &WidgetEntryInput,
+    input: &WidgetEntryInput<'_>,
 ) -> Result<OwnedWidgetFrame, WidgetError> {
     let store = session.render_entry(input)?;
     let view = publisher.publish(store)?;
@@ -297,7 +327,8 @@ fn worker_loop(
         };
 
         match cmd {
-            WorkerCmd::Render { input, reply } => {
+            WorkerCmd::Render { req, reply } => {
+                let input = req.as_input();
                 let res = state.render(&input, Instant::now());
                 let _ = reply.send(res);
             }

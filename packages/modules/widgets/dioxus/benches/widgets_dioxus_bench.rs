@@ -48,11 +48,11 @@ mod native {
             .expect("begin batch");
         let mut publisher = WidgetScenePublisher::new();
         let mut input = WidgetEntryInput {
-            kind: "clock".to_owned(),
+            kind: "clock",
             family: WidgetFamily::SystemSmall,
-            config: Vec::new(),
+            config: &[],
             effective_epoch_s: 0,
-            state_bytes: Vec::new(),
+            state_bytes: &[],
         };
 
         // Warm entry 0.
@@ -81,19 +81,19 @@ mod native {
         ));
         let worker = WidgetLocalWorker::spawn(producer).expect("spawn worker");
         let input = WidgetEntryInput {
-            kind: "clock".to_owned(),
+            kind: "clock",
             family: WidgetFamily::SystemSmall,
-            config: Vec::new(),
+            config: &[],
             effective_epoch_s: 0,
-            state_bytes: Vec::new(),
+            state_bytes: &[],
         };
-        let _ = worker.render(input.clone()).expect("warm");
+        let _ = worker.render(input).expect("warm");
 
         c.bench_function("widgets_dioxus_worker_warm_render", |b| {
             let mut tick = 1i64;
             b.iter(|| {
                 tick = tick.wrapping_add(1);
-                let mut req = input.clone();
+                let mut req = input;
                 req.effective_epoch_s = black_box(tick);
                 let frame = worker.render(req).expect("worker render");
                 black_box(frame.frame_id())

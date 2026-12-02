@@ -159,6 +159,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     graph native_build::check_core_zero_native_cxx_graph,
     graph rpc_dag::check_framework_rpc_server_purity,
     graph rpc_dag::check_zero_fnv_crate_dep,
+    graph widgets_guard::check_widgets_appex_lean_dag,
 ];
 
 /// Every registered guard's violations on `idx`, tagged with the guard's name. Guards run in

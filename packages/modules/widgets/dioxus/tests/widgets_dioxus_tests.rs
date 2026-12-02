@@ -19,7 +19,7 @@ use nve_widgets::{
     ImageAccentMode, NveWidgetBatch, WidgetAction, WidgetActionPayload, WidgetActionRequest,
     WidgetActionResult, WidgetActionRouter, WidgetEntryInput, WidgetFamily, WidgetProducer,
     WidgetScenePublisher, WidgetStyle, WidgetTimelineMeta, WIDGET_ACTION_CODEC_NVE_CODEC,
-    WIDGET_ACTION_CODEC_RPC_CBOR, WIDGET_ACTION_TAKES_TOGGLE_BOOL, WIDGET_STYLE_ACCENTABLE,
+    WIDGET_ACTION_TAKES_TOGGLE_BOOL, WIDGET_STYLE_ACCENTABLE,
     WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE, WIDGET_STYLE_PRIVACY_SENSITIVE,
 };
 use nve_widgets_dioxus::{
@@ -143,7 +143,7 @@ fn end_to_end_24_entry_dioxus_producer_publishes_valid_scenes_with_actions_and_s
                 } else if action_id == complete_task_rpc::ACTION_ID {
                     assert_eq!(schema_hash, complete_task_rpc::SCHEMA_HASH);
                     assert_eq!(flags, 0);
-                    assert_eq!(codec, WIDGET_ACTION_CODEC_RPC_CBOR);
+                    assert_eq!(codec, WIDGET_ACTION_CODEC_NVE_CODEC);
                     rpc_action_res_id = payload_res_id;
                     saw_rpc_action = true;
                 }
@@ -205,11 +205,11 @@ fn dioxus_batch_session_reuses_slabs_with_bounded_steady_state_allocs() {
     let mut publisher = WidgetScenePublisher::new();
 
     let mut input = WidgetEntryInput {
-        kind: "clock".to_owned(),
+        kind: "clock",
         family: WidgetFamily::SystemSmall,
-        config: Vec::new(),
+        config: &[],
         effective_epoch_s: 0,
-        state_bytes: Vec::new(),
+        state_bytes: &[],
     };
 
     // Warm up entries 0..4 (entry 0 builds VDOM + NodeStore; 1..4 warm slab capacities).

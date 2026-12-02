@@ -9,8 +9,8 @@ use nve_engine::StoreBackend;
 use nve_store::{ChangeSet, NodeId, NodeStore, Rgba};
 use nve_tables::tables::{register_core_tables, TextContent};
 use nve_widgets::{
-    register_widget_tables, ImageAccentMode, WidgetAction, WidgetActionRow, WidgetFamily,
-    WidgetStyle, WidgetStyleRow, WIDGET_ACTION_CODEC_NVE_CODEC, WIDGET_ACTION_OPENS_APP,
+    register_widget_tables, ImageAccentMode, WidgetAction, WidgetActionCodec, WidgetActionRow,
+    WidgetFamily, WidgetStyle, WidgetStyleRow, WIDGET_ACTION_OPENS_APP,
     WIDGET_ACTION_TAKES_TOGGLE_BOOL,
 };
 use nve_widgets_web::{
@@ -62,7 +62,7 @@ fn widget_web_system_ssr_and_dom_commit_update_and_detach_parity() {
             action_id: 0x00ab_cdef_1234_5678,
             schema_hash: 0x1111_2222_3333_4444,
             flags: WIDGET_ACTION_TAKES_TOGGLE_BOOL | WIDGET_ACTION_OPENS_APP,
-            codec: WIDGET_ACTION_CODEC_NVE_CODEC,
+            codec: WidgetActionCodec::NveCodec,
             route: "/todos/42".to_owned(),
             payload: vec![1, 2, 3],
         }
@@ -130,7 +130,7 @@ fn widget_web_system_ssr_and_dom_commit_update_and_detach_parity() {
             action_id: 0x00ab_cdef_1234_5678,
             schema_hash: 0x1111_2222_3333_4444,
             flags: 0,
-            codec: WIDGET_ACTION_CODEC_NVE_CODEC,
+            codec: WidgetActionCodec::NveCodec,
             route: String::new(),
             payload: vec![1, 2, 3],
         }

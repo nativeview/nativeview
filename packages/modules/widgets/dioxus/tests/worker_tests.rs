@@ -39,19 +39,20 @@ fn widget_local_worker_concurrent_multi_thread_and_lru_idle_eviction() {
             };
             for step in 0..6u8 {
                 let hour = tid * 6 + step;
+                let state_bytes = TodoState {
+                    hour,
+                    done: step % 2 == 0,
+                    completed_clicks: 0,
+                }
+                .encode_to_vec()
+                .expect("encode");
                 let frame = w
                     .render(WidgetEntryInput {
-                        kind: "todos".to_owned(),
+                        kind: "todos",
                         family,
-                        config: Vec::new(),
+                        config: &[],
                         effective_epoch_s: i64::from(hour) * 3600,
-                        state_bytes: TodoState {
-                            hour,
-                            done: step % 2 == 0,
-                            completed_clicks: 0,
-                        }
-                        .encode_to_vec()
-                        .expect("encode"),
+                        state_bytes: &state_bytes,
                     })
                     .expect("worker render");
 
@@ -81,13 +82,14 @@ fn widget_local_worker_concurrent_multi_thread_and_lru_idle_eviction() {
     );
 
     // Adding a 3rd distinct key (`SystemLarge`) must LRU-evict 1 cached session (`max = 2`).
+    let default_state = TodoState::default().encode_to_vec().expect("encode");
     let large_frame = worker
         .render(WidgetEntryInput {
-            kind: "todos".to_owned(),
+            kind: "todos",
             family: WidgetFamily::SystemLarge,
-            config: b"cfg-large".to_vec(),
+            config: b"cfg-large",
             effective_epoch_s: 0,
-            state_bytes: TodoState::default().encode_to_vec().expect("encode"),
+            state_bytes: &default_state,
         })
         .expect("render 3rd key");
     let _ = RustSceneReader::open(large_frame.scene_view()).expect("valid 3rd key frame");
