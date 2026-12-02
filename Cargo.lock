@@ -4702,12 +4702,49 @@ dependencies = [
 ]
 
 [[package]]
+name = "nve-widgets-dioxus"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "dioxus-core",
+ "dioxus-core-macro",
+ "dioxus-signals",
+ "minicbor",
+ "nve-abi",
+ "nve-codec",
+ "nve-dioxus",
+ "nve-engine",
+ "nve-query",
+ "nve-query-dioxus",
+ "nve-rpc",
+ "nve-store",
+ "nve-tables",
+ "nve-test-support",
+ "nve-toggle",
+ "nve-ui",
+ "nve-widgets",
+ "nve-widgets-macros",
+]
+
+[[package]]
 name = "nve-widgets-macros"
 version = "0.1.0"
 dependencies = [
  "nve-hash",
  "proc-macro2",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "nve-widgets-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-backend-web",
+ "nve-engine",
+ "nve-store",
+ "nve-tables",
+ "nve-widgets",
 ]
 
 [[package]]

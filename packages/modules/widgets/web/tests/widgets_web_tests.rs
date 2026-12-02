@@ -1,0 +1,272 @@
+//! Tests for `nve-widgets-web`:
+//! - `WidgetWebSystem` SSR + live DOM commit/update/clear/detach parity for `nve.widget.style`
+//!   and `nve.widget.action`.
+//! - Multi-family (`SystemSmall`..`AccessoryInline` + Live Activity) × Light/Dark/Tinted ×
+//!   privacy-sensitive Studio preview matrix.
+
+use nve_backend_web::WebBackend;
+use nve_engine::StoreBackend;
+use nve_store::{ChangeSet, NodeId, NodeStore, Rgba};
+use nve_tables::tables::{register_core_tables, TextContent};
+use nve_widgets::{
+    register_widget_tables, ImageAccentMode, WidgetAction, WidgetActionRow, WidgetFamily,
+    WidgetStyle, WidgetStyleRow, WIDGET_ACTION_CODEC_NVE_CODEC, WIDGET_ACTION_OPENS_APP,
+    WIDGET_ACTION_TAKES_TOGGLE_BOOL,
+};
+use nve_widgets_web::{
+    dimensions_for_family, family_attr_value, format_hex_u64_stack, WidgetPreviewAppearance,
+    WidgetPreviewConfig, WidgetPreviewSurface, WidgetWebSystem, ATTR_ACCENTABLE, ATTR_ACTION_ID,
+    ATTR_ACTION_OPENS_APP, ATTR_ACTION_ROUTE, ATTR_ACTION_TOGGLE, ATTR_CONTAINER_SHAPE,
+    ATTR_IMAGE_ACCENT, ATTR_PRIVACY_SENSITIVE, WIDGET_PREVIEW_CSS,
+};
+
+fn init_tables() {
+    register_core_tables();
+    register_widget_tables();
+}
+
+#[test]
+fn stack_hex_formatter_matches_lowercase_u64_hex() {
+    assert_eq!(&format_hex_u64_stack(0), b"0000000000000000");
+    assert_eq!(
+        &format_hex_u64_stack(0x0123_4567_89ab_cdef),
+        b"0123456789abcdef"
+    );
+    assert_eq!(&format_hex_u64_stack(u64::MAX), b"ffffffffffffffff");
+}
+
+#[test]
+fn widget_web_system_ssr_and_dom_commit_update_and_detach_parity() {
+    init_tables();
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let styled = tx.create();
+    let action_node = tx.create();
+    tx.set_children(NodeId::ROOT, &[styled, action_node]);
+    tx.edit::<TextContent>(styled).text("Sensitive balance");
+    tx.edit::<TextContent>(action_node).text("Toggle");
+
+    WidgetStyleRow::write(
+        &mut tx,
+        styled,
+        &WidgetStyleRow::new()
+            .accentable(true)
+            .privacy_sensitive(true)
+            .container_relative_shape(true)
+            .image_accent_mode(ImageAccentMode::AccentedDesaturated),
+    );
+    assert!(WidgetActionRow::write(
+        &mut tx,
+        action_node,
+        &WidgetActionRow {
+            action_id: 0x00ab_cdef_1234_5678,
+            schema_hash: 0x1111_2222_3333_4444,
+            flags: WIDGET_ACTION_TAKES_TOGGLE_BOOL | WIDGET_ACTION_OPENS_APP,
+            codec: WIDGET_ACTION_CODEC_NVE_CODEC,
+            route: "/todos/42".to_owned(),
+            payload: vec![1, 2, 3],
+        }
+    ));
+    let mut changes = ChangeSet::default();
+    tx.commit_into(&mut changes);
+
+    let mut web = WebBackend::new();
+    WidgetWebSystem::register(&mut web);
+
+    // 1. SSR output contains all expected attributes.
+    let html = web.render_html(&store);
+    assert!(html.contains("data-nve-widget-accentable=\"true\""), "{html}");
+    assert!(html.contains("data-nve-widget-privacy-sensitive=\"true\""), "{html}");
+    assert!(html.contains("data-nve-widget-container-shape=\"true\""), "{html}");
+    assert!(
+        html.contains("data-nve-widget-image-accent=\"accented-desaturated\""),
+        "{html}"
+    );
+    assert!(
+        html.contains("data-nve-widget-action-id=\"00abcdef12345678\""),
+        "{html}"
+    );
+    assert!(html.contains("data-nve-widget-action-toggle=\"true\""), "{html}");
+    assert!(html.contains("data-nve-widget-action-opens-app=\"true\""), "{html}");
+    assert!(html.contains("data-nve-widget-action-route=\"/todos/42\""), "{html}");
+
+    // 2. Live DOM commit matches SSR attributes identically.
+    web.commit(&store, &changes).expect("initial commit");
+    let styled_attrs = web.renderer().plugin_attrs(styled);
+    assert!(styled_attrs.iter().any(|(k, v)| k == ATTR_ACCENTABLE && v == "true"));
+    assert!(styled_attrs.iter().any(|(k, v)| k == ATTR_PRIVACY_SENSITIVE && v == "true"));
+    assert!(styled_attrs.iter().any(|(k, v)| k == ATTR_CONTAINER_SHAPE && v == "true"));
+    assert!(
+        styled_attrs
+            .iter()
+            .any(|(k, v)| k == ATTR_IMAGE_ACCENT && v == "accented-desaturated")
+    );
+
+    let act_attrs = web.renderer().plugin_attrs(action_node);
+    assert!(
+        act_attrs
+            .iter()
+            .any(|(k, v)| k == ATTR_ACTION_ID && v == "00abcdef12345678")
+    );
+    assert!(act_attrs.iter().any(|(k, v)| k == ATTR_ACTION_TOGGLE && v == "true"));
+    assert!(act_attrs.iter().any(|(k, v)| k == ATTR_ACTION_OPENS_APP && v == "true"));
+    assert!(act_attrs.iter().any(|(k, v)| k == ATTR_ACTION_ROUTE && v == "/todos/42"));
+
+    // 3. Clearing individual flags / reverting ImageAccentMode::Auto removes stale attrs.
+    let mut tx2 = store.tx();
+    WidgetStyleRow::write(
+        &mut tx2,
+        styled,
+        &WidgetStyleRow::new()
+            .accentable(true)
+            .privacy_sensitive(false)
+            .container_relative_shape(false)
+            .image_accent_mode(ImageAccentMode::Auto),
+    );
+    assert!(WidgetActionRow::write(
+        &mut tx2,
+        action_node,
+        &WidgetActionRow {
+            action_id: 0x00ab_cdef_1234_5678,
+            schema_hash: 0x1111_2222_3333_4444,
+            flags: 0,
+            codec: WIDGET_ACTION_CODEC_NVE_CODEC,
+            route: String::new(),
+            payload: vec![1, 2, 3],
+        }
+    ));
+    let mut changes2 = ChangeSet::default();
+    tx2.commit_into(&mut changes2);
+    web.commit(&store, &changes2).expect("update commit");
+
+    let styled_after = web.renderer().plugin_attrs(styled);
+    assert!(styled_after.iter().any(|(k, v)| k == ATTR_ACCENTABLE && v == "true"));
+    assert!(!styled_after.iter().any(|(k, _)| k == ATTR_PRIVACY_SENSITIVE));
+    assert!(!styled_after.iter().any(|(k, _)| k == ATTR_CONTAINER_SHAPE));
+    assert!(!styled_after.iter().any(|(k, _)| k == ATTR_IMAGE_ACCENT));
+
+    let act_after = web.renderer().plugin_attrs(action_node);
+    assert!(
+        act_after
+            .iter()
+            .any(|(k, v)| k == ATTR_ACTION_ID && v == "00abcdef12345678")
+    );
+    assert!(!act_after.iter().any(|(k, _)| k == ATTR_ACTION_TOGGLE));
+    assert!(!act_after.iter().any(|(k, _)| k == ATTR_ACTION_OPENS_APP));
+    assert!(!act_after.iter().any(|(k, _)| k == ATTR_ACTION_ROUTE));
+
+    // SSR also matches the cleared state.
+    let html2 = web.render_html(&store);
+    assert!(html2.contains("data-nve-widget-accentable=\"true\""), "{html2}");
+    assert!(!html2.contains("data-nve-widget-privacy-sensitive"), "{html2}");
+    assert!(!html2.contains("data-nve-widget-image-accent"), "{html2}");
+    assert!(!html2.contains("data-nve-widget-action-route"), "{html2}");
+
+    // 4. Detaching both tables removes every owned attribute cleanly.
+    let mut tx3 = store.tx();
+    tx3.detach::<WidgetStyle>(styled);
+    tx3.detach::<WidgetAction>(action_node);
+    let mut changes3 = ChangeSet::default();
+    tx3.commit_into(&mut changes3);
+    web.commit(&store, &changes3).expect("detach commit");
+
+    assert!(web.renderer().plugin_attrs(styled).is_empty());
+    assert!(web.renderer().plugin_attrs(action_node).is_empty());
+}
+
+#[test]
+fn preview_surface_renders_multi_family_light_dark_tinted_and_privacy_matrix() {
+    init_tables();
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let label = tx.create();
+    tx.set_children(NodeId::ROOT, &[label]);
+    tx.edit::<TextContent>(label).text("$12,345.67");
+    WidgetStyleRow::write(
+        &mut tx,
+        label,
+        &WidgetStyleRow::new()
+            .accentable(true)
+            .privacy_sensitive(true)
+            .image_accent_mode(ImageAccentMode::Desaturated),
+    );
+    let mut changes = ChangeSet::default();
+    tx.commit_into(&mut changes);
+
+    let mut surface = WidgetPreviewSurface::new(WidgetPreviewConfig::new(WidgetFamily::SystemSmall));
+    surface.commit(&store, &changes).expect("commit preview store");
+
+    let families = [
+        WidgetFamily::SystemSmall,
+        WidgetFamily::SystemMedium,
+        WidgetFamily::SystemLarge,
+        WidgetFamily::SystemExtraLarge,
+        WidgetFamily::AccessoryCircular,
+        WidgetFamily::AccessoryRectangular,
+        WidgetFamily::AccessoryInline,
+    ];
+    let appearances = [
+        WidgetPreviewAppearance::Light,
+        WidgetPreviewAppearance::Dark,
+        WidgetPreviewAppearance::Tinted,
+    ];
+
+    let mut configs = Vec::new();
+    for &fam in &families {
+        let dims = dimensions_for_family(fam);
+        assert!(dims.width_px > 0.0 && dims.height_px > 0.0 && dims.corner_radius_px > 0.0);
+        for &app in &appearances {
+            configs.push(
+                WidgetPreviewConfig::new(fam)
+                    .with_appearance(app)
+                    .with_privacy_redacted(app == WidgetPreviewAppearance::Tinted)
+                    .with_accent_color(Rgba::rgb(96, 165, 250)),
+            );
+        }
+    }
+
+    let matrix = surface.render_preview_matrix(&store, &configs);
+    assert_eq!(matrix.len(), families.len() * appearances.len());
+
+    for (cfg, html) in &matrix {
+        let fam_slug = family_attr_value(cfg.family);
+        let app_slug = cfg.appearance.as_attr_value();
+        let dims = cfg.dimensions();
+
+        assert!(html.contains("data-nve-widget-preview=\"true\""), "{html}");
+        assert!(
+            html.contains(&format!("data-nve-widget-family=\"{fam_slug}\"")),
+            "{html}"
+        );
+        assert!(
+            html.contains(&format!("data-nve-widget-appearance=\"{app_slug}\"")),
+            "{html}"
+        );
+        assert!(
+            html.contains(&format!("width:{}px;height:{}px;", dims.width_px, dims.height_px)),
+            "{html}"
+        );
+        assert!(html.contains("$12,345.67"), "{html}");
+        assert!(html.contains("data-nve-widget-privacy-sensitive=\"true\""), "{html}");
+        assert!(
+            html.contains("data-nve-widget-image-accent=\"desaturated\""),
+            "{html}"
+        );
+
+        if cfg.privacy_redacted {
+            assert!(
+                html.contains("data-nve-widget-privacy-redacted=\"true\""),
+                "{html}"
+            );
+        } else {
+            assert!(!html.contains("data-nve-widget-privacy-redacted"), "{html}");
+        }
+    }
+
+    // Verify stylesheet covers all three appearances and privacy redaction rules.
+    assert!(WIDGET_PREVIEW_CSS.contains("data-nve-widget-appearance=\"light\""));
+    assert!(WIDGET_PREVIEW_CSS.contains("data-nve-widget-appearance=\"dark\""));
+    assert!(WIDGET_PREVIEW_CSS.contains("data-nve-widget-appearance=\"tinted\""));
+    assert!(WIDGET_PREVIEW_CSS.contains("data-nve-widget-privacy-redacted=\"true\""));
+    assert_eq!(WidgetPreviewSurface::preview_stylesheet(), WIDGET_PREVIEW_CSS);
+}

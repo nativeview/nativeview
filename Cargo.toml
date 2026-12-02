@@ -110,7 +110,9 @@ members = [
     "packages/modules/webview",
     "packages/modules/webview/web",
     "packages/modules/widgets",
+    "packages/modules/widgets/dioxus",
     "packages/modules/widgets/macros",
+    "packages/modules/widgets/web",
     "examples/kitchen-sink",
     "examples/studio-workspace",
     "examples/studio-workspace/server",
@@ -244,7 +246,9 @@ nve-web-html-web = { version = "0.1.0", path = "packages/modules/web-html/web" }
 nve-webview = { version = "0.1.0", path = "packages/modules/webview" }
 nve-webview-web = { version = "0.1.0", path = "packages/modules/webview/web" }
 nve-widgets = { version = "0.1.0", path = "packages/modules/widgets" }
+nve-widgets-dioxus = { version = "0.1.0", path = "packages/modules/widgets/dioxus" }
 nve-widgets-macros = { version = "0.1.0", path = "packages/modules/widgets/macros" }
+nve-widgets-web = { version = "0.1.0", path = "packages/modules/widgets/web" }
 nve-example-kitchen-sink = { version = "0.1.0", path = "examples/kitchen-sink", default-features = false }
 nve-studio-workspace = { version = "0.1.0", path = "examples/studio-workspace", default-features = false }
 nve-example-issues-api = { version = "0.1.0", path = "examples/fullstack-issues/api" }

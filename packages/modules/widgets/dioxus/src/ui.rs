@@ -1,0 +1,468 @@
+//! Ergonomic `nve-ui` & Dioxus integration for `nve.widget.style` and `nve.widget.action`.
+//!
+//! - [`widget_style()`] / [`WidgetStyleBuilder`] / [`widget_style_attr`]: zero-wrapper attachment
+//!   of `nve.widget.style` hints onto any `nve-ui` component (`Card { nve_table: widget_style().accentable().into(), ... }`).
+//! - [`PressAction`] / [`ToggleAction`] adapters converting `#[widget_action]` and `#[widget_rpc]`
+//!   handles into `nve_dioxus::PressAction` and `nve_dioxus::ToggleAction`, attaching
+//!   `nve.widget.action` with canonical [`nve_widgets::WidgetActionPayload`] resources plus
+//!   optional app-mode [`WidgetDomain::apply`] or (`app-rpc` feature) `DioxusQueryBridge` dispatch.
+
+use std::rc::Rc;
+
+use dioxus_core::{AttributeValue, IntoAttributeValue};
+use dioxus_signals::{Signal, WritableExt};
+use nve_dioxus::{table_attr, PressAction, TableAttr, ToggleAction};
+use nve_store::{NodeId, Transaction};
+use nve_widgets::{
+    ImageAccentMode, IntoRpcIntent, RpcWidgetIntent, WidgetAction, WidgetActionBinding,
+    WidgetActionCall, WidgetActionRow, WidgetDomain, WidgetRpcCall, WidgetStyle, WidgetStyleRow,
+    WidgetToggleActionCall, WidgetToggleRpcCall,
+};
+
+#[cfg(feature = "app-rpc")]
+use nve_query::OptimisticTx;
+#[cfg(feature = "app-rpc")]
+use nve_query_dioxus::DioxusQueryBridge;
+#[cfg(feature = "app-rpc")]
+use nve_rpc::{Action as RpcAction, CborCodec, Procedure, RpcCodec};
+
+/// Converts a [`WidgetStyleRow`] into a value-diffing [`TableAttr`] for `nve.widget.style`.
+///
+/// Equal rows across renders skip rewriting; removing the attribute detaches `nve.widget.style`.
+#[inline]
+pub fn widget_style_attr(row: WidgetStyleRow) -> TableAttr {
+    table_attr::<WidgetStyle, WidgetStyleRow>(row, WidgetStyleRow::write)
+}
+
+/// Fluent builder for `nve.widget.style` (`nve_table: widget_style().accentable().into()`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WidgetStyleBuilder {
+    row: WidgetStyleRow,
+}
+
+/// Starts a fluent [`WidgetStyleBuilder`] for attaching `nve.widget.style` onto any `nve-ui`
+/// component or raw RSX element without wrapper views.
+#[inline]
+pub const fn widget_style() -> WidgetStyleBuilder {
+    WidgetStyleBuilder {
+        row: WidgetStyleRow::new(),
+    }
+}
+
+impl WidgetStyleBuilder {
+    /// Creates a builder seeded from an existing [`WidgetStyleRow`].
+    #[inline]
+    pub const fn from_row(row: WidgetStyleRow) -> Self {
+        Self { row }
+    }
+
+    /// Marks this node accentable in iOS 18+ tinted/accented widget modes.
+    #[inline]
+    pub const fn accentable(self) -> Self {
+        self.accentable_if(true)
+    }
+
+    /// Conditionally sets the `WIDGET_STYLE_ACCENTABLE` bit.
+    #[inline]
+    pub const fn accentable_if(mut self, enabled: bool) -> Self {
+        self.row = self.row.accentable(enabled);
+        self
+    }
+
+    /// Marks this node privacy-sensitive (redacted on locked Lock Screens).
+    #[inline]
+    pub const fn privacy_sensitive(self) -> Self {
+        self.privacy_sensitive_if(true)
+    }
+
+    /// Conditionally sets the `WIDGET_STYLE_PRIVACY_SENSITIVE` bit.
+    #[inline]
+    pub const fn privacy_sensitive_if(mut self, enabled: bool) -> Self {
+        self.row = self.row.privacy_sensitive(enabled);
+        self
+    }
+
+    /// Opts this node into OS container-relative corner rounding.
+    #[inline]
+    pub const fn container_relative_shape(self) -> Self {
+        self.container_relative_shape_if(true)
+    }
+
+    /// Conditionally sets the `WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE` bit.
+    #[inline]
+    pub const fn container_relative_shape_if(mut self, enabled: bool) -> Self {
+        self.row = self.row.container_relative_shape(enabled);
+        self
+    }
+
+    /// Sets the tinted/accented image rendering mode.
+    #[inline]
+    pub const fn image_accent_mode(mut self, mode: ImageAccentMode) -> Self {
+        self.row = self.row.image_accent_mode(mode);
+        self
+    }
+
+    /// Extracts the built [`WidgetStyleRow`].
+    #[inline]
+    pub const fn into_row(self) -> WidgetStyleRow {
+        self.row
+    }
+
+    /// Converts this builder into a [`TableAttr`].
+    #[inline]
+    pub fn to_table_attr(self) -> TableAttr {
+        widget_style_attr(self.row)
+    }
+}
+
+impl From<WidgetStyleBuilder> for TableAttr {
+    #[inline]
+    fn from(builder: WidgetStyleBuilder) -> Self {
+        builder.to_table_attr()
+    }
+}
+
+impl IntoAttributeValue for WidgetStyleBuilder {
+    #[inline]
+    fn into_value(self) -> AttributeValue {
+        self.to_table_attr().into_value()
+    }
+}
+
+fn write_widget_action_row(tx: &mut Transaction<'_>, node: NodeId, row: &WidgetActionRow) {
+    let _ = WidgetActionRow::write(tx, node, row);
+}
+
+/// Converts a [`WidgetActionRow`] into a value-diffing [`TableAttr`] writing `nve.widget.action`
+/// and its canonical [`nve_widgets::WidgetActionPayload`] resource onto `NodeStore`.
+#[inline]
+pub fn widget_action_attr(row: WidgetActionRow) -> TableAttr {
+    table_attr::<WidgetAction, WidgetActionRow>(row, write_widget_action_row)
+}
+
+type DomainDispatchFn<Op> = Rc<dyn Fn(&Op)>;
+
+/// App-mode Dioxus context dispatcher applying [`WidgetDomain::Op`] mutations synchronously onto
+/// the app's live state store.
+pub struct WidgetDomainDispatcher<D: WidgetDomain> {
+    dispatch: DomainDispatchFn<D::Op>,
+}
+
+impl<D: WidgetDomain> Clone for WidgetDomainDispatcher<D> {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self {
+            dispatch: Rc::clone(&self.dispatch),
+        }
+    }
+}
+
+impl<D: WidgetDomain> WidgetDomainDispatcher<D> {
+    /// Creates a dispatcher backed by an arbitrary app-mode sink closure.
+    #[inline]
+    pub fn new(dispatch: impl Fn(&D::Op) + 'static) -> Self {
+        Self {
+            dispatch: Rc::new(dispatch),
+        }
+    }
+
+    /// Creates a dispatcher mutating a live Dioxus `Signal<D>` via [`WidgetDomain::apply`].
+    #[inline]
+    pub fn from_signal(state: Signal<D>) -> Self {
+        Self::new(move |op| {
+            let mut sig = state;
+            sig.write().apply(op);
+        })
+    }
+
+    /// Dispatches `op` into the app's live domain store.
+    #[inline]
+    pub fn dispatch(&self, op: &D::Op) {
+        (self.dispatch)(op);
+    }
+}
+
+/// Provides a [`WidgetDomainDispatcher<D>`] backed by `state` into the current Dioxus scope so
+/// `press_action_for_domain::<D>` and `toggle_action_for_domain::<D>` dispatch into app state.
+#[inline]
+pub fn provide_widget_domain<D: WidgetDomain>(state: Signal<D>) -> WidgetDomainDispatcher<D> {
+    let dispatcher = WidgetDomainDispatcher::from_signal(state);
+    dioxus_core::provide_context(dispatcher.clone());
+    dispatcher
+}
+
+/// Provides a custom [`WidgetDomainDispatcher<D>`] into the current Dioxus scope.
+#[inline]
+pub fn provide_widget_domain_dispatcher<D: WidgetDomain>(dispatcher: WidgetDomainDispatcher<D>) {
+    dioxus_core::provide_context(dispatcher);
+}
+
+/// Converts a local `#[widget_action]` press handle into a table-only [`PressAction`] (widget mode).
+#[inline]
+pub fn press_action<Op: 'static>(call: WidgetActionCall<Op>) -> PressAction {
+    PressAction::table_only(widget_action_attr(call.to_action_row()))
+}
+
+/// Converts a local `#[widget_action]` press handle into a [`PressAction`] with an explicit
+/// app-mode `on_op` callback.
+#[inline]
+pub fn press_action_with<Op: 'static>(
+    call: WidgetActionCall<Op>,
+    on_op: impl Fn(Op) + 'static,
+) -> PressAction {
+    let attr = widget_action_attr(call.to_action_row());
+    PressAction::new(attr, move || {
+        if let Ok(op) = call.invoke() {
+            on_op(op);
+        }
+    })
+}
+
+/// Converts a local `#[widget_action]` press handle into a [`PressAction`] that attaches
+/// `nve.widget.action` AND dispatches into a contextual [`WidgetDomainDispatcher<D>`] in app mode
+/// via non-hook `try_consume_context` inside the invoke closure (safe inside loops).
+#[inline]
+pub fn press_action_for_domain<D: WidgetDomain>(call: WidgetActionCall<D::Op>) -> PressAction {
+    let attr = widget_action_attr(call.to_action_row());
+    PressAction::new(attr, move || {
+        if let Some(dispatcher) = dioxus_core::try_consume_context::<WidgetDomainDispatcher<D>>()
+            && let Ok(op) = call.invoke()
+        {
+            dispatcher.dispatch(&op);
+        }
+    })
+}
+
+/// Converts a local `#[widget_action]` toggle handle into a table-only [`ToggleAction`] (widget mode).
+#[inline]
+pub fn toggle_action<Op: 'static>(call: WidgetToggleActionCall<Op>) -> ToggleAction {
+    ToggleAction::table_only(widget_action_attr(call.to_action_row()))
+}
+
+/// Converts a local `#[widget_action]` toggle handle into a [`ToggleAction`] with an explicit
+/// app-mode `on_op` callback.
+#[inline]
+pub fn toggle_action_with<Op: 'static>(
+    call: WidgetToggleActionCall<Op>,
+    on_op: impl Fn(Op) + 'static,
+) -> ToggleAction {
+    let attr = widget_action_attr(call.to_action_row());
+    ToggleAction::new(attr, move |checked| {
+        if let Ok(op) = call.invoke(checked) {
+            on_op(op);
+        }
+    })
+}
+
+/// Converts a local `#[widget_action]` toggle handle into a [`ToggleAction`] that attaches
+/// `nve.widget.action` AND dispatches into a contextual [`WidgetDomainDispatcher<D>`] in app mode
+/// via non-hook `try_consume_context` inside the invoke closure (safe inside loops).
+#[inline]
+pub fn toggle_action_for_domain<D: WidgetDomain>(
+    call: WidgetToggleActionCall<D::Op>,
+) -> ToggleAction {
+    let attr = widget_action_attr(call.to_action_row());
+    ToggleAction::new(attr, move |checked| {
+        if let Some(dispatcher) = dioxus_core::try_consume_context::<WidgetDomainDispatcher<D>>()
+            && let Ok(op) = call.invoke(checked)
+        {
+            dispatcher.dispatch(&op);
+        }
+    })
+}
+
+/// Converts a `#[widget_rpc]` press handle into a table-only [`PressAction`] (widget mode, zero
+/// `nve-query` / `tokio` dependency).
+#[inline]
+pub fn rpc_press_action<I: IntoRpcIntent>(call: WidgetRpcCall<I>) -> PressAction {
+    PressAction::table_only(widget_action_attr(call.to_action_row()))
+}
+
+/// Converts a `#[widget_rpc]` press handle into a [`PressAction`] with a custom app-mode handler.
+#[inline]
+pub fn rpc_press_action_with<I: IntoRpcIntent>(
+    call: WidgetRpcCall<I>,
+    on_intent: impl Fn(RpcWidgetIntent<I::Proc, I::Op>) + 'static,
+) -> PressAction {
+    let attr = widget_action_attr(call.to_action_row());
+    PressAction::new(attr, move || {
+        if let Ok(intent) = call.invoke() {
+            on_intent(intent.into_rpc_intent());
+        }
+    })
+}
+
+/// Converts a `#[widget_rpc]` toggle handle into a table-only [`ToggleAction`] (widget mode).
+#[inline]
+pub fn rpc_toggle_action<I: IntoRpcIntent>(call: WidgetToggleRpcCall<I>) -> ToggleAction {
+    ToggleAction::table_only(widget_action_attr(call.to_action_row()))
+}
+
+/// Converts a `#[widget_rpc]` toggle handle into a [`ToggleAction`] with a custom app-mode handler.
+#[inline]
+pub fn rpc_toggle_action_with<I: IntoRpcIntent>(
+    call: WidgetToggleRpcCall<I>,
+    on_intent: impl Fn(RpcWidgetIntent<I::Proc, I::Op>) + 'static,
+) -> ToggleAction {
+    let attr = widget_action_attr(call.to_action_row());
+    ToggleAction::new(attr, move |checked| {
+        if let Ok(intent) = call.invoke(checked) {
+            on_intent(intent.into_rpc_intent());
+        }
+    })
+}
+
+/// App-mode `#[widget_rpc]` press adapter executing through `DioxusQueryBridge` via non-hook
+/// `try_consume_context::<DioxusQueryBridge>()` inside the invoke closure (safe in loops).
+#[cfg(feature = "app-rpc")]
+pub fn rpc_press_action_app<I>(call: WidgetRpcCall<I>) -> PressAction
+where
+    I: IntoRpcIntent,
+    I::Proc: Procedure<Effect = RpcAction>,
+    CborCodec: RpcCodec<<I::Proc as Procedure>::Args>
+        + RpcCodec<<I::Proc as Procedure>::Output>
+        + RpcCodec<<I::Proc as Procedure>::Error>,
+{
+    rpc_press_action_app_optimistic(call, |_, _| {})
+}
+
+/// App-mode `#[widget_rpc]` press adapter applying an optimistic `OptimisticTx` patch derived from
+/// `RpcWidgetIntent::optimistic` synchronously before spawning the RPC via `DioxusQueryBridge`.
+#[cfg(feature = "app-rpc")]
+pub fn rpc_press_action_app_optimistic<I, Opt>(
+    call: WidgetRpcCall<I>,
+    optimistic: Opt,
+) -> PressAction
+where
+    I: IntoRpcIntent,
+    I::Proc: Procedure<Effect = RpcAction>,
+    CborCodec: RpcCodec<<I::Proc as Procedure>::Args>
+        + RpcCodec<<I::Proc as Procedure>::Output>
+        + RpcCodec<<I::Proc as Procedure>::Error>,
+    Opt: Fn(&I::Op, &mut OptimisticTx<'_, CborCodec>) + 'static,
+{
+    let attr = widget_action_attr(call.to_action_row());
+    let optimistic = Rc::new(optimistic);
+    PressAction::new(attr, move || {
+        let Some(bridge) = dioxus_core::try_consume_context::<DioxusQueryBridge>() else {
+            return;
+        };
+        let Ok(raw_intent) = call.invoke() else {
+            return;
+        };
+        let intent = raw_intent.into_rpc_intent();
+        dispatch_rpc_intent_via_bridge::<I, Opt>(&bridge, intent, &optimistic);
+    })
+}
+
+/// App-mode `#[widget_rpc]` toggle adapter executing through `DioxusQueryBridge` via non-hook
+/// `try_consume_context::<DioxusQueryBridge>()` inside the invoke closure (safe in loops).
+#[cfg(feature = "app-rpc")]
+pub fn rpc_toggle_action_app<I>(call: WidgetToggleRpcCall<I>) -> ToggleAction
+where
+    I: IntoRpcIntent,
+    I::Proc: Procedure<Effect = RpcAction>,
+    CborCodec: RpcCodec<<I::Proc as Procedure>::Args>
+        + RpcCodec<<I::Proc as Procedure>::Output>
+        + RpcCodec<<I::Proc as Procedure>::Error>,
+{
+    rpc_toggle_action_app_optimistic(call, |_, _| {})
+}
+
+/// App-mode `#[widget_rpc]` toggle adapter applying an optimistic `OptimisticTx` patch derived
+/// from `RpcWidgetIntent::optimistic` synchronously before spawning the RPC via `DioxusQueryBridge`.
+#[cfg(feature = "app-rpc")]
+pub fn rpc_toggle_action_app_optimistic<I, Opt>(
+    call: WidgetToggleRpcCall<I>,
+    optimistic: Opt,
+) -> ToggleAction
+where
+    I: IntoRpcIntent,
+    I::Proc: Procedure<Effect = RpcAction>,
+    CborCodec: RpcCodec<<I::Proc as Procedure>::Args>
+        + RpcCodec<<I::Proc as Procedure>::Output>
+        + RpcCodec<<I::Proc as Procedure>::Error>,
+    Opt: Fn(&I::Op, &mut OptimisticTx<'_, CborCodec>) + 'static,
+{
+    let attr = widget_action_attr(call.to_action_row());
+    let optimistic = Rc::new(optimistic);
+    ToggleAction::new(attr, move |checked| {
+        let Some(bridge) = dioxus_core::try_consume_context::<DioxusQueryBridge>() else {
+            return;
+        };
+        let Ok(raw_intent) = call.invoke(checked) else {
+            return;
+        };
+        let intent = raw_intent.into_rpc_intent();
+        dispatch_rpc_intent_via_bridge::<I, Opt>(&bridge, intent, &optimistic);
+    })
+}
+
+#[cfg(feature = "app-rpc")]
+fn dispatch_rpc_intent_via_bridge<I, Opt>(
+    bridge: &DioxusQueryBridge,
+    intent: RpcWidgetIntent<I::Proc, I::Op>,
+    optimistic: &Rc<Opt>,
+) where
+    I: IntoRpcIntent,
+    I::Proc: Procedure<Effect = RpcAction>,
+    CborCodec: RpcCodec<<I::Proc as Procedure>::Args>
+        + RpcCodec<<I::Proc as Procedure>::Output>
+        + RpcCodec<<I::Proc as Procedure>::Error>,
+    Opt: Fn(&I::Op, &mut OptimisticTx<'_, CborCodec>) + 'static,
+{
+    let client = bridge.client().clone();
+    let opt_op = intent.optimistic;
+    let opt_fn = Rc::clone(optimistic);
+    let handle = client.apply_optimistic(|tx| {
+        if let Some(ref op) = opt_op {
+            opt_fn(op, tx);
+        }
+    });
+    let args = intent.args;
+    dioxus_core::spawn(async move {
+        let _ = client
+            .execute_action_with_handle::<I::Proc>(&args, handle)
+            .await;
+    });
+}
+
+/// Fluent conversion from typed press widget call handles to [`PressAction`].
+pub trait WidgetPressActionExt: Sized {
+    /// Converts into a widget-mode (table-only) [`PressAction`].
+    fn into_press_action(self) -> PressAction;
+}
+
+impl<Op: 'static> WidgetPressActionExt for WidgetActionCall<Op> {
+    #[inline]
+    fn into_press_action(self) -> PressAction {
+        press_action(self)
+    }
+}
+
+impl<I: IntoRpcIntent> WidgetPressActionExt for WidgetRpcCall<I> {
+    #[inline]
+    fn into_press_action(self) -> PressAction {
+        rpc_press_action(self)
+    }
+}
+
+/// Fluent conversion from typed toggle widget call handles to [`ToggleAction`].
+pub trait WidgetToggleActionExt: Sized {
+    /// Converts into a widget-mode (table-only) [`ToggleAction`].
+    fn into_toggle_action(self) -> ToggleAction;
+}
+
+impl<Op: 'static> WidgetToggleActionExt for WidgetToggleActionCall<Op> {
+    #[inline]
+    fn into_toggle_action(self) -> ToggleAction {
+        toggle_action(self)
+    }
+}
+
+impl<I: IntoRpcIntent> WidgetToggleActionExt for WidgetToggleRpcCall<I> {
+    #[inline]
+    fn into_toggle_action(self) -> ToggleAction {
+        rpc_toggle_action(self)
+    }
+}

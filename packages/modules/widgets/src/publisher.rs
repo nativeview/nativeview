@@ -3,8 +3,8 @@
 
 use nve_abi::table::{FieldKind, NveTableView, TableKey};
 use nve_abi::{
-    ByteLen, NveLayoutRect, NveNodeRow, NveSceneFact, NveSceneView, SceneFact, NVE_BOX_KIND_BOX,
-    NVE_BOX_KIND_CONTENTS, NVE_BOX_KIND_NONE, NVE_RUNTIME_SCHEMA_HASH,
+    slab_ptr, ByteLen, NveLayoutRect, NveNodeRow, NveSceneFact, NveSceneView, SceneFact,
+    NVE_BOX_KIND_BOX, NVE_BOX_KIND_CONTENTS, NVE_BOX_KIND_NONE, NVE_RUNTIME_SCHEMA_HASH,
 };
 use nve_hash::Key64;
 use nve_store::{ChangeSet, NodeId, NodeStore, ResourceId, Rgba};
@@ -369,15 +369,6 @@ fn starts_with_ascii_ci(haystack: &str, prefix: &str) -> bool {
         .as_bytes()
         .get(..prefix.len())
         .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
-}
-
-#[inline]
-fn slab_ptr<T>(slice: &[T]) -> *const T {
-    if slice.is_empty() {
-        core::ptr::null()
-    } else {
-        slice.as_ptr()
-    }
 }
 
 #[inline]

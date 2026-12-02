@@ -1,0 +1,336 @@
+//! Studio multi-family Web/SSR preview surface ([`WidgetPreviewSurface`], [`WidgetPreviewConfig`]).
+//!
+//! Renders any `NodeStore` widget scene into a sized, appearance-aware Studio preview container
+//! (`Light | Dark | Tinted`, privacy-redaction toggle) across every [`WidgetFamily`] with zero
+//! native OS dependencies (compiles identically on native and `wasm32-unknown-unknown`).
+
+use core::fmt::Write as _;
+
+use nve_backend_web::html::write_attr;
+use nve_backend_web::{WebBackend, WebTableSystem};
+use nve_engine::{BackendApplyStats, BackendError, StoreBackend};
+use nve_store::{ChangeSet, NodeStore, Rgba};
+use nve_widgets::WidgetFamily;
+
+use crate::system::WidgetWebSystem;
+
+/// Appearance mode simulated by [`WidgetPreviewSurface`] in NVE Studio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum WidgetPreviewAppearance {
+    #[default]
+    Light,
+    Dark,
+    Tinted,
+}
+
+impl WidgetPreviewAppearance {
+    /// Canonical `data-nve-widget-appearance` attribute value.
+    #[inline]
+    pub const fn as_attr_value(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+            Self::Tinted => "tinted",
+        }
+    }
+}
+
+/// Logical CSS-pixel frame geometry for one [`WidgetFamily`] in Studio preview.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WidgetPreviewDimensions {
+    pub width_px: f32,
+    pub height_px: f32,
+    pub corner_radius_px: f32,
+}
+
+/// Returns canonical Studio preview dimensions (`width_px`, `height_px`, `corner_radius_px`) for
+/// every [`WidgetFamily`] (from `SystemSmall` through `AccessoryInline` and Live Activities).
+#[inline]
+pub const fn dimensions_for_family(family: WidgetFamily) -> WidgetPreviewDimensions {
+    match family {
+        WidgetFamily::SystemSmall => WidgetPreviewDimensions {
+            width_px: 170.0,
+            height_px: 170.0,
+            corner_radius_px: 22.0,
+        },
+        WidgetFamily::SystemMedium => WidgetPreviewDimensions {
+            width_px: 364.0,
+            height_px: 170.0,
+            corner_radius_px: 22.0,
+        },
+        WidgetFamily::SystemLarge => WidgetPreviewDimensions {
+            width_px: 364.0,
+            height_px: 382.0,
+            corner_radius_px: 22.0,
+        },
+        WidgetFamily::SystemExtraLarge => WidgetPreviewDimensions {
+            width_px: 715.0,
+            height_px: 382.0,
+            corner_radius_px: 24.0,
+        },
+        WidgetFamily::AccessoryCircular => WidgetPreviewDimensions {
+            width_px: 76.0,
+            height_px: 76.0,
+            corner_radius_px: 38.0,
+        },
+        WidgetFamily::AccessoryRectangular => WidgetPreviewDimensions {
+            width_px: 172.0,
+            height_px: 76.0,
+            corner_radius_px: 16.0,
+        },
+        WidgetFamily::AccessoryInline => WidgetPreviewDimensions {
+            width_px: 240.0,
+            height_px: 24.0,
+            corner_radius_px: 6.0,
+        },
+        WidgetFamily::LiveActivityLockScreen => WidgetPreviewDimensions {
+            width_px: 364.0,
+            height_px: 116.0,
+            corner_radius_px: 22.0,
+        },
+        WidgetFamily::LiveActivityDynamicIslandCompact => WidgetPreviewDimensions {
+            width_px: 220.0,
+            height_px: 37.0,
+            corner_radius_px: 18.5,
+        },
+        WidgetFamily::LiveActivityDynamicIslandExpanded => WidgetPreviewDimensions {
+            width_px: 364.0,
+            height_px: 160.0,
+            corner_radius_px: 40.0,
+        },
+        WidgetFamily::LiveActivityDynamicIslandMinimal => WidgetPreviewDimensions {
+            width_px: 37.0,
+            height_px: 37.0,
+            corner_radius_px: 18.5,
+        },
+    }
+}
+
+/// Canonical `data-nve-widget-family` attribute slug for `family`.
+#[inline]
+pub const fn family_attr_value(family: WidgetFamily) -> &'static str {
+    match family {
+        WidgetFamily::SystemSmall => "system-small",
+        WidgetFamily::SystemMedium => "system-medium",
+        WidgetFamily::SystemLarge => "system-large",
+        WidgetFamily::SystemExtraLarge => "system-extra-large",
+        WidgetFamily::AccessoryCircular => "accessory-circular",
+        WidgetFamily::AccessoryRectangular => "accessory-rectangular",
+        WidgetFamily::AccessoryInline => "accessory-inline",
+        WidgetFamily::LiveActivityLockScreen => "live-activity-lock-screen",
+        WidgetFamily::LiveActivityDynamicIslandCompact => "live-activity-dynamic-island-compact",
+        WidgetFamily::LiveActivityDynamicIslandExpanded => "live-activity-dynamic-island-expanded",
+        WidgetFamily::LiveActivityDynamicIslandMinimal => "live-activity-dynamic-island-minimal",
+    }
+}
+
+/// Preview configuration selecting widget family dimensions, Light/Dark/Tinted appearance,
+/// Lock Screen privacy redaction simulation, and optional custom accent tint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct WidgetPreviewConfig {
+    pub family: WidgetFamily,
+    pub appearance: WidgetPreviewAppearance,
+    pub privacy_redacted: bool,
+    pub accent_color: Option<Rgba>,
+}
+
+impl Default for WidgetPreviewConfig {
+    fn default() -> Self {
+        Self::new(WidgetFamily::SystemSmall)
+    }
+}
+
+impl WidgetPreviewConfig {
+    /// Creates a Light, unredacted preview configuration for `family`.
+    #[inline]
+    pub const fn new(family: WidgetFamily) -> Self {
+        Self {
+            family,
+            appearance: WidgetPreviewAppearance::Light,
+            privacy_redacted: false,
+            accent_color: None,
+        }
+    }
+
+    #[inline]
+    pub const fn with_appearance(mut self, appearance: WidgetPreviewAppearance) -> Self {
+        self.appearance = appearance;
+        self
+    }
+
+    #[inline]
+    pub const fn with_privacy_redacted(mut self, redacted: bool) -> Self {
+        self.privacy_redacted = redacted;
+        self
+    }
+
+    #[inline]
+    pub const fn with_accent_color(mut self, accent: Rgba) -> Self {
+        self.accent_color = Some(accent);
+        self
+    }
+
+    /// Logical CSS-pixel dimensions for `self.family`.
+    #[inline]
+    pub const fn dimensions(&self) -> WidgetPreviewDimensions {
+        dimensions_for_family(self.family)
+    }
+}
+
+/// Studio preview stylesheet styling Light/Dark/Tinted containers, accentable highlights,
+/// container-relative corner shapes, image accent modes, and Lock Screen privacy redaction.
+pub const WIDGET_PREVIEW_CSS: &str = "\
+[data-nve-widget-preview=\"true\"]{box-sizing:border-box;overflow:hidden;position:relative;\
+border-radius:var(--nve-widget-radius,22px);font-family:system-ui,-apple-system,sans-serif;}\
+[data-nve-widget-appearance=\"light\"]{--nve-widget-surface:#ffffff;--nve-widget-fg:#0f172a;\
+--nve-widget-accent:#007aff;background:var(--nve-widget-surface);color:var(--nve-widget-fg);}\
+[data-nve-widget-appearance=\"dark\"]{--nve-widget-surface:#1c1c1e;--nve-widget-fg:#f8fafc;\
+--nve-widget-accent:#0a84ff;background:var(--nve-widget-surface);color:var(--nve-widget-fg);}\
+[data-nve-widget-appearance=\"tinted\"]{--nve-widget-surface:rgba(28,28,30,0.72);\
+--nve-widget-fg:#f8fafc;--nve-widget-accent:#60a5fa;background:var(--nve-widget-surface);\
+color:var(--nve-widget-fg);backdrop-filter:blur(20px);}\
+[data-nve-widget-appearance=\"tinted\"] [data-nve-widget-accentable=\"true\"]{\
+color:var(--nve-widget-accent);border-color:var(--nve-widget-accent);}\
+[data-nve-widget-appearance=\"tinted\"] [data-nve-widget-image-accent=\"desaturated\"]{\
+filter:grayscale(1);}\
+[data-nve-widget-appearance=\"tinted\"] [data-nve-widget-image-accent=\"accented\"]{\
+filter:sepia(1) hue-rotate(180deg) saturate(2);}\
+[data-nve-widget-appearance=\"tinted\"] [data-nve-widget-image-accent=\"accented-desaturated\"]{\
+filter:grayscale(1) contrast(1.1);}\
+[data-nve-widget-container-shape=\"true\"]{border-radius:calc(var(--nve-widget-radius,22px) - 4px);}\
+[data-nve-widget-privacy-redacted=\"true\"] [data-nve-widget-privacy-sensitive=\"true\"]{\
+filter:blur(8px);user-select:none;pointer-events:none;}\
+";
+
+/// Web/SSR Studio widget preview surface owning a [`WebBackend`] pre-registered with
+/// [`WidgetWebSystem`].
+pub struct WidgetPreviewSurface {
+    backend: WebBackend,
+    config: WidgetPreviewConfig,
+}
+
+impl Default for WidgetPreviewSurface {
+    fn default() -> Self {
+        Self::new(WidgetPreviewConfig::default())
+    }
+}
+
+impl WidgetPreviewSurface {
+    /// Creates a preview surface pre-registered with [`WidgetWebSystem`] (both `nve.widget.style`
+    /// and `nve.widget.action`).
+    pub fn new(config: WidgetPreviewConfig) -> Self {
+        let mut backend = WebBackend::new();
+        WidgetWebSystem::register(&mut backend);
+        Self { backend, config }
+    }
+
+    /// Registers an additional module [`WebTableSystem`] (e.g. `ToggleWebSystem`,
+    /// `GaugeWebSystem`, `ProgressWebSystem`, `DateTextWebSystem`, `SvgWebSystem`).
+    pub fn register_table_system<S: WebTableSystem>(&mut self, system: S) -> &mut Self {
+        self.backend.register_table_system(system);
+        self
+    }
+
+    #[inline]
+    pub const fn config(&self) -> WidgetPreviewConfig {
+        self.config
+    }
+
+    #[inline]
+    pub fn set_config(&mut self, config: WidgetPreviewConfig) {
+        self.config = config;
+    }
+
+    #[inline]
+    pub fn backend(&self) -> &WebBackend {
+        &self.backend
+    }
+
+    #[inline]
+    pub fn backend_mut(&mut self) -> &mut WebBackend {
+        &mut self.backend
+    }
+
+    /// Returns the shared Studio preview stylesheet ([`WIDGET_PREVIEW_CSS`]).
+    #[inline]
+    pub const fn preview_stylesheet() -> &'static str {
+        WIDGET_PREVIEW_CSS
+    }
+
+    /// Commits incremental `NodeStore` mutations into the underlying [`WebBackend`].
+    #[inline]
+    pub fn commit(
+        &mut self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+    ) -> Result<BackendApplyStats, BackendError> {
+        self.backend.commit(store, changes)
+    }
+
+    /// Renders `store` inside a sized, appearance-tagged Studio preview frame HTML element using
+    /// `self.config`.
+    pub fn render_preview_html(&self, store: &NodeStore) -> String {
+        let mut out = String::with_capacity(512);
+        self.render_preview_html_for_into(store, self.config, &mut out);
+        out
+    }
+
+    /// Appends the Studio preview frame HTML for `config` into `out`.
+    pub fn render_preview_html_for_into(
+        &self,
+        store: &NodeStore,
+        config: WidgetPreviewConfig,
+        out: &mut String,
+    ) {
+        let dims = config.dimensions();
+        out.push_str("<div");
+        write_attr("data-nve-widget-preview", "true", out);
+        write_attr("data-nve-widget-family", family_attr_value(config.family), out);
+        write_attr(
+            "data-nve-widget-appearance",
+            config.appearance.as_attr_value(),
+            out,
+        );
+        if config.privacy_redacted {
+            write_attr("data-nve-widget-privacy-redacted", "true", out);
+        }
+        let mut style = String::with_capacity(96);
+        let _ = write!(
+            style,
+            "width:{}px;height:{}px;--nve-widget-radius:{}px;",
+            dims.width_px, dims.height_px, dims.corner_radius_px
+        );
+        if let Some(c) = config.accent_color {
+            let a = f32::from(c.a()) / 255.0;
+            let _ = write!(
+                style,
+                "--nve-widget-accent:rgba({},{},{},{a:.3});",
+                c.r(),
+                c.g(),
+                c.b()
+            );
+        }
+        write_attr("style", &style, out);
+        out.push('>');
+        let inner = self.backend.render_html(store);
+        out.push_str(&inner);
+        out.push_str("</div>");
+    }
+
+    /// Renders a multi-family / multi-appearance Studio preview matrix for `configs`.
+    pub fn render_preview_matrix(
+        &self,
+        store: &NodeStore,
+        configs: &[WidgetPreviewConfig],
+    ) -> Vec<(WidgetPreviewConfig, String)> {
+        configs
+            .iter()
+            .copied()
+            .map(|cfg| {
+                let mut html = String::with_capacity(512);
+                self.render_preview_html_for_into(store, cfg, &mut html);
+                (cfg, html)
+            })
+            .collect()
+    }
+}

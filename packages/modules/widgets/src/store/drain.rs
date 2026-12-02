@@ -188,25 +188,27 @@ pub(crate) fn write_file_atomic_protected(path: &Path, bytes: &[u8]) -> Result<(
             Err(e) => return Err(OutboxError::Io(e)),
         }
     }
-    let Some((tmp, mut file)) = created else {
+    let Some((tmp, file)) = created else {
         return Err(OutboxError::Io(io::Error::new(
             io::ErrorKind::AlreadyExists,
             "failed to allocate unique temp file",
         )));
     };
 
-    let write_res = (|| -> io::Result<()> {
+    let write_res = {
+        let mut file = file;
         // On iOS, set `CLASS_C` (`UntilFirstUserAuthentication`) BEFORE writing bytes.
-        #[cfg(target_os = "ios")]
-        {
-            use std::os::fd::AsRawFd as _;
-            set_ios_protection_class_c(file.as_raw_fd())?;
-        }
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        Ok(())
-    })();
-    drop(file);
+        (|| -> io::Result<()> {
+            #[cfg(target_os = "ios")]
+            {
+                use std::os::fd::AsRawFd as _;
+                set_ios_protection_class_c(file.as_raw_fd())?;
+            }
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            Ok(())
+        })()
+    };
 
     if let Err(e) = write_res.and_then(|()| fs::rename(&tmp, path)) {
         let _ = fs::remove_file(&tmp);
