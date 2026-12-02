@@ -3073,9 +3073,15 @@ name = "nve-camera-web"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "js-sys",
+ "nve-abi",
  "nve-backend-web",
  "nve-camera",
+ "nve-host-services",
  "nve-store",
+ "nve-test-support",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -3430,6 +3436,8 @@ dependencies = [
  "nve-backend-headless",
  "nve-backend-skia",
  "nve-backend-web",
+ "nve-camera",
+ "nve-camera-web",
  "nve-canvas",
  "nve-canvas-skia",
  "nve-canvas-web",
@@ -4397,6 +4405,8 @@ dependencies = [
  "js-sys",
  "nve-abi",
  "nve-backend-web",
+ "nve-camera",
+ "nve-camera-web",
  "nve-canvas",
  "nve-canvas-web",
  "nve-clipboard",

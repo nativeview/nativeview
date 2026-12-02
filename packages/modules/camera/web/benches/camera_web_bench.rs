@@ -37,7 +37,7 @@ mod native {
         tx.commit_into(&mut changes);
 
         let mut web = WebBackend::new();
-        web.table_registry_mut().register(CameraWebSystem);
+        web.table_registry_mut().register(CameraWebSystem::new());
 
         c.bench_function("camera_web_ssr_render_16_previews", |b| {
             b.iter(|| {

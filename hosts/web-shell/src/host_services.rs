@@ -10,6 +10,8 @@ use std::sync::{Arc, Mutex};
 use nve_abi::{
     NveDirectEventSink, NveDirectHostEnv, METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW,
 };
+use nve_camera::CameraBackend;
+use nve_camera_web::WebCamera;
 use nve_clipboard::ClipboardBackend;
 use nve_clipboard_web::WebClipboard;
 use nve_desktop_menu::DesktopMenuBackend;
@@ -35,6 +37,7 @@ pub struct WebHostServices {
     registry: HostServiceRegistry,
     direct: Arc<WebDirectState>,
     slots: ServiceSlots,
+    camera: Arc<WebCamera>,
     clipboard: Arc<WebClipboard>,
     system_env: Arc<WebSystemEnv>,
     pending_inspector: Mutex<Option<Option<u8>>>,
@@ -42,30 +45,23 @@ pub struct WebHostServices {
 }
 
 impl WebHostServices {
-    /// Constructs a live browser [`WebHostServices`] registering clipboard, system-env,
-    /// linking, haptics (Direct-FFI + `ServiceSlots`), and `NveChannelBus`.
     pub fn new() -> Arc<Self> {
-        Self::with_components(Arc::new(WebClipboard::new()), Arc::new(WebSystemEnv::new()))
+        Self::with_components(Arc::new(WebCamera::new()), Arc::new(WebClipboard::new()), Arc::new(WebSystemEnv::new()))
     }
 
-    /// Constructs a deterministic headless [`WebHostServices`] for native host unit tests.
     pub fn headless(clipboard: Arc<WebClipboard>, system_env: Arc<WebSystemEnv>) -> Arc<Self> {
-        Self::with_components(clipboard, system_env)
+        Self::with_components(Arc::new(WebCamera::headless()), clipboard, system_env)
     }
 
-    fn with_components(clipboard: Arc<WebClipboard>, system_env: Arc<WebSystemEnv>) -> Arc<Self> {
-        let registry = HostServiceRegistry::new();
-        let linking = Arc::new(WebLinking::new());
-        let haptics = Arc::new(WebHaptics::new());
-        let desktop_menu = Arc::new(WebDesktopMenu::new());
+    fn with_components(camera: Arc<WebCamera>, clipboard: Arc<WebClipboard>, system_env: Arc<WebSystemEnv>) -> Arc<Self> {
+        let (linking, haptics, desktop_menu) = (Arc::new(WebLinking::new()), Arc::new(WebHaptics::new()), Arc::new(WebDesktopMenu::new()));
         let direct = WebDirectState::new(
-            Arc::clone(&clipboard),
-            Arc::clone(&system_env),
-            Arc::clone(&linking),
-            Arc::clone(&haptics),
-            Arc::clone(&desktop_menu),
+            Arc::clone(&camera), Arc::clone(&clipboard), Arc::clone(&system_env),
+            Arc::clone(&linking), Arc::clone(&haptics), Arc::clone(&desktop_menu),
         );
+        camera.set_event_sink(Some(direct.event_sink()));
         let slots = ServiceSlots::builder()
+            .set::<dyn CameraBackend>(Arc::clone(&camera) as Arc<dyn CameraBackend>)
             .set::<dyn ClipboardBackend>(Arc::clone(&clipboard) as Arc<dyn ClipboardBackend>)
             .set::<dyn SystemEnvBackend>(Arc::clone(&system_env) as Arc<dyn SystemEnvBackend>)
             .set::<dyn LinkingBackend>(linking as Arc<dyn LinkingBackend>)
@@ -73,13 +69,8 @@ impl WebHostServices {
             .set::<dyn DesktopMenuBackend>(desktop_menu as Arc<dyn DesktopMenuBackend>)
             .build();
         Arc::new(Self {
-            registry,
-            direct,
-            slots,
-            clipboard,
-            system_env,
-            pending_inspector: Mutex::new(None),
-            inspector_wake: Mutex::new(None),
+            registry: HostServiceRegistry::new(), direct, slots, camera, clipboard, system_env,
+            pending_inspector: Mutex::new(None), inspector_wake: Mutex::new(None),
         })
     }
 
@@ -114,8 +105,13 @@ impl WebHostServices {
         completions_out: &mut Vec<WebDirectCompletion>,
         events_out: &mut Vec<WebDirectEvent>,
     ) -> usize {
+        WebCamera::reap_settled_closures();
         WebClipboard::reap_settled_closures();
         self.direct.drain_into(completions_out, events_out)
+    }
+
+    pub fn camera(&self) -> &Arc<WebCamera> {
+        &self.camera
     }
 
     pub fn clipboard(&self) -> &Arc<WebClipboard> {
@@ -145,6 +141,7 @@ impl WebHostServices {
     pub fn cancel_pending(&self) -> usize {
         let direct_cancelled = self.direct.cancel_pending();
         let legacy_cancelled = self.registry.cancel_pending();
+        self.camera.cancel_pending();
         self.clipboard.cancel_pending();
         direct_cancelled + legacy_cancelled
     }
@@ -152,6 +149,7 @@ impl WebHostServices {
     /// Drains all queued lean `NVE_IFACE_HOST = 5` (`SERVICE_WINDOW` / `SERVICE_CHANNEL`) records
     /// into a canonical `NveHostEventBatch` (`NVHB` v1) byte buffer.
     pub fn drain_host_event_batch(&self) -> Option<Vec<u8>> {
+        WebCamera::reap_settled_closures();
         WebClipboard::reap_settled_closures();
         self.registry.drain_host_event_batch()
     }
@@ -270,6 +268,7 @@ impl HostServiceProvider for WebHostServices {
     fn discard_pending(&self) -> usize {
         let direct_cancelled = self.direct.cancel_pending();
         let discarded = self.registry.discard_pending();
+        self.camera.cancel_pending();
         self.clipboard.cancel_pending();
         direct_cancelled + discarded
     }
@@ -596,6 +595,8 @@ pub(crate) mod wasm_drain {
                 list.borrow_mut().retain(|(k, _)| *k != owner_key);
             });
             cancel_owner_microtasks(owner_key);
+            self.services.camera().set_event_sink(None);
+            self.services.camera().close_all_sessions();
             let _ = self.services.cancel_pending();
         }
     }
@@ -609,36 +610,10 @@ pub(crate) mod wasm_drain {
     }
 }
 
-#[cfg(test)]
-mod inspector_service_tests {
-    use super::*;
-
-    #[test]
-    fn web_host_services_validates_window_set_inspector_payload() {
-        let services = WebHostServices::new();
-
-        // 0-byte payload queues toggle (`Some(None)`).
-        assert!(matches!(
-            services.invoke_raw(SERVICE_WINDOW, METHOD_WINDOW_SET_INSPECTOR, &[]),
-            Ok(InvokeResult::Ready(bytes)) if bytes.is_empty()
-        ));
-        assert_eq!(services.take_pending_inspector(), Some(None));
-
-        // 1-byte payload queues explicit flag bits (`Some(Some(bits))`).
-        assert!(matches!(
-            services.invoke_raw(SERVICE_WINDOW, METHOD_WINDOW_SET_INSPECTOR, &[0x03]),
-            Ok(InvokeResult::Ready(bytes)) if bytes.is_empty()
-        ));
-        assert_eq!(services.take_pending_inspector(), Some(Some(0x03)));
-
-        // >1-byte payload returns `ServiceError::InvalidArg` without mutating pending state.
-        let err = services
-            .invoke_raw(SERVICE_WINDOW, METHOD_WINDOW_SET_INSPECTOR, &[1, 2])
-            .expect_err("multi-byte inspector payload must be rejected");
-        assert!(
-            matches!(err, ServiceError::InvalidArg(_)),
-            "expected InvalidArg, got {err:?}"
-        );
-        assert_eq!(services.take_pending_inspector(), None);
+impl Drop for WebHostServices {
+    fn drop(&mut self) {
+        self.camera.set_event_sink(None);
+        self.camera.cancel_pending();
+        self.camera.close_all_sessions();
     }
 }

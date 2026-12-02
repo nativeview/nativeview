@@ -1,0 +1,450 @@
+//! Interactive Camera preview, still-photo capture & video recording showcase card for Kitchen Sink.
+//!
+//! Dogfoods the split Camera architecture (`DirectCameraClient` over `NVE_IFACE_DIRECT_HOST = 6`
+//! for control plane + `CameraPreviewTable` `"nve.camera.preview"` for presentation).
+
+use std::sync::Arc;
+
+use dioxus_signals::{ReadableExt, Signal, SyncStorage, WritableExt};
+use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
+use nve_camera::generated::{
+    CameraAsyncBackend as DirectCameraAsyncOps, CameraBackend as DirectCameraOps,
+};
+use nve_camera::{
+    CameraFlashMode, CameraLensKind, CameraMirrorMode, CameraOrientationLock, CameraPosition,
+    CameraPreviewTable, CameraResizeMode, CameraSessionConfig, CameraStabilizationMode,
+    CameraTorchMode, DirectCameraClient, PhotoCaptureOptions, RecordingOptions,
+    EVENT_RECORDING_PROGRESS, NVE_MOD_CAMERA_SERVICE_ID,
+};
+use nve_dioxus::prelude::*;
+use nve_dioxus::{table_attr_fn, use_direct_event};
+use nve_ui::{
+    use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant,
+};
+
+fn use_sync_signal<T: Send + Sync + 'static>(
+    init: impl FnOnce() -> T,
+) -> Signal<T, SyncStorage> {
+    dioxus_core::use_hook(|| Signal::<T, SyncStorage>::new_maybe_sync(init()))
+}
+
+fn next_fit(mode: CameraResizeMode) -> CameraResizeMode {
+    match mode {
+        CameraResizeMode::Cover => CameraResizeMode::Contain,
+        CameraResizeMode::Contain => CameraResizeMode::Fill,
+        CameraResizeMode::Fill => CameraResizeMode::Cover,
+    }
+}
+
+fn next_mirror(mode: CameraMirrorMode) -> CameraMirrorMode {
+    match mode {
+        CameraMirrorMode::Auto => CameraMirrorMode::Always,
+        CameraMirrorMode::Always => CameraMirrorMode::Never,
+        CameraMirrorMode::Never => CameraMirrorMode::Auto,
+    }
+}
+
+fn with_camera_client<R>(
+    host: &DirectHostHandle,
+    f: impl FnOnce(&DirectCameraClient) -> R,
+) -> Option<R> {
+    let env = host.peek_env()?;
+    // SAFETY: `env` stays alive while bound by the active host runtime.
+    let client = unsafe { DirectCameraClient::from_env(env, Arc::clone(host.local_async())) }?;
+    Some(f(&client))
+}
+
+#[component]
+pub fn CameraShowcaseCard() -> Element {
+    let theme = use_theme();
+    let direct_host = use_direct_host();
+
+    let session_id = use_sync_signal(|| 0u32);
+    let mut fit_mode = use_signal(|| CameraResizeMode::Cover);
+    let mut mirror_mode = use_signal(|| CameraMirrorMode::Auto);
+    let is_recording = use_sync_signal(|| false);
+    let status_text = use_sync_signal(|| "Idle · click Start Camera to open a live stream".to_owned());
+    let photo_status = use_sync_signal(|| "Photo: none captured yet".to_owned());
+    let record_status = use_sync_signal(|| "Recording: idle".to_owned());
+
+    // Live recording progress telemetry pushed over Direct-FFI events.
+    let mut progress_rec_status = record_status;
+    use_direct_event(
+        NVE_MOD_CAMERA_SERVICE_ID,
+        EVENT_RECORDING_PROGRESS,
+        move |payload| {
+            if let Ok(ev) = nve_camera::decode_camera_recording_progress(payload) {
+                let _ = progress_rec_status.try_write().map(|mut w| {
+                    *w = format!(
+                        "Recording live · session={} · {}ms · {} B",
+                        ev.session_id, ev.duration_ms, ev.bytes_written
+                    );
+                });
+            }
+        },
+    );
+
+    // Ensure any open camera stream is stopped cleanly when navigating away or unmounting.
+    let drop_host = direct_host.clone();
+    dioxus_core::use_drop(move || {
+        let sid = session_id.try_read().map_or(0, |g| *g);
+        if sid != 0 {
+            let _ = with_camera_client(&drop_host, |c| {
+                let _ = c.close_session(sid);
+            });
+        }
+    });
+
+    let cur_sid = *session_id.read();
+    let cur_fit = fit_mode();
+    let cur_mirror = mirror_mode();
+    let cur_recording = *is_recording.read();
+    let cur_status = status_text.read().clone();
+    let cur_photo = photo_status.read().clone();
+    let cur_record = record_status.read().clone();
+
+    let preview_table = table_attr_fn(move |tx, node| {
+        tx.edit::<CameraPreviewTable>(node)
+            .session_id(cur_sid)
+            .fit(cur_fit)
+            .mirror(cur_mirror)
+            .orientation_lock(CameraOrientationLock::Auto);
+    });
+
+    let overlay_label = if cur_sid != 0 {
+        if cur_recording {
+            format!("REC · #{} · {} · {}", cur_sid, cur_fit.as_str(), cur_mirror.as_str())
+        } else {
+            format!("LIVE · #{} · {} · {}", cur_sid, cur_fit.as_str(), cur_mirror.as_str())
+        }
+    } else {
+        format!("IDLE · {} · {}", cur_fit.as_str(), cur_mirror.as_str())
+    };
+
+    let start_host = direct_host.clone();
+    let stop_host = direct_host.clone();
+    let photo_host = direct_host.clone();
+    let rec_host = direct_host;
+
+    let text_primary = theme.text.primary;
+    let text_muted = theme.text.tertiary;
+    let ui_sz = theme.typography.ui.size;
+    let ui_lh = theme.typography.ui.line_height;
+    let cap_sz = theme.typography.caption.size;
+    let cap_lh = theme.typography.caption.line_height;
+
+    rsx! {
+        Card {
+            test_id: Some("ks-camera-card".to_owned()),
+            variant: CardVariant::Outlined,
+            padding: Some(16.0),
+            gap: Some(12.0),
+
+            view {
+                nve_style: TypedStyle::new()
+                    .flex_row()
+                    .flex_wrap(FlexWrap::Wrap)
+                    .align_items(FlexAlign::Center)
+                    .justify_content(FlexJustify::SpaceBetween)
+                    .gap(8.0),
+                text {
+                    nve_style: TypedStyle::new()
+                        .font_size(theme.typography.title.size)
+                        .line_height_ratio(theme.typography.title.line_height)
+                        .font_weight(700)
+                        .color(text_primary),
+                    "Live Camera Preview, Photo & Video"
+                }
+                Badge {
+                    label: if cur_sid != 0 { format!("Session #{cur_sid}") } else { "Stopped".to_owned() },
+                    variant: if cur_sid != 0 { BadgeVariant::Success } else { BadgeVariant::Neutral },
+                }
+            }
+
+            // Clipped rounded camera viewport with translucent NVE badge composited above <video>.
+            view {
+                nve_style: TypedStyle::new()
+                    .position_relative()
+                    .width_pct(100.0)
+                    .height_px(240.0)
+                    .radius(12.0)
+                    .overflow(Overflow::Hidden)
+                    .bg(ColorRgba::rgba(14, 18, 26, 255))
+                    .border(1.0, theme.border.default),
+                view {
+                    test_id: "ks-camera-preview",
+                    accessibility_label: "Live camera video preview",
+                    nve_table: preview_table,
+                    nve_style: TypedStyle::new().width_pct(100.0).height_pct(100.0),
+                }
+                view {
+                    test_id: "ks-camera-overlay-badge",
+                    nve_style: TypedStyle::new()
+                        .position_absolute()
+                        .inset_top_px(10.0)
+                        .inset_left_px(10.0)
+                        .z_index(2)
+                        .padding_xy(10.0, 5.0)
+                        .radius(999.0)
+                        .bg(ColorRgba::rgba(12, 16, 24, 196))
+                        .border(1.0, ColorRgba::rgba(255, 255, 255, 56)),
+                    text {
+                        nve_style: TypedStyle::new()
+                            .font_size(cap_sz)
+                            .line_height_ratio(cap_lh)
+                            .font_weight(700)
+                            .color(ColorRgba::WHITE),
+                        "{overlay_label}"
+                    }
+                }
+            }
+
+            // Interactive control bar
+            view {
+                nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
+                Button {
+                    test_id: Some("ks-camera-start".to_owned()),
+                    variant: ButtonVariant::Primary,
+                    size: ButtonSize::Sm,
+                    on_press: move |_| {
+                        let existing = *session_id.read();
+                        if existing != 0 {
+                            return;
+                        }
+                        let mut st_sig = status_text;
+                        let mut sid_sig = session_id;
+                        let _ = st_sig.try_write().map(|mut w| *w = "Opening camera session...".to_owned());
+                        let started = with_camera_client(&start_host, |client| {
+                            let cfg = CameraSessionConfig {
+                                device_id: String::new(),
+                                position: CameraPosition::Front,
+                                lens_kind: CameraLensKind::Wide,
+                                format_id: None,
+                                constraints: Vec::new(),
+                                enable_photo: true,
+                                enable_video: true,
+                                enable_audio: false,
+                                enable_frame_processor: true,
+                                target_fps: 30.0,
+                                zoom: 1.0,
+                                torch: CameraTorchMode::Off,
+                                stabilization: CameraStabilizationMode::Off,
+                                active: true,
+                            };
+                            let _ = client.open_session(
+                                cfg,
+                                Box::new(move |res| match res {
+                                    Ok(id) => {
+                                        let _ = sid_sig.try_write().map(|mut w| *w = id);
+                                        let _ = st_sig.try_write().map(|mut w| {
+                                            *w = format!("Active · session={id}");
+                                        });
+                                    }
+                                    Err(err) => {
+                                        let _ = st_sig.try_write().map(|mut w| {
+                                            *w = format!("Open failed: {err:?}");
+                                        });
+                                    }
+                                }),
+                            );
+                        });
+                        if started.is_none() {
+                            let _ = st_sig.try_write().map(|mut w| {
+                                *w = "Direct camera host unavailable".to_owned();
+                            });
+                        }
+                    },
+                    text { "Start Camera" }
+                }
+                Button {
+                    test_id: Some("ks-camera-stop".to_owned()),
+                    variant: ButtonVariant::Destructive,
+                    size: ButtonSize::Sm,
+                    on_press: move |_| {
+                        let sid = *session_id.read();
+                        let mut st_sig = status_text;
+                        let mut sid_sig = session_id;
+                        let mut rec_sig = is_recording;
+                        if sid != 0 {
+                            let _ = with_camera_client(&stop_host, |c| c.close_session(sid));
+                        }
+                        let _ = sid_sig.try_write().map(|mut w| *w = 0);
+                        let _ = rec_sig.try_write().map(|mut w| *w = false);
+                        let _ = st_sig.try_write().map(|mut w| *w = "Stopped · stream released".to_owned());
+                    },
+                    text { "Stop Camera" }
+                }
+                Button {
+                    test_id: Some("ks-camera-fit".to_owned()),
+                    variant: ButtonVariant::Outline,
+                    size: ButtonSize::Sm,
+                    on_press: move |_| fit_mode.set(next_fit(fit_mode())),
+                    text { "Fit: {cur_fit.as_str()}" }
+                }
+                Button {
+                    test_id: Some("ks-camera-mirror".to_owned()),
+                    variant: ButtonVariant::Outline,
+                    size: ButtonSize::Sm,
+                    on_press: move |_| mirror_mode.set(next_mirror(mirror_mode())),
+                    text { "Mirror: {cur_mirror.as_str()}" }
+                }
+                Button {
+                    test_id: Some("ks-camera-photo".to_owned()),
+                    variant: ButtonVariant::Secondary,
+                    size: ButtonSize::Sm,
+                    on_press: move |_| {
+                        let sid = *session_id.read();
+                        let mut p_sig = photo_status;
+                        if sid == 0 {
+                            let _ = p_sig.try_write().map(|mut w| *w = "Photo: start camera first".to_owned());
+                            return;
+                        }
+                        let _ = p_sig.try_write().map(|mut w| *w = "Photo: capturing...".to_owned());
+                        let _ = with_camera_client(&photo_host, |client| {
+                            let opts = PhotoCaptureOptions {
+                                flash: CameraFlashMode::Off,
+                                quality: 90,
+                                enable_hdr: false,
+                                enable_shutter_sound: false,
+                                output_path: None,
+                            };
+                            let _ = client.take_photo(
+                                sid,
+                                opts,
+                                Box::new(move |res| match res {
+                                    Ok(photo) => {
+                                        let _ = p_sig.try_write().map(|mut w| {
+                                            *w = format!(
+                                                "Photo: {}x{} ts={} url={}",
+                                                photo.width, photo.height, photo.timestamp_ns, photo.file_path
+                                            );
+                                        });
+                                    }
+                                    Err(err) => {
+                                        let _ = p_sig.try_write().map(|mut w| {
+                                            *w = format!("Photo failed: {err:?}");
+                                        });
+                                    }
+                                }),
+                            );
+                        });
+                    },
+                    text { "Take Photo" }
+                }
+                Button {
+                    test_id: Some("ks-camera-record".to_owned()),
+                    variant: if cur_recording { ButtonVariant::Destructive } else { ButtonVariant::Secondary },
+                    size: ButtonSize::Sm,
+                    on_press: move |_| {
+                        let sid = *session_id.read();
+                        let mut r_sig = record_status;
+                        let mut rec_flag = is_recording;
+                        if sid == 0 {
+                            let _ = r_sig.try_write().map(|mut w| *w = "Recording: start camera first".to_owned());
+                            return;
+                        }
+                        if *rec_flag.read() {
+                            let _ = r_sig.try_write().map(|mut w| *w = "Recording: stopping...".to_owned());
+                            let _ = with_camera_client(&rec_host, |client| {
+                                let _ = client.stop_recording(
+                                    sid,
+                                    Box::new(move |res| {
+                                        let _ = rec_flag.try_write().map(|mut w| *w = false);
+                                        match res {
+                                            Ok(vid) => {
+                                                let _ = r_sig.try_write().map(|mut w| {
+                                                    *w = format!(
+                                                        "Recorded: {}ms {}B {}x{} url={}",
+                                                        vid.duration_ms,
+                                                        vid.bytes_written,
+                                                        vid.width,
+                                                        vid.height,
+                                                        vid.file_path
+                                                    );
+                                                });
+                                            }
+                                            Err(err) => {
+                                                let _ = r_sig.try_write().map(|mut w| {
+                                                    *w = format!("Stop recording failed: {err:?}");
+                                                });
+                                            }
+                                        }
+                                    }),
+                                );
+                            });
+                        } else {
+                            let _ = with_camera_client(&rec_host, |client| {
+                                let opts = RecordingOptions {
+                                    output_path: "camera-clip.webm".to_owned(),
+                                    enable_audio: false,
+                                    max_duration_ms: 30_000,
+                                    max_file_size_bytes: 0,
+                                    video_bitrate_bps: 1_500_000,
+                                };
+                                let _ = client.start_recording(
+                                    sid,
+                                    opts,
+                                    Box::new(move |res| match res {
+                                        Ok(()) => {
+                                            let _ = rec_flag.try_write().map(|mut w| *w = true);
+                                            let _ = r_sig.try_write().map(|mut w| {
+                                                *w = format!("Recording active · session={sid}");
+                                            });
+                                        }
+                                        Err(err) => {
+                                            let _ = r_sig.try_write().map(|mut w| {
+                                                *w = format!("Start recording failed: {err:?}");
+                                            });
+                                        }
+                                    }),
+                                );
+                            });
+                        }
+                    },
+                    text {
+                        if cur_recording { "Stop Recording" } else { "Record Video" }
+                    }
+                }
+            }
+
+            // Live telemetry readouts (break-word safe for 390px mobile viewports)
+            view {
+                nve_style: TypedStyle::new()
+                    .width_pct(100.0)
+                    .min_width_px(0.0)
+                    .flex_col()
+                    .gap(4.0),
+                text {
+                    test_id: "ks-camera-status",
+                    nve_style: TypedStyle::new()
+                        .font_size(ui_sz)
+                        .line_height_ratio(ui_lh)
+                        .color(text_muted)
+                        .min_width_px(0.0)
+                        .overflow_wrap(OverflowWrap::BreakWord),
+                    "{cur_status}"
+                }
+                text {
+                    test_id: "ks-camera-photo-status",
+                    nve_style: TypedStyle::new()
+                        .font_size(cap_sz)
+                        .line_height_ratio(cap_lh)
+                        .color(text_muted)
+                        .min_width_px(0.0)
+                        .overflow_wrap(OverflowWrap::Anywhere),
+                    "{cur_photo}"
+                }
+                text {
+                    test_id: "ks-camera-record-status",
+                    nve_style: TypedStyle::new()
+                        .font_size(cap_sz)
+                        .line_height_ratio(cap_lh)
+                        .color(text_muted)
+                        .min_width_px(0.0)
+                        .overflow_wrap(OverflowWrap::Anywhere),
+                    "{cur_record}"
+                }
+            }
+        }
+    }
+}

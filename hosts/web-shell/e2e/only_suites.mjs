@@ -3,6 +3,7 @@
 // `run(ctx)` gets the runner's `{ cdp, evalJs, waitForCondition, clickElement, pressKey,
 // capturePng, qaDir }` context.
 
+import { runCameraWebSuite } from "./camera_web_e2e.mjs";
 import { runCanvasLiveDprSuite } from "./canvas_dpr_e2e.mjs";
 import { runCloseRequestSuite } from "./close_request_e2e.mjs";
 import { runContainerQuerySuite } from "./container_query_e2e.mjs";
@@ -63,6 +64,10 @@ const ONLY_SUITES = {
     url: "?app=studio&ws=off&bundle=dev",
     ready: STUDIO_DEV_READY,
     run: (ctx) => runCanvasLiveDprSuite(ctx),
+  },
+  camera: {
+    ...KITCHEN_SINK,
+    run: (ctx) => runCameraWebSuite(ctx),
   },
 };
 

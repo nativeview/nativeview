@@ -649,4 +649,38 @@ mod suite {
         );
         assert_eq!(drop_cancels.load(Ordering::Relaxed), 1);
     }
+
+    #[test]
+    fn web_host_services_resolves_direct_camera_and_validates_window_inspector() {
+        use nve_abi::{METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW};
+        use nve_camera::generated::CameraBackend as DirectCameraOps;
+        use nve_camera::DirectCameraClient;
+
+        let services = WebHostServices::new();
+        let direct_env = services.direct_env();
+        let local_async = Arc::new(LocalAsyncTable::new());
+        // SAFETY: `services` stays alive for the duration of these client calls.
+        let camera = unsafe {
+            DirectCameraClient::from_env(direct_env, local_async)
+                .expect("resolve DirectCameraClient")
+        };
+        assert!(!camera.capabilities().expect("web camera caps").has_camera);
+        assert_eq!(camera.close_session(42), Err(NveModStatus::NotFound));
+
+        assert!(matches!(
+            services.invoke_raw(SERVICE_WINDOW, METHOD_WINDOW_SET_INSPECTOR, &[]),
+            Ok(InvokeResult::Ready(bytes)) if bytes.is_empty()
+        ));
+        assert_eq!(services.take_pending_inspector(), Some(None));
+        assert!(matches!(
+            services.invoke_raw(SERVICE_WINDOW, METHOD_WINDOW_SET_INSPECTOR, &[0x03]),
+            Ok(InvokeResult::Ready(bytes)) if bytes.is_empty()
+        ));
+        assert_eq!(services.take_pending_inspector(), Some(Some(0x03)));
+        let err = services
+            .invoke_raw(SERVICE_WINDOW, METHOD_WINDOW_SET_INSPECTOR, &[1, 2])
+            .expect_err("multi-byte inspector payload must be rejected");
+        assert!(matches!(err, ServiceError::InvalidArg(_)));
+        assert_eq!(services.take_pending_inspector(), None);
+    }
 }

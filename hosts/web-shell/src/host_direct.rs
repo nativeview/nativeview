@@ -17,6 +17,8 @@ use nve_abi::{
     NveDirectCancelFn, NveDirectEventSink, NveDirectHostEnv, NveModStatus, OwnedHostOps,
     SurfaceId, SurfaceToken, NVE_DIRECT_ABI_VERSION, NVE_DIRECT_EVENT_FLAG_RETAINED,
 };
+use nve_camera::{box_camera_host_ops, NveModCameraHostOps};
+use nve_camera_web::WebCamera;
 use nve_clipboard::{box_clipboard_host_ops, NveModClipboardHostOps};
 use nve_clipboard_web::WebClipboard;
 use nve_desktop_menu::{box_desktop_menu_backend_host_ops, NveModDesktopMenuHostOps};
@@ -37,18 +39,14 @@ static NEXT_ASYNC_REQ_ID: AtomicU64 = AtomicU64::new(1);
 fn next_target_id() -> usize {
     loop {
         let id = NEXT_TARGET_ID.fetch_add(1, Ordering::Relaxed);
-        if id != 0 {
-            return id;
-        }
+        if id != 0 { return id; }
     }
 }
 
 fn next_async_req_id() -> u64 {
     loop {
         let id = NEXT_ASYNC_REQ_ID.fetch_add(1, Ordering::Relaxed);
-        if id != 0 {
-            return id;
-        }
+        if id != 0 { return id; }
     }
 }
 
@@ -101,6 +99,7 @@ fn lookup_target(target_id: usize) -> Option<Arc<WebDirectState>> {
 
 /// Surface-scoped owned Direct-FFI ops tables (`NveMod<Name>HostOps`) for web capabilities.
 struct WebDirectOps {
+    camera: OwnedHostOps<NveModCameraHostOps>,
     clipboard: OwnedHostOps<NveModClipboardHostOps>,
     system_env: OwnedHostOps<NveModSystemEnvHostOps>,
     linking: OwnedHostOps<NveModLinkingHostOps>,
@@ -108,8 +107,14 @@ struct WebDirectOps {
     desktop_menu: OwnedHostOps<NveModDesktopMenuHostOps>,
 }
 
+#[inline]
+fn match_ops<T>(ops: &OwnedHostOps<T>, id: InterfaceId, hash: u64) -> Option<*const c_void> {
+    (ops.interface_id() == id && ops.schema_hash() == hash).then(|| ops.as_ptr().cast::<c_void>())
+}
+
 impl WebDirectOps {
     fn new(
+        camera: Arc<WebCamera>,
         clipboard: Arc<WebClipboard>,
         system_env: Arc<WebSystemEnv>,
         linking: Arc<WebLinking>,
@@ -117,6 +122,7 @@ impl WebDirectOps {
         desktop_menu: Arc<WebDesktopMenu>,
     ) -> Self {
         Self {
+            camera: box_camera_host_ops(camera),
             clipboard: box_clipboard_host_ops(clipboard),
             system_env: box_system_env_backend_host_ops(system_env),
             linking: box_linking_backend_host_ops(linking),
@@ -125,44 +131,18 @@ impl WebDirectOps {
         }
     }
 
-    fn resolve(
-        &self,
-        interface_id: InterfaceId,
-        schema_hash: u64,
-        expected_size: usize,
-    ) -> *const c_void {
-        let candidate = if self.clipboard.interface_id() == interface_id
-            && self.clipboard.schema_hash() == schema_hash
-        {
-            self.clipboard.as_ptr().cast::<c_void>()
-        } else if self.system_env.interface_id() == interface_id
-            && self.system_env.schema_hash() == schema_hash
-        {
-            self.system_env.as_ptr().cast::<c_void>()
-        } else if self.linking.interface_id() == interface_id
-            && self.linking.schema_hash() == schema_hash
-        {
-            self.linking.as_ptr().cast::<c_void>()
-        } else if self.haptics.interface_id() == interface_id
-            && self.haptics.schema_hash() == schema_hash
-        {
-            self.haptics.as_ptr().cast::<c_void>()
-        } else if self.desktop_menu.interface_id() == interface_id
-            && self.desktop_menu.schema_hash() == schema_hash
-        {
-            self.desktop_menu.as_ptr().cast::<c_void>()
-        } else {
-            return get_direct_host_ops(
-                core::ptr::null_mut(),
-                interface_id,
-                schema_hash,
-                expected_size,
-            );
+    fn resolve(&self, id: InterfaceId, hash: u64, expected_size: usize) -> *const c_void {
+        let Some(candidate) = match_ops(&self.camera, id, hash)
+            .or_else(|| match_ops(&self.clipboard, id, hash))
+            .or_else(|| match_ops(&self.system_env, id, hash))
+            .or_else(|| match_ops(&self.linking, id, hash))
+            .or_else(|| match_ops(&self.haptics, id, hash))
+            .or_else(|| match_ops(&self.desktop_menu, id, hash))
+        else {
+            return get_direct_host_ops(core::ptr::null_mut(), id, hash, expected_size);
         };
         // SAFETY: `candidate` points to an `OwnedHostOps` table owned by `self`.
-        if unsafe {
-            DirectOpsHeader::validate_prefix(candidate, interface_id, schema_hash, expected_size)
-        } {
+        if unsafe { DirectOpsHeader::validate_prefix(candidate, id, hash, expected_size) } {
             candidate
         } else {
             core::ptr::null()
@@ -187,6 +167,7 @@ pub(crate) struct WebDirectState {
 
 impl WebDirectState {
     pub(crate) fn new(
+        camera: Arc<WebCamera>,
         clipboard: Arc<WebClipboard>,
         system_env: Arc<WebSystemEnv>,
         linking: Arc<WebLinking>,
@@ -198,7 +179,7 @@ impl WebDirectState {
             target_id,
             surface: SurfaceToken::new(SurfaceId::ROOT, 1),
             active: AtomicBool::new(true),
-            ops: WebDirectOps::new(clipboard, system_env, linking, haptics, desktop_menu),
+            ops: WebDirectOps::new(camera, clipboard, system_env, linking, haptics, desktop_menu),
             queues: Mutex::new(WebDirectQueues {
                 completions: VecDeque::with_capacity(16),
                 events: VecDeque::with_capacity(16),

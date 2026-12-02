@@ -17,6 +17,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { capturePng, runKitchenSinkBehavioralSuite } from "./kitchen_sink_behavioral.mjs";
 import { onlySuite } from "./only_suites.mjs";
+import { runCameraWebSuite } from "./camera_web_e2e.mjs";
 import { runCanvasLiveDprSuite } from "./canvas_dpr_e2e.mjs";
 import { runCloseRequestSuite } from "./close_request_e2e.mjs";
 import { runTvGamepadE2eSuite } from "./tv_gamepad_e2e.mjs";
@@ -207,6 +208,8 @@ function launchHeadlessChrome(chromeBin) {
       "--disable-sync",
       "--metrics-recording-only",
       "--mute-audio",
+      "--use-fake-ui-for-media-stream",
+      "--use-fake-device-for-media-stream",
       "--window-size=1280,840",
       "about:blank",
     ];
@@ -1320,8 +1323,9 @@ async function main() {
       "UiErrorBoundary recovered cleanly on Retry",
       () => (document.getElementById("app")?.innerText || "").includes("Protected subtree is mounted and operational.")
     );
+    await runCameraWebSuite({ cdp, evalJs, waitForCondition, clickElement });
 
-    console.log("    PASS Kitchen Sink Gallery (Counter, Overlays/Toast, Motion/UiErrorBoundary recovery)");
+    console.log("    PASS Kitchen Sink Gallery (Counter, Overlays/Toast, Motion/UiErrorBoundary recovery, Camera Web)");
 
     await runTvGamepadE2eSuite({
       cdp,

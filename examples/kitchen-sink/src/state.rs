@@ -98,7 +98,7 @@ impl GallerySection {
             Self::Selection => "selection dates combobox multi tags datepicker daterangepicker calendar locale i18n icu plural currency number rtl",
             Self::Overlays => "overlays feedback dialog modal popover placement positioning dropdown menu tooltip toast bottomsheet detent peek half full desktop tray context",
             Self::Layout => "layout virtualization splitpane tabs tablist tabtrigger tabpanel virtuallist fenwick 1000 rows keyboardavoidingview drag drop draggable dropzone files",
-            Self::Motion => "motion graphics resilience spring snappy gentle bouncy stiff transition reduced canvas draw1 sparkline bar chart errorboundary fallback retry",
+            Self::Motion => "motion graphics resilience camera preview photo video recording spring snappy gentle bouncy stiff transition reduced canvas draw1 sparkline bar chart errorboundary fallback retry",
             Self::Vector => "vector svg icons markup lucide path fill rule nonzero evenodd stroke round caps curves quadratic cubic bezier arc tint currentcolor theme viewbox meet aspect",
         }
     }

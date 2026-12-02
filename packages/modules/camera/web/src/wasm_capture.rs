@@ -1,0 +1,240 @@
+//! `wasm32` photo capture, `MediaRecorder` video recording, and RGBA frame readback helpers.
+
+use std::cell::RefCell;
+use std::sync::{Arc, Mutex};
+
+use nve_abi::{NveModStatus, SurfaceToken};
+use nve_camera::{
+    emit_camera_recording_progress, CapturedPhoto, PhotoCaptureOptions, RecordedVideo,
+    RecordingOptions,
+};
+use nve_host_services::ReentrantSlotSlab;
+use wasm_bindgen::closure::Closure;
+
+use crate::types::{map_web_camera_error_name, PendingCameraCallback, WebCameraShared};
+use crate::wasm::{reap_settled, schedule_deferred_reap, ActiveOpGuard, PendingOpSlot, PENDING_OPS};
+use crate::wasm_js;
+
+type ProgressClosure = Closure<dyn FnMut(u32, f64, f64)>;
+
+thread_local! {
+    static RECORDING_PROGRESS: RefCell<ReentrantSlotSlab<u32, ProgressClosure>> =
+        const { RefCell::new(ReentrantSlotSlab::new()) };
+}
+
+struct ActiveProgressGuard(u32);
+impl Drop for ActiveProgressGuard {
+    fn drop(&mut self) {
+        if RECORDING_PROGRESS.with(|s| s.borrow_mut().leave(self.0, false)) {
+            schedule_deferred_reap();
+        }
+    }
+}
+
+pub(crate) fn reap_recording_closures() {
+    drop(RECORDING_PROGRESS.with(|s| s.borrow_mut().reap_deferred()));
+}
+
+pub(crate) fn remove_recording_closure(session_id: u32) {
+    drop(RECORDING_PROGRESS.with(|s| s.borrow_mut().remove_or_defer(session_id)));
+}
+
+pub(crate) fn start_take_photo(
+    token: u64,
+    instance_id: u64,
+    session_id: u32,
+    opts: &PhotoCaptureOptions,
+    cb: PendingCameraCallback,
+) -> Result<u64, PendingCameraCallback> {
+    reap_settled();
+    let shared_done = Arc::new(Mutex::new(Some(cb)));
+    let done_ok = Arc::clone(&shared_done);
+    let on_ok = Closure::<dyn FnMut(String)>::new(move |payload: String| {
+        PENDING_OPS.with(|s| s.borrow_mut().enter(token));
+        let _guard = ActiveOpGuard(token);
+        let p: Vec<&str> = payload.split('\t').collect();
+        let ts_ms: u64 = p.get(4).and_then(|s| s.parse().ok()).unwrap_or(1);
+        let photo = CapturedPhoto {
+            file_path: p.first().copied().unwrap_or("").to_owned(),
+            width: p.get(1).and_then(|s| s.parse().ok()).unwrap_or(0),
+            height: p.get(2).and_then(|s| s.parse().ok()).unwrap_or(0),
+            orientation_deg: 0,
+            is_mirrored: p.get(3).is_some_and(|s| *s == "1"),
+            timestamp_ns: ts_ms.saturating_mul(1_000_000).max(1),
+        };
+        if let Some(PendingCameraCallback::TakePhoto(f)) =
+            done_ok.lock().unwrap_or_else(|e| e.into_inner()).take()
+        {
+            f(Ok(photo));
+        }
+    });
+    let done_err = Arc::clone(&shared_done);
+    let on_err = Closure::<dyn FnMut(String)>::new(move |name: String| {
+        PENDING_OPS.with(|s| s.borrow_mut().enter(token));
+        let _guard = ActiveOpGuard(token);
+        let status = map_web_camera_error_name(&name);
+        if let Some(PendingCameraCallback::TakePhoto(f)) =
+            done_err.lock().unwrap_or_else(|e| e.into_inner()).take()
+        {
+            f(Err(status));
+        }
+    });
+    if wasm_js::nve_web_cam_take_photo(
+        token as f64,
+        session_id,
+        opts.quality,
+        on_ok.as_ref(),
+        on_err.as_ref(),
+    ) {
+        drop(PENDING_OPS.with(|s| {
+            s.borrow_mut().insert(
+                token,
+                PendingOpSlot {
+                    instance_id,
+                    on_done: shared_done,
+                    _on_ok: on_ok,
+                    _on_err: on_err,
+                },
+            )
+        }));
+        Ok(token)
+    } else {
+        Err(shared_done
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .expect("unstarted take_photo callback must exist"))
+    }
+}
+
+pub(crate) fn start_recording(
+    session_id: u32,
+    opts: &RecordingOptions,
+    shared: Arc<WebCameraShared>,
+) -> Result<(), NveModStatus> {
+    reap_settled();
+    let on_progress = Closure::<dyn FnMut(u32, f64, f64)>::new(
+        move |sid: u32, dur_ms: f64, bytes: f64| {
+            RECORDING_PROGRESS.with(|s| s.borrow_mut().enter(sid));
+            let _guard = ActiveProgressGuard(sid);
+            if let Some(sink) = shared.event_sink() {
+                let _ = emit_camera_recording_progress(
+                    sink,
+                    SurfaceToken::NULL,
+                    sid,
+                    dur_ms.max(0.0) as u64,
+                    bytes.max(0.0) as u64,
+                );
+            }
+        },
+    );
+    let rc = wasm_js::nve_web_cam_start_recording(
+        session_id,
+        opts.enable_audio,
+        opts.video_bitrate_bps,
+        on_progress.as_ref(),
+    );
+    if rc == 0 {
+        drop(RECORDING_PROGRESS.with(|s| s.borrow_mut().insert(session_id, on_progress)));
+        Ok(())
+    } else {
+        Err(NveModStatus::from_i32(rc))
+    }
+}
+
+pub(crate) fn pause_recording(session_id: u32) -> Result<(), NveModStatus> {
+    let rc = wasm_js::nve_web_cam_pause_recording(session_id);
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(NveModStatus::from_i32(rc))
+    }
+}
+
+pub(crate) fn resume_recording(session_id: u32) -> Result<(), NveModStatus> {
+    let rc = wasm_js::nve_web_cam_resume_recording(session_id);
+    if rc == 0 {
+        Ok(())
+    } else {
+        Err(NveModStatus::from_i32(rc))
+    }
+}
+
+pub(crate) fn stop_recording(
+    token: u64,
+    instance_id: u64,
+    session_id: u32,
+    cb: PendingCameraCallback,
+) -> Result<u64, PendingCameraCallback> {
+    reap_settled();
+    let shared_done = Arc::new(Mutex::new(Some(cb)));
+    let done_ok = Arc::clone(&shared_done);
+    let on_ok = Closure::<dyn FnMut(String)>::new(move |payload: String| {
+        PENDING_OPS.with(|s| s.borrow_mut().enter(token));
+        let _guard = ActiveOpGuard(token);
+        remove_recording_closure(session_id);
+        let p: Vec<&str> = payload.split('\t').collect();
+        let video = RecordedVideo {
+            file_path: p.first().copied().unwrap_or("").to_owned(),
+            duration_ms: p.get(1).and_then(|s| s.parse().ok()).unwrap_or(0),
+            bytes_written: p.get(2).and_then(|s| s.parse().ok()).unwrap_or(0),
+            width: p.get(3).and_then(|s| s.parse().ok()).unwrap_or(0),
+            height: p.get(4).and_then(|s| s.parse().ok()).unwrap_or(0),
+            has_audio: p.get(5).is_some_and(|s| *s == "1"),
+        };
+        if let Some(PendingCameraCallback::StopRecording(f)) =
+            done_ok.lock().unwrap_or_else(|e| e.into_inner()).take()
+        {
+            f(Ok(video));
+        }
+    });
+    let done_err = Arc::clone(&shared_done);
+    let on_err = Closure::<dyn FnMut(String)>::new(move |name: String| {
+        PENDING_OPS.with(|s| s.borrow_mut().enter(token));
+        let _guard = ActiveOpGuard(token);
+        remove_recording_closure(session_id);
+        let status = map_web_camera_error_name(&name);
+        if let Some(PendingCameraCallback::StopRecording(f)) =
+            done_err.lock().unwrap_or_else(|e| e.into_inner()).take()
+        {
+            f(Err(status));
+        }
+    });
+    if wasm_js::nve_web_cam_stop_recording(token as f64, session_id, on_ok.as_ref(), on_err.as_ref())
+    {
+        drop(PENDING_OPS.with(|s| {
+            s.borrow_mut().insert(
+                token,
+                PendingOpSlot {
+                    instance_id,
+                    on_done: shared_done,
+                    _on_ok: on_ok,
+                    _on_err: on_err,
+                },
+            )
+        }));
+        Ok(token)
+    } else {
+        Err(shared_done
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take()
+            .expect("unstarted stop_recording callback must exist"))
+    }
+}
+
+pub(crate) fn read_frame_rgba(session_id: u32) -> Option<(u32, u32, Vec<u8>)> {
+    let arr = wasm_js::nve_web_cam_read_frame_rgba(session_id);
+    let len = arr.length() as usize;
+    if len <= 8 {
+        return None;
+    }
+    let mut raw = vec![0u8; len];
+    arr.copy_to(&mut raw);
+    let w = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
+    let h = u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]);
+    if w == 0 || h == 0 || raw.len() != 8 + (w as usize) * (h as usize) * 4 {
+        return None;
+    }
+    Some((w, h, raw.split_off(8)))
+}

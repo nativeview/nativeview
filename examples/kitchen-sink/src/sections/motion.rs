@@ -17,6 +17,7 @@ use nve_ui::{
 };
 
 use crate::i18n_copy::copy;
+use crate::sections::camera_card::CameraShowcaseCard;
 use crate::sections::{responsive_two_col, responsive_two_col_cell, SectionHeader};
 use crate::shell::AppHandle;
 use crate::state::SpringPreset;
@@ -311,6 +312,9 @@ pub fn MotionSection(handle: AppHandle) -> Element {
                     }
                 }
             }
+
+            // Live Camera Preview, Photo Capture & Video Recording Showcase
+            CameraShowcaseCard {}
 
             // Live UiErrorBoundary Resilience Demo
             Card {
