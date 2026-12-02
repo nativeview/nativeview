@@ -1,4 +1,5 @@
 import Foundation
+import NveAppleCore
 import NveHost
 import SwiftUI
 
@@ -21,8 +22,8 @@ public struct NveDrawListHeader: Equatable, Sendable {
     }
 }
 
-/// Zero-copy `FlatResource` (`nve.res.draw_list`) SwiftUI `GraphicsContext` renderer driven by the
-/// generated `NveHost.NveDrawList` validator and balanced streaming decoder.
+/// Zero-copy `FlatResource` (`nve.res.draw_list`) SwiftUI `GraphicsContext` renderer backed by
+/// the shared `NveAppleCore` CoreGraphics draw-list core (`nve_apple_cg_draw_list_render_bytes`).
 public enum NveDrawListRenderer {
     public static let opClear: UInt32 = NveDrawListOpcode.clear.rawValue
     public static let opFillRect: UInt32 = NveDrawListOpcode.fillRect.rawValue
@@ -49,7 +50,7 @@ public enum NveDrawListRenderer {
     }
 
     /// Zero-copy validates and renders flat `nve.res.draw_list` word bytes onto a SwiftUI
-    /// `GraphicsContext` within `bounds`.
+    /// `GraphicsContext` within `bounds` via the shared CoreGraphics renderer.
     @discardableResult
     public static func draw(
         _ raw: UnsafeRawBufferPointer,
@@ -60,23 +61,20 @@ public enum NveDrawListRenderer {
         let header = try validate(raw)
         guard bounds.origin.x.isFinite, bounds.origin.y.isFinite,
               bounds.width.isFinite, bounds.height.isFinite,
-              bounds.width > 0, bounds.height > 0
+              bounds.width > 0, bounds.height > 0,
+              let base = raw.baseAddress
         else {
             return Int(header.opCount)
         }
-
-        var baseCtx = context
-        if cornerRadius > 0 {
-            baseCtx.clip(to: Path(roundedRect: bounds, cornerRadius: cornerRadius))
-        } else {
-            baseCtx.clip(to: Path(bounds))
+        context.withCGContext { cg in
+            _ = nve_apple_cg_draw_list_render_bytes(
+                cg,
+                bounds,
+                cornerRadius,
+                base.assumingMemoryBound(to: UInt8.self),
+                raw.count
+            )
         }
-        baseCtx.translateBy(x: bounds.minX, y: bounds.minY)
-        var sink = SwiftUIDrawListSink(
-            activeCtx: baseCtx,
-            localBounds: CGRect(origin: .zero, size: bounds.size)
-        )
-        NveDrawList.streamValidated(raw, into: &sink)
         return Int(header.opCount)
     }
 
@@ -101,136 +99,6 @@ public enum NveDrawListRenderer {
     ) throws -> Int {
         try data.withUnsafeBytes { raw in
             try draw(raw, into: &context, in: bounds, cornerRadius: cornerRadius)
-        }
-    }
-
-}
-
-private struct SwiftUIDrawListSink: NveDrawListSink {
-    var activeCtx: GraphicsContext
-    let localBounds: CGRect
-    var clipStack: [GraphicsContext] = []
-
-    mutating func onClear(color: UInt32) {
-        let rgba = Rgba(packed: color)
-        let c = Color(
-            .sRGB,
-            red: Double(rgba.r) / 255,
-            green: Double(rgba.g) / 255,
-            blue: Double(rgba.b) / 255,
-            opacity: Double(rgba.a) / 255
-        )
-        var clearCtx = activeCtx
-        clearCtx.blendMode = .copy
-        clearCtx.fill(Path(localBounds), with: .color(c))
-    }
-
-    mutating func onFillRect(x: Float, y: Float, w: Float, h: Float, color: UInt32) {
-        let rw = CGFloat(w)
-        let rh = CGFloat(h)
-        if rw > 0, rh > 0, let c = NveSceneRenderer.color(NveColor(Rgba(packed: color))) {
-            activeCtx.fill(
-                Path(CGRect(x: CGFloat(x), y: CGFloat(y), width: rw, height: rh)),
-                with: .color(c)
-            )
-        }
-    }
-
-    mutating func onFillRoundedRect(
-        x: Float,
-        y: Float,
-        w: Float,
-        h: Float,
-        radius: Float,
-        color: UInt32
-    ) {
-        let rw = CGFloat(w)
-        let rh = CGFloat(h)
-        let r = max(0, CGFloat(radius))
-        if rw > 0, rh > 0, let c = NveSceneRenderer.color(NveColor(Rgba(packed: color))) {
-            let rect = CGRect(x: CGFloat(x), y: CGFloat(y), width: rw, height: rh)
-            let path = r > 0 ? Path(roundedRect: rect, cornerRadius: r) : Path(rect)
-            activeCtx.fill(path, with: .color(c))
-        }
-    }
-
-    mutating func onFillCircle(cx: Float, cy: Float, radius: Float, color: UInt32) {
-        let r = CGFloat(radius)
-        if r > 0, let c = NveSceneRenderer.color(NveColor(Rgba(packed: color))) {
-            let oval = CGRect(
-                x: CGFloat(cx) - r,
-                y: CGFloat(cy) - r,
-                width: r * 2,
-                height: r * 2
-            )
-            activeCtx.fill(Path(ellipseIn: oval), with: .color(c))
-        }
-    }
-
-    mutating func onStrokeLine(
-        x0: Float,
-        y0: Float,
-        x1: Float,
-        y1: Float,
-        width: Float,
-        color: UInt32
-    ) {
-        let lw = CGFloat(width)
-        if lw > 0, let c = NveSceneRenderer.color(NveColor(Rgba(packed: color))) {
-            var path = Path()
-            path.move(to: CGPoint(x: CGFloat(x0), y: CGFloat(y0)))
-            path.addLine(to: CGPoint(x: CGFloat(x1), y: CGFloat(y1)))
-            activeCtx.stroke(
-                path,
-                with: .color(c),
-                style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round)
-            )
-        }
-    }
-
-    mutating func onStrokePolyline(width: Float, color: UInt32, points: NveDrawListPointSlice) {
-        let lw = CGFloat(width)
-        guard !points.isEmpty, lw > 0, let c = NveSceneRenderer.color(NveColor(Rgba(packed: color))) else { return }
-        if points.count == 1 {
-            let p = points[0]
-            let r = lw * 0.5
-            activeCtx.fill(
-                Path(ellipseIn: CGRect(x: CGFloat(p.x) - r, y: CGFloat(p.y) - r, width: lw, height: lw)),
-                with: .color(c)
-            )
-            return
-        }
-        var path = Path()
-        let first = points[0]
-        path.move(to: CGPoint(x: CGFloat(first.x), y: CGFloat(first.y)))
-        for p in 1 ..< points.count {
-            let pt = points[p]
-            path.addLine(to: CGPoint(x: CGFloat(pt.x), y: CGFloat(pt.y)))
-        }
-        activeCtx.stroke(
-            path,
-            with: .color(c),
-            style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round)
-        )
-    }
-
-    mutating func onClipRect(x: Float, y: Float, w: Float, h: Float) {
-        clipStack.append(activeCtx)
-        activeCtx.clip(
-            to: Path(
-                CGRect(
-                    x: CGFloat(x),
-                    y: CGFloat(y),
-                    width: max(0, CGFloat(w)),
-                    height: max(0, CGFloat(h))
-                )
-            )
-        )
-    }
-
-    mutating func onRestoreClip() {
-        if let previous = clipStack.popLast() {
-            activeCtx = previous
         }
     }
 }

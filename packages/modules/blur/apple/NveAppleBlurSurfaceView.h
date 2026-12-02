@@ -1,16 +1,6 @@
 #pragma once
 
-#import <Foundation/Foundation.h>
-#import <QuartzCore/QuartzCore.h>
-#import <TargetConditionals.h>
-
-#if TARGET_OS_OSX
-#import <AppKit/AppKit.h>
-typedef NSView NveBlurPlatformView;
-#elif !TARGET_OS_WATCH
-#import <UIKit/UIKit.h>
-typedef UIView NveBlurPlatformView;
-#endif
+#import "nve_blur_apple_core.h"
 
 #if !TARGET_OS_WATCH
 #import "NveAppleTablePlugin.h"
@@ -23,12 +13,12 @@ typedef UIView NveBlurPlatformView;
 namespace nve::blur::apple {
 
 enum class BlurMaterial : uint32_t {
-  UltraThin = 0,
-  Thin = 1,
-  Regular = 2,
-  Thick = 3,
-  Chrome = 4,
-  SystemMaterial = 5,
+  UltraThin = NVE_APPLE_BLUR_MATERIAL_ULTRA_THIN,
+  Thin = NVE_APPLE_BLUR_MATERIAL_THIN,
+  Regular = NVE_APPLE_BLUR_MATERIAL_REGULAR,
+  Thick = NVE_APPLE_BLUR_MATERIAL_THICK,
+  Chrome = NVE_APPLE_BLUR_MATERIAL_CHROME,
+  SystemMaterial = NVE_APPLE_BLUR_MATERIAL_SYSTEM_MATERIAL,
 };
 
 struct BlurSurfaceProps {
@@ -48,20 +38,8 @@ std::shared_ptr<nve::apple::TablePlugin> make_blur_table_plugin();
 #if !TARGET_OS_WATCH
 NS_ASSUME_NONNULL_BEGIN
 
-#if TARGET_OS_OSX
-/// AppKit native backdrop blur surface backed by `NSVisualEffectView` for `nve.blur_surface`.
-@interface NveAppleBlurSurfaceView : NSVisualEffectView
-#else
-/// UIKit native backdrop blur surface backed by `UIVisualEffectView` for `nve.blur_surface`.
-@interface NveAppleBlurSurfaceView : UIVisualEffectView
-#endif
+@interface NveAppleBlurSurfaceView (NveCxxBridge)
 @property (nonatomic, readonly) nve::blur::apple::BlurMaterial nveBlurMaterial;
-@property (nonatomic, readonly) float nveBlurIntensity;
-@property (nonatomic, readonly) float nveEffectiveAlpha;
-@property (nonatomic, readonly) BOOL nveHasTint;
-@property (nonatomic, readonly) uint32_t nveTintRgba;
-@property (nonatomic, readonly, nullable) NveBlurPlatformView *nveTintOverlayView;
-
 - (void)applyBlurProps:(const nve::blur::apple::BlurSurfaceProps &)props;
 - (void)applyBlurProps:(const nve::blur::apple::BlurSurfaceProps &)props
            baseOpacity:(float)baseOpacity

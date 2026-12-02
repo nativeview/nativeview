@@ -1,13 +1,7 @@
 import Foundation
+import NveVideoAppleCore
+import NveWebViewAppleCore
 import SwiftUI
-#if canImport(WebKit) && !os(tvOS) && !os(watchOS)
-import WebKit
-#endif
-#if canImport(AppKit)
-import AppKit
-#elseif canImport(UIKit) && !os(watchOS)
-import UIKit
-#endif
 
 public enum NveNativeViewConstants {
     public static let propsMagic: [UInt8] = Array("NVE_VIEW_PROPS\0\0".utf8)
@@ -176,20 +170,24 @@ public struct NveNativeViewCommandDecoder: Sendable {
     public func requireF32(_ i: Int) throws -> Float { guard let v = try req(i).asF32 else { throw NveNativeViewCodecError.typeMismatch }; return v }
 }
 
-private func normalizeSchemeCheck(_ raw: String) -> String {
-    var out = ""; out.reserveCapacity(raw.utf8.count)
-    for byte in raw.utf8 where byte > 0x20 && byte != 0x7F {
-        out.unicodeScalars.append(UnicodeScalar((byte >= 0x41 && byte <= 0x5A) ? byte + 32 : byte))
-    }
-    return out
+private func trimAsciiWs(_ s: String) -> String {
+    var a = s.startIndex, b = s.endIndex
+    func ws(_ c: Character) -> Bool { c == " " || c == "\t" || c == "\r" || c == "\n" }
+    while a < b && ws(s[a]) { a = s.index(after: a) }
+    while b > a && ws(s[s.index(before: b)]) { b = s.index(before: b) }
+    return String(s[a..<b])
 }
 
 public func isSafeNveWebViewURL(_ url: String) -> Bool {
-    let n = normalizeSchemeCheck(url); return !n.isEmpty && (n.hasPrefix("https://") || n.hasPrefix("http://") || n == "about:blank")
+    let trimmed = trimAsciiWs(url)
+    return trimmed.withCString { nve_apple_webview_is_safe_url($0, trimmed.utf8.count) }
 }
+
 public func isSafeNveMediaURI(_ uri: String) -> Bool {
-    let n = normalizeSchemeCheck(uri); return !n.isEmpty && (n.hasPrefix("https://") || n.hasPrefix("http://") || n.hasPrefix("file://"))
+    let trimmed = trimAsciiWs(uri)
+    return trimmed.withCString { nve_apple_video_is_safe_media_uri($0, trimmed.utf8.count) }
 }
+
 public func nveColorFromRRGGBBAA(_ rgba: UInt32) -> Color {
     Color(.sRGB, red: Double((rgba >> 24) & 0xFF) / 255.0, green: Double((rgba >> 16) & 0xFF) / 255.0,
           blue: Double((rgba >> 8) & 0xFF) / 255.0, opacity: Double(rgba & 0xFF) / 255.0)
@@ -306,14 +304,6 @@ public struct NveNativeViewAdapter {
     ) { self.create = create; self.updateProps = updateProps; self.dispatchCommand = dispatchCommand; self.unmount = unmount; self.makeView = makeView }
 }
 
-private func trimAsciiWs(_ s: String) -> String {
-    var a = s.startIndex, b = s.endIndex
-    func ws(_ c: Character) -> Bool { c == " " || c == "\t" || c == "\r" || c == "\n" }
-    while a < b && ws(s[a]) { a = s.index(after: a) }
-    while b > a && ws(s[s.index(before: b)]) { b = s.index(before: b) }
-    return String(s[a..<b])
-}
-
 public final class NveNativeViewRegistry {
     private struct Entry { let kind: String; let instance: AnyObject; let adapter: NveNativeViewAdapter }
     private var exact: [String: NveNativeViewAdapter] = [:]
@@ -370,179 +360,4 @@ public final class NveNativeViewRegistry {
     public func kind(for nodeId: UInt32) -> String? { mounted[nodeId]?.kind }
     public var mountedCount: Int { mounted.count }
     public func view(for nodeId: UInt32) -> AnyView? { mounted[nodeId].flatMap { $0.adapter.makeView?($0.instance) } }
-}
-
-public final class NveSwiftUIBlurSurfaceState: ObservableObject {
-    @Published public private(set) var props = NveBlurSurfaceProps()
-    public private(set) var unmounted = false
-    public init() {}
-    public func apply(_ p: NveBlurSurfaceProps) { props = p }
-    public func markUnmounted() { unmounted = true }
-}
-
-public struct NveSwiftUIBlurSurfaceView: View {
-    @ObservedObject public var state: NveSwiftUIBlurSurfaceState
-    public init(state: NveSwiftUIBlurSurfaceState) { self.state = state }
-    public var body: some View {
-        ZStack {
-            if #available(watchOS 10.0, *) {
-                Rectangle().fill(state.props.material.swiftUIMaterial).opacity(Double(state.props.clampedIntensity))
-            } else {
-                Rectangle().fill(Color.secondary.opacity(0.35 * Double(state.props.clampedIntensity)))
-            }
-            if let tint = state.props.tint { nveColorFromRRGGBBAA(tint) }
-        }
-        .nveSpatialGlassSurface()
-    }
-}
-
-public final class NveSwiftUIWebViewState: ObservableObject {
-    @Published public private(set) var lastRequestedUrl = ""
-    @Published public private(set) var allowsBackForward = true
-    public private(set) var navigationCount = 0, reloadCount = 0, goBackCount = 0, goForwardCount = 0
-    public private(set) var lastEvaluatedScript = ""; public private(set) var unmounted = false
-    #if canImport(WebKit) && !os(tvOS) && !os(watchOS)
-    public weak var attachedWebView: WKWebView?
-    #endif
-    public init() {}
-
-    @discardableResult private func loadSafeUrl(_ url: String) -> Bool {
-        guard isSafeNveWebViewURL(url), let u = URL(string: url) else { return false }
-        lastRequestedUrl = url; navigationCount += 1
-        #if canImport(WebKit) && !os(tvOS) && !os(watchOS)
-        attachedWebView?.load(URLRequest(url: u))
-        #else
-        _ = u
-        #endif
-        return true
-    }
-    public func apply(_ p: NveWebViewProps) {
-        allowsBackForward = p.allowsBackForward
-        #if canImport(WebKit) && !os(tvOS) && !os(watchOS)
-        attachedWebView?.allowsBackForwardNavigationGestures = allowsBackForward
-        #endif
-        if lastRequestedUrl != p.url { _ = loadSafeUrl(p.url) }
-    }
-    public func dispatch(_ cmd: NveWebViewCommand) -> Bool {
-        switch cmd {
-        case let .navigate(u): return loadSafeUrl(u)
-        case .reload: reloadCount += 1; _ = { () in
-            #if canImport(WebKit) && !os(tvOS) && !os(watchOS)
-            attachedWebView?.reload()
-            #endif
-        }(); return true
-        case .goBack: guard allowsBackForward else { return false }; goBackCount += 1; _ = { () in
-            #if canImport(WebKit) && !os(tvOS) && !os(watchOS)
-            if attachedWebView?.canGoBack == true { attachedWebView?.goBack() }
-            #endif
-        }(); return true
-        case .goForward: guard allowsBackForward else { return false }; goForwardCount += 1; _ = { () in
-            #if canImport(WebKit) && !os(tvOS) && !os(watchOS)
-            if attachedWebView?.canGoForward == true { attachedWebView?.goForward() }
-            #endif
-        }(); return true
-        case let .evaluateScript(js): lastEvaluatedScript = js; _ = { () in
-            #if canImport(WebKit) && !os(tvOS) && !os(watchOS)
-            attachedWebView?.evaluateJavaScript(js, completionHandler: nil)
-            #endif
-        }(); return true
-        }
-    }
-    public func markUnmounted() {
-        unmounted = true
-        #if canImport(WebKit) && !os(tvOS) && !os(watchOS)
-        attachedWebView?.stopLoading()
-        #endif
-    }
-}
-
-#if canImport(WebKit) && !os(tvOS) && !os(watchOS) && (canImport(AppKit) || canImport(UIKit))
-private func makeConfiguredWKWebView(for state: NveSwiftUIWebViewState) -> WKWebView {
-    let wv = WKWebView(frame: .zero, configuration: WKWebViewConfiguration())
-    wv.allowsBackForwardNavigationGestures = state.allowsBackForward; state.attachedWebView = wv
-    if isSafeNveWebViewURL(state.lastRequestedUrl), let u = URL(string: state.lastRequestedUrl) { wv.load(URLRequest(url: u)) }
-    return wv
-}
-#if canImport(AppKit)
-public struct NveSwiftUIWebViewRepresentable: NSViewRepresentable {
-    @ObservedObject public var state: NveSwiftUIWebViewState
-    public init(state: NveSwiftUIWebViewState) { self.state = state }
-    public func makeNSView(context: Context) -> WKWebView { makeConfiguredWKWebView(for: state) }
-    public func updateNSView(_ v: WKWebView, context: Context) { v.allowsBackForwardNavigationGestures = state.allowsBackForward }
-}
-#else
-public struct NveSwiftUIWebViewRepresentable: UIViewRepresentable {
-    @ObservedObject public var state: NveSwiftUIWebViewState
-    public init(state: NveSwiftUIWebViewState) { self.state = state }
-    public func makeUIView(context: Context) -> WKWebView { makeConfiguredWKWebView(for: state) }
-    public func updateUIView(_ v: WKWebView, context: Context) { v.allowsBackForwardNavigationGestures = state.allowsBackForward }
-}
-#endif
-#endif
-
-public final class NveSwiftUIVideoPlayerState: ObservableObject {
-    @Published public private(set) var props = NveVideoPlayerProps()
-    @Published public private(set) var isPlaying = false
-    @Published public private(set) var positionMs: UInt64 = 0
-    @Published public private(set) var volume: Float = 1.0
-    public private(set) var playCount = 0, pauseCount = 0, seekCount = 0; public private(set) var unmounted = false
-    public var onCommand: ((NveVideoPlayerCommand) -> Void)?
-    public init(onCommand: ((NveVideoPlayerCommand) -> Void)? = nil) { self.onCommand = onCommand }
-    public func apply(_ n: NveVideoPlayerProps) {
-        let uri = isSafeNveMediaURI(n.sourceUri) ? n.sourceUri : props.sourceUri
-        props = NveVideoPlayerProps(sourceUri: uri, autoplay: n.autoplay, muted: n.muted, looping: n.looping, controls: n.controls)
-        if props.autoplay && !props.sourceUri.isEmpty && !isPlaying { isPlaying = true; playCount += 1 }
-    }
-    public func dispatch(_ cmd: NveVideoPlayerCommand) -> Bool {
-        switch cmd {
-        case .play: isPlaying = true; playCount += 1
-        case .pause: isPlaying = false; pauseCount += 1
-        case let .seekMs(ms): positionMs = ms; seekCount += 1
-        case let .setVolume(v): guard v.isFinite else { return false }; volume = min(max(v, 0.0), 1.0)
-        }
-        onCommand?(cmd); return true
-    }
-    public func markUnmounted() { unmounted = true; isPlaying = false }
-}
-
-public struct NveSwiftUIVideoPlayerView: View {
-    @ObservedObject public var state: NveSwiftUIVideoPlayerState
-    public init(state: NveSwiftUIVideoPlayerState) { self.state = state }
-    public var body: some View { Color.black.accessibilityLabel(state.props.sourceUri) }
-}
-
-public extension NveNativeViewRegistry {
-    func registerDefaultSwiftUINativeViews() {
-        let blur = NveNativeViewAdapter(
-            create: { _, _, _ in NveSwiftUIBlurSurfaceState() },
-            updateProps: { i, _, d in if let s = i as? NveSwiftUIBlurSurfaceState, let p = try? NveBlurSurfaceProps.decode(from: d) { s.apply(p) } },
-            unmount: { i, _ in (i as? NveSwiftUIBlurSurfaceState)?.markUnmounted() },
-            makeView: { i in (i as? NveSwiftUIBlurSurfaceState).map { AnyView(NveSwiftUIBlurSurfaceView(state: $0)) } ?? AnyView(EmptyView()) }
-        )
-        let web = NveNativeViewAdapter(
-            create: { _, _, _ in NveSwiftUIWebViewState() },
-            updateProps: { i, _, d in if let s = i as? NveSwiftUIWebViewState, let p = try? NveWebViewProps.decode(from: d) { s.apply(p) } },
-            dispatchCommand: { i, _, _, d in (i as? NveSwiftUIWebViewState).flatMap { s in (try? NveWebViewCommand.decode(from: d)).map(s.dispatch) } ?? false },
-            unmount: { i, _ in (i as? NveSwiftUIWebViewState)?.markUnmounted() },
-            makeView: { i in
-                #if canImport(WebKit) && !os(tvOS) && !os(watchOS) && (canImport(AppKit) || canImport(UIKit))
-                return (i as? NveSwiftUIWebViewState).map { AnyView(NveSwiftUIWebViewRepresentable(state: $0)) } ?? AnyView(EmptyView())
-                #else
-                return (i as? NveSwiftUIWebViewState).map { AnyView(NveWebViewUnavailablePlaceholder(state: $0)) } ?? AnyView(EmptyView())
-                #endif
-            }
-        )
-        let video = NveNativeViewAdapter(
-            create: { _, _, _ in NveSwiftUIVideoPlayerState() },
-            updateProps: { i, _, d in if let s = i as? NveSwiftUIVideoPlayerState, let p = try? NveVideoPlayerProps.decode(from: d) { s.apply(p) } },
-            dispatchCommand: { i, _, _, d in (i as? NveSwiftUIVideoPlayerState).flatMap { s in (try? NveVideoPlayerCommand.decode(from: d)).map(s.dispatch) } ?? false },
-            unmount: { i, _ in (i as? NveSwiftUIVideoPlayerState)?.markUnmounted() },
-            makeView: { i in (i as? NveSwiftUIVideoPlayerState).map { AnyView(NveSwiftUIVideoPlayerView(state: $0)) } ?? AnyView(EmptyView()) }
-        )
-        for (k, a) in [(NveNativeViewConstants.kindBlurSurface, blur), (NveNativeViewConstants.kindBlurAlias, blur),
-                       (NveNativeViewConstants.kindWebView, web), (NveNativeViewConstants.kindWebViewAlias, web),
-                       (NveNativeViewConstants.kindVideoPlayer, video), (NveNativeViewConstants.kindVideoAlias, video)] {
-            registerAdapter(k, adapter: a)
-        }
-    }
 }

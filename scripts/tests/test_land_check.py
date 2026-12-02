@@ -70,6 +70,15 @@ class ConsumersOfTest(unittest.TestCase):
                          ["swiftui-kit"])
         self.assertEqual(self.consumers("packages/modules/desktop-menu/apple/Sources/NveDesktopMenuAppleCore/nve_desktop_menu_apple_core.m"),
                          ["macos-shell", "ios-sim", "swiftui-kit"])
+        self.assertEqual(self.consumers("packages/modules/blur/apple/Sources/NveBlurAppleCore/nve_blur_apple_core.m"),
+                         ["macos-shell", "ios-sim", "swiftui-kit"])
+        self.assertEqual(self.consumers("packages/modules/webview/apple/Sources/NveWebViewAppleCore/nve_webview_apple_core.m"),
+                         ["macos-shell", "ios-sim", "swiftui-kit"])
+        self.assertEqual(self.consumers("packages/modules/video/apple/Sources/NveVideoAppleCore/nve_video_apple_core.m"),
+                         ["macos-shell", "ios-sim", "swiftui-kit"])
+        self.assertEqual(self.consumers("packages/modules/blur/Package.swift"), ["swiftui-kit"])
+        self.assertEqual(self.consumers("packages/modules/webview/Package.swift"), ["swiftui-kit"])
+        self.assertEqual(self.consumers("packages/modules/video/Package.swift"), ["swiftui-kit"])
         self.assertEqual(self.consumers("packages/modules/desktop-menu/linux/nve_desktop_menu_linux_sni_core.c"),
                          ["qt-shell", "gtk-shell"])
         self.assertEqual(self.consumers("packages/modules/desktop-menu/windows/nve_desktop_menu_win_core.c"),

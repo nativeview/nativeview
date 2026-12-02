@@ -1,11 +1,8 @@
 #pragma once
 
-#import <Foundation/Foundation.h>
-#import <TargetConditionals.h>
+#import "nve_webview_apple_core.h"
 
 #if !TARGET_OS_TV && !TARGET_OS_WATCH
-#import <WebKit/WebKit.h>
-
 #import "NveAppleTablePlugin.h"
 
 #include <cstdint>
@@ -22,11 +19,11 @@ struct WebViewProps {
 };
 
 enum class WebViewCommandKind : uint32_t {
-  Navigate = 1,
-  Reload = 2,
-  GoBack = 3,
-  GoForward = 4,
-  EvaluateScript = 5,
+  Navigate = NVE_APPLE_WEBVIEW_CMD_NAVIGATE,
+  Reload = NVE_APPLE_WEBVIEW_CMD_RELOAD,
+  GoBack = NVE_APPLE_WEBVIEW_CMD_GO_BACK,
+  GoForward = NVE_APPLE_WEBVIEW_CMD_GO_FORWARD,
+  EvaluateScript = NVE_APPLE_WEBVIEW_CMD_EVALUATE_SCRIPT,
 };
 
 struct WebViewCommand {
@@ -50,24 +47,12 @@ std::shared_ptr<nve::apple::TablePlugin> make_webview_table_plugin();
 
 NS_ASSUME_NONNULL_BEGIN
 
-/// Shared Apple (AppKit & UIKit) native `WKWebView` adapter for `nve.web_view`.
-@interface NveAppleWebView : WKWebView
-@property (nonatomic, readonly, copy, nullable) NSString *nveLastRequestedUrl;
-@property (nonatomic, readonly) BOOL nveAllowsBackForward;
-@property (nonatomic, readonly) uint32_t nveEventMask;
-@property (nonatomic, readonly) NSUInteger nveNavigationCount;
-@property (nonatomic, readonly) NSUInteger nveReloadCount;
-@property (nonatomic, readonly) NSUInteger nveGoBackCount;
-@property (nonatomic, readonly) NSUInteger nveGoForwardCount;
-@property (nonatomic, readonly, copy, nullable) NSString *nveLastEvaluatedScript;
-
-+ (instancetype)makeDefaultWithFrame:(CGRect)frame;
+@interface NveAppleWebView (NveCxxBridge)
 - (void)configureEventHost:(nullable NveAppleComponentHost *)host
                     nodeId:(uint32_t)nodeId
                  eventMask:(uint32_t)eventMask;
 - (void)applyWebViewProps:(const nve::webview::apple::WebViewProps &)props;
 - (BOOL)dispatchWebViewCommand:(const nve::webview::apple::WebViewCommand &)cmd;
-- (void)stopAndCleanup;
 @end
 
 NS_ASSUME_NONNULL_END

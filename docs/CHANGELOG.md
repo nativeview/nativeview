@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## OS Unification Phase 5B: Shared `NveAppleCgDrawCore` & Canonical Apple Native Views (`blur`, `webview`, `video`)
+
+- **Unified CoreGraphics `DrawList` & `SvgPicture` Rendering (`hosts/apple-common/Sources/NveAppleCore/nve_apple_cg_draw_core.{h,m}`)**:
+  - Consolidated CoreGraphics `DrawList` (`nve.res.draw_list`) and `SvgPicture` (`nve.res.svg_picture`) rendering across `hosts/apple-common/{NveAppleCanvasView.mm,NveAppleSvgView.mm}` and `hosts/swiftui-kit/Sources/NveSwiftUI/{NveDrawListRenderer.swift,NveSvgPictureRenderer.swift}` into one ARC Objective-C / CoreGraphics core (`nve_apple_cg_draw_core.{h,m}`) supporting borrowed word/byte slices, `MAX_CLIP_DEPTH = 64` + overflow balancing, `currentColor` tint resolution, even-odd/non-zero fill rules, quadratic/cubic curves, strokes, and `xMidYMid meet` viewBox transforms while keeping single-source validation via the codegen-generated readers (`validate_draw_list`, `svg::validated_header`, `NveDrawList.validate`, `NveSvgPicture.validate`).
+  - Updated `packages/tools/arch-invariants/src/svg_native_guard.rs` (`[INV:svg-native-every-host]`) to enforce `nve_apple_cg_draw_core.m` plus delegation from both `NveAppleSvgView.mm` and `NveSvgPictureRenderer.swift`.
+- **Unified Apple Native Views (`packages/modules/{blur,webview,video}/apple/`) Across `apple-common` & `swiftui-kit`**:
+  - Extracted canonical pure Objective-C (`-fobjc-arc`, zero `.unsafeFlags`, zero viral C++ interop) Apple view cores (`NveBlurAppleCore`, `NveWebViewAppleCore`, `NveVideoAppleCore`) with SwiftPM `Package.swift` manifests and shared CMake (`nve_define_apple_view_module`) + iOS Simulator (`run-simulator.sh`, `suite_ios_simulator_sdk`) compilation, preserving `otool -L` zero `WebKit|AVFoundation|CoreMedia` on default `nve_macos_shell` (`NVE_ENABLE_NATIVE_VIEWS=OFF`).
+  - Slimmed `packages/modules/{blur,webview,video}/apple/NveApple*.{h,mm}` to thin `TablePlugin` C++ bridges and migrated `hosts/swiftui-kit` (`NveNativeViewRegistry.swift`, `NveSwiftUINativeViews.swift`) onto `NveAppleBlurSurfaceView` (`NSVisualEffectView`/`UIVisualEffectView`), `NveAppleWebView` (`WKWebView` with weak proxy + safe URL policy), and real `AVPlayer`/`AVPlayerLayer`-backed `NveAppleVideoPlayerView` (replacing the `Color.black` placeholder `NveSwiftUIVideoPlayerView`).
+- **Ratchets & Consumer Routing**:
+  - Lowered `HOST_PROD_LOC` in `packages/tools/arch-invariants/src/placement/loc_ratchet.rs` for both `hosts/apple-common` (`6_395 → 6_359`, **−36 LOC**) and `hosts/swiftui-kit` (`7_476 → 7_333`, **−143 LOC**), with zero `Placement-Growth`.
+  - Added `blur`/`webview`/`video` Apple core consumer routing assertions in `scripts/tests/test_land_check.py`.
+
 ## OS Unification Phase 5A: Shared `NveAppleCore` (Apple Image Cache/Decoder, CoreText Typography & TextInput Hints)
 
 - **Added shared `NveAppleCore` SwiftPM + CMake package under `hosts/apple-common/`**:

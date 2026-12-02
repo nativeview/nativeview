@@ -18,12 +18,22 @@ pub struct Required {
 /// Native renderers: platform path API, fill rule, and generated-reader tokens.
 pub const RENDERERS: &[Required] = &[
     Required {
+        file: "hosts/apple-common/Sources/NveAppleCore/nve_apple_cg_draw_core.m",
+        tokens: &[
+            "CGContextAddQuadCurveToPoint",
+            "CGContextAddCurveToPoint",
+            "kCGPathEOFill",
+            "CGContextDrawPath",
+            "nve_apple_cg_svg_render_bytes",
+        ],
+    },
+    Required {
         file: "hosts/apple-common/NveAppleSvgView.mm",
-        tokens: &["CGContextAddQuadCurveToPoint", "CGContextAddCurveToPoint", "kCGPathEOFill", "CGContextDrawPath", "svg::draw_picture"],
+        tokens: &["svg::validated_header", "nve_apple_cg_svg_render_bytes"],
     },
     Required {
         file: "hosts/swiftui-kit/Sources/NveSwiftUI/NveSvgPictureRenderer.swift",
-        tokens: &["addQuadCurve", "addCurve", "FillStyle(eoFill:", "NveSvgPicture.streamValidated"],
+        tokens: &["NveSvgPicture.validate", "withCGContext", "nve_apple_cg_svg_render_bytes"],
     },
     Required {
         file: "hosts/android-shell/android-app/src/dev/nve/android/NveSvgView.java",

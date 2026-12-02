@@ -214,22 +214,31 @@ if [[ "$ENABLE_NATIVE_VIEWS" -eq 1 ]]; then
     -DNVE_ENABLE_NATIVE_VIEWS=1
     -I"$REPO_ROOT/packages/modules/blur/cxx/include"
     -I"$REPO_ROOT/packages/modules/blur/apple"
+    -I"$REPO_ROOT/packages/modules/blur/apple/Sources/NveBlurAppleCore/include"
     -I"$REPO_ROOT/packages/modules/video/cxx/include"
     -I"$REPO_ROOT/packages/modules/video/apple"
+    -I"$REPO_ROOT/packages/modules/video/apple/Sources/NveVideoAppleCore/include"
     -I"$REPO_ROOT/packages/modules/webview/cxx/include"
     -I"$REPO_ROOT/packages/modules/webview/apple"
+    -I"$REPO_ROOT/packages/modules/webview/apple/Sources/NveWebViewAppleCore/include"
   )
   HEADER_DEPS+=(
     "$REPO_ROOT"/packages/modules/blur/cxx/include/nve/blur/*.h
     "$REPO_ROOT"/packages/modules/blur/apple/*.h
+    "$REPO_ROOT"/packages/modules/blur/apple/Sources/NveBlurAppleCore/include/*.h
     "$REPO_ROOT"/packages/modules/video/cxx/include/nve/video/*.h
     "$REPO_ROOT"/packages/modules/video/apple/*.h
+    "$REPO_ROOT"/packages/modules/video/apple/Sources/NveVideoAppleCore/include/*.h
     "$REPO_ROOT"/packages/modules/webview/cxx/include/nve/webview/*.h
     "$REPO_ROOT"/packages/modules/webview/apple/*.h
+    "$REPO_ROOT"/packages/modules/webview/apple/Sources/NveWebViewAppleCore/include/*.h
   )
   SRC_FILES+=(
+    "$REPO_ROOT/packages/modules/blur/apple/Sources/NveBlurAppleCore/nve_blur_apple_core.m"
     "$REPO_ROOT/packages/modules/blur/apple/NveAppleBlurSurfaceView.mm"
+    "$REPO_ROOT/packages/modules/video/apple/Sources/NveVideoAppleCore/nve_video_apple_core.m"
     "$REPO_ROOT/packages/modules/video/apple/NveAppleVideoPlayerView.mm"
+    "$REPO_ROOT/packages/modules/webview/apple/Sources/NveWebViewAppleCore/nve_webview_apple_core.m"
     "$REPO_ROOT/packages/modules/webview/apple/NveAppleWebView.mm"
   )
   EXTRA_FRAMEWORKS+=(

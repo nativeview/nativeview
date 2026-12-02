@@ -1,20 +1,8 @@
 #pragma once
 
-#import <Foundation/Foundation.h>
-#import <QuartzCore/QuartzCore.h>
-#import <TargetConditionals.h>
+#import "nve_video_apple_core.h"
 
 #if !TARGET_OS_WATCH
-#import <AVFoundation/AVFoundation.h>
-
-#if TARGET_OS_OSX
-#import <AppKit/AppKit.h>
-typedef NSView NveVideoPlatformView;
-#else
-#import <UIKit/UIKit.h>
-typedef UIView NveVideoPlatformView;
-#endif
-
 #import "NveAppleTablePlugin.h"
 
 #include <cstdint>
@@ -34,10 +22,10 @@ struct VideoPlayerProps {
 };
 
 enum class VideoPlayerCommandKind : uint32_t {
-  Play = 1,
-  Pause = 2,
-  SeekMs = 3,
-  SetVolume = 4,
+  Play = NVE_APPLE_VIDEO_CMD_PLAY,
+  Pause = NVE_APPLE_VIDEO_CMD_PAUSE,
+  SeekMs = NVE_APPLE_VIDEO_CMD_SEEK_MS,
+  SetVolume = NVE_APPLE_VIDEO_CMD_SET_VOLUME,
 };
 
 struct VideoPlayerCommand {
@@ -64,32 +52,12 @@ std::shared_ptr<nve::apple::TablePlugin> make_video_table_plugin();
 
 NS_ASSUME_NONNULL_BEGIN
 
-/// Shared Apple (AppKit & UIKit) native `AVPlayerLayer` adapter for `nve.video_player`.
-@interface NveAppleVideoPlayerView : NveVideoPlatformView
-@property (nonatomic, strong, readonly) AVPlayer *nvePlayer;
-@property (nonatomic, strong, readonly) AVPlayerLayer *nvePlayerLayer;
-@property (nonatomic, readonly, copy, nullable) NSString *nveSourceUri;
-@property (nonatomic, readonly) BOOL nveAutoplay;
-@property (nonatomic, readonly) BOOL nveMuted;
-@property (nonatomic, readonly) BOOL nveLooping;
-@property (nonatomic, readonly) BOOL nveControls;
-@property (nonatomic, readonly) BOOL nveIsPlaying;
-@property (nonatomic, readonly) uint64_t nvePositionMs;
-@property (nonatomic, readonly) float nveVolume;
-@property (nonatomic, readonly) uint32_t nveEventMask;
-@property (nonatomic, readonly) BOOL nveHasProgressObserver;
-@property (nonatomic, readonly) NSUInteger nvePlayCount;
-@property (nonatomic, readonly) NSUInteger nvePauseCount;
-@property (nonatomic, readonly) NSUInteger nveSeekCount;
-@property (nonatomic, readonly) NSUInteger nveVolumeChangeCount;
-@property (nonatomic, readonly) NSUInteger nveEndedCount;
-
+@interface NveAppleVideoPlayerView (NveCxxBridge)
 - (void)configureEventHost:(nullable NveAppleComponentHost *)host
                     nodeId:(uint32_t)nodeId
                  eventMask:(uint32_t)eventMask;
 - (void)applyVideoProps:(const nve::video::apple::VideoPlayerProps &)props;
 - (BOOL)dispatchVideoCommand:(const nve::video::apple::VideoPlayerCommand &)cmd;
-- (void)stopAndCleanup;
 @end
 
 NS_ASSUME_NONNULL_END

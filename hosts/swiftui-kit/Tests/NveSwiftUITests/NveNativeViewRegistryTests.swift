@@ -214,7 +214,7 @@ final class NveNativeViewRegistryTests: XCTestCase {
         XCTAssertEqual((try registry.mountOrUpdate(nodeId: 2, kind: "web.media.video") as? TagBox)?.label, "media-wild")
         XCTAssertEqual((try registry.mountOrUpdate(nodeId: 3, kind: "web.media.audio") as? TagBox)?.label, "exact-audio")
 
-        // BlurSurface (canonical + alias)
+        // BlurSurface (canonical + alias), backed by canonical `NveAppleBlurSurfaceView`
         var blur = PropsTestBuilder()
         blur.addU32(1, NveBlurMaterial.ultraThin.rawValue)
         blur.addF32(2, 0.65)
@@ -224,14 +224,24 @@ final class NveNativeViewRegistryTests: XCTestCase {
         XCTAssertEqual(blurState?.props.material, .ultraThin)
         XCTAssertEqual(blurState?.props.clampedIntensity ?? 0, 0.65, accuracy: 1e-5)
         XCTAssertEqual(blurState?.props.tint, 0x11223388)
+        #if !os(watchOS)
+        XCTAssertEqual(blurState?.nativeView.nveBlurMaterialRaw, NveBlurMaterial.ultraThin.rawValue)
+        XCTAssertEqual(blurState?.nativeView.nveBlurIntensity ?? 0, 0.65, accuracy: 1e-5)
+        XCTAssertEqual(blurState?.nativeView.nveHasTint, true)
+        XCTAssertEqual(blurState?.nativeView.nveTintRgba, UInt32(0x11223388).byteSwapped)
+        #endif
         XCTAssertNotNil(registry.view(for: 10))
 
-        // WebView + binary commands + unsafe URL rejection
+        // WebView + binary commands + unsafe URL rejection, backed by canonical `NveAppleWebView`
         var wv = PropsTestBuilder()
         wv.addStr(1, "https://swiftui.nve.dev")
         wv.addBool(2, true)
         let wvState = try registry.mountOrUpdate(nodeId: 11, kind: NveNativeViewConstants.kindWebView, propsData: wv.finish()) as? NveSwiftUIWebViewState
         XCTAssertEqual(wvState?.lastRequestedUrl, "https://swiftui.nve.dev")
+        #if canImport(WebKit) && !os(tvOS) && !os(watchOS)
+        XCTAssertNotNil(wvState?.attachedWebView)
+        XCTAssertNotNil(wvState?.nativeView.navigationDelegate)
+        #endif
         XCTAssertNotNil(registry.view(for: 11))
 
         var badNav = CommandTestBuilder(opcode: 1); badNav.argStr("javascript:alert(1)")
@@ -249,12 +259,17 @@ final class NveNativeViewRegistryTests: XCTestCase {
         XCTAssertEqual(wvState?.goBackCount, 1)
         XCTAssertEqual(wvState?.lastEvaluatedScript, "document.title")
 
-        // VideoPlayer + binary commands
+        // VideoPlayer + binary commands, backed by canonical `NveAppleVideoPlayerView` (`AVPlayer`)
         var vid = PropsTestBuilder()
         vid.addStr(1, "https://cdn.nve.dev/clip.mp4")
         vid.addBool(2, false); vid.addBool(3, true); vid.addBool(4, true); vid.addBool(5, true)
         let vidState = try registry.mountOrUpdate(nodeId: 12, kind: NveNativeViewConstants.kindVideoAlias, propsData: vid.finish()) as? NveSwiftUIVideoPlayerState
         XCTAssertEqual(vidState?.props.sourceUri, "https://cdn.nve.dev/clip.mp4")
+        #if !os(watchOS)
+        XCTAssertNotNil(vidState?.nativeView.nvePlayer.currentItem)
+        XCTAssertEqual(vidState?.nativeView.nveMuted, true)
+        XCTAssertEqual(vidState?.nativeView.nveLooping, true)
+        #endif
         XCTAssertNotNil(registry.view(for: 12))
         XCTAssertTrue(try registry.dispatchCommand(nodeId: 12, commandName: "play", commandData: CommandTestBuilder(opcode: 1).finish()))
         var seek = CommandTestBuilder(opcode: 3); seek.argU64(42_500)
@@ -264,11 +279,18 @@ final class NveNativeViewRegistryTests: XCTestCase {
         XCTAssertEqual(vidState?.isPlaying, true)
         XCTAssertEqual(vidState?.positionMs, 42_500)
         XCTAssertEqual(vidState?.volume ?? 0, 0.4, accuracy: 1e-5)
+        #if !os(watchOS)
+        XCTAssertEqual(vidState?.nativeView.nvePlayer.volume ?? 0, 0.4, accuracy: 1e-5)
+        #endif
 
         registry.unmountAll()
         XCTAssertEqual(registry.mountedCount, 0)
         XCTAssertEqual(blurState?.unmounted, true)
         XCTAssertEqual(wvState?.unmounted, true)
         XCTAssertEqual(vidState?.unmounted, true)
+        #if !os(watchOS)
+        XCTAssertNil(vidState?.nativeView.nvePlayer.currentItem)
+        XCTAssertNil(vidState?.nativeView.nvePlayerLayer.player)
+        #endif
     }
 }

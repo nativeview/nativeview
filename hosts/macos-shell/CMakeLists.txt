@@ -38,6 +38,7 @@ if(NOT TARGET nve::camera_apple)
 endif()
 
 add_library(nve_macos_shell_lib STATIC
+  "${NVE_APPLE_CORE_DIR}/nve_apple_cg_draw_core.m"
   "${NVE_APPLE_CORE_DIR}/nve_apple_image_decoder.m"
   "${NVE_APPLE_CORE_DIR}/nve_apple_image_core.m"
   "${NVE_APPLE_CORE_DIR}/nve_apple_text_core.m"

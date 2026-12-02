@@ -233,9 +233,9 @@ function(nve_define_os_module)
   endif()
 endfunction()
 
-# Declares an opt-in Apple native-view ObjC++ leaf (`packages/modules/<cap>/apple/CMakeLists.txt`).
+# Declares an opt-in Apple native-view ObjC/ObjC++ leaf (`packages/modules/<cap>/apple/CMakeLists.txt`).
 function(nve_define_apple_view_module)
-  cmake_parse_arguments(ARG "" "NAME;CAP_DIR" "SOURCES;FRAMEWORKS" ${ARGN})
+  cmake_parse_arguments(ARG "" "NAME;CAP_DIR" "SOURCES;PUBLIC_INCLUDES;FRAMEWORKS" ${ARGN})
   if(ARG_UNPARSED_ARGUMENTS)
     message(FATAL_ERROR "nve_define_apple_view_module: unexpected arguments: ${ARG_UNPARSED_ARGUMENTS}")
   endif()
@@ -254,6 +254,8 @@ function(nve_define_apple_view_module)
     add_library(${_t} STATIC ${ARG_SOURCES})
     add_library(nve::${ARG_NAME}_apple ALIAS ${_t})
     set_target_properties(${_t} PROPERTIES
+      C_STANDARD 11 C_STANDARD_REQUIRED ON
+      OBJC_STANDARD 11 OBJC_STANDARD_REQUIRED ON
       CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON
       OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON
       AUTOMOC OFF)
@@ -261,6 +263,11 @@ function(nve_define_apple_view_module)
       "${CMAKE_CURRENT_SOURCE_DIR}"
       "${_repo_root}/packages/modules/${ARG_CAP_DIR}/cxx/include"
       "${_repo_root}/hosts/apple-common")
+    if(ARG_PUBLIC_INCLUDES)
+      foreach(_inc IN LISTS ARG_PUBLIC_INCLUDES)
+        target_include_directories(${_t} PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/${_inc}")
+      endforeach()
+    endif()
     target_compile_options(${_t} PRIVATE -fobjc-arc ${_warnings})
     target_link_libraries(${_t} PUBLIC nve::host_cxx)
     _nve_link_frameworks(${_t} PUBLIC Foundation ${ARG_FRAMEWORKS})
