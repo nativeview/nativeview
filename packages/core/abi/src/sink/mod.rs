@@ -97,7 +97,7 @@ pub use protocol::{
     decode_async_opt_payload, decode_async_payload, direct_bool_arg, direct_bytes_arg,
     direct_call_bytes_sink, direct_call_opt_bytes_sink, direct_call_opt_string_err_bytes_sink,
     direct_call_string_err_bytes_sink, direct_check_opt_status, direct_check_status,
-    direct_str_arg, read_fixed_array, LocalAsyncCallback, LocalAsyncTable,
+    direct_str_arg, LocalAsyncCallback, LocalAsyncTable,
 };
 pub use registry::{
     get_direct_host_ops, register_direct_host_ops, DirectHostRegistry, HostOpsKeepAlive,

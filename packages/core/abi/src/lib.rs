@@ -126,7 +126,7 @@ pub use sink::{
     emit_opt_raw_event, finish_direct_batch_replies, get_direct_host_ops, into_async_bytes_done,
     into_boxed_async_ctx, into_boxed_sync_ctx, invoke_async_bytes_done, invoke_bytes_sink,
     is_batch_op_status, is_batch_protocol_status, next_batch_gen, read_batch_header,
-    read_fixed_array, read_validated_wire_slice, register_direct_host_ops,
+    read_validated_wire_slice, register_direct_host_ops,
     register_direct_wire_bridge, register_wire_bridge_for, run_boxed_async_op,
     run_boxed_async_sync_op, run_boxed_cancel, run_boxed_sync_op, run_direct_batch_ffi,
     run_wire_to_direct, send_async_err_code, send_async_opt_bytes, send_async_opt_wire,
