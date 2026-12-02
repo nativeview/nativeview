@@ -78,8 +78,7 @@ void AppleWebViewHost::setEventSink(NveDirectEventSink sink) noexcept {
     cbs.on_message = &AppleWebViewHost::onMessageCb;
     nve_webview_apple_set_event_callbacks(registry_, cbs);
   } else {
-    NveWebViewAppleEventCallbacks empty{};
-    nve_webview_apple_set_event_callbacks(registry_, empty);
+    nve_webview_apple_clear_callbacks(registry_, this);
   }
 }
 

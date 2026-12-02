@@ -1,31 +1,49 @@
 #import "nve_webview_apple_core_internal.h"
 
-#include <ctype.h>
+static inline unsigned char nve_wv_ascii_lower(unsigned char c) {
+  return (c >= 'A' && c <= 'Z') ? (unsigned char)(c + ('a' - 'A')) : c;
+}
 
 static bool nve_wv_match_ci(const char *s, size_t n, const char *lit, bool exact) {
   const size_t lit_len = strlen(lit);
   if (exact ? (n != lit_len) : (n <= lit_len)) return false;
   for (size_t i = 0u; i < lit_len; ++i) {
-    if (tolower((unsigned char)s[i]) != tolower((unsigned char)lit[i])) return false;
+    if (nve_wv_ascii_lower((unsigned char)s[i]) != nve_wv_ascii_lower((unsigned char)lit[i])) {
+      return false;
+    }
   }
   return true;
 }
 
+static bool nve_wv_has_valid_authority(const char *rest, size_t len) {
+  size_t auth_len = 0u;
+  while (auth_len < len && rest[auth_len] != '/' && rest[auth_len] != '?' &&
+         rest[auth_len] != '#') {
+    if (rest[auth_len] == ' ') return false;
+    ++auth_len;
+  }
+  return auth_len > 0u;
+}
+
 bool nve_apple_webview_is_safe_url(const char * _Nullable url, size_t len) {
-  if (url == NULL || len == 0u) return false;
+  if (url == NULL || len == 0u || len > (size_t)NVE_WEBVIEW_MAX_URL_BYTES) return false;
   size_t off = 0u;
   while (off < len && url[off] == ' ') ++off;
   const size_t n = len - off;
-  if (n == 0u || n > (size_t)NVE_WEBVIEW_MAX_URL_BYTES) return false;
+  if (n == 0u) return false;
   const char *s = url + off;
   for (size_t i = 0u; i < n; ++i) {
     const unsigned char c = (unsigned char)s[i];
     if (c < 0x20u || c == 0x7Fu) return false;
   }
   if (n >= 2u && s[0] == '/' && s[1] == '/') return false;
-  return nve_wv_match_ci(s, n, "https://", false) ||
-         nve_wv_match_ci(s, n, "http://", false) ||
-         nve_wv_match_ci(s, n, "about:blank", true);
+  if (nve_wv_match_ci(s, n, "https://", false)) {
+    return nve_wv_has_valid_authority(s + 8u, n - 8u);
+  }
+  if (nve_wv_match_ci(s, n, "http://", false)) {
+    return nve_wv_has_valid_authority(s + 7u, n - 7u);
+  }
+  return nve_wv_match_ci(s, n, "about:blank", true);
 }
 
 static size_t nve_wv_clamp_utf8_len(const char *bytes, size_t len, size_t max_bytes) {
@@ -79,7 +97,6 @@ NSString *nve_wv_stringify_js_result(id _Nullable result) {
 - (instancetype)init {
   self = [super init];
   if (self) {
-    _eventLock = [[NSLock alloc] init];
     _evalLock = [[NSLock alloc] init];
     memset(&_callbacks, 0, sizeof(_callbacks));
     _pendingEvals = [NSMutableDictionary dictionary];
@@ -90,13 +107,6 @@ NSString *nve_wv_stringify_js_result(id _Nullable result) {
 #endif
   }
   return self;
-}
-
-- (NveWebViewAppleEventCallbacks)snapshotCallbacks {
-  [self.eventLock lock];
-  NveWebViewAppleEventCallbacks cb = self.callbacks;
-  [self.eventLock unlock];
-  return cb;
 }
 
 - (void)cancelPendingForSession:(uint32_t)sessionId {
@@ -188,8 +198,8 @@ NSString *nve_wv_stringify_js_result(id _Nullable result) {
   (void)navigation;
   NveWebViewAppleSession *s = self.session;
   NveWebViewAppleRegistryObj *reg = self.registry;
-  if (s == nil || reg == nil || s.cleanedUp) return;
-  NveWebViewAppleEventCallbacks cb = [reg snapshotCallbacks];
+  if (s == nil || reg == nil || s.cleanedUp || s.ownerSurfaceId == 0u) return;
+  NveWebViewAppleEventCallbacks cb = reg.callbacks;
   if (cb.on_load_start == NULL) return;
   NSString *url = webView.URL.absoluteString ?: s.lastRequestedUrl ?: @"";
   NSData *utf8 = [url dataUsingEncoding:NSUTF8StringEncoding];
@@ -201,8 +211,8 @@ NSString *nve_wv_stringify_js_result(id _Nullable result) {
   (void)navigation;
   NveWebViewAppleSession *s = self.session;
   NveWebViewAppleRegistryObj *reg = self.registry;
-  if (s == nil || reg == nil || s.cleanedUp) return;
-  NveWebViewAppleEventCallbacks cb = [reg snapshotCallbacks];
+  if (s == nil || reg == nil || s.cleanedUp || s.ownerSurfaceId == 0u) return;
+  NveWebViewAppleEventCallbacks cb = reg.callbacks;
   if (cb.on_load_end == NULL) return;
   NSString *url = webView.URL.absoluteString ?: s.lastRequestedUrl ?: @"";
   NSData *utf8 = [url dataUsingEncoding:NSUTF8StringEncoding];
@@ -215,8 +225,8 @@ NSString *nve_wv_stringify_js_result(id _Nullable result) {
 - (void)_emitError:(NSError *)error fallback:(NSString *)fallback {
   NveWebViewAppleSession *s = self.session;
   NveWebViewAppleRegistryObj *reg = self.registry;
-  if (s == nil || reg == nil || s.cleanedUp) return;
-  NveWebViewAppleEventCallbacks cb = [reg snapshotCallbacks];
+  if (s == nil || reg == nil || s.cleanedUp || s.ownerSurfaceId == 0u) return;
+  NveWebViewAppleEventCallbacks cb = reg.callbacks;
   if (cb.on_error == NULL) return;
   NSString *msg = error.localizedDescription ?: fallback;
   NSData *utf8 = [msg dataUsingEncoding:NSUTF8StringEncoding];
@@ -243,8 +253,8 @@ NSString *nve_wv_stringify_js_result(id _Nullable result) {
   (void)userContentController;
   NveWebViewAppleSession *s = self.session;
   NveWebViewAppleRegistryObj *reg = self.registry;
-  if (s == nil || reg == nil || s.cleanedUp) return;
-  NveWebViewAppleEventCallbacks cb = [reg snapshotCallbacks];
+  if (s == nil || reg == nil || s.cleanedUp || s.ownerSurfaceId == 0u) return;
+  NveWebViewAppleEventCallbacks cb = reg.callbacks;
   if (cb.on_message == NULL) return;
   NSString *body = nve_wv_stringify_js_result(message.body);
   NSData *utf8 = [body dataUsingEncoding:NSUTF8StringEncoding];
@@ -286,14 +296,17 @@ void nve_webview_apple_registry_retain(NveWebViewAppleRegistry * _Nullable reg) 
 
 static void nve_wv_teardown_registry_obj(NveWebViewAppleRegistryObj *obj) {
   [obj cancelAllPending];
-#if !TARGET_OS_TV && !TARGET_OS_WATCH
   nve_wv_run_main_sync(^{
+    NveWebViewAppleEventCallbacks empty;
+    memset(&empty, 0, sizeof(empty));
+    obj.callbacks = empty;
+#if !TARGET_OS_TV && !TARGET_OS_WATCH
     for (NveWebViewAppleSession *s in [obj.sessions allValues]) {
       [s teardown];
     }
     [obj.sessions removeAllObjects];
-  });
 #endif
+  });
 }
 
 void nve_webview_apple_registry_release(NveWebViewAppleRegistry * _Nullable reg) {
@@ -315,9 +328,21 @@ void nve_webview_apple_registry_destroy(NveWebViewAppleRegistry * _Nullable reg)
 void nve_webview_apple_set_event_callbacks(
     NveWebViewAppleRegistry *reg, NveWebViewAppleEventCallbacks callbacks) {
   NveWebViewAppleRegistryObj *obj = nve_wv_reg_obj(reg);
-  [obj.eventLock lock];
-  obj.callbacks = callbacks;
-  [obj.eventLock unlock];
+  nve_wv_run_main_sync(^{
+    obj.callbacks = callbacks;
+  });
+}
+
+void nve_webview_apple_clear_callbacks(
+    NveWebViewAppleRegistry *reg, void * _Nullable expected_ctx) {
+  NveWebViewAppleRegistryObj *obj = nve_wv_reg_obj(reg);
+  nve_wv_run_main_sync(^{
+    if (expected_ctx == NULL || obj.callbacks.ctx == expected_ctx) {
+      NveWebViewAppleEventCallbacks empty;
+      memset(&empty, 0, sizeof(empty));
+      obj.callbacks = empty;
+    }
+  });
 }
 
 NveWebViewAppleCapabilities nve_webview_apple_capabilities(void) {

@@ -4,7 +4,7 @@ Thin Web (`nve-backend-web`) leaf adapter implementing Direct-FFI `WebWebView` (
 
 ## Role & API
 
-- Exports `WebWebView`, `WebWebViewRegistry`, `WebViewWebSystem`, and `register_webview_web_system_with_registry(tables, registry)` (plus `register_webview_web_system(tables)`).
+- Exports `WebWebView`, `WebWebViewRegistry`, and `WebViewWebSystem` (construct a shared-registry table system via `WebWebView::table_system()`).
 
 ## Invariants
 

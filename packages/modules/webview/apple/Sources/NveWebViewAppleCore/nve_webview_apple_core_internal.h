@@ -68,8 +68,8 @@ NS_ASSUME_NONNULL_BEGIN
 #endif
 
 @interface NveWebViewAppleRegistryObj : NSObject
-@property (nonatomic, strong) NSLock *eventLock;
 @property (nonatomic, strong) NSLock *evalLock;
+/// Read and mutated strictly on the main thread (`WKWebView` delegates + `nve_wv_run_main_sync`).
 @property (nonatomic, assign) NveWebViewAppleEventCallbacks callbacks;
 @property (nonatomic, strong) NSMutableDictionary<NSNumber *, NveWebViewEvalEntry *> *pendingEvals;
 @property (nonatomic, strong) NSMutableArray<NSNumber *> *cancelTombstones;
@@ -77,7 +77,6 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, strong) NSMutableDictionary<NSNumber *, NveWebViewAppleSession *> *sessions;
 @property (nonatomic, assign) uint32_t nextSessionId;
 #endif
-- (NveWebViewAppleEventCallbacks)snapshotCallbacks;
 - (void)cancelPendingForSession:(uint32_t)sessionId;
 - (void)cancelAllPending;
 @end

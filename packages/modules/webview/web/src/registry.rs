@@ -255,19 +255,7 @@ impl WebWebViewRegistry {
         node: NodeId,
         session_id: u32,
     ) -> Option<(String, Option<String>)> {
-        // First detach any previous session bound to this node.
-        let prev_sid = {
-            let map = self
-                .node_to_session
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            map.get(&node).copied()
-        };
-        if let Some(old_sid) = prev_sid
-            && old_sid != session_id
-        {
-            self.detach_node(node);
-        }
+        let _ = self.detach_node_if_other(node, session_id);
         if session_id == 0 {
             return None;
         }
@@ -286,6 +274,21 @@ impl WebWebViewRegistry {
             .unwrap_or_else(|e| e.into_inner())
             .insert(node, session_id);
         Some(result)
+    }
+
+    /// Detaches `node` iff it is currently bound to a different session (`prev_sid != keep_sid`),
+    /// returning that displaced `session_id` so the DOM layer can always tear down its listeners.
+    pub fn detach_node_if_other(&self, node: NodeId, keep_sid: u32) -> Option<u32> {
+        let prev = self
+            .node_to_session
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&node)
+            .copied()?;
+        if prev == keep_sid {
+            return None;
+        }
+        self.detach_node(node)
     }
 
     /// Detaches `node` from whichever session it holds, returning that `session_id` if any.
@@ -320,11 +323,28 @@ impl WebWebViewRegistry {
     }
 
     #[cfg(target_arch = "wasm32")]
+    pub(crate) fn mark_load_started(&self, session_id: u32) -> Option<(SurfaceToken, String)> {
+        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let sess = sessions.get_mut(&session_id)?;
+        sess.is_loading = true;
+        sess.progress_bps = 0;
+        Some((sess.owner_surface, sess.desired_url.clone()))
+    }
+
+    #[cfg(target_arch = "wasm32")]
     pub(crate) fn mark_load_finished(&self, session_id: u32) -> Option<(SurfaceToken, String)> {
         let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
         let sess = sessions.get_mut(&session_id)?;
         sess.is_loading = false;
         sess.progress_bps = 10_000;
         Some((sess.owner_surface, sess.desired_url.clone()))
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn mark_load_failed(&self, session_id: u32) -> Option<SurfaceToken> {
+        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let sess = sessions.get_mut(&session_id)?;
+        sess.is_loading = false;
+        Some(sess.owner_surface)
     }
 }

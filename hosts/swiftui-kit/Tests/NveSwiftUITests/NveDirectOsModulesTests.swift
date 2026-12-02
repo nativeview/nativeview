@@ -219,6 +219,41 @@ final class NveDirectOsModulesTests: XCTestCase {
         XCTAssertEqual(try webView.currentUrl(surface: s1, sessionId: sid1), "https://example.com/next")
         try webView.setAllowsBackForward(surface: s1, sessionId: sid1, enabled: false)
         XCTAssertThrowsError(try webView.goBack(surface: s1, sessionId: sid1))
+        // Cross-surface oracle check: s1 probing s2's js-disabled session returns notFound (not permissionDenied).
+        let jsOffSid = try webView.createSession(
+            surface: s2,
+            config: WebViewConfig(
+                initialUrl: "about:blank",
+                allowsBackForward: true,
+                javascriptEnabled: false,
+                userAgent: nil
+            )
+        )
+        let evalOracle = expectation(description: "webview cross-surface oracle returns notFound")
+        webView.evaluateScript(surface: s1, requestId: 403, sessionId: jsOffSid, script: "1+1") { res in
+            if case .failure(.status(let code)) = res {
+                XCTAssertEqual(code, ModStatus.notFound.rawValue)
+            } else {
+                XCTFail("Expected notFound error")
+            }
+            evalOracle.fulfill()
+        }
+        wait(for: [evalOracle], timeout: 2.0)
+        try webView.closeSession(surface: s2, sessionId: jsOffSid)
+
+        // Live evaluateScript completion on about:blank / loadHtml.
+        try webView.loadHtml(surface: s1, sessionId: sid1, html: "<html><body>hi</body></html>", baseUrl: nil)
+        let evalLive = expectation(description: "webview live evaluateScript returns result")
+        webView.evaluateScript(surface: s1, requestId: 405, sessionId: sid1, script: "20 + 22") { res in
+            if case .success(let value) = res {
+                XCTAssertEqual(value, "42")
+            } else {
+                XCTFail("Expected 42 result, got \(res)")
+            }
+            evalLive.fulfill()
+        }
+        wait(for: [evalLive], timeout: 3.0)
+
         let evalCancel = expectation(description: "webview evaluateScript cancel")
         webView.cancel(surface: s1, requestId: 404)
         webView.evaluateScript(surface: s1, requestId: 404, sessionId: sid1, script: "1+1") { res in
